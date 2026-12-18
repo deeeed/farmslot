@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import {
@@ -15,9 +16,7 @@ import {
   probeBrokerSocket,
   type ProcessObservation,
   readLockMarker,
-  recycleIdleDaemon,
   resolveProcessAgeMs,
-  unlinkOwnedSocket,
 } from './capture-helper-probe.js';
 
 export { parseCaptureLockMarker, parsePsEtimeMs };
@@ -25,7 +24,6 @@ export { parseCaptureLockMarker, parsePsEtimeMs };
 const DEFAULT_MAX_DAEMON_AGE_MS = 4 * 60 * 60_000;
 const DEFAULT_MAX_FOREIGN_LOCK_AGE_MS = 15 * 60_000;
 const DEFAULT_PROBE_TIMEOUT_MS = 2_000;
-const DEFAULT_RECYCLE_TIMEOUT_MS = 3_000;
 const BROKER_STARTUP_GRACE_MS = 5_000;
 
 export interface CaptureHelperPreflightOptions {
@@ -33,24 +31,20 @@ export interface CaptureHelperPreflightOptions {
   lockPath?: string;
   /** Override broker socket path (defaults to CAPTURE_HELPER_TEST_SOCKET_PATH / CAPTURE_HELPER_SOCKET / /tmp/capture-helper-<uid>.sock). */
   socketPath?: string;
-  /** Maximum age of an idle/active capture-helper broker daemon before recycling or failing fast (default 4 hours). */
+  /** Maximum age of a capture-helper broker daemon before surfacing a stale diagnostic (default 4 hours). */
   maxDaemonAgeMs?: number;
   /** Maximum age of a non-broker direct lock holder before failing fast instead of waiting 600 s (default 15 minutes). */
   maxForeignLockAgeMs?: number;
   /** Timeout for the Unix socket connect + hello handshake probe (default 2 s). */
   probeTimeoutMs?: number;
-  /** Timeout waiting for an idle stale broker to exit after SIGTERM (default 3 s). */
-  recycleTimeoutMs?: number;
   /** Optional clock override for deterministic tests. */
   now?: () => number;
-  /** Process command match required before sending SIGTERM to an idle stale broker. */
-  recycleCommandMatch?: RegExp;
   /** Environment override for path resolution. */
   env?: NodeJS.ProcessEnv;
 }
 
 export type CaptureHelperPreflightResult =
-  | { ok: true; state: 'clean' | 'healthy' | 'recovered'; detail?: string }
+  | { ok: true; state: 'clean' | 'healthy'; detail?: string }
   | { ok: false; code: string; message: string; suggestedFix: string };
 
 export interface CaptureHelperLockDiagnostic {
@@ -131,9 +125,10 @@ export function resolveCaptureHelperPaths(options: CaptureHelperPreflightOptions
 }
 
 /**
- * Bounded health and age probe before starting a recorded run.
- * Recovers orphaned sockets and confirmed-idle stale daemons safely while
- * respecting active foreign leases, and fails fast on wedged daemons or
+ * Bounded read-only health and age probe before starting a recorded run.
+ * Keeps the configured socket endpoint strictly authoritative (never redirecting onto
+ * another broker from a lock marker), never terminates live daemons or unlinks sockets
+ * outside capture-helper's own flock, and fails fast on wedged/stale daemons or
  * persistent live streams instead of hanging 600 s on capture_busy.
  */
 export async function preflightCaptureHelper(
@@ -144,18 +139,16 @@ export async function preflightCaptureHelper(
     maxDaemonAgeMs: options.maxDaemonAgeMs ?? DEFAULT_MAX_DAEMON_AGE_MS,
     maxForeignLockAgeMs: options.maxForeignLockAgeMs ?? DEFAULT_MAX_FOREIGN_LOCK_AGE_MS,
     probeTimeoutMs: options.probeTimeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS,
-    recycleTimeoutMs: options.recycleTimeoutMs ?? DEFAULT_RECYCLE_TIMEOUT_MS,
     now: options.now ?? Date.now,
-    recycleCommandMatch: options.recycleCommandMatch ?? /capture-helper.*daemon/iu,
   };
   const marker = await readLockMarker(paths.lockPath);
-  const socketPath = options.socketPath ?? marker?.socketPath ?? paths.socketPath;
+  const socketPath = paths.socketPath;
 
   const socketStat = await lstatIfPresent(socketPath);
   if (socketStat?.isSocket()) {
     return probeBoundSocket(socketPath, marker, config);
   }
-  if (marker?.kind === 'broker' && marker.pid && isPidAlive(marker.pid)) {
+  if (markerTargetsSocket(marker, socketPath) && marker?.pid && isPidAlive(marker.pid)) {
     return probeBrokerWithoutSocket(marker, socketPath, config);
   }
   if (marker?.kind === 'direct' && marker.pid && isPidAlive(marker.pid)) {
@@ -176,9 +169,13 @@ interface PreflightConfig {
   maxDaemonAgeMs: number;
   maxForeignLockAgeMs: number;
   probeTimeoutMs: number;
-  recycleTimeoutMs: number;
   now: () => number;
-  recycleCommandMatch: RegExp;
+}
+
+function markerTargetsSocket(marker: ParsedLockMarker | null, socketPath: string): boolean {
+  if (marker?.kind !== 'broker') return false;
+  if (!marker.socketPath) return true;
+  return path.resolve(marker.socketPath) === path.resolve(socketPath);
 }
 
 async function probeBoundSocket(
@@ -186,23 +183,27 @@ async function probeBoundSocket(
   marker: ParsedLockMarker | null,
   config: PreflightConfig,
 ): Promise<CaptureHelperPreflightResult> {
+  const sameSocketMarker = markerTargetsSocket(marker, socketPath);
   const liveBrokerPid =
-    marker?.kind === 'broker' && marker.pid && isPidAlive(marker.pid) ? marker.pid : undefined;
+    sameSocketMarker && marker?.pid && isPidAlive(marker.pid) ? marker.pid : undefined;
   let probe = await probeBrokerSocket(socketPath, config.probeTimeoutMs);
   if (probe.kind === 'refused' && liveBrokerPid) {
     await delay(200);
     probe = await probeBrokerSocket(socketPath, config.probeTimeoutMs);
   }
   if (probe.kind === 'hello') {
-    return evaluateLiveBroker({ hello: probe.hello, marker, socketPath, ...config });
+    return evaluateLiveBroker({
+      hello: probe.hello,
+      marker: sameSocketMarker ? marker : null,
+      ...config,
+    });
   }
   if (probe.kind === 'refused') {
     if (!liveBrokerPid) {
-      await unlinkOwnedSocket(socketPath);
       return {
         ok: true,
-        state: 'recovered',
-        detail: `Removed stale capture-helper broker socket at ${socketPath}.`,
+        state: 'clean',
+        detail: `Stale capture-helper socket at ${socketPath} has no live listener; native capture-helper will recover under flock.`,
       };
     }
     return unhealthyDaemonResult(
@@ -216,7 +217,7 @@ async function probeBoundSocket(
       probe.kind === 'timeout'
         ? `handshake timed out after ${config.probeTimeoutMs}ms`
         : probe.message;
-    return unhealthyDaemonResult(marker?.pid, socketPath, reason);
+    return unhealthyDaemonResult(sameSocketMarker ? marker?.pid : undefined, socketPath, reason);
   }
   return { ok: true, state: 'clean' };
 }
@@ -231,7 +232,7 @@ async function probeBrokerWithoutSocket(
     await delay(200);
     const retry = await probeBrokerSocket(socketPath, config.probeTimeoutMs);
     if (retry.kind === 'hello') {
-      return evaluateLiveBroker({ hello: retry.hello, marker, socketPath, ...config });
+      return evaluateLiveBroker({ hello: retry.hello, marker, ...config });
     }
   }
   return unhealthyDaemonResult(
@@ -281,14 +282,10 @@ export async function inspectCaptureLockOnBusy(
 async function evaluateLiveBroker(input: {
   hello: BrokerHelloDocument;
   marker: ParsedLockMarker | null;
-  socketPath: string;
   maxDaemonAgeMs: number;
-  recycleTimeoutMs: number;
   now: () => number;
-  recycleCommandMatch: RegExp;
 }): Promise<CaptureHelperPreflightResult> {
-  const { hello, marker, socketPath, maxDaemonAgeMs, recycleTimeoutMs, now, recycleCommandMatch } =
-    input;
+  const { hello, marker, maxDaemonAgeMs, now } = input;
   const startedAtMs =
     hello.brokerStartedAtUnixSeconds !== undefined
       ? hello.brokerStartedAtUnixSeconds * 1000
@@ -300,30 +297,6 @@ async function evaluateLiveBroker(input: {
 
   const ageLabel = formatDuration(ageMs);
   const limitLabel = formatDuration(maxDaemonAgeMs);
-
-  // Only recycle a stale daemon when it explicitly reports zero active sessions
-  // and its PID still matches the broker command line, so active foreign leases
-  // are never interrupted.
-  if (hello.activeSessionCount === 0) {
-    const info = await inspectProcess(hello.brokerPid);
-    if (info && recycleCommandMatch.test(info.command)) {
-      const exited = await recycleIdleDaemon(hello.brokerPid, socketPath, recycleTimeoutMs);
-      if (exited) {
-        return {
-          ok: true,
-          state: 'recovered',
-          detail: `Recycled idle stale capture-helper daemon pid ${hello.brokerPid} (age ${ageLabel} > ${limitLabel}).`,
-        };
-      }
-      return {
-        ok: false,
-        code: 'capture_helper_stale_daemon',
-        message: `Stale capture-helper daemon pid ${hello.brokerPid} (age ${ageLabel}, limit ${limitLabel}) did not exit within ${recycleTimeoutMs}ms after SIGTERM.`,
-        suggestedFix: `Inspect or stop pid ${hello.brokerPid} (\`kill -9 ${hello.brokerPid}\`), or run with --record-video=off.`,
-      };
-    }
-  }
-
   const sessionDetail =
     hello.activeSessionCount !== undefined
       ? `${hello.activeSessionCount} active session(s)`

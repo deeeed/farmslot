@@ -7,7 +7,7 @@ import test from 'node:test';
 import { commandHelperPaths } from '../src/core/command-helper-paths.js';
 
 const EXPECTED_RULE =
-  "A command node's helper path must be a static path relative to the target; tokens ending in .ts/.js/.sh are preflighted as files.";
+  "A command node's helper path must be a static path relative to the target; tokens ending in .ts/.js/.sh (plus .mjs/.cjs/.jsx/.tsx/.py) are preflighted as files.";
 
 function recipeWithCommand(cmd: string) {
   return {

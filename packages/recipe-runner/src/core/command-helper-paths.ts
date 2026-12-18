@@ -4,7 +4,7 @@ import path from 'node:path';
 import { isRecord } from './json.js';
 
 export const COMMAND_HELPER_PATH_RULE =
-  "A command node's helper path must be a static path relative to the target; tokens ending in .ts/.js/.sh are preflighted as files.";
+  "A command node's helper path must be a static path relative to the target; tokens ending in .ts/.js/.sh (plus .mjs/.cjs/.jsx/.tsx/.py) are preflighted as files.";
 
 const HELPER_EXTENSION_PATTERN = /\.(?:cjs|mjs|js|jsx|ts|tsx|sh|py)$/u;
 

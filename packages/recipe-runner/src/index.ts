@@ -135,11 +135,13 @@ export {
   type RecipeSuiteVerdictInput,
 } from './core/suite.js';
 export {
+  assertEvidencePath,
   defaultBoundTaskArtifactsDir,
   isSelectableTaskAttemptDir,
   loadBoundTaskClaims,
   resolveBoundTaskDir,
   syncTaskAcceptanceLedger,
+  TaskAcceptanceRefusal,
 } from './core/task-acceptance.js';
 export {
   buildRecipeExecutionPlan,

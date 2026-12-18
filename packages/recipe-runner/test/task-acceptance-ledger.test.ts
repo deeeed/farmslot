@@ -186,3 +186,104 @@ test('unbound and non-selectable scratch runs do not mutate the task acceptance 
   });
   assert.equal(existsSync(path.join(taskDir, 'artifacts', 'acceptance-status.json')), false);
 });
+
+test('partial --stop-after-node run preserves prior full acceptance ledger and pointer', async (t) => {
+  const { root, taskDir, recipePath } = await createTaskFixture(t);
+  const runner = createRecipeRunner({
+    actionManifest: manifest,
+    adapters: createStandardCoreAdapters({ actions: ['command', 'assert_output', 'end'] }),
+    defaultSource: { kind: 'operator', trust: 'trusted', name: 'project-runner' },
+  });
+
+  const fullResult = await runner.run({
+    projectRoot: root,
+    artifactsDir: path.join(taskDir, 'artifacts', 'recipe-runs', 'full-attempt'),
+    recipePath,
+    env: { ...process.env, RECIPE_TASK_DIR: taskDir, FARMSLOT_RECIPE_UNBOUND: undefined },
+  });
+  assert.equal(fullResult.status, 'pass');
+
+  const ledgerPath = path.join(taskDir, 'artifacts', 'acceptance-status.json');
+  const pointerPath = path.join(taskDir, 'artifacts', 'latest-valid-recipe-run.json');
+  const fullLedgerBytes = await readFile(ledgerPath, 'utf8');
+  const fullPointerBytes = await readFile(pointerPath, 'utf8');
+
+  const partialResult = await runner.run({
+    projectRoot: root,
+    artifactsDir: path.join(taskDir, 'artifacts', 'recipe-runs', 'partial-attempt'),
+    recipePath,
+    stopAfterNode: 'observe',
+    env: { ...process.env, RECIPE_TASK_DIR: taskDir, FARMSLOT_RECIPE_UNBOUND: undefined },
+  });
+  assert.equal(partialResult.status, 'pass');
+  const partialSummary = JSON.parse(await readFile(partialResult.summaryPath, 'utf8'));
+  assert.equal(partialSummary.stopAfterNode, 'observe');
+
+  assert.equal(
+    await readFile(ledgerPath, 'utf8'),
+    fullLedgerBytes,
+    'partial run must not overwrite full acceptance ledger',
+  );
+  assert.equal(
+    await readFile(pointerPath, 'utf8'),
+    fullPointerBytes,
+    'partial run must not move latest-valid-recipe-run pointer',
+  );
+});
+
+test('bound runner preserves registered review proofMode alongside runtime criteria', async (t) => {
+  const { root, taskDir, recipePath } = await createTaskFixture(t);
+  await writeFile(
+    path.join(taskDir, 'inputs', 'acceptance-registration.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      generation: 0,
+      registration: {
+        schemaVersion: 1,
+        runId: 'run-ledger-1',
+        revision: 1,
+        original: [{ id: 'AC-1', text: 'The probe prints ready.' }],
+        derived: [
+          {
+            id: 'AC-2',
+            text: 'Code review verifies no double-write.',
+            proofMode: 'review',
+            source: {
+              kind: 'review-comment',
+              sourceId: 'comment:1',
+              sourceVersion: '1',
+              obligationIndex: 0,
+            },
+          },
+        ],
+        units: [],
+      },
+    }),
+  );
+
+  const runner = createRecipeRunner({
+    actionManifest: manifest,
+    adapters: createStandardCoreAdapters({ actions: ['command', 'assert_output', 'end'] }),
+    defaultSource: { kind: 'operator', trust: 'trusted', name: 'project-runner' },
+  });
+  const result = await runner.run({
+    projectRoot: root,
+    artifactsDir: path.join(taskDir, 'artifacts', 'recipe-runs', 'review-attempt'),
+    recipePath,
+    env: { ...process.env, RECIPE_TASK_DIR: taskDir, FARMSLOT_RECIPE_UNBOUND: undefined },
+  });
+  assert.equal(result.status, 'pass');
+
+  const ledgerPath = path.join(taskDir, 'artifacts', 'acceptance-status.json');
+  const pointerPath = path.join(taskDir, 'artifacts', 'latest-valid-recipe-run.json');
+  assert.equal(existsSync(ledgerPath), true, 'task ledger must be written with review criterion');
+  assert.equal(existsSync(pointerPath), true, 'pointer must be written with review criterion');
+
+  const ledger = JSON.parse(await readFile(ledgerPath, 'utf8'));
+  const ac1 = ledger.criteria.find((row: { id: string }) => row.id === 'AC-1');
+  const ac2 = ledger.criteria.find((row: { id: string }) => row.id === 'AC-2');
+  assert.equal(ac1?.verdict, 'proven');
+  assert.equal(ac1?.proofMode, 'state');
+  assert.equal(ac2?.proofMode, 'review');
+  assert.equal(ac2?.verdict, 'awaiting-review');
+});

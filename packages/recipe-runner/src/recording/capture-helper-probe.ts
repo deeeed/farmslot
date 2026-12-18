@@ -1,7 +1,6 @@
 import { execFile } from 'node:child_process';
-import { lstat, readFile, unlink } from 'node:fs/promises';
+import { lstat, readFile } from 'node:fs/promises';
 import net from 'node:net';
-import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -86,43 +85,6 @@ export function extractCaptureCommand(commandLine: string | undefined): string |
       commandLine,
     );
   return match?.[1];
-}
-
-export async function recycleIdleDaemon(
-  pid: number,
-  socketPath: string,
-  timeoutMs: number,
-): Promise<boolean> {
-  try {
-    process.kill(pid, 'SIGTERM');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ESRCH') {
-      await unlinkOwnedSocket(socketPath);
-      return true;
-    }
-    return false;
-  }
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (!isPidAlive(pid)) {
-      await unlinkOwnedSocket(socketPath);
-      return true;
-    }
-    await delay(50);
-  }
-  return !isPidAlive(pid);
-}
-
-export async function unlinkOwnedSocket(socketPath: string): Promise<void> {
-  const st = await lstatIfPresent(socketPath);
-  if (!st?.isSocket()) return;
-  const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
-  if (uid !== undefined && st.uid !== uid) return;
-  try {
-    await unlink(socketPath);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-  }
 }
 
 export async function probeBrokerSocket(

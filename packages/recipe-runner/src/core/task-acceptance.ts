@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -8,7 +7,6 @@ import {
   ACCEPTANCE_STATUS_ARTIFACT,
   acceptanceCriteriaMatch,
   type AcceptanceCriterionRef,
-  type AcceptanceRegistration,
   acceptanceRowExecution,
   type AcceptanceStatusLedger,
   digestRecipeDocument,
@@ -24,7 +22,26 @@ import {
 } from '@farmslot/protocol';
 
 import { RecipeResolutionError } from './resolution-error.js';
+import {
+  assertEvidencePath,
+  isEnoentError,
+  isRecipeClaimEvidence,
+  isValidInheritedReference,
+  parseAcceptanceRegistration,
+  parseClaimLedger,
+  parseCriterionRefs,
+  parseStoredLedger,
+  readJsonObject,
+  readJsonValue,
+  resolvePathIfExists,
+  summaryHasStopAfterNode,
+  TaskAcceptanceRefusal,
+  taskRelativePath,
+  writeAtomicJson,
+} from './task-acceptance-io.js';
 import type { RecipeLogger, RecipeRunRequest, RecipeRunResult } from './types.js';
+
+export { assertEvidencePath, TaskAcceptanceRefusal };
 
 const HANDOFF_INPUT = path.join('inputs', 'handoff.json');
 const TERMINAL_CONTRACT_INPUT = path.join('inputs', 'worker-terminal-contract.json');
@@ -62,17 +79,21 @@ export function isSelectableTaskAttemptDir(taskDir: string, artifactsDir: string
   );
 }
 
-/** Load registered task acceptance criteria from `<taskDir>/inputs/handoff.json`. */
+/** Load registered task acceptance criteria from `<taskDir>/inputs/handoff.json`, preserving `proofMode`. */
 export function loadBoundTaskClaims(taskDir: string): RecipeClaimDeclaration[] | undefined {
   const handoffPath = path.join(taskDir, HANDOFF_INPUT);
   if (!fs.existsSync(handoffPath)) return undefined;
   const handoff = readJsonObject(handoffPath);
   const criteria = registeredCriteriaFromHandoff(handoff, taskDir);
-  return criteria.map(({ id, text }) => ({ id, claim: text }));
+  return criteria.map(({ id, text, proofMode }) => ({
+    id,
+    claim: text,
+    ...(proofMode ? { proofMode } : {}),
+  }));
 }
 
 /**
- * Transfer a passing retained attempt's engine claims into `<taskDir>/artifacts/acceptance-status.json`
+ * Transfer a complete passing retained attempt's engine claims into `<taskDir>/artifacts/acceptance-status.json`
  * and advance `<taskDir>/artifacts/latest-valid-recipe-run.json`.
  * Claims are written before moving the pointer so both artifacts always name the same execution.
  */
@@ -81,13 +102,14 @@ export function syncTaskAcceptanceLedger(
   result: Pick<
     RecipeRunResult,
     'status' | 'claimsPath' | 'tracePath' | 'claims' | 'selectedClaims'
-  >,
+  > & { stopAfterNode?: string },
 ): boolean {
-  if (result.status !== 'pass') return false;
+  if (result.status !== 'pass' || result.stopAfterNode !== undefined) return false;
   const artifactsDir = path.join(taskDir, 'artifacts');
   if (!fs.existsSync(artifactsDir)) return false;
   const realArtifacts = fs.realpathSync(artifactsDir);
   const realAttempt = fs.realpathSync(path.dirname(result.tracePath));
+  if (summaryHasStopAfterNode(realAttempt)) return false;
   const relative = path.relative(realArtifacts, realAttempt).split(path.sep).join('/');
   const pointer = sanitizeLatestValidRecipeRunPointer({
     version: 1,
@@ -118,15 +140,16 @@ export function resolveEffectiveTaskClaims(
   return loadBoundTaskClaims(taskDir);
 }
 
-/** Best-effort task ledger sync called at the end of a passing runner execution. */
+/** Best-effort task ledger sync called at the end of a complete passing runner execution. */
 export function maybeSyncTaskAcceptance(
-  request: Pick<RecipeRunRequest, 'taskAcceptance'>,
+  request: Pick<RecipeRunRequest, 'taskAcceptance' | 'stopAfterNode'>,
   projectRoot: string,
   env: Record<string, string | undefined>,
   result: RecipeRunResult,
   logger: RecipeLogger,
 ): void {
   if (request.taskAcceptance === 'off' || request.taskAcceptance === 'host') return;
+  if (request.stopAfterNode !== undefined) return;
   if (result.status !== 'pass') return;
   const taskDir = resolveBoundTaskDir(projectRoot, env);
   if (!taskDir) return;
@@ -143,15 +166,15 @@ function writeTaskDerivedClaims(
   taskDir: string,
   result: Pick<RecipeRunResult, 'claimsPath' | 'tracePath' | 'claims' | 'selectedClaims'>,
 ): void {
-  const claims = (
-    fs.existsSync(result.claimsPath)
-      ? JSON.parse(fs.readFileSync(result.claimsPath, 'utf8'))
-      : result.claims
-  ) as RecipeClaimLedger;
-  if (claims.schemaVersion !== 2) throw new Error('Derived claims require schema 2.');
+  const claims = fs.existsSync(result.claimsPath)
+    ? parseClaimLedger(readJsonValue(result.claimsPath))
+    : result.claims;
+  if (claims.schemaVersion !== 2) {
+    throw new TaskAcceptanceRefusal('Derived claims require schema 2.');
+  }
   const packageRoot = path.dirname(result.claimsPath);
   const realTask = fs.realpathSync(taskDir);
-  const selected = (result.selectedClaims ?? claims.criteria) as RecipeClaimEvidence[];
+  const selected = result.selectedClaims ?? claims.criteria;
   const criteria = selected.map((claim) => ({
     ...claim,
     evidence: [
@@ -175,7 +198,9 @@ function writeTaskDerivedClaims(
       entry.text !== criterion.text ||
       (criterion.proofMode && entry.proofMode !== criterion.proofMode)
     ) {
-      throw new Error(`Engine claim ${criterion.id} does not match the registered task.`);
+      throw new TaskAcceptanceRefusal(
+        `Engine claim ${criterion.id} does not match the registered task.`,
+      );
     }
   }
   for (const entry of criteria) {
@@ -183,8 +208,9 @@ function writeTaskDerivedClaims(
       ACCEPTANCE_CRITERION_ID_PATTERN.test(entry.id) &&
       !registered.some((criterion) => criterion.id === entry.id)
     ) {
-      throw new Error(`Unknown task claim ${entry.id}.`);
+      throw new TaskAcceptanceRefusal(`Unknown task claim ${entry.id}.`);
     }
+    for (const file of entry.evidence) assertEvidencePath(taskDir, file);
   }
 
   const nextLedger: RecipeClaimLedger =
@@ -193,7 +219,7 @@ function writeTaskDerivedClaims(
       : { ...claims, criteria };
   const issues = validateAcceptanceStatusLedger(nextLedger);
   if (issues.length > 0) {
-    throw new Error(
+    throw new TaskAcceptanceRefusal(
       `refusing to write an invalid ${ACCEPTANCE_STATUS_ARTIFACT}:\n- ${issues.join('\n- ')}`,
     );
   }
@@ -211,13 +237,17 @@ function registeredCriteriaFromHandoff(
     const projection = readJsonObject(registrationPath);
     const registration = parseAcceptanceRegistration(projection.registration);
     if (projection.schemaVersion !== 1 || registration?.runId !== handoff.attemptId) {
-      throw new Error('acceptance registration belongs to another task or unsupported version');
+      throw new TaskAcceptanceRefusal(
+        'acceptance registration belongs to another task or unsupported version',
+      );
     }
     return registeredAcceptanceCriteria(criteria, registration);
   }
   const template = isRecord(handoff.executionTemplate) ? handoff.executionTemplate : undefined;
   if (template?.firstSubtask === 'derive-acceptance') {
-    throw new Error('acceptance registration transport is missing; restore it from the gateway');
+    throw new TaskAcceptanceRefusal(
+      'acceptance registration transport is missing; restore it from the gateway',
+    );
   }
   return registeredAcceptanceCriteria(criteria);
 }
@@ -236,29 +266,41 @@ function inheritedCriterionIds(
   const registrationPath = path.join(taskDir, ACCEPTANCE_REGISTRATION_INPUT);
   const projection = fs.existsSync(registrationPath) ? readJsonObject(registrationPath) : {};
   const reg = isRecord(projection.registration) ? projection.registration : undefined;
-  const original = Array.isArray(reg?.original)
-    ? (reg.original as AcceptanceCriterionRef[])
-    : registered;
-  const reference = readJsonObject(inheritedPath);
-  if (
-    reference.schemaVersion !== 1 ||
-    reference.source !== 'parent-run' ||
-    handoff.flow !== 'pr-complete' ||
-    reference.childRunId !== handoff.attemptId ||
-    reference.project !== handoff.project ||
-    typeof reference.parentRunId !== 'string' ||
-    !reference.parentRunId ||
-    reference.parentRunId === reference.childRunId ||
-    typeof reference.headSha !== 'string' ||
-    !/^[a-f0-9]{7,40}$/iu.test(reference.headSha) ||
-    typeof reference.ledgerHash !== 'string' ||
-    !/^[a-f0-9]{64}$/iu.test(reference.ledgerHash) ||
-    !Array.isArray(reference.criteria) ||
-    !acceptanceCriteriaMatch(original, reference.criteria as AcceptanceCriterionRef[])
-  ) {
-    throw new Error('Inherited acceptance reference does not match this follow-up task.');
+  const original = Array.isArray(reg?.original) ? parseCriterionRefs(reg.original) : registered;
+  let reference: Record<string, unknown>;
+  try {
+    reference = readJsonObject(inheritedPath);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new TaskAcceptanceRefusal(`Inherited acceptance reference cannot be read: ${detail}`);
   }
-  return new Set((reference.criteria as AcceptanceCriterionRef[]).map((criterion) => criterion.id));
+  const refCriteria = Array.isArray(reference.criteria)
+    ? parseCriterionRefs(reference.criteria)
+    : null;
+  if (
+    !isValidInheritedReference(reference, handoff) ||
+    !refCriteria ||
+    !acceptanceCriteriaMatch(original, refCriteria)
+  ) {
+    throw new TaskAcceptanceRefusal(
+      'Inherited acceptance reference does not match this follow-up task.',
+    );
+  }
+  return new Set(refCriteria.map((criterion) => criterion.id));
+}
+
+function readStoredAcceptanceLedger(taskDir: string): AcceptanceStatusLedger | null {
+  const ledgerFile = path.join(taskDir, ACCEPTANCE_STATUS_ARTIFACT);
+  if (!fs.existsSync(ledgerFile)) return null;
+  const text = fs.readFileSync(ledgerFile, 'utf8');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new TaskAcceptanceRefusal(`${ACCEPTANCE_STATUS_ARTIFACT}: invalid JSON (${detail})`);
+  }
+  return parseStoredLedger(parsed);
 }
 
 function mergeQaCaseClaims(
@@ -266,20 +308,19 @@ function mergeQaCaseClaims(
   registered: AcceptanceCriterionRef[],
   claims: RecipeClaimLedger,
 ): RecipeClaimLedger {
-  const ledgerFile = path.join(taskDir, ACCEPTANCE_STATUS_ARTIFACT);
-  let stored: AcceptanceStatusLedger | null = null;
-  if (fs.existsSync(ledgerFile)) {
-    try {
-      stored = JSON.parse(fs.readFileSync(ledgerFile, 'utf8')) as AcceptanceStatusLedger;
-    } catch {
-      // Unreadable stored ledger holds no valid rows; replace it with the current execution.
-      stored = null;
-    }
+  let stored: AcceptanceStatusLedger | null;
+  try {
+    stored = readStoredAcceptanceLedger(taskDir);
+  } catch (error) {
+    // An unreadable stored ledger holds no row to keep; this execution replaces it.
+    if (!(error instanceof TaskAcceptanceRefusal)) throw error;
+    stored = null;
   }
   type QaClaimRow = RecipeClaimEvidence & { recipeRunId?: string };
   const kept = new Map<string, QaClaimRow>();
   if (stored?.schemaVersion === 2 && validateAcceptanceStatusLedger(stored).length === 0) {
     for (const row of stored.criteria) {
+      if (!isRecipeClaimEvidence(row)) continue;
       const registration = registered.find(({ id }) => id === row.id);
       if (ACCEPTANCE_CRITERION_ID_PATTERN.test(row.id) && registration?.text !== row.text) continue;
       const execution = acceptanceRowExecution(stored, row);
@@ -290,7 +331,7 @@ function mergeQaCaseClaims(
       ) {
         continue;
       }
-      kept.set(row.id, { ...(row as RecipeClaimEvidence), recipeRunId: execution });
+      kept.set(row.id, { ...row, recipeRunId: execution });
     }
   }
   const merged: QaClaimRow[] = claims.criteria.map((row) =>
@@ -313,81 +354,17 @@ function rowPackageMatches(
   for (const file of evidence) {
     if (path.posix.basename(file) !== 'trace.json') continue;
     const candidate = path.join(taskDir, path.posix.dirname(file), 'acceptance-status.json');
-    if (!fs.existsSync(candidate)) continue;
+    let parsed: unknown;
     try {
-      const parsed: unknown = JSON.parse(fs.readFileSync(candidate, 'utf8'));
-      if (isRecord(parsed) && parsed.recipeRunId === execution) return true;
-    } catch {
-      // Non-JSON or unreadable candidate does not match this execution.
-      continue;
+      parsed = JSON.parse(fs.readFileSync(candidate, 'utf8'));
+    } catch (error) {
+      // A directory without readable engine claims is not a package of this row.
+      if (isEnoentError(error) || error instanceof SyntaxError) continue;
+      throw error;
     }
+    if (isRecord(parsed) && parsed.recipeRunId === execution) return true;
   }
   return false;
-}
-
-function taskRelativePath(realTask: string, file: string): string | null {
-  if (!fs.existsSync(file)) return null;
-  const relative = path.relative(realTask, fs.realpathSync(file));
-  if (
-    !relative ||
-    relative === '..' ||
-    relative.startsWith(`..${path.sep}`) ||
-    path.isAbsolute(relative)
-  ) {
-    return null;
-  }
-  return relative.split(path.sep).join('/');
-}
-
-function resolvePathIfExists(target: string): string {
-  const resolved = path.resolve(target);
-  return fs.existsSync(resolved) ? fs.realpathSync(resolved) : resolved;
-}
-
-function parseAcceptanceRegistration(value: unknown): AcceptanceRegistration | undefined {
-  if (!isRecord(value)) return undefined;
-  if (
-    value.schemaVersion !== 1 ||
-    typeof value.runId !== 'string' ||
-    typeof value.revision !== 'number' ||
-    !isRecord(value.intake) ||
-    !Array.isArray(value.original) ||
-    !Array.isArray(value.derived) ||
-    !Array.isArray(value.units)
-  ) {
-    return undefined;
-  }
-  const intake = value.intake;
-  if (
-    intake.provider !== 'github' ||
-    typeof intake.repository !== 'string' ||
-    typeof intake.prNumber !== 'number' ||
-    typeof intake.headSha !== 'string' ||
-    typeof intake.capturedAt !== 'string'
-  ) {
-    return undefined;
-  }
-  return {
-    schemaVersion: 1,
-    runId: value.runId,
-    revision: value.revision,
-    intake: {
-      provider: 'github',
-      repository: intake.repository,
-      prNumber: intake.prNumber,
-      headSha: intake.headSha,
-      capturedAt: intake.capturedAt,
-    },
-    original: value.original,
-    derived: value.derived,
-    units: value.units,
-  };
-}
-
-function readJsonObject(filePath: string): Record<string, unknown> {
-  const parsed: unknown = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-  if (!isRecord(parsed)) throw new Error(`Expected JSON object in ${filePath}`);
-  return parsed;
 }
 
 /** A repair is a complete execution of the full registration under a valid gateway scope. */
@@ -411,15 +388,4 @@ export function assertRecipeRepairRequest(request: RecipeRunRequest): void {
   for (const source of scope.sources)
     if (!sourceRoots[source.recipeRunId])
       refuse(`Repair source ${source.recipeRunId} is not available to this task.`);
-}
-
-function writeAtomicJson(destination: string, value: unknown, mode: number): void {
-  fs.mkdirSync(path.dirname(destination), { recursive: true });
-  const temporary = `${destination}.${randomUUID()}.tmp`;
-  try {
-    fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { flag: 'wx', mode });
-    fs.renameSync(temporary, destination);
-  } finally {
-    fs.rmSync(temporary, { force: true });
-  }
 }

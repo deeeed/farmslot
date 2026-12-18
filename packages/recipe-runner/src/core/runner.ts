@@ -16,6 +16,7 @@ import {
   RECIPE_REPAIR_SELECTION_FILE,
   type RecipeActionManifestDocument,
   type RecipeArtifactManifestEntry,
+  type RecipeClaimDeclaration,
   type RecipeClaimLedger,
   type RecipeEvidenceCaptureBinding,
   type RecipeExecutionPlan,
@@ -167,7 +168,7 @@ interface ResolvedRecipeRun {
   proofNodeIds: ReadonlySet<string>;
   recordingRequired: boolean;
   videoOptions: RecipeVideoRecordingOptions & { mode: 'off' | 'full-run' };
-  resolvedClaims?: readonly import('@farmslot/protocol').RecipeClaimDeclaration[];
+  resolvedClaims?: readonly RecipeClaimDeclaration[];
 }
 
 export function defineActionHandler(adapter: ActionHandler): ActionHandler {

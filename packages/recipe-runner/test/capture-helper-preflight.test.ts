@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -135,19 +134,13 @@ test('healthy fresh broker socket passes preflight without restarting', async (t
   assert.equal(isPidAlive(broker.pid), true, 'fresh healthy broker must stay running');
 });
 
-test('dead daemon with orphaned socket is recovered while preserving the lock inode', async (t) => {
+test('dead daemon with orphaned socket leaves recovery to native flock and preserves lock inode', async (t) => {
   if (process.platform === 'win32') return t.skip('unix sockets');
   const dir = await mkdtemp(path.join(os.tmpdir(), 'ch-pre-dead-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const lockPath = path.join(dir, 'ch.lock');
   const socketPath = path.join(dir, 'ch.sock');
 
-  // Bind and abruptly close a real Unix socket file to leave an orphaned socket behind.
-  const server = net.createServer();
-  await new Promise<void>((resolve) => server.listen(socketPath, resolve));
-  const orphanedPid = 999_999_123;
-  // Unref and kill a tiny helper that binds? Simpler: create socket with a subprocess killed via SIGKILL so socket remains on disk.
-  server.close();
   const orphan = spawn(
     process.execPath,
     [
@@ -158,6 +151,9 @@ test('dead daemon with orphaned socket is recovered while preserving the lock in
     ],
     { stdio: 'ignore' },
   );
+  t.after(() => {
+    if (orphan.exitCode === null && orphan.signalCode === null) orphan.kill('SIGKILL');
+  });
   const upDeadline = Date.now() + 2_000;
   while (!existsSync(`${socketPath}.up`)) {
     if (Date.now() > upDeadline) throw new Error('orphan socket fixture did not bind');
@@ -167,18 +163,18 @@ test('dead daemon with orphaned socket is recovered while preserving the lock in
   await new Promise((resolve) => orphan.once('exit', resolve));
   assert.equal(existsSync(socketPath), true, 'SIGKILL leaves orphaned Unix socket on disk');
 
-  await writeFile(lockPath, `broker pid=${orphan.pid ?? orphanedPid} socket=${socketPath}\n`);
+  await writeFile(lockPath, `broker pid=${orphan.pid ?? 999_999_123} socket=${socketPath}\n`);
   const beforeLock = await stat(lockPath);
 
   const result = await preflightCaptureHelper({ lockPath, socketPath, probeTimeoutMs: 1_000 });
   assert.equal(result.ok, true);
-  if (result.ok) assert.equal(result.state, 'recovered');
-  assert.equal(existsSync(socketPath), false, 'orphaned socket must be unlinked');
+  if (result.ok) assert.equal(result.state, 'clean');
+  assert.equal(existsSync(socketPath), true, 'preflight does not unlink sockets outside flock');
   const afterLock = await stat(lockPath);
   assert.equal(afterLock.ino, beforeLock.ino, 'lock file inode must never be unlinked');
 });
 
-test('stale idle broker daemon is safely recycled before recording starts', async (t) => {
+test('stale idle broker daemon is NOT killed and surfaces stale diagnostic', async (t) => {
   if (process.platform === 'win32') return t.skip('unix sockets');
   const dir = await mkdtemp(path.join(os.tmpdir(), 'ch-pre-idle-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -196,12 +192,41 @@ test('stale idle broker daemon is safely recycled before recording starts', asyn
     socketPath,
     maxDaemonAgeMs: 60 * 60_000,
     probeTimeoutMs: 1_000,
-    recycleTimeoutMs: 2_000,
-    recycleCommandMatch: /node/i,
   });
-  assert.equal(result.ok, true, JSON.stringify(result));
-  if (result.ok) assert.equal(result.state, 'recovered');
-  assert.equal(isPidAlive(broker.pid), false, 'idle stale daemon must be terminated cleanly');
+  assert.equal(result.ok, false, JSON.stringify(result));
+  if (!result.ok) {
+    assert.equal(result.code, 'capture_helper_stale_daemon');
+    assert.match(result.message, /0 active session/);
+  }
+  assert.equal(isPidAlive(broker.pid), true, 'preflight must never SIGTERM a live broker');
+});
+
+test('configured CAPTURE_HELPER_SOCKET is authoritative over a foreign marker socket', async (t) => {
+  if (process.platform === 'win32') return t.skip('unix sockets');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'ch-pre-auth-sock-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const lockPath = path.join(dir, 'ch.lock');
+  const foreignSocket = path.join(dir, 'foreign-a.sock');
+  const configuredSocket = path.join(dir, 'configured-b.sock');
+  const oldSec = Math.floor((Date.now() - 5 * 3600_000) / 1000);
+  const foreignBroker = await spawnBrokerFixture(t, foreignSocket, {
+    startedAtUnixSeconds: oldSec,
+    activeSessionCount: 0,
+  });
+  await writeFile(
+    lockPath,
+    `broker pid=${foreignBroker.pid} started=${oldSec} socket=${foreignSocket}\n`,
+  );
+
+  const result = await preflightCaptureHelper({
+    lockPath,
+    maxDaemonAgeMs: 60 * 60_000,
+    probeTimeoutMs: 500,
+    env: { ...process.env, CAPTURE_HELPER_SOCKET: configuredSocket },
+  });
+  assert.deepEqual(result, { ok: true, state: 'clean' });
+  assert.equal(isPidAlive(foreignBroker.pid), true, 'foreign broker on socket A must stay alive');
+  assert.equal(existsSync(foreignSocket), true, 'foreign socket A must not be unlinked');
 });
 
 test('stale broker with active foreign session is NOT killed and surfaces stale diagnostic', async (t) => {
@@ -222,7 +247,6 @@ test('stale broker with active foreign session is NOT killed and surfaces stale 
     socketPath,
     maxDaemonAgeMs: 60 * 60_000,
     probeTimeoutMs: 1_000,
-    recycleCommandMatch: /node/i,
   });
   assert.equal(result.ok, false);
   if (!result.ok) {
