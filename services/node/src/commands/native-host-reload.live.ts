@@ -7,6 +7,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -109,14 +110,14 @@ ${keys}<key>StandardOutPath</key><string>${path.join(fixture.cwd, 'daemon.log')}
 </dict></plist>
 `,
     );
+    // A cold tsx start of the daemon on a busy host outlasts the fixture's 12 s `until`.
     const daemon = async (notPid?: number) => {
-      let state: { pid: number; port: number } | undefined;
-      await until(() => {
-        if (!existsSync(stateFile)) return false;
-        state = JSON.parse(readFileSync(stateFile, 'utf8')) as { pid: number; port: number };
-        return state.pid !== notPid;
-      });
-      return state!;
+      for (const deadline = Date.now() + 60_000; Date.now() < deadline; await sleep(100)) {
+        if (!existsSync(stateFile)) continue;
+        const state = JSON.parse(readFileSync(stateFile, 'utf8')) as { pid: number; port: number };
+        if (state.pid !== notPid) return state;
+      }
+      throw new Error(`the daemon did not start within 60 s; see ${stateFile}`);
     };
     await mustExec('launchctl', ['bootstrap', domain, plist]);
     const first = await daemon();
