@@ -1,0 +1,1 @@
+- Improvement analysis of a pr-complete family now reads each run's Learnings v1 file as v1, curated with that run's id and domain library, instead of misreading the whole family as legacy text. Pre-v1 files still go through the classifier, and drafts made for another library stay on the card as holds.

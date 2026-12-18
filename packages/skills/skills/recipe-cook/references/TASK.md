@@ -123,35 +123,26 @@ It must include:
 - [ ] **13. Write the learning artifact** — write `artifacts/recipe-cook-learning.json` with evidence verdict and proposed next delta.
 - [ ] **14. Audit unresolved targets** — update `## Resolved vs Unresolved` and `## Recipe Coverage Audit` after validation evidence exists.
 - [ ] **15. Final completion gate** — reach the Success outcome only after recipe writing, rewritten TASK.md, validation evidence, learning artifact, and unresolved-target audit are all present.
-- [ ] **16. Write terminal signal** — write exactly one terminal `SIGNAL.json` based on the outcome matrix below.
+- [ ] **16. Mark the terminal state** — run exactly one terminal `./mark` command from the outcome matrix below. `mark` owns `SIGNAL.json`; never write it by hand. Without a `mark` helper, state the outcome and reason at the end of this file.
 
 ## Outcome Matrix
 
-Write `SIGNAL.json` only after step 15 is evaluated.
+Mark the terminal state only after step 15 is evaluated.
 
 - **Success**:
   - every required validation passed or was explicitly non-applicable by contract
   - no required proof target remains `UNRESOLVED`
-  - signal:
-    ```json
-    { "status": "complete", "outcome": "success" }
-    ```
+  - command: `./mark complete --mark-last`
 
 - **Blocked**:
   - a concrete environment/runtime/tooling blocker prevented required validation
   - or a proof target remains `UNRESOLVED` because a required live/runtime dependency was unavailable
-  - signal:
-    ```json
-    { "status": "blocked", "outcome": "partial", "reason": "<concrete blocker>" }
-    ```
+  - command: `./mark blocked --reason "<concrete blocker>"`
 
 - **Failed**:
   - a required validation actually ran and failed
   - or the recipe/proof contradicts the PR claim
-  - signal:
-    ```json
-    { "status": "failed", "outcome": "failure", "reason": "<concrete failure>" }
-    ```
+  - command: `./mark blocked --reason "failed: <concrete failure>"` (`mark` has no failure command; a failed run is never marked `complete`)
     In particular: if live validation proves a regression or contradiction, this is `failed`, not `complete`.
 
 ## Failure Conditions
@@ -165,7 +156,8 @@ Fail the cooking attempt if:
 - `artifacts/recipe-cook-learning.json` is missing
 - the agent stops after writing JSON with no validation evidence
 - the agent claims canonical success when every target is unresolved
-- `SIGNAL.json` reports `complete/success` while any required proof target is still `UNRESOLVED`
-- `SIGNAL.json` reports `complete/success` after a required validation actually failed
-- `SIGNAL.json` says complete before the checklist is actually complete
+- the run is marked `complete` while any required proof target is still `UNRESOLVED`
+- the run is marked `complete` after a required validation actually failed
+- the run is marked `complete` before the checklist is actually complete
+- `SIGNAL.json` is written by hand instead of through `./mark`
 - the cooking run edits `recipe-cook/SKILL.md`, `recipe-cook/references/TASK.md`, or `recipe-cook/repos/*.md`

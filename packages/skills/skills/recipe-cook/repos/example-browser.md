@@ -12,7 +12,7 @@ Use this overlay when the target project is a browser or web app and has no more
 Start with:
 
 ```bash
-rg --files | rg 'recipes?/.*\\.json$|validate-recipe\\.(js|mjs|cjs|ts)|playwright|cypress|vitest|agentic-toolkit\\.md'
+rg --files | rg 'recipes?/.*\.json$|validate-recipe\.(js|mjs|cjs|ts)|playwright|cypress|vitest|agentic-toolkit\.md'
 ```
 
 Then inspect package scripts for existing validation surfaces:
