@@ -1,0 +1,1 @@
+- Read and validate `privacy_tier` in `project.json`; an unknown value fails the project load.

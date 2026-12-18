@@ -237,6 +237,21 @@ Packs declare `hooks.auto_update` (e.g. `"bash scripts/auto-update.sh run"`). Wh
 - stdout is one JSON line (`enabled`, `lastResult`, `reason`, `exitCode`, `lastCheck`, `lastUpdate`, `lastFailure`, `before`, `after`, `log`); unknown fields and stderr are ignored.
 - A persisted maintenance guard holds dispatch admission across gateway restarts and adopts the outcome when the process group exits.
 
+## Privacy tier
+
+`project.json` MAY declare `privacy_tier`: `personal`, `employer` or `local`. It limits which providers a run can fall back to when its own provider is exhausted or unavailable.
+
+| Tier       | May fall back to                                                       | Never          |
+| ---------- | ---------------------------------------------------------------------- | -------------- |
+| `personal` | Other personal seats (Codex, Claude, Antigravity, Cursor), self-hosted | LiteLLM        |
+| `employer` | Self-hosted                                                            | Personal seats |
+| `local`    | Self-hosted                                                            | Anything else  |
+
+- The run waits on a card; nothing switches until an operator picks a target. The tier is read again at that moment.
+- `run.create` accepts `privacyTier` for one run. It can narrow the project tier, not widen it, and child runs inherit it.
+- The tier of the provider the run asked for counts too, so LiteLLM work stays off personal seats even with no tier set.
+- An unknown value fails the project load. The tier does not block the provider a run is first configured with.
+
 ## Proof evidence: transcript or visual
 
 The pack's `vars.pr_body_cmd` renders the PR body. With `farmslot recipe artifacts --format markdown --transcript`,

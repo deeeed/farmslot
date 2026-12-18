@@ -232,13 +232,13 @@ export interface RunCreateParams {
   reviewSequenceContext?: import('../contracts/index.js').ReviewRequestContext;
   /** Runner execution safety tier (ADR-023). Overrides runner/project defaults. */
   safetyTier?: import('../contracts/index.js').SafetyTier;
+  privacyTier?: import('../contracts/index.js').PrivacyTier;
   /** Deliberate one-dispatch pressure override. The gateway stamps the
    * authenticated principal into the audit record; execution recomputes the
    * decision and rejects the override when the pressure generation moved. */
   pressureOverride?: import('../contracts/index.js').PressureDispatchOverride;
-  /** Preview identity from the admitted decision the client rendered.
-   * Execution recomputes and rejects with PRESSURE_PREVIEW_STALE when the
-   * machine/generation no longer matches current evidence. */
+  /** Preview identity from the admitted decision the client rendered. Execution recomputes and
+   * rejects with PRESSURE_PREVIEW_STALE when machine/generation no longer match current evidence. */
   pressureAdmissionRef?: import('../contracts/index.js').PressureAdmissionReference;
   /**
    * Restrict FIND_SLOT (and any affinity reuse) to this set of slot IDs. The UI

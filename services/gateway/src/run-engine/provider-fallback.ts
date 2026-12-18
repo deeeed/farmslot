@@ -1,0 +1,208 @@
+/**
+ * Operator-approved fallback to another provider.
+ *
+ * When the configured provider is exhausted or down, this builds the targets the run's
+ * privacy tier allows and records the offer on the run. It never dispatches: only an
+ * operator's answer on the card does (`methods/run/decision-provider-fallback.ts`).
+ */
+import { randomUUID } from 'node:crypto';
+
+import {
+  type DecisionAction,
+  Events,
+  type PrivacyTierCheck,
+  type ProviderFallbackCause,
+  type ProviderFallbackDecisionPayload,
+  type ProviderFallbackReceipt,
+  type ProviderFallbackTarget,
+  type Run,
+  type RunDecision,
+  type RunProviderFallbackPayload,
+} from '@farmslot/protocol';
+
+import { loadSlotVars } from '../core/config.js';
+import { GatewayMethodError } from '../core/method-error.js';
+import { loadProjectConfig } from '../fleet/state.js';
+import {
+  dispatchProvider,
+  privacyAllowsTarget,
+  resolvePrivacyTier,
+  selectProviderFallbacks,
+} from '../runners/provider-account-select.js';
+import { collectProviderFallbackCandidates } from '../runners/provider-fallback-candidates.js';
+import { normalizeRunner } from '../runners/registry.js';
+import { getRun, updateRun } from '../runs/store.js';
+
+import * as methodPorts from './method-ports.js';
+
+export const PROVIDER_FALLBACK_REASON = 'provider_fallback';
+export const PROVIDER_FALLBACK_DECISION = `engine_${PROVIDER_FALLBACK_REASON}` as const;
+export const RETRY_PROVIDER_ACTION = 'retry-provider';
+
+type Emit = (event: string, payload: unknown) => void;
+
+export interface ProviderFallbackOffer {
+  actions: DecisionAction[];
+  payload: ProviderFallbackDecisionPayload;
+}
+
+function requestedProvider(run: Run): ProviderFallbackReceipt['requested'] {
+  const runner = normalizeRunner(run.metrics.runner);
+  const model = run.metrics.model ?? null;
+  return { runner, model, provider: dispatchProvider(runner, model).provider };
+}
+
+async function checkPrivacy(
+  run: Run,
+  requested: ProviderFallbackReceipt['requested'],
+): Promise<PrivacyTierCheck> {
+  const project = await loadProjectConfig(run.project, true);
+  return resolvePrivacyTier({
+    run: run.privacyTier,
+    project: project?.privacyTier,
+    projectReadable: project !== null,
+    requested,
+  });
+}
+
+/** Write a receipt onto the run, replacing the one with its id, and publish it. */
+export function saveFallbackReceipt(
+  runId: string,
+  receipt: ProviderFallbackReceipt,
+  emit: Emit,
+): void {
+  const others = (getRun(runId)?.providerFallbacks ?? []).filter(({ id }) => id !== receipt.id);
+  const run = updateRun(runId, { providerFallbacks: [...others, receipt] });
+  const event: RunProviderFallbackPayload = { runId, receipt };
+  emit(Events.RUN_PROVIDER_FALLBACK, event);
+  emit(Events.RUN_UPDATED, { run });
+}
+
+function resetCountdown(resetsAt: string, nowMs: number): string {
+  const minutes = Math.round((Date.parse(resetsAt) - nowMs) / 60_000);
+  if (minutes <= 0) return 'resets now';
+  const [days, hours] = [Math.floor(minutes / 1440), Math.floor((minutes % 1440) / 60)];
+  if (days) return `resets in ${days}d ${hours}h`;
+  return hours ? `resets in ${hours}h ${minutes % 60}m` : `resets in ${minutes}m`;
+}
+
+export function describeFallbackTarget(target: ProviderFallbackTarget, nowMs: number): string {
+  if (target.tier !== 'personal') return `${target.tier} provider, no subscription quota`;
+  const seat = target.accountLabel ? `seat ${target.accountLabel}` : 'current seat';
+  const remaining = target.quota?.remainingPercent;
+  if (remaining === null || remaining === undefined) return `${seat}, quota not reported`;
+  const reset = target.quota?.resetsAt ? `, ${resetCountdown(target.quota.resetsAt, nowMs)}` : '';
+  return `${seat}, ${Math.round(remaining)}% left${reset}`;
+}
+
+function fallbackActions(
+  targets: readonly ProviderFallbackTarget[],
+  nowMs: number,
+): DecisionAction[] {
+  return targets.map((target) => ({
+    id: target.id,
+    label: `Use ${target.model ?? target.runner}${target.tier === 'local' ? ' (local)' : ''}`,
+    style: 'secondary' as const,
+    description: `${target.runner} · ${describeFallbackTarget(target, nowMs)}`,
+  }));
+}
+
+/**
+ * Work out and record what the operator may switch to. Null when nothing is allowed; the
+ * receipt then says why. Eval trials and workspace reviews keep their provider by design.
+ */
+export async function offerProviderFallback(
+  input: { runId: string; step: string; cause: ProviderFallbackCause; detail: string },
+  emit: Emit,
+): Promise<ProviderFallbackOffer | null> {
+  const run = getRun(input.runId);
+  if (!run?.slotId || run.engineState?.evalExperiment || run.reviewWorkspaceTarget) return null;
+  const generation = run.engineState?.generation ?? 0;
+  const requested = requestedProvider(run);
+  const { machine } = await loadSlotVars(run.slotId);
+  const [privacy, snapshot] = await Promise.all([
+    checkPrivacy(run, requested),
+    methodPorts.providerAccountsSnapshot({ machines: [machine], forceRefresh: true }),
+  ]);
+  const { allowed, refused } = selectProviderFallbacks({
+    privacy,
+    requested,
+    candidates: collectProviderFallbackCandidates({
+      machine,
+      transport: run.transport ?? 'tmux',
+      requestedRunner: requested.runner,
+      snapshot: snapshot.machines.find((entry) => entry.machine === machine),
+    }),
+  });
+  // The probe can take seconds; a run the operator moved meanwhile gets no card from here.
+  if ((getRun(input.runId)?.engineState?.generation ?? 0) !== generation) return null;
+  const receipt: ProviderFallbackReceipt = {
+    id: randomUUID(),
+    createdAt: new Date().toISOString(),
+    step: input.step,
+    cause: input.cause,
+    detail: input.detail,
+    requested,
+    privacy,
+    candidates: allowed,
+    refused,
+    outcome: allowed.length ? 'pending' : 'no_target',
+  };
+  saveFallbackReceipt(input.runId, receipt, emit);
+  if (!allowed.length) return null;
+  return {
+    actions: fallbackActions(allowed, Date.now()),
+    payload: {
+      kind: 'provider_fallback',
+      receiptId: receipt.id,
+      requested,
+      cause: input.cause,
+      privacy,
+      targets: allowed,
+    },
+  };
+}
+
+/**
+ * A broken offer must not hide the provider failure that led here: the caller still reports
+ * that failure, so the run ends or waits exactly as it would with no fallback.
+ */
+export async function tryOfferProviderFallback(
+  input: Parameters<typeof offerProviderFallback>[0],
+  emit: Emit,
+): Promise<ProviderFallbackOffer | null> {
+  try {
+    return await offerProviderFallback(input, emit);
+  } catch (error) {
+    console.error(
+      `[provider-fallback] run ${input.runId.slice(0, 8)}: could not build fallback targets: ${(error as Error).message}`,
+    );
+    return null;
+  }
+}
+
+/** The fallback target a card action names, if it names one. */
+export function fallbackTargetForAction(
+  decision: Pick<RunDecision, 'payload'> | undefined,
+  actionId: string,
+): ProviderFallbackTarget | undefined {
+  return decision?.payload?.kind === 'provider_fallback'
+    ? decision.payload.targets.find((target) => target.id === actionId)
+    : undefined;
+}
+
+/** Re-check an approved target against the tiers as they are now, before anything commits. */
+export async function assertFallbackStillAllowed(
+  run: Run,
+  decision: Pick<RunDecision, 'payload'>,
+  actionId: string,
+): Promise<void> {
+  const target = fallbackTargetForAction(decision, actionId);
+  if (!target || decision.payload?.kind !== 'provider_fallback') return;
+  const privacy = await checkPrivacy(run, decision.payload.requested);
+  if (privacyAllowsTarget(privacy, target)) return;
+  throw new GatewayMethodError(
+    'INVALID_STATE',
+    `The privacy tier no longer allows ${target.provider} for this run. Choose another target or cancel.`,
+  );
+}

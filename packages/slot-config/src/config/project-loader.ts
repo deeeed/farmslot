@@ -4,6 +4,7 @@ import {
   deepFreeze,
   isValidDomainName,
   normalizeProjectWorkflowDefaults,
+  parsePrivacyTier,
   type ProjectConfig,
   validateQaConfig,
 } from '@farmslot/protocol';
@@ -74,6 +75,7 @@ function validateProjectConfigSections(
   validateAutoRecoveryConfig(projectJson, projectConfig);
   validateBacklogConfig(projectJson, projectConfig);
   normalizeRawSlotSelection(projectJson.slot_selection, projectConfig);
+  parsePrivacyTier(projectJson.privacy_tier, `${projectConfig}: privacy_tier`);
   validateRoadmapConfig(projectJson, projectConfig);
   const debrief = normalizeRawProjectDebrief(projectJson.debrief, projectConfig);
   validateScriptedConfig(projectJson, projectConfig);

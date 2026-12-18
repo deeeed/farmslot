@@ -1,0 +1,3 @@
+- When a run's provider is exhausted or down, show an operator card with the fallback targets its privacy tier allows, their remaining quota and reset time. Nothing switches until the operator picks one.
+- Employer work can fall back to self-hosted models and never to personal seats; personal work never reaches LiteLLM. The tier is checked again when the card is answered.
+- Record the requested provider, tier check, offered and refused targets and the operator's answer on the run and its dispatch step.

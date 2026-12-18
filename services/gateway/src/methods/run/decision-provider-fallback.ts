@@ -1,0 +1,146 @@
+// Applies the operator's answer on a provider fallback card.
+import {
+  Events,
+  isTerminalRunStatus,
+  PipelineSteps,
+  type ProviderFallbackReceipt,
+  type RunDecision,
+  type RunResolveDecisionParams,
+} from '@farmslot/protocol';
+
+import { pendingDecisionForRun } from '../../run-engine/decision-projection.js';
+import { resolveEngineDecision } from '../../run-engine/engine-decisions.js';
+import {
+  fallbackTargetForAction,
+  PROVIDER_FALLBACK_DECISION,
+  RETRY_PROVIDER_ACTION,
+  saveFallbackReceipt,
+} from '../../run-engine/provider-fallback.js';
+import { resolveMonitorDecision } from '../../run-engine/run-monitor.js';
+import { CANCEL_RUN_ACTION } from '../../run-engine/worker-left-running.js';
+import { getRun, updateRun } from '../../runs/store.js';
+
+import type { RunEmit } from './create-types.js';
+import type { RunResolveDecisionDependencies } from './decision-types.js';
+import { runCancel } from './lifecycle-control.js';
+import { runReplayStep } from './replay-step.js';
+
+function answerReceipt(
+  card: RunDecision,
+  params: RunResolveDecisionParams,
+  outcome: ProviderFallbackReceipt['outcome'],
+  emit: RunEmit,
+): ProviderFallbackReceipt | undefined {
+  const payload = card.payload?.kind === 'provider_fallback' ? card.payload : undefined;
+  const receipt = getRun(params.runId)?.providerFallbacks?.find(
+    ({ id }) => id === payload?.receiptId,
+  );
+  if (!receipt) return undefined;
+  const target = fallbackTargetForAction(card, params.actionId);
+  saveFallbackReceipt(
+    params.runId,
+    {
+      ...receipt,
+      outcome,
+      decisionId: card.id,
+      answer: {
+        actionId: params.actionId,
+        principalId: card.resolvedByPrincipalId ?? 'system',
+        at: card.resolvedAt ?? new Date().toISOString(),
+        ...(target ? { target } : {}),
+      },
+    },
+    emit,
+  );
+  return receipt;
+}
+
+/** Put a refused answer's card and receipt back, unless the run has moved on without them. */
+function reopenCard(
+  card: RunDecision,
+  receipt: ProviderFallbackReceipt | undefined,
+  runId: string,
+  message: string,
+  emit: RunEmit,
+): void {
+  const current = getRun(runId);
+  if (
+    !current ||
+    isTerminalRunStatus(current.status) ||
+    !current.decisions.some(({ id }) => id === card.id)
+  )
+    return;
+  const reopened = { ...card, resolvedAt: undefined, resolvedAction: undefined };
+  if (receipt) saveFallbackReceipt(runId, receipt, emit);
+  const run = updateRun(runId, {
+    error: `Provider switch was refused: ${message}`,
+    decisions: current.decisions.map((entry) => (entry.id === card.id ? reopened : entry)),
+  });
+  emit(Events.RUN_DECISION_NEW, {
+    runId,
+    decision: pendingDecisionForRun(run, reopened),
+    slotId: run.slotId,
+  });
+  emit(Events.RUN_UPDATED, { run });
+}
+
+/**
+ * True when this answer is handled here. The replay or cancel runs first: it fences the run,
+ * so the step waiting on the card ends without settling anything.
+ */
+export function continueProviderFallbackDecision(
+  card: RunDecision | undefined,
+  params: RunResolveDecisionParams,
+  emit: RunEmit,
+  dependencies: RunResolveDecisionDependencies,
+): boolean {
+  if (card?.payload?.kind !== 'provider_fallback') return false;
+  const target = fallbackTargetForAction(card, params.actionId);
+  const dispatchCard = card.type === PROVIDER_FALLBACK_DECISION;
+  if (!target && !dispatchCard) {
+    // The monitor owns Continue and Abort on its own card.
+    answerReceipt(card, params, 'declined', emit);
+    return false;
+  }
+  const cancels = params.actionId === CANCEL_RUN_ACTION;
+  if (!target && !cancels && params.actionId !== RETRY_PROVIDER_ACTION) return false;
+  const receipt = answerReceipt(
+    card,
+    params,
+    target ? 'approved' : cancels ? 'declined' : 'retried',
+    emit,
+  );
+  const apply = async (): Promise<void> => {
+    if (cancels) {
+      await (dependencies.cancelRun ?? runCancel)({
+        runId: params.runId,
+        reason: 'Cancelled by the operator after its provider became unavailable',
+      });
+      return;
+    }
+    await (dependencies.replayStep ?? runReplayStep)(
+      {
+        runId: params.runId,
+        stepName: PipelineSteps.DISPATCH,
+        triggeredBy: 'operator',
+        ...(target
+          ? { runner: target.runner, ...(target.model ? { model: target.model } : {}) }
+          : {}),
+      },
+      emit,
+    );
+  };
+  void apply()
+    .then(() => {
+      resolveEngineDecision(params.decisionId, params.actionId);
+      resolveMonitorDecision(params.decisionId, params.actionId);
+    })
+    .catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn(
+        `[run] provider fallback answer on ${params.runId.slice(0, 8)} was refused: ${message}`,
+      );
+      reopenCard(card, receipt, params.runId, message, emit);
+    });
+  return true;
+}

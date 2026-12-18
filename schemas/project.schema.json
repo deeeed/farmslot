@@ -456,6 +456,7 @@
       "description": "Template for the idle git branch on linked worktrees (ADR-042). Expanded with slot hook variables such as {{session}}. When omitted on linked worktrees, the gateway derives wt/{{session}}.",
       "examples": ["wt/{{session}}"]
     },
+    "privacy_tier": { "enum": ["personal", "employer", "local"] },
     "slot_selection": {
       "type": "object",
       "description": "Automatic slot selection policy (ADR-054 amendment 2026-10-31). Explicit slots and one-slot operator allowlists are exempt.",

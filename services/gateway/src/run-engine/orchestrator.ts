@@ -108,7 +108,7 @@ import { buildCIWatchChainedRunParams } from './ci-watch-chain.js';
 import { executeCIWatchStep } from './ci-watch-step.js';
 import { latestResolvedHumanGateDecision, requiresCollisionPrecheck } from './decision-replay.js';
 import { DeferredSlotReleases } from './deferred-slot-release.js';
-import { executeDispatchStep, executePrepareStep } from './dispatch-lifecycle-steps.js';
+import { executePrepareStep } from './dispatch-lifecycle-steps.js';
 import {
   buildDispatchPreviewParamsForRun,
   determineSelectionMethodForRun,
@@ -116,6 +116,7 @@ import {
   resolveCIWatchTerminalPatch,
   resolveRunDispatchRunnerModel,
 } from './dispatch-policy.js';
+import { executeDispatchWithProviderFallback } from './dispatch-provider-fallback.js';
 import { withStepDrainAdmission } from './drain-admission.js';
 import {
   createEngineDecision,
@@ -1993,7 +1994,7 @@ async function executeSourcedStep(
         stepPartialIO,
       });
     case S.DISPATCH:
-      return executeDispatchStep(runId, {
+      return executeDispatchWithProviderFallback(runId, generation, broadcastFn, {
         stepPartialIO,
         blockedRunError: (message, reason) => new BlockedRunError(message, reason),
       });

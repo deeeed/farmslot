@@ -17,6 +17,7 @@ import {
   isScriptedCommandRuntime,
   normalizeProjectPRRepairGuardrails,
   normalizeProjectWorkflowDefaults,
+  parsePrivacyTier,
   parseProjectVisualClaimReviewPolicy,
   type PoolConfig,
   type ProjectConfig,
@@ -1616,6 +1617,7 @@ export async function loadProjectConfigs(strictRead = false): Promise<ProjectCon
           slotTrackingBranch:
             typeof raw.slot_tracking_branch === 'string' ? raw.slot_tracking_branch : undefined,
           ...(slotSelection ? { slotSelection } : {}),
+          privacyTier: parsePrivacyTier(raw.privacy_tier, `${configPath}: privacy_tier`),
           worktreeBase: typeof raw.worktree_base === 'string' ? raw.worktree_base : undefined,
           apps: Array.isArray(raw.apps)
             ? raw.apps.filter(

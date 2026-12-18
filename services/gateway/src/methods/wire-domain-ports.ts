@@ -108,6 +108,10 @@ export function wireGatewayDomainPorts(): void {
         const { releaseCompletedRunSlot } = await import('./run/lifecycle-control.js');
         return releaseCompletedRunSlot(run);
       },
+      providerAccountsSnapshot: async (params) => {
+        const { providerAccountsSnapshot } = await import('./provider-accounts.js');
+        return providerAccountsSnapshot(params);
+      },
     },
     { onlyIfUnset: true },
   );

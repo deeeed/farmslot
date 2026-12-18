@@ -607,6 +607,7 @@ Source: `packages/protocol/src/rpc/slot.ts`
 | `run.decision.updated`          | run       | Run Decision Updated gateway event.          |
 | `run.deleted`                   | run       | Run Deleted gateway event.                   |
 | `run.improvement.failed`        | run       | Run Improvement Failed gateway event.        |
+| `run.provider.fallback`         | run       | Run Provider Fallback gateway event.         |
 | `run.step.completed`            | run       | Run Step Completed gateway event.            |
 | `run.updated`                   | run       | Run Updated gateway event.                   |
 | `runtime.capability.lifecycle`  | runtime   | Runtime Capability Lifecycle gateway event.  |

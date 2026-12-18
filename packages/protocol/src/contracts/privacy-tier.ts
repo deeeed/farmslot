@@ -1,0 +1,105 @@
+/**
+ * Who may see a run's prompts and code. A tier names both where the work belongs
+ * (project/run) and who operates a provider, so one matrix decides every fallback.
+ */
+export const PRIVACY_TIERS = ['personal', 'employer', 'local'] as const;
+export type PrivacyTier = (typeof PRIVACY_TIERS)[number];
+
+/** Provider tiers each work tier may fall back to. Anything absent is refused. */
+const ALLOWED_FALLBACK_TIERS: Readonly<Record<PrivacyTier, readonly PrivacyTier[]>> = {
+  personal: ['personal', 'local'],
+  employer: ['employer', 'local'],
+  local: ['local'],
+};
+
+export function isPrivacyTier(value: unknown): value is PrivacyTier {
+  return PRIVACY_TIERS.some((tier) => tier === value);
+}
+
+/** Absent stays absent; any other value, null included, must be a known tier. */
+export function parsePrivacyTier(value: unknown, label = 'privacyTier'): PrivacyTier | undefined {
+  if (value === undefined) return undefined;
+  if (!isPrivacyTier(value))
+    throw new Error(`${label} must be one of: ${PRIVACY_TIERS.join(', ')}`);
+  return value;
+}
+
+/** An unknown source or target is never allowed. */
+export function privacyTierAllows(
+  source: PrivacyTier | undefined,
+  target: PrivacyTier | undefined,
+): boolean {
+  return Boolean(source && target && ALLOWED_FALLBACK_TIERS[source].includes(target));
+}
+
+/** Live remaining quota of a personal seat, when its provider reports one. */
+export interface ProviderFallbackQuota {
+  remainingPercent: number | null;
+  /** When the tightest window refills. */
+  resetsAt: string | null;
+  checkedAt: string | null;
+}
+
+export interface ProviderFallbackTarget {
+  /** Card action id; stable for one runner and model. */
+  id: string;
+  runner: string;
+  model: string | null;
+  /** Provider operating the model, e.g. `codex`, `litellm`, `localsparks`. */
+  provider: string;
+  tier: PrivacyTier;
+  /** Seat the quota was read from; dispatch makes the final seat choice. */
+  accountLabel?: string;
+  quota?: ProviderFallbackQuota;
+}
+
+/** Where the effective tiers came from. Every known constraint must allow a target. */
+export interface PrivacyTierCheck {
+  run: PrivacyTier | null;
+  project: PrivacyTier | null;
+  requestedProvider: PrivacyTier | null;
+  /** `unknown` means no tier was known, so nothing was offered. */
+  outcome: 'resolved' | 'unknown';
+}
+
+export interface ProviderFallbackRequest {
+  runner: string;
+  model: string | null;
+  provider: string | null;
+}
+
+/** Carried by the decision card so clients can show targets without parsing text. */
+export interface ProviderFallbackDecisionPayload {
+  kind: 'provider_fallback';
+  receiptId: string;
+  requested: ProviderFallbackRequest;
+  cause: ProviderFallbackCause;
+  privacy: PrivacyTierCheck;
+  targets: ProviderFallbackTarget[];
+}
+
+export type ProviderFallbackCause = 'usage_limit' | 'runner_unavailable';
+
+/** Durable audit of one fallback offer. Kept on the run, so a dispatch replay cannot drop it. */
+export interface ProviderFallbackReceipt {
+  id: string;
+  createdAt: string;
+  step: string;
+  cause: ProviderFallbackCause;
+  detail: string;
+  requested: ProviderFallbackRequest;
+  privacy: PrivacyTierCheck;
+  candidates: ProviderFallbackTarget[];
+  /** Providers the tier check removed. */
+  refused: Array<{ provider: string; tier: PrivacyTier | null }>;
+  outcome: 'pending' | 'no_target' | 'approved' | 'retried' | 'declined';
+  decisionId?: string;
+  /** Operator answer. `target` is set only when a fallback was approved. */
+  answer?: { actionId: string; principalId: string; at: string; target?: ProviderFallbackTarget };
+}
+
+/** `run.provider.fallback`: the receipt as it stands after an offer or an operator answer. */
+export interface RunProviderFallbackPayload {
+  runId: string;
+  receipt: ProviderFallbackReceipt;
+}
