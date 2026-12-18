@@ -73,7 +73,10 @@ export class WorkGraphGoalBar extends LitElement {
   }
 
   private async mutate<T extends { graph: WorkGraphProjection }>(
-    method: string,
+    method:
+      | typeof Methods.WORK_GRAPH_GOAL_CONFIGURE
+      | typeof Methods.WORK_GRAPH_GOAL_ACTIVATE
+      | typeof Methods.WORK_GRAPH_PAUSE,
     params: object,
     notice: string,
     digest?: (result: T) => string,
