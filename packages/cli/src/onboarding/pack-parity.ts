@@ -517,3 +517,37 @@ export async function packParitySection(
   }
   return { section: { title, checks }, reports };
 }
+
+export interface PackParityVisibilityOptions {
+  /** Include maintainer-only advisory Pack parity checks in human doctor sections. */
+  includePackParity?: boolean;
+  /** Environment override for doctor visibility flags (defaults to process.env). */
+  env?: NodeJS.ProcessEnv;
+}
+
+/**
+ * Maintainer-only advisory Pack parity output is hidden in default engineer doctor runs
+ * unless requested explicitly via options or FARMSLOT_DOCTOR_PACK_PARITY=1 /
+ * FARMSLOT_DOCTOR_VERBOSE=1.
+ */
+export function includePackParityInDoctor(options?: PackParityVisibilityOptions): boolean {
+  if (options?.includePackParity !== undefined) return options.includePackParity;
+  const env = options?.env ?? process.env;
+  return env.FARMSLOT_DOCTOR_PACK_PARITY === '1' || env.FARMSLOT_DOCTOR_VERBOSE === '1';
+}
+
+/**
+ * Filter a Pack parity section for default engineer doctor output: hides maintainer-only
+ * advisory parity rows while keeping hard failures (such as ambiguous execution templates
+ * or malformed pool.env). Returns null when nothing remains to display.
+ */
+export function filterPackParitySection(
+  section: DoctorSection,
+  options?: boolean | PackParityVisibilityOptions,
+): DoctorSection | null {
+  const includeAdvisory =
+    typeof options === 'boolean' ? options : includePackParityInDoctor(options);
+  if (includeAdvisory) return section;
+  const failures = section.checks.filter((check) => !check.ok);
+  return failures.length > 0 ? { title: section.title, checks: failures } : null;
+}

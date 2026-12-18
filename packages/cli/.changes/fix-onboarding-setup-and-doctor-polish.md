@@ -1,0 +1,2 @@
+- Skip misleading "not built" source-build warnings in `farmslot doctor` when running from a packaged or hosted install without local monorepo sources, while preserving stale and missing build detection in source checkouts.
+- Hide maintainer-only advisory "Pack parity" rows from default `farmslot doctor` output while keeping hard template/pool failures visible, preserving `packParity` in `--json`, and allowing opt-in via `FARMSLOT_DOCTOR_PACK_PARITY=1` or `FARMSLOT_DOCTOR_VERBOSE=1`.

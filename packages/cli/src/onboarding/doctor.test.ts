@@ -14,6 +14,7 @@ import {
   poolSection,
   prodRuntimeSection,
   readinessSection,
+  runDoctor,
 } from './doctor.js';
 import { readPool } from './pool-config.js';
 import { workspaceAt, type WorkspaceState } from './workspace.js';
@@ -356,4 +357,135 @@ test('doctor diagnoses local GitHub owner mappings, active gh disagreements, mis
   const invalid = githubAccountsSection(projectsDir, { env });
   assert.equal(invalid.checks[0]?.ok, false);
   assert.ok(!String(invalid.checks[0]?.detail).includes(secret));
+});
+
+test('doctor quiets "not built" warnings on packaged/hosted installs without local source trees', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'prod-runtime-packaged-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const home = join(root, 'home');
+  const launchd = fakeLaunchd(t);
+
+  // Pure packaged/hosted install: no services/*/src and no apps/command-center/ui/src.
+  const packaged = await prodRuntimeSection(root, home, launchd.host);
+  assert.equal(packaged.title, 'Prod runtime');
+  assert.ok(
+    packaged.checks.every((check) => check.ok && !check.warn),
+    'packaged/hosted install emits zero build warnings',
+  );
+  assert.ok(
+    packaged.checks.every((check) => !String(check.detail ?? '').includes('not built')),
+    'packaged/hosted install never reports "not built"',
+  );
+  const runtimeCheck = packaged.checks.find((check) => check.name === 'runtime build');
+  assert.equal(runtimeCheck?.ok, true);
+  assert.match(String(runtimeCheck?.detail), /packaged\/hosted install/);
+
+  // Packaged prebuilt dist without local source files reports (packaged) without warning.
+  mkdirSync(join(root, 'services', 'gateway', 'dist'), { recursive: true });
+  writeFileSync(join(root, 'services', 'gateway', 'dist', 'index.js'), 'export {};\n');
+  const withPrebuilt = await prodRuntimeSection(root, home, launchd.host);
+  const gwCheck = withPrebuilt.checks.find((check) => check.name === 'compiled gateway');
+  assert.equal(gwCheck?.ok, true);
+  assert.equal(gwCheck?.warn, undefined);
+  assert.match(String(gwCheck?.detail), /\(packaged\)$/);
+  assert.equal(
+    withPrebuilt.checks.find((check) => check.name === 'Command Center UI'),
+    undefined,
+  );
+});
+
+test('doctor keeps source-build checks for services present while omitting absent hosted UI sources', async (t) => {
+  const checkout = fixtureCheckout(t);
+  rmSync(join(checkout.root, 'apps', 'command-center', 'ui'), { recursive: true, force: true });
+  const home = join(checkout.root, 'home');
+  const launchd = fakeLaunchd(t);
+
+  const section = await prodRuntimeSection(checkout.root, home, launchd.host);
+  const byName = new Map(section.checks.map((check) => [check.name, check]));
+  assert.equal(byName.get('compiled gateway')?.warn, true);
+  assert.match(String(byName.get('compiled gateway')?.detail), /not built/);
+  assert.equal(byName.get('compiled node')?.warn, true);
+  assert.match(String(byName.get('compiled node')?.detail), /not built/);
+  assert.equal(byName.has('Command Center UI'), false);
+});
+
+test('runDoctor hides advisory Pack parity by default while preserving structured packParity, hard failures, and opt-in output', async (t) => {
+  const wsRoot = mkdtempSync(join(tmpdir(), 'doctor-pack-parity-'));
+  t.after(() => rmSync(wsRoot, { recursive: true, force: true }));
+  const ws = workspaceAt(wsRoot);
+  const home = join(wsRoot, 'home');
+  mkdirSync(join(ws.farmslotDir, 'projects', 'sample-farm'), { recursive: true });
+  mkdirSync(join(ws.farmslotDir, 'pool'), { recursive: true });
+  mkdirSync(home, { recursive: true });
+  writeFileSync(
+    join(ws.farmslotDir, 'projects', 'sample-farm', 'project.json'),
+    JSON.stringify({ name: 'sample-farm' }),
+  );
+  // Isolate PATH and FARMSLOT_HOME so real runDoctor stays fast (<1s) without probing host tools/gateways.
+  const prevPath = process.env.PATH;
+  const prevHome = process.env.FARMSLOT_HOME;
+  const prevParity = process.env.FARMSLOT_DOCTOR_PACK_PARITY;
+  const prevVerbose = process.env.FARMSLOT_DOCTOR_VERBOSE;
+  process.env.PATH = '';
+  process.env.FARMSLOT_HOME = home;
+  delete process.env.FARMSLOT_DOCTOR_PACK_PARITY;
+  delete process.env.FARMSLOT_DOCTOR_VERBOSE;
+  t.after(() => {
+    if (prevPath === undefined) delete process.env.PATH;
+    else process.env.PATH = prevPath;
+    if (prevHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = prevHome;
+    if (prevParity === undefined) delete process.env.FARMSLOT_DOCTOR_PACK_PARITY;
+    else process.env.FARMSLOT_DOCTOR_PACK_PARITY = prevParity;
+    if (prevVerbose === undefined) delete process.env.FARMSLOT_DOCTOR_VERBOSE;
+    else process.env.FARMSLOT_DOCTOR_VERBOSE = prevVerbose;
+  });
+
+  const env: NodeJS.ProcessEnv = { ...process.env, FARMSLOT_HOME: home };
+  const defaultReport = await runDoctor(ws, { env });
+  assert.equal(
+    defaultReport.sections.some((section) => section.title === 'Pack parity'),
+    false,
+    'default doctor omits maintainer-only advisory Pack parity section',
+  );
+  assert.equal(defaultReport.packParity.length, 1);
+  assert.equal(defaultReport.packParity[0]?.project, 'sample-farm');
+
+  const explicitReport = await runDoctor(ws, { env, includePackParity: true });
+  const explicitSection = explicitReport.sections.find(
+    (section) => section.title === 'Pack parity',
+  );
+  assert.ok(explicitSection, 'explicit includePackParity shows Pack parity section');
+  assert.match(String(explicitSection?.checks[0]?.detail), /parity/);
+
+  const envOptIn = await runDoctor(ws, {
+    env: { ...env, FARMSLOT_DOCTOR_PACK_PARITY: '1' },
+  });
+  assert.ok(
+    envOptIn.sections.some((section) => section.title === 'Pack parity'),
+    'FARMSLOT_DOCTOR_PACK_PARITY=1 shows Pack parity section',
+  );
+
+  // Hard failure (ambiguous execution templates) still surfaces in default doctor and fails report.ok.
+  mkdirSync(join(ws.farmslotDir, 'projects', 'ambiguous-farm', 'templates', 'worker'), {
+    recursive: true,
+  });
+  writeFileSync(
+    join(ws.farmslotDir, 'projects', 'ambiguous-farm', 'project.json'),
+    JSON.stringify({ name: 'ambiguous-farm', execution_templates: { sources: [], defaults: [] } }),
+  );
+  writeFileSync(
+    join(ws.farmslotDir, 'projects', 'ambiguous-farm', 'templates', 'worker', 'dev.md'),
+    '# dev\n',
+  );
+  writeFileSync(
+    join(ws.farmslotDir, 'projects', 'ambiguous-farm', 'templates', 'worker', 'dev-interactive.md'),
+    '# dev interactive\n',
+  );
+  const failingReport = await runDoctor(ws, { env });
+  const failingParity = failingReport.sections.find((section) => section.title === 'Pack parity');
+  assert.equal(failingReport.ok, false);
+  assert.equal(failingParity?.checks.length, 1);
+  assert.equal(failingParity?.checks[0]?.name, 'ambiguous-farm execution templates');
+  assert.equal(failingParity?.checks[0]?.ok, false);
 });

@@ -24,7 +24,12 @@ import {
   SourceVolumeMissing,
 } from '@farmslot/slot-config/sources';
 
-import { evaluatePackParity, packParitySection } from './pack-parity.js';
+import {
+  evaluatePackParity,
+  filterPackParitySection,
+  includePackParityInDoctor,
+  packParitySection,
+} from './pack-parity.js';
 import { gatewayTemplateSourceEnv } from './pack-template-ambiguities.js';
 
 const PROJECTS_DIR = join(import.meta.dirname, '../../../../projects');
@@ -668,4 +673,53 @@ test('template ambiguity is checked only on the platforms a pack declares', asyn
   );
   // Without declared platforms every named platform is still checked.
   assert.deepEqual(androidAmbiguity(pack('open-farm'), 'open-farm'), ambiguous);
+});
+
+test('filterPackParitySection hides advisory parity noise by default, keeps hard failures, and shows all in maintainer mode', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'pack-parity-filter-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writePack(root, 'advisory-farm', {
+    'project.json': JSON.stringify({ name: 'advisory-farm' }),
+  });
+  const advisoryOnly = await packParitySection(root);
+  assert.equal(filterPackParitySection(advisoryOnly.section, { env: {} }), null);
+  assert.deepEqual(
+    filterPackParitySection(advisoryOnly.section, { includePackParity: true }),
+    advisoryOnly.section,
+  );
+  assert.deepEqual(
+    filterPackParitySection(advisoryOnly.section, { env: { FARMSLOT_DOCTOR_PACK_PARITY: '1' } }),
+    advisoryOnly.section,
+  );
+  assert.deepEqual(
+    filterPackParitySection(advisoryOnly.section, { env: { FARMSLOT_DOCTOR_VERBOSE: '1' } }),
+    advisoryOnly.section,
+  );
+
+  // Hard failure (ambiguous execution templates) survives default filtering while advisory rows stay hidden.
+  writePack(root, 'ambiguous-farm', {
+    'project.json': JSON.stringify({
+      name: 'ambiguous-farm',
+      execution_templates: { sources: [], defaults: [] },
+    }),
+    'templates/worker/dev.md': '# dev\n',
+    'templates/worker/dev-interactive.md': '# dev interactive\n',
+  });
+  const withFailure = await packParitySection(root);
+  const filtered = filterPackParitySection(withFailure.section, { env: {} });
+  assert.equal(filtered?.title, 'Pack parity');
+  assert.equal(filtered?.checks.length, 1);
+  assert.equal(filtered?.checks[0]?.name, 'ambiguous-farm execution templates');
+  assert.equal(filtered?.checks[0]?.ok, false);
+
+  assert.equal(includePackParityInDoctor({ env: {} }), false);
+  assert.equal(includePackParityInDoctor({ env: { FARMSLOT_DOCTOR_PACK_PARITY: '1' } }), true);
+  assert.equal(includePackParityInDoctor({ env: { FARMSLOT_DOCTOR_VERBOSE: '1' } }), true);
+  assert.equal(
+    includePackParityInDoctor({
+      includePackParity: false,
+      env: { FARMSLOT_DOCTOR_PACK_PARITY: '1' },
+    }),
+    false,
+  );
 });

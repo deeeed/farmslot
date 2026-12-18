@@ -1,0 +1,1 @@
+- Replace personal repo install and dev-script hints on the Hosted Command Center first-connection screen with neutral team-setup, `farmslot up`, `farmslot doctor`, and gateway URL/token connect instructions.
