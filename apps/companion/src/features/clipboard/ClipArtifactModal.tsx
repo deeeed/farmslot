@@ -112,6 +112,9 @@ export function ClipArtifactModal({
           />
         ) : contentUrl ? (
           <WebView
+            // A same-slug republish keeps the URL; WebView skips same-URL loads, so a new
+            // revision remounts it and the body advances with the header.
+            key={clip.artifact.sha256}
             testID="clip-artifact-webview"
             source={hasHeaders ? { uri: contentUrl, headers: authHeaders } : { uri: contentUrl }}
             originWhitelist={['*']}

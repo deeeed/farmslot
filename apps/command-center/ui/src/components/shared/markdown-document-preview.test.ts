@@ -37,8 +37,8 @@ function clickHandlers(value: unknown, out: Array<() => void> = []): Array<() =>
   return out;
 }
 
-// DOMPurify needs a DOM and leaves `sanitize` undefined in node (see utils/markdown.test.ts);
-// the identity stands in so the chat renderer's own escaping is what these assertions see.
+// DOMPurify needs a DOM and leaves `sanitize` undefined in node (see utils/markdown.test.ts).
+// The identity only lets the always-mounted rendered view build; sanitizing is proven over CDP.
 assert.equal(DOMPurify.isSupported, false);
 Reflect.set(DOMPurify, 'sanitize', (value: string) => value);
 
@@ -51,7 +51,7 @@ function hiddenFlags(markup: string) {
   return { rendered: flag('rendered-body'), raw: flag('raw-body') };
 }
 
-test('both views stay mounted; the toggle only hides one, so rendered DOM state survives Raw', () => {
+test('both views stay mounted and the toggle only flips their hidden bindings', () => {
   const render = (view: MarkdownDocumentView) =>
     flatten(
       renderMarkdownDocument({
@@ -70,8 +70,6 @@ test('both views stay mounted; the toggle only hides one, so rendered DOM state 
       markup,
       /<pre class="md-doc-raw"># Title\n\n<script>alert\(1\)<\/script>\n<\/pre>/,
     );
-    assert.match(markup, /<h1>Title<\/h1>/);
-    assert.match(markup, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   }
   assert.match(raw, /aria-pressed=false\s+data-testid="drops-markdown-rendered"/);
   assert.match(raw, /aria-pressed=true\s+data-testid="drops-markdown-raw"/);

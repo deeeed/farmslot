@@ -45,14 +45,14 @@ export const markdownDocumentStyles = css`
     background: ${unsafeCSS(colors.accent)};
     color: #0b0e14;
   }
-  .md-doc-body[hidden] {
-    display: none;
-  }
   .md-doc-body {
     flex: 1;
     min-height: 0;
     overflow: auto;
     padding: 20px 28px 40px;
+  }
+  .md-doc-body[hidden] {
+    display: none;
   }
   .md-doc-rendered {
     max-width: 880px;
