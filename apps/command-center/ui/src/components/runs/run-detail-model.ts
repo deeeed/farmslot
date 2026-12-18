@@ -21,6 +21,7 @@ import type {
 import {
   buildComparisonVariant,
   deriveRunLifecycleView,
+  isBlockedAtOpenHumanGate,
   isTerminalRunStatus,
   resolveRunSlotId,
   shouldAcceptTaskProgressUpdate as shouldAcceptTaskProgressForActiveChecklist,
@@ -34,11 +35,10 @@ import type { LightboxItem } from '../shared/media-lightbox-types.js';
 import { desiredRecipeRunId } from '../shared/recipe-run-selection-model.js';
 import type { ResourceQueryController } from '../shared/resource-query-controller.js';
 
+import { resolveRunDispositionBadge } from './run-blocked-model.js';
 import { runStatusTooltip } from './run-display-primitives.js';
 import {
   collectRunEvidenceArtifacts,
-  dispositionColor,
-  dispositionLabel,
   isPipelineReviewStepFailure,
   isReviewStepOnlyFailure,
   runStatusColor,
@@ -91,26 +91,24 @@ export interface RunDetailHeaderBadges {
 export function runDetailHeaderBadges(run: RunListRow): RunDetailHeaderBadges {
   const { activityLabel } = runDetailHeaderModel(run);
   const reviewOnlyFailure = isReviewStepOnlyFailure(run);
+  const plainBlocked = run.status === 'blocked' && !isBlockedAtOpenHumanGate(run);
   const statusLabel = reviewOnlyFailure
     ? (activityLabel ?? 'Review failed')
-    : (activityLabel ?? run.status);
+    : plainBlocked
+      ? 'Blocked'
+      : (activityLabel ?? run.status);
   const statusColor = reviewOnlyFailure ? colors.statusWarn : runStatusColor(run.status);
-  const rawDisposition = dispositionLabel(run.metrics.disposition);
-  const isFixedWithReviewFailure = reviewOnlyFailure && run.metrics.disposition === 'fixed';
+  const disposition = resolveRunDispositionBadge(run);
   return {
     statusLabel,
     statusColor,
     statusTitle: reviewOnlyFailure
       ? 'Only the review step failed; the implementation work is preserved'
       : runStatusTooltip(run, activityLabel),
-    isActivityLabel: Boolean(activityLabel || reviewOnlyFailure),
-    dispositionLabel: isFixedWithReviewFailure ? 'impl: fixed' : rawDisposition,
-    dispositionColor: isFixedWithReviewFailure
-      ? colors.statusOk
-      : dispositionColor(run.metrics.disposition),
-    dispositionTitle: isFixedWithReviewFailure
-      ? 'Implementation worker finished with disposition: fixed'
-      : undefined,
+    isActivityLabel: Boolean((!plainBlocked && activityLabel) || reviewOnlyFailure),
+    dispositionLabel: disposition.label,
+    dispositionColor: disposition.color,
+    dispositionTitle: disposition.title,
   };
 }
 
