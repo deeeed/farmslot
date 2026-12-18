@@ -1,0 +1,2 @@
+- feat(chat): `farmslot chat new` links the new session under the calling native session (`FARMSLOT_NATIVE_SESSION_ID`) when this gateway lists that parent, and launches unlinked otherwise.
+- feat(chat): add `--parent <uuid|name|prefix>`, `--parent-node <nodeId>`, `--lane-label <label>` and `--no-parent` to `chat new`; `--no-parent` wins over `--parent` and the env, and an unresolvable or ambiguous `--parent` fails with `INVALID_PARAMS`.
