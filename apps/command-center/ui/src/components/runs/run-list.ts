@@ -70,6 +70,8 @@ import {
 } from '../shared/work-inventory-table.js';
 
 import { familyRunHash } from './family-observability-url-state.js';
+import { runStatusBadgeStyles } from './run-blocked-callout.js';
+import { resolveRunDispositionBadge } from './run-blocked-model.js';
 import { standaloneRunDetailHash } from './run-detail-url-state.js';
 import { runStatusTooltip } from './run-display-primitives.js';
 import { archiveRunSelection } from './run-list-archive.js';
@@ -122,8 +124,6 @@ import {
 } from './run-list-summary-renderers.js';
 import {
   canCompareRuns,
-  dispositionColor,
-  dispositionLabel,
   elapsed,
   eligibilityColor,
   eligibilityLabel,
@@ -203,7 +203,13 @@ function sortOptionDirection(sort: SortOption): 'asc' | 'desc' {
 
 @customElement('run-list')
 export class RunList extends RunListState {
-  static styles = [runListStyles, flowBadgeStyles, evalRunBadgeStyles, workInventoryTableStyles];
+  static styles = [
+    runListStyles,
+    runStatusBadgeStyles,
+    flowBadgeStyles,
+    evalRunBadgeStyles,
+    workInventoryTableStyles,
+  ];
 
   private narrowMedia?: MediaQueryList;
   private readonly progressQueries = new Map<string, ResourceQueryController<TaskProgressResult>>();
@@ -979,7 +985,7 @@ export class RunList extends RunListState {
       ? this.selectedIds.has(run.id)
       : this.selectedRunId === run.id;
     const pipelineLabel = compactRunPipelineLabel(run);
-    const disposition = dispositionLabel(run.metrics.disposition);
+    const disposition = resolveRunDispositionBadge(run);
     const evidenceSummary = runListEvidenceSummary(run);
     const hasAutoRecoveryAttempt =
       run.recoveryAttempts?.some((a) => a.triggeredBy === 'auto-recovery') ?? false;
@@ -1037,11 +1043,13 @@ export class RunList extends RunListState {
         <div class="run-row-affordances" @click=${(e: Event) => e.stopPropagation()}>
           ${this.renderRunTags(run)} ${this.renderEvidenceSignals(run, evidenceSummary)}
           <a class="ext-link" href=${familyRunHash(run.familyId, run.id)}>retrospective</a>
-          ${disposition
+          ${disposition.label
             ? html`<span
                 class="badge status-badge"
-                style="--status-color:${dispositionColor(run.metrics.disposition)}"
-                >${disposition}</span
+                data-testid="runs-disposition"
+                style="--status-color:${disposition.color}"
+                title=${disposition.title ?? nothing}
+                >${disposition.label}</span
               >`
             : nothing}
           ${run.humanGrade

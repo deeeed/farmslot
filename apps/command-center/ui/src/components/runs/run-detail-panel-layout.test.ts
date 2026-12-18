@@ -64,7 +64,7 @@ after(() => {
   }
 });
 
-const { renderRunArtifactExplorer, renderRunDetailView, renderRunGrade } =
+const { renderRunArtifactExplorer, renderRunDetailView, renderRunEvidence, renderRunGrade } =
   await import('./run-detail-renderers.js');
 const { RunPipeline } = await import('./run-pipeline.js');
 const { runDetailPanelOpen, toggleRunDetailPanel } = await import('./run-detail-panels.js');
@@ -861,4 +861,111 @@ test('review chain displays per-generation +delta for warm runs and cumulative c
   assert.match(view, /\$1\.38/);
   assert.match(view, /\+\$1\.75 \(\$3\.13 total\)/);
   assert.match(view, /\+\$1\.74 \(\$4\.87 total\)/);
+});
+
+test('blocked comparison and live runs render matching warning severity, clear next steps, and non-redundant badges', () => {
+  const blockedComparison: Run = {
+    ...run,
+    id: '1cebc7d7',
+    familyId: '1cebc7d7',
+    lane: 'comparison',
+    flowType: 'dev',
+    completionPolicy: 'artifact-only',
+    status: 'blocked',
+    ticketOrPr: 'TSA-1789',
+    error: 'Replay stopped because target chart fixture returned empty series.',
+    steps: [
+      { name: 'find-slot', status: 'done' },
+      { name: 'dispatch', status: 'done' },
+      { name: 'monitor', status: 'done' },
+      { name: 'complete', status: 'skipped' },
+    ],
+    metrics: { nudgeCount: 0, runner: 'codex', model: 'gpt-6.2-sol', disposition: 'blocked' },
+    output: {
+      capturedAt: '2026-12-18T10:25:00.000Z',
+      workerFinished: true,
+      reportPath: 'artifacts/report.md',
+      artifactManifest: [{ path: 'artifacts/report.md', purpose: 'report' }],
+      manifestDigest: 'digest-1cebc7d7',
+    },
+  };
+
+  const comparisonDetail = litText(
+    renderRunDetailView({
+      ...context(),
+      run: blockedComparison,
+      panelOpen: () => true,
+      _renderRunEvidence: (target) =>
+        renderRunEvidence(
+          target,
+          {
+            evidenceLightboxItems: [],
+            evidenceLightboxOpen: false,
+            evidenceLightboxIndex: 0,
+            artifactUrl: (artifact) => `/artifact/${artifact.path}`,
+            onEvidenceArtifactClick: () => {},
+            closeEvidenceLightbox: () => {},
+            navigateEvidenceLightbox: () => {},
+            replaceEvidenceLightbox: () => {},
+          },
+          false,
+        ),
+    }),
+  );
+
+  assert.match(comparisonDetail, /data-testid="run-status-badge"[^>]*>Blocked</);
+  assert.doesNotMatch(comparisonDetail, /class="status-badge run-activity-label"/);
+  assert.doesNotMatch(comparisonDetail, /data-testid="run-disposition-badge"/);
+  assert.doesNotMatch(comparisonDetail, /blocked disposition/);
+  assert.match(
+    comparisonDetail,
+    /data-testid="run-blocked-callout"[\s\S]*data-blocked-kind="?artifact-only"?[\s\S]*data-severity="?warn"?/,
+  );
+  assert.match(comparisonDetail, /class="evidence-card evidence-card-blocked"/);
+  assert.match(comparisonDetail, /data-testid="run-results"[\s\S]*data-severity="?warn"?/);
+  assert.match(comparisonDetail, /data-testid="run-results-blocked-reason"/);
+  assert.match(comparisonDetail, /Replay evidence/);
+
+  const liveBlocked: Run = {
+    ...run,
+    id: 'live-blocked-1',
+    lane: 'production',
+    flowType: 'dev',
+    status: 'blocked',
+    slotId: 'macpro-mmt-2',
+    error: 'Missing staging credential on slot macpro-mmt-2.',
+    output: undefined,
+    steps: [
+      { name: 'find-slot', status: 'done' },
+      { name: 'dispatch', status: 'done' },
+      {
+        name: 'monitor',
+        status: 'done',
+        completedAt: '2026-12-18T10:20:00.000Z',
+        outputs: { workerSignal: { status: 'blocked' } },
+      },
+      { name: 'review', status: 'skipped' },
+    ],
+    metrics: { nudgeCount: 0, runner: 'claude', model: 'opus', disposition: 'blocked' },
+  };
+  const liveDetail = litText(
+    renderRunDetailView({
+      ...context(),
+      run: liveBlocked,
+      panelOpen: () => true,
+    }),
+  );
+
+  assert.match(liveDetail, /data-testid="run-status-badge"[^>]*>Blocked</);
+  assert.doesNotMatch(liveDetail, /data-testid="run-disposition-badge"/);
+  assert.match(
+    liveDetail,
+    /data-testid="run-blocked-callout"[\s\S]*data-blocked-kind="?live-retained"?[\s\S]*data-severity="?warn"?/,
+  );
+  assert.match(liveDetail, /Slot retained \(macpro-mmt-2\)/);
+  assert.match(
+    liveDetail,
+    /class="error-box error-box-warn"[\s\S]*data-testid="run-error-box"[\s\S]*data-severity="?warn"?/,
+  );
+  assert.match(liveDetail, /<div class="error-box-heading">Blocked reason<\/div>/);
 });

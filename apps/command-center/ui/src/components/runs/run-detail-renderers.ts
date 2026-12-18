@@ -11,7 +11,6 @@ import {
   type CiCheckUpdatedPayload,
   type DevInteractiveCompletionAction,
   type FamilyObservabilityArtifact,
-  isHeldForResultDecision,
   isSettledBlockedRun,
   isSlotFreedByPark,
   isTerminalRunStatus,
@@ -43,7 +42,7 @@ import '../shared/hydrating-placeholder.js';
 
 import { gateway } from '../../gateway-client.js';
 import { isPrLinkageMissing } from '../../state.js';
-import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
+import { colors, fonts } from '../../styles/theme-tokens.js';
 import type { ProgressReadNotice } from '../../utils/progress-read-status.js';
 import { navigateHash } from '../../utils/url-state.js';
 import { viewDetails } from '../../utils/view-state.js';
@@ -71,6 +70,13 @@ import {
   renderReviewExecutionLocation,
   reviewExecutionLocations,
 } from './review-execution-location.js';
+import {
+  renderBlockedRunCallout,
+  renderEvidenceErrorNotice,
+  renderRunDetailHeaderBadgePills,
+  renderRunErrorBox,
+  runEvidenceCardMeta,
+} from './run-blocked-callout.js';
 import type { RunLifecycleAction } from './run-detail-actions.js';
 import { renderCancelledRunSlotChoices } from './run-detail-cancelled-slot-renderers.js';
 import { renderReviewChain, renderRunCost } from './run-detail-cost.js';
@@ -97,14 +103,11 @@ import { renderRunSlotPreparePopover } from './run-slot-prepare-popover.js';
 import {
   collectRunEvidenceArtifacts,
   formatDuration,
-  formatEngineIdentifier,
   GRADE_COLORS,
   isEvalCandidateRun,
   isPipelineReviewStepFailure,
-  isReviewStepOnlyFailure,
   pickComparisonPartner,
   prLinkForRun,
-  resolveReviewStepEngine,
   resolveRunEngine,
   routeForRun,
   runChainedModeDrift,
@@ -334,8 +337,9 @@ function renderRunEvidenceContent(run: Run, ctx: RunEvidenceRenderContext): unkn
       );
   };
 
+  const card = runEvidenceCardMeta(run);
   return html`
-    <div class="evidence-card" data-testid="run-results">
+    <div class="${card.className}" data-testid="run-results" data-severity=${card.severity}>
       <div class="evidence-head">
         <div>
           <div class="evidence-title">${evidence.title}</div>
@@ -343,9 +347,7 @@ function renderRunEvidenceContent(run: Run, ctx: RunEvidenceRenderContext): unkn
         </div>
         <span class="evidence-badge">${evidence.badge}</span>
       </div>
-      ${run.error && !isHeldForResultDecision(run)
-        ? html`<p role="status">${run.error}</p>`
-        : nothing}
+      ${renderEvidenceErrorNotice(run)}
       <div class="evidence-actions">
         ${run.output?.reportPath
           ? html`<button
@@ -665,9 +667,11 @@ export function renderRunDetailView(ctx: RunDetailViewContext) {
   const posture = ctx._renderPosture(r);
   const history = reviewHistoryView(r);
   const reviewLocations = reviewExecutionLocations(r);
+  const evidenceArtifactCount = collectRunEvidenceArtifacts(r).length;
 
   return html`
     ${backToRuns} ${renderRunDetailHeader(ctx, r, r)}
+    ${renderBlockedRunCallout(r, evidenceArtifactCount)}
     ${r.slotTeardownSkipped
       ? html`<p role="status" data-testid="run-slot-cleanup-hint">
           Workspace cleanup deferred: ${r.slotTeardownSkipped}
@@ -1151,7 +1155,7 @@ export function renderRunDetailView(ctx: RunDetailViewContext) {
           ${renderCollapsiblePanel({
             id: 'run-artifacts',
             label: 'Artifacts',
-            summary: String(collectRunEvidenceArtifacts(r).length),
+            summary: String(evidenceArtifactCount),
             open: ctx.panelOpen('run-artifacts'),
             onToggle: () => ctx.togglePanel('run-artifacts'),
             body: () => ctx._renderArtifactExplorer(r),
@@ -1263,69 +1267,13 @@ export function renderRunDetailView(ctx: RunDetailViewContext) {
               ></blocked-run-recovery>
             </details>`
           : nothing}
-        ${r.error && !r.output
-          ? (() => {
-              const reviewOnlyFailure = isReviewStepOnlyFailure(r);
-              const reviewerLabel = reviewOnlyFailure
-                ? formatEngineIdentifier(resolveReviewStepEngine(r))
-                : '';
-              return html`
-                <div
-                  class="error-box ${reviewOnlyFailure ? 'error-box-warn' : ''}"
-                  data-testid="run-error-box"
-                >
-                  ${reviewOnlyFailure
-                    ? html`<div class="error-box-heading">
-                        Review step failed${reviewerLabel ? ` (${reviewerLabel})` : ''}
-                      </div>`
-                    : nothing}
-                  <div>${r.error}</div>
-                  ${canRetryReviewStep(r, actionsBlocked)
-                    ? html`
-                        <button
-                          class="gate-action-btn"
-                          data-testid="run-error-retry-review"
-                          style="margin-top:${spacing.sm}; border-color:${colors.statusWarn}; color:${colors.statusWarn}; padding:4px 12px; font-size:11px"
-                          title="Retry the failed review step on the retained slot"
-                          ?disabled=${actionsBlocked}
-                          @click=${() => void ctx._onReplayStep('review')}
-                        >
-                          Retry review
-                        </button>
-                      `
-                    : nothing}
-                  ${r.flowType === 'review-pr' &&
-                  !r.reviewWorkspace &&
-                  (r.status === 'blocked' || r.status === 'done' || r.status === 'failed') &&
-                  r.steps.some((step) => step.detail === 'stale-review')
-                    ? html`
-                        <button
-                          class="gate-action-btn"
-                          data-testid="run-rereview-latest-head"
-                          ?disabled=${ctx._rereviewInFlight}
-                          style="margin-top:${spacing.sm}; padding:4px 12px; font-size:11px"
-                          title="Start a new review round on the PR's current head, resuming this reviewer session when it is still available"
-                          @click=${() => ctx._rereviewLatestHead(r)}
-                        >
-                          Re-review on latest head
-                        </button>
-                      `
-                    : nothing}
-                  ${r.status === 'failed'
-                    ? html`
-                        <button
-                          class="gate-action-btn"
-                          style="margin-top:${spacing.sm}; border-color:${colors.statusFail}; color:${colors.statusFail}; padding:4px 12px; font-size:11px"
-                          @click=${() => ctx._requestCopilotRunDiagnosis(r)}
-                        >
-                          Ask Co-Pilot why
-                        </button>
-                      `
-                    : nothing}
-                </div>
-              `;
-            })()
-          : nothing}
+        ${renderRunErrorBox(r, {
+          actionsBlocked,
+          rereviewInFlight: ctx._rereviewInFlight,
+          onReplayReview: () => void ctx._onReplayStep('review'),
+          onRereviewLatestHead: () => void ctx._rereviewLatestHead(r),
+          onDiagnoseFailure: () => ctx._requestCopilotRunDiagnosis(r),
+        })}
         ${renderReviewChain(r)}
         ${ctx.siblings.length
           ? html`
@@ -1468,21 +1416,7 @@ function renderRunDetailHeader(ctx: RunDetailViewContext, r: RunListRow, detail:
             >`
           : r.ticketOrPr}
       </h2>
-      ${renderEvalRunBadge(r, isEvalCandidateRun(r))}
-      <span
-        class="status-badge ${badges.isActivityLabel ? 'run-activity-label' : ''}"
-        style="border:1px solid ${badges.statusColor}; color:${badges.statusColor}"
-        title=${badges.statusTitle ?? nothing}
-        >${badges.statusLabel}</span
-      >
-      ${badges.dispositionLabel
-        ? html`<span
-            class="status-badge"
-            style="border:1px solid ${badges.dispositionColor}; color:${badges.dispositionColor}"
-            title=${badges.dispositionTitle ?? nothing}
-            >${badges.dispositionLabel}</span
-          >`
-        : nothing}
+      ${renderEvalRunBadge(r, isEvalCandidateRun(r))} ${renderRunDetailHeaderBadgePills(badges)}
       ${showHeaderRetryReview
         ? html`
             <button
