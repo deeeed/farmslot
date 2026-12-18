@@ -1,0 +1,208 @@
+import type {
+  NativeWorkerControlTarget,
+  NativeWorkspaceChangesResult,
+  NativeWorkspaceDiffResult,
+  NativeWorkspaceDiffScope,
+  NativeWorkspaceListResult,
+  NativeWorkspaceReadResult,
+} from '@farmslot/protocol';
+
+import { type EditorId, writePreferredEditor } from '../../../utils/editor-links.js';
+import type { DiffTestFilterController } from '../../shared/diff-test-filter-controller.js';
+import type { FileEntry } from '../../workspace/file-tree.js';
+
+import type { ChangeStatusFilter, ChangesViewMode } from './changes-tree.js';
+import type { NativeWorkspaceCache } from './workspace-cache.js';
+import {
+  isBinaryMediaPath,
+  type WorkspaceHtmlView,
+  type WorkspaceMediaBg,
+  type WorkspaceMediaZoom,
+  type WorkspaceSvgView,
+} from './workspace-media.js';
+import type { WorkspaceMediaState } from './workspace-media-controller.js';
+import {
+  computeNextChangedFilePath,
+  renderNativeWorkspaceView,
+  type WorkspacePresenterState,
+} from './workspace-presenter.js';
+import type { WorkspaceCsvView, WorkspaceDiffLayout } from './workspace-preview-bar.js';
+import type { OpenWorkspaceTab } from './workspace-tabs.js';
+
+export interface NativeWorkspaceViewHost {
+  sessionId: string;
+  executionNodeId: string;
+  sessionCwd: string;
+  sessionHost: string;
+  worker?: NativeWorkerControlTarget;
+  tab: 'files' | 'changes';
+  directory: string;
+  listing?: NativeWorkspaceListResult;
+  treeEntries: FileEntry[];
+  changes?: NativeWorkspaceChangesResult;
+  diffScope: NativeWorkspaceDiffScope;
+  baseRef: string;
+  changesViewMode: ChangesViewMode;
+  statusFilter: ChangeStatusFilter;
+  collapsedChangeDirs: Set<string>;
+  openTabs: OpenWorkspaceTab[];
+  selected: string;
+  externalPath: string;
+  source?: NativeWorkspaceReadResult;
+  diff?: NativeWorkspaceDiffResult;
+  display: 'source' | 'diff';
+  diffLayout: WorkspaceDiffLayout;
+  csvView: WorkspaceCsvView;
+  line: number;
+  markdownView: 'rendered' | 'raw';
+  svgView: WorkspaceSvgView;
+  htmlView: WorkspaceHtmlView;
+  mediaBg: WorkspaceMediaBg;
+  mediaZoom: WorkspaceMediaZoom;
+  error: string;
+  loading: boolean;
+  filterQuery: string;
+  sidebarCollapsed: boolean;
+  navWidth: number;
+  resizing: boolean;
+  editor: EditorId;
+  editorMenuOpen: boolean;
+  copiedPath: boolean;
+  copiedCwd: boolean;
+  reads: { error: string; status: string; retry(): Promise<unknown> };
+  testFilter: DiffTestFilterController;
+  requestUpdate(): void;
+  openPath(path: string): Promise<void>;
+  openExternalPath(path: string): Promise<void>;
+}
+
+export interface NativeWorkspaceHostHandlers {
+  cache?: NativeWorkspaceCache;
+  mediaState: WorkspaceMediaState;
+  mediaTarget: WorkspacePresenterState['mediaTarget'];
+  canOpenEditor: boolean;
+  switchTab(tab: 'files' | 'changes'): void;
+  refresh(options?: { force?: boolean }): Promise<void>;
+  copyCwd(): Promise<void>;
+  copyPath(path?: string): Promise<void>;
+  openInEditor(): void;
+  selectDiffScope(scope: NativeWorkspaceDiffScope): void;
+  selectBaseRef(ref: string): void;
+  toggleCollapseAllChangeDirs(dirs: readonly string[], allCollapsed: boolean): void;
+  toggleCollapsedChangeDir(dirPath: string): void;
+  goToParentDir(): void;
+  openFile(path: string, display: 'source' | 'diff'): Promise<boolean>;
+  expandDir(path: string): void;
+  collapseDir(path: string): void;
+  schedulePrefetch(path: string, display: 'source' | 'diff'): void;
+  cancelPrefetch(path: string, display: 'source' | 'diff'): void;
+  selectOpenTab(tab: OpenWorkspaceTab): Promise<void>;
+  closeOpenTab(path: string): void;
+  revealBreadcrumbDir(dirPath: string): Promise<void>;
+  startResize(event: MouseEvent): void;
+  handleResizeKeyDown(event: KeyboardEvent): void;
+}
+
+export function renderWorkspaceHost(
+  host: NativeWorkspaceViewHost,
+  handlers: NativeWorkspaceHostHandlers,
+) {
+  return renderNativeWorkspaceView(
+    {
+      sessionId: host.sessionId,
+      executionNodeId: host.executionNodeId,
+      sessionCwd: host.sessionCwd,
+      sessionHost: host.sessionHost,
+      tab: host.tab,
+      directory: host.directory,
+      listing: host.listing,
+      treeEntries: host.treeEntries ?? [],
+      changes: host.changes,
+      diffScope: host.diffScope ?? 'working-tree',
+      baseRef: host.baseRef ?? '',
+      changesViewMode: host.changesViewMode ?? 'tree',
+      statusFilter: host.statusFilter ?? 'all',
+      collapsedChangeDirs: host.collapsedChangeDirs ?? new Set<string>(),
+      openTabs: host.openTabs ?? [],
+      selected: host.selected,
+      externalPath: host.externalPath ?? '',
+      source: host.source,
+      diff: host.diff,
+      display: host.display,
+      diffLayout: host.diffLayout ?? 'unified',
+      csvView: host.csvView ?? 'table',
+      line: host.line,
+      markdownView: host.markdownView,
+      svgView: host.svgView ?? 'preview',
+      htmlView: host.htmlView ?? 'preview',
+      mediaBg: host.mediaBg ?? 'checker',
+      mediaZoom: host.mediaZoom ?? 'fit',
+      error: host.error,
+      loading: host.loading,
+      filterQuery: host.filterQuery ?? '',
+      sidebarCollapsed: Boolean(host.sidebarCollapsed),
+      navWidth: host.navWidth ?? 240,
+      resizing: Boolean(host.resizing),
+      editor: host.editor ?? 'cursor',
+      editorMenuOpen: Boolean(host.editorMenuOpen),
+      copiedPath: Boolean(host.copiedPath),
+      copiedCwd: Boolean(host.copiedCwd),
+      readsError: host.reads.error,
+      readsStatus: host.reads.status,
+      cache: handlers.cache,
+      testFilter: host.testFilter,
+      mediaState: handlers.mediaState,
+      mediaTarget: handlers.mediaTarget,
+      canOpenEditor: handlers.canOpenEditor,
+    },
+    {
+      onSwitchTab: (tab) => handlers.switchTab(tab),
+      onRetry: () => void host.reads.retry(),
+      onRefresh: () => void handlers.refresh({ force: true }),
+      onCopyCwd: () => void handlers.copyCwd(),
+      onCopyPath: (path) => void handlers.copyPath(path),
+      onOpenEditor: () => handlers.openInEditor(),
+      onToggleEditorMenu: () => (host.editorMenuOpen = !host.editorMenuOpen),
+      onSelectEditor: (id) => {
+        host.editor = id;
+        host.editorMenuOpen = false;
+        writePreferredEditor(id);
+      },
+      onSelectDiffScope: (scope) => handlers.selectDiffScope(scope),
+      onSelectBaseRef: (ref) => handlers.selectBaseRef(ref),
+      onSelectChangesViewMode: (mode) => (host.changesViewMode = mode),
+      onSelectStatusFilter: (filter) => (host.statusFilter = filter),
+      onToggleCollapseAll: (dirs, allCollapsed) =>
+        handlers.toggleCollapseAllChangeDirs(dirs, allCollapsed),
+      onToggleChangeDir: (dirPath) => handlers.toggleCollapsedChangeDir(dirPath),
+      onParentDir: () => handlers.goToParentDir(),
+      onOpenFile: (path, display) => void handlers.openFile(path, display),
+      onOpenPath: (path) => void host.openPath(path),
+      onOpenExternalPath: (path) => void host.openExternalPath(path),
+      onExpandDir: (path) => handlers.expandDir(path),
+      onCollapseDir: (path) => handlers.collapseDir(path),
+      onHoverStart: (path, display) => handlers.schedulePrefetch(path, display),
+      onHoverEnd: (path, display) => handlers.cancelPrefetch(path, display),
+      onSelectOpenTab: (tab) => void handlers.selectOpenTab(tab),
+      onCloseOpenTab: (path) => handlers.closeOpenTab(path),
+      onToggleSidebar: () => (host.sidebarCollapsed = !host.sidebarCollapsed),
+      onSelectBreadcrumbDir: (dirPath) => void handlers.revealBreadcrumbDir(dirPath),
+      onStepChange: (delta, rows) => {
+        const next = computeNextChangedFilePath(host.selected, delta, rows);
+        if (next) void handlers.openFile(next, isBinaryMediaPath(next) ? 'source' : 'diff');
+      },
+      onSelectDiffLayout: (layout) => (host.diffLayout = layout),
+      onSelectMarkdownView: (mode) => (host.markdownView = mode),
+      onSelectSvgView: (mode) => (host.svgView = mode),
+      onSelectHtmlView: (mode) => (host.htmlView = mode),
+      onSelectCsvView: (mode) => (host.csvView = mode),
+      onSelectMediaBg: (bg) => (host.mediaBg = bg),
+      onSelectMediaZoom: (zoom) => (host.mediaZoom = zoom),
+      onRequestUpdate: () => host.requestUpdate(),
+      onFilterInput: (value) => (host.filterQuery = value),
+      onFilterClear: () => (host.filterQuery = ''),
+      onResizeStart: (e) => handlers.startResize(e),
+      onResizeKeyDown: (e) => handlers.handleResizeKeyDown(e),
+    },
+  );
+}

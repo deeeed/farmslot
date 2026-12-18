@@ -8,9 +8,19 @@ import type { NativeWorkspaceChangesResult, NativeWorkspaceListResult } from '@f
 import { gitDiffArgs } from '../../scripts/git-diff.cjs';
 
 import { readWorkspaceText, WORKSPACE_TEXT_LIMIT, workspacePath } from './workspace-files.js';
+import {
+  collectBranchWorkspaceChanges,
+  detectWorkspaceBaseRefs,
+  isUntrackedWorkspacePath,
+  type NativeWorkspaceDiffOptions,
+  resolveBranchMergeBase,
+  STATUS_OUTPUT_LIMIT,
+  WORKSPACE_CHANGE_LIMIT,
+} from './workspace-scope.js';
+
+export type { NativeWorkspaceDiffOptions } from './workspace-scope.js';
 
 const execFile = promisify(execFileCallback);
-const STATUS_OUTPUT_LIMIT = 8 * WORKSPACE_TEXT_LIMIT;
 const DIFF_TOO_LARGE = 'Diff exceeds the 1 MiB viewer limit.';
 
 /**
@@ -138,15 +148,8 @@ export async function nativeWorkspaceList(
   return { entries, truncated };
 }
 
-export async function nativeWorkspaceChanges(
-  cwd: string,
-  relative = '.',
-): Promise<NativeWorkspaceChangesResult> {
-  cwd = await realpath(cwd);
-  if (relative !== '.') await workspacePath(cwd, relative, true);
-  const repository = await git(cwd, ['rev-parse', '--show-toplevel'], WORKSPACE_TEXT_LIMIT, {
-    LC_ALL: 'C',
-  })
+async function findGitRepositoryRoot(cwd: string): Promise<string | undefined> {
+  return git(cwd, ['rev-parse', '--show-toplevel'], WORKSPACE_TEXT_LIMIT, { LC_ALL: 'C' })
     .then((root) => root.replace(/\n$/, ''))
     .catch((error: unknown) => {
       const failure = error as { code?: unknown; stderr?: unknown };
@@ -159,7 +162,62 @@ export async function nativeWorkspaceChanges(
         return undefined;
       throw error;
     });
+}
+
+async function renderUntrackedSyntheticDiff(cwd: string, relative: string): Promise<string> {
+  const text = await readWorkspaceText(cwd, relative);
+  if (!text) return '';
+  const lines = text.split('\n');
+  if (lines.at(-1) === '') lines.pop();
+  const name = JSON.stringify(`b/${relative}`);
+  const diff = `diff --git ${JSON.stringify(`a/${relative}`)} ${name}\nnew file mode 100644\n--- /dev/null\n+++ ${name}\n@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}\n`).join('')}${text.endsWith('\n') ? '' : '\\ No newline at end of file\n'}`;
+  if (Buffer.byteLength(diff) > WORKSPACE_TEXT_LIMIT) throw new Error(DIFF_TOO_LARGE);
+  return diff;
+}
+
+export async function nativeWorkspaceChanges(
+  cwd: string,
+  relative = '.',
+  options: NativeWorkspaceDiffOptions = {},
+): Promise<NativeWorkspaceChangesResult> {
+  cwd = await realpath(cwd);
+  if (relative !== '.') await workspacePath(cwd, relative, true);
+  const repository = await findGitRepositoryRoot(cwd);
   if (repository === undefined) return { files: [], repository: false };
+  const scope = options.scope ?? 'working-tree';
+  const detected =
+    relative === '.' || scope === 'branch' ? await detectWorkspaceBaseRefs(cwd, git) : undefined;
+  const availableBaseRefs = detected?.availableBaseRefs ?? [];
+  if (scope === 'branch') {
+    const resolvedBaseRef =
+      options.baseRef !== undefined ? options.baseRef : detected?.defaultBaseRef;
+    if (resolvedBaseRef === undefined) {
+      return { files: [], truncated: false, scope: 'branch', availableBaseRefs };
+    }
+    const mergeBase = await resolveBranchMergeBase(cwd, resolvedBaseRef, git);
+    if (!mergeBase) {
+      return {
+        files: [],
+        truncated: false,
+        scope: 'branch',
+        baseRef: resolvedBaseRef,
+        availableBaseRefs,
+      };
+    }
+    const branchChanges = await collectBranchWorkspaceChanges(
+      cwd,
+      repository,
+      relative,
+      mergeBase,
+      git,
+    );
+    return {
+      ...branchChanges,
+      scope: 'branch',
+      baseRef: resolvedBaseRef,
+      availableBaseRefs,
+    };
+  }
   const raw = await git(
     cwd,
     ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', relative],
@@ -170,7 +228,7 @@ export async function nativeWorkspaceChanges(
   let truncated = false;
   for (let i = 0; i < records.length; i++) {
     if (!records[i]) continue;
-    if (files.length === 500) {
+    if (files.length === WORKSPACE_CHANGE_LIMIT) {
       truncated = true;
       break;
     }
@@ -181,24 +239,53 @@ export async function nativeWorkspaceChanges(
     if (status.includes('R') || status.includes('C')) i++;
     files.push({ path: file, status });
   }
-  return { files, truncated };
+  return {
+    files,
+    truncated,
+    ...(relative === '.'
+      ? {
+          scope: 'working-tree' as const,
+          ...(availableBaseRefs.length > 0 ? { availableBaseRefs } : {}),
+        }
+      : {}),
+  };
 }
 
-export async function nativeWorkspaceDiff(cwd: string, relative: string): Promise<string> {
+export async function nativeWorkspaceDiff(
+  cwd: string,
+  relative: string,
+  options: NativeWorkspaceDiffOptions = {},
+): Promise<string> {
   await workspacePath(cwd, relative, true);
+  if (options.scope === 'branch') {
+    cwd = await realpath(cwd);
+    const repository = await findGitRepositoryRoot(cwd);
+    if (repository === undefined) return '';
+    const baseRef =
+      options.baseRef !== undefined
+        ? options.baseRef
+        : (await detectWorkspaceBaseRefs(cwd, git)).defaultBaseRef;
+    if (baseRef === undefined) return '';
+    const mergeBase = await resolveBranchMergeBase(cwd, baseRef, git);
+    if (!mergeBase) return '';
+    if (await isUntrackedWorkspacePath(cwd, relative, git)) {
+      return renderUntrackedSyntheticDiff(cwd, relative);
+    }
+    return git(cwd, [
+      'diff',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--no-renames',
+      '--relative',
+      mergeBase,
+      '--',
+      relative,
+    ]);
+  }
   const changes = await nativeWorkspaceChanges(cwd, relative);
   const file = changes.files.find((candidate) => candidate.path === relative);
   if (!file) return '';
-  if (file.status === '??') {
-    const text = await readWorkspaceText(cwd, relative);
-    if (!text) return '';
-    const lines = text.split('\n');
-    if (lines.at(-1) === '') lines.pop();
-    const name = JSON.stringify(`b/${relative}`);
-    const diff = `diff --git ${JSON.stringify(`a/${relative}`)} ${name}\nnew file mode 100644\n--- /dev/null\n+++ ${name}\n@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}\n`).join('')}${text.endsWith('\n') ? '' : '\\ No newline at end of file\n'}`;
-    if (Buffer.byteLength(diff) > WORKSPACE_TEXT_LIMIT) throw new Error(DIFF_TOO_LARGE);
-    return diff;
-  }
+  if (file.status === '??') return renderUntrackedSyntheticDiff(cwd, relative);
   // HEAD shows both staged and unstaged workspace changes. On an unborn branch,
   // staged additions have no HEAD, so use the empty tree produced by Git itself.
   const head = await git(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']).catch(

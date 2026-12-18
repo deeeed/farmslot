@@ -203,11 +203,7 @@ export interface NativeSessionEnsureParams extends Omit<
   /** Host-trusted directories readable without interactive prompts in sandboxed ask mode. */
   safeReadRoots?: string[];
 }
-
-/**
- * Run retention's request to a node that declares supportsSessionArchive, inside the gateway's
- * `native.session` envelope. Never a public gateway method.
- */
+/** Run retention's request to a node declaring supportsSessionArchive. Never a public gateway method. */
 export const NATIVE_SESSION_ARCHIVE = 'native.session.archive';
 export const NATIVE_SESSION_ARCHIVE_LIMIT = 50;
 export type NativeSessionArchiveReceipt =
@@ -238,11 +234,7 @@ export interface NativeSessionReadParams extends NativeSessionTargetParams {
 export interface NativeSessionSendParams extends NativeSessionTargetParams {
   commandId: string;
   text: string;
-  /**
-   * `steer`: add the message to the running turn when the session can take it there
-   * (`capabilities.steer`, a running turn, no pending request); otherwise it is sent as usual.
-   * An older host refuses it rather than queueing it.
-   */
+  /** `steer`: add to running turn when supported and no pending request; older hosts refuse it. */
   delivery?: 'steer';
   /** Staged attachments uploaded via `native.session.attachment.upload` for this session. */
   attachments?: NativeChatAttachmentInput[];
@@ -608,11 +600,23 @@ export interface NativeWorkspaceListResult {
   entries: Array<{ path: string; name: string; directory: boolean; ignored?: boolean }>;
   truncated: boolean;
 }
+export type NativeWorkspaceDiffScope = 'working-tree' | 'branch';
+export interface NativeWorkspaceChangesParams extends NativeSessionTargetParams {
+  scope?: NativeWorkspaceDiffScope;
+  baseRef?: string;
+}
+export interface NativeWorkspaceDiffParams extends NativeWorkspacePathParams {
+  scope?: NativeWorkspaceDiffScope;
+  baseRef?: string;
+}
 export interface NativeWorkspaceChangesResult {
   /** False for a directory outside a Git work tree; files remain browsable. */
   repository?: boolean;
   files: Array<{ path: string; status: string }>;
   truncated?: boolean;
+  scope?: NativeWorkspaceDiffScope;
+  baseRef?: string;
+  availableBaseRefs?: string[];
 }
 /** One file's diff between a turn's checkpoints: the `turn.changes` event at `sequence`. */
 export interface NativeSessionTurnDiffParams extends NativeSessionTargetParams {

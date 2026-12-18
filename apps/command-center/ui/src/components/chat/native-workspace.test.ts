@@ -273,7 +273,7 @@ test('LRU cache serves repeated file clicks in 0ms and revalidates quietly after
   assert.equal(Reflect.get(view, 'source')?.content, 'v2');
 });
 
-test('renders file-tree in Files tab, Open in Cursor/VS Code controls, quick filter, and sidebar toggle', () => {
+test('renders file-tree in Files tab, compact split editor dropdown, quick filter, and sidebar toggle', () => {
   const view = makeWorkspace(async () => ({ files: [] }));
   Object.assign(view, {
     sessionCwd: '/Users/dev/project',
@@ -284,12 +284,18 @@ test('renders file-tree in Files tab, Open in Cursor/VS Code controls, quick fil
       { name: 'README.md', path: 'README.md', type: 'file' },
     ],
   });
-  const text = litText(view.render());
-  assert.match(text, /<file-tree/);
-  assert.match(text, /Open in Cursor/);
-  assert.match(text, /VS Code/);
-  assert.match(text, /data-testid="workspace-filter"/);
-  assert.match(text, /data-testid="workspace-toggle-sidebar"/);
+  const closedText = litText(view.render());
+  assert.match(closedText, /<file-tree/);
+  assert.match(closedText, /Open in Cursor/);
+  assert.match(closedText, /data-testid="workspace-editor-menu-toggle"/);
+  assert.doesNotMatch(closedText, /data-testid="workspace-editor-menu"/);
+  assert.match(closedText, /data-testid="workspace-filter"/);
+  assert.match(closedText, /data-testid="workspace-toggle-sidebar"/);
+
+  Object.assign(view, { editorMenuOpen: true });
+  const openText = litText(view.render());
+  assert.match(openText, /data-testid="workspace-editor-menu"/);
+  assert.match(openText, /VS Code/);
 });
 
 test('hover prefetch deduplicates concurrent reads and warms the cache for instant clicks', async () => {
@@ -830,4 +836,132 @@ test('workspace header renders truncated sessionCwd with full path title and cop
   const copiedText = litText(view.render());
   assert.match(copiedText, /data-testid="workspace-copy-cwd"/);
   assert.match(copiedText, />[\s]*Copied[\s]*</);
+});
+
+test('switching Changes <-> Files keeps open file sticky, loads missing ancestors, and tracks open tabs', async () => {
+  const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const view = makeWorkspace(async (method, params) => {
+    const req = (params ?? {}) as Record<string, unknown>;
+    requests.push({ method, params: req });
+    if (method === 'native.session.workspace.list') {
+      if (req.path === '.')
+        return { entries: [{ path: 'src', name: 'src', directory: true }], truncated: false };
+      if (req.path === 'src')
+        return {
+          entries: [{ path: 'src/deep', name: 'deep', directory: true }],
+          truncated: false,
+        };
+      if (req.path === 'src/deep')
+        return {
+          entries: [{ path: 'src/deep/app.ts', name: 'app.ts', directory: false }],
+          truncated: false,
+        };
+    }
+    if (method === 'native.session.workspace.changes') {
+      return {
+        files: [{ path: 'src/deep/app.ts', status: 'M' }],
+        scope: 'working-tree',
+        availableBaseRefs: ['origin/main', 'main'],
+      };
+    }
+    if (method === 'native.session.workspace.diff') {
+      return { path: String(req.path), diff: '@@ -1 +1 @@\n-old\n+new\n' };
+    }
+    return { path: String(req.path), content: 'export const x = 1;\n' };
+  });
+
+  view.changes = {
+    files: [{ path: 'src/deep/app.ts', status: 'M' }],
+    scope: 'working-tree',
+    availableBaseRefs: ['origin/main', 'main'],
+  };
+  await view.openFile('src/deep/app.ts', 'diff');
+  assert.equal(view.selected, 'src/deep/app.ts');
+  assert.equal(
+    (Reflect.get(view, 'openTabs') as Array<{ path: string }>).map((t) => t.path)[0],
+    'src/deep/app.ts',
+  );
+
+  // Switching to Files preserves selected + diff and loads ancestors `.` -> `src` -> `src/deep`.
+  Reflect.get(view, 'switchTab').call(view, 'files');
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(view.tab, 'files');
+  assert.equal(view.selected, 'src/deep/app.ts');
+  assert.equal(Reflect.get(view, 'display'), 'diff');
+  const listedPaths = requests
+    .filter((r) => r.method === 'native.session.workspace.list')
+    .map((r) => r.params.path);
+  assert.deepEqual(listedPaths, ['.', 'src', 'src/deep']);
+
+  const filesHtml = litText(view.render());
+  assert.match(filesHtml, /data-testid="workspace-open-tabs"/);
+  assert.match(filesHtml, /data-testid="workspace-breadcrumbs"/);
+  assert.match(filesHtml, /data-testid="workspace-diff-split"/);
+
+  // Switching to an unchanged file in Diff mode falls back cleanly to Source on tab switch.
+  await view.openFile('README.md', 'diff');
+  Reflect.get(view, 'switchTab').call(view, 'changes');
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(view.selected, 'README.md');
+  assert.equal(Reflect.get(view, 'display'), 'source');
+});
+
+test('changes tree renders compacted folders, status pills, stepper, branch scope picker, and lazy CSV preview', async () => {
+  const { renderCsvTablePreview } = await import('./native-workspace/csv-table-preview.js');
+  const rpcCalls: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const view = makeWorkspace(async (method, params) => {
+    const req = (params ?? {}) as Record<string, unknown>;
+    rpcCalls.push({ method, params: req });
+    if (method === 'native.session.workspace.changes') {
+      if (req.scope === 'branch') {
+        return {
+          files: [
+            { path: 'data/daily/stats.csv', status: 'M' },
+            { path: 'notes/todo.md', status: '??' },
+          ],
+          scope: 'branch',
+          baseRef: String(req.baseRef ?? 'origin/main'),
+          availableBaseRefs: ['origin/main', 'main'],
+        };
+      }
+      return {
+        files: [{ path: 'data/daily/stats.csv', status: 'M' }],
+        scope: 'working-tree',
+        availableBaseRefs: ['origin/main', 'main'],
+      };
+    }
+    if (method === 'native.session.workspace.diff') {
+      return { path: String(req.path), diff: '@@ -1 +1 @@\n-1\n+2\n' };
+    }
+    return { path: String(req.path), content: 'day,count\n2026-01-01,10\n2026-01-02,25\n' };
+  });
+
+  await view.refresh();
+  const initialHtml = litText(view.render());
+  assert.match(initialHtml, /data-testid="workspace-change-dir"/);
+  assert.match(initialHtml, /data\/daily/);
+  assert.match(initialHtml, /data-testid=workspace-status-filter-untracked/);
+  assert.match(initialHtml, /data-testid="workspace-scope-branch"/);
+
+  // Switch to Branch scope and confirm RPC carries scope: 'branch' and baseRef.
+  Reflect.get(view, 'selectDiffScope').call(view, 'branch');
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const branchCall = rpcCalls.find(
+    (c) => c.method === 'native.session.workspace.changes' && c.params.scope === 'branch',
+  );
+  assert.ok(branchCall);
+  assert.equal(branchCall.params.baseRef, 'origin/main');
+  assert.match(litText(view.render()), /data-testid="workspace-base-ref-select"/);
+
+  // Verify CSV table preview renderer produces sticky headers, row numbers, and numeric alignment.
+  const csvHtml = litText(
+    renderCsvTablePreview({
+      path: 'data/daily/stats.csv',
+      content: 'day,count\n2026-01-01,10\n2026-01-02,25\n',
+      onSwitchRaw: () => undefined,
+    }),
+  );
+  assert.match(csvHtml, /data-testid="workspace-csv-table"/);
+  assert.match(csvHtml, /2026-01-01/);
+  assert.match(csvHtml, /class=num/);
 });

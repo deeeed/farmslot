@@ -3,6 +3,7 @@ import type {
   NativeWorkerControlTarget,
   NativeWorkspaceChangesResult,
   NativeWorkspaceDiffResult,
+  NativeWorkspaceDiffScope,
   NativeWorkspaceListResult,
   NativeWorkspaceReadResult,
 } from '@farmslot/protocol';
@@ -111,9 +112,23 @@ export function nativeWorkspaceScopeKey(
   return `${sessionId}\u001f${executionNodeId}\u001f${workerKey}`;
 }
 
+export function diffScopeCacheKey(scope?: NativeWorkspaceDiffScope, baseRef?: string): string {
+  if (scope !== 'branch') return 'working-tree';
+  return baseRef ? `branch:${baseRef}` : 'branch';
+}
+
+export function diffEntryCacheKey(
+  path: string,
+  scope?: NativeWorkspaceDiffScope,
+  baseRef?: string,
+): string {
+  return `${diffScopeCacheKey(scope, baseRef)}\u001f${path}`;
+}
+
 /**
  * Per-session bounded cache for native workspace reads, directory listings, diffs, and changes.
- * Scoped to `(sessionId, executionNodeId, worker)` so switching sessions never leaks stale files.
+ * Scoped to `(sessionId, executionNodeId, worker)` so switching sessions never leaks stale files,
+ * and keyed by `(scope, baseRef)` for changes/diffs so working-tree and branch views never collide.
  */
 export class NativeWorkspaceCache {
   readonly reads = new LruCache<NativeWorkspaceReadResult>(
@@ -127,10 +142,14 @@ export class NativeWorkspaceCache {
     MAX_DIFF_CACHE_CHARS,
     (value) => value.diff.length,
   );
-  changes?: CacheEntry<NativeWorkspaceChangesResult>;
+  readonly changesByScope = new LruCache<NativeWorkspaceChangesResult>(12);
 
   private scope = '';
   private readonly inFlight = new Set<string>();
+
+  get changes(): CacheEntry<NativeWorkspaceChangesResult> | undefined {
+    return this.changesByScope.peek(diffScopeCacheKey());
+  }
 
   ensureScope(scope: string): boolean {
     if (this.scope === scope) return false;
@@ -139,19 +158,35 @@ export class NativeWorkspaceCache {
     return true;
   }
 
+  getChanges(
+    scope?: NativeWorkspaceDiffScope,
+    baseRef?: string,
+  ): CacheEntry<NativeWorkspaceChangesResult> | undefined {
+    return this.changesByScope.get(diffScopeCacheKey(scope, baseRef));
+  }
+
+  peekChanges(
+    scope?: NativeWorkspaceDiffScope,
+    baseRef?: string,
+  ): CacheEntry<NativeWorkspaceChangesResult> | undefined {
+    return this.changesByScope.peek(diffScopeCacheKey(scope, baseRef));
+  }
+
   setChanges(
     value: NativeWorkspaceChangesResult,
     now = Date.now(),
+    scope?: NativeWorkspaceDiffScope,
+    baseRef?: string,
   ): CacheEntry<NativeWorkspaceChangesResult> {
-    this.changes = { value, storedAt: now, invalidated: false, weight: value.files.length };
-    return this.changes;
+    const key = diffScopeCacheKey(scope ?? value.scope, baseRef ?? value.baseRef);
+    return this.changesByScope.set(key, value, now);
   }
 
   invalidateForLiveEdit(): void {
     this.reads.invalidateAll();
     this.lists.invalidateAll();
     this.diffs.invalidateAll();
-    if (this.changes) this.changes.invalidated = true;
+    this.changesByScope.invalidateAll();
   }
 
   isInFlight(key: string): boolean {
@@ -172,7 +207,7 @@ export class NativeWorkspaceCache {
     this.reads.clear();
     this.lists.clear();
     this.diffs.clear();
-    this.changes = undefined;
+    this.changesByScope.clear();
     this.inFlight.clear();
   }
 }

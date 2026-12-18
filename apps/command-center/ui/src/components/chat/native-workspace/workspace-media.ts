@@ -212,6 +212,7 @@ export interface NativeWorkspaceSourceContext {
   markdownView: 'rendered' | 'raw';
   svgView: WorkspaceSvgView;
   htmlView: WorkspaceHtmlView;
+  csvPreview?: TemplateResult;
   bg: WorkspaceMediaBg;
   zoom: WorkspaceMediaZoom;
   rate: number;
@@ -263,6 +264,7 @@ export function renderNativeWorkspaceSource(ctx: NativeWorkspaceSourceContext): 
   const { source } = ctx;
   if (source.directory)
     return renderDirectoryPreview(source.path, source.directory, ctx.onOpenEntry);
+  if (ctx.csvPreview) return ctx.csvPreview;
   const renderCode = (line = ctx.line) =>
     html`<pierre-file-view
       .path=${source.path}

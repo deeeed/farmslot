@@ -4,6 +4,16 @@ import test from 'node:test';
 import type { NativeSessionEvent } from '@farmslot/protocol';
 
 import {
+  buildCompactChangesTree,
+  collectCompactFolderPaths,
+  filterChangesByStatus,
+  readCollapsedChangeDirs,
+  writeCollapsedChangeDirs,
+} from './changes-tree.js';
+import { delimiterForPath, parseDelimitedText } from './csv-table-preview.js';
+import {
+  diffEntryCacheKey,
+  diffScopeCacheKey,
   isCacheEntryFresh,
   LruCache,
   NativeWorkspaceCache,
@@ -11,11 +21,18 @@ import {
   workspaceRefreshToken,
 } from './workspace-cache.js';
 import {
+  closeOpenWorkspaceTab,
+  MAX_OPEN_WORKSPACE_TABS,
+  recordOpenWorkspaceTab,
+} from './workspace-tabs.js';
+import {
+  ancestorDirectories,
   buildGitStatusMap,
   countContentLines,
   filterChangedFiles,
   filterFileTree,
   formatByteSize,
+  isTabularFilePath,
   mergeTreeChildren,
   normalizeGitStatus,
   parseDiffStats,
@@ -194,4 +211,124 @@ test('workspace-tree metadata helpers format paths, diff stats, lines, and sizes
   assert.equal(countContentLines(''), 0);
   assert.equal(formatByteSize(512), '512 B');
   assert.equal(formatByteSize(2048), '2.0 KB');
+  assert.equal(isTabularFilePath('stats/daily.csv'), true);
+  assert.equal(isTabularFilePath('stats/daily.TSV'), true);
+  assert.equal(isTabularFilePath('stats/daily.txt'), false);
+  assert.deepEqual(ancestorDirectories('a/b/c/file.ts'), ['a', 'a/b', 'a/b/c']);
+  assert.deepEqual(ancestorDirectories('a/b/c/file.ts', 'a'), ['a/b', 'a/b/c']);
+});
+
+test('NativeWorkspaceCache isolates working-tree and branch diff scopes without collisions', () => {
+  const cache = new NativeWorkspaceCache();
+  cache.ensureScope('s1\u001flocal\u001f');
+  cache.setChanges({ files: [{ path: 'a.ts', status: 'M' }], scope: 'working-tree' }, 100);
+  cache.setChanges(
+    {
+      files: [
+        { path: 'a.ts', status: 'M' },
+        { path: 'b.ts', status: 'A' },
+      ],
+      scope: 'branch',
+      baseRef: 'origin/main',
+    },
+    100,
+    'branch',
+    'origin/main',
+  );
+  assert.equal(cache.getChanges('working-tree')?.value.files.length, 1);
+  assert.equal(cache.getChanges('branch', 'origin/main')?.value.files.length, 2);
+  assert.equal(cache.getChanges('branch', 'main'), undefined);
+  assert.notEqual(diffScopeCacheKey('working-tree'), diffScopeCacheKey('branch', 'origin/main'));
+  assert.notEqual(
+    diffEntryCacheKey('a.ts', 'working-tree'),
+    diffEntryCacheKey('a.ts', 'branch', 'origin/main'),
+  );
+});
+
+test('buildCompactChangesTree compacts single-child chains, rolls up diff stats, filters status, and persists collapsed dirs', () => {
+  const rows = [
+    { path: '02-org/evidence/generated/a.csv', status: 'M' },
+    { path: '02-org/evidence/generated/b.csv', status: '??' },
+    { path: 'README.md', status: 'D' },
+  ];
+  const stats = new Map([
+    ['02-org/evidence/generated/a.csv', { additions: 10, deletions: 4 }],
+    ['02-org/evidence/generated/b.csv', { additions: 5, deletions: 0 }],
+  ]);
+  const tree = buildCompactChangesTree(rows, (p) => stats.get(p));
+  assert.equal(tree.length, 2);
+  assert.equal(tree[0]?.kind, 'dir');
+  if (tree[0]?.kind === 'dir') {
+    assert.equal(tree[0].name, '02-org/evidence/generated');
+    assert.equal(tree[0].path, '02-org/evidence/generated');
+    assert.equal(tree[0].fileCount, 2);
+    assert.equal(tree[0].additions, 15);
+    assert.equal(tree[0].deletions, 4);
+  }
+  assert.deepEqual(collectCompactFolderPaths(tree), ['02-org/evidence/generated']);
+  assert.equal(filterChangesByStatus(rows, 'all').length, 3);
+  assert.deepEqual(
+    filterChangesByStatus(rows, 'modified').map((r) => r.path),
+    ['02-org/evidence/generated/a.csv', 'README.md'],
+  );
+  assert.deepEqual(
+    filterChangesByStatus(rows, 'untracked').map((r) => r.path),
+    ['02-org/evidence/generated/b.csv'],
+  );
+
+  writeCollapsedChangeDirs('scope-persist', new Set(['02-org/evidence/generated']));
+  assert.deepEqual([...readCollapsedChangeDirs('scope-persist')], ['02-org/evidence/generated']);
+  writeCollapsedChangeDirs('scope-persist', new Set());
+  assert.deepEqual([...readCollapsedChangeDirs('scope-persist')], []);
+});
+
+test('open file tabs cap at 6 with LRU eviction and select neighbor on active close', () => {
+  let tabs = recordOpenWorkspaceTab([], { path: 'f1.ts', display: 'source' }, 1);
+  for (let i = 2; i <= MAX_OPEN_WORKSPACE_TABS; i++) {
+    tabs = recordOpenWorkspaceTab(tabs, { path: `f${i}.ts`, display: 'source' }, i);
+  }
+  assert.equal(tabs.length, 6);
+  // Touch f1.ts so f2.ts becomes the least recently used tab.
+  tabs = recordOpenWorkspaceTab(tabs, { path: 'f1.ts', display: 'diff' }, 10);
+  tabs = recordOpenWorkspaceTab(tabs, { path: 'f7.ts', display: 'source' }, 11);
+  assert.equal(tabs.length, 6);
+  assert.equal(
+    tabs.some((t) => t.path === 'f2.ts'),
+    false,
+  );
+  assert.equal(tabs.find((t) => t.path === 'f1.ts')?.display, 'diff');
+
+  const closed = closeOpenWorkspaceTab(tabs, 'f1.ts', 'f1.ts');
+  assert.equal(closed.tabs.length, 5);
+  assert.equal(closed.nextActive?.path, 'f3.ts');
+});
+
+test('parseDelimitedText handles RFC-4180 CSV/TSV quoting, CRLF, numeric detection, row caps, and malformed quotes', () => {
+  const csv =
+    '\uFEFFname,amount,notes\r\n"Alice, A.",1234.50,"line1\r\n""quoted"""\r\nBob,-42,ok\r\n';
+  const parsed = parseDelimitedText(csv, delimiterForPath('report.csv'));
+  assert.equal(parsed.malformed, undefined);
+  assert.deepEqual(parsed.headers, ['name', 'amount', 'notes']);
+  assert.deepEqual(parsed.rows, [
+    ['Alice, A.', '1234.50', 'line1\n"quoted"'],
+    ['Bob', '-42', 'ok'],
+  ]);
+  assert.deepEqual(parsed.numericColumns, [false, true, false]);
+  assert.equal(parsed.truncated, false);
+
+  const tsv = parseDelimitedText('k\tv\nalpha\t10\nbeta\t20\n', delimiterForPath('data.tsv'));
+  assert.deepEqual(tsv.rows, [
+    ['alpha', '10'],
+    ['beta', '20'],
+  ]);
+  assert.deepEqual(tsv.numericColumns, [false, true]);
+
+  const big = ['id,val', ...Array.from({ length: 12 }, (_, i) => `${i},${i * 2}`)].join('\n');
+  const capped = parseDelimitedText(big, ',', 5);
+  assert.equal(capped.rows.length, 5);
+  assert.equal(capped.totalRows, 12);
+  assert.equal(capped.truncated, true);
+
+  const malformed = parseDelimitedText('a,b\n"unclosed,1\n', ',');
+  assert.ok(malformed.malformed);
 });
