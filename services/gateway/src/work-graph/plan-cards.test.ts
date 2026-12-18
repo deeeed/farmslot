@@ -47,7 +47,7 @@ const broadcastedEvents: Array<{ event: string; payload: unknown }> = [];
 const fleetState = await import('../fleet/state.js');
 const workGraph = await import('./store.js');
 const methods = await import('../methods/work-graph.js');
-const { assertActivePlanCardClaim } = await import('./plan-cards.js');
+const { assertActivePlanCardClaim, withAdmittedPlanCardClaim } = await import('./plan-cards.js');
 const { reconcilePendingPlanCardCommands, setPlanCardReconcilePortsForTests } =
   await import('./plan-cards-reconcile.js');
 const { runWithSessionOriginator } = await import('../security/work-originator.js');
@@ -837,7 +837,7 @@ test('fences expired claims, preserves pendingCommand on refresh, rotates incarn
     /expired or was superseded/,
   );
 
-  // In-place Lead refresh preserves pendingCommand while status remains open
+  // In-place Lead refresh preserves pendingCommand (bound to claimedRevision=1) while bumping revision to 2
   const refreshed = await asOperator(() =>
     methods.workGraphCardUpsert({
       graphId,
@@ -848,6 +848,7 @@ test('fences expired claims, preserves pendingCommand on refresh, rotates incarn
   assert.equal(refreshed.card.revision, 2);
   assert.equal(refreshed.card.incarnation, first.card.incarnation);
   assert.equal(refreshed.card.pendingCommand?.commandId, 'cmd-fence-1');
+  assert.equal(refreshed.card.pendingCommand?.claimedRevision, 1);
 
   // Late finalizer with WRONG expectedPendingCommandId fails closed
   await assert.rejects(
@@ -883,24 +884,93 @@ test('fences expired claims, preserves pendingCommand on refresh, rotates incarn
     hasCompleteCoverage: false,
     lookupCommand: async (id) =>
       id === 'cmd-fence-1'
-        ? { commandId: id, state: 'completed', submitted: true, accepted: true }
-        : undefined,
+        ? {
+            authoritative: true,
+            receipt: { commandId: id, state: 'completed', submitted: true, accepted: true },
+          }
+        : { authoritative: true },
     nowMs: queuedMs + WORK_GRAPH_CARD_PENDING_GRACE_MS + 60_000,
   });
   assert.equal(lookedUp, 1);
+  // Because cmd-fence-1 answered revision 1 while card is now revision 2, revision 2 stays `open`!
+  const afterStaleRevSubmit = methods
+    .workGraphCardList({ graphId })
+    .cards.find((c) => c.id === 'guarded-card');
+  assert.equal(afterStaleRevSubmit?.receiptStatus, 'open');
+  assert.equal(afterStaleRevSubmit?.pendingCommand, undefined);
 
-  // Already-settled claim finalizer is an idempotent no-op (never errors or re-opens)
+  // Already-settled claim finalizer is an idempotent no-op (never errors)
   const noop = await asOperator(() =>
     methods.workGraphCardTransition({
       graphId,
       cardId: 'guarded-card',
       expectedRevision: 2,
       expectedPendingCommandId: 'cmd-fence-1',
-      receiptStatus: 'open',
+      receiptStatus: 'past',
+      receiptSummary: 'Late',
       pendingCommand: null,
     }),
   );
-  assert.equal(noop.card.receiptStatus, 'past');
+  assert.equal(noop.card.receiptStatus, 'open');
+
+  // Serialized admission fence (`withAdmittedPlanCardClaim`) blocks grace expiry while send is in flight
+  const rev2Claim = await asOperator(() =>
+    methods.workGraphCardTransition({
+      graphId,
+      cardId: 'guarded-card',
+      expectedRevision: 2,
+      expectedIncarnation: first.card.incarnation,
+      expectedStatus: 'open',
+      receiptStatus: 'open',
+      pendingCommand: {
+        commandId: 'cmd-admit-lock',
+        summary: 'Ship rev 2',
+        sessionId: 'lead-fence',
+        executionNodeId: 'macpro',
+      },
+    }),
+  );
+  const admitQueuedMs = Date.parse(rev2Claim.card.pendingCommand?.queuedAt ?? '');
+  await withAdmittedPlanCardClaim(
+    {
+      claim: {
+        graphId,
+        cardId: 'guarded-card',
+        expectedRevision: 2,
+        expectedIncarnation: first.card.incarnation,
+      },
+      commandId: 'cmd-admit-lock',
+      sessionId: 'lead-fence',
+      executionNodeId: 'macpro',
+    },
+    async () => {
+      // Even past graceMs, reconciliation MUST NOT expire an actively-admitting claim
+      const expiredWhileAdmitting = await reconcilePendingPlanCardCommands({
+        sessionId: 'lead-fence',
+        executionNodeId: 'macpro',
+        commands: [],
+        events: [],
+        hasCompleteCoverage: true,
+        nowMs: admitQueuedMs + WORK_GRAPH_CARD_PENDING_GRACE_MS + 60_000,
+      });
+      assert.equal(expiredWhileAdmitting, 0);
+    },
+  );
+  // Once matching revision 2 reply submits, card transitions to `past`
+  const settledRev2 = await reconcilePendingPlanCardCommands({
+    sessionId: 'lead-fence',
+    executionNodeId: 'macpro',
+    commands: [
+      { commandId: 'cmd-admit-lock', state: 'completed', submitted: true, accepted: true },
+    ],
+    events: [],
+  });
+  assert.equal(settledRev2, 1);
+  assert.equal(
+    methods.workGraphCardList({ graphId }).cards.find((c) => c.id === 'guarded-card')
+      ?.receiptStatus,
+    'past',
+  );
 
   // Remove + recreate with same cardId mints a brand-new incarnation token (blocks stale rev-1 client)
   await asOperator(() => methods.workGraphCardRemove({ graphId, cardId: 'guarded-card' }));

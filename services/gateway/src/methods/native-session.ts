@@ -23,6 +23,7 @@ import {
   NATIVE_WORKER_INPUT_METHODS,
   routeNativeWorkerInput,
 } from '../runners/native/worker-input.js';
+import { isAdminPrincipal } from '../security/authorization.js';
 import { nativeOwnerCanUseWorkers, requireNativeSessionOwner } from '../security/native-owner.js';
 import {
   isStandaloneAdmin,
@@ -31,7 +32,7 @@ import {
   standaloneOwners,
 } from '../security/native-standalone.js';
 import { currentSessionOriginator } from '../security/work-originator.js';
-import { assertActivePlanCardClaim } from '../work-graph/plan-cards.js';
+import { withAdmittedPlanCardClaim } from '../work-graph/plan-cards.js';
 
 import { nativeNodeListDir } from './native-node-dir.js';
 import { continueNativeWorker } from './native-worker-continuation.js';
@@ -372,14 +373,19 @@ export async function nativeSessionRoute(
         }
       }
       if (method === Methods.NATIVE_SESSION_SEND && 'planCardClaim' in effectiveParams) {
-        assertActivePlanCardClaim({
-          claim: effectiveParams.planCardClaim,
-          commandId: typeof effectiveParams.commandId === 'string' ? effectiveParams.commandId : '',
-          sessionId: typeof effectiveParams.sessionId === 'string' ? effectiveParams.sessionId : '',
-          executionNodeId,
-        });
-        const { planCardClaim: _planCardClaim, ...forwarded } = effectiveParams;
-        effectiveParams = forwarded;
+        if (!isAdminPrincipal(actingPrincipal)) {
+          throw new GatewayMethodError('AUTH_FORBIDDEN', 'Plan card replies require admin access');
+        }
+        const { planCardClaim, ...forwarded } = effectiveParams;
+        return withAdmittedPlanCardClaim(
+          {
+            claim: planCardClaim,
+            commandId: typeof forwarded.commandId === 'string' ? forwarded.commandId : '',
+            sessionId: typeof forwarded.sessionId === 'string' ? forwarded.sessionId : '',
+            executionNodeId,
+          },
+          () => routeNativeExecution(owner, method, forwarded, requester),
+        );
       }
       return routeNativeExecution(owner, method, effectiveParams, requester);
     };

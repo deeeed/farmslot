@@ -16,6 +16,7 @@ import {
   type WorkGraphCard,
   workGraphCardReceiptToInteractiveReceipt,
 } from '../index.js';
+import { sanitizeStyleContent } from '../visual-card-css.js';
 
 const DIGEST = 'a'.repeat(64);
 
@@ -225,6 +226,9 @@ test('validateVisualCardHtml rejects scripts, event handlers, external URLs, and
     ),
     { ok: true },
   );
+  // Comment preservation: `.metric/**/.active` must NOT become descendant selector `.metric .active`
+  const sanitizedCompound = sanitizeStyleContent('.metric/**/.active{color:red}');
+  assert.equal(sanitizedCompound, '.metric/**/.active{color:red}');
 });
 
 test('receipt mapping, deterministic ordering, pinned collection, and rollover-safe Lead reply targeting', () => {

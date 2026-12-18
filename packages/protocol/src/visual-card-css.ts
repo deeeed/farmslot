@@ -209,39 +209,63 @@ export function findUnsafeCssReference(rawCssOrValue: string): string | null {
 }
 
 export function sanitizeStyleContent(cssText: string): string {
-  const stripped = stripCssComments(cssText.replace(/<\/style/gi, '')).text;
-  const withoutAtRules = stripped
+  const safeClose = cssText.replace(/<\/style/gi, '');
+  const withoutAtRules = safeClose
     .replace(/@import\b[^;]*(?:;|$)/gi, '')
     .replace(/@namespace\b[^;]*(?:;|$)/gi, '')
     .replace(/@font-face\s*\{[^}]*\}/gi, '');
-  const fnRe = /([a-zA-Z_-][a-zA-Z0-9_-]*)\s*\(/g;
   let out = '';
-  let cursor = 0;
-  let match: RegExpExecArray | null;
-  while ((match = fnRe.exec(withoutAtRules)) !== null) {
-    const fnName = decodeCssEscapes(match[1]!).toLowerCase();
-    const openEnd = match.index + match[0].length;
-    if (fnName === 'url' || fnName === 'src') {
-      const close = findBalancedParenClose(withoutAtRules, openEnd);
-      if (close === -1) {
-        return `${out}${withoutAtRules.slice(cursor, match.index)}none`;
+  let i = 0;
+  let quote: '"' | "'" | '' = '';
+  while (i < withoutAtRules.length) {
+    const ch = withoutAtRules[i]!;
+    if (quote) {
+      out += ch;
+      if (ch === '\\' && i + 1 < withoutAtRules.length) {
+        out += withoutAtRules[i + 1]!;
+        i += 2;
+        continue;
       }
-      const arg = decodeCssEscapes(withoutAtRules.slice(openEnd, close));
-      out += withoutAtRules.slice(cursor, match.index);
-      out += isSafeCssUrlTarget(arg) ? withoutAtRules.slice(match.index, close + 1) : 'none';
-      cursor = close + 1;
-      fnRe.lastIndex = cursor;
-    } else if (CSS_RESOURCE_STRING_FUNCTIONS.has(fnName)) {
-      const close = findBalancedParenClose(withoutAtRules, openEnd);
-      if (close === -1) {
-        return `${out}${withoutAtRules.slice(cursor, match.index)}none`;
-      }
-      const rawCall = withoutAtRules.slice(match.index, close + 1);
-      out += withoutAtRules.slice(cursor, match.index);
-      out += findUnsafeCssReference(rawCall) ? 'none' : rawCall;
-      cursor = close + 1;
-      fnRe.lastIndex = cursor;
+      if (ch === quote) quote = '';
+      i += 1;
+      continue;
     }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && withoutAtRules[i + 1] === '*') {
+      const end = withoutAtRules.indexOf('*/', i + 2);
+      if (end === -1) break;
+      out += withoutAtRules.slice(i, end + 2);
+      i = end + 2;
+      continue;
+    }
+    const rest = withoutAtRules.slice(i);
+    const fnMatch = /^((?:\\.|[a-zA-Z_-])(?:\\.|[a-zA-Z0-9_-])*)\s*\(/.exec(rest);
+    if (fnMatch) {
+      const fnName = decodeCssEscapes(fnMatch[1]!).toLowerCase();
+      const openEnd = i + fnMatch[0].length;
+      if (fnName === 'url' || fnName === 'src' || CSS_RESOURCE_STRING_FUNCTIONS.has(fnName)) {
+        const close = findBalancedParenClose(withoutAtRules, openEnd);
+        if (close === -1) {
+          out += 'none';
+          break;
+        }
+        const rawCall = withoutAtRules.slice(i, close + 1);
+        const safe =
+          fnName === 'url' || fnName === 'src'
+            ? isSafeCssUrlTarget(decodeCssEscapes(withoutAtRules.slice(openEnd, close)))
+            : findUnsafeCssReference(rawCall) === null;
+        out += safe ? rawCall : 'none';
+        i = close + 1;
+        continue;
+      }
+    }
+    out += ch;
+    i += 1;
   }
-  return out + withoutAtRules.slice(cursor);
+  return out;
 }

@@ -61,6 +61,12 @@ function normalizeStoredPendingCommand(
     typeof rec.queuedAt === 'string' && Number.isFinite(Date.parse(rec.queuedAt))
       ? rec.queuedAt.trim()
       : fallbackQueuedAt;
+  const claimedRevision =
+    typeof rec.claimedRevision === 'number' &&
+    Number.isSafeInteger(rec.claimedRevision) &&
+    rec.claimedRevision >= 1
+      ? rec.claimedRevision
+      : undefined;
   const keepOpenOnSubmit = rec.keepOpenOnSubmit === true ? true : undefined;
   return {
     commandId: rec.commandId.trim(),
@@ -69,6 +75,7 @@ function normalizeStoredPendingCommand(
     ...(executionNodeId ? { executionNodeId } : {}),
     ...(ownerPrincipalId ? { ownerPrincipalId } : {}),
     queuedAt,
+    ...(claimedRevision !== undefined ? { claimedRevision } : {}),
     ...(keepOpenOnSubmit ? { keepOpenOnSubmit } : {}),
   };
 }

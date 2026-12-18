@@ -76,6 +76,8 @@ export interface WorkGraphCardPendingCommand {
   ownerPrincipalId?: string;
   /** Gateway-recorded ISO timestamp when the claim started (for abandoned-claim recovery). */
   queuedAt?: string;
+  /** Card content revision this reply answered so later edits never close under an older answer. */
+  claimedRevision?: number;
   /** When true (e.g. `visual` annotations), keep `receiptStatus: 'open'` after command submission. */
   keepOpenOnSubmit?: boolean;
 }

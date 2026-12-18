@@ -1,12 +1,13 @@
+import { NATIVE_SESSION_COMMAND_STATUS } from '@farmslot/agent-runtime/native/service';
 import {
   Methods,
+  type NativeCommandObservation,
   type NativeSessionReadResult,
   type QueuedCardCommandLike,
   type QueuedCardEventLike,
   type WorkGraphCard,
 } from '@farmslot/protocol';
 
-import { nativeSessionManager } from '../runners/native/manager.js';
 import { routeNativeExecution } from '../runners/native/node.js';
 
 import type { WorkGraphRecord } from './interactive-edges.js';
@@ -21,22 +22,31 @@ export interface IndexedPendingCard {
   queuedAtMs: number;
 }
 
+export interface ExactCommandLookupResult {
+  receipt?: QueuedCardCommandLike;
+  /** True when the host authoritatively checked its command journal (false if unsupported). */
+  authoritative: boolean;
+}
+
 export interface SessionReceiptProbe {
   commands: readonly QueuedCardCommandLike[];
   events: readonly QueuedCardEventLike[];
   /** Authoritative per-command lookup for commands absent from the recent receipt window. */
-  lookupCommand?: (commandId: string) => Promise<QueuedCardCommandLike | undefined>;
-  /** True when `commands`/`events` cover the full interval since the pending claims started. */
+  lookupCommand?: (commandId: string) => Promise<ExactCommandLookupResult>;
+  /** True when `commands` covers the full command set (e.g. `< 100` receipts). */
   hasCompleteCoverage?: boolean;
 }
-
-const MAX_EVENT_SCAN_PAGES = 10;
 
 export function pendingQueuedMs(entry: WorkGraphCard): number {
   const parsed = Date.parse(entry.pendingCommand?.queuedAt ?? entry.updatedAt);
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+/**
+ * Reads the host's latest command receipts in a single O(1) `limit: 1` RPC (never replaying a
+ * transcript prefix) and attaches an exact routed `native.session.commandStatus` lookup for both
+ * local and remote execution nodes when a pending command is outside the 100-receipt window.
+ */
 export async function readSessionWithCoverage(
   ownerId: string,
   executionNodeId: string,
@@ -45,8 +55,7 @@ export async function readSessionWithCoverage(
   const first = (await routeNativeExecution(ownerId, Methods.NATIVE_SESSION_READ, {
     sessionId,
     executionNodeId,
-    after: 0,
-    limit: 500,
+    limit: 1,
   })) as NativeSessionReadResult;
   const commands = (first.commands ?? []).map((cmd) => ({
     commandId: cmd.commandId,
@@ -60,56 +69,40 @@ export async function readSessionWithCoverage(
     commandId: 'commandId' in ev && typeof ev.commandId === 'string' ? ev.commandId : undefined,
   }));
 
-  const receiptsCoverClaim = (first.commands?.length ?? 0) < 100;
-
-  let hasMore = Boolean(first.hasMore);
-  let cursor = first.cursor;
-  if (!receiptsCoverClaim && hasMore) {
-    for (let page = 1; page < MAX_EVENT_SCAN_PAGES && hasMore; page += 1) {
-      const next = (await routeNativeExecution(ownerId, Methods.NATIVE_SESSION_READ, {
-        sessionId,
-        executionNodeId,
-        after: cursor,
-        limit: 500,
-      })) as NativeSessionReadResult;
-      for (const ev of next.events ?? []) {
-        events.push({
-          type: ev.type,
-          commandId:
-            'commandId' in ev && typeof ev.commandId === 'string' ? ev.commandId : undefined,
-        });
-      }
-      hasMore = Boolean(next.hasMore);
-      if (next.cursor <= cursor) break;
-      cursor = next.cursor;
-    }
-  }
-
   return {
     commands,
     events,
-    hasCompleteCoverage: receiptsCoverClaim || !hasMore,
-    ...(executionNodeId === 'local'
-      ? {
-          lookupCommand: async (commandId: string) => {
-            const observed = await nativeSessionManager.commandStatus(
-              ownerId,
-              sessionId,
-              commandId,
-            );
-            const r = observed.receipt;
-            return r
-              ? {
+    hasCompleteCoverage: (first.commands?.length ?? 0) < 100,
+    lookupCommand: async (commandId: string): Promise<ExactCommandLookupResult> => {
+      try {
+        const observed = (await routeNativeExecution(ownerId, NATIVE_SESSION_COMMAND_STATUS, {
+          sessionId,
+          executionNodeId,
+          commandId,
+        })) as NativeCommandObservation;
+        const r = observed.receipt;
+        return {
+          authoritative: true,
+          ...(r
+            ? {
+                receipt: {
                   commandId: r.commandId,
                   state: r.state,
                   submitted: r.submitted,
                   accepted: r.accepted,
                   outcome: r.outcome,
-                }
-              : undefined;
-          },
-        }
-      : {}),
+                },
+              }
+            : {}),
+        };
+      } catch (error) {
+        console.warn(
+          `[work-graph] exact command lookup unavailable on ${executionNodeId}/${sessionId}:`,
+          error,
+        );
+        return { authoritative: false };
+      }
+    },
   };
 }
 

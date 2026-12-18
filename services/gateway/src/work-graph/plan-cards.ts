@@ -29,6 +29,8 @@ import {
   type WorkGraphRecord,
 } from './interactive-edges.js';
 import {
+  clearPlanCardClaimAdmitting,
+  markPlanCardClaimAdmitting,
   removePendingPlanCardIndexForGraph,
   updatePendingPlanCardIndexForGraph,
 } from './plan-cards-reconcile.js';
@@ -140,10 +142,30 @@ export function assertActivePlanCardClaim(params: {
 }
 
 /**
- * Stage card changes onto a candidate snapshot, persist to disk FIRST, and commit to live memory
- * plus emit change notifications only after persistence succeeds. Never restamps graph dispatch
- * authorship (`snapshot.originator`), so card edits cannot alter dispatch principal ownership.
+ * Serialized gateway admission fence for `native.session.send` with a Plan Lead card reply claim.
+ * Checks the claim and reserves admission under `workGraphRuntime().withMutation` so concurrent
+ * grace expiry cannot reopen the card while this reply is being admitted to the native host.
  */
+export async function withAdmittedPlanCardClaim<T>(
+  params: {
+    claim: unknown;
+    commandId: string;
+    sessionId: string;
+    executionNodeId: string;
+  },
+  send: () => Promise<T>,
+): Promise<T> {
+  const { graphId, cardId } = parsePlanCardClaimInput(params.claim);
+  await workGraphRuntime().withMutation(async () => {
+    assertActivePlanCardClaim(params);
+    markPlanCardClaimAdmitting(graphId, cardId, params.commandId);
+  });
+  try {
+    return await send();
+  } finally {
+    clearPlanCardClaimAdmitting(graphId, cardId, params.commandId);
+  }
+}
 async function stageAndCommitCards(
   snapshot: WorkGraphRecord,
   nextCards: WorkGraphCard[] | undefined,
@@ -371,6 +393,9 @@ function resolveNextPendingCommand(
     ...pendingCommand,
     ...(ownerPrincipalId ? { ownerPrincipalId } : {}),
     queuedAt: sameClaim ? (existing.pendingCommand?.queuedAt ?? now) : now,
+    claimedRevision: sameClaim
+      ? (existing.pendingCommand?.claimedRevision ?? existing.revision)
+      : existing.revision,
   };
 }
 

@@ -45,10 +45,38 @@ let postLoadScheduled = false;
 
 const index = new PendingPlanCardIndex();
 const confirmedQueuedCommands = new Set<string>();
+const admittingClaims = new Set<string>();
 const inFlightReconciles = new Set<string>();
 const dirtyReconciles = new Map<string, string>();
 
 const sessionKey = (nodeId: string, sessionId: string) => `${nodeId}\u0000${sessionId}`;
+const claimAdmissionKey = (graphId: string, cardId: string, commandId: string) =>
+  `${graphId}\u0000${cardId}\u0000${commandId}`;
+
+/** Marks a claim as actively admitting into `native.session.send` (caller holds graph mutation lock). */
+export function markPlanCardClaimAdmitting(
+  graphId: string,
+  cardId: string,
+  commandId: string,
+): void {
+  admittingClaims.add(claimAdmissionKey(graphId, cardId, commandId));
+}
+
+export function clearPlanCardClaimAdmitting(
+  graphId: string,
+  cardId: string,
+  commandId: string,
+): void {
+  admittingClaims.delete(claimAdmissionKey(graphId, cardId, commandId));
+}
+
+export function isPlanCardClaimAdmitting(
+  graphId: string,
+  cardId: string,
+  commandId: string,
+): boolean {
+  return admittingClaims.has(claimAdmissionKey(graphId, cardId, commandId));
+}
 
 function clearGraceTimer(): void {
   if (!graceTimer) return;
@@ -62,6 +90,7 @@ export function setPlanCardReconcilePortsForTests(ports?: Partial<PlanCardReconc
   unsubscribeNativeChanges = undefined;
   clearGraceTimer();
   confirmedQueuedCommands.clear();
+  admittingClaims.clear();
   inFlightReconciles.clear();
   dirtyReconciles.clear();
   index.clear();
@@ -154,12 +183,15 @@ function buildUpdatedCard(
 }
 
 function outcomeFromReceipt(
+  entry: WorkGraphCard,
   pending: WorkGraphCardPendingCommand,
   reconciled: ReturnType<typeof reconcileQueuedCardReceipt>,
 ): { status: 'open' | 'past'; summary?: string } | null {
   if (reconciled?.phase === 'submitted') {
     confirmedQueuedCommands.delete(pending.commandId);
-    return pending.keepOpenOnSubmit
+    const revisionMatches =
+      pending.claimedRevision === undefined || pending.claimedRevision === entry.revision;
+    return pending.keepOpenOnSubmit || !revisionMatches
       ? { status: 'open' }
       : { status: 'past', summary: reconciled.summary };
   }
@@ -182,7 +214,7 @@ async function resolvePendingTransition(
     probe.commands,
     probe.events,
   );
-  const direct = outcomeFromReceipt(pending, reconciled);
+  const direct = outcomeFromReceipt(entry, pending, reconciled);
   if (direct) return direct;
 
   const known =
@@ -195,22 +227,26 @@ async function resolvePendingTransition(
 
   let authoritativeAbsence = probe.hasCompleteCoverage !== false;
   if (probe.lookupCommand) {
-    const exact = await probe.lookupCommand(pending.commandId);
-    if (exact) {
+    const looked = await probe.lookupCommand(pending.commandId);
+    if (looked.receipt) {
       const exactReconciled = reconcileQueuedCardReceipt(
         { phase: 'queued', commandId: pending.commandId, summary: pending.summary },
-        [exact],
+        [looked.receipt],
         [],
       );
-      const exactOutcome = outcomeFromReceipt(pending, exactReconciled);
+      const exactOutcome = outcomeFromReceipt(entry, pending, exactReconciled);
       if (exactOutcome) return exactOutcome;
       confirmedQueuedCommands.add(pending.commandId);
       return null;
     }
-    authoritativeAbsence = true;
+    authoritativeAbsence = authoritativeAbsence || looked.authoritative;
   }
 
-  if (authoritativeAbsence && nowMs - pendingQueuedMs(entry) >= graceMs) {
+  if (
+    authoritativeAbsence &&
+    !isPlanCardClaimAdmitting(entry.graphId, entry.id, pending.commandId) &&
+    nowMs - pendingQueuedMs(entry) >= graceMs
+  ) {
     confirmedQueuedCommands.delete(pending.commandId);
     return { status: 'open' };
   }
