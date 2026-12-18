@@ -115,6 +115,8 @@ const reaper = startReaper();
 const children: ChildProcess[] = [];
 // The proof browser's Vite server shares this process group; it stops by its own pid.
 const browserChildren: ChildProcess[] = [];
+// Open CDP error watches; a failed assertion must not leave one holding the process open.
+const watches: Array<{ close(): void }> = [];
 const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-drift-ui-')));
 reaper.path(root);
 const results: Record<string, unknown> = { head, nodeBuild: stamp.gitSha };
@@ -299,6 +301,7 @@ try {
   const uiUrl = new URL(tabs.find((tab) => tab.url.includes('#'))!.url).origin;
   // From here on, the signed-in page reloads under watch: every error it logs fails the proof.
   const page = await watchPageErrors(uiUrl, 'fleet');
+  watches.push(page);
   await cdp('goto', 'fleet').catch((error: unknown) => console.warn(String(error)));
 
   results.fleet = await waitFor<{ text: string; color: string; title: string } | null>(
@@ -355,6 +358,7 @@ try {
   results.nativeLogin =
     nativeShell === 'auth' ? await cdp('login', nativeRoute) : { authenticated: 'session' };
   const nativePage = await watchPageErrors(uiUrl, 'native');
+  watches.push(nativePage);
   results.native = await onNative<{
     text: string;
     className: string;
@@ -376,8 +380,6 @@ try {
   await cdp('screenshot', nativeRoute, path.join(output, 'native-node-badge-behind.png'));
 
   results.pageErrors = [...page.errors, ...nativePage.errors];
-  page.close();
-  nativePage.close();
   assert.deepEqual(results.pageErrors, [], 'no console errors or page exceptions');
   results.pass = true;
 } catch (error) {
@@ -386,6 +388,7 @@ try {
   process.exitCode = 1;
 } finally {
   await writeFile(path.join(output, 'result.json'), `${JSON.stringify(results, null, 2)}\n`);
+  for (const watch of watches) watch.close();
   for (const child of browserChildren) child.kill('SIGTERM');
   for (const child of children.reverse()) await stopProcess(child);
   // The node's detached native host outlives the node by design; it carries the fixture path.
