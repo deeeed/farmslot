@@ -60,11 +60,20 @@ test('discoverWorkspaceSkillCommands caches directory listings and SKILL.md pars
     'review-pr',
     '---\nname: review-pr\ndescription: Review pull requests cleanly\n---\n',
   );
-  await writeSkill(
+  const standupFile = await writeSkill(
     userSkills,
     'standup',
     '---\nname: standup\ndescription: Summarize daily activity\n---\n',
   );
+  // Freshly written files have racy timestamps (within RACY_STAMP_MS) so consecutive reads
+  // intentionally re-read until the stamps settle, preventing missed same-tick edits.
+  const settledAt = new Date(Date.now() - 10_000);
+  await Promise.all([
+    utimes(reviewFile, settledAt, settledAt),
+    utimes(standupFile, settledAt, settledAt),
+    utimes(wsSkills, settledAt, settledAt),
+    utimes(userSkills, settledAt, settledAt),
+  ]);
 
   // First discovery populates both root and file caches.
   const first = discoverWorkspaceSkillCommands(cwd, { HOME: home }, { roots: ['.agents/skills'] });
@@ -88,7 +97,7 @@ test('discoverWorkspaceSkillCommands caches directory listings and SKILL.md pars
   assert.equal(afterFirst.dirCacheHits, 0);
   assert.equal(afterFirst.fileCacheHits, 0);
 
-  // Second discovery against unchanged mtimes hits caches with zero additional disk reads.
+  // Second discovery against settled, unchanged mtimes hits caches with zero additional disk reads.
   const second = discoverWorkspaceSkillCommands(cwd, { HOME: home }, { roots: ['.agents/skills'] });
   assert.deepEqual(second, first);
   const afterSecond = getSkillDiscoveryCacheStats();
@@ -103,8 +112,8 @@ test('discoverWorkspaceSkillCommands caches directory listings and SKILL.md pars
     '---\nname: review-pr\ndescription: Updated PR review checklist and diff triage\n---\n',
     'utf8',
   );
-  const future = new Date(Date.now() + 5_000);
-  await utimes(reviewFile, future, future);
+  const updatedAt = new Date(Date.now() - 5_000);
+  await utimes(reviewFile, updatedAt, updatedAt);
 
   const third = discoverWorkspaceSkillCommands(cwd, { HOME: home }, { roots: ['.agents/skills'] });
   assert.equal(
@@ -117,13 +126,13 @@ test('discoverWorkspaceSkillCommands caches directory listings and SKILL.md pars
   assert.equal(afterThird.fileCacheHits, 3);
 
   // Adding a new skill directory invalidates that root's listing cache.
-  await writeSkill(
+  const triageFile = await writeSkill(
     wsSkills,
     'triage-bugs',
     '---\nname: triage-bugs\ndescription: Group failing tests by root cause\n---\n',
   );
-  const later = new Date(Date.now() + 10_000);
-  await utimes(wsSkills, later, later);
+  await utimes(triageFile, updatedAt, updatedAt);
+  await utimes(wsSkills, updatedAt, updatedAt);
 
   const fourth = discoverWorkspaceSkillCommands(cwd, { HOME: home }, { roots: ['.agents/skills'] });
   assert.deepEqual(
@@ -133,4 +142,21 @@ test('discoverWorkspaceSkillCommands caches directory listings and SKILL.md pars
   const afterFourth = getSkillDiscoveryCacheStats();
   assert.equal(afterFourth.dirReads, 3);
   assert.equal(afterFourth.fileReads, 4);
+
+  // A freshly written file with a racy timestamp (now) re-reads instead of trusting the cache.
+  await writeFile(
+    reviewFile,
+    '---\nname: review-pr\ndescription: Racy same-tick update\n---\n',
+    'utf8',
+  );
+  const fifth = discoverWorkspaceSkillCommands(cwd, { HOME: home }, { roots: ['.agents/skills'] });
+  assert.equal(
+    fifth.find((skill) => skill.name === 'review-pr')?.description,
+    'Racy same-tick update',
+  );
+  const afterFifth = getSkillDiscoveryCacheStats();
+  assert.equal(afterFifth.fileReads, 5);
+  // Repeating immediately while reviewFile's stamp is still racy re-reads it again.
+  discoverWorkspaceSkillCommands(cwd, { HOME: home }, { roots: ['.agents/skills'] });
+  assert.equal(getSkillDiscoveryCacheStats().fileReads, 6);
 });

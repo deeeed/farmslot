@@ -8,6 +8,7 @@ import {
   prepareUnsentDraft,
   takeUnsentDraft,
 } from './native-session-view-composer-effects.js';
+import { computeCanResumeSend } from './native-session-view-model.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import type { LocalCommand } from './native-session-view-types.js';
 
@@ -18,17 +19,20 @@ function focusComposer(host: NativeSessionViewState): void {
   textarea?.focus();
 }
 
-function canSendSkillDirectly(host: NativeSessionViewState): boolean {
-  const state = host.session?.state;
-  return (
-    Boolean(host.session && host.selectedId) &&
-    host.canSend &&
-    canSubmitPrompt(host) &&
-    !host.busy &&
-    !host.draftAttachments?.length &&
-    state !== 'running' &&
-    state !== 'waiting'
-  );
+function canSendSkillDirectly(
+  host: NativeSessionViewState,
+  options: { idleOnly: boolean },
+): { kind: 'deliver' } | { kind: 'resume' } | { kind: 'prefill' } {
+  const session = host.session;
+  if (!session || !host.selectedId || host.busy || host.draftAttachments?.length) {
+    return { kind: 'prefill' };
+  }
+  if (options.idleOnly && (session.state === 'running' || session.state === 'waiting')) {
+    return { kind: 'prefill' };
+  }
+  if (host.canSend && canSubmitPrompt(host)) return { kind: 'deliver' };
+  if (!options.idleOnly && computeCanResumeSend(host, session)) return { kind: 'resume' };
+  return { kind: 'prefill' };
 }
 
 function prefillDraftForCurrentSession(host: NativeSessionViewState, text: string): void {
@@ -37,22 +41,35 @@ function prefillDraftForCurrentSession(host: NativeSessionViewState, text: strin
 }
 
 /**
- * Send an explicit skill message directly through `host.deliver` without borrowing `host.draft`
- * (preventing draft loss or cross-session overwrites) and without passing through local slash
- * command interception (so skills named `quiet` or `visual` still reach the runner verbatim).
+ * Send an explicit skill message directly without borrowing `host.draft` (preventing draft loss or
+ * cross-session overwrites) and without passing through local slash command interception (so skills
+ * named `quiet` or `visual` still reach the runner verbatim).
+ * - `idleOnly: true` (`Run now`): prefills when the session is running/waiting instead of queueing.
+ * - `idleOnly: false` (`Attach for session`): preserves queueing and closed-session resume paths.
  */
 function dispatchSkillDirectOrPrefill(
   host: NativeSessionViewState,
   message: string,
+  options: { idleOnly: boolean },
   prefillWhenUnavailable: () => string,
 ): void {
-  if (!canSendSkillDirectly(host) || !host.session) {
+  const route = canSendSkillDirectly(host, options);
+  const session = host.session;
+  if (route.kind === 'prefill' || !session) {
     prefillDraftForCurrentSession(host, prefillWhenUnavailable());
     return;
   }
-  const session = host.session;
   const originSessionId = host.selectedId;
   const originNodeId = host.selectedNodeId;
+  const onSendError = (error: unknown) => {
+    if (host.selectedId !== originSessionId || host.selectedNodeId !== originNodeId) return;
+    host.error = error instanceof Error ? error.message : String(error);
+    prefillDraftForCurrentSession(host, prefillWhenUnavailable());
+  };
+  if (route.kind === 'resume') {
+    void host.create(session, { text: message }).catch(onSendError);
+    return;
+  }
   const command: LocalCommand = {
     sessionId: session.id,
     executionNodeId: session.executionNodeId,
@@ -67,17 +84,13 @@ function dispatchSkillDirectOrPrefill(
     return;
   }
   host.localCommand = command;
-  void host.deliver(command).catch((error: unknown) => {
-    if (host.selectedId !== originSessionId || host.selectedNodeId !== originNodeId) return;
-    host.error = error instanceof Error ? error.message : String(error);
-    prefillDraftForCurrentSession(host, prefillWhenUnavailable());
-  });
+  void host.deliver(command).catch(onSendError);
 }
 
 /**
  * Routes a Skills browser choice through the real composer:
  * - `turn`: prefixes `/skill` tokens to the draft for the next turn.
- * - `session`: sends one attach message directly without disturbing the unsent draft.
+ * - `session`: sends one attach message directly (supporting queue/resume) without disturbing draft.
  * - `run`: directly invokes one skill (submits immediately when idle, or prefills composer).
  */
 export function applyNativeSkillsChoice(host: NativeSessionViewState, event: Event): void {
@@ -105,11 +118,11 @@ export function applyNativeSkillsChoice(host: NativeSessionViewState, event: Eve
       prefillDraftForCurrentSession(host, buildPrefill());
       return;
     }
-    dispatchSkillDirectOrPrefill(host, prompt, buildPrefill);
+    dispatchSkillDirectOrPrefill(host, prompt, { idleOnly: true }, buildPrefill);
     return;
   }
   const message = skillsForSessionMessage(names);
-  dispatchSkillDirectOrPrefill(host, message, () => {
+  dispatchSkillDirectOrPrefill(host, message, { idleOnly: false }, () => {
     const draft = takeUnsentDraft(host);
     return draft.trim() ? `${message}\n\n${draft}` : message;
   });

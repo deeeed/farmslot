@@ -26,6 +26,22 @@ function deepActiveElement(): HTMLElement | null {
   return current instanceof HTMLElement ? current : null;
 }
 
+function hasOtherForegroundDialog(ownDialog: HTMLElement): boolean {
+  const active = deepActiveElement();
+  const activeDialog = active?.closest('[role="dialog"], [aria-modal="true"]');
+  if (activeDialog && activeDialog !== ownDialog) return true;
+  const walk = (root: Document | ShadowRoot): boolean => {
+    for (const candidate of root.querySelectorAll<HTMLElement>('[aria-modal="true"]')) {
+      if (candidate !== ownDialog && candidate.offsetParent !== null) return true;
+    }
+    for (const el of root.querySelectorAll('*')) {
+      if (el.shadowRoot && walk(el.shadowRoot)) return true;
+    }
+    return false;
+  };
+  return walk(document);
+}
+
 /**
  * Lazy searchable Skills browser modal. Never mutates the composer directly: it emits
  * `native-skills-apply` (`run`, `turn`, or `session`) and `native-skills-close`.
@@ -43,6 +59,8 @@ export class NativeSkillsPicker extends LitElement {
   private restoreFocusOnClose = true;
 
   private readonly onWindowKeyDown = (event: KeyboardEvent) => {
+    const dialog = this.querySelector<HTMLElement>('[data-testid="native-skills-picker"]');
+    if (!dialog || hasOtherForegroundDialog(dialog)) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();

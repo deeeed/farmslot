@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
 import {
+  isRacyStamp,
   NATIVE_SKILL_ARGUMENT_HINT_MAX_CHARS,
   NATIVE_SKILL_DESCRIPTION_MAX_CHARS,
   type NativeSessionAdvertisedCommand,
@@ -208,8 +209,14 @@ function readCachedRootEntries(root: string): readonly string[] | undefined {
     skillRootCache.delete(root);
     return undefined;
   }
+  const now = Date.now();
   const cached = skillRootCache.get(root);
-  if (cached && cached.mtimeMs === rootStat.mtimeMs && cached.ctimeMs === rootStat.ctimeMs) {
+  if (
+    cached &&
+    !isRacyStamp(rootStat.mtimeMs, now) &&
+    cached.mtimeMs === rootStat.mtimeMs &&
+    cached.ctimeMs === rootStat.ctimeMs
+  ) {
     cacheCounters.dirCacheHits++;
     return cached.entries;
   }
@@ -254,9 +261,11 @@ function readCachedSkillFrontmatter(skillFile: string): ParsedSkillFrontmatter |
     skillFileCache.delete(skillFile);
     return undefined;
   }
+  const now = Date.now();
   const cached = skillFileCache.get(skillFile);
   if (
     cached &&
+    !isRacyStamp(info.mtimeMs, now) &&
     cached.mtimeMs === info.mtimeMs &&
     cached.ctimeMs === info.ctimeMs &&
     cached.size === info.size &&
