@@ -1695,14 +1695,8 @@
       "surface": "typed-command",
       "command": "farmslot graph gate-resolve"
     },
-    "workGraph.goal.activate": {
-      "surface": "rpc-only",
-      "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
-    },
-    "workGraph.goal.configure": {
-      "surface": "rpc-only",
-      "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
-    },
+    "workGraph.goal.activate": { "surface": "rpc-only", "note": "Operator AFK goal approval." },
+    "workGraph.goal.configure": { "surface": "rpc-only", "note": "Save AFK goal caps as a draft." },
     "workGraph.get": {
       "surface": "typed-command",
       "command": "farmslot graph show"
