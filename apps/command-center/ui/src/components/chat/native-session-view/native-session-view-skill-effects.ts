@@ -72,7 +72,8 @@ function dispatchSkillDirectOrPrefill(
   if (route.kind === 'resume') {
     void host.create(session, { text: message }).then(() => {
       if (host.selectedId !== originSessionId || host.selectedNodeId !== originNodeId) return;
-      if (host.error && !host.draft.trim()) {
+      // Never prefill while a command is tracked for receipt reconciliation (uncertain delivery).
+      if (host.error && !host.localCommand && !host.draft.trim()) {
         prefillDraftForCurrentSession(host, prefillWhenUnavailable());
       }
     }, onSendError);
