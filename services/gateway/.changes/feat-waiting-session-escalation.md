@@ -1,2 +1,0 @@
-- Queue one deduplicated `[from: <child> | waiting]` escalation per open `requestId` to live parent sessions when a child standalone native session enters `waiting`, with loop and principal-scope guards plus cleanup on resolve/close.
-- Validate advisory `senderSessionId` on `native.session.send` against principal scope and strip internal attribution fields before host delivery.

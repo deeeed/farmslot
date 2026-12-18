@@ -1,1 +1,0 @@
-- Add optional `chainTotalCostUsd` to `ReviewChainMetrics` so review chains carry both per-generation incremental cost and cumulative chain total USD.

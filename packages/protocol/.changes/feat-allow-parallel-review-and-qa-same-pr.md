@@ -1,1 +1,0 @@
-- Add `PARALLEL_READ_ONLY_FLOW_TYPES` and `canRunConcurrentlyOnSameTicket` helpers to model concurrent `review-pr` and `qa` execution on the same `(ticketOrPr, project)`.

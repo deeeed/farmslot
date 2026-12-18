@@ -1,1 +1,0 @@
-- Allow the dispatch wizard conflict check to permit concurrent `review-pr` and `qa` runs on the same `(ticketOrPr, project)` while keeping same-flow and mutating conflicts blocked.

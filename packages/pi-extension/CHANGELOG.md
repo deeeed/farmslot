@@ -4,6 +4,13 @@
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.3.0 - 2026-12-18
+
+- Add non-destructive cross-turn image-payload budgeting (`budgetContextImages`, `resolveImageContextBudget`) in the `context` hook (default 2 recent images / 750 KiB cumulative budget / 1.5 MiB single-image ceiling, configurable via `FARMSLOT_PI_CONTEXT_MAX_IMAGES`, `FARMSLOT_PI_CONTEXT_MAX_IMAGE_BYTES`, `FARMSLOT_PI_CONTEXT_SINGLE_IMAGE_MAX_BYTES`, `FARMSLOT_PI_CONTEXT_IMAGE_BUDGET`, or shared `FARMSLOT_PI_MAX_IMAGES` / `FARMSLOT_PI_MAX_IMAGE_BYTES`).
+- Add `toLiveSessionUsage` adapter converting `LiveTelemetrySnapshot` into the standardized provisional `LiveSessionUsage` shape with explicit local-free, unpriced, and `available: false` handling.
+- The note for an image the context budget drops no longer invites re-reading the saved file, which could loop on the same screenshots.
+- Sanitize tool results in a `tool_result` hook before pi stores them: NUL and other control characters (except tab, newline, CR and ANSI escape) become visible `\xNN` escapes, and binary-looking output becomes `[binary output omitted: N chars]`, so a tool that prints a binary file no longer leaves session history that providers reject on every later request. Structured tool results pass through unchanged.
+
 ## 0.2.0 - 2026-12-07
 
 - Add live Pi observability footer (`tok/s`, TTFT, context fill with rollover thresholds, prompt cache hit %, session cost, active tool badges), auto-refreshing active task/checklist widget, `/farmslot-task` and `/farmslot-stats` commands, and `FARMSLOT_PI_UI=0` headless opt-out.

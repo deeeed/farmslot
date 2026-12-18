@@ -1,1 +1,0 @@
-- Expose the active queue count on native session list rows.

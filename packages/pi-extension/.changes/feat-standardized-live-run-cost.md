@@ -1,1 +1,0 @@
-- Add `toLiveSessionUsage` adapter converting `LiveTelemetrySnapshot` into the standardized provisional `LiveSessionUsage` shape with explicit local-free, unpriced, and `available: false` handling.

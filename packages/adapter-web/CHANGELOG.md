@@ -4,6 +4,12 @@ All notable changes to `@farmslot/adapter-web` are tracked here.
 
 ## Unreleased
 
+- Active-development baseline; add user-facing changes here before release or package publication.
+
+## 0.19.42 - 2026-12-18
+
+- The web dApp process probes read process arguments through the shared `@farmslot/protocol` reader, which runs Python isolated from the caller's `PYTHON*` variables.
+
 ## 0.19.41 - 2026-12-08
 
 - Active-development baseline; add user-facing changes here before release or package publication.

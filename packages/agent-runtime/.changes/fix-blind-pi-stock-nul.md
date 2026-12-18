@@ -1,1 +1,0 @@
-- Native Pi sessions sanitize control bytes and binary tool output before saving or sending tool results, including under the stock profile.

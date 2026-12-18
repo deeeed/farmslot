@@ -6,6 +6,12 @@ All notable changes to `@farmslot/adapter-rn` (published as `@farmslot/expo-reci
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.32.0 - 2026-12-18
+
+- Export `resolveAgentDeviceStateDir(device, env)`, the agent-device state dir a recipe run uses, so tools that clean up after a run read the same directory.
+- Preserve the foreground mobile app when `createAgentDeviceUiTransport().close()` is called by skipping `agent-device`'s app-terminating `sessions.close` by default; add opt-in `terminateAppOnClose` / `close({ terminateApp: true })` for explicit session teardown.
+- Add `app.cdp_profile` action (`cdp-profile.ts`, `cdp-profile-client.ts`, `cdp-profile-summary.ts`) supporting Hermes Metro CDP streaming `Tracing` (`ProfileChunk` + iOS `CADisplayLink` frames) with automatic `Profiler` fallback, bounded gzip trace output, JS event-loop stall and RPC payload byte telemetry, source-mapped top JS hotspots, HTML/JSON reports, and regression budget enforcement.
+
 ## 0.31.43 - 2026-12-08
 
 - Route iOS `ui.swipe`, `ui.pan`, `ui.drag`, and `ui.long_press` through `agent-device` synthesized XCTest gestures instead of shelling out to `idb` (removing the unused `idbPath` option from `AgentDeviceUiTransportOptions`), avoiding Xcode 27 `SimulatorKit.framework` failures. iOS gesture `duration_ms` must be 16–10000 ms and `hold_ms` must be 1–10000 ms.

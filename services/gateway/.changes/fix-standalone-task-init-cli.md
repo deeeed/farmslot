@@ -1,1 +1,0 @@
-- fix(tasks): hosted task commands now resolve the CLI as explicit `FARMSLOT_CLI`, then `<FARMSLOT_HOME>/code/bin/farmslot`, `$FARMSLOT_BIN_DIR/farmslot`, `~/.local/bin/farmslot`, then the checkout, so an older user-bin snapshot no longer preempts the instance CLI.

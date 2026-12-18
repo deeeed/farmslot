@@ -1,5 +1,0 @@
-- A direct completion checks before evidence against the slot's proven merge base with its publication base, fetched fresh from the remote first, and writes the PR body from the manifest its upload verified, so a `pr-complete` run on an existing PR no longer refuses `before_after_pairs[].before` taken on that merge base. Runs that change no PR skip the lookup.
-- Leave PR template checkboxes as authored on publish instead of ticking every `- [ ]`.
-- Drop gates left open on a finished run from `decision.list` and its 48-hour deadline; no action could resolve them.
-- Allow `run pause` and an orchestration-mode `machine pause` on a run in `fixing`; resume re-enters the review step that waits on the fix.
-- `nodes.deploy` accepts an optional `instance` (`dev` or `prod`) and `nodeTokenFile` (an absolute, owner-only file on the gateway host) and passes them to `deploy-node.sh`.

@@ -1,1 +1,0 @@
-- Extend type-escape ratchet to block new `as unknown as` casts in test files and prune stale Command Center guidance.

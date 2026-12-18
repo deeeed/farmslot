@@ -1,4 +1,0 @@
-- A parent kept blocked by a blocked subtask now reports that subtask's own reason (`subtask <id>: <reason>`), even after a parent `start` cleared its previous reason.
-- `mark N` on a step a blocked subtask owns now names the subtask's reason and its resume command (`./mark sub <id> <rows>`) instead of telling the worker to complete it.
-- Later pages of a dormant native session (positive cursor) are read from the journal's seek index instead of replaying the whole journal.
-- Terminal Pi workers now block re-reading an unchanged image past `FARMSLOT_PI_MAX_IMAGE_REREADS`, as native Pi does; the observability bundle ships the guard.

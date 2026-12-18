@@ -1,2 +1,0 @@
-- Stall alerts arrive when a wait reaches its limit (5 minutes for an approval or question) instead of at the next minute check after it, and a host that does not answer no longer delays alerts from the others.
-- Checking stalls with many offline nodes builds one index of the node credentials per snapshot instead of scanning them for every node.

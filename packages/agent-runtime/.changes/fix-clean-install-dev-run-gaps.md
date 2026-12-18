@@ -1,1 +1,0 @@
-- Task init pins inputs into a `FARMSLOT_HOME` on another volume than the system temp directory instead of failing with `EXDEV`.

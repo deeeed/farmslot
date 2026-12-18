@@ -1,1 +1,0 @@
-- REVIEW-FIX.md and CI-FIX.md `ci.local_check` steps now run unscoped, with `FARMSLOT_CI_BASE_REF` unset, when a rebase has left the frozen base ref outside HEAD's history. The receipt keeps the frozen command and records the bypassed ref; a receipt recorded under the other scope is stale, and a passing unscoped receipt reports the command that ran.

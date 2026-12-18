@@ -1,3 +1,0 @@
-- Slim Command Center cold-start bundle by lazy-loading background content prefetching and keeping non-cold-start `client-cache` modules out of the eager `protocol-cache` chunk.
-- Disable Open in Editor in native workspace previews when a `~/` preview read fails and has no resolvable editor URL.
-- Notify chat follow-scroll when Mermaid diagrams settle layout and add keyboard arrow panning inside the expanded Mermaid dialog.

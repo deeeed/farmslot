@@ -6,6 +6,109 @@ All notable changes to `@farmslot/protocol` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.97.0 - 2026-12-18
+
+- **Breaking:** remove the `clip.push` and `clip.list` methods, the `Clip*` / `CLIP_*` / `clip*` aliases, `CLIP_GRANT_PARAM`, and the duplicate `clip` field on `DropPushResult`. Use the `drop` names.
+- Co-Pilot attention covers every open decision card in the conversation, not only the latest turn. A card keeps attention active until a local receipt, its formatted reply, or a later card with the same id closes it; plain follow-up turns no longer clear it.
+- `CopilotConversationAlertTracker.needsAttention` takes card receipts. It and `observe` follow the conversation reducer's deltas (`conversationDeltaReader`), so streamed chunks that cannot complete a card read no retained row. A chunk that can close a card fence, including one split as CR then LF, is evaluated in full.
+- Add ADR-079 session hierarchy and work-link contracts (`NativeSessionHierarchy`, `NativeSessionPrLink`, `NativeSessionTicketLink`, `NativeSessionWorkLinks`) with canonical dedup, per-session caps that reject caller overflow, a durable, never-evicted overflow for auto links past the projected caps, and the `native.session.links.update` method.
+- Accept optional `hierarchy` and `workLinks` on native session create and ensure, and project `hierarchy`, `workLinks`, and a 512-character `openingPromptSnippet` on session info and list rows.
+- Reserve `FARMSLOT_NATIVE_SESSION_ID` so launch callers cannot override the server-injected session identity, and accept an advisory `nativeSession` claim on `drop.push` and `run.create`.
+- Add `native.session.search` contracts (`NativeSessionSearchParams`, `NativeSessionSearchHit`, `NativeSessionSearchResult` with `matchReasons` and `elapsedMs`) and a parser for free text plus `repo:`, `pr:`, `ticket:`, `branch:`, `run:`, `artifact:`, `parent:`, and `state:active|closed` qualifiers.
+- Add the shared session control plane view model: `Tree`, `Repo`, `PR / Work`, and `Flat` groupings, rolled-up status and attention counts, and promotion of children whose parent closed or is absent.
+- Register the `sessionGroup` (default `hierarchy` omitted) and `sessionQuery` view URL parameters.
+- Session clients share one search filter (`filterSessionsBySearch`, with `native.session.search` hits tied to their exact query) and one work-link model (`parseSessionWorkLinkInput`, `sessionWorkLinkItems`), so Command Center and Companion read `sessionQuery` and linked work the same way. A manual ticket link can carry its URL.
+- Add `PARALLEL_READ_ONLY_FLOW_TYPES` and `canRunConcurrentlyOnSameTicket` helpers to model concurrent `review-pr` and `qa` execution on the same `(ticketOrPr, project)`.
+- Add optional `liveUsage?: LiveSessionUsage` on `NativeSessionInfo`, shared `formatInlineLiveSessionCost` / `formatLiveSessionCostUsd` helpers for runner-agnostic exact vs estimated inline chat cost display (omitting local-free and unavailable), and `includeCost` option on `formatSessionAnalyticsPillLabel`.
+- Breaking: `resolveSupersededCardEntryKeys` is replaced by `resolveSupersededInteractiveCards`, which returns replaced card indexes by entry key. A card is replaced only when a later card has the same identity (same `id`, else same kind and title), and only that card: other cards in the same message stay open. Free-text user turns and queued worker messages never replace an open card.
+- Add optional `env` standalone session environment overrides to `NativeSessionCreateParams`, `supportsSessionEnv` to `NativeExecutionNodeDeclaration`, and shared `parseNativeSessionEnvEntry` / `normalizeNativeSessionEnv` validation with a denylist for reserved control-plane, transport, executable, and dynamic-loader variables.
+- Add `native.session.subagent.read` (`NativeSessionSubagentReadParams`, `NativeSessionSubagentReadResult`) to read one subagent's activity as bounded, cursor-paged session events.
+- Register the `subagent` and `subagentScope` view parameters for the native chat view, and add `viewScopedTextField` for a text selection that belongs to one view.
+- `copilot.soul.get` and `copilot.soul.set` return the operator custom layer in `content` (empty when unset) and the bundled playbook in `defaultContent`.
+- Added `copilotConversationNeedsAttention`, true while Co-Pilot waits on the operator for an approval or question, or has an unanswered choice, confirm, dispatch or review-gate card in its latest turn.
+- Add optional `safeReadRoots` to `NativeSessionEnsureParams` and persist it on `NativeSessionInfo` so host-trusted bootstrap directories survive stop/resume and host rehydration.
+- Add `config.sessionTransport.get` / `config.sessionTransport.set`: one gateway-saved default for new interactive sessions, `native` (Farmslot Chat, the default) or `tmux`.
+- `roadmap.refine` and `backlog.refine` accept `transport` and report `transport` plus `nativeSession`; `refinementSession.get` reports a live Farmslot Chat refinement too.
+- Recognize shared drop links and match web links to the selected gateway.
+- Add gateway configuration methods for external file preview folders and support Markdown line-range anchors.
+- Add `PackAutoUpdateStatus`, `PackAutoUpdateConfig`, `packs.autoUpdate.status` RPC method, `packs.autoUpdate.updated` event, and shared hook output parsing and doctor evaluation helpers.
+- Add `deriveGatewayTlsPort` (`port + 1`) for the gateway's default TLS port.
+- `GatewayListenInfo` carries the bound `tlsPort` and `tlsCertSans`. New `@farmslot/protocol/node/tls-cert-sans` (`certSanCoversHost`) and `@farmslot/protocol/node/tailscale-cli` (Tailscale binary lookup) are shared by the gateway and the CLI.
+- Add best-effort macOS Spotlight suppression helper (`excludeDirFromSpotlight`) that writes `.metadata_never_index` only in non-git directories without following symlinks.
+- `canSteerAllQueuedFollowUps` takes an optional `minItems` (default 2) so clients without a per-item Steer can steer a single queued follow-up.
+- Add `native.session.workspace.resolve` and chat path helpers that find relative file paths in a message and the absolute directories named near it.
+- Count UTF-8 bytes with the platform `TextEncoder` in `utf8ByteLength` (one shared implementation, also re-exported from the client cache). On a Pixel 6a (Hermes), byte counting inside one Back from a long streaming conversation drops from 111 ms with the per-character loop to 6-10 ms. Other callers (persisted cache entries, gateway responses sized in Companion) use the same helper; their speed-up was not measured separately.
+- Add `EvalTrialStartParams.isolation` (`capsule` or `exposed`), `exposed` on blind trial provenance and experiment trials, and the `EvalTrialIsolation` record with its minute-zero `probe`.
+- Add `EVAL_TRIAL_START_DEADLINE_MS` (60 s gateway admission deadline) and `EVAL_TRIAL_START_TIMEOUT_MS` (the client wait that outlasts it).
+- Add `NativeSessionSummary` and `nativeSessionSummary()`: `native.session.list` rows omit `availableCommands` and `instructions`, which stay on session detail.
+- Add `DEFAULT_STANDALONE_APPROVAL_MODE` (`bypass`), the approval mode a standalone native session gets when it names none.
+- Add `recordedApprovalMode(info)`, which reads a saved session's policy and treats a journal without one as `ask`.
+- Native workspace reads accept `mediaKind: 'pdf'` and return a bounded `directory` listing when the path is a folder.
+- Breaking: `resolveSupersededInteractiveCards` replaces a card only when a later card carries the same explicit `id`; cards without an `id` are no longer replaced by a later card with the same kind and title.
+- Add `isInteractiveDecisionCardKind`, and give each `ConversationArtifactItem` a `decisionState` (`open`, `pending`, `handled`, `dismissed`, `superseded`, `info`) and `receiptSummary`. A decision card with no local receipt reads as handled once a later user turn carries its formatted reply, so a card answered on one device shows as handled on the others.
+- A reply is credited to a card only when exactly one card could take it, in event order (a card re-issued with the same `id` never takes an earlier reply, and the earlier reply never moves to another card); dispatch replies count too. Items carry the effective `receipt` (`receiptInferred` when it came from a reply) and `inferredCardReceipts` lists them so transcripts lock cards answered elsewhere.
+- Add `countConversationArtifactDecisions`, `splitConversationArtifacts` and `matchCardReplySummary`; remove the unused `countConversationArtifacts`.
+- A send-back (`send-feedback`) now carries a written `reason` as `selectionData.feedback` when the client sent no note, and a result `send-back` carries a `selectionData.feedback` note as its reason.
+- `RunCreateParams.replaceFailed` asks `run.create` to archive blocking failed runs on the same ticket/PR first.
+- Normalize legacy `#roadmap`, `#backlog`, and `#work-graphs` planning routes onto canonical `#plan?tab=ideas|queue|graph` view links while retaining all query parameters and Companion entity mappings.
+- Default `EXECUTION_PLAN_TABS` (`DEFAULT_EXECUTION_PLAN_TAB`) to `graph` and add `buildMultiGraphOverview` / `isLiveWorkGraphStatus` shared projection helpers for Multi-Graph Canvas Overview.
+- Add the `gateway.drain` and `node.drain` RPC contracts (`begin`, `status`, `cancel`), drain status and blocker types, the `NODE_DRAINING` refusal code, and `daemonUnavailable` on a node drain whose daemon is not connected.
+- Add `cancelPending` to drain state: set while a node drain cancel waits for the daemon to acknowledge it.
+- Add `holdId` to drain state and drain params: `begin` opens a hold with the caller's id (or a new one), and a `cancel` that names one cancels only that hold.
+- Add optional `recipe.provider.packageAliases` (unique non-empty package names, requires `package`) to `ProjectRecipeProvider`, the recipe declaration validator, and `schemas/project.schema.json`, for a provider published under more than one package name.
+- `prExecutionChoices` and `intersectPRExecutionProfiles` take an optional per-runner `defaultTransport` for workspace profiles that omit `transport`. New helpers: `executionNeedsDefaultReviewTransport` and `workspaceTransportLabel` (Farmslot Chat, CLI Terminal or Gateway default transport).
+- Breaking: removed `productRunsFirst` and `productFamiliesFirst`. Run lists sort every lane together, so recent eval runs list by date with product runs.
+- `selectRecentRunFamilyGroups` returns the newest families whatever their lane.
+- Added `orderFamilyGroupsByRunList` to keep family groups in a sorted run list's order.
+- Add runner-agnostic `LiveSessionUsage` contract on `Run.liveSessionUsage` with shared normalization, throttling (`>=60s` or `>=$0.05`), and final-receipt reconciliation helpers, plus optional `analytics` on `NativeSessionReadResult`.
+- Add shared standalone waiting native session helpers (`isStandaloneNativeSessionWaiting`, `selectWaitingStandaloneNativeSessions`) and optional advisory sender fields (`senderSessionId`, `senderExecutionNodeId`) on `NativeSessionSendParams`.
+- Define warm QA requests and prior run metadata for dispatch previews and runs.
+- Add `containsCredentialLiteral` to detect credential literals in any key casing, form body, bearer header, PEM private key block, or a quoted string, escaped JSON or URL inside code.
+- Add runner-agnostic HTTP 413 (`context-too-large`) classifier, native snapshot detector, optional `NativeSessionEvent.errorCode`, and `monitor_context_too_large` decision constants/actions.
+- Add 0-slot long-term PR monitoring contracts, lazy detached-HEAD 3-tier repair profiles (`Tier A`/`Tier B`/`Tier C`), `prWatch.handoff`/`prWatch.escalate`/`prWatch.pruneWorkspace` RPC methods, and shared `#prs`/`#plan` view projections.
+- Keep the checklists of separate turns that a runner started itself apart in chat history; the later one replaced the earlier.
+- `RunEngineState.staleReceiptHold` marks a refused completion the engine is still sending back to its worker, with the `RetainedTrialEvidence` a blind trial's evidence was verified on. `isStaleReceiptSendBackHold` reads it, and `operatorRunView` leaves that hold's decision out of what a person sees.
+- `RunEngineState.refusedTrialCleanup` records the slot teardown a refused blind trial still owes, so restart recovery can finish it.
+- Add `queuedCardReplyReceipts` and `applyQueuedCardReplies` to mark cards whose reply still waits in the host queue as queued.
+- Add `nativeSteerWaitingOnTool` to report the tool call a steered message waits on until the runner accepts it.
+- Live session cost estimates use the corrected Opus 5.5 ($0.20) and Sonnet 5.5 ($0.10) cache-read prices.
+- `NativeSessionInfo` gains `turnStartedAt`, `pendingRequestSince` and `queuedInputSince`; `PRPushAttention` gains the `native-stall` kind.
+- Keep the gateway retry delay growing until a connection has lasted ten seconds, so a gateway that accepts and drops a client no longer causes a tight reconnect loop.
+- Let a liveness check wait while frames still arrive, so a large reply on a slow link is not taken for a dead gateway.
+- Stop unsubscribing held chats over a connection that is already gone.
+- Remove `gatewayOfflineLabel`: whether to mention an outage is now `GatewayRecovery.outage`, with `GATEWAY_OFFLINE_LABEL` as its text.
+- `nativeCommandLockSettled` releases a steered message once the host has recorded it as submitted and the conversation shows it, instead of waiting until the running tool call ends. The runner may still not have accepted it at that point; the host never sends it twice.
+- `resolveNativeQueuedFollowUps` accepts a list of messages as `localCommand`, so a client can track several of its own queued messages.
+- A reconnect's conversation reset keeps each unchanged event the reader already has as the same object, so chat timelines that reuse rows by event identity can keep those rows.
+- Default `DEFAULT_PI_MODEL` to `litellm/deepseek-v4p1-flash-1214`.
+- Add optional `ReviewDemotedCommentWarning` / `demotedLineComments` metadata on `ReviewGatePayload` and `RunReviewResult` to record well-formed inline review comments relocated into the review body when their line falls outside the RIGHT-side diff hunk.
+- Add `@farmslot/protocol/node/service-log`: caps a service log in place (copy to `<file>.1`, truncate) and names the gateway log path.
+- Reject `index_artifacts` entries whose `nodeId` does not match the indexing node during recipe validation.
+- Command credential redaction (`redactCommandCredentials`, `redactStepOutputCommands`, `isSecretValue`) moves to `@farmslot/protocol`. `sanitizeRunForBundleExport` now applies it to the launch, CLI and failed-command outputs of each step, including those of older and archived run records.
+- Add `resumesOnInput` to native session info: the session's host was lost, and its next message resumes it.
+- Keep `resumesOnInput` on a native session until its resume has started.
+- Expose the active queue count on native session list rows.
+- `NodeDeployParams` gains optional `instance` and `nodeTokenFile`.
+- `redactCommandCredentials` takes `{ shellCommand: true }` for text that is one shell line: unquoted shell operators then end a URL. `redactStepOutputCommands` uses it, so `https://host:8443||ALERT_TO=ops@example.net` is no longer read as a URL password.
+- Add a worker continuation request and allow ID-only native reopen results.
+- Add shared static-review pool eligibility helpers (`eligibleReviewWorkspacePools`, `reviewWorkspaceMachinePools`, `reviewWorkspaceCapacityLabel`, `isReviewCapacityRefusal`); an omitted `reviewWorkspaces` uses a host-memory default and `0` disables it.
+- Queue items and `dispatch.queue.add` accept `reviewTeamId`.
+- Reviewer result instructions say to omit `file` as well as `line` for a finding that concerns no single file.
+- `@farmslot/protocol/scripts/native-proc-args.mjs` and `scripts/python.mjs` share the macOS exact-argv reader (KERN_PROCARGS2) and the stub-safe `python3` lookup, so other packages no longer copy them. Probes now run Python with `-I -S`, so the caller's `PYTHON*` variables and site packages cannot replace the stdlib modules they import.
+- `WorkerSignalChecklistEvent` gains optional `caller`: the command that marked a review row.
+- `NodeExecParams` gains an optional `stdin` field, and `NativeExecutionNodeDeclaration` gains `supportsExecStdin`.
+- `recipe.provider.exactRevision` and `recipe.libraries[].exactRevision` opt back into exact-commit pinning.
+- Slot recovery eligibility lets a pending recovery take over the cleanup of a done or failed run instead of refusing the slot.
+- Export the interactive dev completion actions as `DEV_INTERACTIVE_COMPLETION_ACTIONS`.
+- Add the node `storage` capability and the `NodeStorageReport` a node sends about unmounted slot disks. An unavailable slot's recovery status gives the reason instead of "Slot is disabled".
+- test: allow the reviewed hosted task CLI resolution literal.
+- Add optional `AgentContext.workerLaunchRunIds`: the earlier runs whose launch may have started a tmux worker that this run took over live.
+- Add optional `abandonedNativeStates` metadata on `ReviewWorkspaceBinding` so stopped native worker state directories from fallback predecessors remain discoverable for workspace expiry cleanup even if an earlier transferred run record is deleted.
+- Add optional `chainTotalCostUsd` to `ReviewChainMetrics` so review chains carry both per-generation incremental cost and cumulative chain total USD.
+- Request the latest turns with `lastTurns` on standalone `native.session.read` calls.
+- Add `getQueryInfo` and `queryCohortStats` fast paths to `ResourceStore` and memory store, skip full `listContent`/`listQueries` table scans when under budget in content and query retention, replace raw `acceptedJson.json` retention with a 64-bit fingerprint, add reread pacing to `copilot.status` and `task.progress`, and add a 15 s cooldown plus revision/version checks to `ContentPrefetcher`.
+- Replace `JSON.stringify` keys and turn-usage equality checks in native timeline projection with fast string keys and structural primitive field comparisons.
+
 ## 0.96.0 - 2026-12-09
 
 - Add optional `canReplay` on `PriorFamilyProof` to indicate when a qualified family ancestor has a stageable `recipe.json` and the project supports deterministic recipe replay, and add optional `sourceRunId` on `RecipeRerunParams` for zero-LLM family recipe staging.

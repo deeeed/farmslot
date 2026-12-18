@@ -1,1 +1,0 @@
-- `scripts/cdp.mjs key` sends modifier chords (`Alt+Enter`, `Meta+Enter`) and `/` for keyboard proofs.

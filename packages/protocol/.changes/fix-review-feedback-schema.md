@@ -1,1 +1,0 @@
-- Reviewer result instructions say to omit `file` as well as `line` for a finding that concerns no single file.

@@ -1,2 +1,0 @@
-- Add `queuedCardReplyReceipts` and `applyQueuedCardReplies` to mark cards whose reply still waits in the host queue as queued.
-- Add `nativeSteerWaitingOnTool` to report the tool call a steered message waits on until the runner accepts it.

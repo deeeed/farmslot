@@ -1,1 +1,0 @@
-- `canSteerAllQueuedFollowUps` takes an optional `minItems` (default 2) so clients without a per-item Steer can steer a single queued follow-up.

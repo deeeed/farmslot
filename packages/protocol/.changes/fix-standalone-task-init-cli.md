@@ -1,1 +1,0 @@
-- test: allow the reviewed hosted task CLI resolution literal.

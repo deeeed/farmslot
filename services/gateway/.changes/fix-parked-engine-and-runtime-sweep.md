@@ -1,2 +1,0 @@
-- When a node that cannot report volumes replaces one that reported a lost volume, its slots return to use without being announced as remounted.
-- A slot cleanup deferred because its volume was away now records that on the slot row (`cleanup_awaiting_mount`), so the held-slot pass keeps it held, even after a gateway restart, until the volume is reported mounted; that report then finishes the cleanup.

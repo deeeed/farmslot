@@ -1,1 +1,0 @@
-- `recipe.provider.exactRevision` and `recipe.libraries[].exactRevision` opt back into exact-commit pinning.

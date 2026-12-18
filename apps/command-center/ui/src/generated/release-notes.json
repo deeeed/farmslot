@@ -1,12 +1,11 @@
 {
-  "version": "0.40.0",
-  "date": "2026-12-09",
+  "version": "0.41.0",
+  "date": "2026-12-18",
   "items": [
-    "Live active-subagent progress tray above the chat composer showing runner model, activity phase, and elapsed time, with active subagent badges in the header and inherited model details in inspection popovers.",
-    "Plan v2 Phase 2 Slot Swimlanes with drag-and-drop lane reordering, slot pinning or Auto pool return, quick dependency wiring with cycle feedback, a `Parked · 0 Slots` tray, interactive DAG edge controls, and a `Quick Drop` bulk intake drawer.",
-    "Fleet-first sidebar navigation (`#fleet` default route for admins), `Chat` labels with `#chat` route aliasing across native sessions, and a unified `Freeform Chat | Run Flow` launcher in both the Fleet slot modal and new-session picker.",
-    "Live fleet-aware Co-Pilot dispatch proposal cards with Project/Machine/Slot selectors and one-click Resume & Send for closed Co-Pilot sessions, plus a 1-click `Replay prior recipe (0 LLM)` action in the Acceptance Criteria panel.",
-    "Clickable/copyable workspace `cwd` chips, `⌘D` Files/Changes toggle, an authorized node folder browser (`native.node.listDir`), git-ignored file differentiation, and full non-git workspace browsing and editing in `#slot`.",
-    "Unified media and sandboxed HTML preview primitives (`Preview | Source` toggle and clear error explanations with Retry) across Slot View, Native Workspace, Lightbox, and artifact previews."
+    "The Co-Pilot attention badge clears as soon as you dismiss or answer its open card in any chat view or tab, without waiting for a new message",
+    "Streaming Co-Pilot replies no longer reread saved card receipts or rebuild the conversation on every chunk to update the badge",
+    "Drops now load through `drop.list` and open artifacts only through `/api/drops/*` grants",
+    "`#sessions` groups Chat sessions as a Tree, by Repo, by PR / Work, or Flat, with child-lane rollups and orphaned lanes promoted instead of hidden. The grouping and search persist in the URL as `sessionGroup` and `sessionQuery`",
+    "The `#sessions` search box queries `native.session.search`, so `pr:`, `ticket:`, `branch:`, `repo:`, `artifact:`, `parent:` and `state:active|closed` find sessions, closed ones included"
   ]
 }

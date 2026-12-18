@@ -1,1 +1,0 @@
-- Run the turns an Antigravity session starts itself, such as a daemon schedule firing, like any other: they show as running, bypass approves their tools, and ask mode asks. Their permission requests were refused and their output dropped, so the session hung until someone wrote to it. A message sent meanwhile follows the turn, and a turn that goes silent ends as failed.

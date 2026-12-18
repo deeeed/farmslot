@@ -4,6 +4,13 @@ All notable changes to `@farmslot/skills` are tracked here.
 
 ## Unreleased
 
+- Active-development baseline; add user-facing changes here before release or package publication.
+
+## 0.16.0 - 2026-12-18
+
+- **Breaking:** remove the `farmslot-clip` skill. Use `farmslot-drop`.
+- Add the session sharing guide and document authenticated drop links.
+
 ## 0.15.1 - 2026-12-08
 
 - Active-development baseline; add user-facing changes here before release or package publication.

@@ -1,1 +1,0 @@
-- Add optional `recipe.provider.packageAliases` (unique non-empty package names, requires `package`) to `ProjectRecipeProvider`, the recipe declaration validator, and `schemas/project.schema.json`, for a provider published under more than one package name.

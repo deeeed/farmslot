@@ -1,3 +1,0 @@
-- Start a native host again after a failed stop whose leftover processes only that stop had recorded.
-- Keep a session resumable when its host is killed while a resume is failing, and let a message wait for a resume with other settings instead of starting a second runner.
-- Replace a dead native host whose PID another process took while it was being watched.

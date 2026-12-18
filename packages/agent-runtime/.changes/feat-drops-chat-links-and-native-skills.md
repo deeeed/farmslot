@@ -1,1 +1,0 @@
-- Discover bundled skills in standalone native chat while keeping local skills first and read-only sessions isolated.

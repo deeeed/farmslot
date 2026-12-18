@@ -1,1 +1,0 @@
-- Request the latest turns with `lastTurns` on standalone `native.session.read` calls.

@@ -1,1 +1,0 @@
-- Add optional `liveUsage?: LiveSessionUsage` on `NativeSessionInfo`, shared `formatInlineLiveSessionCost` / `formatLiveSessionCostUsd` helpers for runner-agnostic exact vs estimated inline chat cost display (omitting local-free and unavailable), and `includeCost` option on `formatSessionAnalyticsPillLabel`.

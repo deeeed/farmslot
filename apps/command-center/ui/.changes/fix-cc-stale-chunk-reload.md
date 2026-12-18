@@ -1,1 +1,0 @@
-- Reload a Command Center tab once when a lazy panel fails to load because a newer build replaced its chunks, instead of showing the lazy-view error. A per-build session stamp prevents reload loops.

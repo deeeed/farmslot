@@ -1,1 +1,0 @@
-- Show the "Gateway offline · Reconnecting…" notice once, after five seconds offline, instead of on every reconnect attempt.

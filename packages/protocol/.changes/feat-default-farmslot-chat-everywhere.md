@@ -1,2 +1,0 @@
-- Add `config.sessionTransport.get` / `config.sessionTransport.set`: one gateway-saved default for new interactive sessions, `native` (Farmslot Chat, the default) or `tmux`.
-- `roadmap.refine` and `backlog.refine` accept `transport` and report `transport` plus `nativeSession`; `refinementSession.get` reports a live Farmslot Chat refinement too.

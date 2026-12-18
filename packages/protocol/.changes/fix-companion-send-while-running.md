@@ -1,2 +1,0 @@
-- `nativeCommandLockSettled` releases a steered message once the host has recorded it as submitted and the conversation shows it, instead of waiting until the running tool call ends. The runner may still not have accepted it at that point; the host never sends it twice.
-- `resolveNativeQueuedFollowUps` accepts a list of messages as `localCommand`, so a client can track several of its own queued messages.

@@ -1,1 +1,0 @@
-- Add optional `ReviewDemotedCommentWarning` / `demotedLineComments` metadata on `ReviewGatePayload` and `RunReviewResult` to record well-formed inline review comments relocated into the review body when their line falls outside the RIGHT-side diff hunk.

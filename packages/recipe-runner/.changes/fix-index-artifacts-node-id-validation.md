@@ -1,1 +1,0 @@
-- Reject `index_artifacts` entries whose `nodeId` does not match the indexing node at runtime.

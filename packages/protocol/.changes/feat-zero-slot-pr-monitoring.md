@@ -1,1 +1,0 @@
-- Add 0-slot long-term PR monitoring contracts, lazy detached-HEAD 3-tier repair profiles (`Tier A`/`Tier B`/`Tier C`), `prWatch.handoff`/`prWatch.escalate`/`prWatch.pruneWorkspace` RPC methods, and shared `#prs`/`#plan` view projections.

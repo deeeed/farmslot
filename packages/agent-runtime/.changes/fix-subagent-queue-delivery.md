@@ -1,5 +1,0 @@
-- Antigravity sessions take steered and drained queued messages into the running turn while the parent waits on async subagents, without `session/cancel` and without stopping those subagents.
-- A steer that reaches a turn Antigravity started itself waits in the queue instead of failing.
-- Queued messages drained into a steer that the runner refuses return to the queue; a lost reply keeps them merged.
-- Steering an interrupt-only runner while its async subagents run now queues the message instead of interrupting the turn and cancelling them.
-- A malformed ACP completion no longer reports the prompt as accepted.

@@ -1,2 +1,0 @@
-- Roadmap and backlog refinement start in Farmslot Chat by default: the chat is seeded with the refinement prompt and item path, and refining again reopens it. A live tmux refinement is still reopened as-is, and the `tmux` session default (or `transport: 'tmux'`) keeps the terminal.
-- New `config.sessionTransport` setting, saved on the gateway and shared by every client.

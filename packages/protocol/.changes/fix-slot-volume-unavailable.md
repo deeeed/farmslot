@@ -1,1 +1,0 @@
-- Add the node `storage` capability and the `NodeStorageReport` a node sends about unmounted slot disks. An unavailable slot's recovery status gives the reason instead of "Slot is disabled".

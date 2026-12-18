@@ -1,1 +1,0 @@
-- `redactCommandCredentials` takes `{ shellCommand: true }` for text that is one shell line: unquoted shell operators then end a URL. `redactStepOutputCommands` uses it, so `https://host:8443||ALERT_TO=ops@example.net` is no longer read as a URL password.

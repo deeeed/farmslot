@@ -1,3 +1,0 @@
-- The Co-Pilot attention badge clears as soon as you dismiss or answer its open card in any chat view or tab, without waiting for a new message.
-- Streaming Co-Pilot replies no longer reread saved card receipts or rebuild the conversation on every chunk to update the badge.
-- Drops now load through `drop.list` and open artifacts only through `/api/drops/*` grants.
