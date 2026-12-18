@@ -1043,3 +1043,46 @@ test('URL bindings persist nativeDiffScope/nativeBaseRef and uncached scope swit
     ['newer.ts'],
   );
 });
+
+test('workspace markdown preview reuses shared markdown-document-preview body, Raw toggle, and nativeMarkdownView URL binding', async (t) => {
+  const DOMPurify = (await import('dompurify')).default;
+  const previousSanitize = DOMPurify.sanitize;
+  Reflect.set(DOMPurify, 'sanitize', (value: string) => value);
+  t.after(() => {
+    Reflect.set(DOMPurify, 'sanitize', previousSanitize);
+  });
+
+  const { workspaceFields } = await import('./native-workspace/workspace-effects.js');
+  const params = new URLSearchParams();
+  workspaceFields.markdownView.write(params, 'rendered');
+  assert.equal(params.has('nativeMarkdownView'), false, 'default rendered must be omitted');
+  workspaceFields.markdownView.write(params, 'raw');
+  assert.equal(params.get('nativeMarkdownView'), 'raw');
+  assert.equal(workspaceFields.markdownView.read(params), 'raw');
+
+  const view = makeWorkspace(async () => ({ files: [] }));
+  Object.assign(view, {
+    tab: 'files',
+    selected: 'docs/NOTES.md',
+    display: 'source',
+    markdownView: 'rendered',
+    source: {
+      path: 'docs/NOTES.md',
+      content: '# Guide\n\n| Col | Val |\n| --- | --- |\n| ok | 1 |\n\n```ts\nconst n = 1;\n```',
+    },
+  });
+
+  const renderedHtml = litText(view.render());
+  assert.match(renderedHtml, /class="md-doc-body md-doc-rendered"/);
+  assert.match(renderedHtml, /data-testid="workspace-markdown"/);
+  assert.match(renderedHtml, /data-testid="workspace-markdown-rendered"/);
+  assert.match(renderedHtml, /data-testid="workspace-markdown-raw"/);
+  assert.match(renderedHtml, /<h1>Guide<\/h1>/);
+  assert.match(renderedHtml, /class="cm-code"/);
+  assert.doesNotMatch(renderedHtml, /<pierre-file-view/);
+
+  Object.assign(view, { markdownView: 'raw' });
+  const rawHtml = litText(view.render());
+  assert.match(rawHtml, /<pierre-file-view/);
+  assert.doesNotMatch(rawHtml, /data-testid="workspace-markdown"/);
+});

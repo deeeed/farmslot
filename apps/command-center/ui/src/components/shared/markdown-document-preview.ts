@@ -2,6 +2,7 @@ import { css, html, nothing, type TemplateResult, unsafeCSS } from 'lit';
 
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { copyTextToClipboard } from '../../utils/clipboard.js';
+import { highlightGeneration } from '../../utils/code-highlight.js';
 import { renderChatMarkdown } from '../../utils/markdown.js';
 
 export type MarkdownDocumentView = 'rendered' | 'raw';
@@ -221,13 +222,35 @@ export function onMarkdownDocumentClick(event: MouseEvent): void {
   );
 }
 
-// One document is shown at a time; re-renders of the same text reuse its sanitized HTML.
-let lastRendered: { markdown: string; html: string } | undefined;
+// One document is shown at a time; re-renders of the same text reuse its sanitized HTML
+// until another syntax-highlighter grammar finishes loading.
+let lastRendered: { markdown: string; generation: number; html: string } | undefined;
 
 function renderedHtml(markdown: string): string {
-  if (lastRendered?.markdown !== markdown)
-    lastRendered = { markdown, html: renderChatMarkdown(markdown) };
+  const generation = highlightGeneration();
+  if (lastRendered?.markdown !== markdown || lastRendered.generation !== generation)
+    lastRendered = { markdown, generation, html: renderChatMarkdown(markdown) };
   return lastRendered.html;
+}
+
+export interface MarkdownDocumentBodyOptions {
+  markdown: string;
+  testId: string;
+  hidden?: boolean;
+}
+
+/**
+ * Rendered markdown document body (`renderChatMarkdown` + delegated code-block Wrap/Copy).
+ * Pair with `markdownDocumentStyles` on the host element.
+ */
+export function renderMarkdownDocumentBody(options: MarkdownDocumentBodyOptions): TemplateResult {
+  return html`<div
+    class="md-doc-body md-doc-rendered"
+    data-testid="${options.testId}"
+    ?hidden=${options.hidden ?? false}
+    @click=${onMarkdownDocumentClick}
+    .innerHTML=${renderedHtml(options.markdown)}
+  ></div>`;
 }
 
 export interface MarkdownDocumentOptions {
@@ -264,13 +287,11 @@ export function renderMarkdownDocument(options: MarkdownDocumentOptions): Templa
       </div>
       ${options.actions ?? nothing}
     </div>
-    <div
-      class="md-doc-body md-doc-rendered"
-      data-testid="${testIdPrefix}-markdown-rendered-body"
-      ?hidden=${view !== 'rendered'}
-      @click=${onMarkdownDocumentClick}
-      .innerHTML=${renderedHtml(markdown)}
-    ></div>
+    ${renderMarkdownDocumentBody({
+      markdown,
+      testId: `${testIdPrefix}-markdown-rendered-body`,
+      hidden: view !== 'rendered',
+    })}
     <div
       class="md-doc-body"
       data-testid="${testIdPrefix}-markdown-raw-body"
