@@ -41,6 +41,7 @@ import {
   renderHostUpdatePendingNotice,
   renderNativeSessionHeader,
 } from '../native-session-header.js';
+import { renderHostSessionHealthBanner } from '../native-session-health-banner.js';
 import { renderOpeningPromptCard } from '../native-session-origin-ui.js';
 import {
   isThinkingRowStreaming,
@@ -484,6 +485,7 @@ export function renderNativeSessionView(host: NativeSessionViewState) {
     })}
     ${renderSubagentsPopoverIfPresent(host, session, sessionAnalytics)}
     ${renderRunStripIfLinked(host)} ${renderStatusBanners(host)}
+    ${renderHostSessionHealthBanner(host, session, contextFill)}
     ${renderMainContent(host, session, rows, contextFill, sessionAnalytics, historyWindow)}
   `;
 }

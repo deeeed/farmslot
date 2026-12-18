@@ -1,4 +1,5 @@
 // Initialize the desktop connection before importing any gateway consumers.
+import { installHistoryShortcuts } from './utils/history-shortcuts.js';
 import { browserSharedViewReceipt } from './utils/shared-view-link.js';
 import { installStaleChunkReload } from './utils/stale-chunk-reload.js';
 import { navigateHash } from './utils/url-state.js';
@@ -23,6 +24,7 @@ async function start(): Promise<void> {
       },
       { capture: true },
     );
+    installHistoryShortcuts();
   }
   await import('./start.js');
 }

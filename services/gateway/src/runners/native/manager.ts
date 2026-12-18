@@ -12,6 +12,7 @@ import type {
 import { assertNativeRunner, KNOWN_RUNNERS, runnerSupportsEffort } from '../registry.js';
 
 import { gatewayNativeRefreshPolicy } from './host-refresh.js';
+import { startNativeSessionHealthMonitor } from './session-health-monitor.js';
 
 export { NativeSessionManager, resolveNativeExecutable } from '@farmslot/agent-runtime/native';
 export function validateNativeRunner(runner: string, model?: string, effort?: string) {
@@ -65,3 +66,5 @@ export const nativeSessionManager = new GatewayNativeSessions();
 // A host left on an older runtime by a deploy refreshes once its live sessions are idle,
 // except those an active run would need a person to resume.
 nativeSessionManager.setRefreshPolicy(gatewayNativeRefreshPolicy);
+// Long-running standalone sessions get the growth policy: native compaction or a handover brief.
+startNativeSessionHealthMonitor(nativeSessionManager);

@@ -34,6 +34,12 @@ export interface NativeContextFillMetrics {
   observedAt?: string;
   /** Optional latest token/cost breakdown from the usage record. */
   breakdown?: NativeContextFillBreakdown;
+  /** Session journal size from host metadata, for the growth warning. */
+  journalBytes?: number;
+  /** Lifetime completed turns of the session. */
+  turnCount?: number;
+  /** Cumulative provisional session cost in USD, when priced. */
+  costUsd?: number;
 }
 
 const CONTEXT_WARN_PERCENT = 70;
@@ -303,14 +309,54 @@ function latestConfirmedCompaction(
  * visible if older usage events age out of the 400-row transcript projection.
  */
 export function resolveNativeSessionContextFill(
-  session:
-    | Pick<NativeSessionInfo, 'runner' | 'model' | 'observedModel' | 'contextCompactions'>
-    | undefined,
+  session: ContextFillSession | undefined,
   events: readonly NativeSessionEvent[],
   retained?: NativeContextFillMetrics | null,
 ): NativeContextFillMetrics | null {
   if (!session) return null;
+  const metrics = resolveContextOccupancy(session, events, retained);
+  return metrics && withSessionGrowth(metrics, session);
+}
 
+type ContextFillSession = Pick<
+  NativeSessionInfo,
+  | 'runner'
+  | 'model'
+  | 'observedModel'
+  | 'contextCompactions'
+  | 'journalBytes'
+  | 'turnCount'
+  | 'liveUsage'
+>;
+
+/** Attach session growth readings; an unchanged reading keeps the metrics identity. */
+function withSessionGrowth(
+  metrics: NativeContextFillMetrics,
+  session: ContextFillSession,
+): NativeContextFillMetrics {
+  const journalBytes = finiteNonNegative(session.journalBytes);
+  const turnCount = finiteNonNegative(session.turnCount);
+  const costUsd = finiteNonNegative(session.liveUsage?.costUsd);
+  if (
+    metrics.journalBytes === journalBytes &&
+    metrics.turnCount === turnCount &&
+    metrics.costUsd === costUsd
+  )
+    return metrics;
+  const { journalBytes: _j, turnCount: _t, costUsd: _c, ...base } = metrics;
+  return {
+    ...base,
+    ...(journalBytes !== undefined ? { journalBytes } : {}),
+    ...(turnCount !== undefined ? { turnCount } : {}),
+    ...(costUsd !== undefined ? { costUsd } : {}),
+  };
+}
+
+function resolveContextOccupancy(
+  session: ContextFillSession,
+  events: readonly NativeSessionEvent[],
+  retained?: NativeContextFillMetrics | null,
+): NativeContextFillMetrics | null {
   const compaction = latestConfirmedCompaction(session.contextCompactions);
 
   let reportedEvent: {
