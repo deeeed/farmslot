@@ -93,7 +93,7 @@ import {
   resolveEvalSource,
   writeMergedPrInputs,
 } from './eval/source-resolution.js';
-import { buildBlindTicketData } from './eval/ticket-data.js';
+import { buildBlindTicketData, evalReplaySummary } from './eval/ticket-data.js';
 import { runCreate } from './run.js';
 
 const DEFAULT_RUBRIC_ID = 'eval-default';
@@ -1077,7 +1077,7 @@ async function startTrial(
   await options.afterCreate?.(result.run);
 
   const run = updateRun(result.run.id, {
-    summary: `${flowType === 'fix-bug' ? 'Bugfix' : 'Dev'} eval replay ${candidateStrategyFingerprint.slice(0, 8)} for ${experimentManifest.experimentId}`,
+    summary: evalReplaySummary(flowType, candidateStrategyFingerprint, experimentManifest),
     templateProvenance: templateResolution.provenance ?? null,
   });
 

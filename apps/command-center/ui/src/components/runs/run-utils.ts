@@ -212,7 +212,7 @@ export function isEvalCandidateRun(
 }
 
 export function runDisplayLabel(run: EvalRunDisplayInput): string {
-  if (isEvalCandidateRun(run)) return 'EVAL';
+  if (isEvalCandidateRun(run)) return `EVAL · ${flowLabel(run.flowType)}`;
   return flowLabel(run.flowType);
 }
 
@@ -551,7 +551,7 @@ export function runDisplayColor(run: EvalRunDisplayInput): string {
 }
 
 export function runDisplayTitle(run: EvalRunDisplayInput): string {
-  if (isEvalCandidateRun(run)) return 'Eval Candidate · dev carrier · artifact-only';
+  if (isEvalCandidateRun(run)) return `Eval Candidate · ${run.flowType} carrier · artifact-only`;
   if (run.flowType && run.mode) return `${run.flowType} · ${run.mode}`;
   return run.flowType;
 }

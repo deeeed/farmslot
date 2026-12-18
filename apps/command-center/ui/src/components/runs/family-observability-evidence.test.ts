@@ -155,7 +155,14 @@ test('family lightbox does not infer AC relationships from numbered filenames', 
 });
 
 test('family run badge labels identify eval and comparison runs', () => {
-  assert.equal(familyRunBadgeLabel(run({ lane: 'comparison', ticketOrPr: 'EVAL-demo' })), 'EVAL');
+  assert.equal(
+    familyRunBadgeLabel(run({ flowType: 'qa', lane: 'comparison', ticketOrPr: 'EVAL-demo' })),
+    'EVAL · QA',
+  );
+  assert.equal(
+    familyRunBadgeLabel(run({ flowType: 'fix-bug', lane: 'comparison', ticketOrPr: 'EVAL-demo' })),
+    'EVAL · BUG',
+  );
   assert.equal(familyRunBadgeLabel(run({ lane: 'comparison', ticketOrPr: 'DEMO-2' })), 'COMPARE');
 });
 

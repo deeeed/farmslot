@@ -462,8 +462,11 @@ test('eval candidate runs display as eval without adding a flow type', () => {
     },
   });
   assert.equal(isEvalCandidateRun(evalRun), true);
-  assert.equal(runDisplayLabel(evalRun), 'EVAL');
-  assert.match(runDisplayTitle(evalRun), /dev carrier/);
+  assert.equal(runDisplayLabel(evalRun), 'EVAL · DEV');
+  assert.equal(runDisplayTitle(evalRun), 'Eval Candidate · dev carrier · artifact-only');
+  const qaEvalRun = { ...evalRun, flowType: 'qa' as const };
+  assert.equal(runDisplayLabel(qaEvalRun), 'EVAL · QA');
+  assert.equal(runDisplayTitle(qaEvalRun), 'Eval Candidate · qa carrier · artifact-only');
   assert.equal(
     runDisplayLabel(makeRun({ flowType: 'dev', lane: 'production', ticketOrPr: 'PROJ-1' })),
     'DEV',

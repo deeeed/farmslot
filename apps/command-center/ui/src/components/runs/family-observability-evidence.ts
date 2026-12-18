@@ -55,7 +55,7 @@ export function isEvalCandidateSummary(run: Pick<RunBadgeSummary, 'lane' | 'tick
 }
 
 export function familyRunBadgeLabel(run: RunBadgeSummary): string {
-  if (isEvalCandidateSummary(run)) return 'EVAL';
+  if (isEvalCandidateSummary(run)) return `EVAL · ${flowLabel(run.flowType)}`;
   return run.lane === 'comparison' ? 'COMPARE' : flowLabel(run.flowType);
 }
 
