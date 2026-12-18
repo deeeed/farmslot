@@ -35,7 +35,8 @@ import { groupRecipeCaptureComparisons } from '../evidence/capture-comparisons.j
 
 export class JsonArtifactWriter implements ArtifactWriter {
   readonly #artifactsDir: string;
-  readonly #entries: RecipeArtifactManifestEntry[] = [];
+  /** Insertion-ordered manifest, indexed by path so ownership lookups stay constant-time. */
+  readonly #entries = new Map<string, RecipeArtifactManifestEntry>();
 
   constructor(artifactsDir: string) {
     this.#artifactsDir = artifactsDir;
@@ -114,8 +115,8 @@ export class JsonArtifactWriter implements ArtifactWriter {
 
   register(entry: RecipeArtifactManifestEntry): void {
     assertNotPendingFlowArtifact(entry.path);
-    const existing = this.#entries.find((candidate) => candidate.path === entry.path);
-    if (!existing) this.#entries.push(entry);
+    const existing = this.#entries.get(entry.path);
+    if (!existing) this.#entries.set(entry.path, entry);
     // A second producer would leave one file attributed to two nodes; refuse instead of dropping it.
     else if (existing.nodeId && entry.nodeId && existing.nodeId !== entry.nodeId)
       throw new RecipeExecutionError(
@@ -124,8 +125,12 @@ export class JsonArtifactWriter implements ArtifactWriter {
       );
   }
 
+  entry(relativePath: string): RecipeArtifactManifestEntry | undefined {
+    return this.#entries.get(relativePath);
+  }
+
   list(): RecipeArtifactManifestEntry[] {
-    return [...this.#entries];
+    return [...this.#entries.values()];
   }
 
   /** Every engine consumer gets the same attempt-local publication candidate. */
@@ -134,7 +139,7 @@ export class JsonArtifactWriter implements ArtifactWriter {
     comparisons: RecordedEvidencePackageInput['comparisonDependencies'] = [],
     snapshot?: Pick<import('@farmslot/protocol').ReviewDiffSnapshot, 'baseSha' | 'headSha'>,
   ): Promise<string> {
-    if (this.#entries.some((artifact) => artifact.path === 'evidence-manifest.json'))
+    if (this.#entries.has('evidence-manifest.json'))
       throw new Error('evidence-manifest.json is owned by the recipe engine.');
     const projection = groupRecipeCaptureComparisons(
       {

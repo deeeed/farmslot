@@ -180,6 +180,8 @@ mock.module('../tasks/agent-runtime-script.js', {
 mock.module('./package-store.js', {
   namedExports: { sha256Text: (value: string) => createHash('sha256').update(value).digest('hex') },
 });
+// Same reason: the mirror suffix is the only sidecar dependency here.
+mock.module('../tasks/sidecars.js', { namedExports: { WORKER_MIRROR_SUFFIX: '.worker' } });
 let reprobes: string[] = [];
 mock.module('../methods/slot/slot-tracking.js', {
   namedExports: {
@@ -709,7 +711,7 @@ test('normal-slot capture recovers its checkpoint and refuses ownership changes'
   await assert.rejects(freezeBlindTrialFirstOutput(run.id), /prior workspace cleanup/);
 });
 
-test('review-time task sync audits gateway inputs only once the first output is frozen', async (t) => {
+test('review-time task sync skips worker output once the first output is frozen; dispatch stays whole', async (t) => {
   const root = await fixture(t);
   const problem = 'Fix the order form validation.';
   const blind = run.engineState!.evalExperiment!.blind!;
@@ -729,6 +731,7 @@ test('review-time task sync audits gateway inputs only once the first output is 
   for (const directory of ['inputs', 'artifacts', 'subtasks'])
     await mkdir(path.join(taskRoot, directory), { recursive: true });
   await writeFile(path.join(taskRoot, 'TASK.md'), 'FAMILY_ID: era2-qa-canary');
+  await writeFile(path.join(taskRoot, 'CHECKLIST.md'), '- [ ] Check the order form');
   await writeFile(path.join(taskRoot, 'artifacts', 'pr-verdicts.json'), '{"pr":"#12252"}');
   await writeFile(path.join(taskRoot, 'subtasks', 'qa-cases.md.worker'), '/pull/12252');
   // Run 790218de: review re-synced worker outputs that cite the inspected proof commit.
@@ -752,9 +755,17 @@ test('review-time task sync audits gateway inputs only once the first output is 
     },
   };
   await auditBlindTrialTask(run, taskRoot);
-  await writeFile(path.join(taskRoot, 'inputs', 'secret.md'), 'see #12252');
-  await assert.rejects(auditBlindTrialTask(run, taskRoot), /worker inputs: inputs\/secret\.md/);
-  await rm(path.join(taskRoot, 'inputs', 'secret.md'));
+  // A slot checkout cannot tell worker output from dispatched input, so its audit stays whole.
+  slotCommands.length = 0;
+  await auditBlindTrialTask(run, taskRoot, vars);
+  const dispatched = spawnSync('bash', ['-c', slotCommands.at(-1)!], { encoding: 'utf8' });
+  assert.notEqual(dispatched.status, 0);
+  assert.match(dispatched.stderr, /present in worker inputs: (artifacts|subtasks)\//);
+  for (const file of ['inputs/secret.md', 'CHECKLIST.md']) {
+    await writeFile(path.join(taskRoot, file), 'see #12252');
+    await assert.rejects(auditBlindTrialTask(run, taskRoot), new RegExp(`worker inputs: ${file}`));
+    await rm(path.join(taskRoot, file));
+  }
   await auditBlindTrialTask(run, taskRoot);
   blind.problemDigest = 'tampered';
   await assert.rejects(auditBlindTrialTask(run, taskRoot), /problem statement changed/);

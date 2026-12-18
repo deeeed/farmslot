@@ -10,6 +10,7 @@ import {
   type Run,
 } from '@farmslot/protocol';
 import { EVAL_PRIOR_WORK_DIRECTORY } from '@farmslot/protocol/node/farm-paths';
+import { TASK_DIRECTORY_LAYOUT } from '@farmslot/protocol/task-layout';
 
 import {
   getProjectFieldRaw,
@@ -25,6 +26,7 @@ import { atomicWriteTextFile } from '../run-engine/diff-artifact-utils.js';
 import { captureRunDiffSnapshot } from '../run-engine/diff-artifacts.js';
 import { workerTaskDirectory } from '../run-engine/worker-task-dir.js';
 import { getRun, persistRunNow, updateRun } from '../runs/store.js';
+import { WORKER_MIRROR_SUFFIX } from '../tasks/sidecars.js';
 
 import {
   blindFarmPaths,
@@ -306,7 +308,12 @@ export async function prepareBlindTrialGit(runId: string, signal?: AbortSignal):
   );
 }
 
-const BLIND_GATEWAY_INPUT_ROOTS = ['TASK.md', 'inputs', 'assets'] as const;
+// The gateway keeps worker output apart (the `artifacts/` mirror, `*.worker` copies); after first
+// output it may cite what the worker inspected. A slot checkout is always audited whole.
+const GATEWAY_WORKER_OUTPUTS = {
+  roots: [TASK_DIRECTORY_LAYOUT.artifacts.relativePath],
+  suffix: WORKER_MIRROR_SUFFIX,
+};
 
 export async function auditBlindTrialTask(
   run: Run,
@@ -318,12 +325,8 @@ export async function auditBlindTrialTask(
   const problem = assertBlindProblem(run.ticketData?.description, blind.forbiddenInputs);
   if (sha256Text(problem) !== blind.problemDigest)
     throw new Error('Blind trial problem statement changed.');
-  // After first output the task also holds worker and reviewer outputs; only gateway inputs stay audited.
-  const command = buildBlindInputAuditCommand(
-    taskRoot,
-    blind.forbiddenInputs,
-    blind.firstOutput ? { includeRoots: BLIND_GATEWAY_INPUT_ROOTS } : {},
-  );
+  const outputs = blind.firstOutput && !vars ? GATEWAY_WORKER_OUTPUTS : undefined;
+  const command = buildBlindInputAuditCommand(taskRoot, blind.forbiddenInputs, outputs);
   const result = vars
     ? await execOnSlot(vars, command, { timeout: 30_000 })
     : await execLocal(command, { timeout: 30_000 });

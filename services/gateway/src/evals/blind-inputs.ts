@@ -124,17 +124,19 @@ export function assertBlindProblem(
   return text;
 }
 
-/** `includeRoots` limits the audit to these task-relative inputs; omitted, the whole tree is audited. */
+/** Worker output the audit skips: files under `roots` and files ending in `suffix`. */
+export interface BlindWorkerOutputs {
+  roots: readonly string[];
+  suffix: string;
+}
+
+/** Without `workerOutputs`, every file in the task tree is a worker input. */
 export function buildBlindInputAuditCommand(
   root: string,
   markers: readonly string[],
-  options: { includeRoots?: readonly string[] } = {},
+  workerOutputs?: BlindWorkerOutputs,
 ): string {
-  const request = {
-    root,
-    markers,
-    ...(options.includeRoots ? { include_roots: options.includeRoots } : {}),
-  };
+  const request = { root, markers, ...(workerOutputs ? { worker_outputs: workerOutputs } : {}) };
   return `python3 - ${shSingleQuote(JSON.stringify(request))} <<'FARMSLOT_BLIND_INPUTS_PY'\n${auditScript}\nFARMSLOT_BLIND_INPUTS_PY`;
 }
 

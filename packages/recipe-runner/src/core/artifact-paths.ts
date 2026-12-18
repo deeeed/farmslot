@@ -25,11 +25,11 @@ function artifactKey(file: string): string | undefined {
  */
 export class RecipeArtifactPaths {
   readonly #owners = new Map<string, string | undefined>();
-  readonly #writer: Pick<ArtifactWriter, 'register' | 'list'>;
+  readonly #writer: Pick<ArtifactWriter, 'register' | 'entry'>;
   readonly #captures: ReadonlyMap<string, RecipeEvidenceCaptureBinding>;
 
   constructor(
-    writer: Pick<ArtifactWriter, 'register' | 'list'>,
+    writer: Pick<ArtifactWriter, 'register' | 'entry'>,
     captures: ReadonlyMap<string, RecipeEvidenceCaptureBinding>,
   ) {
     this.#writer = writer;
@@ -64,7 +64,8 @@ export class RecipeArtifactPaths {
 
   #ownedByOther(file: string, nodeId: string): boolean {
     if (this.#owners.has(file)) return this.#owners.get(file) !== nodeId;
-    const entry = this.#writer.list().find((artifact) => artifactKey(artifact.path) === file);
+    // Engine files (recipe.json, timing evidence) register outside this class, by exact path.
+    const entry = this.#writer.entry(file);
     return entry !== undefined && entry.nodeId !== nodeId;
   }
 }
