@@ -74,6 +74,7 @@ function workspaceFixture(t, { includeHelpersInSlot = true, includeServices = fa
       'scripts/refresh-dev-dist.mjs',
       'scripts/build-dist-atomic.mjs',
       'scripts/finish-dist-build.mjs',
+      'scripts/build-meta.mjs',
     );
   }
   for (const relative of slotScripts) {
@@ -279,6 +280,7 @@ test('support-bundle scripts/dev.sh falls back to DEV_FRAMEWORK_ROOT refresh-dev
     'scripts/refresh-dev-dist.mjs',
     'scripts/build-dist-atomic.mjs',
     'scripts/finish-dist-build.mjs',
+    'scripts/build-meta.mjs',
   ]) {
     mkdirSync(path.dirname(path.join(support, relative)), { recursive: true });
     copyFileSync(path.join(repo, relative), path.join(support, relative));

@@ -18,16 +18,14 @@
 // The tsconfig must emit to dist/, as every package's does. Workspace packages live under
 // packages/ and services/.
 //
-// Incremental: each build records a hash of its inputs in dist/.build-hash (written into the new
-// build before the exchange), and a package whose dist/ holds the hash of its current inputs is
-// not built again; --force builds it anyway. A package's own build script records the same
-// receipt through its finish step (scripts/finish-dist-build.mjs). Packages that do not depend on each other build at
-// the same time, one dependency level after another.
+// Incremental: a dist/ whose .build-hash matches its inputs is not rebuilt (unless --force).
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { BUILD_HASH_FILE, restampDist, stampDist } from './build-meta.mjs';
 
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -115,7 +113,7 @@ function upstream(entry, byName) {
   return [...new Set([...chain, ...deps])].filter((dep) => byName.has(dep)).sort();
 }
 
-export const BUILD_HASH_FILE = '.build-hash';
+export { BUILD_HASH_FILE };
 
 /** A package's own build inputs: src/, package.json, its tsconfig*.json and the configs they extend. */
 function inputFiles(dir) {
@@ -339,6 +337,7 @@ function run(command, args, options) {
  */
 const inputsUnchanged = (repoRoot, name, hash) =>
   inputHash(repoRoot, name, workspacePackages(repoRoot)) === hash;
+const inputsCheck = (repoRoot, name, hash) => () => inputsUnchanged(repoRoot, name, hash);
 
 export const PUBLISH_LOCK = '.dist-publish.lock';
 export const PUBLISH_LOCK_OWNER = 'owner.json';
@@ -471,9 +470,9 @@ export function publishBuild(repoRoot, name, dir, buildName, hash, log = console
         `build-dist-atomic: ${name} inputs changed while it built; its dist/ is unchanged, build again`,
       );
     }
-    // Inside the new build, so dist/ and its hash change together in the exchange.
+    // Inside the new build, so dist/, its hash and its build meta change together in the exchange.
     fs.mkdirSync(path.join(dir, buildName), { recursive: true });
-    fs.writeFileSync(path.join(dir, buildName, BUILD_HASH_FILE), `${hash}\n`);
+    stampDist(repoRoot, path.join(dir, buildName), hash, inputsCheck(repoRoot, name, hash));
     log(`[build-dist-atomic] ${name}: dist/ ${switchDist(dir, buildName)}`);
   });
 }
@@ -490,8 +489,7 @@ async function buildOne(repoRoot, name, { dir, pkg }, hash, log) {
         throw new Error(
           `build-dist-atomic: ${name} inputs changed while it built; its dist/ records no hash, build again`,
         );
-      if (fs.existsSync(path.join(dir, 'dist')))
-        fs.writeFileSync(path.join(dir, 'dist', BUILD_HASH_FILE), `${hash}\n`);
+      stampDist(repoRoot, path.join(dir, 'dist'), hash, inputsCheck(repoRoot, name, hash));
     });
     return;
   }
@@ -531,7 +529,9 @@ export async function buildDistAtomic(repoRoot, names, log = console.log, { forc
         if (!force && distMatches(entry.dir, hash)) {
           log(`[build-dist-atomic] ${name}: dist/ is current, not rebuilt`);
           skipped.push(name);
-          return;
+          return withPublishLock(entry.dir, name, () =>
+            restampDist(repoRoot, entry.dir, hash, inputsCheck(repoRoot, name, hash)),
+          );
         }
         await buildOne(repoRoot, name, entry, hash, log);
         built.push(name);

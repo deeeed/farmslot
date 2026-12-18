@@ -32,6 +32,7 @@ import {
   isCopilotNativeSession,
   isNativeSessionHostUpdatePending,
 } from '../native-session-header.js';
+import { sessionNodeDrift } from '../native-session-node-drift.js';
 import { renderSessionInstructionsDisclosure } from '../native-session-origin-ui.js';
 import { headerSessionSwitcher } from '../native-session-switcher.js';
 import { nativeWorkerViewPin } from '../native-worker-target.js';
@@ -365,16 +366,15 @@ function buildHeaderRenameContext(
   };
 }
 
-function buildHeaderCwdContext(
+function buildHeaderNodeContext(
   host: NativeSessionViewState,
   session: NativeSessionInfo | undefined,
 ) {
-  const cwdHomeDirectory = session
-    ? host.catalog?.executionNodes?.find((node) => node.executionNodeId === session.executionNodeId)
-        ?.homeDirectory
-    : undefined;
+  const nodes = host.catalog?.executionNodes;
+  const node = nodes?.find((row) => row.executionNodeId === session?.executionNodeId);
   return {
-    cwdHomeDirectory,
+    cwdHomeDirectory: node?.homeDirectory,
+    nodeDrift: sessionNodeDrift(session, nodes),
     cwdCopied: host.cwdCopied,
     onCopyCwd: session?.cwd ? () => void copySessionCwd(host) : undefined,
   };
@@ -495,6 +495,6 @@ export function buildHeaderContext(
       host.compact && host.worker && session
         ? renderCompactSessionDetails(host, session, sessionAnalytics)
         : undefined,
-    ...buildHeaderCwdContext(host, session),
+    ...buildHeaderNodeContext(host, session),
   };
 }

@@ -73,6 +73,7 @@ const deployFixture = (t, prefix) => {
     'scripts/deploy-node.sh',
     'scripts/build-dist-atomic.mjs',
     'scripts/finish-dist-build.mjs',
+    'scripts/build-meta.mjs',
     'scripts/lib/worker-env-prefix.sh',
     'scripts/lib/tmux-bin.sh',
     'scripts/lib/node-cli-refresh.sh',
@@ -141,6 +142,7 @@ const args = process.argv.slice(2);
 const home = process.env.FAKE_TSC_HOME || process.env.HOME;
 fs.appendFileSync(path.join(home, 'tsc.log'), path.basename(process.cwd()) + '\\n');
 if (fs.existsSync(path.join(home, 'tsc-fails'))) process.exit(1);
+if (fs.existsSync(path.join(home, 'tsc-fails-' + path.basename(process.cwd())))) process.exit(1);
 // An edit while the compiler runs.
 if (fs.existsSync(path.join(home, 'tsc-mutates'))) fs.appendFileSync('src/index.ts', '// edited\\n');
 const out = args[args.indexOf('--outDir') + 1];
@@ -319,12 +321,16 @@ for (const platform of ['Darwin', 'Linux']) {
           );
           args = document.ProgramArguments;
           servicePath = document.EnvironmentVariables.PATH;
+          // A reload leaves the node's helpers and detached Chat hosts to its SIGTERM cleanup.
+          assert.equal(document.AbandonProcessGroup, true);
           assert.equal(
             document.EnvironmentVariables.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID,
             native ? 'fixture-owner' : undefined,
           );
         } else {
           const unit = fs.readFileSync(path.join(output, 'service.unit'), 'utf8');
+          // A restart signals the node alone, not every process in its cgroup (detached Chat hosts).
+          assert.match(unit, /^\[Service\][^[]*^KillMode=process$/m);
           const command = unit
             .split('\n')
             .find((line) => line.startsWith('ExecStart='))
@@ -724,8 +730,12 @@ if (fs.existsSync(path.join(home, 'cli-hangs'))) {
   setInterval(() => {}, 1000);
 } else if (process.argv[2] === '--version') console.log('0.0.0-fixture');
 else if (fs.existsSync(path.join(home, 'gateway-down'))) { console.error('gateway unreachable'); process.exit(1); }
+else if (process.argv.slice(2).join(' ').endsWith('--json node status') && fs.existsSync(path.join(home, 'nodes-list.json')))
+  console.log(fs.readFileSync(path.join(home, 'nodes-list.json'), 'utf8'));
 else console.log('{}');
 `;
+// The post-deploy freshness probe (warn_behind_nodes): kept apart from the calls a test asserts.
+const isDriftProbe = (call) => call.argv.join(' ').endsWith('--json node status');
 
 const cliFixture = (t, { tmuxServer = true } = {}) => {
   const { root, write } = deployFixture(t, 'node-deploy-cli-');
@@ -888,7 +898,14 @@ esac
       );
     },
     read,
-    calls: () => read('cli-calls.jsonl').map((line) => JSON.parse(line)),
+    calls: () =>
+      read('cli-calls.jsonl')
+        .map((line) => JSON.parse(line))
+        .filter((call) => !isDriftProbe(call)),
+    driftProbes: () =>
+      read('cli-calls.jsonl')
+        .map((line) => JSON.parse(line))
+        .filter(isDriftProbe),
     tscBuilds: () => read('tsc.log'),
     systemctl: () => read('systemctl.log'),
     tmuxLaunches: () => read('tmux.log'),
@@ -1136,9 +1153,33 @@ test('deploy-node leaves the CLI as is on a local deploy by default', (t) => {
   const operatorCli = path.join(fixture.home, 'farmslot/packages/cli/bin/farmslot.mjs');
   fixture.write('home/farmslot/packages/cli/bin/farmslot.mjs', '// operator checkout\n');
   link(fixture, '.local/bin/farmslot', operatorCli);
+  // The gateway lists another node on an older build: the deploy names it once, non-fatally.
+  fixture.write(
+    'home/nodes-list.json',
+    JSON.stringify({
+      nodes: [
+        { machine: localMachine(), freshness: 'current' },
+        { machine: 'stale-node', freshness: 'behind' },
+        { machine: 'ahead-node', freshness: 'ahead' },
+      ],
+    }),
+  );
 
   const output = fixture.deploy({ machine: localMachine() });
 
+  assert.match(
+    output,
+    /^\[deploy\] WARN: also behind the gateway build: stale-node \(bash scripts\/deploy-node\.sh <machine>\)$/m,
+  );
+  assert.deepEqual(
+    fixture.driftProbes().map(({ argv, reconnectMs }) => ({ argv, reconnectMs })),
+    [
+      {
+        argv: ['--url', 'ws://127.0.0.1:7777', '--timeout', '5000', '--json', 'node', 'status'],
+        reconnectMs: '0',
+      },
+    ],
+  );
   assert.match(
     output,
     /local deploy: node CLI left as is; to install the deployed revision as the CLI, run deploy-node\.sh <machine> --cli-only/,
@@ -2548,6 +2589,103 @@ test('build-dist-atomic rebuilds and exchanges dist/ when a source or an upstrea
   assert.deepEqual(atomicModule.staleDists(f.root, ['@fixture/a', '@fixture/b']), ['@fixture/b']);
 });
 
+test('build-dist-atomic stamps dist/.build-meta.json with the checkout commit, and none outside git', async (t) => {
+  const f = atomicFixture(t);
+  const metaFile = path.join(f.dir, 'dist', '.build-meta.json');
+  const meta = () => JSON.parse(fs.readFileSync(metaFile, 'utf8'));
+  f.write('packages/a/src/index.ts', 'export const a = 1;\n');
+  await f.build('@fixture/a');
+  assert.equal(fs.existsSync(metaFile), false, 'an npm-style build outside git records none');
+  const git = (...args) =>
+    execFileSync(
+      'git',
+      [
+        '-C',
+        f.root,
+        '-c',
+        'user.email=fixture@example.invalid',
+        '-c',
+        'user.name=fixture',
+        '-c',
+        'commit.gpgsign=false',
+        ...args,
+      ],
+      { encoding: 'utf8' },
+    ).trim();
+  // As in the checkout, built dist/ and build leftovers stay out of git.
+  f.write('.gitignore', 'dist/\n.dist-*\ntsc.log\n');
+  git('init', '-q');
+  git('add', '-A');
+  git('commit', '-qm', 'one');
+  await f.rebuild('@fixture/a');
+  assert.equal(meta().gitSha, git('rev-parse', 'HEAD'));
+  assert.ok(Number.isFinite(Date.parse(meta().builtAt)));
+  assert.equal(meta().dirty, false);
+  // A commit that leaves a's inputs alone restamps its current dist/ without compiling it again.
+  f.write('README.md', 'unrelated\n');
+  git('add', '-A');
+  git('commit', '-qm', 'two');
+  const compiled = f.builds().length;
+  assert.deepEqual(await f.build('@fixture/a'), { built: [], skipped: ['@fixture/a'] });
+  assert.equal(f.builds().length, compiled);
+  assert.equal(meta().gitSha, git('rev-parse', 'HEAD'));
+  // An uncommitted change to a tracked file marks the next build dirty.
+  f.write('packages/a/src/index.ts', 'export const a = 2;\n');
+  await f.build('@fixture/a');
+  assert.equal(meta().dirty, true);
+  // The meta switches in with dist/: a dependency published before a later package fails keeps it.
+  git('add', '-A');
+  git('commit', '-qm', 'three');
+  f.write('tsc-fails-b', '');
+  await assert.rejects(f.rebuild('@fixture/b'), /@fixture\/b build failed/);
+  assert.deepEqual(meta(), { ...meta(), gitSha: git('rev-parse', 'HEAD'), dirty: false });
+  // A skipped run restamps under the publish lock with HEAD as it is then, and only a dist/ that
+  // still holds the checkout's inputs: an older stamp is left to a run that can vouch for it.
+  const { restampDist, writeBuildMeta } = await import(path.join(repo, 'scripts/build-meta.mjs'));
+  const current = fs.readFileSync(path.join(f.dir, 'dist/.build-hash'), 'utf8').trim();
+  writeBuildMeta(path.join(f.dir, 'dist'), { ...meta(), gitSha: 'f'.repeat(40) });
+  restampDist(f.root, f.dir, 'hash-of-other-inputs', () => true);
+  assert.equal(meta().gitSha, 'f'.repeat(40), 'a dist/ another build replaced keeps its stamp');
+  restampDist(f.root, f.dir, current, () => false);
+  assert.equal(meta().gitSha, 'f'.repeat(40), 'inputs that moved since the run hashed them');
+  restampDist(f.root, f.dir, current, () => true);
+  assert.equal(meta().gitSha, git('rev-parse', 'HEAD'));
+  // HEAD is read before the input check, so a commit landing just after the check is not stamped
+  // on a dist/ hashed before it.
+  writeBuildMeta(path.join(f.dir, 'dist'), { ...meta(), gitSha: 'f'.repeat(40) });
+  const checked = git('rev-parse', 'HEAD');
+  const { inputHash, workspacePackages } = atomicModule;
+  restampDist(f.root, f.dir, current, () => {
+    const unchanged = inputHash(f.root, '@fixture/a', workspacePackages(f.root)) === current;
+    f.write('README.md', 'moved on\n');
+    git('commit', '-qam', 'four');
+    return unchanged;
+  });
+  assert.equal(meta().gitSha, checked);
+  // A build whose inputs move between the HEAD read and the check is published without a meta.
+  const { stampDist } = await import(path.join(repo, 'scripts/build-meta.mjs'));
+  const staged = path.join(f.dir, '.dist-build-staged');
+  fs.mkdirSync(staged);
+  stampDist(f.root, staged, current, () => false);
+  assert.equal(fs.existsSync(path.join(staged, '.build-meta.json')), false);
+  stampDist(f.root, staged, current, () => true);
+  assert.equal(fs.existsSync(path.join(staged, '.build-meta.json')), true);
+  fs.rmSync(staged, { recursive: true });
+  // Through a run: it skips a, waits on the lock while a's source changes, then leaves the stamp.
+  writeBuildMeta(path.join(f.dir, 'dist'), { ...meta(), gitSha: 'f'.repeat(40) });
+  fs.mkdirSync(path.join(f.dir, atomicModule.PUBLISH_LOCK));
+  let skippedA = false;
+  const run = atomicModule.buildDistAtomic(f.root, ['@fixture/a'], (line) => {
+    if (line.includes('not rebuilt')) skippedA = true;
+  });
+  for (let waited = 0; !skippedA && waited < 2_000; waited += 10)
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  f.write('packages/a/src/index.ts', 'export const a = 3;\n');
+  fs.rmdirSync(path.join(f.dir, atomicModule.PUBLISH_LOCK));
+  assert.deepEqual(await run, { built: [], skipped: ['@fixture/a'] });
+  assert.equal(meta().gitSha, 'f'.repeat(40));
+});
+
 test('build-dist-atomic refuses a build whose inputs changed while it compiled', async (t) => {
   const f = atomicFixture(t);
   f.write('packages/a/src/index.ts', 'export const a = 1;\n');
@@ -2796,7 +2934,7 @@ test('build-dist-atomic builds services/ packages and copies their runtime asset
 // The finish step and the copier are build inputs: changing them invalidates the receipt.
 test('a direct build records the receipt staleDists reads, and the finish tools are inputs', async (t) => {
   const f = atomicFixture(t);
-  for (const tool of ['build-dist-atomic.mjs', 'finish-dist-build.mjs'])
+  for (const tool of ['build-dist-atomic.mjs', 'finish-dist-build.mjs', 'build-meta.mjs'])
     f.write(`scripts/${tool}`, fs.readFileSync(path.join(repo, 'scripts', tool)));
   f.write(
     'services/svc/package.json',
@@ -2833,7 +2971,7 @@ test('a direct build records the receipt staleDists reads, and the finish tools 
 // records no receipt (or an old one) cannot vouch for that, so the service stays stale.
 test('a direct build is current only while the packages it builds against are', async (t) => {
   const f = atomicFixture(t);
-  for (const tool of ['build-dist-atomic.mjs', 'finish-dist-build.mjs'])
+  for (const tool of ['build-dist-atomic.mjs', 'finish-dist-build.mjs', 'build-meta.mjs'])
     f.write(`scripts/${tool}`, fs.readFileSync(path.join(repo, 'scripts', tool)));
   f.write(
     'services/svc/package.json',

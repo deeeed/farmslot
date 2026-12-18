@@ -6,6 +6,7 @@ import {
   type NodeHealthAllResult,
   type NodeHealthParams,
   type NodeHealthResult,
+  type NodesListResult,
   PROTOCOL_VERSION,
   type TerminalInputParams,
   type WorkGraphGetParams,
@@ -15,7 +16,7 @@ import {
 import { GatewayInternalError, GatewayMethodError } from '../core/method-error.js';
 import { getAllNodes } from '../fleet/machine-registry.js';
 import { getAllMachineHealth, getMachineHealth } from '../fleet/node-health.js';
-import { gatewayPeerVersions } from '../fleet/peer-versions.js';
+import { gatewayBuild, gatewayPeerVersions } from '../fleet/peer-versions.js';
 import { backlogList } from '../methods/backlog.js';
 import { dispatchQueueList } from '../methods/dispatch.js';
 import { nativeSessionRoute } from '../methods/native-session.js';
@@ -163,7 +164,10 @@ function routeOperatorAndNodeMethod(
           nodes: getAllNodes(),
           gatewayProtocolVersion: PROTOCOL_VERSION,
           gatewayCompatibility: gatewayPeerVersions,
-        },
+          gatewayBuildSha: gatewayBuild.buildSha,
+          gatewayBuiltAt: gatewayBuild.builtAt,
+          gatewayRuntimeVersion: gatewayPeerVersions.runtimeVersion,
+        } satisfies NodesListResult,
       };
     case Methods.NODE_HEALTH: {
       const nhp = p as NodeHealthParams;

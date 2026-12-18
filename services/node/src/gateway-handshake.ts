@@ -1,5 +1,6 @@
 import WebSocket from 'ws';
 
+import { runningBuild } from '@farmslot/agent-runtime/build-provenance';
 import { MINIMUM_RUNTIME_VERSION, RUNTIME_VERSION } from '@farmslot/agent-runtime/version';
 import {
   type Frame,
@@ -8,6 +9,7 @@ import {
   MINIMUM_PROTOCOL_VERSION,
   type NativeExecutionNodeDeclaration,
   type NodeLinkCapabilities,
+  type NodeNativeHostState,
   type NodeObservationCapabilities,
   type NodeRegistrationResult,
   peerVersionCompatibility,
@@ -224,8 +226,13 @@ export interface NodeRegisterOptions {
   nodeLink?: NodeLinkCapabilities;
   /** The URL this node dials; the gateway hands it to workers on this machine. */
   gatewayUrl?: string;
+  /** Whether the detached native host still runs an older runtime than this node. */
+  nativeHost?: NodeNativeHostState;
   timeoutMs?: number;
 }
+
+/** This node's build, read once: dist/.build-meta.json, or the checkout HEAD under tsx. */
+const nodeBuild = runningBuild(import.meta.url);
 
 const nodePeerVersions: PeerVersionDeclaration = {
   protocolVersion: PROTOCOL_VERSION,
@@ -250,6 +257,8 @@ export async function registerNode(
       machine: options.machine,
       pid: options.pid,
       ...nodePeerVersions,
+      ...nodeBuild,
+      ...options.nativeHost,
       capabilities: options.capabilities,
       ...(options.farmPaths ? { farmPaths: options.farmPaths } : {}),
       ...(options.nodeLink ? { nodeLink: options.nodeLink } : {}),

@@ -13,6 +13,10 @@
       "types": "./dist/version.d.ts",
       "import": "./dist/version.js"
     },
+    "./build-provenance": {
+      "types": "./dist/build-provenance.d.ts",
+      "import": "./dist/build-provenance.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
