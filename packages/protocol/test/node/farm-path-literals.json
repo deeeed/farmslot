@@ -222,6 +222,12 @@
     "count": 1
   },
   {
+    "file": "packages/cli/src/onboarding/parallel-clone.ts",
+    "literal": "./pool-config.js",
+    "reason": "Module or schema import specifier, not a farm storage root.",
+    "count": 1
+  },
+  {
     "file": "packages/cli/src/onboarding/pool-config.ts",
     "literal": "../schemas/pool.schema.json",
     "reason": "Module or schema import specifier, not a farm storage root.",

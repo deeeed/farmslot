@@ -1,6 +1,13 @@
 import { html, nothing, type TemplateResult } from 'lit';
 
-import { type NodeInfo, sourceObservationAge } from '@farmslot/protocol';
+import {
+  describeBuild,
+  type GatewayBuildFacts,
+  nodeDriftDetail,
+  type NodeInfo,
+  nodesListGateway,
+  sourceObservationAge,
+} from '@farmslot/protocol';
 
 import { COMMAND_CENTER_APP_VERSION } from '../../build-info.js';
 import { gateway } from '../../gateway-client.js';
@@ -156,6 +163,10 @@ const VERSION_DETAILS_CSS = `
         color: ${colors.statusWarn};
         border-color: ${colors.statusWarn}66;
       }
+      farm-app .fa-node-version-pill.error {
+        color: ${colors.statusFail};
+        border-color: ${colors.statusFail}66;
+      }
 `;
 
 function renderVersionDetailsStyles() {
@@ -180,22 +191,31 @@ function renderVersionCard(title: string, rows: Array<[string, string]>) {
   `;
 }
 
-function renderNodeVersionRow(node: NodeInfo, gatewayProtocolVersion: string) {
-  const match = node.versionMatch;
+/** Green only for a node on the gateway's build; amber for behind, ahead or unknown. */
+function nodeVersionTone(node: NodeInfo): 'ok' | 'warn' | 'error' {
+  if (node.freshness === 'incompatible' || node.versionMatch === false) return 'error';
+  return node.freshness === 'current' ? 'ok' : 'warn';
+}
+
+function renderNodeVersionRow(node: NodeInfo, gatewayBuild: GatewayBuildFacts) {
+  const build = describeBuild(node);
   return html`
     <div class="fa-node-version-row">
       <div>
         <strong>${node.machine}</strong>
         <span>pid ${node.pid} · connected ${new Date(node.connectedAt).toLocaleTimeString()}</span>
+        <span>build ${build ?? 'unknown'}</span>
       </div>
       <span
-        class="fa-node-version-pill ${match ? 'ok' : 'warn'}"
-        title=${node.compatibilityReason ??
-        (match
-          ? 'Declared peer versions are compatible.'
-          : 'Peer version compatibility is unverified.')}
+        class="fa-node-version-pill ${nodeVersionTone(node)}"
+        data-testid="version-node-freshness-pill"
+        data-freshness=${node.freshness ?? 'unknown'}
+        title=${node.versionMatch === false && node.compatibilityReason
+          ? node.compatibilityReason
+          : nodeDriftDetail(node.machine, node, gatewayBuild)}
       >
-        node ${node.protocolVersion ?? 'unknown'} / gateway ${gatewayProtocolVersion}
+        ${node.freshness ?? 'unknown'} · node ${node.protocolVersion ?? 'unknown'} / gateway
+        ${gatewayBuild.protocolVersion}
       </span>
     </div>
   `;
@@ -301,7 +321,7 @@ export function renderVersionDetailsModalContent(host: AppShellHost): TemplateRe
         <section class="fa-version-node-section">
           <h3>Connected nodes</h3>
           ${nodes?.nodes.length
-            ? nodes.nodes.map((node) => renderNodeVersionRow(node, nodes.gatewayProtocolVersion))
+            ? nodes.nodes.map((node) => renderNodeVersionRow(node, nodesListGateway(nodes)))
             : html`<div class="fa-version-empty">No connected nodes.</div>`}
         </section>
       </section>

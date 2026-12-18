@@ -133,6 +133,10 @@ export const nativeSessionStyles = css`
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .node-badge--drift {
+    border-color: ${unsafeCSS(colors.statusWarn)}99;
+    color: ${unsafeCSS(colors.statusWarn)};
+  }
   .node-badge-label {
     color: ${unsafeCSS(colors.textMuted)};
     text-transform: uppercase;

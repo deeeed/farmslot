@@ -1,0 +1,3 @@
+- Fleet shows an amber `NODE BEHIND` or `HOST REFRESH PENDING` badge with node and gateway builds and the deploy command in its tooltip.
+- Version Details colors a node green only when it runs the gateway's build, amber when behind, ahead or unknown, red when incompatible.
+- The Chat header node badge turns amber when the session's node needs a redeploy or a host refresh.

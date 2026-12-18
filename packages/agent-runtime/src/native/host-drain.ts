@@ -39,6 +39,8 @@ export interface NativeHostDrainMonitorOptions {
   pollIntervalMs?: number;
   warmAfterRetire?: boolean;
   onLog?: (level: 'info' | 'warn', message: string) => void;
+  /** Called when the monitor arms (a host went stale) or disarms (it refreshed, or needs none). */
+  onArmedChange?: (armed: boolean) => void;
 }
 
 /** Annotate a live session when its host is running an older runtime pending drain-on-idle. */
@@ -201,6 +203,7 @@ export class NativeHostDrainMonitor {
   private readonly pollIntervalMs: number;
   private readonly warmAfterRetire: boolean;
   private readonly log: (level: 'info' | 'warn', message: string) => void;
+  private readonly onArmedChange?: (armed: boolean) => void;
   private timer?: ReturnType<typeof setTimeout>;
   private inFlight?: Promise<void>;
   private armed = false;
@@ -213,6 +216,7 @@ export class NativeHostDrainMonitor {
     this.pollIntervalMs = Math.max(10, options.pollIntervalMs ?? DEFAULT_NATIVE_HOST_DRAIN_POLL_MS);
     this.warmAfterRetire = options.warmAfterRetire ?? true;
     this.log = options.onLog ?? defaultDrainLog;
+    this.onArmedChange = options.onArmedChange;
   }
 
   get isArmed(): boolean {
@@ -224,15 +228,18 @@ export class NativeHostDrainMonitor {
     if (this.disposed || this.armed) return;
     this.armed = true;
     this.scheduleNext();
+    this.onArmedChange?.(true);
   }
 
   /** Stops future drain ticks without permanently disposing the monitor. */
   disarm(): void {
+    const wasArmed = this.armed;
     this.armed = false;
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = undefined;
     }
+    if (wasArmed) this.onArmedChange?.(false);
   }
 
   /** Permanent shutdown cleanup for node exit. */

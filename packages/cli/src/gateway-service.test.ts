@@ -528,3 +528,9 @@ test('the plist escapes XML in paths and environment and reads back', () => {
     log: '/home/<me>/logs/gateway.log',
   });
 });
+
+test('the gateway plist abandons its process group so a reload leaves detached Chat hosts running', () => {
+  const plist = renderGatewayPlist(config('/farm', '/home/me'));
+  assert.match(plist, /<key>AbandonProcessGroup<\/key>\s*<true\/>/);
+  assert.match(plist, /<key>KeepAlive<\/key>\s*<true\/>/);
+});

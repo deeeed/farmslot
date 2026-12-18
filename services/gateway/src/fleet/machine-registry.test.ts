@@ -9,9 +9,15 @@ import {
   resourceKeyId,
 } from '@farmslot/protocol/client-cache';
 
+import { nativeCatalogChanges } from '../resources/native-catalog-changes.js';
 import { readWithResourceState, resourceRevisions } from '../resources/revisions.js';
 
-import { getAllNodes, registerNode, unregisterByWs } from './machine-registry.js';
+import {
+  acceptNodeHostState,
+  getAllNodes,
+  registerNode,
+  unregisterByWs,
+} from './machine-registry.js';
 
 test('node inventory commits stamp replacements and removals; an old transport cannot remove its replacement', async (t) => {
   const machine = 'inventory-observation-proof';
@@ -117,3 +123,57 @@ for (const [gateway, node] of [
     assert.equal(info.minimumRuntimeVersion, '0.42.0');
   });
 }
+
+test("a node's host-state push sets and clears its native host skew without a reconnect", (t) => {
+  // ws's server-side null constructor requires options beyond its public overload.
+  const socket: unknown = Reflect.construct(WebSocket, [null, undefined, { autoPong: true }]);
+  assert(socket instanceof WebSocket);
+  const machine = 'native-host-push';
+  let catalogChanges = 0;
+  const unsubscribe = nativeCatalogChanges.subscribe(() => catalogChanges++);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.after(() => {
+    unsubscribe();
+    unregisterByWs(socket);
+    resourceRevisions.dispose();
+    t.mock.timers.reset();
+  });
+  const node = {
+    protocolVersion: '0.77.0',
+    nativeHostSkew: true,
+    nativeHostRuntimeVersion: '0.1.0',
+  };
+  registerNode(
+    machine,
+    1,
+    socket,
+    '0.77.0',
+    '0.77.0',
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { node },
+  );
+  const host = () => {
+    const info = getAllNodes().find((entry) => entry.machine === machine)!;
+    return { skew: info.nativeHostSkew, version: info.nativeHostRuntimeVersion };
+  };
+  assert.deepEqual(host(), { skew: true, version: '0.1.0' });
+  // The host refreshed on idle: the push clears the skew and republishes the Chat catalog.
+  acceptNodeHostState(socket, {});
+  assert.deepEqual(host(), { skew: undefined, version: undefined });
+  assert.equal(catalogChanges, 1);
+  // A malformed release is dropped, not stored; an unchanged state publishes nothing.
+  acceptNodeHostState(socket, { nativeHostSkew: true, nativeHostRuntimeVersion: 'main' });
+  assert.deepEqual(host(), { skew: true, version: undefined });
+  acceptNodeHostState(socket, { nativeHostSkew: true, nativeHostRuntimeVersion: 'main' });
+  assert.equal(catalogChanges, 2);
+  // Another socket cannot speak for the node.
+  acceptNodeHostState({} as WebSocket, {});
+  assert.deepEqual(host(), { skew: true, version: undefined });
+});

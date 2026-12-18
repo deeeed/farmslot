@@ -109,6 +109,7 @@ async function ownedNativeCatalogTargets(owner: string): Promise<{
       : undefined;
   const executionNodes: NativeSessionExecutionNode[] = [...nodePools].map(([id, pools]) => {
     const homeDirectory = id === 'local' ? localHome : undefined;
+    const remote = id === 'local' ? undefined : getNode(id);
     const allowedRoots = resolveNodeAllowedRoots({
       pools,
       repoPaths: nodeRepos.get(id) ?? [],
@@ -121,6 +122,9 @@ async function ownedNativeCatalogTargets(owner: string): Promise<{
       ...(homeDirectory ? { homeDirectory } : {}),
       ...(allowedRoots.length > 0 ? { allowedRoots } : {}),
       ...(id === 'local' && localMeta?.hostUpdatePending ? { hostUpdatePending: true } : {}),
+      // A remote row reports its node's build freshness and the host skew the node last declared.
+      ...remote?.freshness,
+      ...(remote?.nativeHostSkew ? { hostUpdatePending: true } : {}),
     };
   });
   return {

@@ -1,0 +1,4 @@
+- `nodes.list` reports each node's build freshness against the gateway (cached git ancestry per SHA pair, never a git call per poll) and the gateway's own build.
+- Native catalog rows carry their node's freshness for the Chat header badge.
+- A node's `node.native.host` push clears or sets its pending host refresh without a reconnect, and freshness changes republish the Chat catalog.
+- `node.connect` keeps only a full commit id, an ISO build time on a real calendar day and a runtime digest as build facts; native host versions keep their prerelease and build tags.

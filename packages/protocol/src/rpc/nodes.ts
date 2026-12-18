@@ -1,9 +1,18 @@
 import type { NodeFarmPaths } from '../node/farm-paths.js';
+import type { NodeBuildProvenance, NodeFreshness } from '../node-freshness.js';
 import type { PeerVersionDeclaration } from '../peer-versions.js';
 import type { NodeLinkCapabilities } from '../transport/node-link.js';
 import type { NodeObservationCapabilities } from '../transport/observations.js';
 
-export interface NodeInfo extends PeerVersionDeclaration {
+/** What a node reports about its native host on `node.connect` (and native metadata reads). */
+export interface NodeNativeHostState {
+  /** Runtime release the detached native host loaded, when it differs from the node's. */
+  nativeHostRuntimeVersion?: string;
+  /** The native host runs an older runtime and refreshes once its sessions go idle. */
+  nativeHostSkew?: boolean;
+}
+
+export interface NodeInfo extends PeerVersionDeclaration, NodeBuildProvenance, NodeNativeHostState {
   farmPaths?: NodeFarmPaths;
   machine: string;
   pid: number;
@@ -12,6 +21,9 @@ export interface NodeInfo extends PeerVersionDeclaration {
   version?: string;
   versionMatch?: boolean;
   compatibilityReason?: string;
+  /** Additive to `versionMatch`: whether this compatible node runs older or newer code. */
+  freshness?: NodeFreshness;
+  freshnessReason?: string;
   uptime?: number;
   /** This node can cancel exec requests on their original connection. */
   execCancellation?: boolean;
@@ -31,9 +43,15 @@ export interface NodesListResult {
   nodes: NodeInfo[];
   gatewayProtocolVersion: string;
   gatewayCompatibility?: PeerVersionDeclaration;
+  gatewayBuildSha?: string;
+  gatewayBuiltAt?: string;
+  gatewayRuntimeVersion?: string;
 }
 
-export interface NodeRegistrationResult extends PeerVersionDeclaration {
+/** Build and native-host facts a node adds to `node.connect`. */
+export type NodeRegistrationParams = NodeBuildProvenance & NodeNativeHostState;
+
+export interface NodeRegistrationResult extends PeerVersionDeclaration, NodeBuildProvenance {
   registered: boolean;
   /** Gateway-owned executable overrides. An empty map explicitly clears overrides. */
   nativeObservationExecutables?: Record<string, string>;

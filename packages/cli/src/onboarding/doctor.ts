@@ -46,6 +46,7 @@ import {
   uiDistIndex,
 } from '../prod-runtime.js';
 
+import { nodeFreshnessSections } from './doctor-node-freshness.js';
 import { packDoctorChecks } from './pack.js';
 import {
   filterPackParitySection,
@@ -1021,6 +1022,7 @@ export async function runDoctor(
     captureHelperSection(),
     updatesSection(ws),
     await gatewaySection(),
+    ...(await nodeFreshnessSections(env)),
   ];
   return {
     sections,

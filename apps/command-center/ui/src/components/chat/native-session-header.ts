@@ -150,6 +150,8 @@ interface NativeSessionHeaderContext {
   onCancelRename?: () => void;
   livenessSummary?: NativeSessionLivenessSummary | null;
   hostUpdatePending?: boolean;
+  /** Why the session's node needs a redeploy or host refresh (`sessionNodeDrift`). */
+  nodeDrift?: string;
   omissionNotice?: string;
   onReadSavedOutput?: () => void;
   detailsPopover?: TemplateResult | typeof nothing;
@@ -158,14 +160,18 @@ interface NativeSessionHeaderContext {
   onCopyCwd?: () => void;
 }
 
-/** Compact badge naming the node that hosts the session, kept apart from the CWD chip. */
-export function renderSessionNodeBadge(executionNodeId?: string) {
+/**
+ * Compact badge naming the node that hosts the session, kept apart from the CWD chip. Amber with
+ * the reason in its tooltip when that node is behind, incompatible or waits for a host refresh.
+ */
+export function renderSessionNodeBadge(executionNodeId?: string, drift?: string) {
   const node = executionNodeId?.trim();
   if (!node) return nothing;
   return html`<span
-    class="node-badge"
+    class=${drift ? 'node-badge node-badge--drift' : 'node-badge'}
     data-testid="native-session-node-badge"
-    title=${`Session runs on node ${node}`}
+    data-node-drift=${drift ? 'true' : 'false'}
+    title=${drift ? `Session runs on node ${node}\n${drift}` : `Session runs on node ${node}`}
     ><span class="node-badge-label">node</span>${node}</span
   >`;
 }
@@ -351,7 +357,7 @@ function renderCompactWorkerHeader(
         <strong class="worker-role-chip" data-testid="native-worker-label"
           >${ctx.worker!.label}</strong
         >
-        ${renderSessionNodeBadge(session?.executionNodeId)}
+        ${renderSessionNodeBadge(session?.executionNodeId, ctx.nodeDrift)}
         ${session && ctx.connected && ctx.caughtUp && ctx.livenessSummary
           ? html`<native-session-liveness-pill
               .sessionState=${session.state}
@@ -408,7 +414,7 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
               model: session.observedModel || session.model,
             })
           : nothing}
-        ${renderSessionNodeBadge(session?.executionNodeId)}
+        ${renderSessionNodeBadge(session?.executionNodeId, ctx.nodeDrift)}
         ${renderHeaderRenameControl(ctx, session)}
         ${renderSessionCwdChip({
           cwd: session?.cwd,

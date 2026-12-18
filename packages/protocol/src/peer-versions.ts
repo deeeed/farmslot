@@ -33,6 +33,16 @@ function older(version: ReleaseVersion, minimum: ReleaseVersion): boolean {
   );
 }
 
+/** Sign of `a - b` for two published releases; undefined when either is missing or unparseable. */
+export function compareReleases(a: string | undefined, b: string | undefined): number | undefined {
+  const left = a ? releaseVersion(a) : null;
+  const right = b ? releaseVersion(b) : null;
+  if (!left || !right) return undefined;
+  return Math.sign(
+    left.major - right.major || left.minor - right.minor || left.patch - right.patch,
+  );
+}
+
 /**
  * Whether a peer's reported release is at least `minimum`.
  *

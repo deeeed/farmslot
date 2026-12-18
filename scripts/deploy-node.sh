@@ -765,7 +765,8 @@ if [[ "$REMOTE_OS" == "Darwin" && "${FARMSLOT_DEPLOY_LOCAL_CAPTURE_HELPER:-}" ==
 fi
 
 # --- rsync the node build ---
-echo "[deploy] syncing node build..."
+# dist/.build-meta.json (the commit this build holds) ships with it: the node reports it to the gateway.
+echo "[deploy] syncing node build $(sed -n 's/.*"gitSha":"\([0-9a-f]\{7\}\).*/\1/p' "$NODE_SRC/dist/.build-meta.json" 2>/dev/null)..."
 run "mkdir -p $(printf '%q' "$REMOTE_DIR/dist")"
 rsync -a --delete "$NODE_SRC/dist/" "${RSYNC_PREFIX}$REMOTE_DIR/dist/"
 
@@ -983,6 +984,8 @@ $(launchd_auth_env_xml)$(launchd_instance_env_xml)        <key>PATH</key>
     <true/>
     <key>KeepAlive</key>
     <true/>
+    <key>AbandonProcessGroup</key>
+    <true/>
     <key>ThrottleInterval</key>
     <integer>5</integer>
     <key>StandardOutPath</key>
@@ -1034,6 +1037,7 @@ $(systemd_auth_env_lines)
 $(systemd_instance_env_lines)
 Environment=HOME=${REMOTE_HOME}
 ExecStart=$(systemd_node_arguments)
+KillMode=process
 Restart=always
 RestartSec=5
 StandardOutput=append:${REMOTE_DIR}/node.log
@@ -1059,6 +1063,28 @@ else
   echo "[deploy] ERROR: unsupported OS '$REMOTE_OS'"
   exit 1
 fi
+
+# The new node registered: name any other connected node whose build is behind the gateway's
+# (nodes.list freshness). Non-fatal: an unreachable or older gateway prints nothing.
+# Advisory only: a wedged CLI is killed after 8 s so it can never hold up the deploy.
+warn_behind_nodes() {
+  DRIFT_CLI_ENTRY="$DRAIN_CLI_ENTRY" DRIFT_GATEWAY_URL="$DRAIN_GATEWAY_URL" \
+    NODE_MACHINE_NAME="$NODE_MACHINE_NAME" node -e '
+    const { spawnSync } = require("node:child_process");
+    const env = { ...process.env, FARMSLOT_GATEWAY_RECONNECT_MS: "0" };
+    const args = [process.env.DRIFT_CLI_ENTRY, "--url", process.env.DRIFT_GATEWAY_URL, "--timeout", "5000", "--json", "node", "status"];
+    const probe = spawnSync(process.execPath, args, { env, encoding: "utf8", timeout: 8000, killSignal: "SIGKILL", stdio: ["ignore", "pipe", "ignore"] });
+    let parsed;
+    try { parsed = JSON.parse(probe.stdout); } catch { process.exit(0); }
+    const nodes = (parsed && (parsed.data ?? parsed).nodes) || [];
+    const behind = nodes
+      .filter((node) => node.machine !== process.env.NODE_MACHINE_NAME && node.freshness === "behind")
+      .map((node) => node.machine);
+    if (behind.length)
+      console.log(`[deploy] WARN: also behind the gateway build: ${behind.join(", ")} (bash scripts/deploy-node.sh <machine>)`);
+  ' || true
+}
+warn_behind_nodes
 
 # The node now runs from dist/; drop the TypeScript source an earlier deploy ran from.
 run "rm -rf $(printf '%q' "$REMOTE_DIR/src") $(printf '%q' "$REMOTE_DIR/tsconfig.json")"

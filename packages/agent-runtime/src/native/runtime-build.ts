@@ -10,7 +10,8 @@ import { NATIVE_RUNNER_CREDENTIAL_ENV_KEYS } from './runner-env.js';
 const moduleRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const packageRoot = dirname(moduleRoot);
 const runtimeFile = /\.(?:[cm]?js|ts|json)$/;
-const excluded = /(?:\.test\.|\.test-support\.|\.d\.[cm]?ts$|\.map$)/;
+// `.build-meta.json` records when and from which commit dist/ was built, not what it runs.
+const excluded = /(?:\.test\.|\.test-support\.|\.d\.[cm]?ts$|\.map$|^\.build-meta\.json$)/;
 
 function runtimeFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {

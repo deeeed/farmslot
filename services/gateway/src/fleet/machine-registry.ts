@@ -2,10 +2,13 @@ import type { WebSocket } from 'ws';
 
 import {
   type NativeExecutionNodeDeclaration,
+  type NodeFreshnessResult,
   type NodeInfo,
   type NodeLinkCapabilities,
   type NodeLinkPrincipal,
+  type NodeNativeHostState,
   type NodeObservationCapabilities,
+  type NodeRegistrationParams,
   peerVersionCompatibility,
   type PeerVersionDeclaration,
 } from '@farmslot/protocol';
@@ -13,14 +16,16 @@ import type { NodeFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { setNodeFarmPathsLookup } from '@farmslot/slot-config';
 
 import { clearMachineDrainForNodeProcess } from '../core/gateway-drain.js';
+import { nativeCatalogChanges } from '../resources/native-catalog-changes.js';
 import { revokeNodeFileObservations } from '../resources/node-file-observations.js';
 import { resourceRevisions } from '../resources/revisions.js';
 import { publishWorkerResources, scheduleWorkerStatusExpiry } from '../resources/worker-changes.js';
 import { advanceSourceRevision } from '../sources/change-signal.js';
 
+import { nodeNativeHostFacts } from './node-build-facts.js';
 import { gatewayPeerVersions } from './peer-versions.js';
 
-export interface ConnectedNode extends PeerVersionDeclaration {
+export interface ConnectedNode extends PeerVersionDeclaration, NodeRegistrationParams {
   machine: string;
   farmPaths?: NodeFarmPaths;
   pid: number;
@@ -29,6 +34,8 @@ export interface ConnectedNode extends PeerVersionDeclaration {
   connectedAt: string;
   versionMatch?: boolean;
   compatibilityReason?: string;
+  /** Stored by node-freshness at registration and when a lookup settles; `nodes.list` only reads it. */
+  freshness?: NodeFreshnessResult;
   ws: WebSocket;
   nativeSessions?: NativeExecutionNodeDeclaration;
   nativeAuthority?: { principalId: string; valid(): boolean };
@@ -215,7 +222,7 @@ export function registerNode(
   conditionalWrites?: boolean,
   terminalInputSequence?: boolean,
   versions?: {
-    node: PeerVersionDeclaration;
+    node: PeerVersionDeclaration & NodeRegistrationParams;
     gateway?: PeerVersionDeclaration;
     nodeLink?: NodeLinkCapabilities;
     nodePrincipal?: NodeLinkPrincipal;
@@ -293,6 +300,30 @@ export function getNode(machine: string): ConnectedNode | undefined {
   return nodes.get(machine);
 }
 
+/** The latest native-host refresh state a node reported (on connect or a native metadata read). */
+export function noteNativeHostState(machine: string, state: NodeNativeHostState): void {
+  const node = nodes.get(machine);
+  if (!node) return;
+  const skew = state.nativeHostSkew === true;
+  if (
+    (node.nativeHostSkew === true) === skew &&
+    node.nativeHostRuntimeVersion === state.nativeHostRuntimeVersion
+  )
+    return;
+  node.nativeHostSkew = skew || undefined;
+  node.nativeHostRuntimeVersion = skew ? state.nativeHostRuntimeVersion : undefined;
+  resourceRevisions.advance({ family: 'node', scope: 'farm' });
+  resourceRevisions.advance({ family: 'node', nodeId: machine });
+  // Chat catalog rows carry the host state too.
+  nativeCatalogChanges.catalogChanged();
+}
+
+/** `node.native.host`: the node pushes its host's state when it goes stale or refreshes. */
+export function acceptNodeHostState(ws: WebSocket, payload: unknown): void {
+  const node = [...nodes.values()].find((entry) => entry.ws === ws);
+  if (node) noteNativeHostState(node.machine, nodeNativeHostFacts(payload));
+}
+
 export function getAllNodes(): NodeInfo[] {
   return Array.from(nodes.values()).map((node) => ({
     machine: node.machine,
@@ -306,6 +337,13 @@ export function getAllNodes(): NodeInfo[] {
     minimumRuntimeVersion: node.minimumRuntimeVersion,
     versionMatch: node.versionMatch,
     compatibilityReason: node.compatibilityReason,
+    ...(node.buildSha ? { buildSha: node.buildSha } : {}),
+    ...(node.builtAt ? { builtAt: node.builtAt } : {}),
+    ...(node.runtimeBuild ? { runtimeBuild: node.runtimeBuild } : {}),
+    ...(node.nativeHostSkew
+      ? { nativeHostSkew: true, nativeHostRuntimeVersion: node.nativeHostRuntimeVersion }
+      : {}),
+    ...node.freshness,
     ...(node.execCancellation ? { execCancellation: true } : {}),
     ...(node.taskRuntime === 1 ? { taskRuntime: 1 } : {}),
     ...(node.conditionalWrites ? { conditionalWrites: true } : {}),

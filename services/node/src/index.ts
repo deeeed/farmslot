@@ -58,6 +58,7 @@ import {
 import { stopAllCaptures, type StreamTransport } from './commands/screen.js';
 import { sweepOwnedScrcpyForwards } from './commands/screen-android.js';
 import { startScreenControlServer, stopScreenControlServer } from './commands/screen-control.js';
+import { waitForRetiringCaptures } from './commands/screen-helper-process.js';
 import { handleScreenRpc } from './commands/screen-rpc.js';
 import { NodeSources } from './commands/sources.js';
 import { startStorageWatch, stopStorageWatch } from './commands/storage-watch.js';
@@ -245,7 +246,7 @@ async function handshake(socket: WebSocket): Promise<void> {
       pid: process.pid,
       capabilities: await started.discovery,
       farmPaths,
-      nativeSessions: nativeSessions.declaration,
+      ...nativeSessions.registration(),
       gatewayUrl: GATEWAY_URL,
       execCancellation: true,
       taskRuntime: 1,
@@ -305,11 +306,9 @@ async function handshake(socket: WebSocket): Promise<void> {
     }
     // One source owner per daemon, reannounced only on this authenticated socket.
     try {
-      await nativeSessions.startObservation((receipt) => {
+      await nativeSessions.startObservation((message) => {
         if (ws === socket && socket.readyState === WebSocket.OPEN)
-          socket.send(
-            JSON.stringify({ type: 'event', event: 'node.native.observation', payload: receipt }),
-          );
+          socket.send(JSON.stringify({ type: 'event', ...message }));
       }, registered.nativeObservationExecutables);
     } catch (error) {
       if (
@@ -1090,6 +1089,9 @@ async function shutdown(): Promise<void> {
   await Promise.all([...execConnections.values()].map((requests) => requests.close()));
   stopScreenControlServer();
   stopAllCaptures();
+  // The service manager leaves this process group alone (AbandonProcessGroup, KillMode=process):
+  // capture helpers must have exited, by SIGTERM or the SIGKILL after their grace, before we do.
+  await waitForRetiringCaptures();
   stopAllResourceWatches();
   stopStorageWatch();
   stopTmuxWorkerWatch();
