@@ -1,16 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  BackHandler,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  useWindowDimensions,
-  View,
-} from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { EvidenceReviewModel } from '@farmslot/adapter-sdk/evidence';
 import {
@@ -26,6 +17,8 @@ import {
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { ArtifactDirectoryBrowser } from '../../../components/ArtifactDirectoryBrowser';
+import { BOTTOM_SHEET_DEFAULT_DETENTS } from '../../../components/bottom-sheet-model';
+import { BottomSheet, BottomSheetScrollView } from '../../../components/BottomSheet';
 import { DocumentViewer } from '../../../components/DocumentViewer';
 import { EvidenceReviewWorkspace } from '../../../components/EvidenceReviewWorkspace';
 import { MediaViewer, type MediaViewerItem } from '../../../components/MediaViewer';
@@ -46,6 +39,7 @@ import {
 } from '../../../lib/artifact-url';
 import { gateReviewHref, HUMAN_GATE_DECISION_TYPE } from '../../../lib/gate-review';
 import { runWorkspacePathnameForStatus } from '../../../lib/legacy-run-route';
+import { useSafeIsFocused } from '../../../lib/safe-navigation-focus';
 import { toUniversalTargetFromLiveCapture } from '../../../lib/slot-live-screenshot';
 import { summarizeSlotWorkspaceGates } from '../../../lib/slot-workspace';
 import { type fallbackTaskProgressSummary } from '../../../lib/task-progress';
@@ -159,18 +153,9 @@ export function SlotInspectorSheet({
   terminalLiveSlotCapture,
 }: SlotInspectorSheetProps) {
   const router = useRouter();
-  const insets = useSafeAreaInsets();
-  const { height: viewportHeight } = useWindowDimensions();
+  const screenFocused = useSafeIsFocused();
+  const sheetVisible = visible && screenFocused;
   const connectionStatus = useConnectionStore((s) => s.status);
-
-  useEffect(() => {
-    if (!visible) return;
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      onClose();
-      return true;
-    });
-    return () => sub.remove();
-  }, [onClose, visible]);
 
   const effectiveRecipeRunParam =
     workspaceRecipeRunId ?? selectedRecipeRunId ?? DECISION_EVIDENCE_RECIPE_RUN_PARAM;
@@ -318,7 +303,7 @@ export function SlotInspectorSheet({
   // - Active bound run -> active run diff
   // - Idle live slot (even if historical run is displayed in Slot tab) -> live slot git.diff
   // - Pinned historical run -> link to the historical run's saved diff instead of querying live slot
-  const diffTabActive = visible && activeTab === 'diff';
+  const diffTabActive = sheetVisible && activeTab === 'diff';
   const useOwnedActiveRunDiff = diffTabActive && model.mode === 'active' && Boolean(currentRun);
   const useLiveIdleSlotDiff =
     diffTabActive && model.mode === 'idle' && !model.pinnedHistoricalRun && Boolean(slotId);
@@ -382,91 +367,70 @@ export function SlotInspectorSheet({
     [currentRun, onClose, router],
   );
 
-  if (!visible) {
-    return (
-      <>
-        <ImageAnnotatorModal {...effectiveAnnotatorModalProps} />
-        <MediaViewer
-          visible={Boolean(viewerItem)}
-          uri={viewerItem?.uri ?? null}
-          items={viewerItem ? [viewerItem] : undefined}
-          authHeaders={artifactAuthHeaders}
-          onClose={closeViewer}
-          {...annotator.mediaViewerActions(closeViewer)}
-        />
-        <DocumentViewer
-          visible={documentState.visible}
-          title={documentState.title}
-          body={documentState.body}
-          onClose={closeDocument}
-        />
-      </>
-    );
-  }
+  const header = (
+    <>
+      <View style={styles.header}>
+        <View style={styles.headerTitleBlock}>
+          <Text numberOfLines={1} style={styles.headerTitle}>
+            {model.runTitle ?? slot?.slot ?? slotId}
+          </Text>
+          <Text numberOfLines={1} style={styles.headerSubtitle}>
+            {model.mode === 'active'
+              ? [model.phaseLabel, model.stepProgress?.label, model.formattedSpend]
+                  .filter(Boolean)
+                  .join(' · ')
+              : `${slotId}${model.branch ? ` · ${model.branch}` : ''}`}
+          </Text>
+        </View>
+        <View style={styles.headerActions}>
+          {currentRun ? (
+            <Pressable
+              testID="companion-slot-inspector-open-full"
+              accessibilityRole="button"
+              style={styles.headerActionButton}
+              onPress={openFullRunWorkspace}
+            >
+              <Text style={styles.headerActionText}>Full Run ↗</Text>
+            </Pressable>
+          ) : null}
+          <Pressable
+            testID="companion-slot-inspector-close"
+            accessibilityRole="button"
+            accessibilityLabel="Close inspector"
+            hitSlop={8}
+            style={styles.closeButton}
+            onPress={onClose}
+          >
+            <Ionicons name="close" size={18} color={colors.textPrimary} />
+          </Pressable>
+        </View>
+      </View>
 
-  const sheetMaxHeight = Math.round(viewportHeight * 0.86);
+      <WorkspaceSectionTabs
+        activeTab={activeTab}
+        tabs={tabs}
+        onSelect={(next) => onSelectTab(next as SlotInspectorTab)}
+      />
+    </>
+  );
 
   return (
-    <View testID="companion-slot-inspector-sheet" style={styles.overlayRoot}>
-      <Pressable
-        testID="companion-slot-inspector-backdrop"
-        accessibilityRole="button"
-        accessibilityLabel="Close inspector"
-        style={styles.backdrop}
-        onPress={onClose}
-      />
-      <View
-        style={[
-          styles.sheet,
-          { maxHeight: sheetMaxHeight, paddingBottom: Math.max(insets.bottom, spacing.md) },
-        ]}
+    <>
+      <BottomSheet
+        presentation="overlay"
+        visible={sheetVisible}
+        onClose={onClose}
+        detents={BOTTOM_SHEET_DEFAULT_DETENTS}
+        initialDetentIndex={1}
+        testID="companion-slot-inspector-sheet"
+        backdropTestID="companion-slot-inspector-backdrop"
+        backdropAccessibilityLabel="Close inspector"
+        backdropStyle={styles.backdrop}
+        sheetStyle={styles.sheet}
+        grabberRowStyle={styles.grabberRow}
+        grabberStyle={styles.grabber}
+        header={header}
       >
-        <View style={styles.grabberRow}>
-          <View style={styles.grabber} />
-        </View>
-        <View style={styles.header}>
-          <View style={styles.headerTitleBlock}>
-            <Text numberOfLines={1} style={styles.headerTitle}>
-              {model.runTitle ?? slot?.slot ?? slotId}
-            </Text>
-            <Text numberOfLines={1} style={styles.headerSubtitle}>
-              {model.mode === 'active'
-                ? [model.phaseLabel, model.stepProgress?.label, model.formattedSpend]
-                    .filter(Boolean)
-                    .join(' · ')
-                : `${slotId}${model.branch ? ` · ${model.branch}` : ''}`}
-            </Text>
-          </View>
-          <View style={styles.headerActions}>
-            {currentRun ? (
-              <Pressable
-                testID="companion-slot-inspector-open-full"
-                accessibilityRole="button"
-                style={styles.headerActionButton}
-                onPress={openFullRunWorkspace}
-              >
-                <Text style={styles.headerActionText}>Full Run ↗</Text>
-              </Pressable>
-            ) : null}
-            <Pressable
-              testID="companion-slot-inspector-close"
-              accessibilityRole="button"
-              accessibilityLabel="Close inspector"
-              hitSlop={8}
-              style={styles.closeButton}
-              onPress={onClose}
-            >
-              <Ionicons name="close" size={18} color={colors.textPrimary} />
-            </Pressable>
-          </View>
-        </View>
-
-        <WorkspaceSectionTabs
-          activeTab={activeTab}
-          tabs={tabs}
-          onSelect={(next) => onSelectTab(next as SlotInspectorTab)}
-        />
-
         <View style={styles.body}>
           {activeTab === 'evidence' ? (
             currentRun ? (
@@ -505,7 +469,7 @@ export function SlotInspectorSheet({
           ) : null}
 
           {activeTab === 'gate' ? (
-            <ScrollView contentContainerStyle={styles.panelScroll}>
+            <BottomSheetScrollView contentContainerStyle={styles.panelScroll}>
               {model.blockedAlert ? (
                 <View style={styles.alertCard}>
                   <Text style={styles.alertEyebrow}>Action Needed</Text>
@@ -588,7 +552,7 @@ export function SlotInspectorSheet({
                   </Text>
                 </View>
               )}
-            </ScrollView>
+            </BottomSheetScrollView>
           ) : null}
 
           {activeTab === 'diff' ? (
@@ -726,7 +690,7 @@ export function SlotInspectorSheet({
           ) : null}
 
           {activeTab === 'timeline' ? (
-            <ScrollView contentContainerStyle={styles.panelScroll}>
+            <BottomSheetScrollView contentContainerStyle={styles.panelScroll}>
               {currentRun ? (
                 <>
                   <View style={styles.subHeaderRow}>
@@ -767,11 +731,11 @@ export function SlotInspectorSheet({
                   </Text>
                 </View>
               )}
-            </ScrollView>
+            </BottomSheetScrollView>
           ) : null}
 
           {activeTab === 'slot-controls' ? (
-            <ScrollView contentContainerStyle={styles.panelScroll}>
+            <BottomSheetScrollView contentContainerStyle={styles.panelScroll}>
               {!model.pinnedHistoricalRun && onCaptureScreen ? (
                 <Pressable
                   testID="companion-slot-inspector-capture-screen"
@@ -846,10 +810,10 @@ export function SlotInspectorSheet({
                   ) : null}
                 </View>
               ) : null}
-            </ScrollView>
+            </BottomSheetScrollView>
           ) : null}
         </View>
-      </View>
+      </BottomSheet>
 
       <ImageAnnotatorModal {...effectiveAnnotatorModalProps} />
       <MediaViewer
@@ -866,27 +830,13 @@ export function SlotInspectorSheet({
         body={documentState.body}
         onClose={closeDocument}
       />
-    </View>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  overlayRoot: {
-    bottom: 0,
-    justifyContent: 'flex-end',
-    left: 0,
-    position: 'absolute',
-    right: 0,
-    top: 0,
-    zIndex: 50,
-  },
   backdrop: {
     backgroundColor: 'rgba(6, 7, 14, 0.64)',
-    bottom: 0,
-    left: 0,
-    position: 'absolute',
-    right: 0,
-    top: 0,
   },
   sheet: {
     backgroundColor: colors.bgBase,
@@ -894,13 +844,13 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,
     borderTopWidth: 1,
-    flex: 1,
     overflow: 'hidden',
   },
   grabberRow: {
     alignItems: 'center',
     backgroundColor: colors.bgSurface,
     paddingTop: spacing.sm,
+    paddingBottom: 0,
   },
   grabber: {
     backgroundColor: colors.bgCardHover,

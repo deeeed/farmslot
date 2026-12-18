@@ -1,0 +1,3 @@
+- Add a shared UI-thread `<BottomSheet>` primitive supporting `overlay` and `modal` presentations with 1:1 grabber/header drag, nested scroll pull-to-dismiss, drag-bound backdrop fade, 60% / 88% detent snapping, light haptics, Android back handling, and OS reduced-motion support.
+- Migrate Slot Inspector, Co-Pilot overlay, Compact Quick Actions, Cards, Context Meter, Linked Work, and Reason sheets onto `<BottomSheet>`.
+- Auto-hide the floating Quick Actions FAB whenever any `<BottomSheet>` is open and restore it once all sheets close.

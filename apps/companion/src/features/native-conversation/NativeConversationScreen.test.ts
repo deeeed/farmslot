@@ -59,6 +59,7 @@ mock.module('react-native', {
     Animated: { Value: class {}, View: primitive('div'), loop: () => ({ start() {}, stop() {} }) },
     Easing: { inOut: (fn: (t: number) => number) => fn, ease: (t: number) => t },
     ActivityIndicator: () => React.createElement('span', { 'data-testid': 'activity-indicator' }),
+    BackHandler: { addEventListener: () => ({ remove: () => {} }) },
     KeyboardAvoidingView: primitive('main'),
     Linking: { openSettings: async () => undefined },
     Modal: ({ visible, children }: PrimitiveProps & { visible?: boolean }) =>
@@ -67,10 +68,22 @@ mock.module('react-native', {
     Pressable: primitive('button'),
     ScrollView: primitive('div'),
     useWindowDimensions: () => ({ height: 800, width: 400 }),
-    StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 0.5 },
+    StyleSheet: {
+      absoluteFill: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 },
+      create: (styles: unknown) => styles,
+      hairlineWidth: 0.5,
+    },
     Text: primitive('span'),
     TextInput: primitive('textarea'),
     View: primitive('div'),
+  },
+});
+const mockGesture = new Proxy({}, { get: () => () => mockGesture });
+mock.module('react-native-gesture-handler', {
+  namedExports: {
+    Gesture: { Pan: () => mockGesture, Native: () => mockGesture },
+    GestureDetector: ({ children }: { children?: ReactNode }) => children ?? null,
+    GestureHandlerRootView: primitive('div'),
   },
 });
 mock.module('react-native-reanimated', {
@@ -82,6 +95,7 @@ mock.module('react-native-reanimated', {
     Easing: { inOut: (fn: unknown) => fn, ease: (v: number) => v },
     cancelAnimation: () => undefined,
     interpolate: (_value: number, _input: number[], output: number[]) => output[0] ?? 0,
+    runOnJS: <T extends (...args: never[]) => unknown>(fn: T) => fn,
     useAnimatedStyle: (fn: () => Record<string, unknown>) => fn(),
     useSharedValue: <T>(initial: T) => ({ value: initial }),
     withRepeat: <T>(value: T) => value,

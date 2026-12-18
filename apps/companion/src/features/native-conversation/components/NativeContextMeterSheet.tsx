@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { Modal, Pressable, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
   formatNativeSessionAnalyticsDisplay,
@@ -13,6 +13,8 @@ import {
   type NativeContextFillMetrics,
 } from '@farmslot/protocol/client-cache';
 
+import { BottomSheet, BottomSheetScrollView } from '../../../components/BottomSheet';
+import { spacing } from '../../../lib/theme';
 import { analyticsStyles } from '../styles/native-analytics.styles';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 
@@ -185,6 +187,39 @@ interface NativeContextMeterSheetProps {
   onNewSessionHere?: () => void;
 }
 
+function ContextMeterSheetHeader({
+  title,
+  metrics,
+  onClose,
+}: {
+  title: string;
+  metrics: NativeContextFillMetrics | null;
+  onClose: () => void;
+}) {
+  return (
+    <View style={styles.artifactsSheetHeader}>
+      <View style={styles.contextSheetTitleRow}>
+        <Text style={styles.heading}>{title}</Text>
+        {metrics ? (
+          <View style={styles.contextSourceBadge}>
+            <Text style={styles.contextSourceBadgeText}>
+              {metrics.source === 'reported' ? 'Reported' : 'Estimated'}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+      <Pressable
+        testID="companion-native-context-meter-close"
+        accessibilityRole="button"
+        style={styles.compactAction}
+        onPress={onClose}
+      >
+        <Text style={styles.compactActionText}>Close</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 /** Modal action sheet showing context fill, live session analytics, and one-tap Compact / New session here. */
 export const NativeContextMeterSheet = memo(function NativeContextMeterSheet({
   visible,
@@ -214,92 +249,80 @@ export const NativeContextMeterSheet = memo(function NativeContextMeterSheet({
         : 'Session analytics';
 
   return (
-    <Modal transparent visible={visible} animationType="fade" onRequestClose={onClose}>
-      <View style={styles.historyShade}>
-        <View testID="companion-native-context-meter-sheet" style={styles.contextSheet}>
-          <View style={styles.artifactsSheetHeader}>
-            <View style={styles.contextSheetTitleRow}>
-              <Text style={styles.heading}>{title}</Text>
-              {metrics ? (
-                <View style={styles.contextSourceBadge}>
-                  <Text style={styles.contextSourceBadgeText}>
-                    {metrics.source === 'reported' ? 'Reported' : 'Estimated'}
-                  </Text>
-                </View>
-              ) : null}
+    <BottomSheet
+      presentation="modal"
+      visible={visible}
+      onClose={onClose}
+      testID="companion-native-context-meter-sheet"
+      backdropTestID="companion-native-context-meter-backdrop"
+      backdropAccessibilityLabel="Close context sheet"
+      sheetStyle={sheetStyles.sheet}
+      header={<ContextMeterSheetHeader title={title} metrics={metrics} onClose={onClose} />}
+    >
+      <BottomSheetScrollView contentContainerStyle={styles.artifactsSheetList}>
+        {metrics ? (
+          <>
+            <View style={styles.contextSheetTrack}>
+              <View
+                style={[
+                  styles.contextMeterFill,
+                  metrics.tone === 'warn' && styles.contextMeterFillWarn,
+                  metrics.tone === 'critical' && styles.contextMeterFillCritical,
+                  { width: `${metrics.fillPercent}%` },
+                ]}
+              />
             </View>
-            <Pressable
-              testID="companion-native-context-meter-close"
-              accessibilityRole="button"
-              style={styles.compactAction}
-              onPress={onClose}
-            >
-              <Text style={styles.compactActionText}>Close</Text>
-            </Pressable>
-          </View>
-          {metrics ? (
-            <>
-              <View style={styles.contextSheetTrack}>
-                <View
-                  style={[
-                    styles.contextMeterFill,
-                    metrics.tone === 'warn' && styles.contextMeterFillWarn,
-                    metrics.tone === 'critical' && styles.contextMeterFillCritical,
-                    { width: `${metrics.fillPercent}%` },
-                  ]}
-                />
-              </View>
-              <Text
-                testID="companion-native-context-meter-detail"
-                style={styles.contextSheetDetail}
-              >
-                {metrics.detailLabel}
-              </Text>
-              {breakdownLine ? (
-                <Text testID="companion-native-context-meter-breakdown" style={styles.muted}>
-                  {breakdownLine}
-                </Text>
-              ) : null}
-            </>
-          ) : null}
-          {analytics && hasAnalytics ? <SessionAnalyticsSections analytics={analytics} /> : null}
-          {advice ? (
-            <Text
-              style={[
-                styles.contextSheetHint,
-                metrics?.tone === 'critical' && styles.contextMeterTextCritical,
-              ]}
-            >
-              {advice}
+            <Text testID="companion-native-context-meter-detail" style={styles.contextSheetDetail}>
+              {metrics.detailLabel}
             </Text>
-          ) : null}
-          <View style={styles.contextSheetActions}>
-            <Pressable
-              testID="companion-native-context-compact"
-              accessibilityRole="button"
-              accessibilityHint="Sends the /compact handoff summary prompt to this conversation"
-              accessibilityState={{ disabled: compactDisabled }}
-              disabled={compactDisabled}
-              style={[styles.button, compactDisabled && styles.disabled]}
-              onPress={onCompact}
-            >
-              <Text style={styles.buttonText}>
-                {compactPending ? 'Sending summary…' : 'Compact summary'}
+            {breakdownLine ? (
+              <Text testID="companion-native-context-meter-breakdown" style={styles.muted}>
+                {breakdownLine}
               </Text>
-            </Pressable>
-            {onNewSessionHere ? (
-              <Pressable
-                testID="companion-native-context-new-session"
-                accessibilityRole="button"
-                style={styles.contextSecondaryButton}
-                onPress={onNewSessionHere}
-              >
-                <Text style={styles.contextSecondaryButtonText}>New session here</Text>
-              </Pressable>
             ) : null}
-          </View>
+          </>
+        ) : null}
+        {analytics && hasAnalytics ? <SessionAnalyticsSections analytics={analytics} /> : null}
+        {advice ? (
+          <Text
+            style={[
+              styles.contextSheetHint,
+              metrics?.tone === 'critical' && styles.contextMeterTextCritical,
+            ]}
+          >
+            {advice}
+          </Text>
+        ) : null}
+        <View style={styles.contextSheetActions}>
+          <Pressable
+            testID="companion-native-context-compact"
+            accessibilityRole="button"
+            accessibilityHint="Sends the /compact handoff summary prompt to this conversation"
+            accessibilityState={{ disabled: compactDisabled }}
+            disabled={compactDisabled}
+            style={[styles.button, compactDisabled && styles.disabled]}
+            onPress={onCompact}
+          >
+            <Text style={styles.buttonText}>
+              {compactPending ? 'Sending summary…' : 'Compact summary'}
+            </Text>
+          </Pressable>
+          {onNewSessionHere ? (
+            <Pressable
+              testID="companion-native-context-new-session"
+              accessibilityRole="button"
+              style={styles.contextSecondaryButton}
+              onPress={onNewSessionHere}
+            >
+              <Text style={styles.contextSecondaryButtonText}>New session here</Text>
+            </Pressable>
+          ) : null}
         </View>
-      </View>
-    </Modal>
+      </BottomSheetScrollView>
+    </BottomSheet>
   );
+});
+
+const sheetStyles = StyleSheet.create({
+  sheet: { paddingHorizontal: spacing.lg, gap: spacing.md },
 });
