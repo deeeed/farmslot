@@ -10,3 +10,4 @@
 - The AFK goal form keeps the PR-monitor hand-off setting, clears the typed approval phrase when the caps change, and notes when approved caps still apply to a pending draft.
 - The Live Plan sheet reopens from links and Back via the shared `livePlan` view state, and PR rows open the pull request.
 - "Keep for session" skills now send as a separate message without touching your unsent draft or attachments; when the session cannot take it, the skills are added to the draft instead.
+- Copied chat links keep `livePlan=open`, so the Live Plan sheet reopens from a shared link.

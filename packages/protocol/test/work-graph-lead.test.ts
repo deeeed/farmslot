@@ -194,7 +194,8 @@ test('live plan sections project graph, sessions and runs into four sections', (
     workLinks: {
       prs: [prLink(31, 'created'), prLink(11, 'created'), prLink(40, 'reviewed')],
       tickets: [],
-      runIds: [],
+      // r1 (this lane's run) merged PR 11; another repo's merged PR 31 must not hide ours.
+      runIds: ['r1'],
       dropIds: [],
     },
   };
@@ -218,6 +219,13 @@ test('live plan sections project graph, sessions and runs into four sections', (
         mergedAt: '2026-12-18T11:00:00.000Z',
       },
       { id: 'r2', status: 'human-gating', ticketOrPr: 'T-2', workGraphId: 'g' },
+      {
+        id: 'other-repo',
+        status: 'done',
+        ticketOrPr: 'X-1',
+        prNumber: 31,
+        mergedAt: '2026-12-17T11:00:00.000Z',
+      },
       // Finished but unmerged: stays In Flight as awaiting merge, never counted as shipped.
       {
         id: 'r3',
@@ -239,6 +247,7 @@ test('live plan sections project graph, sessions and runs into four sections', (
     ['session:local/lead-s', 'pr:deeeed/farmslot#31', 'run:r3'],
   );
   assert.equal(sections.inFlight.find((row) => row.key === 'run:r3')?.badge, 'awaiting merge');
+  assert.equal(sections.inFlight[1]?.badge, 'linked');
   assert.equal(
     livePlanTargetRoute(sections.inFlight[1]!.target!),
     'https://github.com/deeeed/farmslot/pull/31',

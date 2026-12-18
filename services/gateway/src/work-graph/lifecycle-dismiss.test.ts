@@ -156,3 +156,18 @@ test('delete refuses executing runs unless forced, and validates params', async 
   const forced = await asOperator(() => methods.workGraphDelete({ graphId, force: true }));
   assert.equal(forced.status, 'deleted');
 });
+
+test('a pending restore of a parked plan run blocks archive and delete, even with force', async () => {
+  const { graphId, runId } = await planWithQueueAndRun('done');
+  runs.updateRun(runId, { status: 'human-gating' });
+  queue.enqueueRestore({ runId, project: 'farmslot-farm', trigger: 'decision-resolved' }, operator);
+  await assert.rejects(
+    asOperator(() => methods.workGraphArchive({ graphId, force: true })),
+    /pending restore/,
+  );
+  await assert.rejects(
+    asOperator(() => methods.workGraphDelete({ graphId, force: true })),
+    /pending restore/,
+  );
+  assert.equal(workGraph.getWorkGraph({ graphId }).graph.graph.status, 'active');
+});

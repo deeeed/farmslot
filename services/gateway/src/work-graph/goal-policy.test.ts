@@ -354,3 +354,30 @@ test('restore rows of parked goal runs take a slot only when the goal has capaci
     false,
   );
 });
+
+test('switching PR graduation off on an approved goal removes it from the saved policy', async () => {
+  const stores = await freshStores();
+  const graphId = await graphWithThreeReadyNodes(stores);
+  const configured = await stores.goal.configureWorkGraphGoal(
+    { graphId, maxConcurrentSlots: 1, graduateToLongTermPrMonitor: true },
+    operator,
+  );
+  await stores.goal.activateWorkGraphGoal(
+    {
+      graphId,
+      policyDigest: configured.policyDigest,
+      typedPhrase: WORK_GRAPH_GOAL_ACTIVATION_PHRASE,
+    },
+    operator,
+  );
+  assert.equal(stores.goal.workGraphGoalGraduatesRun({ workGraphId: graphId }), true);
+  const off = await stores.goal.configureWorkGraphGoal(
+    { graphId, maxConcurrentSlots: 1, graduateToLongTermPrMonitor: false },
+    operator,
+  );
+  const saved = off.graph.graph.executionPolicy!;
+  assert.equal(off.requiresApproval, false, 'turning a capability off is a tightening');
+  assert.equal(saved.graduateToLongTermPrMonitor, undefined);
+  assert.equal(off.policyDigest, workGraphGoalPolicyDigest(saved));
+  assert.equal(stores.goal.workGraphGoalGraduatesRun({ workGraphId: graphId }), false);
+});

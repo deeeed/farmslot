@@ -211,19 +211,20 @@ test('a worker that exits while no client reads it still settles its node', asyn
     listSessions: async () => [{ id: 'sess-exit', executionNodeId: 'local', state: hostState }],
   });
   try {
-    const graphId = await activeGraph();
-    await addSession(graphId, 'sess-exit');
+    // Observed first (a worker created with a prompt), bound to the plan afterwards: the
+    // binding itself must subscribe to the owning host, with no manual sync.
     sessionLinks.noteSessionState({
       id: 'sess-exit',
       executionNodeId: 'local',
       ownerPrincipalId: 'owner-1',
       state: 'running',
     });
-    await workGraph.schedulerTick({ graphId });
+    const graphId = await activeGraph();
+    await addSession(graphId, 'sess-exit');
     assert.equal(sessionNode(graphId, 'sess-exit').session?.ownerPrincipalId, 'owner-1');
-    sessions.syncSessionNodeSubscriptions();
+    assert.equal(sessionNode(graphId, 'sess-exit').status, 'running');
     const changed = listeners.get('local/owner-1');
-    assert.ok(changed, 'subscribed to the owning host lifecycle');
+    assert.ok(changed, 'binding subscribed to the owning host lifecycle');
 
     hostState = 'closed';
     changed();

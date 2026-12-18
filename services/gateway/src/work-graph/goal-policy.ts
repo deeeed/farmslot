@@ -81,7 +81,17 @@ export async function configureWorkGraphGoal(
     const keepsApproval = previous?.approval !== undefined && !expands;
     const now = new Date().toISOString();
     const next: WorkGraphExecutionPolicy = keepsApproval
-      ? { ...previous!, ...parsed.value, updatedAt: now }
+      ? {
+          // Built from the validated caps (a switched-off flag is absent, never inherited);
+          // only lifecycle metadata carries over from the approved policy.
+          ...parsed.value,
+          state: previous!.state,
+          approval: previous!.approval,
+          ...(previous!.activatedAt ? { activatedAt: previous!.activatedAt } : {}),
+          ...(previous!.exhaustedReason ? { exhaustedReason: previous!.exhaustedReason } : {}),
+          ...(previous!.usage ? { usage: previous!.usage } : {}),
+          updatedAt: now,
+        }
       : {
           ...parsed.value,
           state: 'draft',

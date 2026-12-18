@@ -5,3 +5,4 @@
 - `copilot.configure` accepts `displayName` and `pinnedSkills`; `copilotDisplayName` defaults to `Co-Pilot`.
 - Removed `parseAfkModePreference` and `serializeAfkModePreference`; AFK state now comes from the gateway goal.
 - Added `workGraph.archive` / `workGraph.delete` contracts, the `held` envelope on AFK goals, shared node-view and goal-form models for both apps, plan cleanup helpers, a `pr` Live Plan target, and the `livePlan` view-link parameter. Shipped Today now counts only recorded merges.
+- Live Plan marks an idle lane's PR links as `linked` and hides one only when a run of that same lane recorded its merge.

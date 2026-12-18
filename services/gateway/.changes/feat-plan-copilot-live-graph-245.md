@@ -6,3 +6,4 @@
 - Expanding an approved AFK goal keeps the last approved caps enforced until the new draft is approved, restore rows of parked goal runs count against the goal's slot cap, and caps are documented as admission limits (running work finishes).
 - Session nodes subscribe to their host's native lifecycle changes, so a worker that exits while nobody is viewing it still settles its node and downstream edges.
 - `workGraph.archive` and `workGraph.delete` retire a plan: both cancel its queued dispatch rows, keep historical runs, and refuse while plan runs are executing unless `force` is set; delete also detaches its backlog items.
+- Archive and delete refuse while a parked plan run has a pending restore (force does not override it), binding a session node subscribes to its host lifecycle immediately, and turning PR graduation off on an approved goal removes it from the saved policy.

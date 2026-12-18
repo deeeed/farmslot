@@ -54,7 +54,7 @@ function applyObservation(node: WorkNode, now: string): void {
  * `workGraph.addNode` with `kind: 'session'`. Session nodes never dispatch, so they may join a
  * live graph; re-adding the same `(executionNodeId, nativeSessionId)` updates the binding.
  */
-export function addWorkGraphSessionNode(
+export async function addWorkGraphSessionNode(
   snapshot: WorkGraphRecord,
   params: WorkGraphAddNodeParams,
   originator: WorkOriginator | undefined,
@@ -104,7 +104,11 @@ export function addWorkGraphSessionNode(
     snapshot.nodes.push(node);
   }
   snapshot.graph.updatedAt = now;
-  return commit(snapshot, originator);
+  const result = await commit(snapshot, originator);
+  // A session observed before it was bound (for example a worker created with a prompt) must
+  // still get its host lifecycle subscription, or an unwatched exit never settles the node.
+  syncSessionNodeSubscriptions();
+  return result;
 }
 
 async function commit(
@@ -222,15 +226,26 @@ export function setSessionHostPortsForTests(ports: SessionHostPorts | undefined)
   hostPorts = ports ?? DEFAULT_HOST_PORTS;
 }
 
+const hostRereads = new Set<string>();
+
 /**
  * Re-reads one host's sessions after its native source owner publishes a change, so a worker
  * that exits while no client is viewing it still settles its node and downstream edges.
- * Coalesced per host: a change during a read schedules exactly one follow-up read.
+ * Coalesced per host: however many changes arrive during a read, one follow-up read runs.
  */
 function refreshHost(nodeId: string, ownerId: string): Promise<void> {
   const key = `${nodeId}\u0000${ownerId}`;
   const running = hostRefreshes.get(key);
-  if (running) return running.then(() => refreshHost(nodeId, ownerId));
+  if (running) {
+    if (!hostRereads.has(key)) {
+      hostRereads.add(key);
+      void running.then(() => {
+        hostRereads.delete(key);
+        return refreshHost(nodeId, ownerId);
+      });
+    }
+    return running;
+  }
   const read = hostPorts
     .listSessions(ownerId, nodeId)
     .then((rows) => {

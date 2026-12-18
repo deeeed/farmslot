@@ -177,23 +177,30 @@ const IDLE_STATES = new Set<LivePlanSession['state']>(['idle', 'closing', 'close
 const PRS_PER_IDLE_SESSION = 3;
 
 /**
- * Keeps an idle lane's linked PRs actionable: a PR a session opened stays In Flight until a run
- * records its merge, even after the chat goes quiet and no graph run is active.
+ * Keeps an idle lane's linked PRs reachable: a PR the session opened stays In Flight until a run
+ * linked to that same session records its merge. The panel has no forge state for a link, so the
+ * row says `linked` rather than claiming the PR is open, and CI/review status stays on the PR.
  */
 function idleSessionPrRows(
   session: LivePlanSession,
-  mergedPrs: ReadonlySet<number>,
+  runsById: ReadonlyMap<string, LivePlanRun>,
 ): LivePlanRow[] {
   if (!IDLE_STATES.has(session.state)) return [];
   const label = session.name?.trim() || session.hierarchy?.laneLabel || session.id.slice(0, 8);
+  const merged = new Set(
+    (session.workLinks?.runIds ?? []).flatMap((runId) => {
+      const run = runsById.get(runId);
+      return run?.mergedAt && run.prNumber ? [run.prNumber] : [];
+    }),
+  );
   return (session.workLinks?.prs ?? [])
-    .filter((pr) => pr.role !== 'reviewed' && !mergedPrs.has(pr.number))
+    .filter((pr) => pr.role !== 'reviewed' && !merged.has(pr.number))
     .slice(0, PRS_PER_IDLE_SESSION)
     .map((pr) => ({
       key: `pr:${pr.repo}#${pr.number}`,
       label: `PR #${pr.number}`,
       detail: `${pr.repo} · from ${label} (chat idle)`,
-      badge: 'open',
+      badge: 'linked',
       tone: 'active' as const,
       target: { kind: 'pr' as const, url: pr.url, number: pr.number },
     }));
@@ -202,11 +209,11 @@ function idleSessionPrRows(
 function addSessionRows(
   buckets: SectionBuckets,
   sessions: readonly LivePlanSession[],
-  mergedPrs: ReadonlySet<number>,
+  runsById: ReadonlyMap<string, LivePlanRun>,
 ): void {
   const listedPrs = new Set<string>();
   for (const session of sessions) {
-    for (const row of idleSessionPrRows(session, mergedPrs)) {
+    for (const row of idleSessionPrRows(session, runsById)) {
       if (listedPrs.has(row.key)) continue;
       listedPrs.add(row.key);
       buckets.inFlight.push(row);
@@ -306,10 +313,7 @@ export function buildLivePlanSections(input: LivePlanInput): LivePlanSections {
     input.sessions.flatMap((session) => session.workLinks?.runIds ?? []),
   );
   const buckets: SectionBuckets = { needsYourCall: [], inFlight: [], upNext: [], shipped: [] };
-  const mergedPrs = new Set(
-    input.runs.flatMap((run) => (run.mergedAt && run.prNumber ? [run.prNumber] : [])),
-  );
-  addSessionRows(buckets, input.sessions, mergedPrs);
+  addSessionRows(buckets, input.sessions, runsById);
   addRunRows(
     buckets,
     input.runs.filter(

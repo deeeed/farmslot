@@ -1,10 +1,10 @@
-import type {
-  Run,
-  RunStatus,
-  WorkGraphArchiveParams,
-  WorkGraphArchiveResult,
-  WorkGraphDeleteParams,
-  WorkGraphDeleteResult,
+import {
+  type Run,
+  WORK_GRAPH_DISMISS_SETTLED_RUN_STATUSES,
+  type WorkGraphArchiveParams,
+  type WorkGraphArchiveResult,
+  type WorkGraphDeleteParams,
+  type WorkGraphDeleteResult,
 } from '@farmslot/protocol';
 
 import { cancelGraphQueuedItem, getQueueSnapshot } from '../backlog/dispatch-queue.js';
@@ -12,22 +12,17 @@ import { detachBacklogItemFromWorkNode, getBacklogItemSnapshot } from '../backlo
 import { getAllRuns } from '../runs/store.js';
 import type { WorkOriginator } from '../security/work-originator.js';
 
+import { queueRowWorkGraphId } from './goal-policy.js';
 import { invalidWorkGraphParams, type WorkGraphRecord } from './interactive-edges.js';
 import { workGraphRuntime } from './runtime-registry.js';
-
-/** Statuses where a graph run no longer does work, so dismissing its plan cannot strand it. */
-const SETTLED_RUN_STATUSES = new Set<RunStatus>([
-  'done',
-  'failed',
-  'cancelled',
-  'paused',
-  'blocked',
-  'human-gating',
-]);
+import { syncSessionNodeSubscriptions } from './session-nodes.js';
 
 /** Graph runs still executing; their Run records are never touched by archive or delete. */
 export function executingGraphRuns(graphId: string, runs: readonly Run[] = getAllRuns()): Run[] {
-  return runs.filter((run) => run.workGraphId === graphId && !SETTLED_RUN_STATUSES.has(run.status));
+  return runs.filter(
+    (run) =>
+      run.workGraphId === graphId && !WORK_GRAPH_DISMISS_SETTLED_RUN_STATUSES.has(run.status),
+  );
 }
 
 function assertDismissible(snapshot: WorkGraphRecord, force: boolean | undefined, action: string) {
@@ -36,6 +31,20 @@ function assertDismissible(snapshot: WorkGraphRecord, force: boolean | undefined
     throw new Error(
       `${action} refused: ${executing.length} run(s) of this plan are still executing ` +
         `(${executing.map((run) => `${run.id} ${run.status}`).join(', ')}). Pass force to continue; runs are kept.`,
+    );
+  // A parked run's pending restore can carry an operator decision and resumes when a slot frees.
+  // Removing the plan would also lift its AFK hold, so dismissal waits until that restore is
+  // dispatched or cancelled through the queue; force does not override this.
+  const restores = getQueueSnapshot().filter(
+    (row) =>
+      row.status !== 'cancelled' &&
+      row.restoreRunId !== undefined &&
+      queueRowWorkGraphId(row) === snapshot.graph.id,
+  );
+  if (restores.length)
+    throw new Error(
+      `${action} refused: ${restores.length} parked run(s) of this plan have a pending restore ` +
+        `(${restores.map((row) => row.restoreRunId).join(', ')}). Cancel or finish the restore first.`,
     );
 }
 
@@ -88,6 +97,7 @@ export async function archiveWorkGraph(
     runtime.restampWorkGraph(snapshot, originator);
     await runtime.persistNow(snapshot);
     runtime.emit(snapshot);
+    syncSessionNodeSubscriptions();
     return { graphId: params.graphId, status: 'archived', cancelledQueueItems };
   });
 }
@@ -118,6 +128,7 @@ export async function deleteWorkGraph(
       );
     }
     await runtime.removeGraphRecord(params.graphId);
+    syncSessionNodeSubscriptions();
     return { graphId: params.graphId, status: 'deleted', cancelledQueueItems };
   });
 }
