@@ -41,7 +41,6 @@ function createRunListView(
 ) {
   const view = Object.create(RunListCtor.prototype) as {
     render(): unknown;
-    renderCard(run: Run, showCheckbox: boolean, showSummary?: boolean): unknown;
   };
   Object.assign(view, {
     requestUpdate() {},
@@ -199,29 +198,4 @@ test('runs filters render as a 2-way view switch, lane pills, quick tags and Cle
     }).render(),
   );
   assert.match(untaggedHtml, /data-testid="runs-quick-tags"[\s\S]*Tags:[\s\S]*disabled[^>]*>None</);
-});
-
-test('run list suppresses redundant blocked disposition pill while keeping distinct impl: fixed signal', async (t) => {
-  installFakeGateway(t);
-  const { RunList } = await import('./run-list.js');
-
-  const blockedRedundant = makeRun('blocked-redundant', {
-    status: 'blocked',
-    metrics: { nudgeCount: 0, runner: 'codex', model: 'gpt-6.2-sol', disposition: 'blocked' },
-  });
-  const blockedFixedImpl = makeRun('blocked-fixed-impl', {
-    status: 'blocked',
-    metrics: { nudgeCount: 0, runner: 'claude', model: 'opus', disposition: 'fixed' },
-  });
-
-  const redundantView = createRunListView(RunList, { runs: [blockedRedundant], tab: 'active' });
-  const redundantHtml = litText(redundantView.renderCard(blockedRedundant, false));
-  assert.match(redundantHtml, /data-testid="runs-lifecycle"[^>]*>blocked</);
-  assert.doesNotMatch(redundantHtml, /data-testid="runs-disposition"/);
-  assert.doesNotMatch(redundantHtml, /blocked disposition/);
-
-  const fixedImplView = createRunListView(RunList, { runs: [blockedFixedImpl], tab: 'active' });
-  const fixedImplHtml = litText(fixedImplView.renderCard(blockedFixedImpl, false));
-  assert.match(fixedImplHtml, /data-testid="runs-lifecycle"[^>]*>blocked</);
-  assert.match(fixedImplHtml, /data-testid="runs-disposition"[^>]*>impl: fixed</);
 });

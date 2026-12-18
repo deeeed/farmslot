@@ -42,7 +42,7 @@ import '../shared/hydrating-placeholder.js';
 
 import { gateway } from '../../gateway-client.js';
 import { isPrLinkageMissing } from '../../state.js';
-import { colors, fonts } from '../../styles/theme-tokens.js';
+import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
 import type { ProgressReadNotice } from '../../utils/progress-read-status.js';
 import { navigateHash } from '../../utils/url-state.js';
 import { viewDetails } from '../../utils/view-state.js';
@@ -74,9 +74,9 @@ import {
   renderBlockedRunCallout,
   renderEvidenceErrorNotice,
   renderRunDetailHeaderBadgePills,
-  renderRunErrorBox,
   runEvidenceCardMeta,
 } from './run-blocked-callout.js';
+import { isBlockedRunCalloutEligible } from './run-blocked-model.js';
 import type { RunLifecycleAction } from './run-detail-actions.js';
 import { renderCancelledRunSlotChoices } from './run-detail-cancelled-slot-renderers.js';
 import { renderReviewChain, renderRunCost } from './run-detail-cost.js';
@@ -103,11 +103,14 @@ import { renderRunSlotPreparePopover } from './run-slot-prepare-popover.js';
 import {
   collectRunEvidenceArtifacts,
   formatDuration,
+  formatEngineIdentifier,
   GRADE_COLORS,
   isEvalCandidateRun,
   isPipelineReviewStepFailure,
+  isReviewStepOnlyFailure,
   pickComparisonPartner,
   prLinkForRun,
+  resolveReviewStepEngine,
   resolveRunEngine,
   routeForRun,
   runChainedModeDrift,
@@ -577,6 +580,91 @@ export function renderRunGrade(grade: RunGrade): unknown {
         ? html`<span style="color:${colors.textMuted}"
             >Suggested model: ${grade.modelRecommendation}</span
           >`
+        : nothing}
+    </div>
+  `;
+}
+
+function renderRunErrorBox(
+  r: Run,
+  actions: {
+    actionsBlocked: boolean;
+    rereviewInFlight: boolean;
+    onReplayReview: () => void;
+    onRereviewLatestHead: () => void;
+    onDiagnoseFailure: () => void;
+  },
+) {
+  if (!r.error || r.output) return nothing;
+  const reviewOnlyFailure = isReviewStepOnlyFailure(r);
+  const blockedCalloutActive = isBlockedRunCalloutEligible(r);
+  const showStaleRereview =
+    r.flowType === 'review-pr' &&
+    !r.reviewWorkspace &&
+    (r.status === 'blocked' || r.status === 'done' || r.status === 'failed') &&
+    r.steps.some((step) => step.detail === 'stale-review');
+  const showRetryReview = canRetryReviewStep(r, actions.actionsBlocked);
+  // Blocked/reconciling runs already display their full reason in the top callout;
+  // omit the duplicate box unless it owns an inline recovery action (e.g. stale review).
+  if (blockedCalloutActive && !reviewOnlyFailure && !showRetryReview && !showStaleRereview) {
+    return nothing;
+  }
+  const warnTone = reviewOnlyFailure || blockedCalloutActive;
+  const reviewerLabel = reviewOnlyFailure ? formatEngineIdentifier(resolveReviewStepEngine(r)) : '';
+  return html`
+    <div
+      class="error-box ${warnTone ? 'error-box-warn' : ''}"
+      data-testid="run-error-box"
+      data-severity=${warnTone ? 'warn' : 'fail'}
+    >
+      ${reviewOnlyFailure
+        ? html`<div class="error-box-heading">
+            Review step failed${reviewerLabel ? ` (${reviewerLabel})` : ''}
+          </div>`
+        : nothing}
+      <div>
+        ${blockedCalloutActive && !reviewOnlyFailure
+          ? "Review is stale on the PR's current head."
+          : r.error}
+      </div>
+      ${showRetryReview
+        ? html`
+            <button
+              class="gate-action-btn"
+              data-testid="run-error-retry-review"
+              style="margin-top:${spacing.sm}; border-color:${colors.statusWarn}; color:${colors.statusWarn}; padding:4px 12px; font-size:11px"
+              title="Retry the failed review step on the retained slot"
+              ?disabled=${actions.actionsBlocked}
+              @click=${actions.onReplayReview}
+            >
+              Retry review
+            </button>
+          `
+        : nothing}
+      ${showStaleRereview
+        ? html`
+            <button
+              class="gate-action-btn"
+              data-testid="run-rereview-latest-head"
+              ?disabled=${actions.rereviewInFlight}
+              style="margin-top:${spacing.sm}; padding:4px 12px; font-size:11px"
+              title="Start a new review round on the PR's current head, resuming this reviewer session when it is still available"
+              @click=${actions.onRereviewLatestHead}
+            >
+              Re-review on latest head
+            </button>
+          `
+        : nothing}
+      ${r.status === 'failed'
+        ? html`
+            <button
+              class="gate-action-btn"
+              style="margin-top:${spacing.sm}; border-color:${colors.statusFail}; color:${colors.statusFail}; padding:4px 12px; font-size:11px"
+              @click=${actions.onDiagnoseFailure}
+            >
+              Ask Co-Pilot why
+            </button>
+          `
         : nothing}
     </div>
   `;

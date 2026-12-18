@@ -5,6 +5,7 @@ import type { AcceptanceCriterionStatus, AcceptanceStatusLedger, Run } from '@fa
 
 import {
   acceptancePanelPresentation,
+  isComparisonReplayRun,
   pendingOutputReview,
   runResultsSummary,
 } from '../src/run-results.js';
@@ -189,4 +190,56 @@ test('a held run waits for its decision; an accepted one says it was accepted, n
     resultDecisionReceipt: { ...accepted.resultDecisionReceipt!, action: 'close-result' as const },
   };
   assert.match(runResultsSummary(closed, 1).copy, /^Execution closed\./);
+});
+
+test('PR QA runs with a pinned startRef stay Run results, not comparison replays', () => {
+  const prQaRun = makeRun({
+    flowType: 'qa',
+    lane: 'production',
+    status: 'blocked',
+    qaSource: { baseSha: '1'.repeat(40), headSha: '2'.repeat(40) },
+    startRef: { requestedRef: '2'.repeat(40), source: { kind: 'git-ref', ref: '2'.repeat(40) } },
+  });
+  assert.equal(isComparisonReplayRun(prQaRun), false);
+  const summary = runResultsSummary(prQaRun, 0);
+  assert.equal(summary.shouldRender, false);
+  assert.equal(summary.title, 'Run results');
+  assert.equal(summary.showEvalPackageHint, false);
+
+  const artifactOnlyPrQa = makeRun({
+    ...prQaRun,
+    completionPolicy: 'artifact-only',
+  });
+  assert.equal(isComparisonReplayRun(artifactOnlyPrQa), false);
+  const qaSummary = runResultsSummary(artifactOnlyPrQa, 1);
+  assert.equal(qaSummary.title, 'Run results');
+  assert.equal(qaSummary.badge, 'blocked');
+  assert.equal(qaSummary.showEvalPackageHint, false);
+  assert.doesNotMatch(qaSummary.copy, /comparison|replay/i);
+
+  const productionStartRef = makeRun({
+    flowType: 'dev',
+    lane: 'production',
+    startRef: { requestedRef: 'main', resolvedSha: 'abc123' },
+  });
+  assert.equal(isComparisonReplayRun(productionStartRef), false);
+});
+
+test('workerFinished with a failed first capture and empty manifest surfaces retrieval failure', () => {
+  const failedCapture = makeRun({
+    lane: 'comparison',
+    completionPolicy: 'artifact-only',
+    status: 'blocked',
+    output: {
+      workerFinished: true,
+      capturedAt: '2026-12-18T10:25:00.000Z',
+      artifactManifest: [],
+      manifestDigest: '',
+      captureError: 'SSH artifact transfer timed out',
+    },
+  });
+  const summary = runResultsSummary(failedCapture, 0);
+  assert.match(summary.copy, /output files could not be retrieved/i);
+  assert.doesNotMatch(summary.copy, /Read its findings/i);
+  assert.match(summary.emptyMessage, /SSH artifact transfer timed out/);
 });

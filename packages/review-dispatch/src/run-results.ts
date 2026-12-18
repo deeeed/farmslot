@@ -115,13 +115,54 @@ export interface RunResultsSummary {
   emptyMessage: string;
 }
 
+/**
+ * True when a run is a comparison or eval replay rather than a normal production
+ * or PR QA run (PR QA pins `startRef` to check out the PR head commit).
+ */
+export function isComparisonReplayRun(
+  run: Pick<
+    Run,
+    'lane' | 'flowType' | 'completionPolicy' | 'startRef' | 'qaSource' | 'engineState'
+  >,
+): boolean {
+  if (run.lane === 'comparison' || Boolean(run.engineState?.evalExperiment)) return true;
+  if (!run.startRef) return false;
+  if (run.flowType === 'qa' || Boolean(run.qaSource)) return false;
+  return run.completionPolicy === 'artifact-only';
+}
+
+function runResultsCopy(run: Run, isReplay: boolean, hasRetainedFiles: boolean): string {
+  if (run.resultDecisionReceipt?.action === 'accept-result') {
+    return `Accepted without publishing${run.resultDecisionReceipt.reason ? `: ${run.resultDecisionReceipt.reason}` : '.'}`;
+  }
+  if (run.output?.closedAt) {
+    return `Execution closed. The recorded result remains ${run.metrics.outcome ?? 'unknown'}; closing is not validation or release approval.`;
+  }
+  if (isHeldForResultDecision(run)) {
+    return 'The worker delivered this result. It waits for a decision.';
+  }
+  if (run.output?.workerFinished) {
+    return Boolean(run.output.captureError) && !hasRetainedFiles
+      ? 'The worker has finished, but output files could not be retrieved. Retry Sync artifacts once the worker host is reachable.'
+      : 'The worker has finished. Read its findings and coverage gaps before reviewing the output. Reviewing does not change the verdict or publish anything.';
+  }
+  if (run.output) return 'Files retained from the worker. Execution is still in progress.';
+  if (isReplay && run.startRef) {
+    const sourceRef = run.startRef.resolvedSha ?? run.startRef.requestedRef;
+    return `This replay started from ${sourceRef ?? 'the selected ref'} and stopped at artifacts. Prior-run replay comparisons are represented by eval Reference and Candidate packages, not run parentage; no PR was published.`;
+  }
+  if (isReplay) {
+    return 'This comparison run stops at artifacts instead of publishing a PR. Use these captured files as the run output evidence.';
+  }
+  return 'Final artifacts captured by the worker.';
+}
+
 /** The results card for a run, given how many output artifacts the client collected. */
 export function runResultsSummary(run: Run, artifactCount: number): RunResultsSummary {
-  const isReplay =
-    run.lane === 'comparison' || Boolean(run.startRef) || Boolean(run.engineState?.evalExperiment);
+  const isReplay = isComparisonReplayRun(run);
   const completeStep = run.steps.find((step) => step.name === 'complete');
-  const sourceRef = run.startRef?.resolvedSha ?? run.startRef?.requestedRef;
   const hasOutput = Boolean(run.output);
+  const hasRetainedFiles = artifactCount > 0 || (run.output?.artifactManifest?.length ?? 0) > 0;
   return {
     // A review-workspace run shows its review process instead of a results card.
     shouldRender:
@@ -133,23 +174,8 @@ export function runResultsSummary(run: Run, artifactCount: number): RunResultsSu
     status:
       completeStep?.status ??
       (run.status === 'done' ? 'done' : run.status === 'failed' ? 'failed' : 'pending'),
-    copy:
-      run.resultDecisionReceipt?.action === 'accept-result'
-        ? `Accepted without publishing${run.resultDecisionReceipt.reason ? `: ${run.resultDecisionReceipt.reason}` : '.'}`
-        : run.output?.closedAt
-          ? `Execution closed. The recorded result remains ${run.metrics.outcome ?? 'unknown'}; closing is not validation or release approval.`
-          : isHeldForResultDecision(run)
-            ? 'The worker delivered this result. It waits for a decision.'
-            : run.output?.workerFinished
-              ? 'The worker has finished. Read its findings and coverage gaps before reviewing the output. Reviewing does not change the verdict or publish anything.'
-              : hasOutput
-                ? 'Files retained from the worker. Execution is still in progress.'
-                : run.startRef
-                  ? `This replay started from ${sourceRef ?? 'the selected ref'} and stopped at artifacts. Prior-run replay comparisons are represented by eval Reference and Candidate packages, not run parentage; no PR was published.`
-                  : isReplay
-                    ? 'This comparison run stops at artifacts instead of publishing a PR. Use these captured files as the run output evidence.'
-                    : 'Final artifacts captured by the worker.',
-    showEvalPackageHint: Boolean(run.startRef),
+    copy: runResultsCopy(run, isReplay, hasRetainedFiles),
+    showEvalPackageHint: isReplay && Boolean(run.startRef),
     emptyMessage: run.output?.captureError
       ? `Could not retrieve worker files: ${run.output.captureError}`
       : 'No output files have been retrieved yet.',

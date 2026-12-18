@@ -5,12 +5,7 @@ import { isHeldForResultDecision, type Run } from '@farmslot/protocol';
 import { colors, radii, spacing } from '../../styles/theme-tokens.js';
 
 import { deriveBlockedRunExplanation, isBlockedRunCalloutEligible } from './run-blocked-model.js';
-import { canRetryReviewStep, type RunDetailHeaderBadges } from './run-detail-model.js';
-import {
-  formatEngineIdentifier,
-  isReviewStepOnlyFailure,
-  resolveReviewStepEngine,
-} from './run-utils.js';
+import type { RunDetailHeaderBadges } from './run-detail-model.js';
 
 export const runStatusBadgeStyles = css`
   .status-badge {
@@ -98,19 +93,6 @@ export const runBlockedCalloutStyles = css`
     color: ${unsafeCSS(colors.statusWarn)};
     background: ${unsafeCSS(colors.statusWarn)}18;
   }
-  .evidence-blocked-reason {
-    border-left: 2px solid ${unsafeCSS(colors.statusWarn)};
-    background: ${unsafeCSS(colors.statusWarn)}14;
-    border-radius: 0 ${unsafeCSS(radii.sm)} ${unsafeCSS(radii.sm)} 0;
-    padding: 6px 10px;
-    margin: 0 0 ${unsafeCSS(spacing.sm)};
-    color: ${unsafeCSS(colors.textPrimary)};
-    line-height: 1.5;
-    overflow-wrap: anywhere;
-  }
-  .evidence-blocked-reason strong {
-    color: ${unsafeCSS(colors.statusWarn)};
-  }
 `;
 
 export function renderBlockedRunCallout(run: Run, artifactCount: number) {
@@ -174,90 +156,13 @@ export function runEvidenceCardMeta(run: Run): { className: string; severity: 'w
   };
 }
 
+/**
+ * Renders `run.error` inside the results card only when the top blocked callout
+ * is not already displaying it, preventing duplicate error copy on blocked runs.
+ */
 export function renderEvidenceErrorNotice(run: Run) {
-  if (!run.error || isHeldForResultDecision(run)) return nothing;
-  if (!isBlockedRunCalloutEligible(run)) return html`<p role="status">${run.error}</p>`;
-  return html`<div
-    class="evidence-blocked-reason"
-    data-testid="run-results-blocked-reason"
-    role="status"
-  >
-    <strong>Blocked reason:</strong> ${run.error}
-  </div>`;
-}
-
-export interface RunErrorBoxActions {
-  actionsBlocked: boolean;
-  rereviewInFlight: boolean;
-  onReplayReview: () => void;
-  onRereviewLatestHead: () => void;
-  onDiagnoseFailure: () => void;
-}
-
-export function renderRunErrorBox(r: Run, actions: RunErrorBoxActions) {
-  if (!r.error || r.output) return nothing;
-  const reviewOnlyFailure = isReviewStepOnlyFailure(r);
-  const blockedWarn = isBlockedRunCalloutEligible(r);
-  const warnTone = reviewOnlyFailure || blockedWarn;
-  const reviewerLabel = reviewOnlyFailure ? formatEngineIdentifier(resolveReviewStepEngine(r)) : '';
-  const showStaleRereview =
-    r.flowType === 'review-pr' &&
-    !r.reviewWorkspace &&
-    (r.status === 'blocked' || r.status === 'done' || r.status === 'failed') &&
-    r.steps.some((step) => step.detail === 'stale-review');
-  return html`
-    <div
-      class="error-box ${warnTone ? 'error-box-warn' : ''}"
-      data-testid="run-error-box"
-      data-severity=${warnTone ? 'warn' : 'fail'}
-    >
-      ${reviewOnlyFailure
-        ? html`<div class="error-box-heading">
-            Review step failed${reviewerLabel ? ` (${reviewerLabel})` : ''}
-          </div>`
-        : blockedWarn
-          ? html`<div class="error-box-heading">Blocked reason</div>`
-          : nothing}
-      <div>${r.error}</div>
-      ${canRetryReviewStep(r, actions.actionsBlocked)
-        ? html`
-            <button
-              class="gate-action-btn"
-              data-testid="run-error-retry-review"
-              style="margin-top:${spacing.sm}; border-color:${colors.statusWarn}; color:${colors.statusWarn}; padding:4px 12px; font-size:11px"
-              title="Retry the failed review step on the retained slot"
-              ?disabled=${actions.actionsBlocked}
-              @click=${actions.onReplayReview}
-            >
-              Retry review
-            </button>
-          `
-        : nothing}
-      ${showStaleRereview
-        ? html`
-            <button
-              class="gate-action-btn"
-              data-testid="run-rereview-latest-head"
-              ?disabled=${actions.rereviewInFlight}
-              style="margin-top:${spacing.sm}; padding:4px 12px; font-size:11px"
-              title="Start a new review round on the PR's current head, resuming this reviewer session when it is still available"
-              @click=${actions.onRereviewLatestHead}
-            >
-              Re-review on latest head
-            </button>
-          `
-        : nothing}
-      ${r.status === 'failed'
-        ? html`
-            <button
-              class="gate-action-btn"
-              style="margin-top:${spacing.sm}; border-color:${colors.statusFail}; color:${colors.statusFail}; padding:4px 12px; font-size:11px"
-              @click=${actions.onDiagnoseFailure}
-            >
-              Ask Co-Pilot why
-            </button>
-          `
-        : nothing}
-    </div>
-  `;
+  if (!run.error || isHeldForResultDecision(run) || isBlockedRunCalloutEligible(run)) {
+    return nothing;
+  }
+  return html`<p role="status">${run.error}</p>`;
 }

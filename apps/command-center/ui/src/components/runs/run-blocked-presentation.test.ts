@@ -8,7 +8,9 @@ import { litText } from '../../testing/lit-text.js';
 
 import {
   renderBlockedRunCallout,
+  renderEvidenceErrorNotice,
   runBlockedCalloutStyles,
+  runEvidenceCardMeta,
   runStatusBadgeStyles,
 } from './run-blocked-callout.js';
 import {
@@ -121,7 +123,7 @@ test('runDetailHeaderBadges renders concise untruncated Blocked badge without re
   assert.equal(preservedBadges.dispositionColor, colors.statusOk);
 });
 
-test('deriveBlockedRunExplanation distinguishes artifact-only comparison runs from live retained runs', () => {
+test('deriveBlockedRunExplanation distinguishes artifact-only comparison, PR QA startRef, capture failure, and live retained runs', () => {
   const comparisonWithEvidence = makeRun({
     lane: 'comparison',
     completionPolicy: 'artifact-only',
@@ -147,16 +149,43 @@ test('deriveBlockedRunExplanation distinguishes artifact-only comparison runs fr
   assert.match(comparisonExpl.nextStep, /launch a comparison sibling/i);
   assert.match(comparisonExpl.nextStep, /archive this run as blocked/i);
 
-  const comparisonNoEvidence = makeRun({
+  // Failed first artifact capture sets workerFinished: true with an empty manifest and captureError.
+  const failedFirstCapture = makeRun({
     lane: 'comparison',
     completionPolicy: 'artifact-only',
-    error: 'Failed before capturing artifacts.',
+    error: 'Worker blocked on missing fixture.',
+    output: {
+      workerFinished: true,
+      capturedAt: '2026-12-18T10:25:00.000Z',
+      manifestDigest: '',
+      artifactManifest: [],
+      captureError: 'SSH transfer timed out after 30s',
+    },
   });
-  const noEvidenceExpl = deriveBlockedRunExplanation(comparisonNoEvidence, 0);
-  assert.ok(noEvidenceExpl);
-  assert.equal(noEvidenceExpl.kind, 'artifact-only');
-  assert.equal(noEvidenceExpl.heading, 'Blocked comparison run');
-  assert.equal(noEvidenceExpl.hasRetainedEvidence, false);
+  const failedCaptureExpl = deriveBlockedRunExplanation(failedFirstCapture, 0);
+  assert.ok(failedCaptureExpl);
+  assert.equal(failedCaptureExpl.kind, 'artifact-only');
+  assert.equal(failedCaptureExpl.hasRetainedEvidence, false);
+  assert.equal(failedCaptureExpl.heading, 'Blocked · artifact capture failed');
+  assert.match(failedCaptureExpl.nextStep, /SSH transfer timed out after 30s/);
+  assert.match(failedCaptureExpl.nextStep, /Retry Sync artifacts/i);
+  assert.doesNotMatch(failedCaptureExpl.nextStep, /Review the retained findings/i);
+
+  // Ordinary PR QA pins startRef to check out the PR head; it must not be misclassified as comparison.
+  const prQaWithStartRef = makeRun({
+    lane: 'production',
+    flowType: 'qa',
+    slotId: 'macpro-qa-1',
+    qaSource: { baseSha: '1'.repeat(40), headSha: '2'.repeat(40) },
+    startRef: { requestedRef: '2'.repeat(40), source: { kind: 'git-ref', ref: '2'.repeat(40) } },
+    error: 'QA device locked during verification.',
+  });
+  const prQaExpl = deriveBlockedRunExplanation(prQaWithStartRef, 0);
+  assert.ok(prQaExpl);
+  assert.equal(prQaExpl.kind, 'live-retained');
+  assert.equal(prQaExpl.isArtifactOnly, false);
+  assert.equal(prQaExpl.badge, 'Slot retained (macpro-qa-1)');
+  assert.doesNotMatch(prQaExpl.nextStep, /comparison sibling/i);
 
   const liveRecoverableSteps: RunStep[] = [
     { name: 'find-slot', status: 'done' },
@@ -184,11 +213,16 @@ test('deriveBlockedRunExplanation distinguishes artifact-only comparison runs fr
   assert.match(liveExpl.nextStep, /Worker recovery/);
   assert.match(liveExpl.nextStep, /replay the stopped step/i);
   assert.match(liveExpl.nextStep, /cancel\/archive/i);
+});
 
-  const uncertainDelivery = makeRun({
+test('deriveBlockedRunExplanation handles reconciling, worker-left-running, and comparison uncertain-delivery holds', () => {
+  // Producer path 1: orchestrator sets status: 'reconciling' with promptDeliveryUncertain.
+  const reconcilingUncertain = makeRun({
+    status: 'reconciling',
     lane: 'production',
     slotId: 'macpro-mmt-4',
-    error: 'Prompt delivery timed out.',
+    error:
+      'Prompt delivery timed out.\n\nThe runner and claimed slot were preserved because the prompt may already be executing.',
     steps: [
       { name: 'find-slot', status: 'done' },
       {
@@ -197,15 +231,91 @@ test('deriveBlockedRunExplanation distinguishes artifact-only comparison runs fr
         detail: 'Prompt delivery timed out.',
         outputs: { promptDeliveryUncertain: true },
       },
-      { name: 'monitor', status: 'pending' },
+      { name: 'monitor', status: 'skipped' },
     ],
   });
-  const uncertainExpl = deriveBlockedRunExplanation(uncertainDelivery, 0);
-  assert.ok(uncertainExpl);
-  assert.equal(uncertainExpl.kind, 'uncertain-delivery');
-  assert.equal(uncertainExpl.badge, 'Slot held (macpro-mmt-4)');
-  assert.match(uncertainExpl.nextStep, /terminal or runner session/i);
+  assert.equal(isBlockedRunCalloutEligible(reconcilingUncertain), true);
+  const reconcilingExpl = deriveBlockedRunExplanation(reconcilingUncertain, 0);
+  assert.ok(reconcilingExpl);
+  assert.equal(reconcilingExpl.kind, 'uncertain-delivery');
+  assert.equal(reconcilingExpl.heading, 'Reconciling · worker state uncertain');
+  assert.equal(reconcilingExpl.badge, 'Slot held (macpro-mmt-4)');
+  assert.match(reconcilingExpl.nextStep, /archiving is disabled/i);
+  assert.match(reconcilingExpl.nextStep, /terminal or runner session/i);
 
+  // Ordinary reconciling run without uncertain marker or worker-left-running card gets no callout.
+  assert.equal(
+    isBlockedRunCalloutEligible(
+      makeRun({
+        status: 'reconciling',
+        steps: [{ name: 'monitor', status: 'running' }],
+      }),
+    ),
+    false,
+  );
+
+  // Producer path 2: restart recovery writes blocked + uncertainty marker + engine_worker_left_running.
+  const blockedWorkerLeftRunning = makeRun({
+    status: 'blocked',
+    lane: 'production',
+    slotId: 'macpro-mmt-5',
+    error: 'Dispatch timed out while agent remained active.',
+    steps: [
+      { name: 'find-slot', status: 'done' },
+      {
+        name: 'dispatch',
+        status: 'failed',
+        detail: 'Dispatch timed out while agent remained active.',
+        outputs: { promptDeliveryUncertain: true },
+      },
+      { name: 'monitor', status: 'skipped' },
+    ],
+    decisions: [
+      {
+        id: 'dec-wlr',
+        type: 'engine_worker_left_running',
+        title: 'TSA-1789 — worker left running after dispatch error',
+        description: 'Still running: primary.',
+        createdAt: '2026-12-18T10:22:00.000Z',
+        actions: [
+          { id: 'replay-step', label: 'Replay step', style: 'primary' },
+          { id: 'cancel-run', label: 'Cancel run', style: 'danger' },
+        ],
+      },
+    ],
+  });
+  const wlrExpl = deriveBlockedRunExplanation(blockedWorkerLeftRunning, 0);
+  assert.ok(wlrExpl);
+  assert.equal(wlrExpl.kind, 'uncertain-delivery');
+  assert.equal(wlrExpl.heading, 'Blocked · worker may still be running');
+  assert.match(wlrExpl.nextStep, /worker-left-running decision/i);
+  assert.match(wlrExpl.nextStep, /archiving is disabled/i);
+
+  // Comparison / artifact-only run with uncertain delivery must hit uncertain-delivery, NOT artifact-only.
+  const comparisonUncertain = makeRun({
+    status: 'blocked',
+    lane: 'comparison',
+    completionPolicy: 'artifact-only',
+    slotId: 'macpro-mmt-6',
+    error: 'Native delivery timed out.',
+    steps: [
+      { name: 'find-slot', status: 'done' },
+      {
+        name: 'dispatch',
+        status: 'failed',
+        detail: 'Native delivery timed out.',
+        outputs: { nativeWorkerOperationUncertain: 'delivery' },
+      },
+      { name: 'monitor', status: 'skipped' },
+    ],
+  });
+  const compUncertainExpl = deriveBlockedRunExplanation(comparisonUncertain, 0);
+  assert.ok(compUncertainExpl);
+  assert.equal(compUncertainExpl.kind, 'uncertain-delivery');
+  assert.match(compUncertainExpl.nextStep, /archiving is disabled/i);
+  assert.doesNotMatch(compUncertainExpl.nextStep, /archive this run as blocked/i);
+
+  // Non-reconciliation pending decision still maps to open-decision.
   const openDecision = makeRun({
     lane: 'production',
     error: undefined,
@@ -225,6 +335,7 @@ test('deriveBlockedRunExplanation distinguishes artifact-only comparison runs fr
   assert.equal(decisionExpl.kind, 'open-decision');
   assert.equal(decisionExpl.reason, 'CI checks failed on branch');
 
+  // Open human gate and active runs return null.
   const openHumanGate = makeRun({
     decisions: [
       {
@@ -242,7 +353,7 @@ test('deriveBlockedRunExplanation distinguishes artifact-only comparison runs fr
   assert.equal(deriveBlockedRunExplanation(makeRun({ status: 'monitoring' }), 0), null);
 });
 
-test('renderBlockedRunCallout and styles align warning severity and prevent badge clipping', () => {
+test('renderBlockedRunCallout, evidence card meta, and styles align warning severity without duplicating error text', () => {
   const blockedRun = makeRun({
     lane: 'comparison',
     completionPolicy: 'artifact-only',
@@ -256,14 +367,29 @@ test('renderBlockedRunCallout and styles align warning severity and prevent badg
     },
   });
 
-  const html = litText(renderBlockedRunCallout(blockedRun, 1));
-  assert.match(html, /data-testid="run-blocked-callout"/);
-  assert.match(html, /data-blocked-kind="?artifact-only"?/);
-  assert.match(html, /data-severity="?warn"?/);
-  assert.match(html, /Why it stopped/);
-  assert.match(html, /Missing prerequisite: target build unavailable\./);
-  assert.match(html, /Next step/);
-  assert.match(html, /Review the retained findings and coverage gaps/);
+  const calloutHtml = litText(renderBlockedRunCallout(blockedRun, 1));
+  assert.match(calloutHtml, /data-testid="run-blocked-callout"/);
+  assert.match(calloutHtml, /data-blocked-kind="?artifact-only"?/);
+  assert.match(calloutHtml, /data-severity="?warn"?/);
+  assert.match(calloutHtml, /Why it stopped/);
+  assert.match(calloutHtml, /Missing prerequisite: target build unavailable\./);
+  assert.match(calloutHtml, /Next step/);
+  assert.match(calloutHtml, /Review the retained findings and coverage gaps/);
+
+  // Results card aligns warning severity while avoiding a second copy of run.error.
+  assert.deepEqual(runEvidenceCardMeta(blockedRun), {
+    className: 'evidence-card evidence-card-blocked',
+    severity: 'warn',
+  });
+  assert.equal(litText(renderEvidenceErrorNotice(blockedRun)), '');
+
+  // Failed non-blocked run keeps default card class and still surfaces run.error in results notice.
+  const failedRun = makeRun({ status: 'failed', error: 'Build script exited with code 1' });
+  assert.deepEqual(runEvidenceCardMeta(failedRun), {
+    className: 'evidence-card',
+    severity: 'default',
+  });
+  assert.match(litText(renderEvidenceErrorNotice(failedRun)), /Build script exited with code 1/);
 
   // Status badges must never shrink or wrap-clip in either Run Detail or Run List.
   assert.match(runDetailStyles.cssText, /\.status-badge\s*\{[^}]*flex-shrink:\s*0/s);
