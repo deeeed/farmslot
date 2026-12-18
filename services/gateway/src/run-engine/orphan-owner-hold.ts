@@ -56,7 +56,7 @@ export async function resolveOrphanSlotHold(
       hold: `left alone; active manual reservation (${manualReservation.sessionId}) holds it`,
     };
   }
-  const ownerId = row?.current_run_id ?? null;
+  const ownerId = row?.current_run_id;
   const owner = typeof ownerId === 'string' ? deps.getRun(ownerId) : undefined;
   return { ownerId, owner, hold: owner ? orphanOwnerHold(owner, slotId) : null };
 }
