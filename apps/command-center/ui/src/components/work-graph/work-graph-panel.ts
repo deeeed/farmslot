@@ -1324,7 +1324,9 @@ export class WorkGraphPanel extends LitElement {
               <span class="badge">${graph.nodes.length} nodes</span>
               <span class="badge">${graph.edges.length} edges</span>
               ${(graph.graph.tags ?? []).map((tag) => html`<span class="badge">#${tag}</span>`)}
-              ${renderWorkGraphDismissButtons(this.dismiss, graph, this.activeRuns(), 'header')}
+              ${this.demoGraphs === null
+                ? renderWorkGraphDismissButtons(this.dismiss, graph, this.activeRuns(), 'header')
+                : nothing}
             </div>
           </div>
           ${renderWorkGraphGoalBar(graph, mutationsDisabled)}
