@@ -1381,10 +1381,7 @@
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
     },
-    "runtime.capability.claims": {
-      "surface": "rpc-only",
-      "note": "Paginated capability claims and waiters (ADR-080)."
-    },
+    "runtime.capability.claims": { "surface": "rpc-only", "note": "Capability claims/waiters." },
     "runtime.capability.release": {
       "surface": "typed-command",
       "command": "farmslot resource capability release",
@@ -1732,10 +1729,7 @@
       "surface": "typed-command",
       "command": "farmslot graph retry"
     },
-    "workGraph.schedulerTick": {
-      "surface": "typed-command",
-      "command": "farmslot graph tick"
-    },
+    "workGraph.schedulerTick": { "surface": "typed-command", "command": "farmslot graph tick" },
     "workGraph.updateNode": {
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
@@ -1744,14 +1738,8 @@
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
     },
-    "workbench.get": {
-      "surface": "rpc-only",
-      "note": "Unified `#sessions` workbench entity detail (ADR-080)."
-    },
-    "workbench.list": {
-      "surface": "rpc-only",
-      "note": "Unified `#sessions` workbench list projection (ADR-080)."
-    },
+    "workbench.get": { "surface": "rpc-only", "note": "Workbench entity detail (ADR-080)." },
+    "workbench.list": { "surface": "rpc-only", "note": "Workbench list projection (ADR-080)." },
     "worker.session.history.get": {
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
@@ -1764,13 +1752,7 @@
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
     },
-    "workspace.metro.subscribe": {
-      "surface": "na",
-      "note": "Slot Workspace IDE view (web UI)."
-    },
-    "workspace.metro.unsubscribe": {
-      "surface": "na",
-      "note": "Slot Workspace IDE view (web UI)."
-    }
+    "workspace.metro.subscribe": { "surface": "na", "note": "Slot Workspace IDE view (web UI)." },
+    "workspace.metro.unsubscribe": { "surface": "na", "note": "Slot Workspace IDE view (web UI)." }
   }
 }
