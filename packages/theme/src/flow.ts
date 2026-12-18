@@ -25,3 +25,8 @@ export function flowColor(flow: string): string {
 export function flowLabel(flow: string): string {
   return FLOW_LABELS[flow] ?? '???';
 }
+
+/** Badge label for an eval candidate run: the carrier flow it replays, e.g. `EVAL · QA`. */
+export function evalCandidateLabel(flow: string): string {
+  return `EVAL · ${flowLabel(flow)}`;
+}

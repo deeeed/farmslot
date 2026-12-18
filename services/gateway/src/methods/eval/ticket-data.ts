@@ -1,4 +1,4 @@
-import type { RunTicketData } from '@farmslot/protocol';
+import type { FlowType, RunTicketData } from '@farmslot/protocol';
 
 import { acceptanceCriteriaFromMarkdown } from '../../external/ticket-markdown.js';
 
@@ -20,4 +20,21 @@ export function buildBlindTicketData(
     screenshots: [],
     labels: ['eval', 'artifact-only'],
   };
+}
+
+const EVAL_REPLAY_FLOW_NAMES: Record<FlowType, string> = {
+  'fix-bug': 'Bugfix',
+  qa: 'QA',
+  'review-pr': 'Review',
+  dev: 'Dev',
+  'pr-complete': 'PR Complete',
+  'update-branch': 'Update Branch',
+};
+
+export function evalReplaySummary(
+  flowType: FlowType,
+  candidateStrategyFingerprint: string,
+  experiment: { experimentId: string },
+): string {
+  return `${EVAL_REPLAY_FLOW_NAMES[flowType]} eval replay ${candidateStrategyFingerprint.slice(0, 8)} for ${experiment.experimentId}`;
 }

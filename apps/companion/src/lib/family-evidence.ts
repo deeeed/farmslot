@@ -3,6 +3,7 @@ import {
   type FamilyObservabilityRunSummary,
   isRunEvidenceVideoArtifact,
 } from '@farmslot/protocol';
+import { evalCandidateLabel } from '@farmslot/theme';
 
 export type FamilyEvidenceFilter =
   | 'all'
@@ -89,7 +90,9 @@ export function familyEvidenceKindLabel(kind: FamilyEvidenceKind): string {
 }
 
 export function familyRunBadgeLabel(run: FamilyRunEvidenceSummary): string {
-  if (run.lane === 'comparison' && /^EVAL-/i.test(run.ticketOrPr)) return 'EVAL';
+  if (run.lane === 'comparison' && /^EVAL-/i.test(run.ticketOrPr)) {
+    return evalCandidateLabel(run.flowType);
+  }
   if (run.lane === 'comparison') return 'COMPARE';
   if (run.flowType === 'fix-bug') return 'FIX';
   if (run.flowType === 'review-pr') return 'REVIEW';
