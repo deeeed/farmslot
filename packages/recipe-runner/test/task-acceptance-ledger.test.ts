@@ -13,6 +13,7 @@ import {
 import { createStandardCoreAdapters } from '../src/adapters/core.js';
 import { runRecipeRunnerCli } from '../src/cli/index.js';
 import { createRecipeRunner } from '../src/core/runner.js';
+import { setDerivedClaims, TaskAcceptanceRefusal } from '../src/core/task-acceptance-ledger.js';
 
 const manifest: RecipeActionManifestDocument = {
   $schema: RECIPE_ACTION_MANIFEST_SCHEMA_URL,
@@ -286,4 +287,36 @@ test('bound runner preserves registered review proofMode alongside runtime crite
   assert.equal(ac1?.proofMode, 'state');
   assert.equal(ac2?.proofMode, 'review');
   assert.equal(ac2?.verdict, 'awaiting-review');
+});
+
+test('the shared task writer refuses evidence outside the task dir and unknown claims', async (t) => {
+  const { taskDir } = await createTaskFixture(t);
+  const row = (id: string, evidence: string) => ({
+    id,
+    text: 'The probe prints ready.',
+    proofMode: 'state',
+    verdict: 'proven',
+    evidence: [evidence],
+    recipeNodes: ['verify'],
+  });
+  const claims = (...criteria: ReturnType<typeof row>[]) => ({
+    schemaVersion: 2,
+    recipeRunId: 'exec-refusal',
+    criteria,
+  });
+  for (const [candidate, pattern] of [
+    [claims(row('AC-1', '../escape.json')), /stay inside the task dir/],
+    [claims(row('AC-1', '/etc/passwd')), /relative to the task dir/],
+    [claims(row('AC-1', 'artifacts/missing.json')), /does not exist/],
+    [
+      claims(row('AC-1', 'artifacts/recipe.json'), row('AC-9', 'artifacts/recipe.json')),
+      /Unknown task claim AC-9/,
+    ],
+  ] as const) {
+    assert.throws(
+      () => setDerivedClaims(taskDir, candidate),
+      (error) => error instanceof TaskAcceptanceRefusal && pattern.test(error.message),
+    );
+  }
+  assert.equal(existsSync(path.join(taskDir, 'artifacts', 'acceptance-status.json')), false);
 });
