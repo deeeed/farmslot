@@ -24,6 +24,8 @@ import {
   type WorkGraphCardUpsertResult,
 } from '@farmslot/protocol';
 
+import { currentSessionOriginator } from '../security/work-originator.js';
+
 import {
   assertMutableWorkGraph,
   invalidWorkGraphParams,
@@ -133,11 +135,15 @@ function parsePendingCommand(raw: unknown): WorkGraphCardPendingCommand | null |
     rec.executionNodeId !== undefined
       ? parseOptionalAuthorSessionId(rec.executionNodeId)
       : undefined;
+  if (rec.keepOpenOnSubmit !== undefined && typeof rec.keepOpenOnSubmit !== 'boolean') {
+    invalidWorkGraphParams('pendingCommand.keepOpenOnSubmit must be a boolean');
+  }
   return {
     commandId: rec.commandId.trim(),
     summary,
     ...(sessionId ? { sessionId } : {}),
     ...(executionNodeId ? { executionNodeId } : {}),
+    ...(rec.keepOpenOnSubmit ? { keepOpenOnSubmit: true } : {}),
   };
 }
 
@@ -374,12 +380,27 @@ export async function transitionWorkGraphCard(
     const now = new Date().toISOString();
     const resolvedSummary =
       receiptStatus === 'past' ? (receiptSummary ?? existing.receiptSummary) : undefined;
-    const resolvedPending =
-      receiptStatus === 'open'
-        ? pendingCommand === null
-          ? undefined
-          : (pendingCommand ?? existing.pendingCommand)
-        : undefined;
+    let resolvedPending: WorkGraphCardPendingCommand | undefined;
+    if (receiptStatus === 'open') {
+      if (pendingCommand === null) {
+        resolvedPending = undefined;
+      } else if (pendingCommand) {
+        const sameClaim = existing.pendingCommand?.commandId === pendingCommand.commandId;
+        const originator = currentSessionOriginator();
+        const ownerPrincipalId = sameClaim
+          ? existing.pendingCommand?.ownerPrincipalId
+          : originator.kind === 'principal'
+            ? originator.principalId
+            : undefined;
+        resolvedPending = {
+          ...pendingCommand,
+          ...(ownerPrincipalId ? { ownerPrincipalId } : {}),
+          queuedAt: sameClaim ? (existing.pendingCommand?.queuedAt ?? now) : now,
+        };
+      } else {
+        resolvedPending = existing.pendingCommand;
+      }
+    }
 
     const updated: WorkGraphCard = {
       id: existing.id,

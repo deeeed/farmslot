@@ -90,13 +90,77 @@ export type PlanCardReplyExecutionResult =
   | { status: 'failed'; error: string };
 
 /**
+ * Gateway RPC error codes proving a `native.session.send` was rejected BEFORE admission into the
+ * target session. Any other error (socket drop, timeout, `INTERNAL_ERROR`, etc.) has uncertain
+ * delivery: keep the pending claim so the reconciler resolves or expires it without double-sending.
+ */
+const CONFIRMED_NON_ADMISSION_CODES: ReadonlySet<string> = new Set([
+  'INVALID_PARAMS',
+  'FORBIDDEN',
+  'UNAUTHORIZED',
+  'AUTH_REQUIRED',
+  'AUTH_FAILED',
+  'AUTH_SESSION_ENDED',
+  'NOT_FOUND',
+  'SESSION_NOT_FOUND',
+  'NODE_NOT_FOUND',
+  'NODE_OFFLINE',
+]);
+
+function isConfirmedNonAdmissionError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = 'code' in err && typeof err.code === 'string' ? err.code : '';
+  return CONFIRMED_NON_ADMISSION_CODES.has(code);
+}
+
+async function finalizeSubmittedPlanCardReceipt(params: {
+  entry: PinnedPlanCardEntry;
+  isDecision: boolean;
+  boundedSummary: string;
+  transition: (input: WorkGraphCardTransitionInput) => Promise<unknown>;
+}): Promise<PlanCardReplyExecutionResult> {
+  try {
+    await params.transition(
+      params.isDecision
+        ? {
+            graphId: params.entry.graphId,
+            cardId: params.entry.card.id,
+            expectedRevision: params.entry.card.revision,
+            receiptStatus: 'past',
+            receiptSummary: params.boundedSummary,
+            pendingCommand: null,
+          }
+        : {
+            graphId: params.entry.graphId,
+            cardId: params.entry.card.id,
+            expectedRevision: params.entry.card.revision,
+            receiptStatus: 'open',
+            pendingCommand: null,
+          },
+    );
+  } catch (receiptErr) {
+    return {
+      status: 'submitted',
+      error: `Reply delivered to Co-Pilot Lead, but updating the Plan receipt failed: ${
+        receiptErr instanceof Error ? receiptErr.message : String(receiptErr)
+      }`,
+    };
+  }
+  return {
+    status: 'submitted',
+    notice: `Sent response to Co-Pilot Lead (${params.entry.card.card.title}).`,
+  };
+}
+
+/**
  * Shared state machine for submitting an operator response on a Plan Lead card:
  * 1. Bounds receipt summary before sending (preserving full `replyText` for Lead).
- * 2. Claims the open card revision (`expectedRevision` + `pendingCommand`) BEFORE sending so
- *    stale proposals and concurrent double-replies fail closed.
+ * 2. Claims the open card revision (`expectedRevision` + `pendingCommand`) BEFORE sending for both
+ *    decision cards and `visual` annotations (`keepOpenOnSubmit: true`) so stale proposals,
+ *    concurrent replies, and queued visual annotations are tracked durably.
  * 3. Keeps queued replies pending (`receiptStatus: 'open'` + `pendingCommand`) until submitted.
- * 4. Separates delivery failures (rolling back claim) from receipt-update failures (never inviting
- *    a duplicate send after delivery succeeded).
+ * 4. Releases the claim only on confirmed non-admission; uncertain delivery failures keep the claim
+ *    so the gateway reconciler can settle or expire it without inviting a duplicate send.
  */
 export async function executePlanCardReply(params: {
   entry: PinnedPlanCardEntry;
@@ -114,6 +178,8 @@ export async function executePlanCardReply(params: {
 }): Promise<PlanCardReplyExecutionResult> {
   const { entry, target, commandId } = params;
   const isDecision = isInteractiveDecisionCardKind(entry.card.card.kind);
+  const isVisual = entry.card.card.kind === 'visual';
+  const trackPending = isDecision || isVisual;
   const boundedSummary = clampWorkGraphCardReceiptSummary(params.summary);
   let claimed = false;
 
@@ -133,7 +199,7 @@ export async function executePlanCardReply(params: {
   };
 
   try {
-    if (isDecision) {
+    if (trackPending) {
       await params.transition({
         graphId: entry.graphId,
         cardId: entry.card.id,
@@ -145,6 +211,7 @@ export async function executePlanCardReply(params: {
           summary: boundedSummary,
           sessionId: target.sessionId,
           executionNodeId: target.executionNodeId,
+          ...(isVisual ? { keepOpenOnSubmit: true } : {}),
         },
       });
       claimed = true;
@@ -175,30 +242,26 @@ export async function executePlanCardReply(params: {
         notice: `Queued response for Co-Pilot Lead (${entry.card.card.title}).`,
       };
     }
-    if (isDecision) {
-      try {
-        await params.transition({
-          graphId: entry.graphId,
-          cardId: entry.card.id,
-          expectedRevision: entry.card.revision,
-          receiptStatus: 'past',
-          receiptSummary: boundedSummary,
-          pendingCommand: null,
-        });
-      } catch (receiptErr) {
-        return {
-          status: 'submitted',
-          error: `Reply delivered to Co-Pilot Lead, but updating the Plan receipt failed: ${
-            receiptErr instanceof Error ? receiptErr.message : String(receiptErr)
-          }`,
-        };
-      }
+    if (trackPending) {
+      return finalizeSubmittedPlanCardReceipt({
+        entry,
+        isDecision,
+        boundedSummary,
+        transition: params.transition,
+      });
     }
     return {
       status: 'submitted',
       notice: `Sent response to Co-Pilot Lead (${entry.card.card.title}).`,
     };
   } catch (err) {
+    if (claimed && !isConfirmedNonAdmissionError(err)) {
+      return {
+        status: 'queued',
+        commandId,
+        notice: `Delivery unconfirmed for ${entry.card.card.title} — reconciling with Co-Pilot Lead.`,
+      };
+    }
     await releaseClaim();
     return { status: 'failed', error: err instanceof Error ? err.message : String(err) };
   }

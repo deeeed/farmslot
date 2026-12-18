@@ -29,7 +29,6 @@ export const ALLOWED_VISUAL_TAGS = new Set(
 const DOCUMENT_WRAPPER_TAGS = new Set(['html', 'head', 'body']);
 const SAFE_DATA_IMAGE_URI_RE = /^data:image\/(?:png|jpeg|jpg|gif|webp|avif|svg\+xml);/i;
 const DISALLOWED_CSS_IMPORT_RE = /@import\b/i;
-const DISALLOWED_CSS_URL_RE = /url\s*\(\s*(['"]?)\s*(?!data:image\/|#)/i;
 const DISALLOWED_CSS_EXEC_RE = /expression\s*\(|javascript:|vbscript:/i;
 const UNSAFE_DATA_SVG_RE = /<\s*script\b|javascript:|vbscript:|\bon[a-z]+\s*=/i;
 
@@ -46,11 +45,77 @@ export function escapeHtmlAttr(value: string): string {
     .replace(/>/g, '&gt;');
 }
 
+function findCssFunctionClose(source: string, openIndex: number): number {
+  let quote: '"' | "'" | '' = '';
+  for (let i = openIndex; i < source.length; i += 1) {
+    const ch = source[i]!;
+    if (quote) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === ')') return i;
+  }
+  return -1;
+}
+
+function isSafeCssUrlTarget(rawArg: string): boolean {
+  let inner = rawArg.trim();
+  if (
+    inner.length >= 2 &&
+    ((inner[0] === '"' && inner[inner.length - 1] === '"') ||
+      (inner[0] === "'" && inner[inner.length - 1] === "'"))
+  ) {
+    inner = inner.slice(1, -1).trim();
+  }
+  if (!inner) return false;
+  if (isSafeFragmentRef(inner)) return true;
+  return isSafeDataImageUri(inner);
+}
+
+function hasDisallowedCssUrl(cssOrValue: string): boolean {
+  const re = /url\s*\(/gi;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(cssOrValue)) !== null) {
+    const openEnd = match.index + match[0].length;
+    const close = findCssFunctionClose(cssOrValue, openEnd);
+    if (close === -1) return true;
+    if (!isSafeCssUrlTarget(cssOrValue.slice(openEnd, close))) return true;
+    re.lastIndex = close + 1;
+  }
+  return false;
+}
+
+function sanitizeCssUrls(cssText: string): string {
+  const re = /url\s*\(/gi;
+  let out = '';
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(cssText)) !== null) {
+    const openEnd = match.index + match[0].length;
+    const close = findCssFunctionClose(cssText, openEnd);
+    if (close === -1) {
+      out += cssText.slice(cursor, match.index) + 'none';
+      return out;
+    }
+    const target = cssText.slice(openEnd, close);
+    out += cssText.slice(cursor, match.index);
+    out += isSafeCssUrlTarget(target) ? cssText.slice(match.index, close + 1) : 'none';
+    cursor = close + 1;
+    re.lastIndex = cursor;
+  }
+  return out + cssText.slice(cursor);
+}
+
 export function sanitizeStyleContent(cssText: string): string {
-  return cssText
-    .replace(/<\/style/gi, '')
-    .replace(/@import\b[^;]*(?:;|$)/gi, '')
-    .replace(/url\(\s*(['"]?)\s*(?!data:image\/|#)[^)]*\1\s*\)/gi, 'none');
+  return sanitizeCssUrls(cssText.replace(/<\/style/gi, '').replace(/@import\b[^;]*(?:;|$)/gi, ''));
 }
 
 export interface ParsedHtmlTag {
@@ -186,7 +251,7 @@ export function isAllowedVisualAttribute(
     return lowerTag === 'img' && value !== undefined && isSafeDataImageUri(value);
   }
   if (value !== undefined) {
-    if (DISALLOWED_CSS_URL_RE.test(value)) return false;
+    if (hasDisallowedCssUrl(value)) return false;
     if (DISALLOWED_CSS_EXEC_RE.test(value)) return false;
   }
   return true;
@@ -196,7 +261,7 @@ function validateStyleBlock(cssText: string): string | null {
   if (DISALLOWED_CSS_IMPORT_RE.test(cssText)) {
     return 'Visual card CSS must not contain @import rules';
   }
-  if (DISALLOWED_CSS_URL_RE.test(cssText)) {
+  if (hasDisallowedCssUrl(cssText)) {
     return 'Visual card CSS url() must reference only inline data:image/* or #fragment targets';
   }
   if (DISALLOWED_CSS_EXEC_RE.test(cssText)) {

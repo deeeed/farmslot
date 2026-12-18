@@ -402,6 +402,7 @@ export function usePlanController() {
       graphsObservation: graphsQuery,
       roadmapObservation: roadmapQuery,
       connected,
+      observePlanning,
       canRead: access === 'farm',
       busyKey,
       notice,

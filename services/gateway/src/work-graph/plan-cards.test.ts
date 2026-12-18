@@ -8,8 +8,10 @@ import { test } from 'node:test';
 import {
   Events,
   type FleetStatus,
+  WORK_GRAPH_CARD_PENDING_GRACE_MS,
   WORK_GRAPH_MAX_CARDS_PER_GRAPH,
   type WorkGraphCardPayload,
+  type WorkGraphProjection,
 } from '@farmslot/protocol';
 
 import { resourceRevisions } from '../resources/revisions.js';
@@ -45,7 +47,8 @@ const broadcastedEvents: Array<{ event: string; payload: unknown }> = [];
 const fleetState = await import('../fleet/state.js');
 const workGraph = await import('./store.js');
 const methods = await import('../methods/work-graph.js');
-const { reconcilePendingPlanCardCommands } = await import('./plan-cards-reconcile.js');
+const { reconcilePendingPlanCardCommands, setPlanCardReconcilePortsForTests } =
+  await import('./plan-cards-reconcile.js');
 const { runWithSessionOriginator } = await import('../security/work-originator.js');
 
 fleetState.setCachedFleetForTests(emptyFleet);
@@ -131,7 +134,11 @@ test('upsert, in-place update by stable cardId, receipt transitions, list, persi
     itemId: graphId,
   });
   assert.ok(revAfterInsert > revBefore, 'upsert must advance ADR-071 work-graphs revision');
-  assert.equal(broadcastedEvents.at(-1)?.event, Events.WORK_GRAPH_UPDATED);
+  const lastBroadcast = broadcastedEvents.at(-1);
+  assert.equal(lastBroadcast?.event, Events.WORK_GRAPH_UPDATED);
+  const broadcastGraph = (lastBroadcast?.payload as { graph: WorkGraphProjection }).graph;
+  assert.equal(broadcastGraph.cardCount, 1);
+  assert.equal(broadcastGraph.cards, undefined, 'legacy broadcast must omit card bodies');
 
   // 2. Update same cardId in place (no duplicate created, preserves slotOrder/pinned)
   const updated = await asOperator(() =>
@@ -556,4 +563,219 @@ test('card edits preserve graph dispatch originator, enforce optimistic revision
     ),
     /revision 2 != 1/,
   );
+
+  // Visual annotation claim (`keepOpenOnSubmit: true`) clears pendingCommand while keeping card open
+  await secondAdmin(() =>
+    methods.workGraphCardUpsert({
+      graphId,
+      cardId: 'visual-1',
+      card: sampleVisualCard('annotatable'),
+    }),
+  );
+  await secondAdmin(() =>
+    methods.workGraphCardTransition({
+      graphId,
+      cardId: 'visual-1',
+      expectedRevision: 1,
+      expectedStatus: 'open',
+      receiptStatus: 'open',
+      pendingCommand: {
+        commandId: 'cmd-vis-1',
+        summary: 'Add metric row',
+        sessionId: 'lead-s1',
+        executionNodeId: 'macpro',
+        keepOpenOnSubmit: true,
+      },
+    }),
+  );
+  const visSubmitted = await reconcilePendingPlanCardCommands({
+    sessionId: 'lead-s1',
+    executionNodeId: 'macpro',
+    commands: [{ commandId: 'cmd-vis-1', state: 'done', submitted: true, accepted: true }],
+    events: [{ type: 'command.submitted', commandId: 'cmd-vis-1' }],
+  });
+  assert.equal(visSubmitted, 1);
+  const visAfter = methods.workGraphCardList({ graphId }).cards.find((c) => c.id === 'visual-1');
+  assert.equal(visAfter?.receiptStatus, 'open');
+  assert.equal(visAfter?.pendingCommand, undefined);
+
+  // Abandoned claim absent from commands/events stays locked inside grace window, unlocks after grace
+  const abandonedClaim = await secondAdmin(() =>
+    methods.workGraphCardTransition({
+      graphId,
+      cardId: 'decision-1',
+      expectedRevision: 2,
+      expectedStatus: 'open',
+      receiptStatus: 'open',
+      pendingCommand: {
+        commandId: 'cmd-abandoned',
+        summary: 'Never reached node',
+        sessionId: 'lead-s1',
+        executionNodeId: 'macpro',
+      },
+    }),
+  );
+  const queuedMs = Date.parse(abandonedClaim.card.pendingCommand?.queuedAt ?? '');
+  assert.ok(Number.isFinite(queuedMs));
+  const beforeGrace = await reconcilePendingPlanCardCommands({
+    sessionId: 'lead-s1',
+    executionNodeId: 'macpro',
+    commands: [],
+    events: [],
+    nowMs: queuedMs + 1000,
+  });
+  assert.equal(beforeGrace, 0);
+  const afterGrace = await reconcilePendingPlanCardCommands({
+    sessionId: 'lead-s1',
+    executionNodeId: 'macpro',
+    commands: [],
+    events: [],
+    nowMs: queuedMs + WORK_GRAPH_CARD_PENDING_GRACE_MS + 10,
+  });
+  assert.equal(afterGrace, 1);
+  const unlockedDecision = methods
+    .workGraphCardList({ graphId })
+    .cards.find((c) => c.id === 'decision-1');
+  assert.equal(unlockedDecision?.receiptStatus, 'open');
+  assert.equal(unlockedDecision?.pendingCommand, undefined);
+});
+
+test('reconciler indexes pending sessions, coalesces overlapping native changes, and resumes after loadWorkGraphs restart', async () => {
+  const graphId = await createTestGraph('ReconcilerIndexAndRestart');
+  await asOperator(() =>
+    methods.workGraphCardUpsert({
+      graphId,
+      cardId: 'restart-card',
+      card: sampleChoiceCard('Restart wave'),
+    }),
+  );
+
+  let notifyAny: ((nodeId: string, ownerId: string) => void) | undefined;
+  let readCount = 0;
+  let releaseFirstRead: (() => void) | undefined;
+  const firstReadStarted = new Promise<void>((resolve) => {
+    setPlanCardReconcilePortsForTests({
+      graceMs: 60_000,
+      subscribeAny: (listener) => {
+        notifyAny = listener;
+        return () => {
+          notifyAny = undefined;
+        };
+      },
+      readSession: async (_ownerId, _nodeId, _sessionId) => {
+        readCount += 1;
+        if (readCount === 1) {
+          resolve();
+          await new Promise<void>((done) => {
+            releaseFirstRead = done;
+          });
+          return {
+            commands: [
+              { commandId: 'cmd-overlap', state: 'queued', submitted: false, accepted: false },
+            ],
+            events: [],
+          };
+        }
+        return {
+          commands: [{ commandId: 'cmd-overlap', state: 'done', submitted: true, accepted: true }],
+          events: [{ type: 'command.submitted', commandId: 'cmd-overlap' }],
+        };
+      },
+    });
+  });
+
+  try {
+    await asOperator(() =>
+      methods.workGraphCardTransition({
+        graphId,
+        cardId: 'restart-card',
+        expectedRevision: 1,
+        expectedStatus: 'open',
+        receiptStatus: 'open',
+        pendingCommand: {
+          commandId: 'cmd-overlap',
+          summary: 'Ship',
+          sessionId: 'lead-overlap',
+          executionNodeId: 'macpro',
+        },
+      }),
+    );
+
+    // Unrelated node event does not trigger any read (O(1) pendingByNode index)
+    notifyAny?.('other-node', 'local-admin');
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(readCount, 0);
+
+    // Matching node event starts read #1; overlapping event mid-read coalesces into follow-up read #2
+    notifyAny?.('macpro', 'local-admin');
+    await firstReadStarted;
+    notifyAny?.('macpro', 'local-admin');
+    releaseFirstRead?.();
+
+    for (let i = 0; i < 40 && readCount < 2; i += 1) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(readCount, 2);
+    for (let i = 0; i < 40; i += 1) {
+      const card = methods.workGraphCardList({ graphId }).cards[0];
+      if (card?.receiptStatus === 'past') break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(methods.workGraphCardList({ graphId }).cards[0]?.receiptStatus, 'past');
+
+    // Persisted pending claim across gateway restart (`loadWorkGraphs`) resumes reconciliation automatically
+    await asOperator(() =>
+      methods.workGraphCardUpsert({
+        graphId,
+        cardId: 'boot-card',
+        card: sampleChoiceCard('Boot reconcile'),
+      }),
+    );
+    await asOperator(() =>
+      methods.workGraphCardTransition({
+        graphId,
+        cardId: 'boot-card',
+        expectedRevision: 1,
+        expectedStatus: 'open',
+        receiptStatus: 'open',
+        pendingCommand: {
+          commandId: 'cmd-boot',
+          summary: 'Approve boot',
+          sessionId: 'lead-boot',
+          executionNodeId: 'macpro',
+        },
+      }),
+    );
+
+    let bootReads = 0;
+    setPlanCardReconcilePortsForTests({
+      graceMs: 60_000,
+      subscribeAny: () => () => undefined,
+      readSession: async (ownerId, nodeId, sessionId) => {
+        bootReads += 1;
+        assert.equal(ownerId, 'local-admin');
+        assert.equal(nodeId, 'macpro');
+        assert.equal(sessionId, 'lead-boot');
+        return {
+          commands: [{ commandId: 'cmd-boot', state: 'done', submitted: true, accepted: true }],
+          events: [{ type: 'command.submitted', commandId: 'cmd-boot' }],
+        };
+      },
+    });
+
+    await workGraph.loadWorkGraphs();
+    for (let i = 0; i < 40; i += 1) {
+      const card = methods.workGraphCardList({ graphId }).cards.find((c) => c.id === 'boot-card');
+      if (card?.receiptStatus === 'past') break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(bootReads, 1);
+    const bootAfter = methods
+      .workGraphCardList({ graphId })
+      .cards.find((c) => c.id === 'boot-card');
+    assert.equal(bootAfter?.receiptStatus, 'past');
+    assert.equal(bootAfter?.receiptSummary, 'Approve boot');
+  } finally {
+    setPlanCardReconcilePortsForTests(undefined);
+  }
 });

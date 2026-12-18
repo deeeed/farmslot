@@ -444,6 +444,7 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
           graphs={state.scopedGraphs}
           focusedGraphId={state.selectedGraphId}
           connected={state.connected}
+          active={state.observePlanning}
         />
 
         {state.notice ? <Text style={styles.notice}>{state.notice}</Text> : null}

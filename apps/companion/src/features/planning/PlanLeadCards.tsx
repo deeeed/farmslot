@@ -12,9 +12,9 @@ import {
   type PinnedPlanCardEntry,
   resolvePlanCardLeadTarget,
   type WorkGraphCard,
-  type WorkGraphCardListResult,
   type WorkGraphCardReceiptStatus,
   workGraphCardReceiptToInteractiveReceipt,
+  type WorkGraphGetResult,
   type WorkGraphProjection,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
@@ -38,24 +38,31 @@ export interface PlanLeadCardsProps {
   graphs: readonly WorkGraphProjection[];
   focusedGraphId?: string | null;
   connected: boolean;
+  active: boolean;
 }
 
 const GraphCardListObserver = React.memo(function GraphCardListObserver({
   graphId,
+  active,
   onUpdate,
 }: {
   graphId: string;
+  active: boolean;
   onUpdate: (graphId: string, cards: readonly WorkGraphCard[] | undefined) => void;
 }) {
   const query = useMemo(
-    () => resourceQuery<WorkGraphCardListResult>(Methods.WORK_GRAPH_CARD_LIST, { graphId }),
-    [graphId],
+    () =>
+      active ? resourceQuery<WorkGraphGetResult>(Methods.WORK_GRAPH_GET, { graphId }) : undefined,
+    [active, graphId],
   );
   const observation = useResourceQuery(query);
-  const cards = observation.data?.cards;
+  const cards = observation.data?.graph.cards;
   useEffect(() => {
-    onUpdate(graphId, cards);
-  }, [cards, graphId, onUpdate]);
+    if (!active) return;
+    if (observation.data !== undefined) {
+      onUpdate(graphId, cards ?? []);
+    }
+  }, [active, cards, graphId, observation.data, onUpdate]);
   useEffect(() => () => onUpdate(graphId, undefined), [graphId, onUpdate]);
   return null;
 });
@@ -266,6 +273,7 @@ export const PlanLeadCards = React.memo(function PlanLeadCards({
   graphs,
   focusedGraphId,
   connected,
+  active,
 }: PlanLeadCardsProps) {
   const router = useRouter();
   const gatewayUrl = useConnectionStore((state) => state.gatewayUrl);
@@ -277,7 +285,9 @@ export const PlanLeadCards = React.memo(function PlanLeadCards({
     () => collectPinnedPlanCards(hydratedGraphs, focusedGraphId ?? undefined),
     [focusedGraphId, hydratedGraphs],
   );
-  const copilotQuery = useResourceQuery(entries.length > 0 ? copilotStatusQuery : undefined);
+  const copilotQuery = useResourceQuery(
+    active && entries.length > 0 ? copilotStatusQuery : undefined,
+  );
   const { busyCardKey, dismissResetCounts, notice, error, transitionCard, submitReply } =
     usePlanLeadCardActions({
       graphs: hydratedGraphs,
@@ -306,7 +316,12 @@ export const PlanLeadCards = React.memo(function PlanLeadCards({
   );
 
   const observers = observedGraphIds.map((graphId) => (
-    <GraphCardListObserver key={graphId} graphId={graphId} onUpdate={handleGraphCards} />
+    <GraphCardListObserver
+      key={graphId}
+      graphId={graphId}
+      active={active}
+      onUpdate={handleGraphCards}
+    />
   ));
 
   if (entries.length === 0) {

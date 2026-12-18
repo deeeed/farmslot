@@ -15,6 +15,8 @@ import {
   type WorkGraphCardReceiptStatus,
 } from '@farmslot/protocol';
 
+import { schedulePostLoadPendingCardReconcile } from './plan-cards-reconcile.js';
+
 export function cloneWorkGraphCardList(cards: readonly WorkGraphCard[]): WorkGraphCard[] {
   return sortWorkGraphCards(cards).map((entry) => structuredClone(entry));
 }
@@ -33,7 +35,10 @@ export function projectWorkGraphCards(
     : { cardCount: cards.length };
 }
 
-function normalizeStoredPendingCommand(raw: unknown): WorkGraphCardPendingCommand | undefined {
+function normalizeStoredPendingCommand(
+  raw: unknown,
+  fallbackQueuedAt: string,
+): WorkGraphCardPendingCommand | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const rec = raw as Record<string, unknown>;
   if (!isSafeWorkGraphPendingCommandId(rec.commandId)) return undefined;
@@ -47,15 +52,29 @@ function normalizeStoredPendingCommand(raw: unknown): WorkGraphCardPendingComman
   const executionNodeId = isSafeWorkGraphAuthorSessionId(rec.executionNodeId)
     ? rec.executionNodeId.trim()
     : undefined;
+  const ownerPrincipalId = isSafeWorkGraphAuthorSessionId(rec.ownerPrincipalId)
+    ? rec.ownerPrincipalId.trim()
+    : undefined;
+  const queuedAt =
+    typeof rec.queuedAt === 'string' && Number.isFinite(Date.parse(rec.queuedAt))
+      ? rec.queuedAt.trim()
+      : fallbackQueuedAt;
+  const keepOpenOnSubmit = rec.keepOpenOnSubmit === true ? true : undefined;
   return {
     commandId: rec.commandId.trim(),
     summary: rawSummary,
     ...(sessionId ? { sessionId } : {}),
     ...(executionNodeId ? { executionNodeId } : {}),
+    ...(ownerPrincipalId ? { ownerPrincipalId } : {}),
+    queuedAt,
+    ...(keepOpenOnSubmit ? { keepOpenOnSubmit } : {}),
   };
 }
 
-function normalizeStoredReceipt(record: Record<string, unknown>): {
+function normalizeStoredReceipt(
+  record: Record<string, unknown>,
+  fallbackQueuedAt: string,
+): {
   receiptStatus: WorkGraphCardReceiptStatus;
   receiptSummary?: string;
   pendingCommand?: WorkGraphCardPendingCommand;
@@ -73,7 +92,9 @@ function normalizeStoredReceipt(record: Record<string, unknown>): {
       ? rawSummary
       : undefined;
   const pendingCommand =
-    receiptStatus === 'open' ? normalizeStoredPendingCommand(record.pendingCommand) : undefined;
+    receiptStatus === 'open'
+      ? normalizeStoredPendingCommand(record.pendingCommand, fallbackQueuedAt)
+      : undefined;
   return {
     receiptStatus,
     ...(receiptSummary ? { receiptSummary } : {}),
@@ -106,14 +127,14 @@ function normalizeStoredCardRow(
     record.slotOrder <= WORK_GRAPH_CARD_MAX_SLOT_ORDER
       ? record.slotOrder
       : fallbackSlotOrder;
-  const receipt = normalizeStoredReceipt(record);
-  const authorSessionId = isSafeWorkGraphAuthorSessionId(record.authorSessionId)
-    ? record.authorSessionId.trim()
-    : undefined;
   const updatedAt =
     typeof record.updatedAt === 'string' && record.updatedAt.trim()
       ? record.updatedAt.trim()
       : new Date().toISOString();
+  const receipt = normalizeStoredReceipt(record, updatedAt);
+  const authorSessionId = isSafeWorkGraphAuthorSessionId(record.authorSessionId)
+    ? record.authorSessionId.trim()
+    : undefined;
 
   return {
     bytes: validated.bytes,
@@ -148,5 +169,8 @@ export function storedWorkGraphCards(raw: unknown, graphId: string): { cards?: W
     valid.push(normalized.card);
   }
 
+  if (valid.some((card) => card.receiptStatus === 'open' && Boolean(card.pendingCommand))) {
+    schedulePostLoadPendingCardReconcile();
+  }
   return valid.length ? { cards: sortWorkGraphCards(valid) } : {};
 }

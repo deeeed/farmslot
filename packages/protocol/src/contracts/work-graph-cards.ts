@@ -21,6 +21,13 @@ export const WORK_GRAPH_CARD_RECEIPT_SUMMARY_MAX_CHARS = 300;
 export const WORK_GRAPH_CARD_MIN_SLOT_ORDER = -10_000;
 export const WORK_GRAPH_CARD_MAX_SLOT_ORDER = 10_000;
 
+/**
+ * Grace window (ms) before a pending reply claim absent from the target session's commands and
+ * events is treated as confirmed non-admission (e.g. client crashed or transport dropped before
+ * reaching the node) and automatically unlocked back to `open`.
+ */
+export const WORK_GRAPH_CARD_PENDING_GRACE_MS = 15_000;
+
 /** Allowed ADR-073 `farmslot-card` kinds for Plan Lead custom cards. */
 export const WORK_GRAPH_CARD_KINDS = [
   'visual',
@@ -57,6 +64,12 @@ export interface WorkGraphCardPendingCommand {
   summary: string;
   sessionId?: string;
   executionNodeId?: string;
+  /** Gateway-recorded principal that claimed the reply (for post-restart/grace reconciliation). */
+  ownerPrincipalId?: string;
+  /** Gateway-recorded ISO timestamp when the claim started (for abandoned-claim recovery). */
+  queuedAt?: string;
+  /** When true (e.g. `visual` annotations), keep `receiptStatus: 'open'` after command submission. */
+  keepOpenOnSubmit?: boolean;
 }
 
 /** Bounded Co-Pilot Lead custom card persisted on a work graph and rendered in Plan. */

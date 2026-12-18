@@ -10,9 +10,9 @@ import {
   type NativeSessionSendResult,
   type PinnedPlanCardEntry,
   resolvePlanCardLeadTarget,
-  type WorkGraphCardListResult,
   type WorkGraphCardReceiptStatus,
   workGraphCardReceiptToInteractiveReceipt,
+  type WorkGraphGetResult,
   type WorkGraphProjection,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
@@ -48,10 +48,7 @@ export class PlanLeadCardsElement extends LitElement {
   @state() private _dismissResetCounts: Readonly<Record<string, number>> = {};
 
   private readonly _copilotQuery = new ResourceQueryController<CopilotStatusResult>(this);
-  private readonly _cardQueries = new Map<
-    string,
-    ResourceQueryController<WorkGraphCardListResult>
-  >();
+  private readonly _cardQueries = new Map<string, ResourceQueryController<WorkGraphGetResult>>();
 
   static styles = css`
     :host {
@@ -185,13 +182,17 @@ export class PlanLeadCardsElement extends LitElement {
 
   override connectedCallback(): void {
     super.connectedCallback();
-    this._copilotQuery.setQuery(copilotStatusQuery);
     this._syncCardQueries();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
-    for (const ctrl of this._cardQueries.values()) ctrl.setQuery(undefined);
+    this._copilotQuery.setQuery(undefined);
+    for (const ctrl of this._cardQueries.values()) {
+      ctrl.setQuery(undefined);
+      ctrl.hostDisconnected();
+      this.removeController(ctrl);
+    }
     this._cardQueries.clear();
   }
 
@@ -203,24 +204,29 @@ export class PlanLeadCardsElement extends LitElement {
 
   private _syncCardQueries(): void {
     const needed = new Set<string>();
+    let anyCards = false;
     for (const item of this.graphs) {
       if (item.graph.status === 'archived') continue;
+      if ((item.cardCount ?? 0) > 0 || (item.cards?.length ?? 0) > 0) {
+        anyCards = true;
+      }
       if ((item.cardCount ?? 0) > 0 && !item.cards?.length) {
         needed.add(item.graph.id);
       }
     }
+    this._copilotQuery.setQuery(anyCards ? copilotStatusQuery : undefined);
     for (const [graphId, ctrl] of this._cardQueries) {
       if (!needed.has(graphId)) {
         ctrl.setQuery(undefined);
+        ctrl.hostDisconnected();
+        this.removeController(ctrl);
         this._cardQueries.delete(graphId);
       }
     }
     for (const graphId of needed) {
       if (!this._cardQueries.has(graphId)) {
-        const ctrl = new ResourceQueryController<WorkGraphCardListResult>(this);
-        ctrl.setQuery(
-          resourceQuery<WorkGraphCardListResult>(Methods.WORK_GRAPH_CARD_LIST, { graphId }),
-        );
+        const ctrl = new ResourceQueryController<WorkGraphGetResult>(this);
+        ctrl.setQuery(resourceQuery<WorkGraphGetResult>(Methods.WORK_GRAPH_GET, { graphId }));
         this._cardQueries.set(graphId, ctrl);
       }
     }
@@ -229,7 +235,7 @@ export class PlanLeadCardsElement extends LitElement {
   private _hydratedGraphs(): WorkGraphProjection[] {
     return this.graphs.map((item) => {
       if (item.cards?.length) return item;
-      const loaded = this._cardQueries.get(item.graph.id)?.state.data?.cards;
+      const loaded = this._cardQueries.get(item.graph.id)?.state.data?.graph.cards;
       return loaded?.length ? { ...item, cards: loaded } : item;
     });
   }

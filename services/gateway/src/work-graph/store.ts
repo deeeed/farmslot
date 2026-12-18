@@ -226,7 +226,7 @@ async function removeGraphRecord(graphId: string): Promise<void> {
 
 function emit(snapshot: WorkGraphRecord): void {
   publishPlanningResources('work-graphs', snapshot.graph.id);
-  broadcast?.(Events.WORK_GRAPH_UPDATED, { graph: project(snapshot) });
+  broadcast?.(Events.WORK_GRAPH_UPDATED, { graph: project(snapshot, false) });
 }
 
 function project(snapshot: WorkGraphRecord, includeCardBodies = true): WorkGraphProjection {

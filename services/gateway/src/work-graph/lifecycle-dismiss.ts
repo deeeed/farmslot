@@ -90,14 +90,26 @@ export async function archiveWorkGraph(
     assertDismissible(snapshot, params.force, 'Archive');
     const cancelledQueueItems = await cancelQueuedGraphRows(params.graphId, 'archived');
     const now = new Date().toISOString();
+    const goal = snapshot.graph.executionPolicy;
+    const nextPolicy =
+      goal?.state === 'active' ? { ...goal, state: 'paused' as const, updatedAt: now } : goal;
+    const candidate: WorkGraphRecord = {
+      ...snapshot,
+      graph: {
+        ...snapshot.graph,
+        status: 'archived',
+        updatedAt: now,
+        ...(nextPolicy ? { executionPolicy: nextPolicy } : {}),
+      },
+    };
+    delete candidate.cards;
+    runtime.restampWorkGraph(candidate, originator);
+    await runtime.persistNow(candidate);
     snapshot.graph.status = 'archived';
     snapshot.graph.updatedAt = now;
-    const goal = snapshot.graph.executionPolicy;
-    if (goal?.state === 'active')
-      snapshot.graph.executionPolicy = { ...goal, state: 'paused', updatedAt: now };
+    if (nextPolicy) snapshot.graph.executionPolicy = nextPolicy;
+    if (candidate.originator) snapshot.originator = candidate.originator;
     clearWorkGraphCardsOnArchive(snapshot);
-    runtime.restampWorkGraph(snapshot, originator);
-    await runtime.persistNow(snapshot);
     runtime.emit(snapshot);
     syncSessionNodeSubscriptions();
     return { graphId: params.graphId, status: 'archived', cancelledQueueItems };

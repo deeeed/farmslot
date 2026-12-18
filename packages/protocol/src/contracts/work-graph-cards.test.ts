@@ -200,10 +200,19 @@ test('validateVisualCardHtml rejects scripts, event handlers, external URLs, and
     assert.equal(cardRes.ok, false, `expected card rejection for: ${html}`);
   }
 
-  // Safe inline data:image/png + SVG xmlns + CSS fragment url(#grad) + math `<` text
+  // Safe inline data:image/png + SVG xmlns + CSS quoted/unquoted fragment refs + math `<` text
   const safeHtml =
-    '<div class="card"><style>.box{fill:url(#g1)}</style><p>Latency &lt; 10ms (a < b)</p><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><defs><linearGradient id="g1"><stop offset="0%"/></linearGradient></defs><rect class="box" width="10" height="10"/></svg><img src="data:image/png;base64,iVBORw0KGgo=" alt="ok"/><a href="#sec1">Section</a></div>';
+    '<div class="card"><style>.box{fill:url(#g1);filter:url("#shadow");stroke:url(\'#g1\');clip-path:url( #c1 )}</style><p>Latency &lt; 10ms (a < b)</p><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><defs><linearGradient id="g1"><stop offset="0%"/></linearGradient><filter id="shadow"></filter><clipPath id="c1"></clipPath></defs><rect class="box" filter="url(\'#shadow\')" width="10" height="10"/></svg><img src="data:image/png;base64,iVBORw0KGgo=" alt="ok"/><a href="#sec1">Section</a></div>';
   assert.deepEqual(validateVisualCardHtml(safeHtml), { ok: true });
+
+  // Quoted external CSS URLs and unterminated url( still fail closed
+  for (const badCss of [
+    '<style>.x{background:url("https://evil.test/a.png")}</style><div>hi</div>',
+    "<style>.x{background:url('javascript:alert(1)')}</style><div>hi</div>",
+    '<style>.x{background:url(#unterminated}</style><div>hi</div>',
+  ]) {
+    assert.equal(validateVisualCardHtml(badCss).ok, false, `expected rejection for ${badCss}`);
+  }
 });
 
 test('receipt mapping, deterministic ordering, pinned collection, and rollover-safe Lead reply targeting', () => {
@@ -403,7 +412,7 @@ test('executePlanCardReply claims revision before send, keeps queued replies pen
   assert.equal(claimedSummaryLen, WORK_GRAPH_CARD_RECEIPT_SUMMARY_MAX_CHARS);
   assert.ok(sentText.length > 500);
 
-  // 2. Delivery failure rolls back pendingCommand claim
+  // 2a. Confirmed pre-admission rejection releases pendingCommand claim
   const failCalls: string[] = [];
   const failed = await executePlanCardReply({
     entry,
@@ -417,11 +426,32 @@ test('executePlanCardReply claims revision before send, keeps queued replies pen
       );
     },
     send: async () => {
-      throw new Error('session offline');
+      throw Object.assign(new Error('session not found'), { code: 'SESSION_NOT_FOUND' });
     },
   });
   assert.equal(failed.status, 'failed');
   assert.deepEqual(failCalls, ['transition:open:claim', 'transition:open:clear']);
+
+  // 2b. Uncertain transport failure (timeout/disconnect) KEEPS claim so reconciler resolves it
+  const uncertainCalls: string[] = [];
+  const uncertain = await executePlanCardReply({
+    entry,
+    target,
+    commandId: 'cmd-u1',
+    replyText: 'Canary',
+    summary: 'Canary',
+    transition: async (input) => {
+      uncertainCalls.push(
+        `transition:${input.receiptStatus}:${input.pendingCommand === null ? 'clear' : 'claim'}`,
+      );
+    },
+    send: async () => {
+      throw new Error('Request native.session.send timed out after 30000ms');
+    },
+  });
+  assert.equal(uncertain.status, 'queued');
+  if (uncertain.status === 'queued') assert.equal(uncertain.commandId, 'cmd-u1');
+  assert.deepEqual(uncertainCalls, ['transition:open:claim']);
 
   // 3. Receipt persistence error after delivery keeps status='submitted' (never invites duplicate send)
   let step = 0;
@@ -443,4 +473,72 @@ test('executePlanCardReply claims revision before send, keeps queued replies pen
   });
   assert.equal(receiptErr.status, 'submitted');
   assert.match(receiptErr.error ?? '', /Reply delivered.*receipt failed/);
+
+  // 4. Visual card annotation tracks pendingCommand with keepOpenOnSubmit=true and keeps card open
+  const visualEntry = {
+    ...entry,
+    card: {
+      ...entry.card,
+      id: 'vis-1',
+      card: {
+        version: 1 as const,
+        kind: 'visual' as const,
+        title: 'Pipeline',
+        html: '<div>ok</div>',
+        annotatable: true,
+      },
+    },
+  };
+  const visualTransitions: Array<{
+    status: string;
+    keepOpen?: boolean;
+    cleared: boolean;
+  }> = [];
+  const visualQueued = await executePlanCardReply({
+    entry: visualEntry,
+    target,
+    commandId: 'cmd-v1',
+    replyText: 'Annotation note',
+    summary: 'Annotation note',
+    transition: async (input) => {
+      visualTransitions.push({
+        status: input.receiptStatus,
+        keepOpen: input.pendingCommand ? input.pendingCommand.keepOpenOnSubmit : undefined,
+        cleared: input.pendingCommand === null,
+      });
+    },
+    send: async (input) => ({
+      commandId: input.commandId,
+      queued: true,
+      submitted: false,
+      accepted: false,
+    }),
+  });
+  assert.equal(visualQueued.status, 'queued');
+  assert.deepEqual(visualTransitions, [{ status: 'open', keepOpen: true, cleared: false }]);
+
+  const visualImmediateTransitions: Array<{ status: string; cleared: boolean }> = [];
+  const visualSubmitted = await executePlanCardReply({
+    entry: visualEntry,
+    target,
+    commandId: 'cmd-v2',
+    replyText: 'Annotation note 2',
+    summary: 'Annotation note 2',
+    transition: async (input) => {
+      visualImmediateTransitions.push({
+        status: input.receiptStatus,
+        cleared: input.pendingCommand === null,
+      });
+    },
+    send: async (input) => ({
+      commandId: input.commandId,
+      submitted: true,
+      accepted: true,
+    }),
+  });
+  assert.equal(visualSubmitted.status, 'submitted');
+  assert.deepEqual(visualImmediateTransitions, [
+    { status: 'open', cleared: false },
+    { status: 'open', cleared: true },
+  ]);
 });
