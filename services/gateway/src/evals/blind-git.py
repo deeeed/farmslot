@@ -2052,25 +2052,46 @@ def restore_locked(spec):
                     repo, 'ls-tree', '-r', '--name-only', '-z', state['originalHead'], git_dir=original_git,
                 ).stdout.split(b'\0') if p
             }
-            proof_tracked = {
-                os.fsdecode(p) for p in git(
-                    repo, 'ls-tree', '-r', '--name-only', '-z', head,
-                ).stdout.split(b'\0') if p
+            index_tracked = {
+                os.fsdecode(p) for p in git(repo, 'ls-files', '-z').stdout.split(b'\0') if p
             }
             colliding = set()
-            for rel in sorted(original_tracked - proof_tracked):
-                target = repo / rel
-                if os.path.lexists(target):
-                    if target.is_dir() and not target.is_symlink():
-                        for entry in sorted(target.rglob('*')):
-                            if entry.is_symlink() or not entry.is_dir():
-                                colliding.add(os.fsdecode(entry.relative_to(repo)))
-                    else:
-                        colliding.add(rel)
+            for rel in sorted(original_tracked - index_tracked):
+                blocked_by_ancestor = False
                 for parent in parent_paths(rel):
                     ancestor = repo / parent
-                    if os.path.lexists(ancestor) and (ancestor.is_symlink() or not ancestor.is_dir()):
-                        colliding.add(parent)
+                    if not os.path.lexists(ancestor):
+                        blocked_by_ancestor = True
+                        break
+                    if ancestor.is_symlink() or not ancestor.is_dir():
+                        if parent not in index_tracked:
+                            colliding.add(parent)
+                        blocked_by_ancestor = True
+                        break
+                if blocked_by_ancestor:
+                    continue
+                target = repo / rel
+                if not os.path.lexists(target):
+                    continue
+                if target.is_dir() and not target.is_symlink():
+                    for root_dir, dir_names, file_names in os.walk(target, followlinks=False):
+                        root_path = Path(root_dir)
+                        kept_dirs = []
+                        for name in sorted(dir_names):
+                            child = root_path / name
+                            child_rel = os.fsdecode(child.relative_to(repo))
+                            if child.is_symlink():
+                                if child_rel not in index_tracked:
+                                    colliding.add(child_rel)
+                            else:
+                                kept_dirs.append(name)
+                        dir_names[:] = kept_dirs
+                        for name in sorted(file_names):
+                            child_rel = os.fsdecode((root_path / name).relative_to(repo))
+                            if child_rel not in index_tracked:
+                                colliding.add(child_rel)
+                elif rel not in index_tracked:
+                    colliding.add(rel)
             colliding_untracked = sorted(colliding)
             if head != scrubbed['scrubbedHeadSha'] or staged_dirty or unstaged_dirty or colliding_untracked:
                 # Preserve unexpected worker edits/commits and colliding untracked files without polluting original .git.

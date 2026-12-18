@@ -228,7 +228,10 @@ test('qa-input writes effective scrubbed commits into TASK.md and inputs/qa.json
             path: 'scope.head',
             title: 'Head',
             type: 'select',
-            options: [{ value: baseFixture.source.headSha, title: 'Implementation' }],
+            options: [
+              { value: baseFixture.source.headSha, title: 'Implementation' },
+              { value: baseFixture.source.headSha.slice(0, 7), title: 'Implementation short' },
+            ],
           },
         ],
       },
@@ -286,6 +289,8 @@ test('qa-input writes effective scrubbed commits into TASK.md and inputs/qa.json
   const expectedQa = workerQaSelection(proof.qa, proof);
   assert.deepEqual(qaJson.source, effective);
   assert.deepEqual(qaJson.profile, expectedQa.profile);
+  assert.equal(qaJson.profile.input_fields[0].options.length, 1);
+  assert.equal(qaJson.profile.input_fields[0].options[0].value, effective.headSha);
   assert.deepEqual(qaJson.inputs, expectedQa.inputs);
   assert.deepEqual(qaJson.proof, workerProofInput(proof));
   assert.equal(qaJson.proof.source.baseSha, effective.baseSha);

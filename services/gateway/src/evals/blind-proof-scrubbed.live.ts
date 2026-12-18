@@ -298,9 +298,13 @@ test('scrubbed restore preserves dirty tracked edits in capsule and returns igno
   cleanups.push(() => {
     if (!restored) succeeds(blindGit('restore', spec));
   });
-  // Simulate an unexpected worker tracked edit AND a colliding untracked file at orig-only.txt.
+  // Simulate an unexpected worker tracked edit, a colliding ignored file at orig-only.txt,
+  // and a staged deletion of a shared tracked file replaced by a directory with an untracked file.
   writeFileSync(path.join(repo, 'value.txt'), 'unexpected-worker-edit\n');
   writeFileSync(path.join(repo, 'orig-only.txt'), 'worker-untracked-collision\n');
+  git('rm', '-q', '.prettierignore');
+  mkdirSync(path.join(repo, '.prettierignore'));
+  writeFileSync(path.join(repo, '.prettierignore/nested.txt'), 'staged-delete-dir-file\n');
   const receipt = JSON.parse(succeeds(blindGit('restore', spec)).stdout);
   restored = true;
   assert.equal(receipt.status, 'restored');
@@ -308,6 +312,7 @@ test('scrubbed restore preserves dirty tracked edits in capsule and returns igno
   assert.equal(readFileSync(path.join(repo, '.git/ORIG_HEAD'), 'utf8').trim(), sentinelOrigHead);
   assert.equal(readFileSync(path.join(repo, 'value.txt'), 'utf8'), 'before\n');
   assert.equal(readFileSync(path.join(repo, 'orig-only.txt'), 'utf8'), 'original-tracked\n');
+  assert.equal(readFileSync(path.join(repo, '.prettierignore'), 'utf8'), 'dist/\n');
   assert.equal(
     readFileSync(path.join(repo, 'local-note.txt'), 'utf8'),
     'operator-local-ignored-bytes\n',
@@ -319,6 +324,13 @@ test('scrubbed restore preserves dirty tracked edits in capsule and returns igno
   assert.equal(
     readFileSync(path.join(spec.capsule, 'proof-dirty-work/untracked/orig-only.txt'), 'utf8'),
     'worker-untracked-collision\n',
+  );
+  assert.equal(
+    readFileSync(
+      path.join(spec.capsule, 'proof-dirty-work/untracked/.prettierignore/nested.txt'),
+      'utf8',
+    ),
+    'staged-delete-dir-file\n',
   );
   assert.equal(existsSync(path.join(spec.capsule, 'candidate.git')), true);
   assert.notEqual(

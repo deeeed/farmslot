@@ -160,17 +160,18 @@ export function workerQaSelection(
       ...(qa.profile.inputs ? { inputs: scrubQaInputsMap(qa.profile.inputs, source) } : {}),
       ...(qa.profile.input_fields
         ? {
-            input_fields: qa.profile.input_fields.map((field) =>
-              field.options
-                ? {
-                    ...field,
-                    options: field.options.map((opt) => ({
-                      ...opt,
-                      value: scrubCommitRefString(opt.value, source),
-                    })),
-                  }
-                : field,
-            ),
+            input_fields: qa.profile.input_fields.map((field) => {
+              if (!field.options) return field;
+              const seen = new Set<string>();
+              const options = [];
+              for (const opt of field.options) {
+                const value = scrubCommitRefString(opt.value, source);
+                if (seen.has(value)) continue;
+                seen.add(value);
+                options.push({ ...opt, value });
+              }
+              return { ...field, options };
+            }),
           }
         : {}),
     },
