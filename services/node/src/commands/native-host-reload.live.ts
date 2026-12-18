@@ -2,12 +2,13 @@
 // service keys deploy-node.sh ships leaves a busy detached native host running on the same PIDs;
 // the turn finishes through the new daemon, which then refreshes the older host once it is idle.
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
 import {
   setup,
@@ -17,6 +18,21 @@ import {
 import { RUNTIME_VERSION } from '@farmslot/agent-runtime/version';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const execFileAsync = promisify(execFile);
+/** launchctl and pgrep report "nothing there" through their exit code: return it with stdout. */
+const exec = (file: string, args: string[]) =>
+  execFileAsync(file, args, { encoding: 'utf8' }).then(
+    ({ stdout }) => ({ code: 0, stdout }),
+    (error: { code?: number; stdout?: string }) => ({
+      code: error.code ?? 1,
+      stdout: error.stdout ?? '',
+    }),
+  );
+const mustExec = async (file: string, args: string[]) => {
+  const result = await exec(file, args);
+  assert.equal(result.code, 0, `${file} ${args.join(' ')} exited ${result.code}`);
+  return result.stdout;
+};
 const nodeDir = path.resolve(here, '../..');
 const deployScript = path.resolve(nodeDir, '../../scripts/deploy-node.sh');
 
@@ -67,7 +83,8 @@ test(
     const domain = `gui/${process.getuid?.()}`;
     const plist = path.join(fixture.cwd, `${label}.plist`);
     t.after(async () => {
-      spawnSync('launchctl', ['bootout', `${domain}/${label}`]);
+      // Already gone when the test passed: its exit code is the only answer bootout gives.
+      await exec('launchctl', ['bootout', `${domain}/${label}`]);
       await stopNativeStack({ ...fixture, root: hostRoot });
       fixture.restore();
     });
@@ -101,7 +118,7 @@ ${keys}<key>StandardOutPath</key><string>${path.join(fixture.cwd, 'daemon.log')}
       });
       return state!;
     };
-    execFileSync('launchctl', ['bootstrap', domain, plist]);
+    await mustExec('launchctl', ['bootstrap', domain, plist]);
     const first = await daemon();
     const route = (port: number, method: string, params: Record<string, unknown>) =>
       call(port, '/route', { method, params });
@@ -126,7 +143,7 @@ ${keys}<key>StandardOutPath</key><string>${path.join(fixture.cwd, 'daemon.log')}
     assert.notEqual(await sessionState(first.port, session.id), 'idle');
     const hostFile = path.join(hostRoot, 'host.json');
     const host = JSON.parse(readFileSync(hostFile, 'utf8')) as Record<string, unknown>;
-    const stack = (spawnSync('pgrep', ['-f', hostRoot], { encoding: 'utf8' }).stdout ?? '')
+    const stack = (await exec('pgrep', ['-f', hostRoot])).stdout
       .split('\n')
       .filter(Boolean)
       .map(Number);
@@ -138,7 +155,7 @@ ${keys}<key>StandardOutPath</key><string>${path.join(fixture.cwd, 'daemon.log')}
       JSON.stringify({ ...host, runtimeVersion: '0.0.0', protocolVersion: 0 }),
     );
 
-    execFileSync('launchctl', ['kickstart', '-k', `${domain}/${label}`]);
+    await mustExec('launchctl', ['kickstart', '-k', `${domain}/${label}`]);
     const second = await daemon(first.pid);
     assert.equal(alive(first.pid), false, 'the previous daemon exited');
     for (const pid of stack)

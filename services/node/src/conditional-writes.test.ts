@@ -108,6 +108,9 @@ test('the daemon advertises conditional writes and answers a refused write with 
       NativeNodeSessions: class {
         async prepareRuntime() {}
         declaration = undefined;
+        registration() {
+          return { nativeSessions: undefined, nativeHost: undefined };
+        }
         async startObservation() {}
         stopObservation() {}
         dispose() {}

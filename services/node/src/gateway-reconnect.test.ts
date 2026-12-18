@@ -100,6 +100,9 @@ test('daemon bounds transient reconnects, registers once and preserves auth refu
       NativeNodeSessions: class {
         async prepareRuntime() {}
         declaration = undefined;
+        registration() {
+          return { nativeSessions: undefined, nativeHost: undefined };
+        }
         async startObservation() {}
         stopObservation() {}
         dispose() {}
