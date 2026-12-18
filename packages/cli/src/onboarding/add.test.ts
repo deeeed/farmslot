@@ -32,12 +32,6 @@ import {
   resolvePackSource,
   syncPackProjects,
 } from './add.js';
-import {
-  buildGitClonePlan,
-  packCloneTarget,
-  runGitClone,
-  slotCloneTarget,
-} from './clone-progress.js';
 import type { PackJson, PackProject } from './pack.js';
 import type { PoolConfig } from './pool-config.js';
 import { type Workspace, workspaceAt, type WorkspaceState } from './workspace.js';
@@ -1288,74 +1282,6 @@ test('projectAdd clones blobless instead of borrowing from a shallow --reference
   );
   assert.equal(git('-C', slotRepo, 'rev-parse', '--is-shallow-repository'), 'false');
   assert.equal(readFileSync(join(slotRepo, 'tracked.txt'), 'utf-8'), 'rev 2\n');
-});
-
-test('runGitClone gates --progress on TTY while always emitting pre-clone status for inherit stdio and staying --quiet otherwise', () => {
-  const target = slotCloneTarget(
-    'https://token:ghp_SecretTokenNeverLog@example.test/repo.git',
-    '/tmp/dest',
-  );
-  const ttyEvents: string[] = [];
-  runGitClone(
-    'inherit',
-    target,
-    '/',
-    (cmd, args, opts) => {
-      ttyEvents.push(`exec:${cmd}:${args.join(' ')}:${String(opts.stdio)}`);
-    },
-    (msg) => {
-      ttyEvents.push(`info:${msg}`);
-    },
-    true,
-  );
-  assert.deepEqual(ttyEvents, [
-    'info:cloning repo into /tmp/dest (blobless)',
-    'exec:git:clone --progress --filter=blob:none https://token:ghp_SecretTokenNeverLog@example.test/repo.git /tmp/dest:inherit',
-  ]);
-  assert.equal(ttyEvents[0]?.includes('ghp_SecretTokenNeverLog'), false);
-
-  const nonTtyEvents: string[] = [];
-  runGitClone(
-    'inherit',
-    target,
-    '/',
-    (cmd, args, opts) => {
-      nonTtyEvents.push(`exec:${cmd}:${args.join(' ')}:${String(opts.stdio)}`);
-    },
-    (msg) => {
-      nonTtyEvents.push(`info:${msg}`);
-    },
-    false,
-  );
-  assert.deepEqual(nonTtyEvents, [
-    'info:cloning repo into /tmp/dest (blobless)',
-    'exec:git:clone --quiet --filter=blob:none https://token:ghp_SecretTokenNeverLog@example.test/repo.git /tmp/dest:inherit',
-  ]);
-  assert.equal(
-    packCloneTarget('https://token:ghp_SecretTokenNeverLog@example.test/pack.git', '/tmp/pack')
-      .statusLine,
-    'cloning pack into /tmp/pack',
-  );
-
-  for (const isTty of [true, false]) {
-    const quietEvents: string[] = [];
-    runGitClone(
-      [0, 2, 2],
-      packCloneTarget('https://example.com/pack.git', '/tmp/pack'),
-      '/tmp',
-      (cmd, args) => {
-        quietEvents.push(`exec:${cmd}:${args.join(' ')}`);
-      },
-      (msg) => {
-        quietEvents.push(`info:${msg}`);
-      },
-      isTty,
-    );
-    assert.deepEqual(quietEvents, [
-      'exec:git:clone --quiet https://example.com/pack.git /tmp/pack',
-    ]);
-    assert.equal(buildGitClonePlan([0, 2, 2], target, isTty).statusLine, undefined);
-  }
 });
 
 function createCloneProgressFixture(t: test.TestContext) {

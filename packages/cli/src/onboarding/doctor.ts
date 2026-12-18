@@ -81,8 +81,6 @@ export interface DoctorReport {
   readiness: ReadinessReport;
 }
 
-const oneCheck = (title: string, check: DoctorCheck): DoctorSection => ({ title, checks: [check] });
-
 /** Fix command first, then guidance: doctor prints the hint as the fix line. */
 export function readinessHint(check: ReadinessCheck): string | undefined {
   if (check.fix && check.hint) return `${check.fix}  (${check.hint})`;
@@ -91,11 +89,16 @@ export function readinessHint(check: ReadinessCheck): string | undefined {
 
 export function readinessSection(report: ReadinessReport): DoctorSection {
   if (report.projects.length === 0) {
-    return oneCheck('Readiness', {
-      name: 'pack requires',
-      ok: true,
-      detail: `no project in ${report.projectsDir} declares requires`,
-    });
+    return {
+      title: 'Readiness',
+      checks: [
+        {
+          name: 'pack requires',
+          ok: true,
+          detail: `no project in ${report.projectsDir} declares requires`,
+        },
+      ],
+    };
   }
   return {
     title: 'Readiness',
@@ -162,13 +165,18 @@ function workspaceSection(ws: Workspace | null): {
     // Plain dev checkout / legacy machine: prereq + runner health still matters,
     // a missing workspace is advice, not breakage.
     return {
-      section: oneCheck('Workspace', {
-        name: 'workspace',
-        ok: true,
-        warn: true,
-        detail: 'no workspace found (dev checkout mode)',
-        hint: 'set FARMSLOT_WORKSPACE or run install.sh',
-      }),
+      section: {
+        title: 'Workspace',
+        checks: [
+          {
+            name: 'workspace',
+            ok: true,
+            warn: true,
+            detail: 'no workspace found (dev checkout mode)',
+            hint: 'set FARMSLOT_WORKSPACE or run install.sh',
+          },
+        ],
+      },
       state: null,
     };
   }
@@ -222,6 +230,8 @@ function workspaceSection(ws: Workspace | null): {
   });
   return { section: { title: 'Workspace', checks }, state };
 }
+
+const oneCheck = (title: string, check: DoctorCheck): DoctorSection => ({ title, checks: [check] });
 
 export function poolSection(ws: Workspace | null, state: WorkspaceState | null): DoctorSection {
   if (!ws || !state) {
@@ -290,11 +300,12 @@ function packSection(ws: Workspace | null, state: WorkspaceState | null): Doctor
   }
   const names = Object.keys(state.packs);
   if (names.length === 0) {
-    return oneCheck('Packs', {
-      name: 'packs',
-      ok: true,
-      detail: 'none registered (farmslot project add <pack>)',
-    });
+    return {
+      title: 'Packs',
+      checks: [
+        { name: 'packs', ok: true, detail: 'none registered (farmslot project add <pack>)' },
+      ],
+    };
   }
   const checks: DoctorCheck[] = [];
   const poolPath = resolve(ws.farmslotDir, state.pool_file);
@@ -410,50 +421,33 @@ function cliSection(ws: Workspace | null, state: WorkspaceState | null): DoctorS
   return { title: 'CLI', checks };
 }
 
-function truthyFlag(value?: string): boolean {
-  const trimmed = value?.trim();
-  return Boolean(trimmed && !/^(?:0|false)$/i.test(trimmed));
-}
-const isRemoteUrl = (raw?: string): boolean =>
-  Boolean(raw && URL.canParse(raw) && !isLoopbackHost(new URL(raw).hostname));
-
-function remoteGatewaySkipReason(
-  env: NodeJS.ProcessEnv,
-  homeEnv: NodeJS.ProcessEnv,
-): string | null {
-  const envUrl = resolveEnvGatewayUrl(env);
-  if (envUrl) return isRemoteUrl(envUrl.url) ? `remote gateway via ${envUrl.name}` : null;
-  try {
-    const profiles = loadProfiles(profilesPath(homeEnv));
-    const active = profiles.active;
-    return active && isRemoteUrl(profiles.gateways[active]?.url)
-      ? `remote gateway profile '${active}'`
-      : null;
-  } catch {
-    // Corrupt gateways.json is reported as a failure by gatewaySection().
-    return null;
-  }
-}
-
 function prodRuntimeSkipReasons(
   home: string,
-  hasLocalGatewayService: boolean,
+  hasLocalService: boolean,
   env: NodeJS.ProcessEnv,
 ): { runtime: string | null; ui: string | null } {
-  if (truthyFlag(env.FARMSLOT_MINIMAL))
-    return { runtime: 'FARMSLOT_MINIMAL', ui: 'FARMSLOT_MINIMAL' };
-  const hostedCc = truthyFlag(env.FARMSLOT_HOSTED_CC) ? 'hosted Command Center mode' : null;
+  // Match install.sh (`[ -n "${FARMSLOT_MINIMAL:-}" ]`) — non-empty value skips local builds.
+  if (env.FARMSLOT_MINIMAL) return { runtime: 'FARMSLOT_MINIMAL', ui: 'FARMSLOT_MINIMAL' };
+  if (hasLocalService) return { runtime: null, ui: null };
+  const isRemote = (raw?: string) =>
+    Boolean(raw && URL.canParse(raw) && !isLoopbackHost(new URL(raw).hostname));
   const homeEnv: NodeJS.ProcessEnv = { ...env, FARMSLOT_HOME: home };
-  const runtime = hasLocalGatewayService
-    ? null
-    : (hostedCc ?? remoteGatewaySkipReason(env, homeEnv));
-  const ui =
-    hostedCc ??
-    runtime ??
-    (resolveGatewayTls(DEFAULT_GATEWAY_PORT, DEFAULT_GATEWAY_PORT + 1, homeEnv)
-      ? 'hosted Command Center via TLS'
-      : null);
-  return { runtime, ui };
+  const envUrl = resolveEnvGatewayUrl(env);
+  let runtime: string | null =
+    envUrl && isRemote(envUrl.url) ? `remote gateway via ${envUrl.name}` : null;
+  if (!envUrl) {
+    try {
+      const { active, gateways } = loadProfiles(profilesPath(homeEnv));
+      if (active && isRemote(gateways[active]?.url)) runtime = `remote gateway profile '${active}'`;
+    } catch {
+      // Corrupt gateways.json is reported as a failure by gatewaySection().
+      runtime = null;
+    }
+  }
+  const tlsHosted = resolveGatewayTls(DEFAULT_GATEWAY_PORT, DEFAULT_GATEWAY_PORT + 1, homeEnv)
+    ? 'hosted Command Center via TLS'
+    : null;
+  return { runtime, ui: runtime ?? tlsHosted };
 }
 
 function buildCheck(
@@ -469,18 +463,11 @@ function buildCheck(
   if (state === 'current') return [{ name, ok: true, detail: `${path} (current)` }];
   if (state === 'missing' && skipMissingReason)
     return [{ name, ok: true, detail: `skipped (${skipMissingReason})` }];
-  return [
-    {
-      name,
-      ok: true,
-      warn: true,
-      detail: state === 'stale' ? `${path} is older than its sources` : `${path} not built`,
-      hint,
-    },
-  ];
+  const detail = state === 'stale' ? `${path} is older than its sources` : `${path} not built`;
+  return [{ name, ok: true, warn: true, detail, hint }];
 }
 
-/** Compiled ("prod") runtime and launchd gateway service health; skips missing builds in packaged/minimal/hosted/remote modes. */
+/** Compiled ("prod") runtime and launchd gateway service health; skips missing builds in packaged/minimal/remote/hosted-TLS modes. */
 export async function prodRuntimeSection(
   root: string,
   home: string,
@@ -703,12 +690,17 @@ async function gatewaySection(): Promise<DoctorSection> {
   try {
     profiles = loadProfiles();
   } catch (err) {
-    return oneCheck('Gateways', {
-      name: 'profile store',
-      ok: false,
-      detail: err instanceof Error ? err.message : String(err),
-      hint: `fix or remove ${profilesPath()}`,
-    });
+    return {
+      title: 'Gateways',
+      checks: [
+        {
+          name: 'profile store',
+          ok: false,
+          detail: err instanceof Error ? err.message : String(err),
+          hint: `fix or remove ${profilesPath()}`,
+        },
+      ],
+    };
   }
   const names = Object.keys(profiles.gateways);
   if (names.length === 0) {
@@ -877,12 +869,17 @@ export function githubAccountsSection(
     routing = readLocalGitHubAccountRouting({ env });
   } catch (err) {
     const filePath = githubAccountsRoutingPath(env);
-    return oneCheck('GitHub accounts', {
-      name: 'owner-to-account mapping',
-      ok: false,
-      detail: err instanceof GitHubAccountRoutingError ? err.message : String(err),
-      hint: `fix or remove ${filePath} (and check ${GITHUB_ACCOUNTS_BY_OWNER_ENV})`,
-    });
+    return {
+      title: 'GitHub accounts',
+      checks: [
+        {
+          name: 'owner-to-account mapping',
+          ok: false,
+          detail: err instanceof GitHubAccountRoutingError ? err.message : String(err),
+          hint: `fix or remove ${filePath} (and check ${GITHUB_ACCOUNTS_BY_OWNER_ENV})`,
+        },
+      ],
+    };
   }
 
   const projectOwners = scanProjectGitHubOwners(projectsDir);

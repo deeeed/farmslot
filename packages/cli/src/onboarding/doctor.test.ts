@@ -409,7 +409,7 @@ test('doctor keeps source-build checks for services present while omitting absen
   assert.equal(byName.has('Command Center UI'), false);
 });
 
-test('doctor suppresses "not built" warnings in FARMSLOT_MINIMAL, hosted-CC, and remote-gateway modes even with monorepo sources on disk', async (t) => {
+test('doctor suppresses "not built" warnings in FARMSLOT_MINIMAL, remote-gateway, and non-service TLS modes even with monorepo sources on disk', async (t) => {
   const checkout = fixtureCheckout(t);
   const home = join(checkout.root, 'home');
   mkdirSync(home, { recursive: true });
@@ -422,35 +422,30 @@ test('doctor suppresses "not built" warnings in FARMSLOT_MINIMAL, hosted-CC, and
       ]),
     );
 
-  // 1. FARMSLOT_MINIMAL=1 replaces all three "not built" warnings with [OK] informational checks.
-  const minimal = await byName({ FARMSLOT_MINIMAL: '1' });
-  for (const name of ['compiled gateway', 'compiled node', 'Command Center UI']) {
-    const check = minimal.get(name)!;
-    assert.equal(check.ok, true, name);
-    assert.equal(check.warn, undefined, name);
-    assert.equal(check.hint, undefined, name);
-    assert.match(String(check.detail), /skipped \(FARMSLOT_MINIMAL\)/, name);
-    assert.doesNotMatch(String(check.detail), /not built/, name);
+  // 1. Any non-empty FARMSLOT_MINIMAL matches install.sh (`[ -n "${FARMSLOT_MINIMAL:-}" ]`)
+  // and replaces all three "not built" warnings with [OK] informational checks.
+  for (const val of ['1', '0', 'false']) {
+    const minimal = await byName({ FARMSLOT_MINIMAL: val });
+    for (const name of ['compiled gateway', 'compiled node', 'Command Center UI']) {
+      const check = minimal.get(name)!;
+      assert.equal(check.ok, true, `${name} with FARMSLOT_MINIMAL=${val}`);
+      assert.equal(check.warn, undefined, `${name} with FARMSLOT_MINIMAL=${val}`);
+      assert.equal(check.hint, undefined, `${name} with FARMSLOT_MINIMAL=${val}`);
+      assert.match(String(check.detail), /skipped \(FARMSLOT_MINIMAL\)/, name);
+      assert.doesNotMatch(String(check.detail), /not built/, name);
+    }
   }
 
-  // Explicit falsey FARMSLOT_MINIMAL=0 / false keeps genuine local-source "not built" warnings.
-  for (const val of ['0', 'false']) {
-    const nonMinimal = await byName({ FARMSLOT_MINIMAL: val });
+  // Unset or empty FARMSLOT_MINIMAL keeps genuine local-source "not built" warnings.
+  for (const env of [{}, { FARMSLOT_MINIMAL: '' }]) {
+    const nonMinimal = await byName(env);
     for (const name of ['compiled gateway', 'compiled node', 'Command Center UI']) {
-      assert.equal(nonMinimal.get(name)?.warn, true, `${name} with FARMSLOT_MINIMAL=${val}`);
+      assert.equal(nonMinimal.get(name)?.warn, true, name);
       assert.match(String(nonMinimal.get(name)?.detail), /not built/);
     }
   }
 
-  // 2. FARMSLOT_HOSTED_CC=1 suppresses "not built" when no local launchd gateway service is installed.
-  const hostedEnv = await byName({ FARMSLOT_HOSTED_CC: '1' });
-  for (const name of ['compiled gateway', 'compiled node', 'Command Center UI']) {
-    assert.equal(hostedEnv.get(name)?.ok, true, name);
-    assert.equal(hostedEnv.get(name)?.warn, undefined, name);
-    assert.match(String(hostedEnv.get(name)?.detail), /hosted Command Center mode/, name);
-  }
-
-  // 3. Remote FARMSLOT_URL suppresses "not built"; loopback FARMSLOT_URL keeps local warnings.
+  // 2. Remote FARMSLOT_URL suppresses "not built"; loopback FARMSLOT_URL keeps local warnings.
   const remoteEnv = await byName({ FARMSLOT_URL: 'wss://gateway.team.example:7778/ws' });
   for (const name of ['compiled gateway', 'compiled node', 'Command Center UI']) {
     assert.equal(remoteEnv.get(name)?.warn, undefined, name);
@@ -462,7 +457,7 @@ test('doctor suppresses "not built" warnings in FARMSLOT_MINIMAL, hosted-CC, and
     assert.match(String(loopbackEnv.get(name)?.detail), /not built/, name);
   }
 
-  // 4. Active remote profile in gateways.json suppresses "not built"; active loopback profile does not.
+  // 3. Active remote profile in gateways.json suppresses "not built"; active loopback profile does not.
   const gatewaysPath = join(home, 'gateways.json');
   writeFileSync(
     gatewaysPath,
@@ -507,8 +502,8 @@ test('doctor suppresses "not built" warnings in FARMSLOT_MINIMAL, hosted-CC, and
   assert.equal(corruptProfile.get('compiled gateway')?.warn, true);
   rmSync(gatewaysPath);
 
-  // 5. Provisioned TLS certs skip local Command Center UI "not built" (hosted CC over wss://)
-  // while keeping local compiled gateway/node checks active.
+  // 4. Provisioned TLS certs skip local Command Center UI "not built" when no local launchd
+  // gateway service is installed, while keeping local compiled gateway/node checks active.
   mkdirSync(join(home, 'certs'), { recursive: true });
   writeFileSync(join(home, 'certs', 'farmslot-local.pem'), 'cert\n');
   writeFileSync(join(home, 'certs', 'farmslot-local-key.pem'), 'key\n');
@@ -519,10 +514,34 @@ test('doctor suppresses "not built" warnings in FARMSLOT_MINIMAL, hosted-CC, and
   assert.equal(tlsHosted.get('compiled gateway')?.warn, true);
   assert.match(String(tlsHosted.get('compiled gateway')?.detail), /not built/);
   assert.equal(tlsHosted.get('compiled node')?.warn, true);
+
+  // 5. Once a local launchd gateway service is installed, neither TLS certs nor remote profiles
+  // hide missing local UI or compiled-service builds (only explicit FARMSLOT_MINIMAL does).
+  checkout.build('gateway');
+  const service = new GatewayService(launchd.host, 'prod', home);
+  await service.install({
+    instance: 'prod',
+    root: checkout.root,
+    home,
+    port: 7796,
+    host: '127.0.0.1',
+    nodeBinary: process.execPath,
+  });
+  const withLocalService = await byName({ FARMSLOT_URL: 'wss://gateway.team.example:7778/ws' });
+  assert.match(String(withLocalService.get('compiled gateway')?.detail), /\(current\)$/);
+  for (const name of ['compiled node', 'Command Center UI']) {
+    assert.equal(withLocalService.get(name)?.warn, true, `${name} with installed local service`);
+    assert.match(String(withLocalService.get(name)?.detail), /not built/, name);
+  }
+  const minimalWithService = await byName({ FARMSLOT_MINIMAL: '1' });
+  for (const name of ['compiled node', 'Command Center UI']) {
+    assert.equal(minimalWithService.get(name)?.warn, undefined, name);
+    assert.match(String(minimalWithService.get(name)?.detail), /skipped \(FARMSLOT_MINIMAL\)/);
+  }
+  rmSync(service.plist, { force: true });
   rmSync(join(home, 'certs'), { recursive: true, force: true });
 
   // 6. Built-and-stale artifacts still warn under FARMSLOT_MINIMAL=1; built-and-current stay (current).
-  checkout.build('gateway');
   checkout.write('services/gateway/src/index.ts', 'export const stale = true;\n');
   checkout.build('node');
   const mixedMinimal = await byName({ FARMSLOT_MINIMAL: '1' });
