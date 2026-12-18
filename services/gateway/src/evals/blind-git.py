@@ -10,6 +10,7 @@ import shlex
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -1996,6 +1997,50 @@ def restore(spec):
         return restore_locked(spec)
 
 
+def allocate_backup_dest(dirty_dir, bucket, rel, retry_state):
+    parts = Path(rel).parts
+    if not parts or Path(rel).is_absolute() or any(p in ('', '.', '..') for p in parts):
+        raise RuntimeError(f'Blind trial backup path is invalid: {rel}')
+
+    def try_under(root):
+        if os.path.lexists(root):
+            if root.is_symlink() or not root.is_dir():
+                return None
+        else:
+            root.mkdir()
+        cur = root
+        for part in parts[:-1]:
+            cur = cur / part
+            if os.path.lexists(cur):
+                if cur.is_symlink() or not cur.is_dir():
+                    return None
+            else:
+                cur.mkdir()
+        dst = cur / parts[-1]
+        if os.path.lexists(dst):
+            return None
+        return dst
+
+    dst = try_under(dirty_dir / bucket)
+    if dst is not None:
+        return dst
+    while True:
+        if retry_state['dir'] is not None:
+            dst = try_under(retry_state['dir'] / bucket)
+            if dst is not None:
+                return dst
+        idx = retry_state['idx'] + 1
+        while True:
+            candidate = dirty_dir / f'retry-{idx}'
+            try:
+                candidate.mkdir()
+                retry_state['idx'] = idx
+                retry_state['dir'] = candidate
+                break
+            except FileExistsError:
+                idx += 1
+
+
 def restore_locked(spec):
     repo, capsule = Path(spec['repo']), Path(spec['capsule'])
     journal = capsule / 'state.json'
@@ -2055,9 +2100,6 @@ def restore_locked(spec):
             index_tracked = {
                 os.fsdecode(p) for p in git(repo, 'ls-files', '-z').stdout.split(b'\0') if p
             }
-            changed_from_index = {
-                os.fsdecode(p) for p in git(repo, 'diff', '--name-only', '-z', check=False).stdout.split(b'\0') if p
-            }
             repo_resolved = repo.resolve()
             submodule_rels = {
                 os.fsdecode(Path(m['worktree']).resolve().relative_to(repo_resolved))
@@ -2067,9 +2109,9 @@ def restore_locked(spec):
             in_submodule_rel = lambda rel_path: any(
                 rel_path == sub or rel_path.startswith(sub + '/') for sub in submodule_rels
             )
-            candidates = (original_tracked - index_tracked) | (original_tracked & changed_from_index)
+            dir_state = {}
             colliding = set()
-            for rel in sorted(candidates):
+            for rel in sorted(original_tracked):
                 if in_submodule_rel(rel):
                     continue
                 blocked_by_ancestor = False
@@ -2077,11 +2119,23 @@ def restore_locked(spec):
                     if in_submodule_rel(parent):
                         blocked_by_ancestor = True
                         break
-                    ancestor = repo / parent
-                    if not os.path.lexists(ancestor):
+                    cached = dir_state.get(parent)
+                    if cached is True:
+                        continue
+                    if cached is False:
                         blocked_by_ancestor = True
                         break
-                    if ancestor.is_symlink() or not ancestor.is_dir():
+                    ancestor = repo / parent
+                    try:
+                        st = os.lstat(ancestor)
+                    except (FileNotFoundError, NotADirectoryError):
+                        dir_state[parent] = False
+                        blocked_by_ancestor = True
+                        break
+                    if stat.S_ISDIR(st.st_mode):
+                        dir_state[parent] = True
+                    else:
+                        dir_state[parent] = False
                         if parent not in index_tracked:
                             colliding.add(parent)
                         blocked_by_ancestor = True
@@ -2089,9 +2143,11 @@ def restore_locked(spec):
                 if blocked_by_ancestor:
                     continue
                 target = repo / rel
-                if not os.path.lexists(target):
+                try:
+                    st = os.lstat(target)
+                except (FileNotFoundError, NotADirectoryError):
                     continue
-                if target.is_dir() and not target.is_symlink():
+                if stat.S_ISDIR(st.st_mode):
                     for root_dir, dir_names, file_names in os.walk(target, followlinks=False):
                         root_path = Path(root_dir)
                         kept_dirs = []
@@ -2116,14 +2172,21 @@ def restore_locked(spec):
             if head != scrubbed['scrubbedHeadSha'] or staged_dirty or unstaged_dirty or colliding_untracked:
                 # Preserve unexpected worker edits/commits and colliding untracked files without polluting original .git.
                 dirty_dir = capsule / 'proof-dirty-work'
-                dirty_dir.mkdir(parents=True, exist_ok=True)
-                (dirty_dir / 'head.txt').write_text(head + '\n')
-                (dirty_dir / 'worktree.diff').write_bytes(
-                    git(repo, 'diff', scrubbed['scrubbedHeadSha'], check=False).stdout
-                )
-                (dirty_dir / 'staged.diff').write_bytes(
-                    git(repo, 'diff', '--cached', scrubbed['scrubbedHeadSha'], check=False).stdout
-                )
+                if os.path.lexists(dirty_dir):
+                    if dirty_dir.is_symlink() or not dirty_dir.is_dir():
+                        raise RuntimeError('Blind trial dirty-work backup directory is invalid')
+                else:
+                    dirty_dir.mkdir()
+                for meta_name, meta_bytes in [
+                    ('head.txt', (head + '\n').encode()),
+                    ('worktree.diff', git(repo, 'diff', scrubbed['scrubbedHeadSha'], check=False).stdout),
+                    ('staged.diff', git(repo, 'diff', '--cached', scrubbed['scrubbedHeadSha'], check=False).stdout),
+                ]:
+                    meta_path = dirty_dir / meta_name
+                    if meta_path.is_symlink() or (os.path.lexists(meta_path) and meta_path.is_dir()):
+                        raise RuntimeError(f'Blind trial backup metadata path is invalid: {meta_name}')
+                    meta_path.write_bytes(meta_bytes)
+                retry_state = {'dir': None, 'idx': 0}
                 changed = git(repo, 'diff', '--name-only', '-z', scrubbed['scrubbedHeadSha'], check=False).stdout
                 for raw_path in changed.split(b'\0'):
                     if not raw_path:
@@ -2133,16 +2196,12 @@ def restore_locked(spec):
                         continue
                     src = repo / rel
                     if os.path.lexists(src) and (src.is_symlink() or not src.is_dir()):
-                        dst = dirty_dir / 'files' / rel
-                        dst.parent.mkdir(parents=True, exist_ok=True)
-                        if os.path.lexists(dst):
-                            shutil.rmtree(dst) if dst.is_dir() and not dst.is_symlink() else dst.unlink()
+                        dst = allocate_backup_dest(dirty_dir, 'files', rel, retry_state)
                         shutil.copy2(src, dst, follow_symlinks=False)
                 for rel in colliding_untracked:
                     src = repo / rel
                     if os.path.lexists(src):
-                        dst = dirty_dir / 'untracked' / rel
-                        dst.parent.mkdir(parents=True, exist_ok=True)
+                        dst = allocate_backup_dest(dirty_dir, 'untracked', rel, retry_state)
                         src.rename(dst)
                         parent = src.parent
                         while parent != repo:

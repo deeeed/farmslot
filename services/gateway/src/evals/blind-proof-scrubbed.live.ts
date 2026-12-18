@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import {
   appendFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   rmSync,
@@ -343,5 +344,71 @@ test('scrubbed restore preserves dirty tracked edits in capsule and returns igno
   assert.notEqual(
     spawnSync('git', ['-C', repo, 'cat-file', '-e', scrubbed.scrubbedHeadSha!], { env }).status,
     0,
+  );
+});
+
+test('scrubbed restore protects assume-unchanged directory collisions and rejects symlinked backup parents on retry', (t) => {
+  const { root, repo, git, spec, baseSha, cleanups } = proofFixture(t);
+  git('reset', '--hard', baseSha);
+  mkdirSync(path.join(repo, 'nested'), { recursive: true });
+  writeFileSync(path.join(repo, 'nested/edit.txt'), 'nested-before\n');
+  git('add', '.');
+  git('commit', '-qm', 'add nested file');
+  const origBase = git('rev-parse', 'HEAD');
+  writeFileSync(path.join(repo, 'nested/edit.txt'), 'nested-proof\n');
+  git('add', '.');
+  git('commit', '-qm', 'proof edit nested');
+  const realHead = git('rev-parse', 'HEAD');
+  const baseTreeSha = git('rev-parse', `${origBase}^{tree}`);
+  const headTreeSha = git('rev-parse', `${realHead}^{tree}`);
+  const diffSha256 = createHash('sha256')
+    .update(git('diff', `${origBase}..${realHead}`))
+    .digest('hex');
+  git('checkout', '-q', origBase);
+
+  const scrubbed = scrubbedProofSource(
+    { baseSha: origBase, headSha: realHead, treeSha: headTreeSha, diffSha256 },
+    baseTreeSha,
+  );
+  spec.baseSha = scrubbed.scrubbedHeadSha!;
+  spec.proof = scrubbed;
+  spec.referenceCommits = [realHead];
+
+  succeeds(blindGit('isolate', spec));
+  let restored = false;
+  cleanups.push(() => {
+    if (!restored) succeeds(blindGit('restore', spec));
+  });
+
+  // 1. Mark a tracked file assume-unchanged, then replace it with a directory holding an untracked file.
+  git('update-index', '--assume-unchanged', 'value.txt');
+  rmSync(path.join(repo, 'value.txt'));
+  mkdirSync(path.join(repo, 'value.txt'));
+  writeFileSync(path.join(repo, 'value.txt/kept.txt'), 'assume-unchanged-collision\n');
+
+  // 2. Simulate an interrupted prior restore leaving a symlink at proof-dirty-work/files/nested -> external dir.
+  const externalDir = path.join(root, 'external-target');
+  mkdirSync(externalDir, { recursive: true });
+  writeFileSync(path.join(externalDir, 'edit.txt'), 'external-untouched\n');
+  mkdirSync(path.join(spec.capsule, 'proof-dirty-work/files'), { recursive: true });
+  symlinkSync(externalDir, path.join(spec.capsule, 'proof-dirty-work/files/nested'));
+  writeFileSync(path.join(repo, 'nested/edit.txt'), 'worker-nested-edit\n');
+
+  const receipt = JSON.parse(succeeds(blindGit('restore', spec)).stdout);
+  restored = true;
+  assert.equal(receipt.status, 'restored');
+  assert.equal(readFileSync(path.join(repo, 'value.txt'), 'utf8'), 'before\n');
+  assert.equal(
+    readFileSync(path.join(spec.capsule, 'proof-dirty-work/untracked/value.txt/kept.txt'), 'utf8'),
+    'assume-unchanged-collision\n',
+  );
+  assert.equal(readFileSync(path.join(externalDir, 'edit.txt'), 'utf8'), 'external-untouched\n');
+  assert.equal(
+    lstatSync(path.join(spec.capsule, 'proof-dirty-work/files/nested')).isSymbolicLink(),
+    true,
+  );
+  assert.equal(
+    readFileSync(path.join(spec.capsule, 'proof-dirty-work/retry-1/files/nested/edit.txt'), 'utf8'),
+    'worker-nested-edit\n',
   );
 });
