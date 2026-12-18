@@ -779,3 +779,58 @@ test('the media route refuses PDFs over the preview cap with 413 on local and re
     assert.equal(await huge.text(), 'PDF exceeds 32 MB preview limit');
   }
 });
+
+test('gateway nativeWorkspaceChanges and nativeWorkspaceDiff support branch scope with merge-base and reject unsafe baseRef', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'gateway-branch-diff-'));
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  git('init', '-q', '-b', 'main');
+  await writeFile(path.join(root, 'stats.csv'), 'day,count\n1,10\n');
+  git('add', '.');
+  git(
+    '-c',
+    'user.name=Fixture',
+    '-c',
+    'user.email=fixture@example.test',
+    'commit',
+    '-q',
+    '-m',
+    'base',
+  );
+  git('checkout', '-q', '-b', 'feat/csv-update');
+  await writeFile(path.join(root, 'stats.csv'), 'day,count\n1,10\n2,25\n');
+  git('add', '.');
+  git(
+    '-c',
+    'user.name=Fixture',
+    '-c',
+    'user.email=fixture@example.test',
+    'commit',
+    '-q',
+    '-m',
+    'update csv',
+  );
+
+  const working = await nativeWorkspaceChanges(root);
+  assert.deepEqual(working.files, []);
+  assert.ok(working.availableBaseRefs?.includes('main'));
+
+  const branch = await nativeWorkspaceChanges(root, '.', { scope: 'branch', baseRef: 'main' });
+  assert.equal(branch.scope, 'branch');
+  assert.equal(branch.baseRef, 'main');
+  assert.deepEqual(branch.files, [{ path: 'stats.csv', status: 'M', additions: 1, deletions: 0 }]);
+
+  const branchDiff = await nativeWorkspaceDiff(root, 'stats.csv', {
+    scope: 'branch',
+    baseRef: 'main',
+  });
+  assert.match(branchDiff, /\+2,25/);
+
+  for (const unsafe of ['-upload-pack', '../main', 'main..HEAD', 'main ref']) {
+    await assert.rejects(
+      nativeWorkspaceChanges(root, '.', { scope: 'branch', baseRef: unsafe }),
+      /baseRef/,
+    );
+  }
+});

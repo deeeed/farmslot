@@ -1,11 +1,18 @@
 import {
+  type NativeWorkspaceDiffScope,
   type NativeWorkspaceReadResult,
   viewChoiceField,
   viewIntegerField,
+  viewListField,
   viewTextField,
 } from '@farmslot/protocol';
 
-import { buildEditorUrl, type EditorId } from '../../../utils/editor-links.js';
+import {
+  buildEditorUrl,
+  type EditorId,
+  getEditorOption,
+  isLocalEditorHost,
+} from '../../../utils/editor-links.js';
 import {
   clampNativeWorkspaceNavWidth,
   writeNativeWorkspaceNavWidth,
@@ -24,6 +31,19 @@ export const workspaceFields = {
     'rendered',
     'raw',
   ]),
+  diffScope: viewChoiceField<NativeWorkspaceDiffScope>('nativeDiffScope', 'working-tree', [
+    'working-tree',
+    'branch',
+  ]),
+  baseRef: viewTextField('nativeBaseRef'),
+  changesView: viewChoiceField<'tree' | 'flat'>('changesView', 'tree', ['tree', 'flat']),
+  changesClosed: viewListField('changesClosed'),
+  diffMode: viewChoiceField<'unified' | 'split'>('diffMode', 'unified', ['unified', 'split']),
+  diffFilter: viewChoiceField<'all' | 'modified' | 'untracked'>('diffFilter', 'all', [
+    'all',
+    'modified',
+    'untracked',
+  ]),
 };
 
 export interface WorkspaceBindingAccessors {
@@ -40,6 +60,18 @@ export interface WorkspaceBindingAccessors {
   setDisplay: (value: 'source' | 'diff') => void;
   getMarkdownView: () => 'rendered' | 'raw';
   setMarkdownView: (value: 'rendered' | 'raw') => void;
+  getDiffScope: () => NativeWorkspaceDiffScope;
+  setDiffScope: (value: NativeWorkspaceDiffScope) => void;
+  getBaseRef: () => string;
+  setBaseRef: (value: string) => void;
+  getChangesView: () => 'tree' | 'flat';
+  setChangesView: (value: 'tree' | 'flat') => void;
+  getCollapsedChangeDirs: () => readonly string[];
+  setCollapsedChangeDirs: (value: readonly string[]) => void;
+  getDiffLayout: () => 'unified' | 'split';
+  setDiffLayout: (value: 'unified' | 'split') => void;
+  getStatusFilter: () => 'all' | 'modified' | 'untracked';
+  setStatusFilter: (value: 'all' | 'modified' | 'untracked') => void;
 }
 
 export function createWorkspaceBindings(access: WorkspaceBindingAccessors): ViewStateBinding[] {
@@ -91,6 +123,68 @@ export function createWorkspaceBindings(access: WorkspaceBindingAccessors): View
           : access.getMarkdownView(),
       (value) => {
         if (!access.isDisabled()) access.setMarkdownView(value);
+      },
+    ),
+    viewBinding(
+      workspaceFields.diffScope,
+      () =>
+        access.isDisabled()
+          ? browserViewState.get(workspaceFields.diffScope)
+          : access.getDiffScope(),
+      (value) => {
+        if (!access.isDisabled()) access.setDiffScope(value);
+      },
+    ),
+    viewBinding(
+      workspaceFields.baseRef,
+      () =>
+        access.isDisabled()
+          ? browserViewState.get(workspaceFields.baseRef)
+          : access.getDiffScope() === 'branch'
+            ? access.getBaseRef()
+            : '',
+      (value) => {
+        if (!access.isDisabled()) access.setBaseRef(value);
+      },
+    ),
+    viewBinding(
+      workspaceFields.changesView,
+      () =>
+        access.isDisabled()
+          ? browserViewState.get(workspaceFields.changesView)
+          : access.getChangesView(),
+      (value) => {
+        if (!access.isDisabled()) access.setChangesView(value);
+      },
+    ),
+    viewBinding(
+      workspaceFields.changesClosed,
+      () =>
+        access.isDisabled()
+          ? browserViewState.get(workspaceFields.changesClosed)
+          : access.getCollapsedChangeDirs(),
+      (value) => {
+        if (!access.isDisabled()) access.setCollapsedChangeDirs(value);
+      },
+    ),
+    viewBinding(
+      workspaceFields.diffMode,
+      () =>
+        access.isDisabled()
+          ? browserViewState.get(workspaceFields.diffMode)
+          : access.getDiffLayout(),
+      (value) => {
+        if (!access.isDisabled()) access.setDiffLayout(value);
+      },
+    ),
+    viewBinding(
+      workspaceFields.diffFilter,
+      () =>
+        access.isDisabled()
+          ? browserViewState.get(workspaceFields.diffFilter)
+          : access.getStatusFilter(),
+      (value) => {
+        if (!access.isDisabled()) access.setStatusFilter(value);
       },
     ),
   ];
@@ -193,4 +287,45 @@ export function resolveWorkspaceEditorUrl(params: {
     line: params.line && params.line > 0 ? params.line : undefined,
     host: params.host || undefined,
   });
+}
+
+export function computeEditorTargetMeta(params: {
+  sessionHost: string;
+  sessionCwd: string;
+  externalPath?: string;
+  selected: string;
+  source?: Pick<NativeWorkspaceReadResult, 'externalSource'>;
+  line: number;
+  editor?: EditorId;
+  canOpenEditor: boolean;
+}) {
+  const isRemoteHost = !isLocalEditorHost(params.sessionHost);
+  const activeExternal = params.externalPath?.trim() || '';
+  const activePath = activeExternal || params.selected;
+  const isExternal = Boolean(activeExternal || params.source?.externalSource);
+  const activeEditor = getEditorOption(params.editor ?? 'cursor');
+  const target = activePath
+    ? `${activePath}${params.line > 0 ? `:${params.line}` : ''}`
+    : params.sessionCwd || 'workspace';
+  return {
+    isRemoteHost,
+    activePath,
+    isExternal,
+    canOpenEditor: params.canOpenEditor,
+    editorLabel: activeEditor.label,
+    editorTargetTitle: isRemoteHost
+      ? `Open ${target} via SSH remote (${params.sessionHost})`
+      : `Open ${target} in editor`,
+  };
+}
+
+export function computeNextChangedFilePath(
+  selected: string,
+  delta: -1 | 1,
+  rows: ReadonlyArray<{ path: string }>,
+): string | undefined {
+  if (rows.length === 0) return undefined;
+  const currentIndex = rows.findIndex((row) => row.path === selected);
+  const nextIndex = currentIndex < 0 ? (delta > 0 ? 0 : rows.length - 1) : currentIndex + delta;
+  return rows[nextIndex]?.path;
 }

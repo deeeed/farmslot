@@ -10,10 +10,65 @@ export interface TabInfo {
   pinned: boolean;
 }
 
-function basename(path: string): string {
+function tabLabel(path: string, duplicateBasenames: ReadonlySet<string>): string {
   const resolved = realPath(path);
-  const parts = resolved.split('/');
-  return parts[parts.length - 1];
+  const parts = resolved.split('/').filter(Boolean);
+  const base = parts[parts.length - 1] ?? resolved;
+  if (!duplicateBasenames.has(base) || parts.length < 2) return base;
+  return `${parts[parts.length - 2]}/${base}`;
+}
+
+export const MAX_RECENT_WORKSPACE_TABS = 6;
+
+export interface RecentWorkspaceTab {
+  path: string;
+  display: 'source' | 'diff';
+  external?: boolean;
+  lastUsedAt: number;
+}
+
+/**
+ * Adds or updates a file in a bounded recent-tabs list. Existing tabs keep their visual slot while
+ * refreshing `display` and recency; exceeding `maxTabs` evicts the least recently used tab.
+ */
+export function recordRecentWorkspaceTab(
+  tabs: readonly RecentWorkspaceTab[],
+  incoming: Omit<RecentWorkspaceTab, 'lastUsedAt'>,
+  now = Date.now(),
+  maxTabs = MAX_RECENT_WORKSPACE_TABS,
+): RecentWorkspaceTab[] {
+  if (!incoming.path) return [...tabs];
+  const existingIndex = tabs.findIndex((tab) => tab.path === incoming.path);
+  if (existingIndex >= 0) {
+    return tabs.map((tab, index) =>
+      index === existingIndex ? { ...tab, ...incoming, lastUsedAt: now } : tab,
+    );
+  }
+  const next: RecentWorkspaceTab[] = [...tabs, { ...incoming, lastUsedAt: now }];
+  if (next.length <= maxTabs) return next;
+  let oldestIndex = 0;
+  for (let i = 1; i < next.length - 1; i++) {
+    if (next[i].lastUsedAt < next[oldestIndex].lastUsedAt) {
+      oldestIndex = i;
+    }
+  }
+  next.splice(oldestIndex, 1);
+  return next;
+}
+
+export function closeRecentWorkspaceTab(
+  tabs: readonly RecentWorkspaceTab[],
+  pathToClose: string,
+  activePath: string,
+): { tabs: RecentWorkspaceTab[]; nextActive?: RecentWorkspaceTab } {
+  const index = tabs.findIndex((tab) => tab.path === pathToClose);
+  if (index < 0) return { tabs: [...tabs] };
+  const next = tabs.filter((_, idx) => idx !== index);
+  if (activePath !== pathToClose) {
+    return { tabs: next };
+  }
+  const nextActive = next[index] ?? next[index - 1];
+  return { tabs: next, nextActive };
 }
 
 @customElement('tab-bar')
@@ -95,6 +150,10 @@ export class TabBar extends LitElement {
         background 0.1s;
     }
 
+    .tab.active .close {
+      opacity: 0.7;
+    }
+
     .tab:hover .close {
       opacity: 1;
     }
@@ -125,7 +184,7 @@ export class TabBar extends LitElement {
     );
   }
 
-  private _close(path: string, e: Event) {
+  private _close(path: string, e: Pick<Event, 'stopPropagation'>) {
     e.stopPropagation();
     this.dispatchEvent(
       new CustomEvent('tab-close', {
@@ -136,23 +195,57 @@ export class TabBar extends LitElement {
     );
   }
 
+  private _auxClick(
+    path: string,
+    e: Pick<MouseEvent, 'button' | 'preventDefault' | 'stopPropagation'>,
+  ) {
+    if (e.button !== 1) return;
+    e.preventDefault();
+    this._close(path, e);
+  }
+
   render() {
+    const baseCounts = new Map<string, number>();
+    for (const tab of this.tabs) {
+      const resolved = realPath(tab.path);
+      const base = resolved.split('/').filter(Boolean).at(-1) ?? resolved;
+      baseCounts.set(base, (baseCounts.get(base) ?? 0) + 1);
+    }
+    const duplicates = new Set<string>();
+    for (const [base, count] of baseCounts) {
+      if (count > 1) duplicates.add(base);
+    }
     return html`
-      ${this.tabs.map(
-        (tab) => html`
+      ${this.tabs.map((tab) => {
+        const displayPath = realPath(tab.path);
+        const label = tabLabel(tab.path, duplicates);
+        const active = this.activeTab === tab.path;
+        return html`
           <div
-            class="tab ${this.activeTab === tab.path ? 'active' : ''} ${!tab.pinned
-              ? 'preview'
-              : ''}"
+            class="tab ${active ? 'active' : ''} ${!tab.pinned ? 'preview' : ''}"
+            role="tab"
+            aria-selected=${active}
+            data-testid="workspace-open-tab"
+            data-path=${tab.path}
+            title=${displayPath}
             @click=${() => this._select(tab.path)}
             @dblclick=${() => this._pin(tab.path)}
+            @auxclick=${(e: MouseEvent) => this._auxClick(tab.path, e)}
           >
             ${tab.type === 'diff' ? html`<span class="diff-indicator">D</span>` : nothing}
-            <span class="tab-name">${basename(tab.path)}</span>
-            <span class="close" @click=${(e: Event) => this._close(tab.path, e)}>x</span>
+            <span class="tab-name">${label}</span>
+            <span
+              class="close"
+              role="button"
+              data-testid="workspace-tab-close"
+              aria-label=${`Close ${label}`}
+              title=${`Close ${displayPath}`}
+              @click=${(e: Event) => this._close(tab.path, e)}
+              >x</span
+            >
           </div>
-        `,
-      )}
+        `;
+      })}
     `;
   }
 }

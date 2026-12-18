@@ -1,10 +1,12 @@
 import {
   AUDIO_EXTS,
+  CSV_EXTS,
   HTML_EXTS,
   OPAQUE_BINARY_EXTS,
   PDF_EXTS,
   RASTER_IMAGE_EXTS,
   SVG_EXTS,
+  TSV_EXTS,
   VIDEO_EXTS,
   WORKSPACE_MARKDOWN_EXTS,
 } from '../../utils/artifact-file-types.js';
@@ -51,6 +53,19 @@ export function isHtmlPath(filePath: string): boolean {
 
 export function isMarkdownFilePath(filePath: string): boolean {
   return WORKSPACE_MARKDOWN_EXTS.test(filePath);
+}
+
+export function isCsvPath(filePath: string): boolean {
+  return CSV_EXTS.test(filePath);
+}
+
+export function isTsvPath(filePath: string): boolean {
+  return TSV_EXTS.test(filePath);
+}
+
+/** True for delimited text tables (`.csv` / `.tsv`) eligible for lazy tabular preview. */
+export function isTabularPath(filePath: string): boolean {
+  return isCsvPath(filePath) || isTsvPath(filePath);
 }
 
 export function isOpaqueBinaryPath(filePath: string): boolean {

@@ -608,11 +608,22 @@ export interface NativeWorkspaceListResult {
   entries: Array<{ path: string; name: string; directory: boolean; ignored?: boolean }>;
   truncated: boolean;
 }
+export type NativeWorkspaceDiffScope = 'working-tree' | 'branch';
+export interface NativeWorkspaceChangesParams extends NativeSessionTargetParams {
+  scope?: NativeWorkspaceDiffScope;
+  baseRef?: string;
+}
+export interface NativeWorkspaceDiffParams extends NativeWorkspacePathParams {
+  scope?: NativeWorkspaceDiffScope;
+  baseRef?: string;
+}
 export interface NativeWorkspaceChangesResult {
-  /** False for a directory outside a Git work tree; files remain browsable. */
   repository?: boolean;
-  files: Array<{ path: string; status: string }>;
+  files: Array<{ path: string; status: string; additions?: number; deletions?: number }>;
   truncated?: boolean;
+  scope?: NativeWorkspaceDiffScope;
+  baseRef?: string;
+  availableBaseRefs?: string[];
 }
 /** One file's diff between a turn's checkpoints: the `turn.changes` event at `sequence`. */
 export interface NativeSessionTurnDiffParams extends NativeSessionTargetParams {
@@ -625,7 +636,6 @@ export interface NativeSessionTurnDiffResult {
   diff: string;
 }
 export type NativeWorkspaceMediaKind = 'image' | 'svg' | 'audio' | 'video' | 'pdf';
-
 export interface NativeWorkspaceReadResult {
   path: string;
   content: string;
@@ -650,7 +660,6 @@ export interface NativeWorkspaceDiffResult {
   path: string;
   diff: string;
 }
-
 /** A durable source boundary. Worker pins never follow a successor lease. */
 export interface NativeConversationCursor extends NativeSessionTargetParams {
   executionNodeId: string;

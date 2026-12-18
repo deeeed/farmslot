@@ -12,6 +12,7 @@ mock.module('../diff-viewer/pierre-views.js', { namedExports: {} });
 mock.module('../../gateway-client.js', { namedExports: { gateway: {} } });
 
 const { NativeWorkspace } = await import('./native-workspace.js');
+const { getLoadedCsvPreviewRenderer } = await import('./native-workspace/workspace-csv-loader.js');
 
 /** The private state and methods the tests drive. */
 interface Workspace {
@@ -273,7 +274,7 @@ test('LRU cache serves repeated file clicks in 0ms and revalidates quietly after
   assert.equal(Reflect.get(view, 'source')?.content, 'v2');
 });
 
-test('renders file-tree in Files tab, Open in Cursor/VS Code controls, quick filter, and sidebar toggle', () => {
+test('renders file-tree in Files tab, compact split editor dropdown, quick filter, and sidebar toggle', () => {
   const view = makeWorkspace(async () => ({ files: [] }));
   Object.assign(view, {
     sessionCwd: '/Users/dev/project',
@@ -284,12 +285,14 @@ test('renders file-tree in Files tab, Open in Cursor/VS Code controls, quick fil
       { name: 'README.md', path: 'README.md', type: 'file' },
     ],
   });
-  const text = litText(view.render());
-  assert.match(text, /<file-tree/);
-  assert.match(text, /Open in Cursor/);
-  assert.match(text, /VS Code/);
-  assert.match(text, /data-testid="workspace-filter"/);
-  assert.match(text, /data-testid="workspace-toggle-sidebar"/);
+  const closedText = litText(view.render());
+  assert.match(closedText, /<file-tree/);
+  assert.match(closedText, /Open in Cursor/);
+  assert.match(closedText, /<sleek-select/);
+  assert.match(closedText, /data-testid="workspace-editor-select"/);
+  assert.doesNotMatch(closedText, /<select[\s>]/);
+  assert.match(closedText, /data-testid="workspace-filter"/);
+  assert.match(closedText, /data-testid="workspace-toggle-sidebar"/);
 });
 
 test('hover prefetch deduplicates concurrent reads and warms the cache for instant clicks', async () => {
@@ -830,4 +833,213 @@ test('workspace header renders truncated sessionCwd with full path title and cop
   const copiedText = litText(view.render());
   assert.match(copiedText, /data-testid="workspace-copy-cwd"/);
   assert.match(copiedText, />[\s]*Copied[\s]*</);
+});
+
+test('switching Changes <-> Files keeps open file sticky, loads missing ancestors, and tracks open tabs', async () => {
+  const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const view = makeWorkspace(async (method, params) => {
+    const req = (params ?? {}) as Record<string, unknown>;
+    requests.push({ method, params: req });
+    if (method === 'native.session.workspace.list') {
+      if (req.path === '.')
+        return { entries: [{ path: 'src', name: 'src', directory: true }], truncated: false };
+      if (req.path === 'src')
+        return {
+          entries: [{ path: 'src/deep', name: 'deep', directory: true }],
+          truncated: false,
+        };
+      if (req.path === 'src/deep')
+        return {
+          entries: [{ path: 'src/deep/app.ts', name: 'app.ts', directory: false }],
+          truncated: false,
+        };
+    }
+    if (method === 'native.session.workspace.changes') {
+      return {
+        files: [{ path: 'src/deep/app.ts', status: 'M' }],
+        scope: 'working-tree',
+        availableBaseRefs: ['origin/main', 'main'],
+      };
+    }
+    if (method === 'native.session.workspace.diff') {
+      return { path: String(req.path), diff: '@@ -1 +1 @@\n-old\n+new\n' };
+    }
+    return { path: String(req.path), content: 'export const x = 1;\n' };
+  });
+
+  view.changes = {
+    files: [{ path: 'src/deep/app.ts', status: 'M' }],
+    scope: 'working-tree',
+    availableBaseRefs: ['origin/main', 'main'],
+  };
+  await view.openFile('src/deep/app.ts', 'diff');
+  assert.equal(view.selected, 'src/deep/app.ts');
+  assert.equal(
+    (Reflect.get(view, 'openTabs') as Array<{ path: string }>).map((t) => t.path)[0],
+    'src/deep/app.ts',
+  );
+
+  // Switching to Files preserves selected + diff and loads ancestors `.` -> `src` -> `src/deep`.
+  await (Reflect.get(view, 'switchTab').call(view, 'files') as Promise<void>);
+  assert.equal(view.tab, 'files');
+  assert.equal(view.selected, 'src/deep/app.ts');
+  assert.equal(Reflect.get(view, 'display'), 'diff');
+  const listedPaths = requests
+    .filter((r) => r.method === 'native.session.workspace.list')
+    .map((r) => r.params.path);
+  assert.deepEqual(listedPaths, ['.', 'src', 'src/deep']);
+
+  const filesHtml = litText(view.render());
+  assert.match(filesHtml, /<tab-bar/);
+  assert.match(filesHtml, /data-testid="workspace-open-tabs"/);
+  assert.match(filesHtml, /data-testid="workspace-breadcrumbs"/);
+  assert.match(filesHtml, /data-testid="workspace-diff-split"/);
+
+  // Switching to an unchanged file in Diff mode falls back cleanly to Source on tab switch.
+  await view.openFile('README.md', 'diff');
+  await (Reflect.get(view, 'switchTab').call(view, 'changes') as Promise<void>);
+  assert.equal(view.selected, 'README.md');
+  assert.equal(Reflect.get(view, 'display'), 'source');
+});
+
+test('changes tree renders compacted folders with upfront stats, status pills, branch scope picker, and lazy CSV loader', async () => {
+  const rpcCalls: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const view = makeWorkspace(async (method, params) => {
+    const req = (params ?? {}) as Record<string, unknown>;
+    rpcCalls.push({ method, params: req });
+    if (method === 'native.session.workspace.changes') {
+      if (req.scope === 'branch') {
+        return {
+          files: [
+            { path: 'data/daily/stats.csv', status: 'M', additions: 4, deletions: 1 },
+            { path: 'notes/todo.md', status: '??' },
+          ],
+          scope: 'branch',
+          baseRef: String(req.baseRef ?? 'origin/main'),
+          availableBaseRefs: ['origin/main', 'main'],
+        };
+      }
+      return {
+        files: [{ path: 'data/daily/stats.csv', status: 'M', additions: 4, deletions: 1 }],
+        scope: 'working-tree',
+        availableBaseRefs: ['origin/main', 'main'],
+      };
+    }
+    if (method === 'native.session.workspace.diff') {
+      return { path: String(req.path), diff: '@@ -1 +1 @@\n-1\n+2\n' };
+    }
+    return { path: String(req.path), content: 'day,count\n2026-01-01,10\n2026-01-02,25\n' };
+  });
+
+  await view.refresh();
+  const initialHtml = litText(view.render());
+  assert.match(initialHtml, /data-testid="workspace-change-dir"/);
+  assert.match(initialHtml, /data\/daily/);
+  // Both the compacted folder row and the file row inside it show upfront +4 / -1 stats in Tree mode.
+  assert.equal((initialHtml.match(/\+4/g) ?? []).length, 2);
+  assert.equal((initialHtml.match(/-1/g) ?? []).length, 2);
+  assert.match(initialHtml, /data-testid=workspace-status-filter-untracked/);
+  assert.match(initialHtml, /data-testid="workspace-scope-branch"/);
+
+  // Switch to Branch scope and confirm RPC carries scope: 'branch' (server picks authoritative default baseRef).
+  await (Reflect.get(view, 'selectDiffScope').call(view, 'branch') as Promise<void>);
+  const branchCall = rpcCalls.find(
+    (c) => c.method === 'native.session.workspace.changes' && c.params.scope === 'branch',
+  );
+  assert.ok(branchCall);
+  assert.equal(Reflect.get(view, 'baseRef'), 'origin/main');
+  const branchHtml = litText(view.render());
+  assert.match(branchHtml, /<sleek-select/);
+  assert.match(branchHtml, /data-testid="workspace-base-ref-select"/);
+  assert.doesNotMatch(branchHtml, /<select[\s>]/);
+
+  // Opening a CSV file in Source mode triggers the lazy loader through NativeWorkspace.willUpdate -> render().
+  await view.openFile('data/daily/stats.csv', 'source');
+  if (!getLoadedCsvPreviewRenderer()) {
+    let loadedResolve: () => void = () => undefined;
+    const loaded = new Promise<void>((resolve) => {
+      loadedResolve = resolve;
+    });
+    Object.assign(view, {
+      requestUpdate: () => loadedResolve(),
+    });
+    Reflect.get(view, 'willUpdate').call(view);
+    await loaded;
+  }
+  const renderedCsv = litText(view.render());
+  assert.match(renderedCsv, /data-testid="workspace-csv-table"/);
+  assert.match(renderedCsv, /2026-01-01/);
+  assert.match(renderedCsv, /class=num/);
+});
+
+test('URL bindings persist nativeDiffScope/nativeBaseRef and uncached scope switch keeps scope controls visible while ordering concurrent reads', async () => {
+  const { workspaceFields } = await import('./native-workspace/workspace-effects.js');
+  const params = new URLSearchParams();
+  workspaceFields.diffScope.write(params, 'working-tree');
+  assert.equal(params.has('nativeDiffScope'), false, 'default working-tree must be omitted');
+  workspaceFields.diffScope.write(params, 'branch');
+  workspaceFields.baseRef.write(params, 'origin/main');
+  assert.equal(params.get('nativeDiffScope'), 'branch');
+  assert.equal(params.get('nativeBaseRef'), 'origin/main');
+  assert.equal(workspaceFields.diffScope.read(params), 'branch');
+  assert.equal(workspaceFields.baseRef.read(params), 'origin/main');
+
+  // Uncached Branch switch clears stale working-tree rows immediately while keeping availableBaseRefs
+  // so the Working tree toggle stays visible during slow/pending reads; out-of-order responses drop.
+  const resolvers: Array<(value: NativeWorkspaceChangesResult) => void> = [];
+  const view = makeWorkspace(async (method, raw) => {
+    const req = (raw ?? {}) as Record<string, unknown>;
+    if (method === 'native.session.workspace.changes') {
+      if (req.scope === 'branch') {
+        return new Promise<NativeWorkspaceChangesResult>((resolve) => {
+          resolvers.push(resolve);
+        });
+      }
+      return {
+        files: [{ path: 'dirty.ts', status: 'M', additions: 1, deletions: 0 }],
+        scope: 'working-tree',
+        availableBaseRefs: ['origin/main', 'main'],
+      };
+    }
+    return { path: String(req.path), content: '' };
+  });
+
+  await view.refresh();
+  assert.equal(view.changes?.files.length, 1);
+
+  const firstBranch = Reflect.get(view, 'selectDiffScope').call(view, 'branch') as Promise<void>;
+  // While the first branch request is pending, stale working-tree rows are cleared but scope controls stay rendered.
+  assert.equal(view.changes?.files.length, 0);
+  assert.deepEqual(view.changes?.availableBaseRefs, ['origin/main', 'main']);
+  const pendingHtml = litText(view.render());
+  assert.match(pendingHtml, /data-testid="workspace-scope-working"/);
+  assert.match(pendingHtml, /Loading changes/);
+
+  // Trigger a second same-scope refresh before the first resolves; resolve the newer one first.
+  const secondBranch = view.refresh({ force: true });
+  assert.equal(resolvers.length, 2);
+  resolvers[1]({
+    files: [{ path: 'newer.ts', status: 'A', additions: 5, deletions: 0 }],
+    scope: 'branch',
+    baseRef: 'origin/main',
+    availableBaseRefs: ['origin/main', 'main'],
+  });
+  await secondBranch;
+  assert.deepEqual(
+    view.changes?.files.map((f) => f.path),
+    ['newer.ts'],
+  );
+
+  // Late resolution of the older request must not overwrite the newer list.
+  resolvers[0]({
+    files: [{ path: 'older-stale.ts', status: 'M', additions: 1, deletions: 0 }],
+    scope: 'branch',
+    baseRef: 'origin/main',
+    availableBaseRefs: ['origin/main', 'main'],
+  });
+  await firstBranch;
+  assert.deepEqual(
+    view.changes?.files.map((f) => f.path),
+    ['newer.ts'],
+  );
 });

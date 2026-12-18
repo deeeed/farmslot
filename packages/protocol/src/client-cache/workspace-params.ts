@@ -47,6 +47,54 @@ function validateNativeTarget(value: Record<string, unknown>): void {
   }
 }
 
+const INVALID_BASE_REF_RE = /[\s~^:?*[\]\\;`$&|<>()'"!]/;
+
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/** Validates an optional Git baseRef for branch-scoped workspace diffs before caching or RPC. */
+export function validateWorkspaceBaseRefParam(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') throw new Error('Workspace baseRef must be a string');
+  const trimmed = value.trim();
+  if (!trimmed || trimmed !== value || trimmed.length > 256)
+    throw new Error('Workspace baseRef must be a valid Git ref');
+  if (
+    hasControlChar(trimmed) ||
+    trimmed.startsWith('-') ||
+    trimmed.startsWith('/') ||
+    trimmed.endsWith('/') ||
+    trimmed.endsWith('.') ||
+    trimmed.endsWith('.lock') ||
+    trimmed.includes('..') ||
+    trimmed.includes('//') ||
+    trimmed.includes('@{') ||
+    INVALID_BASE_REF_RE.test(trimmed)
+  )
+    throw new Error('Workspace baseRef contains unsafe or invalid Git ref characters');
+  return trimmed;
+}
+
+function validateWorkspaceScopeAndRef(value: Record<string, unknown>): {
+  scope: 'branch' | undefined;
+  baseRef: string | undefined;
+} {
+  if (value.slotId && (value.scope !== undefined || value.baseRef !== undefined))
+    throw new Error('Slot workspace does not accept native diff scope');
+  if (value.scope !== undefined && value.scope !== 'working-tree' && value.scope !== 'branch')
+    throw new Error('Workspace scope must be working-tree or branch');
+  const baseRef = validateWorkspaceBaseRefParam(value.baseRef);
+  if (baseRef !== undefined && value.scope !== 'branch')
+    throw new Error('Workspace baseRef requires branch scope');
+  const scope = value.scope === 'branch' ? 'branch' : undefined;
+  return { scope, baseRef: scope ? baseRef : undefined };
+}
+
 export function workspaceParams(params: unknown): Record<string, unknown> {
   if (!params || typeof params !== 'object' || Array.isArray(params))
     throw new Error('Workspace query requires parameters');
@@ -63,6 +111,8 @@ export function workspaceParams(params: unknown): Record<string, unknown> {
     'includeUntracked',
     'oldPath',
     'ref',
+    'scope',
+    'baseRef',
     'sessionId',
     'executionNodeId',
     'worker',
@@ -82,12 +132,15 @@ export function workspaceParams(params: unknown): Record<string, unknown> {
     validateNativeTarget(value);
   }
   validateWorkspacePath(value.path);
+  const { scope, baseRef } = validateWorkspaceScopeAndRef(value);
   if (value.includeUntracked !== undefined && typeof value.includeUntracked !== 'boolean')
     throw new Error('includeUntracked must be a boolean');
   if (value.includeUntracked && value.target !== 'worktree')
     throw new Error('includeUntracked requires a worktree diff');
   return {
     ...value,
+    scope,
+    baseRef,
     includeUntracked: value.includeUntracked || undefined,
     ...(value.sessionId ? { executionNodeId: value.executionNodeId ?? 'local' } : {}),
   };

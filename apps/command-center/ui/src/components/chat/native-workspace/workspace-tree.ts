@@ -16,6 +16,23 @@ export function isMarkdownPath(path: string): boolean {
   return isMarkdownFilePath(path);
 }
 
+/** Returns ordered ancestor directory paths from `rootDirectory` down to `targetPath`'s parent. */
+export function ancestorDirectories(targetPath: string, rootDirectory = '.'): string[] {
+  const cleaned = targetPath.replace(/^\/+|\/+$/g, '');
+  if (!cleaned || cleaned === '.') return [];
+  const segments = cleaned.split('/').filter(Boolean);
+  if (segments.length <= 1) return [];
+  const root = rootDirectory === '.' ? '' : rootDirectory.replace(/^\/+|\/+$/g, '');
+  const ancestors: string[] = [];
+  for (let i = 1; i < segments.length; i++) {
+    const dir = segments.slice(0, i).join('/');
+    if (!root || dir.startsWith(`${root}/`)) {
+      ancestors.push(dir);
+    }
+  }
+  return ancestors;
+}
+
 /** Maps git porcelain status strings (`??`, `AM`, `M`, `D`, `R`, ...) to single-letter badges. */
 export function normalizeGitStatus(status: string): NativeGitStatus {
   const trimmed = status.trim().toUpperCase();

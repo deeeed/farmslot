@@ -183,3 +183,62 @@ test('external native workspace reads are non-persisted and strictly validated',
     ),
   );
 });
+
+test('native workspace diff scope and baseRef isolate cache keys and reject unsafe refs', () => {
+  const defaultChanges = resourceQuery(
+    'native.session.workspace.changes',
+    { sessionId: 's1' },
+    'reader',
+  );
+  const workingTreeChanges = resourceQuery(
+    'native.session.workspace.changes',
+    { sessionId: 's1', scope: 'working-tree' },
+    'reader',
+  );
+  const branchDefaultChanges = resourceQuery(
+    'native.session.workspace.changes',
+    { sessionId: 's1', scope: 'branch' },
+    'reader',
+  );
+  const branchOriginMain = resourceQuery(
+    'native.session.workspace.changes',
+    { sessionId: 's1', scope: 'branch', baseRef: 'origin/main' },
+    'reader',
+  );
+  const branchMain = resourceQuery(
+    'native.session.workspace.changes',
+    { sessionId: 's1', scope: 'branch', baseRef: 'main' },
+    'reader',
+  );
+
+  assert.equal(defaultChanges.id, workingTreeChanges.id);
+  assert.notEqual(workingTreeChanges.id, branchDefaultChanges.id);
+  assert.notEqual(branchDefaultChanges.id, branchOriginMain.id);
+  assert.notEqual(branchOriginMain.id, branchMain.id);
+
+  const workingDiff = resourceQuery(
+    'native.session.workspace.diff',
+    { sessionId: 's1', path: 'src/app.ts' },
+    'reader',
+  );
+  const branchDiff = resourceQuery(
+    'native.session.workspace.diff',
+    { sessionId: 's1', path: 'src/app.ts', scope: 'branch', baseRef: 'origin/main' },
+    'reader',
+  );
+  assert.notEqual(workingDiff.id, branchDiff.id);
+
+  for (const invalid of [
+    { sessionId: 's1', scope: 'commits' },
+    { sessionId: 's1', baseRef: 'main' },
+    { sessionId: 's1', scope: 'working-tree', baseRef: 'main' },
+    { sessionId: 's1', scope: 'branch', baseRef: '-upload-pack' },
+    { sessionId: 's1', scope: 'branch', baseRef: 'main..HEAD' },
+    { sessionId: 's1', scope: 'branch', baseRef: 'main;rm -rf /' },
+    { sessionId: 's1', scope: 'branch', baseRef: 'bad ref' },
+    { sessionId: 's1', scope: 'branch', baseRef: '' },
+    { slotId: 'slot-1', scope: 'branch', baseRef: 'main' },
+  ]) {
+    assert.throws(() => resourceQuery('native.session.workspace.changes', invalid, 'reader'));
+  }
+});

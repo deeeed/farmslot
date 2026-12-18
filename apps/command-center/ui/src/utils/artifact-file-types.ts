@@ -2,6 +2,8 @@ export const HTML_EXTS = /\.html?$/i;
 export const MARKDOWN_EXTS = /\.(md|markdown)$/i;
 export const WORKSPACE_MARKDOWN_EXTS = /\.(?:md|mdx|markdown|mdown|mkd)$/i;
 export const JSON_EXTS = /\.json$/i;
+export const CSV_EXTS = /\.csv$/i;
+export const TSV_EXTS = /\.tsv$/i;
 export const RASTER_IMAGE_EXTS = /\.(?:png|jpe?g|webp|gif|ico|avif|bmp)$/i;
 export const SVG_EXTS = /\.svg$/i;
 export const AUDIO_EXTS = /\.(?:wav|mp3|m4a|ogg|flac|aac|opus)$/i;
@@ -38,6 +40,8 @@ const MIME_BY_EXT: Readonly<Record<string, string>> = {
   mdx: 'text/markdown',
   markdown: 'text/markdown',
   json: 'application/json',
+  csv: 'text/csv',
+  tsv: 'text/tab-separated-values',
 };
 
 export function inferMimeTypeFromPath(filePath: string): string | undefined {

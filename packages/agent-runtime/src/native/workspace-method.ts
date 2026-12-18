@@ -7,6 +7,7 @@ import { nativeParamString, NativeSessionMethodError } from './method-error.js';
 import { nativeWorkspaceChanges, nativeWorkspaceDiff, nativeWorkspaceList } from './workspace.js';
 import { readWorkspaceFile } from './workspace-files.js';
 import { nativeWorkspaceResolve } from './workspace-resolve.js';
+import { parseWorkspaceScopeParams } from './workspace-scope.js';
 
 /** Reads whose ENOENT/ENOTDIR can only come from the requested path, not a spawned command. */
 const PATH_READ_METHODS: ReadonlySet<string> = new Set([
@@ -44,7 +45,7 @@ async function workspaceRead(
   session: NativeSessionInfo,
 ): Promise<unknown> {
   if (method === Methods.NATIVE_SESSION_WORKSPACE_CHANGES)
-    return await nativeWorkspaceChanges(session.cwd);
+    return await nativeWorkspaceChanges(session.cwd, '.', parseWorkspaceScopeParams(p));
   if (method === Methods.NATIVE_SESSION_WORKSPACE_RESOLVE) {
     const input = normalizeNativeWorkspaceResolveInput(p);
     if (!input.ok) throw new NativeSessionMethodError('INVALID_PARAMS', input.error);
@@ -56,7 +57,10 @@ async function workspaceRead(
   if (method === Methods.NATIVE_SESSION_WORKSPACE_LIST)
     return await nativeWorkspaceList(session.cwd, path);
   if (method === Methods.NATIVE_SESSION_WORKSPACE_DIFF)
-    return { path, diff: await nativeWorkspaceDiff(session.cwd, path) };
+    return {
+      path,
+      diff: await nativeWorkspaceDiff(session.cwd, path, parseWorkspaceScopeParams(p)),
+    };
   return await readWorkspaceFile(session.cwd, path);
 }
 

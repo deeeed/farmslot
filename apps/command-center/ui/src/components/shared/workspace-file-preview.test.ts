@@ -9,6 +9,7 @@ import {
   isBinaryMediaPath,
   isInlineMediaPreviewKind,
   isNonTextWorkspaceFile,
+  isTabularPath,
   supportsPreviewSourceToggle,
 } from './workspace-file-preview.js';
 
@@ -72,7 +73,15 @@ test('path helpers and MIME inference stay aligned with shared artifact-file-typ
 
   assert.equal(inferMimeTypeFromPath('docs/spec.pdf'), 'application/pdf');
   assert.equal(inferMimeTypeFromPath('assets/logo.webp'), 'image/webp');
+  assert.equal(inferMimeTypeFromPath('reports/stats.csv'), 'text/csv');
+  assert.equal(inferMimeTypeFromPath('reports/stats.TSV'), 'text/tab-separated-values');
   assert.equal(inferMimeTypeFromPath('Makefile'), undefined);
+
+  assert.equal(isTabularPath('reports/stats.csv'), true);
+  assert.equal(isTabularPath('reports/stats.TSV'), true);
+  assert.equal(isTabularPath('reports/stats.json'), false);
+  // Tabular files remain 'code' in WorkspaceFilePreviewKind so existing switches stay exhaustive.
+  assert.equal(classifyWorkspaceFile('reports/stats.csv'), 'code');
 });
 
 test('dispatchWorkspaceFilePreview routes media, HTML, markdown, code, binary, and line jumps accurately', () => {

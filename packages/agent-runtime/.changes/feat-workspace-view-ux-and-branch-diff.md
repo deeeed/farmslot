@@ -1,0 +1,1 @@
+- Support `branch` diff scope (`merge-base(<baseRef>, HEAD)` against working tree plus untracked files) in `nativeWorkspaceChanges` and `nativeWorkspaceDiff` with automatic base ref detection, strict `git check-ref-format` ref validation, and clean detached-HEAD/unborn-branch handling.
