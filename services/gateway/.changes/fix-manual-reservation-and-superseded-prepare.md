@@ -1,0 +1,1 @@
+- Preserve active `manual_reservation` holds during run-engine orphan slot reconciliation while continuing to reclaim slots with cleared or inactive reservations.

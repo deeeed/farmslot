@@ -1,0 +1,1 @@
+- Collapse superseded failed `prepare` attempts behind an inline family disclosure toggle on `#runs`, bypassing collapse for `status=failed`, Manage mode, matching search queries, and `run=<id>` deep links.

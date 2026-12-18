@@ -47,3 +47,72 @@ test('the Runs tab lists every lane by date, as Command Center does', () => {
     ['product'],
   );
 });
+
+test('selectCompanionRunList collapses superseded failed prepare attempts and bypasses on status=failed or search', () => {
+  const superseded = row('prep-fail', {
+    familyId: 'fam-1',
+    status: 'failed',
+    summary: 'Prepare timed out',
+    createdAt: '2026-11-25T00:00:00.000Z',
+    steps: [
+      { name: 'prepare', status: 'failed' },
+      { name: 'dispatch', status: 'pending' },
+    ],
+  });
+  const recovered = row('recovered', {
+    familyId: 'fam-1',
+    status: 'done',
+    createdAt: '2026-11-25T00:05:00.000Z',
+    steps: [{ name: 'prepare', status: 'done' }],
+  });
+  const standalone = row('solo-prep-fail', {
+    familyId: 'fam-solo',
+    status: 'failed',
+    createdAt: '2026-11-25T00:00:00.000Z',
+    steps: [{ name: 'prepare', status: 'failed' }],
+  });
+  const postPrepareFail = row('dispatch-fail', {
+    familyId: 'fam-1',
+    status: 'failed',
+    createdAt: '2026-11-25T00:02:00.000Z',
+    steps: [
+      { name: 'prepare', status: 'done' },
+      { name: 'dispatch', status: 'failed' },
+    ],
+  });
+  const runs = [recovered, postPrepareFail, superseded, standalone];
+
+  // Active and All collapse superseded prep-fail while keeping standalone & post-prepare failures.
+  assert.deepEqual(
+    selectCompanionRunList(runs, { ...query, scope: 'active' }).map((run) => run.id),
+    ['dispatch-fail', 'solo-prep-fail'],
+  );
+  assert.deepEqual(
+    selectCompanionRunList(runs, { ...query, scope: 'all' }).map((run) => run.id),
+    ['recovered', 'dispatch-fail', 'solo-prep-fail'],
+  );
+
+  // Bypass: status === 'failed'
+  assert.deepEqual(
+    selectCompanionRunList(runs, { ...query, scope: 'all', status: 'failed' }).map((run) => run.id),
+    ['dispatch-fail', 'prep-fail', 'solo-prep-fail'],
+  );
+
+  // Bypass: non-empty search
+  assert.deepEqual(
+    selectCompanionRunList(runs, { ...query, scope: 'active', search: 'timed out' }).map(
+      (run) => run.id,
+    ),
+    ['prep-fail'],
+  );
+
+  // Bypass: includeSupersededPrepare (used by Companion downstream search filter)
+  assert.deepEqual(
+    selectCompanionRunList(runs, {
+      ...query,
+      scope: 'active',
+      includeSupersededPrepare: true,
+    }).map((run) => run.id),
+    ['dispatch-fail', 'prep-fail', 'solo-prep-fail'],
+  );
+});

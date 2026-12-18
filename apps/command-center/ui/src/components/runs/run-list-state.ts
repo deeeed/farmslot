@@ -131,6 +131,7 @@ export abstract class RunListState extends LitElement {
   @state() hydrating = false;
   @state() bootstrapFailed = false;
   @state() taskProgressByRun = new Map<string, TaskProgressSummary>();
+  @state() expandedSupersededFamilies = new Set<string>();
   unsub?: () => void;
   _onHashChange = () => this.restoreHashState();
 
@@ -193,6 +194,13 @@ export abstract class RunListState extends LitElement {
 
   toggleTagFilter(tag: string) {
     this.setTagFilter(this.tagFilter === tag ? '' : tag);
+  }
+
+  toggleSupersededPrepareFamily(familyKey: string) {
+    const next = new Set(this.expandedSupersededFamilies ?? []);
+    if (next.has(familyKey)) next.delete(familyKey);
+    else next.add(familyKey);
+    this.expandedSupersededFamilies = next;
   }
 
   clearFamilyFilter() {

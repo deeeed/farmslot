@@ -17,6 +17,7 @@ import {
   filterRunList,
   hasRunListFilters,
   isArchivableRun,
+  partitionFilteredRunList,
   recentRunTags,
   RUN_STALE_AFTER_MS,
   runGradeColor,
@@ -1002,4 +1003,105 @@ test('Clear filters shows for any filter but not for the plain Active or All vie
   assert.equal(hasRunListFilters({ ...none, tagFilter: 'x' }), true);
   assert.equal(hasRunListFilters({ ...none, familyFilter: 'f' }), true);
   assert.equal(hasRunListFilters({ ...none, searchQuery: 'pr' }), true);
+});
+
+test('partitionFilteredRunList collapses superseded failed prepare attempts and honors all bypasses', () => {
+  const prepFail = run('prep-fail', {
+    familyId: 'fam-rec',
+    status: 'failed',
+    ticketOrPr: 'BUG-PREP-FAIL',
+    summary: 'Transient slot setup timeout',
+    createdAt: '2026-05-14T10:00:00.000Z',
+    steps: [
+      { name: 'prepare', status: 'failed' },
+      { name: 'dispatch', status: 'pending' },
+    ],
+  });
+  const passing = run('pass-retry', {
+    familyId: 'fam-rec',
+    status: 'monitoring',
+    ticketOrPr: 'BUG-PASS',
+    summary: 'Retry recovered',
+    createdAt: '2026-05-14T10:05:00.000Z',
+    steps: [{ name: 'prepare', status: 'done' }],
+  });
+  const standaloneFail = run('solo-prep-fail', {
+    familyId: 'fam-solo',
+    status: 'failed',
+    createdAt: '2026-05-14T10:00:00.000Z',
+    steps: [{ name: 'prepare', status: 'failed' }],
+  });
+  const postPrepareFail = run('post-prep-fail', {
+    familyId: 'fam-rec',
+    status: 'failed',
+    createdAt: '2026-05-14T10:01:00.000Z',
+    steps: [
+      { name: 'prepare', status: 'done' },
+      { name: 'dispatch', status: 'failed' },
+    ],
+  });
+  const runs = [passing, postPrepareFail, prepFail, standaloneFail];
+
+  const baseInput = {
+    familyFilter: '',
+    familyRuns: null,
+    tagFilter: '',
+    tagRuns: null,
+    runs,
+    globalFilters: { projects: [], machines: [] },
+    slotMachines: new Map<string, string>(),
+    tab: 'active' as const,
+    statusFilter: 'all' as const,
+    flowFilter: '' as const,
+    laneFilter: '' as const,
+    searchQuery: '',
+    sortBy: 'newest' as const,
+  };
+
+  // Default active view collapses prep-fail under project-a::fam-rec while keeping post-prep & solo.
+  const defaultView = partitionFilteredRunList(baseInput);
+  assert.deepEqual(
+    defaultView.visible.map((item) => item.id),
+    ['pass-retry', 'post-prep-fail', 'solo-prep-fail'],
+  );
+  assert.deepEqual(
+    (defaultView.collapsedByFamily.get('project-a::fam-rec') ?? []).map((item) => item.id),
+    ['prep-fail'],
+  );
+
+  // Bypass 1: statusFilter === 'failed'
+  const failedView = partitionFilteredRunList({
+    ...baseInput,
+    tab: 'all',
+    statusFilter: 'failed',
+  });
+  assert.deepEqual(
+    failedView.visible.map((item) => item.id),
+    ['post-prep-fail', 'prep-fail', 'solo-prep-fail'],
+  );
+  assert.equal(failedView.collapsedByFamily.size, 0);
+
+  // Bypass 2: manageMode === true
+  const manageView = partitionFilteredRunList({ ...baseInput, manageMode: true });
+  assert.deepEqual(
+    manageView.visible.map((item) => item.id),
+    ['pass-retry', 'post-prep-fail', 'prep-fail', 'solo-prep-fail'],
+  );
+  assert.equal(manageView.collapsedByFamily.size, 0);
+
+  // Bypass 3: non-empty searchQuery matching the superseded failed prepare run
+  const searchView = partitionFilteredRunList({ ...baseInput, searchQuery: 'slot setup timeout' });
+  assert.deepEqual(
+    searchView.visible.map((item) => item.id),
+    ['prep-fail'],
+  );
+  assert.equal(searchView.collapsedByFamily.size, 0);
+
+  // Bypass 4: selectedRunId deep link targeting the superseded failed prepare run
+  const deepLinkView = partitionFilteredRunList({ ...baseInput, selectedRunId: 'prep-fail' });
+  assert.deepEqual(
+    deepLinkView.visible.map((item) => item.id),
+    ['pass-retry', 'post-prep-fail', 'prep-fail', 'solo-prep-fail'],
+  );
+  assert.equal(deepLinkView.collapsedByFamily.size, 0);
 });

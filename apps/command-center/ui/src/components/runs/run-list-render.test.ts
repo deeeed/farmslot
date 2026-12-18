@@ -6,7 +6,34 @@ import type { Run } from '@farmslot/protocol';
 import 'lit';
 
 import { installFakeGateway } from '../../testing/fake-gateway.js';
-import { litText } from '../../testing/lit-text.js';
+import { litButtonClick, litText } from '../../testing/lit-text.js';
+
+function expandRepeat(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(expandRepeat);
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    if ('_$litDirective$' in record && Array.isArray(record.values)) {
+      const [items, second, third] = record.values;
+      if (items && typeof (items as Iterable<unknown>)[Symbol.iterator] === 'function') {
+        const templateFn = (typeof third === 'function' ? third : second) as
+          | ((item: unknown, index: number) => unknown)
+          | undefined;
+        if (typeof templateFn === 'function') {
+          return Array.from(items as Iterable<unknown>, (item, index) =>
+            expandRepeat(templateFn(item, index)),
+          );
+        }
+      }
+      return record.values.map(expandRepeat);
+    }
+    if ('strings' in record && Array.isArray(record.values)) {
+      return { strings: record.strings, values: record.values.map(expandRepeat) };
+    }
+  }
+  return value;
+}
+
+const renderExpandedText = (tpl: unknown) => litText(expandRepeat(tpl));
 
 mock.module('../diff-viewer/diff-review.js', { namedExports: {} });
 mock.module('../diff-viewer/code-viewer.js', { namedExports: {} });
@@ -198,4 +225,104 @@ test('runs filters render as a 2-way view switch, lane pills, quick tags and Cle
     }).render(),
   );
   assert.match(untaggedHtml, /data-testid="runs-quick-tags"[\s\S]*Tags:[\s\S]*disabled[^>]*>None</);
+});
+
+test('superseded failed prepare attempts collapse behind a family disclosure toggle and honor bypasses', async (t) => {
+  installFakeGateway(t);
+  const { RunList } = await import('./run-list.js');
+
+  const failedPrep = makeRun('prep-fail-1', {
+    familyId: 'fam-prep',
+    status: 'failed',
+    summary: 'Prepare failed on stale lock',
+    createdAt: '2026-12-10T10:00:00.000Z',
+    steps: [
+      { name: 'prepare', status: 'failed' },
+      { name: 'dispatch', status: 'pending' },
+    ],
+  });
+  const passingRetry = makeRun('pass-retry-1', {
+    familyId: 'fam-prep',
+    parentRunId: 'prep-fail-1',
+    status: 'monitoring',
+    summary: 'Retry running cleanly',
+    createdAt: '2026-12-10T10:05:00.000Z',
+    steps: [{ name: 'prepare', status: 'done' }],
+  });
+  const runs = [passingRetry, failedPrep];
+
+  // Default collapsed view: passing row visible, failed prepare hidden behind inline toggle.
+  const collapsedView = createRunListView(RunList, {
+    runs,
+    tab: 'active',
+    expandedSupersededFamilies: new Set<string>(),
+  }) as {
+    render(): unknown;
+    expandedSupersededFamilies: Set<string>;
+    toggleSupersededPrepareFamily(familyKey: string): void;
+  };
+  const collapsedTpl = expandRepeat(collapsedView.render());
+  const collapsedHtml = litText(collapsedTpl);
+  assert.match(collapsedHtml, /data-testid=runs-row-pass-retry-1/);
+  assert.doesNotMatch(collapsedHtml, /data-testid=runs-row-prep-fail-1/);
+  assert.match(
+    collapsedHtml,
+    /data-testid="runs-superseded-prepare-toggle"[\s\S]*1 superseded prepare failure/,
+  );
+
+  // Clicking the inline disclosure toggle reveals the failed prepare row in place.
+  const toggleClick = litButtonClick(collapsedTpl, 'runs-superseded-prepare-toggle') as
+    | ((event: { stopPropagation(): void }) => void)
+    | undefined;
+  assert.ok(toggleClick, 'disclosure toggle button should wire @click');
+  toggleClick({ stopPropagation() {} });
+  const expandedHtml = renderExpandedText(collapsedView.render());
+  assert.match(expandedHtml, /data-testid=runs-row-pass-retry-1/);
+  assert.match(expandedHtml, /data-testid=runs-row-prep-fail-1/);
+  assert.match(expandedHtml, /Hide 1 superseded prepare failure/);
+
+  // Bypasses: status=failed, manageMode, search match, and run=<id> deep link show it directly.
+  const failedFilterHtml = renderExpandedText(
+    createRunListView(RunList, {
+      runs,
+      tab: 'all',
+      statusFilter: 'failed',
+      expandedSupersededFamilies: new Set<string>(),
+    }).render(),
+  );
+  assert.match(failedFilterHtml, /data-testid=runs-row-prep-fail-1/);
+  assert.doesNotMatch(failedFilterHtml, /runs-superseded-prepare-toggle/);
+
+  const manageHtml = renderExpandedText(
+    createRunListView(RunList, {
+      runs,
+      tab: 'active',
+      manageMode: true,
+      expandedSupersededFamilies: new Set<string>(),
+    }).render(),
+  );
+  assert.match(manageHtml, /data-testid=runs-row-prep-fail-1/);
+  assert.doesNotMatch(manageHtml, /runs-superseded-prepare-toggle/);
+
+  const searchHtml = renderExpandedText(
+    createRunListView(RunList, {
+      runs,
+      tab: 'active',
+      searchQuery: 'stale lock',
+      expandedSupersededFamilies: new Set<string>(),
+    }).render(),
+  );
+  assert.match(searchHtml, /data-testid=runs-row-prep-fail-1/);
+  assert.doesNotMatch(searchHtml, /runs-superseded-prepare-toggle/);
+
+  const deepLinkHtml = renderExpandedText(
+    createRunListView(RunList, {
+      runs,
+      tab: 'active',
+      selectedRunId: 'prep-fail-1',
+      expandedSupersededFamilies: new Set<string>(),
+    }).render(),
+  );
+  assert.match(deepLinkHtml, /data-testid=runs-row-prep-fail-1/);
+  assert.doesNotMatch(deepLinkHtml, /runs-superseded-prepare-toggle/);
 });

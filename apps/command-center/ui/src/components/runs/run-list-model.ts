@@ -1,7 +1,9 @@
 import {
   deriveRunLifecycleView,
   type FlowType,
+  partitionSupersededPrepareRuns,
   type Run,
+  type RunFamilyGroup,
   type RunListDecision,
   type RunListProjection,
   type RunListQuery,
@@ -187,10 +189,15 @@ export interface FilterRunListInput {
   laneFilter: RunLaneFilter;
   searchQuery: string;
   sortBy: SortOption;
+  manageMode?: boolean;
+  selectedRunId?: string;
 }
 
 /** The filters a run list applies, apart from the rows it filters and their order. */
-export type RunListFilters = Omit<FilterRunListInput, 'runs' | 'familyRuns' | 'tagRuns' | 'sortBy'>;
+export type RunListFilters = Omit<
+  FilterRunListInput,
+  'runs' | 'familyRuns' | 'tagRuns' | 'sortBy' | 'manageMode' | 'selectedRunId'
+>;
 
 function runListQuery(input: RunListFilters): RunListQuery {
   return {
@@ -234,26 +241,90 @@ export function runListObservationAttributes(observation: ResourceQueryState<Run
   };
 }
 
-export function filterRunList(input: FilterRunListInput): readonly RunListRow[] {
+export interface FilteredRunListView {
+  visible: readonly RunListRow[];
+  collapsedByFamily: Map<string, RunListRow[]>;
+}
+
+function uncollapseSelectedRun(
+  sorted: readonly RunListRow[],
+  partitioned: FilteredRunListView,
+  selectedRunId: string | undefined,
+): FilteredRunListView {
+  const targetId = selectedRunId?.trim();
+  if (!targetId) return partitioned;
+  let found = false;
+  for (const [key, collapsed] of partitioned.collapsedByFamily) {
+    if (!collapsed.some((run) => run.id === targetId)) continue;
+    found = true;
+    const remaining = collapsed.filter((run) => run.id !== targetId);
+    if (remaining.length > 0) partitioned.collapsedByFamily.set(key, remaining);
+    else partitioned.collapsedByFamily.delete(key);
+    break;
+  }
+  if (!found) return partitioned;
+  const visibleIds = new Set(partitioned.visible.map((run) => run.id));
+  visibleIds.add(targetId);
+  return {
+    visible: sorted.filter((run) => visibleIds.has(run.id)),
+    collapsedByFamily: partitioned.collapsedByFamily,
+  };
+}
+
+export function partitionFilteredRunList(input: FilterRunListInput): FilteredRunListView {
   // Family and tag views are fetched once; live run updates land in `runs`.
   const live = new Map(input.runs.map((run) => [run.id, run]));
   const withLive = (runs: readonly RunListRow[]) => runs.map((run) => live.get(run.id) ?? run);
-  let result: readonly RunListRow[] = input.familyFilter
+  const source: readonly RunListRow[] = input.familyFilter
     ? withLive(input.familyRuns ?? [])
     : input.tagFilter
       ? input.tagRuns
         ? withLive(input.tagRuns)
         : input.runs
       : input.runs;
-  result = selectRunList(result, runListQuery(input));
+  let result: readonly RunListRow[] = selectRunList(source, runListQuery(input));
   if (input.familyFilter) {
-    return sortRunList(
-      result.filter((run) => run.familyId === input.familyFilter),
-      input.sortBy,
-    );
+    result = result.filter((run) => run.familyId === input.familyFilter);
   }
   // Every lane sorts together: a recent eval lists above an older product run.
-  return sortRunList(result, input.sortBy);
+  const sorted = sortRunList(result, input.sortBy);
+  const bypassCollapse =
+    input.statusFilter === 'failed' ||
+    Boolean(input.manageMode) ||
+    Boolean(input.searchQuery.trim());
+  if (bypassCollapse) {
+    return { visible: sorted, collapsedByFamily: new Map() };
+  }
+  const allRuns =
+    input.familyFilter || (input.tagFilter && input.tagRuns)
+      ? [...source, ...input.runs]
+      : input.runs;
+  return uncollapseSelectedRun(
+    sorted,
+    partitionSupersededPrepareRuns(sorted, allRuns),
+    input.selectedRunId,
+  );
+}
+
+export function filterRunList(input: FilterRunListInput): readonly RunListRow[] {
+  return partitionFilteredRunList(input).visible;
+}
+
+export function shouldShowRunFamilyGroups(
+  familyGroups: readonly RunFamilyGroup[],
+  collapsedByFamily: ReadonlyMap<string, readonly RunListRow[]>,
+  familyFilter: string,
+  laneFilter: RunLaneFilter,
+): boolean {
+  return (
+    Boolean(familyFilter) ||
+    laneFilter === 'comparison' ||
+    familyGroups.some(
+      (group) =>
+        group.runs.length > 1 ||
+        (collapsedByFamily.get(`${group.project}::${group.familyId}`)?.length ?? 0) > 0,
+    )
+  );
 }
 
 type TaggedRun = Pick<RunListRow, 'tags' | 'createdAt' | 'updatedAt'>;

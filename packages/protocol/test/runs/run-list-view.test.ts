@@ -10,7 +10,14 @@ import {
   type Run,
   type RunStep,
 } from '../../src/contracts/runs.js';
-import { mergeRunsById, selectRunList, slotMachineMap } from '../../src/runs/run-list-view.js';
+import {
+  isFailedPrepareAttempt,
+  mergeRunsById,
+  partitionSupersededPrepareRuns,
+  selectRunList,
+  slotMachineMap,
+  type SupersededPreparePartition,
+} from '../../src/runs/run-list-view.js';
 
 function makeRun(id: string, overrides: Partial<Run> = {}): Run {
   return {
@@ -258,4 +265,200 @@ test('selectRunList lane product hides eval runs and keeps every other lane', ()
     selectRunList(runs, { scope: 'all', lane: 'comparison' }).map((run) => run.id),
     ['eval'],
   );
+});
+
+test('isFailedPrepareAttempt matches only unarchived settled prepare-only failures without pending decisions', () => {
+  const prepareFailed: RunStep[] = [
+    { name: 'find-slot', status: 'done' },
+    { name: 'prepare', status: 'failed', startedAt: '2026-06-23T10:00:00.000Z' },
+    { name: 'dispatch', status: 'pending' },
+    { name: 'monitor', status: 'skipped' },
+  ];
+
+  assert.equal(
+    isFailedPrepareAttempt(makeRun('prep-fail', { status: 'failed', steps: prepareFailed })),
+    true,
+  );
+  assert.equal(
+    isFailedPrepareAttempt(
+      makeRun('prep-fail-resolved-decision', {
+        status: 'failed',
+        steps: prepareFailed,
+        decisions: [
+          {
+            id: 'd1',
+            type: 'retrospective',
+            title: 'Retro',
+            description: 'Done',
+            actions: [],
+            createdAt: '2026-06-23T10:01:00.000Z',
+            resolvedAt: '2026-06-23T10:02:00.000Z',
+          },
+        ],
+      }),
+    ),
+    true,
+  );
+  assert.equal(
+    isFailedPrepareAttempt(
+      makeRun('archived', {
+        status: 'failed',
+        archivedAt: '2026-06-23T10:05:00.000Z',
+        steps: prepareFailed,
+      }),
+    ),
+    false,
+  );
+  assert.equal(
+    isFailedPrepareAttempt(
+      makeRun('unresolved-decision', {
+        status: 'failed',
+        steps: prepareFailed,
+        decisions: [
+          {
+            id: 'd2',
+            type: 'retrospective',
+            title: 'Retro',
+            description: 'Open',
+            actions: [],
+            createdAt: '2026-06-23T10:01:00.000Z',
+          },
+        ],
+      }),
+    ),
+    false,
+  );
+  assert.equal(
+    isFailedPrepareAttempt(
+      makeRun('post-prepare-started', {
+        status: 'failed',
+        steps: [
+          { name: 'prepare', status: 'failed' },
+          { name: 'dispatch', status: 'pending', startedAt: '2026-06-23T10:02:00.000Z' },
+        ],
+      }),
+    ),
+    false,
+  );
+  assert.equal(
+    isFailedPrepareAttempt(
+      makeRun('post-prepare-ran', {
+        status: 'failed',
+        steps: [
+          { name: 'prepare', status: 'failed' },
+          { name: 'dispatch', status: 'failed' },
+        ],
+      }),
+    ),
+    false,
+  );
+  assert.equal(
+    isFailedPrepareAttempt(
+      makeRun('unsettled-completion', {
+        status: 'failed',
+        steps: [{ name: 'prepare', status: 'failed' }, ...refusedCompletion],
+      }),
+    ),
+    false,
+  );
+  assert.equal(
+    isFailedPrepareAttempt(makeRun('not-failed', { status: 'monitoring', steps: prepareFailed })),
+    false,
+  );
+});
+
+test('partitionSupersededPrepareRuns collapses older prepare failures under newer passing siblings in O(N)', () => {
+  const prepFailSteps: RunStep[] = [
+    { name: 'prepare', status: 'failed' },
+    { name: 'dispatch', status: 'pending' },
+  ];
+  const prepDoneSteps: RunStep[] = [
+    { name: 'prepare', status: 'done' },
+    { name: 'dispatch', status: 'done' },
+  ];
+
+  const oldPrepFail1 = makeRun('fail-1', {
+    familyId: 'fam-1',
+    status: 'failed',
+    steps: prepFailSteps,
+    createdAt: '2026-06-23T10:00:00.000Z',
+  });
+  const oldPrepFail2 = makeRun('fail-2', {
+    familyId: 'fam-1',
+    status: 'failed',
+    steps: prepFailSteps,
+    createdAt: '2026-06-23T10:05:00.000Z',
+  });
+  const passingSibling = makeRun('pass-1', {
+    familyId: 'fam-1',
+    status: 'monitoring',
+    steps: prepDoneSteps,
+    createdAt: '2026-06-23T10:10:00.000Z',
+  });
+  const newerPrepFail = makeRun('fail-newer', {
+    familyId: 'fam-1',
+    status: 'failed',
+    steps: prepFailSteps,
+    createdAt: '2026-06-23T10:15:00.000Z',
+  });
+  const standalonePrepFail = makeRun('standalone-fail', {
+    familyId: 'fam-solo',
+    status: 'failed',
+    steps: prepFailSteps,
+    createdAt: '2026-06-23T10:00:00.000Z',
+  });
+  const otherProjectFail = makeRun('other-proj-fail', {
+    project: 'other-project',
+    familyId: 'fam-1',
+    status: 'failed',
+    steps: prepFailSteps,
+    createdAt: '2026-06-23T10:00:00.000Z',
+  });
+  const doneWithoutPrepStep = makeRun('done-fam-2', {
+    familyId: 'fam-2',
+    status: 'done',
+    steps: [],
+    createdAt: '2026-06-23T10:20:00.000Z',
+  });
+  const failSupersededByDone = makeRun('fail-fam-2', {
+    familyId: 'fam-2',
+    status: 'failed',
+    steps: prepFailSteps,
+    createdAt: '2026-06-23T10:00:00.000Z',
+  });
+
+  const allRuns = [
+    newerPrepFail,
+    passingSibling,
+    oldPrepFail2,
+    oldPrepFail1,
+    standalonePrepFail,
+    otherProjectFail,
+    doneWithoutPrepStep,
+    failSupersededByDone,
+  ];
+  const partition: SupersededPreparePartition<Run> = partitionSupersededPrepareRuns(allRuns);
+
+  assert.deepEqual(ids(partition.visible), [
+    'fail-newer',
+    'pass-1',
+    'standalone-fail',
+    'other-proj-fail',
+    'done-fam-2',
+  ]);
+  assert.deepEqual(ids(partition.collapsedByFamily.get('demo::fam-1') ?? []), ['fail-2', 'fail-1']);
+  assert.deepEqual(ids(partition.collapsedByFamily.get('demo::fam-2') ?? []), ['fail-fam-2']);
+  assert.equal(partition.collapsedByFamily.has('other-project::fam-1'), false);
+
+  // Active-only slice still collapses when the newer passing sibling is only in allRuns (e.g. done).
+  const activeOnly = selectRunList([doneWithoutPrepStep, failSupersededByDone], {
+    scope: 'active',
+  });
+  assert.deepEqual(ids(activeOnly), ['fail-fam-2'], 'isActiveListRun stays unchanged');
+  const activePartition = partitionSupersededPrepareRuns(activeOnly, [
+    doneWithoutPrepStep,
+    failSupersededByDone,
+  ]);
+  assert.deepEqual(ids(activePartition.visible), []);
+  assert.deepEqual(ids(activePartition.collapsedByFamily.get('demo::fam-2') ?? []), ['fail-fam-2']);
 });

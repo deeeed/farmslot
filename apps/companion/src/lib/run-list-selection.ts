@@ -1,5 +1,6 @@
 import {
   type FlowType,
+  partitionSupersededPrepareRuns,
   type RunListLaneFilter,
   type RunListQuery,
   type RunListRow,
@@ -10,6 +11,8 @@ export interface CompanionRunListQuery extends Omit<RunListQuery, 'flow' | 'lane
   flow: FlowType | '';
   lane: RunListLaneFilter | '';
   sort: 'newest' | 'oldest' | 'duration';
+  /** Keep superseded failed `prepare` rows visible when a downstream search filter applies. */
+  includeSupersededPrepare?: boolean;
 }
 
 /**
@@ -20,11 +23,16 @@ export function selectCompanionRunList(
   runs: readonly RunListRow[],
   query: CompanionRunListQuery,
 ): RunListRow[] {
-  const result = selectRunList(runs, {
+  const selected = selectRunList(runs, {
     ...query,
     flow: query.flow || undefined,
     lane: query.lane || undefined,
   });
+  const bypassCollapse =
+    query.status === 'failed' ||
+    Boolean(query.search?.trim()) ||
+    Boolean(query.includeSupersededPrepare);
+  const result = bypassCollapse ? selected : partitionSupersededPrepareRuns(selected, runs).visible;
   if (query.sort === 'oldest') {
     result.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
   } else if (query.sort === 'duration') {

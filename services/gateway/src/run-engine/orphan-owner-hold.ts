@@ -5,6 +5,8 @@ import {
   type Run,
 } from '@farmslot/protocol';
 
+import { manualReservationFromRow } from '../fleet/manual-reservation.js';
+
 /** A refused blind trial still owes its worker stop and slot cleanup (ADR-065 Amendment 15). */
 export const REFUSED_TRIAL_CLEANUP_OWED = "owes a refused trial's worker stop and slot cleanup";
 
@@ -19,4 +21,36 @@ export function orphanOwnerHold(owner: Run, slotId: string): string | null {
     return 'awaits closed-run resource cleanup';
   if (owner.engineState?.refusedTrialCleanup?.slotId === slotId) return REFUSED_TRIAL_CLEANUP_OWED;
   return null;
+}
+
+export interface OrphanSlotHoldResult {
+  ownerId: unknown;
+  owner: Run | undefined;
+  hold: string | null;
+}
+
+/**
+ * Persisted hold preventing orphan reconciliation from resetting `slotId`: either an active
+ * `manual_reservation` (ADR-076) or an owning run with owed teardown/gate recovery.
+ */
+export async function resolveOrphanSlotHold(
+  deps: {
+    readSlotField: (slotId: string, field: string) => Promise<unknown>;
+    getRun: (runId: string) => Run | undefined;
+  },
+  slotId: string,
+): Promise<OrphanSlotHoldResult> {
+  const manualReservation = manualReservationFromRow({
+    manual_reservation: await deps.readSlotField(slotId, 'manual_reservation'),
+  });
+  if (manualReservation) {
+    return {
+      ownerId: null,
+      owner: undefined,
+      hold: `left alone; active manual reservation (${manualReservation.sessionId}) holds it`,
+    };
+  }
+  const ownerId = await deps.readSlotField(slotId, 'current_run_id');
+  const owner = typeof ownerId === 'string' ? deps.getRun(ownerId) : undefined;
+  return { ownerId, owner, hold: owner ? orphanOwnerHold(owner, slotId) : null };
 }

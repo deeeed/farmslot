@@ -3,7 +3,6 @@ import { customElement, state } from 'lit/decorators.js';
 import { repeat } from 'lit/directives/repeat.js';
 
 import type {
-  PRStatus,
   Run,
   RunArchiveResult,
   RunBulkDeleteResult,
@@ -86,14 +85,16 @@ import {
 import {
   activeRunsForGlobalFilters,
   countRunListProjections,
-  filterRunList,
+  type FilteredRunListView,
   hasRunListFilters,
   isArchivableRun,
+  partitionFilteredRunList,
   recentRunTags,
   runGradeColor,
   type RunListFilters,
   runListObservationAttributes,
   runProgressSummary,
+  shouldShowRunFamilyGroups,
   TERMINAL_STATUSES,
 } from './run-list-model.js';
 import {
@@ -111,7 +112,12 @@ import {
   STATUS_PILLS,
 } from './run-list-state.js';
 import { runListStyles } from './run-list-styles.js';
-import { renderRunCleanupPreview } from './run-list-summary-renderers.js';
+import {
+  renderFamilyHeaderActions,
+  renderFamilySummaryRow,
+  renderRunCleanupPreview,
+  renderSupersededPrepareToggle,
+} from './run-list-summary-renderers.js';
 import {
   canCompareRuns,
   dispositionColor,
@@ -436,14 +442,20 @@ export class RunList extends RunListState {
     };
   }
 
-  private get filteredRuns(): readonly RunListRow[] {
-    return filterRunList({
+  private get filteredRunView(): FilteredRunListView {
+    return partitionFilteredRunList({
       ...this.listFilters,
       familyRuns: this.familyRuns,
       tagRuns: this.tagRuns,
       runs: this.runs,
       sortBy: this.sortBy,
+      manageMode: this.manageMode,
+      selectedRunId: this.selectedRunId,
     });
+  }
+
+  private get filteredRuns(): readonly RunListRow[] {
+    return this.filteredRunView.visible;
   }
 
   private setManageMode(next: boolean) {
@@ -652,12 +664,8 @@ export class RunList extends RunListState {
   }
 
   render() {
-    const filtered = this.filteredRuns;
+    const { visible: filtered, collapsedByFamily } = this.filteredRunView;
     const familyGroups = orderFamilyGroupsByRunList(filtered);
-    const showFamilyGroups =
-      Boolean(this.familyFilter) ||
-      this.laneFilter === 'comparison' ||
-      familyGroups.some((group) => group.runs.length > 1);
     const activeCount = activeRunsForGlobalFilters(
       this.runs,
       this.globalFilters,
@@ -786,17 +794,12 @@ export class RunList extends RunListState {
                 : renderWorkInventoryTable({
                     columns: RUN_INVENTORY_COLUMNS,
                     head: this.renderTableHead(showCheckboxes),
-                    rows: showFamilyGroups
-                      ? html`${repeat(
-                          familyGroups,
-                          (group) => group.familyId,
-                          (group) => this.renderFamilyGroup(group, showCheckboxes),
-                        )}`
-                      : html`${repeat(
-                          filtered,
-                          (run) => run.id,
-                          (run) => this.renderCard(run, showCheckboxes),
-                        )}`,
+                    rows: this.renderRunTableRows(
+                      filtered,
+                      familyGroups,
+                      collapsedByFamily,
+                      showCheckboxes,
+                    ),
                     isEmpty: false,
                     testId: 'work-inventory-table',
                     minWidth: '1100px',
@@ -1141,7 +1144,46 @@ export class RunList extends RunListState {
     `;
   }
 
-  private renderFamilyGroup(group: RunFamilyGroup, showCheckbox: boolean) {
+  private renderRunTableRows(
+    filtered: readonly RunListRow[],
+    familyGroups: readonly RunFamilyGroup[],
+    collapsedByFamily: ReadonlyMap<string, readonly RunListRow[]>,
+    showCheckboxes: boolean,
+  ) {
+    const showFamilyGroups = shouldShowRunFamilyGroups(
+      familyGroups,
+      collapsedByFamily,
+      this.familyFilter,
+      this.laneFilter,
+    );
+    if (!showFamilyGroups) {
+      return html`${repeat(
+        filtered,
+        (run) => run.id,
+        (run) => this.renderCard(run, showCheckboxes),
+      )}`;
+    }
+    return html`${repeat(
+      familyGroups,
+      (group) => `${group.project}::${group.familyId}`,
+      (group) =>
+        this.renderFamilyGroup(
+          group,
+          showCheckboxes,
+          collapsedByFamily.get(`${group.project}::${group.familyId}`) ?? [],
+        ),
+    )}`;
+  }
+
+  private renderFamilyGroup(
+    group: RunFamilyGroup,
+    showCheckbox: boolean,
+    collapsedSupersededRuns: readonly RunListRow[] = [],
+  ) {
+    const familyKey = `${group.project}::${group.familyId}`;
+    const supersededExpanded =
+      collapsedSupersededRuns.length > 0 &&
+      Boolean(this.expandedSupersededFamilies?.has(familyKey));
     const comparePair = pickFamilyComparePair(group.runs);
     const summariesInHeader = new Set([
       group.rootRun?.summary?.trim(),
@@ -1192,102 +1234,32 @@ export class RunList extends RunListState {
             ${group.latestCreatedAt
               ? html`<span>latest ${elapsed(group.latestCreatedAt)}</span>`
               : nothing}
-            ${this.manageMode
-              ? html`
-                  <button
-                    class="action-secondary"
-                    @click=${(e: Event) => {
-                      e.stopPropagation();
-                      this.selectFamilyRuns(group.familyId, false);
-                    }}
-                  >
-                    select family
-                  </button>
-                  <button
-                    class="action-secondary"
-                    @click=${(e: Event) => {
-                      e.stopPropagation();
-                      this.selectFamilyRuns(group.familyId, true);
-                    }}
-                  >
-                    select terminal
-                  </button>
-                `
-              : nothing}
-            ${group.comparisonCount >= 2
-              ? html`
-                  <a
-                    class="family-link"
-                    href=${`#family/${group.familyId}`}
-                    @click=${(e: Event) => e.stopPropagation()}
-                  >
-                    compare ${group.comparisonCount} runs
-                  </a>
-                `
-              : comparePair
-                ? html`
-                    <a
-                      class="family-link"
-                      href=${`#runs/compare?a=${comparePair[0].id}&b=${comparePair[1].id}`}
-                      @click=${(e: Event) => e.stopPropagation()}
-                    >
-                      compare latest siblings
-                    </a>
-                  `
-                : nothing}
+            ${renderSupersededPrepareToggle(
+              familyKey,
+              collapsedSupersededRuns.length,
+              supersededExpanded,
+              () => this.toggleSupersededPrepareFamily(familyKey),
+            )}
+            ${renderFamilyHeaderActions(group, comparePair, this.manageMode, (id, terminalOnly) =>
+              this.selectFamilyRuns(id, terminalOnly),
+            )}
           </div>
         </div>
-        ${this.renderFamilySummaryRow(group, familyPR)}
+        ${renderFamilySummaryRow(group, familyPR)}
         ${repeat(
           group.runs,
           (run) => run.id,
           (run) => this.renderCard(run, showCheckbox, !summariesInHeader.has(run.summary?.trim())),
         )}
+        ${supersededExpanded
+          ? repeat(
+              collapsedSupersededRuns,
+              (run) => run.id,
+              (run) =>
+                this.renderCard(run, showCheckbox, !summariesInHeader.has(run.summary?.trim())),
+            )
+          : nothing}
       </section>
-    `;
-  }
-
-  private renderFamilySummaryRow(group: RunFamilyGroup, familyPR: PRStatus | null) {
-    const rep = group.representativeRun;
-    const repLinks = rep.links ?? [];
-    const hasSummary = Boolean(group.familySummary?.trim());
-    const hasLinks = repLinks.length > 0 || rep.prNumber != null || familyPR != null;
-    if (!hasSummary && !hasLinks) return nothing;
-    return html`
-      <div class="family-summary-row" role="row">
-        <div role="gridcell" class="family-summary-cell">
-          ${hasSummary
-            ? html`<div class="family-summary-text">${group.familySummary}</div>`
-            : nothing}
-          ${hasLinks
-            ? html`
-                <div class="family-summary-links">
-                  ${repLinks.map(
-                    (l) =>
-                      html`<a
-                        class="ext-link"
-                        href=${l.url}
-                        target="_blank"
-                        rel="noopener"
-                        @click=${(e: Event) => e.stopPropagation()}
-                        >${l.label}</a
-                      >`,
-                  )}
-                  ${rep.prNumber != null && !repLinks.some((l) => /^pr\b/i.test(l.label.trim()))
-                    ? html`<span>PR #${rep.prNumber}</span>`
-                    : nothing}
-                  ${familyPR?.title
-                    ? html`<span title=${familyPR.title}
-                        >${familyPR.title.length > 80
-                          ? familyPR.title.slice(0, 80) + '…'
-                          : familyPR.title}</span
-                      >`
-                    : nothing}
-                </div>
-              `
-            : nothing}
-        </div>
-      </div>
     `;
   }
 }

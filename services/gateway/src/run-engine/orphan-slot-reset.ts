@@ -10,6 +10,7 @@ import {
   slotReleasingFenceFields,
 } from '../core/state.js';
 import { activeRunSlotIds } from '../dispatch/slot-scoring.js';
+import { isManualReservationActive } from '../fleet/manual-reservation.js';
 import { withRunTransition } from '../run-lifecycle/transition-coordinator.js';
 
 import type { RunRecoveryCollaborators } from './recovery.js';
@@ -63,6 +64,7 @@ export async function resetOrphanedSlot(
     row.lifecycle === slot.lifecycle &&
     (row.phase ?? null) === (slot.phase ?? null) &&
     row.phase !== SLOT_PHASE_RELEASING &&
+    !isManualReservationActive(row) &&
     !deps.isTerminalTeardownInFlight(slot.slot) &&
     !activeRunSlotIds(deps.listRuns({ active: true }).runs).has(slot.slot) &&
     ownerReleasable();
