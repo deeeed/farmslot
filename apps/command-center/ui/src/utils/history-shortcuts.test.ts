@@ -125,7 +125,7 @@ test('Alt+ArrowLeft and Alt+ArrowRight navigate outside editable targets', () =>
   assert.deepEqual(calls, ['back', 'forward']);
 });
 
-test('Alt+ArrowLeft/Right skip inside INPUT, TEXTAREA, SELECT, contentEditable, .xterm, and shadow DOM inputs', () => {
+test('Alt+ArrowLeft/Right skip inside INPUT, TEXTAREA, SELECT, contentEditable, ARIA inputs, editors, .xterm, and shadow DOM inputs', () => {
   const editableTargets: Array<Pick<HistoryShortcutEventLike, 'target' | 'composedPath'>> = [
     { target: { tagName: 'INPUT' } },
     { target: { tagName: 'textarea' } },
@@ -141,6 +141,24 @@ test('Alt+ArrowLeft/Right skip inside INPUT, TEXTAREA, SELECT, contentEditable, 
       target: {
         tagName: 'DIV',
         getAttribute: (name: string) => (name === 'contenteditable' ? '' : null),
+      },
+    },
+    {
+      target: {
+        tagName: 'DIV',
+        getAttribute: (name: string) => (name === 'role' ? 'combobox' : null),
+      },
+    },
+    {
+      target: {
+        tagName: 'DIV',
+        getAttribute: (name: string) => (name === 'role' ? 'textbox' : null),
+      },
+    },
+    {
+      target: {
+        tagName: 'DIV',
+        closest: (selector: string) => (selector.includes('.monaco-editor') ? {} : null),
       },
     },
     { target: { tagName: 'DIV', classList: { contains: (cls: string) => cls === 'xterm' } } },

@@ -1,1 +1,1 @@
-- Add native Back (`CmdOrCtrl+[`) and Forward (`CmdOrCtrl+]`) navigation in a new `History` application menu, with live enabled-state syncing and mouse thumb-button (`app-command`) and macOS trackpad swipe (`swipe`) support.
+- Add native Back (`CmdOrCtrl+[`) and Forward (`CmdOrCtrl+]`) navigation in a new `History` application menu, with live enabled-state syncing and macOS trackpad `swipe` support (when "Swipe with two or three fingers" is enabled in macOS Trackpad settings).

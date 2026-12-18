@@ -1,6 +1,16 @@
+import {
+  isEditableShortcutTarget,
+  type SplitDrawerShortcutTargetLike,
+} from '../components/chat/native-session-steer-model.js';
 import { isDesktopClient } from '../desktop-connection.js';
 
 export type HistoryShortcutDirection = 'back' | 'forward';
+
+export type HistoryShortcutTargetLike =
+  | (SplitDrawerShortcutTargetLike & {
+      classList?: { contains?: (token: string) => boolean };
+    })
+  | EventTarget;
 
 export interface HistoryShortcutEventLike {
   key?: string;
@@ -11,8 +21,8 @@ export interface HistoryShortcutEventLike {
   shiftKey?: boolean;
   defaultPrevented?: boolean;
   repeat?: boolean;
-  target?: unknown;
-  composedPath?: () => readonly unknown[];
+  target?: HistoryShortcutTargetLike | null;
+  composedPath?: () => readonly HistoryShortcutTargetLike[];
   preventDefault: () => void;
 }
 
@@ -35,26 +45,8 @@ export interface InstallHistoryShortcutsOptions {
   history?: HistoryControllerLike;
 }
 
-const EDITABLE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
-const EDITABLE_SELECTOR =
-  'input, textarea, select, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], .xterm';
-
-function isEditableNode(node: unknown): boolean {
+function isXtermNode(node: unknown): boolean {
   if (!node || typeof node !== 'object') return false;
-  if ('tagName' in node && typeof node.tagName === 'string') {
-    if (EDITABLE_TAGS.has(node.tagName.toUpperCase())) return true;
-  }
-  if ('isContentEditable' in node && node.isContentEditable === true) return true;
-  if ('getAttribute' in node && typeof node.getAttribute === 'function') {
-    const contentEditable: unknown = node.getAttribute('contenteditable');
-    if (
-      contentEditable === '' ||
-      contentEditable === 'true' ||
-      contentEditable === 'plaintext-only'
-    ) {
-      return true;
-    }
-  }
   if (
     'classList' in node &&
     node.classList &&
@@ -65,19 +57,18 @@ function isEditableNode(node: unknown): boolean {
   ) {
     return true;
   }
-  if ('closest' in node && typeof node.closest === 'function') {
-    return Boolean(node.closest(EDITABLE_SELECTOR));
-  }
-  return false;
+  return 'closest' in node && typeof node.closest === 'function' && Boolean(node.closest('.xterm'));
 }
 
 export function isEditableHistoryTarget(
   event: Pick<HistoryShortcutEventLike, 'target' | 'composedPath'>,
 ): boolean {
   const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
-  const candidates: readonly unknown[] =
+  const candidates: readonly HistoryShortcutTargetLike[] =
     path.length > 0 ? path : event.target ? [event.target] : [];
-  return candidates.some((candidate) => isEditableNode(candidate));
+  return candidates.some(
+    (candidate) => isXtermNode(candidate) || isEditableShortcutTarget({ target: candidate }),
+  );
 }
 
 export function resolveHistoryShortcutDirection(

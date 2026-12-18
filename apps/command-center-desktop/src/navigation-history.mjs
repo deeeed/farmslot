@@ -20,54 +20,26 @@ export function resolveLiveWebContents(target) {
 
 export function canGoBack(target) {
   const contents = resolveLiveWebContents(target);
-  if (!contents) return false;
-  if (typeof contents.navigationHistory?.canGoBack === 'function') {
-    return Boolean(contents.navigationHistory.canGoBack());
-  }
-  if (typeof contents.canGoBack === 'function') {
-    return Boolean(contents.canGoBack());
-  }
-  return false;
+  return Boolean(contents?.navigationHistory?.canGoBack?.());
 }
 
 export function canGoForward(target) {
   const contents = resolveLiveWebContents(target);
-  if (!contents) return false;
-  if (typeof contents.navigationHistory?.canGoForward === 'function') {
-    return Boolean(contents.navigationHistory.canGoForward());
-  }
-  if (typeof contents.canGoForward === 'function') {
-    return Boolean(contents.canGoForward());
-  }
-  return false;
+  return Boolean(contents?.navigationHistory?.canGoForward?.());
 }
 
 export function goBack(target) {
   const contents = resolveLiveWebContents(target);
-  if (!contents || !canGoBack(contents)) return false;
-  if (typeof contents.navigationHistory?.goBack === 'function') {
-    contents.navigationHistory.goBack();
-    return true;
-  }
-  if (typeof contents.goBack === 'function') {
-    contents.goBack();
-    return true;
-  }
-  return false;
+  if (!contents?.navigationHistory?.canGoBack?.()) return false;
+  contents.navigationHistory.goBack();
+  return true;
 }
 
 export function goForward(target) {
   const contents = resolveLiveWebContents(target);
-  if (!contents || !canGoForward(contents)) return false;
-  if (typeof contents.navigationHistory?.goForward === 'function') {
-    contents.navigationHistory.goForward();
-    return true;
-  }
-  if (typeof contents.goForward === 'function') {
-    contents.goForward();
-    return true;
-  }
-  return false;
+  if (!contents?.navigationHistory?.canGoForward?.()) return false;
+  contents.navigationHistory.goForward();
+  return true;
 }
 
 export function updateHistoryMenuState(menu, target) {
@@ -75,12 +47,6 @@ export function updateHistoryMenuState(menu, target) {
   if (backItem) backItem.enabled = canGoBack(target);
   const forwardItem = menu?.getMenuItemById?.(HISTORY_FORWARD_MENU_ID);
   if (forwardItem) forwardItem.enabled = canGoForward(target);
-}
-
-export function handleAppCommand(target, command) {
-  if (command === 'browser-backward') return goBack(target);
-  if (command === 'browser-forward') return goForward(target);
-  return false;
 }
 
 export function handleSwipe(target, direction) {
@@ -122,9 +88,6 @@ export function attachHistoryNavigation(win, getMenu) {
   const resolveMenu = () => (typeof getMenu === 'function' ? getMenu() : null);
   const sync = () => updateHistoryMenuState(resolveMenu(), win);
   const onClosed = () => updateHistoryMenuState(resolveMenu(), null);
-  const onAppCommand = (_event, command) => {
-    handleAppCommand(win, command);
-  };
   const onSwipe = (_event, direction) => {
     handleSwipe(win, direction);
   };
@@ -133,7 +96,6 @@ export function attachHistoryNavigation(win, getMenu) {
   win.on('focus', sync);
   win.on('show', sync);
   win.on('closed', onClosed);
-  win.on('app-command', onAppCommand);
   win.on('swipe', onSwipe);
   sync();
   return () => {
@@ -142,7 +104,6 @@ export function attachHistoryNavigation(win, getMenu) {
     win.off?.('focus', sync);
     win.off?.('show', sync);
     win.off?.('closed', onClosed);
-    win.off?.('app-command', onAppCommand);
     win.off?.('swipe', onSwipe);
   };
 }
