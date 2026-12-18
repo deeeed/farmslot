@@ -1208,6 +1208,56 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     live: true,
     dependencies: () => [{ family: 'capabilities' }, farmKey('sources')],
   },
+  [Methods.RUNTIME_CAPABILITY_CLAIMS]: {
+    persisted: false,
+    maxBytes: 1 * mb,
+    retention: keptUpTo(2 * mb),
+    live: true,
+    dependencies: (params: unknown) => {
+      const machine =
+        params && typeof params === 'object' && typeof Reflect.get(params, 'machine') === 'string'
+          ? (Reflect.get(params, 'machine') as string)
+          : undefined;
+      return [
+        { family: 'capabilities' },
+        { family: 'capability-claims', ...(machine ? { machine } : {}) },
+        farmKey('slots'),
+      ];
+    },
+  },
+  [Methods.WORKBENCH_LIST]: {
+    persisted: false,
+    maxBytes: 1 * mb,
+    retention: keptUpTo(4 * mb),
+    live: true,
+    dependencies: () => [
+      { family: 'workbench', scope: 'list' },
+      farmKey('runs'),
+      farmKey('slots'),
+      farmKey('workers'),
+      { family: 'capabilities' },
+      farmKey('pr-automation'),
+      { family: 'planning', collection: 'work-graphs' },
+    ],
+  },
+  [Methods.WORKBENCH_GET]: {
+    persisted: false,
+    maxBytes: 2 * mb,
+    retention: keptUpTo(4 * mb),
+    live: true,
+    dependencies: (params: unknown) => {
+      const rowKey =
+        params && typeof params === 'object' && typeof Reflect.get(params, 'key') === 'string'
+          ? (Reflect.get(params, 'key') as string)
+          : '';
+      return [
+        ...(rowKey ? [{ family: 'workbench' as const, rowKey }] : []),
+        { family: 'workbench', scope: 'list' },
+        farmKey('runs'),
+        { family: 'capabilities' },
+      ];
+    },
+  },
   [Methods.TASK_PROGRESS]: {
     requiresObservedRead: true,
     persisted: true,

@@ -62,6 +62,7 @@ export class CapabilityResourceChanges {
 
   catalogChanged(): void {
     this.revisions.advance({ family: 'capabilities' });
+    this.revisions.advance({ family: 'capability-claims' });
   }
 }
 

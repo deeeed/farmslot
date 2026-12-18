@@ -1,0 +1,233 @@
+// ADR-080 Part A: Left-hand rail renderer for the `#sessions` workbench.
+import { html, nothing } from 'lit';
+import { repeat } from 'lit/directives/repeat.js';
+
+import {
+  type RuntimeCapabilityClaimEntry,
+  SESSION_GROUP_LABELS,
+  SESSION_GROUP_MODES,
+  type SessionGroupMode,
+  WORKBENCH_FACETS,
+  WORKBENCH_KIND_FILTERS,
+  type WorkbenchFacet,
+  type WorkbenchFacetCounts,
+  type WorkbenchKindFilter,
+  type WorkbenchRecord,
+  type WorkbenchRowKey,
+} from '@farmslot/protocol';
+
+import { renderWorkbenchLeaseStrip } from './workbench-lease-strip.js';
+import {
+  buildWorkbenchGroups,
+  flattenWorkbenchTree,
+  WORKBENCH_ARCHETYPE_LABELS,
+  WORKBENCH_FACET_LABELS,
+  type WorkbenchTreeNode,
+} from './workbench-tree-model.js';
+
+export interface WorkbenchRailCallbacks {
+  onGroupChange(mode: SessionGroupMode): void;
+  onFacetChange(facet: WorkbenchFacet): void;
+  onKindChange(kind: WorkbenchKindFilter): void;
+  onQueryInput(query: string): void;
+  onSelectRow(key: WorkbenchRowKey): void;
+  onSwitchClassic(): void;
+}
+
+export interface WorkbenchRailState {
+  rows: readonly WorkbenchRecord[];
+  counts: WorkbenchFacetCounts;
+  claims: readonly RuntimeCapabilityClaimEntry[];
+  groupMode: SessionGroupMode;
+  facet: WorkbenchFacet;
+  kind: WorkbenchKindFilter;
+  query: string;
+  selectedKey: string;
+  loading: boolean;
+  error: string;
+}
+
+const KIND_LABELS: Readonly<Record<WorkbenchKindFilter, string>> = {
+  all: 'Any kind',
+  run: 'Run',
+  native: 'Native',
+  terminal: 'Terminal',
+};
+
+function renderRow(
+  node: WorkbenchTreeNode,
+  selectedKey: string,
+  onSelect: (key: WorkbenchRowKey) => void,
+) {
+  const { record, depth } = node;
+  const selected = selectedKey === record.key;
+  const stateLabel = record.current?.state ?? record.layers.run?.status ?? 'idle';
+  const childCount = record.roles.lead?.childCount ?? 0;
+  const descAttention = record.attention.descendantCount;
+  const indentStyle = depth > 0 ? `margin-left:${depth * 14}px;border-left:2px solid #2d2d52;` : '';
+
+  return html`<button
+    type="button"
+    class="wb-row ${selected ? 'selected' : ''} ${record.foreignRedacted ? 'redacted' : ''}"
+    style=${indentStyle}
+    data-workbench-row=${record.key}
+    data-archetype=${record.archetype}
+    data-depth=${depth}
+    data-parent-key=${record.parentKey ?? nothing}
+    data-foreign-redacted=${record.foreignRedacted ? 'true' : nothing}
+    @click=${() => onSelect(record.key)}
+  >
+    <div class="wb-row-top">
+      <span class="wb-badge" data-archetype=${record.archetype}
+        >${WORKBENCH_ARCHETYPE_LABELS[record.archetype]}</span
+      >
+      <span class="wb-row-title">${record.title}</span>
+      ${record.attention.direct
+        ? html`<span class="wb-attention" data-attention-reason=${record.attention.direct.reason}
+            >${record.attention.direct.reason}</span
+          >`
+        : nothing}
+    </div>
+    <div class="wb-row-meta">
+      <span>${stateLabel}</span>
+      ${!record.foreignRedacted && record.workspace?.project
+        ? html`<span>${record.workspace.project}</span>`
+        : nothing}
+      ${!record.foreignRedacted && record.workspace?.branch
+        ? html`<span>${record.workspace.branch}</span>`
+        : nothing}
+      ${!record.foreignRedacted && childCount > 0
+        ? html`<span data-testid="workbench-row-rollup"
+            >${childCount}
+            ${childCount === 1 ? 'child' : 'children'}${descAttention > 0
+              ? ` · ${descAttention} need you`
+              : ''}</span
+          >`
+        : nothing}
+      ${record.leases.map(
+        (lease) =>
+          html`<span class="wb-lease-pill"
+            >${lease.label} (${lease.role}${lease.position ? ` #${lease.position}` : ''})</span
+          >`,
+      )}
+      ${record.leasesOverflow ? html`<span class="wb-lease-pill">+more</span>` : nothing}
+      ${!record.foreignRedacted && record.links.prs.length > 0
+        ? record.links.prs.map(
+            (pr) => html`<span>#${pr.number}${pr.ci ? ` (${pr.ci})` : ''}</span>`,
+          )
+        : nothing}
+    </div>
+  </button>`;
+}
+
+export function renderWorkbenchRail(state: WorkbenchRailState, cb: WorkbenchRailCallbacks) {
+  const groups = buildWorkbenchGroups(state.rows, state.groupMode);
+  const headed = state.groupMode === 'project' || state.groupMode === 'work';
+
+  return html`<aside class="wb-rail" data-testid="workbench-rail">
+    <div class="wb-rail-header">
+      <span class="wb-rail-title">
+        Sessions Workbench
+        <span class="wb-badge">${state.rows.length}</span>
+      </span>
+      <button
+        type="button"
+        class="wb-chip"
+        data-testid="sessions-workbench-classic-btn"
+        @click=${() => cb.onSwitchClassic()}
+      >
+        Classic view
+      </button>
+    </div>
+
+    ${state.error ? html`<div class="wb-error" role="alert">${state.error}</div>` : nothing}
+
+    <div class="wb-controls">
+      <div class="wb-chip-row" role="group" aria-label="Group workbench rows">
+        ${SESSION_GROUP_MODES.map(
+          (mode) =>
+            html`<button
+              type="button"
+              class="wb-chip ${state.groupMode === mode ? 'active' : ''}"
+              data-testid=${`workbench-group-${mode}`}
+              aria-pressed=${state.groupMode === mode ? 'true' : 'false'}
+              @click=${() => cb.onGroupChange(mode)}
+            >
+              ${SESSION_GROUP_LABELS[mode]}
+            </button>`,
+        )}
+      </div>
+
+      <div class="wb-chip-row" role="group" aria-label="Filter workbench facets">
+        ${WORKBENCH_FACETS.map(
+          (facet) =>
+            html`<button
+              type="button"
+              class="wb-chip ${state.facet === facet ? 'active' : ''}"
+              data-testid=${`workbench-facet-${facet}`}
+              aria-pressed=${state.facet === facet ? 'true' : 'false'}
+              @click=${() => cb.onFacetChange(facet)}
+            >
+              ${WORKBENCH_FACET_LABELS[facet]}
+              <span>${state.counts[facet]}</span>
+            </button>`,
+        )}
+      </div>
+
+      <div class="wb-chip-row" role="group" aria-label="Filter workbench kind">
+        ${WORKBENCH_KIND_FILTERS.map(
+          (kind) =>
+            html`<button
+              type="button"
+              class="wb-chip ${state.kind === kind ? 'active' : ''}"
+              data-testid=${`workbench-kind-${kind}`}
+              aria-pressed=${state.kind === kind ? 'true' : 'false'}
+              @click=${() => cb.onKindChange(kind)}
+            >
+              ${KIND_LABELS[kind]}
+            </button>`,
+        )}
+      </div>
+
+      <input
+        type="search"
+        class="wb-search"
+        data-testid="workbench-search-input"
+        placeholder="Search text or repo: pr: ticket: branch: run: kind: lease: state:"
+        .value=${state.query}
+        @input=${(event: Event) => {
+          cb.onQueryInput((event.target as HTMLInputElement).value);
+        }}
+      />
+    </div>
+
+    <div class="wb-list" data-testid="workbench-row-list">
+      ${state.loading && state.rows.length === 0
+        ? html`<div class="wb-empty">Loading sessions workbench…</div>`
+        : state.rows.length === 0
+          ? html`<div class="wb-empty">No matching entities in this facet.</div>`
+          : repeat(
+              groups,
+              (group) => group.key,
+              (group) =>
+                html`${headed
+                  ? html`<div class="wb-group-head" data-workbench-group=${group.key}>
+                      <span>${group.label}</span>
+                      <span
+                        >${group.count}${group.attentionCount
+                          ? ` · ${group.attentionCount} need you`
+                          : ''}</span
+                      >
+                    </div>`
+                  : nothing}
+                ${repeat(
+                  flattenWorkbenchTree(group.nodes),
+                  (node) => node.record.key,
+                  (node) => renderRow(node, state.selectedKey, cb.onSelectRow),
+                )}`,
+            )}
+    </div>
+
+    ${renderWorkbenchLeaseStrip(state.claims, cb.onSelectRow)}
+  </aside>`;
+}

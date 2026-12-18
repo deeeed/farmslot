@@ -247,8 +247,11 @@ async function routeAuthorizedMethod(
   );
   const runContext = createRunRouteContext(context, attestationSession);
   if (method === Methods.RUN_CREATE || method === Methods.RUN_CREATE_NATIVE)
-    return withRunSessionAttribution(currentSessionPrincipal(), p, async (params) => {
-      const created = await routeRunMethod(method, params, runContext);
+    return withRunSessionAttribution(currentSessionPrincipal(), p, async (params, origin) => {
+      const created = await routeRunMethod(method, params, {
+        ...runContext,
+        ...(origin ? { verifiedRunOrigin: origin } : {}),
+      });
       if (!created.handled) throw new Error(`Unhandled run creation method: ${method}`);
       return created.value;
     });

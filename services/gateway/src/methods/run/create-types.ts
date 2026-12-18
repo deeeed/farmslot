@@ -15,6 +15,7 @@ import {
   type ReviewQaDispatchSelection,
   type Run,
   type RunCreateParams,
+  type RunOrigin,
   type SafetyTier,
 } from '@farmslot/protocol';
 
@@ -41,6 +42,8 @@ export interface RunCreateInternalOptions {
   sourcePlanningPurpose?: 'run' | 'preview' | 'queue';
   /** Static-review delegation: only live admin RPCs and stamped queue rows set it. */
   reviewDelegation?: StaticReviewDelegation;
+  /** ADR-080 Part A: Verified native session origin stamped once by the run.create handler. */
+  origin?: RunOrigin;
   sourceCallerRequest?: RunCreateParams;
   sourceCreationSeal?: SourceCreationSeal;
   /** Reserved by source planning, never accepted from the wire. */

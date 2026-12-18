@@ -59,11 +59,13 @@ import {
   runtimeCapabilityStatus,
   runtimeCapabilityStopWarm,
 } from '../../methods/runtime-capabilities.js';
+import { runtimeCapabilityClaims } from '../../methods/runtime-capability-claims.js';
 import {
   runtimePostureApply,
   runtimePosturePreview,
   runtimePostureStatus,
 } from '../../methods/runtime-posture.js';
+import { currentSessionPrincipal } from '../../security/work-originator.js';
 
 import type { DomainRouteTable } from './types.js';
 
@@ -96,6 +98,7 @@ export const resourcesRoutes: DomainRouteTable = {
     runtimeCapabilityRelease(p as RuntimeCapabilityReleaseParams),
   [Methods.RUNTIME_CAPABILITY_STATUS]: (p) =>
     runtimeCapabilityStatus(p as RuntimeCapabilityStatusParams),
+  [Methods.RUNTIME_CAPABILITY_CLAIMS]: (p) => runtimeCapabilityClaims(p, currentSessionPrincipal()),
   [Methods.RUNTIME_CAPABILITY_STOP_WARM]: (p) =>
     runtimeCapabilityStopWarm(p as RuntimeCapabilityStopWarmParams),
   [Methods.RUNTIME_POSTURE_STATUS]: (p) => runtimePostureStatus(p as RuntimePostureStatusParams),

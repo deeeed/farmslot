@@ -1381,6 +1381,10 @@
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
     },
+    "runtime.capability.claims": {
+      "surface": "rpc-only",
+      "note": "Paginated capability claims and waiters (ADR-080)."
+    },
     "runtime.capability.release": {
       "surface": "typed-command",
       "command": "farmslot resource capability release",
@@ -1739,6 +1743,14 @@
     "workGraph.upsertEdge": {
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
+    },
+    "workbench.get": {
+      "surface": "rpc-only",
+      "note": "Unified `#sessions` workbench entity detail (ADR-080)."
+    },
+    "workbench.list": {
+      "surface": "rpc-only",
+      "note": "Unified `#sessions` workbench list projection (ADR-080)."
     },
     "worker.session.history.get": {
       "surface": "rpc-only",

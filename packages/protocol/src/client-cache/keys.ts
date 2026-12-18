@@ -14,8 +14,12 @@ export type ResourceKey =
   | { family: 'review'; runId: string; reviewId?: string }
   | { family: 'artifacts'; runId: string; invocationId?: string }
   | { family: 'progress'; runId: string; contextId?: string }
+  | { family: 'progress'; nodeId: string; sessionId: string }
   | { family: 'capabilities'; nodeId?: string; slotId?: string }
   | { family: 'capability'; capabilityId: string }
+  | { family: 'capability-claims'; machine?: string }
+  | { family: 'workbench'; scope: 'list' }
+  | { family: 'workbench'; rowKey: string }
   | { family: 'workspace'; slotId: string; runId?: string }
   | { family: 'workspace'; nodeId: string; ownerId: string; sessionId: string; contextId?: string }
   | { family: 'workspace'; nodeId: string; ownerId: string; workspaceId: string }
@@ -65,6 +69,8 @@ const RESOURCE_KEY_FAMILIES: Record<ResourceKey['family'], true> = {
   progress: true,
   capabilities: true,
   capability: true,
+  'capability-claims': true,
+  workbench: true,
   workspace: true,
   'native-session': true,
   profiles: true,

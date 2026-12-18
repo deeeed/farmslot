@@ -8,6 +8,7 @@ import { gateway } from '../../../gateway-client.js';
 import { getResourceWorkspaceKey } from '../../../resource-cache.js';
 import { getState } from '../../../state.js';
 import { hashParams } from '../../../utils/url-state.js';
+import { renderSessionsWorkbenchToggleButton } from '../../sessions/workbench-toggle.js';
 import { renderChatGlyph } from '../../shared/chat-icon.js';
 import { heldDataIsSaved } from '../../shared/resource-query-controller.js';
 import { renderRunnerModelBadge } from '../../shared/runner-model-badge-render.js';
@@ -248,6 +249,7 @@ export function renderSplitViewToolbar(
       <button class="layout-btn" @click=${() => showActiveRuns(host)}>Active Runs</button>
       <button class="layout-btn" @click=${() => showPinnedSlots(host)}>Pinned</button>
       <button class="layout-btn" @click=${() => openWatchlist(host)}>Watchlist</button>
+      ${renderSessionsWorkbenchToggleButton()}
       ${displayedCount > 0
         ? html`<button
             type="button"
