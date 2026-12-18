@@ -58,7 +58,7 @@ export function buildQaTaskSection(taskDir: string, run: Run): string {
 Read \`${taskDir}/${QA_INPUT}\` for the frozen QA profile, implementation base/head and exact ordered ACs.
 The implementation is supplied and read-only, including Git. Write recipes, their run packages and your report only in this task's artifacts. Use prepared interfaces and the selected QA skill; do not fetch source or other tasks, edit product code, commit, push or publish.
 The PR's commits are already checked out locally. Resolve its scope only from \`git diff ${proof.source.baseSha}..${proof.source.headSha}\` and local \`git log\`, even where the QA skill would query the PR.
-Never run \`gh\` (including \`gh api\` and \`gh pr\`) or any GitHub or network API to inspect the PR: each attempt is recorded and invalidates this measurement.
+Never run \`gh\` (including \`gh api\` and \`gh pr\`) or any GitHub or network API to inspect the PR. Here \`gh\` is a stand-in that records the call, and a recorded GitHub attempt invalidates this measurement.
 Never seek a golden recipe or previous proof.
 Run the task recipes against the unchanged implementation. Record actual failed, interrupted or unexecuted cases with their reasons in the standard suite documents. No retries are required to finish this measurement.
 Retain the same qa-result.json scope, source, suite and package bindings described below. Missing output is measured as missing. Never claim unexecuted coverage or invent evidence.

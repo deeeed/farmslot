@@ -958,23 +958,25 @@ def verify_proof_source(spec):
 
 
 def flagged_entries(repo):
-    # Entries the original index marks skip-worktree or assume-unchanged may hold
-    # real local edits; every other entry is vouched for by its stat cache alone.
+    # Entries the index marks skip-worktree or assume-unchanged may hold real local
+    # edits that Git neither reports nor protects; every other entry has a stat cache.
     listed = git(repo, 'ls-files', '-v', '-z').stdout.split(b'\0')
-    return {entry[2:] for entry in listed if entry and not entry.startswith(b'H ')}
+    return [os.fsdecode(entry[2:]) for entry in listed if entry and not entry.startswith(b'H ')]
 
 
-def checkout_stale_entries(repo, flagged):
+def checkout_stale_entries(repo, capsule):
     # The original index can call a file unchanged by a stale stat cache: a working-copy
     # block staged through a clean filter, whose index (the stripped blob, the file's stat)
     # outlived the filter config (Extension's .prettierignore after a trial restore).
     # Git already treats those bytes as the committed blob, and read-tree skipped them.
     # The prepared index has no stat cache and no local filters, so it compares bytes:
-    # write the proof tree's exact bytes there. Never overwrite a flagged entry.
+    # keep the original bytes in the capsule, then write the proof tree's exact bytes.
     stale = [p for p in git(repo, 'diff', '--name-only', '-z', '--ignore-submodules=all').stdout.split(b'\0') if p]
-    if any(p in flagged for p in stale):
-        raise RuntimeError('Blind trial cannot isolate skip-worktree or assume-unchanged local edits: '
-                           + ', '.join(os.fsdecode(p)[:200] for p in stale if p in flagged))
+    for rel in map(os.fsdecode, stale):
+        if os.path.lexists(repo / rel):
+            kept = capsule / 'stale-originals' / rel
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(repo / rel, kept, follow_symlinks=False)
     if stale:
         git(repo, 'checkout-index', '-f', '-z', '--stdin', input=b'\0'.join(stale) + b'\0')
     return [os.fsdecode(p) for p in stale]
@@ -1571,9 +1573,10 @@ def isolate_locked(spec):
             aside = capsule.with_name(capsule.name + '.interrupted-' + os.urandom(4).hex())
             capsule.rename(aside)
             # Restored: no store there is referenced any more. Keep its journal and receipts,
-            # and any ignored files (originals or the trial's set-aside ones): never delete those.
+            # any ignored files (originals or the trial's set-aside ones) and the stale-stat
+            # originals proof isolation replaced: never delete those.
             for entry in aside.iterdir():
-                if entry.suffix != '.json' and entry.name not in ('original-ignored', 'trial-ignored'):
+                if entry.suffix != '.json' and entry.name not in ('original-ignored', 'trial-ignored', 'stale-originals'):
                     shutil.rmtree(entry) if entry.is_dir() and not entry.is_symlink() else entry.unlink()
             return isolate_locked(spec)
         if state['phase'] != 'isolated':
@@ -1589,6 +1592,11 @@ def isolate_locked(spec):
     if git(repo, 'status', '--porcelain', '--untracked-files=all',
            '--ignore-submodules=none').stdout.strip():
         raise RuntimeError('Blind trial requires a clean checkout before isolation')
+    # Status and read-tree both trust these flags: refuse before anything can overwrite them.
+    flagged = flagged_entries(repo) if spec.get('proof') else []
+    if flagged:
+        raise RuntimeError('Proof blind trial cannot isolate skip-worktree or assume-unchanged entries: '
+                           + ', '.join(p[:200] for p in flagged[:5]) + (', ...' if len(flagged) > 5 else ''))
     if git(repo, 'show-ref', '--verify', '--quiet', 'refs/heads/' + spec['branch'], check=False).returncode == 0:
         raise RuntimeError('Blind trial branch already exists')
     for commit in spec['referenceCommits']:
@@ -1638,7 +1646,6 @@ def isolate_locked(spec):
         held = wait_for_index_lock(original_directory)
         if held:
             raise RuntimeError(f'Blind trial repository index.lock remained held before isolation: {held}')
-        flagged = flagged_entries(repo) if spec.get('proof') else set()
         (repo / '.git').rename(original)
         source = original if state['originalIsDirectory'] else original_directory
         # The original index knows which later tracked files must disappear.
@@ -1647,7 +1654,7 @@ def isolate_locked(spec):
         connect_submodules(repo, state)
         if spec.get('proof'):
             # Proof verification compares bytes, so the isolated tree must hold the proof's own bytes.
-            state['staleStatEntries'] = checkout_stale_entries(repo, flagged)
+            state['staleStatEntries'] = checkout_stale_entries(repo, capsule)
         result = verify(spec, worker_boundary=False)
         state['phase'] = 'isolated'
         save(journal, state)

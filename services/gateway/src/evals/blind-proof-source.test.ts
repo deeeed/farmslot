@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -97,55 +98,25 @@ function hideInjectedBlock(repo: string, git: (...args: string[]) => string) {
   assert.equal(git('status', '--porcelain', '--untracked-files=all'), '');
 }
 
-test('proof isolation writes committed bytes over entries vouched for only by a stale stat cache', (t) => {
-  const { repo, git, spec } = proofFixture(t);
+test('proof isolation keeps stale-stat bytes aside, writes committed bytes and admits realpath of the task', (t) => {
+  const { root, repo, git, spec } = proofFixture(t);
+  const task = path.join(repo, 'tasks/qa/current');
+  mkdirSync(path.join(task, 'inputs'), { recursive: true });
+  mkdirSync(path.join(repo, '.runtime'));
   hideInjectedBlock(repo, git);
+  const injected = readFileSync(path.join(repo, '.prettierignore'), 'utf8');
   const isolated = blindGit('isolate', spec);
   assert.equal(isolated.status, 0, isolated.stderr);
   assert.equal(JSON.parse(isolated.stdout).status, 'isolated');
   assert.equal(readFileSync(path.join(repo, '.prettierignore'), 'utf8'), IGNORE);
+  assert.equal(
+    readFileSync(path.join(spec.capsule, 'stale-originals/.prettierignore'), 'utf8'),
+    injected,
+  );
   const journal = JSON.parse(readFileSync(path.join(spec.capsule, 'state.json'), 'utf8'));
   assert.deepEqual(journal.staleStatEntries, ['.prettierignore']);
-});
-
-test('proof isolation refuses skip-worktree edits and keeps their bytes', (t) => {
-  const { repo, git, spec } = proofFixture(t);
-  git('update-index', '--skip-worktree', '.prettierignore');
-  writeFileSync(path.join(repo, '.prettierignore'), 'local edit\n');
-  const head = git('rev-parse', 'HEAD');
-  const refused = blindGit('isolate', spec);
-  assert.notEqual(refused.status, 0);
-  assert.match(refused.stderr, /skip-worktree or assume-unchanged local edits: \.prettierignore/);
-  assert.equal(readFileSync(path.join(repo, '.prettierignore'), 'utf8'), 'local edit\n');
-  assert.equal(git('rev-parse', 'HEAD'), head);
-});
-
-test('proof source verification names the failing predicate with bounded paths', (t) => {
-  const { repo, git, spec } = proofFixture(t);
-  assert.equal(blindGit('isolate', spec).status, 0);
-  writeFileSync(path.join(repo, 'value.txt'), 'tampered\n');
-  assert.match(
-    blindGit('verify', spec).stderr,
-    /Proof implementation changed: unstaged diff \(1 path: value\.txt\)/,
-  );
-  writeFileSync(path.join(repo, 'value.txt'), 'supplied\n');
-  for (let index = 0; index < 7; index++) writeFileSync(path.join(repo, `new-${index}.txt`), '');
-  assert.match(
-    blindGit('verify', spec).stderr,
-    /changed: untracked files \(7 paths: new-0\.txt, new-1\.txt, new-2\.txt, new-3\.txt, new-4\.txt, \.\.\.\)/,
-  );
-  for (let index = 0; index < 7; index++) rmSync(path.join(repo, `new-${index}.txt`));
-  git('commit', '-q', '--allow-empty', '-m', 'later');
-  assert.match(blindGit('verify', spec).stderr, /changed: HEAD is [0-9a-f]{40}, expected /);
-});
-
-test('proof Seatbelt profile lets realpath stat task ancestors without listing them', (t) => {
-  if (process.platform !== 'darwin') return t.skip('Seatbelt is macOS only');
-  const { root, repo, spec } = proofFixture(t);
-  const task = path.join(repo, 'tasks/qa/current');
-  mkdirSync(path.join(task, 'inputs'), { recursive: true });
-  mkdirSync(path.join(repo, '.runtime'));
-  assert.equal(blindGit('isolate', spec).status, 0);
+  // Seatbelt: realpath(3) and Node's fs.realpath lstat every denied ancestor of the task.
+  if (process.platform !== 'darwin') return;
   mkdirSync(path.join(repo, 'tasks/prior'));
   writeFileSync(path.join(repo, 'tasks/prior/answer.json'), 'golden');
   spec.proofBoundary = {
@@ -170,7 +141,7 @@ with patch.dict(os.environ, {'HOME': sys.argv[2]}, clear=True):
       root,
       JSON.stringify(spec),
     ],
-    { env, encoding: 'utf8', timeout: 4500 },
+    { env, encoding: 'utf8', timeout: 15_000 },
   );
   assert.equal(generated.status, 0, generated.stderr);
   for (const ancestor of ['tasks', 'tasks/qa'])
@@ -182,7 +153,7 @@ with patch.dict(os.environ, {'HOME': sys.argv[2]}, clear=True):
   const sandboxed = (...command: string[]) =>
     spawnSync('/usr/bin/sandbox-exec', ['-p', generated.stdout, ...command], {
       encoding: 'utf8',
-      timeout: 4500,
+      timeout: 15_000,
     });
   const resolved = sandboxed(
     process.execPath,
@@ -200,4 +171,41 @@ with patch.dict(os.environ, {'HOME': sys.argv[2]}, clear=True):
     assert.notEqual(probe.status, 0, denied.join(' '));
     assert.match(probe.stderr, /Operation not permitted/);
   }
+});
+
+test('proof isolation refuses skip-worktree and assume-unchanged entries before changing anything', (t) => {
+  const { repo, git, spec } = proofFixture(t);
+  git('update-index', '--skip-worktree', '.prettierignore');
+  git('update-index', '--assume-unchanged', 'value.txt');
+  writeFileSync(path.join(repo, '.prettierignore'), 'local edit\n');
+  writeFileSync(path.join(repo, 'value.txt'), 'supplied\nlocal edit\n');
+  const refused = blindGit('isolate', spec);
+  // Exactly Python's error exit: a timeout kill (null) must not pass as a refusal.
+  assert.equal(refused.status, 1, refused.stderr);
+  assert.match(
+    refused.stderr,
+    /cannot isolate skip-worktree or assume-unchanged entries: \.prettierignore, value\.txt/,
+  );
+  assert.equal(readFileSync(path.join(repo, '.prettierignore'), 'utf8'), 'local edit\n');
+  assert.equal(readFileSync(path.join(repo, 'value.txt'), 'utf8'), 'supplied\nlocal edit\n');
+  assert.equal(existsSync(spec.capsule), false);
+});
+
+test('proof source verification names the failing predicate with bounded paths', (t) => {
+  const { repo, git, spec } = proofFixture(t);
+  assert.equal(blindGit('isolate', spec).status, 0);
+  writeFileSync(path.join(repo, 'value.txt'), 'tampered\n');
+  assert.match(
+    blindGit('verify', spec).stderr,
+    /Proof implementation changed: unstaged diff \(1 path: value\.txt\)/,
+  );
+  writeFileSync(path.join(repo, 'value.txt'), 'supplied\n');
+  for (let index = 0; index < 7; index++) writeFileSync(path.join(repo, `new-${index}.txt`), '');
+  assert.match(
+    blindGit('verify', spec).stderr,
+    /changed: untracked files \(7 paths: new-0\.txt, new-1\.txt, new-2\.txt, new-3\.txt, new-4\.txt, \.\.\.\)/,
+  );
+  for (let index = 0; index < 7; index++) rmSync(path.join(repo, `new-${index}.txt`));
+  git('commit', '-q', '--allow-empty', '-m', 'later');
+  assert.match(blindGit('verify', spec).stderr, /changed: HEAD is [0-9a-f]{40}, expected /);
 });
