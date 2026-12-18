@@ -8,6 +8,7 @@ import { encodeNodeFrameV2, type ScreenStreamTier } from '@farmslot/protocol';
 import type {
   CaptureSink,
   FrameSource,
+  IdrClock,
   IdrRequestKind,
   IdrThrottle,
   ProbeSink,
@@ -57,8 +58,18 @@ function trackSinkFrame(sink: CaptureSink, bytes: number): void {
 
 // --- IDR coalescing (per source) ---
 
-export function createIdrThrottle(): IdrThrottle {
+export const systemIdrClock: IdrClock = {
+  now: () => Date.now(),
+  schedule: (fn, ms) => {
+    const timer = setTimeout(fn, ms);
+    timer.unref?.();
+    return () => clearTimeout(timer);
+  },
+};
+
+export function createIdrThrottle(clock: IdrClock = systemIdrClock): IdrThrottle {
   return {
+    clock,
     lastSentAtMs: Number.NEGATIVE_INFINITY,
     lastCongestionAtMs: Number.NEGATIVE_INFINITY,
     trailing: null,
@@ -68,7 +79,7 @@ export function createIdrThrottle(): IdrThrottle {
 }
 
 export function clearIdrThrottle(throttle: IdrThrottle): void {
-  if (throttle.trailing) clearTimeout(throttle.trailing);
+  throttle.trailing?.();
   throttle.trailing = null;
   throttle.trailingCongestion = false;
 }
@@ -80,8 +91,8 @@ export function requestCoalescedIdr(
   throttle: IdrThrottle,
   kind: IdrRequestKind,
   send: () => void,
-  nowMs = Date.now(),
 ): void {
+  const nowMs = throttle.clock.now();
   const congestion = kind === 'congestion';
   const dueAtMs = Math.max(
     throttle.lastSentAtMs + IDR_EXPLICIT_WINDOW_MS,
@@ -90,7 +101,7 @@ export function requestCoalescedIdr(
   throttle.trailingCongestion ||= congestion;
   if (throttle.trailing) {
     if (throttle.trailingDueAtMs <= dueAtMs) return;
-    clearTimeout(throttle.trailing);
+    throttle.trailing();
     throttle.trailing = null;
   }
   const fire = (atMs: number) => {
@@ -105,8 +116,7 @@ export function requestCoalescedIdr(
     return;
   }
   throttle.trailingDueAtMs = dueAtMs;
-  throttle.trailing = setTimeout(() => fire(Date.now()), dueAtMs - nowMs);
-  throttle.trailing.unref?.();
+  throttle.trailing = throttle.clock.schedule(() => fire(throttle.clock.now()), dueAtMs - nowMs);
 }
 
 // --- emission ---
@@ -155,6 +165,7 @@ function emitStreamFrame(source: FrameSource, sink: StreamSink, frame: SourceFra
           keyFrame: frame.keyFrame,
           discontinuity,
           geometryTrusted: source.geometryTrusted,
+          focusTier: source.effectiveTier === 'focus',
           captureGen: source.captureGen,
           geomGen: source.geomGen,
           seq: sink.seq,

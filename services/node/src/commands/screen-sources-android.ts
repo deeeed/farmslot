@@ -106,6 +106,13 @@ function applyTier(target: AndroidTarget): void {
   });
 }
 
+// A released focus slot may admit a target that was capped to grid.
+hostFocusLedger.onRelease(() => {
+  for (const target of Array.from(androidTargets.values())) {
+    if (!target.stopped) applyTier(target);
+  }
+});
+
 function createTarget(serial: string): AndroidTarget {
   const target: AndroidTarget = {
     targetKey: `android:${serial}`,

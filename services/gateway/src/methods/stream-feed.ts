@@ -1,7 +1,5 @@
 // methods/stream-feed.ts — stream.subscribe / unsubscribe handlers
 
-import type { WebSocket } from 'ws';
-
 import type { StreamSubscribeParams, StreamTierChangedPayload } from '@farmslot/protocol';
 
 import {
@@ -12,16 +10,18 @@ import {
 } from '../fleet/resource-manager.js';
 import {
   hasScreenSession,
+  retierScreenSubscription,
   type ScreenFrameHandler,
+  type ScreenSocket,
   type ScreenSubscription,
   subscribeScreen,
   unsubscribeScreen,
 } from '../runtime/screen-session.js';
 
 const MAX_CLIENT_RESOURCE_INDICES = 8;
-const clientResourceIndices = new WeakMap<WebSocket, Map<string, number>>();
+const clientResourceIndices = new WeakMap<ScreenSocket, Map<string, number>>();
 
-function nextResourceIndex(ws: WebSocket, key: string): number {
+function nextResourceIndex(ws: ScreenSocket, key: string): number {
   let assigned = clientResourceIndices.get(ws);
   if (!assigned) {
     assigned = new Map();
@@ -44,7 +44,7 @@ function nextResourceIndex(ws: WebSocket, key: string): number {
   );
 }
 
-function releaseResourceIndex(ws: WebSocket, key: string): void {
+function releaseResourceIndex(ws: ScreenSocket, key: string): void {
   const assigned = clientResourceIndices.get(ws);
   if (!assigned) return;
   assigned.delete(key);
@@ -53,7 +53,7 @@ function releaseResourceIndex(ws: WebSocket, key: string): void {
   }
 }
 
-export function resetClientResourceIndex(ws: WebSocket): void {
+export function resetClientResourceIndex(ws: ScreenSocket): void {
   clientResourceIndices.delete(ws);
 }
 
@@ -66,7 +66,7 @@ export interface StreamFeedSubscription extends ScreenSubscription {
 /** Returns the feed key used for unsubscribe plus the negotiated wire version and tiers. */
 export async function streamSubscribe(
   params: StreamSubscribeParams,
-  ws: WebSocket,
+  ws: ScreenSocket,
   slotId: string,
   notifyTierChanged?: (payload: StreamTierChangedPayload) => void,
 ): Promise<StreamFeedSubscription> {
@@ -139,6 +139,25 @@ export async function streamSubscribe(
   return { ...subscription, key, resourceIndex, resourceId: resolvedResourceId };
 }
 
+/** Re-subscribe of a live feed on the same socket: tier update in place, keeping the handler and
+ *  the resourceIndex the browser already filters on. Undefined when the viewer is gone. */
+export async function streamRetier(
+  params: StreamSubscribeParams,
+  ws: ScreenSocket,
+  handler: ScreenFrameHandler,
+  notifyTierChanged?: (payload: StreamTierChangedPayload) => void,
+): Promise<StreamFeedSubscription | undefined> {
+  const key = streamFeedKey(params);
+  const resourceIndex = clientResourceIndices.get(ws)?.get(key);
+  if (resourceIndex === undefined) return undefined;
+  const subscription = await retierScreenSubscription(
+    handler,
+    params.tier ?? 'grid',
+    notifyTierChanged,
+  );
+  return subscription && { ...subscription, key, resourceIndex, resourceId: params.resourceId };
+}
+
 /** Per-socket feed key: one subscription per (slot, resource or platform) per browser socket. */
 export function streamFeedKey(params: {
   slotId: string;
@@ -149,7 +168,7 @@ export function streamFeedKey(params: {
 }
 
 export function streamUnsubscribe(
-  ws: WebSocket,
+  ws: ScreenSocket,
   key: string,
   handler: ScreenFrameHandler,
   resourceId?: string,

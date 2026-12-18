@@ -45,10 +45,30 @@ export function arbitrateTier(input: TierArbitrationInput): ScreenStreamTier {
 /** Which targets on this node run (or are starting) at `focus`; feeds the host cap. */
 export class HostFocusLedger {
   private readonly focus = new Set<string>();
+  private readonly releaseListeners = new Set<() => void>();
+  private releaseQueued = false;
 
   set(targetKey: string, tier: ScreenStreamTier | null): void {
-    if (tier === 'focus') this.focus.add(targetKey);
-    else this.focus.delete(targetKey);
+    if (tier === 'focus') {
+      this.focus.add(targetKey);
+      return;
+    }
+    if (this.focus.delete(targetKey)) this.queueRelease();
+  }
+
+  /** Called (once per microtask burst) after a focus slot frees up, so targets capped to
+   *  grid whose consumers still request focus can be re-arbitrated and promoted. */
+  onRelease(listener: () => void): void {
+    this.releaseListeners.add(listener);
+  }
+
+  private queueRelease(): void {
+    if (this.releaseQueued || this.releaseListeners.size === 0) return;
+    this.releaseQueued = true;
+    queueMicrotask(() => {
+      this.releaseQueued = false;
+      for (const listener of this.releaseListeners) listener();
+    });
   }
 
   othersAt(targetKey: string): number {

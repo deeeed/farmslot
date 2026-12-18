@@ -129,7 +129,8 @@ async function iosLane() {
   let t0 = nowMs();
   await sleep(5000);
   const focusFps = P.fpsBetween(a, t0, nowMs());
-  gate('ios.focusFps>=55', focusFps >= 55, { fps: Number(focusFps.toFixed(1)) });
+  // Delivered (not presented) FPS: arrivals at an in-process viewer socket, no decode/paint.
+  gate('ios.focusDeliveredFps>=55', focusFps >= 55, { fps: Number(focusFps.toFixed(1)) });
 
   const animatedJoin = await lateJoins(source, 'anim', 8);
   gate(
@@ -211,7 +212,33 @@ function adb(serial, ...rest) {
   return execFileSync('adb', ['-s', serial, ...rest], { encoding: 'utf8' }).trim();
 }
 
+function readSystemSetting(serial, key) {
+  return adb(serial, 'shell', 'settings', 'get', 'system', key);
+}
+
+function restoreSystemSetting(serial, key, value) {
+  // `settings get` prints `null` for a key that was never set: delete it to restore that state.
+  if (value === 'null') adb(serial, 'shell', 'settings', 'delete', 'system', key);
+  else adb(serial, 'shell', 'settings', 'put', 'system', key, value);
+}
+
 async function androidLane(serial, soakMin) {
+  const original = {
+    accelerometer_rotation: readSystemSetting(serial, 'accelerometer_rotation'),
+    user_rotation: readSystemSetting(serial, 'user_rotation'),
+  };
+  let animate = null;
+  try {
+    animate = await androidLaneRun(serial, soakMin, (timer) => {
+      animate = timer;
+    });
+  } finally {
+    if (animate) clearInterval(animate);
+    for (const [key, value] of Object.entries(original)) restoreSystemSetting(serial, key, value);
+  }
+}
+
+async function androidLaneRun(serial, soakMin, onAnimate) {
   adb(serial, 'shell', 'settings', 'put', 'system', 'accelerometer_rotation', '0');
   adb(serial, 'shell', 'settings', 'put', 'system', 'user_rotation', '0');
   const tStart = nowMs();
@@ -231,6 +258,7 @@ async function androidLane(serial, soakMin) {
       { stdio: 'ignore' },
     );
   }, 400);
+  onAnimate(animate);
   await sleep(3000);
   let t0 = nowMs();
   await sleep(10000);
@@ -251,7 +279,6 @@ async function androidLane(serial, soakMin) {
   const rotated = first.frames.find(
     (f) => f.atMs > geomBefore.atMs && f.geomGen !== geomBefore.geomGen,
   );
-  adb(serial, 'shell', 'settings', 'put', 'system', 'user_rotation', '0');
   const decode = P.decodeCheck(first.frames, join(work, 'android-a.h264'));
   gate('android.rotationReconfigure', rotated?.keyFrame && decode.errors === 'none', {
     before: `${geomBefore.width}x${geomBefore.height} g${geomBefore.geomGen}`,
@@ -270,8 +297,8 @@ async function androidLane(serial, soakMin) {
       minutes: Number(((nowMs() - t0) / 60_000).toFixed(2)),
     });
   }
-  clearInterval(animate);
   source.stop();
+  return animate;
 }
 
 try {

@@ -7,6 +7,8 @@ import {
   type StreamTierChangedPayload,
 } from '@farmslot/protocol';
 
+import type { ScreenFrameHandler } from './screen-session.js';
+
 type MockSlot = {
   slot: string;
   platform: string;
@@ -116,6 +118,8 @@ mock.module('../fleet/resource-manager.js', {
     ...realResourceManager,
     getActiveResource: () => undefined,
     onResourceRelaunched: () => () => {},
+    resolveSlotResources: async () => [],
+    clearResourceStreamState: () => {},
   },
 });
 
@@ -144,10 +148,14 @@ const {
   hasScreenSession,
   ingestNodeFrame,
   ingestNodeFrameV2,
+  requestViewerKeyframe,
   resolveCapturePlatform,
   subscribeScreen,
   unsubscribeScreen,
 } = await import('./screen-session.js');
+const { activateStreamSubscription, subscribeStreamFeed } =
+  await import('../server/routes/stream.js');
+const { streamUnsubscribe } = await import('../methods/stream-feed.js');
 
 function resetMocks(slots: MockSlot[]): void {
   sentRequests.length = 0;
@@ -389,6 +397,7 @@ test('session aggregate tier is the max over viewers and is upserted on the same
 });
 
 test('late join: frames wait for the response, then one IDR request, then the first keyframe', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   resetMocks([{ slot: 'macpro-late', platform: 'ios' }]);
   const key = 'macpro-late:ios-sim';
   const first = new FakeSocket();
@@ -422,7 +431,7 @@ test('late join: frames wait for the response, then one IDR request, then the fi
   admitScreenSubscription(b.handler);
   // The first viewer's join IDR went out <30 ms ago, so this one is the coalesced trailing request.
   assert.equal(requests('screen.requestIdr').length, 0);
-  await new Promise((resolve) => setTimeout(resolve, 40));
+  t.mock.timers.tick(30);
   assert.deepEqual(requests('screen.requestIdr'), [
     { slotId: 'macpro-late', platform: 'ios', resourceId: 'ios-sim', frameKey: key, captureGen: 7 },
   ]);
@@ -458,7 +467,8 @@ test('0xAE frames from a socket that is not the session node are dropped; v2 nev
 
   ingestNodeFrameV2(nodeFrame(key, true, 1), { id: 'mini-node-socket' });
   ingestNodeFrameV2(nodeFrame('macpro-id', true, 2), nodeSocket);
-  ingestNodeFrame('macpro-id', new Uint8Array([0x65]), true, 390, 844);
+  ingestNodeFrame('macpro-id', new Uint8Array([0x65]), true, 390, 844, nodeSocket);
+  ingestNodeFrame(key, new Uint8Array([0x65]), true, 390, 844, nodeSocket);
   assert.equal(ws.sent.length, 0);
 
   ingestNodeFrameV2(nodeFrame(key, true, 3), nodeSocket);
@@ -495,11 +505,11 @@ test('a v1 (0xAF) node feeds v2 viewers as 0xDE with gateway seq/pts and keeps l
   admitScreenSubscription(browser.handler);
   assert.equal(requests('screen.requestIdr').length, 0, 'v1 nodes have no screen.requestIdr');
 
-  ingestNodeFrame('macpro-audiolab-1:ios-sim', new Uint8Array([0x0a]), true, 390, 844);
-  ingestNodeFrame('macpro-audiolab-1:ios-sim', new Uint8Array([0x0b]), false, 0, 0);
-  ingestNodeFrame('macpro-audiolab-1:browser', new Uint8Array([0x0c]), true, 1280, 720);
+  ingestNodeFrame('macpro-audiolab-1:ios-sim', new Uint8Array([0x0a]), true, 390, 844, nodeSocket);
+  ingestNodeFrame('macpro-audiolab-1:ios-sim', new Uint8Array([0x0b]), false, 0, 0, nodeSocket);
+  ingestNodeFrame('macpro-audiolab-1:browser', new Uint8Array([0x0c]), true, 1280, 720, nodeSocket);
   // Legacy bare slotId frames (older nodes without resource qualification) still route.
-  ingestNodeFrame('macpro-audiolab-1', new Uint8Array([0x0d]), false, 390, 844);
+  ingestNodeFrame('macpro-audiolab-1', new Uint8Array([0x0d]), false, 390, 844, nodeSocket);
 
   const simFrames = simWs.sent.map((bytes) => decodeStreamFrameV2(bytes));
   assert.deepEqual(
@@ -599,4 +609,206 @@ test('passive source without on-demand IDR: late joiner replays the cached keyfr
   t.after(() => unsubscribeScreen(c.handler));
   admitScreenSubscription(c.handler);
   assert.equal(third.sent.length, 0);
+});
+
+class FeedState {
+  readonly ws = new FakeSocket();
+  readonly screenHandlers = new Map<string, ScreenFrameHandler>();
+}
+
+test('route: a sole viewer re-subscribing grid -> focus -> grid is retiered in place', async (t) => {
+  resetMocks([{ slot: 'macpro-route', platform: 'ios' }]);
+  const state = new FeedState();
+  const events: StreamTierChangedPayload[] = [];
+  const params = { slotId: 'macpro-route', resourceId: 'ios-sim', protocolVersion: 2 };
+  const subscribe = async (tier: 'grid' | 'focus') => {
+    const result = await subscribeStreamFeed(state, { ...params, tier }, (p) => events.push(p));
+    activateStreamSubscription(state, params);
+    return result;
+  };
+  t.after(() => {
+    for (const [key, handler] of state.screenHandlers)
+      streamUnsubscribe(state.ws, key, handler, 'ios-sim');
+  });
+
+  const first = await subscribe('grid');
+  const handler = state.screenHandlers.get('macpro-route:ios-sim');
+  const focus = await subscribe('focus');
+  const back = await subscribe('grid');
+
+  assert.deepEqual(
+    [first, focus, back].map((r) => [r.resourceIndex, r.requestedTier, r.effectiveTier]),
+    [
+      [0, 'grid', 'grid'],
+      [0, 'focus', 'focus'],
+      [0, 'grid', 'grid'],
+    ],
+  );
+  assert.equal(state.screenHandlers.get('macpro-route:ios-sim'), handler, 'same viewer');
+  assert.equal(hasScreenSession('macpro-route:ios-sim'), true);
+  assert.equal(requests('screen.unsubscribe').length, 0, 'capture never torn down');
+  assert.deepEqual(
+    requests('screen.subscribe').map((p) => [p.consumerId, p.tier]),
+    [
+      ['macpro-route:ios-sim', 'grid'],
+      ['macpro-route:ios-sim', 'focus'],
+      ['macpro-route:ios-sim', 'grid'],
+    ],
+  );
+  // Frames keep flowing to the same viewer without a second late-join gate.
+  ingestNodeFrameV2(nodeFrame('macpro-route:ios-sim', true, 1), nodeSocket);
+  ingestNodeFrameV2(nodeFrame('macpro-route:ios-sim', false, 2), nodeSocket);
+  assert.deepEqual(
+    state.ws.sent.map((bytes) => [
+      decodeStreamFrameV2(bytes).seq,
+      decodeStreamFrameV2(bytes).resourceIndex,
+    ]),
+    [
+      [1, 0],
+      [2, 0],
+    ],
+  );
+  assert.equal(events.length, 0);
+});
+
+test('in-band focusTier re-tiers the session, notifies viewers and resizes the Hop 3 ceiling', async (t) => {
+  resetMocks([{ slot: 'macpro-band', platform: 'ios' }]);
+  const key = 'macpro-band:ios-sim';
+  const ws = new FakeSocket();
+  const events: StreamTierChangedPayload[] = [];
+  const sub = await subscribeScreen({
+    slotId: 'macpro-band',
+    resourceId: 'ios-sim',
+    ws,
+    resourceIndex: 0,
+    protocolVersion: 2,
+    notifyTierChanged: (p) => events.push(p),
+  });
+  t.after(() => unsubscribeScreen(sub.handler));
+  admitScreenSubscription(sub.handler);
+  ingestNodeFrameV2(nodeFrame(key, true, 1), nodeSocket);
+  assert.equal(events.length, 0, 'grid frames match the negotiated tier');
+
+  // The node promoted the source on its own (e.g. a recording released its pin).
+  ingestNodeFrameV2({ ...nodeFrame(key, false, 2), focusTier: true }, nodeSocket);
+  ws.bufferedAmount = 48 * 1024; // above the grid ceiling, below the focus one
+  ingestNodeFrameV2({ ...nodeFrame(key, false, 3), focusTier: true }, nodeSocket);
+  assert.deepEqual(
+    ws.sent.map((bytes) => decodeStreamFrameV2(bytes).seq),
+    [1, 2, 3],
+  );
+  ingestNodeFrameV2(nodeFrame(key, false, 4), nodeSocket); // back to grid: 48 KiB is congested
+  assert.equal(ws.sent.length, 3);
+  assert.deepEqual(
+    events.map((e) => [e.requestedTier, e.effectiveTier]),
+    [
+      ['grid', 'focus'],
+      ['grid', 'grid'],
+    ],
+  );
+});
+
+async function passiveViewers(t: import('node:test').TestContext, slot: string) {
+  // Mocked timers: a coalesced trailing IDR request must not fire mid-assertion.
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  resetMocks([{ slot, platform: 'android' }]);
+  mockIdrSupported = false;
+  const key = `${slot}:android-emu`;
+  const healthy = new FakeSocket();
+  const slow = new FakeSocket();
+  const subs = await Promise.all(
+    [healthy, slow].map((ws, resourceIndex) =>
+      subscribeScreen({
+        slotId: slot,
+        resourceId: 'android-emu',
+        ws,
+        resourceIndex,
+        protocolVersion: 2,
+      }),
+    ),
+  );
+  t.after(() => {
+    for (const sub of subs) unsubscribeScreen(sub.handler);
+  });
+  for (const sub of subs) admitScreenSubscription(sub.handler);
+  await flush(); // the node answers the join IDR request with supported:false
+  ingestNodeFrameV2(nodeFrame(key, true, 1), nodeSocket);
+  ingestNodeFrameV2(nodeFrame(key, false, 2), nodeSocket);
+  return { key, healthy, slow, slowHandler: subs[1]!.handler };
+}
+
+const seqs = (ws: FakeSocket) =>
+  ws.sent.map((bytes) => {
+    const f = decodeStreamFrameV2(bytes);
+    return [f.seq, f.catchUp ?? false];
+  });
+
+test('passive source: Hop 3 drain recovery replays the cached GOP to that viewer once', async (t) => {
+  const { key, healthy, slow } = await passiveViewers(t, 'macpro-drain');
+  slow.bufferedAmount = 40 * 1024;
+  ingestNodeFrameV2(nodeFrame(key, false, 3), nodeSocket);
+  slow.bufferedAmount = 0;
+  sentRequests.length = 0;
+  ingestNodeFrameV2(nodeFrame(key, false, 4), nodeSocket); // recovery happens on this frame
+  await flush();
+  ingestNodeFrameV2(nodeFrame(key, false, 5), nodeSocket);
+
+  assert.deepEqual(seqs(healthy), [
+    [1, false],
+    [2, false],
+    [3, false],
+    [4, false],
+    [5, false],
+  ]);
+  assert.deepEqual(seqs(slow), [
+    [1, false],
+    [2, false],
+    [1, true],
+    [2, true],
+    [3, true],
+    [4, true],
+    [5, false],
+  ]);
+  assert.equal(requests('screen.requestIdr').length, 0, 'no IDR the source cannot produce');
+});
+
+test('passive source: browser stream.requestIdr replays the cached GOP instead of asking the node', async (t) => {
+  const { key, slow, slowHandler } = await passiveViewers(t, 'macpro-browser-idr');
+  sentRequests.length = 0;
+  assert.equal(requestViewerKeyframe(slowHandler), true);
+  ingestNodeFrameV2(nodeFrame(key, false, 3), nodeSocket); // emitted before the deferred replay
+  await flush();
+  ingestNodeFrameV2(nodeFrame(key, false, 4), nodeSocket);
+  assert.deepEqual(seqs(slow), [
+    [1, false],
+    [2, false],
+    [1, true],
+    [2, true],
+    [3, true],
+    [4, false],
+  ]);
+  assert.equal(requests('screen.requestIdr').length, 0);
+});
+
+test('0xAF frames: only the owning node may feed a v1 session; v2 sessions reject 0xAF', async (t) => {
+  resetMocks([{ slot: 'macpro-legacy', platform: 'ios' }]);
+  mockNodeProtocolVersion = 1;
+  const ws = new FakeSocket();
+  const sub = await subscribeScreen({
+    slotId: 'macpro-legacy',
+    resourceId: 'ios-sim',
+    ws,
+    resourceIndex: 0,
+    protocolVersion: 2,
+  });
+  t.after(() => unsubscribeScreen(sub.handler));
+  admitScreenSubscription(sub.handler);
+  ingestNodeFrame('macpro-legacy:ios-sim', new Uint8Array([1]), true, 390, 844, { id: 'other' });
+  ingestNodeFrame('macpro-legacy', new Uint8Array([2]), true, 390, 844, { id: 'other' });
+  assert.equal(ws.sent.length, 0);
+  ingestNodeFrame('macpro-legacy:ios-sim', new Uint8Array([3]), true, 390, 844, nodeSocket);
+  assert.deepEqual(
+    ws.sent.map((bytes) => [...decodeStreamFrameV2(bytes).payload]),
+    [[3]],
+  );
 });

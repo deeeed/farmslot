@@ -269,10 +269,13 @@ elif [[ -n "$WINDOW_NAME" ]]; then
 fi
 
 # Start ffmpeg FIRST (FIFO blocks until writer opens)
-# Re-encode with an explicit input frame rate so raw Annex B capture stays
-# wall-clock aligned when muxed into MP4. `-c copy` produced incorrect MP4
-# durations because the elementary stream does not carry stable timestamps.
-"$FFMPEG" -nostdin -framerate "$MAX_FPS" -fflags +genpts -f h264 -i "$FIFO" \
+# Raw Annex B carries no timestamps, and the shared screen owner may run the source faster
+# than MAX_FPS (a recording pins an already-running 60 fps focus capture). Stamp each access
+# unit with its arrival time and resample to a constant MAX_FPS so the MP4 plays at
+# wall-clock speed whatever rate the source delivers. (`-c copy` / `-framerate` both
+# assumed the requested rate and produced wrong durations.)
+"$FFMPEG" -nostdin -use_wallclock_as_timestamps 1 -f h264 -i "$FIFO" \
+  -fps_mode cfr -r "$MAX_FPS" \
   -c:v libx264 -preset ultrafast -pix_fmt yuv420p -movflags +faststart -y "$OUTPUT" \
   </dev/null 2>/dev/null &
 FFMPEG_PID=$!

@@ -487,15 +487,8 @@ export class StreamFeed extends LitElement {
           return;
         }
         if (coord.owner !== this || coord.seq !== opSeq) return;
-        // Always use server-assigned resourceIndex (server is source of truth)
         const result = res as StreamSubscribeResult;
         this._applySubscribeResult(result);
-        if (typeof result.resourceIndex === 'number') {
-          this.resourceIndex = result.resourceIndex;
-          this._log('assigned-resource-index', `idx=${result.resourceIndex}`);
-        } else {
-          this.resourceIndex = -1;
-        }
         this._subscriptionReady = true;
         this._error = '';
         this._infoNotice = '';
@@ -576,9 +569,12 @@ export class StreamFeed extends LitElement {
     };
   }
 
+  /** Server is the source of truth for resourceIndex, on first subscribe and on tier changes. */
   private _applySubscribeResult(result: StreamSubscribeResult) {
     this._protocolVersion = result.protocolVersion ?? 1;
     this._effectiveTier = result.effectiveTier ?? null;
+    this.resourceIndex = typeof result.resourceIndex === 'number' ? result.resourceIndex : -1;
+    this._log('assigned-resource-index', `idx=${this.resourceIndex}`);
   }
 
   private _detachListeners() {

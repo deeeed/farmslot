@@ -574,3 +574,42 @@ test('stream-feed subscribes with protocolVersion 2 + tier, decodes only after t
     customRequestHandler = null;
   }
 });
+
+test('stream-feed tier change re-subscribes in place and adopts the resourceIndex from the response', async () => {
+  gatewayRequests.length = 0;
+  let nextIndex = 4;
+  customRequestHandler = (method) =>
+    Promise.resolve(
+      method === Methods.STREAM_SUBSCRIBE
+        ? { ok: true, resourceIndex: nextIndex, protocolVersion: 2, effectiveTier: 'focus' }
+        : { ok: true },
+    );
+  try {
+    const feed = createStreamFeedFixture({
+      _startFpsCounter: () => undefined,
+      _setupResizeObserver: () => undefined,
+    });
+    (Reflect.get(feed, 'firstUpdated') as (this: unknown) => void).call(feed);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(feed.resourceIndex, 4);
+
+    nextIndex = 6;
+    feed.tier = 'focus';
+    feed._firstUpdateComplete = true;
+    (Reflect.get(feed, 'updated') as (this: unknown, changed: Map<string, unknown>) => void).call(
+      feed,
+      new Map([['tier', 'grid']]),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(
+      gatewayRequests.map((r) => r.method),
+      [Methods.STREAM_SUBSCRIBE, Methods.STREAM_SUBSCRIBE],
+      'no stream.unsubscribe on a tier change',
+    );
+    assert.equal((gatewayRequests[1]!.params as { tier: string }).tier, 'focus');
+    assert.equal(feed.resourceIndex, 6);
+    (Reflect.get(feed, '_dispose') as (this: unknown) => void).call(feed);
+  } finally {
+    customRequestHandler = null;
+  }
+});

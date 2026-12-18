@@ -26,7 +26,7 @@ import {
 } from './screen.js';
 import type { AndroidVideoFrame } from './screen-android.js';
 import { parseHelperFrames } from './screen-helper-v2.js';
-import type { CaptureChildProcess, StreamTransport } from './screen-types.js';
+import type { CaptureChildProcess, IdrClock, StreamTransport } from './screen-types.js';
 
 class FakeCaptureHelper extends EventEmitter implements CaptureChildProcess {
   pid: number | undefined;
@@ -120,6 +120,32 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** Manually advanced IDR clock: coalescing windows elapse only when a test says so. */
+function manualClock() {
+  let nowMs = 0;
+  const timers = new Set<{ at: number; fn: () => void }>();
+  const clock: IdrClock = {
+    now: () => nowMs,
+    schedule: (fn, ms) => {
+      const timer = { at: nowMs + ms, fn };
+      timers.add(timer);
+      return () => timers.delete(timer);
+    },
+  };
+  const advance = (ms: number) => {
+    nowMs += ms;
+    for (const timer of [...timers].sort((a, b) => a.at - b.at)) {
+      if (timer.at > nowMs) continue;
+      timers.delete(timer);
+      timer.fn();
+    }
+  };
+  return { clock, advance };
+}
+
+/** Lets queued stream events (fake helper stdin/stdout) deliver; not a timed wait. */
+const flushIo = () => new Promise<void>((resolve) => setImmediate(resolve));
+
 const noopTransport: StreamTransport = { send: () => {}, bufferedAmount: () => 0 };
 
 function collect(frames: Uint8Array[], bufferedAmount = () => 0): StreamTransport {
@@ -155,6 +181,7 @@ function setupFakeHelper(
     postKillGraceMs?: number;
     waitTimeoutMs?: number;
     helloTimeoutMs?: number;
+    idrClock?: IdrClock;
     /** Speak protocol v2 (emit `hello`); default emulates an old helper that rejects the flag. */
     v2?: boolean;
     configureProc?: (proc: FakeCaptureHelper, spawnIndex: number) => void;
@@ -183,6 +210,7 @@ function setupFakeHelper(
     postKillGraceMs: options?.postKillGraceMs ?? 50,
     waitTimeoutMs: options?.waitTimeoutMs ?? 500,
     helloTimeoutMs: options?.helloTimeoutMs ?? 200,
+    ...(options?.idrClock ? { idrClock: options.idrClock } : {}),
     ...(options?.ensureLiveBrowserPid
       ? { ensureLiveBrowserPid: options.ensureLiveBrowserPid }
       : {}),
@@ -1290,8 +1318,9 @@ test('Android streams share one scrcpy source per serial, honor opt-in frameKey 
       v2Frame?.geomGen,
       v2Frame?.capturePtsUs,
       v2Frame?.discontinuity,
+      v2Frame?.focusTier,
     ],
-    ['macpro-mm-pixel6:android-device', 3, 2, 5_000, true],
+    ['macpro-mm-pixel6:android-device', 3, 2, 5_000, true, true],
   );
 
   stopCapture({ ...base, consumerId: 'gw-2' });
@@ -1924,10 +1953,10 @@ test('v2 hello negotiates JSON add with tier profile, content crop for a booted 
   proc.emitFramedVideoV2(0, new Uint8Array([0, 0, 0, 1, 0x41]), { gen: 1, geomGen: 4, ptsUs: 36 });
   const decoded = frames.map((frame) => decodeNodeFrameV2(frame)!);
   assert.deepEqual(
-    decoded.map((f) => [f.keyFrame, f.seq, f.captureGen, f.geomGen, f.capturePtsUs, f.frameKey]),
+    decoded.map((f) => [f.keyFrame, f.seq, f.captureGen, f.geomGen, f.capturePtsUs, f.focusTier]),
     [
-      [true, 0, 1, 4, 20, 'mm-1'],
-      [false, 1, 1, 4, 36, 'mm-1'],
+      [true, 0, 1, 4, 20, true],
+      [false, 1, 1, 4, 36, true],
     ],
   );
 });
@@ -2046,8 +2075,18 @@ test('host cap admits at most two focus targets per node', async (t) => {
     [60, 60, 15],
   );
 
-  // Freeing a focus slot lets the capped target upgrade on its next arbitration.
+  // Releasing a focus target promotes the capped one without any re-subscribe.
   stopCapture({ slotId: 'a', platform: 'ios', iosWindowName: 'a' });
+  await flushIo();
+  assert.deepEqual(procs[0]!.jsonCommands().slice(-2), [
+    { cmd: 'remove', index: 0, generation: 1 },
+    { cmd: 'reconfigure', index: 2, generation: 3, fps: 60, size: 1080, bitrate: 3_000_000 },
+  ]);
+  const tiers = getMacOsCaptureOwnerStatus().sessions.map((s) => [s.targetKey, s.effectiveTier]);
+  assert.deepEqual(tiers, [
+    ['ios-window:b', 'focus'],
+    ['ios-window:c', 'focus'],
+  ]);
   const retried = await startV2Stream(procs, { slotId: 'c', iosWindowName: 'c', tier: 'focus' });
   assert.equal(retried.effectiveTier, 'focus');
 });
@@ -2069,12 +2108,27 @@ test(
     await ackAdd(proc, 0, 0);
     await rec;
 
-    const focus = await startV2Stream(procs, { consumerId: 'viewer', tier: 'focus' });
+    const viewerFrames: Uint8Array[] = [];
+    const focus = await startV2Stream(
+      procs,
+      { consumerId: 'viewer', tier: 'focus' },
+      collect(viewerFrames),
+    );
+    const key = () =>
+      proc.emitFramedVideoV2(0, new Uint8Array([0, 0, 0, 1, 0x65]), { key: true, gen: 1 });
+    key();
     assert.deepEqual([focus.requestedTier, focus.effectiveTier], ['focus', 'grid']);
     assert.equal(proc.jsonCommands().filter((c) => c.cmd === 'reconfigure').length, 0);
 
     // Once the recording leaves, the pending focus request takes effect.
     stopMacOsRecording('pin-1');
+    key();
+    await flushIo();
+    // The tier change is announced in-band: focusTier flips on the 0xAE frames.
+    assert.deepEqual(
+      viewerFrames.map((f) => decodeNodeFrameV2(f)?.focusTier),
+      [false, true],
+    );
     assert.deepEqual(proc.jsonCommands().at(-1), {
       cmd: 'reconfigure',
       index: 0,
@@ -2122,7 +2176,8 @@ test('generation-checked remove: a stale ack or frame never touches a successor 
 });
 
 test('Hop 2: a congested consumer drops deltas until a discontinuous keyframe; siblings are unaffected', async (t) => {
-  const { procs } = setupFakeHelper(t, { v2: true });
+  const { clock, advance } = manualClock();
+  const { procs } = setupFakeHelper(t, { v2: true, idrClock: clock });
   const fast: Uint8Array[] = [];
   const slow: Uint8Array[] = [];
   let slowBuffered = 0;
@@ -2136,7 +2191,8 @@ test('Hop 2: a congested consumer drops deltas until a discontinuous keyframe; s
     collect(slow, () => slowBuffered),
   );
   // Let the join IDRs (and their 100 ms trailing merge) settle first.
-  await sleep(220);
+  advance(1_000);
+  await flushIo();
   const idrsBefore = proc.jsonCommands().filter((c) => c.cmd === 'idr').length;
 
   const key = (ptsUs: number) =>
@@ -2152,7 +2208,9 @@ test('Hop 2: a congested consumer drops deltas until a discontinuous keyframe; s
   delta(5);
   key(6);
   delta(7);
-  await sleep(5);
+  // The congestion IDR waits out the 100 ms explicit window opened by the join IDR.
+  advance(100);
+  await flushIo();
 
   assert.deepEqual(
     fast.map((f) => decodeNodeFrameV2(f)!.capturePtsUs),
@@ -2174,20 +2232,27 @@ test('Hop 2: a congested consumer drops deltas until a discontinuous keyframe; s
 });
 
 test('screen.requestIdr coalesces explicit requests to one per 100 ms with a trailing merge', async (t) => {
-  const { procs } = setupFakeHelper(t, { v2: true });
+  const { clock, advance } = manualClock();
+  const { procs } = setupFakeHelper(t, { v2: true, idrClock: clock });
   const started = startV2Stream(procs);
   const proc = await waitForProc(procs, 0);
   await ackAdd(proc, 0, 0);
   await started;
-  await sleep(120);
+  advance(1_000);
+  await flushIo();
   const idrCount = () => proc.jsonCommands().filter((c) => c.cmd === 'idr').length;
   const base = idrCount();
   const params = { slotId: 'mm-1', platform: 'ios' };
   assert.deepEqual(requestCaptureIdr(params), { ok: true, supported: true });
   requestCaptureIdr(params);
   requestCaptureIdr(params);
+  await flushIo();
   assert.equal(idrCount() - base, 1);
-  await sleep(130);
+  advance(99);
+  await flushIo();
+  assert.equal(idrCount() - base, 1);
+  advance(1);
+  await flushIo();
   assert.equal(idrCount() - base, 2, 'later requests merge into one trailing IDR');
   assert.deepEqual(requestCaptureIdr({ slotId: 'nope', platform: 'ios' }), {
     ok: true,

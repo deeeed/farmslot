@@ -23,6 +23,7 @@ import {
   v2ReconfigureCommand,
   v2SlotCommand,
 } from './screen-helper-v2.js';
+import { screenHooks } from './screen-hooks.js';
 import {
   cleanupSink,
   clearIdrThrottle,
@@ -121,7 +122,7 @@ function createSession(
     geometryTrusted: event.geometryTrusted ?? pending.selector.pid != null,
     effectiveTier: pending.tier,
     sinks: new Map(),
-    idr: createIdrThrottle(),
+    idr: createIdrThrottle(screenHooks().idrClock),
     disposed: false,
     requestIdr: (kind: IdrRequestKind) => requestSessionIdr(mc, session, kind),
   };
@@ -351,6 +352,13 @@ export function applySessionTier(mc: MachineCapture, session: MacWindowSession):
   session.effectiveTier = next;
   writeHelper(mc, v2ReconfigureCommand(session.windowIndex, session.generation, next));
 }
+
+// A released focus slot may admit a target that was capped to grid.
+hostFocusLedger.onRelease(() => {
+  const mc = currentMachineCapture();
+  if (!mc) return;
+  for (const session of Array.from(mc.sessions.values())) applySessionTier(mc, session);
+});
 
 export function attachSinkToSession(
   mc: MachineCapture,

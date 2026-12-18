@@ -7,44 +7,69 @@ import {
   type StreamRequestIdrResult,
   type StreamSubscribeParams,
   type StreamSubscribeResult,
+  type StreamTierChangedPayload,
   type StreamUnsubscribeParams,
 } from '@farmslot/protocol';
 
-import { streamFeedKey, streamSubscribe, streamUnsubscribe } from '../../methods/stream-feed.js';
+import {
+  streamFeedKey,
+  streamRetier,
+  streamSubscribe,
+  streamUnsubscribe,
+} from '../../methods/stream-feed.js';
 import { getAllThumbnails, subscribeThumbnails } from '../../observability/thumbnail-cache.js';
-import { admitScreenSubscription, requestViewerKeyframe } from '../../runtime/screen-session.js';
-import type { ClientState } from '../client-state.js';
+import {
+  admitScreenSubscription,
+  requestViewerKeyframe,
+  type ScreenFrameHandler,
+  type ScreenSocket,
+} from '../../runtime/screen-session.js';
 
 import type { DomainRouteTable } from './types.js';
 
+/** The per-connection stream state these routes manage (a `ClientState` slice). */
+export interface StreamFeedState {
+  ws: ScreenSocket;
+  screenHandlers: Map<string, ScreenFrameHandler>;
+}
+
 /** Called once the `stream.subscribe` response was sent: frames for it may flow from now on, so
  *  the browser always holds its resourceIndex before the first binary frame (ADR-081 §3.4). */
-export function activateStreamSubscription(state: ClientState, params: unknown): void {
+export function activateStreamSubscription(state: StreamFeedState, params: unknown): void {
   const handler = state.screenHandlers.get(streamFeedKey(params as StreamSubscribeParams));
   if (handler) admitScreenSubscription(handler);
 }
 
+/** `stream.subscribe`. A repeat for a live feed on the same connection (a tier change) updates
+ *  that viewer in place: same handler and resourceIndex, capture never restarted. */
+export async function subscribeStreamFeed(
+  state: StreamFeedState,
+  sub: StreamSubscribeParams,
+  notify: (payload: StreamTierChangedPayload) => void,
+): Promise<StreamSubscribeResult> {
+  const feedKey = streamFeedKey(sub);
+  const live = state.screenHandlers.get(feedKey);
+  const retiered = live && (await streamRetier(sub, state.ws, live, notify));
+  if (live && !retiered) {
+    streamUnsubscribe(state.ws, feedKey, live, sub.resourceId);
+    state.screenHandlers.delete(feedKey);
+  }
+  const subscription = retiered || (await streamSubscribe(sub, state.ws, sub.slotId, notify));
+  state.screenHandlers.set(subscription.key, subscription.handler);
+  return {
+    ok: true,
+    resourceIndex: subscription.resourceIndex,
+    protocolVersion: subscription.protocolVersion,
+    requestedTier: subscription.requestedTier,
+    effectiveTier: subscription.effectiveTier,
+  };
+}
+
 export const streamRoutes: DomainRouteTable = {
-  [Methods.STREAM_SUBSCRIBE]: async (p, { state, emit }): Promise<StreamSubscribeResult> => {
-    const sub = p as StreamSubscribeParams;
-    const feedKey = streamFeedKey(sub);
-    const oldScreenHandler = state.screenHandlers.get(feedKey);
-    if (oldScreenHandler) {
-      streamUnsubscribe(state.ws, feedKey, oldScreenHandler, sub.resourceId);
-      state.screenHandlers.delete(feedKey);
-    }
-    const subscription = await streamSubscribe(sub, state.ws, sub.slotId, (payload) =>
+  [Methods.STREAM_SUBSCRIBE]: (p, { state, emit }) =>
+    subscribeStreamFeed(state, p as StreamSubscribeParams, (payload) =>
       emit(Events.STREAM_TIER_CHANGED, payload),
-    );
-    state.screenHandlers.set(subscription.key, subscription.handler);
-    return {
-      ok: true,
-      resourceIndex: subscription.resourceIndex,
-      protocolVersion: subscription.protocolVersion,
-      requestedTier: subscription.requestedTier,
-      effectiveTier: subscription.effectiveTier,
-    };
-  },
+    ),
   [Methods.STREAM_UNSUBSCRIBE]: (p, { state }) => {
     const unsub = p as StreamUnsubscribeParams;
     const targetKey = unsub.resourceId ?? unsub.platform;

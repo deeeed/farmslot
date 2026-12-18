@@ -185,7 +185,8 @@ function requestNodeKeyframe(ss: ScreenSession): void {
     (result) => {
       const reply = result as { supported?: boolean; reason?: string } | undefined;
       ss.idrSupported = reply?.supported !== false;
-      if (!ss.idrSupported) log('idr-unsupported', ss.sessionKey, reply?.reason);
+      if (ss.idrSupported) ss.gop.clear();
+      else log('idr-unsupported', ss.sessionKey, reply?.reason);
     },
     // A keyframe request is advisory: the next periodic keyframe still unblocks the viewers.
     (err: unknown) => log('idr-request-failed', ss.sessionKey, errorText(err)),
@@ -273,11 +274,7 @@ function tierPayload(ss: ScreenSession, sub: ScreenSubscriber): StreamTierChange
 
 /** Per-viewer focus cap (ADR-081 §3.1): a newer focus pane on the same socket demotes the older
  *  ones to grid, re-arbitrates their sessions, and tells the viewer. */
-function enforceViewerFocusCap(
-  ws: ScreenSocket,
-  keep: ScreenSubscriber,
-  notify?: (payload: StreamTierChangedPayload) => void,
-): void {
+function enforceViewerFocusCap(ws: ScreenSocket, keep: ScreenSubscriber): void {
   const others: Array<{ ss: ScreenSession; sub: ScreenSubscriber }> = [];
   for (const ss of sessions.values()) {
     for (const sub of ss.subscribers.values()) {
@@ -290,7 +287,7 @@ function enforceViewerFocusCap(
   );
   for (const { ss, sub } of demote) {
     sub.effectiveTier = 'grid';
-    void syncSessionTier(ss).then(() => notify?.(tierPayload(ss, sub)));
+    void syncSessionTier(ss).then(() => sub.notifyTierChanged?.(tierPayload(ss, sub)));
   }
 }
 
@@ -323,24 +320,67 @@ export async function subscribeScreen(req: ScreenSubscribeRequest): Promise<Scre
       resourceIndex: req.resourceIndex,
       protocolVersion: req.protocolVersion === 2 ? 2 : 1,
       requestedTier,
+      notifyTierChanged: req.notifyTierChanged,
     },
     {
       streamTier: () => ss.streamTier,
-      requestKeyframe: () => ss.keyframes.request(),
+      requestKeyframe: () => recoverViewer(ss, sub),
     },
   );
   ss.subscribers.set(sub.handler, sub);
   handlerSessions.set(sub.handler, ss.sessionKey);
-  if (requestedTier === 'focus') enforceViewerFocusCap(req.ws, sub, req.notifyTierChanged);
-  if (desiredTier(ss) !== ss.nodeTier) await syncSessionTier(ss);
   log('subscribe', ss.sessionKey, `v${sub.protocolVersion} tier=${requestedTier}`);
+  return applyViewerTier(ss, sub, requestedTier);
+}
+
+/** Admit `tier` for the viewer (per-socket focus cap first), then bring the node to the session's
+ *  aggregate tier with one idempotent upsert. */
+async function applyViewerTier(
+  ss: ScreenSession,
+  sub: ScreenSubscriber,
+  tier: ScreenStreamTier,
+): Promise<ScreenSubscription> {
+  sub.requestedTier = tier;
+  sub.effectiveTier = tier;
+  if (tier === 'focus') enforceViewerFocusCap(sub.ws, sub);
+  if (desiredTier(ss) !== ss.nodeTier) await syncSessionTier(ss);
   return {
     handler: sub.handler,
     sessionKey: ss.sessionKey,
     protocolVersion: sub.protocolVersion,
-    requestedTier,
+    requestedTier: tier,
     effectiveTier: ss.streamTier,
   };
+}
+
+/** Re-subscribe of a live viewer (same socket + feed): change its tier in place — same handler,
+ *  same resourceIndex, capture untouched. Undefined when the viewer is no longer attached. */
+export async function retierScreenSubscription(
+  handler: ScreenFrameHandler,
+  tier: ScreenStreamTier,
+  notifyTierChanged?: (payload: StreamTierChangedPayload) => void,
+): Promise<ScreenSubscription | undefined> {
+  const found = subscriberFor(handler);
+  if (!found) return undefined;
+  if (notifyTierChanged) found.sub.notifyTierChanged = notifyTierChanged;
+  log('retier', found.ss.sessionKey, `tier=${tier}`);
+  return applyViewerTier(found.ss, found.sub, tier);
+}
+
+/** Replay the cached chain to a viewer waiting for a keyframe. Deferred so a frame being emitted
+ *  right now (already in the cache) is not delivered twice; skipped if a keyframe arrived since. */
+function replayGop(ss: ScreenSession, sub: ScreenSubscriber): void {
+  queueMicrotask(() => {
+    if (!sub.awaitingKeyframe || ss.subscribers.get(sub.handler) !== sub) return;
+    for (const frame of ss.gop.replay()) sub.handler(frame);
+  });
+}
+
+/** A viewer needs a fresh decodable start (Hop 3 drain, browser request). */
+function recoverViewer(ss: ScreenSession, sub: ScreenSubscriber): void {
+  sub.awaitingKeyframe = true;
+  if (ss.idrSupported === false) replayGop(ss, sub);
+  else ss.keyframes.request();
 }
 
 function subscriberFor(
@@ -355,7 +395,7 @@ function subscriberFor(
 /** The `stream.subscribe` response left the socket: let frames flow and fetch a fresh keyframe. */
 export function admitScreenSubscription(handler: ScreenFrameHandler): void {
   const found = subscriberFor(handler);
-  if (!found) return;
+  if (!found || found.sub.admitted) return;
   admitScreenSubscriber(found.sub);
   // Sources without on-demand IDR (passive Android, v1 nodes) bootstrap from the cached chain.
   if (found.ss.idrSupported === false) {
@@ -371,8 +411,7 @@ export function requestViewerKeyframe(handler: ScreenFrameHandler): boolean {
   const now = performance.now();
   if (now - found.sub.lastBrowserIdrAt < BROWSER_IDR_MIN_INTERVAL_MS) return false;
   found.sub.lastBrowserIdrAt = now;
-  found.sub.awaitingKeyframe = true;
-  found.ss.keyframes.request();
+  recoverViewer(found.ss, found.sub);
   return true;
 }
 
@@ -395,7 +434,8 @@ export function unsubscribeScreen(handler: ScreenFrameHandler): void {
 }
 
 function emitFrame(ss: ScreenSession, frame: ScreenFrame): void {
-  ss.gop.push(frame);
+  // IDR-capable sources answer late joiners on demand; only the others keep a GOP.
+  if (ss.idrSupported !== true) ss.gop.push(frame);
   for (const [handler, sub] of [...ss.subscribers]) {
     try {
       sub.handler(frame);
@@ -447,25 +487,39 @@ export function hasScreenSession(key: string): boolean {
   return !!ss && ss.subscribers.size > 0;
 }
 
-/** Ingest a v1 (0xAF) node frame. Resource-qualified keys (`slotId:resourceId`) match only that
- *  session; legacy bare `slotId` frames fan out across the slot's v1 sessions only. */
+/** True when `source` is the socket of the node registered for the session's machine. */
+function fromOwningNode(ss: ScreenSession, source: unknown, envelope: string): boolean {
+  if (getNode(ss.machine)?.ws === source) return true;
+  const now = Date.now();
+  if (now - (identityWarnedAt.get(ss.sessionKey) ?? 0) > IDENTITY_WARN_INTERVAL_MS) {
+    identityWarnedAt.set(ss.sessionKey, now);
+    console.warn(
+      `[screen] dropped ${envelope} frame for ${ss.sessionKey}: sender is not the node for ${ss.machine}`,
+    );
+  }
+  return false;
+}
+
+/** Ingest a v1 (0xAF) node frame from `source`. Only the owning node of a session that negotiated
+ *  v1 may feed it. Resource-qualified keys (`slotId:resourceId`) match only that session; legacy
+ *  bare `slotId` frames fan out across the slot's v1 sessions only. */
 export function ingestNodeFrame(
   frameKey: string,
   payload: Uint8Array,
   keyFrame: boolean,
   width: number,
   height: number,
+  source: unknown,
 ): void {
   const exact = sessions.get(frameKey);
-  if (exact) {
-    emitFrame(exact, liftLegacyFrame(exact, payload, keyFrame, width, height));
-    return;
-  }
-  if (frameKey.includes(':')) return;
-  for (const [key, ss] of sessions) {
-    if (key.startsWith(frameKey + ':') && ss.nodeProtocolVersion === 1) {
-      emitFrame(ss, liftLegacyFrame(ss, payload, keyFrame, width, height));
-    }
+  const targets = exact
+    ? [exact]
+    : frameKey.includes(':')
+      ? []
+      : [...sessions].filter(([key]) => key.startsWith(frameKey + ':')).map(([, ss]) => ss);
+  for (const ss of targets) {
+    if (ss.nodeProtocolVersion !== 1 || !fromOwningNode(ss, source, '0xAF')) continue;
+    emitFrame(ss, liftLegacyFrame(ss, payload, keyFrame, width, height));
   }
 }
 
@@ -501,21 +555,21 @@ function liftLegacyFrame(
  *  for the session's machine may feed it; v2 frames never fan out by bare slot id. */
 export function ingestNodeFrameV2(frame: NodeFrameV2, source: unknown): void {
   const ss = sessions.get(frame.frameKey);
-  if (!ss) return;
-  if (getNode(ss.machine)?.ws !== source) {
-    const now = Date.now();
-    if (now - (identityWarnedAt.get(ss.sessionKey) ?? 0) > IDENTITY_WARN_INTERVAL_MS) {
-      identityWarnedAt.set(ss.sessionKey, now);
-      console.warn(
-        `[screen] dropped 0xAE frame for ${ss.sessionKey}: sender is not the node for ${ss.machine}`,
-      );
-    }
-    return;
-  }
+  if (!ss || !fromOwningNode(ss, source, '0xAE')) return;
   ss.captureGen = frame.captureGen;
+  noteInBandTier(ss, frame.focusTier ? 'focus' : 'grid');
   if (frame.width > 0) ss.width = frame.width;
   if (frame.height > 0) ss.height = frame.height;
   emitFrame(ss, frame);
+}
+
+/** The node re-tiered the source on its own (recording release, host-cap re-promotion): the
+ *  frames say so. Resize the Hop 3 ceilings and tell every viewer. */
+function noteInBandTier(ss: ScreenSession, tier: ScreenStreamTier): void {
+  if (tier === ss.streamTier) return;
+  log('tier-in-band', ss.sessionKey, `${ss.streamTier}->${tier}`);
+  ss.streamTier = tier;
+  for (const sub of ss.subscribers.values()) sub.notifyTierChanged?.(tierPayload(ss, sub));
 }
 
 /** Reap viewers whose WebSocket is no longer open */

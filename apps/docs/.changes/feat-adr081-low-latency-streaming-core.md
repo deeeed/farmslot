@@ -1,1 +1,1 @@
-- Document the `stream.requestIdr` method and the v2 `stream.subscribe` fields (`protocolVersion`, `tier`) in the generated gateway API reference.
+- List the `stream.requestIdr` and `screen.requestIdr` methods and the `stream.tierChanged` event in the generated gateway API reference.

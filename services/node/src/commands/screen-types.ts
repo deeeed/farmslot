@@ -72,15 +72,25 @@ export interface FrameSource {
   readonly captureGen: number;
   readonly geomGen: number;
   readonly geometryTrusted: boolean;
+  /** Tier the encoder runs at now; 0xAE frames carry it in-band (focusTier flag). */
+  readonly effectiveTier: ScreenStreamTier;
   requestIdr(kind: IdrRequestKind): void;
 }
 
 export type IdrRequestKind = 'explicit' | 'congestion';
 
+/** Time source for IDR coalescing; tests drive it manually. */
+export interface IdrClock {
+  now(): number;
+  schedule(fn: () => void, ms: number): () => void;
+}
+
 export interface IdrThrottle {
+  clock: IdrClock;
   lastSentAtMs: number;
   lastCongestionAtMs: number;
-  trailing: ReturnType<typeof setTimeout> | null;
+  /** Cancels the scheduled trailing request. */
+  trailing: (() => void) | null;
   trailingDueAtMs: number;
   /** The scheduled trailing request carries a congestion request. */
   trailingCongestion: boolean;

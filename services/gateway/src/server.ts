@@ -697,7 +697,8 @@ function handleNodeBinaryFrame(raw: Buffer, source: WebSocket): void {
   }
   const decoded = decodeNodeFrame(raw);
   if (!decoded) return;
-  ingestNodeFrame(decoded.slotId, decoded.payload, decoded.keyFrame, decoded.width, decoded.height);
+  const { slotId, payload, keyFrame, width, height } = decoded;
+  ingestNodeFrame(slotId, payload, keyFrame, width, height, source);
 }
 
 /** The connection is admitted. Clients read the fleet themselves; nothing reads this payload. */

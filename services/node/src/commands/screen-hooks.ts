@@ -7,7 +7,7 @@ import { captureHelperPath } from './capture-helper-path.js';
 import type { startAndroidSource } from './screen-android.js';
 import type { ensureLiveBrowserPid } from './screen-browser-pid.js';
 import { HELPER_HELLO_TIMEOUT_MS } from './screen-helper-v2.js';
-import type { CaptureChildProcess, CaptureProcessSpawner } from './screen-types.js';
+import type { CaptureChildProcess, CaptureProcessSpawner, IdrClock } from './screen-types.js';
 
 export interface ScreenCaptureTestHooks {
   spawn?: CaptureProcessSpawner;
@@ -23,6 +23,7 @@ export interface ScreenCaptureTestHooks {
   postKillGraceMs?: number;
   waitTimeoutMs?: number;
   helloTimeoutMs?: number;
+  idrClock?: IdrClock;
 }
 
 const MACOS_CAPTURE_WAIT_TIMEOUT_MS = 60_000;

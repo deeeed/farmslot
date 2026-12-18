@@ -6,6 +6,7 @@ import {
   encodeStreamFrameV2,
   type ScreenStreamTier,
   type StreamFrameV2Header,
+  type StreamTierChangedPayload,
 } from '@farmslot/protocol';
 
 export const WS_OPEN = 1;
@@ -49,12 +50,15 @@ export interface ScreenSubscriber {
   lastBrowserIdrAt: number;
   droppedFrames: number;
   drainTimer: ReturnType<typeof setInterval> | null;
+  /** Emits `stream.tierChanged` to this viewer's socket. */
+  notifyTierChanged?: (payload: StreamTierChangedPayload) => void;
 }
 
 export interface ScreenSubscriberHooks {
   /** Tier of the stream the session actually carries (sizes the Hop 3 ceiling). */
   streamTier(): ScreenStreamTier;
-  /** Ask the capture owner for a fresh keyframe (coalesced by the session). */
+  /** Give this viewer a fresh decodable start: a coalesced IDR, or a cached-GOP replay when the
+   *  source cannot produce one on demand. */
   requestKeyframe(reason: string): void;
 }
 
@@ -63,6 +67,7 @@ export interface ScreenSubscriberInit {
   resourceIndex: number;
   protocolVersion: 1 | 2;
   requestedTier: ScreenStreamTier;
+  notifyTierChanged?: (payload: StreamTierChangedPayload) => void;
 }
 
 export function createScreenSubscriber(
@@ -196,35 +201,45 @@ export function encodeForSubscriber(
   );
 }
 
+/** Runs `fn` after `ms` and returns a cancel function (injectable so tests tick a fake clock). */
+export type ScheduleFn = (fn: () => void, ms: number) => () => void;
+
+const realSchedule: ScheduleFn = (fn, ms) => {
+  const timer = setTimeout(fn, ms);
+  timer.unref?.();
+  return () => clearTimeout(timer);
+};
+
 /** Per-session keyframe request coalescer: the first request fires at once (fast TTFF), requests
  *  inside the window after it merge into one trailing request. */
 export class KeyframeRequestCoalescer {
   private lastSentAt = Number.NEGATIVE_INFINITY;
-  private trailing: ReturnType<typeof setTimeout> | null = null;
+  private cancelTrailing: (() => void) | null = null;
 
   constructor(
     private readonly send: () => void,
     private readonly windowMs = 30,
-    private readonly now: () => number = () => performance.now(),
+    // Date.now (not performance.now) so tests can drive it with node:test mock timers.
+    private readonly now: () => number = () => Date.now(),
+    private readonly schedule: ScheduleFn = realSchedule,
   ) {}
 
   request(): void {
-    if (this.trailing) return;
+    if (this.cancelTrailing) return;
     const wait = this.lastSentAt + this.windowMs - this.now();
     if (wait <= 0) {
       this.fire();
       return;
     }
-    this.trailing = setTimeout(() => {
-      this.trailing = null;
+    this.cancelTrailing = this.schedule(() => {
+      this.cancelTrailing = null;
       this.fire();
     }, wait);
-    this.trailing.unref?.();
   }
 
   dispose(): void {
-    if (this.trailing) clearTimeout(this.trailing);
-    this.trailing = null;
+    this.cancelTrailing?.();
+    this.cancelTrailing = null;
   }
 
   private fire(): void {

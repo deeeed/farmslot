@@ -303,6 +303,10 @@ class SupervisedAndroidSource implements AndroidSource {
   async reconfigure(profile: ScreenStreamTierProfile): Promise<void> {
     if (this.stopping) throw new Error(`Android source ${this.serial} is stopped`);
     this.profile = profile;
+    // Decision: scrcpy-server v3.1 cannot change max_fps/max_size/bit rate in place, so a tier
+    // change restarts the server immediately (no backoff, ~150-250 ms). The node consumer table
+    // and the gateway subscription stay attached; the new session bumps captureGen and flags
+    // its first frame as a discontinuous keyframe, so viewers resync without resubscribing.
     // An in-flight restart picks the new profile up before it returns.
     await this.restart('reconfigure', true);
   }

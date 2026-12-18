@@ -16,6 +16,7 @@ const header = {
   discontinuity: true,
   geometryTrusted: true,
   catchUp: false,
+  focusTier: false,
   captureGen: 0x0102,
   geomGen: 0x0304,
   seq: 0xfffe,
@@ -88,6 +89,16 @@ test('catch-up flag rides bit 6 without disturbing resourceIndex', () => {
   const decoded = decodeStreamFrameV2(bytes);
   assert.equal(decoded.catchUp, true);
   assert.equal(decoded.resourceIndex, 7);
+});
+
+test('focus-tier flag rides bit 7 on both envelopes', () => {
+  const node = decodeNodeFrameV2(
+    encodeNodeFrameV2({ ...header, focusTier: true, frameKey: 'k', payload }),
+  );
+  assert.equal(node?.focusTier, true);
+  const bytes = encodeStreamFrameV2({ ...header, focusTier: true, resourceIndex: 0, payload });
+  assert.equal(bytes[1] & 0x80, 0x80);
+  assert.equal(decodeStreamFrameV2(bytes).focusTier, true);
 });
 
 test('seq comparison wraps modulo 2^16', () => {

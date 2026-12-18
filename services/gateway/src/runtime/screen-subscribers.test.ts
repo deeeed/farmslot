@@ -175,22 +175,36 @@ test('Hop 3 ceiling follows the stream tier: 64 KiB for focus', () => {
   disposeScreenSubscriber(sub);
 });
 
-test('keyframe requests coalesce: leading request fires, later ones merge into one trailing', async () => {
+test('keyframe requests coalesce: leading request fires, later ones merge into one trailing', (t) => {
   let clock = 1_000;
   let sent = 0;
+  const pending: Array<{ fn: () => void; ms: number }> = [];
   const coalescer = new KeyframeRequestCoalescer(
     () => sent++,
     30,
     () => clock,
+    (fn, ms) => {
+      const entry = { fn, ms };
+      pending.push(entry);
+      return () => pending.splice(pending.indexOf(entry), 1);
+    },
   );
+  t.after(() => coalescer.dispose());
   coalescer.request();
   assert.equal(sent, 1);
   clock += 5;
   coalescer.request();
   coalescer.request();
   assert.equal(sent, 1);
-  clock += 30;
-  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.deepEqual(
+    pending.map((entry) => entry.ms),
+    [25],
+    'one trailing request for the rest of the window',
+  );
+  clock += 25;
+  pending.shift()!.fn();
   assert.equal(sent, 2);
+  coalescer.request();
   coalescer.dispose();
+  assert.equal(pending.length, 0, 'dispose cancels the trailing request');
 });
