@@ -444,7 +444,7 @@ test('runTemplateFileName reads write-task outputs', () => {
   assert.equal(runTemplateFileName(run), 'pr-complete-interactive.md');
 });
 
-test('eval candidate runs display as eval without adding a flow type', () => {
+test('eval candidate runs display as eval with their carrier flow', () => {
   const evalRun = makeRun({
     flowType: 'dev',
     lane: 'comparison',

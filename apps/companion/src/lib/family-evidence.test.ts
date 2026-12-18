@@ -6,6 +6,8 @@ import type { FamilyObservabilityArtifact } from '@farmslot/protocol';
 import {
   buildFamilyEvidenceGroups,
   familyArtifactKind,
+  familyRunBadgeLabel,
+  type FamilyRunEvidenceSummary,
   filterFamilyEvidenceGroups,
   isFamilyVideoArtifact,
   MAX_FAMILY_EVIDENCE_GROUPS,
@@ -102,4 +104,19 @@ test('family evidence filters search groups beyond the default visible cap', () 
     filterFamilyEvidenceGroups(groups, 'videos')[0].artifacts[0].path,
     evidence.at(-1)?.path,
   );
+});
+
+test('family run badge names the eval carrier flow like Command Center', () => {
+  const evalRun: FamilyRunEvidenceSummary = {
+    runId: 'run-eval',
+    flowType: 'dev',
+    lane: 'comparison',
+    ticketOrPr: 'EVAL-demo',
+    slotId: null,
+    createdAt: '2026-12-18T00:00:00.000Z',
+    diffStat: { available: false, files: 0, additions: 0, deletions: 0 },
+  };
+  assert.equal(familyRunBadgeLabel({ ...evalRun, flowType: 'qa' }), 'EVAL · QA');
+  assert.equal(familyRunBadgeLabel({ ...evalRun, flowType: 'fix-bug' }), 'EVAL · BUG');
+  assert.equal(familyRunBadgeLabel({ ...evalRun, ticketOrPr: 'DEMO-2' }), 'COMPARE');
 });

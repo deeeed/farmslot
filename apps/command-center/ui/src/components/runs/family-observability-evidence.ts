@@ -5,6 +5,7 @@ import {
   isRunEvidenceVideoArtifact,
   type RunLane,
 } from '@farmslot/protocol';
+import { evalCandidateLabel } from '@farmslot/theme';
 
 import { artifactKind } from '../../utils/artifact-kind.js';
 import { buildBeforeAfterPairs } from '../../utils/artifact-pairs.js';
@@ -55,7 +56,7 @@ export function isEvalCandidateSummary(run: Pick<RunBadgeSummary, 'lane' | 'tick
 }
 
 export function familyRunBadgeLabel(run: RunBadgeSummary): string {
-  if (isEvalCandidateSummary(run)) return `EVAL · ${flowLabel(run.flowType)}`;
+  if (isEvalCandidateSummary(run)) return evalCandidateLabel(run.flowType);
   return run.lane === 'comparison' ? 'COMPARE' : flowLabel(run.flowType);
 }
 
