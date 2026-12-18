@@ -38,6 +38,16 @@ export function openWindows(snapshot: RuntimeCapabilityStoreSnapshot): RuntimeCa
   return (snapshot.windows ?? []).filter(isOpenWindow);
 }
 
+/** ADR-080 B5: windows a run still holds open, which parking must see closed. */
+export function heldSharedWindowIds(
+  snapshot: RuntimeCapabilityStoreSnapshot,
+  runId: string,
+): string[] {
+  return openWindows(snapshot)
+    .filter((window) => window.owner.runId === runId)
+    .map((window) => window.id);
+}
+
 export function windowById(
   snapshot: RuntimeCapabilityStoreSnapshot,
   windowId: string,

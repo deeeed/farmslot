@@ -10,7 +10,7 @@ import {
   requireRun,
   withQueuedEmit,
 } from './record-store.js';
-import { freeParkedSlot } from './slot-free.js';
+import { finishSlotFree, journalSlotFree } from './slot-free.js';
 import {
   expectedResidualState,
   intentFailureRecords,
@@ -70,7 +70,18 @@ export async function persistPauseIntents(
       throw new Error(`run ${run.id} changed during final preflight; preview the batch again`);
     }
   }
+  // ADR-080 B5: the epoch this park acts under is fixed with the intent, so the
+  // free it later journals can only release the slot this exact claim holds.
+  const slotEpochs = new Map(
+    await Promise.all(
+      preflight.map(
+        async ({ run }) =>
+          [run.id, Number((await ctx.deps.slotRow(run.slotId!))?.slot_epoch)] as const,
+      ),
+    ),
+  );
   const nextRecords = preflight.map(({ item, run, recoveryHandle }) => {
+    const slotEpoch = slotEpochs.get(run.id);
     const record: MachineParkRecord = {
       version: 1,
       operationId,
@@ -79,6 +90,7 @@ export async function persistPauseIntents(
       generation: item.generation,
       machine: preview.machine,
       slotId: run.slotId!,
+      ...(Number.isSafeInteger(slotEpoch) ? { slotEpoch } : {}),
       mode: preview.mode,
       phase: 'intent-persisted',
       slotDisposition: item.slotDisposition,
@@ -283,6 +295,18 @@ export async function parkOne(ctx: ParkingContext, runId: string): Promise<void>
       );
     }
   }
+  // ADR-080 B5: shared-device windows close (outgoing leg, clean receipt) with
+  // their leases above; a window still open means the device is not handed back.
+  for (const windowId of (await ctx.deps.sharedWindowsHeld?.(runId)) ?? []) {
+    failed = true;
+    await appendError(
+      ctx,
+      runId,
+      'resources-stopping',
+      'shared.window-open',
+      new Error(`shared-device window '${windowId}' is still open; the slot cannot park`),
+    );
+  }
   const latest = requireRun(ctx, runId);
   const residuals = await observeResiduals(ctx, latest, latest.park!);
   if (residuals.runner !== 'stopped') {
@@ -323,13 +347,18 @@ export async function parkOne(ctx: ParkingContext, runId: string): Promise<void>
       resource.resourceId,
     );
   }
+  // Gated on a clean park: freeing the slot publishes it for dispatch, so a run
+  // whose runner or resources are still up must keep it. ADR-080 B5: the
+  // free-slot journal, with the verified residuals, is durable BEFORE `parked`.
+  const freeing = !failed && record.slotDisposition === 'freed';
+  const verified = { residuals, ...(freeing ? { residualsVerifiedAt: ctx.deps.now() } : {}) };
+  const journalled = { ...requireRun(ctx, runId).park!, ...verified };
+  if (freeing && !(await journalSlotFree(ctx, runId, journalled))) return;
   await patchRecord(ctx, runId, (current) => ({
     ...current,
+    ...verified,
     phase: failed ? 'partial' : 'parked',
-    residuals,
     parkedAt: ctx.deps.now(),
   }));
-  // Ordered last and gated on a clean park: freeing the slot publishes it for
-  // dispatch, so a run whose runner or resources are still up must keep it.
-  if (!failed && record.slotDisposition === 'freed') await freeParkedSlot(ctx, runId, record);
+  if (freeing) await finishSlotFree(ctx, runId, requireRun(ctx, runId).park!);
 }

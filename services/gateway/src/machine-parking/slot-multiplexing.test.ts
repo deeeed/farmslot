@@ -300,7 +300,7 @@ function createParkingHarness(initialRuns: Run[], slotIds = ['laptop-1-slot-1'])
         wipSnapshots.delete(run.id);
       }
     },
-    freeSlotOwnership: async (slotId, runId) => {
+    freeSlotOwnership: async ({ slotId, runId }) => {
       if (slotOwners.get(slotId) !== runId) return false;
       slotOwners.set(slotId, null);
       return true;
@@ -324,6 +324,7 @@ function createParkingHarness(initialRuns: Run[], slotIds = ['laptop-1-slot-1'])
     rebindAgentContextTarget: async () => {},
     recordParkRestoredPosture: async () => {},
     slotRow: async (slotId) => ({
+      slot_epoch: 1,
       current_run_id: slotOwners.get(slotId) ?? null,
       lifecycle: slotOwners.get(slotId) ? 'busy' : 'ready',
     }),

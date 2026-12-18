@@ -276,6 +276,8 @@ function validRecord(record: MachineParkRecord): boolean {
       record.slotDisposition === 'retained' ||
       record.slotDisposition === 'freed') &&
     optionalIso(record.slotFreedAt) &&
+    (record.slotEpoch === undefined || Number.isSafeInteger(record.slotEpoch)) &&
+    optionalIso(record.residualsVerifiedAt) &&
     optionalIso(record.slotReboundAt) &&
     validRestoreProgress(record.restoreProgress) &&
     validRestoreRefusal(record.restoreRefusal) &&
