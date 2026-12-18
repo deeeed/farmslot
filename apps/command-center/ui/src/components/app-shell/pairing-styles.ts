@@ -43,6 +43,37 @@ const PAIRING_PANEL_CSS = `
         font-size: ${fonts.sizeSm};
         line-height: 1.45;
       }
+      farm-app .pairing-companion-banner {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-bottom: 14px;
+        padding: 10px 12px;
+        background: ${colors.bgCard};
+        border: 1px solid ${colors.bgCardHover};
+        border-radius: 10px;
+        color: ${colors.textSecondary};
+        font-size: ${fonts.sizeSm};
+      }
+      farm-app .pairing-companion-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        min-width: 0;
+      }
+      farm-app .pairing-companion-links a {
+        border: 1px solid ${colors.bgCardHover};
+        border-radius: 999px;
+        color: ${colors.accent};
+        font-size: ${fonts.sizeXs};
+        font-weight: 700;
+        padding: 3px 9px;
+        text-decoration: none;
+        overflow-wrap: anywhere;
+      }
+      farm-app .pairing-companion-links a:hover {
+        border-color: ${colors.accent};
+      }
       farm-app .pairing-close {
         width: 30px;
         height: 30px;

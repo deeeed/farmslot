@@ -1,6 +1,7 @@
 // @ts-check
 const lightCodeTheme = require('prism-react-renderer').themes.github;
 const darkCodeTheme = require('prism-react-renderer').themes.dracula;
+const { COMPANION_INSTALL_DOCS_PATH } = require('./src/data/companion-links.js');
 
 /** @type {import('@docusaurus/types').Config} */
 const config = {
@@ -61,6 +62,7 @@ const config = {
           { type: 'docSidebar', sidebarId: 'tutorialSidebar', position: 'left', label: 'Docs' },
           { to: '/docs/architecture/gateway', label: 'Architecture', position: 'left' },
           { to: '/docs/guides/adoption-path', label: 'Adoption', position: 'left' },
+          { to: COMPANION_INSTALL_DOCS_PATH, label: 'Mobile app', position: 'left' },
           { href: 'https://github.com/deeeed/farmslot', label: 'GitHub', position: 'right' },
         ],
       },
