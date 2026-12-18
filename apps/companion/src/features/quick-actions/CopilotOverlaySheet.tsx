@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { copilotDisplayName } from '@farmslot/protocol';
 import type { SharedViewLink } from '@farmslot/protocol/surfaces/view-links';
 
 import { LocalViewStateProvider } from '../../components/view-state';
@@ -200,7 +201,7 @@ export function CopilotOverlaySheet({
             <View style={styles.overlayTitleRow}>
               <View style={styles.overlayTitleBadge}>
                 <Ionicons name="sparkles" size={15} color={colors.accent} />
-                <Text style={styles.overlayTitle}>Co-Pilot</Text>
+                <Text style={styles.overlayTitle}>{copilotDisplayName(vm.runtime)}</Text>
               </View>
               <Pressable
                 testID="companion-copilot-context-toggle"

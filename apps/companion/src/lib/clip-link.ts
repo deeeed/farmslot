@@ -1,6 +1,6 @@
 import type { Href } from 'expo-router';
 
-import { dropLinkTarget, extractDropKeyFromUrl } from '@farmslot/protocol';
+import { dropLinkTarget, extractDropKeyFromUrl, LIVE_PLAN_PANEL_FIELD } from '@farmslot/protocol';
 
 import { capCompanionDraft, copilotHandoffRoute } from './copilot-handoff';
 import { queueCompanionCopilotDraft as queueNativeConversationDraft } from './copilot-ops-dock';
@@ -296,6 +296,8 @@ function resolveNativeLink(href: string, params: URLSearchParams): ResolvedClipL
   }
   const prefillModel = safeRecipeRun(params.get('prefillModel'));
   if (prefillModel) nativeParams.prefillModel = prefillModel;
+  // The registered Live Plan view state survives a copied link (only the non-default value).
+  if (LIVE_PLAN_PANEL_FIELD.read(params) === 'open') nativeParams.livePlan = 'open';
   const prefillCwd = params.get('prefillCwd')?.trim();
   if (prefillCwd && prefillCwd.length <= MAX_CWD_LENGTH && !CONTROL_CHARS.test(prefillCwd)) {
     nativeParams.prefillCwd = prefillCwd;

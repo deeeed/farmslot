@@ -1246,7 +1246,8 @@ test(
     assert.equal(getRun(run.id)?.engineState?.generation, generation);
     assert.equal(getRun(run.id)?.recoveryAttempts?.length, 1);
 
-    for (const status of ['reviewing', 'fixing', 'reconciling'] as const) {
+    // An operator replay of `reviewing` supersedes it (replay-review-supersede.test.ts).
+    for (const status of ['fixing', 'reconciling'] as const) {
       updateRun(run.id, { status });
       const before = structuredClone(getRun(run.id));
       const result = await runReplayStep(params, () =>

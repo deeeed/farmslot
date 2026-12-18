@@ -12,11 +12,9 @@ import {
   formatQueueRestoreTriggerLabel,
   isExecutionPlanTab,
   isLiveWorkGraphStatus,
-  parseAfkModePreference,
   type QueueItem,
   resolveEffectiveWorkGraphProject,
   type RunListRow,
-  serializeAfkModePreference,
   type SlotStatus,
 } from '@farmslot/protocol';
 import { resolvePlanTabFromParams } from '@farmslot/protocol/surfaces/view-links';
@@ -33,13 +31,16 @@ export {
   filterWorkGraphsByProjectScope,
   isExecutionPlanTab,
   isLiveWorkGraphStatus,
-  parseAfkModePreference,
   resolveEffectiveWorkGraphProject,
   resolvePlanTabFromParams,
-  serializeAfkModePreference,
 };
 
-export const AFK_MODE_STORAGE_KEY = 'farmslot:plan-afk-mode';
+/** `#plan` graph tab focused on the goal's graph (where the goal bar lives). */
+export function afkGoalBarHash(graphId: string | undefined): string {
+  const params = new URLSearchParams({ tab: 'graph' });
+  if (graphId) params.set('graph', graphId);
+  return `#plan?${params.toString()}`;
+}
 
 export function resolveExecutionPlanTabFromRoute(
   _route: ShellRoute,

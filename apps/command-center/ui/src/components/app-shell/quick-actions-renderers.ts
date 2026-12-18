@@ -1,5 +1,7 @@
 import { html, nothing } from 'lit';
 
+import { copilotDisplayName } from '@farmslot/protocol';
+
 import { colors, fonts } from '../../styles/theme-tokens.js';
 import { shouldShowCopilotOverlayTrigger } from '../chat/copilot-overlay-trigger.js';
 
@@ -137,6 +139,7 @@ function renderQuickActionsMenu(host: AppShellHost) {
     featureFlags: host.featureFlags,
     decisionCount: host.decisionCount,
     copilotOverlayAvailable: copilotOverlayAvailable(host),
+    copilotLabel: copilotDisplayName(host.pinnedCopilotSession),
   });
   const primary = items.filter((item) => item.tier === 'primary');
   const overflow = items.filter((item) => item.tier === 'overflow');
@@ -158,8 +161,8 @@ export function renderQuickActionsLauncher(host: AppShellHost) {
       data-testid="cc-copilot-overlay-trigger"
       aria-haspopup="menu"
       aria-expanded=${host.quickActionsOpen ? 'true' : 'false'}
-      aria-label="Quick Actions (Co-Pilot: Cmd+J)"
-      title="Quick Actions · Co-Pilot (⌘J)"
+      aria-label=${`Quick Actions (${copilotDisplayName(host.pinnedCopilotSession)}: Cmd+J)`}
+      title=${`Quick Actions · ${copilotDisplayName(host.pinnedCopilotSession)} (⌘J)`}
       @click=${() => setQuickActionsOpen(host, !host.quickActionsOpen)}
     >
       <span class="fa-copilot-fab-glyph" aria-hidden="true">✦</span>

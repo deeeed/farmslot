@@ -119,6 +119,7 @@ import {
   createNativeSession,
   implementPlan,
 } from './native-session-view/native-session-view-session-effects.js';
+import { applyNativeSkillsChoice } from './native-session-view/native-session-view-skill-effects.js';
 import { NativeSessionViewState } from './native-session-view/native-session-view-state.js';
 import { handleSubagentSwitchKey } from './native-session-view/native-session-view-subagent-effects.js';
 import { renderNativeSessionView } from './native-session-view/native-session-view-timeline-renderers.js';
@@ -128,6 +129,7 @@ import { nativeSessionAnalyticsStyles } from './native-analytics-styles.js';
 import { nativeArtifactsDrawerStyles } from './native-artifacts-drawer.js';
 import type { DraftNativeAttachment } from './native-attachments.js';
 import type { NativeInteractiveCardSubmitDetail } from './native-interactive-card.js';
+import { nativeSessionCockpitHostStyles } from './native-session-cockpit-chips.js';
 import { nativeSessionCompactStyles } from './native-session-compact-styles.js';
 import { nativeSessionCwdChipStyles } from './native-session-cwd-chip.js';
 import { nativeSessionLivenessStyles } from './native-session-liveness-ui.js';
@@ -135,6 +137,7 @@ import { nativeSessionOriginStyles } from './native-session-origin-ui.js';
 import { nativeSessionRenameStyles } from './native-session-rename-ui.js';
 import { nativeSessionSplitStyles } from './native-session-split-styles.js';
 import { nativeSessionStyles } from './native-session-styles.js';
+import { NATIVE_SKILLS_APPLY_EVENT } from './native-skills-picker-model.js';
 import type { NativeSlashCommandSpec } from './native-slash-commands.js';
 import { nativeSubagentsStyles } from './native-subagents-ui.js';
 
@@ -155,6 +158,7 @@ export class NativeSessionView extends NativeSessionViewState {
     nativeSubagentsStyles,
     manualSlotCloseStyles,
     unifiedLauncherModeTabStyles,
+    nativeSessionCockpitHostStyles,
   ];
 
   /** Re-render when Interface & Toolbar choices hide or reveal header controls. */
@@ -216,14 +220,17 @@ export class NativeSessionView extends NativeSessionViewState {
     handleUpdated(this, changed);
   }
   private readonly flushDraft = () => flushDraftPersist(this);
+  private readonly onSkillsApply = (event: Event) => applyNativeSkillsChoice(this, event);
   override connectedCallback() {
     super.connectedCallback();
     connectNativeSessionView(this, this.lifecycleListeners);
     window.addEventListener('pagehide', this.flushDraft);
+    this.addEventListener(NATIVE_SKILLS_APPLY_EVENT, this.onSkillsApply);
   }
   override disconnectedCallback() {
     super.disconnectedCallback();
     window.removeEventListener('pagehide', this.flushDraft);
+    this.removeEventListener(NATIVE_SKILLS_APPLY_EVENT, this.onSkillsApply);
     flushDraftPersist(this);
     disconnectNativeSessionView(this, this.lifecycleListeners);
   }

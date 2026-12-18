@@ -45,7 +45,7 @@ export function readStoredArtifact(
   });
 }
 
-const MAX_PREVIEW_BYTES = 512 * 1024;
+export const MAX_PREVIEW_BYTES = 512 * 1024;
 
 /** Bounded artifact preview, verified by the selected manifest SHA before storage/display. */
 export async function readVerifiedArtifactPreview(

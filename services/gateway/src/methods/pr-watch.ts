@@ -44,6 +44,7 @@ import {
   runPrincipalOwner,
   runWithPrincipalOwner,
 } from '../security/work-originator.js';
+import { workGraphGoalGraduatesRun } from '../work-graph/goal-policy.js';
 
 let service: PRMonitoringService | undefined;
 let dispatcher: PRRepairDispatcher | undefined;
@@ -155,7 +156,7 @@ export async function maybeAutoHandoffRunToLongTermMonitoring(
 ): Promise<PRMonitor | undefined> {
   if (!service) return undefined;
   const policies = service.store.snapshot().projectPolicies ?? [];
-  if (!shouldAutoHandoffToLongTermMonitoring(run, policies)) {
+  if (!shouldAutoHandoffToLongTermMonitoring(run, policies, workGraphGoalGraduatesRun(run))) {
     return undefined;
   }
   const runOwner = runPrincipalOwner(run);

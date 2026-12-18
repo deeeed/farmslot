@@ -18,11 +18,20 @@ import { nativeStyles as styles } from '../styles/native-conversation.styles';
 import { NativeActiveSubagentsBadge } from './NativeActiveSubagentsStrip';
 import { NativeContextFillPill } from './NativeContextMeterSheet';
 import { NativeLinkedWorkButton } from './NativeLinkedWorkSheet';
+import { NativeLivePlanButton } from './NativeLivePlanButton';
 import { NativeSessionCostPill } from './NativeSessionCostPill';
 import { NativeSessionLivenessPill } from './NativeSessionLivenessPill';
 import { NativeSessionState } from './NativeSessionState';
+import { NativeSkillsButton } from './NativeSkillsButton';
 
-export interface NativeConversationHeaderProps {
+/** Skill chip wiring; the callbacks must be stable so typing never re-renders the header. */
+export interface NativeHeaderSkillProps {
+  skillsDisabled?: boolean;
+  onInsertSkills?: (names: readonly string[]) => void;
+  onLoadSkills?: (names: readonly string[]) => void;
+}
+
+export interface NativeConversationHeaderProps extends NativeHeaderSkillProps {
   selected: boolean;
   transparentBackground: boolean;
   connected: boolean;
@@ -145,7 +154,31 @@ function SelectedHeaderControls({
   );
 }
 
-interface SelectedConversationHeaderProps {
+/** Linked work, Live Plan and Skills chips for the open session. */
+function SessionWorkChips({
+  session,
+  skills: { skillsDisabled, onInsertSkills, onLoadSkills },
+}: {
+  session: NativeSessionInfo;
+  skills: NativeHeaderSkillProps;
+}) {
+  return (
+    <>
+      <NativeLinkedWorkButton session={session} />
+      <NativeLivePlanButton session={session} />
+      {onInsertSkills && onLoadSkills ? (
+        <NativeSkillsButton
+          session={session}
+          disabled={skillsDisabled ?? false}
+          onInsert={onInsertSkills}
+          onLoadForSession={onLoadSkills}
+        />
+      ) : null}
+    </>
+  );
+}
+
+interface SelectedConversationHeaderProps extends NativeHeaderSkillProps {
   transparentBackground: boolean;
   connected: boolean;
   session: NativeSessionInfo | undefined;
@@ -262,7 +295,7 @@ function SelectedConversationHeader(props: SelectedConversationHeaderProps) {
           onOpenArtifacts={props.onOpenArtifacts}
           onOpenContextMeter={props.onOpenContextMeter}
         >
-          <NativeLinkedWorkButton session={session} />
+          <SessionWorkChips session={session} skills={props} />
         </SelectedHeaderControls>
       ) : null}
       {session ? (
@@ -317,6 +350,9 @@ export const NativeConversationHeader = memo(function NativeConversationHeader({
   onReadSaved,
   onRefresh,
   onRetryRun,
+  skillsDisabled,
+  onInsertSkills,
+  onLoadSkills,
 }: NativeConversationHeaderProps) {
   return (
     <>
@@ -358,6 +394,9 @@ export const NativeConversationHeader = memo(function NativeConversationHeader({
           onOpenContextMeter={onOpenContextMeter}
           onRefresh={onRefresh}
           onRetryRun={onRetryRun}
+          skillsDisabled={skillsDisabled}
+          onInsertSkills={onInsertSkills}
+          onLoadSkills={onLoadSkills}
         />
       ) : (
         <View style={styles.launcherHeader}>

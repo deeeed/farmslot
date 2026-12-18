@@ -375,47 +375,9 @@ export const nativeWorkspaceStyles = css`
   }
 
   .viewer pierre-file-view,
-  .viewer pierre-diff-view,
-  .viewer .markdown {
+  .viewer pierre-diff-view {
     flex: 1;
     min-height: 0;
-  }
-  .markdown {
-    overflow: auto;
-    padding: 10px 14px;
-    font-family: system-ui, sans-serif;
-    font-size: ${unsafeCSS(fonts.sizeMd)};
-    line-height: 1.5;
-  }
-  .markdown a {
-    color: ${unsafeCSS(colors.accent)};
-  }
-  .markdown code {
-    font-family: ${unsafeCSS(fonts.mono)};
-    background: ${unsafeCSS(colors.bgSidebar)};
-    padding: 1px 4px;
-    border-radius: 3px;
-  }
-  .markdown pre {
-    background: ${unsafeCSS(colors.bgSidebar)};
-    padding: 8px;
-    border-radius: 4px;
-    overflow: auto;
-  }
-  .markdown pre code {
-    background: none;
-    padding: 0;
-  }
-  .markdown .cm-code-head {
-    display: none;
-  }
-  .markdown table {
-    border-collapse: collapse;
-  }
-  .markdown th,
-  .markdown td {
-    border: 1px solid ${unsafeCSS(colors.bgCardHover)};
-    padding: 2px 6px;
   }
   .error {
     color: ${unsafeCSS(colors.statusFail)};

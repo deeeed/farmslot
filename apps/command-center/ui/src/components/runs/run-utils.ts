@@ -154,9 +154,9 @@ export function dispositionLabel(
     case 'fixed':
       return 'fixed';
     case 'blocked':
-      return 'blocked disposition';
+      return 'worker blocked';
     case 'failed':
-      return 'failed disposition';
+      return 'worker failed';
     default:
       return '';
   }

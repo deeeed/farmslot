@@ -3,7 +3,6 @@ import { css, html, nothing, type TemplateResult, unsafeCSS } from 'lit';
 import {
   type BacklogItem,
   buildMultiGraphOverview,
-  collectMonitoredPRsForPlan,
   matchMonitorForWorkNode,
   type MultiGraphOverviewCard,
   type PlanMonitoredPRProjection,
@@ -17,11 +16,18 @@ import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import type { WorkInventoryColumnDef } from '../shared/work-inventory-table.js';
 
 import {
+  renderWorkGraphClearBar,
+  renderWorkGraphDismissButtons,
+  type WorkGraphDismissController,
+} from './work-graph-dismiss-actions.js';
+import {
   buildWorkGraphExecutionOverlay,
   type WorkGraphExecutionOverlay,
   type WorkGraphExecutionOverlayInput,
   type WorkGraphNodeExecutionView,
 } from './work-graph-execution-overlay.js';
+import { renderPlanMonitoredPRSection } from './work-graph-monitored-prs.js';
+import { buildNonBacklogNodeView } from './work-graph-node-views.js';
 import type { WorkGraphSortKey } from './work-graph-panel-model.js';
 
 export const WORK_GRAPH_INVENTORY_COLUMNS: WorkInventoryColumnDef<WorkGraphSortKey>[] = [
@@ -55,7 +61,7 @@ export function buildWorkGraphOverlayWithMonitors(
   input: WorkGraphExecutionOverlayInput & { monitors?: readonly PRMonitor[] },
 ): WorkGraphExecutionOverlay {
   return attachMonitoredPRsToOverlay(
-    buildWorkGraphExecutionOverlay(input),
+    buildWorkGraphExecutionOverlay({ nonBacklogView: buildNonBacklogNodeView, ...input }),
     input.graph,
     input.monitors,
   );
@@ -129,87 +135,6 @@ export function renderPlanMonitoredPRNodeLinks(
           : nothing}
       </div>
     </div>
-  `;
-}
-
-function renderPlanMonitoredPRSection(options: {
-  monitors: readonly PRMonitor[];
-  graphs: readonly WorkGraphProjection[];
-  selectedProjects?: readonly string[];
-}): TemplateResult | typeof nothing {
-  const items = collectMonitoredPRsForPlan(options);
-  if (!items.length) return nothing;
-  const label = (item: PlanMonitoredPRProjection, zero: string, fallback: string) =>
-    item.isZeroSlot ? zero : item.lifecycle === 'paused' ? 'Paused' : fallback;
-  return html`
-    <section class="multi-graph-group" data-testid="plan-monitored-prs-section">
-      <div class="multi-graph-group-head">
-        <span>0-Slot Monitored PRs</span>
-        <span class="multi-graph-group-count">${items.length}</span>
-      </div>
-      <div class="multi-graph-grid">
-        ${items.map(
-          (item) => html`
-            <article
-              class="multi-graph-card"
-              data-testid=${`plan-monitored-pr-card-${item.monitorId}`}
-            >
-              <div class="multi-graph-card-head">
-                <div>
-                  <a
-                    class="multi-graph-card-title"
-                    data-testid=${`plan-monitored-pr-link-${item.monitorId}`}
-                    href=${item.prsRouteHash}
-                  >
-                    ${item.repo}#${item.prNumber}: ${item.title}
-                  </a>
-                  <div class="multi-graph-card-meta">
-                    <span>${item.project ?? 'Monitored'}</span>
-                    <span>/</span>
-                    <span>${label(item, '0 slots', 'Active run')}</span>
-                    <span>/</span>
-                    <span>${item.workspaceFootprintLabel}</span>
-                  </div>
-                </div>
-                <span class=${`badge ${item.openIncidentCount > 0 ? 'waiting-for-slot' : 'ready'}`}>
-                  ${item.openIncidentCount > 0
-                    ? `${item.openIncidentCount} issue${item.openIncidentCount === 1 ? '' : 's'}`
-                    : label(item, '0-slot clean', 'Monitored')}
-                </span>
-              </div>
-              <div class="multi-graph-pills">
-                <span class="multi-graph-pill">
-                  <span
-                    class=${`multi-graph-pill-dot ${item.openIncidentCount > 0 ? 'warn' : 'ok'}`}
-                  ></span>
-                  <span class="multi-graph-pill-title">
-                    ${item.activeTierShortLabel
-                      ? `Repair Tier ${item.activeTierShortLabel}${item.activeRepairState ? ` (${item.activeRepairState})` : ''}`
-                      : 'Monitoring idle'}
-                  </span>
-                </span>
-              </div>
-              <div class="multi-graph-card-actions">
-                <a
-                  class="canvas-inventory-toggle accent"
-                  data-testid=${`plan-monitored-pr-prs-btn-${item.monitorId}`}
-                  href=${item.prsRouteHash}
-                  >Open in #prs</a
-                >
-                ${item.repairRunRouteHash
-                  ? html`<a
-                      class="canvas-inventory-toggle"
-                      data-testid=${`plan-monitored-pr-run-btn-${item.monitorId}`}
-                      href=${item.repairRunRouteHash}
-                      >Repair run</a
-                    >`
-                  : nothing}
-              </div>
-            </article>
-          `,
-        )}
-      </div>
-    </section>
   `;
 }
 
@@ -383,6 +308,7 @@ function renderOverviewCard(
   card: MultiGraphOverviewCard,
   onFocusGraph: (graphId: string, mode: 'dag' | 'swimlanes') => void,
   onFocusNode: (graphId: string, nodeId: string) => void,
+  dismiss?: { ctrl: WorkGraphDismissController; runs: readonly RunListRow[] },
 ): TemplateResult {
   const { graph } = card.graph;
   return html`
@@ -448,6 +374,9 @@ function renderOverviewCard(
         >
           Swimlanes
         </button>
+        ${dismiss
+          ? renderWorkGraphDismissButtons(dismiss.ctrl, card.graph, dismiss.runs, 'overview')
+          : nothing}
       </div>
     </article>
   `;
@@ -461,19 +390,30 @@ export function renderWorkGraphOverviewCanvas(options: {
   selectedProjects?: readonly string[];
   onFocusGraph: (graphId: string, mode: 'dag' | 'swimlanes') => void;
   onFocusNode: (graphId: string, nodeId: string) => void;
+  /** Dismiss/Delete/Clear owner; omitted in read-only demos. */
+  dismiss?: WorkGraphDismissController;
 }): TemplateResult {
+  // Dismissed (archived) plans leave the Overview; the inventory list still lists them.
+  const graphs = options.graphs.filter((entry) => entry.graph.status !== 'archived');
+  const runs = options.runs ?? [];
+  const dismiss = options.dismiss ? { ctrl: options.dismiss, runs } : undefined;
   const overview = buildMultiGraphOverview({
-    graphs: options.graphs,
+    graphs,
     backlogItems: options.backlogItems,
     monitors: options.monitors,
     runs: options.runs,
   });
   return html`
     <div class="multi-graph-canvas" data-testid="work-graph-multi-overview">
+      ${dismiss
+        ? html`<div class="multi-graph-card-actions">
+            ${renderWorkGraphClearBar(dismiss.ctrl, graphs, runs)}
+          </div>`
+        : nothing}
       ${options.monitors?.length
         ? renderPlanMonitoredPRSection({
             monitors: options.monitors,
-            graphs: options.graphs,
+            graphs,
             selectedProjects: options.selectedProjects,
           })
         : nothing}
@@ -486,7 +426,7 @@ export function renderWorkGraphOverviewCanvas(options: {
             </div>
             <div class="multi-graph-grid">
               ${group.cards.map((card) =>
-                renderOverviewCard(card, options.onFocusGraph, options.onFocusNode),
+                renderOverviewCard(card, options.onFocusGraph, options.onFocusNode, dismiss),
               )}
             </div>
           </section>

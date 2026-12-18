@@ -26,13 +26,8 @@ import {
   resolvedRetrospectiveDecision,
   retrospectiveResolutionPresentation,
 } from './family-observability-retrospective-model.js';
-import {
-  dispositionColor,
-  dispositionLabel,
-  familyLedgerTurnLabel,
-  formatCreatedAt,
-  runStatusColor,
-} from './run-utils.js';
+import { resolveRunDispositionBadge } from './run-blocked-model.js';
+import { familyLedgerTurnLabel, formatCreatedAt, runStatusColor } from './run-utils.js';
 
 interface FamilyRunSelectorRenderOptions {
   snapshot: FamilyObservabilitySnapshot;
@@ -76,7 +71,7 @@ function renderFamilyRunSelectorItem(
   const entry = familyLedgerEntry(options.snapshot, run.runId);
   const usageMissing = !hasUsageMetrics(run);
   const modelDrift = hasModelDrift(run);
-  const disposition = dispositionLabel(run.metrics?.disposition);
+  const disposition = resolveRunDispositionBadge({ status: run.status, metrics: run.metrics });
   const pendingRetro = pendingRetrospectiveDecision(run);
   const resolvedRetro = pendingRetro ? null : resolvedRetrospectiveDecision(run);
   const retroBadge =
@@ -97,11 +92,12 @@ function renderFamilyRunSelectorItem(
         <span class="badge status" style=${`border-color:${status}; color:${status}`}
           >${run.status}</span
         >
-        ${disposition
+        ${disposition.label
           ? html`<span
               class="badge status"
-              style=${`border-color:${dispositionColor(run.metrics?.disposition)}; color:${dispositionColor(run.metrics?.disposition)}`}
-              >${disposition}</span
+              style=${`border-color:${disposition.color}; color:${disposition.color}`}
+              title=${disposition.title ?? nothing}
+              >${disposition.label}</span
             >`
           : nothing}
         ${run.slotId

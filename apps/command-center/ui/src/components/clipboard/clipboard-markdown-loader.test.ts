@@ -4,11 +4,7 @@ import { test } from 'node:test';
 import type { DropArtifactContentType } from '@farmslot/protocol';
 
 import { DropMarkdownLoader, type DropMarkdownRead } from './clipboard-markdown-loader.js';
-import {
-  isFormattedMarkdownDrop,
-  isMarkdownArtifact,
-  MARKDOWN_RENDER_MAX_BYTES,
-} from './clipboard-panel-model.js';
+import { isFormattedMarkdownDrop, isMarkdownArtifact } from './clipboard-panel-model.js';
 
 interface PendingRead {
   url: string;
@@ -53,11 +49,10 @@ test('Markdown up to the verified preview cap formats inline; a larger one keeps
   const sized = (contentType: DropArtifactContentType, byteLength: number) => ({
     artifact: { contentType, byteLength, sha256: 'a'.repeat(64), path: '/x' },
   });
-  assert.equal(MARKDOWN_RENDER_MAX_BYTES, 512 * 1024);
-  assert.equal(isFormattedMarkdownDrop(sized('text/markdown', MARKDOWN_RENDER_MAX_BYTES)), true);
-  // services/gateway/CHANGELOG.md, 556,005 bytes, the size that regressed in review.
-  assert.equal(isFormattedMarkdownDrop(sized('text/markdown', 556_005)), false);
-  assert.equal(isFormattedMarkdownDrop(sized('text/html', 10)), false);
+  const cap = 1024;
+  assert.equal(isFormattedMarkdownDrop(sized('text/markdown', cap), cap), true);
+  assert.equal(isFormattedMarkdownDrop(sized('text/markdown', cap + 1), cap), false);
+  assert.equal(isFormattedMarkdownDrop(sized('text/html', 10), cap), false);
 });
 
 test('loader decodes the read markdown and ignores a repeat load of the same key', async () => {

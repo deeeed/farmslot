@@ -25,6 +25,8 @@ export type NativeConversationScreenProps = NativeConversationController & {
   hideRunProgressStrip?: boolean;
   copilotNativeSession?: NativeSessionTargetParams;
   copilotIdentityPending?: boolean;
+  /** Persona label for the Co-Pilot badge (`copilotDisplayName`). */
+  copilotLabel?: string;
   onOpenCopilot?: () => void;
   onSelect: (session: NativeSessionInfo) => void;
   onNavigateCard?: (target: InteractiveCardTarget) => void;

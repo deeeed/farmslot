@@ -18,6 +18,8 @@ export interface QuickActionsInput {
   decisionCount: number;
   /** Whether the Co-Pilot overlay can open on the current route. */
   copilotOverlayAvailable: boolean;
+  /** The primary Co-Pilot's persona name (`copilotDisplayName`), e.g. `lead`. */
+  copilotLabel?: string;
 }
 
 const PRIMARY_ROUTES: readonly { route: ShellRoute; href: string }[] = [
@@ -30,7 +32,13 @@ const PRIMARY_ROUTES: readonly { route: ShellRoute; href: string }[] = [
 export function quickActionItems(input: QuickActionsInput): QuickActionItem[] {
   const items: QuickActionItem[] = [];
   if (input.copilotOverlayAvailable) {
-    items.push({ id: 'copilot', label: 'Co-Pilot', icon: '✦', kbd: '⌘J', tier: 'primary' });
+    items.push({
+      id: 'copilot',
+      label: input.copilotLabel || 'Co-Pilot',
+      icon: '✦',
+      kbd: '⌘J',
+      tier: 'primary',
+    });
   }
   for (const { route, href } of PRIMARY_ROUTES) {
     const nav = SHELL_NAV_ITEMS.find((item) => item.route === route);

@@ -249,7 +249,7 @@ test('copilot overlay header renders New session, honors shared rotate-enabled s
         : null) as AppShellHost['querySelector'],
   });
   const template = withLocation('#fleet', () => renderCopilotOverlayDrawer(hostWithPanel));
-  assert.match(litText(template), /data-testid="copilot-new-session"[^>]*>\s*New session\s*</);
+  assert.match(litText(template), /data-testid="copilot-new-session"[^>]*>\s*Rotate\s*</);
   const rotateClick = litButtonClick(template, 'copilot-new-session');
   assert.equal(typeof rotateClick, 'function');
   await rotateClick!();
@@ -264,7 +264,7 @@ test('copilot overlay header renders New session, honors shared rotate-enabled s
   const startingTemplate = withLocation('#fleet', () => renderCopilotOverlayDrawer(startingHost));
   const disabledBindings = litBindings(
     startingTemplate,
-    /data-testid="copilot-new-session"[\s\S]*\?disabled=/,
+    /data-testid="copilot-new-session"[\s\S]*?\?disabled=/,
   );
   assert.equal(disabledBindings[0], true);
 

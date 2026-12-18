@@ -59,6 +59,7 @@ import {
 } from './app-shell/connection-bridge.js';
 import { syncCopilotAlertSubscription } from './app-shell/copilot-controller.js';
 import { renderCopilotOverlay } from './app-shell/copilot-overlay-renderers.js';
+import { preloadPrimaryCopilotDrawer } from './app-shell/lazy-panels.js';
 import { renderMainContent, renderRouteContent } from './app-shell/main-view-renderers.js';
 import {
   openLazyPairingPanel,
@@ -171,6 +172,7 @@ export class FarmApp extends LitElement implements AppShellHost {
     this.pinnedCopilotSession = this.pinnedCopilotQuery.belongsToWorkspace
       ? (result.data?.session ?? null)
       : null;
+    preloadPrimaryCopilotDrawer(this);
   });
   copilotAlertTracker?: CopilotConversationAlertTracker;
   copilotAlertTargetKey = '';

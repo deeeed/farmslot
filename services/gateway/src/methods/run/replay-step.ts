@@ -207,11 +207,16 @@ async function replayRunStepCoalesced(
   if (params.stepName !== PS.REVIEW)
     return executeReplayRunStep(params, emit, hooks, undefined, machineTransitionHeld);
   const pending = pendingReviewReplays.get(params.runId);
+  // Setup in flight always coalesces. Once its engine runs, an operator replay of a reviewing run
+  // supersedes the reviewer it started (a hung reviewer never settles); a fix wait still coalesces.
+  const supersedesReviewer =
+    run?.status === 'reviewing' && (params.triggeredBy ?? 'operator') === 'operator';
   if (
     pending &&
     pending.flight.generation === (run?.engineState?.generation ?? 0) &&
     (!pending.flight.driver ||
       (run &&
+        !supersedesReviewer &&
         !isTerminalRunStatus(run.status) &&
         run.status !== 'paused' &&
         run.steps.some(

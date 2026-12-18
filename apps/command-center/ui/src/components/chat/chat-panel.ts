@@ -8,6 +8,7 @@ import {
   type ChatSendIntent,
   type ChatSessionsResult,
   type CopilotConfigureResult,
+  copilotDisplayName,
   type CopilotPresetId,
   type CopilotRuntimeSession,
   type CopilotStartParams,
@@ -818,10 +819,10 @@ export class ChatPanel extends LitElement {
                 <option
                   value="copilot"
                   data-subtitle="Always-on fleet orchestrator and operations assistant"
-                  data-badge="Co-Pilot"
+                  data-badge=${copilotDisplayName(this.runtime)}
                   data-badge-tone="accent"
                 >
-                  Farm Co-Pilot
+                  Farm ${copilotDisplayName(this.runtime)}
                 </option>
                 <option
                   value="agent"
@@ -1183,6 +1184,7 @@ export class ChatPanel extends LitElement {
                 'copilot',
                 html`<native-session-view
                   fixedTarget
+                  .copilotLabel=${copilotDisplayName(runtime)}
                   ?compact=${this.overlay}
                   .quickAskContext=${'copilot'}
                   ?hideQuickAsks=${this.overlay}

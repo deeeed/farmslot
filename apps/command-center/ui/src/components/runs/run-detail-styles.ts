@@ -3,11 +3,13 @@ import { css, unsafeCSS } from 'lit';
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { visualClaimJudgmentStyles } from '../workspace/visual-claim-judgment.js';
 
+import { runBlockedCalloutStyles } from './run-blocked-callout.js';
 import { toolUsageStyles } from './run-detail-tool-usage.js';
 
 export const runDetailStyles = css`
   ${unsafeCSS(visualClaimJudgmentStyles())}
   ${toolUsageStyles}
+  ${runBlockedCalloutStyles}
   :host {
     display: flex;
     flex-direction: column;
@@ -47,6 +49,7 @@ export const runDetailStyles = css`
   .header {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: ${unsafeCSS(spacing.md)};
     margin-bottom: ${unsafeCSS(spacing.lg)};
   }
@@ -62,6 +65,10 @@ export const runDetailStyles = css`
     margin-bottom: ${unsafeCSS(spacing.sm)};
   }
   .status-badge {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+    white-space: nowrap;
     padding: 2px 8px;
     border-radius: 4px;
     font-size: 11px;
@@ -73,21 +80,9 @@ export const runDetailStyles = css`
     font-size: 11px;
   }
   .run-activity-label {
-    flex: 1 1 0;
-    max-width: max-content;
-    min-width: 6ch;
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  @media (max-width: 640px) {
-    .header {
-      flex-wrap: wrap;
-    }
-    /* At touch width the label takes its own row under the title, so the reason stays readable. */
-    .run-activity-label {
-      flex-basis: 100%;
-    }
   }
   .external-links {
     display: flex;

@@ -996,3 +996,64 @@ test('header shows the execution node badge apart from the CWD chip and follows 
     'mini',
   );
 });
+
+test('Interface & Toolbar choices hide optional header controls but keep an open Workspace closable', () => {
+  const session = makeNativeSession('sess-density', { runner: 'claude', model: 'sonnet' });
+  const metrics = buildContextFillMetrics({
+    usedTokens: 150_000,
+    contextWindowTokens: 200_000,
+    source: 'reported',
+  });
+  const render = (
+    toolbar: Parameters<typeof renderNativeSessionHeader>[0]['toolbar'],
+    workspace = false,
+  ) =>
+    renderNativeSessionHeader({
+      selectedId: session.id,
+      selectedNodeId: session.executionNodeId,
+      session,
+      connected: true,
+      caughtUp: true,
+      busy: false,
+      workspace,
+      workspaceAllowed: true,
+      taskHistory: false,
+      fullscreen: false,
+      requestCount: 0,
+      toggleFullscreen() {},
+      refresh() {},
+      toggleWorkspace() {},
+      contextFill: metrics,
+      contextPopoverOpen: false,
+      onToggleContextPopover() {},
+      toolbar,
+    });
+  const all = {
+    workspace: true,
+    contextMeter: true,
+    linkedWork: true,
+    livePlan: true,
+    skills: true,
+  };
+  const none = {
+    workspace: false,
+    contextMeter: false,
+    linkedWork: false,
+    livePlan: false,
+    skills: false,
+  };
+
+  const direct = litText(render(all));
+  assert.match(direct, /data-testid="native-workspace-toggle"/);
+  assert.match(direct, /data-testid="native-context-meter-toggle"/);
+  assert.match(direct, /data-testid="native-linked-work-bar"/);
+
+  const minimalTemplate = render(none);
+  const minimal = litText(minimalTemplate);
+  assert.doesNotMatch(minimal, /data-testid="native-workspace-toggle"/);
+  assert.doesNotMatch(minimal, /data-testid="native-context-meter-toggle"/);
+  assert.doesNotMatch(minimal, /data-testid="native-linked-work-bar"/);
+  assert.deepEqual(litBinding(minimalTemplate, '.toolbar='), none, 'chips get Live Plan / Skills');
+
+  assert.match(litText(render(none, true)), /data-testid="native-workspace-toggle"/);
+});

@@ -280,3 +280,22 @@ export function preloadShellRoutePanel(
     );
   }
 }
+
+let primaryCopilotPreloadScheduled = false;
+
+/**
+ * Once the primary Co-Pilot is observed, warm the drawer and its chat panel in the background so
+ * ⌘J / ✦ opens straight into the primary conversation (cold start stays untouched).
+ */
+export function preloadPrimaryCopilotDrawer(
+  host: Pick<AppShellHost, 'pinnedCopilotSession' | 'featureFlags' | 'shownWorkspaceAccess'>,
+): void {
+  if (!host.pinnedCopilotSession || host.shownWorkspaceAccess !== 'farm') return;
+  if (!host.featureFlags.copilotOverlay) return;
+  if (primaryCopilotPreloadScheduled) return;
+  primaryCopilotPreloadScheduled = true;
+  setTimeout(() => {
+    void shellLazyPanels.load('copilot-overlay-drawer');
+    void shellLazyPanels.load('copilot');
+  }, 1500);
+}

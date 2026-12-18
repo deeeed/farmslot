@@ -3,10 +3,11 @@ import test from 'node:test';
 
 import { nothing } from 'lit';
 
-import type {
-  BacklogItem,
-  QueueItem,
-  RunListRow,
+import {
+  type BacklogItem,
+  type QueueItem,
+  resolveActiveAfkGoalGraph,
+  type RunListRow,
   SlotStatus,
   WorkGraphProjection,
 } from '@farmslot/protocol';
@@ -19,7 +20,7 @@ import {
   renderExecutionPlanGuide,
 } from './execution-plan-guide.js';
 import {
-  AFK_MODE_STORAGE_KEY,
+  afkGoalBarHash,
   buildMultiGraphOverview,
   DEFAULT_EXECUTION_PLAN_TAB,
   EXECUTION_PLAN_TABS,
@@ -29,11 +30,9 @@ import {
   formatSpendUsd,
   isLiveWorkGraphStatus,
   parkedCategoryLabel,
-  parseAfkModePreference,
   resolveEffectiveWorkGraphProject,
   resolveExecutionPlanTabFromRoute,
   restoreTriggerLabel,
-  serializeAfkModePreference,
 } from './execution-plan-model.js';
 
 function makeSlot(overrides: Partial<SlotStatus> & { slot: string }): SlotStatus {
@@ -271,14 +270,52 @@ test('filterWorkGraphsByProjectScope keeps header Active Plans count and canvas 
   assert.equal(buildMultiGraphOverview({ graphs: scopedStaleLocal }).activeCount, 1);
 });
 
-test('AFK mode preference round-trips cleanly via canonical localStorage key', () => {
-  assert.equal(AFK_MODE_STORAGE_KEY, 'farmslot:plan-afk-mode');
-  assert.equal(parseAfkModePreference(null), false);
-  assert.equal(parseAfkModePreference('0'), false);
-  assert.equal(parseAfkModePreference('1'), true);
-  assert.equal(parseAfkModePreference('true'), true);
-  assert.equal(serializeAfkModePreference(true), '1');
-  assert.equal(serializeAfkModePreference(false), '0');
+test('AFK state is derived from gateway goals, focused graph first', () => {
+  const at = '2026-12-18T10:00:00.000Z';
+  const goalGraph = (
+    id: string,
+    status: WorkGraphProjection['graph']['status'],
+    goalState?: 'draft' | 'active' | 'paused',
+  ): WorkGraphProjection => ({
+    graph: {
+      id,
+      version: 1,
+      project: 'farmslot-farm',
+      title: id,
+      source: { kind: 'manual' },
+      status,
+      defaultFailurePolicy: 'isolate',
+      scheduler: {},
+      createdAt: at,
+      updatedAt: at,
+      ...(goalState
+        ? {
+            executionPolicy: {
+              maxConcurrentSlots: 1,
+              waitPolicy: 'free-slot',
+              onFailure: 'isolate',
+              state: goalState,
+              updatedAt: at,
+            },
+          }
+        : {}),
+    },
+    nodes: [],
+    edges: [],
+    gates: [],
+    ledger: [],
+  });
+  const graphs = [
+    goalGraph('archived', 'archived', 'active'),
+    goalGraph('draft', 'active', 'draft'),
+    goalGraph('live', 'active', 'active'),
+  ];
+  assert.equal(resolveActiveAfkGoalGraph(graphs, '')?.graph.id, 'live');
+  assert.equal(resolveActiveAfkGoalGraph(graphs, 'draft'), undefined);
+  assert.equal(resolveActiveAfkGoalGraph(graphs, 'live')?.graph.id, 'live');
+  assert.equal(resolveActiveAfkGoalGraph(graphs.slice(0, 2), ''), undefined);
+  assert.equal(afkGoalBarHash('live'), '#plan?tab=graph&graph=live');
+  assert.equal(afkGoalBarHash(undefined), '#plan?tab=graph');
 });
 
 test('filterMultiplexerInputs applies global project and machine filters consistently', () => {

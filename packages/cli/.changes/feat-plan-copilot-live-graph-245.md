@@ -1,0 +1,1 @@
+- `farmslot graph archive <graphId>` and `farmslot graph delete <graphId>` retire a plan, cancelling its queued rows and keeping its runs; both refuse while plan runs are executing unless `--force` is passed, and support `--json`.
