@@ -1,0 +1,1 @@
+- Add bounded `NativeSessionSkillDescriptor` (`name`, `description` capped at 200 chars, `argumentHint`, `source`), optional `skillSource` on `NativeSessionAdvertisedCommand`, and shared `nativeSessionSkills`, `filterNativeSessionSkills`, `normalizeSkillDescription`, `normalizeSkillPickerInput`, `normalizeAdvertisedCommandsForSession`, and `skillRunPrompt` helpers.

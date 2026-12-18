@@ -2,9 +2,7 @@ import { WebSocket } from 'ws';
 
 import {
   NATIVE_WORKER_CANCEL,
-  NATIVE_WORKER_CLOSE,
   NATIVE_WORKER_COMPACT,
-  NATIVE_WORKER_CONFIRM_STOPPED,
   NATIVE_WORKER_ENSURE,
   NATIVE_WORKER_METHODS,
   NATIVE_WORKER_READ,
@@ -35,7 +33,6 @@ import {
   type NativeSessionListResult,
   type NativeSessionReadResult,
   type NativeSessionRequester,
-  nativeSessionSummary,
 } from '@farmslot/protocol';
 
 import { lazyImport } from '../../core/lazy-import.js';
@@ -69,6 +66,7 @@ import { knownNativeExecutionNodes } from './execution-nodes.js';
 import { nodeLaunchRelease } from './host-refresh.js';
 import { nativeSessionManager, validateNativeRunner } from './manager.js';
 import { assertRemoteNodeCapabilities } from './node-capabilities.js';
+import { normalizeRemoteNativeSessionResponse } from './node-session-response.js';
 
 // Both modules route through this one (a cycle).
 const loadNativeObservations = lazyImport(() => import('../../resources/native-observations.js'));
@@ -544,72 +542,14 @@ export async function routeNativeExecution(
       'NATIVE_SESSION_ERROR',
       'Native node returned a mismatched worker cancellation',
     );
-  const hasSession =
-    [
-      Methods.NATIVE_SESSION_CREATE,
-      Methods.NATIVE_SESSION_ENSURE,
-      Methods.NATIVE_SESSION_READ,
-      Methods.NATIVE_SESSION_RENAME,
-      NATIVE_WORKER_READ,
-      Methods.NATIVE_SESSION_CLOSE,
-      NATIVE_WORKER_ENSURE,
-      NATIVE_WORKER_RESUME,
-      NATIVE_WORKER_CLOSE,
-      NATIVE_WORKER_CONFIRM_STOPPED,
-      NATIVE_WORKER_TRANSFER,
-    ].some((candidate) => candidate === method) ||
-    (method === NATIVE_WORKER_CANCEL &&
-      Boolean(result && typeof result === 'object' && 'session' in result));
-  if (hasSession || method === Methods.NATIVE_SESSION_LIST) {
-    if (!result || typeof result !== 'object' || Array.isArray(result))
-      throw new GatewayMethodError(
-        'NATIVE_SESSION_ERROR',
-        'Native node returned an invalid session response',
-      );
-    const sessions = hasSession
-      ? 'session' in result
-        ? [result.session]
-        : undefined
-      : 'sessions' in result && Array.isArray(result.sessions)
-        ? result.sessions
-        : undefined;
-    if (!sessions)
-      throw new GatewayMethodError('NATIVE_SESSION_ERROR', 'Native node omitted session identity');
-    for (const info of sessions) {
-      if (
-        requester &&
-        method === Methods.NATIVE_SESSION_CREATE &&
-        !params.resumeSessionId &&
-        (!info ||
-          typeof info !== 'object' ||
-          info.requestedByPrincipalId !== requester.principalId ||
-          info.requestedByPrincipalGeneration !== requester.principalGeneration)
-      )
-        throw new GatewayMethodError(
-          'NATIVE_SESSION_ERROR',
-          'Native node omitted requester attribution',
-        );
-      if (
-        !info ||
-        typeof info !== 'object' ||
-        info.executionNodeId !== executionNodeId ||
-        info.ownerPrincipalId !== owner ||
-        (params.profileId !== undefined && info.profileId !== params.profileId) ||
-        (params.profileId !== undefined && info.accountContextId !== params.accountContextId) ||
-        typeof info.id !== 'string' ||
-        !info.id.trim() ||
-        (hasSession && method !== Methods.NATIVE_SESSION_CREATE && info.id !== params.sessionId)
-      )
-        throw new GatewayMethodError(
-          'NATIVE_SESSION_ERROR',
-          'Native node returned a mismatched session identity',
-        );
-    }
-    // A node on an older release still sends full rows; the list contract is summaries.
-    if (method === Methods.NATIVE_SESSION_LIST)
-      return { ...result, sessions: sessions.map(nativeSessionSummary) };
-  }
-  return result;
+  return normalizeRemoteNativeSessionResponse({
+    method,
+    result,
+    executionNodeId,
+    owner,
+    params,
+    requester,
+  });
 }
 
 export async function listNativeExecutions(owner: string): Promise<NativeSessionListResult> {
