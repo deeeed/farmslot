@@ -83,10 +83,9 @@ function exactSelectionErrors(selected: Record<string, unknown>): string[] {
   if (selected.selection === 'commit' && !commit(selected.ref))
     errors.push('Select a full 40- or 64-character hex commit.');
   if (selected.selection !== 'local-patch') return errors;
-  if (!commit(selected.baseCommit))
-    errors.push('A local patch requires a full 40- or 64-character hex base commit.');
+  if (!commit(selected.baseCommit)) errors.push('A local patch needs a full hex base commit.');
   if (typeof selected.patchSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(selected.patchSha256))
-    errors.push('A local patch requires its lowercase hex SHA-256 digest.');
+    errors.push('A local patch needs its lowercase SHA-256.');
   if (
     selected.label !== undefined &&
     (typeof selected.label !== 'string' ||
@@ -95,7 +94,7 @@ function exactSelectionErrors(selected: Record<string, unknown>): string[] {
     errors.push('A local patch label is a short name, not a path.');
   // Bytes are validated with their digest by `validateSourcePatch` at run-creation ingress.
   if (selected.patchContent !== undefined && typeof selected.patchContent !== 'string')
-    errors.push('A local patch requires unified diff text.');
+    errors.push('Patch content must be text.');
   return errors;
 }
 
@@ -114,11 +113,11 @@ function selectionPolicyErrors(
   { scope = 'run', allowLocalPatch = false }: SourceSelectionPolicy,
 ): string[] {
   if (!Object.hasOwn(SELECTION_FIELDS, String(kind)))
-    return ['Selection must be a pushed branch, main, an exact commit or a local patch.'];
+    return ['Select a pushed branch, main, a commit or a local patch.'];
   if (sourceSelectionRequiresRunScope({ selection: kind }) && scope !== 'run')
-    return ['Exact commits and local patches can only be selected for one run.'];
+    return ['Commits and local patches pin one run only.'];
   if (kind === 'local-patch' && !allowLocalPatch)
-    return ['Local patches are accepted only by direct run creation, never by queued requests.'];
+    return ['Local patches are accepted only by direct run creation.'];
   return [];
 }
 

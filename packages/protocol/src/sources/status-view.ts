@@ -126,11 +126,9 @@ function receiptDrift(
     if (receipt.commit !== resolved.commit)
       drift.push(`${receipt.nodeId} materialized ${shortDigest(receipt.commit)}`);
     if (receipt.treeDigest && resolved.treeDigest && receipt.treeDigest !== resolved.treeDigest)
-      drift.push(`${receipt.nodeId} tree ${shortDigest(receipt.treeDigest)} differs from the lock`);
+      drift.push(`${receipt.nodeId} tree ${shortDigest(receipt.treeDigest)} differs`);
     if (receipt.patchSha256 !== resolved.patchSha256)
-      drift.push(
-        `${receipt.nodeId} patch ${shortDigest(receipt.patchSha256)} differs from the lock`,
-      );
+      drift.push(`${receipt.nodeId} patch ${shortDigest(receipt.patchSha256)} differs`);
     drift.push(...receipt.drift.map((reason) => `${receipt.nodeId}: ${reason}`));
   }
   return drift;
@@ -162,9 +160,7 @@ export function deriveSourceIntendedResolved(
         `Intended patch ${short(intent.patchSha256)} resolved as ${short(resolved.patchSha256)}`,
       );
     if (intent.selection !== 'local-patch' && resolved.patchSha256)
-      drift.push(
-        `Resolved input carries an unrequested local patch ${short(resolved.patchSha256)}`,
-      );
+      drift.push(`Unrequested local patch ${short(resolved.patchSha256)}`);
   }
   drift.push(...receiptDrift(resolved, receipts));
   return {

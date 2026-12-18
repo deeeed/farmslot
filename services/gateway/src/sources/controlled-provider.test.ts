@@ -369,7 +369,7 @@ test('ingress refuses mismatched digests, invalid payloads, missing bases and no
   );
   await assert.rejects(
     sealSourceSelections(gatewayRoot, [{ ...patch, patchSha256, patchContent: PATCH }], 'node'),
-    /only be selected for one run/,
+    /one run/,
   );
   await assert.rejects(
     authority.prepareRunSelections(

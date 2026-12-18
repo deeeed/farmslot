@@ -137,7 +137,7 @@ test('intended versus resolved names every drift between selection, lock and rec
   assert.match(drift.drift.join('\n'), /node-a tree 000000000000 differs/);
   assert.match(drift.drift.join('\n'), /node-a: Source drift: provider/);
   const stock = deriveSourceIntendedResolved({ selection: 'main' }, resolved);
-  assert.match(stock.drift.join(), /unrequested local patch/);
+  assert.match(stock.drift.join(), /unrequested local patch/i);
   const commit = deriveSourceIntendedResolved(
     { selection: 'commit', ref: 'b'.repeat(40) },
     {

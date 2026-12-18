@@ -15,6 +15,7 @@ import {
   sourceSelectionRequiresRunScope,
   stripSourcePatchContent,
   validateSourcePatchAggregate,
+  validateSourcePatchPayload,
   validateSourceSelections,
 } from '@farmslot/protocol';
 import {
@@ -61,7 +62,15 @@ export async function sealSourceSelections(
   scope: SourcePin['scope'] = 'run',
 ): Promise<SourceSelection[]> {
   const snapshots = sourcePatchSnapshots(sourcesRoot);
-  const errors = validateSourceSelections(selections, undefined, { scope, allowLocalPatch: true });
+  // Each payload is checked on its own first (bounds, text, hunks), then the per-run total.
+  const errors = [
+    ...validateSourceSelections(selections, undefined, { scope, allowLocalPatch: true }),
+    ...selections.flatMap((selection) =>
+      typeof selection.patchContent === 'string'
+        ? validateSourcePatchPayload(selection.patchContent)
+        : [],
+    ),
+  ];
   if (errors.length) throw new Error(errors.join(' '));
   const contents: string[] = [];
   for (const selection of selections.filter((value) => value.selection === 'local-patch'))
