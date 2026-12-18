@@ -14,6 +14,7 @@ import {
   CopilotStatusPillBadge,
 } from './components/CopilotAlwaysOnControls';
 import { CopilotOpsDock } from './components/CopilotOpsDock';
+import { CopilotPersonaEditor } from './components/CopilotPersonaEditor';
 import { copilotStyles as styles } from './styles/copilot.styles';
 import {
   copilotStatusLine,
@@ -89,6 +90,40 @@ function CopilotChatButton({ disabled, onPress }: { disabled: boolean; onPress: 
   );
 }
 
+type CopilotController = ReturnType<typeof useCopilotController>;
+
+/** Always-On controls plus the persona editor, shown while the settings panel is open. */
+function CopilotControlsPanel({
+  vm,
+  actions,
+}: {
+  vm: CopilotController['viewModel'];
+  actions: CopilotController['actions'];
+}) {
+  return (
+    <>
+      <CopilotAlwaysOnControls
+        embedded
+        state={vm.alwaysOn}
+        disabled={!vm.canConfigure}
+        saving={vm.saving}
+        error={vm.configError}
+        onToggleAutostart={actions.setAutostart}
+        onApplyLocalSparksPreset={actions.applyLocalSparksPreset}
+        onSelectSafetyTier={actions.setSafetyTier}
+        onSelectUnavailablePolicy={actions.setUnavailablePolicy}
+      />
+      <CopilotPersonaEditor
+        key={`${vm.runtime?.displayName ?? ''}|${vm.runtime?.pinnedSkills?.join(' ') ?? ''}`}
+        runtime={vm.runtime}
+        disabled={!vm.canConfigure}
+        saving={vm.saving}
+        onSave={actions.savePersona}
+      />
+    </>
+  );
+}
+
 export function CopilotScreen({
   viewModel: vm,
   actions,
@@ -145,19 +180,7 @@ export function CopilotScreen({
             onAskRun={actions.askAboutRun}
           />
         ) : null}
-        {vm.controlsOpen ? (
-          <CopilotAlwaysOnControls
-            embedded
-            state={vm.alwaysOn}
-            disabled={!vm.canConfigure}
-            saving={vm.saving}
-            error={vm.configError}
-            onToggleAutostart={actions.setAutostart}
-            onApplyLocalSparksPreset={actions.applyLocalSparksPreset}
-            onSelectSafetyTier={actions.setSafetyTier}
-            onSelectUnavailablePolicy={actions.setUnavailablePolicy}
-          />
-        ) : null}
+        {vm.controlsOpen ? <CopilotControlsPanel vm={vm} actions={actions} /> : null}
         <NativeConversation
           embedded
           hideWatchToggle

@@ -87,6 +87,16 @@ export interface WorkGraphExecutionOverlayInput {
   queueItems: QueueItem[];
   runs: RunListRow[];
   slots: SlotStatus[];
+  /**
+   * Views for reference and session nodes. `#plan` passes `buildNonBacklogNodeView`; the cold
+   * fleet path omits it (those nodes never take a slot), keeping their view code lazy.
+   */
+  nonBacklogView?: (
+    graph: WorkGraphProjection,
+    node: WorkNode,
+    runs: readonly RunListRow[],
+    run: RunListRow | undefined,
+  ) => WorkGraphNodeExecutionView | undefined;
 }
 
 export interface WorkGraphExecutionOverlay {
@@ -210,14 +220,6 @@ function buildSlotViews(
     }));
 }
 
-function pushBlocker(
-  blockers: WorkGraphNodeBlocker[],
-  blocker: WorkGraphNodeBlocker,
-): WorkGraphNodeBlocker[] {
-  blockers.push(blocker);
-  return blockers;
-}
-
 function statusForRun(run: RunListRow): WorkGraphExecutionStatus {
   if (run.status === 'done') return 'succeeded';
   if (run.status === 'failed' || run.status === 'cancelled') return 'failed';
@@ -267,29 +269,11 @@ export function buildWorkGraphExecutionOverlay(
         !input.slots.some((slot) => slot.slot === slotId && slot.project === backlogItem.project),
     );
 
-    if (node.kind === 'reference') {
-      const status = node.reference?.status ?? 'unknown';
-      return {
-        graphId: input.graph.graph.id,
-        nodeId: node.id,
-        kind: node.kind,
-        title: titleForNode(node),
-        project,
-        graphStatus: node.status,
-        executionStatus: 'reference',
-        summary: `Reference ${status}`,
-        blockers:
-          status === 'satisfied' || status === 'waived'
-            ? []
-            : pushBlocker(blockers, {
-                kind: 'reference',
-                severity: status === 'failed' || status === 'blocked' ? 'blocking' : 'info',
-                message: `Reference is ${status}.`,
-              }),
-        visibleCandidateSlots: [],
-        editableConfig: false,
-      };
-    }
+    const nonBacklogView =
+      node.kind === 'backlog'
+        ? undefined
+        : input.nonBacklogView?.(input.graph, node, input.runs, run);
+    if (nonBacklogView) return nonBacklogView;
 
     if (!backlogItem) {
       return {

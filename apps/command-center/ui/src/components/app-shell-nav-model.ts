@@ -8,7 +8,7 @@ import type {
   SlotStatus,
   TmuxWorkerListResult,
 } from '@farmslot/protocol';
-import { taskTitleText } from '@farmslot/protocol';
+import { copilotDisplayName, taskTitleText } from '@farmslot/protocol';
 import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
 
 import type { GlobalFilters } from '../state.js';
@@ -227,7 +227,8 @@ export interface PinnedNativeSessionDisplay {
   statusLabel: string;
   statusColor: string;
   needsAttention: boolean;
-  badge: 'Co-Pilot' | 'Chat';
+  /** `Chat`, or the Co-Pilot persona name (default `Co-Pilot`). */
+  badge: string;
   href: string;
   selected: boolean;
   isCopilot: boolean;
@@ -280,7 +281,7 @@ export function resolvePinnedNativeSessionDisplay(
   const displayLabel =
     pin.label?.trim() ||
     (isCopilot
-      ? 'Co-Pilot'
+      ? copilotDisplayName(copilot)
       : session
         ? defaultNativeSessionPinLabel(session, false)
         : `Chat ${pin.nativeSessionId.slice(0, 8)}`);
@@ -298,10 +299,10 @@ export function resolvePinnedNativeSessionDisplay(
   const selected =
     (isCopilot && context.route === 'copilot' && !context.nativeSessionParam) ||
     ((context.route === 'native' || context.route === 'copilot') && matchesSelectedTarget);
-  const badge: 'Co-Pilot' | 'Chat' = isCopilot ? 'Co-Pilot' : 'Chat';
+  const badge = isCopilot ? copilotDisplayName(copilot) : 'Chat';
   const summary =
     isCopilot && copilot
-      ? [copilot.runner, copilot.model].filter(Boolean).join(' · ') || 'Co-Pilot'
+      ? [copilot.runner, copilot.model].filter(Boolean).join(' · ') || copilotDisplayName(copilot)
       : session
         ? `${session.observedModel || session.model || session.runner} · ${session.cwd}`
         : 'Offline or closed session';

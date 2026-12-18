@@ -24,6 +24,7 @@ import { isGatewayTestProcess, isolatedTestPath } from '../core/isolated-test-pa
 import { GatewayMethodError } from '../core/method-error.js';
 import { dropPush } from '../methods/clip.js';
 import { isStandaloneAdmin, nativeRouteOwner } from '../security/native-standalone.js';
+import { observeWorkGraphSessionState } from '../work-graph/session-nodes.js';
 
 import {
   SessionLinksIndex,
@@ -154,6 +155,7 @@ export function decorateNativeSession<T extends SessionRow>(
  */
 export function noteSessionState(session: SessionRow): void {
   if (!session.state) return;
+  observeWorkGraphSessionState(session);
   const ref = { executionNodeId: session.executionNodeId ?? 'local', sessionId: session.id };
   const record = ownedRecord(ref, session.ownerPrincipalId);
   const state = nativeSessionSearchState(session.state);

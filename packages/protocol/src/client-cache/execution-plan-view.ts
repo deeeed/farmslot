@@ -188,14 +188,6 @@ export function isExecutionPlanTab(value: string | null | undefined): value is E
   return value === 'queue' || value === 'graph' || value === 'ideas';
 }
 
-export function parseAfkModePreference(raw: string | null | undefined): boolean {
-  return raw === '1' || raw === 'true';
-}
-
-export function serializeAfkModePreference(enabled: boolean): string {
-  return enabled ? '1' : '0';
-}
-
 export interface FilteredPlanMultiplexerInputs {
   slots: SlotStatus[];
   runs: RunListRow[];

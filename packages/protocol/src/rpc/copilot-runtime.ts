@@ -181,6 +181,10 @@ export interface CopilotRuntimeSession {
   lastRolledOverAt?: string;
   /** Reason recorded for the most recent session rollover. */
   rolloverReason?: string;
+  /** Operator-facing persona label; routing stays on the stable `copilot` alias. */
+  displayName?: string;
+  /** Installed skills the bootstrap brief tells Co-Pilot to load at session start. */
+  pinnedSkills?: string[];
   checkout: CopilotCheckoutIdentity;
   workload: CopilotWorkloadSnapshot;
   lastDelivery: CopilotDelivery;
@@ -213,6 +217,10 @@ export interface CopilotConfigureParams {
   hardContextPercent?: number;
   maxSessionAgeHours?: number;
   idleMinutesBeforeRollover?: number;
+  /** `null` restores the default `Co-Pilot` label. */
+  displayName?: string | null;
+  /** `null` clears pinned startup skills. */
+  pinnedSkills?: string[] | null;
 }
 
 export interface CopilotConfigureResult {
@@ -309,4 +317,13 @@ export interface CopilotMemoryAppendResult extends CopilotMemoryGetResult {
   duplicate: boolean;
   bootstrapRefreshed: boolean;
   restartRecommended: boolean;
+}
+
+export const DEFAULT_COPILOT_DISPLAY_NAME = 'Co-Pilot';
+
+/** Label shown in sidebars, headers, switchers and badges. Never used for routing. */
+export function copilotDisplayName(
+  session: Pick<CopilotRuntimeSession, 'displayName'> | null | undefined,
+): string {
+  return session?.displayName?.trim() || DEFAULT_COPILOT_DISPLAY_NAME;
 }

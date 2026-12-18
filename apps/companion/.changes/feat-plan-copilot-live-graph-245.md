@@ -1,0 +1,13 @@
+- Plan graphs now show session nodes with their role, live state and the dependencies they wait on or unblock, with one-tap jumps to the session, run or slot.
+- Plan graphs show AFK goal budget status (slots in flight, spend, duration) and let you set caps, activate a draft goal with its typed phrase and digest, or pause it.
+- Conversations get a Plan button that opens a Live Plan sheet for the session: Needs your call, In flight, Dependencies & up next, and Shipped today, all live and tappable.
+- A Skills chip in the conversation header lists the session's skills and adds them to this turn or keeps them loaded for the rest of the session.
+- The Co-Pilot badge in the chat picker and the Co-Pilot overlay title use the configured display name.
+- The Plan AFK switch is gone: AFK now reads ON only while a graph's gateway goal is active, and the banner names that graph and its failure policy.
+- Co-Pilot settings include a persona editor for the display name and pinned startup skills.
+- Plan graph cards add Dismiss and a confirmed Delete, with an explicit Force retry when the gateway refuses because runs are still executing, plus a "Clear stale/settled" action.
+- Plan graph nodes now use the same titles, session details and run/slot targets as Command Center, and a linked node stays highlighted when you open a plan from the Live Plan.
+- The AFK goal form keeps the PR-monitor hand-off setting, clears the typed approval phrase when the caps change, and notes when approved caps still apply to a pending draft.
+- The Live Plan sheet reopens from links and Back via the shared `livePlan` view state, and PR rows open the pull request.
+- "Keep for session" skills now send as a separate message without touching your unsent draft or attachments; when the session cannot take it, the skills are added to the draft instead.
+- Copied chat links keep `livePlan=open`, so the Live Plan sheet reopens from a shared link.

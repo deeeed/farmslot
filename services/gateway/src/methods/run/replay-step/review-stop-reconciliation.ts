@@ -2,14 +2,51 @@ import { PipelineSteps as PS, type Run } from '@farmslot/protocol';
 
 import { getRun } from '../../../runs/store.js';
 
+import type { ReplayPlan } from './types.js';
+
 export interface ReconcileReviewStopsInput {
   runId: string;
   existing: Run;
-  targetIdx: number;
-  reselectsSlot: boolean;
-  nativeFreshRestart: boolean;
+  plan: Pick<ReplayPlan, 'targetIdx' | 'reselectsSlot' | 'nativeFreshRestart' | 'triggeredBy'>;
   machineTransitionHeld: boolean;
   assertNativeReplayCurrent: () => void;
+}
+
+const LIVE_REVIEWER_STATUSES: ReadonlySet<string> = new Set(['launching', 'working', 'waiting']);
+
+/**
+ * An operator replay of a `reviewing` run replaces its reviewer. Each live unclosed reviewer gets a
+ * durable stop intent first, so the stop below either confirms and retires it, or fails closed with
+ * the marker kept and the lease protected until reconciled. Otherwise the replay's new generation
+ * would launch a second reviewer beside the old, possibly hung, one.
+ */
+async function markLiveReviewersForStop(
+  { runId, existing, plan, assertNativeReplayCurrent }: ReconcileReviewStopsInput,
+  reviewStepIdx: number,
+): Promise<void> {
+  if (
+    plan.triggeredBy !== 'operator' ||
+    existing.status !== 'reviewing' ||
+    reviewStepIdx < 0 ||
+    plan.targetIdx < 0 ||
+    plan.targetIdx > reviewStepIdx
+  )
+    return;
+  const { markNativeWorkerStopUnconfirmed } =
+    await import('../../../runners/native/stop-unconfirmed.js');
+  const live = (getRun(runId)?.agentContexts ?? []).filter(
+    (ctx) =>
+      ctx.role === 'review' &&
+      LIVE_REVIEWER_STATUSES.has(ctx.status) &&
+      ctx.nativeSession &&
+      !ctx.nativeSession.closedAt &&
+      !ctx.nativeSession.releasedAt &&
+      !ctx.nativeSession.stopUnconfirmedAt,
+  );
+  for (const ctx of live) {
+    await markNativeWorkerStopUnconfirmed(runId, ctx);
+    assertNativeReplayCurrent();
+  }
 }
 
 /**
@@ -22,15 +59,8 @@ export interface ReconcileReviewStopsInput {
 export async function reconcileReviewStopsBeforeReplay(
   input: ReconcileReviewStopsInput,
 ): Promise<void> {
-  const {
-    runId,
-    existing,
-    targetIdx,
-    reselectsSlot,
-    nativeFreshRestart,
-    machineTransitionHeld,
-    assertNativeReplayCurrent,
-  } = input;
+  const { runId, existing, plan, machineTransitionHeld, assertNativeReplayCurrent } = input;
+  const { targetIdx, reselectsSlot, nativeFreshRestart } = plan;
 
   const reviewStepIdx = existing.steps.findIndex((candidate) => candidate.name === PS.REVIEW);
   const reviewStepHasUncertainStop =
@@ -38,6 +68,7 @@ export async function reconcileReviewStopsBeforeReplay(
     targetIdx >= 0 &&
     targetIdx <= reviewStepIdx &&
     existing.steps[reviewStepIdx]?.outputs?.nativeWorkerOperationUncertain === 'stop';
+  await markLiveReviewersForStop(input, reviewStepIdx);
   const currentRunForReviewStop = getRun(runId) ?? existing;
   const durableUnconfirmedReviewContexts = [
     ...(currentRunForReviewStop.agentContexts ?? []).filter(

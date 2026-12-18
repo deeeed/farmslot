@@ -48,7 +48,7 @@ import {
   subscribe,
   workGraphsQuery,
 } from '../../state.js';
-import { buildHash, navigateHash, parseHashRoute } from '../../utils/url-state.js';
+import { navigateHash } from '../../utils/url-state.js';
 import { templateOptionsRequestKey } from '../dispatch/dispatch-wizard-template-options.js';
 import type { DispatchConfigChangeDetail } from '../shared/dispatch-config-editor.js';
 import { summarizeBacklogDispatchConfig } from '../shared/dispatch-config-summary.js';
@@ -87,6 +87,10 @@ import {
   workGraphSpecStatusLabel,
   workGraphTitleForNode,
 } from './work-graph-diagram.js';
+import {
+  renderWorkGraphDismissButtons,
+  WorkGraphDismissController,
+} from './work-graph-dismiss-actions.js';
 import { renderWorkGraphDispatchConfigModal } from './work-graph-dispatch-modal.js';
 import { renderNodeEdgeControls, workGraphEdgeControlsStyles } from './work-graph-edge-controls.js';
 import {
@@ -102,6 +106,7 @@ import {
   reorderWorkGraphLaneRpc,
   upsertWorkGraphEdgeRpc,
 } from './work-graph-mutations.js';
+import { buildNonBacklogNodeView } from './work-graph-node-views.js';
 import {
   buildWorkGraphOverlayWithMonitors,
   renderPlanMonitoredPRNodeLinks,
@@ -120,13 +125,16 @@ import {
 } from './work-graph-panel-model.js';
 import { workGraphPanelStyles } from './work-graph-panel-styles.js';
 import { renderQuickDropDrawer, workGraphQuickDropStyles } from './work-graph-quick-drop.js';
+import { renderWorkGraphGoalBar, renderWorkGraphSessionLinks } from './work-graph-session-goal.js';
 import { renderWorkGraphSwimlanes } from './work-graph-swimlanes.js';
 import { workGraphSwimlanesStyles } from './work-graph-swimlanes-styles.js';
 import {
   buildWorkGraphUrlHash,
   readWorkGraphUrlState,
   reconcileScopedWorkGraphProject,
+  workGraphBacklogHash,
   type WorkGraphCanvasViewMode,
+  workGraphDispatchHash,
 } from './work-graph-url-state.js';
 
 @customElement('work-graph-panel')
@@ -188,6 +196,10 @@ export class WorkGraphPanel extends LitElement {
   @state() private schedulerBusyKey = '';
   @state() private schedulerMessage = '';
   @state() private schedulerError = '';
+  /** Dismiss/Delete owner; a dismissed focused plan returns the canvas to Overview. */
+  private readonly dismiss = new WorkGraphDismissController(this, gateway, () =>
+    this.setViewMode('overview'),
+  );
   private readonly graphQuery = new ResourceQueryController<WorkGraphListResult>(this, () =>
     this.sync(getState()),
   );
@@ -560,29 +572,6 @@ export class WorkGraphPanel extends LitElement {
     return this.updateBacklogConfig(item, backlogPatch);
   }
 
-  private backlogHash(item: BacklogItem): string {
-    const { params: current } = parseHashRoute();
-    const params = new URLSearchParams();
-    params.set('tab', 'queue');
-    for (const key of ['projects', 'machines']) {
-      const value = current.get(key);
-      if (value) params.set(key, value);
-    }
-    params.set('item', item.id);
-    return buildHash('plan', params);
-  }
-
-  private dispatchHash(item?: BacklogItem): string {
-    const { params: current } = parseHashRoute();
-    const params = new URLSearchParams();
-    for (const key of ['projects', 'machines']) {
-      const value = current.get(key);
-      if (value) params.set(key, value);
-    }
-    if (item?.project && !params.get('projects')) params.set('projects', item.project);
-    return buildHash('dispatch', params);
-  }
-
   private async scheduleGraphNode(graph: WorkGraphProjection, node: WorkNode): Promise<void> {
     const busyKey = this.nodeKey(graph, node.id);
     this.schedulerBusyKey = busyKey;
@@ -924,6 +913,7 @@ export class WorkGraphPanel extends LitElement {
     const overlay = graph
       ? buildWorkGraphExecutionOverlay({
           graph,
+          nonBacklogView: buildNonBacklogNodeView,
           backlogItems: this.activeBacklogItems(),
           queueItems: this.queueItems,
           runs: this.activeRuns(),
@@ -1036,8 +1026,8 @@ export class WorkGraphPanel extends LitElement {
                   ? 'Dispatching...'
                   : 'Dispatch'}
               </button>
-              <a class="secondary-link" href=${this.backlogHash(item)}>Open backlog item</a>
-              <a class="secondary-link" href=${this.dispatchHash(item)}>Open dispatch queue</a>
+              <a class="secondary-link" href=${workGraphBacklogHash(item)}>Open backlog item</a>
+              <a class="secondary-link" href=${workGraphDispatchHash(item)}>Open dispatch queue</a>
               <div class="detail-muted">
                 Graph-linked backlog items dispatch through the graph so dependencies and run
                 metadata stay intact.
@@ -1051,7 +1041,7 @@ export class WorkGraphPanel extends LitElement {
           ? html`<div class="config-error">${this.schedulerError}</div>`
           : nothing}
         <linked-run-summary .run=${view?.run} label="Node run" compact></linked-run-summary>
-        ${renderPlanMonitoredPRNodeLinks(view)}
+        ${renderPlanMonitoredPRNodeLinks(view)} ${renderWorkGraphSessionLinks(node)}
         <div class="detail-grid">
           ${this.renderDetailCell('Execution', view?.executionStatus)}
           ${this.renderDetailCell('Type', workGraphNodeKindLabel(node))}
@@ -1288,6 +1278,7 @@ export class WorkGraphPanel extends LitElement {
             selectedProjects: this.globalFilters.projects,
             onFocusGraph: (graphId, mode) => this.focusGraph(graphId, mode),
             onFocusNode: (graphId, nodeId) => this.focusGraph(graphId, 'dag', nodeId),
+            dismiss: this.demoGraphs === null ? this.dismiss : undefined,
           })}
         </section>
       `;
@@ -1335,8 +1326,12 @@ export class WorkGraphPanel extends LitElement {
               <span class="badge">${graph.nodes.length} nodes</span>
               <span class="badge">${graph.edges.length} edges</span>
               ${(graph.graph.tags ?? []).map((tag) => html`<span class="badge">#${tag}</span>`)}
+              ${this.demoGraphs === null
+                ? renderWorkGraphDismissButtons(this.dismiss, graph, this.activeRuns(), 'header')
+                : nothing}
             </div>
           </div>
+          ${renderWorkGraphGoalBar(graph, mutationsDisabled)}
         </div>
         <div class="graph-body">
           ${primaryCanvas} ${this.renderSidePanel(graph, backlogById, overlay)}

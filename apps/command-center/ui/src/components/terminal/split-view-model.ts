@@ -10,6 +10,7 @@ import type {
   TmuxWorkerWatchItem,
 } from '@farmslot/protocol';
 import {
+  copilotDisplayName,
   hasUnsettledRunExecution,
   refreshTmuxWorkerWatchItem,
   tmuxWorkerWatchId,
@@ -288,7 +289,8 @@ export function selectPinnedNativeSessionPanes(
 
 export interface NativePaneHeaderInfo {
   title: string;
-  badge: 'Co-Pilot' | 'Chat';
+  /** `Chat`, or the Co-Pilot persona name (default `Co-Pilot`). */
+  badge: string;
   statusLabel: string;
   statusColor: string;
   href: string;
@@ -299,7 +301,10 @@ export interface NativePaneHeaderInfo {
 export function resolveNativePaneHeaderInfo(
   ref: NativeSessionPaneRef,
   sessions: readonly NativeSessionInfo[],
-  copilot?: Pick<CopilotRuntimeSession, 'status' | 'runner' | 'model' | 'nativeSession'> | null,
+  copilot?: Pick<
+    CopilotRuntimeSession,
+    'status' | 'runner' | 'model' | 'nativeSession' | 'displayName'
+  > | null,
 ): NativePaneHeaderInfo {
   const session = sessions.find(
     (candidate) =>
@@ -323,12 +328,12 @@ export function resolveNativePaneHeaderInfo(
           ? '#ff4444'
           : '#8888a0';
   const title = isCopilot
-    ? ['Co-Pilot', copilot?.runner, copilot?.model].filter(Boolean).join(' · ')
+    ? [copilotDisplayName(copilot), copilot?.runner, copilot?.model].filter(Boolean).join(' · ')
     : session
       ? `${nativeSessionTitle(session)} · ${session.cwd.split('/').filter(Boolean).at(-1) || session.id.slice(0, 8)}`
       : ref.label || `Chat ${ref.sessionId.slice(0, 8)}`;
   const pinLabel = isCopilot
-    ? 'Co-Pilot'
+    ? copilotDisplayName(copilot)
     : session
       ? defaultNativeSessionPinLabel(session, false)
       : ref.label || `Chat ${ref.sessionId.slice(0, 8)}`;
@@ -337,7 +342,7 @@ export function resolveNativePaneHeaderInfo(
     : nativeSessionHref({ id: ref.sessionId, executionNodeId: ref.executionNodeId });
   return {
     title,
-    badge: isCopilot ? 'Co-Pilot' : 'Chat',
+    badge: isCopilot ? copilotDisplayName(copilot) : 'Chat',
     statusLabel,
     statusColor,
     href,

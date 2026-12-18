@@ -3,8 +3,15 @@ import { css, unsafeCSS } from 'lit';
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 
 export const executionPlanStyles = css`
+  /* The app shell's .fa-screen-body clips its children (overflow: hidden), so #plan owns its
+     scrolling: a bounded vertical scroll container for every tab (Graph, Queue, Ideas). */
   :host {
     display: block;
+    flex: 1 1 auto;
+    height: 100%;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
     font-family: ${unsafeCSS(fonts.mono)};
     color: ${unsafeCSS(colors.textPrimary)};
   }
@@ -12,6 +19,8 @@ export const executionPlanStyles = css`
     display: grid;
     gap: ${unsafeCSS(spacing.md)};
     padding: ${unsafeCSS(spacing.md)};
+    /* Clearance so the fixed Co-Pilot button never covers the last inspector rows. */
+    padding-bottom: 72px;
     max-width: 1480px;
     margin: 0 auto;
   }
@@ -97,8 +106,9 @@ export const executionPlanStyles = css`
     font-size: ${unsafeCSS(fonts.sizeXs)};
     font-weight: 700;
     cursor: pointer;
+    text-decoration: none;
   }
-  .afk-toggle[aria-pressed='true'] {
+  .afk-toggle[data-active='true'] {
     border-color: ${unsafeCSS(colors.accent)};
     background: ${unsafeCSS(colors.accent)}22;
     color: ${unsafeCSS(colors.accent)};

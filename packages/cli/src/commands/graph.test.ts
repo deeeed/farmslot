@@ -88,3 +88,31 @@ test('graph attach-run requires its exact head before resolving a gateway', asyn
   );
   assert.equal(GRAPH_VERB_METHODS['attach-run'], 'workGraph.attachRun');
 });
+
+test('graph archive and delete map to the dismiss RPCs and accept --force', () => {
+  assert.equal(GRAPH_VERB_METHODS.archive, 'workGraph.archive');
+  assert.equal(GRAPH_VERB_METHODS.delete, 'workGraph.delete');
+  const program = new Command();
+  program.exitOverride();
+  registerGraphCommand(program);
+  const graph = program.commands.find((cmd) => cmd.name() === 'graph');
+  for (const verb of ['archive', 'delete']) {
+    const command = graph?.commands.find((cmd) => cmd.name() === verb);
+    assert.ok(command, `missing graph ${verb}`);
+    assert.deepEqual(
+      command.options.map((option) => option.long),
+      ['--force'],
+    );
+    assert.equal(command.registeredArguments[0]?.required, true);
+  }
+});
+
+test('graph delete requires its graph id before resolving a gateway', async () => {
+  const program = new Command();
+  program.exitOverride();
+  program.configureOutput({ writeErr: () => {} });
+  registerGraphCommand(program);
+  await assert.rejects(program.parseAsync(['graph', 'delete'], { from: 'user' }), {
+    code: 'commander.missingArgument',
+  });
+});

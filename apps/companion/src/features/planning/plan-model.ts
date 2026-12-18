@@ -13,11 +13,9 @@ import {
   type MultiGraphOverviewCard,
   type MultiGraphOverviewModel,
   type ParkedRunSummary,
-  parseAfkModePreference,
   type QueueItem,
   type RoadmapItem,
   type RunListRow,
-  serializeAfkModePreference,
   type SlotMultiplexerSummary,
   type SlotStatus,
   viewChoiceField,
@@ -34,6 +32,9 @@ export const PLAN_TAB_FIELD = viewChoiceField<PlanSegment>('tab', DEFAULT_EXECUT
 ]);
 
 export const PLAN_GRAPH_FIELD = viewNullableTextField('graph');
+
+/** Node focused inside the selected graph (Live Plan / CC `node` param). */
+export const PLAN_NODE_FIELD = viewNullableTextField('node');
 
 export const COMPANION_MAX_NODE_PILLS = 4;
 
@@ -72,12 +73,6 @@ export type PlanListItem =
 export type PlanSegmentOption = ExecutionPlanTabOption;
 
 export const PLAN_SEGMENTS: readonly PlanSegmentOption[] = EXECUTION_PLAN_TABS;
-
-export const COMPANION_AFK_MODE_KEY = '@farmslot:planAfkMode';
-
-export const parseCompanionAfkMode = parseAfkModePreference;
-
-export const serializeCompanionAfkMode = serializeAfkModePreference;
 
 export function filterCompanionPlanInputs(params: {
   slots: readonly SlotStatus[];

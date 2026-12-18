@@ -96,6 +96,7 @@ async function renderCopilot(runtime: CopilotRuntimeSession | null) {
     applyLocalSparksPreset: noAction,
     setSafetyTier: noAction,
     setUnavailablePolicy: noAction,
+    savePersona: noAction,
   };
   return renderToStaticMarkup(
     React.createElement(CopilotScreen, {

@@ -7,6 +7,8 @@ import type {
   WorkGraphAddNodeInput,
   WorkGraphAddNodesBatchInput,
   WorkGraphCreateInput,
+  WorkGraphDismissInput,
+  WorkGraphDismissOutcome,
   WorkGraphListParams,
   WorkGraphProjection,
   WorkGraphProposeStackSplitInput,
@@ -16,6 +18,10 @@ import type {
   WorkGraphUpdateNodeInput,
   WorkGraphUpsertEdgeInput,
 } from '../contracts/work-graph.js';
+import type {
+  WorkGraphGoalActivateInput,
+  WorkGraphGoalConfigureInput,
+} from '../contracts/work-graph-goal.js';
 
 import { Methods } from './registry.js';
 
@@ -38,6 +44,10 @@ export const WorkGraphMethods = {
   gateResolve: Methods.WORK_GRAPH_GATE_RESOLVE,
   schedulerTick: Methods.WORK_GRAPH_SCHEDULER_TICK,
   proposeStackSplit: Methods.WORK_GRAPH_PROPOSE_STACK_SPLIT,
+  goalConfigure: Methods.WORK_GRAPH_GOAL_CONFIGURE,
+  goalActivate: Methods.WORK_GRAPH_GOAL_ACTIVATE,
+  archive: Methods.WORK_GRAPH_ARCHIVE,
+  delete: Methods.WORK_GRAPH_DELETE,
 } as const;
 
 export interface WorkGraphCreateParams extends WorkGraphCreateInput {}
@@ -164,4 +174,28 @@ export interface WorkGraphProposeStackSplitResult {
   proposal: WorkGraphStackSplitProposal;
   /** Always true: stack split proposal is a pure preview until explicitly applied. */
   dryRun: true;
+}
+
+export interface WorkGraphGoalConfigureParams extends WorkGraphGoalConfigureInput {}
+export interface WorkGraphGoalConfigureResult {
+  graph: WorkGraphProjection;
+  /** Digest the operator must approve to activate this draft. */
+  policyDigest: string;
+  /** True when this change expanded an active goal, which returned it to `draft`. */
+  requiresApproval: boolean;
+}
+
+export interface WorkGraphGoalActivateParams extends WorkGraphGoalActivateInput {}
+export interface WorkGraphGoalActivateResult {
+  graph: WorkGraphProjection;
+}
+
+export interface WorkGraphArchiveParams extends WorkGraphDismissInput {}
+export interface WorkGraphArchiveResult extends WorkGraphDismissOutcome {
+  status: 'archived';
+}
+
+export interface WorkGraphDeleteParams extends WorkGraphDismissInput {}
+export interface WorkGraphDeleteResult extends WorkGraphDismissOutcome {
+  status: 'deleted';
 }

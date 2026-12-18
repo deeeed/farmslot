@@ -1,0 +1,1 @@
+- Gateway API reference lists `workGraph.goal.configure`, `workGraph.goal.activate`, `workGraph.archive` and `workGraph.delete`.

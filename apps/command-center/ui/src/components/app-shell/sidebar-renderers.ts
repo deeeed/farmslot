@@ -1,5 +1,7 @@
 import { html, nothing } from 'lit';
 
+import { copilotDisplayName } from '@farmslot/protocol';
+
 import { COMMAND_CENTER_APP_VERSION } from '../../build-info.js';
 import { colors } from '../../styles/theme-tokens.js';
 import { isLocalhostOrigin } from '../../utils/app-shell-routing.js';
@@ -76,7 +78,11 @@ function renderSidebarNavItem(host: AppShellHost, item: ShellNavItem, activeRunC
       title="${navItemTitle(item)}"
     >
       <span class="fa-nav-icon">${item.icon}</span>${host._sidebarExpanded
-        ? html`<span class="fa-nav-label">${item.label}</span>`
+        ? html`<span class="fa-nav-label"
+            >${item.route === 'copilot'
+              ? copilotDisplayName(host.pinnedCopilotSession)
+              : item.label}</span
+          >`
         : ''}
       ${item.shortcut && host._sidebarExpanded
         ? html`<span class="fa-nav-shortcut">${item.shortcut}</span>`

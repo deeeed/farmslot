@@ -3,10 +3,14 @@ import type {
   WorkGraphAddEdgeParams,
   WorkGraphAddNodeParams,
   WorkGraphAddNodesBatchParams,
+  WorkGraphArchiveParams,
   WorkGraphAttachRunParams,
   WorkGraphCreateParams,
+  WorkGraphDeleteParams,
   WorkGraphGateResolveParams,
   WorkGraphGetParams,
+  WorkGraphGoalActivateParams,
+  WorkGraphGoalConfigureParams,
   WorkGraphListRpcParams,
   WorkGraphPauseParams,
   WorkGraphProposeStackSplitParams,
@@ -20,6 +24,8 @@ import type {
 } from '@farmslot/protocol';
 
 import { currentSessionOriginator, workAuthorshipNotice } from '../security/work-originator.js';
+import { activateWorkGraphGoal, configureWorkGraphGoal } from '../work-graph/goal-policy.js';
+import { archiveWorkGraph, deleteWorkGraph } from '../work-graph/lifecycle-dismiss.js';
 import {
   activateWorkGraph,
   addWorkGraphEdge,
@@ -81,3 +87,11 @@ export const workGraphSchedulerTick = (params: WorkGraphSchedulerTickParams = {}
   schedulerTick({ ...params, operator: true });
 export const workGraphProposeStackSplit = (params: WorkGraphProposeStackSplitParams) =>
   proposeWorkGraphStackSplit(params);
+export const workGraphGoalConfigure = (params: WorkGraphGoalConfigureParams) =>
+  configureWorkGraphGoal(params, currentSessionOriginator());
+export const workGraphGoalActivate = (params: WorkGraphGoalActivateParams) =>
+  activateWorkGraphGoal(params, currentSessionOriginator());
+export const workGraphArchive = (params: WorkGraphArchiveParams) =>
+  archiveWorkGraph(params, currentSessionOriginator());
+export const workGraphDelete = (params: WorkGraphDeleteParams) =>
+  deleteWorkGraph(params, currentSessionOriginator());
