@@ -24,7 +24,11 @@ import {
   sourcePatchSha256,
   type SourceSelection,
 } from '@farmslot/protocol';
-import { resolveSourceBinding, withProjectSources } from '@farmslot/slot-config';
+import {
+  resolveSourceBinding,
+  validateEvalHarnessesConfig,
+  withProjectSources,
+} from '@farmslot/slot-config';
 import {
   type SourceCommand,
   SourceGitStore,
@@ -35,6 +39,7 @@ import {
 
 import { withMachineEnv } from '../core/project-env.js';
 import { assertPublicBenchSourcesPublishable } from '../methods/eval/public-bench-guard.js';
+import { materializeHarnessCommand } from '../run-engine/eval-harness-lifecycle.js';
 
 import { SourceAuthority } from './authority.js';
 import { sealSourceSelections, sourceMaterializeParams } from './patch-snapshots.js';
@@ -43,6 +48,17 @@ const execute = promisify(execFile);
 const REPOS = {
   pack: 'https://example.test/team/pack',
   provider: 'https://example.test/team/provider',
+  harness: 'https://example.test/team/harness',
+};
+const PACK_PROJECT = {
+  name: 'demo',
+  qa: {
+    default_profile: 'smoke',
+    profiles: [{ id: 'smoke', title: 'Smoke', template_id: 'qa-checklist' }],
+  },
+  recipe: { provider: { module: 'provider.mjs', root: { sourceId: 'provider', entry: '.' } } },
+  // A source-only catalog entry: its harness joins the lock through this declaration alone.
+  eval_harnesses: { 'controlled-harness': { source: 'harness' } },
 };
 const PATCH = [
   'diff --git a/provider.mjs b/provider.mjs',
@@ -122,21 +138,19 @@ class FixtureVolume implements SourceVolume {
 }
 
 async function fixture() {
-  const pack = await repository({
-    'project.json': JSON.stringify({
-      name: 'demo',
-      qa: {
-        default_profile: 'smoke',
-        profiles: [{ id: 'smoke', title: 'Smoke', template_id: 'qa-checklist' }],
-      },
-      recipe: { provider: { module: 'provider.mjs', root: { sourceId: 'provider', entry: '.' } } },
-    }),
-  });
+  const pack = await repository({ 'project.json': JSON.stringify(PACK_PROJECT) });
   const provider = await repository({
     'provider.mjs': "export const behavior = 'stock';\n",
     'package.json': JSON.stringify({ name: '@fixture/provider', type: 'module' }),
   });
-  const command = localGit({ [REPOS.pack]: pack, [REPOS.provider]: provider });
+  const harness = await repository({
+    'package.json': JSON.stringify({ name: '@fixture/harness' }),
+  });
+  const command = localGit({
+    [REPOS.pack]: pack,
+    [REPOS.provider]: provider,
+    [REPOS.harness]: harness,
+  });
   const configuration: SourceConfiguration = {
     schemaVersion: 1,
     revision: 1,
@@ -144,6 +158,7 @@ async function fixture() {
     sources: [
       { id: 'pack', kind: 'pack', repo: REPOS.pack },
       { id: 'provider', kind: 'helper', repo: REPOS.provider },
+      { id: 'harness', kind: 'helper', repo: REPOS.harness },
     ],
     packs: { demo: { sourceId: 'pack', entry: '.' } },
   };
@@ -351,6 +366,22 @@ test('ingress refuses mismatched digests, invalid payloads, missing bases and no
     ),
     /not an upstream commit/,
   );
+  // Dependency declarations and required paths come from the base: patches cannot change them.
+  for (const [content, reason] of [
+    [PATCH.replaceAll('provider.mjs', 'project.json'), /dependency declarations: project.json/],
+    [
+      `${PATCH}diff --git a/package.json b/package.json\ndeleted file mode 100644\n--- a/package.json\n+++ /dev/null\n@@ -1 +0,0 @@\n-{}\n`,
+      /cannot delete/,
+    ],
+  ] as const)
+    await assert.rejects(
+      authority.prepareRunSelections(
+        'run-closure',
+        [{ ...patch, patchSha256: await sourcePatchSha256(content), patchContent: content }],
+        'tester',
+      ),
+      reason,
+    );
   const exact = await patchedRun(authority, 'run-commit', {
     sourceId: 'provider',
     selection: 'commit',
@@ -360,4 +391,23 @@ test('ingress refuses mismatched digests, invalid payloads, missing bases and no
   assert.equal(entry.commit, main);
   assert.equal(entry.pin?.selection, 'commit');
   assert.equal(exact.containsLocalPatch, undefined);
+});
+
+test('a source-only eval harness loads, joins the lock and binds at eval preparation', async () => {
+  validateEvalHarnessesConfig(PACK_PROJECT, 'pack/project.json');
+  const { authority, gatewayRoot, node } = await fixture();
+  const lock = await authority.lock({ project: 'demo', runId: 'run-eval' });
+  const entry = lock.entries.find((value) => value.sourceId === 'harness');
+  assert.ok(entry, 'the catalog declaration alone brings the harness into the closure');
+  const materialization = await nodeMaterialize(gatewayRoot, node, lock);
+  const harness = withProjectSources(
+    { project: 'demo', pack: { sourceId: 'pack', entry: '.' }, materialization },
+    () => materializeHarnessCommand({ name: 'controlled-harness' }, '/unused', PACK_PROJECT),
+  );
+  assert.equal(
+    harness.harnessDir,
+    resolveSourceBinding({ sourceId: 'harness', entry: '.' }, materialization).root,
+  );
+  assert.equal(harness.sourceEnvironment?.FARMSLOT_SOURCE_LOCK_DIGEST, lock.digest);
+  assert.match(harness.resolvedShaCommand ?? '', new RegExp(entry.commit));
 });

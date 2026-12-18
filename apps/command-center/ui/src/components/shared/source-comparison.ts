@@ -34,6 +34,11 @@ export function renderSourceComparison(sourceId: string, comparison: SourceInten
             >local patch</span
           >`
         : nothing}
+      ${comparison.resolved?.lockDigest
+        ? html`<span class="execution" data-execution=${comparison.execution}
+            >${comparison.execution === 'verified' ? 'node verified' : 'receipt pending'}</span
+          >`
+        : nothing}
     </p>
     ${comparison.drift.map((reason) => html`<p class="facts error">${reason}</p>`)}
   </div>`;
@@ -68,5 +73,12 @@ export const sourceComparisonStyles = css`
   .comparison .local-patch {
     margin: 0 0 0 6px;
     color: ${unsafeCSS(colors.statusWarn)};
+  }
+  .comparison .execution {
+    margin-left: 6px;
+    color: ${unsafeCSS(colors.textSecondary)};
+  }
+  .comparison .execution[data-execution='verified'] {
+    color: ${unsafeCSS(colors.statusOk)};
   }
 `;

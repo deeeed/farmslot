@@ -29,7 +29,8 @@ import {
   type ProjectRecipeHostOptions,
   withProjectRecipeHostContext,
 } from './project-host.js';
-import { type ProviderDeclaration, providerEnvironmentRoot } from './provider-root.js';
+import { providerEnvironmentRoot } from './provider-root.js';
+import { providerPackageFields, retainedProviderRoot } from './source-provider-root.js';
 import {
   createTaskLibraryResolver,
   retainedPinnedPath,
@@ -419,8 +420,6 @@ export async function repinSelectedTask(
     },
   );
 }
-const packageFields = ({ package: name, packageAliases }: ProviderDeclaration) =>
-  packageAliases ? { package: name, packageAliases } : { package: name };
 
 /**
  * `verified` is the receipt this command already took from `verifySelectedTask(taskDir)`.
@@ -599,7 +598,7 @@ export async function withTaskProjectHost<T>(
         }),
       },
       projectsDir: undefined,
-      resolveSourceBinding: undefined,
+      resolveSourceBinding: options.resolveSourceBinding,
       tokens: [
         '--target',
         selection.checkoutRoot,
@@ -629,10 +628,10 @@ export async function withTaskProjectHost<T>(
                   poolProviderRoot || fallback
                     ? config.recipe.provider.module
                     : path.relative(provider.root, provider.module),
-                root: { projectPath: retained(provider.root) },
+                root: retainedProviderRoot(options, config.recipe, provider, retained),
                 export: provider.export,
                 ...((poolProviderRoot || fallback) && config.recipe.provider.package
-                  ? packageFields(config.recipe.provider)
+                  ? providerPackageFields(config.recipe.provider)
                   : {}),
               },
               libraries: libraries.recipeLibraries(),

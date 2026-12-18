@@ -1,4 +1,9 @@
-import { assertSourceEntry, isRecord, type SourceEntryRef } from '@farmslot/protocol';
+import {
+  assertSourceEntry,
+  evalHarnessSourceEntry,
+  isRecord,
+  type SourceEntryRef,
+} from '@farmslot/protocol';
 
 /** Pure data dependency discovery. No import, provider execution or install step. */
 export function sourceDependencies(value: unknown): SourceEntryRef[] {
@@ -16,5 +21,13 @@ export function sourceDependencies(value: unknown): SourceEntryRef[] {
     }
   };
   visit(value);
+  // Source-only eval harness catalog entries are dependencies too (ADR-069 Amendment 2).
+  if (isRecord(value) && isRecord(value.eval_harnesses))
+    for (const harness of Object.values(value.eval_harnesses)) {
+      const declared = evalHarnessSourceEntry(harness);
+      if (!declared) continue;
+      assertSourceEntry(declared);
+      result.push(declared);
+    }
   return [...new Map(result.map((entry) => [`${entry.sourceId}/${entry.entry}`, entry])).values()];
 }

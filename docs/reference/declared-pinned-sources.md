@@ -317,11 +317,21 @@ raw filesystem paths and environment overrides. A `label` is a short name, not a
 path.
 
 `patchContent` MUST be a UTF-8 unified diff of at most 512 KiB with at least one
-hunk. NUL bytes, invalid UTF-8 and binary hunks MUST be refused. The gateway MUST
+hunk. The JSON-encoded patches of one run MUST total at most 768 KiB, because node
+materialization carries them in one request bounded by the 1 MiB node-link frame;
+the gateway refuses a larger set at admission and again before sending to a node. NUL bytes, invalid UTF-8 and binary hunks MUST be refused. The gateway MUST
 verify `sha256(patchContent) === patchSha256` before sealing. `patchContent` is
 accepted only on run-creation ingress. It MUST be stripped before a `SourcePin`,
-`SourceLock`, queued request or `Run` record is persisted. A later replan MAY
-omit it only when the gateway already holds the sealed snapshot.
+`SourceLock` or `Run` record is persisted. Queued requests (`dispatch.queue.add`
+and `dispatch.queue.update`) MUST refuse `local-patch` selections entirely, with
+or without content; only direct run creation and the gateway seal accept them. A
+later replan MAY omit the content only when the gateway already holds the sealed
+snapshot.
+
+The authority derives dependency closure and required entries from the base
+commit. A local patch MUST NOT change `farm-sources.json` or any `project.json`,
+and MUST NOT delete, rename, copy or change the mode of files; such changes belong
+in an upstream commit. Patches MAY add files and edit other content.
 
 ### Sealing and materialization
 
@@ -355,8 +365,18 @@ and `FARMSLOT_SOURCE_LOCK_DIGEST`. A locked execution MUST unset pool
 `*_PACKAGE_ROOT` values, refuse environment provider roots, and fail before
 provider import when the binding digest differs from the inherited lock digest
 or no verified binding exists. Eval harness axes MAY name a provider package
-root or a declared source instead of `scripts/recipe-harness.sh`; a declared
-source binds only through the same verified materialization.
+root or a declared source instead of `scripts/recipe-harness.sh`. An
+`eval_harnesses` entry with only `source: <sourceId>` (no `repo_url` or
+`local_path`) and an optional contained `path` is a declared source: project
+validation accepts it, it joins the locked dependency closure, and it binds only
+through the verified materialization. A requested `harness.ref`, `harness.hash`
+or catalog `default_ref` MUST match the locked entry's effective ref or commit,
+or the harness is refused before its hook runs. Entries with a legacy location
+keep `source` as a label.
+
+A task initialized inside a locked run reopens its declared source provider
+through the verified resolver, and its recorded provider root MUST equal the
+admitted binding.
 
 A run whose lock or provenance has `containsLocalPatch: true` MUST NOT be
 exported or published to a public bench.
@@ -366,7 +386,9 @@ exported or published to a public bench.
 Status views MUST show the intended selection (`main`, the branch,
 `commit:<sha:8>` or `local-patch:<patchSha256:12>@<baseCommit:8>`) next to the
 resolved commit, tree digest, lock digest and patch digest, and name each drift
-reason, in both dispatch preview and run detail.
+reason, in both dispatch preview and run detail. A planned run compares against
+its reported planned lock; node execution shows as pending until a clean receipt
+for that lock arrives.
 
 ## Migration and acceptance
 

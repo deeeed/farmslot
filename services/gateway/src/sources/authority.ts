@@ -345,7 +345,9 @@ export class SourceAuthority {
   }
 
   private async resolveSelections(selections: readonly SourceSelection[]): Promise<void> {
-    const errors = validateSourceSelections(selections, this.configuration.sources);
+    const errors = validateSourceSelections(selections, this.configuration.sources, {
+      allowLocalPatch: true,
+    });
     if (!selections.length) errors.push('Select each declared source once.');
     if (errors.length) throw new Error(errors.join(' '));
     await Promise.all(

@@ -7,13 +7,21 @@ import {
   validateSourceSelection,
   validateSourceSelections,
 } from '../src/sources/pins.js';
-import { deriveSourceIntendedResolved } from '../src/sources/status-view.js';
 import {
+  deriveSourceIntendedResolved,
+  deriveSourceStatusView,
+} from '../src/sources/status-view.js';
+import {
+  SOURCE_PATCH_AGGREGATE_MAX_BYTES,
   SOURCE_PATCH_MAX_BYTES,
+  sourcePatchEncodedBytes,
   sourcePatchSha256,
   validateSourcePatch,
+  validateSourcePatchAggregate,
   validateSourcePatchPayload,
 } from '../src/sources/validation.js';
+
+import { sourceStatusFixture } from './fixtures/source-status.js';
 
 const declarations = [{ id: 'provider' }];
 const base = 'a'.repeat(40);
@@ -29,19 +37,24 @@ test('exact commits and local patches are run-only selections with exact identit
     patchContent: PATCH,
     label: 'fix 1',
   };
-  assert.deepEqual(validateSourceSelection(patch, declarations), []);
+  const ingress = { allowLocalPatch: true };
+  assert.deepEqual(validateSourceSelection(patch, declarations, ingress), []);
+  // Queued and other persisted requests refuse patches (and their bytes) by default.
+  assert.match(validateSourceSelection(patch, declarations).join(), /only by direct run creation/);
+  assert.match(validateSourceSelections([patch]).join(), /only by direct run creation/);
   assert.deepEqual(
     validateSourceSelection({ sourceId: 'provider', selection: 'commit', ref: 'b'.repeat(64) }),
     [],
   );
   for (const scope of ['node', 'farm'] as const) {
-    assert.match(validateSourceSelection(patch, declarations, scope).join(), /one run/);
     assert.match(
-      validateSourceSelection(
-        { sourceId: 'provider', selection: 'commit', ref: base },
-        [],
+      validateSourceSelection(patch, declarations, { ...ingress, scope }).join(),
+      /one run/,
+    );
+    assert.match(
+      validateSourceSelection({ sourceId: 'provider', selection: 'commit', ref: base }, [], {
         scope,
-      ).join(),
+      }).join(),
       /one run/,
     );
   }
@@ -58,7 +71,7 @@ test('exact commits and local patches are run-only selections with exact identit
   assert.match(validateSourceSelection({ ...patch, label: '../etc/passwd' }).join(), /not a path/);
   assert.match(validateSourceSelection({ ...patch, path: '/tmp/x.patch' }).join(), /unsupported/);
   assert.match(validateSourceSelection({ ...patch, env: { X: '1' } }).join(), /unsupported/);
-  assert.match(validateSourceSelections([patch, patch]).join(), /once/);
+  assert.match(validateSourceSelections([patch, patch], undefined, ingress).join(), /once/);
   assert.equal(sourceSelectionLabel(patch), `local-patch:${sha.slice(0, 12)}@${base.slice(0, 8)}`);
   assert.equal(sourceSelectionLabel({ selection: 'commit', ref: base }), 'commit:aaaaaaaa');
   assert.equal('patchContent' in stripSourcePatchContent(patch), false);
@@ -75,6 +88,22 @@ test('patch payloads are bounded UTF-8 text diffs whose digest must match', asyn
   assert.match(validateSourcePatchPayload('just text').join(), /unified diff/);
   const oversized = PATCH + '+'.repeat(SOURCE_PATCH_MAX_BYTES);
   assert.match(validateSourcePatchPayload(oversized).join(), /512 KiB/);
+  // Two patches at the per-patch bound cannot share one 1 MiB node-link request.
+  const half = PATCH + `+${'x'.repeat(SOURCE_PATCH_MAX_BYTES - PATCH.length - 2)}\n`;
+  assert.deepEqual(validateSourcePatchPayload(half), []);
+  const pair = ['one', 'two'].map((sourceId) => ({
+    sourceId,
+    selection: 'local-patch' as const,
+    baseCommit: base,
+    patchSha256: sha,
+    patchContent: half,
+  }));
+  assert.ok(sourcePatchEncodedBytes([half, half]) > SOURCE_PATCH_AGGREGATE_MAX_BYTES);
+  assert.match(
+    validateSourceSelections(pair, undefined, { allowLocalPatch: true }).join(),
+    /must total at most 768 KiB/,
+  );
+  assert.deepEqual(validateSourcePatchAggregate([pair[0]]), []);
   assert.equal(
     await sourcePatchSha256('abc'),
     'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
@@ -119,4 +148,76 @@ test('intended versus resolved names every drift between selection, lock and rec
     },
   );
   assert.match(commit.drift.join(), /Intended commit bbbbbbbbbbbb resolved as aaaaaaaaaaaa/);
+});
+
+test('a planned local patch compares against its reported lock; execution waits for a receipt', () => {
+  const original = sourceStatusFixture();
+  const patchSha256 = 'e'.repeat(64);
+  const pin = {
+    sourceId: 'pack',
+    selection: 'local-patch' as const,
+    ref: base,
+    baseCommit: base,
+    patchSha256,
+    patchTreeDigest: 'f'.repeat(64),
+    scope: 'run' as const,
+    targetId: 'planned',
+    actor: 'operator',
+    declarationRevision: 1,
+    revision: 3,
+    baseMainCommit: base,
+    createdAt: '2026-12-18T00:00:00Z',
+  };
+  const lock = original.locks[0];
+  lock.context = { project: 'demo', runId: 'planned' };
+  lock.digest = '9'.repeat(64);
+  lock.containsLocalPatch = true;
+  lock.entries[0] = {
+    ...lock.entries[0],
+    effectiveRef: base,
+    scope: 'run',
+    treeDigest: pin.patchTreeDigest,
+    baseCommit: base,
+    patchSha256,
+    pin,
+  };
+  original.effectiveSelections![0] = {
+    ...original.effectiveSelections![0],
+    effectiveRef: base,
+    scope: 'run',
+    pin,
+  };
+  original.resolutions[0] = { ...original.resolutions[0], ref: base, commit: base };
+  original.runSource = { runId: 'planned', state: 'planned', lockDigest: lock.digest };
+  original.nodes = [];
+  const view = deriveSourceStatusView(original, { params: { runId: 'planned' }, actions: [] });
+  const planned = view.rows[0].comparison;
+  assert.equal(planned.state, 'match', planned.drift.join('; '));
+  assert.equal(planned.resolved?.lockDigest, lock.digest);
+  assert.equal(planned.resolved?.patchSha256, patchSha256);
+  assert.equal(planned.execution, 'pending');
+
+  // A clean receipt for that lock verifies execution; a receipt with another patch is drift.
+  const receipt = {
+    lockDigest: lock.digest,
+    sources: [
+      {
+        sourceId: 'pack',
+        commit: base,
+        treeDigest: pin.patchTreeDigest,
+        protection: 'read-only-volume' as const,
+        patchSha256,
+      },
+    ],
+    verifiedAt: '2026-12-18T00:01:00Z',
+    drift: [],
+  };
+  original.runSource = { ...original.runSource, state: 'locked' };
+  original.nodes = [{ nodeId: 'node-1', materializations: [receipt] }];
+  const verified = deriveSourceStatusView(original, { params: { runId: 'planned' }, actions: [] });
+  assert.equal(verified.rows[0].comparison.execution, 'verified');
+  receipt.sources[0].patchSha256 = '0'.repeat(64);
+  const drifted = deriveSourceStatusView(original, { params: { runId: 'planned' }, actions: [] });
+  assert.equal(drifted.rows[0].comparison.state, 'drift');
+  assert.equal(drifted.rows[0].comparison.execution, 'pending');
 });

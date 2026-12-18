@@ -1,18 +1,21 @@
 import path from 'node:path';
 
 import {
+  SOURCE_PATCH_AGGREGATE_MAX_BYTES,
   type SourceConfiguration,
   type SourceDeclaration,
   type SourceLock,
   type SourceLockEntry,
   type SourceMaterialization,
+  sourcePatchEncodedBytes,
   type SourcePatchFacts,
   type SourcePin,
   type SourcePinTarget,
   type SourceSelection,
   sourceSelectionRequiresRunScope,
   stripSourcePatchContent,
-  validateSourceSelection,
+  validateSourcePatchAggregate,
+  validateSourceSelections,
 } from '@farmslot/protocol';
 import {
   type FetchedSource,
@@ -30,6 +33,13 @@ export type SealedSourcePatch = SourcePatchFacts & { patchTreeDigest: string };
 
 export function sourcePatchSnapshots(sourcesRoot: string): SourcePatchSnapshots {
   return new SourcePatchSnapshots(path.join(sourcesRoot, 'patch-snapshots'));
+}
+
+/** Queued requests persist, so they refuse local patches and their bytes before any planning. */
+export function assertQueuedSourceSelections(selections: unknown): void {
+  if (selections === undefined) return;
+  const errors = validateSourceSelections(selections);
+  if (errors.length) throw new Error(errors.join(' '));
 }
 
 /** The resolution ref of a selection: the exact commit or patch base for run-only selections. */
@@ -50,18 +60,40 @@ export async function sealSourceSelections(
   scope: SourcePin['scope'] = 'run',
 ): Promise<SourceSelection[]> {
   const snapshots = sourcePatchSnapshots(sourcesRoot);
-  const durable: SourceSelection[] = [];
-  for (const selection of selections) {
-    const errors = validateSourceSelection(selection, undefined, scope);
-    if (errors.length) throw new Error(errors.join(' '));
-    if (selection.selection === 'local-patch') {
-      if (selection.patchContent !== undefined)
-        await snapshots.seal(selection.patchContent, selection.patchSha256!);
-      else await snapshots.read(selection.patchSha256!);
-    }
-    durable.push(stripSourcePatchContent(selection));
-  }
-  return durable;
+  const errors = validateSourceSelections(selections, undefined, { scope, allowLocalPatch: true });
+  if (errors.length) throw new Error(errors.join(' '));
+  const contents: string[] = [];
+  for (const selection of selections.filter((value) => value.selection === 'local-patch'))
+    contents.push(selection.patchContent ?? (await snapshots.read(selection.patchSha256!)));
+  // Sealed snapshots without content count too, so a replan cannot exceed one node frame.
+  if (sourcePatchEncodedBytes(contents) > SOURCE_PATCH_AGGREGATE_MAX_BYTES)
+    throw new Error(
+      validateSourcePatchAggregate(contents.map((patchContent) => ({ patchContent }))).join(' '),
+    );
+  for (const selection of selections)
+    if (selection.patchContent !== undefined)
+      await snapshots.seal(selection.patchContent, selection.patchSha256!);
+  return selections.map(stripSourcePatchContent);
+}
+
+/**
+ * The authority derives a source's dependency closure and required entries from its base commit
+ * (`farm-sources.json`, pack `project.json` files and entry existence). A local patch therefore
+ * cannot change those declarations or delete, rename or retype paths (new files are fine); such
+ * patches belong upstream.
+ */
+export function assertPatchPreservesClosure(content: string): void {
+  const touched = [...content.matchAll(/^(?:---|\+\+\+) (?:[ab]\/)?(.+?)\s*$/gm)].map((m) => m[1]);
+  const declaration = touched.find(
+    (file) => file === 'farm-sources.json' || path.posix.basename(file) === 'project.json',
+  );
+  if (declaration)
+    throw new Error(`Local patches cannot change source dependency declarations: ${declaration}`);
+  if (
+    /^\+\+\+ \/dev\/null\s*$/m.test(content) ||
+    /^(?:deleted file mode|rename (?:from|to)|old mode|new mode|copy (?:from|to)) /m.test(content)
+  )
+    throw new Error('Local patches cannot delete, rename or change the mode of source files');
 }
 
 /** Patched tree identity over the upstream base the authority just resolved. */
@@ -75,6 +107,7 @@ export async function sealedSourcePatch(
   if (!base || base.refKind !== 'commit' || base.commit !== selection.baseCommit)
     throw new Error(`Local patch base is not an upstream commit: ${selection.sourceId}`);
   const content = await sourcePatchSnapshots(sourcesRoot).read(selection.patchSha256!);
+  assertPatchPreservesClosure(content);
   return {
     baseCommit: base.commit,
     patchSha256: selection.patchSha256!,
@@ -177,6 +210,9 @@ export async function sourceMaterializeParams(
   const patches: Record<string, string> = {};
   for (const entry of lock.entries)
     if (entry.patchSha256) patches[entry.patchSha256] = await snapshots.read(entry.patchSha256);
+  // Fail with a source error before sending, never by overflowing the node-link frame.
+  if (sourcePatchEncodedBytes(Object.values(patches)) > SOURCE_PATCH_AGGREGATE_MAX_BYTES)
+    throw new Error('Local patches of this lock exceed one node materialization request');
   return Object.keys(patches).length ? { lock, patches } : { lock };
 }
 

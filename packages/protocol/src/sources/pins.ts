@@ -1,5 +1,9 @@
 import type { SourceDeclaration, SourceLock, SourcePin, SourceSelectionKind } from './contracts.js';
-import { isSourceCommitId, validateSourcePatchPayload } from './validation.js';
+import {
+  isSourceCommitId,
+  validateSourcePatchAggregate,
+  validateSourcePatchPayload,
+} from './validation.js';
 
 /**
  * `branch`/`main` select a pushed ref. `commit` selects an exact upstream commit by `ref`.
@@ -99,13 +103,36 @@ function exactSelectionErrors(selected: Record<string, unknown>): string[] {
 }
 
 /**
- * `scope` is the pin scope the selection would create; run creation is always `run`. Patch
- * content is optional so durable (stripped) selections validate too; when present it must match.
+ * Where a selection is accepted. `scope` is the pin scope it would create (run creation is `run`).
+ * Local patches are refused unless the caller is direct run creation or the authority's seal
+ * ingress, so queues and other persisted requests can never hold patch bytes.
+ */
+export interface SourceSelectionPolicy {
+  scope?: SourcePin['scope'];
+  allowLocalPatch?: boolean;
+}
+
+function selectionPolicyErrors(
+  kind: SourceSelectionKind,
+  { scope = 'run', allowLocalPatch = false }: SourceSelectionPolicy,
+): string[] {
+  if (!Object.hasOwn(SELECTION_FIELDS, String(kind)))
+    return ['Selection must be a pushed branch, main, an exact commit or a local patch.'];
+  if (sourceSelectionRequiresRunScope({ selection: kind }) && scope !== 'run')
+    return ['Exact commits and local patches can only be selected for one run.'];
+  if (kind === 'local-patch' && !allowLocalPatch)
+    return ['Local patches are accepted only by direct run creation, never by queued requests.'];
+  return [];
+}
+
+/**
+ * Patch content is optional so durable (stripped) selections validate too; when present it must
+ * be a valid payload.
  */
 export function validateSourceSelection(
   value: unknown,
   declarations?: readonly Pick<SourceDeclaration, 'id'>[],
-  scope: SourcePin['scope'] = 'run',
+  policy: SourceSelectionPolicy = {},
 ): string[] {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     return ['Select a declared source and a pushed branch or main.'];
@@ -119,10 +146,7 @@ export function validateSourceSelection(
   if (declarations && !declarations.some((source) => source.id === selected.sourceId))
     errors.push('The source is not declared in this farm.');
   const kind = selected.selection as SourceSelectionKind;
-  if (!Object.hasOwn(SELECTION_FIELDS, String(kind)))
-    errors.push('Selection must be a pushed branch, main, an exact commit or a local patch.');
-  else if (sourceSelectionRequiresRunScope({ selection: kind }) && scope !== 'run')
-    errors.push('Exact commits and local patches can only be selected for one run.');
+  errors.push(...selectionPolicyErrors(kind, policy));
   errors.push(...exactSelectionErrors(selected));
   if (
     selected.selection === 'branch' &&
@@ -140,14 +164,15 @@ export function validateSourceSelection(
 export function validateSourceSelections(
   value: unknown,
   declarations?: readonly Pick<SourceDeclaration, 'id'>[],
-  scope: SourcePin['scope'] = 'run',
+  policy: SourceSelectionPolicy = {},
 ): string[] {
   if (!Array.isArray(value)) return ['Source selections must be an array.'];
   const errors = value.flatMap((selection) =>
-    validateSourceSelection(selection, declarations, scope),
+    validateSourceSelection(selection, declarations, policy),
   );
   const ids = value.map((selection) => selection?.sourceId);
   if (new Set(ids).size !== ids.length) errors.push('Select each declared source once.');
+  errors.push(...validateSourcePatchAggregate(value));
   return errors;
 }
 

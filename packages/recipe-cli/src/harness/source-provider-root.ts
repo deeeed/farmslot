@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 
 import type { SourceEntryRef } from '@farmslot/protocol';
@@ -81,3 +82,32 @@ export function lockedSourceBinding(
     );
   return binding;
 }
+
+/**
+ * The provider root a retained task reopens. Inside a locked run a declared source provider
+ * rebinds through the verified resolver instead of a loose retained path, and the task's recorded
+ * provider root must be exactly that binding, so a task bound to other inputs is refused as drift.
+ * Otherwise the task keeps its retained copy.
+ */
+export function retainedProviderRoot(
+  { resolveSourceBinding: resolver }: { resolveSourceBinding?: SourceBindingResolver },
+  recipe: { provider: ProviderDeclaration },
+  recorded: { root: string },
+  retained: (file: string) => string,
+): SourceEntryRef | { projectPath: string } {
+  const root = recipe.provider.root;
+  const recordedRoot = recorded.root;
+  if (!resolver || !root?.sourceId || !root.entry) return { projectPath: retained(recordedRoot) };
+  const binding = resolver({ sourceId: root.sourceId, entry: root.entry });
+  if (fs.realpathSync(binding.root) !== fs.realpathSync(recordedRoot))
+    throw new ProjectBindingError(
+      'SOURCE_DRIFT',
+      `The task recorded provider ${recordedRoot}, not the admitted source ${root.sourceId}.`,
+      'initialize the task again from the admitted source lock',
+    );
+  return { sourceId: root.sourceId, entry: root.entry };
+}
+
+/** The package identity fields a retained provider declaration keeps. */
+export const providerPackageFields = ({ package: name, packageAliases }: ProviderDeclaration) =>
+  packageAliases ? { package: name, packageAliases } : { package: name };

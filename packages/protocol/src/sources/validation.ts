@@ -142,3 +142,47 @@ export async function validateSourcePatch(
     errors.push('Local patch content does not match its SHA-256 digest.');
   return errors;
 }
+
+/**
+ * Node materialization carries every local patch of one lock in a single node-link request,
+ * bounded by the 1 MiB node-link frame. The JSON-encoded patch payloads of one run share this
+ * budget; the remainder covers the lock and the request envelope.
+ */
+export const SOURCE_PATCH_AGGREGATE_MAX_BYTES = 768 * 1024;
+
+/** UTF-8 bytes the patch contents occupy once JSON-encoded in a node request. */
+export function sourcePatchEncodedBytes(contents: readonly string[]): number {
+  const encoder = new TextEncoder();
+  return contents.reduce(
+    (total, content) => total + encoder.encode(JSON.stringify(content)).length,
+    0,
+  );
+}
+
+/** One run's patch contents must fit one node materialization request together. */
+export function validateSourcePatchAggregate(selections: readonly unknown[]): string[] {
+  const contents = selections.flatMap((selection) =>
+    isRecord(selection) && typeof selection.patchContent === 'string'
+      ? [selection.patchContent]
+      : [],
+  );
+  return sourcePatchEncodedBytes(contents) > SOURCE_PATCH_AGGREGATE_MAX_BYTES
+    ? [
+        `Local patches of one run must total at most ${SOURCE_PATCH_AGGREGATE_MAX_BYTES / 1024} KiB once encoded for node materialization.`,
+      ]
+    : [];
+}
+
+/**
+ * An `eval_harnesses` catalog entry that names only `source: <sourceId>` (no `repo_url` or
+ * `local_path`) is a declared source: it joins the locked dependency closure at its contained
+ * `path` (default `.`) and binds only through the verified materialization. Entries with a legacy
+ * location keep `source` as a display label.
+ */
+export function evalHarnessSourceEntry(entry: unknown): SourceEntryRef | undefined {
+  if (!isRecord(entry) || entry.repo_url !== undefined || entry.local_path !== undefined) return;
+  const sourceId = typeof entry.source === 'string' ? entry.source.trim() : '';
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(sourceId)) return;
+  const path = typeof entry.path === 'string' && entry.path.trim() ? entry.path.trim() : '.';
+  return { sourceId, entry: path };
+}

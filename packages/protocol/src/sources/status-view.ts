@@ -2,6 +2,7 @@ import type { SourcesStatusParams, SourcesStatusResult } from '../rpc/sources.js
 
 import { sourceStatusParamsForTarget } from './client.js';
 import type {
+  RunSourceStatus,
   SourceDeclaration,
   SourceLock,
   SourceLockEntry,
@@ -86,6 +87,8 @@ export interface SourceIntendedResolvedView {
   containsLocalPatch: boolean;
   /** `pending` until a lock or resolution exists; `drift` whenever any fact disagrees. */
   state: 'pending' | 'match' | 'drift';
+  /** Node execution: `verified` once a clean receipt attests the resolved lock. */
+  execution: 'pending' | 'verified';
   drift: string[];
 }
 
@@ -149,6 +152,16 @@ export function deriveSourceIntendedResolved(
     ...(resolved ? { resolved } : {}),
     containsLocalPatch: Boolean(resolved?.patchSha256 ?? intent.patchSha256),
     state: drift.length ? 'drift' : resolved ? 'match' : 'pending',
+    execution:
+      !drift.length &&
+      receipts.some(
+        (receipt) =>
+          !!resolved?.lockDigest &&
+          receipt.lockDigest === resolved.lockDigest &&
+          !receipt.drift.length,
+      )
+        ? 'verified'
+        : 'pending',
     drift,
   };
 }
@@ -286,7 +299,7 @@ export function deriveSourceStatusView(
         draftSelection: draft ? selection : undefined,
         pin: visiblePin,
         ref,
-        recorded: locked ? row.recordedLocks[0] : undefined,
+        runState: status.runSource?.state,
         resolution: draftRef !== undefined ? draftResolution : row.resolution,
       });
       const summary =
@@ -346,15 +359,19 @@ function rowComparison(
     draftSelection?: SourceSelection;
     pin?: SourcePin;
     ref: string;
-    recorded?: SourceStatusRowView['recordedLocks'][number];
+    runState?: RunSourceStatus['state'];
     resolution?: SourceResolution;
   },
 ): SourceIntendedResolvedView {
+  // A planned run already has its reported lock; until a receipt arrives, execution is pending.
+  const recorded =
+    facts.runState === 'locked' || facts.runState === 'planned' ? row.recordedLocks[0] : undefined;
   const intent = facts.draftSelection ??
-    facts.pin ?? { selection: facts.ref === 'main' ? 'main' : 'branch', ref: facts.ref };
+    facts.pin ??
+    recorded?.entry.pin ?? { selection: facts.ref === 'main' ? 'main' : 'branch', ref: facts.ref };
   return deriveSourceIntendedResolved(
     intent,
-    resolvedSourceFacts(facts.recorded, facts.resolution),
+    resolvedSourceFacts(recorded, facts.resolution),
     row.materializations,
   );
 }

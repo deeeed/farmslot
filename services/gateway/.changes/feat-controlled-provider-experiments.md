@@ -3,3 +3,5 @@
 - Add `assertPublicBenchSourcesPublishable`, which refuses public bench export of runs whose source lock contains a local patch (`SOURCE_LOCAL_PATCH_UNPUBLISHABLE`).
 - Source-locked commands no longer inherit pool `*_PACKAGE_ROOT` values: the machine environment unsets them so the locked source provider root always wins.
 - Run creation accepts exact commit and sealed local patch source selections: patches are validated, sealed under `patch-snapshots/<sha256>.patch` (0444) and stripped from every persisted record; patched locks have their own tree and lock digests and `containsLocalPatch`.
+- `dispatch.queue.add` and `dispatch.queue.update` refuse local patch selections; local patches that change dependency declarations or delete, rename or retype files are refused at admission; node materialization refuses patch sets larger than one node-link request.
+- Source-only eval harness catalog entries join the locked dependency closure, and a requested harness ref that differs from the locked source is refused before the hook runs.

@@ -191,7 +191,10 @@ defines them:
 - `local-patch` selects a verified upstream `baseCommit` plus a bounded UTF-8
   unified diff identified by `patchSha256`. The diff travels only on
   run-creation ingress. The gateway seals it as a content-addressed, read-only
-  snapshot and strips it before any pin, lock, queue or run record is persisted.
+  snapshot and strips it before any pin, lock or run record is persisted. Queued
+  requests refuse local patches entirely. One run's encoded patches total at most
+  768 KiB so node materialization fits one 1 MiB node-link request. Patches
+  cannot change dependency declarations or delete, rename or retype files.
 
 Both are allowed only at run scope. Node and farm pins remain pushed branches or
 main. Local paths, raw filesystem roots and environment overrides stay refused.

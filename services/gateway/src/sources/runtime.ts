@@ -53,7 +53,11 @@ import {
   noteSourceMaterialized,
 } from './change-signal.js';
 import { assertReplannedQa, captureRunCreationRequest } from './creation-request.js';
-import { GatewaySourceMaterializer, sourceMaterializeParams } from './patch-snapshots.js';
+import {
+  assertQueuedSourceSelections,
+  GatewaySourceMaterializer,
+  sourceMaterializeParams,
+} from './patch-snapshots.js';
 import { assertSourcePinTarget } from './pin-target.js';
 import {
   admitPlannedRunSources,
@@ -409,6 +413,7 @@ export function withSourceRequestPlanning<T>(
   read: (plan?: RunCreationPlan, planning?: RunCreateInternalOptions) => Promise<T>,
   trusted: Pick<RunCreateInternalOptions, 'reviewDelegation' | 'prWork'> = {},
 ): Promise<T> {
+  if (purpose === 'queue') assertQueuedSourceSelections(params.sourceSelections);
   return withSourceCreationPlan(
     params,
     { ...trusted, sourcePlanningPurpose: purpose, priorQaResolver: priorQaResolver() },

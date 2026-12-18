@@ -25,7 +25,7 @@ function runShell(command: string): { status: number | null; stderr: string; std
 
 const LOCKED_HARNESS_PROJECT: RawProjectJson = {
   eval_harnesses: {
-    'provider-harness': { local_path: '/loose/pool/harness', path: 'harness', source: 'pack' },
+    'provider-harness': { path: 'harness', source: 'pack' },
   },
 };
 
@@ -113,4 +113,35 @@ test('a declared harness sourceId resolves to the locked materialization root', 
       ),
     /does not match locked source/,
   );
+});
+
+test('a requested harness ref must name exactly what the run locked', (t) => {
+  const root = tempRoot(t);
+  mkdirSync(path.join(root, 'harness'));
+  writeFileSync(path.join(root, 'harness', 'package.json'), '{"name":"provider"}\n');
+  const lock = sourceTestLock();
+  const materialization = { ...sourceTestMaterialization(lock, 'node-1'), roots: { pack: root } };
+  const materialize = (axis: { ref?: string; hash?: string }) =>
+    withProjectSources({ project: 'demo', pack: lock.packBindings.demo, materialization }, () =>
+      materializeHarnessCommand(
+        { name: 'provider-harness', ...axis },
+        '/tmp/harness-source',
+        LOCKED_HARNESS_PROJECT,
+      ),
+    );
+  for (const ref of ['main', 'refs/heads/main', 'a'.repeat(40)])
+    assert.equal(materialize({ ref }).harnessDir, path.join(realpathSync(root), 'harness'));
+  // The lock selected main: an experiment branch would record one ref and run another.
+  assert.throws(() => materialize({ ref: 'experiment/provider' }), /does not match locked source/);
+  assert.throws(() => materialize({ hash: 'c'.repeat(40) }), /does not match locked source/);
+});
+
+test('a legacy catalog location keeps source as a label, never a locked binding', (t) => {
+  const root = tempRoot(t);
+  writeFileSync(path.join(root, 'package.json'), '{"name":"provider"}\n');
+  const materialized = materializeHarnessCommand({ name: 'labelled' }, path.join(root, 'source'), {
+    eval_harnesses: { labelled: { local_path: root, source: 'pack' } },
+  });
+  assert.equal(materialized.harnessDir, root);
+  assert.equal(materialized.sourceEnvironment, undefined);
 });

@@ -32,7 +32,7 @@ test('matching commit shows short commit, tree and lock digests', () => {
   );
   assert.equal(
     text(renderSourceComparison('app', comparison)),
-    `match commit:${base.slice(0, 8)} -> commit aaaaaaaa, tree dddddddddddd, lock eeeeeeeeeeee`,
+    `match commit:${base.slice(0, 8)} -> commit aaaaaaaa, tree dddddddddddd, lock eeeeeeeeeeee receipt pending`,
   );
 });
 
@@ -45,7 +45,10 @@ test('local patch shows the patch over its base and the local patch marker', () 
     sourceResolvedLabel(comparison),
     'commit bbbbbbbb, local-patch:cccccccccccc over aaaaaaaa, tree dddddddddddd, lock eeeeeeeeeeee',
   );
-  assert.match(text(renderSourceComparison('app', comparison)), /^match .* local patch$/);
+  assert.match(
+    text(renderSourceComparison('app', comparison)),
+    /^match .* local patch receipt pending$/,
+  );
 });
 
 test('drift renders the state and every reason', () => {
@@ -58,4 +61,14 @@ test('drift renders the state and every reason', () => {
   const rendered = text(renderSourceComparison('app', comparison));
   assert.match(rendered, /^drift commit:aaaaaaaa -> commit bbbbbbbb/);
   for (const reason of comparison.drift) assert.ok(rendered.includes(reason), reason);
+});
+
+test('a clean receipt for the resolved lock shows node verification', () => {
+  const comparison = deriveSourceIntendedResolved(
+    { selection: 'commit', ref: base },
+    { commit: base, treeDigest: tree, lockDigest: lock },
+    [{ nodeId: 'mini', lockDigest: lock, commit: base, treeDigest: tree, drift: [] }],
+  );
+  assert.equal(comparison.execution, 'verified');
+  assert.match(text(renderSourceComparison('app', comparison)), /node verified$/);
 });
