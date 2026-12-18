@@ -971,3 +971,75 @@ test('changes tree renders compacted folders with upfront stats, status pills, b
   assert.match(renderedCsv, /2026-01-01/);
   assert.match(renderedCsv, /class=num/);
 });
+
+test('URL bindings persist nativeDiffScope/nativeBaseRef and uncached scope switch keeps scope controls visible while ordering concurrent reads', async () => {
+  const { workspaceFields } = await import('./native-workspace/workspace-effects.js');
+  const params = new URLSearchParams();
+  workspaceFields.diffScope.write(params, 'working-tree');
+  assert.equal(params.has('nativeDiffScope'), false, 'default working-tree must be omitted');
+  workspaceFields.diffScope.write(params, 'branch');
+  workspaceFields.baseRef.write(params, 'origin/main');
+  assert.equal(params.get('nativeDiffScope'), 'branch');
+  assert.equal(params.get('nativeBaseRef'), 'origin/main');
+  assert.equal(workspaceFields.diffScope.read(params), 'branch');
+  assert.equal(workspaceFields.baseRef.read(params), 'origin/main');
+
+  // Uncached Branch switch clears stale working-tree rows immediately while keeping availableBaseRefs
+  // so the Working tree toggle stays visible during slow/pending reads; out-of-order responses drop.
+  const resolvers: Array<(value: NativeWorkspaceChangesResult) => void> = [];
+  const view = makeWorkspace(async (method, raw) => {
+    const req = (raw ?? {}) as Record<string, unknown>;
+    if (method === 'native.session.workspace.changes') {
+      if (req.scope === 'branch') {
+        return new Promise<NativeWorkspaceChangesResult>((resolve) => {
+          resolvers.push(resolve);
+        });
+      }
+      return {
+        files: [{ path: 'dirty.ts', status: 'M', additions: 1, deletions: 0 }],
+        scope: 'working-tree',
+        availableBaseRefs: ['origin/main', 'main'],
+      };
+    }
+    return { path: String(req.path), content: '' };
+  });
+
+  await view.refresh();
+  assert.equal(view.changes?.files.length, 1);
+
+  const firstBranch = Reflect.get(view, 'selectDiffScope').call(view, 'branch') as Promise<void>;
+  // While the first branch request is pending, stale working-tree rows are cleared but scope controls stay rendered.
+  assert.equal(view.changes?.files.length, 0);
+  assert.deepEqual(view.changes?.availableBaseRefs, ['origin/main', 'main']);
+  const pendingHtml = litText(view.render());
+  assert.match(pendingHtml, /data-testid="workspace-scope-working"/);
+  assert.match(pendingHtml, /Loading changes/);
+
+  // Trigger a second same-scope refresh before the first resolves; resolve the newer one first.
+  const secondBranch = view.refresh({ force: true });
+  assert.equal(resolvers.length, 2);
+  resolvers[1]({
+    files: [{ path: 'newer.ts', status: 'A', additions: 5, deletions: 0 }],
+    scope: 'branch',
+    baseRef: 'origin/main',
+    availableBaseRefs: ['origin/main', 'main'],
+  });
+  await secondBranch;
+  assert.deepEqual(
+    view.changes?.files.map((f) => f.path),
+    ['newer.ts'],
+  );
+
+  // Late resolution of the older request must not overwrite the newer list.
+  resolvers[0]({
+    files: [{ path: 'older-stale.ts', status: 'M', additions: 1, deletions: 0 }],
+    scope: 'branch',
+    baseRef: 'origin/main',
+    availableBaseRefs: ['origin/main', 'main'],
+  });
+  await firstBranch;
+  assert.deepEqual(
+    view.changes?.files.map((f) => f.path),
+    ['newer.ts'],
+  );
+});
