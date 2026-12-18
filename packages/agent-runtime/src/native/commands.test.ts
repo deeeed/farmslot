@@ -84,18 +84,30 @@ test('discoverWorkspaceSkillCommands scans workspace and user skill roots with w
 
   const skills = discoverWorkspaceSkillCommands(cwd, { HOME: home });
   assert.deepEqual(skills, [
-    { name: 'brainstorm', description: 'Workspace brainstorm skill', source: 'skill' },
-    { name: 'linked-helper', description: 'Symlinked skill', source: 'skill' },
+    {
+      name: 'brainstorm',
+      description: 'Workspace brainstorm skill',
+      source: 'skill',
+      skillSource: 'workspace',
+    },
+    {
+      name: 'linked-helper',
+      description: 'Symlinked skill',
+      source: 'skill',
+      skillSource: 'workspace',
+    },
     {
       name: 'claude-only',
       description: 'Workspace Claude skill without explicit name',
       source: 'skill',
+      skillSource: 'workspace',
     },
     {
       name: 'user:deploy',
       description: 'User home deploy helper',
       argumentHint: '<env>',
       source: 'skill',
+      skillSource: 'user',
     },
   ]);
 
@@ -298,7 +310,12 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
   sessionId = created.id;
 
   const expected: NonNullable<NativeSessionInfo['availableCommands']> = [
-    { name: 'local-skill', source: 'skill', description: 'Workspace local skill' },
+    {
+      name: 'local-skill',
+      source: 'skill',
+      description: 'Workspace local skill',
+      skillSource: 'workspace',
+    },
     { name: 'review', source: 'runner', description: 'Runner review command' },
   ];
   const bundled = discoverAdapterSkills(undefined, {

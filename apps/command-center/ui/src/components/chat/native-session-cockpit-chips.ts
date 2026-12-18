@@ -4,7 +4,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 import {
   LIVE_PLAN_PANEL_FIELD,
   type NativeSessionInfo,
-  nativeSessionSkillNames,
+  nativeSessionSkills,
 } from '@farmslot/protocol';
 
 import type { UiToolbarControls } from '../../utils/ui-preferences-storage.js';
@@ -68,18 +68,28 @@ export class NativeSessionCockpitChips extends LitElement {
     this.planOpen = !this.planOpen;
   }
 
-  private async toggleSkills(): Promise<void> {
-    this.skillsOpen = !this.skillsOpen;
-    if (this.skillsOpen && !this.skillsReady) {
+  /** Opens the lazy searchable Skills browser modal (also used by ✦ Quick Actions / ⌘K). */
+  public async openSkills(): Promise<void> {
+    if (!nativeSessionSkills(this.session).length) return;
+    this.skillsOpen = true;
+    if (!this.skillsReady) {
       await loadSkillsPicker();
       this.skillsReady = true;
     }
   }
 
+  private async toggleSkills(): Promise<void> {
+    if (this.skillsOpen) {
+      this.skillsOpen = false;
+      return;
+    }
+    await this.openSkills();
+  }
+
   override render() {
     const session = this.session;
     if (!session) return nothing;
-    const skills = nativeSessionSkillNames(session);
+    const skills = nativeSessionSkills(session);
     const showPlan = this.toolbar?.livePlan !== false || this.planOpen;
     const showSkills = this.toolbar?.skills !== false || this.skillsOpen;
     return html`${showPlan
@@ -99,7 +109,7 @@ export class NativeSessionCockpitChips extends LitElement {
             type="button"
             data-testid="native-skills-chip"
             aria-pressed=${this.skillsOpen ? 'true' : 'false'}
-            title="Load installed skills for the next turn or the rest of the session"
+            title="Browse, run, or load installed skills for this session"
             @click=${() => void this.toggleSkills()}
           >
             Skills (${skills.length})</button
@@ -107,6 +117,9 @@ export class NativeSessionCockpitChips extends LitElement {
             ? html`<native-skills-picker
                 .skills=${skills}
                 @native-skills-apply=${() => {
+                  this.skillsOpen = false;
+                }}
+                @native-skills-close=${() => {
                   this.skillsOpen = false;
                 }}
               ></native-skills-picker>`
