@@ -15,9 +15,9 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const scripts = path.dirname(fileURLToPath(import.meta.url));
-const COMMIT = 'a'.repeat(40);
 
-// The real script runs; only eas (read-only build:view) and keys-run (the publisher) are stubbed.
+// The real script runs against a real git remote; only eas (read-only build:view) and keys-run
+// (the publisher) are stubbed.
 function fixture(t) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'companion-apk-release-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -25,6 +25,28 @@ function fixture(t) {
   const bin = path.join(root, 'bin');
   mkdirSync(bin);
   cpSync(scripts, path.join(app, 'scripts/release'), { recursive: true });
+  const remote = path.join(root, 'remote');
+  const git = (...args) =>
+    spawnSync(
+      'git',
+      ['-C', remote, '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args],
+      {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: 'T',
+          GIT_AUTHOR_EMAIL: 't@example.invalid',
+          GIT_COMMITTER_NAME: 'T',
+          GIT_COMMITTER_EMAIL: 't@example.invalid',
+        },
+      },
+    ).stdout.trim();
+  mkdirSync(remote);
+  git('init', '-q');
+  git('commit', '-q', '--allow-empty', '-m', 'built');
+  const commit = git('rev-parse', 'HEAD');
+  git('commit', '-q', '--allow-empty', '-m', 'later');
+  const later = git('rev-parse', 'HEAD');
   const log = path.join(root, 'calls.jsonl');
   const artifact = path.join(root, 'eas-artifact.apk');
   writeFileSync(artifact, 'eas-apk-bytes');
@@ -47,7 +69,7 @@ if(name==='eas')console.log(process.env.APK_TEST_BUILD);
       platform: 'ANDROID',
       buildProfile: 'production_apk',
       appVersion: '0.42.1',
-      gitCommitHash: COMMIT,
+      gitCommitHash: commit,
       artifacts: { buildUrl: `file://${artifact}` },
       ...overrides,
     });
@@ -58,6 +80,7 @@ if(name==='eas')console.log(process.env.APK_TEST_BUILD);
       KEYS_RUN_BIN: path.join(bin, 'keys-run'),
       APK_TEST_LOG: log,
       APK_TEST_BUILD: build(buildOverrides),
+      COMPANION_GIT_REMOTE: remote,
     };
     delete env.NODE_TEST_CONTEXT;
     delete env.COMPANION_GITHUB_REPO;
@@ -74,7 +97,7 @@ if(name==='eas')console.log(process.env.APK_TEST_BUILD);
           .split('\n')
           .map((line) => JSON.parse(line))
       : [];
-  return { root, run, calls };
+  return { root, run, calls, git, commit, later };
 }
 
 test('dry run takes the tag and target from the EAS build and only reads EAS', (t) => {
@@ -83,11 +106,11 @@ test('dry run takes the tag and target from the EAS build and only reads EAS', (
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /DRY RUN/);
   assert.match(result.stdout, /Tag: companion-v0\.42\.1\n/);
-  assert.match(result.stdout, new RegExp(`Target: ${COMMIT}\\n`));
+  assert.match(result.stdout, new RegExp(`Target: ${f.commit}\\n`));
   assert.match(
     result.stdout,
     new RegExp(
-      `keys-run GH_TOKEN=GITHUB_TOKEN_DEEEED -- gh release create companion-v0\\.42\\.1 .*farmslot-companion\\.apk --repo deeeed/farmslot --target ${COMMIT}`,
+      `keys-run GH_TOKEN=GITHUB_TOKEN_DEEEED -- gh release create companion-v0\\.42\\.1 .*farmslot-companion\\.apk --repo deeeed/farmslot --target ${f.commit}`,
     ),
   );
   assert.doesNotMatch(result.stdout, /--prerelease/);
@@ -113,18 +136,11 @@ test('flags override tag, title, and notes; preview publishes a prerelease', (t)
   assert.match(defaults.stdout, /Tag: companion-v0\.42\.1-preview\n/);
 });
 
-test('rejects bad sources and flags before calling any tool', (t) => {
+test('rejects bad flags before calling any tool', (t) => {
   const f = fixture(t);
-  const apk = path.join(f.root, 'local.apk');
-  const aab = path.join(f.root, 'build.aab');
-  writeFileSync(apk, 'apk');
-  writeFileSync(aab, 'bundle');
   const cases = [
-    [[], /exactly one of --build-id/],
-    [['--build-id', 'b', '--apk', apk], /exactly one of --build-id/],
-    [['--apk', path.join(f.root, 'nope.apk'), '--tag', 'x', '--target', COMMIT], /APK not found/],
-    [['--apk', aab, '--tag', 'x', '--target', COMMIT, '--execute'], /must point to a \.apk file/],
-    [['--apk', apk, '--execute'], /--apk needs --tag and --target/],
+    [[], /--build-id <eas-build-id> is required/],
+    [['--apk', 'app.apk', '--execute'], /unknown option '--apk'/],
     [['--build-id', 'b', '--target', 'abc123'], /full 40-character commit SHA/],
     [['--build-id', 'b', '--variant', 'development'], /unsupported variant 'development'/],
     [['--bogus'], /unknown option '--bogus'/],
@@ -172,30 +188,29 @@ test('execute with --build-id downloads that build and tags its commit', (t) => 
     'create',
     'companion-v0.42.1',
   ]);
-  assert.equal(release.args[release.args.indexOf('--target') + 1], COMMIT);
+  assert.equal(release.args[release.args.indexOf('--target') + 1], f.commit);
 });
 
-test('execute with --apk uploads the local file under the given tag and target', (t) => {
+test('refuses a tag that already points at another commit', (t) => {
   const f = fixture(t);
-  const local = path.join(f.root, 'app-release.apk');
-  writeFileSync(local, 'local-apk-bytes');
-  const result = f.run([
-    '--apk',
-    local,
-    '--tag',
-    'companion-v1.2.3',
-    '--target',
-    COMMIT,
-    '--execute',
-  ]);
-  assert.equal(result.status, 0, result.stderr);
-  const calls = f.calls();
-  assert.deepEqual(
-    calls.map((call) => call.bin),
-    ['keys-run'],
-  );
-  assert.equal(calls[0].assetName, 'farmslot-companion.apk');
-  assert.equal(calls[0].assetBytes, 'local-apk-bytes');
-  assert.equal(calls[0].args[5], 'companion-v1.2.3');
-  assert.equal(calls[0].args[calls[0].args.indexOf('--target') + 1], COMMIT);
+  f.git('tag', 'companion-v0.42.1', f.later);
+  const result = f.run(['--build-id', 'b', '--execute']);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, new RegExp(`tag companion-v0\\.42\\.1 already points at ${f.later}`));
+  assert.ok(f.calls().every((call) => call.bin === 'eas'));
+});
+
+test('reuses a tag, lightweight or annotated, that already points at the build commit', (t) => {
+  const f = fixture(t);
+  f.git('tag', 'companion-v0.42.1', f.commit);
+  f.git('tag', '-a', '-m', 'annotated', 'companion-v0.42.1-preview', f.commit);
+  assert.equal(f.run(['--build-id', 'b']).status, 0);
+  const preview = f.run(['--build-id', 'b', '--variant', 'preview'], {
+    buildProfile: 'preview_apk',
+  });
+  assert.equal(preview.status, 0, preview.stderr);
+  f.git('tag', '-a', '-m', 'annotated', 'companion-v0.42.2', f.later);
+  const moved = f.run(['--build-id', 'b'], { appVersion: '0.42.2' });
+  assert.equal(moved.status, 1);
+  assert.match(moved.stderr, /already points at/);
 });

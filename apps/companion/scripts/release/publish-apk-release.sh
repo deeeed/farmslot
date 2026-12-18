@@ -12,9 +12,9 @@ else
 fi
 KEYS_RUN_BIN="${KEYS_RUN_BIN:-${HOME}/.local/bin/keys-run}"
 GITHUB_REPO="${COMPANION_GITHUB_REPO:-deeeed/farmslot}"
+GIT_REMOTE="${COMPANION_GIT_REMOTE:-https://github.com/${GITHUB_REPO}.git}"
 INSTALL_DOCS_URL="https://farmslot.io/docs/products/mobile-companion#install"
 BUILD_ID=""
-APK_PATH=""
 VARIANT="production"
 TAG=""
 TARGET=""
@@ -24,20 +24,18 @@ EXECUTE=0
 
 usage() {
   cat <<USAGE
-Usage: bash scripts/release/publish-apk-release.sh (--build-id <id> | --apk <path> --tag <tag> --target <sha>) [options]
+Usage: bash scripts/release/publish-apk-release.sh --build-id <id> [options]
 
-Publish a Companion Android APK as a GitHub Release asset.
+Publish one finished EAS <variant>_apk build as a Companion GitHub Release asset.
+The build is read with eas build:view, also on dry runs: its appVersion sets the default tag and
+its gitCommitHash is the release target. An existing tag at another commit is refused.
 Dry-run by default. Add --execute to download the APK and create the release.
 
-Sources (exactly one):
-  --build-id <id>        Finished EAS <variant>_apk build. Its appVersion sets the default tag and
-                         its gitCommitHash is the release target. Read with eas build:view, also on dry runs.
-  --apk <path>           Local .apk. Needs an explicit --tag and --target.
-
 Options:
+  --build-id <id>        EAS build to publish (required)
   --variant preview|production (default: production)
   --tag <tag>            Release tag (default with --build-id: companion-v<appVersion>, -preview suffix for preview)
-  --target <sha>         Full commit SHA the APK was built from (must match the build with --build-id)
+  --target <sha>         Expected build commit; refused when it differs from the build's gitCommitHash
   --title <title>        Release title
   --notes <text>         Release notes
   --execute              Actually download the build and create the GitHub Release
@@ -48,6 +46,7 @@ Environment:
   EAS_CLI_BIN            Optional EAS CLI binary override
   KEYS_RUN_BIN           keys-run path (default: ~/.local/bin/keys-run)
   COMPANION_GITHUB_REPO  Release repository (default: deeeed/farmslot)
+  COMPANION_GIT_REMOTE   Remote checked for an existing tag (default: https://github.com/<repo>.git)
 USAGE
 }
 
@@ -60,8 +59,6 @@ while [[ "$#" -gt 0 ]]; do
   case "$1" in
     --build-id) BUILD_ID="${2:-}"; shift 2 ;;
     --build-id=*) BUILD_ID="${1#*=}"; shift ;;
-    --apk) APK_PATH="${2:-}"; shift 2 ;;
-    --apk=*) APK_PATH="${1#*=}"; shift ;;
     --variant) VARIANT="${2:-}"; shift 2 ;;
     --variant=*) VARIANT="${1#*=}"; shift ;;
     --tag) TAG="${2:-}"; shift 2 ;;
@@ -88,18 +85,9 @@ case "${VARIANT}" in
 esac
 EAS_PROFILE="${VARIANT}_apk"
 
-if [[ -n "${BUILD_ID}" && -n "${APK_PATH}" ]] || [[ -z "${BUILD_ID}" && -z "${APK_PATH}" ]]; then
-  fail "pass exactly one of --build-id <eas-build-id> or --apk <path>."
-fi
+[[ -n "${BUILD_ID}" ]] || fail "--build-id <eas-build-id> is required (see eas build:list --platform android --build-profile ${EAS_PROFILE})."
 if [[ -n "${TARGET}" && ! "${TARGET}" =~ ^[0-9a-f]{40}$ ]]; then
   fail "--target must be a full 40-character commit SHA: ${TARGET}"
-fi
-if [[ -n "${APK_PATH}" ]]; then
-  [[ "${APK_PATH}" == *.apk ]] || fail "--apk must point to a .apk file: ${APK_PATH}"
-  [[ -f "${APK_PATH}" ]] || fail "APK not found: ${APK_PATH}"
-  [[ -n "${TAG}" && -n "${TARGET}" ]] || fail "--apk needs --tag and --target so the release names the APK's real version and commit."
-  APK_PATH="$(cd "$(dirname "${APK_PATH}")" && pwd)/$(basename "${APK_PATH}")"
-  VERSION="${TAG#companion-v}"
 fi
 
 print_command() {
@@ -119,36 +107,47 @@ run_cmd() {
 }
 
 cd "${APP_DIR}"
-if [[ -n "${BUILD_ID}" ]]; then
-  # Read-only lookup, also on dry runs, so the plan shows the build's real version and commit.
-  view_cmd=(env APP_VARIANT="${VARIANT}" NODE_ENV="${VARIANT}" "${EAS_CLI_CMD[@]}" build:view "${BUILD_ID}" --json)
-  printf '[apk-release] '
-  print_command "${view_cmd[@]}"
-  BUILD_FIELDS="$("${view_cmd[@]}" | node -e '
-    let raw = "";
-    process.stdin.on("data", (chunk) => (raw += chunk)).on("end", () => {
-      const [profile, target] = process.argv.slice(1);
-      const b = JSON.parse(raw);
-      const url = b?.artifacts?.buildUrl ?? "";
-      const problems = [];
-      if (b?.status !== "FINISHED") problems.push(`status ${b?.status} is not FINISHED`);
-      if (b?.platform !== "ANDROID") problems.push(`platform ${b?.platform} is not ANDROID`);
-      if (b?.buildProfile !== profile) problems.push(`profile ${b?.buildProfile} is not ${profile}`);
-      if (!/\.apk$/i.test(url ? new URL(url).pathname : "")) problems.push("artifact is not an .apk");
-      if (!b?.appVersion) problems.push("appVersion is missing");
-      if (!/^[0-9a-f]{40}$/.test(b?.gitCommitHash ?? "")) problems.push("gitCommitHash is missing");
-      if (target && b?.gitCommitHash !== target) problems.push(`--target ${target} differs from the build commit ${b?.gitCommitHash}`);
-      if (problems.length) {
-        console.error(`ERROR: EAS build ${b?.id} cannot be published: ${problems.join("; ")}.`);
-        process.exit(1);
-      }
-      process.stdout.write([b.appVersion, b.gitCommitHash, url].join("\n"));
-    });
-  ' "${EAS_PROFILE}" "${TARGET}")"
-  { read -r VERSION; read -r TARGET; read -r APK_URL; } <<<"${BUILD_FIELDS}"
-fi
+# Read-only lookup, also on dry runs, so the plan shows the build's real version and commit.
+view_cmd=(env APP_VARIANT="${VARIANT}" NODE_ENV="${VARIANT}" "${EAS_CLI_CMD[@]}" build:view "${BUILD_ID}" --json)
+printf '[apk-release] '
+print_command "${view_cmd[@]}"
+BUILD_JSON="$("${view_cmd[@]}")" || fail "eas build:view ${BUILD_ID} failed; check the EAS login and build ID."
+BUILD_FIELDS="$(node -e '
+  const [raw, profile, target] = process.argv.slice(1);
+  let b;
+  try {
+    b = JSON.parse(raw);
+  } catch {
+    console.error("ERROR: eas build:view returned no build JSON.");
+    process.exit(1);
+  }
+  const url = b?.artifacts?.buildUrl ?? "";
+  const problems = [];
+  if (b?.status !== "FINISHED") problems.push(`status ${b?.status} is not FINISHED`);
+  if (b?.platform !== "ANDROID") problems.push(`platform ${b?.platform} is not ANDROID`);
+  if (b?.buildProfile !== profile) problems.push(`profile ${b?.buildProfile} is not ${profile}`);
+  if (!/\.apk$/i.test(url ? new URL(url).pathname : "")) problems.push("artifact is not an .apk");
+  if (!b?.appVersion) problems.push("appVersion is missing");
+  if (!/^[0-9a-f]{40}$/.test(b?.gitCommitHash ?? "")) problems.push("gitCommitHash is missing");
+  if (target && b?.gitCommitHash !== target) problems.push(`--target ${target} differs from the build commit ${b?.gitCommitHash}`);
+  if (problems.length) {
+    console.error(`ERROR: EAS build ${b?.id} cannot be published: ${problems.join("; ")}.`);
+    process.exit(1);
+  }
+  process.stdout.write([b.appVersion, b.gitCommitHash, url].join("\n"));
+  ' "${BUILD_JSON}" "${EAS_PROFILE}" "${TARGET}")"
+{ read -r VERSION; read -r TARGET; read -r APK_URL; } <<<"${BUILD_FIELDS}"
 
 TAG="${TAG:-companion-v${VERSION}${TAG_SUFFIX}}"
+# gh release create only uses --target for a new tag, so an existing tag must already point at the build.
+printf '[apk-release] '
+print_command git ls-remote --tags "${GIT_REMOTE}" "refs/tags/${TAG}" "refs/tags/${TAG}^{}"
+TAG_REFS="$(git ls-remote --tags "${GIT_REMOTE}" "refs/tags/${TAG}" "refs/tags/${TAG}^{}")" \
+  || fail "could not read tags from ${GIT_REMOTE}."
+TAG_COMMIT="$(awk '$2 ~ /\^\{\}$/ { peeled = $1 } !($2 ~ /\^\{\}$/) { plain = $1 } END { print (peeled != "" ? peeled : plain) }' <<<"${TAG_REFS}")"
+if [[ -n "${TAG_COMMIT}" && "${TAG_COMMIT}" != "${TARGET}" ]]; then
+  fail "tag ${TAG} already points at ${TAG_COMMIT}, not the build commit ${TARGET}."
+fi
 TITLE="${TITLE:-Farmslot Companion ${VERSION} (Android ${VARIANT} APK)}"
 NOTES="${NOTES:-Android ${VARIANT} APK for Farmslot Companion ${VERSION}, built from ${TARGET}. Download ${ASSET_NAME}, allow installs from your browser, then pair from Command Center. Install guide: ${INSTALL_DOCS_URL}}"
 
@@ -169,11 +168,7 @@ else
   echo "[apk-release] DRY RUN; add --execute to download the APK and create the release."
 fi
 
-if [[ -n "${APK_PATH}" ]]; then
-  run_cmd cp "${APK_PATH}" "${STAGED_APK}"
-else
-  run_cmd curl -fsSL -o "${STAGED_APK}" "${APK_URL}"
-fi
+run_cmd curl -fsSL -o "${STAGED_APK}" "${APK_URL}"
 
 release_args=(gh release create "${TAG}" "${STAGED_APK}" --repo "${GITHUB_REPO}" --target "${TARGET}" --title "${TITLE}" --notes "${NOTES}")
 if [[ "${VARIANT}" == "preview" ]]; then

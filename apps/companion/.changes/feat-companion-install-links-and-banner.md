@@ -1,2 +1,2 @@
-- Add `scripts/release/publish-apk-release.sh` to publish an exact EAS APK build (or a local APK with an explicit tag and commit) as a `companion-v*` GitHub Release asset (`farmslot-companion.apk`), dry-run by default.
+- Add `scripts/release/publish-apk-release.sh` to publish an exact EAS APK build as a `companion-v*` GitHub Release asset (`farmslot-companion.apk`) tagged at the build's commit, dry-run by default.
 - Document Companion download options in the README: GitHub Releases APK, Google Play testing, and TestFlight access.

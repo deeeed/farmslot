@@ -349,18 +349,19 @@ wrappers are dry-run by default and require `--execute` before mutating EAS.
 ### Publish an APK GitHub Release
 
 ```bash
-yarn build:android:production-apk                                    # or build:android:preview-apk
+yarn build:android:production-apk                                              # note the EAS build ID
 bash scripts/release/publish-apk-release.sh --build-id <eas-build-id>            # dry-run plan
 bash scripts/release/publish-apk-release.sh --build-id <eas-build-id> --execute
-bash scripts/release/publish-apk-release.sh --apk ./app.apk --tag companion-v<version> --target <commit-sha> --execute
+yarn build:android:preview-apk
+bash scripts/release/publish-apk-release.sh --variant preview --build-id <eas-build-id> --execute
 ```
 
-With `--build-id`, the script reads that EAS build (also on dry runs) and refuses it unless it is a
-finished `<variant>_apk` Android build with an `.apk` artifact. The build's `appVersion` sets the tag
-(`companion-v<appVersion>`, `-preview` suffix and prerelease for preview) and its `gitCommitHash`
-becomes the release target. A local `--apk` needs an explicit `--tag` and `--target`. The asset is
-uploaded as `farmslot-companion.apk` (`farmslot-companion-preview.apk` for preview) through
-`keys-run GH_TOKEN=GITHUB_TOKEN_DEEEED -- gh release create`.
+The script reads that EAS build (also on dry runs) and refuses it unless it is a finished
+`<variant>_apk` Android build with an `.apk` artifact, a version and a commit. The build's
+`appVersion` sets the tag (`companion-v<appVersion>`, `-preview` suffix and prerelease for preview)
+and its `gitCommitHash` becomes the release target. A tag that already exists at another commit is
+refused. The asset is uploaded as `farmslot-companion.apk` (`farmslot-companion-preview.apk` for
+preview) through `keys-run GH_TOKEN=GITHUB_TOKEN_DEEEED -- gh release create`.
 
 Do not publish a production update/build/submit without confirming the gateway
 URL, app variant, store metadata, and review evidence for the build being shipped.
