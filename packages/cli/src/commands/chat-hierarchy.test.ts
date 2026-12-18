@@ -14,6 +14,7 @@ const LEAD = 'aaaaaaaa-1111-4111-8111-111111111111';
 const LANE = 'aaaaaaaa-2222-4222-8222-222222222222';
 const REMOTE = 'bbbbbbbb-3333-4333-8333-333333333333';
 const CHILD = 'cccccccc-4444-4444-8444-444444444444';
+const CLOSED_LANE = 'dddddddd-5555-4555-8555-555555555555';
 
 function session(id: string, overrides: Partial<NativeSessionInfo> = {}): NativeSessionInfo {
   return {
@@ -48,6 +49,7 @@ function session(id: string, overrides: Partial<NativeSessionInfo> = {}): Native
 const INVENTORY = [
   session(LEAD, { name: 'lead' }),
   session(LANE, { name: 'lane' }),
+  session(CLOSED_LANE, { name: 'lane', state: 'closed' }),
   session(REMOTE, { name: 'lead', executionNodeId: 'macwork' }),
 ];
 
@@ -101,7 +103,7 @@ test('env inheritance stays unlinked when this gateway does not list the parent'
   assert.deepEqual(await chatHierarchy(client, {}, crossNode), {});
 });
 
-test('explicit --parent overrides env and resolves name, prefix, and --parent-node', async () => {
+test('explicit --parent overrides env and resolves name (active over closed), prefix, and --parent-node', async () => {
   const { client, calls } = gateway();
   assert.deepEqual(await chatHierarchy(client, { parent: 'lane' }, NATIVE_ENV), {
     hierarchy: { parentSessionId: LANE, parentExecutionNodeId: 'local', spawnedBy: 'cli' },

@@ -61,7 +61,6 @@ async function resolveExplicitParent(
     const parent = resolveChatTarget(inventory.sessions, target, {
       executionNodeId: parentNode,
       unavailableExecutionNodes: inventory.unavailableExecutionNodes,
-      preferActive: false,
     });
     return { sessionId: parent.id, executionNodeId: parent.executionNodeId };
   } catch (err) {
