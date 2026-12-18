@@ -308,6 +308,7 @@ export function useBottomSheetGestures({
     if (!visible || dismissible) return;
     cancelAnimation(sv.translateY);
     cancelAnimation(sv.backdropProgress);
+    cancelAnimation(sv.sheetHeightSV);
     sv.dismissingSV.value = 0;
     sv.headerDragActiveSV.value = 0;
     sv.bodyDragActiveSV.value = 0;
@@ -315,7 +316,14 @@ export function useBottomSheetGestures({
     sv.backdropProgress.value = reducedMotion
       ? 1
       : withTiming(1, { duration: BOTTOM_SHEET_TIMING_DURATION_MS });
-  }, [dismissible, reducedMotion, sv, visible]);
+    if (hasDetents) {
+      const savedIndex = Math.min(Math.max(0, sv.currentDetentSV.value), detentHeights.length - 1);
+      const targetHeight = detentHeights[savedIndex] ?? initialHeight;
+      sv.sheetHeightSV.value = reducedMotion
+        ? targetHeight
+        : withSpring(targetHeight, BOTTOM_SHEET_SPRING_CONFIG);
+    }
+  }, [detentHeights, dismissible, hasDetents, initialHeight, reducedMotion, sv, visible]);
 
   useSheetVisibilityMotion(sv, {
     visible,

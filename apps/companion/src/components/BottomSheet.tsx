@@ -308,8 +308,8 @@ export function BottomSheet(props: BottomSheetProps) {
     detentHeights.length >= 2
       ? Math.min(props.initialDetentIndex ?? 1, detentHeights.length - 1)
       : 0;
-  const bodyDragEnabled =
-    dismissible && (Boolean(props.enableBodyDrag) || registeredScrollables > 0);
+  const mountBodyGesture = Boolean(props.enableBodyDrag) || registeredScrollables > 0;
+  const bodyDragEnabled = dismissible && mountBodyGesture;
   const gestures = useBottomSheetGestures({
     visible,
     dismissible,
@@ -394,7 +394,7 @@ export function BottomSheet(props: BottomSheetProps) {
         ]}
         headerPanGesture={gestures.headerPanGesture}
         bodyPanGesture={gestures.bodyPanGesture}
-        bodyDragEnabled={bodyDragEnabled}
+        bodyDragEnabled={mountBodyGesture}
         scrollContextValue={scrollContextValue}
         showGrabber={props.showGrabber ?? true}
         grabberRowStyle={props.grabberRowStyle}
