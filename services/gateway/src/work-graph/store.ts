@@ -214,7 +214,10 @@ async function persistNow(snapshot: WorkGraphRecord): Promise<void> {
 /** Drops a graph after in-flight writes settle, so no queued persist can recreate its file. */
 async function removeGraphRecord(graphId: string): Promise<void> {
   const file = graphFile(graphId);
-  await persistChain.catch(() => undefined);
+  // An earlier failed write is that write's caller's error; the delete still proceeds.
+  await persistChain.then(undefined, (error: unknown) =>
+    console.warn(`[work-graph] earlier write before deleting ${graphId} failed:`, error),
+  );
   await rm(file, { force: true });
   graphs.delete(graphId);
   publishPlanningResources('work-graphs', graphId);
