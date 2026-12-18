@@ -21,6 +21,7 @@ export class CapabilityResourceChanges {
     if (fingerprint === this.previous) return;
     this.previous = fingerprint;
     this.catalogChanged();
+    this.revisions.advance({ family: 'capability-claims' });
     const slots = new Map<string, unknown[]>();
     const capabilities = new Map<string, unknown[]>();
     const add = (groups: Map<string, unknown[]>, id: string, value: unknown) => {
@@ -62,7 +63,6 @@ export class CapabilityResourceChanges {
 
   catalogChanged(): void {
     this.revisions.advance({ family: 'capabilities' });
-    this.revisions.advance({ family: 'capability-claims' });
   }
 }
 

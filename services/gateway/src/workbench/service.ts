@@ -17,7 +17,7 @@ import { GatewayMethodError } from '../core/method-error.js';
 import { loadFleetStatus } from '../fleet/state.js';
 import { copilotStatus } from '../methods/copilot-runtime.js';
 import { tmuxWorkerObservedList } from '../methods/tmux-workers.js';
-import { sessionLinks } from '../native-control/session-links.js';
+import { sessionLinks, sessionLinksRevision } from '../native-control/session-links.js';
 import { getActivePRMonitoringService } from '../pr-monitoring/service.js';
 import { resourceRevisions } from '../resources/revisions.js';
 import { getAllRuns, getRunWithArchived } from '../runs/store.js';
@@ -86,11 +86,13 @@ function defaultRevision(): string {
     { family: 'slots', scope: 'farm' },
     { family: 'workers', scope: 'farm' },
     { family: 'capabilities' },
+    { family: 'capability-claims' },
+    { family: 'copilot', ownerId: 'gateway-copilot' },
     { family: 'pr-automation', scope: 'farm' },
     { family: 'planning', collection: 'work-graphs' },
     { family: 'workbench', scope: 'list' },
   ]);
-  return `${sample.epoch}:${sample.dependencies.map((d) => d.revision).join('.')}`;
+  return `${sample.epoch}:${sample.dependencies.map((d) => d.revision).join('.')}:${sessionLinksRevision()}`;
 }
 
 async function readCapabilitySnapshotSafe(): Promise<RuntimeCapabilityStoreSnapshot> {

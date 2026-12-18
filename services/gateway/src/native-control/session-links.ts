@@ -24,7 +24,6 @@ import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { isGatewayTestProcess, isolatedTestPath } from '../core/isolated-test-path.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { dropPush } from '../methods/clip.js';
-import { resourceRevisions } from '../resources/revisions.js';
 import { isStandaloneAdmin, nativeRouteOwner } from '../security/native-standalone.js';
 import { observeWorkGraphSessionState } from '../work-graph/session-nodes.js';
 
@@ -43,6 +42,11 @@ interface SessionLinksRuntime {
 
 let runtime: SessionLinksRuntime | undefined;
 let dirOverride: string | undefined;
+let sessionLinksVersion = 0;
+
+export function sessionLinksRevision(): number {
+  return sessionLinksVersion;
+}
 
 function resolveDir(): string {
   if (dirOverride) return dirOverride;
@@ -85,7 +89,7 @@ export function saveSessionLinks(record: SessionLinksRecord): void {
   const { store, index } = sessionLinks();
   store.put(record);
   index?.upsert(record);
-  resourceRevisions.advance({ family: 'workbench', scope: 'list' });
+  sessionLinksVersion += 1;
 }
 
 /** First writer wins, so an idempotent ensure or resume keeps the original parent and links. */
