@@ -13,7 +13,7 @@ import { promisify } from 'node:util';
 import { freePort } from './isolated-stack.mts';
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const walk =
+export const walk =
   "const walk=r=>[...r.querySelectorAll('*')].flatMap(e=>e.shadowRoot?[e,...walk(e.shadowRoot)]:[e]);const all=walk(document);";
 
 export async function startProofBrowser(options: {
