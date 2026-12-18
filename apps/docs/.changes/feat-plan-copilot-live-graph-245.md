@@ -1,0 +1,1 @@
+- Gateway API reference lists `workGraph.goal.configure` and `workGraph.goal.activate` and the session-node fields on `workGraph.addNode`, `workGraph.updateNode` and `workGraph.list`.

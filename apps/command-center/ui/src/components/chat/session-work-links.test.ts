@@ -127,7 +127,9 @@ test('the session header mounts the linked-work bar for chats but not worker pan
   };
   const header = renderNativeSessionHeader(context);
   assert.match(litText(header), /<native-linked-work-bar/);
-  assert.deepEqual(litBindings(header, '.session='), [session]);
+  assert.match(litText(header), /<native-session-cockpit-chips/);
+  // The Live Plan / Skills chips and the linked-work bar both bind the session.
+  assert.deepEqual(litBindings(header, '.session='), [session, session]);
   const worker: NativeWorkerViewTarget = {
     runId: 'run-1',
     contextId: 'ctx-1',
@@ -146,6 +148,7 @@ test('the session header mounts the linked-work bar for chats but not worker pan
     worker,
   });
   assert.doesNotMatch(litText(workerHeader), /native-linked-work-bar/);
+  assert.doesNotMatch(litText(workerHeader), /native-session-cockpit-chips/);
 });
 
 function makeHost() {

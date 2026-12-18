@@ -55,18 +55,31 @@ async function freshStores() {
   await queue.resetDispatchQueueForTests();
   backlog.initBacklogStore(() => {});
   let created = 0;
-  queue.initDispatchQueue(
-    () => {},
-    async () => {
-      created += 1;
-    },
-  );
+  // No background dispatcher: rows are admitted only through the cap hook below, so a
+  // scheduled dispatch pass cannot claim rows mid-test. Tests that drive the real loop
+  // call `startDispatcher` once every remaining row is held.
+  const startDispatcher = () =>
+    queue.initDispatchQueue(
+      () => {},
+      async () => {
+        created += 1;
+      },
+    );
   workGraph.initWorkGraphStore(() => {});
   await queue.loadQueue();
   await backlog.loadBacklog();
   await workGraph.loadWorkGraphs();
   await runs.loadAllRuns();
-  return { backlog, queue, caps, runs, workGraph, goal, createdRuns: () => created };
+  return {
+    backlog,
+    queue,
+    caps,
+    runs,
+    workGraph,
+    goal,
+    startDispatcher,
+    createdRuns: () => created,
+  };
 }
 
 type Stores = Awaited<ReturnType<typeof freshStores>>;
@@ -153,6 +166,7 @@ test('an active goal multiplexes a 3-node batch over a 2-slot pool and frees slo
   assert.equal(first.length, 2, 'never more runs than maxConcurrentSlots');
 
   // The real dispatch loop honors the same hold before claiming anything.
+  stores.startDispatcher();
   await stores.queue.tryDispatchNext();
   assert.equal(stores.createdRuns(), 0);
   const held = stores.queue.getQueueSnapshot().find((row) => row.workGraphId === graphId)!;
@@ -213,6 +227,7 @@ test('spend cap stops an active goal and holds its remaining rows', async () => 
   assert.equal(policy.state, 'exhausted');
   assert.match(policy.exhaustedReason ?? '', /Spend cap reached/);
   assert.equal(dispatchAdmitted(stores, graphId).length, 0);
+  stores.startDispatcher();
   await stores.queue.tryDispatchNext();
   const held = stores.queue.getQueueSnapshot().find((row) => row.workGraphId === graphId)!;
   assert.match(held.waitingReason ?? '', /AFK goal stopped: Spend cap reached/);
