@@ -5,3 +5,4 @@
 - Run creation accepts exact commit and sealed local patch source selections: patches are validated, sealed under `patch-snapshots/<sha256>.patch` (0444) and stripped from every persisted record; patched locks have their own tree and lock digests and `containsLocalPatch`.
 - `dispatch.queue.add` and `dispatch.queue.update` refuse local patch selections; local patches that change dependency declarations or delete, rename or retype files are refused at admission; node materialization refuses patch sets larger than one node-link request.
 - Source-only eval harness catalog entries join the locked dependency closure, and a requested harness ref that differs from the locked source is refused before the hook runs.
+- Local patch admission reads touched paths from Git's own patch parser, so timestamped `diff -u` headers cannot hide a `project.json` or `farm-sources.json` change; a harness stored inside its own pack composes without a self-edge.

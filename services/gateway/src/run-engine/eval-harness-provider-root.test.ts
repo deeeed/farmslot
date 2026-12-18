@@ -134,6 +134,20 @@ test('a requested harness ref must name exactly what the run locked', (t) => {
   // The lock selected main: an experiment branch would record one ref and run another.
   assert.throws(() => materialize({ ref: 'experiment/provider' }), /does not match locked source/);
   assert.throws(() => materialize({ hash: 'c'.repeat(40) }), /does not match locked source/);
+  // An axis selector overrides a stale catalog default instead of failing on it.
+  const catalog = (default_ref: string) => ({
+    eval_harnesses: { 'provider-harness': { path: 'harness', source: 'pack', default_ref } },
+  });
+  const withCatalog = (axis: { ref?: string }, project: RawProjectJson) =>
+    withProjectSources({ project: 'demo', pack: lock.packBindings.demo, materialization }, () =>
+      materializeHarnessCommand(
+        { name: 'provider-harness', ...axis },
+        '/tmp/harness-source',
+        project,
+      ),
+    );
+  assert.ok(withCatalog({ ref: 'main' }, catalog('experiment/old')).harnessDir);
+  assert.throws(() => withCatalog({}, catalog('experiment/old')), /does not match locked source/);
 });
 
 test('a legacy catalog location keeps source as a label, never a locked binding', (t) => {

@@ -58,7 +58,11 @@ const PACK_PROJECT = {
   },
   recipe: { provider: { module: 'provider.mjs', root: { sourceId: 'provider', entry: '.' } } },
   // A source-only catalog entry: its harness joins the lock through this declaration alone.
-  eval_harnesses: { 'controlled-harness': { source: 'harness' } },
+  eval_harnesses: {
+    'controlled-harness': { source: 'harness' },
+    // A harness inside the pack itself: no pack -> pack edge may enter the closure.
+    'pack-harness': { source: 'pack', path: 'harness' },
+  },
 };
 const PATCH = [
   'diff --git a/provider.mjs b/provider.mjs',
@@ -69,6 +73,10 @@ const PATCH = [
   "+export const behavior = 'patched';",
   '',
 ].join('\n');
+
+/** A `diff -u` hunk whose headers end in tab-separated timestamps. */
+const TIMESTAMPED = (file: string, removed: string, added: string) =>
+  `--- a/${file}\t2026-12-18 10:00:00.000000000 +0000\n+++ b/${file}\t2026-12-18 10:01:00.000000000 +0000\n@@ -1 +1 @@\n${removed}\n${added}\n`;
 
 const scratch: string[] = [];
 after(async () => {
@@ -115,8 +123,10 @@ async function repository(files: Record<string, string>): Promise<string> {
       ...args,
     ]);
   await git('init', '-q', '-b', 'main');
-  for (const [file, content] of Object.entries(files))
+  for (const [file, content] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(root, file)), { recursive: true });
     await writeFile(path.join(root, file), content);
+  }
   await git('add', '.');
   await git('-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'fixture');
   return root;
@@ -138,7 +148,10 @@ class FixtureVolume implements SourceVolume {
 }
 
 async function fixture() {
-  const pack = await repository({ 'project.json': JSON.stringify(PACK_PROJECT) });
+  const pack = await repository({
+    'project.json': JSON.stringify(PACK_PROJECT),
+    'harness/package.json': JSON.stringify({ name: '@fixture/pack-harness' }),
+  });
   const provider = await repository({
     'provider.mjs': "export const behavior = 'stock';\n",
     'package.json': JSON.stringify({ name: '@fixture/provider', type: 'module' }),
@@ -373,6 +386,15 @@ test('ingress refuses mismatched digests, invalid payloads, missing bases and no
       `${PATCH}diff --git a/package.json b/package.json\ndeleted file mode 100644\n--- a/package.json\n+++ /dev/null\n@@ -1 +0,0 @@\n-{}\n`,
       /cannot delete/,
     ],
+    // Standard `diff -u` headers carry tab-separated timestamps after the path.
+    [
+      TIMESTAMPED('project.json', '-{}', '+{"switched":true}'),
+      /dependency declarations: project.json/,
+    ],
+    [
+      TIMESTAMPED('farm-sources.json', '-{}', '+{"schemaVersion":1,"dependencies":[]}'),
+      /dependency declarations: farm-sources.json/,
+    ],
   ] as const)
     await assert.rejects(
       authority.prepareRunSelections(
@@ -410,4 +432,15 @@ test('a source-only eval harness loads, joins the lock and binds at eval prepara
   );
   assert.equal(harness.sourceEnvironment?.FARMSLOT_SOURCE_LOCK_DIGEST, lock.digest);
   assert.match(harness.resolvedShaCommand ?? '', new RegExp(entry.commit));
+  // The same-pack harness composed without a self-edge and binds inside the pack tree.
+  const packEntry = lock.entries.find((value) => value.sourceId === 'pack')!;
+  assert.ok(!packEntry.dependencies.some((dependency) => dependency.sourceId === 'pack'));
+  const own = withProjectSources(
+    { project: 'demo', pack: { sourceId: 'pack', entry: '.' }, materialization },
+    () => materializeHarnessCommand({ name: 'pack-harness' }, '/unused', PACK_PROJECT),
+  );
+  assert.equal(
+    own.harnessDir,
+    resolveSourceBinding({ sourceId: 'pack', entry: 'harness' }, materialization).root,
+  );
 });

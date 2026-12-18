@@ -96,3 +96,37 @@ export async function sourcePatchedTreeDigest(
     await rm(staging, { recursive: true, force: true });
   }
 }
+
+/**
+ * The paths and structural operations Git itself parses from a patch (`git apply --numstat` and
+ * `--summary`, outside any repository). Header text such as `diff -u` timestamps never decides
+ * which file a patch touches.
+ */
+export async function sourcePatchChanges(
+  git: SourceGitStore,
+  content: string,
+): Promise<{ paths: string[]; operations: string[] }> {
+  const input = Buffer.from(content, 'utf8');
+  const scratch = await mkdtemp(path.join(os.tmpdir(), 'farm-source-patch-parse-'));
+  try {
+    const apply = (args: string[]) =>
+      git.command(
+        'git',
+        ['-c', 'core.hooksPath=/dev/null', '-C', scratch, 'apply', ...args],
+        input,
+      );
+    const numstat = (await apply(['--numstat', '-z', '-'])).toString('utf8');
+    const paths = numstat
+      .split('\0')
+      .map((token) => token.replace(/^(?:\d+|-)\t(?:\d+|-)\t/, ''))
+      .filter(Boolean);
+    const operations = (await apply(['--summary', '-']))
+      .toString('utf8')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+    return { paths, operations };
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}

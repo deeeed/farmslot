@@ -111,3 +111,24 @@ export function retainedProviderRoot(
 /** The package identity fields a retained provider declaration keeps. */
 export const providerPackageFields = ({ package: name, packageAliases }: ProviderDeclaration) =>
   packageAliases ? { package: name, packageAliases } : { package: name };
+
+/**
+ * A retained task refuses selectors that change its binding. Inside a locked run a `--library`
+ * that is not the task's own recorded library is a loose override and is refused as undeclared.
+ */
+export function taskBindingRefusal(
+  { resolveSourceBinding }: { resolveSourceBinding?: SourceBindingResolver },
+  flag: string,
+): ProjectBindingError {
+  if (resolveSourceBinding && flag === '--library')
+    return new ProjectBindingError(
+      'SOURCE_UNDECLARED',
+      'Locked execution cannot override libraries with loose checkout paths.',
+      "use the task's recorded library or a pushed branch source pin",
+    );
+  return new ProjectBindingError(
+    'TASK_BINDING_CHANGED',
+    `${flag} changes the retained task binding.`,
+    'use the recorded selection or initialize a separate task',
+  );
+}

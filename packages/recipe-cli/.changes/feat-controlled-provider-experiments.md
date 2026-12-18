@@ -1,2 +1,3 @@
 - A source-locked invocation (inherited `FARMSLOT_SOURCE_RECEIPT`/`FARMSLOT_SOURCE_LOCK_DIGEST`) refuses provider resolution without a verified source binding (`SOURCE_LOCK_REQUIRED`), refuses provider roots outside a declared source or the locked pack (`SOURCE_UNDECLARED`), refuses bindings from another lock (`SOURCE_DRIFT`), and ignores `*_PACKAGE_ROOT` variables.
 - Task-bound `recipe run`/`call` inside a source-locked run reopens its declared source provider through the verified binding instead of failing with `SOURCE_LOCK_REQUIRED`.
+- A locked retained task accepts `--library` naming its own recorded library and refuses any other library override with `SOURCE_UNDECLARED`.

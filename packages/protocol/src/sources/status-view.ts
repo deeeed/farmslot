@@ -87,12 +87,33 @@ export interface SourceIntendedResolvedView {
   containsLocalPatch: boolean;
   /** `pending` until a lock or resolution exists; `drift` whenever any fact disagrees. */
   state: 'pending' | 'match' | 'drift';
-  /** Node execution: `verified` once a clean receipt attests the resolved lock. */
+  /**
+   * `verified` once a clean receipt from the execution node attests the resolved lock. The
+   * gateway's own planning receipt never counts: it proves nothing about the execution node.
+   */
   execution: 'pending' | 'verified';
   drift: string[];
 }
 
 const shortDigest = (value?: string) => (value ?? 'none').slice(0, 12);
+
+/** The node ID of the gateway's planning materializations in `sources.status`. */
+const GATEWAY_SOURCE_NODE_ID = 'gateway';
+
+function executionVerified(
+  resolved: SourceIntendedResolvedView['resolved'],
+  receipts: SourceStatusRowView['materializations'],
+  executionNodeId: string | undefined,
+): boolean {
+  return receipts.some(
+    (receipt) =>
+      !!resolved?.lockDigest &&
+      receipt.lockDigest === resolved.lockDigest &&
+      receipt.nodeId !== GATEWAY_SOURCE_NODE_ID &&
+      (!executionNodeId || receipt.nodeId === executionNodeId) &&
+      !receipt.drift.length,
+  );
+}
 
 /** Node receipts for the resolved lock must attest its exact commit, tree and patch. */
 function receiptDrift(
@@ -122,6 +143,7 @@ export function deriveSourceIntendedResolved(
   intent: SourceIntent,
   resolved: SourceIntendedResolvedView['resolved'],
   receipts: SourceStatusRowView['materializations'] = [],
+  executionNodeId?: string,
 ): SourceIntendedResolvedView {
   const short = shortDigest;
   const drift: string[] = [];
@@ -153,13 +175,7 @@ export function deriveSourceIntendedResolved(
     containsLocalPatch: Boolean(resolved?.patchSha256 ?? intent.patchSha256),
     state: drift.length ? 'drift' : resolved ? 'match' : 'pending',
     execution:
-      !drift.length &&
-      receipts.some(
-        (receipt) =>
-          !!resolved?.lockDigest &&
-          receipt.lockDigest === resolved.lockDigest &&
-          !receipt.drift.length,
-      )
+      !drift.length && executionVerified(resolved, receipts, executionNodeId)
         ? 'verified'
         : 'pending',
     drift,
@@ -373,6 +389,7 @@ function rowComparison(
     intent,
     resolvedSourceFacts(recorded, facts.resolution),
     row.materializations,
+    recorded?.context.nodeId,
   );
 }
 

@@ -80,14 +80,18 @@ export function materializeLockedHarness(
   const entry = evalHarnessSourceEntry(catalog)?.entry ?? (catalog?.path?.trim() || '.');
   const binding = resolveSourceBinding({ sourceId, entry }, sources.materialization);
   const locked = sources.materialization.lock.entries.find((item) => item.sourceId === sourceId)!;
-  for (const requested of [axis.ref, axis.hash, catalog?.default_ref]) {
-    const value = requested?.trim();
-    // Refuse before the hook runs: recording one ref while executing another is never allowed.
-    if (value && !lockedRefMatches(value, locked))
+  // Effective selectors only: axis hash and ref (both are recorded) override the catalog default.
+  const axisSelectors = [axis.hash, axis.ref]
+    .map((value) => value?.trim())
+    .filter((value): value is string => !!value);
+  const fallback = catalog?.default_ref?.trim();
+  const requested = axisSelectors.length ? axisSelectors : fallback ? [fallback] : [];
+  // Refuse before the hook runs: recording one ref while executing another is never allowed.
+  for (const value of requested)
+    if (!lockedRefMatches(value, locked))
       throw new Error(
         `Eval harness ref ${value} does not match locked source "${sourceId}" (${locked.effectiveRef} at ${locked.commit})`,
       );
-  }
   const executionRoot = sources.execution?.roots[sourceId];
   if (sources.execution && !executionRoot)
     throw new Error(`Eval harness source "${sourceId}" is not materialized on the execution node`);

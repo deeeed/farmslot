@@ -189,15 +189,6 @@ test('a planned local patch compares against its reported lock; execution waits 
   };
   original.resolutions[0] = { ...original.resolutions[0], ref: base, commit: base };
   original.runSource = { runId: 'planned', state: 'planned', lockDigest: lock.digest };
-  original.nodes = [];
-  const view = deriveSourceStatusView(original, { params: { runId: 'planned' }, actions: [] });
-  const planned = view.rows[0].comparison;
-  assert.equal(planned.state, 'match', planned.drift.join('; '));
-  assert.equal(planned.resolved?.lockDigest, lock.digest);
-  assert.equal(planned.resolved?.patchSha256, patchSha256);
-  assert.equal(planned.execution, 'pending');
-
-  // A clean receipt for that lock verifies execution; a receipt with another patch is drift.
   const receipt = {
     lockDigest: lock.digest,
     sources: [
@@ -212,12 +203,31 @@ test('a planned local patch compares against its reported lock; execution waits 
     verifiedAt: '2026-12-18T00:01:00Z',
     drift: [],
   };
+  // Planning materializes the lock on the gateway first; that receipt proves nothing about
+  // the execution node, so execution stays pending.
+  original.nodes = [{ nodeId: 'gateway', materializations: [structuredClone(receipt)] }];
+  const view = deriveSourceStatusView(original, { params: { runId: 'planned' }, actions: [] });
+  const planned = view.rows[0].comparison;
+  assert.equal(planned.state, 'match', planned.drift.join('; '));
+  assert.equal(planned.resolved?.lockDigest, lock.digest);
+  assert.equal(planned.resolved?.patchSha256, patchSha256);
+  assert.equal(planned.execution, 'pending');
+
+  // A clean receipt from the execution node verifies; one with another patch is drift.
   original.runSource = { ...original.runSource, state: 'locked' };
-  original.nodes = [{ nodeId: 'node-1', materializations: [receipt] }];
+  original.nodes.push({ nodeId: 'node-1', materializations: [receipt] });
   const verified = deriveSourceStatusView(original, { params: { runId: 'planned' }, actions: [] });
   assert.equal(verified.rows[0].comparison.execution, 'verified');
   receipt.sources[0].patchSha256 = '0'.repeat(64);
   const drifted = deriveSourceStatusView(original, { params: { runId: 'planned' }, actions: [] });
   assert.equal(drifted.rows[0].comparison.state, 'drift');
   assert.equal(drifted.rows[0].comparison.execution, 'pending');
+  // A lock bound to another execution node is not verified by node-1's receipt.
+  const elsewhere = deriveSourceIntendedResolved(
+    { selection: 'main' },
+    { commit: base, treeDigest: pin.patchTreeDigest, lockDigest: lock.digest },
+    [{ nodeId: 'node-1', lockDigest: lock.digest, commit: base, drift: [] }],
+    'node-2',
+  );
+  assert.equal(elsewhere.execution, 'pending');
 });

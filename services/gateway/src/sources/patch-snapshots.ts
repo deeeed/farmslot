@@ -21,6 +21,7 @@ import {
   type FetchedSource,
   SourceGitStore,
   SourceMaterializer,
+  sourcePatchChanges,
   sourcePatchedTreeDigest,
   SourcePatchSnapshots,
   sourceTreeIdentity,
@@ -82,17 +83,19 @@ export async function sealSourceSelections(
  * cannot change those declarations or delete, rename or retype paths (new files are fine); such
  * patches belong upstream.
  */
-export function assertPatchPreservesClosure(content: string): void {
-  const touched = [...content.matchAll(/^(?:---|\+\+\+) (?:[ab]\/)?(.+?)\s*$/gm)].map((m) => m[1]);
-  const declaration = touched.find(
+export async function assertPatchPreservesClosure(
+  git: SourceGitStore,
+  content: string,
+): Promise<void> {
+  // Paths come from Git's own parser, so header decorations cannot hide a protected file.
+  const { paths, operations } = await sourcePatchChanges(git, content);
+  if (!paths.length) throw new Error('Local patch names no file Git can apply');
+  const declaration = paths.find(
     (file) => file === 'farm-sources.json' || path.posix.basename(file) === 'project.json',
   );
   if (declaration)
     throw new Error(`Local patches cannot change source dependency declarations: ${declaration}`);
-  if (
-    /^\+\+\+ \/dev\/null\s*$/m.test(content) ||
-    /^(?:deleted file mode|rename (?:from|to)|old mode|new mode|copy (?:from|to)) /m.test(content)
-  )
+  if (operations.some((operation) => /^(?:delete mode|rename|copy|mode change) /.test(operation)))
     throw new Error('Local patches cannot delete, rename or change the mode of source files');
 }
 
@@ -107,7 +110,7 @@ export async function sealedSourcePatch(
   if (!base || base.refKind !== 'commit' || base.commit !== selection.baseCommit)
     throw new Error(`Local patch base is not an upstream commit: ${selection.sourceId}`);
   const content = await sourcePatchSnapshots(sourcesRoot).read(selection.patchSha256!);
-  assertPatchPreservesClosure(content);
+  await assertPatchPreservesClosure(git, content);
   return {
     baseCommit: base.commit,
     patchSha256: selection.patchSha256!,

@@ -63,6 +63,17 @@ test('a task-bound recipe command inside a locked run rebinds its admitted sourc
     JSON.stringify({ name: '@farmslot/cli', version: '1.0.0' }),
   );
   writeFile(path.join(dist, 'farmslot'), '#!/usr/bin/env node\n');
+  // A recorded recipe library, and a loose checkout that is not the task's recorded library.
+  const shared = sub('shared-library');
+  writeFile(path.join(shared, 'recipes', 'flow.md'), 'recorded library\n');
+  const libraryGit = (...args: string[]) =>
+    execFileSync('git', ['-C', shared, '-c', 'user.name=P', '-c', 'user.email=p@x', ...args]);
+  libraryGit('init', '-q', '-b', 'main');
+  libraryGit('add', '.');
+  libraryGit('-c', 'commit.gpgsign=false', 'commit', '-qm', 'library');
+  const revision = libraryGit('rev-parse', 'HEAD').toString().trim();
+  const loose = sub('loose-library');
+  writeFile(path.join(loose, 'recipes', 'flow.md'), 'loose override\n');
   const configPath = path.join(sub('pack'), 'project.json');
   writeFile(
     configPath,
@@ -73,6 +84,7 @@ test('a task-bound recipe command inside a locked run rebinds its admitted sourc
       recipe: {
         adapter: 'headless',
         provider: { module: 'provider.mjs', root: { sourceId: 'harness', entry: '.' } },
+        libraries: [{ name: 'shared', owner: 'example', source: shared, revision }],
       },
     }),
   );
@@ -110,17 +122,20 @@ test('a task-bound recipe command inside a locked run rebinds its admitted sourc
   fs.mkdirSync(taskDir);
   retainTaskExecution(taskDir, execution);
   process.env.FARMSLOT_TASK_DIR = taskDir;
-  const run = (resolveSourceBinding?: ReturnType<typeof binding>) =>
+  const run = (resolveSourceBinding?: ReturnType<typeof binding>, tokens: string[] = []) =>
     withProjectRecipeHost(
       {
         command: 'run',
         cwd: checkout,
-        tokens: [],
+        tokens,
         projects: [],
         load: { env },
         ...(resolveSourceBinding ? { resolveSourceBinding } : {}),
       },
-      async (host) => host.context.project!.provider,
+      async (host) => ({
+        ...host.context.project!.provider,
+        library: host.librarySources.find((source) => source.name === 'shared')?.root,
+      }),
     );
 
   const provider = await run(binding(materialized));
@@ -131,4 +146,17 @@ test('a task-bound recipe command inside a locked run rebinds its admitted sourc
   await assert.rejects(run(), { code: 'SOURCE_LOCK_REQUIRED' });
   await assert.rejects(run(binding(pool)), { code: 'SOURCE_DRIFT' });
   await assert.rejects(run(binding(materialized, 'c'.repeat(64))), { code: 'SOURCE_DRIFT' });
+
+  // Naming the task's own recorded library runs its retained copy, as in an unlocked task.
+  const recorded = await run(binding(materialized), ['--library', `shared=${shared}`]);
+  assert.equal(recorded.root, materialized);
+  assert.equal(recorded.library, provider.library);
+  assert.ok(recorded.library, 'the recorded library stays bound');
+  // A loose checkout, or a library the task never recorded, is an undeclared override.
+  await assert.rejects(run(binding(materialized), ['--library', `shared=${loose}`]), {
+    code: 'SOURCE_UNDECLARED',
+  });
+  await assert.rejects(run(binding(materialized), ['--library', `other=${loose}`]), {
+    code: 'SOURCE_UNDECLARED',
+  });
 });

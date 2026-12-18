@@ -30,7 +30,7 @@ import {
   withProjectRecipeHostContext,
 } from './project-host.js';
 import { providerEnvironmentRoot } from './provider-root.js';
-import { providerPackageFields, retainedProviderRoot } from './source-provider-root.js';
+import * as lockedSource from './source-provider-root.js';
 import {
   createTaskLibraryResolver,
   retainedPinnedPath,
@@ -511,11 +511,7 @@ export async function withTaskProjectHost<T>(
     retainProviderFile: retained,
   });
   const mismatch: (flag: string) => never = (flag) => {
-    throw new ProjectBindingError(
-      'TASK_BINDING_CHANGED',
-      `${flag} changes the retained task binding.`,
-      'use the recorded selection or initialize a separate task',
-    );
+    throw lockedSource.taskBindingRefusal(options, flag);
   };
   const requestedTarget =
     optionValues(options.tokens, '--target').at(-1) ??
@@ -570,10 +566,12 @@ export async function withTaskProjectHost<T>(
         const requested = path.resolve(options.cwd ?? process.cwd(), pair.slice(equals + 1));
         const root = fs.existsSync(requested) ? fs.realpathSync(requested) : requested;
         if (!libraries.matchesRequested(library, library.path, root)) mismatch(flag);
-        result.push(
-          '--library',
-          `${library.name}=${libraries.resolveLibraryPath(library, library.path)}`,
-        );
+        // A locked task already carries its recorded libraries as verified options below.
+        if (!options.resolveSourceBinding)
+          result.push(
+            '--library',
+            `${library.name}=${libraries.resolveLibraryPath(library, library.path)}`,
+          );
       } else if (stripSelectors && (flag in fixed || flag === '--target')) {
         if (!arg.includes('=')) index += 1;
       } else result.push(arg);
@@ -628,10 +626,10 @@ export async function withTaskProjectHost<T>(
                   poolProviderRoot || fallback
                     ? config.recipe.provider.module
                     : path.relative(provider.root, provider.module),
-                root: retainedProviderRoot(options, config.recipe, provider, retained),
+                root: lockedSource.retainedProviderRoot(options, config.recipe, provider, retained),
                 export: provider.export,
                 ...((poolProviderRoot || fallback) && config.recipe.provider.package
-                  ? providerPackageFields(config.recipe.provider)
+                  ? lockedSource.providerPackageFields(config.recipe.provider)
                   : {}),
               },
               libraries: libraries.recipeLibraries(),
