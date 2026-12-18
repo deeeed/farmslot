@@ -1,0 +1,1 @@
+- Fix hosted task init refusing every QA proof trial (`taskProfile: "proof"`) with `TASK_INIT_POLICY_CHANGED`: the node now resolves the same proof-measurement QA contract the gateway sends, and still refuses it on non-QA flows, scripted command runs, or any other policy divergence.

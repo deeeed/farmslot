@@ -494,6 +494,26 @@ export function hostedRequiredSkills(
   }
 }
 
+function nodeTerminalPolicy(projectJson: unknown, request: HostedTaskInitRequest) {
+  const resolve: (
+    config: unknown,
+    flow: string,
+    options: { mode?: string; proofMeasurement?: true; scriptedCommand?: true },
+  ) => WorkerTerminalContractDocument = createRequire(import.meta.url)(
+    '@farmslot/agent-runtime/scripts/worker-terminal-contract.cjs',
+  ).resolveWorkerTerminalContract;
+  const { flow, runMode: mode, terminalContract } = request.task;
+  const proof = !request.scriptedCommand && flow === 'qa' && terminalContract?.proofMeasurement;
+  return hostedTerminalPolicy(
+    request.task,
+    resolve(isRecord(projectJson) ? projectJson.worker_terminal : undefined, flow, {
+      mode,
+      ...(request.scriptedCommand ? { scriptedCommand: true } : {}),
+      ...(proof === true ? { proofMeasurement: true } : {}),
+    }),
+  );
+}
+
 export async function runHostedTaskInit(inputFile: string): Promise<TaskInitResult> {
   const file = path.resolve(inputFile);
   if (!/^\.task-init-[0-9a-f-]{36}\.json$/.test(path.basename(file)))
@@ -593,27 +613,7 @@ export async function runHostedTaskInit(inputFile: string): Promise<TaskInitResu
       selected.entry.path = path.join(candidateSourceDir, 'candidate-template.md');
       fs.writeFileSync(selected.entry.path, request.template.candidate.markdown);
     }
-    const {
-      resolveWorkerTerminalContract,
-    }: {
-      resolveWorkerTerminalContract(
-        config: unknown,
-        flow: string,
-        options: { mode?: string; scriptedCommand?: true },
-      ): WorkerTerminalContractDocument;
-    } = createRequire(import.meta.url)(
-      '@farmslot/agent-runtime/scripts/worker-terminal-contract.cjs',
-    );
-    const projectConfig = isRecord(project.projectJson)
-      ? project.projectJson.worker_terminal
-      : undefined;
-    const terminal = hostedTerminalPolicy(
-      request.task,
-      resolveWorkerTerminalContract(projectConfig, request.task.flow, {
-        mode: request.task.runMode,
-        ...(request.scriptedCommand ? { scriptedCommand: true } : {}),
-      }),
-    );
+    const terminal = nodeTerminalPolicy(project.projectJson, request);
     const requiredSkills = hostedRequiredSkills(project.projectJson, slot.remoteRepo, request.task);
     const installation = cliInstallation();
     const produce = async (execution: import('@farmslot/agent-runtime').TaskExecutionInput) =>

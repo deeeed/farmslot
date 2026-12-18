@@ -12,6 +12,7 @@ import {
   EXECUTION_TEMPLATE_CATALOG_FILE,
   type ExecutionTemplateCatalogSnapshot,
 } from '@farmslot/agent-runtime';
+import type { WorkerTerminalContractDocument } from '@farmslot/protocol';
 
 import { fixture } from '../../test/helpers/project-doctor.js';
 
@@ -20,6 +21,7 @@ import {
   type HostedTaskInitRequest,
   hostedTaskRecipeHostOptions,
   type HostedTaskTemplateCatalog,
+  hostedTerminalPolicy,
   parseHostedTaskInitRequest,
   runHostedTaskInit,
   selectHostedTaskTemplate,
@@ -620,4 +622,165 @@ test('hosted trial selects transported candidate bytes without changing the node
     selectHostedTaskTemplate(catalog, control).selected.entry.sourceId,
     'package:fixture-cook',
   );
+});
+
+/**
+ * A static-binding pack, pool and checkout on this machine, so the real
+ * `runHostedTaskInit` resolves the node's terminal policy from them.
+ */
+function hostedNode(t: TestContext) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hosted-proof-node-')));
+  const checkout = path.join(root, 'checkout');
+  const pack = path.join(root, 'projects/fixture');
+  fs.mkdirSync(checkout, { recursive: true });
+  fs.mkdirSync(path.join(root, 'pool'));
+  fs.mkdirSync(path.join(pack, 'templates/worker'), { recursive: true });
+  fs.writeFileSync(
+    path.join(pack, 'project.json'),
+    JSON.stringify({
+      name: 'fixture',
+      task_dir: 'tasks',
+      execution_templates: { sources: [] },
+      worker_terminal: { acceptance: { require: true } },
+      qa: { profiles: [{ id: 'proof', title: 'Proof QA', template_id: 'qa/default' }] },
+    }),
+  );
+  const sha256: Record<string, string> = {};
+  for (const flow of ['qa', 'fix-bug']) {
+    const template = path.join(pack, `templates/worker/${flow}.md`);
+    fs.writeFileSync(template, `# ${flow}\n\n- [ ] Observe\n`);
+    sha256[flow] = createHash('sha256').update(fs.readFileSync(template)).digest('hex');
+  }
+  fs.writeFileSync(
+    path.join(root, 'pool/local.json'),
+    JSON.stringify({
+      machine: 'local',
+      host: 'localhost',
+      project: 'fixture',
+      platform: 'core',
+      slots: [{ id: 'fixture-core-1', repo: checkout }],
+    }),
+  );
+  const env = {
+    FARMSLOT_ROOT: undefined,
+    FARMSLOT_WORKSPACE: undefined,
+    FARMSLOT_HOME: path.join(root, 'home'),
+    FARMSLOT_POOL_DIR: path.join(root, 'pool'),
+    FARMSLOT_PROJECTS_DIR: path.join(root, 'projects'),
+  };
+  const previous = Object.keys(env).map((key) => [key, process.env[key]] as const);
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  t.after(() => {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  let attempt = 0;
+  return {
+    /** Writes the transport file and runs the real node-side initializer. */
+    init(flow: string, terminalContract: WorkerTerminalContractDocument, scripted = false) {
+      attempt += 1;
+      const taskDir = path.join(checkout, 'tasks', `${flow}-${attempt}`);
+      fs.mkdirSync(taskDir, { recursive: true });
+      const input: HostedTaskInitRequest = {
+        version: 1,
+        slotId: 'fixture-core-1',
+        binding: 'static',
+        ...(scripted ? { runner: 'scripted', scriptedCommand: true as const } : {}),
+        task: {
+          taskDir,
+          flow,
+          platform: 'core',
+          task: { title: 'Proof trial', sourceKind: 'text' },
+          handoff: { surface: 'farmslot', project: 'fixture', attemptId: `run-${attempt}` },
+          terminalContract,
+        },
+        template: {
+          sourceId: 'project:fixture',
+          id: `${flow}/default`,
+          sha256: sha256[flow]!,
+          selectionReason: 'explicit',
+        },
+      };
+      const wire = path.join(taskDir, `.task-init-${randomUUID()}.json`);
+      fs.writeFileSync(wire, JSON.stringify(input));
+      return { taskDir, result: runHostedTaskInit(wire) };
+    },
+  };
+}
+
+function nodeContract(
+  flow: string,
+  options: { proofMeasurement?: true; scriptedCommand?: true } = {},
+): WorkerTerminalContractDocument {
+  const { resolveWorkerTerminalContract } = createRequire(import.meta.url)(
+    '@farmslot/agent-runtime/scripts/worker-terminal-contract.cjs',
+  ) as {
+    resolveWorkerTerminalContract: (
+      config: unknown,
+      flow: string,
+      options: { proofMeasurement?: true; scriptedCommand?: true },
+    ) => WorkerTerminalContractDocument;
+  };
+  return resolveWorkerTerminalContract({ acceptance: { require: true } }, flow, options);
+}
+
+// Live blocker on proof canaries 3265716d (core-12252-qa) and da0b9a8c
+// (extension-48670-qa): the gateway resolves a blind proof trial's QA contract
+// with `proofMeasurement`, the node resolved an ordinary QA contract, and every
+// `taskProfile: "proof"` trial refused at internal.task-init.
+// A development workspace refuses task pinning (TASK_INSTALL_UNSUPPORTED)
+// only after the terminal policy gate, so reaching it proves the node accepted
+// the policy. The immutable-distribution canary covers the written contract.
+const policyAccepted = { code: 'TASK_INSTALL_UNSUPPORTED' };
+const policyRefused = { code: 'TASK_INIT_POLICY_CHANGED' };
+
+test('a QA proof measurement passes the node policy and keeps its stamps', async (t) => {
+  const node = hostedNode(t);
+  const stamped = { ...nodeContract('qa', { proofMeasurement: true }), unattendedCompletion: true };
+  await assert.rejects(node.init('qa', stamped).result, policyAccepted);
+  const projected = hostedTerminalPolicy(
+    { ...request().task, flow: 'qa', terminalContract: stamped },
+    nodeContract('qa', { proofMeasurement: true }),
+  );
+  assert.equal(projected.proofMeasurement, true);
+  assert.equal(projected.unattendedCompletion, true);
+  assert.equal(projected.acceptance, undefined);
+  assert.deepEqual(projected.commands.complete, { artifacts: [] });
+  assert.deepEqual(projected.whenPresent, []);
+});
+
+test('a proof measurement cannot reach the node outside the QA worker contract', async (t) => {
+  const node = hostedNode(t);
+  const refused = policyRefused;
+  const proof = nodeContract('qa', { proofMeasurement: true });
+  // Ordinary QA still matches; the measurement is the only thing being forwarded.
+  await assert.rejects(node.init('qa', nodeContract('qa')).result, policyAccepted);
+  // A non-QA flow claiming the measurement drops its acceptance and complete gates.
+  await assert.rejects(
+    node.init('fix-bug', { ...nodeContract('fix-bug'), ...proof, flowType: 'fix-bug' }).result,
+    refused,
+  );
+  // A scripted command run is never a proof measurement.
+  await assert.rejects(
+    node.init(
+      'qa',
+      { ...nodeContract('qa', { scriptedCommand: true }), proofMeasurement: true },
+      true,
+    ).result,
+    refused,
+  );
+  // The measurement does not license any other divergence from the node policy.
+  for (const tampered of [
+    { ...proof, requireSignal: false },
+    { ...proof, commands: { ...proof.commands, blocked: { artifacts: [], report: 'x' } } },
+    { ...proof, commands: { ...proof.commands, complete: { artifacts: ['artifacts/x.json'] } } },
+    { ...proof, acceptance: { require: false } },
+  ])
+    await assert.rejects(node.init('qa', tampered).result, refused);
 });
