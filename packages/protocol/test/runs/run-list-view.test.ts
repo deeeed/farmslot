@@ -10,11 +10,13 @@ import {
   type Run,
   type RunStep,
 } from '../../src/contracts/runs.js';
+import { runFamilyKey } from '../../src/runs/run-family-groups.js';
 import {
   isFailedPrepareAttempt,
   mergeRunsById,
   partitionSupersededPrepareRuns,
   selectRunList,
+  shouldBypassSupersededPrepareCollapse,
   slotMachineMap,
   type SupersededPreparePartition,
 } from '../../src/runs/run-list-view.js';
@@ -461,4 +463,15 @@ test('partitionSupersededPrepareRuns collapses older prepare failures under newe
   ]);
   assert.deepEqual(ids(activePartition.visible), []);
   assert.deepEqual(ids(activePartition.collapsedByFamily.get('demo::fam-2') ?? []), ['fail-fam-2']);
+});
+
+test('runFamilyKey and shouldBypassSupersededPrepareCollapse share one canonical contract', () => {
+  assert.equal(runFamilyKey({ project: 'demo', familyId: 'fam-1', id: 'r1' }), 'demo::fam-1');
+  assert.equal(runFamilyKey({ project: 'demo', familyId: '', id: 'r1' }), 'demo::r1');
+  assert.equal(shouldBypassSupersededPrepareCollapse({}), false);
+  assert.equal(shouldBypassSupersededPrepareCollapse({ status: 'all', search: '   ' }), false);
+  assert.equal(shouldBypassSupersededPrepareCollapse({ status: 'failed' }), true);
+  assert.equal(shouldBypassSupersededPrepareCollapse({ manageMode: true }), true);
+  assert.equal(shouldBypassSupersededPrepareCollapse({ search: 'timeout' }), true);
+  assert.equal(shouldBypassSupersededPrepareCollapse({ includeSupersededPrepare: true }), true);
 });

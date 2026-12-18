@@ -115,4 +115,16 @@ test('selectCompanionRunList collapses superseded failed prepare attempts and by
     }).map((run) => run.id),
     ['dispatch-fail', 'prep-fail', 'solo-prep-fail'],
   );
+
+  // When the only passing sibling transitions monitoring -> done and leaves Active, the unarchived
+  // failed prepare attempt remains visible in Active and collapses in All.
+  const onlyDoneFamily = [recovered, superseded];
+  assert.deepEqual(
+    selectCompanionRunList(onlyDoneFamily, { ...query, scope: 'active' }).map((run) => run.id),
+    ['prep-fail'],
+  );
+  assert.deepEqual(
+    selectCompanionRunList(onlyDoneFamily, { ...query, scope: 'all' }).map((run) => run.id),
+    ['recovered'],
+  );
 });

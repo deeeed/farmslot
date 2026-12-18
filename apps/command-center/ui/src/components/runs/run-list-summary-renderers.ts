@@ -176,7 +176,7 @@ export function renderFamilySummaryRow(group: RunFamilyGroup, familyPR: PRStatus
                 ${familyPR?.title
                   ? html`<span title=${familyPR.title}
                       >${familyPR.title.length > 80
-                        ? `${familyPR.title.slice(0, 80)}...`
+                        ? `${familyPR.title.slice(0, 80)}…`
                         : familyPR.title}</span
                     >`
                   : nothing}

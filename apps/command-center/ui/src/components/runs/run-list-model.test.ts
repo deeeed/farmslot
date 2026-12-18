@@ -5,6 +5,7 @@ import {
   orderFamilyGroupsByRunList,
   type Run,
   runElapsedTimeView,
+  runFamilyKey,
   runListProjection,
   type RunListRow,
 } from '@farmslot/protocol';
@@ -23,6 +24,7 @@ import {
   runGradeColor,
   runListObservationAttributes,
   runProgressSummary,
+  shouldShowRunFamilyGroups,
   showsRunProgress,
 } from './run-list-model.js';
 
@@ -1129,4 +1131,126 @@ test('RUN_INVENTORY_COLUMNS exposes Created sort column alongside Updated and wi
 
   const sample = run('created-check', { createdAt: '2026-06-01T12:34:56.000Z' });
   assert.equal(runInventorySortValue(sample, 'created'), '2026-06-01T12:34:56.000Z');
+});
+
+test('failed prepare attempt stays visible in Active after its retry finishes monitoring -> done and collapses in All', () => {
+  const failedPrep = run('prep-fail', {
+    familyId: 'fam-finish',
+    status: 'failed',
+    createdAt: '2026-12-10T10:00:00.000Z',
+    steps: [
+      { name: 'prepare', status: 'failed' },
+      { name: 'dispatch', status: 'pending' },
+    ],
+  });
+  const activeRetry = run('retry-run', {
+    familyId: 'fam-finish',
+    status: 'monitoring',
+    createdAt: '2026-12-10T10:05:00.000Z',
+    steps: [
+      { name: 'prepare', status: 'done' },
+      { name: 'monitor', status: 'running' },
+    ],
+  });
+  const base = {
+    familyFilter: '',
+    familyRuns: null,
+    tagFilter: '',
+    tagRuns: null,
+    globalFilters: { projects: [], machines: [] },
+    slotMachines: new Map<string, string>(),
+    statusFilter: 'all' as const,
+    flowFilter: '' as const,
+    laneFilter: '' as const,
+    searchQuery: '',
+    sortBy: 'newest' as const,
+  };
+
+  // While retry is monitoring in Active, failed prepare collapses under its passing family.
+  const whileMonitoring = partitionFilteredRunList({
+    ...base,
+    tab: 'active',
+    runs: [activeRetry, failedPrep],
+  });
+  assert.deepEqual(
+    whileMonitoring.visible.map((r) => r.id),
+    ['retry-run'],
+  );
+  assert.deepEqual(
+    (whileMonitoring.collapsedByFamily.get(runFamilyKey(activeRetry)) ?? []).map((r) => r.id),
+    ['prep-fail'],
+  );
+  assert.equal(
+    shouldShowRunFamilyGroups(
+      orderFamilyGroupsByRunList(whileMonitoring.visible),
+      whileMonitoring.collapsedByFamily,
+      '',
+      '',
+    ),
+    true,
+  );
+
+  // Once retry transitions monitoring -> done and leaves Active, failed prepare stays visible
+  // in Active (never disappearing into an empty "No active runs" view) and collapses in All.
+  const doneRetry = {
+    ...activeRetry,
+    status: 'done' as const,
+    steps: [
+      { name: 'prepare', status: 'done' as const },
+      { name: 'monitor', status: 'done' as const },
+    ],
+  };
+  const activeAfterDone = partitionFilteredRunList({
+    ...base,
+    tab: 'active',
+    runs: [doneRetry, failedPrep],
+  });
+  assert.deepEqual(
+    activeAfterDone.visible.map((r) => r.id),
+    ['prep-fail'],
+  );
+  assert.equal(activeAfterDone.collapsedByFamily.size, 0);
+  // Single uncollapsed run stays a flat list (does not force family-grouped mode).
+  assert.equal(
+    shouldShowRunFamilyGroups(
+      orderFamilyGroupsByRunList(activeAfterDone.visible),
+      activeAfterDone.collapsedByFamily,
+      '',
+      '',
+    ),
+    false,
+  );
+
+  const allAfterDone = partitionFilteredRunList({
+    ...base,
+    tab: 'all',
+    runs: [doneRetry, failedPrep],
+  });
+  assert.deepEqual(
+    allAfterDone.visible.map((r) => r.id),
+    ['retry-run'],
+  );
+  assert.deepEqual(
+    (allAfterDone.collapsedByFamily.get(runFamilyKey(doneRetry)) ?? []).map((r) => r.id),
+    ['prep-fail'],
+  );
+});
+
+test('runStatusTooltip explains reconciling while preserving other status titles', async () => {
+  const { RECONCILING_STATUS_TOOLTIP, runStatusTooltip } =
+    await import('./run-display-primitives.js');
+  assert.equal(runStatusTooltip({ status: 'reconciling' }), RECONCILING_STATUS_TOOLTIP);
+  assert.equal(
+    runStatusTooltip({ status: 'reconciling' }),
+    'Gateway is verifying live worker progress or settling an unresolved step before resuming monitoring',
+  );
+  assert.equal(runStatusTooltip({ status: 'monitoring' }), 'monitoring');
+  assert.equal(runStatusTooltip({ status: 'monitoring' }, undefined), undefined);
+  assert.equal(
+    runStatusTooltip({
+      status: 'reconciling',
+      decisions: [{ type: 'engine_review_posting', resolvedAt: undefined }],
+    }),
+    'Waiting for posting decision',
+  );
 });

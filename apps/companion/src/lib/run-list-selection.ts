@@ -5,6 +5,7 @@ import {
   type RunListQuery,
   type RunListRow,
   selectRunList,
+  shouldBypassSupersededPrepareCollapse,
 } from '@farmslot/protocol';
 
 export interface CompanionRunListQuery extends Omit<RunListQuery, 'flow' | 'lane'> {
@@ -28,11 +29,12 @@ export function selectCompanionRunList(
     flow: query.flow || undefined,
     lane: query.lane || undefined,
   });
-  const bypassCollapse =
-    query.status === 'failed' ||
-    Boolean(query.search?.trim()) ||
-    Boolean(query.includeSupersededPrepare);
-  const result = bypassCollapse ? selected : partitionSupersededPrepareRuns(selected, runs).visible;
+  const bypassCollapse = shouldBypassSupersededPrepareCollapse({
+    status: query.status,
+    search: query.search,
+    includeSupersededPrepare: query.includeSupersededPrepare,
+  });
+  const result = bypassCollapse ? selected : partitionSupersededPrepareRuns(selected).visible;
   if (query.sort === 'oldest') {
     result.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
   } else if (query.sort === 'duration') {

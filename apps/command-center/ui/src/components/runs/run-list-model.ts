@@ -4,12 +4,14 @@ import {
   partitionSupersededPrepareRuns,
   type Run,
   type RunFamilyGroup,
+  runFamilyKey,
   type RunListDecision,
   type RunListProjection,
   type RunListQuery,
   type RunListResult,
   type RunListRow,
   type RunStatus,
+  shouldBypassSupersededPrepareCollapse,
 } from '@farmslot/protocol';
 import {
   isArchivableRun,
@@ -288,22 +290,18 @@ export function partitionFilteredRunList(input: FilterRunListInput): FilteredRun
   }
   // Every lane sorts together: a recent eval lists above an older product run.
   const sorted = sortRunList(result, input.sortBy);
-  const bypassCollapse =
-    input.statusFilter === 'failed' ||
-    Boolean(input.manageMode) ||
-    Boolean(input.searchQuery.trim());
-  if (bypassCollapse) {
+  if (
+    shouldBypassSupersededPrepareCollapse({
+      status: input.statusFilter,
+      manageMode: input.manageMode,
+      search: input.searchQuery,
+    })
+  ) {
     return { visible: sorted, collapsedByFamily: new Map() };
   }
-  const allRuns =
-    input.familyFilter || (input.tagFilter && input.tagRuns)
-      ? [...source, ...input.runs]
-      : input.runs;
-  return uncollapseSelectedRun(
-    sorted,
-    partitionSupersededPrepareRuns(sorted, allRuns),
-    input.selectedRunId,
-  );
+  // Collapse only against siblings present in the current visible slice so a failed
+  // prepare attempt never loses its parent family disclosure row when its retry leaves Active.
+  return uncollapseSelectedRun(sorted, partitionSupersededPrepareRuns(sorted), input.selectedRunId);
 }
 
 export function filterRunList(input: FilterRunListInput): readonly RunListRow[] {
@@ -321,8 +319,7 @@ export function shouldShowRunFamilyGroups(
     laneFilter === 'comparison' ||
     familyGroups.some(
       (group) =>
-        group.runs.length > 1 ||
-        (collapsedByFamily.get(`${group.project}::${group.familyId}`)?.length ?? 0) > 0,
+        group.runs.length > 1 || (collapsedByFamily.get(runFamilyKey(group))?.length ?? 0) > 0,
     )
   );
 }

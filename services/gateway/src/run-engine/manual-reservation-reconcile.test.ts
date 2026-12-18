@@ -54,11 +54,25 @@ function makeSlotVars(slotId = 'local-demo-1'): SlotVars {
     slotId,
     machine: 'localhost',
     host: 'localhost',
+    sshUser: 'test',
+    osType: 'darwin',
+    claudePath: '/usr/local/bin/claude',
+    codexPath: '/usr/local/bin/codex',
+    opencodePath: '/usr/local/bin/opencode',
+    cursorPath: '/usr/local/bin/cursor',
+    grokPath: '/usr/local/bin/grok',
+    dispatchCmd: 'true',
+    recycleCmd: 'true',
     projectName: 'demo',
     platform: 'web',
     repo: '/tmp/demo-slot-1',
+    remoteRepo: '/tmp/demo-slot-1',
     session: 'demo-1',
-  } as SlotVars;
+    slotMode: 'dispatch',
+    slotEnabled: true,
+    sshTarget: 'localhost',
+    resourceVars: {},
+  };
 }
 
 function makeNativeSession(id: string): NativeSessionInfo {
@@ -117,6 +131,7 @@ function realStoreOrphanDeps(slotIds: readonly string[]): OrphanDeps {
       ),
     }),
     isTerminalTeardownInFlight: () => false,
+    readSlotRow,
     readSlotField,
     getRun: () => undefined,
     updateRun: () => assert.fail('unexpected run update'),

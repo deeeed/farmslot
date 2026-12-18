@@ -221,4 +221,28 @@ test('Command Center and Companion share superseded failed-prepare collapsing an
       'superseded-prep',
     ]);
   }
+
+  // When the retry finishes (monitoring -> done) and leaves Active, the unarchived failed prepare
+  // attempt stays visible in Active on both surfaces and collapses in All.
+  const retryDoneRuns = [
+    run('retry-done', {
+      familyId: 'fam-finished',
+      status: 'done',
+      createdAt: '2026-10-16T10:05:00.000Z',
+      steps: [{ name: 'prepare', status: 'done' }],
+    }),
+    run('prep-left-active', {
+      familyId: 'fam-finished',
+      status: 'failed',
+      createdAt: '2026-10-16T10:00:00.000Z',
+      steps: [{ name: 'prepare', status: 'failed' }],
+    }),
+  ];
+  assert.deepEqual(
+    companion('active', {}, retryDoneRuns),
+    commandCenter('active', {}, retryDoneRuns),
+  );
+  assert.deepEqual(commandCenter('active', {}, retryDoneRuns), ['prep-left-active']);
+  assert.deepEqual(companion('all', {}, retryDoneRuns), commandCenter('all', {}, retryDoneRuns));
+  assert.deepEqual(commandCenter('all', {}, retryDoneRuns), ['retry-done']);
 });

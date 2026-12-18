@@ -5,6 +5,7 @@ import {
   type Run,
 } from '@farmslot/protocol';
 
+import type { FarmStatusSlotRow } from '../core/state.js';
 import { manualReservationFromRow } from '../fleet/manual-reservation.js';
 
 /** A refused blind trial still owes its worker stop and slot cleanup (ADR-065 Amendment 15). */
@@ -35,14 +36,19 @@ export interface OrphanSlotHoldResult {
  */
 export async function resolveOrphanSlotHold(
   deps: {
+    readSlotRow?: (slotId: string) => Promise<Readonly<FarmStatusSlotRow> | null>;
     readSlotField: (slotId: string, field: string) => Promise<unknown>;
     getRun: (runId: string) => Run | undefined;
   },
   slotId: string,
 ): Promise<OrphanSlotHoldResult> {
-  const manualReservation = manualReservationFromRow({
-    manual_reservation: await deps.readSlotField(slotId, 'manual_reservation'),
-  });
+  const row = deps.readSlotRow
+    ? await deps.readSlotRow(slotId)
+    : {
+        manual_reservation: await deps.readSlotField(slotId, 'manual_reservation'),
+        current_run_id: await deps.readSlotField(slotId, 'current_run_id'),
+      };
+  const manualReservation = manualReservationFromRow(row);
   if (manualReservation) {
     return {
       ownerId: null,
@@ -50,7 +56,7 @@ export async function resolveOrphanSlotHold(
       hold: `left alone; active manual reservation (${manualReservation.sessionId}) holds it`,
     };
   }
-  const ownerId = await deps.readSlotField(slotId, 'current_run_id');
+  const ownerId = row?.current_run_id ?? null;
   const owner = typeof ownerId === 'string' ? deps.getRun(ownerId) : undefined;
   return { ownerId, owner, hold: owner ? orphanOwnerHold(owner, slotId) : null };
 }

@@ -1,1 +1,1 @@
-- Align Companion Runs tab list selection with Command Center by collapsing superseded failed `prepare` attempts under newer passing family siblings while keeping them visible for `status=failed` and search queries.
+- Align Companion Runs tab list selection with Command Center by collapsing superseded failed `prepare` attempts under newer visible passing family siblings while keeping them visible for search queries.

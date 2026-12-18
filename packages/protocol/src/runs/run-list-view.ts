@@ -15,6 +15,7 @@ import { compareText } from '../text-order.js';
 import { isEvalRun } from './eval-runs.js';
 import { runLinkedTicketRefs } from './linked-tickets.js';
 import type { RunListRow } from './list-row.js';
+import { runFamilyKey } from './run-family-groups.js';
 import type { RunListProjection } from './run-list-filter.js';
 import { resolveRunSlotId } from './slot-resolution.js';
 
@@ -91,11 +92,27 @@ export interface SupersededPreparePartition<R> {
   collapsedByFamily: Map<string, R[]>;
 }
 
-/** Canonical `${project}::${familyId}` key shared by superseded-prepare partitions and family groups. */
-export function supersededPrepareFamilyKey(
-  run: Pick<RunListRow, 'id' | 'project' | 'familyId'>,
-): string {
-  return `${run.project}::${run.familyId || run.id}`;
+export interface SupersededPrepareCollapseBypassInput {
+  status?: RunStatus | 'all';
+  manageMode?: boolean;
+  search?: string;
+  includeSupersededPrepare?: boolean;
+}
+
+/**
+ * Shared collapse-bypass predicate for Command Center and Companion run lists:
+ * keeps superseded failed `prepare` attempts visible for explicit failed status,
+ * bulk management, or search queries.
+ */
+export function shouldBypassSupersededPrepareCollapse(
+  input: SupersededPrepareCollapseBypassInput,
+): boolean {
+  return (
+    input.status === 'failed' ||
+    Boolean(input.manageMode) ||
+    Boolean(input.search?.trim()) ||
+    Boolean(input.includeSupersededPrepare)
+  );
 }
 
 /**
@@ -128,12 +145,12 @@ function passedPrepareStep(run: SupersededPrepareRun): boolean {
   if (run.steps.some((step) => step.name === PipelineSteps.PREPARE && step.status === 'done')) {
     return true;
   }
-  return run.status === 'done' && !isFailedPrepareAttempt(run);
+  return run.status === 'done';
 }
 
 /**
  * Splits `runs` into visible top-level rows and superseded failed `prepare` attempts keyed by
- * `${project}::${familyId}` in O(|allRuns| + |runs|). Only collapses a failed `prepare` attempt
+ * `runFamilyKey(run)` in O(|allRuns| + |runs|). Only collapses a failed `prepare` attempt
  * when `allRuns` contains a strictly newer sibling in the same project and family that passed
  * `prepare`.
  */
@@ -144,7 +161,7 @@ export function partitionSupersededPrepareRuns<R extends SupersededPrepareRun>(
   const newestPassingByFamily = new Map<string, string>();
   for (const sibling of allRuns) {
     if (!passedPrepareStep(sibling)) continue;
-    const key = supersededPrepareFamilyKey(sibling);
+    const key = runFamilyKey(sibling);
     const current = newestPassingByFamily.get(key);
     if (current === undefined || sibling.createdAt > current) {
       newestPassingByFamily.set(key, sibling.createdAt);
@@ -155,7 +172,7 @@ export function partitionSupersededPrepareRuns<R extends SupersededPrepareRun>(
   const collapsedByFamily = new Map<string, R[]>();
   for (const run of runs) {
     if (isFailedPrepareAttempt(run)) {
-      const key = supersededPrepareFamilyKey(run);
+      const key = runFamilyKey(run);
       const newestPassingCreatedAt = newestPassingByFamily.get(key);
       if (newestPassingCreatedAt !== undefined && newestPassingCreatedAt > run.createdAt) {
         const collapsed = collapsedByFamily.get(key);

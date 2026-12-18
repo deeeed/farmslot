@@ -23,6 +23,7 @@ import {
   runDisplayStatus,
   runElapsedTimeView,
   type RunFamilyGroup,
+  runFamilyKey,
   runListEvidenceSummary,
   runWorkerEffort,
   slotMachineMap,
@@ -1180,12 +1181,12 @@ export class RunList extends RunListState {
     }
     return html`${repeat(
       familyGroups,
-      (group) => `${group.project}::${group.familyId}`,
+      (group) => runFamilyKey(group),
       (group) =>
         this.renderFamilyGroup(
           group,
           showCheckboxes,
-          collapsedByFamily.get(`${group.project}::${group.familyId}`) ?? [],
+          collapsedByFamily.get(runFamilyKey(group)) ?? [],
         ),
     )}`;
   }
@@ -1195,7 +1196,7 @@ export class RunList extends RunListState {
     showCheckbox: boolean,
     collapsedSupersededRuns: readonly RunListRow[] = [],
   ) {
-    const familyKey = `${group.project}::${group.familyId}`;
+    const familyKey = runFamilyKey(group);
     const supersededExpanded =
       collapsedSupersededRuns.length > 0 &&
       Boolean(this.expandedSupersededFamilies?.has(familyKey));

@@ -28,6 +28,7 @@ import {
 import type { ProjectVars, RawProjectJson, SlotVars } from '../core/config.js';
 import {
   currentReleaseGatewayInstance,
+  type FarmStatusSlotRow,
   RUN_CLEANUP_TOKEN_PREFIX,
   type RunCleanupIntent,
   runCleanupTokenIntent,
@@ -144,6 +145,7 @@ export interface RunRecoveryCollaborators {
    * runs no engine can answer `false` for every slot.
    */
   isTerminalTeardownInFlight: (slotId: string) => boolean;
+  readSlotRow?: (slotId: string) => Promise<Readonly<FarmStatusSlotRow> | null>;
   /** Raw slot-row read, for teardown bookkeeping the fleet contract omits. */
   readSlotField: (slotId: string, field: string) => Promise<unknown>;
   getRun: (runId: string) => Run | undefined;
@@ -1601,6 +1603,7 @@ type OrphanRecoveryCollaborators = Pick<
   | 'listRuns'
   | 'loadFleetStatus'
   | 'isTerminalTeardownInFlight'
+  | 'readSlotRow'
   | 'readSlotField'
   | 'getRun'
   | 'updateRun'
