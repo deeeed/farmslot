@@ -482,7 +482,7 @@ export async function prodRuntimeSection(
   ];
   if (!checks.length)
     checks.push({
-      name: 'runtime build',
+      name: 'local source build',
       ok: true,
       detail: 'no local monorepo sources in this root (local source build skipped)',
     });

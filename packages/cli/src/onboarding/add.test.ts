@@ -1292,7 +1292,10 @@ test('projectAdd clones blobless instead of borrowing from a shallow --reference
 
 test('runGitClone streams --progress with pre-clone status for inherit stdio and stays --quiet otherwise', () => {
   const events: string[] = [];
-  const target = slotCloneTarget('file:///tmp/repo.git', '/tmp/dest');
+  const target = slotCloneTarget(
+    'https://token:ghp_SecretTokenNeverLog@example.test/repo.git',
+    '/tmp/dest',
+  );
   runGitClone(
     'inherit',
     target,
@@ -1305,9 +1308,15 @@ test('runGitClone streams --progress with pre-clone status for inherit stdio and
     },
   );
   assert.deepEqual(events, [
-    'info:cloning repo file:///tmp/repo.git -> /tmp/dest (blobless)',
-    'exec:git:clone --progress --filter=blob:none file:///tmp/repo.git /tmp/dest:inherit',
+    'info:cloning repo into /tmp/dest (blobless)',
+    'exec:git:clone --progress --filter=blob:none https://token:ghp_SecretTokenNeverLog@example.test/repo.git /tmp/dest:inherit',
   ]);
+  assert.equal(events[0]?.includes('ghp_SecretTokenNeverLog'), false);
+  assert.equal(
+    packCloneTarget('https://token:ghp_SecretTokenNeverLog@example.test/pack.git', '/tmp/pack')
+      .statusLine,
+    'cloning pack into /tmp/pack',
+  );
 
   const quietEvents: string[] = [];
   runGitClone(
@@ -1425,9 +1434,16 @@ test('projectAdd and resolvePackSource emit pre-clone info and pass --progress i
   assert.equal(humanLines.length, 3);
   assert.ok(humanLines.every((line) => line.startsWith('clone --progress ')));
   assert.ok(humanLines.every((line) => !line.includes('--quiet')));
-  assert.ok(humanInfos.some((msg) => msg.startsWith(`cloning pack ${packUrl} -> `)));
-  assert.ok(humanInfos.some((msg) => msg.includes('(blobless)')));
-  assert.ok(humanInfos.some((msg) => msg.includes(`(reference ${fullRef})`)));
+  assert.ok(humanInfos.some((msg) => msg.includes('cloning pack into ')));
+  assert.ok(humanInfos.every((msg) => !msg.includes(packUrl)));
+  assert.ok(
+    humanInfos.some((msg) => msg.includes('cloning repo into ') && msg.includes('(blobless)')),
+  );
+  assert.ok(
+    humanInfos.some(
+      (msg) => msg.includes('cloning repo into ') && msg.includes(`(reference ${fullRef})`),
+    ),
+  );
 });
 
 test('projectAdd and resolvePackSource stay --quiet without pre-clone info in JSON mode', (t) => {

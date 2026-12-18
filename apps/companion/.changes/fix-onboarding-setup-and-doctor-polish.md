@@ -1,0 +1,1 @@
+- Make backticked `farmslot://view/#drops?drop=...` URLs tappable in Companion markdown while keeping fenced code, existing markdown links, and non-drop inline code untouched.

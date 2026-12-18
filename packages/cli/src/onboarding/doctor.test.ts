@@ -376,7 +376,7 @@ test('doctor quiets "not built" warnings on packaged/hosted installs without loc
     packaged.checks.every((check) => !String(check.detail ?? '').includes('not built')),
     'packaged/hosted install never reports "not built"',
   );
-  const runtimeCheck = packaged.checks.find((check) => check.name === 'runtime build');
+  const runtimeCheck = packaged.checks.find((check) => check.name === 'local source build');
   assert.equal(runtimeCheck?.ok, true);
   assert.match(String(runtimeCheck?.detail), /no local monorepo sources/);
 

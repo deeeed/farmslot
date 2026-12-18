@@ -29,18 +29,19 @@ export function buildGitClonePlan(stdio: CloneStdio, target: GitCloneTarget): Gi
 }
 
 export function packCloneTarget(source: string, dest: string): GitCloneTarget {
-  return { targetArgs: [source, dest], statusLine: `cloning pack ${source} -> ${dest}` };
+  // Omit the raw remote URL from status output so embedded HTTPS credentials never leak into logs.
+  return { targetArgs: [source, dest], statusLine: `cloning pack into ${dest}` };
 }
 
 export function slotCloneTarget(url: string, repoPath: string, reference?: string): GitCloneTarget {
   return reference
     ? {
         targetArgs: ['--reference-if-able', reference, '--dissociate', url, repoPath],
-        statusLine: `cloning repo ${url} -> ${repoPath} (reference ${reference})`,
+        statusLine: `cloning repo into ${repoPath} (reference ${reference})`,
       }
     : {
         targetArgs: ['--filter=blob:none', url, repoPath],
-        statusLine: `cloning repo ${url} -> ${repoPath} (blobless)`,
+        statusLine: `cloning repo into ${repoPath} (blobless)`,
       };
 }
 

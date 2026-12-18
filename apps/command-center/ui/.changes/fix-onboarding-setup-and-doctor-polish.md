@@ -1,1 +1,2 @@
 - Replace personal repo install and dev-script hints on the Hosted Command Center first-connection screen with neutral team-setup, `farmslot up`, `farmslot doctor`, and gateway URL/token connect instructions.
+- Make backticked `farmslot://view/#drops?drop=...` URLs clickable in Command Center chat markdown while keeping non-drop inline code plain and avoiding nested links.
