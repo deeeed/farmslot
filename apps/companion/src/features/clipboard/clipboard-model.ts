@@ -1,5 +1,8 @@
 import { dropContentPath, type DropItem, dropViewerPath } from '@farmslot/protocol';
 
+import type { GatewayHttpAuthHeaders } from '../../lib/gateway-http-auth';
+import { fetchArtifactBytes } from '../../lib/held-content';
+
 export type DropKindFilter = 'all' | 'artifact' | 'link' | 'text';
 export type ClipboardKindFilter = DropKindFilter;
 
@@ -161,16 +164,12 @@ export function isMarkdownDropArtifact(drop: Pick<DropItem, 'artifact'>): boolea
   return drop.artifact?.contentType === 'text/markdown';
 }
 
-/** Read a markdown drop's text from its gateway content URL with the session's auth headers. */
+/** Read a markdown drop's text through the authenticated gateway artifact fetch. */
 export async function fetchDropMarkdown(
   contentUrl: string,
-  headers: Record<string, string> | undefined,
+  headers: GatewayHttpAuthHeaders | undefined,
   signal: AbortSignal,
 ): Promise<string> {
-  const response = await fetch(contentUrl, { headers, signal });
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error(`Could not load markdown (${response.status}).`);
-  }
-  return response.text();
+  const bytes = await fetchArtifactBytes(contentUrl, headers ?? {}, signal);
+  return new TextDecoder().decode(bytes);
 }

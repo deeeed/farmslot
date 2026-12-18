@@ -28,6 +28,9 @@ test('fetchDropMarkdown reads text with auth headers, reports HTTP errors, and a
     } else if (req.url === '/hang') {
       res.writeHead(200);
       res.write('# partial');
+    } else if (req.url === '/down') {
+      res.writeHead(503);
+      res.end('down');
     } else {
       res.writeHead(404);
       res.end('missing');
@@ -49,7 +52,12 @@ test('fetchDropMarkdown reads text with auth headers, reports HTTP errors, and a
 
   await assert.rejects(
     fetchDropMarkdown(`${base}/gone`, headers, new AbortController().signal),
-    /Could not load markdown \(404\)\./,
+    /Artifact not captured yet/,
+  );
+
+  await assert.rejects(
+    fetchDropMarkdown(`${base}/down`, headers, new AbortController().signal),
+    /HTTP 503/,
   );
 
   const abort = new AbortController();
