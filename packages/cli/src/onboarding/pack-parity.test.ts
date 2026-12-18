@@ -696,7 +696,7 @@ test('filterPackParitySection hides advisory parity noise by default, keeps hard
     advisoryOnly.section,
   );
 
-  // Hard failure (ambiguous execution templates) survives default filtering while advisory rows stay hidden.
+  // Hard failure (ambiguous execution templates) survives default filtering while advisory score rows stay hidden.
   writePack(root, 'ambiguous-farm', {
     'project.json': JSON.stringify({
       name: 'ambiguous-farm',
@@ -711,6 +711,26 @@ test('filterPackParitySection hides advisory parity noise by default, keeps hard
   assert.equal(filtered?.checks.length, 1);
   assert.equal(filtered?.checks[0]?.name, 'ambiguous-farm execution templates');
   assert.equal(filtered?.checks[0]?.ok, false);
+
+  // Operational source diagnostics (unreadable sources.json) also survive default filtering so JSON/human keep the diagnosis.
+  const badSources = join(root, 'bad-sources.json');
+  writeFileSync(badSources, '{ not json');
+  const withSourceDiag = await packParitySection(root, {
+    configFile: badSources,
+    stateRoot: join(root, 'state'),
+  });
+  const filteredDiag = filterPackParitySection(withSourceDiag.section, { env: {} });
+  assert.ok(
+    filteredDiag?.checks.some(
+      (check) => check.name === 'sources' && check.detail?.includes('cannot read sources'),
+    ),
+    'unreadable sources diagnostic survives default parity filtering',
+  );
+  assert.equal(
+    filteredDiag?.checks.some((check) => check.detail?.includes('% parity')),
+    false,
+    'maintainer parity percentage rows stay hidden',
+  );
 
   assert.equal(includePackParityInDoctor({ env: {} }), false);
   assert.equal(includePackParityInDoctor({ env: { FARMSLOT_DOCTOR_PACK_PARITY: '1' } }), true);

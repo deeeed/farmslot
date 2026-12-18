@@ -1,2 +1,3 @@
 - Skip misleading "not built" source-build warnings in `farmslot doctor` when running from a packaged or hosted install without local monorepo sources, while preserving stale and missing build detection in source checkouts.
 - Hide maintainer-only advisory "Pack parity" rows from default `farmslot doctor` output while keeping hard template/pool failures visible, preserving `packParity` in `--json`, and allowing opt-in via `FARMSLOT_DOCTOR_PACK_PARITY=1` or `FARMSLOT_DOCTOR_VERBOSE=1`.
+- Emit a pre-clone status line and pass `--progress` to `git clone` during interactive `farmslot project add` pack and slot clones, while keeping `--quiet` in `--json` / non-inherit mode so stdout stays pure.

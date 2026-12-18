@@ -50,12 +50,14 @@ mock.module('./lazy-panels.js', {
 
 const { renderOnboardingScreen } = await import('./auth-renderers.js');
 
-function createHost(overrides: Partial<AppShellHost> = {}): AppShellHost {
-  return Object.assign(Object.create(null), {
+function createHost(
+  overrides: Partial<Pick<AppShellHost, 'onboardingConnectInput' | 'onboardingError'>> = {},
+): AppShellHost {
+  return {
     onboardingConnectInput: '',
     onboardingError: '',
     ...overrides,
-  });
+  } as AppShellHost;
 }
 
 test('hosted onboarding screen shows neutral team setup and gateway connect steps without dev repo commands', () => {
@@ -67,6 +69,7 @@ test('hosted onboarding screen shows neutral team setup and gateway connect step
   assert.match(rendered, /Connect Command Center to a Farmslot gateway/);
   assert.match(rendered, /1\. Install with your team setup/);
   assert.match(rendered, /team pack bootstrapper or installer/);
+  assert.match(rendered, /connect link or\s+gateway URL/);
   assert.match(rendered, /2\. Start or check your gateway/);
   assert.match(rendered, /<pre>farmslot up<\/pre>/);
   assert.match(rendered, /<code>farmslot doctor<\/code>/);

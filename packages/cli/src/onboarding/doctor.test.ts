@@ -378,7 +378,7 @@ test('doctor quiets "not built" warnings on packaged/hosted installs without loc
   );
   const runtimeCheck = packaged.checks.find((check) => check.name === 'runtime build');
   assert.equal(runtimeCheck?.ok, true);
-  assert.match(String(runtimeCheck?.detail), /packaged\/hosted install/);
+  assert.match(String(runtimeCheck?.detail), /no local monorepo sources/);
 
   // Packaged prebuilt dist without local source files reports (packaged) without warning.
   mkdirSync(join(root, 'services', 'gateway', 'dist'), { recursive: true });

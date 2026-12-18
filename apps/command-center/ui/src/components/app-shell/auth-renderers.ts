@@ -66,8 +66,8 @@ export function renderOnboardingScreen(host: AppShellHost, embedded = false) {
               and worker node.
             </p>
             <p>
-              Already have a running gateway? Skip straight to step 3 with your connect URL or
-              token.
+              Already have a running gateway? Skip straight to step 3 with your connect link or
+              gateway URL.
             </p>
           </article>
 

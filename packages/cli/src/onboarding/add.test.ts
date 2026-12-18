@@ -29,8 +29,15 @@ import {
   projectAdd,
   registerProject,
   repairRegisteredProjectLinks,
+  resolvePackSource,
   syncPackProjects,
 } from './add.js';
+import {
+  buildGitClonePlan,
+  packCloneTarget,
+  runGitClone,
+  slotCloneTarget,
+} from './clone-progress.js';
 import type { PackJson, PackProject } from './pack.js';
 import type { PoolConfig } from './pool-config.js';
 import { type Workspace, workspaceAt, type WorkspaceState } from './workspace.js';
@@ -1281,4 +1288,170 @@ test('projectAdd clones blobless instead of borrowing from a shallow --reference
   );
   assert.equal(git('-C', slotRepo, 'rev-parse', '--is-shallow-repository'), 'false');
   assert.equal(readFileSync(join(slotRepo, 'tracked.txt'), 'utf-8'), 'rev 2\n');
+});
+
+test('runGitClone streams --progress with pre-clone status for inherit stdio and stays --quiet otherwise', () => {
+  const events: string[] = [];
+  const target = slotCloneTarget('file:///tmp/repo.git', '/tmp/dest');
+  runGitClone(
+    'inherit',
+    target,
+    '/',
+    (cmd, args, opts) => {
+      events.push(`exec:${cmd}:${args.join(' ')}:${String(opts.stdio)}`);
+    },
+    (msg) => {
+      events.push(`info:${msg}`);
+    },
+  );
+  assert.deepEqual(events, [
+    'info:cloning repo file:///tmp/repo.git -> /tmp/dest (blobless)',
+    'exec:git:clone --progress --filter=blob:none file:///tmp/repo.git /tmp/dest:inherit',
+  ]);
+
+  const quietEvents: string[] = [];
+  runGitClone(
+    [0, 2, 2],
+    packCloneTarget('https://example.com/pack.git', '/tmp/pack'),
+    '/tmp',
+    (cmd, args) => {
+      quietEvents.push(`exec:${cmd}:${args.join(' ')}`);
+    },
+    (msg) => {
+      quietEvents.push(`info:${msg}`);
+    },
+  );
+  assert.deepEqual(quietEvents, ['exec:git:clone --quiet https://example.com/pack.git /tmp/pack']);
+  assert.equal(buildGitClonePlan([0, 2, 2], target).statusLine, undefined);
+});
+
+function createCloneProgressFixture(t: test.TestContext) {
+  const root = mkdtempSync(join(tmpdir(), 'fs-add-clone-progress-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const realGit = spawnSync('which', ['git'], { encoding: 'utf-8' }).stdout.trim();
+  assert.ok(realGit, 'git must be available on PATH');
+  const git = (...args: string[]) => {
+    const result = spawnSync(
+      realGit,
+      ['-c', 'user.email=a@example.com', '-c', 'user.name=A', ...args],
+      { encoding: 'utf-8' },
+    );
+    assert.equal(result.status, 0, result.stderr);
+  };
+  git('init', '-q', '-b', 'main', join(root, 'src'));
+  writeFileSync(join(root, 'src', 'file.txt'), 'hello\n');
+  git('-C', join(root, 'src'), 'add', 'file.txt');
+  git('-C', join(root, 'src'), 'commit', '-q', '-m', 'init');
+  const bareRepo = join(root, 'repo.git');
+  git('clone', '-q', '--bare', join(root, 'src'), bareRepo);
+  git('-C', bareRepo, 'config', 'uploadpack.allowFilter', 'true');
+  const fullRef = join(root, 'full-ref');
+  git('clone', '-q', `file://${bareRepo}`, fullRef);
+
+  const packSrc = join(root, 'pack-src');
+  mkdirSync(join(packSrc, 'projects', 'app-farm', 'setup'), { recursive: true });
+  writeFileSync(join(packSrc, 'projects', 'app-farm', 'setup', 'cli.sh'), '#!/usr/bin/env bash\n');
+  writeFileSync(
+    join(packSrc, 'projects', 'app-farm', 'project.json'),
+    JSON.stringify({
+      name: 'app-farm',
+      repo_url: bareRepo,
+      default_branch: 'main',
+      qa: {
+        default_profile: 'smoke',
+        profiles: [{ id: 'smoke', title: 'Smoke', template_id: 'qa/default' }],
+      },
+    }),
+  );
+  writeFileSync(
+    join(packSrc, 'pack.json'),
+    JSON.stringify({
+      name: 'team',
+      projects: [{ dir: 'projects/app-farm', platform: 'cli', slots: 1, short: 'app' }],
+    }),
+  );
+  git('init', '-q', '-b', 'main', packSrc);
+  git('-C', packSrc, 'add', '-A');
+  git('-C', packSrc, 'commit', '-q', '-m', 'pack');
+  const barePack = join(root, 'team-pack.git');
+  git('clone', '-q', '--bare', packSrc, barePack);
+
+  const packUrl = 'https://example.test/team-pack.git';
+  const shimDir = join(root, 'bin');
+  const logFile = join(root, 'git-clone.log');
+  mkdirSync(shimDir, { recursive: true });
+  writeFileSync(
+    join(shimDir, 'git'),
+    `#!/usr/bin/env bash\nif [ "\${1:-}" = "clone" ]; then printf '%s\\n' "$*" >> "${logFile}"; fi\nexec "${realGit}" -c "url.file://${barePack}.insteadOf=${packUrl}" "$@"\n`,
+  );
+  chmodSync(join(shimDir, 'git'), 0o755);
+
+  const prevPath = process.env.PATH ?? '';
+  process.env.PATH = `${shimDir}:${prevPath}`;
+  t.after(() => {
+    process.env.PATH = prevPath;
+  });
+
+  const makeWs = (name: string): Workspace => {
+    const ws = workspaceAt(join(root, name));
+    const scriptsDir = join(ws.farmslotDir, 'scripts');
+    mkdirSync(scriptsDir, { recursive: true });
+    for (const script of ['sync-fixtures.sh', 'setup-slot.sh', 'preflight-slot.sh']) {
+      writeFileSync(join(scriptsDir, script), '#!/usr/bin/env bash\n');
+      chmodSync(join(scriptsDir, script), 0o755);
+    }
+    return ws;
+  };
+  return { packSrc, packUrl, fullRef, logFile, makeWs };
+}
+
+test('projectAdd and resolvePackSource emit pre-clone info and pass --progress in human mode', (t) => {
+  const { packSrc, packUrl, fullRef, logFile, makeWs } = createCloneProgressFixture(t);
+  const humanInfos: string[] = [];
+  resolvePackSource(packUrl, makeWs('ws-human-pack'), 'inherit', (msg) => humanInfos.push(msg));
+  projectAdd(
+    packSrc,
+    makeWs('ws-human-blobless'),
+    { step: () => {}, info: (msg) => humanInfos.push(msg) },
+    { noSetup: true },
+  );
+  projectAdd(
+    packSrc,
+    makeWs('ws-human-ref'),
+    { step: () => {}, info: (msg) => humanInfos.push(msg) },
+    { noSetup: true, reference: fullRef },
+  );
+  const humanLines = readFileSync(logFile, 'utf-8').trim().split('\n');
+  assert.equal(humanLines.length, 3);
+  assert.ok(humanLines.every((line) => line.startsWith('clone --progress ')));
+  assert.ok(humanLines.every((line) => !line.includes('--quiet')));
+  assert.ok(humanInfos.some((msg) => msg.startsWith(`cloning pack ${packUrl} -> `)));
+  assert.ok(humanInfos.some((msg) => msg.includes('(blobless)')));
+  assert.ok(humanInfos.some((msg) => msg.includes(`(reference ${fullRef})`)));
+});
+
+test('projectAdd and resolvePackSource stay --quiet without pre-clone info in JSON mode', (t) => {
+  const { packSrc, packUrl, fullRef, logFile, makeWs } = createCloneProgressFixture(t);
+  const jsonInfos: string[] = [];
+  resolvePackSource(packUrl, makeWs('ws-json-pack'), [0, 2, 2], (msg) => jsonInfos.push(msg));
+  projectAdd(
+    packSrc,
+    makeWs('ws-json-blobless'),
+    { step: () => {}, info: (msg) => jsonInfos.push(msg), childOutputToStderr: true },
+    { noSetup: true },
+  );
+  projectAdd(
+    packSrc,
+    makeWs('ws-json-ref'),
+    { step: () => {}, info: (msg) => jsonInfos.push(msg), childOutputToStderr: true },
+    { noSetup: true, reference: fullRef },
+  );
+  const jsonLines = readFileSync(logFile, 'utf-8').trim().split('\n');
+  assert.equal(jsonLines.length, 3);
+  assert.ok(jsonLines.every((line) => line.startsWith('clone --quiet ')));
+  assert.ok(jsonLines.every((line) => !line.includes('--progress')));
+  assert.equal(
+    jsonInfos.some((msg) => msg.startsWith('cloning ')),
+    false,
+  );
 });

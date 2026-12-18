@@ -484,7 +484,7 @@ export async function prodRuntimeSection(
     checks.push({
       name: 'runtime build',
       ok: true,
-      detail: 'packaged/hosted install (local source build not required)',
+      detail: 'no local monorepo sources in this root (local source build skipped)',
     });
   if (host.platform !== 'darwin') return { title: 'Prod runtime', checks };
   let installed = 0;
