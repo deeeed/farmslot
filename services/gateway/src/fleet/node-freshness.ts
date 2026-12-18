@@ -22,6 +22,10 @@ interface Lookup {
 
 /** Per node..gateway SHA pair, least recently read first. */
 const ancestry = new Map<string, Lookup>();
+/**
+ * A memory bound, not a working-set size: a farm reads one pair per connected node, so only more
+ * than 256 nodes on distinct builds would evict a pair still read and run git for it again.
+ */
 const MAX_PAIRS = 256;
 /** An undecided order (git failed, or a SHA this checkout has not fetched yet) is asked again. */
 const UNKNOWN_RETRY_MS = 5 * 60_000;

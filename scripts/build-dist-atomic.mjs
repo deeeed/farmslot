@@ -18,16 +18,15 @@
 // The tsconfig must emit to dist/, as every package's does. Workspace packages live under
 // packages/ and services/.
 //
-// Incremental: a build records its input hash in dist/.build-hash inside the new build; a dist/
-// with its current inputs' hash is not rebuilt (--force rebuilds); finish-dist-build.mjs records
-// the same receipt. Packages build level by level; build-meta.mjs stamps dist/.build-meta.json.
+// Incremental: a build records its input hash in dist/.build-hash; a dist/ with its inputs' hash
+// is not rebuilt (--force does), as finish-dist-build.mjs records. Level by level; see build-meta.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { stampBuildMeta, stampDist } from './build-meta.mjs';
+import { BUILD_HASH_FILE, buildMeta, restampDist, stampDist } from './build-meta.mjs';
 
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -115,7 +114,7 @@ function upstream(entry, byName) {
   return [...new Set([...chain, ...deps])].filter((dep) => byName.has(dep)).sort();
 }
 
-export const BUILD_HASH_FILE = '.build-hash';
+export { BUILD_HASH_FILE };
 
 /** A package's own build inputs: src/, package.json, its tsconfig*.json and the configs they extend. */
 function inputFiles(dir) {
@@ -473,7 +472,7 @@ export function publishBuild(repoRoot, name, dir, buildName, hash, log = console
     }
     // Inside the new build, so dist/, its hash and its build meta change together in the exchange.
     fs.mkdirSync(path.join(dir, buildName), { recursive: true });
-    stampDist(repoRoot, path.join(dir, buildName), BUILD_HASH_FILE, hash);
+    stampDist(repoRoot, path.join(dir, buildName), hash);
     log(`[build-dist-atomic] ${name}: dist/ ${switchDist(dir, buildName)}`);
   });
 }
@@ -490,8 +489,7 @@ async function buildOne(repoRoot, name, { dir, pkg }, hash, log) {
         throw new Error(
           `build-dist-atomic: ${name} inputs changed while it built; its dist/ records no hash, build again`,
         );
-      if (fs.existsSync(path.join(dir, 'dist')))
-        stampDist(repoRoot, path.join(dir, 'dist'), BUILD_HASH_FILE, hash);
+      if (fs.existsSync(path.join(dir, 'dist'))) stampDist(repoRoot, path.join(dir, 'dist'), hash);
     });
     return;
   }
@@ -523,6 +521,7 @@ export async function buildDistAtomic(repoRoot, names, log = console.log, { forc
   const memo = new Map();
   const built = [];
   const skipped = [];
+  const meta = buildMeta(repoRoot);
   for (const level of buildLevels(buildOrder(names, byName), byName)) {
     const results = await Promise.allSettled(
       level.map(async (name) => {
@@ -531,7 +530,7 @@ export async function buildDistAtomic(repoRoot, names, log = console.log, { forc
         if (!force && distMatches(entry.dir, hash)) {
           log(`[build-dist-atomic] ${name}: dist/ is current, not rebuilt`);
           skipped.push(name);
-          return;
+          return withPublishLock(entry.dir, name, () => restampDist(entry.dir, hash, meta));
         }
         await buildOne(repoRoot, name, entry, hash, log);
         built.push(name);
@@ -540,7 +539,7 @@ export async function buildDistAtomic(repoRoot, names, log = console.log, { forc
     const failed = results.find((result) => result.status === 'rejected');
     if (failed) throw failed.reason;
   }
-  return stampBuildMeta(repoRoot, byName, { built, skipped });
+  return { built, skipped };
 }
 
 // Run as a script only. Imported (by the CLI, by tests), argv[1] can be anything, even a flag.

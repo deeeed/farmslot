@@ -16,6 +16,12 @@ test('a node build keeps only a full commit id, an ISO timestamp and a runtime d
     assert.deepEqual(nodeBuildFacts({ buildSha }), {}, buildSha);
   assert.deepEqual(nodeBuildFacts({ builtAt: 'yesterday' }), {});
   assert.deepEqual(nodeBuildFacts({ builtAt: '2026-13-45T99:99:99Z' }), {});
+  // Date.parse rolls these over to another day instead of refusing them.
+  for (const builtAt of ['2026-02-30T00:00:00Z', '2026-04-31T12:00:00Z', '2026-02-28T24:00:00Z'])
+    assert.deepEqual(nodeBuildFacts({ builtAt }), {}, builtAt);
+  assert.deepEqual(nodeBuildFacts({ builtAt: '2028-02-29T00:00:00Z' }), {
+    builtAt: '2028-02-29T00:00:00Z',
+  });
   assert.deepEqual(nodeBuildFacts({ runtimeBuild: 'dev build' }), {});
 });
 
@@ -27,6 +33,11 @@ test('native host facts report skew with a release, or nothing', () => {
       nativeHostRuntimeVersion: '0.54.0',
     },
   );
+  for (const version of ['1.2.3-rc.1', '1.2.3+abc', '1.2.3-rc.1+abc'])
+    assert.deepEqual(
+      nodeNativeHostFacts({ nativeHostSkew: true, nativeHostRuntimeVersion: version }),
+      { nativeHostSkew: true, nativeHostRuntimeVersion: version },
+    );
   assert.deepEqual(
     nodeNativeHostFacts({ nativeHostSkew: true, nativeHostRuntimeVersion: '$(id)' }),
     {

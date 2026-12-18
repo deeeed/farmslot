@@ -20,6 +20,7 @@ import {
   stopAllCaptures,
   stopCapture,
   stopMacOsProbe,
+  waitForRetiringCaptures,
 } from './screen.js';
 import type { CaptureChildProcess } from './screen-types.js';
 
@@ -395,6 +396,28 @@ test('stopAllCaptures cancels in-flight browser capture starts before spawning c
   proc.emitStderrJson({ type: 'added', index: 0, width: 390, height: 844 });
   await freshStart;
   assert.equal(getMacOsCaptureOwnerStatus().helperPid, proc.pid);
+});
+
+test('node shutdown waits until a helper that ignores SIGTERM is killed after its grace', async (t) => {
+  // The service manager no longer kills the node's process group, so shutdown owns this exit.
+  const { procs } = setupFakeHelper(t, {
+    configureProc: (proc) => {
+      proc.ignoreSigterm = true;
+    },
+  });
+  const capture = startCapture(
+    { slotId: 'mm-1', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-1' },
+    () => {},
+  );
+  const proc = await waitForProc(procs, 0);
+  await waitForCommands(proc, 1);
+  proc.emitStderrJson({ type: 'added', index: 0, width: 390, height: 844 });
+  await capture;
+
+  stopAllCaptures();
+  await waitForRetiringCaptures();
+  assert.deepEqual(proc.signals, ['SIGTERM', 'SIGKILL']);
+  assert.equal(proc.signalCode, 'SIGKILL', 'the helper has exited before the node does');
 });
 
 test('replacement capture waits for retiring capture-helper to exit before spawning', async (t) => {

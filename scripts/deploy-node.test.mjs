@@ -2639,6 +2639,15 @@ test('build-dist-atomic stamps dist/.build-meta.json with the checkout commit, a
   f.write('tsc-fails-b', '');
   await assert.rejects(f.rebuild('@fixture/b'), /@fixture\/b build failed/);
   assert.deepEqual(meta(), { ...meta(), gitSha: git('rev-parse', 'HEAD'), dirty: false });
+  // A skipped run restamps under the publish lock, and only a dist/ that still holds its inputs:
+  // one a newer build replaced meanwhile keeps that build's stamp.
+  const { restampDist } = await import(path.join(repo, 'scripts/build-meta.mjs'));
+  const current = fs.readFileSync(path.join(f.dir, 'dist/.build-hash'), 'utf8').trim();
+  const runStart = { ...meta(), gitSha: 'f'.repeat(40) };
+  restampDist(f.dir, 'hash-of-older-inputs', runStart);
+  assert.equal(meta().gitSha, git('rev-parse', 'HEAD'));
+  restampDist(f.dir, current, runStart);
+  assert.equal(meta().gitSha, runStart.gitSha);
 });
 
 test('build-dist-atomic refuses a build whose inputs changed while it compiled', async (t) => {

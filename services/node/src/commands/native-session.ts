@@ -133,7 +133,11 @@ export class NativeNodeSessions {
     nativeSessions?: NativeExecutionNodeDeclaration;
     nativeHost: NodeNativeHostState;
   } {
-    return { nativeSessions: this.declaration, nativeHost: this.hostState() };
+    const nativeHost = this.hostState();
+    // What this connection declares; a change before its observation starts is pushed then.
+    this.send = undefined;
+    this.sentHostState = JSON.stringify(nativeHost);
+    return { nativeSessions: this.declaration, nativeHost };
   }
 
   /** Whether the running native host waits to refresh to this node's runtime. */
@@ -299,7 +303,8 @@ export class NativeNodeSessions {
   ): Promise<void> {
     if (!this.declaration) return;
     this.send = send;
-    this.sentHostState = JSON.stringify(this.hostState());
+    // A host that refreshed while node.connect was in flight is reported now.
+    this.sendHostState();
     this.observation?.stop();
     if (initialExecutables !== undefined) this.setTrustedExecutables(initialExecutables);
     this.observation = new NativeHostObservation(

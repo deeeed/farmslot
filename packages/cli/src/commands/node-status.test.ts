@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
+
+import { WebSocketServer } from 'ws';
 
 import type { NodeInfo, NodesListResult } from '@farmslot/protocol';
 
 import { stripAnsi } from '../colors.js';
+import { profilesPath } from '../gateway-profiles.js';
 import { nodeFreshnessChecks, nodeFreshnessSections } from '../onboarding/doctor-node-freshness.js';
 
 import { formatNodeStatus } from './node.js';
@@ -132,4 +135,47 @@ test('doctor skips node builds under FARMSLOT_MINIMAL and when the gateway is of
   const started = Date.now();
   assert.deepEqual(await nodeFreshnessSections(env, 1_000), []);
   assert.ok(Date.now() - started < 2_000, 'an offline gateway costs at most the bounded timeout');
+});
+
+test('doctor gives up on a gateway that stalls credential renewal while it streams events', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'doctor-node-renewal-'));
+  const previousHome = process.env.FARMSLOT_HOME;
+  process.env.FARMSLOT_HOME = home;
+  // Never answers a request, and keeps every socket busy with events.
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  server.on('connection', (ws) => {
+    const tick = setInterval(() => ws.send(JSON.stringify({ type: 'event', event: 'tick' })), 50);
+    ws.on('close', () => clearInterval(tick));
+  });
+  await new Promise((resolve) => server.once('listening', resolve));
+  t.after(async () => {
+    for (const ws of server.clients) ws.terminate();
+    await new Promise((resolve) => server.close(resolve));
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    rmSync(home, { recursive: true, force: true });
+  });
+  const { port } = server.address() as { port: number };
+  const url = `ws://127.0.0.1:${port}`;
+  const file = profilesPath();
+  mkdirSync(dirname(file), { recursive: true });
+  const session = {
+    id: 'a'.repeat(32),
+    principalId: 'person',
+    principalGeneration: 0,
+    deviceName: 'Fixture',
+    deviceKind: 'cli',
+    createdAt: '2026-10-16T00:00:00.000Z',
+    lastRefreshedAt: '2026-10-16T00:00:00.000Z',
+    refreshExpiresAt: '2099-01-01T00:00:00.000Z',
+    revokedAt: null,
+  };
+  const personSession = { refreshToken: `fsr_${'a'.repeat(32)}_${'r'.repeat(43)}`, session };
+  writeFileSync(
+    file,
+    JSON.stringify({ active: 'farm', gateways: { farm: { url, personSession } } }),
+  );
+  const started = Date.now();
+  assert.deepEqual(await nodeFreshnessSections({ FARMSLOT_HOME: home }, 500), []);
+  assert.ok(Date.now() - started < 1_500, 'the deadline covers the renewal inside connect');
 });

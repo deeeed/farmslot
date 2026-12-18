@@ -5,7 +5,7 @@ import {
   type NodesListResult,
 } from '@farmslot/protocol';
 
-import { GatewayClient, type GatewayConnection } from '../gateway-client.js';
+import { GatewayClient } from '../gateway-client.js';
 import { resolveGatewayTarget } from '../gateway-profiles.js';
 
 import type { DoctorCheck, DoctorSection } from './doctor.js';
@@ -46,7 +46,11 @@ export function nodeFreshnessChecks(result: NodesListResult, now = Date.now()): 
   });
 }
 
-/** `nodes.list` within a wall-clock deadline: gateway events cannot keep a stalled read open. */
+/**
+ * `nodes.list` within a wall-clock deadline that covers the connect too, credential renewal
+ * included: gateway events cannot keep a stalled step open. The renewal request runs on its own
+ * unauthenticated socket, which gets no broadcasts, so its inactivity timeout ends it.
+ */
 async function listNodesWithin(
   env: NodeJS.ProcessEnv,
   timeoutMs: number,
@@ -58,20 +62,24 @@ async function listNodesWithin(
     credential: target.credential,
   });
   const deadline = new AbortController();
-  const timer = setTimeout(() => deadline.abort(new Error('nodes.list timed out')), timeoutMs);
-  let connection: GatewayConnection | undefined;
+  let timer: NodeJS.Timeout | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      deadline.abort(new Error('nodes.list timed out'));
+      reject(deadline.signal.reason);
+    }, timeoutMs);
+  });
+  const connecting = client.connect(deadline.signal);
   try {
-    connection = await client.connect(deadline.signal);
-    deadline.signal.throwIfAborted();
-    const expired = new Promise<never>((_, reject) =>
-      deadline.signal.addEventListener('abort', () => reject(deadline.signal.reason), {
-        once: true,
-      }),
-    );
+    const connection = await Promise.race([connecting, expired]);
     return await Promise.race([connection.call<NodesListResult>('nodes.list'), expired]);
   } finally {
     clearTimeout(timer);
-    connection?.close();
+    // Closed once open, even when it opens after the deadline; a failed connect has nothing open.
+    connecting.then(
+      (connection) => connection.close(),
+      () => undefined,
+    );
   }
 }
 

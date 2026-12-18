@@ -224,6 +224,39 @@ test('prepareRuntime arms the drain-on-idle monitor when warm succeeds on a comp
   assert.equal(service.drainMonitorArmed, false);
 });
 
+test('a host refresh during the node.connect round trip is pushed when observation starts', async (t) => {
+  const { NativeSessionClient } = await import('@farmslot/agent-runtime/native');
+  const { NativeHostObservation } = await import('@farmslot/agent-runtime/native/observation');
+  let skewed = true;
+  t.mock.method(NativeSessionClient.prototype, 'metadata', () => ({
+    homeDirectory: os.homedir(),
+    supportsStandaloneDelegation: true,
+    supportsWorkerCompaction: true,
+    ...(skewed ? { hostUpdatePending: true, hostRuntimeVersion: 'old' } : {}),
+  }));
+  t.mock.method(NativeHostObservation.prototype, 'start', async () => {});
+  const service = new NativeNodeSessions('node-a', 'owner', '/unused-native-test');
+  t.after(() => service.dispose());
+  const pushed: unknown[] = [];
+  const start = () =>
+    service.startObservation(({ event, payload }) => {
+      if (event === 'node.native.host') pushed.push(payload);
+    });
+
+  assert.deepEqual(service.registration().nativeHost, {
+    nativeHostSkew: true,
+    nativeHostRuntimeVersion: 'old',
+  });
+  skewed = false;
+  await start();
+  assert.deepEqual(pushed, [{}], 'the refresh the gateway missed is reported');
+
+  // A reconnect declares the current state, so an unchanged host sends nothing more.
+  service.registration();
+  await start();
+  assert.deepEqual(pushed, [{}]);
+});
+
 test('drain-on-idle retires the stale host once idle and immediately re-warms the fresh host', async (t) => {
   const { NativeSessionClient } = await import('@farmslot/agent-runtime/native');
   const { NATIVE_HOST_VERSION_SKEW } =

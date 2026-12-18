@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+export const BUILD_HASH_FILE = '.build-hash';
 export const BUILD_META_FILE = '.build-meta.json';
 
 /** { gitSha, builtAt, dirty } for a build made now in `repoRoot`, or null outside a git checkout. */
@@ -27,8 +28,8 @@ export function writeBuildMeta(distDir, meta) {
 }
 
 /** Write a build's input hash and meta into `distDir` (the staged build, or dist/ built in place). */
-export function stampDist(repoRoot, distDir, hashFile, hash) {
-  fs.writeFileSync(path.join(distDir, hashFile), `${hash}\n`);
+export function stampDist(repoRoot, distDir, hash) {
+  fs.writeFileSync(path.join(distDir, BUILD_HASH_FILE), `${hash}\n`);
   writeBuildMeta(distDir, buildMeta(repoRoot));
 }
 
@@ -45,16 +46,13 @@ function stampedSha(distDir) {
 }
 
 /**
- * Restamp the current dist/s a build-dist-atomic run skipped (a built one carries its meta from
- * stampDist): a skipped dist/ holds the same inputs as HEAD, so its stamp moves to HEAD and a
- * deploy names the commit it ships. Returns `result` unchanged.
+ * Restamp a dist/ a run skipped (a built one carries its meta from stampDist) with `meta`, taken
+ * when the run started, so a deploy names the commit it ships. Run under the publish lock: a dist/
+ * that no longer records `hash` was replaced by a newer build meanwhile and keeps its own stamp.
  */
-export function stampBuildMeta(repoRoot, byName, result) {
-  const meta = buildMeta(repoRoot);
-  if (!meta) return result;
-  for (const name of result.skipped) {
-    const dist = path.join(byName.get(name).dir, 'dist');
-    if (fs.existsSync(dist) && stampedSha(dist) !== meta.gitSha) writeBuildMeta(dist, meta);
-  }
-  return result;
+export function restampDist(dir, hash, meta) {
+  const dist = path.join(dir, 'dist');
+  const receipt = path.join(dist, BUILD_HASH_FILE);
+  if (!meta || !fs.existsSync(receipt) || fs.readFileSync(receipt, 'utf8').trim() !== hash) return;
+  if (stampedSha(dist) !== meta.gitSha) writeBuildMeta(dist, meta);
 }
