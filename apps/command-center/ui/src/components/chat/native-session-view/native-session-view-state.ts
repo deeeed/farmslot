@@ -169,10 +169,14 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() workspaceExpanded = false;
   @state() workspaceSplitDragging = false;
   /** Controls hidden by Interface & Toolbar that ✦ Quick Actions or ⌘K revealed for this view. */
-  readonly toolbarReveal = new ToolbarRevealController(this, (control) => {
-    if (control === 'workspace') this.workspace = true;
-    if (control === 'livePlan') browserViewState.set(LIVE_PLAN_PANEL_FIELD, 'open');
-  });
+  readonly toolbarReveal = new ToolbarRevealController(
+    this,
+    (control) => {
+      if (control === 'workspace') this.workspace = true;
+      if (control === 'livePlan') browserViewState.set(LIVE_PLAN_PANEL_FIELD, 'open');
+    },
+    () => this.navigationRoute === 'native',
+  );
   @state() fullscreen = false;
   @state() responseAttempts = new Set<string>();
   @state() invalidDelivery = false;

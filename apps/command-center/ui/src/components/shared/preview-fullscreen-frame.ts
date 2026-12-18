@@ -8,22 +8,16 @@ export function shouldExitPreviewFullscreen(open: boolean, key: string): boolean
   return open && key === 'Escape';
 }
 
-/** The focused element, following open shadow roots (an iframe's own document stays opaque). */
-export function deepActiveElement(root: DocumentOrShadowRoot): Element | null {
-  const active = root.activeElement;
-  return active?.shadowRoot ? (deepActiveElement(active.shadowRoot) ?? active) : active;
-}
-
 /**
- * A sandboxed preview iframe keeps keystrokes inside its own document, so while fullscreen the
- * frame takes focus back whenever the iframe grabs it; clicks and scrolling still reach the
- * preview and Escape always reaches this frame.
+ * The browser left element fullscreen on its own (Escape, even with focus inside a sandboxed
+ * iframe, or the window's fullscreen control), so the in-page overlay should close too.
  */
-export function shouldReclaimPreviewFocus(
+export function browserExitedPreviewFullscreen(
   open: boolean,
-  focused: Pick<Element, 'tagName'> | null,
+  wasBrowserFullscreen: boolean,
+  fullscreenElement: object | null,
 ): boolean {
-  return open && focused?.tagName === 'IFRAME';
+  return open && wasBrowserFullscreen && fullscreenElement === null;
 }
 
 export interface PreviewFullscreenChangeDetail {
@@ -88,17 +82,21 @@ export class PreviewFullscreenFrame extends LitElement {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     window.removeEventListener('keydown', this.onWindowKeyDown, true);
-    window.removeEventListener('blur', this.onWindowBlur);
+    document.removeEventListener('fullscreenchange', this.onFullscreenChange);
+    if (this.isBrowserFullscreenElement()) void document.exitFullscreen();
   }
 
   protected override updated(changed: Map<string, unknown>): void {
     if (!changed.has('fullscreen')) return;
     if (this.fullscreen) {
       window.addEventListener('keydown', this.onWindowKeyDown, true);
-      window.addEventListener('blur', this.onWindowBlur);
+      document.addEventListener('fullscreenchange', this.onFullscreenChange);
+      this.enterBrowserFullscreen();
     } else {
       window.removeEventListener('keydown', this.onWindowKeyDown, true);
-      window.removeEventListener('blur', this.onWindowBlur);
+      document.removeEventListener('fullscreenchange', this.onFullscreenChange);
+      this.browserFullscreen = false;
+      if (this.isBrowserFullscreenElement()) void document.exitFullscreen();
     }
     if (changed.get('fullscreen') === undefined && !this.fullscreen) return;
     this.dispatchEvent(
@@ -118,14 +116,46 @@ export class PreviewFullscreenFrame extends LitElement {
     this.fullscreen = false;
   };
 
-  /** Focus moving into a child frame blurs the window; reclaim it once the move settles. */
-  private readonly onWindowBlur = () => {
-    setTimeout(() => {
-      if (!shouldReclaimPreviewFocus(this.fullscreen, deepActiveElement(document))) return;
-      this.renderRoot
-        .querySelector<HTMLButtonElement>('[data-testid="preview-fullscreen-close"]')
-        ?.focus({ preventScroll: true });
-    }, 0);
+  /** `document.fullscreenElement` is retargeted to the outermost shadow host; ask our own root. */
+  private isBrowserFullscreenElement(): boolean {
+    const root = this.getRootNode();
+    return (
+      (root instanceof ShadowRoot || root instanceof Document) && root.fullscreenElement === this
+    );
+  }
+
+  /** Whether the browser granted element fullscreen for the current open. */
+  private browserFullscreen = false;
+
+  /**
+   * Browser-managed fullscreen keeps the preview keyboard-operable (Tab/Enter into report links)
+   * and still exits on Escape while a sandboxed iframe holds focus. Without it (refused, or no
+   * API), the fixed overlay stays and Escape works while focus is outside the iframe.
+   */
+  private enterBrowserFullscreen(): void {
+    if (typeof this.requestFullscreen !== 'function' || document.fullscreenElement) return;
+    this.requestFullscreen().then(
+      () => {
+        this.browserFullscreen = true;
+      },
+      () => {
+        // Expected when the browser denies fullscreen (no user activation, policy): the in-page
+        // overlay already fills the viewport, so the preview stays usable.
+        this.browserFullscreen = false;
+      },
+    );
+  }
+
+  private readonly onFullscreenChange = () => {
+    if (
+      browserExitedPreviewFullscreen(
+        this.fullscreen,
+        this.browserFullscreen,
+        document.fullscreenElement,
+      )
+    ) {
+      this.fullscreen = false;
+    }
   };
 
   render() {

@@ -12,6 +12,7 @@ import type {
   PendingDecision,
   RetrospectivePayload,
   RunMeta,
+  SlotStatus,
 } from '@farmslot/protocol';
 import {
   buildRunDecisionActionRequest,
@@ -114,7 +115,7 @@ export class DecisionInbox extends LitElement {
   @state() private _resolveErrors = new Map<string, string>();
   private readonly _testFilter = new DiffTestFilterController(this);
   private readonly _waitingSessions = new waitingSessions.WaitingNativeSessionsController(this);
-  private _slotProjectMap = new Map<string, string>();
+  private _slots: readonly SlotStatus[] = [];
 
   private _unsubState?: () => void;
 
@@ -136,10 +137,8 @@ export class DecisionInbox extends LitElement {
     this._waitingSessions.syncContext(s.globalFilters.machines, s.fleet?.slots, s.workspaceAccess);
     this._hydrating = isHydrating(s, 'decisions');
     this._observation = s.decisionsObservation;
-    // Build slot→project map from fleet for accurate filtering
-    if (s.fleet?.slots) {
-      this._slotProjectMap = new Map(s.fleet.slots.map((sl) => [sl.slot, sl.project]));
-    }
+    // Observed slots give each gate its real machine and project for filtering
+    if (s.fleet?.slots) this._slots = s.fleet.slots;
     const sorted = [...s.decisions].sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
     );
@@ -182,7 +181,7 @@ export class DecisionInbox extends LitElement {
     return filterDecisionsForGlobalFilters(
       result,
       { projects: this._filterProjects, machines: this._filterMachines },
-      this._slotProjectMap,
+      this._slots,
     );
   }
 

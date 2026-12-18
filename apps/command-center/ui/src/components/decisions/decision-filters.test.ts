@@ -3,26 +3,22 @@ import { test } from 'node:test';
 
 import { filterDecisionsForGlobalFilters } from './decision-filters.js';
 
-test('decision filter keeps slotless gates and scopes slot gates by project and machine', () => {
+test('decision filter scopes gates by their observed slot, including hyphenated machines', () => {
   const decisions: { id: string; slotId: string | null }[] = [
-    { id: 'a', slotId: 'mac1-ff-1' },
+    { id: 'a', slotId: 'my-server-1' },
     { id: 'b', slotId: 'mac2-ff-1' },
     { id: 'c', slotId: null },
-    { id: 'd', slotId: 'mac1-unknown' },
+    { id: 'd', slotId: 'unreported-slot' },
   ];
-  const projects = new Map([
-    ['mac1-ff-1', 'farm'],
-    ['mac2-ff-1', 'mobile'],
-  ]);
-  const ids = (projectsFilter: string[], machines: string[]) =>
-    filterDecisionsForGlobalFilters(
-      decisions,
-      { projects: projectsFilter, machines },
-      projects,
-    ).map((d) => d.id);
+  const slots = [
+    { slot: 'my-server-1', machine: 'my-server', project: 'farm' },
+    { slot: 'mac2-ff-1', machine: 'mac2', project: 'mobile' },
+  ];
+  const ids = (projects: string[], machines: string[]) =>
+    filterDecisionsForGlobalFilters(decisions, { projects, machines }, slots).map((d) => d.id);
   assert.deepEqual(ids([], []), ['a', 'b', 'c', 'd']);
-  assert.deepEqual(ids([], ['mac1']), ['a', 'c', 'd']);
-  // Unknown project for a slot stays visible, matching the Inbox before the extraction.
+  // `my-server-1` belongs to `my-server`; parsing the slot id would have yielded `my`.
+  assert.deepEqual(ids([], ['my-server']), ['a', 'c', 'd']);
   assert.deepEqual(ids(['farm'], []), ['a', 'c', 'd']);
-  assert.deepEqual(ids(['mobile'], ['mac1']), ['c', 'd']);
+  assert.deepEqual(ids(['mobile'], ['my-server']), ['c', 'd']);
 });

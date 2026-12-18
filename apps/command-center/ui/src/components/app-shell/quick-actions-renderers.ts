@@ -113,7 +113,7 @@ export function shouldShowQuickActions(host: AppShellHost): boolean {
 
 function currentHiddenControls(host: AppShellHost): HiddenToolbarAction[] {
   return hiddenToolbarActions(readCurrentUiDensity().controls, {
-    chatOpen: host.route === 'native' || host.route === 'copilot',
+    chatOpen: host.route === 'native',
     copilotDrawerAvailable: copilotOverlayAvailable(host),
   });
 }

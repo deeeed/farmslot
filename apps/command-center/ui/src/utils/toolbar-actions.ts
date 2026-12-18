@@ -37,8 +37,8 @@ export interface HiddenToolbarAction {
 }
 
 /**
- * Hidden controls that Quick Actions and ⌘K offer instead: chat controls while a chat is the
- * main view, and Quick sidekick wherever the Co-Pilot drawer can open.
+ * Hidden controls that Quick Actions and ⌘K offer instead: chat controls while the main view is a
+ * `#native` chat (the one view a reveal targets), and Quick sidekick wherever the drawer can open.
  */
 export function hiddenToolbarActions(
   controls: UiToolbarControls,
@@ -70,13 +70,13 @@ export function withRevealedControls(
   return merged;
 }
 
-/** Collects reveal requests for one chat view and re-renders it. */
+/** Collects reveal requests for the shell's main chat view and re-renders it. */
 export class ToolbarRevealController implements ReactiveController {
   readonly revealed = new Set<ChatToolbarControl>();
   private readonly onReveal = (event: Event) => {
     if (!(event instanceof CustomEvent)) return;
     const control: unknown = event.detail?.control;
-    if (!isChatToolbarControl(control)) return;
+    if (!isChatToolbarControl(control) || !this.accepts()) return;
     this.revealed.add(control);
     this.onRevealed(control);
     this.host.requestUpdate();
@@ -85,6 +85,8 @@ export class ToolbarRevealController implements ReactiveController {
   constructor(
     private readonly host: ReactiveControllerHost,
     private readonly onRevealed: (control: ChatToolbarControl) => void,
+    /** Only the view the launchers represent reacts; drawer and sidekick chats ignore reveals. */
+    private readonly accepts: () => boolean,
   ) {
     host.addController(this);
   }

@@ -34,3 +34,38 @@ test('a reveal shows one control for this view without editing the preset', () =
   assert.equal(merged.skills, false);
   assert.equal(minimal.livePlan, false);
 });
+
+test('a reveal reaches only the chat view that accepts it (the main #native chat)', async () => {
+  const { requestToolbarReveal, ToolbarRevealController } = await import('./toolbar-actions.js');
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: new EventTarget() });
+  try {
+    const host = () => ({
+      addController() {},
+      removeController() {},
+      requestUpdate() {},
+      updateComplete: Promise.resolve(true),
+    });
+    const opened: string[] = [];
+    const main = new ToolbarRevealController(
+      host(),
+      (c) => opened.push(`main:${c}`),
+      () => true,
+    );
+    const drawer = new ToolbarRevealController(
+      host(),
+      (c) => opened.push(`drawer:${c}`),
+      () => false,
+    );
+    main.hostConnected();
+    drawer.hostConnected();
+    requestToolbarReveal('workspace');
+    assert.deepEqual(opened, ['main:workspace']);
+    assert.deepEqual([...drawer.revealed], []);
+    main.hostDisconnected();
+    drawer.hostDisconnected();
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'window', previous);
+    else Reflect.deleteProperty(globalThis, 'window');
+  }
+});

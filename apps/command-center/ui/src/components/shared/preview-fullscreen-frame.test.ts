@@ -4,8 +4,8 @@ import test from 'node:test';
 import { workspaceSidebarToggleTitle } from '../chat/native-workspace/workspace-chrome-controls.js';
 
 import {
+  browserExitedPreviewFullscreen,
   shouldExitPreviewFullscreen,
-  shouldReclaimPreviewFocus,
 } from './preview-fullscreen-frame.js';
 
 test('Escape exits an open fullscreen preview only', () => {
@@ -14,12 +14,12 @@ test('Escape exits an open fullscreen preview only', () => {
   assert.equal(shouldExitPreviewFullscreen(true, 'Enter'), false);
 });
 
-test('an open fullscreen preview reclaims focus from its sandboxed iframe only', () => {
-  const tag = (tagName: string) => ({ tagName });
-  assert.equal(shouldReclaimPreviewFocus(true, tag('IFRAME')), true);
-  assert.equal(shouldReclaimPreviewFocus(false, tag('IFRAME')), false);
-  assert.equal(shouldReclaimPreviewFocus(true, tag('BUTTON')), false);
-  assert.equal(shouldReclaimPreviewFocus(true, null), false);
+test('leaving browser fullscreen closes the overlay only after the browser had granted it', () => {
+  const element = { tagName: 'PREVIEW-FULLSCREEN-FRAME' };
+  assert.equal(browserExitedPreviewFullscreen(true, true, null), true);
+  assert.equal(browserExitedPreviewFullscreen(true, false, null), false, 'overlay-only fallback');
+  assert.equal(browserExitedPreviewFullscreen(false, true, null), false);
+  assert.equal(browserExitedPreviewFullscreen(true, true, element), false);
 });
 
 test('the file-list toggle names its action', () => {

@@ -140,7 +140,7 @@ export function syncShellState(host: AppShellHost, s: AppState): void {
   host.decisionCount = filterDecisionsForGlobalFilters(
     s.decisions.filter((decision) => !evidenceOnly.has(decision.id)),
     s.globalFilters,
-    new Map((s.fleet?.slots ?? EMPTY_SLOTS).map((slot) => [slot.slot, slot.project])),
+    s.fleet?.slots ?? EMPTY_SLOTS,
   ).length;
   host.violationCount = s.violations.length;
   host.runs = s.runs;
