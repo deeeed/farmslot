@@ -46,6 +46,32 @@ test('a disabled slot with unprobed parkedWork does not render Parked work unkno
   assert.doesNotMatch(text, /Parked work unknown/i);
 });
 
+test('a ready slot whose parked work was never probed stays quiet', () => {
+  const text = cardText(idleSlot({ parkedWork: undefined }));
+  assert.doesNotMatch(text, /Parked work unknown|parked snapshot/i);
+  const probed = cardText(idleSlot({ parkedWork: { count: 2, latestRef: 'r', latestAt: null } }));
+  assert.match(probed, /2 parked snapshots/);
+});
+
+test('a disabled slot names why it is disabled', () => {
+  const card = (slot: SlotStatus, nodeOnline = true) => {
+    const element = new SlotCard();
+    element.slotData = slot;
+    element.nodeOnline = nodeOnline;
+    return litText(element.render()).replace(/\s+/g, ' ');
+  };
+  const poolOff = card(idleSlot({ enabled: false, lifecycle: 'disabled' }));
+  assert.match(poolOff, /data-testid="slot-disabled-reason" title=Turned off in the pool config/);
+  assert.match(poolOff, /auto-fit/);
+  assert.match(poolOff, />off in pool</);
+  assert.match(
+    card(idleSlot({ enabled: true, lifecycle: 'disabled', repoBlocker: 'volume not mounted' })),
+    /title=volume not mounted >repo blocked</,
+  );
+  assert.match(card(idleSlot({ enabled: true, lifecycle: 'disabled' }), false), />node offline</);
+  assert.doesNotMatch(card(idleSlot()), /slot-disabled-reason/);
+});
+
 function observed(overrides: Partial<SlotWorkspace> = {}): SlotWorkspace {
   return {
     epoch: 1,

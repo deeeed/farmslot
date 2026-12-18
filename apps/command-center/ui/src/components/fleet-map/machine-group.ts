@@ -18,11 +18,7 @@ import {
   viewTextField,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
-import {
-  fleetBehindDefaultIfBehind,
-  fleetSlotBranch,
-  fleetSlotParkedWork,
-} from '@farmslot/review-dispatch';
+import { fleetBehindDefaultIfBehind, fleetSlotBranch } from '@farmslot/review-dispatch';
 
 import './slot-card.js';
 import '../shared/cancelled-run-slot-release.js';
@@ -67,6 +63,11 @@ import {
   renderSlotQuickActions,
   slotManualSessionStyles,
 } from './slot-manual-session-ui.js';
+import {
+  fleetParkedWorkLabel,
+  renderSlotDisabledReason,
+  slotDisabledReasonStyles,
+} from './slot-status-labels.js';
 
 @customElement('machine-group')
 export class MachineGroup extends LitElement {
@@ -122,6 +123,7 @@ export class MachineGroup extends LitElement {
   static styles = [
     slotManualSessionStyles,
     machineGroupSetupStyles,
+    slotDisabledReasonStyles,
     css`
       :host {
         display: block;
@@ -989,6 +991,7 @@ ${deployHint}"
           ${s.manualReservation
             ? renderSlotManualBadge(s)
             : html`<span class="lc-text" style="color:${lc}">${s.lifecycle}</span>`}
+          ${renderSlotDisabledReason(s, this.onlineMachines.has(s.machine))}
           ${isWorking
             ? html`<span class="working-spinner" title="Agent actively working"></span>`
             : ''}
@@ -1035,7 +1038,7 @@ ${deployHint}"
         <td class="${branchClass}" title="${checkedOut}">
           ${branchLabel}
           <div class="parked-work" title=${s.parkedWork?.latestRef ?? ''}>
-            ${fleetSlotParkedWork(s) ?? ''}
+            ${fleetParkedWorkLabel(s) ?? ''}
           </div>
         </td>
         <td class="muted">

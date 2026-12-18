@@ -8,11 +8,7 @@ import type {
   TaskProgressSummary,
 } from '@farmslot/protocol';
 import { cancelledRunSlotHold, isTerminalRunStatus, runDisplayTitle } from '@farmslot/protocol';
-import {
-  fleetBehindDefaultIfBehind,
-  fleetSlotBranch,
-  fleetSlotParkedWork,
-} from '@farmslot/review-dispatch';
+import { fleetBehindDefaultIfBehind, fleetSlotBranch } from '@farmslot/review-dispatch';
 
 import '../shared/cancelled-run-slot-release.js';
 import '../shared/status-badge.js';
@@ -36,6 +32,11 @@ import {
   renderSlotQuickActions,
   slotManualSessionStyles,
 } from './slot-manual-session-ui.js';
+import {
+  fleetParkedWorkLabel,
+  renderSlotDisabledReason,
+  slotDisabledReasonStyles,
+} from './slot-status-labels.js';
 
 @customElement('slot-card')
 export class SlotCard extends LitElement {
@@ -48,7 +49,7 @@ export class SlotCard extends LitElement {
   @property({ type: Number }) pendingDecisions = 0;
   @property({ attribute: false }) pendingWork?: SlotPendingWork;
 
-  static styles = [slotCardStyles, slotManualSessionStyles];
+  static styles = [slotCardStyles, slotManualSessionStyles, slotDisabledReasonStyles];
 
   render() {
     const s = this.slotData;
@@ -105,7 +106,7 @@ export class SlotCard extends LitElement {
               ${branch.label ? html`<div class="${branchClass}">${branch.label}</div>` : nothing}
               <div class="behind" title=${behind ?? ''}>${behind ?? ''}</div>
               <div class="behind parked-work" title=${s.parkedWork?.latestRef ?? ''}>
-                ${fleetSlotParkedWork(s) ?? ''}
+                ${fleetParkedWorkLabel(s) ?? ''}
               </div>
               ${s.taskId ? html`<div class="task">${this._formatTaskId(s.taskId)}</div>` : nothing}
               ${this._renderRunnerMeta(s)}
@@ -150,6 +151,7 @@ export class SlotCard extends LitElement {
                 : ''}"
               >${s.phase ? `${s.lifecycle} (${s.phase})` : s.lifecycle}</span
             >`}
+        ${renderSlotDisabledReason(s, this.nodeOnline)}
         ${isWorking ? html`<span class="working-dot" title="Agent actively working"></span>` : ''}
         <button
           class="terminal-btn"
