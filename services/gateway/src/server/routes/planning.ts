@@ -41,9 +41,13 @@ import {
   type WorkGraphAddEdgeParams,
   type WorkGraphAddNodeParams,
   type WorkGraphAddNodesBatchParams,
+  type WorkGraphArchiveParams,
   type WorkGraphAttachRunParams,
   type WorkGraphCreateParams,
+  type WorkGraphDeleteParams,
   type WorkGraphGateResolveParams,
+  type WorkGraphGoalActivateParams,
+  type WorkGraphGoalConfigureParams,
   type WorkGraphPauseParams,
   type WorkGraphProposeStackSplitParams,
   type WorkGraphRemoveEdgeParams,
@@ -102,9 +106,13 @@ import {
   workGraphAddEdge,
   workGraphAddNode,
   workGraphAddNodesBatch,
+  workGraphArchive,
   workGraphAttachRun,
   workGraphCreate,
+  workGraphDelete,
   workGraphGateResolve,
+  workGraphGoalActivate,
+  workGraphGoalConfigure,
   workGraphPause,
   workGraphProposeStackSplit,
   workGraphRemoveEdge,
@@ -194,6 +202,14 @@ export const planningRoutes: DomainRouteTable = {
     workGraphSchedulerTick((p ?? {}) as WorkGraphSchedulerTickParams),
   [Methods.WORK_GRAPH_PROPOSE_STACK_SPLIT]: (p) =>
     workGraphProposeStackSplit(p as WorkGraphProposeStackSplitParams),
+  [Methods.WORK_GRAPH_GOAL_CONFIGURE]: (p) =>
+    workGraphGoalConfigure(p as WorkGraphGoalConfigureParams),
+  [Methods.WORK_GRAPH_ARCHIVE]: (p) => workGraphArchive(p as WorkGraphArchiveParams),
+  [Methods.WORK_GRAPH_DELETE]: (p) => workGraphDelete(p as WorkGraphDeleteParams),
+  [Methods.WORK_GRAPH_GOAL_ACTIVATE]: (p, { authorizeInteractiveCommand }) => {
+    authorizeInteractiveCommand();
+    return workGraphGoalActivate(p as WorkGraphGoalActivateParams);
+  },
 
   // Roadmap
   [Methods.ROADMAP_LIST]: (p) => roadmapList((p ?? {}) as RoadmapListParams),

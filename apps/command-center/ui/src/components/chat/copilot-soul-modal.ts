@@ -51,6 +51,8 @@ export class CopilotSoulModal extends LitElement {
   @state() private memoryWarning = '';
   @state() private memoryRestartHint = false;
   @state() private loadedMemory?: CopilotMemoryGetResult;
+  /** Persona editor (display name, pinned skills) loads with the first open dialog. */
+  @state() private personaReady = false;
 
   private previousFocus: HTMLElement | null = null;
 
@@ -111,6 +113,10 @@ export class CopilotSoulModal extends LitElement {
     if (changed.has('open')) {
       const wasOpen = Boolean(changed.get('open'));
       if (this.open) {
+        if (!this.personaReady)
+          void import('./copilot-persona-editor.js').then(() => {
+            this.personaReady = true;
+          });
         if (!wasOpen) {
           this.previousFocus =
             document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -350,6 +356,7 @@ export class CopilotSoulModal extends LitElement {
     const queryError = readFailureText(this.soulQuery);
 
     return html`<div class="csm-body" role="tabpanel" aria-label="SOUL.md editor">
+      ${this.personaReady ? html`<copilot-persona-editor></copilot-persona-editor>` : nothing}
       <details class="csm-bundled" data-testid="copilot-soul-bundled">
         <summary>Bundled Playbook (read-only, always applied)</summary>
         <pre>${this.loaded?.defaultContent ?? ''}</pre>

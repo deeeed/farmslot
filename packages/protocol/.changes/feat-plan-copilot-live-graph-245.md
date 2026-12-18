@@ -1,0 +1,8 @@
+- Work graphs accept `session` nodes (`WorkNodeSession`: native session id, node, optional run, slot, role and label) whose status is a pure projection of native-session and run lifecycle (`projectSessionNodeStatus`).
+- `WorkGraph.executionPolicy` adds the AFK goal envelope (`maxConcurrentSlots`, `waitPolicy: 'free-slot'`, `onFailure`, optional spend/duration caps and PR-monitor graduation) with approval metadata, a stable policy digest, and expansion and budget helpers.
+- New `workGraph.goal.configure` and `workGraph.goal.activate` methods; `workGraph.addNode` takes `kind: 'session'`, `workGraph.updateNode` takes a `session` patch, and `workGraph.list` filters by `nativeSessionId`.
+- Shared Live Plan panel model (`buildLivePlanSections`, `livePlanSessionTree`, `livePlanTargetRoute`, `resolveActiveAfkGoalGraph`) and chat skill helpers used by both Command Center and Companion.
+- `copilot.configure` accepts `displayName` and `pinnedSkills`; `copilotDisplayName` defaults to `Co-Pilot`.
+- Removed `parseAfkModePreference` and `serializeAfkModePreference`; AFK state now comes from the gateway goal.
+- Added `workGraph.archive` / `workGraph.delete` contracts, the `held` envelope on AFK goals, shared node-view and goal-form models for both apps, plan cleanup helpers, a `pr` Live Plan target, and the `livePlan` view-link parameter. Shipped Today now counts only recorded merges.
+- Live Plan marks an idle lane's PR links as `linked` and hides one only when a run of that same lane recorded its merge.

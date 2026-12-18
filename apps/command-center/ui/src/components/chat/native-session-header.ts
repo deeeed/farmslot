@@ -14,6 +14,7 @@ import type {
 } from '@farmslot/protocol/client-cache';
 
 import './native-linked-work-bar.js';
+import './native-session-cockpit-chips.js';
 import './native-read-status-view.js';
 import './native-session-liveness-ui.js';
 import '../shared/workspace-pin.js';
@@ -90,6 +91,8 @@ interface NativeSessionHeaderContext {
   worker?: NativeWorkerViewTarget;
   fixedTarget?: boolean;
   copilotTarget?: NativeSessionCopilotTarget;
+  /** Operator-facing Co-Pilot persona name; routing stays on `#copilot`. */
+  copilotLabel?: string;
   pinAllowed?: boolean;
   /** Native-only shell: no Sessions screen or Quick Actions, so the header keeps the switcher. */
   sessionSwitcher?: NativeSessionSwitcher;
@@ -163,7 +166,8 @@ export function renderSessionNodeBadge(executionNodeId?: string) {
 
 function renderHeaderTargetControls(ctx: NativeSessionHeaderContext) {
   if (ctx.fixedTarget) {
-    return html`<strong>Co-Pilot</strong><a href="#native">Launch another agent</a>`;
+    return html`<strong data-testid="native-copilot-label">${ctx.copilotLabel ?? 'Co-Pilot'}</strong
+      ><a href="#native">Launch another agent</a>`;
   }
   if (ctx.worker) {
     return html`<strong data-testid="native-worker-label">${ctx.worker.label}</strong>
@@ -382,6 +386,7 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
       ? defaultNativeSessionPinLabel(
           session,
           Boolean(ctx.fixedTarget || isCopilotNativeSession(session, ctx.copilotTarget)),
+          ctx.copilotLabel,
         )
       : '';
   return html`
@@ -420,6 +425,9 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
           : nothing}
       </div>
       <div class="bar-group bar-group--actions">
+        ${session && !ctx.worker
+          ? html`<native-session-cockpit-chips .session=${session}></native-session-cockpit-chips>`
+          : nothing}
         ${renderSavedJournalButton(ctx)} ${renderHeaderUtilityButtons(ctx, session)}
       </div>
     </div>

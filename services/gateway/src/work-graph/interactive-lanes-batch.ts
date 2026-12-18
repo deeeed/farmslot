@@ -260,6 +260,8 @@ function validateSingleBatchEntry(
     invalidWorkGraphParams(`items[${index}] must be an object`);
   }
   const kind = item.kind ?? (item.reference ? 'reference' : 'backlog');
+  if (kind === 'session')
+    invalidWorkGraphParams(`items[${index}]: add session nodes with workGraph.addNode`);
   const pinnedSlotId = item.pinnedSlotId?.trim();
   if (item.pinnedSlotId !== undefined && !pinnedSlotId) {
     invalidWorkGraphParams(`items[${index}].pinnedSlotId must be a non-empty string`);

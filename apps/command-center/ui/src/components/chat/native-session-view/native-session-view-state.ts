@@ -104,6 +104,8 @@ export abstract class NativeSessionViewState extends LitElement {
   @property() initialExecutionNodeId = '';
   @property({ attribute: false }) gatewayStatus?: GatewayStatusResult | null;
   @state() copilotSession: CopilotRuntimeSession | null = null;
+  /** Persona label from a host that already holds Co-Pilot status (the `#copilot` panel). */
+  @property() copilotLabel = '';
   readonly gatewayStatusQuery = new ResourceQueryController<GatewayStatusResult>(this);
   readonly voiceDictation = new VoiceDictationController(this);
   lastVoiceComposerScope = '';
