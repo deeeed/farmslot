@@ -13,24 +13,31 @@ fi
 KEYS_RUN_BIN="${KEYS_RUN_BIN:-${HOME}/.local/bin/keys-run}"
 GITHUB_REPO="${COMPANION_GITHUB_REPO:-deeeed/farmslot}"
 INSTALL_DOCS_URL="https://farmslot.io/docs/products/mobile-companion#install"
+BUILD_ID=""
 APK_PATH=""
 VARIANT="production"
 TAG=""
+TARGET=""
 TITLE=""
 NOTES=""
 EXECUTE=0
 
 usage() {
   cat <<USAGE
-Usage: bash scripts/release/publish-apk-release.sh [options]
+Usage: bash scripts/release/publish-apk-release.sh (--build-id <id> | --apk <path> --tag <tag> --target <sha>) [options]
 
 Publish a Companion Android APK as a GitHub Release asset.
 Dry-run by default. Add --execute to download the APK and create the release.
 
+Sources (exactly one):
+  --build-id <id>        Finished EAS <variant>_apk build. Its appVersion sets the default tag and
+                         its gitCommitHash is the release target. Read with eas build:view, also on dry runs.
+  --apk <path>           Local .apk. Needs an explicit --tag and --target.
+
 Options:
-  --apk <path>           Local .apk to upload (default: latest finished EAS <variant>_apk build)
   --variant preview|production (default: production)
-  --tag <tag>            Release tag (default: companion-v<package.json version>, -preview suffix for preview)
+  --tag <tag>            Release tag (default with --build-id: companion-v<appVersion>, -preview suffix for preview)
+  --target <sha>         Full commit SHA the APK was built from (must match the build with --build-id)
   --title <title>        Release title
   --notes <text>         Release notes
   --execute              Actually download the build and create the GitHub Release
@@ -51,12 +58,16 @@ fail() {
 
 while [[ "$#" -gt 0 ]]; do
   case "$1" in
+    --build-id) BUILD_ID="${2:-}"; shift 2 ;;
+    --build-id=*) BUILD_ID="${1#*=}"; shift ;;
     --apk) APK_PATH="${2:-}"; shift 2 ;;
     --apk=*) APK_PATH="${1#*=}"; shift ;;
     --variant) VARIANT="${2:-}"; shift 2 ;;
     --variant=*) VARIANT="${1#*=}"; shift ;;
     --tag) TAG="${2:-}"; shift 2 ;;
     --tag=*) TAG="${1#*=}"; shift ;;
+    --target) TARGET="${2:-}"; shift 2 ;;
+    --target=*) TARGET="${1#*=}"; shift ;;
     --title) TITLE="${2:-}"; shift 2 ;;
     --title=*) TITLE="${1#*=}"; shift ;;
     --notes) NOTES="${2:-}"; shift 2 ;;
@@ -77,17 +88,19 @@ case "${VARIANT}" in
 esac
 EAS_PROFILE="${VARIANT}_apk"
 
+if [[ -n "${BUILD_ID}" && -n "${APK_PATH}" ]] || [[ -z "${BUILD_ID}" && -z "${APK_PATH}" ]]; then
+  fail "pass exactly one of --build-id <eas-build-id> or --apk <path>."
+fi
+if [[ -n "${TARGET}" && ! "${TARGET}" =~ ^[0-9a-f]{40}$ ]]; then
+  fail "--target must be a full 40-character commit SHA: ${TARGET}"
+fi
 if [[ -n "${APK_PATH}" ]]; then
   [[ "${APK_PATH}" == *.apk ]] || fail "--apk must point to a .apk file: ${APK_PATH}"
   [[ -f "${APK_PATH}" ]] || fail "APK not found: ${APK_PATH}"
+  [[ -n "${TAG}" && -n "${TARGET}" ]] || fail "--apk needs --tag and --target so the release names the APK's real version and commit."
   APK_PATH="$(cd "$(dirname "${APK_PATH}")" && pwd)/$(basename "${APK_PATH}")"
+  VERSION="${TAG#companion-v}"
 fi
-
-VERSION="$(node -p 'require(process.argv[1]).version' "${APP_DIR}/package.json")"
-[[ -n "${VERSION}" && "${VERSION}" != "undefined" ]] || fail "no version in ${APP_DIR}/package.json"
-TAG="${TAG:-companion-v${VERSION}${TAG_SUFFIX}}"
-TITLE="${TITLE:-Farmslot Companion ${VERSION} (Android ${VARIANT} APK)}"
-NOTES="${NOTES:-Android ${VARIANT} APK for Farmslot Companion ${VERSION}. Download ${ASSET_NAME}, allow installs from your browser, then pair from Command Center. Install guide: ${INSTALL_DOCS_URL}}"
 
 print_command() {
   local arg
@@ -105,6 +118,40 @@ run_cmd() {
   fi
 }
 
+cd "${APP_DIR}"
+if [[ -n "${BUILD_ID}" ]]; then
+  # Read-only lookup, also on dry runs, so the plan shows the build's real version and commit.
+  view_cmd=(env APP_VARIANT="${VARIANT}" NODE_ENV="${VARIANT}" "${EAS_CLI_CMD[@]}" build:view "${BUILD_ID}" --json)
+  printf '[apk-release] '
+  print_command "${view_cmd[@]}"
+  BUILD_FIELDS="$("${view_cmd[@]}" | node -e '
+    let raw = "";
+    process.stdin.on("data", (chunk) => (raw += chunk)).on("end", () => {
+      const [profile, target] = process.argv.slice(1);
+      const b = JSON.parse(raw);
+      const url = b?.artifacts?.buildUrl ?? "";
+      const problems = [];
+      if (b?.status !== "FINISHED") problems.push(`status ${b?.status} is not FINISHED`);
+      if (b?.platform !== "ANDROID") problems.push(`platform ${b?.platform} is not ANDROID`);
+      if (b?.buildProfile !== profile) problems.push(`profile ${b?.buildProfile} is not ${profile}`);
+      if (!/\.apk$/i.test(url ? new URL(url).pathname : "")) problems.push("artifact is not an .apk");
+      if (!b?.appVersion) problems.push("appVersion is missing");
+      if (!/^[0-9a-f]{40}$/.test(b?.gitCommitHash ?? "")) problems.push("gitCommitHash is missing");
+      if (target && b?.gitCommitHash !== target) problems.push(`--target ${target} differs from the build commit ${b?.gitCommitHash}`);
+      if (problems.length) {
+        console.error(`ERROR: EAS build ${b?.id} cannot be published: ${problems.join("; ")}.`);
+        process.exit(1);
+      }
+      process.stdout.write([b.appVersion, b.gitCommitHash, url].join("\n"));
+    });
+  ' "${EAS_PROFILE}" "${TARGET}")"
+  { read -r VERSION; read -r TARGET; read -r APK_URL; } <<<"${BUILD_FIELDS}"
+fi
+
+TAG="${TAG:-companion-v${VERSION}${TAG_SUFFIX}}"
+TITLE="${TITLE:-Farmslot Companion ${VERSION} (Android ${VARIANT} APK)}"
+NOTES="${NOTES:-Android ${VARIANT} APK for Farmslot Companion ${VERSION}, built from ${TARGET}. Download ${ASSET_NAME}, allow installs from your browser, then pair from Command Center. Install guide: ${INSTALL_DOCS_URL}}"
+
 STAGE_DIR="<staging-dir>"
 if [[ "${EXECUTE}" -eq 1 ]]; then
   STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/companion-apk-release.XXXXXX")"
@@ -114,6 +161,7 @@ STAGED_APK="${STAGE_DIR}/${ASSET_NAME}"
 
 echo "[apk-release] Variant: ${VARIANT}"
 echo "[apk-release] Tag: ${TAG}"
+echo "[apk-release] Target: ${TARGET}"
 echo "[apk-release] Asset: ${ASSET_NAME}"
 if [[ "${EXECUTE}" -eq 1 ]]; then
   echo "[apk-release] EXECUTE enabled; the GitHub Release will be created."
@@ -121,32 +169,13 @@ else
   echo "[apk-release] DRY RUN; add --execute to download the APK and create the release."
 fi
 
-cd "${APP_DIR}"
 if [[ -n "${APK_PATH}" ]]; then
   run_cmd cp "${APK_PATH}" "${STAGED_APK}"
 else
-  BUILD_JSON="${STAGE_DIR}/build.json"
-  list_cmd=(env APP_VARIANT="${VARIANT}" NODE_ENV="${VARIANT}" "${EAS_CLI_CMD[@]}" build:list --platform android --build-profile "${EAS_PROFILE}" --status finished --limit 1 --json --non-interactive)
-  printf '[apk-release] '
-  print_command "${list_cmd[@]}"
-  if [[ "${EXECUTE}" -eq 1 ]]; then
-    "${list_cmd[@]}" > "${BUILD_JSON}"
-    APK_URL="$(node -e '
-      const builds = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-      const url = Array.isArray(builds) && builds[0]?.artifacts?.buildUrl;
-      if (!url || !/\.apk$/i.test(new URL(url).pathname)) {
-        console.error(`ERROR: no finished ${process.argv[2]} APK build found; run yarn build:android:${process.argv[3]}-apk or pass --apk.`);
-        process.exit(1);
-      }
-      process.stdout.write(url);
-    ' "${BUILD_JSON}" "${EAS_PROFILE}" "${VARIANT}")"
-  else
-    APK_URL="<latest-${EAS_PROFILE}-artifact-url>"
-  fi
   run_cmd curl -fsSL -o "${STAGED_APK}" "${APK_URL}"
 fi
 
-release_args=(gh release create "${TAG}" "${STAGED_APK}" --repo "${GITHUB_REPO}" --title "${TITLE}" --notes "${NOTES}")
+release_args=(gh release create "${TAG}" "${STAGED_APK}" --repo "${GITHUB_REPO}" --target "${TARGET}" --title "${TITLE}" --notes "${NOTES}")
 if [[ "${VARIANT}" == "preview" ]]; then
   release_args+=(--prerelease)
 fi

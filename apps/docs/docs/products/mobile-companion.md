@@ -2,6 +2,8 @@
 title: Mobile Companion
 ---
 
+import { COMPANION_TESTFLIGHT_PUBLIC_URL } from '@site/src/data/companion-links';
+
 # Mobile Companion
 
 Mobile Companion is the phone-native supervision surface for Farmslot.
@@ -21,7 +23,9 @@ Mobile Companion is in early testing. Production builds use package/bundle ID `n
 
 ### iOS
 
-Companion ships through TestFlight (App Store Connect app ID `6774911412`). It is invite-only for now: [request access](#request-access) and Arthur sends the TestFlight invite to your Apple ID email.
+Companion ships through TestFlight (App Store Connect app ID `6774911412`).
+
+{COMPANION_TESTFLIGHT_PUBLIC_URL ? <p>Join the beta from the <a href={COMPANION_TESTFLIGHT_PUBLIC_URL}>public TestFlight link</a>.</p> : <p>It is invite-only for now: <a href="#request-access">request access</a> and Arthur sends the TestFlight invite to your Apple ID email.</p>}
 
 ### Request access
 

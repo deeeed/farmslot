@@ -349,16 +349,18 @@ wrappers are dry-run by default and require `--execute` before mutating EAS.
 ### Publish an APK GitHub Release
 
 ```bash
-bash scripts/release/publish-apk-release.sh                          # dry-run plan
-bash scripts/release/publish-apk-release.sh --execute                # latest finished production_apk EAS build
-bash scripts/release/publish-apk-release.sh --apk ./app.apk --execute
-bash scripts/release/publish-apk-release.sh --variant preview --execute
+yarn build:android:production-apk                                    # or build:android:preview-apk
+bash scripts/release/publish-apk-release.sh --build-id <eas-build-id>            # dry-run plan
+bash scripts/release/publish-apk-release.sh --build-id <eas-build-id> --execute
+bash scripts/release/publish-apk-release.sh --apk ./app.apk --tag companion-v<version> --target <commit-sha> --execute
 ```
 
-The tag defaults to `companion-v<package.json version>` (`-preview` suffix and prerelease for preview).
-The asset is uploaded as `farmslot-companion.apk` (`farmslot-companion-preview.apk` for preview) through
-`keys-run GH_TOKEN=GITHUB_TOKEN_DEEEED -- gh release create`. Build the APK first with
-`yarn build:android:production-apk` (or `build:android:preview-apk`).
+With `--build-id`, the script reads that EAS build (also on dry runs) and refuses it unless it is a
+finished `<variant>_apk` Android build with an `.apk` artifact. The build's `appVersion` sets the tag
+(`companion-v<appVersion>`, `-preview` suffix and prerelease for preview) and its `gitCommitHash`
+becomes the release target. A local `--apk` needs an explicit `--tag` and `--target`. The asset is
+uploaded as `farmslot-companion.apk` (`farmslot-companion-preview.apk` for preview) through
+`keys-run GH_TOKEN=GITHUB_TOKEN_DEEEED -- gh release create`.
 
 Do not publish a production update/build/submit without confirming the gateway
 URL, app variant, store metadata, and review evidence for the build being shipped.

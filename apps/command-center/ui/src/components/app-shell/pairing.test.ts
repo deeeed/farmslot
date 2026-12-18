@@ -175,20 +175,31 @@ function bannerAnchors(rendered: string): string[] {
   return rendered.slice(start).match(/<a\b[\s\S]*?<\/a\s*>/g) ?? [];
 }
 
+function bannerHrefs(anchors: string[]): Array<string | undefined> {
+  return anchors.map((anchor) => /href="([^"]*)"/.exec(anchor)?.[1]);
+}
+
 test('renderPairingPanel shows the Companion install banner with safe external links', () => {
   const anchors = bannerAnchors(litText(renderPairingPanel(createHost())));
-  const hrefs = anchors.map((anchor) => /href="([^"]*)"/.exec(anchor)?.[1]);
-  assert.deepEqual(hrefs, [
+  assert.deepEqual(
+    bannerHrefs(anchors),
+    companionLinks.companionInstallLinks().map((link) => link.href),
+  );
+  for (const anchor of anchors) {
+    assert.match(anchor, /target="_blank"/);
+    assert.match(anchor, /rel="noopener noreferrer"/);
+  }
+});
+
+test('renderCompanionInstallBanner offers request access while TestFlight is invite-only', () => {
+  const anchors = bannerAnchors(litText(renderCompanionInstallBanner('')));
+  assert.deepEqual(bannerHrefs(anchors), [
     'https://github.com/deeeed/farmslot/releases',
     'https://play.google.com/apps/testing/net.siteed.farmslot',
     companionLinks.COMPANION_ACCESS_REQUEST_URL,
     'https://siteed.net',
     'https://farmslot.io/docs/products/mobile-companion#install',
   ]);
-  for (const anchor of anchors) {
-    assert.match(anchor, /target="_blank"/);
-    assert.match(anchor, /rel="noopener noreferrer"/);
-  }
   assert.match(anchors.join(''), /Request TestFlight access/);
   assert.doesNotMatch(anchors.join(''), /iOS TestFlight/);
   const request = new URL(companionLinks.COMPANION_ACCESS_REQUEST_URL);
@@ -213,13 +224,22 @@ test('Companion links match the docs site constants and install guide', () => {
   const docsLinks: Record<string, unknown> = createRequire(import.meta.url)(
     new URL('src/data/companion-links.js', docsRoot).pathname,
   );
-  const ccLinks = new Map<string, unknown>(Object.entries(companionLinks));
-  assert.ok(Object.keys(docsLinks).length >= 9);
-  for (const [key, value] of Object.entries(docsLinks)) {
-    assert.equal(ccLinks.get(key), value, `${key} drifted between Command Center and docs`);
-  }
+  const ccLinks = Object.fromEntries(
+    Object.entries(companionLinks).filter(([key]) => key.startsWith('COMPANION_')),
+  );
+  assert.deepEqual(
+    ccLinks,
+    { ...docsLinks },
+    'Companion links drifted between Command Center and docs',
+  );
   const guide = readFileSync(new URL('docs/products/mobile-companion.md', docsRoot), 'utf8');
   assert.match(guide, /\{#install\}/);
+  // The iOS paragraph reads the TestFlight public link from the shared constants, not literal text.
+  assert.match(
+    guide,
+    /import \{ COMPANION_TESTFLIGHT_PUBLIC_URL \} from '@site\/src\/data\/companion-links'/,
+  );
+  assert.match(guide, /\{COMPANION_TESTFLIGHT_PUBLIC_URL \?/);
   for (const url of [
     companionLinks.COMPANION_GITHUB_RELEASES_URL,
     companionLinks.COMPANION_PLAY_TESTING_URL,
