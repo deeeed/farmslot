@@ -1,24 +1,30 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 
 import type { NativeSessionInfo, Principal } from '@farmslot/protocol';
 
-import '../runtime/mock-pty.test-support.js';
-
 import type { SlotVars } from '../core/config.js';
 import type { SlotManualReservationDeps } from '../methods/slot/manual-reservation.js';
 
 const stateDirectory = await mkdtemp(path.join(os.tmpdir(), 'manual-reservation-reconcile-'));
-const previousStatusFile = process.env.FARMSLOT_TEST_STATUS_FILE;
+for (const dir of ['scripts', 'services/gateway', 'pool', 'projects', 'runs', 'home']) {
+  await mkdir(path.join(stateDirectory, dir), { recursive: true });
+}
+await Promise.all([
+  writeFile(path.join(stateDirectory, 'CLAUDE.md'), '# test root\n'),
+  writeFile(path.join(stateDirectory, 'scripts', 'dev.sh'), 'exit 1\n'),
+  writeFile(path.join(stateDirectory, 'services', 'gateway', 'package.json'), '{}\n'),
+]);
 const statusFile = path.join(stateDirectory, 'status.json');
-process.env.FARMSLOT_TEST_STATUS_FILE = statusFile;
-after(async () => {
-  if (previousStatusFile === undefined) delete process.env.FARMSLOT_TEST_STATUS_FILE;
-  else process.env.FARMSLOT_TEST_STATUS_FILE = previousStatusFile;
-  await rm(stateDirectory, { recursive: true, force: true });
+Object.assign(process.env, {
+  NODE_TEST_CONTEXT: '1',
+  FARMSLOT_ROOT: stateDirectory,
+  FARMSLOT_HOME: path.join(stateDirectory, 'home'),
+  FARMSLOT_RUNS_DIR: path.join(stateDirectory, 'runs'),
+  FARMSLOT_TEST_STATUS_FILE: statusFile,
 });
 
 const {
@@ -32,6 +38,10 @@ const {
 const { slotClaimManual } = await import('../methods/slot/manual-reservation.js');
 const { resetOrphanedSlot } = await import('./orphan-slot-reset.js');
 const { reconcileOrphanedSlots } = await import('./recovery.js');
+
+after(async () => {
+  await rm(stateDirectory, { recursive: true, force: true });
+});
 
 const ADMIN_PRINCIPAL: Principal = {
   id: 'principal-admin',
