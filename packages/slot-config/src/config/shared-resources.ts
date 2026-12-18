@@ -54,7 +54,13 @@ function primaryIdentity(
     if (value) return value;
   }
   if (deviceClass === 'android-serial' && identity.adb_serial) return identity.adb_serial;
-  if (deviceClass === 'android-avd' && identity.avd) return identity.avd;
+  if (deviceClass === 'android-avd' && identity.avd) {
+    // The host adapter drives every check through adb; an AVD name alone has no serial.
+    if (identity.adb_serial) return identity.avd;
+    throw new Error(
+      `shared resource '${id}' (android-avd) needs adb_serial for its isolation checks`,
+    );
+  }
   throw new Error(`shared resource '${id}' has no identity for class ${deviceClass}`);
 }
 
@@ -219,9 +225,10 @@ function slotUsesShared(slot: RawPoolSlot): boolean {
 }
 
 /**
- * Rewrite one slot's `$shared` references into identity fields. Slots that do
- * not reference a shared device pass through untouched, and a broken shared
- * entry never blocks them.
+ * Rewrite one slot's `$shared` references into identity fields. A slot that
+ * does not reference a shared device passes through untouched, so resolving it
+ * alone never trips on a broken entry. Machine-wide listings (`loadMachineSlots`)
+ * normalize every slot and fail closed for the whole machine.
  */
 export function normalizeSlotSharedResources(
   pool: RawPoolJson,

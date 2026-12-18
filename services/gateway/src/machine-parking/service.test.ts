@@ -6276,6 +6276,17 @@ test('LV1-8: replay never frees under a stale epoch or a superseded operation', 
   }
 });
 
+test('LV1-8: a free journalled before parks recorded an epoch still frees after upgrade', async () => {
+  const run = gateHeldRun('run-gate', 'slot-a');
+  run.park = interruptedFree(run, { slotEpoch: undefined });
+  const ctx = harness([run]);
+  ctx.runnerStates.set('run-gate', 'stopped');
+  await ctx.deps.writeIntentJournal('free-slot', [structuredClone(run.park)], run.id);
+  await ctx.service.reconcile();
+  assert.equal(ctx.slotOwners.get('slot-a'), null, 'the owner + operation CAS freed it');
+  assert.ok(ctx.runs.get('run-gate')!.park!.slotFreedAt);
+});
+
 test('LV1-8: parking does not free a slot whose run still holds a shared-device window', async () => {
   const ctx = harness([gateHeldRun('run-gate', 'slot-a')]);
   ctx.deps.sharedWindowsHeld = async (runId) => (runId === 'run-gate' ? ['window-1'] : []);

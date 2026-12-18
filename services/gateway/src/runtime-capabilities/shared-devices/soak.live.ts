@@ -172,8 +172,15 @@ test(
       }),
       runAction: async (_slotId, action, _parameters, _declared, ownerRunId) => {
         const name = action.kind === 'slot-action' ? action.actionId : action.action;
+        // The shipped ios-simulator release hook shuts the simulator down, so
+        // every outgoing leg here starts from a shut-down device.
+        if (name.endsWith('.release')) {
+          await sh(`xcrun simctl shutdown ${udid}`, 60_000);
+          return { ok: true };
+        }
         if (!name.endsWith('.acquire') || !ownerRunId) return { ok: true };
         const borrower = owners.get(ownerRunId)!;
+        await must(`xcrun simctl bootstatus ${udid} -b`);
         // The borrower's own build; then read what its code could see.
         await must(`xcrun simctl install ${udid} '${builds[borrower as keyof typeof builds]}'`);
         installs.push(borrower);

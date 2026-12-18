@@ -84,6 +84,25 @@ async function clearAppData(
   return 'pass';
 }
 
+/**
+ * Run a step that needs a booted simulator. A borrower's release hook may have
+ * shut it down already; boot it for the step and shut it down again after.
+ */
+async function whileBooted(
+  exec: HostExec,
+  context: SharedDeviceHostContext,
+  sim: SimDevice,
+  run: () => Promise<IsolationCheckResult>,
+): Promise<IsolationCheckResult> {
+  if (sim.state === 'Booted') return run();
+  const udid = quote(sim.udid);
+  const booted = await exec(context.slotId, `xcrun simctl bootstatus ${udid} -b`, TIMEOUT_MS);
+  if (booted.exitCode !== 0) return 'inconclusive';
+  const result = await run();
+  const shutdown = await exec(context.slotId, `xcrun simctl shutdown ${udid}`, TIMEOUT_MS);
+  return shutdown.exitCode === 0 ? result : 'inconclusive';
+}
+
 async function simulatorStep(
   exec: HostExec,
   step: IsolationOutgoingStep,
@@ -94,20 +113,25 @@ async function simulatorStep(
   const udid = quote(sim.udid);
   switch (step.step) {
     case 'clear-app-data':
-      return clearAppData(exec, context, udid, step.bundleIds);
+      return whileBooted(exec, context, sim, () =>
+        clearAppData(exec, context, udid, step.bundleIds),
+      );
     case 'uninstall-app':
-      for (const bundle of step.bundleIds) {
-        // A shut-down simulator refuses simctl uninstall; the container
-        // check below is what proves the app is gone either way.
-        await exec(context.slotId, `xcrun simctl uninstall ${udid} ${quote(bundle)}`, TIMEOUT_MS);
-      }
-      return containersAbsent(exec, context, step.bundleIds, ['Bundle/Application']);
+      return whileBooted(exec, context, sim, async () => {
+        for (const bundle of step.bundleIds) {
+          // Exit status is not the proof: the container check below is.
+          await exec(context.slotId, `xcrun simctl uninstall ${udid} ${quote(bundle)}`, TIMEOUT_MS);
+        }
+        return containersAbsent(exec, context, step.bundleIds, ['Bundle/Application']);
+      });
     case 'remove-port-mappings':
       return 'pass'; // Simulators share host networking; no lease-owned mapping exists.
     case 'reset-keychain':
-      return verdict(
-        (await exec(context.slotId, `xcrun simctl keychain ${udid} reset`, TIMEOUT_MS)).exitCode ===
-          0,
+      return whileBooted(exec, context, sim, async () =>
+        verdict(
+          (await exec(context.slotId, `xcrun simctl keychain ${udid} reset`, TIMEOUT_MS))
+            .exitCode === 0,
+        ),
       );
     case 'erase-device':
       await exec(context.slotId, `xcrun simctl shutdown ${udid}`, TIMEOUT_MS);

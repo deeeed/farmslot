@@ -77,18 +77,18 @@ async function keyIsCurrent(ctx: ParkingContext, key: SlotFreeKey): Promise<bool
 
 /**
  * Release ownership under K = (slotId, runId, slotEpoch, operationId). A record
- * without an epoch has no key and frees nothing.
+ * written before parks recorded an epoch keys on the live one: the owner and
+ * operation CAS it was journalled under, so an upgrade cannot strand the slot.
  */
 async function freeByKey(
   ctx: ParkingContext,
   record: MachineParkRecord,
   runId: string,
 ): Promise<boolean> {
-  if (record.slotEpoch === undefined) return false;
   const key: SlotFreeKey = {
     slotId: record.slotId,
     runId,
-    slotEpoch: record.slotEpoch,
+    slotEpoch: record.slotEpoch ?? Number((await ctx.deps.slotRow(record.slotId))?.slot_epoch ?? 0),
     operationId: record.operationId,
   };
   return (await keyIsCurrent(ctx, key)) && ctx.deps.freeSlotOwnership(key);

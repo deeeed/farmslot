@@ -6,15 +6,14 @@ import type {
   RuntimeCapabilityPressureAdvisory,
 } from '@farmslot/protocol';
 
+import { foreignDeviceTarget } from '../device-target.js';
 import {
   admitSharedDevice,
-  closeReleasedSharedWindows,
   completeSharedDeviceAdmission,
   sharedDeviceOfLease,
 } from '../shared-devices/registry-hooks.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
-import { drainClaimIds } from './claim-drain.js';
 import type { RegistryContext } from './core.js';
 import { createLease } from './lease-factory.js';
 import { holdsProvider, updateReferenceCounts } from './lease-predicates.js';
@@ -49,12 +48,7 @@ async function failAndRollbackAcquire(
       .map((candidate) => candidate.id),
     lease.id,
   ]);
-  // A borrower that got past preflight may have installed something: its
-  // window cleans up before the device is offered to anyone else.
-  if (sharedDeviceOfLease(catalog.sharedDevice, lease)) {
-    await closeReleasedSharedWindows(ctx, snapshot, catalog.sharedDevice);
-    drainClaimIds(ctx, snapshot, [catalog.sharedDevice!.device.physicalId]);
-  }
+  // rollbackLeases closes the borrower's shared window (outgoing leg) before it drains.
   return {
     ok: false,
     conflict: { kind: 'unavailable', capabilityId: entry.id, reason: conflictReason },
@@ -145,6 +139,28 @@ function markLeaseAcquired(
   return { ok: true, lease: structuredClone(lease), dependencyLeases, idempotent: false };
 }
 
+/**
+ * ADR-080 B5.1: the trusted preflight runs BEFORE the borrower's provider boots
+ * or installs anything on a shared device, and a `$shared` lease never
+ * re-targets, so preflight, hooks and receipts address one device.
+ */
+async function sharedDeviceRefusal(
+  ctx: RegistryContext,
+  snapshot: RuntimeCapabilityStoreSnapshot,
+  catalog: RuntimeCapabilityCatalogContext,
+  lease: RuntimeCapabilityLease,
+  parameters: Record<string, unknown>,
+): Promise<string | undefined> {
+  const shared = sharedDeviceOfLease(catalog.sharedDevice, lease);
+  if (!shared) return undefined;
+  const foreign = foreignDeviceTarget(parameters, shared.device.identity);
+  if (foreign) {
+    return `Shared device refused: ${shared.device.sharedId} cannot be re-targeted to ${foreign}`;
+  }
+  const admission = await admitSharedDevice(ctx, snapshot, shared, lease);
+  return admission.ok ? undefined : `Shared device refused: ${admission.reason}`;
+}
+
 export async function bootAndVerifyProvider(
   ctx: RegistryContext,
   snapshot: RuntimeCapabilityStoreSnapshot,
@@ -191,14 +207,8 @@ export async function bootAndVerifyProvider(
       candidate.id !== lease.id && candidate.state !== 'queued' && candidate.state !== 'releasing',
   );
   const shouldRunAcquire = !providerAlreadyActive && !warmProviderHealthy;
-  // ADR-080 B5.1: the trusted preflight runs BEFORE the borrower's provider
-  // boots or installs anything on a shared device.
-  const shared = sharedDeviceOfLease(catalog.sharedDevice, lease);
-  const admission = shared ? await admitSharedDevice(ctx, snapshot, shared, lease) : { ok: true };
-  if (!admission.ok) {
-    const reason = `Shared device refused: ${'reason' in admission ? admission.reason : ''}`;
-    return fail(reason, reason, reason);
-  }
+  const refused = await sharedDeviceRefusal(ctx, snapshot, catalog, lease, parameters);
+  if (refused) return fail(refused, refused, refused);
   if (shouldRunAcquire) {
     const acquired = await ctx.runAction(
       ownedParams.slotId,
@@ -245,6 +255,7 @@ export async function bootAndVerifyProvider(
       health.detail ?? 'provider health action failed',
     );
   }
+  const shared = sharedDeviceOfLease(catalog.sharedDevice, lease);
   const ready = shared ? await completeSharedDeviceAdmission(ctx, snapshot, shared, lease) : null;
   if (ready && !ready.ok) {
     const reason = `Shared device isolation failed: ${ready.reason}`;

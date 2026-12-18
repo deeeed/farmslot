@@ -50,7 +50,12 @@ export async function retryCleanSharedDevice(
     authorizeSharedDeviceMutation(window, params.actor, params.currentGeneration);
     // Cleanup after revocation runs under registry authority, never the former
     // borrower: the window is fenced to `closing` and only the policy runs.
-    beginOutgoing(snapshot, window, isolationPolicyDigest(binding.policy), ctx.timestamp());
+    beginOutgoing(
+      snapshot,
+      window,
+      { id: binding.policy.id, digest: isolationPolicyDigest(binding.policy) },
+      ctx.timestamp(),
+    );
     window.leaseIds = [];
     await closeReleasedSharedWindows(ctx, snapshot, binding);
     const state = latestHandoff(snapshot, params.physicalId)?.state;

@@ -124,14 +124,3 @@ export function redactSharedDeviceWindow(
     state: window.state,
   };
 }
-
-/** Authority a new window records for a run, derived from the run record only. */
-export function authorityForRunPrincipal(
-  principalId: string | undefined,
-  currentGeneration: PrincipalGenerationLookup,
-  now: string,
-): RuntimeCapabilityLeaseAuthority {
-  const generation = principalId ? currentGeneration(principalId) : null;
-  if (!principalId || generation === null) return { kind: 'legacy-unattributed', adoptedAt: now };
-  return { kind: 'principal', principalId, principalGeneration: generation };
-}

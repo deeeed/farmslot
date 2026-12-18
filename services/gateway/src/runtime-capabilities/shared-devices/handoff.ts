@@ -17,6 +17,7 @@ import {
   expectedReceiptKeys,
   incomingItems,
   type IsolationItem,
+  isolationPolicyDigest,
   outgoingItems,
   parseReceiptOutput,
 } from './isolation.js';
@@ -121,6 +122,15 @@ function sealLeg(
   policy: RuntimeCapabilityIsolationPolicy,
   now: string,
 ): LegOutcome {
+  // Steps ran under the leg's bound policy; a different policy cannot seal them.
+  if (
+    leg.binding.policyId !== policy.id ||
+    leg.binding.policyDigest !== isolationPolicyDigest(policy)
+  ) {
+    const reason = `${leg.binding.leg} leg was bound to another isolation policy`;
+    quarantineHandoff(snapshot, handoff, reason, now);
+    return { ok: false, reason };
+  }
   const keys = expectedReceiptKeys(policy, leg.binding.leg);
   const verdict = acceptIsolationReceipt(
     {

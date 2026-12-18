@@ -1,4 +1,4 @@
-import type { Run } from '@farmslot/protocol';
+import type { MachineParkPhase } from '@farmslot/protocol';
 
 import { execSharedDeviceCommand } from '../../host-services/shared-device-slot-ops.js';
 import { getRun } from '../../runs/store.js';
@@ -7,13 +7,25 @@ import { currentSlotEpoch } from './gateway-guard.js';
 import { createSharedDeviceHostAdapter } from './host-adapter.js';
 import type { SharedDeviceRegistryOptions } from './registry-hooks.js';
 
+// Park phases from the first park write up to `parked`, and a park cancel in flight.
+const PARKING_PHASES = new Set<MachineParkPhase>([
+  'intent-persisted',
+  'orchestration-pausing',
+  'orchestration-paused',
+  'runner-stopping',
+  'runner-stopped',
+  'resources-stopping',
+  'parked',
+  'cancelling',
+]);
+
 /**
- * From the first park write until a verified restore (ADR-080 B6.3), the run
- * gets no new device window. A finished or failed park admits again.
+ * From the first park write until the restore starts (ADR-080 B6.3), the run
+ * gets no new device window. `resources-restoring` admits: restore rebinds the
+ * slot first, so the window binds to the restored slot epoch.
  */
-export function isRunParkingForDevices(run: Pick<Run, 'park'> | undefined): boolean {
-  const phase = run?.park?.phase;
-  return phase !== undefined && phase !== 'restored' && phase !== 'failed';
+export function isRunParkingForDevices(phase: MachineParkPhase | undefined): boolean {
+  return phase !== undefined && PARKING_PHASES.has(phase);
 }
 
 /** The live gateway's window engine: host tools on the slot's machine, run-derived authority. */
@@ -32,6 +44,6 @@ export function gatewaySharedDeviceOptions(): SharedDeviceRegistryOptions {
           }
         : { kind: 'legacy-unattributed', adoptedAt: now };
     },
-    isRunParking: (runId) => isRunParkingForDevices(getRun(runId)),
+    isRunParking: (runId) => isRunParkingForDevices(getRun(runId)?.park?.phase),
   };
 }

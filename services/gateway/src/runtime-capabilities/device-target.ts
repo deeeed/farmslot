@@ -129,6 +129,22 @@ function identityGroups(record: Record<string, unknown>): Map<string, Set<string
 }
 
 /**
+ * ADR-080 Lean V1: a lease on a `$shared` device may not re-target. Returns the
+ * first device the parameters name that is not the shared device, or undefined.
+ * Preflight, hooks and receipts then all address the one device the window holds.
+ */
+export function foreignDeviceTarget(
+  parameters: Record<string, unknown>,
+  sharedIdentity: Record<string, string | undefined>,
+): string | undefined {
+  const shared = identityGroups(sharedIdentity);
+  for (const [group, values] of identityGroups(parameters)) {
+    for (const value of values) if (!shared.get(group)?.has(value)) return `${group} ${value}`;
+  }
+  return undefined;
+}
+
+/**
  * Whether a provider's declared cost claims a DEVICE.
  *
  * Only such a lease makes its slot's configured device off-limits. Treating any

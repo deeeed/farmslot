@@ -129,6 +129,16 @@ test('an unsupported device class fails config load', async (t) => {
   await assert.rejects(loadSlotVars('a'), /unsupported-resource-class/);
 });
 
+test('an Android emulator without adb_serial fails config load', async (t) => {
+  const avd = {
+    identity: { avd: 'Pixel_8' },
+    meta: { kind: 'emulator', platform: 'android', dedicated: true },
+    isolation: 'wallet',
+  };
+  farm(t, { shared: { 'ios-sim-1': avd } });
+  await assert.rejects(loadSlotVars('a'), /android-avd\) needs adb_serial/);
+});
+
 test('empty, untyped and weaker-than-floor policies fail config load', async (t) => {
   const cases: Array<[string, Record<string, unknown>, RegExp]> = [
     ['empty outgoing', { ...POLICY, outgoing: [] }, /non-empty outgoing/],

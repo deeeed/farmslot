@@ -1,5 +1,6 @@
 import type { RuntimeCapabilityLease } from '@farmslot/protocol';
 
+import { closeReleasedSharedWindows } from '../shared-devices/registry-hooks.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
 import { drainFreedClaims } from './claim-drain.js';
@@ -126,5 +127,8 @@ export async function rollbackLeases(
     });
     updateReferenceCounts(snapshot, lease.slotId, lease.capabilityId);
   }
+  // ADR-080: a rolled-back dependency may have been the only holder of a shared
+  // device window; it cleans up before the drain can offer the device on.
+  await closeReleasedSharedWindows(ctx, snapshot, catalog.sharedDevice);
   drainFreedClaims(ctx, snapshot, rolledBack, catalog);
 }

@@ -38,13 +38,22 @@ export function openWindows(snapshot: RuntimeCapabilityStoreSnapshot): RuntimeCa
   return (snapshot.windows ?? []).filter(isOpenWindow);
 }
 
-/** ADR-080 B5: windows a run still holds open, which parking must see closed. */
+/**
+ * ADR-080 B5: windows parking must see closed clean. An open window, and a
+ * quarantined one whose device is still quarantined: its cleanup did not prove
+ * the run's residue gone, so the slot cannot be recorded parked.
+ */
 export function heldSharedWindowIds(
   snapshot: RuntimeCapabilityStoreSnapshot,
   runId: string,
 ): string[] {
-  return openWindows(snapshot)
-    .filter((window) => window.owner.runId === runId)
+  return (snapshot.windows ?? [])
+    .filter(
+      (window) =>
+        window.owner.runId === runId &&
+        (isOpenWindow(window) ||
+          (window.state === 'quarantined' && isDeviceQuarantined(snapshot, window.physicalId))),
+    )
     .map((window) => window.id);
 }
 
@@ -210,7 +219,7 @@ export function openSharedDeviceWindow(
 export function beginOutgoing(
   snapshot: RuntimeCapabilityStoreSnapshot,
   window: RuntimeCapabilityWindow,
-  policyDigest: string,
+  policy: { id: string; digest: string },
   now: string,
 ): RuntimeCapabilityHandoff {
   const epoch = nextEpoch(snapshot, window.physicalId);
@@ -227,8 +236,8 @@ export function beginOutgoing(
         epoch,
         windowId: window.id,
         leg: 'outgoing',
-        policyId: window.policyId,
-        policyDigest,
+        policyId: policy.id,
+        policyDigest: policy.digest,
       },
       completedSteps: [],
     },

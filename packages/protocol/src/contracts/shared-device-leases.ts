@@ -12,10 +12,6 @@ import type { RuntimeCapabilityLeaseOwner } from './runtime-capabilities.js';
 export const SHARED_DEVICE_CLASSES = ['ios-simulator', 'android-serial', 'android-avd'] as const;
 export type SharedDeviceClass = (typeof SHARED_DEVICE_CLASSES)[number];
 
-export function isSharedDeviceClass(value: unknown): value is SharedDeviceClass {
-  return SHARED_DEVICE_CLASSES.includes(value as SharedDeviceClass);
-}
-
 /** Identity keys a shared entry may declare. They reach hook variables under these names. */
 export const SHARED_DEVICE_IDENTITY_KEYS = ['simulator', 'udid', 'adb_serial', 'avd'] as const;
 export type SharedDeviceIdentityKey = (typeof SHARED_DEVICE_IDENTITY_KEYS)[number];
@@ -150,11 +146,6 @@ export function canonicalPrincipalGeneration(generation: number | undefined): st
     throw new RangeError(`principal generation must be a nonnegative safe integer: ${value}`);
   }
   return String(value);
-}
-
-/** Exact comparison against the canonical encoding; a supplied string is never coerced. */
-export function principalGenerationMatches(supplied: string, current: number | undefined): boolean {
-  return supplied === canonicalPrincipalGeneration(current);
 }
 
 // ─── Windows and handoffs (B3.3, B5.2) ───

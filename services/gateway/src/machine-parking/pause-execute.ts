@@ -357,7 +357,7 @@ async function recordOpenSharedWindows(ctx: ParkingContext, runId: string): Prom
       runId,
       'resources-stopping',
       'shared.window-open',
-      new Error(`shared-device window '${windowId}' is still open; the slot cannot park`),
+      new Error(`shared-device window '${windowId}' is open or quarantined; the slot cannot park`),
     );
   }
   return open.length > 0;

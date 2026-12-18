@@ -6,6 +6,7 @@ import {
   type SlotSharedDevice,
 } from '@farmslot/protocol';
 
+import { holdsClaim } from '../registry/lease-predicates.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
 import {
@@ -153,9 +154,11 @@ export async function completeSharedDeviceAdmission(
   );
 }
 
+// The registry's own ownership rule: a lease whose provider stop failed still
+// holds the device, so no cleanup runs under a borrower that may be alive.
 function stillHolds(snapshot: RuntimeCapabilityStoreSnapshot, leaseId: string): boolean {
   const lease = snapshot.leases.find((candidate) => candidate.id === leaseId);
-  return Boolean(lease && ['acquiring', 'acquired', 'releasing'].includes(lease.state));
+  return lease !== undefined && holdsClaim(lease);
 }
 
 /**
@@ -170,14 +173,22 @@ export async function closeReleasedSharedWindows(
 ): Promise<void> {
   if (!binding) return;
   const options = ctx.sharedDevices;
+  const policy = { id: binding.policy.id, digest: isolationPolicyDigest(binding.policy) };
   for (const window of openWindows(snapshot)) {
     if (window.physicalId !== binding.device.physicalId) continue;
     if (window.leaseIds.some((leaseId) => stillHolds(snapshot, leaseId))) continue;
+    const resumable =
+      window.state === 'closing' ? latestHandoff(snapshot, window.physicalId) : undefined;
+    // A leg resumes only under the policy it was bound to; after a policy edit
+    // a fresh leg proves the whole current floor under its own binding.
     const handoff =
-      window.state === 'closing'
-        ? latestHandoff(snapshot, window.physicalId)
-        : beginOutgoing(snapshot, window, isolationPolicyDigest(binding.policy), ctx.timestamp());
-    if (!handoff || !options) continue;
+      resumable?.state === 'outgoing' &&
+      resumable.fromWindowId === window.id &&
+      resumable.outgoing?.binding.policyDigest === policy.digest &&
+      resumable.outgoing.binding.policyId === policy.id
+        ? resumable
+        : beginOutgoing(snapshot, window, policy, ctx.timestamp());
+    if (!options) continue;
     await runOutgoing(
       legRuntime(ctx, snapshot, options.adapter),
       snapshot,
