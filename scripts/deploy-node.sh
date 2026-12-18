@@ -1066,22 +1066,22 @@ fi
 
 # The new node registered: name any other connected node whose build is behind the gateway's
 # (nodes.list freshness). Non-fatal: an unreachable or older gateway prints nothing.
+# Advisory only: a wedged CLI is killed after 8 s so it can never hold up the deploy.
 warn_behind_nodes() {
-  local listing
-  listing=$(FARMSLOT_GATEWAY_RECONNECT_MS=0 node "$DRAIN_CLI_ENTRY" --url "$DRAIN_GATEWAY_URL" \
-    --timeout 5000 --json node status 2>/dev/null < /dev/null) || return 0
-  printf '%s' "$listing" | NODE_MACHINE_NAME="$NODE_MACHINE_NAME" node -e '
-    let input = "";
-    process.stdin.on("data", (chunk) => (input += chunk)).on("end", () => {
-      let parsed;
-      try { parsed = JSON.parse(input); } catch { return; }
-      const nodes = (parsed && (parsed.data ?? parsed).nodes) || [];
-      const behind = nodes
-        .filter((node) => node.machine !== process.env.NODE_MACHINE_NAME && node.freshness === "behind")
-        .map((node) => node.machine);
-      if (behind.length)
-        console.log(`[deploy] WARN: also behind the gateway build: ${behind.join(", ")} (bash scripts/deploy-node.sh <machine>)`);
-    });
+  DRIFT_CLI_ENTRY="$DRAIN_CLI_ENTRY" DRIFT_GATEWAY_URL="$DRAIN_GATEWAY_URL" \
+    NODE_MACHINE_NAME="$NODE_MACHINE_NAME" node -e '
+    const { spawnSync } = require("node:child_process");
+    const env = { ...process.env, FARMSLOT_GATEWAY_RECONNECT_MS: "0" };
+    const args = [process.env.DRIFT_CLI_ENTRY, "--url", process.env.DRIFT_GATEWAY_URL, "--timeout", "5000", "--json", "node", "status"];
+    const probe = spawnSync(process.execPath, args, { env, encoding: "utf8", timeout: 8000, killSignal: "SIGKILL", stdio: ["ignore", "pipe", "ignore"] });
+    let parsed;
+    try { parsed = JSON.parse(probe.stdout); } catch { process.exit(0); }
+    const nodes = (parsed && (parsed.data ?? parsed).nodes) || [];
+    const behind = nodes
+      .filter((node) => node.machine !== process.env.NODE_MACHINE_NAME && node.freshness === "behind")
+      .map((node) => node.machine);
+    if (behind.length)
+      console.log(`[deploy] WARN: also behind the gateway build: ${behind.join(", ")} (bash scripts/deploy-node.sh <machine>)`);
   ' || true
 }
 warn_behind_nodes
