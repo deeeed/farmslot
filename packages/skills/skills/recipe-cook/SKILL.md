@@ -104,7 +104,7 @@ Completion requires:
 - Do not rebuild known recipes as raw steps when `call` exists
 - Do not stop after printing a recipe or JSON payload if writable artifacts and validation surfaces still exist
 - Do not leave the copied `TASK.md` as the untouched template
-- Do not write `SIGNAL.json` with `complete/success` when a required validation failed or when a required proof target remains `UNRESOLVED`
+- Do not run `./mark complete` when a required validation failed or when a required proof target remains `UNRESOLVED`; never write `SIGNAL.json` by hand
 - For `wait_for` nodes, use canonical runner field names such as `timeout_ms` and `poll_ms`. Do not invent `timeout` unless the target runner explicitly documents that alias.
 - Do not edit `recipe-cook/SKILL.md`, `recipe-cook/references/TASK.md`, or `recipe-cook/repos/*.md` during the cooking run
 

@@ -13,7 +13,7 @@ import { nativeCatalogChanges } from '../resources/native-catalog-changes.js';
 import { readWithResourceState, resourceRevisions } from '../resources/revisions.js';
 
 import {
-  acceptNodeNativeHostEvent,
+  acceptNodeHostState,
   getAllNodes,
   registerNode,
   unregisterByWs,
@@ -165,15 +165,15 @@ test("a node's host-state push sets and clears its native host skew without a re
   };
   assert.deepEqual(host(), { skew: true, version: '0.1.0' });
   // The host refreshed on idle: the push clears the skew and republishes the Chat catalog.
-  acceptNodeNativeHostEvent(socket, {});
+  acceptNodeHostState(socket, {});
   assert.deepEqual(host(), { skew: undefined, version: undefined });
   assert.equal(catalogChanges, 1);
   // A malformed release is dropped, not stored; an unchanged state publishes nothing.
-  acceptNodeNativeHostEvent(socket, { nativeHostSkew: true, nativeHostRuntimeVersion: 'main' });
+  acceptNodeHostState(socket, { nativeHostSkew: true, nativeHostRuntimeVersion: 'main' });
   assert.deepEqual(host(), { skew: true, version: undefined });
-  acceptNodeNativeHostEvent(socket, { nativeHostSkew: true, nativeHostRuntimeVersion: 'main' });
+  acceptNodeHostState(socket, { nativeHostSkew: true, nativeHostRuntimeVersion: 'main' });
   assert.equal(catalogChanges, 2);
   // Another socket cannot speak for the node.
-  acceptNodeNativeHostEvent({} as WebSocket, {});
+  acceptNodeHostState({} as WebSocket, {});
   assert.deepEqual(host(), { skew: true, version: undefined });
 });

@@ -387,6 +387,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `runner.visibleModels.get`              | runner           | read-only     | —                                  | —                                  | Runner VisibleModels Get gateway method.              |
 | `runner.visibleModels.set`              | runner           | bounded-write | —                                  | —                                  | Runner VisibleModels Set gateway method.              |
 | `runtime.capability.acquire`            | runtime          | bounded-write | —                                  | —                                  | Runtime Capability Acquire gateway method.            |
+| `runtime.capability.claims`             | runtime          | read-only     | —                                  | —                                  | Runtime Capability Claims gateway method.             |
 | `runtime.capability.list`               | runtime          | read-only     | —                                  | —                                  | Runtime Capability List gateway method.               |
 | `runtime.capability.release`            | runtime          | lifecycle     | —                                  | —                                  | Runtime Capability Release gateway method.            |
 | `runtime.capability.status`             | runtime          | read-only     | —                                  | —                                  | Runtime Capability Status gateway method.             |
@@ -394,6 +395,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `runtime.posture.apply`                 | runtime          | bounded-write | —                                  | —                                  | Runtime Posture Apply gateway method.                 |
 | `runtime.posture.preview`               | runtime          | bounded-write | —                                  | —                                  | Runtime Posture Preview gateway method.               |
 | `runtime.posture.status`                | runtime          | read-only     | —                                  | —                                  | Runtime Posture Status gateway method.                |
+| `screen.requestIdr`                     | screen           | bounded-write | —                                  | —                                  | Screen RequestIdr gateway method.                     |
 | `screen.subscribe`                      | screen           | bounded-write | —                                  | —                                  | Screen Subscribe gateway method.                      |
 | `screen.thumbnail`                      | screen           | bounded-write | —                                  | —                                  | Screen Thumbnail gateway method.                      |
 | `screen.unsubscribe`                    | screen           | bounded-write | —                                  | —                                  | Screen Unsubscribe gateway method.                    |
@@ -422,6 +424,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `sources.status`                        | sources          | read-only     | —                                  | —                                  | Sources Status gateway method.                        |
 | `sources.sync`                          | sources          | bounded-write | —                                  | —                                  | Sources Sync gateway method.                          |
 | `sources.unpin`                         | sources          | bounded-write | —                                  | —                                  | Sources Unpin gateway method.                         |
+| `stream.requestIdr`                     | stream           | bounded-write | —                                  | —                                  | Stream RequestIdr gateway method.                     |
 | `stream.snapshot`                       | stream           | bounded-write | —                                  | —                                  | Stream Snapshot gateway method.                       |
 | `stream.subscribe`                      | stream           | bounded-write | —                                  | —                                  | Stream Subscribe gateway method.                      |
 | `stream.unsubscribe`                    | stream           | bounded-write | —                                  | —                                  | Stream Unsubscribe gateway method.                    |
@@ -480,6 +483,8 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `workGraph.schedulerTick`               | workGraph        | bounded-write | —                                  | —                                  | WorkGraph SchedulerTick gateway method.               |
 | `workGraph.updateNode`                  | workGraph        | bounded-write | —                                  | —                                  | WorkGraph UpdateNode gateway method.                  |
 | `workGraph.upsertEdge`                  | workGraph        | bounded-write | —                                  | —                                  | WorkGraph UpsertEdge gateway method.                  |
+| `workbench.get`                         | workbench        | read-only     | —                                  | —                                  | Workbench Get gateway method.                         |
+| `workbench.list`                        | workbench        | read-only     | —                                  | —                                  | Workbench List gateway method.                        |
 | `worker.session.history.get`            | worker           | read-only     | —                                  | —                                  | Worker Session History Get gateway method.            |
 | `worker.session.history.subscribe`      | worker           | bounded-write | —                                  | —                                  | Worker Session History Subscribe gateway method.      |
 | `worker.session.history.unsubscribe`    | worker           | bounded-write | —                                  | —                                  | Worker Session History Unsubscribe gateway method.    |
@@ -612,6 +617,7 @@ Source: `packages/protocol/src/rpc/slot.ts`
 | `slot.prepare.step`             | slot      | Slot Prepare Step gateway event.             |
 | `stream.frame`                  | stream    | Stream Frame gateway event.                  |
 | `stream.status`                 | stream    | Stream Status gateway event.                 |
+| `stream.tierChanged`            | stream    | Stream TierChanged gateway event.            |
 | `task.progress.updated`         | task      | Task Progress Updated gateway event.         |
 | `terminal.data`                 | terminal  | Terminal Data gateway event.                 |
 | `terminal.exited`               | terminal  | Terminal Exited gateway event.               |

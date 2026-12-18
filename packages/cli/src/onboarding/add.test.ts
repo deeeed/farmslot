@@ -740,7 +740,7 @@ test('a pack re-sync backs up every file it replaces or removes', (t) => {
   );
 });
 
-test('projectAdd --no-setup --project registers selected slots without setup/preflight', (t) => {
+test('projectAdd --no-setup --project registers selected slots without setup/preflight', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'fs-add-deferred-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
@@ -841,7 +841,7 @@ printf '{}\\n' > "$repo/$runtime_dir/agentic-runtime.json"
     ),
   );
 
-  const result = projectAdd(
+  const result = await projectAdd(
     pack,
     ws,
     { step: () => {}, info: () => {} },
@@ -896,7 +896,7 @@ printf '{}\\n' > "$repo/$runtime_dir/agentic-runtime.json"
   chmodSync(join(scriptsDir, 'setup-slot.sh'), 0o755);
   chmodSync(join(scriptsDir, 'preflight-slot.sh'), 0o755);
 
-  const fullSubset = projectAdd(
+  const fullSubset = await projectAdd(
     pack,
     ws,
     { step: () => {}, info: () => {} },
@@ -913,14 +913,14 @@ printf '{}\\n' > "$repo/$runtime_dir/agentic-runtime.json"
   state = JSON.parse(readFileSync(ws.statePath, 'utf-8')) as WorkspaceState;
   assert.equal(state.packs['team-pack'].hash, '');
 
-  const fullPack = projectAdd(pack, ws, { step: () => {}, info: () => {} });
+  const fullPack = await projectAdd(pack, ws, { step: () => {}, info: () => {} });
   assert.deepEqual(fullPack.slots, ['m-app-1', 'm-other-1']);
   state = JSON.parse(readFileSync(ws.statePath, 'utf-8')) as WorkspaceState;
   const completedHash = state.packs['team-pack'].hash;
   assert.notEqual(completedHash, '');
 
   rmSync(join(ws.reposDir, 'other-1'), { recursive: true });
-  const subsetNoop = projectAdd(
+  const subsetNoop = await projectAdd(
     pack,
     ws,
     { step: () => {}, info: () => {} },
@@ -939,12 +939,17 @@ printf '{}\\n' > "$repo/$runtime_dir/agentic-runtime.json"
     'remote.origin.fetch',
     '+refs/heads/feature:refs/remotes/origin/feature',
   ]);
-  const narrowed = projectAdd(pack, ws, { step: () => {}, info: () => {} }, { projects: ['app'] });
+  const narrowed = await projectAdd(
+    pack,
+    ws,
+    { step: () => {}, info: () => {} },
+    { projects: ['app'] },
+  );
   assert.equal(narrowed.action, 'noop');
   assert.match(narrowed.failures[0] ?? '', /does not fetch default branch 'master'/);
 });
 
-test('projectAdd refuses an existing single-branch slot clone that cannot check out main', (t) => {
+test('projectAdd refuses an existing single-branch slot clone that cannot check out main', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'fs-add-single-branch-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const git = (cwd: string, ...args: string[]): void => {
@@ -997,7 +1002,7 @@ test('projectAdd refuses an existing single-branch slot clone that cannot check 
     }),
   );
 
-  const result = projectAdd(pack, ws, { step: () => {}, info: () => {} }, { noSetup: true });
+  const result = await projectAdd(pack, ws, { step: () => {}, info: () => {} }, { noSetup: true });
   assert.equal(result.failures.length, 1);
   assert.match(
     result.failures[0],
@@ -1051,7 +1056,7 @@ test('registration preserves relative tool pins and repairs only previously conv
   assert.equal(readlinkSync(pin), join(root, 'operator-pin'));
 });
 
-test('projectAdd bootstraps state, adopts a checkout, clones the rest by reference and scaffolds samples', (t) => {
+test('projectAdd bootstraps state, adopts a checkout, clones the rest by reference and scaffolds samples', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'fs-add-adopt-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ws: Workspace = workspaceAt(join(root, 'ws'));
@@ -1109,7 +1114,7 @@ test('projectAdd bootstraps state, adopts a checkout, clones the rest by referen
     }),
   );
 
-  assert.throws(
+  await assert.rejects(
     () =>
       projectAdd(pack, ws, { step: () => {}, info: () => {} }, { noSetup: true, adopt: [root] }),
     /--adopt .*: not a git checkout/,
@@ -1118,27 +1123,27 @@ test('projectAdd bootstraps state, adopts a checkout, clones the rest by referen
     projectAdd(pack, ws, { step: () => {}, info: () => {} }, { noSetup: true, adopt: [teammate] });
   // Takeover refuses anything the slot lifecycle could discard, before any mutation.
   writeFileSync(join(teammate, 'notes.txt'), 'wip\n');
-  assert.throws(add, /1 uncommitted or untracked path\(s\), e\.g\. notes\.txt/);
+  await assert.rejects(add, /1 uncommitted or untracked path\(s\), e\.g\. notes\.txt/);
   rmSync(join(teammate, 'notes.txt'));
   git('-C', teammate, 'commit', '-q', '--allow-empty', '-m', 'local only');
-  assert.throws(add, /local commits on main are on no remote/);
+  await assert.rejects(add, /local commits on main are on no remote/);
   git('-C', teammate, 'checkout', '-q', '--detach');
   git('-C', teammate, 'branch', '-q', '-f', 'main', 'origin/main');
-  assert.throws(add, /the commit checked out at HEAD is on no remote/);
+  await assert.rejects(add, /the commit checked out at HEAD is on no remote/);
   git('-C', teammate, 'checkout', '-q', 'main');
   git('-C', teammate, 'update-index', '--skip-worktree', 'tracked.txt');
   writeFileSync(join(teammate, 'tracked.txt'), 'hidden edit\n');
-  assert.throws(
+  await assert.rejects(
     add,
     /1 path\(s\) are marked skip-worktree or assume-unchanged, e\.g\. tracked\.txt/,
   );
   git('-C', teammate, 'update-index', '--no-skip-worktree', 'tracked.txt');
   git('-C', teammate, 'update-index', '--assume-unchanged', 'tracked.txt');
-  assert.throws(add, /1 path\(s\) are marked skip-worktree or assume-unchanged/);
+  await assert.rejects(add, /1 path\(s\) are marked skip-worktree or assume-unchanged/);
   git('-C', teammate, 'update-index', '--no-assume-unchanged', 'tracked.txt');
   git('-C', teammate, 'checkout', '-q', '--', 'tracked.txt');
   git('-C', teammate, 'worktree', 'add', '-q', join(root, 'teammate-wt'), '-b', 'wt');
-  assert.throws(add, /1 linked worktree\(s\) use this repository/);
+  await assert.rejects(add, /1 linked worktree\(s\) use this repository/);
   git('-C', teammate, 'worktree', 'remove', join(root, 'teammate-wt'));
   git('-C', teammate, 'branch', '-q', '-D', 'wt');
   assert.throws(
@@ -1150,7 +1155,7 @@ test('projectAdd bootstraps state, adopts a checkout, clones the rest by referen
   );
   // Refusals happen before the pack claims anything.
   assert.deepEqual((JSON.parse(readFileSync(ws.statePath, 'utf-8')) as WorkspaceState).packs, {});
-  const result = projectAdd(
+  const result = await projectAdd(
     pack,
     ws,
     { step: () => {}, info: () => {} },
@@ -1180,7 +1185,12 @@ test('projectAdd bootstraps state, adopts a checkout, clones the rest by referen
   assert.equal(readFileSync(settings, 'utf-8'), '{"pack":true}\n');
   writeFileSync(env, 'TOKEN=real\n');
   writeFileSync(settings, '{"operator":true}\n');
-  projectAdd(pack, ws, { step: () => {}, info: () => {} }, { noSetup: true, adopt: [teammate] });
+  await projectAdd(
+    pack,
+    ws,
+    { step: () => {}, info: () => {} },
+    { noSetup: true, adopt: [teammate] },
+  );
   assert.equal(readFileSync(env, 'utf-8'), 'TOKEN=real\n');
   assert.equal(readFileSync(settings, 'utf-8'), '{"operator":true}\n');
 });
@@ -1204,7 +1214,7 @@ test('assertTakeoverSafe reads git listings larger than the 1 MiB spawnSync defa
   assert.doesNotThrow(() => assertTakeoverSafe(realpathSync(dir), 'm-app-1', { slots: [] }));
 });
 
-test('projectAdd clones blobless instead of borrowing from a shallow --reference checkout', (t) => {
+test('projectAdd clones blobless instead of borrowing from a shallow --reference checkout', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'fs-add-shallow-ref-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ws: Workspace = workspaceAt(join(root, 'ws'));
@@ -1263,7 +1273,7 @@ test('projectAdd clones blobless instead of borrowing from a shallow --reference
   );
 
   const infos: string[] = [];
-  projectAdd(
+  await projectAdd(
     pack,
     ws,
     { step: () => {}, info: (line) => infos.push(line) },
@@ -1364,17 +1374,17 @@ function createCloneProgressFixture(t: test.TestContext) {
   return { packSrc, packUrl, fullRef, logFile, makeWs };
 }
 
-test('projectAdd and resolvePackSource emit pre-clone info and gate --progress on stderr TTY in human mode', (t) => {
+test('projectAdd and resolvePackSource emit pre-clone info and gate --progress on stderr TTY in human mode', async (t) => {
   const { packSrc, packUrl, fullRef, logFile, makeWs } = createCloneProgressFixture(t);
   const humanInfos: string[] = [];
   resolvePackSource(packUrl, makeWs('ws-human-pack'), 'inherit', (msg) => humanInfos.push(msg));
-  projectAdd(
+  await projectAdd(
     packSrc,
     makeWs('ws-human-blobless'),
     { step: () => {}, info: (msg) => humanInfos.push(msg) },
     { noSetup: true },
   );
-  projectAdd(
+  await projectAdd(
     packSrc,
     makeWs('ws-human-ref'),
     { step: () => {}, info: (msg) => humanInfos.push(msg) },
@@ -1398,17 +1408,17 @@ test('projectAdd and resolvePackSource emit pre-clone info and gate --progress o
   );
 });
 
-test('projectAdd and resolvePackSource stay --quiet without pre-clone info in JSON mode', (t) => {
+test('projectAdd and resolvePackSource stay --quiet without pre-clone info in JSON mode', async (t) => {
   const { packSrc, packUrl, fullRef, logFile, makeWs } = createCloneProgressFixture(t);
   const jsonInfos: string[] = [];
   resolvePackSource(packUrl, makeWs('ws-json-pack'), [0, 2, 2], (msg) => jsonInfos.push(msg));
-  projectAdd(
+  await projectAdd(
     packSrc,
     makeWs('ws-json-blobless'),
     { step: () => {}, info: (msg) => jsonInfos.push(msg), childOutputToStderr: true },
     { noSetup: true },
   );
-  projectAdd(
+  await projectAdd(
     packSrc,
     makeWs('ws-json-ref'),
     { step: () => {}, info: (msg) => jsonInfos.push(msg), childOutputToStderr: true },

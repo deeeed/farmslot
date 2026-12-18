@@ -38,6 +38,7 @@ export type ShellLazyPanelKey =
   | 'config'
   | 'drops'
   | 'doctor'
+  | 'settings-interface'
   | 'command-palette'
   | 'whats-new'
   | 'pairing'
@@ -152,6 +153,11 @@ export const shellLazyPanels = createLazyViewRegistry<ShellLazyPanelKey>({
     label: 'Gateway Doctor',
     tagName: 'gateway-doctor',
     load: () => import('../doctor/gateway-doctor.js'),
+  },
+  'settings-interface': {
+    label: 'Interface & Toolbar',
+    tagName: 'interface-toolbar-settings',
+    load: () => import('../config/interface-toolbar-settings.js'),
   },
   'command-palette': {
     label: 'Command Palette',
@@ -273,4 +279,23 @@ export function preloadShellRoutePanel(
       executionPlanLazyTabs.load(tab),
     );
   }
+}
+
+let primaryCopilotPreloadScheduled = false;
+
+/**
+ * Once the primary Co-Pilot is observed, warm the drawer and its chat panel in the background so
+ * ⌘J / ✦ opens straight into the primary conversation (cold start stays untouched).
+ */
+export function preloadPrimaryCopilotDrawer(
+  host: Pick<AppShellHost, 'pinnedCopilotSession' | 'featureFlags' | 'shownWorkspaceAccess'>,
+): void {
+  if (!host.pinnedCopilotSession || host.shownWorkspaceAccess !== 'farm') return;
+  if (!host.featureFlags.copilotOverlay) return;
+  if (primaryCopilotPreloadScheduled) return;
+  primaryCopilotPreloadScheduled = true;
+  setTimeout(() => {
+    void shellLazyPanels.load('copilot-overlay-drawer');
+    void shellLazyPanels.load('copilot');
+  }, 1500);
 }

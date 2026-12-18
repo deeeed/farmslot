@@ -14,6 +14,7 @@ import type { RecentWorkspaceTab } from '../../workspace/tab-bar.js';
 
 import type { NativeWorkspaceCache } from './workspace-cache.js';
 import type { ChangeStatusFilter, ChangesViewMode } from './workspace-changes-nav.js';
+import { requestWorkspaceExpand } from './workspace-chrome-controls.js';
 import { computeNextChangedFilePath } from './workspace-effects.js';
 import {
   isBinaryMediaPath,
@@ -60,6 +61,8 @@ export interface NativeWorkspaceViewHost {
   loading: boolean;
   filterQuery: string;
   sidebarCollapsed: boolean;
+  expandable?: boolean;
+  expanded?: boolean;
   navWidth: number;
   resizing: boolean;
   editor: EditorId;
@@ -68,6 +71,7 @@ export interface NativeWorkspaceViewHost {
   reads: { error: string; status: string; retry(): Promise<unknown> };
   testFilter: DiffTestFilterController;
   requestUpdate(): void;
+  dispatchEvent(event: Event): boolean;
   openPath(path: string): Promise<void>;
   openExternalPath(path: string): Promise<void>;
 }
@@ -138,6 +142,13 @@ export function renderWorkspaceHost(
       loading: host.loading,
       filterQuery: host.filterQuery ?? '',
       sidebarCollapsed: Boolean(host.sidebarCollapsed),
+      expandControl: host.expandable
+        ? {
+            expandable: true,
+            expanded: Boolean(host.expanded),
+            onToggle: () => requestWorkspaceExpand(host, Boolean(host.expanded)),
+          }
+        : undefined,
       navWidth: host.navWidth ?? 240,
       resizing: Boolean(host.resizing),
       editor: host.editor ?? 'cursor',

@@ -317,7 +317,7 @@ export function noteNativeHostState(machine: string, state: NodeNativeHostState)
 }
 
 /** `node.native.host`: the node pushes its host's state when it goes stale or refreshes. */
-export function acceptNodeNativeHostEvent(ws: WebSocket, payload: unknown): void {
+export function acceptNodeHostState(ws: WebSocket, payload: unknown): void {
   const node = [...nodes.values()].find((entry) => entry.ws === ws);
   if (node) noteNativeHostState(node.machine, nodeNativeHostFacts(payload));
 }

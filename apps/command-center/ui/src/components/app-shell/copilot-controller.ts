@@ -97,7 +97,8 @@ export function syncCopilotAlertSubscription(
     const viewingCopilot =
       typeof document !== 'undefined' &&
       document.hasFocus() &&
-      (host.route === 'copilot' || host.copilotOverlayOpen);
+      (host.route === 'copilot' ||
+        (host.copilotOverlayOpen && host.copilotDrawerTarget === 'primary'));
     if (viewingCopilot) return;
     const owner = getResourceWorkspaceKey();
     for (const alert of alerts) {
@@ -149,6 +150,11 @@ export async function focusCopilotOverlayTarget(host: AppShellHost): Promise<voi
 export function setCopilotOverlayOpen(host: AppShellHost, open: boolean): void {
   if (host.copilotOverlayOpen === open) return;
   host.copilotOverlayOpen = open;
+  if (open) {
+    host.quickActionsOpen = false;
+    // ⌘J / ✦ always reopen on the primary Co-Pilot, never a sidekick left selected earlier.
+    host.copilotDrawerTarget = 'primary';
+  }
   const ready = open
     ? Promise.all([
         shellLazyPanels.load('copilot-overlay-drawer'),

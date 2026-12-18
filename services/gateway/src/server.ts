@@ -12,12 +12,14 @@ import { decodeNodeFrame } from '@farmslot/capabilities/screen-frame';
 import {
   type AuthenticationRef,
   chatActionRejectCode,
+  decodeNodeFrameV2,
   type EventFrame,
   Events,
   type FleetStatus,
   type GatewayAuthConnectParams,
   Methods,
   NODE_FRAME_MAGIC,
+  NODE_FRAME_V2_MAGIC,
   type PairingExchangeParams,
   type RequestFrame,
   type ResponseFrame,
@@ -42,11 +44,7 @@ import { autoDispatchBacklogReady, listBacklogItems } from './backlog/store.js';
 import { ChatActionRejectError } from './chat/chat-actions.js';
 import { GatewayInternalError, GatewayMethodError } from './core/method-error.js';
 import { setSlotUpdateHook } from './core/state.js';
-import {
-  acceptNodeNativeHostEvent,
-  noteNodeFrame,
-  unregisterByWs,
-} from './fleet/machine-registry.js';
+import { acceptNodeHostState, noteNodeFrame, unregisterByWs } from './fleet/machine-registry.js';
 import { nodeClosedLine } from './fleet/node-close-log.js';
 import { getMachineHealth, markMachineOffline, updateMachineMetrics } from './fleet/node-health.js';
 import { acceptNodeLinkStream } from './fleet/node-link.js';
@@ -122,6 +120,7 @@ import { onPtyExit, unsubscribeAllPty } from './runtime/pty-stream.js';
 import {
   cleanupAgentScreenSessions,
   ingestNodeFrame,
+  ingestNodeFrameV2,
   startScreenReaper,
   startScreenRelaunchWatcher,
 } from './runtime/screen-session.js';
@@ -161,6 +160,7 @@ import {
   stopLocalNativeHostKeeper,
 } from './server/local-native-host.js';
 import { forgetTerminalRedraws, routeMethod } from './server/route-method.js';
+import { activateStreamSubscription } from './server/routes/stream.js';
 import { currentSourceResourceChanges, noteRunEvent } from './sources/change-signal.js';
 import { handleAgentFsChanged, invalidateTaskProgressForMachine } from './tasks/watcher.js';
 import { getGatewayVoiceSttCapability } from './voice/stt.js';
@@ -183,7 +183,7 @@ const nodePushEvents = new Map<string, (ws: WebSocket, payload: unknown) => void
   ],
   ['node.tmux.workers.changed', acceptWorkerObservation],
   ['node.storage.changed', acceptNodeStorageEvent],
-  ['node.native.host', acceptNodeNativeHostEvent],
+  ['node.native.host', acceptNodeHostState],
 ]);
 let activeAuthRuntime: GatewayAuthRuntime | null = null;
 const invalidationInstalled = new WeakSet<GatewayAuthRuntime>();
@@ -305,13 +305,17 @@ export function createWebSocketServer(
       if (state.clientKind === 'node') noteNodeFrame(ws);
       try {
         // Handle binary frames from nodes (screen capture relay)
-        if (isBinary && raw.length > 7 && raw[0] === NODE_FRAME_MAGIC) {
+        if (
+          isBinary &&
+          raw.length > 7 &&
+          (raw[0] === NODE_FRAME_MAGIC || raw[0] === NODE_FRAME_V2_MAGIC)
+        ) {
           if (!isNodeSubjectSession(authRuntime, state)) {
             console.warn(`[auth] rejected pre-auth node binary frame from ${state.id}`);
             ws.close(1008, 'node authentication required');
             return;
           }
-          handleNodeBinaryFrame(raw);
+          handleNodeBinaryFrame(raw, ws);
           return;
         }
 
@@ -685,12 +689,17 @@ export function resetServerGlobalsForTests(): void {
   }
 }
 
-function handleNodeBinaryFrame(raw: Buffer): void {
-  // Envelope decoded by the shared codec (@farmslot/capabilities) — same source of truth
-  // the node uses to encode. Magic already checked by the caller.
+function handleNodeBinaryFrame(raw: Buffer, source: WebSocket): void {
+  // Envelopes decoded by the shared codecs — the same source of truth the node encodes with.
+  if (raw[0] === NODE_FRAME_V2_MAGIC) {
+    const frame = decodeNodeFrameV2(raw);
+    if (frame) ingestNodeFrameV2(frame, source);
+    return;
+  }
   const decoded = decodeNodeFrame(raw);
   if (!decoded) return;
-  ingestNodeFrame(decoded.slotId, decoded.payload, decoded.keyFrame, decoded.width, decoded.height);
+  const { slotId, payload, keyFrame, width, height } = decoded;
+  ingestNodeFrame(slotId, payload, keyFrame, width, height, source);
 }
 
 /** The connection is admitted. Clients read the fleet themselves; nothing reads this payload. */
@@ -1112,12 +1121,7 @@ async function dispatchMessage(
       if (refusal) nativeConversations.unsubscribe(state, result.payload.subscriptionId);
       else nativeConversations.activate(state, result.payload.subscriptionId);
     }
-    if (!refusal && frame.method === Methods.WORKER_SESSION_HISTORY_SUBSCRIBE) {
-      const key = workerSessionHistorySubscriptionKey(
-        frame.params as import('@farmslot/protocol').WorkerSessionHistorySubscribeParams,
-      );
-      state.workerSessionHistoryHandlers.get(key)?.activate?.();
-    }
+    if (!refusal) activateAfterResponse(state, frame);
   } catch (err) {
     const refusal = nativeResponseRefusal();
     if (refusal) {
@@ -1161,6 +1165,16 @@ async function dispatchMessage(
       ...(details !== undefined ? { details } : {}),
     });
   }
+}
+
+/** Subscriptions that may deliver only once their response is on the socket. */
+function activateAfterResponse(state: ClientState, frame: RequestFrame): void {
+  if (frame.method === Methods.STREAM_SUBSCRIBE) activateStreamSubscription(state, frame.params);
+  if (frame.method !== Methods.WORKER_SESSION_HISTORY_SUBSCRIBE) return;
+  const key = workerSessionHistorySubscriptionKey(
+    frame.params as import('@farmslot/protocol').WorkerSessionHistorySubscribeParams,
+  );
+  state.workerSessionHistoryHandlers.get(key)?.activate?.();
 }
 
 function sendResponse(

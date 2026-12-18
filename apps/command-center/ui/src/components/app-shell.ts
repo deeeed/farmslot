@@ -41,10 +41,12 @@ import { getFeatureFlags } from '../utils/feature-flags.js';
 import { publishUpdateNotice } from '../utils/notification-tray.js';
 import type { PinnedWorkspacePreference } from '../utils/pinned-slots.js';
 import { resourcePresentationChanged } from '../utils/resource-presentation.js';
+import { UiDensityController } from '../utils/ui-density.js';
 import type { UiUpdatePoller } from '../utils/ui-update-check.js';
 import type { NavigationLinkState } from '../utils/url-state.js';
 import { browserViewState, viewBinding, ViewStateBindings } from '../utils/view-state.js';
 
+import { routeShowsGlobalFilters, shellActivityForHost } from './app-shell/activity-bar.js';
 import {
   renderAuthScreen,
   renderNativeWorkspace,
@@ -57,6 +59,7 @@ import {
 } from './app-shell/connection-bridge.js';
 import { syncCopilotAlertSubscription } from './app-shell/copilot-controller.js';
 import { renderCopilotOverlay } from './app-shell/copilot-overlay-renderers.js';
+import { preloadPrimaryCopilotDrawer } from './app-shell/lazy-panels.js';
 import { renderMainContent, renderRouteContent } from './app-shell/main-view-renderers.js';
 import {
   openLazyPairingPanel,
@@ -133,6 +136,8 @@ export class FarmApp extends LitElement implements AppShellHost {
   @state() whatsNewOpen = false;
   @state() commandPaletteOpen = false;
   @state() copilotOverlayOpen = false;
+  @state() quickActionsOpen = false;
+  @state() copilotDrawerTarget = 'primary';
   @state() copilotOverlayIncludeContext = true;
   @state() copilotOverlayCopyState: 'idle' | 'copied' | 'failed' = 'idle';
   copilotOverlayCopyTimer?: ReturnType<typeof setTimeout>;
@@ -168,6 +173,7 @@ export class FarmApp extends LitElement implements AppShellHost {
     this.pinnedCopilotSession = this.pinnedCopilotQuery.belongsToWorkspace
       ? (result.data?.session ?? null)
       : null;
+    preloadPrimaryCopilotDrawer(this);
   });
   copilotAlertTracker?: CopilotConversationAlertTracker;
   copilotAlertTargetKey = '';
@@ -259,6 +265,8 @@ export class FarmApp extends LitElement implements AppShellHost {
   private sidebarResizeStartX = 0;
   private sidebarResizeStartWidth = DEFAULT_SIDEBAR_WIDTH;
   readonly navigationLinks = new WeakMap<HTMLAnchorElement, NavigationLinkState>();
+  /** Re-renders the sidebar shortcuts and launcher when Interface & Toolbar choices change. */
+  readonly uiDensity = new UiDensityController(this);
 
   constructor() {
     super();
@@ -361,12 +369,15 @@ export class FarmApp extends LitElement implements AppShellHost {
     }
     if (access === 'none') return renderNoAccessShell(this);
     if (access === 'native') return renderNativeWorkspace(this);
-    const activeRunCount = activeSidebarRuns(
+    const activeRuns = activeSidebarRuns(
       this.runs,
       this.globalFilters,
       this.fleetSlots,
       Number.MAX_SAFE_INTEGER,
-    ).length;
+    );
+    const activeRunCount = activeRuns.length;
+    const filtersActive =
+      this.globalFilters.projects.length > 0 || this.globalFilters.machines.length > 0;
     if (this.route === 'dev' && this.devCaptureMode) {
       return html`
         ${renderAppShellStyles(this._sidebarExpanded, this._sidebarWidth, this._sidebarResizing)}
@@ -384,7 +395,7 @@ export class FarmApp extends LitElement implements AppShellHost {
           ><div slot="update">${renderUpdateBanner(this)}</div></farm-notification-tray
         >
         <fleet-summary-bar
-          .summary=${this.summary}
+          .activity=${shellActivityForHost(this, activeRuns)}
           .connection=${this.connection}
           .hydrated=${this.hydrated}
           .quota=${this.githubQuota}
@@ -406,7 +417,9 @@ export class FarmApp extends LitElement implements AppShellHost {
             mode="header"
           ></file-transfer-progress-banner>
         </fleet-summary-bar>
-        <global-filter-bar .slots=${this.fleetSlots}> </global-filter-bar>
+        ${routeShowsGlobalFilters(this.route, filtersActive)
+          ? html`<global-filter-bar .slots=${this.fleetSlots}></global-filter-bar>`
+          : nothing}
         ${this.renderMainContent()}
       </div>
 

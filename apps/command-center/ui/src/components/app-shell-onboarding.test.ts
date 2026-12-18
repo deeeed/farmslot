@@ -205,7 +205,7 @@ test('connected account with no workspace access renders styled no-access shell'
   assert.match(rendered, /class="connection-card"/);
 });
 
-test('connected sidebar renders Fleet first and separates Co-Pilot and Dispatch into secondary section', () => {
+test('connected sidebar renders six primary routes, full-height Pinned Workspaces, and a footer Settings button', () => {
   const host = createShellFixture({
     connection: 'connected',
     shownWorkspaceAccess: 'farm',
@@ -235,23 +235,13 @@ test('connected sidebar renders Fleet first and separates Co-Pilot and Dispatch 
   });
 
   const rendered = litText(renderShellSidebar(host as never, 0));
-  const sections = [...rendered.matchAll(/data-sidebar-section=([a-z-]+)/g)].map((m) => m[1]);
-  assert.deepEqual(sections, [
-    'fleet',
-    'terminal',
-    'plan',
-    'runs',
-    'prs',
-    'decisions',
-    'devices',
-    'drops',
-    'copilot',
-    'dispatch',
-    'config',
-    'doctor',
-  ]);
-  const dividerIndex = rendered.indexOf('data-sidebar-divider="secondary"');
+  const sections = [...rendered.matchAll(/data-sidebar-section="?([a-z-]+)/g)].map((m) => m[1]);
+  assert.deepEqual(sections, ['fleet', 'terminal', 'plan', 'runs', 'prs', 'drops', 'config']);
   const dropsIndex = rendered.indexOf('data-sidebar-section=drops');
-  const copilotIndex = rendered.indexOf('data-sidebar-section=copilot');
-  assert.ok(dividerIndex > dropsIndex && dividerIndex < copilotIndex);
+  const pinnedIndex = rendered.indexOf('data-testid="sidebar-pinned-region"');
+  const settingsIndex = rendered.indexOf('data-testid="sidebar-settings"');
+  assert.ok(dropsIndex < pinnedIndex && pinnedIndex < settingsIndex);
+  assert.doesNotMatch(rendered, /data-sidebar-group="secondary"/);
+  assert.doesNotMatch(rendered, /52vh/);
+  assert.match(rendered, /fa-sidebar-scroll \{\s*flex: 1;\s*min-height: 0;\s*overflow-y: auto;/);
 });

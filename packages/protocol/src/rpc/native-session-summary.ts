@@ -1,6 +1,19 @@
 import type { NativeSessionInfo } from './native-session.js';
 
 /**
+ * Session growth from journal metadata (`fs.stat`) and folded analytics, never from a journal read
+ * (ADR-079). Absent on older hosts.
+ */
+export interface NativeSessionGrowth {
+  /** Size of the session journal on disk. */
+  journalBytes?: number;
+  /** Lifetime completed turns. */
+  turnCount?: number;
+  /** When the session journal was created. */
+  startedAt?: string;
+}
+
+/**
  * A native.session.list row. The slash-command catalog and instruction metadata are detail-only:
  * the catalog alone averages ~15 KB a session, so list rows omit both, and read, inspect and
  * subscribe pages carry them for the open session.

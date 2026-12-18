@@ -26,7 +26,7 @@ import type {
   NativeSessionWorkLinks,
   NativeSessionWorkLinksInput,
 } from './native-session-links.js';
-import type { NativeSessionSummary } from './native-session-summary.js';
+import type { NativeSessionGrowth, NativeSessionSummary } from './native-session-summary.js';
 
 export type { NativeCommandReceipt, NativeCommandState } from './native-command-receipt.js';
 export type {
@@ -284,7 +284,7 @@ export interface NativeSessionRespondParams
   requestId: string;
 }
 export interface NativeSessionInfo
-  extends Partial<NativeProcessExitEvidence>, NativeSessionWaiting {
+  extends Partial<NativeProcessExitEvidence>, NativeSessionWaiting, NativeSessionGrowth {
   /** Host-journal-confirmed reviewer identity. Absent on legacy hosts or uncertain writes. */
   workerLaunchDigest?: string;
   /** Durable maintenance receipts. Pending operations are reconciled, never replayed. */

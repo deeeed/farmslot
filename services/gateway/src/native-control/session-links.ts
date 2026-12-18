@@ -5,6 +5,7 @@ import {
   type DropPushResult,
   emptyNativeSessionWorkLinks,
   mergeNativeSessionAutoLinks,
+  Methods,
   type MonitoredPRIdentity,
   NATIVE_SESSION_OPENING_PROMPT_SNIPPET_MAX,
   type NativeSessionAttributionClaim,
@@ -17,12 +18,14 @@ import {
   parseNativeSessionAttributionClaim,
   type Principal,
   type Run,
+  type RunOrigin,
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import { isGatewayTestProcess, isolatedTestPath } from '../core/isolated-test-path.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { dropPush } from '../methods/clip.js';
+import { routeNativeExecution } from '../runners/native/node.js';
 import { isStandaloneAdmin, nativeRouteOwner } from '../security/native-standalone.js';
 import { observeWorkGraphSessionState } from '../work-graph/session-nodes.js';
 
@@ -41,6 +44,20 @@ interface SessionLinksRuntime {
 
 let runtime: SessionLinksRuntime | undefined;
 let dirOverride: string | undefined;
+let sessionLinksVersion = 0;
+const sessionLinksSavedListeners = new Set<(record: SessionLinksRecord) => void>();
+
+export function sessionLinksRevision(): number {
+  return sessionLinksVersion;
+}
+
+/** Internal observer hook for derived projections (e.g. `#sessions` workbench invalidation). */
+export function onSessionLinksSaved(listener: (record: SessionLinksRecord) => void): () => void {
+  sessionLinksSavedListeners.add(listener);
+  return () => {
+    sessionLinksSavedListeners.delete(listener);
+  };
+}
 
 function resolveDir(): string {
   if (dirOverride) return dirOverride;
@@ -83,12 +100,14 @@ export function saveSessionLinks(record: SessionLinksRecord): void {
   const { store, index } = sessionLinks();
   store.put(record);
   index?.upsert(record);
+  sessionLinksVersion += 1;
+  for (const listener of [...sessionLinksSavedListeners]) listener(record);
 }
 
 /** First writer wins, so an idempotent ensure or resume keeps the original parent and links. */
 export function ensureSessionLinksRecord(
   session: Pick<NativeSessionInfo, 'id' | 'executionNodeId' | 'ownerPrincipalId' | 'name'> &
-    Partial<Pick<NativeSessionInfo, 'state'>>,
+    Partial<Pick<NativeSessionInfo, 'state' | 'generation'>>,
   init: {
     hierarchy?: NativeSessionHierarchy;
     workLinks?: NativeSessionWorkLinks;
@@ -99,7 +118,14 @@ export function ensureSessionLinksRecord(
     executionNodeId: session.executionNodeId,
     sessionId: session.id,
   });
-  if (existing) return existing;
+  if (existing) {
+    if (session.generation && existing.generation !== session.generation) {
+      const updated = { ...existing, generation: session.generation };
+      saveSessionLinks(updated);
+      return updated;
+    }
+    return existing;
+  }
   const record: SessionLinksRecord = {
     version: 1,
     sessionId: session.id,
@@ -114,6 +140,7 @@ export function ensureSessionLinksRecord(
     autoOverflow: emptyNativeSessionWorkLinks(),
     ...(session.name ? { title: session.name } : {}),
     ...(session.state ? { state: nativeSessionSearchState(session.state) } : {}),
+    ...(session.generation ? { generation: session.generation } : {}),
     updatedAt: new Date().toISOString(),
   };
   saveSessionLinks(record);
@@ -125,6 +152,7 @@ type SessionRow = {
   executionNodeId?: string;
   ownerPrincipalId?: string;
   state?: NativeSessionInfo['state'];
+  generation?: string;
 };
 
 /** The record for a session row, only when the row's node and owner both match it. */
@@ -154,12 +182,20 @@ export function decorateNativeSession<T extends SessionRow>(
  * keeps `updatedAt` so observing an old session never moves it up the results.
  */
 export function noteSessionState(session: SessionRow): void {
-  if (!session.state) return;
-  observeWorkGraphSessionState(session);
+  if (!session.state && !session.generation) return;
+  if (session.state) observeWorkGraphSessionState(session);
   const ref = { executionNodeId: session.executionNodeId ?? 'local', sessionId: session.id };
   const record = ownedRecord(ref, session.ownerPrincipalId);
-  const state = nativeSessionSearchState(session.state);
-  if (record && record.state !== state) saveSessionLinks({ ...record, state });
+  if (!record) return;
+  const nextState = session.state ? nativeSessionSearchState(session.state) : record.state;
+  const nextGeneration = session.generation ?? record.generation;
+  if (record.state !== nextState || record.generation !== nextGeneration) {
+    saveSessionLinks({
+      ...record,
+      ...(nextState ? { state: nextState } : {}),
+      ...(nextGeneration ? { generation: nextGeneration } : {}),
+    });
+  }
 }
 
 /** A close the caller's native host confirmed for this owner's local session. */
@@ -324,11 +360,53 @@ export function attributedDropPush(principal: Principal, value: unknown): DropPu
   return { ...result, nativeSession: { ...claim, verified } };
 }
 
-/** Wraps run creation: rejects a cross-principal claim before the run exists. */
+const UNAVAILABLE_SESSION_ERROR_CODES = new Set([
+  'NATIVE_SOURCE_UNAVAILABLE',
+  'NATIVE_SESSION_NOT_FOUND',
+  'NOT_FOUND',
+]);
+
+async function resolveVerifiedSessionGeneration(
+  principal: Principal,
+  claim: NativeSessionAttributionClaim,
+  record: SessionLinksRecord | undefined,
+): Promise<string | undefined> {
+  const stored = record?.generation?.trim();
+  if (stored) return stored;
+  const owner = nativeRouteOwner(principal, claim.executionNodeId);
+  try {
+    const inspected = (await routeNativeExecution(owner, Methods.NATIVE_SESSION_READ, {
+      executionNodeId: claim.executionNodeId,
+      sessionId: claim.sessionId,
+      limit: 1,
+    })) as { session?: { generation?: unknown } } | undefined;
+    const live =
+      typeof inspected?.session?.generation === 'string' ? inspected.session.generation.trim() : '';
+    if (!live) return undefined;
+    // Re-read the current durable record synchronously after awaiting the host so concurrent link edits survive.
+    const latest = sessionLinks().store.get(claim);
+    if (latest && latest.ownerPrincipalId === owner && !latest.generation) {
+      saveSessionLinks({ ...latest, generation: live });
+    }
+    return live;
+  } catch (error) {
+    const code =
+      error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+        ? error.code
+        : '';
+    if (UNAVAILABLE_SESSION_ERROR_CODES.has(code)) {
+      // Pre-upgrade record whose native session is not currently reachable cannot prove a generation.
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+/** Wraps run creation: rejects a cross-principal claim before the run exists and stamps verified Run.origin. */
 export async function withRunSessionAttribution(
   principal: Principal | undefined,
   value: unknown,
-  create: (params: unknown) => Promise<unknown>,
+  create: (params: unknown, origin?: RunOrigin) => Promise<unknown>,
 ): Promise<unknown> {
   const { params, claim } = takeClaim(value);
   if (claim && !principal)
@@ -337,7 +415,22 @@ export async function withRunSessionAttribution(
       'Session attribution needs an authenticated caller',
     );
   const verified = claim && principal ? verifySessionClaim(principal, claim).verified : false;
-  const result = await create(params);
+  const record = claim && verified ? sessionLinks().store.get(claim) : undefined;
+  const sessionGeneration =
+    claim && principal && verified
+      ? await resolveVerifiedSessionGeneration(principal, claim, record)
+      : undefined;
+  const origin: RunOrigin | undefined =
+    claim && principal && verified && sessionGeneration
+      ? {
+          executionNodeId: claim.executionNodeId,
+          sessionId: claim.sessionId,
+          sessionGeneration,
+          principalId: principal.id,
+          verifiedAt: new Date().toISOString(),
+        }
+      : undefined;
+  const result = await create(params, origin);
   const run = (result as { run?: Run } | undefined)?.run;
   if (claim && verified && run?.id)
     attachAfterCommit(claim, {

@@ -62,6 +62,10 @@ final class SessionIO: @unchecked Sendable {
 
     private let stdoutHandler: (Data) -> Void
     private let stderrHandler: (Data) -> Void
+    private var videoFrameHandler: ((Data, UInt8, Bool) -> Void)?
+
+    private let keyframeLock = NSLock()
+    private var keyframeRequestHandler: ((UInt8) -> Void)?
 
     private let stdinLock = NSLock()
     private var stdinBuffer = Data()
@@ -83,8 +87,10 @@ final class SessionIO: @unchecked Sendable {
         isBrokerSession: Bool,
         brokerInfo: BrokerRuntimeInfo? = nil,
         stdoutHandler: @escaping (Data) -> Void,
-        stderrHandler: @escaping (Data) -> Void
+        stderrHandler: @escaping (Data) -> Void,
+        videoFrameHandler: ((Data, UInt8, Bool) -> Void)? = nil
     ) {
+        self.videoFrameHandler = videoFrameHandler
         self.config = config
         self.cwd = cwd
         self.environment = environment
@@ -131,6 +137,24 @@ final class SessionIO: @unchecked Sendable {
             }
         )
         box.session = session
+        if config.framed && config.command == .capture {
+            // Encoder callbacks never block on stdout: frames queue (bounded) and drain in order.
+            let writer = BoundedFrameWriter(
+                marksDiscontinuity: config.isStreamV2,
+                writeQueue: DispatchQueue(label: "direct-stdout-frames"),
+                write: { data in outLock.withLock { writeAllFD(stdoutFD, data: data) } },
+                onWriteFailure: {
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        box.session?.finishStdin()
+                        box.session?.cancel()
+                    }
+                },
+                onKeyframeRequest: { windows in box.session?.requestKeyframes(windows) }
+            )
+            session.videoFrameHandler = { data, windowIndex, isKeyframe in
+                writer.submit(data, windowIndex: windowIndex, isKeyframe: isKeyframe)
+            }
+        }
         return session
     }
 
@@ -195,6 +219,29 @@ final class SessionIO: @unchecked Sendable {
     func writeStdout(_ data: Data) {
         guard !data.isEmpty else { return }
         stdoutHandler(data)
+    }
+
+    /// One framed access unit (header + payload). Routed through the bounded per-consumer
+    /// frame queue when present so a slow reader drops stale deltas instead of buffering.
+    func writeVideoFrame(_ data: Data, windowIndex: UInt8, isKeyframe: Bool) {
+        guard !data.isEmpty else { return }
+        if let videoFrameHandler {
+            videoFrameHandler(data, windowIndex, isKeyframe)
+        } else {
+            stdoutHandler(data)
+        }
+    }
+
+    func setKeyframeRequestHandler(_ handler: @escaping (UInt8) -> Void) {
+        keyframeLock.withLock { keyframeRequestHandler = handler }
+    }
+
+    /// Asks the capture owner to force IDRs. Always async: callers may be inside an encoder callback.
+    func requestKeyframes(_ windows: Set<UInt8>) {
+        guard let handler = keyframeLock.withLock({ keyframeRequestHandler }), !windows.isEmpty else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            windows.forEach(handler)
+        }
     }
 
     func writeStderr(_ data: Data) {

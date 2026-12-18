@@ -1,0 +1,1 @@
+- Family evidence names eval candidate runs by carrier flow (`EVAL · QA`), matching Command Center.

@@ -14,6 +14,8 @@ export class GlobalFilterBar extends LitElement {
 
   @state() private selectedProjects: string[] = [];
   @state() private selectedMachines: string[] = [];
+  /** The full Projects/Machines picker row; collapsed by default to a `Filters` trigger. */
+  @state() private expanded = false;
 
   private _unsub?: () => void;
 
@@ -46,8 +48,55 @@ export class GlobalFilterBar extends LitElement {
         color: ${unsafeCSS(colors.textMuted)};
         margin: 0 2px;
       }
+      .filter-bar.collapsed {
+        justify-content: flex-end;
+        padding-top: 3px;
+        padding-bottom: 3px;
+      }
+      .spacer {
+        flex: 1;
+      }
+      .active-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 1px 4px 1px 8px;
+        border-radius: 999px;
+        border: 1px solid ${unsafeCSS(colors.accent)};
+        color: ${unsafeCSS(colors.textPrimary)};
+        background: ${unsafeCSS(colors.accent)}22;
+        white-space: nowrap;
+      }
+      .active-chip button {
+        background: transparent;
+        border: none;
+        color: inherit;
+        cursor: pointer;
+        font: inherit;
+        padding: 0 4px;
+      }
+      .filters-toggle {
+        background: transparent;
+        border: 1px solid ${unsafeCSS(colors.bgCardHover)};
+        border-radius: 6px;
+        color: ${unsafeCSS(colors.textSecondary)};
+        cursor: pointer;
+        font: inherit;
+        padding: 2px 8px;
+      }
+      .filters-toggle[aria-expanded='true'],
+      .filters-toggle:hover {
+        color: ${unsafeCSS(colors.textPrimary)};
+        background: ${unsafeCSS(colors.bgCard)};
+      }
+      .picker {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: ${unsafeCSS(spacing.md)};
+        width: 100%;
+      }
       .clear-btn {
-        margin-left: auto;
         background: transparent;
         border: none;
         color: ${unsafeCSS(colors.textSecondary)};
@@ -128,44 +177,90 @@ export class GlobalFilterBar extends LitElement {
     return this.selectedProjects.length > 0 || this.selectedMachines.length > 0;
   }
 
+  private renderActiveChips() {
+    const chip = (kind: 'project' | 'machine', value: string) =>
+      html`<span class="active-chip" data-testid="global-filter-active-chip">
+        ${value}
+        <button
+          type="button"
+          aria-label=${`Remove ${kind} filter ${value}`}
+          @click=${() =>
+            kind === 'project' ? this._toggleProject(value) : this._toggleMachine(value)}
+        >
+          ×
+        </button>
+      </span>`;
+    return html`${this.selectedProjects.map((p) => chip('project', p))}
+    ${this.selectedMachines.map((m) => chip('machine', m))}`;
+  }
+
+  private renderPicker(projects: string[], machines: string[]) {
+    const showProjects = projects.length > 1 || this.selectedProjects.length > 0;
+    const showMachines = machines.length > 1 || this.selectedMachines.length > 0;
+    return html`<div class="picker" data-testid="global-filter-picker">
+      ${showProjects
+        ? html`
+            <span class="label">Projects:</span>
+            ${renderToggleChips({
+              options: projects,
+              selected: this.selectedProjects,
+              onToggle: (project) => this._toggleProject(project),
+              testId: 'global-filter-projects',
+            })}
+          `
+        : nothing}
+      ${showProjects && showMachines ? html`<span class="sep">|</span>` : nothing}
+      ${showMachines
+        ? html`
+            <span class="label">Machines:</span>
+            ${renderToggleChips({
+              options: machines,
+              selected: this.selectedMachines,
+              onToggle: (machine) => this._toggleMachine(machine),
+              testId: 'global-filter-machines',
+            })}
+          `
+        : nothing}
+    </div>`;
+  }
+
   render() {
     const projects = this.availableProjects;
     const machines = this.availableMachines;
-    const showProjects = projects.length > 1 || this.selectedProjects.length > 0;
-    const showMachines = machines.length > 1 || this.selectedMachines.length > 0;
-
-    if (!showProjects && !showMachines) {
-      return nothing;
-    }
+    const hasChoices = projects.length > 1 || machines.length > 1;
+    if (!hasChoices && !this.hasFilters) return nothing;
 
     return html`
-      <div class="filter-bar">
-        ${showProjects
-          ? html`
-              <span class="label">Projects:</span>
-              ${renderToggleChips({
-                options: projects,
-                selected: this.selectedProjects,
-                onToggle: (project) => this._toggleProject(project),
-                testId: 'global-filter-projects',
-              })}
-            `
-          : nothing}
-        ${showProjects && showMachines ? html`<span class="sep">|</span>` : nothing}
-        ${showMachines
-          ? html`
-              <span class="label">Machines:</span>
-              ${renderToggleChips({
-                options: machines,
-                selected: this.selectedMachines,
-                onToggle: (machine) => this._toggleMachine(machine),
-                testId: 'global-filter-machines',
-              })}
-            `
-          : nothing}
+      <div
+        class="filter-bar ${this.hasFilters || this.expanded ? '' : 'collapsed'}"
+        data-filter-state=${this.hasFilters ? 'active' : this.expanded ? 'open' : 'collapsed'}
+      >
+        ${this.hasFilters ? this.renderActiveChips() : nothing}
+        <span class="spacer"></span>
         ${this.hasFilters
-          ? html` <button class="clear-btn" @click=${this._clearAll}>Clear</button> `
+          ? html`<button
+              class="clear-btn"
+              data-testid="global-filter-clear"
+              @click=${this._clearAll}
+            >
+              Clear
+            </button>`
           : nothing}
+        <button
+          type="button"
+          class="filters-toggle"
+          data-testid="global-filter-toggle"
+          aria-expanded=${this.expanded ? 'true' : 'false'}
+          title="Filter by project or machine"
+          @click=${() => {
+            this.expanded = !this.expanded;
+          }}
+        >
+          Filters${this.hasFilters
+            ? ` (${this.selectedProjects.length + this.selectedMachines.length})`
+            : ''}
+        </button>
+        ${this.expanded ? this.renderPicker(projects, machines) : nothing}
       </div>
     `;
   }

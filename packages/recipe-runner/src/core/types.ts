@@ -409,6 +409,8 @@ export interface ArtifactWriter {
   copyResolvedRecipe(digest: string, recipe: unknown): Promise<string>;
   writeRecipeResolution(resolution: RecipeResolutionDocument): Promise<string>;
   register(entry: RecipeArtifactManifestEntry): void;
+  /** The registered entry at exactly this path, if any. */
+  entry(relativePath: string): RecipeArtifactManifestEntry | undefined;
   list(): RecipeArtifactManifestEntry[];
   write(status: RecipeRunStatus, runner?: RecipeRunnerProvenance): Promise<string>;
 }

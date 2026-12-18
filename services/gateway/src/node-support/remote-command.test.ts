@@ -1342,7 +1342,7 @@ test('every direct node exec sender is reviewed for farm script references', asy
     'methods/tmux-workers.ts',
     'run-engine/remote-probes.ts',
     'runners/native/node.ts', // argv only
-    'runtime/screen-session.ts',
+    'runtime/screen-node-target.ts', // browser pid lookup; gateway-built command only
   ];
   assert.deepEqual(senders, [...Object.keys(resolvesFarmRefs), ...gatewayBuiltOnly].sort());
   for (const [file, expected] of Object.entries(resolvesFarmRefs)) {

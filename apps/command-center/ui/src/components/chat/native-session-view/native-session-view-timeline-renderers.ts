@@ -41,6 +41,7 @@ import {
   renderHostUpdatePendingNotice,
   renderNativeSessionHeader,
 } from '../native-session-header.js';
+import { renderHostSessionHealthBanner } from '../native-session-health-banner.js';
 import { renderOpeningPromptCard } from '../native-session-origin-ui.js';
 import {
   isThinkingRowStreaming,
@@ -48,6 +49,7 @@ import {
   resolveTurnUsageByEntryKey,
 } from '../native-session-streaming.js';
 
+import { chatWorkspaceLayoutClass, chatWorkspaceSplitStyle } from './native-session-split.js';
 import {
   buildHeaderContext,
   renderActiveSubagentsStripIfPresent,
@@ -251,11 +253,7 @@ function renderActiveSessionBody(
     : host.receipts.at(-1);
   return html`
     ${renderSessionIdentityBar(host, session, sessionAnalytics)}
-    <div
-      class="layout ${host.workspace && host.workspaceAllowed
-        ? 'workspace-visible'
-        : 'conversation-only'}"
-    >
+    <div class=${chatWorkspaceLayoutClass(host)} style=${chatWorkspaceSplitStyle(host)}>
       <section class="conversation">
         ${renderSubagentSwitcher(host, session, sessionAnalytics)}
         <div
@@ -487,6 +485,7 @@ export function renderNativeSessionView(host: NativeSessionViewState) {
     })}
     ${renderSubagentsPopoverIfPresent(host, session, sessionAnalytics)}
     ${renderRunStripIfLinked(host)} ${renderStatusBanners(host)}
+    ${renderHostSessionHealthBanner(host, session, contextFill)}
     ${renderMainContent(host, session, rows, contextFill, sessionAnalytics, historyWindow)}
   `;
 }

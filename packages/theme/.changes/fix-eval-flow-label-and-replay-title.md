@@ -1,0 +1,1 @@
+- Add `evalCandidateLabel(flow)`, the shared `EVAL · <flow>` badge label for eval candidate runs.

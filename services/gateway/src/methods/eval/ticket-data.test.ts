@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { buildBlindTicketData } from './ticket-data.js';
+import { buildBlindTicketData, evalReplaySummary } from './ticket-data.js';
 
 test('blind ticket keeps the authored acceptance section in order', () => {
   const problem = [
@@ -52,4 +52,16 @@ test('blind ticket retains an authored British expected-outcome section', () => 
     'Fix the dialog.\n\n## Expected behaviour\nThe dialog remains dismissible.\n\n## Actual behaviour\nThe dialog blocks the form.',
   );
   assert.deepEqual(ticket.acceptanceCriteria, ['The dialog remains dismissible.']);
+});
+
+test('eval replay summary names the carrier flow instead of defaulting to Dev', () => {
+  const experiment = { experimentId: 'exp-1' };
+  const summary = (flowType: Parameters<typeof evalReplaySummary>[0]) =>
+    evalReplaySummary(flowType, 'abcdef0123456789', experiment);
+  assert.equal(summary('fix-bug'), 'Bugfix eval replay abcdef01 for exp-1');
+  assert.equal(summary('qa'), 'QA eval replay abcdef01 for exp-1');
+  assert.equal(summary('review-pr'), 'Review eval replay abcdef01 for exp-1');
+  assert.equal(summary('dev'), 'Dev eval replay abcdef01 for exp-1');
+  assert.equal(summary('pr-complete'), 'PR Complete eval replay abcdef01 for exp-1');
+  assert.equal(summary('update-branch'), 'Update Branch eval replay abcdef01 for exp-1');
 });

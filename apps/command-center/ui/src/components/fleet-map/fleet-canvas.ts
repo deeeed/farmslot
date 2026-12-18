@@ -46,6 +46,7 @@ import { resourceQuery, type ResourceQueryState } from '@farmslot/protocol/clien
 
 import '../shared/progress-read-status.js';
 import './machine-group.js';
+import './slot-capacity-strip.js';
 import '../shared/hydrating-placeholder.js';
 
 import { gateway } from '../../gateway-client.js';
@@ -1270,6 +1271,7 @@ export class FleetCanvas extends LitElement {
         }}
       >
         <div class="toolbar">
+          <slot-capacity-strip></slot-capacity-strip>
           <div class="toggle-group">
             <button
               class="toggle-btn ${this.groupBy === 'machine' ? 'active' : ''}"

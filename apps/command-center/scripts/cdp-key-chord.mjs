@@ -1,8 +1,20 @@
 // CDP Input.dispatchKeyEvent fields for a key chord such as `Enter`, `Alt+Enter` or `/`.
 const MODIFIERS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
-const KEY_CODES = { Enter: 13, Escape: 27, Tab: 9, '/': 191 };
+const KEY_CODES = {
+  Enter: 13,
+  Escape: 27,
+  Tab: 9,
+  '/': 191,
+  ArrowLeft: 37,
+  ArrowUp: 38,
+  ArrowRight: 39,
+  ArrowDown: 40,
+  Home: 36,
+  End: 35,
+};
 
-export const KEY_CHORD_USAGE = '[Alt+|Control+|Meta+|Shift+]<1-9|Enter|Escape|Tab|/>';
+export const KEY_CHORD_USAGE =
+  '[Alt+|Control+|Meta+|Shift+]<1-9|a-z|Enter|Escape|Tab|/|ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Home|End>';
 
 /** The key event for `chord`, or undefined when it names an unsupported key or modifier. */
 export function keyChordEvent(chord) {
@@ -10,9 +22,22 @@ export function keyChordEvent(chord) {
   const key = names.pop();
   if (!names.every((name) => Object.hasOwn(MODIFIERS, name))) return undefined;
   const modifiers = names.reduce((bits, name) => bits | MODIFIERS[name], 0);
-  const keyCode = KEY_CODES[key] ?? (/^[1-9]$/.test(key) ? key.charCodeAt(0) : undefined);
+  const letter = /^[a-z]$/.test(key);
+  const keyCode =
+    KEY_CODES[key] ??
+    (/^[1-9]$/.test(key)
+      ? key.charCodeAt(0)
+      : letter
+        ? key.toUpperCase().charCodeAt(0)
+        : undefined);
   if (keyCode === undefined) return undefined;
-  const code = /^[1-9]$/.test(key) ? `Digit${key}` : key === '/' ? 'Slash' : key;
+  const code = /^[1-9]$/.test(key)
+    ? `Digit${key}`
+    : letter
+      ? `Key${key.toUpperCase()}`
+      : key === '/'
+        ? 'Slash'
+        : key;
   return {
     key,
     code,

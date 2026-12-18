@@ -25,6 +25,7 @@ import './native-workspace-picker.js';
 import './native-profiles.js';
 
 import type { QuickAsksChangedDetail } from '../../utils/quick-asks.js';
+import { UiDensityController } from '../../utils/ui-density.js';
 import { unifiedLauncherModeTabStyles } from '../shared/unified-session-launcher-styles.js';
 
 import { manualSlotCloseStyles } from './native-session-view/native-session-manual-slot-close.js';
@@ -134,6 +135,7 @@ import { nativeSessionCwdChipStyles } from './native-session-cwd-chip.js';
 import { nativeSessionLivenessStyles } from './native-session-liveness-ui.js';
 import { nativeSessionOriginStyles } from './native-session-origin-ui.js';
 import { nativeSessionRenameStyles } from './native-session-rename-ui.js';
+import { nativeSessionSplitStyles } from './native-session-split-styles.js';
 import { nativeSessionStyles } from './native-session-styles.js';
 import { NATIVE_SKILLS_APPLY_EVENT } from './native-skills-picker-model.js';
 import type { NativeSlashCommandSpec } from './native-slash-commands.js';
@@ -148,6 +150,7 @@ export class NativeSessionView extends NativeSessionViewState {
     nativeSessionAnalyticsStyles,
     nativeArtifactsDrawerStyles,
     nativeSessionCompactStyles,
+    nativeSessionSplitStyles,
     nativeSessionCwdChipStyles,
     nativeSessionLivenessStyles,
     nativeSessionOriginStyles,
@@ -158,6 +161,8 @@ export class NativeSessionView extends NativeSessionViewState {
     nativeSessionCockpitHostStyles,
   ];
 
+  /** Re-render when Interface & Toolbar choices hide or reveal header controls. */
+  readonly uiDensity = new UiDensityController(this);
   private readonly fullscreenChanged = () => {
     this.fullscreen = this.matches(':fullscreen');
   };

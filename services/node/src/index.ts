@@ -55,14 +55,11 @@ import {
   stopResourceWatch,
   type WatchInstruction,
 } from './commands/resource-watch.js';
-import {
-  type ScreenCaptureConfig,
-  startCapture,
-  stopAllCaptures,
-  stopCapture,
-  waitForRetiringCaptures,
-} from './commands/screen.js';
+import { stopAllCaptures, type StreamTransport } from './commands/screen.js';
+import { sweepOwnedScrcpyForwards } from './commands/screen-android.js';
 import { startScreenControlServer, stopScreenControlServer } from './commands/screen-control.js';
+import { waitForRetiringCaptures } from './commands/screen-helper-process.js';
+import { handleScreenRpc } from './commands/screen-rpc.js';
 import { NodeSources } from './commands/sources.js';
 import { startStorageWatch, stopStorageWatch } from './commands/storage-watch.js';
 import {
@@ -418,27 +415,13 @@ function requireNumber(params: Record<string, unknown>, key: string): number {
   return val;
 }
 
-function parseScreenCaptureConfig(params: Record<string, unknown>): ScreenCaptureConfig {
-  const slotId = requireString(params, 'slotId');
-  const platform = requireString(params, 'platform');
-  return {
-    slotId,
-    platform,
-    ...(typeof params.resourceId === 'string' ? { resourceId: params.resourceId } : {}),
-    ...(typeof params.frameKey === 'string' && params.frameKey
-      ? { frameKey: params.frameKey }
-      : {}),
-    ...(typeof params.maxFps === 'number' ? { maxFps: params.maxFps } : {}),
-    ...(typeof params.maxSize === 'number' ? { maxSize: params.maxSize } : {}),
-    ...(typeof params.windowAppName === 'string' ? { windowAppName: params.windowAppName } : {}),
-    ...(typeof params.iosWindowName === 'string' ? { iosWindowName: params.iosWindowName } : {}),
-    ...(typeof params.androidSerial === 'string' ? { androidSerial: params.androidSerial } : {}),
-    ...(typeof params.browserPid === 'number' ? { browserPid: params.browserPid } : {}),
-    ...(typeof params.cdpPort === 'number' ? { cdpPort: params.cdpPort } : {}),
-    ...(typeof params.repo === 'string' ? { repo: params.repo } : {}),
-    ...(typeof params.runtimeDir === 'string' ? { runtimeDir: params.runtimeDir } : {}),
-  };
-}
+/** Screen frames always go to the current gateway socket (it changes on reconnect). */
+const screenTransport: StreamTransport = {
+  send: (frame) => {
+    if (ws?.readyState === WebSocket.OPEN) ws.send(frame);
+  },
+  bufferedAmount: () => ws?.bufferedAmount ?? 0,
+};
 
 function watchStorageFor(socket: WebSocket, paths: unknown): NodeStorageReport {
   if (!Array.isArray(paths) || !paths.every((entry) => typeof entry === 'string'))
@@ -1030,25 +1013,11 @@ async function handleRequest(
         break;
       }
 
-      case 'screen.subscribe': {
-        const config = parseScreenCaptureConfig(params);
-        await startCapture(config, (frame: Buffer) => {
-          if (!ws || ws.readyState !== WebSocket.OPEN) return;
-          // Backpressure: drop P-frames when buffer is > 1MB
-          if (ws.bufferedAmount > 1_048_576) {
-            if (frame.length > 1 && (frame[1] & 1) === 0) return; // not keyframe
-          }
-          ws.send(frame);
-        });
-        sendResponse(frame.id, true, { ok: true });
+      case 'screen.subscribe':
+      case 'screen.unsubscribe':
+      case 'screen.requestIdr':
+        sendResponse(frame.id, true, await handleScreenRpc(frame.method, params, screenTransport));
         break;
-      }
-
-      case 'screen.unsubscribe': {
-        stopCapture(parseScreenCaptureConfig(params));
-        sendResponse(frame.id, true, { ok: true });
-        break;
-      }
 
       case 'screen.thumbnail': {
         const { screenshotForSlot } = await import('./commands/screen.js');
@@ -1140,6 +1109,16 @@ for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
 if (process.platform === 'darwin') {
   startScreenControlServer();
 }
+
+// Remove adb forwards a previous node process recorded for scrcpy. A failed sweep only
+// leaves those stale loopback forwards behind, so it is logged and never blocks startup.
+sweepOwnedScrcpyForwards().then(
+  ({ removed }) => console.log(`[screen] scrcpy-forward-sweep removed=${removed}`),
+  (err: unknown) =>
+    console.warn(
+      `[screen] scrcpy-forward-sweep-failed ${err instanceof Error ? err.message : String(err)}`,
+    ),
+);
 
 await nativeSessions.prepareRuntime();
 connect();

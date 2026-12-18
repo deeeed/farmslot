@@ -342,6 +342,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `runner.visibleModels.get`              | admin                | reads the operator visible-model file                                              |
 | `runner.visibleModels.set`              | admin                | writes the operator visible-model file                                             |
 | `runtime.capability.acquire`            | admin                |                                                                                    |
+| `runtime.capability.claims`             | admin                |                                                                                    |
 | `runtime.capability.list`               | admin                |                                                                                    |
 | `runtime.capability.release`            | admin                |                                                                                    |
 | `runtime.capability.status`             | admin                |                                                                                    |
@@ -349,6 +350,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `runtime.posture.apply`                 | admin                |                                                                                    |
 | `runtime.posture.preview`               | admin                |                                                                                    |
 | `runtime.posture.status`                | admin                |                                                                                    |
+| `screen.requestIdr`                     | admin                |                                                                                    |
 | `screen.subscribe`                      | admin                |                                                                                    |
 | `screen.thumbnail`                      | admin                |                                                                                    |
 | `screen.unsubscribe`                    | admin                |                                                                                    |
@@ -377,6 +379,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `sources.status`                        | admin                |                                                                                    |
 | `sources.sync`                          | admin                |                                                                                    |
 | `sources.unpin`                         | admin                |                                                                                    |
+| `stream.requestIdr`                     | admin                |                                                                                    |
 | `stream.snapshot`                       | admin                |                                                                                    |
 | `stream.subscribe`                      | admin                |                                                                                    |
 | `stream.unsubscribe`                    | admin                |                                                                                    |
@@ -413,6 +416,8 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `tmux.worker.list`                      | admin                |                                                                                    |
 | `tmux.worker.restore`                   | admin                |                                                                                    |
 | `tmux.zoomPane`                         | admin                |                                                                                    |
+| `workbench.get`                         | admin                |                                                                                    |
+| `workbench.list`                        | admin                |                                                                                    |
 | `worker.session.history.get`            | admin                |                                                                                    |
 | `worker.session.history.subscribe`      | admin                |                                                                                    |
 | `worker.session.history.unsubscribe`    | admin                |                                                                                    |

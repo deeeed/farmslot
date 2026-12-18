@@ -12,6 +12,14 @@ Fresh installs do not ship with a gateway profile. Pair from Command Center by
 scanning its QR code in Settings, or add a gateway URL manually for local
 development.
 
+## Download & install
+
+- **Android APK:** grab `farmslot-companion.apk` from a `companion-v*` release on [GitHub Releases](https://github.com/deeeed/farmslot/releases).
+- **Google Play testing:** [opt in](https://play.google.com/apps/testing/net.siteed.farmslot) once your Play email is on the tester list.
+- **iOS TestFlight:** invite-only until a public link is enabled; request access via the [install guide](https://farmslot.io/docs/products/mobile-companion#install).
+
+Install and access links live in `apps/docs/src/data/companion-links.js` and its Command Center mirror `apps/command-center/ui/src/components/app-shell/companion-links.ts`; set `COMPANION_TESTFLIGHT_PUBLIC_URL` in both once the TestFlight public link exists.
+
 ## Quick start
 
 ```bash
@@ -337,6 +345,23 @@ yarn submit:production --execute  # submit latest production builds
 `preview_apk` uses the same `preview` update channel as the preview iOS/internal
 build so a single `yarn update:preview --message "..."` reaches both. Release
 wrappers are dry-run by default and require `--execute` before mutating EAS.
+
+### Publish an APK GitHub Release
+
+```bash
+yarn build:android:production-apk                                              # note the EAS build ID
+bash scripts/release/publish-apk-release.sh --build-id <eas-build-id>            # dry-run plan
+bash scripts/release/publish-apk-release.sh --build-id <eas-build-id> --execute
+yarn build:android:preview-apk
+bash scripts/release/publish-apk-release.sh --variant preview --build-id <eas-build-id> --execute
+```
+
+The script reads that EAS build (also on dry runs) and refuses it unless it is a finished
+`<variant>_apk` Android build with an `.apk` artifact, a version and a commit. The build's
+`appVersion` sets the tag (`companion-v<appVersion>`, `-preview` suffix and prerelease for preview)
+and its `gitCommitHash` becomes the release target. A tag that already exists at another commit is
+refused. The asset is uploaded as `farmslot-companion.apk` (`farmslot-companion-preview.apk` for
+preview) through `keys-run GH_TOKEN=GITHUB_TOKEN_DEEEED -- gh release create`.
 
 Do not publish a production update/build/submit without confirming the gateway
 URL, app variant, store metadata, and review evidence for the build being shipped.

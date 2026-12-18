@@ -1,0 +1,1 @@
+- `recipe-cook` ends a run with `./mark complete` or `./mark blocked` instead of a hand-written `SIGNAL.json`, and its repo overlays' `rg` discovery patterns now match `.json` recipe files.

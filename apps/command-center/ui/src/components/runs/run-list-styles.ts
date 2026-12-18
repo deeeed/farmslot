@@ -264,7 +264,7 @@ export const runListStyles = css`
     gap: 6px;
     grid-template-columns: var(
       --work-inventory-columns,
-      140px 58px minmax(100px, 140px) minmax(160px, 1fr) 120px minmax(170px, 220px) 86px 86px
+      140px 84px minmax(100px, 140px) minmax(160px, 1fr) 120px minmax(170px, 220px) 86px 86px
     );
     align-items: center;
   }

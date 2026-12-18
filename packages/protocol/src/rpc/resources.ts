@@ -1,6 +1,7 @@
 import type { OkResult } from '../contracts/index.js';
 
 import { Methods } from './registry.js';
+import type { ScreenStreamTier, ScreenSubscribeV2Fields } from './screen-stream.js';
 
 export const ResourceMethods = {
   list: Methods.RESOURCE_LIST,
@@ -14,8 +15,10 @@ export const ResourceMethods = {
   streamSubscribe: Methods.STREAM_SUBSCRIBE,
   streamUnsubscribe: Methods.STREAM_UNSUBSCRIBE,
   streamSnapshot: Methods.STREAM_SNAPSHOT,
+  streamRequestIdr: Methods.STREAM_REQUEST_IDR,
   screenSubscribe: Methods.SCREEN_SUBSCRIBE,
   screenUnsubscribe: Methods.SCREEN_UNSUBSCRIBE,
+  screenRequestIdr: Methods.SCREEN_REQUEST_IDR,
   screenThumbnail: Methods.SCREEN_THUMBNAIL,
 } as const;
 
@@ -70,9 +73,21 @@ export interface StreamSubscribeParams {
   resourceId?: string;
   maxFps?: number;
   maxWidth?: number;
+  /** 2 opts into 0xDE frames + gateway late-join IDR bootstrap (ADR-081). */
+  protocolVersion?: number;
+  /** Requested quality tier; the gateway/node arbiter reports the effective tier. */
+  tier?: ScreenStreamTier;
+  /** True for a tier-only change while the same decoder keeps running: no keyframe bootstrap.
+   *  Absent (any fresh decoder, incl. pause/resume) → the viewer restarts on a keyframe. */
+  retier?: boolean;
 }
 
-export type StreamSubscribeResult = OkResult & { resourceIndex?: number };
+export type StreamSubscribeResult = OkResult & {
+  resourceIndex?: number;
+  protocolVersion?: number;
+  requestedTier?: ScreenStreamTier;
+  effectiveTier?: ScreenStreamTier;
+};
 
 export interface StreamUnsubscribeParams {
   slotId: string;
@@ -87,7 +102,7 @@ export interface StreamSnapshotParams {
 export interface StreamSnapshotResult {
   data: string; // base64 PNG
 }
-export interface ScreenSubscribeParams {
+export interface ScreenSubscribeParams extends ScreenSubscribeV2Fields {
   slotId: string;
   platform: string;
   maxFps?: number;

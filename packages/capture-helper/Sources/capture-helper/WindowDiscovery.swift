@@ -11,6 +11,7 @@ enum CaptureError: Error, CustomStringConvertible {
     case recordFailed(String)
     case snapshotFailed(String)
     case windowServerUnavailable(String)
+    case encoderSetupFailed(String)
 
     var description: String {
         switch self {
@@ -22,6 +23,7 @@ enum CaptureError: Error, CustomStringConvertible {
         case .recordFailed(let message): return message
         case .snapshotFailed(let message): return message
         case .windowServerUnavailable(let message): return message
+        case .encoderSetupFailed(let message): return message
         }
     }
 }

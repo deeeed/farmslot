@@ -162,22 +162,23 @@ test('nav renames Terminals to Sessions, aliases #sessions to #terminal, and rem
   assert.equal(normalizeShellHashPath('copilot'), 'copilot');
 });
 
-test('Fleet is #1 in primary operational nav and Co-Pilot/Dispatch are demoted to secondary', () => {
+test('primary sidebar keeps exactly six routes and moves the rest to Quick Actions / ⌘K', () => {
   const defaults = defaultFeatureFlags();
   const connected = visibleShellNavSections('connected', defaults);
 
   assert.deepEqual(
     connected.primary.map((item) => item.route),
-    ['fleet', 'terminal', 'plan', 'runs', 'prs', 'decisions', 'devices', 'drops'],
+    ['fleet', 'terminal', 'plan', 'runs', 'prs', 'drops'],
   );
   assert.deepEqual(
     connected.primary.map((item) => item.label),
-    ['Fleet', 'Sessions', 'Plan', 'Runs', 'PRs', 'Decisions', 'Devices', 'Drops'],
+    ['Fleet', 'Sessions', 'Plan', 'Runs', 'PRs', 'Drops'],
   );
   assert.deepEqual(
     connected.secondary.map((item) => item.route),
-    ['copilot', 'dispatch', 'config', 'doctor'],
+    ['copilot', 'dispatch', 'decisions', 'config', 'devices', 'doctor'],
   );
+  assert.equal(connected.secondary.find((item) => item.route === 'config')?.label, 'Settings');
 
   // Plan remains graduated out of Alpha immediately after Sessions.
   const planItem = connected.primary.find((item) => item.route === 'plan');
@@ -193,7 +194,7 @@ test('Fleet is #1 in primary operational nav and Co-Pilot/Dispatch are demoted t
   const withAlpha = visibleShellNavSections('connected', { ...defaults, alphaFeatures: true });
   assert.deepEqual(
     withAlpha.primary.map((item) => item.route),
-    ['fleet', 'terminal', 'plan', 'runs', 'prs', 'decisions', 'devices', 'drops'],
+    ['fleet', 'terminal', 'plan', 'runs', 'prs', 'drops'],
   );
   assert.equal(
     withAlpha.secondary.some((item) => ['roadmap', 'backlog', 'work-graphs'].includes(item.route)),
@@ -222,4 +223,12 @@ test('isShellRouteEnabled gates copilot, devices, drops/clipboard, and alpha rou
   assert.equal(isShellRouteEnabled('clipboard', { ...defaults, drops: false }), false);
   assert.equal(isShellRouteEnabled('evals', { ...defaults, alphaFeatures: true }), true);
   assert.equal(isShellRouteEnabled('violations', { ...defaults, alphaFeatures: true }), true);
+});
+
+test('#settings, #settings/<path>, and #inbox alias onto Settings and the Decisions inbox', () => {
+  assert.equal(normalizeShellHashPath('settings'), 'config');
+  assert.equal(normalizeShellHashPath('settings/interface'), 'config/interface');
+  assert.equal(normalizeShellHashPath('inbox'), 'decisions');
+  assert.equal(normalizeShellHashPath('config'), 'config');
+  assert.equal(normalizeShellHashPath('doctor'), 'doctor');
 });

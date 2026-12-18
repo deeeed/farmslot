@@ -67,6 +67,10 @@ export interface ShellNavItem {
   maturity?: 'alpha';
 }
 
+/**
+ * Sidebar `primary` routes sit above Pinned Workspaces; `secondary` routes stay reachable
+ * through the `✦` Quick Actions launcher and ⌘K Quick Jump (and optional footer shortcuts).
+ */
 export const SHELL_NAV_ITEMS: readonly ShellNavItem[] = [
   { route: 'onboarding', icon: '*', label: 'Setup', section: 'primary' },
   { route: 'fleet', icon: '#', label: 'Fleet', section: 'primary' },
@@ -74,11 +78,12 @@ export const SHELL_NAV_ITEMS: readonly ShellNavItem[] = [
   { route: 'plan', icon: '≡', label: 'Plan', section: 'primary' },
   { route: 'runs', icon: '@', label: 'Runs', section: 'primary' },
   { route: 'prs', icon: '&', label: 'PRs', section: 'primary' },
-  { route: 'decisions', icon: '?', label: 'Decisions', section: 'primary' },
-  { route: 'devices', icon: '=', label: 'Devices', section: 'primary' },
   { route: 'drops', icon: '[]', label: 'Drops', section: 'primary' },
   { route: 'copilot', icon: '✦', label: 'Co-Pilot', section: 'secondary' },
   { route: 'dispatch', icon: '!', label: 'Dispatch', section: 'secondary' },
+  { route: 'decisions', icon: '?', label: 'Decisions', section: 'secondary' },
+  { route: 'config', icon: '~', label: 'Settings', section: 'secondary' },
+  { route: 'devices', icon: '=', label: 'Devices', section: 'secondary' },
   {
     route: 'intelligence',
     icon: 'i',
@@ -89,7 +94,6 @@ export const SHELL_NAV_ITEMS: readonly ShellNavItem[] = [
   { route: 'analytics', icon: '^', label: 'Analytics', section: 'secondary', maturity: 'alpha' },
   { route: 'evals', icon: '$', label: 'Evals', section: 'secondary', maturity: 'alpha' },
   { route: 'finetune', icon: '%', label: 'Finetune', section: 'secondary', maturity: 'alpha' },
-  { route: 'config', icon: '~', label: 'Config', section: 'secondary' },
   { route: 'doctor', icon: '+', label: 'Doctor', section: 'secondary' },
 ];
 
@@ -130,8 +134,14 @@ export function navItemTitle(item: Pick<ShellNavItem, 'label' | 'shortcut'>): st
   return item.shortcut ? `${item.label} (${item.shortcut})` : item.label;
 }
 
-/** Alias `#sessions` / `#sessions/<slot>` onto `'terminal'` and `#chat` / `#chat/...` onto `'native'`. */
+/**
+ * Alias `#sessions` / `#sessions/<slot>` onto `'terminal'`, `#chat` / `#chat/...` onto `'native'`,
+ * `#settings` / `#settings/...` onto `'config'`, and `#inbox` onto `'decisions'`.
+ */
 export function normalizeShellHashPath(hashPath: string): string {
+  if (hashPath === 'settings') return 'config';
+  if (hashPath.startsWith('settings/')) return `config/${hashPath.slice('settings/'.length)}`;
+  if (hashPath === 'inbox') return 'decisions';
   if (hashPath === 'sessions') return 'terminal';
   if (hashPath.startsWith('sessions/')) return `terminal/${hashPath.slice('sessions/'.length)}`;
   if (hashPath === 'chat') return 'native';

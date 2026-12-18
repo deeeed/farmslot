@@ -306,7 +306,8 @@ export const nativeSessionStyles = css`
   .layout {
     display: grid;
     grid-template-rows: minmax(0, 1fr);
-    grid-template-columns: minmax(320px, 1fr) minmax(350px, 1fr);
+    /* Single column; .workspace-split (native-session-split-styles.ts) owns the resizable split. */
+    grid-template-columns: minmax(0, 1fr);
     flex: 1;
     min-height: 0;
   }

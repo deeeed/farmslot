@@ -20,6 +20,7 @@ import './native-session-liveness-ui.js';
 import '../shared/workspace-pin.js';
 
 import { defaultNativeSessionPinLabel } from '../../utils/pinned-slots.js';
+import type { UiToolbarControls } from '../../utils/ui-preferences-storage.js';
 import { renderRunnerModelBadge } from '../shared/runner-model-badge-render.js';
 
 import type { NativeDisplayMode } from './native-display-mode.js';
@@ -97,6 +98,11 @@ interface NativeSessionHeaderContext {
   /** Native-only shell: no Sessions screen or Quick Actions, so the header keeps the switcher. */
   sessionSwitcher?: NativeSessionSwitcher;
   workspaceScope?: string;
+  /** Interface & Toolbar visibility; omitted means every optional control shows. */
+  toolbar?: Pick<
+    UiToolbarControls,
+    'workspace' | 'contextMeter' | 'linkedWork' | 'livePlan' | 'skills'
+  >;
   selectedId: string;
   selectedNodeId: string;
   session?: NativeSessionInfo;
@@ -282,7 +288,9 @@ function renderHeaderUtilityButtons(
   session: NativeSessionInfo | undefined,
 ) {
   const filesLabel = ctx.workspace ? 'Conversation' : ctx.compact ? 'Files' : 'Files / Changes';
-  return html`${session && ctx.workspaceAllowed
+  // An open Workspace keeps its toggle so a hidden control can still close it.
+  const showWorkspaceToggle = ctx.toolbar?.workspace !== false || ctx.workspace;
+  return html`${session && ctx.workspaceAllowed && showWorkspaceToggle
       ? html`<button
           aria-pressed=${ctx.workspace}
           data-testid="native-workspace-toggle"
@@ -331,7 +339,8 @@ function renderHeaderUtilityButtons(
             : nothing}
         </button>`
       : nothing}
-    ${renderHeaderSubagentsPill(ctx, session)} ${renderHeaderContextPill(ctx)}
+    ${renderHeaderSubagentsPill(ctx, session)}
+    ${ctx.toolbar?.contextMeter === false ? nothing : renderHeaderContextPill(ctx)}
     <button data-testid="native-fullscreen" @click=${ctx.toggleFullscreen}>
       ${ctx.fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
     </button>`;
@@ -432,12 +441,15 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
       </div>
       <div class="bar-group bar-group--actions">
         ${session && !ctx.worker
-          ? html`<native-session-cockpit-chips .session=${session}></native-session-cockpit-chips>`
+          ? html`<native-session-cockpit-chips
+              .session=${session}
+              .toolbar=${ctx.toolbar}
+            ></native-session-cockpit-chips>`
           : nothing}
         ${renderSavedJournalButton(ctx)} ${renderHeaderUtilityButtons(ctx, session)}
       </div>
     </div>
-    ${session && !ctx.worker
+    ${session && !ctx.worker && ctx.toolbar?.linkedWork !== false
       ? html`<native-linked-work-bar
           data-testid="native-linked-work-bar"
           .session=${session}

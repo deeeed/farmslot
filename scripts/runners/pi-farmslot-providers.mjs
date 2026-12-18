@@ -85,7 +85,7 @@ export function piProviderCredentialEnvironment(env = process.env) {
  * their keys from the environment per request, so theirs stay.
  */
 export function releasePiProviderCredentials(registered, env = process.env) {
-  if (env.FARMSLOT_BLIND_SEATBELT !== '1') return;
+  if (env.FARMSLOT_BLIND_TRIAL !== '1') return;
   const held = (globalThis[HELD_CREDENTIALS] ??= {});
   for (const source of registered)
     for (const name of PI_PROVIDER_CREDENTIALS[source.kind] ?? []) {
@@ -475,15 +475,14 @@ export function listPiProviderSources(env = process.env) {
       baseUrl: openaiBaseUrl(routerUrl),
       apiKey:
         env.FARMSLOT_PI_ROUTER_KEY ||
-        (env.FARMSLOT_BLIND_SEATBELT === '1' ? undefined : env.LITELLM_API_KEY) ||
+        (env.FARMSLOT_BLIND_TRIAL === '1' ? undefined : env.LITELLM_API_KEY) ||
         'local',
     });
   }
   const blindKind =
-    env.FARMSLOT_BLIND_SEATBELT === '1' ? piProviderKind(env.FARMSLOT_MODEL ?? '', env) : undefined;
+    env.FARMSLOT_BLIND_TRIAL === '1' ? piProviderKind(env.FARMSLOT_MODEL ?? '', env) : undefined;
   return sources.filter(
-    (source) =>
-      source.baseUrl && (env.FARMSLOT_BLIND_SEATBELT !== '1' || source.kind === blindKind),
+    (source) => source.baseUrl && (env.FARMSLOT_BLIND_TRIAL !== '1' || source.kind === blindKind),
   );
 }
 
@@ -582,7 +581,7 @@ export async function preservePiStaticModels(catalog, loadStaticRuntime, env = p
 export async function observeStaticPiProviders(catalog, loadStaticRuntime, env = process.env) {
   if (catalog.some((source) => source.id === 'litellm')) return [];
   if (
-    env.FARMSLOT_BLIND_SEATBELT === '1' &&
+    env.FARMSLOT_BLIND_TRIAL === '1' &&
     piProviderKind(env.FARMSLOT_MODEL ?? '', env) !== 'litellm'
   )
     return [];

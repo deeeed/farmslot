@@ -26,6 +26,8 @@ export const EDITOR_PREF_KEY = 'farmslot:preferred-editor';
 export const DISPATCH_ADVANCED_OPEN_PREF_KEY = 'farmslot:dispatch-advanced-open';
 export const ACCOUNT_PROFILES_PREF_KEY = 'farmslot:show-account-profiles';
 export const ACCOUNT_PROFILES_PREF_CHANGED = 'farmslot-account-profiles-pref-changed';
+export const SESSIONS_WORKBENCH_PREF_KEY = 'farmslot:sessions-workbench';
+export const SESSIONS_WORKBENCH_PREF_CHANGED = 'farmslot-sessions-workbench-changed';
 export const REVIEW_NAV_WIDTH_KEY = 'farmslot:evidence-review-nav-width';
 export const NATIVE_WORKSPACE_NAV_WIDTH_KEY = 'farmslot:native-workspace-nav-width';
 
@@ -115,6 +117,22 @@ export function writeShowAccountProfiles(enabled: boolean, scopeKey?: string): b
   return saved;
 }
 
+export function readSessionsWorkbenchEnabled(): boolean {
+  return safeLsGet(SESSIONS_WORKBENCH_PREF_KEY) === 'true';
+}
+
+export function writeSessionsWorkbenchEnabled(enabled: boolean): boolean {
+  const saved = safeLsSet(SESSIONS_WORKBENCH_PREF_KEY, enabled ? 'true' : 'false');
+  if (saved && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(
+      new CustomEvent(SESSIONS_WORKBENCH_PREF_CHANGED, {
+        detail: { enabled },
+      }),
+    );
+  }
+  return saved;
+}
+
 export function readPreferredEditor(): PreferredEditorId | null {
   const saved = safeLsGet(EDITOR_PREF_KEY);
   return saved && VALID_EDITOR_IDS.has(saved) ? (saved as PreferredEditorId) : null;
@@ -169,4 +187,132 @@ export function effectiveSessionTransport(
   settings: SessionTransportSettings | undefined,
 ): SessionTransport {
   return settings?.defaultTransport ?? DEFAULT_SESSION_TRANSPORT;
+}
+
+// Interface & Toolbar density: a preset plus per-control overrides, scoped per principal.
+export const UI_DENSITY_PREF_KEY = 'farmslot:ui-density';
+export const UI_DENSITY_PREF_CHANGED = 'farmslot:ui-density-changed';
+export const UI_DENSITY_PRESETS = ['minimal', 'standard', 'direct'] as const;
+export type UiDensityPreset = (typeof UI_DENSITY_PRESETS)[number];
+export const UI_TOOLBAR_CONTROLS = [
+  'skills',
+  'livePlan',
+  'linkedWork',
+  'workspace',
+  'contextMeter',
+  'quickSidekick',
+  'sidebarShortcuts',
+] as const;
+export type UiToolbarControl = (typeof UI_TOOLBAR_CONTROLS)[number];
+export type UiToolbarControls = Record<UiToolbarControl, boolean>;
+
+export interface UiDensityPreferences {
+  preset: UiDensityPreset;
+  /** Effective visibility after applying per-control overrides to the preset. */
+  controls: UiToolbarControls;
+  overrides: Partial<UiToolbarControls>;
+}
+
+function presetControls(enabled: boolean, except: Partial<UiToolbarControls> = {}) {
+  const controls = Object.fromEntries(
+    UI_TOOLBAR_CONTROLS.map((control) => [control, enabled]),
+  ) as UiToolbarControls;
+  return { ...controls, ...except };
+}
+
+/** Minimal tucks optional controls into ✦ Quick Actions and ⌘K; Direct Access pins everything. */
+export const UI_DENSITY_PRESET_CONTROLS: Readonly<Record<UiDensityPreset, UiToolbarControls>> = {
+  minimal: presetControls(false),
+  standard: presetControls(true, { sidebarShortcuts: false }),
+  direct: presetControls(true),
+};
+
+function isUiDensityPreset(value: unknown): value is UiDensityPreset {
+  return (UI_DENSITY_PRESETS as readonly unknown[]).includes(value);
+}
+
+function parseOverrides(value: unknown): Partial<UiToolbarControls> {
+  if (!value || typeof value !== 'object') return {};
+  const overrides: Partial<UiToolbarControls> = {};
+  for (const control of UI_TOOLBAR_CONTROLS) {
+    const raw = (value as Record<string, unknown>)[control];
+    if (typeof raw === 'boolean') overrides[control] = raw;
+  }
+  return overrides;
+}
+
+export function resolveUiDensityPreferences(raw: string | null): UiDensityPreferences {
+  let parsed: unknown = null;
+  if (raw) {
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      // A corrupt saved value falls back to the Standard preset instead of breaking the shell.
+      parsed = null;
+    }
+  }
+  const record = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+  const preset = isUiDensityPreset(record.preset) ? record.preset : 'standard';
+  const overrides = parseOverrides(record.overrides);
+  return { preset, overrides, controls: { ...UI_DENSITY_PRESET_CONTROLS[preset], ...overrides } };
+}
+
+export function readUiDensityPreferences(scopeKey?: string): UiDensityPreferences {
+  return resolveUiDensityPreferences(safeLsGet(scopedStorageKey(UI_DENSITY_PREF_KEY, scopeKey)));
+}
+
+function writeUiDensity(
+  preset: UiDensityPreset,
+  overrides: Partial<UiToolbarControls>,
+  scopeKey?: string,
+): boolean {
+  const saved = safeLsSet(
+    scopedStorageKey(UI_DENSITY_PREF_KEY, scopeKey),
+    JSON.stringify({ preset, overrides }),
+  );
+  if (saved && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent(UI_DENSITY_PREF_CHANGED));
+  }
+  return saved;
+}
+
+/** Choosing a preset resets per-control overrides. */
+export function writeUiDensityPreset(preset: UiDensityPreset, scopeKey?: string): boolean {
+  return writeUiDensity(preset, {}, scopeKey);
+}
+
+export function writeUiToolbarControl(
+  control: UiToolbarControl,
+  enabled: boolean,
+  scopeKey?: string,
+): boolean {
+  const current = readUiDensityPreferences(scopeKey);
+  const overrides = { ...current.overrides };
+  if (UI_DENSITY_PRESET_CONTROLS[current.preset][control] === enabled) delete overrides[control];
+  else overrides[control] = enabled;
+  return writeUiDensity(current.preset, overrides, scopeKey);
+}
+
+// Native session Chat / Workspace split: the Chat pane's share of the row (Workspace gets the rest).
+export const CHAT_WORKSPACE_SPLIT_KEY = 'farmslot:chat-workspace-split';
+export const DEFAULT_CHAT_WORKSPACE_SPLIT = 0.5;
+export const MIN_CHAT_WORKSPACE_SPLIT = 0.25;
+export const MAX_CHAT_WORKSPACE_SPLIT = 0.75;
+
+export function clampChatWorkspaceSplitRatio(ratio: number): number {
+  if (!Number.isFinite(ratio) || ratio <= 0) return DEFAULT_CHAT_WORKSPACE_SPLIT;
+  const clamped = Math.max(MIN_CHAT_WORKSPACE_SPLIT, Math.min(MAX_CHAT_WORKSPACE_SPLIT, ratio));
+  return Math.round(clamped * 1000) / 1000;
+}
+
+export function readChatWorkspaceSplitRatio(scopeKey?: string): number {
+  const raw = safeLsGet(scopedStorageKey(CHAT_WORKSPACE_SPLIT_KEY, scopeKey));
+  return clampChatWorkspaceSplitRatio(raw === null ? Number.NaN : Number(raw));
+}
+
+export function writeChatWorkspaceSplitRatio(ratio: number, scopeKey?: string): boolean {
+  return safeLsSet(
+    scopedStorageKey(CHAT_WORKSPACE_SPLIT_KEY, scopeKey),
+    String(clampChatWorkspaceSplitRatio(ratio)),
+  );
 }

@@ -30,6 +30,7 @@ import {
   renderChangesToolbar,
   renderFilesNav,
 } from './workspace-changes-nav.js';
+import type { WorkspaceExpandControl } from './workspace-chrome-controls.js';
 import {
   getLoadedCsvPreviewRenderer,
   hasCsvPreviewLoadFailed,
@@ -93,6 +94,7 @@ export interface WorkspacePresenterState {
   loading: boolean;
   filterQuery: string;
   sidebarCollapsed: boolean;
+  expandControl?: WorkspaceExpandControl;
   navWidth: number;
   resizing: boolean;
   editor: EditorId;
@@ -440,6 +442,7 @@ export function renderNativeWorkspaceView(
       onRefresh: actions.onRefresh,
       onOpenEditor: actions.onOpenEditor,
       onSelectEditor: actions.onSelectEditor,
+      expandControl: state.expandControl,
     })}
     ${statusText ? html`<p class="ws-scope" role="status">${statusText}</p>` : nothing}
     ${errorText ? html`<div class="error" role="alert">${errorText}</div>` : nothing}

@@ -444,7 +444,7 @@ test('runTemplateFileName reads write-task outputs', () => {
   assert.equal(runTemplateFileName(run), 'pr-complete-interactive.md');
 });
 
-test('eval candidate runs display as eval without adding a flow type', () => {
+test('eval candidate runs display as eval with their carrier flow', () => {
   const evalRun = makeRun({
     flowType: 'dev',
     lane: 'comparison',
@@ -462,8 +462,11 @@ test('eval candidate runs display as eval without adding a flow type', () => {
     },
   });
   assert.equal(isEvalCandidateRun(evalRun), true);
-  assert.equal(runDisplayLabel(evalRun), 'EVAL');
-  assert.match(runDisplayTitle(evalRun), /dev carrier/);
+  assert.equal(runDisplayLabel(evalRun), 'EVAL · DEV');
+  assert.equal(runDisplayTitle(evalRun), 'Eval Candidate · dev carrier · artifact-only');
+  const qaEvalRun = { ...evalRun, flowType: 'qa' as const };
+  assert.equal(runDisplayLabel(qaEvalRun), 'EVAL · QA');
+  assert.equal(runDisplayTitle(qaEvalRun), 'Eval Candidate · qa carrier · artifact-only');
   assert.equal(
     runDisplayLabel(makeRun({ flowType: 'dev', lane: 'production', ticketOrPr: 'PROJ-1' })),
     'DEV',

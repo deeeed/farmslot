@@ -1,0 +1,4 @@
+- Add the ADR-081 v2 screen-stream envelopes (`0xAE` node→gateway, `0xDE` gateway→browser) with `encodeNodeFrameV2`/`decodeNodeFrameV2`, `encodeStreamFrameV2`/`decodeStreamFrameV2` and `isSeqAfter`; flag bit 6 marks gateway catch-up replay frames.
+- Add stream quality tiers (`ScreenStreamTier`, `SCREEN_STREAM_TIER_PROFILES`, focus caps, `maxScreenStreamTier`). `stream.subscribe` and `screen.subscribe` gain `protocolVersion`/`tier` (and `consumerId` for nodes).
+- Add the `stream.requestIdr` and `screen.requestIdr` methods (`StreamRequestIdrResult`) and the `stream.tierChanged` event (`StreamTierChangedPayload`).
+- `stream.subscribe` accepts `retier: true` for tier-only changes; any other repeat subscribe restarts the viewer on a keyframe (fresh decoder after pause/resume).

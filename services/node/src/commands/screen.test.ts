@@ -8,10 +8,12 @@ import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 
 import { decodeNodeFrame } from '@farmslot/capabilities/screen-frame';
+import { decodeNodeFrameV2 } from '@farmslot/protocol';
 
 import {
   getMacOsCaptureOwnerStatus,
   HEADLESS_BROWSER_CAPTURE_ERROR,
+  requestCaptureIdr,
   resolveAdbBinary,
   setScreenCaptureHooksForTests,
   startCapture,
@@ -20,9 +22,12 @@ import {
   stopAllCaptures,
   stopCapture,
   stopMacOsProbe,
-  waitForRetiringCaptures,
+  stopMacOsRecording,
 } from './screen.js';
-import type { CaptureChildProcess } from './screen-types.js';
+import type { AndroidVideoFrame } from './screen-android.js';
+import { waitForRetiringCaptures } from './screen-helper-process.js';
+import { parseHelperFrames } from './screen-helper-v2.js';
+import type { CaptureChildProcess, IdrClock, StreamTransport } from './screen-types.js';
 
 class FakeCaptureHelper extends EventEmitter implements CaptureChildProcess {
   pid: number | undefined;
@@ -30,6 +35,7 @@ class FakeCaptureHelper extends EventEmitter implements CaptureChildProcess {
   readonly stdout = new PassThrough();
   readonly stderr = new PassThrough();
   readonly commands: string[] = [];
+  spawnArgs: string[] = [];
   readonly signals: Array<NodeJS.Signals | number | undefined> = [];
   exitCode: number | null = null;
   signalCode: NodeJS.Signals | null = null;
@@ -83,6 +89,25 @@ class FakeCaptureHelper extends EventEmitter implements CaptureChildProcess {
     this.stderr.write(`${JSON.stringify(payload)}\n`);
   }
 
+  emitFramedVideoV2(
+    windowIndex: number,
+    payload: Uint8Array,
+    meta: { key?: boolean; gen: number; geomGen?: number; ptsUs?: number; discontinuity?: boolean },
+  ): void {
+    const header = Buffer.alloc(18);
+    header.writeUInt32BE(payload.length, 0);
+    header[4] = (meta.key ? 1 : 0) | (meta.discontinuity ? 2 : 0) | 4;
+    header[5] = windowIndex;
+    header.writeUInt16BE(meta.gen, 6);
+    header.writeUInt16BE(meta.geomGen ?? 0, 8);
+    header.writeBigUInt64BE(BigInt(meta.ptsUs ?? 1_000), 10);
+    this.stdout.write(Buffer.concat([header, Buffer.from(payload)]));
+  }
+
+  jsonCommands(): Array<Record<string, unknown>> {
+    return this.commands.map((line) => JSON.parse(line) as Record<string, unknown>);
+  }
+
   emitFramedVideo(windowIndex: number, payload: Uint8Array, keyFrame = true): void {
     const header = Buffer.alloc(6);
     header.writeUInt32BE(payload.length, 0);
@@ -94,6 +119,38 @@ class FakeCaptureHelper extends EventEmitter implements CaptureChildProcess {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Manually advanced IDR clock: coalescing windows elapse only when a test says so. */
+function manualClock() {
+  let nowMs = 0;
+  const timers = new Set<{ at: number; fn: () => void }>();
+  const clock: IdrClock = {
+    now: () => nowMs,
+    schedule: (fn, ms) => {
+      const timer = { at: nowMs + ms, fn };
+      timers.add(timer);
+      return () => timers.delete(timer);
+    },
+  };
+  const advance = (ms: number) => {
+    nowMs += ms;
+    for (const timer of [...timers].sort((a, b) => a.at - b.at)) {
+      if (timer.at > nowMs) continue;
+      timers.delete(timer);
+      timer.fn();
+    }
+  };
+  return { clock, advance };
+}
+
+/** Lets queued stream events (fake helper stdin/stdout) deliver; not a timed wait. */
+const flushIo = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+const noopTransport: StreamTransport = { send: () => {}, bufferedAmount: () => 0 };
+
+function collect(frames: Uint8Array[], bufferedAmount = () => 0): StreamTransport {
+  return { send: (frame) => frames.push(frame), bufferedAmount };
 }
 
 async function waitForProc(procs: FakeCaptureHelper[], index: number): Promise<FakeCaptureHelper> {
@@ -124,10 +181,15 @@ function setupFakeHelper(
     killGraceMs?: number;
     postKillGraceMs?: number;
     waitTimeoutMs?: number;
+    helloTimeoutMs?: number;
+    idrClock?: IdrClock;
+    /** Speak protocol v2 (emit `hello`); default emulates an old helper that rejects the flag. */
+    v2?: boolean;
     configureProc?: (proc: FakeCaptureHelper, spawnIndex: number) => void;
   },
 ) {
   const procs: FakeCaptureHelper[] = [];
+  const rejectedV2: FakeCaptureHelper[] = [];
   let nextPid = 41_000;
 
   setScreenCaptureHooksForTests({
@@ -148,11 +210,23 @@ function setupFakeHelper(
     killGraceMs: options?.killGraceMs ?? 50,
     postKillGraceMs: options?.postKillGraceMs ?? 50,
     waitTimeoutMs: options?.waitTimeoutMs ?? 500,
+    helloTimeoutMs: options?.helloTimeoutMs ?? 200,
+    ...(options?.idrClock ? { idrClock: options.idrClock } : {}),
     ...(options?.ensureLiveBrowserPid
       ? { ensureLiveBrowserPid: options.ensureLiveBrowserPid }
       : {}),
-    spawn: () => {
+    spawn: (_command, args) => {
       const proc = new FakeCaptureHelper(++nextPid);
+      if (args.includes('--protocol-version')) {
+        if (!options?.v2) {
+          // An old helper exits with a usage error on the unknown flag.
+          rejectedV2.push(proc);
+          setImmediate(() => proc.finish(1));
+          return proc;
+        }
+        setImmediate(() => proc.emitStderrJson({ type: 'hello', protocolVersion: 2 }));
+      }
+      proc.spawnArgs = [...args];
       const index = procs.length;
       procs.push(proc);
       options?.configureProc?.(proc, index);
@@ -169,7 +243,7 @@ function setupFakeHelper(
     await sleep(5);
   });
 
-  return { procs };
+  return { procs, rejectedV2 };
 }
 
 test('add_failed terminates idle capture-helper instead of leaking it', async (t) => {
@@ -177,7 +251,7 @@ test('add_failed terminates idle capture-helper instead of leaking it', async (t
 
   const startPromise = startCapture(
     { slotId: 'mm-1', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-1' },
-    () => {},
+    noopTransport,
   );
 
   const proc = await waitForProc(procs, 0);
@@ -198,7 +272,7 @@ test('add_failed keeps capture-helper alive when another session is active or an
 
   const first = startCapture(
     { slotId: 'mm-1', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-1' },
-    () => {},
+    noopTransport,
   );
   const proc = await waitForProc(procs, 0);
   await waitForCommands(proc, 1);
@@ -207,7 +281,7 @@ test('add_failed keeps capture-helper alive when another session is active or an
 
   const second = startCapture(
     { slotId: 'mm-2', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-2' },
-    () => {},
+    noopTransport,
   );
   await waitForCommands(proc, 2);
   proc.emitStderrJson({ type: 'add_failed', error: 'no window matching mm-2 in Simulator' });
@@ -224,11 +298,11 @@ test('add_failed keeps capture-helper alive when another session is active or an
   // Now verify queued adds drain before stopping on add_failed.
   const q1 = startCapture(
     { slotId: 'mm-a', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-a' },
-    () => {},
+    noopTransport,
   );
   const q2 = startCapture(
     { slotId: 'mm-b', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-b' },
-    () => {},
+    noopTransport,
   );
   const proc2 = await waitForProc(procs, 1);
   await waitForCommands(proc2, 1);
@@ -251,7 +325,7 @@ test('removed event terminates idle capture-helper when last window closes', asy
 
   const first = startCapture(
     { slotId: 'mm-1', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-1' },
-    () => {},
+    noopTransport,
   );
   const proc = await waitForProc(procs, 0);
   await waitForCommands(proc, 1);
@@ -260,7 +334,7 @@ test('removed event terminates idle capture-helper when last window closes', asy
 
   const second = startCapture(
     { slotId: 'mm-2', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-2' },
-    () => {},
+    noopTransport,
   );
   await waitForCommands(proc, 2);
   proc.emitStderrJson({ type: 'added', index: 1, width: 390, height: 844 });
@@ -279,7 +353,7 @@ test('removed event terminates idle capture-helper when last window closes', asy
 });
 
 test(
-  'removed event clears recording tick timer, destroys writer, and stops idle helper',
+  'recording writes every access unit from the first keyframe and closes the file on removed',
   { skip: process.platform !== 'darwin' },
   async (t) => {
     const { procs } = setupFakeHelper(t);
@@ -292,7 +366,7 @@ test(
       outputPath: outPath,
       windowName: 'mm-1',
       appName: 'Simulator',
-      maxFps: 50, // 20ms tick interval
+      maxFps: 50,
     });
 
     const proc = await waitForProc(procs, 0);
@@ -300,20 +374,21 @@ test(
     proc.emitStderrJson({ type: 'added', index: 0, width: 390, height: 844 });
     await recPromise;
 
-    // Deliver one frame so updateRecordingFrame starts the repeating tickTimer.
+    // A delta before the first keyframe cannot be decoded and is never written.
+    proc.emitFramedVideo(0, new Uint8Array([0, 0, 0, 1, 0x41, 0x01]), false);
     proc.emitFramedVideo(0, new Uint8Array([0, 0, 0, 1, 0x65, 0xaa]), true);
-    await sleep(30);
+    proc.emitFramedVideo(0, new Uint8Array([0, 0, 0, 1, 0x41, 0x02]), false);
+    proc.emitFramedVideo(0, new Uint8Array([0, 0, 0, 1, 0x41, 0x03]), false);
+    await sleep(10);
 
     proc.emitStderrJson({ type: 'removed', index: 0 });
     assert.deepEqual(proc.signals, ['SIGTERM']);
     assert.equal(getMacOsCaptureOwnerStatus().helperPid, null);
-
-    // Wait past several tick intervals and verify the file stops growing (timer was cleared).
-    await sleep(25);
-    const sizeAfterRemove = readFileSync(outPath).length;
-    assert.ok(sizeAfterRemove > 0, 'initial frame should have been written before removal');
-    await sleep(70);
-    assert.equal(readFileSync(outPath).length, sizeAfterRemove);
+    await sleep(20);
+    assert.deepEqual(
+      [...readFileSync(outPath)],
+      [0, 0, 0, 1, 0x65, 0xaa, 0, 0, 0, 1, 0x41, 0x02, 0, 0, 0, 1, 0x41, 0x03],
+    );
   },
 );
 
@@ -327,7 +402,7 @@ test('addMacOsSink resolves live browser PID before spawning capture-helper', as
   });
 
   await assert.rejects(
-    startCapture({ slotId: 'web-1', platform: 'web', browserPid: 999_999 }, () => {}),
+    startCapture({ slotId: 'web-1', platform: 'web', browserPid: 999_999 }, noopTransport),
     /no live browser for slot=web-1/,
   );
 
@@ -350,7 +425,7 @@ test('addMacOsSink uses refreshed live browser PID for chrome-extension after re
 
   const startPromise = startCapture(
     { slotId: 'ext-1', platform: 'chrome-extension', browserPid: 11_111 },
-    () => {},
+    noopTransport,
   );
   const proc = await waitForProc(procs, 0);
   await waitForCommands(proc, 1);
@@ -360,7 +435,7 @@ test('addMacOsSink uses refreshed live browser PID for chrome-extension after re
 
   proc.emitStderrJson({ type: 'added', index: 0, width: 1280, height: 800 });
   await startPromise;
-  assert.equal(getMacOsCaptureOwnerStatus().sessions[0]?.targetKey, '+pid 55123');
+  assert.equal(getMacOsCaptureOwnerStatus().sessions[0]?.targetKey, 'pid:55123');
 });
 
 test('stopAllCaptures cancels in-flight browser capture starts before spawning capture-helper', async (t) => {
@@ -375,7 +450,7 @@ test('stopAllCaptures cancels in-flight browser capture starts before spawning c
 
   const staleStart = startCapture(
     { slotId: 'web-stale', platform: 'web', browserPid: 11_111 },
-    () => {},
+    noopTransport,
   );
 
   // Teardown occurs while browser PID resolution is still awaiting.
@@ -389,7 +464,7 @@ test('stopAllCaptures cancels in-flight browser capture starts before spawning c
   // Subsequent starts after stopAllCaptures proceed normally.
   const freshStart = startCapture(
     { slotId: 'mm-fresh', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-fresh' },
-    () => {},
+    noopTransport,
   );
   const proc = await waitForProc(procs, 0);
   await waitForCommands(proc, 1);
@@ -407,7 +482,7 @@ test('node shutdown waits until a helper that ignores SIGTERM is killed after it
   });
   const capture = startCapture(
     { slotId: 'mm-1', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-1' },
-    () => {},
+    noopTransport,
   );
   const proc = await waitForProc(procs, 0);
   await waitForCommands(proc, 1);
@@ -430,7 +505,7 @@ test('replacement capture waits for retiring capture-helper to exit before spawn
 
   const first = startCapture(
     { slotId: 'mm-1', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-1' },
-    () => {},
+    noopTransport,
   );
   const proc1 = await waitForProc(procs, 0);
   await waitForCommands(proc1, 1);
@@ -442,7 +517,7 @@ test('replacement capture waits for retiring capture-helper to exit before spawn
   // Two rapid follow-up subscriptions arrive while proc1 has not exited yet.
   const second = startCapture(
     { slotId: 'mm-1', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-1' },
-    () => {},
+    noopTransport,
   );
   const secondProbe = startMacOsProbe({
     probeId: 'probe-1',
@@ -467,7 +542,7 @@ test('replacement capture waits for retiring capture-helper to exit before spawn
   assert.equal(getMacOsCaptureOwnerStatus().sessions[0]?.sinks.length, 2);
 });
 
-test('concurrent starts with different FPS/size waiting on retiring helper register atomically without killing replacement', async (t) => {
+test('concurrent starts with different tiers waiting on retiring helper share one replacement helper', async (t) => {
   const { procs } = setupFakeHelper(t, {
     killGraceMs: 2_000,
     configureProc: (proc, idx) => {
@@ -477,54 +552,52 @@ test('concurrent starts with different FPS/size waiting on retiring helper regis
 
   const first = startCapture(
     { slotId: 'mm-1', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-1' },
-    () => {},
+    noopTransport,
   );
   const proc1 = await waitForProc(procs, 0);
   await waitForCommands(proc1, 1);
   proc1.emitStderrJson({ type: 'add_failed', error: 'not ready' });
   await assert.rejects(first, /not ready/);
 
-  // Two callers with incompatible configs wait on the same retiring helper.
-  const start15 = startCapture(
+  // Grid and focus callers wait on the same retiring helper; no per-config owners exist anymore.
+  const startGrid = startCapture(
     {
       slotId: 'mm-15',
       platform: 'ios',
       windowAppName: 'Simulator',
       iosWindowName: 'mm-15',
       maxFps: 15,
-      maxSize: 720,
     },
-    () => {},
+    noopTransport,
   );
-  const start30 = startCapture(
+  const startFocus = startCapture(
     {
       slotId: 'mm-30',
       platform: 'ios',
       windowAppName: 'Simulator',
       iosWindowName: 'mm-30',
       maxFps: 30,
-      maxSize: 1080,
     },
-    () => {},
+    noopTransport,
   );
 
   await sleep(20);
   assert.equal(procs.length, 1);
-
   proc1.finish(0, 'SIGTERM');
 
-  // The second waiter must reject as incompatible WITHOUT killing the newly spawned 15fps helper.
-  await assert.rejects(start30, /shared capture already running at 15fps\/720px/);
   const proc2 = await waitForProc(procs, 1);
   await waitForCommands(proc2, 1);
+  proc2.emitStderrJson({ type: 'added', index: 0, width: 390, height: 844 });
+  await waitForCommands(proc2, 2);
+  proc2.emitStderrJson({ type: 'added', index: 1, width: 390, height: 844 });
+  const [grid, focus] = await Promise.all([startGrid, startFocus]);
   assert.equal(procs.length, 2);
   assert.deepEqual(proc2.signals, []);
-  assert.deepEqual(proc2.commands, ['+match Simulator\tmm-15']);
-
-  proc2.emitStderrJson({ type: 'added', index: 0, width: 390, height: 844 });
-  await start15;
-  assert.equal(getMacOsCaptureOwnerStatus().helperPid, proc2.pid);
-  assert.equal(getMacOsCaptureOwnerStatus().sessionCount, 1);
+  assert.deepEqual(proc2.commands, ['+match Simulator\tmm-15', '+match Simulator\tmm-30']);
+  // A v1 helper runs every window at grid; the focus request reports what it really gets.
+  assert.equal(grid.effectiveTier, 'grid');
+  assert.deepEqual([focus.requestedTier, focus.effectiveTier], ['focus', 'grid']);
+  assert.equal(getMacOsCaptureOwnerStatus().sessionCount, 2);
 });
 
 test('unconfirmed retirement or failed signal blocks replacement spawns until exit is confirmed', async (t) => {
@@ -544,7 +617,7 @@ test('unconfirmed retirement or failed signal blocks replacement spawns until ex
   // Case 1: helper ignores SIGTERM and never emits exit after SIGKILL.
   const first = startCapture(
     { slotId: 'mm-1', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-1' },
-    () => {},
+    noopTransport,
   );
   const proc1 = await waitForProc(procs, 0);
   await waitForCommands(proc1, 1);
@@ -553,7 +626,7 @@ test('unconfirmed retirement or failed signal blocks replacement spawns until ex
 
   const waiting = startCapture(
     { slotId: 'mm-2', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-2' },
-    () => {},
+    noopTransport,
   );
   // Keep a referenced timer alive while awaiting because FakeCaptureHelper uses in-memory
   // streams and the production SIGTERM/SIGKILL timers are intentionally .unref()'d.
@@ -569,7 +642,7 @@ test('unconfirmed retirement or failed signal blocks replacement spawns until ex
   await assert.rejects(
     startCapture(
       { slotId: 'mm-3', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-3' },
-      () => {},
+      noopTransport,
     ),
     /did not confirm exit after SIGKILL/,
   );
@@ -581,7 +654,7 @@ test('unconfirmed retirement or failed signal blocks replacement spawns until ex
   // Case 2: signaling fails on a live process -> waiting starts fail explicitly without spawning.
   const second = startCapture(
     { slotId: 'mm-4', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-4' },
-    () => {},
+    noopTransport,
   );
   const proc2 = await waitForProc(procs, 1);
   await waitForCommands(proc2, 1);
@@ -591,7 +664,7 @@ test('unconfirmed retirement or failed signal blocks replacement spawns until ex
   await assert.rejects(
     startCapture(
       { slotId: 'mm-5', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-5' },
-      () => {},
+      noopTransport,
     ),
     /failed to signal retiring capture-helper/,
   );
@@ -602,7 +675,7 @@ test('unconfirmed retirement or failed signal blocks replacement spawns until ex
   // Case 3: child 'error' on a live process (pid defined) does NOT mark exit confirmed.
   const third = startCapture(
     { slotId: 'mm-6', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-6' },
-    () => {},
+    noopTransport,
   );
   const proc3 = await waitForProc(procs, 2);
   await waitForCommands(proc3, 1);
@@ -612,7 +685,7 @@ test('unconfirmed retirement or failed signal blocks replacement spawns until ex
   await assert.rejects(
     startCapture(
       { slotId: 'mm-7', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-7' },
-      () => {},
+      noopTransport,
     ),
     /kill EPERM/,
   );
@@ -638,7 +711,7 @@ test('stopping a subscriber cancels its pending start during PID lookup or retir
   // Cancel during browser PID lookup via stopCapture(slotId).
   const webStart = startCapture(
     { slotId: 'web-stop', platform: 'web', browserPid: 11_111 },
-    () => {},
+    noopTransport,
   );
   stopCapture('web-stop');
   resolvePid(77_888);
@@ -648,7 +721,7 @@ test('stopping a subscriber cancels its pending start during PID lookup or retir
   // Cancel probe awaiting a retiring helper via stopMacOsProbe.
   const first = startCapture(
     { slotId: 'mm-1', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-1' },
-    () => {},
+    noopTransport,
   );
   const proc1 = await waitForProc(procs, 0);
   await waitForCommands(proc1, 1);
@@ -673,7 +746,7 @@ test('stopping a subscriber while awaiting added skips sink attachment and stops
   // Case 1: sole primary add is stopped before `added` arrives -> window removed and helper stopped.
   const cancelledPrimary = startCapture(
     { slotId: 'mm-1', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-1' },
-    () => {},
+    noopTransport,
   );
   const proc1 = await waitForProc(procs, 0);
   await waitForCommands(proc1, 1);
@@ -689,7 +762,7 @@ test('stopping a subscriber while awaiting added skips sink attachment and stops
   // Case 2: dedupe-add waiter is stopped while primary remains active -> only primary attaches.
   const activePrimary = startCapture(
     { slotId: 'mm-2', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-2' },
-    () => {},
+    noopTransport,
   );
   const cancelledDedupe = startMacOsProbe({
     probeId: 'probe-cancel',
@@ -706,13 +779,13 @@ test('stopping a subscriber while awaiting added skips sink attachment and stops
   assert.equal(getMacOsCaptureOwnerStatus().sessionCount, 1);
   assert.deepEqual(
     getMacOsCaptureOwnerStatus().sessions[0]?.sinks.map((sink) => sink.key),
-    ['mm-2:ios'],
+    ['mm-2:ios#mm-2'],
   );
 
   // Case 3: primary add is stopped while a dedupe-add waiter remains active -> session stays alive for waiter.
   const stoppedPrimary = startCapture(
     { slotId: 'mm-3', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-3' },
-    () => {},
+    noopTransport,
   );
   const activeDedupe = startMacOsProbe({
     probeId: 'probe-keep',
@@ -727,7 +800,7 @@ test('stopping a subscriber while awaiting added skips sink attachment and stops
   await activeDedupe;
 
   const session3 = getMacOsCaptureOwnerStatus().sessions.find(
-    (s) => s.targetKey === '+match Simulator\tmm-3',
+    (s) => s.targetKey === 'ios-window:mm-3',
   );
   assert.ok(session3);
   assert.deepEqual(
@@ -741,7 +814,7 @@ test('stdin error retires capture-helper and rejects pending, queued, and dedupe
 
   const pendingA = startCapture(
     { slotId: 'mm-a', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-a' },
-    () => {},
+    noopTransport,
   );
   const dedupeA = startMacOsProbe({
     probeId: 'probe-a',
@@ -750,7 +823,7 @@ test('stdin error retires capture-helper and rejects pending, queued, and dedupe
   });
   const queuedB = startCapture(
     { slotId: 'mm-b', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-b' },
-    () => {},
+    noopTransport,
   );
 
   const proc = await waitForProc(procs, 0);
@@ -779,11 +852,11 @@ test('dedupe-add for queued target fails fast on add_failed and spawn error clea
   // Target A is pendingAdd; Target B is in addQueue; probe B dedupes against queued Target B.
   const addA = startCapture(
     { slotId: 'mm-a', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-a' },
-    () => {},
+    noopTransport,
   );
   const addB = startCapture(
     { slotId: 'mm-b', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-b' },
-    () => {},
+    noopTransport,
   );
   const probeB = startMacOsProbe({
     probeId: 'probe-b',
@@ -808,7 +881,7 @@ test('dedupe-add for queued target fails fast on add_failed and spawn error clea
   const startedErr = Date.now();
   const errPrimary = startCapture(
     { slotId: 'mm-c', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-c' },
-    () => {},
+    noopTransport,
   );
   const errWaiter = startMacOsProbe({
     probeId: 'probe-c',
@@ -830,7 +903,7 @@ test('dedupe-add fails fast when in-flight add fails or helper exits', async (t)
   const started = Date.now();
   const first = startCapture(
     { slotId: 'mm-1', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-1' },
-    () => {},
+    noopTransport,
   );
   const second = startMacOsProbe({
     probeId: 'probe-1',
@@ -855,7 +928,7 @@ test('dedupe-add fails fast when in-flight add fails or helper exits', async (t)
   const startedExit = Date.now();
   const third = startCapture(
     { slotId: 'mm-2', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-2' },
-    () => {},
+    noopTransport,
   );
   const fourth = startMacOsProbe({
     probeId: 'probe-2',
@@ -877,7 +950,7 @@ test('dedupe-add attaches both sinks when in-flight add succeeds and keeps helpe
 
   const streamStart = startCapture(
     { slotId: 'mm-1', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-1' },
-    () => {},
+    noopTransport,
   );
   const probeStart = startMacOsProbe({
     probeId: 'probe-1',
@@ -892,7 +965,7 @@ test('dedupe-add attaches both sinks when in-flight add succeeds and keeps helpe
 
   await streamStart;
   const probeResult = await probeStart;
-  assert.equal(probeResult.targetKey, '+match Simulator\tmm-1');
+  assert.equal(probeResult.targetKey, 'ios-window:mm-1');
   assert.equal(getMacOsCaptureOwnerStatus().sessions[0]?.sinks.length, 2);
 
   stopCapture({ slotId: 'mm-1', platform: 'ios' });
@@ -914,7 +987,7 @@ test('late exit of errored capture-helper cannot clobber newly spawned machineCa
 
   const first = startCapture(
     { slotId: 'mm-1', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-1' },
-    () => {},
+    noopTransport,
   );
   const proc1 = await waitForProc(procs, 0);
   await waitForCommands(proc1, 1);
@@ -925,7 +998,7 @@ test('late exit of errored capture-helper cannot clobber newly spawned machineCa
   // Replacement helper spawns and becomes active.
   const second = startCapture(
     { slotId: 'mm-1', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-1' },
-    () => {},
+    noopTransport,
   );
   const proc2 = await waitForProc(procs, 1);
   await waitForCommands(proc2, 1);
@@ -950,7 +1023,7 @@ test('SIGKILL escalation fires when capture-helper ignores SIGTERM and cancels w
   // First process ignores SIGTERM -> escalates to SIGKILL.
   const first = startCapture(
     { slotId: 'mm-1', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-1' },
-    () => {},
+    noopTransport,
   );
   const proc1 = await waitForProc(procs, 0);
   await waitForCommands(proc1, 1);
@@ -964,7 +1037,7 @@ test('SIGKILL escalation fires when capture-helper ignores SIGTERM and cancels w
   // Second process exits cleanly on SIGTERM -> SIGKILL must never fire.
   const second = startCapture(
     { slotId: 'mm-2', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-2' },
-    () => {},
+    noopTransport,
   );
   const proc2 = await waitForProc(procs, 1);
   await waitForCommands(proc2, 1);
@@ -976,7 +1049,7 @@ test('SIGKILL escalation fires when capture-helper ignores SIGTERM and cancels w
   assert.deepEqual(proc2.signals, ['SIGTERM']);
 });
 
-test('compatibility mismatch refuses while active or pending, and stopAllCaptures escalates SIGKILL', async (t) => {
+test('different tiers share the running helper, and stopAllCaptures escalates SIGKILL', async (t) => {
   const { procs } = setupFakeHelper(t, {
     killGraceMs: 40,
     configureProc: (proc) => {
@@ -991,35 +1064,30 @@ test('compatibility mismatch refuses while active or pending, and stopAllCapture
       windowAppName: 'Simulator',
       iosWindowName: 'mm-1',
       maxFps: 15,
-      maxSize: 720,
     },
-    () => {},
+    noopTransport,
   );
-
   const proc = await waitForProc(procs, 0);
   await waitForCommands(proc, 1);
 
-  // Different fps/size while pendingAdd is in flight must reject without killing the active helper.
-  await assert.rejects(
-    startCapture(
-      {
-        slotId: 'mm-2',
-        platform: 'ios',
-        windowAppName: 'Simulator',
-        iosWindowName: 'mm-2',
-        maxFps: 30,
-        maxSize: 1080,
-      },
-      () => {},
-    ),
-    /shared capture already running at 15fps\/720px/,
+  // A focus request while an add is in flight queues on the same helper instead of failing.
+  const queued = startCapture(
+    {
+      slotId: 'mm-2',
+      platform: 'ios',
+      windowAppName: 'Simulator',
+      iosWindowName: 'mm-2',
+      maxFps: 60,
+    },
+    noopTransport,
   );
-
+  await sleep(10);
+  assert.equal(procs.length, 1);
   assert.deepEqual(proc.signals, []);
 
-  // stopAllCaptures rejects pending add, clears owner, sends SIGTERM, and escalates to SIGKILL.
   stopAllCaptures();
   await assert.rejects(pending, /capture owner disposed/);
+  await assert.rejects(queued, /capture owner disposed|capture cancelled/);
   assert.equal(getMacOsCaptureOwnerStatus().helperPid, null);
   assert.deepEqual(proc.signals, ['SIGTERM']);
 
@@ -1035,6 +1103,8 @@ test('real child process that traps SIGTERM is force-killed with SIGKILL on add_
     helperBin,
     [
       `#!${process.execPath}`,
+      // Emulates a pre-v2 helper: the unknown flag is a usage error.
+      "if (process.argv.includes('--protocol-version')) process.exit(1);",
       "process.on('SIGTERM', () => {});",
       "process.stdin.setEncoding('utf8');",
       "process.stdin.on('data', () => {",
@@ -1049,6 +1119,7 @@ test('real child process that traps SIGTERM is force-killed with SIGKILL on add_
     captureHelperPath: () => helperBin,
     findBootedSimulatorUdid: async () => null,
     killGraceMs: 120,
+    helloTimeoutMs: 1_000,
     spawn: (command, args, options) => {
       const child = spawn(command, args, options);
       spawnedChildren.push(child);
@@ -1074,12 +1145,14 @@ test('real child process that traps SIGTERM is force-killed with SIGKILL on add_
   await assert.rejects(
     startCapture(
       { slotId: 'mm-1', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-1' },
-      () => {},
+      noopTransport,
     ),
     /no window matching mm-1 in Simulator/,
   );
 
-  const child = spawnedChildren[0];
+  // [0] is the rejected v2 negotiation attempt; [1] is the v1 helper that got the add.
+  assert.equal(spawnedChildren[0]?.exitCode, 1);
+  const child = spawnedChildren[1];
   assert.ok(child);
   await new Promise<void>((resolve, reject) => {
     if (child.exitCode !== null || child.signalCode !== null) {
@@ -1181,104 +1254,104 @@ test('resolveAdbBinary finds adb across ANDROID_HOME, ANDROID_SDK_ROOT, and stan
   );
 });
 
-test('spawnAndroid uses login env for adb resolution, rejects on ENOENT without restart loop, and honors opt-in frameKey', async (t) => {
-  const root = mkdtempSync(path.join(tmpdir(), 'farmslot-spawn-android-login-'));
-  const emptyBin = path.join(root, 'empty-bin');
-  mkdirSync(emptyBin, { recursive: true });
-  const loginSdkAdb = path.join(root, 'login-sdk', 'platform-tools', 'adb');
-  mkdirSync(path.dirname(loginSdkAdb), { recursive: true });
-  writeFileSync(loginSdkAdb, '#!/bin/sh\nexit 0\n');
-  chmodSync(loginSdkAdb, 0o755);
-
-  const spawned: Array<{ command: string; args: readonly string[]; proc: FakeCaptureHelper }> = [];
-
+test('Android streams share one scrcpy source per serial, honor opt-in frameKey and reconfigure on tier change', async (t) => {
+  const starts: Array<{ serial: string; maxFps: number }> = [];
+  const reconfigures: number[] = [];
+  let stops = 0;
+  let deliver: ((frame: AndroidVideoFrame) => void) | null = null;
   setScreenCaptureHooksForTests({
-    resolveLoginEnvironment: async () => ({
-      PATH: emptyBin,
-      HOME: path.join(root, 'empty-home'),
-      ANDROID_HOME: path.join(root, 'login-sdk'),
-    }),
-    spawn: (command, args) => {
-      const proc = new FakeCaptureHelper(undefined);
-      spawned.push({ command, args, proc });
-      return proc;
+    startAndroidSource: async (opts) => {
+      starts.push({ serial: opts.serial, maxFps: opts.profile.maxFps });
+      deliver = opts.onFrame;
+      return {
+        serial: opts.serial,
+        captureGen: 3,
+        width: 720,
+        height: 1600,
+        profile: opts.profile,
+        reconfigure: async (profile) => {
+          reconfigures.push(profile.maxFps);
+        },
+        requestIdr: () => ({ supported: false, reason: 'passive-control-disabled' }),
+        stop: async () => {
+          stops += 1;
+        },
+      };
     },
   });
-
   t.after(() => {
     stopAllCaptures();
     setScreenCaptureHooksForTests();
-    rmSync(root, { recursive: true, force: true });
   });
 
-  const config = {
+  const base = {
     slotId: 'macpro-mm-pixel6',
     resourceId: 'android-device',
     frameKey: 'macpro-mm-pixel6:android-device',
     platform: 'android',
     androidSerial: '49011FDKD0012X',
-    maxSize: 720,
   };
-
-  // 1) ENOENT before spawn must reject startCapture cleanly and never trigger a restart loop.
-  const failingStart = startCapture(config, () => {});
-  const firstProc = await (async () => {
-    for (let i = 0; i < 100; i += 1) {
-      if (spawned[0]) return spawned[0]!;
-      await sleep(5);
-    }
-    throw new Error('timed out waiting for adb spawn');
-  })();
-  assert.equal(firstProc.command, loginSdkAdb);
-  assert.deepEqual(firstProc.args, [
-    '-s',
-    '49011FDKD0012X',
-    'exec-out',
-    'screenrecord',
-    '--output-format=h264',
-    '--size',
-    '720x720',
-    '--bit-rate',
-    '500000',
-    '-',
-  ]);
-
-  const enoent = Object.assign(new Error('spawn adb ENOENT'), { code: 'ENOENT' });
-  firstProc.proc.emit('error', enoent);
-  await assert.rejects(failingStart, /ENOENT/);
-
-  firstProc.proc.finish(1);
-  assert.equal(spawned.length, 1, 'spawn error must not trigger a restart loop');
-
-  // Entry was already cleaned up so stopCapture should not attempt to kill it.
-  stopCapture(config);
-  assert.deepEqual(firstProc.proc.signals, []);
-
-  // 2) Successful spawn resolves startCapture and encodes opted-in frameKey.
-  const receivedFrames: Buffer[] = [];
-  const okStart = startCapture(config, (frame) => receivedFrames.push(frame));
-  const secondProc = await (async () => {
-    for (let i = 0; i < 100; i += 1) {
-      if (spawned[1]) return spawned[1]!;
-      await sleep(5);
-    }
-    throw new Error('timed out waiting for second adb spawn');
-  })();
-  secondProc.proc.pid = 51_000;
-  secondProc.proc.emit('spawn');
-  await okStart;
-
-  // Emit Annex B SPS + IDR + next frame boundary so the H.264 splitter flushes a frame.
-  secondProc.proc.stdout.write(
-    Buffer.from([
-      0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1e, 0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84,
-      0x00, 0x00, 0x00, 0x01, 0x41, 0x9a,
-    ]),
+  const v1Frames: Uint8Array[] = [];
+  const v2Frames: Uint8Array[] = [];
+  const legacy = await startCapture(base, collect(v1Frames));
+  const v2 = await startCapture(
+    { ...base, consumerId: 'gw-2', protocolVersion: 2, tier: 'grid' },
+    collect(v2Frames),
   );
-  assert.ok(receivedFrames.length >= 1, 'expected at least one decoded H.264 frame');
-  const decoded = decodeNodeFrame(receivedFrames[0]!);
-  assert.ok(decoded);
-  assert.equal(decoded.slotId, 'macpro-mm-pixel6:android-device');
+  assert.deepEqual(starts, [{ serial: '49011FDKD0012X', maxFps: 15 }]);
+  assert.deepEqual([legacy.protocolVersion, v2.protocolVersion], [1, 2]);
+
+  // Upsert to focus reconfigures the shared source instead of starting a second one.
+  const focused = await startCapture(
+    { ...base, consumerId: 'gw-2', protocolVersion: 2, tier: 'focus' },
+    collect(v2Frames),
+  );
+  assert.equal(focused.effectiveTier, 'focus');
+  assert.deepEqual(reconfigures, [60]);
+  assert.equal(starts.length, 1);
+  assert.deepEqual(
+    requestCaptureIdr({ slotId: base.slotId, platform: 'android', resourceId: base.resourceId }),
+    {
+      ok: true,
+      supported: false,
+      reason: 'passive-control-disabled',
+    },
+  );
+
+  const payload = new Uint8Array([0, 0, 0, 1, 0x65, 0x88]);
+  deliver!({
+    payload,
+    keyFrame: true,
+    ptsUs: 5_000,
+    width: 720,
+    height: 1600,
+    // First frame of the restarted scrcpy session (captureGen 3 → 4): the focus tier is applied.
+    captureGen: 4,
+    geomGen: 2,
+    discontinuity: true,
+  });
+  assert.equal(
+    decodeNodeFrame(Buffer.from(v1Frames[0]!))?.slotId,
+    'macpro-mm-pixel6:android-device',
+  );
+  const v2Frame = decodeNodeFrameV2(v2Frames[0]!);
+  assert.deepEqual(
+    [
+      v2Frame?.frameKey,
+      v2Frame?.captureGen,
+      v2Frame?.geomGen,
+      v2Frame?.capturePtsUs,
+      v2Frame?.discontinuity,
+      v2Frame?.focusTier,
+    ],
+    ['macpro-mm-pixel6:android-device', 4, 2, 5_000, true, true],
+  );
+
+  stopCapture({ ...base, consumerId: 'gw-2' });
+  assert.deepEqual(reconfigures, [60, 15], 'last focus consumer leaving drops the source to grid');
+  stopCapture(base);
+  await sleep(1);
+  assert.equal(stops, 1);
 });
 
 test('concurrent macOS streams honor opt-in frameKey and fall back to bare slotId when omitted by older gateways', async (t) => {
@@ -1286,9 +1359,9 @@ test('concurrent macOS streams honor opt-in frameKey and fall back to bare slotI
     ensureLiveBrowserPid: async () => 77_001,
   });
 
-  const browserFrames: Buffer[] = [];
-  const simFrames: Buffer[] = [];
-  const olderGatewayFrames: Buffer[] = [];
+  const browserFrames: Uint8Array[] = [];
+  const simFrames: Uint8Array[] = [];
+  const olderGatewayFrames: Uint8Array[] = [];
 
   const browserStart = startCapture(
     {
@@ -1298,7 +1371,7 @@ test('concurrent macOS streams honor opt-in frameKey and fall back to bare slotI
       platform: 'web',
       browserPid: 77_001,
     },
-    (frame) => browserFrames.push(frame),
+    collect(browserFrames),
   );
   const proc = await waitForProc(procs, 0);
   await waitForCommands(proc, 1);
@@ -1314,7 +1387,7 @@ test('concurrent macOS streams honor opt-in frameKey and fall back to bare slotI
       windowAppName: 'Simulator',
       iosWindowName: 'audiolab-1',
     },
-    (frame) => simFrames.push(frame),
+    collect(simFrames),
   );
   await waitForCommands(proc, 2);
   proc.emitStderrJson({ type: 'added', index: 1, width: 390, height: 844 });
@@ -1329,7 +1402,7 @@ test('concurrent macOS streams honor opt-in frameKey and fall back to bare slotI
       windowAppName: 'Simulator',
       iosWindowName: 'legacy-1',
     },
-    (frame) => olderGatewayFrames.push(frame),
+    collect(olderGatewayFrames),
   );
   await waitForCommands(proc, 3);
   proc.emitStderrJson({ type: 'added', index: 2, width: 390, height: 844 });
@@ -1342,9 +1415,12 @@ test('concurrent macOS streams honor opt-in frameKey and fall back to bare slotI
   assert.equal(browserFrames.length, 1);
   assert.equal(simFrames.length, 1);
   assert.equal(olderGatewayFrames.length, 1);
-  assert.equal(decodeNodeFrame(browserFrames[0]!)?.slotId, 'macpro-audiolab-1:browser');
-  assert.equal(decodeNodeFrame(simFrames[0]!)?.slotId, 'macpro-audiolab-1:ios-sim');
-  assert.equal(decodeNodeFrame(olderGatewayFrames[0]!)?.slotId, 'macpro-legacy-1');
+  assert.equal(
+    decodeNodeFrame(Buffer.from(browserFrames[0]!))?.slotId,
+    'macpro-audiolab-1:browser',
+  );
+  assert.equal(decodeNodeFrame(Buffer.from(simFrames[0]!))?.slotId, 'macpro-audiolab-1:ios-sim');
+  assert.equal(decodeNodeFrame(Buffer.from(olderGatewayFrames[0]!))?.slotId, 'macpro-legacy-1');
 });
 
 test('booted headless iOS simulator opens Simulator.app once and retries add-window', async (t) => {
@@ -1363,7 +1439,7 @@ test('booted headless iOS simulator opens Simulator.app once and retries add-win
 
   const startPromise = startCapture(
     { slotId: 'mini-mm-1', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-1' },
-    () => {},
+    noopTransport,
   );
 
   // First attempt fails because Simulator.app GUI is not open yet.
@@ -1398,7 +1474,7 @@ test('booted headless iOS simulator retries add-window at most once when retry s
 
   const startPromise = startCapture(
     { slotId: 'mini-mm-2', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-2' },
-    () => {},
+    noopTransport,
   );
 
   const firstProc = await waitForProc(procs, 0);
@@ -1432,7 +1508,7 @@ test('unbooted iOS simulator does not open Simulator.app on missing window', asy
 
   const startPromise = startCapture(
     { slotId: 'mini-mm-3', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-3' },
-    () => {},
+    noopTransport,
   );
 
   const proc = await waitForProc(procs, 0);
@@ -1465,7 +1541,7 @@ test('headless browser process fails cleanly without spawning capture-helper', a
         platform: 'web',
         browserPid: 55_123,
       },
-      () => {},
+      noopTransport,
     ),
     (err: unknown) => err instanceof Error && err.message === HEADLESS_BROWSER_CAPTURE_ERROR,
   );
@@ -1495,7 +1571,7 @@ test('already-running Simulator.app receives startSession notification and simct
 
   const startPromise = startCapture(
     { slotId: 'mini-mm-4', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-4' },
-    () => {},
+    noopTransport,
   );
 
   const firstProc = await waitForProc(procs, 0);
@@ -1544,7 +1620,7 @@ test('cold-launched Simulator.app skips startSession notification when pgrep fin
 
   const startPromise = startCapture(
     { slotId: 'mini-mm-5', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-5' },
-    () => {},
+    noopTransport,
   );
 
   const firstProc = await waitForProc(procs, 0);
@@ -1578,7 +1654,7 @@ test('simctl lookup failure logs warning and preserves lookup diagnostic detail 
 
   const startPromise = startCapture(
     { slotId: 'mini-mm-6', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-6' },
-    () => {},
+    noopTransport,
   );
 
   const proc = await waitForProc(procs, 0);
@@ -1619,7 +1695,7 @@ test('pgrep probe failure (non-exit-1) conservatively posts startSession after o
 
   const startPromise = startCapture(
     { slotId: 'mini-mm-7', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-7' },
-    () => {},
+    noopTransport,
   );
 
   const firstProc = await waitForProc(procs, 0);
@@ -1714,11 +1790,11 @@ test('concurrent Stream All on two headless simulators serializes Simulator open
   await Promise.all([
     startCapture(
       { slotId: 'mini-mm-a', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-a' },
-      () => {},
+      noopTransport,
     ),
     startCapture(
       { slotId: 'mini-mm-b', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-b' },
-      () => {},
+      noopTransport,
     ),
   ]);
 
@@ -1795,11 +1871,11 @@ test('stopping a queued headless simulator capture skips Simulator.app open and 
 
   const startA = startCapture(
     { slotId: 'mini-mm-a', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-a' },
-    () => {},
+    noopTransport,
   );
   const startB = startCapture(
     { slotId: 'mini-mm-b', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-b' },
-    () => {},
+    noopTransport,
   );
 
   // Wait until SIM-UDID-A is inside `open` and SIM-UDID-B is queued behind it, then cancel B.
@@ -1812,4 +1888,475 @@ test('stopping a queued headless simulator capture skips Simulator.app open and 
   await startA;
   await startBRejected;
   assert.deepEqual(events, ['open:SIM-UDID-A']);
+});
+
+// --- ADR-081 protocol v2 ---
+
+async function startV2Stream(
+  procs: FakeCaptureHelper[],
+  overrides: Partial<Parameters<typeof startCapture>[0]> = {},
+  transport: StreamTransport = noopTransport,
+) {
+  return startCapture(
+    {
+      slotId: 'mm-1',
+      platform: 'ios',
+      windowAppName: 'Simulator',
+      iosWindowName: 'mm-1',
+      protocolVersion: 2,
+      tier: 'grid',
+      ...overrides,
+    },
+    transport,
+  );
+}
+
+/** Acknowledges the `ordinal`-th `add` command (0-based) as slot `index`. */
+async function ackAdd(proc: FakeCaptureHelper, ordinal: number, index: number) {
+  const nthAdd = () => proc.jsonCommands().filter((c) => c.cmd === 'add')[ordinal];
+  for (let i = 0; i < 100 && !nthAdd(); i += 1) await sleep(5);
+  const add = nthAdd();
+  assert.ok(add, `add #${ordinal} was never sent`);
+  proc.emitStderrJson({
+    type: 'added',
+    targetId: add.targetId,
+    index,
+    generation: add.generation,
+    width: 332,
+    height: 720,
+    geomGen: 0,
+    geometryTrusted: true,
+  });
+  return add;
+}
+
+test('v2 hello negotiates JSON add with tier profile, content crop for a booted simulator and 0xAE frames', async (t) => {
+  const { procs, rejectedV2 } = setupFakeHelper(t, {
+    v2: true,
+    findBootedSimulatorUdid: async () => 'UDID-1',
+  });
+  const frames: Uint8Array[] = [];
+  const started = startV2Stream(procs, { tier: 'focus' }, collect(frames));
+  const proc = await waitForProc(procs, 0);
+  assert.deepEqual(proc.spawnArgs, ['stream', '--framed', '--protocol-version', '2']);
+  const add = await ackAdd(proc, 0, 0);
+  assert.deepEqual(add, {
+    cmd: 'add',
+    targetId: 'ios:UDID-1',
+    generation: 1,
+    fps: 60,
+    size: 1080,
+    bitrate: 3_000_000,
+    cropMode: 'content',
+    select: { title: 'mm-1', appName: 'Simulator' },
+    udid: 'UDID-1',
+  });
+  const result = await started;
+  assert.deepEqual(result, {
+    ok: true,
+    protocolVersion: 2,
+    requestedTier: 'focus',
+    effectiveTier: 'focus',
+    captureGen: 1,
+    geomGen: 0,
+    width: 332,
+    height: 720,
+    geometryTrusted: true,
+  });
+  assert.equal(rejectedV2.length, 0);
+  assert.equal(getMacOsCaptureOwnerStatus().protocolVersion, 2);
+
+  // Join: the consumer drops deltas until a keyframe, then gets per-consumer seq + capture PTS.
+  proc.emitFramedVideoV2(0, new Uint8Array([0, 0, 0, 1, 0x41]), { gen: 1, ptsUs: 10 });
+  proc.emitFramedVideoV2(0, new Uint8Array([0, 0, 0, 1, 0x65]), {
+    key: true,
+    gen: 1,
+    geomGen: 4,
+    ptsUs: 20,
+  });
+  proc.emitFramedVideoV2(0, new Uint8Array([0, 0, 0, 1, 0x41]), { gen: 1, geomGen: 4, ptsUs: 36 });
+  const decoded = frames.map((frame) => decodeNodeFrameV2(frame)!);
+  assert.deepEqual(
+    decoded.map((f) => [f.keyFrame, f.seq, f.captureGen, f.geomGen, f.capturePtsUs, f.focusTier]),
+    [
+      [true, 0, 1, 4, 20, true],
+      [false, 1, 1, 4, 36, true],
+    ],
+  );
+});
+
+test('helper that never says hello falls back to v1 after the hello timeout', async (t) => {
+  const spawned: Array<{ args: readonly string[]; proc: FakeCaptureHelper }> = [];
+  setScreenCaptureHooksForTests({
+    captureHelperPath: () => '/fake/capture-helper',
+    findBootedSimulatorUdid: async () => null,
+    helloTimeoutMs: 20,
+    killGraceMs: 50,
+    spawn: (_command, args) => {
+      const proc = new FakeCaptureHelper(50_000 + spawned.length);
+      spawned.push({ args, proc });
+      return proc;
+    },
+  });
+  t.after(() => {
+    stopAllCaptures();
+    for (const { proc } of spawned) proc.finish(0);
+    setScreenCaptureHooksForTests();
+  });
+
+  const started = startV2Stream([], { tier: 'focus' });
+  for (let i = 0; i < 100 && spawned.length < 2; i += 1) await sleep(5);
+  assert.deepEqual(spawned[0]!.proc.signals, ['SIGKILL'], 'silent v2 attempt is discarded');
+  assert.deepEqual(spawned[1]!.args, [
+    'stream',
+    '--framed',
+    '--max-fps',
+    '15',
+    '--max-size',
+    '720',
+  ]);
+  const v1 = spawned[1]!.proc;
+  await waitForCommands(v1, 1);
+  assert.deepEqual(v1.commands, ['+match Simulator\tmm-1']);
+  v1.emitStderrJson({ type: 'added', index: 0, width: 390, height: 844 });
+  const result = await started;
+  // 0xAE is still emitted for a v2 gateway, but the v1 helper can only run grid.
+  assert.deepEqual(
+    [result.protocolVersion, result.requestedTier, result.effectiveTier],
+    [2, 'focus', 'grid'],
+  );
+  assert.deepEqual(requestCaptureIdr({ slotId: 'mm-1', platform: 'ios' }), {
+    ok: true,
+    supported: false,
+    reason: 'capture-helper-v1',
+  });
+});
+
+test('idempotent re-subscribe with a new tier reconfigures the slot without a re-add', async (t) => {
+  const { procs } = setupFakeHelper(t, { v2: true });
+  const first = startV2Stream(procs, { consumerId: 'gw-a' });
+  const proc = await waitForProc(procs, 0);
+  await ackAdd(proc, 0, 0);
+  assert.equal((await first).effectiveTier, 'grid');
+
+  const upgraded = await startV2Stream(procs, { consumerId: 'gw-a', tier: 'focus' });
+  assert.equal(upgraded.effectiveTier, 'focus');
+  const commands = proc.jsonCommands();
+  assert.deepEqual(
+    commands.map((c) => c.cmd),
+    ['add', 'idr', 'reconfigure'],
+  );
+  assert.deepEqual(commands[2], {
+    cmd: 'reconfigure',
+    index: 0,
+    generation: 1,
+    fps: 60,
+    size: 1080,
+    bitrate: 3_000_000,
+  });
+  proc.emitStderrJson({
+    type: 'reconfigured',
+    index: 0,
+    generation: 1,
+    width: 498,
+    height: 1080,
+    geomGen: 1,
+    geometryTrusted: true,
+  });
+
+  // Same tier again is a no-op; going back to grid reconfigures once more.
+  await startV2Stream(procs, { consumerId: 'gw-a', tier: 'focus' });
+  await startV2Stream(procs, { consumerId: 'gw-a', tier: 'grid' });
+  assert.deepEqual(
+    proc.jsonCommands().map((c) => c.cmd),
+    ['add', 'idr', 'reconfigure', 'reconfigure'],
+  );
+  assert.equal(procs.length, 1);
+  assert.deepEqual(proc.signals, []);
+  assert.equal(getMacOsCaptureOwnerStatus().sessions[0]?.sinks.length, 1);
+});
+
+test('host cap admits at most two focus targets per node', async (t) => {
+  const { procs } = setupFakeHelper(t, { v2: true });
+  const results = [];
+  for (const [i, name] of ['a', 'b', 'c'].entries()) {
+    const started = startV2Stream(procs, { slotId: name, iosWindowName: name, tier: 'focus' });
+    const proc = await waitForProc(procs, 0);
+    await ackAdd(proc, i, i);
+    results.push(await started);
+  }
+  assert.deepEqual(
+    results.map((r) => [r.requestedTier, r.effectiveTier]),
+    [
+      ['focus', 'focus'],
+      ['focus', 'focus'],
+      ['focus', 'grid'],
+    ],
+  );
+  const adds = procs[0]!.jsonCommands().filter((c) => c.cmd === 'add');
+  assert.deepEqual(
+    adds.map((c) => c.fps),
+    [60, 60, 15],
+  );
+
+  // Releasing a focus target promotes the capped one without any re-subscribe.
+  stopCapture({ slotId: 'a', platform: 'ios', iosWindowName: 'a' });
+  await flushIo();
+  assert.deepEqual(procs[0]!.jsonCommands().slice(-2), [
+    { cmd: 'remove', index: 0, generation: 1 },
+    { cmd: 'reconfigure', index: 2, generation: 3, fps: 60, size: 1080, bitrate: 3_000_000 },
+  ]);
+  const tiers = getMacOsCaptureOwnerStatus().sessions.map((s) => [s.targetKey, s.effectiveTier]);
+  assert.deepEqual(tiers, [
+    ['ios-window:b', 'focus'],
+    ['ios-window:c', 'focus'],
+  ]);
+  const retried = await startV2Stream(procs, { slotId: 'c', iosWindowName: 'c', tier: 'focus' });
+  assert.equal(retried.effectiveTier, 'focus');
+});
+
+test(
+  'recording pins the encoder tier: no upgrade or downgrade while a record consumer is attached',
+  { skip: process.platform !== 'darwin' },
+  async (t) => {
+    const { procs } = setupFakeHelper(t, { v2: true });
+    const dir = mkdtempSync(path.join(tmpdir(), 'farmslot-screen-pin-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const rec = startMacOsRecording({
+      recordingId: 'pin-1',
+      outputPath: path.join(dir, 'out.h264'),
+      windowName: 'mm-1',
+      appName: 'Simulator',
+    });
+    const proc = await waitForProc(procs, 0);
+    await ackAdd(proc, 0, 0);
+    await rec;
+
+    const viewerFrames: Uint8Array[] = [];
+    const focus = await startV2Stream(
+      procs,
+      { consumerId: 'viewer', tier: 'focus' },
+      collect(viewerFrames),
+    );
+    const key = () =>
+      proc.emitFramedVideoV2(0, new Uint8Array([0, 0, 0, 1, 0x65]), { key: true, gen: 1 });
+    key();
+    assert.deepEqual([focus.requestedTier, focus.effectiveTier], ['focus', 'grid']);
+    assert.equal(proc.jsonCommands().filter((c) => c.cmd === 'reconfigure').length, 0);
+
+    // Once the recording leaves, the pending focus request takes effect.
+    stopMacOsRecording('pin-1');
+    key(); // still encoded at grid: the helper has not acknowledged the reconfigure
+    await flushIo();
+    proc.emitStderrJson({
+      type: 'reconfigured',
+      index: 0,
+      generation: 1,
+      width: 498,
+      height: 1080,
+      geomGen: 1,
+      geometryTrusted: true,
+    });
+    await flushIo();
+    key();
+    await flushIo();
+    // The applied tier is announced in-band: focusTier flips only after the helper's ack.
+    assert.deepEqual(
+      viewerFrames.map((f) => decodeNodeFrameV2(f)?.focusTier),
+      [false, false, true],
+    );
+    assert.deepEqual(proc.jsonCommands().at(-1), {
+      cmd: 'reconfigure',
+      index: 0,
+      generation: 1,
+      fps: 60,
+      size: 1080,
+      bitrate: 3_000_000,
+    });
+  },
+);
+
+test('generation-checked remove: a stale ack or frame never touches a successor that reused the index', async (t) => {
+  const { procs } = setupFakeHelper(t, { v2: true });
+  const firstFrames: Uint8Array[] = [];
+  const keep = startV2Stream(procs, { slotId: 'keep', iosWindowName: 'keep' });
+  const proc = await waitForProc(procs, 0);
+  await ackAdd(proc, 0, 1);
+  await keep;
+  const first = startV2Stream(procs, {}, collect(firstFrames));
+  await ackAdd(proc, 1, 0);
+  await first;
+  stopCapture({ slotId: 'mm-1', platform: 'ios', iosWindowName: 'mm-1' });
+  assert.deepEqual(proc.jsonCommands().at(-1), { cmd: 'remove', index: 0, generation: 2 });
+
+  const successorFrames: Uint8Array[] = [];
+  const successor = startV2Stream(
+    procs,
+    { slotId: 'next', iosWindowName: 'next' },
+    collect(successorFrames),
+  );
+  const add = await ackAdd(proc, 2, 0);
+  assert.equal(add.generation, 3);
+  await successor;
+
+  proc.emitStderrJson({ type: 'removed', index: 0, generation: 2 });
+  proc.emitFramedVideoV2(0, new Uint8Array([0, 0, 0, 1, 0x65]), { key: true, gen: 2 });
+  proc.emitFramedVideoV2(0, new Uint8Array([0, 0, 0, 1, 0x65]), { key: true, gen: 3 });
+  await sleep(5);
+  assert.equal(getMacOsCaptureOwnerStatus().sessionCount, 2);
+  assert.deepEqual(
+    successorFrames.map((f) => decodeNodeFrameV2(f)?.captureGen),
+    [3],
+  );
+  assert.equal(firstFrames.length, 0);
+});
+
+test('Hop 2: a congested consumer drops deltas until a discontinuous keyframe; siblings are unaffected', async (t) => {
+  const { clock, advance } = manualClock();
+  const { procs } = setupFakeHelper(t, { v2: true, idrClock: clock });
+  const fast: Uint8Array[] = [];
+  const slow: Uint8Array[] = [];
+  let slowBuffered = 0;
+  const a = startV2Stream(procs, { consumerId: 'fast' }, collect(fast));
+  const proc = await waitForProc(procs, 0);
+  await ackAdd(proc, 0, 0);
+  await a;
+  await startV2Stream(
+    procs,
+    { consumerId: 'slow' },
+    collect(slow, () => slowBuffered),
+  );
+  // Let the join IDRs (and their 100 ms trailing merge) settle first.
+  advance(1_000);
+  await flushIo();
+  const idrsBefore = proc.jsonCommands().filter((c) => c.cmd === 'idr').length;
+
+  const key = (ptsUs: number) =>
+    proc.emitFramedVideoV2(0, new Uint8Array([0, 0, 0, 1, 0x65]), { key: true, gen: 1, ptsUs });
+  const delta = (ptsUs: number) =>
+    proc.emitFramedVideoV2(0, new Uint8Array([0, 0, 0, 1, 0x41]), { gen: 1, ptsUs });
+  key(1);
+  delta(2);
+  slowBuffered = 300 * 1024;
+  delta(3);
+  slowBuffered = 0;
+  delta(4);
+  delta(5);
+  key(6);
+  delta(7);
+  // The congestion IDR waits out the 100 ms explicit window opened by the join IDR.
+  advance(100);
+  await flushIo();
+
+  assert.deepEqual(
+    fast.map((f) => decodeNodeFrameV2(f)!.capturePtsUs),
+    [1, 2, 3, 4, 5, 6, 7],
+  );
+  const slowDecoded = slow.map((f) => decodeNodeFrameV2(f)!);
+  assert.deepEqual(
+    slowDecoded.map((f) => [f.capturePtsUs, f.keyFrame, f.discontinuity, f.seq]),
+    [
+      [1, true, false, 0],
+      [2, false, false, 1],
+      [6, true, true, 2],
+      [7, false, false, 3],
+    ],
+  );
+  const idrs = proc.jsonCommands().filter((c) => c.cmd === 'idr');
+  assert.equal(idrs.length - idrsBefore, 1, 'one coalesced congestion IDR');
+  assert.deepEqual(idrs.at(-1), { cmd: 'idr', index: 0, generation: 1 });
+});
+
+test('screen.requestIdr coalesces explicit requests to one per 100 ms with a trailing merge', async (t) => {
+  const { clock, advance } = manualClock();
+  const { procs } = setupFakeHelper(t, { v2: true, idrClock: clock });
+  const started = startV2Stream(procs);
+  const proc = await waitForProc(procs, 0);
+  await ackAdd(proc, 0, 0);
+  await started;
+  advance(1_000);
+  await flushIo();
+  const idrCount = () => proc.jsonCommands().filter((c) => c.cmd === 'idr').length;
+  const base = idrCount();
+  const params = { slotId: 'mm-1', platform: 'ios' };
+  assert.deepEqual(requestCaptureIdr(params), { ok: true, supported: true });
+  requestCaptureIdr(params);
+  requestCaptureIdr(params);
+  await flushIo();
+  assert.equal(idrCount() - base, 1);
+  advance(99);
+  await flushIo();
+  assert.equal(idrCount() - base, 1);
+  advance(1);
+  await flushIo();
+  assert.equal(idrCount() - base, 2, 'later requests merge into one trailing IDR');
+  assert.deepEqual(requestCaptureIdr({ slotId: 'nope', platform: 'ios' }), {
+    ok: true,
+    supported: false,
+    reason: 'no-active-capture',
+  });
+});
+
+test('parseHelperFrames splits 18 B v2 and 6 B v1 records across chunk boundaries', () => {
+  const header = Buffer.alloc(18);
+  header.writeUInt32BE(3, 0);
+  header[4] = 0b111;
+  header[5] = 9;
+  header.writeUInt16BE(0xfffe, 6);
+  header.writeUInt16BE(7, 8);
+  header.writeBigUInt64BE(123_456_789n, 10);
+  const record = Buffer.concat([header, Buffer.from([1, 2, 3])]);
+  const partial = parseHelperFrames(Buffer.concat([record, record.subarray(0, 10)]), 2);
+  assert.equal(partial.frames.length, 1);
+  assert.equal(partial.rest.length, 10);
+  assert.deepEqual(partial.frames[0], {
+    windowIndex: 9,
+    keyFrame: true,
+    discontinuity: true,
+    geometryTrusted: true,
+    captureGen: 0xfffe,
+    geomGen: 7,
+    ptsUs: 123_456_789,
+    payload: new Uint8Array([1, 2, 3]),
+  });
+  const rest = parseHelperFrames(Buffer.concat([partial.rest, record.subarray(10)]), 2);
+  assert.equal(rest.frames.length, 1);
+  assert.equal(rest.rest.length, 0);
+
+  const v1 = parseHelperFrames(Buffer.from([0, 0, 0, 2, 1, 4, 0xaa, 0xbb]), 1);
+  assert.deepEqual(v1.frames[0], {
+    windowIndex: 4,
+    keyFrame: true,
+    discontinuity: false,
+    geometryTrusted: false,
+    captureGen: 0,
+    geomGen: 0,
+    ptsUs: 0,
+    payload: new Uint8Array([0xaa, 0xbb]),
+  });
+});
+
+test('capture_busy before hello fails the start instead of falling back to v1', async (t) => {
+  const spawned: FakeCaptureHelper[] = [];
+  setScreenCaptureHooksForTests({
+    captureHelperPath: () => '/fake/capture-helper',
+    findBootedSimulatorUdid: async () => null,
+    helloTimeoutMs: 200,
+    spawn: () => {
+      const proc = new FakeCaptureHelper(52_000 + spawned.length);
+      spawned.push(proc);
+      setImmediate(() => {
+        proc.emitStderrJson({ type: 'error', code: 'capture_busy', message: 'host capture busy' });
+        setImmediate(() => proc.finish(1));
+      });
+      return proc;
+    },
+  });
+  t.after(() => {
+    stopAllCaptures();
+    setScreenCaptureHooksForTests();
+  });
+  await assert.rejects(startV2Stream([]), /host capture busy/);
+  assert.equal(spawned.length, 1);
+  assert.equal(getMacOsCaptureOwnerStatus().helperPid, null);
 });

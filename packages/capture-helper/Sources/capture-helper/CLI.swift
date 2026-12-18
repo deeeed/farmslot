@@ -35,6 +35,13 @@ struct Config: Codable {
     var socketPath: String? = nil
     var idleTimeoutSeconds: Double? = nil
     var daemonDetached = false
+    /// Node-visible framed stream protocol (`--protocol-version`); nil means v1.
+    /// Optional so configs from older broker clients still decode.
+    var streamProtocolVersion: Int? = nil
+
+    var isStreamV2: Bool {
+        streamProtocolVersion == StreamProtocol.v2
+    }
 }
 
 private let defaultRecordMaxFps: Int32 = 30
@@ -147,6 +154,15 @@ func parseArgs(_ args: [String] = CommandLine.arguments) -> Config {
             cfg.requestPermissions = false
         case "--framed":
             cfg.framed = true
+        case "--protocol-version":
+            i += 1; guard i < args.count, let value = Int(args[i]) else { exitUsage() }
+            guard StreamProtocol.supportedVersions.contains(value) else {
+                exitInvalidArguments(
+                    code: "unsupported_protocol_version",
+                    message: "unsupported --protocol-version \(args[i]); supported: \(StreamProtocol.supportedVersions.map(String.init).joined(separator: ", "))"
+                )
+            }
+            cfg.streamProtocolVersion = value
         case "--json":
             cfg.json = true
         case "--human", "--text", "-H":
@@ -180,12 +196,27 @@ func parseArgs(_ args: [String] = CommandLine.arguments) -> Config {
         }
     }
 
+    if cfg.isStreamV2 {
+        guard cfg.command == .capture && cfg.framed else {
+            exitInvalidArguments(code: "invalid_arguments", message: "--protocol-version 2 requires `stream --framed`")
+        }
+        guard cfg.initialWindowId == nil && cfg.initialPid == nil && cfg.initialNames.isEmpty else {
+            exitInvalidArguments(code: "invalid_arguments", message: "--protocol-version 2 adds windows via stdin {\"cmd\":\"add\"}; target flags are not allowed")
+        }
+    }
+
     if cfg.command == .list && !cfg.json && !cfg.listAll {
         cfg.listOnScreenOnly = true
         cfg.listCapturableOnly = true
     }
 
     return cfg
+}
+
+/// Rejects arguments with a machine-readable stderr error (non-zero exit, unlike `help`).
+func exitInvalidArguments(code: String, message: String) -> Never {
+    logErrorMessage(code: code, message: message)
+    exit(2)
 }
 
 func exitUsage() -> Never {
@@ -197,6 +228,7 @@ func exitUsage() -> Never {
       capture-helper help
       capture-helper capture [target options] [--max-fps N] [--max-size N]
       capture-helper stream [target options] [--framed]
+      capture-helper stream --framed --protocol-version 2
       capture-helper record [target options] --output PATH [--duration seconds]
       capture-helper resolve [target options] [--json]
       capture-helper snapshot [target options] --output PATH
@@ -224,6 +256,8 @@ func exitUsage() -> Never {
       --max-fps <int>         Max frame rate (record: 30; stream/capture: 15)
       --max-size <int>        Max dimension (record: 1440; stream/capture: 720)
       --framed                Framed output with stdin commands
+      --protocol-version <n>  Framed stream protocol: 1 (default) or 2 (JSON stdin,
+                              18-byte headers, per-window config, IDR, crop)
 
     Record/snapshot options:
       --output, -o <path>     MP4 output path for record, image path for snapshot
@@ -254,6 +288,11 @@ func exitUsage() -> Never {
       +pid <int>              Add largest window owned by PID
       +id <int>               Add exact window id
       -<index>                Remove window at index
+
+    Framed stream v2 stdin (one JSON object per line, see docs/protocol.md):
+      {"cmd":"add","targetId":..,"generation":..,"fps":..,"size":..,"bitrate":..,"cropMode":..,"select":{..}}
+      {"cmd":"reconfigure"|"idr"|"remove","index":..,"generation":..}
+      {"cmd":"quit"}
 
     Framed record stdin commands:
       snapshot <path>          Write a PNG from the active recording stream

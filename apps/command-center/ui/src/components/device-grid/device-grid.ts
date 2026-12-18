@@ -848,6 +848,7 @@ export class DeviceGrid extends LitElement {
             .platform=${platform}
             .resourceId=${pane.resourceId}
             .paused=${!streaming}
+            .tier=${this._resolvedLayout() === '1x1' ? 'focus' : 'grid'}
             @stream-pause-change=${(e: CustomEvent<StreamPauseChangeDetail>) =>
               this._handlePanePauseChange(pane, e.detail.paused)}
           ></stream-feed>
@@ -896,9 +897,8 @@ export class DeviceGrid extends LitElement {
   render() {
     const max = this._maxSlots();
     const panesToShow = this._paneState.panes.slice(0, max);
-    // Only show the placeholder when there is nothing to render at all.
-    // URL-selected panes can keep streaming their feeds
-    // through `stream-feed` even before the fleet resource list arrives.
+    // Only show the placeholder when there is nothing to render at all. URL-selected panes
+    // can keep streaming their feeds through `stream-feed` before the resource list arrives.
     const hydrating =
       this._hydrating &&
       this._availableResources.length === 0 &&

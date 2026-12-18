@@ -99,6 +99,9 @@ export class NativeWorkspace extends LitElement {
   @property() sessionHost = '';
   @property({ type: Number }) refreshToken = 0;
   @property({ type: Boolean }) disableUrlSync = false;
+  /** Hosted beside Chat: show Expand / Restore (the session view owns the layout). */
+  @property({ type: Boolean }) expandable = false;
+  @property({ type: Boolean }) expanded = false;
   @property({ attribute: false }) api: NativeSessionApi = gateway;
   @property({ attribute: false }) worker?: NativeWorkerControlTarget;
   @state() tab: 'files' | 'changes' = 'changes';

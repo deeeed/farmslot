@@ -1,0 +1,22 @@
+scrcpy-server
+=============
+
+This directory ships an unmodified third-party binary:
+
+  Component: scrcpy-server (the Android-side server of scrcpy)
+  Version:   3.1
+  File:      scrcpy-server-v3.1.jar (upstream release asset "scrcpy-server-v3.1", renamed only)
+  SHA-256:   958f0944a62f23b1f33a16e9eb14844c1a04b882ca175a738c16d23cb22b86c0
+  Upstream:  https://github.com/Genymobile/scrcpy
+  Release:   https://github.com/Genymobile/scrcpy/releases/tag/v3.1
+
+  Copyright (C) 2018 Genymobile
+  Copyright (C) 2018-2024 Romain Vimont
+
+Licensed under the Apache License, Version 2.0. The full license text is in
+scrcpy-server-LICENSE, copied from the upstream repository at tag v3.1.
+
+The binary is redistributed exactly as published upstream; it has not been
+modified. Upstream ships no NOTICE file; this notice was written for this
+redistribution. The rest of @farmslot/capabilities is MIT-licensed; this
+Apache-2.0 license applies only to scrcpy-server-v3.1.jar.

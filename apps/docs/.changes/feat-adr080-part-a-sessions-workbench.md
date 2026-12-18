@@ -1,0 +1,1 @@
+- Regenerate Gateway RPC reference documentation for `workbench.list`, `workbench.get`, and `runtime.capability.claims`.

@@ -12,7 +12,7 @@ Use this overlay when the target project is a mobile app and has no more specifi
 Start with:
 
 ```bash
-rg --files | rg 'recipes?/.*\\.json$|validate-recipe\\.(sh|js|mjs|cjs|ts)|detox|maestro|appium|testIds?|accessibility|agentic-toolkit\\.md'
+rg --files | rg 'recipes?/.*\.json$|validate-recipe\.(sh|js|mjs|cjs|ts)|detox|maestro|appium|testIds?|accessibility|agentic-toolkit\.md'
 ```
 
 Then inspect package scripts for local test and validation commands:

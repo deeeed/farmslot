@@ -159,7 +159,9 @@ function inferSafetyTier(method: string): string {
     // Literal retained-artifact search is a bounded read, with no store mutation.
     method === Methods.RUN_SEARCH_ARTIFACTS ||
     // Deterministic disk-and-config inspection of farm integration maturity (L1-L5).
-    method === Methods.PROJECT_INTEGRATION_STATUS
+    method === Methods.PROJECT_INTEGRATION_STATUS ||
+    // Paginated read-only view of active runtime capability claims and waiters (ADR-080).
+    method === Methods.RUNTIME_CAPABILITY_CLAIMS
   ) {
     return 'read-only';
   }

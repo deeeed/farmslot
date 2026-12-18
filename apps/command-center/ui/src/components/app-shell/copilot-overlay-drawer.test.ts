@@ -86,7 +86,8 @@ mock.module('./navigation-controller.js', {
 });
 
 const { renderCopilotOverlayDrawer } = await import('./copilot-overlay-drawer.js');
-const { openFullCopilot, openQuickAsksSettings } = await import('./copilot-controller.js');
+const { openFullCopilot, openQuickAsksSettings, setCopilotOverlayOpen } =
+  await import('./copilot-controller.js');
 
 function makeHost(overrides: Partial<AppShellHost> = {}): AppShellHost {
   return Object.assign(Object.create(null), {
@@ -249,7 +250,7 @@ test('copilot overlay header renders New session, honors shared rotate-enabled s
         : null) as AppShellHost['querySelector'],
   });
   const template = withLocation('#fleet', () => renderCopilotOverlayDrawer(hostWithPanel));
-  assert.match(litText(template), /data-testid="copilot-new-session"[^>]*>\s*New session\s*</);
+  assert.match(litText(template), /data-testid="copilot-new-session"[^>]*>\s*Rotate\s*</);
   const rotateClick = litButtonClick(template, 'copilot-new-session');
   assert.equal(typeof rotateClick, 'function');
   await rotateClick!();
@@ -264,7 +265,7 @@ test('copilot overlay header renders New session, honors shared rotate-enabled s
   const startingTemplate = withLocation('#fleet', () => renderCopilotOverlayDrawer(startingHost));
   const disabledBindings = litBindings(
     startingTemplate,
-    /data-testid="copilot-new-session"[\s\S]*\?disabled=/,
+    /data-testid="copilot-new-session"[\s\S]*?\?disabled=/,
   );
   assert.equal(disabledBindings[0], true);
 
@@ -292,4 +293,16 @@ test('copilot overlay header renders New session, honors shared rotate-enabled s
     litText(errorTemplate),
     /data-testid="copilot-overlay-error"[\s\S]*Cannot rotate Co-Pilot while a turn is active/,
   );
+});
+
+test('reopening the Co-Pilot drawer always lands on the primary, not a sidekick left selected', () => {
+  const host = makeHost({
+    copilotOverlayOpen: false,
+    quickActionsOpen: true,
+    copilotDrawerTarget: 'sidekick:local:s-1',
+  });
+  setCopilotOverlayOpen(host, true);
+  assert.equal(host.copilotDrawerTarget, 'primary');
+  assert.equal(host.quickActionsOpen, false);
+  assert.equal(host.copilotOverlayOpen, true);
 });

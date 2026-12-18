@@ -19,6 +19,7 @@ import {
   RECIPE_PENDING_FLOW_FILE,
   RECIPE_PENDING_FLOW_PARTIAL_FILE,
 } from '../core/artifact-destination.js';
+import { RecipeExecutionError } from '../core/failure.js';
 import type { RecipeInvocationDocument } from '../core/invocation.js';
 import { writeFileWithinRoot } from '../core/path.js';
 import type {
@@ -34,7 +35,8 @@ import { groupRecipeCaptureComparisons } from '../evidence/capture-comparisons.j
 
 export class JsonArtifactWriter implements ArtifactWriter {
   readonly #artifactsDir: string;
-  readonly #entries: RecipeArtifactManifestEntry[] = [];
+  /** Insertion-ordered manifest, indexed by path so ownership lookups stay constant-time. */
+  readonly #entries = new Map<string, RecipeArtifactManifestEntry>();
 
   constructor(artifactsDir: string) {
     this.#artifactsDir = artifactsDir;
@@ -113,13 +115,22 @@ export class JsonArtifactWriter implements ArtifactWriter {
 
   register(entry: RecipeArtifactManifestEntry): void {
     assertNotPendingFlowArtifact(entry.path);
-    if (!this.#entries.some((existing) => existing.path === entry.path)) {
-      this.#entries.push(entry);
-    }
+    const existing = this.#entries.get(entry.path);
+    if (!existing) this.#entries.set(entry.path, entry);
+    // A second producer would leave one file attributed to two nodes; refuse instead of dropping it.
+    else if (existing.nodeId && entry.nodeId && existing.nodeId !== entry.nodeId)
+      throw new RecipeExecutionError(
+        'harness',
+        `Artifact ${entry.path} is already registered by node ${existing.nodeId}; node ${entry.nodeId} cannot register the same path.`,
+      );
+  }
+
+  entry(relativePath: string): RecipeArtifactManifestEntry | undefined {
+    return this.#entries.get(relativePath);
   }
 
   list(): RecipeArtifactManifestEntry[] {
-    return [...this.#entries];
+    return [...this.#entries.values()];
   }
 
   /** Every engine consumer gets the same attempt-local publication candidate. */
@@ -128,7 +139,7 @@ export class JsonArtifactWriter implements ArtifactWriter {
     comparisons: RecordedEvidencePackageInput['comparisonDependencies'] = [],
     snapshot?: Pick<import('@farmslot/protocol').ReviewDiffSnapshot, 'baseSha' | 'headSha'>,
   ): Promise<string> {
-    if (this.#entries.some((artifact) => artifact.path === 'evidence-manifest.json'))
+    if (this.#entries.has('evidence-manifest.json'))
       throw new Error('evidence-manifest.json is owned by the recipe engine.');
     const projection = groupRecipeCaptureComparisons(
       {

@@ -15,6 +15,7 @@
 //   node scripts/cdp.mjs fill <hash> <selector> --stdin Read sensitive input from stdin, keeping it out of process arguments.
 //   node scripts/cdp.mjs click <hash> <selector>       Click a control, searching shadow roots.
 //   node scripts/cdp.mjs click <hash> <selector> --allow-disabled  Send real pointer input to a disabled control for stale-action proofs.
+//   node scripts/cdp.mjs click <hash> <selector> --double | --drag <dx>  Real double-click, or press-drag-release by dx px.
 //   node scripts/cdp.mjs click <hash> <selector> --observe-file <path>  Read a probe immediately after the real click.
 //   node scripts/cdp.mjs key <hash> [Alt+|Control+|Meta+|Shift+]<1-9|Enter|Escape|Tab|/> Send a real key (chord) to the focused control.
 //   node scripts/cdp.mjs select <hash> <selector> <value> Choose a styled choice or native select option.
@@ -51,6 +52,7 @@ import {
 } from '../../../scripts/lib/gateway-profile.mjs';
 
 import { KEY_CHORD_USAGE, keyChordEvent } from './cdp-key-chord.mjs';
+import { parsePointerGesture, pointerGestureEvents } from './cdp-pointer.mjs';
 import { grantClipboardRead, selectReusableTab, selectTab } from './cdp-tabs.mjs';
 import {
   measureOfflineClientStore,
@@ -230,6 +232,10 @@ function defaultUiUrl() {
     ? (readFileSync(portFile, 'utf8').match(/^VITE_PORT=(\d+)\s*$/m)?.[1] ?? '5174')
     : '5174';
   return `http://localhost:${port}`;
+}
+
+async function requireTab(hash) {
+  return (await findTab(hash)) ?? die(`no CDP tab matching hash=${hash}`, 2);
 }
 
 function die(msg, code = 1) {
@@ -477,8 +483,7 @@ async function evalInTab(hash, expr, { clipboardRead = false } = {}) {
 async function keyInTab(hash, chord) {
   const event = keyChordEvent(chord);
   if (!event) die(`key supports ${KEY_CHORD_USAGE}`);
-  const tab = await findTab(hash);
-  if (!tab) die(`no CDP tab matching hash=${hash}`, 2);
+  const tab = await requireTab(hash);
   const { call, close } = await connect(tab.webSocketDebuggerUrl);
   try {
     await call('Input.dispatchKeyEvent', { type: 'keyDown', ...event });
@@ -491,8 +496,7 @@ async function keyInTab(hash, chord) {
 
 /** A real document reload for proofs; wait for its load event before evaluating the new page. */
 async function reloadTab(hash) {
-  const tab = await findTab(hash);
-  if (!tab) die(`no CDP tab matching hash=${hash}`, 2);
+  const tab = await requireTab(hash);
   let loaded = false;
   const navigation = [];
   let dialog;
@@ -545,8 +549,7 @@ async function reloadTab(hash) {
 async function viewportTab(hash, width, height) {
   if (![width, height].every((value) => Number.isSafeInteger(value) && value > 0))
     die('Use positive viewport dimensions');
-  const tab = await findTab(hash);
-  if (!tab) die(`no CDP tab matching hash=${hash}`, 2);
+  const tab = await requireTab(hash);
   const { call, close } = await connect(tab.webSocketDebuggerUrl);
   try {
     const { windowId } = await call('Browser.getWindowForTarget', { targetId: tab.id });
@@ -611,9 +614,9 @@ async function clickInTab(
   expectedDialog,
   observationSource,
   allowDisabled = false,
+  gesture = undefined,
 ) {
-  const tab = await findTab(hash);
-  if (!tab) die(`no CDP tab matching hash=${hash}`, 2);
+  const tab = await requireTab(hash);
   let dialog, dialogResult, dialogError;
   const { call, close } = await connect(tab.webSocketDebuggerUrl, (event) => {
     if (event.method !== 'Page.javascriptDialogOpening' || !dialogChoice) return;
@@ -675,13 +678,8 @@ async function clickInTab(
     } while (Date.now() < clickDeadline);
     if (result.exceptionDetails) throw new Error('Click target unavailable before deadline');
     const clickedAt = Date.now();
-    for (const type of ['mousePressed', 'mouseReleased'])
-      await call('Input.dispatchMouseEvent', {
-        type,
-        ...result.result.value,
-        button: 'left',
-        clickCount: 1,
-      });
+    for (const event of pointerGestureEvents(result.result.value, gesture))
+      await call('Input.dispatchMouseEvent', event);
     if (dialogChoice) {
       await dialogResult;
       if (dialogError) throw dialogError;
@@ -706,8 +704,7 @@ async function clickInTab(
 }
 
 async function inputInTab(hash, selector, value, select) {
-  const tab = await findTab(hash);
-  if (!tab) die(`no CDP tab matching hash=${hash}`, 2);
+  const tab = await requireTab(hash);
   const { call, close } = await connect(tab.webSocketDebuggerUrl);
   const resolveControl = `let root=document, control;
     for (const part of ${JSON.stringify(selector)}.split('>>>')) {
@@ -1615,9 +1612,11 @@ if (isMain) {
             : undefined;
       const observe = dialogFlag === '--observe-file';
       const allowDisabled = dialogFlag === '--allow-disabled';
+      const gesture = parsePointerGesture(dialogFlag, expectedDialog);
       if (
         dialogFlag &&
         !allowDisabled &&
+        !gesture &&
         ((!dialogChoice && !observe) || expectedDialog === undefined)
       )
         die('click dialog option requires an exact expected message');
@@ -1631,6 +1630,7 @@ if (isMain) {
             expectedDialog,
             observationSource,
             allowDisabled,
+            gesture,
           ),
           null,
           2,

@@ -1,0 +1,1 @@
+- List the `stream.requestIdr` and `screen.requestIdr` methods and the `stream.tierChanged` event in the generated gateway API reference.

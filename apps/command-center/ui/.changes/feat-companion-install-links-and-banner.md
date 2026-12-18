@@ -1,0 +1,1 @@
+- Show an "Install Mobile Companion" banner in the Gateway connection dialog with Android APK, Play testing, TestFlight access, and install guide links.

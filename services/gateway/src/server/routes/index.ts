@@ -10,6 +10,7 @@ import { resourcesRoutes } from './resources.js';
 import { streamRoutes } from './stream.js';
 import { terminalRoutes } from './terminal.js';
 import type { DomainRouteHandler, DomainRouteTable } from './types.js';
+import { workbenchRoutes } from './workbench.js';
 
 const DOMAIN_TABLES: readonly DomainRouteTable[] = [
   gatewayAdminRoutes,
@@ -21,6 +22,7 @@ const DOMAIN_TABLES: readonly DomainRouteTable[] = [
   configWorkspaceRoutes,
   resourcesRoutes,
   aiCopilotRoutes,
+  workbenchRoutes,
 ];
 
 function mergeDomainRouteTables(

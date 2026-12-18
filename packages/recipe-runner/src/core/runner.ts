@@ -66,6 +66,7 @@ import { writeRecordingTimeline } from '../recording/timeline.js';
 import { RECIPE_RUNNER_VERSION } from '../version.js';
 
 import { assertRecipeArtifactDestinationAvailable } from './artifact-destination.js';
+import { RecipeArtifactPaths } from './artifact-paths.js';
 import {
   type ResolvedRecipeDependencies,
   resolveRecipeDependencies,
@@ -528,16 +529,7 @@ class DefaultRecipeRunner implements RecipeRunner {
       };
     await artifactWriter.writeInvocation(invocation);
     const captures = new Map<string, RecipeEvidenceCaptureBinding>();
-    const registerCapture = (entry: RecipeArtifactManifestEntry, nodeId?: string) => {
-      // Capture authority belongs to the engine, even when a provider supplies metadata.
-      const { capture: _providerBinding, ...artifact } = entry;
-      artifactWriter.register({
-        ...artifact,
-        ...((artifact.type === 'screenshot' || artifact.type === 'video') && nodeId
-          ? { capture: captures.get(nodeId), nodeId }
-          : {}),
-      });
-    };
+    const artifactPaths = new RecipeArtifactPaths(artifactWriter, captures);
     for (const dependency of dependencyResolution.recipes.values()) {
       await artifactWriter.copyResolvedRecipe(dependency.provenance.digest!, dependency.document);
     }
@@ -626,6 +618,7 @@ class DefaultRecipeRunner implements RecipeRunner {
           defaultObserverRefs: this.#defaultObserverRefs,
           stillFormat: videoOptions.stillFormat ?? DEFAULT_RECORDED_EVIDENCE_POLICY.stillFormat,
           prepareNode: async (nodeId, node, signal) => {
+            artifactPaths.claim(nodeId, node);
             const captureAnnotations = isRecipeVisualCaptureAction(node.action);
             if (
               captureAnnotations &&
@@ -686,7 +679,7 @@ class DefaultRecipeRunner implements RecipeRunner {
               env,
               outputs: activeOutputs,
               getOutput,
-              registerArtifact: (entry) => registerCapture(entry, nodeId),
+              registerArtifact: (entry) => artifactPaths.register(entry, nodeId),
               runFileOffsets,
               recording: runRecording,
             }),
@@ -711,7 +704,7 @@ class DefaultRecipeRunner implements RecipeRunner {
               )
                 capture.sourceDirty = true;
             }
-            for (const artifact of artifacts) registerCapture(artifact, nodeId);
+            for (const artifact of artifacts) artifactPaths.register(artifact, nodeId);
           },
           publishPendingFlow,
           publishHudProgress: this.#hudAction()

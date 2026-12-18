@@ -321,6 +321,7 @@ export function buildRunRecord(inputParams: RunCreateParams, options?: RunRecord
       startRef,
     ),
     ...buildReviewAndGovernanceFields(params, options),
+    ...(options?.origin ? { origin: structuredClone(options.origin) } : {}),
     createdAt: now,
     startedAt: now,
     updatedAt: now,
