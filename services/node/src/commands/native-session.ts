@@ -38,6 +38,7 @@ import {
   type NativeConversationUpdate,
   type NativeExecutionNodeDeclaration,
   type NativeNodeSessionEnvelope,
+  type NodeNativeHostState,
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { excludeDirFromSpotlight } from '@farmslot/protocol/node/spotlight-exclude';
@@ -116,6 +117,30 @@ export class NativeNodeSessions {
     this.keeper.stop();
     this.drainMonitor.dispose();
     this.stopObservation();
+  }
+
+  /** What node.connect declares about native sessions: the declaration and the host's state. */
+  registration(): {
+    nativeSessions?: NativeExecutionNodeDeclaration;
+    nativeHost: NodeNativeHostState;
+  } {
+    return { nativeSessions: this.declaration, nativeHost: this.hostState() };
+  }
+
+  /** Whether the running native host waits to refresh to this node's runtime. */
+  hostState(): NodeNativeHostState {
+    if (!this.declaration) return {};
+    try {
+      const metadata = this.client.metadata();
+      return metadata.hostUpdatePending
+        ? { nativeHostSkew: true, nativeHostRuntimeVersion: metadata.hostRuntimeVersion }
+        : {};
+    } catch (error) {
+      // A host in transition reports no metadata; the gateway learns its state on the next read.
+      if (error instanceof Error && 'code' in error && error.code === 'NATIVE_SOURCE_UNAVAILABLE')
+        return {};
+      throw error;
+    }
   }
 
   /** Arm the drain-on-idle monitor whenever the running host has a pending runtime refresh. */

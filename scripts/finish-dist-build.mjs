@@ -4,8 +4,9 @@
 // run from the package directory. --assets copies its non-TypeScript runtime files into dist/
 // (copyDistAssets). It then records dist/.build-hash, the receipt build-dist-atomic writes for an
 // atomic build of the same package, so a direct build is recognized as current by every reader
-// (the CLI's compiled-runtime checks, build-dist-atomic's incremental skip). It records none when
-// a package it builds against is not current itself.
+// (the CLI's compiled-runtime checks, build-dist-atomic's incremental skip), and beside it the
+// dist/.build-meta.json provenance in a git checkout. It records none when a package it builds
+// against is not current itself.
 // A direct build writes dist/ in place: use build-dist-atomic in a checkout something runs from.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,6 +20,7 @@ import {
   staleDists,
   workspacePackages,
 } from './build-dist-atomic.mjs';
+import { buildMeta, writeBuildMeta } from './build-meta.mjs';
 
 /**
  * Finish the build of the workspace package in `packageDir`; returns the recorded hash, or null
@@ -42,6 +44,7 @@ export function finishDistBuild(packageDir, { assets = false } = {}) {
   const receipt = path.join(dist, BUILD_HASH_FILE);
   if (behind.length > 0) {
     fs.rmSync(receipt, { force: true });
+    writeBuildMeta(dist, null);
     console.warn(
       `finish-dist-build: ${name} was compiled against ${behind.join(', ')}, whose dist/ is not ` +
         `built from current sources; no build receipt recorded. Build it with: ` +
@@ -51,6 +54,7 @@ export function finishDistBuild(packageDir, { assets = false } = {}) {
   }
   const hash = inputHash(repoRoot, name, byName);
   fs.writeFileSync(receipt, `${hash}\n`);
+  writeBuildMeta(dist, buildMeta(repoRoot));
   return hash;
 }
 

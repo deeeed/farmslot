@@ -31,6 +31,7 @@ import {
   isCopilotNativeSession,
   isNativeSessionHostUpdatePending,
 } from '../native-session-header.js';
+import { sessionNodeDrift } from '../native-session-node-drift.js';
 import { renderSessionInstructionsDisclosure } from '../native-session-origin-ui.js';
 import { headerSessionSwitcher } from '../native-session-switcher.js';
 import { nativeWorkerViewPin } from '../native-worker-target.js';
@@ -482,6 +483,7 @@ export function buildHeaderContext(
     ...buildHeaderRenameContext(host, session),
     livenessSummary,
     hostUpdatePending,
+    nodeDrift: sessionNodeDrift(session, host.catalog?.executionNodes),
     omissionNotice,
     onReadSavedOutput: omissionNotice ? () => readSavedPage(host) : undefined,
     detailsPopover:

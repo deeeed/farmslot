@@ -5,7 +5,9 @@ import {
   type NodeInfo,
   type NodeLinkCapabilities,
   type NodeLinkPrincipal,
+  type NodeNativeHostState,
   type NodeObservationCapabilities,
+  type NodeRegistrationParams,
   peerVersionCompatibility,
   type PeerVersionDeclaration,
 } from '@farmslot/protocol';
@@ -18,9 +20,10 @@ import { resourceRevisions } from '../resources/revisions.js';
 import { publishWorkerResources, scheduleWorkerStatusExpiry } from '../resources/worker-changes.js';
 import { advanceSourceRevision } from '../sources/change-signal.js';
 
+import { connectedNodeFreshness } from './node-freshness.js';
 import { gatewayPeerVersions } from './peer-versions.js';
 
-export interface ConnectedNode extends PeerVersionDeclaration {
+export interface ConnectedNode extends PeerVersionDeclaration, NodeRegistrationParams {
   machine: string;
   farmPaths?: NodeFarmPaths;
   pid: number;
@@ -215,7 +218,7 @@ export function registerNode(
   conditionalWrites?: boolean,
   terminalInputSequence?: boolean,
   versions?: {
-    node: PeerVersionDeclaration;
+    node: PeerVersionDeclaration & NodeRegistrationParams;
     gateway?: PeerVersionDeclaration;
     nodeLink?: NodeLinkCapabilities;
     nodePrincipal?: NodeLinkPrincipal;
@@ -293,6 +296,22 @@ export function getNode(machine: string): ConnectedNode | undefined {
   return nodes.get(machine);
 }
 
+/** The latest native-host refresh state a node reported (on connect or a native metadata read). */
+export function noteNativeHostState(machine: string, state: NodeNativeHostState): void {
+  const node = nodes.get(machine);
+  if (!node) return;
+  const skew = state.nativeHostSkew === true;
+  if (
+    (node.nativeHostSkew === true) === skew &&
+    node.nativeHostRuntimeVersion === state.nativeHostRuntimeVersion
+  )
+    return;
+  node.nativeHostSkew = skew || undefined;
+  node.nativeHostRuntimeVersion = skew ? state.nativeHostRuntimeVersion : undefined;
+  resourceRevisions.advance({ family: 'node', scope: 'farm' });
+  resourceRevisions.advance({ family: 'node', nodeId: machine });
+}
+
 export function getAllNodes(): NodeInfo[] {
   return Array.from(nodes.values()).map((node) => ({
     machine: node.machine,
@@ -306,6 +325,13 @@ export function getAllNodes(): NodeInfo[] {
     minimumRuntimeVersion: node.minimumRuntimeVersion,
     versionMatch: node.versionMatch,
     compatibilityReason: node.compatibilityReason,
+    ...(node.buildSha ? { buildSha: node.buildSha } : {}),
+    ...(node.builtAt ? { builtAt: node.builtAt } : {}),
+    ...(node.runtimeBuild ? { runtimeBuild: node.runtimeBuild } : {}),
+    ...(node.nativeHostSkew
+      ? { nativeHostSkew: true, nativeHostRuntimeVersion: node.nativeHostRuntimeVersion }
+      : {}),
+    ...connectedNodeFreshness(node.machine, node),
     ...(node.execCancellation ? { execCancellation: true } : {}),
     ...(node.taskRuntime === 1 ? { taskRuntime: 1 } : {}),
     ...(node.conditionalWrites ? { conditionalWrites: true } : {}),

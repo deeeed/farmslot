@@ -1,0 +1,2 @@
+- The node sends its build SHA, build time, runtime build and native-host refresh state on `node.connect`.
+- `deploy-node.sh` sets `AbandonProcessGroup` (launchd) and `KillMode=process` (systemd), ships `dist/.build-meta.json`, and warns about other nodes behind the gateway build after a deploy.

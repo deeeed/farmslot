@@ -5,6 +5,7 @@ import {
   Events,
   type FleetStatusResult,
   type FleetThumbnailsUpdatedPayload,
+  type GatewayBuildFacts,
   type MachineHealth,
   type MachinePauseExecuteParams,
   type MachinePauseExecuteResult,
@@ -17,6 +18,7 @@ import {
   type MachinePauseUpdatedPayload,
   Methods,
   type NodeInfo,
+  nodesListGateway,
   type NodesListResult,
   type PressureAdmissionControlState,
   type PressureAdmissionGetResult,
@@ -147,6 +149,7 @@ export class FleetCanvas extends LitElement {
   @state() private onlineMachines: Set<string> = new Set();
   @state() private nodeInfo: Map<string, NodeInfo> = new Map();
   @state() private gatewayProtocolVersion = '';
+  @state() private gatewayBuild: GatewayBuildFacts = {};
   @state() private slotProgress: Map<string, TaskProgressSummary> = new Map();
   @state() private progressObservations = new Map<string, ResourceQueryState<TaskProgressResult>>();
   private readonly progressQueries = new Map<string, ResourceQueryController<TaskProgressResult>>();
@@ -207,6 +210,7 @@ export class FleetCanvas extends LitElement {
     this.onlineMachines = new Set(nodes.map((node) => node.machine));
     this.nodeInfo = new Map(nodes.map((node) => [node.machine, node]));
     this.gatewayProtocolVersion = result.data?.gatewayProtocolVersion ?? '';
+    this.gatewayBuild = result.data ? nodesListGateway(result.data) : {};
     if (changed && result.status === 'ready') this.scheduleResourcePressureRecoveryRefresh();
   });
 
@@ -1464,6 +1468,7 @@ export class FleetCanvas extends LitElement {
           .nodeInfo=${this.nodeInfo.get(g.key)}
           .nodeInfoMap=${this.nodeInfo}
           .gatewayProtocolVersion=${this.gatewayProtocolVersion}
+          .gatewayBuild=${this.gatewayBuild}
           .viewMode=${this.viewMode}
           .selectedSlotIds=${this.selectedSlotIds}
           .providerAccounts=${this.providerAccountsQuery.state.data?.machines.find(

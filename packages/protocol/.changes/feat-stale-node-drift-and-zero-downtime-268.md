@@ -1,0 +1,2 @@
+- Add node build freshness (`current`, `behind`, `ahead`, `incompatible`, `unknown`) to `NodeInfo` with `buildSha`, `builtAt`, `runtimeBuild` and native-host skew fields, plus gateway build fields on `NodesListResult`; `versionMatch` keeps its breaking-floor meaning.
+- Add `classifyNodeFreshness`, `nodeDriftDetail` and build formatting helpers shared by the UI and the CLI.

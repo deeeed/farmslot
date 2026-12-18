@@ -1,0 +1,3 @@
+- `farmslot node status` adds a `BUILD` column and reports `CURRENT`, `BEHIND`, `UNKNOWN` or `INCOMPATIBLE` with the deploy command for nodes to update.
+- `farmslot doctor` warns on nodes behind the gateway build and fails on incompatible ones; it skips the check offline or under `FARMSLOT_MINIMAL`.
+- The gateway launchd service sets `AbandonProcessGroup`, so a reload leaves detached Chat hosts running.

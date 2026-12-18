@@ -4,6 +4,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 import {
   cancelledRunSlotHold,
   type FleetPRRepairWorktreeHost,
+  type GatewayBuildFacts,
   isTerminalRunStatus,
   type MachineHealth,
   type MachineProviderAccountsSnapshot,
@@ -60,6 +61,7 @@ import type { SlotPendingWork } from '../work-graph/work-graph-execution-overlay
 import { fleetLazyPanels } from './fleet-lazy-panels.js';
 import { renderLazyRunPipeline } from './lazy-run-pipeline.js';
 import { machineGroupSetupStyles } from './machine-group-setup-styles.js';
+import { renderNodeDriftBadge } from './node-drift-badge.js';
 import { slotBranchDisplay } from './slot-branch-display.js';
 import {
   nativeSessionHrefForReservation,
@@ -87,6 +89,8 @@ export class MachineGroup extends LitElement {
   @property({ attribute: false }) repairWorktrees?: FleetPRRepairWorktreeHost;
   @property({ attribute: false }) machineHealthMap: Map<string, MachineHealth> = new Map();
   @property() gatewayProtocolVersion = '';
+  /** The gateway's releases and build, for the node drift tooltip. */
+  @property({ attribute: false }) gatewayBuild: GatewayBuildFacts = {};
   @property() viewMode: 'card' | 'list' = 'card';
   /** Table rows chosen for the fleet's bulk release. */
   @property({ attribute: false }) selectedSlotIds: ReadonlySet<string> = new Set();
@@ -181,10 +185,16 @@ export class MachineGroup extends LitElement {
         color: #ef4444;
         border: 1px solid rgba(239, 68, 68, 0.4);
       }
-      .node-badge.stale {
+      .node-badge.stale,
+      .node-badge.drift {
         background: rgba(245, 158, 11, 0.15);
         color: #f59e0b;
         border: 1px solid rgba(245, 158, 11, 0.4);
+      }
+      .node-badge.incompatible {
+        background: rgba(239, 68, 68, 0.15);
+        color: #ef4444;
+        border: 1px solid rgba(239, 68, 68, 0.4);
       }
       .fleet-ask-copilot-btn {
         padding: 2px 7px;
@@ -733,11 +743,21 @@ export class MachineGroup extends LitElement {
       ) {
         const deployHint = `bash scripts/deploy-node.sh ${m}`;
         const title = `${info.compatibilityReason ?? 'The gateway reports incompatible peer versions.'}\nUpdate:\n${deployHint}`;
-        return html`<span class="node-badge stale" title="${title}">NODE INCOMPATIBLE</span>`;
+        return html`<span class="node-badge incompatible" title="${title}"
+          >NODE INCOMPATIBLE</span
+        >`;
       }
     }
 
-    if (offlineMachines.length === 0) return nothing;
+    // An offline node outranks drift: its badge below says why the machine is degraded.
+    if (offlineMachines.length === 0) {
+      for (const m of onlineMachines) {
+        const info = this.nodeInfo ?? this.nodeInfoMap.get(m);
+        const drift = renderNodeDriftBadge(m, info, this.gatewayBuild);
+        if (drift !== nothing) return drift;
+      }
+      return nothing;
+    }
 
     // A machine with no connected node is DEGRADED, not down: its slots still run
     // (local execution goes through the gateway), but there is no live device feed /

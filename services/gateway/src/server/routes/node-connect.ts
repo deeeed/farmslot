@@ -6,6 +6,7 @@ import {
   Events,
   nodeLinkCapabilities,
   type NodeObservationCapabilities,
+  type NodeRegistrationParams,
   type PeerVersionDeclaration,
   PROTOCOL_VERSION,
   type RecipeRuntimeCapabilityDeclaration,
@@ -14,9 +15,10 @@ import { isNodeFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import { GatewayMethodError } from '../../core/method-error.js';
 import { admitNodeConnection, getNode, registerNode } from '../../fleet/machine-registry.js';
+import { connectedNodeFreshness } from '../../fleet/node-freshness.js';
 import { markMachineOnline } from '../../fleet/node-health.js';
 import { isNodeSocketStopping } from '../../fleet/node-rpc.js';
-import { gatewayPeerVersions } from '../../fleet/peer-versions.js';
+import { gatewayBuild, gatewayPeerVersions } from '../../fleet/peer-versions.js';
 import { nativeConversations } from '../../resources/native-conversations.js';
 import { nativeObservations } from '../../resources/native-observations.js';
 import { rememberNativeExecutionNode } from '../../runners/native/execution-nodes.js';
@@ -54,6 +56,28 @@ interface NodeConnectParams {
   nativeSessions?: unknown;
   farmPaths?: unknown;
   nodeLink?: unknown;
+  buildSha?: unknown;
+  builtAt?: unknown;
+  runtimeBuild?: unknown;
+  nativeHostRuntimeVersion?: unknown;
+  nativeHostSkew?: unknown;
+}
+
+const SHORT_TEXT = /^[\w.:+-]{1,128}$/;
+
+/** The build and native-host facts a node reported; malformed values are dropped, not trusted. */
+function nodeRegistrationFacts(params: NodeConnectParams): NodeRegistrationParams {
+  const text = (value: unknown) =>
+    typeof value === 'string' && SHORT_TEXT.test(value) ? value : undefined;
+  const facts: NodeRegistrationParams = {
+    buildSha: text(params.buildSha),
+    builtAt: text(params.builtAt),
+    runtimeBuild: text(params.runtimeBuild),
+    ...(params.nativeHostSkew === true
+      ? { nativeHostSkew: true, nativeHostRuntimeVersion: text(params.nativeHostRuntimeVersion) }
+      : {}),
+  };
+  return Object.fromEntries(Object.entries(facts).filter(([, value]) => value !== undefined));
 }
 
 function completeNodeRegistration(
@@ -116,7 +140,7 @@ function completeNodeRegistration(
     params.conditionalWrites === true,
     params.terminalInputSequence === true,
     {
-      node: peerVersions,
+      node: { ...peerVersions, ...nodeRegistrationFacts(params) },
       ...(isNodeFarmPaths(farmPaths) ? { farmPaths } : {}),
       gateway: gatewayPeerVersions,
       nodeLink,
@@ -140,17 +164,15 @@ function completeNodeRegistration(
     },
   );
   markMachineOnline(machine, capabilities);
-  if (
-    (peerVersions.protocolVersion !== undefined &&
-      peerVersions.protocolVersion !== gatewayPeerVersions.protocolVersion) ||
-    (peerVersions.runtimeVersion !== undefined &&
-      peerVersions.runtimeVersion !== gatewayPeerVersions.runtimeVersion)
-  ) {
+  const registered = getNode(machine);
+  const { freshness, freshnessReason } = connectedNodeFreshness(
+    machine,
+    registered ?? peerVersions,
+  );
+  if (freshness === 'behind' || freshness === 'ahead')
     console.warn(
-      `[node] Compatible version drift for ${machine}: gateway protocol ${gatewayPeerVersions.protocolVersion} / runtime ${gatewayPeerVersions.runtimeVersion}, ` +
-        `node protocol ${peerVersions.protocolVersion ?? 'unknown'} / runtime ${peerVersions.runtimeVersion ?? 'unknown'} (${compatibility.status})`,
+      `[node] ${machine} is ${freshness} the gateway: ${freshnessReason} (${compatibility.status})`,
     );
-  }
   console.log(
     `Node connected: ${machine} (pid ${pid}) v=${params.protocolVersion ?? 'unknown'}; compatibility ${compatibility.status}`,
   );
@@ -171,6 +193,7 @@ function completeNodeRegistration(
   return {
     registered: true,
     ...gatewayPeerVersions,
+    ...gatewayBuild,
     ...(nodeLink ? { nodeLink } : {}),
     ...(nativeObservationExecutables ? { nativeObservationExecutables } : {}),
   };

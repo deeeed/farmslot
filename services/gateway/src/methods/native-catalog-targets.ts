@@ -9,6 +9,8 @@ import type {
 import { loadSlotVars } from '../core/config.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { readMachinePoolSnapshot } from '../fleet/machine-pool-snapshot.js';
+import { getNode, noteNativeHostState } from '../fleet/machine-registry.js';
+import { connectedNodeFreshness } from '../fleet/node-freshness.js';
 import { sendNodeRequest } from '../fleet/node-rpc.js';
 import { nativeSessionManager } from '../runners/native/manager.js';
 import { resolveNativeExecutionNode } from '../runners/native/node.js';
@@ -46,6 +48,26 @@ function applyNodeMetadataResult(row: NativeSessionExecutionNode, result: unknow
       'NATIVE_SOURCE_UNAVAILABLE',
       'Refresh the native host for standalone admin sessions',
     );
+}
+
+/** A remote row carries its node's build freshness; its host state refreshes the node record. */
+function applyNodeFreshness(row: NativeSessionExecutionNode, result: unknown): void {
+  const machine = row.executionNodeId;
+  const hostRuntimeVersion =
+    result && typeof result === 'object' && 'hostRuntimeVersion' in result
+      ? result.hostRuntimeVersion
+      : undefined;
+  noteNativeHostState(machine, {
+    nativeHostSkew: row.hostUpdatePending === true,
+    ...(typeof hostRuntimeVersion === 'string'
+      ? { nativeHostRuntimeVersion: hostRuntimeVersion }
+      : {}),
+  });
+  const node = getNode(machine);
+  if (!node) return;
+  const { freshness, freshnessReason } = connectedNodeFreshness(machine, node);
+  row.freshness = freshness;
+  row.freshnessReason = freshnessReason;
 }
 
 async function populateTargetContexts(
@@ -143,6 +165,7 @@ export async function standaloneCatalogTargets(
             'Execution node changed while reading its home',
           );
         applyNodeMetadataResult(row, result);
+        if (node) applyNodeFreshness(row, result);
         return {
           row,
           owner,

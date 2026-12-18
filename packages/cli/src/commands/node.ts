@@ -1,6 +1,15 @@
 import type { Command } from 'commander';
 
-import type { NodeDeployParams, NodeDeployResult, NodesListResult } from '@farmslot/protocol';
+import {
+  describeBuild,
+  nodeDeployCommand,
+  type NodeDeployParams,
+  type NodeDeployResult,
+  type NodeFreshness,
+  type NodeInfo,
+  nodesListGateway,
+  type NodesListResult,
+} from '@farmslot/protocol';
 
 import { bold, dim, green, red, yellow } from '../colors.js';
 import { resolveContext } from '../context.js';
@@ -15,9 +24,38 @@ import {
   waitForDrain,
 } from './drain.js';
 
-function formatNodeStatus(result: NodesListResult): string {
+const FRESHNESS_LABEL: Record<NodeFreshness, string> = {
+  current: '✓ CURRENT',
+  behind: '⚠ BEHIND',
+  ahead: '⚠ AHEAD',
+  unknown: '? UNKNOWN',
+  incompatible: '✗ INCOMPATIBLE',
+};
+
+/** The node's state against the gateway: its build freshness, or bare compatibility from an older gateway. */
+function nodeStatusLabel(node: NodeInfo): string {
+  const label = node.freshness
+    ? FRESHNESS_LABEL[node.freshness]
+    : node.versionMatch == null
+      ? 'UNVERIFIED'
+      : node.versionMatch
+        ? '✓ COMPATIBLE'
+        : '✗ INCOMPATIBLE';
+  return node.nativeHostSkew ? `${label} · HOST REFRESH` : label;
+}
+
+function colorNodeStatus(label: string, padded: string): string {
+  if (label.startsWith('✗')) return red(padded);
+  if (label.startsWith('✓') && !label.includes('HOST')) return green(padded);
+  return yellow(padded);
+}
+
+export function formatNodeStatus(result: NodesListResult, now = Date.now()): string {
   const lines: string[] = [];
+  const gateway = nodesListGateway(result);
   lines.push(`${dim('Gateway protocol:')} ${result.gatewayProtocolVersion}`);
+  const gatewayBuild = describeBuild(gateway, now);
+  if (gatewayBuild) lines.push(`${dim('Gateway build:')} ${gatewayBuild}`);
   lines.push('');
 
   if (result.nodes.length === 0) {
@@ -26,20 +64,16 @@ function formatNodeStatus(result: NodesListResult): string {
   }
 
   // Header
-  const cols = ['MACHINE', 'PID', 'VERSION', 'COMPATIBILITY', 'CONNECTED', 'UPTIME'];
-  const rows = result.nodes.map((a) => {
-    const uptimeStr = a.uptime != null ? formatUptime(a.uptime) : '-';
-    const matchStr =
-      a.versionMatch == null ? 'UNVERIFIED' : a.versionMatch ? '✓ COMPATIBLE' : '✗ INCOMPATIBLE';
-    return [
-      a.machine,
-      String(a.pid),
-      a.protocolVersion ?? 'unknown',
-      matchStr,
-      formatAge(a.connectedAt),
-      uptimeStr,
-    ];
-  });
+  const cols = ['MACHINE', 'PID', 'VERSION', 'BUILD', 'STATUS', 'CONNECTED', 'UPTIME'];
+  const rows = result.nodes.map((a) => [
+    a.machine,
+    String(a.pid),
+    a.protocolVersion ?? 'unknown',
+    describeBuild(a, now) ?? '-',
+    nodeStatusLabel(a),
+    formatAge(a.connectedAt, now),
+    a.uptime != null ? formatUptime(a.uptime) : '-',
+  ]);
 
   // Calculate column widths
   const widths = cols.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i].length)));
@@ -48,23 +82,30 @@ function formatNodeStatus(result: NodesListResult): string {
   lines.push(dim(widths.map((w) => '─'.repeat(w)).join('  ')));
 
   for (const row of rows) {
-    const mismatch = row[3].includes('INCOMPATIBLE');
     const colored = row.map((c, i) => {
       const padded = c.padEnd(widths[i]);
-      if (i === 3 && c.startsWith('✓')) return green(padded);
-      if (i === 3 && mismatch) return yellow(padded);
-      if (i === 4) return dim(padded);
+      if (i === 4) return colorNodeStatus(c, padded);
+      if (i === 3 || i === 5) return dim(padded);
       return padded;
     });
-    const line = colored.join('  ');
-    lines.push(mismatch ? red(line) : line);
+    lines.push(colored.join('  '));
+  }
+
+  const attention = result.nodes.filter(
+    (a) => a.freshness === 'behind' || a.freshness === 'incompatible',
+  );
+  if (attention.length) lines.push('');
+  for (const a of attention) {
+    const line = `${a.machine}: ${a.freshnessReason ?? a.freshness}`;
+    lines.push(a.freshness === 'incompatible' ? red(`✗ ${line}`) : yellow(`⚠ ${line}`));
+    lines.push(`  Update: ${nodeDeployCommand(a.machine)}`);
   }
 
   return lines.join('\n');
 }
 
-function formatAge(iso: string): string {
-  const ms = Date.now() - new Date(iso).getTime();
+function formatAge(iso: string, now = Date.now()): string {
+  const ms = now - new Date(iso).getTime();
   if (ms < 60_000) return `${Math.floor(ms / 1000)}s ago`;
   if (ms < 3_600_000) return `${Math.floor(ms / 60_000)}m ago`;
   return `${Math.floor(ms / 3_600_000)}h ago`;

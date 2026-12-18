@@ -208,7 +208,7 @@ export class NativeSessionClient {
   metadata() {
     let supportsStandaloneDelegation = true;
     let supportsWorkerCompaction = true;
-    let hostUpdatePending = false;
+    let pending: HostIdentity | undefined;
     const file = join(this.root, 'host.json');
     if (existsSync(file) && existsSync(join(this.root, 'ready.json'))) {
       try {
@@ -217,7 +217,7 @@ export class NativeSessionClient {
         if (existsSync(host.socket) && supervisorAlive(this.root, host.pid, this.confirmed)) {
           supportsStandaloneDelegation = host.supportsStandaloneDelegation === true;
           supportsWorkerCompaction = host.supportsWorkerCompaction === true;
-          hostUpdatePending = !nativeHostRunsCurrentRuntime(host);
+          if (!nativeHostRunsCurrentRuntime(host)) pending = host;
         }
       } catch {
         // Corrupt private metadata must not leak credential-bearing JSON parse errors.
@@ -230,7 +230,7 @@ export class NativeSessionClient {
       homeDirectory: homedir(),
       supportsStandaloneDelegation,
       supportsWorkerCompaction,
-      ...(hostUpdatePending ? { hostUpdatePending: true } : {}),
+      ...(pending && { hostUpdatePending: true, hostRuntimeVersion: pending.runtimeVersion }),
     };
   }
   workerStateDirectory(owner: string, sessionId: string): string {

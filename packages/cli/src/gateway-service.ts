@@ -192,6 +192,7 @@ ${envXml}    </dict>
     <true/>
     <key>KeepAlive</key>
     <true/>
+    <key>AbandonProcessGroup</key><true/>
     <key>ThrottleInterval</key>
     <integer>5</integer>
     <key>StandardOutPath</key>
@@ -808,8 +809,7 @@ export function acquireInstallClaim(
 }
 
 /**
- * Release `claim` under the same kernel flock, only when its recorded token still matches
- * `owner.token`.
+ * Release `claim` under the same kernel flock, only when its recorded token matches `owner.token`.
  */
 export function releaseInstallClaim(claim: string, owner: InstallClaimOwner): void {
   runClaimFlock({ op: 'release', claim, token: owner.token });

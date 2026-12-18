@@ -1,0 +1,2 @@
+- `nodes.list` reports each node's build freshness against the gateway (cached git ancestry per SHA pair, never a git call per poll) and the gateway's own build.
+- Native catalog rows carry their node's freshness for the Chat header badge.

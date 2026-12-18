@@ -18,16 +18,16 @@
 // The tsconfig must emit to dist/, as every package's does. Workspace packages live under
 // packages/ and services/.
 //
-// Incremental: each build records a hash of its inputs in dist/.build-hash (written into the new
-// build before the exchange), and a package whose dist/ holds the hash of its current inputs is
-// not built again; --force builds it anyway. A package's own build script records the same
-// receipt through its finish step (scripts/finish-dist-build.mjs). Packages that do not depend on each other build at
-// the same time, one dependency level after another.
+// Incremental: a build records its input hash in dist/.build-hash inside the new build; a dist/
+// with its current inputs' hash is not rebuilt (--force rebuilds); finish-dist-build.mjs records
+// the same receipt. Packages build level by level; build-meta.mjs stamps dist/.build-meta.json.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { stampBuildMeta } from './build-meta.mjs';
 
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -540,7 +540,7 @@ export async function buildDistAtomic(repoRoot, names, log = console.log, { forc
     const failed = results.find((result) => result.status === 'rejected');
     if (failed) throw failed.reason;
   }
-  return { built, skipped };
+  return stampBuildMeta(repoRoot, byName, { built, skipped });
 }
 
 // Run as a script only. Imported (by the CLI, by tests), argv[1] can be anything, even a flag.

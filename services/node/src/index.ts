@@ -248,7 +248,7 @@ async function handshake(socket: WebSocket): Promise<void> {
       pid: process.pid,
       capabilities: await started.discovery,
       farmPaths,
-      nativeSessions: nativeSessions.declaration,
+      ...nativeSessions.registration(),
       gatewayUrl: GATEWAY_URL,
       execCancellation: true,
       taskRuntime: 1,

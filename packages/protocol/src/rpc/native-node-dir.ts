@@ -1,3 +1,5 @@
+import type { NodeFreshness } from '../node-freshness.js';
+
 export interface NativeSessionExecutionNode {
   executionNodeId: string;
   label: string;
@@ -9,6 +11,9 @@ export interface NativeSessionExecutionNode {
   unavailableReason?: string;
   /** True when this node's running native host is on an older runtime and will refresh on idle. */
   hostUpdatePending?: boolean;
+  /** The node's build against the gateway's (`nodes.list` freshness). */
+  freshness?: NodeFreshness;
+  freshnessReason?: string;
 }
 
 export interface NativeNodeListDirParams {
