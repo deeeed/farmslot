@@ -75,16 +75,23 @@ async function keyIsCurrent(ctx: ParkingContext, key: SlotFreeKey): Promise<bool
   );
 }
 
-/** K = (slotId, runId, slotEpoch, operationId); a record without an epoch has no key. */
-function slotFreeKey(record: MachineParkRecord, runId: string): SlotFreeKey | null {
-  return record.slotEpoch === undefined
-    ? null
-    : {
-        slotId: record.slotId,
-        runId,
-        slotEpoch: record.slotEpoch,
-        operationId: record.operationId,
-      };
+/**
+ * Release ownership under K = (slotId, runId, slotEpoch, operationId). A record
+ * without an epoch has no key and frees nothing.
+ */
+async function freeByKey(
+  ctx: ParkingContext,
+  record: MachineParkRecord,
+  runId: string,
+): Promise<boolean> {
+  if (record.slotEpoch === undefined) return false;
+  const key: SlotFreeKey = {
+    slotId: record.slotId,
+    runId,
+    slotEpoch: record.slotEpoch,
+    operationId: record.operationId,
+  };
+  return (await keyIsCurrent(ctx, key)) && ctx.deps.freeSlotOwnership(key);
 }
 
 /**
@@ -142,8 +149,7 @@ export async function completeSlotFree(
         : current.preservedWorkspace,
     }));
   }
-  const key = slotFreeKey(record, runId);
-  if (key && (await keyIsCurrent(ctx, key)) && (await ctx.deps.freeSlotOwnership(key))) {
+  if (await freeByKey(ctx, record, runId)) {
     const enableDetachedCiWatch =
       record.prePauseStatus === 'ci-watching' && record.slotDisposition === 'freed';
     const detachedCiRepo = enableDetachedCiWatch

@@ -2179,75 +2179,7 @@
       },
       "additionalProperties": false
     },
-    "isolation_policies": {
-      "type": "object",
-      "description": "ADR-080 Part B: isolation policies a pool shared_resources entry names. Every list must be non-empty; slot-action checks must return isolation-receipt-v1.",
-      "additionalProperties": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["requiresDedicated", "outgoing", "postconditions", "incoming"],
-        "properties": {
-          "requiresDedicated": { "type": "boolean" },
-          "allowDeviceWipe": { "type": "boolean" },
-          "outgoing": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "type": "object",
-              "required": ["step"],
-              "properties": {
-                "step": {
-                  "enum": [
-                    "clear-app-data",
-                    "uninstall-app",
-                    "remove-port-mappings",
-                    "reset-keychain",
-                    "erase-device"
-                  ]
-                },
-                "bundleIds": { "type": "array", "minItems": 1, "items": { "type": "string" } }
-              }
-            }
-          },
-          "postconditions": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "type": "object",
-              "required": ["check"],
-              "properties": {
-                "check": {
-                  "enum": [
-                    "apps-absent",
-                    "stores-empty",
-                    "no-lease-port-mappings",
-                    "device-healthy",
-                    "slot-action"
-                  ]
-                },
-                "bundleIds": { "type": "array", "minItems": 1, "items": { "type": "string" } },
-                "actionId": { "type": "string" },
-                "verdict": { "const": "isolation-receipt-v1" }
-              }
-            }
-          },
-          "incoming": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "type": "object",
-              "required": ["check"],
-              "properties": {
-                "check": {
-                  "enum": ["trusted-preflight", "marker-absent", "marker-written", "endpoint-bound"]
-                },
-                "expect": { "const": "borrower-metro-port" }
-              }
-            }
-          }
-        }
-      }
-    },
+    "isolation_policies": { "$ref": "isolation-policies.schema.json" },
     "scoring": {
       "type": "object",
       "description": "Bug difficulty scoring configuration. The generic `farmslot bug score` verb delegates to the project-specific script defined here.",

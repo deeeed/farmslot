@@ -1,6 +1,7 @@
 import type { Run } from '@farmslot/protocol';
 import type { ProjectVars, SlotVars } from '@farmslot/slot-config';
 
+import { loadProjectVars, loadSlotVars } from '../../core/config.js';
 import { expandTemplate } from '../../core/hooks.js';
 import { withProjectMachineEnv } from '../../core/project-env.js';
 import { readSlotRow } from '../../core/state.js';
@@ -67,6 +68,27 @@ export async function sharedHookRefusal(
     currentSlotEpoch,
   });
   return verdict.touches ? (verdict.refusal ?? null) : null;
+}
+
+/** The resource-control side of {@link sharedHookRefusal}: the hook as the dispatch resolves it. */
+export async function sharedControlRefusal(
+  slotId: string,
+  resourceId: string,
+  action: string,
+  extraVars: Record<string, string> | undefined,
+  options: { capabilityDispatch?: boolean } = {},
+): Promise<string | null> {
+  const slotVars = await loadSlotVars(slotId);
+  if (!slotVars.sharedDevices?.length) return null;
+  const projectVars = await loadProjectVars(slotVars.projectName);
+  const hooks: Record<string, string | undefined> =
+    projectVars.projectJson.resources?.[resourceId]?.hooks ?? {};
+  const hook = hooks[action];
+  return hook
+    ? sharedHookRefusal(slotId, slotVars, projectVars, hook, extraVars, {
+        capabilityDispatch: options.capabilityDispatch === true,
+      })
+    : null;
 }
 
 /** The live gateway's window engine: host tools on the slot's machine, run-derived authority. */

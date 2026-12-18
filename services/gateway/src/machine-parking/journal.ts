@@ -275,9 +275,7 @@ function validRecord(record: MachineParkRecord): boolean {
     (record.slotDisposition === undefined ||
       record.slotDisposition === 'retained' ||
       record.slotDisposition === 'freed') &&
-    optionalIso(record.slotFreedAt) &&
-    (record.slotEpoch === undefined || Number.isSafeInteger(record.slotEpoch)) &&
-    optionalIso(record.residualsVerifiedAt) &&
+    validSlotFree(record) &&
     optionalIso(record.slotReboundAt) &&
     validRestoreProgress(record.restoreProgress) &&
     validRestoreRefusal(record.restoreRefusal) &&
@@ -291,6 +289,14 @@ function validRecord(record: MachineParkRecord): boolean {
     optionalIso(record.parkedAt) &&
     optionalIso(record.restoredAt) &&
     optionalIso(record.cancelledAt)
+  );
+}
+
+function validSlotFree(record: MachineParkRecord): boolean {
+  return (
+    optionalIso(record.slotFreedAt) &&
+    Number.isSafeInteger(record.slotEpoch ?? 0) && // ADR-080 B5 free key
+    optionalIso(record.residualsVerifiedAt)
   );
 }
 

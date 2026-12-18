@@ -172,6 +172,19 @@ export async function bootAndVerifyProvider(
     pressureAdvisory,
   );
   await ctx.persist(snapshot);
+  const fail = (healthDetail: string | undefined, eventDetail: string, conflictReason: string) =>
+    failAndRollbackAcquire(
+      ctx,
+      snapshot,
+      catalog,
+      entry,
+      ownedParams.slotId,
+      lease,
+      existingLeaseIds,
+      healthDetail,
+      eventDetail,
+      conflictReason,
+    );
 
   const providerAlreadyActive = active.some(
     (candidate) =>
@@ -184,18 +197,7 @@ export async function bootAndVerifyProvider(
   const admission = shared ? await admitSharedDevice(ctx, snapshot, shared, lease) : { ok: true };
   if (!admission.ok) {
     const reason = `Shared device refused: ${'reason' in admission ? admission.reason : ''}`;
-    return failAndRollbackAcquire(
-      ctx,
-      snapshot,
-      catalog,
-      entry,
-      ownedParams.slotId,
-      lease,
-      existingLeaseIds,
-      reason,
-      reason,
-      reason,
-    );
+    return fail(reason, reason, reason);
   }
   if (shouldRunAcquire) {
     const acquired = await ctx.runAction(
@@ -207,14 +209,7 @@ export async function bootAndVerifyProvider(
     );
     if (acquired.providerProcesses) lease.providerProcesses = acquired.providerProcesses;
     if (!acquired.ok) {
-      return failAndRollbackAcquire(
-        ctx,
-        snapshot,
-        catalog,
-        entry,
-        ownedParams.slotId,
-        lease,
-        existingLeaseIds,
+      return fail(
         acquired.detail,
         `Acquire failed: ${acquired.detail ?? 'provider action failed'}`,
         acquired.detail ?? 'provider acquire action failed',
@@ -240,29 +235,11 @@ export async function bootAndVerifyProvider(
     }
   } catch (error) {
     const reason = `Provider identity capture failed: ${error instanceof Error ? error.message : String(error)}`;
-    return failAndRollbackAcquire(
-      ctx,
-      snapshot,
-      catalog,
-      entry,
-      ownedParams.slotId,
-      lease,
-      existingLeaseIds,
-      reason,
-      reason,
-      reason,
-    );
+    return fail(reason, reason, reason);
   }
   const health = await ctx.runAction(ownedParams.slotId, entry.actions.health, parameters, entry);
   if (!health.ok) {
-    return failAndRollbackAcquire(
-      ctx,
-      snapshot,
-      catalog,
-      entry,
-      ownedParams.slotId,
-      lease,
-      existingLeaseIds,
+    return fail(
       health.detail,
       `Health failed: ${health.detail ?? 'provider health action failed'}`,
       health.detail ?? 'provider health action failed',
@@ -271,18 +248,7 @@ export async function bootAndVerifyProvider(
   const ready = shared ? await completeSharedDeviceAdmission(ctx, snapshot, shared, lease) : null;
   if (ready && !ready.ok) {
     const reason = `Shared device isolation failed: ${ready.reason}`;
-    return failAndRollbackAcquire(
-      ctx,
-      snapshot,
-      catalog,
-      entry,
-      ownedParams.slotId,
-      lease,
-      existingLeaseIds,
-      reason,
-      reason,
-      reason,
-    );
+    return fail(reason, reason, reason);
   }
   return markLeaseAcquired(
     ctx,
