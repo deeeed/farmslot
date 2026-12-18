@@ -34,7 +34,8 @@ import {
   workGraphGoalPolicyDigest,
 } from '../src/contracts/work-graph-goal.js';
 import { projectSessionNodeStatus } from '../src/contracts/work-graph-session.js';
-import { copilotDisplayName, parseCopilotPersonaUpdate } from '../src/rpc/copilot-runtime.js';
+import { parseCopilotPersonaUpdate } from '../src/rpc/copilot-persona.js';
+import { copilotDisplayName } from '../src/rpc/copilot-runtime.js';
 
 test('session node status is a deterministic projection of lifecycle and run state', () => {
   assert.equal(projectSessionNodeStatus({}), 'planned');

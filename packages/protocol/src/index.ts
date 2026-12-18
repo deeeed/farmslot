@@ -5,6 +5,7 @@ export * from './checklist-target.js';
 export * from './client-cache/execution-plan.js';
 export * from './client-cache/execution-plan-view.js';
 export * from './client-cache/fleet-pr-worktrees.js';
+export * from './client-cache/live-plan-field.js';
 export * from './client-cache/live-plan-panel.js';
 export * from './client-cache/native-session-skills.js';
 export * from './client-cache/session-control-plane-view.js';

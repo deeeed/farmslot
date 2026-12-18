@@ -8,12 +8,9 @@ export const workGraphPanelStyles = css`
     display: flex;
     flex: 1 1 auto;
     flex-direction: column;
-    /* Fill the clipped app-shell screen body; do not grow past it or the
-       side panel cannot scroll and dispatch config is cut off. */
-    height: 100%;
+    /* Rendered inside <execution-plan-panel>, which owns the #plan scroll; grow with content
+       so the side panel, Swimlanes and DAG are never clipped. */
     min-height: 0;
-    max-height: 100%;
-    overflow: hidden;
     padding: ${unsafeCSS(spacing.xxl)};
     color: ${unsafeCSS(colors.textPrimary)};
     font-family: ${unsafeCSS(fonts.mono)};
@@ -90,7 +87,6 @@ export const workGraphPanelStyles = css`
     flex: 1 1 auto;
     min-height: 0;
     margin-bottom: 0;
-    overflow: hidden;
   }
 
   .graph-head {

@@ -29,12 +29,6 @@ export const SESSION_GROUP_FIELD = viewChoiceField(
 );
 /** `native.session.search` query text; empty is omitted. */
 export const SESSION_SEARCH_FIELD = viewTextField('sessionQuery');
-/**
- * Lead chat Live Plan panel (Command Center drawer, Companion top sheet). `closed` is the default
- * and is omitted, so `livePlan=open` survives reload, Back/Forward and shared links.
- */
-export const LIVE_PLAN_PANEL_STATES = ['closed', 'open'] as const;
-export const LIVE_PLAN_PANEL_FIELD = viewChoiceField('livePlan', 'closed', LIVE_PLAN_PANEL_STATES);
 
 export const SESSION_GROUP_LABELS: Readonly<Record<SessionGroupMode, string>> = {
   hierarchy: 'Tree',

@@ -172,6 +172,7 @@ export default defineConfig({
             id.includes('/packages/protocol/src/client-cache/prefetch.ts') ||
             id.includes('/packages/protocol/src/client-cache/prefetch-state.ts') ||
             id.includes('/packages/protocol/src/client-cache/diff-apply.ts') ||
+            id.includes('/packages/protocol/src/client-cache/live-plan-field.ts') ||
             id.includes('/packages/protocol/src/client-cache/live-plan-panel.ts') ||
             id.includes('/packages/protocol/src/client-cache/native-session-skills.ts') ||
             id.includes('/packages/protocol/src/client-cache/work-graph-dismiss.ts') ||

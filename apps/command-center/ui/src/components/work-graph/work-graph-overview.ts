@@ -27,6 +27,7 @@ import {
   type WorkGraphNodeExecutionView,
 } from './work-graph-execution-overlay.js';
 import { renderPlanMonitoredPRSection } from './work-graph-monitored-prs.js';
+import { buildNonBacklogNodeView } from './work-graph-node-views.js';
 import type { WorkGraphSortKey } from './work-graph-panel-model.js';
 
 export const WORK_GRAPH_INVENTORY_COLUMNS: WorkInventoryColumnDef<WorkGraphSortKey>[] = [
@@ -60,7 +61,7 @@ export function buildWorkGraphOverlayWithMonitors(
   input: WorkGraphExecutionOverlayInput & { monitors?: readonly PRMonitor[] },
 ): WorkGraphExecutionOverlay {
   return attachMonitoredPRsToOverlay(
-    buildWorkGraphExecutionOverlay(input),
+    buildWorkGraphExecutionOverlay({ nonBacklogView: buildNonBacklogNodeView, ...input }),
     input.graph,
     input.monitors,
   );

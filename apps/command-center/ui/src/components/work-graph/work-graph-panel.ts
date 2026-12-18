@@ -106,6 +106,7 @@ import {
   reorderWorkGraphLaneRpc,
   upsertWorkGraphEdgeRpc,
 } from './work-graph-mutations.js';
+import { buildNonBacklogNodeView } from './work-graph-node-views.js';
 import {
   buildWorkGraphOverlayWithMonitors,
   renderPlanMonitoredPRNodeLinks,
@@ -912,6 +913,7 @@ export class WorkGraphPanel extends LitElement {
     const overlay = graph
       ? buildWorkGraphExecutionOverlay({
           graph,
+          nonBacklogView: buildNonBacklogNodeView,
           backlogItems: this.activeBacklogItems(),
           queueItems: this.queueItems,
           runs: this.activeRuns(),

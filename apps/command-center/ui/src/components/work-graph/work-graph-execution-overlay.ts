@@ -12,8 +12,6 @@ import { isTerminalRunStatus, taskTitleText } from '@farmslot/protocol';
 
 import { labelWithRef } from '../shared/item-ref.js';
 
-import { buildNonBacklogNodeView } from './work-graph-node-views.js';
-
 export type WorkGraphExecutionStatus =
   | 'reference'
   | 'dependency-blocked'
@@ -89,6 +87,16 @@ export interface WorkGraphExecutionOverlayInput {
   queueItems: QueueItem[];
   runs: RunListRow[];
   slots: SlotStatus[];
+  /**
+   * Views for reference and session nodes. `#plan` passes `buildNonBacklogNodeView`; the cold
+   * fleet path omits it (those nodes never take a slot), keeping their view code lazy.
+   */
+  nonBacklogView?: (
+    graph: WorkGraphProjection,
+    node: WorkNode,
+    runs: readonly RunListRow[],
+    run: RunListRow | undefined,
+  ) => WorkGraphNodeExecutionView | undefined;
 }
 
 export interface WorkGraphExecutionOverlay {
@@ -261,7 +269,10 @@ export function buildWorkGraphExecutionOverlay(
         !input.slots.some((slot) => slot.slot === slotId && slot.project === backlogItem.project),
     );
 
-    const nonBacklogView = buildNonBacklogNodeView(input.graph, node, input.runs, run);
+    const nonBacklogView =
+      node.kind === 'backlog'
+        ? undefined
+        : input.nonBacklogView?.(input.graph, node, input.runs, run);
     if (nonBacklogView) return nonBacklogView;
 
     if (!backlogItem) {
