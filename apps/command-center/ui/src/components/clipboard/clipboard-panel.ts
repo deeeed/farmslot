@@ -10,7 +10,7 @@ import {
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
-import { readVerifiedArtifactPreview } from '../../artifact-response.js';
+import { MAX_PREVIEW_BYTES, readVerifiedArtifactPreview } from '../../artifact-response.js';
 import { copyTextToClipboard } from '../../utils/clipboard.js';
 import { gatewayHttpOrigin } from '../../utils/gateway-origin.js';
 import { loadDropArtifactGrant } from '../shared/gateway-media-src.js';
@@ -33,7 +33,6 @@ import {
   isFormattedMarkdownDrop,
   isImageArtifact,
   isMarkdownArtifact,
-  MARKDOWN_RENDER_MAX_BYTES,
   resolveDropShareViewerUrl,
 } from './clipboard-panel-model.js';
 import { clipboardPanelStyles } from './clipboard-panel-styles.js';
@@ -108,7 +107,11 @@ export class ClipboardPanel extends LitElement {
   protected override updated(): void {
     const selected = this.resolveViewState().selected;
     this.ensureGrantLoaded(selected);
-    if (selected?.artifact && this.artifactGrant && isFormattedMarkdownDrop(selected)) {
+    if (
+      selected?.artifact &&
+      this.artifactGrant &&
+      isFormattedMarkdownDrop(selected, MAX_PREVIEW_BYTES)
+    ) {
       this.markdown.load({
         key: this.grantKey,
         url: this.artifactGrant.contentUrl,
@@ -207,7 +210,8 @@ export class ClipboardPanel extends LitElement {
     if (isImageArtifact(drop)) {
       return html`<div class="img-preview"><img src=${grant.contentUrl} alt=${title} /></div>`;
     }
-    if (isFormattedMarkdownDrop(drop)) return this.renderMarkdownBody(drop, grant.viewerUrl);
+    if (isFormattedMarkdownDrop(drop, MAX_PREVIEW_BYTES))
+      return this.renderMarkdownBody(drop, grant.viewerUrl);
     if (this.frameBlockedByCsp) {
       return html`<div class="frame-blocked">
         <div>
@@ -222,7 +226,7 @@ export class ClipboardPanel extends LitElement {
     return html`${isMarkdownArtifact(drop)
         ? html`<div class="empty" data-testid="drops-markdown-raw-frame">
             Too large to format inline (${formatDropBytes(drop.artifact?.byteLength ?? 0)} &gt;
-            ${formatDropBytes(MARKDOWN_RENDER_MAX_BYTES)}); showing the raw file.
+            ${formatDropBytes(MAX_PREVIEW_BYTES)}); showing the raw file.
           </div>`
         : nothing}<iframe
         class="frame"
