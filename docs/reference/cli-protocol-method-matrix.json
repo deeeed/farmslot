@@ -1408,10 +1408,7 @@
       "command": "farmslot resource posture status"
     },
     "screen.requestIdr": { "surface": "na", "note": "Gateway-to-node screen keyframe request." },
-    "screen.subscribe": {
-      "surface": "na",
-      "note": "Binary screen-capture relay for the web UI."
-    },
+    "screen.subscribe": { "surface": "na", "note": "Binary screen-capture relay for the web UI." },
     "screen.thumbnail": {
       "surface": "na",
       "note": "Binary screen-capture relay for the web UI."

@@ -307,13 +307,11 @@ export const Methods = {
   WORKSPACE_METRO_SUBSCRIBE: 'workspace.metro.subscribe',
   WORKSPACE_METRO_UNSUBSCRIBE: 'workspace.metro.unsubscribe',
 
-  // Stream
+  // Stream (browser feed) and screen (node-mediated capture)
   STREAM_SUBSCRIBE: 'stream.subscribe',
   STREAM_UNSUBSCRIBE: 'stream.unsubscribe',
   STREAM_SNAPSHOT: 'stream.snapshot',
   STREAM_REQUEST_IDR: 'stream.requestIdr',
-
-  // Screen (node-mediated capture)
   SCREEN_SUBSCRIBE: 'screen.subscribe',
   SCREEN_UNSUBSCRIBE: 'screen.unsubscribe',
   SCREEN_REQUEST_IDR: 'screen.requestIdr',
