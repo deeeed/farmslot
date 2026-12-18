@@ -169,6 +169,8 @@ function inventoryKeyToSortOption(key: RunInventorySortKey): SortOption {
       return 'slot';
     case 'runner':
       return 'runner';
+    case 'created':
+      return 'newest';
     case 'updated':
       return 'updated-desc';
     case 'pipeline':
@@ -176,7 +178,7 @@ function inventoryKeyToSortOption(key: RunInventorySortKey): SortOption {
   }
 }
 
-/** Inventory column for the active SortOption, or null when sort is not a column (newest/oldest/…). */
+/** Inventory column for the active SortOption, or null when sort is not a column (duration/grade). */
 function sortOptionToInventoryKey(sort: SortOption): RunInventorySortKey | null {
   if (sort === 'status' || sort === 'status-desc') return 'status';
   if (sort === 'flow' || sort === 'flow-desc') return 'flow';
@@ -184,8 +186,9 @@ function sortOptionToInventoryKey(sort: SortOption): RunInventorySortKey | null 
   if (sort === 'ref' || sort === 'ref-desc') return 'ref';
   if (sort === 'slot' || sort === 'slot-desc') return 'slot';
   if (sort === 'runner' || sort === 'runner-desc') return 'runner';
+  if (sort === 'newest' || sort === 'oldest') return 'created';
   if (sort === 'updated' || sort === 'updated-desc') return 'updated';
-  // newest / oldest / duration / grade — no inventory column owns these.
+  // duration / grade - no inventory column owns these.
   return null;
 }
 
@@ -886,7 +889,7 @@ export class RunList extends RunListState {
   }
 
   private renderTableHead(showCheckbox: boolean) {
-    // Non-column sorts (newest/oldest/duration/grade) must not light up Updated.
+    // Non-column sorts (duration/grade) must not light up a column header.
     const columnKey = sortOptionToInventoryKey(this.sortBy);
     return renderWorkInventoryTableHead({
       columns: RUN_INVENTORY_COLUMNS,
@@ -902,31 +905,18 @@ export class RunList extends RunListState {
     });
   }
 
-  private renderCard(run: RunListRow, showCheckbox: boolean, showSummary = true) {
-    const timing = runElapsedTimeView({ ...run, steps: runActivityView(run)?.steps ?? run.steps });
+  private renderCardCells(run: RunListRow, showCheckbox: boolean, isSelected: boolean) {
     const fc = runDisplayColor(run);
     const sc = runStatusColor(run.status);
-    const isSelected = this.manageMode
-      ? this.selectedIds.has(run.id)
-      : this.selectedRunId === run.id;
     const isTerminal = TERMINAL_STATUSES.has(run.status);
     const engine = resolveRunEngine(run);
     const slotId = resolveRunSlotId(run);
-    const pipelineLabel = compactRunPipelineLabel(run);
-    const disposition = dispositionLabel(run.metrics.disposition);
-    const evidenceSummary = runListEvidenceSummary(run);
-    const hasAutoRecoveryAttempt =
-      run.recoveryAttempts?.some((a) => a.triggeredBy === 'auto-recovery') ?? false;
-    const showStopAutoRecovery =
-      run.recoveryProposal?.status === 'auto-in-progress' ||
-      (run.status === 'failed' &&
-        !run.autoRecoveryDisabled &&
-        (hasAutoRecoveryAttempt || Boolean(run.recoveryProposal)));
-    const runnerBadge = renderRunnerModelBadge({ ...engine, effort: runWorkerEffort(run, engine) });
-    const progress = runProgressSummary(run);
-    // Beside the title when the row has one, otherwise first in the footer: never an extra line.
-    const evalBadge = renderEvalRunBadge(run, isEvalCandidateRun(run));
-    const cells = [
+    const runnerBadge = renderRunnerModelBadge({
+      ...engine,
+      effort: runWorkerEffort(run, engine),
+      hideDefaultEffort: true,
+    });
+    return [
       ...(showCheckbox
         ? [
             html`<div class="selector-cell">
@@ -973,10 +963,34 @@ export class RunList extends RunListState {
         >${slotId ?? '—'}</span
       >`,
       html`<span data-testid="runs-runner">${runnerBadge}</span>`,
+      html`<span class="created-cell" data-testid="runs-created" title=${run.createdAt}
+        >${run.createdAt.slice(0, 10)}</span
+      >`,
       html`<span class="updated-cell" data-testid="runs-updated" title=${run.updatedAt}
         >${run.updatedAt.slice(0, 10)}</span
       >`,
     ];
+  }
+
+  private renderCard(run: RunListRow, showCheckbox: boolean, showSummary = true) {
+    const timing = runElapsedTimeView({ ...run, steps: runActivityView(run)?.steps ?? run.steps });
+    const isSelected = this.manageMode
+      ? this.selectedIds.has(run.id)
+      : this.selectedRunId === run.id;
+    const pipelineLabel = compactRunPipelineLabel(run);
+    const disposition = dispositionLabel(run.metrics.disposition);
+    const evidenceSummary = runListEvidenceSummary(run);
+    const hasAutoRecoveryAttempt =
+      run.recoveryAttempts?.some((a) => a.triggeredBy === 'auto-recovery') ?? false;
+    const showStopAutoRecovery =
+      run.recoveryProposal?.status === 'auto-in-progress' ||
+      (run.status === 'failed' &&
+        !run.autoRecoveryDisabled &&
+        (hasAutoRecoveryAttempt || Boolean(run.recoveryProposal)));
+    const progress = runProgressSummary(run);
+    // Beside the title when the row has one, otherwise first in the footer: never an extra line.
+    const evalBadge = renderEvalRunBadge(run, isEvalCandidateRun(run));
+    const cells = this.renderCardCells(run, showCheckbox, isSelected);
     return renderWorkInventoryRow({
       row: {
         id: run.id,

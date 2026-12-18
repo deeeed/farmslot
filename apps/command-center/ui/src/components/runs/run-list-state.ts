@@ -71,8 +71,8 @@ export const LANE_OPTIONS: { label: string; value: RunLaneFilter }[] = [
 ];
 
 export const SORT_OPTIONS: { label: string; value: SortOption }[] = [
-  { label: 'Newest', value: 'newest' },
-  { label: 'Oldest', value: 'oldest' },
+  { label: 'Created (newest)', value: 'newest' },
+  { label: 'Created (oldest)', value: 'oldest' },
   { label: 'Project A–Z', value: 'project' },
   { label: 'Project Z–A', value: 'project-desc' },
   { label: 'Flow A–Z', value: 'flow' },

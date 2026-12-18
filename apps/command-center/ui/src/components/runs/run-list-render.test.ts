@@ -381,3 +381,123 @@ test('runStatusTooltip and runs list badge explain reconciling status while pres
   );
   assert.ok(html.includes('title=monitoring'), 'non-reconciling badge should preserve status');
 });
+
+test('Created column header toggles newest/oldest, renders createdAt cell, and hides default effort in dense rows', async (t) => {
+  installFakeGateway(t);
+  const { updateRuns } = await import('../../state.js');
+  const { SORT_OPTIONS } = await import('./run-list-state.js');
+  const { RunList } = await import('./run-list.js');
+
+  assert.equal(SORT_OPTIONS.find((o) => o.value === 'newest')?.label, 'Created (newest)');
+  assert.equal(SORT_OPTIONS.find((o) => o.value === 'oldest')?.label, 'Created (oldest)');
+
+  const newerRun = makeRun('newer-1', {
+    createdAt: '2026-12-18T12:00:00.000Z',
+    updatedAt: '2026-12-18T12:30:00.000Z',
+    metrics: { nudgeCount: 0, runner: 'codex', model: 'gpt-6.3-astra' },
+  });
+  const olderRun = makeRun('older-1', {
+    createdAt: '2026-12-17T08:00:00.000Z',
+    updatedAt: '2026-12-18T13:00:00.000Z',
+    effort: 'high',
+    metrics: { nudgeCount: 0, runner: 'claude', model: 'opus' },
+  });
+  updateRuns([newerRun, olderRun], {
+    summaryMeta: {
+      totalCount: 2,
+      summaryRunCount: 2,
+      isTruncated: false,
+      scope: 'returned-runs',
+    },
+    familySummaries: [],
+    projectAnalytics: [],
+  });
+
+  let persistedCount = 0;
+  const view = createRunListView(RunList, {
+    runs: [newerRun, olderRun],
+    tab: 'active',
+    sortBy: 'newest',
+    _persistHashState() {
+      persistedCount++;
+    },
+  }) as {
+    render(): unknown;
+    sortBy: string;
+  };
+
+  const initialTpl = expandRepeat(view.render());
+  const initialHtml = litText(initialTpl);
+  assert.match(initialHtml, /data-testid=runs-sort-created/);
+  assert.match(
+    initialHtml,
+    /data-testid="runs-created"\s+title=2026-12-18T12:00:00\.000Z\s*>2026-12-18/,
+  );
+  assert.match(
+    initialHtml,
+    /data-testid="runs-created"\s+title=2026-12-17T08:00:00\.000Z\s*>2026-12-17/,
+  );
+
+  const badgeHideDefaults: boolean[] = [];
+  const collectHideDefault = (node: unknown) => {
+    if (Array.isArray(node)) {
+      node.forEach(collectHideDefault);
+      return;
+    }
+    if (node && typeof node === 'object') {
+      const rec = node as { strings?: readonly string[]; values?: readonly unknown[] };
+      if (Array.isArray(rec.strings) && Array.isArray(rec.values)) {
+        const idx = rec.strings.findIndex((s) => s.includes('?hide-default-effort='));
+        if (idx >= 0) badgeHideDefaults.push(Boolean(rec.values[idx]));
+        rec.values.forEach(collectHideDefault);
+      }
+    }
+  };
+  collectHideDefault(initialTpl);
+  assert.deepEqual(badgeHideDefaults, [true, true]);
+
+  const findDynamicClick = (node: unknown, testId: string): (() => void) | undefined => {
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        const hit = findDynamicClick(item, testId);
+        if (hit) return hit;
+      }
+      return undefined;
+    }
+    if (node && typeof node === 'object') {
+      const rec = node as { strings?: readonly string[]; values?: readonly unknown[] };
+      if (Array.isArray(rec.strings) && Array.isArray(rec.values)) {
+        for (let i = 0; i < rec.values.length; i++) {
+          if (rec.strings[i]?.includes('data-testid=') && rec.values[i] === testId) {
+            const clickIdx = rec.strings.findIndex((s, j) => j > i && s.includes('@click='));
+            if (clickIdx >= 0 && typeof rec.values[clickIdx] === 'function') {
+              return rec.values[clickIdx] as () => void;
+            }
+          }
+          const nested = findDynamicClick(rec.values[i], testId);
+          if (nested) return nested;
+        }
+      }
+    }
+    return undefined;
+  };
+
+  const clickCreated = findDynamicClick(initialTpl, 'runs-sort-created');
+  assert.ok(clickCreated, 'Created sort header should wire @click');
+
+  clickCreated();
+  assert.equal(view.sortBy, 'oldest');
+  assert.equal(persistedCount, 1);
+  const oldestHtml = renderExpandedText(view.render());
+  assert.ok(
+    oldestHtml.indexOf('data-testid=runs-row-older-1') <
+      oldestHtml.indexOf('data-testid=runs-row-newer-1'),
+    'oldest sort should order older createdAt first',
+  );
+
+  const clickCreatedAgain = findDynamicClick(expandRepeat(view.render()), 'runs-sort-created');
+  assert.ok(clickCreatedAgain);
+  clickCreatedAgain();
+  assert.equal(view.sortBy, 'newest');
+  assert.equal(persistedCount, 2);
+});

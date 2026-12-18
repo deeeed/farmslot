@@ -13,6 +13,8 @@ export interface RunnerModelBadgeInput {
   effort?: string | null;
   /** Last known identity of an agent that is not running now. */
   idle?: boolean;
+  /** Omit redundant `default` effort in dense table cells while keeping it in `title`. */
+  hideDefaultEffort?: boolean;
 }
 
 export interface RunnerModelBadgePresentation {
@@ -32,7 +34,8 @@ export function runnerModelBadgePresentation(
 ): RunnerModelBadgePresentation | null {
   const runner = input.runner?.trim() ?? '';
   const model = input.model?.trim() ?? '';
-  const effort = input.effort === undefined ? '' : reasoningEffortLabel(input.effort);
+  const rawEffort = input.effort === undefined ? '' : reasoningEffortLabel(input.effort);
+  const effort = input.hideDefaultEffort && rawEffort === 'default' ? '' : rawEffort;
   if (!runner && !model) return null;
   // Same tooltip wording as the protocol run label (`runner/model · effort`).
   const title =

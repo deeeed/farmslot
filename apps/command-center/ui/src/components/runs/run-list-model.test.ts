@@ -1105,3 +1105,28 @@ test('partitionFilteredRunList collapses superseded failed prepare attempts and 
   );
   assert.equal(deepLinkView.collapsedByFamily.size, 0);
 });
+
+test('RUN_INVENTORY_COLUMNS exposes Created sort column alongside Updated and widens Runner / model', async () => {
+  const { RUN_INVENTORY_COLUMNS, RUN_INVENTORY_SORT_KEYS, runInventorySortValue } =
+    await import('./run-list-inventory.js');
+
+  assert.ok(RUN_INVENTORY_SORT_KEYS.includes('created'));
+  const createdCol = RUN_INVENTORY_COLUMNS.find((col) => col.key === 'created');
+  const updatedCol = RUN_INVENTORY_COLUMNS.find((col) => col.key === 'updated');
+  const runnerCol = RUN_INVENTORY_COLUMNS.find((col) => col.key === 'runner');
+  assert.deepEqual(createdCol, {
+    key: 'created',
+    label: 'Created',
+    width: '86px',
+    testId: 'runs-sort-created',
+  });
+  assert.ok(updatedCol, 'updated column should remain present');
+  assert.equal(
+    RUN_INVENTORY_COLUMNS.indexOf(createdCol!) + 1,
+    RUN_INVENTORY_COLUMNS.indexOf(updatedCol!),
+  );
+  assert.equal(runnerCol?.width, 'minmax(170px, 220px)');
+
+  const sample = run('created-check', { createdAt: '2026-06-01T12:34:56.000Z' });
+  assert.equal(runInventorySortValue(sample, 'created'), '2026-06-01T12:34:56.000Z');
+});

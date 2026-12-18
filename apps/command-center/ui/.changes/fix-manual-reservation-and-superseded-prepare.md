@@ -1,2 +1,3 @@
 - Collapse superseded failed `prepare` attempts behind an inline family disclosure toggle on `#runs`, bypassing collapse for `status=failed`, Manage mode, matching search queries, and `run=<id>` deep links.
 - Add a plain-language hover tooltip for the `reconciling` run status badge on `#runs` and Run Detail.
+- Add a clickable `Created` sort column alongside `Updated` on `#runs` (toggling `newest`/`oldest`) and fix `Runner / model` pill overlap by adding `.effort` divider padding, widening the column, and omitting redundant `default` effort inside dense `#runs` rows while keeping it in `title`.
