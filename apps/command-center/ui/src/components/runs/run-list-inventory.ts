@@ -24,7 +24,7 @@ export type RunInventorySortKey = (typeof RUN_INVENTORY_SORT_KEYS)[number];
 
 export const RUN_INVENTORY_COLUMNS: WorkInventoryColumnDef<RunInventorySortKey>[] = [
   { key: 'status', label: 'Lifecycle', width: '140px', testId: 'runs-sort-status' },
-  { key: 'flow', label: 'Flow', width: '58px', testId: 'runs-sort-flow' },
+  { key: 'flow', label: 'Flow', width: '84px', testId: 'runs-sort-flow' },
   { key: 'project', label: 'Project', width: 'minmax(100px, 140px)', testId: 'runs-sort-project' },
   { key: 'ref', label: 'Ref', width: 'minmax(160px, 1fr)', testId: 'runs-sort-ref' },
   { key: 'slot', label: 'Slot', width: '120px', testId: 'runs-sort-slot' },
