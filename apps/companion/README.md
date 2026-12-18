@@ -12,6 +12,14 @@ Fresh installs do not ship with a gateway profile. Pair from Command Center by
 scanning its QR code in Settings, or add a gateway URL manually for local
 development.
 
+## Download & install
+
+- **Android APK:** grab `farmslot-companion.apk` from a `companion-v*` release on [GitHub Releases](https://github.com/deeeed/farmslot/releases).
+- **Google Play testing:** [opt in](https://play.google.com/apps/testing/net.siteed.farmslot) once your Play email is on the tester list.
+- **iOS TestFlight:** invite-only until a public link is enabled; request access via the [install guide](https://farmslot.io/docs/products/mobile-companion#install).
+
+Install and access links live in `apps/docs/src/data/companion-links.js` and its Command Center mirror `apps/command-center/ui/src/components/app-shell/companion-links.ts`; set `COMPANION_TESTFLIGHT_PUBLIC_URL` in both once the TestFlight public link exists.
+
 ## Quick start
 
 ```bash
@@ -337,6 +345,20 @@ yarn submit:production --execute  # submit latest production builds
 `preview_apk` uses the same `preview` update channel as the preview iOS/internal
 build so a single `yarn update:preview --message "..."` reaches both. Release
 wrappers are dry-run by default and require `--execute` before mutating EAS.
+
+### Publish an APK GitHub Release
+
+```bash
+bash scripts/release/publish-apk-release.sh                          # dry-run plan
+bash scripts/release/publish-apk-release.sh --execute                # latest finished production_apk EAS build
+bash scripts/release/publish-apk-release.sh --apk ./app.apk --execute
+bash scripts/release/publish-apk-release.sh --variant preview --execute
+```
+
+The tag defaults to `companion-v<package.json version>` (`-preview` suffix and prerelease for preview).
+The asset is uploaded as `farmslot-companion.apk` (`farmslot-companion-preview.apk` for preview) through
+`keys-run GH_TOKEN=GITHUB_TOKEN_DEEEED -- gh release create`. Build the APK first with
+`yarn build:android:production-apk` (or `build:android:preview-apk`).
 
 Do not publish a production update/build/submit without confirming the gateway
 URL, app variant, store metadata, and review evidence for the build being shipped.

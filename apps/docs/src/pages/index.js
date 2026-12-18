@@ -4,6 +4,14 @@ import Heading from '@theme/Heading';
 import Layout from '@theme/Layout';
 import clsx from 'clsx';
 
+import {
+  COMPANION_ACCESS_REQUEST_URL,
+  COMPANION_GITHUB_RELEASES_URL,
+  COMPANION_INSTALL_DOCS_PATH,
+  COMPANION_PLAY_TESTING_URL,
+  COMPANION_TESTFLIGHT_PUBLIC_URL,
+} from '../data/companion-links';
+
 import styles from './index.module.css';
 
 const INSTALL_COMMAND =
@@ -193,6 +201,37 @@ function HomepageHeader() {
         </div>
       </div>
     </header>
+  );
+}
+
+function CompanionInstallBanner() {
+  const iosAction = COMPANION_TESTFLIGHT_PUBLIC_URL
+    ? { label: 'Join iOS TestFlight', href: COMPANION_TESTFLIGHT_PUBLIC_URL }
+    : { label: 'Request iOS TestFlight access', href: COMPANION_ACCESS_REQUEST_URL };
+  const externalActions = [
+    iosAction,
+    { label: 'Android APK', href: COMPANION_GITHUB_RELEASES_URL },
+    { label: 'Play testing', href: COMPANION_PLAY_TESTING_URL },
+  ];
+  return (
+    <section className={styles.companionBanner} data-testid="companion-install-banner">
+      <div className={clsx('container', styles.companionBannerInner)}>
+        <div className={styles.companionBannerCopy}>
+          <strong>Mobile Companion</strong>
+          <span>Supervise runs from iOS TestFlight or Android.</span>
+        </div>
+        <div className={styles.companionBannerActions}>
+          {externalActions.map((action) => (
+            <a key={action.label} href={action.href} target="_blank" rel="noopener noreferrer">
+              {action.label}
+            </a>
+          ))}
+          <Link className={styles.companionBannerGuide} to={COMPANION_INSTALL_DOCS_PATH}>
+            Install guide →
+          </Link>
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -410,6 +449,7 @@ export default function Home() {
     >
       <HomepageHeader />
       <main>
+        <CompanionInstallBanner />
         <CommandCenterOnboarding />
         <LatestAdditions />
         <DemoSection />

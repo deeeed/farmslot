@@ -10,17 +10,30 @@ It is not intended to replicate every desktop workflow. The target scope is to k
 
 <img class="product-image" src="/img/demos/companion-mobile-supervision.png" alt="Mobile Companion showing active runs, proof artifacts, slot details, and terminal actions" />
 
-## Try it
+## Install & early access {#install}
 
-Mobile Companion is in early testing. Android access is managed through Google Play testing for `net.siteed.farmslot`; iOS access is managed through TestFlight for the Farmslot app.
+Mobile Companion is in early testing. Production builds use package/bundle ID `net.siteed.farmslot`.
 
-If you want access, message Arthur with:
+### Android
 
-1. your platform: Android, iOS, or both;
-2. the email tied to your Google Play or Apple ID;
+- **Direct APK:** download `farmslot-companion.apk` from a `companion-v*` release on [GitHub Releases](https://github.com/deeeed/farmslot/releases). Your phone asks you to allow installs from your browser the first time.
+- **Google Play testing:** join through [Play testing opt-in](https://play.google.com/apps/testing/net.siteed.farmslot). The link only works once your Google Play email is on the tester list, so request access first.
+
+### iOS
+
+Companion ships through TestFlight (App Store Connect app ID `6774911412`). It is invite-only for now: [request access](#request-access) and Arthur sends the TestFlight invite to your Apple ID email.
+
+### Request access
+
+Open the [Companion access request](<https://github.com/deeeed/farmslot/issues/new?title=Companion%20tester%20access%20request&body=Please%20add%20me%20as%20a%20Farmslot%20Companion%20tester.%0A%0APlatform%20(iOS%20%2F%20Android%20%2F%20both)%3A%0APairing%20(LAN%20%2F%20Tailscale)%3A%0A%0AIssues%20are%20public%3A%20do%20not%20paste%20your%20Apple%20ID%20or%20Google%20Play%20email%20here.%0ASend%20it%20through%20https%3A%2F%2Fsiteed.net%20and%20mention%20this%20issue.>) issue, or reach Arthur through [siteed.net](https://siteed.net). Include:
+
+1. your platform: iOS, Android, or both;
+2. the email tied to your Apple ID or Google Play account (send it privately, not in the public issue);
 3. whether you want LAN-only pairing or Tailscale pairing.
 
-After access is enabled, install Companion, open Command Center, choose **Gateway connection → Generate QR**, then scan it from Companion **Settings → Pair QR**.
+### After installing
+
+Open Command Center, choose **Gateway connection → Generate QR**, then scan it from Companion **Settings → Pair QR**. The Gateway connection dialog also links back here if a phone does not have Companion yet.
 
 ## Target scope
 

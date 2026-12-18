@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { mock, test } from 'node:test';
 
 import { Methods, type PrincipalListResult } from '@farmslot/protocol';
@@ -26,7 +28,8 @@ mock.module('../../gateway-client.js', {
 });
 
 const { refreshPairingPrincipals } = await import('./pairing-controller.js');
-const { renderPairingPanel } = await import('./pairing-renderers.js');
+const { renderPairingPanel, renderCompanionInstallBanner } = await import('./pairing-renderers.js');
+const companionLinks = await import('./companion-links.js');
 
 function principal(
   id: string,
@@ -164,4 +167,65 @@ test('renderPairingPanel renders pairing authority expanded for multi-principal 
   assert.doesNotMatch(multiRendered, /Advanced: pairing authority/);
   assert.match(multiRendered, /Pairing authority/);
   assert.match(multiRendered, /pairing-existing-principal-id/);
+});
+
+function bannerAnchors(rendered: string): string[] {
+  const start = rendered.indexOf('data-testid="pairing-companion-banner"');
+  assert.notEqual(start, -1, 'companion install banner missing');
+  return rendered.slice(start).match(/<a\b[\s\S]*?<\/a\s*>/g) ?? [];
+}
+
+test('renderPairingPanel shows the Companion install banner with safe external links', () => {
+  const anchors = bannerAnchors(litText(renderPairingPanel(createHost())));
+  const hrefs = anchors.map((anchor) => /href="([^"]*)"/.exec(anchor)?.[1]);
+  assert.deepEqual(hrefs, [
+    'https://github.com/deeeed/farmslot/releases',
+    'https://play.google.com/apps/testing/net.siteed.farmslot',
+    companionLinks.COMPANION_ACCESS_REQUEST_URL,
+    'https://siteed.net',
+    'https://farmslot.io/docs/products/mobile-companion#install',
+  ]);
+  for (const anchor of anchors) {
+    assert.match(anchor, /target="_blank"/);
+    assert.match(anchor, /rel="noopener noreferrer"/);
+  }
+  assert.match(anchors.join(''), /Request TestFlight access/);
+  assert.doesNotMatch(anchors.join(''), /iOS TestFlight/);
+  const request = new URL(companionLinks.COMPANION_ACCESS_REQUEST_URL);
+  assert.equal(request.origin + request.pathname, 'https://github.com/deeeed/farmslot/issues/new');
+  assert.match(
+    request.searchParams.get('body') ?? '',
+    /iOS \/ Android \/ both[\s\S]*LAN \/ Tailscale/,
+  );
+});
+
+test('renderCompanionInstallBanner swaps request access for a TestFlight public link', () => {
+  const publicUrl = 'https://testflight.apple.com/join/EXAMPLE1';
+  const rendered = bannerAnchors(litText(renderCompanionInstallBanner(publicUrl))).join('');
+  assert.match(rendered, new RegExp(`href="${publicUrl}"[^>]*>\\s*iOS TestFlight\\s*<`));
+  assert.doesNotMatch(rendered, /Request TestFlight access|Contact Arthur/);
+  assert.match(rendered, /Android APK/);
+  assert.match(rendered, /Install guide/);
+});
+
+test('Companion links match the docs site constants and install guide', () => {
+  const docsRoot = new URL('../../../../../docs/', import.meta.url);
+  const docsLinks: Record<string, unknown> = createRequire(import.meta.url)(
+    new URL('src/data/companion-links.js', docsRoot).pathname,
+  );
+  const ccLinks = new Map<string, unknown>(Object.entries(companionLinks));
+  assert.ok(Object.keys(docsLinks).length >= 9);
+  for (const [key, value] of Object.entries(docsLinks)) {
+    assert.equal(ccLinks.get(key), value, `${key} drifted between Command Center and docs`);
+  }
+  const guide = readFileSync(new URL('docs/products/mobile-companion.md', docsRoot), 'utf8');
+  assert.match(guide, /\{#install\}/);
+  for (const url of [
+    companionLinks.COMPANION_GITHUB_RELEASES_URL,
+    companionLinks.COMPANION_PLAY_TESTING_URL,
+    companionLinks.COMPANION_ACCESS_REQUEST_URL,
+    companionLinks.COMPANION_MAINTAINER_SITE_URL,
+  ]) {
+    assert.ok(guide.includes(url), `mobile-companion.md is missing ${url}`);
+  }
 });

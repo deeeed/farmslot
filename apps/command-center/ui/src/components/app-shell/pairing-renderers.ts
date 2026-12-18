@@ -8,6 +8,7 @@ import {
 
 import { gateway } from '../../gateway-client.js';
 
+import { companionInstallLinks } from './companion-links.js';
 import {
   closePairingPanel,
   copyPairingText,
@@ -393,6 +394,27 @@ function renderPairingQrSection(host: AppShellHost) {
   `;
 }
 
+export function renderCompanionInstallBanner(testflightPublicUrl?: string) {
+  return html`
+    <div class="pairing-companion-banner" data-testid="pairing-companion-banner">
+      <span>Don't have Companion on your phone yet?</span>
+      <div class="pairing-companion-links">
+        ${companionInstallLinks(testflightPublicUrl).map(
+          (link) => html`
+            <a
+              href="${link.href}"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="pairing-companion-${link.id}"
+              >${link.label}</a
+            >
+          `,
+        )}
+      </div>
+    </div>
+  `;
+}
+
 export function renderPairingPanel(host: AppShellHost) {
   if (!host.pairingOpen) return '';
   return html`
@@ -417,6 +439,7 @@ export function renderPairingPanel(host: AppShellHost) {
           </button>
         </div>
 
+        ${renderCompanionInstallBanner()}
         ${host.pairingError ? html`<div class="pairing-error">${host.pairingError}</div>` : ''}
         ${host.pairingListenWarning
           ? html`<div class="pairing-warning">${host.pairingListenWarning}</div>`

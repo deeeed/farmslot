@@ -1,0 +1,2 @@
+- Add `scripts/release/publish-apk-release.sh` to publish the Android APK as a `companion-v*` GitHub Release asset (`farmslot-companion.apk`), dry-run by default.
+- Document Companion download options in the README: GitHub Releases APK, Google Play testing, and TestFlight access.
