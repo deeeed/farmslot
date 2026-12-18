@@ -19,6 +19,7 @@ test('runtime capability methods and lifecycle event use the shared protocol reg
     acquire: 'runtime.capability.acquire',
     release: 'runtime.capability.release',
     status: 'runtime.capability.status',
+    claims: 'runtime.capability.claims',
     stopWarm: 'runtime.capability.stopWarm',
   });
   assert.equal(Methods.RUNTIME_CAPABILITY_ACQUIRE, RuntimeCapabilityMethods.acquire);

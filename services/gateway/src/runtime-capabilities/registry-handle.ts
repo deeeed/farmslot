@@ -23,6 +23,10 @@ export function registerRuntimeCapabilityRegistry(
   activeRegistry = registry;
 }
 
+export function getRuntimeCapabilityRegistryIfRegistered(): RuntimeCapabilityRegistry | null {
+  return activeRegistry;
+}
+
 export function getRuntimeCapabilityRegistry(): RuntimeCapabilityRegistry {
   if (!activeRegistry) {
     throw new Error(

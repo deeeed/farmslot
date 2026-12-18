@@ -62,5 +62,6 @@ export * from './terminal-client-reports.js';
 export * from './terminal-input-record.js';
 export * from './tmux.js';
 export * from './work-graph.js';
+export * from './workbench.js';
 export * from './worker-session-history.js';
 export * from './workspace.js';

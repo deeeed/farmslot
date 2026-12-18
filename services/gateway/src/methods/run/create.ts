@@ -54,6 +54,7 @@ function recordOptions(
     qaAfterReview: plan.qaAfterReview,
     directReviewPublication: plan.directReviewPublication,
     ...(plan.skillsSourceOverride ? { skillsSourceOverride: plan.skillsSourceOverride } : {}),
+    ...(options.origin ? { origin: options.origin } : {}),
     ...(plan.staticReviewOwner?.requester
       ? { delegatedReviewOwner: plan.staticReviewOwner.ownerId }
       : {}),

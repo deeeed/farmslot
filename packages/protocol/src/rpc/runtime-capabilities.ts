@@ -20,6 +20,7 @@ export const RuntimeCapabilityMethods = {
   acquire: Methods.RUNTIME_CAPABILITY_ACQUIRE,
   release: Methods.RUNTIME_CAPABILITY_RELEASE,
   status: Methods.RUNTIME_CAPABILITY_STATUS,
+  claims: Methods.RUNTIME_CAPABILITY_CLAIMS,
   stopWarm: Methods.RUNTIME_CAPABILITY_STOP_WARM,
 } as const;
 

@@ -26,6 +26,8 @@ export const EDITOR_PREF_KEY = 'farmslot:preferred-editor';
 export const DISPATCH_ADVANCED_OPEN_PREF_KEY = 'farmslot:dispatch-advanced-open';
 export const ACCOUNT_PROFILES_PREF_KEY = 'farmslot:show-account-profiles';
 export const ACCOUNT_PROFILES_PREF_CHANGED = 'farmslot-account-profiles-pref-changed';
+export const SESSIONS_WORKBENCH_PREF_KEY = 'farmslot:sessions-workbench';
+export const SESSIONS_WORKBENCH_PREF_CHANGED = 'farmslot-sessions-workbench-changed';
 export const REVIEW_NAV_WIDTH_KEY = 'farmslot:evidence-review-nav-width';
 export const NATIVE_WORKSPACE_NAV_WIDTH_KEY = 'farmslot:native-workspace-nav-width';
 
@@ -109,6 +111,22 @@ export function writeShowAccountProfiles(enabled: boolean, scopeKey?: string): b
     window.dispatchEvent(
       new CustomEvent(ACCOUNT_PROFILES_PREF_CHANGED, {
         detail: { enabled, scopeKey: scopeKey?.trim() || undefined },
+      }),
+    );
+  }
+  return saved;
+}
+
+export function readSessionsWorkbenchEnabled(): boolean {
+  return safeLsGet(SESSIONS_WORKBENCH_PREF_KEY) === 'true';
+}
+
+export function writeSessionsWorkbenchEnabled(enabled: boolean): boolean {
+  const saved = safeLsSet(SESSIONS_WORKBENCH_PREF_KEY, enabled ? 'true' : 'false');
+  if (saved && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(
+      new CustomEvent(SESSIONS_WORKBENCH_PREF_CHANGED, {
+        detail: { enabled },
       }),
     );
   }

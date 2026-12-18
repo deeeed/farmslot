@@ -387,6 +387,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `runner.visibleModels.get`              | runner           | read-only     | —                                  | —                                  | Runner VisibleModels Get gateway method.              |
 | `runner.visibleModels.set`              | runner           | bounded-write | —                                  | —                                  | Runner VisibleModels Set gateway method.              |
 | `runtime.capability.acquire`            | runtime          | bounded-write | —                                  | —                                  | Runtime Capability Acquire gateway method.            |
+| `runtime.capability.claims`             | runtime          | read-only     | —                                  | —                                  | Runtime Capability Claims gateway method.             |
 | `runtime.capability.list`               | runtime          | read-only     | —                                  | —                                  | Runtime Capability List gateway method.               |
 | `runtime.capability.release`            | runtime          | lifecycle     | —                                  | —                                  | Runtime Capability Release gateway method.            |
 | `runtime.capability.status`             | runtime          | read-only     | —                                  | —                                  | Runtime Capability Status gateway method.             |
@@ -480,6 +481,8 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `workGraph.schedulerTick`               | workGraph        | bounded-write | —                                  | —                                  | WorkGraph SchedulerTick gateway method.               |
 | `workGraph.updateNode`                  | workGraph        | bounded-write | —                                  | —                                  | WorkGraph UpdateNode gateway method.                  |
 | `workGraph.upsertEdge`                  | workGraph        | bounded-write | —                                  | —                                  | WorkGraph UpsertEdge gateway method.                  |
+| `workbench.get`                         | workbench        | read-only     | —                                  | —                                  | Workbench Get gateway method.                         |
+| `workbench.list`                        | workbench        | read-only     | —                                  | —                                  | Workbench List gateway method.                        |
 | `worker.session.history.get`            | worker           | read-only     | —                                  | —                                  | Worker Session History Get gateway method.            |
 | `worker.session.history.subscribe`      | worker           | bounded-write | —                                  | —                                  | Worker Session History Subscribe gateway method.      |
 | `worker.session.history.unsubscribe`    | worker           | bounded-write | —                                  | —                                  | Worker Session History Unsubscribe gateway method.    |

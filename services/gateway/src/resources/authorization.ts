@@ -6,121 +6,83 @@ import type { GatewayAuthRuntime } from '../security/auth.js';
 import { authorizeGatewayMethod } from '../security/authorization.js';
 import type { ClientState } from '../server/client-state.js';
 
+const SIMPLE_RESOURCE_KEY_METHODS: Partial<Record<ResourceKey['family'], string>> = {
+  sources: Methods.SOURCES_STATUS,
+  'gateway-update': Methods.GATEWAY_STATUS,
+  runs: Methods.RUN_LIST,
+  slots: Methods.FLEET_STATUS,
+  slot: Methods.FLEET_STATUS,
+  workers: Methods.TMUX_WORKER_LIST,
+  pressure: Methods.RESOURCE_PRESSURE_SNAPSHOT,
+  capabilities: Methods.RUNTIME_CAPABILITY_STATUS,
+  capability: Methods.RUNTIME_CAPABILITY_STATUS,
+  'capability-claims': Methods.RUNTIME_CAPABILITY_CLAIMS,
+  workbench: Methods.WORKBENCH_LIST,
+  progress: Methods.TASK_PROGRESS,
+  'pr-automation': Methods.PR_WATCH_LIST,
+  analytics: Methods.ANALYTICS_QUERY,
+  clipboard: Methods.DROP_LIST,
+  configuration: Methods.CONFIG_PROJECTS,
+  decisions: Methods.DECISION_LIST,
+  decision: Methods.DECISION_LIST,
+  family: Methods.FAMILY_OBSERVABILITY_GET,
+  run: Methods.RUN_GET,
+  gate: Methods.RUN_GET,
+  package: Methods.RUN_GET,
+  review: Methods.RUN_GET,
+  artifacts: Methods.RUN_GET,
+};
+
+const PLANNING_COLLECTION_METHODS: Record<string, string> = {
+  backlog: Methods.BACKLOG_LIST,
+  roadmap: Methods.ROADMAP_LIST,
+  'work-graphs': Methods.WORK_GRAPH_LIST,
+  'dispatch-queue': Methods.DISPATCH_QUEUE_LIST,
+};
+
+function upstreamMethodForKey(
+  key: Extract<ResourceKey, { family: 'upstream' }>,
+): string | undefined {
+  if (key.integration === 'providers') {
+    if (key.queryId.startsWith(`${Methods.RUNNER_MODEL_CATALOG}:`))
+      return Methods.RUNNER_MODEL_CATALOG;
+    if (key.queryId.startsWith(`${Methods.PROVIDER_ACCOUNTS_SNAPSHOT}:`))
+      return Methods.PROVIDER_ACCOUNTS_SNAPSHOT;
+    return undefined;
+  }
+  if (key.integration !== 'github') return undefined;
+  if (key.queryId === `${Methods.CONFIG_GITHUB_ACCOUNTS}:{}`) return Methods.CONFIG_GITHUB_ACCOUNTS;
+  if (key.queryId.startsWith(`${Methods.PR_LIST}:`)) return Methods.PR_LIST;
+  if (key.queryId.startsWith(`${Methods.PR_STATUS}:`)) return Methods.PR_STATUS;
+  if (key.queryId.startsWith(`${Methods.PR_FOR_SLOT}:`)) return Methods.PR_FOR_SLOT;
+  if (key.queryId.startsWith(`${Methods.PR_REVIEW_COMMENTS}:`)) return Methods.PR_REVIEW_COMMENTS;
+  return undefined;
+}
+
+function methodForResourceKey(key: ResourceKey): string | undefined {
+  const simple = SIMPLE_RESOURCE_KEY_METHODS[key.family];
+  if (simple) return simple;
+  if (key.family === 'upstream') return upstreamMethodForKey(key);
+  if (key.family === 'node') return 'scope' in key ? Methods.NODES_LIST : Methods.NODE_HEALTH;
+  if (key.family === 'assessment') {
+    return key.assessmentId === undefined ? Methods.ASSESSMENT_LIST : undefined;
+  }
+  if (key.family === 'copilot') {
+    if (key.ownerId !== 'gateway-copilot') return undefined;
+    return key.sessionId === undefined ? Methods.COPILOT_STATUS : Methods.CHAT_SESSION_CONTEXT;
+  }
+  if (key.family === 'planning') return PLANNING_COLLECTION_METHODS[key.collection];
+  return undefined;
+}
+
 /** Each migrated key uses its read's authorization, including owner scoping when applicable. */
 export function canReadResourceKey(
   runtime: GatewayAuthRuntime,
   state: ClientState,
   key: ResourceKey,
 ): boolean {
-  let method: string;
-  switch (key.family) {
-    case 'sources':
-      method = Methods.SOURCES_STATUS;
-      break;
-    case 'gateway-update':
-      method = Methods.GATEWAY_STATUS;
-      break;
-    case 'upstream':
-      // These observations have the same farm-wide authority as their owning read.
-      if (key.integration === 'providers') {
-        if (key.queryId.startsWith(`${Methods.RUNNER_MODEL_CATALOG}:`))
-          method = Methods.RUNNER_MODEL_CATALOG;
-        else if (key.queryId.startsWith(`${Methods.PROVIDER_ACCOUNTS_SNAPSHOT}:`))
-          method = Methods.PROVIDER_ACCOUNTS_SNAPSHOT;
-        else return false;
-        break;
-      }
-      if (key.integration !== 'github') return false;
-      if (key.queryId === `${Methods.CONFIG_GITHUB_ACCOUNTS}:{}`)
-        method = Methods.CONFIG_GITHUB_ACCOUNTS;
-      else if (key.queryId.startsWith(`${Methods.PR_LIST}:`)) method = Methods.PR_LIST;
-      else if (key.queryId.startsWith(`${Methods.PR_STATUS}:`)) method = Methods.PR_STATUS;
-      else if (key.queryId.startsWith(`${Methods.PR_FOR_SLOT}:`)) method = Methods.PR_FOR_SLOT;
-      else if (key.queryId.startsWith(`${Methods.PR_REVIEW_COMMENTS}:`))
-        method = Methods.PR_REVIEW_COMMENTS;
-      else return false;
-      break;
-    case 'runs':
-      method = Methods.RUN_LIST;
-      break;
-    case 'slots':
-    case 'slot':
-      method = Methods.FLEET_STATUS;
-      break;
-    case 'node':
-      method = 'scope' in key ? Methods.NODES_LIST : Methods.NODE_HEALTH;
-      break;
-    case 'workers':
-      method = Methods.TMUX_WORKER_LIST;
-      break;
-    case 'pressure':
-      method = Methods.RESOURCE_PRESSURE_SNAPSHOT;
-      break;
-    case 'capabilities':
-    case 'capability':
-      method = Methods.RUNTIME_CAPABILITY_STATUS;
-      break;
-    case 'progress':
-      method = Methods.TASK_PROGRESS;
-      break;
-    case 'pr-automation':
-      method = Methods.PR_WATCH_LIST;
-      break;
-    case 'assessment':
-      // Only collection keys are emitted. Detail IDs remain private to their owning reads.
-      if (key.assessmentId !== undefined) return false;
-      method = Methods.ASSESSMENT_LIST;
-      break;
-    case 'analytics':
-      method = Methods.ANALYTICS_QUERY;
-      break;
-    case 'copilot':
-      // The existing runtime/chat API is shared by global administrators, not native owners.
-      if (key.ownerId !== 'gateway-copilot') return false;
-      method = key.sessionId === undefined ? Methods.COPILOT_STATUS : Methods.CHAT_SESSION_CONTEXT;
-      break;
-    case 'clipboard':
-      method = Methods.DROP_LIST;
-      break;
-    case 'configuration':
-      method = Methods.CONFIG_PROJECTS;
-      break;
-    case 'planning':
-      switch (key.collection) {
-        case 'backlog':
-          method = Methods.BACKLOG_LIST;
-          break;
-        case 'roadmap':
-          method = Methods.ROADMAP_LIST;
-          break;
-        case 'work-graphs':
-          method = Methods.WORK_GRAPH_LIST;
-          break;
-        case 'dispatch-queue':
-          method = Methods.DISPATCH_QUEUE_LIST;
-          break;
-        default:
-          return false;
-      }
-      break;
-    case 'decisions':
-    case 'decision':
-      method = Methods.DECISION_LIST;
-      break;
-    case 'family':
-      method = Methods.FAMILY_OBSERVABILITY_GET;
-      break;
-    case 'run':
-    case 'gate':
-    case 'package':
-    case 'review':
-    case 'artifacts':
-      // These projections belong to the farm run read, which requires admin access.
-      method = Methods.RUN_GET;
-      break;
-    default:
-      return false;
-  }
+  const method = methodForResourceKey(key);
+  if (!method) return false;
   try {
     authorizeGatewayMethod(runtime, state, method);
     return true;

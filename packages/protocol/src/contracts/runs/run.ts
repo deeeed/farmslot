@@ -104,6 +104,8 @@ export interface Run {
   transport?: WorkerTransport;
   /** Trusted gateway stamp. Native background execution uses this persisted owner. */
   nativeOwnerPrincipalId?: string;
+  /** ADR-080 Part A: Verified native session that created this run, written once at `run.create`. */
+  origin?: import('../workbench.js').RunOrigin;
   nativeProfile?: import('../../rpc/native-profile.js').NativeProfileReference;
   prWork?: import('../pr-monitoring.js').PRWorkReference;
   prPublications?: import('../pr-monitoring.js').PRPublicationRecord[];
