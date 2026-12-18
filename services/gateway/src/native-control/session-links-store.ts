@@ -45,6 +45,8 @@ export interface SessionLinksRecord extends SessionRef {
   openingPromptSnippet?: string;
   /** Last state the gateway observed passing through a native route; never read from a host. */
   state?: NativeSessionSearchState;
+  /** Last host execution generation observed for this native session. */
+  generation?: string;
   updatedAt: string;
 }
 

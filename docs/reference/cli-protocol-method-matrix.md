@@ -572,6 +572,7 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `runtime.capability.acquire`  | typed-command | `farmslot resource capability acquire`   |     |                                                                                                                                                            |
 | `runtime.capability.release`  | typed-command | `farmslot resource capability release`   |     | Also used by the Command Center runtime-capabilities panel.                                                                                                |
 | `runtime.capability.status`   | rpc-only      |                                          |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. Also used by the Command Center runtime-capabilities panel. |
+| `runtime.capability.claims`   | rpc-only      |                                          |     | Capability claims/waiters.                                                                                                                                 |
 | `runtime.capability.stopWarm` | typed-command | `farmslot resource capability stop-warm` |     | Also used by the Command Center Slot View to stop a warm provider.                                                                                         |
 | `runtime.posture.status`      | typed-command | `farmslot resource posture status`       |     |                                                                                                                                                            |
 | `runtime.posture.preview`     | typed-command | `farmslot resource posture preview`      |     |                                                                                                                                                            |
@@ -680,6 +681,13 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `tmux.sendKeys`             | rpc-only |                                          |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted.                                |
 | `tmux.pasteText`            | rpc-only |                                          |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted.                                |
 | `tmux.synchronizePanes`     | rpc-only |                                          |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted.                                |
+
+## workbench.\*
+
+| Method           | Surface  | CLI command | TUI | Note                                 |
+| ---------------- | -------- | ----------- | --- | ------------------------------------ |
+| `workbench.list` | rpc-only |             |     | Workbench list projection (ADR-080). |
+| `workbench.get`  | rpc-only |             |     | Workbench entity detail (ADR-080).   |
 
 ## worker.\*
 

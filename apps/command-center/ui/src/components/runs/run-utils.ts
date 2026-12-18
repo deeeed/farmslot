@@ -4,7 +4,6 @@ import type {
   FamilyChangeLedgerEntry,
   FamilyObservabilityArtifact,
   Run,
-  RunEngineState,
   RunFamilyReadinessSummary,
   RunListRow,
   RunProjectAnalyticsSummary,
@@ -41,6 +40,12 @@ import {
   runStatusColor,
 } from './run-display-primitives.js';
 export { flowColor, flowLabel, formatDuration, formatElapsed, runStatusColor };
+export {
+  isEvalCandidateRun,
+  runDisplayColor,
+  runDisplayLabel,
+  runDisplayTitle,
+} from './run-eval-display.js';
 
 export function formatCompletionPercent(percent: number): string {
   if (!Number.isFinite(percent)) return '0%';
@@ -191,29 +196,6 @@ export function stepNodeDurationLabel(run: Run, step: RunStep, nowMs = Date.now(
   const executionMs = runStepExecutionMs(run, step, nowMs);
   const execution = executionMs === undefined ? '' : ` · ${formatDuration(executionMs) || '0s'}`;
   return `q ${formatDuration(queuedMs)}${execution}`;
-}
-
-type EvalRunDisplayInput = Pick<Run, 'flowType' | 'lane' | 'ticketOrPr'> &
-  Partial<Pick<Run, 'completionPolicy' | 'mode'>> & {
-    engineState?: { evalExperiment?: RunEngineState['evalExperiment'] };
-  };
-
-/** Eval candidates are comparison-lane runs too, so every one also satisfies `isEvalRun`. */
-export function isEvalCandidateRun(
-  run: Pick<Run, 'lane' | 'ticketOrPr'> &
-    Partial<Pick<Run, 'completionPolicy'>> & {
-      engineState?: { evalExperiment?: RunEngineState['evalExperiment'] };
-    },
-): boolean {
-  return (
-    Boolean(run.engineState?.evalExperiment) ||
-    (run.lane === 'comparison' && /^EVAL-/i.test(run.ticketOrPr))
-  );
-}
-
-export function runDisplayLabel(run: EvalRunDisplayInput): string {
-  if (isEvalCandidateRun(run)) return 'EVAL';
-  return flowLabel(run.flowType);
 }
 
 export function runModeLabel(run: Partial<Pick<Run, 'flowType' | 'mode'>>): string | null {
@@ -544,16 +526,6 @@ export function resolveReviewStepEngine(
   }
 
   return { runner: null, model: null };
-}
-
-export function runDisplayColor(run: EvalRunDisplayInput): string {
-  return isEvalCandidateRun(run) ? colors.accent : flowColor(run.flowType);
-}
-
-export function runDisplayTitle(run: EvalRunDisplayInput): string {
-  if (isEvalCandidateRun(run)) return 'Eval Candidate · dev carrier · artifact-only';
-  if (run.flowType && run.mode) return `${run.flowType} · ${run.mode}`;
-  return run.flowType;
 }
 
 export function familyLedgerTurnLabel(entry: FamilyChangeLedgerEntry): string {

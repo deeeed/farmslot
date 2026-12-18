@@ -1,0 +1,1 @@
+- Add ADR-080 Part A unified `#sessions` workbench contracts (`WorkbenchRecord`, `WorkbenchEntityRef`, `WorkbenchRowKey`, `RunOrigin`), RPC schemas (`workbench.list`, `workbench.get`, `runtime.capability.claims`), ADR-071 resource keys, and URL view parameters (`kind`, `facet`, `sel`, `pane`).

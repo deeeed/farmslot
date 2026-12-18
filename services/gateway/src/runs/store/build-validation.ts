@@ -122,6 +122,7 @@ export function assertGatewayOwnedCreateFields(
   if ('reviewPredecessor' in params)
     throw new Error('Review predecessor admission is gateway-owned');
   if ('sourceProvenance' in params) throw new Error('Source provenance is gateway-owned');
+  if ('origin' in params) throw new Error('Run origin is gateway-owned');
   if (
     'nativeOwnerPrincipalId' in params ||
     'createdByPrincipalId' in params ||

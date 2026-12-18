@@ -1,6 +1,8 @@
 import type {
+  NormalizedRuntimeCapabilityClaimsParams,
   RuntimeCapabilityAcquireParams,
   RuntimeCapabilityAcquireResult,
+  RuntimeCapabilityClaimsResult,
   RuntimeCapabilityLease,
   RuntimeCapabilityListResult,
   RuntimeCapabilityReleaseParams,
@@ -17,6 +19,10 @@ import {
   reclaimStaleReservations,
   settleReservation,
 } from './registry/claim-queue.js';
+import {
+  buildRuntimeCapabilityClaims,
+  type CapabilityClaimsPrincipalContext,
+} from './registry/claims-view.js';
 import { RegistryContext } from './registry/core.js';
 import { recoverCapabilities } from './registry/recovery.js';
 import {
@@ -75,6 +81,21 @@ export class RuntimeCapabilityRegistry {
 
   async status(params: RuntimeCapabilityStatusParams): Promise<RuntimeCapabilityStatusResult> {
     return getCapabilityStatus(this.ctx, params);
+  }
+
+  /** Read-only in-memory snapshot for bounded projections such as workbench and claims. */
+  async snapshot(): Promise<import('./store.js').RuntimeCapabilityStoreSnapshot> {
+    await this.ctx.initialize();
+    return this.ctx.options.store.snapshot();
+  }
+
+  /** Paginated claims + holder + ordered waiters across slots and machines (ADR-080 Part A). */
+  async claims(
+    params: NormalizedRuntimeCapabilityClaimsParams,
+    principalCtx: CapabilityClaimsPrincipalContext = {},
+  ): Promise<RuntimeCapabilityClaimsResult | { invalidCursor: true }> {
+    const snap = await this.snapshot();
+    return buildRuntimeCapabilityClaims(snap, params, principalCtx);
   }
 
   /** Single-read check for any active lease without per-slot catalog lookups. */

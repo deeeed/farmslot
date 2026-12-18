@@ -328,17 +328,16 @@ export const Methods = {
   SLOT_ACTION_LIST: 'slot.action.list',
   SLOT_ACTION_RUN: 'slot.action.run',
 
-  // Machine-scoped run parking
+  // Machine-scoped run parking & runtime capability leases
   MACHINE_PAUSE_PREVIEW: 'machine.pause.preview',
   MACHINE_PAUSE_EXECUTE: 'machine.pause.execute',
   MACHINE_PAUSE_STATUS: 'machine.pause.status',
   MACHINE_PAUSE_RESTORE: 'machine.pause.restore',
-
-  // Proof-plan-driven runtime capability leases
   RUNTIME_CAPABILITY_LIST: 'runtime.capability.list',
   RUNTIME_CAPABILITY_ACQUIRE: 'runtime.capability.acquire',
   RUNTIME_CAPABILITY_RELEASE: 'runtime.capability.release',
   RUNTIME_CAPABILITY_STATUS: 'runtime.capability.status',
+  RUNTIME_CAPABILITY_CLAIMS: 'runtime.capability.claims',
   RUNTIME_CAPABILITY_STOP_WARM: 'runtime.capability.stopWarm',
   RUNTIME_POSTURE_STATUS: 'runtime.posture.status',
   RUNTIME_POSTURE_PREVIEW: 'runtime.posture.preview',
@@ -477,10 +476,9 @@ export const Methods = {
   COPILOT_MEMORY_GET: 'copilot.memory.get',
   COPILOT_MEMORY_SET: 'copilot.memory.set',
   COPILOT_MEMORY_APPEND: 'copilot.memory.append',
-  // Node Health
+  // Node Health & Screen Thumbnails
   NODE_HEALTH: 'node.health',
   NODE_HEALTH_ALL: 'node.health.all',
-  // Screen Thumbnails
   SCREEN_THUMBNAIL: 'screen.thumbnail',
   // Recipe
   RECIPE_RERUN: 'recipe.rerun',
@@ -490,12 +488,14 @@ export const Methods = {
   RECIPE_PROJECT_HOOK_RUN: 'recipe.projectHookRun',
   RUN_RECIPE_RUNS_FOR_SLOT: 'run.recipeRunsForSlot',
   RUN_RECIPE_RUNS_FOR_RUN: 'run.recipeRunsForRun',
-  // Runner model catalogs and the operator's visible defaults.
+  // Runner model catalogs & visible defaults
   RUNNER_MODEL_CATALOG: 'runner.modelCatalog',
   RUNNER_VISIBLE_MODELS_GET: 'runner.visibleModels.get',
   RUNNER_VISIBLE_MODELS_SET: 'runner.visibleModels.set',
-  // Shared Drops hub for live HTML boards, markdown, links, and copy-ready snippets.
+  // Shared Drops hub & Unified Sessions Workbench (ADR-080 Part A)
   DROP_PUSH: 'drop.push',
   DROP_LIST: 'drop.list',
   PACKS_AUTO_UPDATE_STATUS: 'packs.autoUpdate.status',
+  WORKBENCH_LIST: 'workbench.list',
+  WORKBENCH_GET: 'workbench.get',
 } as const;

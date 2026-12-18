@@ -151,6 +151,8 @@ export interface RouteRunMethodContext {
   callerConnected: () => boolean;
   authorizeEvidenceAttestation?: (action?: string) => EvidenceAttestationApprover;
   authorizeVisualClaimReview?: import('../methods/run/claim-reviews.js').VisualClaimReviewDependencies['authorizeVisualClaimReview'];
+  /** ADR-080 Part A: Verified native session origin from `withRunSessionAttribution`. */
+  verifiedRunOrigin?: import('@farmslot/protocol').RunOrigin;
 }
 
 export type RouteRunMethodResult = { handled: true; value: unknown } | { handled: false };
@@ -239,9 +241,9 @@ export async function routeRunMethod(
           );
         context.authorizeSourceSelections();
       }
-      // A live admin request may delegate static-review authorship.
       const options = {
         reviewDelegation: 'live' as const,
+        origin: context.verifiedRunOrigin,
         ...(selectsSources ? { beforeCreate: context.authorizeSourceSelections } : {}),
       };
       if (method === Methods.RUN_CREATE_NATIVE) {

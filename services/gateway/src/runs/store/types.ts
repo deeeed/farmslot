@@ -11,6 +11,7 @@ import type {
   RunArtifactBundleRef,
   RunCreateParams,
   RunLane,
+  RunOrigin,
   RunSkillsSourceOverride,
   RunStatus,
 } from '@farmslot/protocol';
@@ -48,6 +49,8 @@ export interface RunRecordOptions {
   directReviewPublication?: DirectReviewPublication;
   /** Resolved per-run local Skills source override (validated in planRunCreation). */
   skillsSourceOverride?: RunSkillsSourceOverride;
+  /** ADR-080 Part A: Gateway-verified origin native session stamped once at run.create. */
+  origin?: RunOrigin;
 }
 
 export interface RunRecordBuildOptions extends RunRecordOptions {
