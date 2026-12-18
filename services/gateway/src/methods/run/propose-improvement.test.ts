@@ -4,10 +4,16 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { after, afterEach, beforeEach } from 'node:test';
 
-import type { ImprovementDiffPayload, Run } from '@farmslot/protocol';
+import type { ImprovementDiffPayload, LearningsDraftPayload, Run } from '@farmslot/protocol';
+import { invalidateProjectVarsCache } from '@farmslot/slot-config';
 
+import { farmslotRoot } from '../../fleet/state.js';
+import { readFeedbackLedger } from '../../intelligence/feedback-ledger.js';
 import { installCurationFixture } from '../../intelligence/learning-curation.test-support.js';
-import { __setLearningsClassifierForTest } from '../../intelligence/learnings-router.js';
+import {
+  __setAntipatternDrafterForTest,
+  __setLearningsClassifierForTest,
+} from '../../intelligence/learnings-router.js';
 import { retainRunFixture } from '../../run-engine/test-fixtures.js';
 import { createRun, deleteRun, getRun, runRecordPath, updateRun } from '../../runs/store.js';
 
@@ -565,5 +571,90 @@ test('a legacy pre-v1 file in a v1 family still goes through the classifier', as
       `## Reviewer-driven delta (run ${family.leaf.slice(0, 8)})\n- workflow: Leaf delta needed a rebase step.`,
     ),
     content,
+  );
+});
+
+test("each v1 file is curated with its source run and that run's domain library", async (t) => {
+  const project = `.propose-improvement-test-${process.pid}`;
+  const projectDir = path.join(farmslotRoot(), 'projects', project);
+  mkdirSync(projectDir, { recursive: true });
+  const library = (name: string) => ({
+    repo: `git@example.com:org/${name}-rules.git`,
+    path: 'review/antipatterns.md',
+  });
+  writeFileSync(
+    path.join(projectDir, 'project.json'),
+    JSON.stringify({
+      name: project,
+      vars: {
+        knowledge_destination: {
+          by_domain: { checkout: library('checkout'), payments: library('payments') },
+        },
+      },
+    }),
+  );
+  invalidateProjectVarsCache(project);
+  const ledgerDir = mkdtempSync(path.join(tmpdir(), 'propose-family-ledger-'));
+  process.env.FARMSLOT_FEEDBACK_LEDGER = path.join(ledgerDir, 'ledger.json');
+  __setAntipatternDrafterForTest(async (entries) =>
+    entries.map((_entry, index) => ({
+      id: `family-lesson-${index + 1}`,
+      symptom: 'An amount reached the validator unchecked',
+      cause: 'The hook skipped the check',
+      action: 'Check the amount first',
+    })),
+  );
+  const lesson = (text: string) =>
+    [
+      '# Learnings v1',
+      '',
+      `- add: ${text}`,
+      '  evidence: example-app src/amount.ts:12',
+      '  examined: antipatterns.md#existing-rules',
+      '  confirmation: run 0123456789abcdef artifacts/review-result.json:1',
+    ].join('\n');
+  const family = createLearningsFamily([
+    lesson('Checkout amounts skip the validator.'),
+    '',
+    lesson('Payment amounts skip the validator.'),
+  ]);
+  // A follow-up does not inherit its root's domain.
+  updateRun(family.root, { project, domain: 'checkout' });
+  updateRun(family.middle, { project });
+  updateRun(family.leaf, { project, domain: 'payments' });
+  t.after(async () => {
+    delete process.env.FARMSLOT_FEEDBACK_LEDGER;
+    __setAntipatternDrafterForTest(null);
+    await family.cleanup();
+    rmSync(projectDir, { recursive: true, force: true });
+    invalidateProjectVarsCache(project);
+    rmSync(ledgerDir, { recursive: true, force: true });
+  });
+
+  const { classified, card } = await analyzeFamilyLeaf(family.leaf);
+
+  assert.deepEqual(classified, []);
+  const receipts = (await readFeedbackLedger()).curations ?? [];
+  assert.deepEqual(
+    receipts.map((row) => [row.runId, row.destination, row.outcome]),
+    [
+      [family.root, 'git@example.com:org/checkout-rules.git:review/antipatterns.md', 'keep'],
+      [family.leaf, 'git@example.com:org/payments-rules.git:review/antipatterns.md', 'keep'],
+    ],
+  );
+  const payload = card?.payload as LearningsDraftPayload | undefined;
+  assert.equal(payload?.destination?.repo, 'git@example.com:org/checkout-rules.git');
+  assert.deepEqual(
+    payload?.drafts.map((draft) => [draft.targetRepo, draft.sourceEntry.split('\n')[0]]),
+    [['git@example.com:org/checkout-rules.git', '- add: Checkout amounts skip the validator.']],
+  );
+  assert.deepEqual(
+    payload?.holds.map((hold) => [hold.entry.split('\n')[0], hold.reason]),
+    [
+      [
+        '- add: Payment amounts skip the validator.',
+        "Drafted for git@example.com:org/payments-rules.git review/antipatterns.md, not this card's library; land it there",
+      ],
+    ],
   );
 });

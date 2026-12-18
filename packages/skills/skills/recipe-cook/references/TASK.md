@@ -137,12 +137,12 @@ Mark the terminal state only after step 15 is evaluated.
 - **Blocked**:
   - a concrete environment/runtime/tooling blocker prevented required validation
   - or a proof target remains `UNRESOLVED` because a required live/runtime dependency was unavailable
-  - command: `./mark blocked --reason "<concrete blocker>" --mark-last`
+  - command: `./mark blocked --reason "<concrete blocker>"`
 
 - **Failed**:
   - a required validation actually ran and failed
   - or the recipe/proof contradicts the PR claim
-  - command: `./mark blocked --reason "failed: <concrete failure>" --mark-last` (`mark` has no failure command; a failed run is never marked `complete`)
+  - command: `./mark blocked --reason "failed: <concrete failure>"` (`mark` has no failure command; a failed run is never marked `complete`)
     In particular: if live validation proves a regression or contradiction, this is `failed`, not `complete`.
 
 ## Failure Conditions

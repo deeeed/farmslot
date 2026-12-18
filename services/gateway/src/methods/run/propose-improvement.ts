@@ -41,7 +41,7 @@ async function readRunLearnings(run: Run): Promise<string> {
 
 /** One run's learnings file, or the family's reviewer summary, with its source run. */
 interface LearningsSegment {
-  runId: string;
+  source: Run;
   /** Family attribution heading; null for a run without a family. */
   heading: string | null;
   text: string;
@@ -56,7 +56,7 @@ interface LearningsSegment {
 async function composeFamilyLearnings(run: Run): Promise<LearningsSegment[]> {
   const ownLearnings = (await readRunLearnings(run)).trim();
   const own = (heading: string | null) =>
-    ownLearnings ? [{ runId: run.id, heading, text: ownLearnings }] : [];
+    ownLearnings ? [{ source: run, heading, text: ownLearnings }] : [];
 
   if (!run.parentRunId) return own(null);
 
@@ -100,10 +100,9 @@ async function composeFamilyLearnings(run: Run): Promise<LearningsSegment[]> {
 
   const segments: LearningsSegment[] = [];
   if (rootLearnings) {
-    const rootId = family.rootRun.id;
     segments.push({
-      runId: rootId,
-      heading: `Original fix-bug learnings (run ${rootId.slice(0, 8)})`,
+      source: family.rootRun,
+      heading: `Original fix-bug learnings (run ${family.rootRun.id.slice(0, 8)})`,
       text: rootLearnings,
     });
   }
@@ -111,7 +110,7 @@ async function composeFamilyLearnings(run: Run): Promise<LearningsSegment[]> {
     const interLearnings = interLearningsList[i];
     if (interLearnings) {
       segments.push({
-        runId: inter.id,
+        source: inter,
         heading: `Earlier reviewer round (run ${inter.id.slice(0, 8)})`,
         text: interLearnings,
       });
@@ -122,7 +121,7 @@ async function composeFamilyLearnings(run: Run): Promise<LearningsSegment[]> {
     const paths = triage.actionablePaths ?? [];
     const pathsLine = paths.length ? `\npaths: ${paths.join(', ')}` : '';
     segments.push({
-      runId: run.id,
+      source: run,
       heading: 'Reviewer comments summary',
       text: `total=${triage.total} real=${triage.real} fixed=${triage.fixed}${pathsLine}`,
     });
@@ -134,26 +133,25 @@ const withHeading = (heading: string | null, text: string) =>
   heading ? `## ${heading}\n${text}` : text;
 
 /**
- * Routes each Learnings v1 file on its own, attributed to its source run, and
- * every legacy file (plus the reviewer summary) together as one composed blob
- * exactly as before. A family with no v1 file routes identically to the old
- * single composed string.
+ * Routes each Learnings v1 file on its own with its source run's id and domain,
+ * and every legacy file (plus the reviewer summary) together as one composed
+ * blob for the analyzed run exactly as before. A family with no v1 file routes
+ * identically to the old single composed string.
  */
 async function routeFamilyLearnings(
   router: typeof import('../../intelligence/learnings-router.js'),
   run: Run,
-  runId: string,
   segments: LearningsSegment[],
 ): Promise<RoutedLearnings> {
-  const units: { runId: string; heading: string | null; parts: string[] }[] = [];
+  const units: { source: Run; heading: string | null; parts: string[] }[] = [];
   let legacy: string[] | null = null;
   for (const segment of segments) {
     if (parseLearnings(segment.text).version === 1) {
-      units.push({ runId: segment.runId, heading: segment.heading, parts: [segment.text] });
+      units.push({ source: segment.source, heading: segment.heading, parts: [segment.text] });
     } else {
       if (!legacy) {
         legacy = [];
-        units.push({ runId, heading: null, parts: legacy });
+        units.push({ source: run, heading: null, parts: legacy });
       }
       legacy.push(withHeading(segment.heading, segment.text));
     }
@@ -168,20 +166,33 @@ async function routeFamilyLearnings(
     systemContent: null,
     destination: null,
   };
+  let anyDestination: RoutedLearnings['destination'] = null;
   // Sequential: each routing call appends curation receipts to the shared ledger.
   for (const unit of units) {
     const routed = await router.routeLearnings(run.project, unit.parts.join('\n\n'), {
-      runId: unit.runId,
-      domain: run.domain,
+      runId: unit.source.id,
+      domain: unit.source.domain,
     });
     for (const bucket of ['system', 'domain', 'unclassified'] as const)
       merged.buckets[bucket].push(...routed.buckets[bucket]);
-    merged.drafts.push(...routed.drafts);
     merged.holds.push(...routed.holds);
     drops.push(...(routed.drops ?? []));
-    merged.destination ??= routed.destination;
+    anyDestination ??= routed.destination;
+    // One card lands in one library: drafts an ancestor of another domain made
+    // for a different library stay visible as holds naming that library.
+    if (routed.drafts.length) merged.destination ??= routed.destination;
+    const key = (d: RoutedLearnings['destination']) => d && router.knowledgeDestinationKey(d);
+    if (key(routed.destination) === key(merged.destination)) merged.drafts.push(...routed.drafts);
+    else
+      merged.holds.push(
+        ...routed.drafts.map((draft) => ({
+          entry: draft.sourceEntry,
+          reason: `Drafted for ${draft.targetRepo ?? 'another library'} ${draft.targetPath}, not this card's library; land it there`,
+        })),
+      );
     if (routed.systemContent) system.push(withHeading(unit.heading, routed.systemContent));
   }
+  merged.destination ??= anyDestination;
   merged.systemContent = system.length ? system.join('\n\n') : null;
   return merged;
 }
@@ -221,7 +232,7 @@ async function routeThenAnalyze(
 ): Promise<void> {
   const router = await import('../../intelligence/learnings-router.js');
   const engine = await import('../../intelligence/improvement-engine.js');
-  const routed = await routeFamilyLearnings(router, run, runId, segments);
+  const routed = await routeFamilyLearnings(router, run, segments);
   let emissionError: string | null = null;
   try {
     await router.emitLearningsDraftDecision(runId, routed, {
@@ -456,7 +467,7 @@ export async function runProposeImprovement(
         ? routeThenAnalyze(
             params.runId,
             existing,
-            [{ runId: params.runId, heading: null, text: learningsContent }],
+            [{ source: existing, heading: null, text: learningsContent }],
             placeholderId,
             fn,
             params.rationale,
