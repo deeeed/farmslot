@@ -1,4 +1,5 @@
 import { css, html, nothing, type TemplateResult, unsafeCSS } from 'lit';
+import { Directive, directive, type Part, PartType } from 'lit/directive.js';
 
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { copyTextToClipboard } from '../../utils/clipboard.js';
@@ -195,6 +196,68 @@ export const markdownDocumentStyles = css`
   }
 `;
 
+export interface MarkdownCodeBlockElement {
+  setAttribute(name: string, value: string): void;
+  querySelector(selector: string): { setAttribute(name: string, value: string): void } | null;
+}
+
+export interface MarkdownWrapContainer {
+  querySelectorAll(selector: string): Iterable<MarkdownCodeBlockElement>;
+}
+
+const wrapStateByContainer = new WeakMap<
+  MarkdownWrapContainer,
+  { markdown: string; unwrapped: Set<number> }
+>();
+
+/** Records a reader's Wrap toggle for the `index`-th `.cm-code` block in `container`. */
+export function recordMarkdownCodeWrap(
+  container: MarkdownWrapContainer,
+  index: number,
+  wrapped: boolean,
+): void {
+  const state = wrapStateByContainer.get(container);
+  if (!state || index < 0) return;
+  if (wrapped) state.unwrapped.delete(index);
+  else state.unwrapped.add(index);
+}
+
+/**
+ * Syncs per-block Wrap state for a rendered markdown container: resets when `markdown` changes,
+ * otherwise re-applies reader-unwrapped blocks after `.innerHTML` refreshes (e.g. when a syntax
+ * highlighter grammar finishes loading).
+ */
+export function applyPreservedMarkdownWrap(
+  container: MarkdownWrapContainer,
+  markdown: string,
+): void {
+  const existing = wrapStateByContainer.get(container);
+  if (!existing || existing.markdown !== markdown) {
+    wrapStateByContainer.set(container, { markdown, unwrapped: new Set() });
+    return;
+  }
+  if (!existing.unwrapped.size) return;
+  let index = 0;
+  for (const block of container.querySelectorAll('.cm-code')) {
+    if (existing.unwrapped.has(index)) {
+      block.setAttribute('data-wrap', 'false');
+      block.querySelector('[data-code-action="wrap"]')?.setAttribute('aria-pressed', 'false');
+    }
+    index++;
+  }
+}
+
+class PreserveMarkdownWrap extends Directive {
+  render(_markdown: string) {
+    return nothing;
+  }
+  update(part: Part, [markdown]: [string]) {
+    if (part.type === PartType.ELEMENT) applyPreservedMarkdownWrap(part.element, markdown);
+    return nothing;
+  }
+}
+const preserveMarkdownWrap = directive(PreserveMarkdownWrap);
+
 /**
  * Code block buttons (`data-code-action`) live in rendered markdown, so one delegated listener
  * serves them: `wrap` flips the block's `data-wrap`, `copy` writes the block's code.
@@ -208,6 +271,11 @@ export function onMarkdownDocumentClick(event: MouseEvent): void {
     const wrap = block.dataset.wrap !== 'true';
     block.dataset.wrap = String(wrap);
     action.setAttribute('aria-pressed', String(wrap));
+    const container = block.closest('.md-doc-rendered');
+    if (container) {
+      const index = [...container.querySelectorAll('.cm-code')].indexOf(block);
+      recordMarkdownCodeWrap(container, index, wrap);
+    }
     return;
   }
   if (action.dataset.codeAction !== 'copy') return;
@@ -250,6 +318,7 @@ export function renderMarkdownDocumentBody(options: MarkdownDocumentBodyOptions)
     ?hidden=${options.hidden ?? false}
     @click=${onMarkdownDocumentClick}
     .innerHTML=${renderedHtml(options.markdown)}
+    ${preserveMarkdownWrap(options.markdown)}
   ></div>`;
 }
 

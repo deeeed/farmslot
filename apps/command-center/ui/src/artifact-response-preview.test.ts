@@ -104,7 +104,9 @@ test('an oversized streamed preview cancels the reader at MAX_PREVIEW_BYTES', as
     /too large/,
   );
   assert.equal(cancelled, true);
+});
 
+test('isFormattedMarkdownDrop aligns with MAX_PREVIEW_BYTES', () => {
   const md = (byteLength: number) => ({
     artifact: {
       contentType: 'text/markdown' as const,
