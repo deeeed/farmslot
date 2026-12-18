@@ -223,6 +223,14 @@ test('qa-input writes effective scrubbed commits into TASK.md and inputs/qa.json
             head: baseFixture.source.headSha,
           },
         },
+        input_fields: [
+          {
+            path: 'scope.head',
+            title: 'Head',
+            type: 'select',
+            options: [{ value: baseFixture.source.headSha, title: 'Implementation' }],
+          },
+        ],
       },
       inputs: {
         scope: {

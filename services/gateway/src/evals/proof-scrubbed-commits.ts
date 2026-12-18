@@ -131,9 +131,9 @@ function scrubQaInputValue(value: QaInput, source: EvalProofSource): QaInput {
   if (typeof value === 'string') return scrubCommitRefString(value, source);
   if (Array.isArray(value)) return value.map((item) => scrubQaInputValue(item, source));
   if (value !== null && typeof value === 'object') {
-    const out: { [key: string]: QaInput } = {};
-    for (const [k, v] of Object.entries(value)) out[k] = scrubQaInputValue(v, source);
-    return out;
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [k, scrubQaInputValue(v, source)]),
+    );
   }
   return value;
 }
@@ -142,23 +142,39 @@ function scrubQaInputsMap(
   inputs: Record<string, QaInput>,
   source: EvalProofSource,
 ): Record<string, QaInput> {
-  const out: Record<string, QaInput> = {};
-  for (const [k, v] of Object.entries(inputs)) out[k] = scrubQaInputValue(v, source);
-  return out;
+  return Object.fromEntries(
+    Object.entries(inputs).map(([k, v]) => [k, scrubQaInputValue(v, source)]),
+  );
 }
 
-/** Replace raw proof commit SHAs in admitted QA profile defaults and inputs with their scrubbed commits. */
+/** Replace raw proof commit SHAs in admitted QA profile defaults, select options, and inputs with scrubbed commits. */
 export function workerQaSelection(
   qa: QaProfileSelection,
   proof: EvalProofInput | undefined,
 ): QaProfileSelection {
   if (!proof?.source.scrubbedBaseSha || !proof.source.scrubbedHeadSha) return qa;
+  const { source } = proof;
   return {
     profile: {
       ...qa.profile,
-      ...(qa.profile.inputs ? { inputs: scrubQaInputsMap(qa.profile.inputs, proof.source) } : {}),
+      ...(qa.profile.inputs ? { inputs: scrubQaInputsMap(qa.profile.inputs, source) } : {}),
+      ...(qa.profile.input_fields
+        ? {
+            input_fields: qa.profile.input_fields.map((field) =>
+              field.options
+                ? {
+                    ...field,
+                    options: field.options.map((opt) => ({
+                      ...opt,
+                      value: scrubCommitRefString(opt.value, source),
+                    })),
+                  }
+                : field,
+            ),
+          }
+        : {}),
     },
-    inputs: scrubQaInputsMap(qa.inputs, proof.source),
+    inputs: scrubQaInputsMap(qa.inputs, source),
   };
 }
 

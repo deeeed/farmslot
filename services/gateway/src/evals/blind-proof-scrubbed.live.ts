@@ -265,10 +265,14 @@ test('scrubbed restore preserves dirty tracked edits in capsule and returns igno
   git('commit', '-qm', 'ignore local-note and add orig-only on original head');
   const origBase = git('rev-parse', 'HEAD');
   rmSync(path.join(repo, 'orig-only.txt'));
+  writeFileSync(
+    path.join(repo, '.gitignore'),
+    'tasks/\n.runtime/\nlocal-note.txt\norig-only.txt\n',
+  );
   writeFileSync(path.join(repo, 'local-note.txt'), 'tracked-by-proof-head\n');
   git('add', '-A');
   git('add', '-f', 'local-note.txt');
-  git('commit', '-qm', 'proof head tracks local-note and removes orig-only');
+  git('commit', '-qm', 'proof head tracks local-note and ignores orig-only');
   const realHead = git('rev-parse', 'HEAD');
   const baseTreeSha = git('rev-parse', `${origBase}^{tree}`);
   const headTreeSha = git('rev-parse', `${realHead}^{tree}`);

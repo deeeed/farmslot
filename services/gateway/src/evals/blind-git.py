@@ -2052,17 +2052,26 @@ def restore_locked(spec):
                     repo, 'ls-tree', '-r', '--name-only', '-z', state['originalHead'], git_dir=original_git,
                 ).stdout.split(b'\0') if p
             }
-            original_ancestors = {parent for tracked in original_tracked for parent in parent_paths(tracked)}
-            untracked = [
+            proof_tracked = {
                 os.fsdecode(p) for p in git(
-                    repo, 'ls-files', '-z', '--others', '--exclude-standard',
+                    repo, 'ls-tree', '-r', '--name-only', '-z', head,
                 ).stdout.split(b'\0') if p
-            ]
-            colliding_untracked = [
-                rel for rel in untracked
-                if rel in original_tracked or rel in original_ancestors
-                or any(parent in original_tracked for parent in parent_paths(rel))
-            ]
+            }
+            colliding = set()
+            for rel in sorted(original_tracked - proof_tracked):
+                target = repo / rel
+                if os.path.lexists(target):
+                    if target.is_dir() and not target.is_symlink():
+                        for entry in sorted(target.rglob('*')):
+                            if entry.is_symlink() or not entry.is_dir():
+                                colliding.add(os.fsdecode(entry.relative_to(repo)))
+                    else:
+                        colliding.add(rel)
+                for parent in parent_paths(rel):
+                    ancestor = repo / parent
+                    if os.path.lexists(ancestor) and (ancestor.is_symlink() or not ancestor.is_dir()):
+                        colliding.add(parent)
+            colliding_untracked = sorted(colliding)
             if head != scrubbed['scrubbedHeadSha'] or staged_dirty or unstaged_dirty or colliding_untracked:
                 # Preserve unexpected worker edits/commits and colliding untracked files without polluting original .git.
                 dirty_dir = capsule / 'proof-dirty-work'
