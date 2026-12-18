@@ -1,7 +1,8 @@
 const fs = require('node:fs');
+const { createRequire } = require('node:module');
 const path = require('node:path');
 
-const { atomicWrite, readJson } = require('./mark-io.cjs');
+const { readJson } = require('./mark-io.cjs');
 
 // Acceptance-criteria ledger (ADR-060; contract in docs/reference/agent-runtime.md
 // and docs/reference/task-directory-contract.md).
@@ -42,10 +43,35 @@ class AcceptanceRefusal extends Error {
   }
 }
 
+let writer;
+
 /**
- * `AC-<N>` for a criterion's position in the handoff array.
- * @param {number} index 0-based position in inputs/handoff.json task.acceptanceCriteria.
+ * The one task-ledger writer lives in @farmslot/recipe-runner beside the engine sync
+ * that also uses it, resolved through the declared @farmslot/adapter-sdk dependency.
+ * It loads on the first write, so the read paths here (`ac list`, `./mark`) still
+ * run on @farmslot/protocol alone.
  */
+function write(name, args) {
+  writer ??= createRequire(require.resolve('@farmslot/adapter-sdk'))(
+    '@farmslot/recipe-runner/task-acceptance-ledger',
+  );
+  try {
+    return writer[name](...args);
+  } catch (err) {
+    if (!(err instanceof writer.TaskAcceptanceRefusal)) throw err;
+    throw new AcceptanceRefusal(err.message, err.code);
+  }
+}
+
+/** Write a valid schema-2 engine ledger; schema-1 ledgers are retained display only. */
+const writeAcceptanceLedger = (...args) => write('writeAcceptanceLedger', args);
+/** Transfer one engine execution with task-relative evidence (a QA task merges by claim id). */
+const setDerivedClaims = (...args) => write('setDerivedClaims', args);
+/** Transport one execution's engine claims (`claimsPath`) with evidence led by its trace. */
+const transferEngineClaims = (...args) => write('transferEngineClaims', args);
+/** The retained package directory a task row came from, or null. */
+const rowPackageDir = (...args) => write('rowPackageDir', args);
+
 function isRecord(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
@@ -145,166 +171,6 @@ function readAcceptanceLedger(taskDir) {
   } catch (err) {
     throw new AcceptanceRefusal(`${ACCEPTANCE_STATUS_ARTIFACT}: invalid JSON (${err.message})`);
   }
-}
-
-function writeAcceptanceLedger(taskDir, ledger) {
-  if (ledger?.schemaVersion !== 2) {
-    throw new AcceptanceRefusal(
-      'Only schema-2 engine claims may be written; schema-1 ledgers are retained display only.',
-    );
-  }
-  const issues = validateAcceptanceStatusLedger(ledger);
-  if (issues.length > 0) {
-    throw new AcceptanceRefusal(
-      `refusing to write an invalid ${ACCEPTANCE_STATUS_ARTIFACT}:\n- ${issues.join('\n- ')}`,
-    );
-  }
-  atomicWrite(ledgerPath(taskDir), `${JSON.stringify(ledger, null, 2)}\n`, 0o644);
-}
-
-/** Task-dir relative evidence path, refused when it escapes the dir or is missing. */
-function assertEvidencePath(taskDir, rawPath) {
-  const normalized = rawPath.replace(/\\/g, '/').replace(/^\.\/+/, '');
-  if (!normalized || path.posix.isAbsolute(normalized) || path.isAbsolute(rawPath)) {
-    throw new AcceptanceRefusal(`evidence path must be relative to the task dir: ${rawPath}`);
-  }
-  if (normalized.split('/').some((segment) => segment === '..')) {
-    throw new AcceptanceRefusal(`evidence path must stay inside the task dir: ${rawPath}`);
-  }
-  if (!fs.existsSync(path.join(taskDir, normalized))) {
-    throw new AcceptanceRefusal(`evidence path does not exist: ${normalized}`);
-  }
-  return normalized;
-}
-
-/**
- * Transfer one engine-owned execution. Never aggregate sibling attempts of one
- * recipe. A QA task records one package per case, so its ledger merges instead:
- * see `mergeCaseClaims`.
- */
-function setDerivedClaims(taskDir, claims) {
-  if (claims.schemaVersion !== 2) throw new AcceptanceRefusal('Derived claims require schema 2.');
-  const handoff = readJson(path.join(taskDir, HANDOFF_INPUT));
-  const registered = criteriaFromHandoff(handoff, taskDir);
-  const inherited = inheritedCriterionIdsForTask(taskDir, registered);
-  for (const criterion of registered) {
-    const claim = claims.criteria.find((entry) => entry.id === criterion.id);
-    if (!claim && inherited.has(criterion.id)) continue;
-    if (
-      !claim ||
-      claim.text !== criterion.text ||
-      (criterion.proofMode && claim.proofMode !== criterion.proofMode)
-    )
-      throw new AcceptanceRefusal(
-        `Engine claim ${criterion.id} does not match the registered task.`,
-      );
-  }
-  for (const claim of claims.criteria) {
-    if (
-      ACCEPTANCE_CRITERION_ID_PATTERN.test(claim.id) &&
-      !registered.some((entry) => entry.id === claim.id)
-    )
-      throw new AcceptanceRefusal(`Unknown task claim ${claim.id}.`);
-    for (const file of claim.evidence) assertEvidencePath(taskDir, file);
-  }
-  const ledger = handoff.flow === 'qa' ? mergeCaseClaims(taskDir, registered, claims) : claims;
-  writeAcceptanceLedger(taskDir, ledger);
-  return ledger;
-}
-
-/** The task-dir relative path of an existing file inside the task, or null. */
-function taskRelative(realTask, file) {
-  if (!fs.existsSync(file)) return null;
-  const relative = path.relative(realTask, fs.realpathSync(file));
-  if (
-    !relative ||
-    relative === '..' ||
-    relative.startsWith(`..${path.sep}`) ||
-    path.isAbsolute(relative)
-  )
-    return null;
-  return relative.split(path.sep).join('/');
-}
-
-/**
- * Transport one execution's engine claims (`claimsPath`) with task-relative
- * evidence led by its trace. A repair passes the engine-selected rows; retained
- * rows keep their original verdicts.
- */
-function transferEngineClaims(taskDir, claimsPath, tracePath, selectedClaims) {
-  const claims = JSON.parse(fs.readFileSync(claimsPath, 'utf8'));
-  const root = path.dirname(claimsPath);
-  const realTask = fs.realpathSync(taskDir);
-  const criteria = (selectedClaims ?? claims.criteria).map((claim) => ({
-    ...claim,
-    evidence: [...new Set([tracePath, ...claim.evidence.map((file) => path.resolve(root, file))])]
-      .map((file) => taskRelative(realTask, file))
-      .filter((file) => file !== null),
-  }));
-  setDerivedClaims(taskDir, { ...claims, criteria });
-  return criteria;
-}
-
-/**
- * The retained package a task row came from: the directory of its transported
- * trace whose engine claims still name the row's execution, or null.
- */
-function rowPackageDir(taskDir, row, execution) {
-  for (const file of row.evidence ?? []) {
-    if (path.posix.basename(file) !== 'trace.json') continue;
-    const dir = path.join(taskDir, path.posix.dirname(file));
-    let claims;
-    try {
-      claims = JSON.parse(fs.readFileSync(path.join(dir, 'acceptance-status.json'), 'utf8'));
-    } catch (err) {
-      // A directory without readable engine claims is not a package of this row.
-      if (err.code === 'ENOENT' || err instanceof SyntaxError) continue;
-      throw err;
-    }
-    if (isRecord(claims) && claims.recipeRunId === execution) return dir;
-  }
-  return null;
-}
-
-/**
- * One QA ledger keyed by claim id. A row the new execution addresses (a selected
- * node proves it) replaces the stored row; every other stored row keeps the case
- * execution it came from. Each row names its execution, so the gate can bind it
- * to that case's package.
- */
-function mergeCaseClaims(taskDir, registered, claims) {
-  let stored;
-  try {
-    stored = readAcceptanceLedger(taskDir);
-  } catch (err) {
-    // An unreadable stored ledger holds no row to keep; this execution replaces it.
-    if (!(err instanceof AcceptanceRefusal)) throw err;
-    stored = null;
-  }
-  const kept = new Map();
-  if (stored?.schemaVersion === 2 && validateAcceptanceStatusLedger(stored).length === 0) {
-    for (const row of stored.criteria) {
-      const registration = registered.find(({ id }) => id === row.id);
-      if (ACCEPTANCE_CRITERION_ID_PATTERN.test(row.id) && registration?.text !== row.text) continue;
-      const execution = acceptanceRowExecution(stored, row);
-      // A row whose evidence is gone, or whose case directory now holds another
-      // execution, has nothing left to bind; the new row stands.
-      if (
-        !row.evidence.every((file) => fs.existsSync(path.join(taskDir, file))) ||
-        !rowPackageDir(taskDir, row, execution)
-      )
-        continue;
-      kept.set(row.id, { ...row, recipeRunId: execution });
-    }
-  }
-  const criteria = claims.criteria.map((row) =>
-    row.recipeNodes.length === 0 && kept.has(row.id)
-      ? kept.get(row.id)
-      : { ...row, recipeRunId: claims.recipeRunId },
-  );
-  const ids = new Set(criteria.map(({ id }) => id));
-  for (const row of kept.values()) if (!ids.has(row.id)) criteria.push(row);
-  return { ...claims, criteria };
 }
 
 /** Every handoff criterion with its current verdict, or null when unrecorded. */

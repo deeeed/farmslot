@@ -28,6 +28,11 @@
       "import": "./dist/core/runner.js",
       "default": "./dist/core/runner.js"
     },
+    "./task-acceptance-ledger": {
+      "types": "./dist/core/task-acceptance-ledger.d.ts",
+      "import": "./dist/core/task-acceptance-ledger.js",
+      "default": "./dist/core/task-acceptance-ledger.js"
+    },
     "./types": {
       "types": "./dist/core/types.d.ts",
       "import": "./dist/core/types.js",

@@ -2,20 +2,14 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import {
-  type AcceptanceCriterionRef,
-  type AcceptanceProofMode,
-  type AcceptanceRegistration,
-  type AcceptanceStatusLedger,
-  isRecord,
-  type RecipeClaimEvidence,
-  type RecipeClaimLedger,
-  validateAcceptanceStatusLedger,
-} from '@farmslot/protocol';
+import type { RecipeClaimEvidence, RecipeClaimLedger } from '@farmslot/protocol';
 
-/** Refusal matching `AcceptanceRefusal` in `@farmslot/agent-runtime/scripts/acceptance-ledger.cjs`. */
+/** A refused ledger command: the message is worker-facing, `code` is the CLI exit code. */
 export class TaskAcceptanceRefusal extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly code = 1,
+  ) {
     super(message);
     this.name = 'TaskAcceptanceRefusal';
   }
@@ -34,6 +28,11 @@ export function assertEvidencePath(taskDir: string, rawPath: string): string {
     throw new TaskAcceptanceRefusal(`evidence path does not exist: ${normalized}`);
   }
   return normalized;
+}
+
+/** Local so the worker-script load path never pulls the protocol root index. */
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 export function isEnoentError(error: unknown): boolean {
@@ -65,20 +64,6 @@ export function resolvePathIfExists(target: string): string {
     current = parent;
   }
   return path.join(fs.realpathSync(current), ...tail);
-}
-
-export function parseCriterionRefs(items: readonly unknown[]): AcceptanceCriterionRef[] {
-  const refs: AcceptanceCriterionRef[] = [];
-  for (const item of items) {
-    if (!isRecord(item) || typeof item.id !== 'string' || typeof item.text !== 'string') continue;
-    const proofMode = parseProofMode(item.proofMode);
-    refs.push({ id: item.id, text: item.text, ...(proofMode ? { proofMode } : {}) });
-  }
-  return refs;
-}
-
-function parseProofMode(value: unknown): AcceptanceProofMode | undefined {
-  return value === 'visual' || value === 'state' || value === 'review' ? value : undefined;
 }
 
 export function isRecipeClaimEvidence(
@@ -120,49 +105,6 @@ export function parseClaimLedger(value: unknown): RecipeClaimLedger {
   return value;
 }
 
-export function parseStoredLedger(value: unknown): AcceptanceStatusLedger | null {
-  if (
-    !isRecord(value) ||
-    (value.schemaVersion !== 1 && value.schemaVersion !== 2) ||
-    !Array.isArray(value.criteria)
-  ) {
-    return null;
-  }
-  return validateAcceptanceStatusLedger(value).length === 0 && isRecipeClaimLedger(value)
-    ? value
-    : null;
-}
-
-export function parseAcceptanceRegistration(value: unknown): AcceptanceRegistration | undefined {
-  if (!isRecord(value)) return undefined;
-  if (
-    value.schemaVersion !== 1 ||
-    typeof value.runId !== 'string' ||
-    typeof value.revision !== 'number' ||
-    !Array.isArray(value.original) ||
-    !Array.isArray(value.derived) ||
-    !Array.isArray(value.units)
-  ) {
-    return undefined;
-  }
-  const intake = isRecord(value.intake) ? value.intake : undefined;
-  return {
-    schemaVersion: 1,
-    runId: value.runId,
-    revision: value.revision,
-    intake: {
-      provider: 'github',
-      repository: typeof intake?.repository === 'string' ? intake.repository : '',
-      prNumber: typeof intake?.prNumber === 'number' ? intake.prNumber : 0,
-      headSha: typeof intake?.headSha === 'string' ? intake.headSha : '',
-      capturedAt: typeof intake?.capturedAt === 'string' ? intake.capturedAt : '',
-    },
-    original: value.original,
-    derived: value.derived,
-    units: value.units,
-  };
-}
-
 export function isValidInheritedReference(
   reference: Record<string, unknown>,
   handoff: Record<string, unknown>,
@@ -189,12 +131,6 @@ export function isValidInheritedReference(
 
 export function readJsonValue(filePath: string): unknown {
   const parsed: unknown = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-  return parsed;
-}
-
-export function readJsonObject(filePath: string): Record<string, unknown> {
-  const parsed = readJsonValue(filePath);
-  if (!isRecord(parsed)) throw new Error(`Expected JSON object in ${filePath}`);
   return parsed;
 }
 
