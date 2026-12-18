@@ -7,6 +7,9 @@ import { litText } from '../../testing/lit-text.js';
 
 const gatewayRequests: Array<{ method: string; params: unknown }> = [];
 let customRequestHandler: ((method: string, params: unknown) => Promise<unknown>) | null = null;
+const binaryListeners = new Set<(buf: ArrayBuffer) => void>();
+const eventListeners = new Map<string, Set<(payload: unknown) => void>>();
+const decodeCalls: Array<{ data: Uint8Array; timestampUs: number; keyFrame: boolean }> = [];
 
 mock.module('../../gateway-client.js', {
   namedExports: {
@@ -18,7 +21,16 @@ mock.module('../../gateway-client.js', {
         }
         return { ok: true, resourceIndex: 0 };
       },
-      onBinary: () => () => undefined,
+      onBinary: (cb: (buf: ArrayBuffer) => void) => {
+        binaryListeners.add(cb);
+        return () => binaryListeners.delete(cb);
+      },
+      subscribe: (event: string, cb: (payload: unknown) => void) => {
+        const set = eventListeners.get(event) ?? new Set();
+        set.add(cb);
+        eventListeners.set(event, set);
+        return () => set.delete(cb);
+      },
     },
   },
 });
@@ -29,13 +41,17 @@ mock.module('./h264-decoder.js', {
       static isSupported() {
         return true;
       }
-      decode() {}
+      stats = { decodedFrames: 0, droppedDeltas: 0, decoderErrors: 0, decoderConfigs: 0 };
+      decode(data: Uint8Array, timestampUs: number, keyFrame: boolean) {
+        decodeCalls.push({ data, timestampUs, keyFrame });
+      }
       close() {}
     },
   },
 });
 
 const { StreamFeed } = await import('./stream-feed.js');
+const { encodeStreamFrame } = await import('./binary-codec.js');
 
 function createStreamFeedFixture(overrides: Record<string, unknown> = {}) {
   const feed = Object.create(StreamFeed.prototype) as Record<string, unknown>;
@@ -46,6 +62,12 @@ function createStreamFeedFixture(overrides: Record<string, unknown> = {}) {
     resourceIndex: -1,
     mockSource: undefined,
     paused: false,
+    tier: 'grid',
+    _effectiveTier: null,
+    _protocolVersion: null,
+    _ttffMs: null,
+    _subscribeStartedAt: 0,
+    _unsubTierChanged: null,
     _width: 0,
     _height: 0,
     _fps: 0,
@@ -459,6 +481,95 @@ test('stream-feed renders headless notice and hides stale canvas even after prio
     assert.match(rendered, /Headless browser/);
     assert.match(rendered, /display:\s*none/);
     assert.doesNotMatch(rendered, /display:\s*block/);
+  } finally {
+    customRequestHandler = null;
+  }
+});
+
+test('stream-feed subscribes with protocolVersion 2 + tier, decodes only after the response, and tracks tier events', async () => {
+  gatewayRequests.length = 0;
+  decodeCalls.length = 0;
+  binaryListeners.clear();
+  eventListeners.clear();
+  let resolveSubscribe!: (value: unknown) => void;
+  customRequestHandler = (method) =>
+    method === Methods.STREAM_SUBSCRIBE
+      ? new Promise((resolve) => {
+          resolveSubscribe = resolve;
+        })
+      : Promise.resolve({ ok: true });
+  try {
+    const feed = createStreamFeedFixture({
+      tier: 'focus',
+      _startFpsCounter: () => undefined,
+      _setupResizeObserver: () => undefined,
+    });
+    (Reflect.get(feed, 'firstUpdated') as (this: unknown) => void).call(feed);
+    assert.deepEqual(gatewayRequests[0]!.params, {
+      slotId: 'slot-1',
+      platform: 'ios',
+      resourceId: 'ios-sim',
+      protocolVersion: 2,
+      tier: 'focus',
+    });
+
+    const keyframe = encodeStreamFrame({
+      keyFrame: true,
+      resourceIndex: 3,
+      width: 390,
+      height: 844,
+      timestampMs: 42,
+      payload: new Uint8Array([0, 0, 0, 1, 0x65]),
+    });
+    for (const listener of binaryListeners) listener(keyframe);
+    assert.equal(decodeCalls.length, 0, 'no decode before the response assigns resourceIndex');
+
+    resolveSubscribe({
+      ok: true,
+      resourceIndex: 3,
+      protocolVersion: 2,
+      requestedTier: 'focus',
+      effectiveTier: 'focus',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    for (const listener of binaryListeners) listener(keyframe);
+    assert.equal(decodeCalls.length, 1);
+    assert.equal(decodeCalls[0]!.timestampUs, 42_000, 'v1 ms offsets are fed as µs');
+
+    for (const listener of eventListeners.get('stream.tierChanged') ?? []) {
+      listener({
+        slotId: 'other',
+        resourceId: 'ios-sim',
+        requestedTier: 'focus',
+        effectiveTier: 'grid',
+      });
+      listener({
+        slotId: 'slot-1',
+        resourceId: 'ios-sim',
+        requestedTier: 'focus',
+        effectiveTier: 'grid',
+      });
+    }
+    const stats = Reflect.get(feed, 'streamStats') as Record<string, unknown>;
+    assert.deepEqual(Object.keys(stats).sort(), [
+      'decodedFrames',
+      'decoderConfigs',
+      'decoderErrors',
+      'droppedDeltas',
+      'effectiveTier',
+      'lastHeight',
+      'lastWidth',
+      'presentedFps',
+      'presentedFrames',
+      'protocolVersion',
+      'ttffMs',
+    ]);
+    assert.equal(stats.effectiveTier, 'grid');
+    assert.equal(stats.protocolVersion, 2);
+
+    (Reflect.get(feed, '_dispose') as (this: unknown) => void).call(feed);
+    assert.equal(binaryListeners.size, 0);
+    assert.equal(eventListeners.get('stream.tierChanged')?.size, 0);
   } finally {
     customRequestHandler = null;
   }

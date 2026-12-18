@@ -1,29 +1,174 @@
-import type { CaptureSink, RecordingSink, SinkStats, StreamSink } from './screen-types.js';
+// screen-sinks.ts — per-consumer frame emission for one capture source.
+// Stream sinks: 0xAE (v2) or 0xAF (v1) envelopes with Hop 2 backpressure (ADR-081 §3.4).
+// Recording sinks: every complete access unit from the first keyframe, written in order.
+
+import { encodeNodeFrame } from '@farmslot/capabilities/screen-frame';
+import { encodeNodeFrameV2, type ScreenStreamTier } from '@farmslot/protocol';
+
+import type {
+  CaptureSink,
+  FrameSource,
+  IdrRequestKind,
+  IdrThrottle,
+  ProbeSink,
+  RecordingSink,
+  SinkStats,
+  SourceFrame,
+  StreamSink,
+  StreamTransport,
+} from './screen-types.js';
+
+/** Hop 2 ceiling: above this many queued WS bytes a P-frame starts a drop-until-keyframe. */
+export const HOP2_MAX_BUFFERED_BYTES = 256 * 1024;
+/** Explicit IDR requests per source are merged into at most one per window. */
+export const IDR_EXPLICIT_WINDOW_MS = 100;
+/** Congestion-triggered IDR requests per source. */
+export const IDR_CONGESTION_WINDOW_MS = 1_000;
+export const RECORDING_MAX_QUEUE_BYTES = 4 * 1024 * 1024;
 
 export function createSinkStats(): SinkStats {
   return { frames: 0, bytes: 0, droppedFrames: 0 };
 }
 
-export function buildStreamSink(
-  key: string,
-  slotId: string,
-  onFrame: (frame: Buffer) => void,
-  frameKey = slotId,
-): StreamSink {
+export function buildStreamSink(params: {
+  key: string;
+  slotId: string;
+  frameKey: string;
+  wireVersion: 1 | 2;
+  requestedTier: ScreenStreamTier;
+  transport: StreamTransport;
+  targetSignature: string;
+}): StreamSink {
   return {
-    key,
+    ...params,
     sinkType: 'stream',
-    slotId,
-    frameKey,
-    onFrame,
+    seq: 0,
+    // A joining consumer never sees deltas that reference frames it never got.
+    awaitingKeyframe: true,
+    pendingDiscontinuity: false,
     stats: createSinkStats(),
   };
 }
 
-export function trackSinkFrame(sink: CaptureSink, bytes: number): void {
+function trackSinkFrame(sink: CaptureSink, bytes: number): void {
   sink.stats.frames += 1;
   sink.stats.bytes += bytes;
 }
+
+// --- IDR coalescing (per source) ---
+
+export function createIdrThrottle(): IdrThrottle {
+  return {
+    lastSentAtMs: Number.NEGATIVE_INFINITY,
+    lastCongestionAtMs: Number.NEGATIVE_INFINITY,
+    trailing: null,
+    trailingDueAtMs: 0,
+    trailingCongestion: false,
+  };
+}
+
+export function clearIdrThrottle(throttle: IdrThrottle): void {
+  if (throttle.trailing) clearTimeout(throttle.trailing);
+  throttle.trailing = null;
+  throttle.trailingCongestion = false;
+}
+
+/** Explicit requests: at most one per 100 ms. Congestion requests: at most one per 1000 ms.
+ *  A request inside its window is merged into one trailing request, never dropped, so a
+ *  consumer that is still awaiting a keyframe always gets one. */
+export function requestCoalescedIdr(
+  throttle: IdrThrottle,
+  kind: IdrRequestKind,
+  send: () => void,
+  nowMs = Date.now(),
+): void {
+  const congestion = kind === 'congestion';
+  const dueAtMs = Math.max(
+    throttle.lastSentAtMs + IDR_EXPLICIT_WINDOW_MS,
+    congestion ? throttle.lastCongestionAtMs + IDR_CONGESTION_WINDOW_MS : Number.NEGATIVE_INFINITY,
+  );
+  throttle.trailingCongestion ||= congestion;
+  if (throttle.trailing) {
+    if (throttle.trailingDueAtMs <= dueAtMs) return;
+    clearTimeout(throttle.trailing);
+    throttle.trailing = null;
+  }
+  const fire = (atMs: number) => {
+    throttle.trailing = null;
+    throttle.lastSentAtMs = atMs;
+    if (throttle.trailingCongestion) throttle.lastCongestionAtMs = atMs;
+    throttle.trailingCongestion = false;
+    send();
+  };
+  if (dueAtMs <= nowMs) {
+    fire(nowMs);
+    return;
+  }
+  throttle.trailingDueAtMs = dueAtMs;
+  throttle.trailing = setTimeout(() => fire(Date.now()), dueAtMs - nowMs);
+  throttle.trailing.unref?.();
+}
+
+// --- emission ---
+
+export function emitSourceFrame(
+  source: FrameSource,
+  sinks: Iterable<CaptureSink>,
+  frame: SourceFrame,
+): void {
+  for (const sink of sinks) {
+    if (sink.sinkType === 'stream') emitStreamFrame(source, sink, frame);
+    else if (sink.sinkType === 'probe') emitProbeFrame(sink, frame);
+    else writeRecordingFrame(sink, frame);
+  }
+}
+
+function emitProbeFrame(sink: ProbeSink, frame: SourceFrame): void {
+  sink.lastFrameAtMs = Date.now();
+  trackSinkFrame(sink, frame.payload.length);
+}
+
+/** Hop 2: a congested consumer drops deltas until a keyframe (flagged discontinuous) and
+ *  asks the source for a coalesced IDR. Healthy siblings are unaffected. */
+function emitStreamFrame(source: FrameSource, sink: StreamSink, frame: SourceFrame): void {
+  if (!frame.keyFrame) {
+    if (!sink.awaitingKeyframe && sink.transport.bufferedAmount() > HOP2_MAX_BUFFERED_BYTES) {
+      sink.awaitingKeyframe = true;
+      sink.pendingDiscontinuity = true;
+      source.requestIdr('congestion');
+    }
+    if (sink.awaitingKeyframe) {
+      sink.stats.droppedFrames += 1;
+      return;
+    }
+  }
+  const discontinuity = frame.discontinuity || (frame.keyFrame && sink.pendingDiscontinuity);
+  if (frame.keyFrame) {
+    sink.awaitingKeyframe = false;
+    sink.pendingDiscontinuity = false;
+  }
+  const encoded =
+    sink.wireVersion === 2
+      ? encodeNodeFrameV2({
+          frameKey: sink.frameKey,
+          payload: frame.payload,
+          keyFrame: frame.keyFrame,
+          discontinuity,
+          geometryTrusted: source.geometryTrusted,
+          captureGen: source.captureGen,
+          geomGen: source.geomGen,
+          seq: sink.seq,
+          width: source.width,
+          height: source.height,
+          capturePtsUs: frame.ptsUs,
+        })
+      : encodeNodeFrame(sink.frameKey, frame.payload, frame.keyFrame, source.width, source.height);
+  sink.seq = (sink.seq + 1) & 0xffff;
+  trackSinkFrame(sink, encoded.length);
+  sink.transport.send(encoded);
+}
+
+// --- recording ---
 
 export function logRecordingDegrade(sink: RecordingSink, reason: string): void {
   console.warn(
@@ -31,55 +176,47 @@ export function logRecordingDegrade(sink: RecordingSink, reason: string): void {
   );
 }
 
-export function clearRecordingTick(sink: RecordingSink): void {
-  if (!sink.tickTimer) return;
-  clearInterval(sink.tickTimer);
-  sink.tickTimer = null;
+export function cleanupSink(sink: CaptureSink): void {
+  if (sink.sinkType !== 'record' || sink.writer.destroyed) return;
+  // Clean stop: hand every queued access unit to the writer before closing the file.
+  for (const chunk of sink.queue.splice(0)) sink.writer.write(chunk);
+  sink.queueBytes = 0;
+  sink.writer.end();
 }
 
-export function cleanupSink(sink: CaptureSink): void {
-  if (sink.sinkType !== 'record') return;
-  clearRecordingTick(sink);
-  sink.queue.length = 0;
-  sink.queueBytes = 0;
-  try {
-    sink.writer.destroy();
-  } catch {
-    /* ignore */
-  }
+function waitForDrain(sink: RecordingSink): void {
+  sink.backpressured = true;
+  sink.writer.once('drain', () => {
+    sink.backpressured = false;
+    flushRecordingSink(sink);
+  });
 }
 
 function flushRecordingSink(sink: RecordingSink): void {
   while (!sink.backpressured && !sink.writer.destroyed && sink.queue.length > 0) {
     const chunk = sink.queue.shift()!;
     sink.queueBytes -= chunk.length;
-    const ok = sink.writer.write(chunk);
-    if (!ok) {
-      sink.backpressured = true;
-      sink.writer.once('drain', () => {
-        sink.backpressured = false;
-        flushRecordingSink(sink);
-      });
-      return;
-    }
+    if (!sink.writer.write(chunk)) waitForDrain(sink);
   }
 }
 
-function failRecordingSink(sink: RecordingSink, reason: string): void {
-  if (sink.droppedDueToBackpressure) return;
-  sink.droppedDueToBackpressure = true;
-  clearRecordingTick(sink);
+/** A recording that cannot keep up stops visibly instead of writing a file with holes. */
+export function failRecordingSink(sink: RecordingSink, reason: string): void {
+  if (sink.failure) return;
+  sink.failure = reason;
+  sink.queue.length = 0;
+  sink.queueBytes = 0;
   logRecordingDegrade(sink, reason);
-  try {
-    sink.writer.destroy();
-  } catch {
-    /* ignore */
-  }
+  sink.writer.destroy();
 }
 
-function pushRecordingChunk(sink: RecordingSink, chunk: Buffer): void {
-  if (sink.droppedDueToBackpressure || sink.writer.destroyed) return;
-  sink.lastWriteAtMs = Date.now();
+function writeRecordingFrame(sink: RecordingSink, frame: SourceFrame): void {
+  if (sink.failure || sink.writer.destroyed) return;
+  if (sink.awaitingKeyframe) {
+    if (!frame.keyFrame) return;
+    sink.awaitingKeyframe = false;
+  }
+  const chunk = Buffer.from(frame.payload);
   trackSinkFrame(sink, chunk.length);
   if (sink.backpressured) {
     if (sink.queueBytes + chunk.length > sink.maxQueueBytes) {
@@ -91,30 +228,5 @@ function pushRecordingChunk(sink: RecordingSink, chunk: Buffer): void {
     sink.queueBytes += chunk.length;
     return;
   }
-  const ok = sink.writer.write(chunk);
-  if (!ok) {
-    sink.backpressured = true;
-    sink.writer.once('drain', () => {
-      sink.backpressured = false;
-      flushRecordingSink(sink);
-    });
-  }
-}
-
-function ensureRecordingTick(sink: RecordingSink): void {
-  if (sink.tickTimer) return;
-  sink.tickTimer = setInterval(() => {
-    if (sink.droppedDueToBackpressure || sink.writer.destroyed || !sink.latestChunk) return;
-    const now = Date.now();
-    if (sink.lastWriteAtMs !== 0 && now - sink.lastWriteAtMs < sink.minFrameIntervalMs) return;
-    pushRecordingChunk(sink, sink.latestChunk);
-  }, sink.minFrameIntervalMs);
-}
-
-export function updateRecordingFrame(sink: RecordingSink, payload: Uint8Array): void {
-  sink.latestChunk = Buffer.from(payload);
-  ensureRecordingTick(sink);
-  if (sink.lastWriteAtMs === 0) {
-    pushRecordingChunk(sink, sink.latestChunk);
-  }
+  if (!sink.writer.write(chunk)) waitForDrain(sink);
 }

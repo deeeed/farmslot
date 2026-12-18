@@ -49,6 +49,7 @@ export * from './roadmap.js';
 export * from './run.js';
 export * from './runner-models.js';
 export * from './runtime-capabilities.js';
+export * from './screen-stream.js';
 export * from './search.js';
 export * from './session-transport.js';
 export * from './slot.js';

@@ -42,6 +42,8 @@ export type Frame = RequestFrame | ResponseFrame | EventFrame;
 // Binary frame magic bytes for screen capture relay
 export const NODE_FRAME_MAGIC = 0xaf; // node -> gateway
 export const UI_FRAME_MAGIC = 0xdf; // gateway -> UI
+// v2 envelopes (ADR-081) — codec in ./stream-frame-v2.ts
+export { NODE_FRAME_V2_MAGIC, STREAM_FRAME_V2_MAGIC } from './stream-frame-v2.js';
 
 export function isRequest(f: Frame): f is RequestFrame {
   return f.type === 'req';

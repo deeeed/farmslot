@@ -36,11 +36,17 @@
       "types": "./dist/screen-h264.d.ts",
       "import": "./dist/screen-h264.js",
       "default": "./dist/screen-h264.js"
+    },
+    "./scrcpy-server": {
+      "types": "./dist/scrcpy-server.d.ts",
+      "import": "./dist/scrcpy-server.js",
+      "default": "./dist/scrcpy-server.js"
     }
   },
   "files": [
     "README.md",
     "LICENSE",
+    "assets",
     "dist"
   ],
   "publishConfig": {

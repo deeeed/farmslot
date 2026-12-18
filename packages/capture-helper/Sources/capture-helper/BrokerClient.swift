@@ -29,6 +29,13 @@ func runBrokerClient(_ config: Config) -> Never {
         handleBrokerUnavailable(config, error: err)
     }
 
+    if config.isStreamV2 && !(hello.streamProtocolVersions ?? []).contains(StreamProtocol.v2) {
+        Darwin.close(fd)
+        handleBrokerUnavailable(config, error: CaptureError.setupFailed(
+            "running capture-helper broker \(hello.brokerVersion) (pid \(hello.brokerPid)) does not support --protocol-version 2; it exits after its idle timeout, or stop it and retry"
+        ))
+    }
+
     let request = BrokerSessionRequest(
         protocolVersion: BrokerConfig.protocolVersion,
         clientVersion: BuildInfo.version,

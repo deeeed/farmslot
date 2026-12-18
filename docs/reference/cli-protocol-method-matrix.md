@@ -583,6 +583,7 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | -------------------- | ------- | ----------- | --- | ------------------------------------------- |
 | `screen.subscribe`   | na      |             |     | Binary screen-capture relay for the web UI. |
 | `screen.unsubscribe` | na      |             |     | Binary screen-capture relay for the web UI. |
+| `screen.requestIdr`  | na      |             |     | Gateway-to-node screen keyframe request.    |
 | `screen.thumbnail`   | na      |             |     | Binary screen-capture relay for the web UI. |
 
 ## search.\*
@@ -632,6 +633,7 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `stream.subscribe`   | na      |             |     | Binary stream relay for the web UI. |
 | `stream.unsubscribe` | na      |             |     | Binary stream relay for the web UI. |
 | `stream.snapshot`    | na      |             |     | Binary stream relay for the web UI. |
+| `stream.requestIdr`  | na      |             |     | Binary stream relay for the web UI. |
 
 ## task.\*
 

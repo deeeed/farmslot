@@ -13,6 +13,8 @@ private final class BrokerClientConnection: @unchecked Sendable {
     private let writeQueue: DispatchQueue
     private let pendingLock = NSLock()
     private var pendingBytes = 0
+    /// Bound for non-video payloads (stderr events, record/list/doctor stdout). Streaming video
+    /// frames use their own 2 MiB `BoundedFrameWriter`, so recordings and JSON are never dropped.
     private let maxPendingBytes = 64 * 1024 * 1024
 
     init(id: UInt64, fd: Int32) {
@@ -64,6 +66,29 @@ private final class BrokerClientConnection: @unchecked Sendable {
             if !BrokerWire.writeFrame(fd: targetFD, type: type, payload: payload) {
                 abortFromWriteFailure()
             }
+        }
+    }
+
+    /// Enables the bounded (2 MiB) streaming video queue for a framed capture session.
+    func makeVideoFrameHandler(
+        marksDiscontinuity: Bool,
+        onKeyframeRequest: @escaping (Set<UInt8>) -> Void
+    ) -> (Data, UInt8, Bool) -> Void {
+        let writer = BoundedFrameWriter(
+            marksDiscontinuity: marksDiscontinuity,
+            writeQueue: writeQueue,
+            write: { [weak self] data in
+                guard let self else { return true }
+                let targetFD = self.fdLock.withLock { self.closed ? -1 : self.fd }
+                // A closed connection already ran its disconnect handler; drop silently.
+                guard targetFD >= 0 else { return true }
+                return BrokerWire.writeFrame(fd: targetFD, type: .stdout, payload: data)
+            },
+            onWriteFailure: { [weak self] in self?.abortFromWriteFailure() },
+            onKeyframeRequest: onKeyframeRequest
+        )
+        return { data, windowIndex, isKeyframe in
+            writer.submit(data, windowIndex: windowIndex, isKeyframe: isKeyframe)
         }
     }
 
@@ -337,7 +362,8 @@ final class BrokerServer: @unchecked Sendable {
             brokerVersion: BuildInfo.version,
             brokerPid: getpid(),
             brokerStartedAtUnixSeconds: brokerSnapshot.0 > 0 ? brokerSnapshot.0 : nil,
-            activeSessionCount: brokerSnapshot.1
+            activeSessionCount: brokerSnapshot.1,
+            streamProtocolVersions: StreamProtocol.supportedVersions
         )
         guard let helloData = try? JSONEncoder().encode(hello),
               connection.sendImmediate(type: .hello, payload: helloData) else {
@@ -401,6 +427,17 @@ final class BrokerServer: @unchecked Sendable {
             activeSessionCount: brokerSnapshot.1,
             socketPath: socketPath
         )
+        final class WeakSessionBox: @unchecked Sendable {
+            weak var session: SessionIO?
+        }
+        let sessionBox = WeakSessionBox()
+        var videoFrameHandler: ((Data, UInt8, Bool) -> Void)? = nil
+        if request.config.command == .capture && request.config.framed {
+            videoFrameHandler = connection.makeVideoFrameHandler(
+                marksDiscontinuity: request.config.isStreamV2,
+                onKeyframeRequest: { windows in sessionBox.session?.requestKeyframes(windows) }
+            )
+        }
         let session = SessionIO(
             config: request.config,
             cwd: request.cwd,
@@ -413,8 +450,10 @@ final class BrokerServer: @unchecked Sendable {
             },
             stderrHandler: { data in
                 connection.send(type: .stderr, payload: data)
-            }
+            },
+            videoFrameHandler: videoFrameHandler
         )
+        sessionBox.session = session
 
         connection.setDisconnectHandler { [weak session] in
             session?.finishStdin()

@@ -3,6 +3,12 @@
 
 export { expandTilde, type FileWatchHandle, type FileWatchOptions, watchFile } from './fs-watch.js';
 export {
+  SCRCPY_SERVER_SHA256,
+  SCRCPY_SERVER_VERSION,
+  scrcpyServerJarPath,
+  verifyScrcpyServerJar,
+} from './scrcpy-server.js';
+export {
   type DecodedNodeFrame,
   decodeNodeFrame,
   encodeNodeFrame,

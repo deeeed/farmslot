@@ -328,6 +328,61 @@ stop                     Finalize the MP4 and exit
 
 `record --framed` emits `snapshot` events to stderr when a session snapshot is written.
 
+## Framed stream protocol v2
+
+`capture-helper stream --framed --protocol-version 2` negotiates per-window quality, on-demand IDR, Simulator content crop and an 18-byte frame header. Without the flag, v1 above is unchanged. Unknown versions exit `2` with `{"type":"error","code":"unsupported_protocol_version"}`. A v2 client connected to an older broker that cannot run v2 exits `1` without `hello`, so callers fall back to v1.
+
+The first stderr line is:
+
+```json
+{
+  "type": "hello",
+  "protocolVersion": 2,
+  "capabilities": ["per-window-config", "idr", "nv12", "crop-roi", "static-reencode", "framed-v2"]
+}
+```
+
+stdout header, then the Annex B access unit (keyframes carry SPS+PPS+IDR, 4-byte start codes):
+
+```text
+[payloadLen:u32BE][flags:u8][windowIndex:u8][captureGen:u16BE][geomGen:u16BE][capturePtsUs:u64BE]
+```
+
+Flags: bit0 keyframe, bit1 discontinuity (first frame after a helper-side drop), bit2 geometryTrusted. `captureGen` is the `generation` from `add`; `geomGen` increases when output size or crop changes; `capturePtsUs` is the monotonic capture PTS in microseconds.
+
+stdin is one JSON object per line:
+
+```json
+{"cmd":"add","targetId":"ios:<udid>","generation":7,"fps":60,"size":1080,"bitrate":3000000,"cropMode":"content","select":{"pid":123},"udid":"<udid>"}
+{"cmd":"reconfigure","index":0,"generation":7,"fps":15,"size":720,"bitrate":800000}
+{"cmd":"idr","index":0,"generation":7}
+{"cmd":"remove","index":0,"generation":7}
+{"cmd":"quit"}
+```
+
+`select` is exactly one of `{"pid":n}`, `{"windowId":n}`, `{"title":"..","appName":".."}`. Limits: `fps` 1-60, `size` (long edge px) 64-4096, `bitrate` 50000-100000000. Slot commands are generation-checked: a stale generation is rejected and never touches a successor slot that reused the index. `idr` forces the next frame to a keyframe; on a static screen the retained latest frame is re-encoded as a keyframe right away. stdin EOF also quits.
+
+stderr events:
+
+```json
+{"type":"added","targetId":"ios:..","index":0,"generation":7,"width":498,"height":1080,"geomGen":0,"geometryTrusted":true,"codec":"h264","profile":"high","lowLatencyRc":true,"hwAccelerated":true,"fps":60,"bitrate":3000000}
+{"type":"add_failed","targetId":"ios:..","generation":7,"error":".."}
+{"type":"reconfigured","index":0,"generation":7,"width":332,"height":720,"geomGen":1,"geometryTrusted":true,"codec":"h264","profile":"high","lowLatencyRc":true,"hwAccelerated":true,"fps":15,"bitrate":800000}
+{"type":"reconfigure_failed","index":0,"generation":7,"error":".."}
+{"type":"removed","index":0,"generation":7}
+{"type":"command_rejected","cmd":"remove","index":0,"generation":6,"reason":"stale_generation"}
+{"type":"geometry","index":0,"generation":7,"geomGen":2,"width":1080,"height":498,"geometryTrusted":true}
+{"type":"stats","index":0,"fps":59.8,"frames":598,"cropP95Ms":0.6,"encodeP50Ms":3.1,"encodeP95Ms":9.4}
+```
+
+`reason` is `stale_generation`, `no_slot` or `invalid`. A slot that dies on its own (window closed, stream error) also emits `removed` with its generation. `stats` is emitted per window about every 10 s.
+
+Pipeline: each window has its own ScreenCaptureKit config (NV12, `minimumFrameInterval = 1/fps`, `queueDepth = 2`, complete frames only) and its own H.264 session (hardware + low-latency rate control when available, profile High then Main then Baseline, keyframes at most every 4 s). Every encoder property status is checked.
+
+`cropMode:"content"` (Simulator.app) locates the device screen through the Accessibility tree and crops on the GPU before encoding. If Accessibility is not granted, the window cannot be matched to `udid` unambiguously, or the aspect ratio differs from the device type by more than 2%, the window streams uncropped with `geometryTrusted:false`. Geometry is re-checked every second; changes emit `geometry` and force an IDR. `cropMode:"none"` streams the whole window with `geometryTrusted:true`.
+
+Backpressure: pending stdout video is capped at 2 MiB per consumer (broker connection or direct stdout). On overflow stale non-key frames are dropped, later deltas for affected windows are dropped until their forced IDR, and that IDR carries the discontinuity flag. Recording and JSON output are not subject to this cap.
+
 ## stderr events
 
 The helper writes JSON lines to stderr for capture/stream/record diagnostics. Event examples:

@@ -32,10 +32,16 @@ mock.module('../runtime/screen-session.js', {
       if (subscribeShouldFail) {
         throw new Error('spawn adb ENOENT');
       }
+      return {
+        handler: () => {},
+        sessionKey: 'macpro-slot-ok:android-device',
+        protocolVersion: 1,
+        requestedTier: 'grid',
+        effectiveTier: 'grid',
+      };
     },
     unsubscribeScreen: () => {},
     hasScreenSession: () => false,
-    getScreenSession: () => ({ width: 0, height: 0, active: false }),
   },
 });
 

@@ -1,16 +1,22 @@
 // <stream-feed> — renders H.264 screen stream to canvas via WebCodecs
 
-import { css, html, LitElement, unsafeCSS } from 'lit';
+import { html, LitElement } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
-import { Methods } from '@farmslot/protocol';
+import {
+  Events,
+  Methods,
+  type ScreenStreamTier,
+  type StreamSubscribeResult,
+  type StreamTierChangedPayload,
+} from '@farmslot/protocol';
 
 import type { MockH264Source } from '../../dev/mock-h264-source.js';
 import { gateway } from '../../gateway-client.js';
-import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 
 import { decodeStreamFrame } from './binary-codec.js';
 import { H264Decoder } from './h264-decoder.js';
+import { streamFeedStyles } from './stream-feed.styles.js';
 
 let instanceSeq = 0;
 const STREAM_SUBSCRIBE_TIMEOUT_MS = 90_000;
@@ -67,6 +73,21 @@ function enqueueFeedOp(entry: FeedCoordinatorEntry, op: () => Promise<void>): Pr
   return next;
 }
 
+/** Bench/CDP telemetry (ADR-081): presented = painted to the canvas in `_drawFrame()`. */
+export interface StreamFeedStats {
+  presentedFps: number;
+  presentedFrames: number;
+  decodedFrames: number;
+  droppedDeltas: number;
+  decoderErrors: number;
+  decoderConfigs: number;
+  ttffMs: number | null;
+  lastWidth: number;
+  lastHeight: number;
+  effectiveTier: ScreenStreamTier | null;
+  protocolVersion: number | null;
+}
+
 export interface StreamPauseChangeDetail {
   paused: boolean;
   slotId: string;
@@ -81,6 +102,7 @@ export class StreamFeed extends LitElement {
   @property({ type: Number }) resourceIndex = -1; // -1 = accept all frames (backward compat)
   @property({ attribute: false }) mockSource?: MockH264Source;
   @property({ type: Boolean }) paused = false;
+  @property() tier: ScreenStreamTier = 'grid';
 
   @state() private _width = 0;
   @state() private _height = 0;
@@ -88,6 +110,11 @@ export class StreamFeed extends LitElement {
   @state() private _frameCount = 0;
   @state() private _error = '';
   @state() private _infoNotice = '';
+  @state() private _effectiveTier: ScreenStreamTier | null = null;
+  private _protocolVersion: number | null = null;
+  private _ttffMs: number | null = null;
+  private _subscribeStartedAt = 0;
+  private _unsubTierChanged: (() => void) | null = null;
 
   private _decoder: H264Decoder | null = null;
   private _canvas: HTMLCanvasElement | null = null;
@@ -118,157 +145,7 @@ export class StreamFeed extends LitElement {
     console.log(parts.join(' '));
   }
 
-  static styles = css`
-    :host {
-      display: flex;
-      flex-direction: column;
-      background: ${unsafeCSS(colors.bgSurface)};
-      border: 1px solid #1e1e36;
-      border-radius: ${unsafeCSS(radii.md)};
-      overflow: hidden;
-      min-height: 120px;
-    }
-
-    .toolbar {
-      display: flex;
-      align-items: center;
-      gap: ${unsafeCSS(spacing.md)};
-      padding: ${unsafeCSS(spacing.sm)} ${unsafeCSS(spacing.md)};
-      background: ${unsafeCSS(colors.bgCard)};
-      border-bottom: 1px solid #1e1e36;
-      flex-shrink: 0;
-    }
-
-    .toolbar-label {
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-      color: ${unsafeCSS(colors.textMuted)};
-    }
-
-    .toolbar-value {
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-      color: ${unsafeCSS(colors.textSecondary)};
-    }
-
-    .toolbar-spacer {
-      flex: 1;
-    }
-
-    .toolbar-btn {
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: 10px;
-      padding: 2px 8px;
-      border: 1px solid #2a2a44;
-      border-radius: 3px;
-      background: transparent;
-      color: ${unsafeCSS(colors.textSecondary)};
-      cursor: pointer;
-      transition: all 0.1s;
-    }
-
-    .toolbar-btn:hover {
-      background: rgba(99, 102, 241, 0.12);
-      color: ${unsafeCSS(colors.textPrimary)};
-    }
-
-    .toolbar-btn.active {
-      background: ${unsafeCSS(colors.accent)}22;
-      color: ${unsafeCSS(colors.accent)};
-      border-color: ${unsafeCSS(colors.accent)}44;
-    }
-
-    .canvas-wrap {
-      flex: 1;
-      position: relative;
-      min-height: 0;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      background: #000;
-    }
-
-    canvas {
-      display: block;
-      max-width: 100%;
-      max-height: 100%;
-      object-fit: contain;
-    }
-
-    .no-support {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      flex: 1;
-      padding: ${unsafeCSS(spacing.xl)};
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: ${unsafeCSS(fonts.sizeSm)};
-      color: ${unsafeCSS(colors.statusWarn)};
-      text-align: center;
-    }
-
-    .error-msg {
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-      color: ${unsafeCSS(colors.statusFail)};
-      padding: ${unsafeCSS(spacing.sm)} ${unsafeCSS(spacing.md)};
-      background: ${unsafeCSS(colors.statusFail)}0a;
-      border-top: 1px solid ${unsafeCSS(colors.statusFail)}22;
-    }
-
-    .empty-state {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: ${unsafeCSS(spacing.md)};
-      flex: 1;
-      color: ${unsafeCSS(colors.textMuted)};
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: ${unsafeCSS(fonts.sizeSm)};
-    }
-
-    .empty-icon {
-      font-size: 32px;
-      opacity: 0.3;
-    }
-
-    .headless-state {
-      padding: ${unsafeCSS(spacing.xl)};
-      text-align: center;
-      max-width: 320px;
-    }
-
-    .headless-title {
-      color: ${unsafeCSS(colors.textSecondary)};
-      font-size: ${unsafeCSS(fonts.sizeSm)};
-    }
-
-    .headless-detail {
-      color: ${unsafeCSS(colors.textMuted)};
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-      line-height: 1.5;
-    }
-
-    .standby-play-btn {
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-      padding: ${unsafeCSS(spacing.sm)} ${unsafeCSS(spacing.lg)};
-      border: 1px solid ${unsafeCSS(colors.accent)}66;
-      border-radius: ${unsafeCSS(radii.sm)};
-      background: ${unsafeCSS(colors.accent)}1a;
-      color: ${unsafeCSS(colors.textPrimary)};
-      cursor: pointer;
-      transition:
-        background 0.15s,
-        border-color 0.15s;
-    }
-
-    .standby-play-btn:hover {
-      background: ${unsafeCSS(colors.accent)}33;
-      border-color: ${unsafeCSS(colors.accent)};
-    }
-  `;
+  static styles = streamFeedStyles;
 
   connectedCallback() {
     super.connectedCallback();
@@ -285,7 +162,7 @@ export class StreamFeed extends LitElement {
   firstUpdated() {
     this._canvas = this.shadowRoot!.querySelector('canvas');
     if (this._canvas) {
-      this._ctx = this._canvas.getContext('2d');
+      this._ctx = this._canvas.getContext('2d', { desynchronized: true, alpha: false });
     }
 
     if (!H264Decoder.isSupported()) {
@@ -338,6 +215,8 @@ export class StreamFeed extends LitElement {
         this._decoder?.close();
         this._decoder = null;
       }
+    } else if (changed.has('tier') && this._subscriptionReady) {
+      this._resubscribeTier();
     } else if (pausedChanged) {
       if (this.paused) {
         this._unsubscribeGateway();
@@ -354,17 +233,48 @@ export class StreamFeed extends LitElement {
 
   private _setupDecoder() {
     this._decoder?.close();
-    this._decoder = new H264Decoder(
-      (frame: VideoFrame) => this._onVideoFrame(frame),
-      (err: Error) => {
+    this._decoder = new H264Decoder({
+      onFrame: (frame) => this._onVideoFrame(frame),
+      onError: (err) => {
         this._log('decoder-error', err.message);
         this._error = err.message;
-        if (!this.paused) {
-          this._log('decoder-recover');
-          this._setupDecoder();
-        }
       },
-    );
+      onNeedKeyframe: () => this._requestKeyframe(),
+      onReconfigure: () => {
+        this._pendingFrame?.close();
+        this._pendingFrame = null;
+      },
+    });
+  }
+
+  /** Throttled by the decoder; the gateway also budgets 1/s per viewer. */
+  private _requestKeyframe() {
+    if (!this._subscriptionReady || !this._subscribedTarget) return;
+    const { slotId, platform, resourceId } = this._subscribedTarget;
+    gateway
+      .request(Methods.STREAM_REQUEST_IDR, {
+        slotId,
+        ...(platform ? { platform } : {}),
+        ...(resourceId ? { resourceId } : {}),
+      })
+      .catch((err: unknown) => this._log('request-idr-failed', String(err)));
+  }
+
+  get streamStats(): StreamFeedStats {
+    const decoder = this._decoder?.stats;
+    return {
+      presentedFps: this._fps,
+      presentedFrames: this._frameCount,
+      decodedFrames: decoder?.decodedFrames ?? 0,
+      droppedDeltas: decoder?.droppedDeltas ?? 0,
+      decoderErrors: decoder?.decoderErrors ?? 0,
+      decoderConfigs: decoder?.decoderConfigs ?? 0,
+      ttffMs: this._ttffMs,
+      lastWidth: this._width,
+      lastHeight: this._height,
+      effectiveTier: this._effectiveTier,
+      protocolVersion: this._protocolVersion,
+    };
   }
 
   private _setupMockSource() {
@@ -400,10 +310,6 @@ export class StreamFeed extends LitElement {
       }
     }
 
-    // Track FPS
-    this._fpsTimestamps.push(performance.now());
-    this._frameCount++;
-
     // Close previous pending frame (prevent GPU memory leak)
     if (this._pendingFrame) {
       this._pendingFrame.close();
@@ -428,6 +334,12 @@ export class StreamFeed extends LitElement {
     this._ctx.drawImage(frame, 0, 0, this._canvas.width, this._canvas.height);
     frame.close();
     this._pendingFrame = null;
+    const now = performance.now();
+    this._fpsTimestamps.push(now);
+    this._frameCount++;
+    if (this._ttffMs === null && this._subscribeStartedAt > 0) {
+      this._ttffMs = Math.round(now - this._subscribeStartedAt);
+    }
   }
 
   private _setupResizeObserver() {
@@ -520,6 +432,8 @@ export class StreamFeed extends LitElement {
     this._subscribedCoord = { coord, opSeq };
     this._subscriptionReady = false;
     this._subscribed = true;
+    this._subscribeStartedAt = performance.now();
+    this._ttffMs = null;
     this._log('subscribing to gateway');
     this._unsubBinary = gateway.onBinary((buf: ArrayBuffer) => {
       if (!this._decoder || !this._subscriptionReady) return;
@@ -527,14 +441,21 @@ export class StreamFeed extends LitElement {
         const frame = decodeStreamFrame(buf);
         // Filter by resourceIndex if set (-1 = accept all for backward compat)
         if (this.resourceIndex >= 0 && frame.resourceIndex !== this.resourceIndex) return;
-        this._decoder.decode(frame.payload, frame.timestampMs, frame.keyFrame);
+        this._decoder.decode(frame.payload, frame.timestampUs, frame.keyFrame, frame.catchUp);
       } catch {
         /* malformed frame */
       }
     });
-    const params: Record<string, unknown> = { slotId: target.slotId };
-    if (target.platform) params.platform = target.platform;
-    if (target.resourceId) params.resourceId = target.resourceId;
+    this._unsubTierChanged = gateway.subscribe<StreamTierChangedPayload>(
+      Events.STREAM_TIER_CHANGED,
+      (payload) => {
+        if (payload.slotId !== target.slotId) return;
+        if ((payload.resourceId ?? '') !== target.resourceId) return;
+        this._effectiveTier = payload.effectiveTier;
+        this._log('tier-changed', `${payload.requestedTier}->${payload.effectiveTier}`);
+      },
+    );
+    const params = this._subscribeParams(target);
 
     void enqueueFeedOp(coord, async () => {
       if (
@@ -567,7 +488,8 @@ export class StreamFeed extends LitElement {
         }
         if (coord.owner !== this || coord.seq !== opSeq) return;
         // Always use server-assigned resourceIndex (server is source of truth)
-        const result = res as { ok: boolean; resourceIndex?: number };
+        const result = res as StreamSubscribeResult;
+        this._applySubscribeResult(result);
         if (typeof result.resourceIndex === 'number') {
           this.resourceIndex = result.resourceIndex;
           this._log('assigned-resource-index', `idx=${result.resourceIndex}`);
@@ -589,8 +511,7 @@ export class StreamFeed extends LitElement {
           this._error = `Feed error: ${rawMessage}`;
         }
         // Tear down binary listener — no valid subscription, don't decode stale frames
-        this._unsubBinary?.();
-        this._unsubBinary = null;
+        this._detachListeners();
         this._subscribed = false;
         this._subscribedTarget = null;
         this._subscribedCoord = null;
@@ -626,8 +547,7 @@ export class StreamFeed extends LitElement {
     this._subscribedCoord = null;
     this._subscriptionReady = false;
     this._log('unsubscribing from gateway');
-    this._unsubBinary?.();
-    this._unsubBinary = null;
+    this._detachListeners();
     this._subscribed = false;
 
     const unsubSeq = ++coord.seq;
@@ -644,6 +564,47 @@ export class StreamFeed extends LitElement {
         })
         .catch(() => {});
     });
+  }
+
+  private _subscribeParams(target: StreamTarget): Record<string, unknown> {
+    return {
+      slotId: target.slotId,
+      ...(target.platform ? { platform: target.platform } : {}),
+      ...(target.resourceId ? { resourceId: target.resourceId } : {}),
+      protocolVersion: 2,
+      tier: this.tier,
+    };
+  }
+
+  private _applySubscribeResult(result: StreamSubscribeResult) {
+    this._protocolVersion = result.protocolVersion ?? 1;
+    this._effectiveTier = result.effectiveTier ?? null;
+  }
+
+  private _detachListeners() {
+    this._unsubBinary?.();
+    this._unsubBinary = null;
+    this._unsubTierChanged?.();
+    this._unsubTierChanged = null;
+  }
+
+  /** Tier change on a live feed: the gateway upserts the same viewer, capture keeps running. */
+  private _resubscribeTier() {
+    const target = this._subscribedTarget;
+    const owned = this._subscribedCoord;
+    if (!target || !owned) return;
+    const generation = this._subscribeGeneration;
+    void enqueueFeedOp(owned.coord, async () => {
+      if (generation !== this._subscribeGeneration || owned.coord.owner !== this) return;
+      const res = await gateway.request(
+        Methods.STREAM_SUBSCRIBE,
+        this._subscribeParams(target),
+        STREAM_SUBSCRIBE_TIMEOUT_MS,
+      );
+      if (generation === this._subscribeGeneration) {
+        this._applySubscribeResult(res as StreamSubscribeResult);
+      }
+    }).catch((err: unknown) => this._log('tier-resubscribe-error', String(err)));
   }
 
   // Public method for feeding chunks from outside (dev harness wiring)
@@ -671,6 +632,9 @@ export class StreamFeed extends LitElement {
           ? html` <span class="toolbar-value">${this._width}x${this._height}</span> `
           : ''}
         <span class="toolbar-value">${this._fps} fps</span>
+        ${this._effectiveTier
+          ? html`<span class="toolbar-value">${this._effectiveTier}</span>`
+          : ''}
         <span class="toolbar-value">#${this._frameCount}</span>
         <span class="toolbar-spacer"></span>
         <button class="toolbar-btn ${this.paused ? 'active' : ''}" @click=${this._togglePause}>

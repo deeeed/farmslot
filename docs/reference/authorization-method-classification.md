@@ -349,6 +349,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `runtime.posture.apply`                 | admin                |                                                                                    |
 | `runtime.posture.preview`               | admin                |                                                                                    |
 | `runtime.posture.status`                | admin                |                                                                                    |
+| `screen.requestIdr`                     | admin                |                                                                                    |
 | `screen.subscribe`                      | admin                |                                                                                    |
 | `screen.thumbnail`                      | admin                |                                                                                    |
 | `screen.unsubscribe`                    | admin                |                                                                                    |
@@ -377,6 +378,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `sources.status`                        | admin                |                                                                                    |
 | `sources.sync`                          | admin                |                                                                                    |
 | `sources.unpin`                         | admin                |                                                                                    |
+| `stream.requestIdr`                     | admin                |                                                                                    |
 | `stream.snapshot`                       | admin                |                                                                                    |
 | `stream.subscribe`                      | admin                |                                                                                    |
 | `stream.unsubscribe`                    | admin                |                                                                                    |

@@ -1346,14 +1346,6 @@
       "count": 1
     },
     {
-      "key": "services/gateway/src/runtime/screen-session.ts:@typescript-eslint/no-restricted-imports",
-      "count": 1
-    },
-    {
-      "key": "services/gateway/src/runtime/screen-session.ts:no-useless-assignment",
-      "count": 1
-    },
-    {
       "key": "services/gateway/src/runtime/script-runner.ts:@typescript-eslint/no-restricted-imports",
       "count": 1
     },
@@ -1435,14 +1427,6 @@
     },
     {
       "key": "services/node/src/commands/provider-cli-health.ts:preserve-caught-error",
-      "count": 1
-    },
-    {
-      "key": "services/node/src/commands/screen.ts:no-useless-assignment",
-      "count": 2
-    },
-    {
-      "key": "services/node/src/commands/screen.ts:preserve-caught-error",
       "count": 1
     },
     {

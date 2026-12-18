@@ -1,297 +1,413 @@
-// screen-session.ts — Spawn capture process per slot, multicast H.264 frames to subscribers
-// Mirrors pty-stream.ts pattern: lazy spawn on first subscriber, kill on last unsubscriber.
-// Supports iOS (capture-helper --framed) and Android (adb screenrecord raw Annex B).
-// Dual mode: 'direct' (gateway spawns capture) or 'node' (node spawns, gateway relays).
-
-import { type ChildProcess, spawn } from 'node:child_process';
+// screen-session.ts — One node-owned capture session per (slot, resource), multicast to viewers.
+// The node captures (ADR-046); the gateway arbitrates tiers (ADR-081 §3.1), relays 0xAE/0xAF
+// node frames, and hands each viewer its own keyframe-gated, backpressured feed (§3.4).
 
 import {
-  createH264FrameSplitter,
-  type H264FrameSplitter,
-} from '@farmslot/capabilities/screen-h264';
-import type { BrowserContextParams, ResourceRelaunchedPayload } from '@farmslot/protocol';
+  maxScreenStreamTier,
+  Methods,
+  type NodeFrameV2,
+  type ResourceRelaunchedPayload,
+  SCREEN_STREAM_FOCUS_CAP_PER_VIEWER,
+  type ScreenRequestIdrParams,
+  type ScreenStreamTier,
+  type ScreenSubscribeResult,
+  type StreamTierChangedPayload,
+} from '@farmslot/protocol';
 
-import { resolveAdbBinary } from '../core/adb-path.js';
-import { loadProjectVars, loadSlotVars } from '../core/config.js';
-import { SSH_CONNECT_OPTIONS } from '../core/ssh-options.js';
-import { type ConnectedNode, getNode } from '../fleet/machine-registry.js';
+import { getNode } from '../fleet/machine-registry.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
-import {
-  getSlotLocality,
-  NodeTransportUnavailableError,
-  sendNodeRequest,
-} from '../fleet/node-rpc.js';
-import { getActiveResource, onResourceRelaunched } from '../fleet/resource-manager.js';
+import { sendNodeRequest } from '../fleet/node-rpc.js';
+import { onResourceRelaunched } from '../fleet/resource-manager.js';
 import { getCachedFleet } from '../fleet/state.js';
-import { resolveBrowserPid, resolveSlotStreamAsync } from '../methods/stream-resolve.js';
 
-// Resource id used by chromium/browser resources across projects. Matches the
-// key in project.json `resources.browser` — the sticky pointer is keyed by the
-// same id the node uses for pid-file watching.
-const BROWSER_RESOURCE_ID = 'browser';
+import { GopCache } from './screen-gop-cache.js';
+import {
+  BROWSER_RESOURCE_ID,
+  buildNodeScreenParams,
+  isBrowserPlatform,
+  nodeScreenSubscribeParams,
+  type NodeScreenSubscribeRequest,
+  resolveBrowserContext,
+  resolveScreenCaptureTarget,
+  screenSessionKey,
+} from './screen-node-target.js';
+import {
+  admitScreenSubscriber,
+  BROWSER_IDR_MIN_INTERVAL_MS,
+  createScreenSubscriber,
+  disposeScreenSubscriber,
+  KeyframeRequestCoalescer,
+  type ScreenFrame,
+  type ScreenFrameHandler,
+  type ScreenSocket,
+  type ScreenSubscriber,
+  WS_OPEN,
+} from './screen-subscribers.js';
 
-// Prefer the sticky pointer maintained by resource-manager so relaunches swap
-// the pid without dropping the stream session. Falls back to the subscribe-time
-// capture when no pointer is active yet.
-function stickyBrowserPid(slotId: string, fallback: number | null): number | null {
-  const ptr = getActiveResource(slotId, BROWSER_RESOURCE_ID);
-  if (ptr && ptr.pid > 0) return ptr.pid;
-  return fallback;
-}
-
-export type ScreenFrameHandler = (payload: Uint8Array, keyFrame: boolean) => void;
+export { resolveCapturePlatform } from './screen-node-target.js';
+export type { ScreenFrame, ScreenFrameHandler, ScreenSocket } from './screen-subscribers.js';
 
 interface ScreenSession {
   ownerRunId?: string | null;
-  proc: ChildProcess | null; // null for agent-mediated
   sessionKey: string;
   slotId: string;
   platform: string;
   resourceId?: string;
+  machine: string;
+  id: number;
   width: number;
   height: number;
-  handlers: Set<ScreenFrameHandler>;
-  id: number;
-  h264?: H264FrameSplitter; // set only for direct Android capture
-  mode: 'direct' | 'node';
-  machine?: string; // set when mode='node'
+  subscribers: Map<ScreenFrameHandler, ScreenSubscriber>;
+  nodeParams: NodeScreenSubscribeRequest;
+  /** 2 when the node emits 0xAE for this session, 1 for a legacy 0xAF node. */
+  nodeProtocolVersion: 1 | 2;
+  /** Tier last acknowledged by the node, and the tier its single encoder actually runs. */
+  nodeTier: ScreenStreamTier;
+  streamTier: ScreenStreamTier;
+  captureGen: number;
+  tierSync: Promise<void> | null;
+  keyframes: KeyframeRequestCoalescer;
+  /** null until the node answers a keyframe request; false → late joiners replay `gop`. */
+  idrSupported: boolean | null;
+  gop: GopCache;
+  /** Gateway-assigned header fields for frames lifted from v1 (0xAF) nodes. */
+  legacySeq: number;
+  legacyGeomGen: number;
 }
 
-// Track which WebSocket owns each handler (for dead-WS reaping)
-const handlerClients = new Map<ScreenFrameHandler, import('ws').WebSocket>();
-
 const sessions = new Map<string, ScreenSession>();
+const startingSessions = new Map<string, Promise<ScreenSession>>();
+const handlerSessions = new Map<ScreenFrameHandler, string>();
+const identityWarnedAt = new Map<string, number>();
 let nextId = 0;
 let reaperTimer: ReturnType<typeof setInterval> | null = null;
 
 const NODE_SCREEN_SUBSCRIBE_TIMEOUT_MS = 60_000;
 const NODE_SCREEN_SUBSCRIBE_RETRY_DELAY_MS = 1_000;
+const IDENTITY_WARN_INTERVAL_MS = 10_000;
 
 function log(action: string, sessionKey: string, detail?: string) {
   const parts = [`[screen] ${action} slot=${sessionKey}`];
   if (detail) parts.push(detail);
   const ss = sessions.get(sessionKey);
-  if (ss) {
-    const pidStr = ss.proc ? `pid=${ss.proc.pid}` : `mode=${ss.mode}`;
-    parts.push(`id=${ss.id} handlers=${ss.handlers.size} ${pidStr}`);
-  }
+  if (ss) parts.push(`id=${ss.id} viewers=${ss.subscribers.size} machine=${ss.machine}`);
   console.log(parts.join(' '));
 }
 
-export function resolveCapturePlatform(
-  slotPlatform: string,
-  platformOverride?: string,
-  resourceId?: string,
-): string {
-  if (platformOverride) return platformOverride;
-  if (resourceId === 'browser' || resourceId === 'browser-cdp') {
-    return slotPlatform === 'chrome-extension' ? 'chrome-extension' : 'web';
-  }
-  if (resourceId === 'ios-sim') return 'ios';
-  if (resourceId === 'android-device' || resourceId === 'android-emu') return 'android';
-  return slotPlatform;
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
-function resolveSlotInfo(slotId: string): { platform: string; ssh?: string } {
-  const fleet = getCachedFleet();
-  if (fleet) {
-    const slot = fleet.slots.find((s) => s.slot === slotId);
-    if (slot) {
-      return { platform: slot.platform };
-    }
-  }
-  return { platform: 'ios' };
+function monotonicUs(): number {
+  return Number(process.hrtime.bigint() / 1000n);
 }
 
-// --- Android: adb screenrecord raw H.264 ---
-
-function spawnAndroid(
-  sessionKey: string,
-  slotId: string,
-  resourceId: string | undefined,
-  serial: string,
-  maxSize: number,
-  ssh?: string,
-  restartCount = 0,
-  initialHandlers?: Iterable<ScreenFrameHandler>,
-): Promise<ScreenSession> {
-  if (!serial) {
-    return Promise.reject(new Error(`No Android serial for slot ${slotId}`));
-  }
-  const id = ++nextId;
-  const sizeArg = `${maxSize}x${maxSize}`;
-  log(
-    'spawn-android',
-    sessionKey,
-    `serial=${serial} size=${maxSize} ssh=${ssh ?? 'local'} restart=${restartCount}`,
+function isScreenSubscribeResult(value: unknown): value is ScreenSubscribeResult {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'protocolVersion' in value &&
+    'effectiveTier' in value
   );
+}
 
-  let proc: ChildProcess;
-  const adbArgs = [
-    '-s',
-    serial,
-    'exec-out',
-    'screenrecord',
-    '--output-format=h264',
-    '--size',
-    sizeArg,
-    '--bit-rate',
-    '500000',
-    '-',
-  ];
-
-  if (ssh) {
-    // Remote: run adb via SSH
-    proc = spawn(
-      'ssh',
-      [...SSH_CONNECT_OPTIONS, ssh, `$HOME/Android/Sdk/platform-tools/adb ${adbArgs.join(' ')}`],
-      {
-        stdio: ['ignore', 'pipe', 'pipe'],
-      },
-    );
-  } else {
-    // Local: run adb directly
-    proc = spawn(resolveAdbBinary(), adbArgs, {
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+function applyNodeResult(ss: ScreenSession, tier: ScreenStreamTier, result: unknown): void {
+  ss.nodeTier = tier;
+  if (isScreenSubscribeResult(result) && result.protocolVersion === 2) {
+    ss.nodeProtocolVersion = 2;
+    ss.streamTier = result.effectiveTier;
+    ss.captureGen = result.captureGen;
+    if (result.width > 0) ss.width = result.width;
+    if (result.height > 0) ss.height = result.height;
+    return;
   }
+  // A v1 node captures at the maxFps/maxSize of the requested tier and emits 0xAF.
+  ss.nodeProtocolVersion = 1;
+  ss.streamTier = tier;
+}
 
-  const ss: ScreenSession = {
-    proc,
-    sessionKey,
-    slotId,
-    platform: 'android',
-    resourceId,
-    width: 0,
-    height: 0,
-    handlers: new Set(initialHandlers),
-    id,
-    mode: 'direct',
-  };
+async function sendNodeSubscribe(ss: ScreenSession, tier: ScreenStreamTier): Promise<void> {
+  const node = getNode(ss.machine);
+  if (!node) throw new Error(`capture node ${ss.machine} is not connected`);
+  const result = await sendNodeRequest(
+    node,
+    Methods.SCREEN_SUBSCRIBE,
+    nodeScreenSubscribeParams(ss.nodeParams, tier),
+    { timeout: NODE_SCREEN_SUBSCRIBE_TIMEOUT_MS },
+  );
+  applyNodeResult(ss, tier, result);
+}
 
-  // Parse raw Annex B stream via the shared splitter (@farmslot/capabilities) — the same
-  // parser the node uses. Emits grouped H.264 frames, multicast to this session's handlers.
-  ss.h264 = createH264FrameSplitter((payload, keyFrame) => emitFrame(ss, payload, keyFrame));
-  proc.stdout!.on('data', (chunk: Buffer) => ss.h264!.push(chunk));
+function desiredTier(ss: ScreenSession): ScreenStreamTier {
+  return maxScreenStreamTier([...ss.subscribers.values()].map((sub) => sub.effectiveTier));
+}
 
-  wireStderrLogs(proc, ss);
-
-  ss.ownerRunId = getCachedFleet()?.slots.find((slot) => slot.slot === slotId)?.currentRunId;
-
-  sessions.set(sessionKey, ss);
-
-  return new Promise<ScreenSession>((resolve, reject) => {
-    let settled = false;
-
-    proc.on('spawn', () => {
-      if (settled) return;
-      settled = true;
-      resolve(ss);
-    });
-
-    proc.on('error', (err) => {
-      log('error', sessionKey, `adb spawn error: ${err.message}`);
-      if (sessions.get(sessionKey) === ss) {
-        sessions.delete(sessionKey);
-      }
-      if (!settled) {
-        settled = true;
-        reject(err);
-      }
-    });
-
-    // screenrecord has a 180s limit — restart on exit if handlers still active
-    proc.on('exit', (code) => {
-      const current = sessions.get(sessionKey);
-      if (!settled) {
-        settled = true;
-        if (current === ss) {
-          sessions.delete(sessionKey);
-        }
-        reject(new Error(`adb screenrecord exited before spawn (code=${code ?? 'null'})`));
-        return;
-      }
-      if (current === ss && ss.handlers.size > 0) {
-        const nextRestart = restartCount + 1;
-        if (nextRestart >= 3) {
-          log(
-            'error',
-            sessionKey,
-            `screenrecord exited code=${code}, max restarts (${nextRestart}) reached — stopping`,
-          );
-          sessions.delete(sessionKey);
+/** Re-send the idempotent node upsert until the node runs the viewers' aggregate tier. */
+function syncSessionTier(ss: ScreenSession): Promise<void> {
+  ss.tierSync ??= (async () => {
+    try {
+      while (
+        sessions.get(ss.sessionKey) === ss &&
+        ss.subscribers.size > 0 &&
+        desiredTier(ss) !== ss.nodeTier
+      ) {
+        const tier = desiredTier(ss);
+        try {
+          await sendNodeSubscribe(ss, tier);
+          log('tier', ss.sessionKey, `tier=${tier} effective=${ss.streamTier}`);
+        } catch (err) {
+          // The capture keeps running at its previous tier; the next viewer change retries.
+          log('tier-fail', ss.sessionKey, `tier=${tier} ${errorText(err)}`);
           return;
         }
-        log(
-          'restart',
-          sessionKey,
-          `screenrecord exited code=${code}, restarting (${nextRestart}/3)`,
-        );
-        void spawnAndroid(
-          sessionKey,
-          slotId,
-          resourceId,
-          serial,
-          maxSize,
-          ssh,
-          nextRestart,
-          ss.handlers,
-        ).catch((err: unknown) => {
-          log(
-            'error',
-            sessionKey,
-            `adb restart failed: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        });
-      } else if (current === ss) {
-        sessions.delete(sessionKey);
-        log('exit', sessionKey, `code=${code}`);
       }
-    });
-  });
+    } finally {
+      ss.tierSync = null;
+    }
+  })();
+  return ss.tierSync;
 }
 
-// --- Shared helpers ---
+function requestNodeKeyframe(ss: ScreenSession): void {
+  // A v1 node has no screen.requestIdr: its viewers replay the cached GOP instead.
+  if (ss.nodeProtocolVersion < 2) ss.idrSupported = false;
+  if (ss.nodeProtocolVersion < 2 || sessions.get(ss.sessionKey) !== ss) return;
+  const node = getNode(ss.machine);
+  if (!node) return;
+  const params: ScreenRequestIdrParams = {
+    slotId: ss.slotId,
+    platform: ss.platform,
+    ...(ss.resourceId ? { resourceId: ss.resourceId } : {}),
+    frameKey: ss.sessionKey,
+    captureGen: ss.captureGen,
+  };
+  sendNodeRequest(node, Methods.SCREEN_REQUEST_IDR, params).then(
+    (result) => {
+      const reply = result as { supported?: boolean; reason?: string } | undefined;
+      ss.idrSupported = reply?.supported !== false;
+      if (!ss.idrSupported) log('idr-unsupported', ss.sessionKey, reply?.reason);
+    },
+    // A keyframe request is advisory: the next periodic keyframe still unblocks the viewers.
+    (err: unknown) => log('idr-request-failed', ss.sessionKey, errorText(err)),
+  );
+}
 
-function emitFrame(ss: ScreenSession, payload: Uint8Array, keyFrame: boolean): void {
-  for (const handler of [...ss.handlers]) {
+async function startSession(
+  slotId: string,
+  resourceId: string | undefined,
+  platformOverride: string | undefined,
+  tier: ScreenStreamTier,
+): Promise<ScreenSession> {
+  const target = await resolveScreenCaptureTarget(slotId, resourceId, platformOverride);
+  const nodeParams = await buildNodeScreenParams(
+    target.node,
+    slotId,
+    resourceId,
+    target.platform,
+    target.key,
+  );
+  const ss: ScreenSession = {
+    ownerRunId: getCachedFleet()?.slots.find((slot) => slot.slot === slotId)?.currentRunId,
+    sessionKey: target.key,
+    slotId,
+    platform: target.platform,
+    resourceId,
+    machine: target.machine,
+    id: ++nextId,
+    width: 0,
+    height: 0,
+    subscribers: new Map(),
+    nodeParams,
+    nodeProtocolVersion: 1,
+    nodeTier: tier,
+    streamTier: tier,
+    captureGen: 0,
+    tierSync: null,
+    keyframes: new KeyframeRequestCoalescer(() => requestNodeKeyframe(ss)),
+    idrSupported: null,
+    gop: new GopCache(),
+    legacySeq: 0,
+    legacyGeomGen: 0,
+  };
+  log('node-mediated', target.key, `machine=${target.machine} browserPid=${nodeParams.browserPid}`);
+  try {
+    await sendNodeSubscribe(ss, tier);
+  } catch (err) {
+    // An uncertain pilot admission is reconciled, never repeated automatically.
+    if (usesNodeLink(target.machine) || !errorText(err).includes('timeout')) throw err;
+    log('node-mediated-retry', target.key, errorText(err));
+    await new Promise((resolve) => setTimeout(resolve, NODE_SCREEN_SUBSCRIBE_RETRY_DELAY_MS));
+    await sendNodeSubscribe(ss, tier);
+  }
+  sessions.set(target.key, ss);
+  return ss;
+}
+
+async function sessionFor(
+  slotId: string,
+  resourceId: string | undefined,
+  platformOverride: string | undefined,
+  tier: ScreenStreamTier,
+): Promise<ScreenSession> {
+  const key = screenSessionKey(slotId, resourceId, platformOverride);
+  const existing = sessions.get(key) ?? startingSessions.get(key);
+  if (existing) return existing;
+  const start = startSession(slotId, resourceId, platformOverride, tier);
+  startingSessions.set(key, start);
+  try {
+    return await start;
+  } finally {
+    startingSessions.delete(key);
+  }
+}
+
+function tierPayload(ss: ScreenSession, sub: ScreenSubscriber): StreamTierChangedPayload {
+  return {
+    slotId: ss.slotId,
+    ...(ss.resourceId ? { resourceId: ss.resourceId } : {}),
+    platform: ss.platform,
+    requestedTier: sub.requestedTier,
+    effectiveTier: ss.streamTier,
+  };
+}
+
+/** Per-viewer focus cap (ADR-081 §3.1): a newer focus pane on the same socket demotes the older
+ *  ones to grid, re-arbitrates their sessions, and tells the viewer. */
+function enforceViewerFocusCap(
+  ws: ScreenSocket,
+  keep: ScreenSubscriber,
+  notify?: (payload: StreamTierChangedPayload) => void,
+): void {
+  const others: Array<{ ss: ScreenSession; sub: ScreenSubscriber }> = [];
+  for (const ss of sessions.values()) {
+    for (const sub of ss.subscribers.values()) {
+      if (sub !== keep && sub.ws === ws && sub.effectiveTier === 'focus') others.push({ ss, sub });
+    }
+  }
+  const demote = others.slice(
+    0,
+    Math.max(0, others.length - (SCREEN_STREAM_FOCUS_CAP_PER_VIEWER - 1)),
+  );
+  for (const { ss, sub } of demote) {
+    sub.effectiveTier = 'grid';
+    void syncSessionTier(ss).then(() => notify?.(tierPayload(ss, sub)));
+  }
+}
+
+export interface ScreenSubscribeRequest {
+  slotId: string;
+  resourceId?: string;
+  platform?: string;
+  ws: ScreenSocket;
+  resourceIndex: number;
+  protocolVersion?: number;
+  tier?: ScreenStreamTier;
+  notifyTierChanged?: (payload: StreamTierChangedPayload) => void;
+}
+
+export interface ScreenSubscription {
+  handler: ScreenFrameHandler;
+  sessionKey: string;
+  protocolVersion: 1 | 2;
+  requestedTier: ScreenStreamTier;
+  effectiveTier: ScreenStreamTier;
+}
+
+/** Attach a viewer. Frames stay gated until `admitScreenSubscription` (after the response). */
+export async function subscribeScreen(req: ScreenSubscribeRequest): Promise<ScreenSubscription> {
+  const requestedTier = req.tier ?? 'grid';
+  const ss = await sessionFor(req.slotId, req.resourceId, req.platform, requestedTier);
+  const sub = createScreenSubscriber(
+    {
+      ws: req.ws,
+      resourceIndex: req.resourceIndex,
+      protocolVersion: req.protocolVersion === 2 ? 2 : 1,
+      requestedTier,
+    },
+    {
+      streamTier: () => ss.streamTier,
+      requestKeyframe: () => ss.keyframes.request(),
+    },
+  );
+  ss.subscribers.set(sub.handler, sub);
+  handlerSessions.set(sub.handler, ss.sessionKey);
+  if (requestedTier === 'focus') enforceViewerFocusCap(req.ws, sub, req.notifyTierChanged);
+  if (desiredTier(ss) !== ss.nodeTier) await syncSessionTier(ss);
+  log('subscribe', ss.sessionKey, `v${sub.protocolVersion} tier=${requestedTier}`);
+  return {
+    handler: sub.handler,
+    sessionKey: ss.sessionKey,
+    protocolVersion: sub.protocolVersion,
+    requestedTier,
+    effectiveTier: ss.streamTier,
+  };
+}
+
+function subscriberFor(
+  handler: ScreenFrameHandler,
+): { ss: ScreenSession; sub: ScreenSubscriber } | undefined {
+  const key = handlerSessions.get(handler);
+  const ss = key ? sessions.get(key) : undefined;
+  const sub = ss?.subscribers.get(handler);
+  return ss && sub ? { ss, sub } : undefined;
+}
+
+/** The `stream.subscribe` response left the socket: let frames flow and fetch a fresh keyframe. */
+export function admitScreenSubscription(handler: ScreenFrameHandler): void {
+  const found = subscriberFor(handler);
+  if (!found) return;
+  admitScreenSubscriber(found.sub);
+  // Sources without on-demand IDR (passive Android, v1 nodes) bootstrap from the cached chain.
+  if (found.ss.idrSupported === false) {
+    for (const frame of found.ss.gop.replay()) found.sub.handler(frame);
+  }
+  found.ss.keyframes.request();
+}
+
+/** Browser `stream.requestIdr`: at most one per second per (socket, session). */
+export function requestViewerKeyframe(handler: ScreenFrameHandler): boolean {
+  const found = subscriberFor(handler);
+  if (!found) throw new Error('No active screen stream for this viewer');
+  const now = performance.now();
+  if (now - found.sub.lastBrowserIdrAt < BROWSER_IDR_MIN_INTERVAL_MS) return false;
+  found.sub.lastBrowserIdrAt = now;
+  found.sub.awaitingKeyframe = true;
+  found.ss.keyframes.request();
+  return true;
+}
+
+function removeSubscriber(ss: ScreenSession, handler: ScreenFrameHandler): void {
+  const sub = ss.subscribers.get(handler);
+  if (sub) disposeScreenSubscriber(sub);
+  ss.subscribers.delete(handler);
+  handlerSessions.delete(handler);
+}
+
+export function unsubscribeScreen(handler: ScreenFrameHandler): void {
+  const key = handlerSessions.get(handler);
+  const ss = key ? sessions.get(key) : undefined;
+  handlerSessions.delete(handler);
+  if (!ss) return;
+  removeSubscriber(ss, handler);
+  log('unsubscribe', ss.sessionKey);
+  if (ss.subscribers.size === 0) killSession(ss.sessionKey);
+  else void syncSessionTier(ss);
+}
+
+function emitFrame(ss: ScreenSession, frame: ScreenFrame): void {
+  ss.gop.push(frame);
+  for (const [handler, sub] of [...ss.subscribers]) {
     try {
-      handler(payload, keyFrame);
+      sub.handler(frame);
     } catch (error) {
       // A throwing subscriber is already unusable for future frames. Drop only
       // that handler so one dead WebSocket/client cannot break the stream for
       // other subscribers.
-      ss.handlers.delete(handler);
-      handlerClients.delete(handler);
+      removeSubscriber(ss, handler);
       console.warn(`[screen] dropping failing subscriber slot=${ss.sessionKey}: ${String(error)}`);
     }
   }
-  if (ss.handlers.size === 0) {
-    killSession(ss.sessionKey);
-  }
-}
-
-function wireStderrLogs(proc: ChildProcess, ss: ScreenSession): void {
-  let stderrBuf = '';
-  proc.stderr!.on('data', (chunk: Buffer) => {
-    stderrBuf += chunk.toString();
-    const lines = stderrBuf.split('\n');
-    stderrBuf = lines.pop() ?? '';
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      try {
-        const msg = JSON.parse(line);
-        console.log(`[screen] capture slot=${ss.slotId}: [${msg.type}] ${msg.msg}`);
-        const sizeMatch = msg.msg?.match(/output size: (\d+)x(\d+)/);
-        if (sizeMatch) {
-          ss.width = parseInt(sizeMatch[1], 10);
-          ss.height = parseInt(sizeMatch[2], 10);
-        }
-      } catch {
-        console.log(`[screen] capture slot=${ss.slotId}: ${line}`);
-      }
-    }
-  });
+  if (ss.subscribers.size === 0) killSession(ss.sessionKey);
 }
 
 function killSession(key: string): void {
@@ -299,240 +415,40 @@ function killSession(key: string): void {
   if (!ss) return;
   log('kill', key);
   sessions.delete(key);
-  ss.handlers.clear();
-  if (ss.mode === 'node' && ss.machine) {
-    // Best-effort remote cleanup: the local session is already removed, and a
-    // failed unsubscribe only leaves the node stream to expire via node/socket
-    // lifecycle cleanup rather than blocking gateway teardown.
-    const node = getNode(ss.machine);
-    if (node) {
-      void sendNodeRequest(node, 'screen.unsubscribe', {
-        slotId: ss.slotId,
-        ...(ss.resourceId ? { resourceId: ss.resourceId } : {}),
-        platform: ss.platform,
-      }).catch((error: unknown) => {
-        console.warn(
-          `[screen] remote unsubscribe failed slot=${ss.slotId} machine=${ss.machine}: ${String(error)}`,
-        );
-      });
-    }
-  } else if (ss.proc) {
-    ss.proc.kill('SIGTERM');
-  }
-}
-
-// --- Remote PID resolution ---
-
-/** Resolve repo/runtimeDir/cdpPort for a chrome-extension/web slot, plus read the remote browser PID.
- *  Returns empty context when the slot isn't found or isn't browser-based. */
-async function resolveBrowserContext(
-  node: ConnectedNode,
-  slotId: string,
-): Promise<BrowserContextParams> {
-  let repo: string | undefined;
-  let runtimeDir: string | undefined;
-  let cdpPort: number | undefined;
-  try {
-    const sv = await loadSlotVars(slotId);
-    repo = sv.remoteRepo;
-    const pv = await loadProjectVars(sv.projectName);
-    runtimeDir = pv.runtimeDir;
-    const rawPort = sv.resourceVars.cdp_port;
-    if (rawPort) {
-      const parsed = parseInt(rawPort, 10);
-      if (!isNaN(parsed)) cdpPort = parsed;
-    }
-  } catch {
-    /* slot not resolvable — fall through with partial context */
-  }
-
-  let browserPid: number | null = null;
-  if (repo && runtimeDir) {
-    try {
-      const dir = `${repo}/${runtimeDir}`;
-      const cmd = `cat "${dir}/chromium.pid" 2>/dev/null || { BPID=$(cat "${dir}/browser.pid" 2>/dev/null) && [ -n "$BPID" ] && CPID=$(pgrep -P "$BPID" 2>/dev/null | while read p; do ps -p "$p" -o comm= 2>/dev/null | grep -qi chrom && echo "$p" && break; done) && [ -n "$CPID" ] && echo "$CPID" || echo "$BPID"; }`;
-      const result = (await sendNodeRequest(node, 'exec', { cmd, timeout: 3000 })) as {
-        stdout: string;
-        exitCode: number;
-      };
-      if (result.exitCode === 0 && result.stdout?.trim()) {
-        const pid = parseInt(result.stdout.trim(), 10);
-        if (!isNaN(pid)) browserPid = pid;
-      }
-    } catch {
-      /* node unreachable or exec failed */
-    }
-  }
-  return { browserPid, cdpPort, repo, runtimeDir };
-}
-
-// --- Public API ---
-
-export async function subscribeScreen(
-  slotId: string,
-  deviceId: string,
-  handler: ScreenFrameHandler,
-  maxFps = 15,
-  maxSize = 720,
-  platformOverride?: string,
-  ws?: import('ws').WebSocket,
-  resourceId?: string,
-): Promise<void> {
-  const info = resolveSlotInfo(slotId);
-  const platform = resolveCapturePlatform(info.platform, platformOverride, resourceId);
-  const devInfo = await resolveSlotStreamAsync(slotId, resourceId);
-  const key = `${slotId}:${resourceId ?? platform}`;
-
-  let ss = sessions.get(key);
-  if (!ss) {
-    // Try agent-mediated capture first
-    let machine: string | undefined;
-    try {
-      const locality = await getSlotLocality(slotId);
-      machine = locality.machine;
-    } catch {
-      /* slot not found — fall through to direct */
-    }
-
-    const node = machine ? getNode(machine) : undefined;
-
-    if (node) {
-      // Node-mediated: resolve PID on the remote machine (gateway-local paths would collide
-      // with same-named repos on other machines — always ask the node for browser platforms).
-      let browserPid: number | null = null;
-      let ctx: BrowserContextParams = { browserPid: null };
-      if (platform === 'chrome-extension' || platform === 'web') {
-        ctx = await resolveBrowserContext(node, slotId);
-        browserPid = stickyBrowserPid(slotId, ctx.browserPid ?? null);
-      } else {
-        browserPid = stickyBrowserPid(slotId, await resolveBrowserPid(slotId));
-      }
-      const subscribeParams = {
-        slotId,
-        resourceId,
-        frameKey: key,
-        platform,
-        maxFps,
-        maxSize,
-        windowAppName: platform === 'ios' ? 'Simulator' : undefined,
-        iosWindowName: platform === 'ios' ? devInfo.iosWindowName : undefined,
-        androidSerial: platform === 'android' ? devInfo.androidSerial : undefined,
-        browserPid,
-        cdpPort: ctx.cdpPort,
-        repo: ctx.repo,
-        runtimeDir: ctx.runtimeDir,
-      };
-      log(
-        'node-mediated',
-        key,
-        `machine=${machine} browserPid=${browserPid} cdpPort=${ctx.cdpPort ?? 'none'}`,
-      );
-      try {
-        await sendNodeRequest(node, 'screen.subscribe', subscribeParams, {
-          timeout: NODE_SCREEN_SUBSCRIBE_TIMEOUT_MS,
-        });
-      } catch (err) {
-        // An uncertain pilot admission is reconciled, never repeated automatically.
-        if (usesNodeLink(node.machine)) throw err;
-        const msg = err instanceof Error ? err.message : String(err);
-        if (!msg.includes('timeout')) throw err;
-        log('node-mediated-retry', key, msg);
-        await new Promise((resolve) => setTimeout(resolve, NODE_SCREEN_SUBSCRIBE_RETRY_DELAY_MS));
-        await sendNodeRequest(node, 'screen.subscribe', subscribeParams, {
-          timeout: NODE_SCREEN_SUBSCRIBE_TIMEOUT_MS,
-        });
-      }
-      const id = ++nextId;
-      ss = {
-        proc: null,
-        sessionKey: key,
-        slotId,
-        platform,
-        resourceId,
-        width: 0,
-        height: 0,
-        handlers: new Set(),
-        id,
-        mode: 'node',
-        machine,
-      };
-      ss.ownerRunId = getCachedFleet()?.slots.find((slot) => slot.slot === slotId)?.currentRunId;
-      sessions.set(key, ss);
-    } else {
-      if (machine && usesNodeLink(machine))
-        throw new NodeTransportUnavailableError(
-          machine,
-          'not-connected',
-          'Configured capture node is offline; SSH fallback is not automatic.',
-        );
-      // Direct fallback: existing spawn logic
-      if (platform === 'android') {
-        ss = await spawnAndroid(key, slotId, resourceId, devInfo.androidSerial, maxSize, info.ssh);
-      } else {
-        log(
-          'error',
-          key,
-          'direct macOS screen capture is unsupported; route through the canonical node owner',
-        );
-        throw new Error(
-          'direct macOS screen capture is unsupported; start a node agent so capture routes through the canonical macOS owner',
-        );
-      }
-    }
-  }
-  ss.handlers.add(handler);
-  if (ws) handlerClients.set(handler, ws);
-  log('subscribe', key);
-}
-
-export function unsubscribeScreen(key: string, handler: ScreenFrameHandler): void {
-  const ss = sessions.get(key);
-  if (!ss) return;
-  ss.handlers.delete(handler);
-  handlerClients.delete(handler);
-  log('unsubscribe', key);
-  if (ss.handlers.size === 0) {
-    killSession(key);
-  }
-}
-
-export function unsubscribeAllScreens(handler: ScreenFrameHandler): void {
-  for (const [slotId, ss] of sessions) {
-    ss.handlers.delete(handler);
-    if (ss.handlers.size === 0) {
-      killSession(slotId);
-    }
-  }
+  ss.keyframes.dispose();
+  for (const handler of [...ss.subscribers.keys()]) removeSubscriber(ss, handler);
+  const node = getNode(ss.machine);
+  if (!node) return;
+  // Best-effort remote cleanup: the local session is already removed, and a
+  // failed unsubscribe only leaves the node stream to expire via node/socket
+  // lifecycle cleanup rather than blocking gateway teardown.
+  void sendNodeRequest(node, Methods.SCREEN_UNSUBSCRIBE, {
+    slotId: ss.slotId,
+    ...(ss.resourceId ? { resourceId: ss.resourceId } : {}),
+    platform: ss.platform,
+    frameKey: ss.sessionKey,
+    consumerId: ss.sessionKey,
+  }).catch((error: unknown) => {
+    console.warn(
+      `[screen] remote unsubscribe failed slot=${ss.slotId} machine=${ss.machine}: ${String(error)}`,
+    );
+  });
 }
 
 export function killSlotScreenSessions(slotId: string, ownerRunId?: string): void {
-  for (const [key] of sessions) {
-    if (
-      key.startsWith(slotId + ':') &&
-      (ownerRunId === undefined || sessions.get(key)?.ownerRunId === ownerRunId)
-    )
+  for (const [key, ss] of sessions) {
+    if (key.startsWith(slotId + ':') && (ownerRunId === undefined || ss.ownerRunId === ownerRunId))
       killSession(key);
   }
 }
 
-export function getScreenSession(slotId: string): {
-  width: number;
-  height: number;
-  active: boolean;
-} {
-  const ss = sessions.get(slotId);
-  if (!ss) return { width: 0, height: 0, active: false };
-  return { width: ss.width, height: ss.height, active: true };
-}
-
 export function hasScreenSession(key: string): boolean {
   const ss = sessions.get(key);
-  return !!ss && ss.handlers.size > 0;
+  return !!ss && ss.subscribers.size > 0;
 }
 
-/** Ingest a decoded binary frame from a node — route to the matching resource session.
- *  Frames carrying a resource-qualified key (`slotId:resourceId`) match only that session;
- *  legacy bare `slotId` frames fall back to fan-out across node-mode sessions for that slot. */
+/** Ingest a v1 (0xAF) node frame. Resource-qualified keys (`slotId:resourceId`) match only that
+ *  session; legacy bare `slotId` frames fan out across the slot's v1 sessions only. */
 export function ingestNodeFrame(
   frameKey: string,
   payload: Uint8Array,
@@ -541,37 +457,78 @@ export function ingestNodeFrame(
   height: number,
 ): void {
   const exact = sessions.get(frameKey);
-  if (exact && exact.mode === 'node') {
-    if (width > 0) exact.width = width;
-    if (height > 0) exact.height = height;
-    emitFrame(exact, payload, keyFrame);
+  if (exact) {
+    emitFrame(exact, liftLegacyFrame(exact, payload, keyFrame, width, height));
     return;
   }
   if (frameKey.includes(':')) return;
   for (const [key, ss] of sessions) {
-    if (key.startsWith(frameKey + ':') && ss.mode === 'node') {
-      if (width > 0) ss.width = width;
-      if (height > 0) ss.height = height;
-      emitFrame(ss, payload, keyFrame);
+    if (key.startsWith(frameKey + ':') && ss.nodeProtocolVersion === 1) {
+      emitFrame(ss, liftLegacyFrame(ss, payload, keyFrame, width, height));
     }
   }
 }
 
-/** Reap handlers whose WebSocket is no longer open */
+/** Gateway-assigned seq, geometry generation and monotonic µs pts for a v1 node frame. */
+function liftLegacyFrame(
+  ss: ScreenSession,
+  payload: Uint8Array,
+  keyFrame: boolean,
+  width: number,
+  height: number,
+): ScreenFrame {
+  if ((width > 0 && width !== ss.width) || (height > 0 && height !== ss.height)) {
+    ss.legacyGeomGen = (ss.legacyGeomGen + 1) & 0xffff;
+  }
+  if (width > 0) ss.width = width;
+  if (height > 0) ss.height = height;
+  ss.legacySeq = (ss.legacySeq + 1) & 0xffff;
+  return {
+    payload,
+    keyFrame,
+    discontinuity: false,
+    geometryTrusted: false,
+    captureGen: 0,
+    geomGen: ss.legacyGeomGen,
+    seq: ss.legacySeq,
+    width: ss.width,
+    height: ss.height,
+    capturePtsUs: monotonicUs(),
+  };
+}
+
+/** Ingest a v2 (0xAE) node frame from `source`, the sending node's socket. Only the node registered
+ *  for the session's machine may feed it; v2 frames never fan out by bare slot id. */
+export function ingestNodeFrameV2(frame: NodeFrameV2, source: unknown): void {
+  const ss = sessions.get(frame.frameKey);
+  if (!ss) return;
+  if (getNode(ss.machine)?.ws !== source) {
+    const now = Date.now();
+    if (now - (identityWarnedAt.get(ss.sessionKey) ?? 0) > IDENTITY_WARN_INTERVAL_MS) {
+      identityWarnedAt.set(ss.sessionKey, now);
+      console.warn(
+        `[screen] dropped 0xAE frame for ${ss.sessionKey}: sender is not the node for ${ss.machine}`,
+      );
+    }
+    return;
+  }
+  ss.captureGen = frame.captureGen;
+  if (frame.width > 0) ss.width = frame.width;
+  if (frame.height > 0) ss.height = frame.height;
+  emitFrame(ss, frame);
+}
+
+/** Reap viewers whose WebSocket is no longer open */
 function reapDeadHandlers(): void {
   let reaped = 0;
   for (const [key, ss] of sessions) {
-    for (const handler of ss.handlers) {
-      const ws = handlerClients.get(handler);
-      if (ws && ws.readyState !== 1 /* OPEN */) {
-        ss.handlers.delete(handler);
-        handlerClients.delete(handler);
+    for (const [handler, sub] of [...ss.subscribers]) {
+      if (sub.ws.readyState !== WS_OPEN) {
+        removeSubscriber(ss, handler);
         reaped++;
       }
     }
-    if (ss.handlers.size === 0) {
-      killSession(key);
-    }
+    if (ss.subscribers.size === 0) killSession(key);
   }
   if (reaped > 0) {
     console.log(`[screen] reaper: cleaned ${reaped} dead handler(s)`);
@@ -592,67 +549,43 @@ export function stopScreenReaper(): void {
 }
 
 /** Clean up all node-mediated sessions for a disconnected machine.
- *  Sessions with active handlers are kept alive — they'll be re-subscribed on reconnect. */
+ *  Sessions with active viewers are kept alive — they'll be re-subscribed on reconnect. */
 export function cleanupAgentScreenSessions(machine: string): void {
   for (const [key, ss] of sessions) {
-    if (ss.mode === 'node' && ss.machine === machine) {
-      if (ss.handlers.size === 0) {
-        sessions.delete(key);
-        log('node-cleanup', key, `machine=${machine}`);
-      } else {
-        log(
-          'node-paused',
-          key,
-          `machine=${machine} handlers=${ss.handlers.size} (kept for reconnect)`,
-        );
-      }
+    if (ss.machine !== machine) continue;
+    if (ss.subscribers.size === 0) {
+      sessions.delete(key);
+      ss.keyframes.dispose();
+      log('node-cleanup', key, `machine=${machine}`);
+    } else {
+      log('node-paused', key, `(kept for reconnect)`);
     }
   }
 }
 
 /** Re-issue `screen.subscribe` for active browser-class sessions whose pid
  *  just changed. Without this, the node keeps capturing the old (now-dead)
- *  Chromium process until the viewer reconnects. `startCapture` on the node
- *  side is idempotent — it stops the existing capture for the same slot/key
- *  before starting the new one — so re-subscribing replaces cleanly. */
+ *  Chromium process until the viewer reconnects. The node upserts the same
+ *  consumer and restarts the capture for the new pid. */
 async function rebindBrowserSessions(payload: ResourceRelaunchedPayload): Promise<void> {
   const { slotId, resourceId, newPid } = payload;
   if (resourceId !== BROWSER_RESOURCE_ID) return;
   if (newPid <= 0) return;
 
   for (const [key, ss] of sessions) {
-    if (ss.slotId !== slotId) continue;
-    if (ss.mode !== 'node') continue;
-    if (ss.platform !== 'chrome-extension' && ss.platform !== 'web') continue;
-    if (ss.resourceId !== resourceId) continue;
-
-    const machine = ss.machine;
-    if (!machine) continue;
-    const node = getNode(machine);
+    if (ss.slotId !== slotId || ss.resourceId !== resourceId) continue;
+    if (!isBrowserPlatform(ss.platform)) continue;
+    const node = getNode(ss.machine);
     if (!node) continue;
 
     try {
       const ctx = await resolveBrowserContext(node, slotId);
       log('node-rebind', key, `oldPid=${payload.oldPid} newPid=${newPid}`);
-      await sendNodeRequest(
-        node,
-        'screen.subscribe',
-        {
-          slotId,
-          ...(ss.resourceId ? { resourceId: ss.resourceId } : {}),
-          frameKey: key,
-          platform: ss.platform,
-          maxFps: 15,
-          maxSize: 720,
-          browserPid: newPid,
-          cdpPort: ctx.cdpPort,
-          repo: ctx.repo,
-          runtimeDir: ctx.runtimeDir,
-        },
-        { timeout: NODE_SCREEN_SUBSCRIBE_TIMEOUT_MS },
-      );
+      ss.nodeParams = { ...ss.nodeParams, ...ctx, browserPid: newPid };
+      for (const sub of ss.subscribers.values()) sub.awaitingKeyframe = true;
+      await sendNodeSubscribe(ss, desiredTier(ss));
     } catch (err) {
-      log('node-rebind-fail', key, (err as Error).message);
+      log('node-rebind-fail', key, errorText(err));
     }
   }
 }
@@ -678,69 +611,28 @@ export function stopScreenRelaunchWatcher(): void {
 }
 
 /** Re-subscribe node-mediated screen sessions after a node reconnects.
- *  Finds existing sessions for this machine and re-sends screen.subscribe RPCs. */
+ *  The new capture starts on a keyframe; viewers wait for it rather than decode across the gap. */
 export async function resubscribeAgentScreenSessions(machine: string): Promise<void> {
   const node = getNode(machine);
   if (!node) return;
 
   for (const [key, ss] of sessions) {
-    if (ss.mode !== 'node' || ss.machine !== machine) continue;
-
-    // Prune dead handlers
-    for (const handler of ss.handlers) {
-      const ws = handlerClients.get(handler);
-      if (ws && ws.readyState !== 1) {
-        ss.handlers.delete(handler);
-        handlerClients.delete(handler);
-      }
+    if (ss.machine !== machine) continue;
+    for (const [handler, sub] of [...ss.subscribers]) {
+      if (sub.ws.readyState !== WS_OPEN) removeSubscriber(ss, handler);
+      else sub.awaitingKeyframe = true;
     }
-    if (ss.handlers.size === 0) {
+    if (ss.subscribers.size === 0) {
       sessions.delete(key);
+      ss.keyframes.dispose();
       continue;
     }
-
-    const slotId = ss.slotId;
-    const platform = ss.platform;
-    const resourceId = ss.resourceId;
-
     try {
-      const devInfo = await resolveSlotStreamAsync(slotId, resourceId);
-      let browserPid: number | null = null;
-      let ctx: BrowserContextParams = { browserPid: null };
-      if (platform === 'chrome-extension' || platform === 'web') {
-        ctx = await resolveBrowserContext(node, slotId);
-        browserPid = stickyBrowserPid(slotId, ctx.browserPid ?? null);
-      } else {
-        browserPid = stickyBrowserPid(slotId, await resolveBrowserPid(slotId));
-      }
-
-      log(
-        'node-resub',
-        key,
-        `machine=${machine} browserPid=${browserPid} cdpPort=${ctx.cdpPort ?? 'none'} handlers=${ss.handlers.size}`,
-      );
-      await sendNodeRequest(
-        node,
-        'screen.subscribe',
-        {
-          slotId,
-          ...(resourceId ? { resourceId } : {}),
-          frameKey: key,
-          platform,
-          maxFps: 15,
-          maxSize: 720,
-          windowAppName: platform === 'ios' ? 'Simulator' : undefined,
-          iosWindowName: platform === 'ios' ? devInfo.iosWindowName : undefined,
-          androidSerial: platform === 'android' ? devInfo.androidSerial : undefined,
-          browserPid,
-          cdpPort: ctx.cdpPort,
-          repo: ctx.repo,
-          runtimeDir: ctx.runtimeDir,
-        },
-        { timeout: NODE_SCREEN_SUBSCRIBE_TIMEOUT_MS },
-      );
+      ss.nodeParams = await buildNodeScreenParams(node, ss.slotId, ss.resourceId, ss.platform, key);
+      log('node-resub', key, `browserPid=${ss.nodeParams.browserPid}`);
+      await sendNodeSubscribe(ss, desiredTier(ss));
     } catch (err) {
-      log('node-resub-fail', key, (err as Error).message);
+      log('node-resub-fail', key, errorText(err));
     }
   }
 }

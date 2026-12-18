@@ -1,0 +1,3 @@
+- `<stream-feed>` subscribes with stream protocol v2 and a `tier` property (default `grid`), decodes both `0xDF` and `0xDE` frames, and shows the effective tier; the device grid requests `focus` for a single-pane layout.
+- The H.264 decoder reconfigures atomically on keyframes carrying a new SPS+PPS pair (rotation, tier switches), ignores callbacks from superseded decoders, uses capture timestamps in microseconds, and when its queue backs up it skips to the next keyframe and requests an IDR (gateway catch-up replays are decoded in full).
+- `<stream-feed>` exposes a `streamStats` getter (presented FPS/frames, decoded frames, dropped deltas, decoder errors/configs, time to first frame, size, effective tier, protocol version). FPS counts frames actually painted.
