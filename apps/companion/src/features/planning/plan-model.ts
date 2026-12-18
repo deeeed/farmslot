@@ -33,6 +33,9 @@ export const PLAN_TAB_FIELD = viewChoiceField<PlanSegment>('tab', DEFAULT_EXECUT
 
 export const PLAN_GRAPH_FIELD = viewNullableTextField('graph');
 
+/** Node focused inside the selected graph (Live Plan / CC `node` param). */
+export const PLAN_NODE_FIELD = viewNullableTextField('node');
+
 export const COMPANION_MAX_NODE_PILLS = 4;
 
 export function buildCompanionGraphOverview(params: {

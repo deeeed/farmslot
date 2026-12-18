@@ -123,9 +123,13 @@ export function NativeLivePlanSheet({
   const router = useRouter();
   const { farm, graph, sections } = useLivePlanSections(session);
   const [showShipped, setShowShipped] = useState(false);
+  const [error, setError] = useState('');
   const open = (target: LivePlanTarget) => {
-    onClose();
-    openLivePlanTarget(router, target);
+    // A PR opens outside the app; keep the sheet so a failed hand-off can be shown here.
+    if (target.kind !== 'pr') onClose();
+    openLivePlanTarget(router, target, (cause) =>
+      setError(cause instanceof Error ? cause.message : String(cause)),
+    );
   };
   return (
     <Modal transparent visible animationType="fade" onRequestClose={onClose}>
@@ -165,6 +169,11 @@ export function NativeLivePlanSheet({
               <Text style={nativeStyles.compactActionText}>Close</Text>
             </Pressable>
           </View>
+          {error ? (
+            <Text testID="companion-live-plan-error" style={styles.error}>
+              {error}
+            </Text>
+          ) : null}
           {sections.goal ? (
             <Text
               testID="companion-live-plan-goal"
@@ -230,6 +239,7 @@ const styles = StyleSheet.create({
   section: { gap: spacing.xs },
   sectionTitle: { color: colors.textPrimary, fontSize: fonts.sizeSm, fontWeight: '800' },
   empty: { color: colors.textMuted, fontSize: fonts.sizeXs },
+  error: { color: colors.statusFail, fontSize: fonts.sizeXs },
   goal: { fontFamily: fonts.mono, fontSize: fonts.sizeXs },
   row: {
     alignItems: 'center',

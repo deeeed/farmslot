@@ -462,8 +462,10 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `workGraph.addEdge`                     | workGraph        | bounded-write | —                                  | —                                  | WorkGraph AddEdge gateway method.                     |
 | `workGraph.addNode`                     | workGraph        | bounded-write | —                                  | —                                  | WorkGraph AddNode gateway method.                     |
 | `workGraph.addNodesBatch`               | workGraph        | bounded-write | —                                  | —                                  | WorkGraph AddNodesBatch gateway method.               |
+| `workGraph.archive`                     | workGraph        | bounded-write | —                                  | —                                  | WorkGraph Archive gateway method.                     |
 | `workGraph.attachRun`                   | workGraph        | bounded-write | —                                  | —                                  | WorkGraph AttachRun gateway method.                   |
 | `workGraph.create`                      | workGraph        | bounded-write | —                                  | —                                  | WorkGraph Create gateway method.                      |
+| `workGraph.delete`                      | workGraph        | high-impact   | —                                  | —                                  | WorkGraph Delete gateway method.                      |
 | `workGraph.gateResolve`                 | workGraph        | bounded-write | —                                  | —                                  | WorkGraph GateResolve gateway method.                 |
 | `workGraph.get`                         | workGraph        | read-only     | —                                  | —                                  | WorkGraph Get gateway method.                         |
 | `workGraph.goal.activate`               | workGraph        | bounded-write | —                                  | —                                  | WorkGraph Goal Activate gateway method.               |

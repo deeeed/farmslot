@@ -25,6 +25,20 @@ import { createEmitter } from '../envelope.js';
 import { withProgress } from '../progress.js';
 import { TableRenderer } from '../table.js';
 
+import {
+  GRAPH_DISMISS_VERB_METHODS,
+  GRAPH_DISMISS_VERBS,
+  registerGraphDismissCommands,
+} from './graph-dismiss.js';
+import {
+  EDGE_CONDITIONS,
+  FAILURE_POLICIES,
+  GATE_DECISIONS,
+  REFERENCE_KINDS,
+  REFERENCE_STATUSES,
+  UNLOCK_KINDS,
+} from './graph-options.js';
+
 /** Verbs that must register as commander handlers (conformance gate). */
 export const GRAPH_VERBS = [
   'list',
@@ -40,6 +54,7 @@ export const GRAPH_VERBS = [
   'attach-run',
   'tick',
   'gate-resolve',
+  ...GRAPH_DISMISS_VERBS,
 ] as const;
 
 export type GraphVerb = (typeof GRAPH_VERBS)[number];
@@ -59,36 +74,8 @@ export const GRAPH_VERB_METHODS: Record<GraphVerb, string> = {
   'attach-run': 'workGraph.attachRun',
   tick: 'workGraph.schedulerTick',
   'gate-resolve': 'workGraph.gateResolve',
+  ...GRAPH_DISMISS_VERB_METHODS,
 };
-
-const FAILURE_POLICIES = ['halt', 'skip-dependents', 'isolate'] as const;
-const EDGE_CONDITIONS = [
-  'family-done',
-  'merged',
-  'published',
-  'manual',
-  'reference-status',
-] as const;
-const UNLOCK_KINDS = ['enqueue', 'mark-ready', 'rebase-onto'] as const;
-const REFERENCE_KINDS = [
-  'jira',
-  'github-pr',
-  'github-issue',
-  'package-release',
-  'artifact',
-  'manual',
-  'url',
-  'other',
-] as const;
-const REFERENCE_STATUSES = [
-  'unknown',
-  'pending',
-  'blocked',
-  'satisfied',
-  'failed',
-  'waived',
-] as const;
-const GATE_DECISIONS = ['approved', 'rejected', 'waived'] as const;
 
 function parseCsv(value: string | undefined): string[] | undefined {
   if (value === undefined) return undefined;
@@ -270,7 +257,7 @@ function parseUnlock(kind: string | undefined, rebaseFlow?: string): UnlockActio
 
 export function registerGraphCommand(program: Command): void {
   const graph = program.command('graph').description('Work-graph orchestration (gateway RPC)');
-
+  registerGraphDismissCommands(graph);
   graph
     .command('list')
     .description('List work graphs (id, status, project, node/edge counts, title)')

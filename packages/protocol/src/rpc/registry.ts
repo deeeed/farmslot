@@ -104,6 +104,8 @@ export const Methods = {
   WORK_GRAPH_PROPOSE_STACK_SPLIT: 'workGraph.proposeStackSplit',
   WORK_GRAPH_GOAL_CONFIGURE: 'workGraph.goal.configure',
   WORK_GRAPH_GOAL_ACTIVATE: 'workGraph.goal.activate',
+  WORK_GRAPH_ARCHIVE: 'workGraph.archive',
+  WORK_GRAPH_DELETE: 'workGraph.delete',
   // Roadmap
   ROADMAP_LIST: 'roadmap.list',
   ROADMAP_GET: 'roadmap.get',
@@ -285,13 +287,12 @@ export const Methods = {
   FS_DELETE: 'fs.delete',
   FS_REVEAL: 'fs.reveal',
   FS_MKDIR: 'fs.mkdir',
-  // Git
+  // Git reads and working-tree actions
   GIT_STATUS: 'git.status',
   GIT_DIFF: 'git.diff',
   GIT_LOG: 'git.log',
   GIT_SHOW: 'git.show',
   GIT_BRANCH_DIFF: 'git.branchDiff',
-  // Git actions
   GIT_STAGE: 'git.stage',
   GIT_UNSTAGE: 'git.unstage',
   GIT_DISCARD: 'git.discard',
@@ -417,7 +418,6 @@ export const Methods = {
 
   // Provider subscription accounts (operator seats; labels only)
   PROVIDER_ACCOUNTS_SNAPSHOT: 'providerAccounts.snapshot',
-
   // LLM Auth
   LLM_AUTH_LIST: 'llm.auth.list',
   LLM_AUTH_ADD: 'llm.auth.add',

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -115,7 +115,7 @@ import {
   syncSessionNode,
 } from './node-kinds.js';
 import { registerWorkGraphRuntime, type WorkGraphOwnerRuntime } from './runtime-registry.js';
-import { addWorkGraphSessionNode } from './session-nodes.js';
+import { addWorkGraphSessionNode, syncSessionNodeSubscriptions } from './session-nodes.js';
 import { appendStackedParentObserveJobs } from './stack-restack.js';
 import {
   type AppliedStackedRestackResult,
@@ -209,6 +209,15 @@ function enqueuePersist(snapshot: WorkGraphRecord): Promise<void> {
 
 async function persistNow(snapshot: WorkGraphRecord): Promise<void> {
   await enqueuePersist(snapshot);
+}
+
+/** Drops a graph after in-flight writes settle, so no queued persist can recreate its file. */
+async function removeGraphRecord(graphId: string): Promise<void> {
+  const file = graphFile(graphId);
+  await persistChain.catch(() => undefined);
+  await rm(file, { force: true });
+  graphs.delete(graphId);
+  publishPlanningResources('work-graphs', graphId);
 }
 
 function emit(snapshot: WorkGraphRecord): void {
@@ -605,6 +614,8 @@ export async function addWorkGraphEdge(
 function storeRuntime(): WorkGraphOwnerRuntime {
   return {
     allGraphs: () => [...graphs.values()],
+    findGraph: (graphId) => graphs.get(graphId),
+    removeGraphRecord,
     withMutation,
     requireGraph,
     normalizeId,
@@ -2575,8 +2586,10 @@ export const hasActiveWorkGraphs = (): boolean =>
 /** Start a periodic background ticker for active work graphs (ADR-075). */
 export const startWorkGraphBackgroundTick = (
   options: WorkGraphBackgroundTickOptions = {},
-): WorkGraphBackgroundTickHandle =>
-  createWorkGraphBackgroundTicker(
+): WorkGraphBackgroundTickHandle => {
+  syncSessionNodeSubscriptions();
+  return createWorkGraphBackgroundTicker(
     { hasActiveGraphs: hasActiveWorkGraphs, tick: () => schedulerTick({ observeExternal: true }) },
     options,
   );
+};

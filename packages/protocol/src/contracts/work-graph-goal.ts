@@ -1,9 +1,12 @@
 import type { NodeFailurePolicy } from './work-graph.js';
 
 /**
- * ADR-078 bounded AFK goal envelope persisted on a WorkGraph. A goal only constrains dispatch
- * while `state === 'active'`; activation needs an explicit operator approval bound to the exact
- * policy digest, and any cap expansion drops the goal back to `draft` (fail-closed, ADR-051).
+ * ADR-078 bounded AFK goal envelope persisted on a WorkGraph. Activation needs an explicit
+ * operator approval bound to the exact policy digest, and any cap expansion drops the goal back
+ * to `draft` (fail-closed, ADR-051) while the last approved envelope keeps holding dispatch.
+ *
+ * Caps are admission limits: they decide whether the next graph row may take a slot. Work
+ * already running when a spend or duration cap is reached is left to finish; nothing is killed.
  */
 export type WorkGraphGoalState = 'draft' | 'active' | 'paused' | 'exhausted';
 export type WorkGraphGoalWaitPolicy = 'free-slot';
@@ -38,8 +41,18 @@ export interface WorkGraphGoalCaps {
   maxDurationMin?: number;
 }
 
+/** The approved envelope that still binds dispatch while an expanded draft awaits approval. */
+export interface WorkGraphGoalHeld {
+  caps: WorkGraphGoalCaps;
+  /** Goal state when the expansion was saved; `paused` and `exhausted` keep holding all rows. */
+  state: Exclude<WorkGraphGoalState, 'draft'>;
+  exhaustedReason?: string;
+}
+
 export interface WorkGraphExecutionPolicy extends WorkGraphGoalCaps {
   state: WorkGraphGoalState;
+  /** Present on a `draft` that expanded an approved goal; cleared by the next activation. */
+  held?: WorkGraphGoalHeld;
   approval?: WorkGraphGoalApproval;
   activatedAt?: string;
   exhaustedReason?: string;
@@ -193,18 +206,41 @@ export function workGraphGoalExhaustedReason(
 }
 
 /**
- * Why an active goal holds one more dispatch, or `undefined` when it may take a slot.
- * A `draft` envelope has no authority to constrain or expand; `paused` and `exhausted` hold.
+ * Why a goal holds one more dispatch, or `undefined` when it may take a slot. A fresh `draft`
+ * has no authority to constrain or expand. A draft that expanded an approved goal keeps that
+ * approved envelope in force until the new digest is approved; `paused` and `exhausted` hold.
  */
 export function workGraphGoalDispatchHold(
-  policy: Pick<WorkGraphExecutionPolicy, 'state' | 'maxConcurrentSlots' | 'exhaustedReason'>,
+  policy: Pick<
+    WorkGraphExecutionPolicy,
+    'state' | 'maxConcurrentSlots' | 'exhaustedReason' | 'held'
+  >,
   inFlightSlots: number,
 ): string | undefined {
+  if (policy.state === 'draft') {
+    if (!policy.held) return undefined;
+    const held = workGraphGoalDispatchHold(
+      {
+        state: policy.held.state,
+        maxConcurrentSlots: policy.held.caps.maxConcurrentSlots,
+        exhaustedReason: policy.held.exhaustedReason,
+      },
+      inFlightSlots,
+    );
+    return held ? `${held} (expanded caps await approval)` : undefined;
+  }
   if (policy.state === 'exhausted')
     return `AFK goal stopped: ${policy.exhaustedReason ?? 'budget exhausted'}`;
   if (policy.state === 'paused') return 'AFK goal paused by the operator';
-  if (policy.state !== 'active') return undefined;
   if (inFlightSlots >= policy.maxConcurrentSlots)
     return `AFK goal waiting for a free slot (${inFlightSlots}/${policy.maxConcurrentSlots} in flight)`;
   return undefined;
+}
+
+/** Caps that bind admission now: the approved envelope, or the held one behind a draft. */
+export function workGraphGoalEnforcedCaps(
+  policy: WorkGraphExecutionPolicy,
+): WorkGraphGoalCaps | undefined {
+  if (policy.state !== 'draft') return policy;
+  return policy.held?.caps;
 }

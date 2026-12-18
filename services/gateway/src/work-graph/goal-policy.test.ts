@@ -21,7 +21,8 @@ process.env.FARMSLOT_RUNS_DIR = path.join(testDir, 'runs');
 process.env.FARMSLOT_POOL_DIR = path.join(testDir, 'pool');
 await mkdir(process.env.FARMSLOT_POOL_DIR, { recursive: true });
 
-test.after(() => rm(testDir, { recursive: true, force: true }));
+// Stores persist asynchronously; retry while their last writes land in the temp tree.
+test.after(() => rm(testDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
 
 const operator: WorkOriginator = { kind: 'principal', principalId: 'local-admin' };
 const emptyFleet: FleetStatus = {
@@ -50,8 +51,8 @@ async function freshStores() {
   fleetState.setCachedFleetForTests(emptyFleet);
   for (const file of ['FARMSLOT_BACKLOG_FILE', 'FARMSLOT_DISPATCH_QUEUE_FILE'])
     await rm(process.env[file]!, { force: true });
-  for (const dir of ['FARMSLOT_WORK_GRAPH_DIR', 'FARMSLOT_RUNS_DIR'])
-    await rm(process.env[dir]!, { recursive: true, force: true });
+  // Graph and run directories persist across tests: every test uses its own graph, and
+  // removing them would race the stores' asynchronous writes.
   await queue.resetDispatchQueueForTests();
   backlog.initBacklogStore(() => {});
   let created = 0;
@@ -128,13 +129,18 @@ async function approveGoal(stores: Stores, graphId: string, maxConcurrentSlots: 
   );
 }
 
-/** Admits queued graph rows through the real cap hook, starting a slot-holding run for each. */
+const noEffects = { schedulePersist: () => {}, broadcastQueue: () => {} };
+
+/**
+ * Admits queued graph rows through the production cap hook, one admission per dispatch pass
+ * (the real dispatcher starts at most one row per pass), starting a slot-holding run for each.
+ */
 function dispatchAdmitted(stores: Stores, graphId: string): string[] {
   const admitted: string[] = [];
-  const effects = { schedulePersist: () => {}, broadcastQueue: () => {} };
   for (const row of stores.queue.getQueueSnapshot()) {
     if (row.workGraphId !== graphId || row.status !== 'queued') continue;
-    if (stores.caps.isQueueCapHeld(row, stores.queue.getQueueSnapshot(), effects)) continue;
+    stores.goal.beginGoalAdmissionPass();
+    if (stores.caps.isQueueCapHeld(row, stores.queue.getQueueSnapshot(), noEffects)) continue;
     const run = stores.runs.createRun({
       project: 'farmslot-farm',
       flowType: 'dev',
@@ -285,5 +291,66 @@ test('activation fails closed and any cap expansion needs a fresh approval', asy
   await assert.rejects(
     stores.goal.configureWorkGraphGoal({ graphId, maxConcurrentSlots: 9 }, operator),
     /maxConcurrentSlots must be a number/,
+  );
+});
+
+test('saving an expanded draft keeps the approved cap until the new digest is approved', async () => {
+  const stores = await freshStores();
+  const graphId = await graphWithThreeReadyNodes(stores);
+  await approveGoal(stores, graphId, 1);
+  await stores.workGraph.activateWorkGraph({ graphId }, operator);
+  assert.equal(dispatchAdmitted(stores, graphId).length, 1);
+
+  const expanded = await stores.goal.configureWorkGraphGoal(
+    { graphId, maxConcurrentSlots: 2, maxSpendUsd: 5 },
+    operator,
+  );
+  assert.equal(expanded.requiresApproval, true);
+  assert.equal(expanded.graph.graph.executionPolicy?.held?.caps.maxConcurrentSlots, 1);
+  assert.equal(dispatchAdmitted(stores, graphId).length, 0, 'the second job stays queued');
+  const row = stores.queue.getQueueSnapshot().find((item) => item.workGraphId === graphId)!;
+  stores.goal.beginGoalAdmissionPass();
+  assert.match(
+    stores.goal.workGraphGoalQueueHold(row, stores.queue.getQueueSnapshot()) ?? '',
+    /1\/1 in flight\) \(expanded caps await approval\)/,
+  );
+
+  await stores.goal.activateWorkGraphGoal(
+    {
+      graphId,
+      policyDigest: expanded.policyDigest,
+      typedPhrase: WORK_GRAPH_GOAL_ACTIVATION_PHRASE,
+    },
+    operator,
+  );
+  assert.equal(dispatchAdmitted(stores, graphId).length, 1);
+});
+
+test('restore rows of parked goal runs take a slot only when the goal has capacity', async () => {
+  const stores = await freshStores();
+  const graphId = await graphWithThreeReadyNodes(stores);
+  await approveGoal(stores, graphId, 1);
+  await stores.workGraph.activateWorkGraph({ graphId }, operator);
+  const [first] = dispatchAdmitted(stores, graphId);
+  // ADR-075 park: the first run releases its slot, so a second goal job may start.
+  stores.runs.updateRun(first!, { status: 'ci-watching', detachedCiWatch: true });
+  const [second] = dispatchAdmitted(stores, graphId);
+  assert.ok(second);
+  const restore = stores.queue.enqueueRestore(
+    { runId: first!, project: 'farmslot-farm', trigger: 'ci-failed' },
+    operator,
+  );
+  const restoreRow = stores.queue.getQueueSnapshot().find((row) => row.id === restore.id)!;
+  assert.equal(restoreRow.workGraphId, undefined, 'restore rows carry only the parked run id');
+  stores.goal.beginGoalAdmissionPass();
+  assert.equal(
+    stores.caps.isQueueCapHeld(restoreRow, stores.queue.getQueueSnapshot(), noEffects),
+    true,
+  );
+  stores.runs.updateRun(second!, { status: 'done' });
+  stores.goal.beginGoalAdmissionPass();
+  assert.equal(
+    stores.caps.isQueueCapHeld(restoreRow, stores.queue.getQueueSnapshot(), noEffects),
+    false,
   );
 });

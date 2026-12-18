@@ -5,6 +5,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 
 import {
   type BacklogItem,
+  type MultiGraphOverviewCard,
   type ParkedRunSummary,
   type QueueItem,
   type RoadmapItem,
@@ -38,6 +39,7 @@ import {
 import { PlanAfkHint, PlanAfkStatus } from './PlanAfkStatus';
 import type { usePlanController } from './use-plan-controller';
 import { WorkGraphCard } from './WorkGraphCard';
+import { PlanClearSettledButton } from './WorkGraphDismissControls';
 
 const STICKY_SEGMENT_INDICES = [0];
 const AnimatedPlanList = createAnimatedFlashList<PlanListItem>();
@@ -253,6 +255,30 @@ const RoadmapCard = React.memo(function RoadmapCard({
   );
 });
 
+type PlanScreenModel = ReturnType<typeof usePlanController>;
+
+function renderWorkGraphCard(
+  card: MultiGraphOverviewCard,
+  state: PlanScreenModel['state'],
+  actions: PlanScreenModel['actions'],
+) {
+  const graphId = card.graph.graph.id;
+  return (
+    <WorkGraphCard
+      card={card}
+      expanded={state.selectedGraphId === graphId}
+      selectedNodeId={state.selectedNodeId}
+      runs={state.runs}
+      goalBusy={state.busyKey === `goal:${graphId}`}
+      dismissBusy={state.busyKey === `dismiss:${graphId}`}
+      onSelect={actions.selectGraph}
+      onOpenTarget={actions.openLivePlanTarget}
+      onGoalCommand={actions.runGoalCommand}
+      onDismiss={actions.dismissGraph}
+    />
+  );
+}
+
 export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePlanController> }) {
   useShownMarker('companion-screen-plan');
   const { state, actions } = screen;
@@ -345,6 +371,11 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
           </View>
 
           <PlanAfkHint graph={state.afkGraph} />
+          <PlanClearSettledButton
+            count={state.clearableGraphCount}
+            busy={state.busyKey !== null}
+            onPress={actions.clearSettled}
+          />
           <PlanMonitoredPrSection
             visible={state.segment === 'graph'}
             items={state.monitoredPrs}
@@ -512,16 +543,7 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
             />
           );
         case 'work-graph':
-          return (
-            <WorkGraphCard
-              card={item.card}
-              expanded={state.selectedGraphId === item.card.graph.graph.id}
-              goalBusy={state.busyKey === `goal:${item.card.graph.graph.id}`}
-              onSelect={actions.selectGraph}
-              onOpenTarget={actions.openLivePlanTarget}
-              onGoalCommand={actions.runGoalCommand}
-            />
-          );
+          return renderWorkGraphCard(item.card, state, actions);
         case 'roadmap-item':
           return <RoadmapCard item={item.item} onOpen={actions.openRoadmapItem} />;
         case 'loading':
@@ -538,6 +560,7 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
       actions.openBacklogItem,
       actions.openCreateBacklog,
       actions.openRoadmapItem,
+      actions.dismissGraph,
       actions.openLivePlanTarget,
       actions.openRun,
       actions.runGoalCommand,
@@ -555,10 +578,12 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
       state.roadmapObservation,
       state.segment,
       state.selectedGraphId,
+      state.selectedNodeId,
+      state.runs,
     ],
   );
 
-  const listExtraData = `${state.segment}:${state.busyKey ?? ''}:${state.selectedGraphId ?? ''}:${
+  const listExtraData = `${state.segment}:${state.busyKey ?? ''}:${state.selectedGraphId ?? ''}:${state.selectedNodeId}:${
     state.connected ? '1' : '0'
   }`;
 

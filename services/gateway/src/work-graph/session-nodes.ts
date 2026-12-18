@@ -1,10 +1,14 @@
-import type {
-  WorkGraphAddNodeParams,
-  WorkGraphProjection,
-  WorkNode,
-  WorkSessionLifecycleState,
+import {
+  Methods,
+  type NativeSessionListResult,
+  type WorkGraphAddNodeParams,
+  type WorkGraphProjection,
+  type WorkNode,
+  type WorkSessionLifecycleState,
 } from '@farmslot/protocol';
 
+import { onNativeSessionChange } from '../resources/native-session-changes.js';
+import { routeNativeExecution } from '../runners/native/node.js';
 import { getRun } from '../runs/store.js';
 import type { WorkOriginator } from '../security/work-originator.js';
 
@@ -18,8 +22,19 @@ import {
 } from './node-kinds.js';
 import { loadedWorkGraphRuntime, workGraphRuntime } from './runtime-registry.js';
 
-/** Last observed lifecycle per `executionNodeId/sessionId`; unchanged observations stay O(1). */
-const lastObserved = new Map<string, { state: WorkSessionLifecycleState; pending: boolean }>();
+interface Observation {
+  state: WorkSessionLifecycleState;
+  pending: boolean;
+  owner?: string;
+}
+
+/**
+ * Last observed lifecycle per `executionNodeId/sessionId`; unchanged observations stay O(1).
+ * Bounded: the oldest entries are dropped past the cap (a dropped session simply re-seeds on
+ * its next observation, and its node keeps the persisted `observedState`).
+ */
+const lastObserved = new Map<string, Observation>();
+const LAST_OBSERVED_CAP = 2000;
 const sessionKey = (executionNodeId: string, sessionId: string) =>
   `${executionNodeId}/${sessionId}`;
 
@@ -29,6 +44,7 @@ function applyObservation(node: WorkNode, now: string): void {
   const observed = lastObserved.get(sessionKey(session.executionNodeId, session.nativeSessionId));
   if (!observed) return;
   session.observedState = observed.state;
+  if (observed.owner) session.ownerPrincipalId = observed.owner;
   if (observed.pending) session.pendingRequest = true;
   else delete session.pendingRequest;
   session.observedAt = now;
@@ -107,6 +123,7 @@ export interface ObservedSessionRow {
   executionNodeId?: string;
   state?: WorkSessionLifecycleState;
   pendingRequestSince?: string;
+  ownerPrincipalId?: string;
 }
 
 /**
@@ -120,7 +137,16 @@ export function observeWorkGraphSessionState(row: ObservedSessionRow): void {
   const pending = Boolean(row.pendingRequestSince);
   const previous = lastObserved.get(key);
   if (previous?.state === row.state && previous.pending === pending) return;
-  lastObserved.set(key, { state: row.state, pending });
+  lastObserved.delete(key);
+  lastObserved.set(key, {
+    state: row.state,
+    pending,
+    ...(row.ownerPrincipalId ? { owner: row.ownerPrincipalId } : {}),
+  });
+  if (lastObserved.size > LAST_OBSERVED_CAP) {
+    const oldest = lastObserved.keys().next().value;
+    if (oldest !== undefined) lastObserved.delete(oldest);
+  }
   // Before the store loads (early boot) the cache above still seeds nodes added later.
   const runtime = loadedWorkGraphRuntime();
   if (!runtime) return;
@@ -158,6 +184,7 @@ function refreshSessionNodes(graphId: string, sessionId: string): Promise<void> 
       snapshot.graph.updatedAt = now;
       await runtime.persistNow(snapshot);
       runtime.emit(snapshot);
+      syncSessionNodeSubscriptions();
     })
     .catch((error: unknown) => {
       // Fire-and-forget observer: the next observation or scheduler tick re-projects the node,
@@ -168,4 +195,81 @@ function refreshSessionNodes(graphId: string, sessionId: string): Promise<void> 
 
 export function resetSessionObservationsForTests(): void {
   lastObserved.clear();
+  for (const unsubscribe of hostSubscriptions.values()) unsubscribe();
+  hostSubscriptions.clear();
+}
+
+export interface SessionHostPorts {
+  subscribe(nodeId: string, ownerId: string, changed: () => void): () => void;
+  listSessions(ownerId: string, nodeId: string): Promise<readonly ObservedSessionRow[]>;
+}
+
+const DEFAULT_HOST_PORTS: SessionHostPorts = {
+  subscribe: onNativeSessionChange,
+  listSessions: async (owner, executionNodeId) => {
+    const result = (await routeNativeExecution(owner, Methods.NATIVE_SESSION_LIST, {
+      executionNodeId,
+    })) as NativeSessionListResult;
+    return result.sessions.map((session) => ({ ...session, executionNodeId }));
+  },
+};
+
+let hostPorts: SessionHostPorts = DEFAULT_HOST_PORTS;
+const hostSubscriptions = new Map<string, () => void>();
+const hostRefreshes = new Map<string, Promise<void>>();
+
+export function setSessionHostPortsForTests(ports: SessionHostPorts | undefined): void {
+  hostPorts = ports ?? DEFAULT_HOST_PORTS;
+}
+
+/**
+ * Re-reads one host's sessions after its native source owner publishes a change, so a worker
+ * that exits while no client is viewing it still settles its node and downstream edges.
+ * Coalesced per host: a change during a read schedules exactly one follow-up read.
+ */
+function refreshHost(nodeId: string, ownerId: string): Promise<void> {
+  const key = `${nodeId}\u0000${ownerId}`;
+  const running = hostRefreshes.get(key);
+  if (running) return running.then(() => refreshHost(nodeId, ownerId));
+  const read = hostPorts
+    .listSessions(ownerId, nodeId)
+    .then((rows) => {
+      for (const row of rows) observeWorkGraphSessionState({ ...row, ownerPrincipalId: ownerId });
+    })
+    .catch((error: unknown) => {
+      // The host may be offline; the next change notification or routed read re-observes it.
+      console.warn(`[work-graph] session host read failed for ${nodeId}:`, error);
+    })
+    .finally(() => hostRefreshes.delete(key));
+  hostRefreshes.set(key, read);
+  return read;
+}
+
+/** Subscribes to native lifecycle changes for every host and owner bound to a live session node. */
+export function syncSessionNodeSubscriptions(): void {
+  const runtime = loadedWorkGraphRuntime();
+  if (!runtime) return;
+  const wanted = new Map<string, readonly [string, string]>();
+  for (const snapshot of runtime.allGraphs()) {
+    if (snapshot.graph.status === 'archived') continue;
+    for (const node of snapshot.nodes) {
+      const session = node.session;
+      if (!isSessionNode(node) || !session?.ownerPrincipalId) continue;
+      wanted.set(`${session.executionNodeId}\u0000${session.ownerPrincipalId}`, [
+        session.executionNodeId,
+        session.ownerPrincipalId,
+      ]);
+    }
+  }
+  for (const [key, [nodeId, ownerId]] of wanted)
+    if (!hostSubscriptions.has(key))
+      hostSubscriptions.set(
+        key,
+        hostPorts.subscribe(nodeId, ownerId, () => void refreshHost(nodeId, ownerId)),
+      );
+  for (const [key, unsubscribe] of hostSubscriptions)
+    if (!wanted.has(key)) {
+      unsubscribe();
+      hostSubscriptions.delete(key);
+    }
 }

@@ -4,10 +4,27 @@ import { test } from 'node:test';
 import {
   buildLivePlanSections,
   livePlanGraphForSession,
+  type LivePlanSession,
   livePlanSessionTree,
   livePlanTargetRoute,
   resolveActiveAfkGoalGraph,
 } from '../src/client-cache/live-plan-panel.js';
+import {
+  workGraphCleanupReason,
+  workGraphExecutingRunCount,
+  workGraphsToClear,
+} from '../src/client-cache/work-graph-dismiss.js';
+import {
+  parseWorkGraphGoalForm,
+  workGraphGoalActivationDigest,
+  workGraphGoalControls,
+  workGraphGoalFormFromPolicy,
+} from '../src/client-cache/work-graph-goal-form.js';
+import {
+  workGraphNodeDependencies,
+  workGraphNodeLinks,
+  workGraphNodeTitle,
+} from '../src/client-cache/work-graph-node-views.js';
 import type { WorkGraphProjection, WorkNode } from '../src/contracts/work-graph.js';
 import {
   isWorkGraphGoalExpansion,
@@ -86,6 +103,18 @@ test('goal holds dispatch only while in force', () => {
   );
 });
 
+function prLink(number: number, role: 'created' | 'reviewed') {
+  return {
+    host: 'github.com',
+    repo: 'deeeed/farmslot',
+    number,
+    url: `https://github.com/deeeed/farmslot/pull/${number}`,
+    role,
+    source: 'auto' as const,
+    attachedAt: '2026-12-18T00:00:00.000Z',
+  };
+}
+
 function node(partial: Partial<WorkNode> & Pick<WorkNode, 'id' | 'kind' | 'status'>): WorkNode {
   return { graphId: 'g', waitingOn: [], updatedAt: '2026-12-18T00:00:00.000Z', ...partial };
 }
@@ -129,7 +158,7 @@ test('live plan sections project graph, sessions and runs into four sections', (
     gates: [],
     ledger: [],
   };
-  const sessions = [
+  const sessions: LivePlanSession[] = [
     { id: 'lead-s', executionNodeId: 'local', state: 'running' as const },
     {
       id: 'child',
@@ -139,10 +168,23 @@ test('live plan sections project graph, sessions and runs into four sections', (
     },
     { id: 'other', executionNodeId: 'local', state: 'running' as const },
   ];
+  const idleLane = {
+    id: 'idle-lane',
+    executionNodeId: 'local',
+    state: 'idle' as const,
+    hierarchy: { parentSessionId: 'lead-s' },
+    workLinks: {
+      prs: [prLink(31, 'created'), prLink(11, 'created'), prLink(40, 'reviewed')],
+      tickets: [],
+      runIds: [],
+      dropIds: [],
+    },
+  };
+  sessions.push(idleLane);
   const tree = livePlanSessionTree(sessions, 'lead-s');
   assert.deepEqual(
     tree.map((session) => session.id),
-    ['lead-s', 'child'],
+    ['lead-s', 'child', 'idle-lane'],
   );
   const sections = buildLivePlanSections({
     graph,
@@ -153,9 +195,20 @@ test('live plan sections project graph, sessions and runs into four sections', (
         status: 'done',
         ticketOrPr: 'T-1',
         workGraphId: 'g',
+        prNumber: 11,
         completedAt: '2026-12-18T10:00:00.000Z',
+        mergedAt: '2026-12-18T11:00:00.000Z',
       },
       { id: 'r2', status: 'human-gating', ticketOrPr: 'T-2', workGraphId: 'g' },
+      // Finished but unmerged: stays In Flight as awaiting merge, never counted as shipped.
+      {
+        id: 'r3',
+        status: 'done',
+        ticketOrPr: 'T-3',
+        workGraphId: 'g',
+        prNumber: 12,
+        completedAt: '2026-12-18T10:00:00.000Z',
+      },
     ],
     startOfDayMs: Date.parse('2026-12-18T00:00:00.000Z'),
   });
@@ -165,7 +218,12 @@ test('live plan sections project graph, sessions and runs into four sections', (
   );
   assert.deepEqual(
     sections.inFlight.map((row) => row.key),
-    ['session:local/lead-s'],
+    ['session:local/lead-s', 'pr:deeeed/farmslot#31', 'run:r3'],
+  );
+  assert.equal(sections.inFlight.find((row) => row.key === 'run:r3')?.badge, 'awaiting merge');
+  assert.equal(
+    livePlanTargetRoute(sections.inFlight[1]!.target!),
+    'https://github.com/deeeed/farmslot/pull/31',
   );
   assert.equal(sections.upNext[0]?.detail, 'Waits on Lead');
   assert.equal(sections.shippedToday.count, 1);
@@ -222,4 +280,92 @@ test('the AFK goal in force comes from the gateway policy, focused graph first',
   assert.equal(resolveActiveAfkGoalGraph(graphs, null)?.graph.id, 'live');
   assert.equal(resolveActiveAfkGoalGraph(graphs, 'draft'), undefined);
   assert.equal(resolveActiveAfkGoalGraph(graphs.slice(0, 2), undefined), undefined);
+});
+
+test('bulk clear offers settled and week-stale plans, never ones with executing runs', () => {
+  const now = Date.parse('2026-12-18T00:00:00.000Z');
+  const plan = (id: string, status: string, updatedAt = '2026-12-17T00:00:00.000Z') => ({
+    graph: { id, status: status as 'done', updatedAt },
+  });
+  const graphs = [
+    plan('done', 'done'),
+    plan('failed', 'failed'),
+    plan('old-paused', 'paused', '2026-12-01T00:00:00.000Z'),
+    plan('fresh-paused', 'paused'),
+    plan('busy-done', 'done'),
+    plan('archived', 'archived'),
+    plan('active', 'active', '2026-11-01T00:00:00.000Z'),
+  ];
+  const runs = [
+    { workGraphId: 'busy-done', status: 'monitoring' as const },
+    { workGraphId: 'done', status: 'done' as const },
+  ];
+  assert.deepEqual(
+    workGraphsToClear(graphs, runs, now).map((graph) => graph.graph.id),
+    ['done', 'failed', 'old-paused'],
+  );
+  assert.equal(workGraphCleanupReason(graphs[2]!, runs, now), 'stale');
+  assert.equal(workGraphExecutingRunCount('busy-done', runs), 1);
+});
+
+test('node views give Command Center and Companion the same titles, links and blockers', () => {
+  const lane = node({
+    id: 'wn-session-x',
+    kind: 'session',
+    status: 'running',
+    latestRunId: 'run-latest',
+    pinnedSlotId: 'slot-pinned',
+    session: { nativeSessionId: 'abcdef123456', executionNodeId: 'local' },
+  });
+  const next = node({ id: 'next', kind: 'backlog', status: 'waiting' });
+  assert.equal(workGraphNodeTitle(lane), 'abcdef12');
+  assert.deepEqual(
+    workGraphNodeLinks(lane).map((link) => livePlanTargetRoute(link.target)),
+    [
+      '#native?sessionId=abcdef123456&executionNodeId=local',
+      '#run/run-latest',
+      '#slot/slot-pinned',
+    ],
+  );
+  const deps = workGraphNodeDependencies({
+    nodes: [lane, next],
+    edges: [
+      {
+        id: 'e',
+        graphId: 'g',
+        fromNodeId: lane.id,
+        toNodeId: 'next',
+        condition: { kind: 'family-done' },
+        required: true,
+        status: 'pending',
+        unlock: { kind: 'enqueue' },
+      },
+    ],
+  });
+  assert.deepEqual(deps.get('next'), { blockedBy: ['abcdef12'], unblocks: [] });
+  assert.deepEqual(deps.get(lane.id), { blockedBy: [], unblocks: ['next'] });
+});
+
+test('the shared goal form keeps graduation and derives the digest from the displayed policy', () => {
+  const policy = {
+    maxConcurrentSlots: 1,
+    waitPolicy: 'free-slot' as const,
+    onFailure: 'isolate' as const,
+    graduateToLongTermPrMonitor: true,
+    state: 'draft' as const,
+    updatedAt: '',
+  };
+  const form = workGraphGoalFormFromPolicy(policy);
+  const parsed = parseWorkGraphGoalForm('g', { ...form, maxSpendUsd: '5' });
+  assert.ok(parsed.ok);
+  assert.equal(parsed.params.graduateToLongTermPrMonitor, true);
+  assert.equal(parseWorkGraphGoalForm('g', { ...form, maxConcurrentSlots: '0' }).ok, false);
+  const edited = { ...policy, maxConcurrentSlots: 2 };
+  assert.notEqual(workGraphGoalActivationDigest(edited), workGraphGoalActivationDigest(policy));
+  assert.deepEqual(workGraphGoalControls(policy, 'ACTIVATE AFK GOAL'), {
+    canActivate: true,
+    canPause: false,
+    phraseMatches: true,
+  });
+  assert.equal(workGraphGoalControls({ ...policy, state: 'exhausted' }).canActivate, false);
 });

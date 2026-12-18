@@ -153,6 +153,8 @@ export class NativeLivePlanDrawer extends LitElement {
           data-key=${row.key}
           data-tone=${row.tone}
           href=${livePlanTargetRoute(row.target)}
+          target=${row.target.kind === 'pr' ? '_blank' : nothing}
+          rel=${row.target.kind === 'pr' ? 'noopener' : nothing}
           >${body}</a
         >`
       : html`<div

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import type { Run, WorkGraphProjection, WorkNode } from '@farmslot/protocol';
 
-import { buildNonBacklogNodeView, workGraphSessionNodeLinks } from './work-graph-node-views.js';
+import { buildNonBacklogNodeView } from './work-graph-node-views.js';
 
 const sessionNode: WorkNode = {
   id: 'n-lead',
@@ -62,14 +62,6 @@ const run: Run = {
   createdAt: now,
   updatedAt: now,
 };
-
-test('session node links open the chat, run and slot', () => {
-  assert.deepEqual(
-    workGraphSessionNodeLinks(sessionNode).map((link) => link.href),
-    ['#native?sessionId=s+1&executionNodeId=mini', '#run/r1', '#slot/slot-a'],
-  );
-  assert.deepEqual(workGraphSessionNodeLinks({ ...sessionNode, kind: 'backlog' }), []);
-});
 
 test('session node view keeps the gateway status and flags a pending answer', () => {
   const view = buildNonBacklogNodeView(graph, sessionNode, [run], undefined);

@@ -380,6 +380,20 @@ export interface WorkGraphUpdateNodeInput {
   session?: Partial<Pick<WorkGraphSessionNodeSpec, 'slotId' | 'runId' | 'role' | 'label'>>;
 }
 
+/** `workGraph.archive` / `workGraph.delete`: refused while graph runs are executing unless forced. */
+export interface WorkGraphDismissInput {
+  graphId: string;
+  /** Archive or delete even though graph runs are still executing (their Runs are kept). */
+  force?: boolean;
+}
+
+export interface WorkGraphDismissOutcome {
+  graphId: string;
+  status: 'archived' | 'deleted';
+  /** Queued dispatch rows for this graph that were cancelled. */
+  cancelledQueueItems: number;
+}
+
 export interface WorkGraphListParams {
   project?: string;
   status?: WorkGraphStatus;

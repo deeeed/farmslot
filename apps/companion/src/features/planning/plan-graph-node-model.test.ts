@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { WorkEdge, WorkGraphExecutionPolicy, WorkNode } from '@farmslot/protocol';
+import type { WorkEdge, WorkNode } from '@farmslot/protocol';
 
-import { planGoalControls, planGraphNodeViews } from './plan-graph-node-model';
+import { planGraphNodeViews } from './plan-graph-node-model';
 
 function node(id: string, overrides: Partial<WorkNode> = {}): WorkNode {
   return {
@@ -49,7 +49,7 @@ const leadSession = node('lead', {
 test('session nodes show role, observed state and link to session, run and slot', () => {
   const [view] = planGraphNodeViews({ nodes: [leadSession], edges: [] });
   assert.equal(view?.title, 'Lead');
-  assert.equal(view?.meta, 'lead session · waiting · needs your answer · gated');
+  assert.equal(view?.meta, 'lead session · waiting · waiting on your answer · gated');
   assert.equal(view?.attention, true);
   assert.deepEqual(
     view?.links.map((link) => link.target),
@@ -75,7 +75,7 @@ test('pending required edges become blockers and unblocks; satisfied or optional
   );
   const byId = new Map(views.map((view) => [view.id, view]));
   assert.deepEqual(byId.get('b1')?.blockedBy, ['Lead']);
-  assert.deepEqual(byId.get('lead')?.unblocks, ['BL-1']);
+  assert.deepEqual(byId.get('lead')?.unblocks, ['b1']);
   assert.deepEqual(byId.get('b1')?.unblocks, []);
   assert.equal(byId.get('b2')?.title, 'Pill title');
   assert.equal(byId.get('b1')?.meta, 'planned');
@@ -89,22 +89,21 @@ test('backlog nodes link to their latest run only', () => {
   });
   assert.equal(view?.meta, 'planned · onFailure:halt');
   assert.deepEqual(
-    view?.links.map((link) => link.key),
+    view?.links.map((link) => link.kind),
     ['run'],
   );
 });
 
-test('goal controls follow the gateway goal state', () => {
-  const policy = (state: WorkGraphExecutionPolicy['state']): WorkGraphExecutionPolicy => ({
-    state,
-    maxConcurrentSlots: 1,
-    waitPolicy: 'free-slot',
-    onFailure: 'isolate',
-    updatedAt: '2026-12-18T00:00:00.000Z',
+test('unlabeled session nodes use the first 8 chars of the native session id', () => {
+  const [view] = planGraphNodeViews({
+    nodes: [
+      node('s1', {
+        kind: 'session',
+        session: { nativeSessionId: 'abcdef0123456789', executionNodeId: 'macpro' },
+      }),
+    ],
+    edges: [],
   });
-  assert.deepEqual(planGoalControls(undefined), { canActivate: false, canPause: false });
-  assert.deepEqual(planGoalControls(policy('draft')), { canActivate: true, canPause: false });
-  assert.deepEqual(planGoalControls(policy('paused')), { canActivate: true, canPause: false });
-  assert.deepEqual(planGoalControls(policy('active')), { canActivate: false, canPause: true });
-  assert.deepEqual(planGoalControls(policy('exhausted')), { canActivate: false, canPause: false });
+  assert.equal(view?.title, 'abcdef01');
+  assert.equal(view?.meta, 'session session · not observed yet · planned');
 });

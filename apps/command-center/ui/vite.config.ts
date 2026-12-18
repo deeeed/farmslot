@@ -174,6 +174,9 @@ export default defineConfig({
             id.includes('/packages/protocol/src/client-cache/diff-apply.ts') ||
             id.includes('/packages/protocol/src/client-cache/live-plan-panel.ts') ||
             id.includes('/packages/protocol/src/client-cache/native-session-skills.ts') ||
+            id.includes('/packages/protocol/src/client-cache/work-graph-dismiss.ts') ||
+            id.includes('/packages/protocol/src/client-cache/work-graph-goal-form.ts') ||
+            id.includes('/packages/protocol/src/client-cache/work-graph-node-views.ts') ||
             id.includes('/packages/protocol/src/client-cache/conformance.ts')
           ) {
             return undefined;

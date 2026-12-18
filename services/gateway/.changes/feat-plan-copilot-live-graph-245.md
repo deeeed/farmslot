@@ -3,3 +3,6 @@
 - The dispatch queue holds a graph's rows while its active goal already has `maxConcurrentSlots` slot-holding runs (parked and detached-watch runs excluded), or once the goal is paused or out of spend/duration budget. The reason shows on the queued row.
 - An active goal's failure policy applies to its graph, and `graduateToLongTermPrMonitor` hands goal PRs to 0-slot long-term monitoring.
 - Co-Pilot's bootstrap brief and bundled playbook list the typed `workGraph.*` commands for keeping the Lead graph current, with activation, gates, merge and publish kept operator-only. The brief also carries the configured display name and pinned startup skills.
+- Expanding an approved AFK goal keeps the last approved caps enforced until the new draft is approved, restore rows of parked goal runs count against the goal's slot cap, and caps are documented as admission limits (running work finishes).
+- Session nodes subscribe to their host's native lifecycle changes, so a worker that exits while nobody is viewing it still settles its node and downstream edges.
+- `workGraph.archive` and `workGraph.delete` retire a plan: both cancel its queued dispatch rows, keep historical runs, and refuse while plan runs are executing unless `force` is set; delete also detaches its backlog items.

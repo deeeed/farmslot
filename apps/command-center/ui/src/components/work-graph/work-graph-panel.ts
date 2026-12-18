@@ -87,6 +87,10 @@ import {
   workGraphSpecStatusLabel,
   workGraphTitleForNode,
 } from './work-graph-diagram.js';
+import {
+  renderWorkGraphDismissButtons,
+  WorkGraphDismissController,
+} from './work-graph-dismiss-actions.js';
 import { renderWorkGraphDispatchConfigModal } from './work-graph-dispatch-modal.js';
 import { renderNodeEdgeControls, workGraphEdgeControlsStyles } from './work-graph-edge-controls.js';
 import {
@@ -191,6 +195,10 @@ export class WorkGraphPanel extends LitElement {
   @state() private schedulerBusyKey = '';
   @state() private schedulerMessage = '';
   @state() private schedulerError = '';
+  /** Dismiss/Delete owner; a dismissed focused plan returns the canvas to Overview. */
+  private readonly dismiss = new WorkGraphDismissController(this, gateway, () =>
+    this.setViewMode('overview'),
+  );
   private readonly graphQuery = new ResourceQueryController<WorkGraphListResult>(this, () =>
     this.sync(getState()),
   );
@@ -1268,6 +1276,7 @@ export class WorkGraphPanel extends LitElement {
             selectedProjects: this.globalFilters.projects,
             onFocusGraph: (graphId, mode) => this.focusGraph(graphId, mode),
             onFocusNode: (graphId, nodeId) => this.focusGraph(graphId, 'dag', nodeId),
+            dismiss: this.demoGraphs === null ? this.dismiss : undefined,
           })}
         </section>
       `;
@@ -1315,6 +1324,7 @@ export class WorkGraphPanel extends LitElement {
               <span class="badge">${graph.nodes.length} nodes</span>
               <span class="badge">${graph.edges.length} edges</span>
               ${(graph.graph.tags ?? []).map((tag) => html`<span class="badge">#${tag}</span>`)}
+              ${renderWorkGraphDismissButtons(this.dismiss, graph, this.activeRuns(), 'header')}
             </div>
           </div>
           ${renderWorkGraphGoalBar(graph, mutationsDisabled)}

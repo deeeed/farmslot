@@ -107,6 +107,7 @@ import {
   runWithWorkOriginator,
   type WorkOriginator,
 } from '../security/work-originator.js';
+import { beginGoalAdmissionPass } from '../work-graph/goal-policy.js';
 
 import { isQueueCapHeld } from './dispatch-caps.js';
 import { isPinnedPRExecution, preparePRQueueAdmission } from './pr-admission.js';
@@ -2151,6 +2152,7 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
 
   const pending = listItems();
   if (pending.length === 0) return;
+  beginGoalAdmissionPass();
 
   const fleet = await loadFleetStatus();
 

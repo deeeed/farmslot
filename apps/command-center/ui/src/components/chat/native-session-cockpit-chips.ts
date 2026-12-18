@@ -1,7 +1,13 @@
 import { css, html, LitElement, nothing, type PropertyValues } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
-import { type NativeSessionInfo, nativeSessionSkillNames } from '@farmslot/protocol';
+import {
+  LIVE_PLAN_PANEL_FIELD,
+  type NativeSessionInfo,
+  nativeSessionSkillNames,
+} from '@farmslot/protocol';
+
+import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 
 let drawerModule: Promise<unknown> | undefined;
 let pickerModule: Promise<unknown> | undefined;
@@ -17,8 +23,9 @@ export const nativeSessionCockpitHostStyles = css`
 `;
 
 /**
- * Header chips for the Live Plan drawer and the ad-hoc Skills picker. Open state is local to
- * the view on purpose: it is not a registered view-link parameter.
+ * Header chips for the Live Plan drawer and the ad-hoc Skills picker. The drawer's open state is
+ * the `livePlan` view field, restored before first paint so reload, Back/Forward and shared
+ * links keep it open; the picker stays transient.
  */
 @customElement('native-session-cockpit-chips')
 export class NativeSessionCockpitChips extends LitElement {
@@ -28,6 +35,15 @@ export class NativeSessionCockpitChips extends LitElement {
   @state() private skillsOpen = false;
   @state() private planReady = false;
   @state() private skillsReady = false;
+  private readonly viewState = new ViewStateBindings(this, [
+    viewBinding(
+      LIVE_PLAN_PANEL_FIELD,
+      () => (this.planOpen ? 'open' : 'closed'),
+      (value) => {
+        this.planOpen = value === 'open';
+      },
+    ),
+  ]);
 
   protected override createRenderRoot() {
     return this;
@@ -36,14 +52,17 @@ export class NativeSessionCockpitChips extends LitElement {
   protected override willUpdate(changed: PropertyValues<this>): void {
     const previous = changed.get('session');
     if (changed.has('session') && previous?.id !== this.session?.id) this.skillsOpen = false;
+    // A restored `livePlan=open` loads the drawer chunk like a click does.
+    if (this.planOpen && !this.planReady) void this.loadPlan();
   }
 
-  private async togglePlan(): Promise<void> {
+  private async loadPlan(): Promise<void> {
+    await loadLivePlanDrawer();
+    this.planReady = true;
+  }
+
+  private togglePlan(): void {
     this.planOpen = !this.planOpen;
-    if (this.planOpen && !this.planReady) {
-      await loadLivePlanDrawer();
-      this.planReady = true;
-    }
   }
 
   private async toggleSkills(): Promise<void> {
@@ -63,7 +82,7 @@ export class NativeSessionCockpitChips extends LitElement {
         data-testid="native-live-plan-toggle"
         aria-pressed=${this.planOpen ? 'true' : 'false'}
         title="Toggle the Live Plan drawer for this session"
-        @click=${() => void this.togglePlan()}
+        @click=${() => this.togglePlan()}
       >
         Live Plan
       </button>

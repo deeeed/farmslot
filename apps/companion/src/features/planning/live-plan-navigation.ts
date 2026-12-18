@@ -1,4 +1,5 @@
 import type { useRouter } from 'expo-router';
+import { Linking } from 'react-native';
 
 import {
   type CopilotRuntimeSession,
@@ -20,11 +21,13 @@ function cachedCopilot(): Pick<CopilotRuntimeSession, 'nativeSession'> | null {
 
 /**
  * Opens a Live Plan / Plan graph target: sessions go to their conversation (the Co-Pilot session
- * to its tab), runs to `/run/[id]`, slots to `/slot/[id]`, graphs to the Plan graph segment.
+ * to its tab), runs to `/run/[id]`, slots to `/slot/[id]`, graphs (and nodes) to the Plan graph segment,
+ * PRs to their URL.
  */
 export function openLivePlanTarget(
   router: Pick<ReturnType<typeof useRouter>, 'push'>,
   target: LivePlanTarget,
+  onError: (cause: unknown) => void,
 ): void {
   switch (target.kind) {
     case 'session':
@@ -42,7 +45,18 @@ export function openLivePlanTarget(
       router.push({ pathname: '/slot/[id]', params: { id: target.slotId } });
       return;
     case 'graph':
-      router.push({ pathname: '/(tabs)/plan', params: { tab: 'graph', graph: target.graphId } });
+      router.push({
+        pathname: '/(tabs)/plan',
+        params: {
+          tab: 'graph',
+          graph: target.graphId,
+          ...(target.nodeId ? { node: target.nodeId } : {}),
+        },
+      });
+      return;
+    case 'pr':
+      // The PR lives on its forge; a failed hand-off is reported to the caller's error banner.
+      void Linking.openURL(target.url).catch(onError);
       return;
   }
 }

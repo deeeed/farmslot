@@ -1,5 +1,5 @@
 import type { RunListRow, WorkGraphProjection, WorkNode, WorkNodeStatus } from '@farmslot/protocol';
-import { workNodeSessionRoute } from '@farmslot/protocol';
+import { workGraphNodeTitle, workGraphSessionMeta } from '@farmslot/protocol';
 
 import type {
   WorkGraphExecutionStatus,
@@ -8,38 +8,15 @@ import type {
 } from './work-graph-execution-overlay.js';
 
 /**
- * Execution views for nodes that never dispatch through the backlog: external references and
- * ADR-078 session nodes. Session status is the gateway projection on `node.status`; the UI only
- * maps it onto the overlay vocabulary and never infers state from session output.
+ * Command Center overlay mapping for nodes that never dispatch through the backlog: external
+ * references and ADR-078 session nodes. Titles, session meta and links come from the shared
+ * `work-graph-node-views` model; session status is the gateway projection on `node.status`.
  */
-export function workGraphSessionNodeTitle(node: WorkNode): string {
-  return node.session?.label?.trim() || node.session?.nativeSessionId.slice(0, 8) || node.id;
-}
-
-export function workGraphSessionRoleLabel(node: WorkNode): string {
-  return node.session?.role ?? 'session';
-}
-
 function sessionExecutionStatus(node: WorkNode): WorkGraphExecutionStatus {
   const status: WorkNodeStatus = node.status;
   if (status === 'waiting') return 'dependency-blocked';
   if (status === 'planned') return node.waitingOn.length ? 'dependency-blocked' : 'ready';
   return status;
-}
-
-function sessionSummary(node: WorkNode, run: RunListRow | undefined): string {
-  const session = node.session;
-  const parts = [
-    `${workGraphSessionRoleLabel(node)} session`,
-    session?.observedState ?? 'not observed yet',
-    session?.pendingRequest ? 'waiting on your answer' : '',
-    run
-      ? `run ${run.status}`
-      : session?.observedRunStatus
-        ? `run ${session.observedRunStatus}`
-        : '',
-  ];
-  return parts.filter(Boolean).join(' · ');
 }
 
 function sessionBlockers(node: WorkNode): WorkGraphNodeBlocker[] {
@@ -63,7 +40,7 @@ function referenceView(
 ): Omit<WorkGraphNodeExecutionView, 'graphId' | 'nodeId' | 'kind' | 'graphStatus'> {
   const status = node.reference?.status ?? 'unknown';
   return {
-    title: node.reference?.title ?? node.id,
+    title: workGraphNodeTitle(node),
     project: node.reference?.project ?? graph.graph.project,
     executionStatus: 'reference',
     summary: `Reference ${status}`,
@@ -101,41 +78,13 @@ export function buildNonBacklogNodeView(
   const run = (runId ? runs.find((candidate) => candidate.id === runId) : undefined) ?? matchedRun;
   return {
     ...base,
-    title: workGraphSessionNodeTitle(node),
+    title: workGraphNodeTitle(node),
     project: run?.project ?? graph.graph.project,
     executionStatus: sessionExecutionStatus(node),
-    summary: sessionSummary(node, run),
+    summary: workGraphSessionMeta(node, run?.status),
     blockers: sessionBlockers(node),
     ...(run ? { run } : {}),
     visibleCandidateSlots: [],
     editableConfig: false,
   };
-}
-
-export interface WorkGraphSessionNodeLink {
-  kind: 'session' | 'run' | 'slot';
-  label: string;
-  href: string;
-}
-
-/** One-click destinations for a session node: its chat, then its run and slot when known. */
-export function workGraphSessionNodeLinks(node: WorkNode): WorkGraphSessionNodeLink[] {
-  const session = node.session;
-  if (node.kind !== 'session' || !session) return [];
-  const links: WorkGraphSessionNodeLink[] = [
-    { kind: 'session', label: 'Open chat', href: workNodeSessionRoute(session) },
-  ];
-  if (session.runId)
-    links.push({
-      kind: 'run',
-      label: 'Open run',
-      href: `#run/${encodeURIComponent(session.runId)}`,
-    });
-  if (session.slotId)
-    links.push({
-      kind: 'slot',
-      label: 'Open slot',
-      href: `#slot/${encodeURIComponent(session.slotId)}`,
-    });
-  return links;
 }

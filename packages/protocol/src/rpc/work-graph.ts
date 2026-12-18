@@ -7,6 +7,8 @@ import type {
   WorkGraphAddNodeInput,
   WorkGraphAddNodesBatchInput,
   WorkGraphCreateInput,
+  WorkGraphDismissInput,
+  WorkGraphDismissOutcome,
   WorkGraphListParams,
   WorkGraphProjection,
   WorkGraphProposeStackSplitInput,
@@ -44,6 +46,8 @@ export const WorkGraphMethods = {
   proposeStackSplit: Methods.WORK_GRAPH_PROPOSE_STACK_SPLIT,
   goalConfigure: Methods.WORK_GRAPH_GOAL_CONFIGURE,
   goalActivate: Methods.WORK_GRAPH_GOAL_ACTIVATE,
+  archive: Methods.WORK_GRAPH_ARCHIVE,
+  delete: Methods.WORK_GRAPH_DELETE,
 } as const;
 
 export interface WorkGraphCreateParams extends WorkGraphCreateInput {}
@@ -184,4 +188,14 @@ export interface WorkGraphGoalConfigureResult {
 export interface WorkGraphGoalActivateParams extends WorkGraphGoalActivateInput {}
 export interface WorkGraphGoalActivateResult {
   graph: WorkGraphProjection;
+}
+
+export interface WorkGraphArchiveParams extends WorkGraphDismissInput {}
+export interface WorkGraphArchiveResult extends WorkGraphDismissOutcome {
+  status: 'archived';
+}
+
+export interface WorkGraphDeleteParams extends WorkGraphDismissInput {}
+export interface WorkGraphDeleteResult extends WorkGraphDismissOutcome {
+  status: 'deleted';
 }

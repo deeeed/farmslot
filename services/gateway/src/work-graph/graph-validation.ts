@@ -4,6 +4,7 @@ import {
   type NodeFailurePolicy,
   WORK_GRAPH_ERROR_CODES,
   type WorkEdge,
+  workGraphGoalEnforcedCaps,
   type WorkGraphSnapshot,
   type WorkNode,
 } from '@farmslot/protocol';
@@ -136,9 +137,10 @@ export function effectiveFailurePolicy(
   snapshot: WorkGraphSnapshot,
   node: WorkNode,
 ): NodeFailurePolicy {
-  // An active AFK goal's approved failure policy replaces the graph default (ADR-078).
+  // The approved AFK goal envelope (active, paused, exhausted, or held behind an unapproved
+  // expansion) replaces the graph default failure policy (ADR-078); a fresh draft does not.
   const goal = snapshot.graph.executionPolicy;
-  const goalPolicy = goal && goal.state !== 'draft' ? goal.onFailure : undefined;
+  const goalPolicy = goal ? workGraphGoalEnforcedCaps(goal)?.onFailure : undefined;
   return node.onFailure ?? goalPolicy ?? snapshot.graph.defaultFailurePolicy ?? 'halt';
 }
 

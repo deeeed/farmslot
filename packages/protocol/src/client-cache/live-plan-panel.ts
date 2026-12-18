@@ -30,6 +30,8 @@ export type LivePlanTarget =
   | { kind: 'session'; sessionId: string; executionNodeId: string }
   | { kind: 'run'; runId: string }
   | { kind: 'slot'; slotId: string }
+  /** An open pull request linked to a session (ADR-079 work links); opens on the forge. */
+  | { kind: 'pr'; url: string; number: number }
   | { kind: 'graph'; graphId: string; nodeId?: string };
 
 export interface LivePlanRow {
@@ -171,8 +173,44 @@ interface SectionBuckets {
   shipped: LivePlanRow[];
 }
 
-function addSessionRows(buckets: SectionBuckets, sessions: readonly LivePlanSession[]): void {
+const IDLE_STATES = new Set<LivePlanSession['state']>(['idle', 'closing', 'closed']);
+const PRS_PER_IDLE_SESSION = 3;
+
+/**
+ * Keeps an idle lane's linked PRs actionable: a PR a session opened stays In Flight until a run
+ * records its merge, even after the chat goes quiet and no graph run is active.
+ */
+function idleSessionPrRows(
+  session: LivePlanSession,
+  mergedPrs: ReadonlySet<number>,
+): LivePlanRow[] {
+  if (!IDLE_STATES.has(session.state)) return [];
+  const label = session.name?.trim() || session.hierarchy?.laneLabel || session.id.slice(0, 8);
+  return (session.workLinks?.prs ?? [])
+    .filter((pr) => pr.role !== 'reviewed' && !mergedPrs.has(pr.number))
+    .slice(0, PRS_PER_IDLE_SESSION)
+    .map((pr) => ({
+      key: `pr:${pr.repo}#${pr.number}`,
+      label: `PR #${pr.number}`,
+      detail: `${pr.repo} · from ${label} (chat idle)`,
+      badge: 'open',
+      tone: 'active' as const,
+      target: { kind: 'pr' as const, url: pr.url, number: pr.number },
+    }));
+}
+
+function addSessionRows(
+  buckets: SectionBuckets,
+  sessions: readonly LivePlanSession[],
+  mergedPrs: ReadonlySet<number>,
+): void {
+  const listedPrs = new Set<string>();
   for (const session of sessions) {
+    for (const row of idleSessionPrRows(session, mergedPrs)) {
+      if (listedPrs.has(row.key)) continue;
+      listedPrs.add(row.key);
+      buckets.inFlight.push(row);
+    }
     if (session.state === 'waiting' || session.pendingRequestSince)
       buckets.needsYourCall.push(sessionRow(session, 'Waiting on your answer', 'attention'));
     else if (session.state === 'failed')
@@ -184,14 +222,17 @@ function addSessionRows(buckets: SectionBuckets, sessions: readonly LivePlanSess
   }
 }
 
+/** Shipped means a recorded merge; a finished run with an unmerged PR is not shipped yet. */
 function runShippedAt(run: LivePlanRun): number {
-  return Date.parse(run.mergedAt ?? (run.status === 'done' ? (run.completedAt ?? '') : ''));
+  return run.mergedAt ? Date.parse(run.mergedAt) : Number.NaN;
 }
 
 function addRunRows(buckets: SectionBuckets, runs: readonly LivePlanRun[], startOfDayMs: number) {
   for (const run of runs) {
     if (CALL_RUN.has(run.status)) buckets.needsYourCall.push(runRow(run, 'attention'));
     else if (ACTIVE_RUN.has(run.status)) buckets.inFlight.push(runRow(run, 'active'));
+    else if (run.status === 'done' && run.prNumber && !run.mergedAt)
+      buckets.inFlight.push({ ...runRow(run, 'active'), badge: 'awaiting merge' });
     if (runShippedAt(run) >= startOfDayMs) buckets.shipped.push(runRow(run, 'success'));
   }
 }
@@ -265,7 +306,10 @@ export function buildLivePlanSections(input: LivePlanInput): LivePlanSections {
     input.sessions.flatMap((session) => session.workLinks?.runIds ?? []),
   );
   const buckets: SectionBuckets = { needsYourCall: [], inFlight: [], upNext: [], shipped: [] };
-  addSessionRows(buckets, input.sessions);
+  const mergedPrs = new Set(
+    input.runs.flatMap((run) => (run.mergedAt && run.prNumber ? [run.prNumber] : [])),
+  );
+  addSessionRows(buckets, input.sessions, mergedPrs);
   addRunRows(
     buckets,
     input.runs.filter(
@@ -333,6 +377,8 @@ export function livePlanTargetRoute(target: LivePlanTarget): string {
       return `#run/${encodeURIComponent(target.runId)}`;
     case 'slot':
       return `#slot/${encodeURIComponent(target.slotId)}`;
+    case 'pr':
+      return target.url;
     case 'graph':
       return `#plan?${new URLSearchParams({
         graph: target.graphId,

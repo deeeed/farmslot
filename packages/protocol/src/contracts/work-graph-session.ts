@@ -35,6 +35,8 @@ export interface WorkNodeSession {
   runId?: string;
   role?: WorkSessionRole;
   label?: string;
+  /** Native owner the gateway observed; scopes the lifecycle subscription for this node. */
+  ownerPrincipalId?: string;
   /** Last native lifecycle state the gateway observed for this session. */
   observedState?: WorkSessionLifecycleState;
   /** True while the gateway observed an open question/approval request on the session. */

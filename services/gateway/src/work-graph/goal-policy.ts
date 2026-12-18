@@ -13,12 +13,13 @@ import {
   type WorkGraphGoalConfigureParams,
   type WorkGraphGoalConfigureResult,
   workGraphGoalDispatchHold,
+  workGraphGoalEnforcedCaps,
   workGraphGoalExhaustedReason,
   workGraphGoalPolicyDigest,
   type WorkGraphGoalUsage,
 } from '@farmslot/protocol';
 
-import { getAllRuns } from '../runs/store.js';
+import { getAllRuns, getRun } from '../runs/store.js';
 import type { WorkOriginator } from '../security/work-originator.js';
 
 import {
@@ -48,6 +49,18 @@ async function commit(snapshot: WorkGraphRecord, originator: WorkOriginator | un
   return runtime.project(snapshot);
 }
 
+/** What an expansion of `previous` must keep enforcing: its approved caps, or its held ones. */
+function heldEnvelope(previous: WorkGraphExecutionPolicy): Pick<WorkGraphExecutionPolicy, 'held'> {
+  if (previous.state === 'draft') return previous.held ? { held: previous.held } : {};
+  return {
+    held: {
+      caps: capsOf(previous),
+      state: previous.state,
+      ...(previous.exhaustedReason ? { exhaustedReason: previous.exhaustedReason } : {}),
+    },
+  };
+}
+
 /**
  * Saves AFK goal caps. A new goal starts as `draft`. Tightening an approved goal keeps it in
  * force; any expansion (more slots, higher or cleared caps, softer failure policy, graduation)
@@ -67,14 +80,17 @@ export async function configureWorkGraphGoal(
     const expands = previous ? isWorkGraphGoalExpansion(capsOf(previous), parsed.value) : true;
     const keepsApproval = previous?.approval !== undefined && !expands;
     const now = new Date().toISOString();
-    const next: WorkGraphExecutionPolicy = {
-      ...parsed.value,
-      state: keepsApproval ? previous!.state : 'draft',
-      ...(keepsApproval ? { approval: previous!.approval } : {}),
-      ...(keepsApproval && previous?.activatedAt ? { activatedAt: previous.activatedAt } : {}),
-      ...(previous?.usage ? { usage: previous.usage } : {}),
-      updatedAt: now,
-    };
+    const next: WorkGraphExecutionPolicy = keepsApproval
+      ? { ...previous!, ...parsed.value, updatedAt: now }
+      : {
+          ...parsed.value,
+          state: 'draft',
+          // The last approved envelope keeps binding dispatch until this draft is approved.
+          ...(previous ? heldEnvelope(previous) : {}),
+          ...(previous?.activatedAt ? { activatedAt: previous.activatedAt } : {}),
+          ...(previous?.usage ? { usage: previous.usage } : {}),
+          updatedAt: now,
+        };
     snapshot.graph.executionPolicy = next;
     const graph = await commit(snapshot, originator);
     return {
@@ -128,6 +144,7 @@ export async function activateWorkGraphGoal(
       updatedAt: now,
     };
     delete snapshot.graph.executionPolicy.exhaustedReason;
+    delete snapshot.graph.executionPolicy.held;
     return { graph: await commit(snapshot, originator) };
   });
 }
@@ -181,59 +198,92 @@ export function computeGoalUsage(
   };
 }
 
-/** Scheduler-tick refresh: records usage and stops an active goal once a cap is reached. */
-export function refreshGoalUsage(
-  snapshot: WorkGraphRecord,
-  runs: readonly Run[],
-  queue: readonly Pick<QueueItem, 'workGraphId' | 'status'>[],
-  nowMs: number,
-): void {
-  const policy = snapshot.graph.executionPolicy;
-  if (!policy || policy.state === 'draft') return;
-  const claimed = queue.filter(
-    (item) => item.workGraphId === snapshot.graph.id && item.status === 'dispatching',
+/** The graph a queue row belongs to; restore rows carry only the parked run's id. */
+export function queueRowWorkGraphId(
+  row: Pick<QueueItem, 'workGraphId' | 'restoreRunId'>,
+): string | undefined {
+  return row.workGraphId ?? (row.restoreRunId ? getRun(row.restoreRunId)?.workGraphId : undefined);
+}
+
+function claimedRows(
+  graphId: string,
+  queue: readonly Pick<QueueItem, 'id' | 'workGraphId' | 'restoreRunId' | 'status'>[],
+  exceptId?: string,
+): number {
+  return queue.filter(
+    (row) =>
+      row.id !== exceptId && row.status === 'dispatching' && queueRowWorkGraphId(row) === graphId,
   ).length;
-  const usage = computeGoalUsage(policy, snapshot.graph.id, runs, claimed, nowMs);
-  policy.usage = usage;
-  if (policy.state !== 'active') return;
-  const reason = workGraphGoalExhaustedReason(policy, usage);
+}
+
+/** Applies spend/duration stops to whichever envelope binds now (approved or held). */
+function applyExhaustion(policy: WorkGraphExecutionPolicy, usage: WorkGraphGoalUsage): void {
+  const binding = policy.state === 'draft' ? policy.held : policy;
+  const caps = workGraphGoalEnforcedCaps(policy);
+  if (!binding || !caps || binding.state !== 'active') return;
+  const reason = workGraphGoalExhaustedReason(caps, usage);
   if (!reason) return;
-  policy.state = 'exhausted';
-  policy.exhaustedReason = reason;
+  binding.state = 'exhausted';
+  binding.exhaustedReason = reason;
   policy.updatedAt = usage.observedAt;
 }
 
+/** Scheduler-tick refresh: records usage and stops the binding envelope once a cap is reached. */
+export function refreshGoalUsage(
+  snapshot: WorkGraphRecord,
+  runs: readonly Run[],
+  queue: readonly Pick<QueueItem, 'id' | 'workGraphId' | 'restoreRunId' | 'status'>[],
+  nowMs: number,
+): void {
+  const policy = snapshot.graph.executionPolicy;
+  if (!policy || !workGraphGoalEnforcedCaps(policy)) return;
+  const claimed = claimedRows(snapshot.graph.id, queue);
+  const usage = computeGoalUsage(policy, snapshot.graph.id, runs, claimed, nowMs);
+  policy.usage = usage;
+  applyExhaustion(policy, usage);
+}
+
 /**
- * Dispatch-queue admission for graph work: the reason an active, paused or exhausted goal holds
- * this row, or `undefined`. Counts slot-holding goal runs and rows already being dispatched,
- * so a 1-2 slot pool is never exceeded while parked runs free their slots (ADR-075).
+ * Per-dispatch-pass memo of slot-holding goal runs per graph, so a pass with many held rows
+ * scans run history once per graph instead of once per row. Cleared at the start of each pass.
+ */
+const passRunUsage = new Map<string, WorkGraphGoalUsage>();
+
+export function beginGoalAdmissionPass(): void {
+  passRunUsage.clear();
+}
+
+/**
+ * Dispatch-queue admission for graph work, including restore rows of parked goal runs: the
+ * reason the binding envelope holds this row, or `undefined`. Counts slot-holding goal runs and
+ * rows already being dispatched, so a 1-2 slot pool is never exceeded while parked runs free
+ * their slots (ADR-075). Restore rows keep priority once the goal has capacity.
  */
 export function workGraphGoalQueueHold(
-  item: Pick<QueueItem, 'id' | 'workGraphId'>,
-  queue: readonly Pick<QueueItem, 'id' | 'workGraphId' | 'status'>[],
+  item: Pick<QueueItem, 'id' | 'workGraphId' | 'restoreRunId'>,
+  queue: readonly Pick<QueueItem, 'id' | 'workGraphId' | 'restoreRunId' | 'status'>[],
 ): string | undefined {
-  if (!item.workGraphId) return undefined;
-  const snapshot = loadedWorkGraphRuntime()
-    ?.allGraphs()
-    .find((candidate) => candidate.graph.id === item.workGraphId);
-  const policy = snapshot?.graph.executionPolicy;
-  if (!policy || policy.state === 'draft') return undefined;
-  const claimed = queue.filter(
-    (row) =>
-      row.id !== item.id && row.workGraphId === item.workGraphId && row.status === 'dispatching',
-  ).length;
-  const usage = computeGoalUsage(policy, item.workGraphId, getAllRuns(), claimed, Date.now());
+  const graphId = queueRowWorkGraphId(item);
+  if (!graphId) return undefined;
+  const policy = loadedWorkGraphRuntime()?.findGraph(graphId)?.graph.executionPolicy;
+  const caps = policy ? workGraphGoalEnforcedCaps(policy) : undefined;
+  if (!policy || !caps) return undefined;
+  let base = passRunUsage.get(graphId);
+  if (!base) {
+    base = computeGoalUsage(policy, graphId, getAllRuns(), 0, Date.now());
+    passRunUsage.set(graphId, base);
+  }
+  const inFlightSlots = base.inFlightSlots + claimedRows(graphId, queue, item.id);
+  const binding = policy.state === 'draft' ? policy.held : policy;
   return (
-    workGraphGoalDispatchHold(policy, usage.inFlightSlots) ??
-    (policy.state === 'active' ? workGraphGoalExhaustedReason(policy, usage) : undefined)
+    workGraphGoalDispatchHold(policy, inFlightSlots) ??
+    (binding?.state === 'active' ? workGraphGoalExhaustedReason(caps, base) : undefined)
   );
 }
 
 /** Whether a goal-run's published PR graduates into 0-slot long-term monitoring (ADR-055). */
 export function workGraphGoalGraduatesRun(run: Pick<Run, 'workGraphId'>): boolean {
   if (!run.workGraphId) return false;
-  const policy = loadedWorkGraphRuntime()
-    ?.allGraphs()
-    .find((snapshot) => snapshot.graph.id === run.workGraphId)?.graph.executionPolicy;
+  const policy = loadedWorkGraphRuntime()?.findGraph(run.workGraphId)?.graph.executionPolicy;
   return policy?.state === 'active' && policy.graduateToLongTermPrMonitor === true;
 }

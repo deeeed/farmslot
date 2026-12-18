@@ -1,25 +1,34 @@
 import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import type { LivePlanTarget, MultiGraphOverviewCard } from '@farmslot/protocol';
+import type {
+  LivePlanTarget,
+  MultiGraphOverviewCard,
+  WorkGraphDismissRun,
+} from '@farmslot/protocol';
 
 import { colors, fonts, radii, spacing, tabularNums } from '../../lib/theme';
 
 import { type PlanGraphNodeView, planGraphNodeViews } from './plan-graph-node-model';
 import { PlanGoalPanel } from './PlanGoalPanel';
 import type { PlanGoalCommand } from './use-plan-goal-actions';
+import type { PlanGraphDismiss } from './use-plan-graph-dismiss';
+import { WorkGraphDismissControls } from './WorkGraphDismissControls';
 
 function GraphNodeRow({
   view,
+  selected,
   onOpenTarget,
 }: {
   view: PlanGraphNodeView;
+  selected: boolean;
   onOpenTarget: (target: LivePlanTarget) => void;
 }) {
   const session = view.kind === 'session';
   return (
     <View
-      style={[styles.nodeRow, session && styles.sessionNodeRow]}
+      accessibilityState={{ selected }}
+      style={[styles.nodeRow, session && styles.sessionNodeRow, selected && styles.selectedNodeRow]}
       testID={`companion-plan-node-${view.id}`}
     >
       <View style={styles.rowBetween}>
@@ -31,8 +40,8 @@ function GraphNodeRow({
           <View style={styles.linkRow}>
             {view.links.map((link) => (
               <Pressable
-                key={link.key}
-                testID={`companion-plan-node-${view.id}-${link.key}`}
+                key={link.kind}
+                testID={`companion-plan-node-${view.id}-${link.kind}`}
                 accessibilityRole="link"
                 accessibilityLabel={`Open ${link.label.toLowerCase()} for ${view.title}`}
                 hitSlop={6}
@@ -60,17 +69,25 @@ function GraphNodeRow({
 export const WorkGraphCard = React.memo(function WorkGraphCard({
   card,
   expanded,
+  selectedNodeId,
+  runs,
   goalBusy,
+  dismissBusy,
   onSelect,
   onOpenTarget,
   onGoalCommand,
+  onDismiss,
 }: {
   card: MultiGraphOverviewCard;
   expanded: boolean;
+  selectedNodeId: string | null;
+  runs: readonly WorkGraphDismissRun[];
   goalBusy: boolean;
+  dismissBusy: boolean;
   onSelect: (id: string) => void;
   onOpenTarget: (target: LivePlanTarget) => void;
   onGoalCommand: (command: PlanGoalCommand) => Promise<boolean>;
+  onDismiss: PlanGraphDismiss;
 }) {
   const projection = card.graph;
   const goalState = projection.graph.executionPolicy?.state;
@@ -121,10 +138,21 @@ export const WorkGraphCard = React.memo(function WorkGraphCard({
         >
           <PlanGoalPanel projection={projection} busy={goalBusy} onGoalCommand={onGoalCommand} />
           {nodeViews.map((view) => (
-            <GraphNodeRow key={view.id} view={view} onOpenTarget={onOpenTarget} />
+            <GraphNodeRow
+              key={view.id}
+              view={view}
+              selected={view.id === selectedNodeId}
+              onOpenTarget={onOpenTarget}
+            />
           ))}
         </View>
       ) : null}
+      <WorkGraphDismissControls
+        projection={projection}
+        runs={runs}
+        busy={dismissBusy}
+        onDismiss={onDismiss}
+      />
     </View>
   );
 });
@@ -182,6 +210,7 @@ const styles = StyleSheet.create({
     paddingTop: spacing.xs,
   },
   nodeRow: { gap: 2, paddingVertical: 2 },
+  selectedNodeRow: { backgroundColor: colors.bgCard, borderRadius: radii.md },
   sessionNodeRow: {
     borderLeftColor: colors.accent,
     borderLeftWidth: 2,

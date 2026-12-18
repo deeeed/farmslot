@@ -3,6 +3,9 @@ import type { WorkGraphRecord, WorkGraphStoreRuntime } from './interactive-edges
 /** Store runtime plus the live graph set, for owner modules the store itself calls. */
 export interface WorkGraphOwnerRuntime extends WorkGraphStoreRuntime {
   allGraphs(): WorkGraphRecord[];
+  findGraph(graphId: string): WorkGraphRecord | undefined;
+  /** Deletes the graph's record and file; callers hold the mutation lock. */
+  removeGraphRecord(graphId: string): Promise<void>;
 }
 
 let factory: (() => WorkGraphOwnerRuntime) | undefined;

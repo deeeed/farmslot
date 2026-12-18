@@ -11,7 +11,6 @@ import {
   collectMonitoredPRsForPlan,
   filterWorkGraphsByProjectScope,
   isUnscopedGlobalRoadmapItem,
-  type LivePlanTarget,
   type MachinePauseRestoreResult,
   Methods,
   type PRWatchListResult,
@@ -33,13 +32,7 @@ import { useFilterStore } from '../../store/filters';
 import { useFleetStore } from '../../store/fleet';
 import { useRunStore } from '../../store/runs';
 
-import { openLivePlanTarget } from './live-plan-navigation';
-import {
-  COMPANION_MAX_NODE_PILLS,
-  filterCompanionPlanInputs,
-  PLAN_GRAPH_FIELD,
-  PLAN_TAB_FIELD,
-} from './plan-model';
+import { COMPANION_MAX_NODE_PILLS, filterCompanionPlanInputs, PLAN_TAB_FIELD } from './plan-model';
 import {
   backlogPlanningQuery,
   currentPlanningRead,
@@ -47,7 +40,7 @@ import {
   roadmapPlanningQuery,
   workGraphsPlanningQuery,
 } from './planning-resources';
-import { usePlanGoalActions } from './use-plan-goal-actions';
+import { usePlanGraphActions } from './use-plan-graph-actions';
 
 const prWatchPlanningQuery = resourceQuery<PRWatchListResult>(Methods.PR_WATCH_LIST);
 
@@ -123,18 +116,7 @@ function usePlanNavActions(router: ReturnType<typeof useRouter>) {
     (monitorId: string) => router.push({ pathname: '/pr-automation', params: { monitorId } }),
     [router],
   );
-  const openTarget = useCallback(
-    (target: LivePlanTarget) => openLivePlanTarget(router, target),
-    [router],
-  );
-  return {
-    openRun,
-    openBacklogItem,
-    openCreateBacklog,
-    openRoadmapItem,
-    openMonitoredPr,
-    openLivePlanTarget: openTarget,
-  };
+  return { openRun, openBacklogItem, openCreateBacklog, openRoadmapItem, openMonitoredPr };
 }
 
 export function usePlanController() {
@@ -153,7 +135,6 @@ export function usePlanController() {
 
   const [segment, setSegment] = useViewChoice(PLAN_TAB_FIELD);
   const [digestDismissed, setDigestDismissed] = useState(false);
-  const [selectedGraphId, setSelectedGraphId] = useViewChoice(PLAN_GRAPH_FIELD);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -184,6 +165,16 @@ export function usePlanController() {
   const graphsQuery = observePlanning ? liveGraphsQuery : lastFocusedQueries.current.graphs;
   const roadmapQuery = observePlanning ? liveRoadmapQuery : lastFocusedQueries.current.roadmap;
 
+  const graph = usePlanGraphActions({
+    router,
+    graphsData: graphsQuery.data,
+    selectedProjects,
+    runs,
+    setBusyKey,
+    setError,
+    setNotice,
+  });
+  const { selectedGraphId } = graph.state;
   const afkGraph = useMemo(
     () => resolveActiveAfkGoalGraph(graphsQuery.data?.graphs ?? [], selectedGraphId),
     [graphsQuery.data?.graphs, selectedGraphId],
@@ -343,18 +334,8 @@ export function usePlanController() {
 
   const dismissDigest = useCallback(() => setDigestDismissed(true), []);
   const showDigest = useCallback(() => setDigestDismissed(false), []);
-  const selectGraph = useCallback(
-    (id: string) => setSelectedGraphId((cur) => (cur === id ? null : id)),
-    [setSelectedGraphId],
-  );
-  const nav = usePlanNavActions(router);
-  const { openRun, openBacklogItem, openCreateBacklog, openRoadmapItem, openMonitoredPr } = nav;
-  const runGoalCommand = usePlanGoalActions({
-    graphsData: graphsQuery.data,
-    setBusyKey,
-    setError,
-    setNotice,
-  });
+  const { openRun, openBacklogItem, openCreateBacklog, openRoadmapItem, openMonitoredPr } =
+    usePlanNavActions(router);
   const markBacklogReady = useCallback(
     (item: BacklogItem) => runBacklogAction(item, 'ready'),
     [runBacklogAction],
@@ -369,7 +350,7 @@ export function usePlanController() {
       setSegment,
       dismissDigest,
       showDigest,
-      selectGraph,
+      ...graph.actions,
       openRun,
       restoreParkedRun,
       cancelQueueItem,
@@ -379,12 +360,9 @@ export function usePlanController() {
       openCreateBacklog,
       openRoadmapItem,
       openMonitoredPr,
-      openLivePlanTarget: nav.openLivePlanTarget,
-      runGoalCommand,
     }),
     [
-      nav.openLivePlanTarget,
-      runGoalCommand,
+      graph.actions,
       cancelQueueItem,
       dismissDigest,
       enqueueBacklogItem,
@@ -395,7 +373,6 @@ export function usePlanController() {
       openRoadmapItem,
       openRun,
       restoreParkedRun,
-      selectGraph,
       setSegment,
       showDigest,
     ],
@@ -406,7 +383,8 @@ export function usePlanController() {
       segment,
       afkGraph,
       digestDismissed,
-      selectedGraphId,
+      ...graph.state,
+      runs,
       summary,
       digest,
       backlogItems,

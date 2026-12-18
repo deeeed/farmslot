@@ -17,7 +17,8 @@ process.env.FARMSLOT_RUNS_DIR = path.join(testDir, 'runs');
 process.env.FARMSLOT_POOL_DIR = path.join(testDir, 'pool');
 await mkdir(process.env.FARMSLOT_POOL_DIR, { recursive: true });
 
-test.after(() => rm(testDir, { recursive: true, force: true }));
+// Stores persist asynchronously; retry while their last writes land in the temp tree.
+test.after(() => rm(testDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
 
 const operator: WorkOriginator = { kind: 'principal', principalId: 'local-admin' };
 const emptyFleet: FleetStatus = {
@@ -196,4 +197,42 @@ test('a live Lead session never holds a finished plan open', async () => {
   const graph = workGraph.getWorkGraph({ graphId }).graph;
   assert.notEqual(graph.graph.status, 'needs-attention');
   assert.equal(sessionNode(graphId, 'sess-lead').status, 'running');
+});
+
+test('a worker that exits while no client reads it still settles its node', async () => {
+  const sessions = await import('./session-nodes.js');
+  const listeners = new Map<string, () => void>();
+  let hostState: WorkSessionLifecycleState = 'running';
+  sessions.setSessionHostPortsForTests({
+    subscribe: (nodeId, ownerId, changed) => {
+      listeners.set(`${nodeId}/${ownerId}`, changed);
+      return () => listeners.delete(`${nodeId}/${ownerId}`);
+    },
+    listSessions: async () => [{ id: 'sess-exit', executionNodeId: 'local', state: hostState }],
+  });
+  try {
+    const graphId = await activeGraph();
+    await addSession(graphId, 'sess-exit');
+    sessionLinks.noteSessionState({
+      id: 'sess-exit',
+      executionNodeId: 'local',
+      ownerPrincipalId: 'owner-1',
+      state: 'running',
+    });
+    await workGraph.schedulerTick({ graphId });
+    assert.equal(sessionNode(graphId, 'sess-exit').session?.ownerPrincipalId, 'owner-1');
+    sessions.syncSessionNodeSubscriptions();
+    const changed = listeners.get('local/owner-1');
+    assert.ok(changed, 'subscribed to the owning host lifecycle');
+
+    hostState = 'closed';
+    changed();
+    // The host read and node refresh queue behind any in-flight graph mutation.
+    await new Promise((resolve) => setImmediate(resolve));
+    await workGraph.schedulerTick({ graphId });
+    assert.equal(sessionNode(graphId, 'sess-exit').status, 'succeeded');
+  } finally {
+    sessions.setSessionHostPortsForTests(undefined);
+    sessions.resetSessionObservationsForTests();
+  }
 });

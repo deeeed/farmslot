@@ -1,19 +1,21 @@
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 
 import {
-  livePlanGoalSummary,
-  type NodeFailurePolicy,
-  parseWorkGraphGoalCaps,
+  parseWorkGraphGoalForm,
   WORK_GRAPH_GOAL_ACTIVATION_PHRASE,
-  workGraphGoalPolicyDigest,
+  type WorkGraphExecutionPolicy,
+  workGraphGoalActivationDigest,
+  workGraphGoalControls,
+  workGraphGoalFormFromPolicy,
+  type WorkGraphGoalFormInput,
+  workGraphGoalStatusView,
   type WorkGraphProjection,
 } from '@farmslot/protocol';
 
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { colors, fonts, radii, spacing } from '../../lib/theme';
 
-import { planGoalControls } from './plan-graph-node-model';
 import type { PlanGoalCommand } from './use-plan-goal-actions';
 
 const FAILURE_OPTIONS = (['isolate', 'skip-dependents', 'halt'] as const).map((value) => ({
@@ -31,37 +33,27 @@ function GoalConfigureForm({
   busy: boolean;
   onSubmit: (command: PlanGoalCommand) => Promise<boolean>;
 }) {
-  const policy = projection.graph.executionPolicy;
-  const [slots, setSlots] = useState(String(policy?.maxConcurrentSlots ?? 1));
-  const [spend, setSpend] = useState(policy?.maxSpendUsd?.toString() ?? '');
-  const [duration, setDuration] = useState(policy?.maxDurationMin?.toString() ?? '');
-  const [onFailure, setOnFailure] = useState<NodeFailurePolicy>(policy?.onFailure ?? 'isolate');
+  const [form, setForm] = useState<WorkGraphGoalFormInput>(() =>
+    workGraphGoalFormFromPolicy(projection.graph.executionPolicy),
+  );
   const [error, setError] = useState('');
+  const patch = (next: Partial<WorkGraphGoalFormInput>) => setForm((cur) => ({ ...cur, ...next }));
   const save = () => {
-    const optional = (raw: string) => (raw.trim() ? Number(raw.trim()) : null);
-    const params = {
-      graphId: projection.graph.id,
-      maxConcurrentSlots: Number(slots.trim()),
-      waitPolicy: 'free-slot' as const,
-      onFailure,
-      maxSpendUsd: optional(spend),
-      maxDurationMin: optional(duration),
-    };
-    // Same validator the gateway runs, so the form rejects exactly what the gateway rejects.
-    const parsed = parseWorkGraphGoalCaps(params);
+    // Shared parser: the same caps validation the gateway runs.
+    const parsed = parseWorkGraphGoalForm(projection.graph.id, form);
     setError(parsed.ok ? '' : parsed.error);
-    if (parsed.ok) void onSubmit({ kind: 'configure', params });
+    if (parsed.ok) void onSubmit({ kind: 'configure', params: parsed.params });
   };
-  const field = (label: string, value: string, onChange: (next: string) => void, id: string) => (
+  const field = (label: string, key: 'maxConcurrentSlots' | 'maxSpendUsd' | 'maxDurationMin') => (
     <View style={styles.field}>
       <Text style={styles.fieldLabel}>{label}</Text>
       <TextInput
-        testID={`companion-plan-goal-${id}`}
+        testID={`companion-plan-goal-${key}`}
         style={styles.input}
         keyboardType="numeric"
         editable={!busy}
-        value={value}
-        onChangeText={onChange}
+        value={form[key]}
+        onChangeText={(value) => patch({ [key]: value })}
         placeholder="none"
         placeholderTextColor={colors.textMuted}
       />
@@ -70,16 +62,28 @@ function GoalConfigureForm({
   return (
     <View style={styles.form}>
       <View style={styles.row}>
-        {field('Slots', slots, setSlots, 'slots')}
-        {field('Spend $', spend, setSpend, 'spend')}
-        {field('Minutes', duration, setDuration, 'duration')}
+        {field('Slots', 'maxConcurrentSlots')}
+        {field('Spend $', 'maxSpendUsd')}
+        {field('Minutes', 'maxDurationMin')}
       </View>
       <SegmentedControl
         size="sm"
         options={FAILURE_OPTIONS}
-        value={onFailure}
-        onChange={setOnFailure}
+        value={form.onFailure}
+        onChange={(onFailure) => patch({ onFailure })}
       />
+      <View style={styles.row}>
+        <Switch
+          testID="companion-plan-goal-graduate"
+          value={form.graduateToLongTermPrMonitor}
+          disabled={busy}
+          onValueChange={(graduateToLongTermPrMonitor) => patch({ graduateToLongTermPrMonitor })}
+          trackColor={{ false: colors.bgCardHover, true: colors.accent }}
+          thumbColor={colors.textPrimary}
+        />
+        <Text style={[styles.meta, styles.flexOne]}>Hand open PRs to the long-term PR monitor</Text>
+      </View>
+      <Text style={styles.meta}>Caps limit new dispatch; running work finishes.</Text>
       {error ? <Text style={styles.error}>{error}</Text> : null}
       <Pressable
         testID="companion-plan-goal-save"
@@ -94,20 +98,20 @@ function GoalConfigureForm({
   );
 }
 
+/** Typed-phrase approval; keyed by digest so a changed draft clears the typed phrase. */
 function GoalActivateForm({
-  projection,
+  graphId,
+  digest,
   busy,
   onSubmit,
 }: {
-  projection: WorkGraphProjection;
+  graphId: string;
+  digest: string;
   busy: boolean;
   onSubmit: (command: PlanGoalCommand) => Promise<boolean>;
 }) {
   const [phrase, setPhrase] = useState('');
-  const policy = projection.graph.executionPolicy;
-  if (!policy) return null;
-  const digest = workGraphGoalPolicyDigest(policy);
-  const ready = phrase.trim() === WORK_GRAPH_GOAL_ACTIVATION_PHRASE;
+  const ready = workGraphGoalControls(undefined, phrase).phraseMatches;
   return (
     <View style={styles.form}>
       <Text style={styles.meta} selectable>
@@ -133,11 +137,7 @@ function GoalActivateForm({
           onPress={() =>
             void onSubmit({
               kind: 'activate',
-              params: {
-                graphId: projection.graph.id,
-                policyDigest: digest,
-                typedPhrase: phrase.trim(),
-              },
+              params: { graphId, policyDigest: digest, typedPhrase: phrase.trim() },
             }).then((done) => {
               if (done) setPhrase('');
             })
@@ -147,6 +147,32 @@ function GoalActivateForm({
         </Pressable>
       </View>
     </View>
+  );
+}
+
+function GoalStatus({ policy }: { policy: WorkGraphExecutionPolicy | undefined }) {
+  if (!policy)
+    return (
+      <>
+        <Text style={styles.title}>No AFK goal</Text>
+        <Text style={styles.meta}>Set slot and budget caps to run this graph AFK.</Text>
+      </>
+    );
+  const view = workGraphGoalStatusView(policy);
+  return (
+    <>
+      <Text style={view.state === 'exhausted' ? styles.warnTitle : styles.title}>
+        AFK goal: {view.state}
+      </Text>
+      <Text style={styles.meta}>
+        {view.slots} · {view.spend} · {view.duration} · onFailure: {view.onFailure}
+      </Text>
+      {view.hold ? <Text style={styles.meta}>{view.hold}</Text> : null}
+      {policy.held ? (
+        <Text style={styles.meta}>Approved caps still enforced until this draft is approved</Text>
+      ) : null}
+      {policy.exhaustedReason ? <Text style={styles.error}>{policy.exhaustedReason}</Text> : null}
+    </>
   );
 }
 
@@ -162,21 +188,13 @@ export const PlanGoalPanel = React.memo(function PlanGoalPanel({
 }) {
   const [editing, setEditing] = useState(false);
   const policy = projection.graph.executionPolicy;
-  const goal = livePlanGoalSummary(projection);
-  const { canActivate, canPause } = planGoalControls(policy);
+  const { canActivate, canPause } = workGraphGoalControls(policy);
+  const digest = policy ? workGraphGoalActivationDigest(policy) : '';
   return (
     <View style={styles.panel} testID={`companion-plan-goal-${projection.graph.id}`}>
       <View style={styles.rowBetween}>
         <View style={styles.flexOne}>
-          <Text style={goal?.tone === 'attention' ? styles.warnTitle : styles.title}>
-            {goal?.label ?? 'No AFK goal'}
-          </Text>
-          <Text style={styles.meta}>
-            {goal?.detail ?? 'Set slot and budget caps to run this graph AFK.'}
-          </Text>
-          {policy?.exhaustedReason ? (
-            <Text style={styles.error}>{policy.exhaustedReason}</Text>
-          ) : null}
+          <GoalStatus policy={policy} />
         </View>
         {canPause ? (
           <Pressable
@@ -203,8 +221,14 @@ export const PlanGoalPanel = React.memo(function PlanGoalPanel({
       {editing ? (
         <GoalConfigureForm projection={projection} busy={busy} onSubmit={onGoalCommand} />
       ) : null}
-      {canActivate ? (
-        <GoalActivateForm projection={projection} busy={busy} onSubmit={onGoalCommand} />
+      {canActivate && digest ? (
+        <GoalActivateForm
+          key={digest}
+          graphId={projection.graph.id}
+          digest={digest}
+          busy={busy}
+          onSubmit={onGoalCommand}
+        />
       ) : null}
     </View>
   );

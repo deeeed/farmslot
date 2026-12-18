@@ -1,6 +1,12 @@
 import { html, nothing, svg, type SVGTemplateResult, type TemplateResult } from 'lit';
 
 import type { BacklogItem, SlotStatus, WorkGraphProjection, WorkNode } from '@farmslot/protocol';
+import {
+  livePlanTargetRoute,
+  workGraphNodeLinks,
+  workGraphNodeTitle,
+  workGraphSessionRole,
+} from '@farmslot/protocol';
 
 import { colors } from '../../styles/theme-tokens.js';
 import { labelWithRef } from '../shared/item-ref.js';
@@ -11,18 +17,13 @@ import type {
   WorkGraphExecutionOverlay,
 } from './work-graph-execution-overlay.js';
 import { computeWorkGraphLayout, type WorkGraphLayoutNode } from './work-graph-layout.js';
-import {
-  workGraphSessionNodeLinks,
-  workGraphSessionNodeTitle,
-  workGraphSessionRoleLabel,
-} from './work-graph-node-views.js';
 
 export function workGraphTitleForNode(
   backlogById: Map<string, BacklogItem>,
   node: WorkNode,
 ): string {
   if (node.kind === 'reference') return node.reference?.title ?? node.id;
-  if (node.kind === 'session') return workGraphSessionNodeTitle(node);
+  if (node.kind === 'session') return workGraphNodeTitle(node);
   if (!node.backlogItemId) return node.id;
   const item = backlogById.get(node.backlogItemId);
   return labelWithRef(item?.title, item?.sourceRef) || node.backlogItemId;
@@ -40,7 +41,7 @@ export function workGraphProjectForNode(
 }
 
 export function workGraphNodeKindLabel(node: WorkNode): string {
-  if (node.kind === 'session') return `session:${workGraphSessionRoleLabel(node)}`;
+  if (node.kind === 'session') return `session:${workGraphSessionRole(node)}`;
   return node.kind === 'reference' ? `reference:${node.reference?.kind ?? 'external'}` : 'backlog';
 }
 
@@ -93,16 +94,16 @@ function renderSessionNodeBadge(node: WorkNode): TemplateResult {
     class="badge session-role"
     data-testid="work-graph-session-node-badge"
     style=${`margin-right:6px;border-color:${colors.accent};color:${colors.accent}`}
-    >${workGraphSessionRoleLabel(node)}${pending}</span
+    >${workGraphSessionRole(node)}${pending}</span
   >`;
 }
 
 function renderSessionNodeOpenLink(node: WorkNode): TemplateResult | typeof nothing {
-  const link = workGraphSessionNodeLinks(node)[0];
+  const link = workGraphNodeLinks(node)[0];
   if (!link) return nothing;
   return html`<a
     class="diagram-node-open"
-    href=${link.href}
+    href=${livePlanTargetRoute(link.target)}
     data-testid="work-graph-session-node-open"
     title="Open this session"
     @click=${(event: Event) => event.stopPropagation()}
