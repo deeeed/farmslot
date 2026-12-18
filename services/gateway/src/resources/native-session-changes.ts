@@ -1,3 +1,5 @@
+import { resourceRevisions } from './revisions.js';
+
 interface NativeSessionListener {
   nodeId: string;
   ownerId: string;
@@ -21,6 +23,7 @@ export function onNativeSessionChange(
 
 /** Called only after the native source owner admits its change notification. */
 export function publishNativeSessionChange(nodeId: string, ownerId: string): void {
+  resourceRevisions.advance({ family: 'workbench', scope: 'list' });
   for (const listener of [...listeners])
     if (listener.nodeId === nodeId && listener.ownerId === ownerId) listener.changed();
 }

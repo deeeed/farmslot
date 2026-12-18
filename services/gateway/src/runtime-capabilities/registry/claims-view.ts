@@ -12,7 +12,7 @@ import {
 
 import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
-import { claimQueueOrder, holdsClaim, scopedWaitOf } from './lease-predicates.js';
+import { holdsClaim, scopedWaitOf } from './lease-predicates.js';
 
 export interface CapabilityClaimsPrincipalContext {
   /** Principals whose owner details may be shown unredacted to the caller. */
@@ -25,15 +25,20 @@ export interface CapabilityClaimsPrincipalContext {
   slotMachine?: (slotId: string) => string | undefined;
 }
 
-interface ClaimGroup {
+export interface RuntimeCapabilityClaimGroup {
   claimId: string;
   label: string;
   scope: ReturnType<typeof runtimeCapabilityClaimScope>;
   machine?: string;
   capabilityId: string;
-  holderLease?: RuntimeCapabilityLease;
+  holderLeases: RuntimeCapabilityLease[];
   waiterLeases: RuntimeCapabilityLease[];
   manual: boolean;
+}
+
+export interface RuntimeCapabilityClaimIndex {
+  groups: Map<string, RuntimeCapabilityClaimGroup>;
+  waiterPositionByLeaseId: Map<string, number>;
 }
 
 function isForeignOwner(
@@ -101,15 +106,30 @@ function encodeClaimsCursor(offset: number): string {
   return Buffer.from(JSON.stringify({ o: offset }), 'utf8').toString('base64url');
 }
 
-function collectClaimGroups(
-  snapshot: RuntimeCapabilityStoreSnapshot,
-  ctx: CapabilityClaimsPrincipalContext,
-): Map<string, ClaimGroup> {
-  const groups = new Map<string, ClaimGroup>();
+function compareQueuedLeases(left: RuntimeCapabilityLease, right: RuntimeCapabilityLease): number {
+  const leftAt = scopedWaitOf(left)?.enqueuedAt ?? '';
+  const rightAt = scopedWaitOf(right)?.enqueuedAt ?? '';
+  return leftAt.localeCompare(rightAt) || left.id.localeCompare(right.id);
+}
 
-  for (const lease of snapshot.leases) {
+/** Single-pass claim & FIFO queue index shared by `runtime.capability.claims` and `#sessions` rows. */
+export function indexRuntimeCapabilityClaims(
+  leases: readonly RuntimeCapabilityLease[],
+  slotMachine?: (slotId: string) => string | undefined,
+): RuntimeCapabilityClaimIndex {
+  const groups = new Map<string, RuntimeCapabilityClaimGroup>();
+  const groupByClaimId = new Map<string, RuntimeCapabilityClaimGroup>();
+  const waitersByClaimId = new Map<string, RuntimeCapabilityLease[]>();
+
+  for (const lease of leases) {
+    const wait = scopedWaitOf(lease);
+    if (wait) {
+      const list = waitersByClaimId.get(wait.claimId) ?? [];
+      list.push(lease);
+      waitersByClaimId.set(wait.claimId, list);
+    }
     if (!holdsClaim(lease)) continue;
-    const machine = lease.machine ?? ctx.slotMachine?.(lease.slotId);
+    const machine = lease.machine ?? slotMachine?.(lease.slotId);
     const claims =
       lease.claims && lease.claims.length > 0
         ? lease.claims
@@ -119,37 +139,38 @@ function collectClaimGroups(
       const key = claimGroupKey(claim.id, scope, lease.slotId, machine);
       const existing = groups.get(key);
       if (!existing) {
-        groups.set(key, {
+        const group: RuntimeCapabilityClaimGroup = {
           claimId: claim.id,
           label: claim.id,
           scope,
           ...(machine ? { machine } : {}),
           capabilityId: lease.capabilityId,
-          holderLease: lease,
+          holderLeases: [lease],
           waiterLeases: [],
           manual: false,
-        });
+        };
+        groups.set(key, group);
+        if (!groupByClaimId.has(claim.id)) groupByClaimId.set(claim.id, group);
       } else {
         existing.scope = widerRuntimeCapabilityClaimScope(existing.scope, scope);
-        if (!existing.holderLease) existing.holderLease = lease;
+        if (!existing.holderLeases.some((entry) => entry.id === lease.id)) {
+          existing.holderLeases.push(lease);
+        }
       }
     }
   }
 
-  const waitedClaimIds = new Set<string>();
-  for (const lease of snapshot.leases) {
-    const wait = scopedWaitOf(lease);
-    if (wait) waitedClaimIds.add(wait.claimId);
-  }
-  for (const claimId of [...waitedClaimIds].sort()) {
-    const ordered = claimQueueOrder(snapshot.leases, claimId);
-    for (const waiter of ordered) {
+  const waiterPositionByLeaseId = new Map<string, number>();
+  for (const [claimId, queued] of waitersByClaimId.entries()) {
+    queued.sort(compareQueuedLeases);
+    for (let idx = 0; idx < queued.length; idx++) {
+      const waiter = queued[idx];
+      waiterPositionByLeaseId.set(waiter.id, idx + 1);
       const wait = scopedWaitOf(waiter);
       if (!wait) continue;
-      const machine = waiter.machine ?? ctx.slotMachine?.(waiter.slotId);
+      const machine = waiter.machine ?? slotMachine?.(waiter.slotId);
       const key = claimGroupKey(claimId, wait.scope, waiter.slotId, machine);
-      let group =
-        groups.get(key) ?? [...groups.values()].find((candidate) => candidate.claimId === claimId);
+      let group = groups.get(key) ?? groupByClaimId.get(claimId);
       if (!group) {
         group = {
           claimId,
@@ -157,16 +178,18 @@ function collectClaimGroups(
           scope: wait.scope,
           ...(machine ? { machine } : {}),
           capabilityId: waiter.capabilityId,
+          holderLeases: [],
           waiterLeases: [],
           manual: false,
         };
         groups.set(key, group);
+        groupByClaimId.set(claimId, group);
       }
       group.waiterLeases.push(waiter);
     }
   }
 
-  return groups;
+  return { groups, waiterPositionByLeaseId };
 }
 
 export function buildRuntimeCapabilityClaims(
@@ -177,19 +200,24 @@ export function buildRuntimeCapabilityClaims(
   const offset = decodeClaimsCursor(params.cursor);
   if (offset < 0) return { invalidCursor: true };
 
-  const groups = collectClaimGroups(snapshot, ctx);
+  const { groups, waiterPositionByLeaseId } = indexRuntimeCapabilityClaims(
+    snapshot.leases,
+    ctx.slotMachine,
+  );
   const allEntries: RuntimeCapabilityClaimEntry[] = [];
 
   for (const group of groups.values()) {
     if (params.machine && group.machine !== params.machine) continue;
-    const holder = group.holderLease ? buildOwnerView(group.holderLease, ctx) : undefined;
+    const holders = group.holderLeases.map((lease) => buildOwnerView(lease, ctx));
+    const primaryLease = group.holderLeases[0];
+    const holder = holders[0];
     const totalWaiters = group.waiterLeases.length;
     const slicedWaiters = group.waiterLeases.slice(0, params.waitersPerClaim);
     const waiters: RuntimeCapabilityClaimWaiterView[] = slicedWaiters.map((lease, idx) => {
       const owner = buildOwnerView(lease, ctx);
       const wait = scopedWaitOf(lease);
       return {
-        position: idx + 1,
+        position: waiterPositionByLeaseId.get(lease.id) ?? idx + 1,
         leaseId: lease.id,
         ...(owner.redacted ? {} : { slotId: lease.slotId }),
         capabilityId: lease.capabilityId,
@@ -198,8 +226,8 @@ export function buildRuntimeCapabilityClaims(
       };
     });
     const since =
-      group.holderLease?.acquiredAt ??
-      group.holderLease?.updatedAt ??
+      primaryLease?.acquiredAt ??
+      primaryLease?.updatedAt ??
       group.waiterLeases[0]?.updatedAt ??
       new Date(0).toISOString();
 
@@ -209,10 +237,11 @@ export function buildRuntimeCapabilityClaims(
       scope: group.scope,
       ...(group.machine ? { machine: group.machine } : {}),
       capabilityId: group.capabilityId,
-      state: claimStateForHolder(group.holderLease),
+      state: claimStateForHolder(primaryLease),
       manual: group.manual,
       since,
       ...(holder ? { holder } : {}),
+      holders,
       waiters,
       totalWaiters,
       waitersTruncated: totalWaiters > slicedWaiters.length,

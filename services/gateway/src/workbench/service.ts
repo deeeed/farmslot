@@ -1,6 +1,8 @@
 // ADR-080 Part A: Live gateway workbench projection service (`workbench.list`, `workbench.get`).
 import {
   type CopilotRuntimeSession,
+  Methods,
+  type NativeSessionListResult,
   type NativeSessionSummary,
   normalizeWorkbenchGetParams,
   normalizeWorkbenchListParams,
@@ -11,18 +13,27 @@ import {
   type TmuxWorkerSummary,
   type WorkbenchGetResult,
   type WorkbenchListResult,
+  workbenchRowKey,
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
 import { loadFleetStatus } from '../fleet/state.js';
 import { copilotStatus } from '../methods/copilot-runtime.js';
+import { nativeSessionRoute } from '../methods/native-session.js';
 import { tmuxWorkerObservedList } from '../methods/tmux-workers.js';
-import { sessionLinks, sessionLinksRevision } from '../native-control/session-links.js';
+import {
+  onSessionLinksSaved,
+  sessionLinks,
+  sessionLinksRevision,
+} from '../native-control/session-links.js';
 import { getActivePRMonitoringService } from '../pr-monitoring/service.js';
 import { resourceRevisions } from '../resources/revisions.js';
+import { listNativeExecutions } from '../runners/native/node.js';
 import { getAllRuns, getRunWithArchived } from '../runs/store.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../runtime-capabilities/store.js';
+import { localNativeOwner } from '../security/native-owner.js';
 import { isStandaloneAdmin, standaloneOwners } from '../security/native-standalone.js';
+import { loadedWorkGraphRuntime } from '../work-graph/runtime-registry.js';
 import { listWorkGraphs } from '../work-graph/store.js';
 
 import { buildWorkbenchDetail, type WorkbenchDetailLookup } from './detail.js';
@@ -50,6 +61,18 @@ export interface WorkbenchLiveSourcesOverride {
 
 let sourcesOverride: WorkbenchLiveSourcesOverride | undefined;
 
+onSessionLinksSaved((record) => {
+  resourceRevisions.advance({ family: 'workbench', scope: 'list' });
+  resourceRevisions.advance({
+    family: 'workbench',
+    rowKey: workbenchRowKey({
+      entity: 'native',
+      executionNodeId: record.executionNodeId,
+      sessionId: record.sessionId,
+    }),
+  });
+});
+
 export function setWorkbenchLiveSourcesForTests(
   override: WorkbenchLiveSourcesOverride | undefined,
 ): void {
@@ -64,13 +87,8 @@ export function resolveWorkbenchPrincipalScope(
   }
   const owned = new Set<string>([principal.id]);
   if (isStandaloneAdmin(principal)) {
-    try {
-      for (const ownerId of standaloneOwners(principal).values()) {
-        owned.add(ownerId);
-      }
-    } catch (error) {
-      // Standalone admin delegation may be unconfigured in unit fixtures; fall back to caller principal only.
-      console.warn(`[workbench] standalone owners unavailable: ${String(error)}`);
+    for (const ownerId of standaloneOwners(principal).values()) {
+      owned.add(ownerId);
     }
   }
   return {
@@ -126,15 +144,29 @@ async function readTmuxWorkersSafe(): Promise<readonly TmuxWorkerSummary[]> {
   }
 }
 
+async function readLiveNativeSessions(
+  principal: Principal | undefined,
+): Promise<readonly NativeSessionSummary[]> {
+  if (sourcesOverride?.liveNativeSessions) return sourcesOverride.liveNativeSessions(principal);
+  if (principal) {
+    if (!isStandaloneAdmin(principal) && !localNativeOwner()) return [];
+    const listed = (await nativeSessionRoute(
+      Methods.NATIVE_SESSION_LIST,
+      {},
+      principal,
+    )) as NativeSessionListResult;
+    return listed.sessions;
+  }
+  const local = localNativeOwner();
+  if (!local) return [];
+  const listed = await listNativeExecutions(local);
+  return listed.sessions.filter((session) => !session.workerManaged);
+}
+
 async function readSlotsSafe(): Promise<readonly SlotStatus[]> {
   if (sourcesOverride?.slots) return sourcesOverride.slots();
-  try {
-    const fleet = await loadFleetStatus(false, true);
-    return fleet.slots;
-  } catch {
-    // Fleet status file may be absent in isolated tests.
-    return [];
-  }
+  const fleet = await loadFleetStatus(false, false);
+  return fleet.slots;
 }
 
 function readPrMonitorsSafe(principal: Principal | undefined): readonly PRMonitor[] {
@@ -146,23 +178,19 @@ function readPrMonitorsSafe(principal: Principal | undefined): readonly PRMonito
 
 function buildWorkGraphIndex(): Map<string, { workGraphId: string; afkEnvelopeId?: string }> {
   const map = new Map<string, { workGraphId: string; afkEnvelopeId?: string }>();
-  try {
-    const { graphs } = listWorkGraphs({});
-    for (const snapshot of graphs) {
-      const afkEnvelopeId =
-        snapshot.graph.executionPolicy?.state === 'active' ? `afk:${snapshot.graph.id}` : undefined;
-      for (const node of snapshot.nodes) {
-        if (node.kind !== 'session' || !node.session || node.session.role !== 'lead') continue;
-        const key = `${node.session.executionNodeId}/${node.session.nativeSessionId}`;
-        map.set(key, {
-          workGraphId: snapshot.graph.id,
-          ...(afkEnvelopeId ? { afkEnvelopeId } : {}),
-        });
-      }
+  if (!loadedWorkGraphRuntime()) return map;
+  const { graphs } = listWorkGraphs({});
+  for (const snapshot of graphs) {
+    const afkEnvelopeId =
+      snapshot.graph.executionPolicy?.state === 'active' ? `afk:${snapshot.graph.id}` : undefined;
+    for (const node of snapshot.nodes) {
+      if (node.kind !== 'session' || !node.session || node.session.role !== 'lead') continue;
+      const key = `${node.session.executionNodeId}/${node.session.nativeSessionId}`;
+      map.set(key, {
+        workGraphId: snapshot.graph.id,
+        ...(afkEnvelopeId ? { afkEnvelopeId } : {}),
+      });
     }
-  } catch (error) {
-    // Work-graph store may be uninitialized in isolated tests; omit lead work-graph links.
-    console.warn(`[workbench] work-graph index unavailable: ${String(error)}`);
   }
   return map;
 }
@@ -173,9 +201,7 @@ async function collectProjection(
   const scope = resolveWorkbenchPrincipalScope(principal);
   const [liveNativeSessions, copilotSession, tmuxWorkers, capabilitySnapshot, slots] =
     await Promise.all([
-      sourcesOverride?.liveNativeSessions
-        ? sourcesOverride.liveNativeSessions(principal)
-        : Promise.resolve<readonly NativeSessionSummary[]>([]),
+      readLiveNativeSessions(principal),
       readCopilotSessionSafe(),
       readTmuxWorkersSafe(),
       readCapabilitySnapshotSafe(),

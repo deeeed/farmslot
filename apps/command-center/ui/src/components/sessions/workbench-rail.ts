@@ -31,13 +31,21 @@ export interface WorkbenchRailCallbacks {
   onKindChange(kind: WorkbenchKindFilter): void;
   onQueryInput(query: string): void;
   onSelectRow(key: WorkbenchRowKey): void;
+  onLoadMoreRows(): void;
+  onLoadMoreClaims(): void;
   onSwitchClassic(): void;
 }
 
 export interface WorkbenchRailState {
   rows: readonly WorkbenchRecord[];
+  totalRows: number;
+  hasMoreRows: boolean;
+  loadingMoreRows: boolean;
   counts: WorkbenchFacetCounts;
   claims: readonly RuntimeCapabilityClaimEntry[];
+  totalClaims: number;
+  hasMoreClaims: boolean;
+  loadingMoreClaims: boolean;
   groupMode: SessionGroupMode;
   facet: WorkbenchFacet;
   kind: WorkbenchKindFilter;
@@ -120,6 +128,67 @@ function renderRow(
   </button>`;
 }
 
+function renderRailFilters(state: WorkbenchRailState, cb: WorkbenchRailCallbacks) {
+  return html`<div class="wb-controls">
+    <div class="wb-chip-row" role="group" aria-label="Group workbench rows">
+      ${SESSION_GROUP_MODES.map(
+        (mode) =>
+          html`<button
+            type="button"
+            class="wb-chip ${state.groupMode === mode ? 'active' : ''}"
+            data-testid=${`workbench-group-${mode}`}
+            aria-pressed=${state.groupMode === mode ? 'true' : 'false'}
+            @click=${() => cb.onGroupChange(mode)}
+          >
+            ${SESSION_GROUP_LABELS[mode]}
+          </button>`,
+      )}
+    </div>
+
+    <div class="wb-chip-row" role="group" aria-label="Filter workbench facets">
+      ${WORKBENCH_FACETS.map(
+        (facet) =>
+          html`<button
+            type="button"
+            class="wb-chip ${state.facet === facet ? 'active' : ''}"
+            data-testid=${`workbench-facet-${facet}`}
+            aria-pressed=${state.facet === facet ? 'true' : 'false'}
+            @click=${() => cb.onFacetChange(facet)}
+          >
+            ${WORKBENCH_FACET_LABELS[facet]}
+            <span>${state.counts[facet]}</span>
+          </button>`,
+      )}
+    </div>
+
+    <div class="wb-chip-row" role="group" aria-label="Filter workbench kind">
+      ${WORKBENCH_KIND_FILTERS.map(
+        (kind) =>
+          html`<button
+            type="button"
+            class="wb-chip ${state.kind === kind ? 'active' : ''}"
+            data-testid=${`workbench-kind-${kind}`}
+            aria-pressed=${state.kind === kind ? 'true' : 'false'}
+            @click=${() => cb.onKindChange(kind)}
+          >
+            ${KIND_LABELS[kind]}
+          </button>`,
+      )}
+    </div>
+
+    <input
+      type="search"
+      class="wb-search"
+      data-testid="workbench-search-input"
+      placeholder="Search text or repo: pr: ticket: branch: run: kind: lease: state:"
+      .value=${state.query}
+      @input=${(event: Event) => {
+        cb.onQueryInput((event.target as HTMLInputElement).value);
+      }}
+    />
+  </div>`;
+}
+
 export function renderWorkbenchRail(state: WorkbenchRailState, cb: WorkbenchRailCallbacks) {
   const groups = buildWorkbenchGroups(state.rows, state.groupMode);
   const headed = state.groupMode === 'project' || state.groupMode === 'work';
@@ -141,65 +210,7 @@ export function renderWorkbenchRail(state: WorkbenchRailState, cb: WorkbenchRail
     </div>
 
     ${state.error ? html`<div class="wb-error" role="alert">${state.error}</div>` : nothing}
-
-    <div class="wb-controls">
-      <div class="wb-chip-row" role="group" aria-label="Group workbench rows">
-        ${SESSION_GROUP_MODES.map(
-          (mode) =>
-            html`<button
-              type="button"
-              class="wb-chip ${state.groupMode === mode ? 'active' : ''}"
-              data-testid=${`workbench-group-${mode}`}
-              aria-pressed=${state.groupMode === mode ? 'true' : 'false'}
-              @click=${() => cb.onGroupChange(mode)}
-            >
-              ${SESSION_GROUP_LABELS[mode]}
-            </button>`,
-        )}
-      </div>
-
-      <div class="wb-chip-row" role="group" aria-label="Filter workbench facets">
-        ${WORKBENCH_FACETS.map(
-          (facet) =>
-            html`<button
-              type="button"
-              class="wb-chip ${state.facet === facet ? 'active' : ''}"
-              data-testid=${`workbench-facet-${facet}`}
-              aria-pressed=${state.facet === facet ? 'true' : 'false'}
-              @click=${() => cb.onFacetChange(facet)}
-            >
-              ${WORKBENCH_FACET_LABELS[facet]}
-              <span>${state.counts[facet]}</span>
-            </button>`,
-        )}
-      </div>
-
-      <div class="wb-chip-row" role="group" aria-label="Filter workbench kind">
-        ${WORKBENCH_KIND_FILTERS.map(
-          (kind) =>
-            html`<button
-              type="button"
-              class="wb-chip ${state.kind === kind ? 'active' : ''}"
-              data-testid=${`workbench-kind-${kind}`}
-              aria-pressed=${state.kind === kind ? 'true' : 'false'}
-              @click=${() => cb.onKindChange(kind)}
-            >
-              ${KIND_LABELS[kind]}
-            </button>`,
-        )}
-      </div>
-
-      <input
-        type="search"
-        class="wb-search"
-        data-testid="workbench-search-input"
-        placeholder="Search text or repo: pr: ticket: branch: run: kind: lease: state:"
-        .value=${state.query}
-        @input=${(event: Event) => {
-          cb.onQueryInput((event.target as HTMLInputElement).value);
-        }}
-      />
-    </div>
+    ${renderRailFilters(state, cb)}
 
     <div class="wb-list" data-testid="workbench-row-list">
       ${state.loading && state.rows.length === 0
@@ -226,8 +237,28 @@ export function renderWorkbenchRail(state: WorkbenchRailState, cb: WorkbenchRail
                   (node) => renderRow(node, state.selectedKey, cb.onSelectRow),
                 )}`,
             )}
+      ${state.hasMoreRows
+        ? html`<div style="padding:8px 10px">
+            <button
+              type="button"
+              class="wb-btn"
+              data-testid="workbench-load-more"
+              ?disabled=${state.loadingMoreRows}
+              @click=${cb.onLoadMoreRows}
+            >
+              ${state.loadingMoreRows
+                ? 'Loading more…'
+                : `Load more (${state.rows.length} of ${Math.max(state.totalRows, state.rows.length)})`}
+            </button>
+          </div>`
+        : nothing}
     </div>
 
-    ${renderWorkbenchLeaseStrip(state.claims, cb.onSelectRow)}
+    ${renderWorkbenchLeaseStrip(state.claims, cb.onSelectRow, {
+      total: state.totalClaims,
+      hasMore: state.hasMoreClaims,
+      loadingMore: state.loadingMoreClaims,
+      onLoadMore: cb.onLoadMoreClaims,
+    })}
   </aside>`;
 }

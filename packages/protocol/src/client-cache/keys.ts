@@ -14,7 +14,6 @@ export type ResourceKey =
   | { family: 'review'; runId: string; reviewId?: string }
   | { family: 'artifacts'; runId: string; invocationId?: string }
   | { family: 'progress'; runId: string; contextId?: string }
-  | { family: 'progress'; nodeId: string; sessionId: string }
   | { family: 'capabilities'; nodeId?: string; slotId?: string }
   | { family: 'capability'; capabilityId: string }
   | { family: 'capability-claims'; machine?: string }

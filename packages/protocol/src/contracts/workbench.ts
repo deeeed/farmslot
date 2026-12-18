@@ -291,6 +291,7 @@ export interface RuntimeCapabilityClaimEntry {
   manual: boolean;
   since: string;
   holder?: RuntimeCapabilityClaimOwnerView;
+  holders: RuntimeCapabilityClaimOwnerView[];
   waiters: RuntimeCapabilityClaimWaiterView[];
   totalWaiters: number;
   waitersTruncated: boolean;

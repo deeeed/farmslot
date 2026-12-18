@@ -123,12 +123,31 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
 
   private _unsubState?: () => void;
   private _unsubResourceCache?: () => void;
+  private readonly _onHashChange = () => {
+    this.requestUpdate();
+  };
   private readonly _onWindowKeyDown = (event: KeyboardEvent) => {
-    if (!this._workbenchEnabled) handleSplitViewKeyDown(this, event);
+    if (!this._showWorkbench()) handleSplitViewKeyDown(this, event);
   };
   private readonly _onWorkbenchPrefChanged = () => {
     this._syncWorkbenchSetting();
   };
+
+  private _hasTargetedTerminalLink(): boolean {
+    if (this.initialRun || this.initialSlot) return true;
+    const params = hashParams();
+    return Boolean(
+      params.get('run') ||
+      params.get('slot') ||
+      params.get('contextId') ||
+      params.get('worker') ||
+      NATIVE_PANES_FIELD.read(params).length > 0,
+    );
+  }
+
+  private _showWorkbench(): boolean {
+    return this._workbenchEnabled && !this._hasTargetedTerminalLink();
+  }
 
   private _syncWorkbenchSetting(): void {
     const enabled = readSessionsWorkbenchEnabled();
@@ -234,6 +253,7 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
     super.connectedCallback();
     this._syncWorkbenchSetting();
     window.addEventListener(SESSIONS_WORKBENCH_PREF_CHANGED, this._onWorkbenchPrefChanged);
+    window.addEventListener('hashchange', this._onHashChange);
     loadSavedSplitView(this);
     applyRouteWorker(this);
     fetchSplitViewSlots(this);
@@ -270,6 +290,7 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
   disconnectedCallback() {
     super.disconnectedCallback();
     window.removeEventListener(SESSIONS_WORKBENCH_PREF_CHANGED, this._onWorkbenchPrefChanged);
+    window.removeEventListener('hashchange', this._onHashChange);
     window.removeEventListener('keydown', this._onWindowKeyDown);
     clearInterval(this._workerAgeTimer);
     this._workerAgeTimer = undefined;
@@ -283,7 +304,7 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
   }
 
   render() {
-    if (this._workbenchEnabled) {
+    if (this._showWorkbench()) {
       return this._workbenchLoaded
         ? html`<sessions-workbench></sessions-workbench>`
         : html`<div style="padding:16px;color:#a8a8c4">Loading Sessions Workbench…</div>`;

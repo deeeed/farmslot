@@ -387,7 +387,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `runner.visibleModels.get`              | runner           | read-only     | —                                  | —                                  | Runner VisibleModels Get gateway method.              |
 | `runner.visibleModels.set`              | runner           | bounded-write | —                                  | —                                  | Runner VisibleModels Set gateway method.              |
 | `runtime.capability.acquire`            | runtime          | bounded-write | —                                  | —                                  | Runtime Capability Acquire gateway method.            |
-| `runtime.capability.claims`             | runtime          | bounded-write | —                                  | —                                  | Runtime Capability Claims gateway method.             |
+| `runtime.capability.claims`             | runtime          | read-only     | —                                  | —                                  | Runtime Capability Claims gateway method.             |
 | `runtime.capability.list`               | runtime          | read-only     | —                                  | —                                  | Runtime Capability List gateway method.               |
 | `runtime.capability.release`            | runtime          | lifecycle     | —                                  | —                                  | Runtime Capability Release gateway method.            |
 | `runtime.capability.status`             | runtime          | read-only     | —                                  | —                                  | Runtime Capability Status gateway method.             |

@@ -16,6 +16,7 @@ import {
   type WorkbenchRowKey,
 } from '@farmslot/protocol';
 
+import { indexRuntimeCapabilityClaims } from '../runtime-capabilities/registry/claims-view.js';
 import { holdsClaim, scopedWaitOf } from '../runtime-capabilities/registry/lease-predicates.js';
 
 import {
@@ -83,23 +84,7 @@ export function indexLeasesByRun(
   leases: readonly RuntimeCapabilityLease[],
 ): Map<string, WorkbenchLeaseSummary[]> {
   const map = new Map<string, WorkbenchLeaseSummary[]>();
-  const waitersByClaim = new Map<string, RuntimeCapabilityLease[]>();
-
-  for (const lease of leases) {
-    const wait = scopedWaitOf(lease);
-    if (wait) {
-      const list = waitersByClaim.get(wait.claimId) ?? [];
-      list.push(lease);
-      waitersByClaim.set(wait.claimId, list);
-    }
-  }
-  for (const list of waitersByClaim.values()) {
-    list.sort(
-      (a, b) =>
-        (scopedWaitOf(a)?.enqueuedAt ?? '').localeCompare(scopedWaitOf(b)?.enqueuedAt ?? '') ||
-        a.id.localeCompare(b.id),
-    );
-  }
+  const { waiterPositionByLeaseId } = indexRuntimeCapabilityClaims(leases);
 
   for (const lease of leases) {
     const wait = scopedWaitOf(lease);
@@ -108,13 +93,11 @@ export function indexLeasesByRun(
     const runId = lease.owner.runId;
     const list = map.get(runId) ?? [];
     if (wait) {
-      const queue = waitersByClaim.get(wait.claimId) ?? [];
-      const pos = queue.findIndex((item) => item.id === lease.id);
       list.push({
         claimId: wait.claimId,
         label: clampWorkbenchText(wait.claimId, 64),
         role: 'waiter',
-        position: pos >= 0 ? pos + 1 : 1,
+        position: waiterPositionByLeaseId.get(lease.id) ?? 1,
         manual: false,
         since: wait.enqueuedAt,
       });

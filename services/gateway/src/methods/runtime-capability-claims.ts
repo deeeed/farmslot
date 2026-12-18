@@ -23,14 +23,8 @@ export async function runtimeCapabilityClaims(
   const parsed = normalizeRuntimeCapabilityClaimsParams(rawParams);
   if (!parsed.ok) throw new GatewayMethodError('INVALID_PARAMS', parsed.error);
   const scope = resolveWorkbenchPrincipalScope(principal);
-  let slotMachines = new Map<string, string>();
-  try {
-    const fleet = await loadFleetStatus(false, true);
-    slotMachines = new Map(fleet.slots.map((slot) => [slot.slot, slot.machine]));
-  } catch (error) {
-    // Fleet status file may be absent in isolated test runs; proceed without slot->machine lookup.
-    console.warn(`[runtime-capability-claims] fleet status unavailable: ${String(error)}`);
-  }
+  const fleet = await loadFleetStatus(false, false);
+  const slotMachines = new Map(fleet.slots.map((slot) => [slot.slot, slot.machine]));
   const result = await getRuntimeCapabilityRegistry().claims(parsed.value, {
     ownedPrincipalIds: scope.ownedPrincipalIds,
     runPrincipalId: (runId) => {
