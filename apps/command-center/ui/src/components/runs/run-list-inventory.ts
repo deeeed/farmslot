@@ -16,6 +16,7 @@ export const RUN_INVENTORY_SORT_KEYS = [
   'ref',
   'slot',
   'runner',
+  'created',
   'updated',
   'pipeline',
 ] as const;
@@ -27,7 +28,13 @@ export const RUN_INVENTORY_COLUMNS: WorkInventoryColumnDef<RunInventorySortKey>[
   { key: 'project', label: 'Project', width: 'minmax(100px, 140px)', testId: 'runs-sort-project' },
   { key: 'ref', label: 'Ref', width: 'minmax(160px, 1fr)', testId: 'runs-sort-ref' },
   { key: 'slot', label: 'Slot', width: '120px', testId: 'runs-sort-slot' },
-  { key: 'runner', label: 'Runner / model', width: '140px', testId: 'runs-sort-runner' },
+  {
+    key: 'runner',
+    label: 'Runner / model',
+    width: 'minmax(170px, 220px)',
+    testId: 'runs-sort-runner',
+  },
+  { key: 'created', label: 'Created', width: '86px', testId: 'runs-sort-created' },
   { key: 'updated', label: 'Updated', width: '86px', testId: 'runs-sort-updated' },
 ];
 
@@ -45,6 +52,8 @@ export function runInventorySortValue(run: RunListRow, key: RunInventorySortKey)
       return resolveRunSlotId(run) ?? '';
     case 'runner':
       return `${run.metrics?.runner ?? ''} ${run.metrics?.model ?? ''}`.trim();
+    case 'created':
+      return run.createdAt;
     case 'updated':
       return run.updatedAt;
     case 'pipeline':

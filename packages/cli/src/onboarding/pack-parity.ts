@@ -281,10 +281,17 @@ function currentPackLock(
   return lock;
 }
 
+const MAINTAINER_PARITY_CHECKS = new WeakSet<DoctorCheck>();
+
+function markMaintainerParityCheck(check: DoctorCheck): DoctorCheck {
+  MAINTAINER_PARITY_CHECKS.add(check);
+  return check;
+}
+
 function reportCheck(report: PackParityReport, where?: string): DoctorCheck {
   const gaps = report.findings.map((f) => f.item);
   const suffix = where ? ` (${where})` : '';
-  return {
+  return markMaintainerParityCheck({
     name: report.project,
     ok: true,
     ...(gaps.length > 0 ? { warn: true } : {}),
@@ -294,7 +301,7 @@ function reportCheck(report: PackParityReport, where?: string): DoctorCheck {
     ...(gaps.length > 0
       ? { hint: 'add the missing templates/config; see projects/farmslot-farm for the baseline' }
       : {}),
-  };
+  });
 }
 
 /**
@@ -475,7 +482,21 @@ export async function packParitySection(
   });
   if (!existsSync(projectsDir)) {
     if (Object.keys(sourceBoundPacks).length > 0) return { section: { title, checks }, reports };
-    return advisory(`${projectsDir} not found`);
+    return {
+      section: {
+        title,
+        checks: [
+          ...checks,
+          markMaintainerParityCheck({
+            name: 'projects',
+            ok: true,
+            warn: true,
+            detail: `${projectsDir} not found`,
+          }),
+        ],
+      },
+      reports,
+    };
   }
   let entries: Dirent[];
   try {
@@ -513,7 +534,46 @@ export async function packParitySection(
     checks.push(reportCheck(report), ...templateAmbiguityChecks(report));
   }
   if (projects.length === 0 && Object.keys(sourceBoundPacks).length === 0) {
-    checks.push({ name: 'projects', ok: true, detail: `no packs in ${projectsDir}` });
+    checks.push(
+      markMaintainerParityCheck({
+        name: 'projects',
+        ok: true,
+        detail: `no packs in ${projectsDir}`,
+      }),
+    );
   }
   return { section: { title, checks }, reports };
+}
+
+export interface PackParityVisibilityOptions {
+  /** Include maintainer-only advisory Pack parity checks in doctor output. */
+  includePackParity?: boolean;
+  /** Environment override for doctor visibility flags (defaults to process.env). */
+  env?: NodeJS.ProcessEnv;
+}
+
+/**
+ * Maintainer-only advisory Pack parity score rows are hidden in default engineer doctor runs
+ * unless requested explicitly via options or FARMSLOT_DOCTOR_PACK_PARITY=1 /
+ * FARMSLOT_DOCTOR_VERBOSE=1.
+ */
+export function includePackParityInDoctor(options?: PackParityVisibilityOptions): boolean {
+  if (options?.includePackParity !== undefined) return options.includePackParity;
+  const env = options?.env ?? process.env;
+  return env.FARMSLOT_DOCTOR_PACK_PARITY === '1' || env.FARMSLOT_DOCTOR_VERBOSE === '1';
+}
+
+/**
+ * Filter a Pack parity section for default engineer doctor output: hides only maintainer-only
+ * parity score rows and empty-projects filler while preserving hard failures (ambiguous execution
+ * templates, malformed pool.env) and operational source/config diagnostics (unreadable sources,
+ * outdated locks, unavailable template sources). Returns null when nothing remains to display.
+ */
+export function filterPackParitySection(
+  section: DoctorSection,
+  options?: PackParityVisibilityOptions,
+): DoctorSection | null {
+  if (includePackParityInDoctor(options)) return section;
+  const visible = section.checks.filter((check) => !MAINTAINER_PARITY_CHECKS.has(check));
+  return visible.length > 0 ? { title: section.title, checks: visible } : null;
 }

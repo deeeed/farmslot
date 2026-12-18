@@ -230,3 +230,23 @@ test('chat routes only local drop links into the authenticated viewer', () => {
   assert.match(chatMarkdownHtml(`[Report](${view})`), /href="#drops\?drop=farm-board"/);
   assert.match(chatMarkdownHtml(`See ${view}.`), /href="#drops\?drop=farm-board"/);
 });
+
+test('backticked farmslot drop view URLs render as clickable drop links without affecting other inline code', () => {
+  const dropUrl = 'farmslot://view/#drops?drop=066cff5e-535e-46dd-b809-8778f95c913f';
+  for (const fileLinks of [false, true]) {
+    const html = chatMarkdownHtml(
+      `Open \`${dropUrl}\`, keep \`plain-code\` and \`${dropUrl} extra\`, and avoid nesting [\`${dropUrl}\`](${dropUrl}).`,
+      { fileLinks },
+    );
+    assert.match(
+      html,
+      /Open <a href="#drops\?drop=066cff5e-535e-46dd-b809-8778f95c913f"><code>farmslot:\/\/view\/#drops\?drop=066cff5e-535e-46dd-b809-8778f95c913f<\/code><\/a>,/,
+    );
+    assert.match(html, /keep <code>plain-code<\/code>/);
+    assert.match(
+      html,
+      /and <code>farmslot:\/\/view\/#drops\?drop=066cff5e-535e-46dd-b809-8778f95c913f extra<\/code>/,
+    );
+    assert.doesNotMatch(html, /<a[^>]*><a /);
+  }
+});

@@ -1,0 +1,2 @@
+- `farmslot run create` accepts repeatable `--source-pin <sourceId>=<main|branch|commit>` to pin a declared source for one run.
+- `farmslot run create` accepts repeatable `--source-patch <sourceId>=<baseCommit>:<file.patch>`; the patch is validated and sent by content and digest, never by local path.

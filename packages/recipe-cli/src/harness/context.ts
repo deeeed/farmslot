@@ -78,6 +78,7 @@ import {
 } from './provider-root.js';
 import { checkRevision } from './revision-floor.js';
 import type { RecipeEngine } from './run-engine.js';
+import { lockedProviderEnvironment, lockedSourceBinding } from './source-provider-root.js';
 
 export interface ResolveHarnessContextOptions {
   /** The command's tokens, after the command name. */
@@ -929,7 +930,8 @@ export async function resolveProjectContext(
         }),
   };
   const excludedRoots = recipeOutputRoots(target, outputPaths);
-  const environment = { ...pool?.env, ...(options.load?.env ?? process.env) };
+  const loadEnv = options.load?.env ?? process.env;
+  const environment = lockedProviderEnvironment(recipe.provider, root, pool?.env, loadEnv, options);
   const existingSourceRoot = (value: string, label = value): string => {
     try {
       return fs.realpathSync(value);
@@ -945,13 +947,7 @@ export async function resolveProjectContext(
   const attestedCommits = new Map<string, string>();
   const sourceRoot = (ref: ExecutionTemplateSourceRoot, poolSelected = false): string => {
     if (ref.sourceId) {
-      if (!options.resolveSourceBinding)
-        throw new ProjectBindingError(
-          'SOURCE_LOCK_REQUIRED',
-          'Declared source has no verified materialization.',
-          'execute through a source-admitted Farmslot invocation',
-        );
-      const binding = options.resolveSourceBinding({ sourceId: ref.sourceId, entry: ref.entry });
+      const binding = lockedSourceBinding(options.resolveSourceBinding, ref, loadEnv);
       const root = existingSourceRoot(binding.root);
       attestedCommits.set(root, binding.commit);
       return root;

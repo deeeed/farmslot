@@ -1,4 +1,10 @@
-import { FAILURE_CATEGORIES, isReviewMode, isScriptedCommandRuntime } from '@farmslot/protocol';
+import {
+  evalHarnessSourceEntry,
+  FAILURE_CATEGORIES,
+  isContainedSourceEntry,
+  isReviewMode,
+  isScriptedCommandRuntime,
+} from '@farmslot/protocol';
 
 import type { RawProjectJson } from './project-types.js';
 import { assertPlainObject, isPlainObject } from './validation-helpers.js';
@@ -114,9 +120,12 @@ export function validateEvalHarnessesConfig(
         throw new Error(`${projectConfig}: eval_harnesses.${name}.${field} must be a string`);
       }
     }
-    if (!entry.repo_url && !entry.local_path) {
+    const declared = evalHarnessSourceEntry(entry);
+    if (declared && !isContainedSourceEntry(declared.entry))
+      throw new Error(`${projectConfig}: eval_harnesses.${name}.path escapes its source`);
+    if (!declared && !entry.repo_url && !entry.local_path) {
       throw new Error(
-        `${projectConfig}: eval_harnesses.${name} must define repo_url or local_path`,
+        `${projectConfig}: eval_harnesses.${name} must define repo_url, local_path or a declared source`,
       );
     }
     if (entry.repo_url && !entry.path) {

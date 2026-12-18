@@ -22,6 +22,15 @@ import { shellQuote } from '../core/tmux.js';
 import { readResultPackageManifest, writeResultPackageManifest } from '../evals/package-store.js';
 import { harnessRoot } from '../projects/harness-root.js';
 
+import {
+  harnessRootCheck,
+  harnessRootPresent,
+  type HarnessRunSources,
+  lockedHarnessSourceId,
+  type MaterializedHarness,
+  materializeLockedHarness,
+} from './eval-harness-source.js';
+
 export type EvalHarnessLifecyclePhase = 'install' | 'verify' | 'cleanup';
 
 const STATUS_KEYS: Record<
@@ -196,8 +205,12 @@ export function materializeHarnessCommand(
   axis: EvalPackageAxisRef,
   sourceRoot: string,
   projectJson?: RawProjectJson,
-): { command: string; harnessDir: string; resolvedShaCommand?: string } {
+  run?: HarnessRunSources,
+): MaterializedHarness {
   assertFetchableHarnessRef(axis);
+  const catalog = harnessCatalogEntry(axis, projectJson);
+  const lockedSourceId = lockedHarnessSourceId(axis, catalog, run);
+  if (lockedSourceId) return materializeLockedHarness(axis, lockedSourceId, catalog);
   const resolved = resolveHarnessSource(axis, projectJson);
   const gitUrl = resolved.gitUrl;
   const ref = resolved.ref;
@@ -213,10 +226,7 @@ export function materializeHarnessCommand(
     }
     return {
       harnessDir,
-      command: [
-        `test -n ${shellQuote(harnessDir)}`,
-        `test -x ${shellQuote(path.join(harnessDir, 'scripts', 'recipe-harness.sh'))}`,
-      ].join(' && '),
+      command: [`test -n ${shellQuote(harnessDir)}`, harnessRootCheck(harnessDir)].join(' && '),
     };
   }
 
@@ -229,8 +239,8 @@ export function materializeHarnessCommand(
       ]
     : [`git clone --depth 1 ${shellQuote(gitUrl)} ${shellQuote(checkoutDir)}`];
   const command = [
-    `if [ ! -x ${shellQuote(path.join(harnessDir, 'scripts', 'recipe-harness.sh'))} ]; then rm -rf ${shellQuote(checkoutDir)}; ${fetch.join(' && ')}; fi`,
-    `test -x ${shellQuote(path.join(harnessDir, 'scripts', 'recipe-harness.sh'))}`,
+    `if ! ${harnessRootPresent(harnessDir)}; then rm -rf ${shellQuote(checkoutDir)}; ${fetch.join(' && ')}; fi`,
+    harnessRootCheck(harnessDir),
   ].join(' && ');
 
   return {
@@ -350,6 +360,7 @@ export async function executeEvalHarnessLifecycle(
     harnessAxis,
     harnessSourceRoot,
     projectVars.projectJson,
+    run,
   );
   const localHarnessArtifactsDir = path.dirname(path.join(path.dirname(taskFile), relativeLogPath));
 
@@ -379,6 +390,9 @@ export async function executeEvalHarnessLifecycle(
   }
 
   const exports = [
+    ...Object.entries(materializedHarness.sourceEnvironment ?? {}).map(
+      ([key, value]) => `export ${key}=${shellQuote(value)}`,
+    ),
     // Pass the configured harness root through to the slot so the adapter installs/
     // verifies under the same root the gateway records in manifestPath.
     `export RECIPE_HARNESS_ROOT=${shellQuote(harnessRoot())}`,

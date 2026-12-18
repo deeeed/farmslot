@@ -67,6 +67,7 @@ import {
   renderSlotQuickActions,
   slotManualSessionStyles,
 } from './slot-manual-session-ui.js';
+import { renderSlotDisabledReason, slotDisabledReasonStyles } from './slot-status-labels.js';
 
 @customElement('machine-group')
 export class MachineGroup extends LitElement {
@@ -122,6 +123,7 @@ export class MachineGroup extends LitElement {
   static styles = [
     slotManualSessionStyles,
     machineGroupSetupStyles,
+    slotDisabledReasonStyles,
     css`
       :host {
         display: block;
@@ -989,6 +991,7 @@ ${deployHint}"
           ${s.manualReservation
             ? renderSlotManualBadge(s)
             : html`<span class="lc-text" style="color:${lc}">${s.lifecycle}</span>`}
+          ${renderSlotDisabledReason(s, this.onlineMachines.has(s.machine))}
           ${isWorking
             ? html`<span class="working-spinner" title="Agent actively working"></span>`
             : ''}

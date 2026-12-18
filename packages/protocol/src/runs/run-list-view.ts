@@ -1,8 +1,10 @@
 import {
   type FlowType,
+  hasUnsettledRunExecution,
   isActiveListRun,
   isTerminalRunStatus,
   normalizeRunTags,
+  PipelineSteps,
   type Run,
   type RunLane,
   type RunStatus,
@@ -13,6 +15,7 @@ import { compareText } from '../text-order.js';
 import { isEvalRun } from './eval-runs.js';
 import { runLinkedTicketRefs } from './linked-tickets.js';
 import type { RunListRow } from './list-row.js';
+import { runFamilyKey } from './run-family-groups.js';
 import type { RunListProjection } from './run-list-filter.js';
 import { resolveRunSlotId } from './slot-resolution.js';
 
@@ -73,6 +76,114 @@ export function mergeRunsById(
   const byId = new Map(existing.map((run) => [run.id, run]));
   for (const run of incoming) byId.set(run.id, run);
   return [...byId.values()].sort((left, right) => compareText(right.createdAt, left.createdAt));
+}
+
+export type FailedPrepareAttemptRun = Pick<RunListRow, 'status' | 'steps'> &
+  Partial<Pick<RunListRow, 'archivedAt' | 'decisions'>>;
+
+export type SupersededPrepareRun = Pick<
+  RunListRow,
+  'id' | 'project' | 'familyId' | 'status' | 'createdAt' | 'steps'
+> &
+  Partial<Pick<RunListRow, 'archivedAt' | 'decisions'>>;
+
+export interface SupersededPreparePartition<R> {
+  visible: R[];
+  collapsedByFamily: Map<string, R[]>;
+}
+
+export interface SupersededPrepareCollapseBypassInput {
+  status?: RunStatus | 'all';
+  manageMode?: boolean;
+  search?: string;
+  includeSupersededPrepare?: boolean;
+}
+
+/**
+ * Shared collapse-bypass predicate for Command Center and Companion run lists:
+ * keeps superseded failed `prepare` attempts visible for explicit failed status,
+ * bulk management, or search queries.
+ */
+export function shouldBypassSupersededPrepareCollapse(
+  input: SupersededPrepareCollapseBypassInput,
+): boolean {
+  return (
+    input.status === 'failed' ||
+    Boolean(input.manageMode) ||
+    Boolean(input.search?.trim()) ||
+    Boolean(input.includeSupersededPrepare)
+  );
+}
+
+/**
+ * True only for unarchived, settled runs that failed during `prepare` without unresolved decisions
+ * and without executing any step after `prepare`.
+ */
+export function isFailedPrepareAttempt(run: FailedPrepareAttemptRun): boolean {
+  if (run.status !== 'failed' || run.archivedAt) return false;
+  if (hasUnsettledRunExecution(run)) return false;
+  if ((run.decisions ?? []).some((decision) => !decision.resolvedAt)) return false;
+  const prepareIndex = run.steps.findIndex(
+    (step) => step.name === PipelineSteps.PREPARE && step.status === 'failed',
+  );
+  if (prepareIndex === -1) return false;
+  for (let index = prepareIndex + 1; index < run.steps.length; index += 1) {
+    const step = run.steps[index];
+    if (
+      step.status === 'running' ||
+      step.status === 'done' ||
+      step.status === 'failed' ||
+      Boolean(step.startedAt?.trim())
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function passedPrepareStep(run: SupersededPrepareRun): boolean {
+  if (run.steps.some((step) => step.name === PipelineSteps.PREPARE && step.status === 'done')) {
+    return true;
+  }
+  return run.status === 'done';
+}
+
+/**
+ * Splits `runs` into visible top-level rows and superseded failed `prepare` attempts keyed by
+ * `runFamilyKey(run)` in O(|allRuns| + |runs|). Only collapses a failed `prepare` attempt
+ * when `allRuns` contains a strictly newer sibling in the same project and family that passed
+ * `prepare`.
+ */
+export function partitionSupersededPrepareRuns<R extends SupersededPrepareRun>(
+  runs: readonly R[],
+  allRuns: readonly SupersededPrepareRun[] = runs,
+): SupersededPreparePartition<R> {
+  const newestPassingByFamily = new Map<string, string>();
+  for (const sibling of allRuns) {
+    if (!passedPrepareStep(sibling)) continue;
+    const key = runFamilyKey(sibling);
+    const current = newestPassingByFamily.get(key);
+    if (current === undefined || sibling.createdAt > current) {
+      newestPassingByFamily.set(key, sibling.createdAt);
+    }
+  }
+
+  const visible: R[] = [];
+  const collapsedByFamily = new Map<string, R[]>();
+  for (const run of runs) {
+    if (isFailedPrepareAttempt(run)) {
+      const key = runFamilyKey(run);
+      const newestPassingCreatedAt = newestPassingByFamily.get(key);
+      if (newestPassingCreatedAt !== undefined && newestPassingCreatedAt > run.createdAt) {
+        const collapsed = collapsedByFamily.get(key);
+        if (collapsed) collapsed.push(run);
+        else collapsedByFamily.set(key, [run]);
+        continue;
+      }
+    }
+    visible.push(run);
+  }
+  return { visible, collapsedByFamily };
 }
 
 function slotOf(run: Run | RunListRow | RunListProjection): string | null {

@@ -22,7 +22,7 @@ export const DROP_TAG_MAX_LENGTH = 32;
 export const DROP_SLUG_MAX_LENGTH = 64;
 export const DROP_FILE_NAME_MAX_LENGTH = 120;
 /** Drops the gateway keeps for the farm; older unslugged drops are evicted first. */
-export const DROP_HISTORY_LIMIT = 50;
+export const DROP_HISTORY_LIMIT = 200;
 /** Query parameter carrying a short-lived HMAC grant for sandboxed drop artifact delivery. */
 export const DROP_GRANT_PARAM = '_fs_drop';
 

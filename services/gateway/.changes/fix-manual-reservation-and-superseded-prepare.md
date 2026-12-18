@@ -1,0 +1,2 @@
+- Preserve active `manual_reservation` holds during run-engine orphan slot reconciliation while continuing to reclaim slots with cleared or inactive reservations.
+- Resume stranded `reconciling` runs when their active `monitor` decision resolves with no live engine loop, while keeping advisory `output-review`, non-monitor steps, review workspaces, and engine-driven runs guarded.

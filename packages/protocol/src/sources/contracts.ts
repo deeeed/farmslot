@@ -19,9 +19,25 @@ export interface SourceConfiguration {
   packs: Record<string, SourceEntryRef>;
 }
 
-export interface SourcePin {
+/**
+ * `commit` and `local-patch` are run-scoped only (ADR-069 Amendment 2). A local patch pin keeps
+ * only digests: its content is a gateway-sealed snapshot, never part of a durable record.
+ */
+export type SourceSelectionKind = 'branch' | 'main' | 'commit' | 'local-patch';
+
+/** Durable facts of a gateway-sealed local patch snapshot; never its content or a path. */
+export interface SourcePatchFacts {
+  /** Exact upstream commit the patch applies to. */
+  baseCommit: string;
+  /** Lowercase hex SHA-256 of the sealed UTF-8 unified diff. */
+  patchSha256: string;
+  patchLabel?: string;
+}
+
+export interface SourcePin extends Partial<SourcePatchFacts> {
   sourceId: string;
-  selection: 'branch' | 'main';
+  selection: SourceSelectionKind;
+  /** Branch name, `main`, the exact commit, or the base commit of a local patch. */
   ref: string;
   scope: 'run' | 'node' | 'farm';
   targetId: string;
@@ -30,6 +46,8 @@ export interface SourcePin {
   revision: number;
   baseMainCommit: string;
   createdAt: string;
+  /** Tree digest of base commit plus sealed patch, verified by the gateway at pin time. */
+  patchTreeDigest?: string;
 }
 
 export interface SourceResolution {
@@ -60,6 +78,10 @@ export interface SourceLockEntry {
   scope: 'run' | 'node' | 'farm';
   pin?: SourcePin;
   dependencies: SourceEntryRef[];
+  /** Present only for local patches: `commit` is the base and `treeDigest` the patched tree. */
+  baseCommit?: string;
+  patchSha256?: string;
+  patchLabel?: string;
 }
 
 export interface SourceLock {
@@ -71,6 +93,8 @@ export interface SourceLock {
   resolvedAt: string;
   entries: SourceLockEntry[];
   packBindings: Record<string, SourceEntryRef>;
+  /** Present (and only `true`) when any entry applies a local patch; blocks public export. */
+  containsLocalPatch?: true;
   digest: string;
 }
 
@@ -85,6 +109,7 @@ export interface SourceMaterializationReceipt {
     commit: string;
     treeDigest: string;
     protection: 'read-only-volume';
+    patchSha256?: string;
   }>;
 }
 
@@ -97,6 +122,8 @@ export interface RunSourceProvenance {
   receiptIds: string[];
   bindings: SourceEntryRef[];
   attempts: SourceExecutionAttemptReceipt[];
+  /** Mirrors the lock: unpublished local patch inputs refuse public bench export. */
+  containsLocalPatch?: true;
 }
 
 /** Read-only planning is revalidated before a run owns any source-dependent effect. */
@@ -139,4 +166,5 @@ export interface RunSourceStatus {
   attemptId?: string;
   canSelectSources?: boolean;
   selectionRefusal?: string;
+  containsLocalPatch?: boolean;
 }

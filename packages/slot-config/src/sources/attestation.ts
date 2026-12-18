@@ -1,9 +1,24 @@
 import path from 'node:path';
 
-import type { SourceLock, SourceMaterialization } from '@farmslot/protocol';
+import type {
+  SourceLock,
+  SourceMaterialization,
+  SourceMaterializationReceipt,
+} from '@farmslot/protocol';
 
 import { sourceDigest } from './git.js';
 import { assertSourceLock } from './lock.js';
+
+/** Receipt facts a node must attest for a lock; local patches add their digest. */
+export function sourceReceiptFacts(lock: SourceLock): SourceMaterializationReceipt['sources'] {
+  return lock.entries.map((entry) => ({
+    sourceId: entry.sourceId,
+    commit: entry.commit,
+    treeDigest: entry.treeDigest,
+    protection: 'read-only-volume',
+    ...(entry.patchSha256 ? { patchSha256: entry.patchSha256 } : {}),
+  }));
+}
 
 export function assertSourceAttestation(
   lock: SourceLock,
@@ -11,12 +26,7 @@ export function assertSourceAttestation(
   value: SourceMaterialization,
 ): void {
   assertSourceLock(value.lock);
-  const facts = lock.entries.map((entry) => ({
-    sourceId: entry.sourceId,
-    commit: entry.commit,
-    treeDigest: entry.treeDigest,
-    protection: 'read-only-volume',
-  }));
+  const facts = sourceReceiptFacts(lock);
   if (
     sourceDigest(value.lock) !== sourceDigest(lock) ||
     value.receipt.schemaVersion !== 1 ||

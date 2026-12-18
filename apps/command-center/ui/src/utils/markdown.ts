@@ -28,6 +28,7 @@ const escapeText = (text: string) =>
 const markLinkedImages = (tokens: Token[] | undefined, fallback: string) => {
   for (const child of tokens ?? []) {
     if (child.type === 'image') Object.assign(child, { inLink: fallback });
+    else if (child.type === 'codespan') Object.assign(child, { inLink: true });
     else if ('tokens' in child) markLinkedImages(child.tokens, fallback);
   }
 };
@@ -168,6 +169,10 @@ function createChatMarked({ fileLinks = false }: ChatMarkdownOptions): Marked {
         return Renderer.prototype.link.call(this, token).replace(/^<a /, `<a ${NEW_TAB} `);
       },
       codespan(token) {
+        if (!('inLink' in token) && bareDropViewLink(token.text) === token.text) {
+          const drop = chatDropHash(token.text);
+          if (drop) return `<a href="${drop}"><code>${token.text}</code></a>`;
+        }
         const candidate = fileLinks ? inlineCodeFilePathCandidate(token.text) : null;
         const target = candidate === null ? null : linkedFile(parseMarkdownFileLink(candidate));
         return target

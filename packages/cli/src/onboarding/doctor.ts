@@ -33,12 +33,18 @@ import {
   type BuildState,
   compiledEntryPath,
   serviceBuildState,
+  sourceEntryPath,
   uiBuildState,
   uiDistIndex,
 } from '../prod-runtime.js';
 
 import { packDoctorChecks } from './pack.js';
-import { type PackParityReport, packParitySection } from './pack-parity.js';
+import {
+  filterPackParitySection,
+  type PackParityReport,
+  packParitySection,
+  type PackParityVisibilityOptions,
+} from './pack-parity.js';
 import { readPool } from './pool-config.js';
 import { checkPrereqs, commandPath, detectRunners, runnerHint } from './prereqs.js';
 import { CLI_DEPENDENCY_BUILD_ARGS, PROD_RUNTIME_PACKAGES, UI_BUILD_ARGS } from './update.js';
@@ -425,48 +431,61 @@ function cliSection(ws: Workspace | null, state: WorkspaceState | null): DoctorS
   return { title: 'CLI', checks };
 }
 
-function buildCheck(name: string, state: BuildState, path: string, hint: string): DoctorCheck {
-  if (state === 'current') return { name, ok: true, detail: `${path} (current)` };
-  return {
-    name,
-    ok: true,
-    warn: true,
-    detail: state === 'stale' ? `${path} is older than its sources` : `${path} not built`,
-    hint,
-  };
+function buildCheck(
+  name: string,
+  hasSource: boolean,
+  getState: () => BuildState,
+  path: string,
+  hint: string,
+): DoctorCheck[] {
+  if (!hasSource) return existsSync(path) ? [{ name, ok: true, detail: `${path} (packaged)` }] : [];
+  const state = getState();
+  return state === 'current'
+    ? [{ name, ok: true, detail: `${path} (current)` }]
+    : [
+        {
+          name,
+          ok: true,
+          warn: true,
+          detail: state === 'stale' ? `${path} is older than its sources` : `${path} not built`,
+          hint,
+        },
+      ];
 }
 
-/**
- * The compiled ("prod") runtime of the checkout this CLI runs: gateway/node dist/ and the
- * Command Center UI the gateway serves, each present and built from current sources, and the
- * health of an installed gateway service. Advice only: a checkout runs from source without them.
- */
+/** Compiled ("prod") runtime and launchd gateway service health; skips source builds when packaged/hosted. */
 export async function prodRuntimeSection(
   root: string,
   home: string,
   host: ServiceHost = systemServiceHost(),
 ): Promise<DoctorSection> {
   const distHint = `run: node ${join(root, 'scripts', 'build-dist-atomic.mjs')} ${root} ${PROD_RUNTIME_PACKAGES.join(' ')}`;
+  const uiDir = join(root, 'apps', 'command-center', 'ui');
   const checks: DoctorCheck[] = [
-    buildCheck(
-      'compiled gateway',
-      serviceBuildState(root, 'gateway'),
-      compiledEntryPath(root, 'gateway'),
-      distHint,
+    ...(['gateway', 'node'] as const).flatMap((s) =>
+      buildCheck(
+        `compiled ${s}`,
+        existsSync(sourceEntryPath(root, s)) &&
+          existsSync(join(root, 'services', s, 'package.json')),
+        () => serviceBuildState(root, s),
+        compiledEntryPath(root, s),
+        distHint,
+      ),
     ),
-    buildCheck(
-      'compiled node',
-      serviceBuildState(root, 'node'),
-      compiledEntryPath(root, 'node'),
-      distHint,
-    ),
-    buildCheck(
+    ...buildCheck(
       'Command Center UI',
-      uiBuildState(root),
+      existsSync(join(uiDir, 'package.json')) && existsSync(join(uiDir, 'src')),
+      () => uiBuildState(root),
       uiDistIndex(root),
       `run: yarn --cwd ${root} ${UI_BUILD_ARGS.join(' ')}`,
     ),
   ];
+  if (!checks.length)
+    checks.push({
+      name: 'local source build',
+      ok: true,
+      detail: 'no local monorepo sources in this root (local source build skipped)',
+    });
   if (host.platform !== 'darwin') return { title: 'Prod runtime', checks };
   let installed = 0;
   for (const instance of ['prod', 'dev'] as const) {
@@ -972,13 +991,13 @@ export function githubAccountsSection(
   return { title: 'GitHub accounts', checks };
 }
 
-export async function runDoctor(ws: Workspace | null): Promise<DoctorReport> {
+export async function runDoctor(
+  ws: Workspace | null,
+  options?: PackParityVisibilityOptions,
+): Promise<DoctorReport> {
+  const env = options?.env ?? process.env;
   const { section: workspace, state } = workspaceSection(ws);
-  // Packs as the gateway resolves them: the active farm layout, with the workspace clone as
-  // the legacy checkout root, plus the source-bound packs its sources.json declares, read
-  // from the source authority's current locks and verified materializations (sources/runtime.ts),
-  // with configured template roots from this host's pool env.
-  const gatewayPaths = currentFarmPaths('gateway', process.env, ws?.farmslotDir);
+  const gatewayPaths = currentFarmPaths('gateway', env, ws?.farmslotDir);
   const parity = await packParitySection(
     gatewayPaths.projects,
     gatewayPaths.configFiles.sources
@@ -986,6 +1005,7 @@ export async function runDoctor(ws: Workspace | null): Promise<DoctorReport> {
       : undefined,
     gatewayPaths.pool,
   );
+  const visibleParity = filterPackParitySection(parity.section, options);
   const readiness = await evaluateProjectsReadiness(
     ws?.projectsDir ?? gatewayPaths.projects,
     nodeRequiresProbe(),
@@ -996,11 +1016,11 @@ export async function runDoctor(ws: Workspace | null): Promise<DoctorReport> {
     workspace,
     poolSection(ws, state),
     packSection(ws, state),
-    parity.section,
+    ...(visibleParity ? [visibleParity] : []),
     readinessSection(readiness),
-    githubAccountsSection(ws?.projectsDir ?? gatewayPaths.projects),
+    githubAccountsSection(ws?.projectsDir ?? gatewayPaths.projects, { env }),
     cliSection(ws, state),
-    await prodRuntimeSection(ws?.farmslotDir ?? repoRoot(), farmslotHome()),
+    await prodRuntimeSection(ws?.farmslotDir ?? repoRoot(), farmslotHome(env)),
     captureHelperSection(),
     updatesSection(ws),
     await gatewaySection(),

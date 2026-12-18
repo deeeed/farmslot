@@ -131,6 +131,7 @@ export async function admitPlannedRunSources(
         receiptIds,
         bindings: fresh.sourcePlan!.bindings,
         attempts: [{ id: attemptId, receiptIds }],
+        ...(lock.containsLocalPatch ? { containsLocalPatch: true } : {}),
       },
     };
     await deps.save(admitted);

@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import { assertSourceEntry, type SourceMaterialization } from '@farmslot/protocol';
 
+import { assertSourceLock } from './sources/lock.js';
 import { SourceMaterializer } from './sources/materialization.js';
 import { currentProjectSources, type ProjectSourceContext } from './source-binding.js';
 
@@ -42,14 +43,18 @@ export async function executionSourceContext(
   if (!receiptPath || !env.FARMSLOT_SOURCE_LOCK_DIGEST || !path.isAbsolute(receiptPath))
     throw new Error('Execution requires its exact source receipt and lock digest');
   const stored = JSON.parse(await readFile(receiptPath, 'utf8')) as SourceMaterialization;
-  if (stored.lock.digest !== env.FARMSLOT_SOURCE_LOCK_DIGEST || stored.receiptPath !== receiptPath)
+  // The receipt's own lock must recompute before its node or roots are trusted.
+  assertSourceLock(stored.lock);
+  const cache = path.dirname(path.dirname(receiptPath));
+  if (
+    stored.lock.digest !== env.FARMSLOT_SOURCE_LOCK_DIGEST ||
+    stored.receiptPath !== receiptPath ||
+    receiptPath !== path.join(cache, 'receipts', `${stored.lock.digest}.json`)
+  )
     throw new Error('Execution source receipt was substituted');
   const pack = { sourceId: env.FARMSLOT_SOURCE_PACK_ID, entry: env.FARMSLOT_SOURCE_PACK_ENTRY };
   assertSourceEntry(pack);
-  const materializer = new SourceMaterializer(
-    stored.receipt.nodeId,
-    path.dirname(path.dirname(receiptPath)),
-  );
+  const materializer = new SourceMaterializer(stored.receipt.nodeId, cache);
   const materialization = await materializer.verify(stored.lock);
   return {
     project: stored.lock.context.project,
