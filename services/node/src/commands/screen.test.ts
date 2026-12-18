@@ -489,6 +489,9 @@ test('node shutdown waits until a helper that ignores SIGTERM is killed after it
   proc.emitStderrJson({ type: 'added', index: 0, width: 390, height: 844 });
   await capture;
 
+  // The kill timer is unref'd: in the daemon the open gateway socket keeps the loop alive.
+  const gatewaySocket = setInterval(() => {}, 1_000);
+  t.after(() => clearInterval(gatewaySocket));
   stopAllCaptures();
   await waitForRetiringCaptures();
   assert.deepEqual(proc.signals, ['SIGTERM', 'SIGKILL']);
