@@ -8,6 +8,7 @@ import {
   sourcePatchSha256,
   type SourceSelection,
   validateSourcePatch,
+  validateSourcePatchAggregate,
   validateSourceSelection,
   validateSourceSelections,
 } from '@farmslot/protocol';
@@ -98,7 +99,10 @@ export async function buildSourceSelections(opts: RunSourceCliOptions): Promise<
     const errors = validateSourceSelection(selection, undefined, { allowLocalPatch: true });
     if (errors.length) throw new Error(`Source ${selection.sourceId}: ${errors.join(' ')}`);
   }
-  const errors = validateSourceSelections(selections, undefined, { allowLocalPatch: true });
+  const errors = [
+    ...validateSourceSelections(selections, undefined, { allowLocalPatch: true }),
+    ...validateSourcePatchAggregate(selections),
+  ];
   if (errors.length) throw new Error(`Invalid source selections: ${errors.join(' ')}`);
   return selections;
 }

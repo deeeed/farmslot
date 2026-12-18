@@ -99,10 +99,7 @@ test('patch payloads are bounded UTF-8 text diffs whose digest must match', asyn
     patchContent: half,
   }));
   assert.ok(sourcePatchEncodedBytes([half, half]) > SOURCE_PATCH_AGGREGATE_MAX_BYTES);
-  assert.match(
-    validateSourceSelections(pair, undefined, { allowLocalPatch: true }).join(),
-    /must total at most 768 KiB/,
-  );
+  assert.match(validateSourcePatchAggregate(pair).join(), /must total at most 768 KiB/);
   assert.deepEqual(validateSourcePatchAggregate([pair[0]]), []);
   assert.equal(
     await sourcePatchSha256('abc'),

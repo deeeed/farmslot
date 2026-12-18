@@ -1,9 +1,5 @@
 import type { SourceDeclaration, SourceLock, SourcePin, SourceSelectionKind } from './contracts.js';
-import {
-  isSourceCommitId,
-  validateSourcePatchAggregate,
-  validateSourcePatchPayload,
-} from './validation.js';
+import { isSourceCommitId } from './validation.js';
 
 /**
  * `branch`/`main` select a pushed ref. `commit` selects an exact upstream commit by `ref`.
@@ -97,8 +93,9 @@ function exactSelectionErrors(selected: Record<string, unknown>): string[] {
       !/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/.test(selected.label))
   )
     errors.push('A local patch label is a short name, not a path.');
-  if (selected.patchContent !== undefined)
-    errors.push(...validateSourcePatchPayload(selected.patchContent));
+  // Bytes are validated with their digest by `validateSourcePatch` at run-creation ingress.
+  if (selected.patchContent !== undefined && typeof selected.patchContent !== 'string')
+    errors.push('A local patch requires unified diff text.');
   return errors;
 }
 
@@ -126,8 +123,9 @@ function selectionPolicyErrors(
 }
 
 /**
- * Patch content is optional so durable (stripped) selections validate too; when present it must
- * be a valid payload.
+ * Patch content is optional so durable (stripped) selections validate too. Its bytes, digest and
+ * per-run total are checked at run-creation ingress (`validateSourcePatch` and
+ * `validateSourcePatchAggregate`), which keeps patch parsing out of client bundles.
  */
 export function validateSourceSelection(
   value: unknown,
@@ -172,7 +170,6 @@ export function validateSourceSelections(
   );
   const ids = value.map((selection) => selection?.sourceId);
   if (new Set(ids).size !== ids.length) errors.push('Select each declared source once.');
-  errors.push(...validateSourcePatchAggregate(value));
   return errors;
 }
 
