@@ -1,1 +1,0 @@
-- Node support activation no longer prints a Python SyntaxWarning (an invalid `\.` escape) at the head of every activation error on nodes running Python 3.12 or later.

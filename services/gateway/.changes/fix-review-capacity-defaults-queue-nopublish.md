@@ -1,6 +1,0 @@
-- Static review capacity defaults to 1 review on hosts with up to 32 GB of memory and 2 above when a pool omits `review_workspaces`; `max_concurrent: 0` refuses new reviews while already admitted reviews stay readable.
-- A queued review starts as soon as a review slot frees, including when the earlier reviewer reaches its posting decision; queued reviews keep their `publishReview` and `reviewTeamId` choices.
-- A `--no-publish-review` run finishes without the publication gate and frees its slot.
-- Source-enabled farms keep the `REVIEW_WORKSPACE_CAPACITY` refusal for a full machine and only plan reviews on the project's eligible machines.
-- On Sources-enabled farms, queue preflight plans a queued review as its authorized stored creator with its stored delegation, so a queued CLI review starts once capacity frees; Run creation still re-authorizes the creator and holds the queue claim.
-- Queue preflight on Sources-enabled farms also passes a queued PR-rule review's frozen PR work, so it keeps its bound publication team instead of stalling on "Several PR teams match".

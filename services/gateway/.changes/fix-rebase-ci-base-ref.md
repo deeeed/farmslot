@@ -1,1 +1,0 @@
-- Publication accepts a rebased fix pass's missing or stale `ci.local_check` from the parent checklist's passing unscoped receipt for the same command and inputs, only when the fix pass's frozen base ref is no longer an ancestor of HEAD. A failed or interrupted unscoped rerun stays refused.

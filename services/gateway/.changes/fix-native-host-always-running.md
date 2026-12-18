@@ -1,1 +1,0 @@
-- Start the gateway's own native host again when it goes away, so its chats stay reachable and take new messages.

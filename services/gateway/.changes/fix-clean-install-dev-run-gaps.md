@@ -1,2 +1,0 @@
-- Execution-template sources (dev and fix-bug templates) read source roots from the gateway host's `pool.env`, as review support sources do; an exported process env value still wins.
-- Dispatch preview, slot placement and run creation use the project's `defaults` entry for the flow (`defaults["fix-bug"]`, else the launch key `defaults.fix`) when the run names no runner and the slot has none, so node model catalogs are checked for that model instead of falling back to the built-in default runner.

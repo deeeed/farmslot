@@ -6,6 +6,10 @@ All notable changes to `@farmslot/adapter-sdk` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.31.9 - 2026-12-18
+
+- Align workspace dependency ranges with the @farmslot/protocol@0.97.0, @farmslot/recipe-runner@0.52.12 release cohort.
+
 ## 0.31.8 - 2026-12-08
 
 - Deduplicate missing-artifact validation errors across server `readErrors` and client `validateRecordedEvidencePackage` in `createEvidenceReviewModel`, render a calm `Not run` (`info` tone) package status for non-recipe follow-up runs without a recipe execution, and allow all-inherited schema-2 ledgers without a local execution package.

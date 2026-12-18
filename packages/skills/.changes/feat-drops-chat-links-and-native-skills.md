@@ -1,1 +1,0 @@
-- Add the session sharing guide and document authenticated drop links.

@@ -1,1 +1,0 @@
-- Stop native Pi sessions from looping on images the context image cap dropped: the omitted-image note now warns against re-reading unchanged images, and a `read` of an unchanged image (the same file through any path, symlink or case variant) is blocked after `FARMSLOT_PI_MAX_IMAGE_REREADS` reads (default 3; a change on disk resets the count).

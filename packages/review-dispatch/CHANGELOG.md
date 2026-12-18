@@ -4,6 +4,13 @@
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.27.2 - 2026-12-18
+
+- Reconcile provisional `Run.liveSessionUsage` with finalized `RunnerSessionUsage` receipts in `runCostSummary` / `runCostSummaryForRun` without double-counting and with explicit unavailable states instead of `$0`.
+- Enable custom folder launch targets when an execution node advertises `allowedRoots`, falling back to the primary allowed root when `homeDirectory` is omitted.
+- fix(review-dispatch): allow `sameReviewAttemptReceipt` to deduplicate recorded review attempts when `diffPath` is omitted on oversized diffs while still matching `capturedAt`, `diffHash`, `headSha`, and session identity.
+- Allocate verified warm review generation deltas in `runCostSummaryForRun` and expose `chainTotal` / `reviewChainCostView` so warm generations show `+$delta` and cumulative chain total instead of `1 lifetime cost unallocated`.
+
 ## 0.27.1 - 2026-12-08
 
 - `fleetSlotParkedWork(slot)` returns `null` for disabled slots (`enabled: false` or `lifecycle: 'disabled'`) instead of `'Parked work unknown'` when `parkedWork` was intentionally not probed.

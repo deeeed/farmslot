@@ -1,1 +1,0 @@
-- Cap GitHub/Jira webhook request bodies at 2 MiB with HTTP 413 fail-fast responses, enforce exhaustive `RunStatus` host-refresh retention classification, and type `.farm-status.json` slot rows with `FarmStatusSlotRow`.

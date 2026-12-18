@@ -1,1 +1,0 @@
-- Support stopped read-only review-workspace lease transfers (`native.worker.transfer` with `previousFilesystemPolicy`) to sibling task directories in the same workspace checkout while verifying all non-filesystem launch settings against the saved launch digest and keeping the source checkout read-only.

@@ -1,1 +1,0 @@
-- Prune the removed `services/gateway/src/node-support/ensure.test.ts` double assertion from the type-escape baseline.

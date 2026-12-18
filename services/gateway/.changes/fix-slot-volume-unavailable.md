@@ -1,3 +1,0 @@
-- Take a slot out of service while the disk holding its checkout is not mounted, on every machine: the fleet shows the reason, dispatch and prepare refuse it, refreshes do not probe it, and one line is logged per disk. The slot returns by itself when the disk is back.
-- Fail a run that is using a checkout whose disk goes away within seconds, with that reason, stop its worker and free its slot; the cleanup that needs the disk runs when it is back.
-- Keep a failed run off the slot it was released from when the fleet refreshes.

@@ -1,1 +1,0 @@
-- A review result with a body-only finding that names no file is accepted and shown as a general finding, instead of discarding the whole review as invalid. Reviewer instructions now say when to omit the file.

@@ -1,1 +1,0 @@
-- Open chat links to the current gateway’s drops in the authenticated Drops viewer.

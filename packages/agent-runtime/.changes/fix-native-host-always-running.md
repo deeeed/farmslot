@@ -1,3 +1,0 @@
-- Continue standalone sessions, such as chats, on the next native host under the same ID: at once after a clean stop, on the next message after a crash, also after several.
-- Add `NativeHostKeeper`, which starts a native host again after it went away and makes reads and open conversations wait for it.
-- Replace a native host whose supervisor was killed alone, and one whose PID another process has taken since.

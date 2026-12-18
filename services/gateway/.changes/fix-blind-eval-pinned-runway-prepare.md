@@ -1,2 +1,0 @@
-- Pinned Runway prepare now covers blind capsule `dev` and `fix-bug` evals, passing `FARMSLOT_PREPARE_HISTORY_GIT_DIR` from the capsule metadata to preflight hooks.
-- Blind worker environments now preserve `ASDF_NODEJS_LEGACY_FILE_DYNAMIC_STRATEGY` so partial `.nvmrc` version files resolve under asdf inside the sandbox.

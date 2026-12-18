@@ -1,1 +1,0 @@
-- Classify provider HTTP 413 / payload-too-large errors uniformly across all native runners (`pi`, `claude`, `codex`, ACP) in `appendSessionEvent`, surfacing standardized `context-too-large` error code and user action on session info and failed turn events.

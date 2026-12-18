@@ -1,1 +1,0 @@
-- Add a one-click `New session` rotation action in `#copilot` and the `Cmd+J` Co-Pilot overlay drawer, and omit explicit `safetyTier` on cold starts and header restarts so Co-Pilot preserves its configured default tier while `Start sandboxed` remains explicit.

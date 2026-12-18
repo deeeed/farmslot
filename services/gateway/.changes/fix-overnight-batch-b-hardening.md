@@ -1,3 +1,0 @@
-- `slot.check` no longer returns a cached `OK` snapshot after a live probe fails: a failing `ssh`, `device`, `devserver` or `health` check marks that health field `FAIL`, and a slot that is not ready is never `dispatchable`.
-- The slot storage age-prune removes old task and cache directories that hold read-only nested files, using the same pinned removal as the `temp/` scrub.
-- Review terminal control calls carry the gateway's shared secret-strip policy, so a retained review runtime that predates it still launches and stops without forwarding those secrets.

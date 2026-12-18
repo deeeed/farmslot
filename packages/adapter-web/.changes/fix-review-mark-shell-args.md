@@ -1,1 +1,0 @@
-- The web dApp process probes read process arguments through the shared `@farmslot/protocol` reader, which runs Python isolated from the caller's `PYTHON*` variables.

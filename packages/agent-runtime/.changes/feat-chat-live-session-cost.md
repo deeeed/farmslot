@@ -1,1 +1,0 @@
-- Populate cumulative `analytics` and standardized `liveUsage` on `NativeSessionInfo` across active session snapshots, `readSession`, and settled dormant journal summaries without adding per-delta journal writes.

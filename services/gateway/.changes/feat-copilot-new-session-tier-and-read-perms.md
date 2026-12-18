@@ -1,1 +1,0 @@
-- Preserve Co-Pilot's configured dangerous tier across manual omitted-tier starts and session rotations when host dangerous autostart is enabled, preserve matching dangerous approval across manual rotations of running sessions, and pass Co-Pilot bootstrap directories as `safeReadRoots` on session launch.

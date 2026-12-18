@@ -4,6 +4,20 @@ All notable changes to `@farmslot/recipe-cli` are tracked here.
 
 ## Unreleased
 
+- Active-development baseline; add user-facing changes here before release or package publication.
+
+## 0.37.0 - 2026-12-18
+
+- Accept a provider whose package name is `recipe.provider.package` or one of `recipe.provider.packageAliases`. A provider root that carries an allowed name resolves its own module first, so an ancestor or global install of another allowed name cannot shadow it; other names still fail with `PROVIDER_SOURCE_MISMATCH`. The binding records the package name actually found, and task reopen keeps the aliases.
+- Preserve `bundledLibrary` identity on retained task bindings (`withTaskProjectHost`) so only the canonical provider-bundled library is omitted from synthetic `config.recipe.libraries` on task reopen while separately registered nested libraries stay resolved from their verified retained copies under `receipt.pin`.
+- `farmslot task mark <task> <N>` on a blocked run no longer exits 0 without marking anything: a stale proof claim is re-stamped in place, and any other step exits 1 naming `farmslot task mark <task> start` bound with `--checklist` and `--signal` to the refused checklist, and a step a blocked child owns names that child. Both this command and `./mark` now share one rule.
+- `checklist mark` passes the command that ran it to the mark engine, so a review loop through a host CLI is refused like one through the task shim.
+- A configured provider or library `revision` is now a minimum commit: descendant checkouts pass, behind or diverged ones still fail. Set `exactRevision: true` or `RECIPE_EXACT_REVISION=1` to require the exact commit.
+- A floor that is not a commit SHA, or that a shallow or history-less source cannot show, fails with Git's reason and a fetch or deepen hint instead of "not an ancestor". A verified floor is reused through prepared source metadata, so a warm call on a checkout that supports that reuse starts no Git process for it; a source rooted in a subdirectory of a checkout uses the fresh-check fallback and checks again.
+- `task mark <step>` on a completed task now records the re-mark completion asks for when the step's proof is newer than its claim. The verdict and its timestamp stay as written, and the next `mark complete` publishes a newer terminal signal.
+- Learning-capture warnings now name a closeout command that exists (`farmslot task closeout <task-dir>` from the farmslot CLI) instead of `farmslot recipe checklist closeout`. Hosts can set `closeoutCommand` to spell their own.
+- The retry command in those hints quotes the task path, so it still runs when the path has spaces.
+
 ## 0.36.1 - 2026-12-08
 
 - Active-development baseline; add user-facing changes here before release or package publication.

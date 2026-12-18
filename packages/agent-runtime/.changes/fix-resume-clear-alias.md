@@ -1,1 +1,0 @@
-- Preserve explicit empty-string session name clear requests through native RPC, IPC decoding, and session startup resolution so resuming an unavailable node never re-inherits a colliding alias.

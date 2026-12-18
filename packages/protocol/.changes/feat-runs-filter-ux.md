@@ -1,3 +1,0 @@
-- Breaking: removed `productRunsFirst` and `productFamiliesFirst`. Run lists sort every lane together, so recent eval runs list by date with product runs.
-- `selectRecentRunFamilyGroups` returns the newest families whatever their lane.
-- Added `orderFamilyGroupsByRunList` to keep family groups in a sorted run list's order.

@@ -1,11 +1,11 @@
 {
-  "version": "0.43.0",
-  "date": "2026-12-09",
+  "version": "0.44.0",
+  "date": "2026-12-18",
   "items": [
-    "Opt-in `view: 'summary'` projections for `run.list` and `decision.list` (with memoized 384 KiB catch-up pages) and direct `node.link.terminal.write` keystroke routing with automatic `tmux.send` fallback.",
-    "Automatic stacked-PR restack and base-retarget reconciliation (`workGraph.proposeStackSplit`) plus zero-LLM deterministic recipe replay staging from qualified family ancestors.",
-    "Interactive `antigravity` (`agy`) CLI tmux session launch and resume, `model_usage=` per-model token and USD cost rollups, and custom profile-home subagent transcript accounting.",
-    "Authorized `native.node.listDir` folder browsing, clean non-git workspace handling in `git.status`/`git.files`/`git.branchDiff`, git-ignored entry detection in `fsList`, and live review-workspace artifact serving.",
-    "Automatic startup re-hydration and in-place `copilot.start({ mode: 'resume' })` for idle standalone and Co-Pilot sessions, stale native host refresh deadlock fixes, node-link intent eviction, and fail-closed GitHub/Jira webhook authentication."
+    "Cap GitHub/Jira webhook request bodies at 2 MiB with HTTP 413 fail-fast responses, enforce exhaustive `RunStatus` host-refresh retention classification, and type `.farm-status.json` slot rows with `FarmStatusSlotRow`",
+    "**Breaking:** remove the `clip.push` and `clip.list` RPC aliases and the `/clips/*` and `/api/clips/*` HTTP routes; they now answer as unknown. Drops stored with an `/api/clips/` artifact path read back on `/api/drops/`",
+    "Store one session-links record per execution node and native session beside native session state, with a derived `node:sqlite` index that rebuilds from those records (overflow auto links included) without reading session journals, and falls back to `LIKE` search when SQLite lacks FTS5",
+    "Reject a native session launch whose parent is unknown or owned by another principal, and add principal-scoped `native.session.links.update` where removing an auto link keeps it dismissed",
+    "Check a `drop.push` or `run.create` session claim against the caller's current native ownership, reject claims on another principal's session, and auto-link verified drops, runs, and their published PRs to the session"
   ]
 }

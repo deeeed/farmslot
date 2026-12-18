@@ -1,1 +1,0 @@
-- Slot actions say why a slot is unavailable, such as a disk that is not mounted, instead of "Slot is disabled".

@@ -1,3 +1,0 @@
-- Settings: the Default Session Interface (Farmslot Chat or CLI Terminal) is saved on the gateway and shared with Companion and the CLI instead of per browser. Dispatch, Run Flow in the session launcher, and roadmap and backlog refinement follow it (freeform chats always open in Chat); a pick in Dispatch now applies to that launch only.
-- Roadmap and backlog refinement open in Chat when they run in Farmslot Chat, with a per-launch Interface choice in the refine dialog.
-- A CLI Terminal choice saved per browser before this change is not carried over: pick it again in Settings to keep tmux as the default.

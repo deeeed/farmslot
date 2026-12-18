@@ -1,1 +1,0 @@
-- Add `NativeSessionSummary` and `nativeSessionSummary()`: `native.session.list` rows omit `availableCommands` and `instructions`, which stay on session detail.

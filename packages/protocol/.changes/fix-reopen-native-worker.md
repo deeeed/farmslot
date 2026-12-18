@@ -1,1 +1,0 @@
-- Add a worker continuation request and allow ID-only native reopen results.

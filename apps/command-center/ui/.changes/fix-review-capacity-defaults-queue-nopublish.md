@@ -1,1 +1,0 @@
-- Review machine pickers list host-default machines with a "host default" label and hide machines whose review capacity is 0.

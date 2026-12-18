@@ -1,1 +1,0 @@
-- Display warm review incremental `+$delta` alongside cumulative chain totals in Run Detail cost summaries and the Review Chain card.

@@ -1,2 +1,0 @@
-- Add `DEFAULT_STANDALONE_APPROVAL_MODE` (`bypass`), the approval mode a standalone native session gets when it names none.
-- Add `recordedApprovalMode(info)`, which reads a saved session's policy and treats a journal without one as `ask`.

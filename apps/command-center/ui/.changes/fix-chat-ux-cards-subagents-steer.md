@@ -1,4 +1,0 @@
-- Keep a card answered while the session is busy showing Queued, through other queued messages and a reissue of the same card id, until its reply is sent or cancelled.
-- Show how many subagents are running in the switcher bar, and fade finished and failed subagents.
-- Tell the operator to redeploy the node (`farmslot node deploy <node>`) when its runtime cannot read subagent conversations, instead of a raw method error.
-- Explain that a steered message waits for the running tool call to finish, with Stop as the urgent option.

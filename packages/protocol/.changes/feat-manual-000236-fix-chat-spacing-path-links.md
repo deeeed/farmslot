@@ -1,1 +1,0 @@
-- Add `native.session.workspace.resolve` and chat path helpers that find relative file paths in a message and the absolute directories named near it.

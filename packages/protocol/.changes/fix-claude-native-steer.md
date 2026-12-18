@@ -1,1 +1,0 @@
-- `NativeSessionInfo` gains `turnStartedAt`, `pendingRequestSince` and `queuedInputSince`; `PRPushAttention` gains the `native-stall` kind.

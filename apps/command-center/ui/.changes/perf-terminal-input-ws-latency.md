@@ -1,2 +1,0 @@
-- Coalesce terminal input characters arriving while a `terminal.input` or `terminal.worker.input` RPC is already in flight while keeping idle keystrokes at 0ms delay, and drop buffered input cleanly on target, worker, subscription, or connection changes.
-- Cache parsed worker reference objects on `terminal-view` so incoming `terminal.data` chunks avoid per-chunk `JSON.parse` overhead.

@@ -1,2 +1,0 @@
-- `RunEngineState.staleReceiptHold` marks a refused completion the engine is still sending back to its worker, with the `RetainedTrialEvidence` a blind trial's evidence was verified on. `isStaleReceiptSendBackHold` reads it, and `operatorRunView` leaves that hold's decision out of what a person sees.
-- `RunEngineState.refusedTrialCleanup` records the slot teardown a refused blind trial still owes, so restart recovery can finish it.

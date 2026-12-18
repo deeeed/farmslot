@@ -1,1 +1,0 @@
-- Annotate git-ignored files, directories, and nested children with `ignored: true` in `nativeWorkspaceList` via a single batched `git check-ignore --stdin -z` call while handling non-git directories cleanly.

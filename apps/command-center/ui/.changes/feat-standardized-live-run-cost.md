@@ -1,1 +1,0 @@
-- Render provisional live run cost badges (`~$X.XX live`), combined finalized + live totals, and explicit unavailable states in Command Center run detail cost summaries without per-runner branches.

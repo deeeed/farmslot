@@ -1,1 +1,0 @@
-- Export `isNativeHostVersionSkewError` from `@farmslot/agent-runtime/native/host-unavailable` so callers can distinguish deterministic pre-admission host runtime skew refusals from uncertain launches.

@@ -1,1 +1,0 @@
-- Add best-effort macOS Spotlight suppression helper (`excludeDirFromSpotlight`) that writes `.metadata_never_index` only in non-git directories without following symlinks.

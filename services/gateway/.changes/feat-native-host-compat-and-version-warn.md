@@ -1,1 +1,0 @@
-- Log a clear warning recording both peer versions when a node connects with compatible protocol or runtime version drift.

@@ -6,6 +6,98 @@ All notable changes to `@farmslot/command-center-ui` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.41.0 - 2026-12-18
+
+- The Co-Pilot attention badge clears as soon as you dismiss or answer its open card in any chat view or tab, without waiting for a new message.
+- Streaming Co-Pilot replies no longer reread saved card receipts or rebuild the conversation on every chunk to update the badge.
+- Drops now load through `drop.list` and open artifacts only through `/api/drops/*` grants.
+- `#sessions` groups Chat sessions as a Tree, by Repo, by PR / Work, or Flat, with child-lane rollups and orphaned lanes promoted instead of hidden. The grouping and search persist in the URL as `sessionGroup` and `sessionQuery`.
+- The `#sessions` search box queries `native.session.search`, so `pr:`, `ticket:`, `branch:`, `repo:`, `artifact:`, `parent:` and `state:active|closed` find sessions, closed ones included.
+- Pinned sessions in `PINNED WORKSPACES`, Co-Pilot included, show a child-lane count with attention and expand to their lanes.
+- The session header shows linked PRs, tickets, runs and drops, plus a lazily loaded `+ Link` popover to attach links, remove manual ones and dismiss auto-attached ones.
+- `Cmd+K` lists `Sessions & PRs` matches from `native.session.search`, loaded on the first typed query.
+- Allow the dispatch wizard conflict check to permit concurrent `review-pr` and `qa` runs on the same `(ticketOrPr, project)` while keeping same-flow and mutating conflicts blocked.
+- Sessions cards and tiled pane headers lead with a bold session name, with runner/model and machine/folder as secondary details.
+- Give any session a background tint from a curated dark palette (or reset it) from its card or tiled pane header. The tint belongs to that exact chat, run, tmux session or idle slot shell and is saved across reloads.
+- Reorder tiled chat panes by dragging their header grip, or with the move buttons and arrow keys. Reordering is offered only when every tiled pane is a chat, because the chat order is the Sessions link: copied links and Back/Forward keep it, and live panes never reconnect when moved. Grids that include terminal panes keep their fixed order.
+- One shared color-coded runner/model badge now appears on Sessions, tiled panes, the full chat header, Runs, Fleet slot cards and Dispatch. Runs keeps the `default` and `off` effort labels.
+- Display inline live session cost (`$0.42` exact or `~$0.42` estimated) in the Command Center native chat header using the shared `LiveSessionUsage` + pricing contract while omitting local-free and unavailable sessions.
+- Chat messages draw fenced `mermaid` blocks as dark-mode diagrams, with Diagram/Source toggle, an Expand view that zooms and pans, Copy, and a Wrap toggle on the source. Mermaid loads only when a diagram appears; an unfinished or invalid block stays as source with a short status.
+- Mermaid draws in a hidden frame whose content security policy allows no network, and the diagram shows as an image, so nothing in a diagram (image nodes, actor icons, CSS from any diagram type) can make the browser fetch a URL. Image nodes show as source with an error.
+- The streaming cursor no longer shows as raw `<span>` text inside a streaming chat message.
+- Chat: queue several follow-up messages in a row while a turn runs; a queued message now shows only in the queued strip, not also as a pending bubble. Cancelling one edited from another client puts back the edited text; an edit longer than 4 KiB comes back as the host's 4 KiB preview, marked as cut short. Two open tabs keep each other's queued messages.
+- Chat: press `/` to focus the composer, and `Alt/⌥ + Enter` to send with the other running-turn action (queue instead of steer, or the reverse).
+- Chat: an open card stays clickable when you reply in free text or a worker's queued message arrives; only a later card asking the same thing replaces it, and only that card.
+- Switch the chat view between the parent conversation and any running or finished subagent, with a Parent/subagent switcher bar, a Back to Parent button, Escape, and Alt+[ / Alt+] to cycle. Clicking a subagent in the live strip or the subagents popover opens its live timeline. The parent keeps its scroll position and the composer keeps its draft.
+- The selected subagent is kept in the URL (`subagent`, bound to its worker attempt or session by `subagentScope`), so reload, Back/Forward and copied links reopen it. Choosing another worker attempt opens it on its Parent, and Back returns to the previous attempt with its subagent.
+- A finished subagent loads in bounded batches until its history ends, keeping the newest 4,000 projected events, and a view says when the runner recorded only what the parent saw.
+- Co-Pilot is pinned first in the sidebar's Pinned workspaces with its live status, runner and model. It shows needs attention when the runtime fails or when Co-Pilot waits on you for an approval, a question or an unanswered card. Its status reads checking while the first read is pending and offline only when the gateway is disconnected. Clicking it opens the full Co-Pilot view.
+- Your saved pins of the Co-Pilot session, including the one its last rollover replaced, show only through that shortcut. A chat you named Co-Pilot stays a normal pin, and with Co-Pilot turned off every saved pin stays visible.
+- The Cmd+J Co-Pilot overlay header has an Open full view button that closes the overlay and opens the full Co-Pilot view.
+- The Co-Pilot Soul tab shows the bundled playbook read-only and edits only your custom operating procedures, which now add to the bundled playbook instead of replacing it.
+- Add a one-click `New session` rotation action in `#copilot` and the `Cmd+J` Co-Pilot overlay drawer, and omit explicit `safetyTier` on cold starts and header restarts so Co-Pilot preserves its configured default tier while `Start sandboxed` remains explicit.
+- Settings: the Default Session Interface (Farmslot Chat or CLI Terminal) is saved on the gateway and shared with Companion and the CLI instead of per browser. Dispatch, Run Flow in the session launcher, and roadmap and backlog refinement follow it (freeform chats always open in Chat); a pick in Dispatch now applies to that launch only.
+- Roadmap and backlog refinement open in Chat when they run in Farmslot Chat, with a per-launch Interface choice in the refine dialog.
+- A CLI Terminal choice saved per browser before this change is not carried over: pick it again in Settings to keep tmux as the default.
+- Open chat links to the current gateway’s drops in the authenticated Drops viewer.
+- Edit the gateway's external file preview folders in Settings.
+- The hosted Command Center checks Chrome's Local Network Access permission before opening a socket to a LAN, loopback or Tailscale gateway, and shows an "Allow local network access" button (or site-settings guidance when denied) instead of failing silently.
+- A candidate denied Local Network Access no longer blocks failover to another candidate the browser may reach (for example a denied tailnet address next to an allowed localhost). The permission action also shows on saved-workspace views, and Doctor stops suggesting `farmslot up` while the permission holds the connection.
+- On a device where the permitted candidates cannot connect (for example `localhost` on a second tailnet device), the Local Network Access action now appears for the candidate still waiting on permission instead of retrying the unreachable one.
+- A failed permitted candidate (for example `localhost` while this machine's gateway restarts) keeps auto-reconnect on; the Local Network Access action shows alongside it and is published on the same disconnect, so onboarding, the saved-workspace indicator and Doctor never miss it.
+- Only a real socket failure counts against a gateway candidate: submitting a password or pairing code on a hosted page keeps its endpoint, and Doctor keeps the "Waiting for gateway" copy while a permitted candidate is still retrying.
+- Chat links a relative file path only once the session's node finds the file, under the cwd or a directory named in recent messages; otherwise it stays plain text. A path not found is checked again when the conversation next updates, at least 30 seconds later, and a failed check is retried after 5 seconds; a native host too old to check paths leaves relative paths plain.
+- A file that cannot open shows a short message and leaves the file tree as it was.
+- The native chat view no longer reserves an empty row under the header when there is no error, and the Tool approvals control sits on one line.
+- The native session launcher now defaults tool approvals to Bypass. The URL carries `approvalMode=ask` only when Ask is selected.
+- Sessions saved before approval modes existed resume and display as Ask.
+- Chat header shows a node badge for the session's execution node and wraps its controls into identity and action groups on narrow panes.
+- Directory links in chat open a clickable folder listing, and PDF links render in the embedded viewer.
+- After a UI build reload, What's new lists only the commits between the previous and current build, with full release notes collapsed below.
+- The chat header badge reads `Cards: N open` while decision cards wait for an answer (else `Cards (N)`), and the drawer splits **Open** decisions (newest first, with Handle and inline Dismiss) from **Past** cards with what was chosen and a Sent, Dispatched, Dismissed, Superseded or Queued pill.
+- A card answered on another device is locked in the transcript too, not only shown as handled in the drawer.
+- Runners that steer only by interrupting show "Interrupt & send" behind Queue, and ask before cancelling running tool calls or subagents.
+- Typing plain text in the chat composer no longer re-renders the timeline, and the draft is saved once typing pauses (and on send, session switch, teardown and page hide) instead of on every keystroke.
+- Hosted Command Center shows "TLS missing: open gateway UI or run `farmslot certs setup`" with a gateway UI link when its only gateway candidates are `ws://`, instead of the generic first-connection screen.
+- Remove stale Alpha `Roadmap`, `Backlog`, and `Graphs` navigation menus and collapse duplicate planning entries in the Command Palette while redirecting legacy hashes onto `#plan?tab=ideas|queue|graph` with zero Alpha banner.
+- Redesign `#plan` to land on the `Graph` tab in a visual Multi-Graph Canvas Overview with 1-click focus into DAG or Swimlanes, remove the fleet-wide `.slot-pills` wall from the Plan header, and collapse idle multiplexer notices.
+- PR review executions get a Transport choice: Gateway default transport (new rules start here), Farmslot Chat or CLI Terminal. PR monitor summaries show the transport.
+- Runs view switches between `Active (N)` and `All` in one click; old `runsTab=history` and `runsTab=all` links still open.
+- Newest and Updated sorts list recent eval runs in date order with product runs instead of below them.
+- Lane pills (All, Product, Evals), quick tag chips from recent runs, and a `Clear filters` button replace the lane dropdown.
+- Render provisional live run cost badges (`~$X.XX live`), combined finalized + live totals, and explicit unavailable states in Command Center run detail cost summaries without per-runner branches.
+- Surface standalone native sessions waiting for approval or input in the Command Center Decisions Inbox and unpinned sidebar indicator with distinct amber attention badges separate from Co-Pilot.
+- Surface 0-slot PR monitoring badges, active repair tier, lazy worktree footprint with 1-click Prune, Move to Long-Term Monitoring, and Escalate to Full Slot controls in `#prs`, and project monitored PRs onto the `#plan` multi-graph canvas.
+- Slim Command Center cold-start bundle by lazy-loading background content prefetching and keeping non-cold-start `client-cache` modules out of the eager `protocol-cache` chunk.
+- Disable Open in Editor in native workspace previews when a `~/` preview read fails and has no resolvable editor URL.
+- Notify chat follow-scroll when Mermaid diagrams settle layout and add keyboard arrow panning inside the expanded Mermaid dialog.
+- The account menu and its load-error buttons stay on screen when the window is narrower than the saved sidebar width.
+- Long device names in the account menu and its sign-out dialog wrap instead of running off screen.
+- Load the account menu (sign-out, signed-in devices) on demand and drop unused sidebar styles, bringing the cold-start bundle back under its 895 kB budget.
+- If the account menu fails to load, a small overlay offers Retry and Reload without shifting the sidebar or header.
+- Selected items in the sidebar pinned workspaces and the Runs list share one selection style (tinted fill, accent bar, `aria-current`/`aria-selected`); attention shows only as the status dot and label, not a competing border, and a pinned run with an open decision says "needs attention" next to its status. `aria-current` follows the open route.
+- Header Projects/Machines filter chips meet WCAG AA contrast, expose `aria-pressed`, and mark active filters with a check.
+- The chat header drops the session switcher and New session button for farm users; New Chat Session and Switch Chat Session are Quick Actions (a new session from a Chat session open in Chat, Sessions or Co-Pilot, or the only Chat tiled in Sessions, starts on its machine), and the Sessions screen keeps both. Native-only users keep both in the header.
+- The subagent count renders once in the chat header.
+- Session details show session cost, or token totals with "Cost unavailable" when the session has no priced usage.
+- Reload a Command Center tab once when a lazy panel fails to load because a newer build replaced its chunks, instead of showing the lazy-view error. A per-build session stamp prevents reload loops.
+- Keep a card answered while the session is busy showing Queued, through other queued messages and a reissue of the same card id, until its reply is sent or cancelled.
+- Show how many subagents are running in the switcher bar, and fade finished and failed subagents.
+- Tell the operator to redeploy the node (`farmslot node deploy <node>`) when its runtime cannot read subagent conversations, instead of a raw method error.
+- Explain that a steered message waits for the running tool call to finish, with Stop as the urgent option.
+- Show the "Gateway offline · Reconnecting…" notice once, after five seconds offline, instead of on every reconnect attempt.
+- You can steer again while the agent still runs a command. One steered message no longer disables Steer and Queue until that command ends.
+- Choose Enter or Shift+Enter to send chat messages and set Steer or Queue as the default during a running turn in Settings.
+- Opening the hosted Command Center (farmslot.io/cc) in a browser with no saved gateway now shows the first-connection screen without dialing a same-origin `/ws` that the static site does not serve. A gateway-served Command Center still connects to its own `/ws`.
+- Align `terminal.subscribe` and `terminal.workerSubscribe` UI request timeouts above the gateway's 15s remote PTY attach budget, distinguish explicit "Open current slot terminal" opens from automatic role-pane exit postmortem banners, and include the sanitized failure reason in `[Failed to subscribe to <target>: <reason>]` terminal output.
+- Open completed native worker conversations with Continue in Chat.
+- Continuing in Chat permanently ends warm resume and handoff for that worker, even after the chat closes.
+- Review machine pickers list host-default machines with a "host default" label and hide machines whose review capacity is 0.
+- Slot actions say why a slot is unavailable, such as a disk that is not mounted, instead of "Slot is disabled".
+- Display warm review incremental `+$delta` alongside cumulative chain totals in Run Detail cost summaries and the Review Chain card.
+- Coalesce terminal input characters arriving while a `terminal.input` or `terminal.worker.input` RPC is already in flight while keeping idle keystrokes at 0ms delay, and drop buffered input cleanly on target, worker, subscription, or connection changes.
+- Cache parsed worker reference objects on `terminal-view` so incoming `terminal.data` chunks avoid per-chunk `JSON.parse` overhead.
+
 ## 0.40.0 - 2026-12-09
 
 - Add a 1-click `Replay prior recipe (0 LLM)` button inside the Acceptance Criteria panel's prior-family-proof notice whenever a replayable family recipe and project `hooks.recipe_run` capability are available, invoking `recipe.rerun` with `sourceRunId`, live running feedback, inline error reporting, and automatic refresh of acceptance and recipe queries on completion.

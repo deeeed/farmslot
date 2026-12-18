@@ -1,4 +1,0 @@
-- Keep the gateway retry delay growing until a connection has lasted ten seconds, so a gateway that accepts and drops a client no longer causes a tight reconnect loop.
-- Let a liveness check wait while frames still arrive, so a large reply on a slow link is not taken for a dead gateway.
-- Stop unsubscribing held chats over a connection that is already gone.
-- Remove `gatewayOfflineLabel`: whether to mention an outage is now `GatewayRecovery.outage`, with `GATEWAY_OFFLINE_LABEL` as its text.

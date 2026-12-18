@@ -1,1 +1,0 @@
-- Review support sources now resolve root variables from the gateway host `pool.env` when the gateway process environment lacks them; an explicit process environment value still wins.

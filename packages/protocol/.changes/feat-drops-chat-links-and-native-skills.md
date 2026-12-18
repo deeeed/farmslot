@@ -1,1 +1,0 @@
-- Recognize shared drop links and match web links to the selected gateway.

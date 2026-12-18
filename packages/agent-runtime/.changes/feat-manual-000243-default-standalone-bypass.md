@@ -1,2 +1,0 @@
-- New standalone native sessions that omit `approvalMode` start in `bypass`. Explicit `ask`, resumed sessions and worker launches keep their approval policy.
-- Resuming a session whose journal predates approval modes keeps `ask`, and a reserved `ensure` retried without `approvalMode` replays the recorded policy instead of failing.

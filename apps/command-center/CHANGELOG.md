@@ -6,6 +6,20 @@ All notable changes to `@farmslot/command-center` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.23.0 - 2026-12-18
+
+- Extend type-escape ratchet to block new `as unknown as` casts in test files and prune stale Command Center guidance.
+- `scripts/cdp.mjs key` sends modifier chords (`Alt+Enter`, `Meta+Enter`) and `/` for keyboard proofs.
+- Slot sandboxes run the dev stack without file watchers: gateway and node use their `start` scripts and the Command Center is built and served by `vite preview`. `FARMSLOT_DEV_WATCH=1` restores `tsx watch` and the Vite dev server; `yarn farmdev` is unchanged.
+- Tighten type-escape baseline after removing legacy double assertions in Companion planning tests.
+- A recipe with browser actions, run with a gateway profile, opens its own tab, in a browser context that ends with the run, and signs it in as the profile's principal. The browser's other tabs and sign-ins are not read or changed. The runner first checks that the gateway the tab selects, and the one behind its UI server, is the profile's gateway, and stores nothing otherwise. A sign-in that does not complete fails the recipe, and a recorded run records that tab, so it refuses an explicit recording window or process.
+- `cdp.mjs` acts only on the tab that `FARMSLOT_CDP_TARGET` names, when it is set. Signed-in recipe runs set it for their commands.
+- Native store proof and Co-Pilot probe select sessions through the chat view instead of the removed header switcher.
+- Prune the removed `services/gateway/src/node-support/ensure.test.ts` double assertion from the type-escape baseline.
+- A recorded recipe whose commands drive the browser records the tab they use when `capture-helper` is unavailable: the one `FARMSLOT_CDP_TARGET` names, or the only Command Center tab, on any route. With several tabs, or with `--record-pid` or a window name, which that recorder cannot follow, the run now stops and says so. It used to record the first tab on `#fleet`. The run's `cdp.mjs` commands act on that tab only, so they cannot drive another one while the video shows it.
+- Recipe runs no longer change the browser's permissions. `cdp.mjs eval <hash> --clipboard-read <expr>` lets a page read the clipboard during that command only and leaves its other permissions alone. Copy buttons need only a focused tab, so `cdp.mjs focus` no longer grants clipboard access or reports `clipboardGranted`; that grant ended with the command.
+- Drop the type-escape baseline entry for the session usage transcript reader, which no longer casts.
+
 ## 0.22.1 - 2026-12-08
 
 - Document the unified cross-app URL contract and deterministic `yarn quality:view-links` gate in `apps/command-center/CODE_QUALITY.md`.

@@ -1,1 +1,0 @@
-- Tighten type-escape baseline after removing legacy double assertions in Companion planning tests.

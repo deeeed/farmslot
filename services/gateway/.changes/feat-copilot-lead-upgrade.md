@@ -1,3 +1,0 @@
-- Co-Pilot always gets the bundled playbook, now with short-turn orchestration rules: delegate long work to worker lanes or runs, have workers report back with `farmslot chat send copilot --queue`, and use detached tmux scripts instead of in-session timers.
-- A custom `SOUL.md` is added after the bundled playbook as operator custom instructions that specialize or override it, instead of replacing it. Clearing it leaves only the bundled playbook.
-- Upgraded homes whose `SOUL.md` starts with an exact copy of the old default Co-Pilot soul (the text older Soul editors saved as a starting point) now load only the operator's own lines after it, so the old defaults no longer repeat or override the bundled playbook. Edited copies are kept as written.

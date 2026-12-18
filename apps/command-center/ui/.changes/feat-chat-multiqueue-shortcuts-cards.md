@@ -1,3 +1,0 @@
-- Chat: queue several follow-up messages in a row while a turn runs; a queued message now shows only in the queued strip, not also as a pending bubble. Cancelling one edited from another client puts back the edited text; an edit longer than 4 KiB comes back as the host's 4 KiB preview, marked as cut short. Two open tabs keep each other's queued messages.
-- Chat: press `/` to focus the composer, and `Alt/⌥ + Enter` to send with the other running-turn action (queue instead of steer, or the reverse).
-- Chat: an open card stays clickable when you reply in free text or a worker's queued message arrives; only a later card asking the same thing replaces it, and only that card.

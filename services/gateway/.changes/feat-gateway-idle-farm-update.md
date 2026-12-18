@@ -1,1 +1,0 @@
-- Run registered packs' `hooks.auto_update` hooks when the gateway is idle in a detached process group, hold dispatch admission under a persistent maintenance guard across gateway restarts, adopt outcomes on restart, and expose `packs.autoUpdate.status` plus `gateway.doctor` checks.

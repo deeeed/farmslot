@@ -1,1 +1,0 @@
-- Enable custom folder launch targets when an execution node advertises `allowedRoots`, falling back to the primary allowed root when `homeDirectory` is omitted.

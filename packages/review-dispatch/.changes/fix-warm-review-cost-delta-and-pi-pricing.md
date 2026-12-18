@@ -1,1 +1,0 @@
-- Allocate verified warm review generation deltas in `runCostSummaryForRun` and expose `chainTotal` / `reviewChainCostView` so warm generations show `+$delta` and cumulative chain total instead of `1 lifetime cost unallocated`.

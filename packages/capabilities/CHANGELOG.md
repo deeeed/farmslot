@@ -4,6 +4,12 @@ All notable changes to `@farmslot/capabilities` are tracked here.
 
 ## Unreleased
 
+- Active-development baseline; add user-facing changes here before release or package publication.
+
+## 0.8.0 - 2026-12-18
+
+- Add `@farmslot/capabilities/storage-volume`: whether the external volume a path lives on is mounted, and a watch for it.
+
 ## 0.7.15 - 2026-12-08
 
 - Active-development baseline; add user-facing changes here before release or package publication.
