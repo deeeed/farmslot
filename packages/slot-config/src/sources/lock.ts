@@ -49,6 +49,10 @@ export function sourceLockSelectionChange(
   return undefined;
 }
 
+/**
+ * Canonical digest of the complete lock content. Local patch entries carry `baseCommit` and
+ * `patchSha256`, so a patched lock never shares a digest with its stock base.
+ */
 export function sourceLockDigest(lock: Omit<SourceLock, 'digest'>): string {
   return sourceDigest(lock);
 }
@@ -61,15 +65,29 @@ export function sourceInputsDigest(lock: SourceLock): string {
     project: lock.context.project,
     packBindings: lock.packBindings,
     entries: lock.entries
-      .map(({ sourceId, kind, repo, commit, objectFormat, treeDigest, dependencies }) => ({
-        sourceId,
-        kind,
-        repo,
-        commit,
-        objectFormat,
-        treeDigest,
-        dependencies,
-      }))
+      .map(
+        ({
+          sourceId,
+          kind,
+          repo,
+          commit,
+          objectFormat,
+          treeDigest,
+          dependencies,
+          baseCommit,
+          patchSha256,
+        }) => ({
+          sourceId,
+          kind,
+          repo,
+          commit,
+          objectFormat,
+          treeDigest,
+          dependencies,
+          baseCommit,
+          patchSha256,
+        }),
+      )
       .sort((a, b) => a.sourceId.localeCompare(b.sourceId)),
   });
 }
@@ -91,20 +109,7 @@ export function assertSourceLock(lock: SourceLock): void {
     !Number.isFinite(Date.parse(lock.resolvedAt)) ||
     !Array.isArray(lock.entries) ||
     !lock.entries.length ||
-    Object.keys(lock).some(
-      (key) =>
-        ![
-          'schemaVersion',
-          'context',
-          'generation',
-          'declarationRevision',
-          'pinRevision',
-          'resolvedAt',
-          'entries',
-          'packBindings',
-          'digest',
-        ].includes(key),
-    )
+    !sourceLockShapeValid(lock)
   )
     throw new Error('Invalid or unsupported source lock');
   const ids = new Set<string>();
@@ -120,23 +125,7 @@ export function assertSourceLock(lock: SourceLock): void {
       !Array.isArray(entry.dependencies) ||
       !entry.declaredRef ||
       !entry.effectiveRef ||
-      Object.keys(entry).some(
-        (key) =>
-          ![
-            'sourceId',
-            'kind',
-            'repo',
-            'declaredRef',
-            'effectiveRef',
-            'commit',
-            'objectFormat',
-            'treeDigest',
-            'resolutionGeneration',
-            'scope',
-            'pin',
-            'dependencies',
-          ].includes(key),
-      )
+      !sourceLockEntryShapeValid(entry)
     )
       throw new Error('Invalid source lock entry');
     ids.add(entry.sourceId);
@@ -162,4 +151,69 @@ export function assertSourceLock(lock: SourceLock): void {
   }
   if (!lock.packBindings[lock.context.project])
     throw new Error('Admission context has no locked pack binding');
+}
+
+const LOCK_KEYS = [
+  'schemaVersion',
+  'context',
+  'generation',
+  'declarationRevision',
+  'pinRevision',
+  'resolvedAt',
+  'entries',
+  'packBindings',
+  'containsLocalPatch',
+  'digest',
+];
+const ENTRY_KEYS = [
+  'sourceId',
+  'kind',
+  'repo',
+  'declaredRef',
+  'effectiveRef',
+  'commit',
+  'objectFormat',
+  'treeDigest',
+  'resolutionGeneration',
+  'scope',
+  'pin',
+  'dependencies',
+  'baseCommit',
+  'patchSha256',
+  'patchLabel',
+];
+
+/** Known fields only, and `containsLocalPatch` exactly when some entry applies a patch. */
+function sourceLockShapeValid(lock: SourceLock): boolean {
+  return (
+    Object.keys(lock).every((key) => LOCK_KEYS.includes(key)) &&
+    (lock.containsLocalPatch ?? false) === lock.entries.some((entry) => !!entry.patchSha256)
+  );
+}
+
+function sourceLockEntryShapeValid(entry: SourceLockEntry): boolean {
+  return Object.keys(entry).every((key) => ENTRY_KEYS.includes(key)) && sourceLockPatchValid(entry);
+}
+
+/** A local patch entry is run-scoped, based on its locked commit and pinned by the same digest. */
+function sourceLockPatchValid(entry: SourceLockEntry): boolean {
+  const pin = entry.pin;
+  if (entry.patchSha256 === undefined)
+    return (
+      entry.baseCommit === undefined &&
+      entry.patchLabel === undefined &&
+      pin?.selection !== 'local-patch' &&
+      (pin?.selection !== 'commit' || (pin.scope === 'run' && pin.ref === entry.commit))
+    );
+  return (
+    /^[0-9a-f]{64}$/.test(entry.patchSha256) &&
+    entry.baseCommit === entry.commit &&
+    entry.scope === 'run' &&
+    pin?.selection === 'local-patch' &&
+    pin.scope === 'run' &&
+    pin.patchSha256 === entry.patchSha256 &&
+    pin.baseCommit === entry.commit &&
+    pin.patchTreeDigest === entry.treeDigest &&
+    pin.patchLabel === entry.patchLabel
+  );
 }

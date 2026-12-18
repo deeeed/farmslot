@@ -174,3 +174,55 @@ connections and thin renderers. The gateway is the only producer.
 There are no new CLI commands, flags or RPC methods, and harnesses are not
 consumers. These additions are experimental and ship together across protocol,
 gateway and both clients.
+
+## Amendment 2 (2026-12-18): Run-scoped exact commit pins and gateway-sealed immutable local patch snapshots
+
+**Status:** Accepted (2026-12-18, lead-approved)
+
+### Decision
+
+Controlled provider comparisons need the same ticket to run against stock and
+patched inputs on the same node. Two run-only selections join `branch` and
+`main`; the [specification](../reference/declared-pinned-sources.md#run-scoped-exact-commits-and-local-patch-snapshots)
+defines them:
+
+- `commit` selects a full 40- or 64-character hex commit that the gateway
+  fetches from the declared upstream repository.
+- `local-patch` selects a verified upstream `baseCommit` plus a bounded UTF-8
+  unified diff identified by `patchSha256`. The diff travels only on
+  run-creation ingress. The gateway seals it as a content-addressed, read-only
+  snapshot and strips it before any pin, lock, queue or run record is persisted.
+
+Both are allowed only at run scope. Node and farm pins remain pushed branches or
+main. Local paths, raw filesystem roots and environment overrides stay refused.
+A patched source materializes as its own generation, `baseCommit` plus a
+verified `git apply`, with its own tree digest and read-only protection. Its lock
+digest differs from the stock lock. Locks and run provenance that contain a
+local patch record `containsLocalPatch: true`. Such runs cannot be exported or
+published to a public bench.
+
+Execution binds provider roots through the locked `sourceId`
+(`recipe.provider.root = { sourceId, entry }`) and the inherited receipt. Pool
+`*_PACKAGE_ROOT` values never override a locked source, and digest drift fails
+before inference.
+
+### Rationale and consequences
+
+This keeps ADR-069's refusal of dirty local snapshots: a sealed patch is not a
+mutable checkout. It is an immutable, digest-addressed input bound to an exact
+upstream base, and is reproducible on any node that receives it. Unpublished
+patch content can be private, so public evidence never carries it. Patch
+snapshots cost gateway storage and are retained like other run-referenced inputs.
+
+### Public surface
+
+`@farmslot/protocol` extends `SourceSelection`, `SourcePin`, `SourceLockEntry`,
+`SourceLock`, `SourceMaterializationReceipt`, `RunSourceProvenance` and
+`RunSourceStatus` with `commit` and `local-patch` facts (`baseCommit`,
+`patchSha256`, `patchLabel`, `containsLocalPatch`), and adds
+`validateSourcePatch`, `sourcePatchSha256`, `sourceSelectionLabel` and the
+intended-versus-resolved projection `deriveSourceIntendedResolved`.
+`farmslot run create` gains `--source-pin <sourceId>=<ref>` and
+`--source-patch <sourceId>=<baseCommit>:<file.patch>`, both carried by the
+existing `run.create` `sourceSelections` field. The `sources.materialize` node
+request gains optional digest-keyed `patches`. There are no new RPC methods.

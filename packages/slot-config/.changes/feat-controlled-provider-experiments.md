@@ -1,0 +1,3 @@
+- `executionSourceContext` recomputes the receipt lock digest before trusting it and refuses a receipt that is not stored at its lock's canonical receipt path.
+- Source materialization applies sealed local patches (`git apply --check` then `git apply` on the exact base commit), publishes each patched tree as a separate read-only generation, records `patchSha256` in receipts and re-verifies the snapshot on every `verify(lock)`.
+- Source locks validate local patch entries and `containsLocalPatch`; `sourceInputsDigest` covers `baseCommit` and `patchSha256`.

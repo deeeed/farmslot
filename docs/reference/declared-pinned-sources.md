@@ -81,7 +81,7 @@ per-source execution override. Explicit sync MUST use the same resolver.
 
 ## Scoped branch pins
 
-Pins MUST accept only pushed branch refs in an authorized declared repository.
+Node and farm pins MUST accept only pushed branch refs in an authorized declared repository; run pins MAY also select the exact commits and sealed local patches defined in [Run-scoped exact commits and local patch snapshots](#run-scoped-exact-commits-and-local-patch-snapshots).
 They MUST reject local paths, file remotes, dirty snapshots, unresolved refs and
 undeclared repository replacement. Scope is exactly one run, one node or the farm.
 Run scope wins over node scope, which wins over farm scope, for each source.
@@ -296,6 +296,77 @@ controls remain where the context allows them.
 - A change made while disconnected appears after reconnect.
 - A gateway without the signal shows the unsupported state.
 - Evidence includes light and dark screenshots.
+
+## Run-scoped exact commits and local patch snapshots
+
+**Status:** Accepted (2026-12-18, lead-approved) with [ADR-069 Amendment 2](../adr/069-declared-pinned-sources.md#amendment-2-2026-12-18-run-scoped-exact-commit-pins-and-gateway-sealed-immutable-local-patch-snapshots).
+
+### Selections
+
+| Selection     | Inputs                                                                                    | Scope    |
+| ------------- | ----------------------------------------------------------------------------------------- | -------- |
+| `branch`      | Pushed branch `ref`                                                                       | any      |
+| `main`        | Optional `ref: 'main'`                                                                    | any      |
+| `commit`      | `ref`: full 40- or 64-character lowercase hex commit                                      | run only |
+| `local-patch` | `baseCommit` (full hex commit), `patchSha256` (64 lowercase hex), `patchContent`, `label` | run only |
+
+The gateway MUST fetch a `commit` ref or `baseCommit` from the declared upstream
+repository by exact ID and refuse it when the fetch fails. Node and farm pins
+MUST refuse `commit` and `local-patch`. Selections MUST refuse unknown fields,
+raw filesystem paths and environment overrides. A `label` is a short name, not a
+path.
+
+`patchContent` MUST be a UTF-8 unified diff of at most 512 KiB with at least one
+hunk. NUL bytes, invalid UTF-8 and binary hunks MUST be refused. The gateway MUST
+verify `sha256(patchContent) === patchSha256` before sealing. `patchContent` is
+accepted only on run-creation ingress. It MUST be stripped before a `SourcePin`,
+`SourceLock`, queued request or `Run` record is persisted. A later replan MAY
+omit it only when the gateway already holds the sealed snapshot.
+
+### Sealing and materialization
+
+The gateway MUST write the verified diff atomically to
+`<sourcesRoot>/patch-snapshots/<patchSha256>.patch` with mode `0444`. An existing
+snapshot MUST verify and is never replaced. Every read MUST re-verify the
+digest and the read-only mode.
+
+At pin time the gateway applies the snapshot to `baseCommit` in a disposable
+directory and records the patched tree digest on the run pin. The lock entry
+keeps `commit = baseCommit`, `baseCommit`, `patchSha256`, optional `patchLabel`
+and the patched `treeDigest`. The lock carries `containsLocalPatch: true`.
+`sourceLockDigest` covers these fields, so stock and patched locks always have
+distinct digests. `sourceInputsDigest` also covers `baseCommit` and `patchSha256`.
+
+Nodes receive the verified bytes with `sources.materialize` as digest-keyed
+`patches`, re-verify and seal them, and refuse bytes the lock does not name.
+Materialization exports `baseCommit` into isolated staging, runs
+`git apply --check` then `git apply`, verifies the patched tree digest and
+publishes a separate `read-only-volume` generation. A patched generation is
+content-addressed by its patch digest and never shares a root with its stock
+base. Receipts carry `patchSha256`. Every `verify(lock)` MUST re-verify the
+snapshot and the tree. Apply failure, snapshot drift, tree drift or a receipt
+mismatch MUST refuse the lock without fallback.
+
+### Execution and publication
+
+Providers declared as `recipe.provider.root = { sourceId, entry }` MUST bind
+through the locked materialization and the inherited `FARMSLOT_SOURCE_RECEIPT`
+and `FARMSLOT_SOURCE_LOCK_DIGEST`. A locked execution MUST unset pool
+`*_PACKAGE_ROOT` values, refuse environment provider roots, and fail before
+provider import when the binding digest differs from the inherited lock digest
+or no verified binding exists. Eval harness axes MAY name a provider package
+root or a declared source instead of `scripts/recipe-harness.sh`; a declared
+source binds only through the same verified materialization.
+
+A run whose lock or provenance has `containsLocalPatch: true` MUST NOT be
+exported or published to a public bench.
+
+### Views
+
+Status views MUST show the intended selection (`main`, the branch,
+`commit:<sha:8>` or `local-patch:<patchSha256:12>@<baseCommit:8>`) next to the
+resolved commit, tree digest, lock digest and patch digest, and name each drift
+reason, in both dispatch preview and run detail.
 
 ## Migration and acceptance
 

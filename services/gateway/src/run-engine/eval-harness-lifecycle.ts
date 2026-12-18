@@ -8,6 +8,11 @@ import {
   type ResultPackageManifest,
   type Run,
 } from '@farmslot/protocol';
+import {
+  currentProjectSources,
+  resolveSourceBinding,
+  sourceExecutionEnvironment,
+} from '@farmslot/slot-config';
 
 import {
   loadProjectVars,
@@ -192,12 +197,83 @@ function workerTaskDir(taskFile: string, repo: string, taskDirBase: string): str
   return path.join(repo, taskDirBase || DEFAULT_TASK_DIR, flowSubdir, taskFolderId);
 }
 
+type HarnessRunSources = Pick<Run, 'sourceProvenance' | 'sourcePlan'>;
+
+interface MaterializedHarness {
+  command: string;
+  harnessDir: string;
+  resolvedShaCommand?: string;
+  sourceEnvironment?: Record<string, string>;
+}
+
+const SOURCE_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
+
+/** A shell harness script or a provider package root both make a usable harness root. */
+function harnessRootPresent(harnessDir: string): string {
+  return `{ test -x ${shellQuote(path.join(harnessDir, 'scripts', 'recipe-harness.sh'))} || test -f ${shellQuote(path.join(harnessDir, 'package.json'))}; }`;
+}
+
+function harnessRootCheck(harnessDir: string): string {
+  const message = `Eval harness root ${harnessDir} has neither scripts/recipe-harness.sh nor package.json`;
+  return `{ ${harnessRootPresent(harnessDir)} || { echo ${shellQuote(message)} >&2; false; }; }`;
+}
+
+/** Catalog `source: <sourceId>`, or an axis named after a source in the run's lock. */
+function lockedHarnessSourceId(
+  axis: EvalPackageAxisRef,
+  projectJson: RawProjectJson | undefined,
+  run: HarnessRunSources | undefined,
+): string | undefined {
+  const declared = harnessCatalogEntry(axis, projectJson)?.source?.trim();
+  if (declared && SOURCE_ID.test(declared)) return declared;
+  const name = axis.name?.trim();
+  const locks = [
+    currentProjectSources()?.materialization.lock,
+    run?.sourceProvenance?.lock,
+    run?.sourcePlan?.lock,
+  ];
+  return name && locks.some((lock) => lock?.entries.some((entry) => entry.sourceId === name))
+    ? name
+    : undefined;
+}
+
+/** Only the run's verified source materialization may supply a declared harness source. */
+function materializeLockedHarness(
+  axis: EvalPackageAxisRef,
+  sourceId: string,
+  projectJson: RawProjectJson | undefined,
+): MaterializedHarness {
+  const sources = currentProjectSources();
+  if (!sources)
+    throw new Error(`Eval harness source "${sourceId}" has no verified binding in this run's lock`);
+  const entry = harnessCatalogEntry(axis, projectJson)?.path?.trim() || '.';
+  const binding = resolveSourceBinding({ sourceId, entry }, sources.materialization);
+  const requestedSha = requestedHarnessResolvedSha(axis);
+  if (requestedSha && requestedSha.toLowerCase() !== binding.commit.toLowerCase())
+    throw new Error(
+      `Eval harness ${requestedSha} does not match locked source "${sourceId}" at ${binding.commit}`,
+    );
+  const executionRoot = sources.execution?.roots[sourceId];
+  if (sources.execution && !executionRoot)
+    throw new Error(`Eval harness source "${sourceId}" is not materialized on the execution node`);
+  const harnessDir = executionRoot ? path.join(executionRoot, binding.entry) : binding.root;
+  return {
+    harnessDir,
+    command: harnessRootCheck(harnessDir),
+    resolvedShaCommand: `printf '%s\\n' ${shellQuote(binding.commit)}`,
+    sourceEnvironment: sourceExecutionEnvironment(sources),
+  };
+}
+
 export function materializeHarnessCommand(
   axis: EvalPackageAxisRef,
   sourceRoot: string,
   projectJson?: RawProjectJson,
-): { command: string; harnessDir: string; resolvedShaCommand?: string } {
+  run?: HarnessRunSources,
+): MaterializedHarness {
   assertFetchableHarnessRef(axis);
+  const lockedSourceId = lockedHarnessSourceId(axis, projectJson, run);
+  if (lockedSourceId) return materializeLockedHarness(axis, lockedSourceId, projectJson);
   const resolved = resolveHarnessSource(axis, projectJson);
   const gitUrl = resolved.gitUrl;
   const ref = resolved.ref;
@@ -213,10 +289,7 @@ export function materializeHarnessCommand(
     }
     return {
       harnessDir,
-      command: [
-        `test -n ${shellQuote(harnessDir)}`,
-        `test -x ${shellQuote(path.join(harnessDir, 'scripts', 'recipe-harness.sh'))}`,
-      ].join(' && '),
+      command: [`test -n ${shellQuote(harnessDir)}`, harnessRootCheck(harnessDir)].join(' && '),
     };
   }
 
@@ -229,8 +302,8 @@ export function materializeHarnessCommand(
       ]
     : [`git clone --depth 1 ${shellQuote(gitUrl)} ${shellQuote(checkoutDir)}`];
   const command = [
-    `if [ ! -x ${shellQuote(path.join(harnessDir, 'scripts', 'recipe-harness.sh'))} ]; then rm -rf ${shellQuote(checkoutDir)}; ${fetch.join(' && ')}; fi`,
-    `test -x ${shellQuote(path.join(harnessDir, 'scripts', 'recipe-harness.sh'))}`,
+    `if ! ${harnessRootPresent(harnessDir)}; then rm -rf ${shellQuote(checkoutDir)}; ${fetch.join(' && ')}; fi`,
+    harnessRootCheck(harnessDir),
   ].join(' && ');
 
   return {
@@ -350,6 +423,7 @@ export async function executeEvalHarnessLifecycle(
     harnessAxis,
     harnessSourceRoot,
     projectVars.projectJson,
+    run,
   );
   const localHarnessArtifactsDir = path.dirname(path.join(path.dirname(taskFile), relativeLogPath));
 
@@ -379,6 +453,9 @@ export async function executeEvalHarnessLifecycle(
   }
 
   const exports = [
+    ...Object.entries(materializedHarness.sourceEnvironment ?? {}).map(
+      ([key, value]) => `export ${key}=${shellQuote(value)}`,
+    ),
     // Pass the configured harness root through to the slot so the adapter installs/
     // verifies under the same root the gateway records in manifestPath.
     `export RECIPE_HARNESS_ROOT=${shellQuote(harnessRoot())}`,

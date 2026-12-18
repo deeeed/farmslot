@@ -1,0 +1,1 @@
+- A source-locked invocation (inherited `FARMSLOT_SOURCE_RECEIPT`/`FARMSLOT_SOURCE_LOCK_DIGEST`) refuses provider resolution without a verified source binding (`SOURCE_LOCK_REQUIRED`), refuses provider roots outside a declared source or the locked pack (`SOURCE_UNDECLARED`), refuses bindings from another lock (`SOURCE_DRIFT`), and ignores `*_PACKAGE_ROOT` variables.

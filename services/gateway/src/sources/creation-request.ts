@@ -1,6 +1,11 @@
 import { isDeepStrictEqual } from 'node:util';
 
-import { priorQaInput, type Run, type RunCreateParams } from '@farmslot/protocol';
+import {
+  priorQaInput,
+  type Run,
+  type RunCreateParams,
+  stripSourcePatchContent,
+} from '@farmslot/protocol';
 
 // Compile-time completeness keeps new dispatch inputs in queued revalidation.
 const REQUEST_FIELDS = {
@@ -93,6 +98,9 @@ export function captureRunCreationRequest(params: RunCreateParams): RunCreatePar
       result[key] = structuredClone(params[key]);
   };
   for (const key of Object.keys(REQUEST_FIELDS) as Array<keyof RunCreateParams>) copy(key);
+  // Local patch bytes are sealed at ingress; retained requests keep only their digests.
+  if (result.sourceSelections)
+    result.sourceSelections = result.sourceSelections.map(stripSourcePatchContent);
   return result;
 }
 

@@ -50,7 +50,7 @@ export function sourceDigest(value: unknown): string {
 export class SourceGitStore {
   constructor(
     readonly cacheRoot: string,
-    private readonly command: SourceCommand = sourceCommand,
+    readonly command: SourceCommand = sourceCommand,
   ) {}
 
   repository(repo: string): string {

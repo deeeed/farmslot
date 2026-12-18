@@ -53,6 +53,7 @@ import {
   noteSourceMaterialized,
 } from './change-signal.js';
 import { assertReplannedQa, captureRunCreationRequest } from './creation-request.js';
+import { GatewaySourceMaterializer, sourceMaterializeParams } from './patch-snapshots.js';
 import { assertSourcePinTarget } from './pin-target.js';
 import {
   admitPlannedRunSources,
@@ -120,15 +121,6 @@ function sourceFactsSignature(source: SourceAuthority): string {
   ]);
 }
 
-/** Gateway receipts become readable through `sources.status` when materialization returns. */
-class ObservedSourceMaterializer extends SourceMaterializer {
-  override async materialize(lock: SourceLock): Promise<SourceMaterialization> {
-    const result = await super.materialize(lock);
-    noteSourceMaterialized(this.nodeId, lock.digest);
-    return result;
-  }
-}
-
 /** The private farm declaration file is outside every pack it bootstraps. */
 export async function initializeSources(): Promise<void> {
   const paths = currentFarmPaths('gateway');
@@ -162,7 +154,7 @@ export async function initializeSources(): Promise<void> {
   await authority.recoverRunCreations((runId) =>
     Boolean(getRun(runId)?.sourcePlan || getRun(runId)?.sourceProvenance),
   );
-  gateway = new ObservedSourceMaterializer('gateway', path.join(paths.state.sources, 'gateway'));
+  gateway = new GatewaySourceMaterializer(paths.state.sources);
   // Fail-closed reads now; each closure opens when its own sources finish, not unrelated ones.
   configureProjectSources(
     projectContext,
@@ -233,7 +225,7 @@ async function nodeMaterialization(
   const result = (await sendNodeRequest(
     node,
     'sources.materialize',
-    { lock },
+    await sourceMaterializeParams(currentFarmPaths('gateway').state.sources, lock),
     { timeout: 120_000, requireSameConnection: true },
   )) as SourceMaterialization;
   assertSourceAttestation(lock, nodeId, result);

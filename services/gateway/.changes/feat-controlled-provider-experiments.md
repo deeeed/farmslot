@@ -1,0 +1,5 @@
+- Eval harness axes accept a provider package root (`package.json`) as well as a legacy `scripts/recipe-harness.sh` checkout, and refuse a root that has neither.
+- A harness that declares `source: <sourceId>`, or is named after a source in the run's lock, runs from the run's verified source materialization, exports its source receipt and lock digest, and records the locked commit as `resolvedSha`; it fails closed when the source has no verified binding.
+- Add `assertPublicBenchSourcesPublishable`, which refuses public bench export of runs whose source lock contains a local patch (`SOURCE_LOCAL_PATCH_UNPUBLISHABLE`).
+- Source-locked commands no longer inherit pool `*_PACKAGE_ROOT` values: the machine environment unsets them so the locked source provider root always wins.
+- Run creation accepts exact commit and sealed local patch source selections: patches are validated, sealed under `patch-snapshots/<sha256>.patch` (0444) and stripped from every persisted record; patched locks have their own tree and lock digests and `containsLocalPatch`.

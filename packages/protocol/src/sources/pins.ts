@@ -1,9 +1,43 @@
-import type { SourceDeclaration, SourceLock, SourcePin } from './contracts.js';
+import type { SourceDeclaration, SourceLock, SourcePin, SourceSelectionKind } from './contracts.js';
+import { isSourceCommitId, validateSourcePatchPayload } from './validation.js';
 
+/**
+ * `branch`/`main` select a pushed ref. `commit` selects an exact upstream commit by `ref`.
+ * `local-patch` selects `baseCommit` plus a patch identified by `patchSha256`; `patchContent`
+ * travels only on run-creation ingress and is stripped before any durable record.
+ */
 export interface SourceSelection {
   sourceId: string;
-  selection: 'branch' | 'main';
+  selection: SourceSelectionKind;
   ref?: string;
+  baseCommit?: string;
+  patchSha256?: string;
+  patchContent?: string;
+  label?: string;
+}
+
+/** Exact commits and local patches never escape one run. */
+export function sourceSelectionRequiresRunScope(selection: Pick<SourceSelection, 'selection'>) {
+  return selection.selection === 'commit' || selection.selection === 'local-patch';
+}
+
+/** Compact operator label shared by dispatch, run and CLI views. */
+export function sourceSelectionLabel(
+  selection: Pick<SourceSelection, 'selection' | 'ref' | 'baseCommit' | 'patchSha256'>,
+): string {
+  if (selection.selection === 'main') return 'main';
+  if (selection.selection === 'commit') return `commit:${(selection.ref ?? '').slice(0, 8)}`;
+  if (selection.selection === 'local-patch')
+    return `local-patch:${(selection.patchSha256 ?? '').slice(0, 12)}@${(selection.baseCommit ?? '').slice(0, 8)}`;
+  return selection.ref?.replace(/^refs\/heads\//, '') ?? 'branch';
+}
+
+/** Durable form: patch content never enters a pin, lock, queue item or run record. */
+export function stripSourcePatchContent<T extends SourceSelection>(
+  selection: T,
+): Omit<T, 'patchContent'> {
+  const { patchContent: _content, ...durable } = selection;
+  return durable;
 }
 
 export interface SourcePinTarget {
@@ -35,9 +69,43 @@ export function isSourceBranchRef(ref: string): boolean {
   );
 }
 
+const SELECTION_FIELDS: Record<SourceSelectionKind, string[]> = {
+  branch: ['ref'],
+  main: ['ref'],
+  commit: ['ref'],
+  'local-patch': ['baseCommit', 'patchSha256', 'patchContent', 'label'],
+};
+
+/** Exact commit and local patch identities; patch content is checked only when present. */
+function exactSelectionErrors(selected: Record<string, unknown>): string[] {
+  const errors: string[] = [];
+  const commit = (value: unknown) => typeof value === 'string' && isSourceCommitId(value);
+  if (selected.selection === 'commit' && !commit(selected.ref))
+    errors.push('Select a full 40- or 64-character hex commit.');
+  if (selected.selection !== 'local-patch') return errors;
+  if (!commit(selected.baseCommit))
+    errors.push('A local patch requires a full 40- or 64-character hex base commit.');
+  if (typeof selected.patchSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(selected.patchSha256))
+    errors.push('A local patch requires its lowercase hex SHA-256 digest.');
+  if (
+    selected.label !== undefined &&
+    (typeof selected.label !== 'string' ||
+      !/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/.test(selected.label))
+  )
+    errors.push('A local patch label is a short name, not a path.');
+  if (selected.patchContent !== undefined)
+    errors.push(...validateSourcePatchPayload(selected.patchContent));
+  return errors;
+}
+
+/**
+ * `scope` is the pin scope the selection would create; run creation is always `run`. Patch
+ * content is optional so durable (stripped) selections validate too; when present it must match.
+ */
 export function validateSourceSelection(
   value: unknown,
   declarations?: readonly Pick<SourceDeclaration, 'id'>[],
+  scope: SourcePin['scope'] = 'run',
 ): string[] {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     return ['Select a declared source and a pushed branch or main.'];
@@ -50,8 +118,12 @@ export function validateSourceSelection(
     errors.push('Select a valid source ID.');
   if (declarations && !declarations.some((source) => source.id === selected.sourceId))
     errors.push('The source is not declared in this farm.');
-  if (selected.selection !== 'branch' && selected.selection !== 'main')
-    errors.push('Selection must be a pushed branch or main.');
+  const kind = selected.selection as SourceSelectionKind;
+  if (!Object.hasOwn(SELECTION_FIELDS, String(kind)))
+    errors.push('Selection must be a pushed branch, main, an exact commit or a local patch.');
+  else if (sourceSelectionRequiresRunScope({ selection: kind }) && scope !== 'run')
+    errors.push('Exact commits and local patches can only be selected for one run.');
+  errors.push(...exactSelectionErrors(selected));
   if (
     selected.selection === 'branch' &&
     (typeof selected.ref !== 'string' || !isSourceBranchRef(selected.ref))
@@ -59,7 +131,8 @@ export function validateSourceSelection(
     errors.push('Select a pushed branch, without local paths, tags or commit-only refs.');
   if (selected.selection === 'main' && selected.ref !== undefined && selected.ref !== 'main')
     errors.push('Returning to main cannot select another ref.');
-  if (Object.keys(selected).some((key) => !['sourceId', 'selection', 'ref'].includes(key)))
+  const fields = ['sourceId', 'selection', ...(SELECTION_FIELDS[kind] ?? ['ref'])];
+  if (Object.keys(selected).some((key) => !fields.includes(key)))
     errors.push('Source selections contain unsupported fields.');
   return errors;
 }
@@ -67,9 +140,12 @@ export function validateSourceSelection(
 export function validateSourceSelections(
   value: unknown,
   declarations?: readonly Pick<SourceDeclaration, 'id'>[],
+  scope: SourcePin['scope'] = 'run',
 ): string[] {
   if (!Array.isArray(value)) return ['Source selections must be an array.'];
-  const errors = value.flatMap((selection) => validateSourceSelection(selection, declarations));
+  const errors = value.flatMap((selection) =>
+    validateSourceSelection(selection, declarations, scope),
+  );
   const ids = value.map((selection) => selection?.sourceId);
   if (new Set(ids).size !== ids.length) errors.push('Select each declared source once.');
   return errors;

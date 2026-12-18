@@ -1,0 +1,1 @@
+- Source status details now show intended versus resolved inputs per source (commit, local patch over its base, tree and lock digests) with a match, pending or drift state and drift reasons.

@@ -1,0 +1,2 @@
+- Source selections accept run-only `commit` (full commit SHA) and `local-patch` (`baseCommit`, `patchSha256`, ingress-only `patchContent`, `label`) selections; pins, lock entries, receipts and run provenance carry `baseCommit`, `patchSha256`, `patchLabel` and `containsLocalPatch`.
+- Add `validateSourcePatch`, `validateSourcePatchPayload`, `sourcePatchSha256`, `isSourceCommitId`, `sourceSelectionLabel`, `stripSourcePatchContent` and the intended-versus-resolved projection `deriveSourceIntendedResolved` (exposed on each source status row as `comparison`).

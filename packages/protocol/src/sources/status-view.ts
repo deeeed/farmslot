@@ -5,12 +5,14 @@ import type {
   SourceDeclaration,
   SourceLock,
   SourceLockEntry,
+  SourcePin,
   SourceResolution,
 } from './contracts.js';
 import {
   type SourceEffectiveSelection,
   type SourcePinTarget,
   type SourceSelection,
+  sourceSelectionLabel,
   validateSourceSelection,
   validateSourceSelections,
 } from './pins.js';
@@ -56,12 +58,99 @@ export interface SourceStatusRowView {
     nodeId: string;
     lockDigest: string;
     commit: string;
+    treeDigest?: string;
+    patchSha256?: string;
     verifiedAt?: string;
     drift: string[];
   }>;
   selection?: SourceSelection;
   selectionErrors: string[];
   canPin: boolean;
+  /** What the run or draft asked for next to what the gateway and nodes actually resolved. */
+  comparison: SourceIntendedResolvedView;
+}
+
+/** Intended selection versus resolved lock and node receipts for one source. */
+export interface SourceIntendedResolvedView {
+  /** `main` | branch | `commit:<sha:8>` | `local-patch:<patchSha256:12>@<baseCommit:8>`. */
+  intended: string;
+  intendedCommit?: string;
+  intendedPatchSha256?: string;
+  resolved?: {
+    commit: string;
+    treeDigest?: string;
+    lockDigest?: string;
+    baseCommit?: string;
+    patchSha256?: string;
+  };
+  containsLocalPatch: boolean;
+  /** `pending` until a lock or resolution exists; `drift` whenever any fact disagrees. */
+  state: 'pending' | 'match' | 'drift';
+  drift: string[];
+}
+
+const shortDigest = (value?: string) => (value ?? 'none').slice(0, 12);
+
+/** Node receipts for the resolved lock must attest its exact commit, tree and patch. */
+function receiptDrift(
+  resolved: SourceIntendedResolvedView['resolved'],
+  receipts: SourceStatusRowView['materializations'],
+): string[] {
+  const drift: string[] = [];
+  for (const receipt of receipts) {
+    if (!resolved?.lockDigest || receipt.lockDigest !== resolved.lockDigest) continue;
+    if (receipt.commit !== resolved.commit)
+      drift.push(`${receipt.nodeId} materialized ${shortDigest(receipt.commit)}`);
+    if (receipt.treeDigest && resolved.treeDigest && receipt.treeDigest !== resolved.treeDigest)
+      drift.push(`${receipt.nodeId} tree ${shortDigest(receipt.treeDigest)} differs from the lock`);
+    if (receipt.patchSha256 !== resolved.patchSha256)
+      drift.push(
+        `${receipt.nodeId} patch ${shortDigest(receipt.patchSha256)} differs from the lock`,
+      );
+    drift.push(...receipt.drift.map((reason) => `${receipt.nodeId}: ${reason}`));
+  }
+  return drift;
+}
+
+type SourceIntent = Pick<SourceSelection, 'selection' | 'ref' | 'baseCommit' | 'patchSha256'>;
+
+/** Compare one intent against the recorded lock entry (or a draft's resolution) and receipts. */
+export function deriveSourceIntendedResolved(
+  intent: SourceIntent,
+  resolved: SourceIntendedResolvedView['resolved'],
+  receipts: SourceStatusRowView['materializations'] = [],
+): SourceIntendedResolvedView {
+  const short = shortDigest;
+  const drift: string[] = [];
+  const intendedCommit =
+    intent.selection === 'commit'
+      ? intent.ref
+      : intent.selection === 'local-patch'
+        ? intent.baseCommit
+        : undefined;
+  if (resolved) {
+    const base = resolved.baseCommit ?? resolved.commit;
+    if (intendedCommit && base !== intendedCommit)
+      drift.push(`Intended commit ${short(intendedCommit)} resolved as ${short(base)}`);
+    if (intent.selection === 'local-patch' && resolved.patchSha256 !== intent.patchSha256)
+      drift.push(
+        `Intended patch ${short(intent.patchSha256)} resolved as ${short(resolved.patchSha256)}`,
+      );
+    if (intent.selection !== 'local-patch' && resolved.patchSha256)
+      drift.push(
+        `Resolved input carries an unrequested local patch ${short(resolved.patchSha256)}`,
+      );
+  }
+  drift.push(...receiptDrift(resolved, receipts));
+  return {
+    intended: sourceSelectionLabel(intent),
+    ...(intendedCommit ? { intendedCommit } : {}),
+    ...(intent.patchSha256 ? { intendedPatchSha256: intent.patchSha256 } : {}),
+    ...(resolved ? { resolved } : {}),
+    containsLocalPatch: Boolean(resolved?.patchSha256 ?? intent.patchSha256),
+    state: drift.length ? 'drift' : resolved ? 'match' : 'pending',
+    drift,
+  };
 }
 
 export interface SourceStatusViewModel {
@@ -146,12 +235,7 @@ export function deriveSourceStatusView(
         ? validateSourceSelection(selection, status.declarations)
         : [];
       // An empty branch input is not a selection yet.
-      const draftRef =
-        draft && selection
-          ? selection.selection === 'main'
-            ? 'main'
-            : selection.ref || undefined
-          : undefined;
+      const draftRef = draftSelectionRef(draft, selection);
       const draftResolution = draftRef
         ? status.resolutions.find(
             (resolution) =>
@@ -185,21 +269,7 @@ export function deriveSourceStatusView(
               .filter((entry) => entry.sourceId === declaration.id)
               .map((entry) => ({ digest: lock.digest, context: lock.context, entry })),
           ),
-        materializations: status.nodes
-          .filter((node) => !params.nodeId || node.nodeId === params.nodeId)
-          .flatMap((node) =>
-            node.materializations.flatMap((materialization) =>
-              materialization.sources
-                .filter((source) => source.sourceId === declaration.id)
-                .map((source) => ({
-                  nodeId: node.nodeId,
-                  lockDigest: materialization.lockDigest,
-                  commit: source.commit,
-                  verifiedAt: materialization.verifiedAt,
-                  drift: materialization.drift,
-                })),
-            ),
-          ),
+        materializations: rowMaterializations(status, params.nodeId, declaration.id),
         selection,
         selectionErrors,
         canPin: selection?.selection === 'branch' && selectionErrors.length === 0,
@@ -210,8 +280,15 @@ export function deriveSourceStatusView(
       const ref =
         recorded?.effectiveRef ?? row.effective?.effectiveRef ?? declaration.ref ?? 'main';
       const pinSummary = visiblePin
-        ? `; ${visiblePin.selection === 'branch' ? 'pinned' : 'main override'} ${visiblePin.scope}, base main ${visiblePin.baseMainCommit}`
+        ? `; ${pinSummaryLabel(visiblePin)} ${visiblePin.scope}, base main ${visiblePin.baseMainCommit}`
         : '';
+      const comparison = rowComparison(row, {
+        draftSelection: draft ? selection : undefined,
+        pin: visiblePin,
+        ref,
+        recorded: locked ? row.recordedLocks[0] : undefined,
+        resolution: draftRef !== undefined ? draftResolution : row.resolution,
+      });
       const summary =
         draftRef !== undefined
           ? `${declaration.id} run selection ${draftRef} ${draftResolution?.commit ?? 'unresolved'} ${draftResolution?.status ?? 'unknown'}, reported main base ${mainResolution?.commit ?? 'unresolved'}`
@@ -220,15 +297,16 @@ export function deriveSourceStatusView(
             : `${declaration.id} reported ${ref} ${row.resolution?.commit ?? 'unresolved'} ${row.resolution?.status ?? 'unknown'}${pinSummary}`;
       return {
         ...row,
+        comparison,
         // A draft names the run selection being prepared, not the farm's current ref.
         line:
           draftRef !== undefined
-            ? `${declaration.id} ${draftRef} (run selection)`
+            ? `${declaration.id} ${selection ? sourceSelectionLabel(selection) : draftRef} (run selection)`
             : !visiblePin
               ? `${declaration.id} ${ref}`
-              : visiblePin.selection === 'branch'
-                ? `${declaration.id} ${ref} (${visiblePin.scope} pin)`
-                : `${declaration.id} main (${visiblePin.scope} override)`,
+              : visiblePin.selection === 'main'
+                ? `${declaration.id} main (${visiblePin.scope} override)`
+                : `${declaration.id} ${sourceSelectionLabel(visiblePin)} (${visiblePin.scope} pin)`,
         summary,
         details: [
           ...(draftRef !== undefined
@@ -247,7 +325,86 @@ export function deriveSourceStatusView(
   return view;
 }
 
-type SourceStatusRowFacts = Omit<SourceStatusRowView, 'line' | 'summary' | 'details'>;
+/** The resolution a draft selection names: main, the exact commit, branch or patch base. */
+function draftSelectionRef(draft: boolean, selection?: SourceSelection): string | undefined {
+  if (!draft || !selection) return undefined;
+  if (selection.selection === 'main') return 'main';
+  return (
+    (selection.selection === 'local-patch' ? selection.baseCommit : selection.ref) || undefined
+  );
+}
+
+function pinSummaryLabel(pin: SourcePin): string {
+  if (pin.selection === 'main') return 'main override';
+  return pin.selection === 'branch' ? 'pinned' : `pinned ${sourceSelectionLabel(pin)}`;
+}
+
+/** Intent: a draft selection, else the visible pin, else the effective ref. */
+function rowComparison(
+  row: SourceStatusRowFacts,
+  facts: {
+    draftSelection?: SourceSelection;
+    pin?: SourcePin;
+    ref: string;
+    recorded?: SourceStatusRowView['recordedLocks'][number];
+    resolution?: SourceResolution;
+  },
+): SourceIntendedResolvedView {
+  const intent = facts.draftSelection ??
+    facts.pin ?? { selection: facts.ref === 'main' ? 'main' : 'branch', ref: facts.ref };
+  return deriveSourceIntendedResolved(
+    intent,
+    resolvedSourceFacts(facts.recorded, facts.resolution),
+    row.materializations,
+  );
+}
+
+/** A recorded run lock wins; otherwise the current (or draft) resolution, when resolved. */
+function resolvedSourceFacts(
+  recorded: SourceStatusRowView['recordedLocks'][number] | undefined,
+  resolution: SourceResolution | undefined,
+): SourceIntendedResolvedView['resolved'] {
+  if (recorded)
+    return {
+      commit: recorded.entry.commit,
+      treeDigest: recorded.entry.treeDigest,
+      lockDigest: recorded.digest,
+      ...(recorded.entry.baseCommit ? { baseCommit: recorded.entry.baseCommit } : {}),
+      ...(recorded.entry.patchSha256 ? { patchSha256: recorded.entry.patchSha256 } : {}),
+    };
+  return resolution?.commit
+    ? { commit: resolution.commit, treeDigest: resolution.treeDigest }
+    : undefined;
+}
+
+function rowMaterializations(
+  status: SourcesStatusResult,
+  nodeId: string | undefined,
+  sourceId: string,
+): SourceStatusRowView['materializations'] {
+  return status.nodes
+    .filter((node) => !nodeId || node.nodeId === nodeId)
+    .flatMap((node) =>
+      node.materializations.flatMap((materialization) =>
+        materialization.sources
+          .filter((source) => source.sourceId === sourceId)
+          .map((source) => ({
+            nodeId: node.nodeId,
+            lockDigest: materialization.lockDigest,
+            commit: source.commit,
+            treeDigest: source.treeDigest,
+            ...(source.patchSha256 ? { patchSha256: source.patchSha256 } : {}),
+            verifiedAt: materialization.verifiedAt,
+            drift: materialization.drift,
+          })),
+      ),
+    );
+}
+
+type SourceStatusRowFacts = Omit<
+  SourceStatusRowView,
+  'line' | 'summary' | 'details' | 'comparison'
+>;
 
 /** All renderers describe the same reported locks, pin audit and receipt facts. */
 function sourceRowFacts(row: SourceStatusRowFacts): string[] {
@@ -261,7 +418,7 @@ function sourceRowFacts(row: SourceStatusRowFacts): string[] {
     lines.push(`Shadowed ${pin.scope} ${pin.targetId} ${pin.ref}, base main ${pin.baseMainCommit}`);
   for (const recorded of row.recordedLocks)
     lines.push(
-      `Recorded lock ${recorded.context.runId ?? recorded.context.nodeId ?? 'farm'} ${recorded.entry.effectiveRef} ${recorded.entry.commit}, scope ${recorded.entry.scope}${recorded.entry.pin ? `, base main ${recorded.entry.pin.baseMainCommit}, by ${recorded.entry.pin.actor} at ${recorded.entry.pin.createdAt}` : ''}, ${recorded.digest}`,
+      `Recorded lock ${recorded.context.runId ?? recorded.context.nodeId ?? 'farm'} ${recorded.entry.effectiveRef} ${recorded.entry.commit}${recorded.entry.patchSha256 ? ` + local patch ${recorded.entry.patchSha256}` : ''}, tree ${recorded.entry.treeDigest}, scope ${recorded.entry.scope}${recorded.entry.pin ? `, base main ${recorded.entry.pin.baseMainCommit}, by ${recorded.entry.pin.actor} at ${recorded.entry.pin.createdAt}` : ''}, ${recorded.digest}`,
     );
   for (const materialization of row.materializations)
     lines.push(

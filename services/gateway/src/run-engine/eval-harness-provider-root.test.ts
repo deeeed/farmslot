@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+import { withProjectSources } from '@farmslot/slot-config';
+
+import type { RawProjectJson } from '../core/config.js';
+import { sourceTestLock, sourceTestMaterialization } from '../sources/source.test-support.js';
+
+import { materializeHarnessCommand } from './eval-harness-lifecycle.js';
+
+function tempRoot(t: { after: (fn: () => void) => void }): string {
+  const root = mkdtempSync(path.join(tmpdir(), 'eval-harness-root-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  return root;
+}
+
+function runShell(command: string): { status: number | null; stderr: string; stdout: string } {
+  const result = spawnSync('bash', ['-c', `set -e; ${command}`], { encoding: 'utf8' });
+  return { status: result.status, stderr: result.stderr, stdout: result.stdout };
+}
+
+const LOCKED_HARNESS_PROJECT: RawProjectJson = {
+  eval_harnesses: {
+    'provider-harness': { local_path: '/loose/pool/harness', path: 'harness', source: 'pack' },
+  },
+};
+
+test('a provider package root is a valid harness without scripts/recipe-harness.sh', (t) => {
+  const root = tempRoot(t);
+  writeFileSync(path.join(root, 'package.json'), '{"name":"provider"}\n');
+  const materialized = materializeHarnessCommand({ path: root }, path.join(root, 'source'));
+  assert.equal(materialized.harnessDir, root);
+  assert.equal(runShell(materialized.command).status, 0);
+});
+
+test('a harness root with neither a shell harness nor package.json is refused', (t) => {
+  const root = tempRoot(t);
+  const materialized = materializeHarnessCommand({ path: root }, path.join(root, 'source'));
+  const result = runShell(materialized.command);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /neither scripts\/recipe-harness\.sh nor package\.json/);
+});
+
+test('the legacy shell harness root keeps working', (t) => {
+  const root = tempRoot(t);
+  mkdirSync(path.join(root, 'scripts'));
+  writeFileSync(path.join(root, 'scripts', 'recipe-harness.sh'), '#!/bin/sh\n', { mode: 0o755 });
+  const materialized = materializeHarnessCommand({ path: root }, path.join(root, 'source'));
+  assert.equal(runShell(materialized.command).status, 0);
+});
+
+test('a declared harness sourceId without a verified binding fails closed', () => {
+  assert.throws(
+    () =>
+      materializeHarnessCommand(
+        { name: 'provider-harness' },
+        '/tmp/harness-source',
+        LOCKED_HARNESS_PROJECT,
+      ),
+    /no verified binding/,
+  );
+  const lock = sourceTestLock();
+  assert.throws(
+    () =>
+      materializeHarnessCommand({ name: 'pack' }, '/tmp/harness-source', undefined, {
+        sourceProvenance: {
+          state: 'locked',
+          attemptId: 'run-1:1',
+          lock,
+          workerLock: lock,
+          receiptIds: [],
+          bindings: [],
+          attempts: [],
+        },
+      }),
+    /no verified binding/,
+  );
+});
+
+test('a declared harness sourceId resolves to the locked materialization root', (t) => {
+  const root = tempRoot(t);
+  mkdirSync(path.join(root, 'harness'));
+  writeFileSync(path.join(root, 'harness', 'package.json'), '{"name":"provider"}\n');
+  const lock = sourceTestLock();
+  const materialization = { ...sourceTestMaterialization(lock, 'node-1'), roots: { pack: root } };
+  const materialized = withProjectSources(
+    { project: 'demo', pack: lock.packBindings.demo, materialization },
+    () =>
+      materializeHarnessCommand(
+        { name: 'provider-harness' },
+        '/tmp/harness-source',
+        LOCKED_HARNESS_PROJECT,
+      ),
+  );
+  assert.equal(materialized.harnessDir, path.join(realpathSync(root), 'harness'));
+  assert.doesNotMatch(materialized.command, /loose\/pool|git /);
+  assert.equal(materialized.sourceEnvironment?.FARMSLOT_SOURCE_LOCK_DIGEST, lock.digest);
+  assert.equal(materialized.sourceEnvironment?.FARMSLOT_SOURCE_RECEIPT, '/receipts/source.json');
+  assert.equal(runShell(materialized.command).status, 0);
+  assert.equal(runShell(materialized.resolvedShaCommand ?? '').stdout.trim(), 'a'.repeat(40));
+  assert.throws(
+    () =>
+      withProjectSources({ project: 'demo', pack: lock.packBindings.demo, materialization }, () =>
+        materializeHarnessCommand(
+          { name: 'provider-harness', hash: 'c'.repeat(40) },
+          '/tmp/harness-source',
+          LOCKED_HARNESS_PROJECT,
+        ),
+      ),
+    /does not match locked source/,
+  );
+});

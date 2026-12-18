@@ -178,6 +178,7 @@ export function freezePlannedRunSources(runId: string): RunSourceProvenance | un
     workerLock: sources.materialization.lock,
     receiptIds: [],
     attempts: [{ id: `${runId}:1`, receiptIds: [] }],
+    ...(lock.containsLocalPatch ? { containsLocalPatch: true } : {}),
     bindings: [
       sources.pack,
       ...sources.materialization.lock.entries.flatMap((entry) => entry.dependencies),
