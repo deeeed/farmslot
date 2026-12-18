@@ -1,6 +1,6 @@
 """Inspect worker-facing task files without returning their contents."""
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import sys
 
 request = json.loads(sys.argv[1])
@@ -8,12 +8,24 @@ root = Path(request['root'])
 markers = [value.lower() for value in request['markers'] if value]
 blocked = {'experiment-manifest.json', 'reference-pr.json', 'reference-context.json',
            'reference-diff.txt', 'reference.result-package.json', 'eval-source.json'}
+# Worker output the gateway keeps apart from its own inputs: these may cite what the worker inspected.
+worker_outputs = request.get('worker_outputs') or {}
+output_roots = []
+for value in worker_outputs.get('roots', []):
+    relative = PurePosixPath(value if isinstance(value, str) else '')
+    if not relative.parts or relative.is_absolute() or '..' in relative.parts:
+        raise RuntimeError('Worker output roots must be relative paths inside the task: ' + str(value))
+    output_roots.append(relative.parts)
+output_suffix = worker_outputs.get('suffix') or None
 count = 0
 for path in root.rglob('*'):
     relative = str(path.relative_to(root))
     if path.is_symlink():
         raise RuntimeError('A worker input is a symbolic link: ' + relative)
     if not path.is_file():
+        continue
+    parts = PurePosixPath(relative).parts
+    if (output_suffix and path.name.endswith(output_suffix)) or any(parts[:len(prefix)] == prefix for prefix in output_roots):
         continue
     if path.name in blocked or any(marker in relative.lower() for marker in markers):
         raise RuntimeError('Reference material is named in worker inputs: ' + relative)

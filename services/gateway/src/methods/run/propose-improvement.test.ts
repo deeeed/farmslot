@@ -4,10 +4,16 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { after, afterEach, beforeEach } from 'node:test';
 
-import type { ImprovementDiffPayload, Run } from '@farmslot/protocol';
+import type { ImprovementDiffPayload, LearningsDraftPayload, Run } from '@farmslot/protocol';
+import { invalidateProjectVarsCache } from '@farmslot/slot-config';
 
+import { farmslotRoot } from '../../fleet/state.js';
+import { readFeedbackLedger } from '../../intelligence/feedback-ledger.js';
 import { installCurationFixture } from '../../intelligence/learning-curation.test-support.js';
-import { __setLearningsClassifierForTest } from '../../intelligence/learnings-router.js';
+import {
+  __setAntipatternDrafterForTest,
+  __setLearningsClassifierForTest,
+} from '../../intelligence/learnings-router.js';
 import { retainRunFixture } from '../../run-engine/test-fixtures.js';
 import { createRun, deleteRun, getRun, runRecordPath, updateRun } from '../../runs/store.js';
 
@@ -16,6 +22,7 @@ import {
   composeImprovementAnalysisContent,
   resumeInterruptedImprovementAnalyses,
   runProposeImprovement,
+  triggerImprovementAnalysis,
 } from './propose-improvement.js';
 
 let resetCuration: () => void;
@@ -458,3 +465,196 @@ for (const staging of ['removed', 'changed'] as const) {
     assert.doesNotMatch(observed, /Changed staging/);
   });
 }
+
+/** Root → middle → leaf pr-complete chain, each with its own learnings.md. */
+function createLearningsFamily(files: [string, string, string]) {
+  const [root, middle, leaf] = files.map((learnings) => createTempRunWithTask(learnings));
+  updateRun(middle!.run.id, { parentRunId: root!.run.id, familyId: root!.run.id });
+  updateRun(leaf!.run.id, { parentRunId: middle!.run.id, familyId: root!.run.id });
+  return {
+    root: root!.run.id,
+    middle: middle!.run.id,
+    leaf: leaf!.run.id,
+    cleanup: async () => {
+      for (const member of [leaf!, middle!, root!])
+        await cleanupProposeRun(member.run.id, member.taskDir);
+    },
+  };
+}
+
+async function analyzeFamilyLeaf(leafId: string) {
+  const classified: Array<{ section: string | null; text: string }> = [];
+  __setLearningsClassifierForTest(async (entries) => {
+    classified.push(...entries);
+    return entries.map(() => 'system' as const);
+  });
+  let content = '';
+  __setImprovementAnalyzerForTest(async (_runId, analyzed) => {
+    content = analyzed;
+  });
+  try {
+    await triggerImprovementAnalysis(leafId, getRun(leafId)!);
+  } finally {
+    __setLearningsClassifierForTest(async (entries) => entries.map(() => 'system' as const));
+    __setImprovementAnalyzerForTest(null);
+  }
+  const card = getRun(leafId)!.decisions.find((d) => d.type === 'engine_learnings_draft');
+  return { classified, content, card };
+}
+
+test('a family of Learnings v1 files routes each run as v1 under its own run heading', async (t) => {
+  const family = createLearningsFamily([
+    [
+      '# Learnings v1',
+      '',
+      '- workflow: Root template skipped the seed step.',
+      '- recipe-broken: Root recipe tapped a stale button.',
+      '  recipe: recipes/root.json#tap-buy',
+      '  failed: artifacts/recipe-run.log:12',
+    ].join('\n'),
+    '# Learnings v1\n\n- workflow: Middle round lost the reviewer ledger.',
+    '# Learnings v1\n\n- workflow: Leaf delta needed a rebase step.',
+  ]);
+  t.after(family.cleanup);
+
+  const { classified, content, card } = await analyzeFamilyLeaf(family.leaf);
+
+  assert.deepEqual(classified, [], 'no v1 entry may fall back to the legacy classifier');
+  const heading = (label: string, id: string) => `## ${label} (run ${id.slice(0, 8)})`;
+  assert.ok(
+    content.includes(
+      `${heading('Original fix-bug learnings', family.root)}\n- workflow: Root template skipped the seed step.`,
+    ),
+    content,
+  );
+  assert.ok(
+    content.includes(
+      `${heading('Earlier reviewer round', family.middle)}\n- workflow: Middle round lost the reviewer ledger.`,
+    ),
+    content,
+  );
+  assert.ok(
+    content.includes(
+      `${heading('Reviewer-driven delta', family.leaf)}\n- workflow: Leaf delta needed a rebase step.`,
+    ),
+    content,
+  );
+  assert.doesNotMatch(content, /stale button/, 'a recipe lesson is not a system improvement');
+  const holds = (card?.payload as { holds?: Array<{ entry: string; reason: string }> })?.holds;
+  assert.deepEqual(
+    holds?.map((hold) => hold.reason),
+    ['A recipe lesson goes to the recipe library owner, not the review rules'],
+  );
+  assert.match(holds![0]!.entry, /^- recipe-broken: Root recipe tapped a stale button\./);
+});
+
+test('a legacy pre-v1 file in a v1 family still goes through the classifier', async (t) => {
+  const family = createLearningsFamily([
+    '- Root run saw the seed step time out.',
+    '',
+    '# Learnings v1\n\n- workflow: Leaf delta needed a rebase step.',
+  ]);
+  t.after(family.cleanup);
+
+  const { classified, content } = await analyzeFamilyLeaf(family.leaf);
+
+  const rootHeading = `Original fix-bug learnings (run ${family.root.slice(0, 8)})`;
+  assert.deepEqual(classified, [
+    { section: rootHeading, text: '- Root run saw the seed step time out.' },
+  ]);
+  assert.ok(
+    content.includes(`## ${rootHeading}\n\n- Root run saw the seed step time out.`),
+    content,
+  );
+  assert.ok(
+    content.includes(
+      `## Reviewer-driven delta (run ${family.leaf.slice(0, 8)})\n- workflow: Leaf delta needed a rebase step.`,
+    ),
+    content,
+  );
+});
+
+test("each v1 file is curated with its source run and that run's domain library", async (t) => {
+  const project = `.propose-improvement-test-${process.pid}`;
+  const projectDir = path.join(farmslotRoot(), 'projects', project);
+  mkdirSync(projectDir, { recursive: true });
+  const library = (name: string) => ({
+    repo: `git@example.com:org/${name}-rules.git`,
+    path: 'review/antipatterns.md',
+  });
+  writeFileSync(
+    path.join(projectDir, 'project.json'),
+    JSON.stringify({
+      name: project,
+      vars: {
+        knowledge_destination: {
+          by_domain: { checkout: library('checkout'), payments: library('payments') },
+        },
+      },
+    }),
+  );
+  invalidateProjectVarsCache(project);
+  const ledgerDir = mkdtempSync(path.join(tmpdir(), 'propose-family-ledger-'));
+  process.env.FARMSLOT_FEEDBACK_LEDGER = path.join(ledgerDir, 'ledger.json');
+  __setAntipatternDrafterForTest(async (entries) =>
+    entries.map((_entry, index) => ({
+      id: `family-lesson-${index + 1}`,
+      symptom: 'An amount reached the validator unchecked',
+      cause: 'The hook skipped the check',
+      action: 'Check the amount first',
+    })),
+  );
+  const lesson = (text: string) =>
+    [
+      '# Learnings v1',
+      '',
+      `- add: ${text}`,
+      '  evidence: example-app src/amount.ts:12',
+      '  examined: antipatterns.md#existing-rules',
+      '  confirmation: run 0123456789abcdef artifacts/review-result.json:1',
+    ].join('\n');
+  const family = createLearningsFamily([
+    lesson('Checkout amounts skip the validator.'),
+    '',
+    lesson('Payment amounts skip the validator.'),
+  ]);
+  // A follow-up does not inherit its root's domain.
+  updateRun(family.root, { project, domain: 'checkout' });
+  updateRun(family.middle, { project });
+  updateRun(family.leaf, { project, domain: 'payments' });
+  t.after(async () => {
+    delete process.env.FARMSLOT_FEEDBACK_LEDGER;
+    __setAntipatternDrafterForTest(null);
+    await family.cleanup();
+    rmSync(projectDir, { recursive: true, force: true });
+    invalidateProjectVarsCache(project);
+    rmSync(ledgerDir, { recursive: true, force: true });
+  });
+
+  const { classified, card } = await analyzeFamilyLeaf(family.leaf);
+
+  assert.deepEqual(classified, []);
+  const receipts = (await readFeedbackLedger()).curations ?? [];
+  assert.deepEqual(
+    receipts.map((row) => [row.runId, row.destination, row.outcome]),
+    [
+      [family.root, 'git@example.com:org/checkout-rules.git:review/antipatterns.md', 'keep'],
+      [family.leaf, 'git@example.com:org/payments-rules.git:review/antipatterns.md', 'keep'],
+    ],
+  );
+  const payload = card?.payload as LearningsDraftPayload | undefined;
+  assert.equal(payload?.destination?.repo, 'git@example.com:org/checkout-rules.git');
+  assert.deepEqual(
+    payload?.drafts.map((draft) => [draft.targetRepo, draft.sourceEntry.split('\n')[0]]),
+    [['git@example.com:org/checkout-rules.git', '- add: Checkout amounts skip the validator.']],
+  );
+  assert.deepEqual(
+    payload?.holds.map((hold) => [hold.entry.split('\n')[0], hold.reason]),
+    [
+      [
+        '- add: Payment amounts skip the validator.',
+        "Drafted for git@example.com:org/payments-rules.git review/antipatterns.md, not this card's library; land it there",
+      ],
+    ],
+  );
+});

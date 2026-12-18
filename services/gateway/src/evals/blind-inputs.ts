@@ -124,8 +124,20 @@ export function assertBlindProblem(
   return text;
 }
 
-export function buildBlindInputAuditCommand(root: string, markers: readonly string[]): string {
-  return `python3 - ${shSingleQuote(JSON.stringify({ root, markers }))} <<'FARMSLOT_BLIND_INPUTS_PY'\n${auditScript}\nFARMSLOT_BLIND_INPUTS_PY`;
+/** Worker output the audit skips: files under `roots` and files ending in `suffix`. */
+export interface BlindWorkerOutputs {
+  roots: readonly string[];
+  suffix: string;
+}
+
+/** Without `workerOutputs`, every file in the task tree is a worker input. */
+export function buildBlindInputAuditCommand(
+  root: string,
+  markers: readonly string[],
+  workerOutputs?: BlindWorkerOutputs,
+): string {
+  const request = { root, markers, ...(workerOutputs ? { worker_outputs: workerOutputs } : {}) };
+  return `python3 - ${shSingleQuote(JSON.stringify(request))} <<'FARMSLOT_BLIND_INPUTS_PY'\n${auditScript}\nFARMSLOT_BLIND_INPUTS_PY`;
 }
 
 export function blindTrialEligibility(

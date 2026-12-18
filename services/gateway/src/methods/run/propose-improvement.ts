@@ -4,12 +4,14 @@ import {
   Events,
   type FeedbackCandidate,
   type ImprovementDiffPayload,
+  parseLearnings,
   type Run,
   type RunProposeImprovementParams,
   type RunProposeImprovementResult,
 } from '@farmslot/protocol';
 
 import { getFamilyRuns } from '../../family-observability/context.js';
+import type { RoutedLearnings } from '../../intelligence/learnings-router.js';
 import {
   buildRetrospectivePayload,
   readCommentsTriageSummary,
@@ -37,15 +39,26 @@ async function readRunLearnings(run: Run): Promise<string> {
   });
 }
 
+/** One run's learnings file, or the family's reviewer summary, with its source run. */
+interface LearningsSegment {
+  source: Run;
+  /** Family attribution heading; null for a run without a family. */
+  heading: string | null;
+  text: string;
+}
+
 /**
  * LLM input is uncapped on purpose — the inbox payload's rootLearnings /
  * deltaLearnings are separately truncated to LEARNING_SUMMARY_MAX_CHARS for
- * compact display.
+ * compact display. Each run's file stays its own segment so a Learnings v1
+ * file is parsed as v1 instead of under a prepended family heading.
  */
-async function composeFamilyLearnings(run: Run): Promise<string> {
+async function composeFamilyLearnings(run: Run): Promise<LearningsSegment[]> {
   const ownLearnings = (await readRunLearnings(run)).trim();
+  const own = (heading: string | null) =>
+    ownLearnings ? [{ source: run, heading, text: ownLearnings }] : [];
 
-  if (!run.parentRunId) return ownLearnings;
+  if (!run.parentRunId) return own(null);
 
   const allRuns = getAllRuns();
   const family = getFamilyRuns(run, allRuns);
@@ -53,7 +66,7 @@ async function composeFamilyLearnings(run: Run): Promise<string> {
     console.warn(
       `[improvement] family root walk returned self for non-root run ${run.id.slice(0, 8)} (parentRunId=${run.parentRunId} familyId=${run.familyId}); analysis will use own learnings only`,
     );
-    return ownLearnings;
+    return own(null);
   }
 
   const rootLearnings = (await readRunLearnings(family.rootRun)).trim();
@@ -85,29 +98,103 @@ async function composeFamilyLearnings(run: Run): Promise<string> {
     intermediates.map((r) => readRunLearnings(r).then((s) => s.trim())),
   );
 
-  const sections: string[] = [];
+  const segments: LearningsSegment[] = [];
   if (rootLearnings) {
-    sections.push(
-      `## Original fix-bug learnings (run ${family.rootRun.id.slice(0, 8)})\n${rootLearnings}`,
-    );
+    segments.push({
+      source: family.rootRun,
+      heading: `Original fix-bug learnings (run ${family.rootRun.id.slice(0, 8)})`,
+      text: rootLearnings,
+    });
   }
   intermediates.forEach((inter, i) => {
     const interLearnings = interLearningsList[i];
     if (interLearnings) {
-      sections.push(`## Earlier reviewer round (run ${inter.id.slice(0, 8)})\n${interLearnings}`);
+      segments.push({
+        source: inter,
+        heading: `Earlier reviewer round (run ${inter.id.slice(0, 8)})`,
+        text: interLearnings,
+      });
     }
   });
-  if (ownLearnings) {
-    sections.push(`## Reviewer-driven delta (run ${run.id.slice(0, 8)})\n${ownLearnings}`);
-  }
+  segments.push(...own(`Reviewer-driven delta (run ${run.id.slice(0, 8)})`));
   if (triage && triage.total > 0) {
     const paths = triage.actionablePaths ?? [];
     const pathsLine = paths.length ? `\npaths: ${paths.join(', ')}` : '';
-    sections.push(
-      `## Reviewer comments summary\ntotal=${triage.total} real=${triage.real} fixed=${triage.fixed}${pathsLine}`,
-    );
+    segments.push({
+      source: run,
+      heading: 'Reviewer comments summary',
+      text: `total=${triage.total} real=${triage.real} fixed=${triage.fixed}${pathsLine}`,
+    });
   }
-  return sections.join('\n\n');
+  return segments;
+}
+
+const withHeading = (heading: string | null, text: string) =>
+  heading ? `## ${heading}\n${text}` : text;
+
+/**
+ * Routes each Learnings v1 file on its own with its source run's id and domain,
+ * and every legacy file (plus the reviewer summary) together as one composed
+ * blob for the analyzed run exactly as before. A family with no v1 file routes
+ * identically to the old single composed string.
+ */
+async function routeFamilyLearnings(
+  router: typeof import('../../intelligence/learnings-router.js'),
+  run: Run,
+  segments: LearningsSegment[],
+): Promise<RoutedLearnings> {
+  const units: { source: Run; heading: string | null; parts: string[] }[] = [];
+  let legacy: string[] | null = null;
+  for (const segment of segments) {
+    if (parseLearnings(segment.text).version === 1) {
+      units.push({ source: segment.source, heading: segment.heading, parts: [segment.text] });
+    } else {
+      if (!legacy) {
+        legacy = [];
+        units.push({ source: run, heading: null, parts: legacy });
+      }
+      legacy.push(withHeading(segment.heading, segment.text));
+    }
+  }
+  const drops: NonNullable<RoutedLearnings['drops']> = [];
+  const system: string[] = [];
+  const merged: RoutedLearnings = {
+    buckets: { system: [], domain: [], unclassified: [] },
+    drafts: [],
+    holds: [],
+    drops,
+    systemContent: null,
+    destination: null,
+  };
+  let anyDestination: RoutedLearnings['destination'] = null;
+  // Sequential: each routing call appends curation receipts to the shared ledger.
+  for (const unit of units) {
+    const routed = await router.routeLearnings(run.project, unit.parts.join('\n\n'), {
+      runId: unit.source.id,
+      domain: unit.source.domain,
+    });
+    for (const bucket of ['system', 'domain', 'unclassified'] as const)
+      merged.buckets[bucket].push(...routed.buckets[bucket]);
+    merged.holds.push(...routed.holds);
+    drops.push(...(routed.drops ?? []));
+    anyDestination ??= routed.destination;
+    // One card lands in one library: drafts an ancestor of another domain made
+    // for a different library stay visible as holds naming that library.
+    if (routed.drafts.length) merged.destination ??= routed.destination;
+    const key = (d: RoutedLearnings['destination']) => d && router.knowledgeDestinationKey(d);
+    if (key(routed.destination) === key(merged.destination)) merged.drafts.push(...routed.drafts);
+    else
+      merged.holds.push(
+        ...routed.drafts.map((draft) => ({
+          entry: draft.sourceEntry,
+          reason: `Drafted for ${draft.targetRepo ?? 'another library'} ${draft.targetPath}, not this card's library; land it there`,
+        })),
+      );
+    if (routed.systemContent) system.push(withHeading(unit.heading, routed.systemContent));
+  }
+  merged.destination ??= anyDestination;
+  merged.systemContent = system.length ? system.join('\n\n') : null;
+  return merged;
 }
 
 /** Human feedback from the run's latest retrospective that no canonical rule has consumed yet. */
@@ -138,17 +225,14 @@ export async function unconsumedRetrospectiveFeedback(run: Run): Promise<Feedbac
 async function routeThenAnalyze(
   runId: string,
   run: Run,
-  learnings: string,
+  segments: LearningsSegment[],
   placeholderId: string,
   analyze: ImprovementAnalyzer,
   rationale?: string,
 ): Promise<void> {
   const router = await import('../../intelligence/learnings-router.js');
   const engine = await import('../../intelligence/improvement-engine.js');
-  const routed = await router.routeLearnings(run.project, learnings, {
-    runId,
-    domain: run.domain,
-  });
+  const routed = await routeFamilyLearnings(router, run, segments);
   let emissionError: string | null = null;
   try {
     await router.emitLearningsDraftDecision(runId, routed, {
@@ -243,7 +327,7 @@ export async function resumeInterruptedImprovementAnalyses(): Promise<void> {
       const analyzer = improvementAnalyzer ?? engine.analyzeAndPropose;
       void (async () => {
         const content = await composeFamilyLearnings(run);
-        if (!content.trim() && getRun(run.id)?.taskDebrief?.status !== 'settled') {
+        if (!content.length && getRun(run.id)?.taskDebrief?.status !== 'settled') {
           engine.markImprovementTerminal(
             run.id,
             decision.id,
@@ -293,7 +377,7 @@ export async function triggerImprovementAnalysis(runId: string, run: Run): Promi
       return;
     }
     const content = await composeFamilyLearnings(run);
-    if (!content.trim() && getRun(run.id)?.taskDebrief?.status !== 'settled') {
+    if (!content.length && getRun(run.id)?.taskDebrief?.status !== 'settled') {
       if (placeholderId) {
         engine.markImprovementTerminal(
           runId,
@@ -383,7 +467,7 @@ export async function runProposeImprovement(
         ? routeThenAnalyze(
             params.runId,
             existing,
-            learningsContent,
+            [{ source: existing, heading: null, text: learningsContent }],
             placeholderId,
             fn,
             params.rationale,
