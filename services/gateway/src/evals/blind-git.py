@@ -2055,20 +2055,29 @@ def restore_locked(spec):
             index_tracked = {
                 os.fsdecode(p) for p in git(repo, 'ls-files', '-z').stdout.split(b'\0') if p
             }
-            submodule_roots = {
-                Path(m['worktree']).resolve() for m in state.get('submodules', [])
+            changed_from_index = {
+                os.fsdecode(p) for p in git(repo, 'diff', '--name-only', '-z', check=False).stdout.split(b'\0') if p
             }
-            in_submodule = lambda candidate: any(
-                inside(candidate, sub_root) for sub_root in submodule_roots
+            repo_resolved = repo.resolve()
+            submodule_rels = {
+                os.fsdecode(Path(m['worktree']).resolve().relative_to(repo_resolved))
+                for m in state.get('submodules', [])
+                if inside(Path(m['worktree']).resolve(), repo_resolved)
+            }
+            in_submodule_rel = lambda rel_path: any(
+                rel_path == sub or rel_path.startswith(sub + '/') for sub in submodule_rels
             )
+            candidates = (original_tracked - index_tracked) | (original_tracked & changed_from_index)
             colliding = set()
-            for rel in sorted(original_tracked):
+            for rel in sorted(candidates):
+                if in_submodule_rel(rel):
+                    continue
                 blocked_by_ancestor = False
                 for parent in parent_paths(rel):
-                    ancestor = repo / parent
-                    if in_submodule(ancestor):
+                    if in_submodule_rel(parent):
                         blocked_by_ancestor = True
                         break
+                    ancestor = repo / parent
                     if not os.path.lexists(ancestor):
                         blocked_by_ancestor = True
                         break
@@ -2080,7 +2089,7 @@ def restore_locked(spec):
                 if blocked_by_ancestor:
                     continue
                 target = repo / rel
-                if in_submodule(target) or not os.path.lexists(target):
+                if not os.path.lexists(target):
                     continue
                 if target.is_dir() and not target.is_symlink():
                     for root_dir, dir_names, file_names in os.walk(target, followlinks=False):
@@ -2088,9 +2097,9 @@ def restore_locked(spec):
                         kept_dirs = []
                         for name in sorted(dir_names):
                             child = root_path / name
-                            if in_submodule(child):
-                                continue
                             child_rel = os.fsdecode(child.relative_to(repo))
+                            if in_submodule_rel(child_rel):
+                                continue
                             if child.is_symlink():
                                 if child_rel not in index_tracked:
                                     colliding.add(child_rel)
@@ -2098,11 +2107,8 @@ def restore_locked(spec):
                                 kept_dirs.append(name)
                         dir_names[:] = kept_dirs
                         for name in sorted(file_names):
-                            child = root_path / name
-                            if in_submodule(child):
-                                continue
-                            child_rel = os.fsdecode(child.relative_to(repo))
-                            if child_rel not in index_tracked:
+                            child_rel = os.fsdecode((root_path / name).relative_to(repo))
+                            if not in_submodule_rel(child_rel) and child_rel not in index_tracked:
                                 colliding.add(child_rel)
                 elif rel not in index_tracked:
                     colliding.add(rel)
@@ -2123,10 +2129,14 @@ def restore_locked(spec):
                     if not raw_path:
                         continue
                     rel = os.fsdecode(raw_path)
+                    if any((repo / p).is_symlink() for p in parent_paths(rel)):
+                        continue
                     src = repo / rel
                     if os.path.lexists(src) and (src.is_symlink() or not src.is_dir()):
                         dst = dirty_dir / 'files' / rel
                         dst.parent.mkdir(parents=True, exist_ok=True)
+                        if os.path.lexists(dst):
+                            shutil.rmtree(dst) if dst.is_dir() and not dst.is_symlink() else dst.unlink()
                         shutil.copy2(src, dst, follow_symlinks=False)
                 for rel in colliding_untracked:
                     src = repo / rel
