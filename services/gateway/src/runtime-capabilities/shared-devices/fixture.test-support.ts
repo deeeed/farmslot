@@ -198,7 +198,8 @@ export async function sharedFixture(t: TestContext): Promise<SharedFixture> {
         runAction: async (slotId, action, _parameters, _declared, ownerRunId) => {
           const name = action.kind === 'slot-action' ? action.actionId : action.action;
           device.log.push(`${slotId}:${name}`);
-          if (name.endsWith('.acquire') && ownerRunId) {
+          // Only providers that claim the shared device install on it.
+          if (name.endsWith('.acquire') && ownerRunId && !name.startsWith('token.')) {
             device.install(ownerRunId);
             device.mappings.add(METRO[slotId]!);
             if (device.forced.get('boot') === 'fail')

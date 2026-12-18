@@ -12,6 +12,8 @@ import {
   CrashingStore,
   DEVICE,
   type DeviceModel,
+  POLICY,
+  sharedEntry,
   sharedFixture,
 } from './fixture.test-support.js';
 import { latestHandoff, openWindows } from './windows.js';
@@ -217,5 +219,55 @@ test('LV1-5: release drains FIFO, and cancelling the head queued window drains t
     fx.device.installs.map((install) => install.runId),
     ['run-a', 'run-c'],
   );
+  assert.deepEqual(fx.device.exposures, []);
+});
+
+test('LV1-5: cancelling a blocked head queue place drains the device to the next waiter', async (t) => {
+  const fx = await sharedFixture(t);
+  const device = sharedEntry();
+  // `dual` needs the shared device AND another fleet claim that run-z holds,
+  // so once the device frees, the head of its queue is still blocked.
+  const other = {
+    id: 'fleet-token',
+    access: 'exclusive' as const,
+    kind: 'device' as const,
+    scope: 'fleet' as const,
+  };
+  const dual = {
+    ...sharedEntry('dual'),
+    cost: { class: 'low' as const, resources: [...device.cost.resources, other] },
+  };
+  const token = { ...sharedEntry('token'), cost: { class: 'low' as const, resources: [other] } };
+  const registry = fx.open(undefined, {
+    catalogForSlot: async (slotId) => ({
+      slotId,
+      project: 'pack',
+      machine: 'm',
+      capabilities: [device, dual, token],
+      sharedDevice: { device: DEVICE, policy: POLICY, metroPort: 8081 },
+    }),
+  });
+  const take = (slotId: string, capabilityId: string, runId: string, queueOnConflict = false) =>
+    registry.acquire({
+      slotId,
+      capabilityId,
+      ownerRunId: runId,
+      proofRequirement: { capabilityId, reason: 'proof', mode: 'state' },
+      ...(queueOnConflict ? { queueOnConflict } : {}),
+    });
+  assert.equal((await take('slot-a', 'sim-app', 'run-a')).ok, true);
+  // Both queue on the device; only afterwards does run-z take the token B also needs.
+  assert.equal((await take('slot-b', 'dual', 'run-b', true)).ok, false);
+  assert.equal((await take('slot-c', 'sim-app', 'run-c', true)).ok, false);
+  assert.equal((await take('slot-z', 'token', 'run-z')).ok, true);
+  await registry.release({ slotId: 'slot-a', ownerRunId: 'run-a' });
+  const reserved = async () =>
+    (await registry.snapshot()).leases
+      .filter((lease) => lease.state === 'acquiring' && lease.wait)
+      .map((lease) => lease.owner.runId);
+  assert.deepEqual(await reserved(), [], 'the blocked head holds the line (FIFO)');
+  await registry.abandonClaimWaits('slot-b', 'run-b');
+  assert.deepEqual(await reserved(), ['run-c'], 'the cancel drained the device to run-c');
+  assert.equal((await take('slot-c', 'sim-app', 'run-c')).ok, true);
   assert.deepEqual(fx.device.exposures, []);
 });
