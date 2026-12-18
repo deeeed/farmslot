@@ -1,0 +1,2 @@
+- `NativeSessionInfo` (and list rows) carry optional `journalBytes`, `turnCount` and `startedAt`, read from journal metadata and folded analytics only; `NativeContextFillMetrics` carries `journalBytes`, `turnCount` and `costUsd`.
+- Add the session health model: `DEFAULT_NATIVE_SESSION_HEALTH_POLICY` (context 70/85%, journal 50/150 MB, cost $50/$200, age 24/72 h), `resolveNativeSessionHealthPolicy`, `evaluateNativeSessionHealth`, `nativeSessionHealthAction` (native compaction or handover), `buildNativeSessionHandoverBrief` (≤ 4 KiB) and dismiss-for-turn helpers.

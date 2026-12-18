@@ -8,6 +8,7 @@ import {
   DEFAULT_EXECUTION_PLAN_TAB,
   type ParkedRunSummary,
   type QueueItem,
+  resolveActiveAfkGoalGraph,
   type RoadmapItem,
   type RunListRow,
   type SlotStatus,
@@ -18,18 +19,15 @@ import {
 import {
   buildCompanionGraphOverview,
   buildPlanListItems,
-  COMPANION_AFK_MODE_KEY,
   COMPANION_MAX_NODE_PILLS,
   companionParkedCategoryLabel,
   companionRestoreTriggerLabel,
   filterCompanionPlanInputs,
   formatCompanionSpend,
-  parseCompanionAfkMode,
   PLAN_GRAPH_FIELD,
   PLAN_SEGMENTS,
   PLAN_TAB_FIELD,
   planListItemKey,
-  serializeCompanionAfkMode,
 } from './plan-model';
 
 function makeSlot(overrides: Partial<SlotStatus> & { slot: string }): SlotStatus {
@@ -96,13 +94,6 @@ test('Companion PlanScreen exposes Graph | Queue | Ideas segments, defaults to G
     PLAN_SEGMENTS.map((segment) => segment.id),
     ['graph', 'queue', 'ideas'],
   );
-  assert.equal(COMPANION_AFK_MODE_KEY, '@farmslot:planAfkMode');
-  assert.equal(parseCompanionAfkMode(null), false);
-  assert.equal(parseCompanionAfkMode('0'), false);
-  assert.equal(parseCompanionAfkMode('1'), true);
-  assert.equal(parseCompanionAfkMode('true'), true);
-  assert.equal(serializeCompanionAfkMode(true), '1');
-  assert.equal(serializeCompanionAfkMode(false), '0');
 
   // URL view-state round-trip for focused graph selection (#work-graphs?graph=wg_1 & #plan?graph=wg_1&view=dag).
   assert.equal(PLAN_TAB_FIELD.read(new URLSearchParams()), 'graph');
@@ -436,4 +427,47 @@ test('buildPlanListItems projects sticky segment bar and typed FlashList rows ac
     loadingIdeasRows.map((row) => row.kind),
     ['segment-bar', 'read-status', 'loading'],
   );
+});
+
+test('AFK state follows the gateway goal: focused graph first, else any non-archived active goal', () => {
+  const graph = (
+    id: string,
+    goal: 'active' | 'paused' | undefined,
+    status: WorkGraphProjection['graph']['status'] = 'active',
+  ): WorkGraphProjection => ({
+    graph: {
+      id,
+      version: 1,
+      project: 'acme-mobile',
+      title: id,
+      source: { kind: 'manual' },
+      status,
+      defaultFailurePolicy: 'isolate',
+      scheduler: {},
+      createdAt: '2026-12-05T01:00:00.000Z',
+      updatedAt: '2026-12-05T02:00:00.000Z',
+      ...(goal
+        ? {
+            executionPolicy: {
+              state: goal,
+              maxConcurrentSlots: 1,
+              waitPolicy: 'free-slot' as const,
+              onFailure: 'isolate' as const,
+              updatedAt: '2026-12-05T02:00:00.000Z',
+            },
+          }
+        : {}),
+    },
+    nodes: [],
+    edges: [],
+    gates: [],
+    ledger: [],
+  });
+  const archived = graph('archived', 'active', 'archived');
+  const paused = graph('paused', 'paused');
+  const active = graph('active', 'active');
+  assert.equal(resolveActiveAfkGoalGraph([archived, paused, active], null)?.graph.id, 'active');
+  assert.equal(resolveActiveAfkGoalGraph([archived, paused], null), undefined);
+  assert.equal(resolveActiveAfkGoalGraph([paused, active], 'paused'), undefined);
+  assert.equal(resolveActiveAfkGoalGraph([paused, active], 'active')?.graph.id, 'active');
 });

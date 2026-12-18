@@ -1,0 +1,3 @@
+- An operator `run.replayStep("review")` on a `reviewing` run no longer coalesces onto the earlier replay whose engine is still running. It takes a new generation, stops the live reviewer, and launches a replacement without `run.cancel`. Concurrent replay setup and automatic recovery still coalesce.
+- Before that replay stops a live, unclosed native reviewer, it durably records the stop intent. If the host cannot confirm the stop, the replay fails closed with `stopUnconfirmedAt` kept and the lease protected, and the next replay reconciles it.
+- `run.pause` during `reviewing` now says to replay the review step instead: a resume would launch a second reviewer beside the paused one.

@@ -10,8 +10,12 @@ import type {
 import { colors } from '../../../styles/theme-tokens.js';
 import { isolatedArtifactHtml } from '../../../utils/artifact-html.js';
 import { gatewayResourceUrl, mintGatewayMediaGrantUrl } from '../../../utils/gateway-origin.js';
-import { renderChatMarkdown } from '../../../utils/markdown.js';
 import { requiresGatewayMediaHeaders } from '../../shared/gateway-media-src.js';
+import {
+  markdownDocumentStyles,
+  type MarkdownDocumentView,
+  renderMarkdownDocumentBody,
+} from '../../shared/markdown-document-preview.js';
 import {
   AUDIO_PLAYBACK_RATES,
   formatMediaDuration,
@@ -90,7 +94,11 @@ const directoryPreviewStyles = css`
   }
 `;
 
-export const nativeWorkspaceMediaStyles = [mediaPreviewPaneStyles, directoryPreviewStyles];
+export const nativeWorkspaceMediaStyles = [
+  mediaPreviewPaneStyles,
+  directoryPreviewStyles,
+  markdownDocumentStyles,
+];
 
 export function resolveSourceMediaKind(
   source: NativeWorkspaceReadResult | undefined,
@@ -209,7 +217,7 @@ export function renderAudioVideoPreview(ctx: AudioVideoPreviewContext): Template
 export interface NativeWorkspaceSourceContext {
   source: NativeWorkspaceReadResult;
   line: number;
-  markdownView: 'rendered' | 'raw';
+  markdownView: MarkdownDocumentView;
   svgView: WorkspaceSvgView;
   htmlView: WorkspaceHtmlView;
   csvPreview?: TemplateResult;
@@ -335,11 +343,10 @@ export function renderNativeWorkspaceSource(ctx: NativeWorkspaceSourceContext): 
         });
       },
       markdown: () =>
-        html`<div
-          class="markdown"
-          data-testid="workspace-markdown"
-          .innerHTML=${renderChatMarkdown(source.content)}
-        ></div>`,
+        renderMarkdownDocumentBody({
+          markdown: source.content,
+          testId: 'workspace-markdown',
+        }),
       code: () => renderCode(ctx.line),
       binary: () =>
         renderMediaFallbackPane({

@@ -273,6 +273,9 @@ export function persistRecord(
     closeSync(fd);
   }
   fsyncDirectory(state.root);
+  // Release spent input only once this entry is durable: a failed append leaves a restored queued
+  // message whole. The release itself is journaled by the next entry.
+  for (const command of record.commands.values()) record.commands.releaseIfAged(command);
   for (const command of commands) {
     previous.commands.set(command.commandId, JSON.stringify(command));
     record.commands.updateQueue(command);

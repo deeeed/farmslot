@@ -1,3 +1,4 @@
+import type { BacklogItem } from '@farmslot/protocol';
 import { resolveEffectiveWorkGraphProject } from '@farmslot/protocol';
 import { resolvePlanTabFromParams } from '@farmslot/protocol/surfaces/view-links';
 
@@ -129,4 +130,29 @@ export function buildWorkGraphUrlHash(
     WORK_GRAPH_SORT_URL,
   );
   return buildHash(route, params);
+}
+
+function carriedFilterParams(): URLSearchParams {
+  const { params: current } = parseHashRoute();
+  const params = new URLSearchParams();
+  for (const key of ['projects', 'machines']) {
+    const value = current.get(key);
+    if (value) params.set(key, value);
+  }
+  return params;
+}
+
+/** `#plan` queue tab focused on a backlog item, keeping the global project/machine filters. */
+export function workGraphBacklogHash(item: Pick<BacklogItem, 'id'>): string {
+  const params = new URLSearchParams({ tab: 'queue' });
+  for (const [key, value] of carriedFilterParams()) params.set(key, value);
+  params.set('item', item.id);
+  return buildHash('plan', params);
+}
+
+/** `#dispatch` scoped to the item's project unless a project filter is already active. */
+export function workGraphDispatchHash(item?: Pick<BacklogItem, 'project'>): string {
+  const params = carriedFilterParams();
+  if (item?.project && !params.get('projects')) params.set('projects', item.project);
+  return buildHash('dispatch', params);
 }

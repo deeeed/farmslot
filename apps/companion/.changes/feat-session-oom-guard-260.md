@@ -1,0 +1,1 @@
+- Native conversations show the same session growth banner with Compact now, Hand over to fresh session (brief copied to the clipboard) and dismiss-for-turn.

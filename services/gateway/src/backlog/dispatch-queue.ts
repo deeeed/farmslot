@@ -43,7 +43,6 @@ import { withoutCleanupSignal } from '../core/cleanup-scope.js';
 import { isolatedTestPath } from '../core/isolated-test-path.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import type { InternalDispatchQueueAddParams } from '../core/queue-types.js';
-import { evalSuiteCapUsage } from '../evals/suite-cap-store.js';
 import { EVAL_TRIAL_START_VALIDATION_PREFIX } from '../evals/trial-validation.js';
 import {
   isNodeTransportUnavailableError,
@@ -108,7 +107,9 @@ import {
   runWithWorkOriginator,
   type WorkOriginator,
 } from '../security/work-originator.js';
+import { beginGoalAdmissionPass } from '../work-graph/goal-policy.js';
 
+import { isQueueCapHeld } from './dispatch-caps.js';
 import { isPinnedPRExecution, preparePRQueueAdmission } from './pr-admission.js';
 import { queuedCreatorSourcePlanning } from './queued-creator.js';
 import { mergePendingRestoreFields } from './restore-queue-helpers.js';
@@ -2151,12 +2152,13 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
 
   const pending = listItems();
   if (pending.length === 0) return;
+  beginGoalAdmissionPass();
 
   const fleet = await loadFleetStatus();
 
   for (const pendingItem of pending) {
     const item = liveQueuedItem(pendingItem.id);
-    if (!item) continue;
+    if (!item || isQueueCapHeld(item, queue, { schedulePersist, broadcastQueue })) continue;
     if (isRestoreQueueItem(item)) {
       const outcome = await tryProcessRestoreQueueItem(item, fleet.slots);
       if (outcome === 'handled') return;
@@ -2226,12 +2228,6 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
       }
       prChoices = admission.choices;
       prPinned = admission.pinnedSlotSelection;
-    }
-    if (item.queueKind === 'eval-cell' && item.evalCell) {
-      const usage = evalSuiteCapUsage(item.evalCell.capGroupId, queue);
-      if (usage.active + usage.dispatching >= usage.cap) {
-        continue;
-      }
     }
 
     // Claim exclusively before any further await that commits us to this row.

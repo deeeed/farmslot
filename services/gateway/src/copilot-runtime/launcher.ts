@@ -6,11 +6,13 @@ import { promisify } from 'node:util';
 
 import {
   COPILOT_TMUX_SESSION,
+  type CopilotConfigureParams,
   type CopilotFallbackTarget,
   type CopilotPresetId,
   type CopilotSessionHygienePolicy,
   type CopilotUnavailablePolicy,
   DEFAULT_COPILOT_HYGIENE_POLICY,
+  parseCopilotPersonaUpdate,
   type SafetyTier,
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
@@ -121,6 +123,17 @@ function assertBoundedNumber(name: string, value: unknown, min: number, max: num
     throw new Error(`Co-Pilot ${name} must be a finite number between ${min} and ${max}`);
   }
   return value;
+}
+
+/** Persona fields for `copilot.configure`; a cleared field is removed rather than stored. */
+export function copilotPersonaPatch(
+  params: Pick<CopilotConfigureParams, 'displayName' | 'pinnedSkills'>,
+): { displayName?: string; pinnedSkills?: string[] } {
+  const update = parseCopilotPersonaUpdate(params);
+  return {
+    ...('displayName' in update ? { displayName: update.displayName ?? undefined } : {}),
+    ...('pinnedSkills' in update ? { pinnedSkills: update.pinnedSkills ?? undefined } : {}),
+  };
 }
 
 export function validateCopilotHygienePolicyUpdate(

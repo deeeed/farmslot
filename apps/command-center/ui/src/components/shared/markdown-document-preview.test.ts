@@ -5,9 +5,14 @@ import DOMPurify from 'dompurify';
 import { html, type TemplateResult } from 'lit';
 
 import {
+  applyPreservedMarkdownWrap,
+  type MarkdownCodeBlockElement,
   type MarkdownDocumentView,
+  type MarkdownWrapContainer,
   onMarkdownDocumentClick,
+  recordMarkdownCodeWrap,
   renderMarkdownDocument,
+  renderMarkdownDocumentBody,
 } from './markdown-document-preview.js';
 
 function isTemplate(value: unknown): value is TemplateResult {
@@ -87,4 +92,66 @@ test('the toggle buttons report Rendered then Raw, and extra actions render in t
   for (const click of clickHandlers(result)) click();
   assert.deepEqual(seen, ['rendered', 'raw']);
   assert.match(flatten(result), /<button>Copy markdown<\/button>/);
+});
+
+test('renderMarkdownDocumentBody shares rendered markup, classes, and code-block click handler', () => {
+  const result = renderMarkdownDocumentBody({
+    markdown: '# Workspace Doc\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n```ts\nconst x = 1;\n```',
+    testId: 'workspace-markdown',
+  });
+  const markup = flatten(result);
+  assert.match(markup, /class="md-doc-body md-doc-rendered"/);
+  assert.match(markup, /data-testid="workspace-markdown"/);
+  assert.match(markup, /\?hidden=false/);
+  assert.match(markup, /<h1>Workspace Doc<\/h1>/);
+  assert.match(markup, /<table>[\s\S]*<td>1<\/td>[\s\S]*<td>2<\/td>[\s\S]*<\/table>/);
+  assert.match(markup, /class="cm-code"/);
+  assert.ok(result.values.includes(onMarkdownDocumentClick));
+});
+
+test('applyPreservedMarkdownWrap keeps reader Wrap choice across innerHTML refreshes and resets on a new document', () => {
+  const makeBlock = () => {
+    const blockAttrs = new Map<string, string>([['data-wrap', 'true']]);
+    const btnAttrs = new Map<string, string>([['aria-pressed', 'true']]);
+    const block: MarkdownCodeBlockElement & {
+      blockAttrs: Map<string, string>;
+      btnAttrs: Map<string, string>;
+    } = {
+      blockAttrs,
+      btnAttrs,
+      setAttribute: (name, value) => {
+        blockAttrs.set(name, value);
+      },
+      querySelector: (sel) =>
+        sel === '[data-code-action="wrap"]'
+          ? {
+              setAttribute: (name, value) => {
+                btnAttrs.set(name, value);
+              },
+            }
+          : null,
+    };
+    return block;
+  };
+
+  let blocks = [makeBlock()];
+  const container: MarkdownWrapContainer = {
+    querySelectorAll: (sel) => (sel === '.cm-code' ? blocks : []),
+  };
+
+  const docA = '```py\nprint(1)\n```';
+  applyPreservedMarkdownWrap(container, docA);
+  recordMarkdownCodeWrap(container, 0, false);
+
+  // Simulated .innerHTML replacement after highlighter grammar finishes loading.
+  blocks = [makeBlock()];
+  applyPreservedMarkdownWrap(container, docA);
+  assert.equal(blocks[0]!.blockAttrs.get('data-wrap'), 'false');
+  assert.equal(blocks[0]!.btnAttrs.get('aria-pressed'), 'false');
+
+  // Switching to a different document resets the preserved Wrap state.
+  blocks = [makeBlock()];
+  applyPreservedMarkdownWrap(container, '```py\nprint(2)\n```');
+  assert.equal(blocks[0]!.blockAttrs.get('data-wrap'), 'true');
+  assert.equal(blocks[0]!.btnAttrs.get('aria-pressed'), 'true');
 });

@@ -8,8 +8,6 @@ import {
   formatPlanSpendUsd,
   formatQueueRestoreTriggerLabel,
   isExecutionPlanTab,
-  parseAfkModePreference,
-  serializeAfkModePreference,
 } from '../src/client-cache/execution-plan-view.js';
 import type { QueueItem } from '../src/contracts/dispatch.js';
 import type { SlotStatus } from '../src/contracts/slots.js';
@@ -119,13 +117,6 @@ test('execution-plan view helpers filter inputs and format plan labels consisten
   assert.equal(isExecutionPlanTab('graph'), true);
   assert.equal(isExecutionPlanTab('ideas'), true);
   assert.equal(isExecutionPlanTab('other'), false);
-
-  assert.equal(parseAfkModePreference('1'), true);
-  assert.equal(parseAfkModePreference('true'), true);
-  assert.equal(parseAfkModePreference('0'), false);
-  assert.equal(parseAfkModePreference(null), false);
-  assert.equal(serializeAfkModePreference(true), '1');
-  assert.equal(serializeAfkModePreference(false), '0');
 
   const slots = [makeSlot('m1-s1', 'proj-a', 'm1'), makeSlot('m2-s1', 'proj-b', 'm2')];
   const runs = [

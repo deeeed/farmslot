@@ -20,6 +20,7 @@ import {
   buildAfkDigest,
   buildSlotMultiplexerSummary,
   Methods,
+  resolveActiveAfkGoalGraph,
 } from '@farmslot/protocol';
 
 import { gateway } from '../../gateway-client.js';
@@ -33,10 +34,12 @@ import {
   subscribe,
   workGraphsQuery,
 } from '../../state.js';
-import { safeLsGet, safeLsSet } from '../../utils/storage.js';
 import { buildHash, navigateHash, parseHashRoute } from '../../utils/url-state.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
-import { WORK_GRAPH_PROJECT_PARAM } from '../work-graph/work-graph-url-state.js';
+import {
+  WORK_GRAPH_GRAPH_PARAM,
+  WORK_GRAPH_PROJECT_PARAM,
+} from '../work-graph/work-graph-url-state.js';
 
 import {
   executionPlanGuideStyles,
@@ -49,7 +52,7 @@ import {
   renderExecutionPlanTabContent,
 } from './execution-plan-lazy-tabs.js';
 import {
-  AFK_MODE_STORAGE_KEY,
+  afkGoalBarHash,
   DEFAULT_EXECUTION_PLAN_TAB,
   EXECUTION_PLAN_TABS,
   type ExecutionPlanTab,
@@ -59,28 +62,17 @@ import {
   isExecutionPlanTab,
   isLiveWorkGraphStatus,
   parkedCategoryLabel,
-  parseAfkModePreference,
   resolveEffectiveWorkGraphProject,
   resolvePlanTabFromParams,
   restoreTriggerLabel,
-  serializeAfkModePreference,
 } from './execution-plan-model.js';
 import { executionPlanStyles } from './execution-plan-styles.js';
-
-function readStoredAfkMode(): boolean {
-  return parseAfkModePreference(safeLsGet(AFK_MODE_STORAGE_KEY));
-}
-
-function writeStoredAfkMode(enabled: boolean): void {
-  safeLsSet(AFK_MODE_STORAGE_KEY, serializeAfkModePreference(enabled));
-}
 
 @customElement('execution-plan-panel')
 export class ExecutionPlanPanel extends LitElement {
   @property({ type: String }) initialTab: ExecutionPlanTab = DEFAULT_EXECUTION_PLAN_TAB;
 
   @state() private _activeTab: ExecutionPlanTab = DEFAULT_EXECUTION_PLAN_TAB;
-  @state() private _afkMode = readStoredAfkMode();
   @state() private _guideOpen = false;
   @state() private _digestCollapsed = false;
   @state() private _digestDismissed = false;
@@ -90,6 +82,8 @@ export class ExecutionPlanPanel extends LitElement {
   @state() private _graphs: WorkGraphProjection[] = [];
   @state() private _globalFilters: GlobalFilters = { projects: [], machines: [] };
   @state() private _localGraphProject = '';
+  /** Graph focused in the `#plan` URL; its gateway goal decides AFK. */
+  @state() private _focusedGraphId = '';
   @state() private _busyKey = '';
   @state() private _actionMessage = '';
   @state() private _actionError = '';
@@ -147,6 +141,7 @@ export class ExecutionPlanPanel extends LitElement {
     if (route === 'plan') {
       this._activeTab = resolvePlanTabFromParams(params, this.initialTab);
       this._localGraphProject = params.get(WORK_GRAPH_PROJECT_PARAM)?.trim() ?? '';
+      this._focusedGraphId = params.get(WORK_GRAPH_GRAPH_PARAM)?.trim() ?? '';
     }
   }
 
@@ -172,11 +167,6 @@ export class ExecutionPlanPanel extends LitElement {
       next.set('tab', tab);
     }
     navigateHash(buildHash('plan', next), route === 'plan' ? 'replace' : 'push');
-  }
-
-  private _toggleAfkMode(): void {
-    this._afkMode = !this._afkMode;
-    writeStoredAfkMode(this._afkMode);
   }
 
   private _toggleGuide(): void {
@@ -249,6 +239,7 @@ export class ExecutionPlanPanel extends LitElement {
     summary: SlotMultiplexerSummary,
     activePlansCount: number,
     totalPlansCount: number,
+    afkGraph: WorkGraphProjection | undefined,
   ) {
     return html`
       <section class="strip" data-testid="plan-slot-multiplexer-strip">
@@ -302,24 +293,27 @@ export class ExecutionPlanPanel extends LitElement {
             >
               ${planGuideToggleLabel(this._guideOpen)}
             </button>
-            <button
-              type="button"
+            <a
               class="afk-toggle"
-              data-testid="plan-afk-mode-toggle"
-              aria-pressed=${this._afkMode ? 'true' : 'false'}
-              @click=${this._toggleAfkMode}
+              data-testid="plan-afk-mode-status"
+              data-active=${afkGraph ? 'true' : 'false'}
+              href=${afkGoalBarHash(afkGraph?.graph.id ?? this._focusedGraphId)}
+              title="AFK follows the gateway goal on a work graph. Configure, activate or pause it from the graph's goal bar."
             >
-              <span>AFK Mode: ${this._afkMode ? 'ON' : 'OFF'}</span>
-            </button>
+              <span>AFK goal: ${afkGraph ? 'ON' : 'OFF'}</span>
+            </a>
           </div>
         </div>
 
-        ${this._afkMode
+        ${afkGraph
           ? html`<div class="afk-hint" data-testid="plan-afk-mode-hint">
-              Auto-park ${AFK_MODE_DEFAULTS.waitPolicy} · onFailure: ${AFK_MODE_DEFAULTS.onFailure}
-              · off-slot reviews
+              ${afkGraph.graph.title}: auto-park ${AFK_MODE_DEFAULTS.waitPolicy} · onFailure:
+              ${afkGraph.graph.executionPolicy?.onFailure ?? AFK_MODE_DEFAULTS.onFailure} · off-slot
+              reviews
             </div>`
-          : nothing}
+          : html`<div class="afk-hint" data-testid="plan-afk-mode-hint-off">
+              No active AFK goal. Set caps and activate one from a graph's goal bar.
+            </div>`}
       </section>
     `;
   }
@@ -595,6 +589,7 @@ export class ExecutionPlanPanel extends LitElement {
     });
     const summary = buildSlotMultiplexerSummary(filtered);
     const digest = buildAfkDigest({ runs: filtered.runs });
+    const afkGraph = resolveActiveAfkGoalGraph(this._graphs, this._focusedGraphId);
     const effectiveLocalProject = resolveEffectiveWorkGraphProject(
       this._globalFilters.projects,
       this._localGraphProject,
@@ -610,7 +605,7 @@ export class ExecutionPlanPanel extends LitElement {
 
     return html`
       <div class="plan-shell" data-testid="execution-plan-panel">
-        ${this._renderMultiplexerStrip(summary, activePlansCount, scopedGraphs.length)}
+        ${this._renderMultiplexerStrip(summary, activePlansCount, scopedGraphs.length, afkGraph)}
         ${renderExecutionPlanGuide({
           open: this._guideOpen,
           onClose: () => {
@@ -652,7 +647,7 @@ export class ExecutionPlanPanel extends LitElement {
 
         ${renderExecutionPlanTabContent(
           this._activeTab,
-          this._afkMode,
+          Boolean(afkGraph),
           this._renderQueueMultiplexer(summary),
         )}
       </div>

@@ -47,6 +47,23 @@ import { copilotLiveStatusPill } from './copilot-status';
 
 const runtimeQuery = resourceQuery<CopilotStatusResult>(Methods.COPILOT_STATUS, {});
 
+/** One-line summary of shares waiting for Co-Pilot, or why they could not be attached. */
+function pendingShareSummaryText(queued: ReturnType<typeof peekCopilotShares>): string {
+  if (queued.length === 0) return '';
+  const fileCount = queued.reduce((sum, entry) => sum + entry.files.length, 0);
+  const hasText = queued.some((entry) => Boolean(entry.text?.trim()));
+  const parts: string[] = [];
+  if (fileCount > 0) parts.push(`${fileCount} ${fileCount === 1 ? 'file' : 'files'}`);
+  if (hasText) parts.push('text');
+  if (parts.length > 0) {
+    return `Shared ${parts.join(' and ')} ready once Co-Pilot is running.`;
+  }
+  const rejectedReason = queued.find((entry) => entry.skippedReason)?.skippedReason;
+  if (rejectedReason) return rejectedReason;
+  const skippedTotal = queued.reduce((sum, entry) => sum + (entry.skippedCount ?? 0), 0);
+  return skippedTotal > 0 ? `${skippedTotal} shared file(s) could not be attached.` : '';
+}
+
 export function useCopilotController(enabled = true) {
   // Connected, or within a short reconnect: the saved status renders and acts silently.
   const connected = useHeldConnection();
@@ -140,6 +157,11 @@ export function useCopilotController(enabled = true) {
       void configure(buildUnavailablePolicyParams(runtime, policy)),
     [configure, runtime],
   );
+  const savePersona = useCallback(
+    (update: Pick<CopilotConfigureParams, 'displayName' | 'pinnedSkills'>) =>
+      void configure(update),
+    [configure],
+  );
   const toggleControls = useCallback(() => {
     setControlsOpen((open) => !open);
   }, []);
@@ -193,20 +215,7 @@ export function useCopilotController(enabled = true) {
 
   const pendingShareSummary = useMemo(() => {
     void shareQueueVersion;
-    const queued = peekCopilotShares(authorityEpoch);
-    if (queued.length === 0) return '';
-    const fileCount = queued.reduce((sum, entry) => sum + entry.files.length, 0);
-    const hasText = queued.some((entry) => Boolean(entry.text?.trim()));
-    const parts: string[] = [];
-    if (fileCount > 0) parts.push(`${fileCount} ${fileCount === 1 ? 'file' : 'files'}`);
-    if (hasText) parts.push('text');
-    if (parts.length > 0) {
-      return `Shared ${parts.join(' and ')} ready once Co-Pilot is running.`;
-    }
-    const rejectedReason = queued.find((entry) => entry.skippedReason)?.skippedReason;
-    if (rejectedReason) return rejectedReason;
-    const skippedTotal = queued.reduce((sum, entry) => sum + (entry.skippedCount ?? 0), 0);
-    return skippedTotal > 0 ? `${skippedTotal} shared file(s) could not be attached.` : '';
+    return pendingShareSummaryText(peekCopilotShares(authorityEpoch));
   }, [authorityEpoch, shareQueueVersion]);
 
   const saved = savedForDisplay(state, connected);
@@ -255,6 +264,7 @@ export function useCopilotController(enabled = true) {
       applyLocalSparksPreset,
       setSafetyTier,
       setUnavailablePolicy,
+      savePersona,
     },
   };
 }

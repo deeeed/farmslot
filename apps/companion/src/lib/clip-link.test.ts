@@ -172,6 +172,23 @@ test('resolves Command Center view hash deep links including snapshot pins, sele
       subtitle: 'Farmslot · Session sess-1',
     },
   );
+  // A copied Live Plan link keeps the registered `livePlan` panel state through link intake.
+  assert.deepEqual(
+    resolveClipLink('farmslot://view/#native?sessionId=sess-1&executionNodeId=local&livePlan=open'),
+    {
+      kind: 'in-app',
+      href: 'farmslot://view/#native?sessionId=sess-1&executionNodeId=local&livePlan=open',
+      target: {
+        kind: 'route',
+        route: {
+          pathname: '/native',
+          params: { sessionId: 'sess-1', executionNodeId: 'local', livePlan: 'open' },
+        },
+      },
+      label: 'Open in app',
+      subtitle: 'Farmslot · Session sess-1',
+    },
+  );
 
   // Reviewer terminal hash links keep run + contextId instead of opening the Sessions picker.
   assert.deepEqual(

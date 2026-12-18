@@ -1,0 +1,1 @@
+- Chat (`#native` and the Co-Pilot drawer) shows an amber/red banner when a session's context, journal size, spend or age crosses its warning line, with **Compact now**, **Hand over to fresh session** (prefills a handover brief) and dismiss-for-turn; critical warnings cannot be dismissed.

@@ -24,6 +24,7 @@ import { createAppUpdater, validateReleaseUrl } from './app-updater.mjs';
 import { formatBuildLabel, readBuildInfo, shortCommitSha } from './build-info.mjs';
 import { createConnectionStore, validateConnection } from './connection.mjs';
 import { routeFromDeepLink } from './deep-links.mjs';
+import { attachHistoryNavigation, buildHistoryMenuItem } from './navigation-history.mjs';
 import {
   attentionBadge,
   attentionLabel,
@@ -697,6 +698,7 @@ function updateApplicationMenu() {
           { role: 'togglefullscreen' },
         ],
       },
+      buildHistoryMenuItem(() => BrowserWindow.getFocusedWindow() ?? window),
       { role: 'windowMenu' },
     ]),
   );
@@ -908,6 +910,7 @@ async function createWindow() {
   window.on('closed', () => {
     window = null;
   });
+  attachHistoryNavigation(window, () => Menu.getApplicationMenu());
   window.once('ready-to-show', () => window?.show());
   if (connection) await loadUi(pendingRoute ?? preferences.route);
   else await window.loadURL(`${server.origin}/settings`);

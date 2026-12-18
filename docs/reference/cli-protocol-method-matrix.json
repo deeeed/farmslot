@@ -1669,10 +1669,7 @@
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
     },
-    "workGraph.activate": {
-      "surface": "typed-command",
-      "command": "farmslot graph activate"
-    },
+    "workGraph.activate": { "surface": "typed-command", "command": "farmslot graph activate" },
     "workGraph.addEdge": {
       "surface": "typed-command",
       "command": "farmslot graph add-edge"
@@ -1685,6 +1682,7 @@
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
     },
+    "workGraph.archive": { "surface": "typed-command", "command": "farmslot graph archive" },
     "workGraph.attachRun": {
       "surface": "typed-command",
       "command": "farmslot graph attach-run"
@@ -1693,10 +1691,13 @@
       "surface": "typed-command",
       "command": "farmslot graph create"
     },
+    "workGraph.delete": { "surface": "typed-command", "command": "farmslot graph delete" },
     "workGraph.gateResolve": {
       "surface": "typed-command",
       "command": "farmslot graph gate-resolve"
     },
+    "workGraph.goal.activate": { "surface": "rpc-only", "note": "Operator AFK goal approval." },
+    "workGraph.goal.configure": { "surface": "rpc-only", "note": "Save AFK goal caps as a draft." },
     "workGraph.get": {
       "surface": "typed-command",
       "command": "farmslot graph show"

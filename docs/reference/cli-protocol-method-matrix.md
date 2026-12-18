@@ -713,6 +713,10 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `workGraph.gateResolve`       | typed-command | `farmslot graph gate-resolve` |     |                                                                                                |
 | `workGraph.schedulerTick`     | typed-command | `farmslot graph tick`         |     |                                                                                                |
 | `workGraph.proposeStackSplit` | rpc-only      |                               |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
+| `workGraph.goal.configure`    | rpc-only      |                               |     | Save AFK goal caps as a draft.                                                                 |
+| `workGraph.goal.activate`     | rpc-only      |                               |     | Operator AFK goal approval.                                                                    |
+| `workGraph.archive`           | typed-command | `farmslot graph archive`      |     |                                                                                                |
+| `workGraph.delete`            | typed-command | `farmslot graph delete`       |     |                                                                                                |
 
 ## workspace.\*
 

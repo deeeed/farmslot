@@ -6,6 +6,7 @@ export * from './chat.js';
 export * from './clip.js';
 export * from './config.js';
 export * from './copilot.js';
+export * from './copilot-persona.js';
 export * from './copilot-runtime.js';
 export * from './decisions.js';
 export * from './diagnostics.js';

@@ -1043,3 +1043,31 @@ test('URL bindings persist nativeDiffScope/nativeBaseRef and uncached scope swit
     ['newer.ts'],
   );
 });
+
+test('workspace markdown preview delegates rendered view to shared markdown-document-preview and raw view to pierre-file-view', async (t) => {
+  const DOMPurify = (await import('dompurify')).default;
+  const previousSanitize = DOMPurify.sanitize;
+  Reflect.set(DOMPurify, 'sanitize', (value: string) => value);
+  t.after(() => {
+    Reflect.set(DOMPurify, 'sanitize', previousSanitize);
+  });
+
+  const view = makeWorkspace(async () => ({ files: [] }));
+  Object.assign(view, {
+    tab: 'files',
+    selected: 'docs/NOTES.md',
+    display: 'source',
+    markdownView: 'rendered',
+    source: { path: 'docs/NOTES.md', content: '# Guide\n' },
+  });
+
+  const renderedHtml = litText(view.render());
+  assert.match(renderedHtml, /class="md-doc-body md-doc-rendered"/);
+  assert.match(renderedHtml, /data-testid="workspace-markdown"/);
+  assert.doesNotMatch(renderedHtml, /<pierre-file-view/);
+
+  Object.assign(view, { markdownView: 'raw' });
+  const rawHtml = litText(view.render());
+  assert.match(rawHtml, /<pierre-file-view/);
+  assert.doesNotMatch(rawHtml, /data-testid="workspace-markdown"/);
+});

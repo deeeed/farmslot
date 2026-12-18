@@ -64,6 +64,9 @@ mock.module('react-native-reanimated', {
   },
 });
 
+mock.module('../../../components/view-state', {
+  namedExports: { useViewChoice: () => ['closed', () => {}] },
+});
 mock.module('../../../lib/haptics', {
   namedExports: {
     triggerSelectionHaptic: () => undefined,

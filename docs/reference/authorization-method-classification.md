@@ -422,10 +422,14 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `workGraph.addEdge`                     | admin                |                                                                                    |
 | `workGraph.addNode`                     | admin                |                                                                                    |
 | `workGraph.addNodesBatch`               | admin                |                                                                                    |
+| `workGraph.archive`                     | admin                |                                                                                    |
 | `workGraph.attachRun`                   | admin                |                                                                                    |
 | `workGraph.create`                      | admin                |                                                                                    |
+| `workGraph.delete`                      | admin                |                                                                                    |
 | `workGraph.gateResolve`                 | admin                |                                                                                    |
 | `workGraph.get`                         | operator             |                                                                                    |
+| `workGraph.goal.activate`               | admin                |                                                                                    |
+| `workGraph.goal.configure`              | admin                |                                                                                    |
 | `workGraph.list`                        | operator             |                                                                                    |
 | `workGraph.pause`                       | admin                |                                                                                    |
 | `workGraph.proposeStackSplit`           | admin                |                                                                                    |

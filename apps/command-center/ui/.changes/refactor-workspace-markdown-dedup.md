@@ -1,0 +1,2 @@
+- Deduplicate Workspace markdown document rendering and styles onto the shared `markdown-document-preview` helper so `#native` Workspace previews share formatted typography and code-block Copy/Wrap actions with `#drops`, while preserving code-block Wrap state across syntax-highlight updates.
+- Export `MAX_PREVIEW_BYTES` from `artifact-response.ts` and reuse it across `#drops` markdown preview sizing and preview tests instead of duplicating numeric byte limits.
