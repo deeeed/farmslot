@@ -35,6 +35,11 @@ import {
   releaseSlot,
 } from './registry/release.js';
 import {
+  drainQueuedClaims,
+  type RetryCleanParams,
+  retryCleanSharedDevice,
+} from './registry/shared-device-admin.js';
+import {
   assertRunReleased,
   getCapabilityStatus,
   listCapabilities,
@@ -229,5 +234,15 @@ export class RuntimeCapabilityRegistry {
 
   async recover(slotIds?: string[]): Promise<void> {
     return recoverCapabilities(this.ctx, slotIds);
+  }
+
+  /** ADR-080 B5.3 `retry-clean` on a quarantined shared device. */
+  async retryCleanSharedDevice(params: RetryCleanParams): Promise<'clean' | 'quarantined'> {
+    return retryCleanSharedDevice(this.ctx, params);
+  }
+
+  /** ADR-080 drain trigger for a config reload. */
+  async drainQueuedClaims(): Promise<void> {
+    return drainQueuedClaims(this.ctx);
   }
 }

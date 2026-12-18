@@ -62,6 +62,8 @@ import {
   runtimeCapabilityRelease,
   runtimeCapabilityStatus,
 } from '../runtime-capabilities/registry-handle.js';
+import { withSharedDevice } from '../runtime-capabilities/shared-devices/catalog.js';
+import { gatewaySharedDeviceOptions } from '../runtime-capabilities/shared-devices/gateway-runtime.js';
 import { RuntimeCapabilityStore } from '../runtime-capabilities/store.js';
 
 import { resourceHealth, resourceHostPressure } from './resource.js';
@@ -263,19 +265,16 @@ async function catalogForSlot(slotId: string): Promise<RuntimeCapabilityCatalogC
       };
     })
     .sort((a, b) => a.id.localeCompare(b.id));
-  return {
+  return withSharedDevice(slotVars, projectVars.projectJson, {
     slotId,
     project: slotVars.projectName,
     ...(projectVars.projectJson.recipe?.recordingCapability
       ? { recordingCapability: projectVars.projectJson.recipe.recordingCapability }
       : {}),
-    // Stamped onto every lease this slot takes, so a `machine`-scoped claim can
-    // be arbitrated later from the lease snapshot alone rather than by
-    // re-reading a foreign slot's config mid-acquire.
-    machine: slotVars.machine,
+    machine: slotVars.machine, // stamped on leases so `machine` claims arbitrate from snapshots
     capabilities,
     ...(configured?.posture ? { posture: structuredClone(configured.posture) } : {}),
-  };
+  });
 }
 
 /**
@@ -590,6 +589,7 @@ const registry = new RuntimeCapabilityRegistry({
   checkProviderCleanup,
   providerProcessesGone,
   runAction: runProviderAction,
+  sharedDevices: gatewaySharedDeviceOptions(), // ADR-080 Part B window engine
   assertTargetAvailable: assertDeviceTargetAvailable,
   pressureFor,
   familyForRun: (ownerRunId) => getRun(ownerRunId)?.familyId,

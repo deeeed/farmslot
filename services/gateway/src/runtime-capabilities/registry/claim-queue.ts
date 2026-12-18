@@ -11,7 +11,7 @@ import { sameCapabilityParameters } from '../parameters.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
 import { heldScopedLeases } from './acquire-hold-and-wait.js';
-import { drainFreedClaims, releaseWaitingLease } from './claim-drain.js';
+import { drainClaimIds, drainFreedClaims, releaseWaitingLease } from './claim-drain.js';
 import { canQueueBehind, findClaimConflict } from './claims.js';
 import type { RegistryContext } from './core.js';
 import { createLease, InvalidRecordingClaimError } from './lease-factory.js';
@@ -325,6 +325,9 @@ export async function abandonClaimWaits(
     // the first of two claims freed it, the drain found this same run at the
     // head of that claim's queue, announced a grant, and the completion booted
     // the provider for the rerun that had just given up.
+    const cancelled = waiting.flatMap((lease) =>
+      lease.wait?.kind === 'scoped-claim' && !isClaimReservation(lease) ? [lease.wait.claimId] : [],
+    );
     const freed: RuntimeCapabilityLease[] = [];
     for (const lease of waiting) {
       const claimLabel =
@@ -343,6 +346,9 @@ export async function abandonClaimWaits(
     // call and would otherwise be promoted by the very release that says it
     // has stopped waiting.
     drainFreedClaims(ctx, snapshot, freed, undefined, { skipOwnerRunId: ownerRunId });
+    // ADR-080 drain trigger: a cancelled queue place frees nothing, yet it can
+    // unblock the waiters behind it. Re-checking a held claim grants nothing.
+    drainClaimIds(ctx, snapshot, cancelled, { skipOwnerRunId: ownerRunId });
     await ctx.persist(snapshot);
     return waiting.map((lease) => structuredClone(lease));
   });

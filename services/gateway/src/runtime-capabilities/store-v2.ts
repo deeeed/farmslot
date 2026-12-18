@@ -110,26 +110,6 @@ export function decodeV2Records(version: number, candidate: SnapshotLike): strin
   return null;
 }
 
-/**
- * Adopt every live lease of a version-1 store as `legacy-unattributed`.
- *
- * A distinct authority KIND, not a principal id, so no current or future
- * principal (including one literally named `legacy`) can ever match it. The
- * run engine keeps acting for the run owner; only an admin can act on it out of
- * band.
- */
-export function adoptLegacyAuthority(
-  leases: RuntimeCapabilityLease[],
-  adoptedAt: string,
-  isLive: (lease: RuntimeCapabilityLease) => boolean,
-): RuntimeCapabilityLease[] {
-  return leases.map((lease) =>
-    lease.authority || !isLive(lease)
-      ? lease
-      : { ...lease, authority: { kind: 'legacy-unattributed', adoptedAt } },
-  );
-}
-
 /** Keep only what safety still needs: open windows, the latest handoff per device, every epoch. */
 export function compactV2Records(
   records: RuntimeCapabilityStoreV2Records,
@@ -149,28 +129,4 @@ export function compactV2Records(
     ...(handoffs.length ? { handoffs } : {}),
     ...(Object.keys(epochs).length ? { deviceEpochs: { ...epochs } } : {}),
   };
-}
-
-export type DowngradeResult<T> = { ok: true; snapshot: T } | { ok: false; blocking: string[] };
-
-/**
- * `doctor capability-store --downgrade`: rewrite version 1 only when nothing a
- * version-1 gateway would forget is still live. There is no force flag.
- */
-export function downgradeBlockers(snapshot: SnapshotLike): string[] {
-  const blocking: string[] = [];
-  for (const window of snapshot.windows ?? []) {
-    if (window.state !== 'closed') blocking.push(`window ${window.id} is ${window.state}`);
-  }
-  for (const handoff of snapshot.handoffs ?? []) {
-    if (handoff.state !== 'clean') {
-      blocking.push(`handoff ${handoff.id} on ${handoff.physicalId} is ${handoff.state}`);
-    }
-  }
-  for (const lease of snapshot.leases) {
-    if (lease.authority?.kind === 'principal' && lease.state !== 'released') {
-      blocking.push(`lease ${lease.id} carries principal authority`);
-    }
-  }
-  return blocking;
 }

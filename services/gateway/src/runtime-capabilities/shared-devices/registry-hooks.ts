@@ -36,7 +36,7 @@ export interface SharedDeviceCatalogBinding {
 /** Gateway services the window engine needs; absent means sharing fails closed. */
 export interface SharedDeviceRegistryOptions {
   adapter: SharedDeviceHostAdapter;
-  slotEpochFor: (slotId: string) => number;
+  slotEpochFor: (slotId: string) => number | Promise<number>;
   authorityForRun: (runId: string, now: string) => RuntimeCapabilityLeaseAuthority;
   isRunParking?: (runId: string) => boolean;
 }
@@ -103,7 +103,7 @@ export async function admitSharedDevice(
       id: ctx.windowId(),
       owner: lease.owner,
       slotId: lease.slotId,
-      slotEpoch: options.slotEpochFor(lease.slotId),
+      slotEpoch: await options.slotEpochFor(lease.slotId),
       device: binding.device,
       authority: options.authorityForRun(lease.owner.runId, now),
       leaseId: lease.id,
