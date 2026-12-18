@@ -48,6 +48,14 @@ Reuse the project's real runtime interfaces: process commands for headless proje
 
 Use a parameterized recipe instead of adding near-duplicates. Add teardown only when the recipe mutates state.
 
+### Command node helper paths
+
+A `command` node's helper path must be a static path relative to the target; tokens ending in `.ts/.js/.sh` are preflighted as files before execution.
+
+- Write static relative paths (for example `scripts/check.sh`) instead of shell expansions such as `$(git rev-parse --show-toplevel)/scripts/check.sh` or `${REPO}/probe.js`.
+- Do not pass git object specs ending in script extensions (for example `git show HEAD:packages/core/src/index.ts`); tokens ending in `.ts`, `.js`, `.mjs`, `.cjs`, `.sh`, or `.py` are checked as regular files relative to the target root.
+- Pass target-root-relative paths rather than package-relative paths that assume a nested working directory.
+
 ## 5. Verify the contract
 
 Validate:

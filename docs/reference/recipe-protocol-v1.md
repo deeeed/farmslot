@@ -35,8 +35,6 @@ implemented in [#969](https://github.com/deeeed/farmslot/pull/969).
 
 Required root fields are `$schema` and `workflow`. Optional root fields are `title`, `description`, `paramsSchema`, and `proofTargets`. Unknown fields are errors.
 
-For `command` nodes, a command node's helper path must be a static path relative to the target; tokens ending in `.ts/.js/.sh` are preflighted as files before execution. Avoid shell-interpolated helper paths (`$(...)`), git object specs ending in script extensions (`git show <ref>:<path>`), and package-relative paths that do not resolve from the target root.
-
 ## Workflow
 
 `workflow` contains:
