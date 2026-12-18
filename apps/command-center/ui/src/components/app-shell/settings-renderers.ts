@@ -1,0 +1,89 @@
+import { html, type TemplateResult } from 'lit';
+
+import { colors } from '../../styles/theme-tokens.js';
+import { renderLazyView } from '../shared/lazy-view-renderer.js';
+
+import { shellLazyPanels } from './lazy-panels.js';
+import type { AppShellHost } from './types.js';
+
+export type SettingsTab = 'general' | 'interface' | 'doctor';
+
+/** `#config/interface` → Interface & Toolbar, `#doctor` → Doctor, other `#config…` → General. */
+export function settingsTabForRoute(
+  host: Pick<AppShellHost, 'route' | 'configParam'>,
+): SettingsTab {
+  if (host.route === 'doctor') return 'doctor';
+  return host.configParam === 'interface' ? 'interface' : 'general';
+}
+
+const SETTINGS_TABS: readonly { tab: SettingsTab; label: string; href: string }[] = [
+  { tab: 'general', label: 'General', href: '#config' },
+  { tab: 'interface', label: 'Interface & Toolbar', href: '#config/interface' },
+  { tab: 'doctor', label: 'Doctor', href: '#doctor' },
+];
+
+const settingsStyles = html`<style>
+  farm-app .fa-settings {
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+  }
+  farm-app .fa-settings-tabs {
+    display: flex;
+    gap: 4px;
+    padding: 8px 16px 0;
+    border-bottom: 1px solid ${colors.bgCardHover};
+  }
+  farm-app .fa-settings-tabs a {
+    padding: 6px 12px;
+    border: 1px solid transparent;
+    border-bottom: none;
+    border-radius: 6px 6px 0 0;
+    color: ${colors.textMuted};
+    text-decoration: none;
+    font-size: 12px;
+  }
+  farm-app .fa-settings-tabs a[aria-current='page'] {
+    color: ${colors.textPrimary};
+    background: ${colors.bgCard};
+    border-color: ${colors.bgCardHover};
+  }
+</style>`;
+
+function renderSettingsTabContent(host: AppShellHost, tab: SettingsTab): TemplateResult {
+  if (tab === 'doctor') {
+    return renderLazyView(shellLazyPanels, 'doctor', () => html`<gateway-doctor></gateway-doctor>`);
+  }
+  if (tab === 'interface') {
+    return renderLazyView(
+      shellLazyPanels,
+      'settings-interface',
+      () => html`<interface-toolbar-settings></interface-toolbar-settings>`,
+    );
+  }
+  return renderLazyView(
+    shellLazyPanels,
+    'config',
+    () => html`<config-panel .initialPath=${host.configParam}></config-panel>`,
+  );
+}
+
+/** Settings shell: one tab strip over General (config), Interface & Toolbar, and Doctor. */
+export function renderSettingsRoute(host: AppShellHost): TemplateResult {
+  const active = settingsTabForRoute(host);
+  return html`${settingsStyles}
+    <div class="fa-settings" data-testid="settings-shell" data-settings-tab=${active}>
+      <nav class="fa-settings-tabs" aria-label="Settings sections">
+        ${SETTINGS_TABS.map(
+          ({ tab, label, href }) =>
+            html`<a
+              href=${href}
+              data-testid=${`settings-tab-${tab}`}
+              aria-current=${tab === active ? 'page' : 'false'}
+              >${label}</a
+            >`,
+        )}
+      </nav>
+      ${renderSettingsTabContent(host, active)}
+    </div>`;
+}

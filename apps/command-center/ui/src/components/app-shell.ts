@@ -41,10 +41,12 @@ import { getFeatureFlags } from '../utils/feature-flags.js';
 import { publishUpdateNotice } from '../utils/notification-tray.js';
 import type { PinnedWorkspacePreference } from '../utils/pinned-slots.js';
 import { resourcePresentationChanged } from '../utils/resource-presentation.js';
+import { UiDensityController } from '../utils/ui-density.js';
 import type { UiUpdatePoller } from '../utils/ui-update-check.js';
 import type { NavigationLinkState } from '../utils/url-state.js';
 import { browserViewState, viewBinding, ViewStateBindings } from '../utils/view-state.js';
 
+import { routeShowsGlobalFilters, shellActivityForHost } from './app-shell/activity-bar.js';
 import {
   renderAuthScreen,
   renderNativeWorkspace,
@@ -133,6 +135,7 @@ export class FarmApp extends LitElement implements AppShellHost {
   @state() whatsNewOpen = false;
   @state() commandPaletteOpen = false;
   @state() copilotOverlayOpen = false;
+  @state() quickActionsOpen = false;
   @state() copilotOverlayIncludeContext = true;
   @state() copilotOverlayCopyState: 'idle' | 'copied' | 'failed' = 'idle';
   copilotOverlayCopyTimer?: ReturnType<typeof setTimeout>;
@@ -259,6 +262,8 @@ export class FarmApp extends LitElement implements AppShellHost {
   private sidebarResizeStartX = 0;
   private sidebarResizeStartWidth = DEFAULT_SIDEBAR_WIDTH;
   readonly navigationLinks = new WeakMap<HTMLAnchorElement, NavigationLinkState>();
+  /** Re-renders the sidebar shortcuts and launcher when Interface & Toolbar choices change. */
+  readonly uiDensity = new UiDensityController(this);
 
   constructor() {
     super();
@@ -384,7 +389,7 @@ export class FarmApp extends LitElement implements AppShellHost {
           ><div slot="update">${renderUpdateBanner(this)}</div></farm-notification-tray
         >
         <fleet-summary-bar
-          .summary=${this.summary}
+          .activity=${shellActivityForHost(this)}
           .connection=${this.connection}
           .hydrated=${this.hydrated}
           .quota=${this.githubQuota}
@@ -406,7 +411,9 @@ export class FarmApp extends LitElement implements AppShellHost {
             mode="header"
           ></file-transfer-progress-banner>
         </fleet-summary-bar>
-        <global-filter-bar .slots=${this.fleetSlots}> </global-filter-bar>
+        ${routeShowsGlobalFilters(this.route)
+          ? html`<global-filter-bar .slots=${this.fleetSlots}></global-filter-bar>`
+          : nothing}
         ${this.renderMainContent()}
       </div>
 

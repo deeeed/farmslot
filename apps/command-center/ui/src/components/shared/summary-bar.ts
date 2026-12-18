@@ -1,22 +1,57 @@
-import { css, html, LitElement, unsafeCSS } from 'lit';
-import { customElement, property } from 'lit/decorators.js';
+import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
+import { customElement, property, state } from 'lit/decorators.js';
 
-import type { FleetSummary, GitHubRateLimitPayload } from '@farmslot/protocol';
+import type { GitHubRateLimitPayload } from '@farmslot/protocol';
 
 import './copy-view-link.js';
 
-import { isDesktopClient } from '../../desktop-connection.js';
 import type { ConnectionState } from '../../gateway-client.js';
 import { colors, fonts, layout, spacing } from '../../styles/theme-tokens.js';
 
+import {
+  gatewayHostLabel,
+  type GitHubQuotaView,
+  githubQuotaView,
+  type ShellActivityCounts,
+} from './summary-bar-model.js';
+
+const EMPTY_ACTIVITY: ShellActivityCounts = {
+  sessionsRunning: 0,
+  sessionsWaiting: 0,
+  runsActive: 0,
+  runsGated: 0,
+  needsYou: 0,
+};
+
 @customElement('fleet-summary-bar')
 export class FleetSummaryBar extends LitElement {
-  @property({ type: Object }) summary: FleetSummary | null = null;
+  @property({ attribute: false }) activity: ShellActivityCounts = EMPTY_ACTIVITY;
   @property() connection: ConnectionState = 'disconnected';
   @property({ type: Boolean }) hydrated = true;
   @property({ type: Object }) quota: GitHubRateLimitPayload | null = null;
   @property() gatewayUrl = '';
   @property() authMode: 'token' | 'password' | 'none' = 'none';
+  @state() private detailsOpen = false;
+
+  private readonly onDocumentPointerDown = (event: PointerEvent) => {
+    if (this.detailsOpen && !event.composedPath().includes(this)) this.detailsOpen = false;
+  };
+
+  private readonly onDocumentKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && this.detailsOpen) this.detailsOpen = false;
+  };
+
+  connectedCallback() {
+    super.connectedCallback();
+    document.addEventListener('pointerdown', this.onDocumentPointerDown);
+    document.addEventListener('keydown', this.onDocumentKeyDown);
+  }
+
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    document.removeEventListener('pointerdown', this.onDocumentPointerDown);
+    document.removeEventListener('keydown', this.onDocumentKeyDown);
+  }
 
   static styles = css`
     :host {
@@ -32,19 +67,87 @@ export class FleetSummaryBar extends LitElement {
       gap: ${unsafeCSS(spacing.lg)};
       flex-shrink: 0;
     }
-    .stat {
+    .pills {
       display: flex;
       align-items: center;
-      gap: 4px;
+      gap: ${unsafeCSS(spacing.sm)};
+      min-width: 0;
+      overflow: hidden;
     }
-    .stat .count {
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 9px;
+      border: 1px solid ${unsafeCSS(colors.bgCardHover)};
+      border-radius: 999px;
+      color: ${unsafeCSS(colors.textSecondary)};
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .pill:hover {
+      background: ${unsafeCSS(colors.bgCard)};
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
+    .pill .count {
+      color: ${unsafeCSS(colors.textPrimary)};
       font-weight: 600;
     }
+    .pill-label {
+      color: ${unsafeCSS(colors.textMuted)};
+    }
+    .pill-sub.warn {
+      color: ${unsafeCSS(colors.statusWarn)};
+      font-weight: 600;
+    }
+    .pill.alert {
+      border-color: ${unsafeCSS(colors.statusFail)};
+      background: ${unsafeCSS(colors.statusFail)}22;
+    }
+    .pill.alert .count {
+      color: ${unsafeCSS(colors.statusFail)};
+    }
     .conn {
+      position: relative;
       min-width: 0;
       margin-left: auto;
       display: flex;
       align-items: center;
+      gap: 6px;
+    }
+    .details {
+      position: absolute;
+      top: calc(100% + 6px);
+      right: 0;
+      z-index: 50;
+      display: grid;
+      gap: 6px;
+      min-width: 320px;
+      max-width: 520px;
+      padding: 10px 12px;
+      background: ${unsafeCSS(colors.bgSurface)};
+      border: 1px solid ${unsafeCSS(colors.bgCardHover)};
+      border-radius: 8px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
+    .details code {
+      word-break: break-all;
+    }
+    .details .k {
+      display: inline-block;
+      width: 64px;
+      color: ${unsafeCSS(colors.textMuted)};
+    }
+    .details-action {
+      justify-self: start;
+      font: inherit;
+      color: ${unsafeCSS(colors.textPrimary)};
+      background: ${unsafeCSS(colors.bgCard)};
+      border: 1px solid ${unsafeCSS(colors.bgCardHover)};
+      border-radius: 6px;
+      padding: 4px 10px;
+      cursor: pointer;
     }
     .conn slot[name='transfers']::slotted(*) {
       min-width: 0;
@@ -76,7 +179,7 @@ export class FleetSummaryBar extends LitElement {
     .conn-meta {
       color: ${unsafeCSS(colors.textMuted)};
       font-size: ${unsafeCSS(fonts.sizeXs)};
-      max-width: 260px;
+      max-width: 180px;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
@@ -109,9 +212,6 @@ export class FleetSummaryBar extends LitElement {
         opacity: 0.4;
       }
     }
-    .sep {
-      color: ${unsafeCSS(colors.textMuted)};
-    }
     .quota {
       display: flex;
       align-items: center;
@@ -121,15 +221,12 @@ export class FleetSummaryBar extends LitElement {
       font-size: ${unsafeCSS(fonts.sizeXs)};
       cursor: default;
     }
-    .quota.ok {
-      color: ${unsafeCSS(colors.statusOk)};
-      background: ${unsafeCSS(colors.statusOk)}15;
-    }
     .quota.warn {
       color: ${unsafeCSS(colors.statusWarn)};
       background: ${unsafeCSS(colors.statusWarn)}25;
     }
-    .quota.crit {
+    .quota.crit,
+    .quota.error {
       color: ${unsafeCSS(colors.statusFail)};
       background: ${unsafeCSS(colors.statusFail)}25;
       font-weight: 600;
@@ -140,42 +237,56 @@ export class FleetSummaryBar extends LitElement {
   `;
 
   render() {
-    const s = this.summary;
+    const a = this.activity;
+    const quota = githubQuotaView(this.quota);
     return html`
-      <span class="stat">
-        <span class="count" style="color: ${colors.textPrimary}">${s?.total ?? '-'}</span> slots
-      </span>
-      <span class="sep">|</span>
-      <span class="stat">
-        <span class="count" style="color: ${colors.lifecycleBusy}">${s?.busy ?? 0}</span> busy
-      </span>
-      <span class="stat">
-        <span class="count" style="color: ${colors.lifecycleReady}">${s?.ready ?? 0}</span> ready
-      </span>
-      <span class="stat">
-        <span class="count" style="color: ${colors.lifecycleHeld}">${s?.held ?? 0}</span> held
-      </span>
-      <span class="stat">
-        <span class="count" style="color: ${colors.statusFail}">${s?.blocked ?? 0}</span> blocked
-      </span>
-      <span class="stat">
-        <span class="count" style="color: ${colors.lifecycleDisabled}">${s?.disabled ?? 0}</span>
-        disabled
-      </span>
-      ${this.renderQuota()}
+      <nav class="pills" aria-label="Activity">
+        <a class="pill" href="#sessions" data-testid="activity-pill-sessions">
+          <span class="pill-label">Sessions</span>
+          <span class="count">${a.sessionsRunning}</span> running
+          ${a.sessionsWaiting > 0
+            ? html`<span class="pill-sub warn" data-testid="activity-pill-sessions-waiting"
+                >${a.sessionsWaiting} waiting</span
+              >`
+            : nothing}
+        </a>
+        <a class="pill" href="#runs" data-testid="activity-pill-runs">
+          <span class="pill-label">Runs</span>
+          <span class="count">${a.runsActive}</span> active
+          ${a.runsGated > 0
+            ? html`<span class="pill-sub warn" data-testid="activity-pill-runs-gated"
+                >${a.runsGated} blocked/gate</span
+              >`
+            : nothing}
+        </a>
+        <a
+          class="pill ${a.needsYou > 0 ? 'alert' : ''}"
+          href="#inbox"
+          data-testid="activity-pill-needs-you"
+          title="Open decision gates and chat sessions waiting on you"
+        >
+          <span class="pill-label">Needs you</span>
+          <span class="count">${a.needsYou}</span>
+        </a>
+      </nav>
       <span class="conn">
+        ${quota?.warning ? this.renderQuotaChip(quota) : nothing}
         <slot name="ui-update"></slot>
         <slot name="transfers"></slot>
         <button
           class="conn-button"
-          title=${this.connectionTitle()}
-          @click=${() => this.dispatchEvent(new CustomEvent('connection-details'))}
+          data-testid="connection-host-pill"
+          aria-expanded=${this.detailsOpen ? 'true' : 'false'}
+          title=${`Gateway ${this.connStateLabel()} · ${this.gatewayUrl || 'no URL'}`}
+          @click=${() => {
+            this.detailsOpen = !this.detailsOpen;
+          }}
         >
           <span class="conn-dot ${this.connStateLabel()}"></span>
-          <span>${this.connStateLabel()}</span>
-          <span class="conn-meta">${this.connectionMeta()}</span>
+          <span class="conn-meta">${gatewayHostLabel(this.gatewayUrl)}</span>
         </button>
-        ${isDesktopClient() ? html`<copy-view-link></copy-view-link>` : ''}
+        <copy-view-link compact></copy-view-link>
+        ${this.detailsOpen ? this.renderDetails(quota) : nothing}
       </span>
     `;
   }
@@ -185,39 +296,50 @@ export class FleetSummaryBar extends LitElement {
     return this.connection;
   }
 
-  private connectionMeta(): string {
+  private quotaTitle(q: GitHubQuotaView): string {
+    if (q.warning === 'error') return 'GitHub quota observation reported no usable limit.';
+    const reset = q.expired
+      ? 'Reset time passed; waiting for the next GitHub response.'
+      : `Resets at ${new Date(q.resetAt).toLocaleTimeString()}.`;
+    return `Lowest remaining GitHub quota${q.buckets ? ` (${q.buckets})` : ''}: ${q.remaining}/${q.limit} ${q.resource}. ${reset}`;
+  }
+
+  private renderQuotaChip(q: GitHubQuotaView) {
+    return html`<span
+      class="quota ${q.warning}"
+      data-testid="github-quota-warning"
+      title=${this.quotaTitle(q)}
+    >
+      <span class="quota-label">gh ${q.resource}</span>
+      ${q.warning === 'error' ? 'error' : `${q.remaining}/${q.limit}`}
+    </span>`;
+  }
+
+  private renderDetails(quota: GitHubQuotaView | null) {
     const auth = this.authMode === 'none' ? 'no auth' : this.authMode;
-    if (!this.gatewayUrl) return auth;
-    return `${auth} · ${this.gatewayUrl}`;
-  }
-
-  private connectionTitle(): string {
-    return `Gateway ${this.connStateLabel()} · ${this.connectionMeta()} · click for connection and companion pairing`;
-  }
-
-  private renderQuota() {
-    if (!this.quota?.limit) return '';
-    const observations = this.quota.observations ?? [this.quota];
-    const live = observations.filter((item) => Date.parse(item.resetAt) > Date.now());
-    const q = live.reduce(
-      (lowest, item) => (item.percentUsed > lowest.percentUsed ? item : lowest),
-      live[0] ?? this.quota,
-    );
-    const pctRemaining = Math.max(0, 100 - q.percentUsed);
-    const severity = pctRemaining < 5 ? 'crit' : pctRemaining < 20 ? 'warn' : 'ok';
-    const resetMin = Math.max(0, Math.round((new Date(q.resetAt).getTime() - Date.now()) / 60000));
-    const expired = new Date(q.resetAt).getTime() <= Date.now();
-    const resource = q.resource === 'graphql' ? 'GraphQL' : q.resource === 'core' ? 'REST' : 'API';
-    const buckets = live
-      .map((item) => `${item.resource ?? 'API'}: ${item.remaining}/${item.limit}`)
-      .join('; ');
-    const title = `Lowest remaining quota observed by this gateway${buckets ? ` (${buckets})` : ''}. Last observed GitHub ${resource} quota: ${q.remaining}/${q.limit} remaining.${q.observedAt ? ` Observed at ${new Date(q.observedAt).toLocaleTimeString()}.` : ''} ${expired ? 'Reset time passed; waiting for the next GitHub response.' : `Resets in ${resetMin}m at ${new Date(q.resetAt).toLocaleTimeString()}.`}`;
-    return html`
-      <span class="quota ${expired ? 'ok' : severity}" title=${title}>
-        <span class="quota-label">gh ${resource}</span>
-        ${expired ? 'awaiting update' : `${q.remaining}/${q.limit}`}
-      </span>
-    `;
+    return html`<div class="details" role="dialog" data-testid="connection-details-popover">
+      <div><span class="k">Status</span>${this.connStateLabel()}</div>
+      <div><span class="k">URL</span><code>${this.gatewayUrl || 'not set'}</code></div>
+      <div><span class="k">Auth</span>${auth}</div>
+      <div>
+        <span class="k">GitHub</span>${quota
+          ? html`<span title=${this.quotaTitle(quota)}
+              >${quota.remaining}/${quota.limit} ${quota.resource}
+              (${Math.round(quota.pctRemaining)}% left)</span
+            >`
+          : 'no quota observed yet'}
+      </div>
+      <button
+        type="button"
+        class="details-action"
+        @click=${() => {
+          this.detailsOpen = false;
+          this.dispatchEvent(new CustomEvent('connection-details'));
+        }}
+      >
+        Connection &amp; companion pairing…
+      </button>
+    </div>`;
   }
 }
 

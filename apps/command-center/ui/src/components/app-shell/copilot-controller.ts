@@ -149,6 +149,7 @@ export async function focusCopilotOverlayTarget(host: AppShellHost): Promise<voi
 export function setCopilotOverlayOpen(host: AppShellHost, open: boolean): void {
   if (host.copilotOverlayOpen === open) return;
   host.copilotOverlayOpen = open;
+  if (open) host.quickActionsOpen = false;
   const ready = open
     ? Promise.all([
         shellLazyPanels.load('copilot-overlay-drawer'),

@@ -229,7 +229,7 @@ function resolveRouteIdentity(
 
     case 'config': {
       const configPath = input.configParam?.trim() || '';
-      const badgeLabel = configPath ? `Config · ${configPath}` : 'Config';
+      const badgeLabel = configPath ? `Settings · ${configPath}` : 'Settings';
       return {
         badgeLabel,
         screenSummary: badgeLabel,

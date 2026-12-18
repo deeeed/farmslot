@@ -70,6 +70,7 @@ import type { NativeSessionApi } from '../native-workspace.js';
 import { VoiceDictationController } from '../voice-dictation-controller.js';
 
 import type { ManualSlotClosePromptState } from './native-session-manual-slot-close.js';
+import { readSavedChatWorkspaceSplit } from './native-session-split.js';
 import type {
   ApprovalAcknowledgement,
   ArtifactsCacheEntry,
@@ -160,6 +161,9 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() catalogError = '';
   @state() catalogErrorCode?: string;
   @state() workspace = false;
+  @state() workspaceSplitRatio = readSavedChatWorkspaceSplit();
+  @state() workspaceExpanded = false;
+  @state() workspaceSplitDragging = false;
   @state() fullscreen = false;
   @state() responseAttempts = new Set<string>();
   @state() invalidDelivery = false;

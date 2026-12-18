@@ -3,6 +3,7 @@ import { html, nothing } from 'lit';
 import { COMMAND_CENTER_APP_VERSION } from '../../build-info.js';
 import { colors } from '../../styles/theme-tokens.js';
 import { isLocalhostOrigin } from '../../utils/app-shell-routing.js';
+import { readCurrentUiDensity } from '../../utils/ui-density.js';
 import {
   navItemTitle,
   type ShellNavItem,
@@ -69,7 +70,7 @@ function renderSidebarNavItem(host: AppShellHost, item: ShellNavItem, activeRunC
     <a
       class="fa-nav-btn ${host.route === item.route ? 'active' : ''} ${item.maturity === 'alpha'
         ? 'fa-nav-btn--alpha'
-        : ''} ${item.section === 'secondary' ? 'fa-nav-btn--secondary' : ''}"
+        : ''}"
       href="#${item.route}"
       data-sidebar-section=${item.route}
       data-sidebar-group=${item.section}
@@ -86,30 +87,81 @@ function renderSidebarNavItem(host: AppShellHost, item: ShellNavItem, activeRunC
         : nothing}
       ${renderNavItemBadge(host, item.route, activeRunCount)}
     </a>
-    ${item.route === 'runs'
-      ? html`${renderPinnedSlotsNav(host)}${waitingMod?.renderUnpinnedWaitingNav(host) ?? nothing}`
-      : nothing}
   `;
 }
 
 function renderSidebarSectionStyles(sidebarExpanded: boolean) {
   return html`<style>
-    farm-app .fa-nav-divider {
-      height: 1px;
-      flex-shrink: 0;
-      background: ${colors.bgCardHover};
-      width: ${sidebarExpanded ? 'auto' : '24px'};
-      margin: ${sidebarExpanded ? '4px 12px' : '4px 0'};
-      opacity: 0.85;
+    farm-app .fa-sidebar-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: ${sidebarExpanded ? 'stretch' : 'center'};
     }
-    farm-app .fa-nav-btn--secondary {
-      opacity: 0.85;
+    farm-app .fa-sidebar-footer {
+      display: flex;
+      flex-direction: ${sidebarExpanded ? 'row' : 'column'};
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: ${sidebarExpanded ? '4px 8px' : '4px 0'};
+      border-top: 1px solid ${colors.bgCardHover};
     }
-    farm-app .fa-nav-btn--secondary:hover,
-    farm-app .fa-nav-btn--secondary.active {
-      opacity: 1;
+    farm-app .fa-sidebar-footer .fa-version-footer {
+      flex: 1 1 100%;
+    }
+    farm-app .fa-sidebar-shortcuts {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 2px;
+      padding: 2px 6px;
+    }
+    farm-app .fa-sidebar-shortcuts .fa-nav-btn {
+      width: 32px;
+      height: 30px;
+      justify-content: center;
     }
   </style>`;
+}
+
+function renderSettingsFooterButton(host: AppShellHost) {
+  const active = host.route === 'config' || host.route === 'doctor';
+  return html`<a
+    class="fa-nav-btn fa-settings-btn ${active ? 'active' : ''}"
+    href="#settings"
+    data-testid="sidebar-settings"
+    data-sidebar-section="config"
+    title="Settings"
+    aria-label="Settings"
+  >
+    <span class="fa-nav-icon">~</span>${host._sidebarExpanded
+      ? html`<span class="fa-nav-label">Settings</span>`
+      : nothing}
+  </a>`;
+}
+
+/** Optional icon row for secondary routes, shown only when the operator opts in. */
+function renderSecondaryShortcuts(host: AppShellHost, secondary: readonly ShellNavItem[]) {
+  if (!readCurrentUiDensity().controls.sidebarShortcuts) return nothing;
+  const items = secondary.filter((item) => item.route !== 'config' && item.route !== 'doctor');
+  if (items.length === 0) return nothing;
+  return html`<div class="fa-sidebar-shortcuts" data-testid="sidebar-secondary-shortcuts">
+    ${items.map(
+      (item) =>
+        html`<a
+          class="fa-nav-btn ${host.route === item.route ? 'active' : ''}"
+          href="#${item.route}"
+          data-sidebar-section=${item.route}
+          data-sidebar-group="secondary"
+          title=${navItemTitle(item)}
+          aria-label=${item.label}
+          ><span class="fa-nav-icon">${item.icon}</span></a
+        >`,
+    )}
+  </div>`;
 }
 
 export function renderShellSidebar(host: AppShellHost, activeRunCount: number) {
@@ -163,18 +215,15 @@ export function renderShellSidebar(host: AppShellHost, activeRunCount: number) {
           : html`<span class="fa-palette-trigger-compact-kbd">K</span>`}
       </button>
       ${primary.map((item) => renderSidebarNavItem(host, item, activeRunCount))}
-      ${primary.length > 0 && secondary.length > 0
-        ? html`<div
-            class="fa-nav-divider"
-            role="separator"
-            aria-orientation="horizontal"
-            data-sidebar-divider="secondary"
-          ></div>`
-        : nothing}
-      ${secondary.map((item) => renderSidebarNavItem(host, item, activeRunCount))}
+      <div class="fa-sidebar-scroll" data-testid="sidebar-pinned-region">
+        ${renderPinnedSlotsNav(host)}${waitingMod?.renderUnpinnedWaitingNav(host) ?? nothing}
+      </div>
       <div class="fa-sidebar-resize" @pointerdown=${host.onSidebarResizeStart}></div>
-      <div style="flex:1"></div>
-      ${renderAccountControl(host)} ${renderDraftNotice()} ${renderVersionFooter(host)}
+      ${renderSecondaryShortcuts(host, secondary)}
+      <div class="fa-sidebar-footer">
+        ${renderSettingsFooterButton(host)} ${renderAccountControl(host)} ${renderDraftNotice()}
+        ${renderVersionFooter(host)}
+      </div>
       ${isLocalhostOrigin()
         ? html`
             <a

@@ -49,14 +49,47 @@ function slot(project: string, machine: string, id = `${project}-${machine}`): S
   };
 }
 
-function renderBar(slots: SlotStatus[], active: { projects?: string[]; machines?: string[] } = {}) {
+function renderBar(
+  slots: SlotStatus[],
+  active: { projects?: string[]; machines?: string[] } = {},
+  { expanded = true }: { expanded?: boolean } = {},
+) {
   filters.projects = [...(active.projects ?? [])];
   filters.machines = [...(active.machines ?? [])];
   const bar = new GlobalFilterBar();
   bar.slots = slots;
+  Reflect.set(bar, 'expanded', expanded);
   Reflect.get(bar, '_syncFromState').call(bar, { globalFilters: filters });
   return bar.render();
 }
+
+test('global filter bar collapses to a Filters trigger when no filter is active', () => {
+  const rendered = litText(
+    renderBar([slot('app-a', 'mac-1'), slot('app-b', 'mac-2')], {}, { expanded: false }),
+  );
+  assert.match(rendered, /data-filter-state=collapsed/);
+  assert.match(rendered, /data-testid="global-filter-toggle"/);
+  assert.doesNotMatch(rendered, /Projects:/);
+  assert.doesNotMatch(rendered, /global-filter-active-chip/);
+  assert.doesNotMatch(rendered, /Clear/);
+});
+
+test('global filter bar shows removable active chips with Clear while the picker stays closed', () => {
+  const rendered = litText(
+    renderBar(
+      [slot('app-a', 'mac-1'), slot('app-b', 'mac-2')],
+      { projects: ['app-a'], machines: ['mac-2'] },
+      { expanded: false },
+    ),
+  );
+  assert.match(rendered, /data-filter-state=active/);
+  assert.equal(rendered.match(/global-filter-active-chip/g)?.length, 2);
+  assert.match(rendered, /aria-label="?Remove project filter app-a/);
+  assert.match(rendered, /aria-label="?Remove machine filter mac-2/);
+  assert.match(rendered, /data-testid="global-filter-clear"/);
+  assert.match(rendered, /Filters \(2\)/);
+  assert.doesNotMatch(rendered, /Projects:/);
+});
 
 test('global filter bar returns nothing for a single-project, single-machine setup with no active filters', () => {
   assert.equal(renderBar([slot('app-a', 'mac-1')]), nothing);

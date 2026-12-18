@@ -183,7 +183,11 @@ test('renderHtmlPreviewPane enforces strict iframe sandbox and toggles cleanly b
   assert.equal(litBinding(previewTpl, '.srcdoc='), sanitized);
 
   const clicks = litBindings(previewTpl, '@click=') as Array<() => void>;
-  assert.equal(clicks.length, 2);
+  assert.equal(clicks.length, 3);
+  assert.match(
+    previewText,
+    /<preview-fullscreen-frame[\s\S]*title="Fullscreen preview \(Esc to exit\)"/,
+  );
   clicks[1]();
   assert.equal(mode, 'source');
 

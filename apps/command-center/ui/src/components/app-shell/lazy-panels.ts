@@ -38,6 +38,7 @@ export type ShellLazyPanelKey =
   | 'config'
   | 'drops'
   | 'doctor'
+  | 'settings-interface'
   | 'command-palette'
   | 'whats-new'
   | 'pairing'
@@ -152,6 +153,11 @@ export const shellLazyPanels = createLazyViewRegistry<ShellLazyPanelKey>({
     label: 'Gateway Doctor',
     tagName: 'gateway-doctor',
     load: () => import('../doctor/gateway-doctor.js'),
+  },
+  'settings-interface': {
+    label: 'Interface & Toolbar',
+    tagName: 'interface-toolbar-settings',
+    load: () => import('../config/interface-toolbar-settings.js'),
   },
   'command-palette': {
     label: 'Command Palette',

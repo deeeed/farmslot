@@ -538,8 +538,7 @@ export function renderAppShellStyles(
         display: flex;
         flex-direction: column;
         gap: 6px;
-        max-height: min(52vh, 520px);
-        overflow-y: auto;
+        flex: 1 0 auto;
       }
       farm-app .fa-active-runs-head {
         display: flex;

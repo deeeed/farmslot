@@ -7,6 +7,7 @@ import { renderLazyView } from '../shared/lazy-view-renderer.js';
 import { renderOnboardingScreen } from './auth-renderers.js';
 import { shellLazyPanels } from './lazy-panels.js';
 import { loadShellDevHarness, navigateShellRoute } from './navigation-controller.js';
+import { renderSettingsRoute } from './settings-renderers.js';
 import { ALPHA_COPY, type AppShellHost } from './types.js';
 
 function renderTerminalRoute(host: AppShellHost): TemplateResult {
@@ -113,14 +114,8 @@ const ROUTE_CONTENT_RENDERERS: Partial<Record<ShellRoute, (host: AppShellHost) =
       ),
     analytics: () =>
       renderLazyView(shellLazyPanels, 'analytics', () => html`<analytics-panel></analytics-panel>`),
-    config: (host) =>
-      renderLazyView(
-        shellLazyPanels,
-        'config',
-        () => html`<config-panel .initialPath=${host.configParam}></config-panel>`,
-      ),
-    doctor: () =>
-      renderLazyView(shellLazyPanels, 'doctor', () => html`<gateway-doctor></gateway-doctor>`),
+    config: renderSettingsRoute,
+    doctor: renderSettingsRoute,
     slot: (host) =>
       renderLazyView(
         shellLazyPanels,

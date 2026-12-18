@@ -20,6 +20,7 @@ import { applyWorkspaceAnchorNavigation } from './anchor-navigation.js';
 import { openFullCopilot, setCopilotOverlayOpen } from './copilot-controller.js';
 import { preloadShellRoutePanel } from './lazy-panels.js';
 import { dismissWhatsNew } from './modals-controller.js';
+import { setQuickActionsOpen } from './quick-actions-renderers.js';
 import type { AppShellHost } from './types.js';
 
 function sectionMemoryScope(): string {
@@ -103,6 +104,11 @@ export function handleGlobalShellKeyDown(host: AppShellHost, e: KeyboardEvent): 
   if (e.key === 'Escape' && host.commandPaletteOpen) {
     e.preventDefault();
     host.commandPaletteOpen = false;
+    return;
+  }
+  if (e.key === 'Escape' && host.quickActionsOpen) {
+    e.preventDefault();
+    setQuickActionsOpen(host, false);
     return;
   }
   if (e.key === 'Escape' && host.versionDetailsOpen) {

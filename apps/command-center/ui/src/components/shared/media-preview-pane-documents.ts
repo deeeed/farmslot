@@ -9,6 +9,7 @@ import {
   mediaPathBasename,
   renderMediaDownloadLink,
 } from './media-preview-pane-model.js';
+import { renderPreviewFullscreenButton } from './preview-fullscreen-frame.js';
 
 export interface PdfPreviewPaneContext {
   path: string;
@@ -127,44 +128,50 @@ export function renderHtmlPreviewPane(ctx: HtmlPreviewPaneContext): TemplateResu
   const prefix = ctx.testIdPrefix ?? 'media-preview';
   const base = mediaPathBasename(ctx.path);
   const sizeText = formatMediaByteSize(ctx.sizeBytes);
-  return html`<div class="media-pane media-pane--html" data-testid=${`${prefix}-html`}>
-    <div class="media-toolbar">
-      ${renderHtmlModeToggle({ mode: ctx.mode, onModeChange: ctx.onModeChange })}
-      <div class="media-meta-group">
-        <span class="media-badge">text/html</span>
-        ${sizeText ? html`<span class="media-badge">${sizeText}</span>` : nothing}
-        ${renderMediaDownloadLink(ctx.downloadHref, base, 'Download HTML')}
+  return html`<preview-fullscreen-frame .label=${ctx.path}
+    ><div class="media-pane media-pane--html" data-testid=${`${prefix}-html`}>
+      <div class="media-toolbar">
+        ${renderHtmlModeToggle({ mode: ctx.mode, onModeChange: ctx.onModeChange })}
+        <div class="media-meta-group">
+          <span class="media-badge">text/html</span>
+          ${sizeText ? html`<span class="media-badge">${sizeText}</span>` : nothing}
+          ${renderMediaDownloadLink(ctx.downloadHref, base, 'Download HTML')}
+          ${renderPreviewFullscreenButton({
+            testId: 'html-preview-fullscreen',
+            className: 'media-action-link',
+          })}
+        </div>
       </div>
-    </div>
-    ${ctx.loadError
-      ? html`<div class="error" role="alert">
-          ${ctx.loadError}
-          ${ctx.onRetry
-            ? html` <button
-                type="button"
-                class="media-action-link"
-                data-testid="media-preview-retry"
-                @click=${ctx.onRetry}
-              >
-                Retry
-              </button>`
-            : nothing}
-        </div>`
-      : ctx.loading
-        ? html`<p class="empty">Loading HTML…</p>`
-        : ctx.mode === 'source'
-          ? ctx.renderSource
-            ? html`<div class="media-source-host">${ctx.renderSource()}</div>`
-            : html`<pre class="media-html-source" data-testid="html-source-view">
+      ${ctx.loadError
+        ? html`<div class="error" role="alert">
+            ${ctx.loadError}
+            ${ctx.onRetry
+              ? html` <button
+                  type="button"
+                  class="media-action-link"
+                  data-testid="media-preview-retry"
+                  @click=${ctx.onRetry}
+                >
+                  Retry
+                </button>`
+              : nothing}
+          </div>`
+        : ctx.loading
+          ? html`<p class="empty">Loading HTML…</p>`
+          : ctx.mode === 'source'
+            ? ctx.renderSource
+              ? html`<div class="media-source-host">${ctx.renderSource()}</div>`
+              : html`<pre class="media-html-source" data-testid="html-source-view">
 ${ctx.rawSource ?? ''}</pre
-              >`
-          : html`<div class="media-html-stage">
-              ${renderSandboxedHtmlFrame({
-                title: ctx.path,
-                sanitizedHtml: ctx.sanitizedHtml ?? '',
-              })}
-            </div>`}
-  </div>`;
+                >`
+            : html`<div class="media-html-stage">
+                ${renderSandboxedHtmlFrame({
+                  title: ctx.path,
+                  sanitizedHtml: ctx.sanitizedHtml ?? '',
+                })}
+              </div>`}
+    </div></preview-fullscreen-frame
+  >`;
 }
 
 export interface MediaFallbackPaneContext {
