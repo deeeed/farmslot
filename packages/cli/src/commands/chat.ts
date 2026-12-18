@@ -49,6 +49,7 @@ import {
   renderReadTranscript,
   renderSessionTable,
 } from './chat-format.js';
+import { chatHierarchy, type ChatHierarchyOptions, hierarchyFlags } from './chat-hierarchy.js';
 import {
   buildChatSessionList,
   chatSessionScopeKey,
@@ -323,7 +324,7 @@ export function parseChatEnvOptions(
 
 export async function createChatSession(
   client: Pick<GatewayClient, 'call'>,
-  options: {
+  options: ChatHierarchyOptions & {
     name?: string;
     node?: string;
     cwd?: string;
@@ -401,6 +402,7 @@ export async function createChatSession(
     ...(options.approvalMode ? { approvalMode: options.approvalMode as NativeApprovalMode } : {}),
     ...(normalizedName ? { name: normalizedName } : {}),
     ...(normalizedEnv ? { env: normalizedEnv } : {}),
+    ...(await chatHierarchy(client, options)),
   };
 
   const created = await client.call<{ session: NativeSessionInfo }>(
@@ -1000,7 +1002,7 @@ function selectedNodeOption(cmd: Command): string | undefined {
 }
 
 function registerChatNewCommand(chat: Command): void {
-  chat
+  const newCmd = chat
     .command('new')
     .description('Create a new Farmslot Chat session (optionally named and/or attached)')
     .option('--name <alias>', 'Assign a friendly single-line session name')
@@ -1022,7 +1024,7 @@ function registerChatNewCommand(chat: Command): void {
     .option('--attach', 'Attach interactive TUI immediately after creating the session')
     .action(
       async (
-        opts: {
+        opts: ChatHierarchyOptions & {
           name?: string;
           cwd?: string;
           runner?: string;
@@ -1064,6 +1066,7 @@ function registerChatNewCommand(chat: Command): void {
         }
       },
     );
+  hierarchyFlags(newCmd);
 }
 
 function registerChatSendCommand(chat: Command): void {
