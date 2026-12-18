@@ -1,0 +1,1 @@
+- `sources.materialize` accepts digest-keyed local patch bytes for the lock, seals them read-only and builds the patched source as its own read-only generation.

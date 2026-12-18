@@ -3,8 +3,11 @@ import test from 'node:test';
 
 import type { WebSocket } from 'ws';
 
+import { withProjectSources } from '@farmslot/slot-config';
+
 import { registerNode, unregisterByWs } from '../fleet/machine-registry.js';
 import { makeVars } from '../runners/test-fixtures.js';
+import { sourceTestLock, sourceTestMaterialization } from '../sources/source.test-support.js';
 
 import type { ProjectVars } from './config.js';
 import {
@@ -273,4 +276,32 @@ test('launch and accounting share slot/project expansion with an explicit domain
   for (const [name, value] of Object.entries(resolved.set)) {
     assert.ok(command.includes(`export ${name}='${value}'`));
   }
+});
+
+test('a locked execution unsets pool package roots while legacy commands keep them', () => {
+  const materialization = sourceTestMaterialization(sourceTestLock(), 'gateway');
+  const sources = {
+    project: 'demo',
+    pack: materialization.lock.packBindings.demo,
+    materialization,
+  };
+  const machineEnv = { MM_HARNESS_PACKAGE_ROOT: '/pool/harness', MM_HARNESS_BIN: '/pool/bin' };
+  const vars = makeVars({ machineEnv });
+  const projectJson = { command_env: { set: { MM_HARNESS_PACKAGE_ROOT: '/project/harness' } } };
+  const legacy = withProjectMachineEnv('true', vars, projectJson);
+  assert.match(legacy, /export MM_HARNESS_PACKAGE_ROOT='\/pool\/harness'/);
+  assert.doesNotMatch(legacy, /unset/);
+  const locked = withProjectSources(sources, () => ({
+    shell: withProjectMachineEnv('true', vars, projectJson),
+    env: machineShellEnv({ machineEnv }),
+  }));
+  assert.doesNotMatch(locked.shell, /\/pool\/harness/);
+  assert.ok(
+    locked.shell.indexOf("export MM_HARNESS_PACKAGE_ROOT='/project/harness'") <
+      locked.shell.indexOf('unset MM_HARNESS_PACKAGE_ROOT'),
+    'the machine unset runs after project defaults',
+  );
+  assert.match(locked.shell, /export MM_HARNESS_BIN='\/pool\/bin'/);
+  assert.match(locked.shell, /export FARMSLOT_SOURCE_LOCK_DIGEST=/);
+  assert.deepEqual(locked.env, { MM_HARNESS_BIN: '/pool/bin' });
 });

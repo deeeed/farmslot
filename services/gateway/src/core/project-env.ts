@@ -2,7 +2,7 @@ import path from 'node:path';
 
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { rebindRecipeLibraryPath } from '@farmslot/recipe-runner';
-import { withSourceEnvironment } from '@farmslot/slot-config';
+import { currentProjectSources, withSourceEnvironment } from '@farmslot/slot-config';
 
 import { getNode } from '../fleet/machine-registry.js';
 
@@ -127,6 +127,15 @@ export function buildMachineEnvPrefix(machineEnv: Record<string, string> | undef
 }
 
 /**
+ * Pool `*_PACKAGE_ROOT` names a locked execution must not inherit: its verified source lock
+ * selects the provider, never a machine checkout. Legacy executions keep every pool value.
+ */
+function lockedPackageRoots(machineEnv: Record<string, string> | undefined): string[] {
+  if (!currentProjectSources()) return [];
+  return Object.keys(machineEnv ?? {}).filter((name) => name.endsWith('_PACKAGE_ROOT'));
+}
+
+/**
  * Pool `env` plus GW_URL for a remote node: the URL that node itself uses to
  * reach this gateway, so `farmslot` run from a slot targets the dispatching
  * gateway instead of the machine's operator profile (which may name a tunnel
@@ -137,7 +146,9 @@ export function machineShellEnv(vars: {
   host?: string;
   machineEnv?: Record<string, string>;
 }): Record<string, string> {
-  if (!vars.machine || !vars.host) return { ...vars.machineEnv };
+  const machineEnv = { ...vars.machineEnv };
+  for (const name of lockedPackageRoots(machineEnv)) delete machineEnv[name];
+  if (!vars.machine || !vars.host) return machineEnv;
   const gatewayUrl =
     vars.machine && vars.host && !isLocal(vars.host, vars.machine)
       ? getNode(vars.machine)?.gatewayUrl
@@ -162,7 +173,7 @@ export function machineShellEnv(vars: {
   // Only layout 2 replaces those roots with the selected instance's paths.
   return {
     ...(gatewayUrl ? { GW_URL: gatewayUrl } : {}),
-    ...vars.machineEnv,
+    ...machineEnv,
     ...roots,
   };
 }
@@ -172,7 +183,13 @@ export function withMachineEnv(
   command: string,
   vars: { machine?: string; host?: string; machineEnv?: Record<string, string> },
 ): string {
-  const prefix = buildMachineEnvPrefix(machineShellEnv(vars));
+  const unset = lockedPackageRoots(vars.machineEnv);
+  const prefix = [
+    ...(unset.length ? [`unset ${unset.join(' ')}`] : []),
+    buildMachineEnvPrefix(machineShellEnv(vars)),
+  ]
+    .filter(Boolean)
+    .join(' && ');
   return prefix ? `${prefix} && ${command}` : command;
 }
 
