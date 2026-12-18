@@ -199,7 +199,7 @@ export async function sharedFixture(t: TestContext): Promise<SharedFixture> {
           const name = action.kind === 'slot-action' ? action.actionId : action.action;
           device.log.push(`${slotId}:${name}`);
           if (name.endsWith('.release') && device.forced.get('stop') === 'fail') {
-            return { ok: false, detail: 'provider stop failed' };
+            return { ok: false, unavailable: true, detail: 'node unreachable' };
           }
           // Only providers that claim the shared device install on it.
           if (name.endsWith('.acquire') && ownerRunId && !name.startsWith('token.')) {

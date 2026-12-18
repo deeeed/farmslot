@@ -1,4 +1,5 @@
 import {
+  type RuntimeCapabilityCatalogEntry,
   type RuntimeCapabilityIsolationPolicy,
   type RuntimeCapabilityLease,
   type RuntimeCapabilityLeaseAuthority,
@@ -6,6 +7,7 @@ import {
   type SlotSharedDevice,
 } from '@farmslot/protocol';
 
+import { foreignDeviceTarget } from '../device-target.js';
 import { holdsClaim } from '../registry/lease-predicates.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
@@ -58,6 +60,21 @@ export function sharedDeviceOfLease(
   return lease.claims?.some((claim) => claim.id === binding.device.physicalId)
     ? binding
     : undefined;
+}
+
+/**
+ * Lean V1: a `$shared` lease never re-targets. The refusal for parameters that
+ * name another device; callers check it BEFORE a lease or queue place exists,
+ * so no provider hook can ever run against the foreign device.
+ */
+export function sharedTargetRefusal(
+  binding: SharedDeviceCatalogBinding | undefined,
+  entry: Pick<RuntimeCapabilityCatalogEntry, 'cost'>,
+  parameters: Record<string, unknown>,
+): string | undefined {
+  if (!binding || !entry.cost.resources.some((c) => c.id === binding.device.physicalId)) return;
+  const foreign = foreignDeviceTarget(parameters, binding.device.identity);
+  return foreign && `Shared device ${binding.device.sharedId} cannot be re-targeted to ${foreign}`;
 }
 
 function legRuntime(
@@ -195,5 +212,23 @@ export async function closeReleasedSharedWindows(
       handoff,
       hostContext(binding, window.slotId, window.id, window.metroPort),
     );
+  }
+}
+
+/**
+ * A provider stop outside a release pass (a retried cleanup after a reconnect,
+ * a warm sweep) frees its windows the same way: outgoing leg first, drain after.
+ */
+export async function closeFreedSharedWindows(
+  ctx: SharedDeviceHookContext,
+  snapshot: RuntimeCapabilityStoreSnapshot,
+  freed: readonly RuntimeCapabilityLease[],
+  bindingForSlot: (slotId: string) => Promise<SharedDeviceCatalogBinding | undefined>,
+): Promise<void> {
+  const slots = new Set(
+    freed.filter((lease) => windowForLease(snapshot, lease.id)).map((lease) => lease.slotId),
+  );
+  for (const slotId of slots) {
+    await closeReleasedSharedWindows(ctx, snapshot, await bindingForSlot(slotId));
   }
 }

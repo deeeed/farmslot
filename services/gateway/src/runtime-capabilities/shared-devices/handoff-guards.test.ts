@@ -53,6 +53,8 @@ test('a $shared lease cannot re-target to another device', async (t) => {
     /cannot be re-targeted to ios-simulator SIM-2/,
   );
   assert.deepEqual(fx.device.installs, [], 'nothing installed on either device');
+  assert.deepEqual(fx.device.log, [], 'no provider action ran, not even a release of SIM-2');
+  assert.deepEqual((await registry.snapshot()).leases, [], 'no lease was taken');
   assert.equal(openWindows(await registry.snapshot()).length, 0);
   assert.equal((await take('SIM-1', 'run-b')).ok, true, 'the shared device itself is fine');
 });
@@ -68,7 +70,29 @@ test('a failed provider stop keeps the window: no cleanup under a live borrower,
   assert.ok(!fx.device.log.includes('clear-app-data'), 'no cleanup step ran');
   assert.equal(openWindows(snapshot)[0]?.state, 'ready');
   assert.equal(heldSharedWindowIds(snapshot, 'run-a').length, 1, 'parking still sees the window');
-  assert.equal((await acquireShared(registry, 'slot-b', 'run-b')).ok, false);
+  assert.equal((await acquireShared(registry, 'slot-b', 'run-b', true)).ok, false);
+
+  // The node reconnects and the retried stop succeeds: the window finishes its
+  // outgoing leg there, before the queue moves.
+  fx.device.forced.delete('stop');
+  await registry.retryFailedCleanup(['slot-a']);
+  const after = await registry.snapshot();
+  assert.equal(openWindows(after).length, 0, 'the retried stop closed the window');
+  assert.equal(latestHandoff(after, DEVICE.physicalId)?.state, 'clean');
+  assert.deepEqual(heldSharedWindowIds(after, 'run-a'), []);
+  assert.equal((await acquireShared(registry, 'slot-b', 'run-b')).ok, true);
+  assert.deepEqual(fx.device.exposures, []);
+});
+
+test('a preflight refusal never runs the release hook of a provider that never started', async (t) => {
+  const fx = await sharedFixture(t);
+  const registry = fx.open();
+  fx.device.residue = true;
+  assert.equal((await acquireShared(registry, 'slot-a', 'run-a')).ok, false);
+  assert.ok(!fx.device.log.some((entry) => entry.startsWith('slot-a:')), 'no provider action ran');
+  const snapshot = await registry.snapshot();
+  assert.equal(latestHandoff(snapshot, DEVICE.physicalId)?.state, 'quarantined');
+  assert.ok(snapshot.leases.every((lease) => lease.state === 'released'));
 });
 
 test('a quarantined cleanup keeps the run from parking until retry-clean', async (t) => {
@@ -204,6 +228,7 @@ test('an outgoing leg resumed after a policy edit runs a fresh leg under the new
 
   const edited: RuntimeCapabilityIsolationPolicy = {
     ...POLICY,
+    allowDeviceWipe: true,
     outgoing: [...POLICY.outgoing, { step: 'reset-keychain' }],
   };
   fx.device.log.length = 0;

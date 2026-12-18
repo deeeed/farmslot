@@ -53,13 +53,11 @@ function primaryIdentity(
     const value = identity.udid ?? identity.simulator;
     if (value) return value;
   }
-  if (deviceClass === 'android-serial' && identity.adb_serial) return identity.adb_serial;
-  if (deviceClass === 'android-avd' && identity.avd) {
-    // The host adapter drives every check through adb; an AVD name alone has no serial.
-    if (identity.adb_serial) return identity.avd;
-    throw new Error(
-      `shared resource '${id}' (android-avd) needs adb_serial for its isolation checks`,
-    );
+  // The host adapter reaches every Android device, emulators included, through
+  // adb, so the serial it uses is the identity. An AVD name is only an alias.
+  if (deviceClass !== 'ios-simulator' && identity.adb_serial) return identity.adb_serial;
+  if (deviceClass === 'android-avd') {
+    throw new Error(`shared resource '${id}' (android-avd) needs adb_serial, the target adb uses`);
   }
   throw new Error(`shared resource '${id}' has no identity for class ${deviceClass}`);
 }
@@ -115,7 +113,8 @@ export function parseSharedResource(machine: string, id: string, raw: unknown): 
   }
   const physicalId = sharedDevicePhysicalId(
     machine,
-    deviceClass,
+    // One adb target is one device, whether declared as a phone or an emulator.
+    deviceClass === 'android-avd' ? 'android-serial' : deviceClass,
     primaryIdentity(id, deviceClass, config.identity),
   );
   return { config, deviceClass, physicalId };
@@ -171,14 +170,16 @@ export function validatePoolSharedResources(pool: RawPoolJson): Map<string, Reso
   const byPhysical = new Map<string, string>();
   for (const [id, raw] of Object.entries(pool.shared_resources ?? {})) {
     const entry = parseSharedResource(pool.machine, id, raw);
-    const previous = byPhysical.get(entry.physicalId);
-    if (previous) {
-      throw new SharedDeviceRefusal(
-        'shared-identity-duplicate',
-        `shared resources '${previous}' and '${id}' name the same device ${entry.physicalId}`,
-      );
+    for (const identity of inlineIdentities(pool.machine, entry.config.identity)) {
+      const previous = byPhysical.get(identity);
+      if (previous) {
+        throw new SharedDeviceRefusal(
+          'shared-identity-duplicate',
+          `shared resources '${previous}' and '${id}' name the same device ${identity}`,
+        );
+      }
+      byPhysical.set(identity, id);
     }
-    byPhysical.set(entry.physicalId, id);
     resolved.set(id, entry);
   }
   const borrowers = new Map<string, RawPoolSlot[]>();

@@ -6,7 +6,6 @@ import type {
   RuntimeCapabilityPressureAdvisory,
 } from '@farmslot/protocol';
 
-import { foreignDeviceTarget } from '../device-target.js';
 import {
   admitSharedDevice,
   completeSharedDeviceAdmission,
@@ -31,6 +30,7 @@ async function failAndRollbackAcquire(
   healthDetail: string | undefined,
   eventDetail: string,
   conflictReason: string,
+  providerStarted: boolean,
 ): Promise<RuntimeCapabilityAcquireResult> {
   lease.updatedAt = ctx.timestamp();
   lease.health = { state: 'unhealthy', checkedAt: lease.updatedAt, detail: healthDetail };
@@ -42,12 +42,18 @@ async function failAndRollbackAcquire(
     owner: lease.owner,
     detail: eventDetail,
   });
-  await rollbackLeases(ctx, snapshot, catalog, [
-    ...snapshot.leases
-      .filter((candidate) => !existingLeaseIds.has(candidate.id))
-      .map((candidate) => candidate.id),
-    lease.id,
-  ]);
+  await rollbackLeases(
+    ctx,
+    snapshot,
+    catalog,
+    [
+      ...snapshot.leases
+        .filter((candidate) => !existingLeaseIds.has(candidate.id))
+        .map((candidate) => candidate.id),
+      lease.id,
+    ],
+    providerStarted ? undefined : lease.id,
+  );
   // rollbackLeases closes the borrower's shared window (outgoing leg) before it drains.
   return {
     ok: false,
@@ -140,23 +146,16 @@ function markLeaseAcquired(
 }
 
 /**
- * ADR-080 B5.1: the trusted preflight runs BEFORE the borrower's provider boots
- * or installs anything on a shared device, and a `$shared` lease never
- * re-targets, so preflight, hooks and receipts address one device.
+ * ADR-080 B5.1: the trusted preflight runs BEFORE the borrower's provider
+ * boots or installs anything on a shared device.
  */
-async function sharedDeviceRefusal(
+async function admissionRefusal(
   ctx: RegistryContext,
   snapshot: RuntimeCapabilityStoreSnapshot,
-  catalog: RuntimeCapabilityCatalogContext,
+  shared: RuntimeCapabilityCatalogContext['sharedDevice'],
   lease: RuntimeCapabilityLease,
-  parameters: Record<string, unknown>,
 ): Promise<string | undefined> {
-  const shared = sharedDeviceOfLease(catalog.sharedDevice, lease);
   if (!shared) return undefined;
-  const foreign = foreignDeviceTarget(parameters, shared.device.identity);
-  if (foreign) {
-    return `Shared device refused: ${shared.device.sharedId} cannot be re-targeted to ${foreign}`;
-  }
   const admission = await admitSharedDevice(ctx, snapshot, shared, lease);
   return admission.ok ? undefined : `Shared device refused: ${admission.reason}`;
 }
@@ -188,7 +187,12 @@ export async function bootAndVerifyProvider(
     pressureAdvisory,
   );
   await ctx.persist(snapshot);
-  const fail = (healthDetail: string | undefined, eventDetail: string, conflictReason: string) =>
+  const fail = (
+    healthDetail: string | undefined,
+    eventDetail: string,
+    conflictReason: string,
+    providerStarted = true,
+  ) =>
     failAndRollbackAcquire(
       ctx,
       snapshot,
@@ -200,6 +204,7 @@ export async function bootAndVerifyProvider(
       healthDetail,
       eventDetail,
       conflictReason,
+      providerStarted,
     );
 
   const providerAlreadyActive = active.some(
@@ -207,8 +212,9 @@ export async function bootAndVerifyProvider(
       candidate.id !== lease.id && candidate.state !== 'queued' && candidate.state !== 'releasing',
   );
   const shouldRunAcquire = !providerAlreadyActive && !warmProviderHealthy;
-  const refused = await sharedDeviceRefusal(ctx, snapshot, catalog, lease, parameters);
-  if (refused) return fail(refused, refused, refused);
+  const shared = sharedDeviceOfLease(catalog.sharedDevice, lease);
+  const refused = await admissionRefusal(ctx, snapshot, shared, lease);
+  if (refused) return fail(refused, refused, refused, false);
   if (shouldRunAcquire) {
     const acquired = await ctx.runAction(
       ownedParams.slotId,
@@ -255,7 +261,6 @@ export async function bootAndVerifyProvider(
       health.detail ?? 'provider health action failed',
     );
   }
-  const shared = sharedDeviceOfLease(catalog.sharedDevice, lease);
   const ready = shared ? await completeSharedDeviceAdmission(ctx, snapshot, shared, lease) : null;
   if (ready && !ready.ok) {
     const reason = `Shared device isolation failed: ${ready.reason}`;

@@ -175,7 +175,8 @@ test(
         // The shipped ios-simulator release hook shuts the simulator down, so
         // every outgoing leg here starts from a shut-down device.
         if (name.endsWith('.release')) {
-          await sh(`xcrun simctl shutdown ${udid}`, 60_000);
+          await must(`xcrun simctl shutdown ${udid}`);
+          assert.match(await must(`xcrun simctl list devices | grep ${udid}`), /Shutdown/);
           return { ok: true };
         }
         if (!name.endsWith('.acquire') || !ownerRunId) return { ok: true };

@@ -8,6 +8,7 @@ import type {
 } from '@farmslot/protocol';
 
 import { sameCapabilityParameters } from '../parameters.js';
+import { sharedTargetRefusal } from '../shared-devices/registry-hooks.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
 import { heldScopedLeases } from './acquire-hold-and-wait.js';
@@ -180,6 +181,8 @@ export async function enqueueScopedClaimWaiter(
     if (priorBoundWaiter && !sameCapabilityParameters(priorBoundWaiter.parameters, parameters))
       return null;
 
+    // Acquire refuses a foreign target; it must not leave a queue place behind.
+    if (sharedTargetRefusal(catalog.sharedDevice, entry, parameters)) return null;
     let conflict: ClaimConflict | null;
     try {
       conflict = findClaimConflict(

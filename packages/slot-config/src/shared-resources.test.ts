@@ -139,6 +139,36 @@ test('an Android emulator without adb_serial fails config load', async (t) => {
   await assert.rejects(loadSlotVars('a'), /android-avd\) needs adb_serial/);
 });
 
+test('two emulators on one adb serial fail config load; the claim is the serial', async (t) => {
+  const emulator = (avd: string, adb_serial: string) => ({
+    identity: { avd, adb_serial },
+    meta: { kind: 'emulator', platform: 'android', dedicated: true },
+    isolation: 'wallet',
+  });
+  const slots = [
+    {
+      id: 'a',
+      repo: '/tmp/a',
+      session: 'a',
+      platform: 'android',
+      resources: { 'android-emu': { $shared: 'emu-1' } },
+    },
+  ];
+  farm(t, {
+    shared: {
+      'emu-1': emulator('Pixel_8', 'emulator-5554'),
+      'emu-2': emulator('Pixel_9', 'emulator-5554'),
+    },
+    slots,
+  });
+  await assert.rejects(loadSlotVars('a'), /shared-identity-duplicate/);
+  farm(t, { shared: { 'emu-1': emulator('Pixel_8', 'emulator-5554') }, slots });
+  assert.equal(
+    (await loadSlotVars('a')).sharedDevices?.[0]?.physicalId,
+    'device:m:android-serial:emulator-5554',
+  );
+});
+
 test('empty, untyped and weaker-than-floor policies fail config load', async (t) => {
   const cases: Array<[string, Record<string, unknown>, RegExp]> = [
     ['empty outgoing', { ...POLICY, outgoing: [] }, /non-empty outgoing/],

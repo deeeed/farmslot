@@ -1,6 +1,7 @@
 import type { RuntimeCapabilityLease } from '@farmslot/protocol';
 
 import { stableJson } from '../parameters.js';
+import { closeFreedSharedWindows } from '../shared-devices/registry-hooks.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
 import { drainFreedClaims } from './claim-drain.js';
@@ -211,6 +212,12 @@ export async function sweepWarmProviders(
         freed,
       );
     }
+    await closeFreedSharedWindows(
+      ctx,
+      snapshot,
+      freed,
+      async (slotId) => (await ctx.options.catalogForSlot(slotId)).sharedDevice,
+    );
     drainFreedClaims(ctx, snapshot, freed);
     await ctx.persist(snapshot);
     return summary;
