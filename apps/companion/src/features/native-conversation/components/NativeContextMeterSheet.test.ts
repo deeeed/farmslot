@@ -21,13 +21,56 @@ function primitive(tag: string) {
 
 mock.module('react-native', {
   namedExports: {
+    AccessibilityInfo: {
+      addEventListener: () => ({ remove: () => {} }),
+      isReduceMotionEnabled: async () => false,
+    },
     AppState: { currentState: 'active', addEventListener: () => ({ remove: () => {} }) },
+    BackHandler: { addEventListener: () => ({ remove: () => {} }) },
+    KeyboardAvoidingView: primitive('div'),
     Modal: ({ visible, children }: PrimitiveProps) =>
       visible ? React.createElement('div', { 'data-modal': 'true' }, children) : null,
+    Platform: { OS: 'ios' },
     Pressable: primitive('button'),
-    StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 0.5 },
+    ScrollView: primitive('div'),
+    StyleSheet: {
+      absoluteFill: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 },
+      create: (styles: unknown) => styles,
+      hairlineWidth: 0.5,
+    },
     Text: primitive('span'),
     View: primitive('div'),
+    useWindowDimensions: () => ({ width: 400, height: 800 }),
+  },
+});
+const mockGesture = new Proxy({}, { get: () => () => mockGesture });
+mock.module('react-native-gesture-handler', {
+  namedExports: {
+    Gesture: { Pan: () => mockGesture, Native: () => mockGesture },
+    GestureDetector: ({ children }: { children?: ReactNode }) => children ?? null,
+    GestureHandlerRootView: primitive('div'),
+  },
+});
+mock.module('react-native-reanimated', {
+  defaultExport: {
+    View: primitive('div'),
+  },
+  namedExports: {
+    cancelAnimation: () => undefined,
+    runOnJS: <T extends (...args: never[]) => unknown>(fn: T) => fn,
+    useAnimatedStyle: (fn: () => Record<string, unknown>) => fn(),
+    useSharedValue: <T>(initial: T) => ({ value: initial }),
+    withSpring: <T>(value: T) => value,
+    withTiming: <T>(value: T) => value,
+  },
+});
+mock.module('react-native-safe-area-context', {
+  namedExports: { useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) },
+});
+mock.module('../../../lib/haptics', {
+  namedExports: {
+    triggerSelectionHaptic: () => undefined,
+    triggerImpactLight: () => undefined,
   },
 });
 

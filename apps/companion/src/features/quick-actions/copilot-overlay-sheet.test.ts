@@ -33,6 +33,15 @@ function createMockComponent(kind: string, tag: string) {
 
 mock.module('react-native', {
   namedExports: {
+    AccessibilityInfo: {
+      addEventListener: () => ({ remove: () => {} }),
+      isReduceMotionEnabled: async () => false,
+    },
+    BackHandler: { addEventListener: () => ({ remove: () => {} }) },
+    Modal: ({ visible, children }: Record<string, unknown>) =>
+      visible
+        ? React.createElement('div', { 'data-modal': 'true' }, children as React.ReactNode)
+        : null,
     Platform: { OS: 'android' },
     ActivityIndicator: createMockComponent('ActivityIndicator', 'div'),
     KeyboardAvoidingView: createMockComponent('KeyboardAvoidingView', 'div'),
@@ -40,11 +49,39 @@ mock.module('react-native', {
     ScrollView: createMockComponent('ScrollView', 'div'),
     Text: createMockComponent('Text', 'span'),
     View: createMockComponent('View', 'div'),
+    useWindowDimensions: () => ({ width: 400, height: 800 }),
     StyleSheet: {
       absoluteFill: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 },
       hairlineWidth: 1,
       create: <T>(styles: T): T => styles,
     },
+  },
+});
+const mockGesture = new Proxy({}, { get: () => () => mockGesture });
+mock.module('react-native-gesture-handler', {
+  namedExports: {
+    Gesture: { Pan: () => mockGesture, Native: () => mockGesture },
+    GestureDetector: ({ children }: { children?: React.ReactNode }) => children ?? null,
+    GestureHandlerRootView: createMockComponent('GestureHandlerRootView', 'div'),
+  },
+});
+mock.module('react-native-reanimated', {
+  defaultExport: {
+    View: createMockComponent('Animated.View', 'div'),
+  },
+  namedExports: {
+    cancelAnimation: () => undefined,
+    runOnJS: <T extends (...args: never[]) => unknown>(fn: T) => fn,
+    useAnimatedStyle: (fn: () => Record<string, unknown>) => fn(),
+    useSharedValue: <T>(initial: T) => ({ value: initial }),
+    withSpring: <T>(value: T) => value,
+    withTiming: <T>(value: T) => value,
+  },
+});
+mock.module('../../lib/haptics', {
+  namedExports: {
+    triggerSelectionHaptic: () => undefined,
+    triggerImpactLight: () => undefined,
   },
 });
 mock.module('@expo/vector-icons', {

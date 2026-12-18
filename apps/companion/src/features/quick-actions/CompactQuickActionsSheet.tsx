@@ -5,14 +5,17 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { SharedViewLink } from '@farmslot/protocol/surfaces/view-links';
 
+import { BottomSheet } from '../../components/BottomSheet';
 import { colors, fonts, radii, spacing } from '../../lib/theme';
 
 export interface CompactQuickActionsSheetProps {
+  visible?: boolean;
   screenLabel: string;
   link: SharedViewLink;
   feedback: string;
   hasVoiceTarget: boolean;
   copilotEnabled: boolean;
+  modalOverlayExtra?: React.ReactNode;
   onClose: () => void;
   onCopyLink: () => void;
   onShareLink: () => void;
@@ -20,12 +23,46 @@ export interface CompactQuickActionsSheetProps {
   onOpenCopilot: () => void;
 }
 
+function CompactQuickActionsHeader({
+  screenLabel,
+  onClose,
+}: {
+  screenLabel: string;
+  onClose: () => void;
+}) {
+  return (
+    <View style={styles.header}>
+      <View style={styles.titleRow}>
+        <Text style={styles.title}>Quick Actions</Text>
+        {screenLabel ? (
+          <View style={styles.badge}>
+            <Text style={styles.badgeText} numberOfLines={1}>
+              {screenLabel}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+      <Pressable
+        testID="compact-quick-actions-close"
+        accessibilityRole="button"
+        accessibilityLabel="Close quick actions"
+        onPress={onClose}
+        style={styles.closeButton}
+      >
+        <Ionicons name="close" size={16} color={colors.textSecondary} />
+      </Pressable>
+    </View>
+  );
+}
+
 export function CompactQuickActionsSheet({
+  visible = true,
   screenLabel,
   link,
   feedback,
   hasVoiceTarget,
   copilotEnabled,
+  modalOverlayExtra,
   onClose,
   onCopyLink,
   onShareLink,
@@ -36,139 +73,113 @@ export function CompactQuickActionsSheet({
   const linkAvailable = link.status === 'available';
 
   return (
-    <View style={styles.container}>
-      <Pressable
-        testID="compact-quick-actions-backdrop"
-        accessibilityLabel="Close quick actions"
-        accessibilityRole="button"
-        style={[StyleSheet.absoluteFill, styles.backdrop]}
-        onPress={onClose}
-      />
-      <View
-        testID="compact-quick-actions-sheet"
-        style={[styles.sheet, { marginBottom: Math.max(insets.bottom + 8, 16) }]}
-      >
-        <View style={styles.handle} />
-        <View style={styles.header}>
-          <View style={styles.titleRow}>
-            <Text style={styles.title}>Quick Actions</Text>
-            {screenLabel ? (
-              <View style={styles.badge}>
-                <Text style={styles.badgeText} numberOfLines={1}>
-                  {screenLabel}
-                </Text>
-              </View>
-            ) : null}
+    <BottomSheet
+      presentation="modal"
+      visible={visible}
+      onClose={onClose}
+      useSafeAreaBottom={false}
+      testID="compact-quick-actions-sheet"
+      backdropTestID="compact-quick-actions-backdrop"
+      backdropAccessibilityLabel="Close quick actions"
+      backdropStyle={styles.backdrop}
+      sheetStyle={[styles.sheet, { marginBottom: Math.max(insets.bottom + 8, 16) }]}
+      grabberStyle={styles.handle}
+      header={<CompactQuickActionsHeader screenLabel={screenLabel} onClose={onClose} />}
+      modalOverlayExtra={modalOverlayExtra}
+    >
+      <View style={styles.actions}>
+        <Pressable
+          testID="compact-quick-action-copy-link"
+          accessibilityRole="button"
+          accessibilityLabel="Copy link"
+          accessibilityState={{ disabled: !linkAvailable }}
+          disabled={!linkAvailable}
+          onPress={onCopyLink}
+          style={[styles.actionRow, !linkAvailable && styles.disabled]}
+        >
+          <View style={styles.iconBox}>
+            <Ionicons name="copy-outline" size={18} color={colors.accent} />
           </View>
-          <Pressable
-            testID="compact-quick-actions-close"
-            accessibilityRole="button"
-            accessibilityLabel="Close quick actions"
-            onPress={onClose}
-            style={styles.closeButton}
-          >
-            <Ionicons name="close" size={16} color={colors.textSecondary} />
-          </Pressable>
-        </View>
+          <View style={styles.actionCopy}>
+            <Text style={styles.actionTitle}>Copy link</Text>
+            <Text style={styles.actionSubtitle} numberOfLines={1}>
+              {linkAvailable ? 'Copy shareable link for this screen' : link.reason}
+            </Text>
+          </View>
+        </Pressable>
 
-        <View style={styles.actions}>
+        <Pressable
+          testID="compact-quick-action-share"
+          accessibilityRole="button"
+          accessibilityLabel="Share"
+          accessibilityState={{ disabled: !linkAvailable }}
+          disabled={!linkAvailable}
+          onPress={onShareLink}
+          style={[styles.actionRow, !linkAvailable && styles.disabled]}
+        >
+          <View style={styles.iconBox}>
+            <Ionicons name="share-outline" size={18} color={colors.accent} />
+          </View>
+          <View style={styles.actionCopy}>
+            <Text style={styles.actionTitle}>Share</Text>
+            <Text style={styles.actionSubtitle} numberOfLines={1}>
+              {linkAvailable ? 'Send this view via system share sheet' : link.reason}
+            </Text>
+          </View>
+        </Pressable>
+
+        {hasVoiceTarget ? (
           <Pressable
-            testID="compact-quick-action-copy-link"
+            testID="compact-quick-action-voice"
             accessibilityRole="button"
-            accessibilityLabel="Copy link"
-            accessibilityState={{ disabled: !linkAvailable }}
-            disabled={!linkAvailable}
-            onPress={onCopyLink}
-            style={[styles.actionRow, !linkAvailable && styles.disabled]}
+            accessibilityLabel="Voice"
+            onPress={onVoice}
+            style={styles.actionRow}
           >
             <View style={styles.iconBox}>
-              <Ionicons name="copy-outline" size={18} color={colors.accent} />
+              <Ionicons name="mic-outline" size={18} color={colors.accent} />
             </View>
             <View style={styles.actionCopy}>
-              <Text style={styles.actionTitle}>Copy link</Text>
+              <Text style={styles.actionTitle}>Voice</Text>
               <Text style={styles.actionSubtitle} numberOfLines={1}>
-                {linkAvailable ? 'Copy shareable link for this screen' : link.reason}
+                Start voice input for this screen
               </Text>
             </View>
           </Pressable>
+        ) : null}
 
+        {copilotEnabled ? (
           <Pressable
-            testID="compact-quick-action-share"
+            testID="compact-quick-action-open-copilot"
             accessibilityRole="button"
-            accessibilityLabel="Share"
-            accessibilityState={{ disabled: !linkAvailable }}
-            disabled={!linkAvailable}
-            onPress={onShareLink}
-            style={[styles.actionRow, !linkAvailable && styles.disabled]}
+            accessibilityLabel="Open Co-Pilot"
+            onPress={onOpenCopilot}
+            style={styles.actionRow}
           >
             <View style={styles.iconBox}>
-              <Ionicons name="share-outline" size={18} color={colors.accent} />
+              <Ionicons name="sparkles-outline" size={18} color={colors.accent} />
             </View>
             <View style={styles.actionCopy}>
-              <Text style={styles.actionTitle}>Share</Text>
+              <Text style={styles.actionTitle}>Open Co-Pilot</Text>
               <Text style={styles.actionSubtitle} numberOfLines={1}>
-                {linkAvailable ? 'Send this view via system share sheet' : link.reason}
+                Jump to the full-screen Co-Pilot conversation
               </Text>
             </View>
+            <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
           </Pressable>
-
-          {hasVoiceTarget ? (
-            <Pressable
-              testID="compact-quick-action-voice"
-              accessibilityRole="button"
-              accessibilityLabel="Voice"
-              onPress={onVoice}
-              style={styles.actionRow}
-            >
-              <View style={styles.iconBox}>
-                <Ionicons name="mic-outline" size={18} color={colors.accent} />
-              </View>
-              <View style={styles.actionCopy}>
-                <Text style={styles.actionTitle}>Voice</Text>
-                <Text style={styles.actionSubtitle} numberOfLines={1}>
-                  Start voice input for this screen
-                </Text>
-              </View>
-            </Pressable>
-          ) : null}
-
-          {copilotEnabled ? (
-            <Pressable
-              testID="compact-quick-action-open-copilot"
-              accessibilityRole="button"
-              accessibilityLabel="Open Co-Pilot"
-              onPress={onOpenCopilot}
-              style={styles.actionRow}
-            >
-              <View style={styles.iconBox}>
-                <Ionicons name="sparkles-outline" size={18} color={colors.accent} />
-              </View>
-              <View style={styles.actionCopy}>
-                <Text style={styles.actionTitle}>Open Co-Pilot</Text>
-                <Text style={styles.actionSubtitle} numberOfLines={1}>
-                  Jump to the full-screen Co-Pilot conversation
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-            </Pressable>
-          ) : null}
-        </View>
-
-        {feedback ? (
-          <View style={styles.feedbackBar}>
-            <Text style={styles.feedbackText}>{feedback}</Text>
-          </View>
         ) : null}
       </View>
-    </View>
+
+      {feedback ? (
+        <View style={styles.feedbackBar}>
+          <Text style={styles.feedbackText}>{feedback}</Text>
+        </View>
+      ) : null}
+    </BottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
   backdrop: {
     backgroundColor: 'rgba(4, 6, 12, 0.38)',
   },
