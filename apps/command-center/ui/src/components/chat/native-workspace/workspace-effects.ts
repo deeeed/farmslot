@@ -31,6 +31,11 @@ export const workspaceFields = {
     'rendered',
     'raw',
   ]),
+  diffScope: viewChoiceField<NativeWorkspaceDiffScope>('nativeDiffScope', 'working-tree', [
+    'working-tree',
+    'branch',
+  ]),
+  baseRef: viewTextField('nativeBaseRef'),
   changesView: viewChoiceField<'tree' | 'flat'>('changesView', 'tree', ['tree', 'flat']),
   changesClosed: viewListField('changesClosed'),
   diffMode: viewChoiceField<'unified' | 'split'>('diffMode', 'unified', ['unified', 'split']),
@@ -55,6 +60,10 @@ export interface WorkspaceBindingAccessors {
   setDisplay: (value: 'source' | 'diff') => void;
   getMarkdownView: () => 'rendered' | 'raw';
   setMarkdownView: (value: 'rendered' | 'raw') => void;
+  getDiffScope: () => NativeWorkspaceDiffScope;
+  setDiffScope: (value: NativeWorkspaceDiffScope) => void;
+  getBaseRef: () => string;
+  setBaseRef: (value: string) => void;
   getChangesView: () => 'tree' | 'flat';
   setChangesView: (value: 'tree' | 'flat') => void;
   getCollapsedChangeDirs: () => readonly string[];
@@ -114,6 +123,28 @@ export function createWorkspaceBindings(access: WorkspaceBindingAccessors): View
           : access.getMarkdownView(),
       (value) => {
         if (!access.isDisabled()) access.setMarkdownView(value);
+      },
+    ),
+    viewBinding(
+      workspaceFields.diffScope,
+      () =>
+        access.isDisabled()
+          ? browserViewState.get(workspaceFields.diffScope)
+          : access.getDiffScope(),
+      (value) => {
+        if (!access.isDisabled()) access.setDiffScope(value);
+      },
+    ),
+    viewBinding(
+      workspaceFields.baseRef,
+      () =>
+        access.isDisabled()
+          ? browserViewState.get(workspaceFields.baseRef)
+          : access.getDiffScope() === 'branch'
+            ? access.getBaseRef()
+            : '',
+      (value) => {
+        if (!access.isDisabled()) access.setBaseRef(value);
       },
     ),
     viewBinding(
@@ -297,60 +328,4 @@ export function computeNextChangedFilePath(
   const currentIndex = rows.findIndex((row) => row.path === selected);
   const nextIndex = currentIndex < 0 ? (delta > 0 ? 0 : rows.length - 1) : currentIndex + delta;
   return rows[nextIndex]?.path;
-}
-
-const DIFF_SCOPE_STORAGE_PREFIX = 'farmslot:ws:diff-scope:';
-const memoryDiffScopeStore = new Map<
-  string,
-  { scope: NativeWorkspaceDiffScope; baseRef: string }
->();
-
-export function readSavedDiffScope(scopeKey: string): {
-  scope: NativeWorkspaceDiffScope;
-  baseRef: string;
-} {
-  if (!scopeKey) return { scope: 'working-tree', baseRef: '' };
-  try {
-    if (typeof sessionStorage !== 'undefined') {
-      const raw = sessionStorage.getItem(`${DIFF_SCOPE_STORAGE_PREFIX}${scopeKey}`);
-      if (raw) {
-        const parsed = JSON.parse(raw) as { scope?: unknown; baseRef?: unknown };
-        const scope: NativeWorkspaceDiffScope =
-          parsed.scope === 'branch' ? 'branch' : 'working-tree';
-        const baseRef = typeof parsed.baseRef === 'string' ? parsed.baseRef : '';
-        return { scope, baseRef };
-      }
-    }
-  } catch (error) {
-    console.debug(
-      '[native-workspace] sessionStorage scope read unavailable:',
-      (error as Error).message,
-    );
-    return memoryDiffScopeStore.get(scopeKey) ?? { scope: 'working-tree', baseRef: '' };
-  }
-  return memoryDiffScopeStore.get(scopeKey) ?? { scope: 'working-tree', baseRef: '' };
-}
-
-export function writeSavedDiffScope(
-  scopeKey: string,
-  scope: NativeWorkspaceDiffScope,
-  baseRef: string,
-): void {
-  if (!scopeKey) return;
-  const value = { scope, baseRef: scope === 'branch' ? baseRef : '' };
-  memoryDiffScopeStore.set(scopeKey, value);
-  try {
-    if (typeof sessionStorage !== 'undefined') {
-      if (scope === 'working-tree') {
-        sessionStorage.removeItem(`${DIFF_SCOPE_STORAGE_PREFIX}${scopeKey}`);
-      } else {
-        sessionStorage.setItem(`${DIFF_SCOPE_STORAGE_PREFIX}${scopeKey}`, JSON.stringify(value));
-      }
-    }
-  } catch (error) {
-    console.debug(
-      '[native-workspace] sessionStorage scope write unavailable:',
-      (error as Error).message,
-    );
-  }
 }

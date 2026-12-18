@@ -65,6 +65,16 @@ export interface WorkspaceIoContext {
   onFileOpened?: (path: string, display: 'source' | 'diff', external?: boolean) => void;
 }
 
+export function resetWorkspaceHostData(host: WorkspaceHostState, cache?: NativeWorkspaceCache) {
+  host.listing = undefined;
+  host.treeEntries = [];
+  host.changes = undefined;
+  host.externalPath = '';
+  host.source = undefined;
+  host.diff = undefined;
+  cache?.clear();
+}
+
 export function workspaceParams(
   target: WorkspaceTarget,
   extra?: Record<string, unknown>,

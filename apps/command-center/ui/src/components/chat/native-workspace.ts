@@ -51,11 +51,9 @@ import {
   createWorkspaceBindings,
   HoverPrefetchScheduler,
   nextNavWidthForKey,
-  readSavedDiffScope,
   resolveWorkspaceEditorUrl,
   type SplitResizeSession,
   startSplitResize,
-  writeSavedDiffScope,
 } from './native-workspace/workspace-effects.js';
 import { renderWorkspaceHost } from './native-workspace/workspace-host-adapter.js';
 import {
@@ -179,6 +177,10 @@ export class NativeWorkspace extends LitElement {
       setDisplay: (v) => (this.display = v),
       getMarkdownView: () => this.markdownView,
       setMarkdownView: (v) => (this.markdownView = v),
+      getDiffScope: () => this.diffScope,
+      setDiffScope: (v) => (this.diffScope = v),
+      getBaseRef: () => this.baseRef,
+      setBaseRef: (v) => (this.baseRef = v),
       getChangesView: () => this.changesViewMode,
       setChangesView: (v) => (this.changesViewMode = v),
       getCollapsedChangeDirs: () => [...(this.collapsedChangeDirs ?? [])],
@@ -268,9 +270,8 @@ export class NativeWorkspace extends LitElement {
       this.prefetchReads?.clear();
       this.prefetchScheduler?.cancel();
       this.expandedDirs?.clear();
-      const savedScope = readSavedDiffScope(this.scopeKey());
-      this.diffScope = savedScope.scope;
-      this.baseRef = savedScope.baseRef;
+      this.diffScope = 'working-tree';
+      this.baseRef = '';
       this.statusFilter = 'all';
       this.openTabs = [];
       this.collapsedChangeDirs = new Set();
@@ -297,9 +298,6 @@ export class NativeWorkspace extends LitElement {
 
   connectedCallback() {
     super.connectedCallback();
-    const savedScope = readSavedDiffScope(this.scopeKey());
-    this.diffScope = savedScope.scope;
-    this.baseRef = savedScope.baseRef;
     this.stopHighlightListener ??= onHighlighterReady(() => {
       if (this.markdownView === 'rendered' && isMarkdownPath(this.source?.path ?? ''))
         this.requestUpdate();
@@ -447,14 +445,12 @@ export class NativeWorkspace extends LitElement {
   private selectDiffScope(scope: NativeWorkspaceDiffScope): Promise<void> {
     if (this.diffScope === scope) return Promise.resolve();
     this.diffScope = scope;
-    writeSavedDiffScope(this.scopeKey(), scope, this.baseRef);
     return this.refresh({ fallbackToSourceIfUnchanged: true });
   }
 
   private selectBaseRef(baseRef: string): Promise<void> {
     if (!baseRef || baseRef === this.baseRef) return Promise.resolve();
     this.baseRef = baseRef;
-    writeSavedDiffScope(this.scopeKey(), this.diffScope, baseRef);
     return this.diffScope === 'branch'
       ? this.refresh({ fallbackToSourceIfUnchanged: true })
       : Promise.resolve();

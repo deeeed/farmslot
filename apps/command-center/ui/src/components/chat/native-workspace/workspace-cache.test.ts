@@ -22,7 +22,6 @@ import {
   workspaceRefreshToken,
 } from './workspace-cache.js';
 import { enrichChangeRowStats, filterChangesByStatus } from './workspace-changes-nav.js';
-import { readSavedDiffScope, writeSavedDiffScope } from './workspace-effects.js';
 import {
   ancestorDirectories,
   buildGitStatusMap,
@@ -292,14 +291,6 @@ test('shared buildChangeTree compacts single-child chains, rolls up diff stats, 
     assert.equal(producerTree[0].additions, 20);
     assert.equal(producerTree[0].deletions, 2);
   }
-
-  writeSavedDiffScope('scope-persist', 'branch', 'origin/main');
-  assert.deepEqual(readSavedDiffScope('scope-persist'), {
-    scope: 'branch',
-    baseRef: 'origin/main',
-  });
-  writeSavedDiffScope('scope-persist', 'working-tree', '');
-  assert.deepEqual(readSavedDiffScope('scope-persist'), { scope: 'working-tree', baseRef: '' });
 });
 
 test('open file tabs cap at 6 with LRU eviction and select neighbor on active close', () => {

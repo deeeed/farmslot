@@ -181,6 +181,7 @@ export function renderChangesToolbar(ctx: ChangesToolbarContext) {
 
 export interface ChangesListRenderContext {
   hasChangesResult: boolean;
+  loading?: boolean;
   rows: readonly ChangeRowItem[];
   treeNodes?: readonly ChangeTreeNode<ChangeRowItem>[];
   totalCount: number;
@@ -371,6 +372,9 @@ export function renderFilesNav(ctx: FilesNavContext) {
 }
 
 export function renderChangesListContent(ctx: ChangesListRenderContext) {
+  if (ctx.loading && ctx.rows.length === 0) {
+    return html`<p class="empty">Loading changes…</p>`;
+  }
   if (ctx.hasChangesResult && ctx.totalCount === 0) {
     const emptyText =
       ctx.repository === false

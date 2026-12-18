@@ -12,15 +12,12 @@ import {
   WorkspaceReadUnavailableError,
 } from '../../workspace/workspace-reads.js';
 
-import {
-  diffEntryCacheKey,
-  isCacheEntryFresh,
-  type NativeWorkspaceCache,
-} from './workspace-cache.js';
+import { diffEntryCacheKey, isCacheEntryFresh } from './workspace-cache.js';
 import { workspaceOpenError } from './workspace-open-error.js';
 import {
   prefetchWorkspaceChanges,
   prefetchWorkspaceEntry,
+  resetWorkspaceHostData,
   scopeRpcExtra,
   type WorkspaceHostState,
   type WorkspaceIoContext,
@@ -33,6 +30,7 @@ import { ancestorDirectories, mergeTreeChildren, toFileEntries } from './workspa
 export type { NativeSessionApi, NativeSessionCommand } from './native-session-api.js';
 export {
   prefetchWorkspaceEntry,
+  resetWorkspaceHostData,
   type WorkspaceHostState,
   type WorkspaceIoContext,
   workspaceParams,
@@ -159,16 +157,6 @@ export async function revealWorkspaceBreadcrumbDir(
   }
   if (!wasFiles || needsRootReset || !ctx.host.treeEntries.length) await refresh();
   await ensureWorkspaceAncestorsLoaded(ctx, dirPath, expandedDirs, true);
-}
-
-export function resetWorkspaceHostData(host: WorkspaceHostState, cache?: NativeWorkspaceCache) {
-  host.listing = undefined;
-  host.treeEntries = [];
-  host.changes = undefined;
-  host.externalPath = '';
-  host.source = undefined;
-  host.diff = undefined;
-  cache?.clear();
 }
 
 export async function fetchWorkspaceDirectory(
@@ -312,31 +300,33 @@ async function refreshFilesTab(
   }
 }
 
+const changesRequestSeq = new WeakMap<WorkspaceHostState, number>();
+
 function isChangesScopeCurrent(
   ctx: WorkspaceIoContext,
   diffScope: 'working-tree' | 'branch',
   baseRef: string | undefined,
+  seq: number,
 ): boolean {
+  if (changesRequestSeq.get(ctx.host) !== seq) return false;
   if (ctx.currentScope() !== ctx.scopeKey || (ctx.host.diffScope ?? 'working-tree') !== diffScope) {
     return false;
   }
   return !(diffScope === 'branch' && baseRef && ctx.host.baseRef && ctx.host.baseRef !== baseRef);
 }
 
-async function refreshChangesTab(
-  ctx: WorkspaceIoContext,
-  _revision: number | undefined,
-  current: boolean,
-): Promise<void> {
+async function refreshChangesTab(ctx: WorkspaceIoContext, current: boolean): Promise<void> {
   const diffScope = ctx.host.diffScope ?? 'working-tree';
   const baseRef = diffScope === 'branch' ? ctx.host.baseRef || undefined : undefined;
+  const seq = (changesRequestSeq.get(ctx.host) ?? 0) + 1;
+  changesRequestSeq.set(ctx.host, seq);
   const apply = (incoming: NativeWorkspaceChangesResult) => {
     if (ctx.currentScope() !== ctx.scopeKey) return;
     ctx.cache.setChanges(incoming, Date.now(), diffScope, baseRef);
     if (diffScope === 'branch' && incoming.baseRef && incoming.baseRef !== baseRef) {
       ctx.cache.setChanges(incoming, Date.now(), 'branch', incoming.baseRef);
     }
-    if (!isChangesScopeCurrent(ctx, diffScope, baseRef)) return;
+    if (!isChangesScopeCurrent(ctx, diffScope, baseRef, seq)) return;
     ctx.host.changes = incoming;
     if (diffScope === 'branch' && incoming.baseRef) ctx.host.baseRef = incoming.baseRef;
     ctx.host.error = '';
@@ -426,7 +416,7 @@ export async function refreshWorkspaceTab(
         await ensureWorkspaceAncestorsLoaded(ctx, ctx.host.selected, expandedDirSet);
       }
     } else {
-      await refreshChangesTab(ctx, revision, force);
+      await refreshChangesTab(ctx, force);
     }
     restoreSelected = true;
   } catch (error) {
@@ -486,7 +476,13 @@ function applyCachedTabSnapshot(ctx: WorkspaceIoContext): 'fresh' | 'stale' | 'm
       Boolean(displayed?.baseRef) &&
       displayed?.baseRef !== baseRef;
     if (displayed && (displayedScope !== diffScope || baseMismatch)) {
-      ctx.host.changes = undefined;
+      ctx.host.changes = {
+        repository: displayed.repository,
+        availableBaseRefs: displayed.availableBaseRefs,
+        scope: diffScope,
+        baseRef,
+        files: [],
+      };
     }
     return 'miss';
   }

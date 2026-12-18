@@ -274,6 +274,7 @@ function renderWorkspaceNavContent(
   }
   return renderChangesListContent({
     hasChangesResult: Boolean(state.changes),
+    loading: state.loading,
     rows: visibleRows,
     treeNodes: compactTree,
     totalCount: state.changes?.files.length ?? 0,
