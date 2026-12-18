@@ -31,7 +31,7 @@ export interface CaptureHelperPreflightOptions {
   lockPath?: string;
   /** Override broker socket path (defaults to CAPTURE_HELPER_TEST_SOCKET_PATH / CAPTURE_HELPER_SOCKET / /tmp/capture-helper-<uid>.sock). */
   socketPath?: string;
-  /** Maximum age of a capture-helper broker daemon before surfacing a stale diagnostic (default 4 hours). */
+  /** Advisory uptime threshold for a healthy capture-helper broker daemon before emitting a warning (default 4 hours). */
   maxDaemonAgeMs?: number;
   /** Maximum age of a non-broker direct lock holder before failing fast instead of waiting 600 s (default 15 minutes). */
   maxForeignLockAgeMs?: number;
@@ -44,7 +44,7 @@ export interface CaptureHelperPreflightOptions {
 }
 
 export type CaptureHelperPreflightResult =
-  | { ok: true; state: 'clean' | 'healthy'; detail?: string }
+  | { ok: true; state: 'clean' | 'healthy'; detail?: string; warning?: string }
   | { ok: false; code: string; message: string; suggestedFix: string };
 
 export interface CaptureHelperLockDiagnostic {
@@ -302,10 +302,9 @@ async function evaluateLiveBroker(input: {
       ? `${hello.activeSessionCount} active session(s)`
       : 'active session count unknown (older capture-helper binary)';
   return {
-    ok: false,
-    code: 'capture_helper_stale_daemon',
-    message: `capture-helper daemon pid ${hello.brokerPid} is ${ageLabel} old (limit ${limitLabel}; ${sessionDetail}) and was left running to preserve foreign capture leases.`,
-    suggestedFix: `Wait for active sessions to finish, restart the daemon (\`kill ${hello.brokerPid}\`), or pass --record-video=off.`,
+    ok: true,
+    state: 'healthy',
+    warning: `capture-helper daemon pid ${hello.brokerPid} has been running for ${ageLabel} (advisory threshold ${limitLabel}; ${sessionDetail}). Handshake succeeded; continuing without interruption.`,
   };
 }
 

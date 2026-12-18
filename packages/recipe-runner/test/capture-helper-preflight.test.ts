@@ -174,13 +174,13 @@ test('dead daemon with orphaned socket leaves recovery to native flock and prese
   assert.equal(afterLock.ino, beforeLock.ino, 'lock file inode must never be unlinked');
 });
 
-test('stale idle broker daemon is NOT killed and surfaces stale diagnostic', async (t) => {
+test('healthy long-lived idle broker daemon returns ok with age warning and does not block', async (t) => {
   if (process.platform === 'win32') return t.skip('unix sockets');
   const dir = await mkdtemp(path.join(os.tmpdir(), 'ch-pre-idle-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const lockPath = path.join(dir, 'ch.lock');
   const socketPath = path.join(dir, 'ch.sock');
-  const oldSec = Math.floor((Date.now() - 3 * 3600_000) / 1000);
+  const oldSec = Math.floor((Date.now() - 5 * 3600_000) / 1000);
   const broker = await spawnBrokerFixture(t, socketPath, {
     startedAtUnixSeconds: oldSec,
     activeSessionCount: 0,
@@ -190,13 +190,14 @@ test('stale idle broker daemon is NOT killed and surfaces stale diagnostic', asy
   const result = await preflightCaptureHelper({
     lockPath,
     socketPath,
-    maxDaemonAgeMs: 60 * 60_000,
+    maxDaemonAgeMs: 4 * 60 * 60_000,
     probeTimeoutMs: 1_000,
   });
-  assert.equal(result.ok, false, JSON.stringify(result));
-  if (!result.ok) {
-    assert.equal(result.code, 'capture_helper_stale_daemon');
-    assert.match(result.message, /0 active session/);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  if (result.ok) {
+    assert.equal(result.state, 'healthy');
+    assert.match(result.warning ?? '', /0 active session/);
+    assert.match(result.warning ?? '', /advisory threshold 4h/);
   }
   assert.equal(isPidAlive(broker.pid), true, 'preflight must never SIGTERM a live broker');
 });
@@ -229,7 +230,7 @@ test('configured CAPTURE_HELPER_SOCKET is authoritative over a foreign marker so
   assert.equal(existsSync(foreignSocket), true, 'foreign socket A must not be unlinked');
 });
 
-test('stale broker with active foreign session is NOT killed and surfaces stale diagnostic', async (t) => {
+test('healthy long-lived broker with active foreign session stays alive and returns ok with warning', async (t) => {
   if (process.platform === 'win32') return t.skip('unix sockets');
   const dir = await mkdtemp(path.join(os.tmpdir(), 'ch-pre-busy-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -245,14 +246,13 @@ test('stale broker with active foreign session is NOT killed and surfaces stale 
   const result = await preflightCaptureHelper({
     lockPath,
     socketPath,
-    maxDaemonAgeMs: 60 * 60_000,
+    maxDaemonAgeMs: 4 * 60 * 60_000,
     probeTimeoutMs: 1_000,
   });
-  assert.equal(result.ok, false);
-  if (!result.ok) {
-    assert.equal(result.code, 'capture_helper_stale_daemon');
-    assert.match(result.message, /1 active session/);
-    assert.match(result.message, /foreign capture leases/);
+  assert.equal(result.ok, true);
+  if (result.ok) {
+    assert.equal(result.state, 'healthy');
+    assert.match(result.warning ?? '', /1 active session/);
   }
   assert.equal(isPidAlive(broker.pid), true, 'active foreign broker lease must stay alive');
 });

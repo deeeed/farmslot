@@ -125,6 +125,7 @@ class CaptureHelperVideoRecorder implements VideoRecorder {
     }
     const health = this.#preflight === false ? null : await preflightCaptureHelper(this.#preflight);
     if (health && !health.ok) return health;
+    if (health?.ok && health.warning) console.error(`[capture-helper preflight] ${health.warning}`);
     try {
       return await whenCaptureSlotFree(
         () => this.#doctorOnce(),
@@ -203,6 +204,7 @@ class CaptureHelperVideoRecorder implements VideoRecorder {
     if (this.#platform === 'darwin' && this.#preflight !== false) {
       const health = await preflightCaptureHelper(this.#preflight);
       if (!health.ok) throw new Error(`${health.code}: ${health.message} ${health.suggestedFix}`);
+      if (health.warning) console.error(`[capture-helper preflight] ${health.warning}`);
     }
     const versionResult = await runCommand(this.#captureHelperPath, ['version', '--json'], {
       timeoutMs: 10_000,
