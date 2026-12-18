@@ -141,7 +141,8 @@ export async function prefetchWorkspaceChanges(ctx: WorkspaceIoContext): Promise
     return;
   }
   const scopeKey = ctx.scopeKey;
-  const flightKey = `${scopeKey}\u001fchanges:${diffScopeCacheKey(diffScope, baseRef)}`;
+  const activeDiffScopeKey = diffScopeCacheKey(diffScope, baseRef);
+  const flightKey = `${scopeKey}\u001fchanges:${activeDiffScopeKey}`;
   if (!ctx.cache.beginInFlight(flightKey)) return;
   const reqParams = workspaceParams(ctx.target, scopeRpcExtra(diffScope, baseRef));
   try {
@@ -152,7 +153,13 @@ export async function prefetchWorkspaceChanges(ctx: WorkspaceIoContext): Promise
     );
     if (ctx.currentScope() === scopeKey) {
       ctx.cache.setChanges(result, Date.now(), diffScope, baseRef);
-      ctx.host.changes = result;
+      const currentDiffScopeKey = diffScopeCacheKey(
+        ctx.host.diffScope,
+        ctx.host.diffScope === 'branch' ? ctx.host.baseRef || undefined : undefined,
+      );
+      if (currentDiffScopeKey === activeDiffScopeKey) {
+        ctx.host.changes = result;
+      }
     }
   } catch (error) {
     if (!isSilentWorkspaceError(error)) {

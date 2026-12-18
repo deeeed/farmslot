@@ -1,6 +1,7 @@
 import path from 'node:path';
 
 import type { NativeWorkspaceChangesResult, NativeWorkspaceDiffScope } from '@farmslot/protocol';
+import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { NativeSessionMethodError } from './method-error.js';
 import { WORKSPACE_TEXT_LIMIT } from './workspace-files.js';
@@ -8,7 +9,16 @@ import { WORKSPACE_TEXT_LIMIT } from './workspace-files.js';
 export const WORKSPACE_CHANGE_LIMIT = 500;
 export const STATUS_OUTPUT_LIMIT = 8 * WORKSPACE_TEXT_LIMIT;
 const MAX_AVAILABLE_BASE_REFS = 12;
-const INVALID_BASE_REF_RE = /[\s~^:?*[\]\\;`$&|<>()'"!]/;
+const PRIORITY_REF_PATTERNS = [
+  'refs/remotes/origin/HEAD',
+  'refs/remotes/origin/main',
+  'refs/remotes/origin/master',
+  'refs/remotes/upstream/main',
+  'refs/remotes/upstream/master',
+  'refs/heads/main',
+  'refs/heads/master',
+  'refs/heads/develop',
+] as const;
 const PRIORITY_BASE_REFS = [
   'origin/main',
   'origin/master',
@@ -32,39 +42,26 @@ export type WorkspaceGitRunner = (
   input?: string,
 ) => Promise<string>;
 
-function hasControlChar(value: string): boolean {
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) return true;
-  }
-  return false;
-}
-
-/** Fast syntax check rejecting flag injection, range traversal, and shell metacharacters. */
+/** Delegates baseRef syntax validation to the canonical protocol workspace-params validator. */
 export function assertSafeBaseRefSyntax(value: unknown): string {
-  if (typeof value !== 'string')
-    throw new NativeSessionMethodError('INVALID_PARAMS', 'baseRef must be a string');
-  const trimmed = value.trim();
-  if (!trimmed || trimmed !== value || trimmed.length > 256)
-    throw new NativeSessionMethodError('INVALID_PARAMS', 'baseRef must be a valid Git ref');
-  if (
-    hasControlChar(trimmed) ||
-    trimmed.startsWith('-') ||
-    trimmed.startsWith('/') ||
-    trimmed.endsWith('/') ||
-    trimmed.endsWith('.') ||
-    trimmed.endsWith('.lock') ||
-    trimmed.includes('..') ||
-    trimmed.includes('//') ||
-    trimmed.includes('@{') ||
-    INVALID_BASE_REF_RE.test(trimmed)
-  ) {
+  try {
+    const query = resourceQuery(
+      'native.session.workspace.changes',
+      { sessionId: 'ref-validation', scope: 'branch', baseRef: value },
+      'ref-validation',
+    );
+    const validated = (query.params as { baseRef?: string }).baseRef;
+    if (!validated) {
+      throw new NativeSessionMethodError('INVALID_PARAMS', 'baseRef must be a valid Git ref');
+    }
+    return validated;
+  } catch (error) {
+    if (error instanceof NativeSessionMethodError) throw error;
     throw new NativeSessionMethodError(
       'INVALID_PARAMS',
-      'baseRef contains unsafe or invalid Git ref characters',
+      error instanceof Error ? error.message : 'Invalid Git baseRef',
     );
   }
-  return trimmed;
 }
 
 export function parseWorkspaceScopeParams(
@@ -105,52 +102,94 @@ export async function validateGitBaseRef(
   return ref;
 }
 
+interface ParsedRefLine {
+  isHead: boolean;
+  fullName: string;
+  shortName: string;
+  symref: string;
+}
+
+function parseForEachRefLines(raw: string): ParsedRefLine[] {
+  const rows: ParsedRefLine[] = [];
+  for (const line of raw.split('\n')) {
+    if (!line) continue;
+    const [headMark, fullName = '', shortName = '', symref = ''] = line.split('\t');
+    if (!fullName) continue;
+    rows.push({ isHead: headMark === '*', fullName, shortName, symref });
+  }
+  return rows;
+}
+
+/**
+ * Resolves priority base refs directly (immune to >64-branch truncation) using full refnames so
+ * `refs/remotes/origin/HEAD` resolves to its target (e.g. `origin/main`) without leaking bare
+ * `origin`. Fetches recent fallback refs only when requested or when no priority base ref exists.
+ */
 export async function detectWorkspaceBaseRefs(
   cwd: string,
   runGit: WorkspaceGitRunner,
+  includeRecentExtras = false,
 ): Promise<{ availableBaseRefs: string[]; defaultBaseRef?: string }> {
-  const [refsRaw, headBranch] = await Promise.all([
-    runGit(cwd, [
+  const priorityRaw = await runGit(cwd, [
+    'for-each-ref',
+    '--format=%(HEAD)\t%(refname)\t%(refname:short)\t%(symref:short)',
+    ...PRIORITY_REF_PATTERNS,
+  ]);
+  const parsedPriority = parseForEachRefLines(priorityRaw);
+  let originHeadTarget = '';
+  let currentBranch = '';
+  const seen = new Set<string>();
+  const collected: string[] = [];
+
+  const addRef = (row: ParsedRefLine) => {
+    if (row.isHead && row.fullName.startsWith('refs/heads/')) {
+      currentBranch = row.shortName;
+    }
+    if (row.fullName === 'refs/remotes/origin/HEAD') {
+      if (row.symref && row.symref !== 'origin/HEAD' && row.symref !== 'origin') {
+        originHeadTarget = row.symref;
+      }
+      return;
+    }
+    if (row.fullName.endsWith('/HEAD') || !row.shortName || seen.has(row.shortName)) return;
+    seen.add(row.shortName);
+    collected.push(row.shortName);
+  };
+
+  for (const row of parsedPriority) addRef(row);
+
+  if (originHeadTarget && !seen.has(originHeadTarget)) {
+    seen.add(originHeadTarget);
+    collected.unshift(originHeadTarget);
+  }
+
+  if (includeRecentExtras || collected.length === 0) {
+    const recentRaw = await runGit(cwd, [
       'for-each-ref',
-      '--format=%(refname:short)\t%(symref:short)',
-      '--count=64',
-      'refs/remotes/origin/HEAD',
+      '--sort=-committerdate',
+      `--count=${MAX_AVAILABLE_BASE_REFS + 4}`,
+      '--format=%(HEAD)\t%(refname)\t%(refname:short)\t%(symref:short)',
       'refs/heads',
       'refs/remotes/origin',
       'refs/remotes/upstream',
-    ]),
-    runGit(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']).catch((error: unknown) => {
-      // Detached HEAD or unborn branch exits with code 1.
-      if ((error as { code?: unknown }).code === 1) return '';
-      throw error;
-    }),
-  ]);
-  const currentBranch = headBranch.trim();
-  let originHeadTarget = '';
-  const seen = new Set<string>();
-  const allRefs: string[] = [];
-  for (const line of refsRaw.split('\n')) {
-    if (!line) continue;
-    const [shortName, symref] = line.split('\t');
-    if (shortName === 'origin/HEAD') {
-      if (symref && symref !== 'origin/HEAD') originHeadTarget = symref;
-      continue;
-    }
-    if (!shortName || shortName.endsWith('/HEAD') || seen.has(shortName)) continue;
-    seen.add(shortName);
-    allRefs.push(shortName);
+    ]);
+    for (const row of parseForEachRefLines(recentRaw)) addRef(row);
   }
+
   const priorityOrder = [
     ...(originHeadTarget ? [originHeadTarget] : []),
     ...PRIORITY_BASE_REFS,
   ].filter((candidate, index, list) => seen.has(candidate) && list.indexOf(candidate) === index);
-  const rest = allRefs.filter((ref) => !priorityOrder.includes(ref));
-  const availableBaseRefs = [...priorityOrder, ...rest].slice(0, MAX_AVAILABLE_BASE_REFS);
+  const rest = collected.filter((ref) => !priorityOrder.includes(ref));
+  const ordered = [...priorityOrder, ...rest].slice(0, MAX_AVAILABLE_BASE_REFS);
   const defaultBaseRef =
     priorityOrder.find((ref) => ref !== currentBranch) ??
     priorityOrder[0] ??
-    availableBaseRefs.find((ref) => ref !== currentBranch) ??
-    availableBaseRefs[0];
+    ordered.find((ref) => ref !== currentBranch) ??
+    ordered[0];
+  const availableBaseRefs = defaultBaseRef
+    ? [defaultBaseRef, ...ordered.filter((ref) => ref !== defaultBaseRef)]
+    : ordered;
   return { availableBaseRefs, defaultBaseRef };
 }
 
@@ -220,6 +259,37 @@ function confineRepoRelativePath(cwd: string, repository: string, repoRelative: 
   return file;
 }
 
+export async function collectDiffNumstat(
+  cwd: string,
+  repository: string,
+  relative: string,
+  baseCommit: string,
+  runGit: WorkspaceGitRunner,
+): Promise<Map<string, { additions: number; deletions: number }>> {
+  const raw = await runGit(
+    cwd,
+    ['diff', '--numstat', '--no-renames', '-z', baseCommit, '--', relative],
+    STATUS_OUTPUT_LIMIT,
+  );
+  const stats = new Map<string, { additions: number; deletions: number }>();
+  for (const record of raw.split('\0')) {
+    if (!record) continue;
+    const firstTab = record.indexOf('\t');
+    const secondTab = firstTab >= 0 ? record.indexOf('\t', firstTab + 1) : -1;
+    if (firstTab < 0 || secondTab < 0) continue;
+    const addRaw = record.slice(0, firstTab);
+    const delRaw = record.slice(firstTab + 1, secondTab);
+    const repoPath = record.slice(secondTab + 1);
+    if (!repoPath || addRaw === '-' || delRaw === '-') continue;
+    const additions = Number(addRaw);
+    const deletions = Number(delRaw);
+    if (!Number.isFinite(additions) || !Number.isFinite(deletions)) continue;
+    const file = confineRepoRelativePath(cwd, repository, repoPath);
+    stats.set(file, { additions, deletions });
+  }
+  return stats;
+}
+
 export async function collectBranchWorkspaceChanges(
   cwd: string,
   repository: string,
@@ -227,7 +297,7 @@ export async function collectBranchWorkspaceChanges(
   mergeBase: string,
   runGit: WorkspaceGitRunner,
 ): Promise<{ files: NativeWorkspaceChangesResult['files']; truncated: boolean }> {
-  const [trackedRaw, untrackedRaw] = await Promise.all([
+  const [trackedRaw, untrackedRaw, numstat] = await Promise.all([
     runGit(
       cwd,
       ['diff', '--name-status', '--no-renames', '-z', mergeBase, '--', relative],
@@ -238,6 +308,7 @@ export async function collectBranchWorkspaceChanges(
       ['ls-files', '--full-name', '--others', '--exclude-standard', '-z', '--', relative],
       STATUS_OUTPUT_LIMIT,
     ),
+    collectDiffNumstat(cwd, repository, relative, mergeBase, runGit),
   ]);
   const byPath = new Map<string, string>();
   const tokens = trackedRaw.split('\0');
@@ -255,9 +326,17 @@ export async function collectBranchWorkspaceChanges(
   }
   const sortedPaths = [...byPath.keys()].sort((a, b) => a.localeCompare(b));
   const truncated = sortedPaths.length > WORKSPACE_CHANGE_LIMIT;
-  const files = sortedPaths
-    .slice(0, WORKSPACE_CHANGE_LIMIT)
-    .map((file) => ({ path: file, status: byPath.get(file)! }));
+  const files = sortedPaths.slice(0, WORKSPACE_CHANGE_LIMIT).map((file) => {
+    const stat = numstat.get(file);
+    return stat
+      ? {
+          path: file,
+          status: byPath.get(file)!,
+          additions: stat.additions,
+          deletions: stat.deletions,
+        }
+      : { path: file, status: byPath.get(file)! };
+  });
   return { files, truncated };
 }
 

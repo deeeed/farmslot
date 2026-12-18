@@ -145,6 +145,7 @@ export interface WorkspacePresenterActions {
   onFilterClear: () => void;
   onResizeStart: (event: MouseEvent) => void;
   onResizeKeyDown: (event: KeyboardEvent) => void;
+  renderDiff: (diff: NativeWorkspaceDiffResult) => unknown;
 }
 
 export function computeEditorTargetMeta(params: {
@@ -272,17 +273,7 @@ function renderPreviewContent(state: WorkspacePresenterState, actions: Workspace
           : 'No changes against HEAD for this file.'}
       </p>`;
     }
-    const diff = state.diff;
-    const layout = state.diffLayout ?? 'unified';
-    const review = () =>
-      html`<pierre-diff-view
-        .filename=${diff.path}
-        .diff=${diff.diff}
-        .diffStyle=${layout}
-      ></pierre-diff-view>`;
-    return state.tab === 'files' || state.testFilter.hides(diff.path)
-      ? state.testFilter.renderFileDiff(diff.path, review)
-      : review();
+    return actions.renderDiff(state.diff);
   }
   return html`<p class="empty">
     ${state.loading ? 'Loading workspace…' : 'Select a file to inspect.'}
@@ -293,7 +284,12 @@ function renderWorkspaceNavContent(
   state: WorkspacePresenterState,
   actions: WorkspacePresenterActions,
   filter: string,
-  visibleRows: ReadonlyArray<{ path: string; status: string }>,
+  visibleRows: ReadonlyArray<{
+    path: string;
+    status: string;
+    additions?: number;
+    deletions?: number;
+  }>,
   hiddenCount: number,
 ) {
   if (state.tab === 'files') {
@@ -382,11 +378,28 @@ export function renderNativeWorkspaceView(
   actions: WorkspacePresenterActions,
 ) {
   const changeSplit = state.testFilter.split(
-    (state.changes?.files ?? []).map((file) => ({ ...file, additions: 0, deletions: 0 })),
+    (state.changes?.files ?? []).map((file) => ({
+      ...file,
+      additions: file.additions ?? 0,
+      deletions: file.deletions ?? 0,
+      hasStats: file.additions !== undefined || file.deletions !== undefined,
+    })),
   );
   const filter = state.filterQuery ?? '';
   const visibleRows = filterChangedFiles(
-    filterChangesByStatus(changeSplit.visible, state.statusFilter ?? 'all'),
+    filterChangesByStatus(
+      changeSplit.visible.map((file) =>
+        file.hasStats
+          ? {
+              path: file.path,
+              status: file.status,
+              additions: file.additions,
+              deletions: file.deletions,
+            }
+          : { path: file.path, status: file.status },
+      ),
+      state.statusFilter ?? 'all',
+    ),
     filter,
   );
   const folderPaths = collectCompactFolderPaths(

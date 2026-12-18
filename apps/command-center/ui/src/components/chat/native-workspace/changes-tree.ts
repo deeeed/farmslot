@@ -15,6 +15,8 @@ export type ChangeStatusFilter = 'all' | 'modified' | 'untracked';
 export interface ChangeRowItem {
   path: string;
   status: string;
+  additions?: number;
+  deletions?: number;
 }
 
 export interface CompactChangeFileNode {
@@ -37,50 +39,6 @@ export interface CompactChangeDirNode {
 }
 
 export type CompactChangeNode = CompactChangeDirNode | CompactChangeFileNode;
-
-const COLLAPSED_STORAGE_PREFIX = 'farmslot:ws:collapsed-change-dirs:';
-const memoryCollapsedStore = new Map<string, string[]>();
-
-export function readCollapsedChangeDirs(scopeKey: string): Set<string> {
-  if (!scopeKey) return new Set();
-  try {
-    if (typeof sessionStorage !== 'undefined') {
-      const raw = sessionStorage.getItem(`${COLLAPSED_STORAGE_PREFIX}${scopeKey}`);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          return new Set(parsed.filter((item): item is string => typeof item === 'string'));
-        }
-      }
-    }
-  } catch (error) {
-    // Storage access can fail in restricted browser contexts; fall back to in-memory map.
-    console.debug('[native-workspace] sessionStorage read unavailable:', (error as Error).message);
-    return new Set(memoryCollapsedStore.get(scopeKey) ?? []);
-  }
-  return new Set(memoryCollapsedStore.get(scopeKey) ?? []);
-}
-
-export function writeCollapsedChangeDirs(scopeKey: string, collapsed: ReadonlySet<string>): void {
-  if (!scopeKey) return;
-  const serialized = [...collapsed];
-  memoryCollapsedStore.set(scopeKey, serialized);
-  try {
-    if (typeof sessionStorage !== 'undefined') {
-      if (serialized.length === 0) {
-        sessionStorage.removeItem(`${COLLAPSED_STORAGE_PREFIX}${scopeKey}`);
-      } else {
-        sessionStorage.setItem(
-          `${COLLAPSED_STORAGE_PREFIX}${scopeKey}`,
-          JSON.stringify(serialized),
-        );
-      }
-    }
-  } catch (error) {
-    // In-memory store retains collapsed state when sessionStorage is unavailable.
-    console.debug('[native-workspace] sessionStorage write unavailable:', (error as Error).message);
-  }
-}
 
 export function filterChangesByStatus<T extends { status: string }>(
   rows: readonly T[],
@@ -165,12 +123,16 @@ export function buildCompactChangesTree(
       cursor = next;
     }
     const name = segments[segments.length - 1];
+    const rowStat =
+      row.additions !== undefined || row.deletions !== undefined
+        ? { additions: row.additions ?? 0, deletions: row.deletions ?? 0 }
+        : diffStatFor(row.path);
     cursor.files.push({
       kind: 'file',
       name,
       path: row.path,
       status: row.status,
-      stat: diffStatFor(row.path),
+      stat: rowStat,
     });
   }
   const topDirs = [...root.dirs.values()]
@@ -346,7 +308,10 @@ function renderChangeFileRow(
   const status = normalizeGitStatus(entry.status);
   const color = changeStatusColor(status);
   const { dir, base } = splitFilePath(entry.path);
-  const stat = ctx.diffStatFor(entry.path);
+  const stat =
+    entry.additions !== undefined || entry.deletions !== undefined
+      ? { additions: entry.additions ?? 0, deletions: entry.deletions ?? 0 }
+      : ctx.diffStatFor(entry.path);
   const indent = depth > 0 ? depth * 12 + 6 : 6;
   return html`<button
     type="button"

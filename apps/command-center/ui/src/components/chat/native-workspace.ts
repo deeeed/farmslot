@@ -1,4 +1,4 @@
-import { LitElement } from 'lit';
+import { html, LitElement } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import type {
@@ -27,12 +27,7 @@ import { DiffTestFilterController } from '../shared/diff-test-filter-controller.
 import type { FileEntry } from '../workspace/file-tree.js';
 import { WorkspaceReads } from '../workspace/workspace-reads.js';
 
-import {
-  type ChangeStatusFilter,
-  type ChangesViewMode,
-  readCollapsedChangeDirs,
-  writeCollapsedChangeDirs,
-} from './native-workspace/changes-tree.js';
+import type { ChangeStatusFilter, ChangesViewMode } from './native-workspace/changes-tree.js';
 import {
   diffEntryCacheKey,
   isCacheEntryFresh,
@@ -44,9 +39,13 @@ import {
   createWorkspaceBindings,
   HoverPrefetchScheduler,
   nextNavWidthForKey,
+  readCollapsedChangeDirs,
+  readSavedDiffScope,
   resolveWorkspaceEditorUrl,
   type SplitResizeSession,
   startSplitResize,
+  writeCollapsedChangeDirs,
+  writeSavedDiffScope,
 } from './native-workspace/workspace-effects.js';
 import { renderWorkspaceHost } from './native-workspace/workspace-host-adapter.js';
 import {
@@ -60,6 +59,7 @@ import {
   prefetchWorkspaceEntry,
   refreshWorkspaceTab,
   resetWorkspaceHostData,
+  revealWorkspaceBreadcrumbDir,
   type WorkspaceIoContext,
   type WorkspaceReadHandle,
 } from './native-workspace/workspace-io.js';
@@ -182,6 +182,12 @@ export class NativeWorkspace extends LitElement {
       setDisplay: (v) => (this.display = v),
       getMarkdownView: () => this.markdownView,
       setMarkdownView: (v) => (this.markdownView = v),
+      getChangesView: () => this.changesViewMode,
+      setChangesView: (v) => (this.changesViewMode = v),
+      getDiffLayout: () => this.diffLayout,
+      setDiffLayout: (v) => (this.diffLayout = v),
+      getStatusFilter: () => this.statusFilter,
+      setStatusFilter: (v) => (this.statusFilter = v),
     }),
     () => {
       if (!this.disableUrlSync && this.hasUpdated && this.sessionId) void this.refresh();
@@ -263,8 +269,9 @@ export class NativeWorkspace extends LitElement {
       this.prefetchReads?.clear();
       this.prefetchScheduler?.cancel();
       this.expandedDirs?.clear();
-      this.diffScope = 'working-tree';
-      this.baseRef = '';
+      const savedScope = readSavedDiffScope(this.scopeKey());
+      this.diffScope = savedScope.scope;
+      this.baseRef = savedScope.baseRef;
       this.statusFilter = 'all';
       this.openTabs = [];
       this.editorMenuOpen = false;
@@ -293,6 +300,9 @@ export class NativeWorkspace extends LitElement {
   connectedCallback() {
     super.connectedCallback();
     this.collapsedChangeDirs = readCollapsedChangeDirs(this.scopeKey());
+    const savedScope = readSavedDiffScope(this.scopeKey());
+    this.diffScope = savedScope.scope;
+    this.baseRef = savedScope.baseRef;
     if (typeof window !== 'undefined') {
       window.addEventListener('click', this.closeEditorMenuOnWindow);
       window.addEventListener('keydown', this.closeEditorMenuOnKey);
@@ -428,8 +438,8 @@ export class NativeWorkspace extends LitElement {
     }
   }
 
-  private switchTab(tab: 'files' | 'changes') {
-    if (this.tab === tab) return;
+  private switchTab(tab: 'files' | 'changes'): Promise<void> {
+    if (this.tab === tab) return Promise.resolve();
     this.reads.clear();
     this.tab = tab;
     if (
@@ -442,22 +452,23 @@ export class NativeWorkspace extends LitElement {
       this.directory = '.';
       this.treeEntries = [];
     }
-    void this.refresh({ fallbackToSourceIfUnchanged: true });
+    return this.refresh({ fallbackToSourceIfUnchanged: true });
   }
 
-  private selectDiffScope(scope: NativeWorkspaceDiffScope) {
-    if (this.diffScope === scope) return;
+  private selectDiffScope(scope: NativeWorkspaceDiffScope): Promise<void> {
+    if (this.diffScope === scope) return Promise.resolve();
     this.diffScope = scope;
-    if (scope === 'branch' && !this.baseRef && this.changes?.availableBaseRefs?.length) {
-      this.baseRef = this.changes.availableBaseRefs[0];
-    }
-    void this.refresh({ fallbackToSourceIfUnchanged: true });
+    writeSavedDiffScope(this.scopeKey(), scope, this.baseRef);
+    return this.refresh({ fallbackToSourceIfUnchanged: true });
   }
 
-  private selectBaseRef(baseRef: string) {
-    if (!baseRef || baseRef === this.baseRef) return;
+  private selectBaseRef(baseRef: string): Promise<void> {
+    if (!baseRef || baseRef === this.baseRef) return Promise.resolve();
     this.baseRef = baseRef;
-    if (this.diffScope === 'branch') void this.refresh({ fallbackToSourceIfUnchanged: true });
+    writeSavedDiffScope(this.scopeKey(), this.diffScope, baseRef);
+    return this.diffScope === 'branch'
+      ? this.refresh({ fallbackToSourceIfUnchanged: true })
+      : Promise.resolve();
   }
 
   private toggleCollapsedChangeDir(dirPath: string) {
@@ -514,21 +525,19 @@ export class NativeWorkspace extends LitElement {
   }
 
   private async revealBreadcrumbDir(dirPath: string) {
-    if (!dirPath) return;
-    const needsRootReset = this.directory !== '.' && !dirPath.startsWith(`${this.directory}/`);
-    const wasFiles = this.tab === 'files';
-    this.tab = 'files';
-    if (needsRootReset) {
-      this.directory = '.';
-      this.treeEntries = [];
-    }
-    if (!wasFiles || needsRootReset || !this.treeEntries.length) await this.refresh();
-    await ensureWorkspaceAncestorsLoaded(
+    await revealWorkspaceBreadcrumbDir(
       this.ioContext(),
       dirPath,
       (this.expandedDirs ??= new Set()),
-      true,
+      () => this.refresh(),
     );
+    await this.updateComplete;
+    const tree = this.renderRoot?.querySelector('file-tree');
+    if (tree) {
+      tree.selectedPath = `${dirPath.replace(/\/+$/, '')}/`;
+      await tree.updateComplete;
+      tree.selectedPath = this.selected;
+    }
   }
 
   private resolveEditorUrl(): string | null {
@@ -561,35 +570,28 @@ export class NativeWorkspace extends LitElement {
     if (url) openEditorUrl(url);
   }
 
-  private async copyCwd() {
-    const cwd = this.sessionCwd?.trim();
-    if (!cwd) return;
+  private async copyWithFlag(value: string, field: 'copiedPath' | 'copiedCwd') {
+    if (!value) return;
     try {
-      await copyTextToClipboard(cwd);
-      this.copiedCwd = true;
-      if (this.copiedCwdTimer !== undefined) clearTimeout(this.copiedCwdTimer);
-      this.copiedCwdTimer = setTimeout(() => {
-        this.copiedCwd = false;
-        this.copiedCwdTimer = undefined;
+      await copyTextToClipboard(value);
+      this[field] = true;
+      const timerKey = field === 'copiedPath' ? 'copiedTimer' : 'copiedCwdTimer';
+      if (this[timerKey] !== undefined) clearTimeout(this[timerKey]);
+      this[timerKey] = setTimeout(() => {
+        this[field] = false;
+        this[timerKey] = undefined;
       }, 1600);
     } catch (error) {
       this.error = (error as Error).message;
     }
   }
 
-  private async copyPath(path = this.externalPath || this.selected) {
-    if (!path) return;
-    try {
-      await copyTextToClipboard(path);
-      this.copiedPath = true;
-      if (this.copiedTimer !== undefined) clearTimeout(this.copiedTimer);
-      this.copiedTimer = setTimeout(() => {
-        this.copiedPath = false;
-        this.copiedTimer = undefined;
-      }, 1600);
-    } catch (error) {
-      this.error = (error as Error).message;
-    }
+  private copyCwd() {
+    return this.copyWithFlag(this.sessionCwd?.trim() ?? '', 'copiedCwd');
+  }
+
+  private copyPath(path = this.externalPath || this.selected) {
+    return this.copyWithFlag(path, 'copiedPath');
   }
 
   private startResize(event: MouseEvent) {
@@ -615,19 +617,31 @@ export class NativeWorkspace extends LitElement {
     writeNativeWorkspaceNavWidth(next);
   }
 
+  private renderDiff(diff: NativeWorkspaceDiffResult) {
+    const review = () =>
+      html`<pierre-diff-view
+        .filename=${diff.path}
+        .diff=${diff.diff}
+        .diffStyle=${this.diffLayout ?? 'unified'}
+      ></pierre-diff-view>`;
+    return this.tab === 'files' || this.testFilter.hides(diff.path)
+      ? this.testFilter.renderFileDiff(diff.path, review)
+      : review();
+  }
+
   render() {
     return renderWorkspaceHost(this, {
       cache: this.cache,
       mediaState: this.getMediaState(),
       mediaTarget: this.mediaTarget(),
       canOpenEditor: Boolean(this.resolveEditorUrl()),
-      switchTab: (tab) => this.switchTab(tab),
+      switchTab: (tab) => void this.switchTab(tab),
       refresh: (options) => this.refresh(options),
       copyCwd: () => this.copyCwd(),
       copyPath: (path) => this.copyPath(path),
       openInEditor: () => this.openInEditor(),
-      selectDiffScope: (scope) => this.selectDiffScope(scope),
-      selectBaseRef: (ref) => this.selectBaseRef(ref),
+      selectDiffScope: (scope) => void this.selectDiffScope(scope),
+      selectBaseRef: (ref) => void this.selectBaseRef(ref),
       toggleCollapseAllChangeDirs: (dirs, all) => this.toggleCollapseAllChangeDirs(dirs, all),
       toggleCollapsedChangeDir: (dirPath) => this.toggleCollapsedChangeDir(dirPath),
       goToParentDir: () => {
@@ -649,6 +663,7 @@ export class NativeWorkspace extends LitElement {
       revealBreadcrumbDir: (dirPath) => this.revealBreadcrumbDir(dirPath),
       startResize: (event) => this.startResize(event),
       handleResizeKeyDown: (event) => this.handleResizeKeyDown(event),
+      renderDiff: (diff) => this.renderDiff(diff),
     });
   }
 }

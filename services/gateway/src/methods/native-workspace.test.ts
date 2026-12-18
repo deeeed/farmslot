@@ -819,7 +819,7 @@ test('gateway nativeWorkspaceChanges and nativeWorkspaceDiff support branch scop
   const branch = await nativeWorkspaceChanges(root, '.', { scope: 'branch', baseRef: 'main' });
   assert.equal(branch.scope, 'branch');
   assert.equal(branch.baseRef, 'main');
-  assert.deepEqual(branch.files, [{ path: 'stats.csv', status: 'M' }]);
+  assert.deepEqual(branch.files, [{ path: 'stats.csv', status: 'M', additions: 1, deletions: 0 }]);
 
   const branchDiff = await nativeWorkspaceDiff(root, 'stats.csv', {
     scope: 'branch',

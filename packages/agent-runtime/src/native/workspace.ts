@@ -10,6 +10,7 @@ import { gitDiffArgs } from '../../scripts/git-diff.cjs';
 import { readWorkspaceText, WORKSPACE_TEXT_LIMIT, workspacePath } from './workspace-files.js';
 import {
   collectBranchWorkspaceChanges,
+  collectDiffNumstat,
   detectWorkspaceBaseRefs,
   isUntrackedWorkspacePath,
   type NativeWorkspaceDiffOptions,
@@ -175,6 +176,28 @@ async function renderUntrackedSyntheticDiff(cwd: string, relative: string): Prom
   return diff;
 }
 
+async function attachWorkingTreeNumstat(
+  cwd: string,
+  repository: string,
+  relative: string,
+  files: NativeWorkspaceChangesResult['files'],
+): Promise<void> {
+  const headOrEmpty = await git(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']).catch(
+    async (error: unknown) => {
+      if ((error as { code?: unknown }).code !== 1) throw error;
+      return git(cwd, ['hash-object', '-t', 'tree', '/dev/null']);
+    },
+  );
+  const numstat = await collectDiffNumstat(cwd, repository, relative, headOrEmpty.trim(), git);
+  for (const entry of files) {
+    const stat = numstat.get(entry.path);
+    if (stat) {
+      entry.additions = stat.additions;
+      entry.deletions = stat.deletions;
+    }
+  }
+}
+
 export async function nativeWorkspaceChanges(
   cwd: string,
   relative = '.',
@@ -186,7 +209,9 @@ export async function nativeWorkspaceChanges(
   if (repository === undefined) return { files: [], repository: false };
   const scope = options.scope ?? 'working-tree';
   const detected =
-    relative === '.' || scope === 'branch' ? await detectWorkspaceBaseRefs(cwd, git) : undefined;
+    relative === '.' || scope === 'branch'
+      ? await detectWorkspaceBaseRefs(cwd, git, scope === 'branch')
+      : undefined;
   const availableBaseRefs = detected?.availableBaseRefs ?? [];
   if (scope === 'branch') {
     const resolvedBaseRef =
@@ -226,6 +251,7 @@ export async function nativeWorkspaceChanges(
   const records = raw.split('\0');
   const files: NativeWorkspaceChangesResult['files'] = [];
   let truncated = false;
+  let hasTrackedChange = false;
   for (let i = 0; i < records.length; i++) {
     if (!records[i]) continue;
     if (files.length === WORKSPACE_CHANGE_LIMIT) {
@@ -237,7 +263,11 @@ export async function nativeWorkspaceChanges(
     if (file === '..' || file.startsWith('../') || path.isAbsolute(file))
       throw new Error('Git returned a path outside the session workspace');
     if (status.includes('R') || status.includes('C')) i++;
+    if (status !== '??') hasTrackedChange = true;
     files.push({ path: file, status });
+  }
+  if (relative === '.' && hasTrackedChange) {
+    await attachWorkingTreeNumstat(cwd, repository, relative, files);
   }
   return {
     files,

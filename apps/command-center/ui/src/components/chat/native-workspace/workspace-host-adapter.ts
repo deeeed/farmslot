@@ -101,6 +101,7 @@ export interface NativeWorkspaceHostHandlers {
   revealBreadcrumbDir(dirPath: string): Promise<void>;
   startResize(event: MouseEvent): void;
   handleResizeKeyDown(event: KeyboardEvent): void;
+  renderDiff(diff: NativeWorkspaceDiffResult): unknown;
 }
 
 export function renderWorkspaceHost(
@@ -203,6 +204,7 @@ export function renderWorkspaceHost(
       onFilterClear: () => (host.filterQuery = ''),
       onResizeStart: (e) => handlers.startResize(e),
       onResizeKeyDown: (e) => handlers.handleResizeKeyDown(e),
+      renderDiff: (diff) => handlers.renderDiff(diff),
     },
   );
 }

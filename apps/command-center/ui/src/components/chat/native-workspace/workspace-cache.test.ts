@@ -7,8 +7,6 @@ import {
   buildCompactChangesTree,
   collectCompactFolderPaths,
   filterChangesByStatus,
-  readCollapsedChangeDirs,
-  writeCollapsedChangeDirs,
 } from './changes-tree.js';
 import { delimiterForPath, parseDelimitedText } from './csv-table-preview.js';
 import {
@@ -20,6 +18,12 @@ import {
   nativeWorkspaceScopeKey,
   workspaceRefreshToken,
 } from './workspace-cache.js';
+import {
+  readCollapsedChangeDirs,
+  readSavedDiffScope,
+  writeCollapsedChangeDirs,
+  writeSavedDiffScope,
+} from './workspace-effects.js';
 import {
   closeOpenWorkspaceTab,
   MAX_OPEN_WORKSPACE_TABS,
@@ -280,6 +284,28 @@ test('buildCompactChangesTree compacts single-child chains, rolls up diff stats,
   assert.deepEqual([...readCollapsedChangeDirs('scope-persist')], ['02-org/evidence/generated']);
   writeCollapsedChangeDirs('scope-persist', new Set());
   assert.deepEqual([...readCollapsedChangeDirs('scope-persist')], []);
+
+  // Producer-supplied numstat counts roll up to folders before any individual file diff is cached.
+  const producerTree = buildCompactChangesTree(
+    [
+      { path: 'pkg/a.ts', status: 'M', additions: 8, deletions: 2 },
+      { path: 'pkg/b.ts', status: 'A', additions: 12, deletions: 0 },
+    ],
+    () => undefined,
+  );
+  assert.equal(producerTree[0]?.kind, 'dir');
+  if (producerTree[0]?.kind === 'dir') {
+    assert.equal(producerTree[0].additions, 20);
+    assert.equal(producerTree[0].deletions, 2);
+  }
+
+  writeSavedDiffScope('scope-persist', 'branch', 'origin/main');
+  assert.deepEqual(readSavedDiffScope('scope-persist'), {
+    scope: 'branch',
+    baseRef: 'origin/main',
+  });
+  writeSavedDiffScope('scope-persist', 'working-tree', '');
+  assert.deepEqual(readSavedDiffScope('scope-persist'), { scope: 'working-tree', baseRef: '' });
 });
 
 test('open file tabs cap at 6 with LRU eviction and select neighbor on active close', () => {

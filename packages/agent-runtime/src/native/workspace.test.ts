@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { nativeWorkspaceChanges, nativeWorkspaceDiff, nativeWorkspaceList } from './workspace.js';
+import { nativeWorkspaceMethod } from './workspace-method.js';
 import { parseWorkspaceScopeParams } from './workspace-scope.js';
 
 test('a non-git native cwd has an explicit empty changes state and still lists files', async (t) => {
@@ -217,4 +218,64 @@ test('branch diff scope handles unborn branches gracefully and rejects unsafe or
     scope: 'branch',
     baseRef: 'origin/main',
   });
+});
+
+test('base-ref discovery resolves origin/HEAD -> origin/main even with >64 local archive branches and includes numstat', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'native-many-branches-'));
+  const origin = join(root, 'origin.git');
+  const cwd = join(root, 'work');
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  execFileSync('git', ['init', '-q', '--bare', origin]);
+  execFileSync('git', ['init', '-q', '-b', 'main', cwd]);
+  await writeFile(join(cwd, 'a.txt'), 'line1\nline2\n');
+  gitCommit(cwd, 'initial');
+  execFileSync('git', ['remote', 'add', 'origin', origin], { cwd });
+  execFileSync('git', ['push', '-q', '-u', 'origin', 'main'], { cwd });
+  execFileSync('git', ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main'], {
+    cwd,
+  });
+
+  // Create 70 archive/* local branches that sort before main and origin/main alphabetically.
+  const headOid = execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim();
+  const refUpdates = Array.from(
+    { length: 70 },
+    (_, i) => `create refs/heads/archive/branch-${String(i).padStart(3, '0')} ${headOid}`,
+  ).join('\n');
+  execFileSync('git', ['update-ref', '--stdin'], { cwd, input: `${refUpdates}\n` });
+
+  execFileSync('git', ['checkout', '-q', '-b', 'feat/work'], { cwd });
+  await writeFile(join(cwd, 'a.txt'), 'line1\nline2-edited\nline3\n');
+  gitCommit(cwd, 'feature edit');
+
+  const working = await nativeWorkspaceChanges(cwd);
+  assert.equal(working.availableBaseRefs?.[0], 'origin/main');
+  assert.ok(working.availableBaseRefs?.includes('main'));
+  assert.equal(working.availableBaseRefs?.includes('origin'), false, 'bare origin must not leak');
+  assert.equal(
+    working.availableBaseRefs?.some((ref) => ref.startsWith('archive/')),
+    false,
+  );
+
+  // Exercise nativeWorkspaceMethod RPC dispatcher directly with real Git repo.
+  const session = { cwd } as Parameters<typeof nativeWorkspaceMethod>[4];
+  const client = {} as Parameters<typeof nativeWorkspaceMethod>[0];
+  const dispatched = (await nativeWorkspaceMethod(
+    client,
+    'owner',
+    'native.session.workspace.changes',
+    { scope: 'branch' },
+    session,
+  )) as Awaited<ReturnType<typeof nativeWorkspaceChanges>>;
+  assert.equal(dispatched.baseRef, 'origin/main');
+  assert.deepEqual(dispatched.files, [{ path: 'a.txt', status: 'M', additions: 2, deletions: 1 }]);
+
+  const dispatchedDiff = (await nativeWorkspaceMethod(
+    client,
+    'owner',
+    'native.session.workspace.diff',
+    { path: 'a.txt', scope: 'branch', baseRef: 'origin/main' },
+    session,
+  )) as { path: string; diff: string };
+  assert.match(dispatchedDiff.diff, /\+line3/);
 });

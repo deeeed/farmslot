@@ -883,8 +883,7 @@ test('switching Changes <-> Files keeps open file sticky, loads missing ancestor
   );
 
   // Switching to Files preserves selected + diff and loads ancestors `.` -> `src` -> `src/deep`.
-  Reflect.get(view, 'switchTab').call(view, 'files');
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await (Reflect.get(view, 'switchTab').call(view, 'files') as Promise<void>);
   assert.equal(view.tab, 'files');
   assert.equal(view.selected, 'src/deep/app.ts');
   assert.equal(Reflect.get(view, 'display'), 'diff');
@@ -900,14 +899,12 @@ test('switching Changes <-> Files keeps open file sticky, loads missing ancestor
 
   // Switching to an unchanged file in Diff mode falls back cleanly to Source on tab switch.
   await view.openFile('README.md', 'diff');
-  Reflect.get(view, 'switchTab').call(view, 'changes');
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await (Reflect.get(view, 'switchTab').call(view, 'changes') as Promise<void>);
   assert.equal(view.selected, 'README.md');
   assert.equal(Reflect.get(view, 'display'), 'source');
 });
 
-test('changes tree renders compacted folders, status pills, stepper, branch scope picker, and lazy CSV preview', async () => {
-  const { renderCsvTablePreview } = await import('./native-workspace/csv-table-preview.js');
+test('changes tree renders compacted folders with upfront stats, status pills, branch scope picker, and lazy CSV loader', async () => {
   const rpcCalls: Array<{ method: string; params: Record<string, unknown> }> = [];
   const view = makeWorkspace(async (method, params) => {
     const req = (params ?? {}) as Record<string, unknown>;
@@ -916,7 +913,7 @@ test('changes tree renders compacted folders, status pills, stepper, branch scop
       if (req.scope === 'branch') {
         return {
           files: [
-            { path: 'data/daily/stats.csv', status: 'M' },
+            { path: 'data/daily/stats.csv', status: 'M', additions: 4, deletions: 1 },
             { path: 'notes/todo.md', status: '??' },
           ],
           scope: 'branch',
@@ -925,7 +922,7 @@ test('changes tree renders compacted folders, status pills, stepper, branch scop
         };
       }
       return {
-        files: [{ path: 'data/daily/stats.csv', status: 'M' }],
+        files: [{ path: 'data/daily/stats.csv', status: 'M', additions: 4, deletions: 1 }],
         scope: 'working-tree',
         availableBaseRefs: ['origin/main', 'main'],
       };
@@ -940,28 +937,33 @@ test('changes tree renders compacted folders, status pills, stepper, branch scop
   const initialHtml = litText(view.render());
   assert.match(initialHtml, /data-testid="workspace-change-dir"/);
   assert.match(initialHtml, /data\/daily/);
+  assert.match(initialHtml, /\+4/);
+  assert.match(initialHtml, /-1/);
   assert.match(initialHtml, /data-testid=workspace-status-filter-untracked/);
   assert.match(initialHtml, /data-testid="workspace-scope-branch"/);
 
-  // Switch to Branch scope and confirm RPC carries scope: 'branch' and baseRef.
-  Reflect.get(view, 'selectDiffScope').call(view, 'branch');
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  // Switch to Branch scope and confirm RPC carries scope: 'branch' (server picks authoritative default baseRef).
+  await (Reflect.get(view, 'selectDiffScope').call(view, 'branch') as Promise<void>);
   const branchCall = rpcCalls.find(
     (c) => c.method === 'native.session.workspace.changes' && c.params.scope === 'branch',
   );
   assert.ok(branchCall);
-  assert.equal(branchCall.params.baseRef, 'origin/main');
+  assert.equal(Reflect.get(view, 'baseRef'), 'origin/main');
   assert.match(litText(view.render()), /data-testid="workspace-base-ref-select"/);
 
-  // Verify CSV table preview renderer produces sticky headers, row numbers, and numeric alignment.
-  const csvHtml = litText(
-    renderCsvTablePreview({
-      path: 'data/daily/stats.csv',
-      content: 'day,count\n2026-01-01,10\n2026-01-02,25\n',
-      onSwitchRaw: () => undefined,
-    }),
-  );
-  assert.match(csvHtml, /data-testid="workspace-csv-table"/);
-  assert.match(csvHtml, /2026-01-01/);
-  assert.match(csvHtml, /class=num/);
+  // Opening a CSV file in Source mode triggers the lazy loader through NativeWorkspace.willUpdate -> render().
+  await view.openFile('data/daily/stats.csv', 'source');
+  let loadedResolve: () => void = () => undefined;
+  const loaded = new Promise<void>((resolve) => {
+    loadedResolve = resolve;
+  });
+  Object.assign(view, {
+    requestUpdate: () => loadedResolve(),
+  });
+  Reflect.get(view, 'willUpdate').call(view);
+  await Promise.race([loaded, new Promise<void>((r) => setImmediate(r))]);
+  const renderedCsv = litText(view.render());
+  assert.match(renderedCsv, /data-testid="workspace-csv-table"/);
+  assert.match(renderedCsv, /2026-01-01/);
+  assert.match(renderedCsv, /class=num/);
 });

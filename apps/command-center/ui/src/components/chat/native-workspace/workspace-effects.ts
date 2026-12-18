@@ -1,4 +1,5 @@
 import {
+  type NativeWorkspaceDiffScope,
   type NativeWorkspaceReadResult,
   viewChoiceField,
   viewIntegerField,
@@ -24,6 +25,13 @@ export const workspaceFields = {
     'rendered',
     'raw',
   ]),
+  changesView: viewChoiceField<'tree' | 'flat'>('changesView', 'tree', ['tree', 'flat']),
+  diffMode: viewChoiceField<'unified' | 'split'>('diffMode', 'unified', ['unified', 'split']),
+  diffFilter: viewChoiceField<'all' | 'modified' | 'untracked'>('diffFilter', 'all', [
+    'all',
+    'modified',
+    'untracked',
+  ]),
 };
 
 export interface WorkspaceBindingAccessors {
@@ -40,6 +48,12 @@ export interface WorkspaceBindingAccessors {
   setDisplay: (value: 'source' | 'diff') => void;
   getMarkdownView: () => 'rendered' | 'raw';
   setMarkdownView: (value: 'rendered' | 'raw') => void;
+  getChangesView: () => 'tree' | 'flat';
+  setChangesView: (value: 'tree' | 'flat') => void;
+  getDiffLayout: () => 'unified' | 'split';
+  setDiffLayout: (value: 'unified' | 'split') => void;
+  getStatusFilter: () => 'all' | 'modified' | 'untracked';
+  setStatusFilter: (value: 'all' | 'modified' | 'untracked') => void;
 }
 
 export function createWorkspaceBindings(access: WorkspaceBindingAccessors): ViewStateBinding[] {
@@ -91,6 +105,36 @@ export function createWorkspaceBindings(access: WorkspaceBindingAccessors): View
           : access.getMarkdownView(),
       (value) => {
         if (!access.isDisabled()) access.setMarkdownView(value);
+      },
+    ),
+    viewBinding(
+      workspaceFields.changesView,
+      () =>
+        access.isDisabled()
+          ? browserViewState.get(workspaceFields.changesView)
+          : access.getChangesView(),
+      (value) => {
+        if (!access.isDisabled()) access.setChangesView(value);
+      },
+    ),
+    viewBinding(
+      workspaceFields.diffMode,
+      () =>
+        access.isDisabled()
+          ? browserViewState.get(workspaceFields.diffMode)
+          : access.getDiffLayout(),
+      (value) => {
+        if (!access.isDisabled()) access.setDiffLayout(value);
+      },
+    ),
+    viewBinding(
+      workspaceFields.diffFilter,
+      () =>
+        access.isDisabled()
+          ? browserViewState.get(workspaceFields.diffFilter)
+          : access.getStatusFilter(),
+      (value) => {
+        if (!access.isDisabled()) access.setStatusFilter(value);
       },
     ),
   ];
@@ -193,4 +237,101 @@ export function resolveWorkspaceEditorUrl(params: {
     line: params.line && params.line > 0 ? params.line : undefined,
     host: params.host || undefined,
   });
+}
+
+const COLLAPSED_STORAGE_PREFIX = 'farmslot:ws:collapsed-change-dirs:';
+const DIFF_SCOPE_STORAGE_PREFIX = 'farmslot:ws:diff-scope:';
+const memoryCollapsedStore = new Map<string, string[]>();
+const memoryDiffScopeStore = new Map<
+  string,
+  { scope: NativeWorkspaceDiffScope; baseRef: string }
+>();
+
+export function readSavedDiffScope(scopeKey: string): {
+  scope: NativeWorkspaceDiffScope;
+  baseRef: string;
+} {
+  if (!scopeKey) return { scope: 'working-tree', baseRef: '' };
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      const raw = sessionStorage.getItem(`${DIFF_SCOPE_STORAGE_PREFIX}${scopeKey}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { scope?: unknown; baseRef?: unknown };
+        const scope: NativeWorkspaceDiffScope =
+          parsed.scope === 'branch' ? 'branch' : 'working-tree';
+        const baseRef = typeof parsed.baseRef === 'string' ? parsed.baseRef : '';
+        return { scope, baseRef };
+      }
+    }
+  } catch (error) {
+    console.debug(
+      '[native-workspace] sessionStorage scope read unavailable:',
+      (error as Error).message,
+    );
+    return memoryDiffScopeStore.get(scopeKey) ?? { scope: 'working-tree', baseRef: '' };
+  }
+  return memoryDiffScopeStore.get(scopeKey) ?? { scope: 'working-tree', baseRef: '' };
+}
+
+export function writeSavedDiffScope(
+  scopeKey: string,
+  scope: NativeWorkspaceDiffScope,
+  baseRef: string,
+): void {
+  if (!scopeKey) return;
+  const value = { scope, baseRef: scope === 'branch' ? baseRef : '' };
+  memoryDiffScopeStore.set(scopeKey, value);
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      if (scope === 'working-tree') {
+        sessionStorage.removeItem(`${DIFF_SCOPE_STORAGE_PREFIX}${scopeKey}`);
+      } else {
+        sessionStorage.setItem(`${DIFF_SCOPE_STORAGE_PREFIX}${scopeKey}`, JSON.stringify(value));
+      }
+    }
+  } catch (error) {
+    console.debug(
+      '[native-workspace] sessionStorage scope write unavailable:',
+      (error as Error).message,
+    );
+  }
+}
+
+export function readCollapsedChangeDirs(scopeKey: string): Set<string> {
+  if (!scopeKey) return new Set();
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      const raw = sessionStorage.getItem(`${COLLAPSED_STORAGE_PREFIX}${scopeKey}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return new Set(parsed.filter((item): item is string => typeof item === 'string'));
+        }
+      }
+    }
+  } catch (error) {
+    console.debug('[native-workspace] sessionStorage read unavailable:', (error as Error).message);
+    return new Set(memoryCollapsedStore.get(scopeKey) ?? []);
+  }
+  return new Set(memoryCollapsedStore.get(scopeKey) ?? []);
+}
+
+export function writeCollapsedChangeDirs(scopeKey: string, collapsed: ReadonlySet<string>): void {
+  if (!scopeKey) return;
+  const serialized = [...collapsed];
+  memoryCollapsedStore.set(scopeKey, serialized);
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      if (serialized.length === 0) {
+        sessionStorage.removeItem(`${COLLAPSED_STORAGE_PREFIX}${scopeKey}`);
+      } else {
+        sessionStorage.setItem(
+          `${COLLAPSED_STORAGE_PREFIX}${scopeKey}`,
+          JSON.stringify(serialized),
+        );
+      }
+    }
+  } catch (error) {
+    console.debug('[native-workspace] sessionStorage write unavailable:', (error as Error).message);
+  }
 }

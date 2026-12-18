@@ -142,6 +142,25 @@ export async function ensureWorkspaceAncestorsLoaded(
   }
 }
 
+export async function revealWorkspaceBreadcrumbDir(
+  ctx: WorkspaceIoContext,
+  dirPath: string,
+  expandedDirs: Set<string>,
+  refresh: () => Promise<void>,
+): Promise<void> {
+  if (!dirPath) return;
+  const needsRootReset =
+    ctx.host.directory !== '.' && !dirPath.startsWith(`${ctx.host.directory}/`);
+  const wasFiles = ctx.host.tab === 'files';
+  ctx.host.tab = 'files';
+  if (needsRootReset) {
+    ctx.host.directory = '.';
+    ctx.host.treeEntries = [];
+  }
+  if (!wasFiles || needsRootReset || !ctx.host.treeEntries.length) await refresh();
+  await ensureWorkspaceAncestorsLoaded(ctx, dirPath, expandedDirs, true);
+}
+
 export function resetWorkspaceHostData(host: WorkspaceHostState, cache?: NativeWorkspaceCache) {
   host.listing = undefined;
   host.treeEntries = [];
