@@ -338,15 +338,21 @@ function decodeArtifactInput(rawArtifact: unknown): {
   return { bytes, contentType, ...(fileName ? { fileName } : {}), sha256 };
 }
 
+const UNSLUGGED_RESERVE = Math.min(20, Math.floor(DROP_HISTORY_LIMIT / 2));
+
 function evictOverflow(dir: string, list: DropItem[]): DropItem[] {
   const next = [...list];
   while (next.length > DROP_HISTORY_LIMIT) {
-    // Prefer evicting the oldest unslugged drop so live canonical slugged pages survive rolling history.
+    const unsluggedCount = next.reduce((count, item) => count + (item.slug ? 0 : 1), 0);
+    // Prefer evicting an older unslugged drop (never index 0) only above the reserve;
+    // otherwise evict the oldest drop so stale slugged drops age out instead of starving new ones.
     let victimIndex = -1;
-    for (let i = next.length - 1; i >= 0; i--) {
-      if (!next[i]!.slug) {
-        victimIndex = i;
-        break;
+    if (unsluggedCount > UNSLUGGED_RESERVE) {
+      for (let i = next.length - 1; i >= 1; i--) {
+        if (!next[i]!.slug) {
+          victimIndex = i;
+          break;
+        }
       }
     }
     if (victimIndex < 0) victimIndex = next.length - 1;

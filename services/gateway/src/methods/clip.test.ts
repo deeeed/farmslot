@@ -277,3 +277,46 @@ test('a drop stored with a legacy /api/clips/ path reads back on /api/drops/ and
   );
   assert.equal(dropList().drops[0]?.artifact?.path, `/api/drops/${pushed.drop.id}/content`);
 });
+
+test('new unslugged artifact drops never self-evict or starve when history is full of slugged drops', (t) => {
+  const tempDir = mkdtempSync(path.join(tmpdir(), 'farmslot-drops-slug-full-'));
+  setClipsDirForTests(tempDir);
+  t.after(() => {
+    setClipsDirForTests(undefined);
+    rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  for (let i = 0; i < DROP_HISTORY_LIMIT; i++) {
+    dropPush(lane, { slug: `slug-${i}`, text: `slugged ${i}` });
+  }
+  assert.equal(dropList().drops.length, DROP_HISTORY_LIMIT);
+
+  const first = dropPush(lane, {
+    label: 'Fresh report 1',
+    artifact: {
+      contentBase64: Buffer.from('<p>first</p>', 'utf8').toString('base64'),
+      contentType: 'text/html',
+      fileName: 'first.html',
+    },
+  }).drop;
+  const second = dropPush(lane, {
+    label: 'Fresh report 2',
+    artifact: {
+      contentBase64: Buffer.from('<p>second</p>', 'utf8').toString('base64'),
+      contentType: 'text/html',
+      fileName: 'second.html',
+    },
+  }).drop;
+
+  const current = dropList().drops;
+  assert.equal(current.length, DROP_HISTORY_LIMIT);
+  assert.equal(current[0]?.id, second.id);
+  assert.equal(current[1]?.id, first.id);
+  assert.ok(findDropByIdOrSlug(first.id), 'first new unslugged drop must survive');
+  assert.ok(findDropByIdOrSlug(second.id), 'second new unslugged drop must survive');
+  assert.equal(existsSync(path.join(tempDir, 'blobs', `${first.id}.html`)), true);
+  assert.equal(existsSync(path.join(tempDir, 'blobs', `${second.id}.html`)), true);
+  assert.equal(findDropByIdOrSlug('slug-0'), undefined, 'oldest slugged drop must age out');
+  assert.equal(findDropByIdOrSlug('slug-1'), undefined, 'second oldest slugged drop must age out');
+  assert.ok(findDropByIdOrSlug('slug-2'), 'newer slugged drops remain');
+});
