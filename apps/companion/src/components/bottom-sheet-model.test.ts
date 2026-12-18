@@ -200,6 +200,35 @@ test('resolveSheetRelease handles 2-detent snap targets and dismiss thresholds',
     }),
     { action: 'snap', detentIndex: 1, targetHeight: 704 },
   );
+
+  // Canceled drag recovery (0 delta / 0 velocity) restores the original detent without dismissing
+  assert.deepEqual(
+    resolveSheetRelease({
+      translationY: 0,
+      velocityY: 0,
+      sheetHeight: 540,
+      startHeight: 704,
+      startDetentIndex: 1,
+      detentHeights: detents,
+    }),
+    { action: 'snap', detentIndex: 1, targetHeight: 704 },
+  );
+  assert.deepEqual(
+    resolveSheetRelease({
+      translationY: 0,
+      velocityY: 0,
+      sheetHeight: 420,
+      startHeight: 480,
+      startDetentIndex: 0,
+      detentHeights: detents,
+    }),
+    { action: 'snap', detentIndex: 0, targetHeight: 480 },
+  );
+
+  // Detents computed from keyboard-reduced available height stay within that height
+  const keyboardDetents = computeDetentHeights(460, BOTTOM_SHEET_DEFAULT_DETENTS);
+  assert.deepEqual(keyboardDetents, [276, 405]);
+  assert.ok(keyboardDetents[1]! <= 460);
 });
 
 test('canStartScrollDismiss only allows downward pull when nested scrollOffset <= 0', () => {

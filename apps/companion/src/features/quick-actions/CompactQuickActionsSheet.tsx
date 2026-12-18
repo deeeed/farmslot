@@ -76,6 +76,7 @@ export function CompactQuickActionsSheet({
     <BottomSheet
       presentation="modal"
       visible={visible}
+      enableBodyDrag
       onClose={onClose}
       useSafeAreaBottom={false}
       testID="compact-quick-actions-sheet"

@@ -34,6 +34,8 @@ export function ReasonSheet(props: ReasonSheetProps) {
     <BottomSheet
       presentation="modal"
       visible={props.visible ?? true}
+      dismissible={!props.busy}
+      enableBodyDrag
       onClose={props.onCancel}
       keyboardAvoiding
       testID={props.testID}

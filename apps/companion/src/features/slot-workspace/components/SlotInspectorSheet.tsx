@@ -39,6 +39,7 @@ import {
 } from '../../../lib/artifact-url';
 import { gateReviewHref, HUMAN_GATE_DECISION_TYPE } from '../../../lib/gate-review';
 import { runWorkspacePathnameForStatus } from '../../../lib/legacy-run-route';
+import { useSafeIsFocused } from '../../../lib/safe-navigation-focus';
 import { toUniversalTargetFromLiveCapture } from '../../../lib/slot-live-screenshot';
 import { summarizeSlotWorkspaceGates } from '../../../lib/slot-workspace';
 import { type fallbackTaskProgressSummary } from '../../../lib/task-progress';
@@ -152,6 +153,8 @@ export function SlotInspectorSheet({
   terminalLiveSlotCapture,
 }: SlotInspectorSheetProps) {
   const router = useRouter();
+  const screenFocused = useSafeIsFocused();
+  const sheetVisible = visible && screenFocused;
   const connectionStatus = useConnectionStore((s) => s.status);
 
   const effectiveRecipeRunParam =
@@ -300,7 +303,7 @@ export function SlotInspectorSheet({
   // - Active bound run -> active run diff
   // - Idle live slot (even if historical run is displayed in Slot tab) -> live slot git.diff
   // - Pinned historical run -> link to the historical run's saved diff instead of querying live slot
-  const diffTabActive = visible && activeTab === 'diff';
+  const diffTabActive = sheetVisible && activeTab === 'diff';
   const useOwnedActiveRunDiff = diffTabActive && model.mode === 'active' && Boolean(currentRun);
   const useLiveIdleSlotDiff =
     diffTabActive && model.mode === 'idle' && !model.pinnedHistoricalRun && Boolean(slotId);
@@ -415,7 +418,7 @@ export function SlotInspectorSheet({
     <>
       <BottomSheet
         presentation="overlay"
-        visible={visible}
+        visible={sheetVisible}
         onClose={onClose}
         detents={BOTTOM_SHEET_DEFAULT_DETENTS}
         initialDetentIndex={1}
