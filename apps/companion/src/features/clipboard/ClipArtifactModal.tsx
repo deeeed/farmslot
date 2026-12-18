@@ -6,34 +6,41 @@ import { WebView } from 'react-native-webview';
 
 import { dropArtifactShortBadge, type DropItem } from '@farmslot/protocol';
 
-import type { GatewayHttpAuthHeaders } from '../../lib/gateway-http-auth';
+import { resolveDropLink } from '../../lib/clip-link';
 import { colors, fonts, radii, spacing } from '../../lib/theme';
 
 import {
+  currentDropRevision,
   dropArtifactContentUrl,
   formatArtifactBytes,
   isAllowedDropArtifactWebViewUrl,
+  isMarkdownDropArtifact,
 } from './clipboard-model';
+import { ClipMarkdownBody } from './ClipMarkdownBody';
+import { useDropOpenContext, useDrops } from './use-clips';
 
 export interface ClipArtifactModalProps {
+  /** The opened drop; shown at its newest revision in the live list. */
   clip: DropItem | null;
-  gatewayUrl?: string;
-  authHeaders?: GatewayHttpAuthHeaders;
   onClose: () => void;
   onCopyLink?: (clip: DropItem) => void;
+  /** Opens a link tapped inside a rendered markdown drop. */
+  onOpenLink: (href: string) => void;
   copied?: boolean;
 }
 
-/** Fullscreen sandboxed WebView viewer for HTML, SVG, Markdown, and Image drop artifacts. */
+/** Fullscreen viewer: native markdown for Markdown drops, a sandboxed WebView for HTML, SVG and images. */
 export function ClipArtifactModal({
-  clip,
-  gatewayUrl,
-  authHeaders,
+  clip: opened,
   onClose,
   onCopyLink,
+  onOpenLink,
   copied,
 }: ClipArtifactModalProps) {
   const insets = useSafeAreaInsets();
+  const { gatewayUrl, authHeaders } = useDropOpenContext();
+  const drops = useDrops().data?.drops;
+  const clip = opened && currentDropRevision(drops ?? [], opened);
   if (!clip?.artifact) return null;
 
   const contentUrl = dropArtifactContentUrl(gatewayUrl, clip);
@@ -91,8 +98,23 @@ export function ClipArtifactModal({
           </Pressable>
         </View>
 
-        {contentUrl ? (
+        {contentUrl && isMarkdownDropArtifact(clip) ? (
+          <ClipMarkdownBody
+            key={`${contentUrl}\0${clip.artifact.sha256}`}
+            contentUrl={contentUrl}
+            sha256={clip.artifact.sha256}
+            authHeaders={authHeaders}
+            onLinkPress={(href) => {
+              // An in-app route leaves the full-screen viewer; an external link opens over it.
+              if (resolveDropLink(href, gatewayUrl)?.kind === 'in-app') onClose();
+              onOpenLink(href);
+            }}
+          />
+        ) : contentUrl ? (
           <WebView
+            // A same-slug republish keeps the URL; WebView skips same-URL loads, so a new
+            // revision remounts it and the body advances with the header.
+            key={clip.artifact.sha256}
             testID="clip-artifact-webview"
             source={hasHeaders ? { uri: contentUrl, headers: authHeaders } : { uri: contentUrl }}
             originWhitelist={['*']}

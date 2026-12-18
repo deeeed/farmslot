@@ -41,7 +41,7 @@ export default function ClipboardScreen() {
   const params = useLocalSearchParams<{ drop?: string | string[] }>();
   const requestedDropKey = normalizeDropRouteParam(params.drop);
   const state = useDrops();
-  const { workspaceKey, authorityEpoch, gatewayUrl, authHeaders } = useDropOpenContext();
+  const { workspaceKey, authorityEpoch, gatewayUrl } = useDropOpenContext();
   const drops = useMemo(() => state.data?.drops ?? [], [state.data?.drops]);
   const initialRequestedDrop = findRequestedArtifactDrop(drops, requestedDropKey);
   const openedDropParamRef = useRef<string | undefined>(
@@ -446,10 +446,9 @@ export default function ClipboardScreen() {
 
       <ClipArtifactModal
         clip={activeArtifactDrop}
-        gatewayUrl={gatewayUrl}
-        authHeaders={authHeaders}
         onClose={() => setActiveArtifactDrop(null)}
         onCopyLink={(drop) => void copyArtifactLink(drop)}
+        onOpenLink={(href) => void open(href)}
         copied={Boolean(activeArtifactDrop && copiedId === activeArtifactDrop.id)}
       />
     </View>
