@@ -29,6 +29,7 @@ export async function observeRemoteRunnerAccount(
   executable?: string,
   env?: Record<string, string>,
   unsetEnv?: readonly string[],
+  quota?: boolean,
 ): Promise<RemoteAccountObservation> {
   let value: unknown;
   try {
@@ -41,6 +42,7 @@ export async function observeRemoteRunnerAccount(
         ...(executable?.trim() ? { executable: executable.trim() } : {}),
         ...(env ? { env } : {}),
         ...(unsetEnv?.length ? { unsetEnv: [...unsetEnv] } : {}),
+        ...(quota ? { quota } : {}),
       },
       { timeout: 15_000, requireSameConnection: true },
     );

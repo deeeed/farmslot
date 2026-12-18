@@ -69,6 +69,8 @@ export interface ProviderRunnerUsageMirror {
   windows?: ProviderUsageWindow[];
   /** Configured seat this row describes. Older gateways omit it. */
   seat?: ProviderSeatIdentity;
+  /** When this quota was sampled; event-sourced quota can be older than the row. */
+  observedAt?: string;
   /** Fail-open probe error; row still returns without blocking UI. */
   error?: string;
 }
@@ -262,6 +264,7 @@ function storedUsage(value: unknown): ProviderRunnerUsageMirror | undefined {
   const windows = providerUsageWindows(usage.windows);
   const seat = record(usage.seat);
   const profile = label(seat?.profile);
+  const observedAt = timestamp(usage.observedAt);
   return {
     accountEmail: email ? (usage.accountEmail as string) : null,
     remainingPercent: percent(usage.remainingPercent),
@@ -271,6 +274,7 @@ function storedUsage(value: unknown): ProviderRunnerUsageMirror | undefined {
     source: identifier(usage.source) ?? null,
     ...(windows.length ? { windows } : {}),
     ...(profile ? { seat: { profile, active: seat?.active === true } } : {}),
+    ...(observedAt ? { observedAt } : {}),
   };
 }
 

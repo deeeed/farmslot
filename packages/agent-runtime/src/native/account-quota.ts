@@ -1,11 +1,12 @@
 /**
  * Native per-seat quota: structured provider rate-limit payloads → shared windows,
- * plus a node-local store keyed by runner + profile directory so session events
+ * plus one node-local file per runner + profile directory so session events
  * (Claude `rate_limit_event`) reach the profile's account observation.
  */
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 import {
   type NativeSeatQuota,
@@ -70,22 +71,12 @@ export function claudeRateLimitWindows(info: unknown): ProviderUsageWindow[] {
   );
 }
 
-function seatQuotaPath(home: string): string {
-  return join(home, 'native-seat-quota.json');
-}
-
-function seatKey(runner: string, directory: string): string {
+/** One file per seat, so concurrent sessions of different seats never overwrite each other. */
+function seatQuotaPath(runner: string, directory: string, home: string): string {
   const absolute = resolve(directory);
-  return `${runner}:${existsSync(absolute) ? realpathSync(absolute) : absolute}`;
-}
-
-function readStore(home: string): Record<string, unknown> {
-  try {
-    return object(JSON.parse(readFileSync(seatQuotaPath(home), 'utf8'))) ?? {};
-  } catch {
-    // Missing or torn store only loses the cached sample; the next event rewrites it.
-    return {};
-  }
+  const seat = `${runner}:${existsSync(absolute) ? realpathSync(absolute) : absolute}`;
+  const key = createHash('sha256').update(seat).digest('hex').slice(0, 32);
+  return join(home, 'native-seat-quota', `${key}.json`);
 }
 
 /** Claude profile directory a native session or probe reads its login from. */
@@ -100,10 +91,9 @@ export function recordSeatQuota(
   home = currentFarmPaths('node').config,
 ): void {
   if (!quota.windows.length) return;
-  const store = readStore(home);
-  store[seatKey(runner, directory)] = quota;
-  mkdirSync(home, { recursive: true, mode: 0o700 });
-  durableWrite(seatQuotaPath(home), store);
+  const file = seatQuotaPath(runner, directory, home);
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  durableWrite(file, quota);
 }
 
 /** Latest sample for a seat, without windows that have reset since it was recorded. */
@@ -113,7 +103,17 @@ export function readSeatQuota(
   home = currentFarmPaths('node').config,
   nowMs = Date.now(),
 ): NativeSeatQuota | undefined {
-  const quota = nativeSeatQuota(readStore(home)[seatKey(runner, directory)]);
+  let quota: NativeSeatQuota | undefined;
+  try {
+    quota = nativeSeatQuota(
+      JSON.parse(readFileSync(seatQuotaPath(runner, directory, home), 'utf8')),
+    );
+  } catch (error) {
+    // No sample yet is normal. An unreadable one only loses cached quota: the next event rewrites it.
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+      console.warn(`[native-seat-quota] ${runner} read failed: ${(error as Error).message}`);
+    return undefined;
+  }
   if (!quota) return undefined;
   const current = quota.windows.filter(
     (window) => !window.resetsAt || Date.parse(window.resetsAt) > nowMs,

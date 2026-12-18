@@ -8,6 +8,8 @@ export interface NativeAccountProbeOptions {
   executable?: string;
   /** Complete effective profile environment. Defaults to the current process environment. */
   env?: NodeJS.ProcessEnv;
+  /** Also read the account's quota windows. Login-only checks leave it off to stay fast. */
+  quota?: boolean;
 }
 
 export type NativeAccountState = Pick<

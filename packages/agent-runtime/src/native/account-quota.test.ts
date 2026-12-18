@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -78,8 +78,9 @@ test('claude rate_limit_event utilization becomes 5h primary and 7d secondary wi
   assert.deepEqual(claudeRateLimitWindows({ status: 'allowed' }), []);
 });
 
-test('seat quota store keys samples by runner and profile directory', () => {
+test('seat quota store keys samples by runner and profile directory', (t) => {
   const home = mkdtempSync(join(tmpdir(), 'seat-quota-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
   const quota = {
     windows: claudeRateLimitWindows({
       unifiedWindows: { five_hour: { utilization: 0.25, resetsAt: 1797600000 } },
@@ -94,7 +95,6 @@ test('seat quota store keys samples by runner and profile directory', () => {
   assert.equal(readSeatQuota('claude', '/tmp/profile-a', home, afterReset), undefined);
   assert.equal(readSeatQuota('claude', '/tmp/profile-b', home, beforeReset), undefined);
   assert.equal(readSeatQuota('codex', '/tmp/profile-a', home, beforeReset), undefined);
-  assert.match(readFileSync(join(home, 'native-seat-quota.json'), 'utf8'), /native-event/);
 });
 
 test('a native Claude session records its event and only that profile seat reports it', async (t) => {
@@ -124,11 +124,12 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
   const seats = ['a', 'b'].map((name) => join(root, name));
   for (const seat of seats) mkdirSync(seat);
   const env = (seat: string) => ({ ...process.env, CLAUDE_CONFIG_DIR: seat });
-  let done = false;
+  let finishTurn = () => {};
+  const completed = new Promise<void>((resolve) => (finishTurn = resolve));
   const session = await claudeNativeAdapter.start(
     { cwd: root, executable, env: env(seats[0]!) },
     (event) => {
-      if (event.type === 'turn.completed') done = true;
+      if (event.type === 'turn.completed') finishTurn();
     },
   );
   t.after(async () => {
@@ -138,13 +139,11 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
     rmSync(root, { recursive: true, force: true });
   });
   await session.send('hi', 'cmd-1');
-  const deadline = Date.now() + 4_000;
-  while (!done) {
-    assert(Date.now() < deadline, 'Claude turn timed out');
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
+  await completed;
   const [used, untouched] = await Promise.all(
-    seats.map((seat) => observeClaudeAccount({ cwd: root, executable, env: env(seat) })),
+    seats.map((seat) =>
+      observeClaudeAccount({ cwd: root, executable, env: env(seat), quota: true }),
+    ),
   );
   assert.deepEqual(
     used?.quota?.windows.map((window) => [window.kind, window.remainingPercent]),

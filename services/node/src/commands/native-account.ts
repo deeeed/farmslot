@@ -46,6 +46,7 @@ export async function observeNodeNativeAccount(
   return observer({
     cwd,
     ...(executable ? { executable } : {}),
+    ...(params.quota === true ? { quota: true } : {}),
     env,
   });
 }

@@ -77,7 +77,8 @@ function main() {
         'list-eligible --provider codex [--exclude a,b]',
         'select --slot-id S [--provider codex] [--preferred L] [--exclude a,b]',
         'probe-identity --provider codex|grok',
-        'mark-exhausted --label L [--provider codex]',
+        'list-seats [--provider codex]',
+        'mark-exhausted --label L [--provider codex] [--resets-at ISO]',
         'record-success --label L',
         'get-active --provider codex',
         'set-active --provider codex --label L',
@@ -231,7 +232,7 @@ function main() {
       action,
       home,
       provider,
-      seats: configuredProviderSeats(provider, loadProviderAccountsConfig(home)),
+      seats: configuredProviderSeats(provider, home),
     });
     return;
   }

@@ -21,7 +21,7 @@ import {
   type ProviderSeatSample,
 } from '../resources/provider-account-observation.js';
 import { hostListEligibleLabels } from '../runners/provider-account-host.js';
-import { collectRunnerSeats, preferNativeSeatQuota } from '../runners/runner-seats.js';
+import { collectRunnerSeats, joinSeatUsage } from '../runners/runner-seats.js';
 import {
   FLEET_SUBSCRIPTION_RUNNERS,
   getHostRunnerSubscriptions,
@@ -159,9 +159,8 @@ async function sampleMachine(machine: string, slotId: string): Promise<ProviderS
     runners: subs.map((sub, index): ProviderSeatRunnerSample => {
       const status = statusFromSubscription(sub);
       const entries = 'entries' in cooling ? cooling.entries : undefined;
-      const seats = seatRows[index] ?? [];
-      const mirror = usageFromSubscription(sub);
-      const usage = preferNativeSeatQuota(mirror, seats);
+      const seats = seatRows[index];
+      const joined = joinSeatUsage(usageFromSubscription(sub), seats ?? []);
       return {
         row: {
           runner: sub.runner,
@@ -170,13 +169,14 @@ async function sampleMachine(machine: string, slotId: string): Promise<ProviderS
           activeLabel: sub.accountLabel,
           source: sub.source,
           cooling: sub.runner === 'codex' && entries?.length ? entries : undefined,
-          usage,
-          ...(seats.length ? { seats } : {}),
+          usage: joined.usage,
+          ...(joined.seats.length ? { seats: joined.seats } : {}),
           ...(sub.error && status === 'error' ? { error: sub.error } : {}),
         },
         ...sub.outcome,
-        // Native seat quota is authoritative when present; CodexBar failure is then moot.
-        ...(usage !== mirror ? { quota: 'observed' as const } : {}),
+        // A live native read is the active seat's quota; a failed host-level probe is then moot.
+        ...(joined.nativeRead ? { quota: 'observed' as const } : {}),
+        ...(seats ? {} : { seats: 'failed' as const }),
         ...(sub.runner === 'codex' ? { cooling: entries ? 'observed' : 'failed' } : {}),
       };
     }),

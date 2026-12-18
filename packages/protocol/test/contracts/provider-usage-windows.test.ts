@@ -98,6 +98,7 @@ test('stored provider rows keep runner windows and per-profile seat rows with id
                 accountEmail: null,
                 remainingPercent: 27,
                 seat: { profile: 'work', active: true, token: 'sk-PRIVATE' },
+                observedAt: '2026-12-19T00:00:00Z',
                 windows: [{ kind: 'primary', usedPercent: 73, resetsAt: '2026-12-21T22:28:31Z' }],
               },
               { accountEmail: null, remainingPercent: 50 },
@@ -114,4 +115,5 @@ test('stored provider rows keep runner windows and per-profile seat rows with id
     [{ profile: 'work', active: true }],
   );
   assert.equal(row?.seats?.[0]?.windows?.[0]?.resetsAt, '2026-12-21T22:28:31.000Z');
+  assert.equal(Date.parse(row?.seats?.[0]?.observedAt ?? ''), Date.parse('2026-12-19T00:00:00Z'));
 });

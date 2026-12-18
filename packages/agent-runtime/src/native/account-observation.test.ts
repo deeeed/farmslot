@@ -222,7 +222,9 @@ test('two explicit profile environments remain separate under one OS user', asyn
 test('Codex and Grok probes authenticate/read only, never create sessions or prompts', async () => {
   const f = setup();
   try {
-    const codex = await observeCodexAccount(f);
+    // A login-only check must not wait for a quota read.
+    assert.equal((await observeCodexAccount(f)).quota, undefined);
+    const codex = await observeCodexAccount({ ...f, quota: true });
     assert.equal(codex.login, 'authenticated');
     assert.equal(codex.identityQuality, 'display-only');
     // The sparse update is newer for primary; the read still supplies secondary.
@@ -244,6 +246,9 @@ test('Codex and Grok probes authenticate/read only, never create sessions or pro
     assert.deepEqual(
       calls.filter((c) => c.method).map((c) => c.method),
       [
+        'initialize',
+        'initialized',
+        'account/read',
         'initialize',
         'initialized',
         'account/read',
@@ -272,6 +277,7 @@ test('a failed Codex quota read keeps the login and never exposes provider outpu
   try {
     const codex = await observeCodexAccount({
       ...f,
+      quota: true,
       env: { ...f.env, PROBE_MODE: 'quota-failure' },
     });
     assert.equal(codex.login, 'authenticated');

@@ -16,6 +16,8 @@ export interface SeatQuotaRowModel {
   /** Countdown to the cooling expiry while the seat cools. */
   coolingFor: string | null;
   windows: SeatQuotaWindowModel[];
+  /** Age of the quota sample ("3h") once it is older than one refresh; null while current. */
+  sampleAge: string | null;
   error: string | null;
 }
 
@@ -23,8 +25,11 @@ export interface SeatQuotaRowModel {
 export function formatResetCountdown(iso: string | null | undefined, nowMs: number): string | null {
   const at = iso ? Date.parse(iso) : Number.NaN;
   if (!Number.isFinite(at)) return null;
-  const minutes = Math.floor((at - nowMs) / 60_000);
-  if (at <= nowMs) return 'now';
+  return at <= nowMs ? 'now' : duration(at - nowMs);
+}
+
+function duration(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
   if (minutes < 1) return '<1m';
   const days = Math.floor(minutes / 1440);
   const hours = Math.floor((minutes % 1440) / 60);
@@ -40,6 +45,30 @@ export function windowLabel(window: Pick<ProviderUsageWindow, 'kind' | 'windowMi
   if (!minutes) return window.kind;
   if (minutes < 60) return `${minutes}m`;
   return minutes % 1440 === 0 ? `${minutes / 1440}d` : `${Math.round(minutes / 60)}h`;
+}
+
+/** Seats are sampled every 5 minutes; anything older was retained or came from a past session. */
+const CURRENT_SAMPLE_MS = 10 * 60_000;
+
+function sampleAge(observedAt: string | undefined, nowMs: number): string | null {
+  const age = observedAt ? nowMs - Date.parse(observedAt) : 0;
+  return age > CURRENT_SAMPLE_MS ? duration(age) : null;
+}
+
+/** Host-level "% left" when no seat row already shows that quota; null otherwise. */
+export function hostQuotaNote(
+  runner: Pick<ProviderRunnerAccountStatus, 'seats' | 'usage'>,
+): string | null {
+  const usage = runner.usage;
+  if (usage?.remainingPercent == null) return null;
+  const shown = runner.seats?.some(
+    (seat) =>
+      seat.windows?.length &&
+      (seat.seat?.active || (seat.accountEmail && seat.accountEmail === usage.accountEmail)),
+  );
+  if (shown) return null;
+  const owner = runner.seats?.length && usage.accountEmail ? ` for ${usage.accountEmail}` : '';
+  return `${Math.round(usage.remainingPercent)}% left${owner}`;
 }
 
 /** One row per configured seat; cooling comes from the host ledger, not the quota sample. */
@@ -71,6 +100,7 @@ export function seatQuotaRows(
             resetIn,
           };
         }),
+        sampleAge: seat.windows?.length ? sampleAge(seat.observedAt, nowMs) : null,
         error: seat.error ?? null,
       },
     ];

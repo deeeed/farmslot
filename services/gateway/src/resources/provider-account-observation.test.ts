@@ -336,3 +336,85 @@ test('identity rows carry no data from a failed probe over a retained success', 
   assert.equal(machine.runners[0].error, undefined);
   assert.equal(machine.runners[0].usage?.accountEmail, 'claude@example.com');
 });
+
+const WINDOW = {
+  kind: 'primary' as const,
+  usedPercent: 30,
+  remainingPercent: 70,
+  resetsAt: '2099-01-01T00:00:00.000Z',
+  windowMinutes: 300,
+};
+function seatRow(profile: string, active: boolean, email: string | null, quota = false) {
+  return {
+    accountEmail: email,
+    remainingPercent: quota ? 70 : null,
+    usedPercent: quota ? 30 : null,
+    resetsAt: quota ? WINDOW.resetsAt : null,
+    loginMethod: null,
+    source: quota ? 'native-rpc' : null,
+    windows: quota ? [WINDOW] : [],
+    seat: { profile, active },
+  };
+}
+function withSeats(
+  activeLabel: string,
+  seats: ReturnType<typeof seatRow>[] | undefined,
+  overrides: Partial<ProviderSeatRunnerSample> = {},
+): ProviderSeatRunnerSample {
+  const base = seat('codex', 50, overrides);
+  return { ...base, row: { ...base.row, activeLabel, ...(seats ? { seats } : {}) } };
+}
+
+test('seat list and active flags follow the current sample; only matching logins keep windows', async () => {
+  const samples: ProviderSeatSample[] = [
+    {
+      runners: [
+        withSeats('work', [
+          seatRow('ambient', false, 'a@x.test', true),
+          seatRow('spare', false, 's@x.test', true),
+          seatRow('work', true, 'w@x.test', true),
+        ]),
+      ],
+    },
+    // `work` was removed, `spare` now holds another login, and every quota read failed.
+    {
+      runners: [
+        withSeats(
+          'ambient',
+          [seatRow('ambient', true, 'a@x.test'), seatRow('spare', false, 'other@x.test')],
+          { quota: 'failed' },
+        ),
+      ],
+    },
+    // The seat list itself could not be read while the default moved to `spare`.
+    { runners: [withSeats('spare', undefined, { seats: 'failed' })] },
+    { runners: [withSeats('ambient', [])] },
+  ];
+  const { owner } = harness({ sample: async () => samples.shift()! });
+  const seats = async (force: boolean) =>
+    (await owner.read({ machines: ['alpha'] }, force, managed)).machines[0]!.runners[0]!.seats?.map(
+      (entry) => [entry.seat?.profile, entry.seat?.active, entry.remainingPercent],
+    );
+  assert.equal((await seats(false))?.length, 3);
+  assert.deepEqual(await seats(true), [
+    ['ambient', true, 70],
+    ['spare', false, null],
+  ]);
+  assert.deepEqual(await seats(true), [
+    ['ambient', false, 70],
+    ['spare', true, null],
+  ]);
+  assert.equal(await seats(true), undefined);
+});
+
+test('a retained quota is dropped once another account becomes active', async () => {
+  const other = withSeats('work', undefined, { quota: 'failed' });
+  other.row.usage = { ...other.row.usage!, accountEmail: 'w@x.test', remainingPercent: null };
+  const samples: ProviderSeatSample[] = [{ runners: [seat('codex', 70)] }, { runners: [other] }];
+  const { owner } = harness({ sample: async () => samples.shift()! });
+  await owner.read({ machines: ['alpha'] }, false, managed);
+  const [machine] = (await owner.read({ machines: ['alpha'] }, true, managed)).machines;
+  assert.equal(machine?.runners[0]?.usage?.accountEmail, 'w@x.test');
+  assert.equal(machine?.runners[0]?.usage?.remainingPercent, null);
+  assert.equal(machine?.runners[0]?.observations?.quota.status, 'error');
+});

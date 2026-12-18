@@ -20,15 +20,15 @@ async function codexSeatQuota(
 ): Promise<Pick<NativeAccountState, 'quota'>> {
   let timer: NodeJS.Timeout | undefined;
   const response = await Promise.race([
-    read().catch(() => {
-      // Quota is advisory: the login still stands. Provider error text may carry account data.
-      console.warn('[native-account] codex rate-limit read unavailable');
-      return undefined;
+    read(),
+    new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('timeout')), RATE_LIMIT_READ_TIMEOUT_MS);
     }),
-    new Promise<undefined>(
-      (done) => (timer = setTimeout(() => done(undefined), RATE_LIMIT_READ_TIMEOUT_MS)),
-    ),
-  ]);
+  ]).catch(() => {
+    // Quota is advisory: the login still stands. Provider error text may carry account data.
+    console.warn('[native-account] codex rate-limit read unavailable');
+    return undefined;
+  });
   clearTimeout(timer);
   // A sparse `account/rateLimits/updated` during the probe is newer than the read.
   const readSnapshot = (response as { rateLimits?: RateLimitSnapshot } | undefined)?.rateLimits;
@@ -100,7 +100,7 @@ export function observeCodexAccount(options: NativeAccountProbeOptions) {
           await child.request('account/read', { refreshToken: false }),
         );
         // API-key logins have no plan windows; signed-out seats have no account to read.
-        if (state.login === 'signed-out' || state.mode === 'api') return state;
+        if (!options.quota || state.login === 'signed-out' || state.mode === 'api') return state;
         const quota = await codexSeatQuota(
           () => child.request('account/rateLimits/read', { excludeResetCreditDetails: true }),
           () => updatedRateLimits,

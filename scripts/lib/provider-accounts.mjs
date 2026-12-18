@@ -5,6 +5,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -104,26 +105,37 @@ export function saveActiveProviderProfile(provider, label, home = farmslotHomeFr
   return profiles;
 }
 
-/** Seats configured for a runner: credential accounts and active native profiles. */
-export function configuredProviderSeats(provider, config = loadProviderAccountsConfig()) {
+/**
+ * Runner home that reads exactly this credential. Dispatch links any bound file as `auth.json`,
+ * so a file with another name gets its own home with that link instead of a neighbour's login.
+ */
+function credentialHome(authPath, root) {
+  const source = path.resolve(expandTilde(authPath));
+  if (path.basename(source) === 'auth.json') return path.dirname(source);
+  if (!fs.existsSync(source)) return null;
+  const key = createHash('sha256').update(source).digest('hex').slice(0, 16);
+  const directory = path.join(root, 'seat-homes', key);
+  const link = path.join(directory, 'auth.json');
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  if (!fs.lstatSync(link, { throwIfNoEntry: false })) fs.symlinkSync(source, link);
+  // A runner may replace the link with its own file; that copy no longer follows the credential.
+  return fs.lstatSync(link).isSymbolicLink() ? directory : null;
+}
+
+/** Seats configured for a runner, one per label: credential accounts, then active native profiles. */
+export function configuredProviderSeats(provider, home = farmslotHomeFromEnv()) {
+  const config = loadProviderAccountsConfig(home);
+  const root = path.dirname(providerAccountsConfigPath(home));
   const accounts = Object.entries(config?.accounts ?? {}).flatMap(([label, def]) =>
     def?.provider === provider && typeof def.authPath === 'string'
-      ? [
-          {
-            label,
-            // Only `<home>/auth.json` identifies a runner home that can be probed.
-            directory:
-              path.basename(def.authPath) === 'auth.json'
-                ? path.dirname(expandTilde(def.authPath))
-                : null,
-          },
-        ]
+      ? [{ label, directory: credentialHome(def.authPath, root) }]
       : [],
   );
   const profiles = Object.entries(config?.nativeProfiles ?? {}).flatMap(([label, profile]) =>
     profile?.runner === provider &&
     profile.state === 'active' &&
-    typeof profile.directory === 'string'
+    typeof profile.directory === 'string' &&
+    !accounts.some((account) => account.label === label)
       ? [{ label, directory: profile.directory }]
       : [],
   );

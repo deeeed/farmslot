@@ -1,0 +1,1 @@
+- Return account quota windows from `native.account.observe` when the gateway asks for them.

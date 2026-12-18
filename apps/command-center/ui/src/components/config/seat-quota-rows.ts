@@ -5,7 +5,7 @@ import type { ProviderRunnerAccountStatus } from '@farmslot/protocol';
 
 import { colors, fonts, radii } from '../../styles/theme-tokens.js';
 
-import { seatQuotaRows, type SeatQuotaWindowModel } from './seat-quota-model.js';
+import { hostQuotaNote, seatQuotaRows, type SeatQuotaWindowModel } from './seat-quota-model.js';
 
 const TICK_MS = 30_000;
 
@@ -127,6 +127,11 @@ export class SeatQuotaRows extends LitElement {
             ${row.windows.length
               ? row.windows.map(renderWindow)
               : html`<span class="sq-empty">${row.error ?? 'quota not reported'}</span>`}
+            ${row.sampleAge
+              ? html`<span class="sq-empty" data-testid="seat-quota-age"
+                  >read ${row.sampleAge} ago</span
+                >`
+              : nothing}
             ${row.email ? html`<span class="sq-email">${row.email}</span>` : nothing}
           </div>`,
       )}
@@ -134,12 +139,12 @@ export class SeatQuotaRows extends LitElement {
   }
 }
 
-/** Seat rows when the gateway reports seats; older gateways keep the single "% left" note. */
+/** The host-level "% left" note unless a seat row shows it, then one row per reported seat. */
 export function renderRunnerQuota(runner: ProviderRunnerAccountStatus) {
-  if (runner.seats?.length) return html`<seat-quota-rows .runner=${runner}></seat-quota-rows>`;
-  return runner.usage?.remainingPercent != null
-    ? ` · ${Math.round(runner.usage.remainingPercent)}% left`
-    : '';
+  const note = hostQuotaNote(runner);
+  return html`${note ? ` · ${note}` : nothing}${runner.seats?.length
+    ? html`<seat-quota-rows .runner=${runner}></seat-quota-rows>`
+    : nothing}`;
 }
 
 declare global {

@@ -56,7 +56,9 @@ export function observeClaudeAccount(options: NativeAccountProbeOptions) {
     );
     // Claude has no quota read API; its sessions persist `rate_limit_event` per profile seat.
     const quota =
-      state.login === 'authenticated' && readSeatQuota('claude', claudeSeatDirectory(context.env));
+      options.quota &&
+      state.login === 'authenticated' &&
+      readSeatQuota('claude', claudeSeatDirectory(context.env));
     return quota ? { ...state, quota } : state;
   });
 }

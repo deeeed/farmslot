@@ -1,7 +1,12 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
 
-import { formatResetCountdown, seatQuotaRows, windowLabel } from './seat-quota-model.js';
+import {
+  formatResetCountdown,
+  hostQuotaNote,
+  seatQuotaRows,
+  windowLabel,
+} from './seat-quota-model.js';
 
 const NOW = Date.parse('2026-12-19T00:00:00Z');
 
@@ -76,4 +81,43 @@ test('one row per seat with active/cooling state from the host ledger', () => {
     { kind: 'primary', label: '5h', remaining: null, resetIn: 'now' },
   ]);
   assert.deepEqual(seatQuotaRows({}, NOW), []);
+});
+
+test('the host-level quota stays visible until a seat row shows it', () => {
+  const usage = {
+    accountEmail: 'host@example.test',
+    remainingPercent: 73,
+    usedPercent: 27,
+    resetsAt: null,
+    loginMethod: null,
+    source: 'codexbar',
+  };
+  const windows = [
+    {
+      kind: 'primary' as const,
+      usedPercent: 27,
+      remainingPercent: 73,
+      resetsAt: null,
+      windowMinutes: 300,
+    },
+  ];
+  const seat = { ...usage, accountEmail: null, seat: { profile: 'ambient', active: true } };
+  assert.equal(hostQuotaNote({ usage }), '73% left');
+  assert.equal(hostQuotaNote({ usage, seats: [seat] }), '73% left for host@example.test');
+  assert.equal(hostQuotaNote({ usage, seats: [{ ...seat, windows }] }), null);
+  const idle = { ...seat, windows, seat: { profile: 'work', active: false } };
+  assert.equal(
+    hostQuotaNote({ usage, seats: [{ ...idle, accountEmail: 'work@example.test' }] }),
+    '73% left for host@example.test',
+  );
+  assert.equal(
+    hostQuotaNote({ usage, seats: [{ ...idle, accountEmail: usage.accountEmail }] }),
+    null,
+  );
+  assert.equal(hostQuotaNote({ usage: { ...usage, remainingPercent: null } }), null);
+
+  const aged = (observedAt: string) =>
+    seatQuotaRows({ seats: [{ ...seat, windows, observedAt }] }, NOW)[0]?.sampleAge;
+  assert.equal(aged('2026-12-18T21:00:00Z'), '3h');
+  assert.equal(aged('2026-12-18T23:55:00Z'), null);
 });
