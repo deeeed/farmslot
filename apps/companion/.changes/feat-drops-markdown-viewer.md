@@ -1,1 +1,2 @@
 - Show Markdown drops as native formatted markdown with a Rendered/Raw toggle and Retry on load errors, instead of raw text in a WebView.
+- A Markdown drop republished with the same slug shows its newest revision; bytes that do not match the shown revision are never displayed under its title.

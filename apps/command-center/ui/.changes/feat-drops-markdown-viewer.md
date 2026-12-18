@@ -1,1 +1,2 @@
 - Render Markdown drops in `#drops` as formatted documents with a Rendered/Raw toggle, code copy/wrap buttons, and Copy markdown, instead of raw text in an iframe.
+- Markdown drops over 512 KB keep the raw inline view with a notice instead of an error.
