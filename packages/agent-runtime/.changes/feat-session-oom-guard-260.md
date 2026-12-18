@@ -1,0 +1,2 @@
+- A long-lived session no longer holds every prompt it was sent: once a command's input is spent and it leaves the 100-receipt window, its text and attachments are replaced by a digest that still answers idempotent retries. A 512 MiB active journal now replays with about 11 MiB of heap growth instead of running out of memory.
+- Session snapshots report `journalBytes`, `startedAt` (journal `stat`, never a read) and `turnCount`.

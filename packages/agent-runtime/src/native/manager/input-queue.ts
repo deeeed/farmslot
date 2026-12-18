@@ -18,7 +18,7 @@ import type { NativeAdapterAttachment } from '../types.js';
 
 import { assertAccountCurrent, assertAdmissionOpen } from './admission.js';
 import { checkpointBefore, finishTurnChanges } from './checkpoints.js';
-import { toPublicCommandReceipt } from './command-receipts.js';
+import { sameCommandInput, toPublicCommandReceipt } from './command-receipts.js';
 import { appendSessionEvent } from './events.js';
 import { persistRecord } from './journal.js';
 import { ownedRecord } from './process-liveness.js';
@@ -101,10 +101,7 @@ export async function sendSessionInput(
   const normalizedAttachments = attachments?.length ? attachments : undefined;
   const existing = record.commands.get(commandId);
   if (existing) {
-    if (
-      existing.text !== text ||
-      JSON.stringify(existing.attachments ?? []) !== JSON.stringify(normalizedAttachments ?? [])
-    )
+    if (!sameCommandInput(existing, text, normalizedAttachments))
       throw new Error('Command ID already has different text');
     return {
       submitted: existing.submitted,

@@ -20,6 +20,7 @@ import { NativeConversationModals } from './NativeConversationModals';
 import { NativeConversationResumeFooter } from './NativeConversationResumeFooter';
 import { NativeConversationTranscript } from './NativeConversationTranscript';
 import { NativeRunProgressStrip } from './NativeRunProgressStrip';
+import { NativeSessionHealthBanner } from './NativeSessionHealthBanner';
 import { NativeSessionLauncher } from './NativeSessionLauncher';
 
 export interface NativeConversationBodyProps {
@@ -35,6 +36,19 @@ export interface NativeConversationBodyProps {
   onReadSaved: () => void;
   onRefresh: () => void;
   onRetryRun: () => void;
+}
+
+function renderHealthBanner({ screenProps, meta }: NativeConversationBodyProps) {
+  const vm = screenProps.viewModel;
+  if (!screenProps.selected || vm.resume.available) return null;
+  return (
+    <NativeSessionHealthBanner
+      session={vm.session}
+      contextFill={meta.contextFill}
+      onCompact={vm.writable ? meta.handleCompactContext : undefined}
+      onNewSessionHere={meta.handleNewSessionFromContext}
+    />
+  );
 }
 
 function renderScreenModals(body: NativeConversationBodyProps, liveCaptureBaseDisabled: boolean) {
@@ -146,6 +160,7 @@ export function NativeConversationBody(body: NativeConversationBodyProps) {
         onRefresh={body.onRefresh}
         onRetryRun={body.onRetryRun}
       />
+      {renderHealthBanner(body)}
       {meta.readObservations.length > 0 ? (
         <ResourceReadStatus observations={meta.readObservations} collapseWhenIdle />
       ) : null}

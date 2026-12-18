@@ -16,6 +16,8 @@ import type { ProcessMetadataCache } from '../storage.js';
 import type { NativeAdapterSession } from '../types.js';
 import type { NativeWorkerHistory } from '../worker-history.js';
 
+import { releaseSpentInput } from './command-receipts.js';
+
 export const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 /** How long an idle-runner upgrade fence holds without the stop that should follow it. */
@@ -30,17 +32,24 @@ export function isSettledState(info: NativeSessionInfo, pendingCount: number): b
 }
 
 export interface StoredCommand extends NativeCommandReceipt {
+  /** Emptied once the input is spent; `inputDigest` then identifies it. */
   text: string;
   attachments?: NativeChatAttachmentInput[];
+  /** Digest of a released `text` and `attachments`, for idempotent retries. */
+  inputDigest?: string;
   leaseId?: string;
   /** When the command entered the queue; absent on older journals. */
   queuedAt?: string;
 }
 
-/** Keep idempotency for the full journal and bound the receipt window returned by reads. */
+/**
+ * Keep idempotency for the full journal and bound the receipt window returned by reads. Commands
+ * older than the window keep only a digest of their input once it is spent.
+ */
 export class NativeCommandReceipts extends Map<string, StoredCommand> {
   private readonly recent = new Map<string, StoredCommand>();
   private readonly queued = new Map<string, StoredCommand>();
+  private readonly lookup = (commandId: string) => this.get(commandId);
 
   updateQueue(command: StoredCommand): void {
     if (command.queued && !command.submitted && command.state === 'pending')
@@ -57,10 +66,13 @@ export class NativeCommandReceipts extends Map<string, StoredCommand> {
     if (!this.has(id) || this.recent.has(id)) {
       this.recent.set(id, command);
       if (this.recent.size > 100) {
-        const oldest = this.recent.keys().next();
-        if (!oldest.done) this.recent.delete(oldest.value);
+        const oldest = this.recent.entries().next();
+        if (!oldest.done) {
+          this.recent.delete(oldest.value[0]);
+          releaseSpentInput(oldest.value[1], this.lookup);
+        }
       }
-    }
+    } else releaseSpentInput(command, this.lookup);
     this.updateQueue(command);
     return super.set(id, command);
   }
