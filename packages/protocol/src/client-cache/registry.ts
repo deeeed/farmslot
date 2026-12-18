@@ -1209,7 +1209,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     dependencies: () => [{ family: 'capabilities' }, farmKey('sources')],
   },
   [Methods.RUNTIME_CAPABILITY_CLAIMS]: {
-    persisted: false,
+    persisted: true,
     maxBytes: 1 * mb,
     retention: keptUpTo(2 * mb),
     live: true,
@@ -1226,7 +1226,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     },
   },
   [Methods.WORKBENCH_LIST]: {
-    persisted: false,
+    persisted: true,
     maxBytes: 1 * mb,
     retention: keptUpTo(4 * mb),
     live: true,
@@ -1241,7 +1241,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     ],
   },
   [Methods.WORKBENCH_GET]: {
-    persisted: false,
+    persisted: true,
     maxBytes: 2 * mb,
     retention: keptUpTo(4 * mb),
     live: true,
