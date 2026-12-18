@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { closeSync, openSync, rmSync, statSync, writeSync } from 'node:fs';
+import { closeSync, openSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setFlagsFromString } from 'node:v8';
@@ -8,7 +8,7 @@ import { runInNewContext } from 'node:vm';
 import type { NativeSessionEvent } from '@farmslot/protocol';
 
 import { sameCommandInput } from './command-receipts.js';
-import { loadPersistedSessions } from './journal.js';
+import { loadPersistedSessions, persistRecord } from './journal.js';
 import { listSessions } from './session-control.js';
 import { makeInfo, makeState, OWNER } from './session-state.test-support.js';
 import type { JournalEntry, StoredCommand } from './types.js';
@@ -119,6 +119,44 @@ test('an oversized active journal replays with bounded command memory and stays 
     assert.equal(row?.journalBytes, journalBytes);
     assert.ok(row?.startedAt);
     assert.equal(row?.turnCount, commands);
+  } finally {
+    rmSync(state.root, { recursive: true, force: true });
+  }
+});
+
+test('a queued command that left the window releases its prompt when it completes in place', () => {
+  const state = makeState();
+  try {
+    const id = 'queued-lead';
+    const path = join(state.root, `${id}.journal`);
+    const queued = Array.from({ length: 150 }, (_, index) => ({
+      generation: 'gen-1',
+      commandId: `queued-${index}`,
+      text: prompt(index),
+      state: 'pending' as const,
+      submitted: false,
+      accepted: false,
+      queued: true,
+    }));
+    writeFileSync(
+      path,
+      `${[{ info: makeInfo(id), context: {} }, { commands: queued }].map((entry) => JSON.stringify(entry)).join('\n')}\n`,
+      { mode: 0o600 },
+    );
+    loadPersistedSessions(state, () => {});
+    const record = state.sessions.get(id)!;
+    const oldest = record.commands.get('queued-0')!;
+    // Still queued: its prompt must survive leaving the window.
+    assert.equal(oldest.text, prompt(0));
+    // The host submits and completes it in place, as `events.ts` does, then persists.
+    Object.assign(oldest, { queued: false, submitted: true, accepted: true, state: 'completed' });
+    persistRecord(state, record);
+    assert.equal(oldest.text, '');
+    assert.equal(sameCommandInput(oldest, prompt(0), undefined), true);
+    // The release is journaled, so a replay starts from the released command.
+    state.sessions.clear();
+    loadPersistedSessions(state, () => {});
+    assert.equal(state.sessions.get(id)!.commands.get('queued-0')!.text, '');
   } finally {
     rmSync(state.root, { recursive: true, force: true });
   }

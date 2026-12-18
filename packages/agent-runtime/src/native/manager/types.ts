@@ -77,6 +77,14 @@ export class NativeCommandReceipts extends Map<string, StoredCommand> {
     return super.set(id, command);
   }
 
+  /**
+   * Release a command older than the window whose input became spent by an in-place transition
+   * (completion, cancellation, or the steer it merged into completing) rather than a `set`.
+   */
+  releaseIfAged(command: StoredCommand): void {
+    if (!this.recent.has(command.commandId)) releaseSpentInput(command, this.lookup);
+  }
+
   recentValues(): IterableIterator<StoredCommand> {
     return this.recent.values();
   }

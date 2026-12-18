@@ -1,3 +1,4 @@
+import { formatBytes } from '../format.js';
 import type { NativeSessionInfo } from '../rpc/native-session.js';
 
 import { truncateUtf8Text } from './session-origin.js';
@@ -58,9 +59,10 @@ export interface NativeSessionHealthInput {
   now: number;
 }
 
-const POLICY_KEYS = Object.keys(DEFAULT_NATIVE_SESSION_HEALTH_POLICY) as Array<
-  keyof NativeSessionHealthPolicy
->;
+/** Every threshold key, for parsing overrides from configuration. */
+export const NATIVE_SESSION_HEALTH_POLICY_KEYS = Object.keys(
+  DEFAULT_NATIVE_SESSION_HEALTH_POLICY,
+) as ReadonlyArray<keyof NativeSessionHealthPolicy>;
 
 /**
  * Merge overrides onto the defaults. A pair whose `warn` is not below its `critical`, or any
@@ -70,7 +72,7 @@ export function resolveNativeSessionHealthPolicy(
   overrides: Partial<NativeSessionHealthPolicy> = {},
 ): NativeSessionHealthPolicy {
   const policy = { ...DEFAULT_NATIVE_SESSION_HEALTH_POLICY, ...overrides };
-  for (const key of POLICY_KEYS) {
+  for (const key of NATIVE_SESSION_HEALTH_POLICY_KEYS) {
     const value = policy[key];
     if (!Number.isFinite(value) || value <= 0)
       throw new Error(`Session health ${key} must be a positive number`);
@@ -87,12 +89,6 @@ export function resolveNativeSessionHealthPolicy(
   if (policy.contextCriticalPercent > 100)
     throw new Error('Session health contextCriticalPercent must be at most 100');
   return policy;
-}
-
-export function formatSessionBytes(bytes: number): string {
-  if (bytes >= 1024 * MIB) return `${(bytes / (1024 * MIB)).toFixed(1)} GB`;
-  if (bytes >= MIB) return `${Math.round(bytes / MIB)} MB`;
-  return `${Math.max(0, Math.round(bytes / 1024))} KB`;
 }
 
 function formatUsd(value: number): string {
@@ -135,7 +131,7 @@ export function evaluateNativeSessionHealth(
       input.journalBytes,
       policy.journalWarnBytes,
       policy.journalCriticalBytes,
-      (value) => `journal ${formatSessionBytes(value)}`,
+      (value) => `journal ${formatBytes(value, { compactPrecision: true })}`,
     ),
     signal(
       'cost',
@@ -249,7 +245,7 @@ export function buildNativeSessionHandoverBrief(
     '# Session handover',
     '',
     `Continue the work of native session \`${session.id}\`${session.name ? ` ("${session.name}")` : ''}.`,
-    'It was rotated because it grew too large:',
+    'It is being handed over because it grew too large:',
     ...evaluation.signals.map((entry) => `- ${entry.label} (${entry.tone})`),
     '',
     '## Previous session',

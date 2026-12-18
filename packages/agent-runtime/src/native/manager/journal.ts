@@ -230,9 +230,10 @@ function journalChange(
     processes: record.processes,
     availableCommands: JSON.stringify(record.info.availableCommands),
   };
-  const commands = [...record.commands.values()].filter(
-    (command) => previous.commands.get(command.commandId) !== JSON.stringify(command),
-  );
+  const commands = [...record.commands.values()].filter((command) => {
+    record.commands.releaseIfAged(command);
+    return previous.commands.get(command.commandId) !== JSON.stringify(command);
+  });
   const { processes } = encoded;
   const entry: JournalEntry = {
     ...(processes !== previous.processes && processes

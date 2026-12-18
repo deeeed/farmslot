@@ -33,6 +33,7 @@ export const NativeSessionHealthBanner = memo(function NativeSessionHealthBanner
   onNewSessionHere,
 }: NativeSessionHealthBannerProps) {
   const [dismissedTurnKey, setDismissedTurnKey] = useState<string>();
+  const [copyFailed, setCopyFailed] = useState(false);
   if (!session || session.workerManaged) return null;
   const evaluation = evaluateNativeSessionInfoHealth(session, contextFill?.fillPercent, Date.now());
   const turnKey = nativeSessionHealthTurnKey(session);
@@ -44,8 +45,16 @@ export const NativeSessionHealthBanner = memo(function NativeSessionHealthBanner
     // The brief goes to the clipboard so it can open the fresh session's first message. Loaded on
     // press, so rendering the banner never loads the native clipboard module.
     const brief = buildNativeSessionHandoverBrief(session, evaluation);
-    void import('expo-clipboard').then((clipboard) => clipboard.setStringAsync(brief));
-    onNewSessionHere?.();
+    void import('expo-clipboard')
+      .then((clipboard) => clipboard.setStringAsync(brief))
+      .then(
+        (copied) => {
+          setCopyFailed(!copied);
+          if (copied) onNewSessionHere?.();
+        },
+        // A failed copy keeps the user here, with the reason shown on the button.
+        () => setCopyFailed(true),
+      );
   };
   return (
     <View
@@ -72,7 +81,11 @@ export const NativeSessionHealthBanner = memo(function NativeSessionHealthBanner
           onPress={handOver}
         >
           <Text style={styles.actionText}>
-            {onNewSessionHere ? 'Hand over to fresh session' : 'Copy handover brief'}
+            {copyFailed
+              ? 'Copy failed, try again'
+              : onNewSessionHere
+                ? 'Hand over to fresh session'
+                : 'Copy handover brief'}
           </Text>
         </Pressable>
         {critical ? null : (

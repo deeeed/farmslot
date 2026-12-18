@@ -12,6 +12,7 @@ import {
 } from '@farmslot/protocol/native-session-models';
 
 import { copyTextToClipboard } from '../../utils/clipboard.js';
+import { safeLsGet } from '../../utils/storage.js';
 
 import { prepareUnsentDraft } from './native-session-view/native-session-view-composer-effects.js';
 import type { NativeSessionViewState } from './native-session-view/native-session-view-state.js';
@@ -141,8 +142,10 @@ export function renderHostSessionHealthBanner(
           return;
         }
         host.startNewSessionHere(session);
-        // The launcher's first message opens the fresh session with the brief.
-        prepareUnsentDraft(host, brief);
+        // The launcher's first message opens the fresh session with the brief, above any draft
+        // already saved for a new session so nothing typed there is lost.
+        const saved = safeLsGet(host.key('new-prompt'))?.trim();
+        prepareUnsentDraft(host, saved && !saved.includes(brief) ? `${brief}\n\n${saved}` : brief);
       },
       onDismiss: () => {
         dismissedTurns.set(host, turnKey);

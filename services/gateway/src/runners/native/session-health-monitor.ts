@@ -2,11 +2,15 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { NativeSessionReadResult, NativeSessionSummary } from '@farmslot/protocol';
-import { resolveNativeSessionContextFill } from '@farmslot/protocol/client-cache';
+import {
+  type NativeContextFillMetrics,
+  resolveNativeSessionContextFill,
+} from '@farmslot/protocol/client-cache';
 import {
   buildCompactSlashPrompt,
   buildNativeSessionHandoverBrief,
   evaluateNativeSessionInfoHealth,
+  NATIVE_SESSION_HEALTH_POLICY_KEYS,
   nativeSessionHealthAction,
   type NativeSessionHealthEvaluation,
   type NativeSessionHealthPolicy,
@@ -16,6 +20,7 @@ import {
 import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 
 import { onAnyNativeSessionChange } from '../../resources/native-session-changes.js';
+import { ownsLocalNativeProfile } from '../../security/native-owner.js';
 
 /** The slice of the native client the monitor uses. */
 export interface NativeSessionHealthSource {
@@ -59,17 +64,6 @@ export function planNativeSessionHygiene(
   };
 }
 
-const POLICY_KEYS = [
-  'contextWarnPercent',
-  'contextCriticalPercent',
-  'journalWarnBytes',
-  'journalCriticalBytes',
-  'costWarnUsd',
-  'costCriticalUsd',
-  'ageWarnHours',
-  'ageCriticalHours',
-] as const satisfies ReadonlyArray<keyof NativeSessionHealthPolicy>;
-
 /** `FARMSLOT_NATIVE_HEALTH_POLICY` is a JSON object of threshold overrides. */
 export function nativeSessionHealthPolicyFromEnv(
   raw: string | undefined,
@@ -80,7 +74,7 @@ export function nativeSessionHealthPolicyFromEnv(
     throw new Error('FARMSLOT_NATIVE_HEALTH_POLICY must be a JSON object');
   const overrides: Partial<NativeSessionHealthPolicy> = {};
   for (const [key, value] of Object.entries(parsed)) {
-    const known = POLICY_KEYS.find((candidate) => candidate === key);
+    const known = NATIVE_SESSION_HEALTH_POLICY_KEYS.find((candidate) => candidate === key);
     if (!known || typeof value !== 'number')
       throw new Error(`FARMSLOT_NATIVE_HEALTH_POLICY has an unknown or non-numeric key: ${key}`);
     overrides[known] = value;
@@ -89,6 +83,9 @@ export function nativeSessionHealthPolicyFromEnv(
 }
 
 const WAKE_DEBOUNCE_MS = 2_000;
+/** Pages followed to the end of the latest turn; its last usage sample sits there. */
+const MAX_TURN_PAGES = 10;
+const TURN_PAGE_LIMIT = 500;
 
 export interface NativeSessionHealthMonitorOptions {
   policy: NativeSessionHealthPolicy;
@@ -96,6 +93,8 @@ export interface NativeSessionHealthMonitorOptions {
   autoCompact: boolean;
   /** Where handover briefs are written, one file per session. */
   handoverDir: string;
+  /** Whether this owner still owns the local native host; checked again before each action. */
+  ownsLocalHost: (ownerId: string) => boolean;
   now?: () => number;
 }
 
@@ -116,7 +115,8 @@ export class NativeSessionHealthMonitor {
 
   /** Coalesce a burst of change wakeups for one owner into one check. */
   wake(ownerId: string): void {
-    if (this.pending.has(ownerId)) return;
+    // Removing the local owner also wakes us; a retired owner gets no automatic action.
+    if (this.pending.has(ownerId) || !this.options.ownsLocalHost(ownerId)) return;
     const timer = setTimeout(() => {
       this.pending.delete(ownerId);
       this.check(ownerId).catch((error: unknown) => {
@@ -152,21 +152,38 @@ export class NativeSessionHealthMonitor {
       if (!isHygieneCandidate(session)) continue;
       const turnKey = nativeSessionHealthTurnKey(session);
       if (this.evaluated.get(session.id) === turnKey) continue;
+      const decision = await this.decide(ownerId, session);
+      if (decision) {
+        decisions.push(decision);
+        await this.apply(ownerId, session, decision);
+      }
+      // Only a completed check settles this turn; a failed read or action retries on the next wake.
       this.evaluated.set(session.id, turnKey);
-      const page = await this.source.read(ownerId, session.id, 0, -1);
-      const fill = resolveNativeSessionContextFill(page.session ?? session, page.events);
-      const now = this.options.now?.() ?? Date.now();
-      const decision = planNativeSessionHygiene(
-        session,
-        fill?.fillPercent,
-        this.options.policy,
-        now,
-      );
-      if (!decision) continue;
-      decisions.push(decision);
-      await this.apply(ownerId, session, decision);
     }
     return decisions;
+  }
+
+  /**
+   * Growth from the list row decides first: a session already critical on journal size, spend
+   * or age is handed over without reading its history. Otherwise the latest turn is read to its
+   * end, a bounded number of pages, for the runner's last context reading.
+   */
+  private async decide(
+    ownerId: string,
+    session: NativeSessionSummary,
+  ): Promise<NativeSessionHygieneDecision | undefined> {
+    const now = this.options.now?.() ?? Date.now();
+    const { policy } = this.options;
+    const fromSummary = planNativeSessionHygiene(session, undefined, policy, now);
+    if (fromSummary) return fromSummary;
+    let fill: NativeContextFillMetrics | null = null;
+    let page = await this.source.read(ownerId, session.id, 0, -1);
+    for (let pages = 1; ; pages++) {
+      fill = resolveNativeSessionContextFill(page.session ?? session, page.events, fill);
+      if (!page.hasMore || pages >= MAX_TURN_PAGES) break;
+      page = await this.source.read(ownerId, session.id, page.cursor, TURN_PAGE_LIMIT);
+    }
+    return planNativeSessionHygiene(session, fill?.fillPercent, policy, now);
   }
 
   private async apply(
@@ -174,6 +191,7 @@ export class NativeSessionHealthMonitor {
     session: NativeSessionSummary,
     decision: NativeSessionHygieneDecision,
   ): Promise<void> {
+    if (!this.options.ownsLocalHost(ownerId)) return;
     if (decision.action === 'compact' && this.options.autoCompact) {
       // One command ID per turn: a retried wakeup replays the same command instead of a second one.
       await this.source.send(
@@ -212,6 +230,7 @@ export function startNativeSessionHealthMonitor(source: NativeSessionHealthSourc
       process.env.FARMSLOT_DISABLE_ORCHESTRATION !== '1' &&
       process.env.FARMSLOT_NATIVE_HEALTH_AUTO !== '0',
     handoverDir: join(farmslotHome(), 'state', 'native-session-handovers'),
+    ownsLocalHost: (ownerId) => ownsLocalNativeProfile(ownerId),
   });
   const stop = onAnyNativeSessionChange((nodeId, ownerId) => {
     if (nodeId === 'local') monitor.wake(ownerId);
