@@ -1,5 +1,6 @@
 import type { FeatureFlagsMap } from '@farmslot/protocol';
 
+import type { HiddenToolbarAction } from '../../utils/toolbar-actions.js';
 import { isShellRouteEnabled, SHELL_NAV_ITEMS, type ShellRoute } from '../app-shell-nav-model.js';
 
 export interface QuickActionItem {
@@ -10,7 +11,9 @@ export interface QuickActionItem {
   href?: string;
   badge?: number;
   kbd?: string;
-  tier: 'primary' | 'overflow';
+  tier: 'primary' | 'hidden-control' | 'overflow';
+  /** Set for controls Interface & Toolbar hid from the chat header or drawer. */
+  reveal?: HiddenToolbarAction['control'];
 }
 
 export interface QuickActionsInput {
@@ -20,6 +23,8 @@ export interface QuickActionsInput {
   copilotOverlayAvailable: boolean;
   /** The primary Co-Pilot's persona name (`copilotDisplayName`), e.g. `lead`. */
   copilotLabel?: string;
+  /** Controls the density preset hides here; listed so they stay one click away. */
+  hiddenControls?: readonly HiddenToolbarAction[];
 }
 
 const PRIMARY_ROUTES: readonly { route: ShellRoute; href: string }[] = [
@@ -50,6 +55,15 @@ export function quickActionItems(input: QuickActionsInput): QuickActionItem[] {
       href,
       tier: 'primary',
       ...(route === 'decisions' && input.decisionCount > 0 ? { badge: input.decisionCount } : {}),
+    });
+  }
+  for (const hidden of input.hiddenControls ?? []) {
+    items.push({
+      id: `reveal-${hidden.control}`,
+      label: hidden.label,
+      icon: '+',
+      tier: 'hidden-control',
+      reveal: hidden.control,
     });
   }
   for (const nav of SHELL_NAV_ITEMS) {

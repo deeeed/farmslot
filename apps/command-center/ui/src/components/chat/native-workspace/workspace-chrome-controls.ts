@@ -3,11 +3,6 @@ import { html, nothing } from 'lit';
 /** Event `<native-workspace>` fires when its Expand / Restore control is pressed. */
 export const WORKSPACE_EXPAND_TOGGLE_EVENT = 'workspace-expand-toggle';
 
-/** Expand / Restore toggle model: the next requested state for a press. */
-export function nextWorkspaceExpanded(expanded: boolean): boolean {
-  return !expanded;
-}
-
 export function workspaceSidebarToggleTitle(collapsed: boolean): string {
   return collapsed ? 'Show file list' : 'Hide file list (more room for the preview)';
 }
@@ -64,7 +59,7 @@ export function requestWorkspaceExpand(
 ): void {
   host.dispatchEvent(
     new CustomEvent(WORKSPACE_EXPAND_TOGGLE_EVENT, {
-      detail: { expanded: nextWorkspaceExpanded(expanded) },
+      detail: { expanded: !expanded },
       bubbles: true,
       composed: true,
     }),

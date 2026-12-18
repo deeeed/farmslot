@@ -3,7 +3,14 @@ import { html, nothing } from 'lit';
 import { copilotDisplayName } from '@farmslot/protocol';
 
 import { colors, fonts } from '../../styles/theme-tokens.js';
+import {
+  type HiddenToolbarAction,
+  hiddenToolbarActions,
+  requestToolbarReveal,
+} from '../../utils/toolbar-actions.js';
+import { readCurrentUiDensity } from '../../utils/ui-density.js';
 import { shouldShowCopilotOverlayTrigger } from '../chat/copilot-overlay-trigger.js';
+import type { CommandPaletteItem } from '../shared/command-palette-model.js';
 
 import { setCopilotOverlayOpen } from './copilot-controller.js';
 import { type QuickActionItem, quickActionItems } from './quick-actions-model.js';
@@ -75,7 +82,13 @@ const quickActionsStyles = html`<style>
 
 export function setQuickActionsOpen(host: AppShellHost, open: boolean): void {
   host.quickActionsOpen = open;
-  if (!open) {
+  if (open) {
+    void host.updateComplete.then(() =>
+      host
+        .querySelector<HTMLElement>('[data-testid="quick-actions-menu"] [role="menuitem"]')
+        ?.focus(),
+    );
+  } else {
     void host.updateComplete.then(() =>
       host.querySelector<HTMLElement>('[data-testid="cc-copilot-overlay-trigger"]')?.focus(),
     );
@@ -98,6 +111,48 @@ export function shouldShowQuickActions(host: AppShellHost): boolean {
   );
 }
 
+function currentHiddenControls(host: AppShellHost): HiddenToolbarAction[] {
+  return hiddenToolbarActions(readCurrentUiDensity().controls, {
+    chatOpen: host.route === 'native' || host.route === 'copilot',
+    copilotDrawerAvailable: copilotOverlayAvailable(host),
+  });
+}
+
+/** ⌘K entries for the same hidden controls, so neither launcher locks an operator out. */
+export function hiddenToolbarPaletteItems(host: AppShellHost): CommandPaletteItem[] {
+  return currentHiddenControls(host).map((hidden) => ({
+    id: `reveal-${hidden.control}`,
+    category: 'Quick Actions',
+    title: hidden.label,
+    subtitle: 'Hidden by Interface & Toolbar; shows it here without changing your preset',
+    icon: '+',
+    keywords: ['show', 'reveal', 'toolbar', 'hidden', hidden.control, hidden.label.toLowerCase()],
+    href: '#config/interface',
+    actionId: 'reveal-toolbar-control',
+  }));
+}
+
+/** Runs the hidden-control action a ⌘K entry names (its id is `reveal-<control>`). */
+export function runHiddenToolbarPaletteItem(host: AppShellHost, id: string): void {
+  const hidden = currentHiddenControls(host).find((item) => `reveal-${item.control}` === id);
+  if (hidden) runQuickAction(host, { reveal: hidden.control });
+}
+
+/** Co-Pilot opens the drawer; a hidden control is revealed in place (the preset is unchanged). */
+export function runQuickAction(host: AppShellHost, item: Pick<QuickActionItem, 'reveal'>): void {
+  host.quickActionsOpen = false;
+  if (!item.reveal) {
+    setCopilotOverlayOpen(host, true);
+    return;
+  }
+  if (item.reveal === 'quickSidekick') {
+    setCopilotOverlayOpen(host, true);
+    void import('./copilot-sidekicks.js').then((mod) => mod.spawnQuickSidekick(host));
+    return;
+  }
+  requestToolbarReveal(item.reveal);
+}
+
 function renderQuickActionItem(host: AppShellHost, item: QuickActionItem) {
   const classes = `fa-qa-item ${item.id === 'copilot' ? 'fa-qa-item--primary-action' : ''} ${
     item.tier === 'overflow' ? 'fa-qa-item--overflow' : ''
@@ -114,10 +169,7 @@ function renderQuickActionItem(host: AppShellHost, item: QuickActionItem) {
       role="menuitem"
       class=${classes}
       data-testid=${`quick-action-${item.id}`}
-      @click=${() => {
-        host.quickActionsOpen = false;
-        setCopilotOverlayOpen(host, true);
-      }}
+      @click=${() => runQuickAction(host, item)}
     >
       ${body}
     </button>`;
@@ -134,18 +186,48 @@ function renderQuickActionItem(host: AppShellHost, item: QuickActionItem) {
   >`;
 }
 
+/** ARIA menu keys: Up/Down (wrapping), Home and End move focus between items. */
+function onQuickActionsMenuKeyDown(event: KeyboardEvent): void {
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+  const menu = event.currentTarget;
+  if (!(menu instanceof HTMLElement)) return;
+  const items = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  if (items.length === 0) return;
+  event.preventDefault();
+  const current = items.findIndex((item) => item === document.activeElement);
+  const next =
+    event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? items.length - 1
+        : (current + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+  items[next]?.focus();
+}
+
 function renderQuickActionsMenu(host: AppShellHost) {
   const items = quickActionItems({
     featureFlags: host.featureFlags,
     decisionCount: host.decisionCount,
     copilotOverlayAvailable: copilotOverlayAvailable(host),
     copilotLabel: copilotDisplayName(host.pinnedCopilotSession),
+    hiddenControls: currentHiddenControls(host),
   });
   const primary = items.filter((item) => item.tier === 'primary');
+  const hidden = items.filter((item) => item.tier === 'hidden-control');
   const overflow = items.filter((item) => item.tier === 'overflow');
   return html`<div class="fa-qa-scrim" @click=${() => setQuickActionsOpen(host, false)}></div>
-    <div class="fa-qa-menu" role="menu" aria-label="Quick Actions" data-testid="quick-actions-menu">
+    <div
+      class="fa-qa-menu"
+      role="menu"
+      aria-label="Quick Actions"
+      data-testid="quick-actions-menu"
+      @keydown=${onQuickActionsMenuKeyDown}
+    >
       ${primary.map((item) => renderQuickActionItem(host, item))}
+      ${hidden.length > 0
+        ? html`<div class="fa-qa-divider" role="separator"></div>
+            ${hidden.map((item) => renderQuickActionItem(host, item))}`
+        : nothing}
       ${overflow.length > 0 ? html`<div class="fa-qa-divider" role="separator"></div>` : nothing}
       ${overflow.map((item) => renderQuickActionItem(host, item))}
     </div>`;

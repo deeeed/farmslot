@@ -43,6 +43,7 @@ import { DiffTestFilterController } from '../shared/diff-test-filter-controller.
 import { canActOn } from '../shared/resource-query-controller.js';
 import { renderRunTitle } from '../shared/run-title.js';
 
+import { filterDecisionsForGlobalFilters } from './decision-filters.js';
 import { assertInboxDecisionReady, resolveInboxDecision } from './decision-inbox-actions.js';
 import { decisionInboxStyles } from './decision-inbox-styles.js';
 import * as waitingSessions from './waiting-native-sessions.js';
@@ -93,10 +94,6 @@ function actionStyle(style: DecisionAction['style']): string {
     default:
       return `background:${colors.bgCard}; color:${colors.textPrimary}; border-color:#2a2a44;`;
   }
-}
-
-function slotMachine(slotId: string): string {
-  return slotId.split('-')[0] ?? '';
 }
 
 @customElement('decision-inbox')
@@ -178,23 +175,15 @@ export class DecisionInbox extends LitElement {
   private get _filtered(): PendingDecision[] {
     // A held run's output review is the evidence under its result decision, not an item.
     const evidenceOnly = evidenceOnlyDecisionIds(this._decisions);
-    let result = this._decisions.filter(
+    const result = this._decisions.filter(
       (d) =>
         !evidenceOnly.has(d.id) && (!this.selectedDecisionId || d.id === this.selectedDecisionId),
     );
-    if (this._filterProjects.length > 0) {
-      result = result.filter((d) => {
-        if (!d.slotId) return true;
-        const project = this._slotProjectMap.get(d.slotId);
-        return project ? this._filterProjects.includes(project) : true;
-      });
-    }
-    if (this._filterMachines.length > 0) {
-      result = result.filter(
-        (d) => !d.slotId || this._filterMachines.includes(slotMachine(d.slotId)),
-      );
-    }
-    return result;
+    return filterDecisionsForGlobalFilters(
+      result,
+      { projects: this._filterProjects, machines: this._filterMachines },
+      this._slotProjectMap,
+    );
   }
 
   private async _resolve(decision: PendingDecision, actionId: string) {

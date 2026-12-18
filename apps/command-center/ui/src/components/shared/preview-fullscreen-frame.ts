@@ -8,6 +8,24 @@ export function shouldExitPreviewFullscreen(open: boolean, key: string): boolean
   return open && key === 'Escape';
 }
 
+/** The focused element, following open shadow roots (an iframe's own document stays opaque). */
+export function deepActiveElement(root: DocumentOrShadowRoot): Element | null {
+  const active = root.activeElement;
+  return active?.shadowRoot ? (deepActiveElement(active.shadowRoot) ?? active) : active;
+}
+
+/**
+ * A sandboxed preview iframe keeps keystrokes inside its own document, so while fullscreen the
+ * frame takes focus back whenever the iframe grabs it; clicks and scrolling still reach the
+ * preview and Escape always reaches this frame.
+ */
+export function shouldReclaimPreviewFocus(
+  open: boolean,
+  focused: Pick<Element, 'tagName'> | null,
+): boolean {
+  return open && focused?.tagName === 'IFRAME';
+}
+
 export interface PreviewFullscreenChangeDetail {
   fullscreen: boolean;
 }
@@ -70,12 +88,18 @@ export class PreviewFullscreenFrame extends LitElement {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     window.removeEventListener('keydown', this.onWindowKeyDown, true);
+    window.removeEventListener('blur', this.onWindowBlur);
   }
 
   protected override updated(changed: Map<string, unknown>): void {
     if (!changed.has('fullscreen')) return;
-    if (this.fullscreen) window.addEventListener('keydown', this.onWindowKeyDown, true);
-    else window.removeEventListener('keydown', this.onWindowKeyDown, true);
+    if (this.fullscreen) {
+      window.addEventListener('keydown', this.onWindowKeyDown, true);
+      window.addEventListener('blur', this.onWindowBlur);
+    } else {
+      window.removeEventListener('keydown', this.onWindowKeyDown, true);
+      window.removeEventListener('blur', this.onWindowBlur);
+    }
     if (changed.get('fullscreen') === undefined && !this.fullscreen) return;
     this.dispatchEvent(
       new CustomEvent<PreviewFullscreenChangeDetail>('preview-fullscreen-change', {
@@ -92,6 +116,16 @@ export class PreviewFullscreenFrame extends LitElement {
     event.preventDefault();
     event.stopImmediatePropagation();
     this.fullscreen = false;
+  };
+
+  /** Focus moving into a child frame blurs the window; reclaim it once the move settles. */
+  private readonly onWindowBlur = () => {
+    setTimeout(() => {
+      if (!shouldReclaimPreviewFocus(this.fullscreen, deepActiveElement(document))) return;
+      this.renderRoot
+        .querySelector<HTMLButtonElement>('[data-testid="preview-fullscreen-close"]')
+        ?.focus({ preventScroll: true });
+    }, 0);
   };
 
   render() {

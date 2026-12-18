@@ -122,6 +122,11 @@ export function resolveDefaultRouteForEmptyHash(input: DefaultRouteInput): Shell
   return source === 'implicit' ? 'onboarding' : 'fleet';
 }
 
+/** `#settings`, `#settings/<path>`, and `#inbox` are shell conveniences, not shared routes. */
+function isCanonicalizedShellAlias(path: string): boolean {
+  return path === 'inbox' || path === 'settings' || path.startsWith('settings/');
+}
+
 function isEmptyHash(hash: string): boolean {
   return !hash || hash === '#' || hash.startsWith('#?');
 }
@@ -250,7 +255,13 @@ export function resolveShellHashState(input: ResolveShellHashInput): ParsedShell
       ? buildHash('copilot', selection)
       : undefined;
   const raw = (replaceHash ?? currentHash).replace('#', '') || defaultRoute;
-  const hash = normalizeShellHashPath(raw.split('?')[0] ?? '');
+  const rawPath = raw.split('?')[0] ?? '';
+  const hash = normalizeShellHashPath(rawPath);
+  // Shell-only aliases are rewritten to their canonical route so Copy link and Desktop/Companion
+  // deep links only ever carry routes from the shared view-link contract.
+  const aliasReplaceHash = isCanonicalizedShellAlias(rawPath)
+    ? buildHash(hash, selection)
+    : undefined;
   const devCaptureMode = isDevCaptureHash(raw);
   const terminalFields: Partial<ParsedShellHashResult> = {
     terminalRunParam: hash === 'terminal' ? (selection.get('run') ?? '') : '',
@@ -258,7 +269,7 @@ export function resolveShellHashState(input: ResolveShellHashInput): ParsedShell
       hash === 'terminal' && selection.get('view') === 'new' ? selection.toString() : '',
     devCaptureMode,
     ...(devCaptureMode || !featureFlags.copilotOverlay ? { closeCopilotOverlay: true } : {}),
-    ...(replaceHash ? { replaceHash } : {}),
+    ...((aliasReplaceHash ?? replaceHash) ? { replaceHash: aliasReplaceHash ?? replaceHash } : {}),
   };
 
   if (!isShellRouteEnabled(hash, featureFlags)) {
@@ -280,7 +291,13 @@ export function resolveShellHashState(input: ResolveShellHashInput): ParsedShell
   return {
     ...base,
     ...terminalFields,
-    ...resolveDirectFarmRoute(hash, connection, featureFlags, devCaptureMode, replaceHash),
+    ...resolveDirectFarmRoute(
+      hash,
+      connection,
+      featureFlags,
+      devCaptureMode,
+      aliasReplaceHash ?? replaceHash,
+    ),
   };
 }
 

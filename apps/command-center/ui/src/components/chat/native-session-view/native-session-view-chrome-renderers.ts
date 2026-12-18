@@ -24,7 +24,7 @@ import {
 } from '../../../resource-cache.js';
 import { getState } from '../../../state.js';
 import { resolveNativeEditorHost } from '../../../utils/editor-links.js';
-import { readCurrentUiDensity } from '../../../utils/ui-density.js';
+import { readChatToolbarControls } from '../../../utils/ui-density.js';
 import { isSupersededRead } from '../../shared/resource-query-controller.js';
 import { renderNativeRunProgressStrip } from '../native-run-progress-model.js';
 import { renderSessionCostDetail } from '../native-session-cost-ui.js';
@@ -401,7 +401,7 @@ export function buildHeaderContext(
     copilotTarget: resolvedCopilotTarget(host),
     copilotLabel: host.copilotLabel || copilotDisplayName(host.copilotSession),
     pinAllowed: host.hasFarmWorkspaceAccess,
-    toolbar: readCurrentUiDensity().controls,
+    toolbar: readChatToolbarControls(host.toolbarReveal.revealed),
     sessionSwitcher: headerSessionSwitcher(host),
     workspaceScope: host.storageScope || getResourceWorkspaceKey() || '',
     selectedId: host.selectedId,

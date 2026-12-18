@@ -62,7 +62,7 @@ export function quickSidekickCreateParams(
   };
 }
 
-/** Keep sidekicks whose sessions are still live; closed or vanished ones leave the switcher. */
+/** Closed or failed sidekicks leave the switcher; one the session list has not caught up to stays. */
 export function liveSidekicks(
   sidekicks: readonly CopilotSidekickRef[],
   sessions: ReadonlyMap<string, { state: string }>,

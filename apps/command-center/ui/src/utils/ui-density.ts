@@ -2,6 +2,7 @@ import type { ReactiveController, ReactiveControllerHost } from 'lit';
 
 import { getResourceNativeOwnerId, getResourceWorkspaceKey } from '../resource-cache.js';
 
+import { type ChatToolbarControl, withRevealedControls } from './toolbar-actions.js';
 import {
   readUiDensityPreferences,
   resolveDispatchPreferenceScope,
@@ -16,6 +17,11 @@ export function currentUiPreferenceScope(): string | undefined {
 
 export function readCurrentUiDensity(): UiDensityPreferences {
   return readUiDensityPreferences(currentUiPreferenceScope());
+}
+
+/** The chat header's effective controls: the saved preset plus this view's reveals. */
+export function readChatToolbarControls(revealed: ReadonlySet<ChatToolbarControl>) {
+  return withRevealedControls(readCurrentUiDensity().controls, revealed);
 }
 
 /** Re-renders its host whenever Interface & Toolbar preferences change (any tab or view). */

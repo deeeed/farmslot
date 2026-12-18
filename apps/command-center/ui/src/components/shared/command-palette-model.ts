@@ -43,7 +43,8 @@ export interface CommandPaletteItem {
     | 'new-chat-session'
     | 'switch-chat-session'
     | 'open-drops'
-    | 'open-config';
+    | 'open-config'
+    | 'reveal-toolbar-control';
 }
 
 export interface CommandPaletteBuildInput {

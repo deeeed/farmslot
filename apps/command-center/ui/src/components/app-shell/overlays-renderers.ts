@@ -19,6 +19,7 @@ import {
 import { shellLazyPanels } from './lazy-panels.js';
 import { dismissUpdateBanner, dismissWhatsNew, recheckUpdateSource } from './modals-controller.js';
 import { handleCommandPaletteSelect } from './navigation-controller.js';
+import { hiddenToolbarPaletteItems } from './quick-actions-renderers.js';
 import type { AppShellHost } from './types.js';
 
 export function renderUpdateBanner(host: AppShellHost) {
@@ -130,6 +131,7 @@ export function renderCommandPalette(host: AppShellHost) {
           nativeNodeParam: host.nativeNodeParam,
         })
       : [];
+    items.unshift(...hiddenToolbarPaletteItems(host));
     return html`
       <command-palette
         .open=${host.commandPaletteOpen}

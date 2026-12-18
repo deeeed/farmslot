@@ -18,10 +18,14 @@ function resolve(hash: string) {
 }
 
 test('#settings and #config open Settings General; #doctor opens its Doctor tab in place', () => {
-  for (const hash of ['#settings', '#config']) {
+  for (const [hash, replaced] of [
+    ['#settings', '#config'],
+    ['#config', undefined],
+  ] as const) {
     const result = resolve(hash);
     assert.equal(result.route, 'config', hash);
-    assert.equal(result.replaceHash, undefined, `${hash} keeps its deep link`);
+    // Shell aliases canonicalize so Copy link only emits routes from the shared view-link contract.
+    assert.equal(result.replaceHash, replaced, hash);
     assert.equal(
       settingsTabForRoute({ route: 'config', configParam: result.configParam ?? '' }),
       'general',
@@ -36,6 +40,7 @@ test('#settings and #config open Settings General; #doctor opens its Doctor tab 
 test('#config/interface and #settings/interface open the Interface & Toolbar tab', () => {
   for (const hash of ['#config/interface', '#settings/interface']) {
     const result = resolve(hash);
+    if (hash.startsWith('#settings')) assert.equal(result.replaceHash, '#config/interface');
     assert.equal(result.route, 'config');
     assert.equal(result.configParam, 'interface');
     assert.equal(settingsTabForRoute({ route: 'config', configParam: 'interface' }), 'interface');
@@ -43,8 +48,9 @@ test('#config/interface and #settings/interface open the Interface & Toolbar tab
   assert.equal(settingsTabForRoute({ route: 'config', configParam: 'pool/mac-1' }), 'general');
 });
 
-test('#inbox lands on the Decisions inbox keeping its gate selection', () => {
+test('#inbox lands on the Decisions inbox and canonicalizes to #decisions with its gate', () => {
   const result = resolve('#inbox?gate=g-1');
   assert.equal(result.route, 'decisions');
   assert.equal(result.decisionGateParam, 'g-1');
+  assert.equal(result.replaceHash, '#decisions?gate=g-1');
 });

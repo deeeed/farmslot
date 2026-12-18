@@ -39,3 +39,27 @@ test('Quick Actions drop Co-Pilot where the overlay cannot open and add alpha ro
   assert.ok(['intelligence', 'analytics', 'evals', 'finetune'].every((id) => ids.includes(id)));
   assert.equal(items.find((item) => item.id === 'decisions')?.badge, undefined);
 });
+
+test('controls hidden by the density preset appear between primary and overflow items', () => {
+  const items = quickActionItems({
+    featureFlags: { ...defaultFeatureFlags(), devices: true, alphaFeatures: false },
+    decisionCount: 0,
+    copilotOverlayAvailable: true,
+    copilotLabel: 'lead',
+    hiddenControls: [
+      { control: 'livePlan', label: 'Show Live Plan' },
+      { control: 'quickSidekick', label: 'Quick sidekick' },
+    ],
+  });
+  assert.equal(items[0]?.label, 'lead');
+  const tiers = items.map((item) => item.tier);
+  assert.ok(tiers.lastIndexOf('primary') < tiers.indexOf('hidden-control'));
+  assert.ok(tiers.lastIndexOf('hidden-control') < tiers.indexOf('overflow'));
+  assert.deepEqual(
+    items.filter((item) => item.reveal).map((item) => [item.id, item.reveal]),
+    [
+      ['reveal-livePlan', 'livePlan'],
+      ['reveal-quickSidekick', 'quickSidekick'],
+    ],
+  );
+});

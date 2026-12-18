@@ -25,7 +25,6 @@ import type { AppShellHost } from './types.js';
 
 interface SidekickState {
   sidekicks: CopilotSidekickRef[];
-  target: CopilotDrawerTarget;
   busy: boolean;
   error: string;
 }
@@ -36,15 +35,17 @@ const states = new WeakMap<AppShellHost, SidekickState>();
 function stateFor(host: AppShellHost): SidekickState {
   let state = states.get(host);
   if (!state) {
-    state = { sidekicks: [], target: 'primary', busy: false, error: '' };
+    state = { sidekicks: [], busy: false, error: '' };
     states.set(host, state);
   }
   state.sidekicks = liveSidekicks(state.sidekicks, host.pinnedNativeSessionsByKey);
+  // A sidekick that closed falls back to the primary; the host owns the selection so ⌘J and
+  // alert suppression see the same conversation the drawer shows.
   if (
-    state.target !== 'primary' &&
-    !state.sidekicks.some((s) => sidekickTargetKey(s) === state!.target)
+    host.copilotDrawerTarget !== 'primary' &&
+    !state.sidekicks.some((s) => sidekickTargetKey(s) === host.copilotDrawerTarget)
   ) {
-    state.target = 'primary';
+    host.copilotDrawerTarget = 'primary';
   }
   return state;
 }
@@ -79,7 +80,7 @@ export async function spawnQuickSidekick(host: AppShellHost): Promise<void> {
       name: params.name ?? 'Sidekick',
     };
     state.sidekicks = [...state.sidekicks, ref];
-    state.target = sidekickTargetKey(ref);
+    host.copilotDrawerTarget = sidekickTargetKey(ref);
   } catch (error) {
     // Shown inline in the drawer; the primary Co-Pilot stays selected and untouched.
     state.error = error instanceof Error ? error.message : String(error);
@@ -91,11 +92,13 @@ export async function spawnQuickSidekick(host: AppShellHost): Promise<void> {
 
 /** Co-Pilot quick asks only apply while the primary Co-Pilot is the visible target. */
 export function copilotDrawerShowsPrimary(host: AppShellHost): boolean {
-  return stateFor(host).target === 'primary';
+  stateFor(host);
+  return host.copilotDrawerTarget === 'primary';
 }
 
 export function selectCopilotDrawerTarget(host: AppShellHost, target: CopilotDrawerTarget): void {
-  stateFor(host).target = target;
+  stateFor(host);
+  host.copilotDrawerTarget = target;
   host.requestUpdate();
 }
 
@@ -169,7 +172,7 @@ export function renderCopilotDrawerSwitcher(host: AppShellHost): TemplateResult 
         type="button"
         class="fa-copilot-switcher-tab fa-copilot-switcher-tab--primary"
         data-testid="copilot-drawer-primary"
-        aria-pressed=${state.target === 'primary' ? 'true' : 'false'}
+        aria-pressed=${host.copilotDrawerTarget === 'primary' ? 'true' : 'false'}
         title=${`${primaryName}: the primary Co-Pilot with persistent memory`}
         @click=${() => selectCopilotDrawerTarget(host, 'primary')}
       >
@@ -182,7 +185,7 @@ export function renderCopilotDrawerSwitcher(host: AppShellHost): TemplateResult 
             type="button"
             class="fa-copilot-switcher-tab"
             data-testid="copilot-drawer-sidekick"
-            aria-pressed=${state.target === sidekickTargetKey(ref) ? 'true' : 'false'}
+            aria-pressed=${host.copilotDrawerTarget === sidekickTargetKey(ref) ? 'true' : 'false'}
             title=${`${ref.name}: ephemeral chat on ${ref.executionNodeId}`}
             @click=${() => selectCopilotDrawerTarget(host, sidekickTargetKey(ref))}
           >
@@ -231,7 +234,7 @@ export function renderCopilotDrawerTarget(
   primary: () => TemplateResult,
 ): TemplateResult {
   const state = stateFor(host);
-  const ref = state.sidekicks.find((s) => sidekickTargetKey(s) === state.target);
+  const ref = state.sidekicks.find((s) => sidekickTargetKey(s) === host.copilotDrawerTarget);
   return html`<div class="fa-copilot-target" ?hidden=${Boolean(ref)}>${primary()}</div>
     ${ref
       ? html`<div class="fa-copilot-target">

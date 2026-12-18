@@ -137,6 +137,7 @@ export class FarmApp extends LitElement implements AppShellHost {
   @state() commandPaletteOpen = false;
   @state() copilotOverlayOpen = false;
   @state() quickActionsOpen = false;
+  @state() copilotDrawerTarget = 'primary';
   @state() copilotOverlayIncludeContext = true;
   @state() copilotOverlayCopyState: 'idle' | 'copied' | 'failed' = 'idle';
   copilotOverlayCopyTimer?: ReturnType<typeof setTimeout>;
@@ -368,12 +369,15 @@ export class FarmApp extends LitElement implements AppShellHost {
     }
     if (access === 'none') return renderNoAccessShell(this);
     if (access === 'native') return renderNativeWorkspace(this);
-    const activeRunCount = activeSidebarRuns(
+    const activeRuns = activeSidebarRuns(
       this.runs,
       this.globalFilters,
       this.fleetSlots,
       Number.MAX_SAFE_INTEGER,
-    ).length;
+    );
+    const activeRunCount = activeRuns.length;
+    const filtersActive =
+      this.globalFilters.projects.length > 0 || this.globalFilters.machines.length > 0;
     if (this.route === 'dev' && this.devCaptureMode) {
       return html`
         ${renderAppShellStyles(this._sidebarExpanded, this._sidebarWidth, this._sidebarResizing)}
@@ -391,7 +395,7 @@ export class FarmApp extends LitElement implements AppShellHost {
           ><div slot="update">${renderUpdateBanner(this)}</div></farm-notification-tray
         >
         <fleet-summary-bar
-          .activity=${shellActivityForHost(this)}
+          .activity=${shellActivityForHost(this, activeRuns)}
           .connection=${this.connection}
           .hydrated=${this.hydrated}
           .quota=${this.githubQuota}
@@ -413,7 +417,7 @@ export class FarmApp extends LitElement implements AppShellHost {
             mode="header"
           ></file-transfer-progress-banner>
         </fleet-summary-bar>
-        ${routeShowsGlobalFilters(this.route)
+        ${routeShowsGlobalFilters(this.route, filtersActive)
           ? html`<global-filter-bar .slots=${this.fleetSlots}></global-filter-bar>`
           : nothing}
         ${this.renderMainContent()}
