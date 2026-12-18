@@ -61,7 +61,10 @@ export async function blindFarmPaths(vars: SlotVars) {
       : legacyRemoteFarmPaths(vars.machineEnv, await farmslotDirectoryForSlot(vars));
 }
 
-/** Boundary fields a proof dispatch adds: sibling checkouts, farm roots, and the proof task layout. */
+/**
+ * Boundary fields a proof dispatch adds: the host roots its Pi home must stay outside of, and the
+ * proof task layout whose admitted inputs are frozen. Proof workers launch without Seatbelt.
+ */
 export async function proofBoundarySpec(
   run: Run,
   taskFile: string,
@@ -76,8 +79,6 @@ export async function proofBoundarySpec(
   );
   const paths = await blindFarmPaths(vars);
   return {
-    siblingRepos: await resolvedSiblingRepos(vars),
-    farmConfigRoots: [paths.pool, paths.state.runs, paths.projects],
     ...blindHostRoots(paths),
     proofBoundary: {
       taskRoot,

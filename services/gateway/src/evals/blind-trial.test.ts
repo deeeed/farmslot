@@ -586,31 +586,6 @@ test('proof dispatch protects the Pi home captured by dispatch, not a later pool
   );
 });
 
-test('proof dispatch preserves the sibling restrictions installed during prepare', async (t) => {
-  await fixture(t);
-  const blind = run.engineState!.evalExperiment!.blind!;
-  withProof(blind);
-  run.taskFile = '/farm/tasks/qa/current/TASK.md';
-  slotCommands.length = 0;
-  await prepareBlindTrialGit(run.id);
-  await verifyBlindTrialForDispatch(run);
-  const boundaries = slotCommands
-    .filter((command) => command.includes('"action":"boundary"'))
-    .map((command) =>
-      JSON.parse(
-        command.slice(
-          command.indexOf("python3 - '") + "python3 - '".length,
-          command.indexOf("' <<"),
-        ),
-      ),
-    );
-  assert.equal(boundaries.length, 2);
-  for (const boundary of boundaries) {
-    assert.deepEqual(boundary.siblingRepos, ['/farm/slots/sibling']);
-    assert.deepEqual(boundary.farmConfigRoots, ['/farm/pool', '/farm/.runs', '/farm/projects']);
-  }
-});
-
 test('blind isolation keeps farm tooling and toolchain state, never generated sources', () => {
   for (const entry of [
     '.agents/skills',

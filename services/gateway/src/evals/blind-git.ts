@@ -8,7 +8,7 @@ import { runnerLaunchDir } from '../../../../scripts/lib/runner-runtime.cjs';
 import { shSingleQuote } from '../../../../scripts/lib/shell-quote.mjs';
 import { withFarmGitConfig } from '../core/farm-git.js';
 
-import { usesEvalTrialCapsule } from './trial-policy.js';
+import { usesBlindSeatbelt, usesEvalTrialCapsule } from './trial-policy.js';
 
 export interface BlindGitSpec {
   slotId: string;
@@ -94,6 +94,8 @@ export function withTrialBrowserLock(command: string, capsule: string): string {
 
 export type BlindTrialWorkerBoundary = Pick<BlindGitSpec, 'capsule' | 'baseSha'> & {
   browserCdpPort?: number;
+  /** False for proof trials, which launch without macOS Seatbelt; absent means Seatbelt. */
+  seatbelt?: boolean;
 };
 
 /** Exact names only. Reasons and provider exceptions: ./blind-environment.md. */
@@ -274,8 +276,9 @@ export function blindLaunchScript(command: string, after: readonly string[] = []
 
 /**
  * Start a blind worker without GitHub credentials, under the capsule's sandbox
- * profile (blind-git.py). Its gh, credential-helper and SSH-transport calls
- * reach the capsule's recording stand-ins, and Git's trace records refused transports.
+ * profile (blind-git.py) unless the trial launches without Seatbelt (proof).
+ * Its gh, credential-helper and SSH-transport calls reach the capsule's
+ * recording stand-ins, and Git's trace records refused transports.
  */
 export function withBlindTrialBoundary(
   command: string,
@@ -285,11 +288,12 @@ export function withBlindTrialBoundary(
   const boundary = `${trial.capsule}/boundary`;
   const deny = shSingleQuote(`${boundary}/bin/deny`);
   const names = blindEnvironmentNames(modelEnvironment);
+  const seatbelt = trial.seatbelt !== false;
   // Quoted conditional expansion preserves empty values, spaces and newlines,
   // and omits unset variables. No parent environment enumeration or logging.
   const environment = names.map((name) => `\${${name}+"${name}=$${name}"}`).join(' ');
   return [
-    'unset CDP_PORT RECIPE_CDP_PORT FARMSLOT_BLIND_CDP_PORT',
+    'unset CDP_PORT RECIPE_CDP_PORT FARMSLOT_BLIND_CDP_PORT FARMSLOT_BLIND_SEATBELT',
     `export FARMSLOT_CI_BASE_REF=${shSingleQuote(trial.baseSha)}`,
     `export GH_CONFIG_DIR=${shSingleQuote(`${boundary}/gh-config`)}`,
     // zsh always reads $ZDOTDIR/.zshenv; home startup files export operator secrets.
@@ -301,7 +305,7 @@ export function withBlindTrialBoundary(
     `{ [ -n "\${PI_CODING_AGENT_DIR:-}" ] || ! [ -L ${shSingleQuote(`${boundary}/pi-agent`)} ] || export PI_CODING_AGENT_DIR="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/pi-agent`)})"; }`,
     'export GIT_TERMINAL_PROMPT=0',
     // Browser children must stay in this seatbelt; preserve TMUX_PANE for hooks.
-    'export FARMSLOT_BLIND_SEATBELT=1',
+    ...(seatbelt ? ['export FARMSLOT_BLIND_SEATBELT=1'] : []),
     ...(trial.browserCdpPort
       ? [
           `export FARMSLOT_BLIND_CDP_PORT=${shSingleQuote(String(trial.browserCdpPort))} RECIPE_CDP_PORT=${shSingleQuote(String(trial.browserCdpPort))} CDP_PORT=${shSingleQuote(String(trial.browserCdpPort))}`,
@@ -313,19 +317,24 @@ export function withBlindTrialBoundary(
     // An empty helper clears inherited helpers such as a keychain.
     'export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= GIT_CONFIG_KEY_1=credential.helper',
     `export GIT_CONFIG_VALUE_1=${shSingleQuote(`!${deny} credential`)}`,
-    `/usr/bin/env -i ${environment} /usr/bin/sandbox-exec -f ${shSingleQuote(`${boundary}/sandbox.sb`)} /bin/sh -c ${shSingleQuote(command)}`,
+    `/usr/bin/env -i ${environment} ${seatbelt ? `/usr/bin/sandbox-exec -f ${shSingleQuote(`${boundary}/sandbox.sb`)} ` : ''}/bin/sh -c ${shSingleQuote(command)}`,
   ].join(' && ');
 }
 
 /** The capsule a relaunched worker of a blind trial must start under; reviewers keep their own launch. */
 export function blindTrialWorkerBoundary(
-  run: Run | null | undefined,
+  run: Pick<Run, 'engineState' | 'flowType'> | null | undefined,
   role?: string | null,
 ): BlindTrialWorkerBoundary | undefined {
   if (!run || (role && role !== primaryRoleForFlow(run.flowType))) return undefined;
   const trial = run.engineState?.evalExperiment?.blind;
   const capsule = trial?.isolation?.capsulePath;
   return usesEvalTrialCapsule(trial) && trial && capsule
-    ? { capsule, baseSha: trial.baseSha, browserCdpPort: trial.isolation?.browserCdpPort }
+    ? {
+        capsule,
+        baseSha: trial.baseSha,
+        browserCdpPort: trial.isolation?.browserCdpPort,
+        seatbelt: usesBlindSeatbelt(trial),
+      }
     : undefined;
 }

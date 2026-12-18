@@ -3,6 +3,9 @@
 Fresh launches and retained reloads use `withBlindTrialBoundary`. After machine,
 project and task exports, `/usr/bin/env -i` constructs the sandboxed child's
 entire environment from exact names. Non-blind launches keep their environment.
+Proof trials build the same environment but launch without `sandbox-exec` and
+without `FARMSLOT_BLIND_SEATBELT`, so the Seatbelt notes below apply only to
+`dev` and `fix-bug` capsule trials.
 Unset names stay unset; empty values, whitespace and newlines are preserved.
 
 No wildcard is admitted. In particular `*_PAT`, `*_TOKEN`, `GH_*`, `GITHUB_*`,
