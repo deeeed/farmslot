@@ -27,7 +27,7 @@ export const executionPlanLazyTabs = createLazyViewRegistry<ExecutionPlanTab>({
 
 export function renderExecutionPlanTabContent(
   activeTab: ExecutionPlanTab,
-  afkMode: boolean,
+  afkGoalActive: boolean,
   queueMultiplexer: TemplateResult,
 ): TemplateResult {
   if (activeTab === 'queue') {
@@ -39,7 +39,7 @@ export function renderExecutionPlanTabContent(
           'queue',
           () =>
             html`<backlog-panel
-              .defaultWaitPolicy=${afkMode ? AFK_MODE_DEFAULTS.waitPolicy : ''}
+              .defaultWaitPolicy=${afkGoalActive ? AFK_MODE_DEFAULTS.waitPolicy : ''}
             ></backlog-panel>`,
         )}
       </div>

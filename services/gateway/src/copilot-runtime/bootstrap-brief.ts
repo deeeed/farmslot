@@ -6,34 +6,21 @@ import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { loadMemory } from '../chat/chat-memory.js';
 import { loadProjectConfigs, observedProjectPackRoot } from '../fleet/state.js';
 
+import {
+  type CopilotPersonaBrief,
+  copilotPersonaSections,
+  type CopilotProjectIndexEntry,
+  copilotWorkGraphSection,
+  formatProjectsIndex,
+  sanitizeRepoIdentity,
+} from './brief-sections.js';
 import { formatCopilotHandoverForBootstrap, readCopilotHandover } from './handover.js';
 import { copilotLocalGatewayUrl } from './launcher.js';
 import { formatCopilotMemoryForBootstrap, readCopilotMemory } from './memory.js';
 import { CopilotRuntimeStore, redactCopilotValue } from './session-store.js';
 import { formatCopilotSoulSections, readCopilotSoul } from './soul.js';
 
-/** Strip embedded HTTP(S) credentials before writing any remote identity into the bootstrap brief. */
-export function sanitizeRepoIdentity(repoUrl: string | undefined): string | undefined {
-  const trimmed = repoUrl?.trim();
-  if (!trimmed) return undefined;
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) {
-    try {
-      const parsed = new URL(trimmed);
-      parsed.username = '';
-      parsed.password = '';
-      return parsed.toString();
-    } catch {
-      return undefined;
-    }
-  }
-  return trimmed;
-}
-
-export interface CopilotProjectIndexEntry {
-  name: string;
-  configPath?: string;
-  repoIdentity?: string;
-}
+export { type CopilotProjectIndexEntry, sanitizeRepoIdentity } from './brief-sections.js';
 
 export interface CopilotMonitoringPaths {
   home: string;
@@ -69,7 +56,26 @@ export interface CopilotBootstrapInput {
   savedMemory: string;
   projectsIndex?: readonly CopilotProjectIndexEntry[];
   monitoringPaths?: CopilotMonitoringPaths;
+  persona?: CopilotPersonaBrief;
 }
+
+const COPILOT_AUTHORITY_RULES = {
+  defaultTier: 'sandboxed',
+  dangerousContainment: 'same-user dangerous access is audited governance, not hard containment',
+  forbiddenImplicitActions: [
+    'gate approval',
+    'publication',
+    'merge',
+    'release',
+    'deletion',
+    'cancellation',
+    'backlog dispatch',
+    'dispatch expansion',
+    'subagent fan-out',
+  ],
+  structuredProductActions: 'Use explicit existing Gateway methods and confirmation flows only.',
+  authorityDependency: 'ADR-051 and its containment follow-up.',
+};
 
 const MAX_MEMORY_CHARS = 16_000;
 const MAX_SECTION_CHARS = 24_000;
@@ -82,23 +88,6 @@ function section(title: string, value: unknown, maxChars = MAX_SECTION_CHARS): s
       ? serialized
       : `${serialized.slice(0, maxChars)}\n... [truncated ${serialized.length - maxChars} chars; query gateway RPC or Monitoring paths for full history]`;
   return `## ${title}\n${body}`;
-}
-
-function formatProjectsIndex(projects: readonly CopilotProjectIndexEntry[]): string[] {
-  const seen = new Set<string>();
-  const lines: string[] = [];
-  for (const project of projects) {
-    if (!project.name || seen.has(project.name)) continue;
-    seen.add(project.name);
-    const repo = sanitizeRepoIdentity(project.repoIdentity);
-    const parts = [
-      project.name,
-      ...(project.configPath ? [`config:${project.configPath}`] : []),
-      ...(repo ? [`repo:${repo}`] : []),
-    ];
-    lines.push(parts.join(' | '));
-  }
-  return lines;
 }
 
 export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string {
@@ -147,6 +136,7 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
     '# Gateway Co-Pilot Agent Runtime Bootstrap',
     `Generated deterministically at ${input.generatedAt}. This is context, not authorization.`,
     ...formatCopilotSoulSections(input.soul),
+    ...copilotPersonaSections(input.persona),
     ...(formattedOperatorMemory
       ? [
           [
@@ -172,25 +162,7 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
         ]
       : []),
     section('Runtime identity', input.runtime),
-    section('Authority rules', {
-      defaultTier: 'sandboxed',
-      dangerousContainment:
-        'same-user dangerous access is audited governance, not hard containment',
-      forbiddenImplicitActions: [
-        'gate approval',
-        'publication',
-        'merge',
-        'release',
-        'deletion',
-        'cancellation',
-        'backlog dispatch',
-        'dispatch expansion',
-        'subagent fan-out',
-      ],
-      structuredProductActions:
-        'Use explicit existing Gateway methods and confirmation flows only.',
-      authorityDependency: 'ADR-051 and its containment follow-up.',
-    }),
+    section('Authority rules', COPILOT_AUTHORITY_RULES),
     section('Checkout state', input.checkout),
     section('Saved Co-Pilot memory', input.savedMemory || 'No saved memory.', MAX_MEMORY_CHARS),
     section('Monitoring and log paths', monitoringPaths),
@@ -282,6 +254,7 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
         'Keep overview turns to 1-2 RPC calls (<10s) and offer to drill into a specific run or slot on follow-up.',
       ],
     }),
+    copilotWorkGraphSection(localGatewayUrl),
     section('Interactive operator cards (farmslot-card)', {
       fenceTag: 'farmslot-card',
       whenToUse:
@@ -456,7 +429,7 @@ export async function buildLiveCopilotBootstrapBrief(input: {
   loadProjects?: () => Promise<readonly { name: string; repoUrl?: string }[]>;
 }): Promise<string> {
   const store = input.store ?? new CopilotRuntimeStore();
-  const [soul, operatorMemory, handover, savedMemory, projects] = await Promise.all([
+  const [soul, operatorMemory, handover, savedMemory, projects, persisted] = await Promise.all([
     readCopilotSoul(store),
     readCopilotMemory(store).catch((error) => {
       console.warn(
@@ -476,6 +449,7 @@ export async function buildLiveCopilotBootstrapBrief(input: {
         }),
     (input.loadSavedMemory ?? loadMemory)().catch(() => ''),
     (input.loadProjects ?? loadProjectConfigs)().catch(() => []),
+    store.load(),
   ]);
   const farmPaths = currentFarmPaths('gateway');
   const seenProjects = new Set<string>();
@@ -517,5 +491,9 @@ export async function buildLiveCopilotBootstrapBrief(input: {
     savedMemory,
     projectsIndex,
     monitoringPaths,
+    persona: {
+      displayName: persisted?.session.displayName,
+      pinnedSkills: persisted?.session.pinnedSkills,
+    },
   });
 }

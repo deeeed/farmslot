@@ -67,6 +67,7 @@ import { buildCopilotHandoverMarkdown, writeCopilotHandover } from './handover.j
 import {
   COPILOT_TMUX_SESSION,
   copilotCliEnvironment,
+  copilotPersonaPatch,
   type CopilotProviderProbe,
   type CopilotTmuxAdapter,
   envCopilotAutostartEnabled,
@@ -466,10 +467,10 @@ export class CopilotRuntimeController {
       params.fallbacks !== undefined
         ? resolveCopilotFallbacks(params.fallbacks)
         : session.fallbacks;
-    const nextHygiene = validateCopilotHygienePolicyUpdate(
-      resolveCopilotHygienePolicy(session),
-      params,
-    );
+    const nextHygiene = {
+      ...validateCopilotHygienePolicyUpdate(resolveCopilotHygienePolicy(session), params),
+      ...copilotPersonaPatch(params),
+    };
     authorize();
     if (
       (['starting', 'running', 'reconnecting', 'stopping'].includes(session.status) ||

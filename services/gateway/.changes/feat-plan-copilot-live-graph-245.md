@@ -1,0 +1,5 @@
+- Session nodes can be added to live work graphs (idempotent per session) and follow observed native session state and their bound run; a finished session satisfies `family-done` edges, and live sessions never hold a plan open.
+- AFK goals: `workGraph.goal.configure` saves caps as a draft, and `workGraph.goal.activate` needs the typed phrase plus the exact policy digest from an authenticated operator, refusing agent-session callers. Any cap expansion returns an approved goal to draft.
+- The dispatch queue holds a graph's rows while its active goal already has `maxConcurrentSlots` slot-holding runs (parked and detached-watch runs excluded), or once the goal is paused or out of spend/duration budget. The reason shows on the queued row.
+- An active goal's failure policy applies to its graph, and `graduateToLongTermPrMonitor` hands goal PRs to 0-slot long-term monitoring.
+- Co-Pilot's bootstrap brief and bundled playbook list the typed `workGraph.*` commands for keeping the Lead graph current, with activation, gates, merge and publish kept operator-only. The brief also carries the configured display name and pinned startup skills.

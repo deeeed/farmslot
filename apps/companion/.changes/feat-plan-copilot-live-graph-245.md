@@ -1,0 +1,7 @@
+- Plan graphs now show session nodes with their role, live state and the dependencies they wait on or unblock, with one-tap jumps to the session, run or slot.
+- Plan graphs show AFK goal budget status (slots in flight, spend, duration) and let you set caps, activate a draft goal with its typed phrase and digest, or pause it.
+- Conversations get a Plan button that opens a Live Plan sheet for the session: Needs your call, In flight, Dependencies & up next, and Shipped today, all live and tappable.
+- A Skills chip in the conversation header lists the session's skills and adds them to this turn or keeps them loaded for the rest of the session.
+- The Co-Pilot badge in the chat picker and the Co-Pilot overlay title use the configured display name.
+- The Plan AFK switch is gone: AFK now reads ON only while a graph's gateway goal is active, and the banner names that graph and its failure policy.
+- Co-Pilot settings include a persona editor for the display name and pinned startup skills.

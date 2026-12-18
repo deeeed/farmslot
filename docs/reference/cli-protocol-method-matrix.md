@@ -711,6 +711,8 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `workGraph.gateResolve`       | typed-command | `farmslot graph gate-resolve` |     |                                                                                                |
 | `workGraph.schedulerTick`     | typed-command | `farmslot graph tick`         |     |                                                                                                |
 | `workGraph.proposeStackSplit` | rpc-only      |                               |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
+| `workGraph.goal.configure`    | rpc-only      |                               |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
+| `workGraph.goal.activate`     | rpc-only      |                               |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
 
 ## workspace.\*
 

@@ -1,6 +1,7 @@
 import { html, nothing } from 'lit';
 
 import {
+  copilotDisplayName,
   Methods,
   type NativeSessionAnalytics,
   type NativeSessionInfo,
@@ -393,6 +394,7 @@ export function buildHeaderContext(
     worker: host.worker,
     fixedTarget: host.fixedTarget,
     copilotTarget: resolvedCopilotTarget(host),
+    copilotLabel: host.copilotLabel || copilotDisplayName(host.copilotSession),
     pinAllowed: host.hasFarmWorkspaceAccess,
     sessionSwitcher: headerSessionSwitcher(host),
     workspaceScope: host.storageScope || getResourceWorkspaceKey() || '',

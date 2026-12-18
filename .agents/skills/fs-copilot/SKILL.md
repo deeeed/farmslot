@@ -103,6 +103,15 @@ Co-Pilot is the operator's main driver. Each turn triages, inspects, decides, di
 3. Respect the 4 KB UTF-8 budget (`4096` bytes). If `copilot.memory.append` rejects at the cap, read current content via `copilot.memory.get`, prune stale entries, and rewrite cleanly with `copilot.memory.set`.
 4. Never write secrets, API keys, tokens, private keys, or transient run/PR statuses into `MEMORY.md` (writes matching credential patterns are rejected by the gateway).
 
+### Maintaining the Lead execution graph (`#plan`)
+
+1. Find the graph bound to your session: `farmslot --url <localGatewayUrl> --json rpc workGraph.list '{"nativeSessionId":"<session-id>"}'`.
+2. Add each live worker or reviewer lane as a session node. The call is idempotent per `(executionNodeId, nativeSessionId)` and works on active graphs: `workGraph.addNode '{"graphId":"<id>","kind":"session","session":{"nativeSessionId":"<sid>","executionNodeId":"local","role":"worker","label":"<lane>"}}'`.
+3. Bind a lane to its run or slot as soon as it has one (`workGraph.updateNode` with `session.runId` / `session.slotId`), so `#plan` and the Live Plan panel link straight to it.
+4. Record only real ordering with `workGraph.upsertEdge` (`condition.kind: "family-done"` for "must finish first"), and remove stale edges with `workGraph.removeEdge`.
+5. Node status comes from gateway session and run lifecycle state. Never set it by hand to make the plan look current.
+6. AFK goals: `workGraph.goal.configure` saves a draft (`maxConcurrentSlots`, `onFailure`, optional `maxSpendUsd` / `maxDurationMin` / `graduateToLongTermPrMonitor`). Then emit a `confirm` card with the caps and returned `policyDigest`. Only the operator activates from `#plan`; raising any cap drops an approved goal back to draft.
+
 ## Latency and safety rules
 
 - Never run `find` across `~/dev/*` or crawl worktree `temp/tasks`, `.claude`, or `node_modules` for a status overview.

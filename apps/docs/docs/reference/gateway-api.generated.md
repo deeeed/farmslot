@@ -466,6 +466,8 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `workGraph.create`                      | workGraph        | bounded-write | —                                  | —                                  | WorkGraph Create gateway method.                      |
 | `workGraph.gateResolve`                 | workGraph        | bounded-write | —                                  | —                                  | WorkGraph GateResolve gateway method.                 |
 | `workGraph.get`                         | workGraph        | read-only     | —                                  | —                                  | WorkGraph Get gateway method.                         |
+| `workGraph.goal.activate`               | workGraph        | bounded-write | —                                  | —                                  | WorkGraph Goal Activate gateway method.               |
+| `workGraph.goal.configure`              | workGraph        | bounded-write | —                                  | —                                  | WorkGraph Goal Configure gateway method.              |
 | `workGraph.list`                        | workGraph        | read-only     | —                                  | —                                  | WorkGraph List gateway method.                        |
 | `workGraph.pause`                       | workGraph        | lifecycle     | —                                  | —                                  | WorkGraph Pause gateway method.                       |
 | `workGraph.proposeStackSplit`           | workGraph        | bounded-write | —                                  | —                                  | WorkGraph ProposeStackSplit gateway method.           |

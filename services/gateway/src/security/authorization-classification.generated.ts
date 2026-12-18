@@ -455,6 +455,8 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
   'workGraph.create': { classification: 'admin' },
   'workGraph.gateResolve': { classification: 'admin' },
   'workGraph.get': { classification: 'operator' },
+  'workGraph.goal.activate': { classification: 'admin' },
+  'workGraph.goal.configure': { classification: 'admin' },
   'workGraph.list': { classification: 'operator' },
   'workGraph.pause': { classification: 'admin' },
   'workGraph.proposeStackSplit': { classification: 'admin' },

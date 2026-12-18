@@ -12,6 +12,7 @@ import type { NativeConversationCaptureModel } from '../use-native-conversation-
 import type { NativeConversationComposerModel } from '../use-native-conversation-composer';
 import type { ConversationScreenMeta } from '../use-native-conversation-screen-meta';
 import type { NativeConversationTranscriptModel } from '../use-native-conversation-transcript';
+import { useNativeSkillActions } from '../use-native-skill-actions';
 
 import { NativeActiveSubagentsStrip } from './NativeActiveSubagentsStrip';
 import { NativeConversationComposer } from './NativeConversationComposer';
@@ -105,16 +106,60 @@ function computeCaptureFlags(body: NativeConversationBodyProps) {
   return { attachDisabled, liveCaptureBaseDisabled };
 }
 
+/** Active-session footer: running subagents strip plus the composer. */
+function renderComposerFooter(
+  body: NativeConversationBodyProps,
+  attachDisabled: boolean,
+  liveCaptureBaseDisabled: boolean,
+) {
+  const { screenProps, displayMode, meta, transcript, capture, composerState } = body;
+  const { viewModel: vm, actions } = screenProps;
+  const transparentBackground = screenProps.transparentBackground ?? false;
+  return (
+    <>
+      <NativeActiveSubagentsStrip
+        subagents={meta.sessionAnalytics?.subagents}
+        activeSubagentCount={meta.sessionAnalytics?.activeSubagentCount}
+        sessionState={vm.session?.state}
+        onPress={meta.openContextMeter}
+      />
+      <NativeConversationComposer
+        vm={vm}
+        composerState={composerState}
+        transparentBackground={transparentBackground}
+        displayMode={displayMode}
+        awayFromLatest={!transcript.follow.following}
+        slashNotice={meta.slashNotice}
+        hideQuickAsks={screenProps.hideQuickAsks ?? false}
+        attachDisabled={attachDisabled}
+        captureTriggerAction={capture.captureTriggerAction}
+        liveCaptureDisabled={liveCaptureBaseDisabled || capture.attachOpen}
+        liveSlotCapture={screenProps.liveSlotCapture}
+        recentRecipeFrames={body.recentRecipeFrames}
+        onOpenAttach={capture.openAttach}
+        onTriggerScreenCapture={capture.handleTriggerScreenCapture}
+        onRemoveAttachment={actions.removeAttachment}
+        onRetryAttachment={actions.retryAttachment}
+        onAnnotateAttachment={capture.annotateAttachment}
+        onJumpLatest={transcript.handleJumpToLatest}
+        onOpenVoiceSettings={screenProps.onOpenVoiceSettings}
+        onOpenQuickAsksSettings={screenProps.onOpenQuickAsksSettings}
+        onOpenSlotEvidence={screenProps.onOpenSlotEvidence}
+      />
+    </>
+  );
+}
+
 /**
  * Composes the NativeConversationScreen layout sections: modals, compact/launcher header,
  * read observations, run progress strip, launcher/transcript timeline, and resume/composer footer.
  */
 export function NativeConversationBody(body: NativeConversationBodyProps) {
-  const { screenProps, displayMode, onCycleDisplayMode, meta, transcript, capture, composerState } =
-    body;
+  const { screenProps, displayMode, onCycleDisplayMode, meta, transcript, composerState } = body;
   const { viewModel: vm, actions, selected, onSelect } = screenProps;
   const transparentBackground = screenProps.transparentBackground ?? false;
   const { attachDisabled, liveCaptureBaseDisabled } = computeCaptureFlags(body);
+  const skillActions = useNativeSkillActions(vm, actions);
 
   return (
     <>
@@ -145,6 +190,9 @@ export function NativeConversationBody(body: NativeConversationBodyProps) {
         onReadSaved={body.onReadSaved}
         onRefresh={body.onRefresh}
         onRetryRun={body.onRetryRun}
+        skillsDisabled={!composerState.composerEditable}
+        onInsertSkills={skillActions.insertSkills}
+        onLoadSkills={skillActions.loadSkills}
       />
       {meta.readObservations.length > 0 ? (
         <ResourceReadStatus observations={meta.readObservations} collapseWhenIdle />
@@ -167,6 +215,7 @@ export function NativeConversationBody(body: NativeConversationBodyProps) {
             ready={vm.ready}
             copilotNativeSession={screenProps.copilotNativeSession}
             copilotIdentityPending={screenProps.copilotIdentityPending ?? false}
+            copilotLabel={screenProps.copilotLabel}
             onOpenCopilot={screenProps.onOpenCopilot}
             onSelect={onSelect}
           />
@@ -192,37 +241,7 @@ export function NativeConversationBody(body: NativeConversationBodyProps) {
           onSelect={onSelect}
         />
       ) : selected ? (
-        <>
-          <NativeActiveSubagentsStrip
-            subagents={meta.sessionAnalytics?.subagents}
-            activeSubagentCount={meta.sessionAnalytics?.activeSubagentCount}
-            sessionState={vm.session?.state}
-            onPress={meta.openContextMeter}
-          />
-          <NativeConversationComposer
-            vm={vm}
-            composerState={composerState}
-            transparentBackground={transparentBackground}
-            displayMode={displayMode}
-            awayFromLatest={!transcript.follow.following}
-            slashNotice={meta.slashNotice}
-            hideQuickAsks={screenProps.hideQuickAsks ?? false}
-            attachDisabled={attachDisabled}
-            captureTriggerAction={capture.captureTriggerAction}
-            liveCaptureDisabled={liveCaptureBaseDisabled || capture.attachOpen}
-            liveSlotCapture={screenProps.liveSlotCapture}
-            recentRecipeFrames={body.recentRecipeFrames}
-            onOpenAttach={capture.openAttach}
-            onTriggerScreenCapture={capture.handleTriggerScreenCapture}
-            onRemoveAttachment={actions.removeAttachment}
-            onRetryAttachment={actions.retryAttachment}
-            onAnnotateAttachment={capture.annotateAttachment}
-            onJumpLatest={transcript.handleJumpToLatest}
-            onOpenVoiceSettings={screenProps.onOpenVoiceSettings}
-            onOpenQuickAsksSettings={screenProps.onOpenQuickAsksSettings}
-            onOpenSlotEvidence={screenProps.onOpenSlotEvidence}
-          />
-        </>
+        renderComposerFooter(body, attachDisabled, liveCaptureBaseDisabled)
       ) : null}
     </>
   );

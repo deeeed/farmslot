@@ -1,4 +1,6 @@
 import type { BacklogCreateInput } from './backlog.js';
+import type { WorkGraphExecutionPolicy } from './work-graph-goal.js';
+import type { WorkGraphSessionNodeSpec, WorkNodeSession } from './work-graph-session.js';
 
 export type WorkGraphStatus =
   | 'planning'
@@ -42,7 +44,7 @@ export type WorkEdgeStatus = 'pending' | 'satisfied' | 'failed' | 'waived';
 
 export type WorkEdgeBlocks = 'start' | 'completion';
 
-export type WorkNodeKind = 'backlog' | 'reference';
+export type WorkNodeKind = 'backlog' | 'reference' | 'session';
 
 export type WorkReferenceKind =
   | 'jira'
@@ -93,6 +95,8 @@ export interface WorkGraph {
   createdAt: string;
   updatedAt: string;
   retryHistory?: WorkGraphRetryRecord[];
+  /** ADR-078 AFK goal envelope; constrains dispatch only while `state === 'active'`. */
+  executionPolicy?: WorkGraphExecutionPolicy;
 }
 
 export interface WorkGraphRetryRecord {
@@ -107,6 +111,8 @@ export interface WorkNode {
   kind: WorkNodeKind;
   backlogItemId?: string;
   reference?: WorkNodeReference;
+  /** Present on `session` nodes; status is projected from gateway session/run lifecycle. */
+  session?: WorkNodeSession;
   tags?: string[];
   status: WorkNodeStatus;
   currentFamilyId?: string;
@@ -295,6 +301,11 @@ export interface WorkGraphAddNodeInput {
   kind?: WorkNodeKind;
   backlogItemId?: string;
   reference?: WorkNodeReference;
+  /**
+   * Required for `kind: 'session'`. Session nodes are observational, may be added to a live
+   * graph, and are idempotent per `(executionNodeId, nativeSessionId)`: re-adding updates them.
+   */
+  session?: WorkGraphSessionNodeSpec;
   id?: string;
   tags?: string[];
   onFailure?: NodeFailurePolicy;
@@ -365,6 +376,8 @@ export interface WorkGraphUpdateNodeInput {
   onFailure?: NodeFailurePolicy | null;
   baseRef?: string | null;
   upstreamBaseNodeIds?: string[] | null;
+  /** Session nodes only: patch the binding (identity fields are immutable). */
+  session?: Partial<Pick<WorkGraphSessionNodeSpec, 'slotId' | 'runId' | 'role' | 'label'>>;
 }
 
 export interface WorkGraphListParams {
@@ -374,6 +387,8 @@ export interface WorkGraphListParams {
   includeArchived?: boolean;
   pinnedOnly?: boolean;
   defaultForProject?: string;
+  /** Only graphs with a `session` node bound to this native session id. */
+  nativeSessionId?: string;
 }
 
 export interface WorkGraphStackSplitSliceInput {

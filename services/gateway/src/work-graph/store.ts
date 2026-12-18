@@ -41,7 +41,6 @@ import {
   type WorkGraphUpsertEdgeResult,
   type WorkNode,
   type WorkNodeReference,
-  type WorkReferenceStatus,
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
@@ -87,6 +86,7 @@ import {
   type WorkGraphBackgroundTickHandle,
   type WorkGraphBackgroundTickOptions,
 } from './background-tick.js';
+import { pauseWorkGraphGoal, refreshGoalUsage } from './goal-policy.js';
 import {
   assertNoCycle,
   assertStackEdge,
@@ -99,12 +99,23 @@ import {
   removeWorkGraphEdgeInteractive,
   upsertWorkGraphEdgeInteractive,
   type WorkGraphRecord,
-  type WorkGraphStoreRuntime,
 } from './interactive-edges.js';
 import {
   addWorkGraphNodesBatchInteractive,
   reorderWorkGraphLaneInteractive,
 } from './interactive-lanes-batch.js';
+import {
+  isBacklogNode,
+  isReferenceNode,
+  isSessionNode,
+  patchSessionNode,
+  referenceStatusToNodeStatus,
+  sessionNodeOutcome,
+  syncReferenceNode,
+  syncSessionNode,
+} from './node-kinds.js';
+import { registerWorkGraphRuntime, type WorkGraphOwnerRuntime } from './runtime-registry.js';
+import { addWorkGraphSessionNode } from './session-nodes.js';
 import { appendStackedParentObserveJobs } from './stack-restack.js';
 import {
   type AppliedStackedRestackResult,
@@ -433,6 +444,8 @@ export function listWorkGraphs(params: WorkGraphListRpcParams = {}): {
       const graphTags = new Set(normalizeRunTags(snapshot.graph.tags));
       if (!tagFilter.every((tag) => graphTags.has(tag))) return false;
     }
+    if (params.nativeSessionId)
+      return snapshot.nodes.some((n) => n.session?.nativeSessionId === params.nativeSessionId);
     return true;
   });
   return { graphs: filtered.map(project) };
@@ -462,46 +475,13 @@ function assertBacklogAvailableForNode(backlogItemId: string, graphId: string): 
   }
 }
 
-function isBacklogNode(node: WorkNode): boolean {
-  return node.kind === 'backlog';
-}
-
-function isReferenceNode(node: WorkNode): boolean {
-  return node.kind === 'reference';
-}
-
-function referenceStatusToNodeStatus(status: WorkReferenceStatus): WorkNode['status'] {
-  if (status === 'satisfied') return 'succeeded';
-  if (status === 'waived') return 'skipped';
-  if (status === 'failed') return 'failed';
-  if (status === 'blocked') return 'needs-attention';
-  return 'waiting';
-}
-
-function syncReferenceNode(node: WorkNode, now: string): void {
-  if (!isReferenceNode(node)) return;
-  const status = node.reference?.status ?? 'unknown';
-  node.status = referenceStatusToNodeStatus(status);
-  node.waitingOn =
-    status === 'pending' || status === 'unknown' || status === 'blocked'
-      ? [
-          {
-            kind: 'upstream',
-            detail: `Waiting on ${node.reference?.kind ?? 'external'} reference ${
-              node.reference?.ref ?? node.id
-            }`,
-          },
-        ]
-      : [];
-  node.updatedAt = now;
-}
-
 export async function addWorkGraphNode(
   params: WorkGraphAddNodeParams,
   originator?: WorkOriginator,
 ): Promise<{ graph: WorkGraphProjection }> {
   return withMutation(async () => {
     const snapshot = requireGraph(params.graphId);
+    if (params.kind === 'session') return addWorkGraphSessionNode(snapshot, params, originator);
     if (snapshot.graph.status !== 'planning')
       throw new Error('workGraph.addNode requires planning status');
     const kind = params.kind ?? (params.reference ? 'reference' : 'backlog');
@@ -622,8 +602,9 @@ export async function addWorkGraphEdge(
   });
 }
 
-function storeRuntime(): WorkGraphStoreRuntime {
+function storeRuntime(): WorkGraphOwnerRuntime {
   return {
+    allGraphs: () => [...graphs.values()],
     withMutation,
     requireGraph,
     normalizeId,
@@ -636,6 +617,7 @@ function storeRuntime(): WorkGraphStoreRuntime {
     referenceStatusToNodeStatus,
   };
 }
+registerWorkGraphRuntime(storeRuntime);
 
 export function proposeWorkGraphStackSplit(
   params: WorkGraphProposeStackSplitParams,
@@ -764,6 +746,7 @@ export async function updateWorkGraphNode(
     const node = snapshot.nodes.find((candidate) => candidate.id === params.nodeId);
     if (!node) throw new Error(`Work node not found: ${params.nodeId}`);
     let referenceUpdated = false;
+    patchSessionNode(node, params.session);
     if (params.status) node.status = params.status;
     if (params.reference !== undefined) {
       if (!isReferenceNode(node)) throw new Error('Only reference nodes can update reference data');
@@ -855,6 +838,7 @@ export async function pauseWorkGraph(
     const snapshot = requireGraph(params.graphId);
     snapshot.graph.status = 'paused';
     snapshot.graph.updatedAt = new Date().toISOString();
+    pauseWorkGraphGoal(snapshot, snapshot.graph.updatedAt);
     restampWorkGraph(snapshot, originator);
     await persistNow(snapshot);
     emit(snapshot);
@@ -1787,7 +1771,9 @@ function evaluateEdge(
       delete edge.evidence;
     }
   } else if (edge.condition.kind === 'family-done') {
-    const outcome = terminalFamilyOutcome(runs, from.currentFamilyId);
+    const outcome = isSessionNode(from)
+      ? sessionNodeOutcome(from)
+      : terminalFamilyOutcome(runs, from.currentFamilyId);
     if (
       outcome &&
       (edge.condition.outcome === 'terminal' ||
@@ -2248,8 +2234,10 @@ function schedulerTickLocked(
       const runs = getAllRuns();
       const reclaimed = new Set<string>();
       for (const node of snapshot.nodes) {
+        if (syncSessionNode(node, (id) => runs.find((run) => run.id === id), now)) continue;
         if (syncNodeFromBacklogQueueRuns(node, runs)) reclaimed.add(node.id);
       }
+      refreshGoalUsage(snapshot, runs, getQueueSnapshot(), nowMs);
       for (const edge of snapshot.edges) evaluateEdge(edge, snapshot, runs, now);
       observePendingMergedEdges(snapshot, runs, retargets, observeExternal);
       const isolatedSkips = computeIsolatedDownstreamSkips(snapshot);
@@ -2260,6 +2248,7 @@ function schedulerTickLocked(
         // action ledger is the durable proof that the scheduler admitted the
         // node, so restore that proof before deciding whether a completed run
         // is historical work imported during reconciliation.
+        if (isSessionNode(node)) continue;
         backfillSchedulerAuthorization(snapshot, node);
         const latestRun = node.latestRunId
           ? runs.find((candidate) => candidate.id === node.latestRunId)
@@ -2462,18 +2451,20 @@ function schedulerTickLocked(
       ) {
         snapshot.graph.status = 'needs-attention';
       } else {
-        const failedNodes = snapshot.nodes.filter((node) => node.status === 'failed');
-        const hasUnsettledNodes = snapshot.nodes.some(
+        // Session nodes mirror live chats; they never hold a plan open or mark it failed.
+        const dispatchNodes = snapshot.nodes.filter((node) => !isSessionNode(node));
+        const failedNodes = dispatchNodes.filter((node) => node.status === 'failed');
+        const hasUnsettledNodes = dispatchNodes.some(
           (node) => !['succeeded', 'skipped', 'failed'].includes(node.status),
         );
         const allDone =
-          snapshot.nodes.length > 0 &&
-          snapshot.nodes.every((node) => node.status === 'succeeded' || node.status === 'skipped');
+          dispatchNodes.length > 0 &&
+          dispatchNodes.every((node) => node.status === 'succeeded' || node.status === 'skipped');
         const allRequiredEdgesSettled = snapshot.edges.every(
           (edge) => !edge.required || edge.status === 'satisfied' || edge.status === 'waived',
         );
         const skippedOrFailedIds = new Set(
-          snapshot.nodes
+          dispatchNodes
             .filter((node) => node.status === 'skipped' || node.status === 'failed')
             .map((node) => node.id),
         );
@@ -2485,7 +2476,7 @@ function schedulerTickLocked(
             edge.status === 'waived',
         );
         // A stacked PR still owed a GitHub step keeps the graph swept.
-        const stackStepOwed = snapshot.nodes.some(
+        const stackStepOwed = dispatchNodes.some(
           (node) => !!nextStackStep(snapshot, node, runs, false),
         );
         if (allDone && allRequiredEdgesSettled && !stackStepOwed) {

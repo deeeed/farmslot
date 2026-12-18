@@ -1,5 +1,7 @@
 import { html, nothing } from 'lit';
 
+import { copilotDisplayName } from '@farmslot/protocol';
+
 import { shouldShowCopilotOverlayTrigger } from '../chat/copilot-overlay-trigger.js';
 import { renderLazyOverlay } from '../shared/lazy-view-renderer.js';
 
@@ -9,19 +11,20 @@ import { shellLazyPanels } from './lazy-panels.js';
 import type { AppShellHost } from './types.js';
 
 function renderCopilotFab(host: AppShellHost) {
+  const label = copilotDisplayName(host.pinnedCopilotSession);
   return html`
     <button
       type="button"
       class="fa-copilot-fab"
       data-testid="cc-copilot-overlay-trigger"
-      aria-label="Open Co-Pilot Overlay (Cmd+J)"
-      title="Co-Pilot Overlay (⌘J)"
+      aria-label="Open ${label} Overlay (Cmd+J)"
+      title="${label} Overlay (⌘J)"
       @click=${() => {
         setCopilotOverlayOpen(host, true);
       }}
     >
       <span class="fa-copilot-fab-glyph" aria-hidden="true">✦</span>
-      <span>Co-Pilot</span>
+      <span>${label}</span>
       <kbd class="fa-copilot-fab-kbd">⌘J</kbd>
     </button>
   `;

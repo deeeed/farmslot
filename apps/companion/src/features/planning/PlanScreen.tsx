@@ -1,12 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { FlashListRef } from '@shopify/flash-list';
 import React, { useCallback, useMemo, useRef } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
-  AFK_MODE_DEFAULTS,
   type BacklogItem,
-  type MultiGraphOverviewCard,
   type ParkedRunSummary,
   type QueueItem,
   type RoadmapItem,
@@ -37,7 +35,9 @@ import {
   planListItemKey,
   type PlanSegment,
 } from './plan-model';
+import { PlanAfkHint, PlanAfkStatus } from './PlanAfkStatus';
 import type { usePlanController } from './use-plan-controller';
+import { WorkGraphCard } from './WorkGraphCard';
 
 const STICKY_SEGMENT_INDICES = [0];
 const AnimatedPlanList = createAnimatedFlashList<PlanListItem>();
@@ -235,72 +235,6 @@ const BacklogCard = React.memo(function BacklogCard({
   );
 });
 
-const WorkGraphCard = React.memo(function WorkGraphCard({
-  card,
-  expanded,
-  onSelect,
-}: {
-  card: MultiGraphOverviewCard;
-  expanded: boolean;
-  onSelect: (id: string) => void;
-}) {
-  const projection = card.graph;
-  const pillTitleById = useMemo(
-    () => new Map(card.nodePills.map((pill) => [pill.id, pill.title])),
-    [card.nodePills],
-  );
-  return (
-    <View style={styles.card} testID={`companion-plan-graph-${projection.graph.id}`}>
-      <Pressable onPress={() => onSelect(projection.graph.id)}>
-        <View style={styles.rowBetween}>
-          <Text style={styles.cardHeading}>{projection.graph.title}</Text>
-          <Text style={styles.badge}>{projection.graph.status}</Text>
-        </View>
-        <Text style={styles.meta}>
-          {projection.graph.project} · {card.totalNodes} nodes · {card.edgeCount} edges
-        </Text>
-        {card.nodePills.length > 0 ? (
-          <View style={styles.nodePillRow}>
-            {card.nodePills.map((pill) => (
-              <View key={pill.id} style={styles.nodePill}>
-                <Text style={styles.nodePillText} numberOfLines={1}>
-                  {pill.title} · {pill.status}
-                </Text>
-              </View>
-            ))}
-            {card.hiddenNodeCount > 0 ? (
-              <View style={styles.nodePill}>
-                <Text style={styles.nodePillText}>+{card.hiddenNodeCount} more</Text>
-              </View>
-            ) : null}
-          </View>
-        ) : null}
-      </Pressable>
-      {expanded ? (
-        <View
-          style={styles.graphNodes}
-          testID={`companion-plan-graph-nodes-${projection.graph.id}`}
-        >
-          {projection.nodes.map((node) => (
-            <View key={node.id} style={styles.nodeRow}>
-              <Text style={styles.cardHeading}>
-                {pillTitleById.get(node.id) ??
-                  node.reference?.title ??
-                  node.backlogItemId ??
-                  node.id}
-              </Text>
-              <Text style={styles.meta}>
-                {node.status}
-                {node.onFailure ? ` · onFailure:${node.onFailure}` : ''}
-              </Text>
-            </View>
-          ))}
-        </View>
-      ) : null}
-    </View>
-  );
-});
-
 const RoadmapCard = React.memo(function RoadmapCard({
   item,
   onOpen,
@@ -410,12 +344,7 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
             />
           </View>
 
-          {state.afkMode ? (
-            <Text style={styles.afkHint} testID="companion-plan-afk-hint">
-              Auto-park {AFK_MODE_DEFAULTS.waitPolicy} · onFailure: {AFK_MODE_DEFAULTS.onFailure} ·
-              off-slot reviews
-            </Text>
-          ) : null}
+          <PlanAfkHint graph={state.afkGraph} />
           <PlanMonitoredPrSection
             visible={state.segment === 'graph'}
             items={state.monitoredPrs}
@@ -587,7 +516,10 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
             <WorkGraphCard
               card={item.card}
               expanded={state.selectedGraphId === item.card.graph.graph.id}
+              goalBusy={state.busyKey === `goal:${item.card.graph.graph.id}`}
               onSelect={actions.selectGraph}
+              onOpenTarget={actions.openLivePlanTarget}
+              onGoalCommand={actions.runGoalCommand}
             />
           );
         case 'roadmap-item':
@@ -606,7 +538,9 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
       actions.openBacklogItem,
       actions.openCreateBacklog,
       actions.openRoadmapItem,
+      actions.openLivePlanTarget,
       actions.openRun,
+      actions.runGoalCommand,
       actions.selectGraph,
       handleCancelQueueItem,
       handleEnqueueBacklogItem,
@@ -636,16 +570,7 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
         onPressTitle={scrollToTop}
         rightSlot={
           <View style={styles.headerRight}>
-            <View style={styles.afkRow}>
-              <Text style={styles.afkLabel}>AFK</Text>
-              <Switch
-                testID="companion-plan-afk-switch"
-                value={state.afkMode}
-                onValueChange={actions.toggleAfkMode}
-                trackColor={{ false: colors.bgCardHover, true: colors.accent }}
-                thumbColor={colors.textPrimary}
-              />
-            </View>
+            <PlanAfkStatus graph={state.afkGraph} />
             <HeaderFilterButton compact />
           </View>
         }
@@ -725,9 +650,6 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     padding: spacing.lg,
   },
-  afkRow: { alignItems: 'center', flexDirection: 'row', gap: spacing.xs },
-  afkLabel: { color: colors.textSecondary, fontSize: fonts.sizeXs, fontWeight: '700' },
-  afkHint: { color: colors.accent, fontSize: fonts.sizeXs, fontFamily: fonts.mono },
   constrainedHint: { color: colors.textMuted, fontSize: fonts.sizeXs },
   metricRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   metricChip: {
@@ -744,21 +666,6 @@ const styles = StyleSheet.create({
     fontFamily: fonts.mono,
     fontSize: fonts.sizeSm,
     fontWeight: '800',
-  },
-  nodePillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, marginTop: spacing.xs },
-  nodePill: {
-    backgroundColor: colors.bgSurface,
-    borderColor: colors.borderSubtle,
-    borderRadius: radii.pill,
-    borderWidth: 1,
-    maxWidth: '100%',
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 3,
-  },
-  nodePillText: {
-    color: colors.textSecondary,
-    fontFamily: fonts.mono,
-    fontSize: fonts.sizeXs,
   },
   digestCard: {
     backgroundColor: colors.bgCard,
@@ -877,12 +784,4 @@ const styles = StyleSheet.create({
   error: { color: colors.statusFail, fontSize: fonts.sizeXs },
   loadingRow: { paddingVertical: spacing.md },
   empty: { color: colors.textMuted, fontSize: fonts.sizeSm, paddingVertical: spacing.md },
-  graphNodes: {
-    borderTopColor: colors.bgCardHover,
-    borderTopWidth: 1,
-    gap: spacing.xs,
-    marginTop: spacing.xs,
-    paddingTop: spacing.xs,
-  },
-  nodeRow: { gap: 2, paddingVertical: 2 },
 });

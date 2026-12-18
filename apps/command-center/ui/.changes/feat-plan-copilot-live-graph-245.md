@@ -1,0 +1,6 @@
+- `#plan` work graphs render Co-Pilot, worker and reviewer session nodes as dashed pill nodes with their role and observed state, and their inspector opens the chat, run or slot in one click.
+- A focused work graph shows its AFK goal (state, slots in flight, spend and duration against caps) with controls to configure caps, activate after typing `ACTIVATE AFK GOAL` against the shown policy digest, and pause.
+- Native chat has a lazily loaded `Live Plan` drawer with Needs Your Call, In Flight, Dependencies & Up Next and Shipped Today, kept live from the existing work graph, run and session caches.
+- Native chat headers show a `Skills` chip when the session advertises skills: load picked skills into the next message as `/skill` tokens, or attach them for the rest of the session with one message.
+- Co-Pilot Settings (Soul & Memory) can set the Co-Pilot display name and pinned startup skills; the name replaces the `Co-Pilot` label in the sidebar, pinned workspace, chat header, conversation switcher and split-pane badges while `#copilot` routing stays the same.
+- The `#plan` AFK chip now reflects the gateway AFK goal (on when the focused graph, or with no focus any non-archived graph, has an active goal) and links to that graph's goal bar; the browser-only AFK Mode toggle is gone.

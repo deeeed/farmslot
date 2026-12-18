@@ -11,12 +11,18 @@ import type {
   WorkGraphExecutionOverlay,
 } from './work-graph-execution-overlay.js';
 import { computeWorkGraphLayout, type WorkGraphLayoutNode } from './work-graph-layout.js';
+import {
+  workGraphSessionNodeLinks,
+  workGraphSessionNodeTitle,
+  workGraphSessionRoleLabel,
+} from './work-graph-node-views.js';
 
 export function workGraphTitleForNode(
   backlogById: Map<string, BacklogItem>,
   node: WorkNode,
 ): string {
   if (node.kind === 'reference') return node.reference?.title ?? node.id;
+  if (node.kind === 'session') return workGraphSessionNodeTitle(node);
   if (!node.backlogItemId) return node.id;
   const item = backlogById.get(node.backlogItemId);
   return labelWithRef(item?.title, item?.sourceRef) || node.backlogItemId;
@@ -27,17 +33,20 @@ export function workGraphProjectForNode(
   node: WorkNode,
 ): string {
   if (node.kind === 'reference') return node.reference?.project ?? 'external';
+  if (node.kind === 'session') return node.session?.executionNodeId ?? 'session';
   return node.backlogItemId
     ? (backlogById.get(node.backlogItemId)?.project ?? 'unknown project')
     : 'unknown project';
 }
 
 export function workGraphNodeKindLabel(node: WorkNode): string {
+  if (node.kind === 'session') return `session:${workGraphSessionRoleLabel(node)}`;
   return node.kind === 'reference' ? `reference:${node.reference?.kind ?? 'external'}` : 'backlog';
 }
 
 export function workGraphSpecStatusLabel(item: BacklogItem | undefined, node: WorkNode): string {
   if (node.kind === 'reference') return node.reference?.status ?? 'unknown';
+  if (node.kind === 'session') return node.session?.observedState ?? 'unobserved';
   return item?.status ?? 'missing-spec';
 }
 
@@ -78,6 +87,30 @@ function isNodeInSelectedNeighborhood(
   );
 }
 
+function renderSessionNodeBadge(node: WorkNode): TemplateResult {
+  const pending = node.session?.pendingRequest ? ' · needs you' : '';
+  return html`<span
+    class="badge session-role"
+    data-testid="work-graph-session-node-badge"
+    style=${`margin-right:6px;border-color:${colors.accent};color:${colors.accent}`}
+    >${workGraphSessionRoleLabel(node)}${pending}</span
+  >`;
+}
+
+function renderSessionNodeOpenLink(node: WorkNode): TemplateResult | typeof nothing {
+  const link = workGraphSessionNodeLinks(node)[0];
+  if (!link) return nothing;
+  return html`<a
+    class="diagram-node-open"
+    href=${link.href}
+    data-testid="work-graph-session-node-open"
+    title="Open this session"
+    @click=${(event: Event) => event.stopPropagation()}
+    @keydown=${(event: Event) => event.stopPropagation()}
+    >open</a
+  >`;
+}
+
 function renderDiagramNode(options: {
   graph: WorkGraphProjection;
   layoutNode: WorkGraphLayoutNode;
@@ -104,14 +137,16 @@ function renderDiagramNode(options: {
   const waitSuffix = view?.blockers.length ? ` · ${view.blockers.length} blocker` : '';
   const specStatus = workGraphSpecStatusLabel(item, node);
   const project = workGraphProjectForNode(backlogById, node);
+  const isSession = node.kind === 'session';
   return svg`
     <g
-      class=${`diagram-node ${node.kind === 'reference' ? 'reference-node' : ''} ${isSelected ? 'selected' : ''} ${isDimmed ? 'dimmed' : ''}`}
+      class=${`diagram-node ${node.kind === 'reference' ? 'reference-node' : ''} ${isSession ? 'session-node' : ''} ${isSelected ? 'selected' : ''} ${isDimmed ? 'dimmed' : ''}`}
       transform=${`translate(${x}, ${y})`}
       role="button"
       tabindex="0"
       aria-label=${`${title}, ${status}`}
       data-testid=${`work-graph-diagram-node-${node.id.replace(/[^a-zA-Z0-9_-]+/g, '-')}`}
+      data-node-kind=${node.kind}
       @click=${() => onSelectNode(node.id)}
       @keydown=${(event: KeyboardEvent) => {
         if (event.key === 'Enter' || event.key === ' ') {
@@ -125,7 +160,14 @@ function renderDiagramNode(options: {
           ? svg`<rect class="selection-halo" x="-7" y="-7" width=${w + 14} height=${h + 14} rx="18"></rect>`
           : nothing
       }
-      <rect class="node-shell" width=${w} height=${h} rx="12" stroke=${color}></rect>
+      <rect
+        class="node-shell"
+        width=${w}
+        height=${h}
+        rx=${isSession ? 28 : 12}
+        stroke=${color}
+        stroke-dasharray=${isSession ? '6 3' : 'none'}
+      ></rect>
       ${
         isSelected
           ? svg`<text class="selected-label" x=${w - 10} y="-13" text-anchor="end">selected</text>`
@@ -133,13 +175,16 @@ function renderDiagramNode(options: {
       }
       <foreignObject x="12" y="12" width=${w - 24} height=${h - 24}>
         <div class="diagram-node-content" xmlns="http://www.w3.org/1999/xhtml">
-          <div class="diagram-node-title">${title}</div>
+          <div class="diagram-node-title">
+            ${isSession ? renderSessionNodeBadge(node) : nothing}${title}
+          </div>
           <div class="diagram-node-meta node-project">
             ${project} · ${workGraphNodeKindLabel(node)}
           </div>
           <div class="diagram-node-footer">
             <span class="diagram-node-status" style=${`color:${color}`}>${status}${waitSuffix}</span>
-            <span class="diagram-node-spec">spec:${specStatus}</span>
+            <span class="diagram-node-spec">${isSession ? 'state' : 'spec'}:${specStatus}</span>
+            ${isSession ? renderSessionNodeOpenLink(node) : nothing}
             ${
               tags.length
                 ? html`<span class="diagram-node-tags"

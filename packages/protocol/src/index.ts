@@ -4,6 +4,8 @@ export * from './artifact-tree.js';
 export * from './checklist-target.js';
 export * from './client-cache/execution-plan.js';
 export * from './client-cache/execution-plan-view.js';
+export * from './client-cache/live-plan-panel.js';
+export * from './client-cache/native-session-skills.js';
 export * from './client-cache/session-control-plane-view.js';
 export * from './configuration-resources.js';
 export * from './contracts/index.js';

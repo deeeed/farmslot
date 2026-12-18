@@ -48,7 +48,7 @@ import {
   subscribe,
   workGraphsQuery,
 } from '../../state.js';
-import { buildHash, navigateHash, parseHashRoute } from '../../utils/url-state.js';
+import { navigateHash } from '../../utils/url-state.js';
 import { templateOptionsRequestKey } from '../dispatch/dispatch-wizard-template-options.js';
 import type { DispatchConfigChangeDetail } from '../shared/dispatch-config-editor.js';
 import { summarizeBacklogDispatchConfig } from '../shared/dispatch-config-summary.js';
@@ -120,13 +120,16 @@ import {
 } from './work-graph-panel-model.js';
 import { workGraphPanelStyles } from './work-graph-panel-styles.js';
 import { renderQuickDropDrawer, workGraphQuickDropStyles } from './work-graph-quick-drop.js';
+import { renderWorkGraphGoalBar, renderWorkGraphSessionLinks } from './work-graph-session-goal.js';
 import { renderWorkGraphSwimlanes } from './work-graph-swimlanes.js';
 import { workGraphSwimlanesStyles } from './work-graph-swimlanes-styles.js';
 import {
   buildWorkGraphUrlHash,
   readWorkGraphUrlState,
   reconcileScopedWorkGraphProject,
+  workGraphBacklogHash,
   type WorkGraphCanvasViewMode,
+  workGraphDispatchHash,
 } from './work-graph-url-state.js';
 
 @customElement('work-graph-panel')
@@ -558,29 +561,6 @@ export class WorkGraphPanel extends LitElement {
       ...backlogPatch
     } = detail;
     return this.updateBacklogConfig(item, backlogPatch);
-  }
-
-  private backlogHash(item: BacklogItem): string {
-    const { params: current } = parseHashRoute();
-    const params = new URLSearchParams();
-    params.set('tab', 'queue');
-    for (const key of ['projects', 'machines']) {
-      const value = current.get(key);
-      if (value) params.set(key, value);
-    }
-    params.set('item', item.id);
-    return buildHash('plan', params);
-  }
-
-  private dispatchHash(item?: BacklogItem): string {
-    const { params: current } = parseHashRoute();
-    const params = new URLSearchParams();
-    for (const key of ['projects', 'machines']) {
-      const value = current.get(key);
-      if (value) params.set(key, value);
-    }
-    if (item?.project && !params.get('projects')) params.set('projects', item.project);
-    return buildHash('dispatch', params);
   }
 
   private async scheduleGraphNode(graph: WorkGraphProjection, node: WorkNode): Promise<void> {
@@ -1036,8 +1016,8 @@ export class WorkGraphPanel extends LitElement {
                   ? 'Dispatching...'
                   : 'Dispatch'}
               </button>
-              <a class="secondary-link" href=${this.backlogHash(item)}>Open backlog item</a>
-              <a class="secondary-link" href=${this.dispatchHash(item)}>Open dispatch queue</a>
+              <a class="secondary-link" href=${workGraphBacklogHash(item)}>Open backlog item</a>
+              <a class="secondary-link" href=${workGraphDispatchHash(item)}>Open dispatch queue</a>
               <div class="detail-muted">
                 Graph-linked backlog items dispatch through the graph so dependencies and run
                 metadata stay intact.
@@ -1051,7 +1031,7 @@ export class WorkGraphPanel extends LitElement {
           ? html`<div class="config-error">${this.schedulerError}</div>`
           : nothing}
         <linked-run-summary .run=${view?.run} label="Node run" compact></linked-run-summary>
-        ${renderPlanMonitoredPRNodeLinks(view)}
+        ${renderPlanMonitoredPRNodeLinks(view)} ${renderWorkGraphSessionLinks(node)}
         <div class="detail-grid">
           ${this.renderDetailCell('Execution', view?.executionStatus)}
           ${this.renderDetailCell('Type', workGraphNodeKindLabel(node))}
@@ -1337,6 +1317,7 @@ export class WorkGraphPanel extends LitElement {
               ${(graph.graph.tags ?? []).map((tag) => html`<span class="badge">#${tag}</span>`)}
             </div>
           </div>
+          ${renderWorkGraphGoalBar(graph, mutationsDisabled)}
         </div>
         <div class="graph-body">
           ${primaryCanvas} ${this.renderSidePanel(graph, backlogById, overlay)}

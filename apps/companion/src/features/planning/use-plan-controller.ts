@@ -1,6 +1,5 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -12,10 +11,12 @@ import {
   collectMonitoredPRsForPlan,
   filterWorkGraphsByProjectScope,
   isUnscopedGlobalRoadmapItem,
+  type LivePlanTarget,
   type MachinePauseRestoreResult,
   Methods,
   type PRWatchListResult,
   type QueueItem,
+  resolveActiveAfkGoalGraph,
   type RunStatus,
   type SlotStatus,
 } from '@farmslot/protocol';
@@ -32,14 +33,12 @@ import { useFilterStore } from '../../store/filters';
 import { useFleetStore } from '../../store/fleet';
 import { useRunStore } from '../../store/runs';
 
+import { openLivePlanTarget } from './live-plan-navigation';
 import {
-  COMPANION_AFK_MODE_KEY,
   COMPANION_MAX_NODE_PILLS,
   filterCompanionPlanInputs,
-  parseCompanionAfkMode,
   PLAN_GRAPH_FIELD,
   PLAN_TAB_FIELD,
-  serializeCompanionAfkMode,
 } from './plan-model';
 import {
   backlogPlanningQuery,
@@ -48,6 +47,7 @@ import {
   roadmapPlanningQuery,
   workGraphsPlanningQuery,
 } from './planning-resources';
+import { usePlanGoalActions } from './use-plan-goal-actions';
 
 const prWatchPlanningQuery = resourceQuery<PRWatchListResult>(Methods.PR_WATCH_LIST);
 
@@ -123,7 +123,18 @@ function usePlanNavActions(router: ReturnType<typeof useRouter>) {
     (monitorId: string) => router.push({ pathname: '/pr-automation', params: { monitorId } }),
     [router],
   );
-  return { openRun, openBacklogItem, openCreateBacklog, openRoadmapItem, openMonitoredPr };
+  const openTarget = useCallback(
+    (target: LivePlanTarget) => openLivePlanTarget(router, target),
+    [router],
+  );
+  return {
+    openRun,
+    openBacklogItem,
+    openCreateBacklog,
+    openRoadmapItem,
+    openMonitoredPr,
+    openLivePlanTarget: openTarget,
+  };
 }
 
 export function usePlanController() {
@@ -141,7 +152,6 @@ export function usePlanController() {
   const runs = useRunStore((state) => state.runs);
 
   const [segment, setSegment] = useViewChoice(PLAN_TAB_FIELD);
-  const [afkMode, setAfkMode] = useState(false);
   const [digestDismissed, setDigestDismissed] = useState(false);
   const [selectedGraphId, setSelectedGraphId] = useViewChoice(PLAN_GRAPH_FIELD);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -174,26 +184,10 @@ export function usePlanController() {
   const graphsQuery = observePlanning ? liveGraphsQuery : lastFocusedQueries.current.graphs;
   const roadmapQuery = observePlanning ? liveRoadmapQuery : lastFocusedQueries.current.roadmap;
 
-  useEffect(() => {
-    let active = true;
-    void AsyncStorage.getItem(COMPANION_AFK_MODE_KEY)
-      .then((raw) => {
-        if (active) setAfkMode(parseCompanionAfkMode(raw));
-      })
-      .catch(() => {
-        // Storage unavailable; keep default false.
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const toggleAfkMode = useCallback((next: boolean) => {
-    setAfkMode(next);
-    void AsyncStorage.setItem(COMPANION_AFK_MODE_KEY, serializeCompanionAfkMode(next)).catch(() => {
-      // Ignore persistence failures.
-    });
-  }, []);
+  const afkGraph = useMemo(
+    () => resolveActiveAfkGoalGraph(graphsQuery.data?.graphs ?? [], selectedGraphId),
+    [graphsQuery.data?.graphs, selectedGraphId],
+  );
 
   const filtered = useMemo(
     () =>
@@ -353,8 +347,14 @@ export function usePlanController() {
     (id: string) => setSelectedGraphId((cur) => (cur === id ? null : id)),
     [setSelectedGraphId],
   );
-  const { openRun, openBacklogItem, openCreateBacklog, openRoadmapItem, openMonitoredPr } =
-    usePlanNavActions(router);
+  const nav = usePlanNavActions(router);
+  const { openRun, openBacklogItem, openCreateBacklog, openRoadmapItem, openMonitoredPr } = nav;
+  const runGoalCommand = usePlanGoalActions({
+    graphsData: graphsQuery.data,
+    setBusyKey,
+    setError,
+    setNotice,
+  });
   const markBacklogReady = useCallback(
     (item: BacklogItem) => runBacklogAction(item, 'ready'),
     [runBacklogAction],
@@ -367,7 +367,6 @@ export function usePlanController() {
   const actions = useMemo(
     () => ({
       setSegment,
-      toggleAfkMode,
       dismissDigest,
       showDigest,
       selectGraph,
@@ -380,8 +379,12 @@ export function usePlanController() {
       openCreateBacklog,
       openRoadmapItem,
       openMonitoredPr,
+      openLivePlanTarget: nav.openLivePlanTarget,
+      runGoalCommand,
     }),
     [
+      nav.openLivePlanTarget,
+      runGoalCommand,
       cancelQueueItem,
       dismissDigest,
       enqueueBacklogItem,
@@ -395,14 +398,13 @@ export function usePlanController() {
       selectGraph,
       setSegment,
       showDigest,
-      toggleAfkMode,
     ],
   );
 
   return {
     state: {
       segment,
-      afkMode,
+      afkGraph,
       digestDismissed,
       selectedGraphId,
       summary,

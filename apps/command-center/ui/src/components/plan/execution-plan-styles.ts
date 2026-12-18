@@ -97,8 +97,9 @@ export const executionPlanStyles = css`
     font-size: ${unsafeCSS(fonts.sizeXs)};
     font-weight: 700;
     cursor: pointer;
+    text-decoration: none;
   }
-  .afk-toggle[aria-pressed='true'] {
+  .afk-toggle[data-active='true'] {
     border-color: ${unsafeCSS(colors.accent)};
     background: ${unsafeCSS(colors.accent)}22;
     color: ${unsafeCSS(colors.accent)};

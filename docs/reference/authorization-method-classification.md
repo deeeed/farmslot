@@ -424,6 +424,8 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `workGraph.create`                      | admin                |                                                                                    |
 | `workGraph.gateResolve`                 | admin                |                                                                                    |
 | `workGraph.get`                         | operator             |                                                                                    |
+| `workGraph.goal.activate`               | admin                |                                                                                    |
+| `workGraph.goal.configure`              | admin                |                                                                                    |
 | `workGraph.list`                        | operator             |                                                                                    |
 | `workGraph.pause`                       | admin                |                                                                                    |
 | `workGraph.proposeStackSplit`           | admin                |                                                                                    |

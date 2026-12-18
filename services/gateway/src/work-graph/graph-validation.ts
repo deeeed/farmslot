@@ -136,7 +136,10 @@ export function effectiveFailurePolicy(
   snapshot: WorkGraphSnapshot,
   node: WorkNode,
 ): NodeFailurePolicy {
-  return node.onFailure ?? snapshot.graph.defaultFailurePolicy ?? 'halt';
+  // An active AFK goal's approved failure policy replaces the graph default (ADR-078).
+  const goal = snapshot.graph.executionPolicy;
+  const goalPolicy = goal && goal.state !== 'draft' ? goal.onFailure : undefined;
+  return node.onFailure ?? goalPolicy ?? snapshot.graph.defaultFailurePolicy ?? 'halt';
 }
 
 export interface IsolatedSkipReason {

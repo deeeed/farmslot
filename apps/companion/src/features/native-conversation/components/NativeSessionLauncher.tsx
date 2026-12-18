@@ -1,7 +1,11 @@
 import { memo, useCallback, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
-import type { NativeSessionInfo, NativeSessionTargetParams } from '@farmslot/protocol';
+import {
+  DEFAULT_COPILOT_DISPLAY_NAME,
+  type NativeSessionInfo,
+  type NativeSessionTargetParams,
+} from '@farmslot/protocol';
 
 import { isCopilotNativeSession } from '../../../lib/sessions-screen';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
@@ -19,6 +23,8 @@ export interface NativeSessionLauncherProps {
   ready: boolean;
   copilotNativeSession?: NativeSessionTargetParams;
   copilotIdentityPending: boolean;
+  /** Operator persona label; routing still uses the stable Co-Pilot identity. */
+  copilotLabel?: string;
   onOpenCopilot?: () => void;
   onSelect: (session: NativeSessionInfo) => void;
 }
@@ -27,6 +33,7 @@ interface LauncherSessionCardProps {
   session: NativeSessionInfo;
   isCopilot: boolean;
   copilotIdentityPending: boolean;
+  copilotLabel: string;
   onOpenCopilot?: () => void;
   onSelect: (session: NativeSessionInfo) => void;
 }
@@ -35,6 +42,7 @@ function LauncherSessionCard({
   session,
   isCopilot,
   copilotIdentityPending,
+  copilotLabel,
   onOpenCopilot,
   onSelect,
 }: LauncherSessionCardProps) {
@@ -67,7 +75,7 @@ function LauncherSessionCard({
             testID={`companion-native-session-copilot-badge-${session.id}`}
             style={styles.copilotPill}
           >
-            <Text style={styles.copilotPillText}>Co-Pilot</Text>
+            <Text style={styles.copilotPillText}>{copilotLabel}</Text>
           </View>
         ) : null}
       </View>
@@ -76,7 +84,7 @@ function LauncherSessionCard({
           testID={`companion-native-session-copilot-hint-${session.id}`}
           style={styles.copilotHint}
         >
-          Managed by Co-Pilot tab · Tap to open in Co-Pilot
+          Managed by {copilotLabel} tab · Tap to open in {copilotLabel}
         </Text>
       ) : null}
       <Text style={styles.text}>
@@ -102,6 +110,7 @@ export const NativeSessionLauncher = memo(function NativeSessionLauncher({
   ready,
   copilotNativeSession,
   copilotIdentityPending,
+  copilotLabel = DEFAULT_COPILOT_DISPLAY_NAME,
   onOpenCopilot,
   onSelect,
 }: NativeSessionLauncherProps) {
@@ -165,6 +174,7 @@ export const NativeSessionLauncher = memo(function NativeSessionLauncher({
             session={session}
             isCopilot={isCopilot}
             copilotIdentityPending={copilotIdentityPending}
+            copilotLabel={copilotLabel}
             onOpenCopilot={onOpenCopilot}
             onSelect={onSelect}
           />

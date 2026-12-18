@@ -102,6 +102,8 @@ export const Methods = {
   WORK_GRAPH_GATE_RESOLVE: 'workGraph.gateResolve',
   WORK_GRAPH_SCHEDULER_TICK: 'workGraph.schedulerTick',
   WORK_GRAPH_PROPOSE_STACK_SPLIT: 'workGraph.proposeStackSplit',
+  WORK_GRAPH_GOAL_CONFIGURE: 'workGraph.goal.configure',
+  WORK_GRAPH_GOAL_ACTIVATE: 'workGraph.goal.activate',
   // Roadmap
   ROADMAP_LIST: 'roadmap.list',
   ROADMAP_GET: 'roadmap.get',

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, Text } from 'react-native';
 
 import {
+  copilotDisplayName,
   type CopilotStatusResult,
   extractRunArtifactManifest,
   type InteractiveCardTarget,
@@ -451,6 +452,7 @@ export function NativeConversation({
           selected={!!params.sessionId}
           copilotNativeSession={copilotRuntime?.nativeSession}
           copilotIdentityPending={copilotIdentityPending}
+          copilotLabel={copilotDisplayName(copilotRuntime)}
           onOpenCopilot={handleOpenCopilot}
           onSelect={handleSelectSession}
           onNavigateCard={handleNavigateCard}
