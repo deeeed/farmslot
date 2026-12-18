@@ -1,0 +1,2 @@
+- A library recipe called more than once no longer overwrites its own captures. When another node already owns a `ui.screenshot` or `ui.capture_surface` path, the later node writes to a numbered sibling (`perps-smoke-2.png`, `-3.png`, …). Numbers already taken are skipped, so the trace and artifact manifest name one file per node.
+- The artifact manifest now refuses to register a path that another node already owns. Before, it silently dropped the second entry and the package failed validation.
