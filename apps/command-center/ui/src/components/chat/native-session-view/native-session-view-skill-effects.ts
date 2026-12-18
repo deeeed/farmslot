@@ -31,7 +31,10 @@ function canSendSkillDirectly(
     return { kind: 'prefill' };
   }
   if (host.canSend && canSubmitPrompt(host)) return { kind: 'deliver' };
-  if (!options.idleOnly && computeCanResumeSend(host, session)) return { kind: 'resume' };
+  // Resuming a closed session clears host.draft, so only auto-resume when no unsent draft exists.
+  if (!options.idleOnly && !host.draft.trim() && computeCanResumeSend(host, session)) {
+    return { kind: 'resume' };
+  }
   return { kind: 'prefill' };
 }
 
@@ -67,7 +70,12 @@ function dispatchSkillDirectOrPrefill(
     prefillDraftForCurrentSession(host, prefillWhenUnavailable());
   };
   if (route.kind === 'resume') {
-    void host.create(session, { text: message }).catch(onSendError);
+    void host.create(session, { text: message }).then(() => {
+      if (host.selectedId !== originSessionId || host.selectedNodeId !== originNodeId) return;
+      if (host.error && !host.draft.trim()) {
+        prefillDraftForCurrentSession(host, prefillWhenUnavailable());
+      }
+    }, onSendError);
     return;
   }
   const command: LocalCommand = {

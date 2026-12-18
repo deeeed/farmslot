@@ -45,6 +45,7 @@ export interface SkillDiscoveryCacheStats {
 interface CachedSkillRoot {
   mtimeMs: number;
   ctimeMs: number;
+  trusted: boolean;
   entries: readonly string[];
 }
 
@@ -53,6 +54,7 @@ interface CachedSkillFile {
   ctimeMs: number;
   size: number;
   ino: number;
+  trusted: boolean;
   parsed: ParsedSkillFrontmatter | null;
 }
 
@@ -213,7 +215,7 @@ function readCachedRootEntries(root: string): readonly string[] | undefined {
   const cached = skillRootCache.get(root);
   if (
     cached &&
-    !isRacyStamp(rootStat.mtimeMs, now) &&
+    cached.trusted &&
     cached.mtimeMs === rootStat.mtimeMs &&
     cached.ctimeMs === rootStat.ctimeMs
   ) {
@@ -239,7 +241,12 @@ function readCachedRootEntries(root: string): readonly string[] | undefined {
   setBoundedCache(
     skillRootCache,
     root,
-    { mtimeMs: rootStat.mtimeMs, ctimeMs: rootStat.ctimeMs, entries },
+    {
+      mtimeMs: rootStat.mtimeMs,
+      ctimeMs: rootStat.ctimeMs,
+      trusted: !isRacyStamp(rootStat.mtimeMs, now),
+      entries,
+    },
     MAX_CACHED_ROOTS,
   );
   return entries;
@@ -265,7 +272,7 @@ function readCachedSkillFrontmatter(skillFile: string): ParsedSkillFrontmatter |
   const cached = skillFileCache.get(skillFile);
   if (
     cached &&
-    !isRacyStamp(info.mtimeMs, now) &&
+    cached.trusted &&
     cached.mtimeMs === info.mtimeMs &&
     cached.ctimeMs === info.ctimeMs &&
     cached.size === info.size &&
@@ -274,6 +281,7 @@ function readCachedSkillFrontmatter(skillFile: string): ParsedSkillFrontmatter |
     cacheCounters.fileCacheHits++;
     return cached.parsed ?? undefined;
   }
+  const trusted = !isRacyStamp(info.mtimeMs, now);
   if (info.size > MAX_SKILL_FILE_BYTES) {
     setBoundedCache(
       skillFileCache,
@@ -283,6 +291,7 @@ function readCachedSkillFrontmatter(skillFile: string): ParsedSkillFrontmatter |
         ctimeMs: info.ctimeMs,
         size: info.size,
         ino: info.ino,
+        trusted,
         parsed: null,
       },
       MAX_CACHED_SKILL_FILES,
@@ -305,7 +314,14 @@ function readCachedSkillFrontmatter(skillFile: string): ParsedSkillFrontmatter |
   setBoundedCache(
     skillFileCache,
     skillFile,
-    { mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, size: info.size, ino: info.ino, parsed },
+    {
+      mtimeMs: info.mtimeMs,
+      ctimeMs: info.ctimeMs,
+      size: info.size,
+      ino: info.ino,
+      trusted,
+      parsed,
+    },
     MAX_CACHED_SKILL_FILES,
   );
   return parsed;
