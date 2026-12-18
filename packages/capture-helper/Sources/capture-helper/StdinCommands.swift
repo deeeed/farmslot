@@ -60,6 +60,9 @@ func runCapture(_ config: Config, session: SessionIO) async -> Int32 {
         }
     }
 
+    if config.isStreamV2 {
+        session.emitJSONLine(StreamProtocol.helloObject(), toStderr: true)
+    }
     let completion = CaptureCompletion()
     defer { session.finishStdin() }
     let controller = CaptureController(config: config, session: session) { code in
@@ -112,7 +115,9 @@ func runCapture(_ config: Config, session: SessionIO) async -> Int32 {
                 if Task.isCancelled { return }
                 let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
                 if trimmed.isEmpty { continue }
-                let shouldQuit = await handleStreamCommand(trimmed, controller: controller, session: session)
+                let shouldQuit = config.isStreamV2
+                    ? handleStreamCommandV2(trimmed, controller: controller, session: session)
+                    : await handleStreamCommand(trimmed, controller: controller, session: session)
                 if shouldQuit {
                     _ = completion.complete(with: 0) {
                         session.log("info", "shutting down")
@@ -135,6 +140,8 @@ func runCapture(_ config: Config, session: SessionIO) async -> Int32 {
 }
 
 private func addInitialCaptures(_ config: Config, controller: CaptureController, session: SessionIO) async throws {
+    // v2 sessions add every window through `{"cmd":"add"}` stdin lines.
+    if config.isStreamV2 { return }
     if let frames = simulatedInterruptFrameCount(environment: session.environment) {
         let slot = try controller.addSimulatedWindowCapture(frames: frames)
         session.logEvent(

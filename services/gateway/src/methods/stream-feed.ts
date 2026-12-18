@@ -1,8 +1,6 @@
 // methods/stream-feed.ts — stream.subscribe / unsubscribe handlers
 
-import type { WebSocket } from 'ws';
-
-import type { StreamSubscribeParams } from '@farmslot/protocol';
+import type { StreamSubscribeParams, StreamTierChangedPayload } from '@farmslot/protocol';
 
 import {
   clearResourceStreamState,
@@ -11,39 +9,19 @@ import {
   setResourceStreamState,
 } from '../fleet/resource-manager.js';
 import {
-  getScreenSession,
   hasScreenSession,
+  retierScreenSubscription,
   type ScreenFrameHandler,
+  type ScreenSocket,
+  type ScreenSubscription,
   subscribeScreen,
   unsubscribeScreen,
 } from '../runtime/screen-session.js';
 
-const HEADER_SIZE = 14;
-const MAGIC = 0xdf;
-
-function encodeBinaryFrame(
-  payload: Uint8Array,
-  keyFrame: boolean,
-  width: number,
-  height: number,
-  timestampMs: number,
-  resourceIndex = 0,
-): Buffer {
-  const buf = Buffer.alloc(HEADER_SIZE + payload.length);
-  buf[0] = MAGIC;
-  buf[1] = (keyFrame ? 1 : 0) | ((resourceIndex & 0x7) << 1);
-  buf.writeUInt16BE(width, 2);
-  buf.writeUInt16BE(height, 4);
-  buf.writeUInt32BE(timestampMs, 6);
-  buf.writeUInt32BE(payload.length, 10);
-  buf.set(payload, HEADER_SIZE);
-  return buf;
-}
-
 const MAX_CLIENT_RESOURCE_INDICES = 8;
-const clientResourceIndices = new WeakMap<WebSocket, Map<string, number>>();
+const clientResourceIndices = new WeakMap<ScreenSocket, Map<string, number>>();
 
-function nextResourceIndex(ws: WebSocket, key: string): number {
+function nextResourceIndex(ws: ScreenSocket, key: string): number {
   let assigned = clientResourceIndices.get(ws);
   if (!assigned) {
     assigned = new Map();
@@ -66,7 +44,7 @@ function nextResourceIndex(ws: WebSocket, key: string): number {
   );
 }
 
-function releaseResourceIndex(ws: WebSocket, key: string): void {
+function releaseResourceIndex(ws: ScreenSocket, key: string): void {
   const assigned = clientResourceIndices.get(ws);
   if (!assigned) return;
   assigned.delete(key);
@@ -75,21 +53,23 @@ function releaseResourceIndex(ws: WebSocket, key: string): void {
   }
 }
 
-export function resetClientResourceIndex(ws: WebSocket): void {
+export function resetClientResourceIndex(ws: ScreenSocket): void {
   clientResourceIndices.delete(ws);
 }
 
-/** Returns the session key used for unsubscribe */
-export async function streamSubscribe(
-  params: StreamSubscribeParams,
-  ws: WebSocket,
-  slotId: string,
-): Promise<{
-  handler: ScreenFrameHandler;
+export interface StreamFeedSubscription extends ScreenSubscription {
   key: string;
   resourceIndex: number;
   resourceId?: string;
-}> {
+}
+
+/** Returns the feed key used for unsubscribe plus the negotiated wire version and tiers. */
+export async function streamSubscribe(
+  params: StreamSubscribeParams,
+  ws: ScreenSocket,
+  slotId: string,
+  notifyTierChanged?: (payload: StreamTierChangedPayload) => void,
+): Promise<StreamFeedSubscription> {
   const platform = params.platform; // undefined = auto-detect
   const requestedResourceId = params.resourceId;
   let resolvedResourceId: string | undefined;
@@ -122,50 +102,21 @@ export async function streamSubscribe(
     });
   }
 
-  const key = `${slotId}:${requestedResourceId ?? platform ?? 'auto'}`;
-  const startMs = Date.now();
+  const key = streamFeedKey(params);
   const resourceIndex = nextResourceIndex(ws, key);
 
-  const BACKPRESSURE_THRESHOLD = 512 * 1024; // 512KB
-  let droppedFrames = 0;
-  let lastDropLog = 0;
-
-  const handler: ScreenFrameHandler = (payload, keyFrame) => {
-    if (ws.readyState !== 1 /* OPEN */) return;
-    // Backpressure: drop P-frames when WebSocket buffer is congested
-    if (ws.bufferedAmount > BACKPRESSURE_THRESHOLD && !keyFrame) {
-      droppedFrames++;
-      const now = Date.now();
-      if (now - lastDropLog > 5000) {
-        console.log(`[screen] backpressure: dropped ${droppedFrames} P-frames for ${key}`);
-        droppedFrames = 0;
-        lastDropLog = now;
-      }
-      return;
-    }
-    const session = getScreenSession(key);
-    const frame = encodeBinaryFrame(
-      payload,
-      keyFrame,
-      session.width,
-      session.height,
-      Date.now() - startMs,
-      resourceIndex,
-    );
-    ws.send(frame);
-  };
-
+  let subscription: ScreenSubscription;
   try {
-    await subscribeScreen(
+    subscription = await subscribeScreen({
       slotId,
-      '', // deviceId unused — subscribeScreen resolves from pool config
-      handler,
-      params.maxFps ?? 15,
-      params.maxWidth ?? 720,
+      resourceId: requestedResourceId,
       platform,
       ws,
-      requestedResourceId,
-    );
+      resourceIndex,
+      protocolVersion: params.protocolVersion,
+      tier: params.tier,
+      notifyTierChanged,
+    });
   } catch (err) {
     releaseResourceIndex(ws, key);
     if (resolvedResourceId) {
@@ -185,16 +136,44 @@ export async function streamSubscribe(
     });
   }
 
-  return { handler, key, resourceIndex, resourceId: resolvedResourceId };
+  return { ...subscription, key, resourceIndex, resourceId: resolvedResourceId };
+}
+
+/** Re-subscribe of a live feed on the same socket: tier update in place, keeping the handler and
+ *  the resourceIndex the browser already filters on. Undefined when the viewer is gone. */
+export async function streamRetier(
+  params: StreamSubscribeParams,
+  ws: ScreenSocket,
+  handler: ScreenFrameHandler,
+  notifyTierChanged?: (payload: StreamTierChangedPayload) => void,
+): Promise<StreamFeedSubscription | undefined> {
+  const key = streamFeedKey(params);
+  const resourceIndex = clientResourceIndices.get(ws)?.get(key);
+  if (resourceIndex === undefined) return undefined;
+  const subscription = await retierScreenSubscription(
+    handler,
+    params.tier ?? 'grid',
+    notifyTierChanged,
+  );
+  return subscription && { ...subscription, key, resourceIndex, resourceId: params.resourceId };
+}
+
+/** Per-socket feed key: one subscription per (slot, resource or platform) per browser socket. */
+export function streamFeedKey(params: {
+  slotId: string;
+  resourceId?: string;
+  platform?: string;
+}): string {
+  return `${params.slotId}:${params.resourceId ?? params.platform ?? 'auto'}`;
 }
 
 export function streamUnsubscribe(
-  ws: WebSocket,
+  ws: ScreenSocket,
   key: string,
   handler: ScreenFrameHandler,
   resourceId?: string,
 ): void {
-  unsubscribeScreen(key, handler);
+  unsubscribeScreen(handler);
   releaseResourceIndex(ws, key);
   if (resourceId && !hasScreenSession(key)) {
     const slotId = key.split(':', 1)[0] ?? '';

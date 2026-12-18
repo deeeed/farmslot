@@ -1,0 +1,9 @@
+- screen capture negotiates capture-helper stream protocol v2 (per-window 15/60 fps tiers, on-demand IDR, Simulator content crop, 18-byte frame header) and falls back to v1 when an older helper or broker does not answer `hello`.
+- `screen.subscribe` accepts `protocolVersion`, `tier` and `consumerId`; re-subscribing a consumer with a new tier reconfigures the running capture instead of restarting it, and the result reports requested vs effective tier, generations and geometry.
+- one capture per target with a consumer table: the highest admitted tier wins, at most 2 `focus` targets per node, and an attached recording pins the encoder settings.
+- protocol v2 gateways receive 0xAE frames (sequence, capture PTS, generations, discontinuity, geometry trust); older gateways keep receiving 0xAF frames.
+- new `screen.requestIdr` RPC; joining viewers get a fresh keyframe instead of a replayed cached frame.
+- a congested gateway link drops deltas until the next keyframe (marked discontinuous) and requests one coalesced IDR, replacing the silent 1 MiB P-frame drop that corrupted decoding.
+- recordings write every access unit from the first keyframe instead of timer-sampled frames, so clips decode cleanly; a recording that falls 4 MiB behind fails visibly.
+- Android streams use the passive scrcpy-server source instead of `adb screenrecord` (no 180 s cutoff, tier-driven reconfigure), and node startup removes stale scrcpy adb forwards it recorded earlier.
+- The v2 stream helper runs on a node-owned broker socket, so an older capture-helper broker on the shared default socket can no longer pin streaming to the v1 grid-only protocol.

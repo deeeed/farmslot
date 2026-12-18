@@ -47,8 +47,7 @@ export const Events = {
   SCRIPT_OUTPUT: 'script.output',
   SCRIPT_COMPLETE: 'script.complete',
 
-  // Slot prepare streaming: structured phase/profile provenance (ADR-037).
-  // Raw prepare output rides SCRIPT_OUTPUT.
+  // Slot prepare streaming: phase/profile provenance (ADR-037); raw output rides SCRIPT_OUTPUT.
   SLOT_PREPARE_STEP: 'slot.prepare.step',
   SLOT_PREPARE_DONE: 'slot.prepare.done',
 
@@ -95,9 +94,10 @@ export const Events = {
   // Workspace
   WORKSPACE_METRO_DATA: 'workspace.metro.data',
 
-  // Stream
+  // Stream (`stream.tierChanged`: ADR-081 per-viewer focus cap, `StreamTierChangedPayload`)
   STREAM_FRAME: 'stream.frame',
   STREAM_STATUS: 'stream.status',
+  STREAM_TIER_CHANGED: 'stream.tierChanged',
 
   // Dispatch queue
   QUEUE_UPDATED: 'queue.updated',

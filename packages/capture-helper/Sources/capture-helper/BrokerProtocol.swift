@@ -84,14 +84,18 @@ struct BrokerHello: Codable {
     let brokerPid: Int32
     let brokerStartedAtUnixSeconds: Int64?
     let activeSessionCount: Int?
+    /// Framed stream protocol versions the broker can run; nil for brokers older than v2 support.
+    let streamProtocolVersions: [Int]?
 
     init(
         protocolVersion: Int,
         brokerVersion: String,
         brokerPid: Int32,
         brokerStartedAtUnixSeconds: Int64? = nil,
-        activeSessionCount: Int? = nil
+        activeSessionCount: Int? = nil,
+        streamProtocolVersions: [Int]? = nil
     ) {
+        self.streamProtocolVersions = streamProtocolVersions
         self.protocolVersion = protocolVersion
         self.brokerVersion = brokerVersion
         self.brokerPid = brokerPid

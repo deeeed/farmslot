@@ -113,6 +113,7 @@ export * from './transport/node-link-operations.js';
 export * from './transport/observations.js';
 export * from './transport/password-transport.js';
 export * from './transport/signal.js';
+export * from './transport/stream-frame-v2.js';
 export { MINIMUM_PROTOCOL_VERSION, PROTOCOL_VERSION } from './version.js';
 export * from './visual-card-document.js';
 export * from './workers/tmux-worker-watchlist.js';

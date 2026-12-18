@@ -1,0 +1,7 @@
+- Screen streams negotiate ADR-081 v2: `stream.subscribe { protocolVersion: 2, tier }` returns `protocolVersion`, `requestedTier` and `effectiveTier`, and v2 viewers receive `0xDE` frames (v1 viewers keep `0xDF`, byte-identical).
+- One `focus` pane per browser tab: a newer focus subscription demotes the older one to `grid` and emits `stream.tierChanged`. Each session sends the node the highest tier among its viewers through an idempotent `screen.subscribe` upsert, so tier changes never restart capture.
+- Late joiners get frames only after their subscribe response, start on a fresh keyframe (coalesced `screen.requestIdr`), and never see stale deltas. Sources without on-demand IDR (passive Android, v1 nodes) replay the latest keyframe with its own deltas, flagged as catch-up, so joining viewers paint at once instead of waiting for the next periodic keyframe.
+- Per-viewer backpressure: past 32 KiB (`grid`) or 64 KiB (`focus`) buffered, a slow viewer drops its own frames and resumes on one requested IDR. Sibling viewers and the node are unaffected.
+- Node `0xAE` frames are accepted only from the node registered for the session's machine and never fan out by bare slot id; legacy `0xAF` nodes still work.
+- New `stream.requestIdr` method (admin), throttled to one per second per viewer.
+- Removed the gateway's direct Android `adb screenrecord` / SSH capture path. Without a connected node, subscribe now fails with a clear error.

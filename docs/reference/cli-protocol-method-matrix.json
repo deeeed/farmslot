@@ -1408,10 +1408,8 @@
       "surface": "typed-command",
       "command": "farmslot resource posture status"
     },
-    "screen.subscribe": {
-      "surface": "na",
-      "note": "Binary screen-capture relay for the web UI."
-    },
+    "screen.requestIdr": { "surface": "na", "note": "Gateway-to-node screen keyframe request." },
+    "screen.subscribe": { "surface": "na", "note": "Binary screen-capture relay for the web UI." },
     "screen.thumbnail": {
       "surface": "na",
       "note": "Binary screen-capture relay for the web UI."
@@ -1526,6 +1524,7 @@
       "surface": "na",
       "note": "Binary stream relay for the web UI."
     },
+    "stream.requestIdr": { "surface": "na", "note": "Binary stream relay for the web UI." },
     "stream.subscribe": {
       "surface": "na",
       "note": "Binary stream relay for the web UI."

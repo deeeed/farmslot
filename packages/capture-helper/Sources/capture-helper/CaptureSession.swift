@@ -4,16 +4,57 @@ import Foundation
 import ScreenCaptureKit
 import VideoToolbox
 
+/// Per-slot capture request: quality, crop policy and identity (v1 slots use generation 0).
+struct SlotRequest {
+    var quality: StreamQuality
+    var cropMode: CropMode
+    var generation: UInt16
+    var targetId: String?
+    var udid: String?
+    var protocolVersion: Int
+
+    /// v1 keeps its historical sizing (window points), 500 kbps and 2 s keyframes.
+    static func v1(_ config: Config) -> SlotRequest {
+        SlotRequest(
+            quality: StreamQuality(fps: config.maxFps, size: config.maxSize, bitrate: 500_000),
+            cropMode: .none,
+            generation: 0,
+            targetId: nil,
+            udid: nil,
+            protocolVersion: StreamProtocol.v1
+        )
+    }
+
+    var keyFrameIntervalSeconds: Int {
+        protocolVersion == StreamProtocol.v2 ? 4 : 2
+    }
+
+    func encoderSettings(_ geometry: SlotGeometry) -> EncoderSettings {
+        EncoderSettings(
+            width: geometry.outputWidth,
+            height: geometry.outputHeight,
+            fps: quality.fps,
+            bitrate: quality.bitrate,
+            keyFrameIntervalSeconds: keyFrameIntervalSeconds
+        )
+    }
+}
+
 final class WindowSlot: @unchecked Sendable {
     let index: UInt8
     let name: String
     let stream: SCStream?
     let delegate: CaptureDelegate
     let errorDelegate: WindowErrorDelegate
-    let outWidth: Int
-    let outHeight: Int
+    let generation: UInt16
+    let windowID: CGWindowID?
+    /// Serializes reconfigure and geometry updates for this slot.
+    let controlQueue: DispatchQueue
+    /// Mutable capture inputs; only touched on `controlQueue` after setup.
+    var request: SlotRequest
+    var geometryInputs: GeometryInputs?
     private let stopLock = NSLock()
-    private var simulatedTimer: DispatchSourceTimer?
+    private var timers: [DispatchSourceTimer] = []
     private var stopped = false
 
     init(
@@ -22,27 +63,39 @@ final class WindowSlot: @unchecked Sendable {
         stream: SCStream?,
         delegate: CaptureDelegate,
         errorDelegate: WindowErrorDelegate,
-        outWidth: Int,
-        outHeight: Int
+        request: SlotRequest,
+        windowID: CGWindowID?,
+        geometryInputs: GeometryInputs?
     ) {
         self.index = index
         self.name = name
         self.stream = stream
         self.delegate = delegate
         self.errorDelegate = errorDelegate
-        self.outWidth = outWidth
-        self.outHeight = outHeight
+        self.request = request
+        self.generation = request.generation
+        self.windowID = windowID
+        self.geometryInputs = geometryInputs
+        self.controlQueue = DispatchQueue(label: "capture-slot-control-\(index)")
     }
 
-    func attachSimulatedTimer(_ timer: DispatchSourceTimer) {
+    var outWidth: Int { delegate.currentState.geometry.outputWidth }
+    var outHeight: Int { delegate.currentState.geometry.outputHeight }
+
+    /// Timers are cancelled when the slot stops (simulated frames, geometry monitor).
+    func attachTimer(_ timer: DispatchSourceTimer) {
         stopLock.lock()
         if stopped {
             stopLock.unlock()
             timer.cancel()
             return
         }
-        simulatedTimer = timer
+        timers.append(timer)
         stopLock.unlock()
+    }
+
+    var isStopped: Bool {
+        stopLock.withLock { stopped }
     }
 
     func stop() {
@@ -52,11 +105,11 @@ final class WindowSlot: @unchecked Sendable {
             return
         }
         stopped = true
-        let timer = simulatedTimer
-        simulatedTimer = nil
+        let active = timers
+        timers = []
         stopLock.unlock()
 
-        timer?.cancel()
+        active.forEach { $0.cancel() }
         delegate.stopAndInvalidate()
         stream?.stopCapture { _ in }
     }
@@ -65,9 +118,11 @@ final class WindowSlot: @unchecked Sendable {
 final class CaptureController: @unchecked Sendable {
     let config: Config
     let session: SessionIO
-    private let id = UUID().uuidString.prefix(8)
+    let id = UUID().uuidString.prefix(8)
     private let lock = NSLock()
     private var slots: [WindowSlot?] = []
+    /// Indexes handed out by reserveIndex whose slot is still being set up.
+    private var reserved: Set<Int> = []
     private var closed = false
     private var onNonFramedInterrupt: ((Int32) -> Void)?
 
@@ -75,6 +130,9 @@ final class CaptureController: @unchecked Sendable {
         self.config = config
         self.session = session
         self.onNonFramedInterrupt = onNonFramedInterrupt
+        session.setKeyframeRequestHandler { [weak self] index in
+            self?.slot(at: Int(index))?.delegate.requestKeyframe()
+        }
     }
 
     func setNonFramedInterruptHandler(_ handler: @escaping (Int32) -> Void) {
@@ -86,7 +144,18 @@ final class CaptureController: @unchecked Sendable {
     }
 
     func hasSlot(at index: Int) -> Bool {
-        lock.withLock { index >= 0 && index < slots.count && slots[index] != nil }
+        slot(at: index) != nil
+    }
+
+    func slot(at index: Int) -> WindowSlot? {
+        lock.withLock { index >= 0 && index < slots.count ? slots[index] : nil }
+    }
+
+    /// Generation-checked lookup for v2 slot commands.
+    func slot(at index: UInt8, generation: UInt16) -> (SlotCommandCheck, WindowSlot?) {
+        let current = slot(at: Int(index))
+        let check = checkSlotCommand(currentGeneration: current?.generation, requested: generation)
+        return (check, check == .ok ? current : nil)
     }
 
     private func reserveIndex() throws -> UInt8 {
@@ -94,7 +163,8 @@ final class CaptureController: @unchecked Sendable {
             if closed {
                 throw CaptureError.setupFailed("capture session is already closed")
             }
-            if let freeIndex = slots.firstIndex(where: { $0 == nil }) {
+            if let freeIndex = slots.indices.first(where: { slots[$0] == nil && !reserved.contains($0) }) {
+                reserved.insert(freeIndex)
                 return UInt8(freeIndex)
             }
             guard slots.count < 256 else {
@@ -102,122 +172,155 @@ final class CaptureController: @unchecked Sendable {
             }
             let index = slots.count
             slots.append(nil)
+            reserved.insert(index)
             return UInt8(index)
         }
     }
 
-    func addWindowCapture(name: String, window: SCWindow) async throws -> WindowSlot {
-        try CaptureLimits.validate(config)
-        let index = try reserveIndex()
-
-        let srcW = max(2, Int(window.frame.width))
-        let srcH = max(2, Int(window.frame.height))
-        let scale = min(Double(config.maxSize) / Double(max(srcW, srcH)), 1.0)
-        let outW = max(2, Int(Double(srcW) * scale) & ~1)
-        let outH = max(2, Int(Double(srcH) * scale) & ~1)
-        let vtSession = try makeCompressionSession(width: outW, height: outH, maxFps: config.maxFps)
-
-        let filter = SCContentFilter(desktopIndependentWindow: window)
-        let streamConfig = SCStreamConfiguration()
-        streamConfig.minimumFrameInterval = .zero
-        streamConfig.width = outW
-        streamConfig.height = outH
-        streamConfig.pixelFormat = kCVPixelFormatType_32BGRA
-        streamConfig.showsCursor = false
-        streamConfig.queueDepth = 3
-
-        let errorDelegate = WindowErrorDelegate(windowIndex: index, controller: self)
-        let stream = SCStream(filter: filter, configuration: streamConfig, delegate: errorDelegate)
-
-        let delegate = CaptureDelegate(
-            vtSession: vtSession,
-            maxFps: config.maxFps,
-            windowIndex: index,
-            framed: config.framed,
-            session: session
-        )
-        do {
-            try stream.addStreamOutput(
-                delegate,
-                type: .screen,
-                sampleHandlerQueue: DispatchQueue(label: "capture-\(id)-\(index)")
-            )
-            try await stream.startCapture()
-        } catch {
-            delegate.stopAndInvalidate()
-            throw error
+    func encoderWarning(_ index: UInt8) -> (String) -> Void {
+        { [session] message in
+            session.log("warn", "window=\(index) \(message)")
         }
-
-        let slot = WindowSlot(
-            index: index,
-            name: name,
-            stream: stream,
-            delegate: delegate,
-            errorDelegate: errorDelegate,
-            outWidth: outW,
-            outHeight: outH
-        )
-        errorDelegate.slot = slot
-
-        let shouldStop = lock.withLock { () -> Bool in
-            if closed { return true }
-            slots[Int(index)] = slot
-            return false
-        }
-        if shouldStop {
-            slot.stop()
-            throw CaptureError.setupFailed("capture session closed during setup")
-        }
-        return slot
     }
 
-    /// Test hook counterpart of addWindowCapture: synthetic frames, then a simulated stream interruption.
-    func addSimulatedWindowCapture(frames: Int) throws -> WindowSlot {
-        try CaptureLimits.validate(config)
-        let index = try reserveIndex()
-        let vtSession = try makeCompressionSession(
-            width: simulatedFrameWidth,
-            height: simulatedFrameHeight,
-            maxFps: config.maxFps
+    /// v1 entry point: sizing from window points, no crop.
+    func addWindowCapture(name: String, window: SCWindow) async throws -> WindowSlot {
+        let request = SlotRequest.v1(config)
+        let out = legacyOutputDimensions(pointWidth: window.frame.width, pointHeight: window.frame.height, maxSize: config.maxSize)
+        let geometry = SlotGeometry(
+            captureWidth: out.width,
+            captureHeight: out.height,
+            outputWidth: out.width,
+            outputHeight: out.height,
+            crop: nil,
+            trusted: true
         )
-        let errorDelegate = WindowErrorDelegate(windowIndex: index, controller: self)
-        let delegate = CaptureDelegate(
-            vtSession: vtSession,
-            maxFps: config.maxFps,
-            windowIndex: index,
-            framed: config.framed,
-            session: session
-        )
-        let slot = WindowSlot(
-            index: index,
-            name: "simulated",
-            stream: nil,
-            delegate: delegate,
-            errorDelegate: errorDelegate,
-            outWidth: simulatedFrameWidth,
-            outHeight: simulatedFrameHeight
-        )
-        errorDelegate.slot = slot
+        return try await startWindowCapture(name: name, window: window, request: request, geometry: geometry, geometryInputs: nil)
+    }
 
+    func startWindowCapture(
+        name: String,
+        window: SCWindow,
+        request: SlotRequest,
+        geometry: SlotGeometry,
+        geometryInputs: GeometryInputs?
+    ) async throws -> WindowSlot {
+        try CaptureLimits.validate(config)
+        var index: UInt8? = nil
+        do {
+            let reserved = try reserveIndex()
+            index = reserved
+            let settings = request.encoderSettings(geometry)
+            let (vtSession, info) = try makeCompressionSession(settings, warn: encoderWarning(reserved))
+
+            let filter = SCContentFilter(desktopIndependentWindow: window)
+            let streamConfig = makeStreamConfiguration(geometry: geometry, fps: request.quality.fps)
+            let errorDelegate = WindowErrorDelegate(windowIndex: reserved, controller: self)
+            let stream = SCStream(filter: filter, configuration: streamConfig, delegate: errorDelegate)
+            let delegate = CaptureDelegate(
+                vtSession: vtSession,
+                state: SlotEncoderState(settings: settings, info: info, geometry: geometry, geomGen: 0),
+                windowIndex: reserved,
+                framed: config.framed,
+                protocolVersion: request.protocolVersion,
+                captureGen: request.generation,
+                session: session,
+                sampleQueue: DispatchQueue(label: "capture-\(id)-\(reserved)")
+            )
+            do {
+                try stream.addStreamOutput(delegate, type: .screen, sampleHandlerQueue: delegate.sampleQueue)
+                try await stream.startCapture()
+            } catch {
+                delegate.stopAndInvalidate()
+                throw error
+            }
+
+            let slot = WindowSlot(
+                index: reserved,
+                name: name,
+                stream: stream,
+                delegate: delegate,
+                errorDelegate: errorDelegate,
+                request: request,
+                windowID: window.windowID,
+                geometryInputs: geometryInputs
+            )
+            try install(slot)
+            return slot
+        } catch {
+            if let index { releaseReservation(index) }
+            throw error
+        }
+    }
+
+    /// Test hook counterpart of startWindowCapture: synthetic frames, then a simulated stream interruption.
+    func addSimulatedWindowCapture(frames: Int, request: SlotRequest? = nil) throws -> WindowSlot {
+        try CaptureLimits.validate(config)
+        let request = request ?? SlotRequest.v1(config)
+        let reserved = try reserveIndex()
+        do {
+            let geometry = SlotGeometry.make(
+                windowPixelWidth: simulatedFrameWidth,
+                windowPixelHeight: simulatedFrameHeight,
+                contentPixels: nil,
+                maxLongEdge: max(request.quality.size, max(simulatedFrameWidth, simulatedFrameHeight)),
+                trusted: request.cropMode == .none
+            )
+            let settings = request.encoderSettings(geometry)
+            let (vtSession, info) = try makeCompressionSession(settings, warn: encoderWarning(reserved))
+            let errorDelegate = WindowErrorDelegate(windowIndex: reserved, controller: self)
+            let delegate = CaptureDelegate(
+                vtSession: vtSession,
+                state: SlotEncoderState(settings: settings, info: info, geometry: geometry, geomGen: 0),
+                windowIndex: reserved,
+                framed: config.framed,
+                protocolVersion: request.protocolVersion,
+                captureGen: request.generation,
+                session: session,
+                sampleQueue: DispatchQueue(label: "capture-\(id)-\(reserved)")
+            )
+            let slot = WindowSlot(
+                index: reserved,
+                name: "simulated",
+                stream: nil,
+                delegate: delegate,
+                errorDelegate: errorDelegate,
+                request: request,
+                windowID: nil,
+                geometryInputs: nil
+            )
+            try install(slot)
+            let timer = runSimulatedInterruptedStream(
+                frames: frames,
+                fps: request.quality.fps,
+                queue: delegate.sampleQueue,
+                onFrame: delegate.encode,
+                onStop: errorDelegate.streamDidStop
+            )
+            slot.attachTimer(timer)
+            return slot
+        } catch {
+            releaseReservation(reserved)
+            throw error
+        }
+    }
+
+    private func install(_ slot: WindowSlot) throws {
+        slot.errorDelegate.slot = slot
         let shouldStop = lock.withLock { () -> Bool in
+            reserved.remove(Int(slot.index))
             if closed { return true }
-            slots[Int(index)] = slot
+            slots[Int(slot.index)] = slot
             return false
         }
         if shouldStop {
             slot.stop()
             throw CaptureError.setupFailed("capture session closed during setup")
         }
+    }
 
-        let timer = runSimulatedInterruptedStream(
-            frames: frames,
-            fps: config.maxFps,
-            queue: DispatchQueue(label: "capture-\(id)-\(index)"),
-            onFrame: delegate.encode,
-            onStop: errorDelegate.streamDidStop
-        )
-        slot.attachSimulatedTimer(timer)
-        return slot
+    private func releaseReservation(_ index: UInt8) {
+        lock.withLock { _ = reserved.remove(Int(index)) }
     }
 
     @discardableResult
@@ -230,6 +333,20 @@ final class CaptureController: @unchecked Sendable {
         guard let removed else { return false }
         removed.stop()
         return true
+    }
+
+    /// v2 generation-checked removal: a stale generation never removes a successor slot.
+    func removeWindowCapture(index: UInt8, generation: UInt16) -> SlotCommandCheck {
+        let (check, removed): (SlotCommandCheck, WindowSlot?) = lock.withLock {
+            let i = Int(index)
+            let current = i < slots.count ? slots[i] : nil
+            let check = checkSlotCommand(currentGeneration: current?.generation, requested: generation)
+            guard check == .ok else { return (check, nil) }
+            slots[i] = nil
+            return (check, current)
+        }
+        removed?.stop()
+        return check
     }
 
     func removeAllWindows() {
@@ -274,39 +391,16 @@ final class CaptureController: @unchecked Sendable {
             cause: error,
             context: ["index": index]
         )
-        session.logEvent(("type", "removed"), ("index", index))
+        if detached.slot.request.protocolVersion == StreamProtocol.v2 {
+            session.logEvent(("type", "removed"), ("index", index), ("generation", Int(detached.slot.generation)))
+        } else {
+            session.logEvent(("type", "removed"), ("index", index))
+        }
         // A framed session keeps running so its controller can add windows; a plain capture has nothing left to stream.
         if !config.framed && detached.remaining == 0 {
             detached.handler?(streamInterruptedExitCode)
         }
     }
-}
-
-private func makeCompressionSession(width outW: Int, height outH: Int, maxFps: Int32) throws -> VTCompressionSession {
-    var session: VTCompressionSession?
-    let status = VTCompressionSessionCreate(
-        allocator: nil,
-        width: Int32(outW), height: Int32(outH),
-        codecType: kCMVideoCodecType_H264,
-        encoderSpecification: nil,
-        imageBufferAttributes: nil,
-        compressedDataAllocator: nil,
-        outputCallback: nil,
-        refcon: nil,
-        compressionSessionOut: &session
-    )
-    guard status == noErr, let session else {
-        throw CaptureError.setupFailed("VTCompressionSessionCreate failed: \(status)")
-    }
-
-    VTSessionSetProperty(session, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
-    VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_H264_Baseline_AutoLevel)
-    VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: 500_000 as CFNumber)
-    let keyFrameInterval = max(Int64(1), Int64(maxFps) * 2)
-    VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: keyFrameInterval as CFNumber)
-    VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
-    VTCompressionSessionPrepareToEncodeFrames(session)
-    return session
 }
 
 final class WindowErrorDelegate: NSObject, SCStreamDelegate, @unchecked Sendable {
@@ -326,148 +420,5 @@ final class WindowErrorDelegate: NSObject, SCStreamDelegate, @unchecked Sendable
 
     func streamDidStop(with error: Error) {
         controller?.handleStreamDidStop(slot: slot, windowIndex: windowIndex, error: error)
-    }
-}
-
-final class CaptureDelegate: NSObject, SCStreamOutput, @unchecked Sendable {
-    let vtSession: VTCompressionSession
-    let maxFps: Int32
-    let windowIndex: UInt8
-    let framed: Bool
-    let session: SessionIO
-
-    private var frameCount: Int64 = 0
-    private let keyFrameInterval: Int64
-    private let minEncodeInterval: CMTime
-    private var lastEncodedPts: CMTime = .invalid
-    private var firstEncodedPts: CMTime = .invalid
-    private let encodeLock = NSLock()
-    private var stopped = false
-
-    init(
-        vtSession: VTCompressionSession,
-        maxFps: Int32,
-        windowIndex: UInt8,
-        framed: Bool,
-        session: SessionIO
-    ) {
-        self.vtSession = vtSession
-        self.maxFps = maxFps
-        self.windowIndex = windowIndex
-        self.framed = framed
-        self.session = session
-        self.keyFrameInterval = max(Int64(1), Int64(maxFps) * 2)
-        self.minEncodeInterval = CMTime(value: 1, timescale: max(1, maxFps))
-        super.init()
-    }
-
-    func encodedStats() -> (frames: Int, mediaTimeMs: Double) {
-        encodeLock.withLock {
-            let media = lastEncodedPts.isValid ? CMTimeGetSeconds(CMTimeSubtract(lastEncodedPts, firstEncodedPts)) * 1000 : 0
-            return (Int(frameCount), media)
-        }
-    }
-
-    func stopAndInvalidate() {
-        encodeLock.lock()
-        if stopped {
-            encodeLock.unlock()
-            return
-        }
-        stopped = true
-        encodeLock.unlock()
-
-        VTCompressionSessionCompleteFrames(vtSession, untilPresentationTimeStamp: .invalid)
-        VTCompressionSessionInvalidate(vtSession)
-    }
-
-    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .screen else { return }
-        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        encode(pixelBuffer, pts: CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
-    }
-
-    func encode(_ pixelBuffer: CVPixelBuffer, pts: CMTime) {
-        encodeLock.lock()
-        if stopped {
-            encodeLock.unlock()
-            return
-        }
-        if lastEncodedPts.isValid {
-            let delta = CMTimeSubtract(pts, lastEncodedPts)
-            if delta.isNumeric && CMTimeCompare(delta, minEncodeInterval) < 0 {
-                encodeLock.unlock()
-                return
-            }
-        }
-        let duration = CMTime(value: 1, timescale: maxFps)
-        let currentCount = frameCount
-        var properties: CFDictionary? = nil
-        if currentCount % keyFrameInterval == 0 {
-            properties = [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary
-        }
-
-        VTCompressionSessionEncodeFrame(
-            vtSession,
-            imageBuffer: pixelBuffer,
-            presentationTimeStamp: pts,
-            duration: duration,
-            frameProperties: properties,
-            infoFlagsOut: nil,
-            outputHandler: { [self] status, _, sampleBuffer in
-                guard status == noErr, let sampleBuffer else { return }
-                self.handleEncodedFrame(sampleBuffer)
-            }
-        )
-        if !firstEncodedPts.isValid { firstEncodedPts = pts }
-        lastEncodedPts = pts
-        frameCount += 1
-        let updatedCount = frameCount
-        encodeLock.unlock()
-
-        if updatedCount == 1 || updatedCount % 300 == 0 {
-            session.log("info", "window=\(windowIndex) frames=\(updatedCount)")
-        }
-    }
-
-    private func handleEncodedFrame(_ sampleBuffer: CMSampleBuffer) {
-        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[CFString: Any]],
-              let first = attachments.first else { return }
-
-        let isKeyframe = !(first[kCMSampleAttachmentKey_NotSync] as? Bool ?? false)
-        var output = Data()
-
-        if isKeyframe, let format = CMSampleBufferGetFormatDescription(sampleBuffer) {
-            output.append(extractParameterSets(from: format))
-        }
-
-        guard let dataBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { return }
-        var totalLength: Int = 0
-        var dataPointer: UnsafeMutablePointer<Int8>?
-        guard CMBlockBufferGetDataPointer(
-            dataBuffer,
-            atOffset: 0,
-            lengthAtOffsetOut: nil,
-            totalLengthOut: &totalLength,
-            dataPointerOut: &dataPointer
-        ) == noErr,
-        let pointer = dataPointer else { return }
-
-        let frameData = Data(bytes: pointer, count: totalLength)
-        output.append(lengthPrefixedToAnnexB(frameData))
-
-        if framed {
-            var header = Data(count: 6)
-            let length = UInt32(output.count)
-            header[0] = UInt8((length >> 24) & 0xFF)
-            header[1] = UInt8((length >> 16) & 0xFF)
-            header[2] = UInt8((length >> 8) & 0xFF)
-            header[3] = UInt8(length & 0xFF)
-            header[4] = isKeyframe ? 1 : 0
-            header[5] = windowIndex
-            session.writeStdout(header + output)
-        } else {
-            session.writeStdout(output)
-        }
     }
 }

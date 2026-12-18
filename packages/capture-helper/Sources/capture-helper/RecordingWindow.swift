@@ -5,7 +5,7 @@ import ScreenCaptureKit
 
 // AX window order and titles do not identify the selected ScreenCaptureKit window.
 @_silgen_name("_AXUIElementGetWindow")
-private func accessibilityWindowID(_ element: AXUIElement, _ id: UnsafeMutablePointer<CGWindowID>) -> AXError
+func accessibilityWindowID(_ element: AXUIElement, _ id: UnsafeMutablePointer<CGWindowID>) -> AXError
 
 func prepareRecordingWindow(_ resolved: ResolvedTarget) async throws -> SCWindow {
     let window = resolved.window

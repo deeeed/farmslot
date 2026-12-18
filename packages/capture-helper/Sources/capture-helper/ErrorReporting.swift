@@ -11,6 +11,7 @@ extension CaptureError {
         case .recordFailed: return "record_failed"
         case .snapshotFailed: return "snapshot_failed"
         case .windowServerUnavailable: return DoctorCode.windowServerUnavailable
+        case .encoderSetupFailed: return "encoder_setup_failed"
         }
     }
 }
