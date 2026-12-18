@@ -1,0 +1,258 @@
+import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+
+import {
+  type EvalBlindTrial,
+  type EvalExperimentManifest,
+  type EvalPackageSource,
+  type EvalProofInput,
+  type EvalProofSource,
+  type EvalTrialStartParams,
+  isRecord,
+  type ResultPackageManifest,
+} from '@farmslot/protocol';
+
+import { github, type GitHubService } from '../integrations/github-client.js';
+
+import { FULL_COMMIT } from './blind-inputs.js';
+import { computeExperimentKey } from './package-store.js';
+import { usesEvalTrialCapsule } from './trial-policy.js';
+
+export const SCRUBBED_PROOF_IDENTITY = 'Farmslot Blind Eval <blind@farmslot.invalid>';
+export const SCRUBBED_PROOF_TIMESTAMP = '946684800 +0000';
+export const SCRUBBED_PROOF_BASE_MESSAGE = 'Blind proof base snapshot';
+export const SCRUBBED_PROOF_HEAD_MESSAGE = 'Blind proof implementation snapshot';
+
+const REPOSITORY_RE = /^[\w.-]+\/[\w.-]+$/;
+
+function normalizeFullHash(value: string, label: string): string {
+  if (!FULL_COMMIT.test(value)) {
+    throw new Error(`Invalid Git object hash for ${label}: ${value}`);
+  }
+  return value.toLowerCase();
+}
+
+/**
+ * Compute the exact Git commit object hash (`sha1` or `sha256`) that
+ * `git commit-tree` produces for a neutral blind-proof commit object.
+ */
+export function buildScrubbedCommitSha(
+  treeSha: string,
+  message: string,
+  parentSha?: string,
+): string {
+  const tree = normalizeFullHash(treeSha, 'tree');
+  const parent = parentSha !== undefined ? normalizeFullHash(parentSha, 'parent') : undefined;
+  if (parent !== undefined && parent.length !== tree.length) {
+    throw new Error('Scrubbed commit tree and parent hashes must share the same object format.');
+  }
+  const lines = [`tree ${tree}`];
+  if (parent !== undefined) lines.push(`parent ${parent}`);
+  lines.push(`author ${SCRUBBED_PROOF_IDENTITY} ${SCRUBBED_PROOF_TIMESTAMP}`);
+  lines.push(`committer ${SCRUBBED_PROOF_IDENTITY} ${SCRUBBED_PROOF_TIMESTAMP}`);
+  const body = Buffer.from(`${lines.join('\n')}\n\n${message}\n`, 'utf8');
+  const header = Buffer.from(`commit ${body.length}\0`, 'utf8');
+  const algorithm = tree.length === 64 ? 'sha256' : 'sha1';
+  return createHash(algorithm).update(header).update(body).digest('hex');
+}
+
+/** Return the scrubbed base/head commits when present, or the raw proof commits for legacy records. */
+export function effectiveProofCommits(proof: EvalProofInput | EvalProofSource): {
+  baseSha: string;
+  headSha: string;
+} {
+  const source = 'source' in proof ? proof.source : proof;
+  return {
+    baseSha: source.scrubbedBaseSha ?? source.baseSha,
+    headSha: source.scrubbedHeadSha ?? source.headSha,
+  };
+}
+
+export function effectiveProofHeadSha(proof: EvalProofInput | undefined): string | undefined {
+  return proof ? effectiveProofCommits(proof).headSha : undefined;
+}
+
+export function assertProofExecutionProvenance(
+  provenance: unknown,
+  proof: EvalProofInput | undefined,
+  requireProof: (condition: unknown, message: string) => asserts condition,
+): void {
+  const expected = effectiveProofHeadSha(proof);
+  requireProof(
+    isRecord(provenance) &&
+      provenance.schemaVersion === 1 &&
+      provenance.valid === true &&
+      Array.isArray(provenance.drift) &&
+      provenance.drift.length === 0 &&
+      Array.isArray(provenance.snapshots) &&
+      provenance.snapshots.length > 0,
+    'proof execution source provenance is missing or records drift',
+  );
+  for (const snapshot of provenance.snapshots)
+    requireProof(
+      isRecord(snapshot) &&
+        isRecord(snapshot.product) &&
+        snapshot.product.head === expected &&
+        snapshot.product.status === '',
+      'proof recipe executed different or temporarily modified product source',
+    );
+}
+
+export function proofSourceMatchesExpected(
+  proof: EvalProofInput,
+  source: { baseSha?: unknown; headSha?: unknown },
+): boolean {
+  const expected = effectiveProofCommits(proof);
+  return source.baseSha === expected.baseSha && source.headSha === expected.headSha;
+}
+
+/** Worker-facing proof metadata with effective (scrubbed) SHAs and without raw commit anchors. */
+export function workerProofInput(proof: EvalProofInput): EvalProofInput {
+  const { baseSha, headSha } = effectiveProofCommits(proof);
+  const {
+    baseTreeSha: _baseTreeSha,
+    scrubbedBaseSha: _scrubbedBaseSha,
+    scrubbedHeadSha: _scrubbedHeadSha,
+    ...rest
+  } = proof.source;
+  return { ...proof, source: { ...rest, baseSha, headSha } };
+}
+
+/** Attach deterministic neutral scrubbed commit SHAs derived from the base and head tree SHAs. */
+export function scrubbedProofSource(source: EvalProofSource, baseTreeSha: string): EvalProofSource {
+  const normalizedBaseTree = normalizeFullHash(baseTreeSha, 'baseTreeSha');
+  const normalizedHeadTree = normalizeFullHash(source.treeSha, 'treeSha');
+  if (normalizedBaseTree.length !== normalizedHeadTree.length) {
+    throw new Error('Proof base and implementation trees must share the same Git object format.');
+  }
+  const scrubbedBaseSha = buildScrubbedCommitSha(normalizedBaseTree, SCRUBBED_PROOF_BASE_MESSAGE);
+  const scrubbedHeadSha = buildScrubbedCommitSha(
+    normalizedHeadTree,
+    SCRUBBED_PROOF_HEAD_MESSAGE,
+    scrubbedBaseSha,
+  );
+  return {
+    ...source,
+    baseTreeSha: normalizedBaseTree,
+    scrubbedBaseSha,
+    scrubbedHeadSha,
+  };
+}
+
+/** Fetch and validate a commit's Git tree SHA from GitHub REST. */
+export async function fetchCommitTreeSha(
+  repository: string,
+  commitSha: string,
+  request: GitHubService = github,
+  label = 'Proof base',
+): Promise<string> {
+  const commit: unknown = await request.rest<unknown>(
+    'GET',
+    `repos/${repository}/git/commits/${commitSha}`,
+  );
+  if (
+    !isRecord(commit) ||
+    commit.sha !== commitSha ||
+    !isRecord(commit.tree) ||
+    typeof commit.tree.sha !== 'string' ||
+    !FULL_COMMIT.test(commit.tree.sha)
+  ) {
+    throw new Error(`${label} commit/tree could not be verified.`);
+  }
+  return commit.tree.sha.toLowerCase();
+}
+
+function repositoryForProofSource(
+  source: EvalPackageSource,
+  referencePackage: ResultPackageManifest,
+): string {
+  const repository =
+    source.kind === 'merged-pr'
+      ? source.repo
+      : source.kind === 'git-ref'
+        ? source.repository
+        : referencePackage.diff.repository;
+  if (!repository || !REPOSITORY_RE.test(repository)) {
+    throw new Error('Proof trial requires the recorded repository to derive scrubbed commits.');
+  }
+  return repository;
+}
+
+/**
+ * Ensure a proof input carries consistent deterministic scrubbed commits.
+ * Already-scrubbed inputs are verified without network calls; stored pre-scrub
+ * experiments resolve `baseTreeSha` on demand without recreating the experiment.
+ */
+export async function ensureProofScrubbedCommits(
+  proof: EvalProofInput | undefined,
+  source: EvalPackageSource,
+  referencePackage: ResultPackageManifest,
+  request: GitHubService = github,
+): Promise<EvalProofInput | undefined> {
+  if (!proof) return undefined;
+  const { baseTreeSha, scrubbedBaseSha, scrubbedHeadSha } = proof.source;
+  const present = [baseTreeSha, scrubbedBaseSha, scrubbedHeadSha].filter(Boolean).length;
+  if (present === 3 && baseTreeSha && scrubbedBaseSha && scrubbedHeadSha) {
+    const expected = scrubbedProofSource(proof.source, baseTreeSha);
+    if (
+      expected.scrubbedBaseSha !== scrubbedBaseSha.toLowerCase() ||
+      expected.scrubbedHeadSha !== scrubbedHeadSha.toLowerCase()
+    ) {
+      throw new Error('Proof scrubbed commit identity does not match its admitted trees.');
+    }
+    return proof;
+  }
+  if (present > 0) {
+    throw new Error('Proof scrubbed commit metadata is incomplete.');
+  }
+  const repository = repositoryForProofSource(source, referencePackage);
+  const resolvedBaseTree = await fetchCommitTreeSha(repository, proof.source.baseSha, request);
+  return {
+    ...proof,
+    source: scrubbedProofSource(proof.source, resolvedBaseTree),
+  };
+}
+
+/** Validate a stored proof experiment's frozen identity, then enrich with scrubbed commits for the new trial. */
+export async function resolveTrialProof(
+  experimentManifest: EvalExperimentManifest,
+  referencePackage: ResultPackageManifest,
+  params: Pick<EvalTrialStartParams, 'source' | 'skillsSourceOverride' | 'skillsRef'>,
+  request: GitHubService = github,
+): Promise<EvalProofInput | undefined> {
+  const evalCase = experimentManifest.case;
+  const storedProof = evalCase.proof;
+  if (evalCase.taskProfile === 'proof') {
+    if (!storedProof || !isDeepStrictEqual(storedProof, referencePackage.proof))
+      throw new Error('Frozen proof admission differs from its reference input.');
+    if (params.source)
+      throw new Error('Proof trials cannot override the supplied implementation source.');
+    if (params.skillsSourceOverride !== undefined || params.skillsRef !== undefined)
+      throw new Error('Proof trials cannot override the Skills source.');
+    const expected = computeExperimentKey({
+      project: experimentManifest.project,
+      source: evalCase.source,
+      taskProfile: evalCase.taskProfile,
+      proof: storedProof,
+      objectiveHash: evalCase.objectiveHash,
+      rubricId: experimentManifest.rubric.rubricId,
+      rubricVersion: experimentManifest.rubric.rubricVersion,
+      datasetItemId: experimentManifest.datasetItemId,
+    });
+    if (expected !== experimentManifest.experimentKey)
+      throw new Error('Frozen proof experiment input identity changed.');
+  }
+  return ensureProofScrubbedCommits(storedProof, evalCase.source, referencePackage, request);
+}
+
+/** Prepare options for a blind capsule trial, keeping Runway pinned to the real proof head commit. */
+export function blindPrepareBaseOptions(blind: EvalBlindTrial | undefined): {
+  blindBaseSha?: string;
+  pinnedPrepareBaseSha?: string;
+} {
+  if (!usesEvalTrialCapsule(blind) || !blind) return {};
+  return {
+    blindBaseSha: blind.baseSha,
+    ...(blind.proof ? { pinnedPrepareBaseSha: blind.proof.source.headSha } : {}),
+  };
+}

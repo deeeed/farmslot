@@ -53,6 +53,8 @@ export interface SlotPrepareInternalOptions {
   preserveBranch?: boolean;
   /** Trusted base after the owning eval has isolated the Git object store. */
   blindBaseSha?: string;
+  /** Real product commit for pinned preflight (e.g. Runway) when the blind store uses scrubbed commits. */
+  pinnedPrepareBaseSha?: string;
   /** Original repository identity retained in the gateway before blind isolation. */
   blindRepoKey?: string;
   /** Verified blind trial capsule directory whose state.json names original git history. */

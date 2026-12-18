@@ -107,7 +107,9 @@ import {
   parseJsonObject,
   PREPARE_ARTIFACT_RECEIPT,
   receiptRefusal,
+  resolvePinnedPrepareBaseSha,
   resolvePinnedProfile,
+  resolvePrepareBaseSha,
   sourceBuildRefusal,
 } from './pinned-prepare.js';
 import { bindRunToSlot } from './prepare-bind.js';
@@ -797,7 +799,7 @@ async function slotPrepareInner(
       runtimeDir,
       prepareRef: branch,
       prepareDefaultRef: defaultBranch,
-      prepareBaseSha: opts?.blindBaseSha,
+      prepareBaseSha: resolvePrepareBaseSha(opts),
       // required_skills_present selects the same rules task init will freeze,
       // which needs the flow and domain this prepare serves.
       ...(params.flowType ? { flow: params.flowType } : {}),
@@ -2088,7 +2090,7 @@ async function slotPrepareInner(
   const pinnedBaseSha = (): string => {
     if (!resolvedStartRef)
       throw new Error('A pinned prepare reached preflight with no resolved start');
-    return resolvedStartRef.resolvedSha;
+    return resolvePinnedPrepareBaseSha(opts?.pinnedPrepareBaseSha, resolvedStartRef.resolvedSha);
   };
   const readReceipt = (): Promise<string | null> => slotReadFileIfExists(vars, receiptPath);
   if (pinned) await deleteStaleReceipt(vars, receiptPath);

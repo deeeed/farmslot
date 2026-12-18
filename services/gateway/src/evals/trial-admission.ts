@@ -27,6 +27,7 @@ import {
   stablePatchId,
 } from './blind-inputs.js';
 import { sha256Text } from './package-store.js';
+import { effectiveProofCommits } from './proof-scrubbed-commits.js';
 import { EVAL_TRIAL_START_VALIDATION_PREFIX } from './trial-validation.js';
 
 /**
@@ -222,8 +223,9 @@ export async function admitBlindTrial(input: {
 }): Promise<{ blind: EvalBlindTrial; problem: string }> {
   const { params, evalCase, referencePackage, proof } = input;
   const policy = trialExecutionPolicy(params, evalCase, proof, input.runner);
-  const allowed = proof
-    ? [proof.source.baseSha, proof.source.headSha].flatMap((sha) => [sha, sha.slice(0, 7)])
+  const effective = proof ? effectiveProofCommits(proof) : undefined;
+  const allowed = effective
+    ? [effective.baseSha, effective.headSha].flatMap((sha) => [sha, sha.slice(0, 7)])
     : [];
   const markers = referenceInputMarkers(
     referencePackage,
@@ -239,14 +241,14 @@ export async function admitBlindTrial(input: {
     proof ? rawDiff : sourceComparisonDiff(rawDiff, sourceFilter),
   );
   const commits = referenceCommits(referencePackage).filter(
-    (sha) => !proof || ![proof.source.baseSha, proof.source.headSha].includes(sha),
+    (sha) => !effective || ![effective.baseSha, effective.headSha].includes(sha),
   );
   if (!referencePatchId || (!proof && commits.length === 0))
     throw new Error('A blind trial requires a nonempty reference patch and head identity.');
   const blind: EvalBlindTrial = {
     version: 1,
     ...policy,
-    baseSha: input.baseSha,
+    baseSha: effective ? effective.headSha : input.baseSha,
     problemDigest: sha256Text(problem),
     referenceCommits: commits,
     referencePatchId,

@@ -1,0 +1,233 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import {
+  appendFileSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+
+import {
+  blindGit,
+  blindProofGitEnv as env,
+  prepareProofFixture as prepareProof,
+  proofFixture,
+  succeeds,
+} from './blind-proof-source.test-support.js';
+import { scrubbedProofSource } from './proof-scrubbed-commits.js';
+
+test('proof input verification allows QA worker TASK.md appends and inputs allowlist while rejecting tampering and symlinks', (t) => {
+  const { root, repo, spec, cleanups } = proofFixture(t);
+  const task = path.join(repo, 'tasks/qa/current');
+  mkdirSync(path.join(task, 'inputs'), { recursive: true });
+  mkdirSync(path.join(task, 'assets'), { recursive: true });
+  mkdirSync(path.join(repo, '.runtime'));
+  const originalTask = '# Prove the supplied change\n';
+  writeFileSync(path.join(task, 'TASK.md'), originalTask);
+  writeFileSync(path.join(task, 'inputs/qa.json'), '{"profile":"pr"}\n');
+  writeFileSync(path.join(task, 'assets/seed.txt'), 'admitted\n');
+  prepareProof(spec, cleanups, task, path.join(repo, '.runtime'));
+
+  // Legitimate QA worker outputs: append to TASK.md and create allowlisted inputs/*.
+  appendFileSync(path.join(task, 'TASK.md'), '\n## Recipe ACs\n- [x] Verified\n');
+  const allowedInputs = [
+    'qa-cases.md',
+    'qa-scope-request.json',
+    'qa-scope-request-local.json',
+    'qa-scope-request.local-range.json',
+    'qa-scope-range-request.json',
+    'qa-index.json',
+    'smoke-index.json',
+  ];
+  for (const name of allowedInputs) {
+    writeFileSync(path.join(task, 'inputs', name), name.endsWith('.json') ? '{}\n' : '# Cases\n');
+  }
+  succeeds(blindGit('verify', spec));
+  // Retained dispatch re-running boundary also accepts legitimate worker outputs.
+  succeeds(blindGit('boundary', spec));
+
+  // Mutating admitted TASK.md prefix fails; restoring passes.
+  writeFileSync(path.join(task, 'TASK.md'), '# Tampered prefix\n\n## Recipe ACs\n');
+  let refused = blindGit('verify', spec);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /Proof input bytes changed/);
+  writeFileSync(path.join(task, 'TASK.md'), originalTask + '\n## Recipe ACs\n- [x] Verified\n');
+  succeeds(blindGit('verify', spec));
+
+  // Mutating admitted inputs/qa.json fails; restoring passes.
+  writeFileSync(path.join(task, 'inputs/qa.json'), '{"profile":"tampered"}\n');
+  refused = blindGit('verify', spec);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /Proof input bytes changed/);
+  writeFileSync(path.join(task, 'inputs/qa.json'), '{"profile":"pr"}\n');
+  succeeds(blindGit('verify', spec));
+
+  // Disallowed filenames, reserved names, subdirectories, and assets additions all fail.
+  for (const [rel, content] of [
+    ['inputs/evil.txt', 'bad\n'],
+    ['inputs/plan.md', 'reserved\n'],
+    ['inputs/sub/qa-cases.md', 'nested\n'],
+    ['assets/extra.txt', 'extra\n'],
+  ] as const) {
+    const target = path.join(task, rel);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, content);
+    refused = blindGit('verify', spec);
+    assert.equal(refused.status, 1, rel);
+    assert.match(refused.stderr, /Proof input bytes changed/);
+    rmSync(rel.includes('/sub/') ? path.join(task, 'inputs/sub') : target, {
+      recursive: true,
+      force: true,
+    });
+    succeeds(blindGit('verify', spec));
+  }
+
+  // Symlinks anywhere under pinned roots fail with explicit symlink error.
+  const external = path.join(root, 'external.json');
+  writeFileSync(external, '{}\n');
+  const link = path.join(task, 'inputs/qa-link.json');
+  symlinkSync(external, link);
+  refused = blindGit('verify', spec);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /Proof input symbolic links are forbidden/);
+  rmSync(link);
+  succeeds(blindGit('verify', spec));
+
+  // Pre-existing proof-inputs.json without taskMd/inputsDir stays backward compatible (exact match).
+  const receiptPath = path.join(spec.capsule, 'proof-inputs.json');
+  const legacyReceipt = JSON.parse(readFileSync(receiptPath, 'utf8'));
+  delete legacyReceipt.taskMd;
+  delete legacyReceipt.inputsDir;
+  writeFileSync(receiptPath, JSON.stringify(legacyReceipt) + '\n');
+  refused = blindGit('verify', spec);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /Proof input bytes changed/);
+});
+
+test('proof TASK.md prefix guard requires a newline separator when admitted TASK.md lacked trailing newline', (t) => {
+  const { repo, spec, cleanups } = proofFixture(t);
+  const task = path.join(repo, 'tasks/qa/current');
+  mkdirSync(path.join(task, 'inputs'), { recursive: true });
+  mkdirSync(path.join(repo, '.runtime'));
+  const noTrailingNewline = '# Prove the supplied change';
+  writeFileSync(path.join(task, 'TASK.md'), noTrailingNewline);
+  writeFileSync(path.join(task, 'inputs/qa.json'), '{}\n');
+  prepareProof(spec, cleanups, task, path.join(repo, '.runtime'));
+
+  writeFileSync(path.join(task, 'TASK.md'), noTrailingNewline + ' inline-tamper\n');
+  const refused = blindGit('verify', spec);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /Proof input bytes changed/);
+
+  writeFileSync(path.join(task, 'TASK.md'), noTrailingNewline + '\n## Recipe ACs\n');
+  succeeds(blindGit('verify', spec));
+});
+
+test('scrubbed proof commits hide original PR commit messages and keep restore clean', (t) => {
+  const { repo, git, spec, baseSha, cleanups } = proofFixture(t);
+  // Replace head with a commit whose message leaks a PR number and an author validation recipe.
+  git('reset', '--hard', baseSha);
+  writeFileSync(path.join(repo, 'value.txt'), 'scrubbed-supplied\n');
+  const secretRecipe = 'SECRET_AUTHOR_VALIDATION_RECIPE_42344';
+  git(
+    'commit',
+    '-qam',
+    `fix(perps): settle position (#42344)\n\nValidation recipe: ${secretRecipe}`,
+  );
+  const realHeadSha = git('rev-parse', 'HEAD');
+  const baseTreeSha = git('rev-parse', `${baseSha}^{tree}`);
+  const headTreeSha = git('rev-parse', `${realHeadSha}^{tree}`);
+  const realDiff = git('diff', `${baseSha}..${realHeadSha}`);
+  const diffSha256 = createHash('sha256').update(realDiff).digest('hex');
+
+  const scrubbed = scrubbedProofSource(
+    {
+      baseSha,
+      headSha: realHeadSha,
+      treeSha: headTreeSha,
+      diffSha256,
+    },
+    baseTreeSha,
+  );
+  spec.baseSha = scrubbed.scrubbedHeadSha!;
+  spec.proof = scrubbed;
+  spec.referenceCommits = [realHeadSha];
+
+  const task = path.join(repo, 'tasks/qa/current');
+  mkdirSync(path.join(task, 'inputs'), { recursive: true });
+  mkdirSync(path.join(repo, '.runtime'));
+  writeFileSync(path.join(task, 'TASK.md'), '# Prove supplied change\n');
+  writeFileSync(path.join(task, 'inputs/qa.json'), '{}\n');
+
+  // Isolate and verify manually so we can inspect both isolated and restored states.
+  succeeds(blindGit('isolate', spec));
+  let restored = false;
+  cleanups.push(() => {
+    if (!restored) succeeds(blindGit('restore', spec));
+  });
+  succeeds(blindGit('boundary', spec));
+  spec.proofBoundary = {
+    taskRoot: path.dirname(path.dirname(task)),
+    currentTask: task,
+    runtimeRoots: [path.join(repo, '.runtime')],
+    deniedRoots: [],
+  };
+  succeeds(blindGit('boundary', spec));
+
+  // Inside the isolated capsule: zero secret text, zero PR number, zero original commit objects.
+  const logAll = git('log', '--all', '--format=%H %an <%ae> %at %s %b');
+  assert.doesNotMatch(logAll, /#42344/);
+  assert.doesNotMatch(logAll, new RegExp(secretRecipe));
+  assert.match(logAll, /Farmslot Blind Eval <blind@farmslot\.invalid> 946684800/);
+  assert.match(logAll, /Blind proof implementation snapshot/);
+
+  const baseCommitInfo = git(
+    'show',
+    '--no-patch',
+    '--format=%H %an <%ae> %at %s %b',
+    scrubbed.scrubbedBaseSha!,
+  );
+  assert.doesNotMatch(baseCommitInfo, /#42344/);
+  assert.doesNotMatch(baseCommitInfo, new RegExp(secretRecipe));
+  assert.match(baseCommitInfo, /Farmslot Blind Eval <blind@farmslot\.invalid> 946684800/);
+  assert.match(baseCommitInfo, /Blind proof base snapshot/);
+
+  const shown = git('show', 'HEAD');
+  assert.doesNotMatch(shown, /#42344/);
+  assert.doesNotMatch(shown, new RegExp(secretRecipe));
+
+  assert.notEqual(spawnSync('git', ['-C', repo, 'cat-file', '-e', realHeadSha], { env }).status, 0);
+  assert.notEqual(spawnSync('git', ['-C', repo, 'cat-file', '-e', baseSha], { env }).status, 0);
+  assert.equal(git('rev-parse', 'HEAD'), scrubbed.scrubbedHeadSha);
+  assert.equal(git('rev-parse', 'HEAD^{tree}'), headTreeSha);
+  assert.equal(git('rev-parse', `${scrubbed.scrubbedBaseSha}^{tree}`), baseTreeSha);
+
+  const capsuleDiff = git('diff', `${scrubbed.scrubbedBaseSha}..${scrubbed.scrubbedHeadSha}`);
+  assert.equal(createHash('sha256').update(capsuleDiff).digest('hex'), diffSha256);
+  succeeds(blindGit('verify', spec));
+
+  // Restore leaves the original repo clean with zero synthetic commits or trial branches.
+  const restoreReceipt = JSON.parse(succeeds(blindGit('restore', spec)).stdout);
+  restored = true;
+  assert.equal(restoreReceipt.status, 'restored');
+  assert.equal(git('rev-parse', 'HEAD'), realHeadSha);
+  assert.equal(git('status', '--porcelain'), '');
+  assert.notEqual(
+    spawnSync('git', ['-C', repo, 'cat-file', '-e', scrubbed.scrubbedHeadSha!], { env }).status,
+    0,
+  );
+  assert.notEqual(
+    spawnSync('git', ['-C', repo, 'cat-file', '-e', scrubbed.scrubbedBaseSha!], { env }).status,
+    0,
+  );
+  assert.notEqual(
+    spawnSync('git', ['-C', repo, 'show-ref', '--verify', `refs/heads/${spec.branch}`], { env })
+      .status,
+    0,
+  );
+});

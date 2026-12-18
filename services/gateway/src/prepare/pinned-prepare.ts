@@ -207,3 +207,18 @@ export async function blindHistoryGitDirExports(
   const historyGitDir = resolveBlindHistoryGitDir(stateRaw, capsulePath);
   return [`export FARMSLOT_PREPARE_HISTORY_GIT_DIR=${shellQuote(historyGitDir)}`];
 }
+
+/** Resolve the commit passed to preflight artifact checks (real commit when scrubbed proof is active). */
+export function resolvePrepareBaseSha(
+  opts: { pinnedPrepareBaseSha?: string; blindBaseSha?: string } | undefined,
+): string | undefined {
+  return opts?.pinnedPrepareBaseSha ?? opts?.blindBaseSha;
+}
+
+/** Resolve FARMSLOT_PREPARE_BASE_SHA and pinned receipt base commit, keeping Runway pinned to the real commit. */
+export function resolvePinnedPrepareBaseSha(
+  pinnedPrepareBaseSha: string | undefined,
+  fallbackSha: string,
+): string {
+  return pinnedPrepareBaseSha ?? fallbackSha;
+}

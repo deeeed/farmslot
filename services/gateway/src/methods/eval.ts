@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
 
 import {
   type CandidateStrategy,
@@ -63,6 +62,7 @@ import {
   writeResultPackageManifest,
 } from '../evals/package-store.js';
 import { resolveProofInput } from '../evals/proof-profile.js';
+import { effectiveProofCommits, resolveTrialProof } from '../evals/proof-scrubbed-commits.js';
 import { evalSuiteCapUsage, setEvalSuiteCap } from '../evals/suite-cap-store.js';
 import {
   admitBlindTrial,
@@ -799,27 +799,7 @@ async function startTrial(
     );
   const evalCase = experimentManifest.case;
   const referencePackage = await readResultPackageManifest(evalCase.referencePackagePath);
-  const proof = evalCase.proof;
-  if (evalCase.taskProfile === 'proof') {
-    if (!proof || !isDeepStrictEqual(proof, referencePackage.proof))
-      throw new Error('Frozen proof admission differs from its reference input.');
-    if (params.source)
-      throw new Error('Proof trials cannot override the supplied implementation source.');
-    if (params.skillsSourceOverride !== undefined || params.skillsRef !== undefined)
-      throw new Error('Proof trials cannot override the Skills source.');
-    const expected = computeExperimentKey({
-      project: experimentManifest.project,
-      source: evalCase.source,
-      taskProfile: evalCase.taskProfile,
-      proof,
-      objectiveHash: evalCase.objectiveHash,
-      rubricId: experimentManifest.rubric.rubricId,
-      rubricVersion: experimentManifest.rubric.rubricVersion,
-      datasetItemId: experimentManifest.datasetItemId,
-    });
-    if (expected !== experimentManifest.experimentKey)
-      throw new Error('Frozen proof experiment input identity changed.');
-  }
+  const proof = await resolveTrialProof(experimentManifest, referencePackage, params);
   const candidateStartRef = candidateStartRefForReferencePackage(params, referencePackage, proof);
   const axesDefaults = axesWithExecutionDefaults(params.axes, params);
   const domain = trialDomain(params);
@@ -1060,7 +1040,7 @@ async function startTrial(
       ...(skillsSourceOverride ? { expectedSkillsSourceOverride: skillsSourceOverride } : {}),
       ...trialCreateGuards(startedAt, options.caller, options.beforeCreate),
       afterCreateSync: (run) => {
-        if (proof) run.qaSource = { baseSha: proof.source.baseSha, headSha: proof.source.headSha };
+        if (proof) run.qaSource = effectiveProofCommits(proof);
         // A queued trial has no slot yet. Retain the selected snapshot so final
         // admission and task writing can reject a changed template later.
         if (templateResolution.executionTemplate)

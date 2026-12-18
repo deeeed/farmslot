@@ -1,0 +1,1 @@
+- Added optional `baseTreeSha`, `scrubbedBaseSha`, and `scrubbedHeadSha` fields to `EvalProofSource` and validated them in `isEvalProofInput` for neutral scrubbed blind-proof commits.

@@ -191,7 +191,7 @@ function writesReceipt(fields: Record<string, unknown>, exitCode = 0): Preflight
 const pinnedPrepare = (
   slotId: string,
   prepareProfile?: string,
-  extra?: { blindCapsulePath?: string },
+  extra?: { blindCapsulePath?: string; pinnedPrepareBaseSha?: string },
 ) =>
   slotPrepare(
     {
@@ -396,5 +396,20 @@ test(
       pinnedPrepare(slotId, undefined, { blindCapsulePath: capsule }),
       /Blind capsule state\.json is missing/,
     );
+  },
+);
+
+test(
+  'pinnedPrepareBaseSha keeps FARMSLOT_PREPARE_BASE_SHA and receipt validation pinned to the real commit',
+  needsTmuxSandbox,
+  async (t) => {
+    const { slotId, baseSha } = await pinnedFixture(t, 'pinned-base-override', 48848);
+    const realCommit = '9'.repeat(40);
+    preflightCommands.length = 0;
+    preflight = writesReceipt({});
+    const result = await pinnedPrepare(slotId, undefined, { pinnedPrepareBaseSha: realCommit });
+    assert.equal(baseFrom(preflightCommands[0] ?? ''), realCommit);
+    assert.equal(result.startRef?.resolvedSha, baseSha);
+    assert.equal(result.prepareArtifact?.baseSha, realCommit);
   },
 );
