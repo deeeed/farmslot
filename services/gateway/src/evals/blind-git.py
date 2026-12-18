@@ -2041,6 +2041,21 @@ def allocate_backup_dest(dirty_dir, bucket, rel, retry_state):
                 idx += 1
 
 
+def copy_backup_atomic(src, dst):
+    if src.is_symlink():
+        os.symlink(os.readlink(src), dst)
+        return
+    fd, tmp_name = tempfile.mkstemp(prefix=f'.{dst.name}.tmp.', dir=str(dst.parent))
+    os.close(fd)
+    tmp = Path(tmp_name)
+    try:
+        shutil.copy2(src, tmp, follow_symlinks=False)
+        os.replace(tmp, dst)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def restore_locked(spec):
     repo, capsule = Path(spec['repo']), Path(spec['capsule'])
     journal = capsule / 'state.json'
@@ -2111,63 +2126,66 @@ def restore_locked(spec):
             )
             dir_state = {}
             colliding = set()
-            for rel in sorted(original_tracked):
-                if in_submodule_rel(rel):
-                    continue
-                blocked_by_ancestor = False
-                for parent in parent_paths(rel):
-                    if in_submodule_rel(parent):
-                        blocked_by_ancestor = True
-                        break
-                    cached = dir_state.get(parent)
-                    if cached is True:
+            repo_fd = os.open(repo, os.O_RDONLY)
+            try:
+                for rel in sorted(original_tracked):
+                    if in_submodule_rel(rel):
                         continue
-                    if cached is False:
-                        blocked_by_ancestor = True
-                        break
-                    ancestor = repo / parent
+                    blocked_by_ancestor = False
+                    for parent in parent_paths(rel):
+                        if in_submodule_rel(parent):
+                            blocked_by_ancestor = True
+                            break
+                        cached = dir_state.get(parent)
+                        if cached is True:
+                            continue
+                        if cached is False:
+                            blocked_by_ancestor = True
+                            break
+                        try:
+                            st = os.lstat(parent, dir_fd=repo_fd)
+                        except (FileNotFoundError, NotADirectoryError):
+                            dir_state[parent] = False
+                            blocked_by_ancestor = True
+                            break
+                        if stat.S_ISDIR(st.st_mode):
+                            dir_state[parent] = True
+                        else:
+                            dir_state[parent] = False
+                            if parent not in index_tracked:
+                                colliding.add(parent)
+                            blocked_by_ancestor = True
+                            break
+                    if blocked_by_ancestor:
+                        continue
                     try:
-                        st = os.lstat(ancestor)
+                        st = os.lstat(rel, dir_fd=repo_fd)
                     except (FileNotFoundError, NotADirectoryError):
-                        dir_state[parent] = False
-                        blocked_by_ancestor = True
-                        break
+                        continue
                     if stat.S_ISDIR(st.st_mode):
-                        dir_state[parent] = True
-                    else:
-                        dir_state[parent] = False
-                        if parent not in index_tracked:
-                            colliding.add(parent)
-                        blocked_by_ancestor = True
-                        break
-                if blocked_by_ancestor:
-                    continue
-                target = repo / rel
-                try:
-                    st = os.lstat(target)
-                except (FileNotFoundError, NotADirectoryError):
-                    continue
-                if stat.S_ISDIR(st.st_mode):
-                    for root_dir, dir_names, file_names in os.walk(target, followlinks=False):
-                        root_path = Path(root_dir)
-                        kept_dirs = []
-                        for name in sorted(dir_names):
-                            child = root_path / name
-                            child_rel = os.fsdecode(child.relative_to(repo))
-                            if in_submodule_rel(child_rel):
-                                continue
-                            if child.is_symlink():
-                                if child_rel not in index_tracked:
+                        target = repo / rel
+                        for root_dir, dir_names, file_names in os.walk(target, followlinks=False):
+                            root_path = Path(root_dir)
+                            kept_dirs = []
+                            for name in sorted(dir_names):
+                                child = root_path / name
+                                child_rel = os.fsdecode(child.relative_to(repo))
+                                if in_submodule_rel(child_rel):
+                                    continue
+                                if child.is_symlink():
+                                    if child_rel not in index_tracked:
+                                        colliding.add(child_rel)
+                                else:
+                                    kept_dirs.append(name)
+                            dir_names[:] = kept_dirs
+                            for name in sorted(file_names):
+                                child_rel = os.fsdecode((root_path / name).relative_to(repo))
+                                if not in_submodule_rel(child_rel) and child_rel not in index_tracked:
                                     colliding.add(child_rel)
-                            else:
-                                kept_dirs.append(name)
-                        dir_names[:] = kept_dirs
-                        for name in sorted(file_names):
-                            child_rel = os.fsdecode((root_path / name).relative_to(repo))
-                            if not in_submodule_rel(child_rel) and child_rel not in index_tracked:
-                                colliding.add(child_rel)
-                elif rel not in index_tracked:
-                    colliding.add(rel)
+                    elif rel not in index_tracked:
+                        colliding.add(rel)
+            finally:
+                os.close(repo_fd)
             colliding_untracked = sorted(colliding)
             if head != scrubbed['scrubbedHeadSha'] or staged_dirty or unstaged_dirty or colliding_untracked:
                 # Preserve unexpected worker edits/commits and colliding untracked files without polluting original .git.
@@ -2197,7 +2215,7 @@ def restore_locked(spec):
                     src = repo / rel
                     if os.path.lexists(src) and (src.is_symlink() or not src.is_dir()):
                         dst = allocate_backup_dest(dirty_dir, 'files', rel, retry_state)
-                        shutil.copy2(src, dst, follow_symlinks=False)
+                        copy_backup_atomic(src, dst)
                 for rel in colliding_untracked:
                     src = repo / rel
                     if os.path.lexists(src):
