@@ -1,9 +1,14 @@
-import type { NativeSessionInfo, RunListRow, TmuxWorkerSummary } from '@farmslot/protocol';
+import {
+  filterSessionsBySearch,
+  type NativeSessionInfo,
+  type RunListRow,
+  sessionControlPlaneKey,
+  type TmuxWorkerSummary,
+} from '@farmslot/protocol';
 
 import {
   encodeWorkerTerminalRef,
   isCopilotSessionActive,
-  nativeSessionSearchText,
   partitionStandaloneNativeSessions,
   reconcileTerminalWatchlist,
   watchEntryDescription,
@@ -237,13 +242,28 @@ export function collectCatalogViewData(host: TerminalSplitViewHost): CatalogView
   });
 
   const copilotAttention = resolveCopilotAttention(host, copilotActive);
+  const keys = host._sessionSearch.keysFor(host._workerSearch);
+  const copilotTarget = host._copilotSession?.nativeSession;
+  // One Co-Pilot row: a server hit on its native session matches it like local text does.
+  const copilotHit = Boolean(
+    copilotActive &&
+    copilotTarget?.sessionId &&
+    keys?.has(
+      sessionControlPlaneKey(copilotTarget.executionNodeId ?? 'local', copilotTarget.sessionId),
+    ),
+  );
   const copilotMatches =
-    copilotMatchesWorkerSearch(host, copilotActive) &&
+    (copilotHit || copilotMatchesWorkerSearch(host, copilotActive)) &&
     (!copilotAttention || matchesAttentionFilter(copilotAttention.kind, host._attentionFilter));
 
-  const nativePool = attentionActive ? activeNative : standaloneNative;
-  const matchingNative = nativePool
-    .filter((session) => matchesWorkerSearch(host._workerSearch, nativeSessionSearchText(session)))
+  // Server hits for this exact query also reach closed sessions, so `state:closed` works without
+  // Show closed; local text matches only the sessions the list already shows.
+  const matchingNative = filterSessionsBySearch(
+    attentionActive ? activeNative : standaloneNative,
+    attentionActive ? activeNative : [...activeNative, ...closedNative],
+    host._workerSearch,
+    keys,
+  )
     .map((session) => ({
       session,
       attention: classifyNativeSessionAttention(session, {

@@ -1,6 +1,17 @@
 // ADR-079 section 4: one pure, deterministic session tree and rollup model for every surface.
-import type { NativeSessionSummary } from '../rpc/native-session.js';
-import { nativeSessionPrKey, nativeSessionTicketKey } from '../rpc/native-session-links.js';
+import type { NativeSessionInfo, NativeSessionSummary } from '../rpc/native-session.js';
+import {
+  nativeSessionPrKey,
+  nativeSessionTicketKey,
+  type NativeSessionWorkLinks,
+  type NativeSessionWorkLinksInput,
+  type NativeSessionWorkLinksRemoval,
+} from '../rpc/native-session-links.js';
+import {
+  type NativeSessionSearchQuery,
+  type NativeSessionSearchResult,
+  parseNativeSessionSearchQuery,
+} from '../rpc/native-session-search.js';
 import { viewChoiceField, viewTextField } from '../surfaces/view-state.js';
 
 /** Session list grouping; `hierarchy` is the default. */
@@ -254,4 +265,220 @@ export function buildSessionControlPlaneView<T extends SessionControlPlaneSessio
     label,
     groups: [{ key: 'all', label, nodes, rollup: sumRollups(nodes.map((node) => node.rollup)) }],
   };
+}
+
+// ADR-079 section 3: one session search filter and one work-link model, shared by every client so
+// the same `sessionQuery` and the same links behave identically in Command Center and Companion.
+
+export type SessionSearchCandidate = Pick<NativeSessionInfo, 'id' | 'executionNodeId'> &
+  Partial<
+    Pick<
+      NativeSessionInfo,
+      'name' | 'cwd' | 'runner' | 'model' | 'observedModel' | 'state' | 'hierarchy' | 'workLinks'
+    >
+  >;
+
+/** Fields a typed query matches locally, before or without a `native.session.search` answer. */
+export function sessionSearchText(session: SessionSearchCandidate): string {
+  const links = session.workLinks;
+  return [
+    // Transport aliases, so `farmslot chat` or `native` finds ordinary chat rows.
+    'farmslot chat native',
+    session.name,
+    session.id,
+    session.executionNodeId,
+    session.runner,
+    session.model,
+    session.observedModel,
+    session.cwd,
+    session.state,
+    session.hierarchy?.laneLabel,
+    links?.repo,
+    links?.branch,
+    ...(links?.prs.map((pr) => `${pr.repo}#${pr.number}`) ?? []),
+    ...(links?.tickets.map((ticket) => ticket.key) ?? []),
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+}
+
+/** A `native.session.search` answer, tied to the exact trimmed query that produced it. */
+export interface SessionSearchAnswer {
+  query: string;
+  keys: ReadonlySet<string>;
+}
+
+export function sessionSearchAnswer(
+  query: string,
+  result: Pick<NativeSessionSearchResult, 'hits'>,
+): SessionSearchAnswer {
+  return {
+    query: query.trim(),
+    keys: new Set(
+      result.hits.map((hit) => sessionControlPlaneKey(hit.executionNodeId, hit.sessionId)),
+    ),
+  };
+}
+
+/** Hits count only for the query that produced them, so an older answer never leaks into a new one. */
+export function currentSessionSearchKeys(
+  answer: SessionSearchAnswer | null | undefined,
+  query: string,
+): ReadonlySet<string> | null {
+  return answer && answer.query === query.trim() ? answer.keys : null;
+}
+
+/**
+ * A server hit always matches; otherwise every whitespace-separated term must appear in the local
+ * text. `local: false` admits a session through server hits only (a closed session the list hides).
+ */
+export function sessionMatchesSearch(
+  session: SessionSearchCandidate,
+  query: string,
+  keys: ReadonlySet<string> | null,
+  local = true,
+): boolean {
+  const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return local;
+  if (keys?.has(sessionControlPlaneKey(session.executionNodeId, session.id))) return true;
+  if (!local) return false;
+  const text = sessionSearchText(session);
+  return terms.every((term) => text.includes(term));
+}
+
+/** Filters `all` to search matches; local text only matches sessions already `shown`. */
+export function filterSessionsBySearch<T extends SessionSearchCandidate>(
+  shown: readonly T[],
+  all: readonly T[],
+  query: string,
+  keys: ReadonlySet<string> | null,
+): T[] {
+  if (!query.trim()) return [...shown];
+  const visible = new Set(shown);
+  return all.filter((session) => sessionMatchesSearch(session, query, keys, visible.has(session)));
+}
+
+export type SessionWorkLinkKind = 'pr' | 'ticket' | 'run' | 'drop';
+
+export const SESSION_WORK_LINK_HINT =
+  'PR URL, owner/name#123, ABC-123 or jira:ABC-123 (optionally followed by its URL), run:<id>, artifact:<drop id>';
+
+export type SessionWorkLinkInput =
+  | { ok: true; add: NativeSessionWorkLinksInput }
+  | { ok: false; error: string };
+
+const LINK_QUALIFIER: Readonly<Record<SessionWorkLinkKind, string>> = {
+  pr: 'pr',
+  ticket: 'ticket',
+  run: 'run',
+  drop: 'artifact',
+};
+
+function linkFromQuery(
+  query: NativeSessionSearchQuery,
+  defaultRepo: string | undefined,
+): SessionWorkLinkInput | undefined {
+  const [url, ...extra] = query.text;
+  const ticketUrl = query.ticket && url?.startsWith('https://') && !extra.length ? url : undefined;
+  if (query.text.length && !ticketUrl)
+    return { ok: false, error: `Unrecognized link text: ${query.text.join(' ')}` };
+  if (query.pr) {
+    const repo = query.pr.repo ?? defaultRepo;
+    if (!repo) return { ok: false, error: 'Give the PR as owner/name#number or a PR URL.' };
+    const host = query.pr.host ?? 'github.com';
+    const number = query.pr.number;
+    const pr = { host, repo, number, url: `https://${host}/${repo}/pull/${number}` };
+    return { ok: true, add: { prs: [pr] } };
+  }
+  if (query.ticket) {
+    const split = query.ticket.indexOf(':');
+    const tracker = split > 0 ? query.ticket.slice(0, split) : 'jira';
+    const key = query.ticket.slice(split + 1);
+    return {
+      ok: true,
+      add: { tickets: [{ tracker, key, ...(ticketUrl ? { url: ticketUrl } : {}) }] },
+    };
+  }
+  if (query.run) return { ok: true, add: { runIds: [query.run] } };
+  if (query.artifact) return { ok: true, add: { dropIds: [query.artifact] } };
+  return undefined;
+}
+
+/**
+ * Reads one link with the `native.session.search` qualifier grammar. Without `kind`, a value with
+ * no qualifier is tried as a PR, then as a ticket, so a pasted PR URL or ticket key needs no prefix.
+ */
+export function parseSessionWorkLinkInput(
+  raw: string,
+  options: { defaultRepo?: string; kind?: SessionWorkLinkKind } = {},
+): SessionWorkLinkInput {
+  const text = raw.trim();
+  if (!text) return { ok: false, error: 'Enter a PR, ticket, run, or drop to link.' };
+  const candidates = options.kind
+    ? [`${LINK_QUALIFIER[options.kind]}:${text}`]
+    : /^(?:pr|ticket|run|artifact):/i.test(text)
+      ? [text]
+      : [`pr:${text}`, `ticket:${text}`];
+  let failure: SessionWorkLinkInput | undefined;
+  for (const candidate of candidates) {
+    const parsed = parseNativeSessionSearchQuery(candidate);
+    if (!parsed.ok) {
+      failure ??= { ok: false, error: parsed.error };
+      continue;
+    }
+    const link = linkFromQuery(parsed.value, options.defaultRepo);
+    if (link?.ok) return link;
+    failure ??= link;
+  }
+  return failure ?? { ok: false, error: `Not a link: ${SESSION_WORK_LINK_HINT}.` };
+}
+
+export interface SessionWorkLinkItem {
+  kind: SessionWorkLinkKind;
+  id: string;
+  label: string;
+  /** Auto-attached; removing it records a dismissal so auto-attachment never re-adds it. */
+  auto: boolean;
+  /** Web destination for PRs and tickets that carry one; runs and drops open in-app. */
+  url?: string;
+  remove: NativeSessionWorkLinksRemoval;
+}
+
+export function sessionWorkLinkItems(
+  links: NativeSessionWorkLinks | undefined,
+): SessionWorkLinkItem[] {
+  if (!links) return [];
+  return [
+    ...links.prs.map(({ host, repo, number, url, source }) => ({
+      kind: 'pr' as const,
+      id: nativeSessionPrKey({ host, repo, number }),
+      label: `${repo}#${number}`,
+      auto: source === 'auto',
+      url,
+      remove: { prs: [{ host, repo, number }] },
+    })),
+    ...links.tickets.map(({ tracker, key, url, source }) => ({
+      kind: 'ticket' as const,
+      id: nativeSessionTicketKey({ tracker, key }),
+      label: key,
+      auto: source === 'auto',
+      ...(url ? { url } : {}),
+      remove: { tickets: [{ tracker, key }] },
+    })),
+    ...links.runIds.map((id) => ({
+      kind: 'run' as const,
+      id,
+      label: `run ${id.slice(0, 8)}`,
+      auto: false,
+      remove: { runIds: [id] },
+    })),
+    ...links.dropIds.map((id) => ({
+      kind: 'drop' as const,
+      id,
+      label: `drop ${id.slice(0, 8)}`,
+      auto: false,
+      remove: { dropIds: [id] },
+    })),
+  ];
 }

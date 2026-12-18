@@ -1,0 +1,2 @@
+- Sessions shows Chat sessions as a Tree, by Repo, by PR / Work, or Flat, with an inline search backed by `native.session.search`. Session cards show child-lane counts and linked PR and ticket chips.
+- Conversations get a `+ Link` sheet that shows links saved from any client, attaches PR, ticket (with an optional URL), run and drop links, removes manual ones and dismisses auto-attached ones. Runs and drops open in the app.

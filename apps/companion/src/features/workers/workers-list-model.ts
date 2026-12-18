@@ -147,6 +147,7 @@ export function sessionItemType(item: SessionListItem): SessionListItem['type'] 
 export function sessionItemKeyExtractor(item: SessionListItem, index: number): string {
   if (item.type === 'copilot-pinned') return 'copilot-pinned';
   if (item.type === 'native-header') return 'native-header';
+  if (item.type === 'native-group') return `native-group:${item.key}`;
   if (item.type === 'native-session') {
     return `native:${item.session.executionNodeId}:${item.session.id}`;
   }

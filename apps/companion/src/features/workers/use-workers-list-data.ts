@@ -1,11 +1,13 @@
 import { useMemo } from 'react';
 
 import {
+  filterSessionsBySearch,
   flattenTmuxWorkers,
   type NativeSessionInfo,
   type NativeSessionListResult,
   reconcileTmuxWorkerWatchlist,
   type RunListRow,
+  type SessionGroupMode,
   type TmuxWorkerListResult,
   type TmuxWorkerNodeResult,
   type TmuxWorkerWatchItem,
@@ -98,8 +100,11 @@ function useNativeSessionSlice(params: {
   localGatewayMachine: string | undefined;
   rawNativeSessions: readonly NativeSessionInfo[];
   showClosedNative: boolean;
+  sessionQuery: string;
+  searchHits: ReadonlySet<string> | null;
 }) {
   const { copilotVm, filters, localGatewayMachine, rawNativeSessions, showClosedNative } = params;
+  const { searchHits, sessionQuery } = params;
   const copilotCard = useMemo(
     () => buildCopilotCardModel(copilotVm.runtime, copilotVm.connected, copilotVm.loading),
     [copilotVm.connected, copilotVm.loading, copilotVm.runtime],
@@ -116,8 +121,15 @@ function useNativeSessionSlice(params: {
   );
   const nativeSessions = useMemo(
     () =>
-      showClosedNative ? [...activeNativeSessions, ...closedNativeSessions] : activeNativeSessions,
-    [activeNativeSessions, closedNativeSessions, showClosedNative],
+      filterSessionsBySearch(
+        showClosedNative
+          ? [...activeNativeSessions, ...closedNativeSessions]
+          : activeNativeSessions,
+        [...activeNativeSessions, ...closedNativeSessions],
+        sessionQuery,
+        searchHits,
+      ),
+    [activeNativeSessions, closedNativeSessions, searchHits, sessionQuery, showClosedNative],
   );
   return {
     closedNativeCount: closedNativeSessions.length,
@@ -133,6 +145,9 @@ interface WorkersListDataParams {
   nativeQuery: ResourceQuery<NativeSessionListResult> | undefined;
   observation: ResourceQueryState<TmuxWorkerListResult>;
   showClosedNative: boolean;
+  sessionGroup: SessionGroupMode;
+  sessionQuery: string;
+  searchHits: ReadonlySet<string> | null;
   transportFilter: SessionTransportFilter;
   watchItems: readonly TmuxWorkerWatchItem[];
   workerFilter: WorkerPaneFilter;
@@ -166,6 +181,9 @@ export function useWorkersListData(params: WorkersListDataParams) {
     nativeQuery,
     observation,
     showClosedNative,
+    sessionGroup,
+    sessionQuery,
+    searchHits,
     transportFilter,
     watchItems,
     workerFilter,
@@ -193,6 +211,8 @@ export function useWorkersListData(params: WorkersListDataParams) {
     localGatewayMachine,
     rawNativeSessions,
     showClosedNative,
+    sessionQuery,
+    searchHits,
   });
   const { orchestratorWatchlistItems, resolvedOrchestratorWatchItems } =
     useOrchestratorWatchlistSlice(rawNativeSessions);
@@ -215,6 +235,7 @@ export function useWorkersListData(params: WorkersListDataParams) {
       transportFilter,
       copilotCard: nativeSlice.copilotCard,
       nativeSessions: nativeSlice.nativeSessions,
+      sessionGroup,
       closedNativeCount: nativeSlice.closedNativeCount,
       orchestratorWatchItems: resolvedOrchestratorWatchItems,
       watchEntries: tmuxSlice.watchEntries,
@@ -227,6 +248,7 @@ export function useWorkersListData(params: WorkersListDataParams) {
     nativeSlice.copilotCard,
     nativeSlice.nativeSessions,
     resolvedOrchestratorWatchItems,
+    sessionGroup,
     tmuxSlice.watchEntries,
     tmuxSlice.workerRows,
     transportFilter,

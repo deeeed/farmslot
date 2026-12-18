@@ -3,19 +3,32 @@ import { useIsFocused, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { GestureResponderEvent } from 'react-native';
 
-import type { NativeSessionInfo, TmuxWorkerRef, TmuxWorkerSummary } from '@farmslot/protocol';
+import {
+  currentSessionSearchKeys,
+  Methods,
+  type NativeSessionInfo,
+  type NativeSessionSearchResult,
+  SESSION_GROUP_FIELD,
+  SESSION_SEARCH_FIELD,
+  type TmuxWorkerRef,
+  type TmuxWorkerSummary,
+} from '@farmslot/protocol';
 
 import { useCollapsibleHeaderScroll } from '../../components/CollapsibleHeader';
+import { useViewChoice } from '../../components/view-state';
 import { triggerSelectionHaptic } from '../../lib/haptics';
 import { heldDataUsable } from '../../lib/resource-read-status';
 import {
   nativeSessionRouteParams,
+  type NativeSessionSearchState,
   nativeSessionTitle,
+  scheduleNativeSessionSearch,
   type SessionListItem,
   type SessionTransportFilter,
   type WorkerPaneFilter,
 } from '../../lib/sessions-screen';
 import { tmuxWorkerRouteParams, tmuxWorkerRouteParamsFromRef } from '../../lib/tmux-workers';
+import { useConnectionStore } from '../../store/connection';
 import { useWatchlistStore } from '../../store/watchlist';
 import type { WatchlistDestinationHref } from '../../store/watchlist-model';
 
@@ -108,6 +121,29 @@ function useWorkersScrollControls(
   };
 }
 
+/** ADR-079 section 3: inline `native.session.search` on the Sessions tab. */
+const IDLE: NativeSessionSearchState = { answer: null, failure: null };
+
+function useNativeSessionSearch(query: string): NativeSessionSearchState {
+  const client = useConnectionStore((state) => state.client);
+  const [state, setState] = useState<NativeSessionSearchState>(IDLE);
+  const trimmed = query.trim();
+  useEffect(() => {
+    setState(IDLE);
+    if (!trimmed || !client) return undefined;
+    return scheduleNativeSessionSearch(
+      trimmed,
+      (text) =>
+        client.request<NativeSessionSearchResult>(Methods.NATIVE_SESSION_SEARCH, {
+          query: text,
+          limit: 100,
+        }),
+      setState,
+    );
+  }, [client, trimmed]);
+  return state;
+}
+
 export function useWorkersScreenController() {
   const focused = useIsFocused();
   const toggleNativeWatch = useWatchlistStore((s) => s.toggleNativeWatch);
@@ -115,6 +151,9 @@ export function useWorkersScreenController() {
   const [transportFilter, setTransportFilter] = useState<SessionTransportFilter>('all');
   const [workerFilter, setWorkerFilter] = useState<WorkerPaneFilter>('adhoc');
   const [showClosedNative, setShowClosedNative] = useState(false);
+  const [sessionGroup, setSessionGroup] = useViewChoice(SESSION_GROUP_FIELD);
+  const [sessionQuery, setSessionQuery] = useViewChoice(SESSION_SEARCH_FIELD, 'replace');
+  const search = useNativeSessionSearch(sessionQuery);
   const [expandedSessions, setExpandedSessions] = useState<Set<string>>(() => new Set());
 
   const observations = useWorkersObservations({ focused, transportFilter });
@@ -126,6 +165,9 @@ export function useWorkersScreenController() {
     nativeQuery: observations.nativeQuery,
     observation: observations.observation,
     showClosedNative,
+    sessionGroup,
+    sessionQuery,
+    searchHits: currentSessionSearchKeys(search.answer, sessionQuery),
     transportFilter,
     watchItems: watchlist.watchItems,
     workerFilter,
@@ -201,6 +243,11 @@ export function useWorkersScreenController() {
     refreshing: observations.refreshing,
     removeWatchedEntry: watchlist.removeWatchedEntry,
     removeWatchedOrchestratorItem,
+    searchError: search.failure?.query === sessionQuery.trim() ? search.failure.message : '',
+    sessionGroup,
+    sessionQuery,
+    setSessionGroup,
+    setSessionQuery,
     setTransportFilter,
     setWorkerFilter,
     showClosedNative,

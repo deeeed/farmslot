@@ -1,27 +1,36 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useCallback } from 'react';
-import { type GestureResponderEvent, Pressable, Text, View } from 'react-native';
+import { type GestureResponderEvent, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import type { NativeSessionInfo } from '@farmslot/protocol';
+import {
+  type NativeSessionInfo,
+  type SessionRollup,
+  sessionWorkLinkItems,
+} from '@farmslot/protocol';
 
 import { nativeSessionStateTone, nativeSessionTitle } from '../../../lib/sessions-screen';
-import { colors } from '../../../lib/theme';
+import { colors, fonts, spacing } from '../../../lib/theme';
 import { workerCardsStyles as styles } from '../styles/worker-cards.styles';
 
 import { SessionStatusBadge } from './SessionStatusBadge';
 
 export const NativeSessionCard = React.memo(function NativeSessionCard({
   session,
+  depth = 0,
+  lanes,
   watched,
   onPress,
   onToggleWatch,
 }: {
   session: NativeSessionInfo;
+  depth?: number;
+  lanes?: { count: number; rollup: SessionRollup };
   watched: boolean;
   onPress: (session: NativeSessionInfo) => void;
   onToggleWatch: (session: NativeSessionInfo, event?: GestureResponderEvent) => void;
 }) {
   const stateTone = nativeSessionStateTone(session.state);
+  const chips = sessionWorkLinkItems(session.workLinks).map((row) => row.label);
   const handlePress = useCallback(() => {
     onPress(session);
   }, [onPress, session]);
@@ -35,7 +44,11 @@ export const NativeSessionCard = React.memo(function NativeSessionCard({
   return (
     <Pressable
       testID={`sessions-native-${session.id}`}
-      style={[styles.workerCard, stateTone === 'ok' && styles.workerCardActive]}
+      style={[
+        styles.workerCard,
+        stateTone === 'ok' && styles.workerCardActive,
+        depth > 0 && { marginLeft: Math.min(depth, 4) * spacing.md },
+      ]}
       onPress={handlePress}
     >
       <View style={styles.workerTopRow}>
@@ -65,6 +78,72 @@ export const NativeSessionCard = React.memo(function NativeSessionCard({
       <Text style={styles.workerSubtitle} numberOfLines={2}>
         {session.cwd}
       </Text>
+      {lanes || chips.length ? (
+        <View style={localStyles.linkChipRow}>
+          {lanes ? (
+            <Text
+              testID={`sessions-native-lanes-${session.id}`}
+              style={[
+                localStyles.linkChip,
+                lanes.rollup.attention > 0 && localStyles.linkChipAttention,
+              ]}
+            >
+              {lanes.count} {lanes.count === 1 ? 'lane' : 'lanes'}
+              {lanes.rollup.attention ? ` · ${lanes.rollup.attention} need input` : ''}
+            </Text>
+          ) : null}
+          {chips.map((chip) => (
+            <Text key={chip} style={localStyles.linkChip} numberOfLines={1}>
+              {chip}
+            </Text>
+          ))}
+        </View>
+      ) : null}
     </Pressable>
   );
+});
+
+/** Repo or PR / Work bucket heading from the shared session tree, with its rollup. */
+export const NativeGroupHeader = React.memo(function NativeGroupHeader({
+  groupKey,
+  label,
+  rollup,
+}: {
+  groupKey: string;
+  label: string;
+  rollup: SessionRollup;
+}) {
+  return (
+    <View testID={`companion-sessions-group-${groupKey}`} style={localStyles.groupHeader}>
+      <Text style={localStyles.groupHeaderTitle} numberOfLines={1}>
+        {label}
+      </Text>
+      <Text style={localStyles.groupCount}>
+        {rollup.active}/{rollup.total} active
+        {rollup.attention ? ` · ${rollup.attention} need input` : ''}
+      </Text>
+    </View>
+  );
+});
+
+const localStyles = StyleSheet.create({
+  linkChipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, marginTop: spacing.xs },
+  linkChip: {
+    borderColor: colors.borderStrong,
+    borderRadius: 999,
+    borderWidth: 1,
+    color: colors.textSecondary,
+    fontFamily: fonts.mono,
+    fontSize: 10,
+    paddingHorizontal: 6,
+  },
+  linkChipAttention: { borderColor: colors.statusWarn, color: colors.statusWarn },
+  groupHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingBottom: spacing.xs,
+    paddingTop: spacing.sm,
+  },
+  groupHeaderTitle: { color: colors.textPrimary, flex: 1, fontSize: 13, fontWeight: '600' },
+  groupCount: { color: colors.textMuted, fontFamily: fonts.mono, fontSize: 12 },
 });

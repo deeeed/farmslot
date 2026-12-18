@@ -5,6 +5,7 @@ import type {
   NativeSessionListResult,
   RunListResult,
   RunListRow,
+  SessionGroupMode,
   TmuxWorkerListResult,
   TmuxWorkerRef,
   TmuxWorkerSummary,
@@ -23,6 +24,7 @@ import type {
 
 import type { SessionAttentionFilter } from './attention-model.js';
 import type { SessionTintId } from './session-tint.js';
+import type { SessionSearchController } from './session-tree-renderers.js';
 
 export const waitForCurrentWorkerInventory = () => false;
 
@@ -48,7 +50,10 @@ export interface TerminalSplitViewHost {
   _tmuxWorkers: TmuxWorkerSummary[];
   _workerWatchItems: TmuxWorkerWatchItem[];
   _workerListError: string;
+  /** `#sessions` search text, persisted as `sessionQuery`. */
   _workerSearch: string;
+  _sessionGroup: SessionGroupMode;
+  readonly _sessionSearch: SessionSearchController;
   _endingSession: string | null;
   _endSessionError: string;
   _workerPaneFilter: WorkerPaneFilter;

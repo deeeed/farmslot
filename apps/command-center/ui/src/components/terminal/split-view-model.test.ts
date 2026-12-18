@@ -34,7 +34,6 @@ import {
   NATIVE_PANES_FIELD,
   nativeSessionHref,
   type NativeSessionPaneRef,
-  nativeSessionSearchText,
   nativeSessionTitle,
   parseNativeSessionPanes,
   parseWatchItems,
@@ -642,7 +641,6 @@ test('unified Sessions helpers filter standalone native sessions, deduplicate ac
 
   assert.equal(nativeSessionTitle(all[0]!), 'claude · claude-sonnet-4');
   assert.equal(nativeSessionHref(all[1]!), '#native?sessionId=older&executionNodeId=mini');
-  assert.match(nativeSessionSearchText(all[1]!), /farmslot chat native codex gpt-5 mini idle/);
   assert.equal(sessionsEmptyMessage('native'), 'No Farmslot Chat sessions match these filters.');
   assert.equal(sessionsEmptyMessage('tmux'), 'No tmux sessions match these filters.');
   assert.equal(

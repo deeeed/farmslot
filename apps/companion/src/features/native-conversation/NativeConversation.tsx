@@ -17,12 +17,14 @@ import { OfflineShown } from '../../components/offline-shown';
 import { useResourceQuery } from '../../hooks/useResourceQuery';
 import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '../../lib/artifact-url';
 import { mergeIncomingConversationDraft } from '../../lib/native-conversation';
-import { getResourceCache } from '../../lib/resource-cache';
+import { getResourceCache, getResourceNativeOwnerId } from '../../lib/resource-cache';
 import { useSafeIsFocused } from '../../lib/safe-navigation-focus';
 import {
+  createStandaloneNativeListQuery,
   isCopilotNativeSession,
   nativeSessionTitle,
   resolveNativePickerSessionRoute,
+  withInventoryWorkLinks,
 } from '../../lib/sessions-screen';
 import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access';
 import { useConnectionStore } from '../../store/connection';
@@ -65,6 +67,15 @@ function buildNativeStackOptions(runId: string | undefined, router: ReturnType<t
       </Pressable>
     ),
   };
+}
+
+/** Conversation snapshots carry no gateway-owned links; the owner-scoped inventory does. */
+function useLinkInventory(observe: boolean) {
+  const query = useMemo(
+    () => (observe ? createStandaloneNativeListQuery(getResourceNativeOwnerId()) : undefined),
+    [observe],
+  );
+  return useResourceQuery(query).data?.sessions;
 }
 
 export interface NativeQuickSendRequest {
@@ -359,20 +370,22 @@ export function NativeConversation({
     screen.viewModel.session,
     screen.viewModel.writable,
   ]);
-  const effectiveViewModel = useMemo(
-    () =>
-      forceReadOnly
-        ? {
-            ...screen.viewModel,
-            writable: false,
-            canSend: false,
-            canSendInput: false,
-            canSteer: false,
-            canStop: false,
-          }
-        : screen.viewModel,
-    [forceReadOnly, screen.viewModel],
-  );
+  const linkInventory = useLinkInventory(Boolean(screen.viewModel.session) && focused);
+  const effectiveViewModel = useMemo(() => {
+    const session = withInventoryWorkLinks(screen.viewModel.session, linkInventory);
+    const base =
+      session === screen.viewModel.session ? screen.viewModel : { ...screen.viewModel, session };
+    return forceReadOnly
+      ? {
+          ...base,
+          writable: false,
+          canSend: false,
+          canSendInput: false,
+          canSteer: false,
+          canStop: false,
+        }
+      : base;
+  }, [forceReadOnly, linkInventory, screen.viewModel]);
   const cachedCopilotRuntime =
     copilotRuntime ??
     (access === 'farm'

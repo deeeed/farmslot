@@ -1,0 +1,1 @@
+- Session clients share one search filter (`filterSessionsBySearch`, with `native.session.search` hits tied to their exact query) and one work-link model (`parseSessionWorkLinkInput`, `sessionWorkLinkItems`), so Command Center and Companion read `sessionQuery` and linked work the same way. A manual ticket link can carry its URL.
