@@ -1,4 +1,9 @@
-import { deriveRunLifecycleView, type FlowType, type RunStatus } from '@farmslot/protocol';
+import {
+  deriveRunLifecycleView,
+  type FlowType,
+  runDisplayStatus,
+  type RunStatus,
+} from '@farmslot/protocol';
 import { formatDuration as formatDurationShared } from '@farmslot/protocol/format';
 import { flowColor as _flowColor, flowLabel as _flowLabel } from '@farmslot/theme';
 
@@ -45,6 +50,23 @@ export function runStatusColor(status: RunStatus | string): string {
     default:
       return colors.textMuted;
   }
+}
+
+export const RECONCILING_STATUS_TOOLTIP =
+  'Gateway is verifying live worker progress or settling an unresolved step before resuming monitoring';
+
+export function runStatusTooltip(run: Parameters<typeof runDisplayStatus>[0]): string;
+export function runStatusTooltip(
+  run: Parameters<typeof runDisplayStatus>[0],
+  fallback: string | undefined,
+): string | undefined;
+export function runStatusTooltip(
+  run: Parameters<typeof runDisplayStatus>[0],
+  ...rest: [fallback: string | undefined] | []
+): string | undefined {
+  const displayStatus = runDisplayStatus(run);
+  if (displayStatus === 'reconciling') return RECONCILING_STATUS_TOOLTIP;
+  return rest.length > 0 ? rest[0] : displayStatus;
 }
 
 export function formatDuration(ms?: number): string {

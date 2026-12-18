@@ -23,6 +23,7 @@ export function renderRunnerModelBadge(input: RunnerModelBadgeInput, empty = 'â€
     .model=${input.model ?? ''}
     .effort=${input.effort ?? ''}
     ?with-effort=${input.effort !== undefined}
+    ?hide-default-effort=${Boolean(input.hideDefaultEffort)}
     ?idle=${Boolean(input.idle)}
   ></runner-model-badge>`;
 }

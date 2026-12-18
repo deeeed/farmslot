@@ -57,29 +57,26 @@ export const runListStyles = css`
     background: ${unsafeCSS(colors.accent)}22;
     color: ${unsafeCSS(colors.accent)};
   }
-  .new-run-btn {
-    margin-left: auto;
+  .new-run-btn,
+  .manage-btn {
     padding: 5px 14px;
     border-radius: 4px;
-    border: 1px solid ${unsafeCSS(colors.accent)};
     background: transparent;
-    color: ${unsafeCSS(colors.accent)};
     font-family: inherit;
     font-size: 12px;
     cursor: pointer;
+  }
+  .new-run-btn {
+    margin-left: auto;
+    border: 1px solid ${unsafeCSS(colors.accent)};
+    color: ${unsafeCSS(colors.accent)};
   }
   .new-run-btn:hover {
     background: ${unsafeCSS(colors.accent)}22;
   }
   .manage-btn {
-    padding: 5px 14px;
-    border-radius: 4px;
     border: 1px solid ${unsafeCSS(colors.statusWarn)}66;
-    background: transparent;
     color: ${unsafeCSS(colors.statusWarn)};
-    font-family: inherit;
-    font-size: 12px;
-    cursor: pointer;
   }
   .manage-btn.active {
     background: ${unsafeCSS(colors.statusWarn)}22;
@@ -267,9 +264,14 @@ export const runListStyles = css`
     gap: 6px;
     grid-template-columns: var(
       --work-inventory-columns,
-      100px 58px minmax(100px, 140px) 110px 120px 140px 86px minmax(140px, 1fr)
+      140px 58px minmax(100px, 140px) minmax(160px, 1fr) 120px minmax(170px, 220px) 86px 86px
     );
     align-items: center;
+  }
+  [data-testid='runs-runner'] {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
   }
   .run-row-summary,
   .run-row-footer {
@@ -657,24 +659,22 @@ export const runListStyles = css`
     gap: ${unsafeCSS(spacing.sm)};
     margin-top: 8px;
   }
-  .confirm-btn {
+  .confirm-btn,
+  .cancel-btn {
     padding: 3px 10px;
     border-radius: 4px;
-    border: 1px solid ${unsafeCSS(colors.statusFail)}66;
-    background: ${unsafeCSS(colors.statusFail)}22;
-    color: ${unsafeCSS(colors.statusFail)};
     font-family: inherit;
     font-size: 11px;
     cursor: pointer;
   }
+  .confirm-btn {
+    border: 1px solid ${unsafeCSS(colors.statusFail)}66;
+    background: ${unsafeCSS(colors.statusFail)}22;
+    color: ${unsafeCSS(colors.statusFail)};
+  }
   .cancel-btn {
-    padding: 3px 10px;
-    border-radius: 4px;
     border: 1px solid ${unsafeCSS(colors.textMuted)}44;
     background: transparent;
     color: ${unsafeCSS(colors.textMuted)};
-    font-family: inherit;
-    font-size: 11px;
-    cursor: pointer;
   }
 `;

@@ -35,7 +35,13 @@ import { execOnSlot, isLocal } from '../core/exec.js';
 import { isGatewayShuttingDown } from '../core/gateway-shutdown.js';
 import { expandHook, expandTemplate } from '../core/hooks.js';
 import { GatewayMethodError } from '../core/method-error.js';
-import { readSlotField, resetSlot, resetSlotIf, updateSlotStatusIf } from '../core/state.js';
+import {
+  readSlotField,
+  readSlotRow,
+  resetSlot,
+  resetSlotIf,
+  updateSlotStatusIf,
+} from '../core/state.js';
 import { isSlotClaimRefusedError } from '../dispatch/slot-scoring.js';
 import { completedRunOutcome } from '../evals/blocked-first-output.js';
 import {
@@ -1764,6 +1770,7 @@ function buildRecoveryDeps(): RunRecoveryCollaborators {
     },
     updateSlotStatusIf,
     isTerminalTeardownInFlight,
+    readSlotRow,
     readSlotField,
     retryOccupiedRunSlot: async (slotId) => {
       const { retryOccupiedRunSlot } = await import('../run-lifecycle/slot-teardown.js');

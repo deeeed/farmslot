@@ -93,6 +93,7 @@ export function useRunsListData({
     () => selectRunList(filteredRuns, { scope: 'active' }),
     [filteredRuns],
   );
+  const hasSearchQuery = listSearchQuery.trim().length > 0;
   const scopedVisibleRuns = useMemo(
     () =>
       selectCompanionRunList(listRuns, {
@@ -101,10 +102,10 @@ export function useRunsListData({
         projects: listFilters.projects,
         machines: listFilters.machines,
         slotMachines: listSlotMachines,
+        includeSupersededPrepare: hasSearchQuery,
       }),
-    [listFilters, listRunFilters, listRuns, listShowAllRuns, listSlotMachines],
+    [hasSearchQuery, listFilters, listRunFilters, listRuns, listShowAllRuns, listSlotMachines],
   );
-  const hasSearchQuery = listSearchQuery.trim().length > 0;
   const visibleRuns = useMemo(
     () => filterRunsByQuery(scopedVisibleRuns, listSearchQuery),
     [scopedVisibleRuns, listSearchQuery],

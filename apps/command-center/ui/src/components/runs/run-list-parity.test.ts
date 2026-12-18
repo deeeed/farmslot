@@ -63,23 +63,28 @@ const slotMachines = slotMachineMap([
 interface ListFilters {
   projects?: string[];
   machines?: string[];
+  status?: Run['status'];
   flow?: Run['flowType'];
   lane?: Run['lane'];
   tag?: string;
   search?: string;
 }
 
-function commandCenter(scope: 'active' | 'all', filters: ListFilters): string[] {
+function commandCenter(
+  scope: 'active' | 'all',
+  filters: ListFilters,
+  sourceRuns: readonly Run[] = runs,
+): string[] {
   return filterRunList({
     familyFilter: '',
     familyRuns: null,
     tagFilter: filters.tag ?? '',
     tagRuns: null,
-    runs,
+    runs: sourceRuns,
     globalFilters: { projects: filters.projects ?? [], machines: filters.machines ?? [] },
     slotMachines,
     tab: scope,
-    statusFilter: 'all',
+    statusFilter: filters.status ?? 'all',
     flowFilter: filters.flow ?? '',
     laneFilter: filters.lane ?? '',
     searchQuery: filters.search ?? '',
@@ -89,12 +94,17 @@ function commandCenter(scope: 'active' | 'all', filters: ListFilters): string[] 
     .sort();
 }
 
-function companion(scope: 'active' | 'all', filters: ListFilters): string[] {
-  return selectCompanionRunList(runs, {
+function companion(
+  scope: 'active' | 'all',
+  filters: ListFilters,
+  sourceRuns: readonly Run[] = runs,
+): string[] {
+  return selectCompanionRunList(sourceRuns, {
     scope,
     projects: filters.projects ?? [],
     machines: filters.machines ?? [],
     slotMachines,
+    status: filters.status,
     flow: filters.flow ?? '',
     lane: filters.lane ?? '',
     tag: filters.tag ?? '',
@@ -143,4 +153,96 @@ test('Command Center and Companion apply the same filters to the run list', () =
   }
   assert.deepEqual(commandCenter('active', { machines: ['mini'] }), ['failed', 'found']);
   assert.deepEqual(commandCenter('all', { machines: ['mini'] }), ['failed', 'found']);
+});
+
+test('Command Center and Companion share superseded failed-prepare collapsing and bypasses', () => {
+  const scenarioRuns = [
+    run('superseded-prep', {
+      familyId: 'fam-shared',
+      status: 'failed',
+      summary: 'Transient prepare timeout',
+      createdAt: '2026-10-16T10:00:00.000Z',
+      steps: [
+        { name: 'prepare', status: 'failed' },
+        { name: 'dispatch', status: 'pending' },
+      ],
+    }),
+    run('passing-sibling', {
+      familyId: 'fam-shared',
+      status: 'monitoring',
+      createdAt: '2026-10-16T10:05:00.000Z',
+      steps: [{ name: 'prepare', status: 'done' }],
+    }),
+    run('standalone-prep', {
+      familyId: 'fam-standalone',
+      status: 'failed',
+      createdAt: '2026-10-16T10:00:00.000Z',
+      steps: [{ name: 'prepare', status: 'failed' }],
+    }),
+    run('post-prepare-fail', {
+      familyId: 'fam-shared',
+      status: 'failed',
+      createdAt: '2026-10-16T10:02:00.000Z',
+      steps: [
+        { name: 'prepare', status: 'done' },
+        { name: 'dispatch', status: 'failed' },
+      ],
+    }),
+  ];
+
+  // Default Active & All collapse superseded-prep on both surfaces.
+  for (const scope of ['active', 'all'] as const) {
+    assert.deepEqual(companion(scope, {}, scenarioRuns), commandCenter(scope, {}, scenarioRuns));
+    assert.deepEqual(commandCenter(scope, {}, scenarioRuns), [
+      'passing-sibling',
+      'post-prepare-fail',
+      'standalone-prep',
+    ]);
+  }
+
+  // status: 'failed' bypasses collapsing on both surfaces.
+  assert.deepEqual(
+    companion('all', { status: 'failed' }, scenarioRuns),
+    commandCenter('all', { status: 'failed' }, scenarioRuns),
+  );
+  assert.deepEqual(commandCenter('all', { status: 'failed' }, scenarioRuns), [
+    'post-prepare-fail',
+    'standalone-prep',
+    'superseded-prep',
+  ]);
+
+  // search bypasses collapsing on both surfaces.
+  for (const scope of ['active', 'all'] as const) {
+    assert.deepEqual(
+      companion(scope, { search: 'prepare timeout' }, scenarioRuns),
+      commandCenter(scope, { search: 'prepare timeout' }, scenarioRuns),
+    );
+    assert.deepEqual(commandCenter(scope, { search: 'prepare timeout' }, scenarioRuns), [
+      'superseded-prep',
+    ]);
+  }
+
+  // When the retry finishes (monitoring -> done) and leaves Active, the unarchived failed prepare
+  // attempt stays visible in Active on both surfaces and collapses in All.
+  const retryDoneRuns = [
+    run('retry-done', {
+      familyId: 'fam-finished',
+      status: 'done',
+      createdAt: '2026-10-16T10:05:00.000Z',
+      steps: [{ name: 'prepare', status: 'done' }],
+    }),
+    run('prep-left-active', {
+      familyId: 'fam-finished',
+      status: 'failed',
+      createdAt: '2026-10-16T10:00:00.000Z',
+      steps: [{ name: 'prepare', status: 'failed' }],
+    }),
+  ];
+  assert.deepEqual(
+    companion('active', {}, retryDoneRuns),
+    commandCenter('active', {}, retryDoneRuns),
+  );
+  assert.deepEqual(commandCenter('active', {}, retryDoneRuns), ['prep-left-active']);
+  assert.deepEqual(companion('all', {}, retryDoneRuns), commandCenter('all', {}, retryDoneRuns));
+  assert.deepEqual(commandCenter('all', {}, retryDoneRuns), ['retry-done']);
 });
