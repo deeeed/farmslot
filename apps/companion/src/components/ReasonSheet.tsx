@@ -4,7 +4,7 @@ import { publicationGateColors } from '@farmslot/theme';
 
 import { fonts, radii, spacing } from '../lib/theme';
 
-import { BottomSheet } from './BottomSheet';
+import { BottomSheet, BottomSheetScrollView } from './BottomSheet';
 
 /** A gate action that needs a written reason: title, why, the reason, confirm and cancel. */
 export interface ReasonSheetProps {
@@ -35,7 +35,6 @@ export function ReasonSheet(props: ReasonSheetProps) {
       presentation="modal"
       visible={props.visible ?? true}
       dismissible={!props.busy}
-      enableBodyDrag
       onClose={props.onCancel}
       keyboardAvoiding
       testID={props.testID}
@@ -44,7 +43,10 @@ export function ReasonSheet(props: ReasonSheetProps) {
       backdropAccessibilityLabel={`Close ${props.title}`}
       sheetStyle={[styles.sheet, { borderColor: palette.border, backgroundColor: palette.surface }]}
     >
-      <View style={styles.body}>
+      <BottomSheetScrollView
+        contentContainerStyle={styles.body}
+        keyboardShouldPersistTaps="handled"
+      >
         <Text style={[styles.title, { color: palette.text }]}>{props.title}</Text>
         <Text style={{ color: palette.secondary }}>{props.hint}</Text>
         <Text style={[styles.label, { color: palette.text }]}>{props.label}</Text>
@@ -96,7 +98,7 @@ export function ReasonSheet(props: ReasonSheetProps) {
             <Text style={[styles.buttonText, { color: palette.text }]}>{props.cancelLabel}</Text>
           </Pressable>
         </View>
-      </View>
+      </BottomSheetScrollView>
     </BottomSheet>
   );
 }

@@ -107,10 +107,8 @@ export function useBottomSheetScrollProps(
   externalOnScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void,
 ) {
   const ctx = useContext(BottomSheetScrollContext);
-  useEffect(() => {
-    if (!ctx) return;
-    return ctx.registerScrollable();
-  }, [ctx]);
+  const registerScrollable = ctx?.registerScrollable;
+  useEffect(() => registerScrollable?.(), [registerScrollable]);
   const onScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       if (ctx) {
@@ -372,6 +370,10 @@ export function BottomSheet(props: BottomSheetProps) {
           testID={props.backdropTestID}
           accessibilityRole="button"
           accessibilityLabel={props.backdropAccessibilityLabel ?? 'Close sheet'}
+          accessibilityElementsHidden={!dismissible}
+          importantForAccessibility={dismissible ? 'auto' : 'no-hide-descendants'}
+          accessibilityState={{ disabled: !dismissible }}
+          disabled={!dismissible}
           style={[StyleSheet.absoluteFill, styles.backdrop, props.backdropStyle]}
           onPress={dismissible ? onClose : undefined}
         />

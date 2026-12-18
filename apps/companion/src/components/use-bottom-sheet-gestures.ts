@@ -4,9 +4,7 @@ import { Gesture } from 'react-native-gesture-handler';
 import {
   cancelAnimation,
   runOnJS,
-  type SharedValue,
   useAnimatedStyle,
-  useSharedValue,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
@@ -21,6 +19,11 @@ import {
   resolveMotionTransition,
   resolveSheetRelease,
 } from './bottom-sheet-model';
+import {
+  type SheetSharedValues,
+  useSheetSharedValues,
+  useSheetVisibilityMotion,
+} from './use-bottom-sheet-lifecycle';
 
 export interface BottomSheetGestureParams {
   visible: boolean;
@@ -31,79 +34,6 @@ export interface BottomSheetGestureParams {
   detentHeights: readonly number[];
   initialDetentIndex: number;
   reducedMotion: boolean;
-}
-
-interface SheetSharedValues {
-  translateY: SharedValue<number>;
-  backdropProgress: SharedValue<number>;
-  sheetHeightSV: SharedValue<number>;
-  measuredHeightSV: SharedValue<number>;
-  currentDetentSV: SharedValue<number>;
-  scrollOffsetY: SharedValue<number>;
-  startHeightSV: SharedValue<number>;
-  startDetentSV: SharedValue<number>;
-  headerDragActiveSV: SharedValue<number>;
-  bodyDragActiveSV: SharedValue<number>;
-  bodyDragStartYSV: SharedValue<number>;
-  dismissingSV: SharedValue<number>;
-  reducedMotionSV: SharedValue<boolean>;
-}
-
-function useSheetSharedValues(
-  initialHeight: number,
-  initialDetentIndex: number,
-  reducedMotion: boolean,
-): SheetSharedValues {
-  const translateY = useSharedValue(0);
-  const backdropProgress = useSharedValue(1);
-  const sheetHeightSV = useSharedValue(initialHeight);
-  const measuredHeightSV = useSharedValue(initialHeight);
-  const currentDetentSV = useSharedValue(initialDetentIndex);
-  const scrollOffsetY = useSharedValue(0);
-  const startHeightSV = useSharedValue(initialHeight);
-  const startDetentSV = useSharedValue(initialDetentIndex);
-  const headerDragActiveSV = useSharedValue(0);
-  const bodyDragActiveSV = useSharedValue(0);
-  const bodyDragStartYSV = useSharedValue(0);
-  const dismissingSV = useSharedValue(0);
-  const reducedMotionSV = useSharedValue(reducedMotion);
-
-  useEffect(() => {
-    reducedMotionSV.value = reducedMotion;
-  }, [reducedMotion, reducedMotionSV]);
-
-  return useMemo(
-    () => ({
-      translateY,
-      backdropProgress,
-      sheetHeightSV,
-      measuredHeightSV,
-      currentDetentSV,
-      scrollOffsetY,
-      startHeightSV,
-      startDetentSV,
-      headerDragActiveSV,
-      bodyDragActiveSV,
-      bodyDragStartYSV,
-      dismissingSV,
-      reducedMotionSV,
-    }),
-    [
-      backdropProgress,
-      bodyDragActiveSV,
-      bodyDragStartYSV,
-      currentDetentSV,
-      dismissingSV,
-      headerDragActiveSV,
-      measuredHeightSV,
-      reducedMotionSV,
-      scrollOffsetY,
-      sheetHeightSV,
-      startDetentSV,
-      startHeightSV,
-      translateY,
-    ],
-  );
 }
 
 function useSheetSettleWorklet(
@@ -173,6 +103,31 @@ function useSheetSettleWorklet(
   );
 }
 
+function useSheetRestoreWorklet(
+  sv: SheetSharedValues,
+  params: { hasDetents: boolean; detentHeights: readonly number[] },
+) {
+  const { hasDetents, detentHeights } = params;
+  return useCallback(() => {
+    'worklet';
+    const transition = resolveMotionTransition(sv.reducedMotionSV.value);
+    const maxIndex = Math.max(0, detentHeights.length - 1);
+    const savedIndex = Math.min(Math.max(0, sv.startDetentSV.value), maxIndex);
+    const targetHeight = hasDetents ? (detentHeights[savedIndex] ?? null) : null;
+    if (!transition.useSpring) {
+      sv.translateY.value = 0;
+      sv.backdropProgress.value = 1;
+      if (targetHeight !== null) sv.sheetHeightSV.value = targetHeight;
+      return;
+    }
+    sv.translateY.value = withSpring(0, BOTTOM_SHEET_SPRING_CONFIG);
+    sv.backdropProgress.value = withTiming(1, { duration: transition.durationMs });
+    if (targetHeight !== null) {
+      sv.sheetHeightSV.value = withSpring(targetHeight, BOTTOM_SHEET_SPRING_CONFIG);
+    }
+  }, [detentHeights, hasDetents, sv]);
+}
+
 function useHeaderPanGesture(
   sv: SheetSharedValues,
   params: {
@@ -180,9 +135,10 @@ function useHeaderPanGesture(
     hasDetents: boolean;
     detentHeights: readonly number[];
     settleAfterDrag: (translationY: number, velocityY: number) => void;
+    restoreAfterCancel: () => void;
   },
 ) {
-  const { dismissible, hasDetents, detentHeights, settleAfterDrag } = params;
+  const { dismissible, hasDetents, detentHeights, settleAfterDrag, restoreAfterCancel } = params;
   return useMemo(
     () =>
       Gesture.Pan()
@@ -220,7 +176,7 @@ function useHeaderPanGesture(
           if (!sv.headerDragActiveSV.value || sv.dismissingSV.value) return;
           sv.headerDragActiveSV.value = 0;
           if (!success) {
-            settleAfterDrag(0, 0);
+            restoreAfterCancel();
             return;
           }
           settleAfterDrag(event.translationY, event.velocityY);
@@ -229,10 +185,10 @@ function useHeaderPanGesture(
           'worklet';
           if (!success && sv.headerDragActiveSV.value && !sv.dismissingSV.value) {
             sv.headerDragActiveSV.value = 0;
-            settleAfterDrag(0, 0);
+            restoreAfterCancel();
           }
         }),
-    [detentHeights, dismissible, hasDetents, settleAfterDrag, sv],
+    [detentHeights, dismissible, hasDetents, restoreAfterCancel, settleAfterDrag, sv],
   );
 }
 
@@ -244,9 +200,17 @@ function useBodyPanGesture(
     hasDetents: boolean;
     detentHeights: readonly number[];
     settleAfterDrag: (translationY: number, velocityY: number) => void;
+    restoreAfterCancel: () => void;
   },
 ) {
-  const { dismissible, bodyDragEnabled, hasDetents, detentHeights, settleAfterDrag } = params;
+  const {
+    dismissible,
+    bodyDragEnabled,
+    hasDetents,
+    detentHeights,
+    settleAfterDrag,
+    restoreAfterCancel,
+  } = params;
   return useMemo(
     () =>
       Gesture.Pan()
@@ -286,7 +250,7 @@ function useBodyPanGesture(
           if (!sv.bodyDragActiveSV.value || sv.dismissingSV.value) return;
           sv.bodyDragActiveSV.value = 0;
           if (!success) {
-            settleAfterDrag(0, 0);
+            restoreAfterCancel();
             return;
           }
           const deltaY = Math.max(0, event.translationY - sv.bodyDragStartYSV.value);
@@ -296,93 +260,19 @@ function useBodyPanGesture(
           'worklet';
           if (!success && sv.bodyDragActiveSV.value && !sv.dismissingSV.value) {
             sv.bodyDragActiveSV.value = 0;
-            settleAfterDrag(0, 0);
+            restoreAfterCancel();
           }
         }),
-    [bodyDragEnabled, detentHeights, dismissible, hasDetents, settleAfterDrag, sv],
+    [
+      bodyDragEnabled,
+      detentHeights,
+      dismissible,
+      hasDetents,
+      restoreAfterCancel,
+      settleAfterDrag,
+      sv,
+    ],
   );
-}
-
-function useSheetVisibilityMotion(
-  sv: SheetSharedValues,
-  params: {
-    visible: boolean;
-    hasDetents: boolean;
-    detentHeights: readonly number[];
-    initialDetentIndex: number;
-    initialHeight: number;
-    reducedMotion: boolean;
-    dismissCalledRef: React.MutableRefObject<boolean>;
-  },
-) {
-  const {
-    visible,
-    hasDetents,
-    detentHeights,
-    initialDetentIndex,
-    initialHeight,
-    reducedMotion,
-    dismissCalledRef,
-  } = params;
-  const wasVisibleRef = useRef(false);
-
-  useEffect(() => {
-    const justOpened = visible && !wasVisibleRef.current;
-    wasVisibleRef.current = visible;
-
-    if (!visible) {
-      cancelAnimation(sv.translateY);
-      cancelAnimation(sv.backdropProgress);
-      cancelAnimation(sv.sheetHeightSV);
-      dismissCalledRef.current = false;
-      sv.dismissingSV.value = 0;
-      sv.headerDragActiveSV.value = 0;
-      sv.bodyDragActiveSV.value = 0;
-      return;
-    }
-
-    if (!justOpened) {
-      if (hasDetents) {
-        const clampedIndex = Math.min(sv.currentDetentSV.value, detentHeights.length - 1);
-        const nextHeight = detentHeights[clampedIndex] ?? initialHeight;
-        sv.sheetHeightSV.value = reducedMotion
-          ? nextHeight
-          : withTiming(nextHeight, { duration: BOTTOM_SHEET_TIMING_DURATION_MS });
-        sv.measuredHeightSV.value = nextHeight;
-      }
-      return;
-    }
-
-    dismissCalledRef.current = false;
-    sv.dismissingSV.value = 0;
-    sv.scrollOffsetY.value = 0;
-    sv.currentDetentSV.value = initialDetentIndex;
-    if (hasDetents) {
-      sv.sheetHeightSV.value = initialHeight;
-      sv.measuredHeightSV.value = initialHeight;
-    }
-
-    const transition = resolveMotionTransition(reducedMotion);
-    if (!transition.useSpring) {
-      sv.translateY.value = 0;
-      sv.backdropProgress.value = 1;
-      return;
-    }
-
-    sv.translateY.value = Math.max(initialHeight, 320);
-    sv.backdropProgress.value = 0;
-    sv.translateY.value = withSpring(0, BOTTOM_SHEET_SPRING_CONFIG);
-    sv.backdropProgress.value = withTiming(1, { duration: transition.durationMs });
-  }, [
-    detentHeights,
-    dismissCalledRef,
-    hasDetents,
-    initialDetentIndex,
-    initialHeight,
-    reducedMotion,
-    sv,
-    visible,
-  ]);
 }
 
 export function useBottomSheetGestures({
@@ -404,13 +294,28 @@ export function useBottomSheetGestures({
   const sv = useSheetSharedValues(initialHeight, initialDetentIndex, reducedMotion);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const dismissibleRef = useRef(dismissible);
+  dismissibleRef.current = dismissible;
   const dismissCalledRef = useRef(false);
 
   const finishDismissOnJS = useCallback(() => {
-    if (dismissCalledRef.current) return;
+    if (dismissCalledRef.current || !dismissibleRef.current) return;
     dismissCalledRef.current = true;
     onCloseRef.current();
   }, []);
+
+  useEffect(() => {
+    if (!visible || dismissible) return;
+    cancelAnimation(sv.translateY);
+    cancelAnimation(sv.backdropProgress);
+    sv.dismissingSV.value = 0;
+    sv.headerDragActiveSV.value = 0;
+    sv.bodyDragActiveSV.value = 0;
+    sv.translateY.value = reducedMotion ? 0 : withSpring(0, BOTTOM_SHEET_SPRING_CONFIG);
+    sv.backdropProgress.value = reducedMotion
+      ? 1
+      : withTiming(1, { duration: BOTTOM_SHEET_TIMING_DURATION_MS });
+  }, [dismissible, reducedMotion, sv, visible]);
 
   useSheetVisibilityMotion(sv, {
     visible,
@@ -438,12 +343,14 @@ export function useBottomSheetGestures({
     viewportHeight,
     finishDismissOnJS,
   });
+  const restoreAfterCancel = useSheetRestoreWorklet(sv, { hasDetents, detentHeights });
 
   const headerPanGesture = useHeaderPanGesture(sv, {
     dismissible,
     hasDetents,
     detentHeights,
     settleAfterDrag,
+    restoreAfterCancel,
   });
   const bodyPanGesture = useBodyPanGesture(sv, {
     dismissible,
@@ -451,6 +358,7 @@ export function useBottomSheetGestures({
     hasDetents,
     detentHeights,
     settleAfterDrag,
+    restoreAfterCancel,
   });
 
   const backdropAnimatedStyle = useAnimatedStyle(() => ({
