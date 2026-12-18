@@ -1,0 +1,1 @@
+- Web dapp launch uses the trial's `RECIPE_CDP_PORT` for every blind eval capsule worker (`FARMSLOT_BLIND_TRIAL=1`); only an active Seatbelt still selects the in-sandbox browser launch.

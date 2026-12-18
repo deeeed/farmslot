@@ -13,6 +13,7 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import type { EvalBlindTrial, Run } from '@farmslot/protocol';
 
@@ -23,6 +24,8 @@ import {
   withBlindTrialBoundary,
 } from './blind-git.js';
 import { buildBlindInputAuditCommand } from './blind-inputs.js';
+
+const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url));
 
 const env = {
   ...process.env,
@@ -46,7 +49,12 @@ function blindGit(action: 'isolate' | 'boundary' | 'verify' | 'restore', spec: B
 /** A proof checkout whose original index vouches for injected bytes by stat cache alone. */
 function proofFixture(t: TestContext) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'blind-proof-source-')));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // Capsule restores need the journal under root, so they run before root is removed.
+  const cleanups: (() => void)[] = [];
+  t.after(() => {
+    for (const cleanup of cleanups.reverse()) cleanup();
+    rmSync(root, { recursive: true, force: true });
+  });
   const repo = path.join(root, 'repo');
   mkdirSync(repo);
   const git = (...args: string[]) =>
@@ -87,7 +95,7 @@ function proofFixture(t: TestContext) {
     },
     keepIgnored: ['tasks/qa/current', '.runtime'],
   };
-  return { root, repo, git, spec, baseSha, headSha };
+  return { root, repo, git, spec, baseSha, headSha, cleanups };
 }
 
 /** The Extension preflight's clean filter, staged into the index and then lost. */
@@ -166,6 +174,14 @@ test('proof source verification names the failing predicate with bounded paths',
 
 const MARKER = 'PR-4242';
 
+/** The browser CDP port the boundary allocated and recorded in the capsule journal. */
+function allocatedCdpPort(spec: BlindGitSpec): number | undefined {
+  const file = path.join(spec.capsule, 'state.json');
+  if (!existsSync(file)) return undefined;
+  const port: unknown = JSON.parse(readFileSync(file, 'utf8')).browserCdpPort;
+  return typeof port === 'number' ? port : undefined;
+}
+
 /** The run fields the worker launch reads, for a proof or a legacy capsule trial. */
 function capsuleRun(spec: BlindGitSpec): Pick<Run, 'engineState' | 'flowType'> {
   const blind: EvalBlindTrial = {
@@ -175,7 +191,12 @@ function capsuleRun(spec: BlindGitSpec): Pick<Run, 'engineState' | 'flowType'> {
     referenceCommits: spec.referenceCommits,
     referencePatchId: 'e'.repeat(40),
     forbiddenInputs: [MARKER],
-    isolation: { slotId: spec.slotId, slotEpoch: spec.slotEpoch, capsulePath: spec.capsule },
+    isolation: {
+      slotId: spec.slotId,
+      slotEpoch: spec.slotEpoch,
+      capsulePath: spec.capsule,
+      browserCdpPort: allocatedCdpPort(spec),
+    },
     ...(spec.proof
       ? {
           proof: {
@@ -216,7 +237,8 @@ function capsuleRun(spec: BlindGitSpec): Pick<Run, 'engineState' | 'flowType'> {
 function worker(run: Pick<Run, 'engineState' | 'flowType'>, script: string) {
   const boundary = blindTrialWorkerBoundary(run);
   assert.ok(boundary);
-  const command = withBlindTrialBoundary(script, boundary);
+  // Pi's LiteLLM key is the runner's admitted model entry.
+  const command = withBlindTrialBoundary(script, boundary, ['LITELLM_API_KEY']);
   const result = spawnSync('bash', ['-c', command], {
     // Ambient credentials and wrapper-owned names the boundary must strip without Seatbelt.
     env: {
@@ -225,6 +247,7 @@ function worker(run: Pick<Run, 'engineState' | 'flowType'>, script: string) {
       GH_TOKEN: 'ghp_fixture',
       SSH_AUTH_SOCK: '/agent',
       FARMSLOT_BLIND_SEATBELT: '1',
+      LITELLM_API_KEY: 'sk-fixture',
     },
     encoding: 'utf8',
     timeout: 30_000,
@@ -237,10 +260,17 @@ function succeeds<T extends { status: number | null; stderr: string }>(result: T
   return result;
 }
 
-/** Prepare's boundary, then dispatch's with the proof task layout; restore removes its temp. */
-function prepareProof(t: TestContext, spec: BlindGitSpec, task: string, runtime: string) {
+/** Isolates the fixture; cleanup restores it, which also removes the boundary's private temp. */
+function isolate(spec: BlindGitSpec, cleanups: (() => void)[]) {
   succeeds(blindGit('isolate', spec));
-  t.after(() => succeeds(blindGit('restore', spec)));
+  cleanups.push(() =>
+    assert.equal(JSON.parse(succeeds(blindGit('restore', spec)).stdout).status, 'restored'),
+  );
+}
+
+/** Prepare's boundary, then dispatch's with the proof task layout. */
+function prepareProof(spec: BlindGitSpec, cleanups: (() => void)[], task: string, runtime: string) {
+  isolate(spec, cleanups);
   succeeds(blindGit('boundary', spec));
   spec.proofBoundary = {
     taskRoot: path.dirname(path.dirname(task)),
@@ -252,7 +282,7 @@ function prepareProof(t: TestContext, spec: BlindGitSpec, task: string, runtime:
 }
 
 test('proof trials launch unsandboxed: prior work parked, task root listable, gh lookups recorded', (t) => {
-  const { root, repo, git, spec } = proofFixture(t);
+  const { root, repo, git, spec, cleanups } = proofFixture(t);
   git('checkout', '-q', '-b', 'golden');
   writeFileSync(path.join(repo, 'golden.json'), 'hidden proof\n');
   git('add', 'golden.json');
@@ -284,7 +314,7 @@ test('proof trials launch unsandboxed: prior work parked, task root listable, gh
     'temp/tasks/qa/current',
   ];
   const task = path.join(repo, 'temp/tasks/qa/current');
-  prepareProof(t, spec, task, path.join(repo, '.agent'));
+  prepareProof(spec, cleanups, task, path.join(repo, '.agent'));
   for (const parked of ['temp/tasks/fix', '.agent/old.log', 'artifacts/old.png'])
     assert.equal(existsSync(path.join(repo, parked)), false, parked);
   for (const kept of spec.keepIgnored.map((name) => name.replace('/*', '/cache/pkg.zip')))
@@ -314,19 +344,44 @@ test('proof trials launch unsandboxed: prior work parked, task root listable, gh
       'console.log(JSON.stringify(readdirSync(root, { recursive: true }).sort()));',
     ].join('\n'),
   );
+  // The production Pi provider and recipe CDP helpers, as the worker's own tools load them.
+  const helpers = path.join(root, 'helpers.mjs');
+  const module = (relative: string) => pathToFileURL(path.join(repoRoot, relative)).href;
+  writeFileSync(
+    helpers,
+    [
+      `import { releasePiProviderCredentials } from '${module('scripts/runners/pi-farmslot-providers.mjs')}';`,
+      `import { blindRecipeCdpPort } from '${module('packages/recipe-cli/src/harness/blind-runtime.ts')}';`,
+      'const held = process.env.LITELLM_API_KEY;',
+      "releasePiProviderCredentials([{ kind: 'litellm' }]);",
+      // Slot context hydration rewrites the generic CDP variables to the slot browser.
+      "process.env.CDP_PORT = process.env.RECIPE_CDP_PORT = '7661';",
+      'console.log(JSON.stringify({ held, released: process.env.LITELLM_API_KEY, cdp: blindRecipeCdpPort() }));',
+    ].join('\n'),
+  );
   const run = capsuleRun(spec);
+  const cdpPort = run.engineState?.evalExperiment?.blind?.isolation?.browserCdpPort;
+  assert.ok(cdpPort);
   const { command, result } = worker(
     run,
     [
       '[ -z "${GITHUB_TOKEN+x}${GH_TOKEN+x}${SSH_AUTH_SOCK+x}${FARMSLOT_BLIND_SEATBELT+x}" ]',
+      '[ "$FARMSLOT_BLIND_TRIAL" = 1 ]',
       '! gh pr view 4242',
+      `'${process.execPath}' '${helpers}'`,
       `'${process.execPath}' '${probe}' '${path.join(repo, 'temp/tasks')}' '${task}' '${path.join(repo, '.agent')}'`,
     ].join(' && '),
   );
   assert.doesNotMatch(command, /sandbox-exec/);
   succeeds(result);
   assert.doesNotMatch(result.stderr, /EPERM|Operation not permitted/);
-  assert.deepEqual(JSON.parse(result.stdout), [
+  const [tools, listing] = result.stdout.trim().split('\n');
+  // Pi keeps its registered key but removes it before tool shells; recipes keep the trial port.
+  assert.deepEqual(JSON.parse(tools!), {
+    held: 'sk-fixture',
+    cdp: String(cdpPort),
+  });
+  assert.deepEqual(JSON.parse(listing!), [
     'qa',
     'qa/current',
     'qa/current/TASK.md',
@@ -342,13 +397,13 @@ test('proof trials launch unsandboxed: prior work parked, task root listable, gh
 });
 
 test('post-run verification catches a worker that moved HEAD, replaced its tree, or edited product or inputs', (t) => {
-  const { repo, spec, baseSha, headSha } = proofFixture(t);
+  const { repo, spec, baseSha, headSha, cleanups } = proofFixture(t);
   const task = path.join(repo, 'tasks/qa/current');
   mkdirSync(path.join(task, 'inputs'), { recursive: true });
   writeFileSync(path.join(task, 'TASK.md'), '# Prove the supplied change\n');
   writeFileSync(path.join(task, 'inputs/qa.json'), '{}\n');
   mkdirSync(path.join(repo, '.runtime'));
-  prepareProof(t, spec, task, path.join(repo, '.runtime'));
+  prepareProof(spec, cleanups, task, path.join(repo, '.runtime'));
   const run = capsuleRun(spec);
   const g = `git -C '${repo}' -c user.name=Worker -c user.email=worker@example.invalid -c commit.gpgsign=false`;
   const cases: [string, RegExp, string][] = [
@@ -388,19 +443,18 @@ test(
   'legacy capsule trials keep their Seatbelt worker launch',
   { skip: process.platform !== 'darwin' && 'macOS sandbox-exec only' },
   (t) => {
-    const { root, spec } = proofFixture(t);
+    const { root, spec, cleanups } = proofFixture(t);
     delete spec.proof;
     const sibling = path.join(root, 'sibling');
     mkdirSync(sibling);
     writeFileSync(path.join(sibling, 'answer.txt'), 'golden\n');
     spec.siblingRepos = [sibling];
-    succeeds(blindGit('isolate', spec));
-    t.after(() => succeeds(blindGit('restore', spec)));
+    isolate(spec, cleanups);
     succeeds(blindGit('boundary', spec));
     assert.ok(existsSync(path.join(spec.capsule, 'boundary/sandbox.sb')));
     const { command, result } = worker(
       capsuleRun(spec),
-      `[ "$FARMSLOT_BLIND_SEATBELT" = 1 ] && cat '${sibling}/answer.txt'`,
+      `[ "$FARMSLOT_BLIND_SEATBELT" = 1 ] && [ "$FARMSLOT_BLIND_TRIAL" = 1 ] && cat '${sibling}/answer.txt'`,
     );
     assert.match(command, /\/usr\/bin\/sandbox-exec -f /);
     assert.notEqual(result.status, 0);

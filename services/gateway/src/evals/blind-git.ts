@@ -196,6 +196,7 @@ const BLIND_ENVIRONMENT = [
   'ZDOTDIR',
   'GIT_TERMINAL_PROMPT',
   'FARMSLOT_CI_BASE_REF',
+  'FARMSLOT_BLIND_TRIAL',
   'FARMSLOT_BLIND_SEATBELT',
   'FARMSLOT_BLIND_CDP_PORT',
   'FARMSLOT_BLIND_BROKER_DIR',
@@ -293,7 +294,7 @@ export function withBlindTrialBoundary(
   // and omits unset variables. No parent environment enumeration or logging.
   const environment = names.map((name) => `\${${name}+"${name}=$${name}"}`).join(' ');
   return [
-    'unset CDP_PORT RECIPE_CDP_PORT FARMSLOT_BLIND_CDP_PORT FARMSLOT_BLIND_SEATBELT',
+    'unset CDP_PORT RECIPE_CDP_PORT FARMSLOT_BLIND_CDP_PORT FARMSLOT_BLIND_TRIAL FARMSLOT_BLIND_SEATBELT',
     `export FARMSLOT_CI_BASE_REF=${shSingleQuote(trial.baseSha)}`,
     `export GH_CONFIG_DIR=${shSingleQuote(`${boundary}/gh-config`)}`,
     // zsh always reads $ZDOTDIR/.zshenv; home startup files export operator secrets.
@@ -304,7 +305,9 @@ export function withBlindTrialBoundary(
     // Seatbelt denies the operator's Pi home; an unconfigured Pi uses the trial's own.
     `{ [ -n "\${PI_CODING_AGENT_DIR:-}" ] || ! [ -L ${shSingleQuote(`${boundary}/pi-agent`)} ] || export PI_CODING_AGENT_DIR="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/pi-agent`)})"; }`,
     'export GIT_TERMINAL_PROMPT=0',
-    // Browser children must stay in this seatbelt; preserve TMUX_PANE for hooks.
+    // Every capsule worker: recipes keep the trial CDP port and Pi releases provider keys.
+    'export FARMSLOT_BLIND_TRIAL=1',
+    // Only under Seatbelt: browser children must stay in it; preserve TMUX_PANE for hooks.
     ...(seatbelt ? ['export FARMSLOT_BLIND_SEATBELT=1'] : []),
     ...(trial.browserCdpPort
       ? [

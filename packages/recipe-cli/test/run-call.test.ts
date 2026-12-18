@@ -3063,7 +3063,7 @@ describe('run', () => {
   });
 
   test('blind run and call retain the trial CDP through slot hydration, flags and runtime preparation', async () => {
-    process.env.FARMSLOT_BLIND_SEATBELT = '1';
+    process.env.FARMSLOT_BLIND_TRIAL = '1';
     process.env.FARMSLOT_BLIND_CDP_PORT = '19444';
     const web = webAdapter(calls);
     const seen: string[] = [];
@@ -3130,7 +3130,7 @@ describe('run', () => {
   });
 
   test('blind recipes refuse a missing or invalid trial allocation', () => {
-    process.env.FARMSLOT_BLIND_SEATBELT = '1';
+    process.env.FARMSLOT_BLIND_TRIAL = '1';
     for (const value of [undefined, '', '0', '65536', 'slot:7661']) {
       if (value === undefined) delete process.env.FARMSLOT_BLIND_CDP_PORT;
       else process.env.FARMSLOT_BLIND_CDP_PORT = value;

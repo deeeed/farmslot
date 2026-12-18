@@ -67,6 +67,9 @@ test('proof trials keep the capsule but launch without Seatbelt; legacy capsule 
   assert.doesNotMatch(unsandboxed, /sandbox-exec|export FARMSLOT_BLIND_SEATBELT/);
   // An ambient value would make the web adapter demand a Seatbelt that is absent.
   assert.match(unsandboxed, /^unset [^&]*\bFARMSLOT_BLIND_SEATBELT\b/);
+  // Recipes and Pi key their capsule behavior on the trial marker, set for every capsule worker.
+  assert.match(unsandboxed, /^unset [^&]*\bFARMSLOT_BLIND_TRIAL\b/);
+  assert.match(unsandboxed, /export FARMSLOT_BLIND_TRIAL=1/);
   // The credential boundary stays: recording gh first on PATH, an empty gh config, env -i.
   assert.match(unsandboxed, /export PATH='\/caps\/boundary\/bin':"\$PATH"/);
   assert.match(unsandboxed, /export GH_CONFIG_DIR='\/caps\/boundary\/gh-config'/);
@@ -74,6 +77,7 @@ test('proof trials keep the capsule but launch without Seatbelt; legacy capsule 
 
   const sandboxed = launch(capsule, 'fix-bug');
   assert.match(sandboxed, /export FARMSLOT_BLIND_SEATBELT=1/);
+  assert.match(sandboxed, /export FARMSLOT_BLIND_TRIAL=1/);
   assert.match(
     sandboxed,
     /\/usr\/bin\/sandbox-exec -f '\/caps\/boundary\/sandbox\.sb' \/bin\/sh -c/,

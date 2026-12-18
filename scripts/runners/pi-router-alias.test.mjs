@@ -111,7 +111,7 @@ test('blind workers keep registered provider keys out of the environment Pi give
         assert.equal(reloaded.get('localsparks').apiKey, 'synthetic-test-key');
         assert.equal(process.env.FARMSLOT_PI_ROUTER_KEY, undefined);
       },
-      { FARMSLOT_BLIND_SEATBELT: '1', FARMSLOT_MODEL: `localsparks/${MODEL}` },
+      { FARMSLOT_BLIND_TRIAL: '1', FARMSLOT_MODEL: `localsparks/${MODEL}` },
     );
   } finally {
     delete globalThis[held];

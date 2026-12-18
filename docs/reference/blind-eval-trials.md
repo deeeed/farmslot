@@ -1,6 +1,6 @@
 # Blind eval trials
 
-Normative reference for [ADR-030](../adr/030-replay-provenance-and-reference-evals.md#amendment-1-blind-trial-inputs-and-comparison-eligibility-2026-10-30). Owned by gateway eval execution; retain with that capability. This reference defines the worker-input and comparison contract, rather than a particular experiment or rollout. Amendment 6 moved new before-fix trials to normal slots; Amendment 7 returns merged-PR trials to the capsule by default; Amendment 8 launches proof workers without Seatbelt. Existing trials retain their recorded boundary.
+Normative reference for [ADR-030](../adr/030-replay-provenance-and-reference-evals.md#amendment-1-blind-trial-inputs-and-comparison-eligibility-2026-10-30). Owned by gateway eval execution; retain with that capability. This reference defines the worker-input and comparison contract, rather than a particular experiment or rollout. Amendment 6 moved new before-fix trials to normal slots; Amendment 7 returns merged-PR trials to the capsule by default; Amendment 8 launches proof workers without Seatbelt. Existing trials retain their recorded boundary, except that a retained proof worker relaunches without Seatbelt.
 
 ## Inputs
 
