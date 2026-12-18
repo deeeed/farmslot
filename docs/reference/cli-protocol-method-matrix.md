@@ -443,20 +443,20 @@ CI fails when a registry method is missing from the matrix or this file is stale
 
 ## prWatch.\*
 
-| Method                      | Surface  | CLI command                              | TUI | Note                                                                        |
-| --------------------------- | -------- | ---------------------------------------- | --- | --------------------------------------------------------------------------- |
-| `prWatch.list`              | rpc-only | `farmslot rpc prWatch.list`              |     | Persistent PR subscriptions; shared with Command Center and Companion.      |
-| `prWatch.get`               | rpc-only | `farmslot rpc prWatch.get`               |     | PR                                                                          |
-| `prWatch.subscribe`         | rpc-only | `farmslot rpc prWatch.subscribe`         |     | Persistent PR subscriptions; shared with Command Center and Companion.      |
-| `prWatch.configure`         | rpc-only | `farmslot rpc prWatch.configure`         |     | Persistent PR subscriptions; shared with Command Center and Companion.      |
-| `prWatch.lifecycle`         | rpc-only | `farmslot rpc prWatch.lifecycle`         |     | Persistent PR subscriptions; shared with Command Center and Companion.      |
-| `prWatch.acknowledge`       | rpc-only | `farmslot rpc prWatch.acknowledge`       |     | Persistent PR subscriptions; shared with Command Center and Companion.      |
-| `prWatch.refresh`           | rpc-only | `farmslot rpc prWatch.refresh`           |     | Persistent PR subscriptions; shared with Command Center and Companion.      |
-| `prWatch.repair`            | rpc-only | `farmslot rpc prWatch.repair`            |     | Request repair of monitored PR incidents with explicit execution selection. |
-| `prWatch.handoff`           | rpc-only |                                          |     | Handoff PR run to 0-slot watch.                                             |
-| `prWatch.escalate`          | rpc-only |                                          |     | Escalate PR repair to Tier C.                                               |
-| `prWatch.pruneWorkspace`    | rpc-only |                                          |     | Prune PR repair worktree.                                                   |
-| `prWatch.projectPolicy.set` | rpc-only | `farmslot rpc prWatch.projectPolicy.set` |     | Opt into monitoring newly published PRs per project.                        |
+| Method                      | Surface       | CLI command                              | TUI | Note                                                                         |
+| --------------------------- | ------------- | ---------------------------------------- | --- | ---------------------------------------------------------------------------- |
+| `prWatch.list`              | typed-command | `farmslot pr watch list`                 |     | Persistent PR subscriptions; shared with Command Center and Companion.       |
+| `prWatch.get`               | typed-command | `farmslot pr watch status`               |     | Resolve one PR monitor by id (owner/repo#num resolves through prWatch.list). |
+| `prWatch.subscribe`         | rpc-only      | `farmslot rpc prWatch.subscribe`         |     | Persistent PR subscriptions; shared with Command Center and Companion.       |
+| `prWatch.configure`         | rpc-only      | `farmslot rpc prWatch.configure`         |     | Persistent PR subscriptions; shared with Command Center and Companion.       |
+| `prWatch.lifecycle`         | typed-command | `farmslot pr watch pause\|resume\|stop`  |     | Persistent PR subscriptions; shared with Command Center and Companion.       |
+| `prWatch.acknowledge`       | rpc-only      | `farmslot rpc prWatch.acknowledge`       |     | Persistent PR subscriptions; shared with Command Center and Companion.       |
+| `prWatch.refresh`           | rpc-only      | `farmslot rpc prWatch.refresh`           |     | Persistent PR subscriptions; shared with Command Center and Companion.       |
+| `prWatch.repair`            | rpc-only      | `farmslot rpc prWatch.repair`            |     | Request repair of monitored PR incidents with explicit execution selection.  |
+| `prWatch.handoff`           | rpc-only      |                                          |     | Handoff PR run to 0-slot watch.                                              |
+| `prWatch.escalate`          | rpc-only      |                                          |     | Escalate PR repair to Tier C.                                                |
+| `prWatch.pruneWorkspace`    | typed-command | `farmslot pr watch prune`                |     | Prune PR repair worktree.                                                    |
+| `prWatch.projectPolicy.set` | rpc-only      | `farmslot rpc prWatch.projectPolicy.set` |     | Opt into monitoring newly published PRs per project.                         |
 
 ## recipe.\*
 
