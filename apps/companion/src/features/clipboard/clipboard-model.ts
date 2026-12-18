@@ -1,4 +1,5 @@
 import { dropContentPath, type DropItem, dropViewerPath } from '@farmslot/protocol';
+import { verifyResourceContent } from '@farmslot/protocol/client-cache';
 
 import type { GatewayHttpAuthHeaders } from '../../lib/gateway-http-auth';
 import { fetchArtifactBytes } from '../../lib/held-content';
@@ -164,12 +165,30 @@ export function isMarkdownDropArtifact(drop: Pick<DropItem, 'artifact'>): boolea
   return drop.artifact?.contentType === 'text/markdown';
 }
 
-/** Read a markdown drop's text through the authenticated gateway artifact fetch. */
+export const DROP_REVISION_CHANGED_MESSAGE =
+  'This drop was republished since the list loaded. Waiting for the new revision…';
+
+/**
+ * A drop's newest revision in the live list: `--slug` republishes keep the id and content URL
+ * but change the artifact, so a held list item is resolved again before it is shown or read.
+ */
+export function currentDropRevision(drops: readonly DropItem[], drop: DropItem): DropItem {
+  return drops.find((entry) => entry.id === drop.id) ?? drop;
+}
+
+/**
+ * Read a markdown drop's text through the authenticated gateway artifact fetch. The content URL
+ * serves the drop's current revision, so bytes that do not match the shown revision's `sha256`
+ * are rejected rather than displayed under the earlier revision's title and size.
+ */
 export async function fetchDropMarkdown(
   contentUrl: string,
+  sha256: string,
   headers: GatewayHttpAuthHeaders | undefined,
   signal: AbortSignal,
 ): Promise<string> {
   const bytes = await fetchArtifactBytes(contentUrl, headers ?? {}, signal);
+  if (!verifyResourceContent({ kind: 'artifact', id: sha256 }, bytes))
+    throw new Error(DROP_REVISION_CHANGED_MESSAGE);
   return new TextDecoder().decode(bytes);
 }

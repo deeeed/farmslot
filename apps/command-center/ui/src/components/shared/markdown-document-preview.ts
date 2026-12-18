@@ -1,6 +1,7 @@
 import { css, html, nothing, type TemplateResult, unsafeCSS } from 'lit';
 
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
+import { copyTextToClipboard } from '../../utils/clipboard.js';
 import { renderChatMarkdown } from '../../utils/markdown.js';
 
 export type MarkdownDocumentView = 'rendered' | 'raw';
@@ -43,6 +44,9 @@ export const markdownDocumentStyles = css`
   .md-doc-toggle button[aria-pressed='true'] {
     background: ${unsafeCSS(colors.accent)};
     color: #0b0e14;
+  }
+  .md-doc-body[hidden] {
+    display: none;
   }
   .md-doc-body {
     flex: 1;
@@ -207,12 +211,12 @@ export function onMarkdownDocumentClick(event: MouseEvent): void {
   }
   if (action.dataset.codeAction !== 'copy') return;
   const code = block.querySelector('pre')?.textContent ?? '';
-  void navigator.clipboard.writeText(code).then(
+  void copyTextToClipboard(code).then(
     () => {
       action.textContent = 'Copied';
       window.setTimeout(() => (action.textContent = 'Copy'), COPIED_MS);
     },
-    // Clipboard API may be unavailable in restricted contexts; the button stays as-is.
+    // Neither clipboard path copied; the button keeps its label instead of claiming success.
     () => undefined,
   );
 }
@@ -230,13 +234,17 @@ export interface MarkdownDocumentOptions {
   markdown: string;
   view: MarkdownDocumentView;
   onViewChange: (view: MarkdownDocumentView) => void;
-  /** Prefix for `data-testid`s: `<prefix>-markdown-rendered|raw|body`. */
+  /** Prefix for `data-testid`s: `<prefix>-markdown-rendered|raw` (toggle), `<prefix>-markdown-rendered-body|raw-body`. */
   testIdPrefix: string;
   /** Extra buttons shown next to the Rendered/Raw toggle. */
   actions?: TemplateResult;
 }
 
-/** A markdown document with a Rendered/Raw toggle; Rendered is sanitized `renderChatMarkdown`. */
+/**
+ * A markdown document with a Rendered/Raw toggle; Rendered is sanitized `renderChatMarkdown`.
+ * Both views stay mounted and the hidden one is `hidden`, so per-block state the reader set in
+ * the rendered DOM (code wrap) survives a trip through Raw.
+ */
 export function renderMarkdownDocument(options: MarkdownDocumentOptions): TemplateResult {
   const { markdown, view, onViewChange, testIdPrefix } = options;
   return html`<div class="md-doc">
@@ -256,15 +264,19 @@ export function renderMarkdownDocument(options: MarkdownDocumentOptions): Templa
       </div>
       ${options.actions ?? nothing}
     </div>
-    ${view === 'rendered'
-      ? html`<div
-          class="md-doc-body md-doc-rendered"
-          data-testid="${testIdPrefix}-markdown-body"
-          @click=${onMarkdownDocumentClick}
-          .innerHTML=${renderedHtml(markdown)}
-        ></div>`
-      : html`<div class="md-doc-body" data-testid="${testIdPrefix}-markdown-body">
-          <pre class="md-doc-raw">${markdown}</pre>
-        </div>`}
+    <div
+      class="md-doc-body md-doc-rendered"
+      data-testid="${testIdPrefix}-markdown-rendered-body"
+      ?hidden=${view !== 'rendered'}
+      @click=${onMarkdownDocumentClick}
+      .innerHTML=${renderedHtml(markdown)}
+    ></div>
+    <div
+      class="md-doc-body"
+      data-testid="${testIdPrefix}-markdown-raw-body"
+      ?hidden=${view !== 'raw'}
+    >
+      <pre class="md-doc-raw">${markdown}</pre>
+    </div>
   </div>`;
 }

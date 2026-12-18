@@ -11,6 +11,7 @@ import {
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { readVerifiedArtifactPreview } from '../../artifact-response.js';
+import { copyTextToClipboard } from '../../utils/clipboard.js';
 import { gatewayHttpOrigin } from '../../utils/gateway-origin.js';
 import { loadDropArtifactGrant } from '../shared/gateway-media-src.js';
 import {
@@ -29,8 +30,10 @@ import {
   dropsViewState,
   formatDropBytes,
   isBlockedDropFrameViolation,
+  isFormattedMarkdownDrop,
   isImageArtifact,
   isMarkdownArtifact,
+  MARKDOWN_RENDER_MAX_BYTES,
   resolveDropShareViewerUrl,
 } from './clipboard-panel-model.js';
 import { clipboardPanelStyles } from './clipboard-panel-styles.js';
@@ -105,7 +108,7 @@ export class ClipboardPanel extends LitElement {
   protected override updated(): void {
     const selected = this.resolveViewState().selected;
     this.ensureGrantLoaded(selected);
-    if (selected?.artifact && this.artifactGrant && isMarkdownArtifact(selected)) {
+    if (selected?.artifact && this.artifactGrant && isFormattedMarkdownDrop(selected)) {
       this.markdown.load({
         key: this.grantKey,
         url: this.artifactGrant.contentUrl,
@@ -159,7 +162,7 @@ export class ClipboardPanel extends LitElement {
 
   private async copyText(copyId: string, value: string): Promise<void> {
     try {
-      await navigator.clipboard.writeText(value);
+      await copyTextToClipboard(value);
       this.copiedId = copyId;
       window.setTimeout(() => {
         if (this.copiedId === copyId) this.copiedId = '';
@@ -169,12 +172,15 @@ export class ClipboardPanel extends LitElement {
     }
   }
 
-  private renderMarkdownBody(drop: DropItem) {
+  private renderMarkdownBody(drop: DropItem, viewerUrl: string) {
     const state = this.markdown.state;
     if (state.status === 'error') {
       return html`<div class="error" data-testid="drops-markdown-error">
         ${state.message}
         <button class="btn" @click=${() => this.markdown.retry()}>Retry</button>
+        <a class="btn" href=${viewerUrl} target="_blank" rel="noopener noreferrer">
+          Open in new tab
+        </a>
       </div>`;
     }
     if (state.status !== 'ready') return html`<div class="empty">Loading markdown…</div>`;
@@ -201,7 +207,7 @@ export class ClipboardPanel extends LitElement {
     if (isImageArtifact(drop)) {
       return html`<div class="img-preview"><img src=${grant.contentUrl} alt=${title} /></div>`;
     }
-    if (isMarkdownArtifact(drop)) return this.renderMarkdownBody(drop);
+    if (isFormattedMarkdownDrop(drop)) return this.renderMarkdownBody(drop, grant.viewerUrl);
     if (this.frameBlockedByCsp) {
       return html`<div class="frame-blocked">
         <div>
@@ -213,12 +219,17 @@ export class ClipboardPanel extends LitElement {
         </a>
       </div>`;
     }
-    return html`<iframe
-      class="frame"
-      sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
-      src=${grant.contentUrl}
-      title=${title}
-    ></iframe>`;
+    return html`${isMarkdownArtifact(drop)
+        ? html`<div class="empty" data-testid="drops-markdown-raw-frame">
+            Too large to format inline (${formatDropBytes(drop.artifact?.byteLength ?? 0)} &gt;
+            ${formatDropBytes(MARKDOWN_RENDER_MAX_BYTES)}); showing the raw file.
+          </div>`
+        : nothing}<iframe
+        class="frame"
+        sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+        src=${grant.contentUrl}
+        title=${title}
+      ></iframe>`;
   }
 
   private renderPreview(drop: DropItem | undefined, query: typeof this.dropsController.state) {

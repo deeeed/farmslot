@@ -86,6 +86,14 @@ export function isMarkdownArtifact(drop: Pick<DropItem, 'artifact'>): boolean {
   return drop.artifact?.contentType === 'text/markdown';
 }
 
+/** The verified preview read's cap (`readVerifiedArtifactPreview`); larger drops stay raw. */
+export const MARKDOWN_RENDER_MAX_BYTES = 512 * 1024;
+
+/** A Markdown drop small enough to read and format inline; larger ones keep the raw frame. */
+export function isFormattedMarkdownDrop(drop: Pick<DropItem, 'artifact'>): boolean {
+  return isMarkdownArtifact(drop) && (drop.artifact?.byteLength ?? 0) <= MARKDOWN_RENDER_MAX_BYTES;
+}
+
 /**
  * Derive a clean, token-free shareable viewer URL for a drop artifact: the active gateway
  * grant's `viewerUrl` with its query stripped, else `/drops/<slug-or-id>`.

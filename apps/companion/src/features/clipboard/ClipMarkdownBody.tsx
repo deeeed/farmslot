@@ -12,13 +12,20 @@ type MarkdownView = 'rendered' | 'raw';
 
 export interface ClipMarkdownBodyProps {
   contentUrl: string;
+  /** The shown revision's manifest digest; other bytes are refused. */
+  sha256: string;
   authHeaders?: GatewayHttpAuthHeaders;
   onLinkPress: (href: string) => void;
 }
 
 /** A markdown drop drawn as native markdown, with a Rendered/Raw toggle. */
-export function ClipMarkdownBody({ contentUrl, authHeaders, onLinkPress }: ClipMarkdownBodyProps) {
-  const { state, retry } = useDropMarkdown(contentUrl, authHeaders);
+export function ClipMarkdownBody({
+  contentUrl,
+  sha256,
+  authHeaders,
+  onLinkPress,
+}: ClipMarkdownBodyProps) {
+  const { state, retry } = useDropMarkdown(contentUrl, sha256, authHeaders);
   const [view, setView] = useState<MarkdownView>('rendered');
 
   if (state.status === 'loading') {

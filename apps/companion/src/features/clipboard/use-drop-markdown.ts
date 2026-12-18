@@ -10,11 +10,13 @@ export type DropMarkdownState =
   | { status: 'error'; message: string };
 
 /**
- * The markdown text behind `contentUrl`. A changed URL, changed headers or unmount aborts the
- * read in flight, and only the current read may set state. `retry` reads again after an error.
+ * The markdown text of one drop revision (`contentUrl` + manifest `sha256`). A changed URL,
+ * revision or headers, or unmount, aborts the read in flight, and only the current read may set
+ * state. `retry` reads again after an error.
  */
 export function useDropMarkdown(
   contentUrl: string | undefined,
+  sha256: string,
   authHeaders: GatewayHttpAuthHeaders | undefined,
 ) {
   const [result, setResult] = useState<{ key: string; state: DropMarkdownState }>();
@@ -23,12 +25,12 @@ export function useDropMarkdown(
   const headers = useRef(authHeaders);
   headers.current = authHeaders;
   const headersKey = JSON.stringify(authHeaders ?? {});
-  const key = `${contentUrl ?? ''}\0${headersKey}\0${attempt}`;
+  const key = `${contentUrl ?? ''}\0${sha256}\0${headersKey}\0${attempt}`;
 
   useEffect(() => {
     if (!contentUrl) return;
     const abort = new AbortController();
-    fetchDropMarkdown(contentUrl, headers.current, abort.signal).then(
+    fetchDropMarkdown(contentUrl, sha256, headers.current, abort.signal).then(
       (text) => {
         if (!abort.signal.aborted) setResult({ key, state: { status: 'ready', text } });
       },
@@ -39,7 +41,7 @@ export function useDropMarkdown(
       },
     );
     return () => abort.abort();
-  }, [contentUrl, key]);
+  }, [contentUrl, key, sha256]);
 
   // A result for an earlier URL or attempt is stale: show loading until the current read settles.
   const state: DropMarkdownState = result?.key === key ? result.state : { status: 'loading' };

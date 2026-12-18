@@ -7,21 +7,21 @@ import { WebView } from 'react-native-webview';
 import { dropArtifactShortBadge, type DropItem } from '@farmslot/protocol';
 
 import { resolveDropLink } from '../../lib/clip-link';
-import type { GatewayHttpAuthHeaders } from '../../lib/gateway-http-auth';
 import { colors, fonts, radii, spacing } from '../../lib/theme';
 
 import {
+  currentDropRevision,
   dropArtifactContentUrl,
   formatArtifactBytes,
   isAllowedDropArtifactWebViewUrl,
   isMarkdownDropArtifact,
 } from './clipboard-model';
 import { ClipMarkdownBody } from './ClipMarkdownBody';
+import { useDropOpenContext, useDrops } from './use-clips';
 
 export interface ClipArtifactModalProps {
+  /** The opened drop; shown at its newest revision in the live list. */
   clip: DropItem | null;
-  gatewayUrl?: string;
-  authHeaders?: GatewayHttpAuthHeaders;
   onClose: () => void;
   onCopyLink?: (clip: DropItem) => void;
   /** Opens a link tapped inside a rendered markdown drop. */
@@ -31,15 +31,16 @@ export interface ClipArtifactModalProps {
 
 /** Fullscreen viewer: native markdown for Markdown drops, a sandboxed WebView for HTML, SVG and images. */
 export function ClipArtifactModal({
-  clip,
-  gatewayUrl,
-  authHeaders,
+  clip: opened,
   onClose,
   onCopyLink,
   onOpenLink,
   copied,
 }: ClipArtifactModalProps) {
   const insets = useSafeAreaInsets();
+  const { gatewayUrl, authHeaders } = useDropOpenContext();
+  const drops = useDrops().data?.drops;
+  const clip = opened && currentDropRevision(drops ?? [], opened);
   if (!clip?.artifact) return null;
 
   const contentUrl = dropArtifactContentUrl(gatewayUrl, clip);
@@ -99,8 +100,9 @@ export function ClipArtifactModal({
 
         {contentUrl && isMarkdownDropArtifact(clip) ? (
           <ClipMarkdownBody
-            key={contentUrl}
+            key={`${contentUrl}\0${clip.artifact.sha256}`}
             contentUrl={contentUrl}
+            sha256={clip.artifact.sha256}
             authHeaders={authHeaders}
             onLinkPress={(href) => {
               // An in-app route leaves the full-screen viewer; an external link opens over it.
