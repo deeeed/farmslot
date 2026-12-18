@@ -2639,15 +2639,30 @@ test('build-dist-atomic stamps dist/.build-meta.json with the checkout commit, a
   f.write('tsc-fails-b', '');
   await assert.rejects(f.rebuild('@fixture/b'), /@fixture\/b build failed/);
   assert.deepEqual(meta(), { ...meta(), gitSha: git('rev-parse', 'HEAD'), dirty: false });
-  // A skipped run restamps under the publish lock, and only a dist/ that still holds its inputs:
-  // one a newer build replaced meanwhile keeps that build's stamp.
-  const { restampDist } = await import(path.join(repo, 'scripts/build-meta.mjs'));
+  // A skipped run restamps under the publish lock with HEAD as it is then, and only a dist/ that
+  // still holds the checkout's inputs: an older stamp is left to a run that can vouch for it.
+  const { restampDist, writeBuildMeta } = await import(path.join(repo, 'scripts/build-meta.mjs'));
   const current = fs.readFileSync(path.join(f.dir, 'dist/.build-hash'), 'utf8').trim();
-  const runStart = { ...meta(), gitSha: 'f'.repeat(40) };
-  restampDist(f.dir, 'hash-of-older-inputs', runStart);
+  writeBuildMeta(path.join(f.dir, 'dist'), { ...meta(), gitSha: 'f'.repeat(40) });
+  restampDist(f.root, f.dir, 'hash-of-other-inputs', true);
+  assert.equal(meta().gitSha, 'f'.repeat(40), 'a dist/ another build replaced keeps its stamp');
+  restampDist(f.root, f.dir, current, false);
+  assert.equal(meta().gitSha, 'f'.repeat(40), 'inputs that moved since the run hashed them');
+  restampDist(f.root, f.dir, current, true);
   assert.equal(meta().gitSha, git('rev-parse', 'HEAD'));
-  restampDist(f.dir, current, runStart);
-  assert.equal(meta().gitSha, runStart.gitSha);
+  // Through a run: it skips a, waits on the lock while a's source changes, then leaves the stamp.
+  writeBuildMeta(path.join(f.dir, 'dist'), { ...meta(), gitSha: 'f'.repeat(40) });
+  fs.mkdirSync(path.join(f.dir, atomicModule.PUBLISH_LOCK));
+  let skippedA = false;
+  const run = atomicModule.buildDistAtomic(f.root, ['@fixture/a'], (line) => {
+    if (line.includes('not rebuilt')) skippedA = true;
+  });
+  for (let waited = 0; !skippedA && waited < 2_000; waited += 10)
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  f.write('packages/a/src/index.ts', 'export const a = 3;\n');
+  fs.rmdirSync(path.join(f.dir, atomicModule.PUBLISH_LOCK));
+  assert.deepEqual(await run, { built: [], skipped: ['@fixture/a'] });
+  assert.equal(meta().gitSha, 'f'.repeat(40));
 });
 
 test('build-dist-atomic refuses a build whose inputs changed while it compiled', async (t) => {

@@ -2,4 +2,4 @@
 - `deploy-node.sh` sets `AbandonProcessGroup` (launchd) and `KillMode=process` (systemd), ships `dist/.build-meta.json`, and warns about other nodes behind the gateway build after a deploy.
 - The node tells the gateway when its native host goes stale or finishes refreshing, and waits for capture helpers to exit before it stops.
 - A native host refresh that lands while `node.connect` is in flight still reaches the gateway.
-- A build run that skips a current `dist/` restamps its build meta under the publish lock, and never over a newer build.
+- A build run that skips a current `dist/` restamps it with HEAD read under the publish lock, and only while the checkout still holds the inputs that `dist/` was built from.

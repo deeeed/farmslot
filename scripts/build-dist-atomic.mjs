@@ -26,7 +26,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { BUILD_HASH_FILE, buildMeta, restampDist, stampDist } from './build-meta.mjs';
+import { BUILD_HASH_FILE, restampDist, stampDist } from './build-meta.mjs';
 
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -521,7 +521,6 @@ export async function buildDistAtomic(repoRoot, names, log = console.log, { forc
   const memo = new Map();
   const built = [];
   const skipped = [];
-  const meta = buildMeta(repoRoot);
   for (const level of buildLevels(buildOrder(names, byName), byName)) {
     const results = await Promise.allSettled(
       level.map(async (name) => {
@@ -530,7 +529,9 @@ export async function buildDistAtomic(repoRoot, names, log = console.log, { forc
         if (!force && distMatches(entry.dir, hash)) {
           log(`[build-dist-atomic] ${name}: dist/ is current, not rebuilt`);
           skipped.push(name);
-          return withPublishLock(entry.dir, name, () => restampDist(entry.dir, hash, meta));
+          return withPublishLock(entry.dir, name, () =>
+            restampDist(repoRoot, entry.dir, hash, inputsUnchanged(repoRoot, name, hash)),
+          );
         }
         await buildOne(repoRoot, name, entry, hash, log);
         built.push(name);

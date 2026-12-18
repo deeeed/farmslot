@@ -9,12 +9,20 @@ import path from 'node:path';
 export const BUILD_HASH_FILE = '.build-hash';
 export const BUILD_META_FILE = '.build-meta.json';
 
+const git = (repoRoot, ...args) =>
+  spawnSync('git', ['-C', repoRoot, ...args], { encoding: 'utf8' });
+
+/** The checkout's HEAD commit, or undefined outside a git checkout. */
+function headSha(repoRoot) {
+  const sha = git(repoRoot, 'rev-parse', '--verify', 'HEAD').stdout?.trim() ?? '';
+  return /^[0-9a-f]{40,64}$/.test(sha) ? sha : undefined;
+}
+
 /** { gitSha, builtAt, dirty } for a build made now in `repoRoot`, or null outside a git checkout. */
 export function buildMeta(repoRoot, now = new Date()) {
-  const git = (...args) => spawnSync('git', ['-C', repoRoot, ...args], { encoding: 'utf8' });
-  const gitSha = git('rev-parse', '--verify', 'HEAD').stdout?.trim() ?? '';
-  if (!/^[0-9a-f]{40,64}$/.test(gitSha)) return null;
-  const status = git('status', '--porcelain', '--untracked-files=no');
+  const gitSha = headSha(repoRoot);
+  if (!gitSha) return null;
+  const status = git(repoRoot, 'status', '--porcelain', '--untracked-files=no');
   return { gitSha, builtAt: now.toISOString(), dirty: status.status !== 0 || status.stdout !== '' };
 }
 
@@ -46,13 +54,17 @@ function stampedSha(distDir) {
 }
 
 /**
- * Restamp a dist/ a run skipped (a built one carries its meta from stampDist) with `meta`, taken
- * when the run started, so a deploy names the commit it ships. Run under the publish lock: a dist/
- * that no longer records `hash` was replaced by a newer build meanwhile and keeps its own stamp.
+ * Restamp a dist/ a run skipped (a built one carries its meta from stampDist) with HEAD, so a
+ * deploy names the commit it ships. Run under the publish lock, with `inputsCurrent` telling
+ * whether the checkout still hashes to `hash`: HEAD is read then, so the commit and the receipt
+ * describe the same moment, and a dist/ that no longer records `hash` was replaced meanwhile.
  */
-export function restampDist(dir, hash, meta) {
+export function restampDist(repoRoot, dir, hash, inputsCurrent) {
   const dist = path.join(dir, 'dist');
   const receipt = path.join(dist, BUILD_HASH_FILE);
-  if (!meta || !fs.existsSync(receipt) || fs.readFileSync(receipt, 'utf8').trim() !== hash) return;
-  if (stampedSha(dist) !== meta.gitSha) writeBuildMeta(dist, meta);
+  if (!inputsCurrent || !fs.existsSync(receipt)) return;
+  if (fs.readFileSync(receipt, 'utf8').trim() !== hash) return;
+  // `git status` (for dirty) only when the stamp moves: a skip-only run reads HEAD alone.
+  const head = headSha(repoRoot);
+  if (head && stampedSha(dist) !== head) writeBuildMeta(dist, buildMeta(repoRoot));
 }
