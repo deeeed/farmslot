@@ -83,14 +83,17 @@ test('status shows the PR URL and a blocked prune while repair is active', () =>
     formatPRWatchMonitor(monitor({ repairWorkspace: { ...workspace, state: 'active' } }), NOW),
   );
   assert.match(text, /url: https:\/\/github\.com\/deeeed\/farmslot\/pull\/3044/);
-  assert.match(text, /Tier B, 3\.0 MB, active repair, prune blocked/);
+  assert.match(
+    text,
+    /Tier B, 3\.0 MB, active repair, prune blocked: An active repair owns this worktree/,
+  );
   assert.match(plain(formatPRWatchMonitor(monitor(), NOW)), /repair worktree: none/);
 });
 
 test('prune reports reclaimed bytes', () => {
   assert.equal(
     formatPRWatchPrune({ monitor: monitor(), pruned: true, reclaimedBytes: 2048 }),
-    'Pruned repair worktree for deeeed/farmslot#3044 (reclaimed 2 KB).\n',
+    'Pruned repair worktree for deeeed/farmslot#3044 (reclaimed 2.0 KB).\n',
   );
   assert.equal(
     formatPRWatchPrune({ monitor: monitor(), pruned: false, reclaimedBytes: 0 }),

@@ -1,11 +1,11 @@
 import {
-  formatRepairWorktreeBytes,
   formatRepairWorktreeTtl,
   type PRMonitor,
   projectFleetPRRepairWorktrees,
   type PRStatus,
   type PRWatchPruneWorkspaceResult,
 } from '@farmslot/protocol';
+import { formatBytes } from '@farmslot/protocol/format';
 
 import { boldRed, green, red, yellow } from '../colors.js';
 
@@ -71,10 +71,10 @@ function lifecycleLabel(lifecycle: PRMonitor['lifecycle']): string {
 }
 
 function repairWorktreeLine(monitor: PRMonitor, now: number): string | undefined {
-  const entry = projectFleetPRRepairWorktrees([monitor], now).values().next().value?.entries[0];
+  const entry = projectFleetPRRepairWorktrees([monitor]).values().next().value?.entries[0];
   if (!entry) return undefined;
-  const prune = entry.canPrune ? 'prunable' : 'prune blocked';
-  return `repair worktree ${entry.workspaceId} on ${entry.machine}: Tier ${entry.tierShortLabel}, ${formatRepairWorktreeBytes(entry.diskBytes)}, ${formatRepairWorktreeTtl(entry)}, ${prune}`;
+  const prune = entry.canPrune ? 'prunable' : `prune blocked: ${entry.pruneBlockedReason}`;
+  return `repair worktree ${entry.workspaceId} on ${entry.machine}: Tier ${entry.tierShortLabel}, ${formatBytes(entry.diskBytes)}, ${formatRepairWorktreeTtl(entry, now)}, ${prune}`;
 }
 
 export function formatPRWatchList(
@@ -130,6 +130,6 @@ export function formatPRWatchMonitor(monitor: PRMonitor, now: number = Date.now(
 export function formatPRWatchPrune(result: PRWatchPruneWorkspaceResult): string {
   const { repo, number } = result.monitor.config.pr;
   return result.pruned
-    ? `Pruned repair worktree for ${repo}#${number} (reclaimed ${formatRepairWorktreeBytes(result.reclaimedBytes)}).\n`
+    ? `Pruned repair worktree for ${repo}#${number} (reclaimed ${formatBytes(result.reclaimedBytes)}).\n`
     : `No repair worktree to prune for ${repo}#${number}.\n`;
 }

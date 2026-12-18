@@ -47,16 +47,19 @@ function monitor(id: string, state: 'active' | 'idle'): PRMonitor {
 }
 
 test('host summary, entry detail and prune target match the Command Center strip', () => {
-  const host = projectFleetPRRepairWorktrees(
-    [monitor('a', 'idle'), monitor('b', 'active')],
-    NOW,
-  ).get('mini');
+  const host = projectFleetPRRepairWorktrees([monitor('a', 'idle'), monitor('b', 'active')]).get(
+    'mini',
+  );
   assert.ok(host);
   assert.equal(repairWorktreeHostSummary(host), '2 worktrees, 2.0 MB, 1 active');
   const [idle, active] = host.entries;
   assert.ok(idle && active);
-  assert.equal(repairWorktreeEntryDetail(idle), 'Tier A, idle 3m left, 1.0 MB');
-  assert.equal(repairWorktreeEntryDetail(active), 'Tier A, active repair, 1.0 MB');
+  assert.equal(repairWorktreeEntryDetail(idle, NOW), 'Tier A, idle 3m left, 1.0 MB');
+  assert.equal(
+    repairWorktreeEntryDetail(idle, NOW + 3 * 60_000),
+    'Tier A, idle TTL expired, 1.0 MB',
+  );
+  assert.equal(repairWorktreeEntryDetail(active, NOW), 'Tier A, active repair, 1.0 MB');
   assert.equal(active.canPrune, false);
   assert.deepEqual(repairWorktreePruneParams(idle), {
     id: 'a',

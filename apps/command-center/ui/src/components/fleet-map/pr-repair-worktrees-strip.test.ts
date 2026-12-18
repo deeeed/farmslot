@@ -51,16 +51,16 @@ function monitor(id: string, pr: number, state: 'active' | 'idle', workspaceId: 
 }
 
 function host(): FleetPRRepairWorktreeHost {
-  const projected = projectFleetPRRepairWorktrees(
-    [monitor('m-idle', 11, 'idle', 'ws-idle'), monitor('m-active', 12, 'active', 'ws-active')],
-    NOW,
-  ).get('macwork');
+  const projected = projectFleetPRRepairWorktrees([
+    monitor('m-idle', 11, 'idle', 'ws-idle'),
+    monitor('m-active', 12, 'active', 'ws-active'),
+  ]).get('macwork');
   assert.ok(projected);
   return projected;
 }
 
 test('strip renders nothing for hosts without materialized worktrees', () => {
-  const state = { pruning: new Set<string>(), error: '', onPrune: () => {} };
+  const state = { pruning: new Set<string>(), now: NOW, onPrune: () => {} };
   assert.equal(renderRepairWorktreesStrip(undefined, state), nothing);
   assert.equal(renderRepairWorktreesStrip({ ...host(), count: 0, entries: [] }, state), nothing);
 });
@@ -68,12 +68,24 @@ test('strip renders nothing for hosts without materialized worktrees', () => {
 test('strip lists PR deep links, tiers, TTL, disk and guards prune for active repair', () => {
   const strip = renderRepairWorktreesStrip(host(), {
     pruning: new Set(),
-    error: '',
+    now: NOW,
     onPrune: () => {},
   });
   const text = litText(strip).replace(/\s+/g, ' ');
   assert.match(text, /Ephemeral Repair Worktrees/);
   assert.match(text, /8\.0 MB retained, 1 active/);
+  assert.match(text, /farmslot#11<\/a> .*?idle 10m left/);
+  // The countdown follows the caller clock without new monitor data.
+  assert.match(
+    litText(
+      renderRepairWorktreesStrip(host(), {
+        pruning: new Set(),
+        now: NOW + 10 * 60_000,
+        onPrune: () => {},
+      }),
+    ),
+    /idle TTL expired/,
+  );
   assert.match(text, /#prs\?prScope=monitored&repo=deeeed%2Ffarmslot&pr=11&prPane=monitoring/);
   assert.match(text, /farmslot#11<\/a> .*?>A<.*?idle 10m left<.*?4\.0 MB</);
   assert.match(text, /farmslot#12<\/a> .*?>B<.*?active repair<.*?4\.0 MB</);
@@ -98,10 +110,21 @@ test('strip shows in-flight prune and gateway errors', () => {
   const text = litText(
     renderRepairWorktreesStrip(host(), {
       pruning: new Set(['ws-idle']),
-      error: 'Cannot prune repair workspace ws-idle on macwork while repair run owns it',
+      failure: { workspaceId: 'ws-idle', message: 'Monitor changed; refresh before pruning' },
+      now: NOW,
       onPrune: () => {},
     }),
   ).replace(/\s+/g, ' ');
   assert.match(text, /Pruning\.\.\./);
-  assert.match(text, /Cannot prune repair workspace ws-idle/);
+  assert.match(text, /ws-idle: Monitor changed; refresh before pruning/);
+  // A failure for a workspace this host does not hold never renders here.
+  const other = litText(
+    renderRepairWorktreesStrip(host(), {
+      pruning: new Set(),
+      failure: { workspaceId: 'ws-elsewhere', message: 'boom' },
+      now: NOW,
+      onPrune: () => {},
+    }),
+  );
+  assert.doesNotMatch(other, /boom/);
 });

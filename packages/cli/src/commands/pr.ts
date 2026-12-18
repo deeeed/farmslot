@@ -84,7 +84,7 @@ export function registerPRCommand(program: Command): void {
 }
 
 type PRWatchLifecycleVerb = 'pause' | 'resume' | 'stop';
-export const PR_WATCH_LIFECYCLE_TARGETS: Record<PRWatchLifecycleVerb, PRMonitor['lifecycle']> = {
+const PR_WATCH_LIFECYCLE_TARGETS: Record<PRWatchLifecycleVerb, PRMonitor['lifecycle']> = {
   pause: 'paused',
   resume: 'active',
   stop: 'stopped',

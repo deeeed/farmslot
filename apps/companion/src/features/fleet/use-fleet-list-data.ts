@@ -1,6 +1,13 @@
 import { useMemo, useRef } from 'react';
 
-import type { FleetStatus, MachineHealth, Run, RunListRow, SlotStatus } from '@farmslot/protocol';
+import type {
+  FleetPRRepairWorktreeHost,
+  FleetStatus,
+  MachineHealth,
+  Run,
+  RunListRow,
+  SlotStatus,
+} from '@farmslot/protocol';
 
 import { buildFleetMachineSections } from '../../lib/copilot-handoff';
 import { filterSlots, type GlobalFilters } from '../../store/filters';
@@ -14,6 +21,7 @@ import {
 export type FleetListItem =
   | { type: 'header'; title: string; count: number; machineHealth?: MachineHealth }
   | { type: 'sources'; nodeId: string }
+  | { type: 'repair-worktrees'; host: FleetPRRepairWorktreeHost }
   | {
       type: 'slot';
       slot: SlotStatus;
@@ -32,6 +40,8 @@ export interface UseFleetListDataInput {
   deferredQuery: string;
   statusFilter: FleetStatusFilter;
   showDisabled: boolean;
+  /** Retained zero-slot repair worktrees per machine (prWatch.list projection). */
+  repairWorktreeHosts: ReadonlyMap<string, FleetPRRepairWorktreeHost>;
 }
 
 function runTimestamp(run: Run | RunListRow): number {
@@ -70,9 +80,15 @@ function buildFleetListItems(params: {
   showDisabled: boolean;
   runById: ReadonlyMap<string, RunListRow>;
   runBySlot: ReadonlyMap<string, RunListRow>;
+  repairWorktreeHosts: ReadonlyMap<string, FleetPRRepairWorktreeHost>;
+  hasAnyFilter: boolean;
 }): FleetListItem[] {
   const { sections, disabledSlots, hasSearchQuery, showDisabled, runById, runBySlot } = params;
   const toRow = (slot: SlotStatus) => buildSlotRow(slot, runById, runBySlot);
+  const repairRow = (machine: string): FleetListItem[] => {
+    const host = params.repairWorktreeHosts.get(machine);
+    return host ? [{ type: 'repair-worktrees', host }] : [];
+  };
   const rows: FleetListItem[] = sections.flatMap((section) => [
     {
       type: 'header' as const,
@@ -80,9 +96,18 @@ function buildFleetListItems(params: {
       count: section.data.length,
       machineHealth: section.machineHealth,
     },
+    ...repairRow(section.title),
     { type: 'sources' as const, nodeId: section.title },
     ...section.data.map(toRow),
   ]);
+  // A host can retain repair worktrees with no slots; an unfiltered Fleet still lists it.
+  if (!params.hasAnyFilter) {
+    const shown = new Set(sections.map((section) => section.title));
+    for (const machine of [...params.repairWorktreeHosts.keys()].sort()) {
+      if (shown.has(machine)) continue;
+      rows.push({ type: 'header', title: machine, count: 0 }, ...repairRow(machine));
+    }
+  }
   if (!hasSearchQuery && disabledSlots.length > 0) {
     rows.push({
       type: 'disabled-toggle',
@@ -114,6 +139,7 @@ export function useFleetListData(input: UseFleetListDataInput) {
     deferredQuery: listQuery,
     statusFilter: listStatusFilter,
     showDisabled: listShowDisabled,
+    repairWorktreeHosts: listRepairWorktreeHosts,
   } = focusedInputsRef.current;
 
   const scopedSlots = useMemo(
@@ -165,10 +191,14 @@ export function useFleetListData(input: UseFleetListDataInput) {
         showDisabled: listShowDisabled,
         runById,
         runBySlot,
+        repairWorktreeHosts: listRepairWorktreeHosts,
+        hasAnyFilter,
       }),
     [
       fleetFilterResult.disabledSlots,
+      hasAnyFilter,
       hasSearchQuery,
+      listRepairWorktreeHosts,
       listShowDisabled,
       runById,
       runBySlot,

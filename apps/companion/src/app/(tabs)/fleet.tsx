@@ -276,6 +276,7 @@ function FleetScreen() {
   const deferredQuery = useDeferredValue(query);
   const [statusFilter, setStatusFilter] = useState<FleetStatusFilter>('all');
   const [showDisabled, setShowDisabled] = useState(false);
+  const repairWorktrees = useFleetRepairWorktrees();
 
   const {
     fleet,
@@ -295,6 +296,7 @@ function FleetScreen() {
     deferredQuery,
     statusFilter,
     showDisabled,
+    repairWorktreeHosts: repairWorktrees.hosts,
   });
   // The gateway marks a snapshot stale after its freshness threshold; a restart or one slow
   // check is routine, so only staleness that persists past the shared grace is shown.
@@ -363,26 +365,26 @@ function FleetScreen() {
     setShowDisabled((value) => !value);
   }, []);
 
-  const repairWorktrees = useFleetRepairWorktrees();
-
   const renderItem = useCallback(
     ({ item }: { item: FleetListItem }) => {
       if (item.type === 'header') {
         return (
-          <>
-            <FleetMachineHeader
-              title={item.title}
-              count={item.count}
-              machineHealth={item.machineHealth}
-              onAskCopilot={openMachineCopilot}
-            />
-            <FleetRepairWorktrees
-              host={repairWorktrees.hosts.get(item.title)}
-              pruning={repairWorktrees.pruning}
-              error={repairWorktrees.error}
-              onPrune={repairWorktrees.prune}
-            />
-          </>
+          <FleetMachineHeader
+            title={item.title}
+            count={item.count}
+            machineHealth={item.machineHealth}
+            onAskCopilot={openMachineCopilot}
+          />
+        );
+      }
+      if (item.type === 'repair-worktrees') {
+        return (
+          <FleetRepairWorktrees
+            host={item.host}
+            pruning={repairWorktrees.pruning}
+            {...(repairWorktrees.failure ? { failure: repairWorktrees.failure } : {})}
+            onPrune={repairWorktrees.prune}
+          />
         );
       }
       if (item.type === 'sources') return <NodeSourceStatusDisclosure nodeId={item.nodeId} />;
@@ -481,9 +483,11 @@ function FleetScreen() {
                   ? `header:${item.title}`
                   : item.type === 'sources'
                     ? `sources:${item.nodeId}`
-                    : item.type === 'disabled-toggle'
-                      ? 'disabled-toggle'
-                      : `slot:${item.slot.slot}`
+                    : item.type === 'repair-worktrees'
+                      ? `repair-worktrees:${item.host.machine}`
+                      : item.type === 'disabled-toggle'
+                        ? 'disabled-toggle'
+                        : `slot:${item.slot.slot}`
               }
               renderItem={renderItem}
               stickyHeaderIndices={stickyHeaderIndices}

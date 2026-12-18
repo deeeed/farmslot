@@ -1,36 +1,57 @@
 import { useRouter } from 'expo-router';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import type { FleetPRRepairWorktreeEntry, FleetPRRepairWorktreeHost } from '@farmslot/protocol';
+import {
+  type FleetPRRepairWorktreeEntry,
+  type FleetPRRepairWorktreeHost,
+  hasRepairWorktreeCountdown,
+} from '@farmslot/protocol';
 
+import { useViewToggle } from '../../components/view-state';
 import { colors, fonts, spacing, tabularNums } from '../../lib/theme';
 
 import {
   repairWorktreeEntryDetail,
   repairWorktreeHostSummary,
 } from './fleet-repair-worktrees-model';
+import type { RepairWorktreePruneFailure } from './use-fleet-repair-worktrees';
 
 function pruneLabel(entry: FleetPRRepairWorktreeEntry, busy: boolean): string {
   if (busy) return 'Pruning...';
   return entry.canPrune ? 'Prune' : entry.ttlState === 'pruning' ? 'Pruning' : 'In use';
 }
 
-/** Host-level ephemeral repair worktrees under a Fleet machine header; hidden at 0. */
+/** Local clock for idle TTL countdowns; ticks only while a countdown is on screen. */
+function useCountdownClock(active: boolean): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!active) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, [active]);
+  return now;
+}
+
+/** Host-level ephemeral repair worktrees, its own non-sticky Fleet row; hidden at 0. */
 export function FleetRepairWorktrees({
   host,
   pruning,
-  error,
+  failure,
   onPrune,
 }: {
-  host?: FleetPRRepairWorktreeHost;
+  host: FleetPRRepairWorktreeHost;
   pruning: ReadonlySet<string>;
-  error: string;
+  failure?: RepairWorktreePruneFailure;
   onPrune: (entry: FleetPRRepairWorktreeEntry) => void;
 }) {
   const router = useRouter();
-  const [expanded, setExpanded] = useState(false);
-  if (!host?.count) return null;
+  // Same `panels` id as the Command Center host strip, so expansion survives reloads.
+  const [expanded, setExpanded] = useViewToggle(`repair-worktrees:${host.machine}`);
+  const now = useCountdownClock(expanded && hasRepairWorktreeCountdown(host.entries));
+  const hostFailure = failure?.machine === host.machine ? failure : undefined;
+  if (!host.count) return null;
   return (
     <View style={styles.strip} testID="fleet-repair-worktrees">
       <Pressable
@@ -38,7 +59,7 @@ export function FleetRepairWorktrees({
         accessibilityRole="button"
         accessibilityState={{ expanded }}
         style={styles.summaryRow}
-        onPress={() => setExpanded((value) => !value)}
+        onPress={() => setExpanded(!expanded)}
       >
         <Text style={styles.title}>Ephemeral Repair Worktrees</Text>
         <Text style={styles.summary}>{repairWorktreeHostSummary(host)}</Text>
@@ -62,7 +83,11 @@ export function FleetRepairWorktrees({
                   <Text style={styles.prRef} numberOfLines={1}>
                     {entry.prRef}
                   </Text>
-                  <Text style={styles.detail}>{repairWorktreeEntryDetail(entry)}</Text>
+                  <Text style={styles.detail}>
+                    {entry.canPrune
+                      ? repairWorktreeEntryDetail(entry, now)
+                      : `${repairWorktreeEntryDetail(entry, now)}. ${entry.pruneBlockedReason}`}
+                  </Text>
                 </Pressable>
                 <Pressable
                   testID="fleet-repair-worktree-prune"
@@ -80,7 +105,11 @@ export function FleetRepairWorktrees({
             );
           })
         : null}
-      {error ? <Text style={styles.error}>{error}</Text> : null}
+      {hostFailure ? (
+        <Text style={styles.error}>
+          {hostFailure.workspaceId}: {hostFailure.message}
+        </Text>
+      ) : null}
     </View>
   );
 }

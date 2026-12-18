@@ -3,7 +3,6 @@ import { customElement, state } from 'lit/decorators.js';
 
 import {
   Events,
-  type FleetPRRepairWorktreeHost,
   type FleetStatusResult,
   type FleetThumbnailsUpdatedPayload,
   type MachineHealth,
@@ -22,9 +21,7 @@ import {
   type PressureAdmissionControlState,
   type PressureAdmissionGetResult,
   type PressureAdmissionSetEnabledResult,
-  projectFleetPRRepairWorktrees,
   type ProviderAccountsSnapshotResult,
-  type PRWatchListResult,
   type ResourceCleanupResult,
   type ResourceListResult,
   type ResourcePressureCleanupCandidate,
@@ -90,6 +87,8 @@ import {
   pruneFleetSelection,
   setFleetSelection,
 } from './fleet-release-scope.js';
+import { withRepairWorktreeHosts } from './fleet-repair-worktree-groups.js';
+import { FleetRepairWorktreeSource } from './fleet-repair-worktree-source.js';
 import { fleetSeatsQuery } from './fleet-seats-query.js';
 import { renderFleetSkeleton } from './fleet-skeleton.js';
 import {
@@ -201,13 +200,7 @@ export class FleetCanvas extends LitElement {
   /** Runner seats of the fleet's machines, named so that slot changes do not reread them. */
   private readonly providerAccountsQuery =
     new ResourceQueryController<ProviderAccountsSnapshotResult>(this);
-  /** prWatch.list, kept current by prWatch.updated; feeds host-card repair worktree strips. */
-  private readonly prWatchQuery = new ResourceQueryController<PRWatchListResult>(this);
-  private repairWorktreeMemo?: {
-    monitors: PRWatchListResult['monitors'];
-    minute: number;
-    hosts: Map<string, FleetPRRepairWorktreeHost>;
-  };
+  private readonly repairWorktrees = new FleetRepairWorktreeSource(this);
   private readonly nodeQuery = new ResourceQueryController<NodesListResult>(this, (result) => {
     const nodes = result.data?.nodes ?? [];
     const changed = nodes.some((node) => this.nodeInfo.get(node.machine)?.pid !== node.pid);
@@ -221,7 +214,6 @@ export class FleetCanvas extends LitElement {
 
   connectedCallback() {
     super.connectedCallback();
-    this.prWatchQuery.setQuery(resourceQuery<PRWatchListResult>(Methods.PR_WATCH_LIST));
     this.syncState(getState());
     this.unsub = subscribe((s) => this.syncState(s));
 
@@ -954,19 +946,9 @@ export class FleetCanvas extends LitElement {
     );
   }
 
-  /** Per-host repair worktrees, recomputed on new monitor data or once a minute for TTLs. */
-  private get repairWorktreeHosts(): Map<string, FleetPRRepairWorktreeHost> | undefined {
-    const monitors = this.prWatchQuery.belongsToWorkspace
-      ? this.prWatchQuery.state.data?.monitors
-      : undefined;
-    if (!monitors?.length) return undefined;
-    const now = Date.now();
-    const minute = Math.floor(now / 60_000);
-    const memo = this.repairWorktreeMemo;
-    if (memo?.monitors === monitors && memo.minute === minute) return memo.hosts;
-    const hosts = projectFleetPRRepairWorktrees(monitors, now);
-    this.repairWorktreeMemo = { monitors, minute, hosts };
-    return hosts;
+  protected willUpdate(): void {
+    // Host-card strips exist only in machine grouping; other groupings release the list read.
+    this.repairWorktrees.observe(this.groupBy === 'machine');
   }
 
   private get groups(): Array<{ key: string; slots: SlotStatus[] }> {
@@ -1452,13 +1434,20 @@ export class FleetCanvas extends LitElement {
     if (this.hydrating && this.slots.length === 0) {
       return renderFleetSkeleton('', undefined, this.viewMode);
     }
-    if (this.groups.length === 0) {
+    const repairWorktrees = this.groupBy === 'machine' ? this.repairWorktrees.hosts : undefined;
+    const groups = repairWorktrees
+      ? withRepairWorktreeHosts(this.groups, repairWorktrees, {
+          slotFiltered:
+            this.statusFilter !== 'all' || Boolean(this.search) || this.filterProjects.length > 0,
+          machines: this.filterMachines,
+        })
+      : this.groups;
+    if (groups.length === 0) {
       return html`<div class="empty">
         No slots${this.slots.length === 0 ? ' — waiting for fleet data' : ' match filters'}
       </div>`;
     }
-    const repairWorktrees = this.groupBy === 'machine' ? this.repairWorktreeHosts : undefined;
-    return this.groups.map(
+    return groups.map(
       (g) => html`
         <machine-group
           .machine=${g.key}

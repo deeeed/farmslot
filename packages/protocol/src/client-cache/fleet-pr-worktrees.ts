@@ -2,8 +2,8 @@ import type { PRMonitor, PRRepairWorkspaceSnapshot } from '../contracts/pr-monit
 
 import { buildMonitoredPRRouteHash, prMonitorZeroSlotSummary } from './execution-plan-view.js';
 
-/** Idle countdown state of one materialized `.pr-repair-workspaces` checkout. */
-export type FleetPRRepairWorktreeTtlState = 'active' | 'idle' | 'expired' | 'pruning';
+/** Lifecycle of one materialized `.pr-repair-workspaces` checkout. */
+export type FleetPRRepairWorktreeTtlState = 'active' | 'idle' | 'pruning';
 
 export interface FleetPRRepairWorktreeEntry {
   monitorId: string;
@@ -13,11 +13,9 @@ export interface FleetPRRepairWorktreeEntry {
   tier: PRRepairWorkspaceSnapshot['tier'];
   tierShortLabel: 'A' | 'B';
   ttlState: FleetPRRepairWorktreeTtlState;
-  /** Milliseconds until the idle TTL prunes the checkout; only set while idle. */
-  idleRemainingMs?: number;
+  /** Idle TTL deadline; clients render the countdown against their own clock. */
   idleExpiresAt?: string;
   diskBytes: number;
-  footprintLabel: string;
   host: string;
   repo: string;
   prNumber: number;
@@ -26,6 +24,8 @@ export interface FleetPRRepairWorktreeEntry {
   prsRouteHash: string;
   activeRepairRunId?: string;
   canPrune: boolean;
+  /** Why Prune is unavailable, matching the gateway's ownership guard. */
+  pruneBlockedReason?: string;
 }
 
 export interface FleetPRRepairWorktreeHost {
@@ -37,19 +37,32 @@ export interface FleetPRRepairWorktreeHost {
   entries: FleetPRRepairWorktreeEntry[];
 }
 
-function ttlState(
+/**
+ * Mirrors the gateway prune guard (`findActiveRepairOwnership`): a running or
+ * queued repair bound to this workspace, or not yet bound to any, owns it even
+ * before a run id exists.
+ */
+function owningRepair(monitor: PRMonitor, workspaceId: string) {
+  return (monitor.repairs ?? []).find(
+    (repair) =>
+      (repair.state === 'running' || repair.state === 'queued') &&
+      (!repair.workspaceId || repair.workspaceId === workspaceId),
+  );
+}
+
+function pruneBlockedReason(
+  monitor: PRMonitor,
   ws: PRRepairWorkspaceSnapshot,
-  hasActiveRepair: boolean,
-  now: number,
-): Pick<FleetPRRepairWorktreeEntry, 'ttlState' | 'idleRemainingMs'> {
-  if (ws.state === 'pruning') return { ttlState: 'pruning' };
-  if (hasActiveRepair || ws.state === 'active') return { ttlState: 'active' };
-  const expiresAt = ws.idleExpiresAt ? Date.parse(ws.idleExpiresAt) : Number.NaN;
-  if (!Number.isFinite(expiresAt)) return { ttlState: 'idle' };
-  const remaining = expiresAt - now;
-  return remaining > 0
-    ? { ttlState: 'idle', idleRemainingMs: remaining }
-    : { ttlState: 'expired', idleRemainingMs: 0 };
+  summaryCanPrune: boolean,
+): string | undefined {
+  if (ws.state === 'pruning') return 'Prune already in progress';
+  const repair = owningRepair(monitor, ws.workspaceId);
+  if (repair)
+    return repair.runId
+      ? `Repair run ${repair.runId} (${repair.state}) owns this worktree`
+      : `Repair ${repair.id} (${repair.state}) owns this worktree`;
+  if (ws.state === 'active' || !summaryCanPrune) return 'An active repair owns this worktree';
+  return undefined;
 }
 
 /**
@@ -59,7 +72,6 @@ function ttlState(
  */
 export function projectFleetPRRepairWorktrees(
   monitors: readonly PRMonitor[],
-  now: number = Date.now(),
 ): Map<string, FleetPRRepairWorktreeHost> {
   const hosts = new Map<string, FleetPRRepairWorktreeHost>();
   for (const monitor of monitors) {
@@ -68,6 +80,13 @@ export function projectFleetPRRepairWorktrees(
     const summary = prMonitorZeroSlotSummary(monitor);
     if (!summary.hasMaterializedWorkspace) continue;
     const { host, repo, number: prNumber } = monitor.config.pr;
+    const blocked = pruneBlockedReason(monitor, ws, summary.canPrune);
+    const ttlState: FleetPRRepairWorktreeTtlState =
+      ws.state === 'pruning'
+        ? 'pruning'
+        : summary.hasActiveRepair || ws.state === 'active'
+          ? 'active'
+          : 'idle';
     const entry: FleetPRRepairWorktreeEntry = {
       monitorId: monitor.id,
       monitorRevision: monitor.revision,
@@ -75,10 +94,9 @@ export function projectFleetPRRepairWorktrees(
       machine: ws.machine,
       tier: ws.tier,
       tierShortLabel: ws.tier === 'tier-b' ? 'B' : 'A',
-      ...ttlState(ws, summary.hasActiveRepair, now),
+      ttlState,
       ...(ws.idleExpiresAt ? { idleExpiresAt: ws.idleExpiresAt } : {}),
       diskBytes: summary.workspaceBytes,
-      footprintLabel: summary.workspaceFootprintLabel,
       host,
       repo,
       prNumber,
@@ -86,7 +104,8 @@ export function projectFleetPRRepairWorktrees(
       prUrl: `https://${host}/${repo}/pull/${prNumber}`,
       prsRouteHash: buildMonitoredPRRouteHash(monitor),
       ...(summary.activeRepairRunId ? { activeRepairRunId: summary.activeRepairRunId } : {}),
-      canPrune: summary.canPrune,
+      canPrune: !blocked,
+      ...(blocked ? { pruneBlockedReason: blocked } : {}),
     };
     let group = hosts.get(ws.machine);
     if (!group) {
@@ -104,7 +123,7 @@ export function projectFleetPRRepairWorktrees(
     group.count += 1;
     group.diskBytes += entry.diskBytes;
     if (entry.ttlState === 'active') group.activeCount += 1;
-    else if (entry.ttlState !== 'pruning') group.idleCount += 1;
+    else if (entry.ttlState === 'idle') group.idleCount += 1;
   }
   for (const group of hosts.values())
     group.entries.sort(
@@ -113,26 +132,25 @@ export function projectFleetPRRepairWorktrees(
   return hosts;
 }
 
-/** Compact byte label shared by host strips (`0 B`, `512 KB`, `1.5 MB`, `2.0 GB`). */
-export function formatRepairWorktreeBytes(bytes: number): string {
-  if (bytes <= 0) return '0 B';
-  const kb = 1024;
-  const mb = kb * 1024;
-  const gb = mb * 1024;
-  if (bytes >= gb) return `${(bytes / gb).toFixed(1)} GB`;
-  if (bytes >= mb) return `${(bytes / mb).toFixed(1)} MB`;
-  return `${Math.max(1, Math.round(bytes / kb))} KB`;
+/** True while any idle entry still counts down, so a client clock tick changes its label. */
+export function hasRepairWorktreeCountdown(
+  entries: readonly Pick<FleetPRRepairWorktreeEntry, 'ttlState' | 'idleExpiresAt'>[],
+): boolean {
+  return entries.some((entry) => entry.ttlState === 'idle' && entry.idleExpiresAt !== undefined);
 }
 
-/** Human TTL label: `active repair`, `pruning`, `idle 12m left`, `idle TTL expired`. */
+/** TTL label at `now`: `active repair`, `pruning`, `idle 12m left`, `idle TTL expired`. */
 export function formatRepairWorktreeTtl(
-  entry: Pick<FleetPRRepairWorktreeEntry, 'ttlState' | 'idleRemainingMs'>,
+  entry: Pick<FleetPRRepairWorktreeEntry, 'ttlState' | 'idleExpiresAt'>,
+  now: number,
 ): string {
   if (entry.ttlState === 'active') return 'active repair';
   if (entry.ttlState === 'pruning') return 'pruning';
-  if (entry.ttlState === 'expired') return 'idle TTL expired';
-  if (entry.idleRemainingMs === undefined) return 'idle';
-  const minutes = Math.ceil(entry.idleRemainingMs / 60_000);
+  const expiresAt = entry.idleExpiresAt ? Date.parse(entry.idleExpiresAt) : Number.NaN;
+  if (!Number.isFinite(expiresAt)) return 'idle';
+  const remaining = expiresAt - now;
+  if (remaining <= 0) return 'idle TTL expired';
+  const minutes = Math.ceil(remaining / 60_000);
   return minutes >= 60
     ? `idle ${Math.floor(minutes / 60)}h ${minutes % 60}m left`
     : `idle ${minutes}m left`;

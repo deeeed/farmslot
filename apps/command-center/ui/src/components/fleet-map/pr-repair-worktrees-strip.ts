@@ -4,6 +4,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 import {
   type FleetPRRepairWorktreeEntry,
   type FleetPRRepairWorktreeHost,
+  hasRepairWorktreeCountdown,
   Methods,
   type PRWatchPruneWorkspaceResult,
 } from '@farmslot/protocol';
@@ -23,7 +24,10 @@ import { renderRepairWorktreesStrip } from './pr-repair-worktrees-strip-view.js'
 export class PRRepairWorktreesStrip extends LitElement {
   @property({ attribute: false }) host?: FleetPRRepairWorktreeHost;
   @state() private pruning: ReadonlySet<string> = new Set();
-  @state() private error = '';
+  @state() private failure?: { workspaceId: string; message: string };
+  /** Local clock for idle TTL countdowns; ticks only while an idle deadline is shown. */
+  @state() private now = Date.now();
+  private clock?: ReturnType<typeof setInterval>;
 
   static styles = css`
     :host {
@@ -109,7 +113,7 @@ export class PRRepairWorktreesStrip extends LitElement {
     const owner = getResourceWorkspaceKey();
     const epoch = gateway.connectionEpoch;
     this.pruning = new Set([...this.pruning, entry.workspaceId]);
-    this.error = '';
+    this.failure = undefined;
     try {
       await gateway.request<PRWatchPruneWorkspaceResult>(
         Methods.PR_WATCH_PRUNE_WORKSPACE,
@@ -124,7 +128,10 @@ export class PRRepairWorktreesStrip extends LitElement {
     } catch (error) {
       // The gateway rejects stale revisions and active-repair ownership; show its reason.
       if (owner === getResourceWorkspaceKey() && epoch === gateway.connectionEpoch)
-        this.error = error instanceof Error ? error.message : String(error);
+        this.failure = {
+          workspaceId: entry.workspaceId,
+          message: error instanceof Error ? error.message : String(error),
+        };
     } finally {
       const next = new Set(this.pruning);
       next.delete(entry.workspaceId);
@@ -132,10 +139,33 @@ export class PRRepairWorktreesStrip extends LitElement {
     }
   }
 
+  protected updated(): void {
+    const ticking = hasRepairWorktreeCountdown(this.host?.entries ?? []);
+    if (ticking && !this.clock) this.clock = setInterval(() => (this.now = Date.now()), 30_000);
+    else if (!ticking) this.stopClock();
+  }
+
+  connectedCallback(): void {
+    super.connectedCallback();
+    // A re-attached strip refreshes its clock; updated() then restarts the ticker.
+    this.now = Date.now();
+  }
+
+  disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.stopClock();
+  }
+
+  private stopClock(): void {
+    clearInterval(this.clock);
+    this.clock = undefined;
+  }
+
   render() {
     return renderRepairWorktreesStrip(this.host, {
       pruning: this.pruning,
-      error: this.error,
+      ...(this.failure ? { failure: this.failure } : {}),
+      now: this.now,
       onPrune: (entry) => void this.prune(entry),
     });
   }

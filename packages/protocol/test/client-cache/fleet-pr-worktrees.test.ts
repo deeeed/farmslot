@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  formatRepairWorktreeBytes,
   formatRepairWorktreeTtl,
+  hasRepairWorktreeCountdown,
   projectFleetPRRepairWorktrees,
 } from '../../src/client-cache/fleet-pr-worktrees.js';
 import type {
@@ -81,25 +81,18 @@ function monitor(
 }
 
 test('groups materialized repair worktrees by host with totals and TTL state', () => {
-  const hosts = projectFleetPRRepairWorktrees(
-    [
-      monitor('m-idle', 12, workspace({ workspaceId: 'ws-idle' })),
-      monitor(
-        'm-active',
-        7,
-        workspace({ workspaceId: 'ws-active', state: 'active', tier: 'tier-b', diskBytes: 5 * MB }),
-        [repair({ workspaceId: 'ws-active' })],
-      ),
-      monitor(
-        'm-mini',
-        30,
-        workspace({ workspaceId: 'ws-mini', machine: 'mini', diskBytes: 2048 }),
-      ),
-      monitor('m-none', 40),
-      monitor('m-pruned', 41, workspace({ workspaceId: 'ws-pruned', state: 'pruned' })),
-    ],
-    NOW,
-  );
+  const hosts = projectFleetPRRepairWorktrees([
+    monitor('m-idle', 12, workspace({ workspaceId: 'ws-idle' })),
+    monitor(
+      'm-active',
+      7,
+      workspace({ workspaceId: 'ws-active', state: 'active', tier: 'tier-b', diskBytes: 5 * MB }),
+      [repair({ workspaceId: 'ws-active' })],
+    ),
+    monitor('m-mini', 30, workspace({ workspaceId: 'ws-mini', machine: 'mini', diskBytes: 2048 })),
+    monitor('m-none', 40),
+    monitor('m-pruned', 41, workspace({ workspaceId: 'ws-pruned', state: 'pruned' })),
+  ]);
   assert.deepEqual([...hosts.keys()].sort(), ['macwork', 'mini']);
   const macwork = hosts.get('macwork');
   assert.ok(macwork);
@@ -115,66 +108,59 @@ test('groups materialized repair worktrees by host with totals and TTL state', (
     ],
   );
   const [idle, active] = macwork.entries;
-  assert.equal(idle?.idleRemainingMs, 12 * 60_000);
+  assert.equal(idle?.pruneBlockedReason, undefined);
   assert.equal(idle?.prUrl, 'https://github.com/deeeed/farmslot/pull/12');
   assert.equal(
     idle?.prsRouteHash,
     '#prs?prScope=monitored&repo=deeeed%2Ffarmslot&pr=12&prPane=monitoring',
   );
   assert.equal(active?.activeRepairRunId, 'run-repair-1');
+  assert.equal(active?.pruneBlockedReason, 'Repair run run-repair-1 (running) owns this worktree');
   assert.equal(hosts.get('mini')?.diskBytes, 2048);
 });
 
-test('guards prune while an active repair run owns an idle-looking workspace', () => {
-  const hosts = projectFleetPRRepairWorktrees(
-    [monitor('m', 5, workspace({}), [repair({ state: 'queued' })])],
-    NOW,
-  );
-  const entry = hosts.get('macwork')?.entries[0];
-  assert.equal(entry?.canPrune, false);
+test('guards prune while a queued repair without a run id owns an idle workspace', () => {
+  const { runId: _runId, ...queued } = repair({ state: 'queued' });
+  const entry = projectFleetPRRepairWorktrees([monitor('m', 5, workspace({}), [queued])]).get(
+    'macwork',
+  )?.entries[0];
   assert.equal(entry?.ttlState, 'idle');
+  assert.equal(entry?.canPrune, false);
+  assert.equal(entry?.pruneBlockedReason, 'Repair r-1 (queued) owns this worktree');
+  // A queued repair bound to another workspace does not own this one.
+  const other = projectFleetPRRepairWorktrees([
+    monitor('m', 5, workspace({}), [{ ...queued, workspaceId: 'ws-other' }]),
+  ]).get('macwork')?.entries[0];
+  assert.equal(other?.canPrune, true);
 });
 
-test('marks expired and pruning workspaces without counting pruning as idle', () => {
-  const hosts = projectFleetPRRepairWorktrees(
-    [
-      monitor(
-        'm-exp',
-        1,
-        workspace({ workspaceId: 'a', idleExpiresAt: '2026-12-18T11:59:00.000Z' }),
-      ),
-      monitor('m-pruning', 2, workspace({ workspaceId: 'b', state: 'pruning' })),
-    ],
-    NOW,
-  );
-  const group = hosts.get('macwork');
+test('pruning workspaces are neither idle nor prunable', () => {
+  const group = projectFleetPRRepairWorktrees([
+    monitor('m-idle', 1, workspace({ workspaceId: 'a' })),
+    monitor('m-pruning', 2, workspace({ workspaceId: 'b', state: 'pruning' })),
+  ]).get('macwork');
   assert.deepEqual(
-    group?.entries.map((e) => [e.ttlState, e.canPrune]),
+    group?.entries.map((e) => [e.ttlState, e.canPrune, e.pruneBlockedReason]),
     [
-      ['expired', true],
-      ['pruning', false],
+      ['idle', true, undefined],
+      ['pruning', false, 'Prune already in progress'],
     ],
   );
   assert.equal(group?.idleCount, 1);
   assert.equal(group?.activeCount, 0);
 });
 
-test('formats byte and TTL labels', () => {
-  assert.equal(formatRepairWorktreeBytes(0), '0 B');
-  assert.equal(formatRepairWorktreeBytes(2048), '2 KB');
-  assert.equal(formatRepairWorktreeBytes(15 * MB), '15.0 MB');
-  assert.equal(formatRepairWorktreeBytes(3 * 1024 * MB), '3.0 GB');
-  assert.equal(formatRepairWorktreeTtl({ ttlState: 'active' }), 'active repair');
+test('TTL label counts down against the caller clock', () => {
+  const idle = { ttlState: 'idle' as const, idleExpiresAt: '2026-12-18T12:12:00.000Z' };
+  assert.equal(formatRepairWorktreeTtl(idle, NOW), 'idle 12m left');
+  assert.equal(formatRepairWorktreeTtl(idle, NOW + 11 * 60_000 + 1), 'idle 1m left');
+  assert.equal(formatRepairWorktreeTtl(idle, NOW + 12 * 60_000), 'idle TTL expired');
   assert.equal(
-    formatRepairWorktreeTtl({ ttlState: 'idle', idleRemainingMs: 61_000 }),
-    'idle 2m left',
-  );
-  assert.equal(
-    formatRepairWorktreeTtl({ ttlState: 'idle', idleRemainingMs: 90 * 60_000 }),
+    formatRepairWorktreeTtl({ ...idle, idleExpiresAt: '2026-12-18T13:30:00.000Z' }, NOW),
     'idle 1h 30m left',
   );
-  assert.equal(
-    formatRepairWorktreeTtl({ ttlState: 'expired', idleRemainingMs: 0 }),
-    'idle TTL expired',
-  );
+  assert.equal(formatRepairWorktreeTtl({ ttlState: 'idle' }, NOW), 'idle');
+  assert.equal(formatRepairWorktreeTtl({ ttlState: 'active' }, NOW), 'active repair');
+  assert.equal(hasRepairWorktreeCountdown([idle]), true);
+  assert.equal(hasRepairWorktreeCountdown([{ ttlState: 'active' }, { ttlState: 'idle' }]), false);
 });
