@@ -30,7 +30,7 @@ import type {
   TaskProgressResult,
   TaskProgressStructured,
 } from '@farmslot/protocol';
-import { DEFAULT_STANDALONE_APPROVAL_MODE } from '@farmslot/protocol';
+import { DEFAULT_STANDALONE_APPROVAL_MODE, LIVE_PLAN_PANEL_FIELD } from '@farmslot/protocol';
 import {
   NATIVE_FOLLOW_LATEST,
   type NativeContextFillMetrics,
@@ -51,7 +51,9 @@ import { getResourceCache, getResourceWorkspaceAccess } from '../../../resource-
 import { getState } from '../../../state.js';
 import { loadPersistedCardReceipts } from '../../../utils/native-session-card-receipts.js';
 import { getQuickAskConfig } from '../../../utils/quick-asks.js';
+import { ToolbarRevealController } from '../../../utils/toolbar-actions.js';
 import type { ComposerDelivery, ComposerShortcut } from '../../../utils/ui-preferences-storage.js';
+import { browserViewState } from '../../../utils/view-state.js';
 import { DiffTestFilterController } from '../../shared/diff-test-filter-controller.js';
 import { ResourceQueryController } from '../../shared/resource-query-controller.js';
 import type { UnifiedLauncherMode } from '../../shared/unified-session-launcher-model.js';
@@ -70,6 +72,7 @@ import type { NativeSessionApi } from '../native-workspace.js';
 import { VoiceDictationController } from '../voice-dictation-controller.js';
 
 import type { ManualSlotClosePromptState } from './native-session-manual-slot-close.js';
+import { readSavedChatWorkspaceSplit } from './native-session-split.js';
 import type {
   ApprovalAcknowledgement,
   ArtifactsCacheEntry,
@@ -162,6 +165,18 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() catalogError = '';
   @state() catalogErrorCode?: string;
   @state() workspace = false;
+  @state() workspaceSplitRatio = readSavedChatWorkspaceSplit();
+  @state() workspaceExpanded = false;
+  @state() workspaceSplitDragging = false;
+  /** Controls hidden by Interface & Toolbar that ✦ Quick Actions or ⌘K revealed for this view. */
+  readonly toolbarReveal = new ToolbarRevealController(
+    this,
+    (control) => {
+      if (control === 'workspace') this.workspace = true;
+      if (control === 'livePlan') browserViewState.set(LIVE_PLAN_PANEL_FIELD, 'open');
+    },
+    () => this.navigationRoute === 'native',
+  );
   @state() fullscreen = false;
   @state() responseAttempts = new Set<string>();
   @state() invalidDelivery = false;

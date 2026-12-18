@@ -93,6 +93,10 @@ export interface AppShellHost {
   whatsNewOpen: boolean;
   commandPaletteOpen: boolean;
   copilotOverlayOpen: boolean;
+  /** `✦` Quick Actions launcher menu. */
+  quickActionsOpen: boolean;
+  /** Co-Pilot drawer conversation: `primary` or a `sidekick:<node>:<session>` key. */
+  copilotDrawerTarget: string;
   copilotOverlayIncludeContext: boolean;
   copilotOverlayCopyState: 'idle' | 'copied' | 'failed';
   copilotOverlayCopyTimer?: ReturnType<typeof setTimeout>;

@@ -24,6 +24,7 @@ import {
 } from '../../../resource-cache.js';
 import { getState } from '../../../state.js';
 import { resolveNativeEditorHost } from '../../../utils/editor-links.js';
+import { readChatToolbarControls } from '../../../utils/ui-density.js';
 import { isSupersededRead } from '../../shared/resource-query-controller.js';
 import { renderNativeRunProgressStrip } from '../native-run-progress-model.js';
 import { renderSessionCostDetail } from '../native-session-cost-ui.js';
@@ -36,6 +37,7 @@ import { headerSessionSwitcher } from '../native-session-switcher.js';
 import { nativeWorkerViewPin } from '../native-worker-target.js';
 import { workspaceRefreshToken } from '../native-workspace/workspace-cache.js';
 
+import { renderChatWorkspaceDivider, workspaceExpandListener } from './native-session-split.js';
 import {
   cancelSessionRename,
   copySessionCwd,
@@ -213,15 +215,18 @@ export function renderWorkspacePane(host: NativeSessionViewState, session: Nativ
       ></native-workspace>
     </div>`;
   }
-  return html`<native-workspace
-    .sessionId=${session.id}
-    .executionNodeId=${session.executionNodeId}
-    .sessionCwd=${session.cwd}
-    .sessionHost=${sessionHost}
-    .refreshToken=${refreshToken}
-    .api=${host.api}
-    .worker=${host.worker ? nativeWorkerViewPin(host.worker) : undefined}
-  ></native-workspace>`;
+  return html`${renderChatWorkspaceDivider(host)}<native-workspace
+      expandable
+      .expanded=${host.workspaceExpanded}
+      @workspace-expand-toggle=${workspaceExpandListener(host)}
+      .sessionId=${session.id}
+      .executionNodeId=${session.executionNodeId}
+      .sessionCwd=${session.cwd}
+      .sessionHost=${sessionHost}
+      .refreshToken=${refreshToken}
+      .api=${host.api}
+      .worker=${host.worker ? nativeWorkerViewPin(host.worker) : undefined}
+    ></native-workspace>`;
 }
 
 export function renderActiveSubagentsStripIfPresent(
@@ -396,6 +401,7 @@ export function buildHeaderContext(
     copilotTarget: resolvedCopilotTarget(host),
     copilotLabel: host.copilotLabel || copilotDisplayName(host.copilotSession),
     pinAllowed: host.hasFarmWorkspaceAccess,
+    toolbar: readChatToolbarControls(host.toolbarReveal.revealed),
     sessionSwitcher: headerSessionSwitcher(host),
     workspaceScope: host.storageScope || getResourceWorkspaceKey() || '',
     selectedId: host.selectedId,
@@ -447,6 +453,7 @@ export function buildHeaderContext(
     },
     toggleWorkspace: () => {
       host.workspace = !host.workspace;
+      host.workspaceExpanded = false;
     },
     displayMode: host.displayMode,
     onCycleDisplayMode: () => cycleDisplayMode(host),

@@ -43,7 +43,8 @@ export interface CommandPaletteItem {
     | 'new-chat-session'
     | 'switch-chat-session'
     | 'open-drops'
-    | 'open-config';
+    | 'open-config'
+    | 'reveal-toolbar-control';
 }
 
 export interface CommandPaletteBuildInput {
@@ -112,7 +113,7 @@ const NAV_KEYWORDS: Partial<Record<ShellRoute, readonly string[]>> = {
   analytics: ['analytics', 'metrics', 'spend', 'telemetry'],
   evals: ['evals', 'benchmarks', 'scores'],
   finetune: ['finetune', 'training', 'models'],
-  config: ['config', 'settings', 'preferences', 'policies'],
+  config: ['config', 'settings', 'preferences', 'policies', 'interface', 'toolbar', 'density'],
   doctor: ['doctor', 'diagnostics', 'health'],
   onboarding: ['setup', 'onboarding', 'connect'],
 };
@@ -132,7 +133,7 @@ const NAV_SUBTITLES: Partial<Record<ShellRoute, string>> = {
   analytics: 'Fleet throughput and token analytics',
   evals: 'Evaluation cockpit and scorecards',
   finetune: 'Model fine-tuning workflows',
-  config: 'Machines, projects, and gateway policies',
+  config: 'Machines, projects, gateway policies, interface, and doctor',
   doctor: 'Gateway health and diagnostics',
   onboarding: 'Connect and configure gateway',
 };

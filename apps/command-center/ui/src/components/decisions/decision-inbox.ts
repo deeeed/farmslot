@@ -12,6 +12,7 @@ import type {
   PendingDecision,
   RetrospectivePayload,
   RunMeta,
+  SlotStatus,
 } from '@farmslot/protocol';
 import {
   buildRunDecisionActionRequest,
@@ -43,6 +44,7 @@ import { DiffTestFilterController } from '../shared/diff-test-filter-controller.
 import { canActOn } from '../shared/resource-query-controller.js';
 import { renderRunTitle } from '../shared/run-title.js';
 
+import { filterDecisionsForGlobalFilters } from './decision-filters.js';
 import { assertInboxDecisionReady, resolveInboxDecision } from './decision-inbox-actions.js';
 import { decisionInboxStyles } from './decision-inbox-styles.js';
 import * as waitingSessions from './waiting-native-sessions.js';
@@ -95,10 +97,6 @@ function actionStyle(style: DecisionAction['style']): string {
   }
 }
 
-function slotMachine(slotId: string): string {
-  return slotId.split('-')[0] ?? '';
-}
-
 @customElement('decision-inbox')
 export class DecisionInbox extends LitElement {
   @property() selectedDecisionId = '';
@@ -117,7 +115,7 @@ export class DecisionInbox extends LitElement {
   @state() private _resolveErrors = new Map<string, string>();
   private readonly _testFilter = new DiffTestFilterController(this);
   private readonly _waitingSessions = new waitingSessions.WaitingNativeSessionsController(this);
-  private _slotProjectMap = new Map<string, string>();
+  private _slots: readonly SlotStatus[] = [];
 
   private _unsubState?: () => void;
 
@@ -139,10 +137,8 @@ export class DecisionInbox extends LitElement {
     this._waitingSessions.syncContext(s.globalFilters.machines, s.fleet?.slots, s.workspaceAccess);
     this._hydrating = isHydrating(s, 'decisions');
     this._observation = s.decisionsObservation;
-    // Build slot→project map from fleet for accurate filtering
-    if (s.fleet?.slots) {
-      this._slotProjectMap = new Map(s.fleet.slots.map((sl) => [sl.slot, sl.project]));
-    }
+    // Observed slots give each gate its real machine and project for filtering
+    if (s.fleet?.slots) this._slots = s.fleet.slots;
     const sorted = [...s.decisions].sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
     );
@@ -178,23 +174,15 @@ export class DecisionInbox extends LitElement {
   private get _filtered(): PendingDecision[] {
     // A held run's output review is the evidence under its result decision, not an item.
     const evidenceOnly = evidenceOnlyDecisionIds(this._decisions);
-    let result = this._decisions.filter(
+    const result = this._decisions.filter(
       (d) =>
         !evidenceOnly.has(d.id) && (!this.selectedDecisionId || d.id === this.selectedDecisionId),
     );
-    if (this._filterProjects.length > 0) {
-      result = result.filter((d) => {
-        if (!d.slotId) return true;
-        const project = this._slotProjectMap.get(d.slotId);
-        return project ? this._filterProjects.includes(project) : true;
-      });
-    }
-    if (this._filterMachines.length > 0) {
-      result = result.filter(
-        (d) => !d.slotId || this._filterMachines.includes(slotMachine(d.slotId)),
-      );
-    }
-    return result;
+    return filterDecisionsForGlobalFilters(
+      result,
+      { projects: this._filterProjects, machines: this._filterMachines },
+      this._slots,
+    );
   }
 
   private async _resolve(decision: PendingDecision, actionId: string) {

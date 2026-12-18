@@ -3,12 +3,18 @@ import { html, nothing } from 'lit';
 import type { NativeWorkspaceExternalSource } from '@farmslot/protocol';
 
 import { type EditorId, EDITORS, getEditorOption } from '../../../utils/editor-links.js';
+import { renderPreviewFullscreenButton } from '../../shared/preview-fullscreen-frame.js';
 import type { SleekPickerOption } from '../../shared/sleek-picker-model.js';
 import type { SleekSelectChangeDetail } from '../../shared/sleek-select.js';
 import { isTabularPath } from '../../shared/workspace-file-preview.js';
 import { renderWorkspaceCwdBadge } from '../native-session-cwd-chip.js';
 
 import { renderQuickFilterBar } from './workspace-changes-nav.js';
+import {
+  renderWorkspaceExpandToggle,
+  renderWorkspaceSidebarToggle,
+  type WorkspaceExpandControl,
+} from './workspace-chrome-controls.js';
 import { isBinaryMediaPath, isSvgPath, type WorkspaceSvgView } from './workspace-media.js';
 import {
   countContentLines,
@@ -34,6 +40,7 @@ export interface WorkspaceHeaderContext {
   copiedCwd?: boolean;
   onCopyCwd?: () => void;
   testFilterControls: unknown;
+  expandControl?: WorkspaceExpandControl;
   onSwitchTab: (tab: 'files' | 'changes') => void;
   onRetry: () => void;
   onRefresh: () => void;
@@ -82,6 +89,7 @@ export function renderWorkspaceHeader(ctx: WorkspaceHeaderContext) {
       : nothing}
     ${ctx.testFilterControls}
     <div class="ws-header-right">
+      ${renderWorkspaceExpandToggle(ctx.expandControl)}
       <button
         type="button"
         class="ws-icon-btn"
@@ -361,17 +369,7 @@ function renderPreviewModeToggles(ctx: PreviewToolbarContext, isBinaryMedia: boo
 export function renderPreviewToolbar(ctx: PreviewToolbarContext) {
   if (!ctx.selected) {
     return html`<div class="preview-bar">
-      <button
-        type="button"
-        class="ws-icon-btn"
-        data-testid="workspace-toggle-sidebar"
-        aria-expanded=${!ctx.sidebarCollapsed}
-        aria-pressed=${!ctx.sidebarCollapsed}
-        title=${ctx.sidebarCollapsed ? 'Show file sidebar' : 'Hide file sidebar'}
-        @click=${ctx.onToggleSidebar}
-      >
-        ${ctx.sidebarCollapsed ? '⇥' : '⇤'}
-      </button>
+      ${renderWorkspaceSidebarToggle(ctx.sidebarCollapsed, ctx.onToggleSidebar)}
       <span class="preview-meta">No file selected</span>
       <span class="preview-actions">${renderChangeStepping(ctx)}</span>
     </div>`;
@@ -390,17 +388,7 @@ export function renderPreviewToolbar(ctx: PreviewToolbarContext) {
       ? 'External · read-only'
       : '';
   return html`<div class="preview-bar">
-    <button
-      type="button"
-      class="ws-icon-btn"
-      data-testid="workspace-toggle-sidebar"
-      aria-expanded=${!ctx.sidebarCollapsed}
-      aria-pressed=${!ctx.sidebarCollapsed}
-      title=${ctx.sidebarCollapsed ? 'Show file sidebar' : 'Hide file sidebar'}
-      @click=${ctx.onToggleSidebar}
-    >
-      ${ctx.sidebarCollapsed ? '⇥' : '⇤'}
-    </button>
+    ${renderWorkspaceSidebarToggle(ctx.sidebarCollapsed, ctx.onToggleSidebar)}
     ${extBadgeLabel
       ? html`<span
           class="preview-external-badge ${ctx.externalSource?.kind === 'slot'
@@ -440,6 +428,7 @@ export function renderPreviewToolbar(ctx: PreviewToolbarContext) {
       : nothing}
     <span class="preview-actions">
       ${renderChangeStepping(ctx)}${renderPreviewModeToggles(ctx, isBinaryMedia)}
+      ${renderPreviewFullscreenButton({ testId: 'workspace-preview-fullscreen' })}
     </span>
   </div>`;
 }
@@ -487,7 +476,9 @@ export function renderWorkspaceBody(ctx: WorkspaceBodyContext) {
       @keydown=${ctx.onResizeKeyDown}
     ></div>
     <section class="viewer" aria-label="File preview">
-      ${ctx.openTabsStrip ?? nothing}${ctx.previewToolbar}${ctx.previewContent}
+      ${ctx.openTabsStrip ?? nothing}<preview-fullscreen-frame label="Workspace preview"
+        >${ctx.previewToolbar}${ctx.previewContent}</preview-fullscreen-frame
+      >
     </section>
   </div>`;
 }

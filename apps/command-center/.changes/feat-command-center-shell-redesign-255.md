@@ -1,0 +1,1 @@
+- `scripts/cdp.mjs click` takes `--double` (real double-click) and `--drag <dx>` (press, move, release), and `key` accepts arrow keys, `Home`, `End`, and letters such as `Meta+j`.

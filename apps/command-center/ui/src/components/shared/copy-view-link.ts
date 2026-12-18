@@ -1,12 +1,14 @@
 import { css, html, LitElement } from 'lit';
-import { customElement, state } from 'lit/decorators.js';
+import { customElement, property, state } from 'lit/decorators.js';
 
 import { validViewRoute } from '@farmslot/protocol/surfaces/view-links';
 
-import '../../desktop-connection.js';
+import { isDesktopClient } from '../../desktop-connection.js';
 
 @customElement('copy-view-link')
 export class CopyViewLink extends LitElement {
+  /** Icon-only button for the top activity bar. */
+  @property({ type: Boolean }) compact = false;
   @state() private feedback = '';
   @state() private busy = false;
   private timer?: ReturnType<typeof setTimeout>;
@@ -21,9 +23,13 @@ export class CopyViewLink extends LitElement {
     clearTimeout(this.timer);
     this.busy = true;
     try {
-      const copy = window.farmslotDesktop?.copyCurrentLink;
-      if (!copy) throw new Error('Update and reopen the desktop app to copy view links.');
-      await copy();
+      if (isDesktopClient()) {
+        const copy = window.farmslotDesktop?.copyCurrentLink;
+        if (!copy) throw new Error('Update and reopen the desktop app to copy view links.');
+        await copy();
+      } else {
+        await navigator.clipboard.writeText(location.href);
+      }
       this.feedback = 'Link copied';
       this.timer = setTimeout(() => {
         this.feedback = '';
@@ -82,11 +88,13 @@ export class CopyViewLink extends LitElement {
     return html`<button
         class="copy-link"
         type="button"
+        data-testid="copy-view-link"
         title="Copy a link to open this view in Farmslot"
+        aria-label="Copy link"
         ?disabled=${this.busy}
         @click=${() => void this.copy()}
       >
-        Copy link
+        ${this.compact ? '⧉' : 'Copy link'}
       </button>
       <span role="status" aria-live="polite" title=${this.feedback}>${this.feedback}</span>`;
   }

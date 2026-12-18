@@ -538,8 +538,7 @@ export function renderAppShellStyles(
         display: flex;
         flex-direction: column;
         gap: 6px;
-        max-height: min(52vh, 520px);
-        overflow-y: auto;
+        flex: 1 0 auto;
       }
       farm-app .fa-active-runs-head {
         display: flex;
@@ -659,6 +658,10 @@ export function renderAppShellStyles(
       farm-app .fa-pinned-run-pipeline {
         width: 100%;
         padding-top: 1px;
+      }
+      /* The document reset (* { padding: 0 }) beats :host; keep the bar clear of the tray bell. */
+      farm-app fleet-summary-bar {
+        padding: 0 84px 0 ${spacing.xl};
       }
       farm-app .fa-main {
         flex: 1;

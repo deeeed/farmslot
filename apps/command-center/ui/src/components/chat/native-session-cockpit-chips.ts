@@ -7,6 +7,7 @@ import {
   nativeSessionSkillNames,
 } from '@farmslot/protocol';
 
+import type { UiToolbarControls } from '../../utils/ui-preferences-storage.js';
 import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 
 let drawerModule: Promise<unknown> | undefined;
@@ -35,6 +36,8 @@ export class NativeSessionCockpitChips extends LitElement {
   @state() private skillsOpen = false;
   @state() private planReady = false;
   @state() private skillsReady = false;
+  /** Interface & Toolbar visibility; an open panel keeps its chip so it can be closed. */
+  @property({ attribute: false }) toolbar?: Pick<UiToolbarControls, 'livePlan' | 'skills'>;
   private readonly viewState = new ViewStateBindings(this, [
     viewBinding(
       LIVE_PLAN_PANEL_FIELD,
@@ -77,43 +80,47 @@ export class NativeSessionCockpitChips extends LitElement {
     const session = this.session;
     if (!session) return nothing;
     const skills = nativeSessionSkillNames(session);
-    return html`<button
-        type="button"
-        data-testid="native-live-plan-toggle"
-        aria-pressed=${this.planOpen ? 'true' : 'false'}
-        title="Toggle the Live Plan drawer for this session"
-        @click=${() => this.togglePlan()}
-      >
-        Live Plan
-      </button>
-      ${skills.length
-        ? html`<span style="position:relative;display:inline-flex"
-            ><button
-              type="button"
-              data-testid="native-skills-chip"
-              aria-pressed=${this.skillsOpen ? 'true' : 'false'}
-              title="Load installed skills for the next turn or the rest of the session"
-              @click=${() => void this.toggleSkills()}
-            >
-              Skills (${skills.length})</button
-            >${this.skillsOpen && this.skillsReady
-              ? html`<native-skills-picker
-                  .skills=${skills}
-                  @native-skills-apply=${() => {
-                    this.skillsOpen = false;
-                  }}
-                ></native-skills-picker>`
-              : nothing}</span
-          >`
-        : nothing}
-      ${this.planOpen && this.planReady
-        ? html`<native-live-plan-drawer
-            .sessionId=${session.id}
-            @close=${() => {
-              this.planOpen = false;
-            }}
-          ></native-live-plan-drawer>`
-        : nothing}`;
+    const showPlan = this.toolbar?.livePlan !== false || this.planOpen;
+    const showSkills = this.toolbar?.skills !== false || this.skillsOpen;
+    return html`${showPlan
+      ? html`<button
+          type="button"
+          data-testid="native-live-plan-toggle"
+          aria-pressed=${this.planOpen ? 'true' : 'false'}
+          title="Toggle the Live Plan drawer for this session"
+          @click=${() => this.togglePlan()}
+        >
+          Live Plan
+        </button>`
+      : nothing}
+    ${skills.length && showSkills
+      ? html`<span style="position:relative;display:inline-flex"
+          ><button
+            type="button"
+            data-testid="native-skills-chip"
+            aria-pressed=${this.skillsOpen ? 'true' : 'false'}
+            title="Load installed skills for the next turn or the rest of the session"
+            @click=${() => void this.toggleSkills()}
+          >
+            Skills (${skills.length})</button
+          >${this.skillsOpen && this.skillsReady
+            ? html`<native-skills-picker
+                .skills=${skills}
+                @native-skills-apply=${() => {
+                  this.skillsOpen = false;
+                }}
+              ></native-skills-picker>`
+            : nothing}</span
+        >`
+      : nothing}
+    ${this.planOpen && this.planReady
+      ? html`<native-live-plan-drawer
+          .sessionId=${session.id}
+          @close=${() => {
+            this.planOpen = false;
+          }}
+        ></native-live-plan-drawer>`
+      : nothing}`;
   }
 }
 

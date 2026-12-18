@@ -1,6 +1,6 @@
 import { html, nothing, type TemplateResult } from 'lit';
 
-import { type CopilotStartResult, Methods } from '@farmslot/protocol';
+import { copilotDisplayName, type CopilotStartResult, Methods } from '@farmslot/protocol';
 
 import { gateway } from '../../gateway-client.js';
 import { colors, fonts } from '../../styles/theme-tokens.js';
@@ -21,6 +21,12 @@ import {
   sendCopilotOverlayQuickAsk,
   setCopilotOverlayOpen,
 } from './copilot-controller.js';
+import {
+  COPILOT_SIDEKICK_CSS,
+  copilotDrawerShowsPrimary,
+  renderCopilotDrawerSwitcher,
+  renderCopilotDrawerTarget,
+} from './copilot-sidekicks.js';
 import { shellLazyPanels } from './lazy-panels.js';
 import type { AppShellHost } from './types.js';
 
@@ -248,7 +254,7 @@ const COPILOT_OVERLAY_DRAWER_CSS = `
 
 function renderCopilotOverlayDrawerStyles() {
   return html`<style>
-    ${COPILOT_OVERLAY_DRAWER_CSS}
+    ${COPILOT_OVERLAY_DRAWER_CSS}${COPILOT_SIDEKICK_CSS}
   </style>`;
 }
 
@@ -274,7 +280,7 @@ function renderCopilotOverlayHeader(
       <div class="fa-copilot-overlay-title-group">
         <span class="fa-copilot-overlay-title">
           <span class="fa-copilot-overlay-title-glyph" aria-hidden="true">✦</span>
-          Co-Pilot
+          ${copilotDisplayName(copilotRuntime)}
         </span>
         <button
           type="button"
@@ -303,11 +309,11 @@ function renderCopilotOverlayHeader(
           type="button"
           class="fa-copilot-overlay-btn"
           data-testid="copilot-new-session"
-          title="Start a fresh Co-Pilot session"
           ?disabled=${!rotateEnabled}
+          title=${`Rotate ${copilotDisplayName(copilotRuntime)} into a fresh session (memory carries over)`}
           @click=${() => rotateCopilotOverlaySession(host)}
         >
-          New session
+          Rotate
         </button>
         <button
           type="button"
@@ -406,7 +412,7 @@ export function renderCopilotOverlayDrawer(host: AppShellHost): TemplateResult {
         data-testid="cc-copilot-overlay-drawer"
         role="dialog"
         aria-modal="false"
-        aria-label="Co-Pilot Overlay"
+        aria-label=${`${copilotDisplayName(host.pinnedCopilotSession)} Overlay`}
       >
         ${renderCopilotOverlayHeader(host, overlayContext)}
         ${overlayRotateErrors.get(host)
@@ -429,20 +435,25 @@ export function renderCopilotOverlayDrawer(host: AppShellHost): TemplateResult {
               </button>
             </div>`
           : nothing}
-        ${renderCopilotOverlayQuickAsks(host, overlayContext)}
+        ${renderCopilotDrawerSwitcher(host)}
+        ${copilotDrawerShowsPrimary(host)
+          ? renderCopilotOverlayQuickAsks(host, overlayContext)
+          : nothing}
         <div class="fa-copilot-overlay-body">
-          ${renderLazyView(
-            shellLazyPanels,
-            'copilot',
-            () =>
-              html`<chat-panel
-                open
-                overlay
-                .globalFilters=${host.globalFilters}
-                .screenContextPrefix=${host.copilotOverlayIncludeContext
-                  ? overlayContext.contextHeader
-                  : ''}
-              ></chat-panel>`,
+          ${renderCopilotDrawerTarget(host, () =>
+            renderLazyView(
+              shellLazyPanels,
+              'copilot',
+              () =>
+                html`<chat-panel
+                  open
+                  overlay
+                  .globalFilters=${host.globalFilters}
+                  .screenContextPrefix=${host.copilotOverlayIncludeContext
+                    ? overlayContext.contextHeader
+                    : ''}
+                ></chat-panel>`,
+            ),
           )}
         </div>
       </aside>

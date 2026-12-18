@@ -131,7 +131,7 @@ test('buildCommandCenterOverlayContext derives badges, context headers, links, a
     locationHash: '#config/machines',
     quickAskConfig: defaultQuickAskConfig(),
   });
-  assert.equal(configCtx.badgeLabel, 'Config · machines');
+  assert.equal(configCtx.badgeLabel, 'Settings · machines');
   assert.equal(configCtx.quickAskContext, 'copilot');
 });
 

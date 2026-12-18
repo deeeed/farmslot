@@ -20,6 +20,7 @@ import { applyWorkspaceAnchorNavigation } from './anchor-navigation.js';
 import { openFullCopilot, setCopilotOverlayOpen } from './copilot-controller.js';
 import { preloadShellRoutePanel } from './lazy-panels.js';
 import { dismissWhatsNew } from './modals-controller.js';
+import { runHiddenToolbarPaletteItem, setQuickActionsOpen } from './quick-actions-renderers.js';
 import type { AppShellHost } from './types.js';
 
 function sectionMemoryScope(): string {
@@ -105,6 +106,11 @@ export function handleGlobalShellKeyDown(host: AppShellHost, e: KeyboardEvent): 
     host.commandPaletteOpen = false;
     return;
   }
+  if (e.key === 'Escape' && host.quickActionsOpen) {
+    e.preventDefault();
+    setQuickActionsOpen(host, false);
+    return;
+  }
   if (e.key === 'Escape' && host.versionDetailsOpen) {
     host.versionDetailsOpen = false;
     return;
@@ -154,6 +160,10 @@ export function handleCommandPaletteSelect(host: AppShellHost, item: CommandPale
   if (item.actionId === 'open-copilot') {
     if (!host.featureFlags.copilot) return;
     openFullCopilot(host);
+    return;
+  }
+  if (item.actionId === 'reveal-toolbar-control') {
+    runHiddenToolbarPaletteItem(host, item.id);
     return;
   }
   if (item.actionId === 'toggle-copilot-overlay') {
