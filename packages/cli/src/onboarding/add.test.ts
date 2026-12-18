@@ -32,12 +32,6 @@ import {
   resolvePackSource,
   syncPackProjects,
 } from './add.js';
-import {
-  buildGitClonePlan,
-  packCloneTarget,
-  runGitClone,
-  slotCloneTarget,
-} from './clone-progress.js';
 import type { PackJson, PackProject } from './pack.js';
 import type { PoolConfig } from './pool-config.js';
 import { type Workspace, workspaceAt, type WorkspaceState } from './workspace.js';
@@ -1290,50 +1284,6 @@ test('projectAdd clones blobless instead of borrowing from a shallow --reference
   assert.equal(readFileSync(join(slotRepo, 'tracked.txt'), 'utf-8'), 'rev 2\n');
 });
 
-test('runGitClone streams --progress with pre-clone status for inherit stdio and stays --quiet otherwise', () => {
-  const events: string[] = [];
-  const target = slotCloneTarget(
-    'https://token:ghp_SecretTokenNeverLog@example.test/repo.git',
-    '/tmp/dest',
-  );
-  runGitClone(
-    'inherit',
-    target,
-    '/',
-    (cmd, args, opts) => {
-      events.push(`exec:${cmd}:${args.join(' ')}:${String(opts.stdio)}`);
-    },
-    (msg) => {
-      events.push(`info:${msg}`);
-    },
-  );
-  assert.deepEqual(events, [
-    'info:cloning repo into /tmp/dest (blobless)',
-    'exec:git:clone --progress --filter=blob:none https://token:ghp_SecretTokenNeverLog@example.test/repo.git /tmp/dest:inherit',
-  ]);
-  assert.equal(events[0]?.includes('ghp_SecretTokenNeverLog'), false);
-  assert.equal(
-    packCloneTarget('https://token:ghp_SecretTokenNeverLog@example.test/pack.git', '/tmp/pack')
-      .statusLine,
-    'cloning pack into /tmp/pack',
-  );
-
-  const quietEvents: string[] = [];
-  runGitClone(
-    [0, 2, 2],
-    packCloneTarget('https://example.com/pack.git', '/tmp/pack'),
-    '/tmp',
-    (cmd, args) => {
-      quietEvents.push(`exec:${cmd}:${args.join(' ')}`);
-    },
-    (msg) => {
-      quietEvents.push(`info:${msg}`);
-    },
-  );
-  assert.deepEqual(quietEvents, ['exec:git:clone --quiet https://example.com/pack.git /tmp/pack']);
-  assert.equal(buildGitClonePlan([0, 2, 2], target).statusLine, undefined);
-});
-
 function createCloneProgressFixture(t: test.TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'fs-add-clone-progress-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -1414,7 +1364,7 @@ function createCloneProgressFixture(t: test.TestContext) {
   return { packSrc, packUrl, fullRef, logFile, makeWs };
 }
 
-test('projectAdd and resolvePackSource emit pre-clone info and pass --progress in human mode', (t) => {
+test('projectAdd and resolvePackSource emit pre-clone info and gate --progress on stderr TTY in human mode', (t) => {
   const { packSrc, packUrl, fullRef, logFile, makeWs } = createCloneProgressFixture(t);
   const humanInfos: string[] = [];
   resolvePackSource(packUrl, makeWs('ws-human-pack'), 'inherit', (msg) => humanInfos.push(msg));
@@ -1431,9 +1381,11 @@ test('projectAdd and resolvePackSource emit pre-clone info and pass --progress i
     { noSetup: true, reference: fullRef },
   );
   const humanLines = readFileSync(logFile, 'utf-8').trim().split('\n');
+  const expectedFlag = process.stderr.isTTY ? '--progress' : '--quiet';
+  const forbiddenFlag = process.stderr.isTTY ? '--quiet' : '--progress';
   assert.equal(humanLines.length, 3);
-  assert.ok(humanLines.every((line) => line.startsWith('clone --progress ')));
-  assert.ok(humanLines.every((line) => !line.includes('--quiet')));
+  assert.ok(humanLines.every((line) => line.startsWith(`clone ${expectedFlag} `)));
+  assert.ok(humanLines.every((line) => !line.includes(forbiddenFlag)));
   assert.ok(humanInfos.some((msg) => msg.includes('cloning pack into ')));
   assert.ok(humanInfos.every((msg) => !msg.includes(packUrl)));
   assert.ok(

@@ -18,6 +18,7 @@ import {
   githubAccountsRoutingPath,
   readLocalGitHubAccountRouting,
 } from '@farmslot/protocol/node/github-account-routing';
+import { isLoopbackHost } from '@farmslot/protocol/node/loopback-host';
 import {
   evaluateProjectsReadiness,
   nodeRequiresProbe,
@@ -27,8 +28,15 @@ import {
 
 import { probeGatewayAuth } from '../gateway-auth.js';
 import { probeLocalGatewayListen } from '../gateway-health.js';
-import { loadProfiles, profilesPath, storedProfileCredential } from '../gateway-profiles.js';
+import {
+  DEFAULT_GATEWAY_PORT,
+  loadProfiles,
+  profilesPath,
+  resolveEnvGatewayUrl,
+  storedProfileCredential,
+} from '../gateway-profiles.js';
 import { GatewayService, type ServiceHost, systemServiceHost } from '../gateway-service.js';
+import { resolveGatewayTls } from '../gateway-tls.js';
 import {
   type BuildState,
   compiledEntryPath,
@@ -223,33 +231,25 @@ function workspaceSection(ws: Workspace | null): {
   return { section: { title: 'Workspace', checks }, state };
 }
 
+const oneCheck = (title: string, check: DoctorCheck): DoctorSection => ({ title, checks: [check] });
+
 export function poolSection(ws: Workspace | null, state: WorkspaceState | null): DoctorSection {
   if (!ws || !state) {
-    return {
-      title: 'Pool',
-      checks: [
-        {
-          name: 'pool config',
-          ok: !ws,
-          warn: !ws,
-          detail: ws ? 'skipped (no workspace state)' : 'skipped (dev checkout mode)',
-        },
-      ],
-    };
+    return oneCheck('Pool', {
+      name: 'pool config',
+      ok: !ws,
+      warn: !ws,
+      detail: ws ? 'skipped (no workspace state)' : 'skipped (dev checkout mode)',
+    });
   }
   const poolPath = resolve(ws.farmslotDir, state.pool_file);
   if (!existsSync(poolPath)) {
-    return {
-      title: 'Pool',
-      checks: [
-        {
-          name: 'pool config',
-          ok: false,
-          detail: `${poolPath} not found`,
-          hint: 're-run install.sh to generate the pool file',
-        },
-      ],
-    };
+    return oneCheck('Pool', {
+      name: 'pool config',
+      ok: false,
+      detail: `${poolPath} not found`,
+      hint: 're-run install.sh to generate the pool file',
+    });
   }
   try {
     const pool = readPool(poolPath);
@@ -280,33 +280,23 @@ export function poolSection(ws: Workspace | null, state: WorkspaceState | null):
       ],
     };
   } catch (err) {
-    return {
-      title: 'Pool',
-      checks: [
-        {
-          name: 'pool config',
-          ok: false,
-          detail: err instanceof Error ? err.message : String(err),
-          hint: 'fix the listed fields or re-run farmslot update',
-        },
-      ],
-    };
+    return oneCheck('Pool', {
+      name: 'pool config',
+      ok: false,
+      detail: err instanceof Error ? err.message : String(err),
+      hint: 'fix the listed fields or re-run farmslot update',
+    });
   }
 }
 
 function packSection(ws: Workspace | null, state: WorkspaceState | null): DoctorSection {
   if (!ws || !state) {
-    return {
-      title: 'Packs',
-      checks: [
-        {
-          name: 'packs',
-          ok: !ws,
-          warn: !ws,
-          detail: ws ? 'skipped (no workspace state)' : 'skipped (dev checkout mode)',
-        },
-      ],
-    };
+    return oneCheck('Packs', {
+      name: 'packs',
+      ok: !ws,
+      warn: !ws,
+      detail: ws ? 'skipped (no workspace state)' : 'skipped (dev checkout mode)',
+    });
   }
   const names = Object.keys(state.packs);
   if (names.length === 0) {
@@ -431,34 +421,66 @@ function cliSection(ws: Workspace | null, state: WorkspaceState | null): DoctorS
   return { title: 'CLI', checks };
 }
 
+function prodRuntimeSkipReasons(
+  home: string,
+  hasLocalService: boolean,
+  env: NodeJS.ProcessEnv,
+): { runtime: string | null; ui: string | null } {
+  // Match install.sh (`[ -n "${FARMSLOT_MINIMAL:-}" ]`) — non-empty value skips local builds.
+  if (env.FARMSLOT_MINIMAL) return { runtime: 'FARMSLOT_MINIMAL', ui: 'FARMSLOT_MINIMAL' };
+  if (hasLocalService) return { runtime: null, ui: null };
+  const isRemote = (raw?: string) =>
+    Boolean(raw && URL.canParse(raw) && !isLoopbackHost(new URL(raw).hostname));
+  const homeEnv: NodeJS.ProcessEnv = { ...env, FARMSLOT_HOME: home };
+  const envUrl = resolveEnvGatewayUrl(env);
+  let runtime: string | null =
+    envUrl && isRemote(envUrl.url) ? `remote gateway via ${envUrl.name}` : null;
+  if (!envUrl) {
+    try {
+      const { active, gateways } = loadProfiles(profilesPath(homeEnv));
+      if (active && isRemote(gateways[active]?.url)) runtime = `remote gateway profile '${active}'`;
+    } catch {
+      // Corrupt gateways.json is reported as a failure by gatewaySection().
+      runtime = null;
+    }
+  }
+  const tlsHosted = resolveGatewayTls(DEFAULT_GATEWAY_PORT, DEFAULT_GATEWAY_PORT + 1, homeEnv)
+    ? 'hosted Command Center via TLS'
+    : null;
+  return { runtime, ui: runtime ?? tlsHosted };
+}
+
 function buildCheck(
   name: string,
   hasSource: boolean,
   getState: () => BuildState,
   path: string,
   hint: string,
+  skipMissingReason: string | null = null,
 ): DoctorCheck[] {
   if (!hasSource) return existsSync(path) ? [{ name, ok: true, detail: `${path} (packaged)` }] : [];
   const state = getState();
-  return state === 'current'
-    ? [{ name, ok: true, detail: `${path} (current)` }]
-    : [
-        {
-          name,
-          ok: true,
-          warn: true,
-          detail: state === 'stale' ? `${path} is older than its sources` : `${path} not built`,
-          hint,
-        },
-      ];
+  if (state === 'current') return [{ name, ok: true, detail: `${path} (current)` }];
+  if (state === 'missing' && skipMissingReason)
+    return [{ name, ok: true, detail: `skipped (${skipMissingReason})` }];
+  const detail = state === 'stale' ? `${path} is older than its sources` : `${path} not built`;
+  return [{ name, ok: true, warn: true, detail, hint }];
 }
 
-/** Compiled ("prod") runtime and launchd gateway service health; skips source builds when packaged/hosted. */
+/** Compiled ("prod") runtime and launchd gateway service health; skips missing builds in packaged/minimal/remote/hosted-TLS modes. */
 export async function prodRuntimeSection(
   root: string,
   home: string,
   host: ServiceHost = systemServiceHost(),
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<DoctorSection> {
+  const installedServices =
+    host.platform === 'darwin'
+      ? (['prod', 'dev'] as const)
+          .map((instance) => ({ instance, service: new GatewayService(host, instance, home) }))
+          .filter(({ service }) => existsSync(service.plist))
+      : [];
+  const skip = prodRuntimeSkipReasons(home, installedServices.length > 0, env);
   const distHint = `run: node ${join(root, 'scripts', 'build-dist-atomic.mjs')} ${root} ${PROD_RUNTIME_PACKAGES.join(' ')}`;
   const uiDir = join(root, 'apps', 'command-center', 'ui');
   const checks: DoctorCheck[] = [
@@ -470,6 +492,7 @@ export async function prodRuntimeSection(
         () => serviceBuildState(root, s),
         compiledEntryPath(root, s),
         distHint,
+        skip.runtime,
       ),
     ),
     ...buildCheck(
@@ -478,6 +501,7 @@ export async function prodRuntimeSection(
       () => uiBuildState(root),
       uiDistIndex(root),
       `run: yarn --cwd ${root} ${UI_BUILD_ARGS.join(' ')}`,
+      skip.ui,
     ),
   ];
   if (!checks.length)
@@ -487,11 +511,7 @@ export async function prodRuntimeSection(
       detail: 'no local monorepo sources in this root (local source build skipped)',
     });
   if (host.platform !== 'darwin') return { title: 'Prod runtime', checks };
-  let installed = 0;
-  for (const instance of ['prod', 'dev'] as const) {
-    const service = new GatewayService(host, instance, home);
-    if (!existsSync(service.plist)) continue;
-    installed += 1;
+  for (const { instance, service } of installedServices) {
     const flag = instance === 'dev' ? ' --instance dev' : '';
     let status: ReturnType<GatewayService['status']>;
     try {
@@ -524,7 +544,7 @@ export async function prodRuntimeSection(
           },
     );
   }
-  if (installed === 0)
+  if (installedServices.length === 0)
     checks.push({
       name: 'gateway service',
       ok: true,
@@ -535,35 +555,25 @@ export async function prodRuntimeSection(
 
 function captureHelperSection(): DoctorSection {
   if (process.platform !== 'darwin') {
-    return {
-      title: 'Capture',
-      checks: [
-        {
-          name: 'capture-helper',
-          ok: true,
-          warn: true,
-          detail: 'skipped (macOS-only evidence helper)',
-        },
-      ],
-    };
+    return oneCheck('Capture', {
+      name: 'capture-helper',
+      ok: true,
+      warn: true,
+      detail: 'skipped (macOS-only evidence helper)',
+    });
   }
   const { path: bin, source } = captureHelperPathInfo();
   if (bin === 'capture-helper' && !commandPath('capture-helper')) {
-    return {
-      title: 'Capture',
-      checks: [
-        {
-          name: 'capture-helper',
-          ok: true,
-          warn: true,
-          detail: 'not found',
-          hint: 'install: npm install -g @farmslot/capture-helper (or the Homebrew formula)',
-        },
-      ],
-    };
+    return oneCheck('Capture', {
+      name: 'capture-helper',
+      ok: true,
+      warn: true,
+      detail: 'not found',
+      hint: 'install: npm install -g @farmslot/capture-helper (or the Homebrew formula)',
+    });
   }
   const result = spawnSync(bin, ['doctor', '--json'], { encoding: 'utf-8', timeout: 10_000 });
-  return { title: 'Capture', checks: [captureHelperResultCheck(bin, source, result)] };
+  return oneCheck('Capture', captureHelperResultCheck(bin, source, result));
 }
 
 /**
@@ -613,60 +623,47 @@ function gitOut(cwd: string, args: string[]): string | null {
  */
 function updatesSection(ws: Workspace | null): DoctorSection {
   if (!ws) {
-    return {
-      title: 'Updates',
-      checks: [{ name: 'up to date', ok: true, warn: true, detail: 'skipped (dev checkout mode)' }],
-    };
+    return oneCheck('Updates', {
+      name: 'up to date',
+      ok: true,
+      warn: true,
+      detail: 'skipped (dev checkout mode)',
+    });
   }
   const clone = ws.farmslotDir;
   if (gitOut(clone, ['rev-parse', '--is-inside-work-tree']) !== 'true') {
-    return {
-      title: 'Updates',
-      checks: [
-        {
-          name: 'up to date',
-          ok: true,
-          warn: true,
-          detail: 'farmslot clone is not a git checkout',
-          hint: 're-run install.sh',
-        },
-      ],
-    };
+    return oneCheck('Updates', {
+      name: 'up to date',
+      ok: true,
+      warn: true,
+      detail: 'farmslot clone is not a git checkout',
+      hint: 're-run install.sh',
+    });
   }
   const head = gitOut(clone, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']);
   const branch = head ? head.replace(/^origin\//, '') : 'main';
   const remoteRef = `origin/${branch}`;
   if (gitOut(clone, ['rev-parse', '--verify', '--quiet', remoteRef]) === null) {
-    return {
-      title: 'Updates',
-      checks: [
-        {
-          name: 'up to date',
-          ok: true,
-          warn: true,
-          detail: `no ${remoteRef} tracking ref yet`,
-          hint: 'run: farmslot update',
-        },
-      ],
-    };
+    return oneCheck('Updates', {
+      name: 'up to date',
+      ok: true,
+      warn: true,
+      detail: `no ${remoteRef} tracking ref yet`,
+      hint: 'run: farmslot update',
+    });
   }
   const behindRaw = gitOut(clone, ['rev-list', '--count', `HEAD..${remoteRef}`]);
   const behind = behindRaw ? Number.parseInt(behindRaw, 10) || 0 : 0;
-  return {
-    title: 'Updates',
-    checks: [
-      {
-        name: 'up to date',
-        ok: true,
-        warn: behind > 0,
-        detail:
-          behind > 0
-            ? `${behind} commit${behind === 1 ? '' : 's'} behind ${remoteRef} (as of last fetch)`
-            : `up to date with ${remoteRef} (as of last fetch)`,
-        hint: behind > 0 ? 'run: farmslot update' : undefined,
-      },
-    ],
-  };
+  return oneCheck('Updates', {
+    name: 'up to date',
+    ok: true,
+    warn: behind > 0,
+    detail:
+      behind > 0
+        ? `${behind} commit${behind === 1 ? '' : 's'} behind ${remoteRef} (as of last fetch)`
+        : `up to date with ${remoteRef} (as of last fetch)`,
+    hint: behind > 0 ? 'run: farmslot update' : undefined,
+  });
 }
 
 function companionLanPairingCheck(listen: GatewayListenInfo): DoctorCheck {
@@ -1020,7 +1017,7 @@ export async function runDoctor(
     readinessSection(readiness),
     githubAccountsSection(ws?.projectsDir ?? gatewayPaths.projects, { env }),
     cliSection(ws, state),
-    await prodRuntimeSection(ws?.farmslotDir ?? repoRoot(), farmslotHome(env)),
+    await prodRuntimeSection(ws?.farmslotDir ?? repoRoot(), farmslotHome(env), undefined, env),
     captureHelperSection(),
     updatesSection(ws),
     await gatewaySection(),

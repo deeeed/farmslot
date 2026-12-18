@@ -17,13 +17,18 @@ export interface GitClonePlan {
 
 /**
  * Build `git clone` arguments and an optional pre-clone status announcement.
- * Human runs (`stdio === 'inherit'`) announce the clone up front and pass `--progress` so git
- * streams transfer progress to stderr; non-inherit (`--json` / silent) runs keep `--quiet` so
- * machine stdout stays pure.
+ * Human runs (`stdio === 'inherit'`) always announce the clone up front; `--progress` is only
+ * passed when stderr is a real TTY (`isTty`) so piped runners do not receive multi-KB `\r` bursts
+ * on stderr. Non-inherit (`--json` / silent) runs keep `--quiet` with no status line.
  */
-export function buildGitClonePlan(stdio: CloneStdio, target: GitCloneTarget): GitClonePlan {
+export function buildGitClonePlan(
+  stdio: CloneStdio,
+  target: GitCloneTarget,
+  isTty: boolean = Boolean(process.stderr.isTTY),
+): GitClonePlan {
   if (stdio === 'inherit') {
-    return { args: ['clone', '--progress', ...target.targetArgs], statusLine: target.statusLine };
+    const progressFlag = isTty ? '--progress' : '--quiet';
+    return { args: ['clone', progressFlag, ...target.targetArgs], statusLine: target.statusLine };
   }
   return { args: ['clone', '--quiet', ...target.targetArgs] };
 }
@@ -51,8 +56,9 @@ export function runGitClone(
   cwd: string,
   exec: (cmd: string, args: string[], opts: { cwd: string; stdio: CloneStdio }) => void,
   info?: (msg: string) => void,
+  isTty: boolean = Boolean(process.stderr.isTTY),
 ): void {
-  const plan = buildGitClonePlan(stdio, target);
+  const plan = buildGitClonePlan(stdio, target, isTty);
   if (plan.statusLine) info?.(plan.statusLine);
   exec('git', plan.args, { cwd, stdio });
 }
