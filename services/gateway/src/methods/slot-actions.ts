@@ -33,7 +33,7 @@ import {
 } from '../fleet/resource-manager.js';
 import { controlWaitOpts } from '../node-support/delivery-wait.js';
 import { resolveRemoteFarmCommand } from '../node-support/remote-command.js';
-import { sharedHookRefusal } from '../runtime-capabilities/shared-devices/gateway-runtime.js';
+import { sharedHookRefusal } from '../runtime-capabilities/shared-devices/gateway-guard.js';
 import { withSlotSources } from '../sources/runtime.js';
 
 const ACTION_ID_RE = /^[A-Za-z0-9._-]+$/;

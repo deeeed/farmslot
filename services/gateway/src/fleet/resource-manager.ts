@@ -38,7 +38,7 @@ import { shellQuote } from '../core/tmux.js';
 import { controlWaitOpts } from '../node-support/delivery-wait.js';
 import { resolveRemoteFarmCommand } from '../node-support/remote-command.js';
 import { slotResourceChanges } from '../resources/slot-run-bindings.js';
-import { sharedControlRefusal as sharedRefusal } from '../runtime-capabilities/shared-devices/gateway-runtime.js';
+import { sharedControlRefusal as sharedRefusal } from '../runtime-capabilities/shared-devices/gateway-guard.js';
 
 import { deviceControlVerdict } from './device-inventory.js';
 import { getAllNodes, getNode } from './machine-registry.js';

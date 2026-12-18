@@ -2179,7 +2179,7 @@
       },
       "additionalProperties": false
     },
-    "isolation_policies": { "$ref": "isolation-policies.schema.json" },
+    "isolation_policies": { "type": "object" },
     "scoring": {
       "type": "object",
       "description": "Bug difficulty scoring configuration. The generic `farmslot bug score` verb delegates to the project-specific script defined here.",
