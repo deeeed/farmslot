@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { mock, test, type TestContext } from 'node:test';
@@ -137,7 +138,11 @@ mock.module('../core/exec.js', {
           : 'isolation changed',
       };
     },
-    execLocal: async () => ({ exitCode: 0, stdout: '{}', stderr: '' }),
+    // The worker-input audit runs its real script against a local task tree.
+    execLocal: async (command: string) => {
+      const result = spawnSync('bash', ['-c', command], { encoding: 'utf8' });
+      return { exitCode: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
+    },
   },
 });
 mock.module('../run-engine/diff-artifacts.js', {
@@ -191,6 +196,7 @@ mock.module('./proof-output.js', {
   },
 });
 const {
+  auditBlindTrialTask,
   DEFAULT_BLIND_KEEP_IGNORED,
   freezeBlindTrialFirstOutput,
   prepareBlindTrialGit,
@@ -701,4 +707,55 @@ test('normal-slot capture recovers its checkpoint and refuses ownership changes'
   delete run.engineState!.evalExperiment!.blind!.firstOutput;
   run.slotId = 'foreign';
   await assert.rejects(freezeBlindTrialFirstOutput(run.id), /prior workspace cleanup/);
+});
+
+test('review-time task sync audits gateway inputs only once the first output is frozen', async (t) => {
+  const root = await fixture(t);
+  const problem = 'Fix the order form validation.';
+  const blind = run.engineState!.evalExperiment!.blind!;
+  blind.problemDigest = createHash('sha256').update(problem).digest('hex');
+  blind.forbiddenInputs = ['#12252', '/pull/12252'];
+  run.ticketData = {
+    source: 'manual',
+    title: 'Order form',
+    description: problem,
+    acceptanceCriteria: [],
+    affectedArea: '',
+    stepsToReproduce: [],
+    screenshots: [],
+    labels: [],
+  };
+  const taskRoot = path.join(root, 'task');
+  for (const directory of ['inputs', 'artifacts', 'subtasks'])
+    await mkdir(path.join(taskRoot, directory), { recursive: true });
+  await writeFile(path.join(taskRoot, 'TASK.md'), 'FAMILY_ID: era2-qa-canary');
+  await writeFile(path.join(taskRoot, 'artifacts', 'pr-verdicts.json'), '{"pr":"#12252"}');
+  await writeFile(path.join(taskRoot, 'subtasks', 'qa-cases.md.worker'), '/pull/12252');
+  // Run 790218de: review re-synced worker outputs that cite the inspected proof commit.
+  await assert.rejects(
+    auditBlindTrialTask(run, taskRoot),
+    /Reference material is present in worker inputs: (artifacts|subtasks)\//,
+  );
+  blind.firstOutput = {
+    headSha: head,
+    capturedAt: 'now',
+    diffPath: 'first.diff',
+    diffSha256: 'hash',
+    patchId: 'candidate',
+    diff: {
+      kind: 'contribution',
+      source: 'artifact',
+      available: true,
+      files: 1,
+      additions: 1,
+      deletions: 1,
+    },
+  };
+  await auditBlindTrialTask(run, taskRoot);
+  await writeFile(path.join(taskRoot, 'inputs', 'secret.md'), 'see #12252');
+  await assert.rejects(auditBlindTrialTask(run, taskRoot), /worker inputs: inputs\/secret\.md/);
+  await rm(path.join(taskRoot, 'inputs', 'secret.md'));
+  await auditBlindTrialTask(run, taskRoot);
+  blind.problemDigest = 'tampered';
+  await assert.rejects(auditBlindTrialTask(run, taskRoot), /problem statement changed/);
 });

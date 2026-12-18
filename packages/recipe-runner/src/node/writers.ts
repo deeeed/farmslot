@@ -19,6 +19,7 @@ import {
   RECIPE_PENDING_FLOW_FILE,
   RECIPE_PENDING_FLOW_PARTIAL_FILE,
 } from '../core/artifact-destination.js';
+import { RecipeExecutionError } from '../core/failure.js';
 import type { RecipeInvocationDocument } from '../core/invocation.js';
 import { writeFileWithinRoot } from '../core/path.js';
 import type {
@@ -113,9 +114,14 @@ export class JsonArtifactWriter implements ArtifactWriter {
 
   register(entry: RecipeArtifactManifestEntry): void {
     assertNotPendingFlowArtifact(entry.path);
-    if (!this.#entries.some((existing) => existing.path === entry.path)) {
-      this.#entries.push(entry);
-    }
+    const existing = this.#entries.find((candidate) => candidate.path === entry.path);
+    if (!existing) this.#entries.push(entry);
+    // A second producer would leave one file attributed to two nodes; refuse instead of dropping it.
+    else if (existing.nodeId && entry.nodeId && existing.nodeId !== entry.nodeId)
+      throw new RecipeExecutionError(
+        'harness',
+        `Artifact ${entry.path} is already registered by node ${existing.nodeId}; node ${entry.nodeId} cannot register the same path.`,
+      );
   }
 
   list(): RecipeArtifactManifestEntry[] {

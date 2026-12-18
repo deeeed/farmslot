@@ -306,6 +306,8 @@ export async function prepareBlindTrialGit(runId: string, signal?: AbortSignal):
   );
 }
 
+const BLIND_GATEWAY_INPUT_ROOTS = ['TASK.md', 'inputs', 'assets'] as const;
+
 export async function auditBlindTrialTask(
   run: Run,
   taskRoot: string,
@@ -316,7 +318,12 @@ export async function auditBlindTrialTask(
   const problem = assertBlindProblem(run.ticketData?.description, blind.forbiddenInputs);
   if (sha256Text(problem) !== blind.problemDigest)
     throw new Error('Blind trial problem statement changed.');
-  const command = buildBlindInputAuditCommand(taskRoot, blind.forbiddenInputs);
+  // After first output the task also holds worker and reviewer outputs; only gateway inputs stay audited.
+  const command = buildBlindInputAuditCommand(
+    taskRoot,
+    blind.forbiddenInputs,
+    blind.firstOutput ? { includeRoots: BLIND_GATEWAY_INPUT_ROOTS } : {},
+  );
   const result = vars
     ? await execOnSlot(vars, command, { timeout: 30_000 })
     : await execLocal(command, { timeout: 30_000 });

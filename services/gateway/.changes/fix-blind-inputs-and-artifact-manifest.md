@@ -1,0 +1,1 @@
+- Blind trials no longer fail review when the worker's own outputs (`artifacts/`, `subtasks/`) cite the reference. Once the first output is frozen, the worker-input audit covers only gateway inputs (`TASK.md`, `inputs/`, `assets/`) and still checks the problem statement and its digest.

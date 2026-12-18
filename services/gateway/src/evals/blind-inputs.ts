@@ -124,8 +124,18 @@ export function assertBlindProblem(
   return text;
 }
 
-export function buildBlindInputAuditCommand(root: string, markers: readonly string[]): string {
-  return `python3 - ${shSingleQuote(JSON.stringify({ root, markers }))} <<'FARMSLOT_BLIND_INPUTS_PY'\n${auditScript}\nFARMSLOT_BLIND_INPUTS_PY`;
+/** `includeRoots` limits the audit to these task-relative inputs; omitted, the whole tree is audited. */
+export function buildBlindInputAuditCommand(
+  root: string,
+  markers: readonly string[],
+  options: { includeRoots?: readonly string[] } = {},
+): string {
+  const request = {
+    root,
+    markers,
+    ...(options.includeRoots ? { include_roots: options.includeRoots } : {}),
+  };
+  return `python3 - ${shSingleQuote(JSON.stringify(request))} <<'FARMSLOT_BLIND_INPUTS_PY'\n${auditScript}\nFARMSLOT_BLIND_INPUTS_PY`;
 }
 
 export function blindTrialEligibility(

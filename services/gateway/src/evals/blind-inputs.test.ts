@@ -91,6 +91,81 @@ test('the task tree audit rejects nested answer files and reference content with
   assertRejected();
 });
 
+test('after first output only gateway inputs are audited; worker outputs may cite the reference', (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'blind-inputs-roots-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const markers = ['#12252', '/pull/12252'];
+  const gatewayRoots = ['TASK.md', 'inputs', 'assets'];
+  const audit = (includeRoots?: readonly string[], target = root) =>
+    spawnSync(
+      'bash',
+      ['-c', buildBlindInputAuditCommand(target, markers, includeRoots ? { includeRoots } : {})],
+      { encoding: 'utf8' },
+    );
+  const assertClean = (includeRoots?: readonly string[]) => {
+    const result = audit(includeRoots);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).clean, true);
+  };
+  const assertRejected = (pattern: RegExp, includeRoots: readonly string[] = gatewayRoots) => {
+    const result = audit(includeRoots);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, pattern);
+    assert.doesNotMatch(result.stderr, /merged in #12252/);
+  };
+  mkdirSync(path.join(root, 'inputs'));
+  mkdirSync(path.join(root, 'artifacts'));
+  mkdirSync(path.join(root, 'subtasks'));
+  writeFileSync(path.join(root, 'TASK.md'), 'FAMILY_ID: era2-qa-canary');
+  writeFileSync(path.join(root, 'inputs', 'handoff.json'), '{}');
+  writeFileSync(path.join(root, 'artifacts', 'pr-verdicts.json'), '{"note":"merged in #12252"}');
+  writeFileSync(path.join(root, 'subtasks', 'qa-cases.md.worker'), 'see /pull/12252');
+  writeFileSync(path.join(root, 'subtasks', 'qa-cases.md'), 'merged in #12252');
+
+  // Before first output the whole task tree is a worker input.
+  const full = audit();
+  assert.notEqual(full.status, 0);
+  assert.match(full.stderr, /present in worker inputs: (artifacts|subtasks)\//);
+  // After first output, worker and reviewer outputs no longer abort the audit.
+  assertClean(gatewayRoots);
+
+  for (const [file, content] of [
+    ['TASK.md', 'Replay #12252'],
+    ['inputs/secret.md', 'merged in #12252'],
+    ['assets/data.json', '{"pr":"/pull/12252"}'],
+  ] as const) {
+    const target = path.join(root, file);
+    const original = file === 'TASK.md' ? 'FAMILY_ID: era2-qa-canary' : undefined;
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, content);
+    assertRejected(/present in worker inputs/);
+    if (original) writeFileSync(target, original);
+    else rmSync(target);
+  }
+  writeFileSync(path.join(root, 'inputs', 'experiment-manifest.json'), '{}');
+  assertRejected(/named in worker inputs/);
+  rmSync(path.join(root, 'inputs', 'experiment-manifest.json'));
+  assertClean(gatewayRoots);
+
+  // A linked input root is refused before it is followed.
+  const outside = mkdtempSync(path.join(os.tmpdir(), 'blind-inputs-outside-'));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  writeFileSync(path.join(outside, 'TASK.md'), 'clean');
+  rmSync(path.join(root, 'inputs'), { recursive: true });
+  symlinkSync(outside, path.join(root, 'inputs'));
+  assertRejected(/symbolic link: inputs$/m);
+  rmSync(path.join(root, 'inputs'));
+  mkdirSync(path.join(root, 'inputs'));
+  rmSync(path.join(root, 'TASK.md'));
+  symlinkSync(path.join(outside, 'TASK.md'), path.join(root, 'TASK.md'));
+  assertRejected(/symbolic link: TASK\.md$/m);
+  rmSync(path.join(root, 'TASK.md'));
+  // Missing roots are skipped; escaping or empty roots are refused.
+  assertClean(gatewayRoots);
+  for (const escaping of ['../escape', 'inputs/../../escape', '/etc', '', '.'])
+    assertRejected(/must be relative paths inside the task/, [escaping]);
+});
+
 test('only a verified, distinct first output can enter comparison; legacy output remains invalid', () => {
   const blind: EvalBlindTrial = {
     version: 1,
