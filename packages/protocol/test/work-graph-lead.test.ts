@@ -94,6 +94,23 @@ test('goal holds dispatch only while in force', () => {
   assert.equal(workGraphGoalDispatchHold({ ...caps, state: 'active' }, 1), undefined);
   assert.match(workGraphGoalDispatchHold({ ...caps, state: 'active' }, 2) ?? '', /2\/2 in flight/);
   assert.match(workGraphGoalDispatchHold({ ...caps, state: 'paused' }, 0) ?? '', /paused/);
+  const held = {
+    state: 'draft' as const,
+    maxConcurrentSlots: 3,
+    held: {
+      state: 'active' as const,
+      caps: {
+        maxConcurrentSlots: 1,
+        waitPolicy: 'free-slot' as const,
+        onFailure: 'isolate' as const,
+      },
+    },
+  };
+  assert.match(
+    workGraphGoalDispatchHold(held, 1) ?? '',
+    /1\/1 in flight\) \(expanded caps await approval\)/,
+  );
+  assert.equal(workGraphGoalDispatchHold(held, 0), undefined);
   assert.match(
     workGraphGoalExhaustedReason(
       { maxConcurrentSlots: 1, waitPolicy: 'free-slot', onFailure: 'isolate', maxDurationMin: 60 },
