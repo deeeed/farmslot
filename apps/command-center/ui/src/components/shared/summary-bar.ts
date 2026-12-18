@@ -60,7 +60,6 @@ export class FleetSummaryBar extends LitElement {
       height: ${unsafeCSS(layout.summaryHeight)};
       background: ${unsafeCSS(colors.bgSurface)};
       border-bottom: 1px solid ${unsafeCSS(colors.bgCard)};
-      padding: 0 74px 0 ${unsafeCSS(spacing.xl)};
       font-family: ${unsafeCSS(fonts.mono)};
       font-size: ${unsafeCSS(fonts.sizeSm)};
       color: ${unsafeCSS(colors.textSecondary)};

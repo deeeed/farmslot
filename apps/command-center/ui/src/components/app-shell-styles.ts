@@ -659,6 +659,10 @@ export function renderAppShellStyles(
         width: 100%;
         padding-top: 1px;
       }
+      /* The document reset (* { padding: 0 }) beats :host; keep the bar clear of the tray bell. */
+      farm-app fleet-summary-bar {
+        padding: 0 84px 0 ${spacing.xl};
+      }
       farm-app .fa-main {
         flex: 1;
         display: flex;

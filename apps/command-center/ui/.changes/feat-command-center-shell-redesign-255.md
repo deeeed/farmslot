@@ -1,0 +1,8 @@
+- Slim top activity bar: `Sessions`, `Runs`, and `Needs you` jump pills, a GitHub quota chip only below 20% remaining, and a compact host pill that opens connection details. Slot capacity now lives on `#fleet`.
+- Project/machine filters show only on fleet-scoped screens, collapsed behind a `Filters` button with removable active chips.
+- The sidebar keeps six primary routes, gives Pinned Workspaces the full height, and puts `Settings` in the footer.
+- The `✦` button opens Quick Actions (Co-Pilot, Dispatch, Decisions, Settings, Devices, alpha routes); `⌘J` still opens Co-Pilot directly.
+- `Config` is now `Settings`, with `Interface & Toolbar` and `Doctor` tabs; `#config`, `#settings`, `#doctor`, and `#inbox` links keep working.
+- Interface density presets (`Minimal`, `Standard`, `Direct Access`) plus per-control toggles for chat header buttons and sidebar shortcuts, saved per account.
+- The Co-Pilot drawer opens on the primary Co-Pilot under its persona name, and adds `+ Quick sidekick` (an ephemeral chat inheriting its runner and model) and `Customize / New session`.
+- Chat and Workspace split with a draggable, keyboard-resizable divider (double-click resets), Workspace Expand/Restore, and fullscreen previews that close on `Escape`.

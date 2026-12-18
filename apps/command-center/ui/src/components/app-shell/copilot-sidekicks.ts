@@ -62,10 +62,13 @@ export async function spawnQuickSidekick(host: AppShellHost): Promise<void> {
   host.requestUpdate();
   try {
     if (!primary) throw new Error('Start the primary Co-Pilot first so a sidekick can inherit it.');
-    const params = quickSidekickCreateParams(
-      primary,
-      state.sidekicks.map((ref) => ref.name),
-    );
+    const liveNames = [...host.pinnedNativeSessionsByKey.values()]
+      .filter((session) => session.state !== 'closed' && session.state !== 'failed')
+      .flatMap((session) => (session.name ? [session.name] : []));
+    const params = quickSidekickCreateParams(primary, [
+      ...state.sidekicks.map((ref) => ref.name),
+      ...liveNames,
+    ]);
     const result = await gateway.request<{ session: NativeSessionInfo }>(
       Methods.NATIVE_SESSION_CREATE,
       params,
@@ -84,6 +87,11 @@ export async function spawnQuickSidekick(host: AppShellHost): Promise<void> {
     state.busy = false;
     host.requestUpdate();
   }
+}
+
+/** Co-Pilot quick asks only apply while the primary Co-Pilot is the visible target. */
+export function copilotDrawerShowsPrimary(host: AppShellHost): boolean {
+  return stateFor(host).target === 'primary';
 }
 
 export function selectCopilotDrawerTarget(host: AppShellHost, target: CopilotDrawerTarget): void {
@@ -114,6 +122,9 @@ export const COPILOT_SIDEKICK_CSS = `
         color: ${colors.textSecondary};
         font: inherit;
         cursor: pointer;
+        text-decoration: none;
+      }
+      farm-app .fa-copilot-switcher a.fa-copilot-overlay-btn {
         text-decoration: none;
       }
       farm-app .fa-copilot-switcher-tab[aria-pressed='true'] {

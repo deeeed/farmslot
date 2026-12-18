@@ -23,6 +23,7 @@ import {
 } from './copilot-controller.js';
 import {
   COPILOT_SIDEKICK_CSS,
+  copilotDrawerShowsPrimary,
   renderCopilotDrawerSwitcher,
   renderCopilotDrawerTarget,
 } from './copilot-sidekicks.js';
@@ -434,7 +435,10 @@ export function renderCopilotOverlayDrawer(host: AppShellHost): TemplateResult {
               </button>
             </div>`
           : nothing}
-        ${renderCopilotDrawerSwitcher(host)} ${renderCopilotOverlayQuickAsks(host, overlayContext)}
+        ${renderCopilotDrawerSwitcher(host)}
+        ${copilotDrawerShowsPrimary(host)
+          ? renderCopilotOverlayQuickAsks(host, overlayContext)
+          : nothing}
         <div class="fa-copilot-overlay-body">
           ${renderCopilotDrawerTarget(host, () =>
             renderLazyView(

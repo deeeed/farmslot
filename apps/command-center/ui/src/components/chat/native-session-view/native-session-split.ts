@@ -59,7 +59,10 @@ export function renderChatWorkspaceDivider(host: ChatWorkspaceSplitHost) {
     @pointerdown=${(event: PointerEvent) => {
       if (event.button !== 0) return;
       event.preventDefault();
-      (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+      const divider = event.currentTarget as HTMLElement;
+      // preventDefault also blocks focus; focus explicitly so arrow keys resize after a click.
+      divider.focus({ preventScroll: true });
+      divider.setPointerCapture?.(event.pointerId);
       host.workspaceSplitDragging = true;
     }}
     @pointermove=${(event: PointerEvent) => {
