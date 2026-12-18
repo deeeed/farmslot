@@ -1,0 +1,6 @@
+- Lease `$shared` devices by their physical claim through isolation windows: a trusted preflight runs before the borrower installs anything, outgoing cleanup must pass before the next borrower is admitted, and any failed or inconclusive step quarantines the device until an admin `retry-clean`.
+- Refuse plans that would hold one capability while waiting on another (`hold-and-wait-refused`), and drain the FIFO queue on release, queued-window cancel, quarantine clear and pool reload.
+- Recover shared-device handoffs on restart: an interrupted admission is quarantined or closed, an interrupted cleanup resumes, and a lease is never adopted without its ready window.
+- Refuse `slot.action.run` (execute and copy) and resource hooks that reach a `$shared` device without the slot's ready window, including through `command_env` domain values.
+- Write the parking free-slot journal before `parked` is published and key the slot free by slot epoch and park operation; parking also refuses while a shared-device window is still open.
+- Write capability store version 2 only once shared-device records exist; a newer store version is refused.

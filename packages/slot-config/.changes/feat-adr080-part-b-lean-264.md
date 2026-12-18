@@ -1,0 +1,2 @@
+- Load pool `shared_resources` and slot `$shared` references: only dedicated iOS simulators and Android devices or emulators are accepted, and duplicate identities, platform mismatches and Metro port collisions fail config load.
+- Validate project `isolation_policies` against per-class cleanup floors; a `$shared` device without a valid policy fails config load.
