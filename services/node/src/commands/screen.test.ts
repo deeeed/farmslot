@@ -1302,7 +1302,8 @@ test('Android streams share one scrcpy source per serial, honor opt-in frameKey 
     ptsUs: 5_000,
     width: 720,
     height: 1600,
-    captureGen: 3,
+    // First frame of the restarted scrcpy session (captureGen 3 → 4): the focus tier is applied.
+    captureGen: 4,
     geomGen: 2,
     discontinuity: true,
   });
@@ -1320,7 +1321,7 @@ test('Android streams share one scrcpy source per serial, honor opt-in frameKey 
       v2Frame?.discontinuity,
       v2Frame?.focusTier,
     ],
-    ['macpro-mm-pixel6:android-device', 3, 2, 5_000, true, true],
+    ['macpro-mm-pixel6:android-device', 4, 2, 5_000, true, true],
   );
 
   stopCapture({ ...base, consumerId: 'gw-2' });
@@ -2122,12 +2123,24 @@ test(
 
     // Once the recording leaves, the pending focus request takes effect.
     stopMacOsRecording('pin-1');
+    key(); // still encoded at grid: the helper has not acknowledged the reconfigure
+    await flushIo();
+    proc.emitStderrJson({
+      type: 'reconfigured',
+      index: 0,
+      generation: 1,
+      width: 498,
+      height: 1080,
+      geomGen: 1,
+      geometryTrusted: true,
+    });
+    await flushIo();
     key();
     await flushIo();
-    // The tier change is announced in-band: focusTier flips on the 0xAE frames.
+    // The applied tier is announced in-band: focusTier flips only after the helper's ack.
     assert.deepEqual(
       viewerFrames.map((f) => decodeNodeFrameV2(f)?.focusTier),
-      [false, true],
+      [false, false, true],
     );
     assert.deepEqual(proc.jsonCommands().at(-1), {
       cmd: 'reconfigure',

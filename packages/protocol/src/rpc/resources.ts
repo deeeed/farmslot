@@ -77,6 +77,9 @@ export interface StreamSubscribeParams {
   protocolVersion?: number;
   /** Requested quality tier; the gateway/node arbiter reports the effective tier. */
   tier?: ScreenStreamTier;
+  /** True for a tier-only change while the same decoder keeps running: no keyframe bootstrap.
+   *  Absent (any fresh decoder, incl. pause/resume) → the viewer restarts on a keyframe. */
+  retier?: boolean;
 }
 
 export type StreamSubscribeResult = OkResult & {

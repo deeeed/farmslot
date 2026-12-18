@@ -12,7 +12,7 @@
 //          [--soak-min N] [--out report.json] [--helper /path/to/capture-helper]
 // Never point --android-serial at a pool/slot device.
 
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -251,11 +251,15 @@ async function androidLaneRun(serial, soakMin, onAnimate) {
   const first = source.addViewer('A', 'focus');
   const cold = await P.firstKeyframeMs(first, 20000);
   report.androidColdTtffMs = cold === null ? null : Math.round(cold + (first.joinedAtMs - tStart));
+  // Async swipes: a failure (device unplugged) is recorded and fails the lane through its
+  // awaited path, so the finally block still restores the rotation settings.
   const animate = setInterval(() => {
-    execFileSync(
+    execFile(
       'adb',
       ['-s', serial, 'shell', 'input', 'swipe', '540', '1600', '540', '600', '120'],
-      { stdio: 'ignore' },
+      (err) => {
+        if (err) report.androidSwipeError ??= err.message;
+      },
     );
   }, 400);
   onAnimate(animate);
@@ -309,7 +313,7 @@ try {
   for (const child of children) child.kill('SIGKILL');
   rmSync(work, { recursive: true, force: true });
 }
-report.pass = Object.values(report.gates).every((g) => g.pass);
+report.pass = !report.androidSwipeError && Object.values(report.gates).every((g) => g.pass);
 const text = JSON.stringify(report, null, 2);
 if (args.out) writeFileSync(args.out, `${text}\n`);
 console.log(text);

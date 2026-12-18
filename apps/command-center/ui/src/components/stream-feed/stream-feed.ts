@@ -594,7 +594,7 @@ export class StreamFeed extends LitElement {
       if (generation !== this._subscribeGeneration || owned.coord.owner !== this) return;
       const res = await gateway.request(
         Methods.STREAM_SUBSCRIBE,
-        this._subscribeParams(target),
+        { ...this._subscribeParams(target), retier: true },
         STREAM_SUBSCRIBE_TIMEOUT_MS,
       );
       if (generation === this._subscribeGeneration) {

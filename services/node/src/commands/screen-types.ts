@@ -72,8 +72,10 @@ export interface FrameSource {
   readonly captureGen: number;
   readonly geomGen: number;
   readonly geometryTrusted: boolean;
-  /** Tier the encoder runs at now; 0xAE frames carry it in-band (focusTier flag). */
+  /** Tier the arbiter selected (may still be switching). */
   readonly effectiveTier: ScreenStreamTier;
+  /** Tier the encoder confirmed it runs at; 0xAE frames carry it in-band (focusTier flag). */
+  readonly appliedTier: ScreenStreamTier;
   requestIdr(kind: IdrRequestKind): void;
 }
 
@@ -163,6 +165,8 @@ export interface MacWindowSession extends FrameSource {
   geomGen: number;
   geometryTrusted: boolean;
   effectiveTier: ScreenStreamTier;
+  /** Confirmed by the helper's `added`/`reconfigured` event. */
+  appliedTier: ScreenStreamTier;
   sinks: Map<string, CaptureSink>;
   idr: IdrThrottle;
   disposed: boolean;

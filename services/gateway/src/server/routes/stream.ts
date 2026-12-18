@@ -36,8 +36,9 @@ export interface StreamFeedState {
 /** Called once the `stream.subscribe` response was sent: frames for it may flow from now on, so
  *  the browser always holds its resourceIndex before the first binary frame (ADR-081 §3.4). */
 export function activateStreamSubscription(state: StreamFeedState, params: unknown): void {
-  const handler = state.screenHandlers.get(streamFeedKey(params as StreamSubscribeParams));
-  if (handler) admitScreenSubscription(handler);
+  const sub = params as StreamSubscribeParams;
+  const handler = state.screenHandlers.get(streamFeedKey(sub));
+  if (handler) admitScreenSubscription(handler, sub.retier !== true);
 }
 
 /** `stream.subscribe`. A repeat for a live feed on the same connection (a tier change) updates

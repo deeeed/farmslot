@@ -622,8 +622,10 @@ test('route: a sole viewer re-subscribing grid -> focus -> grid is retiered in p
   const events: StreamTierChangedPayload[] = [];
   const params = { slotId: 'macpro-route', resourceId: 'ios-sim', protocolVersion: 2 };
   const subscribe = async (tier: 'grid' | 'focus') => {
-    const result = await subscribeStreamFeed(state, { ...params, tier }, (p) => events.push(p));
-    activateStreamSubscription(state, params);
+    const retier = state.screenHandlers.size > 0; // the UI marks tier-only changes
+    const request = { ...params, tier, ...(retier ? { retier: true } : {}) };
+    const result = await subscribeStreamFeed(state, request, (p) => events.push(p));
+    activateStreamSubscription(state, request);
     return result;
   };
   t.after(() => {
@@ -810,5 +812,70 @@ test('0xAF frames: only the owning node may feed a v1 session; v2 sessions rejec
   assert.deepEqual(
     ws.sent.map((bytes) => [...decodeStreamFrameV2(bytes).payload]),
     [[3]],
+  );
+});
+
+test('route: a repeat subscribe with a fresh decoder re-bootstraps from the cached GOP; a retier does not', async (t) => {
+  const { key, healthy } = await passiveViewers(t, 'macpro-resume');
+  const state = new FeedState();
+  const params = { slotId: 'macpro-resume', resourceId: 'android-emu', protocolVersion: 2 };
+  t.after(() => {
+    for (const [feed, handler] of state.screenHandlers)
+      streamUnsubscribe(state.ws, feed, handler, 'android-emu');
+  });
+  await subscribeStreamFeed(state, params, () => {});
+  activateStreamSubscription(state, params);
+  await flush();
+  ingestNodeFrameV2(nodeFrame(key, false, 3), nodeSocket);
+  const replayed = () => seqs(state.ws).filter(([, catchUp]) => catchUp).length;
+  assert.equal(replayed(), 2, 'first admission replays the chain (1, 2)');
+
+  // Pause + immediate resume: the browser built a new decoder and re-subscribed the same feed.
+  await subscribeStreamFeed(state, params, () => {});
+  activateStreamSubscription(state, params);
+  await flush();
+  assert.equal(replayed(), 5, 'the fresh decoder gets the chain again (1, 2, 3)');
+
+  // A tier-only change keeps the running decoder: no replay.
+  const retier = { ...params, tier: 'focus' as const, retier: true };
+  await subscribeStreamFeed(state, retier, () => {});
+  activateStreamSubscription(state, retier);
+  await flush();
+  assert.equal(replayed(), 5);
+  assert.equal(seqs(healthy).length, 3, 'the other tab is unaffected');
+});
+
+test('a subscribe reply does not move the confirmed tier; the in-band focus frame notifies every viewer', async (t) => {
+  resetMocks([{ slot: 'macpro-sibling', platform: 'ios' }]);
+  const key = 'macpro-sibling:ios-sim';
+  const tabA = new FakeSocket();
+  const eventsA: StreamTierChangedPayload[] = [];
+  const a = await subscribeScreen({
+    slotId: 'macpro-sibling',
+    resourceId: 'ios-sim',
+    ws: tabA,
+    resourceIndex: 0,
+    protocolVersion: 2,
+    notifyTierChanged: (p) => eventsA.push(p),
+  });
+  admitScreenSubscription(a.handler);
+  ingestNodeFrameV2(nodeFrame(key, true, 1), nodeSocket); // confirms grid in-band
+
+  const state = new FeedState();
+  const eventsB: StreamTierChangedPayload[] = [];
+  const params = { slotId: 'macpro-sibling', resourceId: 'ios-sim', protocolVersion: 2 };
+  t.after(() => {
+    unsubscribeScreen(a.handler);
+    for (const [feed, handler] of state.screenHandlers)
+      streamUnsubscribe(state.ws, feed, handler, 'ios-sim');
+  });
+  await subscribeStreamFeed(state, { ...params, tier: 'focus' }, (p) => eventsB.push(p));
+  activateStreamSubscription(state, params);
+  assert.equal(eventsA.length, 0, 'the node reply alone is not a confirmed tier change');
+
+  ingestNodeFrameV2({ ...nodeFrame(key, true, 2), focusTier: true }, nodeSocket);
+  assert.deepEqual(
+    [eventsA.at(-1)?.effectiveTier, eventsB.at(-1)?.effectiveTier],
+    ['focus', 'focus'],
   );
 });

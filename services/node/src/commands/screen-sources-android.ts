@@ -26,6 +26,10 @@ interface AndroidTarget extends FrameSource {
   starting: Promise<AndroidSource> | null;
   sinks: Map<string, StreamSink>;
   effectiveTier: ScreenStreamTier;
+  /** Tier of the running scrcpy session; switches when the first frame of a newer captureGen
+   *  (the restart started for `pendingTier`) arrives. */
+  appliedTier: ScreenStreamTier;
+  pendingTier: { tier: ScreenStreamTier; fromCaptureGen: number } | null;
   width: number;
   height: number;
   captureGen: number;
@@ -73,6 +77,11 @@ function onFrame(target: AndroidTarget, frame: AndroidVideoFrame): void {
   if (target.stopped) return;
   target.width = frame.width;
   target.height = frame.height;
+  const pending = target.pendingTier;
+  if (pending && frame.captureGen !== pending.fromCaptureGen) {
+    target.appliedTier = pending.tier;
+    target.pendingTier = null;
+  }
   target.captureGen = frame.captureGen;
   target.geomGen = frame.geomGen;
   emitSourceFrame(target, target.sinks.values(), frame);
@@ -101,6 +110,7 @@ function applyTier(target: AndroidTarget): void {
   if (next === target.effectiveTier || !target.source) return;
   log('android-reconfigure', target.targetKey, `${target.effectiveTier}->${next}`);
   target.effectiveTier = next;
+  target.pendingTier = { tier: next, fromCaptureGen: target.captureGen };
   target.source.reconfigure(SCREEN_STREAM_TIER_PROFILES[next]).catch((err: unknown) => {
     log('android-reconfigure-failed', target.targetKey, errorMessage(err));
   });
@@ -121,6 +131,8 @@ function createTarget(serial: string): AndroidTarget {
     starting: null,
     sinks: new Map(),
     effectiveTier: 'grid',
+    appliedTier: 'grid',
+    pendingTier: null,
     width: 0,
     height: 0,
     captureGen: 0,
@@ -136,6 +148,8 @@ function createTarget(serial: string): AndroidTarget {
 
 async function startSource(target: AndroidTarget): Promise<void> {
   target.effectiveTier = arbitrate(target, null);
+  target.appliedTier = target.effectiveTier;
+  target.pendingTier = null;
   hostFocusLedger.set(target.targetKey, target.effectiveTier);
   const start = screenHooks().startAndroidSource ?? startAndroidSource;
   target.starting = start({

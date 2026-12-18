@@ -64,6 +64,8 @@ interface ScreenSession {
   /** Tier last acknowledged by the node, and the tier its single encoder actually runs. */
   nodeTier: ScreenStreamTier;
   streamTier: ScreenStreamTier;
+  /** Set once a v2 frame confirmed the tier; until then the node's subscribe reply seeds it. */
+  tierConfirmedInBand: boolean;
   captureGen: number;
   tierSync: Promise<void> | null;
   keyframes: KeyframeRequestCoalescer;
@@ -115,7 +117,9 @@ function applyNodeResult(ss: ScreenSession, tier: ScreenStreamTier, result: unkn
   ss.nodeTier = tier;
   if (isScreenSubscribeResult(result) && result.protocolVersion === 2) {
     ss.nodeProtocolVersion = 2;
-    ss.streamTier = result.effectiveTier;
+    // Later replies name the tier the node is switching to; once frames flow, the applied tier
+    // arrives in-band (focusTier bit), the single point that updates every viewer.
+    if (!ss.tierConfirmedInBand) ss.streamTier = result.effectiveTier;
     ss.captureGen = result.captureGen;
     if (result.width > 0) ss.width = result.width;
     if (result.height > 0) ss.height = result.height;
@@ -222,6 +226,7 @@ async function startSession(
     nodeProtocolVersion: 1,
     nodeTier: tier,
     streamTier: tier,
+    tierConfirmedInBand: false,
     captureGen: 0,
     tierSync: null,
     keyframes: new KeyframeRequestCoalescer(() => requestNodeKeyframe(ss)),
@@ -392,10 +397,16 @@ function subscriberFor(
   return ss && sub ? { ss, sub } : undefined;
 }
 
-/** The `stream.subscribe` response left the socket: let frames flow and fetch a fresh keyframe. */
-export function admitScreenSubscription(handler: ScreenFrameHandler): void {
+/** The `stream.subscribe` response left the socket: let frames flow and fetch a fresh keyframe.
+ *  A repeat subscribe on an admitted viewer re-bootstraps unless it is a tier-only change, since
+ *  the browser may have replaced its decoder (pause/resume while the first subscribe was pending). */
+export function admitScreenSubscription(handler: ScreenFrameHandler, bootstrap = true): void {
   const found = subscriberFor(handler);
-  if (!found || found.sub.admitted) return;
+  if (!found) return;
+  if (found.sub.admitted) {
+    if (bootstrap) recoverViewer(found.ss, found.sub);
+    return;
+  }
   admitScreenSubscriber(found.sub);
   // Sources without on-demand IDR (passive Android, v1 nodes) bootstrap from the cached chain.
   if (found.ss.idrSupported === false) {
@@ -566,6 +577,7 @@ export function ingestNodeFrameV2(frame: NodeFrameV2, source: unknown): void {
 /** The node re-tiered the source on its own (recording release, host-cap re-promotion): the
  *  frames say so. Resize the Hop 3 ceilings and tell every viewer. */
 function noteInBandTier(ss: ScreenSession, tier: ScreenStreamTier): void {
+  ss.tierConfirmedInBand = true;
   if (tier === ss.streamTier) return;
   log('tier-in-band', ss.sessionKey, `${ss.streamTier}->${tier}`);
   ss.streamTier = tier;

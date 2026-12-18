@@ -165,7 +165,7 @@ function emitStreamFrame(source: FrameSource, sink: StreamSink, frame: SourceFra
           keyFrame: frame.keyFrame,
           discontinuity,
           geometryTrusted: source.geometryTrusted,
-          focusTier: source.effectiveTier === 'focus',
+          focusTier: source.appliedTier === 'focus',
           captureGen: source.captureGen,
           geomGen: source.geomGen,
           seq: sink.seq,

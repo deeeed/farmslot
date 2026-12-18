@@ -121,6 +121,7 @@ function createSession(
     geomGen: event.geomGen ?? 0,
     geometryTrusted: event.geometryTrusted ?? pending.selector.pid != null,
     effectiveTier: pending.tier,
+    appliedTier: pending.tier,
     sinks: new Map(),
     idr: createIdrThrottle(screenHooks().idrClock),
     disposed: false,
@@ -200,6 +201,8 @@ function onGeometry(
   session.height = event.height;
   if (event.geomGen !== null) session.geomGen = event.geomGen;
   if (event.geometryTrusted !== null) session.geometryTrusted = event.geometryTrusted;
+  // Reconfigure commands are serialized per slot, so the ack confirms the requested tier.
+  if (event.type === 'reconfigured') session.appliedTier = session.effectiveTier;
   log(event.type, session.targetKey, `${event.width}x${event.height} geomGen=${session.geomGen}`);
 }
 
