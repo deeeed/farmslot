@@ -281,7 +281,7 @@ test('blind discovery selects one endpoint and never borrows another provider ke
   ]) {
     const sources = listPiProviderSources({
       ...env,
-      FARMSLOT_BLIND_SEATBELT: '1',
+      FARMSLOT_BLIND_TRIAL: '1',
       FARMSLOT_MODEL: `${provider}/fixture`,
     });
     assert.deepEqual(
@@ -291,7 +291,7 @@ test('blind discovery selects one endpoint and never borrows another provider ke
     if (kind === 'router')
       assert.ok(sources[0].apiKey === 'local', 'blind router must not borrow LiteLLM auth');
   }
-  assert.deepEqual(listPiProviderSources({ ...env, FARMSLOT_BLIND_SEATBELT: '1' }), []);
+  assert.deepEqual(listPiProviderSources({ ...env, FARMSLOT_BLIND_TRIAL: '1' }), []);
 });
 
 test('router id validation rejects malformed and reserved provider ids', () => {

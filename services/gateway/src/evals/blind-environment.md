@@ -3,6 +3,11 @@
 Fresh launches and retained reloads use `withBlindTrialBoundary`. After machine,
 project and task exports, `/usr/bin/env -i` constructs the sandboxed child's
 entire environment from exact names. Non-blind launches keep their environment.
+Proof trials build the same environment but launch without `sandbox-exec` and
+without `FARMSLOT_BLIND_SEATBELT`, so the Seatbelt notes below apply only to
+`dev` and `fix-bug` capsule trials. Every capsule worker gets
+`FARMSLOT_BLIND_TRIAL=1`: recipes keep the trial CDP port through slot
+hydration and Pi removes registered provider keys before tool shells start.
 Unset names stay unset; empty values, whitespace and newlines are preserved.
 
 No wildcard is admitted. In particular `*_PAT`, `*_TOKEN`, `GH_*`, `GITHUB_*`,
@@ -103,6 +108,7 @@ inherited Git configuration cannot cross the boundary.
 | `ZDOTDIR`                                  | Assigned by the boundary wrapper to the empty, read-only `boundary/shell`; zsh reads no home rc.    |
 | `GIT_TERMINAL_PROMPT`                      | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                |
 | `FARMSLOT_CI_BASE_REF`                     | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                |
+| `FARMSLOT_BLIND_TRIAL`                     | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                |
 | `FARMSLOT_BLIND_SEATBELT`                  | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                |
 | `CDP_PORT`                                 | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                |
 | `RECIPE_CDP_PORT`                          | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                |

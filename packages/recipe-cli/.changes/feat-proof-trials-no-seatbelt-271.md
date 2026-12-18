@@ -1,0 +1,1 @@
+- Blind recipes pin the trial-allocated browser CDP port whenever the worker runs in a blind eval capsule (`FARMSLOT_BLIND_TRIAL=1`), including proof trials that launch without macOS Seatbelt.

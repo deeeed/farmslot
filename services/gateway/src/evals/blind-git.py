@@ -181,6 +181,11 @@ SANDBOX_REQUIRED = 'Blind eval trials need macOS sandbox-exec on the slot node; 
 NODE_INSTALLATIONS = ['farmslot-node', 'farmslot-node-dev']
 
 
+def uses_seatbelt(spec):
+    # Proof trials launch without Seatbelt (blind-git.ts usesBlindSeatbelt); verify checks their output.
+    return not spec.get('proof')
+
+
 def require_sandbox():
     if not os.access(SANDBOX, os.X_OK):
         raise RuntimeError(SANDBOX_REQUIRED)
@@ -684,22 +689,10 @@ def sandbox_profile(spec, capsule, tmux_sockets=None, network_ports=None):
     rules = ['(version 1)', '(allow default)',
                       *['(deny file-write* (subpath %s))' % quote(p)
                         for value in shared_temp for p in path_aliases(value)],
-                      *([] if spec.get('proofBoundary') else [
-                          '(allow file-write* (subpath %s))' % quote(repo)]),
+                      '(allow file-write* (subpath %s))' % quote(repo),
                       *worker_access_rules(repo),
                       '(deny file-read* ' + ' '.join('(subpath %s)' % quote(path) for path in denied) + ')',
                       '(allow file-read* (subpath %s))' % quote((capsule / 'boundary').resolve())]
-    if spec.get('proofBoundary'):
-        scope = proof_scope(spec)
-        rules += ['(deny file-read* ' + ' '.join('(subpath %s)' % quote(p) for p in scope['denied']) + ')',
-                  '(allow file-read* (subpath %s))' % quote(scope['task']),
-                  '(deny file-write* (subpath %s))' % quote(repo)]
-        # realpath(3) and Node's fs.realpath lstat every ancestor of the task. Admit only
-        # the metadata of the denied ancestors themselves, never a listing of their entries.
-        rules += ['(allow file-read-metadata (literal %s))' % quote(p)
-                  for p in scope['task'].parents if inside(p, scope['denied'][0])]
-        rules += ['(allow file-write* (subpath %s))' % quote(p) for p in [scope['task']] + scope['runtime']]
-        rules += ['(deny file-write* (subpath %s))' % quote(p) for p in scope['pinned']]
     # Restore trusts the retained journal and stores. Protect this capsule and
     # all sibling trees after checkout/runtime exceptions, including aliases.
     protected_capsules = capsules | {capsule}
@@ -885,7 +878,7 @@ def proof_scope(spec):
             raise RuntimeError('Proof writable root must be a gitignored task or runtime cache')
     if any(inside(p, root) or inside(root, p) for root in runtime for p in pinned + [task_root]):
         raise RuntimeError('Proof runtime cache overlaps pinned or task inputs')
-    return {'task': task, 'runtime': runtime, 'denied': denied, 'pinned': pinned}
+    return {'task': task, 'pinned': pinned}
 
 
 def input_digests(roots):
@@ -906,8 +899,8 @@ def input_digests(roots):
 
 def freeze_proof_inputs(spec):
     scope = proof_scope(spec)
-    # Pinned executable bytes are already verified by task init. The sandbox
-    # denies their entire pin, while these small admitted task inputs are rehashed.
+    # Pinned executable bytes are already verified by task init and too large to rehash
+    # per verify; the small admitted task inputs are rehashed at dispatch and first output.
     roots = [str(p) for p in scope['pinned'] if p != Path(spec['repo']).resolve() / '.git'
              and (inside(p, scope['task']))]
     file = Path(spec['capsule']) / 'proof-inputs.json'
@@ -983,7 +976,8 @@ def checkout_stale_entries(repo, capsule):
 
 
 def prepare_boundary(spec, capsule):
-    require_sandbox()
+    if uses_seatbelt(spec):
+        require_sandbox()
     root = capsule / 'boundary'
     (root / 'gh-config').mkdir(parents=True, exist_ok=True)
     # Empty ZDOTDIR: worker zsh shells read no startup files. Seatbelt keeps it read-only.
@@ -1055,10 +1049,11 @@ def prepare_boundary(spec, capsule):
             raise RuntimeError('Cannot allocate a separate blind browser CDP port')
         state['browserCdpPort'] = port
         save(state_file, state)
-    (root / 'sandbox.sb').write_text(sandbox_profile(spec, capsule, live_tmux_sockets(), network_ports))
-    checked = subprocess.run([SANDBOX, '-f', str(root / 'sandbox.sb'), '/usr/bin/true'], capture_output=True)
-    if checked.returncode:
-        raise RuntimeError(SANDBOX_REQUIRED + ': ' + checked.stderr.decode(errors='replace').strip())
+    if uses_seatbelt(spec):
+        (root / 'sandbox.sb').write_text(sandbox_profile(spec, capsule, live_tmux_sockets(), network_ports))
+        checked = subprocess.run([SANDBOX, '-f', str(root / 'sandbox.sb'), '/usr/bin/true'], capture_output=True)
+        if checked.returncode:
+            raise RuntimeError(SANDBOX_REQUIRED + ': ' + checked.stderr.decode(errors='replace').strip())
     return port
 
 
@@ -1143,7 +1138,8 @@ def verify(spec, worker_boundary=True):
     for commit in spec['referenceCommits']:
         if git(repo, 'cat-file', '-e', commit + '^{commit}', check=False).returncode == 0:
             raise RuntimeError('Reference objects are available in the blind trial')
-    if worker_boundary and not all((root / name).is_file() for name in ['bin/gh', 'bin/deny', 'sandbox.sb']):
+    required = ['bin/gh', 'bin/deny'] + (['sandbox.sb'] if uses_seatbelt(spec) else [])
+    if worker_boundary and not all((root / name).is_file() for name in required):
         raise RuntimeError('Blind trial worker boundary is missing')
     attempts = root / 'attempts.log'
     attempt = attempts.read_text(errors='replace').strip().split('\n')[0] if attempts.exists() else ''

@@ -191,7 +191,7 @@ export {
   validateTicketRef,
 } from './ticket-ref.js';
 import { blindLaunchScript, blindTrialWorkerBoundary } from '../../evals/blind-git.js';
-import { usesEvalTrialCapsule } from '../../evals/trial-policy.js';
+import { usesBlindSeatbelt, usesEvalTrialCapsule } from '../../evals/trial-policy.js';
 import { ensureNodeSupportBundle } from '../../node-support/ensure.js';
 import { assertPinnedRunDispatchable } from '../../run-engine/pinned-prepare.js';
 import { admitWorkerLaunch } from '../../run-engine/worker-launch-preflight.js';
@@ -1643,7 +1643,7 @@ export async function dispatchExecute(
         projectDefaultRaw: projectJson.default_safety_tier,
       }) ?? runnerDefaultSafetyTier(runner);
     if (
-      usesEvalTrialCapsule(currentRun.engineState?.evalExperiment?.blind) &&
+      usesBlindSeatbelt(currentRun.engineState?.evalExperiment?.blind) &&
       runnerAppliesOwnSandbox(runner, tier)
     )
       throw new Error(
