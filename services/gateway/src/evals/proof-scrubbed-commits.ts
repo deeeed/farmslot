@@ -108,14 +108,27 @@ export function proofSourceMatchesExpected(
   return source.baseSha === expected.baseSha && source.headSha === expected.headSha;
 }
 
-function scrubQaInputValue(value: QaInput, source: EvalProofSource): QaInput {
-  if (!source.scrubbedBaseSha || !source.scrubbedHeadSha) return value;
-  if (typeof value === 'string') {
-    const lower = value.toLowerCase();
-    if (lower === source.headSha.toLowerCase()) return source.scrubbedHeadSha;
-    if (lower === source.baseSha.toLowerCase()) return source.scrubbedBaseSha;
+const HEX_COMMIT_PREFIX_RE = /^[0-9a-f]{7,64}$/i;
+
+function scrubCommitRefString(value: string, source: EvalProofSource): string {
+  if (!source.scrubbedBaseSha || !source.scrubbedHeadSha || !HEX_COMMIT_PREFIX_RE.test(value)) {
     return value;
   }
+  const lower = value.toLowerCase();
+  const realHead = source.headSha.toLowerCase();
+  const realBase = source.baseSha.toLowerCase();
+  if (lower === realHead) return source.scrubbedHeadSha;
+  if (lower === realBase) return source.scrubbedBaseSha;
+  const matchesHead = realHead.startsWith(lower);
+  const matchesBase = realBase.startsWith(lower);
+  if (matchesHead && !matchesBase) return source.scrubbedHeadSha;
+  if (matchesBase && !matchesHead) return source.scrubbedBaseSha;
+  return value;
+}
+
+function scrubQaInputValue(value: QaInput, source: EvalProofSource): QaInput {
+  if (!source.scrubbedBaseSha || !source.scrubbedHeadSha) return value;
+  if (typeof value === 'string') return scrubCommitRefString(value, source);
   if (Array.isArray(value)) return value.map((item) => scrubQaInputValue(item, source));
   if (value !== null && typeof value === 'object') {
     const out: { [key: string]: QaInput } = {};

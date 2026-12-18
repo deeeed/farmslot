@@ -257,22 +257,28 @@ test('scrubbed proof commits hide original PR commit messages and keep restore c
 
 test('scrubbed restore preserves dirty tracked edits in capsule and returns ignored files tracked at proof head', (t) => {
   const { repo, git, spec, baseSha, cleanups } = proofFixture(t);
-  // Create a proof head that tracks a file ignored at originalHead (baseSha).
+  // Create a proof head that tracks a file ignored at originalHead (baseSha), and deletes a file tracked at originalHead.
   git('reset', '--hard', baseSha);
   writeFileSync(path.join(repo, '.gitignore'), 'tasks/\n.runtime/\nlocal-note.txt\n');
-  git('commit', '-qam', 'ignore local-note on original head');
+  writeFileSync(path.join(repo, 'orig-only.txt'), 'original-tracked\n');
+  git('add', '.');
+  git('commit', '-qm', 'ignore local-note and add orig-only on original head');
   const origBase = git('rev-parse', 'HEAD');
+  rmSync(path.join(repo, 'orig-only.txt'));
   writeFileSync(path.join(repo, 'local-note.txt'), 'tracked-by-proof-head\n');
+  git('add', '-A');
   git('add', '-f', 'local-note.txt');
-  git('commit', '-qm', 'proof head tracks local-note');
+  git('commit', '-qm', 'proof head tracks local-note and removes orig-only');
   const realHead = git('rev-parse', 'HEAD');
   const baseTreeSha = git('rev-parse', `${origBase}^{tree}`);
   const headTreeSha = git('rev-parse', `${realHead}^{tree}`);
   const realDiff = git('diff', `${origBase}..${realHead}`);
   const diffSha256 = createHash('sha256').update(realDiff).digest('hex');
 
-  // Sit at originalHead with a local ignored local-note.txt before isolating at realHead.
+  // Sit at originalHead with a local ignored local-note.txt and a sentinel ORIG_HEAD before isolating.
   git('checkout', '-q', origBase);
+  const sentinelOrigHead = baseSha;
+  writeFileSync(path.join(repo, '.git/ORIG_HEAD'), sentinelOrigHead + '\n');
   writeFileSync(path.join(repo, 'local-note.txt'), 'operator-local-ignored-bytes\n');
 
   const scrubbed = scrubbedProofSource(
@@ -288,13 +294,16 @@ test('scrubbed restore preserves dirty tracked edits in capsule and returns igno
   cleanups.push(() => {
     if (!restored) succeeds(blindGit('restore', spec));
   });
-  // Simulate an unexpected worker tracked edit inside the proof capsule.
+  // Simulate an unexpected worker tracked edit AND a colliding untracked file at orig-only.txt.
   writeFileSync(path.join(repo, 'value.txt'), 'unexpected-worker-edit\n');
+  writeFileSync(path.join(repo, 'orig-only.txt'), 'worker-untracked-collision\n');
   const receipt = JSON.parse(succeeds(blindGit('restore', spec)).stdout);
   restored = true;
   assert.equal(receipt.status, 'restored');
   assert.equal(git('rev-parse', 'HEAD'), origBase);
+  assert.equal(readFileSync(path.join(repo, '.git/ORIG_HEAD'), 'utf8').trim(), sentinelOrigHead);
   assert.equal(readFileSync(path.join(repo, 'value.txt'), 'utf8'), 'before\n');
+  assert.equal(readFileSync(path.join(repo, 'orig-only.txt'), 'utf8'), 'original-tracked\n');
   assert.equal(
     readFileSync(path.join(repo, 'local-note.txt'), 'utf8'),
     'operator-local-ignored-bytes\n',
@@ -302,6 +311,10 @@ test('scrubbed restore preserves dirty tracked edits in capsule and returns igno
   assert.equal(
     readFileSync(path.join(spec.capsule, 'proof-dirty-work/files/value.txt'), 'utf8'),
     'unexpected-worker-edit\n',
+  );
+  assert.equal(
+    readFileSync(path.join(spec.capsule, 'proof-dirty-work/untracked/orig-only.txt'), 'utf8'),
+    'worker-untracked-collision\n',
   );
   assert.equal(existsSync(path.join(spec.capsule, 'candidate.git')), true);
   assert.notEqual(

@@ -222,3 +222,21 @@ export function resolvePinnedPrepareBaseSha(
 ): string {
   return pinnedPrepareBaseSha ?? fallbackSha;
 }
+
+/**
+ * Shell exports for `FARMSLOT_PREPARE_BASE_SHA`. Exported for pinned runs and whenever
+ * `pinnedPrepareBaseSha` is explicitly supplied (e.g. unpinned QA proof trials whose
+ * capsule HEAD is a scrubbed commit rather than the real product commit).
+ */
+export function prepareBaseShaEnvExports(
+  pinned: boolean,
+  pinnedPrepareBaseSha: string | undefined,
+  resolvedStartRef: { resolvedSha: string } | undefined,
+): string[] {
+  if (!pinned && !pinnedPrepareBaseSha) return [];
+  const baseSha = pinnedPrepareBaseSha ?? resolvedStartRef?.resolvedSha;
+  if (!baseSha) {
+    throw new Error('A pinned prepare reached preflight with no resolved start');
+  }
+  return [`export FARMSLOT_PREPARE_BASE_SHA=${shellQuote(baseSha)}`];
+}

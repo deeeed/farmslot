@@ -8,7 +8,11 @@ import test from 'node:test';
 import type { EvalExperimentManifest, EvalProofInput } from '@farmslot/protocol';
 
 import type { GitHubService, RestServiceOpts } from '../integrations/github-client.js';
-import { resolvePinnedPrepareBaseSha, resolvePrepareBaseSha } from '../prepare/pinned-prepare.js';
+import {
+  prepareBaseShaEnvExports,
+  resolvePinnedPrepareBaseSha,
+  resolvePrepareBaseSha,
+} from '../prepare/pinned-prepare.js';
 import { parseQaResult } from '../qa/completion.js';
 import { makeEvalResultPackage, makeRun } from '../run-engine/test-fixtures.js';
 import { buildQaTaskSection, writeQaInput } from '../tasks/qa-input.js';
@@ -223,6 +227,8 @@ test('qa-input writes effective scrubbed commits into TASK.md and inputs/qa.json
       inputs: {
         scope: {
           kind: 'range',
+          base: baseFixture.source.baseSha.slice(0, 7),
+          head: baseFixture.source.headSha.slice(0, 7),
           expectedBaseSha: baseFixture.source.baseSha,
           expectedHeadSha: baseFixture.source.headSha,
         },
@@ -259,7 +265,15 @@ test('qa-input writes effective scrubbed commits into TASK.md and inputs/qa.json
   await writeQaInput(root, run);
   const qaJsonText = await readFile(path.join(root, 'inputs/qa.json'), 'utf8');
   assert.ok(!qaJsonText.includes(proof.source.headSha), 'real headSha must not appear in qa.json');
+  assert.ok(
+    !qaJsonText.includes(proof.source.headSha.slice(0, 7)),
+    'abbreviated real headSha must not appear in qa.json',
+  );
   assert.ok(!qaJsonText.includes(proof.source.baseSha), 'real baseSha must not appear in qa.json');
+  assert.ok(
+    !qaJsonText.includes(proof.source.baseSha.slice(0, 7)),
+    'abbreviated real baseSha must not appear in qa.json',
+  );
   const qaJson = JSON.parse(qaJsonText);
   const expectedQa = workerQaSelection(proof.qa, proof);
   assert.deepEqual(qaJson.source, effective);
@@ -398,6 +412,15 @@ test('pinned prepare keeps FARMSLOT_PREPARE_BASE_SHA on real proof.source.headSh
   assert.equal(
     resolvePinnedPrepareBaseSha(opts.pinnedPrepareBaseSha, effective.headSha),
     proof.source.headSha,
+  );
+  // Unpinned QA proof prepare still exports FARMSLOT_PREPARE_BASE_SHA when pinnedPrepareBaseSha is set.
+  assert.deepEqual(
+    prepareBaseShaEnvExports(false, opts.pinnedPrepareBaseSha, { resolvedSha: effective.headSha }),
+    [`export FARMSLOT_PREPARE_BASE_SHA='${proof.source.headSha}'`],
+  );
+  assert.deepEqual(
+    prepareBaseShaEnvExports(false, undefined, { resolvedSha: effective.headSha }),
+    [],
   );
   // Non-proof trials fall back to the resolved start ref.
   assert.equal(resolvePinnedPrepareBaseSha(undefined, effective.headSha), effective.headSha);

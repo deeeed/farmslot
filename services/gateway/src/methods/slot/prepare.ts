@@ -106,6 +106,7 @@ import {
   deleteStaleReceipt,
   parseJsonObject,
   PREPARE_ARTIFACT_RECEIPT,
+  prepareBaseShaEnvExports,
   receiptRefusal,
   resolvePinnedPrepareBaseSha,
   resolvePinnedProfile,
@@ -2112,7 +2113,7 @@ async function slotPrepareInner(
     const stripAnsi = (text: string) => text.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
     const varExports: string[] = [
       ...prepareHookEnvExports(profileName(), params.flowType),
-      ...(pinned ? [`export FARMSLOT_PREPARE_BASE_SHA=${shellQuote(pinnedBaseSha())}`] : []),
+      ...prepareBaseShaEnvExports(Boolean(pinned), opts?.pinnedPrepareBaseSha, resolvedStartRef),
       ...(await blindHistoryGitDirExports(vars, opts, slotReadFileIfExists)),
     ];
     for (const [rawKey, rawValue] of Object.entries(params.vars ?? {})) {

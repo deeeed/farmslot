@@ -1348,7 +1348,7 @@ def require_clean_submodules(repo, root):
             raise RuntimeError('Blind trial refuses dirty submodule ' + str(worktree.relative_to(root)))
 
 
-def prepare_submodules(repo, source, destination, snapshots, state, capsule):
+def prepare_submodules(repo, source, destination, snapshots, state, capsule, scrubbed=False):
     context = repo if repo.is_dir() else source
     links = [gitlinks(context, commit, git_dir=source) for commit in snapshots]
     if set(gitlinks(context, 'HEAD', git_dir=source)) - set(links[0]):
@@ -1357,6 +1357,8 @@ def prepare_submodules(repo, source, destination, snapshots, state, capsule):
         return
     if any(set(item) != set(links[0]) for item in links):
         raise RuntimeError('Blind trial requires matching submodule paths in admitted snapshots')
+    if scrubbed and len(links) > 1 and any(item != links[0] for item in links[1:]):
+        raise RuntimeError('Scrubbed proof cannot scrub changed submodule commits')
     # Read names from the admitted tree, not the reference checkout's .gitmodules.
     config = git(context, 'config', '--null', '--blob', snapshots[0] + ':.gitmodules',
                  '--get-regexp', r'^submodule\..*\.path$', git_dir=source).stdout
@@ -1853,7 +1855,8 @@ def isolate_locked(spec):
         git(repo, 'update-ref', 'refs/remotes/origin/main', head_commit, git_dir=prepared)
         git(repo, 'symbolic-ref', 'HEAD', 'refs/heads/' + spec['branch'], git_dir=prepared)
         git(repo, 'read-tree', head_commit, git_dir=prepared)
-        prepare_submodules(repo, original_directory, prepared, submodule_snapshots, state, capsule)
+        prepare_submodules(repo, original_directory, prepared, submodule_snapshots, state, capsule,
+                           scrubbed=bool(scrubbed))
         save(journal, state)
         # Never delete a held lock: its owner may be a live Git process. Fail before moving .git.
         held = wait_for_index_lock(original_directory)
@@ -2043,8 +2046,25 @@ def restore_locked(spec):
             head = git(repo, 'rev-parse', 'HEAD').stdout.decode().strip()
             staged_dirty = git(repo, 'diff', '--cached', '--quiet', 'HEAD', check=False).returncode != 0
             unstaged_dirty = git(repo, 'diff', '--quiet', check=False).returncode != 0
-            if head != scrubbed['scrubbedHeadSha'] or staged_dirty or unstaged_dirty:
-                # Preserve unexpected worker edits/commits in the capsule without polluting original .git.
+            original_git = original if state['originalIsDirectory'] else Path(state['originalDirectory'])
+            original_tracked = {
+                os.fsdecode(p) for p in git(
+                    repo, 'ls-tree', '-r', '--name-only', '-z', state['originalHead'], git_dir=original_git,
+                ).stdout.split(b'\0') if p
+            }
+            original_ancestors = {parent for tracked in original_tracked for parent in parent_paths(tracked)}
+            untracked = [
+                os.fsdecode(p) for p in git(
+                    repo, 'ls-files', '-z', '--others', '--exclude-standard',
+                ).stdout.split(b'\0') if p
+            ]
+            colliding_untracked = [
+                rel for rel in untracked
+                if rel in original_tracked or rel in original_ancestors
+                or any(parent in original_tracked for parent in parent_paths(rel))
+            ]
+            if head != scrubbed['scrubbedHeadSha'] or staged_dirty or unstaged_dirty or colliding_untracked:
+                # Preserve unexpected worker edits/commits and colliding untracked files without polluting original .git.
                 dirty_dir = capsule / 'proof-dirty-work'
                 dirty_dir.mkdir(parents=True, exist_ok=True)
                 (dirty_dir / 'head.txt').write_text(head + '\n')
@@ -2064,6 +2084,19 @@ def restore_locked(spec):
                         dst = dirty_dir / 'files' / rel
                         dst.parent.mkdir(parents=True, exist_ok=True)
                         shutil.copy2(src, dst, follow_symlinks=False)
+                for rel in colliding_untracked:
+                    src = repo / rel
+                    if os.path.lexists(src):
+                        dst = dirty_dir / 'untracked' / rel
+                        dst.parent.mkdir(parents=True, exist_ok=True)
+                        src.rename(dst)
+                        parent = src.parent
+                        while parent != repo:
+                            try:
+                                parent.rmdir()
+                            except OSError:
+                                break
+                            parent = parent.parent
                 state['dirtyWorkPreserved'] = True
             state['phase'] = 'restoring'
             save(journal, state)
@@ -2072,9 +2105,9 @@ def restore_locked(spec):
             hold_restore(target, spec['runId'])
             restore_submodule_entries(state)
             swap_in_original(repo, original, retained, spec)
-        # Reset before returning parked ignored files so a path tracked at proof head
-        # but ignored at originalHead is never deleted by the reset.
-        git(repo, 'reset', '--hard', state['originalHead'])
+        # Restore index and worktree via read-tree (never touching HEAD or ORIG_HEAD),
+        # then return parked ignored files so paths tracked at proof head are preserved.
+        git(repo, 'read-tree', '--reset', '-u', state['originalHead'])
         restore_submodule_entries(state)
         restore_ignored(repo, capsule, state)
         if retained.exists() and not state.get('dirtyWorkPreserved'):

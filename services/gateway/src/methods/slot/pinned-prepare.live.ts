@@ -411,5 +411,15 @@ test(
     assert.equal(baseFrom(preflightCommands[0] ?? ''), realCommit);
     assert.equal(result.startRef?.resolvedSha, baseSha);
     assert.equal(result.prepareArtifact?.baseSha, realCommit);
+
+    // Unpinned QA proof prepare also exports FARMSLOT_PREPARE_BASE_SHA when pinnedPrepareBaseSha is supplied.
+    preflightCommands.length = 0;
+    await slotPrepare(
+      { slotId, branch: 'eval-qa-proof', flowType: 'qa', prepareProfile: 'full' },
+      () => undefined,
+      undefined,
+      { startRef: { requestedRef: 'pinned-base' }, pinnedPrepareBaseSha: realCommit },
+    );
+    assert.equal(baseFrom(preflightCommands[0] ?? ''), realCommit);
   },
 );
