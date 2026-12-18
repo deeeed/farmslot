@@ -230,10 +230,9 @@ function journalChange(
     processes: record.processes,
     availableCommands: JSON.stringify(record.info.availableCommands),
   };
-  const commands = [...record.commands.values()].filter((command) => {
-    record.commands.releaseIfAged(command);
-    return previous.commands.get(command.commandId) !== JSON.stringify(command);
-  });
+  const commands = [...record.commands.values()].filter(
+    (command) => previous.commands.get(command.commandId) !== JSON.stringify(command),
+  );
   const { processes } = encoded;
   const entry: JournalEntry = {
     ...(processes !== previous.processes && processes
@@ -274,6 +273,9 @@ export function persistRecord(
     closeSync(fd);
   }
   fsyncDirectory(state.root);
+  // Release spent input only once this entry is durable: a failed append leaves a restored queued
+  // message whole. The release itself is journaled by the next entry.
+  for (const command of record.commands.values()) record.commands.releaseIfAged(command);
   for (const command of commands) {
     previous.commands.set(command.commandId, JSON.stringify(command));
     record.commands.updateQueue(command);

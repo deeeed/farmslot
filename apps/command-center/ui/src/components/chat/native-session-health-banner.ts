@@ -145,7 +145,11 @@ export function renderHostSessionHealthBanner(
         // The launcher's first message opens the fresh session with the brief, above any draft
         // already saved for a new session so nothing typed there is lost.
         const saved = safeLsGet(host.key('new-prompt'))?.trim();
-        prepareUnsentDraft(host, saved && !saved.includes(brief) ? `${brief}\n\n${saved}` : brief);
+        // A repeat handover keeps the whole saved draft, including edits made below the brief.
+        prepareUnsentDraft(
+          host,
+          !saved ? brief : saved.includes(brief) ? saved : `${brief}\n\n${saved}`,
+        );
       },
       onDismiss: () => {
         dismissedTurns.set(host, turnKey);

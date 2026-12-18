@@ -165,8 +165,8 @@ export class NativeSessionHealthMonitor {
 
   /**
    * Growth from the list row decides first: a session already critical on journal size, spend
-   * or age is handed over without reading its history. Otherwise the latest turn is read to its
-   * end, a bounded number of pages, for the runner's last context reading.
+   * or age is handed over without reading its history. Only a journal below its warning size has
+   * its latest turn read to the end, a bounded number of pages, for the last context reading.
    */
   private async decide(
     ownerId: string,
@@ -176,6 +176,9 @@ export class NativeSessionHealthMonitor {
     const { policy } = this.options;
     const fromSummary = planNativeSessionHygiene(session, undefined, policy, now);
     if (fromSummary) return fromSummary;
+    // A journal past its warning size is judged on its summary alone: indexing its latest turn
+    // would cost the host the very scan this policy guards against.
+    if ((session.journalBytes ?? 0) >= policy.journalWarnBytes) return undefined;
     let fill: NativeContextFillMetrics | null = null;
     let page = await this.source.read(ownerId, session.id, 0, -1);
     for (let pages = 1; ; pages++) {

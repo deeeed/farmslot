@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
-import { closeSync, openSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import {
+  chmodSync,
+  closeSync,
+  openSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+  writeSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setFlagsFromString } from 'node:v8';
@@ -150,6 +158,11 @@ test('a queued command that left the window releases its prompt when it complete
     assert.equal(oldest.text, prompt(0));
     // The host submits and completes it in place, as `events.ts` does, then persists.
     Object.assign(oldest, { queued: false, submitted: true, accepted: true, state: 'completed' });
+    // A failed append releases nothing: a caller that restores the queue finds its prompt whole.
+    chmodSync(path, 0o400);
+    assert.throws(() => persistRecord(state, record), /EACCES/);
+    assert.equal(oldest.text, prompt(0));
+    chmodSync(path, 0o600);
     persistRecord(state, record);
     assert.equal(oldest.text, '');
     assert.equal(sameCommandInput(oldest, prompt(0), undefined), true);
