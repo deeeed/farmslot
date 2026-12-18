@@ -132,11 +132,39 @@ export function projectFleetPRRepairWorktrees(
   return hosts;
 }
 
-/** True while any idle entry still counts down, so a client clock tick changes its label. */
+/** True while an idle deadline is still ahead of `now`, so a client clock tick changes a label. */
 export function hasRepairWorktreeCountdown(
   entries: readonly Pick<FleetPRRepairWorktreeEntry, 'ttlState' | 'idleExpiresAt'>[],
+  now: number,
 ): boolean {
-  return entries.some((entry) => entry.ttlState === 'idle' && entry.idleExpiresAt !== undefined);
+  return entries.some(
+    (entry) =>
+      entry.ttlState === 'idle' &&
+      entry.idleExpiresAt !== undefined &&
+      Date.parse(entry.idleExpiresAt) > now,
+  );
+}
+
+/**
+ * Machines that retain repair worktrees but have no slot group on screen, so
+ * Fleet still lists them. Slot filters (status, search, project) hide them, as
+ * a filtered view lists matching slots only; a machine filter keeps the
+ * machines it selects.
+ */
+export function repairWorktreeOnlyMachines(
+  hosts: ReadonlyMap<string, FleetPRRepairWorktreeHost>,
+  shownMachines: Iterable<string>,
+  filters: { slotFiltered: boolean; machines: readonly string[] },
+): string[] {
+  if (!hosts.size || filters.slotFiltered) return [];
+  const shown = new Set(shownMachines);
+  return [...hosts.keys()]
+    .filter(
+      (machine) =>
+        !shown.has(machine) &&
+        (filters.machines.length === 0 || filters.machines.includes(machine)),
+    )
+    .sort();
 }
 
 /** TTL label at `now`: `active repair`, `pruning`, `idle 12m left`, `idle TTL expired`. */

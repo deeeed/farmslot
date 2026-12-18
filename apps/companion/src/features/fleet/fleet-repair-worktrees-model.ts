@@ -29,3 +29,13 @@ export function repairWorktreePruneParams(
     workspaceId: entry.workspaceId,
   };
 }
+
+/** A prune rejection shows only while the workspace it targeted is still on this host. */
+export function repairWorktreeFailureForHost<T extends { workspaceId: string }>(
+  host: FleetPRRepairWorktreeHost,
+  failure: T | undefined,
+): T | undefined {
+  return failure && host.entries.some((entry) => entry.workspaceId === failure.workspaceId)
+    ? failure
+    : undefined;
+}

@@ -5,6 +5,7 @@ import { type PRMonitor, projectFleetPRRepairWorktrees } from '@farmslot/protoco
 
 import {
   repairWorktreeEntryDetail,
+  repairWorktreeFailureForHost,
   repairWorktreeHostSummary,
   repairWorktreePruneParams,
 } from './fleet-repair-worktrees-model';
@@ -67,4 +68,16 @@ test('host summary, entry detail and prune target match the Command Center strip
     machine: 'mini',
     workspaceId: 'ws-a',
   });
+});
+
+test('a prune rejection follows its workspace and clears once the workspace leaves the host', () => {
+  const host = projectFleetPRRepairWorktrees([monitor('a', 'idle'), monitor('b', 'active')]).get(
+    'mini',
+  );
+  assert.ok(host);
+  const failure = { machine: 'mini', workspaceId: 'ws-a', message: 'Monitor changed' };
+  assert.equal(repairWorktreeFailureForHost(host, failure), failure);
+  // ws-a pruned elsewhere: the host still holds ws-b, but the old rejection is gone.
+  const afterPrune = { ...host, entries: host.entries.filter((e) => e.workspaceId !== 'ws-a') };
+  assert.equal(repairWorktreeFailureForHost(afterPrune, failure), undefined);
 });

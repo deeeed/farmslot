@@ -140,7 +140,7 @@ export class PRRepairWorktreesStrip extends LitElement {
   }
 
   protected updated(): void {
-    const ticking = hasRepairWorktreeCountdown(this.host?.entries ?? []);
+    const ticking = hasRepairWorktreeCountdown(this.host?.entries ?? [], this.now);
     if (ticking && !this.clock) this.clock = setInterval(() => (this.now = Date.now()), 30_000);
     else if (!ticking) this.stopClock();
   }

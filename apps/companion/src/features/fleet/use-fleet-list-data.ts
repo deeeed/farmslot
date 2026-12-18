@@ -1,12 +1,13 @@
 import { useMemo, useRef } from 'react';
 
-import type {
-  FleetPRRepairWorktreeHost,
-  FleetStatus,
-  MachineHealth,
-  Run,
-  RunListRow,
-  SlotStatus,
+import {
+  type FleetPRRepairWorktreeHost,
+  type FleetStatus,
+  type MachineHealth,
+  repairWorktreeOnlyMachines,
+  type Run,
+  type RunListRow,
+  type SlotStatus,
 } from '@farmslot/protocol';
 
 import { buildFleetMachineSections } from '../../lib/copilot-handoff';
@@ -81,7 +82,7 @@ function buildFleetListItems(params: {
   runById: ReadonlyMap<string, RunListRow>;
   runBySlot: ReadonlyMap<string, RunListRow>;
   repairWorktreeHosts: ReadonlyMap<string, FleetPRRepairWorktreeHost>;
-  hasAnyFilter: boolean;
+  worktreeFilters: { slotFiltered: boolean; machines: readonly string[] };
 }): FleetListItem[] {
   const { sections, disabledSlots, hasSearchQuery, showDisabled, runById, runBySlot } = params;
   const toRow = (slot: SlotStatus) => buildSlotRow(slot, runById, runBySlot);
@@ -100,14 +101,13 @@ function buildFleetListItems(params: {
     { type: 'sources' as const, nodeId: section.title },
     ...section.data.map(toRow),
   ]);
-  // A host can retain repair worktrees with no slots; an unfiltered Fleet still lists it.
-  if (!params.hasAnyFilter) {
-    const shown = new Set(sections.map((section) => section.title));
-    for (const machine of [...params.repairWorktreeHosts.keys()].sort()) {
-      if (shown.has(machine)) continue;
-      rows.push({ type: 'header', title: machine, count: 0 }, ...repairRow(machine));
-    }
-  }
+  // A host can retain repair worktrees with no slots; Fleet still lists it (shared rule).
+  for (const machine of repairWorktreeOnlyMachines(
+    params.repairWorktreeHosts,
+    sections.map((section) => section.title),
+    params.worktreeFilters,
+  ))
+    rows.push({ type: 'header', title: machine, count: 0 }, ...repairRow(machine));
   if (!hasSearchQuery && disabledSlots.length > 0) {
     rows.push({
       type: 'disabled-toggle',
@@ -192,12 +192,17 @@ export function useFleetListData(input: UseFleetListDataInput) {
         runById,
         runBySlot,
         repairWorktreeHosts: listRepairWorktreeHosts,
-        hasAnyFilter,
+        worktreeFilters: {
+          slotFiltered:
+            hasSearchQuery || listStatusFilter !== 'all' || listFilters.projects.length > 0,
+          machines: listFilters.machines,
+        },
       }),
     [
       fleetFilterResult.disabledSlots,
-      hasAnyFilter,
       hasSearchQuery,
+      listFilters,
+      listStatusFilter,
       listRepairWorktreeHosts,
       listShowDisabled,
       runById,

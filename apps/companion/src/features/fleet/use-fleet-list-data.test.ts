@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { URL } from 'node:url';
 
-import type {
-  FleetPRRepairWorktreeHost,
-  FleetStatus,
-  RunListRow,
-  SlotStatus,
+import {
+  type FleetPRRepairWorktreeHost,
+  type FleetStatus,
+  repairWorktreeOnlyMachines,
+  type RunListRow,
+  type SlotStatus,
 } from '@farmslot/protocol';
 
 import { mountHook } from '../../hooks/hook-harness.fixtures';
@@ -68,6 +69,7 @@ test('useFleetListData latches inputs while blurred and refreshes on focus or au
       '../../lib/copilot-handoff': { buildFleetMachineSections },
       '../../store/filters': { filterSlots },
       './fleet-filter-model': { filterFleetSlots, summarizeFleetCounts },
+      '@farmslot/protocol': { repairWorktreeOnlyMachines },
     },
   );
 
@@ -150,6 +152,7 @@ test('repair worktree rows follow their machine header and list slot-less hosts 
       '../../lib/copilot-handoff': { buildFleetMachineSections },
       '../../store/filters': { filterSlots },
       './fleet-filter-model': { filterFleetSlots, summarizeFleetCounts },
+      '@farmslot/protocol': { repairWorktreeOnlyMachines },
     },
   );
   const host = (machine: string): FleetPRRepairWorktreeHost => ({
@@ -192,5 +195,12 @@ test('repair worktree rows follow their machine header and list slot-less hosts 
   assert.deepEqual(result.stickyHeaderIndices, [0, 4]);
   const filtered = hook.render({ ...input, statusFilter: 'busy' }) as { listItems: unknown[] };
   assert.equal(shape(filtered.listItems).includes('header:node-9'), false);
+  // A machine filter that selects the slot-less host keeps it listed.
+  const machineFiltered = hook.render({
+    ...input,
+    filters: { projects: [], machines: ['node-9'] },
+    hasGlobalFilters: true,
+  }) as { listItems: unknown[] };
+  assert.deepEqual(shape(machineFiltered.listItems), ['header:node-9', 'repair-worktrees:node-9']);
   hook.cleanup();
 });

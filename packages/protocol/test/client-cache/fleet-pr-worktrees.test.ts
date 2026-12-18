@@ -5,6 +5,7 @@ import {
   formatRepairWorktreeTtl,
   hasRepairWorktreeCountdown,
   projectFleetPRRepairWorktrees,
+  repairWorktreeOnlyMachines,
 } from '../../src/client-cache/fleet-pr-worktrees.js';
 import type {
   PRMonitor,
@@ -161,6 +162,24 @@ test('TTL label counts down against the caller clock', () => {
   );
   assert.equal(formatRepairWorktreeTtl({ ttlState: 'idle' }, NOW), 'idle');
   assert.equal(formatRepairWorktreeTtl({ ttlState: 'active' }, NOW), 'active repair');
-  assert.equal(hasRepairWorktreeCountdown([idle]), true);
-  assert.equal(hasRepairWorktreeCountdown([{ ttlState: 'active' }, { ttlState: 'idle' }]), false);
+  assert.equal(hasRepairWorktreeCountdown([idle], NOW), true);
+  assert.equal(hasRepairWorktreeCountdown([idle], NOW + 12 * 60_000), false);
+  assert.equal(
+    hasRepairWorktreeCountdown([{ ttlState: 'active' }, { ttlState: 'idle' }], NOW),
+    false,
+  );
+});
+
+test('slot-less hosts follow machine filters and hide under slot filters', () => {
+  const hosts = projectFleetPRRepairWorktrees([
+    monitor('a', 1, workspace({ workspaceId: 'a', machine: 'alpha' })),
+    monitor('z', 2, workspace({ workspaceId: 'z', machine: 'zulu' })),
+  ]);
+  const unfiltered = { slotFiltered: false, machines: [] };
+  assert.deepEqual(repairWorktreeOnlyMachines(hosts, ['alpha', 'mike'], unfiltered), ['zulu']);
+  assert.deepEqual(
+    repairWorktreeOnlyMachines(hosts, [], { slotFiltered: false, machines: ['zulu'] }),
+    ['zulu'],
+  );
+  assert.deepEqual(repairWorktreeOnlyMachines(hosts, [], { slotFiltered: true, machines: [] }), []);
 });

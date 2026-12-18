@@ -13,6 +13,7 @@ import { colors, fonts, spacing, tabularNums } from '../../lib/theme';
 
 import {
   repairWorktreeEntryDetail,
+  repairWorktreeFailureForHost,
   repairWorktreeHostSummary,
 } from './fleet-repair-worktrees-model';
 import type { RepairWorktreePruneFailure } from './use-fleet-repair-worktrees';
@@ -22,15 +23,21 @@ function pruneLabel(entry: FleetPRRepairWorktreeEntry, busy: boolean): string {
   return entry.canPrune ? 'Prune' : entry.ttlState === 'pruning' ? 'Pruning' : 'In use';
 }
 
-/** Local clock for idle TTL countdowns; ticks only while a countdown is on screen. */
-function useCountdownClock(active: boolean): number {
+/** Local clock for idle TTL countdowns; ticks while expanded and a deadline is still ahead. */
+function useCountdownClock(
+  expanded: boolean,
+  entries: FleetPRRepairWorktreeHost['entries'],
+): number {
   const [now, setNow] = useState(Date.now);
+  const active = expanded && hasRepairWorktreeCountdown(entries, now);
   useEffect(() => {
     if (!active) return;
-    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
   }, [active]);
+  useEffect(() => {
+    if (expanded) setNow(Date.now());
+  }, [expanded]);
   return now;
 }
 
@@ -49,8 +56,8 @@ export function FleetRepairWorktrees({
   const router = useRouter();
   // Same `panels` id as the Command Center host strip, so expansion survives reloads.
   const [expanded, setExpanded] = useViewToggle(`repair-worktrees:${host.machine}`);
-  const now = useCountdownClock(expanded && hasRepairWorktreeCountdown(host.entries));
-  const hostFailure = failure?.machine === host.machine ? failure : undefined;
+  const now = useCountdownClock(expanded, host.entries);
+  const hostFailure = repairWorktreeFailureForHost(host, failure);
   if (!host.count) return null;
   return (
     <View style={styles.strip} testID="fleet-repair-worktrees">
