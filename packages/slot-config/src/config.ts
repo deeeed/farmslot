@@ -3,6 +3,11 @@
 
 export { ORCHESTRATOR_TASK_DIR } from '@farmslot/protocol/node/farm-layout';
 // The pool-file filter every loader shares with the reverse lookup.
+export {
+  assertIsolationClassFloor,
+  parseIsolationPolicies,
+  parseIsolationPolicy,
+} from './config/isolation-policy.js';
 export { normalizeRawProjectPrepare } from './config/normalize-prepare.js';
 export {
   isMissingProjectConfigError,
@@ -71,6 +76,11 @@ export type {
 export type { ProjectVars, RawProjectJson } from './config/project-types.js';
 export { normalizeRawRuntimeCapabilities } from './config/runtime-capabilities-normalize.js';
 export { validateRuntimeCapabilitiesConfig } from './config/runtime-capabilities-validate.js';
+export {
+  normalizeSlotSharedResources,
+  parseSharedResource,
+  validatePoolSharedResources,
+} from './config/shared-resources.js';
 export { loadSlotVars, resolveTaskPaths } from './config/slot-vars-loader.js';
 export {
   normalizeRawStaticReview,

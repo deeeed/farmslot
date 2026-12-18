@@ -1,9 +1,10 @@
 import path from 'node:path';
 
-import { DEFAULT_TASK_DIR } from '@farmslot/protocol';
+import { DEFAULT_TASK_DIR, type SlotSharedDevice } from '@farmslot/protocol';
 
 import { farmslotRoot } from '../repo-root.js';
 
+import { assertIsolationClassFloor, parseIsolationPolicies } from './isolation-policy.js';
 import { isMissingProjectConfigError, resolveRemoteRepo } from './paths.js';
 import { resolveSlot } from './pool-loader.js';
 import type { RawPoolSlot, SlotPools, SlotVars, TaskPaths } from './pool-types.js';
@@ -95,9 +96,33 @@ function flattenSlotResourceVars(
   return resourceVars;
 }
 
+/**
+ * A slot that borrows a shared device must name an isolation policy its
+ * project defines, and that policy must meet the device class floor. Unlike
+ * the pack default domain, a failure here refuses the slot: sharing without a
+ * proven isolation policy is exactly what Part B exists to prevent.
+ */
+async function assertSharedIsolationPolicies(
+  projectName: string,
+  sharedDevices: readonly SlotSharedDevice[],
+): Promise<void> {
+  if (sharedDevices.length === 0) return;
+  const { projectJson } = await loadProjectVars(projectName);
+  const policies = parseIsolationPolicies(projectJson.isolation_policies, projectName);
+  for (const device of sharedDevices) {
+    const policy = policies[device.isolation];
+    if (!policy) {
+      throw new Error(
+        `shared resource '${device.sharedId}' names isolation policy '${device.isolation}', which project '${projectName}' does not define`,
+      );
+    }
+    assertIsolationClassFloor(policy, device.deviceClass);
+  }
+}
+
 /** `pools`: one readSlotPools() shared by the lookups of one operation; read now when omitted. */
 export async function loadSlotVars(slotId: string, pools?: SlotPools): Promise<SlotVars> {
-  const { pool, slot } = await resolveSlot(slotId, pools);
+  const { pool, slot, sharedDevices } = await resolveSlot(slotId, pools);
   const machine = pool.machine;
   const platform = slot.platform || pool.platform;
   const host = pool.host;
@@ -109,6 +134,7 @@ export async function loadSlotVars(slotId: string, pools?: SlotPools): Promise<S
   const machineEnv = validateMachineEnv(pool.env, machine);
   const resourceVars = flattenSlotResourceVars(slot, platform, slotId);
   const { fixtureOverrides, templateVars } = validateSlotOverrides(slot, machine);
+  await assertSharedIsolationPolicies(projectName, sharedDevices);
 
   return {
     slotId,
@@ -138,6 +164,7 @@ export async function loadSlotVars(slotId: string, pools?: SlotPools): Promise<S
     resourceVars,
     ...(fixtureOverrides ? { fixtureOverrides } : {}),
     ...(templateVars ? { templateVars } : {}),
+    ...(sharedDevices.length ? { sharedDevices } : {}),
   };
 }
 

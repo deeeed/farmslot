@@ -139,6 +139,38 @@
       "$ref": "#/$defs/tmuxWorkers",
       "description": "Optional inventory/control policy for general tmux worker panes on this machine. Omit to expose every tmux pane."
     },
+    "shared_resources": {
+      "type": "object",
+      "description": "ADR-080 Part B: dedicated simulators and test devices several slots borrow through a resource instance { \"$shared\": \"<id>\" }. Each entry needs meta.dedicated: true and an isolation policy the slot project's isolation_policies defines.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["identity", "meta", "isolation"],
+        "properties": {
+          "identity": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "simulator": { "type": "string" },
+              "udid": { "type": "string" },
+              "adb_serial": { "type": "string" },
+              "avd": { "type": "string" }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "platform", "dedicated"],
+            "properties": {
+              "kind": { "enum": ["simulator", "emulator", "device"] },
+              "platform": { "enum": ["ios", "android"] },
+              "dedicated": { "const": true }
+            }
+          },
+          "isolation": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
     "slots": {
       "type": "array",
       "description": "Available work slots on this machine. Each slot = one repo clone + one device + one agent.",

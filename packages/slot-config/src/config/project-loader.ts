@@ -19,6 +19,7 @@ import {
   usesRuntimeSettings,
 } from '../source-runtime-settings.js';
 
+import { parseIsolationPolicies } from './isolation-policy.js';
 import { currentProjectsDir } from './paths.js';
 import { resolveProjectRuntimeDirName } from './project-fields.js';
 import {
@@ -82,6 +83,7 @@ function validateProjectConfigSections(
   validatePublicationReviewConfig(projectJson, projectConfig);
   validatePrepareConfig(projectJson, projectConfig);
   validateRuntimeCapabilitiesConfig(projectJson, projectConfig);
+  parseIsolationPolicies(projectJson.isolation_policies, projectConfig);
   validateCommandEnvConfig(projectJson, projectConfig);
   validateExecutionTemplatesConfig(projectJson, projectConfig);
   validateRequiredSkillsConfig(projectJson, projectConfig);

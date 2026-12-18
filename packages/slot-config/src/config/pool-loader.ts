@@ -13,6 +13,7 @@ import { machinePoolFileName, resolveMachinePoolEntry } from '../machine-pool.js
 
 import { currentPoolDir } from './paths.js';
 import type { RawPoolJson, RawPoolSlot, ResolvedSlot, SlotPools } from './pool-types.js';
+import { normalizeSlotSharedResources } from './shared-resources.js';
 
 const MAX_AVAILABLE_SLOT_IDS = 20;
 
@@ -51,7 +52,7 @@ export async function resolveSlot(
         break;
       }
       if (s.id === slotId) {
-        return { pool, slot: s, poolFile };
+        return { pool, poolFile, ...normalizeSlotSharedResources(pool, s) };
       }
     }
     if (poolInvalid) continue;
@@ -80,7 +81,9 @@ export async function resolveSlot(
 export async function loadMachineSlots(machine: string): Promise<RawPoolSlot[]> {
   const entries = (await readMachinePoolFiles()).filter((entry) => entry.pool.machine === machine);
   if (entries.length === 0) throw missingMachinePool(machine);
-  return entries.flatMap((entry) => entry.pool.slots);
+  return entries.flatMap((entry) =>
+    entry.pool.slots.map((slot) => normalizeSlotSharedResources(entry.pool, slot).slot),
+  );
 }
 
 /** Read machine launch settings from the same pool source as slot dispatch. */
@@ -180,7 +183,7 @@ export async function resolveSlotByRepo(targetDir: string): Promise<ResolvedSlot
       userAction: 'Pass an existing slot checkout directory, or resolve by id instead.',
     });
   }
-  let found: ResolvedSlot | null;
+  let found: Awaited<ReturnType<typeof findSlotByRepo<RawPoolJson>>>;
   try {
     found = await findSlotByRepo<RawPoolJson>(currentPoolDir(), resolvedTarget);
   } catch (err) {
@@ -195,7 +198,13 @@ export async function resolveSlotByRepo(targetDir: string): Promise<ResolvedSlot
       },
     );
   }
-  if (found) return found;
+  if (found) {
+    return {
+      pool: found.pool,
+      poolFile: found.poolFile,
+      ...normalizeSlotSharedResources(found.pool, found.slot),
+    };
+  }
   throw new SlotConfigError(
     'SLOT_NOT_FOUND',
     `No slot found with repo '${resolvedTarget}' in ${currentPoolDir()}/`,
