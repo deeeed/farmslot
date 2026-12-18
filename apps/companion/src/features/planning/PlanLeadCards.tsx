@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 
 import {
   collectPinnedPlanCards,
@@ -17,16 +17,18 @@ import {
   type WorkGraphGetResult,
   type WorkGraphProjection,
 } from '@farmslot/protocol';
-import { resourceQuery } from '@farmslot/protocol/client-cache';
+import { canActOn, type ResourceQuery, resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { useResourceQuery } from '../../hooks/useResourceQuery';
-import { colors, fonts, radii, spacing } from '../../lib/theme';
 import { useConnectionStore } from '../../store/connection';
 import {
   type CompanionCardSubmitOutcome,
   NativeInteractiveCard,
 } from '../native-conversation/components/NativeInteractiveCard';
 import { openCompanionCardTarget } from '../native-conversation/open-companion-card-target';
+
+import { planLeadCardStyles as styles } from './plan-lead-cards-styles';
+import { currentPlanningRead } from './planning-resources';
 
 const copilotStatusQuery = resourceQuery<CopilotStatusResult>(Methods.COPILOT_STATUS, {});
 
@@ -41,28 +43,40 @@ export interface PlanLeadCardsProps {
   active: boolean;
 }
 
+interface GraphCardReadSnapshot {
+  query: ResourceQuery<WorkGraphGetResult>;
+  data: WorkGraphGetResult;
+  cards: readonly WorkGraphCard[];
+  actable: boolean;
+}
+
 const GraphCardListObserver = React.memo(function GraphCardListObserver({
   graphId,
   active,
+  connected,
   onUpdate,
 }: {
   graphId: string;
   active: boolean;
-  onUpdate: (graphId: string, cards: readonly WorkGraphCard[] | undefined) => void;
+  connected: boolean;
+  onUpdate: (graphId: string, snapshot: GraphCardReadSnapshot | undefined) => void;
 }) {
-  const query = useMemo(
-    () =>
-      active ? resourceQuery<WorkGraphGetResult>(Methods.WORK_GRAPH_GET, { graphId }) : undefined,
-    [active, graphId],
+  const detailQuery = useMemo(
+    () => resourceQuery<WorkGraphGetResult>(Methods.WORK_GRAPH_GET, { graphId }),
+    [graphId],
   );
-  const observation = useResourceQuery(query);
-  const cards = observation.data?.graph.cards;
+  const observation = useResourceQuery(active ? detailQuery : undefined);
   useEffect(() => {
     if (!active) return;
     if (observation.data !== undefined) {
-      onUpdate(graphId, cards ?? []);
+      onUpdate(graphId, {
+        query: detailQuery,
+        data: observation.data,
+        cards: observation.data.graph.cards ?? [],
+        actable: canActOn(observation, connected),
+      });
     }
-  }, [active, cards, graphId, observation.data, onUpdate]);
+  }, [active, connected, detailQuery, graphId, observation, onUpdate]);
   useEffect(() => () => onUpdate(graphId, undefined), [graphId, onUpdate]);
   return null;
 });
@@ -70,7 +84,7 @@ const GraphCardListObserver = React.memo(function GraphCardListObserver({
 interface PlanLeadCardItemProps {
   entry: PinnedPlanCardEntry;
   busy: boolean;
-  connected: boolean;
+  actable: boolean;
   resetNonce: number;
   gatewayUrl?: string;
   artifactAuthHeaders: ReturnType<
@@ -88,7 +102,7 @@ interface PlanLeadCardItemProps {
 const PlanLeadCardItem = React.memo(function PlanLeadCardItem({
   entry,
   busy,
-  connected,
+  actable,
   resetNonce,
   gatewayUrl,
   artifactAuthHeaders,
@@ -96,7 +110,8 @@ const PlanLeadCardItem = React.memo(function PlanLeadCardItem({
   onTransition,
   onNavigate,
 }: PlanLeadCardItemProps) {
-  const cardInstanceKey = `${entry.graphId}:${entry.card.id}:${entry.card.revision}:${entry.card.receiptStatus}:${entry.card.pendingCommand?.commandId ?? ''}:${resetNonce}`;
+  // Keep identity stable across pendingCommand claims so drafts survive rejected sends.
+  const cardInstanceKey = `${entry.graphId}:${entry.card.id}:${entry.card.incarnation ?? ''}:${entry.card.revision}:${entry.card.receiptStatus}:${resetNonce}`;
   const isResolved = entry.card.receiptStatus !== 'open';
   return (
     <View style={styles.cardItem} testID={`companion-plan-lead-card-${entry.card.id}`}>
@@ -107,7 +122,7 @@ const PlanLeadCardItem = React.memo(function PlanLeadCardItem({
         {isResolved ? (
           <Pressable
             style={styles.toggleBtn}
-            disabled={busy || !connected}
+            disabled={busy || !actable}
             testID={`companion-plan-lead-card-reopen-${entry.card.id}`}
             onPress={() => onTransition(entry, 'open')}
           >
@@ -118,7 +133,7 @@ const PlanLeadCardItem = React.memo(function PlanLeadCardItem({
       <NativeInteractiveCard
         card={entry.card.card}
         cardKey={cardInstanceKey}
-        disabled={busy || !connected}
+        disabled={busy || !actable}
         receipt={workGraphCardReceiptToInteractiveReceipt(entry.card)}
         discoverModels={false}
         gatewayUrl={gatewayUrl}
@@ -133,8 +148,9 @@ const PlanLeadCardItem = React.memo(function PlanLeadCardItem({
 
 function usePlanLeadCardActions(params: {
   graphs: readonly WorkGraphProjection[];
+  snapshotsByGraph: Readonly<Record<string, GraphCardReadSnapshot>>;
   connected: boolean;
-  copilotSession: CopilotStatusResult['session'] | undefined;
+  copilotData: CopilotStatusResult | undefined;
 }) {
   const [busyCardKey, setBusyCardKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -147,21 +163,23 @@ function usePlanLeadCardActions(params: {
 
   const transitionCard = useCallback(
     async (entry: PinnedPlanCardEntry, receiptStatus: WorkGraphCardReceiptStatus) => {
-      const client = useConnectionStore.getState().client;
       const cardKey = `${entry.graphId}:${entry.card.id}`;
-      if (!client || !params.connected) {
-        if (receiptStatus === 'dismissed') bumpDismissReset(cardKey);
-        setError('Connect to the gateway before updating a Plan card.');
-        return;
-      }
       setBusyCardKey(cardKey);
       setError(null);
       setNotice(null);
       try {
+        const snap = params.snapshotsByGraph[entry.graphId];
+        const client = snap
+          ? currentPlanningRead(snap.query, snap.data).client
+          : useConnectionStore.getState().client;
+        if (!client || !params.connected) {
+          throw new Error('Wait for current planning data before updating a Plan card.');
+        }
         await client.request(Methods.WORK_GRAPH_CARD_TRANSITION, {
           graphId: entry.graphId,
           cardId: entry.card.id,
           expectedRevision: entry.card.revision,
+          ...(entry.card.incarnation ? { expectedIncarnation: entry.card.incarnation } : {}),
           receiptStatus,
           ...(receiptStatus === 'open' ? { pendingCommand: null } : {}),
         });
@@ -172,7 +190,7 @@ function usePlanLeadCardActions(params: {
         setBusyCardKey((current) => (current === cardKey ? null : current));
       }
     },
-    [bumpDismissReset, params.connected],
+    [bumpDismissReset, params.connected, params.snapshotsByGraph],
   );
 
   const submitReply = useCallback(
@@ -183,24 +201,24 @@ function usePlanLeadCardActions(params: {
     ): Promise<CompanionCardSubmitOutcome> => {
       setError(null);
       setNotice(null);
-      const client = useConnectionStore.getState().client;
-      if (!client || !params.connected) {
-        setError('Connect to the gateway before sending a response.');
-        return { status: 'failed' };
-      }
-      const graph = params.graphs.find((item) => item.graph.id === entry.graphId);
-      const target = resolvePlanCardLeadTarget({
-        copilot: params.copilotSession,
-        authorSessionId: entry.card.authorSessionId,
-        graphNodes: graph?.nodes,
-      });
-      if (!target) {
-        setError('Start Co-Pilot Lead before sending a response from Plan.');
-        return { status: 'failed' };
-      }
       const cardKey = `${entry.graphId}:${entry.card.id}`;
       setBusyCardKey(cardKey);
       try {
+        const snap = params.snapshotsByGraph[entry.graphId];
+        const graphRead = snap ? currentPlanningRead(snap.query, snap.data) : undefined;
+        const copilotRead = currentPlanningRead(copilotStatusQuery, params.copilotData);
+        const client = graphRead?.client ?? copilotRead.client;
+        const graph =
+          graphRead?.data.graph ?? params.graphs.find((item) => item.graph.id === entry.graphId);
+        const target = resolvePlanCardLeadTarget({
+          copilot: copilotRead.data.session,
+          authorSessionId: entry.card.authorSessionId,
+          graphNodes: graph?.nodes,
+        });
+        if (!target) {
+          setError('Start Co-Pilot Lead before sending a response from Plan.');
+          return { status: 'failed' };
+        }
         const outcome = await executePlanCardReply({
           entry,
           target,
@@ -216,18 +234,23 @@ function usePlanLeadCardActions(params: {
         return outcome.status === 'queued'
           ? { status: 'queued', commandId: outcome.commandId }
           : { status: outcome.status };
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+        return { status: 'failed' };
       } finally {
         setBusyCardKey((current) => (current === cardKey ? null : current));
       }
     },
-    [params.connected, params.copilotSession, params.graphs],
+    [params.copilotData, params.graphs, params.snapshotsByGraph],
   );
 
   return { busyCardKey, dismissResetCounts, notice, error, transitionCard, submitReply };
 }
 
 function useHydratedPlanCardGraphs(graphs: readonly WorkGraphProjection[]) {
-  const [cardsByGraph, setCardsByGraph] = useState<Record<string, readonly WorkGraphCard[]>>({});
+  const [snapshotsByGraph, setSnapshotsByGraph] = useState<Record<string, GraphCardReadSnapshot>>(
+    {},
+  );
 
   const observedGraphIds = useMemo(
     () =>
@@ -241,16 +264,19 @@ function useHydratedPlanCardGraphs(graphs: readonly WorkGraphProjection[]) {
   );
 
   const handleGraphCards = useCallback(
-    (graphId: string, cards: readonly WorkGraphCard[] | undefined) => {
-      setCardsByGraph((current) => {
-        if (!cards) {
+    (graphId: string, snapshot: GraphCardReadSnapshot | undefined) => {
+      setSnapshotsByGraph((current) => {
+        if (!snapshot) {
           if (!(graphId in current)) return current;
           const next = { ...current };
           delete next[graphId];
           return next;
         }
-        if (current[graphId] === cards) return current;
-        return { ...current, [graphId]: cards };
+        const prev = current[graphId];
+        if (prev && prev.data === snapshot.data && prev.actable === snapshot.actable) {
+          return current;
+        }
+        return { ...current, [graphId]: snapshot };
       });
     },
     [],
@@ -260,13 +286,13 @@ function useHydratedPlanCardGraphs(graphs: readonly WorkGraphProjection[]) {
     () =>
       graphs.map((item) => {
         if (item.cards?.length) return item;
-        const loaded = cardsByGraph[item.graph.id];
+        const loaded = snapshotsByGraph[item.graph.id]?.cards;
         return loaded?.length ? { ...item, cards: [...loaded] } : item;
       }),
-    [cardsByGraph, graphs],
+    [graphs, snapshotsByGraph],
   );
 
-  return { observedGraphIds, hydratedGraphs, handleGraphCards };
+  return { observedGraphIds, hydratedGraphs, snapshotsByGraph, handleGraphCards };
 }
 
 export const PlanLeadCards = React.memo(function PlanLeadCards({
@@ -279,7 +305,8 @@ export const PlanLeadCards = React.memo(function PlanLeadCards({
   const gatewayUrl = useConnectionStore((state) => state.gatewayUrl);
   const artifactAuthHeaders = useConnectionStore((state) => state.activeProfileHttpAuthHeaders);
   const [showResolved, setShowResolved] = useState(false);
-  const { observedGraphIds, hydratedGraphs, handleGraphCards } = useHydratedPlanCardGraphs(graphs);
+  const { observedGraphIds, hydratedGraphs, snapshotsByGraph, handleGraphCards } =
+    useHydratedPlanCardGraphs(graphs);
 
   const entries = useMemo(
     () => collectPinnedPlanCards(hydratedGraphs, focusedGraphId ?? undefined),
@@ -288,11 +315,13 @@ export const PlanLeadCards = React.memo(function PlanLeadCards({
   const copilotQuery = useResourceQuery(
     active && entries.length > 0 ? copilotStatusQuery : undefined,
   );
+  const copilotActable = canActOn(copilotQuery, connected);
   const { busyCardKey, dismissResetCounts, notice, error, transitionCard, submitReply } =
     usePlanLeadCardActions({
       graphs: hydratedGraphs,
+      snapshotsByGraph,
       connected,
-      copilotSession: copilotQuery.data?.session,
+      copilotData: copilotQuery.data,
     });
 
   const openEntries = useMemo(
@@ -320,6 +349,7 @@ export const PlanLeadCards = React.memo(function PlanLeadCards({
       key={graphId}
       graphId={graphId}
       active={active}
+      connected={connected}
       onUpdate={handleGraphCards}
     />
   ));
@@ -330,12 +360,14 @@ export const PlanLeadCards = React.memo(function PlanLeadCards({
 
   const renderEntry = (entry: PinnedPlanCardEntry) => {
     const cardKey = `${entry.graphId}:${entry.card.id}`;
+    const snap = snapshotsByGraph[entry.graphId];
+    const cardActable = connected && copilotActable && (snap ? snap.actable : true);
     return (
       <PlanLeadCardItem
         key={cardKey}
         entry={entry}
         busy={busyCardKey === cardKey}
-        connected={connected}
+        actable={cardActable}
         resetNonce={dismissResetCounts[cardKey] ?? 0}
         gatewayUrl={gatewayUrl ?? undefined}
         artifactAuthHeaders={artifactAuthHeaders}
@@ -381,97 +413,4 @@ export const PlanLeadCards = React.memo(function PlanLeadCards({
       {showResolved ? resolvedEntries.map(renderEntry) : null}
     </View>
   );
-});
-
-const styles = StyleSheet.create({
-  container: {
-    backgroundColor: colors.bgCard,
-    borderColor: colors.borderSubtle,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    gap: spacing.sm,
-    padding: spacing.md,
-  },
-  headerRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    gap: spacing.xs,
-  },
-  titleRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.xs,
-  },
-  title: {
-    color: colors.textPrimary,
-    fontSize: fonts.sizeSm,
-    fontWeight: '800',
-  },
-  pill: {
-    backgroundColor: colors.accent + '26',
-    borderColor: colors.accent + '55',
-    borderRadius: radii.pill,
-    borderWidth: 1,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 2,
-  },
-  pillText: {
-    color: colors.accent,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  mutedPill: {
-    backgroundColor: colors.bgSurface,
-    borderColor: colors.borderSubtle,
-    borderRadius: radii.pill,
-    borderWidth: 1,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 2,
-  },
-  mutedPillText: {
-    color: colors.textMuted,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  toggleBtn: {
-    backgroundColor: colors.bgSurface,
-    borderColor: colors.borderSubtle,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 4,
-  },
-  toggleBtnText: {
-    color: colors.textSecondary,
-    fontSize: fonts.sizeXs,
-    fontWeight: '700',
-  },
-  cardItem: {
-    gap: spacing.xs,
-  },
-  metaRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  metaText: {
-    color: colors.textMuted,
-    flex: 1,
-    fontFamily: fonts.mono,
-    fontSize: 11,
-  },
-  notice: {
-    color: colors.statusOk,
-    fontSize: fonts.sizeXs,
-    fontWeight: '600',
-  },
-  error: {
-    color: colors.statusFail,
-    fontSize: fonts.sizeXs,
-    fontWeight: '600',
-  },
 });

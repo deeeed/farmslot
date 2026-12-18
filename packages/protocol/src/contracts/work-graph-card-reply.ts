@@ -96,6 +96,7 @@ export type PlanCardReplyExecutionResult =
  */
 const CONFIRMED_NON_ADMISSION_CODES: ReadonlySet<string> = new Set([
   'INVALID_PARAMS',
+  'CONFLICT',
   'FORBIDDEN',
   'UNAUTHORIZED',
   'AUTH_REQUIRED',
@@ -115,10 +116,14 @@ function isConfirmedNonAdmissionError(err: unknown): boolean {
 
 async function finalizeSubmittedPlanCardReceipt(params: {
   entry: PinnedPlanCardEntry;
+  commandId: string;
   isDecision: boolean;
   boundedSummary: string;
   transition: (input: WorkGraphCardTransitionInput) => Promise<unknown>;
 }): Promise<PlanCardReplyExecutionResult> {
+  const incarnationGuard = params.entry.card.incarnation
+    ? { expectedIncarnation: params.entry.card.incarnation }
+    : {};
   try {
     await params.transition(
       params.isDecision
@@ -126,6 +131,8 @@ async function finalizeSubmittedPlanCardReceipt(params: {
             graphId: params.entry.graphId,
             cardId: params.entry.card.id,
             expectedRevision: params.entry.card.revision,
+            ...incarnationGuard,
+            expectedPendingCommandId: params.commandId,
             receiptStatus: 'past',
             receiptSummary: params.boundedSummary,
             pendingCommand: null,
@@ -134,6 +141,8 @@ async function finalizeSubmittedPlanCardReceipt(params: {
             graphId: params.entry.graphId,
             cardId: params.entry.card.id,
             expectedRevision: params.entry.card.revision,
+            ...incarnationGuard,
+            expectedPendingCommandId: params.commandId,
             receiptStatus: 'open',
             pendingCommand: null,
           },
@@ -152,17 +161,33 @@ async function finalizeSubmittedPlanCardReceipt(params: {
   };
 }
 
-/**
- * Shared state machine for submitting an operator response on a Plan Lead card:
- * 1. Bounds receipt summary before sending (preserving full `replyText` for Lead).
- * 2. Claims the open card revision (`expectedRevision` + `pendingCommand`) BEFORE sending for both
- *    decision cards and `visual` annotations (`keepOpenOnSubmit: true`) so stale proposals,
- *    concurrent replies, and queued visual annotations are tracked durably.
- * 3. Keeps queued replies pending (`receiptStatus: 'open'` + `pendingCommand`) until submitted.
- * 4. Releases the claim only on confirmed non-admission; uncertain delivery failures keep the claim
- *    so the gateway reconciler can settle or expire it without inviting a duplicate send.
- */
-export async function executePlanCardReply(params: {
+async function claimPlanCardReply(params: {
+  entry: PinnedPlanCardEntry;
+  target: PlanCardReplyTarget;
+  commandId: string;
+  boundedSummary: string;
+  isVisual: boolean;
+  incarnationGuard: { expectedIncarnation?: string };
+  transition: (input: WorkGraphCardTransitionInput) => Promise<unknown>;
+}): Promise<void> {
+  await params.transition({
+    graphId: params.entry.graphId,
+    cardId: params.entry.card.id,
+    expectedRevision: params.entry.card.revision,
+    ...params.incarnationGuard,
+    expectedStatus: 'open',
+    receiptStatus: 'open',
+    pendingCommand: {
+      commandId: params.commandId,
+      summary: params.boundedSummary,
+      sessionId: params.target.sessionId,
+      executionNodeId: params.target.executionNodeId,
+      ...(params.isVisual ? { keepOpenOnSubmit: true } : {}),
+    },
+  });
+}
+
+export interface ExecutePlanCardReplyParams {
   entry: PinnedPlanCardEntry;
   target: PlanCardReplyTarget;
   commandId: string;
@@ -174,13 +199,36 @@ export async function executePlanCardReply(params: {
     executionNodeId: string;
     commandId: string;
     text: string;
+    planCardClaim?: {
+      graphId: string;
+      cardId: string;
+      expectedRevision: number;
+      expectedIncarnation?: string;
+    };
   }) => Promise<PlanCardReplySendResult>;
-}): Promise<PlanCardReplyExecutionResult> {
+}
+
+/**
+ * Shared state machine for submitting an operator response on a Plan Lead card:
+ * 1. Bounds receipt summary before sending (preserving full `replyText` for Lead).
+ * 2. Claims the open card revision (`expectedRevision` + `pendingCommand`) BEFORE sending for both
+ *    decision cards and `visual` annotations (`keepOpenOnSubmit: true`) so stale proposals,
+ *    concurrent replies, and queued visual annotations are tracked durably.
+ * 3. Keeps queued replies pending (`receiptStatus: 'open'` + `pendingCommand`) until submitted.
+ * 4. Releases the claim only on confirmed non-admission; uncertain delivery failures keep the claim
+ *    so the gateway reconciler can settle or expire it without inviting a duplicate send.
+ */
+export async function executePlanCardReply(
+  params: ExecutePlanCardReplyParams,
+): Promise<PlanCardReplyExecutionResult> {
   const { entry, target, commandId } = params;
   const isDecision = isInteractiveDecisionCardKind(entry.card.card.kind);
   const isVisual = entry.card.card.kind === 'visual';
   const trackPending = isDecision || isVisual;
   const boundedSummary = clampWorkGraphCardReceiptSummary(params.summary);
+  const incarnationGuard = entry.card.incarnation
+    ? { expectedIncarnation: entry.card.incarnation }
+    : {};
   let claimed = false;
 
   const releaseClaim = async () => {
@@ -190,6 +238,8 @@ export async function executePlanCardReply(params: {
         graphId: entry.graphId,
         cardId: entry.card.id,
         expectedRevision: entry.card.revision,
+        ...incarnationGuard,
+        expectedPendingCommandId: commandId,
         receiptStatus: 'open',
         pendingCommand: null,
       });
@@ -200,19 +250,14 @@ export async function executePlanCardReply(params: {
 
   try {
     if (trackPending) {
-      await params.transition({
-        graphId: entry.graphId,
-        cardId: entry.card.id,
-        expectedRevision: entry.card.revision,
-        expectedStatus: 'open',
-        receiptStatus: 'open',
-        pendingCommand: {
-          commandId,
-          summary: boundedSummary,
-          sessionId: target.sessionId,
-          executionNodeId: target.executionNodeId,
-          ...(isVisual ? { keepOpenOnSubmit: true } : {}),
-        },
+      await claimPlanCardReply({
+        entry,
+        target,
+        commandId,
+        boundedSummary,
+        isVisual,
+        incarnationGuard,
+        transition: params.transition,
       });
       claimed = true;
     }
@@ -227,6 +272,16 @@ export async function executePlanCardReply(params: {
         cardId: entry.card.id,
         replyText: params.replyText,
       }),
+      ...(trackPending
+        ? {
+            planCardClaim: {
+              graphId: entry.graphId,
+              cardId: entry.card.id,
+              expectedRevision: entry.card.revision,
+              ...incarnationGuard,
+            },
+          }
+        : {}),
     });
     if (!result.queued && !result.submitted && !result.accepted) {
       await releaseClaim();
@@ -245,6 +300,7 @@ export async function executePlanCardReply(params: {
     if (trackPending) {
       return finalizeSubmittedPlanCardReceipt({
         entry,
+        commandId,
         isDecision,
         boundedSummary,
         transition: params.transition,

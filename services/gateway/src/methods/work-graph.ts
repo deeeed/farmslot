@@ -60,7 +60,8 @@ import {
 
 export const workGraphCreate = (params: WorkGraphCreateParams) =>
   createWorkGraph(params, currentSessionOriginator());
-export const workGraphGet = (params: WorkGraphGetParams) => getWorkGraph(params);
+export const workGraphGet = (params: WorkGraphGetParams, includeCardBodies = true) =>
+  getWorkGraph(params, includeCardBodies);
 export const workGraphList = (params: WorkGraphListRpcParams = {}) => listWorkGraphs(params);
 export const workGraphAddNode = (params: WorkGraphAddNodeParams) =>
   addWorkGraphNode(params, currentSessionOriginator());

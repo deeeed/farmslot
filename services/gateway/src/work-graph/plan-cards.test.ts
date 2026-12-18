@@ -47,6 +47,7 @@ const broadcastedEvents: Array<{ event: string; payload: unknown }> = [];
 const fleetState = await import('../fleet/state.js');
 const workGraph = await import('./store.js');
 const methods = await import('../methods/work-graph.js');
+const { assertActivePlanCardClaim } = await import('./plan-cards.js');
 const { reconcilePendingPlanCardCommands, setPlanCardReconcilePortsForTests } =
   await import('./plan-cards-reconcile.js');
 const { runWithSessionOriginator } = await import('../security/work-originator.js');
@@ -122,11 +123,13 @@ test('upsert, in-place update by stable cardId, receipt transitions, list, persi
   assert.equal(first.graph.cards?.length, 1);
   assert.equal(first.graph.cardCount, 1);
 
-  // workGraph.list stays compact (cardCount only, omits card bodies); workGraph.get includes bodies
+  // workGraph.list and operator-scoped workGraph.get omit card bodies; admin workGraph.get includes bodies
   const listedGraph = methods.workGraphList().graphs.find((g) => g.graph.id === graphId);
   assert.equal(listedGraph?.cardCount, 1);
   assert.equal(listedGraph?.cards, undefined);
-  assert.equal(methods.workGraphGet({ graphId }).graph.cards?.length, 1);
+  assert.equal(methods.workGraphGet({ graphId }, false).graph.cardCount, 1);
+  assert.equal(methods.workGraphGet({ graphId }, false).graph.cards, undefined);
+  assert.equal(methods.workGraphGet({ graphId }, true).graph.cards?.length, 1);
 
   const revAfterInsert = resourceRevisions.revision({
     family: 'planning',
@@ -775,6 +778,191 @@ test('reconciler indexes pending sessions, coalesces overlapping native changes,
       .cards.find((c) => c.id === 'boot-card');
     assert.equal(bootAfter?.receiptStatus, 'past');
     assert.equal(bootAfter?.receiptSummary, 'Approve boot');
+  } finally {
+    setPlanCardReconcilePortsForTests(undefined);
+  }
+});
+
+test('fences expired claims, preserves pendingCommand on refresh, rotates incarnation on recreate, scopes expectedPendingCommandId, and checks out-of-window receipts', async () => {
+  const graphId = await createTestGraph('FencingAndIncarnation');
+  const first = await asOperator(() =>
+    methods.workGraphCardUpsert({
+      graphId,
+      cardId: 'guarded-card',
+      card: sampleChoiceCard('Proposal A'),
+    }),
+  );
+  assert.ok(first.card.incarnation);
+
+  // Claim open card
+  await asOperator(() =>
+    methods.workGraphCardTransition({
+      graphId,
+      cardId: 'guarded-card',
+      expectedRevision: 1,
+      expectedIncarnation: first.card.incarnation,
+      expectedStatus: 'open',
+      receiptStatus: 'open',
+      pendingCommand: {
+        commandId: 'cmd-fence-1',
+        summary: 'Ship now',
+        sessionId: 'lead-fence',
+        executionNodeId: 'macpro',
+      },
+    }),
+  );
+
+  // Active claim passes gateway send fence; mismatched commandId/revision fails with CONFLICT
+  assert.doesNotThrow(() =>
+    assertActivePlanCardClaim({
+      claim: {
+        graphId,
+        cardId: 'guarded-card',
+        expectedRevision: 1,
+        expectedIncarnation: first.card.incarnation,
+      },
+      commandId: 'cmd-fence-1',
+      sessionId: 'lead-fence',
+      executionNodeId: 'macpro',
+    }),
+  );
+  assert.throws(
+    () =>
+      assertActivePlanCardClaim({
+        claim: { graphId, cardId: 'guarded-card', expectedRevision: 1 },
+        commandId: 'cmd-wrong',
+        sessionId: 'lead-fence',
+        executionNodeId: 'macpro',
+      }),
+    /expired or was superseded/,
+  );
+
+  // In-place Lead refresh preserves pendingCommand while status remains open
+  const refreshed = await asOperator(() =>
+    methods.workGraphCardUpsert({
+      graphId,
+      cardId: 'guarded-card',
+      card: sampleChoiceCard('Proposal A (edited)'),
+    }),
+  );
+  assert.equal(refreshed.card.revision, 2);
+  assert.equal(refreshed.card.incarnation, first.card.incarnation);
+  assert.equal(refreshed.card.pendingCommand?.commandId, 'cmd-fence-1');
+
+  // Late finalizer with WRONG expectedPendingCommandId fails closed
+  await assert.rejects(
+    asOperator(() =>
+      methods.workGraphCardTransition({
+        graphId,
+        cardId: 'guarded-card',
+        expectedRevision: 2,
+        expectedPendingCommandId: 'cmd-other',
+        receiptStatus: 'open',
+        pendingCommand: null,
+      }),
+    ),
+    /pending reply changed/,
+  );
+
+  // Incomplete coverage does NOT falsely reopen an out-of-window claim; lookupCommand settles it
+  const queuedMs = Date.parse(refreshed.card.pendingCommand?.queuedAt ?? '');
+  const incomplete = await reconcilePendingPlanCardCommands({
+    sessionId: 'lead-fence',
+    executionNodeId: 'macpro',
+    commands: [],
+    events: [],
+    hasCompleteCoverage: false,
+    nowMs: queuedMs + WORK_GRAPH_CARD_PENDING_GRACE_MS + 60_000,
+  });
+  assert.equal(incomplete, 0);
+  const lookedUp = await reconcilePendingPlanCardCommands({
+    sessionId: 'lead-fence',
+    executionNodeId: 'macpro',
+    commands: [],
+    events: [],
+    hasCompleteCoverage: false,
+    lookupCommand: async (id) =>
+      id === 'cmd-fence-1'
+        ? { commandId: id, state: 'completed', submitted: true, accepted: true }
+        : undefined,
+    nowMs: queuedMs + WORK_GRAPH_CARD_PENDING_GRACE_MS + 60_000,
+  });
+  assert.equal(lookedUp, 1);
+
+  // Already-settled claim finalizer is an idempotent no-op (never errors or re-opens)
+  const noop = await asOperator(() =>
+    methods.workGraphCardTransition({
+      graphId,
+      cardId: 'guarded-card',
+      expectedRevision: 2,
+      expectedPendingCommandId: 'cmd-fence-1',
+      receiptStatus: 'open',
+      pendingCommand: null,
+    }),
+  );
+  assert.equal(noop.card.receiptStatus, 'past');
+
+  // Remove + recreate with same cardId mints a brand-new incarnation token (blocks stale rev-1 client)
+  await asOperator(() => methods.workGraphCardRemove({ graphId, cardId: 'guarded-card' }));
+  const recreated = await asOperator(() =>
+    methods.workGraphCardUpsert({
+      graphId,
+      cardId: 'guarded-card',
+      card: sampleChoiceCard('Proposal B'),
+    }),
+  );
+  assert.equal(recreated.card.revision, 1);
+  assert.notEqual(recreated.card.incarnation, first.card.incarnation);
+  await assert.rejects(
+    asOperator(() =>
+      methods.workGraphCardTransition({
+        graphId,
+        cardId: 'guarded-card',
+        expectedRevision: 1,
+        expectedIncarnation: first.card.incarnation,
+        receiptStatus: 'past',
+        receiptSummary: 'Wrong proposal answer',
+      }),
+    ),
+    /was replaced/,
+  );
+
+  // Deleting a graph with a pending claim cleans up its index so native wakeups trigger 0 reads
+  let postDeleteReads = 0;
+  let notifyAfterDelete: ((nodeId: string, ownerId: string) => void) | undefined;
+  setPlanCardReconcilePortsForTests({
+    graceMs: 60_000,
+    subscribeAny: (listener) => {
+      notifyAfterDelete = listener;
+      return () => {
+        notifyAfterDelete = undefined;
+      };
+    },
+    readSession: async () => {
+      postDeleteReads += 1;
+      return { commands: [], events: [] };
+    },
+  });
+  try {
+    await asOperator(() =>
+      methods.workGraphCardTransition({
+        graphId,
+        cardId: 'guarded-card',
+        expectedRevision: 1,
+        expectedIncarnation: recreated.card.incarnation,
+        receiptStatus: 'open',
+        pendingCommand: {
+          commandId: 'cmd-delete-cleanup',
+          summary: 'Ship',
+          sessionId: 'lead-del',
+          executionNodeId: 'macpro',
+        },
+      }),
+    );
+    await asOperator(() => methods.workGraphDelete({ graphId, force: true }));
+    notifyAfterDelete?.('macpro', 'local-admin');
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(postDeleteReads, 0);
   } finally {
     setPlanCardReconcilePortsForTests(undefined);
   }

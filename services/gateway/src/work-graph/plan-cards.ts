@@ -1,13 +1,8 @@
+import { randomUUID } from 'node:crypto';
+
 import {
-  isSafeWorkGraphAuthorSessionId,
-  isSafeWorkGraphCardId,
-  isSafeWorkGraphPendingCommandId,
-  isWorkGraphCardReceiptStatus,
   sortWorkGraphCards,
   validateWorkGraphCardPayload,
-  WORK_GRAPH_CARD_MAX_SLOT_ORDER,
-  WORK_GRAPH_CARD_MIN_SLOT_ORDER,
-  WORK_GRAPH_CARD_RECEIPT_SUMMARY_MAX_CHARS,
   WORK_GRAPH_MAX_CARDS_PER_GRAPH,
   WORK_GRAPH_MAX_TOTAL_CARD_BYTES,
   type WorkGraphCard,
@@ -24,128 +19,35 @@ import {
   type WorkGraphCardUpsertResult,
 } from '@farmslot/protocol';
 
-import { currentSessionOriginator } from '../security/work-originator.js';
+import { GatewayMethodError } from '../core/method-error.js';
+import { nativeRouteOwner } from '../security/native-standalone.js';
+import { currentSessionOriginator, currentSessionPrincipal } from '../security/work-originator.js';
 
 import {
   assertMutableWorkGraph,
   invalidWorkGraphParams,
   type WorkGraphRecord,
 } from './interactive-edges.js';
-import { syncPendingPlanCardReconciler } from './plan-cards-reconcile.js';
+import {
+  removePendingPlanCardIndexForGraph,
+  updatePendingPlanCardIndexForGraph,
+} from './plan-cards-reconcile.js';
 import {
   cloneWorkGraphCardList,
+  parseCardTransitionParams,
+  parseOptionalAuthorSessionId,
+  parseOptionalPinned,
+  parseOptionalReceiptStatus,
+  parseOptionalReceiptSummary,
+  parseOptionalSlotOrder,
   projectWorkGraphCards,
+  requireCardGraphId,
+  requireWorkGraphCardId,
   storedWorkGraphCards,
 } from './plan-cards-storage.js';
-import { workGraphRuntime } from './runtime-registry.js';
+import { loadedWorkGraphRuntime, workGraphRuntime } from './runtime-registry.js';
 
 export { projectWorkGraphCards, storedWorkGraphCards };
-
-function requireGraphId(value: unknown): string {
-  if (typeof value !== 'string' || !value.trim()) {
-    invalidWorkGraphParams('graphId is required');
-  }
-  return value.trim();
-}
-
-function requireCardId(value: unknown): string {
-  if (!isSafeWorkGraphCardId(value)) {
-    invalidWorkGraphParams('cardId is required and must match [a-zA-Z0-9][a-zA-Z0-9._-]{0,119}');
-  }
-  return value.trim();
-}
-
-function parseOptionalSlotOrder(value: unknown): number | undefined {
-  if (value === undefined) return undefined;
-  if (
-    typeof value !== 'number' ||
-    !Number.isSafeInteger(value) ||
-    value < WORK_GRAPH_CARD_MIN_SLOT_ORDER ||
-    value > WORK_GRAPH_CARD_MAX_SLOT_ORDER
-  ) {
-    invalidWorkGraphParams(
-      `slotOrder must be an integer between ${WORK_GRAPH_CARD_MIN_SLOT_ORDER} and ${WORK_GRAPH_CARD_MAX_SLOT_ORDER}`,
-    );
-  }
-  return value;
-}
-
-function parseOptionalPinned(value: unknown): boolean | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== 'boolean') {
-    invalidWorkGraphParams('pinned must be a boolean');
-  }
-  return value;
-}
-
-function parseOptionalAuthorSessionId(value: unknown): string | undefined {
-  if (value === undefined) return undefined;
-  if (!isSafeWorkGraphAuthorSessionId(value)) {
-    invalidWorkGraphParams('authorSessionId must be a valid session identifier');
-  }
-  return value.trim();
-}
-
-function parseOptionalReceiptStatus(value: unknown): WorkGraphCardReceiptStatus | undefined {
-  if (value === undefined) return undefined;
-  if (!isWorkGraphCardReceiptStatus(value)) {
-    invalidWorkGraphParams('receiptStatus must be one of: open, past, dismissed');
-  }
-  return value;
-}
-
-function parseOptionalReceiptSummary(value: unknown): string | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== 'string') {
-    invalidWorkGraphParams('receiptSummary must be a string');
-  }
-  const trimmed = value.trim();
-  if (trimmed.length > WORK_GRAPH_CARD_RECEIPT_SUMMARY_MAX_CHARS) {
-    invalidWorkGraphParams(
-      `receiptSummary must be at most ${WORK_GRAPH_CARD_RECEIPT_SUMMARY_MAX_CHARS} characters`,
-    );
-  }
-  return trimmed || undefined;
-}
-
-function parseOptionalRevision(value: unknown, field: string): number | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
-    invalidWorkGraphParams(`${field} must be a positive integer`);
-  }
-  return value;
-}
-
-function parsePendingCommand(raw: unknown): WorkGraphCardPendingCommand | null | undefined {
-  if (raw === undefined || raw === null) return raw;
-  if (typeof raw !== 'object' || Array.isArray(raw)) {
-    invalidWorkGraphParams('pendingCommand must be an object or null');
-  }
-  const rec = raw as Record<string, unknown>;
-  if (!isSafeWorkGraphPendingCommandId(rec.commandId)) {
-    invalidWorkGraphParams('pendingCommand.commandId must be a valid command identifier');
-  }
-  const summary = parseOptionalReceiptSummary(rec.summary);
-  if (!summary) {
-    invalidWorkGraphParams('pendingCommand.summary is required');
-  }
-  const sessionId =
-    rec.sessionId !== undefined ? parseOptionalAuthorSessionId(rec.sessionId) : undefined;
-  const executionNodeId =
-    rec.executionNodeId !== undefined
-      ? parseOptionalAuthorSessionId(rec.executionNodeId)
-      : undefined;
-  if (rec.keepOpenOnSubmit !== undefined && typeof rec.keepOpenOnSubmit !== 'boolean') {
-    invalidWorkGraphParams('pendingCommand.keepOpenOnSubmit must be a boolean');
-  }
-  return {
-    commandId: rec.commandId.trim(),
-    summary,
-    ...(sessionId ? { sessionId } : {}),
-    ...(executionNodeId ? { executionNodeId } : {}),
-    ...(rec.keepOpenOnSubmit ? { keepOpenOnSubmit: true } : {}),
-  };
-}
 
 function totalCardsBytes(cards: readonly WorkGraphCard[]): number {
   let total = 0;
@@ -157,10 +59,84 @@ function totalCardsBytes(cards: readonly WorkGraphCard[]): number {
 
 /** Clears stale custom cards when a work graph is archived so subscribed Plan views stay clean. */
 export function clearWorkGraphCardsOnArchive(snapshot: WorkGraphRecord): boolean {
-  if (!snapshot.cards?.length) return false;
+  const hadCards = Boolean(snapshot.cards?.length);
   delete snapshot.cards;
-  syncPendingPlanCardReconciler();
-  return true;
+  removePendingPlanCardIndexForGraph(snapshot.graph.id);
+  return hadCards;
+}
+
+function parsePlanCardClaimInput(raw: unknown): {
+  graphId: string;
+  cardId: string;
+  expectedRevision: number;
+  expectedIncarnation?: string;
+} {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new GatewayMethodError('INVALID_PARAMS', 'planCardClaim must be an object');
+  }
+  const rec = raw as Record<string, unknown>;
+  const graphId = typeof rec.graphId === 'string' ? rec.graphId.trim() : '';
+  const cardId = typeof rec.cardId === 'string' ? rec.cardId.trim() : '';
+  const expectedRevision = rec.expectedRevision;
+  const expectedIncarnation =
+    typeof rec.expectedIncarnation === 'string' ? rec.expectedIncarnation.trim() : undefined;
+  if (
+    !graphId ||
+    !cardId ||
+    typeof expectedRevision !== 'number' ||
+    !Number.isSafeInteger(expectedRevision) ||
+    expectedRevision < 1
+  ) {
+    throw new GatewayMethodError(
+      'INVALID_PARAMS',
+      'planCardClaim requires graphId, cardId, and expectedRevision',
+    );
+  }
+  return { graphId, cardId, expectedRevision, expectedIncarnation };
+}
+
+/**
+ * Synchronous gateway admission fence called by `native.session.send` when a client submits a
+ * Plan Lead card reply. Rejects with `CONFLICT` (confirmed non-admission) before touching the
+ * native session if the claim expired, was superseded, or targets a different session/card.
+ */
+export function assertActivePlanCardClaim(params: {
+  claim: unknown;
+  commandId: string;
+  sessionId: string;
+  executionNodeId: string;
+}): void {
+  const { graphId, cardId, expectedRevision, expectedIncarnation } = parsePlanCardClaimInput(
+    params.claim,
+  );
+  const snapshot = loadedWorkGraphRuntime()?.findGraph(graphId);
+  if (!snapshot || snapshot.graph.status === 'archived') {
+    throw new GatewayMethodError(
+      'CONFLICT',
+      `Plan ${graphId} is no longer active for card replies`,
+    );
+  }
+  const card = snapshot.cards?.find((entry) => entry.id === cardId);
+  const pending = card?.pendingCommand;
+  const incarnationMatches =
+    !expectedIncarnation || !card?.incarnation || card.incarnation === expectedIncarnation;
+  const targetMatches =
+    (!pending?.sessionId || pending.sessionId === params.sessionId) &&
+    (!pending?.executionNodeId || pending.executionNodeId === params.executionNodeId);
+  if (
+    !card ||
+    card.receiptStatus !== 'open' ||
+    card.revision !== expectedRevision ||
+    !incarnationMatches ||
+    !pending ||
+    pending.commandId !== params.commandId ||
+    !targetMatches
+  ) {
+    throw new GatewayMethodError(
+      'CONFLICT',
+      `Plan card reply claim for ${cardId} expired or was superseded; review the latest card before responding`,
+    );
+  }
 }
 
 /**
@@ -186,7 +162,7 @@ async function stageAndCommitCards(
   else delete snapshot.cards;
   snapshot.graph.updatedAt = now;
   runtime.emit(snapshot);
-  syncPendingPlanCardReconciler();
+  updatePendingPlanCardIndexForGraph(snapshot);
   return runtime.project(snapshot);
 }
 
@@ -201,8 +177,8 @@ export async function upsertWorkGraphCard(
   if (!params || typeof params !== 'object') {
     invalidWorkGraphParams('workGraph.card.upsert requires params object');
   }
-  const graphId = requireGraphId(params.graphId);
-  const cardId = requireCardId(params.cardId);
+  const graphId = requireCardGraphId(params.graphId);
+  const cardId = requireWorkGraphCardId(params.cardId);
   const slotOrder = parseOptionalSlotOrder(params.slotOrder);
   const pinned = parseOptionalPinned(params.pinned);
   const authorSessionId = parseOptionalAuthorSessionId(params.authorSessionId);
@@ -235,10 +211,12 @@ export async function upsertWorkGraphCard(
     const resolvedSummary =
       resolvedStatus === 'past' ? (receiptSummary ?? existing?.receiptSummary) : undefined;
     const resolvedAuthor = authorSessionId ?? existing?.authorSessionId;
+    const preservedPending = resolvedStatus === 'open' ? existing?.pendingCommand : undefined;
 
     const nextCard: WorkGraphCard = {
       id: cardId,
       graphId,
+      incarnation: existing?.incarnation ?? randomUUID(),
       revision: existing ? existing.revision + 1 : 1,
       card: validated.card,
       slotOrder: slotOrder ?? existing?.slotOrder ?? current.length,
@@ -247,6 +225,7 @@ export async function upsertWorkGraphCard(
       ...(resolvedAuthor ? { authorSessionId: resolvedAuthor } : {}),
       receiptStatus: resolvedStatus,
       ...(resolvedSummary ? { receiptSummary: resolvedSummary } : {}),
+      ...(preservedPending ? { pendingCommand: preservedPending } : {}),
     };
 
     const nextCards =
@@ -273,8 +252,8 @@ export async function removeWorkGraphCard(
   if (!params || typeof params !== 'object') {
     invalidWorkGraphParams('workGraph.card.remove requires params object');
   }
-  const graphId = requireGraphId(params.graphId);
-  const cardId = requireCardId(params.cardId);
+  const graphId = requireCardGraphId(params.graphId);
+  const cardId = requireWorkGraphCardId(params.cardId);
 
   const runtime = workGraphRuntime();
   return runtime.withMutation(async () => {
@@ -302,7 +281,7 @@ export function listWorkGraphCards(params: WorkGraphCardListParams): WorkGraphCa
   if (!params || typeof params !== 'object') {
     invalidWorkGraphParams('workGraph.card.list requires params object');
   }
-  const graphId = requireGraphId(params.graphId);
+  const graphId = requireCardGraphId(params.graphId);
   if (params.includeDismissed !== undefined && typeof params.includeDismissed !== 'boolean') {
     invalidWorkGraphParams('includeDismissed must be a boolean');
   }
@@ -321,30 +300,99 @@ export function listWorkGraphCards(params: WorkGraphCardListParams): WorkGraphCa
   return { graphId, cards: cloneWorkGraphCardList(filtered) };
 }
 
+function assertCardTransitionGuards(
+  existing: WorkGraphCard,
+  guards: {
+    cardId: string;
+    expectedIncarnation?: string;
+    expectedRevision?: number;
+    expectedStatus?: WorkGraphCardReceiptStatus;
+    expectedPendingCommandId?: string;
+    pendingCommand?: WorkGraphCardPendingCommand | null;
+  },
+): 'noop' | 'proceed' {
+  if (
+    guards.expectedIncarnation !== undefined &&
+    existing.incarnation &&
+    existing.incarnation !== guards.expectedIncarnation
+  ) {
+    invalidWorkGraphParams(
+      `Card ${guards.cardId} was replaced; review the latest card before responding`,
+    );
+  }
+  if (guards.expectedRevision !== undefined && existing.revision !== guards.expectedRevision) {
+    invalidWorkGraphParams(
+      `Card ${guards.cardId} changed (revision ${existing.revision} != ${guards.expectedRevision}); review the latest card before responding`,
+    );
+  }
+  if (guards.expectedStatus !== undefined && existing.receiptStatus !== guards.expectedStatus) {
+    invalidWorkGraphParams(
+      `Card ${guards.cardId} is ${existing.receiptStatus} (expected ${guards.expectedStatus})`,
+    );
+  }
+  if (guards.expectedPendingCommandId !== undefined) {
+    if (!existing.pendingCommand) return 'noop';
+    if (existing.pendingCommand.commandId !== guards.expectedPendingCommandId) {
+      invalidWorkGraphParams(
+        `Card ${guards.cardId} pending reply changed (${existing.pendingCommand.commandId} != ${guards.expectedPendingCommandId})`,
+      );
+    }
+  }
+  if (
+    guards.pendingCommand &&
+    existing.pendingCommand &&
+    existing.pendingCommand.commandId !== guards.pendingCommand.commandId
+  ) {
+    invalidWorkGraphParams(
+      `Card ${guards.cardId} already has a pending reply (${existing.pendingCommand.commandId})`,
+    );
+  }
+  return 'proceed';
+}
+
+function resolveNextPendingCommand(
+  existing: WorkGraphCard,
+  receiptStatus: WorkGraphCardReceiptStatus,
+  pendingCommand: WorkGraphCardPendingCommand | null | undefined,
+  now: string,
+): WorkGraphCardPendingCommand | undefined {
+  if (receiptStatus !== 'open' || pendingCommand === null) return undefined;
+  if (!pendingCommand) return existing.pendingCommand;
+  const sameClaim = existing.pendingCommand?.commandId === pendingCommand.commandId;
+  const principal = currentSessionPrincipal();
+  const originator = currentSessionOriginator();
+  const resolvedOwner = principal
+    ? nativeRouteOwner(principal, pendingCommand.executionNodeId ?? 'local')
+    : originator.kind === 'principal'
+      ? originator.principalId
+      : undefined;
+  const ownerPrincipalId = sameClaim ? existing.pendingCommand?.ownerPrincipalId : resolvedOwner;
+  return {
+    ...pendingCommand,
+    ...(ownerPrincipalId ? { ownerPrincipalId } : {}),
+    queuedAt: sameClaim ? (existing.pendingCommand?.queuedAt ?? now) : now,
+  };
+}
+
 /**
  * `workGraph.card.transition`: transitions a card's receipt state (`open` | `past` | `dismissed`)
- * or claims/clears a queued reply (`pendingCommand`), enforcing optional `expectedRevision` and
- * `expectedStatus` optimistic concurrency guards before notifying subscribed clients.
+ * or claims/clears a queued reply (`pendingCommand`), enforcing optional `expectedRevision`,
+ * `expectedIncarnation`, `expectedPendingCommandId`, and `expectedStatus` guards before notifying.
  */
 export async function transitionWorkGraphCard(
   params: WorkGraphCardTransitionParams,
 ): Promise<WorkGraphCardTransitionResult> {
-  if (!params || typeof params !== 'object') {
-    invalidWorkGraphParams('workGraph.card.transition requires params object');
-  }
-  const graphId = requireGraphId(params.graphId);
-  const cardId = requireCardId(params.cardId);
-  if (!isWorkGraphCardReceiptStatus(params.receiptStatus)) {
-    invalidWorkGraphParams('receiptStatus is required and must be one of: open, past, dismissed');
-  }
-  const receiptStatus = params.receiptStatus;
-  const receiptSummary = parseOptionalReceiptSummary(params.receiptSummary);
-  const expectedRevision = parseOptionalRevision(params.expectedRevision, 'expectedRevision');
-  const expectedStatus = parseOptionalReceiptStatus(params.expectedStatus);
-  const pendingCommand = parsePendingCommand(params.pendingCommand);
-  if (pendingCommand && receiptStatus !== 'open') {
-    invalidWorkGraphParams('pendingCommand can only be set while receiptStatus is open');
-  }
+  const {
+    graphId,
+    cardId,
+    receiptStatus,
+    receiptSummary,
+    expectedRevision,
+    expectedIncarnation,
+    expectedStatus,
+    expectedPendingCommandId,
+    pendingCommand,
+  } = parseCardTransitionParams(params);
 
   const runtime = workGraphRuntime();
   return runtime.withMutation(async () => {
@@ -353,58 +401,29 @@ export async function transitionWorkGraphCard(
 
     const current = snapshot.cards ?? [];
     const index = current.findIndex((entry) => entry.id === cardId);
-    if (index < 0) {
-      throw new Error(`Work graph card not found: ${cardId}`);
-    }
+    if (index < 0) throw new Error(`Work graph card not found: ${cardId}`);
     const existing = current[index]!;
-    if (expectedRevision !== undefined && existing.revision !== expectedRevision) {
-      invalidWorkGraphParams(
-        `Card ${cardId} changed (revision ${existing.revision} != ${expectedRevision}); review the latest card before responding`,
-      );
-    }
-    if (expectedStatus !== undefined && existing.receiptStatus !== expectedStatus) {
-      invalidWorkGraphParams(
-        `Card ${cardId} is ${existing.receiptStatus} (expected ${expectedStatus})`,
-      );
-    }
     if (
-      pendingCommand &&
-      existing.pendingCommand &&
-      existing.pendingCommand.commandId !== pendingCommand.commandId
+      assertCardTransitionGuards(existing, {
+        cardId,
+        expectedIncarnation,
+        expectedRevision,
+        expectedStatus,
+        expectedPendingCommandId,
+        pendingCommand,
+      }) === 'noop'
     ) {
-      invalidWorkGraphParams(
-        `Card ${cardId} already has a pending reply (${existing.pendingCommand.commandId})`,
-      );
+      return { graph: runtime.project(snapshot), card: structuredClone(existing) };
     }
 
     const now = new Date().toISOString();
     const resolvedSummary =
       receiptStatus === 'past' ? (receiptSummary ?? existing.receiptSummary) : undefined;
-    let resolvedPending: WorkGraphCardPendingCommand | undefined;
-    if (receiptStatus === 'open') {
-      if (pendingCommand === null) {
-        resolvedPending = undefined;
-      } else if (pendingCommand) {
-        const sameClaim = existing.pendingCommand?.commandId === pendingCommand.commandId;
-        const originator = currentSessionOriginator();
-        const ownerPrincipalId = sameClaim
-          ? existing.pendingCommand?.ownerPrincipalId
-          : originator.kind === 'principal'
-            ? originator.principalId
-            : undefined;
-        resolvedPending = {
-          ...pendingCommand,
-          ...(ownerPrincipalId ? { ownerPrincipalId } : {}),
-          queuedAt: sameClaim ? (existing.pendingCommand?.queuedAt ?? now) : now,
-        };
-      } else {
-        resolvedPending = existing.pendingCommand;
-      }
-    }
-
+    const resolvedPending = resolveNextPendingCommand(existing, receiptStatus, pendingCommand, now);
     const updated: WorkGraphCard = {
       id: existing.id,
       graphId: existing.graphId,
+      ...(existing.incarnation ? { incarnation: existing.incarnation } : {}),
       revision: existing.revision,
       card: existing.card,
       slotOrder: existing.slotOrder,

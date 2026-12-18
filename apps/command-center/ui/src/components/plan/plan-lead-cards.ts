@@ -247,26 +247,61 @@ export class PlanLeadCardsElement extends LitElement {
     };
   }
 
+  private _cardActable(graphId: string): boolean {
+    if (gateway.connectionState !== 'connected' || gateway.workspaceAccess !== 'farm') return false;
+    const ctrl = this._cardQueries.get(graphId);
+    return ctrl ? ctrl.actable : true;
+  }
+
+  private async _requireCurrentEntry(entry: PinnedPlanCardEntry): Promise<{
+    graph: WorkGraphProjection | undefined;
+    copilotSession: CopilotStatusResult['session'] | undefined;
+  }> {
+    if (gateway.connectionState !== 'connected' || gateway.workspaceAccess !== 'farm') {
+      throw new Error('Wait for a current gateway connection before acting on a Plan card.');
+    }
+    const cardCtrl = this._cardQueries.get(entry.graphId);
+    let graph = this.graphs.find((item) => item.graph.id === entry.graphId);
+    if (cardCtrl) {
+      const fresh = await cardCtrl.requireCurrent();
+      graph = fresh.graph;
+      const latestCard = fresh.graph.cards?.find((c) => c.id === entry.card.id);
+      if (
+        !latestCard ||
+        latestCard.revision !== entry.card.revision ||
+        (entry.card.incarnation && latestCard.incarnation !== entry.card.incarnation)
+      ) {
+        throw new Error(
+          'This Plan card updated while you were editing; review the latest version.',
+        );
+      }
+    }
+    if (!this._copilotQuery.actable) {
+      throw new Error('Wait for current Co-Pilot Lead status before sending a response.');
+    }
+    const latestCopilot = await this._copilotQuery.requireCurrent();
+    return { graph, copilotSession: latestCopilot.session };
+  }
+
   private async _handleSubmitReply(
     entry: PinnedPlanCardEntry,
     detail: NativeInteractiveCardSubmitDetail,
   ): Promise<NativeInteractiveCardSubmitOutcome> {
     this._error = '';
     this._notice = '';
-    const graph = this.graphs.find((item) => item.graph.id === entry.graphId);
-    const target = resolvePlanCardLeadTarget({
-      copilot: this._copilotQuery.state.data?.session,
-      authorSessionId: entry.card.authorSessionId,
-      graphNodes: graph?.nodes,
-    });
-    if (!target) {
-      this._error = 'Start Co-Pilot Lead before sending a response from Plan.';
-      return { status: 'failed' };
-    }
-
     const cardKey = `${entry.graphId}:${entry.card.id}`;
     this._busyCardKey = cardKey;
     try {
+      const { graph, copilotSession } = await this._requireCurrentEntry(entry);
+      const target = resolvePlanCardLeadTarget({
+        copilot: copilotSession,
+        authorSessionId: entry.card.authorSessionId,
+        graphNodes: graph?.nodes,
+      });
+      if (!target) {
+        this._error = 'Start Co-Pilot Lead before sending a response from Plan.';
+        return { status: 'failed' };
+      }
       const outcome = await executePlanCardReply({
         entry,
         target,
@@ -282,6 +317,9 @@ export class PlanLeadCardsElement extends LitElement {
       return outcome.status === 'queued'
         ? { status: 'queued', commandId: outcome.commandId }
         : { status: outcome.status };
+    } catch (err) {
+      this._error = err instanceof Error ? err.message : String(err);
+      return { status: 'failed' };
     } finally {
       if (this._busyCardKey === cardKey) this._busyCardKey = '';
     }
@@ -296,10 +334,13 @@ export class PlanLeadCardsElement extends LitElement {
     this._error = '';
     this._notice = '';
     try {
+      const cardCtrl = this._cardQueries.get(entry.graphId);
+      if (cardCtrl) await cardCtrl.requireCurrent();
       await gateway.request(Methods.WORK_GRAPH_CARD_TRANSITION, {
         graphId: entry.graphId,
         cardId: entry.card.id,
         expectedRevision: entry.card.revision,
+        ...(entry.card.incarnation ? { expectedIncarnation: entry.card.incarnation } : {}),
         receiptStatus,
         ...(receiptStatus === 'open' ? { pendingCommand: null } : {}),
       });
@@ -316,8 +357,10 @@ export class PlanLeadCardsElement extends LitElement {
   private _renderCardEntry(entry: PinnedPlanCardEntry) {
     const cardKey = `${entry.graphId}:${entry.card.id}`;
     const resetNonce = this._dismissResetCounts[cardKey] ?? 0;
-    const cardInstanceKey = `${cardKey}:${entry.card.revision}:${entry.card.receiptStatus}:${entry.card.pendingCommand?.commandId ?? ''}:${resetNonce}`;
+    // Keep identity stable across pendingCommand claims so drafts survive rejected sends.
+    const cardInstanceKey = `${cardKey}:${entry.card.incarnation ?? ''}:${entry.card.revision}:${entry.card.receiptStatus}:${resetNonce}`;
     const busy = this._busyCardKey === cardKey;
+    const actable = this._cardActable(entry.graphId);
     const isResolved = entry.card.receiptStatus !== 'open';
     return html`
       <article
@@ -339,7 +382,7 @@ export class PlanLeadCardsElement extends LitElement {
                 type="button"
                 class="lead-toggle-btn"
                 data-testid=${`plan-lead-card-reopen-${entry.card.id}`}
-                ?disabled=${busy}
+                ?disabled=${busy || !actable}
                 @click=${() => void this._transitionCard(entry, 'open')}
               >
                 Reopen
@@ -350,7 +393,7 @@ export class PlanLeadCardsElement extends LitElement {
           .card=${entry.card.card}
           .cardKey=${cardInstanceKey}
           .receipt=${workGraphCardReceiptToInteractiveReceipt(entry.card)}
-          ?disabled=${busy}
+          ?disabled=${busy || !actable}
           .discoverModels=${false}
           .onSubmitReply=${(detail: NativeInteractiveCardSubmitDetail) =>
             this._handleSubmitReply(entry, detail)}

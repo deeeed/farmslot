@@ -7,6 +7,7 @@ import {
   type NodeHealthParams,
   type NodeHealthResult,
   type NodesListResult,
+  type Principal,
   PROTOCOL_VERSION,
   type TerminalInputParams,
   type WorkGraphCardListParams,
@@ -28,7 +29,7 @@ import { nativeSessionLinksRoute } from '../native-control/session-links-route.j
 import { searchNativeSessions } from '../native-control/session-links-search.js';
 import { nativeConversations } from '../resources/native-conversations.js';
 import { withRunSessionUsageContext } from '../runtime/run-session-usage-context.js';
-import { authorizeGatewayMethod } from '../security/authorization.js';
+import { authorizeGatewayMethod, isAdminPrincipal } from '../security/authorization.js';
 import { assertNativeWorkerRpcAccess } from '../security/native-worker-access.js';
 import { currentSessionPrincipal, runWithSessionOriginator } from '../security/work-originator.js';
 
@@ -154,6 +155,7 @@ function routeOperatorAndNodeMethod(
   method: string,
   p: unknown,
   context: RouteMethodContext,
+  actingPrincipal: Principal,
 ): RouteDispatchResult {
   switch (method) {
     case 'node.connect':
@@ -186,7 +188,10 @@ function routeOperatorAndNodeMethod(
     case Methods.BACKLOG_LIST:
       return { handled: true, value: backlogList((p ?? {}) as BacklogListParams) };
     case Methods.WORK_GRAPH_GET:
-      return { handled: true, value: workGraphGet(p as WorkGraphGetParams) };
+      return {
+        handled: true,
+        value: workGraphGet(p as WorkGraphGetParams, isAdminPrincipal(actingPrincipal)),
+      };
     case Methods.WORK_GRAPH_LIST:
       return { handled: true, value: workGraphList((p ?? {}) as WorkGraphListRpcParams) };
     case Methods.WORK_GRAPH_CARD_LIST:
@@ -233,7 +238,7 @@ export async function routeMethod(
         ? params.runId
         : undefined;
     return withRunSessionUsageContext(runId, method, () =>
-      routeAuthorizedMethod(method, params, context),
+      routeAuthorizedMethod(method, params, context, actingPrincipal),
     );
   });
 }
@@ -242,6 +247,7 @@ async function routeAuthorizedMethod(
   method: string,
   params: unknown,
   context: RouteMethodContext,
+  actingPrincipal: Principal,
 ): Promise<unknown> {
   const { authRuntime, state } = context;
   const p: unknown = params ?? {};
@@ -269,7 +275,7 @@ async function routeAuthorizedMethod(
   if (nativeSession.handled) return nativeSession.value;
   const nativeControl = routeNativeControlMethod(method, p, context);
   if (nativeControl.handled) return nativeControl.value;
-  const operatorOrNode = routeOperatorAndNodeMethod(method, p, context);
+  const operatorOrNode = routeOperatorAndNodeMethod(method, p, context, actingPrincipal);
   if (operatorOrNode.handled) return operatorOrNode.value;
 
   const handler = DOMAIN_ROUTE_HANDLERS.get(method);

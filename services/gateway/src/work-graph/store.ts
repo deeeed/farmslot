@@ -466,8 +466,8 @@ export function listWorkGraphs(params: WorkGraphListRpcParams = {}): {
   return { graphs: filtered.map((snapshot) => project(snapshot, false)) };
 }
 
-export function getWorkGraph(params: { graphId: string }): { graph: WorkGraphProjection } {
-  return { graph: project(requireGraph(params.graphId)) };
+export function getWorkGraph(params: { graphId: string }, includeCards = true) {
+  return { graph: project(requireGraph(params.graphId), includeCards) };
 }
 
 export function workGraphRecordOriginator(graphId: string): WorkOriginator | undefined {

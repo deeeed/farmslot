@@ -58,6 +58,14 @@ const SAFE_AUTHOR_SESSION_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
 const SAFE_PENDING_COMMAND_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$/;
 const TEXT_ENCODER = new TextEncoder();
 
+/** Gateway admission fence carried on `native.session.send` to verify a Plan card claim is live. */
+export interface NativeSessionPlanCardClaim {
+  graphId: string;
+  cardId: string;
+  expectedRevision: number;
+  expectedIncarnation?: string;
+}
+
 /** Queued reply metadata held on an `open` card until native delivery submits or cancels. */
 export interface WorkGraphCardPendingCommand {
   commandId: string;
@@ -77,6 +85,8 @@ export interface WorkGraphCard {
   /** Stable card ID scoped to `graphId` for in-place Lead updates. */
   id: string;
   graphId: string;
+  /** Fresh token generated on each creation so remove + recreate with the same `id` never collides. */
+  incarnation?: string;
   /** Monotonic content revision incremented whenever `workGraph.card.upsert` updates the card. */
   revision: number;
   /** Validated ADR-073 `farmslot-card` payload. */
@@ -130,8 +140,12 @@ export interface WorkGraphCardTransitionInput {
   receiptSummary?: string;
   /** Optional optimistic concurrency guard verifying the card revision the operator saw. */
   expectedRevision?: number;
+  /** Optional guard verifying the card creation incarnation so remove + recreate fails closed. */
+  expectedIncarnation?: string;
   /** Optional guard requiring the card to currently match this receipt status. */
   expectedStatus?: WorkGraphCardReceiptStatus;
+  /** Optional guard requiring any cleared/finalized claim to still match this exact commandId. */
+  expectedPendingCommandId?: string;
   /** Set a queued reply claim (`open` only) or pass `null` to clear an existing claim. */
   pendingCommand?: WorkGraphCardPendingCommand | null;
 }

@@ -15,6 +15,7 @@ import type { WorkOriginator } from '../security/work-originator.js';
 import { queueRowWorkGraphId } from './goal-policy.js';
 import { invalidWorkGraphParams, type WorkGraphRecord } from './interactive-edges.js';
 import { clearWorkGraphCardsOnArchive } from './plan-cards.js';
+import { removePendingPlanCardIndexForGraph } from './plan-cards-reconcile.js';
 import { workGraphRuntime } from './runtime-registry.js';
 import { syncSessionNodeSubscriptions } from './session-nodes.js';
 
@@ -142,6 +143,7 @@ export async function deleteWorkGraph(
       );
     }
     await runtime.removeGraphRecord(params.graphId);
+    removePendingPlanCardIndexForGraph(params.graphId);
     syncSessionNodeSubscriptions();
     return { graphId: params.graphId, status: 'deleted', cancelledQueueItems };
   });

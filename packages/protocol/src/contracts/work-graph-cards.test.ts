@@ -205,14 +205,26 @@ test('validateVisualCardHtml rejects scripts, event handlers, external URLs, and
     '<div class="card"><style>.box{fill:url(#g1);filter:url("#shadow");stroke:url(\'#g1\');clip-path:url( #c1 )}</style><p>Latency &lt; 10ms (a < b)</p><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><defs><linearGradient id="g1"><stop offset="0%"/></linearGradient><filter id="shadow"></filter><clipPath id="c1"></clipPath></defs><rect class="box" filter="url(\'#shadow\')" width="10" height="10"/></svg><img src="data:image/png;base64,iVBORw0KGgo=" alt="ok"/><a href="#sec1">Section</a></div>';
   assert.deepEqual(validateVisualCardHtml(safeHtml), { ok: true });
 
-  // Quoted external CSS URLs and unterminated url( still fail closed
+  // Quoted external CSS URLs, image-set/src/image/@font-face, CSS escapes, and unterminated url( fail closed
   for (const badCss of [
     '<style>.x{background:url("https://evil.test/a.png")}</style><div>hi</div>',
     "<style>.x{background:url('javascript:alert(1)')}</style><div>hi</div>",
     '<style>.x{background:url(#unterminated}</style><div>hi</div>',
+    '<style>.x{background-image:image-set("https://evil.test/a.png" 1x)}</style><div>hi</div>',
+    '<style>.x{background-image:-webkit-image-set("https://evil.test/a.png" 1x)}</style><div>hi</div>',
+    '<style>.x{background-image:image("https://evil.test/a.png")}</style><div>hi</div>',
+    '<style>.x{background:src("https://evil.test/a.png")}</style><div>hi</div>',
+    '<style>@font-face{font-family:x;src:url("https://evil.test/f.woff2")}</style><div>hi</div>',
+    '<style>.x{background:\\75 rl("https://evil.test/escaped.png")}</style><div>hi</div>',
   ]) {
     assert.equal(validateVisualCardHtml(badCss).ok, false, `expected rejection for ${badCss}`);
   }
+  assert.deepEqual(
+    validateVisualCardHtml(
+      '<style>.x{background-image:image-set("data:image/png;base64,iVBORw0KGgo=" 1x)}</style><div>ok</div>',
+    ),
+    { ok: true },
+  );
 });
 
 test('receipt mapping, deterministic ordering, pinned collection, and rollover-safe Lead reply targeting', () => {
@@ -370,6 +382,7 @@ test('executePlanCardReply claims revision before send, keeps queued replies pen
     card: {
       id: 'pick-1',
       graphId: 'wg_1',
+      incarnation: 'inc-1',
       revision: 3,
       card: {
         version: 1 as const,
@@ -403,6 +416,12 @@ test('executePlanCardReply claims revision before send, keeps queued replies pen
     },
     send: async (input) => {
       calls.push(`send:${input.commandId}`);
+      assert.deepEqual(input.planCardClaim, {
+        graphId: 'wg_1',
+        cardId: 'pick-1',
+        expectedRevision: 3,
+        expectedIncarnation: 'inc-1',
+      });
       sentText = input.text;
       return { commandId: input.commandId, queued: true, submitted: false, accepted: false };
     },
@@ -412,7 +431,7 @@ test('executePlanCardReply claims revision before send, keeps queued replies pen
   assert.equal(claimedSummaryLen, WORK_GRAPH_CARD_RECEIPT_SUMMARY_MAX_CHARS);
   assert.ok(sentText.length > 500);
 
-  // 2a. Confirmed pre-admission rejection releases pendingCommand claim
+  // 2a. Confirmed pre-admission rejection (e.g. CONFLICT from expired claim fence) releases claim
   const failCalls: string[] = [];
   const failed = await executePlanCardReply({
     entry,
@@ -422,15 +441,15 @@ test('executePlanCardReply claims revision before send, keeps queued replies pen
     summary: 'Canary',
     transition: async (input) => {
       failCalls.push(
-        `transition:${input.receiptStatus}:${input.pendingCommand === null ? 'clear' : 'claim'}`,
+        `transition:${input.receiptStatus}:${input.pendingCommand === null ? `clear:${input.expectedPendingCommandId}` : 'claim'}`,
       );
     },
     send: async () => {
-      throw Object.assign(new Error('session not found'), { code: 'SESSION_NOT_FOUND' });
+      throw Object.assign(new Error('claim expired'), { code: 'CONFLICT' });
     },
   });
   assert.equal(failed.status, 'failed');
-  assert.deepEqual(failCalls, ['transition:open:claim', 'transition:open:clear']);
+  assert.deepEqual(failCalls, ['transition:open:claim', 'transition:open:clear:cmd-f1']);
 
   // 2b. Uncertain transport failure (timeout/disconnect) KEEPS claim so reconciler resolves it
   const uncertainCalls: string[] = [];
