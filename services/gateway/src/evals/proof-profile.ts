@@ -25,6 +25,7 @@ import {
 
 import { FULL_COMMIT, stablePatchId } from './blind-inputs.js';
 import { sha256Text } from './package-store.js';
+import { fetchCommitTreeSha, scrubbedProofSource } from './proof-scrubbed-commits.js';
 
 export interface ResolvedProofInput {
   proof: EvalProofInput;
@@ -217,14 +218,18 @@ export async function resolveProofInput(
     anchors.repository,
     dependencies.request,
   );
+  const baseTreeSha = await fetchCommitTreeSha(anchors.repository, baseSha, dependencies.request);
   const admitted = await dependencies.admitQa(params);
-  const source: EvalProofSource = {
-    baseSha,
-    headSha: anchors.headSha,
-    treeSha: commit.tree.sha,
-    diffSha256: sha256Text(diff),
-    ...(expected !== undefined ? { recordedDiffSha256: sha256Text(expected) } : {}),
-  };
+  const source: EvalProofSource = scrubbedProofSource(
+    {
+      baseSha,
+      headSha: anchors.headSha,
+      treeSha: commit.tree.sha,
+      diffSha256: sha256Text(diff),
+      ...(expected !== undefined ? { recordedDiffSha256: sha256Text(expected) } : {}),
+    },
+    baseTreeSha,
+  );
   return {
     proof: { version: 1, source, acceptanceCriteria: [...params.acceptanceCriteria], ...admitted },
     diffText: diff,

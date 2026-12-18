@@ -3,6 +3,12 @@ import path from 'node:path';
 
 import type { Run } from '@farmslot/protocol';
 
+import {
+  effectiveProofCommits,
+  workerProofInput,
+  workerQaSelection,
+} from '../evals/proof-scrubbed-commits.js';
+
 import { stagePriorQaSidecars } from './prior-qa.js';
 
 export const QA_INPUT = 'inputs/qa.json';
@@ -15,21 +21,22 @@ export async function writeQaInput(taskDir: string, run: Run): Promise<void> {
   }
   const priorQa = await stagePriorQaSidecars(taskDir, run);
   const file = path.join(taskDir, QA_INPUT);
+  const proof = run.engineState?.evalExperiment?.blind?.proof;
+  const qa = workerQaSelection(run.qa, proof);
+  const source = proof ? effectiveProofCommits(proof) : run.qaSource;
   const text =
     JSON.stringify(
       {
         version: 1,
-        ...(run.engineState?.evalExperiment?.blind?.proof
-          ? { proof: run.engineState.evalExperiment.blind.proof }
-          : {}),
+        ...(proof ? { proof: workerProofInput(proof) } : {}),
         runId: run.id,
         project: run.project,
         ...(priorQa ? { priorQa } : {}),
         sourceRef: run.ticketOrPr,
-        ...(run.qaSource ? { source: run.qaSource } : {}),
+        ...(source ? { source } : {}),
         parentRunId: run.parentRunId,
-        profile: run.qa.profile,
-        inputs: run.qa.inputs,
+        profile: qa.profile,
+        inputs: qa.inputs,
         executionTemplate: run.executionTemplate,
       },
       null,
@@ -51,19 +58,21 @@ export function buildQaTaskSection(taskDir: string, run: Run): string {
   if (run.flowType !== 'qa') return '';
   if (!run.qa) throw new Error('QA task requires an admitted profile');
   const proof = run.engineState?.evalExperiment?.blind?.proof;
-  if (proof)
+  if (proof) {
+    const { baseSha, headSha } = effectiveProofCommits(proof);
     return `
 ## Proof-only eval
 
 Read \`${taskDir}/${QA_INPUT}\` for the frozen QA profile, implementation base/head and exact ordered ACs.
 The implementation is supplied and read-only, including Git. Write recipes, their run packages and your report only in this task's artifacts. Use prepared interfaces and the selected QA skill; do not fetch source or other tasks, edit product code, commit, push or publish.
-The PR's commits are already checked out locally. Resolve its scope only from \`git diff ${proof.source.baseSha}..${proof.source.headSha}\` and local \`git log\`, even where the QA skill would query the PR.
+The PR's commits are already checked out locally. Resolve its scope only from \`git diff ${baseSha}..${headSha}\`, even where the QA skill would query the PR.
 Never run \`gh\` (including \`gh api\` and \`gh pr\`) or any GitHub or network API to inspect the PR. Here \`gh\` is a stand-in that records the call, and a recorded GitHub attempt invalidates this measurement.
 Never seek a golden recipe or previous proof.
 Run the task recipes against the unchanged implementation. Record actual failed, interrupted or unexecuted cases with their reasons in the standard suite documents. No retries are required to finish this measurement.
 Retain the same qa-result.json scope, source, suite and package bindings described below. Missing output is measured as missing. Never claim unexecuted coverage or invent evidence.
 After your first completed output, signal complete and stop. The engine freezes and judges it once; no worker repair follows.
 ${ordinaryQaTaskSection(taskDir, run)}`;
+  }
   return ordinaryQaTaskSection(taskDir, run);
 }
 

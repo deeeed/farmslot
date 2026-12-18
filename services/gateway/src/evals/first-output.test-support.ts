@@ -10,6 +10,7 @@ import {
   writeEvalExperimentManifest,
   writeResultPackageManifest,
 } from './package-store.js';
+import { scrubbedProofSource } from './proof-scrubbed-commits.js';
 
 /** Worker artifacts and gateway-only comparison metadata live in separate directories. */
 export async function firstOutputFixture(root: string, run: Run): Promise<Run> {
@@ -137,12 +138,15 @@ export async function firstOutputFixture(root: string, run: Run): Promise<Run> {
 export function proofInputFixture(): EvalProofInput {
   return {
     version: 1,
-    source: {
-      baseSha: 'b'.repeat(40),
-      headSha: 'a'.repeat(40),
-      treeSha: 'c'.repeat(40),
-      diffSha256: 'd'.repeat(64),
-    },
+    source: scrubbedProofSource(
+      {
+        baseSha: 'b'.repeat(40),
+        headSha: 'a'.repeat(40),
+        treeSha: 'c'.repeat(40),
+        diffSha256: 'd'.repeat(64),
+      },
+      '1'.repeat(40),
+    ),
     acceptanceCriteria: ['Observe the supplied behavior'],
     qa: { profile: { id: 'pr', title: 'PR QA', template_id: 'qa/default' }, inputs: {} },
     executionTemplate: {

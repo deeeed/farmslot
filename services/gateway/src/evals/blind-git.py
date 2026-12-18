@@ -10,6 +10,7 @@ import shlex
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -881,10 +882,27 @@ def proof_scope(spec):
     return {'task': task, 'pinned': pinned}
 
 
+QA_INPUT_RESERVED_NAMES = frozenset({
+    'bug-input.json',
+    'handoff.json',
+    'qa.json',
+    'recipe-binding.json',
+    'runtime-capability-catalog.json',
+    'worker-terminal-contract.json',
+    'plan.md',
+    'template-provenance.json',
+})
+QA_WORKER_INPUT_NAME_RE = re.compile(
+    r'^(?:qa-[a-z0-9._-]+\.(?:md|json)|smoke-[a-z0-9._-]+\.(?:md|json))$'
+)
+
+
 def input_digests(roots):
     result = {}
     for name in roots:
         root = Path(name)
+        if root.is_symlink():
+            raise RuntimeError('Proof input symbolic links are forbidden')
         if not root.exists():
             result[name] = None
             continue
@@ -897,19 +915,133 @@ def input_digests(roots):
     return result
 
 
+def task_md_metadata(path):
+    if path.is_symlink():
+        raise RuntimeError('Proof input symbolic links are forbidden')
+    if not path.is_file():
+        return None
+    data = path.read_bytes()
+    return {
+        'path': str(path),
+        'size': len(data),
+        'sha256': hashlib.sha256(data).hexdigest(),
+        'endedWithNewline': data.endswith(b'\n'),
+    }
+
+
+def scan_proof_roots(roots):
+    missing, files, dirs = set(), {}, set()
+    for name in roots:
+        root = Path(name)
+        if root.is_symlink():
+            raise RuntimeError('Proof input symbolic links are forbidden')
+        if not root.exists():
+            missing.add(name)
+            continue
+        if root.is_dir():
+            dirs.add(str(root))
+            for entry in sorted(root.rglob('*')):
+                if entry.is_symlink():
+                    raise RuntimeError('Proof input symbolic links are forbidden')
+                if entry.is_dir():
+                    dirs.add(str(entry))
+                elif entry.is_file():
+                    files[str(entry)] = entry
+                else:
+                    raise RuntimeError('Proof input bytes changed')
+        elif root.is_file():
+            files[str(root)] = root
+        else:
+            raise RuntimeError('Proof input bytes changed')
+    return missing, files, dirs
+
+
+def verify_proof_inputs(frozen):
+    if 'taskMd' not in frozen or 'inputsDir' not in frozen:
+        if frozen['inputs'] != input_digests(frozen['roots']):
+            raise RuntimeError('Proof input bytes changed')
+        return
+    frozen_inputs = frozen['inputs']
+    task_md = frozen['taskMd']
+    task_md_path = task_md['path'] if isinstance(task_md, dict) else None
+    inputs_dir = Path(frozen['inputsDir'])
+    missing, files, dirs = scan_proof_roots(frozen['roots'])
+    if 'dirs' in frozen:
+        expected_dirs = set(frozen['dirs'])
+        allowed_new_dirs = {str(inputs_dir)} if frozen_inputs.get(str(inputs_dir)) is None else set()
+        if (expected_dirs - dirs) or (dirs - expected_dirs - allowed_new_dirs):
+            raise RuntimeError('Proof input bytes changed')
+    else:
+        for directory in dirs:
+            dir_path = Path(directory)
+            if dir_path != inputs_dir and inside(dir_path, inputs_dir) and not any(
+                inside(Path(path_str), dir_path)
+                for path_str, digest in frozen_inputs.items()
+                if digest is not None
+            ):
+                raise RuntimeError('Proof input bytes changed')
+    for path_str, expected in frozen_inputs.items():
+        if expected is None:
+            if path_str == str(inputs_dir):
+                if path_str in files:
+                    raise RuntimeError('Proof input bytes changed')
+            elif path_str not in missing:
+                raise RuntimeError('Proof input bytes changed')
+    if task_md is not None:
+        if task_md_path not in files:
+            raise RuntimeError('Proof input bytes changed')
+        actual_bytes = files[task_md_path].read_bytes()
+        frozen_size = task_md['size']
+        if len(actual_bytes) < frozen_size:
+            raise RuntimeError('Proof input bytes changed')
+        if hashlib.sha256(actual_bytes[:frozen_size]).hexdigest() != task_md['sha256']:
+            raise RuntimeError('Proof input bytes changed')
+        if len(actual_bytes) > frozen_size and not task_md['endedWithNewline']:
+            if actual_bytes[frozen_size:frozen_size + 1] not in (b'\n', b'\r'):
+                raise RuntimeError('Proof input bytes changed')
+    for path_str, expected_sha in frozen_inputs.items():
+        if expected_sha is None or path_str == task_md_path:
+            continue
+        if path_str not in files:
+            raise RuntimeError('Proof input bytes changed')
+        if hashlib.sha256(files[path_str].read_bytes()).hexdigest() != expected_sha:
+            raise RuntimeError('Proof input bytes changed')
+    for path_str, file_path in files.items():
+        if frozen_inputs.get(path_str) is not None:
+            continue
+        if (file_path.parent != inputs_dir
+                or file_path.name in QA_INPUT_RESERVED_NAMES
+                or QA_WORKER_INPUT_NAME_RE.fullmatch(file_path.name) is None):
+            raise RuntimeError('Proof input bytes changed')
+
+
 def freeze_proof_inputs(spec):
     scope = proof_scope(spec)
     # Pinned executable bytes are already verified by task init and too large to rehash
     # per verify; the small admitted task inputs are rehashed at dispatch and first output.
     roots = [str(p) for p in scope['pinned'] if p != Path(spec['repo']).resolve() / '.git'
              and (inside(p, scope['task']))]
+    task_md = scope['task'] / 'TASK.md'
+    inputs_dir = scope['task'] / 'inputs'
     file = Path(spec['capsule']) / 'proof-inputs.json'
-    frozen = {'roots': roots, 'inputs': input_digests(roots), 'scope': spec['proofBoundary']}
     if file.exists():
-        if json.loads(file.read_text()) != frozen:
+        existing = json.loads(file.read_text())
+        if (existing.get('roots') != roots
+                or existing.get('scope') != spec['proofBoundary']
+                or ('inputsDir' in existing and existing.get('inputsDir') != str(inputs_dir))):
             raise RuntimeError('Proof input identity changed')
-    else:
-        save(file, frozen)
+        verify_proof_inputs(existing)
+        return
+    _, _, frozen_dirs = scan_proof_roots(roots)
+    frozen = {
+        'roots': roots,
+        'inputs': input_digests(roots),
+        'dirs': sorted(frozen_dirs),
+        'taskMd': task_md_metadata(task_md),
+        'inputsDir': str(inputs_dir),
+        'scope': spec['proofBoundary'],
+    }
+    save(file, frozen)
 
 
 def listed_paths(result):
@@ -920,14 +1052,42 @@ def listed_paths(result):
                                  ', ...' if len(paths) > 5 else '')
 
 
+SCRUBBED_IDENTITY_NAME = 'Farmslot Blind Eval'
+SCRUBBED_IDENTITY_EMAIL = 'blind@farmslot.invalid'
+SCRUBBED_IDENTITY_DATE = '946684800 +0000'
+SCRUBBED_BASE_MESSAGE = 'Blind proof base snapshot'
+SCRUBBED_HEAD_MESSAGE = 'Blind proof implementation snapshot'
+
+
+def scrubbed_proof(spec):
+    proof = spec.get('proof')
+    if not proof:
+        return None
+    keys = ('baseTreeSha', 'scrubbedBaseSha', 'scrubbedHeadSha')
+    present = [bool(proof.get(k)) for k in keys]
+    if any(present) and not all(present):
+        raise RuntimeError('Scrubbed proof metadata is incomplete')
+    return proof if all(present) else None
+
+
 def proof_source_mismatch(spec):
     repo, proof = Path(spec['repo']), spec['proof']
-    if spec['baseSha'] != proof['headSha']:
-        return 'baseSha %s is not the proof head %s' % (spec['baseSha'], proof['headSha'])
-    for rev, expected in [('HEAD', proof['headSha']), ('HEAD^{tree}', proof['treeSha'])]:
+    scrubbed = scrubbed_proof(spec)
+    expected_head = scrubbed['scrubbedHeadSha'] if scrubbed else proof['headSha']
+    if spec['baseSha'] != expected_head:
+        return 'baseSha %s is not the proof head %s' % (spec['baseSha'], expected_head)
+    checks = [('HEAD', expected_head), ('HEAD^{tree}', proof['treeSha'])]
+    if scrubbed:
+        checks.append((scrubbed['scrubbedBaseSha'] + '^{tree}', scrubbed['baseTreeSha']))
+    for rev, expected in checks:
         actual = git(repo, 'rev-parse', '--verify', '--quiet', rev, check=False).stdout.decode().strip()
         if actual != expected:
             return '%s is %s, expected %s' % (rev, actual or 'unresolved', expected)
+    if scrubbed:
+        for real_sha in [proof['headSha'], proof['baseSha']]:
+            if real_sha not in (scrubbed['scrubbedBaseSha'], scrubbed['scrubbedHeadSha']):
+                if git(repo, 'cat-file', '-e', real_sha, check=False).returncode == 0:
+                    return 'original proof commit %s is exposed in the blind trial' % real_sha
     # --exit-code reports a difference as 1; any other failure is Git's own error.
     for name, args in [('staged diff', ['--cached', 'HEAD']), ('unstaged diff', [])]:
         result = git(repo, 'diff', '--exit-code', '--name-only', '-z', *args, '--', check=False)
@@ -943,7 +1103,10 @@ def proof_source_mismatch(spec):
 
 def verify_proof_source(spec):
     repo, proof = Path(spec['repo']), spec['proof']
-    for sha in [proof['baseSha'], proof['headSha']]:
+    scrubbed = scrubbed_proof(spec)
+    commits = ([scrubbed['scrubbedBaseSha'], scrubbed['scrubbedHeadSha']]
+               if scrubbed else [proof['baseSha'], proof['headSha']])
+    for sha in commits:
         git(repo, 'cat-file', '-e', sha + '^{commit}')
     mismatch = proof_source_mismatch(spec)
     if mismatch:
@@ -1121,7 +1284,13 @@ def verify(spec, worker_boundary=True):
         raise RuntimeError('Blind trial requires an independent Git directory')
     if (repo / '.git/objects/info/alternates').exists():
         raise RuntimeError('Blind trial Git alternates are forbidden')
-    allowed = {spec['baseSha']} | ({spec['proof']['baseSha']} if spec.get('proof') else set())
+    scrubbed = scrubbed_proof(spec)
+    if scrubbed:
+        allowed = {scrubbed['scrubbedBaseSha'], scrubbed['scrubbedHeadSha']}
+    elif spec.get('proof'):
+        allowed = {spec['baseSha'], spec['proof']['baseSha']}
+    else:
+        allowed = {spec['baseSha']}
     if set((repo / '.git/shallow').read_text().split()) != allowed:
         raise RuntimeError('Blind trial shallow base changed')
     if git(repo, 'config', '--get-regexp', r'^remote\..*\.url$', check=False).returncode == 0:
@@ -1132,9 +1301,7 @@ def verify(spec, worker_boundary=True):
         verify_proof_source(spec)
         receipt = Path(spec['capsule']) / 'proof-inputs.json'
         if receipt.exists():
-            frozen = json.loads(receipt.read_text())
-            if frozen['inputs'] != input_digests(frozen['roots']):
-                raise RuntimeError('Proof input bytes changed')
+            verify_proof_inputs(json.loads(receipt.read_text()))
     for commit in spec['referenceCommits']:
         if git(repo, 'cat-file', '-e', commit + '^{commit}', check=False).returncode == 0:
             raise RuntimeError('Reference objects are available in the blind trial')
@@ -1182,7 +1349,7 @@ def require_clean_submodules(repo, root):
             raise RuntimeError('Blind trial refuses dirty submodule ' + str(worktree.relative_to(root)))
 
 
-def prepare_submodules(repo, source, destination, snapshots, state, capsule):
+def prepare_submodules(repo, source, destination, snapshots, state, capsule, scrubbed=False):
     context = repo if repo.is_dir() else source
     links = [gitlinks(context, commit, git_dir=source) for commit in snapshots]
     if set(gitlinks(context, 'HEAD', git_dir=source)) - set(links[0]):
@@ -1191,6 +1358,8 @@ def prepare_submodules(repo, source, destination, snapshots, state, capsule):
         return
     if any(set(item) != set(links[0]) for item in links):
         raise RuntimeError('Blind trial requires matching submodule paths in admitted snapshots')
+    if scrubbed and len(links) > 1 and any(item != links[0] for item in links[1:]):
+        raise RuntimeError('Scrubbed proof cannot scrub changed submodule commits')
     # Read names from the admitted tree, not the reference checkout's .gitmodules.
     config = git(context, 'config', '--null', '--blob', snapshots[0] + ':.gitmodules',
                  '--get-regexp', r'^submodule\..*\.path$', git_dir=source).stdout
@@ -1558,14 +1727,16 @@ def isolate_locked(spec):
             restore_locked(spec)
             repo = Path(spec['repo'])
             branch = 'refs/heads/' + spec['branch']
+            scrubbed = scrubbed_proof(spec)
+            original_base = scrubbed['headSha'] if scrubbed else spec['baseSha']
             kept = git(repo, 'rev-parse', '--verify', '--quiet', branch, check=False).stdout.decode().strip()
-            if kept and kept != spec['baseSha']:
+            if kept and kept != original_base:
                 raise RuntimeError('Blind trial branch %s holds candidate commits from an earlier attempt; '
                                    'keep or release them before retrying this trial' % spec['branch'])
             if kept:
                 # Restoration left the unchanged trial branch checked out: drop only that ref.
-                git(repo, 'checkout', '-q', '--detach', spec['baseSha'])
-                git(repo, 'update-ref', '-d', branch, spec['baseSha'])
+                git(repo, 'checkout', '-q', '--detach', original_base)
+                git(repo, 'update-ref', '-d', branch, original_base)
             aside = capsule.with_name(capsule.name + '.interrupted-' + os.urandom(4).hex())
             capsule.rename(aside)
             # Restored: no store there is referenced any more. Keep its journal and receipts,
@@ -1582,8 +1753,23 @@ def isolate_locked(spec):
         return verify(spec, worker_boundary=False)
     if not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', spec['baseSha']):
         raise RuntimeError('Blind trial requires a full base commit')
+    scrubbed = scrubbed_proof(spec)
     git(repo, 'check-ref-format', '--branch', spec['branch'])
-    git(repo, 'cat-file', '-e', spec['baseSha'] + '^{commit}')
+    if scrubbed:
+        if spec['baseSha'] != scrubbed['scrubbedHeadSha']:
+            raise RuntimeError('Blind trial baseSha does not match scrubbed proof head')
+        for key in ('baseSha', 'headSha', 'treeSha', 'baseTreeSha', 'scrubbedBaseSha', 'scrubbedHeadSha'):
+            if not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', scrubbed[key]):
+                raise RuntimeError('Scrubbed proof %s must be a full Git hash' % key)
+        real_head, real_base = scrubbed['headSha'], scrubbed['baseSha']
+        git(repo, 'cat-file', '-e', real_head + '^{commit}')
+        git(repo, 'cat-file', '-e', real_base + '^{commit}')
+        if git(repo, 'rev-parse', '--verify', '--quiet', real_base + '^{tree}', check=False).stdout.decode().strip() != scrubbed['baseTreeSha']:
+            raise RuntimeError('Proof base commit tree does not match admitted baseTreeSha')
+        if git(repo, 'rev-parse', '--verify', '--quiet', real_head + '^{tree}', check=False).stdout.decode().strip() != scrubbed['treeSha']:
+            raise RuntimeError('Proof implementation commit tree does not match admitted treeSha')
+    else:
+        git(repo, 'cat-file', '-e', spec['baseSha'] + '^{commit}')
     require_clean_submodules(repo, repo)
     if git(repo, 'status', '--porcelain', '--untracked-files=all',
            '--ignore-submodules=none').stdout.strip():
@@ -1599,8 +1785,9 @@ def isolate_locked(spec):
         if not spec.get('proof') and (commit == spec['baseSha'] or git(repo, 'merge-base', '--is-ancestor', commit,
                                            spec['baseSha'], check=False).returncode == 0):
             raise RuntimeError('Blind trial base contains the reference answer')
-    prefetch_partial_clone(repo, [spec['baseSha']] + ([spec['proof']['baseSha']] if spec.get('proof') else []),
-                           capsule.parent)
+    prefetch_targets = ([scrubbed['headSha'], scrubbed['baseSha']] if scrubbed
+                        else [spec['baseSha']] + ([spec['proof']['baseSha']] if spec.get('proof') else []))
+    prefetch_partial_clone(repo, prefetch_targets, capsule.parent)
     capsule.mkdir(parents=True, mode=0o700)
     prepared, original = capsule / 'prepared.git', capsule / 'original.entry'
     original_directory = Path(git(repo, 'rev-parse', '--absolute-git-dir').stdout.decode().strip())
@@ -1618,25 +1805,59 @@ def isolate_locked(spec):
             (repo / rel).rename(target)
         git(repo, 'init', '-q', '--bare', '--template=', '--object-format=' + ('sha256' if len(spec['baseSha']) == 64 else 'sha1'), str(prepared))
         objects = capsule / 'base.objects'
-        objects.write_bytes(git(repo, 'rev-list', '--objects', '--no-object-names', '--no-walk',
-                                spec['baseSha'], *([spec['proof']['baseSha']] if spec.get('proof') else [])).stdout)
+        if scrubbed:
+            trees = list(dict.fromkeys([scrubbed['baseTreeSha'], scrubbed['treeSha']]))
+            objects.write_bytes(git(repo, 'rev-list', '--objects', '--no-object-names', *trees).stdout)
+        else:
+            objects.write_bytes(git(repo, 'rev-list', '--objects', '--no-object-names', '--no-walk',
+                                    spec['baseSha'], *([spec['proof']['baseSha']] if spec.get('proof') else [])).stdout)
         pack_into(repo, prepared, [], objects)
         git(repo, 'config', 'core.bare', 'false', git_dir=prepared)
         git(repo, 'config', 'core.worktree', str(repo), git_dir=prepared)
         git(repo, 'config', 'protocol.allow', 'never', git_dir=prepared)
         git(repo, 'config', 'farmslot.blindRun', spec['runId'], git_dir=prepared)
         copy_local_commit_settings(repo, original_directory, prepared)
-        snapshots = sorted({spec['baseSha']} | ({spec['proof']['baseSha']} if spec.get('proof') else set()))
+        if scrubbed:
+            commit_env = {
+                **os.environ,
+                'GIT_AUTHOR_NAME': SCRUBBED_IDENTITY_NAME,
+                'GIT_AUTHOR_EMAIL': SCRUBBED_IDENTITY_EMAIL,
+                'GIT_AUTHOR_DATE': SCRUBBED_IDENTITY_DATE,
+                'GIT_COMMITTER_NAME': SCRUBBED_IDENTITY_NAME,
+                'GIT_COMMITTER_EMAIL': SCRUBBED_IDENTITY_EMAIL,
+                'GIT_COMMITTER_DATE': SCRUBBED_IDENTITY_DATE,
+            }
+            built_base = git(repo, '-c', 'commit.gpgsign=false', '-c', 'i18n.commitEncoding=UTF-8',
+                             'commit-tree', scrubbed['baseTreeSha'],
+                             '-m', SCRUBBED_BASE_MESSAGE, git_dir=prepared, env=commit_env).stdout.decode().strip()
+            if built_base != scrubbed['scrubbedBaseSha']:
+                raise RuntimeError('Scrubbed proof base commit %s does not match expected %s'
+                                   % (built_base, scrubbed['scrubbedBaseSha']))
+            built_head = git(repo, '-c', 'commit.gpgsign=false', '-c', 'i18n.commitEncoding=UTF-8',
+                             'commit-tree', scrubbed['treeSha'],
+                             '-p', built_base, '-m', SCRUBBED_HEAD_MESSAGE, git_dir=prepared,
+                             env=commit_env).stdout.decode().strip()
+            if built_head != scrubbed['scrubbedHeadSha']:
+                raise RuntimeError('Scrubbed proof head commit %s does not match expected %s'
+                                   % (built_head, scrubbed['scrubbedHeadSha']))
+            snapshots = sorted({built_base, built_head})
+            head_commit = built_head
+            submodule_snapshots = [scrubbed['treeSha'], scrubbed['baseTreeSha']]
+            original_read_tree = scrubbed['headSha']
+        else:
+            snapshots = sorted({spec['baseSha']} | ({spec['proof']['baseSha']} if spec.get('proof') else set()))
+            head_commit = spec['baseSha']
+            submodule_snapshots = [spec['baseSha']] + ([spec['proof']['baseSha']] if spec.get('proof') else [])
+            original_read_tree = spec['baseSha']
         (prepared / 'shallow').write_text('\n'.join(snapshots) + '\n')
-        git(repo, 'update-ref', 'refs/heads/' + spec['branch'], spec['baseSha'], git_dir=prepared)
+        git(repo, 'update-ref', 'refs/heads/' + spec['branch'], head_commit, git_dir=prepared)
         # Project checks diff against origin/main (git merge-base origin/main HEAD). Point it at the
         # verified base: a local tracking ref only, with no remote URL and no reference history.
-        git(repo, 'update-ref', 'refs/remotes/origin/main', spec['baseSha'], git_dir=prepared)
+        git(repo, 'update-ref', 'refs/remotes/origin/main', head_commit, git_dir=prepared)
         git(repo, 'symbolic-ref', 'HEAD', 'refs/heads/' + spec['branch'], git_dir=prepared)
-        git(repo, 'read-tree', spec['baseSha'], git_dir=prepared)
-        prepare_submodules(repo, original_directory, prepared,
-                           [spec['baseSha']] + ([spec['proof']['baseSha']] if spec.get('proof') else []),
-                           state, capsule)
+        git(repo, 'read-tree', head_commit, git_dir=prepared)
+        prepare_submodules(repo, original_directory, prepared, submodule_snapshots, state, capsule,
+                           scrubbed=bool(scrubbed))
         save(journal, state)
         # Never delete a held lock: its owner may be a live Git process. Fail before moving .git.
         held = wait_for_index_lock(original_directory)
@@ -1645,7 +1866,7 @@ def isolate_locked(spec):
         (repo / '.git').rename(original)
         source = original if state['originalIsDirectory'] else original_directory
         # The original index knows which later tracked files must disappear.
-        git(repo, 'read-tree', '--reset', '-u', spec['baseSha'], git_dir=source)
+        git(repo, 'read-tree', '--reset', '-u', original_read_tree, git_dir=source)
         prepared.rename(repo / '.git')
         connect_submodules(repo, state)
         if spec.get('proof'):
@@ -1776,6 +1997,65 @@ def restore(spec):
         return restore_locked(spec)
 
 
+def allocate_backup_dest(dirty_dir, bucket, rel, retry_state):
+    parts = Path(rel).parts
+    if not parts or Path(rel).is_absolute() or any(p in ('', '.', '..') for p in parts):
+        raise RuntimeError(f'Blind trial backup path is invalid: {rel}')
+
+    def try_under(root):
+        if os.path.lexists(root):
+            if root.is_symlink() or not root.is_dir():
+                return None
+        else:
+            root.mkdir()
+        cur = root
+        for part in parts[:-1]:
+            cur = cur / part
+            if os.path.lexists(cur):
+                if cur.is_symlink() or not cur.is_dir():
+                    return None
+            else:
+                cur.mkdir()
+        dst = cur / parts[-1]
+        if os.path.lexists(dst):
+            return None
+        return dst
+
+    dst = try_under(dirty_dir / bucket)
+    if dst is not None:
+        return dst
+    while True:
+        if retry_state['dir'] is not None:
+            dst = try_under(retry_state['dir'] / bucket)
+            if dst is not None:
+                return dst
+        idx = retry_state['idx'] + 1
+        while True:
+            candidate = dirty_dir / f'retry-{idx}'
+            try:
+                candidate.mkdir()
+                retry_state['idx'] = idx
+                retry_state['dir'] = candidate
+                break
+            except FileExistsError:
+                idx += 1
+
+
+def copy_backup_atomic(src, dst):
+    if src.is_symlink():
+        os.symlink(os.readlink(src), dst)
+        return
+    fd, tmp_name = tempfile.mkstemp(prefix=f'.{dst.name}.tmp.', dir=str(dst.parent))
+    os.close(fd)
+    tmp = Path(tmp_name)
+    try:
+        shutil.copy2(src, tmp, follow_symlinks=False)
+        os.replace(tmp, dst)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def restore_locked(spec):
     repo, capsule = Path(spec['repo']), Path(spec['capsule'])
     journal = capsule / 'state.json'
@@ -1815,6 +2095,161 @@ def restore_locked(spec):
         remove_worker_temp(capsule)
         return {'status': 'restored', 'runId': spec['runId']}
     retained = capsule / 'candidate.git'
+    scrubbed = scrubbed_proof(spec)
+    if scrubbed:
+        # Never export synthetic scrubbed commits or trial refs into the original repository.
+        if state['phase'] != 'restoring':
+            if not original.exists():
+                raise RuntimeError('Blind trial original Git metadata is missing')
+            if not (repo / '.git').exists():
+                raise RuntimeError('Blind trial restoration lost isolated Git metadata')
+            head = git(repo, 'rev-parse', 'HEAD').stdout.decode().strip()
+            staged_dirty = git(repo, 'diff', '--cached', '--quiet', 'HEAD', check=False).returncode != 0
+            unstaged_dirty = git(repo, 'diff', '--quiet', check=False).returncode != 0
+            original_git = original if state['originalIsDirectory'] else Path(state['originalDirectory'])
+            original_tracked = {
+                os.fsdecode(p) for p in git(
+                    repo, 'ls-tree', '-r', '--name-only', '-z', state['originalHead'], git_dir=original_git,
+                ).stdout.split(b'\0') if p
+            }
+            index_tracked = {
+                os.fsdecode(p) for p in git(repo, 'ls-files', '-z').stdout.split(b'\0') if p
+            }
+            repo_resolved = repo.resolve()
+            submodule_rels = {
+                os.fsdecode(Path(m['worktree']).resolve().relative_to(repo_resolved))
+                for m in state.get('submodules', [])
+                if inside(Path(m['worktree']).resolve(), repo_resolved)
+            }
+            in_submodule_rel = lambda rel_path: any(
+                rel_path == sub or rel_path.startswith(sub + '/') for sub in submodule_rels
+            )
+            dir_state = {}
+            colliding = set()
+            repo_fd = os.open(repo, os.O_RDONLY)
+            try:
+                for rel in sorted(original_tracked):
+                    if in_submodule_rel(rel):
+                        continue
+                    blocked_by_ancestor = False
+                    for parent in parent_paths(rel):
+                        if in_submodule_rel(parent):
+                            blocked_by_ancestor = True
+                            break
+                        cached = dir_state.get(parent)
+                        if cached is True:
+                            continue
+                        if cached is False:
+                            blocked_by_ancestor = True
+                            break
+                        try:
+                            st = os.lstat(parent, dir_fd=repo_fd)
+                        except (FileNotFoundError, NotADirectoryError):
+                            dir_state[parent] = False
+                            blocked_by_ancestor = True
+                            break
+                        if stat.S_ISDIR(st.st_mode):
+                            dir_state[parent] = True
+                        else:
+                            dir_state[parent] = False
+                            if parent not in index_tracked:
+                                colliding.add(parent)
+                            blocked_by_ancestor = True
+                            break
+                    if blocked_by_ancestor:
+                        continue
+                    try:
+                        st = os.lstat(rel, dir_fd=repo_fd)
+                    except (FileNotFoundError, NotADirectoryError):
+                        continue
+                    if stat.S_ISDIR(st.st_mode):
+                        target = repo / rel
+                        for root_dir, dir_names, file_names in os.walk(target, followlinks=False):
+                            root_path = Path(root_dir)
+                            kept_dirs = []
+                            for name in sorted(dir_names):
+                                child = root_path / name
+                                child_rel = os.fsdecode(child.relative_to(repo))
+                                if in_submodule_rel(child_rel):
+                                    continue
+                                if child.is_symlink():
+                                    if child_rel not in index_tracked:
+                                        colliding.add(child_rel)
+                                else:
+                                    kept_dirs.append(name)
+                            dir_names[:] = kept_dirs
+                            for name in sorted(file_names):
+                                child_rel = os.fsdecode((root_path / name).relative_to(repo))
+                                if not in_submodule_rel(child_rel) and child_rel not in index_tracked:
+                                    colliding.add(child_rel)
+                    elif rel not in index_tracked:
+                        colliding.add(rel)
+            finally:
+                os.close(repo_fd)
+            colliding_untracked = sorted(colliding)
+            if head != scrubbed['scrubbedHeadSha'] or staged_dirty or unstaged_dirty or colliding_untracked:
+                # Preserve unexpected worker edits/commits and colliding untracked files without polluting original .git.
+                dirty_dir = capsule / 'proof-dirty-work'
+                if os.path.lexists(dirty_dir):
+                    if dirty_dir.is_symlink() or not dirty_dir.is_dir():
+                        raise RuntimeError('Blind trial dirty-work backup directory is invalid')
+                else:
+                    dirty_dir.mkdir()
+                for meta_name, meta_bytes in [
+                    ('head.txt', (head + '\n').encode()),
+                    ('worktree.diff', git(repo, 'diff', scrubbed['scrubbedHeadSha'], check=False).stdout),
+                    ('staged.diff', git(repo, 'diff', '--cached', scrubbed['scrubbedHeadSha'], check=False).stdout),
+                ]:
+                    meta_path = dirty_dir / meta_name
+                    if meta_path.is_symlink() or (os.path.lexists(meta_path) and meta_path.is_dir()):
+                        raise RuntimeError(f'Blind trial backup metadata path is invalid: {meta_name}')
+                    meta_path.write_bytes(meta_bytes)
+                retry_state = {'dir': None, 'idx': 0}
+                changed = git(repo, 'diff', '--name-only', '-z', scrubbed['scrubbedHeadSha'], check=False).stdout
+                for raw_path in changed.split(b'\0'):
+                    if not raw_path:
+                        continue
+                    rel = os.fsdecode(raw_path)
+                    if any((repo / p).is_symlink() for p in parent_paths(rel)):
+                        continue
+                    src = repo / rel
+                    if os.path.lexists(src) and (src.is_symlink() or not src.is_dir()):
+                        dst = allocate_backup_dest(dirty_dir, 'files', rel, retry_state)
+                        copy_backup_atomic(src, dst)
+                for rel in colliding_untracked:
+                    src = repo / rel
+                    if os.path.lexists(src):
+                        dst = allocate_backup_dest(dirty_dir, 'untracked', rel, retry_state)
+                        src.rename(dst)
+                        parent = src.parent
+                        while parent != repo:
+                            try:
+                                parent.rmdir()
+                            except OSError:
+                                break
+                            parent = parent.parent
+                state['dirtyWorkPreserved'] = True
+            state['phase'] = 'restoring'
+            save(journal, state)
+        if original.exists():
+            target = original if state['originalIsDirectory'] else Path(state['originalDirectory'])
+            hold_restore(target, spec['runId'])
+            restore_submodule_entries(state)
+            swap_in_original(repo, original, retained, spec)
+        # Restore index and worktree via read-tree (never touching HEAD or ORIG_HEAD),
+        # then return parked ignored files so paths tracked at proof head are preserved.
+        git(repo, 'read-tree', '--reset', '-u', state['originalHead'])
+        restore_submodule_entries(state)
+        restore_ignored(repo, capsule, state)
+        if retained.exists() and not state.get('dirtyWorkPreserved'):
+            shutil.rmtree(retained)
+        state['phase'] = 'restored'
+        save(journal, state)
+        clear_restore(repo, spec)
+        for name in ['base.objects', 'candidate.objects', 'staged.objects']:
+            (capsule / name).unlink(missing_ok=True)
+        remove_worker_temp(capsule)
+        return {'status': 'restored', 'runId': spec['runId'], 'headSha': state['originalHead']}
     if state['phase'] != 'restoring':
         if not original.exists():
             raise RuntimeError('Blind trial original Git metadata is missing')

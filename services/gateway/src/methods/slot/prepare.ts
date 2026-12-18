@@ -106,8 +106,11 @@ import {
   deleteStaleReceipt,
   parseJsonObject,
   PREPARE_ARTIFACT_RECEIPT,
+  prepareBaseShaEnvExports,
   receiptRefusal,
+  resolvePinnedPrepareBaseSha,
   resolvePinnedProfile,
+  resolvePrepareBaseSha,
   sourceBuildRefusal,
 } from './pinned-prepare.js';
 import { bindRunToSlot } from './prepare-bind.js';
@@ -797,7 +800,7 @@ async function slotPrepareInner(
       runtimeDir,
       prepareRef: branch,
       prepareDefaultRef: defaultBranch,
-      prepareBaseSha: opts?.blindBaseSha,
+      prepareBaseSha: resolvePrepareBaseSha(opts),
       // required_skills_present selects the same rules task init will freeze,
       // which needs the flow and domain this prepare serves.
       ...(params.flowType ? { flow: params.flowType } : {}),
@@ -2088,7 +2091,7 @@ async function slotPrepareInner(
   const pinnedBaseSha = (): string => {
     if (!resolvedStartRef)
       throw new Error('A pinned prepare reached preflight with no resolved start');
-    return resolvedStartRef.resolvedSha;
+    return resolvePinnedPrepareBaseSha(opts?.pinnedPrepareBaseSha, resolvedStartRef.resolvedSha);
   };
   const readReceipt = (): Promise<string | null> => slotReadFileIfExists(vars, receiptPath);
   if (pinned) await deleteStaleReceipt(vars, receiptPath);
@@ -2110,7 +2113,7 @@ async function slotPrepareInner(
     const stripAnsi = (text: string) => text.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
     const varExports: string[] = [
       ...prepareHookEnvExports(profileName(), params.flowType),
-      ...(pinned ? [`export FARMSLOT_PREPARE_BASE_SHA=${shellQuote(pinnedBaseSha())}`] : []),
+      ...prepareBaseShaEnvExports(Boolean(pinned), opts?.pinnedPrepareBaseSha, resolvedStartRef),
       ...(await blindHistoryGitDirExports(vars, opts, slotReadFileIfExists)),
     ];
     for (const [rawKey, rawValue] of Object.entries(params.vars ?? {})) {
