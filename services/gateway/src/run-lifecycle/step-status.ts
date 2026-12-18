@@ -21,14 +21,13 @@ export const STEP_TO_STATUS: Readonly<Record<string, RunStatus>> = {
  */
 export const RESUMABLE_STEPS: ReadonlySet<string> = new Set([S.MONITOR, S.CI_WATCH, S.REVIEW]);
 
-/**
- * Why `run` cannot pause: only a monitor, a CI watch, a review step's reviewer or its fix wait can.
- * Pausing a review leaves its reviewer running; `run resume` re-attaches to it, and an operator
- * `replayStep("review")` stops it and starts a replacement.
- */
+/** Why `run` cannot pause: only a monitor, a CI watch or a review step's fix wait can. */
 export function runPauseRefusal(run: Pick<Run, 'status' | 'steps'>): string | undefined {
-  if (run.status === 'monitoring' || run.status === 'ci-watching' || run.status === 'reviewing')
-    return undefined;
+  if (run.status === 'monitoring' || run.status === 'ci-watching') return undefined;
+  // A resumed review launches its reviewer under the new generation while the paused one keeps
+  // running; an operator review replay stops that reviewer before starting a replacement.
+  if (run.status === 'reviewing')
+    return 'cannot be paused in status: reviewing; replay the review step to replace its reviewer';
   if (run.status !== 'fixing') return `cannot be paused in status: ${run.status}`;
   return run.steps.some((step) => step.name === S.REVIEW && step.status === 'running')
     ? undefined

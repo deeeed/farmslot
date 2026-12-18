@@ -1,6 +1,7 @@
 // A hung native reviewer (run 2ee4401c) must be replaceable without `run.cancel`: an operator
 // `replayStep("review")` supersedes the replay whose engine started it, stops the live reviewer
-// fail-closed, and launches a replacement; `run.pause` works during `reviewing`.
+// fail-closed, and launches a replacement. `run.pause` stays refused during `reviewing`: a resume
+// would launch a second reviewer under the new generation beside the paused one.
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
@@ -41,7 +42,7 @@ mock.module('../../runners/native/worker.js', {
 });
 
 const { createRun, deleteRun, getRun, updateRun } = await import('../../runs/store.js');
-const { runPause, runResumeTransitionLocked } = await import('./lifecycle-control.js');
+const { runPause } = await import('./lifecycle-control.js');
 const { runReplayStep } = await import('./replay-step.js');
 const { runWithSessionOriginator } = await import('../../security/work-originator.js');
 
@@ -257,6 +258,7 @@ test(
     t.after(() => {
       hostConfirmsStop = true;
     });
+    const generation = getRun(run.id)!.engineState!.generation!;
 
     await assert.rejects(
       runReplayStep({ runId: run.id, stepName: 'review' }, () => {}, {
@@ -268,6 +270,9 @@ test(
     assert.equal(stuck.status, 'working');
     assert.ok(stuck.nativeSession?.stopUnconfirmedAt, 'marker protects the lease');
     assert.equal(stuck.nativeSession?.closedAt, undefined);
+    // The superseded engine is fenced off; the run waits, undriven, for the next operator replay.
+    assert.equal(getRun(run.id)!.status, 'reviewing');
+    assert.equal(getRun(run.id)!.engineState!.generation, generation + 1);
 
     // Once the host confirms, the same replay reconciles the kept marker and proceeds.
     hostConfirmsStop = true;
@@ -283,62 +288,14 @@ test(
   },
 );
 
-test(
-  'run.pause during reviewing, then resume re-drives review or replay replaces the reviewer',
-  { timeout: 5_000 },
-  async (t) => {
-    withEngineStartDisabled(t);
-    hostConfirmsStop = true;
-    stops.length = 0;
-    const run = setupFailedReview();
-    t.after(() => evict(run.id));
-    engineStartsReviewer(run.id, 'review-paused');
-
-    await runPause({ runId: run.id }, () => {});
-    assert.equal(getRun(run.id)!.status, 'paused');
-    assert.equal(stops.length, 0, 'pause alone leaves the reviewer for resume to re-attach');
-
-    // Resume re-enters the running review step under a new generation.
-    const redriven: Array<{ generation: number }> = [];
-    const ack = await runResumeTransitionLocked(
-      { runId: run.id },
-      () => {},
-      {},
-      {
-        nudgeMonitor: async () => assert.fail('review resume does not nudge a monitor'),
-        replayGate: async () => assert.fail('no gate replay'),
-        redrive: async (runId, generation) => {
-          redriven.push({ generation });
-          return {
-            runId,
-            generation,
-            stepName: 'review',
-            status: 'reviewing',
-            acknowledgedAt: new Date().toISOString(),
-          };
-        },
-      },
-    );
-    assert.equal(ack.stepName, 'review');
-    assert.equal(getRun(run.id)!.status, 'reviewing');
-    assert.equal(redriven.length, 1);
-
-    // Paused again, an operator replay stops the reviewer and launches a replacement.
-    await runPause({ runId: run.id }, () => {});
-    let replacements = 0;
-    await runReplayStep({ runId: run.id, stepName: 'review' }, () => {}, {
-      startEngine: async (runId) => {
-        replacements += 1;
-        engineStartsReviewer(runId, 'review-after-pause');
-      },
-    });
-    assert.equal(replacements, 1);
-    assert.deepEqual(
-      stops.map((stop) => stop.contextId),
-      ['review-paused'],
-    );
-    assert.equal(reviewer(run.id, 'review-paused')?.status, 'failed');
-    assert.equal(reviewer(run.id, 'review-after-pause')?.status, 'working');
-    assert.equal(getRun(run.id)!.status, 'reviewing');
-  },
-);
+test('run.pause refuses a live review and names the replay that replaces it', async (t) => {
+  const run = setupFailedReview();
+  t.after(() => evict(run.id));
+  engineStartsReviewer(run.id, 'review-live');
+  const before = structuredClone(getRun(run.id));
+  await assert.rejects(
+    runPause({ runId: run.id }, () => {}),
+    /cannot be paused in status: reviewing; replay the review step to replace its reviewer/,
+  );
+  assert.deepEqual(getRun(run.id), before);
+});

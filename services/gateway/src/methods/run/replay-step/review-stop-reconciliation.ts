@@ -15,10 +15,10 @@ export interface ReconcileReviewStopsInput {
 const LIVE_REVIEWER_STATUSES: ReadonlySet<string> = new Set(['launching', 'working', 'waiting']);
 
 /**
- * An operator replay of a review the run is in (`reviewing`, or `paused` there) replaces its
- * reviewer: each live unclosed reviewer gets a durable stop intent first, so the stop below either
- * confirms and retires it, or fails closed with the marker kept and the lease protected until
- * reconciled. Otherwise the re-entered review step re-attaches to the same, possibly hung, reviewer.
+ * An operator replay of a `reviewing` run replaces its reviewer. Each live unclosed reviewer gets a
+ * durable stop intent first, so the stop below either confirms and retires it, or fails closed with
+ * the marker kept and the lease protected until reconciled. Otherwise the replay's new generation
+ * would launch a second reviewer beside the old, possibly hung, one.
  */
 async function markLiveReviewersForStop(
   { runId, existing, plan, assertNativeReplayCurrent }: ReconcileReviewStopsInput,
@@ -26,7 +26,7 @@ async function markLiveReviewersForStop(
 ): Promise<void> {
   if (
     plan.triggeredBy !== 'operator' ||
-    (existing.status !== 'reviewing' && existing.status !== 'paused') ||
+    existing.status !== 'reviewing' ||
     reviewStepIdx < 0 ||
     plan.targetIdx < 0 ||
     plan.targetIdx > reviewStepIdx
