@@ -16,6 +16,7 @@ import {
   composeImprovementAnalysisContent,
   resumeInterruptedImprovementAnalyses,
   runProposeImprovement,
+  triggerImprovementAnalysis,
 } from './propose-improvement.js';
 
 let resetCuration: () => void;
@@ -458,3 +459,111 @@ for (const staging of ['removed', 'changed'] as const) {
     assert.doesNotMatch(observed, /Changed staging/);
   });
 }
+
+/** Root → middle → leaf pr-complete chain, each with its own learnings.md. */
+function createLearningsFamily(files: [string, string, string]) {
+  const [root, middle, leaf] = files.map((learnings) => createTempRunWithTask(learnings));
+  updateRun(middle!.run.id, { parentRunId: root!.run.id, familyId: root!.run.id });
+  updateRun(leaf!.run.id, { parentRunId: middle!.run.id, familyId: root!.run.id });
+  return {
+    root: root!.run.id,
+    middle: middle!.run.id,
+    leaf: leaf!.run.id,
+    cleanup: async () => {
+      for (const member of [leaf!, middle!, root!])
+        await cleanupProposeRun(member.run.id, member.taskDir);
+    },
+  };
+}
+
+async function analyzeFamilyLeaf(leafId: string) {
+  const classified: Array<{ section: string | null; text: string }> = [];
+  __setLearningsClassifierForTest(async (entries) => {
+    classified.push(...entries);
+    return entries.map(() => 'system' as const);
+  });
+  let content = '';
+  __setImprovementAnalyzerForTest(async (_runId, analyzed) => {
+    content = analyzed;
+  });
+  try {
+    await triggerImprovementAnalysis(leafId, getRun(leafId)!);
+  } finally {
+    __setLearningsClassifierForTest(async (entries) => entries.map(() => 'system' as const));
+    __setImprovementAnalyzerForTest(null);
+  }
+  const card = getRun(leafId)!.decisions.find((d) => d.type === 'engine_learnings_draft');
+  return { classified, content, card };
+}
+
+test('a family of Learnings v1 files routes each run as v1 under its own run heading', async (t) => {
+  const family = createLearningsFamily([
+    [
+      '# Learnings v1',
+      '',
+      '- workflow: Root template skipped the seed step.',
+      '- recipe-broken: Root recipe tapped a stale button.',
+      '  recipe: recipes/root.json#tap-buy',
+      '  failed: artifacts/recipe-run.log:12',
+    ].join('\n'),
+    '# Learnings v1\n\n- workflow: Middle round lost the reviewer ledger.',
+    '# Learnings v1\n\n- workflow: Leaf delta needed a rebase step.',
+  ]);
+  t.after(family.cleanup);
+
+  const { classified, content, card } = await analyzeFamilyLeaf(family.leaf);
+
+  assert.deepEqual(classified, [], 'no v1 entry may fall back to the legacy classifier');
+  const heading = (label: string, id: string) => `## ${label} (run ${id.slice(0, 8)})`;
+  assert.ok(
+    content.includes(
+      `${heading('Original fix-bug learnings', family.root)}\n- workflow: Root template skipped the seed step.`,
+    ),
+    content,
+  );
+  assert.ok(
+    content.includes(
+      `${heading('Earlier reviewer round', family.middle)}\n- workflow: Middle round lost the reviewer ledger.`,
+    ),
+    content,
+  );
+  assert.ok(
+    content.includes(
+      `${heading('Reviewer-driven delta', family.leaf)}\n- workflow: Leaf delta needed a rebase step.`,
+    ),
+    content,
+  );
+  assert.doesNotMatch(content, /stale button/, 'a recipe lesson is not a system improvement');
+  const holds = (card?.payload as { holds?: Array<{ entry: string; reason: string }> })?.holds;
+  assert.deepEqual(
+    holds?.map((hold) => hold.reason),
+    ['A recipe lesson goes to the recipe library owner, not the review rules'],
+  );
+  assert.match(holds![0]!.entry, /^- recipe-broken: Root recipe tapped a stale button\./);
+});
+
+test('a legacy pre-v1 file in a v1 family still goes through the classifier', async (t) => {
+  const family = createLearningsFamily([
+    '- Root run saw the seed step time out.',
+    '',
+    '# Learnings v1\n\n- workflow: Leaf delta needed a rebase step.',
+  ]);
+  t.after(family.cleanup);
+
+  const { classified, content } = await analyzeFamilyLeaf(family.leaf);
+
+  const rootHeading = `Original fix-bug learnings (run ${family.root.slice(0, 8)})`;
+  assert.deepEqual(classified, [
+    { section: rootHeading, text: '- Root run saw the seed step time out.' },
+  ]);
+  assert.ok(
+    content.includes(`## ${rootHeading}\n\n- Root run saw the seed step time out.`),
+    content,
+  );
+  assert.ok(
+    content.includes(
+      `## Reviewer-driven delta (run ${family.leaf.slice(0, 8)})\n- workflow: Leaf delta needed a rebase step.`,
+    ),
+    content,
+  );
+});
