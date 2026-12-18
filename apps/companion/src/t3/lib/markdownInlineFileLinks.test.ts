@@ -181,12 +181,20 @@ test('large documents with fences, links, and pathological unclosed tokens scan 
   assert.doesNotMatch(output, /\[src\/fenced-0\.ts:2\]\(<src\/fenced-0\.ts:2>\)/);
 });
 
-test('bare drop links become tappable without rewriting code or markdown links', () => {
+test('bare and backticked drop links become tappable without rewriting fenced code or markdown links', () => {
   const url = 'farmslot://view/#drops?drop=board';
+  const uuidUrl = 'farmslot://view/#drops?drop=066cff5e-535e-46dd-b809-8778f95c913f';
   assert.equal(link(`(${url}).`), `(<${url}>).`);
   assert.equal(link(`[${url}](${url})`), `[${url}](${url})`);
+  assert.equal(link(`[\`${url}\`](${url})`), `[\`${url}\`](${url})`);
   assert.equal(
-    link(`See ${url}. [Board](${url}) \`${url}\``),
-    `See <${url}>. [Board](${url}) \`${url}\``,
+    link(`See ${url}. [Board](${url}) \`${uuidUrl}\``),
+    `See <${url}>. [Board](${url}) [\`${uuidUrl}\`](<${uuidUrl}>)`,
   );
+  assert.equal(
+    link(`Keep \`${uuidUrl} extra\` and \`plain\`.`),
+    `Keep \`${uuidUrl} extra\` and \`plain\`.`,
+  );
+  const fenced = `\`\`\`\n${uuidUrl}\n\`\`\`\n\`${uuidUrl}\``;
+  assert.equal(link(fenced), `\`\`\`\n${uuidUrl}\n\`\`\`\n[\`${uuidUrl}\`](<${uuidUrl}>)`);
 });

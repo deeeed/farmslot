@@ -36,6 +36,7 @@ import {
   renderSlotQuickActions,
   slotManualSessionStyles,
 } from './slot-manual-session-ui.js';
+import { renderSlotDisabledReason, slotDisabledReasonStyles } from './slot-status-labels.js';
 
 @customElement('slot-card')
 export class SlotCard extends LitElement {
@@ -48,7 +49,7 @@ export class SlotCard extends LitElement {
   @property({ type: Number }) pendingDecisions = 0;
   @property({ attribute: false }) pendingWork?: SlotPendingWork;
 
-  static styles = [slotCardStyles, slotManualSessionStyles];
+  static styles = [slotCardStyles, slotManualSessionStyles, slotDisabledReasonStyles];
 
   render() {
     const s = this.slotData;
@@ -150,6 +151,7 @@ export class SlotCard extends LitElement {
                 : ''}"
               >${s.phase ? `${s.lifecycle} (${s.phase})` : s.lifecycle}</span
             >`}
+        ${renderSlotDisabledReason(s, this.nodeOnline)}
         ${isWorking ? html`<span class="working-dot" title="Agent actively working"></span>` : ''}
         <button
           class="terminal-btn"

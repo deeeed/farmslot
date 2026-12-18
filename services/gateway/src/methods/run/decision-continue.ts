@@ -20,7 +20,11 @@ import {
   resolveEngineDecision,
 } from '../../run-engine/engine-decisions.js';
 import { isGateDecision, supersedeStaleHumanGateDecisions } from '../../run-engine/gate-policy.js';
-import { applyChainedRunEngineFlags, startRun } from '../../run-engine/orchestrator.js';
+import {
+  applyChainedRunEngineFlags,
+  isRunEngineDriven,
+  startRun,
+} from '../../run-engine/orchestrator.js';
 import { runSupersededSince } from '../../run-engine/run-generation.js';
 import { resolveMonitorDecision } from '../../run-engine/run-monitor.js';
 import {
@@ -186,6 +190,48 @@ async function resumeUnblockedEngine(
   });
 }
 
+function isMonitorAbortAction(card: RunDecision | undefined, actionId: string): boolean {
+  return Boolean(card?.type.startsWith('monitor_')) && actionId === 'abort';
+}
+
+function shouldCancelAbortedMonitorRun(
+  run: Run,
+  card: RunDecision | undefined,
+  actionId: string,
+  dependencies: RunResolveDecisionDependencies,
+): boolean {
+  return (
+    isMonitorAbortAction(card, actionId) &&
+    !run.reviewWorkspaceTarget &&
+    ['reconciling', 'blocked'].includes(run.status) &&
+    run.steps.some((s) => s.name === PipelineSteps.MONITOR && s.status === 'running') &&
+    !(dependencies.isRunEngineDriven ?? isRunEngineDriven)(run.id)
+  );
+}
+
+/**
+ * Allows a stranded `reconciling` run whose in-memory monitor loop was lost across
+ * a gateway restart to resume once its monitor continuation decision resolves.
+ */
+function canResumeReconcilingMonitorRun(
+  run: Run,
+  card: RunDecision | undefined,
+  actionId: string,
+  dependencies: RunResolveDecisionDependencies,
+): boolean {
+  return (
+    run.status === 'reconciling' &&
+    Boolean(card?.type.startsWith('monitor_')) &&
+    !isMonitorAbortAction(card, actionId) &&
+    actionId !== CANCEL_RUN_ACTION &&
+    actionId !== 'cancel' &&
+    card?.payload?.kind !== 'output-review' &&
+    !run.reviewWorkspaceTarget &&
+    run.steps.some((s) => s.name === PipelineSteps.MONITOR && s.status === 'running') &&
+    !(dependencies.isRunEngineDriven ?? isRunEngineDriven)(run.id)
+  );
+}
+
 async function handleDeferredDecisionContinuation(
   params: RunResolveDecisionParams,
   emit: RunEmit,
@@ -201,6 +247,15 @@ async function handleDeferredDecisionContinuation(
     await (dependencies.cancelRun ?? runCancel)({
       runId: params.runId,
       reason: 'Cancelled by the operator after a step error left its agents running',
+    });
+    return;
+  }
+  // Aborting a monitor decision (e.g. interactive handoff, max nudges, runner waiting, timeout)
+  // after a gateway restart cancels the run instead of resetting monitor and restarting it.
+  if (shouldCancelAbortedMonitorRun(afterResolve, card, params.actionId, dependencies)) {
+    await (dependencies.cancelRun ?? runCancel)({
+      runId: params.runId,
+      reason: 'Aborted by the operator from monitor decision',
     });
     return;
   }
@@ -231,7 +286,12 @@ async function handleDeferredDecisionContinuation(
       );
       return;
     }
-  } else if (!['blocked', 'human-gating'].includes(afterResolve.status)) return;
+  } else if (
+    !['blocked', 'human-gating'].includes(afterResolve.status) &&
+    !canResumeReconcilingMonitorRun(afterResolve, card, params.actionId, dependencies)
+  ) {
+    return;
+  }
 
   // ADR-054 `free-slot`: this timer resumes a run whose engine loop was lost.
   // A gate-parked run is not that — resuming would enter FINALIZE against a

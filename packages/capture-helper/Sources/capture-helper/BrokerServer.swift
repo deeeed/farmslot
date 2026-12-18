@@ -148,6 +148,7 @@ final class BrokerServer: @unchecked Sendable {
 
     private let stateLock = NSLock()
     private var listenFD: Int32 = -1
+    private var startedAtUnixSeconds: Int64 = 0
     private var isShuttingDown = false
     private var nextConnectionID: UInt64 = 0
     private var activeConnectionIDs: Set<UInt64> = []
@@ -180,7 +181,12 @@ final class BrokerServer: @unchecked Sendable {
         // Validate socket path length before acquiring the lock.
         var addr = try BrokerWire.makeUnixAddress(path: socketPath)
 
-        let marker = "broker pid=\(getpid()) socket=\(socketPath)\n"
+        let startedAt = Int64(Date().timeIntervalSince1970)
+        stateLock.withLock { startedAtUnixSeconds = startedAt }
+        let marker = CaptureAccess.brokerMarker(
+            startedAtUnixSeconds: startedAt,
+            socketPath: socketPath
+        )
         try CaptureAccess.acquire(marker: marker)
 
         do {
@@ -325,10 +331,13 @@ final class BrokerServer: @unchecked Sendable {
             }
         }
 
+        let brokerSnapshot = stateLock.withLock { (startedAtUnixSeconds, activeSessions.count) }
         let hello = BrokerHello(
             protocolVersion: BrokerConfig.protocolVersion,
             brokerVersion: BuildInfo.version,
-            brokerPid: getpid()
+            brokerPid: getpid(),
+            brokerStartedAtUnixSeconds: brokerSnapshot.0 > 0 ? brokerSnapshot.0 : nil,
+            activeSessionCount: brokerSnapshot.1
         )
         guard let helloData = try? JSONEncoder().encode(hello),
               connection.sendImmediate(type: .hello, payload: helloData) else {
@@ -386,12 +395,19 @@ final class BrokerServer: @unchecked Sendable {
             return
         }
 
+        let brokerInfo = BrokerRuntimeInfo(
+            pid: getpid(),
+            startedAtUnixSeconds: brokerSnapshot.0,
+            activeSessionCount: brokerSnapshot.1,
+            socketPath: socketPath
+        )
         let session = SessionIO(
             config: request.config,
             cwd: request.cwd,
             environment: request.environment,
             executablePath: request.executablePath,
             isBrokerSession: true,
+            brokerInfo: brokerInfo,
             stdoutHandler: { data in
                 connection.send(type: .stdout, payload: data)
             },

@@ -76,7 +76,7 @@ func runDirect(_ config: Config) -> Never {
     // Doctor reports lock contention as a required window-enumeration failure.
     if config.command != .doctor {
         do {
-            try CaptureAccess.acquire()
+            try CaptureAccess.acquire(marker: CaptureAccess.directMarker(command: config.command))
         } catch {
             logError(error)
             exit(1)

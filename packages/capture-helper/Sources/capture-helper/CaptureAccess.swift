@@ -22,6 +22,22 @@ enum CaptureAccess {
             ?? "/tmp/capture-helper-\(getuid()).lock"
     }
 
+    static func brokerMarker(
+        pid: Int32 = getpid(),
+        startedAtUnixSeconds: Int64 = Int64(Date().timeIntervalSince1970),
+        socketPath: String
+    ) -> String {
+        "broker pid=\(pid) started=\(startedAtUnixSeconds) socket=\(socketPath)\n"
+    }
+
+    static func directMarker(
+        pid: Int32 = getpid(),
+        command: CommandMode,
+        startedAtUnixSeconds: Int64 = Int64(Date().timeIntervalSince1970)
+    ) -> String {
+        "direct pid=\(pid) command=\(command.rawValue) started=\(startedAtUnixSeconds)\n"
+    }
+
     static func acquire(
         marker: String? = nil,
         environment: [String: String] = ProcessInfo.processInfo.environment

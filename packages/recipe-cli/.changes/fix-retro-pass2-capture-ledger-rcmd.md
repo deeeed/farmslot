@@ -1,0 +1,1 @@
+- Reuse `@farmslot/recipe-runner` `commandHelperPaths` preflight so dynamic or missing `command` node helper paths report the static relative-path rule, and write task acceptance verdicts before advancing `latest-valid-recipe-run.json`.

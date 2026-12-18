@@ -1,0 +1,1 @@
+- Add `projectFleetPRRepairWorktrees` to group materialized zero-slot PR repair worktrees by host with count, disk, TTL state, tier and prune guard.

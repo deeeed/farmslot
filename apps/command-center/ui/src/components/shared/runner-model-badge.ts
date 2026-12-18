@@ -13,6 +13,7 @@ export class RunnerModelBadge extends LitElement {
   @property() effort = '';
   /** Set when the screen shows effort; a blank effort then reads `default`. */
   @property({ type: Boolean, attribute: 'with-effort' }) withEffort = false;
+  @property({ type: Boolean, attribute: 'hide-default-effort' }) hideDefaultEffort = false;
   @property({ type: Boolean, reflect: true }) idle = false;
 
   static styles = css`
@@ -55,7 +56,8 @@ export class RunnerModelBadge extends LitElement {
       min-width: 0;
     }
     .effort {
-      padding: 0 5px 0 0;
+      padding: 0 5px;
+      border-left: 1px solid color-mix(in srgb, var(--runner-color) 28%, transparent);
       color: ${unsafeCSS(colors.textSecondary)};
       flex-shrink: 0;
     }
@@ -67,6 +69,7 @@ export class RunnerModelBadge extends LitElement {
       model: this.model,
       effort: this.withEffort ? this.effort : undefined,
       idle: this.idle,
+      hideDefaultEffort: this.hideDefaultEffort,
     });
     if (!badge) return nothing;
     return html`<span

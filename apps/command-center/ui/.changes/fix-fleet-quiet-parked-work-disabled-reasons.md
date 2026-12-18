@@ -1,0 +1,2 @@
+- Fleet slots no longer show "Parked work unknown" when parked work was never probed; only a reported parked snapshot count renders.
+- Disabled Fleet slots show why (off in pool, repo blocked, config error, not in pool, node offline) with a tooltip that names the installer RAM auto-fit.

@@ -135,7 +135,7 @@ test('drop.list is a live read of the farm clipboard key, and clip.* methods are
 });
 
 test('drop artifact helpers validate slugs, tags, source kinds, MIME types, badges, and paths', () => {
-  assert.equal(DROP_HISTORY_LIMIT, 50);
+  assert.equal(DROP_HISTORY_LIMIT, 200);
   assert.equal(DROP_ARTIFACT_MAX_BYTES, 5 * 1024 * 1024);
   assert.equal(DROP_GRANT_PARAM, '_fs_drop');
 

@@ -1,0 +1,1 @@
+- Add `isFailedPrepareAttempt` and O(N) `partitionSupersededPrepareRuns` helpers to `@farmslot/protocol` for collapsing superseded failed `prepare` attempts under newer passing family siblings without changing `isActiveListRun` retention semantics.

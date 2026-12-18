@@ -5,6 +5,7 @@ import {
   orderFamilyGroupsByRunList,
   type Run,
   runElapsedTimeView,
+  runFamilyKey,
   runListProjection,
   type RunListRow,
 } from '@farmslot/protocol';
@@ -17,11 +18,13 @@ import {
   filterRunList,
   hasRunListFilters,
   isArchivableRun,
+  partitionFilteredRunList,
   recentRunTags,
   RUN_STALE_AFTER_MS,
   runGradeColor,
   runListObservationAttributes,
   runProgressSummary,
+  shouldShowRunFamilyGroups,
   showsRunProgress,
 } from './run-list-model.js';
 
@@ -1002,4 +1005,252 @@ test('Clear filters shows for any filter but not for the plain Active or All vie
   assert.equal(hasRunListFilters({ ...none, tagFilter: 'x' }), true);
   assert.equal(hasRunListFilters({ ...none, familyFilter: 'f' }), true);
   assert.equal(hasRunListFilters({ ...none, searchQuery: 'pr' }), true);
+});
+
+test('partitionFilteredRunList collapses superseded failed prepare attempts and honors all bypasses', () => {
+  const prepFail = run('prep-fail', {
+    familyId: 'fam-rec',
+    status: 'failed',
+    ticketOrPr: 'BUG-PREP-FAIL',
+    summary: 'Transient slot setup timeout',
+    createdAt: '2026-05-14T10:00:00.000Z',
+    steps: [
+      { name: 'prepare', status: 'failed' },
+      { name: 'dispatch', status: 'pending' },
+    ],
+  });
+  const passing = run('pass-retry', {
+    familyId: 'fam-rec',
+    status: 'monitoring',
+    ticketOrPr: 'BUG-PASS',
+    summary: 'Retry recovered',
+    createdAt: '2026-05-14T10:05:00.000Z',
+    steps: [{ name: 'prepare', status: 'done' }],
+  });
+  const standaloneFail = run('solo-prep-fail', {
+    familyId: 'fam-solo',
+    status: 'failed',
+    createdAt: '2026-05-14T10:00:00.000Z',
+    steps: [{ name: 'prepare', status: 'failed' }],
+  });
+  const postPrepareFail = run('post-prep-fail', {
+    familyId: 'fam-rec',
+    status: 'failed',
+    createdAt: '2026-05-14T10:01:00.000Z',
+    steps: [
+      { name: 'prepare', status: 'done' },
+      { name: 'dispatch', status: 'failed' },
+    ],
+  });
+  const runs = [passing, postPrepareFail, prepFail, standaloneFail];
+
+  const baseInput = {
+    familyFilter: '',
+    familyRuns: null,
+    tagFilter: '',
+    tagRuns: null,
+    runs,
+    globalFilters: { projects: [], machines: [] },
+    slotMachines: new Map<string, string>(),
+    tab: 'active' as const,
+    statusFilter: 'all' as const,
+    flowFilter: '' as const,
+    laneFilter: '' as const,
+    searchQuery: '',
+    sortBy: 'newest' as const,
+  };
+
+  // Default active view collapses prep-fail under project-a::fam-rec while keeping post-prep & solo.
+  const defaultView = partitionFilteredRunList(baseInput);
+  assert.deepEqual(
+    defaultView.visible.map((item) => item.id),
+    ['pass-retry', 'post-prep-fail', 'solo-prep-fail'],
+  );
+  assert.deepEqual(
+    (defaultView.collapsedByFamily.get('project-a::fam-rec') ?? []).map((item) => item.id),
+    ['prep-fail'],
+  );
+
+  // Bypass 1: statusFilter === 'failed'
+  const failedView = partitionFilteredRunList({
+    ...baseInput,
+    tab: 'all',
+    statusFilter: 'failed',
+  });
+  assert.deepEqual(
+    failedView.visible.map((item) => item.id),
+    ['post-prep-fail', 'prep-fail', 'solo-prep-fail'],
+  );
+  assert.equal(failedView.collapsedByFamily.size, 0);
+
+  // Bypass 2: manageMode === true
+  const manageView = partitionFilteredRunList({ ...baseInput, manageMode: true });
+  assert.deepEqual(
+    manageView.visible.map((item) => item.id),
+    ['pass-retry', 'post-prep-fail', 'prep-fail', 'solo-prep-fail'],
+  );
+  assert.equal(manageView.collapsedByFamily.size, 0);
+
+  // Bypass 3: non-empty searchQuery matching the superseded failed prepare run
+  const searchView = partitionFilteredRunList({ ...baseInput, searchQuery: 'slot setup timeout' });
+  assert.deepEqual(
+    searchView.visible.map((item) => item.id),
+    ['prep-fail'],
+  );
+  assert.equal(searchView.collapsedByFamily.size, 0);
+
+  // Bypass 4: selectedRunId deep link targeting the superseded failed prepare run
+  const deepLinkView = partitionFilteredRunList({ ...baseInput, selectedRunId: 'prep-fail' });
+  assert.deepEqual(
+    deepLinkView.visible.map((item) => item.id),
+    ['pass-retry', 'post-prep-fail', 'prep-fail', 'solo-prep-fail'],
+  );
+  assert.equal(deepLinkView.collapsedByFamily.size, 0);
+});
+
+test('RUN_INVENTORY_COLUMNS exposes Created sort column alongside Updated and widens Runner / model', async () => {
+  const { RUN_INVENTORY_COLUMNS, RUN_INVENTORY_SORT_KEYS, runInventorySortValue } =
+    await import('./run-list-inventory.js');
+
+  assert.ok(RUN_INVENTORY_SORT_KEYS.includes('created'));
+  const createdCol = RUN_INVENTORY_COLUMNS.find((col) => col.key === 'created');
+  const updatedCol = RUN_INVENTORY_COLUMNS.find((col) => col.key === 'updated');
+  const runnerCol = RUN_INVENTORY_COLUMNS.find((col) => col.key === 'runner');
+  assert.deepEqual(createdCol, {
+    key: 'created',
+    label: 'Created',
+    width: '86px',
+    testId: 'runs-sort-created',
+  });
+  assert.ok(updatedCol, 'updated column should remain present');
+  assert.equal(
+    RUN_INVENTORY_COLUMNS.indexOf(createdCol!) + 1,
+    RUN_INVENTORY_COLUMNS.indexOf(updatedCol!),
+  );
+  assert.equal(runnerCol?.width, 'minmax(170px, 220px)');
+
+  const sample = run('created-check', { createdAt: '2026-06-01T12:34:56.000Z' });
+  assert.equal(runInventorySortValue(sample, 'created'), '2026-06-01T12:34:56.000Z');
+});
+
+test('failed prepare attempt stays visible in Active after its retry finishes monitoring -> done and collapses in All', () => {
+  const failedPrep = run('prep-fail', {
+    familyId: 'fam-finish',
+    status: 'failed',
+    createdAt: '2026-12-10T10:00:00.000Z',
+    steps: [
+      { name: 'prepare', status: 'failed' },
+      { name: 'dispatch', status: 'pending' },
+    ],
+  });
+  const activeRetry = run('retry-run', {
+    familyId: 'fam-finish',
+    status: 'monitoring',
+    createdAt: '2026-12-10T10:05:00.000Z',
+    steps: [
+      { name: 'prepare', status: 'done' },
+      { name: 'monitor', status: 'running' },
+    ],
+  });
+  const base = {
+    familyFilter: '',
+    familyRuns: null,
+    tagFilter: '',
+    tagRuns: null,
+    globalFilters: { projects: [], machines: [] },
+    slotMachines: new Map<string, string>(),
+    statusFilter: 'all' as const,
+    flowFilter: '' as const,
+    laneFilter: '' as const,
+    searchQuery: '',
+    sortBy: 'newest' as const,
+  };
+
+  // While retry is monitoring in Active, failed prepare collapses under its passing family.
+  const whileMonitoring = partitionFilteredRunList({
+    ...base,
+    tab: 'active',
+    runs: [activeRetry, failedPrep],
+  });
+  assert.deepEqual(
+    whileMonitoring.visible.map((r) => r.id),
+    ['retry-run'],
+  );
+  assert.deepEqual(
+    (whileMonitoring.collapsedByFamily.get(runFamilyKey(activeRetry)) ?? []).map((r) => r.id),
+    ['prep-fail'],
+  );
+  assert.equal(
+    shouldShowRunFamilyGroups(
+      orderFamilyGroupsByRunList(whileMonitoring.visible),
+      whileMonitoring.collapsedByFamily,
+      '',
+      '',
+    ),
+    true,
+  );
+
+  // Once retry transitions monitoring -> done and leaves Active, failed prepare stays visible
+  // in Active (never disappearing into an empty "No active runs" view) and collapses in All.
+  const doneRetry = {
+    ...activeRetry,
+    status: 'done' as const,
+    steps: [
+      { name: 'prepare', status: 'done' as const },
+      { name: 'monitor', status: 'done' as const },
+    ],
+  };
+  const activeAfterDone = partitionFilteredRunList({
+    ...base,
+    tab: 'active',
+    runs: [doneRetry, failedPrep],
+  });
+  assert.deepEqual(
+    activeAfterDone.visible.map((r) => r.id),
+    ['prep-fail'],
+  );
+  assert.equal(activeAfterDone.collapsedByFamily.size, 0);
+  // Single uncollapsed run stays a flat list (does not force family-grouped mode).
+  assert.equal(
+    shouldShowRunFamilyGroups(
+      orderFamilyGroupsByRunList(activeAfterDone.visible),
+      activeAfterDone.collapsedByFamily,
+      '',
+      '',
+    ),
+    false,
+  );
+
+  const allAfterDone = partitionFilteredRunList({
+    ...base,
+    tab: 'all',
+    runs: [doneRetry, failedPrep],
+  });
+  assert.deepEqual(
+    allAfterDone.visible.map((r) => r.id),
+    ['retry-run'],
+  );
+  assert.deepEqual(
+    (allAfterDone.collapsedByFamily.get(runFamilyKey(doneRetry)) ?? []).map((r) => r.id),
+    ['prep-fail'],
+  );
+});
+
+test('runStatusTooltip explains reconciling while preserving other status titles', async () => {
+  const { RECONCILING_STATUS_TOOLTIP, runStatusTooltip } =
+    await import('./run-display-primitives.js');
+  assert.equal(runStatusTooltip({ status: 'reconciling' }), RECONCILING_STATUS_TOOLTIP);
+  assert.equal(
+    runStatusTooltip({ status: 'reconciling' }),
+    'Gateway is verifying live worker progress or settling an unresolved step before resuming monitoring',
+  );
+  assert.equal(runStatusTooltip({ status: 'monitoring' }), 'monitoring');
+  assert.equal(runStatusTooltip({ status: 'monitoring' }, undefined), undefined);
+  assert.equal(
+    runStatusTooltip({
+      status: 'reconciling',
+      decisions: [{ type: 'engine_review_posting', resolvedAt: undefined }],
+    }),
+    'Waiting for posting decision',
+  );
 });

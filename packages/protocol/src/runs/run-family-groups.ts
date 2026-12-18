@@ -38,8 +38,11 @@ export function sortRunsForFamilyView(runs: readonly RunListRow[]): RunListRow[]
   });
 }
 
-function familyKey(project: string, familyId: string): string {
-  return `${project}::${familyId}`;
+/** Canonical `${project}::${familyId}` key shared by family groups and superseded-prepare partitions. */
+export function runFamilyKey(
+  item: Pick<RunListRow, 'project'> & { familyId?: string | null; id?: string },
+): string {
+  return `${item.project}::${item.familyId || item.id || ''}`;
 }
 
 /** Runs grouped by project and family, newest family first; Command Center and Companion share it. */
@@ -47,7 +50,7 @@ export function groupRunsByFamily(runs: readonly RunListRow[]): RunFamilyGroup[]
   const grouped = new Map<string, { familyId: string; project: string; runs: RunListRow[] }>();
   for (const run of runs) {
     const familyId = run.familyId || run.id;
-    const key = familyKey(run.project, familyId);
+    const key = runFamilyKey(run);
     const current = grouped.get(key);
     if (current) current.runs.push(run);
     else grouped.set(key, { familyId, project: run.project, runs: [run] });
@@ -114,10 +117,9 @@ export function selectRecentRunFamilyGroups(
 export function orderFamilyGroupsByRunList(runs: readonly RunListRow[]): RunFamilyGroup[] {
   const firstIndex = new Map<string, number>();
   runs.forEach((run, index) => {
-    const key = familyKey(run.project, run.familyId || run.id);
+    const key = runFamilyKey(run);
     if (!firstIndex.has(key)) firstIndex.set(key, index);
   });
-  const indexOf = (group: RunFamilyGroup) =>
-    firstIndex.get(familyKey(group.project, group.familyId)) ?? runs.length;
+  const indexOf = (group: RunFamilyGroup) => firstIndex.get(runFamilyKey(group)) ?? runs.length;
   return groupRunsByFamily(runs).sort((left, right) => indexOf(left) - indexOf(right));
 }

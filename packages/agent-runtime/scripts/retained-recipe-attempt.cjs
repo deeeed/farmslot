@@ -26,7 +26,7 @@ function successfulAttempt(taskDir, artifactDir) {
   });
   if (!pointer) return null;
   const summary = JSON.parse(readFileSync(path.join(attempt, 'summary.json'), 'utf8'));
-  if (summary.status !== 'pass') return null;
+  if (summary.status !== 'pass' || summary.stopAfterNode !== undefined) return null;
   return { artifacts, attempt, pointer };
 }
 

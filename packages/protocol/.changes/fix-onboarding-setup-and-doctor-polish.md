@@ -1,0 +1,1 @@
+- Raise `DROP_HISTORY_LIMIT` from `50` to `200`.

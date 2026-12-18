@@ -9,6 +9,7 @@ export * from './entity-collection.js';
 export * from './entity-guards.js';
 export * from './execution-plan.js';
 export * from './execution-plan-view.js';
+export * from './fleet-pr-worktrees.js';
 export * from './held-data.js';
 export * from './keys.js';
 export * from './native-context-meter.js';

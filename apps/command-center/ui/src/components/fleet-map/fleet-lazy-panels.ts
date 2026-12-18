@@ -33,7 +33,8 @@ export type FleetLazyPanelKey =
   | 'machine-pressure-overview'
   | 'resource-overview'
   | 'machine-pause-dialog'
-  | 'resource-cleanup-preview';
+  | 'resource-cleanup-preview'
+  | 'pr-repair-worktrees-strip';
 
 export const fleetLazyPanels = createLazyViewRegistry<FleetLazyPanelKey>({
   'slot-actions-modal': {
@@ -70,6 +71,11 @@ export const fleetLazyPanels = createLazyViewRegistry<FleetLazyPanelKey>({
     label: 'Cleanup Preview',
     tagName: 'resource-cleanup-preview',
     load: () => import('./resource-cleanup-preview.js'),
+  },
+  'pr-repair-worktrees-strip': {
+    label: 'Repair Worktrees',
+    tagName: 'pr-repair-worktrees-strip',
+    load: () => import('./pr-repair-worktrees-strip.js'),
   },
 });
 
