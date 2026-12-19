@@ -5,15 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 
+import { backgroundHostCheck } from '../../methods/gateway-doctor.js';
+
 import {
   BackgroundRequestError,
   BackgroundTimeoutError,
   BackgroundUnavailableError,
   ForkedBackgroundHost,
 } from './client.js';
-
-await import('../../runtime/mock-pty.test-support.js');
-const { backgroundHostCheck } = await import('../../methods/gateway-doctor.js');
 
 // A plain-node stand-in for child.ts: it speaks the same IPC protocol, and FIXTURE_MODE picks
 // how it answers. Forking it costs milliseconds; the real child is covered by child.smoke.

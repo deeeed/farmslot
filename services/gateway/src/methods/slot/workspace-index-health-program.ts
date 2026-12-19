@@ -31,6 +31,7 @@ def missing_objects(objects,oids,seen=None):
  if store in visited: return missing
  visited.add(store)
  for oid in list(unknown):
+  if time.monotonic()>=index_deadline: raise OutOfTime()
   hexid=oid.hex()
   if (objects/hexid[:2]/hexid[2:]).is_file(): unknown.remove(oid);missing.remove(oid)
  if unknown:

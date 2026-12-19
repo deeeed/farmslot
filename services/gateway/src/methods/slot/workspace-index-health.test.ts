@@ -53,7 +53,8 @@ test('Doctor index check reports the indexes its time limit left unread', async 
     '1 of 1 Git index(es) not inspected: this host reached its 0 s limit',
   ]);
 
-  // Time can also run out between packs: the index is then unread, not reported as broken.
+  // Time can also run out mid-lookup: the index is then unread, not reported as broken. The clock
+  // ticks once per check: before the index, before its one loose lookup, before its one pack.
   const tree = execFileSync('git', ['-C', repo, 'write-tree'], { encoding: 'utf8' });
   execFileSync('git', ['-C', repo, 'pack-objects', '-q', '.git/objects/pack/pack'], {
     input: tree,
@@ -62,22 +63,27 @@ test('Doctor index check reports the indexes its time limit left unread', async 
   const program = `import json,pathlib
 index_budget=8
 ${WORKSPACE_INDEX_HEALTH_PROGRAM}
-parse=cache_tree_oids
-def cache_tree_oids(data):
- global index_deadline
- trees=parse(data);index_deadline=0
- return trees
 gitdir=pathlib.Path('.git')
-print(json.dumps([index_health(gitdir,gitdir),len(object_results)]))
+results=[]
+for limit in (1,2,3):
+ ticks=iter(range(99));time.monotonic=lambda: next(ticks)
+ index_deadline=limit;object_results.clear();index_results.clear()
+ results.append([index_health(gitdir,gitdir),len(object_results)])
+print(json.dumps(results))
 `;
   const late = await execLocal(`python3 - <<'EOF'\n${program}\nEOF`, { cwd: repo, timeout: 5000 });
   assert.equal(late.exitCode, 0, late.stderr);
-  assert.deepEqual(JSON.parse(late.stdout), [
+  const unread = [
     {
       indexErrors: [],
       indexWarnings: ['1 of 1 Git index(es) not inspected: this host reached its 8 s limit'],
     },
     0,
+  ];
+  assert.deepEqual(JSON.parse(late.stdout), [
+    unread,
+    unread,
+    [{ indexErrors: [], indexWarnings: [] }, 1],
   ]);
 });
 

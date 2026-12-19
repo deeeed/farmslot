@@ -1,2 +1,2 @@
-- Gateway Doctor: the **Workspace** section reads slot Git indexes several times faster and stops after 8 seconds per host. Indexes it did not reach are listed as not inspected.
+- Gateway Doctor: the **Workspace** section reads slot Git indexes faster, with an 8 second limit per host and 20 seconds overall. Anything it did not reach is listed as not inspected.
 - Gateway Doctor: a background process failure stops warning once a later request for the same operation succeeds.
