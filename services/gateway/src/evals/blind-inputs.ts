@@ -107,12 +107,39 @@ export function referenceInputMarkers(
               `${source.repo}#${source.prNumber}`,
               `#${source.prNumber}`,
               `/pull/${source.prNumber}`,
+              `pr${source.prNumber}`,
+              // A bare PR id, as in a `<number>-...` slug: matched as a whole token. Shorter
+              // numbers are too common to tell apart; the forms above still cover them.
+              ...(source.prNumber >= 100 ? [String(source.prNumber)] : []),
             ]
           : []),
         ...(source.kind === 'prior-run' ? [source.runId] : []),
       ].filter(Boolean),
     ),
   ];
+}
+
+/**
+ * The first marker found in `text`. A purely numeric marker (a bare PR id) matches only as a
+ * whole alphanumeric token, so hex digests never match it; every other marker is a substring.
+ */
+export function blindMarkerIn(text: string, markers: readonly string[]): string | undefined {
+  const lower = text.toLowerCase();
+  return markers.find((marker) =>
+    /^\d+$/.test(marker)
+      ? new RegExp(`(?<![0-9a-z])${marker}(?![0-9a-z])`).test(lower)
+      : lower.includes(marker.toLowerCase()),
+  );
+}
+
+/** Worker-visible names outside the task files: its root path, branch, variant and launch text. */
+export function assertBlindWorkerSurfaces(
+  surfaces: Record<string, string | null | undefined>,
+  markers: readonly string[],
+): void {
+  for (const [name, value] of Object.entries(surfaces))
+    if (value && blindMarkerIn(value, markers) !== undefined)
+      throw new Error(`Reference material is present in the worker ${name}.`);
 }
 
 export function assertBlindProblem(
@@ -124,10 +151,7 @@ export function assertBlindProblem(
     throw new Error(
       'A blind eval requires explicit ticket/problem text. Set the experiment objective; PR descriptions are not used.',
     );
-  if (
-    /^diff --git |^@@ /m.test(text) ||
-    markers.some((marker) => text.toLowerCase().includes(marker.toLowerCase()))
-  )
+  if (/^diff --git |^@@ /m.test(text) || blindMarkerIn(text, markers) !== undefined)
     throw new Error(
       'The problem statement contains reference material. Supply the ticket problem text only.',
     );

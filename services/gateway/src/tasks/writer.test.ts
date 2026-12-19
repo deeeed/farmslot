@@ -19,10 +19,16 @@ import {
 } from '@farmslot/protocol';
 import { normalizeRawRuntimeCapabilities } from '@farmslot/slot-config';
 
-import { buildBlindInputAuditCommand, referenceInputMarkers } from '../evals/blind-inputs.js';
+import {
+  assertBlindWorkerSurfaces,
+  buildBlindInputAuditCommand,
+  referenceInputMarkers,
+} from '../evals/blind-inputs.js';
 import { unavailableDiff } from '../evals/package-store.js';
 import { workerFamilyId } from '../evals/trial-policy.js';
 import { registerNode, unregisterByWs } from '../fleet/machine-registry.js';
+import { buildSmartBranch } from '../intelligence/engine.js';
+import { candidateVariant } from '../methods/eval.js';
 import { farmslotRoot } from '../projects/repo-root.js';
 
 import { writeTaskFixture } from './writer.test-support.js';
@@ -1014,6 +1020,15 @@ test('blind eval worker inputs carry no PR number, URL, title or operator family
   blindRun.project = legacyProject;
   blindRun.familyId = operatorFamily;
   blindRun.engineState = makeArtifactOnlyReplayRun().engineState;
+  // The operator asked for a PR-bearing trial id; the worker-visible names stay opaque.
+  blindRun.variant = candidateVariant('abcdef1234567890', 'pr-4821-retry');
+  blindRun.branch = buildSmartBranch(
+    'dev',
+    'EVAL-0123456789AB',
+    undefined,
+    undefined,
+    blindRun.variant,
+  );
   const plainRun = makeRun('PLAIN-FAMILY', 'plain-family');
   plainRun.project = legacyProject;
   plainRun.familyId = operatorFamily;
@@ -1046,12 +1061,17 @@ test('blind eval worker inputs carry no PR number, URL, title or operator family
     '/eval/experiment.json',
     '/eval/reference.result-package.json',
   );
+  assert.ok(markers.includes('4821') && markers.includes('pr4821'));
   const audit = spawnSync(
     'bash',
-    ['-c', buildBlindInputAuditCommand(path.dirname(blindTask), [...markers, '4821'])],
+    ['-c', buildBlindInputAuditCommand(path.dirname(blindTask), markers)],
     { encoding: 'utf8' },
   );
   assert.equal(audit.status, 0, audit.stderr);
+  assertBlindWorkerSurfaces(
+    { 'task root': path.dirname(blindTask), branch: blindRun.branch, variant: blindRun.variant },
+    markers,
+  );
 
   // A normal run keeps its real family id.
   const plainTask = await writeTaskFixture(plainRun, { skipCollisionCheck: true });

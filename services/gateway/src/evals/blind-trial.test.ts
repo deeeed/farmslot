@@ -50,6 +50,7 @@ let verifyAllowed = true;
 let verifications = 0;
 let githubAttempt: string | null = null;
 let boundaryWarning = '';
+let probeReturned = true;
 let marker: { exitCode: number; stdout: string; stderr: string } | undefined;
 let onRestore = () => {};
 const slotCommands: string[] = [];
@@ -131,6 +132,20 @@ mock.module('../core/exec.js', {
           baseSha: base,
           browserCdpPort: 19444,
           githubAttempt,
+          // A first boundary is asked for its minute-zero probe; this one is sealed.
+          ...(probeReturned && command.includes('"probe":true')
+            ? {
+                probe: {
+                  baseSha: base,
+                  logAllTip: base,
+                  reachableCommits: [base],
+                  refsPastBase: [],
+                  remoteRefs: [],
+                  referenceCommits: [{ sha: 'b'.repeat(40), readable: false }],
+                  fetch: { url: 'origin', exitCode: 128, stderr: "transport 'file' not allowed" },
+                },
+              }
+            : {}),
         }),
         stderr: verifyAllowed
           ? command.includes('"action":"boundary"')
@@ -249,6 +264,11 @@ async function fixture(t: TestContext) {
             capsulePath: '/owned/capsule',
             repoKey: 'd'.repeat(64),
             verifiedAt: 'now',
+            probe: {
+              path: path.join(root, 'isolation-probe.json'),
+              sha256: 'e'.repeat(64),
+              probedAt: 'now',
+            },
           },
         },
       },
@@ -259,6 +279,7 @@ async function fixture(t: TestContext) {
   failPersist = false;
   checkout = base;
   verifyAllowed = true;
+  probeReturned = true;
   verifications = 0;
   githubAttempt = null;
   boundaryWarning = '';
@@ -338,6 +359,14 @@ test('isolation persists the original identity before swapping Git and reuses it
   assert.ok(run.engineState!.evalExperiment!.blind!.isolation!.repoKey === 'd'.repeat(64));
   await prepareBlindTrialGit(run.id);
   assert.equal(slotCommands.filter((command) => command.includes('"action":"plan"')).length, 1);
+});
+
+test('a first isolation whose boundary returns no probe evidence never marks the trial isolated', async (t) => {
+  await fixture(t);
+  delete run.engineState!.evalExperiment!.blind!.isolation;
+  probeReturned = false;
+  await assert.rejects(prepareBlindTrialGit(run.id), /probe evidence is missing/);
+  assert.equal(run.engineState!.evalExperiment!.blind!.isolation!.verifiedAt, undefined);
 });
 
 test('an older isolated run without a trusted identity fails before reading capsule state', async (t) => {
@@ -490,6 +519,51 @@ test('a failed isolate re-reads the slot repo verdict and keeps its own error', 
   reprobes = [];
   await assert.rejects(prepareBlindTrialGit(run.id), /Blind trial Git isolate failed/);
   assert.deepEqual(reprobes, [vars.slotId]);
+});
+
+test('an isolated capsule trial without minute-zero probe evidence never reaches its worker', async (t) => {
+  await fixture(t);
+  delete run.engineState!.evalExperiment!.blind!.isolation!.probe;
+  await assert.rejects(verifyBlindTrialForDispatch(run, true), /probe evidence is missing/);
+  assert.equal(verifications, 0, 'refused before any capsule verify');
+});
+
+test('a contaminated problem or PR-bearing worker name is refused before the worker starts', async (t) => {
+  await fixture(t);
+  const blind = run.engineState!.evalExperiment!.blind!;
+  blind.forbiddenInputs = ['#4821', '/pull/4821', 'pr4821', '4821', 'apply the loyalty discount'];
+  const taskRoot = path.join(os.tmpdir(), `blind-surfaces-${process.pid}`);
+  await mkdir(taskRoot, { recursive: true });
+  t.after(() => rm(taskRoot, { recursive: true, force: true }));
+  await writeFile(path.join(taskRoot, 'TASK.md'), 'FAMILY_ID: eval-family-0123456789abcdef');
+  const audit = async (problem: string) => {
+    blind.problemDigest = createHash('sha256').update(problem).digest('hex');
+    run.ticketData = {
+      source: 'manual',
+      title: problem,
+      description: problem,
+      acceptanceCriteria: [],
+      affectedArea: '',
+      stepsToReproduce: [],
+      screenshots: [],
+      labels: [],
+    };
+    return auditBlindTrialTask(run, taskRoot);
+  };
+  // Clean control: opaque names, a problem that only states the bug, hex digests nearby.
+  run.branch = 'eval/dev/eval-fixture-eval-abcdef12-1a2b3c4d';
+  run.variant = 'eval-abcdef12-1a2b3c4d';
+  await audit('Fees ignore the loyalty tier (build a4821b0).');
+  for (const problem of ['Port the fix from PR-4821.', 'Same as 4821-fee-fix.'])
+    await assert.rejects(audit(problem), /problem statement contains reference material/);
+  const clean = { branch: run.branch, variant: run.variant };
+  run.branch = 'eval/dev/pr-4821-retry';
+  await assert.rejects(audit('Fees ignore the loyalty tier.'), /present in the worker branch/);
+  run.branch = clean.branch;
+  run.variant = 'Apply the loyalty discount';
+  await assert.rejects(audit('Fees ignore the loyalty tier.'), /present in the worker variant/);
+  run.variant = clean.variant;
+  await audit('Fees ignore the loyalty tier.');
 });
 
 test('retained redispatch accepts candidate progress while rechecking Git isolation', async (t) => {

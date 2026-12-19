@@ -16,6 +16,7 @@ import { buildSourceDiffFilter } from '../core/source-diff-filter.js';
 
 import {
   assertBlindProblem,
+  blindMarkerIn,
   blindTrialEligibility,
   buildBlindInputAuditCommand,
   referenceCommits,
@@ -101,6 +102,25 @@ test('blind markers forbid the operator family id and every merged PR head', () 
     () => assertBlindProblem('Continue family-pr-4821-sample-repo.', markers),
     /reference material/,
   );
+  assert.ok(markers.includes('pr4821') && markers.includes('4821'));
+  // A bare PR id matches as a whole token, never inside a hex digest.
+  for (const text of ['see PR4821', 'branch eval/pr-4821', '4821-fee-fix', 'id_4821'])
+    assert.notEqual(blindMarkerIn(text, ['pr4821', '4821']), undefined, text);
+  for (const text of ['build a4821b0', 'port 48210', 'see 14821'])
+    assert.equal(blindMarkerIn(text, ['pr4821', '4821']), undefined, text);
+  // The task-tree audit applies the same token rule to file names and contents.
+  const root = mkdtempSync(path.join(os.tmpdir(), 'blind-token-'));
+  try {
+    const audit = () =>
+      spawnSync('bash', ['-c', buildBlindInputAuditCommand(root, ['4821'])], { encoding: 'utf8' })
+        .status;
+    writeFileSync(path.join(root, 'TASK.md'), 'base a4821b0, port 48210');
+    assert.equal(audit(), 0);
+    writeFileSync(path.join(root, 'TASK.md'), 'continue eval/pr-4821');
+    assert.notEqual(audit(), 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('legacy Markdown reference diffs explain how to recreate a blind experiment', () => {
