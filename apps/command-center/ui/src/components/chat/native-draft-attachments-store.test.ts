@@ -76,8 +76,8 @@ function view(sessionId: string) {
       runner: 'claude',
       generation: 'gen-1',
       state: 'idle',
-      capabilities: { attachments: ['image'] },
-    } as unknown as NativeSessionInfo,
+      capabilities: { attachments: ['image'] } as NativeSessionInfo['capabilities'],
+    } as NativeSessionInfo,
     draft: '',
     draftAttachments: [],
     newSessionAttachments: [],
@@ -98,7 +98,7 @@ function view(sessionId: string) {
         calls.push(method);
         if (fail.has(method)) return Promise.reject(new Error(`${method} refused`));
         if (method !== Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD) return Promise.resolve({});
-        return new Promise((resolve, reject) => {
+        return new Promise<unknown>((resolve, reject) => {
           uploads.push({
             params,
             reject,
@@ -113,7 +113,7 @@ function view(sessionId: string) {
         });
       },
     },
-  } as unknown as NativeSessionViewState;
+  } as Partial<NativeSessionViewState> as NativeSessionViewState;
   bindDraftAttachments(host);
   return { host, uploads, calls, fail };
 }
