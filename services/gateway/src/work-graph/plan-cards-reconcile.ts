@@ -1,20 +1,21 @@
 import {
   type QueuedCardCommandLike,
   type QueuedCardEventLike,
-  reconcileQueuedCardReceipt,
   sortWorkGraphCards,
   WORK_GRAPH_CARD_PENDING_GRACE_MS,
   type WorkGraphCard,
-  type WorkGraphCardPendingCommand,
 } from '@farmslot/protocol';
 
 import { onAnyNativeSessionChange } from '../resources/native-session-changes.js';
 
 import type { WorkGraphRecord } from './interactive-edges.js';
 import {
+  buildReconciledCard,
+  type ExactCommandLookupResult,
   PendingPlanCardIndex,
   pendingQueuedMs,
   readSessionWithCoverage,
+  resolvePendingTransitionSync,
   type SessionReceiptProbe,
 } from './plan-cards-reconcile-index.js';
 import { loadedWorkGraphRuntime, workGraphRuntime } from './runtime-registry.js';
@@ -162,103 +163,41 @@ export function syncPendingPlanCardReconciler(): void {
   updateObserverAndGraceTimer();
 }
 
-function buildUpdatedCard(
-  entry: WorkGraphCard,
-  now: string,
-  outcome: { status: 'open' | 'past'; summary?: string },
-): WorkGraphCard {
-  return {
-    id: entry.id,
-    graphId: entry.graphId,
-    ...(entry.incarnation ? { incarnation: entry.incarnation } : {}),
-    revision: entry.revision,
-    card: entry.card,
-    slotOrder: entry.slotOrder,
-    pinned: entry.pinned,
-    updatedAt: now,
-    ...(entry.authorSessionId ? { authorSessionId: entry.authorSessionId } : {}),
-    receiptStatus: outcome.status,
-    ...(outcome.status === 'past' && outcome.summary ? { receiptSummary: outcome.summary } : {}),
-  };
-}
-
-function outcomeFromReceipt(
-  entry: WorkGraphCard,
-  pending: WorkGraphCardPendingCommand,
-  reconciled: ReturnType<typeof reconcileQueuedCardReceipt>,
-): { status: 'open' | 'past'; summary?: string } | null {
-  if (reconciled?.phase === 'submitted') {
-    confirmedQueuedCommands.delete(pending.commandId);
-    const revisionMatches =
-      pending.claimedRevision === undefined || pending.claimedRevision === entry.revision;
-    return pending.keepOpenOnSubmit || !revisionMatches
-      ? { status: 'open' }
-      : { status: 'past', summary: reconciled.summary };
-  }
-  if (!reconciled) {
-    confirmedQueuedCommands.delete(pending.commandId);
-    return { status: 'open' };
-  }
-  return null;
-}
-
-async function resolvePendingTransition(
-  entry: WorkGraphCard,
-  pending: WorkGraphCardPendingCommand,
+/** Prefetch exact per-command receipts OUTSIDE `workGraphRuntime().withMutation` so remote I/O never stalls graph edits. */
+async function prefetchMissingCommandLookups(
+  targets: ReadonlyArray<readonly [string, ReadonlySet<string>]>,
   probe: SessionReceiptProbe,
-  nowMs: number,
-  graceMs: number,
-): Promise<{ status: 'open' | 'past'; summary?: string } | null> {
-  const reconciled = reconcileQueuedCardReceipt(
-    { phase: 'queued', commandId: pending.commandId, summary: pending.summary },
-    probe.commands,
-    probe.events,
-  );
-  const direct = outcomeFromReceipt(entry, pending, reconciled);
-  if (direct) return direct;
+): Promise<Map<string, ExactCommandLookupResult>> {
+  const results = new Map<string, ExactCommandLookupResult>();
+  if (!probe.lookupCommand) return results;
+  const runtime = loadedWorkGraphRuntime();
+  if (!runtime) return results;
 
-  const known =
-    probe.commands.some((cmd) => cmd.commandId === pending.commandId) ||
-    probe.events.some((ev) => ev.commandId === pending.commandId);
-  if (known) {
-    confirmedQueuedCommands.add(pending.commandId);
-    return null;
-  }
-
-  let authoritativeAbsence = probe.hasCompleteCoverage !== false;
-  if (probe.lookupCommand) {
-    const looked = await probe.lookupCommand(pending.commandId);
-    if (looked.receipt) {
-      const exactReconciled = reconcileQueuedCardReceipt(
-        { phase: 'queued', commandId: pending.commandId, summary: pending.summary },
-        [looked.receipt],
-        [],
-      );
-      const exactOutcome = outcomeFromReceipt(entry, pending, exactReconciled);
-      if (exactOutcome) return exactOutcome;
-      confirmedQueuedCommands.add(pending.commandId);
-      return null;
+  const toLookup = new Set<string>();
+  for (const [graphId, cardIds] of targets) {
+    const snapshot = runtime.findGraph(graphId);
+    if (!snapshot || snapshot.graph.status === 'archived' || !snapshot.cards?.length) continue;
+    for (const entry of snapshot.cards) {
+      if (!cardIds.has(entry.id) || entry.receiptStatus !== 'open' || !entry.pendingCommand) {
+        continue;
+      }
+      const cmdId = entry.pendingCommand.commandId;
+      const inProbe =
+        probe.commands.some((cmd) => cmd.commandId === cmdId) ||
+        probe.events.some((ev) => ev.commandId === cmdId);
+      if (!inProbe) toLookup.add(cmdId);
     }
-    authoritativeAbsence = authoritativeAbsence || looked.authoritative;
   }
-
-  if (
-    authoritativeAbsence &&
-    !isPlanCardClaimAdmitting(entry.graphId, entry.id, pending.commandId) &&
-    nowMs - pendingQueuedMs(entry) >= graceMs
-  ) {
-    confirmedQueuedCommands.delete(pending.commandId);
-    return { status: 'open' };
+  for (const cmdId of toLookup) {
+    results.set(cmdId, await probe.lookupCommand(cmdId));
   }
-  return null;
+  return results;
 }
 
 async function commitReconciledGraphCards(
   graphId: string,
   nowMs: number,
-  resolveEntry: (
-    entry: WorkGraphCard,
-  ) => Promise<{ status: 'open' | 'past'; summary?: string } | null>,
+  resolveEntry: (entry: WorkGraphCard) => { status: 'open' | 'past'; summary?: string } | null,
 ): Promise<number> {
   const runtime = loadedWorkGraphRuntime();
   if (!runtime) return 0;
@@ -270,12 +209,12 @@ async function commitReconciledGraphCards(
     const now = new Date(nowMs).toISOString();
     const nextCards: WorkGraphCard[] = [];
     for (const entry of snapshot.cards) {
-      const outcome = await resolveEntry(entry);
+      const outcome = resolveEntry(entry);
       if (!outcome) {
         nextCards.push(entry);
       } else {
         updatedCount += 1;
-        nextCards.push(buildUpdatedCard(entry, now, outcome));
+        nextCards.push(buildReconciledCard(entry, now, outcome));
       }
     }
     if (updatedCount === 0) return;
@@ -297,7 +236,8 @@ async function commitReconciledGraphCards(
 
 /**
  * Reconciles queued Plan card replies targeting `(executionNodeId, sessionId)` directly from
- * the indexed `(nodeId, sessionId)` set without scanning unrelated graphs.
+ * the indexed `(nodeId, sessionId)` set without scanning unrelated graphs or holding the
+ * global work-graph mutation lock across remote receipt lookups.
  */
 export async function reconcilePendingPlanCardCommands(params: {
   sessionId: string;
@@ -322,14 +262,28 @@ export async function reconcilePendingPlanCardCommands(params: {
     lookupCommand: params.lookupCommand,
     hasCompleteCoverage: params.hasCompleteCoverage,
   };
+  const prefetchedLookups = await prefetchMissingCommandLookups(targets, probe);
   let reconciledCount = 0;
 
   for (const [graphId, cardIds] of targets) {
-    reconciledCount += await commitReconciledGraphCards(graphId, nowMs, async (entry) => {
+    reconciledCount += await commitReconciledGraphCards(graphId, nowMs, (entry) => {
       if (!cardIds.has(entry.id) || entry.receiptStatus !== 'open' || !entry.pendingCommand) {
         return null;
       }
-      return resolvePendingTransition(entry, entry.pendingCommand, probe, nowMs, graceMs);
+      return resolvePendingTransitionSync({
+        entry,
+        pending: entry.pendingCommand,
+        probe,
+        prefetchedLookups,
+        confirmedQueuedCommands,
+        isAdmitting: isPlanCardClaimAdmitting(
+          entry.graphId,
+          entry.id,
+          entry.pendingCommand.commandId,
+        ),
+        nowMs,
+        graceMs,
+      });
     });
   }
   updateObserverAndGraceTimer();
@@ -349,7 +303,7 @@ async function expireSessionlessPendingClaims(nowMs: number): Promise<void> {
   }
   for (const graphId of expiredGraphs) {
     try {
-      await commitReconciledGraphCards(graphId, nowMs, async (entry) =>
+      await commitReconciledGraphCards(graphId, nowMs, (entry) =>
         entry.receiptStatus === 'open' &&
         entry.pendingCommand &&
         !entry.pendingCommand.sessionId &&

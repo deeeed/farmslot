@@ -208,21 +208,40 @@ export function findUnsafeCssReference(rawCssOrValue: string): string | null {
   return null;
 }
 
+function skipForbiddenCssAtRule(source: string, atIndex: number): number | null {
+  const rest = source.slice(atIndex);
+  if (/^@(?:import|namespace)\b/i.test(rest)) {
+    let quote: '"' | "'" | '' = '';
+    for (let i = atIndex; i < source.length; i += 1) {
+      const ch = source[i]!;
+      if (quote) {
+        if (ch === '\\') i += 1;
+        else if (ch === quote) quote = '';
+        continue;
+      }
+      if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === ';') return i + 1;
+    }
+    return source.length;
+  }
+  if (/^@font-face\b/i.test(rest)) {
+    const close = source.indexOf('}', atIndex);
+    return close === -1 ? source.length : close + 1;
+  }
+  return null;
+}
+
 export function sanitizeStyleContent(cssText: string): string {
-  const safeClose = cssText.replace(/<\/style/gi, '');
-  const withoutAtRules = safeClose
-    .replace(/@import\b[^;]*(?:;|$)/gi, '')
-    .replace(/@namespace\b[^;]*(?:;|$)/gi, '')
-    .replace(/@font-face\s*\{[^}]*\}/gi, '');
+  const source = cssText.replace(/<\/style/gi, '');
   let out = '';
   let i = 0;
   let quote: '"' | "'" | '' = '';
-  while (i < withoutAtRules.length) {
-    const ch = withoutAtRules[i]!;
+  while (i < source.length) {
+    const ch = source[i]!;
     if (quote) {
       out += ch;
-      if (ch === '\\' && i + 1 < withoutAtRules.length) {
-        out += withoutAtRules[i + 1]!;
+      if (ch === '\\' && i + 1 < source.length) {
+        out += source[i + 1]!;
         i += 2;
         continue;
       }
@@ -236,28 +255,35 @@ export function sanitizeStyleContent(cssText: string): string {
       i += 1;
       continue;
     }
-    if (ch === '/' && withoutAtRules[i + 1] === '*') {
-      const end = withoutAtRules.indexOf('*/', i + 2);
+    if (ch === '/' && source[i + 1] === '*') {
+      const end = source.indexOf('*/', i + 2);
       if (end === -1) break;
-      out += withoutAtRules.slice(i, end + 2);
+      out += source.slice(i, end + 2);
       i = end + 2;
       continue;
     }
-    const rest = withoutAtRules.slice(i);
-    const fnMatch = /^((?:\\.|[a-zA-Z_-])(?:\\.|[a-zA-Z0-9_-])*)\s*\(/.exec(rest);
+    if (ch === '@') {
+      const skipped = skipForbiddenCssAtRule(source, i);
+      if (skipped !== null) {
+        i = skipped;
+        continue;
+      }
+    }
+    const fnMatch = /^((?:\\.|[a-zA-Z_-])(?:\\.|[a-zA-Z0-9_-])*)\s*\(/.exec(source.slice(i));
     if (fnMatch) {
       const fnName = decodeCssEscapes(fnMatch[1]!).toLowerCase();
       const openEnd = i + fnMatch[0].length;
       if (fnName === 'url' || fnName === 'src' || CSS_RESOURCE_STRING_FUNCTIONS.has(fnName)) {
-        const close = findBalancedParenClose(withoutAtRules, openEnd);
+        const close = findBalancedParenClose(source, openEnd);
         if (close === -1) {
           out += 'none';
           break;
         }
-        const rawCall = withoutAtRules.slice(i, close + 1);
+        const rawCall = source.slice(i, close + 1);
+        const strippedArg = stripCssComments(source.slice(openEnd, close));
         const safe =
           fnName === 'url' || fnName === 'src'
-            ? isSafeCssUrlTarget(decodeCssEscapes(withoutAtRules.slice(openEnd, close)))
+            ? strippedArg.ok && isSafeCssUrlTarget(decodeCssEscapes(strippedArg.text))
             : findUnsafeCssReference(rawCall) === null;
         out += safe ? rawCall : 'none';
         i = close + 1;

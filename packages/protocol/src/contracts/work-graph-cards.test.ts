@@ -226,9 +226,23 @@ test('validateVisualCardHtml rejects scripts, event handlers, external URLs, and
     ),
     { ok: true },
   );
-  // Comment preservation: `.metric/**/.active` must NOT become descendant selector `.metric .active`
-  const sanitizedCompound = sanitizeStyleContent('.metric/**/.active{color:red}');
-  assert.equal(sanitizedCompound, '.metric/**/.active{color:red}');
+  // Comment preservation: `.metric/**/.active`, comment-wrapped `@import`, and `url("#grad" /* c */)`
+  assert.equal(
+    sanitizeStyleContent('.metric/**/.active{color:red}'),
+    '.metric/**/.active{color:red}',
+  );
+  assert.equal(
+    sanitizeStyleContent('/* No @import here */ .metric {color:red;}'),
+    '/* No @import here */ .metric {color:red;}',
+  );
+  assert.equal(
+    sanitizeStyleContent('.box{fill:url("#gradient" /* fill */)}'),
+    '.box{fill:url("#gradient" /* fill */)}',
+  );
+  assert.equal(
+    sanitizeStyleContent('@import url("https://evil.test/a.css"); .ok{color:green}'),
+    ' .ok{color:green}',
+  );
 });
 
 test('receipt mapping, deterministic ordering, pinned collection, and rollover-safe Lead reply targeting', () => {

@@ -5,7 +5,9 @@ import {
   type NativeSessionReadResult,
   type QueuedCardCommandLike,
   type QueuedCardEventLike,
+  reconcileQueuedCardReceipt,
   type WorkGraphCard,
+  type WorkGraphCardPendingCommand,
 } from '@farmslot/protocol';
 
 import { routeNativeExecution } from '../runners/native/node.js';
@@ -24,7 +26,8 @@ export interface IndexedPendingCard {
 
 export interface ExactCommandLookupResult {
   receipt?: QueuedCardCommandLike;
-  /** True when the host authoritatively checked its command journal (false if unsupported). */
+  events?: readonly QueuedCardEventLike[];
+  /** True when the host authoritatively checked its journal (false if unsupported/truncated). */
   authoritative: boolean;
 }
 
@@ -37,15 +40,50 @@ export interface SessionReceiptProbe {
   hasCompleteCoverage?: boolean;
 }
 
+const MAX_LEGACY_EVENT_SCAN_PAGES = 10;
+
 export function pendingQueuedMs(entry: WorkGraphCard): number {
   const parsed = Date.parse(entry.pendingCommand?.queuedAt ?? entry.updatedAt);
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+function isUnsupportedCommandStatusError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /Unknown native session method|Native host upgrade required/i.test(message);
+}
+
+async function scanLegacyTranscriptEvents(
+  ownerId: string,
+  executionNodeId: string,
+  sessionId: string,
+): Promise<{ events: QueuedCardEventLike[]; complete: boolean }> {
+  const events: QueuedCardEventLike[] = [];
+  let cursor = 0;
+  let hasMore = true;
+  for (let page = 0; page < MAX_LEGACY_EVENT_SCAN_PAGES && hasMore; page += 1) {
+    const next = (await routeNativeExecution(ownerId, Methods.NATIVE_SESSION_READ, {
+      sessionId,
+      executionNodeId,
+      after: cursor,
+      limit: 500,
+    })) as NativeSessionReadResult;
+    for (const ev of next.events ?? []) {
+      events.push({
+        type: ev.type,
+        commandId: 'commandId' in ev && typeof ev.commandId === 'string' ? ev.commandId : undefined,
+      });
+    }
+    hasMore = Boolean(next.hasMore);
+    if (next.cursor <= cursor) break;
+    cursor = next.cursor;
+  }
+  return { events, complete: !hasMore };
+}
+
 /**
- * Reads the host's latest command receipts in a single O(1) `limit: 1` RPC (never replaying a
- * transcript prefix) and attaches an exact routed `native.session.commandStatus` lookup for both
- * local and remote execution nodes when a pending command is outside the 100-receipt window.
+ * Reads the host's latest command receipts in a single O(1) `limit: 1` RPC and attaches an exact
+ * routed `native.session.commandStatus` lookup for both local and remote execution nodes. Falls
+ * back to a bounded memoized transcript scan only when an older remote node lacks `commandStatus`.
  */
 export async function readSessionWithCoverage(
   ownerId: string,
@@ -68,6 +106,8 @@ export async function readSessionWithCoverage(
     type: ev.type,
     commandId: 'commandId' in ev && typeof ev.commandId === 'string' ? ev.commandId : undefined,
   }));
+
+  let legacyScanPromise: Promise<{ events: QueuedCardEventLike[]; complete: boolean }> | undefined;
 
   return {
     commands,
@@ -96,6 +136,23 @@ export async function readSessionWithCoverage(
             : {}),
         };
       } catch (error) {
+        if (isUnsupportedCommandStatusError(error)) {
+          try {
+            legacyScanPromise ??= scanLegacyTranscriptEvents(ownerId, executionNodeId, sessionId);
+            const scanned = await legacyScanPromise;
+            const matchedEvents = scanned.events.filter((ev) => ev.commandId === commandId);
+            return {
+              authoritative: scanned.complete,
+              ...(matchedEvents.length ? { events: matchedEvents } : {}),
+            };
+          } catch (scanErr) {
+            console.warn(
+              `[work-graph] legacy transcript scan failed on ${executionNodeId}/${sessionId}:`,
+              scanErr,
+            );
+            return { authoritative: false };
+          }
+        }
         console.warn(
           `[work-graph] exact command lookup unavailable on ${executionNodeId}/${sessionId}:`,
           error,
@@ -190,4 +247,102 @@ export class PendingPlanCardIndex {
     }
     cardIds.add(item.cardId);
   }
+}
+
+export function buildReconciledCard(
+  entry: WorkGraphCard,
+  now: string,
+  outcome: { status: 'open' | 'past'; summary?: string },
+): WorkGraphCard {
+  return {
+    id: entry.id,
+    graphId: entry.graphId,
+    ...(entry.incarnation ? { incarnation: entry.incarnation } : {}),
+    revision: entry.revision,
+    card: entry.card,
+    slotOrder: entry.slotOrder,
+    pinned: entry.pinned,
+    updatedAt: now,
+    ...(entry.authorSessionId ? { authorSessionId: entry.authorSessionId } : {}),
+    receiptStatus: outcome.status,
+    ...(outcome.status === 'past' && outcome.summary ? { receiptSummary: outcome.summary } : {}),
+  };
+}
+
+function outcomeFromReceipt(
+  entry: WorkGraphCard,
+  pending: WorkGraphCardPendingCommand,
+  reconciled: ReturnType<typeof reconcileQueuedCardReceipt>,
+  confirmedQueuedCommands: Set<string>,
+): { status: 'open' | 'past'; summary?: string } | null {
+  if (reconciled?.phase === 'submitted') {
+    confirmedQueuedCommands.delete(pending.commandId);
+    const revisionMatches =
+      pending.claimedRevision === undefined || pending.claimedRevision === entry.revision;
+    return pending.keepOpenOnSubmit || !revisionMatches
+      ? { status: 'open' }
+      : { status: 'past', summary: reconciled.summary };
+  }
+  if (!reconciled) {
+    confirmedQueuedCommands.delete(pending.commandId);
+    return { status: 'open' };
+  }
+  return null;
+}
+
+export function resolvePendingTransitionSync(params: {
+  entry: WorkGraphCard;
+  pending: WorkGraphCardPendingCommand;
+  probe: SessionReceiptProbe;
+  prefetchedLookups: ReadonlyMap<string, ExactCommandLookupResult>;
+  confirmedQueuedCommands: Set<string>;
+  isAdmitting: boolean;
+  nowMs: number;
+  graceMs: number;
+}): { status: 'open' | 'past'; summary?: string } | null {
+  const { entry, pending, probe, prefetchedLookups, confirmedQueuedCommands, nowMs, graceMs } =
+    params;
+  const reconciled = reconcileQueuedCardReceipt(
+    { phase: 'queued', commandId: pending.commandId, summary: pending.summary },
+    probe.commands,
+    probe.events,
+  );
+  const direct = outcomeFromReceipt(entry, pending, reconciled, confirmedQueuedCommands);
+  if (direct) return direct;
+
+  const known =
+    probe.commands.some((cmd) => cmd.commandId === pending.commandId) ||
+    probe.events.some((ev) => ev.commandId === pending.commandId);
+  if (known) {
+    confirmedQueuedCommands.add(pending.commandId);
+    return null;
+  }
+
+  let authoritativeAbsence = probe.hasCompleteCoverage !== false;
+  const looked = prefetchedLookups.get(pending.commandId);
+  if (looked) {
+    if (looked.receipt || looked.events?.length) {
+      const exactReconciled = reconcileQueuedCardReceipt(
+        { phase: 'queued', commandId: pending.commandId, summary: pending.summary },
+        looked.receipt ? [looked.receipt] : [],
+        looked.events ?? [],
+      );
+      const exactOutcome = outcomeFromReceipt(
+        entry,
+        pending,
+        exactReconciled,
+        confirmedQueuedCommands,
+      );
+      if (exactOutcome) return exactOutcome;
+      confirmedQueuedCommands.add(pending.commandId);
+      return null;
+    }
+    authoritativeAbsence = authoritativeAbsence || looked.authoritative;
+  }
+
+  if (authoritativeAbsence && !params.isAdmitting && nowMs - pendingQueuedMs(entry) >= graceMs) {
+    confirmedQueuedCommands.delete(pending.commandId);
+    return { status: 'open' };
+  }
+  return null;
 }

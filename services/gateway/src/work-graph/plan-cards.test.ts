@@ -1037,3 +1037,62 @@ test('fences expired claims, preserves pendingCommand on refresh, rotates incarn
     setPlanCardReconcilePortsForTests(undefined);
   }
 });
+
+test('routeNativeSession routes NATIVE_SESSION_COMMAND_STATUS to exact commandStatus lookup', async () => {
+  const { NativeSessionClient } = await import('@farmslot/agent-runtime/native/client');
+  const { NATIVE_SESSION_COMMAND_STATUS, routeNativeSession } =
+    await import('@farmslot/agent-runtime/native/service');
+  let called: unknown;
+  const client = new NativeSessionClient(path.join(testDir, 'unused-native'));
+  client.commandStatus = async (owner, id, commandId, wait = false) => {
+    called = { owner, id, commandId, wait };
+    return {
+      session: {
+        id,
+        nativeSessionId: id,
+        executionNodeId: 'local',
+        ownerPrincipalId: owner,
+        accountContextId: 'default',
+        accountMode: 'native',
+        executable: 'pi',
+        version: '1.0.0',
+        runner: 'pi',
+        cwd: testDir,
+        state: 'idle',
+        generation: 'gen-1',
+        hostPid: process.pid,
+        createdAt: '2026-12-19T00:00:00.000Z',
+        updatedAt: '2026-12-19T00:00:00.000Z',
+        mode: 'default',
+        capabilities: {
+          modes: ['default'],
+          streaming: true,
+          tools: true,
+          approvals: true,
+          questions: true,
+          interrupt: true,
+          resume: true,
+        },
+      },
+      receipt: {
+        generation: 'gen-1',
+        commandId,
+        state: 'completed',
+        submitted: true,
+        accepted: true,
+      },
+    };
+  };
+  const observed = (await routeNativeSession(client, 'owner-1', NATIVE_SESSION_COMMAND_STATUS, {
+    sessionId: 'sess-9',
+    commandId: 'cmd-old-1',
+  })) as { receipt?: { commandId: string; submitted: boolean } };
+  assert.deepEqual(called, {
+    owner: 'owner-1',
+    id: 'sess-9',
+    commandId: 'cmd-old-1',
+    wait: false,
+  });
+  assert.equal(observed.receipt?.commandId, 'cmd-old-1');
+  assert.equal(observed.receipt?.submitted, true);
+});
