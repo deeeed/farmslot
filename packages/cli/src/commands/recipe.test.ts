@@ -10,7 +10,7 @@ import { Command, CommanderError } from 'commander';
 
 import { shellQuote } from '@farmslot/recipe-cli/harness';
 
-import { fixtureHarness } from '../../test/helpers/project-doctor.js';
+import { CLI_HANG_MS, fixtureHarness } from '../../test/helpers/project-doctor.js';
 
 import { registerDoctorCommand } from './doctor.js';
 import { registerRecipeCommand } from './recipe.js';
@@ -117,7 +117,7 @@ function discovery(t: TestContext, flags: string[]) {
       cwd: packageRoot,
       env: { ...env, TSX_TSCONFIG_PATH: path.join(packageRoot, 'tsconfig.json') },
       encoding: 'utf8',
-      timeout: 4900,
+      timeout: CLI_HANG_MS,
     },
   );
   assert.ifError(result.error);
@@ -271,11 +271,15 @@ function callPublic(
   const argv =
     entry === 'bin'
       ? [
+          // Loaded ahead of the bin, TSX keeps its transform cache in this file's private TMPDIR;
+          // the bin turns the shared one off, and each start would transform the CLI again.
+          '--import',
+          'tsx',
           path.join(packageRoot, 'bin/farmslot.mjs'),
           ...command.args.slice(command.args.indexOf('--') + 1),
         ]
       : command.args;
-  const result = spawnSync(process.execPath, argv, { ...command.options, timeout: 4900 });
+  const result = spawnSync(process.execPath, argv, { ...command.options, timeout: CLI_HANG_MS });
   assert.ifError(result.error);
   return result;
 }
@@ -411,7 +415,7 @@ test('public call refuses omitted diagnostic or task binding before executing', 
   const root = callFixture(t);
   const command = publicCall(root, ['command', 'cmd=printf unsafe > artifacts/effect']);
   const args = command.args.filter((argument) => argument !== '--unbound');
-  const result = spawnSync(process.execPath, args, { ...command.options, timeout: 4900 });
+  const result = spawnSync(process.execPath, args, { ...command.options, timeout: CLI_HANG_MS });
   assert.ifError(result.error);
   assert.equal(result.status, 2, result.stderr || result.stdout);
   assert.equal(JSON.parse(result.stdout).error.code, 'RECIPE_TASK_UNBOUND');
@@ -982,7 +986,10 @@ test('original manifest/artifact invocation preserves the default root and resul
   recipe.workflow.nodes.effect.cmd = 'pwd';
   fs.writeFileSync(file, JSON.stringify(recipe));
   const command = standaloneRun(root, file);
-  const result = spawnSync(process.execPath, command.args, { ...command.options, timeout: 4900 });
+  const result = spawnSync(process.execPath, command.args, {
+    ...command.options,
+    timeout: CLI_HANG_MS,
+  });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr || result.stdout);
   const output = JSON.parse(result.stdout);
@@ -1132,7 +1139,10 @@ for (const [label, flags, expected] of [
     command.args.splice(command.args.indexOf('--json'), 1);
     command.args[command.args.indexOf('-e') + 1] =
       `Object.defineProperty(process.stdout, 'isTTY', {value:true});\n${driver}`;
-    const result = spawnSync(process.execPath, command.args, { ...command.options, timeout: 4900 });
+    const result = spawnSync(process.execPath, command.args, {
+      ...command.options,
+      timeout: CLI_HANG_MS,
+    });
     assert.ifError(result.error);
     assert.equal(result.status, expected === 'refusal' ? 1 : 0, result.stdout + result.stderr);
     assert.equal(fs.existsSync(marker), expected === 'compact');
@@ -1174,7 +1184,10 @@ test('public logs without a compact hook defaults to 20 bounded raw lines', (t) 
   command.args.splice(command.args.indexOf('--json'), 1);
   command.args[command.args.indexOf('-e') + 1] =
     `Object.defineProperty(process.stdout, 'isTTY', {value:true});\n${driver}`;
-  const result = spawnSync(process.execPath, command.args, { ...command.options, timeout: 4900 });
+  const result = spawnSync(process.execPath, command.args, {
+    ...command.options,
+    timeout: CLI_HANG_MS,
+  });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(

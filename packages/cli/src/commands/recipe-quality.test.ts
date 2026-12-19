@@ -12,7 +12,7 @@ import { Command, CommanderError } from 'commander';
 import { projectTaskExecution, withProjectRecipeHost } from '@farmslot/recipe-cli/harness';
 
 import { retainTaskExecution } from '../../../agent-runtime/src/task-init/execution-provenance.js';
-import { environment, fixture } from '../../test/helpers/project-doctor.js';
+import { CLI_HANG_MS, environment, fixture } from '../../test/helpers/project-doctor.js';
 import { OutputContext } from '../output.js';
 
 import { registerRecipeQualityCommand } from './recipe-quality.js';
@@ -115,8 +115,8 @@ test('public CLI quality help displays the configured project guidance', (t) => 
   delete env.RECIPE_TASK_DIR;
   const result = spawnSync(
     process.execPath,
-    [entry, 'recipe', 'quality', 'build', ...f.flags, '--help'],
-    { env, cwd: f.root, encoding: 'utf8', timeout: 4900 },
+    ['--import', import.meta.resolve('tsx'), entry, 'recipe', 'quality', 'build', ...f.flags, '--help'],
+    { env, cwd: f.root, encoding: 'utf8', timeout: CLI_HANG_MS },
   );
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);

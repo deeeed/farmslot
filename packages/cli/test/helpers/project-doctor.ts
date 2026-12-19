@@ -225,6 +225,12 @@ export function uiRecordingFixture(t: TestContext) {
   };
 }
 
+/**
+ * Deadline of a spawned CLI process. Its start compiles the CLI's whole module graph, which takes
+ * several seconds on a busy machine, so this catches a hang and never judges speed.
+ */
+export const CLI_HANG_MS = 30_000;
+
 export function environment(root: string, overrides: Record<string, string>) {
   const env = { ...process.env };
   for (const name of [
