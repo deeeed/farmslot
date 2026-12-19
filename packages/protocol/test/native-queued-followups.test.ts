@@ -7,10 +7,12 @@ import {
   canSteerAllQueuedFollowUps,
   coalesceNativeQueuedTexts,
   formatNativeQueuedAttachmentCount,
+  formatNativeQueuedHeader,
   formatNativeQueuedTruncatedNotice,
   isNativeReceiptActivelyQueued,
   NATIVE_QUEUED_FALLBACK_LABEL,
   NATIVE_QUEUED_TEXT_MAX_BYTES,
+  nativeQueuedRowStatus,
   resolveNativeQueuedFollowUps,
   summarizeNativeQueuedFollowUp,
 } from '../src/native-session-models/queued-followups.js';
@@ -321,4 +323,24 @@ test('resolveNativeQueuedFollowUps marks every message this client still tracks 
       ['remote', undefined, false, false],
     ],
   );
+});
+
+test('compact queued strip shows one header count and only non-default row statuses', () => {
+  assert.equal(formatNativeQueuedHeader(3), 'Queued (3)');
+  const receipt = (steered: boolean): NativeCommandReceipt => ({
+    commandId: steered ? 'steered' : 'waiting',
+    generation: 'gen-1',
+    state: 'pending',
+    submitted: false,
+    accepted: false,
+    queued: true,
+    steered,
+    text: 'Prompt',
+  });
+  const items = resolveNativeQueuedFollowUps({
+    session: makeSession(),
+    receipts: [receipt(false), receipt(true)],
+    events: [],
+  });
+  assert.deepEqual(items.map(nativeQueuedRowStatus), [undefined, 'Interrupting turn to send next']);
 });

@@ -52,6 +52,7 @@ export function DailyPreferencesSection({
         <SettingsInlineBlock
           icon="mic-outline"
           iconColor={colors.accent}
+          anchor="voice-dictation"
           title="Voice Dictation"
           subtitle={gatewayVoiceSttDetail}
           trailing={
@@ -89,6 +90,7 @@ export function DailyPreferencesSection({
       <SettingsInlineBlock
         icon="terminal-outline"
         iconColor={colors.lifecycleCustom}
+        anchor="terminal-prefix"
         title="Terminal Prefix"
         subtitle="tmux prefix used by the terminal control bar"
         isLast

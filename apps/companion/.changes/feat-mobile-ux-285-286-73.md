@@ -1,0 +1,2 @@
+- Compact the queued follow-ups strip: one `Queued (N)` header with `Steer all (N)`, one-line tap-to-expand rows, and delivery status only when it is not the default.
+- Redesign Settings as a hub: a `Search settings` bar that jumps to individual controls, a compact connection row when connected, and five categories with live summaries. Settings links and setting cards still open the right category and highlight the exact control.

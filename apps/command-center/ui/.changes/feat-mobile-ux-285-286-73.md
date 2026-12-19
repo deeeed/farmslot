@@ -1,0 +1,1 @@
+- Compact the native chat queued follow-ups strip: one `Queued (N)` header, no per-row `Queued` pills, and delivery status only when it is not the default.
