@@ -4,26 +4,25 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { fileURLToPath } from 'node:url';
 
 import { Command, CommanderError } from 'commander';
 
 import { shellQuote } from '@farmslot/recipe-cli/harness';
 
-import { fixtureHarness } from '../../test/helpers/project-doctor.js';
+import { CLI_HANG_MS, fixtureHarness } from '../../test/helpers/project-doctor.js';
+import {
+  callFixture,
+  callPublic,
+  driver,
+  packageRoot,
+  publicCall,
+  runFixture,
+  standaloneRun,
+} from '../../test/helpers/recipe-command.js';
 
 import { registerDoctorCommand } from './doctor.js';
 import { registerRecipeCommand } from './recipe.js';
 import { projectRecipeHostOptions } from './recipe-project.js';
-
-const packageRoot = fileURLToPath(new URL('../..', import.meta.url));
-const driver = `
-  import { Command } from 'commander';
-  import { registerRecipeCommand } from '${new URL('./recipe.ts', import.meta.url).href}';
-  const program = new Command().name('farmslot').option('--json');
-  registerRecipeCommand(program);
-  await program.parseAsync(process.argv.slice(1), {from:'user'});
-`;
 
 test('recipe commands resolve registry and pool from the selected root before the workspace', async (t) => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'recipe-registry-')));
@@ -117,7 +116,7 @@ function discovery(t: TestContext, flags: string[]) {
       cwd: packageRoot,
       env: { ...env, TSX_TSCONFIG_PATH: path.join(packageRoot, 'tsconfig.json') },
       encoding: 'utf8',
-      timeout: 4900,
+      timeout: CLI_HANG_MS,
     },
   );
   assert.ifError(result.error);
@@ -135,150 +134,6 @@ test('public recipe actions refuses an invalid explicit slot before provider imp
   const result = discovery(t, ['--slot', 'missing-slot']);
   assert.equal(result.error.code, 'SLOT_NOT_FOUND');
 });
-
-function callFixture(t: TestContext, cleanup = true) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'recipe-call-')));
-  if (cleanup) t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const pack = path.join(root, 'projects/example');
-  fs.mkdirSync(pack, { recursive: true });
-  fs.mkdirSync(path.join(root, 'artifacts'));
-  fs.writeFileSync(
-    path.join(pack, 'project.json'),
-    JSON.stringify({
-      name: 'example',
-      paths: { runtimeDir: 'runtime', artifactDir: 'artifacts' },
-      recipe: { adapter: 'headless', provider: { module: 'provider.mjs' } },
-    }),
-  );
-  fs.writeFileSync(
-    path.join(pack, 'manifest.json'),
-    JSON.stringify({
-      $schema: 'https://farmslot.io/schemas/action-manifest-v1.schema.json',
-      actions: {
-        command: {
-          description: 'Execute an operator command.',
-          schema: {
-            type: 'object',
-            properties: { cmd: { type: 'string' } },
-            required: ['cmd'],
-            additionalProperties: false,
-          },
-          examples: [
-            {
-              action: 'command',
-              cmd: 'printf checked',
-              intent: 'Read a command result',
-              next: 'done',
-            },
-          ],
-        },
-        end: { description: 'Finish execution.', examples: [{ action: 'end', status: 'pass' }] },
-      },
-    }),
-  );
-  fs.writeFileSync(
-    path.join(pack, 'provider.mjs'),
-    `
-    import fs from 'node:fs';
-    export const providerCommands = ['call','run'].map(name => ({name,example:name+' command',contract:{options:{
-      '--sandbox':{kind:'boolean'}, '--consent-file':{kind:'value'}, '--finalize-fail':{kind:'boolean'}
-    }}}));
-    export function createProvider(context) {
-      const log = context.target.value + '/artifacts/factory.json';
-      fs.writeFileSync(log, JSON.stringify(context.options));
-      return {
-        runtime: {
-          id: 'headless', sdkVersion: 1, headless: true,
-          runtimeStatus: async () => ({decision:'ready', reasons:[]}),
-          resolveSlotPorts() {}, logSources: () => [], appLogSource: () => null,
-          devServer: {}, hints: {launch:'unused',relaunch:'unused',runtimeProbeRecovery:()=>''},
-          harness: ${fixtureHarness(pack)}, runtimeContext: {forbiddenFields:[]}, launch: async () => 0,
-          actions: {manifestPath: () => new URL('./manifest.json', import.meta.url).pathname, semantic: [], cdpTarget: {transport:'none'}},
-        },
-        cancel: async () => {
-          fs.appendFileSync(context.target.value + '/artifacts/hooks.log', 'cancel\\n');
-        },
-        finalize: async () => {
-          fs.appendFileSync(context.target.value + '/artifacts/hooks.log', 'finalize\\n');
-          fs.writeFileSync(context.target.value + '/artifacts/finalized', 'yes');
-          if (context.options.finalizeFail) throw new Error('finalization failed');
-        },
-      };
-    }
-  `,
-  );
-  return root;
-}
-
-function publicCall(
-  root: string,
-  args: string[],
-  operation: 'call' | 'run' | 'status' | 'launch' | 'reload' | 'stop' | 'logs' = 'call',
-) {
-  const env = {
-    ...process.env,
-    FARMSLOT_HOME: root,
-    FARMSLOT_POOL_DIR: path.join(root, 'no-pool'),
-    TSX_TSCONFIG_PATH: path.join(packageRoot, 'tsconfig.json'),
-  };
-  return {
-    args: [
-      '--import',
-      'tsx',
-      '--input-type=module',
-      '-e',
-      driver,
-      '--',
-      '--json',
-      'recipe',
-      operation,
-      ...(operation === 'run' || operation === 'call' ? ['--unbound'] : []),
-      ...args,
-      '--target',
-      root,
-      '--projects-dir',
-      path.join(root, 'projects'),
-      '--project',
-      'example',
-    ],
-    options: {
-      cwd: packageRoot,
-      env,
-      encoding: 'utf8' as const,
-    },
-  };
-}
-
-function standaloneRun(root: string, file: string) {
-  const command = publicCall(root, [file], 'run');
-  command.args = command.args.slice(0, command.args.indexOf('--target'));
-  command.args.push(
-    '--artifacts-dir',
-    path.join(root, 'artifacts'),
-    '--action-manifest',
-    path.join(root, 'projects/example/manifest.json'),
-  );
-  return command;
-}
-
-function callPublic(
-  root: string,
-  args: string[],
-  operation: 'call' | 'run' | 'status' | 'launch' | 'reload' | 'stop' | 'logs' = 'call',
-  entry: 'command' | 'bin' = 'command',
-) {
-  const command = publicCall(root, args, operation);
-  const argv =
-    entry === 'bin'
-      ? [
-          path.join(packageRoot, 'bin/farmslot.mjs'),
-          ...command.args.slice(command.args.indexOf('--') + 1),
-        ]
-      : command.args;
-  const result = spawnSync(process.execPath, argv, { ...command.options, timeout: 4900 });
-  assert.ifError(result.error);
-  return result;
-}
 
 test('public project call list prints a working action-detail hint', async (t) => {
   const root = callFixture(t);
@@ -411,7 +266,7 @@ test('public call refuses omitted diagnostic or task binding before executing', 
   const root = callFixture(t);
   const command = publicCall(root, ['command', 'cmd=printf unsafe > artifacts/effect']);
   const args = command.args.filter((argument) => argument !== '--unbound');
-  const result = spawnSync(process.execPath, args, { ...command.options, timeout: 4900 });
+  const result = spawnSync(process.execPath, args, { ...command.options, timeout: CLI_HANG_MS });
   assert.ifError(result.error);
   assert.equal(result.status, 2, result.stderr || result.stdout);
   assert.equal(JSON.parse(result.stdout).error.code, 'RECIPE_TASK_UNBOUND');
@@ -509,7 +364,7 @@ for (const { signal, standalone } of [
         host.once('error', reject);
         host.once('close', resolve);
       });
-      const deadline = Date.now() + 4500;
+      const deadline = Date.now() + CLI_HANG_MS;
       let childPid: number | undefined;
       t.after(async () => {
         host.kill('SIGTERM');
@@ -569,31 +424,6 @@ for (const { signal, standalone } of [
       childPid = undefined;
     },
   );
-}
-
-function runFixture(t: TestContext) {
-  const root = callFixture(t);
-  const file = path.join(root, 'recipe.json');
-  fs.writeFileSync(
-    file,
-    JSON.stringify({
-      $schema: 'https://farmslot.io/schemas/recipe-v1.schema.json',
-      description: 'Observe explicit execution and read-only planning.',
-      workflow: {
-        entry: 'effect',
-        nodes: {
-          effect: {
-            action: 'command',
-            intent: 'Write an observable result',
-            cmd: 'printf checked > artifacts/effect',
-            next: 'done',
-          },
-          done: { action: 'end', status: 'pass' },
-        },
-      },
-    }),
-  );
-  return { root, file };
 }
 
 test('public project run executes with bound manifests and artifact defaults', (t) => {
@@ -746,457 +576,6 @@ for (const operation of ['run', 'call'] as const) {
     assert.equal(fs.existsSync(path.join(root, 'artifacts/effect')), false);
   });
 }
-
-test('public run refuses proof without plan before provider construction', (t) => {
-  const { root, file } = runFixture(t);
-  const result = callPublic(root, [file, '--proof'], 'run');
-  assert.notEqual(result.status, 0);
-  const output = JSON.parse(result.stdout);
-  assert.equal(output.error.code, 'CLI_INVALID_OPTION_VALUE');
-  assert.match(output.error.message, /--proof requires --plan/u);
-  assert.equal(fs.existsSync(path.join(root, 'artifacts/factory.json')), false);
-  assert.equal(fs.existsSync(path.join(root, 'artifacts/effect')), false);
-});
-
-test('public JSONL retains artifact paths when the host closes successfully', (t) => {
-  const { root, file } = runFixture(t);
-  const result = callPublic(root, [file, '--json-stream'], 'run');
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  const events = result.stdout
-    .trim()
-    .split('\n')
-    .map((line) => JSON.parse(line));
-  assert.equal(events.filter((event) => event.event === 'complete').length, 1);
-  assert.equal(events.filter((event) => event.event === 'error').length, 0);
-  const complete = events.at(-1);
-  assert.equal(complete.status, 'pass');
-  for (const key of ['artifactManifestPath', 'tracePath', 'summaryPath', 'reportPath'])
-    assert.ok(fs.statSync(complete[key]).isFile(), `${key} was retained`);
-  assert.equal(fs.readFileSync(path.join(root, 'artifacts/finalized'), 'utf8'), 'yes');
-});
-
-for (const mode of ['list', 'invalid recipe'] as const) {
-  test(`public JSONL closes once when ${mode} refusal and finalization fail`, (t) => {
-    const { root, file } = runFixture(t);
-    if (mode === 'invalid recipe') {
-      const document = JSON.parse(fs.readFileSync(file, 'utf8'));
-      delete document.workflow.nodes.effect.cmd;
-      fs.writeFileSync(file, JSON.stringify(document));
-    }
-    const result = callPublic(
-      root,
-      [...(mode === 'list' ? ['--list'] : [file]), '--json-stream', '--finalize-fail'],
-      'run',
-    );
-    assert.notEqual(result.status, 0);
-    const events = result.stdout
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line));
-    assert.equal(events.filter((event) => event.event === 'error').length, 1);
-    assert.equal(events.filter((event) => event.event === 'complete').length, 1);
-    assert.equal(events.at(-1).status, 'fail');
-    assert.equal(events.at(-1).exitCode, result.status);
-    assert.ok(events.some((event) => event.error?.message === 'finalization failed'));
-    assert.match(
-      result.stderr,
-      mode === 'list' ? /JSON_STREAM_UNSUPPORTED_MODE/u : /RECIPE_VALIDATION_FAILED/u,
-    );
-    assert.equal(fs.readFileSync(path.join(root, 'artifacts/finalized'), 'utf8'), 'yes');
-    assert.equal(fs.existsSync(path.join(root, 'artifacts/effect')), false);
-  });
-}
-
-test('public run JSONL reports finalizer failure once after the command effect', (t) => {
-  const { root, file } = runFixture(t);
-  const result = callPublic(root, [file, '--json-stream', '--finalize-fail'], 'run');
-  assert.notEqual(result.status, 0, result.stdout);
-  const events = result.stdout
-    .trim()
-    .split('\n')
-    .map((line) => JSON.parse(line));
-  assert.equal(events.filter((event) => event.event === 'complete').length, 1);
-  assert.equal(events.filter((event) => event.event === 'error').length, 1);
-  assert.equal(events.at(-1).status, 'fail');
-  assert.equal(result.status, events.at(-1).exitCode);
-  assert.equal(fs.readFileSync(path.join(root, 'artifacts/effect'), 'utf8'), 'checked');
-});
-
-for (const [refusal, flags, code, hint] of [
-  ['grammar', ['--plna'], 'CLI_UNKNOWN_OPTION', /--plan/u],
-  ['binding', [], 'PROJECT_NOT_FOUND', /--project/u],
-  [
-    'standalone-option',
-    ['--library-source', 'unused'],
-    'CLI_INVALID_OPTION_VALUE',
-    /--library name=path.*--project-root <path> --action-manifest <path> --artifacts-dir <path>/u,
-  ],
-] as const) {
-  test(`public run JSONL preserves ${refusal} refusal guidance before constructing a provider`, (t) => {
-    const { root, file } = runFixture(t);
-    if (refusal === 'binding') fs.unlinkSync(path.join(root, 'projects/example/project.json'));
-    const result = callPublic(root, [file, '--json-stream', ...flags], 'run');
-    assert.notEqual(result.status, 0);
-    const events = result.stdout
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line));
-    assert.equal(events.filter((event) => event.event === 'complete').length, 1);
-    const errors = events.filter((event) => event.event === 'error');
-    assert.equal(errors.length, 1);
-    assert.equal(errors[0].error.code, code);
-    assert.match(errors[0].error.userAction, hint);
-    assert.equal(events.at(-1).status, 'fail');
-    assert.equal(result.status, events.at(-1).exitCode);
-    assert.equal(fs.existsSync(path.join(root, 'artifacts/factory.json')), false);
-    assert.equal(fs.existsSync(path.join(root, 'artifacts/effect')), false);
-  });
-}
-
-test('standalone execution refuses project flags with a preview before any command', (t) => {
-  const { root, file } = runFixture(t);
-  // callPublic adds --target and --project, which no standalone mode accepts.
-  const result = callPublic(root, [file, '--project-root', root, '--plan'], 'run');
-  assert.notEqual(result.status, 0);
-  assert.equal(JSON.parse(result.stdout).error.code, 'CLI_UNKNOWN_OPTION');
-  assert.equal(fs.existsSync(path.join(root, 'artifacts/effect')), false);
-});
-
-function declaredLibraryFixture(t: TestContext) {
-  const { root, file } = runFixture(t);
-  const library = path.join(root, 'team-library');
-  fs.mkdirSync(path.join(library, 'recipes'), { recursive: true });
-  fs.copyFileSync(file, path.join(library, 'recipes/library-only.recipe.json'));
-  const projectFile = path.join(root, 'projects/example/project.json');
-  const project = JSON.parse(fs.readFileSync(projectFile, 'utf8'));
-  project.recipe.libraries = [
-    { name: 'team', source: { projectPath: 'team-library' }, owner: 'example' },
-  ];
-  fs.writeFileSync(projectFile, JSON.stringify(project));
-  return root;
-}
-
-test('public run executes a recipe found only in its declared library', (t) => {
-  const root = declaredLibraryFixture(t);
-  const result = callPublic(root, ['library-only'], 'run');
-  assert.equal(result.status, 0, result.stderr || result.stdout);
-  assert.equal(fs.readFileSync(path.join(root, 'artifacts/effect'), 'utf8'), 'checked');
-  const output = JSON.parse(result.stdout);
-  const summary = JSON.parse(fs.readFileSync(output.result.summaryPath, 'utf8'));
-  assert.ok(
-    summary.recipeLibraries.sources.some((source: { name: string }) => source.name === 'team'),
-  );
-});
-
-for (const flag of ['--list', '--describe'] as const) {
-  test(`public run ${flag} uses the declared library`, (t) => {
-    const root = declaredLibraryFixture(t);
-    const result = callPublic(root, flag === '--list' ? [flag] : ['library-only', flag], 'run');
-    assert.equal(result.status, 0, result.stderr || result.stdout);
-    assert.match(result.stdout, /library-only/u);
-    assert.equal(fs.existsSync(path.join(root, 'artifacts/effect')), false);
-  });
-}
-
-for (const mode of ['describe', 'plan', 'run', 'untrusted'] as const) {
-  test(`public project ${mode} includes the adjacent task library before declared libraries`, (t) => {
-    const root = declaredLibraryFixture(t);
-    const task = path.join(root, 'task');
-    const localRecipes = path.join(task, 'recipe-library/recipes');
-    fs.mkdirSync(localRecipes, { recursive: true });
-    const child = JSON.parse(fs.readFileSync(path.join(root, 'recipe.json'), 'utf8'));
-    child.workflow.nodes.effect.cmd = 'printf local > artifacts/effect';
-    const childName = mode === 'plan' || mode === 'describe' ? 'task-only' : 'library-only';
-    fs.writeFileSync(path.join(localRecipes, `${childName}.recipe.json`), JSON.stringify(child));
-    const file = path.join(task, 'recipe.json');
-    fs.writeFileSync(
-      file,
-      JSON.stringify({
-        $schema: 'https://farmslot.io/schemas/recipe-v1.schema.json',
-        description: 'Run a child recipe from the task library.',
-        workflow: {
-          entry: 'child',
-          nodes: {
-            child: {
-              action: 'call',
-              ref: childName,
-              intent: 'Use the task recipe before the declared recipe of the same name',
-              next: 'done',
-            },
-            done: { action: 'end', status: 'pass' },
-          },
-        },
-      }),
-    );
-    const manifestPath = path.join(root, 'projects/example/manifest.json');
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    manifest.actions.call = {
-      description: 'Run a child recipe.',
-      examples: [{ action: 'call', ref: childName, intent: 'Run the child recipe', next: 'done' }],
-    };
-    fs.writeFileSync(manifestPath, JSON.stringify(manifest));
-    const flags =
-      mode === 'plan' || mode === 'describe'
-        ? [`--${mode}`]
-        : mode === 'untrusted'
-          ? ['--source-trust', 'untrusted', '--source-kind', 'task']
-          : [];
-    const result = callPublic(root, [file, ...flags], 'run');
-    const output = JSON.parse(result.stdout);
-    if (mode === 'untrusted') {
-      assert.notEqual(result.status, 0);
-      assert.equal(output.error.code, 'RECIPE_TRUST_REQUIRED');
-      assert.ok(
-        output.error.details.blocked.some(
-          (node: { action: string; source: string }) =>
-            node.action === 'command' && node.source === 'task',
-        ),
-        JSON.stringify(output.error.details.blocked),
-      );
-      assert.equal(fs.existsSync(path.join(root, 'artifacts/effect')), false);
-      return;
-    }
-    assert.equal(result.status, 0, result.stderr || result.stdout);
-    if (mode === 'describe') {
-      assert.deepEqual(output.recipe.unresolvedRecipes, []);
-      assert.ok(output.recipe.nestedRecipes.includes(childName));
-      assert.equal(fs.existsSync(path.join(root, 'artifacts/effect')), false);
-      return;
-    }
-    assert.equal(output.status, 'pass');
-    if (mode === 'plan') {
-      assert.equal(fs.existsSync(path.join(root, 'artifacts/effect')), false);
-    } else {
-      assert.equal(fs.readFileSync(path.join(root, 'artifacts/effect'), 'utf8'), 'local');
-      const summary = JSON.parse(fs.readFileSync(output.result.summaryPath, 'utf8'));
-      const names = summary.recipeLibraries.sources.map((source: { name: string }) => source.name);
-      assert.equal(names[0], 'task-local');
-      assert.ok(names.indexOf('team') > 0);
-    }
-  });
-}
-
-test('original manifest/artifact invocation preserves the default root and result envelope', (t) => {
-  const { root, file } = runFixture(t);
-  const recipe = JSON.parse(fs.readFileSync(file, 'utf8'));
-  recipe.workflow.nodes.effect.cmd = 'pwd';
-  fs.writeFileSync(file, JSON.stringify(recipe));
-  const command = standaloneRun(root, file);
-  const result = spawnSync(process.execPath, command.args, { ...command.options, timeout: 4900 });
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stderr || result.stdout);
-  const output = JSON.parse(result.stdout);
-  assert.equal(output.status, 'ok');
-  assert.equal(output.data.status, 'pass');
-  const trace = JSON.parse(fs.readFileSync(output.data.tracePath, 'utf8'));
-  const entries = Array.isArray(trace) ? trace : trace.entries;
-  assert.equal(entries[0].output.stdout.trim(), fs.realpathSync(packageRoot));
-});
-
-for (const stream of [false, true]) {
-  test(`public run keeps one ${stream ? 'JSONL terminal' : 'JSON result'} when refusal and finalization both fail`, (t) => {
-    const { root, file } = runFixture(t);
-    const result = callPublic(
-      root,
-      [
-        file,
-        '--source-trust',
-        'untrusted',
-        '--source-kind',
-        'task',
-        '--finalize-fail',
-        ...(stream ? ['--json-stream'] : []),
-      ],
-      'run',
-    );
-    assert.notEqual(result.status, 0);
-    assert.equal(fs.existsSync(path.join(root, 'artifacts/effect')), false);
-    assert.equal(fs.readFileSync(path.join(root, 'artifacts/finalized'), 'utf8'), 'yes');
-    if (stream) {
-      const events = result.stdout
-        .trim()
-        .split('\n')
-        .map((line) => JSON.parse(line));
-      assert.equal(events.filter((event) => event.event === 'complete').length, 1);
-      assert.equal(events.at(-1).status, 'fail');
-      assert.equal(events.at(-1).exitCode, result.status);
-      assert.equal(events.filter((event) => event.event === 'error').length, 1);
-      assert.match(result.stderr, /RECIPE_TRUST_REQUIRED/u);
-      assert.ok(events.some((event) => event.error?.message === 'finalization failed'));
-    } else {
-      const output = JSON.parse(result.stdout);
-      assert.equal(output.status, 'error');
-      assert.match(output.error.message, /finalization failed/u);
-      assert.match(result.stderr, /RECIPE_TRUST_REQUIRED/u);
-    }
-  });
-}
-
-for (const operation of ['status', 'launch', 'reload', 'stop', 'logs'] as const) {
-  test(`public recipe ${operation} uses the bound provider and finalizes it`, (t) => {
-    const root = callFixture(t);
-    const file = path.join(root, 'projects/example/provider.mjs');
-    const logFile = path.join(root, 'runtime.log');
-    fs.writeFileSync(logFile, 'runtime ready\n');
-    fs.writeFileSync(
-      file,
-      fs
-        .readFileSync(file, 'utf8')
-        .replace("['call','run']", "['call','run','launch']")
-        .replace('headless: true', 'headless: false')
-        .replace(
-          'runtime: {',
-          `commandOptions: {
-          status: {checkoutView: target => ({json:{source:'project',target},text:'project readiness'})},
-          stop: {companions: async () => [{label:'owned companion', pid:12345}]}
-        }, runtime: {`,
-        )
-        .replace(
-          'logSources: () => []',
-          `logSources: () => [{label:'runtime', path:${JSON.stringify(logFile)}}]`,
-        )
-        .replace(
-          'devServer: {}',
-          `devServer: {stop: () => ({kind:'stopped', status:0, summary:'owned server stopped', signalled:0})}`,
-        )
-        .replace(
-          'launch: async () => 0',
-          `
-        launch: async ({options, target, adapter}) => {
-          console.log(JSON.stringify({command:'launch', target, adapter, verify:options.verify, sandbox:options.sandbox}));
-          return 0;
-        },
-        reload: async target => { console.log(JSON.stringify({command:'reload', target})); return 0; }
-      `,
-        ),
-    );
-    const result = callPublic(
-      root,
-      operation === 'launch' ? ['--verify', '--sandbox'] : operation === 'logs' ? ['--full'] : [],
-      operation,
-    );
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    const output = JSON.parse(result.stdout);
-    assert.equal(output.command, operation);
-    assert.equal(output.target, root);
-    assert.equal(fs.readFileSync(path.join(root, 'artifacts/hooks.log'), 'utf8'), 'finalize\n');
-    if (operation === 'launch') {
-      assert.equal(output.verify, true);
-      assert.equal(output.sandbox, true);
-    }
-    if (operation === 'logs') assert.equal(output.logFile, logFile);
-    if (operation === 'status') assert.deepEqual(output.view, { source: 'project', target: root });
-    if (operation === 'stop') assert.equal(output.signalled, 1);
-  });
-}
-
-test('public launch rejects a provider flag typo before construction', (t) => {
-  const root = callFixture(t);
-  const result = callPublic(root, ['--verfiy'], 'launch');
-  assert.notEqual(result.status, 0);
-  assert.equal(JSON.parse(result.stdout).error.code, 'CLI_UNKNOWN_OPTION');
-  assert.equal(fs.existsSync(path.join(root, 'artifacts/factory.json')), false);
-});
-
-for (const [label, flags, expected] of [
-  ['omitted lines', [], 'compact'],
-  ['explicit events', ['--events', '7'], 'compact'],
-  ['explicit lines', ['--lines', '1'], 'raw'],
-  ['JSON inspection', ['--json'], 'metadata'],
-  ['raw/event conflict', ['--events', '2', '--lines', '1'], 'refusal'],
-  ['owned window JSON', ['--window', '--json'], 'window'],
-] as const) {
-  test(`public log grammar preserves ${label}`, (t) => {
-    const root = callFixture(t);
-    const file = path.join(root, 'projects/example/provider.mjs');
-    const logFile = path.join(root, 'runtime.log');
-    const marker = path.join(root, 'artifacts/log-view.json');
-    fs.writeFileSync(logFile, 'older line\nnewest line\n');
-    fs.writeFileSync(
-      file,
-      fs
-        .readFileSync(file, 'utf8')
-        .replace(
-          'runtime: {',
-          `commandOptions: { logs: {
-        compact: async request => { fs.writeFileSync(${JSON.stringify(marker)}, JSON.stringify(request)); return 0; },
-        window: async request => ({ window: 'owned', logFile: request.logFile, exitCode: 0 })
-      } }, runtime: {`,
-        )
-        .replace(
-          'logSources: () => []',
-          `logSources: () => [{label:'runtime',path:${JSON.stringify(logFile)}}]`,
-        ),
-    );
-    const command = publicCall(root, [...flags], 'logs');
-    command.args.splice(command.args.indexOf('--json'), 1);
-    command.args[command.args.indexOf('-e') + 1] =
-      `Object.defineProperty(process.stdout, 'isTTY', {value:true});\n${driver}`;
-    const result = spawnSync(process.execPath, command.args, { ...command.options, timeout: 4900 });
-    assert.ifError(result.error);
-    assert.equal(result.status, expected === 'refusal' ? 1 : 0, result.stdout + result.stderr);
-    assert.equal(fs.existsSync(marker), expected === 'compact');
-    if (expected === 'compact') {
-      const request = JSON.parse(fs.readFileSync(marker, 'utf8'));
-      assert.equal(request.logFile, logFile);
-      assert.equal(
-        request.events,
-        label === 'explicit events' ? '7' : (process.env.RECIPE_LOG_EVENTS ?? '20'),
-      );
-    }
-    if (expected === 'raw') {
-      assert.match(result.stdout, /newest line/);
-      assert.doesNotMatch(result.stdout, /older line/);
-    }
-    if (expected === 'metadata') assert.equal(JSON.parse(result.stdout).logFile, logFile);
-    if (expected === 'window') assert.equal(JSON.parse(result.stdout).window, 'owned');
-  });
-}
-
-test('public logs without a compact hook defaults to 20 bounded raw lines', (t) => {
-  const root = callFixture(t);
-  const file = path.join(root, 'projects/example/provider.mjs');
-  const logFile = path.join(root, 'runtime.log');
-  fs.writeFileSync(
-    logFile,
-    Array.from({ length: 30 }, (_, index) => `line-${index + 1}`).join('\n') + '\n',
-  );
-  fs.writeFileSync(
-    file,
-    fs
-      .readFileSync(file, 'utf8')
-      .replace(
-        'logSources: () => []',
-        `logSources: () => [{label:'runtime',path:${JSON.stringify(logFile)}}]`,
-      ),
-  );
-  const command = publicCall(root, [], 'logs');
-  command.args.splice(command.args.indexOf('--json'), 1);
-  command.args[command.args.indexOf('-e') + 1] =
-    `Object.defineProperty(process.stdout, 'isTTY', {value:true});\n${driver}`;
-  const result = spawnSync(process.execPath, command.args, { ...command.options, timeout: 4900 });
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(
-    result.stdout.trim().split('\n'),
-    Array.from({ length: 20 }, (_, index) => `line-${index + 11}`),
-  );
-});
-
-test('public checkout commands forward an explicit recording opt-out reason', (t) => {
-  const root = callFixture(t);
-  const result = callPublic(root, [
-    'command',
-    'cmd=printf inspected',
-    '--record-video=off',
-    '--recording-reason',
-    'performance baseline',
-  ]);
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  const options = JSON.parse(fs.readFileSync(path.join(root, 'artifacts/factory.json'), 'utf8'));
-  assert.equal(options.recordVideo, false);
-  assert.equal(options.recordingReason, 'performance baseline');
-});
 
 test('hosted JSON task watches stream while one-shot commands keep deferred final output', async () => {
   const watch = await projectRecipeHostOptions('status', undefined, { json: true, watch: true });

@@ -22,7 +22,13 @@ import { compactEventDiagnostics } from './diagnostics.js';
 import { eventCount, retainEvent } from './event-window.js';
 import { persistRecord } from './journal.js';
 import { hydrateRecord } from './journal-replay.js';
-import type { ManagerState, SessionRecord, StoredCommand } from './types.js';
+import {
+  type ManagerState,
+  markClosed,
+  markFailed,
+  type SessionRecord,
+  type StoredCommand,
+} from './types.js';
 
 function markSessionContextTooLarge(record: SessionRecord, detail: string): void {
   record.info.errorCode = CONTEXT_TOO_LARGE_ERROR_CODE;
@@ -172,7 +178,8 @@ function applySessionClosed(
         : event.data?.processStopReason === 'process-missing'
           ? 'process-missing'
           : 'process-exit';
-  record.info.state = event.status === 'failed' ? 'failed' : 'closed';
+  if (event.status === 'failed') markFailed(record.info);
+  else markClosed(record.info);
   delete record.info.turnStartedAt;
   if (event.status === 'failed') {
     const closedError = typeof event.data?.error === 'string' ? event.data.error : event.text;

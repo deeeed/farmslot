@@ -1134,6 +1134,7 @@ test('a non-blind pi launch keeps the pool launcher and operator Pi home, with n
     await import('../runners/launch-command.js');
   const { makeVars } = await import('../runners/test-fixtures.js');
   const launcher = '/Users/operator/.npm-global/bin/farmslot-pi-anthropic';
+  const checkout = fileURLToPath(new URL('../../../..', import.meta.url)).replace(/\/$/u, '');
   const vars = makeVars({ remoteRepo: '/work/product', piPath: launcher });
   const model = 'localsparks/GLM-fixture-s1234';
   const blind = { blindTrialBoundary: { capsule: '/work/capsule', baseSha: 'a'.repeat(40) } };
@@ -1143,8 +1144,13 @@ test('a non-blind pi launch keeps the pool launcher and operator Pi home, with n
   };
   for (const [stage, command] of Object.entries(commands)) {
     assert.ok(command.includes(launcher), stage);
-    // Pi resolves its default operator home; nothing selects or denies another.
-    assert.doesNotMatch(command, /PI_CODING_AGENT_DIR|pi-agent|sandbox-exec|blind/u, stage);
+    // Pi resolves its default operator home; nothing selects or denies another. The command also
+    // names scripts in this checkout, whose own path may say "blind" (a branch's worktree).
+    assert.doesNotMatch(
+      command.replaceAll(checkout, '<checkout>'),
+      /PI_CODING_AGENT_DIR|pi-agent|sandbox-exec|blind/u,
+      stage,
+    );
   }
   // Only the blind launch selects the trial's home.
   assert.match(

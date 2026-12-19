@@ -20,7 +20,9 @@ test('cross-volume archival preserves bytes, modes, symlinks and interrupted mov
   const source = path.join(root, 'task');
   await fs.mkdir(archive);
   await fs.mkdir(source);
-  await fs.writeFile(path.join(source, 'script'), 'worker evidence', { mode: 0o755 });
+  await fs.writeFile(path.join(source, 'script'), 'worker evidence');
+  // writeFile's mode is cut by the caller's umask (077 in a worker shell); chmod is not.
+  await fs.chmod(path.join(source, 'script'), 0o755);
   await fs.symlink('script', path.join(source, 'link'));
   const rename = fs.rename;
   const copy = fs.cp;

@@ -27,6 +27,18 @@ export function isEndedState(state: NativeSessionInfo['state']): boolean {
   return state === 'closed' || state === 'failed';
 }
 
+/** The one way a session becomes `closed`, so `closedAt` is when it did. Closing again keeps it. */
+export function markClosed(info: NativeSessionInfo): void {
+  if (info.state === 'closed') return;
+  info.state = 'closed';
+  info.closedAt = new Date().toISOString();
+}
+
+export function markFailed(info: NativeSessionInfo): void {
+  info.state = 'failed';
+  delete info.closedAt;
+}
+
 export function isSettledState(info: NativeSessionInfo, pendingCount: number): boolean {
   return isEndedState(info.state) && info.processStopped === true && pendingCount === 0;
 }
@@ -126,6 +138,8 @@ export interface SessionRecord {
   adapter?: NativeAdapterSession;
   startup?: Promise<NativeAdapterSession>;
   startupAbort?: AbortController;
+  /** Closed after it had ended, so a start still reporting its failure does not undo that. */
+  closedAfterEnd?: boolean;
   /** True when the last persisted record was stopped cleanly with its host. */
   gracefulHostStop?: boolean;
   /** An uncertain initial journal write cannot become a successful retry in this host. */

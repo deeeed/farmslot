@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -90,7 +91,9 @@ function fixtureStore(t: TestContext) {
     environment: { CODEX_LB_API_KEY: FAKE_KEY, PATH: '/usr/bin' },
   };
   const live = path.join(root, 'run-live.json');
-  writeFileSync(live, `${JSON.stringify(run, null, 2)}\n`, { mode: 0o640 });
+  writeFileSync(live, `${JSON.stringify(run, null, 2)}\n`);
+  // writeFileSync's mode is cut by the caller's umask (077 in a worker shell); chmod is not.
+  chmodSync(live, 0o640);
   const archived = path.join(root, 'archive/run-old.json');
   writeFileSync(archived, JSON.stringify({ ...run, id: 'run-old' }));
   const journal = path.join(root, 'run-live.decisions.jsonl');

@@ -9,7 +9,7 @@ import { after, mock, test } from 'node:test';
 import { DEFAULT_PRESSURE_STALE_AFTER_MS, type FleetStatus, Methods } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
-import { withWatcherClock } from '../core/watch-clock.test-support.js';
+import { drainNativeWatch, withWatcherClock } from '../core/watch-clock.test-support.js';
 
 const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'slot-binding-resources-')));
 process.env.NODE_TEST_CONTEXT = '1';
@@ -82,6 +82,7 @@ test('project catalog writes notify capabilities and retire the owning project v
     await watcher.ready;
     return watcher;
   });
+  await drainNativeWatch(t, directory);
   await fs.writeFile(file, JSON.stringify({ name: project, default_branch: 'after' }));
   const deadline = Date.now() + 3000;
   while (resourceRevisions.revision(key) === before) {
@@ -408,6 +409,7 @@ test(
       await watcher.ready;
       return watcher;
     });
+    await drainNativeWatch(t, process.env.FARMSLOT_POOL_DIR!);
     await fs.unlink(pool);
     const deadline = Date.now() + 4500;
     while (resourceRevisions.revision(detail) === before) {
@@ -591,6 +593,7 @@ test(
       await watcher.ready;
       return watcher;
     });
+    await drainNativeWatch(t, path.dirname(state.statusFile));
     t.diagnostic('Both filesystem watchers are ready');
     let receiver: ((fleet: FleetStatus) => void) | undefined;
     onStateChange((fleet) => receiver?.(fleet));
