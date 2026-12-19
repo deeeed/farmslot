@@ -4,12 +4,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { GestureResponderEvent } from 'react-native';
 
 import {
-  currentSessionSearchKeys,
   Methods,
   type NativeSessionInfo,
   type NativeSessionSearchResult,
   SESSION_GROUP_FIELD,
   SESSION_SEARCH_FIELD,
+  sessionSearchRequest,
   type TmuxWorkerRef,
   type TmuxWorkerSummary,
 } from '@farmslot/protocol';
@@ -124,23 +124,22 @@ function useWorkersScrollControls(
 /** ADR-079 section 3: inline `native.session.search` on the Sessions tab. */
 const IDLE: NativeSessionSearchState = { answer: null, failure: null };
 
-function useNativeSessionSearch(query: string): NativeSessionSearchState {
+function useNativeSessionSearch(request: string): NativeSessionSearchState {
   const client = useConnectionStore((state) => state.client);
   const [state, setState] = useState<NativeSessionSearchState>(IDLE);
-  const trimmed = query.trim();
   useEffect(() => {
     setState(IDLE);
-    if (!trimmed || !client) return undefined;
+    if (!request || !client) return undefined;
     return scheduleNativeSessionSearch(
-      trimmed,
-      (text) =>
+      request,
+      (query) =>
         client.request<NativeSessionSearchResult>(Methods.NATIVE_SESSION_SEARCH, {
-          query: text,
+          query,
           limit: 100,
         }),
       setState,
     );
-  }, [client, trimmed]);
+  }, [client, request]);
   return state;
 }
 
@@ -153,7 +152,8 @@ export function useWorkersScreenController() {
   const [showClosedNative, setShowClosedNative] = useState(false);
   const [sessionGroup, setSessionGroup] = useViewChoice(SESSION_GROUP_FIELD);
   const [sessionQuery, setSessionQuery] = useViewChoice(SESSION_SEARCH_FIELD, 'replace');
-  const search = useNativeSessionSearch(sessionQuery);
+  const searchRequest = sessionSearchRequest(sessionQuery, showClosedNative);
+  const search = useNativeSessionSearch(searchRequest);
   const [expandedSessions, setExpandedSessions] = useState<Set<string>>(() => new Set());
 
   const observations = useWorkersObservations({ focused, transportFilter });
@@ -167,7 +167,7 @@ export function useWorkersScreenController() {
     showClosedNative,
     sessionGroup,
     sessionQuery,
-    searchHits: currentSessionSearchKeys(search.answer, sessionQuery),
+    searchAnswer: search.answer,
     transportFilter,
     watchItems: watchlist.watchItems,
     workerFilter,
@@ -243,7 +243,7 @@ export function useWorkersScreenController() {
     refreshing: observations.refreshing,
     removeWatchedEntry: watchlist.removeWatchedEntry,
     removeWatchedOrchestratorItem,
-    searchError: search.failure?.query === sessionQuery.trim() ? search.failure.message : '',
+    searchError: search.failure?.request === searchRequest ? search.failure.message : '',
     sessionGroup,
     sessionQuery,
     setSessionGroup,

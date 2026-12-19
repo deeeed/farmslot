@@ -66,6 +66,7 @@ function save(
   fields: {
     title?: string;
     parent?: number;
+    lane?: string;
     snippet?: string;
     links?: Partial<NativeSessionWorkLinks>;
     state?: NativeSessionSearchState;
@@ -77,8 +78,13 @@ function save(
     sessionId: uuid(n),
     executionNodeId: fields.node ?? 'local',
     ownerPrincipalId: owner,
-    ...(fields.parent
-      ? { hierarchy: { parentSessionId: uuid(fields.parent), laneLabel: 'review lane' } }
+    ...(fields.parent || fields.lane
+      ? {
+          hierarchy: {
+            parentSessionId: uuid(fields.parent ?? 99),
+            laneLabel: fields.lane ?? 'review lane',
+          },
+        }
       : {}),
     workLinks: { ...emptyNativeSessionWorkLinks(), ...fields.links },
     dismissedAutoLinks: [],
@@ -149,8 +155,16 @@ after(() => {
 test('free text and qualifiers match the same sessions with FTS5 and with the LIKE fallback', () => {
   const { store } = links.sessionLinks();
   const cases: Array<[string, number[], string[]]> = [
-    ['flaky', [1], ['openingPrompt']],
-    ['co-pilot plan', [1], ['title', 'openingPrompt']],
+    // Opening prompts are searched only through prompt:, never by default free text.
+    ['flaky', [], []],
+    ['co-pilot plan', [1], ['title']],
+    ['prompt:flaky', [1], ['prompt']],
+    ['prompt:"fix flaky"', [1], ['prompt']],
+    ['prompt:"flaky missing"', [], []],
+    ['prompt:co-pilot', [], []],
+    ['planning prompt:checkout', [1], ['title', 'prompt']],
+    ['planning prompt:lane', [], []],
+    ['checkout prompt:flaky', [], []],
     ['3027', [1], ['link']],
     ['repo:deeeed/farmslot', [1], ['repo']],
     ['pr:3027', [1], ['pr']],
@@ -179,6 +193,38 @@ test('free text and qualifiers match the same sessions with FTS5 and with the LI
       assert.deepEqual(ids(result.hits), expected, `${query} fts=${index.ftsEnabled}`);
       if (expected.length) assert.deepEqual(result.hits[0]?.matchReasons, reasons, query);
     }
+    index.close();
+  }
+});
+
+test('title then lane matches rank before other fields, and the limit keeps them, on both engines', () => {
+  const branch = (name: string) => ({ links: { branch: name } });
+  // Later rows are newer, so recency alone would put the branch and prompt rows first.
+  save(20, 'alice', { title: 'Lead' });
+  save(21, 'alice', { title: 'lead-review' });
+  save(22, 'alice', { title: 'farm lead notes' });
+  save(23, 'alice', { title: 'worker', lane: 'lead lane' });
+  for (const n of [24, 25, 26])
+    save(n, 'alice', { title: `adr08${n}`, ...branch(`lead/lead/${n}`) });
+  for (const n of [27, 28]) save(n, 'alice', { title: `audiolab-${n}`, snippet: 'ask the lead' });
+  save(29, 'alice', { title: 'lead', state: 'closed' });
+  const { store } = links.sessionLinks();
+  for (const fts of [true, false]) {
+    const { index } = SessionLinksIndex.open(path.join(dir, `rank-${fts}.sqlite`), { fts });
+    index.rebuild(store.all());
+    const run = (query: string, limit: number) => {
+      const parsed = normalizeNativeSessionSearchParams({ query, limit });
+      assert.ok(parsed.ok);
+      return ids(searchSessionLinks(index, [{ owner: 'alice' }], parsed.value).hits);
+    };
+    const ranked = run('lead', 100);
+    assert.deepEqual(ranked.slice(0, 2).sort(), [20, 29], `exact titles fts=${fts}`);
+    assert.deepEqual(ranked.slice(2, 5), [21, 22, 23], `prefix, title, lane fts=${fts}`);
+    assert.deepEqual(ranked.slice(5).sort(), [24, 25, 26], `branch only fts=${fts}`);
+    assert.deepEqual(run('lead', 5).length, 5);
+    assert.ok(run('lead', 5).every((n) => [20, 21, 22, 23, 29].includes(n)));
+    assert.deepEqual(run('lead state:closed', 100), [29]);
+    assert.deepEqual(run('prompt:lead', 100), [28, 27]);
     index.close();
   }
 });
@@ -220,7 +266,7 @@ test('state: reads the bucket recorded from routed results, never a host', () =>
 
 test('ADR-051: results are scoped to the caller before ranking and the limit', async () => {
   // Mallory's three sessions rank above Alice's on every term; Alice still gets only her own.
-  const mine = await search(alice, 'flaky co-pilot', 1);
+  const mine = await search(alice, 'prompt:flaky co-pilot', 1);
   assert.deepEqual(ids(mine.hits), [1]);
   assert.equal(mine.truncated, false);
   for (const query of ['repo:deeeed/farmslot', 'ticket:MM-7', 'run:run-abc', 'parent:00000001'])
@@ -277,11 +323,11 @@ test('200-session searches, state: included, are sub-second and never touch a .j
   links.setSessionLinksDirForTests(dir);
   try {
     const queries = [
-      'flaky checkout',
+      'prompt:"flaky checkout"',
       'pr:4011',
       'repo:deeeed/farmslot session',
-      'state:active flaky',
-      'state:closed checkout',
+      'state:active session',
+      'state:closed prompt:checkout',
     ];
     for (const query of queries) {
       const result = await search(alice, query, 100);

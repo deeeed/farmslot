@@ -5,7 +5,11 @@ import type { NativeSessionInfo } from './native-session.js';
 export type NativeSessionSearchState = 'active' | 'closed';
 
 export interface NativeSessionSearchParams {
-  /** Free text plus `repo:` `pr:` `ticket:` `branch:` `run:` `artifact:` `parent:` `state:`. */
+  /**
+   * Free text plus `repo:` `pr:` `ticket:` `branch:` `run:` `artifact:` `parent:` `prompt:`
+   * `state:`. Free text matches title, lane label, branch, and link labels; only `prompt:` reads
+   * the opening prompt. Title and lane-label matches come first.
+   */
   query: string;
   /** Omitted searches every node the caller owns sessions on. */
   executionNodeId?: string;
@@ -16,7 +20,6 @@ export interface NativeSessionSearchParams {
 export type NativeSessionSearchMatchReason =
   | 'title'
   | 'laneLabel'
-  | 'openingPrompt'
   | 'branch'
   | 'link'
   | 'text'
@@ -57,6 +60,7 @@ export const NATIVE_SESSION_SEARCH_QUALIFIERS = [
   'run',
   'artifact',
   'parent',
+  'prompt',
   'state',
 ] as const;
 export type NativeSessionSearchQualifier = (typeof NATIVE_SESSION_SEARCH_QUALIFIERS)[number];
@@ -78,6 +82,8 @@ export interface NativeSessionSearchQuery {
   artifact?: string;
   /** Lowercase session id or id prefix (at least 4 characters). */
   parent?: string;
+  /** Words that must all appear in the opening-prompt snippet. */
+  prompt?: string;
   state?: NativeSessionSearchState;
 }
 
@@ -139,6 +145,9 @@ function qualifier(
   } else if (key === 'parent') {
     if (!PARENT_RE.test(value.toLowerCase())) return 'parent: must be a session id or id prefix';
     query.parent = value.toLowerCase();
+  } else if (key === 'prompt') {
+    if (!/[\p{L}\p{N}]/u.test(value)) return 'prompt: needs a word';
+    query.prompt = value;
   } else if (key === 'state') {
     if (value !== 'active' && value !== 'closed') return 'state: must be active or closed';
     query.state = value;

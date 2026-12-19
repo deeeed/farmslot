@@ -37,10 +37,10 @@ const LINK_TABLES = {
   runs: 'session_runs',
   drops: 'session_drops',
 } as const;
+/** Default free text reads metadata only; the opening prompt is opt-in through `prompt:`. */
 const TEXT_FIELDS = [
   ['title', 'title'],
   ['lane_label', 'laneLabel'],
-  ['opening_prompt_snippet', 'openingPrompt'],
   ['branch', 'branch'],
 ] as const;
 const like = (value: string) => value.replace(/[\\%_]/g, (char) => `\\${char}`);
@@ -87,11 +87,26 @@ function addQualifiers(clauses: Clauses, { query }: NormalizedNativeSessionSearc
   if (query.state) clauses.add('m.state = :state', { state: query.state });
 }
 
-/** Free text: FTS5 prefix terms, or the same fields scanned with LIKE on SQLite without FTS5. */
-function addText(clauses: Clauses, tokens: readonly string[], fts: boolean): void {
-  if (!tokens.length) return;
+const words = (texts: readonly string[]) => texts.filter((token) => /[\p{L}\p{N}]/u.test(token));
+const promptWords = (query: NormalizedNativeSessionSearch['query']) =>
+  words(query.prompt?.split(/\s+/) ?? []);
+
+const ftsTerms = (columns: string, tokens: readonly string[]) =>
+  `({${columns}} : (${tokens.map((token) => `"${token.replaceAll('"', '""')}"*`).join(' ')}))`;
+
+/** FTS5 prefix terms, or the same fields scanned with LIKE on SQLite without FTS5. */
+function addText(
+  clauses: Clauses,
+  tokens: readonly string[],
+  prompt: readonly string[],
+  fts: boolean,
+): void {
+  if (!tokens.length && !prompt.length) return;
   if (fts) {
-    const match = tokens.map((token) => `"${token.replaceAll('"', '""')}"*`).join(' ');
+    const match = [
+      ...(tokens.length ? [ftsTerms('title lane_label branch link_labels', tokens)] : []),
+      ...(prompt.length ? [ftsTerms('opening_prompt_snippet', prompt)] : []),
+    ].join(' AND ');
     clauses.add('sessions_fts MATCH :match', { match });
     return;
   }
@@ -102,6 +117,38 @@ function addText(clauses: Clauses, tokens: readonly string[], fts: boolean): voi
     );
     clauses.add(`(${[...field, ...links].join(' OR ')})`, { [`t${i}`]: `%${like(token)}%` });
   });
+  prompt.forEach((token, i) =>
+    clauses.add(`m.opening_prompt_snippet LIKE :p${i} ESCAPE '\\'`, {
+      [`p${i}`]: `%${like(token)}%`,
+    }),
+  );
+}
+
+/**
+ * Relevance tiers ahead of FTS rank and recency, the same on both engines: exact title, title
+ * prefix, title, title plus lane label, then any other field. Clients order by the same tiers in
+ * `session-search-view.ts`.
+ */
+function tierOrder(tokens: readonly string[]): {
+  sql: string;
+  params: Record<string, SQLInputValue>;
+} {
+  if (!tokens.length) return { sql: '', params: {} };
+  const phrase = like(tokens.join(' '));
+  const every = (value: string) =>
+    tokens.map((_, i) => `${value} LIKE :r${i} ESCAPE '\\'`).join(' AND ');
+  return {
+    sql: `CASE WHEN trim(m.title) LIKE :exact ESCAPE '\\' THEN 0
+        WHEN trim(m.title) LIKE :prefix ESCAPE '\\' THEN 1
+        WHEN ${every('m.title')} THEN 2
+        WHEN ${every("coalesce(m.title, '') || ' ' || coalesce(m.lane_label, '')")} THEN 3
+        ELSE 4 END, `,
+    params: {
+      exact: phrase,
+      prefix: `${phrase}%`,
+      ...Object.fromEntries(tokens.map((token, i) => [`r${i}`, `%${like(token)}%`])),
+    },
+  };
 }
 
 function reasons(
@@ -124,6 +171,7 @@ function reasons(
     'run',
     'artifact',
     'parent',
+    'prompt',
     'state',
   ] as const)
     if (query[key] !== undefined) found.push(key);
@@ -142,8 +190,10 @@ export function searchSessionLinks(
   scopes: readonly SessionSearchScope[],
   search: NormalizedNativeSessionSearch,
 ): Omit<NativeSessionSearchResult, 'elapsedMs'> {
-  const tokens = search.query.text.filter((token) => /[\p{L}\p{N}]/u.test(token));
-  const fts = index.ftsEnabled && tokens.length > 0;
+  const tokens = words(search.query.text);
+  const prompt = promptWords(search.query);
+  const fts = index.ftsEnabled && tokens.length + prompt.length > 0;
+  const tier = tierOrder(tokens);
   const clauses = new Clauses();
   clauses.add(
     `EXISTS (SELECT 1 FROM json_each(:scope) s
@@ -151,7 +201,7 @@ export function searchSessionLinks(
         AND coalesce(json_extract(s.value, '$[0]'), m.execution_node_id) = m.execution_node_id)`,
     { scope: JSON.stringify(scopes.map((scope) => [scope.executionNodeId ?? null, scope.owner])) },
   );
-  addText(clauses, tokens, index.ftsEnabled);
+  addText(clauses, tokens, prompt, index.ftsEnabled);
   addQualifiers(clauses, search);
   const keys = Object.entries(LINK_TABLES).map(
     ([kind, table]) =>
@@ -159,12 +209,12 @@ export function searchSessionLinks(
   );
   const rows = index.select(
     `SELECT m.execution_node_id, m.session_id, m.title, m.lane_label, m.parent_session_id,
-        m.project, m.repo, m.branch, m.opening_prompt_snippet, m.state, m.updated_at, ${keys.join(', ')}
+        m.project, m.repo, m.branch, m.state, m.updated_at, ${keys.join(', ')}
       FROM sessions_meta m ${fts ? 'JOIN sessions_fts f ON f.rowid = m.id' : ''}
       WHERE ${clauses.where.join(' AND ')}
-      ORDER BY ${fts ? 'f.rank, ' : ''}m.updated_at DESC, m.id
+      ORDER BY ${tier.sql}${fts ? 'f.rank, ' : ''}m.updated_at DESC, m.id
       LIMIT :limit`,
-    { ...clauses.params, limit: search.limit + 1 },
+    { ...clauses.params, ...tier.params, limit: search.limit + 1 },
   );
   const hits = rows.slice(0, search.limit).map((row): NativeSessionSearchHit => {
     const executionNodeId = String(row.execution_node_id);

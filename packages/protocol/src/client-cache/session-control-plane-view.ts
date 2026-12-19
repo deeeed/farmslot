@@ -1,5 +1,5 @@
 // ADR-079 section 4: one pure, deterministic session tree and rollup model for every surface.
-import type { NativeSessionInfo, NativeSessionSummary } from '../rpc/native-session.js';
+import type { NativeSessionSummary } from '../rpc/native-session.js';
 import {
   nativeSessionPrKey,
   nativeSessionTicketKey,
@@ -9,7 +9,6 @@ import {
 } from '../rpc/native-session-links.js';
 import {
   type NativeSessionSearchQuery,
-  type NativeSessionSearchResult,
   parseNativeSessionSearchQuery,
 } from '../rpc/native-session-search.js';
 import { viewChoiceField, viewTextField } from '../surfaces/view-state.js';
@@ -155,6 +154,21 @@ function placeSession(
   return { promotedFrom: declared };
 }
 
+/** Lists each subtree where its best-ranked session would sit, so no parent buries a match. */
+function orderByBestMatch<T extends SessionControlPlaneSession>(
+  nodes: SessionTreeNode<T>[],
+  position: ReadonlyMap<string, number>,
+): number {
+  const best = new Map(
+    nodes.map((node) => [
+      node,
+      Math.min(position.get(node.key) ?? Infinity, orderByBestMatch(node.children, position)),
+    ]),
+  );
+  nodes.sort((a, b) => (best.get(a) ?? Infinity) - (best.get(b) ?? Infinity));
+  return Math.min(Infinity, ...best.values());
+}
+
 function buildTree<T extends SessionControlPlaneSession>(
   sorted: readonly T[],
 ): SessionTreeNode<T>[] {
@@ -225,6 +239,7 @@ const UNGROUPED: Readonly<Record<'project' | 'work', string>> = {
 function bucketed<T extends SessionControlPlaneSession>(
   sorted: readonly T[],
   mode: 'project' | 'work',
+  ranked: boolean,
 ): SessionControlPlaneGroup<T>[] {
   const pick = mode === 'project' ? repoGroup : workGroup;
   const groups = new Map<string, { label: string; sessions: T[] }>();
@@ -234,32 +249,40 @@ function bucketed<T extends SessionControlPlaneSession>(
     group.sessions.push(session);
     groups.set(key, group);
   }
-  // Named groups sort by key; the ungrouped bucket always comes last.
-  return [...groups.entries()]
-    .sort(([a], [b]) => (a === '' ? 1 : b === '' ? -1 : a < b ? -1 : a > b ? 1 : 0))
-    .map(([key, group]) => {
-      const nodes = group.sessions.map(leaf);
-      return {
-        key: key || 'none',
-        label: group.label,
-        nodes,
-        rollup: sumRollups(nodes.map((node) => node.rollup)),
-      };
-    });
+  const entries = [...groups.entries()];
+  // Ranked groups keep the order of their best match. Otherwise named groups sort by key and the
+  // ungrouped bucket comes last.
+  if (!ranked)
+    entries.sort(([a], [b]) => (a === '' ? 1 : b === '' ? -1 : a < b ? -1 : a > b ? 1 : 0));
+  return entries.map(([key, group]) => {
+    const nodes = group.sessions.map(leaf);
+    return {
+      key: key || 'none',
+      label: group.label,
+      nodes,
+      rollup: sumRollups(nodes.map((node) => node.rollup)),
+    };
+  });
 }
 
-/** Same sessions in any input order produce the same view. Duplicate keys keep the first in order. */
+/**
+ * Same sessions in any input order produce the same view. `ranked` sessions are search results,
+ * best match first, and keep that order instead. Duplicate keys keep the first in order.
+ */
 export function buildSessionControlPlaneView<T extends SessionControlPlaneSession>(
   sessions: readonly T[],
   mode: SessionGroupMode = DEFAULT_SESSION_GROUP,
+  ranked = false,
 ): SessionControlPlaneView<T> {
   const unique = new Map<string, T>();
-  for (const session of [...sessions].sort(compareSessions))
+  for (const session of ranked ? sessions : [...sessions].sort(compareSessions))
     if (!unique.has(keyOf(session))) unique.set(keyOf(session), session);
   const sorted = [...unique.values()];
   const label = SESSION_GROUP_LABELS[mode];
-  if (mode === 'project' || mode === 'work') return { mode, label, groups: bucketed(sorted, mode) };
+  if (mode === 'project' || mode === 'work')
+    return { mode, label, groups: bucketed(sorted, mode, ranked) };
   const nodes = mode === 'flat' ? sorted.map(leaf) : buildTree(sorted);
+  if (ranked) orderByBestMatch(nodes, new Map(sorted.map((session, i) => [keyOf(session), i])));
   return {
     mode,
     label,
@@ -267,97 +290,7 @@ export function buildSessionControlPlaneView<T extends SessionControlPlaneSessio
   };
 }
 
-// ADR-079 section 3: one session search filter and one work-link model, shared by every client so
-// the same `sessionQuery` and the same links behave identically in Command Center and Companion.
-
-export type SessionSearchCandidate = Pick<NativeSessionInfo, 'id' | 'executionNodeId'> &
-  Partial<
-    Pick<
-      NativeSessionInfo,
-      'name' | 'cwd' | 'runner' | 'model' | 'observedModel' | 'state' | 'hierarchy' | 'workLinks'
-    >
-  >;
-
-/** Fields a typed query matches locally, before or without a `native.session.search` answer. */
-export function sessionSearchText(session: SessionSearchCandidate): string {
-  const links = session.workLinks;
-  return [
-    // Transport aliases, so `farmslot chat` or `native` finds ordinary chat rows.
-    'farmslot chat native',
-    session.name,
-    session.id,
-    session.executionNodeId,
-    session.runner,
-    session.model,
-    session.observedModel,
-    session.cwd,
-    session.state,
-    session.hierarchy?.laneLabel,
-    links?.repo,
-    links?.branch,
-    ...(links?.prs.map((pr) => `${pr.repo}#${pr.number}`) ?? []),
-    ...(links?.tickets.map((ticket) => ticket.key) ?? []),
-  ]
-    .filter(Boolean)
-    .join(' ')
-    .toLowerCase();
-}
-
-/** A `native.session.search` answer, tied to the exact trimmed query that produced it. */
-export interface SessionSearchAnswer {
-  query: string;
-  keys: ReadonlySet<string>;
-}
-
-export function sessionSearchAnswer(
-  query: string,
-  result: Pick<NativeSessionSearchResult, 'hits'>,
-): SessionSearchAnswer {
-  return {
-    query: query.trim(),
-    keys: new Set(
-      result.hits.map((hit) => sessionControlPlaneKey(hit.executionNodeId, hit.sessionId)),
-    ),
-  };
-}
-
-/** Hits count only for the query that produced them, so an older answer never leaks into a new one. */
-export function currentSessionSearchKeys(
-  answer: SessionSearchAnswer | null | undefined,
-  query: string,
-): ReadonlySet<string> | null {
-  return answer && answer.query === query.trim() ? answer.keys : null;
-}
-
-/**
- * A server hit always matches; otherwise every whitespace-separated term must appear in the local
- * text. `local: false` admits a session through server hits only (a closed session the list hides).
- */
-export function sessionMatchesSearch(
-  session: SessionSearchCandidate,
-  query: string,
-  keys: ReadonlySet<string> | null,
-  local = true,
-): boolean {
-  const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
-  if (terms.length === 0) return local;
-  if (keys?.has(sessionControlPlaneKey(session.executionNodeId, session.id))) return true;
-  if (!local) return false;
-  const text = sessionSearchText(session);
-  return terms.every((term) => text.includes(term));
-}
-
-/** Filters `all` to search matches; local text only matches sessions already `shown`. */
-export function filterSessionsBySearch<T extends SessionSearchCandidate>(
-  shown: readonly T[],
-  all: readonly T[],
-  query: string,
-  keys: ReadonlySet<string> | null,
-): T[] {
-  if (!query.trim()) return [...shown];
-  const visible = new Set(shown);
-  return all.filter((session) => sessionMatchesSearch(session, query, keys, visible.has(session)));
-}
+// ADR-079 section 3: one work-link model, shared by every client.
 
 export type SessionWorkLinkKind = 'pr' | 'ticket' | 'run' | 'drop';
 

@@ -197,10 +197,8 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
   static styles = [splitViewLayoutStyles, splitViewWorkerStyles, splitViewArrangeStyles];
 
   protected override willUpdate(changed: PropertyValues<this>): void {
-    if (changed.has('_workerSearch')) {
-      this._sessionSearch.sync(this._workerSearch);
-      persistSessionQuery(this);
-    }
+    this._sessionSearch.sync(this._workerSearch, this._showClosedNative);
+    if (changed.has('_workerSearch')) persistSessionQuery(this);
     const focused = this.shadowRoot?.activeElement;
     this._focusedEndSession =
       focused instanceof HTMLButtonElement && focused.hasAttribute('data-end-session')

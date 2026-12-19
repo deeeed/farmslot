@@ -1,0 +1,2 @@
+- `#sessions` search respects Show closed: closed sessions appear only while it is on or when the query says `state:closed`.
+- Search results keep relevance order, title matches first, and cards say which field matched when the title does not show it. `prompt:` searches opening prompts.

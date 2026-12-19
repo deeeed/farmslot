@@ -105,6 +105,7 @@ function useWorkersRowRenderer(controller: WorkersController) {
           return (
             <NativeSessionCard
               session={item.session}
+              cue={item.cue}
               depth={item.depth ?? 0}
               lanes={item.lanes}
               watched={isNativeInWatchlist(

@@ -1,7 +1,6 @@
 import {
-  filterSessionsBySearch,
-  type NativeSessionInfo,
   type RunListRow,
+  searchSessions,
   sessionControlPlaneKey,
   type TmuxWorkerSummary,
 } from '@farmslot/protocol';
@@ -37,6 +36,7 @@ import {
   watchEntries,
   workerFilterCounts,
 } from './selectors.js';
+import type { NativeSessionMatch } from './session-tree-renderers.js';
 import type { TerminalSplitViewHost } from './types.js';
 
 export interface CatalogViewData {
@@ -55,7 +55,9 @@ export interface CatalogViewData {
   copilotActive: boolean;
   copilotMatches: boolean;
   copilotAttention?: SessionAttentionStatus;
-  matchingNative: Array<{ session: NativeSessionInfo; attention: SessionAttentionStatus }>;
+  matchingNative: NativeSessionMatch[];
+  /** `matchingNative` is a search result, best match first. */
+  nativeRanked: boolean;
   matchingAttentionRuns: Array<{ run: RunListRow; attention: SessionAttentionStatus }>;
   visibleWatchEntries: ReturnType<typeof watchEntries>;
   visibleLiveUnwatched: TmuxWorkerSummary[];
@@ -242,13 +244,21 @@ export function collectCatalogViewData(host: TerminalSplitViewHost): CatalogView
   });
 
   const copilotAttention = resolveCopilotAttention(host, copilotActive);
-  const keys = host._sessionSearch.keysFor(host._workerSearch);
+  // With an attention filter on, closed sessions never qualify.
+  const searched = searchSessions({
+    active: activeNative,
+    closed: attentionActive ? [] : closedNative,
+    showClosed: host._showClosedNative,
+    query: host._workerSearch,
+    answer: host._sessionSearch.answer,
+  });
   const copilotTarget = host._copilotSession?.nativeSession;
   // One Co-Pilot row: a server hit on its native session matches it like local text does.
   const copilotHit = Boolean(
     copilotActive &&
     copilotTarget?.sessionId &&
-    keys?.has(
+    hasSearch &&
+    host._sessionSearch.answer?.hits.has(
       sessionControlPlaneKey(copilotTarget.executionNodeId ?? 'local', copilotTarget.sessionId),
     ),
   );
@@ -256,16 +266,10 @@ export function collectCatalogViewData(host: TerminalSplitViewHost): CatalogView
     (copilotHit || copilotMatchesWorkerSearch(host, copilotActive)) &&
     (!copilotAttention || matchesAttentionFilter(copilotAttention.kind, host._attentionFilter));
 
-  // Server hits for this exact query also reach closed sessions, so `state:closed` works without
-  // Show closed; local text matches only the sessions the list already shows.
-  const matchingNative = filterSessionsBySearch(
-    attentionActive ? activeNative : standaloneNative,
-    attentionActive ? activeNative : [...activeNative, ...closedNative],
-    host._workerSearch,
-    keys,
-  )
+  const matchingNative = searched.sessions
     .map((session) => ({
       session,
+      cue: searched.cues.get(sessionControlPlaneKey(session.executionNodeId, session.id)),
       attention: classifyNativeSessionAttention(session, {
         ...readCachedNativeActivity({
           sessionId: session.id,
@@ -311,6 +315,7 @@ export function collectCatalogViewData(host: TerminalSplitViewHost): CatalogView
     copilotMatches,
     copilotAttention,
     matchingNative,
+    nativeRanked: searched.ranked,
     matchingAttentionRuns,
     visibleWatchEntries,
     visibleLiveUnwatched,

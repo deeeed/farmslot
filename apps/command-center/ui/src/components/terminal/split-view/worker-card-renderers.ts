@@ -129,6 +129,7 @@ export function renderNativeSessionCard(
   host: TerminalSplitViewHost,
   session: NativeSessionInfo,
   attention?: SessionAttentionStatus,
+  cue?: string,
 ) {
   const title = nativeSessionTitle(session);
   const live = ['starting', 'running', 'idle', 'waiting'].includes(session.state);
@@ -160,6 +161,11 @@ export function renderNativeSessionCard(
     <div class="worker-chip-meta" title=${session.cwd}>
       ${session.executionNodeId} · ${session.cwd}
     </div>
+    ${cue
+      ? html`<div class="worker-chip-meta" data-testid="session-match-cue" title=${cue}>
+          ${cue}
+        </div>`
+      : nothing}
     <div class="worker-chip-actions">
       <button
         type="button"
