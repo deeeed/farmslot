@@ -17,7 +17,7 @@ import test from 'node:test';
 
 import { NATIVE_SESSION_TASK_ROOT } from '@farmslot/protocol/node/farm-paths';
 
-import { gitIn, setup } from './durability.test-support.js';
+import { gitIn, setup, until } from './durability.test-support.js';
 import { NativeSessionManager } from './manager.js';
 import { attachSessionTask, readSessionTask } from './session-task.js';
 import { SESSION_TASK_DIR_ENV } from './session-task-dir.js';
@@ -108,6 +108,48 @@ test('an attached checklist is bound to the next generation, and mark records it
   }
 });
 
+test('progress of a running chat is reported, its logs are not, and an ended one is left alone', async () => {
+  const fixture = setup();
+  const manager = new NativeSessionManager(fixture.root);
+  const revision = () => readFileSync(join(fixture.root, 'metadata.json'), 'utf8');
+  // Longer than the settle time and the delay of a file event.
+  const quiet = () => new Promise((resolve) => setTimeout(resolve, 600));
+  const start = (resumeSessionId?: string) =>
+    manager.create('owner', { runner: 'codex', cwd: fixture.cwd, resumeSessionId });
+  try {
+    const first = await start();
+    await attachSessionTask(first, { ...inline(), sessionId: first.id });
+    await manager.close('owner', first.id);
+    const live = await start(first.nativeSessionId);
+    const dir = join(fixture.cwd, NATIVE_SESSION_TASK_ROOT, first.id);
+    const tick = (done: string) => writeFileSync(join(dir, 'CHECKLIST.md'), `- [${done}] One\n`);
+    mkdirSync(join(dir, 'artifacts'), { recursive: true });
+    await quiet();
+
+    const before = revision();
+    for (let line = 0; line < 5; line += 1)
+      writeFileSync(join(dir, 'artifacts/build.log'), `${line}\n`, { flag: 'a' });
+    await quiet();
+    assert.equal(revision(), before, 'a log is not progress');
+    tick('x');
+    await until(() => revision() !== before);
+
+    // The runner goes away by itself: nothing closes this chat.
+    process.kill(live.processPid!, 'SIGKILL');
+    await until(() => manager.list('owner', live.id)[0]?.processStopped === true);
+    await quiet();
+    const ended = revision();
+    tick(' ');
+    await quiet();
+    assert.equal(revision(), ended, 'an ended chat is no longer watched');
+    assert.deepEqual(manager.list('someone-else', live.id), []);
+    assert.deepEqual(manager.list('owner', SESSION), [], 'one row is asked for, not all');
+  } finally {
+    for (const open of manager.list('owner')) await manager.close('owner', open.id);
+    fixture.restore();
+  }
+});
+
 test('the task stays out of git, has no completion gate, and leaves verdicts to the engine', async (t) => {
   const { cwd, git } = workspace(t);
   const nested = join(cwd, 'packages', 'app');
@@ -157,6 +199,17 @@ test('a git exclude file that is a link is never written through', async (t) => 
   rmSync(exclude, { force: true });
   symlinkSync(shared, exclude);
   await assert.rejects(attachSessionTask(session(cwd), inline()), /is a link to a shared file/);
+  // A linked `info` directory leads to the same shared file.
+  const elsewhere = join(cwd, 'shared-info');
+  mkdirSync(elsewhere);
+  symlinkSync(shared, join(elsewhere, 'exclude'));
+  rmSync(join(cwd, '.git/info'), { recursive: true });
+  writeFileSync(join(elsewhere, 'other'), '');
+  symlinkSync(elsewhere, join(cwd, '.git/info'));
+  rmSync(join(elsewhere, 'exclude'));
+  await assert.rejects(attachSessionTask(session(cwd), inline()), /is a link to a shared file/);
+  assert.equal(existsSync(join(elsewhere, 'exclude')), false);
+  symlinkSync(shared, join(elsewhere, 'exclude'));
   assert.equal(readFileSync(shared, 'utf8'), 'node_modules\n');
   assert.equal(existsSync(join(cwd, NATIVE_SESSION_TASK_ROOT, SESSION)), false);
 

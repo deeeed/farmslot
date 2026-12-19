@@ -1,54 +1,51 @@
-// Reports changes of an attached task's files. `mark` can run while its chat is idle, when no
-// session event would tell clients that the checklist moved (ADR-080 A5.2).
+// Reports progress of an attached task. `mark` can run while its chat is idle, when no session
+// event would tell clients that the checklist moved (ADR-080 A5.2).
 import { watch } from 'node:fs';
 
+import { SESSION_TASK_PROGRESS_FILES } from '../session-task-dir.js';
+
 import { commitSessionsRevision } from './journal.js';
-import type { ManagerState } from './types.js';
+import type { ManagerState, SessionRecord } from './types.js';
 
-/** One `mark` writes several files. */
+/** One `mark` writes several files, and one commit tells clients about every chat of the host. */
 const SETTLE_MS = 200;
-const stops = new WeakMap<ManagerState['sessions'], Map<string, () => void>>();
+const settling = new WeakMap<ManagerState, NodeJS.Timeout>();
+const stops = new WeakMap<SessionRecord, () => void>();
 
-export function stopSessionTaskWatch(state: ManagerState, sessionId: string): void {
-  const open = stops.get(state.sessions);
-  open?.get(sessionId)?.();
-  open?.delete(sessionId);
+/** A resumed chat has a new record, so ending an old one never stops its successor's watch. */
+export function stopSessionTaskWatch(record: SessionRecord): void {
+  stops.get(record)?.();
+  stops.delete(record);
 }
 
-/** Watches the task the starting runner got, in place of the one its predecessor had. */
-export function watchSessionTask(
-  state: ManagerState,
-  sessionId: string,
-  taskDir: string | undefined,
-): void {
-  stopSessionTaskWatch(state, sessionId);
-  if (!taskDir) return;
-  // Without a watch, progress shows with the chat's next event. That is no reason to stop a chat,
-  // and an error thrown from a callback here would stop every chat of this host.
-  const unwatched = (error: unknown) => {
-    console.warn(`[session-task] ${sessionId} is not watched: ${String(error)}`);
-    stopSessionTaskWatch(state, sessionId);
-  };
-  let settling: NodeJS.Timeout | undefined;
-  const report = () => {
-    settling = undefined;
+function reportProgress(state: ManagerState): void {
+  if (settling.has(state)) return;
+  const commit = () => {
+    settling.delete(state);
     try {
       commitSessionsRevision(state);
     } catch (error) {
-      unwatched(error);
+      // Thrown from a timer, this would stop every chat of the host. The next event reports it.
+      console.warn(`[session-task] progress not reported: ${String(error)}`);
     }
   };
+  settling.set(state, setTimeout(commit, SETTLE_MS).unref());
+}
+
+/** Watches the files `readSessionTask` reads, until the session of `record` ends. */
+export function watchSessionTask(state: ManagerState, record: SessionRecord, taskDir: string) {
+  stopSessionTaskWatch(record);
+  // Without a watch, progress shows with the chat's next event: no reason to stop the chat.
+  const unwatched = (error: unknown) => {
+    console.warn(`[session-task] ${record.info.id} is not watched: ${String(error)}`);
+    stopSessionTaskWatch(record);
+  };
   try {
-    const watcher = watch(taskDir, { recursive: true, persistent: false }, () => {
-      settling ??= setTimeout(report, SETTLE_MS).unref();
+    const watcher = watch(taskDir, { recursive: true, persistent: false }, (_event, file) => {
+      if (!file || SESSION_TASK_PROGRESS_FILES.has(file)) reportProgress(state);
     });
     watcher.on('error', unwatched);
-    const open = stops.get(state.sessions) ?? new Map<string, () => void>();
-    stops.set(state.sessions, open);
-    open.set(sessionId, () => {
-      clearTimeout(settling);
-      watcher.close();
-    });
+    stops.set(record, () => watcher.close());
   } catch (error) {
     unwatched(error);
   }

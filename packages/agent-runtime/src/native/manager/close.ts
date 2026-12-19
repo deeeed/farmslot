@@ -4,7 +4,6 @@ import { dropCheckpoints, finishTurnChanges } from './checkpoints.js';
 import { appendSessionEvent } from './events.js';
 import { persistRecord } from './journal.js';
 import { ownedRecord } from './process-liveness.js';
-import { stopSessionTaskWatch } from './session-task-watch.js';
 import { isEndedState, type ManagerState, markClosed, type SessionRecord } from './types.js';
 
 function cancelQueuedCommands(state: ManagerState, record: SessionRecord): void {
@@ -40,7 +39,6 @@ function assertIdleForClose(record: SessionRecord): void {
  * under the same ID, so nothing but its checkpoints is left to a wait.
  */
 async function finishClose(state: ManagerState, record: SessionRecord): Promise<void> {
-  stopSessionTaskWatch(state, record.info.id);
   cancelQueuedCommands(state, record);
   const appendEvent = (target: SessionRecord, event: Parameters<typeof appendSessionEvent>[2]) =>
     appendSessionEvent(state, target, event);

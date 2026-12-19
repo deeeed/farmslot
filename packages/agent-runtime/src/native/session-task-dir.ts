@@ -3,12 +3,20 @@ import { randomUUID } from 'node:crypto';
 import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { isNativeSessionId } from '@farmslot/protocol';
+import { ACCEPTANCE_STATUS_ARTIFACT, isNativeSessionId } from '@farmslot/protocol';
 import { NATIVE_SESSION_TASK_ROOT } from '@farmslot/protocol/node/farm-paths';
 
 /** Blocked for callers (`BLOCKED_NATIVE_SESSION_ENV_KEYS`); only the host sets it. */
 export const SESSION_TASK_DIR_ENV = 'FARMSLOT_TASK_DIR';
 const MARKER = 'session-task.json';
+export const CHECKLIST = 'CHECKLIST.md';
+export const SIGNAL = 'SIGNAL.json';
+/** The files progress is read from. Others, such as logs under `artifacts/`, say nothing of it. */
+export const SESSION_TASK_PROGRESS_FILES: ReadonlySet<string> = new Set([
+  CHECKLIST,
+  SIGNAL,
+  ACCEPTANCE_STATUS_ARTIFACT,
+]);
 
 export interface SessionTaskMarker {
   version: 1;

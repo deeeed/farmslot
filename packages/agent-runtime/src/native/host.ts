@@ -280,7 +280,7 @@ const server = createServer({ allowHalfOpen: true }, (socket) => {
               value = manager.listWaits(p.owner);
               break;
             case 'list':
-              value = manager.list(p.owner);
+              value = manager.list(p.owner, p.id);
               break;
             case 'read':
               value = manager.read(p.owner, p.id, p.after, p.limit);

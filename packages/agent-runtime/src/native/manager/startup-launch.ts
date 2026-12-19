@@ -26,7 +26,7 @@ import { snapshotSession } from './conversation-view.js';
 import { appendSessionEvent } from './events.js';
 import { scheduleQueuedInput } from './input-queue.js';
 import { persistRecord } from './journal.js';
-import { watchSessionTask } from './session-task-watch.js';
+import { stopSessionTaskWatch, watchSessionTask } from './session-task-watch.js';
 import type { NativeRunnerTransport, resolveFilesystemProtection } from './startup-validation.js';
 import { type ManagerState, markFailed, type SessionRecord } from './types.js';
 
@@ -132,6 +132,7 @@ async function handleStartupError(options: {
     error,
   } = options;
   const info = record.info;
+  stopSessionTaskWatch(record);
   const errorStdoutLines = extractErrorStringArray(error, 'stdoutLines');
   const errorStderrTail = extractErrorStringArray(error, 'stderrTail');
   const terminalDiagnostic = formatTerminalDiagnostics(
@@ -196,13 +197,15 @@ async function handleStartupError(options: {
 function launchEnvironment(
   state: ManagerState,
   environment: NodeJS.ProcessEnv,
-  info: NativeSessionInfo,
+  record: SessionRecord,
   worker: boolean,
 ): NodeJS.ProcessEnv {
+  const { info } = record;
   const identified = nativeSessionIdentityEnvironment(environment, state.executionNodeId, info.id);
   if (worker) return identified;
   const bound = bindSessionTask(identified, info);
-  watchSessionTask(state, info.id, bound[SESSION_TASK_DIR_ENV]);
+  const taskDir = bound[SESSION_TASK_DIR_ENV];
+  if (taskDir) watchSessionTask(state, record, taskDir);
   return bound;
 }
 
@@ -264,7 +267,7 @@ export async function launchAdapter(options: {
             persistRecord(state, record);
         },
         executable: resolved.executable,
-        env: launchEnvironment(state, runnerEnvironment, info, !!workerLaunch),
+        env: launchEnvironment(state, runnerEnvironment, record, !!workerLaunch),
         processSandbox: hostProtection?.sandbox,
         ...(workerLaunch
           ? {

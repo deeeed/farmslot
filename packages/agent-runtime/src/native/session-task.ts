@@ -31,10 +31,12 @@ import { buildMarkShim, defaultMarkCommand, MARK_SHIM, TASK_DOCUMENT } from '../
 
 import { NativeSessionMethodError } from './method-error.js';
 import {
+  CHECKLIST,
   isPlainDirectoryPath,
   readSessionTaskMarker,
   sessionTaskDir,
   type SessionTaskMarker,
+  SIGNAL,
   writeSessionTaskMarker,
 } from './session-task-dir.js';
 import { installedSkillRoots } from './skill-discovery.js';
@@ -47,7 +49,6 @@ const { acceptanceStatusList } = require('../../scripts/acceptance-ledger.cjs') 
   ) => Array<{ id: string; text: string; verdict: string | null }>;
 };
 
-const CHECKLIST = 'CHECKLIST.md';
 /** Checked in this order inside a skill; the first one with steps is the task. */
 const SKILL_CHECKLISTS = [CHECKLIST, TASK_DOCUMENT, 'SKILL.md'];
 const EXCLUDE_LINE = `**/${NATIVE_SESSION_TASK_ROOT}/`;
@@ -125,7 +126,8 @@ async function excludeFromGit(cwd: string): Promise<void> {
     if (missing(error)) return undefined;
     throw error;
   });
-  if (info && !info.isFile())
+  const parent = await lstat(path.dirname(file));
+  if (!parent.isDirectory() || (info && !info.isFile()))
     refuse(`${file} is a link to a shared file; add the line ${EXCLUDE_LINE} there yourself first`);
   const separator = current && !current.endsWith('\n') ? '\n' : '';
   await writeFile(file, `${separator}${EXCLUDE_LINE}\n`, { flag: 'a' });
@@ -155,7 +157,7 @@ export async function readSessionTask(
   const dir = sessionTaskDir(root, sessionId);
   const [checklist, signal] = await Promise.all([
     readOptional(path.join(dir, CHECKLIST)),
-    readOptional(path.join(dir, 'SIGNAL.json')),
+    readOptional(path.join(dir, SIGNAL)),
   ]);
   const status = signalStatus(signal);
   return {

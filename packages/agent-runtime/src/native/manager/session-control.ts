@@ -139,9 +139,14 @@ function settledRow(state: ManagerState, record: SessionRecord): NativeSessionSu
   return row;
 }
 
-export function listSessions(state: ManagerState, owner: string): NativeSessionSummary[] {
+export function listSessions(
+  state: ManagerState,
+  owner: string,
+  id?: string,
+): NativeSessionSummary[] {
   const rows: NativeSessionSummary[] = [];
-  for (const record of state.sessions.values()) {
+  const one = id === undefined ? undefined : state.sessions.get(id);
+  for (const record of id === undefined ? state.sessions.values() : one ? [one] : []) {
     if (record.info.ownerPrincipalId !== owner) continue;
     if (isSettledState(record.info, record.pendingRequests.size)) {
       rows.push(settledRow(state, record));
