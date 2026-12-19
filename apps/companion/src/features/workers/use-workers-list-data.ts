@@ -1,13 +1,14 @@
 import { useMemo } from 'react';
 
 import {
-  filterSessionsBySearch,
   flattenTmuxWorkers,
   type NativeSessionInfo,
   type NativeSessionListResult,
   reconcileTmuxWorkerWatchlist,
   type RunListRow,
+  searchSessions,
   type SessionGroupMode,
+  type SessionSearchAnswer,
   type TmuxWorkerListResult,
   type TmuxWorkerNodeResult,
   type TmuxWorkerWatchItem,
@@ -101,10 +102,10 @@ function useNativeSessionSlice(params: {
   rawNativeSessions: readonly NativeSessionInfo[];
   showClosedNative: boolean;
   sessionQuery: string;
-  searchHits: ReadonlySet<string> | null;
+  searchAnswer: SessionSearchAnswer | null;
 }) {
   const { copilotVm, filters, localGatewayMachine, rawNativeSessions, showClosedNative } = params;
-  const { searchHits, sessionQuery } = params;
+  const { searchAnswer, sessionQuery } = params;
   const copilotCard = useMemo(
     () => buildCopilotCardModel(copilotVm.runtime, copilotVm.connected, copilotVm.loading),
     [copilotVm.connected, copilotVm.loading, copilotVm.runtime],
@@ -119,22 +120,21 @@ function useNativeSessionSlice(params: {
       ),
     [copilotVm.runtime, filters, localGatewayMachine, rawNativeSessions],
   );
-  const nativeSessions = useMemo(
+  const nativeSearch = useMemo(
     () =>
-      filterSessionsBySearch(
-        showClosedNative
-          ? [...activeNativeSessions, ...closedNativeSessions]
-          : activeNativeSessions,
-        [...activeNativeSessions, ...closedNativeSessions],
-        sessionQuery,
-        searchHits,
-      ),
-    [activeNativeSessions, closedNativeSessions, searchHits, sessionQuery, showClosedNative],
+      searchSessions({
+        active: activeNativeSessions,
+        closed: closedNativeSessions,
+        showClosed: showClosedNative,
+        query: sessionQuery,
+        answer: searchAnswer,
+      }),
+    [activeNativeSessions, closedNativeSessions, searchAnswer, sessionQuery, showClosedNative],
   );
   return {
     closedNativeCount: closedNativeSessions.length,
     copilotCard,
-    nativeSessions,
+    nativeSearch,
   };
 }
 
@@ -147,7 +147,7 @@ interface WorkersListDataParams {
   showClosedNative: boolean;
   sessionGroup: SessionGroupMode;
   sessionQuery: string;
-  searchHits: ReadonlySet<string> | null;
+  searchAnswer: SessionSearchAnswer | null;
   transportFilter: SessionTransportFilter;
   watchItems: readonly TmuxWorkerWatchItem[];
   workerFilter: WorkerPaneFilter;
@@ -183,7 +183,7 @@ export function useWorkersListData(params: WorkersListDataParams) {
     showClosedNative,
     sessionGroup,
     sessionQuery,
-    searchHits,
+    searchAnswer,
     transportFilter,
     watchItems,
     workerFilter,
@@ -212,7 +212,7 @@ export function useWorkersListData(params: WorkersListDataParams) {
     rawNativeSessions,
     showClosedNative,
     sessionQuery,
-    searchHits,
+    searchAnswer,
   });
   const { orchestratorWatchlistItems, resolvedOrchestratorWatchItems } =
     useOrchestratorWatchlistSlice(rawNativeSessions);
@@ -221,12 +221,12 @@ export function useWorkersListData(params: WorkersListDataParams) {
     () =>
       sessionTransportCounts({
         copilotActive: nativeSlice.copilotCard.active,
-        nativeCount: nativeSlice.nativeSessions.length,
+        nativeCount: nativeSlice.nativeSearch.sessions.length,
         tmuxCount: tmuxSlice.workerFilterCounts.all,
       }),
     [
       nativeSlice.copilotCard.active,
-      nativeSlice.nativeSessions.length,
+      nativeSlice.nativeSearch.sessions.length,
       tmuxSlice.workerFilterCounts.all,
     ],
   );
@@ -234,7 +234,8 @@ export function useWorkersListData(params: WorkersListDataParams) {
     const built = buildSessionListItems({
       transportFilter,
       copilotCard: nativeSlice.copilotCard,
-      nativeSessions: nativeSlice.nativeSessions,
+      nativeSessions: nativeSlice.nativeSearch.sessions,
+      nativeSearch: nativeSlice.nativeSearch,
       sessionGroup,
       closedNativeCount: nativeSlice.closedNativeCount,
       orchestratorWatchItems: resolvedOrchestratorWatchItems,
@@ -246,7 +247,7 @@ export function useWorkersListData(params: WorkersListDataParams) {
     copilotEnabled,
     nativeSlice.closedNativeCount,
     nativeSlice.copilotCard,
-    nativeSlice.nativeSessions,
+    nativeSlice.nativeSearch,
     resolvedOrchestratorWatchItems,
     sessionGroup,
     tmuxSlice.watchEntries,

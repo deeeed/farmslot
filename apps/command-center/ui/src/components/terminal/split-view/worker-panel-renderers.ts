@@ -319,7 +319,9 @@ function renderCatalogDrawer(host: TerminalSplitViewHost, view: CatalogViewData)
         ${view.showNative && view.copilotMatches && host._copilotSession
           ? renderPinnedCopilotCard(host, host._copilotSession, view.copilotAttention)
           : nothing}
-        ${view.showNative ? renderNativeSessionTree(host, view.matchingNative) : nothing}
+        ${view.showNative
+          ? renderNativeSessionTree(host, view.matchingNative, view.nativeRanked)
+          : nothing}
         ${view.showTmux
           ? repeat(
               view.visibleWatchEntries,
@@ -367,7 +369,7 @@ export function renderWorkerPanel(host: TerminalSplitViewHost) {
           class="worker-search"
           type="search"
           aria-label="Search sessions"
-          placeholder="Search sessions, pr:, ticket:, branch:, repo:, state:…"
+          placeholder="Search sessions, pr:, ticket:, branch:, repo:, prompt:, state:…"
           title=${SESSION_SEARCH_HINT}
           data-testid="sessions-search"
           .value=${host._workerSearch}

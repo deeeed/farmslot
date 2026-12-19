@@ -1,11 +1,15 @@
 // ADR-079 section 3: `native.session.search` contracts and the pure free-text plus qualifier parser.
 import type { NativeSessionInfo } from './native-session.js';
 
-/** `active` covers every listed session that has not closed; closed or unlisted is `closed`. */
+/** `active` is a live session; `closed` is one that closed, failed, or is no longer listed. */
 export type NativeSessionSearchState = 'active' | 'closed';
 
 export interface NativeSessionSearchParams {
-  /** Free text plus `repo:` `pr:` `ticket:` `branch:` `run:` `artifact:` `parent:` `state:`. */
+  /**
+   * Free text plus `repo:` `pr:` `ticket:` `branch:` `run:` `artifact:` `parent:` `prompt:`
+   * `state:`. Free text matches title, lane label, branch, and link labels; only `prompt:` reads
+   * the opening prompt. Title and lane-label matches come first.
+   */
   query: string;
   /** Omitted searches every node the caller owns sessions on. */
   executionNodeId?: string;
@@ -16,7 +20,6 @@ export interface NativeSessionSearchParams {
 export type NativeSessionSearchMatchReason =
   | 'title'
   | 'laneLabel'
-  | 'openingPrompt'
   | 'branch'
   | 'link'
   | 'text'
@@ -57,6 +60,7 @@ export const NATIVE_SESSION_SEARCH_QUALIFIERS = [
   'run',
   'artifact',
   'parent',
+  'prompt',
   'state',
 ] as const;
 export type NativeSessionSearchQualifier = (typeof NATIVE_SESSION_SEARCH_QUALIFIERS)[number];
@@ -78,6 +82,8 @@ export interface NativeSessionSearchQuery {
   artifact?: string;
   /** Lowercase session id or id prefix (at least 4 characters). */
   parent?: string;
+  /** Words that must all appear in the opening-prompt snippet. */
+  prompt?: string;
   state?: NativeSessionSearchState;
 }
 
@@ -97,11 +103,47 @@ const TICKET_RE = /^(?:([A-Za-z0-9][A-Za-z0-9._-]{0,63}):)?([A-Za-z0-9][A-Za-z0-
 const PARENT_RE = /^[0-9a-f-]{4,36}$/;
 const TOKEN_RE = /([A-Za-z]+):("[^"]*"|\S*)|"([^"]*)"|(\S+)/g;
 
-/** The live-state bucket a listed session belongs to; an unlisted session is `closed`. */
+/**
+ * The bucket `state:` matches and every session list splits on: what Show closed hides is exactly
+ * what `state:closed` finds, failed sessions included. An unlisted session is `closed`.
+ */
 export function nativeSessionSearchState(
   state: NativeSessionInfo['state'] | undefined,
 ): NativeSessionSearchState {
-  return state === undefined || state === 'closed' ? 'closed' : 'active';
+  return state === undefined || state === 'closed' || state === 'failed' ? 'closed' : 'active';
+}
+
+/**
+ * Case and Latin accents folded the way FTS5 indexes text, so every engine and client compare alike.
+ * Marks on other scripts stay: they tell words apart, as in Japanese `パス` (path) and `バス` (bus).
+ * FTS5 also keeps Latin letters with two marks, such as `ế`; folding those here only adds matches.
+ */
+export function foldSessionSearchText(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/(\p{Script=Latin})\p{M}+/gu, '$1')
+    .normalize('NFC')
+    .toLowerCase();
+}
+
+/**
+ * How well a session's name matches folded `terms`: exact title, title prefix, title, title plus
+ * lane label, then any other field. The gateway ranks with this before its limit, and clients
+ * order the merged list with it, so both put the same session first.
+ */
+export function sessionSearchTier(
+  title: string | undefined,
+  laneLabel: string | undefined,
+  terms: readonly string[],
+): number {
+  if (!terms.length) return 0;
+  const name = foldSessionSearchText(title ?? '').trim();
+  const phrase = terms.join(' ');
+  if (name === phrase) return 0;
+  if (name.startsWith(phrase)) return 1;
+  if (terms.every((term) => name.includes(term))) return 2;
+  const named = `${name} ${foldSessionSearchText(laneLabel ?? '')}`;
+  return terms.every((term) => named.includes(term)) ? 3 : 4;
 }
 
 function unquote(value: string): string {
@@ -139,6 +181,9 @@ function qualifier(
   } else if (key === 'parent') {
     if (!PARENT_RE.test(value.toLowerCase())) return 'parent: must be a session id or id prefix';
     query.parent = value.toLowerCase();
+  } else if (key === 'prompt') {
+    if (!/[\p{L}\p{N}]/u.test(value)) return 'prompt: needs a word';
+    query.prompt = value;
   } else if (key === 'state') {
     if (value !== 'active' && value !== 'closed') return 'state: must be active or closed';
     query.state = value;

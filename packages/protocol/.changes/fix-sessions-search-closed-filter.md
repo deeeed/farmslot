@@ -1,0 +1,3 @@
+- Add `searchSessions`, `sessionSearchRequest` and `sessionSearchAnswer` as the one session search for every client: hidden closed sessions stay hidden unless the query says `state:closed`, results come back best match first, and each hit can carry a cue such as `Matched branch feat/lead`. They replace `filterSessionsBySearch`, `sessionMatchesSearch`, `sessionSearchText` and `currentSessionSearchKeys`.
+- `buildSessionControlPlaneView` takes a `ranked` flag that keeps search order through the Tree, Repo, PR / Work and Flat groupings.
+- `native.session.search` accepts `prompt:` for opening-prompt text. The `openingPrompt` match reason is gone; `prompt:` hits report `prompt`.

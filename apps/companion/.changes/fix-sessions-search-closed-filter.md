@@ -1,0 +1,1 @@
+- Sessions search hides closed sessions unless Show closed is on or the query says `state:closed`, lists title matches first, and shows which field matched when the title does not.

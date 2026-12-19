@@ -53,7 +53,7 @@ export function registerChatSearch(chat: Command): void {
   chat
     .command('search <query...>')
     .description(
-      'Search sessions by text and repo:, pr:, ticket:, branch:, run:, artifact:, parent:, state:active|closed',
+      'Search sessions by title, lane, branch and link text, or repo:, pr:, ticket:, branch:, run:, artifact:, parent:, prompt:, state:active|closed',
     )
     .option('--limit <n>', `Maximum hits, 1 to ${NATIVE_SESSION_SEARCH_LIMIT.max}`)
     .action(async (words: string[], opts: { limit?: string }, cmd: Command) => {

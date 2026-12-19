@@ -3,17 +3,15 @@ import test from 'node:test';
 
 import {
   type CopilotRuntimeSession,
-  currentSessionSearchKeys,
-  filterSessionsBySearch,
   type NativeSessionInfo,
   type NativeSessionWorkLinks,
+  searchSessions,
   sessionSearchAnswer,
+  sessionSearchRequest,
   type SlotStatus,
   type TmuxWorkerNodeResult,
   type TmuxWorkerWatchEntry,
 } from '@farmslot/protocol';
-
-const AT = '2026-12-17T00:00:00.000Z';
 
 import {
   buildCopilotCardModel,
@@ -717,23 +715,38 @@ test('WorkersScreen rows follow the shared tree: nested lanes with rollups, Repo
   );
 });
 
-test('Companion search uses the shared filter: hits for the current query union shown local matches', () => {
-  const open = [lane('lane-a'), lane('lane-b')];
-  const closed = makeNativeSession('closed-1', { state: 'closed', name: 'old' });
-  const all = [...open, closed];
-  const answer = sessionSearchAnswer('state:closed', {
-    hits: [
-      { sessionId: 'closed-1', executionNodeId: 'macwork', updatedAt: AT, matchReasons: ['state'] },
-    ],
-  });
-  const ids = (query: string) =>
-    filterSessionsBySearch(open, all, query, currentSessionSearchKeys(answer, query)).map(
-      (session) => session.id,
+test('Companion search hides closed sessions until shown or asked for, ranks titles first, and cues', () => {
+  const active = [
+    makeNativeSession('a-branch', {
+      name: 'adr080',
+      workLinks: { branch: 'feat/lead', prs: [], tickets: [], runIds: [], dropIds: [] },
+    }),
+    makeNativeSession('z-title', { name: 'lead' }),
+  ];
+  const closed = [makeNativeSession('closed-1', { state: 'closed', name: 'lead old' })];
+  const rows = (query: string, showClosed: boolean) => {
+    const answer = sessionSearchAnswer(sessionSearchRequest(query, showClosed), {
+      hits: ['closed-1', 'a-branch', 'z-title'].map((sessionId) => ({
+        sessionId,
+        executionNodeId: 'macwork',
+        updatedAt: '2026-12-17T00:00:00.000Z',
+        matchReasons: ['text' as const],
+      })),
+    });
+    const found = searchSessions({ active, closed, showClosed, query, answer });
+    return nativeSessionTreeItems(found.sessions, 'hierarchy', found).map((item) =>
+      item.type === 'native-session' ? [item.session.id, item.cue] : [item.type],
     );
-  assert.deepEqual(ids('lane-b'), ['lane-b']);
-  assert.deepEqual(ids('state:closed'), ['closed-1']);
-  // A stale answer never applies to the next query.
-  assert.deepEqual(ids('state:active'), []);
+  };
+  assert.deepEqual(rows('lead', false), [
+    ['z-title', undefined],
+    ['a-branch', 'Matched branch feat/lead'],
+  ]);
+  assert.deepEqual(rows('lead state:closed', false), [['closed-1', undefined]]);
+  assert.deepEqual(
+    rows('lead', true).map(([id]) => id),
+    ['z-title', 'closed-1', 'a-branch'],
+  );
 });
 
 test('scheduleNativeSessionSearch maps hits to tree keys, reports errors, and drops cancelled answers', async () => {
@@ -752,7 +765,10 @@ test('scheduleNativeSessionSearch maps hits to tree keys, reports errors, and dr
     ),
   );
   assert.deepEqual(answered, {
-    answer: { query: 'pr:3012', keys: new Set(['macwork/lane-a']) },
+    answer: {
+      request: 'pr:3012',
+      hits: new Map([['macwork/lane-a', { rank: 0, matchReasons: ['pr'] }]]),
+    },
     failure: null,
   });
   const failed = await new Promise((resolve) =>
@@ -767,7 +783,7 @@ test('scheduleNativeSessionSearch maps hits to tree keys, reports errors, and dr
   );
   assert.deepEqual(failed, {
     answer: null,
-    failure: { query: 'pr:x', message: 'pr: must be a number' },
+    failure: { request: 'pr:x', message: 'pr: must be a number' },
   });
   let late = false;
   let release!: () => void;

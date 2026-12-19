@@ -16,6 +16,7 @@ import { SessionStatusBadge } from './SessionStatusBadge';
 
 export const NativeSessionCard = React.memo(function NativeSessionCard({
   session,
+  cue,
   depth = 0,
   lanes,
   watched,
@@ -23,6 +24,7 @@ export const NativeSessionCard = React.memo(function NativeSessionCard({
   onToggleWatch,
 }: {
   session: NativeSessionInfo;
+  cue?: string;
   depth?: number;
   lanes?: { count: number; rollup: SessionRollup };
   watched: boolean;
@@ -78,6 +80,15 @@ export const NativeSessionCard = React.memo(function NativeSessionCard({
       <Text style={styles.workerSubtitle} numberOfLines={2}>
         {session.cwd}
       </Text>
+      {cue ? (
+        <Text
+          testID={`sessions-native-cue-${session.id}`}
+          style={styles.workerSubtitle}
+          numberOfLines={1}
+        >
+          {cue}
+        </Text>
+      ) : null}
       {lanes || chips.length ? (
         <View style={localStyles.linkChipRow}>
           {lanes ? (

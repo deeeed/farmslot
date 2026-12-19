@@ -10,10 +10,12 @@ import {
   type NativeSessionLinksUpdateResult,
   type NativeSessionListResult,
   type NativeSessionSearchResult,
+  nativeSessionSearchState,
   type SessionGroupMode,
   type SessionRollup,
   type SessionSearchAnswer,
   sessionSearchAnswer,
+  type SessionSearchResults,
   type SessionTreeNode,
   type SlotStatus,
   type TmuxWorkerWatchEntry,
@@ -54,6 +56,8 @@ export type SessionListItem =
       session: NativeSessionInfo;
       /** Tree depth and the rollup over child lanes; absent outside the Tree grouping. */
       depth?: number;
+      /** Why the session matched the search when its title does not show it. */
+      cue?: string;
       lanes?: { count: number; rollup: SessionRollup };
     }
   | { type: 'watch-header'; count: number }
@@ -148,7 +152,7 @@ export function buildCopilotCardModel(
 }
 
 export function isLiveNativeSession(session: Pick<NativeSessionInfo, 'state'>): boolean {
-  return session.state !== 'closed' && session.state !== 'failed';
+  return nativeSessionSearchState(session.state) === 'active';
 }
 
 export function filterStandaloneNativeSessions(
@@ -318,14 +322,16 @@ export function sessionTransportCounts(params: {
 export function nativeSessionTreeItems(
   sessions: readonly NativeSessionInfo[],
   mode: SessionGroupMode = DEFAULT_SESSION_GROUP,
+  search?: Pick<SessionSearchResults<NativeSessionInfo>, 'ranked' | 'cues'>,
 ): SessionListItem[] {
-  const view = buildSessionControlPlaneView(sessions, mode);
+  const view = buildSessionControlPlaneView(sessions, mode, search?.ranked);
   const headed = view.mode === 'project' || view.mode === 'work';
   const rows = (node: SessionTreeNode<NativeSessionInfo>): SessionListItem[] => [
     {
       type: 'native-session',
       session: node.session,
       depth: node.depth,
+      ...(search?.cues.has(node.key) ? { cue: search.cues.get(node.key) } : {}),
       ...(node.children.length
         ? { lanes: { count: node.children.length, rollup: node.rollup } }
         : {}),
@@ -351,6 +357,7 @@ export function buildSessionListItems(params: {
   transportFilter: SessionTransportFilter;
   copilotCard: CopilotCardModel;
   nativeSessions: readonly NativeSessionInfo[];
+  nativeSearch?: Pick<SessionSearchResults<NativeSessionInfo>, 'ranked' | 'cues'>;
   sessionGroup?: SessionGroupMode;
   closedNativeCount?: number;
   orchestratorWatchItems?: readonly ResolvedWatchlistItem[];
@@ -386,7 +393,9 @@ export function buildSessionListItems(params: {
         isStandaloneNativeSessionWaiting(session),
       ).length;
       items.push({ type: 'native-header', count: params.nativeSessions.length, waitingCount });
-      items.push(...nativeSessionTreeItems(params.nativeSessions, params.sessionGroup));
+      items.push(
+        ...nativeSessionTreeItems(params.nativeSessions, params.sessionGroup, params.nativeSearch),
+      );
     }
   }
   if (params.transportFilter !== 'native') {
@@ -417,31 +426,31 @@ export function sessionsEmptyText(params: {
 
 export const NATIVE_SESSION_SEARCH_DEBOUNCE_MS = 250;
 
-/** The newest search answer and failure, each tied to the exact query that produced it. */
+/** The newest search answer and failure, each tied to the exact request that produced it. */
 export interface NativeSessionSearchState {
   answer: SessionSearchAnswer | null;
-  failure: { query: string; message: string } | null;
+  failure: { request: string; message: string } | null;
 }
 
-export type NativeSessionSearchRequest = (query: string) => Promise<NativeSessionSearchResult>;
+export type NativeSessionSearchRequest = (request: string) => Promise<NativeSessionSearchResult>;
 
 /** Runs one debounced search; `onResult` never fires after cancel. */
 export function scheduleNativeSessionSearch(
-  query: string,
+  request: string,
   search: NativeSessionSearchRequest,
   onResult: (state: NativeSessionSearchState) => void,
   delayMs = NATIVE_SESSION_SEARCH_DEBOUNCE_MS,
 ): () => void {
   let live = true;
   const timer = setTimeout(() => {
-    search(query).then(
+    search(request).then(
       (result) => {
-        if (live) onResult({ answer: sessionSearchAnswer(query, result), failure: null });
+        if (live) onResult({ answer: sessionSearchAnswer(request, result), failure: null });
       },
       (error: unknown) => {
         // A rejected qualifier or an older gateway leaves local text matching in place.
         const message = error instanceof Error ? error.message : String(error);
-        if (live) onResult({ answer: null, failure: { query: query.trim(), message } });
+        if (live) onResult({ answer: null, failure: { request, message } });
       },
     );
   }, delayMs);

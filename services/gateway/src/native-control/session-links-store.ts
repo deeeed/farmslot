@@ -15,6 +15,7 @@ import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 
 import {
   emptyNativeSessionWorkLinks,
+  foldSessionSearchText,
   isNativeSessionId,
   type NativeSessionAutoOverflow,
   type NativeSessionHierarchy,
@@ -22,6 +23,7 @@ import {
   type NativeSessionSearchState,
   nativeSessionTicketKey,
   type NativeSessionWorkLinks,
+  sessionSearchTier,
 } from '@farmslot/protocol';
 
 /** A native session id is minted per execution node, so only the pair names a session. */
@@ -168,7 +170,16 @@ export class SessionLinksIndex {
   private constructor(
     private readonly db: DatabaseSync,
     readonly ftsEnabled: boolean,
-  ) {}
+  ) {
+    const text = (value: SQLInputValue) => (typeof value === 'string' ? value : '');
+    // SQLite folds only ASCII and cannot share the clients' ranking, so search calls theirs.
+    db.function('session_fold', { deterministic: true }, (value) =>
+      foldSessionSearchText(text(value)),
+    );
+    db.function('session_search_tier', { deterministic: true }, (title, lane, terms) =>
+      sessionSearchTier(text(title), text(lane), JSON.parse(text(terms)) as string[]),
+    );
+  }
 
   /**
    * Opens the index, recreating it when missing, outdated, or corrupt. `created` tells the caller

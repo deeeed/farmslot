@@ -3,15 +3,12 @@ import test from 'node:test';
 
 import {
   buildSessionControlPlaneView,
-  currentSessionSearchKeys,
-  filterSessionsBySearch,
   normalizeNativeSessionSearchParams,
   parseNativeSessionSearchQuery,
   parseSessionWorkLinkInput,
   SESSION_GROUP_FIELD,
   SESSION_SEARCH_FIELD,
   type SessionControlPlaneSession,
-  sessionSearchAnswer,
   type SessionTreeNode,
   sessionWorkLinkItems,
 } from '../src/index.js';
@@ -180,7 +177,7 @@ test('sessionGroup and sessionQuery omit defaults and round-trip Desktop to Comp
 
 test('search queries split free text from typed qualifiers into canonical link identities', () => {
   const parsed = parseNativeSessionSearchQuery(
-    'flaky Repo:Deeeed/Farmslot pr:deeeed/farmslot#3027 ticket:jira:mm-7 branch:"feat/x" parent:ABCD state:closed run:r-1 artifact:d-1 http://x',
+    'flaky Repo:Deeeed/Farmslot pr:deeeed/farmslot#3027 ticket:jira:mm-7 branch:"feat/x" parent:ABCD state:closed run:r-1 artifact:d-1 prompt:"fix checkout" http://x',
   );
   assert.deepEqual(parsed, {
     ok: true,
@@ -194,6 +191,7 @@ test('search queries split free text from typed qualifiers into canonical link i
       state: 'closed',
       run: 'r-1',
       artifact: 'd-1',
+      prompt: 'fix checkout',
     },
   });
   // A URL keeps its host; shorthand stays host-agnostic.
@@ -212,6 +210,7 @@ test('search queries split free text from typed qualifiers into canonical link i
     ['parent:xyz!', /parent:/],
     ['pr:1 pr:2', /only once/],
     ['branch:', /needs a value/],
+    ['prompt:--', /prompt: needs a word/],
   ] as const) {
     const result = parseNativeSessionSearchQuery(query);
     assert.ok(!result.ok && error.test(result.error), query);
@@ -230,61 +229,6 @@ test('search queries split free text from typed qualifiers into canonical link i
     { query: 1 },
   ])
     assert.equal(normalizeNativeSessionSearchParams(bad).ok, false, JSON.stringify(bad));
-});
-
-test('session search keeps hits only for their own query and unions them with shown local matches', () => {
-  const open = {
-    id: 'open-1',
-    executionNodeId: 'local',
-    state: 'idle' as const,
-    name: 'lane-alpha',
-    cwd: '/w/alpha',
-  };
-  const other = {
-    id: 'open-2',
-    executionNodeId: 'local',
-    state: 'idle' as const,
-    name: 'lane-beta',
-  };
-  const closed = {
-    id: 'closed-1',
-    executionNodeId: 'local',
-    state: 'closed' as const,
-    name: 'old-alpha',
-  };
-  const shown = [open, other];
-  const all = [open, other, closed];
-  const answer = sessionSearchAnswer(' pr:7 ', {
-    hits: [
-      { sessionId: 'closed-1', executionNodeId: 'local', updatedAt: AT, matchReasons: ['pr'] },
-    ],
-  });
-  const names = (list: readonly { name?: string }[]) => list.map((item) => item.name);
-  assert.deepEqual(names(filterSessionsBySearch(shown, all, '  ', null)), [
-    'lane-alpha',
-    'lane-beta',
-  ]);
-  // Transport aliases match ordinary chat rows on every client.
-  assert.deepEqual(names(filterSessionsBySearch(shown, all, 'farmslot chat', null)), [
-    'lane-alpha',
-    'lane-beta',
-  ]);
-  assert.deepEqual(names(filterSessionsBySearch(shown, all, 'native', null)), [
-    'lane-alpha',
-    'lane-beta',
-  ]);
-  // Local text reaches cwd but never hidden closed sessions.
-  assert.deepEqual(names(filterSessionsBySearch(shown, all, 'alpha', null)), ['lane-alpha']);
-  assert.deepEqual(
-    names(filterSessionsBySearch(shown, all, 'pr:7', currentSessionSearchKeys(answer, 'pr:7'))),
-    ['old-alpha'],
-  );
-  // An answer for an older query never applies to the next one.
-  assert.equal(currentSessionSearchKeys(answer, 'pr:8'), null);
-  assert.deepEqual(
-    names(filterSessionsBySearch(shown, all, 'pr:8', currentSessionSearchKeys(answer, 'pr:8'))),
-    [],
-  );
 });
 
 test('work-link input and items are one model for every client', () => {

@@ -1,0 +1,1 @@
+- `farmslot chat search` ranks title and lane matches first and searches opening prompts only through `prompt:`.

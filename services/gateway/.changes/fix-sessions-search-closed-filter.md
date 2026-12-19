@@ -1,0 +1,3 @@
+- `native.session.search` free text no longer matches opening prompts, which buried title matches under unrelated sessions. Use `prompt:<words>` to search them.
+- Title and lane-label matches rank before other fields, with or without FTS5, so they survive the result limit. Case and accents no longer affect the order.
+- `state:closed` includes failed sessions and `state:active` leaves them out, matching what Show closed hides.

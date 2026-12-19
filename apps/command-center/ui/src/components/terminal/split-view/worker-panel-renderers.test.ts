@@ -642,57 +642,94 @@ test('#sessions renders the shared session tree with lane rollups, orphan promot
   assert.doesNotMatch(work, /data-session-depth=1\s/);
 });
 
-test('#sessions search keeps native.session.search hits that local text would miss', async () => {
+/** A catalog host whose gateway answers every search with `sessionIds`, closed ones included. */
+function searchHost(sessionIds: readonly string[], sessions: NativeSessionInfo[]) {
   stored.clear();
   mockSlots = [];
   mockNativeSnapshots.clear();
-  const queries: string[] = [];
-  let host: TerminalSplitViewHost | undefined;
-  const settled = new Promise<void>((resolve) => {
-    host = makeHost({
-      _transportFilter: 'native',
-      _nativeSessions: [
-        makeNative('n-hit', { name: 'lane-hit' }),
-        makeNative('n-closed', { name: 'closed-hit', state: 'closed' }),
-        makeNative('n-miss', { name: 'lane-miss' }),
-      ],
-      _sessionSearch: new SessionSearchController(
-        { requestUpdate: resolve },
-        async (query) => {
-          queries.push(query);
-          return {
-            hits: ['n-hit', 'n-closed'].map((sessionId) => ({
-              sessionId,
-              executionNodeId: 'node-a',
-              updatedAt: '2026-12-17T00:00:00.000Z',
-              matchReasons: ['pr' as const],
-            })),
-            truncated: false,
-            engine: 'fts5',
-            elapsedMs: 1,
-          };
-        },
-        0,
-      ),
-    });
+  const requests: string[] = [];
+  let settle = () => {};
+  const host = makeHost({
+    _transportFilter: 'native',
+    _nativeSessions: sessions,
+    _sessionSearch: new SessionSearchController(
+      { requestUpdate: () => settle() },
+      async (request) => {
+        requests.push(request);
+        return {
+          hits: sessionIds.map((sessionId) => ({
+            sessionId,
+            executionNodeId: 'node-a',
+            updatedAt: '2026-12-17T00:00:00.000Z',
+            matchReasons: ['pr' as const],
+          })),
+          truncated: false,
+          engine: 'fts5',
+          elapsedMs: 1,
+        };
+      },
+      0,
+    ),
   });
-  const target = host!;
-  target._workerSearch = 'pr:3012';
-  assert.doesNotMatch(renderText(renderWorkerPanel(target)), /lane-hit/);
-  target._sessionSearch.sync(target._workerSearch);
-  await settled;
-  assert.deepEqual(queries, ['pr:3012']);
-  const html = renderText(renderWorkerPanel(target));
+  /** Applies a query the way `willUpdate` does, waits for its answer, and renders. */
+  const search = async (query: string) => {
+    const answered = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
+    host._workerSearch = query;
+    host._sessionSearch.sync(query, host._showClosedNative);
+    // An unchanged request keeps its answer and asks nothing, so there is no reply to wait for.
+    if (!host._sessionSearch.answer) await answered;
+    return renderText(renderWorkerPanel(host));
+  };
+  return { host, requests, search };
+}
+
+test('#sessions search keeps native.session.search hits that local text would miss', async () => {
+  const { host, requests, search } = searchHost(
+    ['n-hit'],
+    [makeNative('n-hit', { name: 'lane-hit' }), makeNative('n-miss', { name: 'lane-miss' })],
+  );
+  host._workerSearch = 'pr:3012';
+  assert.doesNotMatch(renderText(renderWorkerPanel(host)), /lane-hit/);
+  const html = await search('pr:3012');
+  assert.deepEqual(requests, ['pr:3012 state:active']);
   assert.match(html, /lane-hit/);
-  assert.match(html, /closed-hit/);
+  assert.match(html, /data-testid="session-match-cue"[^>]*>\s*Matched linked PR/);
   assert.doesNotMatch(html, /lane-miss/);
   // A new query drops the old answer at once, before its own debounce or reply.
-  target._workerSearch = 'pr:9999';
-  target._sessionSearch.sync(target._workerSearch);
-  assert.equal(target._sessionSearch.keysFor('pr:9999'), null);
-  assert.doesNotMatch(renderText(renderWorkerPanel(target)), /lane-hit|closed-hit/);
-  target._sessionSearch.sync('');
-  assert.equal(target._sessionSearch.keysFor('pr:3012'), null);
+  host._workerSearch = 'pr:9999';
+  host._sessionSearch.sync('pr:9999', false);
+  assert.equal(host._sessionSearch.answer, null);
+  assert.doesNotMatch(renderText(renderWorkerPanel(host)), /lane-hit/);
+  host._sessionSearch.sync('', false);
+  assert.equal(host._sessionSearch.answer, null);
+});
+
+test('#sessions search hides closed sessions until Show closed or state:closed, and ranks titles first', async () => {
+  const { host, requests, search } = searchHost(
+    ['n-closed', 'n-branch', 'n-lead'],
+    [
+      makeNative('n-branch', {
+        name: 'adr080-lane',
+        workLinks: { branch: 'feat/lead', prs: [], tickets: [], runIds: [], dropIds: [] },
+      }),
+      makeNative('n-lead', { name: 'lead' }),
+      makeNative('n-closed', { name: 'lead-closed', state: 'closed' }),
+    ],
+  );
+  const order = (html: string) =>
+    [...html.matchAll(/data-native-session=(\S+)/g)].map((match) => match[1]);
+  const hidden = await search('lead');
+  assert.deepEqual(order(hidden), ['n-lead', 'n-branch']);
+  assert.match(hidden, /Sessions · 2\/2/);
+  assert.match(hidden, />\s*Matched branch feat\/lead\s*</);
+  // Turning Show closed on asks again for the unchanged text, now with closed sessions included.
+  host._showClosedNative = true;
+  assert.deepEqual(order(await search('lead')), ['n-lead', 'n-closed', 'n-branch']);
+  host._showClosedNative = false;
+  assert.deepEqual(order(await search('lead state:closed')), ['n-closed']);
+  assert.deepEqual(requests, ['lead state:active', 'lead', 'lead state:closed']);
 });
 
 test('#sessions search hits on the Co-Pilot session keep its single pinned card', async () => {
@@ -773,7 +810,7 @@ test('#sessions search hits on the Co-Pilot session keep its single pinned card'
   const target = host!;
   target._workerSearch = 'pr:77';
   assert.doesNotMatch(renderText(renderWorkerPanel(target)), /sessions-pinned-copilot/);
-  target._sessionSearch.sync(target._workerSearch);
+  target._sessionSearch.sync(target._workerSearch, target._showClosedNative);
   await settled;
   const html = renderText(renderWorkerPanel(target));
   assert.equal(html.match(/data-testid="sessions-pinned-copilot"/g)?.length, 1);
