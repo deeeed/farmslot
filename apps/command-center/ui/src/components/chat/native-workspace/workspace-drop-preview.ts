@@ -4,6 +4,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 import {
   type DropArtifactGrant,
   type DropItem,
+  dropKindBadge,
   dropLinkTarget,
   type DropListResult,
   dropViewHash,
@@ -17,7 +18,6 @@ import { gatewayHttpOrigin } from '../../../utils/gateway-origin.js';
 import { DropMarkdownLoader } from '../../clipboard/clipboard-markdown-loader.js';
 import {
   DROP_FRAME_SANDBOX,
-  dropBadgeLabel,
   dropPreviewNotice,
   isBlockedDropFrameViolation,
   isFormattedMarkdownDrop,
@@ -255,7 +255,7 @@ export class WorkspaceDropPreview extends LitElement {
     const notice = dropPreviewNotice(query, !drop);
     const title = dropPreviewTitle(drop, this.dropKey);
     return html`<div class="preview-bar">
-        ${drop ? html`<span class="badge">${dropBadgeLabel(drop)}</span>` : nothing}
+        ${drop ? html`<span class="badge">${dropKindBadge(drop)}</span>` : nothing}
         <div class="preview-title-wrap">
           <div class="preview-title" data-testid="workspace-drop-title">${title}</div>
         </div>
