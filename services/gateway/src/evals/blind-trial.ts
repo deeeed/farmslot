@@ -37,8 +37,7 @@ import {
 } from './blind-boundary-launch.js';
 import { type BlindGitSpec, blindHostRoots, buildBlindGitCommand } from './blind-git.js';
 import {
-  assertBlindProblem,
-  assertBlindWorkerSurfaces,
+  assertBlindRunInputs,
   buildBlindInputAuditCommand,
   FULL_COMMIT,
   stablePatchId,
@@ -48,7 +47,7 @@ import {
   refreshRepoVerdict,
   rethrowRestoreFailure,
 } from './blind-restore-state.js';
-import { recordBoundaryReceipt } from './isolation-probe.js';
+import { recordBoundaryReceipt, verifiedIsolation } from './isolation-probe.js';
 import { sha256Text } from './package-store.js';
 import { freezeProofOutput, readProofOutput } from './proof-output.js';
 import { usesEvalTrialCapsule } from './trial-policy.js';
@@ -298,10 +297,6 @@ export async function prepareBlindTrialGit(runId: string, signal?: AbortSignal):
     signal,
     inWorkerLaunchEnvironment(run, vars, project),
   );
-  if (!blind.proof && !isolation.verifiedAt && boundary.probe === undefined)
-    throw new Error(
-      'Blind trial minute-zero probe evidence is missing, so the worker does not start.',
-    );
   const receipt = await recordBoundaryReceipt(run, blind, boundary, project.projectJson);
   await ownedEpoch(run, epoch);
   await persistRunNow(
@@ -327,22 +322,10 @@ export async function auditBlindTrialTask(
 ): Promise<void> {
   if (!run.engineState?.evalExperiment) return;
   const blind = blindFor(run);
-  const problem = assertBlindProblem(run.ticketData?.description, blind.forbiddenInputs);
+  const launch = vars && inWorkerLaunchEnvironment(run, vars, await loadProjectVars(run.project));
+  const problem = assertBlindRunInputs(run, taskRoot, launch?.(''), blind.forbiddenInputs);
   if (sha256Text(problem) !== blind.problemDigest)
     throw new Error('Blind trial problem statement changed.');
-  assertBlindWorkerSurfaces(
-    {
-      'task root': taskRoot,
-      branch: run.branch,
-      variant: run.variant,
-      ticket: run.ticketOrPr,
-      // The environment prelude every worker launch command runs under.
-      'launch environment': vars
-        ? inWorkerLaunchEnvironment(run, vars, await loadProjectVars(run.project))('')
-        : undefined,
-    },
-    blind.forbiddenInputs,
-  );
   const outputs = blind.firstOutput && !vars ? GATEWAY_WORKER_OUTPUTS : undefined;
   const command = buildBlindInputAuditCommand(taskRoot, blind.forbiddenInputs, outputs);
   const result = vars
@@ -358,8 +341,7 @@ export async function auditBlindTrialTask(
 async function verifyBlindTrialGit(run: Run): Promise<string | undefined> {
   if (!run.engineState?.evalExperiment) return;
   const blind = blindFor(run);
-  const isolation = blind.isolation;
-  if (!isolation?.verifiedAt) throw new Error('Blind trial Git preparation has not been verified.');
+  const isolation = verifiedIsolation(blind);
   // Prepare and dispatch legitimately claim successive epochs for this same run.
   // Fence each operation on its current epoch; keep the capsule's creation identity.
   const epoch = await ownedEpoch(run);
@@ -401,10 +383,6 @@ export async function verifyBlindTrialForDispatch(
     const launchEnv = inWorkerLaunchEnvironment(run, vars, project);
     await executeGit('boundary', vars, proofSpec, undefined, launchEnv);
   }
-  if (usesEvalTrialCapsule(blind) && !blind.proof && !blind.isolation?.probe)
-    throw new Error(
-      'Blind trial minute-zero probe evidence is missing, so the worker does not start.',
-    );
   if (usesEvalTrialCapsule(blind)) await verifyBlindTrialGit(run);
   // New normal-slot workers verify the base once; same-run retries keep their work.
   // Capsule workers still recheck isolation on every retained dispatch.

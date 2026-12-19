@@ -6,6 +6,7 @@ import {
   type EvalBlindTrial,
   type EvalComparisonEligibility,
   type ResultPackageManifest,
+  type Run,
 } from '@farmslot/protocol';
 import { parseUnifiedDiff } from '@farmslot/protocol/client-cache';
 
@@ -132,7 +133,31 @@ export function blindMarkerIn(text: string, markers: readonly string[]): string 
   );
 }
 
-/** Worker-visible names outside the task files: its root path, branch, variant and launch text. */
+/**
+ * The blind problem text, once it and every worker-visible name outside the task files (its root
+ * path, branch, variant, ticket and launch environment) are free of reference material.
+ */
+export function assertBlindRunInputs(
+  run: Pick<Run, 'ticketData' | 'branch' | 'variant' | 'ticketOrPr'>,
+  taskRoot: string,
+  launchEnvironment: string | undefined,
+  markers: readonly string[],
+): string {
+  const problem = assertBlindProblem(run.ticketData?.description, markers);
+  assertBlindWorkerSurfaces(
+    {
+      'task root': taskRoot,
+      branch: run.branch,
+      variant: run.variant,
+      ticket: run.ticketOrPr,
+      'launch environment': launchEnvironment,
+    },
+    markers,
+  );
+  return problem;
+}
+
+/** Throws when a worker-visible name carries reference material. */
 export function assertBlindWorkerSurfaces(
   surfaces: Record<string, string | null | undefined>,
   markers: readonly string[],
