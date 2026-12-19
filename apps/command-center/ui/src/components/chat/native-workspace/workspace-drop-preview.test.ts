@@ -139,8 +139,14 @@ test('the page address reopens the drop, and closing removes it', async () => {
   two.state.binding.restore(values);
   assert.deepEqual(two.events, ['workspace-close']);
 
-  const withFile = stateFor({ hasUpdated: false, selected: 'src/a.ts' });
+  // Browser Back to a drop in a drawer the reader had open leaves that drawer open.
   params.set('nativeDrop', 'farm-board');
+  const own = stateFor();
+  own.state.binding.restore(values);
+  await own.state.close();
+  assert.deepEqual(own.events, [], 'the drawer was already open');
+
+  const withFile = stateFor({ hasUpdated: false, selected: 'src/a.ts' });
   withFile.state.binding.restore(values);
   await withFile.state.close();
   assert.deepEqual(withFile.events, [], 'the file was open before the drop');
