@@ -22,6 +22,7 @@ import {
 } from './analytics-charts.js';
 import {
   deltaLabel,
+  formatBilled,
   formatPct,
   formatTokens,
   formatUsd,
@@ -63,10 +64,13 @@ function renderKpis(cost: AnalyticsCostResult) {
   const hit = usageCacheHitRate(t);
   const previousHit = p ? usageCacheHitRate(p) : null;
   const failShare = t.valueUsd > 0 ? cost.failedValueUsd / t.valueUsd : null;
+  const unpricedMetered = cost.byModel
+    .filter((m) => m.billing === 'metered')
+    .reduce((sum, m) => sum + m.unpricedReceipts, 0);
   return html`<div class="kpis">
     ${kpi(
       'Billed spend',
-      formatUsd(t.billedUsd),
+      formatBilled(t.billedUsd, unpricedMetered),
       deltaLabel(t.billedUsd, p?.billedUsd),
       'Metered API only: what lands on an invoice',
       'billed',
@@ -103,7 +107,10 @@ function renderKpis(cost: AnalyticsCostResult) {
     )}
     ${kpi(
       'Spent on failed runs',
-      formatUsd(cost.failedValueUsd),
+      formatValue({
+        valueUsd: cost.failedValueUsd,
+        unpricedReceipts: cost.failedUnpricedReceipts,
+      }),
       deltaLabel(cost.failedValueUsd, cost.previousFailedValueUsd),
       failShare != null ? `${formatPct(failShare)} of value` : 'failed + cancelled runs',
       'failed',
@@ -123,10 +130,7 @@ function billingTotals(cost: AnalyticsCostResult) {
 
 /** Billed amount, with the shadow value labelled for modes billed $0. Unpriced is never $0. */
 function billedText(mode: UsageBillingMode, t: AnalyticsUsageTotals): string {
-  if (mode === 'metered')
-    return t.billedUsd === 0 && t.unpricedReceipts
-      ? 'billed unpriced'
-      : `billed ${formatUsd(t.billedUsd)}`;
+  if (mode === 'metered') return `billed ${formatBilled(t.billedUsd, t.unpricedReceipts)}`;
   if (mode === 'unknown') return `value ${formatValue(t)}`;
   return `billed $0 · shadow ${formatValue(t)}`;
 }
@@ -277,7 +281,11 @@ function renderModels(cost: AnalyticsCostResult) {
                     ? html`<small class="warn">${r.unpricedReceipts} unpriced</small>`
                     : nothing}
                 </td>
-                <td class="num">${formatUsd(r.billedUsd)}</td>
+                <td class="num">
+                  ${r.billing === 'metered'
+                    ? formatBilled(r.billedUsd, r.unpricedReceipts)
+                    : formatUsd(r.billedUsd)}
+                </td>
                 <td class="num">${formatTokens(r.totalTokens)}</td>
                 <td class="num">${cachePct(r)}</td>
               </tr>`,

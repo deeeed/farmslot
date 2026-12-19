@@ -107,18 +107,31 @@ function emptySeriesBucket(t: number): AnalyticsCostSeriesBucket {
   };
 }
 
-/** Contiguous buckets from the range start (or first record) to its end, gaps as zeros. */
+/** A requested range longer than this many buckets is framed by its records instead. */
+const MAX_FRAME_BUCKETS = 3_660;
+
+/**
+ * Contiguous buckets from the range start (or first record) to its end, gaps as zeros. The
+ * frame never runs past the present or the last record, and an absurdly long requested range
+ * is framed from its first to its last record, so every matched record still has a bucket and
+ * the series reconciles with the totals without allocating years of empty buckets.
+ */
 function seriesFrame(
   range: AnalyticsRange,
-  firstTs: string | null,
+  span: { first: string; last: string } | null,
   now: string,
   bucket: AnalyticsBucket,
 ): Map<number, AnalyticsCostSeriesBucket> {
   const frame = new Map<number, AnalyticsCostSeriesBucket>();
-  const start = range.since ?? firstTs;
-  if (!start) return frame;
   const size = bucket === 'hour' ? HOUR : DAY;
-  const end = Date.parse(range.until ?? now);
+  const latest = Math.max(Date.parse(now), span ? Date.parse(span.last) + 1 : 0);
+  const end = Math.min(Date.parse(range.until ?? now), latest);
+  let start = range.since ?? span?.first;
+  if (!start) return frame;
+  if ((end - Date.parse(start)) / size > MAX_FRAME_BUCKETS) {
+    if (!span) return frame;
+    start = span.first;
+  }
   for (let t = bucketStart(start, bucket); t < end; t += size) frame.set(t, emptySeriesBucket(t));
   return frame;
 }
@@ -159,20 +172,28 @@ interface WindowSum {
   totals: AnalyticsUsageTotals;
   runs: number;
   failedValueUsd: number;
+  failedUnpricedReceipts: number;
 }
 
 function sumWindow(
   records: readonly AnalyticsRecord[],
   billing: ReadonlySet<UsageBillingMode> | null,
 ): WindowSum {
-  const sum: WindowSum = { totals: emptyUsageTotals(), runs: 0, failedValueUsd: 0 };
+  const sum: WindowSum = {
+    totals: emptyUsageTotals(),
+    runs: 0,
+    failedValueUsd: 0,
+    failedUnpricedReceipts: 0,
+  };
   for (const r of records) {
     const { slices } = filteredSlices(r, billing);
     if (billing && !slices.length) continue;
     if (isRunRecord(r)) sum.runs++;
     for (const slice of slices) {
       addUsageTotals(sum.totals, slice);
-      if (isFailed(r)) sum.failedValueUsd += slice.valueUsd;
+      if (!isFailed(r)) continue;
+      sum.failedValueUsd += slice.valueUsd;
+      sum.failedUnpricedReceipts += slice.unpricedReceipts;
     }
   }
   return sum;
@@ -294,14 +315,18 @@ export function aggregateCost(
   const billing = params.billing?.length ? new Set(params.billing) : null;
   const base = records.filter((r) => matchesDimensions(r, params));
   const current = base.filter((r) => inRange(r, range.since, range.until));
-  const firstTs = current.reduce<string | null>(
-    (min, r) => (!min || r.ts < min ? r.ts : min),
+  const span = current.reduce<{ first: string; last: string } | null>(
+    (acc, r) =>
+      acc
+        ? { first: r.ts < acc.first ? r.ts : acc.first, last: r.ts > acc.last ? r.ts : acc.last }
+        : { first: r.ts, last: r.ts },
     null,
   );
+  const firstTs = span?.first ?? null;
   const seriesStart = range.since ?? firstTs;
   const seriesMs = seriesStart ? Date.parse(range.until ?? now) - Date.parse(seriesStart) : 0;
   const bucket = chooseBucket(params, range, seriesMs);
-  const frame = seriesFrame(range, firstTs, now, bucket);
+  const frame = seriesFrame(range, span, now, bucket);
   const acc = new CostAccumulator(frame, bucket);
   for (const r of current) {
     const view = filteredSlices(r, billing);
@@ -327,6 +352,7 @@ export function aggregateCost(
     byFlow: totalsRecord(acc.flows),
     topRuns: acc.tops.sort(byValue).slice(0, TOP_RUNS),
     failedValueUsd: window.failedValueUsd,
+    failedUnpricedReceipts: window.failedUnpricedReceipts,
     previousFailedValueUsd: previous?.failedValueUsd ?? null,
     coverage: acc.coverage,
   };

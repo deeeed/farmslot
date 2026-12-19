@@ -13,10 +13,12 @@ import {
   type RunnerSessionUsage,
   type UsageBillingMode,
 } from '@farmslot/protocol';
+import { runCostReceipts } from '@farmslot/review-dispatch';
 
 import { modelRouteProvider } from '../runners/usage-billing.js';
 import { sessionUsageKey } from '../runtime/agent-session-rows.js';
 import {
+  capturedSessionUsage,
   familyRunSessionUsageReceipts,
   isHelperSession,
   sessionUsageContributions,
@@ -123,7 +125,12 @@ export function usageFromSlices(
     emptyUsageTotals(),
   );
   const priced = totals.receipts - totals.unpricedReceipts;
-  const coverage = priced === 0 ? 'tokens-only' : totals.unpricedReceipts ? 'partial' : 'full';
+  const coverage =
+    totals.receipts === 0 || (priced > 0 && !totals.unpricedReceipts)
+      ? 'full'
+      : priced === 0
+        ? 'tokens-only'
+        : 'partial';
   return { totals, slices, coverage, sharedSessions };
 }
 
@@ -141,9 +148,13 @@ function receiptModels(
   const priced = entries.filter(([, u]) => typeof u.costUsd === 'number');
   const tokens = entries.reduce((sum, [, u]) => sum + u.totalTokens, 0);
   const receiptCost = recordedSessionCost(receipt);
+  const modelCost = priced.reduce((sum, [, u]) => sum + (u.costUsd ?? 0), 0);
+  // Split only a breakdown that reproduces the receipt: same tokens, and the same subtotal.
   const consistent =
     tokens === count(receipt.totalTokens) &&
-    (receiptCost === null ? priced.length === 0 : priced.length === entries.length);
+    (receiptCost === null
+      ? priced.length === 0
+      : priced.length === entries.length && Math.abs(modelCost - receiptCost) <= 0.000_001);
   if (!consistent) return whole;
   return entries.map(([name, u]) => ({
     model: name,
@@ -157,6 +168,23 @@ function receiptModels(
     },
     cost: receiptCost === null ? null : (u.costUsd ?? null),
   }));
+}
+
+/**
+ * Every captured receipt of a run: the gateway inventory (canonical receipts, agent contexts,
+ * live gate reviews, pipeline outputs) plus the identified reviews and attempts run detail
+ * recovers from the latest ready decision. `runCostReceipts` memoises by object identity, so
+ * it reads a fresh copy; a rebuilt record never sees receipts the run has since replaced.
+ */
+export function analyticsReceiptInventory(run: Run): RunnerSessionUsage[] {
+  const base = familyRunSessionUsageReceipts(run);
+  const keys = new Set(base.map(sessionUsageKey).filter((key): key is string => !!key));
+  const hasReviewer = base.some((row) => row.role === 'review');
+  const recovered = runCostReceipts({ ...run, costAccountingRevision: undefined }).filter((row) => {
+    const key = sessionUsageKey(row);
+    return key ? !keys.has(key) && (keys.add(key), true) : row.role === 'review' && !hasReviewer;
+  });
+  return recovered.length ? [...base, ...recovered] : base;
 }
 
 /**
@@ -177,15 +205,20 @@ export function buildRunUsage(
     decisions: r.decisions ?? [],
     metrics: r.metrics ?? { nudgeCount: 0, model: null, runner: null },
   }));
-  const contributions = sessionUsageContributions(runs, familyRunSessionUsageReceipts).get(run.id);
-  if (!contributions?.length) return undefined;
+  const contributions = sessionUsageContributions(runs, analyticsReceiptInventory).get(run.id);
+  if (!contributions?.length)
+    // Receipts fully attributed to earlier family runs still mean "measured, nothing new here",
+    // never "no usage captured" (which would fall back to lifetime metric tokens).
+    return runs[0] && capturedSessionUsage(analyticsReceiptInventory(runs[0])).length
+      ? usageFromSlices([], 0)
+      : undefined;
   // Conversations an earlier family run already measured: this run carries only their growth.
   const earlier = new Set(
     runs
       .filter(
         (r) => r.createdAt < run.createdAt || (r.createdAt === run.createdAt && r.id < run.id),
       )
-      .flatMap((r) => familyRunSessionUsageReceipts(r).map(sessionUsageKey))
+      .flatMap((r) => analyticsReceiptInventory(r).map(sessionUsageKey))
       .filter((key): key is string => !!key),
   );
   const routeModel = run.metrics?.model ?? null;
@@ -204,7 +237,7 @@ export function buildRunUsage(
     const split = isCarried
       ? [{ model, tokens: receiptTokens(receipt), cost: recordedSessionCost(receipt) }]
       : receiptModels(receipt, model);
-    for (const part of split)
+    for (const [index, part] of split.entries())
       slices.push({
         ...usageSlice({
           tokens: part.tokens,
@@ -217,6 +250,8 @@ export function buildRunUsage(
           at: receipt.completedAt ?? receipt.measuredAt,
         }),
         provider: modelRouteProvider(receipt.model ?? routeModel),
+        // One receipt split across models still counts as one receipt.
+        ...(index > 0 ? { receipts: 0, unpricedReceipts: 0 } : {}),
         ...(isCarried ? { carried: true as const } : {}),
       });
   }

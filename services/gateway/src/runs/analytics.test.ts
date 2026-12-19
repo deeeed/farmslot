@@ -528,3 +528,26 @@ test('the parsed month cache rereads replaced files and only the tail of appende
   assert.equal(read.stats.bytesRead, Buffer.byteLength(line('cache-c3')));
   assert.deepEqual(await ids(), ['cache-c1', 'cache-c2', 'cache-c3']);
 });
+
+test('a same-cost model correction re-emits the record', async () => {
+  const row = (model: string) => ({
+    runner: 'claude',
+    runnerSessionId: 'model-fix-w1',
+    role: 'primary',
+    model,
+    totalTokens: 100,
+    costUsd: 2,
+    costStatus: 'estimated' as const,
+    source: 'runner-transcript' as const,
+    measuredAt: '2026-06-22T10:30:00.000Z',
+  });
+  const run = makeRun({ id: 'model-fix-1', sessionUsage: [row('unknown')] });
+  await emitAnalyticsForTerminalRun(run);
+  run.sessionUsage = [row('claude-opus-5')];
+  await emitAnalyticsForTerminalRun(run);
+  const rows = (await runRecords()).filter((record) => record.runId === 'model-fix-1');
+  assert.deepEqual(
+    rows.map((record) => record.usage?.slices[0]?.model),
+    ['unknown', 'claude-opus-5'],
+  );
+});

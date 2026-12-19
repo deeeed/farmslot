@@ -64,8 +64,6 @@ export interface AnalyticsRecordUsage {
   coverage: AnalyticsUsageCoverage;
   /** Conversations carried from an earlier run of the family; only their growth is counted here. */
   sharedSessions: number;
-  /** `costAccountingRevision` of the run when this record was built; a change re-emits it. */
-  accountingRevision?: string;
 }
 
 export type AnalyticsSessionSource = 'chat' | 'copilot';
@@ -165,6 +163,8 @@ export interface AnalyticsCostResult {
   topRuns: AnalyticsTopRun[];
   /** API-equivalent value spent on failed or cancelled terminal runs. */
   failedValueUsd: number;
+  /** Unpriced receipts inside that failed spend; with a zero value it is unpriced, not $0. */
+  failedUnpricedReceipts: number;
   previousFailedValueUsd: number | null;
   coverage: AnalyticsCostCoverage;
 }

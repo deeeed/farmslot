@@ -5,16 +5,17 @@ import {
   type AnalyticsQueryParams,
   type AnalyticsQueryResult,
   isTerminalRunStatus,
+  type Run,
   type RunAnalyticsRecord,
 } from '@farmslot/protocol';
 
 import {
   aggregateAnalytics,
-  analyticsFamilyRuns,
   appendAnalyticsRecord,
   buildAnalyticsRecord,
   readAllAnalyticsRecords,
   readAnalyticsRecords,
+  withDepartedBaseline,
 } from '../runs/analytics.js';
 import { isRunRecord, resolveAnalyticsRange } from '../runs/analytics-aggregate.js';
 import { getAllRuns, updateRun } from '../runs/store.js';
@@ -53,34 +54,43 @@ export async function analyticsBackfill(
   const { records } = await readAllAnalyticsRecords();
   const latest = new Map<string, RunAnalyticsRecord>();
   for (const record of records) if (isRunRecord(record)) latest.set(record.runId, record);
+  const runs = getAllRuns();
+  // One pass groups families, so each run's family accounting reuses the same member list.
+  const families = new Map<string, Run[]>();
+  for (const run of runs)
+    if (run.familyId) families.set(run.familyId, [...(families.get(run.familyId) ?? []), run]);
   let scanned = 0;
   let written = 0;
   let skipped = 0;
   let enriched = 0;
-  for (const run of getAllRuns()) {
+  for (const run of runs) {
     if (!isTerminalRunStatus(run.status)) continue;
     scanned++;
+    const familyRuns = (run.familyId && families.get(run.familyId)) || [run];
+    const build = () =>
+      withDepartedBaseline(
+        buildAnalyticsRecord(run, { backfilled: true, familyRuns }),
+        new Set(familyRuns.map((member) => member.id)),
+        records,
+      );
     // Dedup on actual sink presence, not the analyticsEmittedAt flag: a run whose live emit set
     // the flag but failed to write (disk error) is absent from `latest`, so backfill recovers it.
     const existing = latest.get(run.id);
-    const build = () =>
-      buildAnalyticsRecord(run, { backfilled: true, familyRuns: analyticsFamilyRuns(run) });
     if (existing) {
       // Enrich appends only when the record would change: an older schema, or usage that
-      // landed after the run's record was written. Re-running it is a no-op.
-      const record = params.enrich ? build() : null;
+      // landed or was attributed after the run's record was written. Re-running it is a no-op.
+      const record = params.enrich ? await build() : null;
       if (
         record &&
         (existing.schemaVersion < ANALYTICS_RECORD_SCHEMA_VERSION ||
-          JSON.stringify(existing.usage?.totals ?? null) !==
-            JSON.stringify(record.usage?.totals ?? null))
+          JSON.stringify(existing.usage ?? null) !== JSON.stringify(record.usage ?? null))
       ) {
         await appendAnalyticsRecord(record);
         enriched++;
       } else skipped++;
       continue;
     }
-    await appendAnalyticsRecord(build());
+    await appendAnalyticsRecord(await build());
     // Persist the idempotency flag so a later updateRun on this run won't append a duplicate
     // sink line. updateRun's emit hook is a no-op here (analyticsEmittedAt is now set). This is
     // one updateRun per seeded run — acceptable for an operator command; query-time

@@ -45,9 +45,16 @@ function formatQuery(r: AnalyticsQueryResult): string {
       v.valueUsd === 0 && v.unpricedReceipts
         ? 'unpriced'
         : `$${v.valueUsd.toFixed(2)}${v.unpricedReceipts ? '+' : ''}`;
+    const unpricedMetered = r.cost.byModel
+      .filter((m) => m.billing === 'metered')
+      .reduce((sum, m) => sum + m.unpricedReceipts, 0);
+    const billed =
+      t.billedUsd === 0 && unpricedMetered
+        ? 'unpriced'
+        : `$${t.billedUsd.toFixed(2)}${unpricedMetered ? '+' : ''}`;
     lines.push('');
     lines.push(
-      `cost: billed=$${t.billedUsd.toFixed(2)} value=${value(t)} tokens=${t.totalTokens} unpriced=${t.unpricedReceipts}/${t.receipts} runs=${r.cost.runs} sessions=${r.cost.sessions}`,
+      `cost: billed=${billed} value=${value(t)} tokens=${t.totalTokens} unpriced=${t.unpricedReceipts}/${t.receipts} runs=${r.cost.runs} sessions=${r.cost.sessions}`,
     );
     for (const p of r.cost.byProject.slice(0, 10))
       lines.push(`  ${p.project.padEnd(24)} value=${value(p)} billed=$${p.billedUsd.toFixed(2)}`);

@@ -42,6 +42,7 @@ const cost: AnalyticsCostResult = {
   byFlow: { dev: totals(12.25, 8980), chat: totals(0.25, 20) },
   topRuns: [],
   failedValueUsd: 0,
+  failedUnpricedReceipts: 0,
   previousFailedValueUsd: null,
   coverage: { full: 3, partial: 0, tokensOnly: 1, legacyNoUsage: 0 },
 };

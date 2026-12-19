@@ -1,6 +1,7 @@
 import os from 'node:os';
 
 import {
+  type AnalyticsRecord,
   type HostLoadSnapshot,
   isHeldForResultDecision,
   isTerminalRunStatus,
@@ -11,8 +12,9 @@ import {
 import { captureRunResources, publishRunResources } from '../resources/run-changes.js';
 
 import { getAllRuns, getRun } from './store/state.js';
+import { applyDepartedBaseline, departedFamilyBaseline } from './analytics-baseline.js';
 import { buildAnalyticsRecord, hostFromSlotId, round2 } from './analytics-record.js';
-import { appendAnalyticsRecord } from './analytics-sink.js';
+import { appendAnalyticsRecord, readAllAnalyticsRecords } from './analytics-sink.js';
 import { costAccountingRevision } from './cost-accounting-revision.js';
 
 // Run analytics emission. Record building, sink I/O and aggregation live in the sibling
@@ -36,7 +38,33 @@ export function analyticsFamilyRuns(run: Run): Run[] {
   return getAllRuns().filter((candidate) => candidate.familyId === run.familyId);
 }
 
-const usageDigest = (record: RunAnalyticsRecord) => JSON.stringify(record.usage?.totals ?? null);
+const usageDigest = (record: RunAnalyticsRecord) => JSON.stringify(record.usage ?? null);
+
+/**
+ * Accounting inputs behind a record: the cost revision plus the attribution it does not cover
+ * (receipt models and the funding seat), so a same-cost model correction also re-emits.
+ */
+function analyticsInputKey(run: Run): string {
+  return JSON.stringify([
+    costAccountingRevision(run),
+    run.metrics?.providerAccountLabel ?? null,
+    (run.sessionUsage ?? []).map((row) => [row.model ?? null, row.actualModel ?? null]),
+  ]);
+}
+
+/**
+ * Subtract conversation amounts already recorded by family runs that have left the live store
+ * (their sink records outlive them). Skips the sink read when no slice names a conversation.
+ */
+export async function withDepartedBaseline(
+  record: RunAnalyticsRecord,
+  liveFamilyRunIds: ReadonlySet<string>,
+  sink?: readonly AnalyticsRecord[],
+): Promise<RunAnalyticsRecord> {
+  if (!record.familyId || !record.usage?.slices.some((slice) => slice.sessionId)) return record;
+  const records = sink ?? (await readAllAnalyticsRecords()).records;
+  return applyDepartedBaseline(record, departedFamilyBaseline(records, record, liveFamilyRunIds));
+}
 
 /**
  * Snapshot machine pressure at prepare start. `load1`/`freeMemPct` reflect the ORCHESTRATOR
@@ -67,7 +95,11 @@ export function captureHostLoadSnapshot(slotId: string | null): HostLoadSnapshot
  */
 export async function recordHeldResultAnalytics(run: Run): Promise<void> {
   if (!isHeldForResultDecision(run)) return;
-  await appendAnalyticsRecord(buildAnalyticsRecord(run, { familyRuns: analyticsFamilyRuns(run) }));
+  const familyRuns = analyticsFamilyRuns(run);
+  const record = buildAnalyticsRecord(run, { familyRuns });
+  await appendAnalyticsRecord(
+    await withDepartedBaseline(record, new Set(familyRuns.map((member) => member.id))),
+  );
 }
 
 /**
@@ -90,16 +122,18 @@ export function emitAnalyticsForTerminalRun(
   if (run.analyticsEmittedAt && !emitted) return null;
   let record: RunAnalyticsRecord;
   let revision: string;
+  let familyRuns: Run[];
   try {
     // Revision and record are built synchronously — keep them inside the try so a malformed run
     // can't throw out of updateRun/archiveRun/deleteRun. A build failure leaves the run
     // un-emitted (flag unset) and recoverable via analyticsBackfill.
-    revision = costAccountingRevision(run);
+    revision = analyticsInputKey(run);
     // Usage can land after the terminal record (worker discovery at slot release). Only a changed
     // accounting revision is rebuilt, and only changed usage is appended; the query keeps the
     // latest record per run. After a restart, `analytics.backfill --enrich` repairs instead.
     if (run.analyticsEmittedAt && emitted?.revision === revision) return null;
-    record = buildAnalyticsRecord(run, { ...opts, familyRuns: analyticsFamilyRuns(run) });
+    familyRuns = analyticsFamilyRuns(run);
+    record = buildAnalyticsRecord(run, { ...opts, familyRuns });
   } catch (err) {
     console.warn(
       `[analytics] failed to build record for run ${run.id}: ${err instanceof Error ? err.message : String(err)}`,
@@ -120,8 +154,9 @@ export function emitAnalyticsForTerminalRun(
   // because cleanup compared against `next` instead of that wrapper.
   const tail = previous
     .catch(() => undefined)
-    .then(() =>
-      appendAnalyticsRecord(record).then(() => {
+    .then(() => withDepartedBaseline(record, new Set(familyRuns.map((member) => member.id))))
+    .then((settled) =>
+      appendAnalyticsRecord(settled).then(() => {
         emittedAccounting.set(run.id, { revision, usage: usageDigest(record) });
         // A later hatch mutates this same object to a new completedAt. Stamping
         // the old failure timestamp would block a retry if the override append

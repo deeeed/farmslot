@@ -4,14 +4,19 @@ import { test } from 'node:test';
 
 import type {
   AnalyticsRecord,
+  ReviewStatus,
   Run,
   RunAnalyticsRecord,
+  RunDecision,
   RunnerSessionUsage,
   SessionAnalyticsRecord,
 } from '@farmslot/protocol';
 import { runCostSummaryForRun } from '@farmslot/review-dispatch';
 
+import { makeReadyGatePackage } from '../run-engine/test-fixtures.js';
+
 import { aggregateAnalytics } from './analytics-aggregate.js';
+import { applyDepartedBaseline, departedFamilyBaseline } from './analytics-baseline.js';
 import { buildAnalyticsRecord } from './analytics-record.js';
 import { usageFromSlices, usageSlice } from './analytics-usage.js';
 
@@ -64,6 +69,7 @@ const worker = receipt({
   inputTokens: 600,
   outputTokens: 200,
   cacheRead: 200,
+  reasoningOutputTokens: 100,
   totalTokens: 1000,
   costUsd: 1.5,
 });
@@ -105,6 +111,7 @@ test('a conversation shared across family runs adds up to its final lifetime onc
         inputTokens: 2400,
         outputTokens: 800,
         cacheRead: 800,
+        reasoningOutputTokens: 300,
         totalTokens: 4000,
         costUsd: 6,
         measuredAt: '2026-12-18T11:00:00.000Z',
@@ -136,6 +143,11 @@ test('a conversation shared across family runs adds up to its final lifetime onc
     records.reduce((sum, u) => sum + (u?.totals.totalTokens ?? 0), 0),
     4700,
     'worker lifetime 4000 + reviewer lifetime 700',
+  );
+  assert.equal(
+    records[1]?.slices.find((s) => s.role === 'worker')?.reasoningTokens,
+    200,
+    'reasoning tokens count only their growth (300 lifetime - 100 earlier)',
   );
   assert.equal(records[1]?.sharedSessions, 1);
   assert.equal(records[1]?.slices.find((s) => s.role === 'worker')?.carried, true);
@@ -443,4 +455,120 @@ test('a long hourly request falls back to daily buckets and the series reconcile
   );
   assert.equal(seriesValue, cost.totals.valueUsd);
   assert.equal(cost.totals.valueUsd, 10);
+});
+
+test('a family run that left the store keeps its share: rebuilt records subtract it', () => {
+  const reviewer = (costUsd: number, totalTokens: number, measuredAt: string) =>
+    receipt({ role: 'review', runnerSessionId: 'rv1', totalTokens, costUsd, measuredAt });
+  const first = makeRun([reviewer(4, 400, '2026-12-18T09:30:00.000Z')], {
+    id: 'arch-a',
+    createdAt: '2026-12-18T09:00:00.000Z',
+    completedAt: '2026-12-18T09:40:00.000Z',
+  });
+  const second = makeRun([reviewer(6, 700, '2026-12-18T10:30:00.000Z')], {
+    id: 'arch-b',
+    createdAt: '2026-12-18T10:00:00.000Z',
+  });
+  const recordA = buildAnalyticsRecord(first, { familyRuns: [first, second] });
+  // `arch-a` was archived: the store-based accounting now sees only `arch-b`.
+  const alone = buildAnalyticsRecord(second, { familyRuns: [second] });
+  assert.equal(alone.usage?.totals.valueUsd, 6);
+  const settled = applyDepartedBaseline(
+    alone,
+    departedFamilyBaseline([recordA, alone], alone, new Set(['arch-b'])),
+  );
+  assert.equal(settled.usage?.totals.valueUsd, 2);
+  assert.equal(settled.usage?.totals.totalTokens, 300);
+  assert.equal(settled.usage?.slices[0]?.carried, true);
+  const cost = aggregateAnalytics([recordA, settled], { include: ['cost'] }, NOW).cost;
+  assert.equal(cost?.totals.valueUsd, 6);
+});
+
+test('a shared conversation with no growth records an empty usage block, not lifetime tokens', () => {
+  const first = makeRun([worker], { id: 'still-a', createdAt: '2026-12-18T09:00:00.000Z' });
+  const second = makeRun([{ ...worker, measuredAt: '2026-12-18T11:00:00.000Z' }], {
+    id: 'still-b',
+    createdAt: '2026-12-18T10:00:00.000Z',
+    metrics: { nudgeCount: 0, model: 'claude-opus-5', runner: 'claude', sessionTotalTokens: 1000 },
+  });
+  const family = [first, second];
+  const records = family.map((run) => buildAnalyticsRecord(run, { familyRuns: family }));
+  assert.deepEqual(records[1]?.usage?.slices, []);
+  const cost = aggregateAnalytics(records, { include: ['cost'] }, NOW).cost;
+  assert.equal(cost?.totals.totalTokens, 1000, 'the unchanged conversation is counted once');
+});
+
+test('reviews recorded only on the ready decision are recovered, as run detail does', () => {
+  const review: ReviewStatus = {
+    id: 'rv-ready',
+    runner: 'codex',
+    mode: 'cold',
+    loopNumber: 1,
+    verdict: 'pass',
+    unresolvedCount: 0,
+    usage: receipt({ runner: 'codex', runnerSessionId: 'rv-ready', totalTokens: 90, costUsd: 3 }),
+  };
+  const prPackage = makeReadyGatePackage();
+  const decision: RunDecision = {
+    id: 'publish-gate',
+    type: 'engine_human_gate',
+    title: 'Ready',
+    description: 'Ready',
+    actions: [],
+    createdAt: DONE,
+    payload: {
+      kind: 'ready',
+      prNumber: null,
+      repo: null,
+      diffStat: prPackage.diffStat,
+      workerReport: 'ready',
+      branch: prPackage.branch,
+      headSha: prPackage.headSha,
+      artifactManifest: prPackage.evidenceManifest,
+      prPackage,
+      publicationTarget: 'ready',
+      publicationStatus: 'not_published',
+      reviewPolicy: prPackage.reviewPolicy,
+      reviews: [review],
+    },
+  };
+  const run = makeRun([worker], { decisions: [decision] });
+  const usage = buildAnalyticsRecord(run).usage;
+  assert.equal(usage?.totals.valueUsd, 4.5);
+  assert.match(runCostSummaryForRun(run)?.subtotal ?? '', /\$4\.50/);
+});
+
+test('a per-model breakdown that does not reproduce the receipt cost stays one slice', () => {
+  const usage = buildAnalyticsRecord(
+    makeRun([
+      receipt({
+        role: 'primary',
+        runnerSessionId: 'mm-bad',
+        totalTokens: 1000,
+        costUsd: 10,
+        modelUsage: {
+          'claude-opus-5': { inputTokens: 500, outputTokens: 300, totalTokens: 800, costUsd: 8 },
+          'claude-haiku-5-5': { inputTokens: 150, outputTokens: 50, totalTokens: 200, costUsd: 3 },
+        },
+      }),
+    ]),
+  ).usage;
+  assert.equal(usage?.slices.length, 1);
+  assert.equal(usage?.totals.valueUsd, 10);
+  assert.equal(usage?.totals.receipts, 1);
+});
+
+test('an absurd custom range is framed by its records instead of allocating empty years', () => {
+  const cost = aggregateAnalytics(
+    [runRecord('far', '2026-12-18T10:00:00.000Z', 6)],
+    { since: '2026-01-01T00:00:00.000Z', until: '9999-12-31T00:00:00.000Z', include: ['cost'] },
+    NOW,
+  ).cost;
+  assert.ok(cost);
+  assert.ok(cost.series.length <= 366, `series has ${cost.series.length} buckets`);
+  const seriesValue = cost.series.reduce(
+    (sum, b) => sum + Object.values(b.byBilling).reduce((s, p) => s + p.valueUsd, 0),
+    0,
+  );
+  assert.equal(seriesValue, 6);
 });

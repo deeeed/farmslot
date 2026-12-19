@@ -46,3 +46,9 @@ export function pointsDelta(current: number | null, previous: number | null): st
   const points = Math.round((current - previous) * 100);
   return `${points > 0 ? '+' : ''}${points} pts vs prev`;
 }
+
+/** Billed spend: metered receipts without a price make it unknown, never a confirmed $0. */
+export function formatBilled(billedUsd: number, unpricedMetered: number): string {
+  if (billedUsd === 0 && unpricedMetered > 0) return 'unpriced';
+  return unpricedMetered ? `${formatUsd(billedUsd)}+` : formatUsd(billedUsd);
+}
