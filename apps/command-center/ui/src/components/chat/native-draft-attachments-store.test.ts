@@ -9,7 +9,7 @@ import {
 } from '@farmslot/protocol';
 
 import type { NativeSessionViewState } from './native-session-view/native-session-view-state.js';
-import type { DraftNativeAttachment } from './native-attachments.js';
+import { currentUploadRef, type DraftNativeAttachment } from './native-attachments.js';
 import {
   bindDraftAttachments,
   discardDraftAttachments,
@@ -42,6 +42,12 @@ const { addDraftFiles, removeDraftAttachment } =
   await import('./native-session-view/native-session-view-card-attachment-effects.js');
 const { sendNativeMessage } =
   await import('./native-session-view/native-session-view-composer-effects.js');
+const { createNativeSession } =
+  await import('./native-session-view/native-session-view-session-effects.js');
+const { loadLocalSessionState } =
+  await import('./native-session-view/native-session-view-inventory-effects.js');
+const { confirmCloseKeepHeld } =
+  await import('./native-session-view/native-session-manual-slot-close.js');
 const { runSessionAction } =
   await import('./native-session-view/native-session-view-action-effects.js');
 
@@ -53,6 +59,7 @@ const live = (item: DraftNativeAttachment | undefined) =>
 interface Upload {
   params: NativeSessionAttachmentUploadParams;
   finish(): void;
+  reject(error: Error): void;
 }
 
 /** A view of `sessionId` over an API whose uploads finish on demand. */
@@ -67,7 +74,7 @@ function view(sessionId: string) {
       id: sessionId,
       executionNodeId: 'local',
       runner: 'claude',
-      generation: 1,
+      generation: 'gen-1',
       state: 'idle',
       capabilities: { attachments: ['image'] },
     } as unknown as NativeSessionInfo,
@@ -91,9 +98,10 @@ function view(sessionId: string) {
         calls.push(method);
         if (fail.has(method)) return Promise.reject(new Error(`${method} refused`));
         if (method !== Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD) return Promise.resolve({});
-        return new Promise((resolve) => {
+        return new Promise((resolve, reject) => {
           uploads.push({
             params,
+            reject,
             finish: () =>
               resolve({
                 ...params,
@@ -118,6 +126,25 @@ async function attach(target: ReturnType<typeof view>, name: string) {
   target.uploads.at(-1)!.finish();
   await settle();
   return target.host.draftAttachments.at(-1)!;
+}
+
+/** Starts a Co-Pilot conversation that comes up as `created`, with `prompt` as its first message. */
+function createNativeSessionWith(
+  { host }: ReturnType<typeof view>,
+  created: Pick<NativeSessionInfo, 'id' | 'executionNodeId' | 'generation'>,
+  prompt: string,
+) {
+  Object.assign(host, {
+    prompt,
+    fixedTarget: true,
+    fixture: {},
+    storageScope: 'farm',
+    executionPicker: { toSelection: () => ({ effort: null }) },
+    ensureSession: async () => created,
+    select: (id: string) => open(host, id),
+    refreshSessions: async () => undefined,
+  });
+  return createNativeSession(host);
 }
 
 function open(host: NativeSessionViewState, sessionId: string) {
@@ -230,4 +257,80 @@ test('new-session attachments survive a route change apart from session drafts',
   putDraftAttachments(key, [pending!]);
   discardDraftAttachments(key);
   assert.equal(live(pending), false);
+});
+
+test('an upload from before a resume, or too old for the host, is sent again', async () => {
+  const target = view('resume');
+  const attached = await attach(target, 'again.png');
+  target.host.session = { ...target.host.session!, generation: 'gen-2' };
+  target.host.draft = 'after resume';
+  const sending = sendNativeMessage(target.host);
+  await settle();
+  assert.equal(target.uploads.length, 2, 'the new generation has no copy of the file');
+  target.uploads[1]!.finish();
+  await sending;
+  assert.equal(target.host.localCommand?.attachments?.[0]?.attachmentId, attached.attachmentId);
+
+  assert.ok(currentUploadRef(attached, 'gen-1', attached.staged!.at + 60_000));
+  assert.equal(currentUploadRef(attached, 'gen-1', attached.staged!.at + 6 * 3_600_000), undefined);
+});
+
+test('a Co-Pilot launch left before it started returns with its text and its image together', () => {
+  const launch = view('');
+  addDraftFiles(launch.host, [png('copilot.png')], true);
+  const [pending] = launch.host.newSessionAttachments;
+  stored.set('farm:new-prompt', 'first message');
+  unbindDraftAttachments(launch.host);
+
+  const { host } = view('copilot-1');
+  host.fixedTarget = true;
+  host.legacyCopilotSessionKey = host.sessionKey;
+  host.receipts = [];
+  loadLocalSessionState(host);
+  assert.equal(host.draft, 'first message');
+  assert.deepEqual(host.draftAttachments, [pending]);
+  assert.deepEqual(host.newSessionAttachments, []);
+  discardDraftAttachments(draftAttachmentsKey(host, false));
+});
+
+test('a first upload that fails after the reader moved on goes back to its own session', async () => {
+  const target = view('');
+  const { host } = target;
+  addDraftFiles(host, [png('first.png')], true);
+  const [pending] = host.newSessionAttachments;
+  const created = { id: 'created', executionNodeId: 'local', generation: 'gen-1' };
+  const create = createNativeSessionWith(target, created, 'describe this');
+  await settle();
+  assert.equal(host.selectedId, 'created');
+  open(host, 'moved-on');
+  host.draft = 'unrelated';
+  target.uploads[0]!.reject(new Error('connection lost'));
+  await create;
+  assert.equal(host.draft, 'unrelated');
+  assert.equal(host.error, '');
+  assert.equal(stored.get('farm:draft:created'), 'describe this');
+  open(host, 'created');
+  assert.equal(host.draftAttachments[0]?.attachmentId, pending!.attachmentId);
+  assert.equal(host.draftAttachments[0]?.status, 'error');
+  assert.deepEqual(host.newSessionAttachments, []);
+  assert.ok(live(pending));
+});
+
+test('closing a held session from its dialog drops its draft even after switching away', async () => {
+  const target = view('held');
+  const attached = await attach(target, 'held.png');
+  target.host.manualClosePrompt = {
+    slotId: 'slot-1',
+    sessionId: 'held',
+    executionNodeId: 'local',
+    sessionClosed: false,
+    busy: false,
+    error: '',
+    draftKey: draftAttachmentsKey(target.host, false),
+  };
+  open(target.host, 'another');
+  await confirmCloseKeepHeld(target.host);
+  open(target.host, 'held');
+  assert.deepEqual(target.host.draftAttachments, []);
+  assert.equal(live(attached), false);
 });

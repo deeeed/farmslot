@@ -20,6 +20,7 @@ import {
 } from '../../../utils/native-session-card-receipts.js';
 import { safeLsSet } from '../../../utils/storage.js';
 import {
+  currentUploadRef,
   extractFilesFromDataTransfer,
   uploadNativeAttachment,
   validateDraftAttachments,
@@ -258,8 +259,10 @@ export async function uploadDraftAttachment(
 ): Promise<NativeChatAttachmentRef | undefined> {
   const target = currentAttachmentTarget(host);
   const draft = host.draftAttachments.find((item) => item.attachmentId === attachmentId);
-  if (!target || !draft) return undefined;
-  if (draft.status === 'uploaded' && draft.ref) return draft.ref;
+  const generation = host.session?.generation;
+  if (!target || !draft || !generation) return undefined;
+  const current = currentUploadRef(draft, generation);
+  if (current) return current;
   // The upload outlives this view: its result belongs to the draft, wherever it is shown next.
   const key = draftAttachmentsKey(host, false);
   patchDraftAttachment(key, attachmentId, {
@@ -271,7 +274,12 @@ export async function uploadDraftAttachment(
     const ref = await uploadNativeAttachment(host.api, target, draft, (progress) => {
       patchDraftAttachment(key, attachmentId, { progress });
     });
-    patchDraftAttachment(key, attachmentId, { status: 'uploaded', progress: 1, ref });
+    patchDraftAttachment(key, attachmentId, {
+      status: 'uploaded',
+      progress: 1,
+      ref,
+      staged: { generation, at: Date.now() },
+    });
     return ref;
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : String(cause);

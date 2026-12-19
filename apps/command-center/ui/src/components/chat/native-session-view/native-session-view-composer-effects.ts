@@ -266,10 +266,7 @@ export async function sendNativeMessage(
   const revision = host.revision;
   const uploadedRefs: NativeChatAttachmentRef[] = [];
   for (const item of currentAttachments) {
-    const ref =
-      item.status === 'uploaded' && item.ref
-        ? item.ref
-        : await uploadDraftAttachment(host, item.attachmentId);
+    const ref = await uploadDraftAttachment(host, item.attachmentId);
     // The view moved to another conversation while uploading; the draft stays with this one.
     if (revision !== host.revision) return;
     if (!ref) {

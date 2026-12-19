@@ -12,7 +12,6 @@ import { gateway } from '../../../gateway-client.js';
 import { GatewayRequestTimeoutError } from '../../../gateway-request-timeout.js';
 import { safeLsRemove, safeLsSet } from '../../../utils/storage.js';
 import { type DraftNativeAttachment, uploadNativeAttachment } from '../native-attachments.js';
-
 import {
   draftAttachmentsKey,
   keepSentPreviews,
@@ -113,6 +112,12 @@ function buildCreateSessionParams(
   };
 }
 
+/** Whether the view still shows the conversation it shows now. */
+function openConversation(host: NativeSessionViewState): () => boolean {
+  const { selectedId, selectedNodeId } = host;
+  return () => host.selectedId === selectedId && host.selectedNodeId === selectedNodeId;
+}
+
 async function uploadFirstPromptAttachments(
   host: NativeSessionViewState,
   session: NativeSessionInfo,
@@ -124,6 +129,8 @@ async function uploadFirstPromptAttachments(
   migratedDrafts: DraftNativeAttachment[];
 }> {
   const draftKey = draftAttachmentsKey(host, false);
+  const textKey = host.sessionKey(`draft:${session.id}`);
+  const stillOpen = openConversation(host);
   const uploadedRefs: NativeChatAttachmentRef[] = [];
   const migratedDrafts: DraftNativeAttachment[] = pendingNewAttachments.map((item) => ({
     ...item,
@@ -136,20 +143,29 @@ async function uploadFirstPromptAttachments(
         { sessionId: session.id, executionNodeId: session.executionNodeId },
         item,
       );
-      migratedDrafts[i] = { ...item, status: 'uploaded', progress: 1, error: undefined, ref };
+      migratedDrafts[i] = {
+        ...item,
+        status: 'uploaded',
+        progress: 1,
+        error: undefined,
+        ref,
+        staged: { generation: session.generation, at: Date.now() },
+      };
       uploadedRefs.push(ref);
     } catch (uploadError) {
       const uploadMessage =
         uploadError instanceof Error ? uploadError.message : String(uploadError);
       migratedDrafts[i] = { ...item, status: 'error', error: uploadMessage };
-      // Session is already selected: migrate prompt + attachments into the active composer
-      // so Retry / Send work cleanly instead of stranding them in the hidden creation form.
-      host.draft = firstPrompt;
-      if (firstPrompt) safeLsSet(host.sessionKey(`draft:${session.id}`), firstPrompt);
+      // Migrate prompt + attachments into the started session's composer, so Retry / Send work
+      // cleanly instead of stranding them in the hidden creation form.
+      if (firstPrompt) safeLsSet(textKey, firstPrompt);
       putDraftAttachments(draftKey, migratedDrafts);
       host.prompt = '';
       safeLsRemove(host.key('new-prompt'));
-      host.error = `The session started, but uploading "${item.filename}" failed: ${uploadMessage}`;
+      if (stillOpen()) {
+        host.draft = firstPrompt;
+        host.error = `The session started, but uploading "${item.filename}" failed: ${uploadMessage}`;
+      }
       await host.refreshSessions();
       return { ok: false, uploadedRefs, migratedDrafts };
     }
@@ -164,6 +180,10 @@ async function deliverCreatedFirstPrompt(
   pendingNewAttachments: readonly DraftNativeAttachment[],
 ): Promise<boolean> {
   const draftKey = draftAttachmentsKey(host, false);
+  const commandKey = host.sessionKey(`command:${session.id}`);
+  const stillOpen = openConversation(host);
+  // A Co-Pilot status update may have opened this session first and recovered them into its draft.
+  releaseDraftAttachments(draftKey, pendingNewAttachments);
   const uploaded = await uploadFirstPromptAttachments(
     host,
     session,
@@ -179,8 +199,8 @@ async function deliverCreatedFirstPrompt(
     text: firstPrompt,
     ...(uploaded.uploadedRefs.length ? { attachments: uploaded.uploadedRefs } : {}),
   };
-  if (!safeLsSet(host.sessionKey(`command:${command.sessionId}`), JSON.stringify(command))) {
-    host.draft = firstPrompt;
+  if (!safeLsSet(commandKey, JSON.stringify(command))) {
+    if (stillOpen()) host.draft = firstPrompt;
     putDraftAttachments(draftKey, uploaded.migratedDrafts);
     host.prompt = '';
     safeLsRemove(host.key('new-prompt'));
@@ -189,10 +209,11 @@ async function deliverCreatedFirstPrompt(
     return false;
   }
   keepSentPreviews(host, uploaded.migratedDrafts);
-  host.localCommand = command;
+  if (stillOpen()) host.localCommand = command;
   const recovered = host.recoveredFirstPrompt;
   if (
     recovered?.sessionId === command.sessionId &&
+    stillOpen() &&
     recovered.text === firstPrompt &&
     host.draft === recovered.visible
   ) {

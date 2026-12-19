@@ -23,6 +23,8 @@ export interface ManualSlotClosePromptState {
   dirtyDetail?: string;
   busy: boolean;
   error: string;
+  /** The closing session's unsent attachments; the view may show another one by the time it closes. */
+  draftKey?: string;
 }
 
 /** Narrow structural host surface required by the manual-slot close helpers. */
@@ -70,11 +72,6 @@ async function closeLinkedNativeSession(
   if (!host.connected || !host.inputAllowed) {
     throw new Error('Cannot close session while disconnected or read-only');
   }
-  const view = 'sessionKey' in host ? (host as NativeSessionViewState) : undefined;
-  const draftKey =
-    view?.selectedId === prompt.sessionId && view.selectedNodeId === prompt.executionNodeId
-      ? draftAttachmentsKey(view, false)
-      : '';
   host.busy = true;
   host.error = '';
   try {
@@ -82,7 +79,7 @@ async function closeLinkedNativeSession(
       sessionId: prompt.sessionId,
       executionNodeId: prompt.executionNodeId,
     });
-    discardDraftAttachments(draftKey);
+    if (prompt.draftKey) discardDraftAttachments(prompt.draftKey);
   } finally {
     host.busy = false;
     host.schedule(0);
@@ -121,6 +118,9 @@ export async function requestCloseNativeSession(host: ManualSlotCloseHost): Prom
     sessionClosed: false,
     busy: false,
     error: '',
+    ...('sessionKey' in host
+      ? { draftKey: draftAttachmentsKey(host as NativeSessionViewState, false) }
+      : {}),
   };
 }
 
