@@ -3,12 +3,11 @@ import { test } from 'node:test';
 
 import type { ReactiveController, ReactiveControllerHost } from 'lit';
 
-import type { DropItem } from '@farmslot/protocol';
+import { type DropItem, dropKindBadge } from '@farmslot/protocol';
 
 import {
   deriveClipboardSources,
   deriveDropSources,
-  dropBadgeLabel,
   dropPreviewNotice,
   filterClipboardItems,
   filterDropItems,
@@ -109,11 +108,11 @@ test('filterDropItems filters by kind, source, and search across tags/slug/filen
   );
 });
 
-test('dropBadgeLabel, formatDropBytes, and isImageArtifact classify drop metadata', () => {
-  assert.equal(dropBadgeLabel(sampleDrops[0]!), 'HTML');
-  assert.equal(dropBadgeLabel(sampleDrops[1]!), 'IMG');
-  assert.equal(dropBadgeLabel(sampleDrops[2]!), 'LINK');
-  assert.equal(dropBadgeLabel(sampleDrops[3]!), 'TEXT');
+test('dropKindBadge, formatDropBytes, and isImageArtifact classify drop metadata', () => {
+  assert.equal(dropKindBadge(sampleDrops[0]!), 'HTML');
+  assert.equal(dropKindBadge(sampleDrops[1]!), 'IMG');
+  assert.equal(dropKindBadge(sampleDrops[2]!), 'LINK');
+  assert.equal(dropKindBadge(sampleDrops[3]!), 'TEXT');
 
   assert.equal(isImageArtifact(sampleDrops[0]!), false);
   assert.equal(isImageArtifact(sampleDrops[1]!), true);

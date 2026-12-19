@@ -5,7 +5,7 @@ import { type GestureResponderEvent, Pressable, StyleSheet, Text, View } from 'r
 import {
   type NativeSessionInfo,
   type SessionRollup,
-  sessionWorkLinkItems,
+  sessionWorkLinkChipLabels,
 } from '@farmslot/protocol';
 
 import { nativeSessionStateTone, nativeSessionTitle } from '../../../lib/sessions-screen';
@@ -32,7 +32,7 @@ export const NativeSessionCard = React.memo(function NativeSessionCard({
   onToggleWatch: (session: NativeSessionInfo, event?: GestureResponderEvent) => void;
 }) {
   const stateTone = nativeSessionStateTone(session.state);
-  const chips = sessionWorkLinkItems(session.workLinks).map((row) => row.label);
+  const chips = sessionWorkLinkChipLabels(session.workLinks);
   const handlePress = useCallback(() => {
     onPress(session);
   }, [onPress, session]);
