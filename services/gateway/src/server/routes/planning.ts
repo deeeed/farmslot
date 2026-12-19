@@ -1,7 +1,6 @@
 // planning.ts — Dispatch, backlog, work-graph, roadmap, and analytics routes
 
 import {
-  type AnalyticsQueryParams,
   type BacklogArchiveParams,
   type BacklogAutoDispatchTickParams,
   type BacklogCloseShippedParams,
@@ -61,6 +60,7 @@ import {
   type WorkGraphUpdateNodeParams,
   type WorkGraphUpsertEdgeParams,
 } from '@farmslot/protocol';
+import { analyticsQueryParams } from '@farmslot/protocol/client-cache';
 
 import { analyticsBackfill, analyticsQuery } from '../../methods/analytics.js';
 import {
@@ -240,6 +240,9 @@ export const planningRoutes: DomainRouteTable = {
   [Methods.ROADMAP_PROMOTE]: (p) => roadmapPromote(p as RoadmapPromoteParams),
 
   // Pipeline-ops analytics
-  [Methods.ANALYTICS_QUERY]: (p) => analyticsQuery((p ?? {}) as AnalyticsQueryParams),
-  [Methods.ANALYTICS_BACKFILL]: () => analyticsBackfill(),
+  [Methods.ANALYTICS_QUERY]: (p) => analyticsQuery(analyticsQueryParams(p)),
+  [Methods.ANALYTICS_BACKFILL]: (p) =>
+    analyticsBackfill({
+      enrich: typeof p === 'object' && p !== null && 'enrich' in p && p.enrich === true,
+    }),
 };

@@ -2,6 +2,7 @@ export * from './acceptance.js';
 export * from './acceptance-registration.js';
 export * from './agents.js';
 export * from './analytics.js';
+export * from './analytics-cost.js';
 export * from './assessment.js';
 export * from './backlog.js';
 export * from './bug-input.js';

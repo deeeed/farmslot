@@ -84,7 +84,7 @@ mock.module('../../resource-cache.js', { namedExports: { getResourceWorkspaceKey
 mock.module('../shared/resource-query-controller.js', {
   namedExports: { ResourceQueryController: QueryController },
 });
-const { AnalyticsPanel } = await import('./analytics-panel.js');
+const { AnalyticsPanel } = await import('./analytics-shell.js');
 
 function controller(): QueryController {
   const current = QueryController.latest;
@@ -104,35 +104,18 @@ afterEach(() => {
   connection = 1;
 });
 
-test('analytics filter selections do not retry an unchanged healthy query', async () => {
+test('an unchanged view selection keeps the shared query without retrying it', async () => {
   const panel = new AnalyticsPanel();
   await panel.load();
   const query = controller();
   assert.equal(query.selected?.method, 'analytics.query');
-  assert.equal(query.retries, 0);
-  await panel.load();
-  assert.equal(query.retries, 0, 'The shared observer owns updates to the selected query');
-  invoke(panel, 'toggleFilter', 'project', 'alpha');
-  assert.deepEqual(query.selected?.params, { project: 'alpha' });
-  assert.deepEqual(commands, [], 'Read/filter paths never issue commands or direct RPC reads');
-});
-
-test('updating a relative time window advances its bound without retrying the old query', async (t) => {
-  let now = Date.parse('2026-10-25T01:00:00.000Z');
-  t.mock.method(Date, 'now', () => now);
-  const panel = new AnalyticsPanel();
-  invoke(panel, 'setWindow', '24h');
-  const query = controller();
-  assert.deepEqual(query.selected?.params, { since: '2026-10-24T01:00:00.000Z' });
+  // Default view: cost tab, 7d window resolved by the gateway at read time (never a stale since).
+  assert.deepEqual(query.selected?.params, { include: ['cost'], window: '7d' });
   const firstId = query.selected?.id;
-  now += 60_000;
   await panel.load();
-  assert.deepEqual(query.selected?.params, { since: '2026-10-24T01:01:00.000Z' });
-  assert.notEqual(query.selected?.id, firstId);
-  assert.equal(query.retries, 0);
-  invoke(panel, 'setWindow', '');
-  assert.deepEqual(query.selected?.params, {});
-  assert.deepEqual(commands, []);
+  assert.equal(query.selected?.id, firstId);
+  assert.equal(query.retries, 0, 'The shared observer owns updates to the selected query');
+  assert.deepEqual(commands, [], 'Read paths never issue commands or direct RPC reads');
 });
 
 test('stale analytics refuses the backfill command at invocation time', async () => {

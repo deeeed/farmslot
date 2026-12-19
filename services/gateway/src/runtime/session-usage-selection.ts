@@ -151,6 +151,19 @@ export function familySessionUsageContributions(
   return sessionUsageContributions(runs, inventory, { omitInheritedLifetime: true });
 }
 
+/** Cumulative receipt counters a later observation of the same conversation can only grow. */
+const CONTRIBUTION_COUNTERS = [
+  'inputTokens',
+  'outputTokens',
+  'cacheRead',
+  'cacheCreation',
+  'reasoningOutputTokens',
+  'totalTokens',
+  'turns',
+  'costUsd',
+] as const;
+type Counter = (typeof CONTRIBUTION_COUNTERS)[number];
+
 /** Attribute only a conversation's growth to a later run; never sum warm snapshots. */
 export function sessionUsageContributions(
   runs: readonly Run[],
@@ -158,16 +171,7 @@ export function sessionUsageContributions(
   options: { omitInheritedLifetime?: boolean } = {},
 ): Map<string, RunnerSessionUsage[]> {
   const result = new Map<string, RunnerSessionUsage[]>();
-  const counters = [
-    'inputTokens',
-    'outputTokens',
-    'cacheRead',
-    'cacheCreation',
-    'totalTokens',
-    'turns',
-    'costUsd',
-  ] as const;
-  type Counter = (typeof counters)[number];
+  const counters = CONTRIBUTION_COUNTERS;
   const seen = new Map<string, Partial<Record<Counter, number>>>();
   const unknownInheritedCost = new Set<string>();
   for (const run of [...runs].sort(
