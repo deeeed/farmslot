@@ -1,0 +1,3 @@
+- Refuse a dev, fix-bug or eval run before prepare changes its slot, and before any worker starts, when the slot cannot run it: an index lock left in its Git directory, a missing program, or a Node or package manager that the worker shell cannot start for either the default branch or the run's target commit. The refusal names the cause and the fix, and the failed step records `failureKind: infra-readiness`. Nothing is retried, and the lock is never deleted.
+- Check browser and device availability before prepare only for runs that require one.
+- Treat a version manager shim whose pinned Node is not installed as a missing Node at worker launch for those runs. It was recorded as unverified and the launch went ahead.

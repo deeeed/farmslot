@@ -38,6 +38,7 @@ import { runtimeCapabilityStatus } from '../runtime-capabilities/registry-handle
 import { verifyExecutionSources } from '../sources/runtime.js';
 import { agentRuntimeScriptForSlot } from '../tasks/agent-runtime-script.js';
 
+import { needsExecutionReadiness } from './execution-readiness.js';
 import { isTerminalTeardownInFlight } from './terminal-teardown-registry.js';
 import { inspectWorkerLaunchLeftovers } from './worker-leftovers-preflight.js';
 import { type LaunchProbeResult, runLaunchPreflight } from './worker-preflight.js';
@@ -48,8 +49,7 @@ import {
   type WorkerSourceProbeResult,
 } from './worker-source-preflight.js';
 import {
-  checkToolchainObservation,
-  parseToolchainObservation,
+  inspectToolchain,
   readLaunchPackPins,
   toolchainProbeCommand,
 } from './worker-toolchain-preflight.js';
@@ -317,21 +317,14 @@ export async function admitWorkerLaunch(
           });
           const result = await execute(toolchainProbeCommand(pins ?? ''), signal, timeout);
           if (typeof result !== 'string') return result;
-          const raw: unknown = JSON.parse(result);
-          if (isRecord(raw) && raw.nodeMissing === true)
-            return {
-              status: 'mismatch',
-              detail: `${input.vars.slotId} launch shell has no Node. Run the selected pack setup/check-paths and retry.`,
-            };
-          const observation = parseToolchainObservation(result);
-          return observation
-            ? checkToolchainObservation(
-                observation,
-                input.vars.slotId,
-                pins !== null,
-                initial?.status === 'dispatching' ? initial.flowType : undefined,
-              )
-            : { status: 'unverified', detail: 'Toolchain observation is invalid.' };
+          return inspectToolchain(result, input.vars.slotId, {
+            packDeclarationVerified: pins !== null,
+            branchUpdateFlow: initial?.status === 'dispatching' ? initial.flowType : undefined,
+            nodeMustStart:
+              initial !== undefined &&
+              initial.flowType !== 'pr-complete' &&
+              needsExecutionReadiness(initial),
+          });
         },
       },
       {

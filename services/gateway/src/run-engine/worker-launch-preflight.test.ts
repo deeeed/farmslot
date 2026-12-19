@@ -64,6 +64,7 @@ let selectedVars = vars;
 const commands: string[] = [];
 let currentRun: Run | undefined;
 let observedToolchain: ToolchainObservation | undefined;
+let nodeFailed: Record<string, unknown> | undefined;
 let duringSlotRead: (() => void) | undefined;
 beforeEach(() => {
   legacySourceReceipt = false;
@@ -74,6 +75,7 @@ beforeEach(() => {
   selectedVars = vars;
   currentRun = undefined;
   observedToolchain = undefined;
+  nodeFailed = undefined;
   duringSlotRead = undefined;
   commands.length = 0;
 });
@@ -176,16 +178,17 @@ mock.module('../core/exec.js', {
         stderr: '',
         stdout: JSON.stringify(
           command.includes('nodeMissing')
-            ? (observedToolchain ?? {
-                packageManager: null,
-                requirements: [],
-                tools: {
-                  node: { version: '24.22.1' },
-                  packageManager: {},
-                  packageManagerNode: {},
-                  ruby: {},
-                },
-              })
+            ? ((nodeFailed && { nodeFailed }) ??
+                observedToolchain ?? {
+                  packageManager: null,
+                  requirements: [],
+                  tools: {
+                    node: { version: '24.22.1' },
+                    packageManager: {},
+                    packageManagerNode: {},
+                    ruby: {},
+                  },
+                })
             : {
                 status: legacySourceReceipt ? 'unverified' : 'verified',
                 ...(legacySourceReceipt ? { retry: false } : {}),
@@ -403,6 +406,23 @@ test('only the initial pr-complete dispatch defers the old branch Node pin', asy
   currentRun.flowType = 'pr-complete';
   currentRun.status = 'fixing';
   await assert.rejects(admitWorkerLaunch(input), /expected 24.16.0 from \.nvmrc/);
+});
+
+test('a pinned Node that cannot start refuses a gated launch and is only reported elsewhere', async () => {
+  const launch = (flowType: Run['flowType']) => {
+    nodeFailed = {
+      exitCode: 126,
+      error: 'No version is set for command node',
+      pin: 'v26.15.1',
+      source: '.nvmrc',
+    };
+    currentRun = { ...runFixture(), flowType };
+    return admitWorkerLaunch({ runId: currentRun.id, vars, projectVars: project });
+  };
+  for (const flowType of ['dev', 'fix-bug'] as const)
+    await assert.rejects(launch(flowType), /toolchain: .* cannot start Node v26\.15\.1 pinned by/);
+  // A branch update may still replace its pin, and a review leaves no prepared work to lose.
+  for (const flowType of ['pr-complete', 'review-pr'] as const) await launch(flowType);
 });
 
 test('a hook worker refuses a source probe that supplied no bundle hash', async () => {

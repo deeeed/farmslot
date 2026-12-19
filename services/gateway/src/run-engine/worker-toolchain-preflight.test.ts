@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 
 import {
   checkToolchainObservation,
+  inspectToolchain,
   parseToolchainObservation,
   readLaunchPackPins,
   type ToolchainObservation,
@@ -344,4 +345,31 @@ test('pre-merge admission still refuses an incompatible engine, pack Node, or pa
       kind,
     );
   }
+});
+
+test('a version manager shim whose pinned Node is not installed is a missing Node, by version', async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'launch-missing-node-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(path.join(directory, '.nvmrc'), 'v26.15.1\n');
+  const bin = path.join(directory, 'bin');
+  await mkdir(bin);
+  const probe = async (shim: string) => {
+    await writeFile(path.join(bin, 'node'), `#!/bin/sh\n${shim}\n`, { mode: 0o755 });
+    return promisify(execFile)('/bin/sh', ['-c', toolchainProbeCommand('')], {
+      cwd: directory,
+      env: { ...process.env, PATH: `${bin}:/usr/bin:/bin` },
+    });
+  };
+  const { stdout } = await probe(
+    `echo 'No version is set for command "node"' >&2\necho 'nodejs 24.0.0' >&2\nexit 126`,
+  );
+  const result = inspectToolchain(stdout, 'slot');
+  assert.equal(result.status, 'mismatch');
+  assert.match(
+    result.detail,
+    /slot cannot start Node v26\.15\.1 pinned by \.nvmrc \(exit 126: No version is set for command node\).*asdf install nodejs 26\.15\.1/,
+  );
+  assert.equal(inspectToolchain(stdout, 'slot', { nodeMustStart: false }).status, 'unverified');
+  // Node starts, so a probe that fails for another reason keeps its own exit status.
+  await assert.rejects(probe('[ "$1" = --version ] && echo v26.15.1 || exit 3'), { code: 3 });
 });

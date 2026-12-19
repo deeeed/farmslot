@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
 
-import type { SlotRecovery } from '@farmslot/protocol';
+import type { Run, SlotRecovery } from '@farmslot/protocol';
 
 import type { ProjectVars, SlotVars } from '../../core/config.js';
+
+import type { PrepareCommandError } from './shared.js';
 
 await import('../../runtime/mock-pty.test-support.js');
 
@@ -61,6 +63,8 @@ let slotRow: Record<string, unknown> | undefined;
 let refused = false;
 let transportFailure = false;
 let calls: string[] = [];
+let gatedRun: Run | undefined;
+let readinessReport = '';
 // Mock before loading the native worker graph, which imports prepare during recovery.
 mock.module('../../runners/native/worker.js', {
   namedExports: {
@@ -88,6 +92,14 @@ const executeOnSlot = async (
   command: string,
   options: { selectNodeSupport?: boolean },
 ) => {
+  if (gatedRun && command.includes('refs/heads/main:refs/remotes/origin/main')) {
+    calls.push('target');
+    return { exitCode: 0, stdout: '', stderr: '' };
+  }
+  if (gatedRun && command.includes('check_lock')) {
+    calls.push('readiness');
+    return { exitCode: 0, stdout: readinessReport, stderr: '' };
+  }
   if (!command.includes('check-configured-paths')) {
     assert.equal(transportFailure, true, 'unexpected execution outside prerequisites');
     return { exitCode: 0, stdout: command === 'echo ok' ? 'ok' : '', stderr: '' };
@@ -146,12 +158,18 @@ const store = await import('../../runs/store.js');
 mock.module('../../runs/store.js', {
   namedExports: {
     ...store,
-    getRun: (id: string) => (endedRuns.has(id) ? { id, status: 'cancelled' } : store.getRun(id)),
+    getRun: (id: string) =>
+      gatedRun?.id === id
+        ? gatedRun
+        : endedRuns.has(id)
+          ? { id, status: 'cancelled' }
+          : store.getRun(id),
     // An ended run evicted from the live store is only in the archive.
     getRunWithArchived: async (id: string) =>
       archivedRuns.has(id) ? { id, status: 'cancelled' } : store.getRunWithArchived(id),
   },
 });
+const { makeRun } = await import('../../run-engine/test-fixtures.js');
 const { slotPrepare } = await import('./prepare.js');
 const { slotCheck } = await import('./check.js');
 beforeEach(() => {
@@ -159,6 +177,33 @@ beforeEach(() => {
   refused = false;
   transportFailure = false;
   recoveryPending = false;
+  gatedRun = undefined;
+});
+
+test('an unready slot stops a gated prepare before its prerequisites hook and any slot change', async () => {
+  gatedRun = makeRun({
+    id: 'gated-run',
+    flowType: 'fix-bug',
+    project: vars.projectName,
+    slotId: vars.slotId,
+    status: 'preparing',
+  });
+  const prepare = () =>
+    slotPrepare(
+      { slotId: vars.slotId, runId: 'gated-run', branch: 'fix/work', forceNewBranch: true },
+      () => undefined,
+    );
+  readinessReport = 'lock\t7200\tnone\t/slot/.git/index.lock\ndone\n';
+  await assert.rejects(prepare(), (error: PrepareCommandError) => {
+    assert.equal(error.failureKind, 'infra-readiness');
+    assert.match(error.message, /\/slot\/\.git\/index\.lock is 7200s old/);
+    return true;
+  });
+  assert.deepEqual(calls, ['ownership', 'target', 'readiness']);
+  calls = [];
+  readinessReport = 'done\n';
+  await assert.rejects(prepare(), /missing extension checkout/);
+  assert.deepEqual(calls, ['ownership', 'target', 'readiness', 'prerequisites']);
 });
 
 test('failed prerequisites stop prepare before slot selection, retirement and checkout phases', async () => {
