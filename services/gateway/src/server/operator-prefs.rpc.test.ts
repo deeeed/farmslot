@@ -5,6 +5,8 @@ import test from 'node:test';
 
 import { DEFAULT_OPERATOR_UI_PREFERENCES, Events, isRecord, Methods } from '@farmslot/protocol';
 
+import '../runtime/mock-pty.test-support.js';
+
 import {
   ADMIN,
   type Gateway,

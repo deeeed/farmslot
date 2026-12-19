@@ -5,6 +5,8 @@ import test from 'node:test';
 
 import { Events, isRecord, Methods, OPERATOR_PINS_MAX } from '@farmslot/protocol';
 
+import '../runtime/mock-pty.test-support.js';
+
 import {
   ADMIN,
   type Gateway,

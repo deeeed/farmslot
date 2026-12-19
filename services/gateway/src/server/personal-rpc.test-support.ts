@@ -16,7 +16,8 @@ import {
   type RoleBinding,
 } from '@farmslot/protocol';
 
-await import('../runtime/mock-pty.test-support.js');
+// Each test file imports mock-pty.test-support itself, before this one: the test runner turns on
+// module mocks by looking for that name in the test file.
 const { createGatewayAuthRuntime, initializeGatewayIdentity } = await import('../security/auth.js');
 const { createWebSocketServer } = await import('../server.js');
 
