@@ -31,12 +31,11 @@ export class WorkspaceDropState {
     () => (this.host.disableUrlSync ? browserViewState.get(workspaceFields.drop) : this.key),
     (value) => {
       if (this.host.disableUrlSync) return;
-      const closeDrawer = !value && this.openedDrawer;
-      // Restored with the page: without a file, the drop is why the drawer is open.
-      this.openedDrawer = !this.host.hasUpdated && !this.host.selected && !this.host.externalPath;
+      // Restored with the drawer: without a file, the drop is why the drawer is open.
+      if (!this.host.hasUpdated) this.openedDrawer = !this.host.selected && !this.host.externalPath;
       this.show(value);
       // Browser Back past the drop also takes back the drawer it brought in.
-      if (closeDrawer) this.host.dispatchEvent(new CustomEvent('workspace-close'));
+      if (!value) this.releaseDrawer();
     },
   );
 
@@ -56,7 +55,13 @@ export class WorkspaceDropState {
     this.show('');
     // Record the closed preview in the page address before the drawer goes away.
     await this.host.updateComplete;
-    if (this.openedDrawer) this.host.dispatchEvent(new CustomEvent('workspace-close'));
+    this.releaseDrawer();
+  }
+
+  private releaseDrawer(): void {
+    if (!this.openedDrawer) return;
+    this.openedDrawer = false;
+    this.host.dispatchEvent(new CustomEvent('workspace-close'));
   }
 
   /** Hides the workspace instead of removing it, so its scroll and expanded folders survive. */

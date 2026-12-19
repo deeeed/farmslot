@@ -9,6 +9,7 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -43,20 +44,25 @@ const log = (step, detail = '') =>
   console.log(`[${((Date.now() - started) / 1000).toFixed(1)}s] ${step} ${detail}`.trimEnd());
 
 const REPLY =
-  'The board is ready: [Proof board](farmslot://view/#drops?drop=proof-board). Notes: [Proof notes](farmslot://view/#drops?drop=proof-notes).';
+  'The board is ready: [Proof board](farmslot://view/#drops?drop=proof-board). Notes: [Proof notes](farmslot://view/#drops?drop=proof-notes). File: [proof-file.md](proof-file.md)';
 const fixture = setup();
 // The fixture runner answers with REPLY instead of its filler text.
-const runner = path.join(fixture.cwd, 'codex');
+const [runnerId] = readdirSync(fixture.cwd);
+const runner = path.join(fixture.cwd, runnerId);
 const filler = /for\(let i=0;i<300;i\+\+\) (send\(.*delta:)'x'(\}\}\);)/;
 const script = readFileSync(runner, 'utf8');
 assert.match(script, filler, 'fixture runner reply');
-// It records its input in its working directory, which for Co-Pilot is this checkout.
+// It records its input in its working directory, which can be this checkout.
 writeFileSync(
   runner,
   script
     .replace(filler, `$1${JSON.stringify(REPLY)}$2`)
     .replace('\n', '\nprocess.chdir(__dirname);\n'),
 );
+
+writeFileSync(path.join(fixture.cwd, 'proof-file.md'), 'Workspace file\n');
+const outside = path.join(temporary, 'outside.md');
+writeFileSync(outside, 'Outside file\n');
 
 const env = {
   ...process.env,
@@ -208,16 +214,18 @@ function driver({ page }) {
         modifiers,
       });
   };
-  // A real pointer click in the middle of the element's first line box.
+  // A real pointer click in the middle of the element's first line box, once it stops moving.
   const click = async (find, { modifiers, dy } = {}) => {
-    const point = await until(
-      () =>
-        page.evaluate(
-          inPage(`const e=${find};if(!e)return null;e.scrollIntoView({block:'nearest'});
-            const b=e.getClientRects()[0];return {x:b.left+Math.min(b.width/2,120),y:b.top+${dy ?? 'b.height/2'}};`),
-        ),
-      find,
-    );
+    let last;
+    const point = await until(async () => {
+      const next = await page.evaluate(
+        inPage(`const e=${find};if(!e)return null;e.scrollIntoView({block:'nearest'});
+          const b=e.getClientRects()[0];return {x:b.left+Math.min(b.width/2,120),y:b.top+${dy ?? 'b.height/2'}};`),
+      );
+      const settled = next && last?.x === next.x && last.y === next.y;
+      last = next;
+      return settled ? next : null;
+    }, find);
     await pointer(point.x, point.y, modifiers);
   };
   const reach = (check, label) =>
@@ -236,6 +244,12 @@ function driver({ page }) {
 
 const SANDBOX = 'allow-scripts allow-popups allow-popups-to-escape-sandbox';
 
+/** A fresh page at `url`: a hash change alone would keep whatever the view had open. */
+async function load(page, url) {
+  await page.session.call('Page.navigate', { url });
+  await page.session.call('Page.reload');
+}
+
 /** Chat link -> panel -> full page -> follow a link inside the drop -> Back -> Close. */
 async function roundTrip(page, { state, click, reach, shot }, name, boardId) {
   const boardFrame = (s) => s.frame?.content && s.frame.sandbox === SANDBOX;
@@ -245,7 +259,7 @@ async function roundTrip(page, { state, click, reach, shot }, name, boardId) {
   await page.evaluate('history.back()');
   const undone = await reach((s) => !s.preview && !s.drawer, `${name} browser Back`);
   assert.deepEqual([undone.hash, undone.chat], [before.hash, true]);
-  await click("link('Proof board')");
+  await page.evaluate('history.forward()');
   const opened = await reach((s) => s.preview && boardFrame(s), `${name} panel`);
   await delay(300); // The sandboxed page paints in its own process.
   await shot(`${name}-1-panel`);
@@ -341,7 +355,31 @@ async function otherKinds({ page, contextTargets }, { click, reach, shot, state 
     1,
     'the same workspace is still there',
   );
-  log('other kinds, new tab and open workspace');
+  await click("link('Proof board')");
+  await reach((s) => s.preview, 'drop before a file link');
+  await click("link('proof-file.md')");
+  await reach((s) => !s.preview && s.drawer, 'a file link uncovers the workspace');
+  log('other kinds, new tab, open workspace and file link');
+}
+
+/** A reload with both a file outside the workspace and a drop shows the drop over the file. */
+async function reloadWithFile(page, { click, reach, state }, sessionUrl) {
+  const file = encodeURIComponent(outside);
+  await load(page, `${sessionUrl}&nativeFile=${file}&nativeDrop=proof-board`);
+  await reach((s) => s.preview && s.frame, 'reloaded drop');
+  const workspace = "all.find(e=>e.tagName==='NATIVE-WORKSPACE')";
+  const read = await until(
+    () =>
+      page.evaluate(
+        inPage(`const w=${workspace};
+          return w?.externalPath&&!w.loading?{file:w.externalPath,content:w.source?.content,error:w.error}:null;`),
+      ),
+    'file under the drop',
+  );
+  assert.equal((await state()).preview, true, 'reading the file leaves the drop open');
+  await click("id('workspace-drop-close')");
+  await reach((s) => !s.preview && s.drawer, 'file uncovered');
+  log('reload with a file and a drop', JSON.stringify(read));
 }
 
 async function main() {
@@ -367,11 +405,19 @@ async function main() {
       .secret;
     client = await new GatewayClient({ url, credential: { token }, timeout: 60_000 }).connect();
     const ids = await pushDrops(client);
-    const { session } = await client.call('native.session.create', {
-      runner: 'codex',
-      cwd: fixture.cwd,
-      name: 'drop-proof',
-    });
+    const create = () =>
+      client
+        .call('native.session.create', {
+          runner: runnerId,
+          cwd: fixture.cwd,
+          name: 'drop-proof',
+        })
+        .catch((error) => {
+          // A busy machine can miss the host's start window; nothing was created, so ask again.
+          if (error.code === 'NATIVE_HOST_UNAVAILABLE') return null;
+          throw error;
+        });
+    const { session } = await until(create, 'native host', 60_000);
     const read = () =>
       client.call('native.session.read', {
         sessionId: session.id,
@@ -397,6 +443,7 @@ async function main() {
     await page.click('.auth-submit');
     await until(() => page.evaluate("!!document.querySelector('.fa-main')"), 'authenticated UI');
     const drive = driver(tab);
+    const sessionUrl = `${ui}/#native?sessionId=${session.id}&executionNodeId=local`;
     const results = {};
     for (const [name, width, height, mobile] of [
       ['desktop', 1280, 860, false],
@@ -408,9 +455,7 @@ async function main() {
         deviceScaleFactor: 1,
         mobile,
       });
-      await page.navigate(`${ui}/#native?sessionId=${session.id}&executionNodeId=local`);
-      // A hash change alone would keep the drawer the previous size left open.
-      await page.session.call('Page.reload');
+      await load(page, sessionUrl);
       await until(
         () => page.evaluate(inPage("return Boolean(link('Proof board'));")),
         `${name} chat`,
@@ -419,7 +464,10 @@ async function main() {
       const notice = "all.find(e=>e.tagName==='BUTTON'&&e.textContent.trim()==='Got it'&&shown(e))";
       if (await page.evaluate(inPage(`return Boolean(${notice});`))) await drive.click(notice);
       results[name] = await roundTrip(page, drive, name, ids['proof-board']);
-      if (name === 'desktop') await otherKinds(tab, drive);
+      if (name === 'desktop') {
+        await otherKinds(tab, drive);
+        await reloadWithFile(page, drive, sessionUrl);
+      }
     }
     writeFileSync(
       path.join(output, 'results.json'),

@@ -74,10 +74,15 @@ export class WorkspaceDropPreview extends LitElement {
       :host {
         min-width: 0;
       }
+      .preview-title-wrap {
+        min-width: 0;
+      }
       .preview-title {
         overflow-wrap: anywhere;
       }
+      /* Below the title row, so buttons that appear with the drop never move Close. */
       .actions {
+        flex: 1 0 100%;
         flex-wrap: wrap;
       }
     `,
@@ -241,13 +246,6 @@ export class WorkspaceDropPreview extends LitElement {
             >${targets.openLabel}</a
           >`
         : nothing}
-      <button
-        class="btn"
-        data-testid="workspace-drop-close"
-        @click=${() => this.dispatchEvent(new CustomEvent('drop-preview-close'))}
-      >
-        Close
-      </button>
     </div>`;
   }
 
@@ -261,6 +259,13 @@ export class WorkspaceDropPreview extends LitElement {
         <div class="preview-title-wrap">
           <div class="preview-title" data-testid="workspace-drop-title">${title}</div>
         </div>
+        <button
+          class="btn"
+          data-testid="workspace-drop-close"
+          @click=${() => this.dispatchEvent(new CustomEvent('drop-preview-close'))}
+        >
+          Close
+        </button>
         ${this.renderActions(drop)}
       </div>
       ${drop

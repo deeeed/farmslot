@@ -128,6 +128,17 @@ test('the page address reopens the drop, and closing removes it', async () => {
   assert.equal(opened.state.key, '');
   assert.deepEqual(opened.events, ['workspace-close']);
 
+  // Back from one drop to another keeps the drawer the first one opened.
+  const two = stateFor();
+  await two.state.open('farm-board', true);
+  two.state.binding.persist(values);
+  await two.state.open('t1', false);
+  two.state.binding.restore(values);
+  assert.equal(two.state.key, 'farm-board');
+  params.delete('nativeDrop');
+  two.state.binding.restore(values);
+  assert.deepEqual(two.events, ['workspace-close']);
+
   const withFile = stateFor({ hasUpdated: false, selected: 'src/a.ts' });
   params.set('nativeDrop', 'farm-board');
   withFile.state.binding.restore(values);
@@ -139,7 +150,6 @@ test('the Close control asks the workspace to close the preview', () => {
   const preview = previewOf('gone', []);
   let closed = 0;
   preview.addEventListener('drop-preview-close', () => closed++);
-  const actions = Reflect.get(preview, 'renderActions').call(preview, undefined);
-  litButtonClick(actions, 'workspace-drop-close')?.();
+  litButtonClick(preview.render(), 'workspace-drop-close')?.();
   assert.equal(closed, 1);
 });

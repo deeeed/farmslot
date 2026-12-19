@@ -17,7 +17,6 @@ const { getLoadedCsvPreviewRenderer } = await import('./native-workspace/workspa
 
 /** The private state and methods the tests drive. */
 interface Workspace {
-  drop: { key: string };
   tab: 'files' | 'changes';
   changes?: NativeWorkspaceChangesResult;
   selected: string;
@@ -649,28 +648,6 @@ test('openExternalPath previews slot and external files read-only without distur
   const normalHtml = litText(view.render());
   assert.doesNotMatch(normalHtml, /data-testid="workspace-external-badge"/);
   assert.match(normalHtml, /data-testid="workspace-diff"/);
-});
-
-test('a file opened from the chat uncovers the workspace, and a refresh keeps the drop', async () => {
-  const view = makeWorkspace(async (_method, params) => ({
-    path: (params as { path?: string }).path ?? '.',
-    content: '',
-    files: [],
-    entries: [],
-  }));
-  const open = [
-    () => view.openPath('src/index.ts'),
-    () => view.openExternalPath('/opt/shared/notes.md'),
-  ];
-  for (const openFile of open) {
-    view.drop.key = 'farm-board';
-    await openFile();
-    assert.equal(view.drop.key, '');
-  }
-  view.drop.key = 'farm-board';
-  await view.refresh();
-  assert.equal(view.externalPath, '/opt/shared/notes.md');
-  assert.equal(view.drop.key, 'farm-board');
 });
 
 test('editor links use the confined result path and preserve the original preview selection', async (t) => {

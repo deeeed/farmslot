@@ -6,7 +6,9 @@ import {
   type ChatDropPreviewHost,
   type ChatOpenDropDetail,
   handleOpenDrop,
+  leaveDropOnSessionChange,
   openChatDropLink,
+  restoreDropDrawer,
 } from './chat-drop-link.js';
 
 const GATEWAY = 'wss://farm.test/ws';
@@ -70,8 +72,16 @@ test('a drop link asks an ancestor to preview it and navigates only when none do
   assert.equal(page.hash, '#native?sessionId=s1');
 
   source.removeEventListener('chat-open-drop', preview);
-  assert.equal(openChatDropLink(click(), source, DROP.hash, GATEWAY), true);
+  assert.equal(
+    openChatDropLink(click(), source, 'https://farm.test/drops/farm-board', GATEWAY),
+    true,
+  );
   assert.equal(page.hash, DROP.hash);
+
+  // An in-page link keeps its own query, so the browser follows it unchanged.
+  const inPage = click();
+  assert.equal(openChatDropLink(inPage, source, `${DROP.hash}&q=summary`, GATEWAY), false);
+  assert.equal(inPage.defaultPrevented, false);
 });
 
 test('modified and middle clicks stay with the browser', (t) => {
@@ -130,4 +140,28 @@ test('the chat view opens its workspace drawer on the drop, or declines', async 
     assert.equal(unhandled.defaultPrevented, false, JSON.stringify(overrides));
     assert.equal(declined.workspace, false);
   }
+});
+
+test('the page address reopens the drawer for its drop in a full chat only', () => {
+  const view = { compact: false, selectedId: '', initialSessionId: 's1', workspace: false };
+  const opens = (overrides: object, query = 'nativeDrop=farm-board') => {
+    const host = { ...view, ...overrides };
+    restoreDropDrawer(host, new URLSearchParams(query));
+    return host.workspace;
+  };
+  assert.equal(opens({}), true);
+  assert.equal(opens({ initialSessionId: '', selectedId: 's1' }), true);
+  assert.equal(opens({ initialSessionId: '', worker: {} }), true);
+  assert.equal(opens({}, 'sessionId=s1'), false);
+  assert.equal(opens({ initialSessionId: '' }), false, 'no conversation to sit beside');
+  assert.equal(opens({ compact: true }), false);
+});
+
+test('a drop stays with its session', () => {
+  const after = (next: string) => {
+    const params = new URLSearchParams('sessionId=s1&nativeDrop=farm-board');
+    leaveDropOnSessionChange(params, next);
+    return params.has('nativeDrop');
+  };
+  assert.deepEqual([after('s1'), after('s2'), after('')], [true, false, false]);
 });

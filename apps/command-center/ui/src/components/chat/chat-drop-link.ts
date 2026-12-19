@@ -1,11 +1,13 @@
 import { dropViewHash, extractDropKeyFromUrl } from '@farmslot/protocol';
 
-import { navigateHash } from '../../utils/url-state.js';
+import { hashParams, navigateHash } from '../../utils/url-state.js';
 import {
   isPrimaryUnmodifiedClick,
   type WorkspaceNavigationEventLike,
 } from '../app-shell/anchor-navigation.js';
 import { dropsSelectionFromHash } from '../clipboard/clipboard-panel-url-state.js';
+
+import { workspaceFields } from './native-workspace/workspace-effects.js';
 
 /**
  * Asks the chat view to preview a drop a message links to. A view that previews it calls
@@ -53,7 +55,6 @@ export function openChatDropLink(
   if (!isPrimaryUnmodifiedClick(event)) return false;
   const detail = chatDropLink(href, gatewayUrl);
   if (!detail) return false;
-  event.preventDefault();
   const previewed = !source.dispatchEvent(
     new CustomEvent<ChatOpenDropDetail>('chat-open-drop', {
       detail,
@@ -62,6 +63,9 @@ export function openChatDropLink(
       cancelable: true,
     }),
   );
+  // Unpreviewed, an in-page link still goes where it says, with its own search and filters.
+  if (!previewed && !extractDropKeyFromUrl(href, gatewayUrl)) return false;
+  event.preventDefault();
   if (!previewed) navigateHash(detail.hash);
   return true;
 }
@@ -95,6 +99,29 @@ export function handleOpenDrop(
   void host.updateComplete.then(() =>
     host.renderRoot.querySelector('native-workspace')?.openDrop(event.detail.key, opensDrawer),
   );
+}
+
+/**
+ * Opens the drawer for a drop the page address names: on load, and when Back or Forward returns
+ * to it. The drawer then reads the drop itself.
+ */
+export function restoreDropDrawer(
+  host: {
+    readonly compact: boolean;
+    readonly worker?: unknown;
+    readonly selectedId: string;
+    readonly initialSessionId: string;
+    workspace: boolean;
+  },
+  params = hashParams(),
+): void {
+  const conversation = host.worker || host.selectedId || host.initialSessionId;
+  if (conversation && !host.compact && params.has(workspaceFields.drop.key)) host.workspace = true;
+}
+
+/** A drop previewed in one session does not follow the reader into another. */
+export function leaveDropOnSessionChange(params: URLSearchParams, nextSessionId: string): void {
+  if ((params.get('sessionId') ?? '') !== nextSessionId) params.delete(workspaceFields.drop.key);
 }
 
 declare global {
