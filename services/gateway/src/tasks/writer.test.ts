@@ -19,7 +19,8 @@ import {
 } from '@farmslot/protocol';
 import { normalizeRawRuntimeCapabilities } from '@farmslot/slot-config';
 
-import { buildBlindInputAuditCommand } from '../evals/blind-inputs.js';
+import { buildBlindInputAuditCommand, referenceInputMarkers } from '../evals/blind-inputs.js';
+import { unavailableDiff } from '../evals/package-store.js';
 import { workerFamilyId } from '../evals/trial-policy.js';
 import { registerNode, unregisterByWs } from '../fleet/machine-registry.js';
 import { farmslotRoot } from '../projects/repo-root.js';
@@ -1006,7 +1007,7 @@ test('blind task generation publishes the contained browser CDP port', async (t)
   assert.match(await readFile(taskPath, 'utf8'), /^CDP_PORT: 19444$/mu);
 });
 
-test('blind eval task inputs carry an opaque family id, never the operator family id', async (t) => {
+test('blind eval worker inputs carry no PR number, URL, title or operator family id', async (t) => {
   // An operator family id can name the source PR; the worker must not learn it.
   const operatorFamily = 'family-pr-4821-sample-repo';
   const blindRun = makeRun('BLIND-FAMILY', 'blind-family');
@@ -1026,10 +1027,28 @@ test('blind eval task inputs carry an opaque family id, never the operator famil
   const opaque = workerFamilyId(blindRun);
   assert.match(opaque, /^eval-family-[0-9a-f]{16}$/u);
   assert.match(await readFile(blindTask, 'utf8'), new RegExp(`^FAMILY_ID: ${opaque}$`, 'mu'));
-  // The same fail-closed audit a blind trial runs before dispatch: every worker input file.
+  // The markers a blind trial forbids for a merged-PR source, plus the bare PR number,
+  // checked by the same fail-closed audit a trial runs over every worker input file.
+  const markers = referenceInputMarkers(
+    {
+      familyId: operatorFamily,
+      packageId: 'package-reference',
+      packageHash: 'hash-reference',
+      diff: unavailableDiff('eval-diff-pending'),
+      source: {
+        kind: 'merged-pr',
+        repo: 'example/repo',
+        prNumber: 4821,
+        url: 'https://github.com/example/repo/pull/4821',
+        title: 'Apply the loyalty discount to fees',
+      },
+    },
+    '/eval/experiment.json',
+    '/eval/reference.result-package.json',
+  );
   const audit = spawnSync(
     'bash',
-    ['-c', buildBlindInputAuditCommand(path.dirname(blindTask), [operatorFamily, '4821'])],
+    ['-c', buildBlindInputAuditCommand(path.dirname(blindTask), [...markers, '4821'])],
     { encoding: 'utf8' },
   );
   assert.equal(audit.status, 0, audit.stderr);

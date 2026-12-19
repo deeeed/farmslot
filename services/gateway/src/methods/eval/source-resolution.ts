@@ -12,8 +12,9 @@ import {
   type ResultPackageManifest,
   type Run,
 } from '@farmslot/protocol';
+import { parseUnifiedDiff } from '@farmslot/protocol/unified-diff';
 
-import { resolveLandedPrRange } from '../../evals/merged-pr-anchors.js';
+import { FULL_COMMIT } from '../../evals/blind-inputs.js';
 import {
   fileExists,
   normalizeStoredResultPackageManifest,
@@ -22,8 +23,9 @@ import {
   unavailableDiff,
   writeJsonFile,
 } from '../../evals/package-store.js';
-import { fetchGitHubPR, fetchPRDiffFiles } from '../../external/github.js';
+import { fetchCommitFirstParent, fetchGitHubPR, fetchPRDiffFiles } from '../../external/github.js';
 import { loadProjectConfig } from '../../fleet/state.js';
+import { github } from '../../integrations/github-client.js';
 import { getAllRuns, getRun } from '../../runs/store.js';
 import {
   assertTicketRefMatchesProjectRepo,
@@ -49,13 +51,10 @@ export interface ResolvedEvalSource {
     bodyExcerpt?: string;
     mergedAt: string;
     mergeCommitSha: string;
-    /** Landed first parent: the base every merged coding eval diffs, dispatches and grades from. */
+    /** `mergeCommitSha^1`; GitHub's own `base.sha` is kept as `prBaseSha` provenance. */
     baseSha: string;
-    /** The merge commit: the landed head. */
     headSha: string;
-    /** Provenance only: GitHub's `base.sha`, which can lag far behind the landed first parent. */
     prBaseSha: string;
-    /** Provenance only: the PR branch tip, which a squash or rebase never lands on main. */
     prHeadSha: string;
     baseRef: string;
     headRef: string;
@@ -112,6 +111,29 @@ function buildDiffProvenance(
   };
 }
 
+type FileCount = { path: string; additions: number; deletions: number };
+
+/**
+ * A merged PR is graded where it landed: `mergeCommitSha^1...mergeCommitSha`.
+ * GitHub's `base.sha` is the base tip at the PR's last sync and can trail the
+ * landing point by hundreds of files after a squash merge. The landed diff must
+ * be the PR's own change, file by file: a multi-commit rebase merge lands
+ * several commits and its first parent already holds all but the last.
+ */
+export function assertLandedPrChange(landed: FileCount[], pr: FileCount[]): void {
+  const count = (file: FileCount) => `${file.path} +${file.additions} -${file.deletions}`;
+  const landedCounts = new Set(landed.map(count));
+  if (
+    !landed.length ||
+    landedCounts.size !== landed.length ||
+    landed.length !== pr.length ||
+    pr.some((file) => !landedCounts.has(count(file)))
+  )
+    throw new Error(
+      'The merge commit does not land exactly the PR change on its first parent (multi-commit rebase merge?). Use a git-ref source with an explicit base and head.',
+    );
+}
+
 async function resolveMergedPrSource(project: string, ref: string): Promise<ResolvedEvalSource> {
   const projectConfig = await loadProjectConfig(project);
   const normalizedRef = normalizeTicketRef(ref);
@@ -126,8 +148,29 @@ async function resolveMergedPrSource(project: string, ref: string): Promise<Reso
   if (!pr.merged || !pr.mergedAt)
     throw new Error(`Eval source requires a merged PR: ${resolvedRef}`);
 
-  const { anchors, files: diffFiles, diffText } = await resolveLandedPrRange(parsed.repo, pr);
-  const mergeCommitSha = anchors.headSha;
+  const mergeCommitSha = pr.mergeCommitSha;
+  if (!mergeCommitSha || !FULL_COMMIT.test(mergeCommitSha))
+    throw new Error(`Eval source requires the merge commit of merged PR ${resolvedRef}`);
+  const baseSha = await fetchCommitFirstParent(parsed.repo, mergeCommitSha);
+  const [diffText, prFiles] = await Promise.all([
+    github.rest<string>('GET', `repos/${parsed.repo}/compare/${baseSha}...${mergeCommitSha}`, {
+      headers: { Accept: 'application/vnd.github.diff' },
+      raw: true,
+    }),
+    fetchPRDiffFiles(parsed.repo, pr.number),
+  ]);
+  // Counts come from the diff itself: the compare file list stops at 300 files.
+  const diffFiles = parseUnifiedDiff(diffText ?? '');
+  assertLandedPrChange(
+    diffFiles,
+    prFiles.map(({ filename, additions, deletions }) => ({ path: filename, additions, deletions })),
+  );
+  const anchors = {
+    baseSha,
+    headSha: mergeCommitSha,
+    prBaseSha: pr.baseSha,
+    prHeadSha: pr.headSha,
+  };
   const diff = buildDiffProvenance(
     parsed.repo,
     pr.number,
@@ -159,7 +202,7 @@ async function resolveMergedPrSource(project: string, ref: string): Promise<Reso
     diff,
     contextArtifacts: [],
     packageArtifacts: [],
-    diffText,
+    diffText: diffText ?? '',
     mergedPr: {
       repo: parsed.repo,
       prNumber: pr.number,
@@ -205,17 +248,15 @@ async function githubPrDiffForRun(project: string, run: Run): Promise<FamilyDiff
   const repo = projectConfig?.ci?.repo;
   if (!repo) return null;
   const pr = await fetchGitHubPR(`${repo}#${run.prNumber}`);
-  // A merged PR is graded from where it landed; an open PR still diffs against its own base.
-  const landed = pr.merged ? await resolveLandedPrRange(repo, pr) : undefined;
-  const files = landed?.files ?? (await fetchPRDiffFiles(repo, run.prNumber));
+  const files = await fetchPRDiffFiles(repo, run.prNumber);
   return {
     ...buildDiffProvenance(
       repo,
       run.prNumber,
       pr.baseRef,
-      landed?.anchors.baseSha ?? pr.baseSha,
+      pr.baseSha,
       pr.branch,
-      landed?.anchors.headSha ?? pr.headSha,
+      pr.headSha,
       files,
     ),
     kind: 'review-input',

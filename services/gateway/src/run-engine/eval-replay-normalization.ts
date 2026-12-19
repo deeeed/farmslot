@@ -9,7 +9,6 @@ import {
 } from '@farmslot/protocol';
 
 import { loadProjectVars } from '../core/config.js';
-import { resolveLandedPrRange } from '../evals/merged-pr-anchors.js';
 import { readEvalExperimentManifest, readResultPackageManifest } from '../evals/package-store.js';
 import { fetchGitHubPR } from '../external/github.js';
 import { buildSmartBranch } from '../intelligence/engine.js';
@@ -76,13 +75,9 @@ async function resolveEvalReplayStartRef(
     const repo = (projectVars.projectJson as { ci?: { repo?: string } }).ci?.repo;
     if (repo) {
       const pr = await fetchGitHubPR(`${repo}#${originalRun.prNumber}`);
-      // A merged PR replays from where it landed, not from its possibly stale `base.sha`.
-      const base = pr.merged
-        ? (await resolveLandedPrRange(repo, pr)).anchors.baseSha
-        : pr.baseSha?.trim();
-      if (base) {
+      if (pr.baseSha?.trim()) {
         return {
-          requestedRef: base,
+          requestedRef: pr.baseSha.trim(),
           source: { kind: 'merged-pr', repo, prNumber: originalRun.prNumber },
         };
       }

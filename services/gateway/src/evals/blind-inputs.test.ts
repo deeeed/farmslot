@@ -82,6 +82,7 @@ test('blind markers forbid the operator family id and every merged PR head', () 
       kind: 'merged-pr',
       repo: 'example/repo',
       prNumber: 4821,
+      title: 'Apply the loyalty discount to fees',
       baseSha: 'b'.repeat(40),
       headSha: 'c'.repeat(40),
       prBaseSha: 'a'.repeat(40),
@@ -93,6 +94,7 @@ test('blind markers forbid the operator family id and every merged PR head', () 
   const markers = referenceInputMarkers(reference, '/eval/experiment.json', '/eval/ref.json');
   assert.ok(markers.includes('family-pr-4821-sample-repo'));
   assert.ok(markers.includes('#4821'));
+  assert.ok(markers.includes('Apply the loyalty discount to fees'));
   // The landed base is where the worker starts; it is never a forbidden input.
   assert.ok(!markers.includes('b'.repeat(40)));
   assert.throws(

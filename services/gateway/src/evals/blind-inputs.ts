@@ -103,6 +103,7 @@ export function referenceInputMarkers(
         ...(source.kind === 'merged-pr'
           ? [
               source.url ?? '',
+              source.title ?? '',
               `${source.repo}#${source.prNumber}`,
               `#${source.prNumber}`,
               `/pull/${source.prNumber}`,
