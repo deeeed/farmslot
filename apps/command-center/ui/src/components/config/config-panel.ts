@@ -1454,7 +1454,8 @@ export class ConfigPanel extends LitElement {
       if (!pool)
         return this.renderNextStep(
           `Machine "${this._selection.machine}" is not in the pool.`,
-          'It may have been removed, or the global machine and project filters hide it. Clear those filters or pick another machine.',
+          'It may have been removed or renamed. Pick another machine under Farm machines in the sidebar.',
+          false,
         );
       return this.renderPoolContent(pool);
     }
@@ -1463,22 +1464,25 @@ export class ConfigPanel extends LitElement {
     if (!project)
       return this.renderNextStep(
         `Project "${this._selection.name}" is not configured.`,
-        'It may have been removed, or the global project filter hides it. Clear that filter or pick another project.',
+        'It may have been removed or renamed. Pick another project under Projects in the sidebar.',
+        false,
       );
     return this.renderProjectContent(project);
   }
 
-  private renderNextStep(title: string, detail: string) {
+  private renderNextStep(title: string, detail: string, offerSettings = true) {
     return html`<div class="cp-empty cp-next-step-card" data-testid="config-next-step">
       <p class="cp-next-step-title">${title}</p>
       <p>${detail}</p>
-      <button
-        type="button"
-        class="cp-btn-sm cp-btn-sm--accent"
-        @click=${() => this.selectPage('settings')}
-      >
-        Open Settings
-      </button>
+      ${offerSettings
+        ? html`<button
+            type="button"
+            class="cp-btn-sm cp-btn-sm--accent"
+            @click=${() => this.selectPage('settings')}
+          >
+            Open Settings
+          </button>`
+        : nothing}
     </div>`;
   }
 

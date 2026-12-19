@@ -1,5 +1,6 @@
 - Settings text now meets WCAG AA contrast (4.5:1) on every Settings surface, including the sidebar, section hints, LLM buttons and Maturity, Templates and pool pages.
-- The Settings sidebar groups pages into Preferences, Farm machines, Projects and Reference, and every item shows a hover and keyboard-focus tooltip that Escape dismisses.
+- The Settings sidebar groups pages into Preferences, Farm machines, Projects and Reference, and every item shows a hover and keyboard-focus tooltip that Escape dismisses and that stays inside the window.
 - The Settings page opens with a short guide and jump links to each section, including the Interface & Toolbar tab.
 - Empty filters, missing machines or projects, disabled notifications and blocked browser alerts now tell you the next step.
 - Settings stacks into one column on narrow screens without horizontal scrolling.
+- The General Settings page scrolls with the mouse wheel again instead of growing past the window.

@@ -4,6 +4,9 @@ import { configText } from './config-contrast.js';
 
 /** Settings overview, next-step guidance, and the narrow-screen stacked layout. */
 export const CONFIG_PANEL_IA_CSS = `
+  /* The Settings shell only sets a min-height, so fill it instead of growing past it: this keeps
+     .cp-content as the scroller. */
+  config-panel { flex: 1 1 0; min-height: 0; }
   config-panel .cp-settings-overview {
     margin-bottom: ${spacing.xl};
     padding-bottom: ${spacing.lg};
@@ -96,5 +99,6 @@ export const CONFIG_PANEL_IA_CSS = `
     config-panel .cp-slot-table { display: block; overflow-x: auto; }
     config-panel .cp-form-grid { grid-template-columns: 1fr; }
     config-panel .dp-segment { flex-wrap: wrap; }
+    config-panel .cp-learnings-body { overflow-wrap: anywhere; }
   }
 `;

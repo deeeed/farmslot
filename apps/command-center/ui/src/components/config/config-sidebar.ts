@@ -59,8 +59,8 @@ export function renderConfigSidebar(props: ConfigSidebarProps) {
         onSelect: () => props.onSelectPage(p.id),
       }));
   const pools = search.pools.map(
-    (pool): SidebarItem => ({
-      id: `pool-${tipIdPart(pool.machine)}`,
+    (pool, index): SidebarItem => ({
+      id: `pool-${index}-${tipIdPart(pool.machine)}`,
       icon: '#',
       label: pool.machine,
       badge: pool.slots.length,
@@ -70,8 +70,8 @@ export function renderConfigSidebar(props: ConfigSidebarProps) {
     }),
   );
   const projects = search.projects.map(
-    (project): SidebarItem => ({
-      id: `project-${tipIdPart(project.name)}`,
+    (project, index): SidebarItem => ({
+      id: `project-${index}-${tipIdPart(project.name)}`,
       icon: '@',
       label: project.name,
       tip: `${project.name}: repo, hooks, auto-recovery policy, templates and learnings.`,
@@ -142,8 +142,9 @@ function renderSearch(props: ConfigSidebarProps, hasQuery: boolean, totalMatches
 }
 
 function renderGroup(title: string, items: SidebarItem[]): TemplateResult {
-  return html`<div class="cp-sidebar-section">
-    <div class="cp-sidebar-title">${title}</div>
+  const titleId = `cp-nav-group-${tipIdPart(title)}`;
+  return html`<div class="cp-sidebar-section" role="group" aria-labelledby=${titleId}>
+    <div class="cp-sidebar-title" id=${titleId}>${title}</div>
     ${items.map((item) => {
       const tipId = `cp-tip-nav-${item.id}`;
       return renderConfigTip(

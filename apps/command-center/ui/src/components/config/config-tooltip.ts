@@ -16,10 +16,10 @@ export function renderConfigTip(id: string, trigger: TemplateResult, text: strin
       if (event.key === 'Escape' && event.currentTarget instanceof HTMLElement)
         event.currentTarget.classList.add('is-dismissed');
     }}
-    @mouseenter=${placeTip}
+    @mouseenter=${openTip}
     @focusin=${placeTip}
     @focusout=${dismissReset}
-    @mouseleave=${dismissReset}
+    @mouseleave=${closeHoverTip}
     >${trigger}<span class="cp-tip" role="tooltip" id=${id}>${text}</span></span
   >`;
 }
@@ -40,16 +40,44 @@ export function renderConfigHelp(id: string, topic: string, text: string) {
   );
 }
 
+let hoveredAnchor: HTMLElement | null = null;
+
+/** A hovered tip closes on Escape wherever focus is. */
+const dismissHovered = (event: KeyboardEvent): void => {
+  if (event.key === 'Escape') hoveredAnchor?.classList.add('is-dismissed');
+};
+
+/** A scroll moves the trigger, so the fixed tip follows it. */
+const followHovered = (): void => {
+  if (hoveredAnchor) positionTip(hoveredAnchor);
+};
+
+function openTip(event: Event): void {
+  if (event.currentTarget instanceof HTMLElement) hoveredAnchor = event.currentTarget;
+  document.addEventListener('keydown', dismissHovered);
+  document.addEventListener('scroll', followHovered, { capture: true, passive: true });
+  placeTip(event);
+}
+
+function closeHoverTip(event: Event): void {
+  if (hoveredAnchor === event.currentTarget) hoveredAnchor = null;
+  document.removeEventListener('keydown', dismissHovered);
+  document.removeEventListener('scroll', followHovered, { capture: true });
+  dismissReset(event);
+}
+
 const TIP_GAP_PX = 4;
 const TIP_EDGE_PX = 8;
 
+function placeTip(event: Event): void {
+  if (event.currentTarget instanceof HTMLElement) positionTip(event.currentTarget);
+}
+
 /**
  * Tips are `position: fixed` so they never widen a scroller or get clipped by one; this places the
- * tip under its trigger and keeps it inside the viewport.
+ * tip under its trigger, or above it near the bottom edge, and keeps it inside the viewport.
  */
-function placeTip(event: Event): void {
-  const anchor = event.currentTarget;
-  if (!(anchor instanceof HTMLElement)) return;
+function positionTip(anchor: HTMLElement): void {
   const tip = anchor.querySelector<HTMLElement>(':scope > .cp-tip');
   const trigger = anchor.firstElementChild;
   if (!tip || !trigger) return;
@@ -58,9 +86,11 @@ function placeTip(event: Event): void {
   tip.style.top = `${box.bottom + TIP_GAP_PX}px`;
   tip.style.left = `${box.left}px`;
   requestAnimationFrame(() => {
-    const width = tip.offsetWidth;
+    const { offsetWidth: width, offsetHeight: height } = tip;
     if (!width) return;
     tip.style.left = `${Math.max(TIP_EDGE_PX, Math.min(box.left, window.innerWidth - width - TIP_EDGE_PX))}px`;
+    if (box.bottom + TIP_GAP_PX + height > window.innerHeight - TIP_EDGE_PX)
+      tip.style.top = `${Math.max(TIP_EDGE_PX, box.top - TIP_GAP_PX - height)}px`;
   });
 }
 

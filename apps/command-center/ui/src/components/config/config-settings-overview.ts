@@ -42,7 +42,7 @@ const SETTINGS_JUMP_LINKS: readonly SettingsJumpLink[] = [
   {
     section: 'quick-asks',
     label: 'Quick asks',
-    tip: 'One-click prompts shown in Co-Pilot, Farmslot Chat and Terminal Workers.',
+    tip: 'One-click prompts for Co-Pilot, sessions, terminals, runs and other views.',
   },
   {
     section: 'interface',
