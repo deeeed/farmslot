@@ -28,6 +28,7 @@ import {
   formatUsd,
   formatValue,
   pointsDelta,
+  pricedDelta,
 } from './analytics-format.js';
 
 // Cost tab: billed spend kept apart from API-equivalent value; unpriced receipts are counted
@@ -64,21 +65,30 @@ function renderKpis(cost: AnalyticsCostResult) {
   const hit = usageCacheHitRate(t);
   const previousHit = p ? usageCacheHitRate(p) : null;
   const failShare = t.valueUsd > 0 ? cost.failedValueUsd / t.valueUsd : null;
-  const unpricedMetered = cost.byModel
-    .filter((m) => m.billing === 'metered')
-    .reduce((sum, m) => sum + m.unpricedReceipts, 0);
+  const failedNote =
+    cost.failedValueUsd === 0 && cost.failedUnpricedReceipts
+      ? 'failed + cancelled runs, unpriced'
+      : failShare != null
+        ? `${formatPct(failShare)} of value${cost.failedUnpricedReceipts ? ' (priced only)' : ''}`
+        : 'failed + cancelled runs';
   return html`<div class="kpis">
     ${kpi(
       'Billed spend',
-      formatBilled(t.billedUsd, unpricedMetered),
-      deltaLabel(t.billedUsd, p?.billedUsd),
+      formatBilled(t.billedUsd, cost.meteredUnpricedReceipts),
+      pricedDelta(t.billedUsd, p?.billedUsd, {
+        unpricedNow: cost.meteredUnpricedReceipts,
+        unpricedBefore: cost.previousMeteredUnpricedReceipts,
+      }),
       'Metered API only: what lands on an invoice',
       'billed',
     )}
     ${kpi(
       'API-equivalent value',
       formatValue(t),
-      deltaLabel(t.valueUsd, p?.valueUsd),
+      pricedDelta(t.valueUsd, p?.valueUsd, {
+        unpricedNow: t.unpricedReceipts,
+        unpricedBefore: p?.unpricedReceipts,
+      }),
       'Shadow value at reference rates, incl. subscription and local',
       'value',
     )}
@@ -111,8 +121,11 @@ function renderKpis(cost: AnalyticsCostResult) {
         valueUsd: cost.failedValueUsd,
         unpricedReceipts: cost.failedUnpricedReceipts,
       }),
-      deltaLabel(cost.failedValueUsd, cost.previousFailedValueUsd),
-      failShare != null ? `${formatPct(failShare)} of value` : 'failed + cancelled runs',
+      pricedDelta(cost.failedValueUsd, cost.previousFailedValueUsd, {
+        unpricedNow: cost.failedUnpricedReceipts,
+        unpricedBefore: cost.previousFailedUnpricedReceipts,
+      }),
+      failedNote,
       'failed',
     )}
   </div>`;

@@ -45,9 +45,7 @@ function formatQuery(r: AnalyticsQueryResult): string {
       v.valueUsd === 0 && v.unpricedReceipts
         ? 'unpriced'
         : `$${v.valueUsd.toFixed(2)}${v.unpricedReceipts ? '+' : ''}`;
-    const unpricedMetered = r.cost.byModel
-      .filter((m) => m.billing === 'metered')
-      .reduce((sum, m) => sum + m.unpricedReceipts, 0);
+    const unpricedMetered = r.cost.meteredUnpricedReceipts;
     const billed =
       t.billedUsd === 0 && unpricedMetered
         ? 'unpriced'

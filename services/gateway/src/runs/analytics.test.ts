@@ -551,3 +551,30 @@ test('a same-cost model correction re-emits the record', async () => {
     ['unknown', 'claude-opus-5'],
   );
 });
+
+test('a route-only correction (no receipt model) re-emits with the corrected billing', async () => {
+  const run = makeRun({
+    id: 'route-fix-1',
+    metrics: { nudgeCount: 0, model: 'litellm/gpt-5.4', runner: 'pi', outcome: 'success' },
+    sessionUsage: [
+      {
+        runner: 'pi',
+        runnerSessionId: 'route-fix-w1',
+        role: 'primary',
+        totalTokens: 100,
+        costUsd: 1,
+        costStatus: 'estimated',
+        source: 'runner-transcript',
+        measuredAt: '2026-06-22T10:30:00.000Z',
+      },
+    ],
+  });
+  await emitAnalyticsForTerminalRun(run);
+  run.metrics = { ...run.metrics, model: 'ollama/gpt-5.4' };
+  await emitAnalyticsForTerminalRun(run);
+  const rows = (await runRecords()).filter((record) => record.runId === 'route-fix-1');
+  assert.deepEqual(
+    rows.map((record) => record.usage?.slices[0]?.billing),
+    ['metered', 'local'],
+  );
+});

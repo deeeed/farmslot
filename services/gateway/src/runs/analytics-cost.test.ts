@@ -16,7 +16,7 @@ import { runCostSummaryForRun } from '@farmslot/review-dispatch';
 import { makeReadyGatePackage } from '../run-engine/test-fixtures.js';
 
 import { aggregateAnalytics } from './analytics-aggregate.js';
-import { applyDepartedBaseline, departedFamilyBaseline } from './analytics-baseline.js';
+import { departedFamilyRuns } from './analytics-baseline.js';
 import { buildAnalyticsRecord } from './analytics-record.js';
 import { usageFromSlices, usageSlice } from './analytics-usage.js';
 
@@ -331,6 +331,9 @@ test('a 24h window buckets hourly, compares the prior window and rolls up native
   assert.equal(cost.previous?.valueUsd, 3);
   assert.equal(cost.previousRuns, 1);
   assert.equal(cost.failedValueUsd, 0.5);
+  assert.equal(cost.failedUnpricedReceipts, 0);
+  assert.equal(cost.meteredUnpricedReceipts, 0, 'the unpriced legacy tokens are not metered');
+  assert.equal(cost.previousMeteredUnpricedReceipts, 0);
   assert.equal(cost.byFlow.chat?.valueUsd, 0.25);
   assert.deepEqual(
     cost.byProject.map((p) => [p.project, p.runs, p.sessions]),
@@ -457,31 +460,66 @@ test('a long hourly request falls back to daily buckets and the series reconcile
   assert.equal(cost.totals.valueUsd, 10);
 });
 
-test('a family run that left the store keeps its share: rebuilt records subtract it', () => {
+test('family runs that left the store keep their share across later lifetime readings', () => {
   const reviewer = (costUsd: number, totalTokens: number, measuredAt: string) =>
     receipt({ role: 'review', runnerSessionId: 'rv1', totalTokens, costUsd, measuredAt });
-  const first = makeRun([reviewer(4, 400, '2026-12-18T09:30:00.000Z')], {
+  const runA = makeRun([reviewer(4, 400, '2026-12-18T09:30:00.000Z')], {
     id: 'arch-a',
     createdAt: '2026-12-18T09:00:00.000Z',
     completedAt: '2026-12-18T09:40:00.000Z',
   });
-  const second = makeRun([reviewer(6, 700, '2026-12-18T10:30:00.000Z')], {
+  const runB = makeRun([reviewer(6, 700, '2026-12-18T10:30:00.000Z')], {
     id: 'arch-b',
     createdAt: '2026-12-18T10:00:00.000Z',
+    completedAt: '2026-12-18T10:40:00.000Z',
   });
-  const recordA = buildAnalyticsRecord(first, { familyRuns: [first, second] });
-  // `arch-a` was archived: the store-based accounting now sees only `arch-b`.
-  const alone = buildAnalyticsRecord(second, { familyRuns: [second] });
-  assert.equal(alone.usage?.totals.valueUsd, 6);
-  const settled = applyDepartedBaseline(
-    alone,
-    departedFamilyBaseline([recordA, alone], alone, new Set(['arch-b'])),
+  const runC = makeRun([reviewer(9, 1000, '2026-12-18T11:30:00.000Z')], {
+    id: 'arch-c',
+    createdAt: '2026-12-18T11:00:00.000Z',
+    completedAt: '2026-12-18T11:40:00.000Z',
+  });
+  const all = [runA, runB, runC];
+  const recordA = buildAnalyticsRecord(runA, { familyRuns: all });
+  // `arch-a` was archived: the live family is B and C; A re-enters through its sink record.
+  const live = [runB, runC];
+  const rebuild = (run: Run) =>
+    buildAnalyticsRecord(run, {
+      familyRuns: [...live, ...departedFamilyRuns([recordA], run, new Set(live.map((r) => r.id)))],
+    });
+  const values = [recordA, rebuild(runB), rebuild(runC)].map((r) => r.usage?.totals.valueUsd);
+  assert.deepEqual(values, [4, 2, 3]);
+  const cost = aggregateAnalytics(
+    [recordA, rebuild(runB), rebuild(runC)],
+    { include: ['cost'] },
+    NOW,
+  ).cost;
+  assert.equal(cost?.totals.valueUsd, 9);
+  assert.equal(cost?.totals.totalTokens, 1000);
+});
+
+test('a departed run never erases a later run delta of the same conversation', () => {
+  const runA = makeRun(
+    [receipt({ role: 'review', runnerSessionId: 'rv2', totalTokens: 500, costUsd: 5 })],
+    { id: 'delta-a', createdAt: '2026-12-18T09:00:00.000Z' },
   );
-  assert.equal(settled.usage?.totals.valueUsd, 2);
-  assert.equal(settled.usage?.totals.totalTokens, 300);
-  assert.equal(settled.usage?.slices[0]?.carried, true);
-  const cost = aggregateAnalytics([recordA, settled], { include: ['cost'] }, NOW).cost;
-  assert.equal(cost?.totals.valueUsd, 6);
+  const runB = makeRun(
+    [
+      receipt({
+        role: 'review',
+        runnerSessionId: 'rv2',
+        scope: 'run-delta',
+        totalTokens: 100,
+        costUsd: 1,
+        measuredAt: '2026-12-18T10:30:00.000Z',
+      }),
+    ],
+    { id: 'delta-b', createdAt: '2026-12-18T10:00:00.000Z' },
+  );
+  const recordA = buildAnalyticsRecord(runA, { familyRuns: [runA, runB] });
+  const recordB = buildAnalyticsRecord(runB, {
+    familyRuns: [runB, ...departedFamilyRuns([recordA], runB, new Set(['delta-b']))],
+  });
+  assert.equal(recordB.usage?.totals.valueUsd, 1);
 });
 
 test('a shared conversation with no growth records an empty usage block, not lifetime tokens', () => {
@@ -532,7 +570,15 @@ test('reviews recorded only on the ready decision are recovered, as run detail d
       reviews: [review],
     },
   };
-  const run = makeRun([worker], { decisions: [decision] });
+  // An unavailable canonical placeholder for the same reviewer must not hide the measured one.
+  const placeholder = receipt({
+    role: 'review',
+    runner: 'codex',
+    runnerSessionId: 'rv-ready',
+    source: 'unavailable',
+    error: 'capture failed',
+  });
+  const run = makeRun([worker, placeholder], { decisions: [decision] });
   const usage = buildAnalyticsRecord(run).usage;
   assert.equal(usage?.totals.valueUsd, 4.5);
   assert.match(runCostSummaryForRun(run)?.subtotal ?? '', /\$4\.50/);
@@ -571,4 +617,25 @@ test('an absurd custom range is framed by its records instead of allocating empt
     0,
   );
   assert.equal(seriesValue, 6);
+});
+
+test('an unpriced multi-model receipt stays one unpriced slice', () => {
+  const usage = buildAnalyticsRecord(
+    makeRun([
+      receipt({
+        role: 'primary',
+        runnerSessionId: 'mm-unpriced',
+        totalTokens: 1000,
+        costUsd: null,
+        costStatus: 'unpriced',
+        modelUsage: {
+          'model-a': { inputTokens: 500, outputTokens: 300, totalTokens: 800 },
+          'model-b': { inputTokens: 150, outputTokens: 50, totalTokens: 200 },
+        },
+      }),
+    ]),
+  ).usage;
+  assert.equal(usage?.slices.length, 1);
+  assert.equal(usage?.totals.receipts, 1);
+  assert.equal(usage?.totals.unpricedReceipts, 1);
 });

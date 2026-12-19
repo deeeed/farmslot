@@ -1,7 +1,6 @@
 import os from 'node:os';
 
 import {
-  type AnalyticsRecord,
   type HostLoadSnapshot,
   isHeldForResultDecision,
   isTerminalRunStatus,
@@ -12,7 +11,7 @@ import {
 import { captureRunResources, publishRunResources } from '../resources/run-changes.js';
 
 import { getAllRuns, getRun } from './store/state.js';
-import { applyDepartedBaseline, departedFamilyBaseline } from './analytics-baseline.js';
+import { departedFamilyRuns, familyRecordIndex } from './analytics-baseline.js';
 import { buildAnalyticsRecord, hostFromSlotId, round2 } from './analytics-record.js';
 import { appendAnalyticsRecord, readAllAnalyticsRecords } from './analytics-sink.js';
 import { costAccountingRevision } from './cost-accounting-revision.js';
@@ -48,22 +47,35 @@ function analyticsInputKey(run: Run): string {
   return JSON.stringify([
     costAccountingRevision(run),
     run.metrics?.providerAccountLabel ?? null,
+    // Receipts without their own model fall back to the run's route and effective model.
+    run.metrics?.runner ?? null,
+    run.metrics?.model ?? null,
+    run.metrics?.actualModel ?? null,
     (run.sessionUsage ?? []).map((row) => [row.model ?? null, row.actualModel ?? null]),
   ]);
 }
 
 /**
- * Subtract conversation amounts already recorded by family runs that have left the live store
- * (their sink records outlive them). Skips the sink read when no slice names a conversation.
+ * Rebuild a record with family runs that left the live store but whose sink records remain, so
+ * the ordered conversation accounting still sees what they counted. Skips the sink read for a
+ * run without a family or usage.
  */
-export async function withDepartedBaseline(
+export async function withDepartedFamily(
+  run: Run,
   record: RunAnalyticsRecord,
-  liveFamilyRunIds: ReadonlySet<string>,
-  sink?: readonly AnalyticsRecord[],
+  familyRuns: readonly Run[],
+  opts?: { backfilled?: boolean },
+  familyRecords?: readonly RunAnalyticsRecord[],
 ): Promise<RunAnalyticsRecord> {
-  if (!record.familyId || !record.usage?.slices.some((slice) => slice.sessionId)) return record;
-  const records = sink ?? (await readAllAnalyticsRecords()).records;
-  return applyDepartedBaseline(record, departedFamilyBaseline(records, record, liveFamilyRunIds));
+  if (!run.familyId || !record.usage) return record;
+  const members =
+    familyRecords ??
+    familyRecordIndex((await readAllAnalyticsRecords()).records).get(run.familyId) ??
+    [];
+  const departed = departedFamilyRuns(members, run, new Set(familyRuns.map((member) => member.id)));
+  return departed.length
+    ? buildAnalyticsRecord(run, { ...opts, familyRuns: [...familyRuns, ...departed] })
+    : record;
 }
 
 /**
@@ -97,9 +109,7 @@ export async function recordHeldResultAnalytics(run: Run): Promise<void> {
   if (!isHeldForResultDecision(run)) return;
   const familyRuns = analyticsFamilyRuns(run);
   const record = buildAnalyticsRecord(run, { familyRuns });
-  await appendAnalyticsRecord(
-    await withDepartedBaseline(record, new Set(familyRuns.map((member) => member.id))),
-  );
+  await appendAnalyticsRecord(await withDepartedFamily(run, record, familyRuns));
 }
 
 /**
@@ -123,6 +133,8 @@ export function emitAnalyticsForTerminalRun(
   let record: RunAnalyticsRecord;
   let revision: string;
   let familyRuns: Run[];
+  // The tail rebuilds from the call-time run, not the object later writes replace fields on.
+  let snapshot: Run;
   try {
     // Revision and record are built synchronously — keep them inside the try so a malformed run
     // can't throw out of updateRun/archiveRun/deleteRun. A build failure leaves the run
@@ -133,7 +145,8 @@ export function emitAnalyticsForTerminalRun(
     // latest record per run. After a restart, `analytics.backfill --enrich` repairs instead.
     if (run.analyticsEmittedAt && emitted?.revision === revision) return null;
     familyRuns = analyticsFamilyRuns(run);
-    record = buildAnalyticsRecord(run, { ...opts, familyRuns });
+    snapshot = { ...run };
+    record = buildAnalyticsRecord(snapshot, { ...opts, familyRuns });
   } catch (err) {
     console.warn(
       `[analytics] failed to build record for run ${run.id}: ${err instanceof Error ? err.message : String(err)}`,
@@ -154,7 +167,7 @@ export function emitAnalyticsForTerminalRun(
   // because cleanup compared against `next` instead of that wrapper.
   const tail = previous
     .catch(() => undefined)
-    .then(() => withDepartedBaseline(record, new Set(familyRuns.map((member) => member.id))))
+    .then(() => withDepartedFamily(snapshot, record, familyRuns, opts))
     .then((settled) =>
       appendAnalyticsRecord(settled).then(() => {
         emittedAccounting.set(run.id, { revision, usage: usageDigest(record) });

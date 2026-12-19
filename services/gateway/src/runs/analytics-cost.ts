@@ -173,6 +173,7 @@ interface WindowSum {
   runs: number;
   failedValueUsd: number;
   failedUnpricedReceipts: number;
+  meteredUnpricedReceipts: number;
 }
 
 function sumWindow(
@@ -184,6 +185,7 @@ function sumWindow(
     runs: 0,
     failedValueUsd: 0,
     failedUnpricedReceipts: 0,
+    meteredUnpricedReceipts: 0,
   };
   for (const r of records) {
     const { slices } = filteredSlices(r, billing);
@@ -191,6 +193,7 @@ function sumWindow(
     if (isRunRecord(r)) sum.runs++;
     for (const slice of slices) {
       addUsageTotals(sum.totals, slice);
+      if (slice.billing === 'metered') sum.meteredUnpricedReceipts += slice.unpricedReceipts;
       if (!isFailed(r)) continue;
       sum.failedValueUsd += slice.valueUsd;
       sum.failedUnpricedReceipts += slice.unpricedReceipts;
@@ -353,6 +356,9 @@ export function aggregateCost(
     topRuns: acc.tops.sort(byValue).slice(0, TOP_RUNS),
     failedValueUsd: window.failedValueUsd,
     failedUnpricedReceipts: window.failedUnpricedReceipts,
+    previousFailedUnpricedReceipts: previous?.failedUnpricedReceipts ?? null,
+    meteredUnpricedReceipts: window.meteredUnpricedReceipts,
+    previousMeteredUnpricedReceipts: previous?.meteredUnpricedReceipts ?? null,
     previousFailedValueUsd: previous?.failedValueUsd ?? null,
     coverage: acc.coverage,
   };

@@ -150,11 +150,12 @@ function receiptModels(
   const receiptCost = recordedSessionCost(receipt);
   const modelCost = priced.reduce((sum, [, u]) => sum + (u.costUsd ?? 0), 0);
   // Split only a breakdown that reproduces the receipt: same tokens, and the same subtotal.
+  // An unpriced receipt stays whole: its receipt counts once and its models share one warning.
   const consistent =
     tokens === count(receipt.totalTokens) &&
-    (receiptCost === null
-      ? priced.length === 0
-      : priced.length === entries.length && Math.abs(modelCost - receiptCost) <= 0.000_001);
+    receiptCost !== null &&
+    priced.length === entries.length &&
+    Math.abs(modelCost - receiptCost) <= 0.000_001;
   if (!consistent) return whole;
   return entries.map(([name, u]) => ({
     model: name,
@@ -166,7 +167,7 @@ function receiptModels(
       reasoningTokens: count(u.reasoningOutputTokens),
       totalTokens: count(u.totalTokens),
     },
-    cost: receiptCost === null ? null : (u.costUsd ?? null),
+    cost: u.costUsd ?? null,
   }));
 }
 
@@ -178,11 +179,17 @@ function receiptModels(
  */
 export function analyticsReceiptInventory(run: Run): RunnerSessionUsage[] {
   const base = familyRunSessionUsageReceipts(run);
-  const keys = new Set(base.map(sessionUsageKey).filter((key): key is string => !!key));
-  const hasReviewer = base.some((row) => row.role === 'review');
+  // Only measured rows identify a session already covered; an unavailable placeholder must not
+  // hide the measured observation run detail recovers for the same conversation.
+  const measured = capturedSessionUsage(base);
+  const keys = new Set(measured.map(sessionUsageKey).filter((key): key is string => !!key));
+  const hasReviewer = measured.some((row) => row.role === 'review');
   const recovered = runCostReceipts({ ...run, costAccountingRevision: undefined }).filter((row) => {
     const key = sessionUsageKey(row);
-    return key ? !keys.has(key) && (keys.add(key), true) : row.role === 'review' && !hasReviewer;
+    // A lifetime reading of a known session is safe to add: the ordered accounting keeps the most
+    // complete one. A second run delta for a known session would be counted twice.
+    if (key) return !keys.has(key) || row.scope !== 'run-delta';
+    return row.role === 'review' && !hasReviewer;
   });
   return recovered.length ? [...base, ...recovered] : base;
 }
@@ -250,6 +257,7 @@ export function buildRunUsage(
           at: receipt.completedAt ?? receipt.measuredAt,
         }),
         provider: modelRouteProvider(receipt.model ?? routeModel),
+        runner,
         // One receipt split across models still counts as one receipt.
         ...(index > 0 ? { receipts: 0, unpricedReceipts: 0 } : {}),
         ...(isCarried ? { carried: true as const } : {}),

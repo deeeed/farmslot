@@ -52,3 +52,18 @@ export function formatBilled(billedUsd: number, unpricedMetered: number): string
   if (billedUsd === 0 && unpricedMetered > 0) return 'unpriced';
   return unpricedMetered ? `${formatUsd(billedUsd)}+` : formatUsd(billedUsd);
 }
+
+/**
+ * A comparison that knows about pricing gaps: none when the current amount is wholly unpriced,
+ * and marked "priced only" when either window has unpriced usage.
+ */
+export function pricedDelta(
+  current: number,
+  previous: number | null | undefined,
+  coverage: { unpricedNow: number; unpricedBefore: number | null | undefined },
+): string | null {
+  if (current === 0 && coverage.unpricedNow > 0) return null;
+  const delta = deltaLabel(current, previous);
+  if (!delta) return null;
+  return coverage.unpricedNow || coverage.unpricedBefore ? `${delta} (priced only)` : delta;
+}

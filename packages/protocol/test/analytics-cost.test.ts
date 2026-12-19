@@ -43,6 +43,9 @@ const cost: AnalyticsCostResult = {
   topRuns: [],
   failedValueUsd: 0,
   failedUnpricedReceipts: 0,
+  previousFailedUnpricedReceipts: null,
+  meteredUnpricedReceipts: 0,
+  previousMeteredUnpricedReceipts: null,
   previousFailedValueUsd: null,
   coverage: { full: 3, partial: 0, tokensOnly: 1, legacyNoUsage: 0 },
 };

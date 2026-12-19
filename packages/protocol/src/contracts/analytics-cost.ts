@@ -45,6 +45,8 @@ export interface AnalyticsUsageSlice extends AnalyticsUsageTotals {
   role: AnalyticsUsageRole;
   /** Runner conversation id when known, so a top run can list its sessions. */
   sessionId?: string | null;
+  /** Runner that reported the conversation; with `sessionId`, its identity across runs. */
+  runner?: string | null;
   /**
    * The conversation started in an earlier run of the family (warm handoff, retained reviewer);
    * this slice is only its growth during this run.
@@ -165,6 +167,10 @@ export interface AnalyticsCostResult {
   failedValueUsd: number;
   /** Unpriced receipts inside that failed spend; with a zero value it is unpriced, not $0. */
   failedUnpricedReceipts: number;
+  previousFailedUnpricedReceipts: number | null;
+  /** Unpriced metered receipts: billed spend is a lower bound while any exist. */
+  meteredUnpricedReceipts: number;
+  previousMeteredUnpricedReceipts: number | null;
   previousFailedValueUsd: number | null;
   coverage: AnalyticsCostCoverage;
 }

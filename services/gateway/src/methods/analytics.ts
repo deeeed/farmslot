@@ -15,9 +15,10 @@ import {
   buildAnalyticsRecord,
   readAllAnalyticsRecords,
   readAnalyticsRecords,
-  withDepartedBaseline,
+  withDepartedFamily,
 } from '../runs/analytics.js';
 import { isRunRecord, resolveAnalyticsRange } from '../runs/analytics-aggregate.js';
+import { familyRecordIndex } from '../runs/analytics-baseline.js';
 import { getAllRuns, updateRun } from '../runs/store.js';
 
 /**
@@ -55,10 +56,16 @@ export async function analyticsBackfill(
   const latest = new Map<string, RunAnalyticsRecord>();
   for (const record of records) if (isRunRecord(record)) latest.set(record.runId, record);
   const runs = getAllRuns();
-  // One pass groups families, so each run's family accounting reuses the same member list.
+  // One pass groups live families and one indexes sink families, so each rebuild reads only
+  // its own family.
   const families = new Map<string, Run[]>();
-  for (const run of runs)
-    if (run.familyId) families.set(run.familyId, [...(families.get(run.familyId) ?? []), run]);
+  for (const run of runs) {
+    if (!run.familyId) continue;
+    const members = families.get(run.familyId);
+    if (members) members.push(run);
+    else families.set(run.familyId, [run]);
+  }
+  const familyRecords = familyRecordIndex(records);
   let scanned = 0;
   let written = 0;
   let skipped = 0;
@@ -68,10 +75,12 @@ export async function analyticsBackfill(
     scanned++;
     const familyRuns = (run.familyId && families.get(run.familyId)) || [run];
     const build = () =>
-      withDepartedBaseline(
+      withDepartedFamily(
+        run,
         buildAnalyticsRecord(run, { backfilled: true, familyRuns }),
-        new Set(familyRuns.map((member) => member.id)),
-        records,
+        familyRuns,
+        { backfilled: true },
+        (run.familyId && familyRecords.get(run.familyId)) || [],
       );
     // Dedup on actual sink presence, not the analyticsEmittedAt flag: a run whose live emit set
     // the flag but failed to write (disk error) is absent from `latest`, so backfill recovers it.
