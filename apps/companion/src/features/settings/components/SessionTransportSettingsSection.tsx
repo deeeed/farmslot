@@ -53,8 +53,9 @@ export function SessionTransportSettingsSection() {
   }
 
   return (
-    <SettingsRowGroup title="Sessions">
+    <SettingsRowGroup title="Sessions" anchor="dispatch">
       <SettingsInlineBlock
+        anchor="dispatch.sessionTransport"
         icon="chatbubbles-outline"
         iconColor={colors.accent}
         title="Default Session Interface"

@@ -14,12 +14,20 @@ export interface ProviderUsageWindow {
   resetsAt: string | null;
   /** Window length in minutes (300 = 5h, 10080 = 7d) when reported. */
   windowMinutes: number | null;
+  /**
+   * Quota pool when one account meters model groups separately (Antigravity:
+   * "Gemini Models" vs "Claude and GPT models"). Absent for single-pool providers.
+   */
+  group?: string;
 }
 
 /** Native per-seat quota sample attached to one profile's account observation. */
 export interface NativeSeatQuota {
   windows: ProviderUsageWindow[];
-  /** `native-rpc`: runner read API (Codex app-server); `native-event`: session event (Claude). */
+  /**
+   * `native-rpc`: runner read API (Codex app-server, `agy usage --json`);
+   * `native-event`: session event (Claude).
+   */
   source: 'native-rpc' | 'native-event';
   observedAt: string;
 }
@@ -32,7 +40,8 @@ export interface ProviderSeatIdentity {
   active: boolean;
 }
 
-const MAX_WINDOWS = 4;
+// Two windows per pool; Antigravity meters two model pools.
+const MAX_WINDOWS = 8;
 
 function percent(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value)
@@ -48,6 +57,12 @@ function isoTimestamp(value: unknown): string | null {
   }
   return typeof value === 'string' && value.length <= 64 && Number.isFinite(Date.parse(value))
     ? new Date(Date.parse(value)).toISOString()
+    : null;
+}
+
+function groupName(value: unknown): string | null {
+  return typeof value === 'string' && value.length <= 64 && !/^\s*$|\p{Cc}/u.test(value)
+    ? value.trim()
     : null;
 }
 
@@ -68,12 +83,14 @@ export function providerUsageWindow(
     reportedRemaining ?? (usedPercent === null ? null : Math.max(0, 100 - usedPercent));
   const resetsAt = isoTimestamp(raw.resetsAt ?? raw.resetAt);
   if (usedPercent === null && remainingPercent === null && resetsAt === null) return null;
+  const group = groupName(raw.group);
   return {
     kind,
     usedPercent,
     remainingPercent,
     resetsAt,
     windowMinutes: minutes(raw.windowMinutes ?? raw.windowDurationMins),
+    ...(group ? { group } : {}),
   };
 }
 

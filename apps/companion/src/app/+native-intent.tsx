@@ -1,7 +1,15 @@
 import { extractDropKeyFromUrl } from '@farmslot/protocol';
 import { companionRouteFromViewRoute } from '@farmslot/protocol/surfaces/view-links';
 
+import { noteSettingsLinkOpened } from '../features/settings/settings-link-store';
+
+const SETTINGS_PATH_RE = /^(?:[a-z][a-z0-9+.-]*:\/\/)?\/?(?:\(tabs\)\/)?settings\?/i;
 const VIEW_LINK_PREFIX_RE = /^(?:[a-z][a-z0-9+.-]*:\/\/)?\/?view(?:\/|$|#|\?)/i;
+
+function openPath(path: string): string {
+  if (SETTINGS_PATH_RE.test(path)) noteSettingsLinkOpened();
+  return path;
+}
 
 /**
  * Intercept inbound Desktop `Copy link` URLs (`farmslot://view/#...`, variant schemes, or
@@ -25,9 +33,9 @@ export function redirectSystemPath({
     }
     if (!VIEW_LINK_PREFIX_RE.test(path)) {
       const drop = extractDropKeyFromUrl(path, null);
-      return drop ? '/drops?drop=' + encodeURIComponent(drop) : path;
+      return drop ? '/drops?drop=' + encodeURIComponent(drop) : openPath(path);
     }
-    return companionRouteFromViewRoute(path) ?? '/';
+    return openPath(companionRouteFromViewRoute(path) ?? '/');
   } catch {
     return '/';
   }

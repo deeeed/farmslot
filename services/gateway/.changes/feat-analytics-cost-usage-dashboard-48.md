@@ -1,0 +1,3 @@
+- Capture usage, billed spend and API-equivalent value on analytics records through the cross-run session accounting, so a conversation shared by runs of a family counts once; billing comes from a declarative per-runner table and the provider route, and usage that lands after a run's record re-emits it.
+- Record native chat and Co-Pilot sessions in the analytics sink when they close or rotate.
+- Serve the cost rollup from `analytics.query`, skip month files before the requested range, and reuse parsed records so a repeat query reads only newly appended bytes.

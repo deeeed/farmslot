@@ -1,0 +1,1 @@
+- `farmslot quota` lists weekly and 5h subscription windows, % left and reset times for every host and provider seat; `--json` returns the same rows with ISO `resetsAt`.

@@ -135,7 +135,7 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() profile?: NativeProfileInfo;
   @state() profileReady = true;
   @state() composerShortcut: ComposerShortcut = 'default';
-  @state() composerDelivery: ComposerDelivery = 'steer';
+  @state() composerDelivery: ComposerDelivery = 'queue';
   @state() showAccountProfiles = false;
   profileNodeId = 'local';
   executionPicker = new ReviewDispatchViewModel({ context: { allowedActions: ['chat'] } });

@@ -1,7 +1,12 @@
 import { html, LitElement, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
-import { Methods, type SessionTransport, type SessionTransportSettings } from '@farmslot/protocol';
+import {
+  Methods,
+  type SessionTransport,
+  type SessionTransportSettings,
+  type SettingKey,
+} from '@farmslot/protocol';
 
 import { gateway } from '../../gateway-client.js';
 import {
@@ -27,6 +32,8 @@ import {
 } from '../../utils/ui-preferences-storage.js';
 import { renderChatGlyph } from '../shared/chat-icon.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
+
+import { SettingSpotlightController } from './setting-spotlight.js';
 
 interface TransportOption {
   readonly id: SessionTransport;
@@ -54,7 +61,7 @@ export class DispatchPreferencesSection extends LitElement {
   @state() private _showAccountProfiles = false;
   @state() private _scopeKey: string | undefined = undefined;
   @state() private _shortcut: ComposerShortcut = 'default';
-  @state() private _delivery: ComposerDelivery = 'steer';
+  @state() private _delivery: ComposerDelivery = 'queue';
   @state() private _composerSaveFailed = false;
   private _unsubResource?: () => void;
   private readonly _transportSettings = new ResourceQueryController<SessionTransportSettings>(
@@ -62,6 +69,15 @@ export class DispatchPreferencesSection extends LitElement {
     undefined,
     () => gateway.isGlobalAdmin,
   );
+
+  constructor() {
+    super();
+    // The chat popover renders the same rows but is not a settings page.
+    new SettingSpotlightController(this, {
+      sections: ['dispatch', 'chat-composer'],
+      enabled: () => !this.composerOnly,
+    });
+  }
 
   protected override createRenderRoot() {
     return this;
@@ -129,13 +145,14 @@ export class DispatchPreferencesSection extends LitElement {
   }
 
   private _composerChoice<T extends string>(
+    settingId: SettingKey,
     title: string,
     description: string,
     options: readonly T[],
     selected: T,
     save: (value: T) => boolean,
   ) {
-    return html`<div class="cp-auto-card-head cp-feature-row">
+    return html`<div class="cp-auto-card-head cp-feature-row" data-setting-id=${settingId}>
       <div>
         <div class="cp-auto-title">${title}</div>
         <div class="cp-auto-subtitle">${description}</div>
@@ -161,10 +178,11 @@ export class DispatchPreferencesSection extends LitElement {
 
   private _renderChatPreferences() {
     return html`
-      <div class="cp-section">
+      <div class="cp-section" data-settings-section="chat-composer">
         ${this.composerOnly ? nothing : html`<div class="cp-section-title">Chat composer</div>`}
         <div class="cp-auto-card">
           ${this._composerChoice<ComposerShortcut>(
+            'chat.composer.shortcut',
             'Send shortcut',
             'Default uses Enter for new chats and Ctrl/⌘ + Enter for replies. Choose a shortcut for both. The other key inserts a line break. When the slash menu is open, Enter selects a command.',
             ['default', 'Enter', 'Shift+Enter'],
@@ -172,9 +190,10 @@ export class DispatchPreferencesSection extends LitElement {
             (shortcut) => writeComposerPreference({ shortcut }, this._scopeKey),
           )}
           ${this._composerChoice<ComposerDelivery>(
+            'chat.composer.delivery',
             'While a turn is running',
-            'Steer updates the current turn and may interrupt it. Queue waits for the next turn. Chats without steering always queue.',
-            ['steer', 'queue'],
+            'Queue (default) waits for the next turn. Steer updates the current turn and may interrupt it. Chats without steering always queue.',
+            ['queue', 'steer'],
             this._delivery,
             (delivery) => writeComposerPreference({ delivery }, this._scopeKey),
           )}
@@ -254,10 +273,10 @@ export class DispatchPreferencesSection extends LitElement {
       ? 'Saved on the gateway for every client'
       : 'Default (Farmslot Chat when supported)';
     return html`
-      <div class="cp-section" data-testid="cc-settings-dispatch">
+      <div class="cp-section" data-testid="cc-settings-dispatch" data-settings-section="dispatch">
         <div class="cp-section-title">Dispatch</div>
         <div class="cp-auto-card">
-          <div class="cp-auto-card-head">
+          <div class="cp-auto-card-head" data-setting-id="dispatch.sessionTransport">
             <div>
               <div class="cp-auto-title">Default Session Interface</div>
               <div class="cp-auto-subtitle">
@@ -297,7 +316,11 @@ export class DispatchPreferencesSection extends LitElement {
           ${this._transportSaveError
             ? html`<div role="alert">${this._transportSaveError}</div>`
             : nothing}
-          <div class="cp-auto-card-head cp-feature-row" data-testid="cc-settings-account-profiles">
+          <div
+            class="cp-auto-card-head cp-feature-row"
+            data-testid="cc-settings-account-profiles"
+            data-setting-id="ui.showAccountProfiles"
+          >
             <div>
               <div class="cp-auto-title">Show multi-account runner profiles</div>
               <div class="cp-auto-subtitle">

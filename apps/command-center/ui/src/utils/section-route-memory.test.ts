@@ -73,6 +73,10 @@ test('stripShellGlobalParams removes global filters and sidebar state while keep
     '#fleet',
   );
   assert.equal(stripShellGlobalParams('#fleet?panels=!sidebar&q=worker'), '#fleet?q=worker');
+  assert.equal(
+    stripShellGlobalParams('#config/settings?setting=chat.composer.delivery'),
+    '#config/settings',
+  );
 });
 
 test('SectionRouteMemory persists per-section routes in sessionStorage scoped by workspace', () => {

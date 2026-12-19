@@ -62,15 +62,16 @@ Preparation, dispatch, work and release are phases within that lifecycle; they
 are not additional slot states. A held slot can monitor a PR or defer cleanup.
 Manual and disabled slots do not accept automatic dispatch.
 
-| CLI command                  | Purpose                                                                    |
-| ---------------------------- | -------------------------------------------------------------------------- |
-| `farmslot fleet status`      | Fleet-wide overview of machines, slots, health, and current runs.          |
-| `farmslot slot check <id>`   | Read-only deep health check for one slot.                                  |
-| `farmslot slot prepare <id>` | Sync fixtures, checkout branch, and run project preflight.                 |
-| `farmslot dispatch preview`  | Preview slot/project fit before creating a run.                            |
-| `farmslot run create ...`    | Create a supervised run from a Jira/GitHub ref or an existing `TASK.md`.   |
-| `farmslot slot release <id>` | Clean up the task and slot, then optionally re-prepare with `--keep-warm`. |
-| `farmslot rpc <method>`      | Raw gateway escape hatch for protocol methods and agent integrations.      |
+| CLI command                  | Purpose                                                                                 |
+| ---------------------------- | --------------------------------------------------------------------------------------- |
+| `farmslot fleet status`      | Fleet-wide overview of machines, slots, health, and current runs.                       |
+| `farmslot quota`             | Weekly and 5h subscription windows, % left and resets for every host and provider seat. |
+| `farmslot slot check <id>`   | Read-only deep health check for one slot.                                               |
+| `farmslot slot prepare <id>` | Sync fixtures, checkout branch, and run project preflight.                              |
+| `farmslot dispatch preview`  | Preview slot/project fit before creating a run.                                         |
+| `farmslot run create ...`    | Create a supervised run from a Jira/GitHub ref or an existing `TASK.md`.                |
+| `farmslot slot release <id>` | Clean up the task and slot, then optionally re-prepare with `--keep-warm`.              |
+| `farmslot rpc <method>`      | Raw gateway escape hatch for protocol methods and agent integrations.                   |
 
 Create runs from either source:
 

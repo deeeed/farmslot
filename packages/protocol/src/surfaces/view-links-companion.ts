@@ -1,5 +1,10 @@
 import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from './run-view-state.js';
 import {
+  readSettingsTarget,
+  SETTINGS_VIEW_FIELDS,
+  settingsSectionRoute,
+} from './settings-view-state.js';
+import {
   PRIVATE_VIEW_QUERY_PARAMETERS,
   resolvePlanTabFromParams,
   sanitizeShareableViewRoute,
@@ -129,6 +134,19 @@ function mapCompanionEvidencePath(
   );
 }
 
+function mapCompanionSettings(one: (key: string) => string, route: BuildViewRoute): string | null {
+  const { section, setting } = SETTINGS_VIEW_FIELDS;
+  const target = readSettingsTarget(
+    new URLSearchParams({ [section.key]: one(section.key), [setting.key]: one(setting.key) }),
+  );
+  if (!target) return null;
+  return route(
+    settingsSectionRoute(target.section),
+    target.setting ? { [setting.key]: target.setting } : { [section.key]: target.section },
+    new Set([section.key, setting.key]),
+  );
+}
+
 export function mapCompanionSimplePathToViewRoute(
   path: string,
   one: (key: string) => string,
@@ -144,6 +162,7 @@ export function mapCompanionSimplePathToViewRoute(
   if (path === '/roadmap') return route('plan', { tab: 'ideas' });
   if (path === '/work-graphs') return route('plan', { tab: 'graph' });
   if (path === '/native-file') return mapCompanionNativeFile(one, route);
+  if (path === '/settings') return mapCompanionSettings(one, route);
   const evidence = mapCompanionEvidencePath(path, one, route);
   if (evidence) return evidence;
   const collection = COMPANION_COLLECTION_TO_CC[path];
@@ -309,6 +328,16 @@ function mapSingleSelectorCollection(
   return formatCompanionPath(listPath, out);
 }
 
+/** Only a settings target has a Companion screen; other config routes stay Command Center-only. */
+function mapConfigToCompanion(params: URLSearchParams): string | null {
+  const target = readSettingsTarget(params);
+  if (!target) return null;
+  const out = new URLSearchParams({ ...target });
+  const { section, setting } = SETTINGS_VIEW_FIELDS;
+  appendRemainingParams(params, out, new Set([section.key, setting.key]));
+  return formatCompanionPath('/(tabs)/settings', out);
+}
+
 const COLLECTION_MAPPERS: Readonly<Record<string, (params: URLSearchParams) => string | null>> = {
   plan: mapPlanToCompanion,
   backlog: mapBacklogToCompanion,
@@ -317,6 +346,9 @@ const COLLECTION_MAPPERS: Readonly<Record<string, (params: URLSearchParams) => s
   prs: mapPrsToCompanion,
   terminal: mapTerminalToCompanion,
   native: mapNativeToCompanion,
+  config: mapConfigToCompanion,
+  'config/settings': mapConfigToCompanion,
+  'config/interface': mapConfigToCompanion,
   runs: (params) => {
     const run = params.get('run');
     if (run) return mapRunViewToCompanion(run, params);

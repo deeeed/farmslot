@@ -47,7 +47,7 @@ export function DailyPreferencesSection({
   onSelectTmuxPrefix,
 }: DailyPreferencesSectionProps) {
   return (
-    <SettingsRowGroup title="Daily Preferences">
+    <SettingsRowGroup title="Daily Preferences" anchor="daily-preferences">
       {!isStoreScreenshotMode ? (
         <SettingsInlineBlock
           icon="mic-outline"

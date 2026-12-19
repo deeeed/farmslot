@@ -13,7 +13,11 @@ import { type AcpAuthMethod, AcpRpc, selectAcpAuthMethod } from './acp-rpc.js';
 import { resolveRunnerLaunchCommand, versionProbeOptions } from './node-entrypoint.js';
 
 export class AccountProbeError extends Error {
-  constructor(readonly reason: NonNullable<NativeAccountObservation['reason']>) {
+  constructor(
+    readonly reason: NonNullable<NativeAccountObservation['reason']>,
+    /** The command's own exit status, when it exited rather than being killed or not starting. */
+    readonly exitCode?: number,
+  ) {
     super(reason);
   }
 }
@@ -51,7 +55,7 @@ export const signedOutAccount = (): NativeAccountState => ({
 export function accountCommand(
   executable: string,
   args: string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv },
+  { timeoutMs = 15_000, ...options }: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs?: number },
   allowStatusExit = false,
 ): Promise<string> {
   const launch = resolveRunnerLaunchCommand(executable, args);
@@ -62,13 +66,16 @@ export function accountCommand(
       {
         ...options,
         encoding: 'utf8',
-        timeout: 15_000,
+        timeout: timeoutMs,
         maxBuffer: 1024 * 1024,
         killSignal: 'SIGKILL',
       },
       (error, stdout) => {
         if (error && !(allowStatusExit && error.code === 1 && !error.killed && !error.signal)) {
-          reject(new AccountProbeError('status-unavailable'));
+          const exited = typeof error.code === 'number' && !error.killed && !error.signal;
+          reject(
+            new AccountProbeError('status-unavailable', exited ? Number(error.code) : undefined),
+          );
           return;
         }
         resolveOutput(stdout);
@@ -79,7 +86,7 @@ export function accountCommand(
 export async function accountJsonCommand(
   executable: string,
   args: string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv },
+  options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs?: number },
 ): Promise<unknown> {
   const text = await accountCommand(executable, args, options, true);
   try {

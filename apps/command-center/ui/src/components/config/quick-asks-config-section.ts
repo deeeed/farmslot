@@ -26,7 +26,8 @@ import {
   toggleBuiltInQuickAsk,
   updateQuickAsk,
 } from '../../utils/quick-asks.js';
-import { hashParams } from '../../utils/url-state.js';
+
+import { SettingSpotlightController } from './setting-spotlight.js';
 
 type QuickAskFilterId =
   | 'all'
@@ -83,6 +84,11 @@ export class QuickAsksConfigSection extends LitElement {
   @state() private _editContexts: QuickAskContext[] = [];
   @state() private _formError = '';
 
+  constructor() {
+    super();
+    new SettingSpotlightController(this, { sections: ['quick-asks'] });
+  }
+
   protected override createRenderRoot() {
     return this;
   }
@@ -92,23 +98,12 @@ export class QuickAsksConfigSection extends LitElement {
     this._storageError = event.detail?.storageError ?? getQuickAsksStorageError();
   };
 
-  private _onHashChange = () => {
-    this._maybeScrollIntoView();
-  };
-
-  private _maybeScrollIntoView() {
-    if (hashParams().get('section') === 'quick-asks' && typeof this.scrollIntoView === 'function') {
-      this.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-  }
-
   connectedCallback() {
     super.connectedCallback();
     this._config = getQuickAskConfig();
     this._storageError = getQuickAsksStorageError();
     if (typeof window !== 'undefined') {
       window.addEventListener(QUICK_ASKS_CHANGED, this._onQuickAsksChanged as EventListener);
-      window.addEventListener('hashchange', this._onHashChange);
     }
   }
 
@@ -116,12 +111,7 @@ export class QuickAsksConfigSection extends LitElement {
     super.disconnectedCallback();
     if (typeof window !== 'undefined') {
       window.removeEventListener(QUICK_ASKS_CHANGED, this._onQuickAsksChanged as EventListener);
-      window.removeEventListener('hashchange', this._onHashChange);
     }
-  }
-
-  protected override firstUpdated() {
-    this._maybeScrollIntoView();
   }
 
   private _selectFilter(id: QuickAskFilterId) {
@@ -483,7 +473,7 @@ export class QuickAsksConfigSection extends LitElement {
     return html`
       ${this._renderStyles()}
       <div class="cp-section" data-testid="cc-settings-quick-asks">
-        <div class="cp-section-title cp-section-title--row">
+        <div class="cp-section-title cp-section-title--row" data-settings-section="quick-asks">
           <span>Quick Asks</span>
           <div class="qa-header-actions">
             <button

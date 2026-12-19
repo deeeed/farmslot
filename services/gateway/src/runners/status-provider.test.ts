@@ -6,6 +6,7 @@ import {
   FLEET_SUBSCRIPTION_RUNNERS,
   getRunnerStatusProvider,
   listRunnerFailoverCandidates,
+  mapAntigravityObservationToSubscription,
   resolveRunnerAccountForDispatch,
 } from './status-provider.js';
 import { makeVars } from './test-fixtures.js';
@@ -175,5 +176,64 @@ describe('RunnerStatusProvider subscription + bind surface', () => {
     if (cursor.source === 'cursor-auth' || cursor.accountEmail) {
       assert.ok(cursor.accountEmail?.includes('@'), `expected email, got ${cursor.accountEmail}`);
     }
+  });
+});
+
+describe('Antigravity subscription quota', () => {
+  const observation = {
+    runner: 'antigravity',
+    installed: true,
+    version: '1.6.1',
+    login: 'authenticated' as const,
+    mode: 'unknown' as const,
+    identityQuality: 'unavailable' as const,
+    observedAt: '2026-12-19T03:50:00.000Z',
+  };
+  const window = (group: string, kind: 'primary' | 'secondary', remaining: number) => ({
+    kind,
+    usedPercent: null,
+    remainingPercent: remaining,
+    resetsAt: kind === 'secondary' ? '2026-12-19T23:48:22.000Z' : null,
+    windowMinutes: kind === 'primary' ? 300 : 10080,
+    group,
+  });
+
+  it('carries Gemini and Claude/GPT windows and reports the tightest one in legacy fields', () => {
+    const windows = [
+      window('Gemini Models', 'secondary', 11.7),
+      window('Gemini Models', 'primary', 85),
+      window('Claude and GPT models', 'secondary', 100),
+      window('Claude and GPT models', 'primary', 100),
+    ];
+    const sub = mapAntigravityObservationToSubscription({
+      ...observation,
+      quota: { windows, source: 'native-rpc', observedAt: observation.observedAt },
+    });
+    assert.deepEqual(sub.windows, windows);
+    assert.equal(sub.remainingPercent, 11.7);
+    assert.equal(sub.resetsAt, '2026-12-19T23:48:22.000Z');
+    assert.deepEqual(sub.outcome, { identity: 'observed', quota: 'observed' });
+  });
+
+  it('keeps the login and reports quota absent when agy has no usage command', () => {
+    const sub = mapAntigravityObservationToSubscription(observation);
+    assert.equal(sub.windows, undefined);
+    assert.equal(sub.remainingPercent, null);
+    assert.equal(sub.loginMethod, 'agy 1.6.1');
+    assert.deepEqual(sub.outcome, { identity: 'observed', quota: 'absent' });
+    const unsupported = mapAntigravityObservationToSubscription({
+      ...observation,
+      quotaError: 'unsupported',
+    });
+    assert.deepEqual(unsupported.outcome, { identity: 'observed', quota: 'absent' });
+  });
+
+  it('marks a failed usage read as a failed quota so the last sample is kept', () => {
+    const sub = mapAntigravityObservationToSubscription({
+      ...observation,
+      quotaError: 'read-failed',
+    });
+    assert.equal(sub.windows, undefined);
+    assert.deepEqual(sub.outcome, { identity: 'observed', quota: 'failed' });
   });
 });

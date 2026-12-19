@@ -1,0 +1,1 @@
+- Add `farmslot analytics backfill --enrich` to rewrite older records for runs still in the store, and `analytics query --window` / `--cost` for the cost rollup.

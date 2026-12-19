@@ -1,0 +1,1 @@
+- Co-Pilot learns the exact setting keys it can link to in `navigate` cards.
