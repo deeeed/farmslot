@@ -40,6 +40,7 @@ import {
   authorizeNativeObservation,
   type NativeInterest,
 } from './native-observations.js';
+import { notifySessionViewers } from './native-session-viewer-notice.js';
 import { resourceRevisions } from './revisions.js';
 
 /** Updates one viewer of a conversation may have waiting, and again as many on its socket. */
@@ -126,6 +127,9 @@ export class NativeConversations {
   private stopResources?: () => void;
 
   constructor(private readonly requestNode = sendNodeRequest) {}
+  notifyViewers(target: Pick<Source, 'nodeId' | 'owner' | 'sessionId'>, event: string): void {
+    notifySessionViewers(this.clients, target, event);
+  }
 
   async subscribe(
     client: ClientState,

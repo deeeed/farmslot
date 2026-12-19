@@ -417,6 +417,7 @@ async function renderConversation(
     rows: [],
     events: [],
     commands: [],
+    localCommands: [],
     queuedFollowUps: [],
     queuedAttachments: {},
     requests: [],
@@ -517,6 +518,7 @@ async function renderConversation(
     React.createElement(NativeConversationScreen, {
       viewModel,
       actions,
+      sessionWatches: { watches: [], error: '', cancellingId: null, cancel: noAction },
       selected: extra?.selected ?? true,
       copilotNativeSession: extra?.copilotNativeSession,
       copilotIdentityPending: extra?.copilotIdentityPending,

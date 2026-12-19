@@ -731,6 +731,12 @@
     },
     "native.session.links.update": { "surface": "rpc-only", "note": "Edit owned session links." },
     "native.session.search": { "surface": "typed-command", "command": "farmslot chat search" },
+    "native.session.watch.list": { "surface": "typed-command", "command": "farmslot chat watches" },
+    "native.session.watch.create": { "surface": "typed-command", "command": "farmslot chat watch" },
+    "native.session.watch.cancel": {
+      "surface": "typed-command",
+      "command": "farmslot chat unwatch"
+    },
     "native.session.rename": {
       "surface": "typed-command",
       "command": "farmslot chat rename <target> <name>",
@@ -842,10 +848,7 @@
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
     },
-    "pr.list": {
-      "surface": "typed-command",
-      "command": "farmslot pr"
-    },
+    "pr.list": { "surface": "typed-command", "command": "farmslot pr" },
     "pr.monitor": {
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
@@ -1243,10 +1246,7 @@
       "surface": "typed-command",
       "command": "farmslot run force-complete"
     },
-    "run.get": {
-      "surface": "typed-command",
-      "command": "farmslot run"
-    },
+    "run.get": { "surface": "typed-command", "command": "farmslot run" },
     "run.getGrade": {
       "surface": "typed-command",
       "command": "farmslot run get-grade"

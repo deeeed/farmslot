@@ -156,6 +156,9 @@ export const Methods = {
   NATIVE_SESSION_LINKS_UPDATE: 'native.session.links.update',
   NATIVE_SESSION_LIST: 'native.session.list',
   NATIVE_SESSION_SEARCH: 'native.session.search',
+  NATIVE_SESSION_WATCH_LIST: 'native.session.watch.list',
+  NATIVE_SESSION_WATCH_CREATE: 'native.session.watch.create',
+  NATIVE_SESSION_WATCH_CANCEL: 'native.session.watch.cancel',
   NATIVE_SESSION_ATTACHMENT_UPLOAD: 'native.session.attachment.upload',
   NATIVE_SESSION_SEND: 'native.session.send',
   NATIVE_SESSION_RESPOND: 'native.session.respond',
@@ -233,7 +236,6 @@ export const Methods = {
   NODE_DEPLOY: 'nodes.deploy',
   NODE_DRAIN: 'node.drain',
   TASK_PROGRESS: 'task.progress',
-
   // Tmux control
   TMUX_SPLIT: 'tmux.split',
   TMUX_SELECT_PANE: 'tmux.selectPane',
@@ -290,10 +292,8 @@ export const Methods = {
   GIT_DISCARD: 'git.discard',
   SEARCH_QUERY: 'search.query',
   GIT_FILES: 'git.files',
-
   // Diagnostics
   DIAGNOSTICS_RUN: 'diagnostics.run',
-
   // Workspace — Metro logs
   WORKSPACE_METRO_SUBSCRIBE: 'workspace.metro.subscribe',
   WORKSPACE_METRO_UNSUBSCRIBE: 'workspace.metro.unsubscribe',

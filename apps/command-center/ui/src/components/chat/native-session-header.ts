@@ -28,6 +28,7 @@ import { nativeDisplayModeDescription, nativeDisplayModeLabel } from './native-d
 import type { NativeReadStatusRowContext } from './native-read-status-view.js';
 import { renderHeaderTelemetryPills } from './native-session-cost-ui.js';
 import { renderSessionCwdChip } from './native-session-cwd-chip.js';
+import type { NativeActivityPanel } from './native-session-liveness-ui.js';
 import { renderNativeSessionRenameControl } from './native-session-rename-ui.js';
 import {
   isLiveNativeSessionState,
@@ -149,6 +150,8 @@ interface NativeSessionHeaderContext {
   onSaveRename?: () => void;
   onCancelRename?: () => void;
   livenessSummary?: NativeSessionLivenessSummary | null;
+  /** Live Activity inputs and controls behind the clickable liveness pill. */
+  activity?: NativeActivityPanel;
   hostUpdatePending?: boolean;
   /** Why the session's node needs a redeploy or host refresh (`sessionNodeDrift`). */
   nodeDrift?: string;
@@ -363,6 +366,7 @@ function renderCompactWorkerHeader(
               .sessionState=${session.state}
               .summary=${ctx.livenessSummary}
               .active=${ctx.connected && ctx.caughtUp}
+              .activity=${ctx.activity}
             ></native-session-liveness-pill>`
           : nothing}
         ${shouldShowCompactReadStatus(ctx, session)
@@ -427,6 +431,7 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
               .sessionState=${session.state}
               .summary=${ctx.livenessSummary}
               .active=${ctx.connected && ctx.caughtUp}
+              .activity=${ctx.activity}
             ></native-session-liveness-pill>`
           : nothing}
         ${session && !ctx.worker && ctx.pinAllowed !== false
