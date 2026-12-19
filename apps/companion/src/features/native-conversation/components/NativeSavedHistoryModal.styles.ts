@@ -1,0 +1,60 @@
+import { StyleSheet } from 'react-native';
+
+import { colors, fonts, radii, spacing } from '../../../lib/theme';
+
+export const savedHistoryStyles = StyleSheet.create({
+  dialog: { gap: spacing.md },
+  flex: { flex: 1 },
+  title: { flex: 1, fontWeight: '700', fontSize: fonts.sizeMd },
+  cardHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  badge: {
+    fontSize: fonts.sizeXs,
+    fontWeight: '700',
+    borderWidth: 1,
+    borderRadius: radii.sm,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 1,
+    overflow: 'hidden',
+  },
+  errorCard: { borderColor: colors.statusFail },
+  thinking: { color: colors.textSecondary, fontStyle: 'italic' },
+  mono: {
+    fontFamily: fonts.mono,
+    fontSize: fonts.sizeXs + 1,
+    lineHeight: 16,
+    color: colors.textPrimary,
+  },
+  disclosure: { color: colors.accent, fontSize: fonts.sizeSm, fontWeight: '600' },
+  rawBox: {
+    maxHeight: 240,
+    marginTop: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radii.sm,
+    backgroundColor: colors.bgBase,
+  },
+  chipRow: { flexGrow: 0 },
+  chip: {
+    minHeight: 32,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.lg,
+    marginRight: spacing.sm,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+  },
+  chipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
+  chipText: { color: colors.textPrimary, fontSize: fonts.sizeSm, fontWeight: '600' },
+  chipTextActive: { color: '#fff' },
+  disabled: { opacity: 0.4 },
+  search: {
+    minHeight: 36,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.sm,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    backgroundColor: colors.bgInput,
+    color: colors.textPrimary,
+    fontSize: fonts.sizeSm,
+  },
+  separator: { height: spacing.md },
+});

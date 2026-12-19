@@ -1,0 +1,2 @@
+- Saved output matches Command Center: tool cards with raw input and output, filter chips, a Thinking toggle, search, and earlier/later pages that join split tool calls.
+- The conversation header is now two rows: the nav bar shows the session name with provider icon, model and node, plus star, Saved output and details icons (details hold the full session ID, runner, model, node and Connection). Below it, one scrollable row holds status, display mode, context, Cards, Links, Plan and Skills.
