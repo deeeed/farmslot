@@ -1,0 +1,1 @@
+- Keep a run `slot-finding` and queued while every slot it may use is busy with working runs, instead of `blocked`. Queued waits stay out of `decision.list` and decision notifications, survive a gateway restart, and turn `blocked` when the slot or its holder needs an operator.

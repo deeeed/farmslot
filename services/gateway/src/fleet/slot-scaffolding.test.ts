@@ -127,6 +127,10 @@ test('retired declared farm files are not user changes before a slot is prepared
   writeFileSync(path.join(f.repo, 'CLAUDE.local.md'), 'retired farm context');
   const status = git(f.repo, 'status', '--porcelain', '-z', '--untracked-files=all');
   assert.equal(hasUserSlotChanges(status, retiredSupport), false);
+  writeFileSync(path.join(f.repo, '.watchman-cookie-host-1-1'), '');
+  const withCookie = git(f.repo, 'status', '--porcelain', '-z', '--untracked-files=all');
+  assert.match(withCookie, /watchman-cookie/);
+  assert.equal(hasUserSlotChanges(withCookie, retiredSupport), false);
   writeFileSync(path.join(f.repo, 'user.txt'), 'keep user work');
   assert.equal(
     hasUserSlotChanges(git(f.repo, 'status', '--porcelain', '-z'), retiredSupport),

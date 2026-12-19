@@ -3,12 +3,14 @@ import { css, html, LitElement, nothing, type PropertyValues, unsafeCSS } from '
 import { customElement, property, state } from 'lit/decorators.js';
 
 import {
+  type DropListResult,
   Methods,
   type NativeSessionInfo,
   type NativeSessionListResult,
   type NativeSessionWorkLinks,
   type NativeSessionWorkLinksInput,
   type NativeSessionWorkLinksRemoval,
+  sessionDropCountLabel,
   type SessionWorkLinkItem,
   sessionWorkLinkItems,
 } from '@farmslot/protocol';
@@ -44,6 +46,9 @@ export class NativeLinkedWorkBar extends LitElement {
   @state() private savedLinks?: { key: string; links: NativeSessionWorkLinks };
   @state() private listed?: { key: string; links: NativeSessionWorkLinks };
   private listQuery?: ResourceQueryController<NativeSessionListResult>;
+  /** The drop list, observed from the first open so linked drops show their real labels. */
+  @state() private dropsQuery?: ResourceQueryController<DropListResult>;
+  private dropsStarted = false;
   @state() private popoverMod?: PopoverModule;
   @state() private open = false;
   @state() private draft = '';
@@ -77,10 +82,13 @@ export class NativeLinkedWorkBar extends LitElement {
     .link-popover {
       position: absolute;
       top: 100%;
+      left: 12px;
       z-index: 20;
       display: grid;
       gap: 6px;
-      min-width: 320px;
+      box-sizing: border-box;
+      min-width: min(320px, calc(100% - 24px));
+      max-width: calc(100% - 24px);
       padding: 8px;
     }
     .link-popover form,
@@ -92,6 +100,17 @@ export class NativeLinkedWorkBar extends LitElement {
       margin: 0;
       padding: 0;
       list-style: none;
+    }
+    .link-popover .link-meta {
+      color: ${unsafeCSS(colors.textMuted)};
+    }
+    .link-popover input,
+    .link-popover li > :first-child {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     .link-error {
       color: ${unsafeCSS(colors.statusFail)};
@@ -161,6 +180,28 @@ export class NativeLinkedWorkBar extends LitElement {
       this.open = false;
       this.syncListed();
     }
+    if (this.open && this.links?.dropIds.length) this.observeDrops();
+  }
+
+  /** Starts on the first open with linked drops; the cache shares the read with the Drops view. */
+  private observeDrops(): void {
+    if (this.dropsStarted) return;
+    this.dropsStarted = true;
+    void Promise.all([
+      import('../shared/resource-query-controller.js'),
+      import('@farmslot/protocol/client-cache'),
+    ]).then(
+      ([{ ResourceQueryController }, { resourceQuery }]) => {
+        const query = new ResourceQueryController<DropListResult>(this);
+        query.setQuery(resourceQuery<DropListResult>(Methods.DROP_LIST, {}));
+        this.dropsQuery = query;
+      },
+      (error: unknown) => {
+        // A chunk that failed to load is retried on the next open; the failure still surfaces.
+        this.dropsStarted = false;
+        throw error;
+      },
+    );
   }
 
   private async toggle(): Promise<void> {
@@ -209,9 +250,25 @@ export class NativeLinkedWorkBar extends LitElement {
 
   override render() {
     if (!this.session) return nothing;
-    const items = linkedWorkItems(this.links);
+    const items = linkedWorkItems(this.links).filter((item) => item.kind !== 'drop');
+    const drops = this.links?.dropIds.length ?? 0;
+    const listedDrops = this.dropsQuery?.belongsToWorkspace
+      ? this.dropsQuery.state.data?.drops
+      : undefined;
     return html`
       <span>Linked work</span>
+      ${drops
+        ? html`<button
+            type="button"
+            data-testid="native-link-drops"
+            data-link-kind="drop"
+            aria-expanded=${this.open ? 'true' : 'false'}
+            title="Show linked drops"
+            @click=${() => void this.toggle()}
+          >
+            ${sessionDropCountLabel(drops)}
+          </button>`
+        : nothing}
       ${items.map(
         (item) =>
           html`<a
@@ -235,6 +292,7 @@ export class NativeLinkedWorkBar extends LitElement {
       ${this.open && this.popoverMod
         ? this.popoverMod.renderLinkPopover({
             links: this.links,
+            drops: listedDrops,
             draft: this.draft,
             busy: this.busy,
             error: this.error,

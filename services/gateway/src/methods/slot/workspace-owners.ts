@@ -20,6 +20,9 @@ import { isActiveSlotHolder, slotPinIsRequestOnly } from '../dispatch/slot-scori
 
 type SlotRow = Readonly<Record<string, unknown>>;
 
+/** A cancelled run still owns the checkout for replay. */
+export const CANCELLED_OWNER_REASON = 'Use the owner-bound cancelled-run release action';
+
 const text = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
 
 export async function recordWorkspaceRecoveryFailure(
@@ -137,6 +140,38 @@ export async function readWorkspaceOwners(
   if (work.cleanupRunId) work.terminalCleanupOwner = await isTerminalCleanupOwner(row);
 }
 
+/**
+ * Whether an owner keeps an inspection from reading publication. With `settledHold`, a hold whose
+ * run has ended (a cancelled owner, or a finished run's adoptable cleanup) is read anyway, so
+ * automatic reclaim can tell merged work from unmerged work; it grants no ownership.
+ */
+export function ownerBlocksPublicationRead(
+  row: SlotRow,
+  work: SlotWorkspace,
+  options: { fetch?: boolean; settledHold?: boolean },
+): boolean {
+  if (
+    options.settledHold &&
+    row.lifecycle === 'held' &&
+    row.phase === 'occupied' &&
+    row.agent !== 'working' &&
+    !work.handoffRunId
+  )
+    return work.protectedReason
+      ? work.protectedReason !== CANCELLED_OWNER_REASON || !!work.cleanupRunId
+      : !!work.cleanupRunId && !work.terminalCleanupOwner;
+  return Boolean(
+    work.protectedReason ||
+    work.cleanupRunId ||
+    work.handoffRunId ||
+    row.lifecycle === 'manual' ||
+    (row.agent === 'working' && !(row.workspace_recovery && work.terminalOwner)) ||
+    (row.lifecycle === 'busy' && !work.terminalOwner && !options.fetch) ||
+    (row.phase === 'releasing' && !options.fetch) ||
+    (row.lifecycle === 'held' && row.phase === 'occupied' && !row.workspace_recovery),
+  );
+}
+
 export async function workspaceProtectedReason(
   slotId: string,
   row: Readonly<Record<string, unknown>>,
@@ -152,7 +187,7 @@ export async function workspaceProtectedReason(
   if (!owner) return undefined;
   const run = await getRunWithArchived(owner);
   if (!run) return 'The owning run record is missing';
-  if (run.status === 'cancelled') return 'Use the owner-bound cancelled-run release action';
+  if (run.status === 'cancelled') return CANCELLED_OWNER_REASON;
   if (isHeldForResultDecision(run) || isCompletionPrerequisiteFailure(run))
     return 'Resolve the owning run result or completion gate';
   if (!isTerminalRunStatus(run.status)) return `Run ${run.id.slice(0, 8)} is still active`;

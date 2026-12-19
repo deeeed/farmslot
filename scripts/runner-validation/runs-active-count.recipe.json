@@ -1,0 +1,18 @@
+{
+  "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
+  "title": "The Runs Active count equals the cards shown",
+  "description": "An in-process gateway over a real run store with three running trials and the three failed prepares they retried. Command Center at 1280x860 and 375x812: the sidebar badge and Active tab read 3 with 3 cards, the toggle for the 3 hidden failures is inside the viewport and opens them, Manage mode shows and counts all 6, and the page has no overflow, console errors or exceptions. Needs a headless CDP browser on FARMSLOT_CDP_PORT. No model, device or public farm state.",
+  "workflow": {
+    "entry": "count",
+    "nodes": {
+      "count": {
+        "action": "command",
+        "cmd": "TSX_TSCONFIG_PATH=services/gateway/tsconfig.json node --import tsx scripts/runner-validation/gateway/runs-active-count.mts",
+        "timeout_ms": 240000,
+        "intent": "Show an operator as many active runs as there are cards, and where the hidden ones are",
+        "next": "done"
+      },
+      "done": { "action": "end", "status": "pass" }
+    }
+  }
+}

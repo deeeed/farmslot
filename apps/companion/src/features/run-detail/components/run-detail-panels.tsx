@@ -50,7 +50,7 @@ import {
   workspaceSignalTargetForDecisionLabel,
 } from '../../../lib/workspace-navigation';
 import { formatDuration } from '../../workspace-shared/format';
-import { TONE_COLORS } from '../run-detail-model';
+import { pendingDecisionCount, TONE_COLORS } from '../run-detail-model';
 import { runDetailStyles as styles } from '../styles/run-detail.styles';
 
 export function PipelineStepCard({
@@ -549,7 +549,7 @@ export function RunReviewWorkspaceSummary({
         readyGate={readyGate}
         reviewGate={reviewGate}
         retroSummary={retroSummary}
-        pendingCount={(run.decisions ?? []).filter((decision) => !decision.resolvedAt).length}
+        pendingCount={pendingDecisionCount(run)}
         terminalAvailable={!terminal.disabledReason}
         slotId={run.slotId}
         prNumber={run.prNumber}

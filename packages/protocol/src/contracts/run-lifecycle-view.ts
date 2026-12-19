@@ -4,6 +4,7 @@ import type { WorkerOperatorWait } from '../transport/signal.js';
 import { reviewPublicationPending } from './review-publication.js';
 import type { RunGatePrerequisiteReason, RunGateReadiness } from './run-gate-readiness.js';
 import type { Run, RunStatus, RunStep, RunStepStatus } from './runs.js';
+import { QUEUED_FOR_SLOT_LABEL, runSlotQueueWait, slotQueueWaitLabel } from './slot-queue-wait.js';
 
 /** A step as the clients show it: `blocked` marks the step a blocked run stopped at. */
 export type RunStepDisplayStatus = RunStepStatus | 'blocked';
@@ -180,8 +181,9 @@ function publishingReview(run: { status: RunStatus } & PublicationFields): boole
 }
 
 /**
- * A run's status as a badge shows it: a run at its open human gate needs a decision, and a
- * finished review still posting to its PR reads as publishing, never done.
+ * A run's status as a badge shows it: a run at its open human gate needs a decision, a run
+ * waiting for a busy slot is queued, and a finished review still posting to its PR reads as
+ * publishing, never done.
  */
 export function runDisplayStatus(
   run: {
@@ -189,6 +191,7 @@ export function runDisplayStatus(
     decisions?: readonly GateDecisionFields[];
   } & PublicationFields,
 ): string {
+  if (runSlotQueueWait(run)) return QUEUED_FOR_SLOT_LABEL;
   return (
     gateDecisionWait(run)?.label ?? (publishingReview(run) ? PUBLISHING_REVIEW_LABEL : run.status)
   );
@@ -210,6 +213,16 @@ export function deriveRunLifecycleView(
       label: PUBLISHING_REVIEW_LABEL,
       activityLabel: PUBLISHING_REVIEW_LABEL,
       tone: 'running',
+      canAdvance: false,
+      reasons: [],
+    };
+  const queue = runSlotQueueWait(input);
+  if (queue)
+    return {
+      status: input.status,
+      label: QUEUED_FOR_SLOT_LABEL,
+      activityLabel: slotQueueWaitLabel(queue),
+      tone: 'muted',
       canAdvance: false,
       reasons: [],
     };

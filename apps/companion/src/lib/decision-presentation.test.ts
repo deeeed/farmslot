@@ -638,3 +638,29 @@ const resultPresentation = presentDecision({
 });
 assert.equal(resultPresentation.kindLabel, 'Needs decision');
 assert.equal(resultPresentation.tone, 'warn');
+
+const slotWait = (queue?: { slots: Array<{ slotId: string }>; total: number }) =>
+  presentDecision({
+    id: 'slot-wait-1',
+    type: 'engine_no_suitable_slot',
+    slotId: null,
+    title: 'No suitable slot',
+    description: '',
+    context: {},
+    createdAt: '2026-12-19T00:00:00.000Z',
+    actions: [{ id: 'abort', label: 'Abort', style: 'danger' }],
+    payload: {
+      kind: 'slot_picker',
+      project: 'proof',
+      candidates: [],
+      reason: 'no_free_slots',
+      ...(queue ? { queue } : {}),
+    },
+  });
+const queuedWait = slotWait({ slots: [{ slotId: 'q-1' }], total: 1 });
+assert.equal(queuedWait.kindLabel, 'Queued');
+assert.equal(queuedWait.tone, 'info');
+assert.equal(queuedWait.summary, 'Queued: waiting for q-1');
+const blockedWait = slotWait();
+assert.notEqual(blockedWait.kindLabel, 'Queued');
+assert.equal(blockedWait.tone, 'warn');

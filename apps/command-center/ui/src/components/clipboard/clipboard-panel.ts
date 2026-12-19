@@ -4,6 +4,7 @@ import { customElement, state } from 'lit/decorators.js';
 import {
   type DropArtifactGrant,
   type DropItem,
+  dropKindBadge,
   dropLinkTarget,
   type DropListResult,
   Methods,
@@ -26,7 +27,6 @@ import { DropMarkdownLoader } from './clipboard-markdown-loader.js';
 import {
   DROP_FRAME_SANDBOX,
   DROP_KIND_FILTERS,
-  dropBadgeLabel,
   type DropKindFilter,
   dropPreviewNotice,
   dropsViewState,
@@ -259,7 +259,7 @@ export class ClipboardPanel extends LitElement {
 
     return html`
       <div class="preview-bar">
-        <span class="badge">${dropBadgeLabel(drop)}</span>
+        <span class="badge">${dropKindBadge(drop)}</span>
         <div class="preview-title-wrap">
           <div class="preview-title">${title}</div>
           <div class="preview-meta">
@@ -417,7 +417,7 @@ export class ClipboardPanel extends LitElement {
                         }}
                       >
                         <div class="item-top">
-                          <span class="badge">${dropBadgeLabel(drop)}</span>
+                          <span class="badge">${dropKindBadge(drop)}</span>
                           <span class="item-title">${title}</span>
                         </div>
                         <div class="item-meta">${meta}</div>

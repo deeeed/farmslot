@@ -45,6 +45,7 @@ import { checkFixtures } from '../fleet.js';
 
 import { slotFixtureRefresh } from './fixtures.js';
 import { slotRecoveryAdmission } from './recovery-admission.js';
+import { recoveryVerificationFailures } from './recovery-verification.js';
 import { assertReleaseRunGuards, slotRelease } from './release.js';
 import { activePrepareSlots, type EventEmitter } from './shared.js';
 import {
@@ -54,6 +55,7 @@ import {
   resetSlotRepoToIdle,
   resolveSlotTrackingBranchFromProject,
 } from './slot-tracking.js';
+import { syncMovedSubmodulePointers } from './submodule-pointers.js';
 import {
   inspectSlotWorkspace,
   invalidateSlotWorkspaceObservations,
@@ -434,8 +436,12 @@ export async function recoverSlotWorkspace(
       await advanceIdentity();
       await save('fixtures', 'reset');
     }
-    // A retry re-syncs fixtures, but never repeats a verified destructive cleanup/reset.
+    // The reset moves recorded submodule commits, not the submodules, also before a retry.
     await assertFence();
+    const syncSubmodules = () =>
+      syncMovedSubmodulePointers(vars, defaultBranch, advanceIdentity, output);
+    await syncSubmodules();
+    // A retry re-syncs fixtures, but never repeats a verified destructive cleanup/reset.
     await save('fixtures');
     await cleanupSlotOwnedPaths(vars, project.projectJson, { beforeRemove: verifyWork });
     await slotFixtureRefresh({ slotId: params.slotId, requestId }, emit);
@@ -454,19 +460,11 @@ export async function recoverSlotWorkspace(
       project,
       linked,
     );
+    const idle = { targetBranch, tracking, defaultBranch, linked };
     for (let attempt = 0; ; attempt++) {
-      const failures: string[] = [];
       const headMoved = verified.headSha !== verified.remoteDefaultSha;
-      if (headMoved)
-        failures.push(`headSha=${verified.headSha}, remoteDefaultSha=${verified.remoteDefaultSha}`);
-      if (!isSlotIdleBranch(verified.branch, tracking, defaultBranch, linked))
-        failures.push(`branch=${verified.branch}, expected=${targetBranch}`);
-      if (verified.dirtyCount) failures.push(`dirtyCount=${verified.dirtyCount}`);
-      if (verified.currentRunId !== authorized.currentRunId)
-        failures.push(`currentRunId=${verified.currentRunId}, expected=${authorized.currentRunId}`);
-      if (verified.cleanupRunId) failures.push(`cleanupRunId=${verified.cleanupRunId}`);
-      if (verified.handoffRunId) failures.push(`handoffRunId=${verified.handoffRunId}`);
-      if (!['OK', 'not-required'].includes(fixtures)) failures.push(`fixtures=${fixtures}`);
+      const owner = authorized.currentRunId;
+      const failures = recoveryVerificationFailures(verified, idle, owner, fixtures);
       if (!failures.length) break;
       if (
         !headMoved ||
@@ -482,6 +480,7 @@ export async function recoverSlotWorkspace(
         verifyWork,
       });
       await advanceIdentity();
+      await syncSubmodules();
       await save('fixtures', 'reset');
       await slotFixtureRefresh({ slotId: params.slotId, requestId }, emit);
       await advanceIdentity();

@@ -182,8 +182,11 @@ export interface Run {
   slotId: string | null;
   /** Caller pin, independent of the engine's current placement. Absent on older runs. */
   requestedSlotId?: string | null;
-  /** A cancelled replay hold was released on demand for another run, preserving its record. */
-  slotReclaimed?: { slotId: string; byRunId: string; at: string };
+  /**
+   * A cancelled replay hold was released, preserving the run's record: on demand for another run
+   * (`byRunId`), or automatically once it expired or its work had merged (`reason`).
+   */
+  slotReclaimed?: { slotId: string; byRunId?: string; reason?: 'expired' | 'merged'; at: string };
   /**
    * Canonical retained-work receipts recorded before checkout mutation. Prior work is not a replay checkpoint.
    * Immutable slot/run/snapshot refs keep the commits and saved index/worktree state reachable.

@@ -3,8 +3,11 @@ import {
   deriveRunLifecycleView,
   gateDisplayReasons,
   type PendingDecision,
+  QUEUED_FOR_SLOT_LABEL,
   runArtifactPathsToManifest,
   type RunStatus,
+  slotQueueWait,
+  slotQueueWaitLabel,
 } from '@farmslot/protocol';
 
 import {
@@ -12,6 +15,7 @@ import {
   countVisualArtifactPairs,
   isVisualMediaArtifact,
 } from './artifact-url';
+import { labelForKind } from './decision-kind-label';
 
 export interface DiffStatLike {
   files: number;
@@ -71,14 +75,15 @@ export function presentDecision(decision: PendingDecisionLike): DecisionPresenta
   const slotId = decision.slotId ?? readySlotId(payload) ?? stringFromContext(decision, 'slotId');
   const runId = decision.runMeta?.runId ?? stringFromContext(decision, 'runId');
   const branch = decision.runMeta?.branch ?? branchForPayload(payload);
-  const tone = toneForPayload(payload, decision.type);
+  const queue = slotQueueWait(decision);
+  const tone = queue ? 'info' : toneForPayload(payload, decision.type);
 
   return {
     id: decision.id,
     title: decision.title,
     description: decision.description,
     kind,
-    kindLabel: labelForKind(kind),
+    kindLabel: queue ? QUEUED_FOR_SLOT_LABEL : labelForKind(kind),
     tone,
     runId,
     familyId: decision.runMeta?.familyId ?? stringFromContext(decision, 'familyId'),
@@ -95,7 +100,7 @@ export function presentDecision(decision: PendingDecisionLike): DecisionPresenta
     branch,
     runner: decision.runMeta?.runner ?? null,
     model: decision.runMeta?.model ?? null,
-    summary: summaryForPayload(payload, decision.description),
+    summary: queue ? slotQueueWaitLabel(queue) : summaryForPayload(payload, decision.description),
     highlights: highlightsForPayload(payload, diffStat, artifactManifest),
     criteria,
     diffStat,
@@ -122,21 +127,6 @@ function recordPayload(payload: unknown): PayloadRecord | undefined {
   return payload && typeof payload === 'object' && !Array.isArray(payload)
     ? (payload as PayloadRecord)
     : undefined;
-}
-
-function labelForKind(kind: string): string {
-  const labels: Record<string, string> = {
-    ready: 'Ready gate',
-    review: 'Review gate',
-    'no-change': 'No-change gate',
-    retrospective: 'Retrospective',
-    collision: 'Task collision',
-    slot_picker: 'Slot picker',
-    branch_affinity_nudge: 'Branch nudge',
-    improvement: 'Improvement',
-    'result-decision': 'Needs decision',
-  };
-  return labels[kind] ?? kind.replace(/[_-]/g, ' ');
 }
 
 function toneForPayload(

@@ -2,7 +2,7 @@
 
 import path from 'node:path';
 
-import { failedRunCancelEffects, type FlowType, parseGitHubRef } from '@farmslot/protocol';
+import { decisionNeedsOperator, failedRunCancelEffects, parseGitHubRef } from '@farmslot/protocol';
 
 import { farmslotRoot, getCachedFleet } from '../fleet/state.js';
 import { github } from '../integrations/github-client.js';
@@ -19,14 +19,8 @@ import {
   searchFarmslotFilesTool,
 } from './self-inspection-tools.js';
 import { FLEET_TOOLS } from './tool-definitions.js';
+import { parseFlowType } from './tool-flow-type.js';
 
-const FLOW_TYPES = [
-  'fix-bug',
-  'review-pr',
-  'dev',
-  'pr-complete',
-  'update-branch',
-] as const satisfies readonly FlowType[];
 const INVESTIGATOR_MAX_QUESTION_CHARS = 4_000;
 export const INVESTIGATOR_MAX_TOOL_ROUNDS = 6;
 
@@ -55,7 +49,7 @@ export async function executeTool(
           status: r.status,
           slot: r.slotId,
           ticket: r.ticketOrPr,
-          pendingDecisions: r.decisions?.filter((d) => !d.resolvedAt).length ?? 0,
+          pendingDecisions: r.decisions?.filter(decisionNeedsOperator).length ?? 0,
         }));
         break;
       }
@@ -788,9 +782,4 @@ export async function executeReadOnlyInvestigationTool(
     };
   }
   return executeTool(name, args, callId);
-}
-
-function parseFlowType(value: unknown): FlowType | undefined {
-  if (typeof value !== 'string') return undefined;
-  return FLOW_TYPES.find((flowType) => flowType === value);
 }

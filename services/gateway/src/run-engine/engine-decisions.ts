@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import {
   APPROVE_PUBLISH_EVIDENCE_ATTESTED_ACTION,
   type DecisionAction,
+  decisionNeedsOperator,
   Events,
   type EvidenceManifestEntry,
   isPrerequisiteGatePayload,
@@ -29,8 +30,8 @@ import { reviewChainWithMetrics } from '../review/chain-metadata.js';
 import { runReviewRoundBudget } from '../review/review-round-budget.js';
 import { assertEvidenceAttestationReceipt } from '../run-completion/evidence-attestation.js';
 import {
+  decisionWaitingStatus,
   readRunProgress,
-  runDecisionWaitingStatus,
   type RunProgressObservation,
 } from '../runners/run-progress.js';
 import {
@@ -925,12 +926,7 @@ export async function createEngineDecision(
     supersedeStaleHumanGateDecisions(current!.decisions, decision.createdAt, decision.id);
   if (presentedAgain) resolveEngineDecision(presentedAgain.id, 'superseded');
   updateRun(runId, {
-    status: runDecisionWaitingStatus(
-      current!,
-      progress,
-      reason,
-      isPrerequisiteGatePayload(payload) ? payload.gateReadiness : undefined,
-    ),
+    status: decisionWaitingStatus(current!, decision, progress, reason),
     decisions: [
       ...current!.decisions.filter((entry) => !presentedAgain || entry.id !== presentedAgain.id),
       decision,
@@ -938,11 +934,12 @@ export async function createEngineDecision(
   });
   if (current!.steps.some((step) => step.name === 'human-gate' && step.status === 'running'))
     updateRunStep(runId, 'human-gate', { detail: 'Waiting for operator decision' });
-  broadcastFn(Events.RUN_DECISION_NEW, {
-    runId,
-    decision: pendingDecisionForRun(getRun(runId)!, decision),
-    slotId: run.slotId,
-  });
+  if (decisionNeedsOperator(decision))
+    broadcastFn(Events.RUN_DECISION_NEW, {
+      runId,
+      decision: pendingDecisionForRun(getRun(runId)!, decision),
+      slotId: run.slotId,
+    });
   broadcastFn(Events.RUN_UPDATED, { run: getRun(runId) });
 
   const autoAction = autoResolveEngineDecision(run, reason, actions);

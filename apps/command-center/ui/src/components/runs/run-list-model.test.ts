@@ -12,10 +12,13 @@ import {
 import { runActivityView } from '@farmslot/review-dispatch';
 
 import { colors } from '../../styles/theme-tokens.js';
+import { activeSidebarRuns } from '../app-shell-nav-model.js';
 
 import {
+  activeTabCount,
   countRunListProjections,
   filterRunList,
+  type FilterRunListInput,
   hasRunListFilters,
   isArchivableRun,
   partitionFilteredRunList,
@@ -25,6 +28,7 @@ import {
   runListObservationAttributes,
   runProgressSummary,
   shouldShowRunFamilyGroups,
+  shownRunCounts,
   showsRunProgress,
 } from './run-list-model.js';
 
@@ -1108,6 +1112,98 @@ test('partitionFilteredRunList collapses superseded failed prepare attempts and 
   assert.equal(deepLinkView.collapsedByFamily.size, 0);
 });
 
+test('the Active badge and tab count the cards shown, not collapsed failed prepares', () => {
+  const trial = (index: number, retry: boolean) =>
+    run(`trial-${index}-${retry ? 'r1b' : 'r1'}`, {
+      familyId: 'fam-trials',
+      status: retry ? 'monitoring' : 'failed',
+      summary: `Trial ${index}`,
+      createdAt: `2026-05-14T1${retry ? 1 : 0}:0${index}:00.000Z`,
+      steps: [{ name: 'prepare', status: retry ? 'done' : 'failed' }],
+    });
+  const running = [1, 2, 3].map((index) => trial(index, true));
+  const superseded = [1, 2, 3].map((index) => trial(index, false));
+  const solo = run('solo-prep-fail', {
+    familyId: 'fam-solo',
+    status: 'failed',
+    project: 'project-b',
+    steps: [{ name: 'prepare', status: 'failed' }],
+  });
+  const input = {
+    familyFilter: '',
+    familyRuns: null,
+    tagFilter: '',
+    tagRuns: null,
+    runs: [...running, ...superseded],
+    globalFilters: { projects: [] as string[], machines: [] },
+    slotMachines: new Map<string, string>(),
+    tab: 'active' as const,
+    statusFilter: 'all' as const,
+    flowFilter: '' as const,
+    laneFilter: '' as const,
+    searchQuery: '',
+    sortBy: 'newest' as const,
+  };
+  const badge = (view: typeof input) =>
+    activeSidebarRuns(view.runs, view.globalFilters, [], Number.MAX_SAFE_INTEGER).length;
+
+  assert.equal(filterRunList(input).length, 3);
+  assert.equal(badge(input), 3);
+  assert.equal(activeTabCount(input), 3);
+
+  // A failed prepare that no retry superseded is a card, so it counts; filters apply to both.
+  const withSolo = { ...input, runs: [...input.runs, solo] };
+  assert.deepEqual(
+    [filterRunList(withSolo).length, badge(withSolo), activeTabCount(withSolo)],
+    [4, 4, 4],
+  );
+  const onlySolo = { ...withSolo, globalFilters: { projects: ['project-b'], machines: [] } };
+  assert.deepEqual([badge(onlySolo), activeTabCount(onlySolo)], [1, 1]);
+
+  // `Showing X of Y` counts the same cards, from held rows and from version-list projections.
+  const showing = (view: FilterRunListInput, unfolded?: ReadonlySet<string>) => {
+    const partition = partitionFilteredRunList(view);
+    const held = shownRunCounts(undefined, view, partition, unfolded);
+    const projected = shownRunCounts(
+      view.runs.map((row) => runListProjection(row as Run)),
+      view,
+      partition,
+      unfolded,
+    );
+    assert.deepEqual(projected, held);
+    return `${held.filtered} of ${held.total}`;
+  };
+  assert.equal(showing(input), '3 of 3');
+  assert.equal(showing(withSolo), '4 of 4');
+  assert.equal(showing(input, new Set(['project-a::fam-trials'])), '6 of 6');
+  assert.equal(showing({ ...input, manageMode: true }), '6 of 6');
+  assert.equal(showing({ ...input, selectedRunId: 'trial-1-r1' }), '4 of 4');
+  assert.equal(showing({ ...input, searchQuery: 'trial 2' }), '2 of 6');
+  assert.equal(showing({ ...input, tab: 'all', statusFilter: 'failed' }), '3 of 6');
+  // A run the view does not hold still counts.
+  const unheld = [...input.runs, run('unheld', { status: 'monitoring' })].map(runListProjection);
+  assert.deepEqual(shownRunCounts(unheld, input, partitionFilteredRunList(input)), {
+    total: 4,
+    filtered: 4,
+  });
+
+  // Manage mode lists the collapsed cards and counts them; opening a hidden one moves no count.
+  const managed = { ...input, manageMode: true };
+  assert.deepEqual([filterRunList(managed).length, activeTabCount(managed)], [6, 6]);
+  const selected = { ...input, selectedRunId: 'trial-1-r1' };
+  assert.deepEqual([filterRunList(selected).length, activeTabCount(selected)], [4, 3]);
+
+  // Search and the failed status still list superseded runs; local filters never move the count.
+  const searched = { ...input, searchQuery: 'trial 2' };
+  assert.deepEqual(
+    filterRunList(searched).map((item) => item.id),
+    ['trial-2-r1b', 'trial-2-r1'],
+  );
+  const failed = { ...input, tab: 'all' as const, statusFilter: 'failed' as const };
+  assert.equal(filterRunList(failed).length, 3);
+  assert.deepEqual([activeTabCount(searched), activeTabCount(failed)], [3, 3]);
+});
+
 test('RUN_INVENTORY_COLUMNS exposes Created sort column alongside Updated and widens Runner / model', async () => {
   const { RUN_INVENTORY_COLUMNS, RUN_INVENTORY_SORT_KEYS, runInventorySortValue } =
     await import('./run-list-inventory.js');
@@ -1253,4 +1349,33 @@ test('runStatusTooltip explains reconciling while preserving other status titles
     }),
     'Waiting for posting decision',
   );
+});
+
+test('run progress: a run queued for a busy slot names the slot and never goes stale', () => {
+  const queued = summarize(
+    run('queued', {
+      status: 'slot-finding',
+      steps: [{ name: 'find-slot', status: 'running', startedAt: '2026-05-14T00:10:00.000Z' }],
+      decisions: [
+        {
+          id: 'd1',
+          type: 'engine_no_suitable_slot',
+          title: 'Waiting',
+          description: '',
+          createdAt: '2026-05-14T00:10:00.000Z',
+          actions: [{ id: 'pick', label: 'Use selected slot', style: 'primary' }],
+          payload: {
+            kind: 'slot_picker',
+            project: 'project-a',
+            candidates: [],
+            reason: 'no_free_slots',
+            queue: { slots: [{ slotId: 'q-1' }], total: 1 },
+          },
+        },
+      ],
+    }),
+    Date.parse('2026-05-14T05:00:00.000Z'),
+  );
+  assert.equal(queued.kind, 'step');
+  assert.equal(queued.text, 'Queued: waiting for q-1');
 });

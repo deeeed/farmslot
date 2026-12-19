@@ -253,6 +253,27 @@ test('ops-dock helpers prioritize attention runs, resolve active steps, and sort
       { id: 'run-blocked-1', attention: true, step: 'test' },
     ],
   );
+
+  const [queued] = selectOpsDockActiveRuns([
+    makeRun({
+      id: 'run-queued-1',
+      status: 'slot-finding',
+      updatedAt: '2026-12-01T12:00:00Z',
+      decisions: [
+        {
+          id: 'd-queued',
+          type: 'engine_no_suitable_slot',
+          title: 'Waiting',
+          description: '',
+          actions: [],
+          createdAt: '2026-12-01T12:00:00Z',
+          payload: { kind: 'slot_picker', queue: { slots: [{ slotId: 'q-1' }], total: 1 } },
+        },
+      ],
+    } as Partial<RunListRow>),
+  ]).activeRuns;
+  assert.equal(queued?.statusLabel, 'Queued');
+  assert.equal(queued?.needsAttention, false);
 });
 
 test('formatRunStatusLabel and runStepStatusMark return expected display strings', () => {

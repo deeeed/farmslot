@@ -339,8 +339,8 @@ test('collapsed alert strip surfaces untiled attention/stalled items and clickin
 
   // Clicking an alert chip tiles the session inline
   const clickHandlers = renderBindings(collapsedTpl, '@click=') as Array<() => void>;
-  // Order: toggle, needs-input chip, stalled chip, then alert strip chips
-  const firstAlertClick = clickHandlers[3];
+  // Order: toggle, needs-input, stalled, running and active pills, then alert strip chips
+  const firstAlertClick = clickHandlers[5];
   assert.equal(typeof firstAlertClick, 'function');
   firstAlertClick!();
   assert.equal(host._selectedNativeSessions.length, 1);
@@ -362,6 +362,62 @@ test('collapsed alert strip surfaces untiled attention/stalled items and clickin
   assert.match(stalledHtml, /agent-stale/);
   assert.doesNotMatch(stalledHtml, /agent-wait/);
   assert.doesNotMatch(stalledHtml, /agent-ok/);
+});
+
+test('Running, Active and Idle pills filter in one click and combine with search qualifiers', () => {
+  stored.clear();
+  mockSlots = [];
+  mockNativeSnapshots.clear();
+  const host = makeHost({
+    _nativeSessions: [
+      makeNative('n-run', { name: 'agent-run', state: 'running' }),
+      makeNative('n-wait', { name: 'agent-wait', state: 'waiting' }),
+      makeNative('n-idle', { name: 'agent-idle', state: 'idle' }),
+      makeNative('n-closed', { name: 'agent-closed', state: 'closed' }),
+    ],
+    _workerWatchItems: [
+      {
+        id: 'node-a:gone:1',
+        label: 'gone-pane',
+        ref: { nodeId: 'node-a', session: 'gone', target: 'gone:0.0' },
+      } as never,
+    ],
+  });
+  const press = (name: string) => {
+    const html = renderText(renderWorkerPanel(host));
+    const pills = [...html.matchAll(/data-testid=sessions-chip-([\w-]+)/g)].map(([, id]) => id);
+    const index = pills.indexOf(name);
+    assert.notEqual(index, -1, `${name} pill is rendered`);
+    // The catalog toggle is the first click binding; pills follow in render order.
+    (renderBindings(renderWorkerPanel(host), '@click=') as Array<() => void>)[index + 1]!();
+  };
+  const shown = () => {
+    const html = renderText(renderWorkerPanel(host));
+    return ['run', 'wait', 'idle', 'closed'].filter((id) => html.includes(`agent-${id}`));
+  };
+
+  const bar = renderText(renderWorkerPanel(host));
+  assert.match(bar, /Running \(1\)/);
+  assert.match(bar, /Active \(2\)/);
+  assert.match(bar, /Idle \(1\)/);
+
+  press('running');
+  assert.deepEqual(shown(), ['run']);
+  press('active');
+  assert.deepEqual(shown(), ['run', 'wait']);
+  host._workerSearch = 'state:active agent-wait';
+  assert.deepEqual(shown(), ['wait']);
+  host._workerSearch = '';
+  press('idle');
+  assert.deepEqual(shown(), ['idle']);
+  assert.doesNotMatch(renderText(renderWorkerPanel(host)), /gone-pane/, 'a gone pane is not idle');
+  assert.match(renderText(renderWorkerPanel(host)), /Sessions · 1\//);
+
+  // The last idle session leaves: the pressed pill stays so the filter can be cleared.
+  host._nativeSessions = host._nativeSessions.filter((session) => session.id !== 'n-idle');
+  press('idle');
+  assert.equal(host._attentionFilter, 'all');
+  assert.doesNotMatch(renderText(renderWorkerPanel(host)), /sessions-chip-idle/);
 });
 
 test('toolbar slot selectors and tiled grid panes render attention dots, borders, and inline native badges', () => {

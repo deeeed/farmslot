@@ -1,0 +1,2 @@
+- Show runs that wait for a busy slot as Queued, without an attention badge, and keep the slot picker and abort in run detail.
+- Leave failed prepares hidden behind a newer retry out of the Runs screen's active package count, so it matches the rows shown and Command Center.

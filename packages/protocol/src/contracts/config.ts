@@ -504,11 +504,7 @@ export interface ProjectConfig {
       bot_comments?: boolean; // default true
     };
   };
-  auto_recycle?: {
-    enabled?: boolean; // default false
-    interval_min?: number; // default 5
-    max_failures?: number; // default 2
-  };
+  auto_recycle?: import('./slot-upkeep.js').ProjectAutoRecycleConfig;
   publicationReview?: Partial<Record<'fix-bug' | 'dev', ProjectPublicationReviewFlowConfig>>;
   autoRecovery?: ProjectAutoRecoveryConfig;
   backlog?: ProjectBacklogConfig;

@@ -1,9 +1,4 @@
-import {
-  dropArtifactShortBadge,
-  type DropItem,
-  type DropListResult,
-  dropViewerPath,
-} from '@farmslot/protocol';
+import { type DropItem, type DropListResult, dropViewerPath } from '@farmslot/protocol';
 import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
 
 import { selectedDrop } from './clipboard-panel-url-state.js';
@@ -63,13 +58,6 @@ export function filterDropItems(drops: readonly DropItem[], filters: DropFilterS
   });
 }
 export const filterClipboardItems = filterDropItems;
-
-export function dropBadgeLabel(drop: DropItem): string {
-  if (drop.kind === 'artifact' && drop.artifact) {
-    return dropArtifactShortBadge(drop.artifact.contentType);
-  }
-  return drop.kind === 'link' ? 'LINK' : 'TEXT';
-}
 
 export function formatDropBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;

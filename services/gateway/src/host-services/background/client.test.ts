@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 
+import { backgroundHostCheck } from '../../methods/gateway-doctor.js';
+
 import {
   BackgroundRequestError,
   BackgroundTimeoutError,
@@ -34,6 +36,15 @@ process.on('message', (message) => {
   if (mode === 'hang-burst-then-ok') {
     if (message.params?.command === 'hang') return;
     return post({ ...base, ok: true, value: { exitCode: 0, stdout: 'ok', stderr: '' }, exec: {} });
+  }
+  if (mode === 'by-command') {
+    const { command } = message.params;
+    if (command === 'hang') return;
+    if (command === 'fail')
+      return post({ ...base, ok: false, error: { name: 'Error', message: 'probe broke' }, exec: {} });
+    const answer = () =>
+      post({ ...base, ok: true, value: { exitCode: 0, stdout: command, stderr: '' }, exec: {} });
+    return command === 'slow' ? setTimeout(answer, 150) : answer();
   }
   if (mode === 'crash') process.exit(3);
   if (mode === 'fail')
@@ -93,6 +104,37 @@ test('an operation that fails in the child rejects with its message', async () =
     return true;
   });
   assert.equal(background.status().failures['decisions.scan']?.message, 'probe broke');
+});
+
+test('a healthy request clears the failure before it, for its own operation only', async () => {
+  const background = host('by-command');
+  background.start();
+  await until(() => background.status().state === 'ready', 'ready');
+  const read = (command: string, deadlineMs = 5_000) =>
+    background.request('commands.read', { command, cwd: '/', timeout: 5_000 }, { deadlineMs });
+  const doctor = () => backgroundHostCheck(background.status());
+
+  // Issued before the failure: its late success says nothing about what failed after it.
+  const older = read('slow');
+  await assert.rejects(read('fail'), BackgroundRequestError);
+  await older;
+  assert.equal(doctor().warn, true);
+  assert.match(doctor().detail, /failed: commands\.read: probe broke/);
+
+  await assert.rejects(
+    background.request('taskPins.retain', { command: 'hang', cwd: '/' }, { deadlineMs: 50 }),
+    BackgroundTimeoutError,
+  );
+  await read('ok');
+  assert.deepEqual(Object.keys(background.status().failures), ['taskPins.retain']);
+  await background.request('taskPins.retain', { command: 'ok', cwd: '/' }, scan);
+  assert.deepEqual(background.status().failures, {});
+  assert.equal(doctor().warn, undefined);
+
+  // A new failure warns again.
+  await assert.rejects(read('fail'), BackgroundRequestError);
+  assert.equal(background.status().failures['commands.read']?.count, 1);
+  assert.equal(doctor().warn, true);
 });
 
 test('two missed deadlines kill a wedged child, which restarts', async () => {

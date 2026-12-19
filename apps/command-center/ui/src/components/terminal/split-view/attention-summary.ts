@@ -44,6 +44,7 @@ interface AttentionAccumulator {
   needsInputCount: number;
   stalledCount: number;
   runningCount: number;
+  idleCount: number;
   untiledAlerts: SessionAlertItem[];
 }
 
@@ -51,6 +52,7 @@ function recordAttentionCount(counts: AttentionAccumulator, kind: SessionAttenti
   if (kind === 'needs-input') counts.needsInputCount += 1;
   else if (kind === 'stalled') counts.stalledCount += 1;
   else if (kind === 'working') counts.runningCount += 1;
+  else counts.idleCount += 1;
 }
 
 function collectCopilotAttention(
@@ -183,6 +185,7 @@ export function summarizeSessionsAttention(
     needsInputCount: 0,
     stalledCount: 0,
     runningCount: 0,
+    idleCount: 0,
     untiledAlerts: [],
   };
   collectCopilotAttention(input, acc);
@@ -199,6 +202,8 @@ export function summarizeSessionsAttention(
     needsInputCount: acc.needsInputCount,
     stalledCount: acc.stalledCount,
     runningCount: acc.runningCount,
+    idleCount: acc.idleCount,
+    activeCount: acc.needsInputCount + acc.stalledCount + acc.runningCount,
     attentionCount: acc.needsInputCount + acc.stalledCount,
     untiledAlerts: acc.untiledAlerts,
   };

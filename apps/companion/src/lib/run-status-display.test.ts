@@ -171,3 +171,20 @@ test('resolveRunPipelineSummaryDisplay never shows red FAILED for active review-
   assert.equal(failed.label, 'failed');
   assert.equal(failed.color, colors.statusFail);
 });
+
+test('a run waiting for a busy slot reads Queued, never as a blocked warning', () => {
+  const picker = (queue?: object) => ({
+    type: 'engine_no_suitable_slot',
+    payload: { kind: 'slot_picker', queue },
+  });
+  const queued = {
+    status: 'slot-finding',
+    decisions: [picker({ slots: [{ slotId: 'q-1' }], total: 1 })],
+  } as RunStatusBadgeInput;
+  assert.equal(companionRunStatusLabel(queued), 'Queued');
+  assert.notEqual(companionRunStatusColor(queued), colors.statusWarn);
+
+  const blocked = { status: 'blocked', decisions: [picker()] } as RunStatusBadgeInput;
+  assert.equal(companionRunStatusLabel(blocked), 'blocked');
+  assert.equal(companionRunStatusColor(blocked), colors.statusWarn);
+});

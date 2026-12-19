@@ -10,8 +10,15 @@ import { nativeImplementPrompt, nativeImplementSession } from '@farmslot/protoco
 
 import { gateway } from '../../../gateway-client.js';
 import { GatewayRequestTimeoutError } from '../../../gateway-request-timeout.js';
-import { safeLsRemove, safeLsSet } from '../../../utils/storage.js';
+import { safeLsGet, safeLsRemove, safeLsSet } from '../../../utils/storage.js';
 import { type DraftNativeAttachment, uploadNativeAttachment } from '../native-attachments.js';
+import {
+  draftAttachmentsKey,
+  keepSentPreviews,
+  putDraftAttachments,
+  releaseDraftAttachments,
+  showRecoveredDraft,
+} from '../native-draft-attachments-store.js';
 
 import { applyMessageContextPrefix, isLaunchReady } from './native-session-view-model.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
@@ -106,16 +113,32 @@ function buildCreateSessionParams(
   };
 }
 
+/** Whether the view still shows the conversation it shows now. */
+function openConversation(host: NativeSessionViewState): () => boolean {
+  const { selectedId, selectedNodeId } = host;
+  return () => host.selectedId === selectedId && host.selectedNodeId === selectedNodeId;
+}
+
+/** Empties the creation form, unless the reader has typed another first message since. */
+function clearFirstPrompt(host: NativeSessionViewState, form: string): void {
+  if (host.prompt === form) host.prompt = '';
+  if (safeLsGet(host.key('new-prompt')) === form) safeLsRemove(host.key('new-prompt'));
+}
+
 async function uploadFirstPromptAttachments(
   host: NativeSessionViewState,
   session: NativeSessionInfo,
   firstPrompt: string,
+  form: string,
   pendingNewAttachments: readonly DraftNativeAttachment[],
 ): Promise<{
   ok: boolean;
   uploadedRefs: NativeChatAttachmentRef[];
   migratedDrafts: DraftNativeAttachment[];
 }> {
+  const draftKey = draftAttachmentsKey(host, false);
+  const textKey = host.sessionKey(`draft:${session.id}`);
+  const stillOpen = openConversation(host);
   const uploadedRefs: NativeChatAttachmentRef[] = [];
   const migratedDrafts: DraftNativeAttachment[] = pendingNewAttachments.map((item) => ({
     ...item,
@@ -128,21 +151,29 @@ async function uploadFirstPromptAttachments(
         { sessionId: session.id, executionNodeId: session.executionNodeId },
         item,
       );
-      migratedDrafts[i] = { ...item, status: 'uploaded', progress: 1, error: undefined, ref };
+      migratedDrafts[i] = {
+        ...item,
+        status: 'uploaded',
+        progress: 1,
+        error: undefined,
+        ref,
+        staged: { generation: session.generation, at: Date.now() },
+      };
       uploadedRefs.push(ref);
     } catch (uploadError) {
       const uploadMessage =
         uploadError instanceof Error ? uploadError.message : String(uploadError);
       migratedDrafts[i] = { ...item, status: 'error', error: uploadMessage };
-      // Session is already selected: migrate prompt + attachments into the active composer
-      // so Retry / Send work cleanly instead of stranding them in the hidden creation form.
-      host.draft = firstPrompt;
-      if (firstPrompt) safeLsSet(host.sessionKey(`draft:${session.id}`), firstPrompt);
-      host.draftAttachments = migratedDrafts;
-      host.newSessionAttachments = [];
-      host.prompt = '';
-      safeLsRemove(host.key('new-prompt'));
-      host.error = `The session started, but uploading "${item.filename}" failed: ${uploadMessage}`;
+      // Migrate prompt + attachments into the started session's composer, so Retry / Send work
+      // cleanly instead of stranding them in the hidden creation form.
+      if (firstPrompt) safeLsSet(textKey, firstPrompt);
+      putDraftAttachments(draftKey, migratedDrafts);
+      showRecoveredDraft(draftKey, firstPrompt);
+      clearFirstPrompt(host, form);
+      if (stillOpen()) {
+        host.draft = firstPrompt;
+        host.error = `The session started, but uploading "${item.filename}" failed: ${uploadMessage}`;
+      }
       await host.refreshSessions();
       return { ok: false, uploadedRefs, migratedDrafts };
     }
@@ -154,12 +185,19 @@ async function deliverCreatedFirstPrompt(
   host: NativeSessionViewState,
   session: NativeSessionInfo,
   firstPrompt: string,
+  form: string,
   pendingNewAttachments: readonly DraftNativeAttachment[],
 ): Promise<boolean> {
+  const draftKey = draftAttachmentsKey(host, false);
+  const commandKey = host.sessionKey(`command:${session.id}`);
+  const stillOpen = openConversation(host);
+  // A Co-Pilot status update may have opened this session first and recovered them into its draft.
+  releaseDraftAttachments(draftKey, pendingNewAttachments);
   const uploaded = await uploadFirstPromptAttachments(
     host,
     session,
     firstPrompt,
+    form,
     pendingNewAttachments,
   );
   if (!uploaded.ok) return false;
@@ -171,28 +209,22 @@ async function deliverCreatedFirstPrompt(
     text: firstPrompt,
     ...(uploaded.uploadedRefs.length ? { attachments: uploaded.uploadedRefs } : {}),
   };
-  if (!safeLsSet(host.sessionKey(`command:${command.sessionId}`), JSON.stringify(command))) {
-    host.draft = firstPrompt;
-    if (uploaded.migratedDrafts.length) {
-      host.draftAttachments = uploaded.migratedDrafts;
-      host.newSessionAttachments = [];
+  if (!safeLsSet(commandKey, JSON.stringify(command))) {
+    if (stillOpen()) host.draft = firstPrompt;
+    putDraftAttachments(draftKey, uploaded.migratedDrafts);
+    clearFirstPrompt(host, form);
+    if (stillOpen()) {
+      host.error =
+        'The session started. Browser storage is unavailable; send the prompt from this conversation.';
     }
-    host.prompt = '';
-    safeLsRemove(host.key('new-prompt'));
-    host.error =
-      'The session started. Browser storage is unavailable; send the prompt from this conversation.';
     return false;
   }
-  for (const item of uploaded.migratedDrafts) {
-    if (item.previewUrl) {
-      (host.sentAttachmentPreviews ??= new Map()).set(item.attachmentId, item.previewUrl);
-    }
-  }
-  host.localCommand = command;
-  host.newSessionAttachments = [];
+  keepSentPreviews(host, uploaded.migratedDrafts);
+  if (stillOpen()) host.localCommand = command;
   const recovered = host.recoveredFirstPrompt;
   if (
     recovered?.sessionId === command.sessionId &&
+    stillOpen() &&
     recovered.text === firstPrompt &&
     host.draft === recovered.visible
   ) {
@@ -201,8 +233,7 @@ async function deliverCreatedFirstPrompt(
     else safeLsRemove(host.sessionKey(`draft:${command.sessionId}`));
     host.recoveredFirstPrompt = undefined;
   }
-  host.prompt = '';
-  safeLsRemove(host.key('new-prompt'));
+  clearFirstPrompt(host, form);
   await host.deliver(command);
   return true;
 }
@@ -252,6 +283,7 @@ export async function createNativeSession(
     ? [...(resumeDraft?.attachments ?? [])]
     : [...(host.newSessionAttachments ?? [])];
   if (!canStartCreate(host, resume, firstPrompt, pendingNewAttachments)) return;
+  const pendingKey = pendingNewAttachments.length ? draftAttachmentsKey(host, !resume) : '';
   const attempt = { token: Symbol('native first-message intent') };
   host.creatingAttempt = attempt;
   host.busy = true;
@@ -260,6 +292,7 @@ export async function createNativeSession(
   const creatingScope = host.storageScope;
   const creatingConnection = host.fixture ? undefined : gateway.resourceConnectionId;
   const params = buildCreateSessionParams(host, resume);
+  const form = host.prompt;
   try {
     const result = host.ensureSession
       ? { session: await host.ensureSession(resume ? { resume } : undefined) }
@@ -272,9 +305,8 @@ export async function createNativeSession(
     ) {
       return;
     }
-    // Detach draft attachments before select() revokes their preview URLs so resume-and-send
-    // can upload them and preserve previews in the conversation timeline.
-    if (resume && pendingNewAttachments.length) host.draftAttachments = [];
+    // The started session owns them from here: its first message, or its composer if that fails.
+    releaseDraftAttachments(pendingKey, pendingNewAttachments);
     if (host.fixedTarget) host.select(result.session.id, result.session.executionNodeId);
     else host.selectRouted(result.session.id, result.session.executionNodeId);
     host.sessionName = '';
@@ -290,6 +322,7 @@ export async function createNativeSession(
         host,
         result.session,
         firstPrompt,
+        form,
         pendingNewAttachments,
       );
       if (!delivered) return;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
-import type { Run } from '@farmslot/protocol';
+import { groupRunsByFamily, type Run } from '@farmslot/protocol';
 
 import 'lit';
 
@@ -35,13 +35,11 @@ function makeRun(id: string, overrides: Partial<Run> = {}): Run {
   };
 }
 
-function createRunListView(
-  RunListCtor: { prototype: object },
+function createRunListView<T extends object>(
+  RunListCtor: { prototype: T },
   overrides: Record<string, unknown> = {},
 ) {
-  const view = Object.create(RunListCtor.prototype) as {
-    render(): unknown;
-  };
+  const view: T = Object.create(RunListCtor.prototype);
   Object.assign(view, {
     requestUpdate() {},
     runs: [makeRun('1')],
@@ -198,4 +196,32 @@ test('runs filters render as a 2-way view switch, lane pills, quick tags and Cle
     }).render(),
   );
   assert.match(untaggedHtml, /data-testid="runs-quick-tags"[\s\S]*Tags:[\s\S]*disabled[^>]*>None</);
+});
+
+test('the family header offers the hidden failed prepares right after its run count', async (t) => {
+  installFakeGateway(t);
+  const { RunList } = await import('./run-list.js');
+  const prepare = (status: 'done' | 'failed') => [{ name: 'prepare', status }] as Run['steps'];
+  const runs = [
+    makeRun('retry', { familyId: 'trials', steps: prepare('done') }),
+    makeRun('first', {
+      familyId: 'trials',
+      status: 'failed',
+      createdAt: '2026-11-05T09:00:00.000Z',
+      steps: prepare('failed'),
+    }),
+  ];
+  const active = litText(createRunListView(RunList, { runs }).render());
+  assert.match(active, /data-testid="runs-view-active"[^>]*>\s*Active \(1\)/);
+  const [group] = groupRunsByFamily([runs[0]!]);
+  // A private method of the element, reached by name so the header renders on its own.
+  const view = createRunListView(RunList, { runs });
+  const familyHeader = (collapsed: readonly Run[]) =>
+    litText(Reflect.apply(Reflect.get(view, 'renderFamilyGroup'), view, [group, false, collapsed]));
+  const toggle = 'data-testid="runs-superseded-prepare-toggle"';
+  assert.match(familyHeader([runs[1]!]), new RegExp(`<span>1 run</span>\\s*<button[^>]*${toggle}`));
+  assert.ok(!familyHeader([]).includes(toggle));
+
+  const managed = litText(createRunListView(RunList, { runs, manageMode: true }).render());
+  assert.match(managed, /data-testid="runs-view-active"[^>]*>\s*Active \(2\)/);
 });

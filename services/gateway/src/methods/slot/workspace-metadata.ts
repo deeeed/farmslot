@@ -14,6 +14,7 @@ import {
 import { readSlotProbe } from '../../core/read-probes.js';
 import { type ConnectedNode, getNode } from '../../fleet/machine-registry.js';
 
+import { WORKSPACE_INDEX_BUDGET_SECONDS } from './workspace-index-health-program.js';
 import type { WorkspaceMetadataVersion } from './workspace-metadata-policy.js';
 import {
   workspaceMetadataCommand,
@@ -35,6 +36,15 @@ interface MetadataBatch {
 }
 const batches = new Map<string, MetadataBatch>();
 const INTERVAL_MS = 15_000;
+/** Leaves the program its index budget plus startup, so a slow host still reports what it read. */
+const INDEX_PROBE_TIMEOUT_MS = WORKSPACE_INDEX_BUDGET_SECONDS * 1000 + 4000;
+/** All hosts together, so the Doctor section answers inside its 30 s request. */
+const INDEX_INSPECTION_DEADLINE_MS = 20_000;
+
+/** Settles as undefined once `deadline` does; the read itself stays owned by its probe. */
+function untilDeadline<T>(read: Promise<T>, deadline: Promise<void>): Promise<T | undefined> {
+  return Promise.race([read, deadline.then(() => undefined)]);
+}
 
 async function remoteVersions(
   queries: MetadataQuery[],
@@ -68,7 +78,7 @@ async function remoteVersions(
           first.vars,
           workspaceMetadataCommand(roots, inspectIndexes),
           'workspace-metadata',
-          inspectIndexes ? 30_000 : 5000,
+          inspectIndexes ? INDEX_PROBE_TIMEOUT_MS : 5000,
           '/',
         );
         // A replaced node must not attest the new connection's workspace metadata.
@@ -127,6 +137,7 @@ export async function passiveWorkspaceVersions(
   previous: ReadonlyMap<string, WorkspaceMetadataVersion> = new Map(),
   inspectIndexes = false,
   hostConcurrency?: number,
+  indexDeadlineMs = INDEX_INSPECTION_DEADLINE_MS,
 ): Promise<Map<string, WorkspaceMetadataVersion>> {
   // A scoped owner/source must never join a machine-wide read or cache.
   if (currentSlotCommandExecutor() || currentProjectSources()) return new Map();
@@ -174,13 +185,24 @@ export async function passiveWorkspaceVersions(
   );
   const remoteGroups = [...remote.values()];
   const concurrency = hostConcurrency ?? Math.max(1, remoteGroups.length);
-  const settled = await mapWithConcurrency(remoteGroups, concurrency, (group) =>
-    remoteVersions(group, inspectIndexes),
+  let expired = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<void>((resolve) => {
+    if (!inspectIndexes) return;
+    timer = setTimeout(() => {
+      expired = true;
+      resolve();
+    }, indexDeadlineMs);
+  });
+  const settled = await mapWithConcurrency(remoteGroups, concurrency, async (group) =>
+    // Hosts left out here have no version, which Doctor lists as not inspected.
+    expired ? undefined : untilDeadline(remoteVersions(group, inspectIndexes), deadline),
   );
+  clearTimeout(timer);
   const remoteBySlot = new Map<string, WorkspaceMetadataVersion>();
   for (const result of settled) {
     if (result.status === 'fulfilled') {
-      for (const [slotId, version] of result.value) remoteBySlot.set(slotId, version);
+      for (const [slotId, version] of result.value ?? []) remoteBySlot.set(slotId, version);
     } else {
       // remoteVersions catches probe errors and returns an empty Map; log any unexpected
       // rejection and leave that host's slots absent so callers degrade cleanly.

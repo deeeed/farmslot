@@ -1,5 +1,6 @@
 // ADR-080 Part A: Run-entity projection helpers for the unified `#sessions` workbench.
 import {
+  decisionNeedsOperator,
   isTerminalRunStatus,
   type Run,
   type RuntimeCapabilityLease,
@@ -144,7 +145,7 @@ function runDirectAttention(
   run: Run,
   scope: WorkbenchPrincipalScope,
 ): WorkbenchAttention | undefined {
-  const pendingDecision = run.decisions.find((decision) => !decision.resolvedAt);
+  const pendingDecision = run.decisions.find(decisionNeedsOperator);
   if (pendingDecision) {
     const isGate =
       run.status === 'human-gating' ||

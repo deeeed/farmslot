@@ -1,0 +1,18 @@
+{
+  "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
+  "title": "A run waiting for a busy slot is Queued, not Blocked",
+  "description": "A real isolated gateway, a scripted worker holding its slot, and two runs created through run.create. The run that may use the busy slot stays slot-finding, reads Queued, keeps its picker and abort, stays out of decision.list and survives a gateway restart with one open picker. The run that may use only a reserved slot is blocked and listed for a decision. Command Center is checked at 1280x860 and 375x812 for overflow, console errors and page exceptions. Needs a headless CDP browser on FARMSLOT_CDP_PORT. No model, device or public farm state.",
+  "workflow": {
+    "entry": "queue",
+    "nodes": {
+      "queue": {
+        "action": "command",
+        "cmd": "TSX_TSCONFIG_PATH=services/gateway/tsconfig.json node --import tsx scripts/runner-validation/gateway/slot-queue-wait.mts",
+        "timeout_ms": 240000,
+        "intent": "Tell a wait that ends by itself from a slot problem an operator must solve, in the gateway and in Command Center",
+        "next": "done"
+      },
+      "done": { "action": "end", "status": "pass" }
+    }
+  }
+}

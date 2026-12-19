@@ -404,50 +404,6 @@ export const runListStyles = css`
   .family-section {
     margin-bottom: ${unsafeCSS(spacing.md)};
   }
-  .family-header {
-    display: flex;
-    align-items: center;
-    gap: ${unsafeCSS(spacing.sm)};
-    flex-wrap: wrap;
-    margin-bottom: 6px;
-    padding: 6px 10px;
-    border-radius: ${unsafeCSS(radii.sm)};
-    background: ${unsafeCSS(colors.bgCard)};
-    border: 1px solid ${unsafeCSS(colors.textMuted)}22;
-    font-size: 11px;
-    color: ${unsafeCSS(colors.textMuted)};
-  }
-  .family-title {
-    color: ${unsafeCSS(colors.textPrimary)};
-    font-weight: 700;
-  }
-  .family-link {
-    color: ${unsafeCSS(colors.accent)};
-    text-decoration: none;
-    cursor: pointer;
-  }
-  .family-link:hover {
-    text-decoration: underline;
-  }
-  .family-summary-row {
-    padding: 0 10px 6px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-  .family-summary-text {
-    color: ${unsafeCSS(colors.textPrimary)};
-    font-size: 12px;
-    line-height: 1.35;
-  }
-  .family-summary-links {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    align-items: center;
-    font-size: 11px;
-    color: ${unsafeCSS(colors.textMuted)};
-  }
   .selector-cell {
     display: flex;
     align-items: center;
