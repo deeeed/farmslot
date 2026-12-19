@@ -16,9 +16,14 @@ import {
   type NativeTimelineEntry,
   type SessionOutlineTab,
 } from '@farmslot/protocol/client-cache';
+import { ChapterModelChoice } from '@farmslot/review-dispatch';
 
 import { gateway } from '../../../gateway-client.js';
-import { saveOperatorPrefs, subscribeOperatorPrefs } from '../../../utils/operator-prefs.js';
+import {
+  readOperatorPrefs,
+  saveOperatorPrefs,
+  subscribeOperatorPrefs,
+} from '../../../utils/operator-prefs.js';
 import type { NativeSessionApi } from '../native-workspace/native-session-api.js';
 
 import { renderOutlinePanel } from './outline-panel.js';
@@ -67,7 +72,6 @@ export class NativeSessionOutline extends LitElement {
   @state() private scrub?: { top: number; label: string };
   @state() private match = 0;
   @state() private showAll = false;
-  @state() private modelDraft?: string;
   @state() private settingsError = '';
 
   readonly model = new NativeSessionOutlineModel({
@@ -82,13 +86,16 @@ export class NativeSessionOutline extends LitElement {
       return () => clearTimeout(handle);
     },
   });
+  private chapterModel = new ChapterModelChoice();
   private stopEvents: (() => void)[] = [];
   private resized?: ResizeObserver;
   private scroller?: HTMLElement;
   private titlesFor = '';
+  private titlePrefs = '';
 
   override connectedCallback(): void {
     super.connectedCallback();
+    this.titlePrefs = chapterPrefs();
     this.stopEvents = [
       gateway.subscribe<NativeSessionOutlineChangedPayload>(
         Events.NATIVE_SESSION_OUTLINE_CHANGED,
@@ -96,7 +103,7 @@ export class NativeSessionOutline extends LitElement {
       ),
       // Both can change what the gateway answers, and its own event is missed while offline.
       gateway.onConnectionChange(this.rereadTitles),
-      subscribeOperatorPrefs(this.rereadTitles),
+      subscribeOperatorPrefs(this.prefsChanged),
     ];
     this.resized = new ResizeObserver(() => this.measure());
     if (this.parentElement) this.resized.observe(this.parentElement);
@@ -117,7 +124,10 @@ export class NativeSessionOutline extends LitElement {
       session && { sessionId: session.id, executionNodeId: session.executionNodeId },
     );
     if (changed.has('session') && changed.get('session')?.id !== session?.id)
-      this.modelDraft = undefined;
+      this.chapterModel = new ChapterModelChoice();
+    const { titles } = this.model;
+    const own = titles?.modelSource === 'session';
+    if (titles) this.chapterModel.show(own ? titles.model : null, own ? null : titles.model);
     this.model.update(this.entries, this.choices.tab === 'words' || Boolean(this.choices.term));
     if (changed.has('choices') && changed.get('choices')?.term !== this.choices.term)
       this.match = 0;
@@ -137,6 +147,14 @@ export class NativeSessionOutline extends LitElement {
   private readonly rereadTitles = (): void => {
     this.titlesFor = '';
     this.requestUpdate();
+  };
+
+  /** Every gateway notice lands here; only a change to the chapter choices is worth a read. */
+  private readonly prefsChanged = (): void => {
+    const prefs = chapterPrefs();
+    if (prefs === this.titlePrefs) return;
+    this.titlePrefs = prefs;
+    this.rereadTitles();
   };
 
   /** Titles are read when the chapters are opened; the gateway's event and these hooks read again. */
@@ -298,7 +316,7 @@ export class NativeSessionOutline extends LitElement {
       titlesAvailable: this.titlesAvailable,
       partial: Boolean(historyWindow?.windowed),
       loading: Boolean(historyWindow?.loadingEarlier),
-      modelDraft: this.modelDraft,
+      chapterModel: this.chapterModel,
       settingsError: this.settingsError,
       openTab: (next) => this.onChoose({ tab: next }),
       toggleKind: (kind: NativeBookmarkKind) =>
@@ -327,12 +345,10 @@ export class NativeSessionOutline extends LitElement {
       },
       loadAll: () => this.onLoadAll(),
       setEnabled: (enabled) => void this.setEnabled(enabled),
-      draftModel: (value) => {
-        this.modelDraft = value;
-      },
-      saveModel: (value) => {
-        this.modelDraft = undefined;
-        void this.model.setModel(value);
+      saveModel: (event) => {
+        event.stopPropagation();
+        if (!this.chapterModel.error) void this.model.setModel(this.chapterModel.model);
+        this.requestUpdate();
       },
       refreshTitles: () => void this.model.refreshTitles(),
     });
@@ -345,6 +361,11 @@ export class NativeSessionOutline extends LitElement {
       ? nothing
       : this.renderPanel(choices.tab)}`;
   }
+}
+
+function chapterPrefs(): string {
+  const prefs = readOperatorPrefs();
+  return `${prefs['chat.chapters.enabled']}:${prefs['chat.chapters.model']}`;
 }
 
 /** The chapter a sequence falls in. */

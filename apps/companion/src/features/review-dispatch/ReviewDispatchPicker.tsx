@@ -25,6 +25,7 @@ export function ReviewDispatchPicker({
   onInvoke,
   renderRowResources,
   discover = true,
+  modelOnly = false,
   triggerLabel,
   open,
   onOpenChange,
@@ -39,6 +40,8 @@ export function ReviewDispatchPicker({
   onInvoke?: (action: ReviewDispatchAction, payload: ReviewRequestPayload) => void;
   renderRowResources?: (row: ReviewDispatchRow, index: number) => React.ReactNode;
   discover?: boolean;
+  /** The caller fixes the runner: only its model is a choice. */
+  modelOnly?: boolean;
   triggerLabel?: string;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -84,46 +87,16 @@ export function ReviewDispatchPicker({
         const executionDisabled = disabled || model.executionLocked(row.id);
         const customKey = `${row.id}:${row.selection.runner}`;
         const models = model.modelPickerState(row.id, modelFilters[customKey]);
+        const field = { model, row, index, testID, disabled: executionDisabled, change };
         const showOtherModel = Boolean(otherModels[customKey] || models.customModel);
         return (
           <View style={styles.card} key={row.id} testID={`${testID}-row-${index}`}>
-            <View style={styles.row}>
-              <Text style={styles.title}>
-                {review ? 'Review' : 'Execution'} {index + 1}
-              </Text>
-              {model.context.allowSequence && (
-                <>
-                  <Choice
-                    label="Move up"
-                    disabled={disabled || index === 0}
-                    onPress={() => change(() => model.moveRow(row.id, index - 1))}
-                  />
-                  <Choice
-                    label="Move down"
-                    disabled={disabled || index === model.rows.length - 1}
-                    onPress={() => change(() => model.moveRow(row.id, index + 1))}
-                  />
-                  <Choice
-                    label="Remove"
-                    disabled={disabled || !model.canRemoveRow}
-                    onPress={() => change(() => model.removeRow(row.id))}
-                  />
-                </>
-              )}
-            </View>
-            <Text style={styles.label}>Runner</Text>
-            <View style={styles.row}>
-              {model.catalog.runners.map((runner) => (
-                <Choice
-                  key={runner.id}
-                  label={runner.label ?? runner.id}
-                  testID={`${testID}-runner-${index}-${runner.id}`}
-                  selected={row.selection.runner === runner.id}
-                  disabled={executionDisabled}
-                  onPress={() => change(() => model.setRunner(row.id, runner.id))}
-                />
-              ))}
-            </View>
+            {modelOnly ? null : (
+              <>
+                <RowHeader {...field} disabled={disabled} review={review} />
+                <RunnerField {...field} />
+              </>
+            )}
             <View style={styles.modelEffort}>
               <View style={styles.field}>
                 <Text style={styles.label}>Model</Text>
@@ -142,7 +115,7 @@ export function ReviewDispatchPicker({
                 )}
                 <View style={styles.row}>
                   <Choice
-                    label={`Runner default: ${runner?.defaultModel ?? 'automatic'}`}
+                    label={`${modelOnly ? 'Default' : 'Runner default'}: ${runner?.defaultModel ?? 'automatic'}`}
                     testID={`${testID}-model-${index}-default`}
                     selected={row.selection.model === null}
                     disabled={executionDisabled}
@@ -197,21 +170,7 @@ export function ReviewDispatchPicker({
                   />
                 )}
               </View>
-              <View style={styles.field}>
-                <Text style={styles.label}>Effort</Text>
-                <View style={styles.row}>
-                  {(runner ? model.effortChoices(row.id) : []).map((choice) => (
-                    <Choice
-                      key={choice.value ?? 'default'}
-                      label={choice.label}
-                      testID={`${testID}-effort-${index}-${choice.value ?? 'default'}`}
-                      selected={row.selection.effort === choice.value}
-                      disabled={executionDisabled}
-                      onPress={() => change(() => model.setEffort(row.id, choice.value))}
-                    />
-                  ))}
-                </View>
-              </View>
+              {modelOnly ? null : <EffortField {...field} />}
             </View>
             {renderRowResources?.(row, index)}
             {review && (
@@ -290,6 +249,92 @@ export function ReviewDispatchPicker({
           onPress={() => change(() => onInvoke(action, model.toRequestPayload()))}
         />
       )}
+    </View>
+  );
+}
+
+interface RowFieldProps {
+  model: ReviewDispatchViewModel;
+  row: ReviewDispatchRow;
+  index: number;
+  testID: string;
+  disabled: boolean;
+  change: (edit: () => void) => void;
+}
+
+function RowHeader({
+  model,
+  row,
+  index,
+  disabled,
+  change,
+  review,
+}: RowFieldProps & { review: boolean }) {
+  return (
+    <View style={styles.row}>
+      <Text style={styles.title}>
+        {review ? 'Review' : 'Execution'} {index + 1}
+      </Text>
+      {model.context.allowSequence && (
+        <>
+          <Choice
+            label="Move up"
+            disabled={disabled || index === 0}
+            onPress={() => change(() => model.moveRow(row.id, index - 1))}
+          />
+          <Choice
+            label="Move down"
+            disabled={disabled || index === model.rows.length - 1}
+            onPress={() => change(() => model.moveRow(row.id, index + 1))}
+          />
+          <Choice
+            label="Remove"
+            disabled={disabled || !model.canRemoveRow}
+            onPress={() => change(() => model.removeRow(row.id))}
+          />
+        </>
+      )}
+    </View>
+  );
+}
+
+function RunnerField({ model, row, index, testID, disabled, change }: RowFieldProps) {
+  return (
+    <>
+      <Text style={styles.label}>Runner</Text>
+      <View style={styles.row}>
+        {model.catalog.runners.map((runner) => (
+          <Choice
+            key={runner.id}
+            label={runner.label ?? runner.id}
+            testID={`${testID}-runner-${index}-${runner.id}`}
+            selected={row.selection.runner === runner.id}
+            disabled={disabled}
+            onPress={() => change(() => model.setRunner(row.id, runner.id))}
+          />
+        ))}
+      </View>
+    </>
+  );
+}
+
+function EffortField({ model, row, index, testID, disabled, change }: RowFieldProps) {
+  const known = model.catalog.runners.some((runner) => runner.id === row.selection.runner);
+  return (
+    <View style={styles.field}>
+      <Text style={styles.label}>Effort</Text>
+      <View style={styles.row}>
+        {(known ? model.effortChoices(row.id) : []).map((choice) => (
+          <Choice
+            key={choice.value ?? 'default'}
+            label={choice.label}
+            testID={`${testID}-effort-${index}-${choice.value ?? 'default'}`}
+            selected={row.selection.effort === choice.value}
+            disabled={disabled}
+            onPress={() => change(() => model.setEffort(row.id, choice.value))}
+          />
+        ))}
+      </View>
     </View>
   );
 }

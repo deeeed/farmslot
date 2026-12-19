@@ -1,17 +1,18 @@
 // The open session's outline: bookmarks, words and chapters, each a way to jump into the chat.
-import { useState } from 'react';
-import { Pressable, Switch, Text, TextInput, View } from 'react-native';
+import { useEffect, useReducer, useState } from 'react';
+import { Pressable, Switch, Text, View } from 'react-native';
 
-import { isChapterModel } from '@farmslot/protocol';
+import type { NativeSessionOutlineResult } from '@farmslot/protocol';
 import {
   NATIVE_BOOKMARK_KINDS,
   NATIVE_BOOKMARK_LABELS,
   type NativeHistoryWindowSummary,
   nativeTermKey,
 } from '@farmslot/protocol/client-cache';
+import { ChapterModelChoice } from '@farmslot/review-dispatch';
 
 import { BottomSheet, BottomSheetScrollView } from '../../../components/BottomSheet';
-import { colors } from '../../../lib/theme';
+import { ReviewDispatchPicker } from '../../review-dispatch/ReviewDispatchPicker';
 import { nativeStyles } from '../styles/native-conversation.styles';
 import {
   BOOKMARK_COLORS,
@@ -196,10 +197,54 @@ function WordsTab({ outline, onJump }: NativeSessionOutlineSheetProps) {
   );
 }
 
+function ChapterModelSettings({
+  model,
+  titles,
+}: {
+  model: NativeSessionOutline['model'];
+  titles: NativeSessionOutlineResult;
+}) {
+  const [choice] = useState(() => new ChapterModelChoice());
+  const [, edited] = useReducer((count: number) => count + 1, 0);
+  const own = titles.modelSource === 'session';
+  const saved = own ? titles.model : null;
+  const fallback = own ? null : titles.model;
+  useEffect(() => {
+    choice.show(saved, fallback);
+    edited();
+  }, [choice, saved, fallback]);
+  return (
+    <>
+      <ReviewDispatchPicker
+        testID="companion-outline-chapters-model"
+        model={choice.picker}
+        modelOnly
+        review={false}
+        discover={false}
+        onChange={edited}
+      />
+      {choice.error ? <Text style={styles.error}>{choice.error}</Text> : null}
+      <View style={styles.row}>
+        <Button
+          testID="companion-outline-chapters-save"
+          label={choice.model ? 'Use this model' : 'Use my default'}
+          disabled={Boolean(choice.error) || !choice.changed}
+          onPress={() => void model.setModel(choice.model)}
+        />
+        <Button
+          testID="companion-outline-chapters-refresh"
+          label={titles.running ? 'Writing titles…' : 'Write titles now'}
+          disabled={titles.running}
+          onPress={() => void model.refreshTitles()}
+        />
+      </View>
+    </>
+  );
+}
+
 function ChapterSettings({ outline }: { outline: NativeSessionOutline }) {
   const { model, settingsError, setEnabled } = outline;
   const { titles, titlesError, titlesUnsupported } = model;
-  const [draft, setDraft] = useState<string>();
   if (!outline.titlesAvailable) return null;
   if (titlesUnsupported)
     return (
@@ -211,8 +256,6 @@ function ChapterSettings({ outline }: { outline: NativeSessionOutline }) {
         {titlesError || (outline.connected ? 'Reading settings…' : 'Offline')}
       </Text>
     );
-  const value = draft ?? (titles.modelSource === 'session' ? titles.model : '');
-  const invalid = value !== '' && !isChapterModel(value);
   const problem = settingsError || titlesError || titles.error;
   return (
     <>
@@ -228,39 +271,7 @@ function ChapterSettings({ outline }: { outline: NativeSessionOutline }) {
       <Text style={styles.muted}>
         {`${titles.enabled ? 'Your messages' : 'When on, your messages'}, the start and end of answers, and tool and file names go to ${titles.model}. Tool output never does.`}
       </Text>
-      {titles.enabled ? (
-        <>
-          <TextInput
-            testID="companion-outline-chapters-model"
-            accessibilityLabel="Model for this session"
-            style={styles.input}
-            autoCapitalize="none"
-            autoCorrect={false}
-            placeholder={titles.modelSource === 'session' ? 'provider/model' : titles.model}
-            placeholderTextColor={colors.textMuted}
-            value={value}
-            onChangeText={(text) => setDraft(text.trim())}
-          />
-          {invalid ? <Text style={styles.error}>Use the form provider/model.</Text> : null}
-          <View style={styles.row}>
-            <Button
-              testID="companion-outline-chapters-save"
-              label={value ? 'Use this model' : 'Use my default'}
-              disabled={invalid || draft === undefined}
-              onPress={() => {
-                setDraft(undefined);
-                void model.setModel(value || null);
-              }}
-            />
-            <Button
-              testID="companion-outline-chapters-refresh"
-              label={titles.running ? 'Writing titles…' : 'Write titles now'}
-              disabled={titles.running}
-              onPress={() => void model.refreshTitles()}
-            />
-          </View>
-        </>
-      ) : null}
+      {titles.enabled ? <ChapterModelSettings model={model} titles={titles} /> : null}
       {problem ? <Text style={styles.error}>{problem}</Text> : null}
     </>
   );

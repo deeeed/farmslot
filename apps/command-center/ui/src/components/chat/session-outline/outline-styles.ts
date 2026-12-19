@@ -296,17 +296,8 @@ export const outlineStyles = css`
     padding-top: 10px;
     border-top: 1px solid ${c(colors.bgCardHover)};
   }
-  .titles input[type='text'] {
-    display: block;
-    box-sizing: border-box;
-    width: 100%;
+  .titles review-dispatch-picker {
     margin: 4px 0 8px;
-    padding: 5px 8px;
-    color: inherit;
-    font: inherit;
-    border: 1px solid ${c(colors.bgCardHover)};
-    border-radius: ${c(radii.sm)};
-    background: ${c(colors.bgInput)};
   }
   .switch {
     display: flex;

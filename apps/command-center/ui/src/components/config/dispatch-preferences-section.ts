@@ -4,13 +4,15 @@ import { live } from 'lit/directives/live.js';
 
 import {
   DEFAULT_OPERATOR_UI_PREFERENCES,
-  isChapterModel,
   Methods,
   type OperatorUiPreferences,
   type SessionTransport,
   type SessionTransportSettings,
   type SettingKey,
 } from '@farmslot/protocol';
+import { ChapterModelChoice } from '@farmslot/review-dispatch';
+
+import '../shared/review-dispatch-picker.js';
 
 import { gateway } from '../../gateway-client.js';
 import { colors, fonts, radii } from '../../styles/theme-tokens.js';
@@ -57,6 +59,7 @@ export class DispatchPreferencesSection extends LitElement {
   @state() private _preferences = DEFAULT_OPERATOR_UI_PREFERENCES;
   @state() private _preferenceError = '';
   private _stopPreferences?: () => void;
+  private readonly _chapterModel = new ChapterModelChoice();
   private readonly _transportSettings = new ResourceQueryController<SessionTransportSettings>(
     this,
     undefined,
@@ -78,6 +81,7 @@ export class DispatchPreferencesSection extends LitElement {
 
   private readonly _syncPreferences = (): void => {
     this._preferences = readOperatorPrefs();
+    this._chapterModel.show(this._preferences['chat.chapters.model'] || null, null);
     this._preferenceError = operatorPrefsSyncError();
   };
 
@@ -114,11 +118,17 @@ export class DispatchPreferencesSection extends LitElement {
     }
   }
 
+  private readonly _saveChapterModel = (event: Event): void => {
+    event.stopPropagation();
+    if (this._chapterModel.error) this.requestUpdate();
+    else void this._save({ 'chat.chapters.model': this._chapterModel.model ?? '' });
+  };
+
   private _renderPreferenceError() {
-    return this._preferenceError
-      ? html`<div role="alert" data-testid="cc-settings-preference-error">
-          ${this._preferenceError}
-        </div>`
+    // Read from the choice: every gateway notice re-reads the preferences and their error.
+    const error = this._chapterModel.error || this._preferenceError;
+    return error
+      ? html`<div role="alert" data-testid="cc-settings-preference-error">${error}</div>`
       : nothing;
   }
 
@@ -182,14 +192,6 @@ export class DispatchPreferencesSection extends LitElement {
 
   private _renderChapterPreferences() {
     const enabled = this._preferences['chat.chapters.enabled'];
-    const saveModel = (event: Event) => {
-      const input = event.target as HTMLInputElement;
-      const model = input.value.trim();
-      const valid = !model || isChapterModel(model);
-      input.setCustomValidity(valid ? '' : 'Write the model as provider/model.');
-      if (valid) void this._save({ 'chat.chapters.model': model });
-      else input.reportValidity();
-    };
     return html`<div
         class="cp-auto-card-head cp-feature-row"
         data-setting-id="chat.chapters.enabled"
@@ -218,20 +220,20 @@ export class DispatchPreferencesSection extends LitElement {
         <div>
           <div class="cp-auto-title">Chapter title model</div>
           <div class="cp-auto-subtitle">
-            Written as provider/model, such as a local model served through LiteLLM. Empty uses the
-            gateway's fast model. A chat can use its own model from its outline.
+            The default is the gateway's fast model. Write another as provider/model, such as a
+            local model served through LiteLLM. A chat can use its own model from its outline.
           </div>
         </div>
-        <input
-          type="text"
+        <review-dispatch-picker
+          model-only
           class="dp-model"
+          role="group"
           aria-label="Chapter title model"
           data-testid="cc-settings-chapters-model"
-          placeholder="Gateway's fast model"
-          spellcheck="false"
-          .value=${live(this._preferences['chat.chapters.model'])}
-          @change=${saveModel}
-        />
+          .viewModel=${this._chapterModel.picker}
+          .discover=${false}
+          @review-dispatch-change=${this._saveChapterModel}
+        ></review-dispatch-picker>
       </div>`;
   }
 
@@ -287,14 +289,6 @@ export class DispatchPreferencesSection extends LitElement {
         dispatch-preferences-section .dp-model {
           width: 260px;
           max-width: 100%;
-          box-sizing: border-box;
-          padding: 5px 8px;
-          border: 1px solid ${colors.bgCardHover};
-          border-radius: ${radii.sm};
-          background: ${colors.bgInput};
-          color: ${colors.textPrimary};
-          font-family: ${fonts.mono};
-          font-size: ${fonts.sizeXs};
         }
         dispatch-preferences-section .dp-scope-note {
           font-size: 10px;

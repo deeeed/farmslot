@@ -1,7 +1,6 @@
 import { html, nothing } from 'lit';
 import { live } from 'lit/directives/live.js';
 
-import { isChapterModel } from '@farmslot/protocol';
 import {
   NATIVE_BOOKMARK_KINDS,
   NATIVE_BOOKMARK_LABELS,
@@ -11,6 +10,9 @@ import {
   nativeTermKey,
   type SessionOutlineTab,
 } from '@farmslot/protocol/client-cache';
+import type { ChapterModelChoice } from '@farmslot/review-dispatch';
+
+import '../../shared/review-dispatch-picker.js';
 
 /** Rows the list draws before the reader asks for the rest. */
 const LIST_ROWS = 300;
@@ -29,7 +31,7 @@ export interface OutlinePanelView {
   /** Older history is not loaded, so lists are incomplete. */
   partial: boolean;
   loading: boolean;
-  modelDraft?: string;
+  chapterModel: ChapterModelChoice;
   settingsError: string;
   openTab(tab: SessionOutlineTab): void;
   toggleKind(kind: NativeBookmarkKind): void;
@@ -39,8 +41,7 @@ export interface OutlinePanelView {
   expand(): void;
   loadAll(): void;
   setEnabled(enabled: boolean): void;
-  draftModel(model: string): void;
-  saveModel(model: string | null): void;
+  saveModel(event: Event): void;
   refreshTitles(): void;
 }
 
@@ -136,9 +137,7 @@ function renderTitleSettings(view: OutlinePanelView) {
     return html`<p>Update the gateway to have a model title these chapters.</p>`;
   if (!titles)
     return titlesError ? html`<p role="alert">${titlesError}</p>` : html`<p>Reading settings…</p>`;
-  const draft = view.modelDraft ?? (titles.modelSource === 'session' ? titles.model : '');
-  const invalid = draft !== '' && !isChapterModel(draft);
-  const problem = view.settingsError || titlesError || titles.error;
+  const problem = view.settingsError || view.chapterModel.error || titlesError || titles.error;
   return html`<div class="titles">
     <label class="switch">
       <input
@@ -155,27 +154,16 @@ function renderTitleSettings(view: OutlinePanelView) {
       and tool and file names go to <code>${titles.model}</code>. Tool output never does.
     </p>
     ${titles.enabled
-      ? html`<label
-            >Model for this session
-            <input
-              type="text"
-              spellcheck="false"
-              placeholder=${titles.modelSource === 'session' ? 'provider/model' : titles.model}
-              aria-invalid=${invalid ? 'true' : 'false'}
-              .value=${live(draft)}
-              data-testid="outline-chapters-model"
-              @input=${(event: Event) =>
-                view.draftModel((event.currentTarget as HTMLInputElement).value.trim())}
-            />
-          </label>
-          ${invalid ? html`<p role="alert">Use the form provider/model.</p>` : nothing}
+      ? html`<review-dispatch-picker
+            model-only
+            role="group"
+            aria-label="Model for this session"
+            data-testid="outline-chapters-model"
+            .viewModel=${view.chapterModel.picker}
+            .discover=${false}
+            @review-dispatch-change=${view.saveModel}
+          ></review-dispatch-picker>
           <div class="actions">
-            <button
-              ?disabled=${invalid || view.modelDraft === undefined}
-              @click=${() => view.saveModel(draft || null)}
-            >
-              ${draft ? 'Use this model' : 'Use my default'}
-            </button>
             <button
               data-testid="outline-chapters-refresh"
               ?disabled=${titles.running}

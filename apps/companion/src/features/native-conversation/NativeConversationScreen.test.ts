@@ -181,6 +181,10 @@ mock.module('../../lib/operator-prefs', {
     useOperatorPrefs: () => DEFAULT_OPERATOR_UI_PREFERENCES,
   },
 });
+// Its workspace lookup loads native Expo modules; no test here opens the outline's model choice.
+mock.module('../review-dispatch/ReviewDispatchPicker', {
+  namedExports: { ReviewDispatchPicker: () => null },
+});
 mock.module('./components/NativeSessionSetup', {
   namedExports: { NativeSessionSetup: () => null },
 });

@@ -80,16 +80,6 @@ export const outlineStyles = StyleSheet.create({
   error: { color: colors.statusFail, fontSize: fonts.sizeXs },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   grow: { flex: 1 },
-  input: {
-    minHeight: 40,
-    paddingHorizontal: spacing.md,
-    borderRadius: radii.sm,
-    borderWidth: 1,
-    borderColor: colors.bgCardHover,
-    color: colors.textPrimary,
-    fontFamily: fonts.mono,
-    fontSize: fonts.sizeSm,
-  },
   button: {
     minHeight: 40,
     justifyContent: 'center',

@@ -1,0 +1,1 @@
+- Add `ChapterModelChoice`, which lets the shared pickers choose the model that titles a chat's chapters.
