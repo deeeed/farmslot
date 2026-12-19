@@ -1,10 +1,8 @@
-import { join } from 'node:path';
-
 import { NATIVE_CHECKPOINT_WAIT_MS } from '../checkpoint.js';
 
 import { dropCheckpoints, finishTurnChanges } from './checkpoints.js';
 import { appendSessionEvent } from './events.js';
-import { persistRecord, writeSummary } from './journal.js';
+import { persistRecord } from './journal.js';
 import { ownedRecord } from './process-liveness.js';
 import { isEndedState, type ManagerState, markClosed, type SessionRecord } from './types.js';
 
@@ -38,7 +36,8 @@ function assertIdleForClose(record: SessionRecord): void {
 
 /**
  * The session's runner has stopped, so closing it ends it, also when the runner failed before or
- * during the close. Its error and its failed `session.closed` event stay on record.
+ * during the close. Its error and its failed `session.closed` event stay on record. Once it is
+ * `closed` it can be resumed under the same ID, so nothing but its checkpoints is left to a wait.
  */
 async function finishClose(state: ManagerState, record: SessionRecord): Promise<void> {
   if (isEndedState(record.info.state)) markClosed(record.info);
@@ -46,9 +45,8 @@ async function finishClose(state: ManagerState, record: SessionRecord): Promise<
   const appendEvent = (target: SessionRecord, event: Parameters<typeof appendSessionEvent>[2]) =>
     appendSessionEvent(state, target, event);
   if (record.info.state !== 'closed') appendEvent(record, { type: 'session.closed' });
-  await dropCheckpoints(state, record, appendEvent);
-  writeSummary(state, record, join(state.root, `${record.info.id}.journal`));
   state.attachments.cleanupSession(record.info.id);
+  await dropCheckpoints(state, record, appendEvent);
 }
 
 export async function closeSession(
@@ -61,9 +59,11 @@ export async function closeSession(
   if (isEndedState(record.info.state)) {
     if (record.info.processPid && !record.info.processStopped)
       throw new Error('Native process cleanup is unconfirmed; close outcome is unknown');
+    record.closeRequested = true;
     return finishClose(state, record);
   }
   if (options?.ifIdle) assertIdleForClose(record);
+  record.closeRequested = true;
   record.info.state = 'closing';
   persistRecord(state, record);
   // The last turn's changes are reported before the session closes.

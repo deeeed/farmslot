@@ -166,8 +166,8 @@ async function handleStartupError(options: {
         !baseError.message.includes(terminalDiagnostic)
       ? new Error(`${baseError.message} (${terminalDiagnostic})`, { cause: error })
       : baseError;
-  // A close that aborted this start may have ended the session already; the error is still kept.
-  if (!(record.startupAbort?.signal.aborted && info.state === 'closed')) markFailed(info);
+  // A close may have ended the session while this start was still failing; the error is kept.
+  if (!(record.closeRequested && info.state === 'closed')) markFailed(info);
   info.error = finalError.message;
   if (finalError instanceof NativeRunnerAuthError) {
     info.errorCode = finalError.code;
