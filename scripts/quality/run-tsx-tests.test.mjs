@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { buildDistAtomic, inputHash, workspacePackages } from '../build-dist-atomic.mjs';
 
 import { compileCacheEnv } from './lib/compile-cache.mjs';
+import { INHERIT_FARM_ENV, OPERATOR_FARM_ENV } from './lib/tsx-test-env.mjs';
 import { localPreflightSteps } from './ci-local.mjs';
 import {
   assignmentDiagnosticLines,
@@ -33,10 +34,8 @@ import {
   FILE_TIMEOUT_ENV,
   finish,
   GIT_LOCATION_ENV,
-  INHERIT_FARM_ENV,
   knownLeakerNotice,
   laneUnits,
-  OPERATOR_FARM_ENV,
   parseArgs,
   parseShard,
   partitionTests,
@@ -57,6 +56,15 @@ import {
   WORKERS_ENV,
 } from './run-tsx-tests.mjs';
 
+const WORKER_SHELL_KEYS = [
+  'FARMSLOT_NODE_TOKEN',
+  'FARMSLOT_GATEWAY_TOKEN',
+  'FARMSLOT_GATEWAY_PASSWORD',
+  'FARMSLOT_COPILOT_DANGEROUS_AUTOSTART',
+  'FARMSLOT_COPILOT_MODEL',
+  'CHOKIDAR_USEPOLLING',
+  'CHOKIDAR_INTERVAL',
+];
 const QUALITY_DIR = path.dirname(fileURLToPath(import.meta.url));
 const RUNNER_PATH = path.resolve(QUALITY_DIR, 'run-tsx-tests.mjs');
 const REPO_ROOT = path.resolve(QUALITY_DIR, '..', '..');
@@ -1493,6 +1501,7 @@ test('records its tmux environment', async () => {
     TMUX_TMPDIR: process.env.TMUX_TMPDIR ?? null,
     FARMSLOT_TMUX_SANDBOX: process.env.FARMSLOT_TMUX_SANDBOX ?? null,
     TMPDIR: process.env.TMPDIR ?? null,
+    SHELL: Object.keys(process.env).filter((key) => ${JSON.stringify(WORKER_SHELL_KEYS)}.includes(key)),
     FARM: Object.fromEntries(${JSON.stringify(OPERATOR_FARM_ENV)}.map((key) => [key, process.env[key] ?? null])),
     EXPLICIT_FARM: {
       FARMSLOT_DEMO_POOL: process.env.FARMSLOT_DEMO_POOL ?? null,
@@ -1529,6 +1538,19 @@ test('test processes get the private tmux sandbox environment and no $TMUX, and 
     path.join(seen.TMUX_TMPDIR, `tmux-${process.getuid?.() ?? 0}`, 'default'),
   );
   assert.equal(existsSync(seen.TMUX_TMPDIR), false, 'the run removes its sandbox directory');
+});
+
+test('test files never see the credentials, Co-Pilot settings or polling of a worker shell', (t) => {
+  const { fixture, report, env, args } = sandboxFixture('');
+  t.after(() => rmSync(fixture, { recursive: true, force: true }));
+  const shell = Object.fromEntries(WORKER_SHELL_KEYS.map((key) => [key, 'true']));
+  // The farm-path opt-in does not bring them back.
+  const run = spawnSync(process.execPath, args, {
+    encoding: 'utf8',
+    env: { ...env, ...shell, [INHERIT_FARM_ENV]: '1' },
+  });
+  assert.equal(run.status, 0, `${run.stdout}${run.stderr}`);
+  assert.deepEqual(JSON.parse(readFileSync(report, 'utf8')).SHELL, []);
 });
 
 test('test files run without the operator farm paths unless a run opts in', (t) => {

@@ -51,7 +51,7 @@
     "docs:dev": "yarn workspace @farmslot/docs start",
     "docs:build": "yarn workspace @farmslot/docs build",
     "test:recipe-operational-gates": "yarn --cwd apps/command-center test:recipe-operational-gates",
-    "test:project-hooks": "yarn workspace @farmslot/protocol build && node --test scripts/tests/*.test.mjs",
+    "test:project-hooks": "yarn workspace @farmslot/protocol build && yarn workspace @farmslot/credential-store build && node --test scripts/tests/*.test.mjs",
     "test:orchestration": "python3 -m unittest discover -s .agents/skills/cross-model-orchestrator/tests",
     "test:model-transport": "TSX_TSCONFIG_PATH=$PROJECT_CWD/services/gateway/tsconfig.json node --import tsx --test .agents/skills/tmux-model-driver/tests/*.test.mjs",
     "test:model-startup-gate": "bash .agents/skills/tmux-model-driver/tests/resolve-launch-blockers.test.sh",
