@@ -16,6 +16,8 @@ import {
 const LIST_ROWS = 300;
 
 export interface OutlinePanelView {
+  /** False for a worker's chat, which the gateway writes no titles for. */
+  titlesAvailable: boolean;
   model: NativeSessionOutlineModel;
   tab: Exclude<SessionOutlineTab, 'closed'>;
   hiddenKinds: readonly string[];
@@ -128,6 +130,7 @@ function renderWords(view: OutlinePanelView) {
 }
 
 function renderTitleSettings(view: OutlinePanelView) {
+  if (!view.titlesAvailable) return nothing;
   const { titles, titlesError, titlesUnsupported } = view.model;
   if (titlesUnsupported)
     return html`<p>Update the gateway to have a model title these chapters.</p>`;

@@ -278,7 +278,7 @@ function renderLoadOmittedButton(ctx: NativeSessionHeaderContext) {
   const label = ctx.loadingOmitted ? 'Loading…' : 'Load full output';
   return html`<button
     type="button"
-    class="saved-journal-pill"
+    class="load-omitted-pill"
     data-testid="native-load-omitted"
     title=${ctx.omissionNotice}
     aria-label=${`${ctx.omissionNotice} ${label}`}

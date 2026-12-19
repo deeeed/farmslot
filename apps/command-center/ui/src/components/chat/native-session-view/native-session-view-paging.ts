@@ -28,11 +28,11 @@ export function loadEarlierHistory(host: NativeSessionViewState): void {
   void conversationsOf(host)?.loadEarlier?.(host.historyTarget).catch(reportTo(host));
 }
 
-/** Loads the first page and everything up to what is here, then shows `sequence` or the start. */
-export function loadHistoryFromStart(host: NativeSessionViewState, sequence?: number): void {
+/** Loads the first page and everything up to what is here, then shows `sequence`; 0 is the start. */
+export function loadHistoryFromStart(host: NativeSessionViewState, sequence = 0): void {
   const load = conversationsOf(host)?.loadFromStart;
   if (!host.historyTarget || !load) return;
-  host.jumpAfterLoad = sequence ?? 'start';
+  host.jumpAfterLoad = { sessionId: host.historyTarget.sessionId, sequence };
   void load(host.historyTarget).catch((error: unknown) => {
     host.jumpAfterLoad = undefined;
     reportTo(host)(error);

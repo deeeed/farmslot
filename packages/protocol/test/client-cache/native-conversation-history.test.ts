@@ -5,7 +5,6 @@ import {
   buildNativeHistoryWindowSummary,
   createNativeConversationCache,
   inlineConversationEvents,
-  isNativeHistoryUnloaded,
   MAX_PREPENDED_EVENTS,
   mergePrependedConversationEvents,
   nativeCanLoadEarlier,
@@ -14,6 +13,7 @@ import {
   type NativeConversationState,
   type NativeConversationTransport,
   nativeHistoryLimitText,
+  nativeHistoryMissing,
   nativeTimeline,
 } from '../../src/client-cache/index.js';
 import type {
@@ -209,23 +209,27 @@ function openJournal(
   options: {
     live?: Partial<NativeConversationState['data']>;
     event?: (sequence: number) => NativeSessionEvent;
-    read?: (page: NativeSessionReadResult) => NativeSessionReadResult;
+    read?: (
+      page: NativeSessionReadResult,
+    ) => NativeSessionReadResult | Promise<NativeSessionReadResult>;
   } = {},
 ) {
   const session = makeSession();
   const event = options.event ?? makeEvent;
   const reads: NativeSessionReadParams[] = [];
+  let deliver: ((payload: NativeSessionDeltaPayload) => void) | undefined;
+  const cursor = (sequence: number): NativeConversationCursor => ({
+    sessionId: session.id,
+    executionNodeId: 'local',
+    hostGeneration: 'host-1',
+    generation: session.generation,
+    sequence,
+  });
   const transport: NativeConversationTransport = {
     subscribe: async () => ({
       subscriptionId: 'sub-1',
       kind: 'reset',
-      cursor: {
-        sessionId: session.id,
-        executionNodeId: 'local',
-        hostGeneration: 'host-1',
-        generation: session.generation,
-        sequence: total,
-      },
+      cursor: cursor(total),
       snapshot: {
         session,
         events: Array.from({ length: total - before }, (_, index) => event(before + index + 1)),
@@ -239,7 +243,10 @@ function openJournal(
       },
     }),
     unsubscribe: async () => undefined,
-    onDelta: () => () => undefined,
+    onDelta: (listener) => {
+      deliver = listener;
+      return () => undefined;
+    },
     async readPage(params) {
       reads.push(params);
       const { after = 0, limit = 200 } = params;
@@ -261,13 +268,31 @@ function openJournal(
     capabilities: { conversationStreaming: 1 },
   }));
   const target = { sessionId: session.id, executionNodeId: 'local' };
-  const stop = cache.api.observe(target, () => undefined);
+  let stop = cache.api.observe(target, () => undefined);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
   return {
+    /** The reader leaves the session and comes back. */
+    reopen: async () => {
+      stop();
+      stop = cache.api.observe(target, () => undefined);
+      await settle();
+    },
+    /** The live tail grows through `sequence`. */
+    grow: async (from: number, through: number) => {
+      const events = Array.from({ length: through - from + 1 }, (_, index) => event(from + index));
+      deliver?.({
+        subscriptionId: 'sub-1',
+        kind: 'delta',
+        cursor: cursor(through),
+        page: { events, cursor: through },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    },
     api: cache.api,
     target,
     reads,
     state: () => cache.api.read(target),
-    ready: () => new Promise((resolve) => setTimeout(resolve, 10)),
+    ready: settle,
     close: async () => {
       stop();
       await cache.dispose(false);
@@ -296,9 +321,81 @@ test('scrolling up stops at the inline cap, and a jump to the start names the ga
   assert.equal(start.windowed, false);
   assert.deepEqual(start.gap, { after: MAX_PREPENDED_EVENTS, through: total - 100 });
   assert.match(nativeHistoryLimitText(start), /^1,400 events in the middle/);
-  assert.equal(isNativeHistoryUnloaded(start, MAX_PREPENDED_EVENTS), false);
-  assert.equal(isNativeHistoryUnloaded(start, MAX_PREPENDED_EVENTS + 1), true);
-  assert.equal(isNativeHistoryUnloaded(start, total - 99), false);
+  assert.equal(nativeHistoryMissing(start, MAX_PREPENDED_EVENTS), undefined);
+  assert.equal(nativeHistoryMissing(start, MAX_PREPENDED_EVENTS + 1), 'gap');
+  assert.equal(nativeHistoryMissing(start, total - 99), undefined);
+  await journal.close();
+});
+
+const loadedSequences = (state: NativeConversationState) =>
+  inlineConversationEvents(state, state.data!.events).map(({ sequence }) => sequence);
+const range = (first: number, last: number) =>
+  Array.from({ length: last - first + 1 }, (_, index) => first + index);
+
+test('the start of a session longer than the cap names the gap on the first jump too', async () => {
+  const total = MAX_PREPENDED_EVENTS + 10_000;
+  const journal = openJournal(total, total - 300);
+  await journal.ready();
+  await journal.api.loadFromStart!(journal.target);
+  assert.deepEqual(buildNativeHistoryWindowSummary(journal.state())?.gap, {
+    after: MAX_PREPENDED_EVENTS,
+    through: total - 300,
+  });
+  await journal.close();
+});
+
+test('pages the host cut short by size still load without a hole', async () => {
+  const journal = openJournal(1_000, 900, {
+    read: (page) => {
+      const events = page.events.slice(0, 7);
+      const cursor = events.at(-1)?.sequence ?? page.cursor;
+      return { ...page, events, cursor, hasMore: cursor < 1_000 };
+    },
+  });
+  await journal.ready();
+  await journal.api.loadEarlier!(journal.target, 200);
+  assert.deepEqual(loadedSequences(journal.state()), range(701, 1_000));
+  await journal.api.loadFromStart!(journal.target);
+  assert.deepEqual(loadedSequences(journal.state()), range(1, 1_000));
+  assert.equal(journal.state().historyGap, undefined);
+  await journal.close();
+});
+
+/** Holds the next page back until it is released. */
+function heldRead() {
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { release, read: (page: NativeSessionReadResult) => held.then(() => page) };
+}
+
+test('events that arrive during the first older page push no row out of sight', async () => {
+  const { release, read } = heldRead();
+  // One message each, so the cache joins no two of them into one event.
+  const event = (sequence: number) => makeEvent(sequence, { commandId: `cmd-${sequence}` });
+  const journal = openJournal(1_000, 600, { read, event });
+  await journal.ready();
+  const loading = journal.api.loadEarlier!(journal.target, 200);
+  await journal.grow(1_001, 1_050);
+  release();
+  await loading;
+  assert.ok(journal.state().data!.events[0]!.sequence > 601, 'the live tail moved on');
+  assert.deepEqual(loadedSequences(journal.state()), range(401, 1_050));
+  await journal.close();
+});
+
+test('leaving a session while a page loads does not block paging on return', async () => {
+  const { release, read } = heldRead();
+  const journal = openJournal(1_000, 900, { read });
+  await journal.ready();
+  const loading = journal.api.loadEarlier!(journal.target, 200);
+  await journal.reopen();
+  assert.ok(!journal.state().loadingEarlier);
+  release();
+  await loading;
+  await journal.api.loadEarlier!(journal.target, 200);
+  assert.deepEqual(loadedSequences(journal.state()), range(701, 1_000));
   await journal.close();
 });
 

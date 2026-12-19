@@ -21,6 +21,8 @@ export interface StoredOutline {
   model?: string;
   outline?: NativeSessionOutline;
   error?: string;
+  /** Model of the failed calls; another one starts without a pause. */
+  failedModel?: string;
   failures?: number;
   retryAt?: string;
 }
@@ -39,13 +41,14 @@ function isStoredOutline(value: unknown): value is StoredOutline {
   return (
     outline === undefined ||
     (isRecord(outline) &&
-      typeof outline.generation === 'string' &&
       typeof outline.coveredThrough === 'number' &&
       Array.isArray(outline.chapters))
   );
 }
 
 export class OutlineStore {
+  private readonly writes = new Map<string, Promise<StoredOutline>>();
+
   constructor(private readonly directory = defaultOutlineDirectory()) {}
 
   private file({ owner, executionNodeId, sessionId }: OutlineTarget): string {
@@ -74,7 +77,24 @@ export class OutlineStore {
     }
   }
 
-  write(target: OutlineTarget, stored: StoredOutline): Promise<void> {
-    return writeAtomicJSON(this.file(target), stored);
+  /** Changes what is stored now, one change at a time per session. */
+  update(
+    target: OutlineTarget,
+    change: (stored: StoredOutline) => StoredOutline,
+  ): Promise<StoredOutline> {
+    const file = this.file(target);
+    const write = async () => {
+      const next = change(await this.read(target));
+      await writeAtomicJSON(file, next);
+      return next;
+    };
+    // A failed change was reported to whoever asked for it and does not hold up the next one.
+    const result = (this.writes.get(file) ?? Promise.resolve()).then(write, write);
+    this.writes.set(file, result);
+    const done = () => {
+      if (this.writes.get(file) === result) this.writes.delete(file);
+    };
+    void result.then(done, done);
+    return result;
   }
 }

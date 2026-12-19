@@ -36,6 +36,17 @@ const targetKey = (target: OutlineTarget) =>
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/** The last failure and its pause, while `model` is the one that failed. */
+export function outlineFailure(stored: StoredOutline, model: string) {
+  const { error, failures = 0, retryAt, failedModel } = stored;
+  return failedModel === model ? { error, failures, retryAt } : { failures: 0 };
+}
+
+function withoutFailure(stored: StoredOutline): StoredOutline {
+  const { error: _e, failures: _f, retryAt: _r, failedModel: _m, ...rest } = stored;
+  return rest;
+}
+
 export class OutlineEngine {
   private readonly running = new Map<string, Promise<void>>();
 
@@ -50,32 +61,35 @@ export class OutlineEngine {
 
   /** Choose this session's model, or null for the operator's own default. */
   async setModel(target: OutlineTarget, model: string | null): Promise<void> {
-    await this.running.get(targetKey(target));
-    const {
-      model: _previous,
-      error: _e,
-      failures: _f,
-      retryAt: _r,
-      ...rest
-    } = await this.store.read(target);
-    await this.store.write(target, { ...rest, ...(model ? { model } : {}) });
+    await this.store.update(target, (stored) => {
+      const { model: _previous, ...rest } = withoutFailure(stored);
+      return model ? { ...rest, model } : rest;
+    });
     this.ports.publish(target);
   }
 
-  /** Starts a refresh, or joins the one already running. It settles in the background. */
-  async refresh(target: OutlineTarget, model: string): Promise<void> {
+  /**
+   * Starts a refresh, or joins the one already running. It settles in the background. `choose` is
+   * asked before every model call: the model to use, or nothing once chapters were turned off.
+   */
+  async refresh(target: OutlineTarget, choose: () => Promise<string | undefined>): Promise<void> {
     const key = targetKey(target);
     if (this.running.has(key)) return;
-    const stored = await this.store.read(target);
-    if (stored.retryAt && Date.parse(stored.retryAt) > this.ports.now())
-      throw new GatewayMethodError('RATE_LIMITED', `Chapters are paused: ${stored.error ?? ''}`, {
+    const model = await choose();
+    if (!model)
+      throw new GatewayMethodError('INVALID_STATE', 'Model-written chapters are off', {
+        userAction: 'turn on model-written chapter titles in chat settings',
+      });
+    const { retryAt, error } = outlineFailure(await this.store.read(target), model);
+    if (retryAt && Date.parse(retryAt) > this.ports.now())
+      throw new GatewayMethodError('RATE_LIMITED', `Chapters are paused: ${error ?? ''}`, {
         userAction: 'choose another chapter model, or wait for the next try',
       });
     const { session } = await this.ports.readPage(target, { limit: 1 });
     if (ACTIVE_STATES.has(session.state))
       throw new GatewayMethodError('INVALID_STATE', 'Chapters are written once the turn ends');
     if (this.running.has(key)) return;
-    const work = this.run(target, model, stored)
+    const work = this.run(target, choose)
       .catch((error: unknown) => console.error('[chapters] refresh could not be saved:', error))
       .finally(() => {
         this.running.delete(key);
@@ -90,30 +104,38 @@ export class OutlineEngine {
     return this.running.get(targetKey(target)) ?? Promise.resolve();
   }
 
-  private async run(target: OutlineTarget, model: string, stored: StoredOutline): Promise<void> {
-    let outline = stored.outline;
-    const { error: _e, failures = 0, retryAt: _r, ...kept } = stored;
+  private async run(
+    target: OutlineTarget,
+    choose: () => Promise<string | undefined>,
+  ): Promise<void> {
+    let { outline } = await this.store.read(target);
+    let model: string | undefined;
     try {
       for (let batch = 0; batch < MAX_BATCHES; batch += 1) {
+        model = await choose();
+        if (!model) return;
         const next = await this.titleBatch(target, model, outline);
-        if (!next.outline) break;
-        outline = next.outline;
-        // Each batch is kept as soon as it is paid for.
-        await this.store.write(target, { ...kept, outline });
+        if (next.outline) {
+          ({ outline } = next);
+          // Each batch is kept as soon as it is paid for.
+          await this.store.update(target, (stored) => ({ ...withoutFailure(stored), outline }));
+        }
         if (next.complete) break;
       }
     } catch (error) {
-      const retryMs = Math.min(MAX_BACKOFF_MS, BACKOFF_MS * 2 ** failures);
-      await this.store.write(target, {
-        ...kept,
-        ...(outline ? { outline } : {}),
-        error: message(error).slice(0, 300),
-        failures: failures + 1,
-        retryAt: new Date(this.ports.now() + retryMs).toISOString(),
+      const failedModel = model;
+      await this.store.update(target, (stored) => {
+        const failures = failedModel ? outlineFailure(stored, failedModel).failures : 0;
+        const retryMs = Math.min(MAX_BACKOFF_MS, BACKOFF_MS * 2 ** failures);
+        return {
+          ...stored,
+          error: message(error).slice(0, 300),
+          ...(failedModel ? { failedModel } : {}),
+          failures: failures + 1,
+          retryAt: new Date(this.ports.now() + retryMs).toISOString(),
+        };
       });
-      return;
     }
-    await this.store.write(target, { ...kept, ...(outline ? { outline } : {}) });
   }
 
   private async titleBatch(
@@ -125,16 +147,10 @@ export class OutlineEngine {
     const reopened = reopenOutline(previous, reopen);
     let { after } = reopened;
     const events: NativeSessionEvent[] = [];
-    let generation = previous?.generation;
     let complete = false;
+    // Sequences go on when a session is resumed, so what was titled before stays valid.
     for (let page = 0; page < MAX_BATCH_PAGES && !complete; page += 1) {
       const result = await this.ports.readPage(target, { after, limit: PAGE_EVENTS });
-      if (generation !== undefined && generation !== result.session.generation) {
-        if (events.length) throw new Error('The session restarted while its chapters were read');
-        // A new generation numbers its events again, so nothing written before applies.
-        return this.titleBatch(target, model, undefined);
-      }
-      generation = result.session.generation;
       events.push(...result.events);
       complete = !result.hasMore || result.cursor <= after;
       after = result.cursor;
@@ -142,7 +158,7 @@ export class OutlineEngine {
     const entries = nativeTimeline(events);
     const batch = nextChapterBatch(entries, complete);
     const last = batch?.steps.at(-1)?.endSequence ?? 0;
-    if (!batch || generation === undefined || last <= (previous?.coveredThrough ?? 0)) {
+    if (!batch || last <= (previous?.coveredThrough ?? 0)) {
       // The reopened chapter alone fills the read: leave it closed and go on after it.
       return complete || !reopen || !previous
         ? { complete: true }
@@ -155,7 +171,6 @@ export class OutlineEngine {
     return {
       complete: complete && next === Infinity,
       outline: {
-        generation,
         coveredThrough: through,
         model,
         updatedAt: new Date(this.ports.now()).toISOString(),

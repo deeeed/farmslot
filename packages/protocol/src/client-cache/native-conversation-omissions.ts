@@ -96,7 +96,7 @@ export async function runOmittedLoad<
       );
       if (!range) return;
       const anchor = source.events.find((event) => event.sequence === omission.anchorSequence);
-      filled.push(...omittedDeltas(anchor, range, source.session.nativeSessionId));
+      filled.push(...omittedDeltas(anchor, range.events, source.session.nativeSessionId));
     }
     let metadata: NativeSessionReadResult | undefined;
     if (source.metadataOmitted) {

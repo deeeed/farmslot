@@ -142,7 +142,7 @@ export const nativeSessionStyles = css`
     text-transform: uppercase;
     letter-spacing: 0.04em;
   }
-  .saved-journal-pill {
+  .load-omitted-pill {
     display: inline-flex;
     align-items: center;
     gap: 5px;
@@ -155,7 +155,7 @@ export const nativeSessionStyles = css`
     font-weight: 600;
     white-space: nowrap;
   }
-  .saved-journal-pill:hover:not(:disabled) {
+  .load-omitted-pill:hover:not(:disabled) {
     border-color: ${unsafeCSS(colors.accent)};
     background: rgba(99, 102, 241, 0.2);
     color: ${unsafeCSS(colors.textPrimary)};

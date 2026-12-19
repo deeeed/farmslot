@@ -306,7 +306,7 @@ export abstract class NativeSessionViewState extends LitElement {
   // so the default test globs apply.
   readonly testFilter = new DiffTestFilterController(this);
   @state() follow: NativeFollow = NATIVE_FOLLOW_LATEST;
-  jumpAfterLoad?: number | 'start'; // where to scroll once the whole history loaded
+  jumpAfterLoad?: { sessionId: string; sequence: number }; // where to scroll once history loaded
   displayRows: readonly NativeModeDisplayRow[] = [];
   virtualRows?: VirtualTimelineHandle;
   @state() outlineChoices: SessionOutlineChoices = { tab: 'closed', hiddenKinds: [], term: '' };

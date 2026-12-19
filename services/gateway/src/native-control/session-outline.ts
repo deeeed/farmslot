@@ -41,7 +41,9 @@ function segmentDigest(number: number, entries: readonly NativeTimelineEntry[]):
   let answer = '';
   const requests: string[] = [];
   for (const entry of entries) {
-    if (entry.kind === 'user') requests.push(nativeOneLine(entry.text, PROMPT_CHARS));
+    // Redacted whole: a secret cut in half no longer looks like one.
+    if (entry.kind === 'user')
+      requests.push(nativeOneLine(redactLogContent(entry.text), PROMPT_CHARS));
     else if (entry.kind === 'assistant') answer = entry.text;
     else if (entry.kind === 'tool') {
       const tool = entry.event.tool;
@@ -57,7 +59,7 @@ function segmentDigest(number: number, entries: readonly NativeTimelineEntry[]):
         ? [`   tools: ${[...tools].map(([name, count]) => `${name} ×${count}`).join(', ')}`]
         : []),
       ...(files.size ? [`   files: ${[...files].slice(0, MAX_DIGEST_FILES).join(', ')}`] : []),
-      ...(answer ? [`   answer: ${edges(answer)}`] : []),
+      ...(answer ? [`   answer: ${edges(redactLogContent(answer))}`] : []),
     ].join('\n'),
   );
 }

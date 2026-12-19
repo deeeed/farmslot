@@ -338,7 +338,14 @@ export function createNativeConversationCache(
     entry.opening = false;
     for (const cancel of entry.paints) cancel();
     entry.paints.clear();
-    const { conversation: _authority, subscriptionId: _subscription, ...held } = entry.state;
+    const {
+      conversation: _authority,
+      subscriptionId: _subscription,
+      // Loads that were running are abandoned with the ticket.
+      loadingEarlier: _earlier,
+      loadingOmitted: _omitted,
+      ...held
+    } = entry.state;
     entry.state = { ...held, status: held.data ? 'stale' : held.status };
     notify(entry);
     const detachedEpoch = epoch;

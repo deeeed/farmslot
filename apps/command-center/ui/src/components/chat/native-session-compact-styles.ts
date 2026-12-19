@@ -62,7 +62,7 @@ export const nativeSessionCompactStyles = css`
     white-space: nowrap;
   }
   :host([compact]) .bar--compact-worker .display-mode-pill,
-  :host([compact]) .bar--compact-worker .saved-journal-pill,
+  :host([compact]) .bar--compact-worker .load-omitted-pill,
   :host([compact]) .bar--compact-worker .artifacts-badge {
     border-radius: 999px;
     padding: 2px 8px;

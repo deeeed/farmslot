@@ -26,8 +26,7 @@ import {
 
 export const DEFAULT_LOAD_EARLIER_LIMIT = 200;
 const MAX_READ_PAGE_LIMIT = 500;
-const MAX_LOAD_EARLIER_BRIDGE_PAGES = 5;
-const MAX_LOAD_FROM_START_PAGES = 40;
+
 export interface ConversationEarlierLoadContext {
   target: NativeSessionTargetParams;
   source: Pick<NativeConversationReset, 'session' | 'scope' | 'events' | 'historyBefore'>;
@@ -57,30 +56,32 @@ export function assertMatchingHistoricalPage(
   }
 }
 
+/** Journal events after `startAfter`, and the sequence up to which every one of them was read. */
 export async function fetchJournalRange(
   ctx: Pick<ConversationEarlierLoadContext, 'target' | 'source' | 'readPage' | 'isCurrent'>,
   startAfter: number,
   targetThrough: number,
-  maxPages: number,
-): Promise<NativeSessionEvent[] | undefined> {
-  const collected: NativeSessionEvent[] = [];
-  let cursor = startAfter;
-  for (let pageCount = 0; pageCount < maxPages && cursor < targetThrough; pageCount++) {
-    const remaining = targetThrough - cursor;
-    const pageLimit = Math.max(1, Math.min(MAX_READ_PAGE_LIMIT, remaining));
-    const page = await ctx.readPage({ ...ctx.target, after: cursor, limit: pageLimit });
+  maxPages = Infinity,
+): Promise<{ events: NativeSessionEvent[]; through: number } | undefined> {
+  const events: NativeSessionEvent[] = [];
+  let through = startAfter;
+  // The host cuts pages by size too, so a page can hold far fewer events than asked for.
+  for (
+    let page = 0;
+    page < maxPages && through < targetThrough && events.length < MAX_PREPENDED_EVENTS;
+    page += 1
+  ) {
+    const limit = Math.min(MAX_READ_PAGE_LIMIT, targetThrough - through);
+    const result = await ctx.readPage({ ...ctx.target, after: through, limit });
     if (!ctx.isCurrent()) return undefined;
-    assertMatchingHistoricalPage(ctx.target, ctx.source, page);
-    if (!page.events.length) break;
-    for (const event of page.events) {
-      if (event.sequence > startAfter && event.sequence <= targetThrough) {
-        collected.push(event);
-      }
-    }
-    if (page.cursor <= cursor || !page.hasMore) break;
-    cursor = page.cursor;
+    assertMatchingHistoricalPage(ctx.target, ctx.source, result);
+    for (const event of result.events)
+      if (event.sequence > startAfter && event.sequence <= targetThrough) events.push(event);
+    if (!result.hasMore) through = targetThrough;
+    else if (result.cursor > through) through = Math.min(result.cursor, targetThrough);
+    else break;
   }
-  return collected;
+  return { events, through };
 }
 
 /**
@@ -104,17 +105,11 @@ export async function loadEarlierConversationSlice(
   const limit = Math.max(1, Math.min(MAX_READ_PAGE_LIMIT, Math.floor(rawLimit)));
   const targetThrough = earliest - 1;
   const startAfter = Math.max(scopeStart, targetThrough - limit);
-  const fetched = await fetchJournalRange(
-    ctx,
-    startAfter,
-    targetThrough,
-    MAX_LOAD_EARLIER_BRIDGE_PAGES,
-  );
+  const fetched = await fetchJournalRange(ctx, startAfter, targetThrough);
   if (!fetched) return undefined;
-  const liveFirst = ctx.source.events[0]?.sequence;
-  const olderOnly =
-    liveFirst !== undefined ? fetched.filter((event) => event.sequence < liveFirst) : fetched;
-  const merged = dedupeConversationEventsBySequence(olderOnly, ctx.existingPrepended);
+  // Showing the part that came would hide the hole between it and the loaded rows.
+  if (fetched.through < targetThrough) throw new Error('The session history stopped short');
+  const merged = dedupeConversationEventsBySequence(fetched.events, ctx.existingPrepended);
   const bounded =
     merged.length > MAX_PREPENDED_EVENTS ? merged.slice(-MAX_PREPENDED_EVENTS) : merged;
   return {
@@ -139,23 +134,22 @@ export async function loadConversationFromStart(
       earliestLoadedSequence: earliest,
     };
   }
-  const fetched = await fetchJournalRange(ctx, scopeStart, earliest - 1, MAX_LOAD_FROM_START_PAGES);
+  const fetched = await fetchJournalRange(ctx, scopeStart, earliest - 1);
   if (!fetched) return undefined;
-  const liveFirst = ctx.source.events[0]?.sequence;
-  const olderOnly =
-    liveFirst !== undefined ? fetched.filter((event) => event.sequence < liveFirst) : fetched;
-  const merged = dedupeConversationEventsBySequence(olderOnly, ctx.existingPrepended);
-  const bounded =
-    merged.length > MAX_PREPENDED_EVENTS ? merged.slice(0, MAX_PREPENDED_EVENTS) : merged;
-  // Past the cap the start and the live tail are loaded, not what lies between them.
-  const last = bounded.at(-1)?.sequence;
-  const through = (liveFirst ?? earliest) - 1;
+  const merged = dedupeConversationEventsBySequence(fetched.events, ctx.existingPrepended);
+  // Past the cap the start and the live tail are loaded, not what lies between them. Rows loaded
+  // before stay only where the read reached them, so there is never a second hole.
+  const reached = fetched.through >= earliest - 1;
+  const kept = reached || merged.length <= MAX_PREPENDED_EVENTS ? merged : fetched.events;
+  const bounded = kept.slice(0, MAX_PREPENDED_EVENTS);
+  const cut = bounded.length < kept.length;
+  const after = cut ? bounded.at(-1)!.sequence : fetched.through;
+  const next = cut || kept !== merged ? (ctx.source.events[0]?.sequence ?? earliest) : earliest;
+  const through = next - 1;
   return {
     prependedEvents: bounded,
     earliestLoadedSequence: computeEarliestLoadedSequence(ctx.source, bounded),
-    ...(bounded.length < merged.length && last !== undefined && last < through
-      ? { historyGap: { after: last, through } }
-      : {}),
+    ...(after < through ? { historyGap: { after, through } } : {}),
   };
 }
 

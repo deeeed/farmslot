@@ -8,7 +8,6 @@ import {
   type NativeSessionOutlineResult,
 } from '@farmslot/protocol';
 import {
-  isNativeHistoryUnloaded,
   type NativeBookmark,
   type NativeBookmarkKind,
   type NativeHistoryWindowSummary,
@@ -19,7 +18,7 @@ import {
 } from '@farmslot/protocol/client-cache';
 
 import { gateway } from '../../../gateway-client.js';
-import { saveOperatorPrefs } from '../../../utils/operator-prefs.js';
+import { saveOperatorPrefs, subscribeOperatorPrefs } from '../../../utils/operator-prefs.js';
 import type { NativeSessionApi } from '../native-workspace/native-session-api.js';
 
 import { renderOutlinePanel } from './outline-panel.js';
@@ -83,24 +82,29 @@ export class NativeSessionOutline extends LitElement {
       return () => clearTimeout(handle);
     },
   });
-  private stopEvents?: () => void;
+  private stopEvents: (() => void)[] = [];
   private resized?: ResizeObserver;
   private scroller?: HTMLElement;
   private titlesFor = '';
 
   override connectedCallback(): void {
     super.connectedCallback();
-    this.stopEvents = gateway.subscribe<NativeSessionOutlineChangedPayload>(
-      Events.NATIVE_SESSION_OUTLINE_CHANGED,
-      (payload) => this.model.receive(payload),
-    );
+    this.stopEvents = [
+      gateway.subscribe<NativeSessionOutlineChangedPayload>(
+        Events.NATIVE_SESSION_OUTLINE_CHANGED,
+        (payload) => this.model.receive(payload),
+      ),
+      // Both can change what the gateway answers, and its own event is missed while offline.
+      gateway.onConnectionChange(this.rereadTitles),
+      subscribeOperatorPrefs(this.rereadTitles),
+    ];
     this.resized = new ResizeObserver(() => this.measure());
     if (this.parentElement) this.resized.observe(this.parentElement);
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
-    this.stopEvents?.();
+    for (const stop of this.stopEvents.splice(0)) stop();
     this.resized?.disconnect();
     this.scroller?.removeEventListener('scroll', this.scrolled);
     this.scroller = undefined;
@@ -112,6 +116,8 @@ export class NativeSessionOutline extends LitElement {
     this.model.select(
       session && { sessionId: session.id, executionNodeId: session.executionNodeId },
     );
+    if (changed.has('session') && changed.get('session')?.id !== session?.id)
+      this.modelDraft = undefined;
     this.model.update(this.entries, this.choices.tab === 'words' || Boolean(this.choices.term));
     if (changed.has('choices') && changed.get('choices')?.term !== this.choices.term)
       this.match = 0;
@@ -128,14 +134,21 @@ export class NativeSessionOutline extends LitElement {
     this.syncTitles();
   }
 
-  /** Titles are read once the chapters are looked at, and again only on the gateway's event. */
+  private readonly rereadTitles = (): void => {
+    this.titlesFor = '';
+    this.requestUpdate();
+  };
+
+  /** Titles are read when the chapters are opened; the gateway's event and these hooks read again. */
   private syncTitles(): void {
     const { session } = this;
-    if (!session || !this.titlesAvailable || this.choices.tab !== 'chapters') return;
+    if (!session || !this.titlesAvailable || this.choices.tab !== 'chapters') {
+      this.titlesFor = '';
+      return;
+    }
     const key = `${session.executionNodeId}:${session.id}`;
     if (this.titlesFor !== key) {
       this.titlesFor = key;
-      this.modelDraft = undefined;
       void this.model.readTitles();
     } else this.model.refreshIfDue(session.state);
   }
@@ -183,9 +196,9 @@ export class NativeSessionOutline extends LitElement {
       top,
       { ...window, height: view.height },
       view.bookmarks,
-      (sequence) => isNativeHistoryUnloaded(window, sequence),
+      window,
     );
-    const label = target.unloaded
+    const label = target.missing
       ? 'Not loaded yet. Click to load'
       : (target.label ?? chapterTitle(view, target.sequence) ?? `Event ${target.sequence}`);
     return { sequence: target.sequence, top, label };
@@ -282,6 +295,7 @@ export class NativeSessionOutline extends LitElement {
       match: this.match,
       current: this.current,
       showAll: this.showAll,
+      titlesAvailable: this.titlesAvailable,
       partial: Boolean(historyWindow?.windowed),
       loading: Boolean(historyWindow?.loadingEarlier),
       modelDraft: this.modelDraft,

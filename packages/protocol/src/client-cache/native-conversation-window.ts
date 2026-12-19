@@ -87,18 +87,20 @@ export function inlineConversationEvents(
 
 /**
  * Preserve any rows evicted from `previousLive` when `nextLive` advances while `prepended` is
- * active, so inline loaded history never opens a seam gap as new streaming events arrive.
+ * active or its first page is loading, so inline loaded history never opens a seam gap as new streaming events arrive.
  */
 export function bridgeEvictedEventsIntoPrepended(
   prepended: readonly NativeSessionEvent[] | undefined,
   previousLive: readonly NativeSessionEvent[] | undefined,
   nextLive: readonly NativeSessionEvent[],
+  loadingEarlier = false,
 ): NativeSessionEvent[] | undefined {
-  if (!prepended?.length) return undefined;
+  // The first older page ends where the tail began, so rows that leave meanwhile are kept for it.
+  if (!prepended?.length && !loadingEarlier) return undefined;
   const nextFirst = nextLive[0]?.sequence;
-  if (!previousLive?.length || nextFirst === undefined) return [...prepended];
+  if (!previousLive?.length || nextFirst === undefined) return [...(prepended ?? [])];
   const evicted = previousLive.filter((event) => event.sequence < nextFirst);
-  if (!evicted.length) return [...prepended];
+  if (!evicted.length) return [...(prepended ?? [])];
   const merged = dedupeConversationEventsBySequence(prepended, evicted);
   return merged.length > MAX_PREPENDED_EVENTS ? merged.slice(-MAX_PREPENDED_EVENTS) : merged;
 }
@@ -180,14 +182,14 @@ export function isNativeHistoryAbove(
   );
 }
 
-/** Whether a sequence is in history this client has not loaded. */
-export function isNativeHistoryUnloaded(
+/** Why a sequence is not on this client: a jump loads `earlier` history, but not a `gap`. */
+export function nativeHistoryMissing(
   window: NativeHistoryWindowSummary,
   sequence: number,
-): boolean {
+): 'earlier' | 'gap' | undefined {
   const { gap } = window;
-  if (gap && sequence > gap.after && sequence <= gap.through) return true;
-  return isNativeHistoryAbove(window, sequence);
+  if (gap && sequence > gap.after && sequence <= gap.through) return 'gap';
+  return isNativeHistoryAbove(window, sequence) ? 'earlier' : undefined;
 }
 
 /** What to tell the reader where loading stops: the inline cap, or a gap it left. */
@@ -209,7 +211,12 @@ export function carryInlineHistoryState(
   sameSource: boolean,
 ): NativeInlineHistory {
   const prependedEvents = sameSource
-    ? bridgeEvictedEventsIntoPrepended(previous.prependedEvents, previous.data?.events, data.events)
+    ? bridgeEvictedEventsIntoPrepended(
+        previous.prependedEvents,
+        previous.data?.events,
+        data.events,
+        previous.loadingEarlier,
+      )
     : undefined;
   const earliest = computeEarliestLoadedSequence(data, prependedEvents);
   // Text filled into a row that left both lists would show without its start.

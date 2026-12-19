@@ -115,11 +115,11 @@ function showPrependedHistory(
   if (loaded && jump !== undefined) {
     const history = buildNativeHistoryWindowSummary(host.historyObservation);
     // The page that just arrived was already on its way; the jump needs the rest.
-    const incomplete = isNativeHistoryAbove(history, jump === 'start' ? 0 : jump);
+    const incomplete = isNativeHistoryAbove(history, jump.sequence);
     void host.updateComplete.then(() => {
-      if (incomplete) loadHistoryFromStart(host, jump === 'start' ? undefined : jump);
-      else if (jump === 'start') void scrollToStart(host);
-      else void showSequence(host, jump);
+      if (incomplete) loadHistoryFromStart(host, jump.sequence);
+      else if (jump.sequence) void showSequence(host, jump.sequence);
+      else void scrollToStart(host);
     });
     return;
   }
@@ -182,6 +182,9 @@ export function observeNativeHistory(host: NativeSessionViewState): void {
         void cache?.resolveOpeningPrompt?.(target);
       }
     }
+    // A jump ends with its session or with a page that did not load.
+    if (host.jumpAfterLoad?.sessionId !== target.sessionId || state.earlierError)
+      host.jumpAfterLoad = undefined;
     if (prependedOlder) showPrependedHistory(host, previousEvents, before);
     else host.followTimeline(before);
     refreshConflictingApprovalHistory(host);

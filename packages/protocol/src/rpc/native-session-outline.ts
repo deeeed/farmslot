@@ -9,8 +9,6 @@ export interface NativeSessionOutlineChapter {
 }
 
 export interface NativeSessionOutline {
-  /** A session restarted under a new generation starts a new outline. */
-  generation: string;
   /** Last journal sequence the chapters cover. */
   coveredThrough: number;
   /** `provider/model` that wrote the newest chapters. */

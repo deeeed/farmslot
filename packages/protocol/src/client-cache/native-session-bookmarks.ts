@@ -1,6 +1,10 @@
 import { extractDropKeyFromUrl } from '../rpc/clip.js';
 
 import {
+  nativeHistoryMissing,
+  type NativeHistoryWindowSummary,
+} from './native-conversation-window.js';
+import {
   isSettledNonDeniedApprovalResolution,
   nativePlanText,
   type NativeTimelineEntry,
@@ -192,10 +196,12 @@ export function nativeRailTarget(
   top: number,
   rail: NativeRail,
   bookmarks: readonly NativeBookmark[],
-  unloaded: (sequence: number) => boolean,
-): { sequence: number; label?: string; unloaded?: true } {
+  window: NativeHistoryWindowSummary,
+): { sequence: number; label?: string; missing?: 'earlier' } {
   const sequence = nativeRailSequence(top, rail);
-  if (unloaded(sequence)) return { sequence, unloaded: true };
+  const missing = nativeHistoryMissing(window, sequence);
+  if (missing === 'earlier') return { sequence, missing };
+  if (missing === 'gap') return { sequence, label: 'Not loaded. Goes to the nearest message' };
   const bookmark = nativeRailBookmarkAt(bookmarks, top, rail);
   return bookmark ? { sequence: bookmark.sequence, label: bookmark.label } : { sequence };
 }

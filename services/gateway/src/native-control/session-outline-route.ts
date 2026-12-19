@@ -22,7 +22,7 @@ import { routeNativeExecution } from '../runners/native/node.js';
 import { nativeRouteOwner } from '../security/native-standalone.js';
 
 import { CHAPTER_SYSTEM_PROMPT } from './session-outline.js';
-import { OutlineEngine } from './session-outline-engine.js';
+import { OutlineEngine, outlineFailure } from './session-outline-engine.js';
 import { OutlineStore, type OutlineTarget } from './session-outline-store.js';
 
 const MODEL_DEADLINE_MS = 60_000;
@@ -101,14 +101,16 @@ async function outlineResult(
     engine.read(target),
   ]);
   const preferred = preferences['chat.chapters.model'];
+  const model = stored.model ?? (preferred || (await gatewayChapterModel()));
+  const { error, retryAt } = outlineFailure(stored, model);
   return {
     enabled: preferences['chat.chapters.enabled'],
-    model: stored.model ?? (preferred || (await gatewayChapterModel())),
+    model,
     modelSource: stored.model ? 'session' : preferred ? 'preference' : 'gateway',
     running: stored.running,
     ...(stored.outline ? { outline: stored.outline } : {}),
-    ...(stored.error ? { error: stored.error } : {}),
-    ...(stored.retryAt ? { retryAt: stored.retryAt } : {}),
+    ...(error ? { error } : {}),
+    ...(retryAt ? { retryAt } : {}),
   };
 }
 
@@ -133,13 +135,10 @@ export async function nativeSessionOutlineRoute(
       throw new GatewayMethodError('INVALID_PARAMS', 'model must be "provider/model" or null');
     await engine.setModel(target, params.model);
   }
-  if (params.refresh) {
-    const { enabled, model } = await outlineResult(target, principal);
-    if (!enabled)
-      throw new GatewayMethodError('INVALID_STATE', 'Model-written chapters are off', {
-        userAction: 'turn on model-written chapter titles in chat settings',
-      });
-    await engine.refresh(target, model);
-  }
+  if (params.refresh)
+    await engine.refresh(target, async () => {
+      const { enabled, model } = await outlineResult(target, principal);
+      return enabled ? model : undefined;
+    });
   return outlineResult(target, principal);
 }

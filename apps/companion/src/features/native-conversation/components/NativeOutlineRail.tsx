@@ -2,7 +2,6 @@ import { useMemo, useState, useSyncExternalStore } from 'react';
 import { type GestureResponderEvent, Text, View } from 'react-native';
 
 import {
-  isNativeHistoryUnloaded,
   type NativeHistoryWindowSummary,
   nativeRailMarks,
   nativeRailOffset,
@@ -42,10 +41,8 @@ export function NativeOutlineRail({ outline, window, position, onJump }: NativeO
 
   const targetOf = (event: GestureResponderEvent) => {
     const top = Math.min(height, Math.max(0, event.nativeEvent.locationY));
-    const target = nativeRailTarget(top, rail, bookmarks, (sequence) =>
-      isNativeHistoryUnloaded(window, sequence),
-    );
-    const label = target.unloaded
+    const target = nativeRailTarget(top, rail, bookmarks, window);
+    const label = target.missing
       ? 'Not loaded yet. Let go to load'
       : (target.label ?? `Event ${target.sequence}`);
     return { top, label, sequence: target.sequence };

@@ -103,13 +103,22 @@ test('the rail merges marks a pointer could not tell apart and names where a dra
   );
   assert.equal(nativeRailSequence(-5, rail), 0);
   assert.equal(nativeRailSequence(200, rail), 1_000);
-  const loaded = (sequence: number) => sequence < 300;
-  assert.deepEqual(nativeRailTarget(52, rail, bookmarks, loaded), { sequence: 500, label: 'p500' });
-  assert.deepEqual(nativeRailTarget(80, rail, bookmarks, loaded), { sequence: 800 });
-  assert.deepEqual(nativeRailTarget(12, rail, bookmarks, loaded), {
+  const window = {
+    scopeStart: 0,
+    totalEvents: 1_000,
+    windowed: true,
+    earliestLoadedSequence: 200,
+    loadingEarlier: false,
+    gap: { after: 600, through: 700 },
+  };
+  assert.deepEqual(nativeRailTarget(52, rail, bookmarks, window), { sequence: 500, label: 'p500' });
+  assert.deepEqual(nativeRailTarget(80, rail, bookmarks, window), { sequence: 800 });
+  assert.deepEqual(nativeRailTarget(12, rail, bookmarks, window), {
     sequence: 120,
-    unloaded: true,
+    missing: 'earlier',
   });
+  // A jump cannot load a gap, so the rail does not offer it.
+  assert.match(nativeRailTarget(65, rail, bookmarks, window).label!, /nearest message/);
 });
 
 test('words come from prose, files, symbols and programs, and never from tool output', () => {

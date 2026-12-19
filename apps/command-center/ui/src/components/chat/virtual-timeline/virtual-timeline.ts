@@ -204,7 +204,8 @@ export class VirtualTimeline<T> extends AsyncDirective {
    */
   private keepPlace(): readonly RowAnchor[] {
     const scroller = this.options?.scroller();
-    if (!scroller || this.options!.following()) return this.capture();
+    if (!scroller?.clientHeight) return this.anchors;
+    if (this.options!.following()) return this.capture();
     const scrolled = scroller.scrollTop - this.anchoredAt;
     this.restore(
       scroller,
@@ -227,6 +228,12 @@ export class VirtualTimeline<T> extends AsyncDirective {
     this.container = scroller?.querySelector<HTMLElement>('.virtual-rows') ?? null;
     if (!scroller || !this.container) return;
     this.listen(scroller);
+    if (!scroller.clientHeight) {
+      // Hidden behind a subagent's timeline: every row measures 0, and nobody reads here. The
+      // observer comes back once it shows again, and the anchors still say where the reader was.
+      this.observe();
+      return;
+    }
     for (let pass = 0; pass < MAX_PASSES; pass += 1) {
       this.measure();
       if (mayFollow && this.options!.following()) scroller.scrollTop = scroller.scrollHeight;
@@ -285,7 +292,7 @@ export class VirtualTimeline<T> extends AsyncDirective {
 
   private readonly scrolled = (): void => {
     const scroller = this.listening;
-    if (!scroller || !this.container?.isConnected) return;
+    if (!scroller?.clientHeight || !this.container?.isConnected) return;
     const anchors = this.keepPlace();
     // Half the overscan is left as slack, so a short scroll renders nothing.
     if (windowCovers(this.window, this.visibleWindow(scroller, OVERSCAN_PX / 2))) return;

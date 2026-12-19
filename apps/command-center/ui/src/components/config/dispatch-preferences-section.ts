@@ -197,8 +197,8 @@ export class DispatchPreferencesSection extends LitElement {
         <div>
           <div class="cp-auto-title">Chapter titles</div>
           <div class="cp-auto-subtitle">
-            Title the parts of a long chat. When on, the gateway sends your messages and the start
-            of each reply to the model below. Tool output is never sent.
+            Title the parts of a long chat. When on, the gateway sends your messages, the start and
+            end of answers, and tool and file names to the model below. Tool output is never sent.
           </div>
         </div>
         <label class="cp-switch-row">
@@ -218,8 +218,8 @@ export class DispatchPreferencesSection extends LitElement {
         <div>
           <div class="cp-auto-title">Chapter title model</div>
           <div class="cp-auto-subtitle">
-            Written as provider/model; a local model works. Empty uses the gateway's fast model. A
-            chat can use its own model from its outline.
+            Written as provider/model, such as a local model served through LiteLLM. Empty uses the
+            gateway's fast model. A chat can use its own model from its outline.
           </div>
         </div>
         <input
