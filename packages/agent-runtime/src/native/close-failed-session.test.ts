@@ -184,3 +184,42 @@ for (const outcome of ['succeeds', 'fails'] as const)
     const [listed] = f.reload().list('owner');
     assert.equal(listed.generation, resumed.generation, 'the next host finds the new run');
   });
+
+test('a failed start reporting late leaves a session resumed meanwhile to its new run', async (t) => {
+  let release!: () => void;
+  const afterResume = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let asked = false;
+  t.mock.method(nativeRunnerDefinitions.codex.account, 'observe', async () => {
+    asked = true;
+    await afterResume;
+    throw new Error('no account to observe');
+  });
+  let starts = 0;
+  const f = sessions(t, {
+    start: (_options, emit) => {
+      starts += 1;
+      if (starts === 2) {
+        emit(failedExit);
+        throw new Error('start failed');
+      }
+      return starts === 3 ? new Promise<never>(() => {}) : undefined;
+    },
+  });
+  const { id, nativeSessionId } = await f.create();
+  f.publish(failedExit);
+  await f.manager.close('owner', id);
+  const resume = () =>
+    f.manager.create('owner', { runner: 'codex', cwd: f.cwd, resumeSessionId: nativeSessionId });
+  const failing = assert.rejects(resume(), /start failed/);
+  await until(() => asked);
+  await f.manager.close('owner', id);
+  void resume();
+  await until(() => starts === 3);
+  const { generation } = f.manager.inspect('owner', id);
+  release();
+  await failing;
+  const [listed] = f.reload().list('owner');
+  assert.equal(listed.generation, generation, 'the next host finds the new run');
+});

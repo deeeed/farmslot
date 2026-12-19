@@ -174,6 +174,8 @@ async function handleStartupError(options: {
         !baseError.message.includes(terminalDiagnostic)
       ? new Error(`${baseError.message} (${terminalDiagnostic})`, { cause: error })
       : baseError;
+  // Closed and resumed meanwhile: the session's journal belongs to its new run.
+  if (state.sessions.get(info.id) !== record) throw finalError;
   // The session may have been closed while this start was still failing; the error is kept.
   if (!record.closedAfterEnd) markFailed(info);
   info.error = finalError.message;
