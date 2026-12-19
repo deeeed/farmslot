@@ -1706,15 +1706,7 @@ export async function loadProjectConfigs(strictRead = false): Promise<ProjectCon
                 },
               }
             : {}),
-          ...(raw.auto_recycle
-            ? {
-                auto_recycle: {
-                  enabled: raw.auto_recycle.enabled,
-                  interval_min: raw.auto_recycle.interval_min,
-                  max_failures: raw.auto_recycle.max_failures,
-                },
-              }
-            : {}),
+          ...(raw.auto_recycle ? { auto_recycle: raw.auto_recycle } : {}),
           ...(autoRecovery ? { autoRecovery } : {}),
           ...(backlog ? { backlog } : {}),
           ...(roadmap ? { roadmap } : {}),

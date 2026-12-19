@@ -1,0 +1,3 @@
+- Retry failed slot recoveries automatically, and release cancelled runs' slots after 24 hours (`auto_recycle.cancelled_hold_hours`) or once their pull request merges. Slots with unmerged commits or local changes stay held.
+- Optionally refresh clean idle slots to the default branch on a schedule with `auto_recycle.refresh` (off by default).
+- Stop counting Watchman cookie files as local work, and sync submodules left at an older published commit during slot recovery.

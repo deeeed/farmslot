@@ -270,6 +270,10 @@ persist the read-only `Run.slotReclaimed` result before freeing ownership; later
 that cancelled run MUST refuse with the slot and requesting run identity. Cancel alone
 MUST NOT mark the slot reclaimed.
 
+A cancelled hold also ends without a request once it expires or its pull request merged, and a
+failed workspace recovery is retried, but only when a fresh inspection proves the checkout keeps
+no unmerged commit or local change (ADR-054, 2026-12-19 amendment).
+
 - A successful release-mode machine park, including `free-slot`, MUST release the
   run's slot occupancy and capability leases. Monitor and CI-watch runs MUST pause
   their engine; publication-gate runs retain their pending gate status.
@@ -785,7 +789,7 @@ Fleet status reads never fetch or write refs, index, checkout, task inputs or fi
 
 ### Recovery ownership and confirmation
 
-Bulk targets only enabled, online, non-manual `ready` slots with no worker, current/cleanup owner, handoff, occupancy or protected hold with readable local work that can be durably parked when needed. Recheck before each start. Held/occupied rows are excluded from bulk. A single-slot action may release an ordinary terminal owner only through existing owner guards. Active workers/runs, publication gates, run-gate/machine park records, retained-result or refused-completion holds, deferred cleanup, occupancy and manual slots refuse with their required existing action. Cancelled replay holds reuse the existing owner-bound cancelled-hold release UI; this action does not discard them implicitly.
+Bulk targets only enabled, online, non-manual `ready` slots with no worker, current/cleanup owner, handoff, occupancy or protected hold with readable local work that can be durably parked when needed. Recheck before each start. Held/occupied rows are excluded from bulk. A single-slot action may release an ordinary terminal owner only through existing owner guards. Active workers/runs, publication gates, run-gate/machine park records, retained-result or refused-completion holds, deferred cleanup, occupancy and manual slots refuse with their required existing action. Cancelled replay holds reuse the existing owner-bound cancelled-hold release UI; this action does not discard them implicitly. A project's opt-in scheduled refresh (`auto_recycle.refresh`) uses this same bulk path and targets only clean slots whose commits are all merged.
 
 Extend `SlotRefreshParams` and each `FleetRefreshSlotsParams.slots` entry with optional `release: true` and `expectedWorkspace`. Identity includes epoch, explicit current/cleanup/handoff owners or null, branch, HEAD, dirty-work fingerprint and recovery ID or null. The gateway fingerprint covers staged, unstaged and relevant untracked paths/content, using existing scaffolding exclusions. Expose only hashes/counts, never file contents. Check owner/epoch/recovery identity atomically when acquiring the release fence and again before mutation. Capture current branch/HEAD/dirt inside that fence; stale client Git evidence requires fresh capture, not local-work refusal. If work changes before mutation, capture it again or fail safely. Owned phase writes advance verified identity; foreign owner changes refuse.
 

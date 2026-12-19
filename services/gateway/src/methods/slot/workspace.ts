@@ -30,7 +30,11 @@ import {
 } from './workspace-ancestry.js';
 import { passiveWorkspaceVersions } from './workspace-metadata.js';
 import type { WorkspaceMetadataVersion } from './workspace-metadata-policy.js';
-import { readWorkspaceOwners, workspaceProtectedReason } from './workspace-owners.js';
+import {
+  ownerBlocksPublicationRead,
+  readWorkspaceOwners,
+  workspaceProtectedReason,
+} from './workspace-owners.js';
 import { probeWorkspace } from './workspace-probe.js';
 import { readWorkspaceRemoteRef } from './workspace-remote-ref.js';
 
@@ -48,6 +52,8 @@ export async function inspectSlotWorkspace(
     baselineOnly?: boolean;
     /** Only the passive fleet observation owner may reuse remote-ref answers. */
     passive?: boolean;
+    /** Read the publication of an ended run's hold too (automatic reclaim). */
+    settledHold?: boolean;
   } = {},
   passiveMetadata?: WorkspaceMetadataVersion,
 ): Promise<SlotWorkspace> {
@@ -108,17 +114,7 @@ export async function inspectSlotWorkspace(
     ...(recovery ? { recovery } : {}),
   };
   await readWorkspaceOwners(slotId, row, work);
-  const protectedWorkspace =
-    work.protectedReason ||
-    work.cleanupRunId ||
-    work.handoffRunId ||
-    row.lifecycle === 'manual' ||
-    (row.agent === 'working' && !(row.workspace_recovery && work.terminalOwner)) ||
-    (row.lifecycle === 'busy' && !work.terminalOwner && !options.fetch) ||
-    (row.phase === 'releasing' && !options.fetch) ||
-    (row.lifecycle === 'held' && row.phase === 'occupied' && !row.workspace_recovery);
-  if (protectedWorkspace) return work;
-  if (options.network === false) return work;
+  if (ownerBlocksPublicationRead(row, work, options) || options.network === false) return work;
   if (options.baselineOnly && (probe.branch !== branch || probe.dirtyCount)) return work;
   try {
     const passive = options.passive === true && !options.fetch && timeoutMs <= 5000;

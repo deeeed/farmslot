@@ -30,6 +30,8 @@ import {
 } from '../core/slot-io.js';
 import { shellQuote } from '../core/tmux.js';
 
+import { isWatchmanCookieEntry, WATCHMAN_COOKIE_PATTERN } from './watchman-cookies.js';
+
 function relativeNamespace(value: string): string {
   const normalized = path.posix.normalize(value);
   if (
@@ -90,12 +92,10 @@ export function hasUserSlotChanges(porcelain: string, projectJson: RawProjectJso
   const { owned } = slotScaffoldingPaths(projectJson);
   return porcelain
     .split('\0')
-    .filter(Boolean)
-    .some((entry) => {
-      if (!entry.startsWith('?? ')) return true;
-      const name = entry.slice(3);
-      return !owned.some((root) => name === root || name.startsWith(`${root}/`));
-    });
+    .filter((entry) => entry && !isWatchmanCookieEntry(entry))
+    .some(
+      (entry) => !owned.some((root) => entry === `?? ${root}` || entry.startsWith(`?? ${root}/`)),
+    );
 }
 
 /** Git resolves the exclude file correctly for both clones and linked worktrees. */
@@ -104,9 +104,9 @@ export async function excludeSlotScaffolding(
   projectJson: RawProjectJson,
   execute = execOnSlot,
 ): Promise<boolean> {
-  const patterns = slotScaffoldingPaths(projectJson).owned.map(
-    (root) => `/${root.replace(/[\\*?\[\]]/g, '\\$&')}`,
-  );
+  const patterns = slotScaffoldingPaths(projectJson)
+    .owned.map((root) => `/${root.replace(/[\\*?\[\]]/g, '\\$&')}`)
+    .concat(WATCHMAN_COOKIE_PATTERN);
   const command = `if git -C ${shellQuote(vars.remoteRepo)} rev-parse --is-inside-work-tree >/dev/null 2>&1; then
 exclude=$(git -C ${shellQuote(vars.remoteRepo)} rev-parse --git-path info/exclude) || exit 1
 case "$exclude" in /*) ;; *) exclude=${shellQuote(vars.remoteRepo)}/"$exclude" ;; esac
