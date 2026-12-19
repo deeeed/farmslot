@@ -8,6 +8,7 @@ import {
 } from '@farmslot/protocol';
 
 import { isGateDecision } from '../../../run-engine/gate-policy.js';
+import { PROVIDER_FALLBACK_DECISION } from '../../../run-engine/provider-fallback.js';
 import { type getRun, updateRunStep } from '../../../runs/store.js';
 
 export function freshDispatchEngineStateForReplay(
@@ -209,7 +210,8 @@ export function shouldRerouteEvalReplayToPrepare(input: {
 }
 
 // Index of the pipeline step that produces a given decision, using the
-// DecisionType prefix convention (monitor_* → MONITOR, ci_* → CI_WATCH) and the
+// DecisionType prefix convention (monitor_* → MONITOR, ci_* → CI_WATCH), the provider
+// fallback card DISPATCH opens, and the
 // cards HUMAN_GATE presents (gate and no-change decisions). Returns -1 for types
 // whose ownership is not step-scoped; the completion/gate clearing branches
 // handle those. A replay re-runs every step from its target onward, so a
@@ -224,6 +226,7 @@ export function decisionOwningStepIndex(
   if (!flowSteps) return -1;
   if (type.startsWith('monitor_')) return flowSteps.indexOf(PS.MONITOR);
   if (type.startsWith('ci_')) return flowSteps.indexOf(PS.CI_WATCH);
+  if (type === PROVIDER_FALLBACK_DECISION) return flowSteps.indexOf(PS.DISPATCH);
   if (isGateDecision({ type }) || type === 'engine_no_change')
     return flowSteps.indexOf(PS.HUMAN_GATE);
   return -1;

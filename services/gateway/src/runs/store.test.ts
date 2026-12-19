@@ -594,6 +594,24 @@ test('createRun resolves safetyTier from runner default when caller omits it', a
   assert.equal(run.safetyTier, runnerDefaultSafetyTier('codex'));
 });
 
+test('createRun records the privacy tier, hands it to children and refuses an unknown one', async (t) => {
+  const params = { flowType: 'dev' as const, project: 'demo', ticketOrPr: 'PLAN-2' };
+  const parent = createRun({ ...params, privacyTier: 'employer' });
+  t.after(() => cleanupRun(parent.id));
+  assert.equal(parent.privacyTier, 'employer');
+  assert.equal(
+    buildRunRecord({ ...params, parentRunId: parent.id, familyId: parent.familyId }).privacyTier,
+    'employer',
+  );
+  assert.equal(buildRunRecord(params).privacyTier, undefined);
+  const invalid: unknown = JSON.parse('"public"');
+  assert.throws(
+    // @ts-expect-error TS2322: unknown is not assignable to PrivacyTier; RPC callers send any JSON
+    () => buildRunRecord({ ...params, privacyTier: invalid }),
+    /privacyTier must be one of: personal, employer, local/,
+  );
+});
+
 test('createRun preserves explicit safetyTier passed by caller', async (t) => {
   const run = createRun({
     flowType: 'fix-bug',

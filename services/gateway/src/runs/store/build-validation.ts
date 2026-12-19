@@ -3,6 +3,7 @@ import {
   isReviewValidationDepth,
   isValidDomainName,
   parseNativeProfileReference,
+  parsePrivacyTier,
   qaDispatchMode,
   type Run,
   type RunCreateParams,
@@ -370,6 +371,7 @@ export function assertCreateAdmissionBoundaries(
 export function validateCreateFieldBoundaries(params: RunCreateParams): {
   domain: string | undefined;
   taskNote: string | undefined;
+  privacyTier: Run['privacyTier'];
   pressureOverride: Run['pressureOverride'];
   pressureAdmissionRef: Run['pressureAdmissionRef'];
 } {
@@ -397,6 +399,7 @@ export function validateCreateFieldBoundaries(params: RunCreateParams): {
   return {
     domain,
     taskNote,
+    privacyTier: parsePrivacyTier(params.privacyTier),
     pressureOverride: normalizePressureOverrideRequest(params),
     pressureAdmissionRef: normalizePressureAdmissionRefRequest(params),
   };

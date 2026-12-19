@@ -37,6 +37,7 @@ import { withSourcePlanning } from '../../sources/runtime.js';
 import { validateTicketRef } from '../dispatch/ticket-ref.js';
 
 import type { RunEmit } from './create-types.js';
+import { continueProviderFallbackDecision } from './decision-provider-fallback.js';
 import {
   type RunResolveDecisionDependencies,
   unwaitedGateActionBlocker,
@@ -379,6 +380,7 @@ export function continueResolvedRunDecision(
   gateGeneration: number,
 ): boolean {
   const card = getRun(params.runId)?.decisions.find((d) => d.id === params.decisionId);
+  if (continueProviderFallbackDecision(card, params, emit, dependencies)) return false;
   if (
     params.actionId === FRESH_SESSION_REPLAY_ACTION &&
     card?.type === MONITOR_CONTEXT_TOO_LARGE_DECISION_TYPE

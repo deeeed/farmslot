@@ -11,6 +11,7 @@ import { waitForMonitorDecision } from './decisions.js';
 import { workerQuestionProbe } from './liveness.js';
 import {
   createMonitorDecision,
+  createRunnerUnavailableDecision,
   currentMonitorContext,
   deliverRunnerResume,
   holdIfMissingSignal,
@@ -337,12 +338,7 @@ export async function handleSingleViolation(
       `[run-monitor] run ${ctx.runId.slice(0, 8)} — runner unavailable; blocking instead of nudging: ${v.message}`,
     );
     ctx.snapshots.push({ timestamp: new Date().toISOString(), trigger: 'decision' });
-    const actionId = await createMonitorDecision(
-      ctx,
-      ctx.runId,
-      'runner_unavailable',
-      `${v.message} Restore the provider account or authentication in the retained runner pane, then choose Continue. The worktree and current task state are preserved.`,
-    );
+    const actionId = await createRunnerUnavailableDecision(ctx, v.message);
     if (actionId === 'abort') return makeMonitorResult(ctx, 'aborted');
     // Same as the observed-failure path: Continue has to reach the worker.
     const failedAt = Date.parse(v.timestamp);

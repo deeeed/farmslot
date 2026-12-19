@@ -475,10 +475,10 @@ export interface ProjectConfig {
     email_env?: string;
     api_token_env?: string;
   };
-  // Project-level safety-tier policy (ADR-023 §3). Applied at run create time
-  // when neither the dispatch params nor a parent run supplies an explicit
-  // tier. Unset → runner's intrinsic 'sandboxed' fallback.
+  // Project-level safety-tier policy (ADR-023 §3), applied at run create time when neither the
+  // dispatch params nor a parent run sets a tier. Unset → runner's intrinsic 'sandboxed' fallback.
   defaultSafetyTier?: SafetyTier;
+  privacyTier?: import('./privacy-tier.js').PrivacyTier;
   resources?: Record<string, ResourceDefinition>;
   slotActions?: Record<string, SlotActionDefinition>;
   models?: {

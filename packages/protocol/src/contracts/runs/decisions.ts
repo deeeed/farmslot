@@ -1,4 +1,5 @@
 import type { ReviewIssue } from '../../recipes/step-io.js';
+import type { ProviderFallbackDecisionPayload } from '../privacy-tier.js';
 import type {
   EvidenceAttestationApprover,
   EvidencePolicyAttestation,
@@ -183,7 +184,8 @@ export type RunDecisionPayload =
   | RetrospectivePayload
   | CollisionPayload
   | ReviewContinuationPayload
-  | ResultDecisionPayload;
+  | ResultDecisionPayload
+  | ProviderFallbackDecisionPayload;
 
 export type DecisionType =
   | 'collision_check'
