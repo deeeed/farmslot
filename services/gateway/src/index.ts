@@ -489,7 +489,7 @@ async function main(): Promise<void> {
     ENABLE_ORCHESTRATION,
     broadcastPrincipalEvent,
   );
-  startNativeSessionWatches(broadcastEvent);
+  startNativeSessionWatches(gatewayAuthRuntime);
   // Rehydrate the persisted normalized pressure ring BEFORE ordinary
   // fleet/resource recovery so pressure charts and dispatch admission
   // warm-start instead of waiting for three live 30s samples.

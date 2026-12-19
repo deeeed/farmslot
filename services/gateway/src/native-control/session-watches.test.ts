@@ -1,27 +1,34 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 
-import {
-  NATIVE_SESSION_WATCH_LIMITS,
-  type NativeSessionWatchesChangedPayload,
-  normalizeNativeSessionWatchCreate,
-} from '@farmslot/protocol';
+import { NATIVE_SESSION_WATCH_LIMITS, normalizeNativeSessionWatchCreate } from '@farmslot/protocol';
 
-import type { WatchPrSnapshot, WatchRunSnapshot } from './session-watch-triggers.js';
-import { SessionWatchEngine, type SessionWatchPorts } from './session-watches.js';
-import { SessionWatchStore } from './session-watches-store.js';
+import { notifySessionViewers } from '../resources/native-session-viewer-notice.js';
+import { notifyRunRemoved, observeRun } from '../runs/store/run-observers.js';
+
+import {
+  settlePrSnapshot,
+  type WatchPrSnapshot,
+  type WatchRunSnapshot,
+} from './session-watch-triggers.js';
+import { SessionWatchEngine, type SessionWatchPorts, type WatchTarget } from './session-watches.js';
+import { sessionWatchesFileFor, SessionWatchStore } from './session-watches-store.js';
 
 const root = mkdtempSync(path.join(tmpdir(), 'session-watches-'));
 after(() => rmSync(root, { recursive: true, force: true }));
+const unhandled: unknown[] = [];
+process.on('unhandledRejection', (reason) => unhandled.push(reason));
 
 const SESSION = '11111111-2222-4333-8444-555555555555';
 const OTHER_SESSION = '99999999-2222-4333-8444-555555555555';
 const ALICE = 'principal-alice';
 const BOB = 'principal-bob';
-let fileSeq = 0;
+const T0 = Date.parse('2026-12-19T00:00:00.000Z');
+const ADMIN = { principalId: ALICE, generation: 0 };
+let dirSeq = 0;
 
 interface Sent {
   owner: string;
@@ -31,43 +38,60 @@ interface Sent {
 }
 
 /** A real store on disk, a settable clock, and in-memory run/PR/session state. */
-function harness(file = path.join(root, `watches-${fileSeq++}.json`)) {
+function harness() {
+  const dir = path.join(root, `case-${dirSeq++}`);
+  const file = path.join(dir, 'watches.json');
   const state = {
-    now: Date.parse('2026-12-19T00:00:00.000Z'),
+    now: T0,
     runs: new Map<string, WatchRunSnapshot>(),
     prs: new Map<string, WatchPrSnapshot>(),
     sent: [] as Sent[],
-    published: [] as NativeSessionWatchesChangedPayload[],
+    published: [] as WatchTarget[],
     sendError: undefined as (Error & { code?: string }) | undefined,
-    runGate: undefined as Promise<void> | undefined,
+    sendGate: undefined as Promise<void> | undefined,
+    sending: undefined as (() => void) | undefined,
+    readable: true,
+    closed: new Set<string>(),
+    runObservers: new Map<string, Set<(t: WatchRunSnapshot) => void>>(),
   };
   const ports: SessionWatchPorts = {
     now: () => state.now,
-    publish: (payload) => state.published.push(payload),
+    publish: (target) => state.published.push(target),
     sendWake: async (owner, params) => {
+      state.sending?.();
+      await state.sendGate;
       if (state.sendError) throw state.sendError;
       state.sent.push({ owner, ...params });
       return { commandId: params.commandId, queued: true, submitted: false, state: 'pending' };
     },
-    readRun: async (id) => {
-      await state.runGate;
-      return state.runs.get(id);
-    },
+    readRun: async (id) => state.runs.get(id),
     readPr: async (repo, n) => state.prs.get(`${repo}#${n}`),
+    canRead: () => state.readable,
+    sessionClosed: (target) => state.closed.has(target.sessionId),
   };
-  const open = () => new SessionWatchEngine(new SessionWatchStore(file), ports);
-  return { state, file, open, engine: open() };
+  /** Same contract as runs/store/run-observers: each committed transition, in order. */
+  const hooks = {
+    observeRun: (runId: string, observer: (t: WatchRunSnapshot) => void) => {
+      const set = state.runObservers.get(runId) ?? new Set();
+      set.add(observer);
+      state.runObservers.set(runId, set);
+      return () => set.delete(observer);
+    },
+  };
+  const transition = (runId: string, snapshot: WatchRunSnapshot) => {
+    state.runs.set(runId, snapshot);
+    for (const observer of state.runObservers.get(runId) ?? []) observer(snapshot);
+  };
+  const open = () => new SessionWatchEngine(new SessionWatchStore(file), ports, hooks);
+  return { state, file, dir, open, transition, engine: open() };
 }
 
-function input(
-  watch: unknown,
-  extra: Record<string, unknown> = {},
-  nowMs = Date.parse('2026-12-19T00:00:00.000Z'),
-) {
+function input(watch: unknown, extra: Record<string, unknown> = {}, nowMs = T0) {
   const parsed = normalizeNativeSessionWatchCreate({ sessionId: SESSION, watch, ...extra }, nowMs);
   assert.ok(parsed.ok, parsed.ok ? '' : parsed.error);
   return parsed.value;
 }
+const onDisk = (file: string) => JSON.parse(readFileSync(file, 'utf8')).watches;
 
 test('timer survives a restart and fires exactly once with a queued [watch:timer] wake', async () => {
   const h = harness();
@@ -75,27 +99,22 @@ test('timer survives a restart and fires exactly once with a queued [watch:timer
     ALICE,
     input({ kind: 'timer', afterMs: 2_000 }, { label: 'check CI' }),
   );
-  assert.equal(watch.state, 'active');
   assert.deepEqual(
-    JSON.parse(readFileSync(h.file, 'utf8')).watches.map((w: { id: string }) => w.id),
+    onDisk(h.file).map((w: { id: string }) => w.id),
     [watch.id],
   );
-
-  // Restart: a fresh store and engine read the same file.
   const restarted = h.open();
   assert.equal(restarted.list(ALICE, 'local', SESSION).length, 1);
   h.state.now += 1_999;
   await restarted.runDue();
   assert.equal(h.state.sent.length, 0, 'not due yet');
   h.state.now += 1;
-  await Promise.all([restarted.runDue(), restarted.runDue()]);
-  await restarted.runDue();
+  await Promise.all([restarted.runDue(), restarted.runDue(), restarted.runDue()]);
+  await restarted.settled();
   assert.equal(h.state.sent.length, 1, 'concurrent and repeated due checks fire once');
   assert.equal(h.state.sent[0]!.commandId, `watch-${watch.id}-1`);
   assert.match(h.state.sent[0]!.text, /^\[watch:timer\] check CI: timer elapsed/u);
-  const [ended] = restarted.list(ALICE, 'local', SESSION, true);
-  assert.equal(ended!.state, 'fired');
-  assert.equal(restarted.list(ALICE, 'local', SESSION).length, 0);
+  assert.equal(restarted.list(ALICE, 'local', SESSION, true)[0]!.state, 'fired');
 });
 
 test('a wake persisted before a crash is redelivered with the same command id, never refired', async () => {
@@ -106,27 +125,27 @@ test('a wake persisted before a crash is redelivered with the same command id, n
     code: 'NATIVE_SOURCE_UNAVAILABLE',
   });
   await h.engine.runDue();
-  h.engine.stop();
-  const persisted = JSON.parse(readFileSync(h.file, 'utf8')).watches[0];
+  const persisted = onDisk(h.file)[0];
   assert.equal(persisted.state, 'fired', 'fired state is durable before delivery');
-  assert.equal(persisted.pendingWake.commandId, `watch-${watch.id}-1`);
-
+  assert.deepEqual(
+    persisted.pendingWakes.map((w: { commandId: string }) => w.commandId),
+    [`watch-${watch.id}-1`],
+  );
   h.state.sendError = undefined;
   const restarted = h.open();
   await restarted.recover();
-  await restarted.runDue();
   assert.deepEqual(
     h.state.sent.map((s) => s.commandId),
     [`watch-${watch.id}-1`],
   );
-  assert.equal(JSON.parse(readFileSync(h.file, 'utf8')).watches[0].pendingWake, undefined);
+  assert.equal(onDisk(h.file)[0].pendingWakes.length, 0);
 });
 
 test('principal fence: another owner cannot list or cancel, and duplicates dedupe', async () => {
   const h = harness();
   h.state.runs.set('run-1', { status: 'monitoring', archived: false });
-  const first = await h.engine.create(ALICE, input({ kind: 'run', runId: 'run-1' }));
-  const again = await h.engine.create(ALICE, input({ kind: 'run', runId: 'run-1' }));
+  const first = await h.engine.create(ALICE, input({ kind: 'run', runId: 'run-1' }), ADMIN);
+  const again = await h.engine.create(ALICE, input({ kind: 'run', runId: 'run-1' }), ADMIN);
   assert.equal(again.created, false);
   assert.equal(again.watch.id, first.watch.id);
   const keyed = await h.engine.create(
@@ -138,36 +157,50 @@ test('principal fence: another owner cannot list or cancel, and duplicates dedup
     input({ kind: 'timer', afterMs: 90_000 }, { idempotencyKey: 'k1' }),
   );
   assert.equal(keyedAgain.watch.id, keyed.watch.id);
-
   assert.deepEqual(h.engine.list(BOB, 'local', SESSION), []);
   await assert.rejects(
     h.engine.cancel(first.watch.id, () => BOB),
     (error: { code?: string }) => error.code === 'NOT_FOUND',
   );
-  const cancelled = await h.engine.cancel(first.watch.id, () => ALICE);
-  assert.equal(cancelled.state, 'cancelled');
-  h.state.runs.set('run-1', { status: 'done', archived: false });
-  h.engine.onRunChanged('run-1');
+  assert.equal((await h.engine.cancel(first.watch.id, () => ALICE)).state, 'cancelled');
+  h.transition('run-1', { status: 'done', archived: false });
   await h.engine.settled();
   assert.equal(h.state.sent.length, 0, 'a cancelled watch never wakes');
+  assert.ok(
+    h.state.published.every((target) => target.ownerPrincipalId === ALICE),
+    'change notices name the owning principal, never a broadcast',
+  );
 });
 
-test('run watch fires once on the terminal transition, not before', async () => {
+test('every committed run transition is checked, so a passing intermediate state fires', async () => {
   const h = harness();
   h.state.runs.set('run-2', { status: 'monitoring', archived: false, title: 'Fix login' });
   await h.engine.create(
     ALICE,
-    input({ kind: 'run', runId: 'run-2' }, { prompt: 'Review the result.' }),
+    input({ kind: 'run', runId: 'run-2', states: ['reviewing'] }, { prompt: 'Review it.' }),
+    ADMIN,
   );
   await h.engine.settled();
   assert.equal(h.state.sent.length, 0);
-  h.state.runs.set('run-2', { status: 'done', archived: false, title: 'Fix login' });
-  h.engine.onRunChanged('run-2');
-  h.engine.onRunChanged('run-2');
+  h.transition('run-2', { status: 'reviewing', archived: false, title: 'Fix login' });
+  h.transition('run-2', { status: 'done', archived: false, title: 'Fix login' });
   await h.engine.settled();
   assert.equal(h.state.sent.length, 1);
-  assert.match(h.state.sent[0]!.text, /^\[watch:run\] run run-2 reached done \(Fix login\)/u);
-  assert.match(h.state.sent[0]!.text, /Review the result\.$/u);
+  assert.match(h.state.sent[0]!.text, /^\[watch:run\] run run-2 reached reviewing \(Fix login\)/u);
+  assert.match(h.state.sent[0]!.text, /Review it\.$/u);
+});
+
+test('a creator who lost read access gets no wake; the watch ends instead', async () => {
+  const h = harness();
+  h.state.runs.set('run-3', { status: 'monitoring', archived: false });
+  await h.engine.create(ALICE, input({ kind: 'run', runId: 'run-3' }), ADMIN);
+  await h.engine.settled();
+  h.state.readable = false;
+  h.transition('run-3', { status: 'done', archived: false });
+  await h.engine.settled();
+  assert.equal(h.state.sent.length, 0);
+  const [ended] = h.engine.list(ALICE, 'local', SESSION, true);
+  assert.deepEqual([ended!.state, ended!.lastReason], ['cancelled', 'creator lost read access']);
 });
 
 test('interval stops at maxTicks and the per-session active cap holds', async () => {
@@ -194,7 +227,6 @@ test('interval stops at maxTicks and the per-session active cap holds', async ()
     h.state.now,
   );
   assert.equal(over.ok, false);
-
   for (let i = 0; i < NATIVE_SESSION_WATCH_LIMITS.maxActivePerSession; i += 1)
     await h.engine.create(
       ALICE,
@@ -206,7 +238,86 @@ test('interval stops at maxTicks and the per-session active cap holds', async ()
   );
 });
 
-test('closing a session prunes only that owner and session, durably', async () => {
+test('overlapping due passes consume one interval deadline once', async () => {
+  const h = harness();
+  await h.engine.create(ALICE, input({ kind: 'interval', intervalMs: 30_000, maxTicks: 5 }));
+  let release!: () => void;
+  h.state.sendGate = new Promise((resolve) => (release = resolve));
+  h.state.now += 30_000;
+  const passes = [h.engine.runDue(), h.engine.runDue()];
+  await new Promise((resolve) => setImmediate(resolve));
+  passes.push(h.engine.runDue());
+  release();
+  await Promise.all(passes);
+  await h.engine.settled();
+  assert.deepEqual(
+    h.state.sent.map((s) => s.text.split(' (watch')[0]),
+    ['[watch:interval] tick 1/5'],
+  );
+});
+
+test('an undelivered interval tick is kept when the next tick fires; both arrive in order', async () => {
+  const h = harness();
+  const { watch } = await h.engine.create(
+    ALICE,
+    input({ kind: 'interval', intervalMs: 30_000, maxTicks: 5 }),
+  );
+  h.state.sendError = Object.assign(new Error('host restarting'), {
+    code: 'NATIVE_SOURCE_UNAVAILABLE',
+  });
+  h.state.now += 30_000;
+  await h.engine.runDue();
+  h.state.now += 30_000;
+  await h.engine.runDue();
+  assert.deepEqual(
+    onDisk(h.file)[0].pendingWakes.map((w: { commandId: string }) => w.commandId),
+    [`watch-${watch.id}-1`, `watch-${watch.id}-2`],
+  );
+  h.state.sendError = undefined;
+  await h.engine.recover();
+  assert.deepEqual(
+    h.state.sent.map((s) => s.commandId),
+    [`watch-${watch.id}-1`, `watch-${watch.id}-2`],
+  );
+});
+
+test('cancelling drops undelivered wakes, so a later retry never wakes the session', async () => {
+  const h = harness();
+  const { watch } = await h.engine.create(
+    ALICE,
+    input({ kind: 'interval', intervalMs: 30_000, maxTicks: 5 }),
+  );
+  h.state.sendError = Object.assign(new Error('host restarting'), {
+    code: 'NATIVE_SOURCE_UNAVAILABLE',
+  });
+  h.state.now += 30_000;
+  await h.engine.runDue();
+  await h.engine.cancel(watch.id, () => ALICE);
+  h.state.sendError = undefined;
+  await h.engine.recover();
+  assert.equal(h.state.sent.length, 0);
+  assert.equal(onDisk(h.file)[0].pendingWakes, undefined);
+});
+
+test('a prune that lands while a wake is in flight is never undone by that delivery', async () => {
+  const h = harness();
+  await h.engine.create(ALICE, input({ kind: 'interval', intervalMs: 30_000, maxTicks: 5 }));
+  let release!: () => void;
+  h.state.sendGate = new Promise((resolve) => (release = resolve));
+  const inFlight = new Promise<void>((resolve) => (h.state.sending = resolve));
+  h.state.now += 30_000;
+  const firing = h.engine.runDue();
+  await inFlight;
+  const pruning = h.engine.pruneSession('local', SESSION, ALICE);
+  await new Promise((resolve) => setImmediate(resolve));
+  release();
+  await Promise.all([firing, pruning]);
+  await h.engine.settled();
+  assert.deepEqual(h.engine.list(ALICE, 'local', SESSION, true), []);
+  assert.deepEqual(onDisk(h.file), []);
+});
+
+test('closing a session prunes only that owner and session, also when closed before startup', async () => {
   const h = harness();
   await h.engine.create(ALICE, input({ kind: 'timer', afterMs: 60_000 }));
   await h.engine.create(ALICE, {
@@ -215,40 +326,128 @@ test('closing a session prunes only that owner and session, durably', async () =
   });
   await h.engine.pruneSession('local', SESSION, ALICE);
   assert.deepEqual(h.engine.list(ALICE, 'local', SESSION, true), []);
+  assert.equal(h.engine.list(ALICE, 'local', OTHER_SESSION).length, 1, 'other session kept');
+  // OTHER_SESSION closed while the gateway was down: startup reconciles it.
+  h.state.closed.add(OTHER_SESSION);
   const restarted = h.open();
-  assert.equal(restarted.list(ALICE, 'local', SESSION, true).length, 0);
-  assert.equal(restarted.list(ALICE, 'local', OTHER_SESSION).length, 1);
-  assert.deepEqual(h.state.published.at(-1), { executionNodeId: 'local', sessionId: SESSION });
+  await restarted.recover();
+  assert.deepEqual(restarted.list(ALICE, 'local', OTHER_SESSION, true), []);
+  assert.deepEqual(onDisk(h.file), []);
 });
 
-test('PR watch fires on CI settled, and a gone session cancels the watch', async () => {
+test('a failed write rolls the watch back and leaves no unhandled rejection', async () => {
   const h = harness();
-  h.state.prs.set('o/r#7', { state: 'OPEN', buckets: ['pass', 'pending'] });
-  const { watch } = await h.engine.create(ALICE, input({ kind: 'pr', pr: 'o/r#7' }));
-  await h.engine.pollPrs();
+  const { watch } = await h.engine.create(ALICE, input({ kind: 'timer', afterMs: 1_000 }));
+  rmSync(h.dir, { recursive: true, force: true });
+  writeFileSync(h.dir, 'not a directory');
+  h.state.now += 1_000;
+  await h.engine.runDue();
+  await assert.rejects(
+    h.engine.create(ALICE, input({ kind: 'timer', afterMs: 5_000 }, {}, h.state.now)),
+  );
+  const listed = h.engine.list(ALICE, 'local', SESSION, true);
+  assert.deepEqual(
+    listed.map((w) => [w.id, w.state, w.ticks]),
+    [[watch.id, 'active', 0]],
+    'the failed fire rolled back and the failed create left nothing',
+  );
   assert.equal(h.state.sent.length, 0);
+  rmSync(h.dir, { force: true });
+  mkdirSync(h.dir);
+  await h.engine.runDue();
+  assert.equal(h.state.sent.length, 1, 'fires once the store is writable again');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(unhandled, []);
+});
+
+test('PR watch: merged settles even when checks are unreadable; a gone session cancels', async () => {
+  const merged = settlePrSnapshot(
+    { status: 'fulfilled', value: { state: 'MERGED' } },
+    { status: 'rejected', reason: new Error('no checks reported') },
+  );
+  assert.deepEqual(merged, { state: 'MERGED' });
+  const h = harness();
+  h.state.prs.set('o/r#8', merged);
+  await h.engine.create(ALICE, input({ kind: 'pr', pr: 'o/r#8', on: ['merged'] }), ADMIN);
+  await h.engine.settled();
+  assert.match(h.state.sent[0]?.text ?? '', /^\[watch:pr\] PR o\/r#8 merged/u);
+
+  h.state.prs.set('o/r#7', { state: 'OPEN', buckets: ['pass', 'pending'] });
+  const { watch } = await h.engine.create(ALICE, input({ kind: 'pr', pr: 'o/r#7' }), ADMIN);
+  await h.engine.settled();
+  await h.engine.sweep();
+  assert.equal(h.state.sent.length, 1);
   h.state.prs.set('o/r#7', { state: 'OPEN', buckets: ['pass', 'fail'] });
   h.state.sendError = Object.assign(new Error('gone'), { code: 'NATIVE_SESSION_NOT_FOUND' });
   h.engine.onPrChanged('O/R', 7);
   await h.engine.settled();
-  const [ended] = h.engine.list(ALICE, 'local', SESSION, true);
-  assert.equal(ended!.id, watch.id);
-  assert.equal(ended!.state, 'cancelled');
-  assert.equal(ended!.lastReason, 'session is gone');
+  const ended = h.engine.list(ALICE, 'local', SESSION, true).find((w) => w.id === watch.id);
+  assert.deepEqual([ended!.state, ended!.lastReason], ['cancelled', 'session is gone']);
 });
 
 test('a check already in flight when the watch is cancelled never wakes the session', async () => {
   const h = harness();
-  h.state.runs.set('run-3', { status: 'monitoring', archived: false });
-  const { watch } = await h.engine.create(ALICE, input({ kind: 'run', runId: 'run-3' }));
+  h.state.prs.set('o/r#9', { state: 'OPEN', buckets: ['pending'] });
+  const { watch } = await h.engine.create(ALICE, input({ kind: 'pr', pr: 'o/r#9' }), ADMIN);
   await h.engine.settled();
-  let release!: () => void;
-  h.state.runGate = new Promise((resolve) => (release = resolve));
-  h.state.runs.set('run-3', { status: 'done', archived: false });
-  h.engine.onRunChanged('run-3');
+  h.state.prs.set('o/r#9', { state: 'OPEN', buckets: ['pass'] });
+  const checking = h.engine.sweep();
   await h.engine.cancel(watch.id, () => ALICE);
-  release();
+  await checking;
   await h.engine.settled();
   assert.equal(h.state.sent.length, 0);
-  assert.equal(h.engine.list(ALICE, 'local', SESSION, true)[0]!.state, 'cancelled');
+});
+
+test('watch change notices reach only admitted viewers of that owner and session', () => {
+  const heard: string[] = [];
+  const viewer = (name: string, sessionId: string, owner = ALICE, closed = false) => ({
+    closed,
+    source: { nodeId: 'local', owner, sessionId },
+    emit: (event: string) => {
+      heard.push(`${name}:${event}`);
+    },
+  });
+  const clients = new Map([
+    [
+      'c1',
+      new Map([
+        ['a', viewer('mine', SESSION)],
+        ['b', viewer('other-session', OTHER_SESSION)],
+      ]),
+    ],
+    [
+      'c2',
+      new Map([
+        ['c', viewer('other-owner', SESSION, BOB)],
+        ['d', viewer('closed', SESSION, ALICE, true)],
+      ]),
+    ],
+  ]);
+  notifySessionViewers(
+    clients,
+    { nodeId: 'local', owner: ALICE, sessionId: SESSION },
+    'native.session.watches.changed',
+  );
+  assert.deepEqual(heard, ['mine:native.session.watches.changed']);
+});
+
+test('run observers are indexed by run id and see the archive transition', async () => {
+  const seen: string[] = [];
+  const stop = observeRun('run-a', (t) => seen.push(`${t.status}:${t.archived}`));
+  notifyRunRemoved('run-b');
+  notifyRunRemoved('run-a');
+  await new Promise((resolve) => setImmediate(resolve));
+  stop();
+  notifyRunRemoved('run-a');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(seen, ['archived:true']);
+});
+
+test('the watch file lives under the gateway home even when native state is redirected', () => {
+  const home = path.join(root, 'farm-home');
+  const file = sessionWatchesFileFor({
+    FARMSLOT_HOME: home,
+    FARMSLOT_NATIVE_STATE_DIR: path.join(root, 'elsewhere'),
+  });
+  assert.equal(file, path.join(home, 'state', 'native-session-watches.json'));
 });

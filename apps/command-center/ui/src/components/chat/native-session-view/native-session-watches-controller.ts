@@ -107,13 +107,17 @@ export class NativeSessionWatchesController implements ReactiveController {
     this.host.requestUpdate();
   }
 
-  /** Cancels one watch; the gateway's change event and this re-list both settle the list. */
+  /**
+   * Cancels one watch, then re-lists. A failed cancel leaves the list unchanged and keeps its
+   * error visible; a re-list would clear it while the watch stays active.
+   */
   async cancel(watchId: string): Promise<void> {
     try {
       await this.host.api.request(Methods.NATIVE_SESSION_WATCH_CANCEL, { watchId });
-      this.error = '';
     } catch (cause) {
       this.error = cause instanceof Error ? cause.message : String(cause);
+      this.host.requestUpdate();
+      return;
     }
     await this.refresh();
   }

@@ -119,7 +119,7 @@ function finalizeRunUpdateSideEffects(
   noteCostAccountingWrite(run);
   persistRunBackground(run, 'update');
   publishRunResources(captureRunResources(run), previousResources);
-  notifyRunChanged(id);
+  notifyRunChanged(run);
 }
 
 export function updateRun(id: string, partial: Partial<Run>, authorization?: symbol): Run {

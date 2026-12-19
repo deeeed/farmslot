@@ -379,6 +379,13 @@ async function browserProof(sessionId, token, vite) {
       });
       assert.equal(listed.watches.length, count - 1, 'gateway agrees the watch is gone');
       await shot('desktop-after-cancel');
+      // The owner-scoped change notice refreshes the open drawer; no reload, no polling.
+      await cli('chat', 'watch', sessionId, '--after', '3h', '--label', 'pushed from the CLI');
+      await until(
+        async () => (await probe()).watches.some((w) => w.includes('pushed from the CLI')),
+        'watch created elsewhere appears live',
+      );
+      log('push refresh', 'CLI-created watch appeared in the open drawer');
       log('cancel watch', `${count} -> ${count - 1} (gateway ${listed.watches.length})`);
     }
     await page.session.call('Input.dispatchKeyEvent', {

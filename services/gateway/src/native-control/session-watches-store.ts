@@ -14,9 +14,34 @@ export interface PendingWatchWake {
   text: string;
 }
 
+/** Who created a run or PR watch; its read access is checked again before every wake. */
+export interface WatchRequester {
+  principalId: string;
+  generation: number;
+}
+
 export interface StoredSessionWatch extends NativeSessionWatch {
   ownerPrincipalId: string;
-  pendingWake?: PendingWatchWake;
+  requestedBy?: WatchRequester;
+  /** Fired wakes not yet confirmed by the host, oldest first; each keeps its own command id. */
+  pendingWakes?: PendingWatchWake[];
+}
+
+/** The client view: owner, requester and undelivered wakes stay inside the gateway. */
+export function publicWatch(watch: StoredSessionWatch): NativeSessionWatch {
+  const { ownerPrincipalId: _owner, pendingWakes: _pending, requestedBy: _by, ...rest } = watch;
+  return rest;
+}
+
+/** Ending drops the schedule and every undelivered wake, so an ended watch never wakes. */
+export function endedWatch(
+  watch: StoredSessionWatch,
+  state: 'cancelled' | 'expired' | 'fired',
+  reason: string,
+  nowMs: number,
+): StoredSessionWatch {
+  const { nextFireAt: _next, pendingWakes: _pending, ...rest } = watch;
+  return { ...rest, state, lastReason: reason, updatedAt: new Date(nowMs).toISOString() };
 }
 
 interface WatchFile {
@@ -27,12 +52,15 @@ interface WatchFile {
 /** Ended watches kept per session for the inspector; older ones are dropped on write. */
 export const ENDED_WATCHES_KEPT_PER_SESSION = 20;
 
+/** Gateway state under the farm home in both layouts, never the native host's state directory. */
+export function sessionWatchesFileFor(env: NodeJS.ProcessEnv): string {
+  return path.join(currentFarmPaths('gateway', env).home, 'state', 'native-session-watches.json');
+}
+
 export function defaultSessionWatchesFile(): string {
   if (isGatewayTestProcess(process.env, process.argv))
     return path.join(isolatedTestPath('farmslot-native-session-watches'), 'watches.json');
-  // Beside the native host state, never inside it: the host owns state/native-sessions.
-  const { nativeSessions } = currentFarmPaths('gateway').state;
-  return path.join(path.dirname(nativeSessions), 'native-session-watches.json');
+  return sessionWatchesFileFor(process.env);
 }
 
 function isStoredWatch(value: unknown): value is StoredSessionWatch {
@@ -109,7 +137,7 @@ export class SessionWatchStore {
   private pruneEnded(): void {
     const ended = new Map<string, StoredSessionWatch[]>();
     for (const watch of this.watches.values()) {
-      if (watch.state === 'active' || watch.pendingWake) continue;
+      if (watch.state === 'active' || watch.pendingWakes?.length) continue;
       const list = ended.get(sessionKey(watch)) ?? [];
       list.push(watch);
       ended.set(sessionKey(watch), list);

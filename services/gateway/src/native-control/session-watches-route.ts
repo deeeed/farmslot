@@ -6,7 +6,6 @@ import {
   type NativeSessionReadResult,
   type NativeSessionWatchCancelResult,
   type NativeSessionWatchCreateResult,
-  type NativeSessionWatchesChangedPayload,
   type NativeSessionWatchListResult,
   normalizeNativeSessionWatchCreate,
   type Principal,
@@ -17,23 +16,51 @@ import { GatewayMethodError } from '../core/method-error.js';
 import { github } from '../integrations/github-client.js';
 import { authorizeNativeCaller } from '../methods/native-session.js';
 import { onPRRawObservation } from '../methods/pr/raw-cache.js';
+import { nativeConversations } from '../resources/native-conversations.js';
 import { routeNativeExecution } from '../runners/native/node.js';
 import { getRun, getRunWithArchived } from '../runs/store.js';
-import { observeRunChanges } from '../runs/store/run-observers.js';
+import { observeRun } from '../runs/store/run-observers.js';
+import type { GatewayAuthRuntime } from '../security/auth.js';
+import { ownerAdminAuthority } from '../security/authorization.js';
 import { nativeRouteOwner } from '../security/native-standalone.js';
 
-import { onSessionLinksSaved } from './session-links.js';
+import { onSessionLinksSaved, sessionLinks } from './session-links.js';
+import { settlePrSnapshot, type WatchPrSnapshot } from './session-watch-triggers.js';
 import { SessionWatchEngine, type SessionWatchPorts } from './session-watches.js';
 import { defaultSessionWatchesFile, SessionWatchStore } from './session-watches-store.js';
 
 let engine: SessionWatchEngine | undefined;
 let stopSessionPruning: (() => void) | undefined;
 
-function gatewayPorts(publish: SessionWatchPorts['publish']): SessionWatchPorts {
+async function readPr(repo: string, number: number): Promise<WatchPrSnapshot> {
+  const [view, checks] = await Promise.allSettled([
+    github.prView(repo, number, ['state']),
+    github.prChecks(repo, number, ['bucket']),
+  ]);
+  return settlePrSnapshot(view, checks);
+}
+
+function gatewayPorts(runtime: GatewayAuthRuntime): SessionWatchPorts {
+  const adminAuthority = ownerAdminAuthority(runtime);
   return {
     now: () => Date.now(),
-    publish,
+    // Only the session's admitted viewers hear about it: its owner and delegated readers.
+    publish: (watch) =>
+      nativeConversations.notifyViewers(
+        {
+          nodeId: watch.executionNodeId,
+          owner: watch.ownerPrincipalId,
+          sessionId: watch.sessionId,
+        },
+        NATIVE_SESSION_WATCHES_CHANGED,
+      ),
     sendWake: (owner, params) => routeNativeExecution(owner, Methods.NATIVE_SESSION_SEND, params),
+    // `run.get` and `pr.status` are admin methods: the creator must still be that admin identity.
+    canRead: (requester) => adminAuthority(requester.principalId, requester.generation),
+    sessionClosed: (watch) => {
+      const record = sessionLinks().store.get(watch);
+      return record?.state === 'closed' && record.ownerPrincipalId === watch.ownerPrincipalId;
+    },
     readRun: async (runId) => {
       const run = await getRunWithArchived(runId);
       if (!run) return undefined;
@@ -43,40 +70,28 @@ function gatewayPorts(publish: SessionWatchPorts['publish']): SessionWatchPorts 
         title: runDisplayTitle(run).title,
       };
     },
-    readPr: async (repo, number) => {
-      const [view, checks] = await Promise.all([
-        github.prView(repo, number, ['state']),
-        github.prChecks(repo, number, ['bucket']),
-      ]);
-      return {
-        state: typeof view.state === 'string' ? view.state : '',
-        buckets: checks.flatMap((check) =>
-          typeof check.bucket === 'string' ? [check.bucket] : [],
-        ),
-      };
-    },
+    readPr,
   };
 }
 
 /** Starts the engine at gateway boot: persisted watches resume, due timers fire, closes prune. */
 export function startNativeSessionWatches(
-  publish: (event: string, payload: NativeSessionWatchesChangedPayload) => void,
+  runtime: GatewayAuthRuntime,
   file = defaultSessionWatchesFile(),
 ): SessionWatchEngine {
   stopNativeSessionWatches();
   const store = new SessionWatchStore(file);
-  engine = new SessionWatchEngine(
-    store,
-    gatewayPorts((payload) => publish(NATIVE_SESSION_WATCHES_CHANGED, payload)),
-    { observeRuns: observeRunChanges, observePrs: onPRRawObservation },
-  );
+  engine = new SessionWatchEngine(store, gatewayPorts(runtime), {
+    observeRun,
+    observePrs: onPRRawObservation,
+  });
   const started = engine;
   stopSessionPruning = onSessionLinksSaved((record) => {
     if (record.state === 'closed')
       void started
         .pruneSession(record.executionNodeId, record.sessionId, record.ownerPrincipalId)
         .catch((error: unknown) => {
-          // The next close observation or restart prunes again; watches never outlive that.
+          // Startup reconciliation prunes again from the recorded close; watches never outlive it.
           console.warn(`[session-watches] prune failed for ${record.sessionId}:`, error);
         });
   });
@@ -150,7 +165,10 @@ async function createWatch(
   if (spec.kind === 'pr' && !access.canCall(Methods.PR_STATUS))
     throw new GatewayMethodError('AUTH_FORBIDDEN', 'PR watches need PR read access');
   await assertWatchableSession(owner, input.executionNodeId, input.sessionId);
-  return requireEngine().create(owner, input);
+  return requireEngine().create(owner, input, {
+    principalId: principal.id,
+    generation: principal.generation ?? 0,
+  });
 }
 
 export async function nativeSessionWatchRoute(
