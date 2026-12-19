@@ -16,6 +16,7 @@ import {
 import { GatewayMethodError } from '../core/method-error.js';
 import { authorizeNativeCaller, nativeSessionRoute } from '../methods/native-session.js';
 import { publishNativeSessionChange } from '../resources/native-session-changes.js';
+import { noteNativeSessionAnalytics } from '../runs/analytics-session.js';
 import { nativeRouteOwner } from '../security/native-standalone.js';
 
 import {
@@ -173,5 +174,10 @@ export async function nativeSessionLinksRoute(
   }
   const renamed = (result as { session?: NativeSessionInfo }).session;
   if (method === Methods.NATIVE_SESSION_RENAME && renamed) noteSessionTitle(renamed);
-  return decorateNativeResult(result);
+  const decorated = decorateNativeResult(result);
+  if (method === Methods.NATIVE_SESSION_CLOSE) {
+    const closed = (decorated as { session?: NativeSessionInfo }).session;
+    if (closed) noteNativeSessionAnalytics(async () => closed, 'chat');
+  }
+  return decorated;
 }

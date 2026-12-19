@@ -1,0 +1,3 @@
+- Capture deduplicated usage, billed spend and API-equivalent value on analytics records, with billing resolved from declarative `RunnerDefinition.billing` metadata.
+- Record native chat and Co-Pilot sessions in the analytics sink when they close or rotate.
+- Serve the cost rollup from `analytics.query`, skip month files before the requested range, and reuse parsed records so a repeat query reads only newly appended bytes.

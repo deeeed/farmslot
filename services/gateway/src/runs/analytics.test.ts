@@ -21,6 +21,8 @@ const {
   emitAnalyticsForTerminalRun,
   aggregateAnalytics,
 } = await import('./analytics.js');
+const { isRunRecord } = await import('./analytics-aggregate.js');
+const runRecords = async () => (await readAllAnalyticsRecords()).records.filter(isRunRecord);
 
 function step(
   name: string,
@@ -223,7 +225,7 @@ test('cancelled run is attributed operator-cancelled', () => {
 
 test('sink append + read round-trips', async () => {
   await appendAnalyticsRecord(buildAnalyticsRecord(makeRun({ id: 'rt-1' })));
-  const { records } = await readAllAnalyticsRecords();
+  const records = await runRecords();
   assert.ok(records.some((r) => r.runId === 'rt-1'));
 });
 
@@ -258,7 +260,7 @@ test('monthly NDJSON retains checklist step durations after task pruning, using 
     { stepNumber: 2, label: 'Inspect', durationMs: 98_000 },
   ]);
   await appendAnalyticsRecord(record);
-  const { records } = await readAllAnalyticsRecords();
+  const records = await runRecords();
   assert.deepEqual(
     records.find((item) => item.runId === run.id)?.checklistSteps,
     record.checklistSteps,
@@ -342,7 +344,7 @@ test('queued override appends after the in-flight failure row', async () => {
   assert.ok(second);
   await first;
   await second;
-  const { records } = await readAllAnalyticsRecords();
+  const records = await runRecords();
   const rows = records.filter((record) => record.runId === 'override-1');
   assert.equal(rows.at(-1)?.status, 'done');
   assert.equal(run.analyticsEmittedAt, doneAt);
@@ -449,7 +451,8 @@ test('readAllAnalyticsRecords skips future-schema records and counts corrupt lin
     '{ not valid json', // corrupt
   ];
   await writeFile(path.join(dir, 'events-2099-01.ndjson'), `${lines.join('\n')}\n`, 'utf-8');
-  const { records, parseFailures } = await readAllAnalyticsRecords();
+  const { records: all, parseFailures } = await readAllAnalyticsRecords();
+  const records = all.filter(isRunRecord);
   assert.ok(records.some((r) => r.runId === 'schema-cur'));
   assert.ok(!records.some((r) => r.runId === 'schema-future')); // newer schema skipped
   assert.ok(parseFailures >= 1); // corrupt line counted, not thrown

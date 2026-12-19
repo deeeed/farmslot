@@ -1,0 +1,3 @@
+- Add analytics record schema v3 cost contracts: `UsageBillingMode`, `AnalyticsUsageTotals`, `AnalyticsUsageSlice`, the `usage` block on `RunAnalyticsRecord`, and `kind: 'session'` records for native chat and Co-Pilot sessions.
+- Extend `analytics.query` additively with `projects`, a gateway-resolved `window`, `bucket`, `billing` and `include`, returning `AnalyticsCostResult` (totals with prior-window deltas, billing-mode series, project/model/seat/role/flow rollups, top runs, failed spend, coverage).
+- Add `analyticsQueryParams` validation, `#analytics` view-state fields (`view`, `range`, `project`, `metric`, `from`, `to`) and CSV/JSON cost export helpers.

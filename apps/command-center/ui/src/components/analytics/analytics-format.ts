@@ -1,0 +1,35 @@
+import type { AnalyticsMetric } from '@farmslot/protocol';
+
+import { formatTokenCount } from '../../utils/review-gate-display.js';
+
+/** Compact USD: `$0.0042`, `$12.40`, `$1.6k`. */
+export function formatUsd(value: number): string {
+  if (!Number.isFinite(value) || value === 0) return '$0';
+  const abs = Math.abs(value);
+  if (abs >= 10_000) return `$${(value / 1000).toFixed(0)}k`;
+  if (abs >= 1_000) return `$${(value / 1000).toFixed(1)}k`;
+  if (abs >= 1) return `$${value.toFixed(2)}`;
+  return `$${value.toFixed(abs >= 0.01 ? 2 : 4)}`;
+}
+
+export function formatTokens(value: number): string {
+  return value >= 1_000_000_000
+    ? `${(value / 1_000_000_000).toFixed(2)}B`
+    : formatTokenCount(value);
+}
+
+export function formatPct(ratio: number | null): string {
+  return ratio == null ? '—' : `${Math.round(ratio * 100)}%`;
+}
+
+export function formatMetric(value: number, metric: AnalyticsMetric): string {
+  return metric === 'tokens' ? formatTokens(value) : formatUsd(value);
+}
+
+/** Change against the previous window, or null when there is nothing to compare. */
+export function deltaLabel(current: number, previous: number | null | undefined): string | null {
+  if (previous == null) return null;
+  if (previous === 0) return current === 0 ? 'flat vs prev' : 'new vs prev';
+  const pct = Math.round(((current - previous) / previous) * 100);
+  return `${pct > 0 ? '+' : ''}${pct}% vs prev`;
+}

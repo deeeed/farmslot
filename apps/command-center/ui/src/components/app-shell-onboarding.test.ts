@@ -34,7 +34,7 @@ for (const child of [
   './runs/run-compare.js',
   './runs/family-observability.js',
   './intelligence-audit/intelligence-incidents-panel.js',
-  './analytics/analytics-panel.js',
+  './analytics/analytics-shell.js',
   './evals/eval-cockpit.js',
   './finetune/finetune-page.js',
   './device-grid/device-grid.js',

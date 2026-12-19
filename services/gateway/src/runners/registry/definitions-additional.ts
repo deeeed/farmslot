@@ -19,6 +19,7 @@ import {
 import { buildPiAuthCheckCommand, buildPiModelCatalogCommand } from '../runner-observability.js';
 import { runnerSessionUsageProviders } from '../session-usage-provider.js';
 
+import { RUNNER_BILLING } from './billing.js';
 import { blindProviderEnvironment, type RunnerDefinition } from './types.js';
 
 export const PI_RUNNER_DEFINITION: RunnerDefinition = {
@@ -26,6 +27,7 @@ export const PI_RUNNER_DEFINITION: RunnerDefinition = {
   usesObservabilityBundle: true,
   reviewObservabilityDir: (taskDir) => path.posix.join(taskDir, '.observability'),
   id: 'pi',
+  billing: RUNNER_BILLING.pi,
   harnessProfile: {
     id: 'pi-stock',
     runner: 'pi',
@@ -124,6 +126,7 @@ export const OPENCODE_RUNNER_DEFINITION: RunnerDefinition = {
     'XDG_STATE_HOME',
   ],
   id: 'opencode',
+  billing: RUNNER_BILLING.opencode,
   harnessProfile: {
     id: 'opencode-official',
     runner: 'opencode',
@@ -287,6 +290,7 @@ export function buildClaudeAcpDefinition(claude: RunnerDefinition): RunnerDefini
     sessionContinuation: { native: true, terminal: null },
     id: 'claude-acp',
     personalSeat: claude.personalSeat,
+    billing: RUNNER_BILLING['claude-acp'],
     harnessProfile: {
       id: 'claude-acp',
       runner: 'claude-acp',
@@ -321,6 +325,7 @@ export function buildClaudeAcpDefinition(claude: RunnerDefinition): RunnerDefini
 export const ANTIGRAVITY_RUNNER_DEFINITION: RunnerDefinition = {
   id: 'antigravity',
   personalSeat: { vendor: 'antigravity', offered: true },
+  billing: RUNNER_BILLING.antigravity,
   harnessProfile: {
     id: 'antigravity-official',
     runner: 'antigravity',

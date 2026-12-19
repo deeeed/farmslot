@@ -28,7 +28,7 @@ interface Coverage {
   pending: number;
 }
 
-interface CostSession {
+export interface CostSession {
   receipt: RunnerSessionUsage;
   phases: Set<Phase>;
   contexts: Set<string>;
@@ -243,7 +243,10 @@ export function runCostReceipts(run: CostRun): readonly RunnerSessionUsage[] {
   return rows;
 }
 
-function sharedAcrossRuns(row: RunnerSessionUsage, priorSessions?: ReadonlySet<string>): boolean {
+export function sharedAcrossRuns(
+  row: RunnerSessionUsage,
+  priorSessions?: ReadonlySet<string>,
+): boolean {
   return (
     row.scope !== 'run-delta' &&
     !!row.runnerSessionId &&
@@ -256,7 +259,9 @@ const sessionCache = new WeakMap<
   Map<string | number, CostSession>
 >();
 
-function costSessions(rows: readonly RunnerSessionUsage[]): Map<string | number, CostSession> {
+export function costSessions(
+  rows: readonly RunnerSessionUsage[],
+): Map<string | number, CostSession> {
   const cached = sessionCache.get(rows);
   if (cached) return cached;
   const sessions = new Map<string | number, CostSession>();

@@ -1,9 +1,10 @@
 import type { Command } from 'commander';
 
-import type {
-  AnalyticsBackfillResult,
-  AnalyticsQueryParams,
-  AnalyticsQueryResult,
+import {
+  ANALYTICS_WINDOWS,
+  type AnalyticsBackfillResult,
+  type AnalyticsQueryParams,
+  type AnalyticsQueryResult,
 } from '@farmslot/protocol';
 
 import { resolveContext } from '../context.js';
@@ -37,6 +38,17 @@ function formatQuery(r: AnalyticsQueryResult): string {
   lines.push(`review loops: ${JSON.stringify(r.reviewLoops.distribution)}`);
   lines.push(`ci results: ${JSON.stringify(r.ci.resultBreakdown)}`);
   lines.push(`nudges: avg=${r.nudges.avg} zeroRate=${r.nudges.zeroRate}`);
+  if (r.cost) {
+    const t = r.cost.totals;
+    lines.push('');
+    lines.push(
+      `cost: billed=$${t.billedUsd.toFixed(2)} value=$${t.valueUsd.toFixed(2)} tokens=${t.totalTokens} unpriced=${t.unpricedReceipts}/${t.receipts} runs=${r.cost.runs} sessions=${r.cost.sessions}`,
+    );
+    for (const p of r.cost.byProject.slice(0, 10))
+      lines.push(
+        `  ${p.project.padEnd(24)} value=$${p.valueUsd.toFixed(2)} billed=$${p.billedUsd.toFixed(2)}`,
+      );
+  }
   return lines.join('\n');
 }
 
@@ -45,19 +57,26 @@ export function registerAnalyticsCommand(program: Command): void {
 
   analytics
     .command('backfill')
-    .description('Seed the analytics sink from current terminal runs (one-time, idempotent)')
-    .action(async (_: unknown, cmd: Command) => {
+    .description('Seed the analytics sink from current terminal runs (idempotent)')
+    .option('--enrich', 'Rewrite older-schema records for runs still in the store (adds cost)')
+    .action(async (opts: { enrich?: boolean }, cmd: Command) => {
       const { client, output } = resolveContext(cmd);
       try {
         const result = await withProgress(
           'Backfilling analytics',
-          () => client.call<AnalyticsBackfillResult>('analytics.backfill'),
+          () =>
+            client.call<AnalyticsBackfillResult>(
+              'analytics.backfill',
+              opts.enrich ? { enrich: true } : {},
+            ),
           !isMachineMode(output),
         );
         if (output.json) output.writeJson(result);
         else
           output.write(
-            `scanned=${result.scanned} written=${result.written} skipped=${result.skipped}`,
+            `scanned=${result.scanned} written=${result.written} skipped=${result.skipped}${
+              result.enriched !== undefined ? ` enriched=${result.enriched}` : ''
+            }`,
           );
       } catch (err) {
         output.error(err instanceof Error ? err.message : String(err));
@@ -75,16 +94,26 @@ export function registerAnalyticsCommand(program: Command): void {
     .option('--model <name>')
     .option('--since <iso>', 'Lower bound on record timestamp (inclusive)')
     .option('--until <iso>', 'Upper bound on record timestamp (exclusive)')
-    .action(async (opts: Record<string, string | undefined>, cmd: Command) => {
+    .option('--window <window>', 'Relative window resolved by the gateway: 24h, 7d or 30d')
+    .option('--cost', 'Include the cost and usage rollup')
+    .action(async (opts: Record<string, string | boolean | undefined>, cmd: Command) => {
       const { client, output } = resolveContext(cmd);
+      const text = (key: string) => (typeof opts[key] === 'string' ? opts[key] : undefined);
+      const window = ANALYTICS_WINDOWS.find((w) => w === opts.window);
+      if (opts.window !== undefined && !window) {
+        output.error('--window must be one of 24h, 7d, 30d');
+        process.exit(1);
+      }
       const params: AnalyticsQueryParams = {
-        ...(opts.project ? { project: opts.project } : {}),
-        ...(opts.host ? { host: opts.host } : {}),
-        ...(opts.flow ? { flowType: opts.flow as AnalyticsQueryParams['flowType'] } : {}),
-        ...(opts.runner ? { runner: opts.runner } : {}),
-        ...(opts.model ? { model: opts.model } : {}),
-        ...(opts.since ? { since: opts.since } : {}),
-        ...(opts.until ? { until: opts.until } : {}),
+        ...(text('project') ? { project: text('project') } : {}),
+        ...(text('host') ? { host: text('host') } : {}),
+        ...(text('flow') ? { flowType: text('flow') as AnalyticsQueryParams['flowType'] } : {}),
+        ...(text('runner') ? { runner: text('runner') } : {}),
+        ...(text('model') ? { model: text('model') } : {}),
+        ...(text('since') ? { since: text('since') } : {}),
+        ...(text('until') ? { until: text('until') } : {}),
+        ...(window ? { window } : {}),
+        ...(opts.cost ? { include: ['ops', 'cost'] } : {}),
       };
       try {
         const result = await withProgress(

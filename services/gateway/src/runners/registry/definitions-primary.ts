@@ -18,6 +18,7 @@ import {
 } from '../model-catalog.js';
 import { runnerSessionUsageProviders } from '../session-usage-provider.js';
 
+import { RUNNER_BILLING } from './billing.js';
 import {
   CLAUDE_CLOUD_RESUME_ENVIRONMENT,
   CLAUDE_MODEL_PREFIXES,
@@ -38,6 +39,7 @@ export const CLAUDE_RUNNER_DEFINITION: RunnerDefinition = {
   supportsInitialPromptArg: true,
   id: 'claude',
   personalSeat: { vendor: 'claude', offered: true },
+  billing: RUNNER_BILLING.claude,
   harnessProfile: {
     id: 'claude-official',
     runner: 'claude',
@@ -121,6 +123,7 @@ export const CODEX_RUNNER_DEFINITION: RunnerDefinition = {
   usesObservabilityBundle: true,
   id: 'codex',
   personalSeat: { vendor: 'codex', offered: true },
+  billing: RUNNER_BILLING.codex,
   harnessProfile: {
     id: 'codex-official',
     runner: 'codex',
@@ -205,6 +208,7 @@ export const CURSOR_RUNNER_DEFINITION: RunnerDefinition = {
   usesObservabilityBundle: true,
   id: 'cursor',
   personalSeat: { vendor: 'cursor', offered: true },
+  billing: RUNNER_BILLING.cursor,
   harnessProfile: {
     id: 'cursor-official',
     runner: 'cursor',
@@ -290,6 +294,7 @@ export const GROK_RUNNER_DEFINITION: RunnerDefinition = {
   usesObservabilityBundle: true,
   id: 'grok',
   personalSeat: { vendor: 'grok', offered: false },
+  billing: RUNNER_BILLING.grok,
   harnessProfile: {
     id: 'grok-official',
     runner: 'grok',

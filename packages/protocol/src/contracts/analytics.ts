@@ -1,5 +1,14 @@
 import type { WorkerSignalChecklistStepDuration } from '../transport/signal.js';
 
+import type {
+  AnalyticsBucket,
+  AnalyticsCostResult,
+  AnalyticsInclude,
+  AnalyticsRecordUsage,
+  AnalyticsWindow,
+  SessionAnalyticsRecord,
+  UsageBillingMode,
+} from './analytics-cost.js';
 import type { FlowType, RunLane, RunMetrics, RunStatus } from './runs.js';
 
 // ─── Pipeline-ops analytics ───
@@ -8,13 +17,12 @@ import type { FlowType, RunLane, RunMetrics, RunStatus } from './runs.js';
 // from the prunable run-history store. Holds distilled metrics only — never
 // transcripts or large step outputs. See docs/plans/pipeline-ops-analytics-goal.md.
 //
-// Token counts ARE captured (extraction became reliable via the gate-summary
-// projection). Dollar cost stays absent on purpose — pricing varies by
-// enterprise/subscription account and must be overridable per project, not a
-// hardcoded table; it is deferred to a later cost lane.
+// Schema v3 adds `usage`: deduplicated session receipts with billing mode, priced value and
+// billed spend (see analytics-cost.ts). Native chat and Co-Pilot sessions emit a separate
+// `kind: 'session'` record with the same usage block.
 
-/** Bumped when the on-disk record shape changes in a non-additive way. */
-export const ANALYTICS_RECORD_SCHEMA_VERSION = 2;
+/** Bumped when the on-disk record shape changes. */
+export const ANALYTICS_RECORD_SCHEMA_VERSION = 3;
 
 /**
  * Normalized cause for a non-`done` terminal run. `operator-cancelled` describes a cancelled
@@ -72,6 +80,8 @@ export interface AnalyticsStepRecord {
 /** One emitted record per terminal run. */
 export interface RunAnalyticsRecord {
   schemaVersion: number;
+  /** Absent on records written before session records existed. */
+  kind?: 'run';
   /** Terminal-transition timestamp (when the record was emitted). */
   ts: string;
   runId: string;
@@ -124,14 +134,23 @@ export interface RunAnalyticsRecord {
   tokensByModel?: Record<string, number>;
   /** Compact template identity for grouping; null when no provenance was captured. */
   templateKey: string | null;
+  /** Deduplicated usage and cost (schema v3). Absent on older records. */
+  usage?: AnalyticsRecordUsage;
+  /** Run title at emit time, for the cost view's top-runs list. */
+  title?: string | null;
   /** True when produced by the one-time backfill rather than a live terminal transition. */
   backfilled?: boolean;
 }
+
+/** Any line in the analytics sink. */
+export type AnalyticsRecord = RunAnalyticsRecord | SessionAnalyticsRecord;
 
 // ─── Query / aggregation ───
 
 export interface AnalyticsQueryParams {
   project?: string;
+  /** Multi-project filter; combined with `project` when both are given. */
+  projects?: string[];
   host?: string;
   flowType?: FlowType;
   runner?: string;
@@ -141,6 +160,14 @@ export interface AnalyticsQueryParams {
   since?: string;
   /** ISO upper bound on record ts (exclusive). */
   until?: string;
+  /** Relative window resolved by the gateway at query time; overrides `since`/`until`. */
+  window?: AnalyticsWindow;
+  /** Cost series bucket; defaults to `hour` for ranges up to 48h, else `day`. */
+  bucket?: AnalyticsBucket;
+  /** Keep only usage billed this way (cost view). */
+  billing?: UsageBillingMode[];
+  /** Sections to compute; defaults to `['ops']`. */
+  include?: AnalyticsInclude[];
 }
 
 export interface DurationStats {
@@ -210,10 +237,20 @@ export interface AnalyticsQueryResult {
   ci: CiStats;
   nudges: NudgeStats;
   dimensions: AnalyticsDimensions;
+  /** Sections computed for this result; ops fields are empty when `ops` is absent. */
+  included?: AnalyticsInclude[];
+  cost?: AnalyticsCostResult;
+}
+
+export interface AnalyticsBackfillParams {
+  /** Rewrite the latest record for runs still in the store so they pick up new fields. */
+  enrich?: boolean;
 }
 
 export interface AnalyticsBackfillResult {
   scanned: number;
   written: number;
   skipped: number;
+  /** Records appended by `enrich` for runs that already had one. */
+  enriched?: number;
 }

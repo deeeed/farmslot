@@ -112,7 +112,7 @@ export const shellLazyPanels = createLazyViewRegistry<ShellLazyPanelKey>({
   analytics: {
     label: 'Analytics',
     tagName: 'analytics-panel',
-    load: () => import('../analytics/analytics-panel.js'),
+    load: () => import('../analytics/analytics-shell.js'),
   },
   evals: {
     label: 'Evals',
