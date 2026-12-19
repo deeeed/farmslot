@@ -82,9 +82,12 @@ test('closing a session whose runner already failed closes it for good, with its
   );
 });
 
-test('a runner that fails while it is being closed ends closed', async (t) => {
+test('a close whose own shutdown fails leaves the session failed for a second close to end', async (t) => {
   const f = sessions(t, { close: (emit) => emit(failedExit) });
   const { id } = await f.create();
+  await f.manager.close('owner', id);
+  const failed = f.manager.inspect('owner', id);
+  assert.deepEqual([failed.state, failed.closedAt], ['failed', undefined]);
   await f.manager.close('owner', id);
   const session = f.manager.inspect('owner', id);
   assert.equal(session.state, 'closed');
@@ -92,45 +95,63 @@ test('a runner that fails while it is being closed ends closed', async (t) => {
   assert.equal(session.error, 'runner died');
 });
 
-for (const first of ['close', 'runner'] as const)
-  test(`closing a session whose start fails ends it closed when the ${first} ends it first`, async (t) => {
-    let spawned = false;
-    let release!: () => void;
-    const afterClose = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    // A failed start asks the runner's account whether it is signed out; hold that past the close.
-    t.mock.method(nativeRunnerDefinitions.codex.account, 'observe', async () => {
-      await afterClose;
-      throw new Error('no account to observe');
-    });
-    const f = sessions(t, {
-      start: (options, emit) =>
-        new Promise((_resolve, reject) => {
-          spawned = true;
-          const fail = () => {
-            emit(failedExit);
-            reject(new Error('start failed'));
-          };
-          if (first === 'runner') fail();
-          else options.signal?.addEventListener('abort', fail);
-        }),
-    });
-    const creating = assert.rejects(f.create(), /start failed/);
-    await until(() => spawned);
-    const [{ id, state }] = f.manager.list('owner');
-    assert.equal(state, first === 'runner' ? 'failed' : 'starting');
-    await f.manager.close('owner', id);
-    const { closedAt } = f.manager.inspect('owner', id);
-    // The start's own failure handling finishes after the close and must not undo it.
-    release();
-    await creating;
-    const session = f.manager.inspect('owner', id);
-    assert.equal(session.state, 'closed');
-    assert.ok(session.closedAt);
-    assert.equal(session.closedAt, closedAt);
-    assert.equal(session.error, 'start failed');
+test('closing a session that is still starting does not wait for its account', async (t) => {
+  let spawned = false;
+  const observe = t.mock.method(nativeRunnerDefinitions.codex.account, 'observe', async () =>
+    assert.fail('a start aborted by its close asked for the account'),
+  );
+  const f = sessions(t, {
+    start: (options, emit) =>
+      new Promise((_resolve, reject) => {
+        spawned = true;
+        options.signal?.addEventListener('abort', () => {
+          emit(failedExit);
+          reject(new Error('start aborted'));
+        });
+      }),
   });
+  const creating = assert.rejects(f.create(), /start aborted/);
+  await until(() => spawned);
+  const [{ id }] = f.manager.list('owner');
+  await Promise.all([creating, f.manager.close('owner', id)]);
+  assert.equal(observe.mock.callCount(), 0);
+  assert.equal(f.manager.inspect('owner', id).state, 'failed');
+  await f.manager.close('owner', id);
+  assert.equal(f.manager.inspect('owner', id).state, 'closed');
+});
+
+test('a start still reporting its failure does not undo the close of its session', async (t) => {
+  let release!: () => void;
+  const afterClose = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let asked = false;
+  // A failed start asks the runner's account whether it is signed out; hold that past the close.
+  t.mock.method(nativeRunnerDefinitions.codex.account, 'observe', async () => {
+    asked = true;
+    await afterClose;
+    throw new Error('no account to observe');
+  });
+  const f = sessions(t, {
+    start: async (_options, emit) => {
+      emit(failedExit);
+      throw new Error('start failed');
+    },
+  });
+  const creating = assert.rejects(f.create(), /start failed/);
+  await until(() => asked);
+  const [{ id, state }] = f.manager.list('owner');
+  assert.equal(state, 'failed');
+  await f.manager.close('owner', id);
+  const { closedAt } = f.manager.inspect('owner', id);
+  release();
+  await creating;
+  const session = f.manager.inspect('owner', id);
+  assert.equal(session.state, 'closed');
+  assert.ok(session.closedAt);
+  assert.equal(session.closedAt, closedAt);
+  assert.equal(session.error, 'start failed');
+});
 
 for (const outcome of ['succeeds', 'fails'] as const)
   test(`a close whose checkpoint removal ${outcome} late leaves a session resumed meanwhile to its new run`, async (t) => {

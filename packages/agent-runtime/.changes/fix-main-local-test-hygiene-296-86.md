@@ -1,1 +1,2 @@
-- Closing a native session whose runner failed, before or during the close, now always ends it as `closed` and records when in `closedAt`; its error stays on record.
+- Closing a failed native session records when in `closedAt`, and a late start failure or a concurrent resume no longer undoes or overwrites the close.
+- Closing a native session that is still starting no longer waits up to 30 seconds for its account check.

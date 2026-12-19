@@ -138,8 +138,8 @@ export interface SessionRecord {
   adapter?: NativeAdapterSession;
   startup?: Promise<NativeAdapterSession>;
   startupAbort?: AbortController;
-  /** Set by a close, so a start that fails later does not turn the closed session `failed`. */
-  closeRequested?: boolean;
+  /** Closed after it had ended, so a start still reporting its failure does not undo that. */
+  closedAfterEnd?: boolean;
   /** True when the last persisted record was stopped cleanly with its host. */
   gracefulHostStop?: boolean;
   /** An uncertain initial journal write cannot become a successful retry in this host. */

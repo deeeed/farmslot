@@ -35,16 +35,14 @@ function assertIdleForClose(record: SessionRecord): void {
 }
 
 /**
- * The session's runner has stopped, so closing it ends it, also when the runner failed before or
- * during the close. Its error and its failed `session.closed` event stay on record. Once it is
- * `closed` it can be resumed under the same ID, so nothing but its checkpoints is left to a wait.
+ * Releases what a session whose runner has stopped still holds. Once it has ended it can be resumed
+ * under the same ID, so nothing but its checkpoints is left to a wait.
  */
 async function finishClose(state: ManagerState, record: SessionRecord): Promise<void> {
-  if (isEndedState(record.info.state)) markClosed(record.info);
   cancelQueuedCommands(state, record);
   const appendEvent = (target: SessionRecord, event: Parameters<typeof appendSessionEvent>[2]) =>
     appendSessionEvent(state, target, event);
-  if (record.info.state !== 'closed') appendEvent(record, { type: 'session.closed' });
+  if (!isEndedState(record.info.state)) appendEvent(record, { type: 'session.closed' });
   try {
     state.attachments.cleanupSession(record.info.id);
   } finally {
@@ -64,11 +62,13 @@ export async function closeSession(
   if (isEndedState(record.info.state)) {
     if (record.info.processPid && !record.info.processStopped)
       throw new Error('Native process cleanup is unconfirmed; close outcome is unknown');
-    record.closeRequested = true;
+    // Closing a stopped failed session ends it. Its error and its failed `session.closed` event stay
+    // on record. A close whose own shutdown fails leaves it `failed`, for a second close to end.
+    record.closedAfterEnd = true;
+    markClosed(record.info);
     return finishClose(state, record);
   }
   if (options?.ifIdle) assertIdleForClose(record);
-  record.closeRequested = true;
   record.info.state = 'closing';
   persistRecord(state, record);
   // The last turn's changes are reported before the session closes.
