@@ -306,8 +306,11 @@ export async function deliverLocalCommand(
   command: LocalCommand,
   delivery?: 'steer',
 ): Promise<NativeSessionSendResult | undefined> {
-  host.error = '';
   const revision = host.revision;
+  // A first message can finish uploading after the reader opened another conversation.
+  const shown =
+    host.selectedId === command.sessionId && host.selectedNodeId === command.executionNodeId;
+  if (shown) host.error = '';
   try {
     return await host.api.request<NativeSessionSendResult>(Methods.NATIVE_SESSION_SEND, {
       sessionId: command.sessionId,
@@ -321,7 +324,7 @@ export async function deliverLocalCommand(
       ...(host.worker ? { worker: host.workerControl } : {}),
     });
   } catch (error) {
-    if (revision === host.revision) {
+    if (shown && revision === host.revision) {
       host.error = `${(error as Error).message}. Delivery is unconfirmed; this message will not be resent.`;
     }
     return undefined;

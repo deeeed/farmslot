@@ -3,3 +3,4 @@
 - Chat: pasted, dropped, and attached files stay in the composer when you switch sessions or leave the chat and come back. An upload still in progress finishes in the background.
 - Gateway Doctor: sections now run at the same time, so one slow check no longer leaves the rest pending.
 - Gateway Doctor: checks stack on phones, so details use the full width.
+- Chat: a first message whose image is still uploading no longer clears a new prompt you type meanwhile, or reports its send failure in another chat.

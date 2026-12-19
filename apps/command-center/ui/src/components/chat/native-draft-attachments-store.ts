@@ -11,6 +11,7 @@ const boundHosts = new Set<DraftAttachmentsHost>();
 
 export interface DraftAttachmentsHost {
   selectedId: string;
+  draft: string;
   draftAttachments: DraftNativeAttachment[];
   newSessionAttachments: DraftNativeAttachment[];
   sentAttachmentPreviews?: Map<string, string>;
@@ -81,6 +82,13 @@ export function putDraftAttachments(key: string, added: readonly DraftNativeAtta
     ...items.filter((item) => !ids.has(item.attachmentId)),
     ...added,
   ]);
+}
+
+/** Shows text returned with its attachments in any other view of them that has no text yet. */
+export function showRecoveredDraft(key: string, text: string): void {
+  for (const host of boundHosts) {
+    if (draftAttachmentsKey(host, false) === key && !host.draft) host.draft = text;
+  }
 }
 
 /** Takes attachments out of the composer without revoking previews: the caller now owns them. */

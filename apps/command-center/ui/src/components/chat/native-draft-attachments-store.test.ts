@@ -40,7 +40,7 @@ Object.assign(globalThis, { document: new EventTarget() });
 
 const { addDraftFiles, removeDraftAttachment } =
   await import('./native-session-view/native-session-view-card-attachment-effects.js');
-const { sendNativeMessage } =
+const { deliverLocalCommand, sendNativeMessage } =
   await import('./native-session-view/native-session-view-composer-effects.js');
 const { createNativeSession } =
   await import('./native-session-view/native-session-view-session-effects.js');
@@ -314,6 +314,59 @@ test('a first upload that fails after the reader moved on goes back to its own s
   assert.equal(host.draftAttachments[0]?.status, 'error');
   assert.deepEqual(host.newSessionAttachments, []);
   assert.ok(live(pending));
+});
+
+test('a first message that settles late leaves a newly typed one alone', async () => {
+  for (const outcome of ['finish', 'reject'] as const) {
+    const target = view('');
+    const { host } = target;
+    addDraftFiles(host, [png('first.png')], true);
+    const created = { id: `late-${outcome}`, executionNodeId: 'local', generation: 'gen-1' };
+    const create = createNativeSessionWith(target, created, 'first');
+    stored.set('farm:new-prompt', 'first');
+    await settle();
+    open(host, '');
+    host.prompt = 'second';
+    stored.set('farm:new-prompt', 'second');
+    if (outcome === 'finish') target.uploads[0]!.finish();
+    else target.uploads[0]!.reject(new Error('connection lost'));
+    await create;
+    assert.equal(host.prompt, 'second', outcome);
+    assert.equal(stored.get('farm:new-prompt'), 'second', outcome);
+    unbindDraftAttachments(host);
+  }
+});
+
+test('a first message that fails to send after leaving reports nothing in the open chat', async () => {
+  const target = view('');
+  const { host } = target;
+  host.deliver = (command) => deliverLocalCommand(host, command);
+  target.fail.add(Methods.NATIVE_SESSION_SEND);
+  addDraftFiles(host, [png('first.png')], true);
+  const created = { id: 'send-late', executionNodeId: 'local', generation: 'gen-1' };
+  const create = createNativeSessionWith(target, created, 'hello');
+  await settle();
+  open(host, 'elsewhere');
+  host.error = 'its own error';
+  target.uploads[0]!.finish();
+  await create;
+  assert.ok(target.calls.includes(Methods.NATIVE_SESSION_SEND));
+  assert.equal(host.error, 'its own error');
+  assert.ok(stored.get('farm:command:send-late'), 'the send is still tracked for its own chat');
+});
+
+test('a late first-upload failure returns its text to a view opened meanwhile', async () => {
+  const target = view('');
+  addDraftFiles(target.host, [png('first.png')], true);
+  const created = { id: 'remounted', executionNodeId: 'local', generation: 'gen-1' };
+  const create = createNativeSessionWith(target, created, 'describe this');
+  await settle();
+  unbindDraftAttachments(target.host);
+  const reopened = view('remounted').host;
+  target.uploads[0]!.reject(new Error('connection lost'));
+  await create;
+  assert.equal(reopened.draftAttachments[0]?.status, 'error');
+  assert.equal(reopened.draft, 'describe this');
 });
 
 test('closing a held session from its dialog drops its draft even after switching away', async () => {
