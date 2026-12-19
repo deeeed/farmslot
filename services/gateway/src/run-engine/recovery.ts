@@ -1520,24 +1520,20 @@ export function startOrphanReconciler(deps: RunRecoveryCollaborators): () => voi
     });
   };
   const unsubscribe = onNodeConnected(reconcile);
-  // Not on node connect: a flapping node must stay present for whole intervals first.
   const { absentExecutionNode } = deps;
-  const retryReleasedCheckouts = () => {
-    // Without a node presence check the retry cannot tell a flapping node from a present one.
+  const returnSlots = () => {
+    // Without a node presence check these passes cannot tell a flapping node from a present one.
     if (!absentExecutionNode) return;
-    import('../run-lifecycle/released-checkout-retry.js')
-      .then(async (retry) =>
-        retry.retryReleasedCheckoutIdleReturns(
-          await retry.defaultReleasedCheckoutRetryDeps(absentExecutionNode),
-        ),
-      )
+    import('../run-lifecycle/slot-return-passes.js')
+      .then((passes) => passes.runSlotReturnPasses(absentExecutionNode))
       .catch((err) => {
-        console.error(`[run-engine] released checkout retry error: ${(err as Error).message}`);
+        console.error(`[run-engine] slot return pass error: ${(err as Error).message}`);
       });
   };
   const timer = setInterval(() => {
     reconcile();
-    retryReleasedCheckouts();
+    // Not on node connect: a flapping node must stay present for whole intervals first.
+    returnSlots();
   }, RECONCILE_INTERVAL_MS);
   timer.unref();
   return () => {

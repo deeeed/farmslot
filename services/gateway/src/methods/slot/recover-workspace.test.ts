@@ -151,6 +151,8 @@ mock.module('../../core/index.js', {
           ? { exitCode: 1, stdout: '', stderr: 'support cleanup refused' }
           : { exitCode: 0, stdout: JSON.stringify({ removed: ['CLAUDE.local.md'] }), stderr: '' };
       }
+      if (command.includes('FARMSLOT_SUBMODULE_POINTERS'))
+        return { exitCode: 0, stdout: '[]', stderr: '' };
       if (command.includes(' fetch --no-tags ')) {
         gitOrder.push('fetch');
         return { exitCode: fetchExitCode, stdout: '', stderr: '' };
