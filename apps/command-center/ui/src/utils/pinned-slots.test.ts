@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
 
 import {
+  copilotSidebarPinIndex,
   defaultNativeSessionPinLabel,
   isCopilotNativePin,
   isSlotPinned,
@@ -9,12 +10,18 @@ import {
   listPinnedNativeSessions,
   listPinnedSlots,
   listPinnedWorkspaces,
+  pinnedWorkspaceKey,
+} from './pinned-slots.js';
+import {
+  isCopilotSidebarPinned,
   pinSlot,
+  reorderPinnedWorkspaces,
+  setCopilotSidebarPinned,
   setPinnedSlotLabel,
   togglePinnedWorkspace,
   unpinSlot,
   unpinWorkspace,
-} from './pinned-slots.js';
+} from './pinned-slots-edit.js';
 
 const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
 const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
@@ -232,4 +239,108 @@ test('isCopilotNativePin matches Co-Pilot session identity, never a chat merely 
     isCopilotNativePin({ ...base, slotId: 'slot-1', label: 'Co-Pilot' }, copilot),
     false,
   );
+});
+
+const stored = () => JSON.parse(values.get('farmslot:pinned-slots:v1') ?? '[]') as object[];
+const storedKeys = () => stored().map((pin) => pinnedWorkspaceKey(pin as never));
+
+test('Co-Pilot defaults to pinned first, unpins and re-pins to the top with persistence', () => {
+  pinSlot('slot-a');
+  assert.equal(isCopilotSidebarPinned(), true);
+  assert.equal(copilotSidebarPinIndex(), 0);
+  events.length = 0;
+
+  setCopilotSidebarPinned(false);
+  assert.equal(isCopilotSidebarPinned(), false);
+  assert.equal(copilotSidebarPinIndex(), null);
+  assert.equal(events.length, 1);
+  // The Co-Pilot entry is placement state, never a workspace pin for other callers.
+  assert.deepEqual(
+    listPinnedWorkspaces().map((pin) => pinnedWorkspaceKey(pin)),
+    ['slot:slot-a'],
+  );
+  setCopilotSidebarPinned(false);
+  assert.equal(events.length, 1, 'no-op writes nothing');
+
+  // Unpinned state survives other pin edits.
+  togglePinnedWorkspace({ runId: 'run-b' });
+  unpinSlot('slot-a');
+  assert.equal(isCopilotSidebarPinned(), false);
+
+  setCopilotSidebarPinned(true);
+  assert.equal(copilotSidebarPinIndex(), 0);
+  assert.deepEqual(storedKeys(), ['copilot', 'run:run-b']);
+});
+
+test('reorder moves a visible subset of mixed pins and keeps other scopes in their slots', () => {
+  const alice = 'gw-a|alice';
+  pinSlot('slot-a');
+  togglePinnedWorkspace({ nativeSessionId: 's-bob', executionNodeId: 'n', workspaceScope: 'b' });
+  togglePinnedWorkspace({ runId: 'run-b' });
+  togglePinnedWorkspace({ nativeSessionId: 's-al', executionNodeId: 'n', workspaceScope: alice });
+  const native = `native:n:s-al:${alice}`;
+  const bob = 'native:n:s-bob:b';
+  assert.deepEqual(
+    listPinnedWorkspaces(alice).map((pin) => pinnedWorkspaceKey(pin)),
+    ['slot:slot-a', 'run:run-b', native],
+  );
+  events.length = 0;
+
+  const aliceKeys = ['copilot', 'slot:slot-a', 'run:run-b', native];
+  // Alice moves Co-Pilot to the bottom, then drags her session to the top.
+  reorderPinnedWorkspaces(aliceKeys, () => ['slot:slot-a', 'run:run-b', native, 'copilot']);
+  reorderPinnedWorkspaces(aliceKeys, (current) => {
+    assert.deepEqual(current, ['slot:slot-a', 'run:run-b', native, 'copilot']);
+    return [native, ...current.filter((key) => key !== native)];
+  });
+  assert.equal(events.length, 2);
+  assert.deepEqual(storedKeys(), [native, 'slot:slot-a', bob, 'run:run-b', 'copilot']);
+  assert.equal(copilotSidebarPinIndex(alice), 3);
+  // Bob's view is unchanged apart from Alice's pins swapping around his.
+  assert.deepEqual(
+    listPinnedWorkspaces('b').map((pin) => pinnedWorkspaceKey(pin)),
+    ['slot:slot-a', bob, 'run:run-b'],
+  );
+  assert.equal(copilotSidebarPinIndex('b'), 3);
+
+  // Another tab's saved order is the base: a stale render moving one pin keeps that order.
+  reorderPinnedWorkspaces(['slot:slot-a', 'run:run-b'], (current) => {
+    assert.deepEqual(current, ['slot:slot-a', 'run:run-b']);
+    return ['run:run-b', 'slot:slot-a'];
+  });
+  assert.deepEqual(storedKeys(), [native, 'run:run-b', bob, 'slot:slot-a', 'copilot']);
+
+  // Orders naming unknown or duplicate pins, or no change, write nothing.
+  events.length = 0;
+  reorderPinnedWorkspaces(['slot:gone', native], () => ['slot:gone', native]);
+  reorderPinnedWorkspaces(aliceKeys, () => [native, native, 'slot:slot-a', 'run:run-b']);
+  reorderPinnedWorkspaces(aliceKeys, () => null);
+  assert.equal(events.length, 0);
+  assert.equal(stored().length, 5);
+});
+
+test('corrupt or invalid pin storage falls back to defaults, and duplicate Co-Pilot entries collapse', () => {
+  values.set('farmslot:pinned-slots:v1', '{not json');
+  assert.equal(isCopilotSidebarPinned(), true);
+  assert.deepEqual(listPinnedWorkspaces(), []);
+  assert.equal(values.get('farmslot:pinned-slots:v1'), '[]');
+
+  const base = { createdAt: 'x', updatedAt: 'x' };
+  values.set(
+    'farmslot:pinned-slots:v1',
+    JSON.stringify([
+      { ...base, slotId: 'slot-a' },
+      { ...base, copilot: true, pinned: false },
+      { ...base, copilot: true, pinned: true },
+      { ...base, copilot: 'yes', pinned: true },
+      { ...base, copilot: true, pinned: true, slotId: 'mixed' },
+    ]),
+  );
+  assert.equal(isCopilotSidebarPinned(), false);
+  assert.deepEqual(
+    listPinnedWorkspaces().map((pin) => pinnedWorkspaceKey(pin)),
+    ['slot:slot-a'],
+  );
+  reorderPinnedWorkspaces(['slot:slot-a'], (current) => current);
+  assert.deepEqual(storedKeys(), ['slot:slot-a', 'copilot']);
 });

@@ -47,7 +47,7 @@ import '../workspace/recipe-runner-controls.js';
 import { gateway } from '../../gateway-client.js';
 import { getEditorDrafts, subscribeResourceCache } from '../../resource-cache.js';
 import { colors, lifecycleColor } from '../../styles/theme-tokens.js';
-import { setPinnedSlotLabel } from '../../utils/pinned-slots.js';
+import { setPinnedSlotLabel } from '../../utils/pinned-slots-edit.js';
 import { progressReadNotice } from '../../utils/progress-read-status.js';
 import {
   currentRecoveryEpoch,

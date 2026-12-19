@@ -115,6 +115,8 @@ export interface AppShellHost {
   nativeSessionParam: string;
   nativeNodeParam: string;
   pinnedSlots: PinnedWorkspacePreference[];
+  /** Co-Pilot's stored position among `pinnedSlots`; null when unpinned from the sidebar. */
+  copilotSidebarPinIndex: number | null;
   pinnedNativeSessionsByKey: ReadonlyMap<string, NativeSessionInfo>;
   pinnedCopilotSession: CopilotRuntimeSession | null;
   /** Co-Pilot waits on the operator (approval, question, or unanswered card). */

@@ -24,6 +24,7 @@ import {
 } from '../../utils/feature-flags.js';
 import { OPEN_COPILOT_OVERLAY_EVENT } from '../../utils/notifications.js';
 import {
+  copilotSidebarPinIndex,
   listPinnedWorkspaces as listPinnedSlotPreferences,
   PINNED_SLOTS_CHANGED,
 } from '../../utils/pinned-slots.js';
@@ -62,6 +63,12 @@ export function resolveShownWorkspaceAccess(): 'farm' | 'native' | 'none' {
   if (s.connection === 'auth_required') return 'none';
   const remembered = getResourceWorkspaceAccess();
   return remembered === 'none' ? s.workspaceAccess : remembered;
+}
+
+function syncPinnedPreferences(host: AppShellHost): void {
+  const scope = getResourceWorkspaceKey();
+  host.pinnedSlots = listPinnedSlotPreferences(scope);
+  host.copilotSidebarPinIndex = copilotSidebarPinIndex(scope);
 }
 
 export function bindWorkerInventory(host: AppShellHost): void {
@@ -161,7 +168,7 @@ export function connectShellSubscriptions(host: AppShellHost): () => void {
     handleCopilotPromptRequest(host, event as CustomEvent<CopilotPromptRequestDetail>);
   const onOpenCopilotOverlay = () => handleOpenCopilotOverlayEvent(host);
   const onPinnedSlotsChanged = () => {
-    host.pinnedSlots = listPinnedSlotPreferences(getResourceWorkspaceKey());
+    syncPinnedPreferences(host);
     bindWorkerInventory(host);
     bindPinnedNativeInventory(host);
   };
@@ -196,7 +203,7 @@ export function connectShellSubscriptions(host: AppShellHost): () => void {
   window.addEventListener(FEATURE_FLAGS_CHANGED, onFeatureFlagsChanged);
   window.addEventListener(QUICK_ASKS_CHANGED, onQuickAsksChanged);
 
-  host.pinnedSlots = listPinnedSlotPreferences(getResourceWorkspaceKey());
+  syncPinnedPreferences(host);
   bindWorkerInventory(host);
   bindPinnedNativeInventory(host);
   bindCopilotAlertStatus(host);
@@ -217,7 +224,7 @@ export function connectShellSubscriptions(host: AppShellHost): () => void {
   syncTransferBanner();
   const unsubResourceCache = subscribeResourceCache(() => {
     applyShellHash(host);
-    host.pinnedSlots = listPinnedSlotPreferences(getResourceWorkspaceKey());
+    syncPinnedPreferences(host);
     bindWorkerInventory(host);
     bindPinnedNativeInventory(host);
     bindCopilotAlertStatus(host);
