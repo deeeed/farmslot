@@ -115,7 +115,16 @@ test('public CLI quality help displays the configured project guidance', (t) => 
   delete env.RECIPE_TASK_DIR;
   const result = spawnSync(
     process.execPath,
-    ['--import', import.meta.resolve('tsx'), entry, 'recipe', 'quality', 'build', ...f.flags, '--help'],
+    [
+      '--import',
+      import.meta.resolve('tsx'),
+      entry,
+      'recipe',
+      'quality',
+      'build',
+      ...f.flags,
+      '--help',
+    ],
     { env, cwd: f.root, encoding: 'utf8', timeout: CLI_HANG_MS },
   );
   assert.ifError(result.error);
