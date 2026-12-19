@@ -17,6 +17,7 @@ import {
   recordBoundaryReceipt,
 } from './isolation-probe.js';
 
+const noSlotResources = async () => undefined;
 const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
 const git = (repo: string, ...args: string[]) =>
   execFileSync('git', ['-C', repo, ...args], { env, encoding: 'utf8', stdio: 'pipe' }).trim();
@@ -201,7 +202,13 @@ test('a leaking probe is recorded as evidence and refuses the worker start', asy
     },
   };
   const file = path.join(root, ISOLATION_PROBE_FILENAME);
-  const ok = await recordBoundaryReceipt(run, blind, { browserCdpPort: 9400, probe: sealed });
+  const ok = await recordBoundaryReceipt(
+    run,
+    blind,
+    { browserCdpPort: 9400, probe: sealed },
+    {},
+    noSlotResources,
+  );
   assert.equal(ok.probe?.path, file);
   assert.doesNotMatch(readFileSync(file, 'utf8'), /dummy-secret/);
   // An inconclusive fetch (timeout, DNS or auth error) does not prove the transport is denied.
@@ -222,7 +229,7 @@ test('a leaking probe is recorded as evidence and refuses the worker start', asy
     fetch: { ...sealed.fetch, exitCode: 0 },
   };
   await assert.rejects(
-    recordBoundaryReceipt(run, blind, { browserCdpPort: 9400, probe: leaked }),
+    recordBoundaryReceipt(run, blind, { browserCdpPort: 9400, probe: leaked }, {}, noSlotResources),
     /minute-zero probe failed, so the worker does not start/,
   );
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).failures, [

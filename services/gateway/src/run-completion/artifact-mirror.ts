@@ -39,7 +39,6 @@ import {
   slotListDir,
   type SlotLocality,
   slotReadFile,
-  slotRealpath,
   slotStat,
   type SlotWriteFileEntry,
   slotWriteFiles,
@@ -60,6 +59,7 @@ import {
   evidenceManifestArtifactPaths,
   normalizeEvidenceManifestArtifactPath,
 } from './evidence-manifest.js';
+import { planMirrorPackage, referencedRecipeRunRoots } from './mirror-package-plan.js';
 import { PR_BODY_ARTIFACT, PR_PROSE_ARTIFACT } from './pr-body-render.js';
 import {
   publicationBaselineContext,
@@ -67,14 +67,7 @@ import {
   readSelectedPublicationManifest,
   resolvePublicationManifest,
 } from './publication-artifacts.js';
-import {
-  assertPublishPackageWithinCaps,
-  gateReviewArtifactPaths,
-  prBodyCitedArtifactPaths,
-  promotedSnapshotLinkEntries,
-  scanPublishPackage,
-  selectPublishPackageEntries,
-} from './publish-package-scope.js';
+import { gateReviewArtifactPaths, prBodyCitedArtifactPaths } from './publish-package-scope.js';
 import type { RunArtifactAcquisition } from './retained-artifacts.js';
 import { assertTaskActionInputsComplete } from './task-action-inputs.js';
 
@@ -317,9 +310,6 @@ async function retainedEvidenceManifest(
     return null;
   }
 }
-
-// realpath codes for a link with no target: dangling, looping, or through a file.
-const UNRESOLVABLE_LINK_CODES = new Set(['ENOENT', 'ELOOP', 'ENOTDIR']);
 
 // Media paths (relative to artifacts/) the worker's PR body and prose cite as
 // local files. Publication uploads them and rewrites the links, and a body
@@ -570,7 +560,7 @@ export async function refreshArtifactMirror(
       }
     }
   }
-  const namedPaths = [
+  const requestedPaths = [
     // Executable inputs are a named closure, even below the package marker depth.
     path.posix.relative(
       TASK_DIRECTORY_LAYOUT.artifacts.relativePath,
@@ -582,46 +572,13 @@ export async function refreshArtifactMirror(
     ...outputPaths,
     ...gateReviewArtifactPaths(run),
   ];
-  const scan = workerArtifactsExist
-    ? await scanPublishPackage(vars, workerArtifactsDir, {
-        namedPaths,
-        snapshotRoot,
-      })
-    : { entries: [], links: [], truncated: false };
-  const inSnapshot = (entryPath: string) =>
-    snapshotRoot !== null && entryPath.startsWith(`${snapshotRoot}/`);
-  // A link that dangles or loops has no real path and is skipped, as
-  // slotCopyDir skips it; any other failure (a broken transport to the slot)
-  // means the count is unknown, so the refresh fails.
-  const workerRealpath = (relativePath: string) =>
-    slotRealpath(vars, path.join(workerArtifactsDir, relativePath)).catch((error: unknown) => {
-      if (UNRESOLVABLE_LINK_CODES.has((error as NodeJS.ErrnoException).code ?? '')) return null;
-      throw error;
+  const { scan, inSnapshot, packaged, snapshotEntries, namedPaths, failedRuns } =
+    await planMirrorPackage(vars, workerArtifactsDir, {
+      namedPaths: requestedPaths,
+      citedPaths,
+      snapshotRoot,
+      exists: workerArtifactsExist,
     });
-  const packaged = selectPublishPackageEntries(
-    scan.entries.filter((entry) => !inSnapshot(entry.path)),
-    namedPaths,
-  );
-  // A cited media symlink is copied as its target, like a manifest-named one,
-  // when the target stays inside artifacts/.
-  const citedLinks = scan.links.filter((link) => citedPaths.includes(link));
-  const artifactsRealPath =
-    citedLinks.length > 0 ? await slotRealpath(vars, workerArtifactsDir) : '';
-  for (const link of citedLinks) {
-    const target = await workerRealpath(link);
-    if (!target?.startsWith(`${artifactsRealPath}${path.sep}`)) continue;
-    const info = await slotStat(vars, target);
-    if (info.isFile) packaged.entries.push({ path: link, bytes: info.size, sourcePath: target });
-  }
-  const snapshotEntries = snapshotRoot
-    ? [
-        ...scan.entries.filter((entry) => inSnapshot(entry.path)),
-        ...(await promotedSnapshotLinkEntries(scan, snapshotRoot, workerRealpath)),
-      ]
-    : [];
-  assertPublishPackageWithinCaps([...packaged.entries, ...snapshotEntries], workerArtifactsDir, {
-    truncated: scan.truncated,
-  });
   if (options.requireSourceArtifacts && packaged.entries.length + snapshotEntries.length === 0) {
     throw new Error('artifact mirror refresh has no source artifacts');
   }
@@ -642,6 +599,8 @@ export async function refreshArtifactMirror(
     );
   }
   const clearLocalRecipeRuns = shouldClearLocalRecipeRunCache(workerPointerExists, promotedPointer);
+  // With cited failed runs to copy, the prune before the copy drops the stale rest instead.
+  const dropLocalRecipeRuns = clearLocalRecipeRuns && failedRuns.length === 0;
   const explicitlyReferenced = new Set([...manifestPaths, ...citedPaths]);
   const pruneOptions = {
     preserveRecipeRuns: !clearLocalRecipeRuns,
@@ -726,7 +685,7 @@ export async function refreshArtifactMirror(
         pruneOptions,
         `${promotedPointer.relativeArtifactRoot}/screenshots`,
       );
-    } else if (clearLocalRecipeRuns) {
+    } else if (dropLocalRecipeRuns) {
       await removeStaleArtifactDirectory(path.join(localArtifactsDir, 'recipe-runs'));
     }
     // Snapshot cleanup excludes the raw spool; restore the selected originals
@@ -901,18 +860,6 @@ export async function mirrorWorkerSubtasks(
       copied += 1;
   }
   return copied;
-}
-
-function referencedRecipeRunRoots(paths: readonly string[]): string[] {
-  return [
-    ...new Set(
-      paths.flatMap((value) => {
-        const normalized = normalizeEvidenceManifestArtifactPath(value, { mediaOnly: false });
-        if (!normalized?.startsWith('artifacts/recipe-runs/')) return [];
-        return [normalized.split('/').slice(1, 3).join('/')];
-      }),
-    ),
-  ];
 }
 
 export async function pruneRecipeRunHistory(

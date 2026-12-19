@@ -7,6 +7,7 @@ import type { FarmPaths, legacyRemoteFarmPaths } from '@farmslot/protocol/node/f
 import { runnerLaunchDir } from '../../../../scripts/lib/runner-runtime.cjs';
 import { shSingleQuote } from '../../../../scripts/lib/shell-quote.mjs';
 import { withFarmGitConfig } from '../core/farm-git.js';
+import { boundProviderRoot } from '../tasks/pinned-libraries.js';
 
 import { usesBlindSeatbelt, usesEvalTrialCapsule } from './trial-policy.js';
 
@@ -94,6 +95,8 @@ export function withTrialBrowserLock(command: string, capsule: string): string {
 
 export type BlindTrialWorkerBoundary = Pick<BlindGitSpec, 'capsule' | 'baseSha'> & {
   browserCdpPort?: number;
+  /** The provider root the task is bound to, under the project's configured variable name. */
+  providerRoot?: { name: string; root: string };
   /** False for proof trials, which launch without macOS Seatbelt; absent means Seatbelt. */
   seatbelt?: boolean;
 };
@@ -289,13 +292,19 @@ export function withBlindTrialBoundary(
 ): string {
   const boundary = `${trial.capsule}/boundary`;
   const deny = shSingleQuote(`${boundary}/bin/deny`);
-  const names = blindEnvironmentNames(modelEnvironment);
+  const { providerRoot } = trial;
+  const names = blindEnvironmentNames([
+    ...modelEnvironment,
+    ...(providerRoot ? [providerRoot.name] : []),
+  ]);
   const seatbelt = trial.seatbelt !== false;
   // Quoted conditional expansion preserves empty values, spaces and newlines,
   // and omits unset variables. No parent environment enumeration or logging.
   const environment = names.map((name) => `\${${name}+"${name}=$${name}"}`).join(' ');
   return [
-    'unset CDP_PORT RECIPE_CDP_PORT FARMSLOT_BLIND_CDP_PORT FARMSLOT_BLIND_TRIAL FARMSLOT_BLIND_SEATBELT',
+    // Without a trial port the worker keeps the slot's CDP port, as an ordinary launch does.
+    `unset ${trial.browserCdpPort ? 'CDP_PORT RECIPE_CDP_PORT ' : ''}FARMSLOT_BLIND_CDP_PORT FARMSLOT_BLIND_TRIAL FARMSLOT_BLIND_SEATBELT`,
+    ...(providerRoot ? [`export ${providerRoot.name}=${shSingleQuote(providerRoot.root)}`] : []),
     `export FARMSLOT_CI_BASE_REF=${shSingleQuote(trial.baseSha)}`,
     `export GH_CONFIG_DIR=${shSingleQuote(`${boundary}/gh-config`)}`,
     // The Claude footer PR badge (2.1.352+) runs `gh auth token` in the background; only this
@@ -330,17 +339,20 @@ export function withBlindTrialBoundary(
 
 /** The capsule a relaunched worker of a blind trial must start under; reviewers keep their own launch. */
 export function blindTrialWorkerBoundary(
-  run: Pick<Run, 'engineState' | 'flowType'> | null | undefined,
+  run: (Pick<Run, 'engineState' | 'flowType'> & Partial<Pick<Run, 'taskFile'>>) | null | undefined,
   role?: string | null,
 ): BlindTrialWorkerBoundary | undefined {
   if (!run || (role && role !== primaryRoleForFlow(run.flowType))) return undefined;
   const trial = run.engineState?.evalExperiment?.blind;
   const capsule = trial?.isolation?.capsulePath;
+  const name = trial?.isolation?.providerRootEnv;
+  const root = name && run.taskFile ? boundProviderRoot(path.dirname(run.taskFile)) : undefined;
   return usesEvalTrialCapsule(trial) && trial && capsule
     ? {
         capsule,
         baseSha: trial.baseSha,
         browserCdpPort: trial.isolation?.browserCdpPort,
+        ...(name && root ? { providerRoot: { name, root } } : {}),
         seatbelt: usesBlindSeatbelt(trial),
       }
     : undefined;

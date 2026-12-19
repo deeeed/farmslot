@@ -1399,3 +1399,89 @@ test('refreshArtifactMirror excludes artifacts/calls/* while mirroring recipe pa
   assert.equal(existsSync(path.join(taskDir, 'artifacts', 'runs/smoke-1/summary.json')), true);
   assert.equal(existsSync(path.join(taskDir, 'artifacts', 'runs/smoke-1/trace.json')), true);
 });
+
+const failedLearnings = (...receipts: string[]) =>
+  [
+    '# Learnings v1',
+    '',
+    ...receipts.flatMap((receipt) => [
+      '- recipe-broken: The close selector moved.',
+      '  recipe: artifacts/recipe.json#close',
+      `  failed: ${receipt}`,
+    ]),
+    '',
+  ].join('\n');
+
+for (const promoted of [true, false]) {
+  test(`refreshArtifactMirror keeps failed runs the learnings cite, ${promoted ? 'beside' : 'without'} a promoted run`, async (t) => {
+    const { taskDir, put, run } = await publishPackageFixture(t, `mirror-cited-${promoted}`);
+    for (const id of ['passed', 'cited', 'uncited']) {
+      await put(`recipe-runs/${id}/summary.json`, '{}');
+      await put(`recipe-runs/${id}/trace.json`, `${id} trace`);
+    }
+    if (promoted)
+      await put(
+        'latest-valid-recipe-run.json',
+        JSON.stringify({ version: 1, relativeArtifactRoot: 'recipe-runs/passed' }),
+      );
+    await put(
+      'learnings.md',
+      failedLearnings(
+        'artifacts/recipe-runs/cited/trace.json:4',
+        'artifacts/recipe-runs/already-gone/trace.json',
+      ),
+    );
+    const local = (file: string) => path.join(taskDir, 'artifacts/recipe-runs', file);
+    for (let refresh = 0; refresh < 2; refresh++) {
+      await refreshArtifactMirror(run);
+      assert.equal(await readFile(local('cited/trace.json'), 'utf8'), 'cited trace');
+      assert.ok(existsSync(local('cited/summary.json')));
+      assert.equal(existsSync(local('passed/trace.json')), promoted);
+      assert.equal(existsSync(local('uncited')), false);
+      assert.equal(existsSync(local('already-gone')), false);
+    }
+  });
+}
+
+test('refreshArtifactMirror keeps a cited failed run whole when the evidence manifest names a file in it', async (t) => {
+  const { taskDir, put, run } = await publishPackageFixture(t, 'mirror-cited-manifest');
+  await put('recipe-runs/cited/trace.json', 'cited trace');
+  await put('recipe-runs/cited/shot.png', 'shot');
+  await put(
+    'evidence-manifest.json',
+    JSON.stringify({ standalone: [{ label: 'x', file: 'artifacts/recipe-runs/cited/shot.png' }] }),
+  );
+  await put('learnings.md', failedLearnings('artifacts/recipe-runs/cited/trace.json'));
+  await refreshArtifactMirror(run);
+  for (const file of ['trace.json', 'shot.png'])
+    assert.ok(existsSync(path.join(taskDir, 'artifacts/recipe-runs/cited', file)), file);
+});
+
+test('a cited failed run that breaks the size caps or cannot be listed never fails the mirror', async (t) => {
+  const { taskDir, workerArtifacts, put, run } = await publishPackageFixture(t, 'mirror-cited-cap');
+  const warnings = captureWarnings(t);
+  const local = (file: string) => existsSync(path.join(taskDir, 'artifacts', file));
+  await put('report.md', '# Report\n');
+  await put('recipe-runs/large/video.mp4', '');
+  // Sparse: the guard reads sizes from stat, so no data is written.
+  await truncate(path.join(workerArtifacts, 'recipe-runs/large/video.mp4'), 2 * 1024 ** 3);
+  await put('recipe-runs/small/trace.json', 'small trace');
+  await put(
+    'learnings.md',
+    failedLearnings(
+      'artifacts/recipe-runs/large/trace.json',
+      'artifacts/recipe-runs/small/trace.json',
+    ),
+  );
+  await refreshArtifactMirror(run);
+  assert.ok(local('report.md') && local('recipe-runs/small/trace.json'));
+  assert.equal(local('recipe-runs/large'), false);
+  assert.ok(warnings.some((line) => /\(recipe-runs\/large\).*size caps/.test(line)));
+
+  await put('report.md', '# Second report\n');
+  const locked = path.join(workerArtifacts, 'recipe-runs/small/locked');
+  await mkdir(locked, { mode: 0o000 });
+  await refreshArtifactMirror(run);
+  assert.match(await readFile(path.join(taskDir, 'artifacts/report.md'), 'utf8'), /Second/);
+  assert.ok(warnings.some((line) => /recipe-runs\/small.*scan failed/.test(line)));
+});
