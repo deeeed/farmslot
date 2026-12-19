@@ -1,3 +1,5 @@
+import { PARKED_IGNORED_PROGRAM } from './parked-work-ignored-program.js';
+
 // Runs as one owned slot command, never in the gateway request loop.
 export const PARKED_WORK_PROGRAM = String.raw`
 const fs = require('node:fs');
@@ -76,27 +78,7 @@ function readObjects(names) {
     const object={type:header[1],body:output.subarray(offset,offset+size)}; offset+=size+1; return object;
   });
 }
-function exposedIgnoredPaths(targets) {
-  const ignored=nul(git(['ls-files','--others','--ignored','--exclude-standard','--directory','-z']).stdout);
-  if(!ignored.length)return [];
-  const gitdir=text(['rev-parse','--absolute-git-dir']), exposed=new Set();
-  for(const target of new Set(targets)) {
-    const directory=fs.mkdtempSync(path.join(temporary,'ignore-rules-'));
-    const entries=nul(git(['ls-tree','-r','-z',target]).stdout).flatMap(line => {
-      const tab=line.indexOf('\t'), file=line.slice(tab+1), fields=line.slice(0,tab).split(' ');
-      return path.posix.basename(file)==='.gitignore' && ['100644','100755'].includes(fields[0]) ? [{file,sha:fields[2]}] : [];
-    });
-    const blobs=readObjects(entries.map(e=>e.sha));
-    for(const [i,entry] of entries.entries()) {
-      if(!blobs[i]||blobs[i].type!=='blob')fail('INVALID_METADATA','Target ignore rules are unreadable');
-      const file=path.join(directory,entry.file); fs.mkdirSync(path.dirname(file),{recursive:true}); fs.writeFileSync(file,blobs[i].body);
-    }
-    // Git evaluates its own rules, including the existing global and info exclusions.
-    const kept=new Set(nul(git(['--git-dir='+gitdir,'--work-tree='+directory,'-C',directory,'check-ignore','--no-index','-z','--stdin'],{input:Buffer.from(ignored.join('\0')+'\0'),allow:[1]}).stdout));
-    for(const file of ignored)if(!kept.has(file))exposed.add(file);
-  }
-  return [...exposed];
-}
+${PARKED_IGNORED_PROGRAM}
 function waitForIndex(indexPath, allowStale = false) {
   const lock = path.resolve(repo,indexPath)+'.lock';
   let stat = exists(lock);
@@ -150,7 +132,7 @@ function snapshot(full) {
   const staged = git(['diff','--cached','--quiet','HEAD','--'], {index:normalized,allow:[1]}).status !== 0;
   const specialFlags = nul(flags).some(line => line[0] === 'S' || line[0] !== line[0].toUpperCase());
   const dirty = staged || specialFlags || worktreeTreeSha !== text(['rev-parse','HEAD^{tree}']);
-  const result = {head,branch:currentBranch,worktreeTreeSha,fingerprint,dirty,extra,repoKey:repositoryKey(),namespace:prefix};
+  const result = {head,branch:currentBranch,worktreeTreeSha,fingerprint,dirty,extra,keepsIgnored:collisionPaths.size>0,repoKey:repositoryKey(),namespace:prefix};
   if (full && dirty) {
     const raw = text(['hash-object','-w','--stdin'], {input:fs.readFileSync(normalized)});
     const roots = [{mode:'100644',type:'blob',sha:raw,file:'index'}];
@@ -208,7 +190,7 @@ function park() {
     const revisions=git(['rev-list',item.headSha,'--not'].concat(input.notRevs || [baseSha,'--remotes'])).stdout.toString('utf8').trim();
     if(input.onlyThreatened && !dirty && !revisions) continue;
     const record={storageVersion:1,slotId:input.slotId,ref,metadataRef:meta,branch:item.branch,baseSha,headSha,sourceHeadSha:item.headSha,commits:revisions?revisions.split('\n'):[],parkedAt:input.at,kind:dirty?'worktree':'commits',purpose:input.purpose,operationKey:input.operationKey,repoKey,fingerprint:state ? state.fingerprint : fingerprint};
-    if(dirty) { record.indexArchiveSha=state.indexArchiveSha; record.worktreeTreeSha=state.worktreeTreeSha; }
+    if(dirty) { record.indexArchiveSha=state.indexArchiveSha; record.worktreeTreeSha=state.worktreeTreeSha; if(state.keepsIgnored)record.keepsIgnored=true; }
     if(input.runId) record.runId=input.runId;
     const json=JSON.stringify(record), blob=text(['hash-object','-w','--stdin'], {input:Buffer.from(json)});
     creates.push('create '+ref+' '+headSha, 'create '+meta+' '+blob);
@@ -354,10 +336,18 @@ function prune() {
     }
     return reachable;
   }
+  const aged=record => !!record.parkedAt && Number.isFinite(Date.parse(record.parkedAt)) && Date.parse(record.parkedAt)<before;
+  const ignoredOnly=ignoredOnlySnapshots((input.receipts||[]).filter(record => !protectedRefs.has(record.ref) && !aged(record)));
+  // A snapshot is also what keeps the commits under it reachable: they must be published.
+  const mainline=ignoredOnly.size ? refSha('refs/remotes/origin/'+input.defaultBranch) : null;
+  const walked=mainline ? git(['rev-list','--stdin'],{localOnly:true,allow:[128],input:Buffer.from([...new Set(ignoredOnly.values()),'^'+mainline].join('\n')+'\n')}) : null;
+  const ahead=walked && walked.status===0 ? new Set(walked.stdout.toString('utf8').split('\n')) : null;
+  const published=commit => (ahead && !ahead.has(commit)) || remoteReachable().has(commit);
   for(const record of input.receipts||[]) {
     if(protectedRefs.has(record.ref)||refSha(record.ref)!==record.headSha)continue;
     let reason=null;
-    if(record.parkedAt && Number.isFinite(Date.parse(record.parkedAt)) && Date.parse(record.parkedAt)<before)reason='age';
+    if(aged(record))reason='age';
+    else if(ignoredOnly.has(record.ref)) { if(published(ignoredOnly.get(record.ref)))reason='ignored'; }
     else if(record.kind!=='worktree' && remoteReachable().has(record.headSha))reason='remote';
     if(!reason)continue;
     const meta=metadataRef(record.ref), old=refSha(meta);

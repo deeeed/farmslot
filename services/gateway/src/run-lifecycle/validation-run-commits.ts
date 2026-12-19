@@ -792,6 +792,7 @@ export async function retainSlotParkedWork(
   protectedRefs: string[],
   now: Date,
   days: number,
+  defaultBranch: string,
   exec: typeof execOnSlot,
 ): Promise<void> {
   const inventory = await slotParkedInventory(vars, exec);
@@ -802,6 +803,7 @@ export async function retainSlotParkedWork(
     protectedRefs,
     new Date(now.getTime() - days * 86_400_000).toISOString(),
     now.toISOString(),
+    defaultBranch,
     exec,
   );
   const { recordParkedRunCommits } = await import('../runs/store.js');

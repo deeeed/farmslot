@@ -103,10 +103,13 @@ export interface ParkedRunCommits {
   repoKey?: string;
   metadataRef?: string;
   worktreeTreeSha?: string;
+  /** Holds ignored files a reset would have overwritten or exposed; never pruned as ignored-only. */
+  keepsIgnored?: boolean;
   runId?: string;
   storageVersion?: number;
   prunedAt?: string;
-  pruneReason?: 'age' | 'remote';
+  /** `ignored`: it held only gitignored files that no reset threatened. */
+  pruneReason?: 'age' | 'remote' | 'ignored';
 }
 
 export type RunStartRefSource =
