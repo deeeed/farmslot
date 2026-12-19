@@ -32,6 +32,8 @@ export interface ToolVersion {
   missing?: boolean;
   unavailable?: string;
   exitCode?: number;
+  /** Cannot be read where the probe ran, so no requirement is held against it. */
+  notProbed?: true;
 }
 export interface ToolRequirement {
   tool: 'node' | PackageManager | 'ruby';
@@ -44,8 +46,16 @@ export interface ToolchainObservation {
   tools: Record<LaunchTool, ToolVersion>;
 }
 
-/** Runs inside the same project and worker wrappers as the command being admitted. */
-export function toolchainProbeCommand(packPins: string): string {
+/**
+ * Runs inside the same project and worker wrappers as the command being admitted. `beforeSetup`
+ * probes a directory that holds only a commit's version files: there is no installed project for
+ * the package manager to run Node in, and setup may still enable a manager Corepack provides or
+ * download the version it pins, so Corepack may do the same here.
+ */
+export function toolchainProbeCommand(
+  packPins: string,
+  options: { beforeSetup?: boolean } = {},
+): string {
   const program = String.raw`
 const fs=require('node:fs'), cp=require('node:child_process');
 const read=(file)=>{try{return fs.readFileSync(file,'utf8').trim()}catch(e){if(e.code==='ENOENT')return '';throw e}};
@@ -64,7 +74,9 @@ if(packageManager){add(packageManager,declared?declared.slice(packageManager.len
 pins(read('.tool-versions'),'.tool-versions');
 if(rubyDeclared)add('ruby',read('.ruby-version'),'.ruby-version');
 pins(process.argv[1],'selected pack toolchain pins');
-const probe=(binary,args)=>{const r=cp.spawnSync(binary,args,{encoding:'utf8',env:{...process.env,COREPACK_ENABLE_NETWORK:'0'}});if(r.error?.code==='ENOENT')return {missing:true};if(r.error || r.status!==0)return {unavailable:r.error?.message || 'probe exited '+r.status,...(Number.isInteger(r.status)?{exitCode:r.status}:{})};return {version:r.stdout.trim()}};
+const beforeSetup=process.argv[2]==='before-setup';
+const corepackEnv=beforeSetup?{COREPACK_ENABLE_DOWNLOAD_PROMPT:'0'}:{COREPACK_ENABLE_NETWORK:'0'};
+const probe=(binary,args)=>{const r=cp.spawnSync(binary,args,{encoding:'utf8',env:{...process.env,...corepackEnv}});if(r.error?.code==='ENOENT')return {missing:true};if(r.error || r.status!==0)return {unavailable:r.error?.message || 'probe exited '+r.status,...(Number.isInteger(r.status)?{exitCode:r.status}:{})};return {version:r.stdout.trim()}};
 const tools={node:{version:process.version},packageManager:{},packageManagerNode:{},ruby:{}};
 if(packageManager==='npm'){
  const result=probe('npm',['version','--json']);
@@ -72,17 +84,22 @@ if(packageManager==='npm'){
  else {tools.packageManager=result;tools.packageManagerNode=result}
 }else if(packageManager==='yarn'||packageManager==='pnpm'){
  tools.packageManager=probe(packageManager,['--version']);
- tools.packageManagerNode=probe(packageManager,packageManager==='yarn'?['node','-p','process.version']:['exec','node','-p','process.version']);
+ if(beforeSetup && !tools.packageManager.version){const provided=probe('corepack',[packageManager,'--version']);if(provided.version)tools.packageManager=provided}
+ tools.packageManagerNode=beforeSetup?{notProbed:true}:probe(packageManager,packageManager==='yarn'?['node','-p','process.version']:['exec','node','-p','process.version']);
 }
 if(requirements.some(r=>r.tool==='ruby'))tools.ruby=probe('ruby',['-e','print RUBY_VERSION']);
 process.stdout.write(JSON.stringify({packageManager,requirements,tools}));`;
-  // The shell can prove a missing interpreter before JavaScript can read declarations.
-  return `if command -v node >/dev/null 2>&1; then node -e ${shellQuote(program)} ${shellQuote(packPins)}; else printf '%s' '{"nodeMissing":true}'; fi`;
+  // The shell can prove a missing interpreter before JavaScript can read declarations. A version
+  // manager's shim is on PATH even when the pinned version is not installed, so a failed probe
+  // asks Node for its version: if that fails too, Node itself cannot start.
+  const run = `node -e ${shellQuote(program)} ${shellQuote(packPins)}${options.beforeSetup ? ' before-setup' : ''}`;
+  return `if command -v node >/dev/null 2>&1; then observed=$(${run}); probe_status=$?; if [ "$probe_status" -eq 0 ]; then printf '%s' "$observed"; elif node_error=$(node --version 2>&1); then (exit "$probe_status"); else node_status=$?; node_pin=$(tr -d '[:space:]' < .nvmrc 2>/dev/null); pin_source=.nvmrc; if [ -z "$node_pin" ]; then node_pin=$(awk '$1 == "nodejs" { print $2; exit }' .tool-versions 2>/dev/null); pin_source=.tool-versions; fi; clean() { printf '%s' "$1" | sed -n 1p | tr -cd '[:alnum:] .,:;/_@+*^~<>=()-' | cut -c1-200; }; printf '{"nodeFailed":{"exitCode":%s,"error":"%s","pin":"%s","source":"%s"}}' "$node_status" "$(clean "$node_error")" "$(clean "$node_pin")" "$pin_source"; fi; else printf '%s' '{"nodeMissing":true}'; fi`;
 }
 
 function toolVersion(value: unknown): ToolVersion | undefined {
   if (!isRecord(value)) return undefined;
   if (value.missing === true) return { missing: true };
+  if (value.notProbed === true) return { notProbed: true };
   if (typeof value.version === 'string') return { version: value.version };
   if (typeof value.unavailable === 'string')
     return {
@@ -139,6 +156,32 @@ export function parseToolchainObservation(raw: string): ToolchainObservation | u
     : undefined;
 }
 
+/** Holds one requirement against one observed tool; undefined when it is met or was not probed. */
+function checkTool(
+  actual: ToolVersion,
+  name: string,
+  requirement: ToolRequirement,
+  slotId: string,
+): { mismatch: string } | { unverified: string } | undefined {
+  if (actual.notProbed) return undefined;
+  const refuse = (found: string) => ({
+    mismatch: `${slotId} ${name} ${found}; expected ${requirement.range} from ${requirement.source}. Run the selected pack setup/check-paths in ${slotId} and retry this run.`,
+  });
+  if (actual.missing) return refuse('is missing');
+  if (actual.exitCode !== undefined && actual.exitCode !== 0)
+    return refuse(`exited ${actual.exitCode}`);
+  if (!actual.version)
+    return { unverified: `${name}: ${actual.unavailable ?? 'version unavailable'}` };
+  if (!valid(actual.version))
+    return { unverified: `${name}: unreadable version ${actual.version}` };
+  const range = validRange(requirement.range);
+  if (!range)
+    return {
+      unverified: `${requirement.source}: unsupported version declaration ${requirement.range}`,
+    };
+  return satisfies(actual.version, range) ? undefined : refuse(`resolved ${actual.version}`);
+}
+
 export function checkToolchainObservation(
   observation: ToolchainObservation,
   slotId: string,
@@ -170,44 +213,16 @@ export function checkToolchainObservation(
           : ['node']
         : [requirement.tool === 'ruby' ? 'ruby' : 'packageManager'];
     for (const tool of tools) {
-      const actual = observation.tools[tool];
       const name =
         tool === 'packageManager'
           ? observation.packageManager
           : tool === 'packageManagerNode'
             ? `${observation.packageManager}Node`
             : tool;
-      const correction = `Run the selected pack setup/check-paths in ${slotId} and retry this run`;
-      if (actual.missing)
-        return {
-          status: 'mismatch',
-          detail: `${slotId} ${name} is missing; expected ${requirement.range} from ${requirement.source}. ${correction}.`,
-        };
-      if (actual.exitCode !== undefined && actual.exitCode !== 0)
-        return {
-          status: 'mismatch',
-          detail: `${slotId} ${name} exited ${actual.exitCode}; expected ${requirement.range} from ${requirement.source}. ${correction}.`,
-        };
-      if (!actual.version) {
-        unverified.push(`${name}: ${actual.unavailable ?? 'version unavailable'}`);
-        continue;
-      }
-      if (!valid(actual.version)) {
-        unverified.push(`${name}: unreadable version ${actual.version}`);
-        continue;
-      }
-      const range = validRange(requirement.range);
-      if (!range) {
-        unverified.push(
-          `${requirement.source}: unsupported version declaration ${requirement.range}`,
-        );
-        continue;
-      }
-      if (!satisfies(actual.version, range))
-        return {
-          status: 'mismatch',
-          detail: `${slotId} ${name} resolved ${actual.version}; expected ${requirement.range} from ${requirement.source}. ${correction}.`,
-        };
+      const result = checkTool(observation.tools[tool], String(name), requirement, slotId);
+      if (!result) continue;
+      if ('mismatch' in result) return { status: 'mismatch', detail: result.mismatch };
+      unverified.push(result.unverified);
     }
   }
   if (!unverified.length && !packDeclarationVerified)
@@ -227,4 +242,48 @@ export function checkToolchainObservation(
             deferredDetail
           : 'No toolchain versions declared.',
       };
+}
+
+/** Judges one probe's output, including a Node that is absent or whose pinned version cannot start. */
+export function inspectToolchain(
+  raw: string,
+  slotId: string,
+  options: {
+    packDeclarationVerified?: boolean;
+    branchUpdateFlow?: Run['flowType'];
+    /** False where a checkout may still change its Node pin: the failure is reported, not refused. */
+    nodeMustStart?: boolean;
+  } = {},
+): LaunchProbeResult {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch (error) {
+    // Output that is not JSON is no observation; it is reported as one, never as a match.
+    return {
+      status: 'unverified',
+      detail: `Toolchain observation is unreadable: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+  if (isRecord(value) && value.nodeMissing === true)
+    return {
+      status: 'mismatch',
+      detail: `${slotId} launch shell has no Node. Run the selected pack setup/check-paths and retry.`,
+    };
+  if (isRecord(value) && isRecord(value.nodeFailed)) {
+    const { exitCode, error, pin, source } = value.nodeFailed;
+    return {
+      status: options.nodeMustStart === false ? 'unverified' : 'mismatch',
+      detail: `${slotId} cannot start Node${pin ? ` ${pin} pinned by ${source}` : ''} (exit ${exitCode}: ${error}). Install it where the worker shell finds it (with asdf: \`asdf install nodejs ${String(pin || '<version>').replace(/^v/, '')}\`), then start the run again.`,
+    };
+  }
+  const observation = parseToolchainObservation(raw);
+  return observation
+    ? checkToolchainObservation(
+        observation,
+        slotId,
+        options.packDeclarationVerified,
+        options.branchUpdateFlow,
+      )
+    : { status: 'unverified', detail: 'Toolchain observation is invalid.' };
 }

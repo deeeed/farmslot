@@ -139,6 +139,8 @@ async function slotExec(vars: SlotVars, command: string): Promise<ExecResult> {
       stdout: JSON.stringify({ status: 'isolated', ...blindBoundary, browserCdpPort: 19444 }),
       stderr: '',
     };
+  // The readiness gate has its own tests; this slot is always ready.
+  if (command.includes('check_lock')) return { exitCode: 0, stdout: 'done\n', stderr: '' };
   if (
     !command.includes('FARMSLOT_BLIND_GIT_PY') &&
     (command.includes('TMUX_BIN') || /\btmux\b/.test(command))

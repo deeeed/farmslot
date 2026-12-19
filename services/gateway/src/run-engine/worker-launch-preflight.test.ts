@@ -64,6 +64,7 @@ let selectedVars = vars;
 const commands: string[] = [];
 let currentRun: Run | undefined;
 let observedToolchain: ToolchainObservation | undefined;
+let nodeFailed: Record<string, unknown> | undefined;
 let duringSlotRead: (() => void) | undefined;
 beforeEach(() => {
   legacySourceReceipt = false;
@@ -74,6 +75,7 @@ beforeEach(() => {
   selectedVars = vars;
   currentRun = undefined;
   observedToolchain = undefined;
+  nodeFailed = undefined;
   duringSlotRead = undefined;
   commands.length = 0;
 });
@@ -176,16 +178,17 @@ mock.module('../core/exec.js', {
         stderr: '',
         stdout: JSON.stringify(
           command.includes('nodeMissing')
-            ? (observedToolchain ?? {
-                packageManager: null,
-                requirements: [],
-                tools: {
-                  node: { version: '24.22.1' },
-                  packageManager: {},
-                  packageManagerNode: {},
-                  ruby: {},
-                },
-              })
+            ? ((nodeFailed && { nodeFailed }) ??
+                observedToolchain ?? {
+                  packageManager: null,
+                  requirements: [],
+                  tools: {
+                    node: { version: '24.22.1' },
+                    packageManager: {},
+                    packageManagerNode: {},
+                    ruby: {},
+                  },
+                })
             : {
                 status: legacySourceReceipt ? 'unverified' : 'verified',
                 ...(legacySourceReceipt ? { retry: false } : {}),
@@ -403,6 +406,62 @@ test('only the initial pr-complete dispatch defers the old branch Node pin', asy
   currentRun.flowType = 'pr-complete';
   currentRun.status = 'fixing';
   await assert.rejects(admitWorkerLaunch(input), /expected 24.16.0 from \.nvmrc/);
+});
+
+test('a pinned Node that cannot start refuses a gated launch and is only reported elsewhere', async () => {
+  const launch = (flowType: Run['flowType'], status: Run['status'] = 'dispatching') => {
+    nodeFailed = {
+      exitCode: 126,
+      error: 'No version is set for command node',
+      pin: 'v26.15.1',
+      source: '.nvmrc',
+    };
+    currentRun = { ...runFixture(), flowType, status };
+    return admitWorkerLaunch({ runId: currentRun.id, vars, projectVars: project });
+  };
+  for (const flowType of ['dev', 'fix-bug'] as const)
+    await assert.rejects(launch(flowType), /toolchain: .* cannot start Node v26\.15\.1 pinned by/);
+  // A branch update may still replace its pin, and a review leaves no prepared work to lose.
+  for (const flowType of ['pr-complete', 'review-pr'] as const) await launch(flowType);
+  // A relaunch for review fixes keeps the work the run already has.
+  await launch('dev', 'fixing');
+});
+
+test('a native probe reports a project Node that cannot start instead of dying on it', async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'native-broken-node-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const repo = path.join(home, 'checkout');
+  const shims = path.join(home, '.asdf', 'shims');
+  await mkdir(repo);
+  await mkdir(shims, { recursive: true });
+  await writeFile(path.join(repo, '.nvmrc'), 'v26.15.1\n');
+  await writeFile(
+    path.join(shims, 'node'),
+    "#!/bin/sh\necho 'No version is set for command node' >&2\nexit 126\n",
+  );
+  await chmod(path.join(shims, 'node'), 0o755);
+  selectedVars = { ...vars, remoteRepo: repo };
+  await (
+    await admitWorkerLaunch({
+      vars: selectedVars,
+      projectVars: project,
+      environment: { set: {}, unset: [] },
+    })
+  )();
+  const probe = commands.find((command) => command.includes('nodeMissing'));
+  assert.ok(probe);
+  // The host's own PATH may put the shims first too; the farm's Node still runs the helper.
+  const result = spawnSync('/bin/sh', ['-c', probe], {
+    env: { HOME: home, PATH: `${shims}:/usr/bin:/bin`, FARMSLOT_NODE_BIN: process.execPath },
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout).nodeFailed, {
+    exitCode: 126,
+    error: 'No version is set for command node',
+    pin: 'v26.15.1',
+    source: '.nvmrc',
+  });
 });
 
 test('a hook worker refuses a source probe that supplied no bundle hash', async () => {
