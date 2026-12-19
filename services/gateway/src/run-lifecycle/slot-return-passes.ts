@@ -15,8 +15,7 @@ export async function runSlotReturnPasses(
       .then((deps) => released.retryReleasedCheckoutIdleReturns(deps)),
     held.reclaimHeldSlots(absentNode),
   ]);
-  const errors = results.flatMap((result) =>
-    result.status === 'rejected' ? [result.reason as unknown] : [],
-  );
+  const errors: unknown[] = [];
+  for (const result of results) if (result.status === 'rejected') errors.push(result.reason);
   if (errors.length) throw new AggregateError(errors, errors.map(String).join('; '));
 }
