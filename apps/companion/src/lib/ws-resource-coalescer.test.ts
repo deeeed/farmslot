@@ -6,7 +6,8 @@ import type { ResourceChangedPayload } from '@farmslot/protocol';
 import { TextChunkBatcher } from './stream-chunk-batcher';
 import { WsResourceChangeCoalescer } from './ws-resource-coalescer';
 
-test('WsResourceChangeCoalescer collapses rapid bursts keeping highest revisions per resource key', async () => {
+test('WsResourceChangeCoalescer collapses rapid bursts keeping highest revisions per resource key', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const emitted: ResourceChangedPayload[] = [];
   const coalescer = new WsResourceChangeCoalescer((payload) => {
     emitted.push(payload as ResourceChangedPayload);
@@ -48,8 +49,9 @@ test('WsResourceChangeCoalescer collapses rapid bursts keeping highest revisions
     });
   }
   await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(14);
   assert.equal(emitted.length, 1);
-  await new Promise((resolve) => setTimeout(resolve, 30));
+  t.mock.timers.tick(1);
   assert.equal(emitted.length, 2);
   assert.equal(emitted[1]!.changes[0]!.revision, 60);
   coalescer.clear();
@@ -88,15 +90,17 @@ test('WsResourceChangeCoalescer flushes immediately on epoch switch, invalid rev
   coalescer.clear();
 });
 
-test('TextChunkBatcher coalesces streaming chunks and honors flush/clear barriers', async () => {
+test('TextChunkBatcher coalesces streaming chunks and honors flush/clear barriers', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000 });
   const flushed: string[] = [];
   const batcher = new TextChunkBatcher((text) => flushed.push(text), 15);
 
   for (let i = 0; i < 200; i += 1) {
     batcher.push(`chunk-${i}\n`);
   }
+  t.mock.timers.tick(14);
   assert.equal(flushed.length, 0);
-  await new Promise((resolve) => setTimeout(resolve, 30));
+  t.mock.timers.tick(1);
   assert.equal(flushed.length, 1);
   assert.ok(flushed[0]!.startsWith('chunk-0\n'));
   assert.ok(flushed[0]!.endsWith('chunk-199\n'));
@@ -108,11 +112,12 @@ test('TextChunkBatcher coalesces streaming chunks and honors flush/clear barrier
 
   batcher.push('discarded-on-reset');
   batcher.clear();
-  await new Promise((resolve) => setTimeout(resolve, 25));
+  t.mock.timers.tick(15);
   assert.equal(flushed.length, 2);
 });
 
-test('TextChunkBatcher with leadingEdge flushes first echo immediately and coalesces burst', async () => {
+test('TextChunkBatcher with leadingEdge flushes first echo immediately and coalesces burst', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000 });
   const flushed: string[] = [];
   const batcher = new TextChunkBatcher((text) => flushed.push(text), 20, true);
 
@@ -122,8 +127,9 @@ test('TextChunkBatcher with leadingEdge flushes first echo immediately and coale
 
   // Rapid burst within the window coalesces into one trailing flush.
   for (let i = 0; i < 50; i += 1) batcher.push(`x${i}`);
+  t.mock.timers.tick(19);
   assert.equal(flushed.length, 1);
-  await new Promise((resolve) => setTimeout(resolve, 35));
+  t.mock.timers.tick(1);
   assert.equal(flushed.length, 2);
   assert.ok(flushed[1]!.startsWith('x0'));
   assert.ok(flushed[1]!.endsWith('x49'));

@@ -12,7 +12,7 @@ import type { ResourceChangedPayload } from '@farmslot/protocol/transport/events
 // Guard must precede all production imports, including transitive PTY imports.
 import '../runtime/mock-pty.test-support.js';
 
-import { withWatcherClock } from '../core/watch-clock.test-support.js';
+import { drainNativeWatch, withWatcherClock } from '../core/watch-clock.test-support.js';
 
 const root = await realpath(await mkdtemp(path.join(tmpdir(), 'fleet-writer-publication-')));
 const statusPath = path.join(root, 'fixture-status.json');
@@ -244,6 +244,7 @@ for (const source of ['pool', 'project'] as const)
       await watcher.ready;
       return watcher;
     });
+    await drainNativeWatch(t, path.dirname(file));
     packets = [];
     const previous = JSON.parse(await readFile(file, 'utf8'));
     await writeFile(file, JSON.stringify({ ...previous, label: 'committed config change' }));

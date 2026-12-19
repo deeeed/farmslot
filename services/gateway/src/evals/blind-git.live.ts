@@ -663,7 +663,7 @@ original_flock = globals['fcntl'].flock
 outcomes = {}
 def git(*args, **kwargs):
     result = original_git(*args, **kwargs)
-    if threading.current_thread().name == 'operator' and args[1:] == ('config', '--get', 'farmslot.blindRun'):
+    if threading.current_thread().name == 'operator' and args[1] == 'config' and args[-2:] == ('--get', 'farmslot.blindRun'):
         first_read.set()
         if not resume_first.wait(10): raise RuntimeError('first restore was not resumed')
     return result

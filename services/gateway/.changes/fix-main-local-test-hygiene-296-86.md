@@ -1,0 +1,1 @@
+- Gateway tests pass on macOS worker shells: file-mode fixtures no longer depend on the umask, the pool watcher test no longer loses its event, and launch checks accept any checkout path.
