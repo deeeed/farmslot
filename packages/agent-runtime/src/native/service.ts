@@ -28,6 +28,9 @@ import { nativeWorkspaceMethod } from './workspace-method.js';
 export { NativeSessionMethodError } from './method-error.js';
 export { parseNativeSessionRequester } from './requester.js';
 
+/** Internal gateway-to-node passive command-receipt lookup (never a public gateway RPC). */
+export const NATIVE_SESSION_COMMAND_STATUS = 'native.session.commandStatus';
+
 /** A send's `delivery`: `steer`, or none for an ordinary send. */
 export function nativeSendDelivery(params: Record<string, unknown>): 'steer' | undefined {
   if (params.delivery === undefined || params.delivery === 'steer') return params.delivery;
@@ -100,6 +103,7 @@ const QUEUED_OR_LIFECYCLE_METHODS = new Set<string>([
   Methods.NATIVE_SESSION_CANCEL,
   Methods.NATIVE_SESSION_EDIT_QUEUED,
   Methods.NATIVE_SESSION_STEER_ALL_QUEUED,
+  NATIVE_SESSION_COMMAND_STATUS,
   Methods.NATIVE_SESSION_CLOSE,
 ]);
 
@@ -171,6 +175,13 @@ async function routeQueuedOrLifecycleMethod(
         principal,
         string(p, 'sessionId'),
         decodeSteerAllCommandIds(p.commandIds),
+      );
+    case NATIVE_SESSION_COMMAND_STATUS:
+      return await client.commandStatus(
+        principal,
+        string(p, 'sessionId'),
+        string(p, 'commandId'),
+        p.waitForAcceptance === true,
       );
     case Methods.NATIVE_SESSION_CLOSE:
       await client.close(principal, string(p, 'sessionId'));

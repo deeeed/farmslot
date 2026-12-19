@@ -208,6 +208,10 @@ export function usePlanController() {
     [backlogQuery.data?.items, selectedProjects],
   );
 
+  const scopedGraphs = useMemo(
+    () => filterWorkGraphsByProjectScope(graphsQuery.data?.graphs ?? [], selectedProjects),
+    [graphsQuery.data?.graphs, selectedProjects],
+  );
   const { graphOverview, monitoredPrs } = usePlanMonitoredState({
     observePlanning,
     authorityEpoch,
@@ -388,6 +392,7 @@ export function usePlanController() {
       summary,
       digest,
       backlogItems,
+      scopedGraphs,
       graphCards: graphOverview.cards,
       monitoredPrs,
       activePlansCount: graphOverview.activeCount,
@@ -397,6 +402,7 @@ export function usePlanController() {
       graphsObservation: graphsQuery,
       roadmapObservation: roadmapQuery,
       connected,
+      observePlanning,
       canRead: access === 'farm',
       busyKey,
       notice,

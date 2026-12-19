@@ -7,8 +7,8 @@ export { formatDispatchCardReply };
 export const INTERACTIVE_CARD_FENCE_TAG = 'farmslot-card';
 export const INTERACTIVE_CARD_VERSION = 1 as const;
 
-const MAX_CARD_JSON_CHARS = 32_768;
-const MAX_VISUAL_CARD_JSON_CHARS = 262_144;
+export const MAX_CARD_JSON_CHARS = 32_768;
+export const MAX_VISUAL_CARD_JSON_CHARS = 262_144;
 const MAX_ID_CHARS = 120;
 const MAX_TITLE_CHARS = 200;
 export const MAX_VISUAL_TITLE_CHARS = 160;

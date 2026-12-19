@@ -66,7 +66,6 @@ export const Methods = {
   DISPATCH_QUEUE_REMOVE_ORPHAN: 'dispatch.queue.removeOrphan',
   DISPATCH_QUEUE_UPDATE: 'dispatch.queue.update',
   DISPATCH_QUEUE_REORDER: 'dispatch.queue.reorder',
-
   // Backlog
   BACKLOG_CREATE: 'backlog.create',
   BACKLOG_LIST: 'backlog.list',
@@ -106,6 +105,10 @@ export const Methods = {
   WORK_GRAPH_GOAL_ACTIVATE: 'workGraph.goal.activate',
   WORK_GRAPH_ARCHIVE: 'workGraph.archive',
   WORK_GRAPH_DELETE: 'workGraph.delete',
+  WORK_GRAPH_CARD_UPSERT: 'workGraph.card.upsert',
+  WORK_GRAPH_CARD_REMOVE: 'workGraph.card.remove',
+  WORK_GRAPH_CARD_LIST: 'workGraph.card.list',
+  WORK_GRAPH_CARD_TRANSITION: 'workGraph.card.transition',
   // Roadmap
   ROADMAP_LIST: 'roadmap.list',
   ROADMAP_GET: 'roadmap.get',
@@ -177,7 +180,6 @@ export const Methods = {
   WORKER_SESSION_HISTORY_GET: 'worker.session.history.get', // read-only transcript projection
   WORKER_SESSION_HISTORY_SUBSCRIBE: 'worker.session.history.subscribe',
   WORKER_SESSION_HISTORY_UNSUBSCRIBE: 'worker.session.history.unsubscribe',
-
   // PR
   PR_PUSH_REGISTER: 'prPush.register',
   PR_PUSH_UNREGISTER: 'prPush.unregister',
@@ -219,17 +221,14 @@ export const Methods = {
   PR_EDIT_COMMENT: 'pr.editComment',
   PR_DELETE_COMMENT: 'pr.deleteComment',
   PR_SUBMIT_REVIEW: 'pr.submitReview',
-
   // Advisory acceptance-evidence assessment
   ACCEPTANCE_EVIDENCE_GET: 'acceptance.evidence.get',
   ACCEPTANCE_EVIDENCE_ANALYZE: 'acceptance.evidence.analyze',
-
   // Decisions
   DECISION_LIST: 'decision.list',
   DECISION_ADVICE_GET: 'decision.advice.get',
   DECISION_ADVICE_ANALYZE: 'decision.advice.analyze',
   DECISION_RESOLVE: 'decision.resolve',
-
   // Nodes (per-machine daemon)
   NODES_LIST: 'nodes.list',
   SOURCES_STATUS: 'sources.status',

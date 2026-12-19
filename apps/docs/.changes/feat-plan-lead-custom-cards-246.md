@@ -1,0 +1,1 @@
+- Document `workGraph.card.{upsert,remove,list,transition}` methods in the generated Gateway API reference.
