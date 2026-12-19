@@ -9,9 +9,11 @@ import {
 
 import { resolveLocalGatewayMachine } from '../../utils/local-gateway-machine.js';
 import {
+  COPILOT_PIN_KEY,
   isCopilotNativePin,
   type PinnedRunPreference,
   type PinnedSlotPreference,
+  pinnedWorkspaceKey,
   type PinnedWorkspacePreference,
 } from '../../utils/pinned-slots.js';
 import {
@@ -23,7 +25,7 @@ import { runStatusColor } from '../runs/run-display-primitives.js';
 
 import type { AppShellHost } from './types.js';
 
-/** Saved pins, minus Co-Pilot's own pins while the #1 Co-Pilot shortcut stands in for them. */
+/** Saved pins, minus Co-Pilot's own pins while the Co-Pilot shortcut is available. */
 export function nonCopilotPinnedWorkspaces(
   host: Pick<AppShellHost, 'pinnedSlots' | 'pinnedCopilotSession'>,
   shortcutShown: boolean,
@@ -308,28 +310,53 @@ export function resolveCopilotPinnedShortcutView(
 }
 
 export type PinnedWorkspacesNavHost = Parameters<typeof filteredPinnedSlots>[0] &
-  Parameters<typeof resolveCopilotPinnedShortcutView>[0];
+  Parameters<typeof resolveCopilotPinnedShortcutView>[0] &
+  Pick<AppShellHost, 'copilotSidebarPinIndex'>;
+
+export type PinnedNavItem =
+  | { key: typeof COPILOT_PIN_KEY; copilot: PinnedNativeSessionDisplay }
+  | { key: string; pin: PinnedWorkspacePreference };
 
 export interface PinnedWorkspacesNavView {
-  /** Always first when present: Co-Pilot is pinned #1 ahead of saved pins. */
+  /** The Co-Pilot shortcut when it is available and pinned to the sidebar. */
   copilot: PinnedNativeSessionDisplay | null;
   pins: PinnedWorkspacePreference[];
+  /** Sidebar cards in the operator's saved order, Co-Pilot included. */
+  items: PinnedNavItem[];
   countLabel: string;
   emptyLabel: string | null;
+}
+
+/** Visible pins in saved order, with Co-Pilot at its stored position among the workspace pins. */
+function orderPinnedNavItems(
+  host: Pick<PinnedWorkspacesNavHost, 'pinnedSlots' | 'copilotSidebarPinIndex'>,
+  pins: PinnedWorkspacePreference[],
+  copilot: PinnedNativeSessionDisplay | null,
+): PinnedNavItem[] {
+  const items: PinnedNavItem[] = pins.map((pin) => ({ key: pinnedWorkspaceKey(pin), pin }));
+  if (!copilot) return items;
+  const before = new Set(host.pinnedSlots.slice(0, host.copilotSidebarPinIndex ?? 0));
+  const at = pins.filter((pin) => before.has(pin)).length;
+  items.splice(at, 0, { key: COPILOT_PIN_KEY, copilot });
+  return items;
 }
 
 export function resolvePinnedWorkspacesNav(
   host: PinnedWorkspacesNavHost,
   statusLoading = false,
 ): PinnedWorkspacesNavView {
-  const copilot = resolveCopilotPinnedShortcutView(host, statusLoading);
-  const pins = filteredPinnedSlots(host, !!copilot);
+  const available = resolveCopilotPinnedShortcutView(host, statusLoading);
+  const copilot = host.copilotSidebarPinIndex === null ? null : available;
+  // Co-Pilot's own session pins stay behind the shortcut even when it is unpinned, so its × hides
+  // Co-Pilot from the rail instead of surfacing an older pin of the same runtime.
+  const pins = filteredPinnedSlots(host, !!available);
   const extra = copilot ? 1 : 0;
-  const saved = nonCopilotPinnedWorkspaces(host, !!copilot).length;
+  const saved = nonCopilotPinnedWorkspaces(host, !!available).length;
   const hidden = saved - pins.length;
   return {
     copilot,
     pins,
+    items: orderPinnedNavItems(host, pins, copilot),
     countLabel: `${pins.length + extra}${hidden > 0 ? `/${saved + extra}` : ''}`,
     emptyLabel: pins.length + extra > 0 ? null : hidden > 0 ? 'hidden by filters' : 'none',
   };

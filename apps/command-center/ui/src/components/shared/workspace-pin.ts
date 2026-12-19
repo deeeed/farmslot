@@ -5,13 +5,21 @@ import { colors, fonts } from '../../styles/theme-tokens.js';
 import {
   isWorkspacePinned,
   PINNED_SLOTS_CHANGED,
-  togglePinnedWorkspace,
   type WorkspacePinTarget,
 } from '../../utils/pinned-slots.js';
+import {
+  isCopilotSidebarPinned,
+  setCopilotSidebarPinned,
+  togglePinnedWorkspace,
+} from '../../utils/pinned-slots-edit.js';
 
-/** The same pin control for slots, worktree runs, native sessions and their headers. */
+/**
+ * The same pin control for slots, worktree runs, native sessions and their headers. With `copilot`
+ * it pins the Co-Pilot shortcut itself, which follows the runtime across session rollovers.
+ */
 @customElement('workspace-pin')
 export class WorkspacePin extends LitElement {
+  @property({ type: Boolean }) copilot = false;
   @property() slotId = '';
   @property() runId = '';
   @property() nativeSessionId = '';
@@ -47,7 +55,23 @@ export class WorkspacePin extends LitElement {
     window.removeEventListener(PINNED_SLOTS_CHANGED, this.changed);
     super.disconnectedCallback();
   }
+  private renderCopilot() {
+    const pinned = isCopilotSidebarPinned();
+    return html`<button
+      type="button"
+      aria-pressed=${pinned}
+      title=${pinned ? 'Unpin Co-Pilot from the sidebar' : 'Pin Co-Pilot to the sidebar'}
+      @click=${(event: Event) => {
+        event.stopPropagation();
+        setCopilotSidebarPinned(!pinned);
+        this.dispatchEvent(new CustomEvent('pin-changed', { bubbles: true, composed: true }));
+      }}
+    >
+      ${pinned ? 'Pinned' : 'Pin to sidebar'}
+    </button>`;
+  }
   render() {
+    if (this.copilot) return this.renderCopilot();
     const workspaceScope = this.workspaceScope.trim() || undefined;
     const target: WorkspacePinTarget | null = this.slotId
       ? { slotId: this.slotId }

@@ -41,12 +41,14 @@ mock.module('../../gateway-client.js', {
 });
 
 const {
+  loadPinnedSidebarExtras,
   pinnedAriaCurrent,
   renderPinnedNativeSessionShortcut,
   renderPinnedSessionCard,
   renderPinnedSlotShortcut,
 } = await import('./pinned-slots-renderers.js');
 const { resolvePinnedWorkspacesNav } = await import('./pinned-slots-model.js');
+const { movePinnedNavKey } = await import('./pinned-slots-reorder.js');
 
 const now = '2026-12-02T00:00:00.000Z';
 
@@ -281,6 +283,7 @@ function navHost(
       pin('sess-waiting'),
     ],
     pinnedCopilotSession: copilot,
+    copilotSidebarPinIndex: 0 as number | null,
     globalFilters: { projects: [], machines: [] },
     fleetSlots: [],
     runs: [],
@@ -367,11 +370,56 @@ test('Co-Pilot shortcut links to #copilot with aria-current=page only on the ful
   const failedText = litText(renderPinnedSessionCard(failed, 'fleet', null, 'copilot'));
   assert.match(failedText, /fa-active-run-worker-dot"><\/span>failed · needs attention/);
   assert.match(failedText, /provider offline/);
-  // The runtime shortcut is not a saved pin, so it offers no unpin button.
+  // Without an unpin target the card offers no unpin button.
   assert.doesNotMatch(failedText, /fa-active-run-unpin/);
+  // The sidebar passes the Co-Pilot pin key, which gets the same × as saved pins.
+  const closable = litText(renderPinnedSessionCard(idle, 'fleet', 'copilot', 'copilot'));
+  assert.match(closable, /class="fa-active-run-unpin"/);
+  assert.match(closable, /aria-label="?Unpin Co-Pilot/);
+  assert.match(closable, /draggable="?false/);
 });
 
-test('pinned session shows a child-lane badge with attention and expands to its lanes', () => {
+test('Co-Pilot sits at its saved position among visible pins and leaves the rail when unpinned', () => {
+  const ordered = (index: number | null) =>
+    resolvePinnedWorkspacesNav({
+      ...navHost('fleet', copilotRuntime()),
+      copilotSidebarPinIndex: index,
+    });
+  const keysOf = (nav: ReturnType<typeof ordered>) => nav.items.map((item) => item.key);
+  const named = 'native:node-a:sess-named-copilot:';
+  const waiting = 'native:node-a:sess-waiting:';
+  assert.deepEqual(keysOf(ordered(0)), ['copilot', named, waiting]);
+  // Index counts stored pins, including Co-Pilot's own native pins the shortcut hides.
+  assert.deepEqual(keysOf(ordered(3)), [named, 'copilot', waiting]);
+  assert.deepEqual(keysOf(ordered(99)), [named, waiting, 'copilot']);
+
+  const unpinned = ordered(null);
+  assert.equal(unpinned.copilot, null);
+  // Unpinning hides Co-Pilot entirely: its own session pins stay behind the unpinned shortcut.
+  assert.deepEqual(keysOf(unpinned), [named, waiting]);
+  assert.equal(unpinned.countLabel, '2');
+});
+
+test('movePinnedNavKey moves a key before or after a target and ignores no-op drops', () => {
+  const keys = ['copilot', 'slot:a', 'run:b', 'native:n:c:'];
+  assert.deepEqual(movePinnedNavKey(keys, 'native:n:c:', 'copilot', false), [
+    'native:n:c:',
+    'copilot',
+    'slot:a',
+    'run:b',
+  ]);
+  assert.deepEqual(movePinnedNavKey(keys, 'copilot', 'run:b', true), [
+    'slot:a',
+    'run:b',
+    'copilot',
+    'native:n:c:',
+  ]);
+  assert.equal(movePinnedNavKey(keys, 'slot:a', 'slot:a', true), null);
+  assert.equal(movePinnedNavKey(keys, 'slot:a', 'run:b', false), null);
+  assert.equal(movePinnedNavKey(keys, 'slot:gone', 'run:b', false), null);
+});
+
+test('pinned session shows a child-lane badge with attention and expands to its lanes', async () => {
   const lane = (id: string, state: NativeSessionInfo['state']): NativeSessionInfo => ({
     ...nativeSession(id, state),
     hierarchy: { parentSessionId: 'sess-lead', parentExecutionNodeId: 'node-a', laneLabel: id },
@@ -388,6 +436,13 @@ test('pinned session shows a child-lane badge with attention and expands to its 
       updates += 1;
     },
   };
+  // Lane badges arrive with the lazily loaded sidebar extras, which re-render the shell.
+  assert.doesNotMatch(
+    litText(renderPinnedNativeSessionShortcut(leadHost, pin('sess-lead'))),
+    /pinned-child-lanes-toggle/,
+  );
+  await loadPinnedSidebarExtras(leadHost);
+  assert.equal(updates, 1);
   const collapsed = renderPinnedNativeSessionShortcut(leadHost, pin('sess-lead'));
   const collapsedText = litText(collapsed);
   assert.match(collapsedText, /data-testid="pinned-child-lanes-toggle"/);
@@ -400,7 +455,7 @@ test('pinned session shows a child-lane badge with attention and expands to its 
   );
   assert.equal(typeof toggle, 'function');
   (toggle as (event: Event) => void)({ preventDefault() {}, stopPropagation() {} } as Event);
-  assert.equal(updates, 1);
+  assert.equal(updates, 2);
   const expanded = litText(renderPinnedNativeSessionShortcut(leadHost, pin('sess-lead')));
   assert.match(expanded, /aria-expanded=true/);
   assert.match(expanded, /data-pinned-lane=node-a\/lane-wait/);

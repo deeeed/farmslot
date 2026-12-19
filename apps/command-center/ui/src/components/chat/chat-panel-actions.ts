@@ -2,6 +2,8 @@ import { html, nothing, type TemplateResult } from 'lit';
 
 import type { CopilotRuntimeSession } from '@farmslot/protocol';
 
+import '../shared/workspace-pin.js';
+
 export interface CopilotBarActionsInput {
   targetChoice: 'copilot' | 'agent';
   overlay: boolean;
@@ -43,6 +45,9 @@ export function renderCopilotBarActions(input: CopilotBarActionsInput): Template
     !overlay && targetChoice === 'copilot' && (active || Boolean(runtime?.nativeSession));
   const rotateDisabled = !canRotateCopilotSession(runtime, disabled, false);
   return html`
+    ${targetChoice === 'copilot' && !overlay
+      ? html`<workspace-pin data-testid="copilot-sidebar-pin" copilot></workspace-pin>`
+      : nothing}
     ${targetChoice === 'copilot'
       ? html`<button
             type="button"

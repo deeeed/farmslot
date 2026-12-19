@@ -1,0 +1,2 @@
+- Unpin the Co-Pilot shortcut from the Pinned workspaces sidebar with its `×` button and re-pin it from the `Pin to sidebar` toggle in `#copilot`; `#copilot`, `Cmd+J` and the Co-Pilot runtime keep working while it is unpinned.
+- Reorder pinned workspaces (slots, runs, chats and Co-Pilot) by drag-and-drop or `Alt+Arrow` keys; the order persists across reloads and keeps pins from other workspace scopes in place.
