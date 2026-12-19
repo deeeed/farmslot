@@ -250,6 +250,7 @@ Packs declare `hooks.auto_update` (e.g. `"bash scripts/auto-update.sh run"`). Wh
 - The run waits on a card; nothing switches until an operator picks a target. The tier is read again at that moment.
 - `run.create` accepts `privacyTier` for one run. It can narrow the project tier, not widen it, and child runs inherit it.
 - The tier of the provider the run asked for counts too, so LiteLLM work stays off personal seats even with no tier set.
+- A self-hosted model is offered only when the node's Pi configuration gives its provider a private address: a private or loopback IP, `localhost` or a `.local` name. Any other name is refused, even under a local provider id.
 - An unknown value fails the project load. The tier does not block the provider a run is first configured with.
 
 ## Proof evidence: transcript or visual

@@ -286,6 +286,7 @@ export function buildClaudeAcpDefinition(claude: RunnerDefinition): RunnerDefini
     sessionUsageProvider: claude.sessionUsageProvider,
     sessionContinuation: { native: true, terminal: null },
     id: 'claude-acp',
+    personalSeat: claude.personalSeat,
     harnessProfile: {
       id: 'claude-acp',
       runner: 'claude-acp',
@@ -319,6 +320,7 @@ export function buildClaudeAcpDefinition(claude: RunnerDefinition): RunnerDefini
 
 export const ANTIGRAVITY_RUNNER_DEFINITION: RunnerDefinition = {
   id: 'antigravity',
+  personalSeat: { vendor: 'antigravity', offered: true },
   harnessProfile: {
     id: 'antigravity-official',
     runner: 'antigravity',

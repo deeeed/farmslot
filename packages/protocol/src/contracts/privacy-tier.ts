@@ -90,12 +90,24 @@ export interface ProviderFallbackReceipt {
   requested: ProviderFallbackRequest;
   privacy: PrivacyTierCheck;
   candidates: ProviderFallbackTarget[];
-  /** Providers the tier check removed. */
-  refused: Array<{ provider: string; tier: PrivacyTier | null }>;
+  /** Providers held back: by a tier, or because a self-hosted one had no verified private address. */
+  refused: Array<{
+    provider: string;
+    tier: PrivacyTier | null;
+    reason: 'privacy_tier' | 'unverified_address';
+  }>;
   outcome: 'pending' | 'no_target' | 'approved' | 'retried' | 'declined';
   decisionId?: string;
   /** Operator answer. `target` is set only when a fallback was approved. */
-  answer?: { actionId: string; principalId: string; at: string; target?: ProviderFallbackTarget };
+  answer?: {
+    actionId: string;
+    /** Absent when the answer came from no signed-in principal. */
+    principalId?: string;
+    at: string;
+    target?: ProviderFallbackTarget;
+  };
+  /** Run generation the approval started. A later dispatch does not inherit the approval. */
+  dispatchGeneration?: number;
 }
 
 /** `run.provider.fallback`: the receipt as it stands after an offer or an operator answer. */

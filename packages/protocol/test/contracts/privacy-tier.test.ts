@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { parsePrivacyTier, PRIVACY_TIERS, privacyTierAllows } from './privacy-tier.js';
+import {
+  parsePrivacyTier,
+  PRIVACY_TIERS,
+  privacyTierAllows,
+} from '../../src/contracts/privacy-tier.js';
 
 test('the fallback matrix allows exactly the approved tier transitions', () => {
   const allowed = PRIVACY_TIERS.flatMap((source) =>

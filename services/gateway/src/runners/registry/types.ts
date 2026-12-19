@@ -201,6 +201,11 @@ export interface RunnerDefinition {
     vars: SlotVars,
     options: RunnerSlotRuntimeCleanupOptions,
   ) => Promise<string | null>;
+  /**
+   * This runner's login is one personal subscription, whatever model it runs. `vendor` names the
+   * subscription; `offered` lists its seats as provider fallback targets.
+   */
+  personalSeat?: { vendor: string; offered: boolean };
   /** Structured provider authentication check before a worker process is launched. */
   authCheck?: (vars: SlotVars, model?: string | null) => string;
   /** Structured execution receipts for finite project-owned tasks. */

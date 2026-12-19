@@ -10,6 +10,7 @@ import {
   type PrivacyTierCheck,
   type ProviderFallbackReceipt,
   type ProviderFallbackTarget,
+  RUNNER_MODEL_PROVIDERS,
 } from '@farmslot/protocol';
 
 import {
@@ -22,6 +23,7 @@ import {
   resolveProviderAccountForSlot,
 } from './provider-accounts.js';
 import { consultQuotaGuard, type GuardSpawnFn } from './quota-guard.js';
+import { getRunnerDefinition, isKnownRunner } from './registry.js';
 import {
   type Clock,
   earliestExhaustionExpiry,
@@ -153,46 +155,26 @@ export function nextFailoverLabel(options: {
   }
 }
 
-/** Runners whose login is one personal subscription, whatever model they run. */
-const PERSONAL_SEAT_RUNNERS: ReadonlySet<string> = new Set([
-  'antigravity',
-  'claude',
-  'codex',
-  'cursor',
-  'grok',
-]);
-
-/** Who operates the `provider/` part of a Pi or OpenCode model id. */
-export const MODEL_PROVIDER_TIERS: ReadonlyMap<string, PrivacyTier> = new Map([
-  ['localsparks', 'local'],
-  ['sparks', 'local'],
-  ['omlx', 'local'],
-  ['lmstudio', 'local'],
-  ['ollama', 'local'],
-  ['litellm', 'employer'],
-]);
-
 /** The provider a runner and model send work to. An unlisted provider has no tier. */
 export function dispatchProvider(
   runner: string,
   model: string | null,
 ): { provider: string | null; tier: PrivacyTier | null } {
-  if (PERSONAL_SEAT_RUNNERS.has(runner)) return { provider: runner, tier: 'personal' };
+  const seat = isKnownRunner(runner) ? getRunnerDefinition(runner).personalSeat : undefined;
+  if (seat) return { provider: seat.vendor, tier: 'personal' };
   const slash = model?.indexOf('/') ?? -1;
   if (!model || slash <= 0) return { provider: null, tier: null };
   const provider = model.slice(0, slash);
-  return { provider, tier: MODEL_PROVIDER_TIERS.get(provider) ?? null };
+  return { provider, tier: RUNNER_MODEL_PROVIDERS.get(provider)?.tier ?? null };
 }
 
 /**
  * Tiers that bind a fallback. The provider the run asked for counts as one, so work
  * configured for the employer gateway stays off personal seats even with no tier set.
- * `projectReadable: false` offers nothing: an unread project may have declared a tier.
  */
 export function resolvePrivacyTier(input: {
   run: PrivacyTier | undefined;
   project: PrivacyTier | undefined;
-  projectReadable: boolean;
   requested: { runner: string; model: string | null };
 }): PrivacyTierCheck {
   const requestedProvider = dispatchProvider(input.requested.runner, input.requested.model).tier;
@@ -201,37 +183,49 @@ export function resolvePrivacyTier(input: {
     run: input.run ?? null,
     project: input.project ?? null,
     requestedProvider,
-    outcome: input.projectReadable && known ? 'resolved' : 'unknown',
+    outcome: known ? 'resolved' : 'unknown',
   };
 }
 
-/** Every known tier must allow the target; its own tier comes from its runner and model. */
-export function privacyAllowsTarget(
+/**
+ * Why a target is held back, or null when every known tier allows it. `privateProviders` are the
+ * ones whose address was read from the node and is private; a `local` name alone proves nothing.
+ */
+export function fallbackRefusal(
   check: PrivacyTierCheck,
   target: Pick<ProviderFallbackTarget, 'runner' | 'model'>,
-): boolean {
-  if (check.outcome !== 'resolved') return false;
-  const { tier } = dispatchProvider(target.runner, target.model);
-  return [check.run, check.project, check.requestedProvider].every(
-    (source) => source === null || privacyTierAllows(source, tier ?? undefined),
-  );
+  privateProviders: ReadonlySet<string>,
+): ProviderFallbackReceipt['refused'][number]['reason'] | null {
+  const { provider, tier } = dispatchProvider(target.runner, target.model);
+  const allowed =
+    check.outcome === 'resolved' &&
+    [check.run, check.project, check.requestedProvider].every(
+      (source) => source === null || privacyTierAllows(source, tier ?? undefined),
+    );
+  if (!allowed) return 'privacy_tier';
+  return tier === 'local' && !(provider && privateProviders.has(provider))
+    ? 'unverified_address'
+    : null;
 }
 
-/** Split candidates by the privacy check; the provider that just failed is dropped. */
+/** Split candidates into what the operator may pick and what a tier removed. */
 export function selectProviderFallbacks(input: {
   privacy: PrivacyTierCheck;
   requested: { runner: string; model: string | null };
   candidates: readonly ProviderFallbackTarget[];
+  privateProviders: ReadonlySet<string>;
 }): { allowed: ProviderFallbackTarget[]; refused: ProviderFallbackReceipt['refused'] } {
   const failed = dispatchProvider(input.requested.runner, input.requested.model).provider;
-  const others = input.candidates.filter((candidate) => candidate.provider !== failed);
-  const allowed = others.filter((candidate) => privacyAllowsTarget(input.privacy, candidate));
-  return {
-    allowed,
-    refused: others
-      .filter((candidate) => !allowed.includes(candidate))
-      .map(({ provider, tier }) => ({ provider, tier })),
-  };
+  const allowed: ProviderFallbackTarget[] = [];
+  const refused = new Map<string, ProviderFallbackReceipt['refused'][number]>();
+  for (const candidate of input.candidates) {
+    const { provider, tier } = candidate;
+    if (provider === failed) continue;
+    const reason = fallbackRefusal(input.privacy, candidate, input.privateProviders);
+    if (reason) refused.set(provider, { provider, tier, reason });
+    else allowed.push(candidate);
+  }
+  return { allowed, refused: [...refused.values()] };
 }
 
 export { AMBIENT_ACCOUNT_LABEL };

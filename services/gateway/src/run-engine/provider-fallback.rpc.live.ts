@@ -7,8 +7,17 @@
 //   node --import tsx --test src/run-engine/provider-fallback.rpc.live.ts
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
-import { hostname, userInfo } from 'node:os';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
+import { homedir, hostname, userInfo } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -27,7 +36,7 @@ import {
 import { createNativeProofFixture } from '../runtime/native-proof-fixture.live-support.js';
 
 /** One slot per case, each in a project of the tier it proves. */
-const SLOTS = ['personal', 'employer', 'outage'] as const;
+const SLOTS = ['personal', 'employer', 'outage', 'login'] as const;
 const projectOf = (slot: (typeof SLOTS)[number]) =>
   slot === 'personal' ? 'fallback-personal' : 'fallback-employer';
 const RESETS_AT = new Date(Date.now() + 3 * 60 * 60_000).toISOString();
@@ -35,7 +44,7 @@ const RESETS_AT = new Date(Date.now() + 3 * 60 * 60_000).toISOString();
 test(
   'a provider fallback waits for the operator and never leaves its privacy tier',
   {
-    timeout: 300_000,
+    timeout: 420_000,
   },
   async (t) => {
     assert.equal(process.env.FARMSLOT_PROVIDER_FALLBACK_LIVE, '1');
@@ -210,6 +219,37 @@ test(
     const answer = (runId: string, card: RunDecision, actionId: string) =>
       fixture.client.call(Methods.RUN_RESOLVE_DECISION, { runId, decisionId: card.id, actionId });
     let ticket = 4200;
+    /** What the approved model answered, from the session Pi itself recorded for this slot. */
+    const sessionsRoot = path.join(homedir(), '.pi/agent/sessions');
+    const sessionDirectory = (slotId: string) =>
+      path.join(sessionsRoot, `-${path.join(root, slotId).replaceAll('/', '-')}--`);
+    t.after(() =>
+      Promise.all(
+        SLOTS.map((slotId) => rm(sessionDirectory(slotId), { recursive: true, force: true })),
+      ),
+    );
+    const workerReply = async (slotId: string) => {
+      const deadline = Date.now() + 90_000;
+      for (;;) {
+        const directory = sessionDirectory(slotId);
+        const files = await readdir(directory).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') return []; // Pi has not started its session yet.
+          throw error;
+        });
+        for (const file of files) {
+          const lines = (await readFile(path.join(directory, file), 'utf8')).split('\n');
+          // The last line may still be half written.
+          for (const line of lines.slice(0, -1)) {
+            const { message } = JSON.parse(line);
+            if (message?.role !== 'assistant' || message.stopReason === 'error') continue;
+            assert.equal(`${message.provider}/${message.model}`, localModel);
+            return { provider: message.provider, model: message.model, stop: message.stopReason };
+          }
+        }
+        assert.ok(Date.now() < deadline, `${slotId}: the approved model never answered`);
+        await delay(250, undefined, { signal: t.signal });
+      }
+    };
     const createAt = async (
       slotId: (typeof SLOTS)[number],
       step: 'dispatch' | 'monitor',
@@ -262,12 +302,17 @@ test(
     const litellm = `fallback:pi:${catalog.models.find(({ id }) => id.startsWith('litellm/'))!.id}`;
     const personal = await createAt('personal', 'dispatch', worker);
     const employer = await createAt('employer', 'dispatch', worker);
-    // Only the approved case launches a worker, so only its task is installed on the slot.
-    await initializeExistingTaskRuntime(getRun(employer)!);
     const outage = await createAt('outage', 'monitor', {
       runner: 'pi',
       model: litellm.slice('fallback:pi:'.length),
     });
+    // Pi's own auth check finds no such provider, so this dispatch fails before any launch.
+    const login = await createAt('login', 'dispatch', { runner: 'pi', model: 'absent/model' });
+    // These three reach worker preflight, which needs their task installed on the slot.
+    await Promise.all(
+      [employer, outage, login].map((id) => initializeExistingTaskRuntime(getRun(id)!)),
+    );
+    const loginDriver = startRun(login);
     const personalDriver = startRun(personal);
     const employerDriver = startRun(employer);
     const controller = new AbortController();
@@ -319,6 +364,20 @@ test(
     );
     const sparks = employerTargets.find(({ model }) => model === localModel)!;
     await answer(employer, employerCard, sparks.id);
+
+    // Employer LiteLLM down mid-run: the monitor card offers local and refuses every seat.
+    const outageHeld = await until(outage, 'outage card', (run) => Boolean(openCard(run)));
+    const outageCard = openCard(outageHeld)!;
+    assert.equal(outageCard.type, 'monitor_runner_unavailable');
+    assert.ok(targetsOf(outageCard).length > 0);
+    assert.ok(targetsOf(outageCard).every(({ tier }) => tier === 'local'));
+    assert.deepEqual(
+      outageCard.actions.map(({ id }) => id),
+      ['continue', ...targetsOf(outageCard).map(({ id }) => id), 'abort'],
+    );
+    await answer(outage, outageCard, sparks.id);
+
+    // Both approvals dispatch side by side.
     const dispatched = await until(
       employer,
       'approved dispatch',
@@ -334,23 +393,49 @@ test(
     assert.equal(receipt.answer?.principalId, fixture.person.id);
     const stepReceipt = dispatched.steps.find(({ name }) => name === 'dispatch')?.outputs;
     assert.deepEqual(stepReceipt?.providerFallback, receipt);
-    const workerPanes = tmux('list-panes', '-a', '-F', '#{session_name} #{pane_current_command}');
-    assert.match(workerPanes, /^employer /m);
+    const employerReply = await workerReply('employer');
+    // Moving the run by hand later is a new choice: that dispatch does not carry the approval.
+    const other = employerTargets.find(({ provider }) => provider !== sparks.provider)!;
+    await fixture.client.call(Methods.RUN_REPLAY_STEP, {
+      runId: employer,
+      stepName: 'dispatch',
+      runner: other.runner,
+      model: other.model,
+    });
+    const moved = await until(
+      employer,
+      'manual replay',
+      (run) =>
+        run.metrics.model === other.model &&
+        run.steps.find(({ name }) => name === 'dispatch')?.status === 'done',
+    );
+    const movedOutputs = moved.steps.find(({ name }) => name === 'dispatch')?.outputs;
+    assert.equal(movedOutputs?.providerFallback, undefined);
+    assert.equal(moved.providerFallbacks?.find(({ id }) => id === receipt.id)?.outcome, 'approved');
     await fixture.client.call(Methods.RUN_CANCEL, { runId: employer, reason: 'Fixture cleanup' });
 
-    // Employer LiteLLM down mid-run: the monitor card offers local and refuses every seat.
-    const outageHeld = await until(outage, 'outage card', (run) => Boolean(openCard(run)));
-    const outageCard = openCard(outageHeld)!;
-    assert.equal(outageCard.type, 'monitor_runner_unavailable');
-    assert.ok(targetsOf(outageCard).length > 0);
-    assert.ok(targetsOf(outageCard).every(({ tier }) => tier === 'local'));
-    assert.deepEqual(
-      outageCard.actions.map(({ id }) => id),
-      ['continue', ...targetsOf(outageCard).map(({ id }) => id), 'abort'],
+    // A provider Pi cannot log in to holds the dispatch on a card instead of failing the run.
+    const loginHeld = await until(login, 'login card', (run) => Boolean(openCard(run)));
+    const loginCard = openCard(loginHeld)!;
+    assert.equal(loginHeld.providerFallbacks?.at(-1)?.cause, 'runner_unavailable');
+    assert.match(loginCard.description, /authentication failed before dispatch/);
+    assert.ok(targetsOf(loginCard).some(({ tier }) => tier === 'local'));
+    await answer(login, loginCard, 'cancel-run');
+    await until(login, 'login cancel', (run) => run.status === 'cancelled');
+    await loginDriver;
+
+    // The outage approval reached the model too.
+    const switched = await until(
+      outage,
+      'approved outage dispatch',
+      (run) =>
+        run.metrics.model === sparks.model &&
+        run.steps.find(({ name }) => name === 'dispatch')?.status === 'done',
     );
-    await answer(outage, outageCard, 'abort');
-    await until(outage, 'outage abort', (run) => run.status === 'cancelled');
     await monitoring;
+    assert.equal(switched.providerFallbacks?.at(-1)?.answer?.target?.id, sparks.id);
+    const outageReply = await workerReply('outage');
+    await fixture.client.call(Methods.RUN_CANCEL, { runId: outage, reason: 'Fixture cleanup' });
 
     // A seat whose vendor reports usage shows what is left and when it resets.
     await writeProject('fallback-personal', 'personal');
@@ -384,7 +469,7 @@ test(
       [
         ['pending', 'declined'],
         ['pending', 'approved'],
-        ['pending', 'declined'],
+        ['pending', 'approved'],
       ],
     );
     assert.equal(getRun(personal)?.metrics.runner, 'codex');
@@ -399,8 +484,9 @@ test(
         {
           status: 'PASS',
           personal: { card: card(personalCard), receipt: cancelled.providerFallbacks },
-          employer: { card: card(employerCard), receipt, workerPanes },
-          outage: { card: card(outageCard) },
+          employer: { card: card(employerCard), receipt, reply: employerReply },
+          outage: { card: card(outageCard), reply: outageReply },
+          login: { card: card(loginCard) },
           seat: { card: card(seatCard) },
           root,
         },

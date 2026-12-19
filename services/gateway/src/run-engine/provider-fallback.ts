@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import {
   type DecisionAction,
   Events,
+  parsePrivacyTier,
   type PrivacyTierCheck,
   type ProviderFallbackCause,
   type ProviderFallbackDecisionPayload,
@@ -20,12 +21,12 @@ import {
   type RunProviderFallbackPayload,
 } from '@farmslot/protocol';
 
-import { loadSlotVars } from '../core/config.js';
+import { loadProjectVars, loadSlotVars, type SlotVars } from '../core/config.js';
 import { GatewayMethodError } from '../core/method-error.js';
-import { loadProjectConfig } from '../fleet/state.js';
+import { readPrivatePiProviders } from '../runners/local-provider-routes.js';
 import {
   dispatchProvider,
-  privacyAllowsTarget,
+  fallbackRefusal,
   resolvePrivacyTier,
   selectProviderFallbacks,
 } from '../runners/provider-account-select.js';
@@ -52,17 +53,21 @@ function requestedProvider(run: Run): ProviderFallbackReceipt['requested'] {
   return { runner, model, provider: dispatchProvider(runner, model).provider };
 }
 
+/** The tiers as they are now, and the node's self-hosted providers with a private address. */
 async function checkPrivacy(
   run: Run,
   requested: ProviderFallbackReceipt['requested'],
-): Promise<PrivacyTierCheck> {
-  const project = await loadProjectConfig(run.project, true);
-  return resolvePrivacyTier({
-    run: run.privacyTier,
-    project: project?.privacyTier,
-    projectReadable: project !== null,
-    requested,
-  });
+  vars: SlotVars,
+): Promise<{ privacy: PrivacyTierCheck; privateProviders: ReadonlySet<string> }> {
+  const project = await loadProjectVars(run.project);
+  return {
+    privacy: resolvePrivacyTier({
+      run: run.privacyTier,
+      project: parsePrivacyTier(project.projectJson.privacy_tier, `${run.project}: privacy_tier`),
+      requested,
+    }),
+    privateProviders: await readPrivatePiProviders(vars, project, run.domain),
+  };
 }
 
 /** Write a receipt onto the run, replacing the one with its id, and publish it. */
@@ -107,6 +112,16 @@ function fallbackActions(
   }));
 }
 
+/** Tie an approval to the generation its replay started, so no later dispatch claims it. */
+export function bindReceiptDispatch(runId: string, receiptId: string, generation: number): void {
+  const receipts = getRun(runId)?.providerFallbacks ?? [];
+  updateRun(runId, {
+    providerFallbacks: receipts.map((receipt) =>
+      receipt.id === receiptId ? { ...receipt, dispatchGeneration: generation } : receipt,
+    ),
+  });
+}
+
 /**
  * Work out and record what the operator may switch to. Null when nothing is allowed; the
  * receipt then says why. Eval trials and workspace reviews keep their provider by design.
@@ -119,9 +134,10 @@ export async function offerProviderFallback(
   if (!run?.slotId || run.engineState?.evalExperiment || run.reviewWorkspaceTarget) return null;
   const generation = run.engineState?.generation ?? 0;
   const requested = requestedProvider(run);
-  const { machine } = await loadSlotVars(run.slotId);
-  const [privacy, snapshot] = await Promise.all([
-    checkPrivacy(run, requested),
+  const vars = await loadSlotVars(run.slotId);
+  const { machine } = vars;
+  const [{ privacy, privateProviders }, snapshot] = await Promise.all([
+    checkPrivacy(run, requested, vars),
     methodPorts.providerAccountsSnapshot({ machines: [machine], forceRefresh: true }),
   ]);
   const { allowed, refused } = selectProviderFallbacks({
@@ -130,9 +146,9 @@ export async function offerProviderFallback(
     candidates: collectProviderFallbackCandidates({
       machine,
       transport: run.transport ?? 'tmux',
-      requestedRunner: requested.runner,
       snapshot: snapshot.machines.find((entry) => entry.machine === machine),
     }),
+    privateProviders,
   });
   // The probe can take seconds; a run the operator moved meanwhile gets no card from here.
   if ((getRun(input.runId)?.engineState?.generation ?? 0) !== generation) return null;
@@ -198,11 +214,15 @@ export async function assertFallbackStillAllowed(
   actionId: string,
 ): Promise<void> {
   const target = fallbackTargetForAction(decision, actionId);
-  if (!target || decision.payload?.kind !== 'provider_fallback') return;
-  const privacy = await checkPrivacy(run, decision.payload.requested);
-  if (privacyAllowsTarget(privacy, target)) return;
+  if (!target || !run.slotId || decision.payload?.kind !== 'provider_fallback') return;
+  const vars = await loadSlotVars(run.slotId);
+  const { privacy, privateProviders } = await checkPrivacy(run, decision.payload.requested, vars);
+  const refusal = fallbackRefusal(privacy, target, privateProviders);
+  if (!refusal) return;
   throw new GatewayMethodError(
     'INVALID_STATE',
-    `The privacy tier no longer allows ${target.provider} for this run. Choose another target or cancel.`,
+    refusal === 'privacy_tier'
+      ? `The privacy tier no longer allows ${target.provider} for this run. Choose another target or cancel.`
+      : `${target.provider} on ${vars.machine} has no verified private address now. Choose another target or cancel.`,
   );
 }

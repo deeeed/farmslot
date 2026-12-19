@@ -1,2 +1,3 @@
 - Add `PrivacyTier` (`personal`, `employer`, `local`) to project config, `run.create` and runs, with the fallback matrix and a fail-closed parser.
+- Add `RUNNER_MODEL_PROVIDERS`, one catalog with each provider's label and privacy tier.
 - Add the `provider_fallback` decision payload, `Run.providerFallbacks` receipts and the `run.provider.fallback` event.

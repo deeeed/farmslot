@@ -11,6 +11,7 @@ import {
 import { pendingDecisionForRun } from '../../run-engine/decision-projection.js';
 import { resolveEngineDecision } from '../../run-engine/engine-decisions.js';
 import {
+  bindReceiptDispatch,
   fallbackTargetForAction,
   PROVIDER_FALLBACK_DECISION,
   RETRY_PROVIDER_ACTION,
@@ -45,7 +46,7 @@ function answerReceipt(
       decisionId: card.id,
       answer: {
         actionId: params.actionId,
-        principalId: card.resolvedByPrincipalId ?? 'system',
+        ...(card.resolvedByPrincipalId ? { principalId: card.resolvedByPrincipalId } : {}),
         at: card.resolvedAt ?? new Date().toISOString(),
         ...(target ? { target } : {}),
       },
@@ -118,7 +119,7 @@ export function continueProviderFallbackDecision(
       });
       return;
     }
-    await (dependencies.replayStep ?? runReplayStep)(
+    const { run } = await (dependencies.replayStep ?? runReplayStep)(
       {
         runId: params.runId,
         stepName: PipelineSteps.DISPATCH,
@@ -129,6 +130,8 @@ export function continueProviderFallbackDecision(
       },
       emit,
     );
+    if (target && receipt)
+      bindReceiptDispatch(params.runId, receipt.id, run.engineState?.generation ?? 0);
   };
   void apply()
     .then(() => {

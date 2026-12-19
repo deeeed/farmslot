@@ -1,18 +1,20 @@
 /**
  * Providers on one machine that could take over a run, before any privacy check:
- * personal seats with their live quota, and Pi/OpenCode models the node lists.
+ * personal seats with their live quota, and the Pi models the node lists.
  */
-import type {
-  MachineProviderAccountsSnapshot,
-  ProviderFallbackQuota,
-  ProviderFallbackTarget,
-  ProviderRunnerAccountStatus,
-  ProviderRunnerUsageMirror,
+import {
+  type MachineProviderAccountsSnapshot,
+  type ProviderFallbackQuota,
+  type ProviderFallbackTarget,
+  type ProviderRunnerAccountStatus,
+  type ProviderRunnerUsageMirror,
+  RUNNER_MODEL_PROVIDERS,
 } from '@farmslot/protocol';
 
 import { nodeModelCatalogs } from './model-catalog.js';
-import { dispatchProvider, MODEL_PROVIDER_TIERS } from './provider-account-select.js';
+import { dispatchProvider } from './provider-account-select.js';
 import {
+  KNOWN_RUNNERS,
   runnerHasNativeTransport,
   runnerModelNodeBlocker,
   runnerRequiresAccountResolvedModel,
@@ -22,9 +24,8 @@ import {
 import { getRunnerStatusProvider } from './status-provider.js';
 import { describeVisibleModels } from './visible-models.js';
 
-/** Personal vendors offered as targets, in card order. */
-const PERSONAL_TARGET_RUNNERS = ['codex', 'claude', 'antigravity', 'cursor'] as const;
-const MODEL_PROVIDER_RUNNERS = ['pi', 'opencode'] as const;
+/** The runner whose model providers are offered: the one whose addresses a node can report. */
+const MODEL_PROVIDER_RUNNER = 'pi';
 
 export const PROVIDER_FALLBACK_ACTION_PREFIX = 'fallback:';
 
@@ -93,7 +94,8 @@ function personalTargets(
   nowMs: number,
 ): ProviderFallbackTarget[] {
   if (!snapshot || snapshot.reachable === false) return [];
-  return PERSONAL_TARGET_RUNNERS.flatMap((runner) => {
+  return Object.values(KNOWN_RUNNERS).flatMap(({ id: runner, personalSeat }) => {
+    if (!personalSeat?.offered) return [];
     const row = snapshot.runners.find((entry) => entry.runner === runner);
     if (!row || !supportsTransport(runner, transport)) return [];
     const canRebind =
@@ -130,43 +132,38 @@ function personalTargets(
  * Models this machine's own catalog lists. A self-hosted provider offers all of them: its catalog
  * is configuration, and only the operator knows which one the hardware is serving now.
  */
-function modelProviderTargets(
-  machine: string,
-  transport: Transport,
-  requestedRunner: string,
-): ProviderFallbackTarget[] {
-  const runners = [...MODEL_PROVIDER_RUNNERS]
-    .filter((runner) => supportsTransport(runner, transport))
-    // Staying on the same runner keeps the rest of the run's setup unchanged.
-    .sort((a, b) => Number(b === requestedRunner) - Number(a === requestedRunner));
-  const targets: ProviderFallbackTarget[] = [];
-  for (const runner of runners) {
-    const listed = nodeModelCatalogs.pickerListing(runner, machine) ?? [];
-    const visible = describeVisibleModels(runner);
-    const preferred = [visible.defaultModel, ...visible.models].filter((id) => listed.includes(id));
-    for (const [provider, tier] of MODEL_PROVIDER_TIERS) {
-      if (targets.some((target) => target.provider === provider)) continue;
-      const models = [...new Set([...preferred, ...listed])].filter(
-        (id) => id.startsWith(`${provider}/`) && runnerSupportsModel(runner, id),
-      );
-      for (const model of tier === 'local' ? models : models.slice(0, 1)) {
-        const id = `${PROVIDER_FALLBACK_ACTION_PREFIX}${runner}:${model}`;
-        targets.push({ id, runner, model, provider, tier });
-      }
-    }
-  }
-  return targets;
+function modelProviderTargets(machine: string, transport: Transport): ProviderFallbackTarget[] {
+  // A native session launches without the worker extension, so only its own registry counts.
+  const listed =
+    (transport === 'native'
+      ? nodeModelCatalogs.nativeListing(MODEL_PROVIDER_RUNNER, machine)
+      : nodeModelCatalogs.pickerListing(MODEL_PROVIDER_RUNNER, machine)) ?? [];
+  const visible = describeVisibleModels(MODEL_PROVIDER_RUNNER);
+  const preferred = [visible.defaultModel, ...visible.models].filter((id) => listed.includes(id));
+  const ordered = [...new Set([...preferred, ...listed])].filter((id) =>
+    runnerSupportsModel(MODEL_PROVIDER_RUNNER, id),
+  );
+  return [...RUNNER_MODEL_PROVIDERS].flatMap(([provider, { tier }]) => {
+    if (!tier) return [];
+    const models = ordered.filter((id) => id.startsWith(`${provider}/`));
+    return (tier === 'local' ? models : models.slice(0, 1)).map((model) => ({
+      id: `${PROVIDER_FALLBACK_ACTION_PREFIX}${MODEL_PROVIDER_RUNNER}:${model}`,
+      runner: MODEL_PROVIDER_RUNNER,
+      model,
+      provider,
+      tier,
+    }));
+  });
 }
 
 export function collectProviderFallbackCandidates(input: {
   machine: string;
   transport: Transport;
-  requestedRunner: string;
   snapshot: MachineProviderAccountsSnapshot | undefined;
   nowMs?: number;
 }): ProviderFallbackTarget[] {
   return [
     ...personalTargets(input.snapshot, input.transport, input.nowMs ?? Date.now()),
-    ...modelProviderTargets(input.machine, input.transport, input.requestedRunner),
+    ...modelProviderTargets(input.machine, input.transport),
   ];
 }

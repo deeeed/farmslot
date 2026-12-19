@@ -1,0 +1,86 @@
+/**
+ * Where a node's Pi providers really send work. A provider name is only a label: `localsparks`
+ * can be pointed at a hosted router, so a self-hosted target also needs a private address.
+ */
+import { BlockList, isIP } from 'node:net';
+
+import type { ProjectVars, SlotVars } from '../core/config.js';
+import { farmNodeCommand } from '../core/farm-node.js';
+import { withMachineEnv } from '../core/project-env.js';
+import { shellQuote } from '../core/tmux.js';
+import { runRunnerSlotCommand } from '../host-services/runner-slot-ops.js';
+
+import { wrapWorkerShellCommand } from './launch-command.js';
+
+const PRIVATE_ADDRESSES = new BlockList();
+for (const [network, prefix] of [
+  ['10.0.0.0', 8],
+  ['100.64.0.0', 10],
+  ['127.0.0.0', 8],
+  ['169.254.0.0', 16],
+  ['172.16.0.0', 12],
+  ['192.168.0.0', 16],
+] as const)
+  PRIVATE_ADDRESSES.addSubnet(network, prefix, 'ipv4');
+PRIVATE_ADDRESSES.addAddress('::1', 'ipv6');
+PRIVATE_ADDRESSES.addSubnet('fc00::', 7, 'ipv6');
+PRIVATE_ADDRESSES.addSubnet('fe80::', 10, 'ipv6');
+
+/** Other names are not resolved: a name that could be public does not prove a private route. */
+export function isPrivateNetworkHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[(.*)\]$/, '$1');
+  const family = isIP(host);
+  if (family) return PRIVATE_ADDRESSES.check(host, family === 4 ? 'ipv4' : 'ipv6');
+  return host === 'localhost' || host.endsWith('.local');
+}
+
+/** Runs on the node in the worker's environment. Only provider ids and hostnames leave it. */
+export const PROVIDER_HOSTS_SCRIPT = String.raw`
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const hosts = {};
+const add = (id, url) => {
+  if (url === undefined) return;
+  let host = '';
+  try { host = new URL(/^https?:\/\//i.test(url) ? url : 'http://' + url).hostname; }
+  catch (error) { if (error.code !== 'ERR_INVALID_URL') throw error; }
+  (hosts[id] = hosts[id] || []).push(host);
+};
+const directory = (process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), '.pi', 'agent'))
+  .replace(/^~(?=\/|$)/, os.homedir());
+let config = {};
+try { config = JSON.parse(fs.readFileSync(path.join(directory, 'models.json'), 'utf8')); }
+catch (error) { if (error.code !== 'ENOENT') { console.error('Pi models.json is unreadable'); process.exit(1); } }
+for (const [id, provider] of Object.entries(config.providers || {})) {
+  add(id, provider.baseUrl);
+  for (const model of [...(provider.models || []), ...Object.values(provider.modelOverrides || {})]) add(id, model.baseUrl);
+}
+if (process.env.FARMSLOT_PI_ROUTER_URL) add(process.env.FARMSLOT_PI_ROUTER_ID || 'router', process.env.FARMSLOT_PI_ROUTER_URL);
+console.log(JSON.stringify(hosts));
+`;
+
+/** Pi providers whose every configured address is private. An unread node proves none. */
+export async function readPrivatePiProviders(
+  vars: SlotVars,
+  project: ProjectVars,
+  runDomain?: string | null,
+): Promise<ReadonlySet<string>> {
+  const command = wrapWorkerShellCommand(
+    withMachineEnv(farmNodeCommand(`-e ${shellQuote(PROVIDER_HOSTS_SCRIPT)}`, vars), vars),
+    { vars, projectJson: project.projectJson, projectVars: project, runDomain },
+  );
+  const result = await runRunnerSlotCommand(vars, command, { timeout: 10_000 });
+  if (result.exitCode !== 0) {
+    console.warn(
+      `[provider-fallback] ${vars.machine}: could not read Pi provider addresses (exit ${result.exitCode}); no self-hosted target is offered`,
+    );
+    return new Set();
+  }
+  const hosts = JSON.parse(result.stdout) as Record<string, string[]>;
+  return new Set(
+    Object.entries(hosts)
+      .filter(([, addresses]) => addresses.every(isPrivateNetworkHost))
+      .map(([provider]) => provider),
+  );
+}

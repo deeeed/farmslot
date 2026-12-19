@@ -37,6 +37,7 @@ export const CLAUDE_RUNNER_DEFINITION: RunnerDefinition = {
   usesObservabilityBundle: true,
   supportsInitialPromptArg: true,
   id: 'claude',
+  personalSeat: { vendor: 'claude', offered: true },
   harnessProfile: {
     id: 'claude-official',
     runner: 'claude',
@@ -119,6 +120,7 @@ export const CODEX_RUNNER_DEFINITION: RunnerDefinition = {
   reviewResumeEnvironment: () => ['CODEX_HOME'],
   usesObservabilityBundle: true,
   id: 'codex',
+  personalSeat: { vendor: 'codex', offered: true },
   harnessProfile: {
     id: 'codex-official',
     runner: 'codex',
@@ -202,6 +204,7 @@ export const CURSOR_RUNNER_DEFINITION: RunnerDefinition = {
   ],
   usesObservabilityBundle: true,
   id: 'cursor',
+  personalSeat: { vendor: 'cursor', offered: true },
   harnessProfile: {
     id: 'cursor-official',
     runner: 'cursor',
@@ -286,6 +289,7 @@ export const GROK_RUNNER_DEFINITION: RunnerDefinition = {
   reviewResumeEnvironment: () => ['GROK_HOME', 'GROK_BASE_URL', 'XAI_BASE_URL'],
   usesObservabilityBundle: true,
   id: 'grok',
+  personalSeat: { vendor: 'grok', offered: false },
   harnessProfile: {
     id: 'grok-official',
     runner: 'grok',

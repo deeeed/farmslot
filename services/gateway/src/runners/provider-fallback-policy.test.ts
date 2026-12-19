@@ -30,21 +30,24 @@ const CURSOR = target('cursor', 'composer-2.5');
 const LITELLM = target('pi', 'litellm/kimi');
 const SPARKS = target('pi', 'localsparks/deepseek');
 const OMLX = target('pi', 'omlx/qwen');
+const PRIVATE = new Set(['localsparks', 'omlx']);
 const ALL = [CODEX, CLAUDE, ANTIGRAVITY, CURSOR, LITELLM, SPARKS, OMLX];
 
 function offered(
   requested: { runner: string; model: string | null },
-  tiers: { run?: PrivacyTier; project?: PrivacyTier; projectReadable?: boolean } = {},
+  tiers: { run?: PrivacyTier; project?: PrivacyTier } = {},
 ): string[] {
   const privacy = resolvePrivacyTier({
     run: tiers.run,
     project: tiers.project,
-    projectReadable: tiers.projectReadable ?? true,
     requested,
   });
-  return selectProviderFallbacks({ privacy, requested, candidates: ALL }).allowed.map(
-    ({ provider }) => provider,
-  );
+  return selectProviderFallbacks({
+    privacy,
+    requested,
+    candidates: ALL,
+    privateProviders: PRIVATE,
+  }).allowed.map(({ provider }) => provider);
 }
 
 // A provider with no known tier leaves only the declared tier in force.
@@ -91,16 +94,14 @@ test('tiers only narrow: no run or project tier widens another constraint', () =
   assert.deepEqual(offered(CODEX, { project: 'personal', run: 'local' }), ['localsparks', 'omlx']);
 });
 
-test('no known tier, or an unreadable project, offers nothing', () => {
+test('no known tier offers nothing', () => {
   assert.deepEqual(offered(UNLISTED), []);
-  assert.deepEqual(offered(CODEX, { run: 'personal', projectReadable: false }), []);
 });
 
 test('a target is judged by its runner and model, not by the tier it claims', () => {
   const privacy = resolvePrivacyTier({
     run: undefined,
     project: 'employer',
-    projectReadable: true,
     requested: LITELLM,
   });
   const mislabelled: ProviderFallbackTarget = { ...CODEX, tier: 'local' };
@@ -108,9 +109,10 @@ test('a target is judged by its runner and model, not by the tier it claims', ()
     privacy,
     requested: LITELLM,
     candidates: [mislabelled, SPARKS],
+    privateProviders: PRIVATE,
   });
   assert.deepEqual(allowed, [SPARKS]);
-  assert.deepEqual(refused, [{ provider: 'codex', tier: 'local' }]);
+  assert.deepEqual(refused, [{ provider: 'codex', tier: 'local', reason: 'privacy_tier' }]);
 });
 
 const NOW = Date.parse('2026-12-19T10:00:00Z');
@@ -178,15 +180,38 @@ test('every self-hosted model the node lists is offered, and one model per hoste
   const candidates = collectProviderFallbackCandidates({
     machine: 'fallback-node',
     transport: 'tmux',
-    requestedRunner: 'pi',
     snapshot: undefined,
   });
   assert.deepEqual(
     candidates.map(({ model, tier }) => [model, tier]),
     [
+      ['litellm/x', 'employer'],
       ['localsparks/a', 'local'],
       ['localsparks/b', 'local'],
-      ['litellm/x', 'employer'],
     ],
   );
+});
+
+test('a local name that points at a hosted address is refused', () => {
+  const privacy = resolvePrivacyTier({ run: undefined, project: 'local', requested: OMLX });
+  const { allowed, refused } = selectProviderFallbacks({
+    privacy,
+    requested: OMLX,
+    candidates: [SPARKS],
+    privateProviders: new Set(['omlx']),
+  });
+  assert.deepEqual(allowed, []);
+  assert.deepEqual(refused, [
+    { provider: 'localsparks', tier: 'local', reason: 'unverified_address' },
+  ]);
+});
+
+test('a native run is offered only what the native registry lists', () => {
+  const ids = ['localsparks/worker-only', 'omlx/native'];
+  nodeModelCatalogs.record('pi', 'fallback-native', ids, {}, ['omlx/native']);
+  const input = { machine: 'fallback-native', snapshot: undefined };
+  const models = (transport: 'tmux' | 'native') =>
+    collectProviderFallbackCandidates({ ...input, transport }).map(({ model }) => model);
+  assert.deepEqual(models('tmux'), ids);
+  assert.deepEqual(models('native'), ['omlx/native']);
 });

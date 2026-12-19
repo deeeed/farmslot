@@ -606,7 +606,7 @@ test('createRun records the privacy tier, hands it to children and refuses an un
   assert.equal(buildRunRecord(params).privacyTier, undefined);
   const invalid: unknown = JSON.parse('"public"');
   assert.throws(
-    // @ts-expect-error an RPC caller can send any JSON value here
+    // @ts-expect-error TS2322: unknown is not assignable to PrivacyTier; RPC callers send any JSON
     () => buildRunRecord({ ...params, privacyTier: invalid }),
     /privacyTier must be one of: personal, employer, local/,
   );
