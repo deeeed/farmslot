@@ -467,18 +467,36 @@ test('proof QA scope resolves the scrubbed local range, keeping only range optio
     },
   };
 
+  // Same-kind preset options apply under the admitted ones; both places carry one range.
+  const bound = {
+    ...range,
+    proofLane: 'source-dev',
+    remoteFeatureFlags: { flag: 'treatment' },
+    mainnetOptIn: true,
+    allowSameHead: false,
+  };
   const worker = workerQaSelection(proof.qa, proof);
-  assert.deepEqual(worker.inputs, {
-    proof_lane: 'source-dev',
-    scope: {
-      ...range,
-      remoteFeatureFlags: { flag: 'treatment' },
-      mainnetOptIn: true,
-      allowSameHead: false,
+  assert.deepEqual(worker.inputs, { proof_lane: 'source-dev', scope: bound });
+  assert.deepEqual(worker.profile.inputs, { scope: bound });
+
+  // A preset of another kind never applies, as the resolver ignores it.
+  const crossKind = workerQaSelection(
+    {
+      ...proof.qa,
+      profile: {
+        ...proof.qa.profile,
+        inputs: { scope: { kind: 'pr', proofLane: 'official-unmodified' } },
+      },
+      inputs: { scope: { kind: 'range', base: 'x', head: 'y', remoteFeatureFlags: { f: true } } },
     },
-  });
-  assert.deepEqual(worker.profile.inputs, { scope: { ...range, proofLane: 'source-dev' } });
-  // An admitted selection without a scope still gets the proof range; one without a proof keeps its own.
-  assert.deepEqual(workerQaSelection(fixture.qa, fixture).inputs, { scope: range });
+    proof,
+  );
+  assert.deepEqual(crossKind.inputs.scope, { ...range, remoteFeatureFlags: { f: true } });
+  assert.deepEqual(crossKind.profile.inputs?.scope, crossKind.inputs.scope);
+
+  // A selection without any scope still gets the proof range in both places.
+  const scopeless = workerQaSelection(fixture.qa, fixture);
+  assert.deepEqual(scopeless.inputs, { scope: range });
+  assert.deepEqual(scopeless.profile.inputs, { scope: range });
   assert.equal(workerQaSelection(proof.qa, undefined), proof.qa);
 });

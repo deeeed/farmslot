@@ -156,35 +156,38 @@ const PROOF_RANGE_SCOPE_OPTIONS = [
   'allowSameHead',
 ] as const;
 
+function scopeObject(scope: QaInput | undefined): Record<string, QaInput> {
+  return scope !== null && typeof scope === 'object' && !Array.isArray(scope) ? scope : {};
+}
+
 /**
  * A proof implementation is exactly the local scrubbed base..head, so the worker
  * resolves it offline as a Git range; a PR scope would query GitHub for commits
- * the scrubbed repository does not contain.
+ * the scrubbed repository does not contain. Options come from the scope the
+ * resolver would use (same-kind preset under the admitted scope), and the same
+ * range goes to both places so the resolver's overlay cannot change it.
  */
 function proofRangeScope(
-  scope: QaInput | undefined,
+  preset: QaInput | undefined,
+  admitted: QaInput | undefined,
   source: { scrubbedBaseSha: string; scrubbedHeadSha: string },
 ): QaInput {
-  const options =
-    scope !== null && typeof scope === 'object' && !Array.isArray(scope)
-      ? PROOF_RANGE_SCOPE_OPTIONS.flatMap((key) =>
-          scope[key] === undefined ? [] : [[key, scope[key]] as const],
-        )
-      : [];
+  const fromPreset = scopeObject(preset);
+  const fromAdmitted = scopeObject(admitted);
+  const scope =
+    fromAdmitted.kind === undefined || fromAdmitted.kind === fromPreset.kind
+      ? { ...fromPreset, ...fromAdmitted }
+      : fromAdmitted;
   return {
     kind: 'range',
     base: source.scrubbedBaseSha,
     head: source.scrubbedHeadSha,
-    ...Object.fromEntries(options),
+    ...Object.fromEntries(
+      PROOF_RANGE_SCOPE_OPTIONS.flatMap((key) =>
+        scope[key] === undefined ? [] : [[key, scope[key]] as const],
+      ),
+    ),
   };
-}
-
-function proofQaInputsMap(
-  inputs: Record<string, QaInput>,
-  source: EvalProofSource & { scrubbedBaseSha: string; scrubbedHeadSha: string },
-): Record<string, QaInput> {
-  const scrubbed = scrubQaInputsMap(inputs, source);
-  return { ...scrubbed, scope: proofRangeScope(scrubbed.scope, source) };
 }
 
 /**
@@ -198,14 +201,13 @@ export function workerQaSelection(
   const { scrubbedBaseSha, scrubbedHeadSha } = proof?.source ?? {};
   if (!proof || !scrubbedBaseSha || !scrubbedHeadSha) return qa;
   const source = { ...proof.source, scrubbedBaseSha, scrubbedHeadSha };
+  const presetInputs = scrubQaInputsMap(qa.profile.inputs ?? {}, source);
+  const inputs = scrubQaInputsMap(qa.inputs, source);
+  const scope = proofRangeScope(presetInputs.scope, inputs.scope, source);
   return {
     profile: {
       ...qa.profile,
-      ...(qa.profile.inputs?.scope !== undefined
-        ? { inputs: proofQaInputsMap(qa.profile.inputs, source) }
-        : qa.profile.inputs
-          ? { inputs: scrubQaInputsMap(qa.profile.inputs, source) }
-          : {}),
+      inputs: { ...presetInputs, scope },
       ...(qa.profile.input_fields
         ? {
             input_fields: qa.profile.input_fields.map((field) => {
@@ -223,7 +225,7 @@ export function workerQaSelection(
           }
         : {}),
     },
-    inputs: proofQaInputsMap(qa.inputs, source),
+    inputs: { ...inputs, scope },
   };
 }
 
