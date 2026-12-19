@@ -4,15 +4,19 @@ import test from 'node:test';
 import {
   awaitsHumanDecision,
   blockedRunReason,
+  decisionNeedsOperator,
   deriveRunLifecycleView,
   gateDisplayReasons,
   openHumanGateDecision,
   type Run,
   runDisplayStatus,
   type RunGateReadiness,
+  runListRow,
+  runSlotQueueWait,
   type RunStep,
   runStepDisplayDetail,
   runStepDisplayStatus,
+  slotQueueWaitLabel,
 } from '../src/index.js';
 
 const ready: RunGateReadiness = {
@@ -443,4 +447,71 @@ test('a finished review still posting to its PR reads as publishing until a rece
   };
   assert.equal(runDisplayStatus(posted), 'done');
   assert.equal(deriveRunLifecycleView(posted).tone, 'ok');
+});
+
+test('a run waiting for a busy slot reads Queued; a picker that needs a person reads Blocked', () => {
+  const picker = (queue?: unknown) => ({
+    type: 'engine_no_suitable_slot',
+    payload: { kind: 'slot_picker', candidates: [], ...(queue ? { queue } : {}) },
+  });
+  const wait = { slots: [{ slotId: 'q-1', runId: 'holder' }], total: 1 };
+  const queued = { status: 'slot-finding' as const, decisions: [picker(wait)] };
+  const view = deriveRunLifecycleView(queued);
+  assert.equal(view.label, 'Queued');
+  assert.equal(view.activityLabel, 'Queued: waiting for q-1');
+  assert.equal(view.tone, 'muted');
+  assert.equal(runDisplayStatus(queued), 'Queued');
+  assert.equal(decisionNeedsOperator(queued.decisions[0]!), false);
+  assert.equal(
+    slotQueueWaitLabel({ ...wait, total: 3 }),
+    'Queued: waiting for one of 3 busy slots',
+  );
+
+  const blocked = { status: 'blocked' as const, decisions: [picker()] };
+  assert.equal(deriveRunLifecycleView(blocked).label, 'Blocked');
+  assert.equal(runDisplayStatus(blocked), 'blocked');
+  assert.equal(decisionNeedsOperator(blocked.decisions[0]!), true);
+
+  const taken = { ...queued, decisions: [{ ...picker(wait), resolvedAt: '2026-12-19T00:00:00Z' }] };
+  assert.equal(runSlotQueueWait(taken), undefined);
+  // A queue this client cannot read must not hide a decision from the operator.
+  for (const malformed of [{}, { slots: [], total: 1 }, { slots: [{}], total: 1 }, 'q-1'])
+    assert.equal(decisionNeedsOperator(picker(malformed)), true);
+});
+
+test('a run list row keeps the queue, so lists show Queued without the full run', () => {
+  const run: Run = {
+    id: 'run',
+    familyId: 'run',
+    lane: 'production',
+    flowType: 'dev',
+    status: 'slot-finding',
+    project: 'proof',
+    ticketOrPr: 'TASK-1',
+    slotId: null,
+    branch: null,
+    taskFile: null,
+    createdAt: '2026-12-19T00:00:00Z',
+    updatedAt: '2026-12-19T00:00:00Z',
+    steps: [],
+    metrics: { nudgeCount: 0 },
+    decisions: [
+      {
+        id: 'd',
+        type: 'engine_no_suitable_slot',
+        title: 'Waiting',
+        description: '',
+        actions: [],
+        createdAt: '2026-12-19T00:00:00Z',
+        payload: {
+          kind: 'slot_picker',
+          project: 'proof',
+          candidates: [],
+          reason: 'no_free_slots',
+          queue: { slots: [{ slotId: 'q-1' }], total: 1 },
+        },
+      },
+    ],
+  };
+  assert.equal(runDisplayStatus(runListRow(run)), 'Queued');
 });

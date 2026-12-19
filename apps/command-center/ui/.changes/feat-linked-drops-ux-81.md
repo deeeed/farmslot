@@ -1,0 +1,1 @@
+- The session Linked Work bar folds drops into one `N drops` chip that opens the popover, where each drop shows its label, kind badge and age and opens in Drops.

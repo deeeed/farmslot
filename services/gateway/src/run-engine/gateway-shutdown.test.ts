@@ -17,6 +17,7 @@ mock.module('../runners/run-progress.js', {
   namedExports: {
     readRunProgress: async () => ({ kind: 'idle', activeRole: 'primary' }),
     runDecisionWaitingStatus: (run: Run) => run.status,
+    decisionWaitingStatus: (run: Run) => run.status,
   },
 });
 mock.module('./post-dispatch-steps.js', {

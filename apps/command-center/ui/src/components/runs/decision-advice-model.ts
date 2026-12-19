@@ -1,10 +1,14 @@
-import { isDecisionAdviceDeclineAction, type RunDecision } from '@farmslot/protocol';
+import {
+  decisionNeedsOperator,
+  isDecisionAdviceDeclineAction,
+  type RunDecision,
+} from '@farmslot/protocol';
 
-/** The panel is only mounted for pending decisions with two actionable alternatives. */
+/** The panel is only mounted for decisions an operator must make between two alternatives. */
 export function supportsDecisionAdvice(
-  decision: Pick<RunDecision, 'actions' | 'resolvedAt' | 'type'>,
+  decision: Pick<RunDecision, 'actions' | 'payload' | 'resolvedAt' | 'type'>,
 ): boolean {
-  if (decision.resolvedAt || decision.actions.length < 3) return false;
+  if (!decisionNeedsOperator(decision) || decision.actions.length < 3) return false;
   const distinct = new Set(decision.actions.map((action) => action.id));
   const meaningful = decision.actions.filter((action) => !isDecisionAdviceDeclineAction(action.id));
   return (

@@ -1,8 +1,11 @@
 import {
   type CopilotRuntimeSession,
+  decisionNeedsOperator,
   hasUnsettledRunExecution,
   isTerminalRunStatus,
+  QUEUED_FOR_SLOT_LABEL,
   type RunListRow,
+  runSlotQueueWait,
   type SlotStatus,
   type TmuxWorkerSummary,
 } from '@farmslot/protocol';
@@ -210,11 +213,16 @@ function resolvePinnedSlotDisplayStatus(
 ): { needsAttention: boolean; workerStatus: string; statusColor: string } {
   const needsAttention =
     pinnedSlotNeedsAttention(worker) ||
-    Boolean(runId && run?.decisions?.some((decision) => !decision.resolvedAt));
+    Boolean(runId && run?.decisions?.some(decisionNeedsOperator));
   const attention = needsAttention ? 'needs attention' : '';
   // A run pin keeps its status and names the attention, so the yellow dot is never the only cue.
   const workerStatus = runId
-    ? [run?.status ?? 'unavailable', attention].filter(Boolean).join(' · ')
+    ? [
+        run ? (runSlotQueueWait(run) ? QUEUED_FOR_SLOT_LABEL : run.status) : 'unavailable',
+        attention,
+      ]
+        .filter(Boolean)
+        .join(' · ')
     : attention || pinnedSlotWorkerStatus(worker);
   const statusColor = needsAttention
     ? '#ffcc00'

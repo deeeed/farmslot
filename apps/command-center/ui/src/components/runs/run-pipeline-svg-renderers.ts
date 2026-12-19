@@ -1,7 +1,11 @@
 import { nothing, svg } from 'lit';
 
 import type { Run, RunDecision, RunStep, RunStepDisplayStatus } from '@farmslot/protocol';
-import { retrospectiveResolvedActionPresentation, runStepDisplayDetail } from '@farmslot/protocol';
+import {
+  retrospectiveResolvedActionPresentation,
+  runStepDisplayDetail,
+  slotQueueWait,
+} from '@farmslot/protocol';
 
 import { colors } from '../../styles/theme-tokens.js';
 import { navigateHash } from '../../utils/url-state.js';
@@ -368,11 +372,13 @@ export function publicationReviewFixDurationLabel(step: RunStep): string {
 }
 
 export function renderPipelineDecisions(run: Run, nodeMap: Map<string, NodePos>) {
-  if (!run.decisions.length) return nothing;
+  // A queued slot wait asks nobody to decide, so it gets no marker.
+  const marked = run.decisions.filter((decision) => !slotQueueWait(decision));
+  if (!marked.length) return nothing;
 
   // Group decisions by associated step
   const byStep = new Map<string, RunDecision[]>();
-  for (const decision of run.decisions) {
+  for (const decision of marked) {
     const stepName = DECISION_STEP_MAP[decision.type] ?? 'complete';
     const arr = byStep.get(stepName) ?? [];
     arr.push(decision);

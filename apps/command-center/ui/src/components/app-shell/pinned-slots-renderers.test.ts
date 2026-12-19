@@ -8,6 +8,7 @@ import type {
   FeatureFlagsMap,
   NativeSessionInfo,
   RunListRow,
+  SlotQueueWait,
 } from '@farmslot/protocol';
 
 import { colors, selectedItemDeclarations } from '../../styles/theme-tokens.js';
@@ -47,7 +48,8 @@ const {
   renderPinnedSessionCard,
   renderPinnedSlotShortcut,
 } = await import('./pinned-slots-renderers.js');
-const { resolvePinnedWorkspacesNav } = await import('./pinned-slots-model.js');
+const { resolvePinnedSlotShortcutView, resolvePinnedWorkspacesNav } =
+  await import('./pinned-slots-model.js');
 const { movePinnedNavKey } = await import('./pinned-slots-reorder.js');
 
 const now = '2026-12-02T00:00:00.000Z';
@@ -466,6 +468,62 @@ test('pinned session shows a child-lane badge with attention and expands to its 
     litText(renderPinnedNativeSessionShortcut(host, pin('sess-selected'))),
     /pinned-child-lanes-toggle/,
   );
+});
+
+test('a pinned run waiting for a busy slot reads Queued without an attention cue', () => {
+  const pinned = (status: RunListRow['status'], queue?: SlotQueueWait) =>
+    resolvePinnedSlotShortcutView(
+      {
+        fleetSlots: [],
+        tmuxWorkers: [],
+        route: 'fleet',
+        slotParam: '',
+        terminalRunParam: '',
+        runParam: '',
+        runs: [
+          {
+            id: 'run-1',
+            familyId: 'family-1',
+            lane: 'production',
+            flowType: 'dev',
+            status,
+            project: 'proof',
+            ticketOrPr: 'TASK-1',
+            slotId: null,
+            branch: null,
+            taskFile: null,
+            createdAt: now,
+            updatedAt: now,
+            metrics: { nudgeCount: 0, runner: null, model: null },
+            steps: [],
+            decisions: [
+              {
+                id: 'd-1',
+                type: 'engine_no_suitable_slot',
+                title: 'Waiting',
+                description: '',
+                actions: [],
+                createdAt: now,
+                payload: {
+                  kind: 'slot_picker',
+                  project: 'proof',
+                  candidates: [],
+                  reason: 'no_free_slots',
+                  queue,
+                },
+              },
+            ],
+          },
+        ],
+      },
+      { runId: 'run-1', createdAt: now, updatedAt: now } as PinnedRunPreference,
+    );
+  const queued = pinned('slot-finding', { slots: [{ slotId: 'q-1' }], total: 1 });
+  assert.equal(queued.workerStatus, 'Queued');
+  assert.equal(queued.needsAttention, false);
+  const blocked = pinned('blocked');
+  assert.equal(blocked.workerStatus, 'blocked · needs attention');
+  assert.equal(blocked.needsAttention, true);
 });
 
 test('child lanes list attention, running, then idle, with closed lanes behind their own toggle', async () => {

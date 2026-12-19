@@ -22,6 +22,7 @@ mock.module('../runners/run-progress.js', {
     readRunProgress: async () => ({ kind, activeRole: 'primary' }),
     // The former path preserves the active pipeline status and causes the repro.
     runDecisionWaitingStatus: (current: Run) => current.status,
+    decisionWaitingStatus: (current: Run) => current.status,
   },
 });
 mock.module('./post-dispatch-steps.js', {

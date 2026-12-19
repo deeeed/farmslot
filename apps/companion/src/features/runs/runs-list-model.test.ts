@@ -186,10 +186,13 @@ test('grouped Runs rows keep the selected Oldest and Duration order across famil
 });
 
 test('formatRunsScopeSummary handles singular, plural, filter, and search suffixes', () => {
+  const scoped = (active: number, total: number) =>
+    Array.from({ length: total }, (_, index) =>
+      makeRun(`run-${index}`, { status: index < active ? 'monitoring' : 'done' }),
+    );
   assert.equal(
     formatRunsScopeSummary({
-      activeCount: 1,
-      totalCount: 5,
+      runs: scoped(1, 5),
       hasFilters: false,
       hasSearchQuery: false,
       runFilterCount: 0,
@@ -199,8 +202,7 @@ test('formatRunsScopeSummary handles singular, plural, filter, and search suffix
   );
   assert.equal(
     formatRunsScopeSummary({
-      activeCount: 3,
-      totalCount: 10,
+      runs: scoped(3, 10),
       hasFilters: true,
       hasSearchQuery: true,
       runFilterCount: 0,
@@ -208,6 +210,39 @@ test('formatRunsScopeSummary handles singular, plural, filter, and search suffix
     }),
     '3 active packages · 10 total · filtered · 2 shown',
   );
+});
+
+test('the active package count leaves out failed prepares collapsed behind a newer retry', () => {
+  const trial = (index: number, retry: boolean) =>
+    makeRun(`trial-${index}-${retry ? 'r1b' : 'r1'}`, {
+      familyId: 'trials',
+      status: retry ? 'monitoring' : 'failed',
+      createdAt: `2026-12-06T1${retry ? 1 : 0}:0${index}:00Z`,
+      steps: [{ name: 'prepare', status: retry ? 'done' : 'failed' }],
+    });
+  const runs = [1, 2, 3].flatMap((index) => [trial(index, true), trial(index, false)]);
+  const summary = (scope: RunListRow[]) =>
+    formatRunsScopeSummary({
+      runs: scope,
+      hasFilters: false,
+      hasSearchQuery: false,
+      runFilterCount: 0,
+      shownCount: 3,
+    });
+  const rows = selectCompanionRunList(runs, {
+    scope: 'active',
+    flow: '',
+    lane: '',
+    sort: 'newest',
+  });
+  assert.equal(rows.length, 3);
+  assert.equal(summary(runs), '3 active packages · 6 total');
+  // A failed prepare no retry superseded is still a row, so it counts.
+  const alone = makeRun('alone', {
+    status: 'failed',
+    steps: [{ name: 'prepare', status: 'failed' }],
+  });
+  assert.equal(summary([...runs, alone]), '4 active packages · 7 total');
 });
 
 test('deriveRunsSyncMessage prioritizes historyLoading over activeLoading', () => {

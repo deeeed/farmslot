@@ -1,0 +1,2 @@
+- Show runs that wait for a busy slot as Queued with the slot they wait for, in neutral colors and without an attention badge. The slot picker and abort stay available in run detail.
+- Count only the runs shown in the Runs sidebar badge, activity bar and `Active (N)` tab: failed prepares hidden behind a newer retry no longer add to them. `Showing X of Y runs` counts the runs on screen. The button that reveals those failures now sits next to the family's run count and stays in view on narrow screens.
