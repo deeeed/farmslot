@@ -2,14 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  ACCOUNT_PROFILES_PREF_CHANGED,
-  ACCOUNT_PROFILES_PREF_KEY,
-  accountProfilesStorageKey,
   CHAT_WORKSPACE_SPLIT_KEY,
   clampChatWorkspaceSplitRatio,
   clampNativeWorkspaceNavWidth,
   clampReviewNavWidth,
-  COMPOSER_PREF_KEY,
   DEFAULT_CHAT_WORKSPACE_SPLIT,
   DISPATCH_ADVANCED_OPEN_PREF_KEY,
   EDITOR_PREF_KEY,
@@ -17,12 +13,10 @@ import {
   MIN_CHAT_WORKSPACE_SPLIT,
   NATIVE_WORKSPACE_NAV_WIDTH_KEY,
   readChatWorkspaceSplitRatio,
-  readComposerPreferences,
   readDispatchAdvancedOpen,
   readNativeWorkspaceNavWidth,
   readPreferredEditor,
   readReviewNavWidth,
-  readShowAccountProfiles,
   readUiDensityPreferences,
   resolveUiDensityPreferences,
   REVIEW_NAV_WIDTH_KEY,
@@ -32,7 +26,6 @@ import {
   writeNativeWorkspaceNavWidth,
   writePreferredEditor,
   writeReviewNavWidth,
-  writeShowAccountProfiles,
   writeUiDensityPreset,
   writeUiToolbarControl,
 } from './ui-preferences-storage.js';
@@ -69,23 +62,6 @@ test('preferred editor persists valid ids and rejects unknown values', () => {
 
     store.set(EDITOR_PREF_KEY, 'emacs');
     assert.equal(readPreferredEditor(), null);
-  });
-});
-
-test('composer delivery defaults to queue and keeps an explicitly saved steer', () => {
-  withMemoryStorage((store) => {
-    assert.equal(readComposerPreferences().delivery, 'queue');
-    assert.equal(readComposerPreferences('user-1').delivery, 'queue');
-    assert.equal(store.size, 0, 'reading the default saves nothing');
-
-    store.set(`${COMPOSER_PREF_KEY}:delivery`, 'steer');
-    store.set(`${COMPOSER_PREF_KEY}:delivery:user-1`, 'steer');
-    assert.equal(readComposerPreferences().delivery, 'steer');
-    assert.equal(readComposerPreferences('user-1').delivery, 'steer');
-    assert.equal(readComposerPreferences('user-2').delivery, 'queue');
-
-    store.set(`${COMPOSER_PREF_KEY}:delivery`, 'queue');
-    assert.equal(readComposerPreferences().delivery, 'queue');
   });
 });
 
@@ -140,8 +116,6 @@ test('ui preference storage falls back safely when localStorage throws', () => {
     assert.equal(writePreferredEditor('cursor'), false);
     assert.equal(readDispatchAdvancedOpen('user-1'), null);
     assert.equal(writeDispatchAdvancedOpen(true, 'user-1'), false);
-    assert.equal(readShowAccountProfiles('user-1'), false);
-    assert.equal(writeShowAccountProfiles(true, 'user-1'), false);
     assert.equal(readReviewNavWidth(), 340);
     assert.equal(writeReviewNavWidth(480), false);
   } finally {
@@ -161,49 +135,6 @@ test('dispatch advanced drawer preference persists per scope and falls back clea
     assert.equal(writeDispatchAdvancedOpen(false, 'user-a'), true);
     assert.equal(readDispatchAdvancedOpen('user-a'), false);
     assert.equal(readDispatchAdvancedOpen('user-b'), true);
-  });
-});
-
-test('show account profiles preference defaults to false, isolates scopes, falls back to client default, and notifies listeners', () => {
-  withMemoryStorage((store) => {
-    const events: Array<{ type: string; detail: unknown }> = [];
-    const prevWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
-    Object.defineProperty(globalThis, 'window', {
-      configurable: true,
-      value: {
-        dispatchEvent: (event: CustomEvent) => {
-          events.push({ type: event.type, detail: event.detail });
-          return true;
-        },
-      },
-    });
-    try {
-      assert.equal(readShowAccountProfiles(), false);
-      assert.equal(readShowAccountProfiles('user-a'), false);
-
-      assert.equal(writeShowAccountProfiles(true), true);
-      assert.equal(store.get(ACCOUNT_PROFILES_PREF_KEY), 'true');
-      assert.equal(readShowAccountProfiles(), true);
-      assert.equal(readShowAccountProfiles('user-a'), true);
-
-      assert.equal(writeShowAccountProfiles(false, 'user-a'), true);
-      assert.equal(store.get(accountProfilesStorageKey('user-a')), 'false');
-      assert.equal(readShowAccountProfiles('user-a'), false);
-      assert.equal(readShowAccountProfiles('user-b'), true);
-
-      // Invalid scoped value falls back cleanly to client setting.
-      store.set(accountProfilesStorageKey('user-a'), 'invalid');
-      assert.equal(readShowAccountProfiles('user-a'), true);
-
-      assert.equal(events.length, 2);
-      assert.equal(events[0]?.type, ACCOUNT_PROFILES_PREF_CHANGED);
-      assert.deepEqual(events[0]?.detail, { enabled: true, scopeKey: undefined });
-      assert.equal(events[1]?.type, ACCOUNT_PROFILES_PREF_CHANGED);
-      assert.deepEqual(events[1]?.detail, { enabled: false, scopeKey: 'user-a' });
-    } finally {
-      if (prevWindow) Object.defineProperty(globalThis, 'window', prevWindow);
-      else Reflect.deleteProperty(globalThis, 'window');
-    }
   });
 });
 

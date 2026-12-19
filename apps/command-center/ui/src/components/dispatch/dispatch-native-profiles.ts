@@ -6,21 +6,11 @@ import type { NativeProfileReference, NativeSessionCatalogResult } from '@farmsl
 
 import '../chat/native-profiles.js';
 
-import {
-  getResourceNativeOwnerId,
-  getResourceWorkspaceKey,
-  subscribeResourceCache,
-} from '../../resource-cache.js';
+import { readOperatorPrefs, subscribeOperatorPrefs } from '../../utils/operator-prefs.js';
 import {
   eligibleDispatchProfileNodes,
   shouldShowWorkerNodePicker,
 } from '../../utils/progressive-disclosure.js';
-import {
-  ACCOUNT_PROFILES_PREF_CHANGED,
-  ACCOUNT_PROFILES_PREF_KEY,
-  readShowAccountProfiles,
-  resolveDispatchPreferenceScope,
-} from '../../utils/ui-preferences-storage.js';
 import type { NativeProfileSelection } from '../chat/native-profiles.js';
 
 import {
@@ -43,7 +33,7 @@ export class DispatchNativeProfiles extends LitElement {
   private profile?: NativeProfileReference;
   private ready = false;
   private pickerKey = '';
-  private unsubResource?: () => void;
+  private stopPreferences?: () => void;
 
   static styles = css`
     :host {
@@ -75,40 +65,20 @@ export class DispatchNativeProfiles extends LitElement {
     }
   `;
 
-  private syncAccountProfilesPref() {
-    const scopeKey = resolveDispatchPreferenceScope(
-      getResourceNativeOwnerId(),
-      getResourceWorkspaceKey(),
-    );
-    this.showAccountProfiles = readShowAccountProfiles(scopeKey);
-  }
-  private readonly onAccountProfilesPrefChanged = () => {
-    this.syncAccountProfilesPref();
-  };
-  private readonly onStoragePrefChanged = (event: StorageEvent) => {
-    if (!event.key || event.key.startsWith(ACCOUNT_PROFILES_PREF_KEY)) {
-      this.syncAccountProfilesPref();
-    }
+  private readonly syncAccountProfilesPref = () => {
+    this.showAccountProfiles = readOperatorPrefs()['ui.showAccountProfiles'];
   };
 
   override connectedCallback() {
     super.connectedCallback();
     this.syncAccountProfilesPref();
-    this.unsubResource = subscribeResourceCache(() => this.syncAccountProfilesPref());
-    if (typeof window !== 'undefined') {
-      window.addEventListener(ACCOUNT_PROFILES_PREF_CHANGED, this.onAccountProfilesPrefChanged);
-      window.addEventListener('storage', this.onStoragePrefChanged);
-    }
+    this.stopPreferences = subscribeOperatorPrefs(this.syncAccountProfilesPref);
   }
 
   override disconnectedCallback() {
     super.disconnectedCallback();
-    this.unsubResource?.();
-    this.unsubResource = undefined;
-    if (typeof window !== 'undefined') {
-      window.removeEventListener(ACCOUNT_PROFILES_PREF_CHANGED, this.onAccountProfilesPrefChanged);
-      window.removeEventListener('storage', this.onStoragePrefChanged);
-    }
+    this.stopPreferences?.();
+    this.stopPreferences = undefined;
   }
 
   private slotContext() {

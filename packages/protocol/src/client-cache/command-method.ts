@@ -105,6 +105,7 @@ export const GATEWAY_COMMAND_METHODS = [
   Methods.NATIVE_SESSION_SET_APPROVAL_MODE,
   Methods.NATIVE_SESSION_STEER_ALL_QUEUED,
   Methods.NATIVE_SESSION_WORKSPACE_RESOLVE,
+  Methods.OPERATOR_PREFS_SET,
   Methods.PAIRING_CREATE,
   Methods.PR_ADD_COMMENT,
   Methods.PR_DELETE_COMMENT,
@@ -276,6 +277,8 @@ export const GATEWAY_READ_EXCEPTIONS = {
   connection: [Methods.GATEWAY_PING, Methods.AUTH_CONNECT, Methods.AUTH_SESSION_REFRESH],
   /** The store holds no credentials, and stale authority data would mislead an administrator. */
   identityAdmin: [Methods.PRINCIPAL_LIST, Methods.CREDENTIAL_LIST, Methods.PAIRING_CANDIDATES],
+  /** Pushed on change and needed synchronously at first paint, so clients keep their own copy. */
+  personalPreferences: [Methods.OPERATOR_PREFS_GET],
 } as const satisfies Record<
   string,
   readonly Exclude<GatewayMethod, ResourceReadMethod | CommandMethod>[]

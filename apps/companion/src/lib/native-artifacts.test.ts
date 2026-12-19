@@ -87,6 +87,12 @@ test('Companion extractConversationArtifacts derives all interactive card types 
           summary: 'Build -> Test -> Deploy stages',
           html: '<section><h1>Pipeline</h1></section>',
         }),
+        cardFence({
+          kind: 'client-setting',
+          title: 'Steer running turns',
+          setting: 'chat.composer.delivery',
+          value: 'steer',
+        }),
       ].join('\n\n'),
     },
   ];
@@ -103,13 +109,24 @@ test('Companion extractConversationArtifacts derives all interactive card types 
 
   assert.deepEqual(
     artifacts.map((item) => item.kind),
-    ['choice', 'dispatch', 'confirm', 'review-gate', 'navigate', 'media', 'diff', 'visual'],
+    [
+      'choice',
+      'dispatch',
+      'confirm',
+      'review-gate',
+      'navigate',
+      'media',
+      'diff',
+      'visual',
+      'client-setting',
+    ],
   );
   assert.equal(artifacts[0]!.receiptLabel, 'Sent');
   assert.equal(artifacts[2]!.receiptLabel, 'Dismissed');
   assert.equal(artifacts[6]!.summary, '1 file · +9 −2');
   assert.equal(artifacts[7]!.kindLabel, 'Visual');
   assert.equal(artifacts[7]!.summary, 'Build -> Test -> Deploy stages');
+  assert.equal(artifacts[8]!.summary, 'While a turn is running: Steer');
 });
 
 test('Companion applyQueuedCardReplies tracks host-queued replies across same-id reissues', () => {

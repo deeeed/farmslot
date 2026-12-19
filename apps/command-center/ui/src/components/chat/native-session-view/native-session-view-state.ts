@@ -50,9 +50,9 @@ import { gateway } from '../../../gateway-client.js';
 import { getResourceCache, getResourceWorkspaceAccess } from '../../../resource-cache.js';
 import { getState } from '../../../state.js';
 import { loadPersistedCardReceipts } from '../../../utils/native-session-card-receipts.js';
+import type { ComposerDelivery, ComposerShortcut } from '../../../utils/operator-prefs.js';
 import { getQuickAskConfig } from '../../../utils/quick-asks.js';
 import { ToolbarRevealController } from '../../../utils/toolbar-actions.js';
-import type { ComposerDelivery, ComposerShortcut } from '../../../utils/ui-preferences-storage.js';
 import { browserViewState } from '../../../utils/view-state.js';
 import { DiffTestFilterController } from '../../shared/diff-test-filter-controller.js';
 import { ResourceQueryController } from '../../shared/resource-query-controller.js';
@@ -208,6 +208,7 @@ export abstract class NativeSessionViewState extends LitElement {
   inventoryStops: Array<() => void> = [];
   ownerStop?: () => void;
   cardReceiptStop?: () => void;
+  preferencesStop?: () => void;
   runStop?: () => void;
   runProgressStop?: () => void;
   observedRunId?: string;

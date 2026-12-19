@@ -1,0 +1,1 @@
+- List the personal preference methods and event in the gateway API reference.

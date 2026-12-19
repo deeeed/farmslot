@@ -1,0 +1,1 @@
+- Show `client-setting` cards in chat as readable text with the proposed value and a Settings link.

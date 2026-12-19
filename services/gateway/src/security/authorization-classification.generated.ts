@@ -231,6 +231,8 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
   'node.health.all': { classification: 'operator' },
   'nodes.deploy': { classification: 'admin' },
   'nodes.list': { classification: 'operator' },
+  'operator.prefs.get': { classification: 'authenticated-client' },
+  'operator.prefs.set': { classification: 'authenticated-client' },
   'operator.snapshot': { classification: 'admin', reason: 'transitively invokes decision.list' },
   'packs.autoUpdate.status': { classification: 'admin' },
   'pairing.candidates': { classification: 'admin' },

@@ -35,6 +35,8 @@ mock.module('../../../components/ArtifactImage', {
       React.createElement('img', { src: uri, alt: artifact.path }),
   },
 });
+// Its own test covers it, with the gateway record it reads.
+mock.module('./ClientSettingCard', { namedExports: { ClientSettingCard: () => null } });
 mock.module('../../review-dispatch/ReviewDispatchPicker', {
   namedExports: {
     ReviewDispatchPicker: ({ testID }: { testID?: string }) =>

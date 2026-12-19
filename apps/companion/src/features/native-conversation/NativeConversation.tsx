@@ -39,7 +39,7 @@ import {
   useSlotLiveScreenshot,
 } from '../slot-workspace/use-slot-live-screenshot';
 
-import { buildCompanionMediaArtifactUrl } from './components/NativeInteractiveCard';
+import { buildCompanionMediaArtifactUrl } from './components/companion-media-artifact-url';
 import {
   extractRecentRecipeFrames,
   type RecentRecipeFrame,

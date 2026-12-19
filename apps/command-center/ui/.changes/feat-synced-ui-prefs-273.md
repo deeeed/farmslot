@@ -1,0 +1,2 @@
+- Sync composer delivery, composer shortcut and account-profile visibility across your browsers and devices. Choices already saved in the browser are carried over.
+- Show preference proposals from Co-Pilot as a card with the current and proposed value, Apply, Undo and Show in Settings.

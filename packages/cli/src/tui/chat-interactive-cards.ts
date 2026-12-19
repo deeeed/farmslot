@@ -1,4 +1,4 @@
-// chat-interactive-cards.ts — Rich bordered `@earendil-works/pi-tui` components for all 8 ADR-073
+// chat-interactive-cards.ts — Rich bordered `@earendil-works/pi-tui` components for all ADR-073
 // `farmslot-card` kinds, visual HTML export via `buildVisualCardSrcDoc`, OSC-8 hyperlinks,
 // and Command Center-compatible structured reply formatting.
 
@@ -47,8 +47,10 @@ import {
   type VisualCardTheme,
 } from '@farmslot/protocol';
 
+import { clientSettingCardLines, envelopeLinks } from '../card-plain-text.js';
 import { sanitizeTerminalText } from '../commands/chat-model.js';
 
+import { cardKindBadge } from './chat-card-kind-badge.js';
 import { ansi } from './chat-pi-tui-components.js';
 
 export type OpenExternalResult = { ok: true } | { ok: false; error: string };
@@ -539,31 +541,6 @@ function cardBorderStyle(
   }
 }
 
-function cardKindBadge(card: NativeInteractiveCard): string {
-  switch (card.kind) {
-    case 'choice':
-      return ansi.boldCyan('[CHOICE]');
-    case 'confirm':
-      return card.severity === 'destructive'
-        ? ansi.boldRed('[CONFIRM · DESTRUCTIVE]')
-        : card.severity === 'warning'
-          ? ansi.boldYellow('[CONFIRM · WARNING]')
-          : ansi.boldCyan('[CONFIRM]');
-    case 'dispatch':
-      return ansi.boldMagenta('[DISPATCH]');
-    case 'review-gate':
-      return ansi.boldYellow('[REVIEW-GATE]');
-    case 'diff':
-      return ansi.boldCyan('[DIFF]');
-    case 'visual':
-      return ansi.boldMagenta('[VISUAL]');
-    case 'media':
-      return ansi.boldCyan('[MEDIA]');
-    case 'navigate':
-      return ansi.boldCyan('[NAVIGATE]');
-  }
-}
-
 function phaseBadge(
   card: NativeInteractiveCard,
   phase: InteractiveCardPhase,
@@ -776,12 +753,12 @@ export class ChatInteractiveCardComponent implements Component {
       case 'navigate':
         this.renderNavigateBody(card, pushWrapped, pushButtonRow, pushDivider);
         break;
+      case 'client-setting':
+        pushWrapped(`  ${sanitizeTerminalText(clientSettingCardLines(card).join('\n  '))}`);
+        break;
     }
 
-    // Optional envelope links on non-navigate cards.
-    if (card.kind !== 'navigate' && card.links && card.links.length > 0) {
-      this.renderEnvelopeLinks(card.links, pushWrapped);
-    }
+    this.renderEnvelopeLinks(envelopeLinks(card), pushWrapped);
 
     out.push(`${indent}${border(`╰${'─'.repeat(Math.max(0, boxWidth - 2))}╯`)}`);
     return out;

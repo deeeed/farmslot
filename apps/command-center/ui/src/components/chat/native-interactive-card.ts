@@ -1,4 +1,4 @@
-import { nothing, type PropertyValues } from 'lit';
+import { html, nothing, type PropertyValues } from 'lit';
 import { customElement } from 'lit/decorators.js';
 
 import type {
@@ -15,6 +15,7 @@ import type {
 
 import '../shared/review-dispatch-picker.js';
 import '../shared/sleek-select.js';
+import './client-setting-card.js';
 import './visual-card-viewer.js';
 
 import type { MediaPinScope } from '../../artifact-url.js';
@@ -230,6 +231,20 @@ export class NativeInteractiveCardElement
     if (card.kind === 'visual' && this.phase !== 'dismissed') {
       return renderVisualCard(this, card);
     }
+    if (card.kind === 'client-setting' && this.phase !== 'dismissed') {
+      // It reads the live preference, so an applied change stays undoable after a newer card.
+      return html`<client-setting-card
+        .card=${card}
+        .cardKey=${this.cardKey}
+        ?superseded=${this.superseded}
+        .onDismiss=${() => this.dismiss(card)}
+        .onOpen=${(event: MouseEvent) =>
+          this.handleNavigateLink(event, card, {
+            label: 'Show in Settings',
+            target: card.openTarget,
+          })}
+      ></client-setting-card>`;
+    }
     const receiptView = renderReceiptPhaseCard(this, card, this.phase, this.effectiveReceipt);
     if (receiptView) return receiptView;
 
@@ -248,6 +263,8 @@ export class NativeInteractiveCardElement
         return renderConfirmCard(this, card);
       case 'visual':
         return renderVisualCard(this, card);
+      case 'client-setting':
+        return nothing;
       case 'dispatch':
         return renderDispatchCard(this, card);
     }

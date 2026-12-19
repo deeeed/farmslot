@@ -43,6 +43,8 @@ export * from './native-session-models/session-liveness.js';
 export * from './native-session-models/session-origin.js';
 export * from './node-freshness.js';
 export * from './notification-prefs.js';
+export * from './operator-prefs.js';
+export * from './operator-prefs-client.js';
 export * from './pairing/index.js';
 export * from './peer-versions.js';
 export * from './person-session-client.js';

@@ -15,6 +15,7 @@ import { litText } from '../../../testing/lit-text.js';
 
 mock.module('../../shared/review-dispatch-picker.js', { namedExports: {} });
 mock.module('../../shared/sleek-select.js', { namedExports: {} });
+mock.module('../client-setting-card.js', { namedExports: {} });
 
 const {
   buildFullDispatchHash,

@@ -1,34 +1,29 @@
 import { html, LitElement, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
+import { live } from 'lit/directives/live.js';
 
 import {
+  DEFAULT_OPERATOR_UI_PREFERENCES,
   Methods,
+  type OperatorUiPreferences,
   type SessionTransport,
   type SessionTransportSettings,
   type SettingKey,
 } from '@farmslot/protocol';
 
 import { gateway } from '../../gateway-client.js';
-import {
-  getResourceNativeOwnerId,
-  getResourceWorkspaceKey,
-  subscribeResourceCache,
-} from '../../resource-cache.js';
 import { colors, fonts, radii } from '../../styles/theme-tokens.js';
 import {
-  ACCOUNT_PROFILES_PREF_CHANGED,
-  ACCOUNT_PROFILES_PREF_KEY,
-  COMPOSER_PREF_CHANGED,
-  COMPOSER_PREF_KEY,
   type ComposerDelivery,
   type ComposerShortcut,
+  operatorPrefsSyncError,
+  readOperatorPrefs,
+  saveOperatorPrefs,
+  subscribeOperatorPrefs,
+} from '../../utils/operator-prefs.js';
+import {
   effectiveSessionTransport,
-  readComposerPreferences,
-  readShowAccountProfiles,
-  resolveDispatchPreferenceScope,
   SESSION_TRANSPORT_QUERY,
-  writeComposerPreference,
-  writeShowAccountProfiles,
 } from '../../utils/ui-preferences-storage.js';
 import { renderChatGlyph } from '../shared/chat-icon.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
@@ -58,12 +53,9 @@ const TRANSPORT_OPTIONS: readonly TransportOption[] = [
 export class DispatchPreferencesSection extends LitElement {
   @property({ type: Boolean, attribute: 'composer-only' }) composerOnly = false;
   @state() private _transportSaveError = '';
-  @state() private _showAccountProfiles = false;
-  @state() private _scopeKey: string | undefined = undefined;
-  @state() private _shortcut: ComposerShortcut = 'default';
-  @state() private _delivery: ComposerDelivery = 'queue';
-  @state() private _composerSaveFailed = false;
-  private _unsubResource?: () => void;
+  @state() private _preferences = DEFAULT_OPERATOR_UI_PREFERENCES;
+  @state() private _preferenceError = '';
+  private _stopPreferences?: () => void;
   private readonly _transportSettings = new ResourceQueryController<SessionTransportSettings>(
     this,
     undefined,
@@ -83,49 +75,22 @@ export class DispatchPreferencesSection extends LitElement {
     return this;
   }
 
-  private _syncPreference(): void {
-    const scopeKey = resolveDispatchPreferenceScope(
-      getResourceNativeOwnerId(),
-      getResourceWorkspaceKey(),
-    );
-    this._scopeKey = scopeKey;
-    this._showAccountProfiles = readShowAccountProfiles(scopeKey);
-    const composer = readComposerPreferences(scopeKey);
-    this._shortcut = composer.shortcut;
-    this._delivery = composer.delivery;
-  }
-
-  private _onPrefChanged = () => {
-    this._syncPreference();
-  };
-
-  private _onStorage = (event: StorageEvent) => {
-    if (
-      !event.key ||
-      event.key.startsWith(COMPOSER_PREF_KEY) ||
-      event.key.startsWith(ACCOUNT_PROFILES_PREF_KEY)
-    ) {
-      this._syncPreference();
-    }
+  private readonly _syncPreferences = (): void => {
+    this._preferences = readOperatorPrefs();
+    this._preferenceError = operatorPrefsSyncError();
   };
 
   override connectedCallback(): void {
     super.connectedCallback();
-    this._syncPreference();
+    this._syncPreferences();
     this._transportSettings.setQuery(SESSION_TRANSPORT_QUERY);
-    this._unsubResource = subscribeResourceCache(() => this._syncPreference());
-    window.addEventListener(ACCOUNT_PROFILES_PREF_CHANGED, this._onPrefChanged);
-    window.addEventListener(COMPOSER_PREF_CHANGED, this._onPrefChanged);
-    window.addEventListener('storage', this._onStorage);
+    this._stopPreferences = subscribeOperatorPrefs(this._syncPreferences);
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
-    this._unsubResource?.();
-    this._unsubResource = undefined;
-    window.removeEventListener(ACCOUNT_PROFILES_PREF_CHANGED, this._onPrefChanged);
-    window.removeEventListener(COMPOSER_PREF_CHANGED, this._onPrefChanged);
-    window.removeEventListener('storage', this._onStorage);
+    this._stopPreferences?.();
+    this._stopPreferences = undefined;
   }
 
   async selectTransport(transport: SessionTransport): Promise<void> {
@@ -139,9 +104,21 @@ export class DispatchPreferencesSection extends LitElement {
     }
   }
 
-  setShowAccountProfiles(enabled: boolean): void {
-    writeShowAccountProfiles(enabled, this._scopeKey);
-    this._syncPreference();
+  private async _save(preferences: Partial<OperatorUiPreferences>): Promise<void> {
+    try {
+      await saveOperatorPrefs(preferences);
+      this._preferenceError = '';
+    } catch (error) {
+      this._preferenceError = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  private _renderPreferenceError() {
+    return this._preferenceError
+      ? html`<div role="alert" data-testid="cc-settings-preference-error">
+          ${this._preferenceError}
+        </div>`
+      : nothing;
   }
 
   private _composerChoice<T extends string>(
@@ -150,7 +127,7 @@ export class DispatchPreferencesSection extends LitElement {
     description: string,
     options: readonly T[],
     selected: T,
-    save: (value: T) => boolean,
+    save: (value: T) => Promise<void>,
   ) {
     return html`<div class="cp-auto-card-head cp-feature-row" data-setting-id=${settingId}>
       <div>
@@ -164,9 +141,7 @@ export class DispatchPreferencesSection extends LitElement {
               type="button"
               class="dp-segment-btn ${selected === option ? 'active' : ''}"
               aria-pressed=${String(selected === option)}
-              @click=${() => {
-                this._composerSaveFailed = !save(option);
-              }}
+              @click=${() => void save(option)}
             >
               ${option[0].toUpperCase() + option.slice(1)}
             </button>
@@ -186,20 +161,18 @@ export class DispatchPreferencesSection extends LitElement {
             'Send shortcut',
             'Default uses Enter for new chats and Ctrl/⌘ + Enter for replies. Choose a shortcut for both. The other key inserts a line break. When the slash menu is open, Enter selects a command.',
             ['default', 'Enter', 'Shift+Enter'],
-            this._shortcut,
-            (shortcut) => writeComposerPreference({ shortcut }, this._scopeKey),
+            this._preferences['chat.composer.shortcut'],
+            (shortcut) => this._save({ 'chat.composer.shortcut': shortcut }),
           )}
           ${this._composerChoice<ComposerDelivery>(
             'chat.composer.delivery',
             'While a turn is running',
             'Queue (default) waits for the next turn. Steer updates the current turn and may interrupt it. Chats without steering always queue.',
             ['queue', 'steer'],
-            this._delivery,
-            (delivery) => writeComposerPreference({ delivery }, this._scopeKey),
+            this._preferences['chat.composer.delivery'],
+            (delivery) => this._save({ 'chat.composer.delivery': delivery }),
           )}
-          ${this._composerSaveFailed
-            ? html`<div role="alert">Could not save chat preferences in this browser.</div>`
-            : nothing}
+          ${this._renderPreferenceError()}
         </div>
       </div>
     `;
@@ -267,6 +240,7 @@ export class DispatchPreferencesSection extends LitElement {
 
   private _renderDispatchPreferences() {
     const settings = this._transportSettings.state.data;
+    const showAccountProfiles = this._preferences['ui.showAccountProfiles'];
     const effective = effectiveSessionTransport(settings);
     const editable = gateway.isGlobalAdmin && this._transportSettings.ready;
     const scopeCaption = settings?.configured
@@ -332,11 +306,13 @@ export class DispatchPreferencesSection extends LitElement {
               <input
                 type="checkbox"
                 data-testid="cc-settings-show-account-profiles"
-                .checked=${this._showAccountProfiles}
+                .checked=${live(showAccountProfiles)}
                 @change=${(event: Event) =>
-                  this.setShowAccountProfiles((event.target as HTMLInputElement).checked)}
+                  void this._save({
+                    'ui.showAccountProfiles': (event.target as HTMLInputElement).checked,
+                  }).then(() => this.requestUpdate())}
               />
-              ${this._showAccountProfiles ? 'Enabled' : 'Disabled'}
+              ${showAccountProfiles ? 'Enabled' : 'Disabled'}
             </label>
           </div>
         </div>

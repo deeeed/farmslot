@@ -6,10 +6,11 @@ import {
   type NativeSessionEvent,
   type NativeSessionInfo,
   parseInteractiveCards,
-  resolveCommandCenterCardTarget,
   VISUAL_CARD_DEFAULT_HEIGHT,
 } from '@farmslot/protocol';
 import type { NativeConversationSnapshot } from '@farmslot/protocol/client-cache';
+
+import { cardLinkPlainText, clientSettingCardPlainText } from '../card-plain-text.js';
 
 import {
   buildChatSessionList,
@@ -645,11 +646,10 @@ export function formatInteractiveCardsPlainText(text: string): string {
           }
           break;
         case 'navigate':
-          for (const link of card.links) {
-            const route = resolveCommandCenterCardTarget(link.target);
-            const desc = link.description ? ` — ${link.description}` : '';
-            lines.push(`  -> ${link.label} (${route})${desc}`);
-          }
+          lines.push(...card.links.map((link) => `  ${cardLinkPlainText(link)}`));
+          break;
+        case 'client-setting':
+          lines.push(...clientSettingCardPlainText(card).map((line) => `  ${line}`));
           break;
       }
       return lines.join('\n');

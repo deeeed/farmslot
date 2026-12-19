@@ -12,6 +12,7 @@ import {
   parseInteractiveCards,
   resolveSupersededInteractiveCards,
 } from '../interactive-cards.js';
+import { operatorPrefLabel, operatorPrefValueLabel } from '../operator-prefs.js';
 import type { NativeCommandReceipt } from '../rpc/native-command-receipt.js';
 
 import { isNativeReceiptActivelyQueued } from './queued-followups.js';
@@ -71,6 +72,7 @@ const ARTIFACT_KIND_LABELS: Record<string, string> = {
   media: 'Media',
   diff: 'Diff',
   visual: 'Visual',
+  'client-setting': 'Setting',
 };
 
 export function artifactKindLabel(kind: string): string {
@@ -100,6 +102,11 @@ function receiptLabelFor(
 
 function cardFallbackDetail(card: InteractiveCardEnvelope): string {
   return card.detail ?? '';
+}
+
+function labelOrCount(items: readonly { label: string }[], noun: string): string {
+  if (items.length !== 1) return `${items.length} ${noun}s`;
+  return items[0]?.label || `1 ${noun}`;
 }
 
 export function summarizeArtifactCard(card: ConversationArtifactCard): string {
@@ -134,14 +141,10 @@ export function summarizeArtifactCard(card: ConversationArtifactCard): string {
       return parts.length ? parts.join(' · ') : (card.detail ?? `Run ${card.runId}`);
     }
     case 'navigate': {
-      const count = card.links.length;
-      const first = card.links[0]?.label;
-      return count === 1 && first ? first : `${count} ${count === 1 ? 'link' : 'links'}`;
+      return labelOrCount(card.links, 'link');
     }
     case 'media': {
-      const count = card.items.length;
-      const first = card.items[0]?.label;
-      return count === 1 && first ? first : `${count} media ${count === 1 ? 'item' : 'items'}`;
+      return labelOrCount(card.items, 'media item');
     }
     case 'diff': {
       const { filesChanged, additions, deletions } = card.summary;
@@ -149,6 +152,9 @@ export function summarizeArtifactCard(card: ConversationArtifactCard): string {
     }
     case 'visual': {
       return card.summary ?? card.detail ?? 'Visual artifact';
+    }
+    case 'client-setting': {
+      return `${operatorPrefLabel(card.setting)}: ${operatorPrefValueLabel(card.value)}`;
     }
     default:
       return cardFallbackDetail(card);
