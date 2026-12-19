@@ -3,6 +3,7 @@ import {
   type RuntimeCapabilityIsolationPolicy,
   type RuntimeCapabilityLease,
   type RuntimeCapabilityLeaseAuthority,
+  type RuntimeCapabilityWindow,
   SharedDeviceRefusal,
   type SlotSharedDevice,
 } from '@farmslot/protocol';
@@ -23,9 +24,11 @@ import {
 import { isolationPolicyDigest } from './isolation.js';
 import {
   beginOutgoing,
+  beginReadmission,
   latestHandoff,
   openSharedDeviceWindow,
   openWindows,
+  quarantineHandoff,
   windowForLease,
 } from './windows.js';
 
@@ -42,6 +45,8 @@ export interface SharedDeviceRegistryOptions {
   slotEpochFor: (slotId: string) => number | Promise<number>;
   authorityForRun: (runId: string, now: string) => RuntimeCapabilityLeaseAuthority;
   isRunParking?: (runId: string) => boolean;
+  /** A window just sealed its incoming receipt (ADR-081: clears older human taint for its run). */
+  onWindowAdmitted?: (window: RuntimeCapabilityWindow, at: string) => void;
 }
 
 /** The minimal registry surface the hooks use, so they stay testable and acyclic. */
@@ -50,6 +55,8 @@ export interface SharedDeviceHookContext {
   timestamp(): string;
   persist(snapshot: RuntimeCapabilityStoreSnapshot): Promise<void>;
   windowId(): string;
+  /** A build is going onto this window's device now, outside the registry lock. */
+  isInstalling(windowId: string): boolean;
 }
 
 export function sharedDeviceOfLease(
@@ -161,6 +168,63 @@ export async function completeSharedDeviceAdmission(
   const handoff = latestHandoff(snapshot, window.physicalId);
   if (!handoff || handoff.toWindowId !== window.id || handoff.state !== 'incoming') {
     return { ok: false, reason: `window ${window.id} has no incoming handoff` };
+  }
+  const admitted = await runIncomingPostInstall(
+    legRuntime(ctx, snapshot, options.adapter),
+    snapshot,
+    handoff,
+    window,
+    hostContext(binding, window.slotId, window.id, window.metroPort),
+  );
+  if (admitted.ok) options.onWindowAdmitted?.(window, window.updatedAt);
+  return admitted;
+}
+
+/**
+ * ADR-081 §4.2, before a sealed build goes onto a shared device in its holder's own window: the
+ * full outgoing leg, then the incoming checks up to the install. The window is left `installing`
+ * with its handoff `incoming`, which no waiter, release or second install can pass.
+ */
+export async function prepareReinstall(
+  ctx: SharedDeviceHookContext,
+  snapshot: RuntimeCapabilityStoreSnapshot,
+  binding: SharedDeviceCatalogBinding,
+  window: RuntimeCapabilityWindow,
+): Promise<LegOutcome> {
+  const options = ctx.sharedDevices;
+  if (!options) {
+    return { ok: false, reason: 'shared device has no trusted host adapter on this gateway' };
+  }
+  const runtime = legRuntime(ctx, snapshot, options.adapter);
+  const host = hostContext(binding, window.slotId, window.id, window.metroPort);
+  const policy = { id: binding.policy.id, digest: isolationPolicyDigest(binding.policy) };
+  const outgoing = beginOutgoing(snapshot, window, policy, ctx.timestamp());
+  const cleaned = await runOutgoing(runtime, snapshot, outgoing, host, true);
+  if (!cleaned.ok) return cleaned;
+  const incoming = beginReadmission(snapshot, window, policy, ctx.timestamp());
+  return runIncomingPreInstall(runtime, snapshot, incoming, window, host);
+}
+
+/**
+ * The other side of {@link prepareReinstall}: the window reads `ready` again only with the new
+ * receipt, and an install that failed or cannot be confirmed quarantines the device.
+ */
+export async function finishReinstall(
+  ctx: SharedDeviceHookContext,
+  snapshot: RuntimeCapabilityStoreSnapshot,
+  binding: SharedDeviceCatalogBinding,
+  window: RuntimeCapabilityWindow,
+  installed: LegOutcome,
+): Promise<LegOutcome> {
+  const options = ctx.sharedDevices;
+  const handoff = latestHandoff(snapshot, window.physicalId);
+  if (!options || !handoff) return { ok: false, reason: `window ${window.id} has no handoff` };
+  const mine = handoff.state === 'incoming' && handoff.toWindowId === window.id;
+  if (!installed.ok || !mine) {
+    const reason = installed.ok ? 'the window changed during the install' : installed.reason;
+    quarantineHandoff(snapshot, handoff, `install-build: ${reason}`, ctx.timestamp());
+    await ctx.persist(snapshot);
+    return { ok: false, reason };
   }
   return runIncomingPostInstall(
     legRuntime(ctx, snapshot, options.adapter),

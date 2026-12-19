@@ -201,10 +201,14 @@ export async function recoverCapabilities(ctx: RegistryContext, slotIds?: string
     for (const lease of active) updateReferenceCounts(snapshot, lease.slotId, lease.capabilityId);
     // Shared devices next: a window whose leases recovery just let go runs its
     // outgoing leg here, so the drain below can only hand on a clean device.
-    const sharedClean = await recoverSharedDevices(ctx, snapshot, async (slotId) =>
-      !slotIds || slotIds.includes(slotId)
-        ? (await ctx.options.catalogForSlot(slotId)).sharedDevice
-        : undefined,
+    const sharedClean = await recoverSharedDevices(
+      ctx,
+      snapshot,
+      async (slotId) =>
+        !slotIds || slotIds.includes(slotId)
+          ? (await ctx.options.catalogForSlot(slotId)).sharedDevice
+          : undefined,
+      !slotIds,
     );
     // After the whole recovery pass, so nothing is handed on while the fleet
     // is still being reconciled.

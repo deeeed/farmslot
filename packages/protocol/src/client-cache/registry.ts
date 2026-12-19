@@ -1348,6 +1348,24 @@ export const RESOURCE_QUERY_DEFINITIONS = {
         : [farmKey('slots')];
     },
   },
+  // Joins per-machine inventories with live claims; `refresh` stays an imperative probe.
+  [Methods.DEVICE_INVENTORY_FLEET]: {
+    persisted: true,
+    maxBytes: 1 * mb,
+    retention: keptUpTo(4 * mb),
+    live: true,
+    normalizeParams: (params: unknown) => {
+      const { refresh, ...observation } = domainParams(params, ['machine', 'refresh']);
+      if (refresh !== undefined && refresh !== false)
+        throw new Error('Fleet device observations cannot refresh');
+      return observation;
+    },
+    dependencies: () => [
+      { family: 'capabilities' },
+      { family: 'capability-claims' },
+      farmKey('slots'),
+    ],
+  },
   // Runs simctl and adb on a cache miss; `refresh` stays an imperative probe.
   [Methods.RESOURCE_DEVICE_INVENTORY]: {
     persisted: true,

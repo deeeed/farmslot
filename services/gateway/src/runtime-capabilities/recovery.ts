@@ -1,4 +1,5 @@
-import { getArchivedRuns } from '../runs/store.js';
+import { closeInterruptedInterventions } from '../device-control/human-interventions.js';
+import { getAllRuns, getArchivedRuns } from '../runs/store.js';
 
 import type { RuntimeCapabilityRegistry } from './registry.js';
 
@@ -8,5 +9,6 @@ export async function reconcileRuntimeCapabilityLeases(
   slotIds?: string[],
 ): Promise<void> {
   await getArchivedRuns();
+  if (!slotIds) closeInterruptedInterventions(getAllRuns(), new Date().toISOString());
   await registry.recover(slotIds);
 }

@@ -1,0 +1,83 @@
+import { StyleSheet } from 'react-native';
+
+import { colors, fonts, radii, spacing, tabularNums } from '../../../lib/theme';
+import type { BadgeTone } from '../device-fleet-model';
+
+export const TONE_COLORS: Record<BadgeTone, string> = {
+  good: colors.statusOk,
+  info: colors.textSecondary,
+  warn: colors.statusWarn,
+  bad: colors.statusFail,
+};
+
+export const deviceStyles = StyleSheet.create({
+  page: { flex: 1, backgroundColor: colors.bgBase },
+  list: { padding: spacing.lg, gap: spacing.md },
+  section: { gap: spacing.xs, paddingTop: spacing.md },
+  sectionRow: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md },
+  title: { color: colors.textPrimary, fontSize: fonts.sizeLg, fontWeight: '700' },
+  text: { color: colors.textPrimary, fontSize: fonts.sizeMd },
+  muted: { color: colors.textMuted, fontSize: fonts.sizeSm },
+  problem: { color: colors.statusFail, fontSize: fonts.sizeSm },
+  warn: { color: colors.statusWarn, fontSize: fonts.sizeSm },
+  message: { padding: spacing.xl, gap: spacing.md },
+  card: {
+    backgroundColor: colors.bgCard,
+    borderColor: colors.borderSubtle,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    gap: spacing.sm,
+    padding: spacing.lg,
+  },
+  stopped: { opacity: 0.7 },
+  row: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
+  badge: {
+    ...tabularNums,
+    borderRadius: radii.sm,
+    borderWidth: 1,
+    fontSize: fonts.sizeXs,
+    fontWeight: '700',
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+  },
+  button: {
+    borderColor: colors.accent + '66',
+    borderRadius: radii.md,
+    borderWidth: 1,
+    justifyContent: 'center',
+    minHeight: 44,
+    paddingHorizontal: spacing.lg,
+  },
+  primary: { backgroundColor: colors.accent + '25', borderColor: colors.accent },
+  disabled: { opacity: 0.45 },
+  buttonText: { color: colors.accent, fontSize: fonts.sizeSm, fontWeight: '700' },
+  input: {
+    backgroundColor: colors.bgInput,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    color: colors.textPrimary,
+    flexGrow: 1,
+    fontSize: fonts.sizeMd,
+    minHeight: 44,
+    minWidth: 140,
+    paddingHorizontal: spacing.lg,
+  },
+  stage: { backgroundColor: '#000', flex: 1, overflow: 'hidden' },
+  player: { backgroundColor: '#000', flex: 1 },
+  stageLabel: {
+    ...tabularNums,
+    backgroundColor: 'rgba(18,18,26,0.82)',
+    borderRadius: radii.sm,
+    color: colors.textPrimary,
+    fontSize: fonts.sizeXs,
+    left: spacing.md,
+    maxWidth: '90%',
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    position: 'absolute',
+    top: spacing.md,
+  },
+  bar: { gap: spacing.md, padding: spacing.lg },
+  tools: { borderTopColor: colors.borderSubtle, borderTopWidth: 1, maxHeight: 280 },
+});

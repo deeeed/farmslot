@@ -9,6 +9,7 @@ export * from './copilot.js';
 export * from './copilot-persona.js';
 export * from './copilot-runtime.js';
 export * from './decisions.js';
+export * from './device-control.js';
 export * from './diagnostics.js';
 export * from './dispatch.js';
 export * from './drain.js';

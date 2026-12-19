@@ -9,6 +9,7 @@ export * from './bug-score.js';
 export * from './chat.js';
 export * from './common.js';
 export * from './config.js';
+export * from './device-control.js';
 export * from './device-inventory.js';
 export * from './diff-view.js';
 export * from './dispatch.js';

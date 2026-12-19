@@ -9,6 +9,8 @@ import type {
   RuntimeCapabilityStatusResult,
 } from '@farmslot/protocol';
 
+import { assertSlotNotFenced } from '../device-control/fence.js';
+
 import type { RuntimeCapabilityRegistry } from './registry.js';
 
 let activeRegistry: RuntimeCapabilityRegistry | null = null;
@@ -45,6 +47,7 @@ export async function runtimeCapabilityList(
 export async function runtimeCapabilityAcquire(
   params: RuntimeCapabilityAcquireParams,
 ): Promise<RuntimeCapabilityAcquireResult> {
+  assertSlotNotFenced(params.slotId);
   return getRuntimeCapabilityRegistry().acquire(params);
 }
 

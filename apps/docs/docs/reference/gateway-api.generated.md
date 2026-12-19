@@ -134,6 +134,12 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `decision.advice.get`                   | decision         | read-only     | —                                  | —                                  | Decision Advice Get gateway method.                   |
 | `decision.list`                         | decision         | read-only     | —                                  | —                                  | Decision List gateway method.                         |
 | `decision.resolve`                      | decision         | high-impact   | —                                  | —                                  | Decision Resolve gateway method.                      |
+| `device.control.release`                | device           | lifecycle     | —                                  | —                                  | Device Control Release gateway method.                |
+| `device.control.takeOver`               | device           | bounded-write | —                                  | —                                  | Device Control TakeOver gateway method.               |
+| `device.input`                          | device           | bounded-write | —                                  | —                                  | Device Input gateway method.                          |
+| `device.inventory.fleet`                | device           | bounded-write | —                                  | —                                  | Device Inventory Fleet gateway method.                |
+| `device.tools.host`                     | device           | bounded-write | —                                  | —                                  | Device Tools Host gateway method.                     |
+| `device.tools.ui`                       | device           | bounded-write | —                                  | —                                  | Device Tools Ui gateway method.                       |
 | `diagnostics.fileTransfer.remoteE2e`    | diagnostics      | bounded-write | —                                  | —                                  | Diagnostics FileTransfer RemoteE2e gateway method.    |
 | `diagnostics.fileTransfer.smoke`        | diagnostics      | bounded-write | —                                  | —                                  | Diagnostics FileTransfer Smoke gateway method.        |
 | `diagnostics.run`                       | diagnostics      | bounded-write | —                                  | —                                  | Diagnostics Run gateway method.                       |
@@ -390,6 +396,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `runtime.capability.claims`             | runtime          | read-only     | —                                  | —                                  | Runtime Capability Claims gateway method.             |
 | `runtime.capability.list`               | runtime          | read-only     | —                                  | —                                  | Runtime Capability List gateway method.               |
 | `runtime.capability.release`            | runtime          | lifecycle     | —                                  | —                                  | Runtime Capability Release gateway method.            |
+| `runtime.capability.retryClean`         | runtime          | bounded-write | —                                  | —                                  | Runtime Capability RetryClean gateway method.         |
 | `runtime.capability.status`             | runtime          | read-only     | —                                  | —                                  | Runtime Capability Status gateway method.             |
 | `runtime.capability.stopWarm`           | runtime          | bounded-write | —                                  | —                                  | Runtime Capability StopWarm gateway method.           |
 | `runtime.posture.apply`                 | runtime          | bounded-write | —                                  | —                                  | Runtime Posture Apply gateway method.                 |
@@ -578,6 +585,7 @@ Source: `packages/protocol/src/rpc/slot.ts`
 | `decision.new`                  | decision  | Decision New gateway event.                  |
 | `decision.resolved`             | decision  | Decision Resolved gateway event.             |
 | `decision.updated`              | decision  | Decision Updated gateway event.              |
+| `device.control.changed`        | device    | Device Control Changed gateway event.        |
 | `file.transfer.progress`        | file      | File Transfer Progress gateway event.        |
 | `fleet.refresh.scheduled`       | fleet     | Fleet Refresh Scheduled gateway event.       |
 | `fleet.refresh.slot-update`     | fleet     | Fleet Refresh Slot Update gateway event.     |

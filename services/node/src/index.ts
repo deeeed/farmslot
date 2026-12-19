@@ -8,6 +8,7 @@ import WebSocket from 'ws';
 import { expandTilde } from '@farmslot/capabilities/fs-watch';
 import {
   type Frame,
+  NODE_DEVICE_METHODS,
   NODE_LINK_LIMITS,
   type NodeFsChangedPayload,
   type NodeFsWatchResult,
@@ -20,6 +21,7 @@ import {
 import { startServiceLogCap } from '@farmslot/protocol/node/service-log';
 import { configuredNodeLinkEnabled } from '@farmslot/protocol/node/slot-by-repo';
 
+import { handleDeviceRpc, stopAllDeviceControl } from './commands/device-rpc.js';
 import { exec, resolveExecPoolDir } from './commands/exec.js';
 import { parseNodeExecParams } from './commands/exec-params.js';
 import { ExecRequests } from './commands/exec-requests.js';
@@ -201,6 +203,7 @@ function connect(): void {
     fsWatchStopAll();
     stopAllWorkspaceWatches();
     stopMetricsSubscription();
+    void stopAllDeviceControl();
     stopAllCaptures();
     stopAllResourceWatches();
     stopStorageWatch();
@@ -1016,15 +1019,16 @@ async function handleRequest(
       case 'screen.subscribe':
       case 'screen.unsubscribe':
       case 'screen.requestIdr':
+      case 'screen.thumbnail':
         sendResponse(frame.id, true, await handleScreenRpc(frame.method, params, screenTransport));
         break;
 
-      case 'screen.thumbnail': {
-        const { screenshotForSlot } = await import('./commands/screen.js');
-        const result = await screenshotForSlot(params as Record<string, unknown>);
-        sendResponse(frame.id, true, result);
+      case NODE_DEVICE_METHODS.start:
+      case NODE_DEVICE_METHODS.input:
+      case NODE_DEVICE_METHODS.stop:
+      case NODE_DEVICE_METHODS.tool:
+        sendResponse(frame.id, true, await handleDeviceRpc(frame.method, params));
         break;
-      }
 
       case 'resource.watch.start': {
         const slotId = requireString(params, 'slotId');
@@ -1088,6 +1092,7 @@ async function shutdown(): Promise<void> {
   await Promise.all([...nodeLinks.values()].map((link) => link.retire()));
   await Promise.all([...execConnections.values()].map((requests) => requests.close()));
   stopScreenControlServer();
+  await stopAllDeviceControl();
   stopAllCaptures();
   // The service manager leaves this process group alone (AbandonProcessGroup, KillMode=process):
   // capture helpers must have exited, by SIGTERM or the SIGKILL after their grace, before we do.

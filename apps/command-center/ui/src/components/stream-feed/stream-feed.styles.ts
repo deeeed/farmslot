@@ -15,6 +15,13 @@ export const streamFeedStyles = css`
     min-height: 120px;
   }
 
+  :host([chromeless]) {
+    background: none;
+    border: none;
+    border-radius: 0;
+    min-height: 0;
+  }
+
   .toolbar {
     display: flex;
     align-items: center;
@@ -79,6 +86,12 @@ export const streamFeedStyles = css`
     max-width: 100%;
     max-height: 100%;
     object-fit: contain;
+  }
+
+  /* The host stage maps pointers itself, so the picture fills it and is letterboxed. */
+  :host([chromeless]) canvas {
+    width: 100%;
+    height: 100%;
   }
 
   .no-support {

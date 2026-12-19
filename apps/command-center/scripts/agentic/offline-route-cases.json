@@ -33,7 +33,7 @@
     {
       "route": "devices",
       "href": "#devices",
-      "tag": "device-grid",
+      "tag": "device-hub",
       "kind": "cached"
     },
     {

@@ -1070,6 +1070,13 @@
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
     },
+    "device.inventory.fleet": { "surface": "rpc-only", "note": "Devices hub and Companion." },
+    "device.control.takeOver": { "surface": "na", "note": "UI only: ends with its own socket." },
+    "device.control.release": { "surface": "na", "note": "UI only: the socket that holds it." },
+    "device.input": { "surface": "na", "note": "UI only: needs a held control session." },
+    "device.tools.ui": { "surface": "na", "note": "UI only: needs a held control session." },
+    "device.tools.host": { "surface": "na", "note": "UI only: needs a held control session." },
+    "runtime.capability.retryClean": { "surface": "rpc-only", "note": "Admin: Devices hub clean." },
     "resource.device.inventory": {
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. Also used by the Command Center recipe replay device picker."
@@ -1520,10 +1527,7 @@
       "surface": "typed-command",
       "command": "farmslot sources unpin"
     },
-    "stream.snapshot": {
-      "surface": "na",
-      "note": "Binary stream relay for the web UI."
-    },
+    "stream.snapshot": { "surface": "na", "note": "Binary stream relay for the web UI." },
     "stream.requestIdr": { "surface": "na", "note": "Binary stream relay for the web UI." },
     "stream.subscribe": {
       "surface": "na",

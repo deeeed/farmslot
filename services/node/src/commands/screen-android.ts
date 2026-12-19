@@ -1,14 +1,15 @@
-// ADR-081 §3.3 Android passive stream source: supervises scrcpy-server v3.1 sessions
+// ADR-081 §3.3 Android stream source: supervises scrcpy-server v3.1 sessions
 // (scrcpy-session.ts) for one device serial. No 180 s cap: the supervisor restarts with
 // backoff (250 ms -> 5 s) while not stopped, reconnects when no packet arrives for > 4 s
 // (doubling per consecutive stall up to 60 s, since static screens emit nothing),
-// and bumps captureGen (+ geomGen, discontinuity) on every (re)start. Phase 1 is passive:
-// the control socket is never opened, so explicit IDR requests are unsupported.
+// and bumps captureGen (+ geomGen, discontinuity) on every (re)start. A source is passive (no
+// control socket, so no explicit IDR) until setInteractive(true) restarts it for a control session.
 
 import type { ScreenStreamTierProfile } from '@farmslot/protocol';
 
 import { resolveAdbBinary } from './adb-path.js';
 import { resolveLoginEnvironment } from './exec.js';
+import type { ScrcpyControlChannel } from './scrcpy-control-channel.js';
 import {
   type AdbRunner,
   runAdb,
@@ -38,6 +39,8 @@ export interface AndroidVideoFrame {
 export interface AndroidSourceOptions {
   serial: string;
   profile: ScreenStreamTierProfile;
+  /** Start with the control socket open (an authorized control session exists). */
+  interactive?: boolean;
   onFrame(frame: AndroidVideoFrame): void;
   /** Supervisor gave up (adb missing, device gone for good). */
   onFatal?(error: Error): void;
@@ -52,11 +55,19 @@ export interface AndroidSource {
   readonly profile: ScreenStreamTierProfile;
   /** Restarts scrcpy with the new params (new captureGen). */
   reconfigure(profile: ScreenStreamTierProfile): Promise<void>;
-  /** Phase 1 passive: never opens the control socket, so no encoder reset is possible. */
-  requestIdr(): { supported: false; reason: 'passive-control-disabled' };
+  /** Restarts scrcpy with or without its control socket; resolves once that session runs. */
+  setInteractive(interactive: boolean): Promise<void>;
+  /** The running session's control socket; null while passive or restarting. */
+  readonly control: ScrcpyControlChannel | null;
+  /** Resets the encoder while interactive; a passive source has no way to ask for a keyframe. */
+  requestIdr(): AndroidIdrResult;
   /** Full owned teardown (idempotent). */
   stop(): Promise<void>;
 }
+
+export type AndroidIdrResult =
+  | { supported: true }
+  | { supported: false; reason: 'passive-control-disabled' | 'source-restarting' };
 
 export interface AndroidSourceHooks {
   resolveRunner?: () => Promise<AdbRunner>;
@@ -93,7 +104,7 @@ const generations = new Map<string, { captureGen: number; geomGen: number }>();
 /** scids of live sessions in this process; the sweep never removes these. */
 const activeScids = new Set<string>();
 
-async function resolveRunner(): Promise<AdbRunner> {
+export async function resolveAdbRunner(): Promise<AdbRunner> {
   if (hooks.resolveRunner) return hooks.resolveRunner();
   const loginEnv = await resolveLoginEnvironment();
   const env = { ...process.env, ...loginEnv };
@@ -120,11 +131,14 @@ class SupervisedAndroidSource implements AndroidSource {
   private geomGen = 0;
   private session: ScrcpySession | null = null;
   private sessionProfile: ScreenStreamTierProfile | null = null;
+  private interactive: boolean;
   private restarting: Promise<void> | null = null;
   private stopping: Promise<void> | null = null;
   private failures = 0;
   /** Consecutive stall restarts; each doubles the next stall threshold (static screens). */
   private stalls = 0;
+  /** The last encoder reset sent because no packet had arrived since `lastPacketAt`. */
+  private encoderProbe = { lastPacketAt: -1, sentAt: 0 };
   private pendingDiscontinuity = false;
   private deviceGoneSince: number | undefined;
   private stallTimer: NodeJS.Timeout | undefined;
@@ -136,6 +150,11 @@ class SupervisedAndroidSource implements AndroidSource {
   ) {
     this.serial = opts.serial;
     this.profile = opts.profile;
+    this.interactive = opts.interactive ?? false;
+  }
+
+  get control(): ScrcpyControlChannel | null {
+    return this.session?.control ?? null;
   }
 
   private log(action: string, detail?: string): void {
@@ -167,13 +186,14 @@ class SupervisedAndroidSource implements AndroidSource {
     const geomGen = (Math.max(prev.geomGen, this.geomGen) + 1) & 0xffff;
     generations.set(this.serial, { captureGen, geomGen });
     this.pendingDiscontinuity = true;
-    const profile = this.profile;
+    const { profile, interactive } = this;
     const session = await startScrcpySession({
       runner: this.runner,
       serial: this.serial,
       profile,
       captureGen,
       geomGen,
+      interactive,
       onFrame: (frame) => this.emit(frame, captureGen),
       onEnded: (error) => {
         if (this.session === session) void this.restart(`ended: ${error.message}`, false);
@@ -206,6 +226,8 @@ class SupervisedAndroidSource implements AndroidSource {
     this.failures = 0;
     this.width = frame.width;
     this.height = frame.height;
+    // A gesture does not survive a rotation: the server drops events sized for the old video.
+    if (frame.geomGen !== this.geomGen) this.control?.releaseHeld();
     this.geomGen = frame.geomGen;
     current.geomGen = frame.geomGen;
     const discontinuity = this.pendingDiscontinuity;
@@ -226,6 +248,15 @@ class SupervisedAndroidSource implements AndroidSource {
     if (idle <= threshold) {
       if (!first && idle < stallMs() && now - session.startedAt > STALL_RESET_MS) this.stalls = 0;
       return;
+    }
+    // While a person holds the device, ask the encoder first: a restart would change the
+    // generation under their gesture only because the screen was static.
+    if (session.control) {
+      if (this.encoderProbe.lastPacketAt !== session.lastPacketAt) {
+        this.encoderProbe = { lastPacketAt: session.lastPacketAt, sentAt: now };
+        this.requestIdr();
+      }
+      if (now - this.encoderProbe.sentAt <= stallMs()) return;
     }
     this.stalls++;
     void this.restart(`stall idleMs=${idle} firstPacket=${first} stalls=${this.stalls}`, false);
@@ -270,14 +301,20 @@ class SupervisedAndroidSource implements AndroidSource {
       try {
         await this.startSession();
         this.deviceGoneSince = undefined;
-        if (this.sessionProfile === this.profile || this.stopping) return;
-        // reconfigure() changed the profile while this attempt was starting.
+        if (this.stopping || this.sessionMatchesRequest()) return;
+        // The requested profile or mode changed while this attempt was starting.
         await this.teardownSession();
         skipBackoff = true;
       } catch (error) {
         if (await this.giveUp(toError(error))) return;
       }
     }
+  }
+
+  private sessionMatchesRequest(): boolean {
+    return (
+      this.sessionProfile === this.profile && (this.session?.control != null) === this.interactive
+    );
   }
 
   /** Fatal when adb is missing or the device has been absent past the grace window. */
@@ -311,8 +348,20 @@ class SupervisedAndroidSource implements AndroidSource {
     await this.restart('reconfigure', true);
   }
 
-  requestIdr(): { supported: false; reason: 'passive-control-disabled' } {
-    return { supported: false, reason: 'passive-control-disabled' };
+  async setInteractive(interactive: boolean): Promise<void> {
+    if (this.stopping) throw new Error(`Android source ${this.serial} is stopped`);
+    if (this.interactive === interactive && !this.restarting) return;
+    this.interactive = interactive;
+    await this.restart(interactive ? 'interactive' : 'passive', true);
+  }
+
+  requestIdr(): AndroidIdrResult {
+    if (!this.interactive) return { supported: false, reason: 'passive-control-disabled' };
+    if (!this.control || this.control.closed) {
+      return { supported: false, reason: 'source-restarting' };
+    }
+    this.control.resetVideo();
+    return { supported: true };
   }
 
   stop(): Promise<void> {
@@ -329,13 +378,13 @@ class SupervisedAndroidSource implements AndroidSource {
 
 /** Resolves once the first session's preamble is parsed; rejects after the start attempts fail. */
 export async function startAndroidSource(opts: AndroidSourceOptions): Promise<AndroidSource> {
-  const source = new SupervisedAndroidSource(opts, await resolveRunner());
+  const source = new SupervisedAndroidSource(opts, await resolveAdbRunner());
   await source.start();
   return source;
 }
 
 /** Node startup: removes only forwards recorded in scrcpy-forwards.json whose owner is gone. */
 export async function sweepOwnedScrcpyForwards(): Promise<{ removed: number }> {
-  const { removed } = await sweepRecordedScrcpyForwards(await resolveRunner(), activeScids);
+  const { removed } = await sweepRecordedScrcpyForwards(await resolveAdbRunner(), activeScids);
   return { removed };
 }

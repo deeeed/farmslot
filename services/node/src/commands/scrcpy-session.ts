@@ -1,6 +1,7 @@
-// One scrcpy-server v3.1 passive video session (ADR-081 §3.3): verify + push the pinned
-// JAR, open an owned forward tunnel, launch the server read-only, connect with retry
-// until the dummy byte arrives, parse the preamble and stream assembled frames.
+// One scrcpy-server v3.1 video session (ADR-081 §3.3): verify + push the pinned JAR, open an
+// owned forward tunnel, launch the server (read-only, or with the control socket once control
+// is authorized), connect with retry until the dummy byte arrives, parse the preamble and
+// stream assembled frames.
 // Teardown closes the socket, SIGTERM->SIGKILLs the adb shell child, removes the forward
 // and its state record. The supervisor in screen-android.ts owns restarts.
 
@@ -14,6 +15,7 @@ import {
 } from '@farmslot/capabilities/scrcpy-server';
 import type { ScreenStreamTierProfile } from '@farmslot/protocol';
 
+import { ScrcpyControlChannel } from './scrcpy-control-channel.js';
 import {
   type AdbRunner,
   createScrcpyForward,
@@ -35,6 +37,7 @@ const CONNECT_ATTEMPT_TIMEOUT_MS = 2_000;
 const CONNECT_RETRY_DELAY_MS = 100;
 const PREAMBLE_TIMEOUT_MS = 5_000;
 const KILL_GRACE_MS = 1_000;
+const CONTROL_DRAIN_MS = 2_000;
 const OUTPUT_TAIL_BYTES = 2_048;
 
 export interface ScrcpySessionOptions {
@@ -44,6 +47,8 @@ export interface ScrcpySessionOptions {
   captureGen: number;
   /** geomGen of the first frame; the assembler bumps it on every SPS dimension change. */
   geomGen: number;
+  /** Opens the control socket; only for an authorized control session. */
+  interactive: boolean;
   onFrame(frame: AssembledFrame): void;
   /** Unexpected end (socket closed, server exited, protocol error); never fires after stop(). */
   onEnded(error: Error): void;
@@ -59,11 +64,17 @@ export interface ScrcpySession {
   readonly startedAt: number;
   /** Date.now() of the last packet (config or video) read from the socket; 0 before the first. */
   readonly lastPacketAt: number;
+  /** Null for a passive session. */
+  readonly control: ScrcpyControlChannel | null;
   stop(): Promise<void>;
 }
 
-/** Passive observation launch, exactly ADR-081 §3.3 (no control socket, no wake, no clipboard). */
-export function scrcpyServerArgs(scid: string, profile: ScreenStreamTierProfile): string[] {
+/** Exactly ADR-081 §3.3: never wakes the device or syncs its clipboard. Passive by default. */
+export function scrcpyServerArgs(
+  scid: string,
+  profile: ScreenStreamTierProfile,
+  interactive = false,
+): string[] {
   return [
     `CLASSPATH=${SCRCPY_DEVICE_JAR_PATH}`,
     'app_process',
@@ -75,7 +86,7 @@ export function scrcpyServerArgs(scid: string, profile: ScreenStreamTierProfile)
     'tunnel_forward=true',
     'video=true',
     'audio=false',
-    'control=false',
+    `control=${interactive}`,
     'cleanup=true',
     'power_on=false',
     'clipboard_autosync=false',
@@ -160,7 +171,7 @@ async function connectWithRetry(
 function launchServer(opts: ScrcpySessionOptions, scid: string) {
   const child = spawn(
     opts.runner.adb,
-    ['-s', opts.serial, 'shell', ...scrcpyServerArgs(scid, opts.profile)],
+    ['-s', opts.serial, 'shell', ...scrcpyServerArgs(scid, opts.profile, opts.interactive)],
     { env: opts.runner.env, stdio: ['ignore', 'pipe', 'pipe'] },
   );
   let tail = '';
@@ -198,9 +209,18 @@ interface SessionResources {
   forward?: ScrcpyForwardRecord;
   child?: ChildProcess;
   socket?: Socket;
+  control?: ScrcpyControlChannel;
 }
 
 async function teardown(opts: ScrcpySessionOptions, res: SessionResources): Promise<void> {
+  if (res.control) {
+    await res.control.close();
+    // The server reads every queued event, then exits on the closed control socket. Killing it
+    // earlier could lose the release of a held finger.
+    if (res.child && !(await waitForExit(res.child, CONTROL_DRAIN_MS))) {
+      opts.log('scrcpy-control-drain-timeout');
+    }
+  }
   res.socket?.destroy();
   if (res.child) await killChild(res.child);
   if (!res.forward) return;
@@ -282,11 +302,19 @@ export async function startScrcpySession(opts: ScrcpySessionOptions): Promise<Sc
     res.child = server.child;
     const { socket, first } = await connectWithRetry(forward.localPort, server.exitError);
     res.socket = socket;
+    if (opts.interactive) {
+      res.control = await ScrcpyControlChannel.connect(
+        forward.localPort,
+        () => state.assembler ?? { width: 0, height: 0 },
+        (error) => state.ended(error),
+      );
+    }
     const preamble = await waitForPreamble(streamSocket(opts, socket, first, state));
     const assembler = state.assembler;
     if (!assembler) throw new Error('scrcpy preamble parsed without a frame assembler');
     started = true;
-    if (socket.destroyed) state.ended(new Error('scrcpy video socket closed during startup'));
+    if (socket.destroyed || res.control?.closed)
+      state.ended(new Error('scrcpy socket closed during startup'));
     const serverEnded = () => state.ended(server.exitError() ?? new Error('scrcpy exited'));
     if (childExited(server.child)) serverEnded();
     else server.child.once('exit', serverEnded);
@@ -297,6 +325,7 @@ export async function startScrcpySession(opts: ScrcpySessionOptions): Promise<Sc
       preamble,
       assembler,
       startedAt: Date.now(),
+      control: res.control ?? null,
       get lastPacketAt() {
         return state.lastPacketAt;
       },

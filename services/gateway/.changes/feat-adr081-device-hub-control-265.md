@@ -1,0 +1,11 @@
+- Take control of a slot's device as a person: the gateway fences automated access, stops the worker and confirms it is idle within 5 seconds, records the take-over, and only then accepts input or tools. If any step fails nothing is granted and a paused run resumes.
+- Bind every input packet and tool to the slot's own ready window, its isolation receipt, its handoff epoch and a live principal generation. Devices that are not `dedicated`, legacy leases and stale epochs are refused.
+- End control on disconnect, revoked access, reassignment or a lost node. An ended session never comes back, also not when a credential is issued again.
+- Giving control back keeps the run's place ahead of queued borrowers, under a new epoch. The run stays paused until someone resumes it.
+- Refuse to publish evidence recorded before or while a person controlled the run's device (`humanTainted`). A full replay clears it; a shared device must also be isolated again first.
+- Install a build on a shared device only when it is pinned by SHA-256, between a full cleanup and a fresh isolation receipt. Any failure quarantines the device.
+- List every machine's devices once each with lease, queue and quarantine state; another principal's holder is redacted.
+- Admins can retry the cleanup of a quarantined shared device with `runtime.capability.retryClean`; a device that still does not prove clean stays quarantined.
+- Refuse control while a command the stopped worker started still runs in its checkout; the refusal names the program and its process id.
+- Find every slot that names the same device, also by simulator name, fence them all, and refuse when another slot's run is still active.
+- Installing a build on a shared device no longer holds up other devices' leases, and a release of that device waits for it. If the node is lost during the install, the device is quarantined.

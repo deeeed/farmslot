@@ -1,0 +1,1 @@
+- Document the device inventory, control, input and tools methods and the admin `runtime.capability.retryClean` in the gateway API reference.

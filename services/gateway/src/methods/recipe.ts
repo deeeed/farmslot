@@ -63,7 +63,6 @@ import {
 import { slotMkdir, slotRealpath } from '../core/slot-io.js';
 import {
   claimSlotStatusIf,
-  onSlotReset,
   readSlotRow,
   sameSlotField,
   SLOT_PHASE_RELEASING,
@@ -92,6 +91,12 @@ import { withRunSources, withSlotSources } from '../sources/runtime.js';
 
 import { runHealthCheck, runUnlockHook } from './slot/check.js';
 import {
+  type ActiveRerun,
+  activeReruns,
+  assertRecipeSlotFree,
+  releaseRecipeTracking,
+} from './recipe-active-runs.js';
+import {
   ensureSlotRecipeReadyForRerun,
   promoteAndRetainRecipeRerun,
 } from './recipe-rerun-promote.js';
@@ -109,17 +114,6 @@ interface WarmthResult {
   warm: boolean;
   warnings: WarmthCheck[];
 }
-
-interface ActiveRerun {
-  requestId: string;
-  abortController: AbortController;
-  unconfirmed?: boolean;
-}
-
-const activeReruns = new Map<string, ActiveRerun>();
-onSlotReset((slotId) => {
-  if (activeReruns.get(slotId)?.unconfirmed) activeReruns.delete(slotId);
-});
 
 // Recipe teardown may include app/provider cleanup. Other exec callers keep their 5s default.
 const RECIPE_CLOSEOUT_MS = 30_000;
@@ -162,10 +156,6 @@ async function holdUnconfirmedRecipe(
       held,
     );
   }
-}
-
-function releaseRecipeTracking(slotId: string, active: ActiveRerun): void {
-  if (!active.unconfirmed && activeReruns.get(slotId) === active) activeReruns.delete(slotId);
 }
 
 const DEFAULT_TIMEOUT_MS = 300_000;
@@ -1317,8 +1307,7 @@ async function recipeProjectHookRunWithSources(
   ) {
     throw new Error(owner.held_reason);
   }
-  if (activeReruns.has(params.slotId))
-    throw new Error(`Recipe execution already active on ${params.slotId}.`);
+  assertRecipeSlotFree(params.slotId);
   const active: ActiveRerun = {
     requestId: `hook-${randomUUID()}`,
     abortController: new AbortController(),
@@ -1983,11 +1972,7 @@ async function recipeRerunWithSources(
     );
   }
 
-  if (activeReruns.has(slotId)) {
-    throw new Error(
-      `Recipe rerun already active on ${slotId} (requestId: ${activeReruns.get(slotId)!.requestId})`,
-    );
-  }
+  assertRecipeSlotFree(slotId);
 
   const requestId = `recipe-${randomUUID().slice(0, 8)}`;
   const abortController = new AbortController();

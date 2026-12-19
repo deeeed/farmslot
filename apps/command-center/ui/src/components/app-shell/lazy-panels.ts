@@ -126,8 +126,8 @@ export const shellLazyPanels = createLazyViewRegistry<ShellLazyPanelKey>({
   },
   devices: {
     label: 'Devices',
-    tagName: 'device-grid',
-    load: () => import('../device-grid/device-grid.js'),
+    tagName: 'device-hub',
+    load: () => import('../device-hub/device-hub.js'),
   },
   copilot: {
     label: 'Co-Pilot',

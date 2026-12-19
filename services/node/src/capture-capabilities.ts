@@ -4,6 +4,7 @@ import type { RecipeRuntimeCapabilityDeclaration } from '@farmslot/protocol';
 
 import { captureHelperPath } from './commands/capture-helper-path.js';
 import { exec } from './commands/exec.js';
+import { helperSpawnEnv } from './commands/screen-helper-process.js';
 
 /** Runs `discover` at most once at a time: callers that overlap share the running one. */
 export function shareDiscovery<T>(discover: () => Promise<T>): () => Promise<T> {
@@ -25,8 +26,11 @@ async function collectCaptureCapabilities(): Promise<RecipeRuntimeCapabilityDecl
   }
   try {
     const helper = shellQuote(captureHelperPath());
+    // The broker this starts holds the host's capture lock while idle: on another socket it would
+    // refuse the node's own streams for the first seconds after a (re)connect.
+    const socket = shellQuote(helperSpawnEnv(2).CAPTURE_HELPER_SOCKET ?? '');
     const { stdout, stderr, exitCode } = await exec({
-      cmd: `${helper} doctor --json`,
+      cmd: `CAPTURE_HELPER_SOCKET=${socket} ${helper} doctor --json`,
       timeout: 10_000,
       maxBuffer: 1024 * 1024,
     });

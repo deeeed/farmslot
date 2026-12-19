@@ -29,7 +29,7 @@ import {
   type BootedSimulatorLookupResult,
   checkHeadlessBrowserProcess,
   isSimulatorWindowMissingError,
-  lookupBootedSimulatorUdid,
+  lookupBootedSimulator,
   openSimulatorGui,
 } from './screen-simulator.js';
 import {
@@ -190,10 +190,11 @@ async function resolveTarget(
   const appName = config.windowAppName;
   const named = { windowName, ...(appName ? { appName } : {}) };
   const simulator = config.platform === 'ios' && (!appName || appName === 'Simulator');
-  const lookup = simulator ? await lookupBootedSimulatorUdid(windowName, config.slotId) : null;
+  const lookup = simulator ? await lookupBootedSimulator(windowName, config.slotId) : null;
   guard();
   if (lookup?.status === 'found') {
-    return { selector: { targetId: `ios:${lookup.udid}`, ...named, udid: lookup.udid }, lookup };
+    const { udid, name } = lookup;
+    return { selector: { targetId: `ios:${udid}`, ...named, windowName: name, udid }, lookup };
   }
   return { selector: { targetId: `ios-window:${windowName}`, ...named }, lookup };
 }

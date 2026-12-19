@@ -10,10 +10,8 @@ export const Methods = {
   GATEWAY_DRAIN: 'gateway.drain',
   // Connection-bound shared collector observers
   RESOURCE_OBSERVERS_REPLACE: 'resource.observers.replace',
-  // Fleet
   FLEET_STATUS: 'fleet.status',
   FLEET_REFRESH: 'fleet.refresh',
-  // Auth
   AUTH_CONNECT: 'auth.connect',
   AUTH_SESSION_EXCHANGE: 'auth.session.exchange',
   AUTH_SESSION_REFRESH: 'auth.session.refresh',
@@ -54,7 +52,6 @@ export const Methods = {
   FLEET_REFRESH_SLOTS: 'fleet.refreshSlots',
   FLEET_REFRESH_SLOTS_CANCEL: 'fleet.refreshSlots.cancel',
   FLEET_PR_SUMMARY: 'fleet.prSummary',
-  // Dispatch
   DISPATCH_PREVIEW: 'dispatch.preview',
   DISPATCH_PRESSURE_ADMISSION_GET: 'dispatch.pressureAdmission.get',
   DISPATCH_PRESSURE_ADMISSION_SET_ENABLED: 'dispatch.pressureAdmission.setEnabled',
@@ -66,7 +63,6 @@ export const Methods = {
   DISPATCH_QUEUE_REMOVE_ORPHAN: 'dispatch.queue.removeOrphan',
   DISPATCH_QUEUE_UPDATE: 'dispatch.queue.update',
   DISPATCH_QUEUE_REORDER: 'dispatch.queue.reorder',
-  // Backlog
   BACKLOG_CREATE: 'backlog.create',
   BACKLOG_LIST: 'backlog.list',
   BACKLOG_UPDATE: 'backlog.update',
@@ -224,7 +220,6 @@ export const Methods = {
   // Advisory acceptance-evidence assessment
   ACCEPTANCE_EVIDENCE_GET: 'acceptance.evidence.get',
   ACCEPTANCE_EVIDENCE_ANALYZE: 'acceptance.evidence.analyze',
-  // Decisions
   DECISION_LIST: 'decision.list',
   DECISION_ADVICE_GET: 'decision.advice.get',
   DECISION_ADVICE_ANALYZE: 'decision.advice.analyze',
@@ -237,7 +232,6 @@ export const Methods = {
   SOURCES_UNPIN: 'sources.unpin',
   NODE_DEPLOY: 'nodes.deploy',
   NODE_DRAIN: 'node.drain',
-  // Task
   TASK_PROGRESS: 'task.progress',
 
   // Tmux control
@@ -256,7 +250,6 @@ export const Methods = {
   TMUX_SEND_KEYS: 'tmux.sendKeys',
   TMUX_PASTE_TEXT: 'tmux.pasteText',
   TMUX_SYNCHRONIZE_PANES: 'tmux.synchronizePanes',
-  // Editor
   SLOT_OPEN_EDITOR: 'slot.openEditor',
   // Config
   CONFIG_POOLS: 'config.pools',
@@ -295,7 +288,6 @@ export const Methods = {
   GIT_STAGE: 'git.stage',
   GIT_UNSTAGE: 'git.unstage',
   GIT_DISCARD: 'git.discard',
-  // Search
   SEARCH_QUERY: 'search.query',
   GIT_FILES: 'git.files',
 
@@ -324,6 +316,13 @@ export const Methods = {
   RESOURCE_PRESSURE_SNAPSHOT: 'resource.pressure.snapshot',
   RESOURCE_PRESSURE_HISTORY: 'resource.pressure.history',
   RESOURCE_DEVICE_INVENTORY: 'resource.device.inventory',
+  // Interactive device control (ADR-081)
+  DEVICE_INVENTORY_FLEET: 'device.inventory.fleet',
+  DEVICE_CONTROL_TAKE_OVER: 'device.control.takeOver',
+  DEVICE_CONTROL_RELEASE: 'device.control.release',
+  DEVICE_INPUT: 'device.input',
+  DEVICE_TOOLS_UI: 'device.tools.ui',
+  DEVICE_TOOLS_HOST: 'device.tools.host',
   SLOT_ACTION_LIST: 'slot.action.list',
   SLOT_ACTION_RUN: 'slot.action.run',
 
@@ -338,6 +337,7 @@ export const Methods = {
   RUNTIME_CAPABILITY_STATUS: 'runtime.capability.status',
   RUNTIME_CAPABILITY_CLAIMS: 'runtime.capability.claims',
   RUNTIME_CAPABILITY_STOP_WARM: 'runtime.capability.stopWarm',
+  RUNTIME_CAPABILITY_RETRY_CLEAN: 'runtime.capability.retryClean',
   RUNTIME_POSTURE_STATUS: 'runtime.posture.status',
   RUNTIME_POSTURE_PREVIEW: 'runtime.posture.preview',
   RUNTIME_POSTURE_APPLY: 'runtime.posture.apply',

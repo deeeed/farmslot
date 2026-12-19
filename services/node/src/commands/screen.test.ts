@@ -1276,6 +1276,8 @@ test('Android streams share one scrcpy source per serial, honor opt-in frameKey 
           reconfigures.push(profile.maxFps);
         },
         requestIdr: () => ({ supported: false, reason: 'passive-control-disabled' }),
+        setInteractive: async () => {},
+        control: null,
         stop: async () => {
           stops += 1;
         },

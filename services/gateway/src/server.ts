@@ -13,6 +13,7 @@ import {
   type AuthenticationRef,
   chatActionRejectCode,
   decodeNodeFrameV2,
+  DeviceControlRefusal,
   type EventFrame,
   Events,
   type FleetStatus,
@@ -44,6 +45,7 @@ import { autoDispatchBacklogReady, listBacklogItems } from './backlog/store.js';
 import { ChatActionRejectError } from './chat/chat-actions.js';
 import { GatewayInternalError, GatewayMethodError } from './core/method-error.js';
 import { setSlotUpdateHook } from './core/state.js';
+import { endControlOfSocket } from './device-control/control-sessions.js';
 import { acceptNodeHostState, noteNodeFrame, unregisterByWs } from './fleet/machine-registry.js';
 import { nodeClosedLine } from './fleet/node-close-log.js';
 import { getMachineHealth, markMachineOffline, updateMachineMetrics } from './fleet/node-health.js';
@@ -467,6 +469,7 @@ export function createWebSocketServer(
       nativeObservations.detachClient(ws);
       nativeObservations.disconnectRemote(ws);
       failRequestsBoundTo(ws);
+      endControlOfSocket(state.id, ws);
       // Cleanup node registration
       revokeNodeFileObservations(ws);
       const disconnectedMachine = unregisterByWs(ws);
@@ -1142,7 +1145,7 @@ async function dispatchMessage(
       code = 'METHOD_NOT_FOUND';
     } else if (err instanceof NativeSourceUnavailable || err instanceof NativeSourceChanged) {
       code = err.code;
-    } else if (err instanceof GatewayAuthError) {
+    } else if (err instanceof GatewayAuthError || err instanceof DeviceControlRefusal) {
       code = err.code;
     } else if (err instanceof GatewayMethodError || err instanceof SlotConfigError) {
       code = err.code;
@@ -1152,9 +1155,8 @@ async function dispatchMessage(
       code = err.code;
       details = err.details;
     } else if (err instanceof ChatActionRejectError) {
-      // A specific err.code (e.g. 'RequiresExplicitMergeMain') wins over the
-      // generic CHAT_ACTION_REJECT_<REASON> derivation so callers can
-      // distinguish it from ordinary precondition failures.
+      // A specific err.code (e.g. 'RequiresExplicitMergeMain') wins over the generic
+      // CHAT_ACTION_REJECT_<REASON>, so callers can tell it from a precondition failure.
       const specific = (err as Error & { code?: string }).code;
       code = specific ?? chatActionRejectCode(err.reason);
     }

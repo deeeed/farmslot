@@ -1,0 +1,5 @@
+- Drive a simulator or Android device from its live stream: touch, drag, scroll, keys and text reach the device only while the gateway holds a control session and the input matches the picture now on screen.
+- Simulator input uses a verified `idb_companion` build over a private Unix socket. Any other build is reported as `unverified` and takes no input.
+- Taking control restarts an Android stream with the scrcpy control socket and releasing it goes back to the passive launch. A held finger is always lifted first.
+- Device tools: dark mode, rotate, shake, deep link, mock location, permissions, screenshot, boot, shutdown, and installing a build pinned by SHA-256. Deep links are never logged or returned in full.
+- A simulator can be streamed by UDID as well as by name, and streams no longer fail in the first seconds after the node connects.

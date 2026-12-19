@@ -234,6 +234,23 @@ export async function releaseSelected(
   select: (lease: RuntimeCapabilityLease) => boolean,
   options: ReleaseSelectionOptions,
 ): Promise<RuntimeCapabilityReleaseResult> {
+  for (;;) {
+    const pass = await releasePass(ctx, slotId, select, options);
+    if ('result' in pass) return pass.result;
+    await pass.install;
+  }
+}
+
+/**
+ * One locked pass, or the install to wait for first: stopping the provider may power the device
+ * off, which must not happen under a build going onto it.
+ */
+async function releasePass(
+  ctx: RegistryContext,
+  slotId: string,
+  select: (lease: RuntimeCapabilityLease) => boolean,
+  options: ReleaseSelectionOptions,
+): Promise<{ result: RuntimeCapabilityReleaseResult } | { install: Promise<void> }> {
   const expandDependencies = options.expandDependencies !== false;
   return ctx.mutate(async () => {
     const snapshot = ctx.options.store.copyForWrite();
@@ -248,6 +265,8 @@ export async function releaseSelected(
       : ordered.filter((lease) => rootIds.has(lease.id));
     const order = options.skip ? expanded.filter((lease) => !options.skip!(lease)) : expanded;
     const selectedIds = new Set(order.map((lease) => lease.id));
+    const install = ctx.installUnder(snapshot, selectedIds);
+    if (install) return { install };
     const acc: ReleasePassAccumulator = {
       released: [],
       freedClaims: [],
@@ -270,11 +289,13 @@ export async function releaseSelected(
     drainFreedClaims(ctx, snapshot, acc.freedClaims, catalog);
     await ctx.persist(snapshot);
     return {
-      ok: acc.failures.length === 0,
-      released: acc.released,
-      retained: acc.retained,
-      effects: [...acc.effects],
-      failures: acc.failures,
+      result: {
+        ok: acc.failures.length === 0,
+        released: acc.released,
+        retained: acc.retained,
+        effects: [...acc.effects],
+        failures: acc.failures,
+      },
     };
   });
 }

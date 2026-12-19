@@ -60,7 +60,7 @@ const ROUTE_CONTENT_RENDERERS: Partial<Record<ShellRoute, (host: AppShellHost) =
     fleet: () => html`<fleet-canvas></fleet-canvas>`,
     terminal: renderTerminalRoute,
     devices: () =>
-      renderLazyView(shellLazyPanels, 'devices', () => html`<device-grid></device-grid>`),
+      renderLazyView(shellLazyPanels, 'devices', () => html`<device-hub></device-hub>`),
     dispatch: () =>
       renderLazyView(shellLazyPanels, 'dispatch', () => html`<dispatch-wizard></dispatch-wizard>`),
     plan: () =>

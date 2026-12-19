@@ -28,11 +28,16 @@ export function isSimulatorWindowMissingError(err: unknown): boolean {
 }
 
 export type BootedSimulatorLookupResult =
-  | { status: 'found'; udid: string }
+  | { status: 'found'; udid: string; name: string }
   | { status: 'not_found' }
   | { status: 'error'; reason: string };
 
-async function defaultFindBootedSimulatorUdid(name: string): Promise<string | null> {
+async function findBootedSimulator(wanted: string): Promise<{ udid: string; name: string } | null> {
+  const hook = screenHooks().findBootedSimulatorUdid;
+  if (hook) {
+    const udid = await hook(wanted);
+    return udid ? { udid, name: wanted } : null;
+  }
   const stdout = await execFileAsync(
     'xcrun',
     ['simctl', 'list', 'devices', 'booted', '-j'],
@@ -48,24 +53,23 @@ async function defaultFindBootedSimulatorUdid(name: string): Promise<string | nu
       if (
         device?.state === 'Booted' &&
         typeof device.udid === 'string' &&
-        (device.name === name || device.udid === name)
+        (device.name === wanted || device.udid === wanted)
       ) {
-        return device.udid;
+        return { udid: device.udid, name: device.name ?? wanted };
       }
     }
   }
   return null;
 }
 
-export async function lookupBootedSimulatorUdid(
+/** Finds it by name or UDID. Its window carries the name, so callers select the window by that. */
+export async function lookupBootedSimulator(
   name: string,
   slotId: string,
 ): Promise<BootedSimulatorLookupResult> {
   try {
-    const udid = await (screenHooks().findBootedSimulatorUdid ?? defaultFindBootedSimulatorUdid)(
-      name,
-    );
-    return udid ? { status: 'found', udid } : { status: 'not_found' };
+    const simulator = await findBootedSimulator(name);
+    return simulator ? { status: 'found', ...simulator } : { status: 'not_found' };
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     console.warn(`[screen] simulator-lookup-failed slot=${slotId} name=${name} ${reason}`);

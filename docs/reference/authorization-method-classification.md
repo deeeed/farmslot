@@ -88,6 +88,12 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `decision.advice.get`                   | admin                |                                                                                    |
 | `decision.list`                         | admin                | scans task directories and reads decision artifacts                                |
 | `decision.resolve`                      | admin                |                                                                                    |
+| `device.control.release`                | admin                |                                                                                    |
+| `device.control.takeOver`               | admin                |                                                                                    |
+| `device.input`                          | admin                |                                                                                    |
+| `device.inventory.fleet`                | admin                |                                                                                    |
+| `device.tools.host`                     | admin                |                                                                                    |
+| `device.tools.ui`                       | admin                |                                                                                    |
 | `diagnostics.fileTransfer.remoteE2e`    | admin                |                                                                                    |
 | `diagnostics.fileTransfer.smoke`        | admin                |                                                                                    |
 | `diagnostics.run`                       | admin                |                                                                                    |
@@ -345,6 +351,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `runtime.capability.claims`             | admin                |                                                                                    |
 | `runtime.capability.list`               | admin                |                                                                                    |
 | `runtime.capability.release`            | admin                |                                                                                    |
+| `runtime.capability.retryClean`         | admin                |                                                                                    |
 | `runtime.capability.status`             | admin                |                                                                                    |
 | `runtime.capability.stopWarm`           | admin                |                                                                                    |
 | `runtime.posture.apply`                 | admin                |                                                                                    |

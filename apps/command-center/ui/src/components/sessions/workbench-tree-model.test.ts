@@ -6,6 +6,7 @@ import type { WorkbenchRecord } from '@farmslot/protocol';
 import {
   availableInspectorPanes,
   buildWorkbenchGroups,
+  deviceLeaseOf,
   flattenWorkbenchTree,
   resolveActiveInspectorPane,
 } from './workbench-tree-model.js';
@@ -123,4 +124,27 @@ test('availableInspectorPanes only exposes attached layers and hides private tab
   });
   assert.deepEqual(availableInspectorPanes(redacted), ['resources']);
   assert.equal(resolveActiveInspectorPane(redacted, 'diff-prs'), 'resources');
+});
+
+test('the device pane opens only for a session that holds or queues a device', () => {
+  const lease = {
+    label: 'Phone',
+    role: 'waiter' as const,
+    manual: false,
+    since: '2026-12-18T10:00:00.000Z',
+  };
+  const queued = makeRecord({
+    leases: [
+      { ...lease, claimId: 'browser-profile:shared' },
+      { ...lease, claimId: 'device:node-a:ios-simulator:phone' },
+    ],
+  });
+  assert.equal(deviceLeaseOf(queued)?.claimId, 'device:node-a:ios-simulator:phone');
+  assert.ok(availableInspectorPanes(queued).includes('device'));
+  const browser = makeRecord({ leases: [{ ...lease, claimId: 'browser-profile:shared' }] });
+  assert.equal(availableInspectorPanes(browser).includes('device'), false);
+  assert.equal(
+    availableInspectorPanes({ ...queued, foreignRedacted: true }).includes('device'),
+    false,
+  );
 });

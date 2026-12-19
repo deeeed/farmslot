@@ -2,6 +2,7 @@
 
 import { aiCopilotRoutes } from './ai-copilot.js';
 import { configWorkspaceRoutes } from './config-workspace.js';
+import { deviceRoutes } from './devices.js';
 import { fleetSlotsRoutes } from './fleet-slots.js';
 import { gatewayAdminRoutes } from './gateway-admin.js';
 import { planningRoutes } from './planning.js';
@@ -21,6 +22,7 @@ const DOMAIN_TABLES: readonly DomainRouteTable[] = [
   prDecisionsRoutes,
   configWorkspaceRoutes,
   resourcesRoutes,
+  deviceRoutes,
   aiCopilotRoutes,
   workbenchRoutes,
 ];

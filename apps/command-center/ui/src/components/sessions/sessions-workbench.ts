@@ -406,6 +406,7 @@ export class SessionsWorkbench extends LitElement {
         },
       )}
       ${renderWorkbenchInspector({
+        host: this,
         record: selectedRecord,
         detail: this._detailRecord?.key === this._selectedKey ? this._detail : null,
         activePane: this._activePane,
