@@ -4,6 +4,8 @@
  */
 import { BlockList, isIP } from 'node:net';
 
+import type { WorkerTransport } from '@farmslot/protocol';
+
 import type { ProjectVars, SlotVars } from '../core/config.js';
 import { farmNodeCommand } from '../core/farm-node.js';
 import { withMachineEnv } from '../core/project-env.js';
@@ -34,7 +36,11 @@ export function isPrivateNetworkHost(hostname: string): boolean {
   return host === 'localhost' || host.endsWith('.local');
 }
 
-/** Runs on the node in the worker's environment. Only provider ids and hostnames leave it. */
+/**
+ * Runs on the node in the worker's environment. Only provider ids and hostnames leave it.
+ * `models.json` is read by Pi's own rule: line comments and trailing commas are valid. The router
+ * mirrors `listPiProviderSources` in scripts/runners/pi-farmslot-providers.mjs.
+ */
 export const PROVIDER_HOSTS_SCRIPT = String.raw`
 const fs = require('node:fs');
 const os = require('node:os');
@@ -50,7 +56,12 @@ const add = (id, url) => {
 const directory = (process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), '.pi', 'agent'))
   .replace(/^~(?=\/|$)/, os.homedir());
 let config = {};
-try { config = JSON.parse(fs.readFileSync(path.join(directory, 'models.json'), 'utf8')); }
+try {
+  const source = fs.readFileSync(path.join(directory, 'models.json'), 'utf8')
+    .replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*/g, (token) => token[0] === '"' ? token : '')
+    .replace(/"(?:\\.|[^"\\])*"|,(\s*[}\]])/g, (token, tail) => tail ?? token);
+  config = JSON.parse(source);
+}
 catch (error) { if (error.code !== 'ENOENT') { console.error('Pi models.json is unreadable'); process.exit(1); } }
 for (const [id, provider] of Object.entries(config.providers || {})) {
   add(id, provider.baseUrl);
@@ -60,26 +71,47 @@ if (process.env.FARMSLOT_PI_ROUTER_URL) add(process.env.FARMSLOT_PI_ROUTER_ID ||
 console.log(JSON.stringify(hosts));
 `;
 
-/** Pi providers whose every configured address is private. An unread node proves none. */
+function parseProviderHosts(output: string): Map<string, string[]> | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(output);
+  } catch {
+    return null; // Shell noise around the report proves nothing about an address.
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const hosts = new Map<string, string[]>();
+  for (const [provider, addresses] of Object.entries(value)) {
+    if (!Array.isArray(addresses) || !addresses.every((host) => typeof host === 'string'))
+      return null;
+    hosts.set(provider, addresses);
+  }
+  return hosts;
+}
+
+/**
+ * Pi providers whose every configured address is private. An unread node proves none, and so does
+ * a native run: it can launch under a named Pi profile with its own addresses, unseen here.
+ */
 export async function readPrivatePiProviders(
   vars: SlotVars,
   project: ProjectVars,
-  runDomain?: string | null,
+  run: { transport?: WorkerTransport; domain?: string | null },
 ): Promise<ReadonlySet<string>> {
+  if (run.transport === 'native') return new Set();
   const command = wrapWorkerShellCommand(
     withMachineEnv(farmNodeCommand(`-e ${shellQuote(PROVIDER_HOSTS_SCRIPT)}`, vars), vars),
-    { vars, projectJson: project.projectJson, projectVars: project, runDomain },
+    { vars, projectJson: project.projectJson, projectVars: project, runDomain: run.domain },
   );
   const result = await runRunnerSlotCommand(vars, command, { timeout: 10_000 });
-  if (result.exitCode !== 0) {
+  const hosts = result.exitCode === 0 ? parseProviderHosts(result.stdout) : null;
+  if (!hosts) {
     console.warn(
       `[provider-fallback] ${vars.machine}: could not read Pi provider addresses (exit ${result.exitCode}); no self-hosted target is offered`,
     );
     return new Set();
   }
-  const hosts = JSON.parse(result.stdout) as Record<string, string[]>;
   return new Set(
-    Object.entries(hosts)
+    [...hosts]
       .filter(([, addresses]) => addresses.every(isPrivateNetworkHost))
       .map(([provider]) => provider),
   );

@@ -66,7 +66,7 @@ async function checkPrivacy(
       project: parsePrivacyTier(project.projectJson.privacy_tier, `${run.project}: privacy_tier`),
       requested,
     }),
-    privateProviders: await readPrivatePiProviders(vars, project, run.domain),
+    privateProviders: await readPrivatePiProviders(vars, project, run),
   };
 }
 

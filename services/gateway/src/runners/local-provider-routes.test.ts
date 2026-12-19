@@ -28,10 +28,13 @@ test('the node reports private providers from its own Pi configuration and worke
     runtimeDir: '.agent',
     artifactDir: '.task',
   };
-  const read = async (machineEnv: Record<string, string> = {}) => {
+  const read = async (
+    machineEnv: Record<string, string> = {},
+    transport: 'tmux' | 'native' = 'tmux',
+  ) => {
     const env = { PI_CODING_AGENT_DIR: directory, ...machineEnv };
     const vars = makeVars({ repo: directory, remoteRepo: directory, machineEnv: env });
-    return [...(await readPrivatePiProviders(vars, project))].sort();
+    return [...(await readPrivatePiProviders(vars, project, { transport }))].sort();
   };
   const models = path.join(directory, 'models.json');
   const hosted = 'https://router.example/v1';
@@ -50,6 +53,16 @@ test('the node reports private providers from its own Pi configuration and worke
   // The worker extension registers this router over the saved provider of the same name.
   const router = { FARMSLOT_PI_ROUTER_ID: 'localsparks', FARMSLOT_PI_ROUTER_URL: hosted };
   assert.deepEqual(await read(router), ['omlx']);
+  // A native run may launch under a named profile whose addresses are not these.
+  assert.deepEqual(await read({}, 'native'), []);
+  // Pi accepts comments and trailing commas, and a URL is not a comment.
+  await writeFile(
+    models,
+    `{ // local only
+      "providers": { "omlx": { "baseUrl": "http://127.0.0.1:8000/v1", }, },
+    }`,
+  );
+  assert.deepEqual(await read(), ['omlx']);
   await writeFile(models, '{ not json');
   assert.deepEqual(await read(), []);
 });
