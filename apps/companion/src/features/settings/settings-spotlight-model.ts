@@ -11,7 +11,20 @@ export const SETTINGS_SPOTLIGHT_WAIT_MS = 1_500;
 /** Keeps a top-aligned section clear of the compact header. */
 const TOP_INSET = 120;
 
-export type SettingAnchorId = SettingKey | SettingsSectionId | 'daily-preferences';
+/** Companion-only rows and cards that a link or the settings search can land on. */
+export type CompanionSettingAnchorId =
+  | 'daily-preferences'
+  | 'connection'
+  | 'sources'
+  | 'gateway-profiles'
+  | 'subscriptions'
+  | 'microphone'
+  | 'voice-dictation'
+  | 'terminal-prefix'
+  | 'voice-models'
+  | 'system';
+
+export type SettingAnchorId = SettingKey | SettingsSectionId | CompanionSettingAnchorId;
 
 /** Command Center-only sections open Daily Preferences, where Companion keeps its own choices. */
 const SECTION_ANCHORS: Readonly<Record<SettingsSectionId, SettingAnchorId>> = {
