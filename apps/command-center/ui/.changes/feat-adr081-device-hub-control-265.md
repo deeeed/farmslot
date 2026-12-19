@@ -1,0 +1,6 @@
+- `#devices` is now a device hub: every simulator, emulator and phone with its lease holder, queue and quarantine state, a 15 FPS grid, and one 60 FPS focus view
+- You can take control of a device from the browser with touch, scroll and typing; the dialog says that it pauses the run and that its proofs need a full replay
+- Device tools boot, shut down, rotate, install a pinned build, open links, set permissions and location, and take screenshots
+- Quarantined devices show the reason and a "Clean and return to service" button
+- Sessions that hold or queue a device have a Device tab, and the device can float over the page while you chat
+- Live device pictures come back by themselves after the gateway connection drops
