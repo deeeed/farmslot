@@ -5,6 +5,7 @@ import type {
   RuntimeCapabilityLease,
 } from '@farmslot/protocol';
 
+import { windowById } from '../shared-devices/windows.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
 import {
@@ -76,6 +77,25 @@ async function acquireDependencies(
   return { ok: true, dependencyLeases };
 }
 
+/**
+ * The window's own run while a build goes onto its device. Reuse could probe or stop the provider
+ * under the build, or hand back a lease whose install is about to fail. Other borrowers never get
+ * here: the claim still holds them off, so they queue or are refused as always.
+ */
+function installRefusal(
+  ctx: RegistryContext,
+  snapshot: RuntimeCapabilityStoreSnapshot,
+  entry: RuntimeCapabilityCatalogEntry,
+  params: RuntimeCapabilityAcquireParams,
+): RuntimeCapabilityAcquireResult | undefined {
+  const lock = entry.cost.resources
+    .map((claim) => ctx.deviceLocks.of(claim.id))
+    .find((candidate) => candidate !== undefined);
+  if (!lock || windowById(snapshot, lock.windowId)?.owner.runId !== params.ownerRunId) return;
+  const reason = `A build is being installed on ${lock.physicalId}; retry once it has ended`;
+  return { ok: false, conflict: { kind: 'unavailable', capabilityId: entry.id, reason } };
+}
+
 export async function acquireInternal(
   ctx: RegistryContext,
   snapshot: RuntimeCapabilityStoreSnapshot,
@@ -87,6 +107,9 @@ export async function acquireInternal(
   if (!validation.ok) return validation.result;
   const { validated } = validation;
   const { entry, ownedParams, acquiringFamilyId, parameters } = validated;
+
+  const busy = installRefusal(ctx, snapshot, entry, ownedParams);
+  if (busy) return busy;
 
   const targetCheck = await checkTargetAvailabilityAndDeferred(ctx, snapshot, validated, params);
   if (!targetCheck.ok) return targetCheck.result;

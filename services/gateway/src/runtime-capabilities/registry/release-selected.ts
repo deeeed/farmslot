@@ -8,6 +8,7 @@ import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
 import { drainFreedClaims } from './claim-drain.js';
 import type { RegistryContext } from './core.js';
+import type { DeviceLock } from './device-locks.js';
 import {
   blocksAcquisition,
   holdsClaim,
@@ -237,7 +238,7 @@ export async function releaseSelected(
   for (;;) {
     const pass = await releasePass(ctx, slotId, select, options);
     if ('result' in pass) return pass.result;
-    await pass.install;
+    await pass.lock.freed;
   }
 }
 
@@ -250,7 +251,7 @@ async function releasePass(
   slotId: string,
   select: (lease: RuntimeCapabilityLease) => boolean,
   options: ReleaseSelectionOptions,
-): Promise<{ result: RuntimeCapabilityReleaseResult } | { install: Promise<void> }> {
+): Promise<{ result: RuntimeCapabilityReleaseResult } | { lock: DeviceLock }> {
   const expandDependencies = options.expandDependencies !== false;
   return ctx.mutate(async () => {
     const snapshot = ctx.options.store.copyForWrite();
@@ -265,8 +266,8 @@ async function releasePass(
       : ordered.filter((lease) => rootIds.has(lease.id));
     const order = options.skip ? expanded.filter((lease) => !options.skip!(lease)) : expanded;
     const selectedIds = new Set(order.map((lease) => lease.id));
-    const install = ctx.installUnder(snapshot, selectedIds);
-    if (install) return { install };
+    const lock = ctx.deviceLocks.underLeases(snapshot, (id) => selectedIds.has(id));
+    if (lock) return { lock };
     const acc: ReleasePassAccumulator = {
       released: [],
       freedClaims: [],

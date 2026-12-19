@@ -6,6 +6,7 @@ import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
 import { drainClaimIds, drainFreedClaims } from './claim-drain.js';
 import type { RegistryContext } from './core.js';
+import type { DeviceLock } from './device-locks.js';
 import { claimsOfEntry } from './lease-factory.js';
 import {
   ACTIVE_STATES,
@@ -24,7 +25,7 @@ import {
   rejectSlotLeasesForMissingCatalog,
 } from './recovery-handlers.js';
 import type { RuntimeCapabilityCatalogContext } from './types.js';
-import { sweepWarmProviders } from './warm-sweep.js';
+import { sweepUnlockedProviders } from './warm-sweep.js';
 
 /**
  * ADR-080 pool conversion. A lease taken before its slot moved the device to
@@ -165,22 +166,45 @@ async function recoverSlotLeases(
 }
 
 export async function recoverCapabilities(ctx: RegistryContext, slotIds?: string[]): Promise<void> {
+  const wanted = (slotId: string) => !slotIds || slotIds.includes(slotId);
+  const waiting = await recoverUnlockedSlots(ctx, wanted, !slotIds);
+  for (const [slotId, lock] of waiting) {
+    await lock.freed;
+    await recoverCapabilities(ctx, [slotId]);
+  }
+}
+
+/**
+ * One pass over the wanted slots, except those whose device an install holds: read now, such a
+ * window would look never admitted and its device would be stopped. They are returned, so the
+ * other slots do not wait with them.
+ */
+async function recoverUnlockedSlots(
+  ctx: RegistryContext,
+  wanted: (slotId: string) => boolean,
+  afterRestart: boolean,
+): Promise<Map<string, DeviceLock>> {
   // The retained-provider sweep owns physical dependency ordering and keeps
   // dependencies when a parent stop fails. Recovery must use that same path.
-  const swept = await sweepWarmProviders(
+  const { summary: swept } = await sweepUnlockedProviders(
     ctx,
     (lease) =>
-      (!slotIds || slotIds.includes(lease.slotId)) &&
+      wanted(lease.slotId) &&
       ctx.isFencedOwner(lease.owner.runId, lease.owner.familyId) &&
       (runsProvider(lease) || Boolean(lease.cleanupFailure)),
   );
   const stillShared = new Set(swept.stillHeld.map((lease) => lease.id));
-  await ctx.mutate(async () => {
+  return ctx.mutate(async () => {
     const snapshot = ctx.options.store.copyForWrite();
+    const locked = new Map<string, DeviceLock>();
+    for (const window of snapshot.windows ?? []) {
+      const lock = ctx.deviceLocks.ofWindow(window.id);
+      if (lock && wanted(window.slotId)) locked.set(window.slotId, lock);
+    }
+    const recovering = (slotId: string) => wanted(slotId) && !locked.has(slotId);
     const active = snapshot.leases.filter(
       (lease) =>
-        (ACTIVE_STATES.has(lease.state) || stillShared.has(lease.id)) &&
-        (!slotIds || slotIds.includes(lease.slotId)),
+        (ACTIVE_STATES.has(lease.state) || stillShared.has(lease.id)) && recovering(lease.slotId),
     );
     const bySlot = new Map<string, RuntimeCapabilityLease[]>();
     for (const lease of active) {
@@ -205,15 +229,14 @@ export async function recoverCapabilities(ctx: RegistryContext, slotIds?: string
       ctx,
       snapshot,
       async (slotId) =>
-        !slotIds || slotIds.includes(slotId)
-          ? (await ctx.options.catalogForSlot(slotId)).sharedDevice
-          : undefined,
-      !slotIds,
+        recovering(slotId) ? (await ctx.options.catalogForSlot(slotId)).sharedDevice : undefined,
+      afterRestart,
     );
     // After the whole recovery pass, so nothing is handed on while the fleet
     // is still being reconciled.
     drainFreedClaims(ctx, snapshot, reclaimed);
     drainClaimIds(ctx, snapshot, sharedClean);
     await ctx.persist(snapshot);
+    return locked;
   });
 }
