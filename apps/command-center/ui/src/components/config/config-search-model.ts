@@ -20,29 +20,35 @@ export type ConfigSidebarPolicyId = 'maturity' | 'flows' | 'llm' | 'settings';
 export interface ConfigSidebarPolicy extends ConfigSearchablePolicy {
   id: ConfigSidebarPolicyId;
   icon: string;
+  /** Hover/focus tooltip telling what the page holds and when to open it. */
+  tip: string;
 }
 
 export const CONFIG_SIDEBAR_POLICIES: readonly ConfigSidebarPolicy[] = [
   {
     id: 'maturity',
+    tip: "How far each project's farm integration has come, and the next step to finish it.",
     label: 'Maturity',
     icon: '*',
     keywords: ['projects', 'integration', 'readiness'],
   },
   {
     id: 'flows',
+    tip: 'Graph of each dispatch flow, phase by phase, for any project.',
     label: 'Flows',
     icon: '/',
     keywords: ['graph', 'pipeline', 'lanes'],
   },
   {
     id: 'llm',
+    tip: 'Model providers, API keys and the model each tier uses.',
     label: 'LLM',
     icon: '~',
     keywords: ['models', 'providers', 'tiers'],
   },
   {
     id: 'settings',
+    tip: 'Your preferences: dispatch defaults, chat composer, notifications, features and quick asks.',
     label: 'Settings',
     icon: 's',
     keywords: ['alerts', 'notifications', 'alpha', 'dispatch', 'interface', 'terminal', 'chat'],

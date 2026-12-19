@@ -20,6 +20,7 @@ import {
 } from '../chat/copilot-handoff-prompts.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
+import { configText } from './config-contrast.js';
 import {
   CAPABILITY_GUIDE,
   type CapabilityGuideEntry,
@@ -202,7 +203,7 @@ export class FarmIntegrationMaturity extends LitElement {
                   ${capabilityStatusGlyph(check.status)} ${check.status}
                 </span>
                 <span>${check.label}</span>
-                <span style="color:${colors.textMuted}; font-weight:400;"
+                <span style="color:${configText.muted}; font-weight:400;"
                   >${check.optional ? 'Optional' : `L${check.targetLevel}`}</span
                 >
               </div>

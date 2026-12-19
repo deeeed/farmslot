@@ -10,6 +10,8 @@ import './template-schema.js';
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
+import { configText } from './config-contrast.js';
+
 type ViewTab = 'schema' | 'raw';
 
 @customElement('template-viewer')
@@ -76,7 +78,7 @@ export class TemplateViewer extends LitElement {
     .flow-pill.active {
       background: ${unsafeCSS(colors.accent)}22;
       border-color: ${unsafeCSS(colors.accent)};
-      color: ${unsafeCSS(colors.accent)};
+      color: ${unsafeCSS(configText.accent)};
     }
 
     .tab-divider {
@@ -95,7 +97,7 @@ export class TemplateViewer extends LitElement {
       padding: 4px 10px;
       border: none;
       background: transparent;
-      color: ${unsafeCSS(colors.textMuted)};
+      color: ${unsafeCSS(configText.muted)};
       font-family: ${unsafeCSS(fonts.mono)};
       font-size: ${unsafeCSS(fonts.sizeXs)};
       cursor: pointer;
@@ -128,7 +130,7 @@ export class TemplateViewer extends LitElement {
     }
 
     .empty {
-      color: ${unsafeCSS(colors.textMuted)};
+      color: ${unsafeCSS(configText.muted)};
       font-size: ${unsafeCSS(fonts.sizeSm)};
       padding: ${unsafeCSS(spacing.xl)};
       text-align: center;

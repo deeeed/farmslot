@@ -1,4 +1,4 @@
-import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
+import { html, LitElement, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
 import type {
@@ -15,9 +15,11 @@ import { Events as ProtocolEvents } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { gateway } from '../../gateway-client.js';
-import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
+import { colors } from '../../styles/theme-tokens.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
+import { configText } from './config-contrast.js';
+import { llmConfigStyles } from './llm-config-styles.js';
 import {
   editsTypedSince,
   type TierModelEdits,
@@ -87,152 +89,7 @@ export class LLMConfig extends LitElement {
     return this._configQuery.ready && this._authQuery.ready;
   }
 
-  static override styles = css`
-    :host {
-      display: block;
-      padding: ${unsafeCSS(spacing.lg)};
-      color: ${unsafeCSS(colors.textPrimary)};
-      font-family: ${unsafeCSS(fonts.mono)};
-    }
-    h2 {
-      margin: 0 0 ${unsafeCSS(spacing.md)} 0;
-      font-size: 1.1rem;
-      color: ${unsafeCSS(colors.textPrimary)};
-    }
-    h3 {
-      margin: ${unsafeCSS(spacing.lg)} 0 ${unsafeCSS(spacing.sm)} 0;
-      font-size: 0.95rem;
-      color: ${unsafeCSS(colors.textPrimary)};
-    }
-
-    .provider-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-      gap: ${unsafeCSS(spacing.md)};
-    }
-    .provider-card {
-      background: ${unsafeCSS(colors.bgCard)};
-      border: 1px solid ${unsafeCSS(colors.bgCardHover)};
-      border-radius: ${unsafeCSS(radii.md)};
-      padding: ${unsafeCSS(spacing.md)};
-    }
-    .provider-card.active {
-      border-color: ${unsafeCSS(colors.accent)};
-    }
-    .provider-name {
-      font-weight: bold;
-      margin-bottom: ${unsafeCSS(spacing.xs)};
-    }
-    .provider-status {
-      font-size: 0.8rem;
-      margin-bottom: ${unsafeCSS(spacing.sm)};
-    }
-    .status-ok {
-      color: ${unsafeCSS(colors.statusOk)};
-    }
-    .status-none {
-      color: ${unsafeCSS(colors.textMuted)};
-    }
-
-    .key-row {
-      display: flex;
-      gap: ${unsafeCSS(spacing.xs)};
-      margin-bottom: ${unsafeCSS(spacing.xs)};
-    }
-    .key-input {
-      flex: 1;
-      background: ${unsafeCSS(colors.bgSurface)};
-      color: ${unsafeCSS(colors.textPrimary)};
-      border: 1px solid ${unsafeCSS(colors.bgCardHover)};
-      border-radius: ${unsafeCSS(radii.sm)};
-      padding: 4px 8px;
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: 0.8rem;
-    }
-    button {
-      background: ${unsafeCSS(colors.bgSurface)};
-      color: ${unsafeCSS(colors.textPrimary)};
-      border: 1px solid ${unsafeCSS(colors.bgCardHover)};
-      border-radius: ${unsafeCSS(radii.sm)};
-      padding: 4px 12px;
-      cursor: pointer;
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: 0.8rem;
-    }
-    button:hover {
-      border-color: ${unsafeCSS(colors.accent)};
-    }
-    button.primary {
-      background: ${unsafeCSS(colors.accent)};
-      color: white;
-      border-color: ${unsafeCSS(colors.accent)};
-    }
-    button:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
-
-    .btn-row {
-      display: flex;
-      gap: ${unsafeCSS(spacing.xs)};
-    }
-
-    .test-result {
-      margin-top: ${unsafeCSS(spacing.xs)};
-      font-size: 0.8rem;
-      padding: 4px 8px;
-      border-radius: ${unsafeCSS(radii.sm)};
-    }
-    .test-ok {
-      background: rgba(0, 255, 136, 0.1);
-      color: ${unsafeCSS(colors.statusOk)};
-    }
-    .test-fail {
-      background: rgba(255, 68, 68, 0.1);
-      color: ${unsafeCSS(colors.statusFail)};
-    }
-
-    .tier-table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 0.8rem;
-      margin-top: ${unsafeCSS(spacing.sm)};
-    }
-    .tier-table th,
-    .tier-table td {
-      padding: 4px 8px;
-      border: 1px solid ${unsafeCSS(colors.bgCardHover)};
-      text-align: left;
-    }
-    .tier-table th {
-      background: ${unsafeCSS(colors.bgSurface)};
-      color: ${unsafeCSS(colors.textPrimary)};
-    }
-    .tier-input {
-      width: 100%;
-      min-width: 8rem;
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: 0.8rem;
-    }
-
-    .import-section {
-      margin-top: ${unsafeCSS(spacing.lg)};
-      padding: ${unsafeCSS(spacing.md)};
-      background: ${unsafeCSS(colors.bgCard)};
-      border-radius: ${unsafeCSS(radii.md)};
-      border: 1px solid ${unsafeCSS(colors.bgCardHover)};
-    }
-    .import-row {
-      display: flex;
-      gap: ${unsafeCSS(spacing.xs)};
-      align-items: center;
-      margin-top: ${unsafeCSS(spacing.xs)};
-    }
-    .import-status {
-      font-size: 0.8rem;
-      margin-top: ${unsafeCSS(spacing.xs)};
-    }
-  `;
+  static override styles = llmConfigStyles;
 
   override connectedCallback() {
     super.connectedCallback();
@@ -616,7 +473,7 @@ export class LLMConfig extends LitElement {
                           href=${this._loginUrl}
                           target="_blank"
                           rel="noreferrer noopener"
-                          style="color:${colors.accent};word-break:break-all"
+                          style="color:${configText.accent};word-break:break-all"
                           >${this._loginUrl}</a
                         >
                       </div>
@@ -663,14 +520,14 @@ export class LLMConfig extends LitElement {
       <div class="provider-card ${isActive ? 'active' : ''}" data-provider=${p.name}>
         <div class="provider-name">
           ${p.label}
-          ${isActive ? html`<span style="color:${colors.accent}">(active)</span>` : nothing}
+          ${isActive ? html`<span style="color:${configText.accent}">(active)</span>` : nothing}
         </div>
         <div class="provider-status ${p.hasKey ? 'status-ok' : 'status-none'}">
           ${p.hasKey ? `Key: ${p.source}` : 'No key configured'}
         </div>
         ${p.storedProfileId
           ? html`
-              <div style="font-size:0.75rem;color:${colors.textMuted};margin:0.15rem 0">
+              <div style="font-size:0.75rem;color:${configText.muted};margin:0.15rem 0">
                 Profile: <code>${p.storedProfileId}</code> (${p.storedType})${p.otherProfileCount &&
                 p.otherProfileCount > 0
                   ? html` <span style="opacity:0.7">+${p.otherProfileCount} other</span>`
@@ -680,7 +537,7 @@ export class LLMConfig extends LitElement {
           : nothing}
         ${p.storedType === 'oauth'
           ? html`
-              <div style="font-size:0.75rem;color:${colors.textMuted};margin:0.15rem 0">
+              <div style="font-size:0.75rem;color:${configText.muted};margin:0.15rem 0">
                 ${p.oauthEmail ? html`<div>${p.oauthEmail}</div>` : nothing}
                 ${expiryInfo
                   ? html`
@@ -689,7 +546,7 @@ export class LLMConfig extends LitElement {
                           ? colors.statusFail
                           : expiryInfo.expiringSoon
                             ? colors.statusWarn
-                            : colors.textMuted}"
+                            : configText.muted}"
                       >
                         ${expiryInfo.text}
                       </div>
@@ -809,7 +666,7 @@ export class LLMConfig extends LitElement {
   private _renderTierTable() {
     const tierNames = Object.keys(this._tiers);
     if (!tierNames.length) {
-      return html`<div style="font-size:0.8rem;color:${colors.textMuted}">No tier data</div>`;
+      return html`<div style="font-size:0.8rem;color:${configText.muted}">No tier data</div>`;
     }
     const providers = Object.keys(this._tiers[tierNames[0]] ?? {});
 
@@ -847,7 +704,7 @@ export class LLMConfig extends LitElement {
         </tbody>
       </table>
       <div class="btn-row">
-        <span style="font-size:0.8rem;color:${colors.textMuted}"
+        <span style="font-size:0.8rem;color:${configText.muted}"
           >An empty cell uses the built-in model shown in grey. An id the provider does not serve
           saves, but its calls fail.</span
         >

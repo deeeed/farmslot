@@ -31,6 +31,7 @@ import {
 import { renderChatGlyph } from '../shared/chat-icon.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
+import { configText } from './config-contrast.js';
 import { SettingSpotlightController } from './setting-spotlight.js';
 
 interface TransportOption {
@@ -283,7 +284,7 @@ export class DispatchPreferencesSection extends LitElement {
         dispatch-preferences-section .dp-segment-btn.active {
           border-color: ${colors.accent};
           background: ${colors.accent}22;
-          color: ${colors.accent};
+          color: ${configText.accent};
           font-weight: 600;
         }
         dispatch-preferences-section .dp-model {
@@ -292,7 +293,7 @@ export class DispatchPreferencesSection extends LitElement {
         }
         dispatch-preferences-section .dp-scope-note {
           font-size: 10px;
-          color: ${colors.textMuted};
+          color: ${configText.muted};
           margin-top: 4px;
         }
       </style>

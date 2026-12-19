@@ -2,7 +2,9 @@ import { html } from 'lit';
 
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 
-export const configPanelLoadingStyle = `padding: 40px; text-align: center; color: ${colors.textMuted}; font-family: ${fonts.mono}`;
+import { configText } from './config-contrast.js';
+
+export const configPanelLoadingStyle = `padding: 40px; text-align: center; color: ${configText.muted}; font-family: ${fonts.mono}`;
 
 export function renderConfigPanelStyles() {
   return html`<style>
@@ -50,12 +52,12 @@ export function renderConfigPanelStyles() {
     }
 
     config-panel .cp-sidebar-search-input::placeholder {
-      color: ${colors.textMuted};
+      color: ${configText.muted};
     }
 
     config-panel .cp-sidebar-search-count {
       font-size: ${fonts.sizeXs};
-      color: ${colors.accent};
+      color: ${configText.accent};
       background: ${colors.accent}22;
       padding: 1px 5px;
       border-radius: 8px;
@@ -65,7 +67,7 @@ export function renderConfigPanelStyles() {
     config-panel .cp-sidebar-search-clear {
       border: none;
       background: transparent;
-      color: ${colors.textMuted};
+      color: ${configText.muted};
       font-family: ${fonts.mono};
       font-size: ${fonts.sizeSm};
       line-height: 1;
@@ -80,20 +82,13 @@ export function renderConfigPanelStyles() {
       background: ${colors.bgCard};
     }
 
-    config-panel .cp-sidebar-empty {
-      color: ${colors.textMuted};
-      font-size: ${fonts.sizeXs};
-      padding: ${spacing.lg} ${spacing.sm};
-      text-align: center;
-    }
-
     config-panel .cp-sidebar-section {
       margin-bottom: ${spacing.lg};
     }
 
     config-panel .cp-sidebar-title {
       font-size: ${fonts.sizeXs};
-      color: ${colors.textMuted};
+      color: ${configText.muted};
       text-transform: uppercase;
       letter-spacing: 0.05em;
       padding: ${spacing.sm} ${spacing.md};
@@ -122,11 +117,11 @@ export function renderConfigPanelStyles() {
 
     config-panel .cp-sidebar-item.active {
       background: ${colors.accent}22;
-      color: ${colors.accent};
+      color: ${configText.accent};
     }
 
     config-panel .cp-item-icon {
-      color: ${colors.textMuted};
+      color: ${configText.muted};
       font-weight: 700;
       width: 14px;
       text-align: center;
@@ -141,7 +136,7 @@ export function renderConfigPanelStyles() {
 
     config-panel .cp-item-badge {
       font-size: ${fonts.sizeXs};
-      color: ${colors.textMuted};
+      color: ${configText.muted};
       background: ${colors.bgCard};
       padding: 1px 5px;
       border-radius: 8px;
@@ -156,7 +151,7 @@ export function renderConfigPanelStyles() {
     }
 
     config-panel .cp-empty {
-      color: ${colors.textMuted};
+      color: ${configText.muted};
       font-size: ${fonts.sizeSm};
       padding: ${spacing.xxl};
       text-align: center;
@@ -181,7 +176,7 @@ export function renderConfigPanelStyles() {
       border-radius: ${radii.sm};
       border: 1px solid ${colors.accent};
       background: transparent;
-      color: ${colors.accent};
+      color: ${configText.accent};
       font-family: ${fonts.mono};
       font-size: ${fonts.sizeXs};
       cursor: pointer;
@@ -199,7 +194,7 @@ export function renderConfigPanelStyles() {
 
     config-panel .cp-action-btn.secondary {
       border-color: ${colors.textMuted};
-      color: ${colors.textMuted};
+      color: ${configText.muted};
     }
 
     config-panel .cp-action-btn.secondary:hover {
@@ -233,7 +228,7 @@ export function renderConfigPanelStyles() {
     config-panel .cp-info-label {
       width: 120px;
       flex-shrink: 0;
-      color: ${colors.textMuted};
+      color: ${configText.muted};
     }
 
     config-panel .cp-info-value {
@@ -255,7 +250,7 @@ export function renderConfigPanelStyles() {
 
     config-panel .cp-slot-table th {
       text-align: left;
-      color: ${colors.textMuted};
+      color: ${configText.muted};
       font-weight: 600;
       padding: ${spacing.sm} ${spacing.md};
       border-bottom: 1px solid ${colors.bgCard};
@@ -271,7 +266,7 @@ export function renderConfigPanelStyles() {
     }
 
     config-panel .cp-slot-link {
-      color: ${colors.accent};
+      color: ${configText.accent};
       cursor: pointer;
       text-decoration: none;
     }
@@ -282,7 +277,7 @@ export function renderConfigPanelStyles() {
 
     config-panel .cp-resources-cell {
       font-size: ${fonts.sizeXs};
-      color: ${colors.textMuted};
+      color: ${configText.muted};
     }
 
     /* Section */
@@ -292,7 +287,7 @@ export function renderConfigPanelStyles() {
 
     config-panel .cp-section-title {
       font-size: ${fonts.sizeXs};
-      color: ${colors.textMuted};
+      color: ${configText.muted};
       text-transform: uppercase;
       letter-spacing: 0.05em;
       margin-bottom: ${spacing.sm};
@@ -411,7 +406,7 @@ export function renderConfigPanelStyles() {
     }
 
     config-panel .cp-auto-subtitle {
-      color: ${colors.textMuted};
+      color: ${configText.muted};
       font-size: ${fonts.sizeXs};
       margin-top: 4px;
     }
@@ -432,7 +427,7 @@ export function renderConfigPanelStyles() {
     }
 
     config-panel .cp-auto-summary-detail {
-      color: ${colors.textMuted};
+      color: ${configText.muted};
       font-size: ${fonts.sizeXs};
       line-height: 1.45;
     }
@@ -471,7 +466,7 @@ export function renderConfigPanelStyles() {
     }
 
     config-panel .cp-preset-btn span {
-      color: ${colors.textMuted};
+      color: ${configText.muted};
       font-size: 10px;
     }
 
@@ -538,7 +533,7 @@ export function renderConfigPanelStyles() {
     }
 
     config-panel .cp-field-hint {
-      color: ${colors.textMuted};
+      color: ${configText.muted};
       font-size: 10px;
       line-height: 1.35;
     }
@@ -563,7 +558,7 @@ export function renderConfigPanelStyles() {
       padding: 4px 12px;
       border: none;
       background: transparent;
-      color: ${colors.textMuted};
+      color: ${configText.muted};
       font-family: ${fonts.mono};
       font-size: ${fonts.sizeXs};
       cursor: pointer;
@@ -597,7 +592,7 @@ export function renderConfigPanelStyles() {
 
     config-panel .cp-learnings-subtitle,
     config-panel .cp-learnings-meta {
-      color: ${colors.textMuted};
+      color: ${configText.muted};
       font-size: ${fonts.sizeXs};
       margin-top: 4px;
     }
@@ -725,13 +720,13 @@ export function renderConfigPanelStyles() {
 
     config-panel .cp-btn-sm:hover {
       border-color: ${colors.accent};
-      color: ${colors.accent};
+      color: ${configText.accent};
     }
 
     config-panel .cp-btn-sm--accent {
       border-color: ${colors.accent};
       background: ${colors.accent}22;
-      color: ${colors.accent};
+      color: ${configText.accent};
     }
 
     config-panel .cp-notif-group-label {
@@ -741,7 +736,7 @@ export function renderConfigPanelStyles() {
       font-size: ${fonts.sizeXs};
       text-transform: uppercase;
       letter-spacing: 0.05em;
-      color: ${colors.textMuted};
+      color: ${configText.muted};
     }
   </style>`;
 }
