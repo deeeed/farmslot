@@ -1,0 +1,1 @@
+- Session cards show one `N drops` chip instead of a chip per drop; Linked Work rows show each drop's label, kind badge and age, falling back to its slug or short id when the drop is gone or past the drop list.

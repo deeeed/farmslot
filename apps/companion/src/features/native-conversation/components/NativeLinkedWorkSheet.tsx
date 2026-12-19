@@ -8,6 +8,7 @@ import {
   type NativeSessionWorkLinksInput,
   type NativeSessionWorkLinksRemoval,
   parseSessionWorkLinkInput,
+  resolveSessionWorkLinkDrops,
   type SessionWorkLinkItem,
   sessionWorkLinkItems,
   type SessionWorkLinkKind,
@@ -17,7 +18,10 @@ import { BottomSheet, BottomSheetScrollView } from '../../../components/BottomSh
 import { SegmentedControl } from '../../../components/ui/SegmentedControl';
 import { requestNativeSessionLinksUpdate } from '../../../lib/sessions-screen';
 import { colors, fonts, spacing } from '../../../lib/theme';
+import { useDrops } from '../../clipboard/use-clips';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
+
+import { NativeLinkRow } from './NativeLinkRow';
 
 const LINK_KIND_PLACEHOLDER: Readonly<Record<SessionWorkLinkKind, string>> = {
   pr: 'PR URL, owner/name#123, or #123',
@@ -31,44 +35,6 @@ const KIND_OPTIONS = (['pr', 'ticket', 'run', 'drop'] as const).map((value) => (
   label: value === 'pr' ? 'PR' : `${value.charAt(0).toUpperCase()}${value.slice(1)}`,
   testID: `companion-native-link-kind-${value}`,
 }));
-
-function LinkRow({
-  row,
-  busy,
-  onOpen,
-  onRemove,
-}: {
-  row: SessionWorkLinkItem;
-  busy: boolean;
-  onOpen: (row: SessionWorkLinkItem) => void;
-  onRemove: (remove: NativeSessionWorkLinksRemoval) => void;
-}) {
-  return (
-    <View testID={`companion-native-link-${row.kind}:${row.id}`} style={sheetStyles.row}>
-      <Pressable
-        accessibilityRole="link"
-        disabled={!row.url && row.kind !== 'run' && row.kind !== 'drop'}
-        style={sheetStyles.rowLabel}
-        onPress={() => onOpen(row)}
-      >
-        <Text style={sheetStyles.label} numberOfLines={1}>
-          {row.label}
-          {row.auto ? '  auto' : ''}
-        </Text>
-      </Pressable>
-      <Pressable
-        testID={`companion-native-link-remove-${row.kind}:${row.id}`}
-        accessibilityRole="button"
-        accessibilityHint={row.auto ? 'Auto-attachment will not add it again' : undefined}
-        disabled={busy}
-        style={styles.compactAction}
-        onPress={() => onRemove(row.remove)}
-      >
-        <Text style={styles.compactActionText}>{row.auto ? 'Dismiss' : 'Remove'}</Text>
-      </Pressable>
-    </View>
-  );
-}
 
 /** Kind picker plus one input; the draft clears only after the gateway accepts the link. */
 function AddLinkForm({
@@ -120,6 +86,30 @@ function AddLinkForm({
       ) : null}
     </>
   );
+}
+
+/** Sheet rows; mounted only while the sheet is open, so the drop list is read only then. */
+function LinkedWorkRows({
+  rows,
+  busy,
+  onOpen,
+  onRemove,
+}: {
+  rows: SessionWorkLinkItem[];
+  busy: boolean;
+  onOpen: (row: SessionWorkLinkItem) => void;
+  onRemove: (remove: NativeSessionWorkLinksRemoval) => void;
+}) {
+  const drops = useDrops();
+  return resolveSessionWorkLinkDrops(rows, drops.data?.drops).map((row) => (
+    <NativeLinkRow
+      key={`${row.kind}:${row.id}`}
+      row={row}
+      busy={busy}
+      onOpen={onOpen}
+      onRemove={onRemove}
+    />
+  ));
 }
 
 /** Header chip that counts linked work and opens the sheet to attach, remove, or dismiss links. */
@@ -227,15 +217,14 @@ export const NativeLinkedWorkButton = memo(function NativeLinkedWorkButton({
         }
       >
         <BottomSheetScrollView contentContainerStyle={styles.artifactsSheetList}>
-          {rows.map((row) => (
-            <LinkRow
-              key={`${row.kind}:${row.id}`}
-              row={row}
+          {open ? (
+            <LinkedWorkRows
+              rows={rows}
               busy={busy}
               onOpen={openRow}
               onRemove={(remove) => void update({ remove })}
             />
-          ))}
+          ) : null}
           <AddLinkForm busy={busy} error={error} onLink={link} />
         </BottomSheetScrollView>
       </BottomSheet>
@@ -246,8 +235,6 @@ export const NativeLinkedWorkButton = memo(function NativeLinkedWorkButton({
 const sheetStyles = StyleSheet.create({
   sheet: { paddingHorizontal: spacing.lg, gap: spacing.md },
   row: { alignItems: 'center', flexDirection: 'row', gap: spacing.sm },
-  rowLabel: { flex: 1 },
-  label: { color: colors.textPrimary, fontFamily: fonts.mono, fontSize: fonts.sizeXs },
   input: {
     flex: 1,
     backgroundColor: colors.bgCard,

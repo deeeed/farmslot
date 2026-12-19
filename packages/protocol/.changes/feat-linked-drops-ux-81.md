@@ -1,0 +1,1 @@
+- Add `sessionWorkLinkChipLabels`, `sessionDropCountLabel`, `resolveSessionWorkLinkDrops` and `dropKindBadge` so session cards show one drop count chip and Linked Work rows show each drop's label, kind badge and age.
