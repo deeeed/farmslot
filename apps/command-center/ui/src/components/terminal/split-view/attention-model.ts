@@ -20,7 +20,8 @@ import type { NativeSessionPaneRef, TerminalPane } from '../split-view-model.js'
 
 export type SessionAttentionKind = 'needs-input' | 'stalled' | 'working' | 'idle';
 
-export type SessionAttentionFilter = 'all' | 'attention' | 'needs-input' | 'stalled';
+/** `active` is everything doing or needing something; `attention` is the part that needs a person. */
+export type SessionAttentionFilter = 'all' | 'attention' | 'active' | SessionAttentionKind;
 
 export interface SessionAttentionStatus {
   kind: SessionAttentionKind;
@@ -50,6 +51,9 @@ export interface SessionsAttentionSummary {
   needsInputCount: number;
   stalledCount: number;
   runningCount: number;
+  idleCount: number;
+  /** Needs input, stalled and running together. */
+  activeCount: number;
   attentionCount: number;
   untiledAlerts: SessionAlertItem[];
 }
@@ -92,6 +96,7 @@ export function matchesAttentionFilter(
 ): boolean {
   if (filter === 'all') return true;
   if (filter === 'attention') return kind === 'needs-input' || kind === 'stalled';
+  if (filter === 'active') return kind !== 'idle';
   return kind === filter;
 }
 

@@ -447,11 +447,11 @@ test('pinned session shows a child-lane badge with attention and expands to its 
   const collapsedText = litText(collapsed);
   assert.match(collapsedText, /data-testid="pinned-child-lanes-toggle"/);
   assert.match(collapsedText, /aria-expanded=false/);
-  assert.match(collapsedText, /▸ 2 · 1!/);
+  assert.match(collapsedText, /▸ 2\/2 · 1!/);
   assert.doesNotMatch(collapsedText, /data-pinned-lane=/);
 
   const toggle = litBindings(collapsed, /@click/).find((binding) =>
-    String(binding).includes('togglePinnedLaneList'),
+    String(binding).includes('toggle(key)'),
   );
   assert.equal(typeof toggle, 'function');
   (toggle as (event: Event) => void)({ preventDefault() {}, stopPropagation() {} } as Event);
@@ -466,4 +466,47 @@ test('pinned session shows a child-lane badge with attention and expands to its 
     litText(renderPinnedNativeSessionShortcut(host, pin('sess-selected'))),
     /pinned-child-lanes-toggle/,
   );
+});
+
+test('child lanes list attention, running, then idle, with closed lanes behind their own toggle', async () => {
+  const lane = (id: string, state: NativeSessionInfo['state']): NativeSessionInfo => ({
+    ...nativeSession(id, state),
+    hierarchy: { parentSessionId: 'sess-order', parentExecutionNodeId: 'node-a', laneLabel: id },
+  });
+  const leadHost = {
+    ...host,
+    // Alphabetical ids run against the wanted order, so the tree's own order cannot pass.
+    pinnedNativeSessionsByKey: indexNativeSessions([
+      nativeSession('sess-order', 'running'),
+      lane('a-closed', 'closed'),
+      lane('b-closed', 'closed'),
+      lane('c-idle', 'idle'),
+      lane('d-run', 'running'),
+      lane('e-wait', 'waiting'),
+    ]),
+  };
+  await loadPinnedSidebarExtras(leadHost);
+  const render = () => renderPinnedNativeSessionShortcut(leadHost, pin('sess-order'));
+  const lanes = () =>
+    [
+      ...litText(render()).matchAll(/data-pinned-lane=node-a\/([\w-]+)\s+data-lane-status=(\w+)/g),
+    ].map(([, id, status]) => `${id}:${status}`);
+  const click = (name: string) => {
+    const handler = litBindings(render(), /@click/).filter((binding) =>
+      String(binding).includes('toggle(key)'),
+    )[name === 'closed' ? 1 : 0];
+    (handler as (event: Event) => void)({ preventDefault() {}, stopPropagation() {} } as Event);
+  };
+
+  assert.match(litText(render()), /▸ 2\/5 · 1!/);
+  assert.match(litText(render()), /5 child lanes: 2 active, 1 idle, 2 closed; 1 need input/);
+  click('lanes');
+  const open = ['e-wait:attention', 'd-run:running', 'c-idle:idle'];
+  assert.deepEqual(lanes(), open);
+  assert.match(litText(render()), /\+2 closed/);
+  click('closed');
+  assert.deepEqual(lanes(), [...open, 'a-closed:closed', 'b-closed:closed']);
+  assert.match(litText(render()), /Hide closed/);
+  click('closed');
+  assert.deepEqual(lanes(), open);
 });

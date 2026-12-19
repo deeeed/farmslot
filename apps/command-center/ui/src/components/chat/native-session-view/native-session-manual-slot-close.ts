@@ -9,6 +9,7 @@ import {
 
 import { getState } from '../../../state.js';
 import { colors, fonts, radii, shadows, spacing } from '../../../styles/theme-tokens.js';
+import { discardDraftAttachments, draftAttachmentsKey } from '../native-draft-attachments-store.js';
 import type { NativeSessionApi } from '../native-workspace.js';
 
 import { runSessionAction } from './native-session-view-action-effects.js';
@@ -69,6 +70,11 @@ async function closeLinkedNativeSession(
   if (!host.connected || !host.inputAllowed) {
     throw new Error('Cannot close session while disconnected or read-only');
   }
+  const view = 'sessionKey' in host ? (host as NativeSessionViewState) : undefined;
+  const draftKey =
+    view?.selectedId === prompt.sessionId && view.selectedNodeId === prompt.executionNodeId
+      ? draftAttachmentsKey(view, false)
+      : '';
   host.busy = true;
   host.error = '';
   try {
@@ -76,6 +82,7 @@ async function closeLinkedNativeSession(
       sessionId: prompt.sessionId,
       executionNodeId: prompt.executionNodeId,
     });
+    discardDraftAttachments(draftKey);
   } finally {
     host.busy = false;
     host.schedule(0);

@@ -13,6 +13,13 @@ import { GatewayRequestTimeoutError } from '../../../gateway-request-timeout.js'
 import { safeLsRemove, safeLsSet } from '../../../utils/storage.js';
 import { type DraftNativeAttachment, uploadNativeAttachment } from '../native-attachments.js';
 
+import {
+  draftAttachmentsKey,
+  keepSentPreviews,
+  putDraftAttachments,
+  releaseDraftAttachments,
+} from '../native-draft-attachments-store.js';
+
 import { applyMessageContextPrefix, isLaunchReady } from './native-session-view-model.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import type { LocalCommand } from './native-session-view-types.js';
@@ -116,6 +123,7 @@ async function uploadFirstPromptAttachments(
   uploadedRefs: NativeChatAttachmentRef[];
   migratedDrafts: DraftNativeAttachment[];
 }> {
+  const draftKey = draftAttachmentsKey(host, false);
   const uploadedRefs: NativeChatAttachmentRef[] = [];
   const migratedDrafts: DraftNativeAttachment[] = pendingNewAttachments.map((item) => ({
     ...item,
@@ -138,8 +146,7 @@ async function uploadFirstPromptAttachments(
       // so Retry / Send work cleanly instead of stranding them in the hidden creation form.
       host.draft = firstPrompt;
       if (firstPrompt) safeLsSet(host.sessionKey(`draft:${session.id}`), firstPrompt);
-      host.draftAttachments = migratedDrafts;
-      host.newSessionAttachments = [];
+      putDraftAttachments(draftKey, migratedDrafts);
       host.prompt = '';
       safeLsRemove(host.key('new-prompt'));
       host.error = `The session started, but uploading "${item.filename}" failed: ${uploadMessage}`;
@@ -156,6 +163,7 @@ async function deliverCreatedFirstPrompt(
   firstPrompt: string,
   pendingNewAttachments: readonly DraftNativeAttachment[],
 ): Promise<boolean> {
+  const draftKey = draftAttachmentsKey(host, false);
   const uploaded = await uploadFirstPromptAttachments(
     host,
     session,
@@ -173,23 +181,15 @@ async function deliverCreatedFirstPrompt(
   };
   if (!safeLsSet(host.sessionKey(`command:${command.sessionId}`), JSON.stringify(command))) {
     host.draft = firstPrompt;
-    if (uploaded.migratedDrafts.length) {
-      host.draftAttachments = uploaded.migratedDrafts;
-      host.newSessionAttachments = [];
-    }
+    putDraftAttachments(draftKey, uploaded.migratedDrafts);
     host.prompt = '';
     safeLsRemove(host.key('new-prompt'));
     host.error =
       'The session started. Browser storage is unavailable; send the prompt from this conversation.';
     return false;
   }
-  for (const item of uploaded.migratedDrafts) {
-    if (item.previewUrl) {
-      (host.sentAttachmentPreviews ??= new Map()).set(item.attachmentId, item.previewUrl);
-    }
-  }
+  keepSentPreviews(host, uploaded.migratedDrafts);
   host.localCommand = command;
-  host.newSessionAttachments = [];
   const recovered = host.recoveredFirstPrompt;
   if (
     recovered?.sessionId === command.sessionId &&
@@ -252,6 +252,7 @@ export async function createNativeSession(
     ? [...(resumeDraft?.attachments ?? [])]
     : [...(host.newSessionAttachments ?? [])];
   if (!canStartCreate(host, resume, firstPrompt, pendingNewAttachments)) return;
+  const pendingKey = pendingNewAttachments.length ? draftAttachmentsKey(host, !resume) : '';
   const attempt = { token: Symbol('native first-message intent') };
   host.creatingAttempt = attempt;
   host.busy = true;
@@ -272,9 +273,8 @@ export async function createNativeSession(
     ) {
       return;
     }
-    // Detach draft attachments before select() revokes their preview URLs so resume-and-send
-    // can upload them and preserve previews in the conversation timeline.
-    if (resume && pendingNewAttachments.length) host.draftAttachments = [];
+    // The started session owns them from here: its first message, or its composer if that fails.
+    releaseDraftAttachments(pendingKey, pendingNewAttachments);
     if (host.fixedTarget) host.select(result.session.id, result.session.executionNodeId);
     else host.selectRouted(result.session.id, result.session.executionNodeId);
     host.sessionName = '';

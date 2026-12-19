@@ -1,0 +1,350 @@
+// Sessions state pills, pinned child lanes, and chat draft attachments, end to end: a private
+// gateway serving the built UI, native sessions on the fixture runner, and real input in headless
+// Chrome at desktop and phone sizes. Never touches the operator gateway, runs, or home.
+// Needs a current build: yarn --cwd apps/command-center/ui build
+// Run: FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-cc-quick-ux.mjs
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import {
+  closeSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { hostname, tmpdir } from 'node:os';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+
+import {
+  setup,
+  stopNativeStack,
+} from '../../../packages/agent-runtime/src/native/durability.test-support.ts';
+import { GatewayClient } from '../../../packages/cli/src/gateway-client.ts';
+import { CdpSession, CdpWebPage } from '../../../packages/recipe-runner/src/runtime/cdp.ts';
+import { sandboxGatewayIdentity } from '../../../scripts/lib/test-gateway-identity-source.mts';
+
+const source = fileURLToPath(new URL('../../../', import.meta.url));
+const cdpPort = Number(process.env.FARMSLOT_CDP_PORT ?? 9323);
+const port = Number(process.env.QUICK_UX_GATEWAY_PORT ?? 8850);
+const ui = `http://127.0.0.1:${port}`;
+const temporary = realpathSync(mkdtempSync(path.join(tmpdir(), 'quick-ux-proof-')));
+const output = process.env.QUICK_UX_OUTPUT ?? path.join(tmpdir(), 'quick-ux-proof-output');
+const home = path.join(temporary, 'home');
+mkdirSync(home, { recursive: true });
+mkdirSync(output, { recursive: true });
+const fixture = setup({ manualTurns: true });
+const started = Date.now();
+const log = (step, detail = '') =>
+  console.log(`[${((Date.now() - started) / 1000).toFixed(1)}s] ${step} ${detail}`.trimEnd());
+
+const until = async (read, label, timeout = 30_000) => {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    const value = await read();
+    if (value) return value;
+    if (Date.now() > deadline) throw new Error(`Timed out: ${label}`);
+    await delay(100);
+  }
+};
+
+let gateway;
+let client;
+async function startGateway() {
+  const env = {
+    ...process.env,
+    FARMSLOT_HOME: home,
+    FARMSLOT_RUNS_DIR: path.join(temporary, 'runs'),
+    FARMSLOT_NATIVE_STATE_DIR: fixture.root,
+    FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID: 'test-automation',
+    FARMSLOT_DISABLE_ORCHESTRATION: '1',
+    FARMSLOT_DISABLE_RUN_ENGINE_START: '1',
+    GATEWAY_HOST: '127.0.0.1',
+    GATEWAY_PORT: String(port),
+    NODE_TEST_CONTEXT: '',
+    TSX_TSCONFIG_PATH: path.join(source, 'services/gateway/tsconfig.json'),
+  };
+  for (const name of ['FARMSLOT_GATEWAY', 'GW_URL', 'FARMSLOT_URL']) delete env[name];
+  const url = `ws://127.0.0.1:${port}`;
+  sandboxGatewayIdentity(home, url, hostname());
+  const gatewayLog = path.join(output, 'gateway.log');
+  const fd = openSync(gatewayLog, 'w');
+  gateway = spawn(process.execPath, ['--import', 'tsx', 'services/gateway/src/index.ts'], {
+    cwd: source,
+    env,
+    stdio: ['ignore', fd, fd],
+  });
+  closeSync(fd);
+  await until(
+    async () => {
+      assert.equal(gateway.exitCode, null, `gateway exited, see ${gatewayLog}`);
+      try {
+        return (await fetch(`http://127.0.0.1:${port}/health`)).ok;
+      } catch (error) {
+        if (!(error instanceof TypeError)) throw error;
+        return false;
+      }
+    },
+    'gateway health',
+    120_000,
+  );
+  const token = JSON.parse(readFileSync(path.join(home, 'gateways.json'), 'utf8')).gateways.proof
+    .secret;
+  client = await new GatewayClient({ url, credential: { token }, timeout: 60_000 }).connect();
+  return token;
+}
+
+const stateOf = async (id) =>
+  (await client.call('native.session.read', { sessionId: id, executionNodeId: 'local', limit: 1 }))
+    .session.state;
+
+/** One lead and five lanes; names run against the wanted order so a name sort cannot pass. */
+async function seedSessions() {
+  const create = async (name, parent, text, state = 'idle') => {
+    const { session } = await client.call('native.session.create', {
+      runner: 'codex',
+      cwd: fixture.cwd,
+      name,
+      approvalMode: 'ask',
+      ...(parent ? { hierarchy: { parentSessionId: parent, laneLabel: name } } : {}),
+    });
+    await until(async () => (await stateOf(session.id)) === 'idle', `${name} idle`);
+    if (text) {
+      await client.call('native.session.send', {
+        sessionId: session.id,
+        executionNodeId: 'local',
+        commandId: crypto.randomUUID(),
+        text,
+      });
+    } else if (state === 'closed') {
+      await client.call('native.session.close', {
+        sessionId: session.id,
+        executionNodeId: 'local',
+      });
+    }
+    await until(async () => (await stateOf(session.id)) === state, `${name} ${state}`);
+    return session.id;
+  };
+  const lead = await create('proof-lead');
+  await create('a-closed', lead, '', 'closed');
+  await create('b-closed', lead, '', 'closed');
+  await create('c-idle', lead);
+  await create('d-running', lead, 'long turn', 'running');
+  await create('e-waiting', lead, 'approval', 'waiting');
+  return lead;
+}
+
+const dom = `const walk=r=>[...r.querySelectorAll('*')].flatMap(e=>e.shadowRoot?[e,...walk(e.shadowRoot)]:[e]);
+  const all=walk(document);const q=id=>all.filter(e=>e.dataset?.testid===id);
+  const text=e=>e?.textContent.replace(/\\s+/g,' ').trim();`;
+
+async function openPage() {
+  const version = await (await fetch(`http://127.0.0.1:${cdpPort}/json/version`)).json();
+  const browser = await CdpSession.connect(version.webSocketDebuggerUrl);
+  const { browserContextId } = await browser.call('Target.createBrowserContext');
+  const { targetId } = await browser.call('Target.createTarget', {
+    url: `${ui}/#fleet`,
+    browserContextId,
+  });
+  const targets = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
+  const page = await CdpWebPage.connectToTarget(targets.find((t) => t.id === targetId));
+  const errors = [];
+  await page.session.call('Runtime.enable');
+  await page.session.call('DOM.enable');
+  page.session.on('Runtime.exceptionThrown', (e) => errors.push(e.exceptionDetails?.text));
+  page.session.on('Runtime.consoleAPICalled', (e) => {
+    if (e.type === 'error') errors.push(e.args?.map((a) => a.value ?? a.description).join(' '));
+  });
+  const close = async () => {
+    await browser.call('Target.disposeBrowserContext', { browserContextId });
+    page.session.close();
+    browser.close();
+  };
+  return { page, errors, close };
+}
+
+async function browserProof(token, lead) {
+  const opened = await openPage();
+  try {
+    await proveViews(opened, token, lead);
+  } catch (error) {
+    const { data } = await opened.page.session.call('Page.captureScreenshot', { format: 'png' });
+    writeFileSync(path.join(output, 'failure.png'), Buffer.from(data, 'base64'));
+    throw error;
+  } finally {
+    await opened.close();
+  }
+}
+
+async function proveViews({ page, errors }, token, lead) {
+  const read = (body) => page.evaluate(`(()=>{${dom}${body}})()`);
+  const click = (id) => page.click(`[data-testid="${id}"]`);
+  const image = path.join(temporary, 'draft-shot.png');
+  const { data: pixels } = await page.session.call('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(image, Buffer.from(pixels, 'base64'));
+
+  await page.waitForSelector('.auth-secret', { timeoutMs: 60_000 });
+  await page.setInput('.auth-secret', token);
+  await page.click('.auth-submit');
+  await until(() => page.evaluate("!!document.querySelector('.fa-main')"), 'authenticated UI');
+  const results = {};
+  const dismissTips = async () => {
+    if (await read("return all.some(e=>e.tagName==='BUTTON'&&text(e)==='Got it');"))
+      await page.clickText('Got it');
+  };
+
+  for (const [name, width, height, mobile] of [
+    ['desktop', 1280, 860, false],
+    ['phone', 375, 812, true],
+  ]) {
+    await page.session.call('Emulation.setDeviceMetricsOverride', {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile,
+    });
+    const result = (results[name] = { overflow: {} });
+    const capture = async (step) => {
+      const { data } = await page.session.call('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(path.join(output, `${name}-${step}.png`), Buffer.from(data, 'base64'));
+      result.overflow[step] = await read(
+        'return document.documentElement.scrollWidth-document.documentElement.clientWidth;',
+      );
+    };
+    const chat = `${ui}/#native?sessionId=${lead}&executionNodeId=local`;
+
+    // (a) Each pill is one click and lists only sessions in that state.
+    await page.navigate(`${ui}/#sessions`);
+    await until(() => read("return q('sessions-chip-idle').length===1;"), `${name} state pills`);
+    await dismissTips();
+    const listed = () =>
+      read(`const drawer=q('sessions-catalog-drawer')[0];
+        return ['proof-lead','c-idle','d-running','e-waiting','a-closed']
+          .filter(n=>text(drawer)?.includes(n));`);
+    for (const [pill, expected] of [
+      ['running', ['d-running']],
+      ['active', ['d-running', 'e-waiting']],
+      ['idle', ['proof-lead', 'c-idle']],
+    ]) {
+      await click(`sessions-chip-${pill}`);
+      await until(
+        async () => JSON.stringify(await listed()) === JSON.stringify(expected),
+        `${name} ${pill} pill lists ${expected} (last: ${await listed()})`,
+      );
+      await capture(`sessions-${pill}`);
+    }
+    result.pills = await read(
+      "return ['needs-input','running','active','idle'].map(p=>text(q('sessions-chip-'+p)[0]));",
+    );
+    await click('sessions-chip-idle');
+
+    // (b) The pinned lead lists lanes by state, closed ones behind their own toggle.
+    await page.navigate(chat);
+    await until(() => read("return q('native-message').length===1;"), `${name} chat`);
+    await dismissTips();
+    if (await read('return !!document.querySelector(\'.fa-nav-toggle[title="Expand sidebar"]\');'))
+      await page.click('.fa-nav-toggle');
+    const pinned = `return !!document.querySelector('[data-pinned-native-session="${lead}"]');`;
+    if (name === 'desktop') await click('native-session-pin');
+    await until(() => read(pinned), `${name} lead pinned`);
+    await until(() => read("return q('pinned-child-lanes-toggle').length===1;"), `${name} lanes`);
+    const lanes = () =>
+      read(`return all.filter(e=>e.dataset?.pinnedLane).map(e=>text(e)+'|'+e.dataset.laneStatus
+        +'|'+getComputedStyle(e.firstElementChild).backgroundColor);`);
+    if ((await lanes()).length === 0) await click('pinned-child-lanes-toggle');
+    const open = await until(async () => (await lanes()).length === 3 && lanes(), `${name} open`);
+    result.badge = await read("return text(q('pinned-child-lanes-toggle')[0]);");
+    result.closedToggle = await read("return text(q('pinned-closed-lanes-toggle')[0]);");
+    await capture('lanes');
+    await click('pinned-closed-lanes-toggle');
+    const every = await until(async () => (await lanes()).length === 5 && lanes(), `${name} all`);
+    await click('pinned-closed-lanes-toggle');
+    result.lanes = every;
+    assert.deepEqual(
+      every.map((lane) => lane.split('|')[1]),
+      ['attention', 'running', 'idle', 'closed', 'closed'],
+    );
+    assert.deepEqual(every.slice(0, 3), open);
+    assert.equal(new Set(every.map((lane) => lane.split('|')[2])).size, 4, 'one colour per state');
+    assert.equal(result.badge, '▾ 2/5 · 1!');
+    assert.equal(result.closedToggle, '+2 closed');
+
+    // (c) Text and an image survive leaving for #sessions and coming back.
+    const draft = () =>
+      read(`const chip=q('native-attachment-chip')[0];const img=chip?.querySelector('img');
+        return {text:q('native-message')[0]?.value,chips:q('native-attachment-chip').length,
+          id:chip?.dataset.attachmentId,status:chip?.dataset.status,src:img?.src,
+          shown:Boolean(img?.complete&&img.naturalWidth>0)};`);
+    if (mobile) {
+      await page.click('.fa-nav-toggle[title="Collapse sidebar"]');
+      await until(() => read(`return !(${pinned.slice(7, -1)});`), 'phone sidebar collapsed');
+    }
+    await page.setInput('[data-testid="native-message"]', `draft on ${name}`);
+    const box = await read(`const r=q('native-message')[0].getBoundingClientRect();
+      return {x:r.left+24,y:r.top+16};`);
+    for (const type of ['dragEnter', 'dragOver', 'drop'])
+      await page.session.call('Input.dispatchDragEvent', {
+        type,
+        ...box,
+        data: { items: [], files: [image], dragOperationsMask: 1 },
+      });
+    const before = await until(async () => {
+      const value = await draft();
+      return value.status === 'uploaded' && value.shown && value;
+    }, `${name} image uploaded`);
+    await capture('draft-before');
+    await page.navigate(`${ui}/#sessions`);
+    await until(() => read("return q('native-message').length===0;"), `${name} chat unmounted`);
+    await page.navigate(chat);
+    const after = await until(async () => {
+      const value = await draft();
+      return value.shown && value;
+    }, `${name} draft restored`);
+    await capture('draft-after');
+    assert.deepEqual(after, before);
+    assert.equal(after.text, `draft on ${name}`);
+    result.draft = after;
+
+    // Removing it is what finally revokes the preview.
+    const alive = () =>
+      page.evaluate(`fetch(${JSON.stringify(after.src)}).then(()=>true,()=>false)`);
+    assert.equal(await alive(), true, 'preview readable before removal');
+    await page.click('[data-testid="native-attachment-chip"] .att-remove');
+    await until(async () => (await draft()).chips === 0, `${name} attachment removed`);
+    assert.equal(await alive(), false, 'preview revoked on removal');
+    for (const [step, overflow] of Object.entries(result.overflow))
+      assert.equal(overflow, 0, `${name} ${step} horizontal overflow`);
+    log(name, JSON.stringify(result));
+  }
+  results.errors = errors;
+  writeFileSync(path.join(output, 'proof.json'), JSON.stringify(results, null, 2));
+  assert.deepEqual(errors, [], 'no console or page errors');
+}
+
+try {
+  const token = await startGateway();
+  log('gateway up');
+  const lead = await seedSessions();
+  log('sessions seeded', lead);
+  await browserProof(token, lead);
+  log('PASS', output);
+} finally {
+  try {
+    client?.close?.();
+    if (gateway && gateway.exitCode === null) {
+      const exited = new Promise((resolve) => gateway.once('exit', resolve));
+      gateway.kill('SIGTERM');
+      await Promise.race([exited, delay(10_000)]);
+      if (gateway.exitCode === null) gateway.kill('SIGKILL');
+    }
+  } finally {
+    // The fixture runner runs from its own directory, outside the root the stack stop scans.
+    spawnSync('pkill', ['-f', fixture.cwd]);
+    await stopNativeStack(fixture);
+    rmSync(temporary, { recursive: true, force: true });
+  }
+}

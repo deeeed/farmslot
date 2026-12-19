@@ -20,11 +20,16 @@ import {
 } from '../../../utils/native-session-card-receipts.js';
 import { safeLsSet } from '../../../utils/storage.js';
 import {
-  type DraftNativeAttachment,
   extractFilesFromDataTransfer,
   uploadNativeAttachment,
   validateDraftAttachments,
 } from '../native-attachments.js';
+import {
+  discardDraftAttachments,
+  draftAttachmentsKey,
+  patchDraftAttachment,
+  putDraftAttachments,
+} from '../native-draft-attachments-store.js';
 import type {
   NativeInteractiveCardSubmitDetail,
   NativeInteractiveCardSubmitOutcome,
@@ -247,29 +252,6 @@ export function revokeSentPreviews(host: NativeSessionViewState): void {
   host.sentAttachmentPreviews.clear();
 }
 
-export function revokeDraftPreviews(
-  host: NativeSessionViewState,
-  items?: readonly DraftNativeAttachment[],
-): void {
-  if (!items?.length || typeof URL === 'undefined' || typeof URL.revokeObjectURL !== 'function')
-    return;
-  for (const item of items) {
-    if (item.previewUrl && !host.sentAttachmentPreviews?.has(item.attachmentId)) {
-      URL.revokeObjectURL(item.previewUrl);
-    }
-  }
-}
-
-export function updateDraftAttachment(
-  host: NativeSessionViewState,
-  attachmentId: string,
-  patch: Partial<DraftNativeAttachment>,
-): void {
-  host.draftAttachments = host.draftAttachments.map((item) =>
-    item.attachmentId === attachmentId ? { ...item, ...patch } : item,
-  );
-}
-
 export async function uploadDraftAttachment(
   host: NativeSessionViewState,
   attachmentId: string,
@@ -278,25 +260,22 @@ export async function uploadDraftAttachment(
   const draft = host.draftAttachments.find((item) => item.attachmentId === attachmentId);
   if (!target || !draft) return undefined;
   if (draft.status === 'uploaded' && draft.ref) return draft.ref;
-  const revision = host.revision;
-  updateDraftAttachment(host, attachmentId, {
+  // The upload outlives this view: its result belongs to the draft, wherever it is shown next.
+  const key = draftAttachmentsKey(host, false);
+  patchDraftAttachment(key, attachmentId, {
     status: 'uploading',
     progress: 0,
     error: undefined,
   });
   try {
     const ref = await uploadNativeAttachment(host.api, target, draft, (progress) => {
-      if (revision === host.revision) updateDraftAttachment(host, attachmentId, { progress });
+      patchDraftAttachment(key, attachmentId, { progress });
     });
-    if (revision === host.revision) {
-      updateDraftAttachment(host, attachmentId, { status: 'uploaded', progress: 1, ref });
-    }
+    patchDraftAttachment(key, attachmentId, { status: 'uploaded', progress: 1, ref });
     return ref;
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : String(cause);
-    if (revision === host.revision) {
-      updateDraftAttachment(host, attachmentId, { status: 'error', error: message });
-    }
+    patchDraftAttachment(key, attachmentId, { status: 'error', error: message });
     return undefined;
   }
 }
@@ -313,11 +292,8 @@ export function addDraftFiles(
   if (errors.length) host.error = errors.join(' ');
   else if (accepted.length) host.error = '';
   if (!accepted.length) return;
-  if (forNewSession) {
-    host.newSessionAttachments = [...host.newSessionAttachments, ...accepted];
-    return;
-  }
-  host.draftAttachments = [...host.draftAttachments, ...accepted];
+  putDraftAttachments(draftAttachmentsKey(host, forNewSession), accepted);
+  if (forNewSession) return;
   for (const item of accepted) void uploadDraftAttachment(host, item.attachmentId);
 }
 
@@ -326,20 +302,7 @@ export function removeDraftAttachment(
   attachmentId: string,
   forNewSession: boolean,
 ): void {
-  const list = forNewSession ? host.newSessionAttachments : host.draftAttachments;
-  const target = list.find((item) => item.attachmentId === attachmentId);
-  if (
-    target?.previewUrl &&
-    typeof URL !== 'undefined' &&
-    typeof URL.revokeObjectURL === 'function'
-  ) {
-    URL.revokeObjectURL(target.previewUrl);
-  }
-  if (forNewSession) {
-    host.newSessionAttachments = list.filter((item) => item.attachmentId !== attachmentId);
-  } else {
-    host.draftAttachments = list.filter((item) => item.attachmentId !== attachmentId);
-  }
+  discardDraftAttachments(draftAttachmentsKey(host, forNewSession), attachmentId);
 }
 
 export function handleComposerPaste(
