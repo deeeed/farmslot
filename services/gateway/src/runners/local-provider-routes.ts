@@ -38,8 +38,8 @@ export function isPrivateNetworkHost(hostname: string): boolean {
 
 /**
  * Runs on the node in the worker's environment. Only provider ids and hostnames leave it.
- * `models.json` is read by Pi's own rule: line comments and trailing commas are valid. The router
- * mirrors `listPiProviderSources` in scripts/runners/pi-farmslot-providers.mjs.
+ * `models.json` is read by Pi's own rule: a byte order mark, line comments and trailing commas are
+ * valid. The router mirrors `listPiProviderSources` in scripts/runners/pi-farmslot-providers.mjs.
  */
 export const PROVIDER_HOSTS_SCRIPT = String.raw`
 const fs = require('node:fs');
@@ -58,6 +58,7 @@ const directory = (process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), '.
 let config = {};
 try {
   const source = fs.readFileSync(path.join(directory, 'models.json'), 'utf8')
+    .replace(/^\uFEFF/, '')
     .replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*/g, (token) => token[0] === '"' ? token : '')
     .replace(/"(?:\\.|[^"\\])*"|,(\s*[}\]])/g, (token, tail) => tail ?? token);
   config = JSON.parse(source);

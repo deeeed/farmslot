@@ -55,10 +55,10 @@ test('the node reports private providers from its own Pi configuration and worke
   assert.deepEqual(await read(router), ['omlx']);
   // A native run may launch under a named profile whose addresses are not these.
   assert.deepEqual(await read({}, 'native'), []);
-  // Pi accepts comments and trailing commas, and a URL is not a comment.
+  // Pi accepts a byte order mark, comments and trailing commas, and a URL is not a comment.
   await writeFile(
     models,
-    `{ // local only
+    `\uFEFF{ // local only
       "providers": { "omlx": { "baseUrl": "http://127.0.0.1:8000/v1", }, },
     }`,
   );
