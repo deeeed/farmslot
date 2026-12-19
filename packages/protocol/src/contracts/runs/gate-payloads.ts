@@ -219,6 +219,16 @@ export interface NoChangeGatePayload {
   artifactManifest?: EvidenceManifestEntry[];
 }
 
+/**
+ * The busy slots a run is queued behind. Each frees without an operator: another run is
+ * actively working in it, or the gateway is releasing or servicing it.
+ */
+export interface SlotQueueWait {
+  /** Capped by the gateway so a run.list row always carries it; `total` counts them all. */
+  slots: Array<{ slotId: string; runId?: string }>;
+  total: number;
+}
+
 export interface SlotPickerPayload {
   kind: 'slot_picker';
   project: string;
@@ -231,6 +241,8 @@ export interface SlotPickerPayload {
     machine: string;
   }>;
   reason: 'no_free_slots' | 'all_stale' | 'all_unhealthy' | 'missing_required_resources';
+  /** Set only while the run is queued for a busy slot; absent when an operator has to act. */
+  queue?: SlotQueueWait;
 }
 
 /**

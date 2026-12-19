@@ -63,6 +63,7 @@ export * from './runs.js';
 export * from './runtime-capabilities.js';
 export * from './shared-device-leases.js';
 export * from './slot-overrides.js';
+export * from './slot-queue-wait.js';
 export * from './slot-recovery.js';
 export * from './slot-selection.js';
 export * from './slot-upkeep.js';

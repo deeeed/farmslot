@@ -404,7 +404,7 @@ export class CopilotOpsDock extends LitElement {
       <div class="dock-row" data-testid="copilot-ops-run-${item.id}">
         <div class="dock-row-main">
           <span class="dock-badge ${item.needsAttention ? 'dock-badge--warn' : 'dock-badge--ok'}">
-            ${item.status}
+            ${item.statusLabel}
           </span>
           <span class="dock-title" title=${item.ticketOrPr || item.shortId}>
             ${item.ticketOrPr || item.shortId}

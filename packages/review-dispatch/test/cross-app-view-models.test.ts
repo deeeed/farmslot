@@ -243,3 +243,27 @@ test('buildNativeRunProgressModel projects steps, labels, and checklist items fo
   assert.deepEqual(collapsedCcStyle?.checklistItems, []);
   assert.equal(collapsedCcStyle?.progressSummary?.percent, 50);
 });
+
+test('a run queued for a busy slot is labelled Queued in the native run strip', () => {
+  const decisions: RunListRow['decisions'] = [
+    {
+      id: 'd-1',
+      type: 'engine_no_suitable_slot',
+      title: 'Waiting',
+      description: '',
+      actions: [],
+      createdAt: '2026-12-01T10:00:00Z',
+      payload: {
+        kind: 'slot_picker',
+        project: 'fixture',
+        candidates: [],
+        reason: 'no_free_slots',
+        queue: { slots: [{ slotId: 'q-1' }], total: 1 },
+      },
+    },
+  ];
+  const label = (status: RunListRow['status']) =>
+    buildNativeRunProgressModel(makeRun({ status, decisions }), null)?.statusLabel;
+  assert.equal(label('slot-finding'), 'Queued');
+  assert.equal(label('blocked'), 'Blocked');
+});

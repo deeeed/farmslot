@@ -4,6 +4,7 @@ import {
   type RunListRow,
   selectRecentRunFamilyGroups,
   selectRunList,
+  selectVisibleActiveRuns,
   viewChoiceField,
 } from '@farmslot/protocol';
 
@@ -121,14 +122,16 @@ export function selectRecentFamilyShortcuts(
 }
 
 export function formatRunsScopeSummary(input: {
-  activeCount: number;
-  totalCount: number;
+  /** Every run in the project and machine scope, before this screen's own filters. */
+  runs: readonly RunListRow[];
   hasFilters: boolean;
   hasSearchQuery: boolean;
   runFilterCount: number;
   shownCount: number;
 }): string {
-  const base = `${input.activeCount} active package${input.activeCount === 1 ? '' : 's'} · ${input.totalCount} total`;
+  // Failed prepares collapsed behind a newer retry are not rows, so they are not active packages.
+  const activeCount = selectVisibleActiveRuns(input.runs).length;
+  const base = `${activeCount} active package${activeCount === 1 ? '' : 's'} · ${input.runs.length} total`;
   const filteredSuffix = input.hasFilters ? ' · filtered' : '';
   const shownSuffix =
     input.runFilterCount > 0 || input.hasSearchQuery ? ` · ${input.shownCount} shown` : '';

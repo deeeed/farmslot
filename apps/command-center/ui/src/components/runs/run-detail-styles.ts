@@ -4,6 +4,7 @@ import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { visualClaimJudgmentStyles } from '../workspace/visual-claim-judgment.js';
 
 import { runBlockedCalloutStyles } from './run-blocked-callout.js';
+import { runDetailGateHeaderStyles } from './run-detail-gate-header-styles.js';
 import { toolUsageStyles } from './run-detail-tool-usage.js';
 
 export const runDetailStyles = css`
@@ -424,42 +425,7 @@ export const runDetailStyles = css`
     color: ${unsafeCSS(colors.textMuted)};
     flex: 1;
   }
-  .gate-section {
-    flex: 0 0 auto;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    border: 1px solid ${unsafeCSS(colors.statusWarn)}44;
-    border-radius: ${unsafeCSS(radii.md)};
-    overflow: hidden;
-  }
-  .gate-section.review-gate {
-    flex: 0 0 auto;
-  }
-  .gate-section.ready-gate {
-    flex: 0 0 auto;
-  }
-  .gate-header {
-    display: flex;
-    align-items: center;
-    gap: ${unsafeCSS(spacing.md)};
-    padding: ${unsafeCSS(spacing.md)} ${unsafeCSS(spacing.lg)};
-    background: ${unsafeCSS(colors.statusWarn)}12;
-    border-bottom: 1px solid ${unsafeCSS(colors.statusWarn)}22;
-  }
-  .gate-icon {
-    font-size: 18px;
-    color: ${unsafeCSS(colors.statusWarn)};
-  }
-  .gate-title {
-    font-size: 13px;
-    font-weight: 600;
-    color: ${unsafeCSS(colors.statusWarn)};
-  }
-  .gate-subtitle {
-    font-size: 11px;
-    color: ${unsafeCSS(colors.textMuted)};
-  }
+  ${runDetailGateHeaderStyles}
   .gate-slot-link {
     margin-left: auto;
     padding: 5px 14px;
