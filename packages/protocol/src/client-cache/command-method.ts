@@ -104,6 +104,8 @@ export const GATEWAY_COMMAND_METHODS = [
   Methods.NATIVE_SESSION_SEND,
   Methods.NATIVE_SESSION_SET_APPROVAL_MODE,
   Methods.NATIVE_SESSION_STEER_ALL_QUEUED,
+  Methods.NATIVE_SESSION_WATCH_CANCEL,
+  Methods.NATIVE_SESSION_WATCH_CREATE,
   Methods.NATIVE_SESSION_WORKSPACE_RESOLVE,
   Methods.PAIRING_CREATE,
   Methods.PR_ADD_COMMENT,
@@ -276,6 +278,8 @@ export const GATEWAY_READ_EXCEPTIONS = {
   connection: [Methods.GATEWAY_PING, Methods.AUTH_CONNECT, Methods.AUTH_SESSION_REFRESH],
   /** The store holds no credentials, and stale authority data would mislead an administrator. */
   identityAdmin: [Methods.PRINCIPAL_LIST, Methods.CREDENTIAL_LIST, Methods.PAIRING_CANDIDATES],
+  /** A small gateway-owned wake schedule, re-read on its push event; never shown offline. */
+  watches: [Methods.NATIVE_SESSION_WATCH_LIST],
 } as const satisfies Record<
   string,
   readonly Exclude<GatewayMethod, ResourceReadMethod | CommandMethod>[]

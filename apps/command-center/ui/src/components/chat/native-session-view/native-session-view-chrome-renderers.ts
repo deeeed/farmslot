@@ -5,7 +5,6 @@ import {
   Methods,
   type NativeSessionAnalytics,
   type NativeSessionInfo,
-  summarizeNativeSessionLiveness,
 } from '@farmslot/protocol';
 import {
   type NativeContextFillMetrics,
@@ -45,6 +44,10 @@ import {
   saveSessionRename,
   startSessionRename,
 } from './native-session-view-action-effects.js';
+import {
+  resolveActivityPanel,
+  resolveCachedLivenessSummary,
+} from './native-session-view-activity-effects.js';
 import { cycleDisplayMode } from './native-session-view-composer-effects.js';
 import { readSavedPage } from './native-session-view-history-effects.js';
 import { toggleFullscreen } from './native-session-view-launch-effects.js';
@@ -324,22 +327,6 @@ export function resolveCachedSessionAnalytics(
   return value;
 }
 
-function resolveCachedLivenessSummary(
-  host: NativeSessionViewState,
-  session: NativeSessionInfo | undefined,
-) {
-  if (!session || !host.connected || !host.caughtUp) return null;
-  const events = host.transcript.events;
-  const lastEventAt = host.historyObservation.data?.lastEventAt;
-  const cached = host.livenessSummaryCache;
-  if (cached && cached.events === events && cached.lastEventAt === lastEventAt) {
-    return cached.summary;
-  }
-  const summary = summarizeNativeSessionLiveness({ events, lastEventAt });
-  host.livenessSummaryCache = { events, lastEventAt, summary };
-  return summary;
-}
-
 function buildHeaderRenameContext(
   host: NativeSessionViewState,
   session: NativeSessionInfo | undefined,
@@ -488,6 +475,7 @@ export function buildHeaderContext(
     },
     ...buildHeaderRenameContext(host, session),
     livenessSummary,
+    activity: resolveActivityPanel(host, session),
     hostUpdatePending,
     omissionNotice,
     onReadSavedOutput: omissionNotice ? () => readSavedPage(host) : undefined,

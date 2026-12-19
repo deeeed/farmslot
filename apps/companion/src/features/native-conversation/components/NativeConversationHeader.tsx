@@ -14,6 +14,7 @@ import { triggerSelectionHaptic } from '../../../lib/haptics';
 import { type NativeDisplayMode, nativeDisplayModeLabel } from '../../../lib/native-display-mode';
 import { colors } from '../../../lib/theme';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
+import type { NativeHeaderActivity } from '../use-native-session-activity';
 
 import { NativeActiveSubagentsBadge } from './NativeActiveSubagentsStrip';
 import { NativeContextFillPill } from './NativeContextMeterSheet';
@@ -37,6 +38,7 @@ export interface NativeConversationHeaderProps extends NativeHeaderSkillProps {
   connected: boolean;
   session: NativeSessionInfo | undefined;
   livenessSummary?: NativeSessionLivenessSummary | null;
+  activity?: NativeHeaderActivity;
   workerLabel: string | undefined;
   work: NativeWork | undefined;
   error: string;
@@ -65,6 +67,7 @@ interface SelectedHeaderControlsProps {
   sessionLiveUsage?: LiveSessionUsage;
   sessionModel?: string;
   livenessSummary: NativeSessionLivenessSummary | null;
+  activity?: NativeHeaderActivity;
   displayMode: NativeDisplayMode;
   artifactCount: number;
   openDecisionCount?: number;
@@ -83,6 +86,7 @@ function SelectedHeaderControls({
   sessionLiveUsage,
   sessionModel,
   livenessSummary,
+  activity,
   displayMode,
   artifactCount,
   openDecisionCount,
@@ -98,8 +102,12 @@ function SelectedHeaderControls({
     : `Cards (${artifactCount})`;
   return (
     <View style={styles.headerControlsRow}>
-      {connected && livenessSummary ? (
-        <NativeSessionLivenessPill state={sessionState} summary={livenessSummary} />
+      {connected && (livenessSummary || activity?.label) ? (
+        <NativeSessionLivenessPill
+          state={sessionState}
+          summary={livenessSummary}
+          activity={activity}
+        />
       ) : null}
       <Pressable
         testID="companion-native-display-mode-toggle"
@@ -183,6 +191,7 @@ interface SelectedConversationHeaderProps extends NativeHeaderSkillProps {
   connected: boolean;
   session: NativeSessionInfo | undefined;
   livenessSummary?: NativeSessionLivenessSummary | null;
+  activity?: NativeHeaderActivity;
   workerLabel: string | undefined;
   work: NativeWork | undefined;
   error: string;
@@ -286,6 +295,7 @@ function SelectedConversationHeader(props: SelectedConversationHeaderProps) {
           sessionLiveUsage={session.liveUsage}
           sessionModel={session.observedModel ?? session.model}
           livenessSummary={props.livenessSummary ?? null}
+          activity={props.activity}
           displayMode={props.displayMode}
           artifactCount={props.artifactCount}
           openDecisionCount={props.openDecisionCount}
@@ -330,6 +340,7 @@ export const NativeConversationHeader = memo(function NativeConversationHeader({
   connected,
   session,
   livenessSummary,
+  activity,
   workerLabel,
   work,
   error,
@@ -377,6 +388,7 @@ export const NativeConversationHeader = memo(function NativeConversationHeader({
           connected={connected}
           session={session}
           livenessSummary={livenessSummary}
+          activity={activity}
           workerLabel={workerLabel}
           work={work}
           error={error}

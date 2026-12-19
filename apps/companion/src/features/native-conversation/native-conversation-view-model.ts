@@ -85,11 +85,12 @@ export function buildConversationViewModel(input: BuildViewModelInput) {
   const { session, snapshot, entries, rows, transcript, work } = streaming;
   const implementReady = session && (implementing || (resume.viewModel.implementReady && writable));
   const commands = snapshot?.commands ?? NO_COMMANDS;
+  const localCommands = (pending ? [...queued, pending] : queued).map(
+    ({ attachmentRefs, ...command }) => ({ ...command, attachments: attachmentRefs }),
+  );
   const queuedFollowUps = resolveNativeQueuedFollowUps({
     session,
-    localCommand: (pending ? [...queued, pending] : queued).map(
-      ({ attachmentRefs, ...command }) => ({ ...command, attachments: attachmentRefs }),
-    ),
+    localCommand: localCommands,
     receipts: commands,
     events: transcript.events,
   });
@@ -103,6 +104,8 @@ export function buildConversationViewModel(input: BuildViewModelInput) {
     rows,
     events: transcript.events,
     commands,
+    /** Messages this device sent or queued that the host has not confirmed yet. */
+    localCommands,
     queuedFollowUps,
     queuedAttachments: Object.fromEntries(
       [...queued, ...(pending ? [pending] : [])].map((command) => [

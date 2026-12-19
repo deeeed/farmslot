@@ -28,6 +28,7 @@ import { useDevProofObserver } from './use-native-conversation-lifecycle';
 import { useNativeConversationStreaming } from './use-native-conversation-streaming';
 import { useNativeSessionResume } from './use-native-session-resume';
 import { useNativeSessionSetup } from './use-native-session-setup';
+import { useNativeSessionWatches } from './use-native-session-watches';
 
 export type {
   NativeCardSendOutcome,
@@ -338,8 +339,14 @@ export function useNativeConversationController(params: NativeConversationParams
     reportFollow,
     needsSubActions: !params.sessionId || resume.viewModel.available,
   });
+  const sessionWatches = useNativeSessionWatches(
+    conn.client,
+    conn.connection === 'connected',
+    streaming.session,
+  );
   return {
     viewModel,
     actions: controllerActions,
+    sessionWatches,
   };
 }

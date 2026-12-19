@@ -29,6 +29,7 @@ import {
 import { retainDecisionHistory } from './decision-history.js';
 import { runsDirectory } from './paths.js';
 import { persistRunBackground, persistRunCommit } from './persistence.js';
+import { notifyRunChanged } from './run-observers.js';
 import { getAllRuns, getRun, runs, syncRunIndexes } from './state.js';
 import {
   unsentNativeReservationReleaseAuthorization,
@@ -118,6 +119,7 @@ function finalizeRunUpdateSideEffects(
   noteCostAccountingWrite(run);
   persistRunBackground(run, 'update');
   publishRunResources(captureRunResources(run), previousResources);
+  notifyRunChanged(id);
 }
 
 export function updateRun(id: string, partial: Partial<Run>, authorization?: symbol): Run {

@@ -193,13 +193,12 @@ const nativeOwnerMethods = new Set([
   'native.session.attachment.upload',
   'native.session.send',
   'native.session.respond',
-  'native.session.interrupt',
-  'native.session.cancel',
-  'native.session.editQueued',
-  'native.session.steerAllQueued',
-  'native.session.close',
+  ...['interrupt', 'cancel', 'editQueued', 'steerAllQueued', 'close'].map(
+    (o) => `native.session.${o}`,
+  ),
   ...['list', 'read', 'changes', 'diff', 'resolve'].map((op) => `native.session.workspace.${op}`),
   ...['turn.diff', 'subagent.read', 'links.update', 'search'].map((op) => `native.session.${op}`),
+  ...['list', 'create', 'cancel'].map((op) => `native.session.watch.${op}`),
 ]);
 for (const method of nativeOwnerMethods) {
   if (!registrySet.has(method) || !routed.has(method))

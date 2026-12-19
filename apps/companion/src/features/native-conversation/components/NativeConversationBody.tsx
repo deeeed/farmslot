@@ -12,6 +12,7 @@ import type { NativeConversationCaptureModel } from '../use-native-conversation-
 import type { NativeConversationComposerModel } from '../use-native-conversation-composer';
 import type { ConversationScreenMeta } from '../use-native-conversation-screen-meta';
 import type { NativeConversationTranscriptModel } from '../use-native-conversation-transcript';
+import { useNativeSessionActivity } from '../use-native-session-activity';
 import { useNativeSkillActions } from '../use-native-skill-actions';
 
 import { NativeActiveSubagentsStrip } from './NativeActiveSubagentsStrip';
@@ -21,6 +22,7 @@ import { NativeConversationModals } from './NativeConversationModals';
 import { NativeConversationResumeFooter } from './NativeConversationResumeFooter';
 import { NativeConversationTranscript } from './NativeConversationTranscript';
 import { NativeRunProgressStrip } from './NativeRunProgressStrip';
+import { NativeSessionActivitySheet } from './NativeSessionActivitySheet';
 import { NativeSessionHealthBanner } from './NativeSessionHealthBanner';
 import { NativeSessionLauncher } from './NativeSessionLauncher';
 
@@ -174,16 +176,29 @@ export function NativeConversationBody(body: NativeConversationBodyProps) {
   const transparentBackground = screenProps.transparentBackground ?? false;
   const { attachDisabled, liveCaptureBaseDisabled } = computeCaptureFlags(body);
   const skillActions = useNativeSkillActions(vm, actions);
+  const activity = useNativeSessionActivity(vm, screenProps.sessionWatches);
+  const interrupt = vm.canStop ? composerState.handleStop : undefined;
 
   return (
     <>
       {renderScreenModals(body, liveCaptureBaseDisabled)}
+      {selected && activity.open && vm.session ? (
+        <NativeSessionActivitySheet
+          vm={vm}
+          watches={activity.watches}
+          onInterrupt={interrupt}
+          onSteer={interrupt}
+          controlsDisabled={!vm.writable || vm.busy}
+          onClose={activity.close}
+        />
+      ) : null}
       <NativeConversationHeader
         selected={selected}
         transparentBackground={transparentBackground}
         connected={vm.connected}
         session={vm.session}
         livenessSummary={meta.livenessSummary}
+        activity={activity.header}
         workerLabel={vm.workerLabel}
         work={vm.work}
         error={vm.error}

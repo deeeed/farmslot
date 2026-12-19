@@ -1,0 +1,2 @@
+- Tap the chat header's liveness pill to open Live activity: running tools with their command, elapsed time and output tail, open approvals and questions, queued follow-ups and why they wait, and the session's active watches. The pill also shows a compact count such as `2 active · 1 watch`.
+- Interrupt the turn, steer a queued follow-up, or cancel a watch from the sheet. Watches refresh on the gateway's push event; gateways without watch support show none.

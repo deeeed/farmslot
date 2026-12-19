@@ -38,11 +38,11 @@ import type { WorkerSignal } from './signal.js';
 
 export const Events = {
   NATIVE_SESSION_DELTA: 'native.session.delta',
+  NATIVE_SESSION_WATCHES_CHANGED: 'native.session.watches.changed',
   RESOURCE_CHANGED: 'resource.changed',
   // Fleet state changes
   FLEET_UPDATED: 'fleet.updated',
   SLOT_CHANGED: 'slot.changed',
-
   // Script execution streaming
   SCRIPT_OUTPUT: 'script.output',
   SCRIPT_COMPLETE: 'script.complete',
