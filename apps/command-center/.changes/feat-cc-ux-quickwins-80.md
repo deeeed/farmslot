@@ -1,0 +1,1 @@
+- `scripts/prove-cc-quick-ux.mjs` checks the Sessions state pills, pinned child lanes, and retained chat attachments with real input against a private gateway, at 1280x860 and 375x812.

@@ -1,8 +1,27 @@
-/** Doctor-only read. No Git processes, object traversal, network, or index writes. */
+/** Inspection time for one host. Indexes it does not reach are reported, never passed as healthy. */
+export const WORKSPACE_INDEX_BUDGET_SECONDS = 8;
+
+/**
+ * Doctor-only read. No Git processes, object traversal, network, or index writes.
+ * The caller defines `index_budget`, in seconds.
+ */
 export const WORKSPACE_INDEX_HEALTH_PROGRAM = String.raw`
-import hashlib,mmap,struct
+import hashlib,mmap,struct,time
 object_results={}
 index_results={}
+index_deadline=time.monotonic()+index_budget
+class OutOfTime(Exception): pass
+
+def pack_has(data,oid,low,high):
+ # Object names are sorted: halve a large range, then let one native scan finish it.
+ while high-low>256:
+  middle=(low+high)//2
+  if data[1032+middle*20:1052+middle*20]<=oid: low=middle
+  else: high=middle
+ base,end=1032+low*20,1032+high*20
+ at=data.find(oid,base,end)
+ while at>=0 and (at-base)%20: at=data.find(oid,at+1,end)
+ return at>=0
 
 def missing_objects(objects,oids,seen=None):
  objects=objects.resolve();store=str(objects)
@@ -12,27 +31,24 @@ def missing_objects(objects,oids,seen=None):
  if store in visited: return missing
  visited.add(store)
  for oid in list(unknown):
+  if time.monotonic()>=index_deadline: raise OutOfTime()
   hexid=oid.hex()
   if (objects/hexid[:2]/hexid[2:]).is_file(): unknown.remove(oid);missing.remove(oid)
  if unknown:
   pack=objects/'pack'
-  files=sorted(pack.glob('*.idx'))
+  # Largest first: most objects live there, which leaves few to look up in the small packs.
+  files=sorted(pack.glob('*.idx'),key=lambda file:(-file.stat().st_size,file))
   for file in files:
+   if time.monotonic()>=index_deadline: raise OutOfTime()
    if not file.with_suffix('.pack').is_file(): raise ValueError('missing pack for index: '+str(file))
    # Bound descriptors even when a repository has hundreds of pack files.
    with file.open('rb') as stream, mmap.mmap(stream.fileno(),0,access=mmap.ACCESS_READ) as data:
     if data[:8]!=b'\xfftOc\x00\x00\x00\x02': raise ValueError('unsupported pack index: '+str(file))
-    total=struct.unpack_from('>I',data,8+255*4)[0]
+    fanout=(0,)+struct.unpack_from('>256I',data,8)
+    total=fanout[256]
     if len(data)<1032+total*28+40: raise ValueError('truncated pack index: '+str(file))
     for oid in list(unknown):
-     bucket=oid[0]
-     low=struct.unpack_from('>I',data,8+(bucket-1)*4)[0] if bucket else 0
-     high=struct.unpack_from('>I',data,8+bucket*4)[0]
-     while low<high:
-      middle=(low+high)//2;candidate=data[1032+middle*20:1032+(middle+1)*20]
-      if candidate==oid: unknown.remove(oid);missing.remove(oid);break
-      if candidate<oid: low=middle+1
-      else: high=middle
+     if pack_has(data,oid,fanout[oid[0]],fanout[oid[0]+1]): unknown.remove(oid);missing.remove(oid)
    if not unknown: break
  alternates=objects/'info/alternates'
  if unknown and alternates.exists():
@@ -82,7 +98,7 @@ def cache_tree_oids(data):
  return trees
 
 def index_health(gitdir,common):
- errors=[];warnings=[]
+ errors=[];warnings=[];unreached=0
  # Include registered scratch/prunable worktrees. Git fsck checks their indexes too.
  gitdir=gitdir.resolve();common=common.resolve()
  indexes={gitdir/'index',common/'index'}
@@ -92,6 +108,7 @@ def index_health(gitdir,common):
   if index in index_results:
    prior_errors,prior_warnings=index_results[index]
    errors.extend(prior_errors);warnings.extend(prior_warnings);continue
+  if time.monotonic()>=index_deadline: unreached+=index.exists();continue
   first_error,first_warning=len(errors),len(warnings)
   try:
    data=index.read_bytes()
@@ -102,8 +119,10 @@ def index_health(gitdir,common):
   try:
    for oid in sorted(missing_objects(common/'objects',set(cache_tree_oids(data)))):
     errors.append(str(index)+': missing cache-tree object '+oid.hex())
+  except OutOfTime: unreached+=1;continue
   except (ValueError,IndexError,struct.error,OSError) as error:
    warnings.append(str(index)+': '+str(error))
   index_results[index]=(errors[first_error:],warnings[first_warning:])
+ if unreached: warnings.append('%d of %d Git index(es) not inspected: this host reached its %g s limit'%(unreached,len(indexes),index_budget))
  return dict(indexErrors=errors,indexWarnings=warnings)
 `;

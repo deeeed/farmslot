@@ -4,6 +4,7 @@ import {
   buildSessionControlPlaneView,
   type NativeSessionInfo,
   sessionControlPlaneKey,
+  type SessionRollupStatus,
   type SessionTreeNode,
 } from '@farmslot/protocol';
 
@@ -15,6 +16,14 @@ export type Lane = SessionTreeNode<NativeSessionInfo>;
 const treeCache = new WeakMap<ReadonlyMap<string, NativeSessionInfo>, Map<string, Lane>>();
 /** Sidebar-only disclosure state; a reload starts collapsed. */
 const expandedPins = new Set<string>();
+const closedLanesShown = new Set<string>();
+
+const STATUS_DOT: Readonly<Record<SessionRollupStatus, string>> = {
+  attention: `background:${colors.statusWarn}`,
+  running: `background:${colors.statusOk}`,
+  idle: `background:${colors.textSecondary}`,
+  closed: `border:1px solid ${colors.textMuted}`,
+};
 
 function indexTree(sessions: ReadonlyMap<string, NativeSessionInfo>): Map<string, Lane> {
   const cached = treeCache.get(sessions);
@@ -42,56 +51,101 @@ export function pinnedChildLanes(
   );
 }
 
-export function isPinnedLaneListExpanded(key: string): boolean {
-  return expandedPins.has(key);
+/** What is unfolded under a pin, so a memoized card re-renders when either toggle moves. */
+export function pinnedLaneDisclosure(key: string): 'none' | 'open' | 'all' {
+  if (!expandedPins.has(key)) return 'none';
+  return closedLanesShown.has(key) ? 'all' : 'open';
 }
 
 function togglePinnedLaneList(key: string): void {
   if (!expandedPins.delete(key)) expandedPins.add(key);
 }
 
+function toggleClosedLanes(key: string): void {
+  if (!closedLanesShown.delete(key)) closedLanesShown.add(key);
+}
+
+/** Lanes by what they or anything beneath them is doing; the tree's name order breaks ties. */
+function lanesByStatus(lanes: readonly Lane[]): Record<SessionRollupStatus, Lane[]> {
+  const groups: Record<SessionRollupStatus, Lane[]> = {
+    attention: [],
+    running: [],
+    idle: [],
+    closed: [],
+  };
+  for (const lane of lanes) groups[lane.rollup.status].push(lane);
+  return groups;
+}
+
 function laneHref(session: NativeSessionInfo): string {
   return `#native?sessionId=${encodeURIComponent(session.id)}&executionNodeId=${encodeURIComponent(session.executionNodeId)}`;
 }
 
+function renderLane(lane: Lane) {
+  const { status, attention } = lane.rollup;
+  return html`<a
+    class="fa-pinned-lane"
+    style=${`display:flex;align-items:center;gap:6px;min-width:0;text-decoration:none;color:${attention ? colors.statusWarn : colors.textSecondary}`}
+    href=${laneHref(lane.session)}
+    data-pinned-lane=${lane.key}
+    data-lane-status=${status}
+    ><span
+      aria-hidden="true"
+      style=${`flex:none;box-sizing:border-box;width:7px;height:7px;border-radius:50%;${STATUS_DOT[status]}`}
+    ></span
+    ><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
+      >${lane.session.hierarchy?.laneLabel ||
+      lane.session.name ||
+      lane.session.id.slice(0, 8)}</span
+    ><span style="flex:none">${lane.session.state}</span></a
+  >`;
+}
+
 export function renderPinnedChildLanes(key: string, lanes: readonly Lane[], onToggle: () => void) {
   if (lanes.length === 0) return nothing;
-  const expanded = isPinnedLaneListExpanded(key);
+  const disclosure = pinnedLaneDisclosure(key);
+  const expanded = disclosure !== 'none';
+  const groups = lanesByStatus(lanes);
+  const closed = groups.closed;
+  const active = groups.attention.length + groups.running.length;
   const attention = lanes.reduce((sum, lane) => sum + lane.rollup.attention, 0);
+  const onClick = (toggle: (key: string) => void) => (event: Event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    toggle(key);
+    onToggle();
+  };
   return html`<button
       type="button"
       class="fa-pinned-lanes-toggle"
       style=${`position:absolute;top:5px;right:28px;padding:0 6px;border:1px solid ${colors.bgCardHover};border-radius:999px;background:${colors.bgSurface};font-size:10px;cursor:pointer;color:${attention ? colors.statusWarn : colors.textSecondary}`}
       data-testid="pinned-child-lanes-toggle"
       aria-expanded=${expanded ? 'true' : 'false'}
-      title=${`${lanes.length} child ${lanes.length === 1 ? 'lane' : 'lanes'}${attention ? `, ${attention} need input` : ''}`}
-      @click=${(event: Event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        togglePinnedLaneList(key);
-        onToggle();
-      }}
+      title=${`${lanes.length} child ${lanes.length === 1 ? 'lane' : 'lanes'}: ${active} active, ${groups.idle.length} idle, ${closed.length} closed${attention ? `; ${attention} need input` : ''}`}
+      @click=${onClick(togglePinnedLaneList)}
     >
-      ${expanded ? '▾' : '▸'} ${lanes.length}${attention ? html` · ${attention}!` : nothing}
+      ${expanded ? '▾' : '▸'}
+      ${active}/${lanes.length}${attention ? html` · ${attention}!` : nothing}
     </button>
     ${expanded
       ? html`<div
           class="fa-pinned-lanes"
           data-testid="pinned-child-lanes"
-          style="display:grid;gap:2px;padding:2px 0 2px 14px;font-size:11px"
+          style="display:grid;grid-template-columns:minmax(0,1fr);gap:2px;padding:2px 0 2px 14px;font-size:11px"
         >
-          ${lanes.map(
-            (lane) =>
-              html`<a
-                class="fa-pinned-lane"
-                style=${`display:flex;justify-content:space-between;text-decoration:none;color:${lane.rollup.attention ? colors.statusWarn : colors.textSecondary}`}
-                href=${laneHref(lane.session)}
-                data-pinned-lane=${lane.key}
-                >${lane.session.hierarchy?.laneLabel ||
-                lane.session.name ||
-                lane.session.id.slice(0, 8)} <span>${lane.session.state}</span></a
-              >`,
-          )}
+          ${[...groups.attention, ...groups.running, ...groups.idle].map(renderLane)}
+          ${closed.length
+            ? html`<button
+                  type="button"
+                  style=${`justify-self:start;padding:0;border:0;background:none;font:inherit;cursor:pointer;color:${colors.textSecondary}`}
+                  data-testid="pinned-closed-lanes-toggle"
+                  aria-expanded=${disclosure === 'all' ? 'true' : 'false'}
+                  @click=${onClick(toggleClosedLanes)}
+                >
+                  ${disclosure === 'all' ? 'Hide' : `+${closed.length}`} closed
+                </button>
+                ${disclosure === 'all' ? closed.map(renderLane) : nothing}`
+            : nothing}
         </div>`
       : nothing}`;
 }

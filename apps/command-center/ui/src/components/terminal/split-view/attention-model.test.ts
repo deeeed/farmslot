@@ -452,6 +452,8 @@ test('summarizeSessionsAttention aggregates counts, deduplicates linked runs, an
   assert.equal(summary.stalledCount, 2);
   assert.equal(summary.runningCount, 1);
   assert.equal(summary.attentionCount, 4);
+  assert.equal(summary.activeCount, 5);
+  assert.equal(summary.idleCount, 0);
 
   // n-stale is already tiled, so only untiled alerts appear (needs-input first, then stalled)
   assert.deepEqual(
@@ -469,6 +471,19 @@ test('summarizeSessionsAttention aggregates counts, deduplicates linked runs, an
   assert.equal(matchesAttentionFilter('working', 'attention'), false);
   assert.equal(matchesAttentionFilter('stalled', 'needs-input'), false);
   assert.equal(matchesAttentionFilter('stalled', 'stalled'), true);
+  assert.deepEqual(
+    (['needs-input', 'stalled', 'working', 'idle'] as const).map((kind) => [
+      matchesAttentionFilter(kind, 'working'),
+      matchesAttentionFilter(kind, 'active'),
+      matchesAttentionFilter(kind, 'idle'),
+    ]),
+    [
+      [false, true, false],
+      [false, true, false],
+      [true, true, false],
+      [false, false, true],
+    ],
+  );
 });
 
 test('a run queued for a busy slot is working, not needing input', () => {
