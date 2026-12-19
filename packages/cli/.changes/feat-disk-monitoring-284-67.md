@@ -1,3 +1,3 @@
 - `farmslot fleet status` lists each node's free disk, flagged `DISK LOW` under 100 GB and `DISK CRITICAL` under 50 GB.
 - `farmslot fleet find-slot` reports `DISK_FLOOR` when the slot's node is under the dispatch disk floor.
-- New `farmslot fleet worktrees prune [--repo <path>] [--apply]`: lists the dead worktrees on the gateway host, and removes them with `--apply`.
+- New `farmslot fleet worktrees prune [--repo <path>] [--apply]`: lists the dead worktrees on the gateway host, and removes them with `--apply`, exiting 1 when git refused any removal.
