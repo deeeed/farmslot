@@ -105,6 +105,7 @@ inherited Git configuration cannot cross the boundary.
 | `NODE_ENV`                                 | Selects installed toolchains or project build mode.                                                 |
 | `PYTHONDONTWRITEBYTECODE`                  | Selects installed toolchains or project build mode.                                                 |
 | `GH_CONFIG_DIR`                            | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                |
+| `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` | Assigned `1` by the boundary wrapper; stops background runner calls such as the PR badge's `gh`.    |
 | `ZDOTDIR`                                  | Assigned by the boundary wrapper to the empty, read-only `boundary/shell`; zsh reads no home rc.    |
 | `GIT_TERMINAL_PROMPT`                      | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                |
 | `FARMSLOT_CI_BASE_REF`                     | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                |

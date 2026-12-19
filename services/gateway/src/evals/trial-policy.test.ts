@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 import type { EvalBlindTrial, EvalProofInput } from '@farmslot/protocol';
@@ -82,4 +86,22 @@ test('proof trials keep the capsule but launch without Seatbelt; legacy capsule 
     sandboxed,
     /\/usr\/bin\/sandbox-exec -f '\/caps\/boundary\/sandbox\.sb' \/bin\/sh -c/,
   );
+});
+
+test('blind workers get background runner traffic off, whatever the ambient value', (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'blind-nonessential-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(path.join(root, 'boundary'));
+  symlinkSync(os.tmpdir(), path.join(root, 'boundary', 'tmp'));
+  const command = withBlindTrialBoundary('printf %s "$CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"', {
+    capsule: root,
+    baseSha: 'a'.repeat(40),
+    seatbelt: false,
+  });
+  const result = spawnSync('/bin/sh', ['-c', command], {
+    encoding: 'utf8',
+    env: { PATH: '/usr/bin:/bin', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '0' },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '1');
 });
