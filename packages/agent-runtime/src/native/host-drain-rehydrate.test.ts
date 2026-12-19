@@ -136,11 +136,21 @@ test('graceful idle retirement removes host.json on supervisor exit and a host c
       'graceful retirement removes host.json before releasing lock',
     );
 
-    // Next host loads the gracefully retired idle session as closed (not failed).
+    // The next host records the gracefully retired idle session as closed (not failed), then
+    // resumes it by itself: its state is `closed` only until that starts, its journal says so.
     await client.warm();
-    const retired = await client.inspect('owner', idle.id);
-    assert.equal(retired.state, 'closed');
-    assert.equal(retired.error, undefined);
+    await until(async () => {
+      const { state, generation } = await client.inspect('owner', idle.id);
+      return state === 'idle' && generation !== idle.generation;
+    });
+    const retired = await client.read('owner', idle.id, 0, 500);
+    assert.equal(retired.session.error, undefined);
+    assert.equal(retired.session.closedAt, undefined, 'a resumed session is not closed');
+    const ends = retired.events.filter((event) => event.type === 'session.closed');
+    assert.deepEqual(
+      ends.map(({ generation, status }) => ({ generation, status })),
+      [{ generation: idle.generation, status: undefined }],
+    );
 
     // An unplanned host crash (SIGKILL) while idle lost no input: the session closes, not fails.
     const crashed = await client.create('owner', { runner: 'codex', cwd: fixture.cwd });
@@ -155,6 +165,7 @@ test('graceful idle retirement removes host.json on supervisor exit and a host c
     await client.warm();
     const afterCrash = await client.inspect('owner', crashed.id);
     assert.equal(afterCrash.state, 'closed');
+    assert.ok(afterCrash.closedAt);
     assert.equal(afterCrash.error, undefined);
     assert.match(afterCrash.recovery ?? '', /Native host stopped while this session was idle/);
   } finally {

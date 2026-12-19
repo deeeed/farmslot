@@ -14,7 +14,13 @@ import { appendSessionEvent } from './events.js';
 import { persistRecord, sessionRecord } from './journal.js';
 import { ownedRecord, reconcileMissingProcess } from './process-liveness.js';
 import { createSession } from './startup.js';
-import { isEndedState, type ManagerState, type SessionRecord } from './types.js';
+import {
+  isEndedState,
+  type ManagerState,
+  markClosed,
+  markFailed,
+  type SessionRecord,
+} from './types.js';
 
 const IDLE_RECOVERY = 'Native host refreshed while idle. Resume to continue this session.';
 const CRASHED_IDLE_RECOVERY =
@@ -71,7 +77,8 @@ function settle(
   if (!idle)
     for (const command of record.commands.values())
       if (command.state === 'pending' && !command.queued) command.state = 'unknown';
-  record.info.state = idle ? 'closed' : 'failed';
+  if (idle) markClosed(record.info);
+  else markFailed(record.info);
   record.info.recovery = idle ? (clean ? IDLE_RECOVERY : CRASHED_IDLE_RECOVERY) : STOPPED_RECOVERY;
   if (resumes) record.info.resumesOnInput = true;
   const event: NativeEventInput = { type: 'session.closed', text: record.info.recovery };

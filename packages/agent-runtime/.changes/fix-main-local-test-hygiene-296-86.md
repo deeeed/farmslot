@@ -1,0 +1,1 @@
+- Closing a native session whose runner failed, before or during the close, now always ends it as `closed` and records when in `closedAt`; its error stays on record.

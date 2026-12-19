@@ -27,6 +27,18 @@ export function isEndedState(state: NativeSessionInfo['state']): boolean {
   return state === 'closed' || state === 'failed';
 }
 
+/** The one way a session becomes `closed`, so `closedAt` is when it did. Closing again keeps it. */
+export function markClosed(info: NativeSessionInfo): void {
+  if (info.state === 'closed') return;
+  info.state = 'closed';
+  info.closedAt = new Date().toISOString();
+}
+
+export function markFailed(info: NativeSessionInfo): void {
+  info.state = 'failed';
+  delete info.closedAt;
+}
+
 export function isSettledState(info: NativeSessionInfo, pendingCount: number): boolean {
   return isEndedState(info.state) && info.processStopped === true && pendingCount === 0;
 }

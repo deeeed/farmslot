@@ -26,7 +26,7 @@ import { appendSessionEvent } from './events.js';
 import { scheduleQueuedInput } from './input-queue.js';
 import { persistRecord } from './journal.js';
 import type { NativeRunnerTransport, resolveFilesystemProtection } from './startup-validation.js';
-import type { ManagerState, SessionRecord } from './types.js';
+import { type ManagerState, markFailed, type SessionRecord } from './types.js';
 
 const processKey = (process: ProcessIdentity) => `${process.pid}:${process.identity}`;
 
@@ -166,7 +166,8 @@ async function handleStartupError(options: {
         !baseError.message.includes(terminalDiagnostic)
       ? new Error(`${baseError.message} (${terminalDiagnostic})`, { cause: error })
       : baseError;
-  info.state = 'failed';
+  // A close that aborted this start may have ended the session already; the error is still kept.
+  if (!(record.startupAbort?.signal.aborted && info.state === 'closed')) markFailed(info);
   info.error = finalError.message;
   if (finalError instanceof NativeRunnerAuthError) {
     info.errorCode = finalError.code;
