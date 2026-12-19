@@ -1,0 +1,2 @@
+- Added saved output helpers that merge adjacent journal pages so a tool call split across pages shows as one card, plus All/Messages/Tools/Errors filters and text search.
+- Command cards now show the output tail for runners that wrap text blocks in `{ content: [...] }` (Pi).

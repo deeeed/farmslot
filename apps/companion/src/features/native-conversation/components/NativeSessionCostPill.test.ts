@@ -88,6 +88,14 @@ mock.module('react-native-reanimated', {
 mock.module('../../../components/view-state', {
   namedExports: { useViewChoice: () => ['closed', () => {}] },
 });
+mock.module('./native-provider-icon-sources', {
+  namedExports: {
+    PROVIDER_ICON_SOURCES: { claude: 1, cursor: 2, deepseek: 3, gemini: 4, openai: 5, pi: 6 },
+  },
+});
+mock.module('expo-clipboard', {
+  namedExports: { setStringAsync: async () => true },
+});
 mock.module('../../../lib/haptics', {
   namedExports: {
     triggerSelectionHaptic: () => undefined,
@@ -230,6 +238,7 @@ test('NativeConversationHeader renders inline live session cost alongside contex
     React.createElement(NativeConversationHeader, {
       selected: true,
       transparentBackground: false,
+      inlineIdentity: false,
       connected: true,
       session: makeSession(),
       workerLabel: undefined,
@@ -268,6 +277,7 @@ test('NativeConversationHeader renders inline live session cost alongside contex
     React.createElement(NativeConversationHeader, {
       selected: true,
       transparentBackground: false,
+      inlineIdentity: false,
       connected: true,
       session: makeSession({ runner: 'pi', model: 'local/local-coder-32b' }),
       workerLabel: undefined,

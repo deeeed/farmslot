@@ -29,14 +29,15 @@ import {
 } from '@farmslot/review-dispatch';
 
 import { ArtifactImage } from '../../../components/ArtifactImage';
-import {
-  type ArtifactHttpHeaders,
-  artifactUrl,
-  CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
-} from '../../../lib/artifact-url';
+import type { ArtifactHttpHeaders } from '../../../lib/artifact-url';
 import { colors, fonts, radii, spacing } from '../../../lib/theme';
 import { ReviewDispatchPicker } from '../../review-dispatch/ReviewDispatchPicker';
 
+import { ClientSettingCard } from './ClientSettingCard';
+import {
+  buildCompanionMediaArtifactUrl,
+  type CompanionMediaPinScope,
+} from './companion-media-artifact-url';
 import { NativeVisualCard } from './NativeVisualCard';
 
 const FLOW_TYPES: readonly FlowType[] = [
@@ -54,34 +55,19 @@ export type CompanionCardSubmitOutcome =
   | { status: 'queued'; commandId: string }
   | { status: 'failed' };
 
-export interface CompanionMediaPinScope {
-  bundleDigest?: string;
-  decisionId?: string;
-}
+const PENDING_LABELS = {
+  queued: { pill: 'QUEUED', note: 'Queued for next turn boundary' },
+  dispatching: {
+    pill: 'DISPATCHING…',
+    note: 'Creating run — waiting for gateway confirmation…',
+  },
+} as const;
 
-/** Build the authenticated Companion artifact URL with explicit task-relative pinning. */
-export function buildCompanionMediaArtifactUrl(
-  gatewayUrl: string,
-  item: InteractiveMediaItem,
-  scope?: CompanionMediaPinScope,
-): string {
-  const bundleDigest = item.bundleDigest ?? scope?.bundleDigest;
-  const decisionId = item.decisionId ?? scope?.decisionId;
-  let url = artifactUrl(
-    gatewayUrl,
-    item.runId,
-    item.artifactPath,
-    CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
-    undefined,
-    bundleDigest,
-  );
-  if (decisionId) {
-    url = `${url}${url.includes('?') ? '&' : '?'}decisionId=${encodeURIComponent(decisionId)}`;
-  }
-  if (item.sha256) {
-    url = `${url}${url.includes('?') ? '&' : '?'}v=${encodeURIComponent(item.sha256)}`;
-  }
-  return url;
+/** What a reply or dispatch still on its way shows in place of the card. */
+function pendingReceipt(phase: string, receipt?: InteractiveCardReceipt) {
+  if (receipt?.phase !== 'queued' && receipt?.phase !== 'dispatching') return undefined;
+  if (receipt.phase !== phase) return undefined;
+  return { ...PENDING_LABELS[receipt.phase], phase: receipt.phase, summary: receipt.summary };
 }
 
 export interface NativeInteractiveCardProps {
@@ -263,20 +249,33 @@ export function NativeInteractiveCard({
     );
   }
 
-  if (phase === 'queued' && effectiveReceipt?.phase === 'queued') {
+  if (card.kind === 'client-setting' && phase !== 'dismissed') {
+    return (
+      <ClientSettingCard
+        card={card}
+        cardKey={cardKey}
+        superseded={superseded}
+        onDismiss={handleDismiss}
+        onNavigate={onNavigate}
+      />
+    );
+  }
+
+  const pending = pendingReceipt(phase, effectiveReceipt);
+  if (pending) {
     return (
       <View
         style={[cardStyles.container, cardStyles.compactQueued]}
-        testID={`companion-interactive-card-queued-${cardKey}`}
+        testID={`companion-interactive-card-${pending.phase}-${cardKey}`}
       >
         <View style={cardStyles.headerRow}>
           <View style={cardStyles.pillWarn}>
-            <Text style={cardStyles.pillWarnText}>QUEUED</Text>
+            <Text style={cardStyles.pillWarnText}>{pending.pill}</Text>
           </View>
           <Text style={cardStyles.compactTitle}>{card.title}</Text>
         </View>
-        <Text style={cardStyles.summaryText}>{effectiveReceipt.summary}</Text>
-        <Text style={cardStyles.mutedText}>Queued for next turn boundary</Text>
+        <Text style={cardStyles.summaryText}>{pending.summary}</Text>
+        <Text style={cardStyles.mutedText}>{pending.note}</Text>
       </View>
     );
   }
@@ -294,24 +293,6 @@ export function NativeInteractiveCard({
           <Text style={cardStyles.compactTitle}>{card.title}</Text>
         </View>
         <Text style={cardStyles.summaryText}>{effectiveReceipt.summary}</Text>
-      </View>
-    );
-  }
-
-  if (phase === 'dispatching' && effectiveReceipt?.phase === 'dispatching') {
-    return (
-      <View
-        style={[cardStyles.container, cardStyles.compactQueued]}
-        testID={`companion-interactive-card-dispatching-${cardKey}`}
-      >
-        <View style={cardStyles.headerRow}>
-          <View style={cardStyles.pillWarn}>
-            <Text style={cardStyles.pillWarnText}>DISPATCHING…</Text>
-          </View>
-          <Text style={cardStyles.compactTitle}>{card.title}</Text>
-        </View>
-        <Text style={cardStyles.summaryText}>{effectiveReceipt.summary}</Text>
-        <Text style={cardStyles.mutedText}>Creating run — waiting for gateway confirmation…</Text>
       </View>
     );
   }
@@ -1292,7 +1273,7 @@ export function NativeInteractiveCard({
     );
   }
 
-  if (card.kind === 'visual') {
+  if (card.kind === 'visual' || card.kind === 'client-setting') {
     return null;
   }
 

@@ -1274,13 +1274,15 @@ export function nativeTailLines(lines: string[], max: number): string[] {
 }
 
 /**
- * Runners return output as a string, as text blocks (`{ text }` or `{ content: { text } }`), or as a
- * process result (`{ stdout, stderr }`).
+ * Runners return output as a string, as text blocks (`{ text }` or `{ content: { text } }`), as a
+ * wrapped block list (`{ content: [...] }`), or as a process result (`{ stdout, stderr }`).
  */
 function nativeOutputText(output: unknown): string | undefined {
   if (typeof output === 'string') return output;
   if (output && typeof output === 'object' && !Array.isArray(output)) {
-    const { stdout, stderr } = output as Record<string, unknown>;
+    const { stdout, stderr, content } = output as Record<string, unknown>;
+    // Pi wraps its text blocks: `{ content: [{ type: 'text', text }] }`.
+    if (Array.isArray(content)) return nativeOutputText(content);
     const streams = [stdout, stderr].filter(
       (stream): stream is string => typeof stream === 'string',
     );

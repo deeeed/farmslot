@@ -21,7 +21,8 @@ export interface RouteMethodContext {
   emit: EventEmitter;
   authRuntime: GatewayAuthRuntime;
   isActiveClient: (state: ClientState) => boolean;
-  broadcast: (frame: EventFrame) => void;
+  /** An owner limits delivery to the connections of that exact principal generation. */
+  broadcast: (frame: EventFrame, ownerId?: string, ownerGeneration?: number) => void;
   nextEventSeq: () => number;
 }
 

@@ -1,6 +1,5 @@
 import { Stack, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, Text } from 'react-native';
 
 import {
   copilotDisplayName,
@@ -39,7 +38,7 @@ import {
   useSlotLiveScreenshot,
 } from '../slot-workspace/use-slot-live-screenshot';
 
-import { buildCompanionMediaArtifactUrl } from './components/NativeInteractiveCard';
+import { buildCompanionMediaArtifactUrl } from './components/companion-media-artifact-url';
 import {
   extractRecentRecipeFrames,
   type RecentRecipeFrame,
@@ -51,24 +50,9 @@ import {
   type NativeConversationParams,
   useNativeConversationController,
 } from './use-native-conversation-controller';
+import { useNativeStackOptions } from './use-native-stack-options';
 
 const copilotStatusQuery = resourceQuery<CopilotStatusResult>(Methods.COPILOT_STATUS, {});
-
-function buildNativeStackOptions(runId: string | undefined, router: ReturnType<typeof useRouter>) {
-  return {
-    title: 'Conversation',
-    headerBackTitle: runId ? 'Run' : 'Back',
-    headerRight: () => (
-      <Pressable
-        testID="companion-native-connection"
-        accessibilityRole="button"
-        onPress={() => router.push('/connection')}
-      >
-        <Text style={{ color: '#fff' }}>Connection</Text>
-      </Pressable>
-    ),
-  };
-}
 
 /** Conversation snapshots carry no gateway-owned links; the owner-scoped inventory does. */
 function useLinkInventory(observe: boolean) {
@@ -418,10 +402,16 @@ export function NativeConversation({
         : undefined,
     [canToggleWatch, resolvedRunId, resolvedSlotId, selected, toggleNativeWatch],
   );
-  const stackScreenOptions = useMemo(
-    () => buildNativeStackOptions(params.runId, router),
-    [params.runId, router],
-  );
+  const stackScreenOptions = useNativeStackOptions({
+    runId: params.runId,
+    router,
+    session: params.sessionId ? selected : undefined,
+    workerLabel: screen.viewModel.workerLabel,
+    hasSavedOutput: Boolean(screen.viewModel.historyNotice),
+    readSaved: screen.actions.readSaved,
+    watched: sessionWatched,
+    onToggleWatch: handleToggleWatch,
+  });
   const handleSelectSession = useCallback(
     (session: Parameters<typeof resolveNativePickerSessionRoute>[0]) =>
       router.push(

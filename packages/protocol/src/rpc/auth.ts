@@ -70,6 +70,8 @@ export interface GatewayAuthConnectResult {
     batchedContent?: boolean;
     /** `expectedHash` and `runId` on file edits, and `hash` on `fs.read`. Experimental. */
     conditionalFileWrites?: boolean;
+    /** Personal preferences kept per identity; absent on gateways predating them. */
+    operatorPrefs?: 1;
     /**
      * Terminal input `seq` is honoured: each batch number is typed into a pane once. `durable`:
      * the pane keeps that record across gateway restarts, so a client resends a batch to any

@@ -6,7 +6,9 @@ import {
   type SettingsSectionId,
   settingsTargetHash,
 } from './surfaces/settings-view-state.js';
+import { parseClientSettingCardPayload } from './interactive-cards-client-setting.js';
 import { formatDispatchCardReply, parseDispatchCardPayload } from './interactive-cards-dispatch.js';
+import type { OperatorPrefChange } from './operator-prefs.js';
 
 export { formatDispatchCardReply };
 
@@ -332,6 +334,16 @@ export interface InteractiveVisualCard extends InteractiveCardEnvelope {
   annotatable: boolean;
 }
 
+/** Proposes one personal preference; only the operator's Apply changes it. */
+export type InteractiveClientSettingCard = Pick<
+  InteractiveCardEnvelope,
+  'version' | 'id' | 'title' | 'detail'
+> & {
+  kind: 'client-setting';
+  reason?: string;
+  openTarget: Extract<InteractiveCardTarget, { view: 'settings' }>;
+} & OperatorPrefChange;
+
 export type NativeInteractiveCard =
   | InteractiveChoiceCard
   | InteractiveDispatchCard
@@ -340,7 +352,8 @@ export type NativeInteractiveCard =
   | InteractiveDiffCard
   | InteractiveReviewGateCard
   | InteractiveConfirmCard
-  | InteractiveVisualCard;
+  | InteractiveVisualCard
+  | InteractiveClientSettingCard;
 
 /** Lifecycle phase for a rendered interactive card proposal. */
 export type InteractiveCardPhase =
@@ -1264,6 +1277,14 @@ const VISUAL_CARD_KIND: InteractiveCardKindSpec<InteractiveVisualCard> = {
   },
 };
 
+const CLIENT_SETTING_CARD_KIND: InteractiveCardKindSpec<InteractiveClientSettingCard> = {
+  kind: 'client-setting',
+  parse(raw, envelope) {
+    const openTarget = validateOptionalTarget(raw, 'openTarget');
+    return openTarget.ok ? parseClientSettingCardPayload(raw, envelope, openTarget.value) : null;
+  },
+};
+
 const NAVIGATE_CARD_KIND: InteractiveCardKindSpec<InteractiveNavigateCard> = {
   kind: 'navigate',
   parse(raw, envelope) {
@@ -1288,6 +1309,7 @@ export const BUILTIN_INTERACTIVE_CARD_KINDS: readonly InteractiveCardKindSpec<Na
     REVIEW_GATE_CARD_KIND,
     CONFIRM_CARD_KIND,
     VISUAL_CARD_KIND,
+    CLIENT_SETTING_CARD_KIND,
   ];
 
 function parseEnvelope(raw: Readonly<Record<string, unknown>>): InteractiveCardEnvelope | null {
@@ -1663,7 +1685,7 @@ const DECISION_CARD_KINDS: ReadonlySet<string> = new Set([
   'dispatch',
 ]);
 
-/** True for cards that ask the operator to decide; navigate, media, diff and visual cards only inform. */
+/** True for cards that ask the operator to decide; the other kinds inform or act on their own. */
 export function isInteractiveDecisionCardKind(kind: string): boolean {
   return DECISION_CARD_KINDS.has(kind);
 }

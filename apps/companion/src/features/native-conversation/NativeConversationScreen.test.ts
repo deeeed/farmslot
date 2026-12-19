@@ -65,6 +65,7 @@ mock.module('react-native', {
     Modal: ({ visible, children }: PrimitiveProps & { visible?: boolean }) =>
       visible ? React.createElement('div', { 'data-testid': 'mock-modal' }, children) : null,
     Platform: { OS: 'ios' },
+    Image: primitive('img'),
     Pressable: primitive('button'),
     ScrollView: primitive('div'),
     useWindowDimensions: () => ({ height: 800, width: 400 }),
@@ -102,6 +103,14 @@ mock.module('react-native-reanimated', {
     withSpring: <T>(value: T) => value,
     withTiming: <T>(value: T) => value,
   },
+});
+mock.module('./components/native-provider-icon-sources', {
+  namedExports: {
+    PROVIDER_ICON_SOURCES: { claude: 1, cursor: 2, deepseek: 3, gemini: 4, openai: 5, pi: 6 },
+  },
+});
+mock.module('expo-clipboard', {
+  namedExports: { setStringAsync: async () => true },
 });
 mock.module('../../lib/haptics', {
   namedExports: {
@@ -338,6 +347,7 @@ async function renderConversation(
     watched?: ScreenProps['watched'];
     onToggleWatch?: ScreenProps['onToggleWatch'];
     actions?: Partial<ScreenProps['actions']>;
+    embedded?: boolean;
   },
 ) {
   pressHandlers.clear();
@@ -519,6 +529,7 @@ async function renderConversation(
       onOpenSlotEvidence: extra?.onOpenSlotEvidence,
       watched: extra?.watched,
       onToggleWatch: extra?.onToggleWatch,
+      embedded: extra?.embedded,
     }),
   );
 }
@@ -619,7 +630,9 @@ test('compact native header omits empty history notice and renders contextual co
   });
   assert.doesNotMatch(idleMarkup, /companion-native-history-notice/);
   assert.match(idleMarkup, /companion-native-header/);
-  assert.match(idleMarkup, /companion-native-identity/);
+  // One scrollable pill row; title and identity live in the nav bar when not embedded.
+  assert.match(idleMarkup, /companion-native-header-strip/);
+  assert.doesNotMatch(idleMarkup, /companion-native-identity|companion-native-title/);
   assert.match(idleMarkup, /companion-native-send/);
   assert.doesNotMatch(idleMarkup, /companion-native-steer|companion-native-stop/);
 
@@ -651,11 +664,18 @@ test('compact native header omits empty history notice and renders contextual co
   assert.match(runningDraftMarkup, /companion-native-stop/);
   assert.doesNotMatch(runningDraftMarkup, />Stop</);
 
-  const withHistoryNotice = await renderConversation('idle', {
-    historyNotice: 'Older output saved on host',
-  });
+  const withHistoryNotice = await renderConversation(
+    'idle',
+    { historyNotice: 'Older output saved on host' },
+    { embedded: true },
+  );
+  // Embedded hosts have no nav bar: title, provider identity and icon actions render inline.
+  assert.match(withHistoryNotice, /companion-native-title/);
+  assert.match(withHistoryNotice, /companion-native-identity/);
   assert.match(withHistoryNotice, /companion-native-history-notice/);
   assert.match(withHistoryNotice, /companion-native-history-open/);
+  assert.match(withHistoryNotice, /companion-native-info-open/);
+  assert.doesNotMatch(withHistoryNotice, /Older output saved on host/);
   assert.match(withHistoryNotice, /companion-native-attach-button/);
   assert.doesNotMatch(withHistoryNotice, /companion-native-attach-unsupported/);
 
@@ -1443,16 +1463,17 @@ test('composer renders quick-steer chips and live activity pill contextually and
   assert.equal(stopCalls, 1);
 });
 
-test('header renders compact watch pin button when onToggleWatch is provided and omits it when absent', async () => {
+test('inline header renders compact watch pin button when onToggleWatch is provided and omits it when absent', async () => {
   let toggles = 0;
 
-  const withoutWatch = await renderConversation('idle');
+  const withoutWatch = await renderConversation('idle', {}, { embedded: true });
   assert.doesNotMatch(withoutWatch, /data-testid="companion-native-watch-toggle"/);
 
   const unwatched = await renderConversation(
     'idle',
     {},
     {
+      embedded: true,
       watched: false,
       onToggleWatch: () => {
         toggles += 1;
@@ -1468,6 +1489,7 @@ test('header renders compact watch pin button when onToggleWatch is provided and
     'idle',
     {},
     {
+      embedded: true,
       watched: true,
       onToggleWatch: () => undefined,
     },

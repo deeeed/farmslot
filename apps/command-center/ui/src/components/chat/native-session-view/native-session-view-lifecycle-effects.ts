@@ -9,30 +9,18 @@ import {
 } from '@farmslot/review-dispatch';
 
 import { gateway } from '../../../gateway-client.js';
-import {
-  getResourceNativeOwnerId,
-  getResourceWorkspaceKey,
-  subscribeResourceCache,
-} from '../../../resource-cache.js';
+import { subscribeResourceCache } from '../../../resource-cache.js';
 import { subscribe } from '../../../state.js';
 import {
   loadPersistedCardReceipts,
   subscribeCardReceiptListeners,
 } from '../../../utils/native-session-card-receipts.js';
+import { readOperatorPrefs, subscribeOperatorPrefs } from '../../../utils/operator-prefs.js';
 import {
   getQuickAskConfig,
   QUICK_ASKS_CHANGED,
   type QuickAsksChangedDetail,
 } from '../../../utils/quick-asks.js';
-import {
-  ACCOUNT_PROFILES_PREF_CHANGED,
-  ACCOUNT_PROFILES_PREF_KEY,
-  COMPOSER_PREF_CHANGED,
-  COMPOSER_PREF_KEY,
-  readComposerPreferences,
-  readShowAccountProfiles,
-  resolveDispatchPreferenceScope,
-} from '../../../utils/ui-preferences-storage.js';
 import { hashParams, parseHashRoute } from '../../../utils/url-state.js';
 import { heldDataIsSaved, isSupersededRead } from '../../shared/resource-query-controller.js';
 import type { ChatOpenFileDetail } from '../chat-message.js';
@@ -221,32 +209,13 @@ export interface LifecycleListeners {
   fullscreenChanged: () => void;
   onWindowKeyDown: (event: KeyboardEvent) => void;
   onQuickAsksChanged: (event: CustomEvent<QuickAsksChangedDetail>) => void;
-  onChatPreferenceChanged: () => void;
-  onStoragePrefChanged: (event: StorageEvent) => void;
 }
 
-export function syncChatPreferences(host: NativeSessionViewState): void {
-  const scopeKey = resolveDispatchPreferenceScope(
-    getResourceNativeOwnerId(),
-    getResourceWorkspaceKey(),
-  );
-  host.showAccountProfiles = readShowAccountProfiles(scopeKey);
-  const composer = readComposerPreferences(scopeKey);
-  host.composerShortcut = composer.shortcut;
-  host.composerDelivery = composer.delivery;
-}
-
-export function handleChatPreferenceStorage(
-  host: NativeSessionViewState,
-  event: StorageEvent,
-): void {
-  if (
-    !event.key ||
-    event.key.startsWith(ACCOUNT_PROFILES_PREF_KEY) ||
-    event.key.startsWith(COMPOSER_PREF_KEY)
-  ) {
-    syncChatPreferences(host);
-  }
+function syncChatPreferences(host: NativeSessionViewState): void {
+  const preferences = readOperatorPrefs();
+  host.showAccountProfiles = preferences['ui.showAccountProfiles'];
+  host.composerShortcut = preferences['chat.composer.shortcut'];
+  host.composerDelivery = preferences['chat.composer.delivery'];
 }
 
 export function connectNativeSessionView(
@@ -254,6 +223,7 @@ export function connectNativeSessionView(
   listeners: LifecycleListeners,
 ): void {
   syncChatPreferences(host);
+  host.preferencesStop = subscribeOperatorPrefs(() => syncChatPreferences(host));
   host.cardReceiptStop = subscribeCardReceiptListeners(() => {
     host.cardReceipts = loadPersistedCardReceipts();
   });
@@ -277,9 +247,6 @@ export function connectNativeSessionView(
   if (typeof window !== 'undefined') {
     window.addEventListener('keydown', listeners.onWindowKeyDown);
     window.addEventListener(QUICK_ASKS_CHANGED, listeners.onQuickAsksChanged as EventListener);
-    window.addEventListener(ACCOUNT_PROFILES_PREF_CHANGED, listeners.onChatPreferenceChanged);
-    window.addEventListener(COMPOSER_PREF_CHANGED, listeners.onChatPreferenceChanged);
-    window.addEventListener('storage', listeners.onStoragePrefChanged);
   }
   host.connected = Boolean(host.fixture) || gateway.connectionState === 'connected';
   if (host.fixture) {
@@ -287,7 +254,6 @@ export function connectNativeSessionView(
     return;
   }
   host.ownerStop = subscribeResourceCache(() => {
-    syncChatPreferences(host);
     void host.connect();
   });
   void host.connect();
@@ -316,6 +282,8 @@ export function disconnectNativeSessionView(
     clearTimeout(host.cwdCopyTimer);
     host.cwdCopyTimer = undefined;
   }
+  host.preferencesStop?.();
+  host.preferencesStop = undefined;
   host.cardReceiptStop?.();
   host.cardReceiptStop = undefined;
   host.removeEventListener('chat-open-file', listeners.openFile);
@@ -324,9 +292,6 @@ export function disconnectNativeSessionView(
   if (typeof window !== 'undefined') {
     window.removeEventListener('keydown', listeners.onWindowKeyDown);
     window.removeEventListener(QUICK_ASKS_CHANGED, listeners.onQuickAsksChanged as EventListener);
-    window.removeEventListener(ACCOUNT_PROFILES_PREF_CHANGED, listeners.onChatPreferenceChanged);
-    window.removeEventListener(COMPOSER_PREF_CHANGED, listeners.onChatPreferenceChanged);
-    window.removeEventListener('storage', listeners.onStoragePrefChanged);
   }
   host.revision++;
   clearTimeout(host.timer);

@@ -19,7 +19,7 @@ import {
   type RecipeExecutionCommand,
   RecipeTaskBindingConflictError,
   RecipeTaskBindingRequiredError,
-  recordRecipeAcceptance,
+  recordExecutionAcceptance,
   registeredTaskClaims,
   requireRecipeTaskBinding,
   runTaskDir,
@@ -960,14 +960,15 @@ export function recipeRunAttemptsRoot(
 function recordRunAcceptance(
   taskDir: string | null,
   target: string,
-  result: Parameters<typeof recordRecipeAcceptance>[2] & Pick<RecipeRunResult, 'status'>,
+  result: Parameters<typeof recordExecutionAcceptance>[2] & Pick<RecipeRunResult, 'status'>,
 ): void {
   try {
-    if (!taskDir || result.status !== 'pass') return;
+    if (!taskDir || result.status === 'unknown') return;
     const attemptDir = path.dirname(result.tracePath);
     if (!isSelectableTaskAttemptDir(taskDir, attemptDir)) return;
-    const { recorded, refused } = recordRecipeAcceptance(taskDir, target, result);
-    attemptSelection.recordRecipeAttemptSelection(taskDir, attemptDir);
+    const { recorded, refused } = recordExecutionAcceptance(taskDir, target, result);
+    if (result.status === 'pass')
+      attemptSelection.recordRecipeAttemptSelection(taskDir, attemptDir);
     for (const reason of refused) console.error(`acceptance ledger: not recorded ${reason}`);
     if (recorded.length > 0 && recorded.every((entry) => entry.evidence.length === 0))
       console.error(

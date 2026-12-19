@@ -1,8 +1,7 @@
 import { memo } from 'react';
-import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 
 import type { NativeSessionAnalytics } from '@farmslot/protocol';
-import { type NativeContextFillMetrics, nativeTimeline } from '@farmslot/protocol/client-cache';
+import type { NativeContextFillMetrics } from '@farmslot/protocol/client-cache';
 
 import type { ArtifactHttpHeaders } from '../../../lib/artifact-url';
 import type { ConversationArtifactItem } from '../../../lib/native-artifacts';
@@ -13,13 +12,13 @@ import {
   type ImageAnnotatorModalResult,
 } from '../../visual-review/components/ImageAnnotatorModal';
 import type { RecentRecipeFrame } from '../live-capture-sources-model';
-import { nativeStyles as styles } from '../styles/native-conversation.styles';
 import type { useNativeConversationController } from '../use-native-conversation-controller';
 
 import { LiveScreenCaptureSheet } from './LiveScreenCaptureSheet';
 import { NativeArtifactsSheet } from './NativeArtifactsSheet';
 import { NativeAttachmentPickerModal } from './NativeAttachmentBar';
 import { NativeContextMeterSheet } from './NativeContextMeterSheet';
+import { SavedHistoryModal } from './NativeSavedHistoryModal';
 
 type Screen = ReturnType<typeof useNativeConversationController>;
 
@@ -61,55 +60,6 @@ export interface NativeConversationModalsProps {
   onApplyVisualFeedback: (result: ImageAnnotatorModalResult) => Promise<void> | void;
   onAddLiveCaptureToDraft: (result: ImageAnnotatorModalResult) => Promise<void> | void;
   onCloseAnnotator: () => void;
-}
-
-function SavedHistoryModal({
-  history,
-  onDismiss,
-  onNextPage,
-}: {
-  history: NonNullable<Screen['viewModel']['history']>;
-  onDismiss: () => void;
-  onNextPage: (cursor: number | undefined) => void;
-}) {
-  return (
-    <Modal transparent visible animationType="none" onRequestClose={onDismiss}>
-      <View style={styles.historyShade}>
-        <View style={styles.historyDialog}>
-          <Pressable
-            testID="companion-native-history-close"
-            accessibilityRole="button"
-            style={styles.button}
-            onPress={onDismiss}
-          >
-            <Text style={styles.buttonText}>Close saved output</Text>
-          </Pressable>
-          <Text style={styles.muted}>
-            {history.loading ? 'Reading saved page…' : history.error || 'Saved output, read-only'}
-          </Text>
-          <ScrollView>
-            {history.page
-              ? nativeTimeline(history.page.events).map((entry) => (
-                  <View key={entry.key} style={styles.card}>
-                    <Text style={styles.muted}>{entry.kind}</Text>
-                    <Text style={styles.text}>{entry.text}</Text>
-                  </View>
-                ))
-              : null}
-          </ScrollView>
-          {history.page?.hasMore ? (
-            <Pressable
-              accessibilityRole="button"
-              style={styles.button}
-              onPress={() => onNextPage(history.page?.cursor)}
-            >
-              <Text style={styles.buttonText}>Next saved page</Text>
-            </Pressable>
-          ) : null}
-        </View>
-      </View>
-    </Modal>
-  );
 }
 
 function isAnyConversationModalOpen(props: NativeConversationModalsProps): boolean {
@@ -187,7 +137,7 @@ export const NativeConversationModals = memo(function NativeConversationModals(
         <SavedHistoryModal
           history={vm.history}
           onDismiss={actions.dismissSaved}
-          onNextPage={(cursor) => void actions.readSaved(cursor)}
+          onReadPage={(after) => void actions.readSaved(after)}
         />
       ) : null}
       {artifactsOpen ? (

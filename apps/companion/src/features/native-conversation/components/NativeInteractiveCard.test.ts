@@ -88,6 +88,8 @@ mock.module('../../../components/ArtifactImage', {
     },
   },
 });
+// Its own test covers it, with the gateway record it reads.
+mock.module('./ClientSettingCard', { namedExports: { ClientSettingCard: primitive('div') } });
 mock.module('../../review-dispatch/ReviewDispatchPicker', {
   namedExports: {
     ReviewDispatchPicker: ({
@@ -106,8 +108,8 @@ mock.module('../../review-dispatch/ReviewDispatchPicker', {
 });
 
 async function loadNativeInteractiveCard() {
-  const { buildCompanionMediaArtifactUrl, NativeInteractiveCard } =
-    await import('./NativeInteractiveCard');
+  const { NativeInteractiveCard } = await import('./NativeInteractiveCard');
+  const { buildCompanionMediaArtifactUrl } = await import('./companion-media-artifact-url');
   return { buildCompanionMediaArtifactUrl, NativeInteractiveCard };
 }
 

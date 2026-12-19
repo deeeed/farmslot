@@ -1,0 +1,1 @@
+- `recipe run` in a QA task now records a failed case against its acceptance criteria instead of dropping it.

@@ -153,6 +153,8 @@ export const Events = {
   // Large remote file transfer progress (node ↔ gateway ↔ CC)
   FILE_TRANSFER_PROGRESS: 'file.transfer.progress',
   PACKS_AUTO_UPDATE_UPDATED: 'packs.autoUpdate.updated',
+  /** Personal preferences; delivered only to the identity they belong to. */
+  OPERATOR_PREFS_UPDATED: 'operator.prefs.updated',
 } as const;
 
 // ─── Event payload types ───
@@ -476,20 +478,7 @@ export interface ResourceRelaunchedPayload {
   at: string;
 }
 
-export interface GitHubQuotaObservation {
-  /** Last observed API resource; REST and GraphQL have separate quotas. */
-  resource?: string;
-  observedAt?: string;
-  remaining: number;
-  limit: number;
-  resetAt: string;
-  percentUsed: number;
-}
-
-export interface GitHubRateLimitPayload extends GitHubQuotaObservation {
-  /** Keep independent credential/resource observations so a healthy REST response cannot hide low GraphQL quota. */
-  observations?: GitHubQuotaObservation[];
-}
+export type { GitHubQuotaObservation, GitHubRateLimitPayload } from './github-quota.js';
 
 export interface FleetThumbnail {
   data: string;

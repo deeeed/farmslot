@@ -195,6 +195,7 @@ export function NativeConversationBody(body: NativeConversationBodyProps) {
       <NativeConversationHeader
         selected={selected}
         transparentBackground={transparentBackground}
+        inlineIdentity={screenProps.embedded ?? false}
         connected={vm.connected}
         session={vm.session}
         livenessSummary={meta.livenessSummary}

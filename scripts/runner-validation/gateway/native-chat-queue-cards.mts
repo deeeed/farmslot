@@ -6,7 +6,9 @@
  *   queue      three messages queued by keyboard behind a running turn show once each, in the
  *              queued strip only, and the composer stays free;
  *   drain      releasing the turn runs the queue in order and empties the strip;
- *   card-kept  a worker's queued message arriving under an unanswered choice card leaves it open.
+ *   card-kept  a worker's queued message arriving under an unanswered choice card leaves it open;
+ *   setting    a `client-setting` card changes nothing until Apply, which reaches a second tab; Undo
+ *              restores the saved value and another admin's client hears nothing.
  * Isolated (temp FARMSLOT_HOME/root, own ports). Needs Agent Chrome CDP (FARMSLOT_CDP_PORT, 9323).
  *   TSX_TSCONFIG_PATH=services/gateway/tsconfig.json node --import tsx \
  *     scripts/runner-validation/gateway/native-chat-queue-cards.mts --out <dir> [--only <node,...>]
@@ -23,10 +25,11 @@ import { parseArgs } from 'node:util';
 
 import type { NativeSessionInfo } from '@farmslot/protocol';
 
+import { proveClientSettingCard } from '../lib/client-setting-card-proof.mts';
 import { startProofBrowser } from '../lib/command-center-proof-browser.mts';
 import { freePort, startReaper } from '../lib/isolated-stack.mts';
 
-const NODES = ['focus', 'steer', 'queue', 'drain', 'card-kept'] as const;
+const NODES = ['focus', 'steer', 'queue', 'drain', 'card-kept', 'setting'] as const;
 type ProofNode = (typeof NODES)[number];
 
 const { values } = parseArgs({
@@ -101,6 +104,12 @@ const person = auth.writer.createPrincipal(
   'queue-operator',
 );
 const credential = auth.writer.issueCredential(person.id, 'Queue browser');
+const otherAdmin = auth.writer.createPrincipal(
+  { type: 'person', displayName: 'Other admin' },
+  roles,
+  'other-admin',
+);
+const otherCredential = auth.writer.issueCredential(otherAdmin.id, 'Other client');
 process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = owner.id;
 
 // The native supervisor is detached from the recipe's process group: if the proof is cancelled or
@@ -125,7 +134,9 @@ const results: Record<string, { pass: boolean; detail: unknown }> = {};
 const children: ChildProcess[] = [];
 let server: ReturnType<typeof createServer> | undefined;
 let wss: ReturnType<typeof createWebSocketServer> | undefined;
-let connection: Awaited<ReturnType<InstanceType<typeof GatewayClient>['connect']>> | undefined;
+type Connection = Awaited<ReturnType<InstanceType<typeof GatewayClient>['connect']>>;
+let connection: Connection | undefined;
+let otherConnection: Connection | undefined;
 let session: NativeSessionInfo | undefined;
 let runError: unknown;
 
@@ -151,15 +162,17 @@ const run = async () => {
   const listening = server;
   await new Promise<void>((resolve) => listening.listen(gatewayPort, '127.0.0.1', resolve));
   const gatewayUrl = `ws://127.0.0.1:${gatewayPort}/ws`;
-  const grant = await auth.writer.exchangePersonCredential(credential.secret, {
-    deviceName: 'Queue RPC',
-    deviceKind: 'cli',
-  });
-  connection = await new GatewayClient({
-    url: gatewayUrl,
-    credential: { token: grant.accessToken },
-    timeout: 60_000,
-  }).connect();
+  const signIn = async (secret: string) => {
+    const grant = await auth.writer.exchangePersonCredential(secret, {
+      deviceName: 'Queue RPC',
+      deviceKind: 'cli',
+    });
+    const token = { token: grant.accessToken };
+    return new GatewayClient({ url: gatewayUrl, credential: token, timeout: 60_000 }).connect();
+  };
+  connection = await signIn(credential.secret);
+  const other = await signIn(otherCredential.secret);
+  otherConnection = other;
   const client = connection;
   session = (
     (await connection.call('native.session.create', {
@@ -199,7 +212,7 @@ const run = async () => {
   await sendTurn('Say hello.');
 
   const route = `native?sessionId=${encodeURIComponent(session.id)}&executionNodeId=local`;
-  const { cdp, probe, waitFor, shot, dismissNews } = await startProofBrowser({
+  const browser = await startProofBrowser({
     repo,
     root,
     output,
@@ -208,6 +221,7 @@ const run = async () => {
     route,
     children,
   });
+  const { cdp, probe, waitFor, shot, dismissNews } = browser;
   const check = async (node: ProofNode, prove: () => Promise<unknown>) => {
     if (!only.has(node)) return;
     try {
@@ -249,6 +263,8 @@ const run = async () => {
   console.log('login', JSON.stringify(await cdp('login', route)));
   await cdp('goto', route).catch((error: unknown) => console.warn(String(error)));
   await cdp('focus', route);
+  // A headless window is too short to show a card and the composer together.
+  await cdp('viewport', route, '1280', '900');
   await waitFor<boolean>(
     "return all.some(e=>e.matches('[data-testid=native-message]'));",
     Boolean,
@@ -258,6 +274,10 @@ const run = async () => {
   // Held until `drain` releases it and reports any failure, which must not end the process first.
   const held = sendTurn('Hold this turn open.', 400_000);
   held.catch(() => undefined);
+  const release = async () => {
+    await writeFile(path.join(workspace, 'release'), '');
+    await held;
+  };
   await waitFor<QueueState>(queueState, (value) => value.disabled === false, 'composer enabled');
 
   await check('focus', async () => {
@@ -329,8 +349,7 @@ const run = async () => {
   });
 
   await check('drain', async () => {
-    await writeFile(path.join(workspace, 'release'), '');
-    await held;
+    await release();
     // FIFO: each queued message shows once, in the order it was queued.
     return waitFor<QueueState>(
       queueState,
@@ -381,6 +400,11 @@ const run = async () => {
     );
     return { open, picked };
   });
+
+  await check('setting', async () => {
+    await release();
+    return proveClientSettingCard({ browser, output, route, operator: client, other, sendTurn });
+  });
 };
 
 try {
@@ -406,6 +430,7 @@ try {
       });
   });
   await step(() => connection?.close());
+  await step(() => otherConnection?.close());
   await step(() => resetServerGlobalsForTests());
   await step(async () => {
     const sockets = wss;

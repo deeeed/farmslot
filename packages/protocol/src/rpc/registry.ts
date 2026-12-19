@@ -448,8 +448,9 @@ export const Methods = {
   ASSESSMENT_TEST: 'assessment.test',
   ASSESSMENT_SUGGESTION_PREVIEW: 'assessment.suggestion.preview',
   ASSESSMENT_SUGGESTION_ANALYZE: 'assessment.suggestion.analyze',
-  // Co-Pilot Chat
   OPERATOR_SNAPSHOT: 'operator.snapshot',
+  OPERATOR_PREFS_GET: 'operator.prefs.get',
+  OPERATOR_PREFS_SET: 'operator.prefs.set',
   CHAT_ARCHIVE: 'chat.archive',
   CHAT_CLEAR: 'chat.clear',
   CHAT_NEW: 'chat.new',

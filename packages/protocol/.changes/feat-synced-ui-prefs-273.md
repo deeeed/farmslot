@@ -1,0 +1,1 @@
+- Add `operator.prefs.get`, `operator.prefs.set` and the `operator.prefs.updated` event for personal preferences, and the `client-setting` interactive card that proposes one of them.

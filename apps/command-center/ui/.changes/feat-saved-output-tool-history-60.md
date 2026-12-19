@@ -1,0 +1,1 @@
+- Saved output now shows tool cards with command, status badge and collapsed raw input and output, filter chips (All, Messages, Tools, Errors), a Thinking toggle, search, and earlier/later pages that join tool calls split across pages. The viewer loads on demand.

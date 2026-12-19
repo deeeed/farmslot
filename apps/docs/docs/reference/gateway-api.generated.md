@@ -260,6 +260,8 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `node.health.all`                       | node             | bounded-write | —                                  | —                                  | Node Health All gateway method.                       |
 | `nodes.deploy`                          | nodes            | bounded-write | —                                  | —                                  | Nodes Deploy gateway method.                          |
 | `nodes.list`                            | nodes            | read-only     | —                                  | —                                  | Nodes List gateway method.                            |
+| `operator.prefs.get`                    | operator         | read-only     | —                                  | —                                  | Operator Prefs Get gateway method.                    |
+| `operator.prefs.set`                    | operator         | bounded-write | —                                  | —                                  | Operator Prefs Set gateway method.                    |
 | `operator.snapshot`                     | operator         | bounded-write | —                                  | —                                  | Operator Snapshot gateway method.                     |
 | `packs.autoUpdate.status`               | packs            | read-only     | —                                  | —                                  | Packs AutoUpdate Status gateway method.               |
 | `pairing.candidates`                    | pairing          | bounded-write | —                                  | —                                  | Pairing Candidates gateway method.                    |
@@ -606,6 +608,7 @@ Source: `packages/protocol/src/rpc/slot.ts`
 | `node.disconnected`              | node      | Node Disconnected gateway event.              |
 | `node.health.updated`            | node      | Node Health Updated gateway event.            |
 | `node.version.mismatch`          | node      | Node Version Mismatch gateway event.          |
+| `operator.prefs.updated`         | operator  | Operator Prefs Updated gateway event.         |
 | `packs.autoUpdate.updated`       | packs     | Packs AutoUpdate Updated gateway event.       |
 | `pr.list.updated`                | pr        | Pr List Updated gateway event.                |
 | `pr.updated`                     | pr        | Pr Updated gateway event.                     |

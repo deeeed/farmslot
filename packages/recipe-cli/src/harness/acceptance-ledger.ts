@@ -21,6 +21,7 @@ interface AcceptanceLedgerModule {
     tracePath: string,
     selectedClaims?: RecipeClaimEvidence[],
   ): RecipeClaimEvidence[];
+  transferFailedCaseClaims(taskDir: string, claimsPath: string, tracePath: string): boolean;
 }
 const require = createRequire(import.meta.url);
 const ledger =
@@ -137,4 +138,16 @@ export function recordRecipeAcceptance(
     result.selectedClaims,
   );
   return { recorded, refused: [] };
+}
+
+/** A complete `run`: a pass records its claims; a failed QA case stands against its criteria. */
+export function recordExecutionAcceptance(
+  taskDir: string,
+  target: string,
+  result: Parameters<typeof recordRecipeAcceptance>[2] & { status: string },
+): RecipeAcceptanceRecord {
+  if (result.status === 'pass') return recordRecipeAcceptance(taskDir, target, result);
+  if (result.status === 'fail' && result.claimsPath)
+    ledger.transferFailedCaseClaims(taskDir, result.claimsPath, result.tracePath);
+  return { recorded: [], refused: [] };
 }

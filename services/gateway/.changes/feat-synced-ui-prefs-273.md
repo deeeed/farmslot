@@ -1,0 +1,1 @@
+- Store each signed-in person's composer delivery, composer shortcut and account-profile visibility, and send changes to all their connected clients.

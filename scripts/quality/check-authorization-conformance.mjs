@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 
 import ts from 'typescript';
 
+import { authenticatedClientMethods, nativeOwnerMethods } from './authorization-caller-methods.mjs';
+
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const registryPath = resolve(repoRoot, 'packages/protocol/src/rpc/registry.ts');
 const allowlistPath = resolve(repoRoot, 'docs/reference/authorization-method-classification.json');
@@ -172,51 +174,27 @@ for (const method of routed) {
 if (!allMethods.includes('node.connect'))
   problems.push('node.connect is missing from routed methods');
 
-// These methods expose only the caller's native workspace, not global farm state.
-// Target ownership remains mandatory at runtime even for an enrolled principal.
-const nativeOwnerMethods = new Set([
-  'gateway.ping',
-  'native.profile.list',
-  'native.profile.add',
-  'native.profile.status',
-  'native.profile.remove',
-  'native.session.catalog',
-  'native.node.listDir',
-  'native.session.list',
-  'native.session.create',
-  'native.session.ensure',
-  'native.session.read',
-  'native.session.subscribe',
-  'native.session.unsubscribe',
-  'native.session.setApprovalMode',
-  'native.session.rename',
-  'native.session.attachment.upload',
-  'native.session.send',
-  'native.session.respond',
-  ...['interrupt', 'cancel', 'editQueued', 'steerAllQueued', 'close'].map(
-    (o) => `native.session.${o}`,
-  ),
-  ...['list', 'read', 'changes', 'diff', 'resolve'].map((op) => `native.session.workspace.${op}`),
-  ...['turn.diff', 'subagent.read', 'links.update', 'search'].map((op) => `native.session.${op}`),
-  ...['list', 'create', 'cancel'].map((op) => `native.session.watch.${op}`),
-]);
 for (const method of nativeOwnerMethods) {
   if (!registrySet.has(method) || !routed.has(method))
     problems.push(`Native owner method is not routed: ${method}`);
 }
 
+for (const method of authenticatedClientMethods) {
+  if (!registrySet.has(method))
+    problems.push(`Authenticated client method is not in the registry: ${method}`);
+}
+
 const classifications = allMethods.map((method) => ({
   method,
-  classification:
-    method === 'gateway.performance.report'
-      ? 'authenticated-client'
-      : method === 'node.connect'
-        ? 'node-subject'
-        : nativeOwnerMethods.has(method)
-          ? 'native-owner'
-          : seen.has(method)
-            ? 'operator'
-            : 'admin',
+  classification: authenticatedClientMethods.has(method)
+    ? 'authenticated-client'
+    : method === 'node.connect'
+      ? 'node-subject'
+      : nativeOwnerMethods.has(method)
+        ? 'native-owner'
+        : seen.has(method)
+          ? 'operator'
+          : 'admin',
   ...(privilegedReasons[method] ? { reason: privilegedReasons[method] } : {}),
 }));
 const prettier = await import('prettier');

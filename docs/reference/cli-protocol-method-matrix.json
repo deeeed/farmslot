@@ -9,10 +9,7 @@
       "surface": "rpc-only",
       "note": "Read-only criterion evidence and assessment preview via farmslot rpc acceptance.evidence.get."
     },
-    "analytics.backfill": {
-      "surface": "typed-command",
-      "command": "farmslot analytics"
-    },
+    "analytics.backfill": { "surface": "typed-command", "command": "farmslot analytics" },
     "analytics.query": {
       "surface": "typed-command",
       "command": "farmslot analytics"
@@ -796,6 +793,8 @@
       "surface": "rpc-only",
       "note": "Find which file relative chat paths name on the session's node; available through farmslot rpc."
     },
+    "operator.prefs.get": { "surface": "rpc-only", "note": "Own synced preferences." },
+    "operator.prefs.set": { "surface": "rpc-only", "note": "Own synced preferences." },
     "node.health": {
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."

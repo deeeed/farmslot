@@ -24,8 +24,6 @@ export const PREFERRED_EDITORS: readonly PreferredEditorOption[] = [
 
 export const EDITOR_PREF_KEY = 'farmslot:preferred-editor';
 export const DISPATCH_ADVANCED_OPEN_PREF_KEY = 'farmslot:dispatch-advanced-open';
-export const ACCOUNT_PROFILES_PREF_KEY = 'farmslot:show-account-profiles';
-export const ACCOUNT_PROFILES_PREF_CHANGED = 'farmslot-account-profiles-pref-changed';
 export const SESSIONS_WORKBENCH_PREF_KEY = 'farmslot:sessions-workbench';
 export const SESSIONS_WORKBENCH_PREF_CHANGED = 'farmslot-sessions-workbench-changed';
 export const REVIEW_NAV_WIDTH_KEY = 'farmslot:evidence-review-nav-width';
@@ -38,31 +36,6 @@ const VALID_EDITOR_IDS = new Set<string>(PREFERRED_EDITOR_IDS);
 function scopedStorageKey(baseKey: string, scopeKey?: string): string {
   const normalized = scopeKey?.trim();
   return normalized ? `${baseKey}:${normalized}` : baseKey;
-}
-
-export const COMPOSER_PREF_KEY = 'farmslot:chat-composer';
-export const COMPOSER_PREF_CHANGED = 'farmslot:chat-composer-changed';
-export type ComposerShortcut = 'default' | 'Enter' | 'Shift+Enter';
-export type ComposerDelivery = 'steer' | 'queue';
-
-export function readComposerPreferences(scopeKey?: string) {
-  const shortcut = safeLsGet(scopedStorageKey(`${COMPOSER_PREF_KEY}:shortcut`, scopeKey));
-  const delivery = safeLsGet(scopedStorageKey(`${COMPOSER_PREF_KEY}:delivery`, scopeKey));
-  return {
-    shortcut: shortcut === 'Enter' || shortcut === 'Shift+Enter' ? shortcut : 'default',
-    delivery: delivery === 'steer' ? 'steer' : 'queue',
-  } as const;
-}
-
-export function writeComposerPreference(
-  preference: { shortcut: ComposerShortcut } | { delivery: ComposerDelivery },
-  scopeKey?: string,
-): boolean {
-  const key = 'shortcut' in preference ? 'shortcut' : 'delivery';
-  const value = 'shortcut' in preference ? preference.shortcut : preference.delivery;
-  const saved = safeLsSet(scopedStorageKey(`${COMPOSER_PREF_KEY}:${key}`, scopeKey), value);
-  if (saved) window.dispatchEvent(new CustomEvent(COMPOSER_PREF_CHANGED));
-  return saved;
 }
 
 export function resolveDispatchPreferenceScope(
@@ -87,34 +60,6 @@ export function writeDispatchAdvancedOpen(open: boolean, scopeKey?: string): boo
     scopedStorageKey(DISPATCH_ADVANCED_OPEN_PREF_KEY, scopeKey),
     open ? 'true' : 'false',
   );
-}
-
-export function accountProfilesStorageKey(scopeKey?: string): string {
-  return scopedStorageKey(ACCOUNT_PROFILES_PREF_KEY, scopeKey);
-}
-
-export function readShowAccountProfiles(scopeKey?: string): boolean {
-  const scoped = scopeKey?.trim()
-    ? safeLsGet(scopedStorageKey(ACCOUNT_PROFILES_PREF_KEY, scopeKey))
-    : null;
-  if (scoped === 'true') return true;
-  if (scoped === 'false') return false;
-  return safeLsGet(ACCOUNT_PROFILES_PREF_KEY) === 'true';
-}
-
-export function writeShowAccountProfiles(enabled: boolean, scopeKey?: string): boolean {
-  const saved = safeLsSet(
-    scopedStorageKey(ACCOUNT_PROFILES_PREF_KEY, scopeKey),
-    enabled ? 'true' : 'false',
-  );
-  if (saved && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-    window.dispatchEvent(
-      new CustomEvent(ACCOUNT_PROFILES_PREF_CHANGED, {
-        detail: { enabled, scopeKey: scopeKey?.trim() || undefined },
-      }),
-    );
-  }
-  return saved;
 }
 
 export function readSessionsWorkbenchEnabled(): boolean {

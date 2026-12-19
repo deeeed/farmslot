@@ -11,7 +11,6 @@ import {
   nativeConversationOmissionNotice,
   type NativeHistoryWindowSummary,
   nativeObservationQuery,
-  nativeTimeline,
 } from '@farmslot/protocol/client-cache';
 import type { ConversationArtifactCounts } from '@farmslot/protocol/native-session-models/artifacts';
 import { deriveNativeSessionAnalytics } from '@farmslot/protocol/native-session-models/session-analytics-derive';
@@ -23,7 +22,9 @@ import {
 } from '../../../resource-cache.js';
 import { getState } from '../../../state.js';
 import { resolveNativeEditorHost } from '../../../utils/editor-links.js';
+import { createLazyViewRegistry } from '../../../utils/lazy-views.js';
 import { readChatToolbarControls } from '../../../utils/ui-density.js';
+import { renderLazyOverlay } from '../../shared/lazy-view-renderer.js';
 import { isSupersededRead } from '../../shared/resource-query-controller.js';
 import { renderNativeRunProgressStrip } from '../native-run-progress-model.js';
 import { renderSessionCostDetail } from '../native-session-cost-ui.js';
@@ -56,20 +57,6 @@ import type { NativeSessionViewState } from './native-session-view-state.js';
 import { selectSubagentView } from './native-session-view-subagent-effects.js';
 
 export const SAVED_PAGE_STYLE = html`<style>
-  .saved-native-page {
-    position: fixed;
-    inset: 24px;
-    z-index: 1000;
-    overflow: auto;
-    max-height: calc(100vh - 48px);
-    max-width: calc(100vw - 48px);
-    background: var(--fs-bg-surface, #181818);
-    color: inherit;
-  }
-  .saved-native-page pre {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
   .native-history-notice {
     min-height: 26px;
     max-height: 26px;
@@ -78,32 +65,30 @@ export const SAVED_PAGE_STYLE = html`<style>
   }
 </style>`;
 
+const savedOutputLazy = createLazyViewRegistry({
+  viewer: {
+    label: 'Saved output',
+    tagName: 'native-saved-output-viewer',
+    load: () => import('./native-saved-output-viewer.js'),
+  },
+});
+
 export function renderSavedPageDialog(host: NativeSessionViewState) {
   const history = host.historyObservation.history;
   if (!history) return nothing;
-  return html`<dialog open class="saved-native-page" aria-label="Saved journal page">
-    <button
-      @click=${() =>
-        host.historyTarget && getResourceCache()?.conversations?.dismissHistory(host.historyTarget)}
-    >
-      Close saved output
-    </button>
-    <p>${history.loading ? 'Reading saved page…' : history.error || 'Saved output, read-only'}</p>
-    ${history.page
-      ? nativeTimeline(history.page.events).map(
-          (entry) =>
-            html`<article>
-              <small>${entry.kind}</small>
-              <pre>${entry.text}</pre>
-            </article>`,
-        )
-      : nothing}
-    ${history.page?.hasMore
-      ? html`<button @click=${() => readSavedPage(host, history.page!.cursor)}>
-          Next saved page
-        </button>`
-      : nothing}
-  </dialog>`;
+  const close = () =>
+    host.historyTarget && getResourceCache()?.conversations?.dismissHistory(host.historyTarget);
+  return renderLazyOverlay(
+    savedOutputLazy,
+    'viewer',
+    () =>
+      html`<native-saved-output-viewer
+        .history=${history}
+        .onRead=${(after: number) => readSavedPage(host, after)}
+        .onClose=${close}
+      ></native-saved-output-viewer>`,
+    { host, onClose: close },
+  );
 }
 
 export function renderCompactSessionDetails(

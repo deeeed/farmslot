@@ -1,0 +1,1 @@
+- A failed QA case run on React Native now records its failure against its acceptance criteria instead of dropping it.

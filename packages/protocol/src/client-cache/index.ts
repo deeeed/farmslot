@@ -18,6 +18,7 @@ export * from './native-conversation.js';
 export * from './native-conversation-history.js';
 export * from './native-history.js';
 export * from './native-profile-read-issue.js';
+export * from './native-saved-output.js';
 export * from './network-cost.js';
 export * from './prefetch.js';
 export { gitSourceAlias, readGitSource, readStoredResource } from './read-stored.js';
