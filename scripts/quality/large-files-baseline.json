@@ -48,7 +48,6 @@
     "apps/command-center/ui/src/components/diff-viewer/diff-review.ts": 761,
     "apps/command-center/ui/src/components/dispatch/dispatch-wizard-styles.ts": 988,
     "apps/command-center/ui/src/components/dispatch/dispatch-wizard.ts": 2374,
-    "apps/command-center/ui/src/components/doctor/gateway-doctor.ts": 520,
     "apps/command-center/ui/src/components/evals/eval-cockpit-model.ts": 806,
     "apps/command-center/ui/src/components/evals/eval-cockpit-styles.ts": 905,
     "apps/command-center/ui/src/components/evals/eval-cockpit.ts": 960,
