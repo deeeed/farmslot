@@ -27,7 +27,7 @@ export const COPILOT_CLIENT_SETTING_EXAMPLE = {
   title: 'Steer running turns',
   setting: 'chat.composer.delivery',
   value: 'steer',
-  reason: 'You asked for messages to interrupt the current turn.',
+  reason: 'You asked to interrupt running turns.',
 } as const;
 
 export const COPILOT_CLIENT_SETTING_HINT = [
@@ -35,7 +35,7 @@ export const COPILOT_CLIENT_SETTING_HINT = [
   OPERATOR_PREF_CHOICE_KEYS.map(
     (key) => `\`${key}\` (${OPERATOR_PREF_VALUES[key].join('|')})`,
   ).join(', ') + '; link any other setting with `navigate`.',
-  'Nothing changes until the operator clicks Apply, which sends you no reply.',
+  'Only the operator clicking Apply changes it; you get no reply.',
 ].join(' ');
 
 export interface CopilotProjectIndexEntry {
