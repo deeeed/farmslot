@@ -49,6 +49,7 @@ const record = () => ({
   configured: OPERATOR_PREF_KEYS.filter((key) => key in saved),
 });
 const client = {
+  connectionState: 'connected',
   authenticatedPrincipal: { id: 'ada', generation: 0 },
   authenticatedConnection: { capabilities: { operatorPrefs: 1 } },
   connectionGeneration: 1,

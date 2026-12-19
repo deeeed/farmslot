@@ -1,0 +1,1 @@
+- Add `farmslot pins`, a read-only list of your pinned slots, runs and sessions.

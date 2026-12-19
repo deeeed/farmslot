@@ -501,7 +501,7 @@ export function resolveQuickAsksForContext(
 
 export function createCustomQuickAskId(label: string, existingIds: ReadonlySet<string>): string {
   const baseSlug = sanitizeId(label) || 'ask';
-  const prefix = `custom-${baseSlug}`.slice(0, 56);
+  const prefix = `custom-${baseSlug}`.slice(0, 56).replace(/-+$/, '');
   if (!existingIds.has(prefix) && !BUILT_IN_BY_ID.has(prefix)) {
     return prefix;
   }
