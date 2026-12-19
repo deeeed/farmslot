@@ -44,13 +44,27 @@ let hoveredAnchor: HTMLElement | null = null;
 
 /** A hovered tip closes on Escape wherever focus is. */
 const dismissHovered = (event: KeyboardEvent): void => {
-  if (event.key === 'Escape') hoveredAnchor?.classList.add('is-dismissed');
+  if (event.key === 'Escape' && liveHoveredAnchor()) hoveredAnchor?.classList.add('is-dismissed');
 };
 
 /** A scroll moves the trigger, so the fixed tip follows it. */
 const followHovered = (): void => {
-  if (hoveredAnchor) positionTip(hoveredAnchor);
+  const anchor = liveHoveredAnchor();
+  if (anchor) positionTip(anchor);
 };
+
+/** A re-render can remove the hovered anchor without `mouseleave`; drop the listeners then. */
+function liveHoveredAnchor(): HTMLElement | null {
+  if (hoveredAnchor?.isConnected) return hoveredAnchor;
+  releaseHover();
+  return null;
+}
+
+function releaseHover(): void {
+  hoveredAnchor = null;
+  document.removeEventListener('keydown', dismissHovered);
+  document.removeEventListener('scroll', followHovered, { capture: true });
+}
 
 function openTip(event: Event): void {
   if (event.currentTarget instanceof HTMLElement) hoveredAnchor = event.currentTarget;
@@ -60,9 +74,7 @@ function openTip(event: Event): void {
 }
 
 function closeHoverTip(event: Event): void {
-  if (hoveredAnchor === event.currentTarget) hoveredAnchor = null;
-  document.removeEventListener('keydown', dismissHovered);
-  document.removeEventListener('scroll', followHovered, { capture: true });
+  if (hoveredAnchor === event.currentTarget) releaseHover();
   dismissReset(event);
 }
 
@@ -77,21 +89,22 @@ function placeTip(event: Event): void {
  * Tips are `position: fixed` so they never widen a scroller or get clipped by one; this places the
  * tip under its trigger, or above it near the bottom edge, and keeps it inside the viewport.
  */
-function positionTip(anchor: HTMLElement): void {
+function positionTip(anchor: HTMLElement, retry = true): void {
   const tip = anchor.querySelector<HTMLElement>(':scope > .cp-tip');
   const trigger = anchor.firstElementChild;
   if (!tip || !trigger) return;
-  const box = trigger.getBoundingClientRect();
   tip.style.maxWidth = `${Math.min(280, window.innerWidth - 2 * TIP_EDGE_PX)}px`;
-  tip.style.top = `${box.bottom + TIP_GAP_PX}px`;
-  tip.style.left = `${box.left}px`;
-  requestAnimationFrame(() => {
-    const { offsetWidth: width, offsetHeight: height } = tip;
-    if (!width) return;
-    tip.style.left = `${Math.max(TIP_EDGE_PX, Math.min(box.left, window.innerWidth - width - TIP_EDGE_PX))}px`;
-    if (box.bottom + TIP_GAP_PX + height > window.innerHeight - TIP_EDGE_PX)
-      tip.style.top = `${Math.max(TIP_EDGE_PX, box.top - TIP_GAP_PX - height)}px`;
-  });
+  const { offsetWidth: width, offsetHeight: height } = tip;
+  // Keyboard focus shows the tip only after `:focus-visible` applies, one frame later.
+  if (!width) {
+    if (retry) requestAnimationFrame(() => positionTip(anchor, false));
+    return;
+  }
+  const box = trigger.getBoundingClientRect();
+  const above = box.bottom + TIP_GAP_PX + height > window.innerHeight - TIP_EDGE_PX;
+  tip.classList.toggle('is-above', above);
+  tip.style.top = `${above ? Math.max(TIP_EDGE_PX, box.top - TIP_GAP_PX - height) : box.bottom + TIP_GAP_PX}px`;
+  tip.style.left = `${Math.max(TIP_EDGE_PX, Math.min(box.left, window.innerWidth - width - TIP_EDGE_PX))}px`;
 }
 
 function dismissReset(event: Event): void {
@@ -138,6 +151,10 @@ export const CONFIG_TIP_CSS = `
     right: 0;
     top: -6px;
     height: 6px;
+  }
+  config-panel .cp-tip.is-above::before {
+    top: auto;
+    bottom: -6px;
   }
   config-panel .cp-tip-anchor.is-dismissed > .cp-tip {
     display: none;
