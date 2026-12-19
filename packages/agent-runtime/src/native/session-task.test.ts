@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { NATIVE_SESSION_TASK_ROOT } from '@farmslot/protocol';
+import { NATIVE_SESSION_TASK_ROOT } from '@farmslot/protocol/node/farm-paths';
 
 import { gitIn, setup } from './durability.test-support.js';
 import { NativeSessionManager } from './manager.js';
@@ -147,6 +147,22 @@ test('a task is refused for a run worker and through a link out of the workspace
   symlinkSync(outside, join(cwd, '.farmslot'));
   await assert.rejects(attachSessionTask(session(cwd), inline()), /is a link/);
   assert.equal(existsSync(join(outside, 'session-task')), false);
+});
+
+test('a git exclude file that is a link is never written through', async (t) => {
+  const { cwd } = workspace(t);
+  const shared = join(cwd, 'shared-ignore');
+  writeFileSync(shared, 'node_modules\n');
+  const exclude = join(cwd, '.git/info/exclude');
+  rmSync(exclude, { force: true });
+  symlinkSync(shared, exclude);
+  await assert.rejects(attachSessionTask(session(cwd), inline()), /is a link to a shared file/);
+  assert.equal(readFileSync(shared, 'utf8'), 'node_modules\n');
+  assert.equal(existsSync(join(cwd, NATIVE_SESSION_TASK_ROOT, SESSION)), false);
+
+  // With the line added by the owner of that file, there is nothing left to write.
+  writeFileSync(shared, `node_modules\n**/${NATIVE_SESSION_TASK_ROOT}/\n`);
+  await attachSessionTask(session(cwd), inline());
 });
 
 test('a skill source is a skill installed in the workspace, and no other path', async (t) => {

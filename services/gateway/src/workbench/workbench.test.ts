@@ -14,11 +14,14 @@ import {
   normalizeWorkbenchListParams,
   type Principal,
   type Run,
+  type RuntimeCapabilityHandoff,
   type RuntimeCapabilityLease,
+  type RuntimeCapabilityWindow,
   type TmuxWorkerSummary,
   WORKBENCH_ROW_MAX_BYTES,
   WORKBENCH_ROW_P99_BYTES,
   type WorkbenchListResult,
+  type WorkbenchRowKey,
   workbenchRowKey,
 } from '@farmslot/protocol';
 import type { ResourceChangedPayload } from '@farmslot/protocol/transport/events';
@@ -223,6 +226,7 @@ test('authenticated routeMethod canary enforces admin-only access on workbench.*
   );
   const adminCtx = await makeRouteContext(authRuntime, adminPrincipal);
   const operatorCtx = await makeRouteContext(authRuntime, operatorPrincipal);
+  let guardedRunId: string | undefined;
 
   try {
     // Non-admin operator is rejected at the real routeMethod boundary for all three RPCs
@@ -343,7 +347,73 @@ test('authenticated routeMethod canary enforces admin-only access on workbench.*
         'linked chat waiting for input must appear in Needs You',
       );
     }
+
+    // An answer meets the same native-run guard as the method it is forwarded to.
+    const guarded = createRun(
+      { project: 'farmslot', ticketOrPr: 'T-GUARDED', flowType: 'dev' },
+      { createdByPrincipalId: adminPrincipal.id },
+    );
+    guardedRunId = guarded.id;
+    const worker: NonNullable<Run['agentContexts']>[number] = {
+      id: 'worker',
+      role: 'dev',
+      label: 'Worker',
+      status: 'working',
+      slotId: null,
+      runId: guarded.id,
+      nativeSession: {
+        sessionId: waitingId,
+        executionNodeId: 'local',
+        ownerPrincipalId: 'another-owner',
+        leaseId: 'lease',
+        commandId: 'command',
+      },
+    };
+    const decisions: Run['decisions'] = [
+      {
+        id: 'stuck',
+        type: 'monitor_stuck',
+        title: 'Stuck',
+        description: 'Restart?',
+        actions: [{ id: 'restart', label: 'Restart', style: 'primary' }],
+        createdAt: '2026-12-20T10:00:00.000Z',
+      },
+    ];
+    updateRun(guarded.id, { status: 'monitoring', decisions, agentContexts: [worker] });
+    setWorkbenchLiveSourcesForTests({
+      runs: () => [getRun(guarded.id)!],
+      liveNativeSessions: async () => [],
+      copilotSession: async () => null,
+      tmuxWorkers: async () => [],
+      capabilitySnapshot: async () => ({ version: 1, leases: [], proofPlans: {}, events: [] }),
+      prMonitors: () => [],
+      slots: async () => [],
+    });
+    await assert.rejects(
+      routeMethod(
+        Methods.WORKBENCH_ATTENTION_RESOLVE,
+        {
+          key: `run:${guarded.id}`,
+          action: { kind: 'decision', decisionId: 'stuck' },
+          actionId: 'restart',
+        },
+        adminCtx,
+      ),
+      /Only independent reviewers may use native sessions/,
+    );
+    assert.equal(getRun(guarded.id)?.decisions?.[0]?.resolvedAt, undefined);
   } finally {
+    if (guardedRunId) {
+      const closedAt = new Date().toISOString();
+      updateRun(guardedRunId, {
+        status: 'cancelled',
+        agentContexts: getRun(guardedRunId)?.agentContexts?.map((context) => ({
+          ...context,
+          nativeSession: context.nativeSession && { ...context.nativeSession, closedAt },
+        })),
+      });
+      await deleteRun(guardedRunId);
+    }
     setWorkbenchLiveSourcesForTests(undefined);
     setSessionLinksDirForTests(undefined);
     if (prevHome === undefined) delete process.env.FARMSLOT_HOME;
@@ -976,7 +1046,10 @@ test('workbench projection covers all 5 archetypes, Run.origin-only nesting, cur
 });
 
 test('A5.5 bounds: row serialization <= 2kB p99 / 4kB hard cap and 500 sessions + 200 runs p95 <= 150ms', () => {
+  // Every row carries what each layer can add to it: a live request, a task, links, a quarantine.
+  const BENCH_AT = '2026-12-18T10:00:00.000Z';
   const sessionLinks: SessionLinksRecord[] = [];
+  const liveNativeSessions: NativeSessionSummary[] = [];
   for (let i = 0; i < 500; i += 1) {
     const hex = i.toString(16).padStart(12, '0');
     const sessionId = `aaaaaaaa-aaaa-4aaa-8aaa-${hex}`;
@@ -990,6 +1063,25 @@ test('A5.5 bounds: row serialization <= 2kB p99 / 4kB hard cap and 500 sessions 
       openingPromptSnippet: 'p'.repeat(512),
       state: i % 3 === 0 ? 'closed' : 'active',
       updatedAt: new Date(Date.parse('2026-12-18T10:00:00.000Z') + i * 1000).toISOString(),
+      tmuxLinks: Array.from({ length: 20 }, (_, pane) => ({
+        executionNodeId: 'macpro',
+        tmuxSession: `session-${i}`,
+        window: '0',
+        pane: String(pane),
+        role: 'metro',
+        label: 'l'.repeat(80),
+        source: 'manual',
+        attachedAt: BENCH_AT,
+      })),
+      task: {
+        completedSteps: 120,
+        totalSteps: 240,
+        signal: 's'.repeat(40),
+        acProven: 10,
+        acTotal: 20,
+        boundGeneration: sessionId,
+        observedAt: BENCH_AT,
+      },
       dismissedAutoLinks: [],
       autoOverflow: { prs: [], tickets: [], runIds: [], dropIds: [] },
       workLinks: {
@@ -1012,6 +1104,36 @@ test('A5.5 bounds: row serialization <= 2kB p99 / 4kB hard cap and 500 sessions 
         })),
         runIds: Array.from({ length: 50 }, (_, r) => `run-ref-${r}`),
         dropIds: Array.from({ length: 50 }, (_, d) => `drop-ref-${d}`),
+      },
+    });
+    liveNativeSessions.push({
+      id: sessionId,
+      executionNodeId: 'macpro',
+      ownerPrincipalId: 'alice',
+      runner: 'claude',
+      model: 'opus',
+      cwd: '/tmp/bench',
+      name: `Session ${i} — ${'x'.repeat(240)}`,
+      state: 'waiting',
+      generation: sessionId,
+      pendingRequestSince: BENCH_AT,
+      pendingRequestId: 'r'.repeat(64),
+      hostPid: 1,
+      nativeSessionId: sessionId,
+      accountContextId: 'ambient',
+      executable: '/bin/claude',
+      version: '1.0.0',
+      mode: 'default',
+      accountMode: 'native',
+      capabilities: {
+        modes: ['default'],
+        streaming: true,
+        tools: true,
+        approvals: true,
+        questions: true,
+        interrupt: true,
+        resume: true,
+        contextCompaction: false,
       },
     });
   }
@@ -1042,6 +1164,36 @@ test('A5.5 bounds: row serialization <= 2kB p99 / 4kB hard cap and 500 sessions 
   assert.equal(queryParams.ok, true);
   if (!queryParams.ok) return;
 
+  const benchWindows = runs.map(
+    (run, i): RuntimeCapabilityWindow => ({
+      id: `bench-window-${i}`,
+      owner: { runId: run.id },
+      slotId: 'macpro-slot-1',
+      slotEpoch: 1,
+      physicalId: `device:phone-${i}`,
+      sharedId: 'phone',
+      deviceClass: 'android-serial',
+      policyId: 'policy',
+      leaseIds: [],
+      state: 'quarantined',
+      authority: { kind: 'legacy-unattributed', adoptedAt: BENCH_AT },
+      handoffEpoch: 1,
+      openedAt: BENCH_AT,
+      updatedAt: BENCH_AT,
+    }),
+  );
+  const benchHandoffs = benchWindows.map(
+    (window, i): RuntimeCapabilityHandoff => ({
+      id: `bench-handoff-${i}`,
+      physicalId: window.physicalId,
+      epoch: 1,
+      toWindowId: window.id,
+      state: 'quarantined',
+      quarantine: { reason: 'cleanup failed', at: BENCH_AT },
+      updatedAt: BENCH_AT,
+    }),
+  );
+
   const durationsMs: number[] = [];
   let maxRowBytes = 0;
   let p99RowBytes = 0;
@@ -1053,10 +1205,17 @@ test('A5.5 bounds: row serialization <= 2kB p99 / 4kB hard cap and 500 sessions 
       revision: `bench-${iter}`,
       runs,
       sessionLinks,
-      liveNativeSessions: [],
+      liveNativeSessions,
       copilotSession: null,
       tmux: { workers: [], nodes: new Map() },
-      capabilitySnapshot: { version: 1, leases: benchLeases, proofPlans: {}, events: [] },
+      capabilitySnapshot: {
+        version: 1,
+        leases: benchLeases,
+        proofPlans: {},
+        events: [],
+        windows: benchWindows,
+        handoffs: benchHandoffs,
+      },
       prMonitors: [],
       slots: [],
       scope: {
@@ -1071,6 +1230,12 @@ test('A5.5 bounds: row serialization <= 2kB p99 / 4kB hard cap and 500 sessions 
 
     assert.equal('invalidCursor' in result, false);
     if (!('invalidCursor' in result) && !result.stale && iter === 0) {
+      const recordOf = (row: WorkbenchRowKey) => snapshot.byKey.get(row)?.record;
+      const chat = recordOf(`native:macpro/${sessionLinks[0]!.sessionId}`);
+      assert.equal(chat?.attention.direct?.action?.kind, 'native-request');
+      assert.equal(chat?.tmuxLinkCount, 20);
+      assert.equal(chat?.layers.task?.totalSteps, 240);
+      assert.equal(recordOf('run:bench-run-0')?.attention.direct?.action?.kind, 'quarantine');
       payloadBytes = Buffer.byteLength(JSON.stringify(result), 'utf8');
       const sizes = snapshot.items
         .map((item) => Buffer.byteLength(JSON.stringify(item.record), 'utf8'))

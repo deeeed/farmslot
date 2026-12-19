@@ -4,6 +4,7 @@ import { Methods } from '@farmslot/protocol';
 import { runtimeCapabilityRetryClean } from '../../methods/shared-device-admin.js';
 import { nativeSessionLinksRoute } from '../../native-control/session-links-route.js';
 import { authorizeGatewayMethod } from '../../security/authorization.js';
+import { assertNativeWorkerRpcAccess } from '../../security/native-worker-access.js';
 import { currentSessionPrincipal } from '../../security/work-originator.js';
 import type { AttentionPorts } from '../../workbench/attention.js';
 import { workbenchAttentionResolve, workbenchGet, workbenchList } from '../../workbench/service.js';
@@ -18,26 +19,30 @@ import {
   routePrincipal,
 } from './types.js';
 
-/** Each answer goes through the target's own RPC route, with that method's own authorization. */
+/** Each answer goes through the target's own RPC route, with that method's own access checks. */
 function attentionPorts(ctx: DomainRouteContext): AttentionPorts {
-  const authorize = (method: string) => authorizeGatewayMethod(ctx.authRuntime, ctx.state, method);
+  const authorize = async (method: string, params: unknown) => {
+    const principal = authorizeGatewayMethod(ctx.authRuntime, ctx.state, method);
+    await assertNativeWorkerRpcAccess(method, params);
+    return principal;
+  };
   return {
-    respond: (params) => {
+    respond: async (params) => {
       const method = Methods.NATIVE_SESSION_RESPOND;
-      return nativeSessionLinksRoute(method, params, authorize(method), ctx.emit);
+      return nativeSessionLinksRoute(method, params, await authorize(method, params), ctx.emit);
     },
-    resolveDecision: (params) => {
-      authorize(Methods.RUN_RESOLVE_DECISION);
+    resolveDecision: async (params) => {
+      await authorize(Methods.RUN_RESOLVE_DECISION, params);
       return routeRunMethod(
         Methods.RUN_RESOLVE_DECISION,
         params,
         createRunRouteContext(ctx, createAttestationSession(ctx.state)),
       );
     },
-    retryClean: (params, expected) =>
+    retryClean: async (params, expected) =>
       runtimeCapabilityRetryClean(
         params,
-        authorize(Methods.RUNTIME_CAPABILITY_RETRY_CLEAN),
+        await authorize(Methods.RUNTIME_CAPABILITY_RETRY_CLEAN, params),
         generationLookup(ctx.authRuntime),
         expected,
       ),

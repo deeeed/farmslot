@@ -4,13 +4,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { readLegacyStorageFacts } from './farm-paths-storage.js';
-
-export { readLegacyStorageFacts };
 import { expandHome } from './farmslot-home.js';
+export { readLegacyStorageFacts };
 
 export const FARM_INSTANCE_CLAIM = '.farmslot-instance';
 /** Prior eval inputs stay beside the resolved checkout so parking is a rename. */
 export const EVAL_PRIOR_WORK_DIRECTORY = '.farmslot-eval-prior-work';
+export const NATIVE_SESSION_TASK_ROOT = '.farmslot/session-task'; // below a chat's own cwd
 
 // Refresh always installs the first directory and updates existing entries in the rest.
 const LEGACY_CLI_BIN_DIRS = ['.local/bin', '.npm-global/bin'] as const;

@@ -125,7 +125,7 @@ test('parseTmuxPaneList parses real tmux list-panes output with the production f
     assert.equal(panes[0].cwd, resolvedCwd);
     assert.equal(panes[0].command, 'bash');
     assert.equal(panes[0].target, panes[0].paneId);
-    assert.equal(panes[0].dead, undefined);
+    assert.equal(panes[0].dead, false);
 
     // A kept pane whose process ended is reported dead, from tmux's own flag.
     const tmux = (...args: string[]) =>

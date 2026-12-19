@@ -70,7 +70,7 @@ export function parseTmuxPaneList(stdout: string): NodeTmuxPane[] {
         ...(cwd ? { cwd } : {}),
         ...(command ? { command } : {}),
         ...(parseOptionalInteger(pid) != null ? { pid: parseOptionalInteger(pid) } : {}),
-        ...(dead === '1' ? { dead: true } : {}),
+        ...(dead !== undefined ? { dead: dead === '1' } : {}),
       };
     });
 }

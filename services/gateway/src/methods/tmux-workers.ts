@@ -424,7 +424,7 @@ export function tmuxWorkerFromNodePane(params: {
     ...(pane.command ? { command: pane.command } : {}),
     ...(processRunnerIds.length > 0 ? { processRunnerIds } : {}),
     ...(pane.pid != null ? { pid: pane.pid } : {}),
-    ...(pane.dead ? { dead: true } : {}),
+    ...(pane.dead !== undefined ? { dead: pane.dead } : {}),
     canEndSession:
       !correlation &&
       /^%\d+$/.test(pane.paneId ?? '') &&

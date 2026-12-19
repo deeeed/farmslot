@@ -7,9 +7,6 @@ import { isNativeSessionId } from './native-session-links.js';
 /** Internal gateway-to-node read of an attached task (never a public gateway RPC). */
 export const NATIVE_SESSION_TASK_STATUS = 'native.session.task.status';
 
-/** Relative to the session's own working directory; the session id is the last segment. */
-export const NATIVE_SESSION_TASK_ROOT = '.farmslot/session-task';
-
 export const NATIVE_SESSION_TASK_CAPS = {
   checklistBytes: 32 * 1024,
   steps: 100,

@@ -6,7 +6,7 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
     classification: 'admin',
     reason: 'writes analytics records and updates runs',
   },
-  'analytics.query': { classification: 'admin', reason: 'reads analytics paths directly' },
+  'analytics.query': { classification: 'admin', reason: 'lists and reads analytics by pathname' },
   'assessment.evaluate': { classification: 'admin' },
   'assessment.feedback': { classification: 'admin' },
   'assessment.get': { classification: 'admin' },

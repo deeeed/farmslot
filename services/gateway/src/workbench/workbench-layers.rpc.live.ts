@@ -19,7 +19,6 @@ import {
 } from '@farmslot/agent-runtime/native/durability.test-support';
 import {
   Methods,
-  NATIVE_SESSION_TASK_ROOT,
   type NativeSessionInfo,
   type NativeSessionTaskAttachResult,
   type NativeSessionTmuxLinksUpdateResult,
@@ -30,6 +29,7 @@ import {
   type WorkbenchRecord,
   workbenchRowKey,
 } from '@farmslot/protocol';
+import { NATIVE_SESSION_TASK_ROOT } from '@farmslot/protocol/node/farm-paths';
 
 // A shell started by a farm's gateway carries its settings: none may reach this one.
 for (const name of Object.keys(process.env))
@@ -144,29 +144,28 @@ test('a checklist attached to a live chat works from its next generation on', as
   assert.equal((await get()).detail.chatTask?.bound, true);
 
   const dir = path.join(native.cwd, NATIVE_SESSION_TASK_ROOT, chat.id);
-  for (const step of ['start', '1'])
+  const mark = (step: string) =>
     execFileSync(path.join(dir, 'mark'), [step], {
       cwd: native.cwd,
       env: { ...process.env, FARMSLOT_TASK_DIR: dir },
       stdio: 'pipe',
     });
-  // The next change of the chat refreshes the row: nobody opens the entity, nothing polls.
-  await call(Methods.NATIVE_SESSION_SEND, {
-    sessionId: chat.id,
-    commandId: randomUUID(),
-    text: 'go on',
-  });
+  mark('start');
+  mark('1');
+  // The chat is idle and nobody opens it: the node reports the files, so the row follows them.
   await until(async () => (await row())?.layers.task?.completedSteps === 1);
+  // Past the refreshes the resume itself caused, only the files can report the second step.
+  await new Promise((resolve) => setTimeout(resolve, 2_500));
+  mark('2');
+  await until(async () => (await row())?.layers.task?.completedSteps === 2);
   const { detail } = await get();
   assert.deepEqual(
     detail.checklist?.items.map((item) => item.checked),
-    [true, false],
+    [true, true],
   );
 });
 
 test('an approval is answered from its row, and only while it is the same request', async () => {
-  // The turn started above has to end first, or the message is queued behind it.
-  await until(async () => (await row())?.current?.state === 'idle');
   await call(Methods.NATIVE_SESSION_SEND, {
     sessionId: chat.id,
     commandId: randomUUID(),

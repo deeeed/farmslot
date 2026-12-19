@@ -74,10 +74,7 @@
       "command": "farmslot logout",
       "note": "Confirmed logout revokes the selected CLI device. Device settings or rpc can revoke another owned session."
     },
-    "backlog.archive": {
-      "surface": "typed-command",
-      "command": "farmslot backlog archive"
-    },
+    "backlog.archive": { "surface": "typed-command", "command": "farmslot backlog archive" },
     "backlog.autoDispatchTick": {
       "surface": "typed-command",
       "command": "farmslot backlog",
@@ -1757,7 +1754,10 @@
     "workbench.attention.resolve": { "surface": "rpc-only", "note": "Answer a waiting row." },
     "workbench.get": { "surface": "rpc-only", "note": "Workbench entity detail (ADR-080)." },
     "workbench.list": { "surface": "rpc-only", "note": "Workbench list projection (ADR-080)." },
-    "worker.session.history.get": { "surface": "rpc-only", "note": "Read worker history." },
+    "worker.session.history.get": {
+      "surface": "rpc-only",
+      "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
+    },
     "worker.session.history.subscribe": {
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."

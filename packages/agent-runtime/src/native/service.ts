@@ -211,7 +211,10 @@ async function routeSessionTask(
   method: string,
   p: Record<string, unknown>,
 ): Promise<{ task: NativeSessionTaskAttachResult['task'] | null; bound: boolean }> {
-  const { session } = await client.read(principal, string(p, 'sessionId'), undefined, 1);
+  // The list is in the host's memory; a read of a long chat would open its journal.
+  const sessionId = string(p, 'sessionId');
+  const session = (await client.list(principal)).find(({ id }) => id === sessionId);
+  if (!session) throw new NativeSessionMethodError('NOT_FOUND', 'Native session not found');
   const task =
     method === Methods.NATIVE_SESSION_TASK_ATTACH
       ? await attachSessionTask(session, p)

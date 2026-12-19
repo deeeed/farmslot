@@ -1275,6 +1275,8 @@ export const RESOURCE_QUERY_DEFINITIONS = {
           : []),
         { family: 'workbench', scope: 'list' },
         farmKey('runs'),
+        farmKey('slots'),
+        farmKey('workers'),
         { family: 'capabilities' },
         { family: 'capability-claims' },
         { family: 'copilot', ownerId: 'gateway-copilot' },

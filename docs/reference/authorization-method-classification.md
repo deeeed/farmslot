@@ -8,7 +8,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `acceptance.evidence.analyze`           | admin                |                                                                                    |
 | `acceptance.evidence.get`               | admin                |                                                                                    |
 | `analytics.backfill`                    | admin                | writes analytics records and updates runs                                          |
-| `analytics.query`                       | admin                | reads analytics paths directly                                                     |
+| `analytics.query`                       | admin                | lists and reads analytics by pathname                                              |
 | `assessment.evaluate`                   | admin                |                                                                                    |
 | `assessment.feedback`                   | admin                |                                                                                    |
 | `assessment.get`                        | admin                |                                                                                    |

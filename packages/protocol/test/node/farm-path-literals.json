@@ -264,12 +264,6 @@
     "count": 2
   },
   {
-    "file": "packages/protocol/src/rpc/native-session-task.ts",
-    "literal": ".farmslot/session-task",
-    "reason": "Directory inside a chat's own workspace, joined to the session cwd on its execution node; not Farmslot machine home.",
-    "count": 1
-  },
-  {
     "file": "packages/recipe-cli/src/harness/context-state.ts",
     "literal": "slot-config (~/farmslot-node/pool)",
     "reason": "Diagnostic provenance label for legacy external pool discovery, not a selector.",

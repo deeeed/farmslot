@@ -16,6 +16,7 @@ import type {
 
 import { runtimeCapabilityRetryClean } from '../methods/shared-device-admin.js';
 import { setSessionLinksDirForTests } from '../native-control/session-links.js';
+import { autoTmuxLinksByChat } from '../native-control/session-tmux-links.js';
 import { buildRunRecord } from '../runs/store.js';
 import { registerRuntimeCapabilityRegistry } from '../runtime-capabilities/registry-handle.js';
 import {
@@ -244,18 +245,23 @@ test('a quarantined device shows on the run that left it, and only that quaranti
 });
 
 test('a run links its slot session, with liveness from structured pane state only', async () => {
-  const pane = (dead?: boolean): TmuxWorkerSummary => ({
+  const pane = (dead: boolean | undefined = false): TmuxWorkerSummary => ({
     ref: { nodeId: 'm', session: 'slot-a-tmux', window: '0', pane: '0', target: 'slot-a-tmux:0.0' },
-    ...(dead ? { dead } : {}),
+    dead,
     status: { label: 'x', source: 'tmux', confidence: 'high', state: 'active' },
   });
   const elsewhere: TmuxWorkerSummary = {
     ...pane(),
     ref: { nodeId: 'm', session: 'other', window: '0', pane: '0', target: 'other:0.0' },
   };
-  const liveness = async (workers: TmuxWorkerSummary[], status: Run['status'] = 'monitoring') => {
+  const liveness = async (
+    workers: TmuxWorkerSummary[],
+    status: Run['status'] = 'monitoring',
+    holder = 'run-a',
+  ) => {
     sources(() => [run('run-a', { slotId: 'slot-a', status })], {
       tmuxWorkers: async () => workers,
+      slots: async () => [{ ...SLOT, currentRunId: holder }],
     });
     const { record, detail } = await get('run:run-a');
     assert.equal(record.tmuxLinkCount, detail.tmuxLinks?.length ?? 0);
@@ -263,7 +269,41 @@ test('a run links its slot session, with liveness from structured pane state onl
   };
   assert.deepEqual(await liveness([pane()]), [['slot-a-tmux', 'auto', 'live']]);
   assert.deepEqual(await liveness([pane(true)]), [['slot-a-tmux', 'auto', 'dead']]);
+  const { dead: _unreported, ...older } = pane();
+  assert.deepEqual(await liveness([older]), [['slot-a-tmux', 'auto', 'unknown']]);
   assert.deepEqual(await liveness([elsewhere]), [['slot-a-tmux', 'auto', 'missing']]);
   assert.deepEqual(await liveness([]), [['slot-a-tmux', 'auto', 'unknown']]);
   assert.equal(await liveness([pane()], 'done'), undefined, 'a finished run gave its slot back');
+  assert.equal(
+    await liveness([pane()], 'human-gating', 'run-b'),
+    undefined,
+    'a parked run does not show the run that has its slot now',
+  );
+});
+
+test('a chat links the slots of its own runs, not those of another principal', () => {
+  const origin = {
+    executionNodeId: 'local',
+    sessionId: '22222222-2222-4222-8222-222222222222',
+    sessionGeneration: 'gen-1',
+    principalId: 'alice',
+    verifiedAt: '2026-12-20T10:00:00.000Z',
+  };
+  const slots = new Map(
+    ['run-a', 'run-b'].map((id) => [
+      `slot-${id}`,
+      { ...SLOT, slot: `slot-${id}`, currentRunId: id },
+    ]),
+  );
+  const started = (id: string, createdByPrincipalId: string) =>
+    run(id, { origin, slotId: `slot-${id}`, createdByPrincipalId });
+  const links = autoTmuxLinksByChat([started('run-a', 'alice'), started('run-b', 'bob')], slots, {
+    callerPrincipalId: 'alice',
+    ownedPrincipalIds: new Set(['alice']),
+    callerAuthorized: true,
+  });
+  assert.deepEqual(
+    links.get(`local/${origin.sessionId}`)?.map((link) => link.label),
+    ['Run slot slot-run-a'],
+  );
 });

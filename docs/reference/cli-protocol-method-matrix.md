@@ -722,7 +722,7 @@ CI fails when a registry method is missing from the matrix or this file is stale
 
 | Method                               | Surface  | CLI command | TUI | Note                                                                                           |
 | ------------------------------------ | -------- | ----------- | --- | ---------------------------------------------------------------------------------------------- |
-| `worker.session.history.get`         | rpc-only |             |     | Read worker history.                                                                           |
+| `worker.session.history.get`         | rpc-only |             |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
 | `worker.session.history.subscribe`   | rpc-only |             |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
 | `worker.session.history.unsubscribe` | rpc-only |             |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
 

@@ -1,6 +1,7 @@
 // <workbench-attention>: what the selected entity waits for, and the answer to it (ADR-080 A6.1).
 import { css, html, LitElement, nothing, type PropertyValues } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
+import { keyed } from 'lit/directives/keyed.js';
 
 import {
   Methods,
@@ -178,7 +179,11 @@ export class WorkbenchAttentionBanner extends LitElement {
           </div>`
         : nothing}
       ${attention?.action && detail
-        ? this._renderDetail(detail, !this.actable || this._sending || answered)
+        ? // A new request gets new inputs, so a half-typed answer never carries over to it.
+          keyed(
+            this._actionId,
+            this._renderDetail(detail, !this.actable || this._sending || answered),
+          )
         : nothing}
       ${attention && record?.ref.entity === 'run'
         ? html`<a

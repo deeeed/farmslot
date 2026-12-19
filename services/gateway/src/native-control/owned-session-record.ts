@@ -6,9 +6,12 @@ import { authorizeNativeCaller, nativeSessionRoute } from '../methods/native-ses
 import { nativeRouteOwner } from '../security/native-standalone.js';
 
 import { ensureSessionLinksRecord, sessionLinks } from './session-links.js';
-import type { SessionLinksRecord, SessionRef } from './session-links-store.js';
+import type { SessionRef } from './session-links-store.js';
 
 /**
+ * The owner of a session that has a links record afterwards. An editor reads the record itself,
+ * after its last await, so an edit made meanwhile is kept.
+ *
  * Refuses a session of another principal. Without a record yet, the owner-scoped read proves
  * ownership and refuses worker-managed sessions.
  */
@@ -16,7 +19,7 @@ export async function ownedSessionRecord(
   ref: SessionRef,
   principal: Principal,
   emit: (event: string, payload: unknown) => void,
-): Promise<{ owner: string; record: SessionLinksRecord }> {
+): Promise<string> {
   authorizeNativeCaller(principal);
   const owner = nativeRouteOwner(principal, ref.executionNodeId);
   let record = sessionLinks().store.get(ref);
@@ -34,5 +37,5 @@ export async function ownedSessionRecord(
       'AUTH_FORBIDDEN',
       'Session links belong to another principal scope',
     );
-  return { owner, record };
+  return owner;
 }

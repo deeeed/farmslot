@@ -104,7 +104,7 @@ export function buildWorkbenchProjection(
     slots,
     quarantineByRunId: quarantineAttentionByRun(inputs.capabilitySnapshot, inputs.scope),
   };
-  const autoTmuxLinks = autoTmuxLinksByChat(inputs.runs, slots);
+  const autoTmuxLinks = autoTmuxLinksByChat(inputs.runs, slots, inputs.scope);
   const items: WorkbenchProjectedItem[] = [];
   const byKey = new Map<WorkbenchRowKey, WorkbenchProjectedItem>();
 

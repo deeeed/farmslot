@@ -10,7 +10,7 @@ import { GatewayMethodError } from '../core/method-error.js';
 import { loadFleetStatus } from '../fleet/state.js';
 import { getCachedRunWithArchived, getRun } from '../runs/store.js';
 import { getRuntimeCapabilityRegistry } from '../runtime-capabilities/registry-handle.js';
-import { resolveWorkbenchPrincipalScope } from '../workbench/service.js';
+import { resolveWorkbenchPrincipalScope } from '../workbench/principal-scope.js';
 
 /**
  * Paginated read of capability claims, holders, and ordered waiters across slots and machines.

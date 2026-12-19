@@ -39,7 +39,7 @@ import { listNativeExecutions } from '../runners/native/node.js';
 import { getAllRuns, getRunWithArchived } from '../runs/store.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../runtime-capabilities/store.js';
 import { localNativeOwner } from '../security/native-owner.js';
-import { isStandaloneAdmin, standaloneOwners } from '../security/native-standalone.js';
+import { isStandaloneAdmin } from '../security/native-standalone.js';
 import { loadedWorkGraphRuntime } from '../work-graph/runtime-registry.js';
 import { listWorkGraphs } from '../work-graph/store.js';
 
@@ -51,10 +51,10 @@ import {
   runAttentionDetail,
 } from './attention.js';
 import { buildWorkbenchDetail } from './detail.js';
+import { resolveWorkbenchPrincipalScope } from './principal-scope.js';
 import { buildWorkbenchProjection } from './projection.js';
 import { queryWorkbenchProjection } from './query.js';
 import type {
-  WorkbenchPrincipalScope,
   WorkbenchProjectedItem,
   WorkbenchProjectionInputs,
   WorkbenchProjectionSnapshot,
@@ -96,25 +96,6 @@ export function setWorkbenchLiveSourcesForTests(
   override: WorkbenchLiveSourcesOverride | undefined,
 ): void {
   sourcesOverride = override;
-}
-
-export function resolveWorkbenchPrincipalScope(
-  principal: Principal | undefined,
-): WorkbenchPrincipalScope {
-  if (!principal) {
-    return { callerAuthorized: true };
-  }
-  const owned = new Set<string>([principal.id]);
-  if (isStandaloneAdmin(principal)) {
-    for (const ownerId of standaloneOwners(principal).values()) {
-      owned.add(ownerId);
-    }
-  }
-  return {
-    callerPrincipalId: principal.id,
-    ownedPrincipalIds: owned,
-    callerAuthorized: true,
-  };
 }
 
 function defaultRevision(): string {

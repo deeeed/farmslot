@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { isNativeSessionId, NATIVE_SESSION_TASK_ROOT } from '@farmslot/protocol';
+import { isNativeSessionId } from '@farmslot/protocol';
+import { NATIVE_SESSION_TASK_ROOT } from '@farmslot/protocol/node/farm-paths';
 
 /** Blocked for callers (`BLOCKED_NATIVE_SESSION_ENV_KEYS`); only the host sets it. */
 export const SESSION_TASK_DIR_ENV = 'FARMSLOT_TASK_DIR';

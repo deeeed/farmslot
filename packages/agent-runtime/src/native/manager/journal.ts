@@ -251,6 +251,11 @@ function journalChange(
   return { entry, encoded, commands };
 }
 
+/** Tells observers of this host that something a client shows about its sessions changed. */
+export function commitSessionsRevision(state: Pick<ManagerState, 'root'>): void {
+  durableWrite(join(state.root, 'metadata.json'), { revision: randomUUID() });
+}
+
 export function persistRecord(
   state: ManagerState,
   record: SessionRecord,
@@ -290,8 +295,7 @@ export function persistRecord(
     availableCommands,
   });
   record.workerHistory.observe(entry.info ? { ...entry, info: record.info } : entry);
-  if (entry.info || entry.commands || entry.pending)
-    durableWrite(join(state.root, 'metadata.json'), { revision: randomUUID() });
+  if (entry.info || entry.commands || entry.pending) commitSessionsRevision(state);
   updateConversation(state, record, event, Boolean(entry.info || entry.commands || entry.pending));
   if (isSettledState(record.info, record.pendingRequests.size)) {
     writeSummary(state, record, journal);
@@ -352,7 +356,7 @@ export function loadPersistedSessions(
     if (!['closed', 'failed'].includes(record.info.state)) activeAttachmentSessions.add(id);
   }
   state.attachments.sweepStaleSessions(activeAttachmentSessions);
-  durableWrite(join(state.root, 'metadata.json'), { revision: randomUUID() });
+  commitSessionsRevision(state);
 }
 
 function archiveBlockerReason(record: SessionRecord): string | undefined {

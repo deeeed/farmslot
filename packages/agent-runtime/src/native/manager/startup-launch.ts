@@ -19,13 +19,14 @@ import {
   extractErrorStringArray,
 } from '../commands.js';
 import type { ProcessIdentity } from '../process-tree.js';
-import { bindSessionTask } from '../session-task-dir.js';
+import { bindSessionTask, SESSION_TASK_DIR_ENV } from '../session-task-dir.js';
 import type { NativeWorkerLaunch } from '../worker-launch.js';
 
 import { snapshotSession } from './conversation-view.js';
 import { appendSessionEvent } from './events.js';
 import { scheduleQueuedInput } from './input-queue.js';
 import { persistRecord } from './journal.js';
+import { watchSessionTask } from './session-task-watch.js';
 import type { NativeRunnerTransport, resolveFilesystemProtection } from './startup-validation.js';
 import type { ManagerState, SessionRecord } from './types.js';
 
@@ -182,13 +183,16 @@ async function handleStartupError(options: {
 
 /** A run worker keeps the task its launcher gave it; a chat gets only its own attached one. */
 function launchEnvironment(
+  state: ManagerState,
   environment: NodeJS.ProcessEnv,
-  executionNodeId: string,
   info: NativeSessionInfo,
   worker: boolean,
 ): NodeJS.ProcessEnv {
-  const identified = nativeSessionIdentityEnvironment(environment, executionNodeId, info.id);
-  return worker ? identified : bindSessionTask(identified, info);
+  const identified = nativeSessionIdentityEnvironment(environment, state.executionNodeId, info.id);
+  if (worker) return identified;
+  const bound = bindSessionTask(identified, info);
+  watchSessionTask(state, info.id, bound[SESSION_TASK_DIR_ENV]);
+  return bound;
 }
 
 export async function launchAdapter(options: {
@@ -249,7 +253,7 @@ export async function launchAdapter(options: {
             persistRecord(state, record);
         },
         executable: resolved.executable,
-        env: launchEnvironment(runnerEnvironment, state.executionNodeId, info, !!workerLaunch),
+        env: launchEnvironment(state, runnerEnvironment, info, !!workerLaunch),
         processSandbox: hostProtection?.sandbox,
         ...(workerLaunch
           ? {

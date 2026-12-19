@@ -41,10 +41,22 @@ function sameProgress(
   return comparable(a) === comparable(b);
 }
 
+/** Orders overlapping reads of one chat: the last applied one wins over any that started earlier. */
+let readOrder = 0;
+const appliedOrder = new Map<string, number>();
+
 /** Saves what the node reported, onto the record as it is now, and only when it changed. */
-function noteSessionTask(ref: SessionRef, owner: string, task: NativeSessionTaskStatus | null) {
+export function noteSessionTask(
+  ref: SessionRef,
+  owner: string,
+  task: NativeSessionTaskStatus | null,
+  order: number,
+): void {
   const record = sessionLinks().store.get(ref);
   if (!record || record.ownerPrincipalId !== owner) return;
+  const key = `${ref.executionNodeId}/${ref.sessionId}`;
+  if (order < (appliedOrder.get(key) ?? 0)) return;
+  appliedOrder.set(key, order);
   const next = task ? nativeSessionTaskProgress(task) : undefined;
   if (sameProgress(record.task, next)) return;
   const { task: _previous, ...rest } = record;
@@ -59,11 +71,12 @@ function noteSessionTask(ref: SessionRef, owner: string, task: NativeSessionTask
 /** Reads the task files now, as the session's owner. */
 export async function readNativeSessionTask(record: SessionLinksRecord): Promise<SessionTaskRead> {
   const { executionNodeId, sessionId, ownerPrincipalId } = record;
+  const order = ++readOrder;
   const read = (await routeNativeExecution(ownerPrincipalId, NATIVE_SESSION_TASK_STATUS, {
     executionNodeId,
     sessionId,
   })) as SessionTaskRead;
-  noteSessionTask({ executionNodeId, sessionId }, ownerPrincipalId, read.task);
+  noteSessionTask({ executionNodeId, sessionId }, ownerPrincipalId, read.task, order);
   return read;
 }
 
@@ -76,7 +89,7 @@ export async function attachNativeSessionTask(
   if (!parsed.ok) throw new GatewayMethodError('INVALID_PARAMS', parsed.error);
   const { sessionId, executionNodeId } = parsed.value;
   const ref = { executionNodeId, sessionId };
-  const { owner } = await ownedSessionRecord(ref, principal, emit);
+  const owner = await ownedSessionRecord(ref, principal, emit);
   // This route re-reads the session and refuses a run's worker before the node writes anything.
   const { task, bound } = (await nativeSessionRoute(
     Methods.NATIVE_SESSION_TASK_ATTACH,
@@ -85,7 +98,8 @@ export async function attachNativeSessionTask(
     emit,
   )) as SessionTaskRead;
   if (!task) throw new GatewayMethodError('NATIVE_SESSION_ERROR', 'The node attached no task');
-  noteSessionTask(ref, owner, task);
+  // Taken now: a status read that started before the attach must not remove the task again.
+  noteSessionTask(ref, owner, task, ++readOrder);
   publishNativeSessionChange(executionNodeId, owner);
   return { sessionId, executionNodeId, bound, task };
 }
@@ -109,7 +123,7 @@ async function refreshNodeTasks(nodeId: string, owner: string): Promise<void> {
       console.warn(`[session-task] progress of ${nodeId} not refreshed: ${String(read.reason)}`);
 }
 
-/** `mark` runs inside the chat, so a change of that chat is when its progress may have moved. */
+/** The node reports a change of an attached task's files as a change of its chat. */
 export function watchNativeSessionTasks(): () => void {
   const stop = onAnyNativeSessionChange((nodeId, owner) => {
     const key = JSON.stringify([nodeId, owner]);

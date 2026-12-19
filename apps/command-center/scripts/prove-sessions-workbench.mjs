@@ -292,7 +292,6 @@ async function chatLayers({ drive, chat, call, resume }, name) {
         env: { ...base, FARMSLOT_TASK_DIR: dir },
         stdio: 'pipe',
       });
-    await call('native.session.send', { text: 'go on', commandId: crypto.randomUUID() });
     await reach((s) => s.checklist.includes('Checklist (1/2)'), 'marked step shows by itself');
     await shot('desktop-2-marked');
     await tab('ac-ledger');

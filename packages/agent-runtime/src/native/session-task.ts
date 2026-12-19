@@ -2,20 +2,30 @@
 // No terminal contract, completion gate or publish: `mark` records steps and the recipe engine
 // stays the only verdict writer.
 import { createHash, randomUUID } from 'node:crypto';
-import { chmod, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  lstat,
+  mkdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
 import {
   enumerateChecklistCheckboxes,
   NATIVE_SESSION_TASK_CAPS,
-  NATIVE_SESSION_TASK_ROOT,
   type NativeSessionInfo,
   type NativeSessionTaskAttachResult,
   type NativeSessionTaskStatus,
   normalizeNativeSessionTaskAttach,
   uncheckedChecklist,
 } from '@farmslot/protocol';
+import { NATIVE_SESSION_TASK_ROOT } from '@farmslot/protocol/node/farm-paths';
 
 import { buildMarkShim, defaultMarkCommand, MARK_SHIM, TASK_DOCUMENT } from '../task-init/write.js';
 
@@ -111,6 +121,12 @@ async function excludeFromGit(cwd: string): Promise<void> {
   const current = (await readOptional(file)) ?? '';
   if (current.split('\n').includes(EXCLUDE_LINE)) return;
   await mkdir(path.dirname(file), { recursive: true });
+  const info = await lstat(file).catch((error: unknown) => {
+    if (missing(error)) return undefined;
+    throw error;
+  });
+  if (info && !info.isFile())
+    refuse(`${file} is a link to a shared file; add the line ${EXCLUDE_LINE} there yourself first`);
   const separator = current && !current.endsWith('\n') ? '\n' : '';
   await writeFile(file, `${separator}${EXCLUDE_LINE}\n`, { flag: 'a' });
 }

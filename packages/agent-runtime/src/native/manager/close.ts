@@ -6,6 +6,7 @@ import { dropCheckpoints, finishTurnChanges } from './checkpoints.js';
 import { appendSessionEvent } from './events.js';
 import { persistRecord, writeSummary } from './journal.js';
 import { ownedRecord } from './process-liveness.js';
+import { stopSessionTaskWatch } from './session-task-watch.js';
 import type { ManagerState, SessionRecord } from './types.js';
 
 function cancelQueuedCommands(state: ManagerState, record: SessionRecord): void {
@@ -46,6 +47,7 @@ export async function closeSession(
   const appendEvent = (target: SessionRecord, event: Parameters<typeof appendSessionEvent>[2]) =>
     appendSessionEvent(state, target, event);
   if (record.info.state === 'closed' || record.info.state === 'failed') {
+    stopSessionTaskWatch(state, id);
     if (record.info.processPid && !record.info.processStopped)
       throw new Error('Native process cleanup is unconfirmed; close outcome is unknown');
     // Closing a stopped failed session ends it. Its error and its failed `session.closed` event
@@ -58,6 +60,7 @@ export async function closeSession(
     return;
   }
   if (options?.ifIdle) assertIdleForClose(record);
+  stopSessionTaskWatch(state, id);
   record.info.state = 'closing';
   persistRecord(state, record);
   // The last turn's changes are reported before the session closes.

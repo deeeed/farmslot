@@ -99,11 +99,9 @@ async function updateNativeSessionLinks(
   if (params.executionNodeId !== undefined && typeof params.executionNodeId !== 'string')
     throw new GatewayMethodError('INVALID_PARAMS', 'executionNodeId must be a string');
   const node = params.executionNodeId ?? 'local';
-  const { owner, record } = await ownedSessionRecord(
-    { executionNodeId: node, sessionId },
-    actingPrincipal,
-    emit,
-  );
+  const ref = { executionNodeId: node, sessionId };
+  const owner = await ownedSessionRecord(ref, actingPrincipal, emit);
+  const record = sessionLinks().store.get(ref)!;
   const applied = applyNativeSessionLinksUpdate(record, params, new Date().toISOString());
   if (!applied.ok) throw new GatewayMethodError('INVALID_PARAMS', applied.error);
   saveSessionLinks({ ...record, ...applied.value, updatedAt: new Date().toISOString() });
