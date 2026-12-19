@@ -453,6 +453,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `workGraph.card.remove`                 | admin                |                                                                                    |
 | `workGraph.card.transition`             | admin                |                                                                                    |
 | `workGraph.card.upsert`                 | admin                |                                                                                    |
+| `workGraph.clone`                       | admin                |                                                                                    |
 | `workGraph.create`                      | admin                |                                                                                    |
 | `workGraph.delete`                      | admin                |                                                                                    |
 | `workGraph.gateResolve`                 | admin                |                                                                                    |

@@ -140,10 +140,10 @@ Never proof:
 9. **Unit tests are not a substitute for wiring.** A pure helper can be fully unit-tested while the
    code that calls it is dead. If the claim is "the panel refreshes" or "the effect fires", the recipe
    must exercise the wiring in the running app.
-10. **Graph structural edits are planning-only.** Once a graph has been submitted/started, its
-    structure (nodes, edges) cannot be changed — not even after `pause`. `pause` suspends execution
-    but does not re-open structural editing. If a recipe or CLI teaching step says "pause then edit
-    the graph", that is wrong: create a new graph instead.
+10. **A live graph accepts edits only to steps that have not started.** `workGraph.addNode`,
+    `addNodesBatch`, `upsertEdge` and `removeNode` work on active and paused graphs; a step with a
+    run refuses removal and new start links. `addEdge` still needs a planning graph. Settled and
+    archived graphs take no new steps: copy one with `workGraph.clone`.
 11. **Node inline scripts: prefer `node -e` over HEREDOC for proof scripts.** When writing a `command`
     node that runs a short Node.js assertion inline, use `node -e '…' <file>` rather than
     `node - <<'HEREDOC'\n…\nHEREDOC <file>`. The HEREDOC form does **not** put `<file>` on

@@ -41,6 +41,7 @@ import {
   workGraphsPlanningQuery,
 } from './planning-resources';
 import { usePlanGraphActions } from './use-plan-graph-actions';
+import { usePlanOnboarding } from './use-plan-onboarding';
 
 const prWatchPlanningQuery = resourceQuery<PRWatchListResult>(Methods.PR_WATCH_LIST);
 
@@ -221,6 +222,13 @@ export function usePlanController() {
     runs: filtered.runs,
   });
 
+  const { guideOpen, toggleGuide, draftPlan } = usePlanOnboarding({
+    router,
+    activePlans: graphOverview.activeCount,
+    plansLoaded: graphsQuery.data !== undefined,
+    selectedProjects,
+  });
+
   const roadmapItems = useMemo(
     () =>
       (roadmapQuery.data?.items ?? [])
@@ -354,6 +362,8 @@ export function usePlanController() {
       setSegment,
       dismissDigest,
       showDigest,
+      toggleGuide,
+      draftPlan,
       ...graph.actions,
       openRun,
       restoreParkedRun,
@@ -369,6 +379,7 @@ export function usePlanController() {
       graph.actions,
       cancelQueueItem,
       dismissDigest,
+      draftPlan,
       enqueueBacklogItem,
       markBacklogReady,
       openBacklogItem,
@@ -379,6 +390,7 @@ export function usePlanController() {
       restoreParkedRun,
       setSegment,
       showDigest,
+      toggleGuide,
     ],
   );
 
@@ -396,6 +408,7 @@ export function usePlanController() {
       graphCards: graphOverview.cards,
       monitoredPrs,
       activePlansCount: graphOverview.activeCount,
+      guideOpen,
       roadmapItems,
       queueObservation: queueQuery,
       backlogObservation: backlogQuery,

@@ -88,7 +88,7 @@ export default function BacklogScreen({
           style={styles.secondaryButton}
           onPress={actions.openWorkGraphs}
         >
-          <Text style={styles.secondaryText}>Work graphs</Text>
+          <Text style={styles.secondaryText}>Plans</Text>
         </Pressable>
         <Pressable
           testID="companion-backlog-dispatch-queue"

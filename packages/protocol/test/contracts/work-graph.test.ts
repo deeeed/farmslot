@@ -19,6 +19,8 @@ test('work graph protocol exports method constants and v1 projection shape', () 
   assert.equal(WorkGraphMethods.addNodesBatch, Methods.WORK_GRAPH_ADD_NODES_BATCH);
   assert.equal(WorkGraphMethods.upsertEdge, Methods.WORK_GRAPH_UPSERT_EDGE);
   assert.equal(WorkGraphMethods.reorderLane, Methods.WORK_GRAPH_REORDER_LANE);
+  assert.equal(WorkGraphMethods.clone, Methods.WORK_GRAPH_CLONE);
+  assert.ok(GATEWAY_COMMAND_METHODS.includes(Methods.WORK_GRAPH_CLONE));
   assert.equal(WorkGraphMethods.removeNode, Methods.WORK_GRAPH_REMOVE_NODE);
   assert.equal(WorkGraphMethods.removeEdge, Methods.WORK_GRAPH_REMOVE_EDGE);
   assert.equal(WorkGraphMethods.schedulerTick, 'workGraph.schedulerTick');

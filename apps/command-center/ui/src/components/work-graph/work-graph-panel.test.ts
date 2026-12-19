@@ -340,7 +340,32 @@ test('renderWorkGraphOverviewCanvas renders grouped active graphs and invokes fo
   ]);
 });
 
-test('Overview guards Quick Drop until a plan is focused and focused Quick Drop displays its target plan', () => {
+test('#plan copy uses board words instead of engine jargon', () => {
+  const g1 = makeGraph('wg_alpha', 'active', '2026-12-17T08:00:00.000Z');
+  const bar = renderWorkGraphSwitcherBar({
+    graphs: [g1],
+    selectedGraph: g1,
+    viewMode: 'swimlanes',
+    quickDropOpen: false,
+    onSelectGraph: () => undefined,
+    onSelectViewMode: () => undefined,
+    onToggleQuickDrop: () => undefined,
+    onOpenInventory: () => undefined,
+  });
+  const overview = renderWorkGraphOverviewCanvas({
+    graphs: [g1],
+    backlogItems: [],
+    onFocusGraph: () => undefined,
+    onFocusNode: () => undefined,
+  });
+  const markup = `${litText(bar)} ${litText(overview)}`;
+  for (const word of ['Board', 'steps', 'Lanes', 'link', 'Inspect Board', 'Add steps'])
+    assert.ok(markup.includes(word), `missing ${word}`);
+  const visible = markup.replace(/<[^>]*>/g, ' ');
+  assert.doesNotMatch(visible, /\b(DAG|Swimlanes|nodes|edges|Quick Drop|multi-graph)\b/i);
+});
+
+test('Overview guards Add steps until a plan is open and the drawer displays its target plan', () => {
   const g1 = makeGraph('wg_alpha', 'active', '2026-12-17T08:00:00.000Z');
   let toggleCount = 0;
 
@@ -357,7 +382,7 @@ test('Overview guards Quick Drop until a plan is focused and focused Quick Drop 
     onOpenInventory: () => undefined,
   });
   const overviewMarkup = litText(overviewBar);
-  assert.match(overviewMarkup, /Focus a plan before using Quick Drop/);
+  assert.match(overviewMarkup, /Open a plan before adding steps/);
   for (const handler of collectClickHandlers(overviewBar)) handler();
   assert.equal(toggleCount, 0);
 

@@ -176,7 +176,7 @@ export function buildPlanListItems(params: {
     if (params.graphsLoading) {
       items.push({ kind: 'loading', id: 'graphs' });
     } else if (params.graphCards.length === 0) {
-      items.push({ kind: 'empty', id: 'graphs', message: 'No work graphs in this scope.' });
+      items.push({ kind: 'empty', id: 'graphs', message: 'No plans in this scope yet.' });
     } else {
       for (const card of params.graphCards) {
         items.push({ kind: 'work-graph', card });

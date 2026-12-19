@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 
 import {
+  isRunningWorkNode,
   isSchedulerAuthoritativeGraph,
   isStackedPrEdge,
   WORK_GRAPH_ERROR_CODES,
@@ -11,7 +12,6 @@ import {
   type WorkGraphUpsertEdgeParams,
   type WorkGraphUpsertEdgeResult,
   type WorkNode,
-  type WorkReferenceStatus,
 } from '@farmslot/protocol';
 
 import { getBacklogItemSnapshot } from '../backlog/store.js';
@@ -24,6 +24,7 @@ import {
   assertValidEdgeCondition,
   stackUpstreamId,
 } from './graph-validation.js';
+import { stepHasLiveRun, withdrawQueuedStep } from './step-withdrawal.js';
 
 export type WorkGraphRecord = WorkGraphSnapshot & { originator?: WorkOriginator };
 
@@ -37,7 +38,6 @@ export interface WorkGraphStoreRuntime {
   emit(snapshot: WorkGraphRecord): void;
   project(snapshot: WorkGraphRecord): WorkGraphProjection;
   schedulerTick(params: { graphId: string }): Promise<unknown>;
-  referenceStatusToNodeStatus(status: WorkReferenceStatus): WorkNode['status'];
 }
 
 export function invalidWorkGraphParams(message: string): never {
@@ -50,7 +50,9 @@ export function assertMutableWorkGraph(snapshot: WorkGraphRecord, action: string
   }
 }
 
-function shouldReconcileAfterEdgeMutation(status: WorkGraphRecord['graph']['status']): boolean {
+export function shouldReconcileAfterEdgeMutation(
+  status: WorkGraphRecord['graph']['status'],
+): boolean {
   return isSchedulerAuthoritativeGraph(status) || status === 'needs-attention';
 }
 
@@ -58,7 +60,7 @@ function backlogProject(node: WorkNode): string | undefined {
   return node.backlogItemId ? getBacklogItemSnapshot(node.backlogItemId)?.project : undefined;
 }
 
-function clearOrphanedStackBase(
+export function clearOrphanedStackBase(
   snapshot: WorkGraphRecord,
   toNodeId: string,
   fromNodeId: string,
@@ -120,6 +122,22 @@ function buildUpsertedEdge(
   };
 }
 
+/**
+ * The next tick reads a pending start link into admitted work as a regressed dependency and stops
+ * the whole plan. Live plans therefore refuse the link once the step has a worker or a result, and
+ * return true for a step that is only ready or queued, which must be withdrawn first.
+ */
+function startLinkHoldsBack(snapshot: WorkGraphRecord, toNode: WorkNode, edge: WorkEdge): boolean {
+  if (snapshot.graph.status === 'planning' || toNode.kind !== 'backlog') return false;
+  if (edge.blocks === 'completion' || !edge.required || edge.status !== 'pending') return false;
+  if (isRunningWorkNode(toNode) || toNode.status === 'succeeded' || stepHasLiveRun(toNode))
+    throw new Error(
+      `Step ${toNode.id} is already ${toNode.status === 'succeeded' ? 'done' : 'running'}; ` +
+        'link a step that has not started, or use a completion link.',
+    );
+  return toNode.status === 'ready' || toNode.status === 'queued';
+}
+
 export async function upsertWorkGraphEdgeInteractive(
   runtime: WorkGraphStoreRuntime,
   params: WorkGraphUpsertEdgeParams,
@@ -149,12 +167,14 @@ export async function upsertWorkGraphEdgeInteractive(
       assertStackEdge(snapshot, fromNode, toNode, backlogProject, existing?.id);
     }
     const nextEdge = buildUpsertedEdge(runtime, snapshot.graph.id, spec, existing);
+    const holdsBack = startLinkHoldsBack(snapshot, toNode, nextEdge);
     const candidateEdges =
       existingIndex >= 0
         ? snapshot.edges.map((candidate, index) => (index === existingIndex ? nextEdge : candidate))
         : [...snapshot.edges, nextEdge];
     // Fail closed before mutating snapshot or persisting anything.
     assertNoCycle({ nodes: snapshot.nodes, edges: candidateEdges });
+    if (holdsBack) await withdrawQueuedStep(snapshot, toNode, originator);
     snapshot.edges = candidateEdges;
     if (existing && isStackedPrEdge(existing)) {
       clearOrphanedStackBase(snapshot, existing.toNodeId, existing.fromNodeId);

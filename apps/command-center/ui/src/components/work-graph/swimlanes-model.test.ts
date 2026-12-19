@@ -402,6 +402,29 @@ test('parked tray collects Detached CI watch and Restore queued runs holding 0 s
   assert.deepEqual(autoCard.lifecycleBadge, { label: 'Parked · 0 slots', tone: 'parked' });
 });
 
+test('reorder keeps running cards in place and counts drop positions without them', () => {
+  const card = (nodeId: string, draggable = true) => ({ nodeId, draggable });
+  const lane = (slotId: string, cards: ReturnType<typeof card>[]) => ({ slotId, cards });
+  const lanes = [
+    lane('slot-1', [card('running', false), card('a'), card('b')]),
+    lane('slot-2', [card('c')]),
+  ];
+  // Dropped on card "a" (index 1 in the lane, 0 among movable cards).
+  assert.deepEqual(
+    computeLaneReorderPlan({
+      lanes,
+      draggedNodeId: 'c',
+      targetSlotId: 'slot-1',
+      targetIndex: 1,
+    }),
+    { slotId: 'slot-1', orderedNodeIds: ['c', 'a', 'b'], changed: true },
+  );
+  assert.equal(
+    computeLaneReorderPlan({ lanes, draggedNodeId: 'running', targetSlotId: 'slot-2' }).changed,
+    false,
+  );
+});
+
 test('edge preset builder and cycle error formatter produce canonical RPC payloads and feedback', () => {
   const stackInput = buildEdgeUpsertInput({
     graphId: 'wg-1',

@@ -68,6 +68,7 @@ import {
   autoRecoveryPresetPatch,
   autoRecoveryUpdateFromDraft,
 } from './config-panel-auto-recovery-model.js';
+import { CONFIG_PANEL_IA_CSS } from './config-panel-ia-styles.js';
 import { configPanelLoadingStyle, renderConfigPanelStyles } from './config-panel-styles.js';
 import {
   type ConfigPanelFlowsState,
@@ -76,7 +77,10 @@ import {
   formatConfigPanelRoute,
   parseConfigPanelRoute,
 } from './config-panel-url-state.js';
-import { CONFIG_SIDEBAR_POLICIES, filterConfigSidebar } from './config-search-model.js';
+import type { ConfigSidebarPolicyId } from './config-search-model.js';
+import { renderSettingsOverview } from './config-settings-overview.js';
+import { renderConfigSidebar } from './config-sidebar.js';
+import { CONFIG_TIP_CSS, renderConfigHelp } from './config-tooltip.js';
 import { renderRunnerQuota } from './seat-quota-rows.js';
 import {
   SETTING_SPOTLIGHT_CSS,
@@ -571,181 +575,24 @@ export class ConfigPanel extends LitElement {
   }
 
   private renderSidebar() {
-    const pools = this.filteredPools;
-    const projects = this.filteredProjects;
-    const search = filterConfigSidebar({
+    return renderConfigSidebar({
       query: this._sidebarQuery,
-      pools,
-      projects,
-      policies: CONFIG_SIDEBAR_POLICIES,
+      pools: this.filteredPools,
+      projects: this.filteredProjects,
+      selection: this._selection,
+      onQuery: (query) => {
+        this._sidebarQuery = query;
+      },
+      onSelectPool: (machine) => this.selectPool(machine),
+      onSelectProject: (name) => this.selectProject(name),
+      onSelectPage: (kind) => this.selectPage(kind),
     });
-    const matchedPolicies = new Set(search.policies.map((policy) => policy.id));
-    const showPoolsSection = !search.hasQuery || search.pools.length > 0;
-    const showProjectsSection =
-      !search.hasQuery || search.projects.length > 0 || matchedPolicies.has('maturity');
+  }
 
-    return html`
-      <div class="cp-sidebar">
-        <div class="cp-sidebar-search">
-          <input
-            type="text"
-            class="cp-sidebar-search-input"
-            data-testid="config-sidebar-search"
-            aria-label="Filter machines, slots, projects"
-            placeholder="Filter machines, slots, projects…"
-            .value=${this._sidebarQuery}
-            @input=${(event: Event) => {
-              if (event.currentTarget instanceof HTMLInputElement) {
-                this._sidebarQuery = event.currentTarget.value;
-              }
-            }}
-            @keydown=${(event: KeyboardEvent) => {
-              if (event.key === 'Escape' && this._sidebarQuery) {
-                event.preventDefault();
-                this._sidebarQuery = '';
-              }
-            }}
-          />
-          ${search.hasQuery
-            ? html`
-                <span class="cp-sidebar-search-count" data-testid="config-sidebar-search-count">
-                  ${search.totalMatches}
-                </span>
-                <button
-                  type="button"
-                  class="cp-sidebar-search-clear"
-                  data-testid="config-sidebar-search-clear"
-                  aria-label="Clear filter"
-                  title="Clear filter"
-                  @click=${() => {
-                    this._sidebarQuery = '';
-                  }}
-                >
-                  ×
-                </button>
-              `
-            : nothing}
-        </div>
-        ${search.hasQuery && search.totalMatches === 0
-          ? html`<div class="cp-sidebar-empty" data-testid="config-sidebar-empty">
-              No matching config items
-            </div>`
-          : html`
-              ${showPoolsSection
-                ? html`
-                    <div class="cp-sidebar-section">
-                      <div class="cp-sidebar-title">Pools</div>
-                      ${search.pools.map(
-                        (p) => html`
-                          <button
-                            class="cp-sidebar-item ${this._selection?.kind === 'pool' &&
-                            this._selection.machine === p.machine
-                              ? 'active'
-                              : ''}"
-                            @click=${() => this.selectPool(p.machine)}
-                          >
-                            <span class="cp-item-icon">#</span>
-                            <span class="cp-item-label">${p.machine}</span>
-                            <span class="cp-item-badge">${p.slots.length}</span>
-                          </button>
-                        `,
-                      )}
-                    </div>
-                  `
-                : nothing}
-              ${showProjectsSection
-                ? html`
-                    <div class="cp-sidebar-section">
-                      <div class="cp-sidebar-title">Projects</div>
-                      ${matchedPolicies.has('maturity')
-                        ? html`
-                            <button
-                              class="cp-sidebar-item ${this._selection?.kind === 'maturity'
-                                ? 'active'
-                                : ''}"
-                              data-testid="config-sidebar-maturity"
-                              @click=${() => {
-                                this.leavePoolEditor();
-                                this._selection = { kind: 'maturity' };
-                                this._updateHash();
-                              }}
-                            >
-                              <span class="cp-item-icon">*</span>
-                              <span class="cp-item-label">Maturity</span>
-                              <span class="cp-item-badge">${projects.length}</span>
-                            </button>
-                          `
-                        : nothing}
-                      ${search.projects.map(
-                        (p) => html`
-                          <button
-                            class="cp-sidebar-item ${this._selection?.kind === 'project' &&
-                            this._selection.name === p.name
-                              ? 'active'
-                              : ''}"
-                            @click=${() => this.selectProject(p.name)}
-                          >
-                            <span class="cp-item-icon">@</span>
-                            <span class="cp-item-label">${p.name}</span>
-                          </button>
-                        `,
-                      )}
-                    </div>
-                  `
-                : nothing}
-              ${matchedPolicies.has('flows')
-                ? html`
-                    <div class="cp-sidebar-section">
-                      <button
-                        class="cp-sidebar-item ${this._selection?.kind === 'flows' ? 'active' : ''}"
-                        @click=${() => {
-                          this._selection = { kind: 'flows' };
-                          this._updateHash();
-                        }}
-                      >
-                        <span class="cp-item-icon">/</span>
-                        <span class="cp-item-label">Flows</span>
-                      </button>
-                    </div>
-                  `
-                : nothing}
-              ${matchedPolicies.has('llm')
-                ? html`
-                    <div class="cp-sidebar-section">
-                      <button
-                        class="cp-sidebar-item ${this._selection?.kind === 'llm' ? 'active' : ''}"
-                        @click=${() => {
-                          this._selection = { kind: 'llm' };
-                          this._updateHash();
-                        }}
-                      >
-                        <span class="cp-item-icon">~</span>
-                        <span class="cp-item-label">LLM</span>
-                      </button>
-                    </div>
-                  `
-                : nothing}
-              ${matchedPolicies.has('settings')
-                ? html`
-                    <div class="cp-sidebar-section">
-                      <button
-                        class="cp-sidebar-item ${this._selection?.kind === 'settings'
-                          ? 'active'
-                          : ''}"
-                        @click=${() => {
-                          this._selection = { kind: 'settings' };
-                          this._updateHash();
-                        }}
-                      >
-                        <span class="cp-item-icon">s</span>
-                        <span class="cp-item-label">Settings</span>
-                      </button>
-                    </div>
-                  `
-                : nothing}
-            `}
-      </div>
-    `;
+  private selectPage(kind: ConfigSidebarPolicyId) {
+    this.leavePoolEditor();
+    this._selection = { kind };
+    this._updateHash();
   }
 
   private renderPoolStructured(pool: PoolConfig) {
@@ -1337,18 +1184,8 @@ export class ConfigPanel extends LitElement {
   }
   private renderSettingsContent() {
     const prefs = this._notificationPrefs;
-    const snoozed = isNotificationSnoozed(prefs);
-    const snoozeUntilLabel =
-      snoozed && prefs.snoozedUntilMs !== null
-        ? new Date(prefs.snoozedUntilMs).toLocaleTimeString([], {
-            hour: '2-digit',
-            minute: '2-digit',
-          })
-        : '';
-    const permission = this._notificationPermission;
-    const { label: permissionLabel, tone: permissionTone } =
-      NOTIFICATION_PERMISSION_META[permission];
     return html`
+      ${renderSettingsOverview(gateway.isGlobalAdmin)}
       <dispatch-preferences-section></dispatch-preferences-section>
       <external-file-settings-section></external-file-settings-section>
       <div
@@ -1357,43 +1194,15 @@ export class ConfigPanel extends LitElement {
         data-settings-section="notifications"
       >
         <div class="cp-section-title cp-section-title--row">
-          <span>Notifications</span>
-          <div class="cp-notif-actions">
-            ${snoozed
-              ? html`
-                  <span
-                    class="cp-notif-pill cp-notif-pill--warn"
-                    data-testid="cc-notif-snooze-status"
-                  >
-                    Snoozed until ${snoozeUntilLabel}
-                  </span>
-                  <button
-                    type="button"
-                    class="cp-btn-sm"
-                    data-testid="cc-notif-resume"
-                    @click=${() => {
-                      this._notificationPrefs = clearNotificationSnooze();
-                    }}
-                  >
-                    Resume
-                  </button>
-                `
-              : html`
-                  <button
-                    type="button"
-                    class="cp-btn-sm"
-                    data-testid="cc-notif-snooze-1h"
-                    @click=${() => {
-                      const oneHour =
-                        NOTIFICATION_SNOOZE_PRESETS.find((p) => p.id === '1h')?.durationMs ??
-                        60 * 60 * 1000;
-                      this._notificationPrefs = snoozeNotifications(oneHour);
-                    }}
-                  >
-                    Snooze 1h
-                  </button>
-                `}
-          </div>
+          <span class="cp-section-label">
+            Notifications
+            ${renderConfigHelp(
+              'cp-tip-help-notifications',
+              'notifications',
+              'Alerts for runs, sessions, decisions and Co-Pilot replies. Turn on the master switch, then pick which categories alert you.',
+            )}
+          </span>
+          ${this.renderNotificationSnooze()}
         </div>
         <div class="cp-auto-card">
           <div class="cp-auto-card-head" data-setting-id="notifications.enabled">
@@ -1405,6 +1214,12 @@ export class ConfigPanel extends LitElement {
             </div>
             ${this.renderNotificationCoreToggle('enabled', prefs.enabled ? 'Enabled' : 'Disabled')}
           </div>
+          ${prefs.enabled
+            ? nothing
+            : html`<p class="cp-next-step" data-testid="cc-notif-next-step">
+                Notifications are off. Next step: turn on Enable notifications above to choose
+                sound, banners and alert categories.
+              </p>`}
           <div class="cp-auto-card-head" data-setting-id="notifications.sound">
             <div>
               <div class="cp-auto-title">Sound</div>
@@ -1433,62 +1248,7 @@ export class ConfigPanel extends LitElement {
             </div>
             ${this.renderNotificationCoreToggle('watchlistOnly', 'Watchlist only')}
           </div>
-          <div class="cp-auto-card-head cp-notif-permission-row">
-            <div>
-              <div class="cp-auto-title cp-feature-title">
-                <span>Browser alerts permission</span>
-                <span
-                  class=${`cp-notif-pill cp-notif-pill--${permissionTone}`}
-                  data-testid="cc-notif-permission-badge"
-                >
-                  ${permissionLabel}
-                </span>
-              </div>
-              <div class="cp-auto-subtitle">
-                ${this._testNotificationStatus ||
-                (permission === 'denied'
-                  ? 'Notifications are blocked in your browser site settings.'
-                  : 'Test sound and desktop notification delivery in this browser.')}
-              </div>
-            </div>
-            <div class="cp-notif-actions">
-              ${permission === 'default'
-                ? html`
-                    <button
-                      type="button"
-                      class="cp-btn-sm cp-btn-sm--accent"
-                      data-testid="cc-notif-enable-browser"
-                      @click=${async () => {
-                        const granted = await requestPermission();
-                        this._notificationPermission = getNotificationPermissionState();
-                        this._testNotificationStatus = granted
-                          ? 'Browser alerts enabled.'
-                          : 'Browser alert permission was not granted.';
-                      }}
-                    >
-                      Enable browser alerts
-                    </button>
-                  `
-                : nothing}
-              <button
-                type="button"
-                class="cp-btn-sm"
-                data-testid="cc-notif-send-test"
-                @click=${async () => {
-                  const res = await sendTestNotification();
-                  this._notificationPermission = res.permission;
-                  this._testNotificationStatus =
-                    res.delivered === 'os'
-                      ? 'Test alert sent.'
-                      : res.delivered === 'sound-only'
-                        ? 'Played sound alert (enable browser alerts for OS popups).'
-                        : 'Browser Notification API unavailable in this environment.';
-                }}
-              >
-                Send test alert
-              </button>
-            </div>
-          </div>
+          ${this.renderNotificationPermissionRow()}
           <div class="cp-notif-group-label">Alert categories</div>
           ${NOTIFICATION_CATEGORY_DEFINITIONS.map((def) =>
             this.renderNotificationCategoryRow(def.id, def.label, def.description),
@@ -1498,6 +1258,110 @@ export class ConfigPanel extends LitElement {
       <features-settings-section></features-settings-section>
       <quick-asks-config-section></quick-asks-config-section>
     `;
+  }
+
+  private renderNotificationSnooze() {
+    const prefs = this._notificationPrefs;
+    if (!isNotificationSnoozed(prefs))
+      return html`<div class="cp-notif-actions">
+        <button
+          type="button"
+          class="cp-btn-sm"
+          data-testid="cc-notif-snooze-1h"
+          @click=${() => {
+            const oneHour =
+              NOTIFICATION_SNOOZE_PRESETS.find((p) => p.id === '1h')?.durationMs ?? 60 * 60 * 1000;
+            this._notificationPrefs = snoozeNotifications(oneHour);
+          }}
+        >
+          Snooze 1h
+        </button>
+      </div>`;
+    const until =
+      prefs.snoozedUntilMs !== null
+        ? new Date(prefs.snoozedUntilMs).toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        : '';
+    return html`<div class="cp-notif-actions">
+      <span class="cp-notif-pill cp-notif-pill--warn" data-testid="cc-notif-snooze-status">
+        Snoozed until ${until}
+      </span>
+      <button
+        type="button"
+        class="cp-btn-sm"
+        data-testid="cc-notif-resume"
+        @click=${() => {
+          this._notificationPrefs = clearNotificationSnooze();
+        }}
+      >
+        Resume
+      </button>
+    </div>`;
+  }
+
+  private renderNotificationPermissionRow() {
+    const permission = this._notificationPermission;
+    const { label, tone } = NOTIFICATION_PERMISSION_META[permission];
+    return html`<div class="cp-auto-card-head cp-notif-permission-row">
+      <div>
+        <div class="cp-auto-title cp-feature-title">
+          <span>Browser alerts permission</span>
+          <span
+            class=${`cp-notif-pill cp-notif-pill--${tone}`}
+            data-testid="cc-notif-permission-badge"
+          >
+            ${label}
+          </span>
+        </div>
+        <div class="cp-auto-subtitle">
+          ${this._testNotificationStatus ||
+          (permission === 'denied'
+            ? 'Notifications are blocked in your browser site settings. Next step: allow notifications for this site there, reload, then send a test alert.'
+            : permission === 'default'
+              ? 'Next step: enable browser alerts, then send a test alert to confirm delivery.'
+              : 'Test sound and desktop notification delivery in this browser.')}
+        </div>
+      </div>
+      <div class="cp-notif-actions">
+        ${permission === 'default'
+          ? html`
+              <button
+                type="button"
+                class="cp-btn-sm cp-btn-sm--accent"
+                data-testid="cc-notif-enable-browser"
+                @click=${async () => {
+                  const granted = await requestPermission();
+                  this._notificationPermission = getNotificationPermissionState();
+                  this._testNotificationStatus = granted
+                    ? 'Browser alerts enabled.'
+                    : 'Browser alert permission was not granted.';
+                }}
+              >
+                Enable browser alerts
+              </button>
+            `
+          : nothing}
+        <button
+          type="button"
+          class="cp-btn-sm"
+          data-testid="cc-notif-send-test"
+          @click=${async () => {
+            const res = await sendTestNotification();
+            this._notificationPermission = res.permission;
+            this._testNotificationStatus =
+              res.delivered === 'os'
+                ? 'Test alert sent.'
+                : res.delivered === 'sound-only'
+                  ? 'Played sound alert (enable browser alerts for OS popups).'
+                  : 'Browser Notification API unavailable in this environment.';
+          }}
+        >
+          Send test alert
+        </button>
+      </div>
+    </div>`;
   }
 
   private renderNotificationCoreToggle(
@@ -1563,7 +1427,11 @@ export class ConfigPanel extends LitElement {
   }
 
   private renderContent() {
-    if (!this._selection) return html`<div class="cp-empty">Select a pool or project</div>`;
+    if (!this._selection)
+      return this.renderNextStep(
+        'Nothing selected yet.',
+        'Pick a farm machine or a project in the sidebar, or open your preferences.',
+      );
 
     if (this._selection.kind === 'maturity') {
       return html`<farm-integration-maturity
@@ -1583,13 +1451,39 @@ export class ConfigPanel extends LitElement {
 
     if (this._selection.kind === 'pool') {
       const pool = this.getSelectedPool();
-      if (!pool) return html`<div class="cp-empty">Pool not found</div>`;
+      if (!pool)
+        return this.renderNextStep(
+          `Machine "${this._selection.machine}" is not in the pool.`,
+          'It may have been removed or renamed. Pick another machine under Farm machines in the sidebar.',
+          false,
+        );
       return this.renderPoolContent(pool);
     }
 
     const project = this.getSelectedProject();
-    if (!project) return html`<div class="cp-empty">Project not found</div>`;
+    if (!project)
+      return this.renderNextStep(
+        `Project "${this._selection.name}" is not configured.`,
+        'It may have been removed or renamed. Pick another project under Projects in the sidebar.',
+        false,
+      );
     return this.renderProjectContent(project);
+  }
+
+  private renderNextStep(title: string, detail: string, offerSettings = true) {
+    return html`<div class="cp-empty cp-next-step-card" data-testid="config-next-step">
+      <p class="cp-next-step-title">${title}</p>
+      <p>${detail}</p>
+      ${offerSettings
+        ? html`<button
+            type="button"
+            class="cp-btn-sm cp-btn-sm--accent"
+            @click=${() => this.selectPage('settings')}
+          >
+            Open Settings
+          </button>`
+        : nothing}
+    </div>`;
   }
 
   private renderSources() {
@@ -1611,6 +1505,8 @@ export class ConfigPanel extends LitElement {
       ${renderConfigPanelStyles()}
       <style>
         ${SETTING_SPOTLIGHT_CSS}
+        ${CONFIG_TIP_CSS}
+        ${CONFIG_PANEL_IA_CSS}
       </style>
       ${this._loading ? nothing : this.renderSidebar()}
       <div

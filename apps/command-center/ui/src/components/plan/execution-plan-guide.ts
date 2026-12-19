@@ -1,12 +1,8 @@
 import { css, html, nothing, type TemplateResult, unsafeCSS } from 'lit';
 
-import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
+import { PLAN_GUIDE_STEPS, PLAN_GUIDE_TITLE } from '@farmslot/protocol';
 
-export interface PlanGuideStep {
-  step: number;
-  title: string;
-  description: string;
-}
+import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 
 export interface PlanGuideEdgeRow {
   badge: string;
@@ -15,68 +11,38 @@ export interface PlanGuideEdgeRow {
   branchAndSlotBehavior: string;
 }
 
-export const PLAN_GUIDE_WORKFLOW_STEPS: readonly PlanGuideStep[] = [
-  {
-    step: 1,
-    title: 'Drop or split tickets',
-    description: 'Queue tickets or split one large change into small, testable stacked PRs.',
-  },
-  {
-    step: 2,
-    title: 'Order slots & dependencies',
-    description:
-      'Arrange tasks across your available slots and link prerequisite or stacked edges.',
-  },
-  {
-    step: 3,
-    title: 'Enable AFK slot multiplexing',
-    description:
-      'Each slot implements, reviews, opens the PR, parks into 0-slot CI watch, and immediately starts the next task (even with 1–2 slots).',
-  },
-  {
-    step: 4,
-    title: 'Triage the morning digest',
-    description: 'Review clean PR stacks, resolve any decision holds, and merge green work.',
-  },
-];
-
 export const PLAN_GUIDE_EDGE_CHEAT_SHEET: readonly PlanGuideEdgeRow[] = [
   {
     badge: '↳ Stack',
     relationship: 'Stacked PR',
-    whenChildStarts: 'As soon as parent passes local review and opens its PR.',
+    whenChildStarts: 'As soon as the first step passes local review and opens its PR.',
     branchAndSlotBehavior:
-      'Branches off parent HEAD, targets parent PR, and auto-restacks/retargets on parent updates or merge.',
+      'Branches from the first step, targets its PR, and follows it through updates and merge.',
   },
   {
     badge: '→ After',
     relationship: 'After PR / Review',
-    whenChildStarts: 'When the upstream run completes its implementation or review gate.',
+    whenChildStarts: 'When the first step finishes its implementation or review.',
     branchAndSlotBehavior:
-      'Starts on the default base branch on the next free slot while upstream parks in 0-slot CI watch.',
+      'Starts from the default branch on the next free slot while the first step waits for CI without a slot.',
   },
   {
     badge: '⏳ Merge',
     relationship: 'After Merge',
-    whenChildStarts: 'Only after the upstream PR merges into its target branch.',
+    whenChildStarts: 'Only after the PR of the first step merges.',
     branchAndSlotBehavior:
-      'Stays off-slot until periodic graph sync observes the merge, then dispatches onto the merged base.',
+      'Holds no slot until the merge is seen, then starts from the merged branch.',
   },
   {
     badge: '🔀 Rebase',
     relationship: 'After Rebase',
-    whenChildStarts: 'Child can run in parallel, while final completion waits for upstream merge.',
-    branchAndSlotBehavior:
-      'Auto-queues a rebase/update-branch pass onto the merged base before completing the PR.',
+    whenChildStarts: 'Right away. It finishes only after the PR of the first step merges.',
+    branchAndSlotBehavior: 'Updates its branch onto the merged one before completing its PR.',
   },
 ];
 
 export function planGuideToggleLabel(open: boolean): string {
-  return open ? 'Hide guide' : '? How Plan & AFK work';
-}
-
-export function nextPlanGuideOpenState(currentOpen: boolean): boolean {
-  return !currentOpen;
+  return open ? 'Hide guide' : PLAN_GUIDE_TITLE;
 }
 
 export const executionPlanGuideStyles = css`
@@ -129,15 +95,10 @@ export const executionPlanGuideStyles = css`
   }
   .guide-steps {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: ${unsafeCSS(spacing.sm)};
   }
-  @media (max-width: 960px) {
-    .guide-steps {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-  }
-  @media (max-width: 560px) {
+  @media (max-width: 720px) {
     .guide-steps {
       grid-template-columns: 1fr;
     }
@@ -176,6 +137,15 @@ export const executionPlanGuideStyles = css`
     color: ${unsafeCSS(colors.textSecondary)};
     font-size: 11px;
     line-height: 1.45;
+  }
+  .guide-links summary {
+    color: ${unsafeCSS(colors.textSecondary)};
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .guide-links[open] summary {
+    margin-bottom: ${unsafeCSS(spacing.sm)};
   }
   .guide-table-wrap {
     overflow-x: auto;
@@ -234,20 +204,19 @@ export function renderExecutionPlanGuide(options: {
 }): TemplateResult | typeof nothing {
   if (!options.open) return nothing;
   return html`
-    <section class="guide-card" data-testid="plan-afk-guide" aria-label="How Plan and AFK work">
+    <section class="guide-card" data-testid="plan-afk-guide" aria-label=${PLAN_GUIDE_TITLE}>
       <div class="guide-head">
         <div>
-          <h2 class="guide-title">How Plan &amp; AFK work</h2>
+          <h2 class="guide-title">${PLAN_GUIDE_TITLE}</h2>
           <p class="guide-subtitle">
-            Ship 8–10 PRs overnight on 1–2 physical slots using free-slot auto-parking, detached
-            0-slot CI watch, restore priority, and stacked PR dependencies.
+            A plan is a board of steps. Each step is one task for an agent.
           </p>
         </div>
         <button type="button" class="action-btn" @click=${options.onClose}>Hide guide</button>
       </div>
 
       <div class="guide-steps" data-testid="plan-guide-steps">
-        ${PLAN_GUIDE_WORKFLOW_STEPS.map(
+        ${PLAN_GUIDE_STEPS.map(
           (item) => html`
             <div class="guide-step-card">
               <div class="guide-step-head">
@@ -260,33 +229,36 @@ export function renderExecutionPlanGuide(options: {
         )}
       </div>
 
-      <div class="guide-table-wrap">
-        <table class="guide-table" data-testid="plan-guide-edge-table">
-          <thead>
-            <tr>
-              <th>Relationship</th>
-              <th>When child starts</th>
-              <th>Branch &amp; slot behavior</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${PLAN_GUIDE_EDGE_CHEAT_SHEET.map(
-              (row) => html`
-                <tr>
-                  <td>
-                    <span class="guide-edge-rel">
-                      <span class="guide-edge-pill">${row.badge}</span>
-                      <span>${row.relationship}</span>
-                    </span>
-                  </td>
-                  <td>${row.whenChildStarts}</td>
-                  <td>${row.branchAndSlotBehavior}</td>
-                </tr>
-              `,
-            )}
-          </tbody>
-        </table>
-      </div>
+      <details class="guide-links" data-testid="plan-guide-links">
+        <summary>Link types</summary>
+        <div class="guide-table-wrap">
+          <table class="guide-table" data-testid="plan-guide-edge-table">
+            <thead>
+              <tr>
+                <th>Link</th>
+                <th>When the next step starts</th>
+                <th>Branch &amp; slot behavior</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${PLAN_GUIDE_EDGE_CHEAT_SHEET.map(
+                (row) => html`
+                  <tr>
+                    <td>
+                      <span class="guide-edge-rel">
+                        <span class="guide-edge-pill">${row.badge}</span>
+                        <span>${row.relationship}</span>
+                      </span>
+                    </td>
+                    <td>${row.whenChildStarts}</td>
+                    <td>${row.branchAndSlotBehavior}</td>
+                  </tr>
+                `,
+              )}
+            </tbody>
+          </table>
+        </div>
+      </details>
     </section>
   `;
 }

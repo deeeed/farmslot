@@ -14,7 +14,7 @@ export const executionPlanLazyTabs = createLazyViewRegistry<ExecutionPlanTab>({
     load: () => import('../backlog/backlog-panel.js'),
   },
   graph: {
-    label: 'Work Graphs',
+    label: 'Plan board',
     tagName: 'work-graph-panel',
     load: () => import('../work-graph/work-graph-panel.js'),
   },

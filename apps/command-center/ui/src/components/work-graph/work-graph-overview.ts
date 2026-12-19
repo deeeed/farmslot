@@ -5,6 +5,7 @@ import {
   buildMultiGraphOverview,
   matchMonitorForWorkNode,
   type MultiGraphOverviewCard,
+  planCountLabel,
   type PlanMonitoredPRProjection,
   type PRMonitor,
   projectMonitoredPRForPlan,
@@ -38,7 +39,7 @@ export const WORK_GRAPH_INVENTORY_COLUMNS: WorkInventoryColumnDef<WorkGraphSortK
     width: 'minmax(110px, 160px)',
     testId: 'work-graph-sort-project',
   },
-  { key: 'id', label: 'Graph id', width: '140px', testId: 'work-graph-sort-id' },
+  { key: 'id', label: 'Plan id', width: '140px', testId: 'work-graph-sort-id' },
   { key: 'title', label: 'Title', width: 'minmax(200px, 1fr)', testId: 'work-graph-sort-title' },
   { key: 'progress', label: 'Progress', width: '88px', testId: 'work-graph-sort-progress' },
   { key: 'active', label: 'Active', width: '72px', testId: 'work-graph-sort-active' },
@@ -173,7 +174,7 @@ export const workGraphOverviewStyles = css`
 
   .multi-graph-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
     gap: ${unsafeCSS(spacing.md)};
   }
 
@@ -328,9 +329,9 @@ function renderOverviewCard(
           <div class="multi-graph-card-meta">
             <span>${graph.project}</span>
             <span>·</span>
-            <span>${card.doneNodes}/${card.totalNodes} done (${card.progressPercent}%)</span>
+            <span>${card.doneNodes}/${card.totalNodes} steps done (${card.progressPercent}%)</span>
             <span>·</span>
-            <span>${card.edgeCount} edges</span>
+            <span>${planCountLabel(card.edgeCount, 'link')}</span>
           </div>
         </div>
         <span class=${`badge ${graph.status}`}>${graph.status}</span>
@@ -364,7 +365,7 @@ function renderOverviewCard(
           data-testid=${`multi-graph-focus-${graph.id}`}
           @click=${() => onFocusGraph(graph.id, 'dag')}
         >
-          Focus DAG
+          Inspect Board
         </button>
         <button
           type="button"
@@ -372,7 +373,7 @@ function renderOverviewCard(
           data-testid=${`multi-graph-swimlanes-${graph.id}`}
           @click=${() => onFocusGraph(graph.id, 'swimlanes')}
         >
-          Swimlanes
+          Lanes
         </button>
         ${dismiss
           ? renderWorkGraphDismissButtons(dismiss.ctrl, card.graph, dismiss.runs, 'overview')

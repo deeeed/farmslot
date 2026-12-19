@@ -5,12 +5,13 @@ import type {
   WorkGraphCreateResult,
   WorkGraphProjection,
   WorkGraphRemoveEdgeResult,
+  WorkGraphRemoveNodeResult,
   WorkGraphReorderLaneResult,
   WorkGraphSchedulerTickResult,
   WorkGraphUpsertEdgeResult,
   WorkNode,
 } from '@farmslot/protocol';
-import { Methods } from '@farmslot/protocol';
+import { EDITABLE_WORK_GRAPH_STATUSES, Methods } from '@farmslot/protocol';
 
 import { gateway } from '../../gateway-client.js';
 
@@ -64,6 +65,13 @@ export async function removeWorkGraphEdgeRpc(
   return client.request<WorkGraphRemoveEdgeResult>(Methods.WORK_GRAPH_REMOVE_EDGE, params);
 }
 
+export async function removeWorkGraphNodeRpc(
+  params: { graphId: string; nodeId: string },
+  client: WorkGraphRpcClient = gateway,
+): Promise<WorkGraphRemoveNodeResult> {
+  return client.request<WorkGraphRemoveNodeResult>(Methods.WORK_GRAPH_REMOVE_NODE, params);
+}
+
 export async function addQuickDropBatchRpc(
   params: {
     graphId: string;
@@ -88,6 +96,16 @@ export async function addQuickDropBatchRpc(
   });
 }
 
+/** Plan ids derive from the title by default; blank and repeat plans need their own. */
+export function newPlanId(seed: string, nowMs = Date.now()): string {
+  const slug = seed
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32);
+  return `wg_${slug || 'plan'}-${nowMs.toString(36)}`;
+}
+
 export async function ensureProjectGraphRpc(
   params: {
     project: string;
@@ -96,13 +114,19 @@ export async function ensureProjectGraphRpc(
   client: WorkGraphRpcClient = gateway,
 ): Promise<WorkGraphProjection> {
   const match = params.existingGraphs.find(
-    (candidate) => candidate.graph.project === params.project,
+    (candidate) =>
+      candidate.graph.project === params.project &&
+      EDITABLE_WORK_GRAPH_STATUSES.has(candidate.graph.status),
   );
   if (match) return match;
   const created = await client.request<WorkGraphCreateResult>(Methods.WORK_GRAPH_CREATE, {
     project: params.project,
     title: `${params.project} plan`,
     defaultForProject: params.project,
+    // Settled plans keep their ids, so the title alone can name an existing plan.
+    ...(params.existingGraphs.some((candidate) => candidate.graph.project === params.project)
+      ? { id: newPlanId(params.project) }
+      : {}),
   });
   return created.graph;
 }
@@ -120,28 +144,28 @@ export function formatSchedulerTickMessage(options: {
   const nextNode = nextGraph?.nodes.find((candidate) => candidate.id === node.id);
   if (result.graphs.every((candidate) => candidate.graph.id !== graph.graph.id)) {
     if (nextGraph.graph.status === 'planning') {
-      return 'Graph is still planning. Activate it before dispatching this node.';
+      return 'This plan is still a draft. Start it before dispatching this step.';
     }
     if (nextGraph.graph.status === 'paused') {
-      return 'Graph is paused. Resume it before dispatching this node.';
+      return 'This plan is paused. Resume it before dispatching this step.';
     }
-    return 'Scheduler did not run this graph. Activate it if it is planning or paused.';
+    return 'The scheduler did not run this plan. Start it if it is a draft or paused.';
   }
-  if (!nextNode) return 'Scheduler ran, but the selected node was not found afterward.';
+  if (!nextNode) return 'Scheduler ran, but the selected step was not found afterward.';
   if (nextNode.status === 'planned') {
-    return `${prefix}Graph is still planning. Activate it before dispatching this node.`;
+    return `${prefix}This plan is still a draft. Start it before dispatching this step.`;
   }
   if (nextNode.status === 'queued') {
     return `${prefix}Queued for launch. The dispatch queue will start it on an eligible slot.`;
   }
   if (nextNode.status === 'running') {
-    return `${prefix}Dispatch active: this node has an active run.`;
+    return `${prefix}Dispatch active: this step has an active run.`;
   }
   if (nextNode.status === 'waiting') {
     const reason = nextNode.waitingOn[0]?.detail;
     return reason
       ? `${prefix}Not queued yet: waiting on ${reason}.`
-      : `${prefix}Not queued yet: this node is still waiting on upstream work.`;
+      : `${prefix}Not queued yet: this step is still waiting on earlier work.`;
   }
   if (nextNode.status === 'needs-attention') {
     const reason = nextNode.waitingOn[0]?.detail;

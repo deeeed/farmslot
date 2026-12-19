@@ -112,6 +112,7 @@ export * from './surfaces/analytics-view-state.js';
 export * from './surfaces/command-center.js';
 export * from './surfaces/device-view.js';
 export * from './surfaces/eval-view-state.js';
+export * from './surfaces/plan-onboarding.js';
 export * from './surfaces/run-view-state.js';
 export * from './surfaces/settings-view-state.js';
 export * from './surfaces/view-state.js';

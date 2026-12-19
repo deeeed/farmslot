@@ -13,6 +13,8 @@ import { resolveLocalGatewayMachine } from '../../utils/local-gateway-machine.js
 import { runnerLabel } from '../../utils/runner-options.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
+import { configText } from './config-contrast.js';
+
 export interface ConfigMachineProfileTarget {
   executionNodeId: string;
   runners: readonly string[];
@@ -143,7 +145,7 @@ export class ConfigNativeProfilesSection extends LitElement {
         config-native-profiles-section .cp-native-profiles-tab.active {
           border-color: ${colors.accent};
           background: ${colors.accent}22;
-          color: ${colors.accent};
+          color: ${configText.accent};
           font-weight: 600;
         }
       </style>

@@ -9,6 +9,7 @@ import type {
   WorkGraphCardRemoveParams,
   WorkGraphCardTransitionParams,
   WorkGraphCardUpsertParams,
+  WorkGraphCloneParams,
   WorkGraphCreateParams,
   WorkGraphDeleteParams,
   WorkGraphGateResolveParams,
@@ -28,6 +29,7 @@ import type {
 } from '@farmslot/protocol';
 
 import { currentSessionOriginator, workAuthorshipNotice } from '../security/work-originator.js';
+import { cloneWorkGraph } from '../work-graph/clone-graph.js';
 import { activateWorkGraphGoal, configureWorkGraphGoal } from '../work-graph/goal-policy.js';
 import { archiveWorkGraph, deleteWorkGraph } from '../work-graph/lifecycle-dismiss.js';
 import {
@@ -106,6 +108,8 @@ export const workGraphArchive = (params: WorkGraphArchiveParams) =>
   archiveWorkGraph(params, currentSessionOriginator());
 export const workGraphDelete = (params: WorkGraphDeleteParams) =>
   deleteWorkGraph(params, currentSessionOriginator());
+export const workGraphClone = (params: WorkGraphCloneParams) =>
+  cloneWorkGraph(params, currentSessionOriginator());
 export const workGraphCardUpsert = (params: WorkGraphCardUpsertParams) =>
   upsertWorkGraphCard(params);
 export const workGraphCardRemove = (params: WorkGraphCardRemoveParams) =>

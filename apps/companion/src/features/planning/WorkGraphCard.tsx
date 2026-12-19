@@ -1,10 +1,11 @@
 import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import type {
-  LivePlanTarget,
-  MultiGraphOverviewCard,
-  WorkGraphDismissRun,
+import {
+  type LivePlanTarget,
+  type MultiGraphOverviewCard,
+  planCountLabel,
+  type WorkGraphDismissRun,
 } from '@farmslot/protocol';
 
 import { colors, fonts, radii, spacing, tabularNums } from '../../lib/theme';
@@ -112,7 +113,8 @@ export const WorkGraphCard = React.memo(function WorkGraphCard({
           </Text>
         </View>
         <Text style={styles.meta}>
-          {projection.graph.project} · {card.totalNodes} nodes · {card.edgeCount} edges
+          {projection.graph.project} · {planCountLabel(card.totalNodes, 'step')} ·{' '}
+          {planCountLabel(card.edgeCount, 'link')}
         </Text>
         {card.nodePills.length > 0 ? (
           <View style={styles.nodePillRow}>

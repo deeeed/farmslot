@@ -203,7 +203,7 @@ export const workGraphPanelStyles = css`
     }
 
     .graph-body {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 

@@ -5,6 +5,8 @@ import type { TaskSchema, TaskSchemaPhase } from '@farmslot/protocol';
 
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 
+import { configText } from './config-contrast.js';
+
 function renderHighlightedPlaceholders(text: string) {
   return text
     .split(/(\{\{\w+\}\})/g)
@@ -34,7 +36,7 @@ export class TemplateSchema extends LitElement {
     }
 
     .summary-item {
-      color: ${unsafeCSS(colors.textMuted)};
+      color: ${unsafeCSS(configText.muted)};
     }
 
     .summary-value {
@@ -63,7 +65,7 @@ export class TemplateSchema extends LitElement {
     }
 
     .phase-arrow {
-      color: ${unsafeCSS(colors.textMuted)};
+      color: ${unsafeCSS(configText.muted)};
       font-size: 10px;
       transition: transform 0.15s;
       width: 12px;
@@ -83,7 +85,7 @@ export class TemplateSchema extends LitElement {
 
     .phase-count {
       font-size: ${unsafeCSS(fonts.sizeXs)};
-      color: ${unsafeCSS(colors.textMuted)};
+      color: ${unsafeCSS(configText.muted)};
     }
 
     .phase-steps {
@@ -101,14 +103,14 @@ export class TemplateSchema extends LitElement {
     }
 
     .step-index {
-      color: ${unsafeCSS(colors.textMuted)};
+      color: ${unsafeCSS(configText.muted)};
       min-width: 20px;
       text-align: right;
       font-size: ${unsafeCSS(fonts.sizeXs)};
     }
 
     .step-icon {
-      color: ${unsafeCSS(colors.textMuted)};
+      color: ${unsafeCSS(configText.muted)};
       font-size: 10px;
     }
 
@@ -126,11 +128,11 @@ export class TemplateSchema extends LitElement {
       padding: 2px 6px;
       border-radius: ${unsafeCSS(radii.sm)};
       background: ${unsafeCSS(colors.accent)}22;
-      color: ${unsafeCSS(colors.accent)};
+      color: ${unsafeCSS(configText.accent)};
     }
 
     .step-name .placeholder {
-      color: ${unsafeCSS(colors.accent)};
+      color: ${unsafeCSS(configText.accent)};
     }
   `;
 

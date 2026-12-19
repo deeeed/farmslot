@@ -4,6 +4,8 @@ import type { WorkGraphRecord, WorkGraphStoreRuntime } from './interactive-edges
 export interface WorkGraphOwnerRuntime extends WorkGraphStoreRuntime {
   allGraphs(): WorkGraphRecord[];
   findGraph(graphId: string): WorkGraphRecord | undefined;
+  /** Registers a new graph in memory; callers hold the mutation lock and then persist it. */
+  insertGraphRecord(snapshot: WorkGraphRecord): void;
   /** Deletes the graph's record and file; callers hold the mutation lock. */
   removeGraphRecord(graphId: string): Promise<void>;
 }

@@ -2368,15 +2368,17 @@ export async function enqueueBacklogItem(
   });
 }
 
+/** `workNode` is the owning step: only its work graph may dequeue a linked item. */
 export async function dequeueBacklogItem(
-  params: {
-    itemId: string;
-  },
+  params: { itemId: string },
   originator?: WorkOriginator,
+  workNode?: { graphId: string; nodeId: string },
 ): Promise<{ item: BacklogItem }> {
   return withBacklogMutation(async () => {
-    const item = getItem(params.itemId);
-    if (item.workGraphId || item.workNodeId) {
+    const item = workNode
+      ? assertBacklogItemWorkNodeLink({ itemId: params.itemId, ...workNode })
+      : getItem(params.itemId);
+    if (!workNode && (item.workGraphId || item.workNodeId)) {
       throw new Error(
         'Backlog item is linked to a work graph; use work graph controls to cancel queued work',
       );

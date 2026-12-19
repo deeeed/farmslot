@@ -481,6 +481,7 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
   'workGraph.card.remove': { classification: 'admin' },
   'workGraph.card.transition': { classification: 'admin' },
   'workGraph.card.upsert': { classification: 'admin' },
+  'workGraph.clone': { classification: 'admin' },
   'workGraph.create': { classification: 'admin' },
   'workGraph.delete': { classification: 'admin' },
   'workGraph.gateResolve': { classification: 'admin' },
@@ -500,5 +501,3 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
   'workspace.metro.subscribe': { classification: 'admin' },
   'workspace.metro.unsubscribe': { classification: 'admin' },
 } as const;
-
-export type AuthorizationMethodName = keyof typeof AUTHORIZATION_METHOD_CLASSIFICATION;

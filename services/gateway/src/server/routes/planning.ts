@@ -45,6 +45,7 @@ import {
   type WorkGraphCardRemoveParams,
   type WorkGraphCardTransitionParams,
   type WorkGraphCardUpsertParams,
+  type WorkGraphCloneParams,
   type WorkGraphCreateParams,
   type WorkGraphDeleteParams,
   type WorkGraphGateResolveParams,
@@ -114,6 +115,7 @@ import {
   workGraphCardRemove,
   workGraphCardTransition,
   workGraphCardUpsert,
+  workGraphClone,
   workGraphCreate,
   workGraphDelete,
   workGraphGateResolve,
@@ -210,6 +212,7 @@ export const planningRoutes: DomainRouteTable = {
     workGraphProposeStackSplit(p as WorkGraphProposeStackSplitParams),
   [Methods.WORK_GRAPH_GOAL_CONFIGURE]: (p) =>
     workGraphGoalConfigure(p as WorkGraphGoalConfigureParams),
+  [Methods.WORK_GRAPH_CLONE]: (p) => workGraphClone(p as WorkGraphCloneParams),
   [Methods.WORK_GRAPH_ARCHIVE]: (p) => workGraphArchive(p as WorkGraphArchiveParams),
   [Methods.WORK_GRAPH_DELETE]: (p) => workGraphDelete(p as WorkGraphDeleteParams),
   [Methods.WORK_GRAPH_CARD_UPSERT]: (p) => workGraphCardUpsert(p as WorkGraphCardUpsertParams),

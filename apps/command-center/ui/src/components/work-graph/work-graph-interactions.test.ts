@@ -65,7 +65,17 @@ mock.module('../shared/slot-choice-row.js', { namedExports: {} });
 mock.module('../shared/slot-choice-list.js', { namedExports: {} });
 
 const { WorkGraphPanel } = await import('./work-graph-panel.js');
+const { WorkGraphDismissController } = await import('./work-graph-dismiss-actions.js');
+const { WorkGraphStepRemovalController } = await import('./work-graph-step-removal.js');
+const { gateway } = await import('../../gateway-client.js');
 const { parseQuickDropInput } = await import('./quick-drop-parser.js');
+
+const testHost = {
+  addController: () => undefined,
+  removeController: () => undefined,
+  requestUpdate: () => undefined,
+  updateComplete: Promise.resolve(true),
+};
 
 const NOW = '2026-12-08T10:00:00.000Z';
 
@@ -248,6 +258,15 @@ function createPanelFixture(overrides: Record<string, unknown> = {}) {
     graphQuery: readyQuery,
     backlogQuery: readyQuery,
     queueQuery: readyQuery,
+    stepRemoval: new WorkGraphStepRemovalController(
+      testHost,
+      (graphId, nodeId) =>
+        void (Reflect.get(panel, 'removeStep') as (g: string, n: string) => Promise<void>).call(
+          panel,
+          graphId,
+          nodeId,
+        ),
+    ),
     ...overrides,
   };
   for (const [key, value] of Object.entries(fields)) {
@@ -521,4 +540,79 @@ test('Stack drop, edge toggle, edge removal, and cycle errors wire workGraph.ups
   const errorMarkup = renderPanel(panel);
   assert.match(errorMarkup, /data-testid="work-graph-mutation-error"/);
   assert.match(errorMarkup, /Cycle rejected:/);
+});
+
+test('Remove step needs two presses, then unlinks the step and clears its selection', async () => {
+  recordedCalls.length = 0;
+  const graph = makeGraph();
+  const without = { ...graph, nodes: graph.nodes.filter((node) => node.id !== 'n-2') };
+  rpcHandler = async () => ({ graph: without });
+  const panel = createPanelFixture();
+  assert.match(renderPanel(panel), /data-testid="?swimlane-remove-n-2"?/);
+  assert.match(renderPanel(panel), /data-testid="?work-graph-remove-step"?/);
+
+  const removal = panel.stepRemoval as InstanceType<typeof WorkGraphStepRemovalController>;
+  removal.press('wg-live', 'n-2');
+  assert.equal(recordedCalls.length, 0);
+  assert.match(renderPanel(panel), /Click again to remove/);
+  removal.press('wg-live', 'n-2');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(recordedCalls, [
+    { method: Methods.WORK_GRAPH_REMOVE_NODE, params: { graphId: 'wg-live', nodeId: 'n-2' } },
+  ]);
+  assert.equal(panel.selectedNodeKey, '');
+  assert.doesNotMatch(renderPanel(panel), /swimlane-card-n-2/);
+});
+
+test('a running step is locked on the board and a settled plan offers Clone instead of edits', () => {
+  const graph = makeGraph();
+  graph.nodes[1]!.status = 'running';
+  const running = renderPanel(createPanelFixture({ demoGraphs: [graph] }));
+  assert.match(running, /swimlane-locked-n-2/);
+  assert.doesNotMatch(running, /swimlane-(remove|move-left|assign-slot)-n-2/);
+  assert.match(running, /swimlane-move-left-n-1/);
+
+  const done = makeGraph();
+  done.graph.status = 'done';
+  const dismiss = new WorkGraphDismissController(testHost, gateway, () => undefined);
+  const settled = renderPanel(
+    createPanelFixture({ demoGraphs: null, graphs: [done], dismiss, quickDropOpen: true }),
+  );
+  assert.match(settled, /work-graph-header-clone/);
+  const live = renderPanel(createPanelFixture({ demoGraphs: null, graphs: [graph], dismiss }));
+  assert.doesNotMatch(live, /work-graph-header-clone/);
+});
+
+test('Clone opens the new draft, reports changed steps and shows a refusal', async () => {
+  recordedCalls.length = 0;
+  const source = makeGraph();
+  source.graph.status = 'archived';
+  const draft = makeGraph();
+  draft.graph.id = 'wg-copy';
+  draft.graph.title = 'Overnight Train (copy)';
+  rpcHandler = async () => ({
+    graph: draft,
+    sourceGraphId: 'wg-live',
+    notices: [{ nodeId: 'n-9', title: 'Old task', kind: 'skipped', detail: 'gone' }],
+  });
+  const opened: string[] = [];
+  const dismiss = new WorkGraphDismissController(
+    testHost,
+    gateway,
+    () => undefined,
+    (graph) => void opened.push(graph.graph.id),
+  );
+  await dismiss.clone(source);
+  assert.deepEqual(recordedCalls, [
+    { method: Methods.WORK_GRAPH_CLONE, params: { graphId: 'wg-live' } },
+  ]);
+  assert.deepEqual(opened, ['wg-copy']);
+  assert.match(dismiss.notice, /"Overnight Train \(copy\)".*Old task: skipped \(gone\)/);
+
+  rpcHandler = async () => {
+    throw new Error('clone refused');
+  };
+  await dismiss.clone(source);
+  assert.equal(dismiss.failure?.message, 'clone refused');
+  assert.deepEqual(opened, ['wg-copy']);
 });

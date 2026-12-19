@@ -1,0 +1,2 @@
+- Allow adding, moving and removing steps that have not started on active and paused plans; running steps stay untouched.
+- Add `workGraph.clone` to copy an archived or settled plan into a new draft.

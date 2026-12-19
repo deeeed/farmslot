@@ -9,6 +9,7 @@ import {
   type SwimlaneLane,
   type SwimlanesBoardModel,
 } from './swimlanes-model.js';
+import { renderRemoveStepButton } from './work-graph-step-removal.js';
 
 export interface SwimlanesRenderOptions {
   board: SwimlanesBoardModel;
@@ -40,6 +41,8 @@ export interface SwimlanesRenderOptions {
   onQuickEdgeUpstreamChange: (nodeId: string) => void;
   onQuickEdgePresetChange: (preset: EdgeRelationPreset) => void;
   onQuickEdgeSubmit: (fromNodeId: string, toNodeId: string, preset: EdgeRelationPreset) => void;
+  isRemovePending: (nodeId: string) => boolean;
+  onRemoveStep: (nodeId: string) => void;
   onOpenRun: (runId: string) => void;
 }
 
@@ -64,7 +67,7 @@ function renderCardQuickEdgePicker(
       <select
         class="sl-ctrl-select"
         style="max-width:none"
-        aria-label=${`Choose upstream node for ${card.title}`}
+        aria-label=${`Choose the step ${card.title} waits for`}
         data-testid=${`swimlane-edge-upstream-${safeId(card.nodeId)}`}
         .value=${upstreamId}
         @change=${(event: Event) =>
@@ -80,7 +83,7 @@ function renderCardQuickEdgePicker(
       </select>
       <select
         class="sl-ctrl-select"
-        aria-label=${`Choose dependency type for ${card.title}`}
+        aria-label=${`Choose link type for ${card.title}`}
         data-testid=${`swimlane-edge-preset-${safeId(card.nodeId)}`}
         .value=${options.quickEdgePreset}
         @change=${(event: Event) =>
@@ -186,8 +189,18 @@ function renderSwimlaneCardControls(
         @click=${() =>
           options.onToggleQuickEdge(options.quickEdgeNodeId === card.nodeId ? '' : card.nodeId)}
       >
-        + Stack / Depend
+        + Link
       </button>
+      ${card.removable
+        ? renderRemoveStepButton({
+            title: card.title,
+            pending: options.isRemovePending(card.nodeId),
+            disabled: options.disabled || options.busy,
+            className: 'sl-ctrl-btn',
+            testId: `swimlane-remove-${safeNodeId}`,
+            onPress: () => options.onRemoveStep(card.nodeId),
+          })
+        : nothing}
     </div>
   `;
 }
@@ -264,7 +277,12 @@ function renderSwimlaneCard(
               >`
             : nothing}
           ${card.outgoingEdges.length > 0
-            ? html`<span class="sl-pill">${card.outgoingEdges.length} downstream</span>`
+            ? html`<span class="sl-pill">${card.outgoingEdges.length} waiting on this</span>`
+            : nothing}
+          ${card.executing
+            ? html`<span class="sl-pill" data-testid=${`swimlane-locked-${safeNodeId}`}
+                >In progress, stays in place</span
+              >`
             : nothing}
         </div>
       </div>
@@ -338,10 +356,10 @@ export function renderWorkGraphSwimlanes(options: SwimlanesRenderOptions): Templ
     <div class="swimlanes-card" data-testid="work-graph-swimlanes">
       <div class="swimlanes-toolbar">
         <div>
-          <div class="diagram-title">Slot Swimlanes</div>
+          <div class="diagram-title">Lanes</div>
           <div class="small">
-            Drag left ↔ right to reorder execution priority, up ↕ down to pin a slot, or drop onto a
-            card's stack zone to wire a stacked PR.
+            Each lane is a slot. Drag a step sideways to change its order, to another lane to change
+            where it runs, or onto a step's stack zone to stack its PR. Running steps stay in place.
           </div>
         </div>
         <span class="badge">${options.board.eligibleSlotIds.length} eligible slots</span>
