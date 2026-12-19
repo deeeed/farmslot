@@ -134,6 +134,21 @@ test('case and accents never change which title ranks first', () => {
     );
 });
 
+test('marks that tell words apart outside Latin script are not folded away', () => {
+  const rows = [row('path', 'パス'), row('bus', 'バス')];
+  for (const query of ['パス', 'パス'.normalize('NFD')])
+    assert.deepEqual(
+      searchSessions({
+        active: rows,
+        closed: [],
+        showClosed: true,
+        query,
+        answer: answerFor(query, ['path']),
+      }).sessions.map((session) => session.id),
+      ['path'],
+    );
+});
+
 test('a cue names the field a title does not show', () => {
   const links = {
     ...emptyNativeSessionWorkLinks(),

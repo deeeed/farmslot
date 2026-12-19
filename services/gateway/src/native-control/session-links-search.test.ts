@@ -210,6 +210,8 @@ test('title then lane matches rank before other fields, and the limit keeps them
   save(29, 'alice', { title: 'lead', state: 'closed' });
   save(40, 'alice', { title: 'Équipe' });
   save(41, 'alice', { title: 'équipe notes' });
+  save(42, 'alice', { title: 'パス' });
+  save(43, 'alice', { title: 'バス' });
   const { store } = links.sessionLinks();
   for (const fts of [true, false]) {
     const { index } = SessionLinksIndex.open(path.join(dir, `rank-${fts}.sqlite`), { fts });
@@ -230,6 +232,8 @@ test('title then lane matches rank before other fields, and the limit keeps them
     // Accented and upper-case titles rank by the clients' folding, before the limit is applied.
     for (const query of ['équipe', 'EQUIPE']) assert.deepEqual(run(query, 1), [40], query);
     assert.deepEqual(run('équipe', 2), [40, 41]);
+    // Japanese marks separate words, so a newer bus never stands in for a path.
+    assert.deepEqual(run('パス', 100), [42]);
     index.close();
   }
 });

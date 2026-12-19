@@ -113,9 +113,17 @@ export function nativeSessionSearchState(
   return state === undefined || state === 'closed' || state === 'failed' ? 'closed' : 'active';
 }
 
-/** Case and diacritics folded the way FTS5 indexes text, so every engine and client compare alike. */
+/**
+ * Case and Latin accents folded the way FTS5 indexes text, so every engine and client compare alike.
+ * Marks on other scripts stay: they tell words apart, as in Japanese `パス` (path) and `バス` (bus).
+ * FTS5 also keeps Latin letters with two marks, such as `ế`; folding those here only adds matches.
+ */
 export function foldSessionSearchText(text: string): string {
-  return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  return text
+    .normalize('NFD')
+    .replace(/(\p{Script=Latin})\p{M}+/gu, '$1')
+    .normalize('NFC')
+    .toLowerCase();
 }
 
 /**
