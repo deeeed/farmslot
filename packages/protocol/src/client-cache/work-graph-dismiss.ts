@@ -68,7 +68,7 @@ export function workGraphDeleteConfirmText(
   projection: Pick<WorkGraphProjection, 'graph' | 'nodes'>,
   executingRuns: number,
 ): string {
-  const base = `Delete plan "${projection.graph.title}" (${projection.nodes.length} node(s))? Runs are kept; backlog items are detached.`;
+  const base = `Delete plan "${projection.graph.title}" (${projection.nodes.length} step(s))? Runs are kept; backlog items are detached.`;
   return executingRuns > 0
     ? `${base} ${executingRuns} run(s) are still executing and will keep running.`
     : base;

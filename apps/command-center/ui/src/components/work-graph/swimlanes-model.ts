@@ -8,7 +8,12 @@ import type {
   WorkNode,
   WorkNodeKind,
 } from '@farmslot/protocol';
-import { isTerminalRunStatus, taskTitleText } from '@farmslot/protocol';
+import {
+  isRemovableWorkNode,
+  isRunningWorkNode,
+  isTerminalRunStatus,
+  taskTitleText,
+} from '@farmslot/protocol';
 
 import type { GlobalFilters } from '../../state.js';
 import { filterSlotsByGlobalFilters } from '../terminal/split-view-model.js';
@@ -20,6 +25,7 @@ import type {
   WorkGraphNodeMultiplexBadge,
 } from './work-graph-execution-overlay.js';
 import { formatWorkGraphEdgeBadge, type WorkGraphEdgeBadgeKind } from './work-graph-layout.js';
+export { computeCardMoveStep, computeLaneReorderPlan } from './swimlanes-reorder.js';
 export {
   buildEdgeUpsertInput,
   EDGE_RELATION_PRESETS,
@@ -61,6 +67,10 @@ export interface SwimlaneCard {
   graphId: string;
   kind: WorkNodeKind;
   draggable: boolean;
+  /** A worker already holds this step, so its lane, order and place on the board are fixed. */
+  executing: boolean;
+  /** The step has not started and can be unlinked from the board. */
+  removable: boolean;
   title: string;
   ticketRef: string;
   flowType: FlowType | null;
@@ -300,11 +310,15 @@ function buildSwimlaneCard(params: {
       };
     });
   const firstIncoming = incomingEdges[0];
+  const executing =
+    isRunningWorkNode(node) || Boolean(view?.run && !isTerminalRunStatus(view.run.status));
   return {
     nodeId: node.id,
     graphId: graph.graph.id,
     kind: node.kind,
-    draggable: node.kind === 'backlog' && Boolean(node.backlogItemId),
+    draggable: node.kind === 'backlog' && Boolean(node.backlogItemId) && !executing,
+    executing,
+    removable: !executing && isRemovableWorkNode(node),
     title: titleByNodeId.get(node.id) ?? node.id,
     ticketRef: item?.sourceRef || node.reference?.ref || node.id,
     flowType: item?.flowType ?? null,
@@ -430,70 +444,4 @@ export function buildSwimlanesBoardModel(input: {
     parkedTray: [...parkedRunById.values()],
     eligibleSlotIds: physicalSlots.map((slot) => slot.slot),
   };
-}
-
-export function computeLaneReorderPlan(options: {
-  lanes: readonly SwimlaneLane[];
-  draggedNodeId: string;
-  targetSlotId: string | null;
-  targetIndex?: number;
-}): { slotId: string | null; orderedNodeIds: string[]; changed: boolean } {
-  const targetLane = options.lanes.find((lane) => lane.slotId === options.targetSlotId);
-  if (!targetLane) {
-    return { slotId: options.targetSlotId, orderedNodeIds: [], changed: false };
-  }
-  const sourceLane = options.lanes.find((lane) =>
-    lane.cards.some((card) => card.nodeId === options.draggedNodeId),
-  );
-  const draggedCard = sourceLane?.cards.find((card) => card.nodeId === options.draggedNodeId);
-  if (!draggedCard || !draggedCard.draggable) {
-    return { slotId: options.targetSlotId, orderedNodeIds: [], changed: false };
-  }
-
-  const currentTargetIds = targetLane.cards
-    .filter((card) => card.draggable)
-    .map((card) => card.nodeId);
-  const withoutDragged = currentTargetIds.filter((id) => id !== options.draggedNodeId);
-  const boundedIndex =
-    options.targetIndex === undefined
-      ? withoutDragged.length
-      : Math.max(0, Math.min(withoutDragged.length, options.targetIndex));
-  const orderedNodeIds = [
-    ...withoutDragged.slice(0, boundedIndex),
-    options.draggedNodeId,
-    ...withoutDragged.slice(boundedIndex),
-  ];
-
-  const sameLane = sourceLane?.slotId === options.targetSlotId;
-  const sameOrder =
-    sameLane &&
-    orderedNodeIds.length === currentTargetIds.length &&
-    orderedNodeIds.every((id, idx) => id === currentTargetIds[idx]);
-  return {
-    slotId: options.targetSlotId,
-    orderedNodeIds,
-    changed: !sameOrder,
-  };
-}
-
-export function computeCardMoveStep(options: {
-  lane: SwimlaneLane;
-  nodeId: string;
-  direction: 'left' | 'right';
-}): { slotId: string | null; orderedNodeIds: string[]; changed: boolean } {
-  const draggableIds = options.lane.cards
-    .filter((card) => card.draggable)
-    .map((card) => card.nodeId);
-  const currentIndex = draggableIds.indexOf(options.nodeId);
-  if (currentIndex < 0) {
-    return { slotId: options.lane.slotId, orderedNodeIds: draggableIds, changed: false };
-  }
-  const nextIndex = options.direction === 'left' ? currentIndex - 1 : currentIndex + 1;
-  if (nextIndex < 0 || nextIndex >= draggableIds.length) {
-    return { slotId: options.lane.slotId, orderedNodeIds: draggableIds, changed: false };
-  }
-  const next = [...draggableIds];
-  const [moved] = next.splice(currentIndex, 1);
-  next.splice(nextIndex, 0, moved!);
-  return { slotId: options.lane.slotId, orderedNodeIds: next, changed: true };
 }

@@ -19,11 +19,14 @@ import {
   AFK_MODE_DEFAULTS,
   buildAfkDigest,
   buildSlotMultiplexerSummary,
+  isPlanGuideOpen,
   Methods,
+  PLAN_GUIDE_FIELD,
   resolveActiveAfkGoalGraph,
 } from '@farmslot/protocol';
 
 import './plan-lead-cards.js';
+import './plan-prompt-bar.js';
 
 import { gateway } from '../../gateway-client.js';
 import {
@@ -37,6 +40,7 @@ import {
   workGraphsQuery,
 } from '../../state.js';
 import { buildHash, navigateHash, parseHashRoute } from '../../utils/url-state.js';
+import { useViewState } from '../../utils/view-state.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 import {
   WORK_GRAPH_GRAPH_PARAM,
@@ -45,7 +49,6 @@ import {
 
 import {
   executionPlanGuideStyles,
-  nextPlanGuideOpenState,
   planGuideToggleLabel,
   renderExecutionPlanGuide,
 } from './execution-plan-guide.js';
@@ -69,13 +72,16 @@ import {
   restoreTriggerLabel,
 } from './execution-plan-model.js';
 import { executionPlanStyles } from './execution-plan-styles.js';
+import type { PlanCreatedDetail } from './plan-prompt-bar.js';
 
 @customElement('execution-plan-panel')
 export class ExecutionPlanPanel extends LitElement {
   @property({ type: String }) initialTab: ExecutionPlanTab = DEFAULT_EXECUTION_PLAN_TAB;
 
   @state() private _activeTab: ExecutionPlanTab = DEFAULT_EXECUTION_PLAN_TAB;
-  @state() private _guideOpen = false;
+  /** Prompt bar opened from the header while plans are already active. */
+  @state() private _promptOpen = false;
+  private readonly _viewState = useViewState(this);
   @state() private _digestCollapsed = false;
   @state() private _digestDismissed = false;
   @state() private _slots: SlotStatus[] = [];
@@ -161,7 +167,7 @@ export class ExecutionPlanPanel extends LitElement {
     void executionPlanLazyTabs.load(tab);
     const { route, params } = parseHashRoute();
     const next = new URLSearchParams();
-    for (const key of ['projects', 'machines'] as const) {
+    for (const key of ['projects', 'machines', PLAN_GUIDE_FIELD.key]) {
       const val = params.get(key);
       if (val) next.set(key, val);
     }
@@ -171,8 +177,34 @@ export class ExecutionPlanPanel extends LitElement {
     navigateHash(buildHash('plan', next), route === 'plan' ? 'replace' : 'push');
   }
 
-  private _toggleGuide(): void {
-    this._guideOpen = nextPlanGuideOpenState(this._guideOpen);
+  private _togglePrompt(): void {
+    this._promptOpen = !this._promptOpen;
+    if (!this._promptOpen) return;
+    void this.updateComplete.then(() =>
+      this.renderRoot.querySelector('plan-prompt-bar')?.focusInput(),
+    );
+  }
+
+  private async _openCreatedPlan(graphId: string): Promise<void> {
+    // The board opens only plans it has read, so wait for the list that has the new draft.
+    await this._graphsQuery.retry();
+    this._promptOpen = false;
+    const { params: current } = parseHashRoute();
+    const next = new URLSearchParams({ graph: graphId });
+    for (const key of ['projects', 'machines', PLAN_GUIDE_FIELD.key]) {
+      const value = current.get(key);
+      if (value) next.set(key, value);
+    }
+    navigateHash(buildHash('plan', next));
+  }
+
+  private _promptProjects(): string[] {
+    const scope = this._globalFilters.projects;
+    const known = [
+      ...this._slots.map((slot) => slot.project),
+      ...this._graphs.map((entry) => entry.graph.project),
+    ].filter((project) => project && (!scope.length || scope.includes(project)));
+    return [...new Set(known)].sort();
   }
 
   private async _cancelQueueItem(item: QueueItem): Promise<void> {
@@ -242,6 +274,8 @@ export class ExecutionPlanPanel extends LitElement {
     activePlansCount: number,
     totalPlansCount: number,
     afkGraph: WorkGraphProjection | undefined,
+    guideOpen: boolean,
+    overviewEmpty: boolean,
   ) {
     return html`
       <section class="strip" data-testid="plan-slot-multiplexer-strip">
@@ -290,17 +324,28 @@ export class ExecutionPlanPanel extends LitElement {
               type="button"
               class="guide-toggle"
               data-testid="plan-guide-toggle"
-              aria-expanded=${this._guideOpen ? 'true' : 'false'}
-              @click=${this._toggleGuide}
+              aria-expanded=${guideOpen ? 'true' : 'false'}
+              @click=${() => this._viewState.set(PLAN_GUIDE_FIELD, guideOpen ? 'closed' : 'open')}
             >
-              ${planGuideToggleLabel(this._guideOpen)}
+              ${planGuideToggleLabel(guideOpen)}
             </button>
+            ${overviewEmpty
+              ? nothing
+              : html`<button
+                  type="button"
+                  class="guide-toggle"
+                  data-testid="plan-prompt-toggle"
+                  aria-expanded=${this._promptOpen ? 'true' : 'false'}
+                  @click=${this._togglePrompt}
+                >
+                  New plan
+                </button>`}
             <a
               class="afk-toggle"
               data-testid="plan-afk-mode-status"
               data-active=${afkGraph ? 'true' : 'false'}
               href=${afkGoalBarHash(afkGraph?.graph.id ?? this._focusedGraphId)}
-              title="AFK follows the gateway goal on a work graph. Configure, activate or pause it from the graph's goal bar."
+              title="AFK follows the goal of a plan. Configure, start or pause it from the plan's goal bar."
             >
               <span>AFK goal: ${afkGraph ? 'ON' : 'OFF'}</span>
             </a>
@@ -314,7 +359,7 @@ export class ExecutionPlanPanel extends LitElement {
               reviews
             </div>`
           : html`<div class="afk-hint" data-testid="plan-afk-mode-hint-off">
-              No active AFK goal. Set caps and activate one from a graph's goal bar.
+              No active AFK goal. Set limits and start one from a plan's goal bar.
             </div>`}
       </section>
     `;
@@ -508,7 +553,7 @@ export class ExecutionPlanPanel extends LitElement {
                               class="action-btn"
                               @click=${() => this._selectTab('graph')}
                             >
-                              View Graph
+                              Open board
                             </button>`
                           : nothing}
                         <button
@@ -601,19 +646,43 @@ export class ExecutionPlanPanel extends LitElement {
       this._globalFilters.projects,
       effectiveLocalProject,
     );
+    const plansLoaded = this._graphsQuery.state.data !== undefined;
     const activePlansCount = scopedGraphs.filter((entry) =>
       isLiveWorkGraphStatus(entry.graph.status),
     ).length;
 
+    // Onboarding belongs to the Overview; an open board keeps the space for its steps.
+    const onOverview = this._activeTab === 'graph' && !this._focusedGraphId;
+    const overviewEmpty = onOverview && plansLoaded && activePlansCount === 0;
+    const guideOpen = isPlanGuideOpen({
+      choice: this._viewState.get(PLAN_GUIDE_FIELD),
+      activePlans: activePlansCount,
+      plansLoaded: plansLoaded && onOverview,
+    });
+
     return html`
       <div class="plan-shell" data-testid="execution-plan-panel">
-        ${this._renderMultiplexerStrip(summary, activePlansCount, scopedGraphs.length, afkGraph)}
+        ${this._renderMultiplexerStrip(
+          summary,
+          activePlansCount,
+          scopedGraphs.length,
+          afkGraph,
+          guideOpen,
+          overviewEmpty,
+        )}
         ${renderExecutionPlanGuide({
-          open: this._guideOpen,
-          onClose: () => {
-            this._guideOpen = false;
-          },
+          open: guideOpen,
+          onClose: () => this._viewState.set(PLAN_GUIDE_FIELD, 'closed'),
         })}
+        ${overviewEmpty || this._promptOpen
+          ? html`<plan-prompt-bar
+              .projects=${this._promptProjects()}
+              .preferredProject=${effectiveLocalProject ?? ''}
+              .ready=${this._graphsQuery.ready}
+              @plan-created=${(event: CustomEvent<PlanCreatedDetail>) =>
+                void this._openCreatedPlan(event.detail.graphId)}
+            ></plan-prompt-bar>`
+          : nothing}
         ${this._renderAfkDigest(digest)}
         <plan-lead-cards
           .graphs=${scopedGraphs}

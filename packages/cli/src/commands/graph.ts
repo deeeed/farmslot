@@ -25,11 +25,8 @@ import { createEmitter } from '../envelope.js';
 import { withProgress } from '../progress.js';
 import { TableRenderer } from '../table.js';
 
-import {
-  GRAPH_DISMISS_VERB_METHODS,
-  GRAPH_DISMISS_VERBS,
-  registerGraphDismissCommands,
-} from './graph-dismiss.js';
+import { registerGraphLifecycleCommands } from './graph-clone.js';
+import { GRAPH_DISMISS_VERB_METHODS, GRAPH_DISMISS_VERBS } from './graph-dismiss.js';
 import {
   EDGE_CONDITIONS,
   FAILURE_POLICIES,
@@ -54,6 +51,7 @@ export const GRAPH_VERBS = [
   'attach-run',
   'tick',
   'gate-resolve',
+  'clone',
   ...GRAPH_DISMISS_VERBS,
 ] as const;
 
@@ -74,6 +72,7 @@ export const GRAPH_VERB_METHODS: Record<GraphVerb, string> = {
   'attach-run': 'workGraph.attachRun',
   tick: 'workGraph.schedulerTick',
   'gate-resolve': 'workGraph.gateResolve',
+  clone: 'workGraph.clone',
   ...GRAPH_DISMISS_VERB_METHODS,
 };
 
@@ -91,7 +90,7 @@ function teachPlanningError(err: unknown, graphId: string): never {
     throw Object.assign(new Error(message), {
       code: 'WORK_GRAPH_NOT_PLANNING',
       userAction:
-        `Node/edge structure can only change while the graph is planning. Finish the structure with \`farmslot graph add-node/add-edge\` before \`farmslot graph activate ${graphId}\`. ` +
+        `This change needs a planning graph. Finish the edges with \`farmslot graph add-edge\` before \`farmslot graph activate ${graphId}\`. ` +
         `Pause a scheduling graph, then use \`farmslot graph retry ${graphId} --reason <text>\` to edit its plan while keeping recorded work.`,
     });
   }
@@ -257,7 +256,7 @@ function parseUnlock(kind: string | undefined, rebaseFlow?: string): UnlockActio
 
 export function registerGraphCommand(program: Command): void {
   const graph = program.command('graph').description('Work-graph orchestration (gateway RPC)');
-  registerGraphDismissCommands(graph);
+  registerGraphLifecycleCommands(graph);
   graph
     .command('list')
     .description('List work graphs (id, status, project, node/edge counts, title)')
@@ -401,7 +400,7 @@ export function registerGraphCommand(program: Command): void {
 
   graph
     .command('add-node <graphId>')
-    .description('Add a backlog or reference node (planning status only)')
+    .description('Add a backlog or reference node to a draft or live plan')
     .option('--id <id>', 'Explicit node id (defaults to a generated wn_… id)')
     .option('--backlog-item <id>', 'Backlog item id (backlog node)')
     .option('--kind <kind>', 'Node kind (backlog|reference); inferred from flags when omitted')
@@ -619,7 +618,7 @@ export function registerGraphCommand(program: Command): void {
 
   graph
     .command('remove-node <graphId> <nodeId>')
-    .description('Remove a node and its incident edges (planning status only)')
+    .description('Remove a node that has not started, with its edges')
     .action(async (graphId: string, nodeId: string, _opts: unknown, cmd: Command) => {
       const ctx = resolveContext(cmd);
       const emit = createEmitter(ctx.output, cmd);
@@ -644,7 +643,7 @@ export function registerGraphCommand(program: Command): void {
 
   graph
     .command('remove-edge <graphId> <edgeId>')
-    .description('Remove an edge (planning status only)')
+    .description('Remove an edge from a draft or live plan')
     .action(async (graphId: string, edgeId: string, _opts: unknown, cmd: Command) => {
       const ctx = resolveContext(cmd);
       const emit = createEmitter(ctx.output, cmd);

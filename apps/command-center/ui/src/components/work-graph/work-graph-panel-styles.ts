@@ -203,7 +203,31 @@ export const workGraphPanelStyles = css`
     }
 
     .graph-body {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  @media (max-width: 720px) {
+    :host {
+      padding: ${unsafeCSS(spacing.sm)};
+    }
+
+    .header {
+      flex-wrap: wrap;
+    }
+
+    .graph,
+    .graph-head,
+    .diagram-card {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .graph-body {
+      padding: ${unsafeCSS(spacing.sm)};
+    }
+
+    .diagram-toolbar {
+      flex-wrap: wrap;
     }
   }
 

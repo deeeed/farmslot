@@ -107,6 +107,21 @@ test('graph archive and delete map to the dismiss RPCs and accept --force', () =
   }
 });
 
+test('graph clone maps to workGraph.clone and takes an optional title', () => {
+  assert.equal(GRAPH_VERB_METHODS.clone, 'workGraph.clone');
+  const program = new Command();
+  registerGraphCommand(program);
+  const clone = program.commands
+    .find((cmd) => cmd.name() === 'graph')
+    ?.commands.find((cmd) => cmd.name() === 'clone');
+  assert.ok(clone);
+  assert.deepEqual(
+    clone.options.map((option) => option.long),
+    ['--title'],
+  );
+  assert.equal(clone.registeredArguments[0]?.required, true);
+});
+
 test('graph delete requires its graph id before resolving a gateway', async () => {
   const program = new Command();
   program.exitOverride();

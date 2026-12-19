@@ -23,6 +23,7 @@ import type {
   WorkGraphUpdateNodeInput,
   WorkGraphUpsertEdgeInput,
 } from '../contracts/work-graph.js';
+import type { WorkGraphCloneInput, WorkGraphCloneNotice } from '../contracts/work-graph-editing.js';
 import type {
   WorkGraphGoalActivateInput,
   WorkGraphGoalConfigureInput,
@@ -53,6 +54,7 @@ export const WorkGraphMethods = {
   goalActivate: Methods.WORK_GRAPH_GOAL_ACTIVATE,
   archive: Methods.WORK_GRAPH_ARCHIVE,
   delete: Methods.WORK_GRAPH_DELETE,
+  clone: Methods.WORK_GRAPH_CLONE,
   cardUpsert: Methods.WORK_GRAPH_CARD_UPSERT,
   cardRemove: Methods.WORK_GRAPH_CARD_REMOVE,
   cardList: Methods.WORK_GRAPH_CARD_LIST,
@@ -207,6 +209,14 @@ export interface WorkGraphArchiveResult extends WorkGraphDismissOutcome {
 export interface WorkGraphDeleteParams extends WorkGraphDismissInput {}
 export interface WorkGraphDeleteResult extends WorkGraphDismissOutcome {
   status: 'deleted';
+}
+
+export interface WorkGraphCloneParams extends WorkGraphCloneInput {}
+export interface WorkGraphCloneResult {
+  graph: WorkGraphProjection;
+  sourceGraphId: string;
+  /** Steps that were skipped or copied with a change the operator should know about. */
+  notices: WorkGraphCloneNotice[];
 }
 
 export interface WorkGraphCardUpsertParams extends WorkGraphCardUpsertInput {}

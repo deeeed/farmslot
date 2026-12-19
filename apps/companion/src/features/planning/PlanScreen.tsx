@@ -38,6 +38,7 @@ import {
 } from './plan-model';
 import { PlanAfkHint, PlanAfkStatus } from './PlanAfkStatus';
 import { PlanLeadCards } from './PlanLeadCards';
+import { PlanOnboarding } from './PlanOnboarding';
 import type { usePlanController } from './use-plan-controller';
 import { WorkGraphCard } from './WorkGraphCard';
 import { PlanClearSettledButton } from './WorkGraphDismissControls';
@@ -111,7 +112,7 @@ const QueuedDispatchCard = React.memo(function QueuedDispatchCard({
       <View style={styles.actionRow}>
         {item.workGraphId ? (
           <Pressable style={styles.secondaryBtn} onPress={onOpenGraph}>
-            <Text style={styles.secondaryBtnText}>Graph</Text>
+            <Text style={styles.secondaryBtnText}>Board</Text>
           </Pressable>
         ) : null}
         <Pressable style={styles.secondaryBtn} disabled={busy} onPress={() => onCancel(item)}>
@@ -219,7 +220,7 @@ const BacklogCard = React.memo(function BacklogCard({
               onOpenGraph();
             }}
           >
-            <Text style={styles.secondaryBtnText}>View Graph</Text>
+            <Text style={styles.secondaryBtnText}>View Board</Text>
           </Pressable>
         ) : null}
         {item.runId ? (
@@ -349,6 +350,15 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
     () => (
       <View style={styles.headerContent}>
         <CollapsibleLargeTitle title="Plan" scrollY={scrollY} />
+
+        {state.segment === 'graph' ? (
+          <PlanOnboarding
+            open={state.guideOpen}
+            connected={state.connected}
+            onToggle={actions.toggleGuide}
+            onDraft={actions.draftPlan}
+          />
+        ) : null}
 
         {/* Plan Summary Strip */}
         <View style={styles.stripCard} testID="companion-plan-multiplexer-strip">
@@ -481,7 +491,7 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
             return (
               <ResourceReadStatus
                 observation={state.graphsObservation}
-                label="work graphs"
+                label="plans"
                 collapseWhenIdle
               />
             );

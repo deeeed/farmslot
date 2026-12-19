@@ -1,5 +1,7 @@
 import { ActivityIndicator, FlatList, Pressable, Text, View } from 'react-native';
 
+import { planCountLabel } from '@farmslot/protocol';
+
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
 import { colors } from '../../lib/theme';
 
@@ -19,11 +21,11 @@ export default function WorkGraphsScreen({
           <Text style={styles.buttonText}>Back</Text>
         </Pressable>
         <View>
-          <Text style={styles.title}>Work graphs</Text>
+          <Text style={styles.title}>Plans</Text>
           <Text style={styles.meta}>{state.graphs.length} graphs</Text>
         </View>
       </View>
-      <ResourceReadStatus observation={state.observation} label="work graphs" />
+      <ResourceReadStatus observation={state.observation} label="plans" />
       {state.observation.error ? (
         <Pressable
           testID="companion-work-graphs-retry"
@@ -41,11 +43,11 @@ export default function WorkGraphsScreen({
         contentContainerStyle={[styles.list, { paddingBottom: state.bottomPadding }]}
         ListEmptyComponent={
           !state.canRead ? (
-            <Text style={styles.empty}>Open a farm workspace to read work graphs.</Text>
+            <Text style={styles.empty}>Open a farm workspace to read plans.</Text>
           ) : state.observation.status === 'loading' ? (
             <ActivityIndicator color={colors.accent} />
           ) : (
-            <Text style={styles.empty}>No work graphs in this project scope.</Text>
+            <Text style={styles.empty}>No plans in this project scope.</Text>
           )
         }
         renderItem={({ item }) => {
@@ -61,8 +63,8 @@ export default function WorkGraphsScreen({
                 <Text style={styles.heading}>{item.graph.title}</Text>
                 <Text style={styles.status}>{item.graph.status}</Text>
                 <Text style={styles.meta}>
-                  {item.graph.project} · {item.nodes.length} nodes · {item.edges.length}{' '}
-                  dependencies
+                  {item.graph.project} · {planCountLabel(item.nodes.length, 'step')} ·{' '}
+                  {planCountLabel(item.edges.length, 'link')}
                 </Text>
                 <Text style={styles.ref}>{item.graph.id}</Text>
               </Pressable>

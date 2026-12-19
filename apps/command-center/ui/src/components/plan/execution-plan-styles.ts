@@ -17,6 +17,8 @@ export const executionPlanStyles = css`
   }
   .plan-shell {
     display: grid;
+    /* Wide boards scroll inside their own frame instead of widening the page. */
+    grid-template-columns: minmax(0, 1fr);
     gap: ${unsafeCSS(spacing.md)};
     padding: ${unsafeCSS(spacing.md)};
     /* Clearance so the fixed Co-Pilot button never covers the last inspector rows. */
@@ -35,6 +37,11 @@ export const executionPlanStyles = css`
     background: ${unsafeCSS(colors.bgCard)};
     padding: ${unsafeCSS(spacing.md)};
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  }
+  @media (max-width: 720px) {
+    .strip {
+      position: static;
+    }
   }
   .strip-top {
     display: flex;

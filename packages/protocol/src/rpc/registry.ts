@@ -101,6 +101,7 @@ export const Methods = {
   WORK_GRAPH_GOAL_CONFIGURE: 'workGraph.goal.configure',
   WORK_GRAPH_GOAL_ACTIVATE: 'workGraph.goal.activate',
   WORK_GRAPH_ARCHIVE: 'workGraph.archive',
+  WORK_GRAPH_CLONE: 'workGraph.clone',
   WORK_GRAPH_DELETE: 'workGraph.delete',
   WORK_GRAPH_CARD_UPSERT: 'workGraph.card.upsert',
   WORK_GRAPH_CARD_REMOVE: 'workGraph.card.remove',
@@ -308,7 +309,6 @@ export const Methods = {
   SCREEN_SUBSCRIBE: 'screen.subscribe',
   SCREEN_UNSUBSCRIBE: 'screen.unsubscribe',
   SCREEN_REQUEST_IDR: 'screen.requestIdr',
-
   // Resources
   RESOURCE_LIST: 'resource.list',
   RESOURCE_CONTROL: 'resource.control',

@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 
 import {
+  isRunningWorkNode,
   isSchedulerAuthoritativeGraph,
   isStackedPrEdge,
   WORK_GRAPH_ERROR_CODES,
@@ -11,7 +12,6 @@ import {
   type WorkGraphUpsertEdgeParams,
   type WorkGraphUpsertEdgeResult,
   type WorkNode,
-  type WorkReferenceStatus,
 } from '@farmslot/protocol';
 
 import { getBacklogItemSnapshot } from '../backlog/store.js';
@@ -37,7 +37,6 @@ export interface WorkGraphStoreRuntime {
   emit(snapshot: WorkGraphRecord): void;
   project(snapshot: WorkGraphRecord): WorkGraphProjection;
   schedulerTick(params: { graphId: string }): Promise<unknown>;
-  referenceStatusToNodeStatus(status: WorkReferenceStatus): WorkNode['status'];
 }
 
 export function invalidWorkGraphParams(message: string): never {
@@ -50,7 +49,9 @@ export function assertMutableWorkGraph(snapshot: WorkGraphRecord, action: string
   }
 }
 
-function shouldReconcileAfterEdgeMutation(status: WorkGraphRecord['graph']['status']): boolean {
+export function shouldReconcileAfterEdgeMutation(
+  status: WorkGraphRecord['graph']['status'],
+): boolean {
   return isSchedulerAuthoritativeGraph(status) || status === 'needs-attention';
 }
 
@@ -58,7 +59,7 @@ function backlogProject(node: WorkNode): string | undefined {
   return node.backlogItemId ? getBacklogItemSnapshot(node.backlogItemId)?.project : undefined;
 }
 
-function clearOrphanedStackBase(
+export function clearOrphanedStackBase(
   snapshot: WorkGraphRecord,
   toNodeId: string,
   fromNodeId: string,
@@ -120,6 +121,24 @@ function buildUpsertedEdge(
   };
 }
 
+/**
+ * A new start link into a step that already has a worker would read as a regressed dependency on
+ * the next tick and flag that step for attention, so live plans refuse it.
+ */
+function assertStartLinkTargetNotExecuting(
+  snapshot: WorkGraphRecord,
+  toNode: WorkNode,
+  nextEdge: WorkEdge,
+): void {
+  if (snapshot.graph.status === 'planning' || toNode.kind !== 'backlog') return;
+  if (nextEdge.blocks === 'completion') return;
+  if (!isRunningWorkNode(toNode) || nextEdge.status !== 'pending') return;
+  throw new Error(
+    `Step ${toNode.id} is already ${toNode.status}; a new start link would interrupt it. ` +
+      'Link a step that has not started, or use a completion link.',
+  );
+}
+
 export async function upsertWorkGraphEdgeInteractive(
   runtime: WorkGraphStoreRuntime,
   params: WorkGraphUpsertEdgeParams,
@@ -149,6 +168,7 @@ export async function upsertWorkGraphEdgeInteractive(
       assertStackEdge(snapshot, fromNode, toNode, backlogProject, existing?.id);
     }
     const nextEdge = buildUpsertedEdge(runtime, snapshot.graph.id, spec, existing);
+    assertStartLinkTargetNotExecuting(snapshot, toNode, nextEdge);
     const candidateEdges =
       existingIndex >= 0
         ? snapshot.edges.map((candidate, index) => (index === existingIndex ? nextEdge : candidate))

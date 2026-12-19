@@ -24,10 +24,11 @@ import type {
   WorkNode,
 } from '@farmslot/protocol';
 import {
+  EDITABLE_WORK_GRAPH_STATUSES,
   filterWorkGraphsByProjectScope,
   Methods,
+  planCountLabel,
   resolveEffectiveWorkGraphProject,
-  runnerModelEffortParts,
   sourceObservationAge,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
@@ -81,14 +82,13 @@ import {
 import {
   renderWorkGraphDiagram,
   renderWorkGraphNodeCard,
-  renderWorkGraphSlotRows,
-  workGraphNodeKindLabel,
-  workGraphProjectForNode,
-  workGraphSpecStatusLabel,
   workGraphTitleForNode,
 } from './work-graph-diagram.js';
 import {
+  renderDismissFailure,
+  renderWorkGraphCloneButton,
   renderWorkGraphDismissButtons,
+  renderWorkGraphDismissNotice,
   WorkGraphDismissController,
 } from './work-graph-dismiss-actions.js';
 import { renderWorkGraphDispatchConfigModal } from './work-graph-dispatch-modal.js';
@@ -103,13 +103,17 @@ import {
   ensureProjectGraphRpc,
   formatSchedulerTickMessage,
   removeWorkGraphEdgeRpc,
+  removeWorkGraphNodeRpc,
   reorderWorkGraphLaneRpc,
   upsertWorkGraphEdgeRpc,
 } from './work-graph-mutations.js';
+import {
+  renderEmptyWorkGraphNodeDetail,
+  renderWorkGraphNodeDetail,
+} from './work-graph-node-detail.js';
 import { buildNonBacklogNodeView } from './work-graph-node-views.js';
 import {
   buildWorkGraphOverlayWithMonitors,
-  renderPlanMonitoredPRNodeLinks,
   renderWorkGraphOverviewCanvas,
   WORK_GRAPH_INVENTORY_COLUMNS,
   workGraphOverviewStyles,
@@ -125,16 +129,15 @@ import {
 } from './work-graph-panel-model.js';
 import { workGraphPanelStyles } from './work-graph-panel-styles.js';
 import { renderQuickDropDrawer, workGraphQuickDropStyles } from './work-graph-quick-drop.js';
-import { renderWorkGraphGoalBar, renderWorkGraphSessionLinks } from './work-graph-session-goal.js';
+import { renderWorkGraphGoalBar } from './work-graph-session-goal.js';
+import { WorkGraphStepRemovalController } from './work-graph-step-removal.js';
 import { renderWorkGraphSwimlanes } from './work-graph-swimlanes.js';
 import { workGraphSwimlanesStyles } from './work-graph-swimlanes-styles.js';
 import {
   buildWorkGraphUrlHash,
   readWorkGraphUrlState,
   reconcileScopedWorkGraphProject,
-  workGraphBacklogHash,
   type WorkGraphCanvasViewMode,
-  workGraphDispatchHash,
 } from './work-graph-url-state.js';
 
 @customElement('work-graph-panel')
@@ -197,8 +200,20 @@ export class WorkGraphPanel extends LitElement {
   @state() private schedulerMessage = '';
   @state() private schedulerError = '';
   /** Dismiss/Delete owner; a dismissed focused plan returns the canvas to Overview. */
-  private readonly dismiss = new WorkGraphDismissController(this, gateway, () =>
-    this.setViewMode('overview'),
+  private readonly dismiss = new WorkGraphDismissController(
+    this,
+    gateway,
+    () => this.setViewMode('overview'),
+    async (graph) => {
+      // The board opens only plans it has read, so wait for the list that has the new draft.
+      await this.graphQuery.retry();
+      this.applyUpdatedGraph(graph);
+      this.focusGraph(graph.graph.id, 'swimlanes');
+    },
+  );
+  private readonly stepRemoval = new WorkGraphStepRemovalController(
+    this,
+    (graphId, nodeId) => void this.removeStep(graphId, nodeId),
   );
   private readonly graphQuery = new ResourceQueryController<WorkGraphListResult>(this, () =>
     this.sync(getState()),
@@ -532,15 +547,6 @@ export class WorkGraphPanel extends LitElement {
     });
   }
 
-  private renderDetailCell(label: string, value: unknown) {
-    return html`
-      <div class="detail-cell">
-        <div class="detail-label">${label}</div>
-        <div class="detail-value">${value || '—'}</div>
-      </div>
-    `;
-  }
-
   private slotOptionsForItem(item: BacklogItem): SlotStatus[] {
     return filterSlotsByGlobalFilters(this.slots, this.globalFilters)
       .filter((slot) => slot.project === item.project)
@@ -584,7 +590,7 @@ export class WorkGraphPanel extends LitElement {
       this.backlogQuery.requireReady();
       this.queueQuery.requireReady();
       if (graph.graph.status === 'paused') {
-        this.schedulerMessage = 'Graph is paused. Resume it before dispatching this node.';
+        this.schedulerMessage = 'This plan is paused. Resume it before dispatching this step.';
         return;
       }
       if (graph.graph.status === 'planning') {
@@ -602,7 +608,7 @@ export class WorkGraphPanel extends LitElement {
           node,
           result,
           backlogById: this.backlogById(),
-          prefix: 'Graph activated. ',
+          prefix: 'Plan started. ',
         });
         return;
       }
@@ -702,6 +708,41 @@ export class WorkGraphPanel extends LitElement {
     } finally {
       this.mutationBusy = false;
     }
+  }
+
+  /** Actions wait for current data; archived and settled plans are cloned, not edited. */
+  private graphLocked(graph: WorkGraphProjection): boolean {
+    return (
+      (this.demoGraphs === null && !this.commandsReady) ||
+      !EDITABLE_WORK_GRAPH_STATUSES.has(graph.graph.status)
+    );
+  }
+
+  private async removeStep(graphId: string, nodeId: string): Promise<void> {
+    this.mutationBusy = true;
+    this.mutationError = '';
+    try {
+      if (this.demoGraphs === null) this.graphQuery.requireReady();
+      const result = await removeWorkGraphNodeRpc({ graphId, nodeId });
+      this.applyUpdatedGraph(result.graph);
+      if (this.selectedNodeKey === `${graphId}:${nodeId}`) {
+        this.selectedNodeKey = '';
+        this.writeUrlState();
+      }
+    } catch (error) {
+      this.mutationError = formatGraphMutationError(error).message;
+    } finally {
+      this.mutationBusy = false;
+    }
+  }
+
+  /** The Add steps drawer follows the open plan; a choice made for another plan does not carry over. */
+  protected willUpdate(changed: Map<PropertyKey, unknown>): void {
+    if (!changed.get('selectedGraphId')) return;
+    this.quickDropProject = '';
+    this.quickDropSlotId = '';
+    if (!changed.has('quickDropNotice')) this.quickDropNotice = '';
+    if (!changed.has('quickDropError')) this.quickDropError = '';
   }
 
   private async submitQuickDrop(
@@ -967,7 +1008,7 @@ export class WorkGraphPanel extends LitElement {
       draftUpstreamId: this.edgeDraftUpstreamId,
       draftPreset: this.edgeDraftPreset,
       busy: this.mutationBusy,
-      disabled: this.demoGraphs === null && !this.commandsReady,
+      disabled: this.graphLocked(graph),
       error: this.mutationError,
       onDraftUpstreamChange: (nodeId) => {
         this.edgeDraftUpstreamId = nodeId;
@@ -993,99 +1034,26 @@ export class WorkGraphPanel extends LitElement {
     node: WorkNode | null,
     overlay: WorkGraphExecutionOverlay,
   ) {
-    if (!node) {
-      return html`<div class="detail-card empty-detail">
-        <div class="detail-title">No node selected</div>
-        <div class="detail-muted">
-          Select a graph node to inspect dependencies, slots, and dispatch config.
-        </div>
-      </div>`;
-    }
+    if (!node) return renderEmptyWorkGraphNodeDetail();
+    const graphId = graph.graph.id;
     const view = overlay.byNodeId.get(node.id);
-    const item =
-      view?.backlogItem ?? (node.backlogItemId ? backlogById.get(node.backlogItemId) : undefined);
-    return html`
-      <div class="detail-card">
-        <div>
-          <div class="detail-title">${view?.title ?? workGraphTitleForNode(backlogById, node)}</div>
-          <div class="detail-muted">
-            ${node.id} · ${workGraphProjectForNode(backlogById, node)} · ${node.status}
-          </div>
-        </div>
-        ${item
-          ? html`<div class="dispatch-actions">
-              <button
-                class="primary-action"
-                type="button"
-                ?disabled=${!this.commandsReady ||
-                this.schedulerBusyKey === this.nodeKey(graph, node.id)}
-                title="Dispatches this graph node when dependencies are satisfied. Internally this runs the WorkGraph scheduler so graph metadata stays intact."
-                @click=${() => this.scheduleGraphNode(graph, node)}
-              >
-                ${this.schedulerBusyKey === this.nodeKey(graph, node.id)
-                  ? 'Dispatching...'
-                  : 'Dispatch'}
-              </button>
-              <a class="secondary-link" href=${workGraphBacklogHash(item)}>Open backlog item</a>
-              <a class="secondary-link" href=${workGraphDispatchHash(item)}>Open dispatch queue</a>
-              <div class="detail-muted">
-                Graph-linked backlog items dispatch through the graph so dependencies and run
-                metadata stay intact.
-              </div>
-            </div>`
-          : nothing}
-        ${this.schedulerMessage
-          ? html`<div class="config-message">${this.schedulerMessage}</div>`
-          : nothing}
-        ${this.schedulerError
-          ? html`<div class="config-error">${this.schedulerError}</div>`
-          : nothing}
-        <linked-run-summary .run=${view?.run} label="Node run" compact></linked-run-summary>
-        ${renderPlanMonitoredPRNodeLinks(view)} ${renderWorkGraphSessionLinks(node)}
-        <div class="detail-grid">
-          ${this.renderDetailCell('Execution', view?.executionStatus)}
-          ${this.renderDetailCell('Type', workGraphNodeKindLabel(node))}
-          ${this.renderDetailCell('Spec status', workGraphSpecStatusLabel(item, node))}
-          ${this.renderDetailCell('Backlog', node.backlogItemId)}
-          ${this.renderDetailCell('Reference', node.reference?.ref)}
-          ${this.renderDetailCell('Project', workGraphProjectForNode(backlogById, node))}
-          ${this.renderDetailCell('Flow', item?.flowType)}
-          ${this.renderDetailCell('Mode', item?.mode)}
-          ${this.renderDetailCell('Prepare', item?.prepareProfile)}
-          ${this.renderDetailCell('Priority', item?.priority)}
-          ${this.renderDetailCell('Slots', item?.allowedSlots?.join(', ') || 'Any eligible')}
-          ${this.renderDetailCell(
-            'Runner/model',
-            runnerModelEffortParts(item?.runner, item?.model, item?.effort).join(' / '),
-          )}
-          ${this.renderDetailCell('Queue', view?.queueItem?.id)}
-          ${this.renderDetailCell('Run', view?.run?.id)}
-          ${this.renderDetailCell('External status', node.reference?.status)}
-          ${this.renderDetailCell('Family', node.currentFamilyId)}
-          ${this.renderDetailCell('Latest run', node.latestRunId)}
-          ${this.renderDetailCell('Base ref', node.baseRef)}
-          ${this.renderDetailCell(
-            'Failure policy',
-            node.onFailure ?? graph.graph.defaultFailurePolicy,
-          )}
-        </div>
-        ${view?.summary ? html`<div class="detail-summary">${view.summary}</div>` : nothing}
-        ${view?.blockers.length
-          ? html`<ul class="waiting-list">
-              ${view.blockers.map((blocker) => html`<li>${blocker.message}</li>`)}
-            </ul>`
-          : nothing}
-        ${view?.visibleCandidateSlots.length
-          ? renderWorkGraphSlotRows(view.visibleCandidateSlots, this.slots)
-          : nothing}
-        ${view ? this.renderDispatchConfig(view) : nothing}
-        ${item?.notes ? html`<div class="detail-muted">${item.notes}</div>` : nothing}
-        ${node.reference?.evidence
-          ? html`<div class="detail-muted">${node.reference.evidence}</div>`
-          : nothing}
-        ${this.renderNodeDetailEdges(graph, node, backlogById, overlay)}
-      </div>
-    `;
+    return renderWorkGraphNodeDetail({
+      graph,
+      node,
+      view,
+      backlogById,
+      slots: this.slots,
+      dispatching: this.schedulerBusyKey === this.nodeKey(graph, node.id),
+      dispatchDisabled: !this.commandsReady,
+      schedulerMessage: this.schedulerMessage,
+      schedulerError: this.schedulerError,
+      removePending: this.stepRemoval.isPending(graphId, node.id),
+      removeDisabled: this.mutationBusy || this.graphLocked(graph),
+      onDispatch: () => void this.scheduleGraphNode(graph, node),
+      onRemove: () => this.stepRemoval.press(graphId, node.id),
+      dispatchConfig: view ? this.renderDispatchConfig(view) : nothing,
+      links: this.renderNodeDetailEdges(graph, node, backlogById, overlay),
+    });
   }
 
   private renderSidePanel(
@@ -1097,8 +1065,8 @@ export class WorkGraphPanel extends LitElement {
       <aside class="side-panel">
         <div class="side-head">
           <div>
-            <div class="side-title">Graph nodes</div>
-            <div class="small">Select backlog work or external blockers to inspect refs.</div>
+            <div class="side-title">Steps</div>
+            <div class="small">Select a step to see its details and links.</div>
           </div>
         </div>
         <div class="side-content">
@@ -1177,6 +1145,8 @@ export class WorkGraphPanel extends LitElement {
       onQuickEdgeSubmit: (fromNodeId, toNodeId, preset) => {
         void this.upsertEdge(graph, fromNodeId, toNodeId, preset);
       },
+      isRemovePending: (nodeId) => this.stepRemoval.isPending(graph.graph.id, nodeId),
+      onRemoveStep: (nodeId) => this.stepRemoval.press(graph.graph.id, nodeId),
       onOpenRun: (runId) => navigateHash(`#run/${encodeURIComponent(runId)}`),
     });
   }
@@ -1254,7 +1224,7 @@ export class WorkGraphPanel extends LitElement {
 
   private renderGraph(graph: WorkGraphProjection, graphs: WorkGraphProjection[]) {
     const backlogById = this.backlogById();
-    const mutationsDisabled = this.demoGraphs === null && !this.commandsReady;
+    const mutationsDisabled = this.graphLocked(graph);
     const isOverview = this.viewMode === 'overview';
     const switcherBar = renderWorkGraphSwitcherBar({
       graphs,
@@ -1315,7 +1285,7 @@ export class WorkGraphPanel extends LitElement {
               <div class="meta">
                 ${graph.graph.id} · ${graph.graph.project} · updated ${graph.graph.updatedAt}
               </div>
-              <div class="stat-row" aria-label="Graph node status summary">
+              <div class="stat-row" aria-label="Step status summary">
                 <span class="stat good">${stats.good} unlocked</span>
                 <span class="stat warn">${stats.warn} waiting/running</span>
                 <span class="stat bad">${stats.bad} attention</span>
@@ -1323,15 +1293,16 @@ export class WorkGraphPanel extends LitElement {
             </div>
             <div class="badges">
               <span class=${`badge ${graph.graph.status}`}>${graph.graph.status}</span>
-              <span class="badge">${graph.nodes.length} nodes</span>
-              <span class="badge">${graph.edges.length} edges</span>
+              <span class="badge">${planCountLabel(graph.nodes.length, 'step')}</span>
+              <span class="badge">${planCountLabel(graph.edges.length, 'link')}</span>
               ${(graph.graph.tags ?? []).map((tag) => html`<span class="badge">#${tag}</span>`)}
               ${this.demoGraphs === null
                 ? renderWorkGraphDismissButtons(this.dismiss, graph, this.activeRuns(), 'header')
                 : nothing}
             </div>
           </div>
-          ${renderWorkGraphGoalBar(graph, mutationsDisabled)}
+          ${renderWorkGraphGoalBar(graph, this.demoGraphs === null && !this.commandsReady)}
+          ${this.demoGraphs === null ? renderWorkGraphDismissNotice(this.dismiss) : nothing}
         </div>
         <div class="graph-body">
           ${primaryCanvas} ${this.renderSidePanel(graph, backlogById, overlay)}
@@ -1354,7 +1325,15 @@ export class WorkGraphPanel extends LitElement {
         html`<span class=${`badge ${graph.graph.status}`}>${graph.graph.status}</span>`,
         html`<span data-testid="work-graph-project">${graph.graph.project}</span>`,
         html`<span class="item-ref" title=${graph.graph.id}>${graph.graph.id}</span>`,
-        html`<div class="title" title=${graph.graph.title}>${graph.graph.title}</div>`,
+        html`<div class="title" title=${graph.graph.title}>
+          ${graph.graph.title}
+          ${this.demoGraphs === null
+            ? html`${renderWorkGraphCloneButton(this.dismiss, graph, 'inventory')}
+              ${this.dismiss.failure?.action === 'clone'
+                ? renderDismissFailure(this.dismiss, graph)
+                : nothing}`
+            : nothing}
+        </div>`,
         html`<span data-testid="work-graph-progress">${stats.progress}%</span>`,
         html`<span data-testid="work-graph-active">${stats.active}</span>`,
         html`<span data-testid="work-graph-blocked">${stats.blocked}</span>`,
@@ -1385,7 +1364,7 @@ export class WorkGraphPanel extends LitElement {
           rows: sorted.map((graph) => this.renderInventoryRow(graph)),
           isEmpty: sorted.length === 0,
           empty: html`<div class="empty">
-            No work graphs found. Create a graph from backlog work to see the dependency map here.
+            No plans yet. Describe one to Co-Pilot or start a blank plan above.
           </div>`,
           testId: 'work-inventory-table',
           minWidth: '960px',
@@ -1411,13 +1390,13 @@ export class WorkGraphPanel extends LitElement {
     return html`
       <div class="header">
         <div>
-          <h1>Execution Plan Canvas</h1>
+          <h1>Plan board</h1>
           <div class="subtitle">
-            Visual multi-graph overview with 1-click focus into dependency maps and slot swimlanes.
+            See every plan at a glance, then open its board to arrange steps, lanes and links.
           </div>
         </div>
         <select
-          aria-label="Filter work graphs by project"
+          aria-label="Filter plans by project"
           data-testid="work-graph-project-filter"
           .value=${this.selectedProject}
           @change=${(event: Event) => {
@@ -1430,8 +1409,8 @@ export class WorkGraphPanel extends LitElement {
       </div>
       ${!this.demoGraphs && this.graphQuery.state.status === 'stale'
         ? html`<p data-testid="work-graphs-stale">
-            Saved work graphs, ${sourceObservationAge(this.graphQuery.state.observedAt)}. Actions
-            wait for a current read.
+            Saved plans, ${sourceObservationAge(this.graphQuery.state.observedAt)}. Actions wait for
+            a current read.
           </p>`
         : nothing}
       ${!this.demoGraphs && this.graphQuery.state.error

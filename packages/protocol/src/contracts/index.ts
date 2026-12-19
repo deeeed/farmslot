@@ -75,6 +75,7 @@ export * from './terminal.js';
 export * from './validation-plan.js';
 export * from './visual-review.js';
 export * from './work-graph.js';
+export * from './work-graph-editing.js';
 export * from './work-graph-goal.js';
 export * from './work-graph-session.js';
 export * from './workbench.js';

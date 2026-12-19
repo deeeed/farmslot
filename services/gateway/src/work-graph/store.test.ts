@@ -1902,7 +1902,7 @@ test('planning graph removal detaches backlog nodes and removes incident edges',
   assert.equal(linked?.workNodeId, undefined);
 });
 
-test('active graph removal is rejected', async () => {
+test('a queued step cannot be removed from an active graph', async () => {
   const { backlog, workGraph } = await freshStores();
   const item = await createReadyBacklogItem(backlog, 'Active graph task');
   const graph = await workGraph.createWorkGraph(
@@ -1918,7 +1918,7 @@ test('active graph removal is rejected', async () => {
 
   await assert.rejects(
     () => workGraph.removeWorkGraphNode({ graphId, nodeId: 'wn_active' }),
-    /planning status/,
+    /wn_active: it is queued/,
   );
   await assert.rejects(
     () => workGraph.removeWorkGraphEdge({ graphId, edgeId: 'we_missing' }),

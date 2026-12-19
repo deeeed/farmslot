@@ -1,0 +1,1 @@
+- Add `farmslot graph clone <graphId>` to copy an archived or settled plan into a new draft.

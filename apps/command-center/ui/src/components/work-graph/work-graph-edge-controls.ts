@@ -156,7 +156,7 @@ function renderEdgeItemRow(
         <span class="edge-row-dir">${direction === 'in' ? 'from' : 'to'}</span>${peerTitle}
       </div>
       <select
-        aria-label=${`Change edge type for ${peerTitle}`}
+        aria-label=${`Change link type for ${peerTitle}`}
         data-testid=${`work-graph-edge-type-${safeId}`}
         .value=${currentPreset}
         ?disabled=${options.disabled || options.busy}
@@ -176,8 +176,8 @@ function renderEdgeItemRow(
       <button
         type="button"
         class="edge-action-btn danger"
-        title="Remove edge"
-        aria-label=${`Remove edge ${badge.text} ${peerTitle}`}
+        title="Remove link"
+        aria-label=${`Remove link ${badge.text} ${peerTitle}`}
         data-testid=${`work-graph-edge-remove-${safeId}`}
         ?disabled=${options.disabled || options.busy}
         @click=${() => options.onRemoveEdge(edge)}
@@ -201,7 +201,7 @@ export function renderNodeEdgeControls(options: NodeEdgeControlsOptions): Templa
   return html`
     <div class="edge-controls" data-testid="work-graph-edge-controls">
       <div class="edge-controls-head">
-        <div class="detail-title">Dependencies &amp; Stack Edges</div>
+        <div class="detail-title">Links to other steps</div>
         <span class="detail-muted">${incoming.length} in · ${outgoing.length} out</span>
       </div>
 
@@ -212,7 +212,7 @@ export function renderNodeEdgeControls(options: NodeEdgeControlsOptions): Templa
         ? html`
             <div class="edge-add-row">
               <select
-                aria-label="Select upstream dependency node"
+                aria-label="Select the step to wait for"
                 data-testid="work-graph-edge-upstream-select"
                 .value=${effectiveUpstream}
                 ?disabled=${options.disabled || options.busy}
@@ -281,7 +281,7 @@ export function renderNodeEdgeControls(options: NodeEdgeControlsOptions): Templa
               )}
             </div>
           `
-        : html`<div class="detail-muted">No edges attached to this node yet.</div>`}
+        : html`<div class="detail-muted">No links on this step yet.</div>`}
     </div>
   `;
 }

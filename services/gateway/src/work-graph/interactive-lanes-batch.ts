@@ -1,6 +1,8 @@
 import {
   type BacklogItem,
+  isRunningWorkNode,
   isSchedulerAuthoritativeGraph,
+  isTerminalRunStatus,
   normalizeRunTags,
   type WorkGraphAddNodesBatchParams,
   type WorkGraphAddNodesBatchResult,
@@ -19,6 +21,7 @@ import {
   getBacklogItemSnapshot,
   updateBacklogItem,
 } from '../backlog/store.js';
+import { getRun } from '../runs/store.js';
 import type { WorkOriginator } from '../security/work-originator.js';
 
 import {
@@ -27,6 +30,7 @@ import {
   type WorkGraphRecord,
   type WorkGraphStoreRuntime,
 } from './interactive-edges.js';
+import { assertAcceptsNewSteps, initialNodeStatus } from './interactive-nodes.js';
 
 interface LaneRollbackEntry {
   node: WorkNode;
@@ -128,6 +132,22 @@ async function rollbackLaneReorder(
   }
 }
 
+/** Steps that already hold a worker keep their slot and order; only their neighbours move. */
+function movableLaneEntries(
+  entries: readonly LaneRollbackEntry[],
+  targetSlotId: string | null,
+): LaneRollbackEntry[] {
+  return entries.filter(({ node, previousPinnedSlotId }) => {
+    const run = node.latestRunId ? getRun(node.latestRunId) : undefined;
+    const executing =
+      isRunningWorkNode(node) || (run !== undefined && !isTerminalRunStatus(run.status));
+    if (!executing) return true;
+    if ((previousPinnedSlotId ?? null) !== targetSlotId)
+      throw new Error(`Step ${node.id} is already running and cannot move to another lane`);
+    return false;
+  });
+}
+
 export async function reorderWorkGraphLaneInteractive(
   runtime: WorkGraphStoreRuntime,
   params: WorkGraphReorderLaneParams,
@@ -151,7 +171,7 @@ export async function reorderWorkGraphLaneInteractive(
   return runtime.withMutation(async () => {
     const snapshot = runtime.requireGraph(params.graphId);
     assertMutableWorkGraph(snapshot, 'workGraph.reorderLane');
-    const entries = captureLaneEntries(snapshot, orderedNodeIds);
+    const entries = movableLaneEntries(captureLaneEntries(snapshot, orderedNodeIds), targetSlotId);
     const effectiveOriginator: WorkOriginator = originator ??
       snapshot.originator ?? { kind: 'system' };
     const now = new Date().toISOString();
@@ -367,7 +387,6 @@ async function resolveBatchBacklogItem(
 }
 
 function buildBatchWorkNode(
-  runtime: WorkGraphStoreRuntime,
   snapshot: WorkGraphRecord,
   entry: PreparedBatchEntry,
   nodeId: string,
@@ -377,12 +396,6 @@ function buildBatchWorkNode(
   const derivedSlot =
     entry.pinnedSlotId ??
     (backlogItem?.allowedSlots?.length === 1 ? backlogItem.allowedSlots[0] : undefined);
-  const initialStatus: WorkNode['status'] =
-    snapshot.graph.status === 'planning'
-      ? 'planned'
-      : entry.kind === 'reference'
-        ? runtime.referenceStatusToNodeStatus(entry.item.reference!.status)
-        : 'waiting';
   const tags = normalizeRunTags(entry.item.tags ?? backlogItem?.tags);
   return {
     id: nodeId,
@@ -403,7 +416,7 @@ function buildBatchWorkNode(
     ...(tags.length ? { tags } : {}),
     ...(derivedSlot ? { pinnedSlotId: derivedSlot } : {}),
     ...(entry.laneOrder !== undefined ? { laneOrder: entry.laneOrder } : {}),
-    status: initialStatus,
+    status: initialNodeStatus(snapshot, entry.item.reference?.status),
     waitingOn: [],
     ...(entry.item.onFailure ? { onFailure: entry.item.onFailure } : {}),
     updatedAt: now,
@@ -420,7 +433,7 @@ export async function addWorkGraphNodesBatchInteractive(
   }
   const committed = await runtime.withMutation(async () => {
     const snapshot = runtime.requireGraph(params.graphId);
-    assertMutableWorkGraph(snapshot, 'workGraph.addNodesBatch');
+    assertAcceptsNewSteps(snapshot, 'workGraph.addNodesBatch');
     const seenNodeIds = new Set(snapshot.nodes.map((node) => node.id));
     const seenBacklogIds = new Set(
       snapshot.nodes.map((node) => node.backlogItemId).filter((id): id is string => Boolean(id)),
@@ -461,7 +474,7 @@ export async function addWorkGraphNodesBatchInteractive(
           );
           rollback.attachedPairs.push({ itemId: backlogItem.id, nodeId });
         }
-        createdNodes.push(buildBatchWorkNode(runtime, snapshot, entry, nodeId, backlogItem, now));
+        createdNodes.push(buildBatchWorkNode(snapshot, entry, nodeId, backlogItem, now));
       }
       snapshot.nodes.push(...createdNodes);
       snapshot.graph.updatedAt = now;

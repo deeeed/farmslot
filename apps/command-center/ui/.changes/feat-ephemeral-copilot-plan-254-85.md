@@ -1,0 +1,4 @@
+- Explain `#plan` in plain words (Board, Steps, Lanes, Links) with a short guide that opens when no plan is active.
+- Describe a plan to Co-Pilot from `#plan`, or start from a blank plan.
+- Add, reorder and remove steps that have not started while a plan runs, and clone an archived or settled plan into a new draft.
+- Fit the `#plan` board to phone widths, name the open plan in the Board picker, and reset Add steps when you switch plans.

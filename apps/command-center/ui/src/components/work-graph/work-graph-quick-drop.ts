@@ -329,7 +329,7 @@ export function renderQuickDropDrawer(
     <section class="quick-drop-drawer" data-testid="work-graph-quick-drop-drawer">
       <div class="quick-drop-head">
         <div>
-          <div class="quick-drop-title">Quick Drop — Bulk Ticket Intake</div>
+          <div class="quick-drop-title">Add steps</div>
           <div class="quick-drop-sub">
             Paste ticket keys (PROJ-101, PROJ-102), GitHub PR/issue URLs, or plain task titles.
           </div>
@@ -359,7 +359,7 @@ export function renderQuickDropDrawer(
 
       <div class="quick-drop-footer">
         <div class="quick-drop-sub" data-testid="quick-drop-target">
-          Items are added atomically as ready backlog nodes on
+          Items are added together as ready steps on
           <strong>${options.targetGraphTitle || options.project}</strong>
           ${options.targetGraphTitle ? html` (${options.project})` : nothing}.
         </div>
