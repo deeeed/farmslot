@@ -49,7 +49,8 @@ export interface ToolchainObservation {
 /**
  * Runs inside the same project and worker wrappers as the command being admitted. `beforeSetup`
  * probes a directory that holds only a commit's version files: there is no installed project for
- * the package manager to run Node in, and setup may still enable a manager Corepack provides.
+ * the package manager to run Node in, and setup may still enable a manager Corepack provides or
+ * download the version it pins, so Corepack may do the same here.
  */
 export function toolchainProbeCommand(
   packPins: string,
@@ -73,9 +74,10 @@ if(packageManager){add(packageManager,declared?declared.slice(packageManager.len
 pins(read('.tool-versions'),'.tool-versions');
 if(rubyDeclared)add('ruby',read('.ruby-version'),'.ruby-version');
 pins(process.argv[1],'selected pack toolchain pins');
-const probe=(binary,args)=>{const r=cp.spawnSync(binary,args,{encoding:'utf8',env:{...process.env,COREPACK_ENABLE_NETWORK:'0'}});if(r.error?.code==='ENOENT')return {missing:true};if(r.error || r.status!==0)return {unavailable:r.error?.message || 'probe exited '+r.status,...(Number.isInteger(r.status)?{exitCode:r.status}:{})};return {version:r.stdout.trim()}};
-const tools={node:{version:process.version},packageManager:{},packageManagerNode:{},ruby:{}};
 const beforeSetup=process.argv[2]==='before-setup';
+const corepackEnv=beforeSetup?{COREPACK_ENABLE_DOWNLOAD_PROMPT:'0'}:{COREPACK_ENABLE_NETWORK:'0'};
+const probe=(binary,args)=>{const r=cp.spawnSync(binary,args,{encoding:'utf8',env:{...process.env,...corepackEnv}});if(r.error?.code==='ENOENT')return {missing:true};if(r.error || r.status!==0)return {unavailable:r.error?.message || 'probe exited '+r.status,...(Number.isInteger(r.status)?{exitCode:r.status}:{})};return {version:r.stdout.trim()}};
+const tools={node:{version:process.version},packageManager:{},packageManagerNode:{},ruby:{}};
 if(packageManager==='npm'){
  const result=probe('npm',['version','--json']);
  if(result.version){const versions=JSON.parse(result.version);tools.packageManager={version:versions.npm};tools.packageManagerNode={version:versions.node}}
@@ -154,6 +156,32 @@ export function parseToolchainObservation(raw: string): ToolchainObservation | u
     : undefined;
 }
 
+/** Holds one requirement against one observed tool; undefined when it is met or was not probed. */
+function checkTool(
+  actual: ToolVersion,
+  name: string,
+  requirement: ToolRequirement,
+  slotId: string,
+): { mismatch: string } | { unverified: string } | undefined {
+  if (actual.notProbed) return undefined;
+  const refuse = (found: string) => ({
+    mismatch: `${slotId} ${name} ${found}; expected ${requirement.range} from ${requirement.source}. Run the selected pack setup/check-paths in ${slotId} and retry this run.`,
+  });
+  if (actual.missing) return refuse('is missing');
+  if (actual.exitCode !== undefined && actual.exitCode !== 0)
+    return refuse(`exited ${actual.exitCode}`);
+  if (!actual.version)
+    return { unverified: `${name}: ${actual.unavailable ?? 'version unavailable'}` };
+  if (!valid(actual.version))
+    return { unverified: `${name}: unreadable version ${actual.version}` };
+  const range = validRange(requirement.range);
+  if (!range)
+    return {
+      unverified: `${requirement.source}: unsupported version declaration ${requirement.range}`,
+    };
+  return satisfies(actual.version, range) ? undefined : refuse(`resolved ${actual.version}`);
+}
+
 export function checkToolchainObservation(
   observation: ToolchainObservation,
   slotId: string,
@@ -185,45 +213,16 @@ export function checkToolchainObservation(
           : ['node']
         : [requirement.tool === 'ruby' ? 'ruby' : 'packageManager'];
     for (const tool of tools) {
-      const actual = observation.tools[tool];
-      if (actual.notProbed) continue;
       const name =
         tool === 'packageManager'
           ? observation.packageManager
           : tool === 'packageManagerNode'
             ? `${observation.packageManager}Node`
             : tool;
-      const correction = `Run the selected pack setup/check-paths in ${slotId} and retry this run`;
-      if (actual.missing)
-        return {
-          status: 'mismatch',
-          detail: `${slotId} ${name} is missing; expected ${requirement.range} from ${requirement.source}. ${correction}.`,
-        };
-      if (actual.exitCode !== undefined && actual.exitCode !== 0)
-        return {
-          status: 'mismatch',
-          detail: `${slotId} ${name} exited ${actual.exitCode}; expected ${requirement.range} from ${requirement.source}. ${correction}.`,
-        };
-      if (!actual.version) {
-        unverified.push(`${name}: ${actual.unavailable ?? 'version unavailable'}`);
-        continue;
-      }
-      if (!valid(actual.version)) {
-        unverified.push(`${name}: unreadable version ${actual.version}`);
-        continue;
-      }
-      const range = validRange(requirement.range);
-      if (!range) {
-        unverified.push(
-          `${requirement.source}: unsupported version declaration ${requirement.range}`,
-        );
-        continue;
-      }
-      if (!satisfies(actual.version, range))
-        return {
-          status: 'mismatch',
-          detail: `${slotId} ${name} resolved ${actual.version}; expected ${requirement.range} from ${requirement.source}. ${correction}.`,
-        };
+      const result = checkTool(observation.tools[tool], String(name), requirement, slotId);
+      if (!result) continue;
+      if ('mismatch' in result) return { status: 'mismatch', detail: result.mismatch };
+      unverified.push(result.unverified);
     }
   }
   if (!unverified.length && !packDeclarationVerified)

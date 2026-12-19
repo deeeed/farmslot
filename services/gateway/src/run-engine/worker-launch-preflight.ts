@@ -22,6 +22,7 @@ import {
   type SlotVars,
 } from '../core/config.js';
 import { EXEC_TIMEOUT_EXIT_CODE, execOnSlot } from '../core/exec.js';
+import { farmNodeCommand } from '../core/farm-node.js';
 import { applyProjectCommandEnv, withMachineEnv } from '../core/project-env.js';
 import { readSlotRow } from '../core/state.js';
 import { shellQuote } from '../core/tmux.js';
@@ -209,7 +210,11 @@ export async function admitWorkerLaunch(
     if (workerEnvironmentScript)
       return applyProjectCommandEnv(
         { command_env: input.environment },
-        `node ${shellQuote(workerEnvironmentScript)} ${shellQuote(JSON.stringify(input.environment))} /bin/sh -c ${shellQuote(body)}`,
+        // The helper is the farm's: on the project's Node, a broken pin would hide its own failure.
+        farmNodeCommand(
+          `${shellQuote(workerEnvironmentScript)} ${shellQuote(JSON.stringify(input.environment))} /bin/sh -c ${shellQuote(body)}`,
+          input.vars,
+        ),
       );
     if (input.wrapCommand) return input.wrapCommand(body);
     return wrapWorkerShellCommand(withMachineEnv(body, input.vars), {
@@ -321,7 +326,7 @@ export async function admitWorkerLaunch(
             packDeclarationVerified: pins !== null,
             branchUpdateFlow: initial?.status === 'dispatching' ? initial.flowType : undefined,
             nodeMustStart:
-              initial !== undefined &&
+              initial?.status === 'dispatching' &&
               initial.flowType !== 'pr-complete' &&
               needsExecutionReadiness(initial),
           });

@@ -180,7 +180,7 @@ beforeEach(() => {
   gatedRun = undefined;
 });
 
-test('an unready slot stops a gated prepare before its prerequisites hook and any slot change', async () => {
+test('an unready slot stops a gated prepare before its prerequisites hook and any slot change', async (t) => {
   gatedRun = makeRun({
     id: 'gated-run',
     flowType: 'fix-bug',
@@ -188,10 +188,14 @@ test('an unready slot stops a gated prepare before its prerequisites hook and an
     slotId: vars.slotId,
     status: 'preparing',
   });
-  const prepare = () =>
+  slotRow = { current_run_id: 'gated-run', handoff_run_id: null };
+  t.after(() => (slotRow = undefined));
+  const prepare = (requireRunOwnership = true) =>
     slotPrepare(
       { slotId: vars.slotId, runId: 'gated-run', branch: 'fix/work', forceNewBranch: true },
       () => undefined,
+      undefined,
+      { requireRunOwnership },
     );
   readinessReport = 'lock\t7200\tnone\t/slot/.git/index.lock\ndone\n';
   await assert.rejects(prepare(), (error: PrepareCommandError) => {
@@ -200,6 +204,10 @@ test('an unready slot stops a gated prepare before its prerequisites hook and an
     return true;
   });
   assert.deepEqual(calls, ['ownership', 'target', 'readiness']);
+  // Binding the run to the slot, or preparing by hand with its id, starts no worker.
+  calls = [];
+  await assert.rejects(prepare(false), /missing extension checkout/);
+  assert.deepEqual(calls, ['ownership', 'prerequisites']);
   calls = [];
   readinessReport = 'done\n';
   await assert.rejects(prepare(), /missing extension checkout/);

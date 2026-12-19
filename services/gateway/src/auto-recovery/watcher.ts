@@ -7,8 +7,6 @@ import {
   type IntelligenceActionGuard,
   type IntelligenceActionOutcomeReason,
   type IntelligenceActionProposedType,
-  isCompletionPrerequisiteFailure,
-  isGateParkInFlightOrFreed,
   isTerminalRunStatus,
   type MonitorViolation,
   type PipelineStep,
@@ -26,6 +24,7 @@ import { isRunArchivingRefusal } from '../run-lifecycle/archive-fence.js';
 import { getAllRuns, getRun, updateRun } from '../runs/store.js';
 
 import { writeAuditRecord } from './audit-writer.js';
+import { isAutoRecoveryCandidateRun, isMonitorBlockedRecoveryCandidate } from './candidate.js';
 import { reconcileLlmBudgetReservation, reserveLlmBudget } from './llm-budget.js';
 import { classifyWithLlm } from './llm-classify.js';
 
@@ -110,32 +109,6 @@ function monitorStepEndedRun(outputs: unknown): boolean {
   if (!workerSignal || typeof workerSignal !== 'object') return false;
   const status = (workerSignal as { status?: unknown }).status;
   return status === 'failed' || status === 'blocked';
-}
-
-function monitorStepWorkerSignalStatus(run: Run): unknown {
-  const monitorStep = run.steps.find((step) => step.name === PipelineSteps.MONITOR);
-  if (monitorStep?.status !== 'done') return undefined;
-  const outputs = monitorStep.outputs;
-  if (!outputs || typeof outputs !== 'object') return undefined;
-  const workerSignal = (outputs as { workerSignal?: unknown }).workerSignal;
-  if (!workerSignal || typeof workerSignal !== 'object') return undefined;
-  return (workerSignal as { status?: unknown }).status;
-}
-
-function isMonitorBlockedRecoveryCandidate(run: Run): boolean {
-  return (
-    run.status === 'blocked' &&
-    !!run.completedAt &&
-    monitorStepWorkerSignalStatus(run) === 'blocked'
-  );
-}
-
-function isAutoRecoveryCandidateRun(run: Run): boolean {
-  // ADR-054 `free-slot`: a gate-parked run is waiting on an operator, not
-  // failing. Auto-recovery would replay a step against a worker the park
-  // stopped, on a slot the park may already have handed to a successor.
-  if (isGateParkInFlightOrFreed(run) || isCompletionPrerequisiteFailure(run)) return false;
-  return run.status === 'failed' || isMonitorBlockedRecoveryCandidate(run);
 }
 
 function isTerminalRunForAutoRecovery(run: Run): boolean {

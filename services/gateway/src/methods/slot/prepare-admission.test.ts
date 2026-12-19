@@ -12,17 +12,25 @@ test('readiness checks the commit prepare will put the checkout on', () => {
   assert.equal(readinessTarget({ branch, forceNewBranch: true }, undefined), undefined);
   assert.equal(readinessTarget({}, undefined), undefined);
   assert.deepEqual(readinessTarget({ branch, forceNewBranch: true }, { blindBaseSha: sha }), {
-    localRef: sha,
+    remoteRef: sha,
+    required: true,
   });
+  // A proof trial's blind base does not exist before isolation; its real commit does.
+  assert.deepEqual(
+    readinessTarget({ branch }, { blindBaseSha: sha, pinnedPrepareBaseSha: 'b'.repeat(40) }),
+    { remoteRef: 'b'.repeat(40), required: true },
+  );
   assert.deepEqual(readinessTarget({ branch }, { startRef: { requestedRef: sha } }), {
     remoteRef: sha,
+    required: true,
   });
   assert.deepEqual(readinessTarget({ branch }, { startRef: { requestedRef: 'origin/next' } }), {
-    remoteRef: 'next',
+    remoteRef: 'refs/heads/next',
+    required: true,
   });
   assert.deepEqual(
     readinessTarget({ branch, forceNewBranch: true }, { stackBase: { requestedRef: sha } }),
-    { remoteRef: sha },
+    { remoteRef: sha, required: true },
   );
   assert.deepEqual(readinessTarget({ branch }, { preserveBranch: true }), { localRef: local });
   assert.deepEqual(readinessTarget({ branch }, undefined), { remoteRef: local, localRef: local });

@@ -25,7 +25,15 @@ import {
 const LOCK_WAIT_SECONDS = 5;
 
 /** Files a version manager or package manager reads to pick a version, copied from a commit. */
-const PIN_FILES = ['.nvmrc', '.ruby-version', '.tool-versions', '.yarnrc.yml', 'package.json'];
+const PIN_FILES = [
+  '.node-version',
+  '.nvmrc',
+  '.ruby-version',
+  '.tool-versions',
+  '.yarnrc',
+  '.yarnrc.yml',
+  'package.json',
+];
 const PIN_DIRS = ['.yarn/plugins', '.yarn/releases'];
 /** Only their presence matters: it names the package manager. */
 const LOCKFILES = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock'];
@@ -53,6 +61,8 @@ export interface ReadinessTarget {
   remoteRef?: string;
   /** Used when origin has no such ref, or none was asked for. */
   localRef?: string;
+  /** The run names this commit, so one that cannot be found is a refusal, not a new branch. */
+  required?: true;
 }
 
 const PROBE_FUNCTIONS = String.raw`
@@ -66,8 +76,12 @@ copy_pins() {
   for file in ${LOCKFILES.join(' ')}; do
     if git cat-file -e "$1:$file" 2>/dev/null; then : > "$pin_dir/$file"; fi
   done
-  git ls-tree -r --name-only "$1" -- ${PIN_DIRS.join(' ')} > "$pin_dir/.pin-files" || return 1
+  git -c core.quotePath=false ls-tree -r --name-only "$1" -- ${PIN_DIRS.join(' ')} > "$pin_dir/.pin-files" || return 1
+  for file in .yarnrc .yarnrc.yml; do
+    [ ! -f "$pin_dir/$file" ] || sed -nE "s/^[[:space:]]*(-[[:space:]]+)?(yarnPath:|path:|yarn-path)[[:space:]]+[\"']?([^\"'#]*[^\"'#[:space:]]).*/\3/p" "$pin_dir/$file" >> "$pin_dir/.pin-files"
+  done
   while IFS= read -r file; do
+    git cat-file -e "$1:$file" 2>/dev/null || continue
     mkdir -p "$pin_dir/$(dirname "$file")" && git show "$1:$file" > "$pin_dir/$file" || return 1
   done < "$pin_dir/.pin-files"
 }
@@ -75,9 +89,9 @@ check_commit() {
   commit=$(git rev-parse --verify --quiet "$2^{commit}") || { printf 'unresolved\t%s\n' "$1"; return 0; }
   case " $checked " in *" $commit "*) return 0;; esac
   checked="$checked $commit"
-  pin_dir=$(mktemp -d) && copy_pins "$commit" || { printf 'unreadable\t%s\t%s\n' "$1" "$commit"; return 0; }
+  pin_dir=$(mktemp -d "$(dirname "$PWD")/.farmslot-readiness.XXXXXX" 2>/dev/null || mktemp -d) && copy_pins "$commit" || { printf 'unreadable\t%s\t%s\n' "$1" "$commit"; return 0; }
   if [ -n "$pack_pins" ] && [ ! -f "$pin_dir/.tool-versions" ]; then printf '%s\n' "$pack_pins" > "$pin_dir/.tool-versions"; fi
-  if [ -f "$pin_dir/package.json" ] || [ -f "$pin_dir/.nvmrc" ] || grep -q '^nodejs' "$pin_dir/.tool-versions" 2>/dev/null; then
+  if [ -f "$pin_dir/package.json" ] || [ -f "$pin_dir/.nvmrc" ] || [ -f "$pin_dir/.node-version" ] || grep -q '^nodejs' "$pin_dir/.tool-versions" 2>/dev/null; then
     printf 'toolchain\t%s\t%s\t%s\n' "$1" "$commit" "$(cd "$pin_dir" && probe_toolchain)"
   fi
   rm -rf "$pin_dir"
@@ -104,7 +118,8 @@ export interface ReadinessProbe {
 /**
  * Reads what a run needs from its slot, one tab-separated fact per line, without changing the
  * checkout. Each commit's version files are copied to a temp directory and resolved there, so a
- * pin is checked before anything checks that commit out. The index lock is read by path: a Git
+ * pin is checked before anything checks that commit out. That directory sits beside the checkout,
+ * where a version manager finds the same parent pins. The index lock is read by path: a Git
  * command run with optional locks off succeeds while an orphaned lock is there.
  */
 export function readinessProbeCommand(probe: ReadinessProbe): string {
@@ -215,8 +230,10 @@ function resolveTargetCommand(repo: string, defaultBranch: string, target?: Read
 /**
  * Refuses a run whose slot cannot execute it, before prepare changes anything and before a worker
  * or model starts: an index lock left behind, a Node, package manager or program the worker shell
- * cannot run, or a browser or device the run declares and the slot does not have. It repairs and
- * retries nothing. Live health of a declared capability is checked when dispatch acquires it.
+ * cannot run, or a browser or device the run requires and the slot does not offer. It repairs and
+ * retries nothing. Prepare may be what starts a browser or app, so live health is not read here:
+ * dispatch checks it, still before the worker starts, when it acquires what the template declares.
+ * A run told to skip prepare skips this too; no health gate is attached to that choice (ADR-037).
  */
 export async function assertExecutionReadiness(input: ExecutionReadinessInput): Promise<void> {
   const { run, vars, projectVars, signal } = input;
@@ -233,6 +250,11 @@ export async function assertExecutionReadiness(input: ExecutionReadinessInput): 
     resolveTargetCommand(vars.remoteRepo, input.defaultBranch, input.target),
     signal,
   );
+  if (signal?.aborted) throw new Error('Prepare cancelled');
+  if (!targetCommit && input.target?.required)
+    throw new ExecutionReadinessRefusal(vars.slotId, [
+      `The run's target commit ${input.target.remoteRef ?? input.target.localRef} is not in the checkout and could not be fetched from origin, so its tool versions cannot be checked.`,
+    ]);
   const probe = readinessProbeCommand({
     repo: vars.remoteRepo,
     defaultBranch: input.defaultBranch,

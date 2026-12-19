@@ -1218,3 +1218,40 @@ test('a failed completion prerequisite waits for operator recovery without autom
   assert.equal(replayed, false);
   assert.equal(getRun(run.id)?.status, 'failed');
 });
+
+test('a slot that was not ready waits for an operator without automatic replay', async (t) => {
+  withTempAuditDir(t);
+  const project = await makeProject(t, {
+    auto_recovery: {
+      enabled: true,
+      maxAttempts: 2,
+      allowedSteps: ['prepare'],
+      allowedCategories: ['infra'],
+    },
+  });
+  // The detail would match a recoverable pattern on its own.
+  const refused = (outputs: Record<string, unknown>) =>
+    failRun(project, {
+      steps: [{ name: 'prepare', status: 'failed', outputs, detail: 'ECONNREFUSED' }],
+    });
+  const replays: string[] = [];
+  const run = refused({ failureKind: 'infra-readiness' });
+  const recoverable = refused({});
+  __resetAutoRecoveryForTest();
+  __setAutoRecoveryHandlersForTest({
+    runReplayStep: async (params) => {
+      replays.push(params.runId);
+      return { run: getRun(params.runId)! };
+    },
+  });
+  initAutoRecovery(() => undefined);
+  t.after(async () => {
+    __resetAutoRecoveryForTest();
+    await cleanupRun(run.id);
+    await cleanupRun(recoverable.id);
+  });
+  for (const failed of [run, recoverable])
+    routeEventToAutoRecovery(Events.RUN_UPDATED, { run: failed });
+  await __drainAutoRecoveryForTest();
+  assert.deepEqual(replays, [recoverable.id]);
+});

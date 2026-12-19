@@ -7,6 +7,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -49,7 +50,7 @@ const MISSING = '26.15.1';
 const shimRefusal = (tool: string) =>
   `echo 'No version is set for command ${tool}' >&2; echo 'Consider adding one of the following versions' >&2; exit 126`;
 
-function slotFixture(t: TestContext) {
+function slotFixture(t: TestContext, lockWaitSeconds = 0.4) {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'execution-readiness-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const origin = path.join(root, 'origin.git');
@@ -83,7 +84,7 @@ function slotFixture(t: TestContext) {
   shim('corepack', 'exit 126');
   git(root, 'init', '-q', '--bare', '-b', 'main', origin);
   git(root, 'clone', '-q', origin, author);
-  const commit = (branch: string, nodePin: string) => {
+  const commit = (branch: string, nodePin: string, files: Record<string, string> = {}) => {
     git(author, 'checkout', '-q', '-B', branch);
     writeFileSync(path.join(author, '.nvmrc'), `v${nodePin}\n`);
     writeFileSync(
@@ -91,6 +92,10 @@ function slotFixture(t: TestContext) {
       JSON.stringify({ packageManager: 'yarn@4.14.1', engines: { node: '>=18' } }),
     );
     writeFileSync(path.join(author, 'yarn.lock'), '');
+    for (const [file, content] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(author, file)), { recursive: true });
+      writeFileSync(path.join(author, file), content);
+    }
     git(author, 'add', '-A');
     git(author, 'commit', '-q', '--allow-empty', '-m', `${branch} pins ${nodePin}`);
     git(author, 'push', '-q', '-f', 'origin', branch);
@@ -116,14 +121,14 @@ function slotFixture(t: TestContext) {
     projectJson: { command_env: { set: { ASDF_DATA_DIR: path.join(root, 'asdf') } } },
   };
   const steps: string[] = [];
-  const admit = (overrides: Partial<Run> = {}, remoteRef?: string) =>
+  const admit = (overrides: Partial<Run> = {}, remoteRef?: string, required?: true) =>
     assertExecutionReadiness({
       run: makeRun({ flowType: 'dev', transport: 'native', status: 'preparing', ...overrides }),
       vars,
       projectVars,
       defaultBranch: 'main',
-      lockWaitSeconds: 2,
-      ...(remoteRef ? { target: { remoteRef } } : {}),
+      lockWaitSeconds,
+      ...(remoteRef ? { target: { remoteRef, ...(required ? { required } : {}) } } : {}),
       onStep: (detail) => steps.push(detail),
     });
   return { root, repo, git, commit, shim, steps, admit };
@@ -199,7 +204,7 @@ test('a linked worktree is checked at its own resolved index lock', async (t) =>
 });
 
 test('a Git command that finishes in time does not block the run', async (t) => {
-  const slot = slotFixture(t);
+  const slot = slotFixture(t, 4);
   const lock = path.join(slot.repo, '.git/index.lock');
   writeFileSync(lock, '');
   const release = setTimeout(() => rmSync(lock), 600);
@@ -259,6 +264,56 @@ test('a package manager the pinned Node does not have is refused', async (t) => 
   await slot.admit();
 });
 
+test('a package manager version Corepack has yet to download does not refuse the run', async (t) => {
+  const slot = slotFixture(t);
+  slot.shim(
+    'yarn',
+    `[ "$COREPACK_ENABLE_NETWORK" != 0 ] && [ "$COREPACK_ENABLE_DOWNLOAD_PROMPT" = 0 ] && echo 4.14.1`,
+  );
+  await slot.admit();
+});
+
+test('a commit resolves with every file its version tools read, beside the checkout', async (t) => {
+  const slot = slotFixture(t);
+  slot.commit('main', INSTALLED, {
+    '.node-version': INSTALLED,
+    '.yarnrc.yml':
+      'yarnPath: "tools/yarn release.cjs" # pinned\nplugins:\n  - checksum: abc\n    path: tools/plugin-é.cjs\n    spec: "fixture"\n  - path: tools/absent.cjs\n',
+    'tools/yarn release.cjs': '',
+    'tools/plugin-é.cjs': '',
+    '.yarn/plugins/plugin-ü.cjs': '',
+  });
+  writeFileSync(path.join(slot.root, '.tool-versions'), 'yarn 4.14.1\n');
+  const reads = [
+    '.node-version',
+    'tools/yarn release.cjs',
+    'tools/plugin-é.cjs',
+    '.yarn/plugins/plugin-ü.cjs',
+    '../.tool-versions',
+  ];
+  slot.shim(
+    'yarn',
+    `for file in ${reads.map((file) => `'${file}'`).join(' ')}; do [ -f "$file" ] || { echo "$file" >> '${slot.root}/absent'; exit 1; }; done\necho 4.14.1`,
+  );
+  await slot.admit();
+  assert.equal(existsSync(path.join(slot.root, 'absent')), false);
+  assert.deepEqual(
+    readdirSync(slot.root).filter((entry) => entry.startsWith('.farmslot')),
+    [],
+  );
+});
+
+test('a commit the run names but nobody can supply is refused; a branch yet to exist is not', async (t) => {
+  const slot = slotFixture(t);
+  const absent = 'a'.repeat(40);
+  await assert.rejects(
+    slot.admit({}, absent, true),
+    refusal(new RegExp(`target commit ${absent} is not in the checkout`)),
+  );
+  await slot.admit({}, 'refs/heads/feat/not-pushed-yet');
+  assert.equal(slot.steps.length, 1);
+});
+
 test('a program the flow needs is refused by name', async (t) => {
   const slot = slotFixture(t);
   const output = execFileSync(
@@ -285,7 +340,10 @@ test('browser and device availability is read only for a run that requires one',
   const slot = slotFixture(t);
   catalogReads = 0;
   catalog = [
-    { id: 'browser-cdp', availability: { state: 'unavailable', reason: 'no display session' } },
+    {
+      id: 'browser-cdp',
+      availability: { state: 'unavailable', reason: 'Slot does not configure resource browser' },
+    },
   ];
   await slot.admit();
   assert.equal(catalogReads, 0);
@@ -293,7 +351,7 @@ test('browser and device availability is read only for a run that requires one',
     slot.admit({
       engineState: { slotCapabilityRequirements: { capabilityIds: ['browser-cdp'] } },
     }),
-    refusal(/'browser-cdp' is unavailable: no display session/),
+    refusal(/'browser-cdp' is unavailable: Slot does not configure resource browser/),
   );
   assert.equal(catalogReads, 1);
 });
