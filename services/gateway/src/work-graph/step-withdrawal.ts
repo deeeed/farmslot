@@ -1,6 +1,6 @@
 import { isTerminalRunStatus, type WorkNode } from '@farmslot/protocol';
 
-import { getQueueSnapshot } from '../backlog/dispatch-queue.js';
+import { getQueueSnapshot, removeQueueItemInternal } from '../backlog/dispatch-queue.js';
 import { dequeueBacklogItem, getBacklogItemSnapshot } from '../backlog/store.js';
 import { getAllRuns } from '../runs/store.js';
 import type { WorkOriginator } from '../security/work-originator.js';
@@ -26,15 +26,20 @@ export async function withdrawQueuedStep(
   node: WorkNode,
   originator?: WorkOriginator,
 ): Promise<void> {
-  const queued = getQueueSnapshot().some(
-    (row) => row.workGraphId === snapshot.graph.id && row.workNodeId === node.id,
-  );
   const item = node.backlogItemId ? getBacklogItemSnapshot(node.backlogItemId) : undefined;
-  if (item && (queued || item.status === 'queued'))
+  if (item?.status === 'queued' || item?.status === 'dispatching')
     await dequeueBacklogItem({ itemId: item.id }, originator, {
       graphId: snapshot.graph.id,
       nodeId: node.id,
     });
+  // A refused dispatch leaves a cancelled row behind, which would keep the step reading as queued.
+  const refused = getQueueSnapshot().filter(
+    (row) =>
+      row.workGraphId === snapshot.graph.id &&
+      row.workNodeId === node.id &&
+      row.status === 'cancelled',
+  );
+  for (const row of refused) removeQueueItemInternal(row.id, 'graph-step-withdrawn');
   // The recorded enqueue no longer stands; the scheduler queues the step again when it can start.
   snapshot.ledger = snapshot.ledger.filter(
     (entry) => entry.nodeId !== node.id || entry.result?.startsWith('run:'),

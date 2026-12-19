@@ -207,30 +207,6 @@ export const workGraphPanelStyles = css`
     }
   }
 
-  @media (max-width: 720px) {
-    :host {
-      padding: ${unsafeCSS(spacing.sm)};
-    }
-
-    .header {
-      flex-wrap: wrap;
-    }
-
-    .graph,
-    .graph-head,
-    .diagram-card {
-      grid-template-columns: minmax(0, 1fr);
-    }
-
-    .graph-body {
-      padding: ${unsafeCSS(spacing.sm)};
-    }
-
-    .diagram-toolbar {
-      flex-wrap: wrap;
-    }
-  }
-
   .diagram-card,
   .side-panel {
     border: 1px solid ${unsafeCSS(colors.bgCard)};

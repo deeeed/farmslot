@@ -107,6 +107,7 @@ import {
   reorderWorkGraphLaneRpc,
   upsertWorkGraphEdgeRpc,
 } from './work-graph-mutations.js';
+import { workGraphNarrowStyles } from './work-graph-narrow-styles.js';
 import {
   renderEmptyWorkGraphNodeDetail,
   renderWorkGraphNodeDetail,
@@ -250,6 +251,7 @@ export class WorkGraphPanel extends LitElement {
     workGraphSwimlanesStyles,
     workGraphQuickDropStyles,
     workGraphEdgeControlsStyles,
+    workGraphNarrowStyles,
   ];
 
   connectedCallback() {

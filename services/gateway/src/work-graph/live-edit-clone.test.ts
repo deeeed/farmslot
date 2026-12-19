@@ -247,6 +247,27 @@ test('queued steps and steps that failed to queue can still leave a live plan', 
   assert.notEqual(graphOf(graphId).graph.status, 'needs-attention');
 });
 
+test('a step whose dispatch was refused can still leave a live plan', async () => {
+  const graphId = await chainPlan();
+  await workGraph.activateWorkGraph({ graphId }, operator);
+  const row = queue.getQueueSnapshot().find((item) => item.workGraphId === graphId);
+  assert.ok(row?.backlogItemId);
+  queue.mutateQueueItemForTests(row.id, (item) => {
+    item.status = 'cancelled';
+  });
+  await backlog.markBacklogItemNeedsAttention({
+    itemId: row.backlogItemId,
+    reason: 'owner changed',
+    clearQueueLink: true,
+  });
+  await workGraph.removeWorkGraphNode({ graphId, nodeId: 'a' }, operator);
+  assert.equal(nodeOf(graphId, 'a'), undefined);
+  assert.equal(
+    queue.getQueueSnapshot().some((item) => item.id === row.id),
+    false,
+  );
+});
+
 test('running steps cannot be removed or given a new start link', async () => {
   const graphId = await chainPlan();
   await workGraph.activateWorkGraph({ graphId }, operator);
