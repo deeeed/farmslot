@@ -7,7 +7,6 @@ import {
   type NativeSessionInfo,
   type NativeSessionLinksUpdateResult,
   type NativeSessionListResult,
-  type NativeSessionReadResult,
   normalizeNativeSessionHierarchy,
   normalizeNativeSessionWorkLinks,
   type Principal,
@@ -19,6 +18,7 @@ import { publishNativeSessionChange } from '../resources/native-session-changes.
 import { noteNativeSessionAnalytics } from '../runs/analytics-session.js';
 import { nativeRouteOwner } from '../security/native-standalone.js';
 
+import { ownedSessionRecord } from './owned-session-record.js';
 import {
   assertParentInScope,
   decorateNativeResult,
@@ -90,7 +90,6 @@ async function updateNativeSessionLinks(
   actingPrincipal: Principal,
   emit: Emit,
 ): Promise<NativeSessionLinksUpdateResult> {
-  authorizeNativeCaller(actingPrincipal);
   const params = objectParams(value);
   const unknown = Object.keys(params).find((key) => !UPDATE_KEYS.has(key));
   if (unknown) throw new GatewayMethodError('INVALID_PARAMS', `Unknown parameter ${unknown}`);
@@ -100,23 +99,11 @@ async function updateNativeSessionLinks(
   if (params.executionNodeId !== undefined && typeof params.executionNodeId !== 'string')
     throw new GatewayMethodError('INVALID_PARAMS', 'executionNodeId must be a string');
   const node = params.executionNodeId ?? 'local';
-  const owner = nativeRouteOwner(actingPrincipal, node);
-  let record = sessionLinks().store.get({ executionNodeId: node, sessionId });
-  if (!record) {
-    // The owner-scoped read proves ownership and refuses worker-managed sessions.
-    const inspected = (await nativeSessionRoute(
-      Methods.NATIVE_SESSION_READ,
-      { sessionId, executionNodeId: node, limit: 1 },
-      actingPrincipal,
-      emit,
-    )) as NativeSessionReadResult;
-    record = ensureSessionLinksRecord(inspected.session);
-  }
-  if (record.ownerPrincipalId !== owner)
-    throw new GatewayMethodError(
-      'AUTH_FORBIDDEN',
-      'Session links belong to another principal scope',
-    );
+  const { owner, record } = await ownedSessionRecord(
+    { executionNodeId: node, sessionId },
+    actingPrincipal,
+    emit,
+  );
   const applied = applyNativeSessionLinksUpdate(record, params, new Date().toISOString());
   if (!applied.ok) throw new GatewayMethodError('INVALID_PARAMS', applied.error);
   saveSessionLinks({ ...record, ...applied.value, updatedAt: new Date().toISOString() });

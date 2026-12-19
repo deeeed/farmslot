@@ -17,13 +17,17 @@ import {
   emptyNativeSessionWorkLinks,
   foldSessionSearchText,
   isNativeSessionId,
+  isNativeSessionTaskProgress,
+  isSessionTmuxLink,
   type NativeSessionAutoOverflow,
   type NativeSessionHierarchy,
   nativeSessionPrKey,
   type NativeSessionSearchState,
+  type NativeSessionTaskProgress,
   nativeSessionTicketKey,
   type NativeSessionWorkLinks,
   sessionSearchTier,
+  type SessionTmuxLink,
 } from '@farmslot/protocol';
 
 /** A native session id is minted per execution node, so only the pair names a session. */
@@ -49,6 +53,10 @@ export interface SessionLinksRecord extends SessionRef {
   state?: NativeSessionSearchState;
   /** Last host execution generation observed for this native session. */
   generation?: string;
+  /** Manually linked tmux panes; auto links are derived on read (ADR-080 A3.1). */
+  tmuxLinks?: SessionTmuxLink[];
+  /** Last progress the execution node reported for the attached task (ADR-080 A4.1). */
+  task?: NativeSessionTaskProgress;
   updatedAt: string;
 }
 
@@ -63,6 +71,9 @@ function isRecord(value: unknown): value is SessionLinksRecord {
     typeof record.executionNodeId === 'string' &&
     typeof record.ownerPrincipalId === 'string' &&
     Array.isArray(record.dismissedAutoLinks) &&
+    (record.tmuxLinks === undefined ||
+      (Array.isArray(record.tmuxLinks) && record.tmuxLinks.every(isSessionTmuxLink))) &&
+    (record.task === undefined || isNativeSessionTaskProgress(record.task)) &&
     LINK_LISTS.every(
       (kind) =>
         Array.isArray(record.workLinks?.[kind]) && Array.isArray(record.autoOverflow?.[kind]),

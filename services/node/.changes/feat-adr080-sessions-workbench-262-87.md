@@ -1,0 +1,1 @@
+- Report tmux panes whose process has ended, so linked panes show as dead instead of live.

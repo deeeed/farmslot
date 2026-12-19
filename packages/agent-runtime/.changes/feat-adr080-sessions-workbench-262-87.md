@@ -1,0 +1,2 @@
+- Let a native chat take an attached checklist: its files live in the workspace under `.farmslot/session-task/<session>`, stay out of git, and the chat's next runner process can `mark` them.
+- Stop passing the host's own `FARMSLOT_TASK_DIR` to chats that have no attached task.

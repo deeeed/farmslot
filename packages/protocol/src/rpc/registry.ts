@@ -155,6 +155,8 @@ export const Methods = {
   NATIVE_SESSION_SET_APPROVAL_MODE: 'native.session.setApprovalMode',
   NATIVE_SESSION_RENAME: 'native.session.rename',
   NATIVE_SESSION_LINKS_UPDATE: 'native.session.links.update',
+  NATIVE_SESSION_TASK_ATTACH: 'native.session.task.attach',
+  NATIVE_SESSION_TMUX_LINKS_UPDATE: 'native.session.tmuxLinks.update',
   NATIVE_SESSION_LIST: 'native.session.list',
   NATIVE_SESSION_SEARCH: 'native.session.search',
   NATIVE_SESSION_WATCH_LIST: 'native.session.watch.list',
@@ -396,7 +398,6 @@ export const Methods = {
   RUN_LINKED_TICKETS_SET: 'run.linkedTickets.set',
   RUN_TAGS_LIST: 'run.tags.list',
   RUN_BACKFILL_SUMMARIES: 'run.backfillSummaries',
-
   // Pipeline-ops analytics (read-only over the decoupled analytics sink)
   ANALYTICS_QUERY: 'analytics.query',
   ANALYTICS_BACKFILL: 'analytics.backfill',
@@ -410,12 +411,10 @@ export const Methods = {
   FAMILY_OBSERVABILITY_GET: 'family.observability.get',
   FAMILY_REPORT_GENERATE: 'family.report.generate',
   INTELLIGENCE_ACTIONS_SUMMARY: 'intelligence.actions.summary',
-
   // Fine-tuning data export
   FINETUNE_INDEX: 'finetune.index',
   FINETUNE_EXPORT_SFT: 'finetune.exportSFT',
   FINETUNE_EXPORT_DPO: 'finetune.exportDPO',
-
   // Provider subscription accounts (operator seats; labels only)
   PROVIDER_ACCOUNTS_SNAPSHOT: 'providerAccounts.snapshot',
   // LLM Auth
@@ -502,4 +501,5 @@ export const Methods = {
   PACKS_AUTO_UPDATE_STATUS: 'packs.autoUpdate.status',
   WORKBENCH_LIST: 'workbench.list',
   WORKBENCH_GET: 'workbench.get',
+  WORKBENCH_ATTENTION_RESOLVE: 'workbench.attention.resolve',
 } as const;

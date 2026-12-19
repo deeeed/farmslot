@@ -23,9 +23,9 @@ export function listSessionWaits(state: ManagerState, owner: string): NativeSess
     const { id, name, runner, ownerPrincipalId, executionNodeId, state, turnStartedAt } =
       record.info;
     if (ownerPrincipalId !== owner) continue;
-    const waits = waitingSince(record);
+    const { pendingRequestSince, queuedInputSince } = waitingSince(record);
     const started = state === 'running' ? turnStartedAt : undefined;
-    if (!started && !waits.pendingRequestSince && !waits.queuedInputSince) continue;
+    if (!started && !pendingRequestSince && !queuedInputSince) continue;
     rows.push({
       id,
       name,
@@ -33,7 +33,8 @@ export function listSessionWaits(state: ManagerState, owner: string): NativeSess
       ownerPrincipalId,
       executionNodeId,
       turnStartedAt: started,
-      ...waits,
+      pendingRequestSince,
+      queuedInputSince,
     });
   }
   return rows;

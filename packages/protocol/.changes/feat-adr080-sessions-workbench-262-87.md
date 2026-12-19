@@ -1,0 +1,1 @@
+- Add `native.session.task.attach`, `native.session.tmuxLinks.update` and `workbench.attention.resolve` (all admin-only), and report each chat's checklist progress, linked tmux panes and open request in the workbench contracts.

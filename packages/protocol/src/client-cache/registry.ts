@@ -3,6 +3,7 @@ import {
   providerAccountsObservationParams,
   providerAccountsStoredData,
 } from '../contracts/provider-accounts.js';
+import { parseWorkbenchRowKey } from '../contracts/workbench.js';
 import type { ConfigGitHubAccountsResult } from '../rpc/config.js';
 import { jiraTicketKey } from '../rpc/dispatch.js';
 import type { CheckoutUpdateOperation, GatewayStatusResult } from '../rpc/gateway.js';
@@ -1266,8 +1267,12 @@ export const RESOURCE_QUERY_DEFINITIONS = {
         params && typeof params === 'object' && typeof Reflect.get(params, 'key') === 'string'
           ? (Reflect.get(params, 'key') as string)
           : '';
+      const ref = parseWorkbenchRowKey(rowKey);
       return [
         ...(rowKey ? [{ family: 'workbench' as const, rowKey }] : []),
+        ...(ref?.entity === 'native'
+          ? [{ family: 'progress' as const, nodeId: ref.executionNodeId, sessionId: ref.sessionId }]
+          : []),
         { family: 'workbench', scope: 'list' },
         farmKey('runs'),
         { family: 'capabilities' },

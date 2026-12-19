@@ -15,10 +15,13 @@ function earliest(times: Iterable<string | undefined>): string | undefined {
  */
 export function waitingSince(
   record: Pick<SessionRecord, 'pendingRequests' | 'commands' | 'info'>,
-): Pick<NativeSessionInfo, 'pendingRequestSince' | 'queuedInputSince'> {
+): Pick<NativeSessionInfo, 'pendingRequestSince' | 'pendingRequestId' | 'queuedInputSince'> {
   const pendingRequestSince = earliest(
     [...record.pendingRequests.values()].map((request) => request.at),
   );
+  const pendingRequestId = [...record.pendingRequests.values()].find(
+    (pending) => pending.at === pendingRequestSince,
+  )?.request?.id;
   const queuedInputSince = earliest(
     [...record.commands.queuedValues()]
       .filter((command) => isActivelyQueuedForGeneration(record, command))
@@ -26,6 +29,7 @@ export function waitingSince(
   );
   return {
     ...(pendingRequestSince ? { pendingRequestSince } : {}),
+    ...(pendingRequestId ? { pendingRequestId } : {}),
     ...(queuedInputSince ? { queuedInputSince } : {}),
   };
 }

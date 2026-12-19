@@ -17,13 +17,17 @@ import {
   type WorkbenchRowKey,
 } from '@farmslot/protocol';
 
+import { runTmuxLink } from '../native-control/session-tmux-links.js';
 import { indexRuntimeCapabilityClaims } from '../runtime-capabilities/registry/claims-view.js';
 import { holdsClaim, scopedWaitOf } from '../runtime-capabilities/registry/lease-predicates.js';
+import { latestHandoff, windowById } from '../runtime-capabilities/shared-devices/windows.js';
+import type { RuntimeCapabilityStoreSnapshot } from '../runtime-capabilities/store.js';
 
 import {
   isForeignPrincipal,
   type WorkbenchPrincipalScope,
   type WorkbenchProjectedItem,
+  type WorkbenchRunIndexes,
   type WorkbenchSearchMetadata,
 } from './types.js';
 
@@ -123,6 +127,35 @@ export function indexLeasesByRun(
   return map;
 }
 
+/** The run whose window left a shared device dirty needs someone to clean it, by run id. */
+export function quarantineAttentionByRun(
+  snapshot: RuntimeCapabilityStoreSnapshot,
+  scope: WorkbenchPrincipalScope,
+): Map<string, WorkbenchAttention> {
+  const byRun = new Map<string, WorkbenchAttention>();
+  for (const physicalId of new Set((snapshot.handoffs ?? []).map((h) => h.physicalId))) {
+    const handoff = latestHandoff(snapshot, physicalId);
+    if (handoff?.state !== 'quarantined') continue;
+    const window = windowById(snapshot, handoff.toWindowId ?? handoff.fromWindowId ?? '');
+    if (!window) continue;
+    byRun.set(window.owner.runId, {
+      reason: 'device-quarantined',
+      since: handoff.quarantine?.at ?? handoff.updatedAt,
+      ...(scope.callerAuthorized
+        ? {
+            action: {
+              kind: 'quarantine',
+              claimId: physicalId,
+              handoffId: handoff.id,
+              epoch: handoff.epoch,
+            },
+          }
+        : {}),
+    });
+  }
+  return byRun;
+}
+
 function runExecutionState(run: Run): WorkbenchExecutionState {
   if (run.status === 'created' || run.status === 'slot-finding' || run.status === 'preparing') {
     return 'starting';
@@ -144,6 +177,7 @@ function runExecutionState(run: Run): WorkbenchExecutionState {
 function runDirectAttention(
   run: Run,
   scope: WorkbenchPrincipalScope,
+  quarantine: WorkbenchAttention | undefined,
 ): WorkbenchAttention | undefined {
   const pendingDecision = run.decisions.find(decisionNeedsOperator);
   if (pendingDecision) {
@@ -164,6 +198,8 @@ function runDirectAttention(
         : {}),
     };
   }
+  // The device blocks other runs too, so it comes before this run's own block.
+  if (quarantine) return quarantine;
   if (run.status === 'blocked') {
     return { reason: 'blocked', since: run.updatedAt };
   }
@@ -252,11 +288,11 @@ function buildRunSearchMeta(
 
 function buildRunCurrent(
   run: Run,
-  slotMachines: ReadonlyMap<string, string>,
+  slots: WorkbenchRunIndexes['slots'],
 ): WorkbenchExecutionRef | undefined {
   if (isTerminalRunStatus(run.status)) return undefined;
   const executionNodeId =
-    (run.slotId ? slotMachines.get(run.slotId) : undefined) ??
+    (run.slotId ? slots.get(run.slotId)?.machine : undefined) ??
     run.origin?.executionNodeId ??
     'local';
   return {
@@ -270,9 +306,7 @@ function buildRunCurrent(
 export function buildRunItem(
   run: Run,
   revision: string,
-  leasesByRunId: ReadonlyMap<string, WorkbenchLeaseSummary[]>,
-  prCiByKey: ReadonlyMap<string, WorkbenchPrPreview['ci']>,
-  slotMachines: ReadonlyMap<string, string>,
+  { leasesByRunId, prCiByKey, slots, quarantineByRunId }: WorkbenchRunIndexes,
   scope: WorkbenchPrincipalScope,
 ): WorkbenchProjectedItem {
   const key: WorkbenchRowKey = `run:${run.id}`;
@@ -283,8 +317,9 @@ export function buildRunItem(
   const parentKey: WorkbenchRowKey | undefined = run.origin
     ? `native:${run.origin.executionNodeId}/${run.origin.sessionId}`
     : undefined;
-  const current = buildRunCurrent(run, slotMachines);
-  const directAttention = runDirectAttention(run, scope);
+  const current = buildRunCurrent(run, slots);
+  const directAttention = runDirectAttention(run, scope, quarantineByRunId.get(run.id));
+  const tmuxLink = runTmuxLink(run, slots);
   const ownerPrincipalId = run.createdByPrincipalId ?? run.nativeOwnerPrincipalId;
   const foreign = isForeignPrincipal(ownerPrincipalId, scope);
   const title = clampWorkbenchText(
@@ -307,7 +342,7 @@ export function buildRunItem(
       runCount: 0,
       dropCount: 0,
     },
-    tmuxLinkCount: 0,
+    tmuxLinkCount: tmuxLink ? 1 : 0,
     workspace: {
       ...(run.slotId ? { slotId: run.slotId } : {}),
       project: run.project,
@@ -322,6 +357,7 @@ export function buildRunItem(
   };
 
   return {
+    tmuxLinks: tmuxLink && !foreign ? [tmuxLink] : [],
     record: foreign ? redactForeignWorkbenchRecord(rawRecord) : rawRecord,
     ...(ownerPrincipalId ? { ownerPrincipalId } : {}),
     searchMeta: buildRunSearchMeta(run, foreign, searchPrs, allLeases),

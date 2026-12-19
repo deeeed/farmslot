@@ -7,6 +7,10 @@ import {
 import { GatewayMethodError } from '../core/method-error.js';
 import { controlOfDevice, endControl } from '../device-control/control-sessions.js';
 import { requiredText } from '../device-control/takeover.js';
+import {
+  assertExpectedHandoff,
+  type RetryCleanParams,
+} from '../runtime-capabilities/registry/shared-device-admin.js';
 import { getRuntimeCapabilityRegistry } from '../runtime-capabilities/registry-handle.js';
 import type { PrincipalGenerationLookup } from '../runtime-capabilities/shared-devices/authority.js';
 import { latestHandoff, windowById } from '../runtime-capabilities/shared-devices/windows.js';
@@ -19,12 +23,14 @@ export async function runtimeCapabilityRetryClean(
   params: RuntimeCapabilityRetryCleanParams,
   principal: Principal,
   currentGeneration: PrincipalGenerationLookup,
+  expected?: RetryCleanParams['expected'],
 ): Promise<RuntimeCapabilityRetryCleanResult> {
   const physicalId = requiredText(params?.physicalId, 'physicalId');
   const askedSlot = requiredText(params?.slotId, 'slotId');
   const registry = getRuntimeCapabilityRegistry();
   const before = await registry.snapshot();
   const handoff = latestHandoff(before, physicalId);
+  assertExpectedHandoff(handoff, expected);
   if (handoff?.state !== 'quarantined') {
     throw new GatewayMethodError('NOT_QUARANTINED', `${physicalId} is not quarantined`);
   }
@@ -37,6 +43,7 @@ export async function runtimeCapabilityRetryClean(
     physicalId,
     actor: { kind: 'principal', principal },
     currentGeneration,
+    ...(expected ? { expected } : {}),
   });
   const after = latestHandoff(await registry.snapshot(), physicalId);
   return outcome === 'clean'

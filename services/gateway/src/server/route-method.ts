@@ -28,6 +28,8 @@ import { withRunSessionAttribution } from '../native-control/session-links.js';
 import { nativeSessionLinksRoute } from '../native-control/session-links-route.js';
 import { searchNativeSessions } from '../native-control/session-links-search.js';
 import { nativeSessionOutlineRoute } from '../native-control/session-outline-route.js';
+import { attachNativeSessionTask } from '../native-control/session-task.js';
+import { updateNativeSessionTmuxLinks } from '../native-control/session-tmux-links.js';
 import { nativeSessionWatchRoute } from '../native-control/session-watches-route.js';
 import { nativeConversations } from '../resources/native-conversations.js';
 import { withRunSessionUsageContext } from '../runtime/run-session-usage-context.js';
@@ -124,6 +126,20 @@ function routeNativeControlMethod(
         handled: true,
         value: nativeSessionLinksRoute(
           method,
+          p,
+          authorizeGatewayMethod(authRuntime, state, method),
+          emit,
+        ),
+      };
+    case Methods.NATIVE_SESSION_TASK_ATTACH:
+      return {
+        handled: true,
+        value: attachNativeSessionTask(p, authorizeGatewayMethod(authRuntime, state, method), emit),
+      };
+    case Methods.NATIVE_SESSION_TMUX_LINKS_UPDATE:
+      return {
+        handled: true,
+        value: updateNativeSessionTmuxLinks(
           p,
           authorizeGatewayMethod(authRuntime, state, method),
           emit,

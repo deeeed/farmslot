@@ -1,10 +1,12 @@
 import {
   NATIVE_ATTACHMENT_MAX_COUNT,
+  NATIVE_SESSION_TASK_STATUS,
   type NativeChatAttachmentInput,
   type NativeSessionCreateParams,
   type NativeSessionRequester,
   type NativeSessionResponse,
   nativeSessionSummary,
+  type NativeSessionTaskAttachResult,
   normalizeNativeSessionEnv,
   normalizeNativeSessionName,
 } from '@farmslot/protocol';
@@ -21,6 +23,7 @@ import {
 } from './ipc-decoders.js';
 import { nativeParamString as string, NativeSessionMethodError } from './method-error.js';
 import { NATIVE_PROFILE_METHODS, routeNativeProfile } from './profile-service.js';
+import { attachSessionTask, readSessionTask } from './session-task.js';
 import { nativeSubagentRead } from './subagent-read.js';
 import { NATIVE_SESSION_LIST_WAITS } from './supervision.js';
 import { nativeWorkspaceMethod } from './workspace-method.js';
@@ -201,6 +204,21 @@ function applyRouteSessionEnv(params: NativeSessionCreateParams, rawEnv: unknown
   if (parsedEnv.env !== undefined) params.env = parsedEnv.env;
 }
 
+/** The execution node writes and reads the task files; the path comes from the session itself. */
+async function routeSessionTask(
+  client: NativeSessionClient,
+  principal: string,
+  method: string,
+  p: Record<string, unknown>,
+): Promise<{ task: NativeSessionTaskAttachResult['task'] | null; bound: boolean }> {
+  const { session } = await client.read(principal, string(p, 'sessionId'), undefined, 1);
+  const task =
+    method === Methods.NATIVE_SESSION_TASK_ATTACH
+      ? await attachSessionTask(session, p)
+      : ((await readSessionTask(session.cwd, session.id)) ?? null);
+  return { task, bound: task?.boundGeneration === session.generation };
+}
+
 export async function routeNativeSession(
   client: NativeSessionClient,
   principal: string,
@@ -363,6 +381,9 @@ export async function routeNativeSession(
           session: await client.rename(principal, string(p, 'sessionId'), parsedName.name ?? null),
         };
       }
+      case Methods.NATIVE_SESSION_TASK_ATTACH:
+      case NATIVE_SESSION_TASK_STATUS:
+        return await routeSessionTask(client, principal, method, p);
       case NATIVE_SESSION_LIST_WAITS:
         return client.listWaits(principal);
       case Methods.NATIVE_SESSION_LIST:

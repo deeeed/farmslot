@@ -1,0 +1,1 @@
+- Answer approvals, questions, simple run decisions and device cleanups from the `#sessions` workbench, link tmux panes to a chat, and attach a checklist that starts with the chat's next resume.

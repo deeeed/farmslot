@@ -248,6 +248,8 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `native.session.steerAllQueued`         | native           | bounded-write | —                                  | —                                  | Native Session SteerAllQueued gateway method.         |
 | `native.session.subagent.read`          | native           | read-only     | —                                  | —                                  | Native Session Subagent Read gateway method.          |
 | `native.session.subscribe`              | native           | bounded-write | —                                  | —                                  | Native Session Subscribe gateway method.              |
+| `native.session.task.attach`            | native           | bounded-write | —                                  | —                                  | Native Session Task Attach gateway method.            |
+| `native.session.tmuxLinks.update`       | native           | bounded-write | —                                  | —                                  | Native Session TmuxLinks Update gateway method.       |
 | `native.session.turn.diff`              | native           | bounded-write | —                                  | —                                  | Native Session Turn Diff gateway method.              |
 | `native.session.unsubscribe`            | native           | bounded-write | —                                  | —                                  | Native Session Unsubscribe gateway method.            |
 | `native.session.watch.cancel`           | native           | bounded-write | —                                  | —                                  | Native Session Watch Cancel gateway method.           |
@@ -506,6 +508,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `workGraph.schedulerTick`               | workGraph        | bounded-write | —                                  | —                                  | WorkGraph SchedulerTick gateway method.               |
 | `workGraph.updateNode`                  | workGraph        | bounded-write | —                                  | —                                  | WorkGraph UpdateNode gateway method.                  |
 | `workGraph.upsertEdge`                  | workGraph        | bounded-write | —                                  | —                                  | WorkGraph UpsertEdge gateway method.                  |
+| `workbench.attention.resolve`           | workbench        | high-impact   | —                                  | —                                  | Workbench Attention Resolve gateway method.           |
 | `workbench.get`                         | workbench        | read-only     | —                                  | —                                  | Workbench Get gateway method.                         |
 | `workbench.list`                        | workbench        | read-only     | —                                  | —                                  | Workbench List gateway method.                        |
 | `worker.session.history.get`            | worker           | read-only     | —                                  | —                                  | Worker Session History Get gateway method.            |

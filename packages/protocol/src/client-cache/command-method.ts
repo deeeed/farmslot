@@ -105,6 +105,8 @@ export const GATEWAY_COMMAND_METHODS = [
   Methods.NATIVE_SESSION_SEND,
   Methods.NATIVE_SESSION_SET_APPROVAL_MODE,
   Methods.NATIVE_SESSION_STEER_ALL_QUEUED,
+  Methods.NATIVE_SESSION_TASK_ATTACH,
+  Methods.NATIVE_SESSION_TMUX_LINKS_UPDATE,
   Methods.NATIVE_SESSION_OUTLINE_UPDATE,
   Methods.NATIVE_SESSION_WATCH_CANCEL,
   Methods.NATIVE_SESSION_WATCH_CREATE,
@@ -252,6 +254,7 @@ export const GATEWAY_COMMAND_METHODS = [
   Methods.WORK_GRAPH_REORDER_LANE,
   Methods.WORK_GRAPH_SCHEDULER_TICK,
   Methods.WORK_GRAPH_UPSERT_EDGE,
+  Methods.WORKBENCH_ATTENTION_RESOLVE,
 ] as const satisfies readonly Exclude<GatewayMethod, ResourceReadMethod>[];
 
 /** A gateway method clients may send outside the shared cache; command transports accept only these. */

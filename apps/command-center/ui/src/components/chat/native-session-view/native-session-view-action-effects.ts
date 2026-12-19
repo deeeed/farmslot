@@ -11,6 +11,7 @@ import {
 import { copyTextToClipboard } from '../../../utils/clipboard.js';
 import { safeLsGet, safeLsSet } from '../../../utils/storage.js';
 import { discardDraftAttachments, draftAttachmentsKey } from '../native-draft-attachments-store.js';
+import { readQuestionAnswers } from '../native-session-request.js';
 import { buildCompactSlashPrompt } from '../native-slash-commands.js';
 
 import { sendInteractiveReply } from './native-session-view-card-attachment-effects.js';
@@ -306,16 +307,10 @@ export function submitQuestionAnswers(
   event: NativeSessionEvent,
   form: HTMLFormElement,
 ): void {
-  const data = new FormData(form);
-  const answers: Record<string, string[]> = {};
-  for (const question of event.request?.questions ?? []) {
-    const values = data.getAll(question.id).map(String).filter(Boolean);
-    const free = String(data.get(`free:${question.id}`) ?? '').trim();
-    answers[question.id] = free ? [free] : values;
-    if (!answers[question.id].length) {
-      host.error = 'Answer every question before sending.';
-      return;
-    }
+  const answers = readQuestionAnswers(event, form);
+  if (!answers) {
+    host.error = 'Answer every question before sending.';
+    return;
   }
   void host.respond(event, { answers });
 }

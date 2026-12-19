@@ -93,7 +93,7 @@ const privilegedReasons = {
   'family.report.generate': 'reads artifacts and may launch an unsandboxed report CLI',
   'backlog.upcoming': 'reads project config and spec paths by pathname',
   'decision.list': 'scans task directories and reads decision artifacts',
-  'analytics.query': 'enumerates and reads analytics paths directly',
+  'analytics.query': 'reads analytics paths directly',
   'analytics.backfill': 'writes analytics records and updates runs',
   'operator.snapshot': 'transitively invokes decision.list',
   'runner.modelCatalog':

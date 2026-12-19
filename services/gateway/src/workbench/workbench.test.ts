@@ -1055,7 +1055,7 @@ test('A5.5 bounds: row serialization <= 2kB p99 / 4kB hard cap and 500 sessions 
       sessionLinks,
       liveNativeSessions: [],
       copilotSession: null,
-      tmuxWorkers: [],
+      tmux: { workers: [], nodes: new Map() },
       capabilitySnapshot: { version: 1, leases: benchLeases, proofPlans: {}, events: [] },
       prMonitors: [],
       slots: [],

@@ -90,6 +90,7 @@ export class NativeNodeSessions {
         supportsAttachments: true,
         supportsRename: true,
         supportsSessionEnv: true,
+        supportsSessionTask: true,
         supportsExecStdin: true,
         supportsObservations: true,
         supportsObservationConfiguration: true,

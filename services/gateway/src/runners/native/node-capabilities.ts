@@ -2,7 +2,11 @@ import {
   NATIVE_WORKER_CONFIRM_STOPPED,
   NATIVE_WORKER_UPLOAD_ATTACHMENT,
 } from '@farmslot/agent-runtime/native';
-import { Methods, type NativeExecutionNodeDeclaration } from '@farmslot/protocol';
+import {
+  Methods,
+  NATIVE_SESSION_TASK_STATUS,
+  type NativeExecutionNodeDeclaration,
+} from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../../core/method-error.js';
 
@@ -38,6 +42,12 @@ const REMOTE_NODE_CAPABILITY_CHECKS: readonly RemoteNodeCapabilityCheck[] = [
       Object.keys(params.env).length > 0,
     supported: (caps) => Boolean(caps.supportsSessionEnv),
     message: 'Execution node upgrade required for per-session environment overrides',
+  },
+  {
+    needed: (method) =>
+      method === Methods.NATIVE_SESSION_TASK_ATTACH || method === NATIVE_SESSION_TASK_STATUS,
+    supported: (caps) => Boolean(caps.supportsSessionTask),
+    message: 'Execution node upgrade required for tasks on native chats',
   },
   {
     needed: (method) => method === NATIVE_WORKER_CONFIRM_STOPPED,

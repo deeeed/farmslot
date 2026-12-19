@@ -14,6 +14,8 @@ export interface NativeSessionWaiting {
   turnStartedAt?: string;
   /** When the oldest open approval or question was asked. Absent when none, or on older hosts. */
   pendingRequestSince?: string;
+  /** The request `pendingRequestSince` refers to. Absent when none, or on older hosts. */
+  pendingRequestId?: string;
   /** When the oldest input still in the queue was queued. Absent when none, or on older hosts. */
   queuedInputSince?: string;
   /** Active inputs for this session generation on list and read responses. Absent on older hosts. */

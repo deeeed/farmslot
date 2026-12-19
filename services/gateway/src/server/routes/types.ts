@@ -5,6 +5,7 @@ import { type EventFrame, Methods, type Principal } from '@farmslot/protocol';
 import { GatewayMethodError } from '../../core/method-error.js';
 import type { SourceMutationCaller } from '../../methods/sources.js';
 import { nativeConversations } from '../../resources/native-conversations.js';
+import type { PrincipalGenerationLookup } from '../../runtime-capabilities/shared-devices/authority.js';
 import type { GatewayAuthRuntime } from '../../security/auth.js';
 import { authorizeGatewayMethod } from '../../security/authorization.js';
 import {
@@ -35,6 +36,16 @@ export interface DomainRouteContext extends RouteMethodContext {
 /** The authorized caller, for routes that act as it (for example on its native sessions). */
 export function routePrincipal(ctx: DomainRouteContext): Principal {
   return authorizeGatewayMethod(ctx.authRuntime, ctx.state, ctx.method);
+}
+
+export function generationLookup(runtime: GatewayAuthRuntime): PrincipalGenerationLookup {
+  return (principalId) => {
+    const stored = runtime.store.findPrincipal(principalId);
+    if (stored) return stored.generation ?? 0;
+    // Solo mode has no stored identities, only the local admin.
+    const solo = runtime.resolver.resolvePrincipalId(principalId);
+    return solo.ok ? (solo.principal.generation ?? 0) : null;
+  };
 }
 
 export type DomainRouteHandler = (p: unknown, ctx: DomainRouteContext) => unknown;

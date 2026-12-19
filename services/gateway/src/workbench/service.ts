@@ -4,6 +4,7 @@ import {
   Methods,
   type NativeSessionListResult,
   type NativeSessionSummary,
+  normalizeWorkbenchAttentionResolve,
   normalizeWorkbenchGetParams,
   normalizeWorkbenchListParams,
   type Principal,
@@ -11,12 +12,15 @@ import {
   type Run,
   type SlotStatus,
   type TmuxWorkerSummary,
+  type WorkbenchAttentionResolveResult,
   type WorkbenchGetResult,
   type WorkbenchListResult,
+  type WorkbenchRecord,
   workbenchRowKey,
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
+import { isNodeTransportUnavailableError } from '../fleet/node-rpc.js';
 import { loadFleetStatus } from '../fleet/state.js';
 import { copilotStatus } from '../methods/copilot-runtime.js';
 import { nativeSessionRoute } from '../methods/native-session.js';
@@ -26,6 +30,8 @@ import {
   sessionLinks,
   sessionLinksRevision,
 } from '../native-control/session-links.js';
+import { readNativeSessionTask, type SessionTaskRead } from '../native-control/session-task.js';
+import { type TmuxInventory, withTmuxLiveness } from '../native-control/session-tmux-links.js';
 import { getActivePRMonitoringService } from '../pr-monitoring/service.js';
 import { onAnyNativeSessionChange } from '../resources/native-session-changes.js';
 import { resourceRevisions } from '../resources/revisions.js';
@@ -37,11 +43,19 @@ import { isStandaloneAdmin, standaloneOwners } from '../security/native-standalo
 import { loadedWorkGraphRuntime } from '../work-graph/runtime-registry.js';
 import { listWorkGraphs } from '../work-graph/store.js';
 
-import { buildWorkbenchDetail, type WorkbenchDetailLookup } from './detail.js';
+import {
+  answerAttention,
+  type AttentionPorts,
+  type LiveAttention,
+  readNativeAttention,
+  runAttentionDetail,
+} from './attention.js';
+import { buildWorkbenchDetail } from './detail.js';
 import { buildWorkbenchProjection } from './projection.js';
 import { queryWorkbenchProjection } from './query.js';
 import type {
   WorkbenchPrincipalScope,
+  WorkbenchProjectedItem,
   WorkbenchProjectionInputs,
   WorkbenchProjectionSnapshot,
 } from './types.js';
@@ -138,14 +152,23 @@ async function readCopilotSessionSafe(): Promise<CopilotRuntimeSession | null> {
   }
 }
 
-async function readTmuxWorkersSafe(): Promise<readonly TmuxWorkerSummary[]> {
-  if (sourcesOverride?.tmuxWorkers) return sourcesOverride.tmuxWorkers();
+async function readTmuxInventorySafe(): Promise<TmuxInventory> {
+  if (sourcesOverride?.tmuxWorkers) {
+    const workers = await sourcesOverride.tmuxWorkers();
+    return { workers, nodes: new Map(workers.map(({ ref }) => [ref.nodeId, { hidden: false }])) };
+  }
   try {
     const observed = await tmuxWorkerObservedList({ includeDisconnected: false });
-    return observed.nodes.flatMap((node) => node.workers);
+    const current = observed.nodes.filter((node) => node.ok);
+    return {
+      workers: current.flatMap((node) => node.workers),
+      nodes: new Map(
+        current.map((node) => [node.nodeId, { hidden: (node.hiddenWorkers ?? 0) > 0 }]),
+      ),
+    };
   } catch {
-    // Disconnected or unobserved worker nodes simply contribute zero terminal rows.
-    return [];
+    // Disconnected or unobserved worker nodes contribute no terminal rows and no link liveness.
+    return { workers: [], nodes: new Map() };
   }
 }
 
@@ -204,14 +227,13 @@ async function collectProjection(
   principal: Principal | undefined,
 ): Promise<{ snapshot: WorkbenchProjectionSnapshot; inputs: WorkbenchProjectionInputs }> {
   const scope = resolveWorkbenchPrincipalScope(principal);
-  const [liveNativeSessions, copilotSession, tmuxWorkers, capabilitySnapshot, slots] =
-    await Promise.all([
-      readLiveNativeSessions(principal),
-      readCopilotSessionSafe(),
-      readTmuxWorkersSafe(),
-      readCapabilitySnapshotSafe(),
-      readSlotsSafe(),
-    ]);
+  const [liveNativeSessions, copilotSession, tmux, capabilitySnapshot, slots] = await Promise.all([
+    readLiveNativeSessions(principal),
+    readCopilotSessionSafe(),
+    readTmuxInventorySafe(),
+    readCapabilitySnapshotSafe(),
+    readSlotsSafe(),
+  ]);
   const runs = sourcesOverride?.runs ? sourcesOverride.runs() : getAllRuns();
   const prMonitors = readPrMonitorsSafe(principal);
   const revision = sourcesOverride?.revision ? sourcesOverride.revision() : defaultRevision();
@@ -222,7 +244,7 @@ async function collectProjection(
     sessionLinks: sessionLinks().store.all(),
     liveNativeSessions,
     copilotSession,
-    tmuxWorkers,
+    tmux,
     capabilitySnapshot,
     prMonitors,
     slots,
@@ -246,6 +268,62 @@ export async function workbenchList(
   return result;
 }
 
+/** Live parts of one chat: its task files and its open request. Each is optional on its own. */
+async function readLiveChat(
+  record: WorkbenchRecord,
+  principal: Principal | undefined,
+): Promise<{ task?: SessionTaskRead; live?: LiveAttention }> {
+  if (record.ref.entity !== 'native' || record.foreignRedacted) return {};
+  const { executionNodeId, sessionId } = record.ref;
+  const links = sessionLinks().store.get({ executionNodeId, sessionId });
+  // An offline or older node answers neither; the row's cached values stay, without an action.
+  const unavailable = (error: unknown): undefined => {
+    if (error instanceof GatewayMethodError || isNodeTransportUnavailableError(error)) return;
+    throw error;
+  };
+  const [task, live] = await Promise.all([
+    links?.task ? readNativeSessionTask(links).catch(unavailable) : undefined,
+    principal && record.attention.direct
+      ? readNativeAttention(record.ref, principal).catch(unavailable)
+      : undefined,
+  ]);
+  return { ...(task ? { task } : {}), ...(live ? { live } : {}) };
+}
+
+async function buildLiveDetail(
+  item: WorkbenchProjectedItem,
+  snapshot: WorkbenchProjectionSnapshot,
+  inputs: WorkbenchProjectionInputs,
+  principal: Principal | undefined,
+  runs: readonly Run[],
+): Promise<WorkbenchGetResult> {
+  const { task, live } = await readLiveChat(item.record, principal);
+  const run = ({ ref }: WorkbenchRecord) =>
+    ref.entity === 'run' ? runs.find((candidate) => candidate.id === ref.runId) : undefined;
+  const sessionOf = (nodeId: string, sessionId: string) =>
+    inputs.liveNativeSessions.find(
+      (session) => session.executionNodeId === nodeId && session.id === sessionId,
+    );
+  const result = buildWorkbenchDetail(item, snapshot, {
+    runById: (id) => runs.find((candidate) => candidate.id === id),
+    linkRecordBySession: (nodeId, sessionId) =>
+      sessionLinks().store.get({ executionNodeId: nodeId, sessionId }),
+    liveSessionByKey: sessionOf,
+    slotRootPath: (slotId) => inputs.slots.find((s) => s.slot === slotId)?.repo,
+    tmuxLiveness: (links) => withTmuxLiveness(links, inputs.tmux),
+    ...(task ? { chatTask: task } : {}),
+  });
+  const { direct: rowAttention, ...attention } = result.record.attention;
+  const direct = live ? live.attention : rowAttention;
+  const detail = live
+    ? live.detail
+    : runAttentionDetail(direct, run(result.record), inputs.capabilitySnapshot);
+  return {
+    record: { ...result.record, attention: { ...attention, ...(direct ? { direct } : {}) } },
+    detail: { ...result.detail, ...(detail ? { attention: detail } : {}) },
+  };
+}
+
 export async function workbenchGet(
   rawParams: unknown,
   principal: Principal | undefined,
@@ -255,43 +333,44 @@ export async function workbenchGet(
   const { key, ref } = parsed.value;
   const { snapshot, inputs } = await collectProjection(principal);
 
-  let item = snapshot.byKey.get(key);
-  let archivedRun: Run | undefined;
-  if (!item && ref.entity === 'run') {
-    archivedRun = sourcesOverride?.archivedRun
+  const item = snapshot.byKey.get(key);
+  if (item) return buildLiveDetail(item, snapshot, inputs, principal, inputs.runs);
+  if (ref.entity === 'run') {
+    const archivedRun = sourcesOverride?.archivedRun
       ? sourcesOverride.archivedRun(ref.runId)
       : await getRunWithArchived(ref.runId);
     if (archivedRun) {
-      const augmented = buildWorkbenchProjection({
-        ...inputs,
-        runs: [...inputs.runs, archivedRun],
-      });
-      item = augmented.byKey.get(key);
-      if (item) {
-        return buildWorkbenchDetail(item, augmented, {
-          runById: (id) =>
-            id === archivedRun!.id ? archivedRun : inputs.runs.find((r) => r.id === id),
-          slotRootPath: (slotId) => inputs.slots.find((s) => s.slot === slotId)?.repo,
-        });
-      }
+      const runs = [...inputs.runs, archivedRun];
+      const augmented = buildWorkbenchProjection({ ...inputs, runs });
+      const archivedItem = augmented.byKey.get(key);
+      if (archivedItem) return buildLiveDetail(archivedItem, augmented, inputs, principal, runs);
     }
   }
-  if (!item) {
-    throw new GatewayMethodError('NOT_FOUND', `Workbench entity not found: ${key}`);
-  }
+  throw new GatewayMethodError('NOT_FOUND', `Workbench entity not found: ${key}`);
+}
 
-  const liveByKey = new Map(
-    inputs.liveNativeSessions.map((session) => [
-      `${session.executionNodeId}/${session.id}`,
-      session,
-    ]),
+/** Answers what a row is waiting for, after reading that row again as this caller. */
+export async function workbenchAttentionResolve(
+  rawParams: unknown,
+  principal: Principal,
+  ports: AttentionPorts,
+): Promise<WorkbenchAttentionResolveResult> {
+  const parsed = normalizeWorkbenchAttentionResolve(rawParams);
+  if (!parsed.ok) throw new GatewayMethodError('INVALID_PARAMS', parsed.error);
+  const { key } = parsed.value;
+  const { snapshot, inputs } = await collectProjection(principal);
+  const record = snapshot.byKey.get(key)?.record;
+  if (!record || record.foreignRedacted)
+    throw new GatewayMethodError('NOT_FOUND', `Workbench entity not found: ${key}`);
+  const { ref } = record;
+  const attention =
+    ref.entity === 'native'
+      ? (await readNativeAttention(ref, principal)).attention
+      : record.attention.direct;
+  const run = ref.entity === 'run' ? inputs.runs.find(({ id }) => id === ref.runId) : undefined;
+  return answerAttention(
+    parsed.value,
+    { action: attention?.action, run, snapshot: inputs.capabilitySnapshot },
+    ports,
   );
-  const lookup: WorkbenchDetailLookup = {
-    runById: (id) => inputs.runs.find((r) => r.id === id),
-    linkRecordBySession: (nodeId, sessionId) =>
-      sessionLinks().store.get({ executionNodeId: nodeId, sessionId }),
-    liveSessionByKey: (nodeId, sessionId) => liveByKey.get(`${nodeId}/${sessionId}`),
-    slotRootPath: (slotId) => inputs.slots.find((s) => s.slot === slotId)?.repo,
-  };
-  return buildWorkbenchDetail(item, snapshot, lookup);
 }

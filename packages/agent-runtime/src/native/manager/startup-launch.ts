@@ -19,6 +19,7 @@ import {
   extractErrorStringArray,
 } from '../commands.js';
 import type { ProcessIdentity } from '../process-tree.js';
+import { bindSessionTask } from '../session-task-dir.js';
 import type { NativeWorkerLaunch } from '../worker-launch.js';
 
 import { snapshotSession } from './conversation-view.js';
@@ -179,6 +180,17 @@ async function handleStartupError(options: {
   throw finalError;
 }
 
+/** A run worker keeps the task its launcher gave it; a chat gets only its own attached one. */
+function launchEnvironment(
+  environment: NodeJS.ProcessEnv,
+  executionNodeId: string,
+  info: NativeSessionInfo,
+  worker: boolean,
+): NodeJS.ProcessEnv {
+  const identified = nativeSessionIdentityEnvironment(environment, executionNodeId, info.id);
+  return worker ? identified : bindSessionTask(identified, info);
+}
+
 export async function launchAdapter(options: {
   state: ManagerState;
   record: SessionRecord;
@@ -237,7 +249,7 @@ export async function launchAdapter(options: {
             persistRecord(state, record);
         },
         executable: resolved.executable,
-        env: nativeSessionIdentityEnvironment(runnerEnvironment, state.executionNodeId, info.id),
+        env: launchEnvironment(runnerEnvironment, state.executionNodeId, info, !!workerLaunch),
         processSandbox: hostProtection?.sandbox,
         ...(workerLaunch
           ? {
