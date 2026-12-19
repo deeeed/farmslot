@@ -2,11 +2,17 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import type { NativeSessionWatch } from '@farmslot/protocol';
+import {
+  NATIVE_SESSION_WATCH_LIMITS,
+  type NativeSessionWatch,
+  type NormalizedNativeSessionWatchCreate,
+  sameNativeSessionWatchTarget,
+} from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import { writeAtomicJSON } from '../core/atomic-json.js';
 import { isGatewayTestProcess, isolatedTestPath } from '../core/isolated-test-path.js';
+import { GatewayMethodError } from '../core/method-error.js';
 
 /** A wake persisted before delivery; redelivered with the same command id until confirmed. */
 export interface PendingWatchWake {
@@ -95,6 +101,40 @@ function readWatchFile(file: string): StoredSessionWatch[] {
 const sessionKey = (watch: Pick<NativeSessionWatch, 'executionNodeId' | 'sessionId'>) =>
   `${watch.executionNodeId}\u0000${watch.sessionId}`;
 
+/**
+ * Dedup and the per-session cap for a create, read from the current records: an existing watch
+ * with the same idempotency key or the same active target, else undefined. Over the cap throws.
+ */
+export function admitWatch(
+  store: SessionWatchStore,
+  owner: string,
+  input: NormalizedNativeSessionWatchCreate,
+): StoredSessionWatch | undefined {
+  const mine = store
+    .forSession(input.executionNodeId, input.sessionId)
+    .filter((w) => w.ownerPrincipalId === owner);
+  const existing = mine.find(
+    (w) =>
+      (input.idempotencyKey && w.idempotencyKey === input.idempotencyKey) ||
+      (w.state === 'active' && sameNativeSessionWatchTarget(w.spec, input.spec)),
+  );
+  if (existing) return existing;
+  const { maxActivePerSession } = NATIVE_SESSION_WATCH_LIMITS;
+  if (mine.filter((w) => w.state === 'active').length >= maxActivePerSession)
+    throw new GatewayMethodError(
+      'NATIVE_SESSION_WATCH_LIMIT',
+      `A session can hold at most ${maxActivePerSession} active watches`,
+      { userAction: 'Cancel a watch with `farmslot chat unwatch <watchId>` first.' },
+    );
+  return undefined;
+}
+
+/** A decision taken under the write lock: an optional record change plus the caller's result. */
+export interface WatchDecision<T> {
+  change?: { id: string; next: StoredSessionWatch | undefined };
+  result: T;
+}
+
 export class SessionWatchStore {
   private readonly watches = new Map<string, StoredSessionWatch>();
   private writes: Promise<void> = Promise.resolve();
@@ -117,15 +157,17 @@ export class SessionWatchStore {
   }
 
   /**
-   * Applies one record change and persists it under a single write lock: no other change is
-   * applied, snapshotted or written until this one is on disk or fully rolled back, so a failed
-   * write can never ride along in a later successful one.
+   * Decides and persists under a single write lock: `decide` sees every earlier change already
+   * applied, and no other change is applied, snapshotted or written until this one is on disk or
+   * fully rolled back. A throw from `decide` aborts before anything changes.
    */
-  commit(id: string, next: StoredSessionWatch | undefined): Promise<void> {
+  transact<T>(decide: () => WatchDecision<T>): Promise<T> {
     const write = this.writes.then(async () => {
+      const { change, result } = decide();
+      if (!change) return result;
       const before = new Map(this.watches);
-      if (next) this.watches.set(id, next);
-      else this.watches.delete(id);
+      if (change.next) this.watches.set(change.id, change.next);
+      else this.watches.delete(change.id);
       this.pruneEnded();
       try {
         await writeAtomicJSON(this.file, { version: 1, watches: this.all() } satisfies WatchFile);
@@ -134,10 +176,19 @@ export class SessionWatchStore {
         for (const [key, watch] of before) this.watches.set(key, watch);
         throw error;
       }
+      return result;
     });
     // The lock only orders commits; each caller awaits and handles its own commit's failure.
     this.writes = Promise.allSettled([write]).then(() => undefined);
     return write;
+  }
+
+  /** One record change under the lock; `admit` runs first inside it and may refuse by throwing. */
+  commit(id: string, next: StoredSessionWatch | undefined, admit?: () => void): Promise<void> {
+    return this.transact(() => {
+      admit?.();
+      return { change: { id, next }, result: undefined };
+    });
   }
 
   private pruneEnded(): void {

@@ -6,7 +6,6 @@ import {
   NATIVE_SESSION_WATCH_LIMITS,
   type NativeSessionWatch,
   type NormalizedNativeSessionWatchCreate,
-  sameNativeSessionWatchTarget,
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
@@ -20,6 +19,7 @@ import {
   type WatchTriggerPorts,
 } from './session-watch-triggers.js';
 import {
+  admitWatch,
   endedWatch,
   publicWatch,
   type SessionWatchStore,
@@ -149,11 +149,21 @@ export class SessionWatchEngine {
     this.assertAlive(epoch);
     for (const watch of this.active()) this.subscribeRun(watch);
     for (const watch of this.store.all())
-      if (watch.pendingWakes?.length)
-        await this.lanes.run(watch.id, () => this.firing.deliver(watch.id, epoch));
+      if (watch.pendingWakes?.length) await this.recoverDelivery(watch.id, epoch);
     this.assertAlive(epoch);
     await this.runDue();
-    await this.sweep();
+    await this.sweep(epoch);
+  }
+
+  /** One watch's failed redelivery or revocation is retried later; recovery goes on. */
+  private async recoverDelivery(watchId: string, epoch: number): Promise<void> {
+    try {
+      await this.lanes.run(watchId, () => this.firing.deliver(watchId, epoch));
+    } catch (error) {
+      if (error instanceof EngineStoppedError) throw error;
+      console.warn(`[session-watches] recovery delivery failed for ${watchId}:`, error);
+      this.firing.retryLater(watchId);
+    }
   }
 
   /** Prunes every session recorded closed; one that fails stays excluded and is retried. */
@@ -196,47 +206,44 @@ export class SessionWatchEngine {
       .map(publicWatch);
   }
 
+  /**
+   * Dedup, the per-session cap, the closed-session check and the insert are decided under the
+   * store's write lock, so concurrent creates, or a close racing a queued create, cannot slip by.
+   */
   async create(
     owner: string,
     input: NormalizedNativeSessionWatchCreate,
     requestedBy?: WatchRequester,
   ): Promise<{ watch: NativeSessionWatch; created: boolean }> {
-    const mine = this.store
-      .forSession(input.executionNodeId, input.sessionId)
-      .filter((w) => w.ownerPrincipalId === owner);
-    const existing = mine.find(
-      (w) =>
-        (input.idempotencyKey && w.idempotencyKey === input.idempotencyKey) ||
-        (w.state === 'active' && sameNativeSessionWatchTarget(w.spec, input.spec)),
-    );
-    if (existing) return { watch: publicWatch(existing), created: false };
-    if (
-      mine.filter((w) => w.state === 'active').length >=
-      NATIVE_SESSION_WATCH_LIMITS.maxActivePerSession
-    )
-      throw new GatewayMethodError(
-        'NATIVE_SESSION_WATCH_LIMIT',
-        `A session can hold at most ${NATIVE_SESSION_WATCH_LIMITS.maxActivePerSession} active watches`,
-        { userAction: 'Cancel a watch with `farmslot chat unwatch <watchId>` first.' },
-      );
-    const now = new Date(this.ports.now()).toISOString();
+    const epoch = this.epoch;
     const eventDriven = input.spec.kind === 'run' || input.spec.kind === 'pr';
-    const watch: StoredSessionWatch = {
-      id: `w_${randomBytes(6).toString('hex')}`,
-      ...input,
-      ownerPrincipalId: owner,
-      ...(eventDriven && requestedBy ? { requestedBy } : {}),
-      state: 'active',
-      createdAt: now,
-      updatedAt: now,
-      ticks: 0,
-      ...this.initialSchedule(input.spec),
-    };
-    await this.commit(watch.id, watch, this.epoch);
+    const { watch, created } = await this.store.transact(() => {
+      this.assertAlive(epoch);
+      const target = { ...input, ownerPrincipalId: owner };
+      if (this.closing.has(sessionKey(target)) || this.ports.sessionClosed?.(target))
+        throw new GatewayMethodError('INVALID_PARAMS', 'Session is closed');
+      const existing = admitWatch(this.store, owner, input);
+      if (existing) return { result: { watch: existing, created: false } };
+      const now = new Date(this.ports.now()).toISOString();
+      const next: StoredSessionWatch = {
+        id: `w_${randomBytes(6).toString('hex')}`,
+        ...target,
+        ...(eventDriven && requestedBy ? { requestedBy } : {}),
+        state: 'active',
+        createdAt: now,
+        updatedAt: now,
+        ticks: 0,
+        ...this.initialSchedule(input.spec),
+      };
+      return { change: { id: next.id, next }, result: { watch: next, created: true } };
+    });
+    if (!created) return { watch: publicWatch(watch), created };
+    this.ports.publish(watch);
+    this.assertAlive(epoch);
     this.subscribeRun(watch);
     this.schedule();
-    if (eventDriven) this.background(this.check(watch.id), 'initial check');
-    return { watch: publicWatch(watch), created: true };
+    if (eventDriven) this.background(this.check(watch.id, epoch), 'initial check');
+    return { watch: publicWatch(watch), created };
   }
 
   /** Owner-fenced: another principal's watch reads as missing. A cancelled watch never wakes. */
@@ -306,16 +313,17 @@ export class SessionWatchEngine {
         watch.spec.number === pr &&
         watch.spec.repo.toLowerCase() === repo.toLowerCase()
       )
-        this.background(this.check(watch.id), 'PR check');
+        this.background(this.check(watch.id, this.epoch), 'PR check');
   }
 
   /** Re-reads every run and PR watch's target; the fallback for a missed event. */
-  async sweep(): Promise<void> {
+  async sweep(epoch = this.epoch): Promise<void> {
     for (const watch of this.active()) {
       if (watch.spec.kind !== 'run' && watch.spec.kind !== 'pr') continue;
       try {
-        await this.check(watch.id);
+        await this.check(watch.id, epoch);
       } catch (error) {
+        if (error instanceof EngineStoppedError) return;
         // One unreadable run or PR keeps its watch armed; the sweep goes on to the others.
         console.warn(`[session-watches] check failed for ${watch.id}:`, error);
       }
@@ -333,6 +341,11 @@ export class SessionWatchEngine {
 
   private active(): StoredSessionWatch[] {
     return this.store.all().filter((watch) => watch.state === 'active');
+  }
+
+  /** Active watches that may fire: a session awaiting its close prune is never due. */
+  private dueCandidates(): StoredSessionWatch[] {
+    return this.active().filter((watch) => !this.closing.has(sessionKey(watch)));
   }
 
   private initialSchedule(spec: NativeSessionWatch['spec']): Partial<StoredSessionWatch> {
@@ -388,8 +401,8 @@ export class SessionWatchEngine {
   }
 
   /** Reads the run or PR outside the lane, then fires inside it only if still active. */
-  private async check(watchId: string): Promise<void> {
-    const epoch = this.epoch;
+  private async check(watchId: string, epoch: number): Promise<void> {
+    this.assertAlive(epoch);
     const watch = this.store.get(watchId);
     if (!watch || watch.state !== 'active' || this.reads.has(watchId)) return;
     if (!this.firing.readable(watch)) {
@@ -415,7 +428,7 @@ export class SessionWatchEngine {
   private async dueOnce(): Promise<void> {
     const epoch = this.epoch;
     const now = this.ports.now();
-    for (const watch of this.active()) {
+    for (const watch of this.dueCandidates()) {
       if (!watch.nextFireAt || Date.parse(watch.nextFireAt) > now) continue;
       const expectedTicks = watch.ticks;
       try {
@@ -456,9 +469,8 @@ export class SessionWatchEngine {
     next: StoredSessionWatch | undefined,
     epoch: number,
   ): Promise<void> {
-    this.assertAlive(epoch);
     const previous = this.store.get(watchId);
-    await this.store.commit(watchId, next);
+    await this.store.commit(watchId, next, () => this.assertAlive(epoch));
     const target = next ?? previous;
     if (target) this.ports.publish(target);
   }
@@ -468,7 +480,7 @@ export class SessionWatchEngine {
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
     if (!this.running) return;
-    const due = this.active()
+    const due = this.dueCandidates()
       .map((watch) => (watch.nextFireAt ? Date.parse(watch.nextFireAt) : NaN))
       .filter(Number.isFinite);
     if (due.length === 0) return;

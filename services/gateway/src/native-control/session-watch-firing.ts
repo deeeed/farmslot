@@ -170,7 +170,8 @@ export class WatchFiring {
     this.retryLater(watchId);
   }
 
-  private retryLater(watchId: string): void {
+  /** Redelivers later; each attempt rechecks the engine, the session and the creator's access. */
+  retryLater(watchId: string): void {
     if (!this.ctx.running()) return;
     const epoch = this.ctx.epoch();
     this.ctx.lanes.retry(watchId, WAKE_RETRY_MS, () =>

@@ -51,12 +51,19 @@ function harness() {
     sendGate: undefined as Promise<void> | undefined,
     sending: undefined as (() => void) | undefined,
     readable: true,
+    nowCalls: 0,
+    onNow: undefined as ((calls: number) => void) | undefined,
+    prGate: undefined as Promise<void> | undefined,
     runReads: 0,
     closed: new Set<string>(),
     runObservers: new Map<string, Set<(t: WatchRunSnapshot) => void>>(),
   };
   const ports: SessionWatchPorts = {
-    now: () => state.now,
+    now: () => {
+      state.nowCalls += 1;
+      state.onNow?.(state.nowCalls);
+      return state.now;
+    },
     publish: (target) => state.published.push(target),
     sendWake: async (owner, params) => {
       state.sending?.();
@@ -70,6 +77,7 @@ function harness() {
       return state.runs.get(id);
     },
     readPr: async (repo, n) => {
+      await state.prGate;
       const pr = state.prs.get(`${repo}#${n}`);
       if (!pr) throw new Error(`PR ${repo}#${n} unreadable`);
       return pr;
@@ -595,4 +603,120 @@ test('M6: work queued before stop() never sends or writes afterwards', async () 
   assert.equal(readFileSync(h.file, 'utf8'), before, 'the stopped engine wrote nothing');
   assert.equal(h.engine.list(ALICE, 'local', SESSION)[0]!.id, watch.id);
   assert.deepEqual(unhandled, []);
+});
+
+test('N1: concurrent creates cannot pass dedup or the active cap twice', async () => {
+  const h = harness();
+  const keyed = await Promise.all([
+    h.engine.create(ALICE, input({ kind: 'timer', afterMs: 60_000 }, { idempotencyKey: 'same' })),
+    h.engine.create(ALICE, input({ kind: 'timer', afterMs: 90_000 }, { idempotencyKey: 'same' })),
+  ]);
+  assert.deepEqual(
+    keyed.map((r) => r.created),
+    [true, false],
+  );
+  assert.equal(keyed[0].watch.id, keyed[1].watch.id);
+  const room = NATIVE_SESSION_WATCH_LIMITS.maxActivePerSession - 2;
+  for (let i = 0; i < room; i += 1)
+    await h.engine.create(ALICE, input({ kind: 'timer', afterMs: 100_000 + i * 1_000 }));
+  const racing = await Promise.allSettled([
+    h.engine.create(ALICE, input({ kind: 'timer', afterMs: 500_000 })),
+    h.engine.create(ALICE, input({ kind: 'timer', afterMs: 600_000 })),
+  ]);
+  assert.deepEqual(
+    racing.map((r) => r.status),
+    ['fulfilled', 'rejected'],
+  );
+  assert.equal(
+    h.engine.list(ALICE, 'local', SESSION).length,
+    NATIVE_SESSION_WATCH_LIMITS.maxActivePerSession,
+  );
+});
+
+test('N2: a create queued behind a write cannot land after its session closed', async () => {
+  const h = harness();
+  const creating = h.engine.create(ALICE, input({ kind: 'timer', afterMs: 60_000 }));
+  h.state.closed.add(SESSION);
+  await h.engine.pruneSession('local', SESSION, ALICE);
+  await assert.rejects(creating, /Session is closed/u);
+  assert.deepEqual(h.engine.list(ALICE, 'local', SESSION, true), []);
+});
+
+test('N3: a session whose prune keeps failing never spins the due timer', async () => {
+  const h = harness();
+  await h.engine.create(ALICE, input({ kind: 'timer', afterMs: 1_000 }));
+  h.state.closed.add(SESSION);
+  h.state.now += 5_000;
+  const started = h.open();
+  rmSync(h.dir, { recursive: true, force: true });
+  writeFileSync(h.dir, 'not a directory');
+  started.start();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const calls = h.state.nowCalls;
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  started.stop();
+  assert.ok(
+    h.state.nowCalls - calls < 5,
+    `idle while the prune waits (${h.state.nowCalls - calls})`,
+  );
+  assert.equal(h.state.sent.length, 0);
+  rmSync(h.dir, { force: true });
+  mkdirSync(h.dir);
+});
+
+test('N4: a failed revocation write during recovery still lets due timers fire', async () => {
+  const h = harness();
+  h.state.runs.set('run-v', { status: 'monitoring', archived: false });
+  await h.engine.create(ALICE, input({ kind: 'run', runId: 'run-v' }), ADMIN);
+  await h.engine.create(ALICE, input({ kind: 'timer', afterMs: 1_000 }));
+  await h.engine.settled();
+  h.state.sendError = offline();
+  h.transition('run-v', { status: 'done', archived: false });
+  await h.engine.settled();
+  h.state.sendError = undefined;
+  h.state.readable = false;
+  h.state.now += 1_000;
+  const restarted = h.open();
+  // The store is unwritable while recovery revokes; it heals before the due pass reads the clock.
+  rmSync(h.dir, { recursive: true, force: true });
+  writeFileSync(h.dir, 'not a directory');
+  const armed = h.state.nowCalls;
+  h.state.onNow = (calls) => {
+    if (calls !== armed + 2) return;
+    rmSync(h.dir, { force: true });
+    mkdirSync(h.dir);
+  };
+  await restarted.recover();
+  assert.deepEqual(
+    h.state.sent.map((s) => s.text.split(':')[0]),
+    ['[watch'],
+    'the unrelated timer fired',
+  );
+  assert.match(h.state.sent[0]!.text, /^\[watch:timer\]/u);
+  h.state.onNow = undefined;
+});
+
+test('M6: stop() ends a running sweep and refuses a write already queued behind the lock', async () => {
+  const h = harness();
+  h.state.prs.set('o/r#3', { state: 'OPEN', buckets: ['pending'] });
+  h.state.prs.set('o/r#4', { state: 'OPEN', buckets: ['pending'] });
+  await h.engine.create(ALICE, input({ kind: 'pr', pr: 'o/r#3' }), ADMIN);
+  await h.engine.create(ALICE, input({ kind: 'pr', pr: 'o/r#4' }), ADMIN);
+  const timer = await h.engine.create(ALICE, input({ kind: 'timer', afterMs: 60_000 }));
+  await h.engine.settled();
+  h.state.prs.set('o/r#4', { state: 'MERGED' });
+  let release!: () => void;
+  h.state.prGate = new Promise((resolve) => (release = resolve));
+  const sweeping = h.engine.sweep();
+  const busy = h.engine.store.commit('w_busy', undefined);
+  const cancelling = h.engine.cancel(timer.watch.id, () => ALICE);
+  await new Promise((resolve) => setImmediate(resolve));
+  h.engine.stop();
+  release();
+  await Promise.allSettled([sweeping, busy, cancelling]);
+  await h.engine.settled();
+  assert.equal(h.state.sent.length, 0, 'the stopped sweep fired nothing');
+  await assert.rejects(cancelling, /stopped/u);
+  const onFile = onDisk(h.file).find((w: { id: string }) => w.id === timer.watch.id);
+  assert.equal(onFile.state, 'active', 'the queued cancel never reached the file');
 });
