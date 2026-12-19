@@ -1,5 +1,6 @@
 // A private farm for ADR-081 live proofs: the real gateway, a real node process and one throwaway
-// simulator and emulator. Two slots share the simulator; a third owns the emulator.
+// simulator and emulator. Two slots share the simulator, a third names it privately by its title,
+// and a fourth owns the emulator.
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -19,7 +20,12 @@ const run = promisify(execFile);
 
 export const MACHINE = 'device-proof';
 export const PROBE_APP = 'net.siteed.farmslot.inputprobe';
-export const SLOT = { a: 'proof-a', b: 'proof-b', android: 'proof-android' } as const;
+export const SLOT = {
+  a: 'proof-a',
+  b: 'proof-b',
+  alias: 'proof-alias',
+  android: 'proof-android',
+} as const;
 const METRO = { [SLOT.a]: 18_581, [SLOT.b]: 18_582 };
 
 const policy = {
@@ -70,6 +76,7 @@ function projectConfig(iosApp: string) {
         controllable: true,
         hooks: { health: 'true' },
       },
+      web: { type: 'browser', label: 'Browser', streamable: true, controllable: false },
     },
     runtime_capabilities: {
       providers: {
@@ -97,7 +104,7 @@ function projectConfig(iosApp: string) {
   };
 }
 
-function poolConfig(root: string, udid: string, serial: string) {
+function poolConfig(root: string, udid: string, simulator: string, serial: string) {
   const slot = (id: string, resources: object) => ({
     id,
     enabled: true,
@@ -128,7 +135,8 @@ function poolConfig(root: string, udid: string, serial: string) {
           'dev-server': { metro_port: METRO[id] },
         }),
       ),
-      { ...slot(SLOT.android, { android: { adb_serial: serial } }), platform: 'android' },
+      slot(SLOT.alias, { 'ios-sim': { simulator } }),
+      { ...slot(SLOT.android, { android: { adb_serial: serial }, web: {} }), platform: 'android' },
     ],
   };
 }
@@ -201,15 +209,13 @@ export interface DeviceStackOptions {
 }
 
 /** A proof that died half-way leaves its app and marker, which the preflight rightly refuses. */
-async function cleanSimulator(udid: string): Promise<void> {
+async function cleanSimulator(udid: string): Promise<{ name: string }> {
   await run('xcrun', ['simctl', 'uninstall', udid, PROBE_APP]);
-  const { stdout } = await run('xcrun', [
-    'simctl',
-    'getenv',
-    udid,
-    'SIMULATOR_SHARED_RESOURCES_DIRECTORY',
-  ]);
-  await rm(path.join(stdout.trim(), '.farmslot-isolation-marker'), { force: true });
+  const read = async (variable: string) =>
+    (await run('xcrun', ['simctl', 'getenv', udid, variable])).stdout.trim();
+  const shared = await read('SIMULATOR_SHARED_RESOURCES_DIRECTORY');
+  await rm(path.join(shared, '.farmslot-isolation-marker'), { force: true });
+  return { name: await read('SIMULATOR_DEVICE_NAME') };
 }
 
 /** Native hosts outlive the process that launched them; their state path names this stack only. */
@@ -222,7 +228,7 @@ async function stopNativeHosts(root: string): Promise<void> {
 }
 
 export async function startDeviceStack(options: DeviceStackOptions) {
-  await cleanSimulator(options.udid);
+  const simulator = await cleanSimulator(options.udid);
   const root = await mkdtemp('/tmp/fs-devstack-');
   const at = (name: string) => path.join(root, name);
   for (const key of Object.keys(process.env))
@@ -248,7 +254,10 @@ export async function startDeviceStack(options: DeviceStackOptions) {
   };
   await mkdir(at('tmux'), { recursive: true });
   await write('projects/proof/project.json', projectConfig(options.iosApp));
-  await write(`pool/${MACHINE}.json`, poolConfig(root, options.udid, options.serial));
+  await write(
+    `pool/${MACHINE}.json`,
+    poolConfig(root, options.udid, simulator.name, options.serial),
+  );
   for (const id of Object.values(SLOT)) {
     const repo = at(`repos/${id}`);
     await mkdir(repo, { recursive: true });
@@ -383,7 +392,11 @@ export async function startDeviceStack(options: DeviceStackOptions) {
     updateRun,
     nodeLog: () => nodeLog,
     async restartNode(signal: NodeJS.Signals) {
+      const gone = getNode(MACHINE);
       await stopNode(signal);
+      // Its socket closes a moment later: until then the old connection would pass for the new one.
+      while (gone && getNode(MACHINE) === gone)
+        await new Promise((resolve) => setTimeout(resolve, 25));
       node = await startNode();
     },
     async stop() {

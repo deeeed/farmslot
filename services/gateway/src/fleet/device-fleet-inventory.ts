@@ -1,4 +1,5 @@
 import {
+  DeviceControlRefusal,
   type DeviceInventoryFleetParams,
   type DeviceInventoryFleetResult,
   type FleetDevice,
@@ -17,7 +18,13 @@ import { getRuntimeCapabilityRegistry } from '../runtime-capabilities/registry-h
 import type { RuntimeCapabilityStoreSnapshot } from '../runtime-capabilities/store.js';
 import { resolveWorkbenchPrincipalScope } from '../workbench/service.js';
 
-import { buildFleetDevices, type LeaseViewer, sharedLeaseView } from './device-fleet-model.js';
+import {
+  buildFleetDevices,
+  type DeviceReach,
+  deviceReach,
+  type LeaseViewer,
+  sharedLeaseView,
+} from './device-fleet-model.js';
 import { readDeviceInventory } from './device-inventory.js';
 import { getNode } from './machine-registry.js';
 import { loadFleetStatus } from './state.js';
@@ -76,6 +83,29 @@ async function readMachine(
       devices: buildFleetDevices(machine, [], configured),
     };
   }
+}
+
+const PLATFORM_TOOL = { ios: 'simctl', android: 'adb' } as const;
+
+/**
+ * The physical device behind a slot's configured name, and every slot that can reach it, read
+ * from the machine now. Refuses when the machine cannot say: an alias would slip past the fence.
+ */
+export async function readDeviceReach(target: SlotDevice): Promise<DeviceReach> {
+  const { slots } = await loadFleetStatus(false, false);
+  const slotIds = slots.filter((s) => s.machine === target.machine).map(({ slot }) => slot);
+  const [{ devices: configured }, inventory] = await Promise.all([
+    configuredDevices(slotIds),
+    readDeviceInventory(target.slotId, { refresh: true }),
+  ]);
+  const source = inventory.sources.find(({ tool }) => tool === PLATFORM_TOOL[target.platform]);
+  if (!source?.ok) {
+    throw new DeviceControlRefusal(
+      'INPUT_UNAVAILABLE',
+      `${target.machine} cannot list its devices: ${source?.detail ?? 'no answer'}.`,
+    );
+  }
+  return deviceReach(target, inventory.devices, configured);
 }
 
 function leaseViewer(owned: ReadonlySet<string> | undefined): LeaseViewer {

@@ -7,7 +7,13 @@ import type { DeviceControlOverride, Principal } from '@farmslot/protocol';
 import type { SlotDevice } from '../../device-control/slot-devices.js';
 import { bindSharedWindow, type TargetCaller } from '../../device-control/target.js';
 import type { RuntimeCapabilityRegistry } from '../registry.js';
-import { acquireShared, DEVICE, sharedFixture } from '../shared-devices/fixture.test-support.js';
+import {
+  acquireShared,
+  DEVICE,
+  POLICY,
+  sharedEntry,
+  sharedFixture,
+} from '../shared-devices/fixture.test-support.js';
 import { latestHandoff, openWindows } from '../shared-devices/windows.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
@@ -236,3 +242,93 @@ for (const [what, fail] of [
     assert.equal((await acquireShared(registry, 'slot-a', 'run-a')).ok, false);
   });
 }
+
+/** An install that runs until the test says how it ended. */
+async function installing(registry: RuntimeCapabilityRegistry) {
+  const { window } = await readyWindow(registry);
+  await registry.beginControlOverride(window.id, override(window.handoffEpoch));
+  return new Promise<{
+    window: typeof window;
+    result: Promise<unknown>;
+    finish: (outcome: Promise<{ ok: true }>) => void;
+  }>((resolve, reject) => {
+    const result = registry.installInControlledWindow({
+      windowId: window.id,
+      controlId: 'control-1',
+      install: () =>
+        new Promise((finish) => {
+          resolve({ window, result, finish });
+        }),
+    });
+    result.catch(reject);
+  });
+}
+
+test('a node lost during the install quarantines the device and frees the lease', async (t) => {
+  const registry = (await sharedFixture(t)).open();
+  const { result, finish } = await installing(registry);
+  finish(Promise.reject(new Error('node connection closed')));
+  await assert.rejects(result, code('DEVICE_QUARANTINED'));
+  const snapshot = await registry.snapshot();
+  const handoff = latestHandoff(snapshot, DEVICE.physicalId);
+  assert.equal(handoff?.state, 'quarantined');
+  assert.match(handoff.quarantine?.reason ?? '', /install-build: unconfirmed: node connection/);
+  assert.deepEqual(
+    snapshot.leases.map(({ state }) => state),
+    ['released'],
+  );
+  // The one way back, which a window left `installing` would refuse.
+  const retried = await registry.retryCleanSharedDevice({
+    slotId: 'slot-a',
+    physicalId: DEVICE.physicalId,
+    actor: { kind: 'principal', principal: person('boss', 0, true) },
+    currentGeneration: () => 0,
+  });
+  assert.equal(retried, 'clean');
+});
+
+test('other devices come and go during an install, and its own waits for it', async (t) => {
+  const fx = await sharedFixture(t);
+  const token = { ...sharedEntry('token'), cost: { class: 'low' as const, resources: [] } };
+  const registry = fx.open(undefined, {
+    catalogForSlot: async (slotId) => ({
+      slotId,
+      project: 'pack',
+      machine: 'm',
+      ...(slotId === 'slot-c'
+        ? { capabilities: [token] }
+        : {
+            capabilities: [sharedEntry()],
+            sharedDevice: { device: DEVICE, policy: POLICY, metroPort: 8081 },
+          }),
+    }),
+  });
+  const { window, result, finish } = await installing(registry);
+  const elsewhere = await registry.acquire({
+    slotId: 'slot-c',
+    capabilityId: 'token',
+    ownerRunId: 'run-c',
+    proofRequirement: { capabilityId: 'token', reason: 'another device', mode: 'state' },
+  });
+  assert.equal(elsewhere.ok, true);
+  await registry.release({ slotId: 'slot-c', ownerRunId: 'run-c' });
+  // A node that reconnects elsewhere, and the next borrower, leave the device alone.
+  await registry.recover(['slot-c']);
+  assert.equal((await acquireShared(registry, 'slot-b', 'run-b', true)).ok, false);
+  let ended = false;
+  const end = registry.endControlOverride(window.id, 'control-1').then(() => {
+    ended = true;
+  });
+  await registry.release({ slotId: 'slot-a', ownerRunId: 'run-a' });
+  assert.equal(openWindows(await registry.snapshot())[0]?.state, 'installing');
+  assert.equal(ended, false, 'the person holds the device until the install has ended');
+
+  fx.device.install('run-a');
+  finish(Promise.resolve({ ok: true }));
+  await assert.rejects(result, code('CONTROL_NOT_HELD'));
+  await end;
+  assert.ok(fx.device.empty, 'the release that came meanwhile cleaned the new build off');
+  assert.equal(latestHandoff(await registry.snapshot(), DEVICE.physicalId)?.state, 'clean');
+  assert.equal((await acquireShared(registry, 'slot-b', 'run-b')).ok, true);
+  assert.deepEqual(fx.device.exposures, []);
+});

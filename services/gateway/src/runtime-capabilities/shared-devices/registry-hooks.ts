@@ -55,6 +55,8 @@ export interface SharedDeviceHookContext {
   timestamp(): string;
   persist(snapshot: RuntimeCapabilityStoreSnapshot): Promise<void>;
   windowId(): string;
+  /** A build is going onto this window's device now, outside the registry lock. */
+  isInstalling(windowId: string): boolean;
 }
 
 export function sharedDeviceOfLease(
@@ -179,16 +181,15 @@ export async function completeSharedDeviceAdmission(
 }
 
 /**
- * ADR-081 §4.2: a sealed build goes onto a shared device only between a full outgoing leg and a
- * full incoming one, in the holder's own window. The window reads `ready` again only with the
- * new receipt; a failure anywhere quarantines the device like any other handoff.
+ * ADR-081 §4.2, before a sealed build goes onto a shared device in its holder's own window: the
+ * full outgoing leg, then the incoming checks up to the install. The window is left `installing`
+ * with its handoff `incoming`, which no waiter, release or second install can pass.
  */
-export async function reinstallInWindow(
+export async function prepareReinstall(
   ctx: SharedDeviceHookContext,
   snapshot: RuntimeCapabilityStoreSnapshot,
   binding: SharedDeviceCatalogBinding,
   window: RuntimeCapabilityWindow,
-  install: () => Promise<LegOutcome>,
 ): Promise<LegOutcome> {
   const options = ctx.sharedDevices;
   if (!options) {
@@ -201,15 +202,37 @@ export async function reinstallInWindow(
   const cleaned = await runOutgoing(runtime, snapshot, outgoing, host, true);
   if (!cleaned.ok) return cleaned;
   const incoming = beginReadmission(snapshot, window, policy, ctx.timestamp());
-  const admitted = await runIncomingPreInstall(runtime, snapshot, incoming, window, host);
-  if (!admitted.ok) return admitted;
-  const installed = await install();
-  if (!installed.ok) {
-    quarantineHandoff(snapshot, incoming, `install-build: ${installed.reason}`, ctx.timestamp());
+  return runIncomingPreInstall(runtime, snapshot, incoming, window, host);
+}
+
+/**
+ * The other side of {@link prepareReinstall}: the window reads `ready` again only with the new
+ * receipt, and an install that failed or cannot be confirmed quarantines the device.
+ */
+export async function finishReinstall(
+  ctx: SharedDeviceHookContext,
+  snapshot: RuntimeCapabilityStoreSnapshot,
+  binding: SharedDeviceCatalogBinding,
+  window: RuntimeCapabilityWindow,
+  installed: LegOutcome,
+): Promise<LegOutcome> {
+  const options = ctx.sharedDevices;
+  const handoff = latestHandoff(snapshot, window.physicalId);
+  if (!options || !handoff) return { ok: false, reason: `window ${window.id} has no handoff` };
+  const mine = handoff.state === 'incoming' && handoff.toWindowId === window.id;
+  if (!installed.ok || !mine) {
+    const reason = installed.ok ? 'the window changed during the install' : installed.reason;
+    quarantineHandoff(snapshot, handoff, `install-build: ${reason}`, ctx.timestamp());
     await ctx.persist(snapshot);
-    return installed;
+    return { ok: false, reason };
   }
-  return runIncomingPostInstall(runtime, snapshot, incoming, window, host);
+  return runIncomingPostInstall(
+    legRuntime(ctx, snapshot, options.adapter),
+    snapshot,
+    handoff,
+    window,
+    hostContext(binding, window.slotId, window.id, window.metroPort),
+  );
 }
 
 // The registry's own ownership rule: a lease whose provider stop failed still
@@ -234,6 +257,8 @@ export async function closeReleasedSharedWindows(
   const policy = { id: binding.policy.id, digest: isolationPolicyDigest(binding.policy) };
   for (const window of openWindows(snapshot)) {
     if (window.physicalId !== binding.device.physicalId) continue;
+    // Cleaning under a running install would prove nothing: the install closes it when it ends.
+    if (ctx.isInstalling(window.id)) continue;
     if (window.leaseIds.some((leaseId) => stillHolds(snapshot, leaseId))) continue;
     const resumable =
       window.state === 'closing' ? latestHandoff(snapshot, window.physicalId) : undefined;

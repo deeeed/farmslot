@@ -16,6 +16,10 @@ async function until(read: () => Promise<boolean>, what: string, timeoutMs = 60_
   throw new Error(`never saw ${what}`);
 }
 
+// One command in a session of its own, which no interrupt of the agent reaches, then a busy turn.
+const COMMAND =
+  "perl -MPOSIX -e 'fork and exit; POSIX::setsid(); exec qw(sleep 91)' >/dev/null 2>&1; sleep 90";
+
 export async function startBusyWorker(stack: DeviceStack, slotId: string, steps: Run['steps']) {
   const { nativeSessionManager: manager } =
     await import('../../services/gateway/src/runners/native/manager.js');
@@ -46,7 +50,7 @@ export async function startBusyWorker(stack: DeviceStack, slotId: string, steps:
     owner,
     target,
     commandId,
-    'Run the shell command `sleep 90` once in the foreground, then reply DONE. Do nothing else.',
+    `Run exactly this shell command once, in the foreground: ${COMMAND}\nThen reply DONE. Do nothing else.`,
   );
   const at = new Date().toISOString();
   stack.updateRun(runId, {
@@ -78,14 +82,26 @@ export async function startBusyWorker(stack: DeviceStack, slotId: string, steps:
   });
   const progress = async () => (await readRunProgress(getRun(runId)!)).kind;
   // Busy means its command is really running, not only that the prompt was accepted.
-  const sleeping = () => {
-    const table = execFileSync('ps', ['-axo', 'command='], { encoding: 'utf8' });
-    return /(^|\n)sleep 90(\n|$)/.test(table);
+  const pidOf = (command: string) => {
+    const table = execFileSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8' });
+    const row = table
+      .split('\n')
+      .find((line) => line.trim().split(/\s+/).slice(1).join(' ') === command);
+    return row && Number(row.trim().split(/\s+/)[0]);
   };
-  await until(async () => (await progress()) === 'making-progress' && sleeping(), 'a busy worker');
+  const sleeping = () => pidOf('sleep 90') !== undefined;
+  await until(
+    async () =>
+      (await progress()) === 'making-progress' && sleeping() && pidOf('sleep 91') !== undefined,
+    'a busy worker',
+  );
   return {
     progress,
     sleeping,
+    endBackground: () => {
+      const pid = pidOf('sleep 91');
+      if (pid) process.kill(pid, 'SIGKILL');
+    },
     stop: () => manager.closeWorker(owner, target),
   };
 }

@@ -8,6 +8,7 @@ import {
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
+import { readDeviceReach } from '../fleet/device-fleet-inventory.js';
 import { runResume } from '../methods/run/lifecycle-control.js';
 import { getRuntimeCapabilityRegistry } from '../runtime-capabilities/registry-handle.js';
 
@@ -21,7 +22,7 @@ import {
 import { liftDeviceFence, raiseDeviceFence } from './fence.js';
 import { endIntervention, recordIntervention } from './human-interventions.js';
 import { startNodeControl, stopNodeControl } from './node-control.js';
-import { quiesceSlot } from './quiesce.js';
+import { assertSlotQuiet, quiesceSlot } from './quiesce.js';
 import { type ResolvedDeviceTarget, resolveDeviceTarget } from './target.js';
 
 const REASON_MAX = 500;
@@ -126,14 +127,16 @@ export async function takeOverDevice(
       ...(current.runId ? { quiescedRunId: current.runId } : {}),
     };
   }
+  const { deviceKey, slotIds } = await readDeviceReach(device);
   const controlId = randomUUID();
   const takenAt = new Date().toISOString();
-  raiseDeviceFence({ controlId, slotId, physicalId: target.physicalId });
+  raiseDeviceFence({ controlId, deviceKey, slotIds });
   // Undone last to first: the engine resumes only after the fence that would refuse it is gone.
   const undo: Undo = [];
   let paused: string | undefined;
   try {
     await claimWindow(resolved, controlId, reason, takenAt, caller, undo);
+    for (const other of slotIds) if (other !== slotId) await assertSlotQuiet(other);
     const runId = await quiesceSlot(slotId, {
       broadcast: caller.broadcast,
       paused: (id) => {

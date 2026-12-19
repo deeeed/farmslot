@@ -12,26 +12,26 @@ import test from 'node:test';
 
 import {
   decodeStreamFrameV2,
-  type DeviceControlTakeOverResult,
-  type DeviceInputEvent,
-  type DeviceInventoryFleetResult,
   DeviceMethods,
-  type DeviceToolResult,
-  type DeviceToolsHostResult,
-  Events,
   Methods,
-  type Run,
   type RuntimeCapabilityRetryCleanResult,
-  type StreamFrameV2,
 } from '@farmslot/protocol';
 
 import {
-  connect,
-  type DeviceStack,
-  SLOT,
-  type StackClient,
-  startDeviceStack,
-} from './device-control-stack.mts';
+  acquire,
+  digestOf,
+  ended,
+  IDLE_RUN,
+  leaveBehind,
+  monitored,
+  NO_FRAME,
+  person,
+  refuses,
+  TAP,
+  unprovenWorker,
+  until,
+} from './device-control-people.mts';
+import { connect, SLOT, startDeviceStack } from './device-control-stack.mts';
 import { startBusyWorker } from './device-control-worker.mts';
 import { buildIosProbe } from '../../services/node/scripts/device-input-probes.mjs';
 
@@ -44,121 +44,9 @@ const settings = {
 };
 const ready = settings.udid && /^emulator-\d+$/.test(settings.serial);
 const IOS = { slotId: SLOT.a, resourceId: 'ios-sim' };
+/** The same simulator under the name a private slot gives it. */
+const ALIAS = { slotId: SLOT.alias, resourceId: 'ios-sim' };
 const ANDROID = { slotId: SLOT.android, resourceId: 'android' };
-
-const refuses = (promise: Promise<unknown>, expected: string) =>
-  assert.rejects(promise, (error: unknown) => {
-    const seen = error instanceof Error && 'code' in error ? error.code : undefined;
-    assert.equal(seen, expected, `expected ${expected}, got ${String(seen)}: ${String(error)}`);
-    return true;
-  });
-
-async function until<T>(read: () => Promise<T | undefined> | T | undefined, what: string) {
-  for (const deadline = Date.now() + 30_000; Date.now() < deadline; ) {
-    const value = await read();
-    if (value) return value;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  throw new Error(`never saw ${what}`);
-}
-
-function person(stack: DeviceStack, client: StackClient) {
-  const fleet = async () =>
-    (await client.call<DeviceInventoryFleetResult>(DeviceMethods.fleetInventory, {})).devices;
-  return {
-    client,
-    fleet,
-    simulator: async () =>
-      (await fleet()).find(({ canonicalId }) => canonicalId === settings.udid)!,
-    takeOver: (binding: object) =>
-      client.call<DeviceControlTakeOverResult>(DeviceMethods.takeOver, {
-        ...binding,
-        reason: 'live proof',
-      }),
-    release: (controlId: string) =>
-      client.call<{ released: boolean }>(DeviceMethods.release, { controlId }),
-    tool: (binding: object, controlId: string | undefined, action: object) =>
-      client.call<DeviceToolResult>(DeviceMethods.uiTool, { ...binding, controlId, action }),
-    host: (controlId: string, action: object) =>
-      client.call<DeviceToolsHostResult>(DeviceMethods.hostTool, { controlId, action }, 240_000),
-    input: (
-      { controlId, target }: DeviceControlTakeOverResult['session'],
-      frame: Pick<StreamFrameV2, 'captureGen' | 'geomGen'>,
-      event: DeviceInputEvent,
-      change: object = {},
-    ) =>
-      client.call(DeviceMethods.input, {
-        controlId,
-        physicalId: target.physicalId,
-        ...(target.windowId ? { windowId: target.windowId } : {}),
-        handoffEpoch: target.handoffEpoch,
-        captureGeneration: frame.captureGen,
-        geometryGeneration: frame.geomGen,
-        event,
-        ...change,
-      }),
-    run: async (slotId: string) =>
-      (await client.call<{ run: Run }>(Methods.RUN_GET, { runId: stack.runs[slotId] })).run,
-  };
-}
-
-const acquire = (client: StackClient, stack: DeviceStack, slotId: string, queue = false) =>
-  client.call<{ ok: boolean }>(
-    Methods.RUNTIME_CAPABILITY_ACQUIRE,
-    {
-      slotId,
-      capabilityId: 'sim-app',
-      ownerRunId: stack.runs[slotId],
-      proofRequirement: { capabilityId: 'sim-app', reason: 'live proof', mode: 'state' },
-      ...(queue ? { queueOnConflict: true } : {}),
-    },
-    240_000,
-  );
-
-/** The ending clients act on: by the time it arrives the device can be taken again. */
-const ended = ({ client }: { client: StackClient }, endedBy: string) =>
-  until(
-    () =>
-      client.events.some(
-        ({ event, payload }) =>
-          event === Events.DEVICE_CONTROL_CHANGED &&
-          (payload as { endedBy?: string }).endedBy === endedBy,
-      ),
-    `control ended by ${endedBy}`,
-  );
-
-const TAP: DeviceInputEvent = { type: 'touch', phase: 'down', pointerId: 0, u: 0.5, v: 0.5 };
-const NO_FRAME = { captureGen: 1, geomGen: 1 };
-/** A settled run whose worker has nothing left to do, so the fence has nothing to stop. */
-const IDLE_RUN = { status: 'monitoring' } as const;
-const monitored = (steps: Run['steps']): Run['steps'] =>
-  steps.map((step) => ({
-    ...step,
-    status:
-      step.name === 'monitor'
-        ? 'running'
-        : step.name === 'review' || step.name === 'complete'
-          ? 'pending'
-          : 'done',
-  }));
-/** A worker nobody can observe: idleness can never be proven for it. */
-const unprovenWorker = (runId: string, steps: Run['steps']) => ({
-  status: 'monitoring' as const,
-  steps: monitored(steps),
-  agentContexts: [
-    {
-      id: 'dev',
-      role: 'dev' as const,
-      label: 'Worker',
-      runner: 'claude' as const,
-      runId,
-      slotId: SLOT.android,
-      status: 'working' as const,
-      target: { session: 'device-proof-none', target: 'device-proof-none:0.0' },
-      updatedAt: new Date().toISOString(),
-    },
-  ],
-});
 
 test(
   'a person takes, uses, loses and gives back real devices',
@@ -171,9 +59,13 @@ test(
     t.after(() => stack.stop());
     const open = async (who: 'owner' | 'other') => {
       const grant = await stack.people[who].signIn();
-      return { ...person(stack, await connect(stack.url, grant.accessToken)), session: grant };
+      return {
+        ...person(stack, await connect(stack.url, grant.accessToken), settings.udid),
+        session: grant,
+      };
     };
-    for (const slotId of [SLOT.a, SLOT.b]) stack.updateRun(stack.runs[slotId]!, IDLE_RUN);
+    for (const slotId of [SLOT.a, SLOT.b, SLOT.alias])
+      stack.updateRun(stack.runs[slotId]!, IDLE_RUN);
     const report: Record<string, unknown> = {};
     const step = async (name: string, work: () => Promise<unknown>) => {
       const from = performance.now();
@@ -188,7 +80,7 @@ test(
       const simulators = (await owner.fleet()).filter((d) => d.canonicalId === settings.udid);
       assert.deepEqual(
         simulators.map(({ shared, slots }) => [shared?.dedicated, slots.map((s) => s.slotId)]),
-        [[true, [SLOT.a, SLOT.b]]],
+        [[true, [SLOT.a, SLOT.b, SLOT.alias]]],
       );
       await refuses(owner.takeOver(IOS), 'CONTROL_WINDOW_REQUIRED');
     });
@@ -210,6 +102,14 @@ test(
       },
     );
 
+    await step('work in another slot on the same simulator refuses the person', async () => {
+      const runId = stack.runs[SLOT.alias]!;
+      const refusal = await owner.takeOver(IOS).then(String, (error: unknown) => String(error));
+      assert.match(refusal, /TAKEOVER_QUIESCE_FAILED: proof-alias .*is monitoring: pause it/);
+      assert.equal((await owner.run(SLOT.a)).status, 'monitoring');
+      stack.updateRun(runId, { status: 'paused' });
+    });
+
     let held = await owner.takeOver(IOS);
     await step('take-over fences the slot and stops its run', async () => {
       assert.equal(held.quiescedRunId, stack.runs[SLOT.a]);
@@ -222,6 +122,10 @@ test(
       const boot = await owner.client.call(Methods.RESOURCE_CONTROL, { ...IOS, action: 'boot' });
       assert.match(JSON.stringify(boot), /"ok":false.*DEVICE_FENCED_FOR_HUMAN/);
       await refuses(acquire(owner.client, stack, SLOT.a), 'DEVICE_FENCED_FOR_HUMAN');
+      // Another slot's name for the same simulator is neither a second control nor a way around.
+      await refuses(other.takeOver(ALIAS), 'DEVICE_FENCED_FOR_HUMAN');
+      const alias = await owner.client.call(Methods.RESOURCE_CONTROL, { ...ALIAS, action: 'boot' });
+      assert.match(JSON.stringify(alias), /"ok":false.*DEVICE_FENCED_FOR_HUMAN/);
       return { session: held.session.inputCapability, detail: held.session.inputDetail };
     });
 
@@ -289,14 +193,7 @@ test(
         );
         // A refused pin costs nothing: the window and the session are the same.
         assert.equal((await owner.simulator()).lease?.state, 'ready');
-        const { getNode } = await import('../../services/gateway/src/fleet/machine-registry.js');
-        const { runNodeTool } =
-          await import('../../services/gateway/src/device-control/node-control.js');
-        const { sha256 } = await runNodeTool(
-          getNode(target.machine)!,
-          { platform: target.platform, identity: target.deviceIdentity },
-          { tool: 'digest-build', path: iosApp },
-        );
+        const sha256 = await digestOf(held.session, iosApp);
         const result = await owner.host(controlId, { ...install, sha256 });
         assert.equal(result.ok, true);
         assert.ok(result.session!.target.handoffEpoch > target.handoffEpoch);
@@ -351,15 +248,8 @@ test(
         const broken = path.join(stack.root, 'Broken.app');
         await mkdir(broken);
         await writeFile(path.join(broken, 'Info.plist'), 'not a plist');
-        const { controlId, target } = held.session;
-        const { getNode } = await import('../../services/gateway/src/fleet/machine-registry.js');
-        const { runNodeTool } =
-          await import('../../services/gateway/src/device-control/node-control.js');
-        const device = { platform: target.platform, identity: target.deviceIdentity };
-        const { sha256 } = await runNodeTool(getNode(target.machine)!, device, {
-          tool: 'digest-build',
-          path: broken,
-        });
+        const { controlId } = held.session;
+        const sha256 = await digestOf(held.session, broken);
         await refuses(
           owner.host(controlId, { tool: 'install-build', path: broken, sha256 }),
           'DEVICE_QUARANTINED',
@@ -383,6 +273,54 @@ test(
         return { reason: lease?.quarantineReason };
       },
     );
+
+    await step('a node lost during an install quarantines; nobody else waits for it', async () => {
+      stack.updateRun(stack.runs[SLOT.b]!, IDLE_RUN);
+      const bound = { slotId: SLOT.b, resourceId: 'ios-sim' };
+      const { session } = await owner.takeOver(bound);
+      const sha256 = await digestOf(session, iosApp);
+      const install = owner.host(session.controlId, {
+        tool: 'install-build',
+        path: iosApp,
+        sha256,
+      });
+      const settled = install.then(String, (error: { code?: string }) => error.code);
+      const installing = async () => (await owner.simulator()).lease?.state === 'installing';
+      await until(async () => (await installing()) || undefined, 'the install');
+      const from = performance.now();
+      await owner.client.call(Methods.RUNTIME_CAPABILITY_RELEASE, {
+        slotId: SLOT.android,
+        ownerRunId: stack.runs[SLOT.android],
+      });
+      const otherDeviceMs = Math.round(performance.now() - from);
+      assert.ok(await installing(), 'the other device did not wait for the install');
+      await stack.restartNode('SIGKILL');
+      assert.equal(await settled, 'DEVICE_QUARANTINED');
+      const { lease, control, shared } = await owner.simulator();
+      assert.deepEqual([lease?.state, control], ['quarantined', undefined]);
+      const retry = { slotId: SLOT.b, physicalId: shared!.physicalId };
+      assert.deepEqual(await owner.client.call(DeviceMethods.retryClean, retry, 240_000), {
+        outcome: 'clean',
+      });
+      return { otherDeviceMs, reason: lease?.quarantineReason };
+    });
+
+    await step('a background command left in the checkout refuses the person', async () => {
+      const runId = stack.runs[SLOT.android]!;
+      stack.updateRun(runId, IDLE_RUN);
+      const pid = await leaveBehind(stack, SLOT.android, 97);
+      try {
+        const refusal = await owner
+          .takeOver(ANDROID)
+          .then(String, (error: unknown) => String(error));
+        assert.match(refusal, /TAKEOVER_QUIESCE_FAILED: .* a command it started still runs/);
+        assert.match(refusal, new RegExp(`sleep \\(pid ${pid}\\)`));
+        assert.ok(!(await owner.fleet()).some((device) => device.control));
+        return { refusal };
+      } finally {
+        process.kill(pid, 'SIGKILL');
+      }
+    });
 
     await step('a worker that cannot be proven idle refuses the person', async () => {
       const runId = stack.runs[SLOT.android]!;
@@ -431,6 +369,12 @@ test(
         const { steps } = await owner.run(SLOT.android);
         const worker = await startBusyWorker(stack, SLOT.android, monitored(steps));
         try {
+          // Its turn stops, but it had also detached a command that no interrupt reaches.
+          const refusal = await owner
+            .takeOver(ANDROID)
+            .then(String, (error: unknown) => String(error));
+          assert.match(refusal, /TAKEOVER_QUIESCE_FAILED: .* still runs: sleep \(pid \d+\)/);
+          worker.endBackground();
           const from = performance.now();
           const { session, quiescedRunId } = await owner.takeOver(ANDROID);
           const grantedMs = Math.round(performance.now() - from);

@@ -10,7 +10,7 @@ import {
   sharedFixture,
 } from '../runtime-capabilities/shared-devices/fixture.test-support.js';
 
-import { buildFleetDevices, sharedLeaseView } from './device-fleet-model.js';
+import { buildFleetDevices, deviceReach, sharedLeaseView } from './device-fleet-model.js';
 
 const row = (
   platform: 'ios' | 'android',
@@ -69,6 +69,35 @@ test('one physical device is one entry, however many rows and slots name it', ()
       { id: 'm:UDID-3', running: false, state: 'Shutdown', slots: [] },
     ].sort((a, b) => a.id.localeCompare(b.id)),
   );
+});
+
+test('a person holds the device itself, whatever name each slot gives it', () => {
+  const simulator = (slotId: string, key: 'udid' | 'simulator', value: string, shared = false) =>
+    device(slotId, 'ios', {
+      identity: { key, value },
+      ...(shared ? { shared: { ...DEVICE, dedicated: true } } : {}),
+    });
+  const entries = [
+    row('ios', 'udid', 'UDID-1', 'iPhone A', 'Booted'),
+    row('ios', 'simulator', 'iPhone A', 'iPhone A', 'Booted'),
+    row('ios', 'udid', 'UDID-2', 'Twin', 'Shutdown'),
+    row('ios', 'udid', 'UDID-3', 'Twin', 'Booted'),
+  ];
+  const byUdid = simulator('s1', 'udid', 'UDID-1');
+  const byName = simulator('s2', 'simulator', 'iPhone A');
+  // The node would pick the booted one of two with this title, so the fence must too.
+  const twin = simulator('s3', 'simulator', 'Twin');
+  const twinUdid = simulator('s4', 'udid', 'UDID-3');
+  const borrower = simulator('s5', 'udid', 'UDID-1', true);
+  const waiter = simulator('s6', 'udid', 'UDID-1', true);
+  const all = [byUdid, byName, twin, twinUdid, borrower, waiter];
+  const reach = (target: SlotDevice) => deviceReach(target, entries, all);
+
+  assert.deepEqual(reach(byUdid), { deviceKey: 'm:UDID-1', slotIds: ['s1', 's2', 's5', 's6'] });
+  assert.equal(reach(byName).deviceKey, 'm:UDID-1');
+  assert.deepEqual(reach(twin), { deviceKey: 'm:UDID-3', slotIds: ['s3', 's4'] });
+  // The shared window already keeps the other borrowers waiting; only private names are fenced.
+  assert.deepEqual(reach(borrower).slotIds, ['s5', 's1', 's2']);
 });
 
 test('a lease names its holder only to a caller who may read it', async (t) => {

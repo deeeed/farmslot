@@ -36,6 +36,8 @@ export class RegistryContext implements SharedDeviceHookContext {
   readonly slotControlTails = new Map<string, Promise<void>>();
   /** Device controls running now, which the device guard treats as holders. */
   readonly deviceControls = new Set<DeviceControlEntry>();
+  /** Windows a controlled install owns now, each settled once its result is committed. */
+  readonly windowInstalls = new Map<string, Promise<void>>();
 
   private pendingEvents: RuntimeCapabilityLifecycleEvent[] = [];
   /**
@@ -95,6 +97,10 @@ export class RegistryContext implements SharedDeviceHookContext {
 
   get sharedDevices(): SharedDeviceRegistryOptions | undefined {
     return this.options.sharedDevices;
+  }
+
+  isInstalling(windowId: string): boolean {
+    return this.windowInstalls.has(windowId);
   }
 
   windowId(): string {

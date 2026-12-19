@@ -39,9 +39,11 @@ function draftFor(drafts: Draft[], device: SlotDevice): Draft {
     .map((value) => drafts.find((draft) => draft.aliases.has(value)))
     .find((draft) => draft !== undefined);
   if (exact) return exact;
-  // A simulator named by its title joins that simulator only when the title is unambiguous.
+  // A title names a simulator the way the node resolves it: the only one, or the only booted one.
   const titled = drafts.filter((draft) => draft.platform === 'ios' && named.includes(draft.name));
+  const booted = titled.filter((draft) => draft.running);
   if (titled.length === 1) return titled[0]!;
+  if (booted.length === 1) return booted[0]!;
   const canonicalId = named[0] ?? device.physicalId;
   const draft: Draft = {
     id: `${device.machine}:${canonicalId}`,
@@ -98,6 +100,37 @@ export function buildFleetDevices(
         a.device.name.localeCompare(b.device.name) ||
         a.device.id.localeCompare(b.device.id),
     );
+}
+
+export interface DeviceReach {
+  /** The physical device, the same whatever name each slot's configuration gives it. */
+  deviceKey: string;
+  /** Slots whose automation can reach it: the asking slot first. */
+  slotIds: string[];
+}
+
+/**
+ * Who has to keep off a device while a person holds it. Slots that borrow the same `$shared`
+ * device are not among them: the device window already keeps them out, in their place in line.
+ */
+export function deviceReach(
+  target: SlotDevice,
+  entries: readonly DeviceInventoryEntry[],
+  configured: readonly SlotDevice[],
+): DeviceReach {
+  const same = ({ slotId, resourceId }: { slotId: string; resourceId: string }, of: SlotDevice) =>
+    slotId === of.slotId && resourceId === of.resourceId;
+  const found = buildFleetDevices(target.machine, entries, configured).find(({ device }) =>
+    device.slots.some((slot) => same(slot, target)),
+  );
+  const others = configured.filter(
+    (device) =>
+      !(target.shared && device.shared) && found?.device.slots.some((slot) => same(slot, device)),
+  );
+  return {
+    deviceKey: found?.device.id ?? target.physicalId,
+    slotIds: [...new Set([target.slotId, ...others.map(({ slotId }) => slotId)])],
+  };
 }
 
 export interface LeaseViewer {

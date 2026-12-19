@@ -1527,10 +1527,7 @@
       "surface": "typed-command",
       "command": "farmslot sources unpin"
     },
-    "stream.snapshot": {
-      "surface": "na",
-      "note": "Binary stream relay for the web UI."
-    },
+    "stream.snapshot": { "surface": "na", "note": "Binary stream relay for the web UI." },
     "stream.requestIdr": { "surface": "na", "note": "Binary stream relay for the web UI." },
     "stream.subscribe": {
       "surface": "na",

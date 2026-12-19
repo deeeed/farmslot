@@ -6,3 +6,6 @@
 - Install a build on a shared device only when it is pinned by SHA-256, between a full cleanup and a fresh isolation receipt. Any failure quarantines the device.
 - List every machine's devices once each with lease, queue and quarantine state; another principal's holder is redacted.
 - Admins can retry the cleanup of a quarantined shared device with `runtime.capability.retryClean`; a device that still does not prove clean stays quarantined.
+- Refuse control while a command the stopped worker started still runs in its checkout; the refusal names the program and its process id.
+- Find every slot that names the same device, also by simulator name, fence them all, and refuse when another slot's run is still active.
+- Installing a build on a shared device no longer holds up other devices' leases. If the node is lost during the install, the device is quarantined.

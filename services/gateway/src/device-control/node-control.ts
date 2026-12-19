@@ -3,6 +3,7 @@ import {
   DeviceControlRefusal,
   type DeviceControlRefusalCode,
   type DeviceIdentity,
+  type DeviceInputCapability,
   type DeviceInputEvent,
   type DeviceInventoryPlatform,
   NODE_DEVICE_METHODS,
@@ -49,6 +50,32 @@ export interface NodeDevice {
   identity: DeviceIdentity;
 }
 
+const INPUT_CAPABILITIES: readonly DeviceInputCapability[] = [
+  'ready',
+  'blocked-oem-security',
+  'unverified',
+];
+
+function malformed(method: string): Error {
+  return new Error(`the node answered ${method} with something else.`);
+}
+
+const field = (value: unknown, name: string): unknown =>
+  typeof value === 'object' && value !== null ? Reflect.get(value, name) : undefined;
+
+function startReply(value: unknown): NodeDeviceStartResult {
+  const inputCapability = INPUT_CAPABILITIES.find((c) => c === field(value, 'inputCapability'));
+  const detail = field(value, 'detail');
+  if (!inputCapability) throw malformed(NODE_DEVICE_METHODS.start);
+  return { inputCapability, ...(typeof detail === 'string' ? { detail } : {}) };
+}
+
+/** What a tool returned decides nothing but `ok`; the rest is text and a picture for a person. */
+function isToolReply(value: unknown): value is NodeDeviceToolResult {
+  const isText = (name: string) => ['string', 'undefined'].includes(typeof field(value, name));
+  return typeof field(value, 'ok') === 'boolean' && isText('detail') && isText('sha256');
+}
+
 /** A device that is off is still controllable: its tools are how a person boots it. */
 export async function startNodeControl(
   node: ConnectedNode,
@@ -56,12 +83,14 @@ export async function startNodeControl(
   { platform, identity }: NodeDevice,
 ): Promise<NodeDeviceStartResult> {
   try {
-    return (await call(
-      node,
-      NODE_DEVICE_METHODS.start,
-      { controlId, platform, identity },
-      START_TIMEOUT_MS,
-    )) as NodeDeviceStartResult;
+    return startReply(
+      await call(
+        node,
+        NODE_DEVICE_METHODS.start,
+        { controlId, platform, identity },
+        START_TIMEOUT_MS,
+      ),
+    );
   } catch (error) {
     if (error instanceof DeviceControlRefusal && error.code === 'INPUT_UNAVAILABLE') {
       return { inputCapability: 'unverified', detail: error.message };
@@ -91,10 +120,12 @@ export async function runNodeTool(
   { platform, identity }: NodeDevice,
   action: NodeDeviceToolParams['action'],
 ): Promise<NodeDeviceToolResult> {
-  return (await call(
+  const reply = await call(
     node,
     NODE_DEVICE_METHODS.tool,
     { platform, identity, action },
     SLOW_TOOL_TIMEOUT_MS[action.tool] ?? TOOL_TIMEOUT_MS,
-  )) as NodeDeviceToolResult;
+  );
+  if (!isToolReply(reply)) throw malformed(NODE_DEVICE_METHODS.tool);
+  return reply;
 }
