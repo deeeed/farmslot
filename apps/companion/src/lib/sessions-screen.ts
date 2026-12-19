@@ -10,6 +10,7 @@ import {
   type NativeSessionLinksUpdateResult,
   type NativeSessionListResult,
   type NativeSessionSearchResult,
+  nativeSessionSearchState,
   type SessionGroupMode,
   type SessionRollup,
   type SessionSearchAnswer,
@@ -151,7 +152,7 @@ export function buildCopilotCardModel(
 }
 
 export function isLiveNativeSession(session: Pick<NativeSessionInfo, 'state'>): boolean {
-  return session.state !== 'closed' && session.state !== 'failed';
+  return nativeSessionSearchState(session.state) === 'active';
 }
 
 export function filterStandaloneNativeSessions(

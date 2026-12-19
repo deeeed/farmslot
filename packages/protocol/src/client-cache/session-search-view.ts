@@ -3,11 +3,13 @@
 import type { NativeSessionInfo } from '../rpc/native-session.js';
 import { nativeSessionTicketKey } from '../rpc/native-session-links.js';
 import {
+  foldSessionSearchText as fold,
   type NativeSessionSearchMatchReason,
   type NativeSessionSearchQuery,
   type NativeSessionSearchResult,
   nativeSessionSearchState,
   parseNativeSessionSearchQuery,
+  sessionSearchTier,
 } from '../rpc/native-session-search.js';
 
 import { sessionControlPlaneKey } from './session-control-plane-view.js';
@@ -86,21 +88,6 @@ export function sessionSearchAnswer(
   };
 }
 
-/**
- * How well the metadata names the session: exact title, title prefix, title, title plus lane label,
- * then anything else. `session-links-search.ts` orders gateway hits by the same tiers.
- */
-function relevanceTier(session: SessionSearchCandidate, terms: readonly string[]): number {
-  if (!terms.length) return 0;
-  const title = (session.name ?? '').trim().toLowerCase();
-  const phrase = terms.join(' ');
-  if (title === phrase) return 0;
-  if (title.startsWith(phrase)) return 1;
-  if (terms.every((term) => title.includes(term))) return 2;
-  const named = `${title} ${session.hierarchy?.laneLabel?.toLowerCase() ?? ''}`;
-  return terms.every((term) => named.includes(term)) ? 3 : 4;
-}
-
 /** The label and ending each typed link qualifier matches, such as `#12` for `pr:12`. */
 function qualifierNeedles(query: NativeSessionSearchQuery): LabelledField[] {
   const needles: Array<readonly [string, string | undefined]> = [
@@ -123,7 +110,7 @@ function matchCue(
   query: NativeSessionSearchQuery | undefined,
   hit: SessionSearchAnswerHit | undefined,
 ): string | undefined {
-  const title = (session.name ?? '').toLowerCase();
+  const title = fold(session.name ?? '');
   const fields = labelledFields(session);
   const found = new Set<string>();
   for (const [label, needle] of query ? qualifierNeedles(query) : []) {
@@ -132,10 +119,11 @@ function matchCue(
     );
     found.add(field ? field.join(' ') : `linked ${label}`);
   }
+  if (query?.parent) found.add(`parent ${query.parent}`);
   if (query?.prompt) found.add('opening prompt');
   for (const term of terms) {
     if (title.includes(term)) continue;
-    const field = fields.find(([, value]) => value.toLowerCase().includes(term));
+    const field = fields.find(([, value]) => fold(value).includes(term));
     if (field) found.add(field.join(' '));
     // Links past the projected cap are searchable but absent from the session itself.
     else if (hit?.matchReasons.includes('link')) found.add('linked work');
@@ -171,8 +159,8 @@ export function searchSessions<T extends SessionSearchCandidate>(params: {
   const query = parsed.ok ? parsed.value : undefined;
   const pool = query?.state === 'closed' ? [...active, ...closed] : shown;
   const hits = answer?.request === sessionSearchRequest(raw, showClosed) ? answer.hits : undefined;
-  const words = raw.toLowerCase().split(/\s+/);
-  const terms = query ? query.text.map((term) => term.toLowerCase()) : words;
+  const words = fold(raw).split(/\s+/);
+  const terms = query ? query.text.map(fold) : words;
   const cues = new Map<string, string>();
   const matches = pool.flatMap((session) => {
     // The listed state is newer than the gateway's last observation, so it settles `state:`.
@@ -180,15 +168,22 @@ export function searchSessions<T extends SessionSearchCandidate>(params: {
     const key = sessionControlPlaneKey(session.executionNodeId, session.id);
     const hit = hits?.get(key);
     if (!hit) {
-      const text = [TRANSPORT_ALIASES, session.name, ...labelledFields(session).map(([, v]) => v)]
-        .join(' ')
-        .toLowerCase();
+      const text = fold(
+        [TRANSPORT_ALIASES, session.name, ...labelledFields(session).map(([, v]) => v)].join(' '),
+      );
       if (!words.every((word) => text.includes(word))) return [];
     }
     const cue = matchCue(session, terms, query, hit);
     if (cue) cues.set(key, cue);
     const name = `${(session.name ?? '').toLowerCase()}\u0000${key}`;
-    return [{ session, tier: relevanceTier(session, terms), rank: hit?.rank ?? Infinity, name }];
+    return [
+      {
+        session,
+        tier: sessionSearchTier(session.name, session.hierarchy?.laneLabel, terms),
+        rank: hit?.rank ?? Infinity,
+        name,
+      },
+    ];
   });
   matches.sort(
     (a, b) =>

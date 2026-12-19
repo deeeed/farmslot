@@ -57,6 +57,18 @@ test('hidden closed sessions stay hidden during search unless state:closed is ty
   assert.deepEqual(ids('lead state:closed', false, 'lead state:closed'), ['c2', 'c1']);
   // The listed state settles state: when the gateway's last observation is older.
   assert.deepEqual(ids('state:active', true, 'state:active'), ['a1', 'a2']);
+  // Show closed hides failed sessions too, so state: treats them the same way.
+  const failed = [row('f1', 'lead-failed', { state: 'failed' })];
+  const withFailed = (query: string) =>
+    searchSessions({
+      active,
+      closed: failed,
+      showClosed: true,
+      query,
+      answer: answerFor(query, ['f1', 'a2']),
+    }).sessions.map((session) => session.id);
+  assert.deepEqual(withFailed('state:active'), ['a2']);
+  assert.deepEqual(withFailed('state:closed'), ['f1']);
   assert.deepEqual(ids('  ', false, ''), ['a1', 'a2']);
   assert.deepEqual(ids('  ', true, ''), ['a1', 'a2', 'c1', 'c2']);
 });
@@ -110,6 +122,18 @@ test('title and lane matches outrank other fields whatever order the gateway ret
   );
 });
 
+test('case and accents never change which title ranks first', () => {
+  const rows = [row('prefix', 'equipe notes'), row('exact', 'Équipe'), row('nfd', 'E\u0301quipe')];
+  for (const query of ['équipe', 'EQUIPE', 'e\u0301quipe'])
+    assert.deepEqual(
+      searchSessions({ active: rows, closed: [], showClosed: true, query, answer: null })
+        .sessions.map((session) => session.id)
+        .at(-1),
+      'prefix',
+      query,
+    );
+});
+
 test('a cue names the field a title does not show', () => {
   const links = {
     ...emptyNativeSessionWorkLinks(),
@@ -140,6 +164,7 @@ test('a cue names the field a title does not show', () => {
   assert.equal(cue('planning audio'), 'Matched folder /w/audio');
   assert.equal(cue('pr:12'), 'Matched PR o/r#12');
   assert.equal(cue('ticket:mm-7'), 'Matched ticket jira:MM-7');
+  assert.equal(cue('parent:abcd'), 'Matched parent abcd');
   assert.equal(cue('prompt:checkout'), 'Matched opening prompt');
   // A link past the projected cap is known only to the gateway.
   assert.equal(cue('4999', ['link']), 'Matched linked work');

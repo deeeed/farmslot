@@ -208,6 +208,8 @@ test('title then lane matches rank before other fields, and the limit keeps them
     save(n, 'alice', { title: `adr08${n}`, ...branch(`lead/lead/${n}`) });
   for (const n of [27, 28]) save(n, 'alice', { title: `audiolab-${n}`, snippet: 'ask the lead' });
   save(29, 'alice', { title: 'lead', state: 'closed' });
+  save(40, 'alice', { title: 'Équipe' });
+  save(41, 'alice', { title: 'équipe notes' });
   const { store } = links.sessionLinks();
   for (const fts of [true, false]) {
     const { index } = SessionLinksIndex.open(path.join(dir, `rank-${fts}.sqlite`), { fts });
@@ -225,6 +227,9 @@ test('title then lane matches rank before other fields, and the limit keeps them
     assert.ok(run('lead', 5).every((n) => [20, 21, 22, 23, 29].includes(n)));
     assert.deepEqual(run('lead state:closed', 100), [29]);
     assert.deepEqual(run('prompt:lead', 100), [28, 27]);
+    // Accented and upper-case titles rank by the clients' folding, before the limit is applied.
+    for (const query of ['équipe', 'EQUIPE']) assert.deepEqual(run(query, 1), [40], query);
+    assert.deepEqual(run('équipe', 2), [40, 41]);
     index.close();
   }
 });
@@ -262,6 +267,29 @@ test('state: reads the bucket recorded from routed results, never a host', () =>
     links.sessionLinks().store.get({ executionNodeId: 'local', sessionId: uuid(3) })?.state,
     undefined,
   );
+});
+
+test('failed sessions count as closed, so hidden ones never use up the limit of a live match', () => {
+  // Records written before this bucket change hold `active`; one list read corrects them.
+  for (let n = 10; n < 40; n++) save(n, 'alice', { title: 'lead failed', state: 'active' });
+  save(9, 'alice', { title: 'lead', state: 'active' });
+  links.decorateNativeResult({
+    sessions: Array.from({ length: 30 }, (_, i) => ({
+      id: uuid(i + 10),
+      executionNodeId: 'local',
+      ownerPrincipalId: 'alice',
+      state: 'failed',
+    })),
+  });
+  const { index } = links.sessionLinks();
+  assert.ok(index);
+  const run = (query: string) => {
+    const parsed = normalizeNativeSessionSearchParams({ query, limit: 30 });
+    assert.ok(parsed.ok);
+    return ids(searchSessionLinks(index, [{ owner: 'alice' }], parsed.value).hits);
+  };
+  assert.deepEqual(run('state:active'), [9]);
+  assert.equal(run('lead state:closed').length, 30);
 });
 
 test('ADR-051: results are scoped to the caller before ranking and the limit', async () => {

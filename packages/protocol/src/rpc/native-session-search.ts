@@ -1,7 +1,7 @@
 // ADR-079 section 3: `native.session.search` contracts and the pure free-text plus qualifier parser.
 import type { NativeSessionInfo } from './native-session.js';
 
-/** `active` covers every listed session that has not closed; closed or unlisted is `closed`. */
+/** `active` is a live session; `closed` is one that closed, failed, or is no longer listed. */
 export type NativeSessionSearchState = 'active' | 'closed';
 
 export interface NativeSessionSearchParams {
@@ -103,11 +103,39 @@ const TICKET_RE = /^(?:([A-Za-z0-9][A-Za-z0-9._-]{0,63}):)?([A-Za-z0-9][A-Za-z0-
 const PARENT_RE = /^[0-9a-f-]{4,36}$/;
 const TOKEN_RE = /([A-Za-z]+):("[^"]*"|\S*)|"([^"]*)"|(\S+)/g;
 
-/** The live-state bucket a listed session belongs to; an unlisted session is `closed`. */
+/**
+ * The bucket `state:` matches and every session list splits on: what Show closed hides is exactly
+ * what `state:closed` finds, failed sessions included. An unlisted session is `closed`.
+ */
 export function nativeSessionSearchState(
   state: NativeSessionInfo['state'] | undefined,
 ): NativeSessionSearchState {
-  return state === undefined || state === 'closed' ? 'closed' : 'active';
+  return state === undefined || state === 'closed' || state === 'failed' ? 'closed' : 'active';
+}
+
+/** Case and diacritics folded the way FTS5 indexes text, so every engine and client compare alike. */
+export function foldSessionSearchText(text: string): string {
+  return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+}
+
+/**
+ * How well a session's name matches folded `terms`: exact title, title prefix, title, title plus
+ * lane label, then any other field. The gateway ranks with this before its limit, and clients
+ * order the merged list with it, so both put the same session first.
+ */
+export function sessionSearchTier(
+  title: string | undefined,
+  laneLabel: string | undefined,
+  terms: readonly string[],
+): number {
+  if (!terms.length) return 0;
+  const name = foldSessionSearchText(title ?? '').trim();
+  const phrase = terms.join(' ');
+  if (name === phrase) return 0;
+  if (name.startsWith(phrase)) return 1;
+  if (terms.every((term) => name.includes(term))) return 2;
+  const named = `${name} ${foldSessionSearchText(laneLabel ?? '')}`;
+  return terms.every((term) => named.includes(term)) ? 3 : 4;
 }
 
 function unquote(value: string): string {

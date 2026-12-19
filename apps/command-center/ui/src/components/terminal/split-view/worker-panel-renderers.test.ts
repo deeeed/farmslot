@@ -678,7 +678,8 @@ function searchHost(sessionIds: readonly string[], sessions: NativeSessionInfo[]
     });
     host._workerSearch = query;
     host._sessionSearch.sync(query, host._showClosedNative);
-    await answered;
+    // An unchanged request keeps its answer and asks nothing, so there is no reply to wait for.
+    if (!host._sessionSearch.answer) await answered;
     return renderText(renderWorkerPanel(host));
   };
   return { host, requests, search };
@@ -723,11 +724,12 @@ test('#sessions search hides closed sessions until Show closed or state:closed, 
   assert.deepEqual(order(hidden), ['n-lead', 'n-branch']);
   assert.match(hidden, /Sessions · 2\/2/);
   assert.match(hidden, />\s*Matched branch feat\/lead\s*</);
-  assert.deepEqual(order(await search('lead state:closed')), ['n-closed']);
-  // Turning Show closed on asks again for the same text, now with closed sessions included.
+  // Turning Show closed on asks again for the unchanged text, now with closed sessions included.
   host._showClosedNative = true;
   assert.deepEqual(order(await search('lead')), ['n-lead', 'n-closed', 'n-branch']);
-  assert.deepEqual(requests, ['lead state:active', 'lead state:closed', 'lead']);
+  host._showClosedNative = false;
+  assert.deepEqual(order(await search('lead state:closed')), ['n-closed']);
+  assert.deepEqual(requests, ['lead state:active', 'lead', 'lead state:closed']);
 });
 
 test('#sessions search hits on the Co-Pilot session keep its single pinned card', async () => {

@@ -28,7 +28,7 @@ import type { TerminalSplitViewHost } from './types.js';
 import { renderNativeSessionCard } from './worker-card-renderers.js';
 
 export const SESSION_SEARCH_HINT =
-  'Free text matches titles, lanes, branches and links. Qualifiers: pr: ticket: branch: repo: run: artifact: parent: prompt: state:active|closed. prompt: searches opening prompts. state:closed finds closed sessions while they are hidden.';
+  'Free text matches titles, lanes, branches, links and card details. Qualifiers: pr: ticket: branch: repo: run: artifact: parent: prompt: state:active|closed. prompt: searches opening prompts. state:closed finds closed and failed sessions while they are hidden.';
 
 /** `sessionGroup` and `sessionQuery` restore before first paint and omit their defaults. */
 export function sessionListViewBindings(host: TerminalSplitViewHost): ViewStateBinding[] {

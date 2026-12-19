@@ -5,6 +5,7 @@ import { performance } from 'node:perf_hooks';
 import type { SQLInputValue } from 'node:sqlite';
 
 import {
+  foldSessionSearchText,
   type NativeSessionSearchHit,
   type NativeSessionSearchMatchReason,
   type NativeSessionSearchResult,
@@ -94,7 +95,10 @@ const promptWords = (query: NormalizedNativeSessionSearch['query']) =>
 const ftsTerms = (columns: string, tokens: readonly string[]) =>
   `({${columns}} : (${tokens.map((token) => `"${token.replaceAll('"', '""')}"*`).join(' ')}))`;
 
-/** FTS5 prefix terms, or the same fields scanned with LIKE on SQLite without FTS5. */
+/**
+ * FTS5 prefix terms, or the same fields scanned with LIKE on SQLite without FTS5. LIKE also matches
+ * inside a word, so `flight` finds `preflight` only there.
+ */
 function addText(
   clauses: Clauses,
   tokens: readonly string[],
@@ -111,44 +115,21 @@ function addText(
     return;
   }
   tokens.forEach((token, i) => {
-    const field = TEXT_FIELDS.map(([column]) => `m.${column} LIKE :t${i} ESCAPE '\\'`);
+    const field = TEXT_FIELDS.map(
+      ([column]) => `session_fold(m.${column}) LIKE :t${i} ESCAPE '\\'`,
+    );
     const links = Object.values(LINK_TABLES).map((table) =>
       linked(table, `LIKE :t${i} ESCAPE '\\'`),
     );
-    clauses.add(`(${[...field, ...links].join(' OR ')})`, { [`t${i}`]: `%${like(token)}%` });
+    clauses.add(`(${[...field, ...links].join(' OR ')})`, {
+      [`t${i}`]: `%${like(foldSessionSearchText(token))}%`,
+    });
   });
   prompt.forEach((token, i) =>
-    clauses.add(`m.opening_prompt_snippet LIKE :p${i} ESCAPE '\\'`, {
-      [`p${i}`]: `%${like(token)}%`,
+    clauses.add(`session_fold(m.opening_prompt_snippet) LIKE :p${i} ESCAPE '\\'`, {
+      [`p${i}`]: `%${like(foldSessionSearchText(token))}%`,
     }),
   );
-}
-
-/**
- * Relevance tiers ahead of FTS rank and recency, the same on both engines: exact title, title
- * prefix, title, title plus lane label, then any other field. Clients order by the same tiers in
- * `session-search-view.ts`.
- */
-function tierOrder(tokens: readonly string[]): {
-  sql: string;
-  params: Record<string, SQLInputValue>;
-} {
-  if (!tokens.length) return { sql: '', params: {} };
-  const phrase = like(tokens.join(' '));
-  const every = (value: string) =>
-    tokens.map((_, i) => `${value} LIKE :r${i} ESCAPE '\\'`).join(' AND ');
-  return {
-    sql: `CASE WHEN trim(m.title) LIKE :exact ESCAPE '\\' THEN 0
-        WHEN trim(m.title) LIKE :prefix ESCAPE '\\' THEN 1
-        WHEN ${every('m.title')} THEN 2
-        WHEN ${every("coalesce(m.title, '') || ' ' || coalesce(m.lane_label, '')")} THEN 3
-        ELSE 4 END, `,
-    params: {
-      exact: phrase,
-      prefix: `${phrase}%`,
-      ...Object.fromEntries(tokens.map((token, i) => [`r${i}`, `%${like(token)}%`])),
-    },
-  };
 }
 
 function reasons(
@@ -157,9 +138,10 @@ function reasons(
   tokens: readonly string[],
 ): NativeSessionSearchMatchReason[] {
   const found: NativeSessionSearchMatchReason[] = [];
-  const lowered = tokens.map((token) => token.toLowerCase());
+  const lowered = tokens.map(foldSessionSearchText);
   const hit = (value: unknown) =>
-    typeof value === 'string' && lowered.some((token) => value.toLowerCase().includes(token));
+    typeof value === 'string' &&
+    lowered.some((token) => foldSessionSearchText(value).includes(token));
   for (const [column, reason] of TEXT_FIELDS) if (hit(row[column])) found.push(reason);
   if (Object.keys(LINK_TABLES).some((kind) => hit(row[`${kind}_keys`]))) found.push('link');
   if (tokens.length && !found.length) found.push('text');
@@ -193,7 +175,6 @@ export function searchSessionLinks(
   const tokens = words(search.query.text);
   const prompt = promptWords(search.query);
   const fts = index.ftsEnabled && tokens.length + prompt.length > 0;
-  const tier = tierOrder(tokens);
   const clauses = new Clauses();
   clauses.add(
     `EXISTS (SELECT 1 FROM json_each(:scope) s
@@ -212,9 +193,13 @@ export function searchSessionLinks(
         m.project, m.repo, m.branch, m.state, m.updated_at, ${keys.join(', ')}
       FROM sessions_meta m ${fts ? 'JOIN sessions_fts f ON f.rowid = m.id' : ''}
       WHERE ${clauses.where.join(' AND ')}
-      ORDER BY ${tier.sql}${fts ? 'f.rank, ' : ''}m.updated_at DESC, m.id
+      ORDER BY session_search_tier(m.title, m.lane_label, :terms), ${fts ? 'f.rank, ' : ''}m.updated_at DESC, m.id
       LIMIT :limit`,
-    { ...clauses.params, ...tier.params, limit: search.limit + 1 },
+    {
+      ...clauses.params,
+      terms: JSON.stringify(tokens.map(foldSessionSearchText)),
+      limit: search.limit + 1,
+    },
   );
   const hits = rows.slice(0, search.limit).map((row): NativeSessionSearchHit => {
     const executionNodeId = String(row.execution_node_id);
