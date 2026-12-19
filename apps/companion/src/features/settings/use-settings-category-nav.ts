@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BackHandler } from 'react-native';
 
 import {
@@ -28,9 +29,15 @@ export function useSettingsCategoryNav({
   const [category, setCategory] = useState<SettingsCategoryId | null>(null);
   const [query, setQuery] = useState('');
   const linksOpened = useSettingsLinkStore((s) => s.opened);
+  const shown = useRef(category);
+  shown.current = category;
 
+  // Only a change of screen starts at the top; a link into the open category keeps the
+  // spotlight's own scroll.
   const openCategory = useCallback(
     (next: SettingsCategoryId | null) => {
+      if (next === shown.current) return;
+      shown.current = next;
       setCategory(next);
       scrollToTop();
     },
@@ -45,17 +52,20 @@ export function useSettingsCategoryNav({
 
   // The Quick Asks sheet lives in Chat & Voice, so a `sheet=quick-asks` link opens it there.
   useEffect(() => {
-    if (quickAsksSheetOpen) setCategory('chat-voice');
-  }, [quickAsksSheetOpen]);
+    if (quickAsksSheetOpen) openCategory('chat-voice');
+  }, [openCategory, quickAsksSheetOpen]);
 
-  useEffect(() => {
-    if (!category) return;
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      openCategory(null);
-      return true;
-    });
-    return () => sub.remove();
-  }, [category, openCategory]);
+  // Android back leaves a category for the hub, only while Settings is the focused screen.
+  useFocusEffect(
+    useCallback(() => {
+      if (!category) return undefined;
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        openCategory(null);
+        return true;
+      });
+      return () => sub.remove();
+    }, [category, openCategory]),
+  );
 
   const openResult = useCallback(
     (result: SettingsSearchResult) => {
