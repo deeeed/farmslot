@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import DOMPurify from 'dompurify';
 
-import type { Run, RunDecision } from '@farmslot/protocol';
+import type { Run, RunDecision, SlotQueueWait } from '@farmslot/protocol';
 
 import { litText } from '../../testing/lit-text.js';
 
@@ -15,7 +15,6 @@ import {
   publicationGateWaitingTitle,
   renderRunGateSection,
   retainedEvidenceGate,
-  type RunDecisionRenderContext,
 } from './run-detail-decision-renderers.js';
 
 test('publication gate title names review issues instead of worker finished', () => {
@@ -273,13 +272,23 @@ test('a queued slot wait keeps the picker and its actions without asking for att
   const original = Reflect.get(DOMPurify, 'sanitize');
   Reflect.set(DOMPurify, 'sanitize', (html: string) => html);
   t.after(() => void Reflect.set(DOMPurify, 'sanitize', original));
-  const section = (status: Run['status'], queue?: object) =>
+  const section = (status: Run['status'], queue?: SlotQueueWait) =>
     litText(
       renderRunGateSection(
         {
           id: 'run-1',
+          familyId: 'family-1',
+          lane: 'production',
+          flowType: 'dev',
           status,
           project: 'proof',
+          ticketOrPr: 'TASK-1',
+          slotId: null,
+          branch: null,
+          taskFile: null,
+          createdAt: '2026-12-19T00:00:00Z',
+          updatedAt: '2026-12-19T00:00:00Z',
+          metrics: { nudgeCount: 0, runner: null, model: null },
           steps: [],
           decisions: [
             {
@@ -297,21 +306,52 @@ test('a queued slot wait keeps the picker and its actions without asking for att
                 project: 'proof',
                 reason: 'no_free_slots',
                 candidates: [
-                  { slotId: 'q-1', branch: 'main', status: 'busy', agent: 'working', machine: 'm' },
+                  {
+                    slotId: 'q-1',
+                    score: 0,
+                    branch: 'main',
+                    lifecycle: 'busy',
+                    machine: 'm',
+                    health: { ssh: 'OK', device: '-', devserver: '-', cdp: '-', fixtures: '-' },
+                  },
                 ],
                 queue,
               },
             },
           ],
-        } as unknown as Run,
+        },
         {
           allRuns: [],
           pendingDecisions: [],
           recipeRuns: [],
+          selectedRecipeRunId: '',
           selectedSlotId: null,
           pendingConfirm: null,
           decisionResolveError: null,
-        } as unknown as RunDecisionRenderContext,
+          bootstrapFailed: false,
+          directRunRefreshFailed: false,
+          actionsBlocked: false,
+          resetBranch: false,
+          branchNudgeShowPicker: false,
+          liveTimeoutPrStatus: null,
+          liveTimeoutPrStatusRefreshing: false,
+          liveTimeoutPrStatusFailed: false,
+          isLiveTimeoutAllGreen: () => false,
+          posture: { choice: null, status: 'idle' },
+          postureBlockedReason: null,
+          handoffSignalCheckBusy: false,
+          handoffSignalCheckError: null,
+          setSelectedSlot: () => undefined,
+          setResetBranch: () => undefined,
+          setBranchNudgeShowPicker: () => undefined,
+          confirmResolve: () => undefined,
+          selectPostureChoice: () => undefined,
+          resolveSlotPick: () => undefined,
+          resolveBranchNudgePick: () => undefined,
+          checkInteractiveHandoffSignal: () => undefined,
+          resumeStoppedWorker: () => undefined,
+          handleRecipeRunArtifacts: () => undefined,
+        },
       ),
     );
   const queued = section('slot-finding', { slots: [{ slotId: 'q-1' }], total: 1 });

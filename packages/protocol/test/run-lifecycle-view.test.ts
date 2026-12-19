@@ -480,9 +480,19 @@ test('a run waiting for a busy slot reads Queued; a picker that needs a person r
 });
 
 test('a run list row keeps the queue, so lists show Queued without the full run', () => {
-  const run = {
+  const run: Run = {
     id: 'run',
+    familyId: 'run',
+    lane: 'production',
+    flowType: 'dev',
     status: 'slot-finding',
+    project: 'proof',
+    ticketOrPr: 'TASK-1',
+    slotId: null,
+    branch: null,
+    taskFile: null,
+    createdAt: '2026-12-19T00:00:00Z',
+    updatedAt: '2026-12-19T00:00:00Z',
     steps: [],
     metrics: { nudgeCount: 0 },
     decisions: [
@@ -493,9 +503,15 @@ test('a run list row keeps the queue, so lists show Queued without the full run'
         description: '',
         actions: [],
         createdAt: '2026-12-19T00:00:00Z',
-        payload: { kind: 'slot_picker', queue: { slots: [{ slotId: 'q-1' }], total: 1 } },
+        payload: {
+          kind: 'slot_picker',
+          project: 'proof',
+          candidates: [],
+          reason: 'no_free_slots',
+          queue: { slots: [{ slotId: 'q-1' }], total: 1 },
+        },
       },
     ],
-  } as unknown as Run;
+  };
   assert.equal(runDisplayStatus(runListRow(run)), 'Queued');
 });

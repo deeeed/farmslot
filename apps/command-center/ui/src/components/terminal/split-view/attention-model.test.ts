@@ -5,6 +5,7 @@ import type {
   CopilotRuntimeSession,
   NativeSessionInfo,
   RunListRow,
+  SlotQueueWait,
   SlotStatus,
   TmuxWorkerSummary,
 } from '@farmslot/protocol';
@@ -487,20 +488,26 @@ test('summarizeSessionsAttention aggregates counts, deduplicates linked runs, an
 });
 
 test('a run queued for a busy slot is working, not needing input', () => {
-  const picker = {
+  const picker = (queue?: SlotQueueWait): RunListRow['decisions'][number] => ({
     id: 'd-queued',
     type: 'engine_no_suitable_slot',
     title: 'Waiting',
     description: '',
     actions: [],
     createdAt: new Date(BASE_NOW_MS - RUN_STALE_AFTER_MS - 120_000).toISOString(),
-    payload: { kind: 'slot_picker', queue: { slots: [{ slotId: 'q-1' }], total: 1 } },
-  };
+    payload: {
+      kind: 'slot_picker',
+      project: 'alpha-app',
+      candidates: [],
+      reason: 'no_free_slots',
+      queue,
+    },
+  });
   const queued = classifyRunAttention(
     makeRun('r-queued', {
       status: 'slot-finding',
-      decisions: [picker],
-    } as unknown as Partial<RunListRow>),
+      decisions: [picker({ slots: [{ slotId: 'q-1' }], total: 1 })],
+    }),
     { nowMs: BASE_NOW_MS },
   );
   assert.equal(queued.kind, 'working');
@@ -510,8 +517,8 @@ test('a run queued for a busy slot is working, not needing input', () => {
   const blocked = classifyRunAttention(
     makeRun('r-blocked', {
       status: 'blocked',
-      decisions: [{ ...picker, payload: { kind: 'slot_picker' } }],
-    } as unknown as Partial<RunListRow>),
+      decisions: [picker()],
+    }),
     { nowMs: BASE_NOW_MS },
   );
   assert.equal(blocked.kind, 'needs-input');

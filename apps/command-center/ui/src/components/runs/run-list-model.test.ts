@@ -1364,10 +1364,16 @@ test('run progress: a run queued for a busy slot names the slot and never goes s
           description: '',
           createdAt: '2026-05-14T00:10:00.000Z',
           actions: [{ id: 'pick', label: 'Use selected slot', style: 'primary' }],
-          payload: { kind: 'slot_picker', queue: { slots: [{ slotId: 'q-1' }], total: 1 } },
+          payload: {
+            kind: 'slot_picker',
+            project: 'project-a',
+            candidates: [],
+            reason: 'no_free_slots',
+            queue: { slots: [{ slotId: 'q-1' }], total: 1 },
+          },
         },
       ],
-    } as unknown as Partial<Run>),
+    }),
     Date.parse('2026-05-14T05:00:00.000Z'),
   );
   assert.equal(queued.kind, 'step');

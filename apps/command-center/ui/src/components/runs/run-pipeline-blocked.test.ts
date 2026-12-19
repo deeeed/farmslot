@@ -6,6 +6,7 @@ import {
   type Run,
   type RunStep,
   runStepDisplayStatus,
+  type SlotQueueWait,
 } from '@farmslot/protocol';
 
 import { colors } from '../../styles/theme-tokens.js';
@@ -240,8 +241,8 @@ test('a review with no recorded verdict or error has no red failure glyph', () =
 });
 
 test('a queued slot wait puts no decision marker on the pipeline; a blocked one does', () => {
-  const markers = (queue?: object) => {
-    const run = {
+  const markers = (queue?: SlotQueueWait) => {
+    const run: Run = {
       ...blockedRun,
       decisions: [
         {
@@ -251,10 +252,16 @@ test('a queued slot wait puts no decision marker on the pipeline; a blocked one 
           description: '',
           actions: [],
           createdAt: '2026-12-19T00:00:00Z',
-          payload: { kind: 'slot_picker', queue },
+          payload: {
+            kind: 'slot_picker',
+            project: 'proof',
+            candidates: [],
+            reason: 'no_free_slots',
+            queue,
+          },
         },
       ],
-    } as unknown as Run;
+    };
     const nodes = new Map(computeLayout(run).nodes.map((node) => [node.id, node]));
     return litText(renderPipelineDecisions(run, nodes));
   };

@@ -8,6 +8,7 @@ import type {
   FeatureFlagsMap,
   NativeSessionInfo,
   RunListRow,
+  SlotQueueWait,
 } from '@farmslot/protocol';
 
 import { colors, selectedItemDeclarations } from '../../styles/theme-tokens.js';
@@ -470,16 +471,30 @@ test('pinned session shows a child-lane badge with attention and expands to its 
 });
 
 test('a pinned run waiting for a busy slot reads Queued without an attention cue', () => {
-  const pinned = (status: string, queue?: object) =>
+  const pinned = (status: RunListRow['status'], queue?: SlotQueueWait) =>
     resolvePinnedSlotShortcutView(
       {
-        ...navHost('fleet', null),
+        fleetSlots: [],
         tmuxWorkers: [],
+        route: 'fleet',
+        slotParam: '',
+        terminalRunParam: '',
+        runParam: '',
         runs: [
           {
             id: 'run-1',
+            familyId: 'family-1',
+            lane: 'production',
+            flowType: 'dev',
             status,
+            project: 'proof',
             ticketOrPr: 'TASK-1',
+            slotId: null,
+            branch: null,
+            taskFile: null,
+            createdAt: now,
+            updatedAt: now,
+            metrics: { nudgeCount: 0, runner: null, model: null },
             steps: [],
             decisions: [
               {
@@ -489,12 +504,18 @@ test('a pinned run waiting for a busy slot reads Queued without an attention cue
                 description: '',
                 actions: [],
                 createdAt: now,
-                payload: { kind: 'slot_picker', queue },
+                payload: {
+                  kind: 'slot_picker',
+                  project: 'proof',
+                  candidates: [],
+                  reason: 'no_free_slots',
+                  queue,
+                },
               },
             ],
           },
         ],
-      } as unknown as Parameters<typeof resolvePinnedSlotShortcutView>[0],
+      },
       { runId: 'run-1', createdAt: now, updatedAt: now } as PinnedRunPreference,
     );
   const queued = pinned('slot-finding', { slots: [{ slotId: 'q-1' }], total: 1 });

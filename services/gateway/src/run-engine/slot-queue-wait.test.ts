@@ -14,6 +14,7 @@ const project = 'queue-proof';
 const checkout = fileURLToPath(new URL('../../../../', import.meta.url));
 Object.assign(process.env, {
   FARMSLOT_ROOT: root,
+  FARMSLOT_TEST_STATUS_FILE: path.join(root, 'status.json'),
   FARMSLOT_POOL_DIR: path.join(root, 'pool'),
   FARMSLOT_PROJECTS_DIR: path.join(root, 'projects'),
   FARMSLOT_RUNS_DIR: path.join(root, 'runs'),
