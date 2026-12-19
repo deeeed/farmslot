@@ -11,6 +11,7 @@ import {
   runEvidenceView,
   type RunEvidenceViewRun,
 } from '@farmslot/adapter-sdk/evidence';
+import type { RunEvidenceHistoryEntry } from '@farmslot/evidence-viewer';
 import {
   type AcceptanceCriterionRef,
   isRecipeFlowUpdate,
@@ -29,15 +30,6 @@ import { shellQuoteArg } from './parse-args.js';
 
 /** The runner writes these two first and summary.json last. */
 const RUN_MARKERS = ['recipe-invocation.json', 'recipe.json', 'summary.json'] as const;
-
-export interface RunEvidenceHistoryEntry {
-  id: string;
-  title?: string;
-  status: RunEvidenceViewRun['status'];
-  startedAt?: string;
-  /** Newest write in the folder, ISO time. */
-  updatedAt: string;
-}
 
 /**
  * A file the run has not written yet reads as undefined. One it wrote that cannot be read or
