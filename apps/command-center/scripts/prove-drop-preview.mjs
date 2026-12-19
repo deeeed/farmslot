@@ -247,7 +247,11 @@ const SANDBOX = 'allow-scripts allow-popups allow-popups-to-escape-sandbox';
 /** A fresh page at `url`: a hash change alone would keep whatever the view had open. */
 async function load(page, url) {
   await page.session.call('Page.navigate', { url });
+  let loaded = false;
+  const unsubscribe = page.session.on('Page.loadEventFired', () => (loaded = true));
   await page.session.call('Page.reload');
+  await until(() => loaded, 'page load', 60_000);
+  unsubscribe();
 }
 
 /** Chat link -> panel -> full page -> follow a link inside the drop -> Back -> Close. */
@@ -397,6 +401,12 @@ async function main() {
     }).then((server) => server.listen()),
     startGateway(),
   ]);
+  // A closing page can reset its proxied gateway socket; unhandled, that would skip the cleanup.
+  vite.httpServer.on('connection', (socket) =>
+    socket.on('error', (error) => {
+      if (error.code !== 'ECONNRESET' && error.code !== 'EPIPE') throw error;
+    }),
+  );
   log('gateway and UI up');
   let client;
   let tab;
@@ -414,7 +424,7 @@ async function main() {
         })
         .catch((error) => {
           // A busy machine can miss the host's start window; nothing was created, so ask again.
-          if (error.code === 'NATIVE_HOST_UNAVAILABLE') return null;
+          if (/^NATIVE_(HOST|SOURCE)_UNAVAILABLE$/.test(error.code)) return null;
           throw error;
         });
     const { session } = await until(create, 'native host', 60_000);
