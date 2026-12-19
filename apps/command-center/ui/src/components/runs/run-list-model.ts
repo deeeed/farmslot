@@ -17,7 +17,9 @@ import {
   isArchivableRun,
   isSettledBlockedRun,
   normalizeRunTags,
+  runSlotQueueWait,
   selectRunList,
+  slotQueueWaitLabel,
   TERMINAL_RUN_STATUSES,
 } from '@farmslot/protocol';
 import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
@@ -31,7 +33,6 @@ import type { RunLaneFilter, SortOption, StatusFilter, TabFilter } from './run-l
 import { familyLearningTimeAgo } from './run-time-ago.js';
 import { formatElapsed } from './run-utils.js';
 
-export { activeRunsForGlobalFilters } from './active-runs-filter.js';
 export { isArchivableRun };
 
 export const TERMINAL_STATUSES = new Set<RunStatus>(TERMINAL_RUN_STATUSES);
@@ -96,6 +97,11 @@ export function showsRunProgress(run: Pick<Run, 'status'>): boolean {
   return !TERMINAL_STATUSES.has(run.status);
 }
 
+function pendingDecisionText({ title, actions }: ProgressRun['decisions'][number]): string {
+  const action = actions.find((item) => item.style === 'primary') ?? actions[0];
+  return action ? `${title} → ${action.label}` : title;
+}
+
 /** Whether an active run is moving, waiting on the operator, or stale. */
 export function runProgressSummary(
   run: ProgressRun,
@@ -127,15 +133,15 @@ export function runProgressSummary(
     kind,
     text,
   });
+  const queue = runSlotQueueWait(run);
+  // A queued run moves when a slot frees, so it is neither a gate nor stale.
+  if (queue) return summary('step', slotQueueWaitLabel(queue));
   const pending = run.decisions.find((decision) => !decision.resolvedAt);
   // A blocked run's reason heads its detail; the list names what the run waits on.
   const activity = run.status === 'blocked' ? undefined : deriveRunLifecycleView(run).activityLabel;
   if ((run.waitingForOperator || run.status === 'needs-decision') && activity)
     return summary('gate', activity);
-  if (pending) {
-    const action = pending.actions.find((item) => item.style === 'primary') ?? pending.actions[0];
-    return summary('gate', action ? `${pending.title} → ${action.label}` : pending.title);
-  }
+  if (pending) return summary('gate', pendingDecisionText(pending));
   // A finished interactive worker, or a pause, waits on the operator without a decision.
   if (step?.outputs?.awaitingOperator === true)
     return summary('gate', step.detail ?? 'Waiting for operator action');
@@ -232,6 +238,29 @@ export function countRunListProjections(
   };
 }
 
+/**
+ * The `Showing X of Y` counts. Failed prepares still folded behind a newer retry are in neither
+ * number; a family whose failures are unfolded, like Manage mode, counts them again.
+ */
+export function shownRunCounts(
+  projections: readonly RunListProjection[] | undefined,
+  input: FilterRunListInput,
+  view: FilteredRunListView,
+  unfoldedFamilies: ReadonlySet<string> = new Set(),
+): { total: number; filtered: number } {
+  const folded = new Set<string>();
+  let unfolded = 0;
+  for (const [family, collapsed] of view.collapsedByFamily) {
+    if (unfoldedFamilies.has(family)) unfolded += collapsed.length;
+    else for (const run of collapsed) folded.add(run.id);
+  }
+  const listed = (run: { id: string }) => !folded.has(run.id);
+  // With version lists, every live run's projection counts, even while some rows are not held.
+  return projections
+    ? countRunListProjections(projections.filter(listed), input)
+    : { total: input.runs.filter(listed).length, filtered: view.visible.length + unfolded };
+}
+
 /** The run list's observation, on its host for proofs and the reconnect baseline to read. */
 export function runListObservationAttributes(observation: ResourceQueryState<RunListResult>): {
   'data-runs-status': string;
@@ -306,6 +335,25 @@ export function partitionFilteredRunList(input: FilterRunListInput): FilteredRun
 
 export function filterRunList(input: FilterRunListInput): readonly RunListRow[] {
   return partitionFilteredRunList(input).visible;
+}
+
+/**
+ * The `Active (N)` tab count: the cards that tab shows before its local filters. Manage mode lists
+ * collapsed runs, so it counts them; one revealed by selecting or expanding it stays uncounted.
+ */
+export function activeTabCount(input: FilterRunListInput): number {
+  return filterRunList({
+    ...input,
+    tab: 'active',
+    statusFilter: 'all',
+    flowFilter: '',
+    laneFilter: '',
+    familyFilter: '',
+    tagFilter: '',
+    searchQuery: '',
+    sortBy: 'newest',
+    selectedRunId: undefined,
+  }).length;
 }
 
 export function shouldShowRunFamilyGroups(

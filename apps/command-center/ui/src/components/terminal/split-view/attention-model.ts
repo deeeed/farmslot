@@ -10,8 +10,11 @@ import type {
 } from '@farmslot/protocol';
 import {
   ACTIVE_RUN_STATUSES,
+  decisionNeedsOperator,
   deriveNativeSessionLiveness,
   hasUnsettledRunExecution,
+  QUEUED_FOR_SLOT_LABEL,
+  runSlotQueueWait,
   tmuxWorkerRefsMatch,
 } from '@farmslot/protocol';
 
@@ -20,7 +23,8 @@ import type { NativeSessionPaneRef, TerminalPane } from '../split-view-model.js'
 
 export type SessionAttentionKind = 'needs-input' | 'stalled' | 'working' | 'idle';
 
-export type SessionAttentionFilter = 'all' | 'attention' | 'needs-input' | 'stalled';
+/** `active` is everything doing or needing something; `attention` is the part that needs a person. */
+export type SessionAttentionFilter = 'all' | 'attention' | 'active' | SessionAttentionKind;
 
 export interface SessionAttentionStatus {
   kind: SessionAttentionKind;
@@ -50,6 +54,9 @@ export interface SessionsAttentionSummary {
   needsInputCount: number;
   stalledCount: number;
   runningCount: number;
+  idleCount: number;
+  /** Needs input, stalled and running together. */
+  activeCount: number;
   attentionCount: number;
   untiledAlerts: SessionAlertItem[];
 }
@@ -92,6 +99,7 @@ export function matchesAttentionFilter(
 ): boolean {
   if (filter === 'all') return true;
   if (filter === 'attention') return kind === 'needs-input' || kind === 'stalled';
+  if (filter === 'active') return kind !== 'idle';
   return kind === filter;
 }
 
@@ -218,7 +226,7 @@ export function classifyRunAttention(
 ): SessionAttentionStatus {
   if (!run) return { kind: 'idle', label: 'Idle' };
 
-  const pendingDecision = (run.decisions ?? []).find((decision) => !decision.resolvedAt);
+  const pendingDecision = (run.decisions ?? []).find(decisionNeedsOperator);
   if (pendingDecision) {
     return {
       kind: 'needs-input',
@@ -282,7 +290,7 @@ export function classifyRunAttention(
   if (ACTIVE_RUN_STATUS_SET.has(run.status)) {
     return {
       kind: 'working',
-      label: run.status,
+      label: runSlotQueueWait(run) ? QUEUED_FOR_SLOT_LABEL : run.status,
       detail: progress?.text || `${run.ticketOrPr} · ${run.status}`,
     };
   }

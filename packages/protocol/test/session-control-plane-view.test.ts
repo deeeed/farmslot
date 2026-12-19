@@ -3,13 +3,17 @@ import test from 'node:test';
 
 import {
   buildSessionControlPlaneView,
+  type DropItem,
+  dropKindBadge,
   normalizeNativeSessionSearchParams,
   parseNativeSessionSearchQuery,
   parseSessionWorkLinkInput,
+  resolveSessionWorkLinkDrops,
   SESSION_GROUP_FIELD,
   SESSION_SEARCH_FIELD,
   type SessionControlPlaneSession,
   type SessionTreeNode,
+  sessionWorkLinkChipLabels,
   sessionWorkLinkItems,
 } from '../src/index.js';
 import {
@@ -290,5 +294,66 @@ test('work-link input and items are one model for every client', () => {
       ['run', 'run run-1', false, null, '{"runIds":["run-1"]}'],
       ['drop', 'drop drop-1', false, null, '{"dropIds":["drop-1"]}'],
     ],
+  );
+});
+
+const NO_LINKS = { prs: [], tickets: [], runIds: [], dropIds: [] };
+const hex = (n: number) => n.toString(16).padStart(8, '0') + 'ffffffff';
+
+test('card chips fold every drop into one count chip and keep other links', () => {
+  assert.deepEqual(sessionWorkLinkChipLabels(undefined), []);
+  assert.deepEqual(sessionWorkLinkChipLabels({ ...NO_LINKS, runIds: ['run-1'] }), ['run run-1']);
+  assert.deepEqual(sessionWorkLinkChipLabels({ ...NO_LINKS, dropIds: [hex(1)] }), ['1 drop']);
+  const many = Array.from({ length: 28 }, (_, i) => hex(i));
+  assert.deepEqual(
+    sessionWorkLinkChipLabels({
+      ...NO_LINKS,
+      tickets: [{ tracker: 'jira', key: 'ABC-1', source: 'manual', attachedAt: AT }],
+      dropIds: many,
+    }),
+    ['28 drops', 'ABC-1'],
+  );
+});
+
+test('drop rows resolve label, kind badge and age, falling back to slug then short id', () => {
+  const base = { principalId: 'p', text: '', createdAt: '2026-12-18T00:00:00.000Z' };
+  const drops: DropItem[] = [
+    {
+      ...base,
+      id: hex(1),
+      kind: 'artifact',
+      label: ' Farm board ',
+      updatedAt: '2026-12-18T09:00:00.000Z',
+      artifact: { contentType: 'text/html', byteLength: 1, sha256: 'x', path: '/p' },
+    },
+    { ...base, id: hex(2), kind: 'link', slug: 'pr-body' },
+    { ...base, id: hex(3), kind: 'text', slug: 'by-slug', label: 'Linked by slug' },
+  ];
+  const items = sessionWorkLinkItems({
+    ...NO_LINKS,
+    runIds: ['run-1'],
+    dropIds: [hex(1), hex(2), 'by-slug', hex(9)],
+  });
+  const now = Date.parse('2026-12-18T12:00:00.000Z');
+  const rows = resolveSessionWorkLinkDrops(items, drops, now);
+  assert.deepEqual(
+    rows.map((row) => [row.kind, row.id, row.label, row.badge ?? null, row.age ?? null]),
+    [
+      ['run', 'run-1', 'run run-1', null, null],
+      ['drop', hex(1), 'Farm board', 'HTML', '3h ago'],
+      ['drop', hex(2), 'pr-body', 'LINK', '12h ago'],
+      ['drop', 'by-slug', 'Linked by slug', 'TEXT', '12h ago'],
+      ['drop', hex(9), `drop ${hex(9).slice(0, 8)}`, null, null],
+    ],
+  );
+  // Removal still targets the linked id, whatever label the row shows.
+  assert.deepEqual(rows[1]?.remove, { dropIds: [hex(1)] });
+  assert.deepEqual(resolveSessionWorkLinkDrops(items, undefined, now), items);
+  assert.equal(
+    dropKindBadge({
+      kind: 'artifact',
+      artifact: { contentType: 'image/png', byteLength: 1, sha256: 'x', path: '/p' },
+    }),
+    'IMG',
   );
 });

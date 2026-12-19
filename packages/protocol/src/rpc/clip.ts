@@ -182,6 +182,15 @@ export function dropArtifactShortBadge(contentType: string): 'HTML' | 'SVG' | 'M
   }
 }
 
+export type DropKindBadge = ReturnType<typeof dropArtifactShortBadge> | 'LINK' | 'TEXT';
+
+/** Badge shown beside a drop: its artifact type, else `LINK` or `TEXT`. */
+export function dropKindBadge(drop: Pick<DropItem, 'kind' | 'artifact'>): DropKindBadge {
+  if (drop.kind === 'artifact' && drop.artifact)
+    return dropArtifactShortBadge(drop.artifact.contentType);
+  return drop.kind === 'link' ? 'LINK' : 'TEXT';
+}
+
 /** Gateway-relative browser viewer route for a drop artifact (`/drops/<slug-or-id>`). */
 export function dropViewerPath(drop: Pick<DropItem, 'id' | 'slug'>): string {
   return `/drops/${encodeURIComponent(drop.slug ?? drop.id)}`;

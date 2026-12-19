@@ -9,6 +9,7 @@ import {
 
 import { getState } from '../../../state.js';
 import { colors, fonts, radii, shadows, spacing } from '../../../styles/theme-tokens.js';
+import { discardDraftAttachments, draftAttachmentsKey } from '../native-draft-attachments-store.js';
 import type { NativeSessionApi } from '../native-workspace.js';
 
 import { runSessionAction } from './native-session-view-action-effects.js';
@@ -22,6 +23,8 @@ export interface ManualSlotClosePromptState {
   dirtyDetail?: string;
   busy: boolean;
   error: string;
+  /** The closing session's unsent attachments; the view may show another one by the time it closes. */
+  draftKey?: string;
 }
 
 /** Narrow structural host surface required by the manual-slot close helpers. */
@@ -76,6 +79,7 @@ async function closeLinkedNativeSession(
       sessionId: prompt.sessionId,
       executionNodeId: prompt.executionNodeId,
     });
+    if (prompt.draftKey) discardDraftAttachments(prompt.draftKey);
   } finally {
     host.busy = false;
     host.schedule(0);
@@ -114,6 +118,9 @@ export async function requestCloseNativeSession(host: ManualSlotCloseHost): Prom
     sessionClosed: false,
     busy: false,
     error: '',
+    ...('sessionKey' in host
+      ? { draftKey: draftAttachmentsKey(host as NativeSessionViewState, false) }
+      : {}),
   };
 }
 

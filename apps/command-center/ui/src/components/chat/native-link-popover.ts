@@ -2,11 +2,13 @@
 import { html, nothing } from 'lit';
 
 import {
+  type DropItem,
   Methods,
   type NativeSessionLinksUpdateParams,
   type NativeSessionLinksUpdateResult,
   type NativeSessionWorkLinks,
   type NativeSessionWorkLinksRemoval,
+  resolveSessionWorkLinkDrops,
   SESSION_WORK_LINK_HINT,
 } from '@farmslot/protocol';
 
@@ -27,6 +29,8 @@ export function updateSessionLinks(
 
 export interface LinkPopoverContext {
   links: NativeSessionWorkLinks | undefined;
+  /** Listed drops; linked drop ids resolve against them for label, kind and age. */
+  drops?: readonly DropItem[];
   draft: string;
   busy: boolean;
   error: string;
@@ -37,7 +41,7 @@ export interface LinkPopoverContext {
 }
 
 export function renderLinkPopover(ctx: LinkPopoverContext) {
-  const items = linkedWorkItems(ctx.links);
+  const items = resolveSessionWorkLinkDrops(linkedWorkItems(ctx.links), ctx.drops);
   return html`<div
     class="link-popover"
     role="dialog"
@@ -74,7 +78,18 @@ export function renderLinkPopover(ctx: LinkPopoverContext) {
       ${items.map(
         (item) =>
           html`<li data-link-kind=${item.kind} data-link-id=${item.id}>
-            <span>${item.label}</span>
+            ${item.href
+              ? html`<a
+                  href=${item.href}
+                  target=${item.href.startsWith('https:') ? '_blank' : nothing}
+                  rel=${item.href.startsWith('https:') ? 'noopener noreferrer' : nothing}
+                  title=${item.label}
+                  data-testid="native-link-open"
+                  >${item.label}</a
+                >`
+              : html`<span>${item.label}</span>`}
+            ${item.badge ? html`<span class="link-meta">${item.badge}</span>` : nothing}
+            ${item.age ? html`<span class="link-meta">${item.age}</span>` : nothing}
             ${item.auto ? html`<span>auto</span>` : nothing}
             <button
               type="button"

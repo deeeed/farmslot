@@ -89,10 +89,6 @@ export function useRunsListData({
       }),
     [listFilters, listRuns, listSlotMachines],
   );
-  const activeRuns = useMemo(
-    () => selectRunList(filteredRuns, { scope: 'active' }),
-    [filteredRuns],
-  );
   const hasSearchQuery = listSearchQuery.trim().length > 0;
   const scopedVisibleRuns = useMemo(
     () =>
@@ -118,21 +114,13 @@ export function useRunsListData({
   const scopeSummary = useMemo(
     () =>
       formatRunsScopeSummary({
-        activeCount: activeRuns.length,
-        totalCount: filteredRuns.length,
+        runs: filteredRuns,
         hasFilters,
         hasSearchQuery,
         runFilterCount,
         shownCount: visibleRuns.length,
       }),
-    [
-      activeRuns.length,
-      filteredRuns.length,
-      hasFilters,
-      hasSearchQuery,
-      runFilterCount,
-      visibleRuns.length,
-    ],
+    [filteredRuns, hasFilters, hasSearchQuery, runFilterCount, visibleRuns.length],
   );
 
   return {

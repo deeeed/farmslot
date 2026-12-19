@@ -15,6 +15,11 @@ import {
   nextNativeDisplayMode,
   writeNativeDisplayMode,
 } from '../native-display-mode.js';
+import {
+  draftAttachmentsKey,
+  keepSentPreviews,
+  releaseDraftAttachments,
+} from '../native-draft-attachments-store.js';
 import type { NativeSessionSteerChip } from '../native-session-steer-model.js';
 import {
   dispatchSlashCommand,
@@ -258,12 +263,12 @@ export async function sendNativeMessage(
     });
     return;
   }
+  const revision = host.revision;
   const uploadedRefs: NativeChatAttachmentRef[] = [];
   for (const item of currentAttachments) {
-    const ref =
-      item.status === 'uploaded' && item.ref
-        ? item.ref
-        : await uploadDraftAttachment(host, item.attachmentId);
+    const ref = await uploadDraftAttachment(host, item.attachmentId);
+    // The view moved to another conversation while uploading; the draft stays with this one.
+    if (revision !== host.revision) return;
     if (!ref) {
       host.error = `Attachment "${item.filename}" failed to upload. Retry or remove it before sending.`;
       return;
@@ -285,12 +290,10 @@ export async function sendNativeMessage(
       'Browser storage is unavailable. Enable storage to preserve delivery receipts across refresh.';
     return;
   }
-  for (const item of currentAttachments) {
-    if (item.previewUrl) {
-      (host.sentAttachmentPreviews ??= new Map()).set(item.attachmentId, item.previewUrl);
-    }
+  if (hasAttachments) {
+    keepSentPreviews(host, currentAttachments);
+    releaseDraftAttachments(draftAttachmentsKey(host, false), currentAttachments);
   }
-  host.draftAttachments = [];
   host.localCommand = command;
   host.draft = '';
   safeLsRemove(host.sessionKey(`draft:${command.sessionId}`));
@@ -303,8 +306,11 @@ export async function deliverLocalCommand(
   command: LocalCommand,
   delivery?: 'steer',
 ): Promise<NativeSessionSendResult | undefined> {
-  host.error = '';
   const revision = host.revision;
+  // A first message can finish uploading after the reader opened another conversation.
+  const shown =
+    host.selectedId === command.sessionId && host.selectedNodeId === command.executionNodeId;
+  if (shown) host.error = '';
   try {
     return await host.api.request<NativeSessionSendResult>(Methods.NATIVE_SESSION_SEND, {
       sessionId: command.sessionId,
@@ -318,7 +324,7 @@ export async function deliverLocalCommand(
       ...(host.worker ? { worker: host.workerControl } : {}),
     });
   } catch (error) {
-    if (revision === host.revision) {
+    if (shown && revision === host.revision) {
       host.error = `${(error as Error).message}. Delivery is unconfirmed; this message will not be resent.`;
     }
     return undefined;

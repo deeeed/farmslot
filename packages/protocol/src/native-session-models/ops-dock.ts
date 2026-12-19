@@ -1,4 +1,5 @@
 import type { RunStatus, RunStep } from '../contracts/runs.js';
+import { QUEUED_FOR_SLOT_LABEL, runSlotQueueWait } from '../contracts/slot-queue-wait.js';
 import type { RunListRow } from '../runs/list-row.js';
 
 export const MAX_OPS_DOCK_RUNS = 5;
@@ -17,6 +18,8 @@ export interface OpsDockActiveRunSummary {
   project: string;
   ticketOrPr: string;
   status: RunStatus;
+  /** The badge text: the status, or `Queued` while the run waits for a busy slot. */
+  statusLabel: string;
   needsAttention: boolean;
   slotId: string | null;
   activeStep?: string;
@@ -96,6 +99,7 @@ export function selectOpsDockActiveRuns(
       project: run.project,
       ticketOrPr: run.ticketOrPr,
       status: run.status,
+      statusLabel: runSlotQueueWait(run) ? QUEUED_FOR_SLOT_LABEL : run.status,
       needsAttention: isOpsDockAttentionRunStatus(run.status),
       slotId: run.slotId,
       ...(activeStep ? { activeStep } : {}),
