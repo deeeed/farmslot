@@ -1,7 +1,13 @@
 import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
 
-import type { MachineHealth } from '@farmslot/protocol';
+import {
+  formatDiskBytes,
+  machineDiskAlertText,
+  type MachineDiskStatus,
+  machineDiskStatus,
+  type MachineHealth,
+} from '@farmslot/protocol';
 
 import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
 
@@ -21,6 +27,7 @@ export class MachineHealthBar extends LitElement {
     }
     .bar {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: ${unsafeCSS(spacing.md)};
       font-family: ${unsafeCSS(fonts.mono)};
@@ -70,6 +77,17 @@ export class MachineHealthBar extends LitElement {
       color: ${unsafeCSS(colors.statusWarn)};
       background: ${unsafeCSS(colors.statusWarn)}18;
     }
+    .disk-free {
+      white-space: nowrap;
+    }
+    .disk-badge {
+      font-size: 9px;
+      font-weight: 600;
+      padding: 1px 5px;
+      border-radius: 3px;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
     .offline {
       color: ${unsafeCSS(colors.textMuted)};
       font-style: italic;
@@ -90,11 +108,14 @@ export class MachineHealthBar extends LitElement {
 
     const s = h.system;
     const hc = HEADROOM_COLORS[h.headroom] ?? colors.textMuted;
+    const disk = machineDiskStatus(h);
+    const diskPct = disk?.usedPercent ?? s.diskPercent;
 
     return html`
       <div class="bar">
         ${this.renderMeter('CPU', s.cpuPercent, hc)} ${this.renderMeter('MEM', s.memoryPercent, hc)}
-        ${this.renderMeter('DSK', s.diskPercent, this.diskColor(s.diskPercent))}
+        ${this.renderMeter('DSK', diskPct, this.diskColor(diskPct, disk))}
+        ${disk ? this.renderDiskFree(h, disk) : nothing}
         <span class="headroom-badge" style="color:${hc}; background:${hc}18;">${h.headroom}</span>
         ${s.thermalPressure && s.thermalPressure !== 'nominal'
           ? html`<span class="thermal-badge">${s.thermalPressure}</span>`
@@ -103,7 +124,26 @@ export class MachineHealthBar extends LitElement {
     `;
   }
 
-  private diskColor(pct: number): string {
+  private renderDiskFree(h: MachineHealth, disk: MachineDiskStatus) {
+    const title = `${formatDiskBytes(disk.freeBytes)} free of ${formatDiskBytes(disk.totalBytes)}${disk.path ? ` on ${disk.path}` : ''}`;
+    if (disk.level === 'ok')
+      return html`<span class="disk-free" data-testid="disk-free" title=${title}
+        >${formatDiskBytes(disk.freeBytes)} free</span
+      >`;
+    const color = this.diskColor(0, disk);
+    return html`<span
+      class="disk-badge"
+      data-testid="disk-alert"
+      data-level=${disk.level}
+      style="color:${color}; background:${color}18;"
+      title=${machineDiskAlertText(h) ?? title}
+      >${disk.level === 'critical' ? 'disk critical' : 'disk low'}
+      ${formatDiskBytes(disk.freeBytes)}</span
+    >`;
+  }
+
+  private diskColor(pct: number, disk?: MachineDiskStatus | null): string {
+    if (disk) return HEADROOM_COLORS[{ ok: 'green', warn: 'yellow', critical: 'red' }[disk.level]];
     if (pct > 90) return '#ff4444';
     if (pct >= 80) return '#ffcc00';
     return '#00ff88';

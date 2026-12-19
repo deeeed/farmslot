@@ -35,6 +35,10 @@ export function reattachHostLoad(
         memoryPercent: mh.system.memoryPercent,
         diskPercent: mh.system.diskPercent,
         headroom: mh.headroom,
+        ...(mh.system.diskFreeBytes !== undefined
+          ? { diskFreeBytes: mh.system.diskFreeBytes }
+          : {}),
+        ...(mh.diskFloorBytes ? { diskFloorBytes: mh.diskFloorBytes } : {}),
       },
     };
   });
