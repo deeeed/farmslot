@@ -38,7 +38,10 @@ const { collectLocalMetrics, startLocalCollection, stopLocalCollection } =
 test('failed host probes fall back to documented defaults without blocking', async () => {
   calls.length = 0;
   const metrics = await collectLocalMetrics();
-  assert.equal(metrics.diskPercent, 0);
+  // Disk is a statfs read, not a probe: a failing exec leaves it intact.
+  assert.ok(!calls.some((argv) => argv[0] === 'df'), 'disk never shells out to df');
+  assert.ok((metrics.diskFreeBytes ?? 0) > 0 && (metrics.diskTotalBytes ?? 0) > 0);
+  assert.ok(metrics.diskPercent > 0 && metrics.diskPercent <= 100);
   if (process.platform === 'darwin') assert.equal(metrics.thermalPressure, undefined);
   const expected = Math.round(((os.totalmem() - os.freemem()) / os.totalmem()) * 100);
   assert.ok(Math.abs(metrics.memoryPercent - expected) <= 2, 'memory falls back to os.freemem');

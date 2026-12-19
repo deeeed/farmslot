@@ -81,7 +81,7 @@ test('find-slot refuses a pinned or fully low-disk run with an infra reason befo
     assert.doesNotThrow(() => assertDispatchDiskRoom(slots, 'roomy-1'));
     assert.doesNotThrow(() => assertDispatchDiskRoom(slots, undefined));
     assert.throws(
-      () => assertRunDiskRoom({ project: 'demo', allowedSlots: ['full-1'] }, slots),
+      () => assertRunDiskRoom({ project: 'demo', slotId: null, allowedSlots: ['full-1'] }, slots),
       /every candidate node is under the dispatch disk floor/,
     );
     assert.throws(
