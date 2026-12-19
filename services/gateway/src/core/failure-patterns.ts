@@ -17,7 +17,7 @@ const PATTERNS: FailurePattern[] = [
     id: 'dispatch-disk-floor',
     category: 'infra',
     confidence: 'high',
-    re: /dispatch disk floor/i,
+    re: /Dispatch refused \(infra\):.*dispatch disk floor/,
   },
   {
     id: 'devserver-crashed',

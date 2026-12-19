@@ -2,6 +2,8 @@
 // renders, and one gateway warning each time a node's disk alert level rises.
 import {
   DISK_GB,
+  type DiskAlertLevel,
+  diskAlertLevel,
   DISPATCH_DISK_FLOOR_DEFAULT_GB,
   machineDiskAlertText,
   machineDiskStatus,
@@ -29,15 +31,28 @@ export function dispatchDiskFloorBytes(
 }
 
 const LEVEL_RANK = { ok: 0, warn: 1, critical: 2 } as const;
+/** Free space a node must regain above a threshold before its alert level drops again. */
+const DISK_ALERT_HYSTERESIS_BYTES = 5 * DISK_GB;
+/** Last alerted level per machine; survives offline flaps so a reconnect does not re-alert. */
+const alertedLevels = new Map<string, DiskAlertLevel>();
 
-/** Stamp the dispatch floor and warn when `next` crosses into a worse disk alert level. */
-export function applyDiskAlert(next: MachineHealth, previous: MachineHealth | undefined): void {
+/**
+ * Stamp the dispatch floor and warn once each time `next` rises into a worse disk alert level.
+ * The level only drops back once free space clears its threshold by the hysteresis margin.
+ */
+export function applyDiskAlert(next: MachineHealth): void {
   const floor = dispatchDiskFloorBytes();
   if (floor > 0) next.diskFloorBytes = floor;
   const disk = machineDiskStatus(next);
   if (!disk) return;
-  const before = machineDiskStatus(previous)?.level ?? 'ok';
-  if (LEVEL_RANK[disk.level] <= LEVEL_RANK[before]) return;
+  const alerted = alertedLevels.get(next.machine) ?? 'ok';
+  if (LEVEL_RANK[disk.level] < LEVEL_RANK[alerted]) {
+    const settled = diskAlertLevel(Math.max(0, disk.freeBytes - DISK_ALERT_HYSTERESIS_BYTES));
+    if (LEVEL_RANK[settled] < LEVEL_RANK[alerted]) alertedLevels.set(next.machine, settled);
+    return;
+  }
+  if (LEVEL_RANK[disk.level] === LEVEL_RANK[alerted]) return;
+  alertedLevels.set(next.machine, disk.level);
   reportGatewayWarning(
     'node.disk-space',
     `Node ${next.machine} ${machineDiskAlertText(next)}${disk.path ? ` on ${disk.path}` : ''}`,

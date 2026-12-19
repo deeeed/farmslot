@@ -5,6 +5,7 @@ import test from 'node:test';
 
 import type { NodeMetricsSample, SlotStatus } from '@farmslot/protocol';
 
+import { getRecentEvents } from '../chat/copilot-observer.js';
 import { classifyFailureText } from '../core/failure-patterns.js';
 import { dispatchDiskFloorBytes } from '../fleet/node-disk.js';
 import {
@@ -42,8 +43,14 @@ function sample(freeGb: number | undefined): NodeMetricsSample {
   };
 }
 
-const slot = (id: string, machine: string, project = 'demo') =>
-  ({ slot: id, machine, project }) satisfies Pick<SlotStatus, 'slot' | 'machine' | 'project'>;
+const slot = (id: string, machine: string, enabled = true) =>
+  ({
+    slot: id,
+    machine,
+    project: 'demo',
+    enabled,
+    lifecycle: enabled ? 'ready' : 'disabled',
+  }) satisfies Pick<SlotStatus, 'slot' | 'machine' | 'project' | 'enabled' | 'lifecycle'>;
 
 test('the floor defaults to 50 GB, follows FARMSLOT_DISPATCH_DISK_FLOOR_GB and is off in tests', () => {
   assert.equal(dispatchDiskFloorBytes({}, gateway), 50 * GB);
@@ -88,6 +95,15 @@ test('find-slot refuses a pinned or fully low-disk run with an infra reason befo
       () => assertDispatchDiskRoom([slot('full-1', 'disk-full')], undefined),
       DispatchDiskFloorError,
     );
+    // A roomy node whose only slot is disabled cannot take the run: still refused.
+    assert.throws(
+      () =>
+        assertRunDiskRoom({ project: 'demo', slotId: null, allowedSlots: [] }, [
+          slot('full-1', 'disk-full'),
+          slot('roomy-off', 'disk-roomy', false),
+        ]),
+      DispatchDiskFloorError,
+    );
 
     // Automatic selection skips the low node even when the caller pinned, like a drain.
     const loads = withMachineRunCaps(
@@ -108,4 +124,31 @@ test('find-slot refuses a pinned or fully low-disk run with an infra reason befo
     if (previous === undefined) delete process.env.FARMSLOT_DISPATCH_DISK_FLOOR_GB;
     else process.env.FARMSLOT_DISPATCH_DISK_FLOOR_GB = previous;
   }
+});
+
+test('disk alerts fire once per rise, survive offline flaps and clear only with hysteresis', () => {
+  const alerts = () =>
+    getRecentEvents().filter(
+      (event) => event.type === 'node.disk-space' && event.summary.includes('disk-alert'),
+    ).length;
+  updateMachineMetrics('disk-alert', sample(400));
+  assert.equal(alerts(), 0);
+  updateMachineMetrics('disk-alert', sample(90));
+  assert.equal(alerts(), 1);
+  updateMachineMetrics('disk-alert', sample(40));
+  assert.equal(alerts(), 2);
+  // Hovering around 50 GB and an offline flap do not re-alert.
+  updateMachineMetrics('disk-alert', sample(52));
+  updateMachineMetrics('disk-alert', sample(49));
+  markMachineOffline('disk-alert');
+  updateMachineMetrics('disk-alert', sample(48));
+  assert.equal(alerts(), 2);
+  // Clearing 50 GB by the margin lowers the level; a new drop alerts again.
+  updateMachineMetrics('disk-alert', sample(60));
+  updateMachineMetrics('disk-alert', sample(45));
+  assert.equal(alerts(), 3);
+  assert.equal(
+    classifyFailureText('worker log: our dispatch disk floor docs say...')?.patternId,
+    undefined,
+  );
 });

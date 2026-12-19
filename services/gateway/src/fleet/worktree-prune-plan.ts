@@ -4,6 +4,8 @@ import path from 'node:path';
 
 import type { FleetWorktreePruneEntry } from '@farmslot/protocol';
 
+import type { CheckoutPRBranchState } from '../host-services/github-cli.js';
+
 export interface GitWorktreeEntry {
   path: string;
   branch?: string;
@@ -72,7 +74,7 @@ export function worktreeKeepReason(
   if (guards.activeCwds.some((cwd) => inside(cwd, where))) return 'a live process works inside it';
   if (guards.openPrBranches.has(entry.branch)) return 'open pull request';
   const finished = guards.finishedPrs.get(entry.branch);
-  if (!finished) return 'no merged or closed pull request';
+  if (!finished) return 'no merged or closed pull request among the newest listed';
   return null;
 }
 
@@ -87,4 +89,21 @@ export function worktreeRemoveReason(
     branch: entry.branch,
     reason: `PR #${pr.number} ${pr.state.toLowerCase()}`,
   };
+}
+
+/** Branch guards from `gh pr list --state all`, newest first. */
+export function prBranchGuards(
+  prs: readonly CheckoutPRBranchState[],
+): Pick<WorktreePruneGuards, 'openPrBranches' | 'finishedPrs'> {
+  const openPrBranches = new Set<string>();
+  const finishedPrs = new Map<string, { number: number; state: 'MERGED' | 'CLOSED' }>();
+  for (const pr of prs) {
+    // A fork's open pull request still protects a same-named branch; a fork's finished one
+    // never marks a local branch removable.
+    if (pr.state === 'OPEN') openPrBranches.add(pr.headRefName);
+    // The newest finished pull request names the branch's outcome.
+    else if (!pr.isCrossRepository && !finishedPrs.has(pr.headRefName))
+      finishedPrs.set(pr.headRefName, { number: pr.number, state: pr.state });
+  }
+  return { openPrBranches, finishedPrs };
 }

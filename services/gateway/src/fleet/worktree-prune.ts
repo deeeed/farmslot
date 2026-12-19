@@ -20,12 +20,14 @@ import {
   gitWorktreeRemove,
   gitWorktreeStatus,
   liveProcessCwds,
+  nestedGitCheckout,
 } from '../host-services/worktree-ops.js';
 
 import { loadFleetStatus } from './state.js';
 import {
   type GitWorktreeEntry,
   parseWorktreePorcelain,
+  prBranchGuards,
   worktreeKeepReason,
   type WorktreePruneGuards,
   worktreeRemoveReason,
@@ -43,15 +45,7 @@ async function prGuards(
       `Refusing to prune: cannot read pull requests for ${primary} (${(error as Error).message.split('\n')[0]}).`,
     );
   }
-  const openPrBranches = new Set<string>();
-  const finishedPrs = new Map<string, { number: number; state: 'MERGED' | 'CLOSED' }>();
-  for (const pr of prs) {
-    if (pr.state === 'OPEN') openPrBranches.add(pr.headRefName);
-    // gh lists newest first: the newest finished pull request names the branch's outcome.
-    else if (!finishedPrs.has(pr.headRefName))
-      finishedPrs.set(pr.headRefName, { number: pr.number, state: pr.state });
-  }
-  return { openPrBranches, finishedPrs };
+  return prBranchGuards(prs);
 }
 
 /**
@@ -104,15 +98,26 @@ export async function fleetWorktreesPrune(
   const failed: FleetWorktreePruneEntry[] = [];
   const diskFreeBeforeBytes = await freeBytes(primary);
   // One status per candidate that passed every other guard. Tracked or untracked changes keep
-  // it (git worktree remove refuses those too); ignored files such as build output go with it.
+  // it (git worktree remove refuses those too); ignored files such as build output go with it,
+  // so a git checkout nested under an ignored path keeps it as well.
   for (const entry of candidates) {
     const status = await gitWorktreeStatus(entry.path);
+    const nested =
+      status.exitCode === 0 && !status.stdout.trim() ? await nestedGitCheckout(entry.path) : null;
+    // The process census is re-read right before each removal: one taken minutes earlier
+    // misses a pane or session that moved in since.
+    const busy =
+      apply && !nested && status.exitCode === 0 && !status.stdout.trim()
+        ? worktreeKeepReason(entry, 1, { ...guards, activeCwds: await liveProcessCwds() })
+        : null;
     const keep =
       status.exitCode !== 0
         ? 'git status failed'
         : status.stdout.trim()
           ? 'uncommitted changes'
-          : null;
+          : nested
+            ? `nested git checkout ${path.relative(entry.path, nested) || nested}`
+            : busy;
     if (keep) {
       kept.push({ path: entry.path, branch: entry.branch, reason: keep });
       continue;

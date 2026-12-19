@@ -142,7 +142,7 @@ export function updateMachineMetrics(machine: string, metrics: NodeMetricsSample
           ? 'yellow'
           : headroom,
   };
-  applyDiskAlert(next, existing);
+  applyDiskAlert(next);
   healthMap.set(machine, next);
   publishMachineObservation(machine);
   const tcp = metrics.tcp;
@@ -383,7 +383,7 @@ function getLocalCpuPercent(): number {
 // These probes run on the gateway's 30 s timer, so they use the async exec wrapper: a blocking
 // call here stalls every stream and RPC. A probe that exits non-zero leaves its metric at the
 // documented fallback (unknown thermal, or os.freemem); the next tick tries again. Disk is a
-// statfs read; a failed one fails the sample, which keeps the previous metrics.
+// statfs read with the same fallback.
 type LocalThermal = NodeSystemMetrics['thermalPressure'];
 
 async function getLocalThermal(): Promise<LocalThermal> {
@@ -434,7 +434,9 @@ export async function collectLocalMetrics(): Promise<NodeSystemMetrics> {
   const [{ usedBytes: usedMem, totalBytes: totalMem }, disk, thermalPressure, tcp] =
     await Promise.all([
       getLocalMemoryUsage(),
-      collectDiskMetrics(farmDiskPaths()),
+      // Recovery: a failed statfs publishes no disk bytes (unknown, not full) and must not stop
+      // the CPU and memory gauges; the next tick reads again.
+      collectDiskMetrics(farmDiskPaths()).catch(() => ({ diskPercent: 0 })),
       getLocalThermal(),
       collectTcpMetrics(),
     ]);

@@ -50,11 +50,17 @@ export function assertDispatchDiskRoom(
 /** {@link assertDispatchDiskRoom} over the project slots a run may use. */
 export function assertRunDiskRoom(
   run: Pick<Run, 'project' | 'slotId' | 'allowedSlots'>,
-  slots: readonly Pick<SlotStatus, 'slot' | 'machine' | 'project'>[],
+  slots: readonly Pick<SlotStatus, 'slot' | 'machine' | 'project' | 'enabled' | 'lifecycle'>[],
 ): void {
   const allowed = run.allowedSlots?.length ? new Set(run.allowedSlots) : null;
+  // A disabled slot can never take the run, so its node's free space cannot excuse a full one.
   assertDispatchDiskRoom(
-    slots.filter((slot) => slot.project === run.project && (!allowed || allowed.has(slot.slot))),
+    slots.filter(
+      (slot) =>
+        slot.project === run.project &&
+        (!allowed || allowed.has(slot.slot)) &&
+        (slot.slot === run.slotId || (slot.enabled && slot.lifecycle !== 'disabled')),
+    ),
     run.slotId ?? undefined,
   );
 }

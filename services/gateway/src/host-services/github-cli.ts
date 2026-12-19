@@ -36,6 +36,8 @@ export interface CheckoutPRBranchState {
   number: number;
   headRefName: string;
   state: 'OPEN' | 'MERGED' | 'CLOSED';
+  /** Opened from a fork: its head branch name says nothing about a local branch. */
+  isCrossRepository: boolean;
 }
 
 /** Recent pull requests `gh pr list --state all` returns; enough to cover live worktrees. */
@@ -135,7 +137,7 @@ async function checkoutPRBranchStates(checkout: string): Promise<CheckoutPRBranc
       '--limit',
       String(CHECKOUT_PR_STATES_LIMIT),
       '--json',
-      'number,headRefName,state',
+      'number,headRefName,state,isCrossRepository',
     ],
     { cwd: checkout, env: keyringEnvironment(false), timeout: 60_000, maxBuffer: 16 * 1024 * 1024 },
   );
@@ -146,7 +148,14 @@ async function checkoutPRBranchStates(checkout: string): Promise<CheckoutPRBranc
     typeof row.number === 'number' &&
     typeof row.headRefName === 'string' &&
     (row.state === 'OPEN' || row.state === 'MERGED' || row.state === 'CLOSED')
-      ? [{ number: row.number, headRefName: row.headRefName, state: row.state }]
+      ? [
+          {
+            number: row.number,
+            headRefName: row.headRefName,
+            state: row.state,
+            isCrossRepository: row.isCrossRepository === true,
+          },
+        ]
       : [],
   );
 }

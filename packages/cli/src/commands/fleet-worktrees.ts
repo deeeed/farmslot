@@ -51,6 +51,8 @@ export function registerFleetWorktreesCommand(fleet: Command): void {
         );
         if (emit.machine) emit.ok(result);
         else output.write(formatWorktreesPrune(result));
+        // Removals git refused leave worktrees behind: scripts must see that as a failure.
+        if (result.failed.length > 0) process.exitCode = 1;
       } catch (err) {
         emit.fail(err);
       }

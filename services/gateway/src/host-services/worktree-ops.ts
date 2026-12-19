@@ -10,7 +10,11 @@ const GIT_TIMEOUT_MS = 30_000;
 async function git(cwd: string, args: string[]): Promise<string> {
   const result = await execFileArgv(['git', '-C', cwd, ...args], { timeout: GIT_TIMEOUT_MS });
   if (result.exitCode !== 0)
-    throw new Error(`git ${args[0]} failed in ${cwd}: ${result.stderr.trim() || result.exitCode}`);
+    throw new GatewayMethodError(
+      'INVALID_PARAMS',
+      `git ${args[0]} failed in ${cwd}: ${result.stderr.trim() || result.exitCode}`,
+      { userAction: 'Pass --repo with a checkout of the repository whose worktrees to prune.' },
+    );
   return result.stdout;
 }
 
@@ -42,3 +46,33 @@ export const gitWorktreeRemove = (primary: string, worktree: string): Promise<Ex
   execFileArgv(['git', '-C', primary, 'worktree', 'remove', worktree], {
     timeout: GIT_TIMEOUT_MS,
   });
+
+/**
+ * A git checkout nested below the worktree (a clone under an ignored path, a submodule), or null.
+ * Ignored files go with the worktree, so a nested clone's unpushed commits would too.
+ * node_modules is skipped: package managers never keep a checkout there that holds work.
+ */
+export async function nestedGitCheckout(worktree: string): Promise<string | null> {
+  const result = await execFileArgv(
+    [
+      'find',
+      worktree,
+      '(',
+      '-name',
+      'node_modules',
+      '-o',
+      '-path',
+      `${worktree}/.git`,
+      ')',
+      '-prune',
+      '-o',
+      '-name',
+      '.git',
+      '-print',
+      '-quit',
+    ],
+    { timeout: GIT_TIMEOUT_MS },
+  );
+  if (result.exitCode !== 0) return `${worktree} (scan failed, exit ${result.exitCode})`;
+  return result.stdout.trim() || null;
+}

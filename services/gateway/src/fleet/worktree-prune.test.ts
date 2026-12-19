@@ -7,11 +7,12 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { liveProcessCwds } from '../host-services/worktree-ops.js';
+import { liveProcessCwds, nestedGitCheckout } from '../host-services/worktree-ops.js';
 
 import { fleetWorktreesPrune } from './worktree-prune.js';
 import {
   parseWorktreePorcelain,
+  prBranchGuards,
   worktreeKeepReason,
   type WorktreePruneGuards,
 } from './worktree-prune-plan.js';
@@ -89,7 +90,7 @@ test('every guard keeps its worktree and only merged or closed clean ones are re
     locked: 'locked',
     busy: 'a live process works inside it',
     slot: 'farm slot checkout',
-    'no-pr': 'no merged or closed pull request',
+    'no-pr': 'no merged or closed pull request among the newest listed',
     detached: 'detached HEAD',
   });
   assert.notEqual(git(path.join(root, 'dirty'), 'status', '--porcelain').trim(), '');
@@ -116,4 +117,28 @@ test('prune rejects malformed params', async () => {
     fleetWorktreesPrune({ apply: 'yes' }),
     /takes \{ repo\?: string, apply\?: boolean \}/,
   );
+});
+
+test('a fork pull request never marks a same-named local branch removable', () => {
+  const guards = prBranchGuards([
+    { number: 9, headRefName: 'fix/foo', state: 'CLOSED', isCrossRepository: true },
+    { number: 8, headRefName: 'fix/bar', state: 'OPEN', isCrossRepository: true },
+    { number: 7, headRefName: 'fix/baz', state: 'MERGED', isCrossRepository: false },
+    { number: 6, headRefName: 'fix/baz', state: 'CLOSED', isCrossRepository: false },
+  ]);
+  assert.equal(guards.finishedPrs.has('fix/foo'), false);
+  assert.equal(guards.openPrBranches.has('fix/bar'), true);
+  assert.deepEqual(guards.finishedPrs.get('fix/baz'), { number: 7, state: 'MERGED' });
+});
+
+test('a git checkout nested under an ignored path is found; node_modules is not searched', async (t) => {
+  const { root } = repoWithWorktrees();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const merged = path.join(root, 'merged');
+  assert.equal(await nestedGitCheckout(merged), null);
+  execFileSync('git', ['init', '-q', path.join(merged, 'node_modules', 'dep')]);
+  assert.equal(await nestedGitCheckout(merged), null);
+  writeFileSync(path.join(merged, '.gitignore'), 'projects/\n');
+  execFileSync('git', ['init', '-q', path.join(merged, 'projects', 'private')]);
+  assert.equal(await nestedGitCheckout(merged), path.join(merged, 'projects', 'private', '.git'));
 });

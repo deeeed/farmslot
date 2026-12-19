@@ -125,8 +125,8 @@ export function compareDispatchPriority(
  * Add each machine whose busy slots reach its `maxConcurrentRuns` to the automatic
  * load exclusions, so a capped machine is skipped, waited for and exempted for pins
  * exactly like a node under CPU load. A machine under a pre-restart drain is excluded the
- * same way, and so is a machine under the dispatch disk floor. `slots` must be the whole fleet: the cap counts busy slots of every project on
- * the machine.
+ * same way, and so is a machine under the dispatch disk floor. `slots` must be the whole
+ * fleet: the cap counts busy slots of every project on the machine.
  */
 export function withMachineRunCaps(
   slots: readonly SlotStatus[],
