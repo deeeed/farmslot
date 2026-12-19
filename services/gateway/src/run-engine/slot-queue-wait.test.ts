@@ -27,16 +27,20 @@ await writeFile(
   path.join(root, `projects/${project}/project.json`),
   JSON.stringify({ name: project, default_branch: 'main', task_dir: 'tasks' }),
 );
-await writeFile(
-  path.join(root, 'pool/proof.json'),
-  JSON.stringify({
-    machine: 'local',
-    host: 'localhost',
-    project,
-    platform: 'cli',
-    slots: ['q-1', 'q-2'].map((id) => ({ id, enabled: true, repo: path.join(root, id) })),
-  }),
-);
+for (const [machine, slotIds] of [
+  ['local', ['q-1', 'q-2']],
+  ['other-node', ['o-1']],
+] as const)
+  await writeFile(
+    path.join(root, `pool/${machine}.json`),
+    JSON.stringify({
+      machine,
+      host: 'localhost',
+      project,
+      platform: 'cli',
+      slots: slotIds.map((id) => ({ id, enabled: true, repo: path.join(root, id) })),
+    }),
+  );
 
 const { deriveRunLifecycleView, runDisplayStatus, runListRow, runSlotQueueWait } =
   await import('@farmslot/protocol');
@@ -54,6 +58,7 @@ const { resourceRevisions } = await import('../resources/revisions.js');
 const { decisionList } = await import('../methods/decisions.js');
 const { runResolveDecision } = await import('../methods/run.js');
 const { loadFleetStatus, statusFile } = await import('../fleet/state.js');
+const { updateMachineMetrics } = await import('../fleet/node-health.js');
 
 interface SlotRow {
   slot: string;
@@ -237,6 +242,44 @@ test('a slot whose run waits for a person blocks the run', async () => {
   const holder = newRun('human-gating', { slotId: 'q-1' });
   await writeFleet(heldBy('q-1', holder, { phase: 'review-gate' }));
   assertBlocked(await findSlot());
+});
+
+test('a busy slot on a node under the dispatch disk floor blocks the run', async () => {
+  const reportFreeDisk = (gigabytes: number, ageMs: number) =>
+    updateMachineMetrics('other-node', {
+      cpuPercent: 5,
+      memoryPercent: 5,
+      memoryUsedGb: 1,
+      memoryTotalGb: 16,
+      diskPercent: 50,
+      loadAvg1: 0,
+      loadAvg5: 0,
+      collectedAt: new Date(Date.now() - ageMs).toISOString(),
+      diskFreeBytes: gigabytes * 1e9,
+      diskTotalBytes: 1000 * 1e9,
+      diskUsedPercent: 50,
+    });
+  const previous = process.env.FARMSLOT_DISPATCH_DISK_FLOOR_GB;
+  process.env.FARMSLOT_DISPATCH_DISK_FLOOR_GB = '50';
+  try {
+    const holder = newRun('monitoring', { slotId: 'o-1' });
+    // The manual slot's node has room, so find-slot waits instead of refusing the run.
+    await writeFleet(
+      heldBy('o-1', holder, { machine: 'other-node' }),
+      slotRow('q-1', { lifecycle: 'manual' }),
+    );
+    reportFreeDisk(400, 2000);
+    const run = await findSlot({ allowedSlots: ['o-1', 'q-1'] });
+    assert.equal(runSlotQueueWait(run)?.slots[0]?.slotId, 'o-1');
+
+    reportFreeDisk(20, 1000);
+    resourceRevisions.advance({ family: 'slot', slotId: 'o-1' });
+    await until(() => getRun(run.id)!.status === 'blocked', 'the full node ends the queue');
+    assertBlocked(getRun(run.id)!);
+  } finally {
+    if (previous === undefined) delete process.env.FARMSLOT_DISPATCH_DISK_FLOOR_GB;
+    else process.env.FARMSLOT_DISPATCH_DISK_FLOOR_GB = previous;
+  }
 });
 
 test('a slot whose worker is parked on its operator blocks the run until the worker resumes', async () => {

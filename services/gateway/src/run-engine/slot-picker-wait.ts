@@ -11,6 +11,7 @@ import {
 
 import { SLOT_PHASE_RELEASING } from '../core/index.js';
 import { activePrepareSlots } from '../core/native-worker-exclusion.js';
+import { machineDiskFloorBlocker } from '../dispatch/disk-floor.js';
 import { type GatewayResourceRevisions, resourceRevisions } from '../resources/revisions.js';
 import { getRun, updateRun } from '../runs/store.js';
 
@@ -42,7 +43,9 @@ function queueEntry(slot: SlotStatus, runId: string): SlotQueueWait['slots'][num
     slot.lifecycle === 'manual' ||
     slot.configError ||
     slot.workspaceError ||
-    slot.health.ssh === 'FAIL'
+    slot.health.ssh === 'FAIL' ||
+    // Its holder finishing frees no disk; CPU load, run caps and drains do pass by themselves.
+    machineDiskFloorBlocker(slot.machine)
   )
     return undefined;
   if (slot.phase === SLOT_PHASE_RELEASING || activePrepareSlots.has(slot.slot))
