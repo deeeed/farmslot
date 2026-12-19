@@ -31,6 +31,7 @@ export * from './pr-monitoring.js';
 export * from './pr-recommendation.js';
 export * from './pr-rules.js';
 export * from './pressure-admission.js';
+export * from './privacy-tier.js';
 export * from './project-integration.js';
 export * from './provider-accounts.js';
 export * from './provider-usage-windows.js';

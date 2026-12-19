@@ -12,6 +12,8 @@ import type {
   FlowType,
   HarnessProfile,
   NativeWorkerSessionBinding,
+  ProviderAccountsSnapshotParams,
+  ProviderAccountsSnapshotResult,
   Run,
   RunCreateParams,
   RunCreateResult,
@@ -179,6 +181,9 @@ export interface RunEngineMethodPorts {
     acknowledge: () => Promise<boolean>,
   ): Promise<RunReplayStepResult & { continued: boolean }>;
   releaseCompletedRunSlot(run: Run): Promise<SlotReleaseResult>;
+  providerAccountsSnapshot(
+    params: ProviderAccountsSnapshotParams,
+  ): Promise<ProviderAccountsSnapshotResult>;
 }
 
 export const RUN_ENGINE_METHOD_PORT_KEYS = [
@@ -200,6 +205,7 @@ export const RUN_ENGINE_METHOD_PORT_KEYS = [
   'runReplayStep',
   'continuePRCompletionStep',
   'releaseCompletedRunSlot',
+  'providerAccountsSnapshot',
 ] as const;
 
 type _AssertRunEnginePortKeysComplete = [
@@ -293,3 +299,6 @@ export const continuePRCompletionStep: RunEngineMethodPorts['continuePRCompletio
 ) => getRunEngineMethodPort('continuePRCompletionStep')(...args);
 export const releaseCompletedRunSlot: RunEngineMethodPorts['releaseCompletedRunSlot'] = (...args) =>
   getRunEngineMethodPort('releaseCompletedRunSlot')(...args);
+export const providerAccountsSnapshot: RunEngineMethodPorts['providerAccountsSnapshot'] = (
+  ...args
+) => getRunEngineMethodPort('providerAccountsSnapshot')(...args);

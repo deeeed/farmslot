@@ -7,6 +7,7 @@ import {
   farmslotRoot,
   getOrchestratorTaskRoot,
   getProjectField,
+  invalidateProjectVarsCache,
   isHttpFetchForbiddenPort,
   isIgnoredPoolFile,
   isMockModeProject,
@@ -488,6 +489,25 @@ test('loadProjectVars resolves documented recipe_dir default and rejects other p
       /must not contain template placeholders.*\{\{smuggled\}\}/,
     );
   }
+});
+
+test('loadProjectVars accepts a known privacy_tier and refuses any other value', async (t) => {
+  const project = `privacy-tier-config-${process.pid}`;
+  const projectDir = path.join(farmslotRoot(), 'projects', project);
+  await mkdir(projectDir, { recursive: true });
+  t.after(() => rm(projectDir, { recursive: true, force: true }));
+  const load = async (privacyTier: unknown) => {
+    await writeFile(
+      path.join(projectDir, 'project.json'),
+      JSON.stringify({ name: project, privacy_tier: privacyTier }),
+    );
+    invalidateProjectVarsCache(project);
+    return (await loadProjectVars(project)).projectJson.privacy_tier;
+  };
+  assert.equal(await load('employer'), 'employer');
+  assert.equal(await load(undefined), undefined);
+  for (const value of ['Employer', 'public', null])
+    await assert.rejects(() => load(value), /privacy_tier must be one of/);
 });
 
 test('loadProjectVars validates auto_recovery disabled_patterns as string array', async (t) => {

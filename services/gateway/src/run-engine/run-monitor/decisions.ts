@@ -75,6 +75,7 @@ function buildBlockedDecisionRecord(options: {
   resumeUnavailableReason?: string;
   question?: HandoffQuestionProbe;
   decisionContext?: Record<string, unknown>;
+  payload?: RunDecision['payload'];
 }): RunDecision {
   const {
     runId,
@@ -88,6 +89,7 @@ function buildBlockedDecisionRecord(options: {
     resumeUnavailableReason,
     question,
     decisionContext,
+    payload,
   } = options;
   const extendMinutes =
     reason === 'interactive_handoff'
@@ -129,11 +131,13 @@ function buildBlockedDecisionRecord(options: {
             ...(decisionContext ?? {}),
           }
         : decisionContext,
+    ...(payload ? { payload } : {}),
   };
 }
 
 export interface BlockedDecisionOptions {
   context?: Record<string, unknown>;
+  payload?: RunDecision['payload'];
   blockedError?: string;
 }
 
@@ -184,6 +188,7 @@ export async function createBlockedDecision(
     resumeUnavailableReason,
     question,
     decisionContext: options?.context,
+    payload: options?.payload,
   });
 
   const progress = await readRunProgress(run);

@@ -7,6 +7,7 @@ import {
   contextTooLargeDecisionActions,
   MONITOR_CONTEXT_TOO_LARGE_REASON,
   type MonitorSnapshot,
+  PipelineSteps,
   primaryRoleForFlow,
   type Run,
   type RunDecision,
@@ -20,10 +21,12 @@ import {
   RunnerExecutionError,
 } from '../../runners/runner-execution-error.js';
 import { getRun } from '../../runs/store.js';
+import { tryOfferProviderFallback } from '../provider-fallback.js';
 
 import { type BlockedDecisionOptions, createBlockedDecision } from './decisions.js';
 import { checkAgentLive, readOpenWorkerQuestion, waitForWorkerStart } from './liveness.js';
 import { buildNudgeMessage, sendOneShotWorkerInstruction } from './nudges.js';
+import { broadcastMonitorEvent } from './runtime.js';
 import { shouldHoldForMissingTerminalSignal } from './signal-freshness.js';
 import { commitGateWait, persistGateWaitStart } from './state-persistence.js';
 import {
@@ -203,6 +206,37 @@ export async function createMonitorDecision(
   }
 }
 
+/** Hold on a failed provider: restore it and Continue, switch where privacy allows, or abort. */
+export async function createRunnerUnavailableDecision(
+  ctx: MonitorLoopContext,
+  message: string,
+): Promise<string> {
+  const offer = await tryOfferProviderFallback(
+    {
+      runId: ctx.runId,
+      step: PipelineSteps.MONITOR,
+      cause: 'runner_unavailable',
+      detail: message,
+    },
+    broadcastMonitorEvent,
+  );
+  return createMonitorDecision(
+    ctx,
+    ctx.runId,
+    'runner_unavailable',
+    `${message} Restore the provider account or authentication in the retained runner pane, then choose Continue. The worktree and current task state are preserved.`,
+    offer
+      ? [
+          { id: 'continue', label: 'Continue', style: 'primary' },
+          ...offer.actions,
+          { id: 'abort', label: 'Abort Run', style: 'danger' },
+        ]
+      : undefined,
+    undefined,
+    offer ? { payload: offer.payload } : undefined,
+  );
+}
+
 /**
  * Continue the worker after the operator cleared a runner failure.
  *
@@ -292,12 +326,7 @@ export async function observeUntilRunnerAvailable(
       console.log(
         `[run-monitor] run ${ctx.runId.slice(0, 8)} — runner failed its turn; blocking instead of failing: ${error.message}`,
       );
-      const actionId = await createMonitorDecision(
-        ctx,
-        ctx.runId,
-        'runner_unavailable',
-        `${error.message} Restore the provider account or authentication in the retained runner pane, then choose Continue. The worktree and current task state are preserved.`,
-      );
+      const actionId = await createRunnerUnavailableDecision(ctx, error.message);
       if (actionId === 'abort') return 'aborted';
       await deliverRunnerResume(ctx, error.message, error.observedAt);
       ctx.answeredFailureAt = error.observedAt;

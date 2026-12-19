@@ -1,5 +1,6 @@
 import { canonicalResourceJson, type ResourceKey } from '../client-cache/keys.js';
 import type { HarnessProfile } from '../contracts/harness-profile.js';
+import type { PrivacyTier } from '../contracts/privacy-tier.js';
 import { normalizeRunner } from '../contracts/runner-ids.js';
 import {
   DEFAULT_CODEX_MODEL,
@@ -47,14 +48,25 @@ export const RUNNER_PICKER_MODELS: Readonly<Record<string, readonly string[]>> =
 };
 
 /** Node catalog providers the picker shows, in group order. Every other provider is hidden. */
-export const RUNNER_MODEL_PROVIDER_LABELS: ReadonlyMap<string, string> = new Map([
-  ['litellm', 'Consensys LiteLLM'],
-  ['xai', 'xAI'],
-  ['anthropic', 'Anthropic'],
-  ['localsparks', 'Local'],
-  ['omlx', 'Local'],
-  ['lmstudio', 'Local'],
+export const RUNNER_MODEL_PROVIDERS: ReadonlyMap<
+  string,
+  {
+    label: string;
+    /** Who operates it, for provider fallback. Null: either account could hold its key. */
+    tier: PrivacyTier | null;
+  }
+> = new Map([
+  ['litellm', { label: 'Consensys LiteLLM', tier: 'employer' }],
+  ['xai', { label: 'xAI', tier: null }],
+  ['anthropic', { label: 'Anthropic', tier: null }],
+  ['localsparks', { label: 'Local', tier: 'local' }],
+  ['omlx', { label: 'Local', tier: 'local' }],
+  ['lmstudio', { label: 'Local', tier: 'local' }],
 ]);
+
+export const RUNNER_MODEL_PROVIDER_LABELS: ReadonlyMap<string, string> = new Map(
+  [...RUNNER_MODEL_PROVIDERS].map(([provider, { label }]) => [provider, label]),
+);
 
 /** Picker group of a `provider/model` id; undefined for an unprefixed id or a hidden provider. */
 export function runnerModelProviderLabel(id: string): string | undefined {

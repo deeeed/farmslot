@@ -1,0 +1,217 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  PRIVACY_TIERS,
+  type PrivacyTier,
+  type ProviderFallbackTarget,
+  type ProviderRunnerAccountStatus,
+  type ProviderRunnerUsageMirror,
+} from '@farmslot/protocol';
+
+import { nodeModelCatalogs } from './model-catalog.js';
+import {
+  dispatchProvider,
+  resolvePrivacyTier,
+  selectProviderFallbacks,
+} from './provider-account-select.js';
+import { collectProviderFallbackCandidates, usableSeat } from './provider-fallback-candidates.js';
+
+function target(runner: string, model: string | null): ProviderFallbackTarget {
+  const { provider, tier } = dispatchProvider(runner, model);
+  assert.ok(provider && tier);
+  return { id: `fallback:${runner}`, runner, model, provider, tier };
+}
+
+const CODEX = target('codex', 'gpt-6.2-astra');
+const CLAUDE = target('claude', 'opus');
+const ANTIGRAVITY = target('antigravity', 'gemini');
+const CURSOR = target('cursor', 'composer-2.5');
+const LITELLM = target('pi', 'litellm/kimi');
+const SPARKS = target('pi', 'localsparks/deepseek');
+const OMLX = target('pi', 'omlx/qwen');
+const PRIVATE = new Set(['localsparks', 'omlx']);
+const ALL = [CODEX, CLAUDE, ANTIGRAVITY, CURSOR, LITELLM, SPARKS, OMLX];
+
+function offered(
+  requested: { runner: string; model: string | null },
+  tiers: { run?: PrivacyTier; project?: PrivacyTier } = {},
+): string[] {
+  const privacy = resolvePrivacyTier({
+    run: tiers.run,
+    project: tiers.project,
+    requested,
+  });
+  return selectProviderFallbacks({
+    privacy,
+    requested,
+    candidates: ALL,
+    privateProviders: PRIVATE,
+  }).allowed.map(({ provider }) => provider);
+}
+
+// A provider with no known tier leaves only the declared tier in force.
+const UNLISTED = { runner: 'pi', model: 'unlisted/model' };
+
+test('every declared source tier reaches exactly its allowed target tiers', () => {
+  const reached = Object.fromEntries(
+    PRIVACY_TIERS.map((project) => [project, offered(UNLISTED, { project })]),
+  );
+  assert.deepEqual(reached, {
+    personal: ['codex', 'claude', 'antigravity', 'cursor', 'localsparks', 'omlx'],
+    employer: ['litellm', 'localsparks', 'omlx'],
+    local: ['localsparks', 'omlx'],
+  });
+});
+
+test('an exhausted personal seat may move to other personal seats or local, never LiteLLM', () => {
+  assert.deepEqual(offered(CODEX, { project: 'personal' }), [
+    'claude',
+    'antigravity',
+    'cursor',
+    'localsparks',
+    'omlx',
+  ]);
+});
+
+test('employer LiteLLM may move to local and never to a personal seat', () => {
+  assert.deepEqual(offered(LITELLM, { project: 'employer' }), ['localsparks', 'omlx']);
+});
+
+test('with no declared tier the requested provider still binds the fallback', () => {
+  assert.deepEqual(offered(LITELLM), ['localsparks', 'omlx']);
+  assert.deepEqual(offered(SPARKS), ['omlx']);
+  assert.ok(!offered(CLAUDE).includes('litellm'));
+});
+
+test('tiers only narrow: no run or project tier widens another constraint', () => {
+  assert.deepEqual(offered(CODEX, { project: 'employer' }), ['localsparks', 'omlx']);
+  assert.deepEqual(offered(CODEX, { project: 'employer', run: 'personal' }), [
+    'localsparks',
+    'omlx',
+  ]);
+  assert.deepEqual(offered(LITELLM, { project: 'personal' }), ['localsparks', 'omlx']);
+  assert.deepEqual(offered(CODEX, { project: 'personal', run: 'local' }), ['localsparks', 'omlx']);
+});
+
+test('no known tier offers nothing', () => {
+  assert.deepEqual(offered(UNLISTED), []);
+});
+
+test('a target is judged by its runner and model, not by the tier it claims', () => {
+  const privacy = resolvePrivacyTier({
+    run: undefined,
+    project: 'employer',
+    requested: LITELLM,
+  });
+  const mislabelled: ProviderFallbackTarget = { ...CODEX, tier: 'local' };
+  const { allowed, refused } = selectProviderFallbacks({
+    privacy,
+    requested: LITELLM,
+    candidates: [mislabelled, SPARKS],
+    privateProviders: PRIVATE,
+  });
+  assert.deepEqual(allowed, [SPARKS]);
+  assert.deepEqual(refused, [{ provider: 'codex', tier: 'local', reason: 'privacy_tier' }]);
+});
+
+const NOW = Date.parse('2026-12-19T10:00:00Z');
+const LATER = '2026-12-19T13:30:00.000Z';
+
+function seat(
+  profile: string,
+  active: boolean,
+  remainingPercent: number,
+): ProviderRunnerUsageMirror {
+  return {
+    accountEmail: null,
+    remainingPercent,
+    usedPercent: 100 - remainingPercent,
+    resetsAt: LATER,
+    loginMethod: null,
+    source: 'native-rpc',
+    seat: { profile, active },
+  };
+}
+
+function row(fields: Partial<ProviderRunnerAccountStatus>): ProviderRunnerAccountStatus {
+  return { runner: 'codex', status: 'bound', activeLabel: 'work', ...fields };
+}
+
+test('the offered seat is usable now, and only a rebinding runner leaves its active seat', () => {
+  const seats = [seat('work', true, 0), seat('home', false, 40), seat('spare', false, 70)];
+  assert.equal(usableSeat(row({ seats }), true, NOW)?.label, 'spare');
+  assert.equal(usableSeat(row({ seats }), false, NOW), null);
+  assert.equal(usableSeat(row({ seats, cooling: [{ label: 'spare' }] }), true, NOW)?.label, 'home');
+  assert.equal(usableSeat(row({ status: 'error' }), true, NOW), null);
+});
+
+test('a seat reports the window that limits it, and unknown quota stays unknown', () => {
+  const limited = {
+    ...seat('work', true, 80),
+    windows: [
+      {
+        kind: 'primary' as const,
+        usedPercent: 20,
+        remainingPercent: 80,
+        resetsAt: LATER,
+        windowMinutes: 300,
+      },
+      {
+        kind: 'secondary' as const,
+        usedPercent: 95,
+        remainingPercent: 5,
+        resetsAt: '2026-12-22T00:00:00.000Z',
+        windowMinutes: 10080,
+      },
+    ],
+  };
+  assert.deepEqual(usableSeat(row({ seats: [limited] }), true, NOW)?.quota, {
+    remainingPercent: 5,
+    resetsAt: '2026-12-22T00:00:00.000Z',
+    checkedAt: null,
+  });
+  assert.deepEqual(usableSeat(row({ usage: null }), true, NOW), { label: 'work', quota: null });
+});
+
+test('every self-hosted model the node lists is offered, and one model per hosted gateway', () => {
+  const listed = ['localsparks/a', 'localsparks/b', 'litellm/x', 'litellm/y', 'unlisted/z'];
+  nodeModelCatalogs.record('pi', 'fallback-node', listed);
+  const candidates = collectProviderFallbackCandidates({
+    machine: 'fallback-node',
+    transport: 'tmux',
+    snapshot: undefined,
+  });
+  assert.deepEqual(
+    candidates.map(({ model, tier }) => [model, tier]),
+    [
+      ['litellm/x', 'employer'],
+      ['localsparks/a', 'local'],
+      ['localsparks/b', 'local'],
+    ],
+  );
+});
+
+test('a local name that points at a hosted address is refused', () => {
+  const privacy = resolvePrivacyTier({ run: undefined, project: 'local', requested: OMLX });
+  const { allowed, refused } = selectProviderFallbacks({
+    privacy,
+    requested: OMLX,
+    candidates: [SPARKS],
+    privateProviders: new Set(['omlx']),
+  });
+  assert.deepEqual(allowed, []);
+  assert.deepEqual(refused, [
+    { provider: 'localsparks', tier: 'local', reason: 'unverified_address' },
+  ]);
+});
+
+test('a native run is offered only what the native registry lists', () => {
+  const ids = ['localsparks/worker-only', 'omlx/native'];
+  nodeModelCatalogs.record('pi', 'fallback-native', ids, {}, ['omlx/native']);
+  const input = { machine: 'fallback-native', snapshot: undefined };
+  const models = (transport: 'tmux' | 'native') =>
+    collectProviderFallbackCandidates({ ...input, transport }).map(({ model }) => model);
+  assert.deepEqual(models('tmux'), ids);
+  assert.deepEqual(models('native'), ['omlx/native']);
+});

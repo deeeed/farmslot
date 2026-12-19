@@ -28,6 +28,7 @@ import {
   publicationReviewBlockingReason,
 } from '../../run-engine/gate-policy.js';
 import { assertRunGateReady } from '../../run-engine/gate-prerequisites.js';
+import { assertFallbackStillAllowed } from '../../run-engine/provider-fallback.js';
 import { assertWarmReviewRequestAvailable } from '../../run-engine/review-plan.js';
 import { runSupersededSince } from '../../run-engine/run-generation.js';
 import type { VisualRepairAdmission } from '../../run-engine/visual-repair.js';
@@ -209,6 +210,7 @@ async function validatePreRestoreDecisionRequest(
   // Every pure request check runs BEFORE the restore: restoring claims a slot, boots resources,
   // and relaunches a runner, so a request that will be refused must not buy any of those effects.
   const resumeNative = assertDecisionActionShape(existing, decision, params);
+  await assertFallbackStillAllowed(existing, decision, params.actionId);
   if (params.triageAssessmentId !== undefined) {
     if (typeof params.triageAssessmentId !== 'string')
       throw new Error('Invalid triage assessment ID');

@@ -615,6 +615,7 @@ export function buildCollisionSuccessorParams(
     model: current.metrics?.model ?? undefined,
     effort: current.effort,
     safetyTier: current.safetyTier,
+    privacyTier: current.privacyTier,
     app: current.app,
     prNumber: hasValidPrNumber(current) ? current.prNumber : undefined,
     parentRunId: current.id,
