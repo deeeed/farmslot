@@ -91,6 +91,22 @@ const NativeLinkedWorkRows = lazy(() =>
   import('./NativeLinkedWorkRows').then(({ NativeLinkedWorkRows: rows }) => ({ default: rows })),
 );
 
+type LinkedWorkRowsProps = Parameters<typeof NativeLinkedWorkRows>[0];
+
+/** Plain rows stand in until the drop-resolving rows load. */
+function LinkedWorkRows(props: LinkedWorkRowsProps) {
+  const { rows, ...rest } = props;
+  return (
+    <Suspense
+      fallback={rows.map((row) => (
+        <NativeLinkRow key={`${row.kind}:${row.id}`} row={row} {...rest} />
+      ))}
+    >
+      <NativeLinkedWorkRows {...props} />
+    </Suspense>
+  );
+}
+
 /** Header chip that counts linked work and opens the sheet to attach, remove, or dismiss links. */
 export const NativeLinkedWorkButton = memo(function NativeLinkedWorkButton({
   session,
@@ -202,19 +218,7 @@ export const NativeLinkedWorkButton = memo(function NativeLinkedWorkButton({
       >
         <BottomSheetScrollView contentContainerStyle={styles.artifactsSheetList}>
           {open ? (
-            <Suspense
-              fallback={rows.map((row) => (
-                <NativeLinkRow
-                  key={`${row.kind}:${row.id}`}
-                  row={row}
-                  busy={busy}
-                  onOpen={openRow}
-                  onRemove={removeRow}
-                />
-              ))}
-            >
-              <NativeLinkedWorkRows rows={rows} busy={busy} onOpen={openRow} onRemove={removeRow} />
-            </Suspense>
+            <LinkedWorkRows rows={rows} busy={busy} onOpen={openRow} onRemove={removeRow} />
           ) : null}
           <AddLinkForm busy={busy} error={error} onLink={link} />
         </BottomSheetScrollView>
