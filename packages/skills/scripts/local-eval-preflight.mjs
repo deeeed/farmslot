@@ -3,22 +3,29 @@
 // Zero dependencies. `planLocalEval` is pure so tests feed it explicit host facts.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import os from 'node:os';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 const GIB = 1024 ** 3;
 
 /** Memory kept for macOS, the gateway, and the editor/browser the engineer already runs. */
 export const HOST_RESERVE_GB = 6;
-/** One worker slot: agent CLI, dependency install/build, one test browser or simulator. */
-export const SLOT_GB = 6;
-/** One static review workspace for the first-output judge (hosted model, no build). */
-export const REVIEW_GB = 2;
-const MIN_NODE_MAJOR = 22;
+/**
+ * One eval trial: agent CLI, dependency install/build, one test browser or simulator, and the
+ * first-output judge, which runs on the trial's own slot.
+ */
+export const SLOT_GB = 7;
+/** Repository engines floor (`>=22.12.0`). */
+const MIN_NODE = [22, 12];
 
 function gb(bytes) {
   return Math.round((bytes / GIB) * 10) / 10;
+}
+
+function nodeAtLeast(version, [major, minor]) {
+  const [maj, min] = String(version).replace(/^v/, '').split('.').map(Number);
+  return maj > major || (maj === major && min >= minor);
 }
 
 /**
@@ -30,75 +37,55 @@ function gb(bytes) {
  *   hasGit: boolean,
  *   hasSandboxExec: boolean,
  *   localModelGb?: number,
- *   pool?: { max_concurrent_runs?: number, review_workspaces?: { max_concurrent?: number } } | null,
+ *   pool?: { max_concurrent_runs?: number } | null,
  * }} host
  */
 export function planLocalEval(host) {
   const localModelGb = Math.max(0, host.localModelGb ?? 0);
   const totalGb = gb(host.totalMemBytes);
   const budgetGb = totalGb - HOST_RESERVE_GB - localModelGb;
-  // Matches the pool schema default for review_workspaces: 1 up to 32 GB, otherwise 2.
-  const reviewWorkspaces =
-    budgetGb < SLOT_GB + REVIEW_GB
-      ? 0
-      : totalGb > 32 && budgetGb >= SLOT_GB + 2 * REVIEW_GB
-        ? 2
-        : 1;
-  const maxConcurrentRuns = Math.max(
-    0,
-    Math.floor((budgetGb - reviewWorkspaces * REVIEW_GB) / SLOT_GB),
-  );
+  const maxConcurrentTrials = Math.max(0, Math.floor(budgetGb / SLOT_GB));
 
   const blockers = [];
   const warnings = [];
-  const nodeMajor = Number.parseInt(String(host.nodeVersion).replace(/^v/, ''), 10);
-  if (!(nodeMajor >= MIN_NODE_MAJOR)) blockers.push(`node ${host.nodeVersion} < ${MIN_NODE_MAJOR}`);
+  if (!nodeAtLeast(host.nodeVersion, MIN_NODE)) {
+    blockers.push(`node ${host.nodeVersion} < ${MIN_NODE.join('.')}`);
+  }
   if (!host.hasGit) blockers.push('git not found on PATH');
-  if (maxConcurrentRuns < 1) {
+  if (maxConcurrentTrials < 1) {
     blockers.push(
-      `${totalGb} GB total leaves ${Math.max(0, budgetGb)} GB after reserves; one slot needs ${SLOT_GB} GB`,
+      `${totalGb} GB total leaves ${Math.max(0, budgetGb)} GB after reserves; one trial needs ${SLOT_GB} GB`,
     );
   }
 
   const profiles = {
-    proof: maxConcurrentRuns >= 1,
+    proof: maxConcurrentTrials >= 1,
     // dev/fix-bug capsule trials need macOS Seatbelt; proof trials do not.
-    devCapsule: maxConcurrentRuns >= 1 && host.platform === 'darwin' && host.hasSandboxExec,
+    devCapsule: maxConcurrentTrials >= 1 && host.platform === 'darwin' && host.hasSandboxExec,
   };
-  if (!profiles.devCapsule && profiles.proof) {
+  if (profiles.proof && !profiles.devCapsule) {
     warnings.push(
       'sandbox-exec unavailable: dev/fix-bug capsule trials will refuse; proof trials still run',
     );
   }
 
-  const pool = host.pool;
-  if (pool) {
-    const poolRuns = pool.max_concurrent_runs;
+  const poolRuns = host.pool?.max_concurrent_runs;
+  if (host.pool && maxConcurrentTrials >= 1) {
     if (poolRuns === undefined) {
-      warnings.push(`pool has no max_concurrent_runs; set it to ${maxConcurrentRuns}`);
-    } else if (poolRuns > maxConcurrentRuns) {
-      warnings.push(`pool max_concurrent_runs ${poolRuns} exceeds plan ${maxConcurrentRuns}`);
-    }
-    const poolReviews = pool.review_workspaces?.max_concurrent;
-    if (poolReviews !== undefined && poolReviews > reviewWorkspaces) {
-      warnings.push(
-        `pool review_workspaces.max_concurrent ${poolReviews} exceeds plan ${reviewWorkspaces}`,
-      );
+      warnings.push(`pool has no max_concurrent_runs; set it to ${maxConcurrentTrials}`);
+    } else if (poolRuns > maxConcurrentTrials) {
+      warnings.push(`pool max_concurrent_runs ${poolRuns} exceeds plan ${maxConcurrentTrials}`);
     }
   }
 
   return {
-    schema: 'local-eval-preflight/1',
+    schema: 'local-eval-preflight/2',
     ok: blockers.length === 0,
     host: { platform: host.platform, totalGb, localModelGb, node: host.nodeVersion },
     plan: {
-      maxConcurrentRuns,
-      reviewWorkspaces,
-      suiteCap: maxConcurrentRuns,
-      poolPatch: {
-        max_concurrent_runs: Math.max(1, maxConcurrentRuns),
-        review_workspaces: { max_concurrent: reviewWorkspaces },
-      },
+      maxConcurrentTrials,
+      // A blocked host gets no pool advice: max_concurrent_runs has a schema minimum of 1.
+      poolPatch: maxConcurrentTrials >= 1 ? { max_concurrent_runs: maxConcurrentTrials } : null,
     },
     profiles,
     blockers,
@@ -106,14 +93,22 @@ export function planLocalEval(host) {
   };
 }
 
+function valueOf(argv, i, flag) {
+  const value = argv[i + 1];
+  if (value === undefined || value === '' || value.startsWith('--')) {
+    throw new Error(`${flag} requires a value`);
+  }
+  return value;
+}
+
 function parseArgs(argv) {
-  const args = { pool: '', localModelGb: 0, json: false };
+  const args = { pool: '', localModelGb: 0, json: false, help: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--json') args.json = true;
-    else if (arg === '--pool') args.pool = argv[++i] ?? '';
-    else if (arg === '--local-model-gb') args.localModelGb = Number(argv[++i]);
     else if (arg === '--help' || arg === '-h') args.help = true;
+    else if (arg === '--pool') args.pool = valueOf(argv, i++, arg);
+    else if (arg === '--local-model-gb') args.localModelGb = Number(valueOf(argv, i++, arg));
     else throw new Error(`unknown argument: ${arg}`);
   }
   if (!Number.isFinite(args.localModelGb) || args.localModelGb < 0) {
@@ -140,7 +135,7 @@ function render(report) {
     `local-eval preflight: ${report.ok ? 'ready' : 'blocked'}`,
     `host: ${report.host.platform}, ${report.host.totalGb} GB, node ${report.host.node}` +
       (report.host.localModelGb ? `, local model ${report.host.localModelGb} GB` : ''),
-    `plan: ${report.plan.maxConcurrentRuns} worker slot(s), ${report.plan.reviewWorkspaces} review workspace(s), suite cap ${report.plan.suiteCap}`,
+    `plan: at most ${report.plan.maxConcurrentTrials} concurrent trial(s)`,
     `profiles: proof=${report.profiles.proof} dev/fix-bug capsule=${report.profiles.devCapsule}`,
     ...report.blockers.map((b) => `BLOCKER: ${b}`),
     ...report.warnings.map((w) => `warning: ${w}`),
@@ -161,7 +156,9 @@ function main() {
   process.exitCode = report.ok ? 0 : 2;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+// Compare real paths: a symlinked install keeps the link in argv[1] while Node resolves the module.
+const entry = process.argv[1] ? realpathSync(process.argv[1]) : '';
+if (entry === realpathSync(fileURLToPath(import.meta.url))) {
   try {
     main();
   } catch (error) {

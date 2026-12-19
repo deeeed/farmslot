@@ -39,44 +39,50 @@ If you run a model locally (MLX, LM Studio, Ollama), pass its resident size with
 
 ## 2. Single-Mac caps
 
-The preflight plan reserves 6 GB for the OS and gateway, 6 GB per worker slot and 2 GB for one judge review workspace. A 24 GB machine gets 2 worker slots and 1 review workspace; with an 8 GB local model it gets 1 slot.
+The preflight plan reserves 6 GB for the OS and gateway and 7 GB per concurrent trial. The first-output judge runs on the trial's own slot, so the trial budget covers it. A 24 GB machine gets 2 concurrent trials; with an 8 GB local model it gets 1. A blocked host gets no `poolPatch`.
 
-Apply the plan's `poolPatch` to the machine's pool entry before dispatching anything:
+- Set the machine's pool `max_concurrent_runs` to the plan's `poolPatch` value. It caps automatic slot selection only; a pinned `slotId` ignores it.
+- `eval.trial.start` dispatches immediately, so pacing direct starts is up to you: start at most `plan.maxConcurrentTrials` trials, then wait for one to reach a terminal state (`eval.trial.result.get`) before starting the next.
 
-- `max_concurrent_runs`: the plan's slot count. It caps automatic slot selection; a pinned `slotId` ignores it, so do not pin more trials than the cap.
-- `review_workspaces.max_concurrent`: the plan's review count. Judges run here, outside worker slots.
-- Suite cap for A/B batches: `farmslot rpc eval.suite.cap.update '{"capGroupId":"<group>","cap":<suiteCap>}'`, then pass the same `capGroupId` on every `eval.trial.start`.
-
-Swap between A and B sequentially when memory is tight. Two half-starved trials produce timing noise, not a comparison.
+Run A and B one after another when memory is tight. Two half-starved trials produce timing noise, not a comparison.
 
 ## 3. Blind or warm
 
-| Mode  | Use for                                                                                   | Scored | How                                                                     |
-| ----- | ----------------------------------------------------------------------------------------- | ------ | ----------------------------------------------------------------------- |
-| Blind | Proof a fresh worker can reproduce from the diff, criteria and QA profile alone; A/B runs | Yes    | `eval.experiment.create` with `taskProfile: "proof"`, then trial start  |
-| Warm  | Iterating on recipes or the QA profile; reusing retained drafts from a prior QA run       | No     | `farmslot run create --flow-type qa --qa-mode warm --prior-qa-run <id>` |
+| Mode  | Use for                                                                                   | Scored | How                                                                                                  |
+| ----- | ----------------------------------------------------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------- |
+| Blind | Proof a fresh worker can reproduce from the diff, criteria and QA profile alone; A/B runs | Yes    | `eval.experiment.create` with `taskProfile: "proof"`, then `eval.trial.start`                        |
+| Warm  | Iterating on recipes or the QA profile; reusing retained drafts from a prior QA run       | No     | `farmslot run create --project <p> --ticket <ref> --flow-type qa --qa-mode warm --prior-qa-run <id>` |
 
-Pick blind when the answer must not lean on earlier proof: the worker gets an isolated Git store holding only the base and implementation snapshots, no GitHub CLI, no credentials, and no golden recipes. Pick warm while you are still fixing the recipe itself; switch to blind once it passes, so the final signal comes from a cold worker.
+Pick blind when the answer must not lean on earlier proof. The worker's task inputs carry only the base and implementation snapshots, the criteria and the QA profile: no golden recipes, prior proof results or PR identity, a Git store without remotes or other history, no GitHub CLI and no credentials in its environment. Proof workers run without a filesystem sandbox, so other checkouts and operator files on the machine stay readable; recorded GitHub attempts and changed inputs invalidate the trial, but nothing prevents those reads. Treat the result as yours to act on, not as certified isolation.
+
+Pick warm while you are still fixing the recipe itself; switch to blind once it passes, so the final signal comes from a cold worker.
 
 Proof trials do not need `sandbox-exec`. `dev` and `fix-bug` capsule trials do; the preflight reports that as `profiles.devCapsule`.
 
 ## 4. Run a blind proof trial
 
-Eval methods are RPC-only today. Create the experiment once per case:
+Eval methods are RPC-only today. Create the experiment once per case. Proof admission requires the problem text in `objective`, the ordered criteria, and the GitHub repository holding both commits; the gateway reads them from GitHub, so push the branch first.
 
 ```bash
 farmslot rpc eval.experiment.create '{
   "project": "<project>",
-  "source": { "kind": "git-ref", "ref": "<branch>", "baseSha": "<base-sha>", "headSha": "<head-sha>" },
+  "source": {
+    "kind": "git-ref",
+    "ref": "<branch>",
+    "repository": "<owner>/<repo>",
+    "baseSha": "<base-sha>",
+    "headSha": "<head-sha>"
+  },
   "taskProfile": "proof",
+  "objective": "<problem statement>",
   "acceptanceCriteria": ["<AC 1>", "<AC 2>"],
   "qaProfileId": "<qa-profile>"
 }'
 ```
 
-Use `{ "kind": "merged-pr", "ref": "<owner/repo#n>" }` for a merged PR. Keep the returned `experimentManifestPath`.
+For a merged PR use `"source": { "kind": "merged-pr", "ref": "https://github.com/<owner>/<repo>/pull/<n>" }`. Keep the returned `experimentManifestPath`.
 
-Start one trial per candidate. Each distinct axis set is its own candidate; `repeat: true` adds a repetition of the same one:
+Start one trial per candidate. A distinct runner, model, harness profile or axis set is its own candidate:
 
 ```bash
 farmslot rpc eval.trial.start '{
@@ -84,14 +90,19 @@ farmslot rpc eval.trial.start '{
   "experimentManifestPath": "<path>",
   "label": "A: <model-a>",
   "axes": { "model": { "name": "<model-a>" } },
-  "model": "<model-a>",
-  "capGroupId": "<group>"
+  "model": "<model-a>"
 }'
 ```
 
-For a library A/B, keep model and runner fixed and vary `skillsRef` (or `skillsSourceOverride` for a local checkout) and the matching `axes.harness`/`axes.baseRecipe` reference. Change one axis per pair or the result explains nothing.
+Repetitions of the same candidate need `"repeat": true` and a distinct, stable `"trialId"` each (`a-1`, `a-2`). Without a `trialId`, every repeated call creates a new trial.
 
-`eval.trial.start` can take up to 60 s to answer; `farmslot rpc` already waits long enough. Do not retry on a client timeout: re-send the same params and the gateway returns the recorded trial.
+`eval.trial.start` can take up to 60 s to answer; `farmslot rpc` already waits long enough. After a client timeout, re-send the identical params, including the same `trialId`; the gateway returns the recorded trial instead of creating another.
+
+Model or runner A/B: trials in one experiment that differ only in `model`, `runner` or `harnessProfile`.
+
+Library A/B: proof trials refuse `skillsRef`, `skillsSourceOverride` and `candidateTemplatePath`, because the QA profile and its execution template are fixed when the experiment is created. Create two experiments from the same source, objective and criteria that differ only in `qaProfileId`, each profile selecting one library version, then start the same candidate in each. `dev` and `fix-bug` trials take `skillsRef`, `skillsSourceOverride` or `candidateTemplatePath` per trial instead.
+
+Change one variable per pair, or the result explains nothing.
 
 Run the project's own eval harness locally only when it exposes a documented command; never invent one. Its output is a diagnostic, not a trial receipt.
 
@@ -109,7 +120,7 @@ Read, in this order:
 4. `candidatePackage.metrics`: worker duration, turns, tokens, cost estimate. Unknown cost stays unknown, never zero.
 5. `missingData`: evidence the worker did not produce. Missing is a result, not a gap to fill by hand.
 
-Compare A and B only on eligible trials of the same experiment. Report counts with repeats, for example `B 3/3 eligible pass vs A 1/3`, never a single-run win.
+Compare A and B only on eligible trials of the same case: one experiment for a model A/B, sibling experiments for a library A/B. Report counts with repeats, for example `B 3/3 eligible pass vs A 1/3`, never a single-run win.
 
 ## 6. Extract library improvements
 
@@ -118,13 +129,13 @@ When B wins or a trial fails for a reason the library could have prevented:
 1. Find the step where the worker lost time or proof (task transcript, recipe artifacts, judge findings).
 2. Classify it: missing recipe action, weak QA profile instruction, unclear skill step, or a product bug. Only the first three are library changes.
 3. Write the smallest change to the skill, recipe or QA profile in its owning repository, with the trial `runId` and verdict as evidence.
-4. Prove it: rerun the same experiment with the changed `skillsRef` as a new candidate. Keep the old trial as the baseline.
+4. Prove it: rerun the same case with the change as the B side (a new QA profile experiment for proof, a new `skillsRef` for dev/fix-bug). Keep the old trial as the baseline.
 
 ## Hard Rules
 
 - Never edit worker inputs, frozen packages or eval stores to make a trial pass.
 - Never use `isolation: "exposed"` for a result you will share; exposed trials are excluded from scoring by design.
-- Never exceed the preflight plan by pinning slots.
+- Never run more trials at once than the preflight plan allows.
 - Report receipts (`runId`, eligibility, verdict) rather than summaries of them.
 
 ## Output
