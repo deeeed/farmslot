@@ -114,6 +114,11 @@ export const deviceHubStyles = css`
   .toolbar select {
     width: auto;
   }
+  .wall-note {
+    margin: 0;
+    padding: 8px 12px 0;
+    color: ${unsafeCSS(colors.statusWarn)};
+  }
   .wall {
     display: grid;
     flex: 1;

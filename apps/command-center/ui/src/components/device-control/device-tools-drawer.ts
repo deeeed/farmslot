@@ -3,14 +3,21 @@ import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import {
+  deepLinkAction,
   DEVICE_PERMISSION_SERVICES,
   type DeviceControlSession,
   type DeviceHostToolAction,
   DeviceMethods,
+  type DeviceSlotBinding,
+  deviceStreamBlock,
   type DeviceToolResult,
   type DeviceToolsHostResult,
   type DeviceUiToolAction,
   type FleetDevice,
+  installBuildAction,
+  locationAction,
+  permissionAction,
+  type ToolActionResult,
 } from '@farmslot/protocol';
 
 import { gateway } from '../../gateway-client.js';
@@ -18,17 +25,11 @@ import { colors } from '../../styles/theme-tokens.js';
 
 import { deviceUiStyles } from './device-control.styles.js';
 import { deviceControl } from './device-control-client.js';
-import type { DeviceSlotBinding } from './device-control-model.js';
 import { deviceRefusal } from './device-refusals.js';
 import {
-  deepLinkAction,
   DEVICE_ORIENTATION_LABELS,
   type DeviceToolForm,
   EMPTY_TOOL_FORM,
-  installBuildAction,
-  locationAction,
-  permissionAction,
-  type ToolActionResult,
 } from './device-tools-model.js';
 
 type AnyToolAction = DeviceUiToolAction | DeviceHostToolAction;
@@ -208,7 +209,7 @@ export class DeviceToolsDrawer extends LitElement {
           'Screenshot',
           () => void this._run({ tool: 'screenshot' }),
           'screenshot',
-          running,
+          this.device !== undefined && deviceStreamBlock(this.device) === null,
         )}
       </div>
       <div class="row">
@@ -236,20 +237,27 @@ export class DeviceToolsDrawer extends LitElement {
 
   private _renderForms() {
     const shared = Boolean(this.device?.shared);
+    const permission = (op: 'grant' | 'revoke') =>
+      this._submit(permissionAction(op, this._form.permissionService, this._form.permissionApp));
     return html`<section>
         <h3>Install build</h3>
         ${this._field('buildPath', 'Build path on the device machine')}
         ${this._field('buildSha256', shared ? 'SHA-256 (required)' : 'SHA-256 (optional)')}
         ${this._button(
           'Install',
-          () => this._submit(installBuildAction(this._form, shared)),
+          () =>
+            this._submit(installBuildAction(this._form.buildPath, this._form.buildSha256, shared)),
           'install-build',
         )}
       </section>
       <section>
         <h3>Open a link</h3>
         ${this._field('deepLink', 'Deep link', 'myapp://home')}
-        ${this._button('Open', () => this._submit(deepLinkAction(this._form)), 'deep-link')}
+        ${this._button(
+          'Open',
+          () => this._submit(deepLinkAction(this._form.deepLink)),
+          'deep-link',
+        )}
       </section>
       <section>
         <h3>Permissions</h3>
@@ -260,16 +268,8 @@ export class DeviceToolsDrawer extends LitElement {
           DEVICE_PERMISSION_SERVICES.map((service) => [service, service] as const),
         )}
         <div class="row">
-          ${this._button(
-            'Grant',
-            () => this._submit(permissionAction(this._form, 'grant')),
-            'permissions',
-          )}
-          ${this._button(
-            'Revoke',
-            () => this._submit(permissionAction(this._form, 'revoke')),
-            'permissions',
-          )}
+          ${this._button('Grant', () => permission('grant'), 'permissions')}
+          ${this._button('Revoke', () => permission('revoke'), 'permissions')}
         </div>
       </section>
       <section>
@@ -279,7 +279,7 @@ export class DeviceToolsDrawer extends LitElement {
         </div>
         ${this._button(
           'Set location',
-          () => this._submit(locationAction(this._form)),
+          () => this._submit(locationAction(this._form.latitude, this._form.longitude)),
           'mock-location',
         )}
       </section>`;

@@ -1,11 +1,9 @@
 // Stateless pieces of `<device-control-panel>`: the HUD, the hardware keys and the dialog text.
 import { html, nothing } from 'lit';
 
-import type { DeviceNamedKey, FleetDevice } from '@farmslot/protocol';
+import { deviceHolderRun, type DeviceNamedKey, type FleetDevice } from '@farmslot/protocol';
 
 import type { StreamFeedStats } from '../stream-feed/stream-feed.js';
-
-import { deviceHolderRun } from './device-control-model.js';
 
 export interface DeviceHud {
   stats: StreamFeedStats;

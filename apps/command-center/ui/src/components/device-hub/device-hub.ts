@@ -8,11 +8,13 @@ import {
   DEVICE_TIER_FIELD,
   DEVICE_TOOLS_FIELD,
   type FleetDevice,
+  focusedDevice,
   viewChoiceField,
   viewListField,
 } from '@farmslot/protocol';
 
 import '../device-control/device-control-panel.js';
+import './device-stream-picker.js';
 
 import { type AppState, getState, subscribe, updateGlobalFilters } from '../../state.js';
 import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
@@ -25,12 +27,12 @@ import {
   closePane,
   DEVICE_LAYOUTS,
   type DeviceLayout,
-  focusedDevice,
   machineGroups,
   pauseAllPanes,
   pausePane,
   startPane,
   streamAllPanes,
+  wallIsFull,
   type WallPanes,
   wallTiles,
 } from './device-hub-model.js';
@@ -136,13 +138,19 @@ export class DeviceHub extends LitElement {
     this._mode = 'focus';
   };
 
-  private _renderToolbar(devices: readonly FleetDevice[]) {
+  /** The link names the device it opened: each client may have other filters to pick one by. */
+  private _setMode(mode: 'grid' | 'focus', focused: FleetDevice | undefined) {
+    this._mode = mode;
+    if (mode === 'focus' && focused) this._focus = focused.id;
+  }
+
+  private _renderToolbar(devices: readonly FleetDevice[], focused: FleetDevice | undefined) {
     const mode = (value: 'grid' | 'focus', label: string) =>
       html`<button
         type="button"
         data-testid=${`device-mode-${value}`}
         aria-pressed=${this._mode === value ? 'true' : 'false'}
-        @click=${() => (this._mode = value)}
+        @click=${() => this._setMode(value, focused)}
       >
         ${label}
       </button>`;
@@ -150,7 +158,14 @@ export class DeviceHub extends LitElement {
       ${mode('grid', 'Grid 15 FPS')} ${mode('focus', 'Focus 60 FPS')}
       <span class="spacer"></span>
       ${this._mode === 'grid'
-        ? html`<button
+        ? html`<device-stream-picker
+              .devices=${this._fleet.devices}
+              .filters=${this._filters}
+              .disabled=${wallIsFull(this._wall)}
+              @stream-picked=${(event: CustomEvent<string>) =>
+                this._setPanes(startPane(this._wall, event.detail))}
+            ></device-stream-picker>
+            <button
               type="button"
               data-testid="device-stream-all"
               @click=${() => this._setPanes(streamAllPanes(this._wall, devices))}
@@ -240,12 +255,13 @@ export class DeviceHub extends LitElement {
         onRefresh: this._fleet.reread,
       })}
       <main class="main" @device-cleaned=${this._fleet.reread}>
-        ${this._renderToolbar(devices)}
+        ${this._renderToolbar(devices, focused)}
         ${this._mode === 'focus'
           ? this._renderFocus(focused)
           : renderDeviceHubWall({
               tiles: wallTiles(this._wall, devices, this._layout),
               layout: this._layout,
+              full: wallIsFull(this._wall),
               floatingId: devicePip.deviceId,
               onStart: (key) => this._setPanes(startPane(this._wall, key)),
               onPause: (key) => this._setPanes(pausePane(this._wall, key)),

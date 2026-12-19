@@ -4,9 +4,16 @@ import { html, LitElement, nothing, type PropertyValues } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
 
 import {
+  deviceBinding,
+  deviceControlBlock,
+  deviceInputBlock,
   type DeviceInputEvent,
+  deviceLeaseBadge,
   type DeviceNamedKey,
+  type DeviceSlotBinding,
+  deviceStreamBlock,
   type FleetDevice,
+  isDeviceQuarantined,
   pointerToVideoFraction,
 } from '@farmslot/protocol';
 
@@ -19,15 +26,6 @@ import type { StreamFeed } from '../stream-feed/stream-feed.js';
 
 import { deviceControlPanelStyles, deviceUiStyles } from './device-control.styles.js';
 import { deviceControl, type DeviceControlState } from './device-control-client.js';
-import {
-  controlBlock,
-  deviceBinding,
-  deviceLeaseBadge,
-  type DeviceSlotBinding,
-  inputBlock,
-  isQuarantined,
-  streamBlock,
-} from './device-control-model.js';
 import {
   DeviceGestures,
   DeviceInputPump,
@@ -145,7 +143,10 @@ export class DeviceControlPanel extends LitElement {
   private get _streams(): boolean {
     const device = this.device;
     return Boolean(
-      device && !this._elsewhere && !isQuarantined(device) && streamBlock(device) === null,
+      device &&
+      !this._elsewhere &&
+      !isDeviceQuarantined(device) &&
+      deviceStreamBlock(device) === null,
     );
   }
 
@@ -205,7 +206,7 @@ export class DeviceControlPanel extends LitElement {
   private get _canInput(): boolean {
     const { phase, session } = this._control;
     const painted = this._feed?.paintedFrame ?? null;
-    return phase === 'held' && session !== undefined && inputBlock(session, painted) === null;
+    return phase === 'held' && session !== undefined && deviceInputBlock(session, painted) === null;
   }
 
   private _fraction(event: MouseEvent): VideoFraction | null {
@@ -282,7 +283,7 @@ export class DeviceControlPanel extends LitElement {
       >
         ${phase === 'releasing' ? 'Releasing…' : 'Release control'}
       </button>`;
-    const blocked = controlBlock(device);
+    const blocked = deviceControlBlock(device);
     return html`<button
       type="button"
       class="primary"
@@ -339,10 +340,10 @@ export class DeviceControlPanel extends LitElement {
         : '';
     const lines = [
       notice,
-      session && this._streams ? inputBlock(session, painted) : '',
+      session && this._streams ? deviceInputBlock(session, painted) : '',
       unverified,
       this._inputNotice,
-      session ? paused : controlBlock(device),
+      session ? paused : deviceControlBlock(device),
     ].filter(Boolean);
     return lines.length === 0
       ? nothing
@@ -352,7 +353,7 @@ export class DeviceControlPanel extends LitElement {
   }
 
   private _renderPicture(device: FleetDevice) {
-    if (isQuarantined(device))
+    if (isDeviceQuarantined(device))
       return html`<device-quarantine-notice .device=${device}></device-quarantine-notice>`;
     if (this._elsewhere)
       return html`<div class="empty">
@@ -361,7 +362,7 @@ export class DeviceControlPanel extends LitElement {
           Dock it here
         </button>
       </div>`;
-    const blocked = streamBlock(device);
+    const blocked = deviceStreamBlock(device);
     const binding = this._binding;
     if (blocked || !binding)
       return html`<div class="empty" data-testid="device-no-picture">${blocked}</div>`;

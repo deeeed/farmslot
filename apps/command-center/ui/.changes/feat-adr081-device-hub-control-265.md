@@ -4,3 +4,4 @@
 - Quarantined devices show the reason and a "Clean and return to service" button
 - Sessions that hold or queue a device have a Device tab, and the device can float over the page while you chat
 - Live device pictures come back by themselves after the gateway connection drops
+- "Add stream" puts a slot's browser or other stream on the device wall, and the wall says when its eight streams are in use

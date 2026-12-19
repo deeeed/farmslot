@@ -6,7 +6,10 @@ import {
   DEVICE_MODE_FIELD,
   DEVICE_TIER_FIELD,
   DEVICE_TOOLS_FIELD,
+  deviceBinding,
+  deviceStreamBlock,
   type FleetDevice,
+  focusedDevice,
   Methods,
   type RuntimeCapabilityRetryCleanParams,
   type RuntimeCapabilityRetryCleanResult,
@@ -20,13 +23,7 @@ import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access'
 import { useConnectionStore } from '../../store/connection';
 import { useFilterStore } from '../../store/filters';
 
-import {
-  deviceFleetQuery,
-  deviceRefusal,
-  deviceSections,
-  deviceTarget,
-  streamTier,
-} from './device-fleet-model';
+import { deviceFleetQuery, deviceRefusal, deviceSections, streamTier } from './device-fleet-model';
 import { useDeviceControl } from './use-device-control';
 import { useDeviceVideo } from './use-device-video';
 
@@ -60,9 +57,12 @@ export function useDevicesController() {
   const fleet = observation.data;
   const sections = useMemo(() => (fleet ? deviceSections(fleet, machines) : []), [fleet, machines]);
   const focusId = view.get(DEVICE_FOCUS_FIELD);
-  const open = view.get(DEVICE_MODE_FIELD) === 'focus' && focusId !== '';
-  const device = open ? fleet?.devices.find(({ id }) => id === focusId) : undefined;
-  const target = device && deviceTarget(device);
+  const open = view.get(DEVICE_MODE_FIELD) === 'focus';
+  // A link names its device whatever the filters hide; without one, the first they show.
+  const choices = focusId ? (fleet?.devices ?? []) : sections.flatMap(({ data }) => data);
+  const device = open ? focusedDevice(choices, focusId) : undefined;
+  const target = (device && deviceBinding(device)) ?? undefined;
+  const watched = device && deviceStreamBlock(device) === null ? target : undefined;
   const tierChoice = view.get(DEVICE_TIER_FIELD);
 
   const active = focused && appActive && connected ? client : null;
@@ -70,7 +70,7 @@ export function useDevicesController() {
   const video = useDeviceVideo(
     active,
     headers,
-    target,
+    watched,
     streamTier(tierChoice, control.session !== null),
   );
 

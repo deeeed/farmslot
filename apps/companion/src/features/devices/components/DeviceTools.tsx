@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Alert, Image, ScrollView, Text, TextInput, View } from 'react-native';
 
-import type { FleetDevice } from '@farmslot/protocol';
+import { deviceStreamBlock, type FleetDevice } from '@farmslot/protocol';
 
 import { colors } from '../../../lib/theme';
 import type { PaintedFrame } from '../device-player-html';
@@ -20,10 +20,12 @@ import { DeviceButton } from './DeviceButton';
 
 function ToolForm({
   form,
+  shared,
   disabled,
   onRun,
 }: {
   form: DeviceToolForm;
+  shared: boolean;
   disabled: boolean;
   onRun: (action: DeviceAction) => void;
 }) {
@@ -31,7 +33,7 @@ function ToolForm({
   const [error, setError] = useState<string | null>(null);
   const submit = () => {
     try {
-      onRun(form.build(values));
+      onRun(form.build(values, shared));
       setError(null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -61,11 +63,11 @@ function ToolForm({
 }
 
 export function DeviceTools({
-  platform,
+  device,
   control,
   painted,
 }: {
-  platform: FleetDevice['platform'];
+  device: FleetDevice;
   control: DeviceControl;
   painted: PaintedFrame | undefined;
 }) {
@@ -90,10 +92,10 @@ export function DeviceTools({
       <View style={styles.row}>
         <DeviceButton
           label={SCREENSHOT_BUTTON.label}
-          disabled={control.busy}
+          disabled={control.busy || deviceStreamBlock(device) !== null}
           onPress={() => press(SCREENSHOT_BUTTON)}
         />
-        {deviceButtons(platform).map((button) => (
+        {deviceButtons(device.platform).map((button) => (
           <DeviceButton
             key={button.label}
             label={button.label}
@@ -111,7 +113,15 @@ export function DeviceTools({
           />
         ))}
       </View>
-      {form ? <ToolForm key={form.id} form={form} disabled={disabled} onRun={run} /> : null}
+      {form ? (
+        <ToolForm
+          key={form.id}
+          form={form}
+          shared={Boolean(device.shared)}
+          disabled={disabled}
+          onRun={run}
+        />
+      ) : null}
       {control.image ? (
         <>
           <Image

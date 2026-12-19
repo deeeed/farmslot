@@ -1,8 +1,11 @@
 import {
   type DeviceInventoryFleetResult,
+  type DeviceLeaseBadge,
+  deviceLeaseBadge,
   type FleetDevice,
   type FleetDeviceLease,
   type FleetDeviceMachine,
+  isDeviceQuarantined,
   Methods,
   type ScreenStreamTier,
 } from '@farmslot/protocol';
@@ -58,35 +61,30 @@ export function holderLabel({ holder }: FleetDeviceLease): string {
   return holder.redacted ? holder.label : `${holder.label} · ${holder.slotId}`;
 }
 
+const LEASE_TONES: Record<DeviceLeaseBadge['tone'], BadgeTone> = {
+  idle: 'info',
+  run: 'info',
+  foreign: 'warn',
+  human: 'warn',
+  error: 'bad',
+};
+
 export function deviceBadges(device: FleetDevice): DeviceBadge[] {
-  const badges: DeviceBadge[] = [
+  const lease = deviceLeaseBadge(device);
+  const waiters = device.lease?.waiters ?? 0;
+  return [
     {
       label: device.state ?? (device.running ? 'Running' : 'State unknown'),
       tone: device.running ? 'good' : 'info',
     },
+    { label: lease.text, tone: LEASE_TONES[lease.tone] },
+    ...(waiters > 0 ? [{ label: `${waiters} waiting`, tone: 'warn' as const }] : []),
   ];
-  const { lease, control } = device;
-  if (lease?.state === 'quarantined') badges.push({ label: 'Quarantined', tone: 'bad' });
-  else if (lease) badges.push({ label: `Lease ${lease.state}`, tone: 'info' });
-  if (lease && lease.waiters > 0) badges.push({ label: `${lease.waiters} waiting`, tone: 'warn' });
-  if (control)
-    badges.push({
-      label: control.mine ? 'You have control' : `Controlled by ${control.label}`,
-      tone: 'warn',
-    });
-  return badges;
 }
 
 export function quarantineReason(device: FleetDevice): string | null {
-  if (device.lease?.state !== 'quarantined') return null;
-  return device.lease.quarantineReason ?? 'The gateway gave no reason.';
-}
-
-/** The slot to view and control through: the visible holder's, else the first that names it. */
-export function deviceTarget(device: FleetDevice): FleetDevice['slots'][number] | undefined {
-  const holder = device.lease?.holder;
-  const held = holder && !holder.redacted ? holder.slotId : undefined;
-  return device.slots.find(({ slotId }) => slotId === held) ?? device.slots[0];
+  if (!isDeviceQuarantined(device)) return null;
+  return device.lease?.quarantineReason ?? 'The gateway gave no reason.';
 }
 
 /** `auto` watches at 15 FPS and asks for 60 while the operator drives: a host serves two 60s. */

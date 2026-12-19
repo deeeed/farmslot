@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { FleetDevice, FleetDeviceMachine } from '@farmslot/protocol';
+import type { FleetDevice, FleetDeviceMachine, SlotResource } from '@farmslot/protocol';
 
 import {
   closePane,
-  focusedDevice,
   layoutColumns,
   machineGroups,
   MAX_WALL_STREAMS,
+  otherStreams,
   parsePaneKey,
   pauseAllPanes,
   pausePane,
@@ -125,9 +125,57 @@ test('an offline machine without devices stays listed', () => {
   assert.equal(machineGroups(machines, [device('a')], ['node-b']).length, 1);
 });
 
-test('focus without a link picks a device with a picture; an unknown link picks nothing', () => {
-  const ok = device('ok');
-  assert.equal(focusedDevice([quarantined, ok], ''), ok);
-  assert.equal(focusedDevice([quarantined, ok], quarantined.id), quarantined);
-  assert.equal(focusedDevice([quarantined, ok], 'node-a:gone'), undefined);
+test('resuming past the limit waits for a free stream, then takes exactly that one', () => {
+  const panes = Array.from({ length: 10 }, (_, index) => `d${index}:android`);
+  const all = { panes, paused: [] };
+  const live = (state: Parameters<typeof wallTiles>[0]) =>
+    wallTiles(state, [], 'auto')
+      .filter((tile) => tile.state === 'live')
+      .map((tile) => tile.key);
+  assert.equal(startPane(all, 'd9:android'), all);
+  const resumed = startPane(pausePane(all, 'd0:android'), 'd9:android');
+  // d8 moved up when d0 was paused, so there is again no free one for d9.
+  assert.deepEqual(live(resumed), panes.slice(1, 9));
+  const one = { panes, paused: panes.slice(7) };
+  assert.deepEqual(live(startPane(one, 'd9:android')), [...panes.slice(0, 7), 'd9:android']);
+});
+
+test('two linked panes of one device are two tiles with their own keys', () => {
+  const shared = device('shared', {
+    slots: [
+      { slotId: 's1', resourceId: 'ios' },
+      { slotId: 's2', resourceId: 'ios' },
+    ],
+  });
+  const tiles = wallTiles({ panes: ['s1:ios', 's2:ios'], paused: [] }, [shared], 'auto');
+  assert.deepEqual(
+    tiles.map((tile) => tile.key),
+    ['s1:ios', 's2:ios'],
+  );
+});
+
+test('a slot offers its browser, and nothing the inventory already lists', () => {
+  const resource = (
+    id: string,
+    type: 'device' | 'browser' | 'dev-server',
+    platform?: string,
+    streamable = true,
+  ): SlotResource => ({
+    id,
+    definition: { type, platform, label: id, streamable, controllable: true },
+    status: 'running',
+  });
+  const streams = otherStreams(
+    { slot: 'webapp-1', platform: 'chrome' },
+    [
+      resource('browser', 'browser', 'chrome'),
+      resource('firefox', 'browser', 'firefox'),
+      resource('android', 'device', 'chrome'),
+      resource('server', 'dev-server', undefined, false),
+    ],
+    [device('phone', { slots: [{ slotId: 'webapp-1', resourceId: 'android' }] })],
+  );
+  assert.deepEqual(streams, [
+    { key: 'webapp-1:browser', label: 'webapp-1 / browser', status: 'running' },
+  ]);
 });

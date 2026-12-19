@@ -1,7 +1,13 @@
 // Pure model of the `#devices` hub: which devices show, and what the grid wall streams.
-import type { FleetDevice, FleetDeviceMachine } from '@farmslot/protocol';
-
-import { deviceBinding, streamBlock } from '../device-control/device-control-model.js';
+import {
+  deviceBinding,
+  deviceStreamBlock,
+  type FleetDevice,
+  type FleetDeviceMachine,
+  type ResourceStatus,
+  type SlotResource,
+  type SlotStatus,
+} from '@farmslot/protocol';
 
 export const DEVICE_LAYOUTS = ['auto', '1x1', '2x1', '2x2', '3x2', '4x2'] as const;
 export type DeviceLayout = (typeof DEVICE_LAYOUTS)[number];
@@ -34,11 +40,25 @@ export function parsePaneKey(key: string): { slotId: string; resourceId: string 
     : null;
 }
 
-export function startPane({ panes, paused }: WallPanes, key: string): WallPanes {
-  return {
-    panes: panes.includes(key) ? panes : [...panes, key],
-    paused: paused.filter((other) => other !== key),
-  };
+/** The panes that stream: the first ones that are not paused, up to what one connection carries. */
+export function livePanes({ panes, paused }: WallPanes): string[] {
+  return [...new Set(panes)]
+    .filter((key) => parsePaneKey(key) && !paused.includes(key))
+    .slice(0, MAX_WALL_STREAMS);
+}
+
+export const wallIsFull = (state: WallPanes): boolean =>
+  livePanes(state).length >= MAX_WALL_STREAMS;
+
+/**
+ * Streams the asked pane, also when the link holds more than one connection carries: what is past
+ * the limit is paused by name then, so the place this one takes is the free one.
+ */
+export function startPane(state: WallPanes, key: string): WallPanes {
+  const live = livePanes(state);
+  if (live.includes(key) || live.length >= MAX_WALL_STREAMS) return state;
+  const panes = state.panes.includes(key) ? state.panes : [...state.panes, key];
+  return { panes, paused: panes.filter((other) => other !== key && !live.includes(other)) };
 }
 
 export function pausePane({ panes, paused }: WallPanes, key: string): WallPanes {
@@ -58,7 +78,7 @@ export function streamAllPanes(state: WallPanes, devices: readonly FleetDevice[]
   const added = devices.flatMap((device) => {
     const binding = deviceBinding(device);
     const shown = device.slots.some((slot) => opened.has(bindingKey(slot)));
-    return binding && !shown && streamBlock(device) === null && !isOut(device)
+    return binding && !shown && deviceStreamBlock(device) === null && !isOut(device)
       ? [bindingKey(binding)]
       : [];
   });
@@ -89,17 +109,15 @@ export function wallTiles(
   devices: readonly FleetDevice[],
   layout: DeviceLayout,
 ): WallTile[] {
+  const live = livePanes(state);
   const open = [...new Set(state.panes)].flatMap((key): WallTile[] => {
     const binding = parsePaneKey(key);
     if (!binding) return [];
     const device = devices.find((candidate) =>
       candidate.slots.some((slot) => bindingKey(slot) === key),
     );
-    return [{ key, ...binding, device, state: state.paused.includes(key) ? 'paused' : 'live' }];
+    return [{ key, ...binding, device, state: live.includes(key) ? 'live' : 'paused' }];
   });
-  let live = 0;
-  for (const tile of open)
-    if (tile.state === 'live' && ++live > MAX_WALL_STREAMS) tile.state = 'paused';
   const shown = new Set(open.map((tile) => tile.device?.id));
   const standby = devices
     .filter((device) => !shown.has(device.id) && !isIdleExtra(device))
@@ -136,11 +154,29 @@ export function machineGroups(
     }));
 }
 
-/** The linked device, or the first running one when the link names none. */
-export function focusedDevice(
+export interface OtherStream {
+  key: string;
+  label: string;
+  status: ResourceStatus;
+}
+
+/** What a slot can stream that is not a phone or simulator of the inventory, such as a browser. */
+export function otherStreams(
+  slot: Pick<SlotStatus, 'slot' | 'platform'>,
+  resources: readonly SlotResource[],
   devices: readonly FleetDevice[],
-  focus: string,
-): FleetDevice | undefined {
-  if (focus) return devices.find((device) => device.id === focus);
-  return devices.find((device) => streamBlock(device) === null && !isOut(device)) ?? devices[0];
+): OtherStream[] {
+  const listed = new Set(devices.flatMap((device) => device.slots.map(bindingKey)));
+  return resources
+    .filter(({ definition: { streamable, type, platform } }) => {
+      if (!streamable) return false;
+      // A project declares every platform's devices and browsers; a slot has only its own.
+      return !platform || (type !== 'device' && type !== 'browser') || platform === slot.platform;
+    })
+    .map(({ id, definition, status }) => ({
+      key: bindingKey({ slotId: slot.slot, resourceId: id }),
+      label: `${slot.slot} / ${definition.label}`,
+      status,
+    }))
+    .filter(({ key }) => !listed.has(key));
 }

@@ -2,3 +2,4 @@
 - Add `device.inventory.fleet`, `device.control.takeOver`, `device.control.release`, `device.input`, `device.tools.ui`, `device.tools.host`, `runtime.capability.retryClean` and the `device.control.changed` event.
 - Record human interventions on a run and the control override on a shared-device window.
 - Give `#devices` URL state for the focused device, stream tier and tools drawer, and a Companion `/devices` link.
+- Share the device lease, control, stream and tool decisions between Command Center and Companion.

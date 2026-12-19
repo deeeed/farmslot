@@ -1,18 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type {
-  DeviceInventoryFleetResult,
-  DeviceTouchPhase,
-  FleetDevice,
-  FleetDeviceMachine,
+import {
+  DEVICE_FOCUS_FIELD,
+  DEVICE_MODE_FIELD,
+  type DeviceInventoryFleetResult,
+  type DeviceTouchPhase,
+  type FleetDevice,
+  type FleetDeviceMachine,
+  focusedDevice,
 } from '@farmslot/protocol';
+import { companionRouteFromViewRoute } from '@farmslot/protocol/surfaces/view-links';
 
 import {
   deviceBadges,
   deviceRefusal,
   deviceSections,
-  deviceTarget,
   holderLabel,
   quarantineReason,
   streamTier,
@@ -96,10 +99,9 @@ test('a foreign holder is only "another principal"; a visible one names its slot
   assert.equal(holderLabel(foreign.lease), 'another principal');
   assert.deepEqual(
     deviceBadges(foreign).map(({ label }) => label),
-    ['Booted', 'Quarantined', '2 waiting'],
+    ['Booted', 'quarantined', '2 waiting'],
   );
   assert.equal(quarantineReason(foreign), 'The gateway gave no reason.');
-  assert.equal(deviceTarget(foreign)?.slotId, 'app-1');
 
   const visible: FleetDevice = {
     ...device,
@@ -111,7 +113,10 @@ test('a foreign holder is only "another principal"; a visible one names its slot
   };
   assert.ok(visible.lease);
   assert.equal(holderLabel(visible.lease), 'Arthur · app-2');
-  assert.equal(deviceTarget(visible)?.resourceId, 'shared-sim');
+  assert.deepEqual(
+    deviceBadges(visible).map(({ label }) => label),
+    ['Booted', 'Arthur', '2 waiting'],
+  );
   assert.equal(quarantineReason(visible), null);
 });
 
@@ -216,10 +221,10 @@ test('snapshots never overlap, keep the interval and stop on abort', async () =>
 });
 
 test('tool forms build typed actions and refuse unusable values', () => {
-  const build = (id: string, values: Record<string, string>) => {
+  const build = (id: string, values: Record<string, string>, shared = false) => {
     const form = DEVICE_TOOL_FORMS.find((candidate) => candidate.id === id);
     assert.ok(form);
-    return form.build(values);
+    return form.build(values, shared);
   };
   assert.deepEqual(build('location', { lat: '48.85', lon: '-2.3' }), {
     via: 'ui',
@@ -232,4 +237,28 @@ test('tool forms build typed actions and refuse unusable values', () => {
   assert.throws(() => build('location', { lat: '91', lon: '0' }), /Latitude/);
   assert.throws(() => build('grant', { service: 'root', appId: 'a.b' }), /Use one of/);
   assert.throws(() => build('install', { path: '/a.apk', sha256: 'abc' }), /64 hexadecimal/);
+  assert.throws(() => build('install', { path: '/a.apk' }, true), /needs the SHA-256/);
+});
+
+test('a Focus link opens the same device in both clients, named or not', () => {
+  const broken: FleetDevice = {
+    ...device,
+    id: 'mini:ios:Q',
+    lease: {
+      state: 'quarantined',
+      since: '2026-12-19T00:00:00.000Z',
+      holder: { label: 'Arthur', runId: 'run-1', slotId: 'app-1' },
+      waiters: 0,
+    },
+  };
+  const opened = (hash: string) => {
+    const route = companionRouteFromViewRoute(hash);
+    assert.ok(route);
+    assert.match(route, /^\/devices\?/);
+    const params = new URL(route, 'http://companion').searchParams;
+    assert.equal(DEVICE_MODE_FIELD.read(params), 'focus');
+    return focusedDevice([broken, device], DEVICE_FOCUS_FIELD.read(params))?.id;
+  };
+  assert.equal(opened('#devices?deviceMode=focus'), device.id);
+  assert.equal(opened(`#devices?deviceMode=focus&deviceFocus=${broken.id}`), broken.id);
 });

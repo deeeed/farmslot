@@ -8,6 +8,7 @@ import {
   type DeviceInputEvent,
   type DeviceInputParams,
   DeviceMethods,
+  type DeviceSlotBinding,
   Events,
   type FleetDevice,
 } from '@farmslot/protocol';
@@ -15,7 +16,6 @@ import {
 import { gateway } from '../../gateway-client.js';
 import type { PaintedFrame } from '../stream-feed/painted-frame.js';
 
-import type { DeviceSlotBinding } from './device-control-model.js';
 import { deviceRefusal } from './device-refusals.js';
 
 /** Quiescing a worker takes up to 5 s and the input backend then has to start. */

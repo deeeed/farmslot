@@ -2,19 +2,25 @@
 import { html, nothing } from 'lit';
 import { repeat } from 'lit/directives/repeat.js';
 
-import type { FleetDevice } from '@farmslot/protocol';
-
 import {
   deviceLeaseBadge,
-  isQuarantined,
-  streamBlock,
-} from '../device-control/device-control-model.js';
+  deviceStreamBlock,
+  type FleetDevice,
+  isDeviceQuarantined,
+} from '@farmslot/protocol';
 
-import { type DeviceLayout, layoutColumns, type WallTile } from './device-hub-model.js';
+import {
+  type DeviceLayout,
+  layoutColumns,
+  MAX_WALL_STREAMS,
+  type WallTile,
+} from './device-hub-model.js';
 
 export interface DeviceHubWallProps {
   tiles: readonly WallTile[];
   layout: DeviceLayout;
+  /** Every stream this connection carries is in use: another one has to be paused first. */
+  full: boolean;
   /** Shown in the floating window, so the wall must not open a second stream. */
   floatingId: string;
   onStart(key: string): void;
@@ -25,16 +31,21 @@ export interface DeviceHubWallProps {
 
 function renderTileBody(tile: WallTile, props: DeviceHubWallProps) {
   const { device } = tile;
-  if (device && isQuarantined(device))
+  if (device && isDeviceQuarantined(device))
     return html`<device-quarantine-notice .device=${device}></device-quarantine-notice>`;
   if (device && device.id === props.floatingId)
     return html`<p class="empty">Shown in the floating window.</p>`;
-  const blocked = device ? streamBlock(device) : null;
+  const blocked = device ? deviceStreamBlock(device) : null;
   if (blocked) return html`<p class="empty">${blocked}</p>`;
   const key = `${tile.slotId}:${tile.resourceId}`;
   if (tile.state === 'standby')
     return html`<p class="empty">
-      <button type="button" data-testid="device-tile-stream" @click=${() => props.onStart(key)}>
+      <button
+        type="button"
+        data-testid="device-tile-stream"
+        ?disabled=${props.full}
+        @click=${() => props.onStart(key)}
+      >
         Stream
       </button>
     </p>`;
@@ -64,6 +75,7 @@ function renderTile(tile: WallTile, props: DeviceHubWallProps) {
         : html`<button
               type="button"
               data-testid="device-tile-pause"
+              ?disabled=${tile.state === 'paused' && props.full}
               @click=${() =>
                 tile.state === 'paused' ? props.onStart(tile.key) : props.onPause(tile.key)}
             >
@@ -84,18 +96,25 @@ function renderTile(tile: WallTile, props: DeviceHubWallProps) {
 
 export function renderDeviceHubWall(props: DeviceHubWallProps) {
   const columns = layoutColumns(props.layout);
-  return html`<div
-    class="wall"
-    data-testid="device-wall"
-    style=${columns ? `grid-template-columns: repeat(${columns}, minmax(0, 1fr))` : nothing}
-  >
-    ${repeat(
-      props.tiles,
-      (tile) => tile.device?.id ?? tile.key,
-      (tile) => renderTile(tile, props),
-    )}
-    ${props.tiles.length === 0
-      ? html`<p class="empty">No device is on, and no slot uses one.</p>`
+  const waiting = props.full && props.tiles.some(({ state }) => state !== 'live');
+  return html`${waiting
+      ? html`<p class="wall-note" role="status" data-testid="device-wall-full">
+          ${MAX_WALL_STREAMS} streams are the most one connection carries. Pause one to start
+          another.
+        </p>`
       : nothing}
-  </div>`;
+    <div
+      class="wall"
+      data-testid="device-wall"
+      style=${columns ? `grid-template-columns: repeat(${columns}, minmax(0, 1fr))` : nothing}
+    >
+      ${repeat(
+        props.tiles,
+        (tile) => tile.key,
+        (tile) => renderTile(tile, props),
+      )}
+      ${props.tiles.length === 0
+        ? html`<p class="empty">No device is on, and no slot uses one.</p>`
+        : nothing}
+    </div>`;
 }

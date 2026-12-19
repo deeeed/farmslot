@@ -1,4 +1,5 @@
 import {
+  deepLinkAction,
   DEVICE_INPUT_TEXT_MAX,
   DEVICE_PERMISSION_SERVICES,
   type DeviceHostToolAction,
@@ -6,6 +7,10 @@ import {
   type DeviceNamedKey,
   type DeviceUiToolAction,
   type FleetDevice,
+  installBuildAction,
+  locationAction,
+  permissionAction,
+  type ToolActionResult,
 } from '@farmslot/protocol';
 
 export type DeviceAction =
@@ -58,20 +63,12 @@ export interface DeviceToolForm {
   label: string;
   fields: readonly { name: string; placeholder: string; maxLength?: number }[];
   /** Throws with a message for the operator when a value is not usable. */
-  build(values: Readonly<Record<string, string>>): DeviceAction;
+  build(values: Readonly<Record<string, string>>, shared: boolean): DeviceAction;
 }
 
-function required(values: Readonly<Record<string, string>>, name: string, label: string): string {
-  const value = values[name]?.trim();
-  if (!value) throw new Error(`Enter ${label}.`);
-  return value;
-}
-
-function degrees(value: string, limit: number, label: string): number {
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed) || Math.abs(parsed) > limit)
-    throw new Error(`${label} must be between -${limit} and ${limit}.`);
-  return parsed;
+function unwrap<T>(result: ToolActionResult<T>): T {
+  if ('action' in result) return result.action;
+  throw new Error(result.problem);
 }
 
 function permission(op: 'grant' | 'revoke'): DeviceToolForm {
@@ -82,13 +79,10 @@ function permission(op: 'grant' | 'revoke'): DeviceToolForm {
       { name: 'service', placeholder: DEVICE_PERMISSION_SERVICES.join(', ') },
       { name: 'appId', placeholder: 'App id, e.g. com.example.app' },
     ],
-    build(values) {
-      const wanted = required(values, 'service', 'a permission');
-      const service = DEVICE_PERMISSION_SERVICES.find((name) => name === wanted);
-      if (!service) throw new Error(`Use one of: ${DEVICE_PERMISSION_SERVICES.join(', ')}.`);
-      const appId = required(values, 'appId', 'an app id');
-      return { via: 'ui', action: { tool: 'permissions', op, service, appId } };
-    },
+    build: (values) => ({
+      via: 'ui',
+      action: unwrap(permissionAction(op, values.service ?? '', values.appId ?? '')),
+    }),
   };
 }
 
@@ -110,7 +104,7 @@ export const DEVICE_TOOL_FORMS: readonly DeviceToolForm[] = [
     fields: [{ name: 'url', placeholder: 'scheme://path' }],
     build: (values) => ({
       via: 'ui',
-      action: { tool: 'deep-link', url: required(values, 'url', 'a link') },
+      action: unwrap(deepLinkAction(values.url ?? '')),
     }),
   },
   {
@@ -122,11 +116,7 @@ export const DEVICE_TOOL_FORMS: readonly DeviceToolForm[] = [
     ],
     build: (values) => ({
       via: 'ui',
-      action: {
-        tool: 'mock-location',
-        lat: degrees(required(values, 'lat', 'a latitude'), 90, 'Latitude'),
-        lon: degrees(required(values, 'lon', 'a longitude'), 180, 'Longitude'),
-      },
+      action: unwrap(locationAction(values.lat ?? '', values.lon ?? '')),
     }),
   },
   permission('grant'),
@@ -138,15 +128,9 @@ export const DEVICE_TOOL_FORMS: readonly DeviceToolForm[] = [
       { name: 'path', placeholder: 'Absolute path on the device’s host' },
       { name: 'sha256', placeholder: 'SHA-256 (needed for a shared device)' },
     ],
-    build(values) {
-      const path = required(values, 'path', 'a build path');
-      const sha256 = values.sha256?.trim().toLowerCase();
-      if (sha256 && !/^[0-9a-f]{64}$/.test(sha256))
-        throw new Error('SHA-256 is 64 hexadecimal characters.');
-      return {
-        via: 'host',
-        action: { tool: 'install-build', path, ...(sha256 ? { sha256 } : {}) },
-      };
-    },
+    build: (values, shared) => ({
+      via: 'host',
+      action: unwrap(installBuildAction(values.path ?? '', values.sha256 ?? '', shared)),
+    }),
   },
 ];

@@ -1,9 +1,13 @@
 // Host and device inventory rail of the `#devices` hub.
 import { html, nothing } from 'lit';
 
-import type { DeviceInventorySource, FleetDevice, FleetDeviceMachine } from '@farmslot/protocol';
-
-import { deviceLeaseBadge, isQuarantined } from '../device-control/device-control-model.js';
+import {
+  type DeviceInventorySource,
+  deviceLeaseBadge,
+  type FleetDevice,
+  type FleetDeviceMachine,
+  isDeviceQuarantined,
+} from '@farmslot/protocol';
 
 import { isIdleExtra, type MachineGroup } from './device-hub-model.js';
 
@@ -25,7 +29,7 @@ const failedSources = (sources: readonly DeviceInventorySource[]) =>
 function renderDevice(device: FleetDevice, props: DeviceHubRailProps) {
   const badge = deviceLeaseBadge(device);
   const waiters = device.lease?.waiters ?? 0;
-  const dot = isQuarantined(device) ? 'error' : device.running ? 'running' : 'off';
+  const dot = isDeviceQuarantined(device) ? 'error' : device.running ? 'running' : 'off';
   return html`<button
     type="button"
     class="device"

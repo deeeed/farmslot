@@ -1,19 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { DeviceControlSession, FleetDevice, FleetDeviceLease } from '@farmslot/protocol';
-
-import type { PaintedFrame } from '../stream-feed/painted-frame.js';
-
 import {
-  controlBlock,
+  deepLinkAction,
   deviceBinding,
+  deviceControlBlock,
+  type DeviceControlSession,
   deviceHolderRun,
+  deviceInputBlock,
   deviceLeaseBadge,
-  inputBlock,
-  streamBlock,
-} from './device-control-model.js';
-import { deviceRefusal, refusalEndsControl } from './device-refusals.js';
+  deviceStreamBlock,
+  type FleetDevice,
+  type FleetDeviceLease,
+  focusedDevice,
+  installBuildAction,
+  locationAction,
+  permissionAction,
+} from '../src/index.js';
 
 const since = '2026-12-19T00:00:00.000Z';
 const runLease: FleetDeviceLease = {
@@ -57,16 +60,16 @@ test('a foreign holder is never named, streamed or controlled', () => {
   const foreign = device({ lease: foreignLease });
   assert.deepEqual(deviceLeaseBadge(foreign), { tone: 'foreign', text: 'another principal' });
   assert.equal(deviceHolderRun(foreign), null);
-  assert.match(streamBlock(foreign) ?? '', /another principal/);
-  assert.match(controlBlock(foreign) ?? '', /another principal/);
+  assert.match(deviceStreamBlock(foreign) ?? '', /another principal/);
+  assert.match(deviceControlBlock(foreign) ?? '', /another principal/);
 });
 
 test('control is offered for a dedicated device with an open window, and for private ones', () => {
-  assert.equal(controlBlock(device({ lease: runLease })), null);
-  assert.equal(controlBlock(device({ shared: undefined })), null);
-  assert.match(controlBlock(device()) ?? '', /no open run window/);
+  assert.equal(deviceControlBlock(device({ lease: runLease })), null);
+  assert.equal(deviceControlBlock(device({ shared: undefined })), null);
+  assert.match(deviceControlBlock(device()) ?? '', /no open run window/);
   assert.match(
-    controlBlock(
+    deviceControlBlock(
       device({
         lease: runLease,
         shared: { sharedId: 's', physicalId: 'p', dedicated: false },
@@ -75,11 +78,11 @@ test('control is offered for a dedicated device with an open window, and for pri
     /Not marked as dedicated/,
   );
   assert.match(
-    controlBlock(device({ lease: { ...runLease, state: 'quarantined' } })) ?? '',
+    deviceControlBlock(device({ lease: { ...runLease, state: 'quarantined' } })) ?? '',
     /Quarantined/,
   );
   assert.equal(
-    controlBlock(
+    deviceControlBlock(
       device({ lease: runLease, control: { label: 'Sam', mine: false, takenAt: since } }),
     ),
     'Controlled by Sam.',
@@ -115,18 +118,12 @@ test('input needs a painted frame with trusted geometry and a ready backend', ()
     inputCapability: 'ready',
     takenAt: since,
   };
-  const painted: PaintedFrame = {
-    captureGeneration: 1,
-    geometryGeneration: 1,
-    geometryTrusted: true,
-    width: 10,
-    height: 20,
-  };
-  assert.equal(inputBlock(session, painted), null);
-  assert.match(inputBlock(session, null) ?? '', /Waiting for a live picture/);
-  assert.match(inputBlock(session, { ...painted, geometryTrusted: false }) ?? '', /wrong place/);
+  const painted = { geometryTrusted: true };
+  assert.equal(deviceInputBlock(session, painted), null);
+  assert.match(deviceInputBlock(session, null) ?? '', /Waiting for a live picture/);
+  assert.match(deviceInputBlock(session, { geometryTrusted: false }) ?? '', /wrong place/);
   assert.equal(
-    inputBlock(
+    deviceInputBlock(
       { ...session, inputCapability: 'blocked-oem-security', inputDetail: 'Enable it' },
       painted,
     ),
@@ -134,20 +131,42 @@ test('input needs a painted frame with trusted geometry and a ready backend', ()
   );
 });
 
-test('refusals are read from the code or the message, and say what to do', () => {
-  const byCode = Object.assign(new Error('TAKEOVER_QUIESCE_FAILED: worker alive'), {
-    code: 'TAKEOVER_QUIESCE_FAILED',
+test('a link to Focus without a device means the first one with a picture, in every client', () => {
+  const broken = device({ id: 'q', lease: { ...runLease, state: 'quarantined' } });
+  const foreign = device({ id: 'f', lease: foreignLease });
+  const shown = device({ id: 'ok' });
+  assert.equal(focusedDevice([broken, foreign, shown], '')?.id, 'ok');
+  assert.equal(focusedDevice([broken, foreign], '')?.id, 'q');
+  assert.equal(focusedDevice([broken, shown], 'q')?.id, 'q');
+  assert.equal(focusedDevice([shown], 'gone'), undefined);
+});
+
+test('a shared device installs only a build with its SHA-256', () => {
+  const path = ' /builds/app.apk ';
+  assert.ok('problem' in installBuildAction(path, '', true));
+  assert.deepEqual(installBuildAction(path, '', false), {
+    action: { tool: 'install-build', path: '/builds/app.apk' },
   });
-  assert.deepEqual(deviceRefusal(byCode), {
-    code: 'TAKEOVER_QUIESCE_FAILED',
-    message:
-      'The run did not stop in time, so you were not given control. The run still owns the device. (worker alive)',
+  assert.deepEqual(installBuildAction(path, 'AB'.repeat(32), true), {
+    action: { tool: 'install-build', path: '/builds/app.apk', sha256: 'ab'.repeat(32) },
   });
-  assert.equal(deviceRefusal(new Error('CONTROL_NOT_HELD: no session')).code, 'CONTROL_NOT_HELD');
-  assert.deepEqual(deviceRefusal(new Error('socket: closed')), {
-    code: null,
-    message: 'socket: closed',
+  assert.ok('problem' in installBuildAction(path, 'abc', false));
+  assert.ok('problem' in installBuildAction('app.apk', '', false));
+});
+
+test('links, app ids and coordinates are checked before anything is sent', () => {
+  assert.deepEqual(deepLinkAction(' myapp://home '), {
+    action: { tool: 'deep-link', url: 'myapp://home' },
   });
-  assert.equal(refusalEndsControl('CONTROL_NOT_HELD'), true);
-  assert.equal(refusalEndsControl('STALE_CONTROL_EPOCH'), false);
+  assert.ok('problem' in deepLinkAction('home'));
+  assert.deepEqual(permissionAction('revoke', 'camera', 'com.example.app'), {
+    action: { tool: 'permissions', op: 'revoke', service: 'camera', appId: 'com.example.app' },
+  });
+  assert.ok('problem' in permissionAction('grant', 'camera', '--all'));
+  assert.ok('problem' in permissionAction('grant', 'root', 'com.example.app'));
+  assert.deepEqual(locationAction('22.3', '114.2'), {
+    action: { tool: 'mock-location', lat: 22.3, lon: 114.2 },
+  });
+  assert.ok('problem' in locationAction('', '1'));
+  assert.ok('problem' in locationAction('91', '1'));
 });

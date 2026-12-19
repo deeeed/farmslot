@@ -1,7 +1,12 @@
 import { useState } from 'react';
 import { Alert, Text, TextInput, View } from 'react-native';
 
-import { DEVICE_TIER_FIELD, type FleetDevice } from '@farmslot/protocol';
+import {
+  DEVICE_TIER_FIELD,
+  deviceControlBlock,
+  deviceStreamBlock,
+  type FleetDevice,
+} from '@farmslot/protocol';
 
 import { colors } from '../../../lib/theme';
 import { quarantineReason } from '../device-fleet-model';
@@ -23,9 +28,16 @@ const TIERS = [
 }[];
 const DEFAULT_REASON = 'Manual check from Companion';
 
-function ControlBar({ screen: { control } }: { screen: DevicesScreenModel }) {
+function ControlBar({
+  screen: { control },
+  device,
+}: {
+  screen: DevicesScreenModel;
+  device: FleetDevice;
+}) {
   const [reason, setReason] = useState('');
   const { session, busy, notice } = control;
+  const blocked = session ? null : deviceControlBlock(device);
   const confirm = () =>
     Alert.alert(
       'Take control?',
@@ -49,6 +61,10 @@ function ControlBar({ screen: { control } }: { screen: DevicesScreenModel }) {
             disabled={busy}
             onPress={() => void control.release()}
           />
+        ) : blocked ? (
+          <Text testID="device-control-blocked" style={styles.text}>
+            {blocked}
+          </Text>
         ) : (
           <>
             <TextInput
@@ -89,6 +105,7 @@ export function DevicePanel({
 }) {
   const { state, control, video, actions } = screen;
   const snapshots = video.live.phase === 'snapshot';
+  const unseen = deviceStreamBlock(device);
   return (
     <View testID="device-panel" style={styles.page}>
       <View style={styles.bar}>
@@ -133,16 +150,18 @@ export function DevicePanel({
         <Text style={[styles.warn, styles.message]}>Reconnect to the gateway to see it live.</Text>
       ) : (
         <>
-          <DeviceStage video={video} control={control} />
+          {unseen ? (
+            <Text testID="device-stream-blocked" style={[styles.text, styles.message]}>
+              {unseen}
+            </Text>
+          ) : (
+            <DeviceStage video={video} control={control} />
+          )}
           <View style={styles.bar}>
-            <ControlBar screen={screen} />
+            <ControlBar screen={screen} device={device} />
           </View>
           {state.toolsOpen ? (
-            <DeviceTools
-              platform={device.platform}
-              control={control}
-              painted={video.live.painted}
-            />
+            <DeviceTools device={device} control={control} painted={video.live.painted} />
           ) : null}
         </>
       )}
