@@ -438,3 +438,47 @@ test('pinned prepare keeps FARMSLOT_PREPARE_BASE_SHA on real proof.source.headSh
   // Non-proof trials fall back to the resolved start ref.
   assert.equal(resolvePinnedPrepareBaseSha(undefined, effective.headSha), effective.headSha);
 });
+
+test('proof QA scope resolves the scrubbed local range, keeping only range options', () => {
+  const fixture = proofInputFixture();
+  const { scrubbedBaseSha, scrubbedHeadSha } = fixture.source;
+  const range = { kind: 'range', base: scrubbedBaseSha, head: scrubbedHeadSha };
+  const proof: EvalProofInput = {
+    ...fixture,
+    qa: {
+      profile: {
+        ...fixture.qa.profile,
+        inputs: {
+          scope: { kind: 'pr', url: 'https://github.com/o/r/pull/1', proofLane: 'source-dev' },
+        },
+      },
+      inputs: {
+        proof_lane: 'source-dev',
+        scope: {
+          kind: 'pr',
+          url: 'EVAL-1',
+          expectedHeadSha: fixture.source.headSha,
+          remoteFeatureFlags: { flag: 'treatment' },
+          mainnetOptIn: true,
+          allowSameHead: false,
+          window: 24,
+        },
+      },
+    },
+  };
+
+  const worker = workerQaSelection(proof.qa, proof);
+  assert.deepEqual(worker.inputs, {
+    proof_lane: 'source-dev',
+    scope: {
+      ...range,
+      remoteFeatureFlags: { flag: 'treatment' },
+      mainnetOptIn: true,
+      allowSameHead: false,
+    },
+  });
+  assert.deepEqual(worker.profile.inputs, { scope: { ...range, proofLane: 'source-dev' } });
+  // An admitted selection without a scope still gets the proof range; one without a proof keeps its own.
+  assert.deepEqual(workerQaSelection(fixture.qa, fixture).inputs, { scope: range });
+  assert.equal(workerQaSelection(proof.qa, undefined), proof.qa);
+});

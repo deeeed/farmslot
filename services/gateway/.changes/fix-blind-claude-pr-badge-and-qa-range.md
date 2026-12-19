@@ -1,0 +1,2 @@
+- Blind eval workers start with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, so the Claude footer PR badge no longer runs `gh auth token` in the background and trips the blind `gh` stand-in.
+- Blind proof `inputs/qa.json` binds `scope` to the scrubbed local `range` (base..head) so the QA scope resolver runs offline without `gh`.

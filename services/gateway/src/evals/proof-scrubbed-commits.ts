@@ -147,17 +147,65 @@ function scrubQaInputsMap(
   );
 }
 
-/** Replace raw proof commit SHAs in admitted QA profile defaults, select options, and inputs with scrubbed commits. */
+/** Scope options the Recipe QA resolver accepts beside a range's `kind`, `base` and `head`. */
+const PROOF_RANGE_SCOPE_OPTIONS = [
+  'remoteFeatureFlags',
+  'proofLane',
+  'mainnetOptIn',
+  'priorQa',
+  'allowSameHead',
+] as const;
+
+/**
+ * A proof implementation is exactly the local scrubbed base..head, so the worker
+ * resolves it offline as a Git range; a PR scope would query GitHub for commits
+ * the scrubbed repository does not contain.
+ */
+function proofRangeScope(
+  scope: QaInput | undefined,
+  source: { scrubbedBaseSha: string; scrubbedHeadSha: string },
+): QaInput {
+  const options =
+    scope !== null && typeof scope === 'object' && !Array.isArray(scope)
+      ? PROOF_RANGE_SCOPE_OPTIONS.flatMap((key) =>
+          scope[key] === undefined ? [] : [[key, scope[key]] as const],
+        )
+      : [];
+  return {
+    kind: 'range',
+    base: source.scrubbedBaseSha,
+    head: source.scrubbedHeadSha,
+    ...Object.fromEntries(options),
+  };
+}
+
+function proofQaInputsMap(
+  inputs: Record<string, QaInput>,
+  source: EvalProofSource & { scrubbedBaseSha: string; scrubbedHeadSha: string },
+): Record<string, QaInput> {
+  const scrubbed = scrubQaInputsMap(inputs, source);
+  return { ...scrubbed, scope: proofRangeScope(scrubbed.scope, source) };
+}
+
+/**
+ * Replace raw proof commit SHAs in admitted QA profile defaults, select options, and inputs with
+ * scrubbed commits, and bind the scope to the scrubbed local range.
+ */
 export function workerQaSelection(
   qa: QaProfileSelection,
   proof: EvalProofInput | undefined,
 ): QaProfileSelection {
-  if (!proof?.source.scrubbedBaseSha || !proof.source.scrubbedHeadSha) return qa;
-  const { source } = proof;
+  const { scrubbedBaseSha, scrubbedHeadSha } = proof?.source ?? {};
+  if (!proof || !scrubbedBaseSha || !scrubbedHeadSha) return qa;
+  const source = { ...proof.source, scrubbedBaseSha, scrubbedHeadSha };
   return {
     profile: {
       ...qa.profile,
-      ...(qa.profile.inputs ? { inputs: scrubQaInputsMap(qa.profile.inputs, source) } : {}),
+      ...(qa.profile.inputs?.scope !== undefined
+        ? { inputs: proofQaInputsMap(qa.profile.inputs, source) }
+        : qa.profile.inputs
+          ? { inputs: scrubQaInputsMap(qa.profile.inputs, source) }
+          : {}),
       ...(qa.profile.input_fields
         ? {
             input_fields: qa.profile.input_fields.map((field) => {
@@ -175,7 +223,7 @@ export function workerQaSelection(
           }
         : {}),
     },
-    inputs: scrubQaInputsMap(qa.inputs, source),
+    inputs: proofQaInputsMap(qa.inputs, source),
   };
 }
 

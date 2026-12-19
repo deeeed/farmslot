@@ -193,6 +193,7 @@ const BLIND_ENVIRONMENT = [
   'PYTHONDONTWRITEBYTECODE',
   // Set by this wrapper, never admitted with ambient values.
   'GH_CONFIG_DIR',
+  'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
   'ZDOTDIR',
   'GIT_TERMINAL_PROMPT',
   'FARMSLOT_CI_BASE_REF',
@@ -297,6 +298,9 @@ export function withBlindTrialBoundary(
     'unset CDP_PORT RECIPE_CDP_PORT FARMSLOT_BLIND_CDP_PORT FARMSLOT_BLIND_TRIAL FARMSLOT_BLIND_SEATBELT',
     `export FARMSLOT_CI_BASE_REF=${shSingleQuote(trial.baseSha)}`,
     `export GH_CONFIG_DIR=${shSingleQuote(`${boundary}/gh-config`)}`,
+    // The Claude footer PR badge (2.1.352+) runs `gh auth token` in the background; only this
+    // switch reaches it from the environment. The gh stand-in keeps recording any real call.
+    'export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1',
     // zsh always reads $ZDOTDIR/.zshenv; home startup files export operator secrets.
     `export ZDOTDIR=${shSingleQuote(`${boundary}/shell`)}`,
     `export PATH=${shSingleQuote(`${boundary}/bin`)}:"$PATH"`,
