@@ -1,4 +1,4 @@
-import { reorderPinnedWorkspaces } from '../../utils/pinned-slots.js';
+import { reorderPinnedWorkspaces } from '../../utils/pinned-slots-edit.js';
 
 /** Moves `fromKey` before or after `toKey` within the visible order; null when nothing moves. */
 export function movePinnedNavKey(

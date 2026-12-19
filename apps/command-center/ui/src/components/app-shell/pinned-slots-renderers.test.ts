@@ -41,6 +41,7 @@ mock.module('../../gateway-client.js', {
 });
 
 const {
+  loadPinnedSidebarExtras,
   pinnedAriaCurrent,
   renderPinnedNativeSessionShortcut,
   renderPinnedSessionCard,
@@ -418,7 +419,7 @@ test('movePinnedNavKey moves a key before or after a target and ignores no-op dr
   assert.equal(movePinnedNavKey(keys, 'slot:gone', 'run:b', false), null);
 });
 
-test('pinned session shows a child-lane badge with attention and expands to its lanes', () => {
+test('pinned session shows a child-lane badge with attention and expands to its lanes', async () => {
   const lane = (id: string, state: NativeSessionInfo['state']): NativeSessionInfo => ({
     ...nativeSession(id, state),
     hierarchy: { parentSessionId: 'sess-lead', parentExecutionNodeId: 'node-a', laneLabel: id },
@@ -435,6 +436,13 @@ test('pinned session shows a child-lane badge with attention and expands to its 
       updates += 1;
     },
   };
+  // Lane badges arrive with the lazily loaded sidebar extras, which re-render the shell.
+  assert.doesNotMatch(
+    litText(renderPinnedNativeSessionShortcut(leadHost, pin('sess-lead'))),
+    /pinned-child-lanes-toggle/,
+  );
+  await loadPinnedSidebarExtras(leadHost);
+  assert.equal(updates, 1);
   const collapsed = renderPinnedNativeSessionShortcut(leadHost, pin('sess-lead'));
   const collapsedText = litText(collapsed);
   assert.match(collapsedText, /data-testid="pinned-child-lanes-toggle"/);
@@ -447,7 +455,7 @@ test('pinned session shows a child-lane badge with attention and expands to its 
   );
   assert.equal(typeof toggle, 'function');
   (toggle as (event: Event) => void)({ preventDefault() {}, stopPropagation() {} } as Event);
-  assert.equal(updates, 1);
+  assert.equal(updates, 2);
   const expanded = litText(renderPinnedNativeSessionShortcut(leadHost, pin('sess-lead')));
   assert.match(expanded, /aria-expanded=true/);
   assert.match(expanded, /data-pinned-lane=node-a\/lane-wait/);

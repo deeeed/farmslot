@@ -5,13 +5,15 @@ import {
   copilotSidebarPinIndex,
   defaultNativeSessionPinLabel,
   isCopilotNativePin,
-  isCopilotSidebarPinned,
   isSlotPinned,
   isWorkspacePinned,
   listPinnedNativeSessions,
   listPinnedSlots,
   listPinnedWorkspaces,
   pinnedWorkspaceKey,
+} from './pinned-slots.js';
+import {
+  isCopilotSidebarPinned,
   pinSlot,
   reorderPinnedWorkspaces,
   setCopilotSidebarPinned,
@@ -19,7 +21,7 @@ import {
   togglePinnedWorkspace,
   unpinSlot,
   unpinWorkspace,
-} from './pinned-slots.js';
+} from './pinned-slots-edit.js';
 
 const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
 const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');

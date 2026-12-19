@@ -3,13 +3,15 @@ import { customElement, property } from 'lit/decorators.js';
 
 import { colors, fonts } from '../../styles/theme-tokens.js';
 import {
-  isCopilotSidebarPinned,
   isWorkspacePinned,
   PINNED_SLOTS_CHANGED,
-  setCopilotSidebarPinned,
-  togglePinnedWorkspace,
   type WorkspacePinTarget,
 } from '../../utils/pinned-slots.js';
+import {
+  isCopilotSidebarPinned,
+  setCopilotSidebarPinned,
+  togglePinnedWorkspace,
+} from '../../utils/pinned-slots-edit.js';
 
 /**
  * The same pin control for slots, worktree runs, native sessions and their headers. With `copilot`
