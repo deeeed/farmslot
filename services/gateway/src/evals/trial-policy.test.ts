@@ -1,13 +1,18 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 import type { EvalBlindTrial, EvalProofInput } from '@farmslot/protocol';
 
+import type { RawProjectJson } from '../core/config.js';
+import { withMachineEnv } from '../core/project-env.js';
+import { makeRun } from '../run-engine/test-fixtures.js';
+
 import { blindTrialWorkerBoundary, withBlindTrialBoundary } from './blind-git.js';
+import { recordBoundaryReceipt } from './isolation-probe.js';
 import { usesBlindSeatbelt, usesEvalTrialCapsule } from './trial-policy.js';
 
 const capsule: EvalBlindTrial = {
@@ -104,4 +109,116 @@ test('blind workers get background runner traffic off, whatever the ambient valu
   });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, '1');
+});
+
+/** Records a boundary receipt as preparation does, then runs the worker's real launch shell. */
+async function workerEnvironment(
+  t: test.TestContext,
+  trial: EvalBlindTrial,
+  projectJson: RawProjectJson,
+  slotResources: Record<string, unknown>,
+  binding?: unknown,
+): Promise<Record<string, string>> {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'trial-worker-env-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(path.join(root, 'boundary'));
+  mkdirSync(path.join(root, 'task/inputs'), { recursive: true });
+  symlinkSync(os.tmpdir(), path.join(root, 'boundary/tmp'));
+  if (binding)
+    writeFileSync(path.join(root, 'task/inputs/recipe-binding.json'), JSON.stringify(binding));
+  const run = makeRun({ flowType: 'qa', taskFile: path.join(root, 'task/TASK.md') });
+  const receipt = await recordBoundaryReceipt(
+    run,
+    trial,
+    { browserCdpPort: 19444 },
+    projectJson,
+    async () => slotResources,
+  );
+  const blind = { ...trial, isolation: { ...trial.isolation!, capsulePath: root, ...receipt } };
+  run.engineState = {
+    evalExperiment: {
+      blind,
+      experimentId: 'experiment',
+      experimentKey: 'experiment',
+      experimentManifestPath: '/experiment.json',
+      packagePath: '/package.json',
+      candidateStrategyFingerprint: 'fixture',
+      trialId: 'trial',
+    },
+  };
+  const boundary = blindTrialWorkerBoundary(run);
+  assert.ok(boundary);
+  const launch = withMachineEnv(withBlindTrialBoundary('env', boundary), {
+    machineEnv: { EXAMPLE_PACKAGE_ROOT: '/pool/provider', OTHER_PACKAGE_ROOT: '/pool/other' },
+  });
+  // The sandbox itself is macOS only; every assertion is about the environment it would receive.
+  const result = spawnSync(
+    '/bin/sh',
+    ['-c', launch.replace(/\/usr\/bin\/sandbox-exec -f \S+ /, '')],
+    {
+      encoding: 'utf8',
+      env: { PATH: '/usr/bin:/bin', CDP_PORT: '7662', RECIPE_CDP_PORT: '7662' },
+    },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return Object.fromEntries(
+    result.stdout
+      .split('\n')
+      .map((line) => [line.split('=', 1)[0], line.slice(line.indexOf('=') + 1)]),
+  );
+}
+
+const browserProject = (blindTrialBrowser?: false): RawProjectJson => ({
+  resources: {
+    browser: {
+      type: 'browser',
+      label: 'Browser',
+      ...(blindTrialBrowser === false ? { blindTrialBrowser } : {}),
+    },
+  },
+});
+
+test('a proof trial without a trial browser keeps the slot CDP port', async (t) => {
+  const proofTrial = { ...capsule, proof };
+  for (const [project, resources] of [
+    [browserProject(false), { browser: {} }],
+    [browserProject(), {}],
+  ] as const) {
+    const env = await workerEnvironment(t, proofTrial, project, resources);
+    assert.equal(env.CDP_PORT, '7662');
+    assert.equal(env.RECIPE_CDP_PORT, '7662');
+    assert.equal(env.FARMSLOT_BLIND_CDP_PORT, undefined);
+  }
+  const trialBrowser = await workerEnvironment(t, proofTrial, browserProject(), { browser: {} });
+  // Seatbelt denies the slot port, so a sandboxed worker keeps its capsule port either way.
+  const sandboxed = await workerEnvironment(t, capsule, browserProject(false), { browser: {} });
+  for (const env of [trialBrowser, sandboxed])
+    for (const name of ['CDP_PORT', 'RECIPE_CDP_PORT', 'FARMSLOT_BLIND_CDP_PORT'])
+      assert.equal(env[name], '19444', name);
+});
+
+test('a capsule worker receives its task-bound provider root, never the pool value', async (t) => {
+  const project = (env: string): RawProjectJson => ({
+    recipe: { provider: { module: 'example/provider', root: { env } } },
+  });
+  const binding = { identity: {}, provider: { root: "/node/bound provider's root" } };
+  const proofTrial = { ...capsule, proof };
+  const bound = await workerEnvironment(
+    t,
+    proofTrial,
+    project('EXAMPLE_PACKAGE_ROOT'),
+    {},
+    binding,
+  );
+  assert.equal(bound.EXAMPLE_PACKAGE_ROOT, "/node/bound provider's root");
+  assert.equal(bound.OTHER_PACKAGE_ROOT, undefined);
+  // Unbound tasks, and names outside the package root convention, admit nothing.
+  const unbound = { identity: null };
+  for (const env of [
+    await workerEnvironment(t, proofTrial, project('EXAMPLE_PACKAGE_ROOT'), {}, unbound),
+    await workerEnvironment(t, proofTrial, project('EXAMPLE_PACKAGE_ROOT'), {}),
+  ])
+    assert.equal(env.EXAMPLE_PACKAGE_ROOT, undefined);
+  const named = await workerEnvironment(t, proofTrial, project('GITHUB_TOKEN'), {}, binding);
+  assert.equal(named.GITHUB_TOKEN, undefined);
 });

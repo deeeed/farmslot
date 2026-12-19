@@ -8,8 +8,10 @@ export interface EvalTrialIsolation {
   capsulePath: string;
   /** Original git-common-dir hash captured before isolation, stored only by the gateway. */
   repoKey?: string;
-  /** Separate endpoint for the browser spawned inside the worker seatbelt. */
+  /** The capsule's own browser endpoint; absent when the worker uses the slot's browser. */
   browserCdpPort?: number;
+  /** The project's `recipe.provider.root.env`, which the worker gets with its task's bound root. */
+  providerRootEnv?: string;
   verifiedAt?: string;
   /** Minute-zero leak probe, run before the first worker launch and kept as trial evidence. */
   probe?: { path: string; sha256: string; probedAt: string };

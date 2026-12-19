@@ -297,7 +297,7 @@ export async function prepareBlindTrialGit(runId: string, signal?: AbortSignal):
     signal,
     inWorkerLaunchEnvironment(run, vars, project),
   );
-  const receipt = await recordBoundaryReceipt(run, blind, boundary);
+  const receipt = await recordBoundaryReceipt(run, blind, boundary, project.projectJson);
   await ownedEpoch(run, epoch);
   await persistRunNow(
     updateBlind(runId, {

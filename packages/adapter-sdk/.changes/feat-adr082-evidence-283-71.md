@@ -1,0 +1,1 @@
+- Add `buildEvidenceReviewBundle` to the evidence entry: one finished run as a portable, scrubbed bundle (ADR-082).

@@ -1,0 +1,1 @@
+- Store each signed-in person's pins and Quick Asks, merge changes per entry, and send them to all their connected clients.

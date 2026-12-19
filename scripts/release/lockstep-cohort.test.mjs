@@ -117,6 +117,7 @@ test('single-package protocol bump propagates transitively across real Farmslot 
     'packages/protocol',
     'packages/recipe-runner',
     'packages/adapter-sdk',
+    'packages/evidence-viewer',
     'packages/adapter-node',
     'packages/agent-runtime',
     'packages/adapter-rn',
@@ -165,6 +166,7 @@ test('mid-graph bump propagates only to transitive publishable dependents', () =
 
   const expected = [
     'packages/adapter-sdk',
+    'packages/evidence-viewer',
     'packages/adapter-node',
     'packages/agent-runtime',
     'packages/adapter-rn',

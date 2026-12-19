@@ -1,0 +1,1 @@
+- Export `publishEvidenceStill`, so evidence bundles encode stills the way runs do.

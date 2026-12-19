@@ -6,6 +6,7 @@
     "paths": {
       "@farmslot/adapter-sdk": ["../adapter-sdk/dist/index.d.ts"],
       "@farmslot/agent-runtime": ["../agent-runtime/dist/index.d.ts"],
+      "@farmslot/evidence-viewer": ["../evidence-viewer/dist/index.d.ts"],
       "@farmslot/protocol": ["../protocol/dist/index.d.ts"],
       "@farmslot/protocol/*": ["../protocol/dist/*"],
       "@farmslot/recipe-runner": ["../recipe-runner/dist/index.d.ts"],

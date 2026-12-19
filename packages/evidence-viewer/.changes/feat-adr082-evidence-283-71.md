@@ -1,0 +1,1 @@
+- New package: renders recipe run evidence, and publishes a frozen bundle as a static page with no script or form (ADR-082).

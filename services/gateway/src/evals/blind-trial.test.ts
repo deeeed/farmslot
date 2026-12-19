@@ -64,6 +64,7 @@ mock.module('../core/config.js', {
     loadSlotVars: async (slotId: string) =>
       slotId === 'sibling' ? { ...vars, slotId, remoteRepo: '/farm/slots/sibling' } : vars,
     loadProjectVars: async () => ({ projectJson }),
+    resolveSlot: async () => ({ slot: {} }),
     resolveProjectRuntimeDir: async () => '.runtime',
     resolveProjectTaskDirName: () => 'tasks',
     getProjectFieldRaw: () => undefined,

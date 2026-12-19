@@ -327,6 +327,16 @@ export async function promotedSnapshotLinkEntries(
   return added;
 }
 
+/** Whether the mirror fits PUBLISH_PACKAGE_MAX_BYTES and PUBLISH_PACKAGE_MAX_FILES. */
+export function publishPackageWithinCaps(
+  entries: readonly PublishPackageEntry[],
+  options: { maxBytes?: number; maxFiles?: number; truncated?: boolean } = {},
+): boolean {
+  const { maxBytes = PUBLISH_PACKAGE_MAX_BYTES, maxFiles = PUBLISH_PACKAGE_MAX_FILES } = options;
+  const totalBytes = entries.reduce((sum, entry) => sum + entry.bytes, 0);
+  return !options.truncated && totalBytes <= maxBytes && entries.length <= maxFiles;
+}
+
 /**
  * Throw when the mirror would exceed PUBLISH_PACKAGE_MAX_BYTES or
  * PUBLISH_PACKAGE_MAX_FILES, naming the five largest directories (grouped two
@@ -338,10 +348,10 @@ export function assertPublishPackageWithinCaps(
   workerArtifactsDir: string,
   options: { maxBytes?: number; maxFiles?: number; truncated?: boolean } = {},
 ): void {
+  if (publishPackageWithinCaps(entries, options)) return;
   const maxBytes = options.maxBytes ?? PUBLISH_PACKAGE_MAX_BYTES;
   const maxFiles = options.maxFiles ?? PUBLISH_PACKAGE_MAX_FILES;
   const totalBytes = entries.reduce((sum, entry) => sum + entry.bytes, 0);
-  if (!options.truncated && totalBytes <= maxBytes && entries.length <= maxFiles) return;
   const dirs = new Map<string, { bytes: number; files: number }>();
   for (const entry of entries) {
     const dir = path.posix.dirname(entry.path).split('/').slice(0, 2).join('/');

@@ -11,6 +11,7 @@ This folder holds product scope, architecture decisions, historical snapshots, a
 - [Roadmap](ROADMAP.md), [next roadmap](ROADMAP-next.md), and [implemented history](IMPLEMENTED-HISTORY.md) — frozen historical snapshots, not current planning records.
 - [Review and dispatch contract](reference/review-modes-warm-cold.md) — accepted WARM/COLD modes and the shared picker.
 - [Review rule packs](reference/review-rule-packs.md) — project rule packs, per-diff selection, rule proposals and the three review levels.
+- [Settings scopes](architecture/settings-scopes.md) — which settings sync per user, belong to a session or stay on one device.
 - [ADR index](adr/README.md) — accepted architecture/product decisions.
 - [ADR implementation status](reference/adr-implementation-status.md) — what is shipped vs still open per current ADR.
 
@@ -18,6 +19,7 @@ This folder holds product scope, architecture decisions, historical snapshots, a
 
 - Root `docs/`: canonical PRDs and governance, with retained roadmap/history snapshots.
 - [`adr/`](adr/) — accepted decisions and historical architecture records.
+- [`architecture/`](architecture/) — cross-cutting rules that several subsystems share.
 - [`reference/`](reference/) — stable protocol, harness, quality, and technical reference.
 - [`plans/`](plans/) — approved supporting plans linked to a PRD or current planning item.
 - [`operations/`](operations/) — public-safe publishing, deployment, quality, and runtime maintenance procedures.

@@ -11,9 +11,11 @@ import {
   type Run,
 } from '@farmslot/protocol';
 
+import { type RawProjectJson, resolveSlot } from '../core/config.js';
 import { atomicWriteTextFile } from '../run-engine/diff-artifact-utils.js';
 
 import { sha256Text } from './package-store.js';
+import { usesTrialCdpPort } from './trial-policy.js';
 
 export const ISOLATION_PROBE_FILENAME = 'isolation-probe.json';
 
@@ -95,14 +97,32 @@ function browserCdpPort(value: unknown): number {
   return value;
 }
 
-/** The boundary receipt's CDP port and, on its first preparation, the recorded probe. */
+/** The project's name for its provider root variable, when it declares a `*_PACKAGE_ROOT`. */
+function providerRootEnv(projectJson: RawProjectJson): string | undefined {
+  const name = projectJson.recipe?.provider.root?.env;
+  return name && /^[A-Z_][A-Z0-9_]*_PACKAGE_ROOT$/.test(name) ? name : undefined;
+}
+
+/**
+ * What the worker launch and its TASK.md read back: the capsule CDP port when this trial uses it,
+ * the project's provider root variable and, on the first preparation, the recorded probe.
+ */
 export async function recordBoundaryReceipt(
   run: Run,
   blind: EvalBlindTrial,
   receipt: Record<string, unknown>,
-): Promise<Pick<EvalTrialIsolation, 'browserCdpPort' | 'probe'>> {
-  const port = browserCdpPort(receipt.browserCdpPort);
-  if (receipt.probe === undefined) return { browserCdpPort: port };
+  projectJson: RawProjectJson,
+  slotResources: () => Promise<Record<string, unknown> | undefined> = async () =>
+    (await resolveSlot(run.slotId!)).slot.resources,
+): Promise<Pick<EvalTrialIsolation, 'browserCdpPort' | 'providerRootEnv' | 'probe'>> {
+  const allocated = browserCdpPort(receipt.browserCdpPort);
+  const recorded = {
+    browserCdpPort: usesTrialCdpPort(blind, projectJson, await slotResources())
+      ? allocated
+      : undefined,
+    providerRootEnv: providerRootEnv(projectJson),
+  };
+  if (receipt.probe === undefined) return recorded;
   const link = run.engineState?.evalExperiment;
   if (!link) throw new Error('Blind trial probe has no eval package to record into.');
   if (!isIsolationProbe(receipt.probe)) throw new Error('Invalid blind trial isolation probe.');
@@ -120,5 +140,5 @@ export async function recordBoundaryReceipt(
     throw new Error(
       `Blind trial minute-zero probe failed, so the worker does not start: ${failures.join('; ')}`,
     );
-  return { browserCdpPort: port, probe: { path: file, sha256: sha256Text(text), probedAt } };
+  return { ...recorded, probe: { path: file, sha256: sha256Text(text), probedAt } };
 }

@@ -366,11 +366,15 @@ CI fails when a registry method is missing from the matrix or this file is stale
 
 ## operator.\*
 
-| Method               | Surface  | CLI command | TUI | Note                                                                                           |
-| -------------------- | -------- | ----------- | --- | ---------------------------------------------------------------------------------------------- |
-| `operator.snapshot`  | rpc-only |             |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
-| `operator.prefs.get` | rpc-only |             |     | Own synced preferences.                                                                        |
-| `operator.prefs.set` | rpc-only |             |     | Own synced preferences.                                                                        |
+| Method                   | Surface       | CLI command     | TUI | Note                                                                                           |
+| ------------------------ | ------------- | --------------- | --- | ---------------------------------------------------------------------------------------------- |
+| `operator.snapshot`      | rpc-only      |                 |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
+| `operator.prefs.get`     | rpc-only      |                 |     | Own synced preferences.                                                                        |
+| `operator.prefs.set`     | rpc-only      |                 |     | Own synced preferences.                                                                        |
+| `operator.pins.get`      | typed-command | `farmslot pins` |     |                                                                                                |
+| `operator.pins.set`      | rpc-only      |                 |     | Own synced pins; changed from Command Center and Companion.                                    |
+| `operator.quickAsks.get` | rpc-only      |                 |     | Own synced Quick Asks.                                                                         |
+| `operator.quickAsks.set` | rpc-only      |                 |     | Own synced Quick Asks.                                                                         |
 
 ## packs.\*
 

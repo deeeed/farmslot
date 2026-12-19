@@ -50,7 +50,7 @@ function useRunsStoreBindings() {
   // Slot status changes many times a minute; the list only needs which machine holds each slot.
   const slotMachines = useFleetStore(useShallow((s) => slotMachineMap(s.fleet?.slots ?? [])));
   const watchlistItems = useWatchlistStore((s) => s.items);
-  const watchlistStorageError = useWatchlistStore((s) => s.storageError);
+  const watchlistStorageError = useWatchlistStore((s) => s.storageError ?? s.syncError);
   const toggleRunWatch = useWatchlistStore((s) => s.toggleRunWatch);
   const removeWatchItem = useWatchlistStore((s) => s.removeItem);
   const runFilters = useRunFilterStore((s) => s.filters);
