@@ -1,7 +1,7 @@
 /** Brief sections kept beside `bootstrap-brief.ts`: project index, card targets and ADR-078 Lead graph tools. */
 
 import {
-  OPERATOR_PREF_KEYS,
+  OPERATOR_PREF_CHOICE_KEYS,
   OPERATOR_PREF_VALUES,
   SETTING_KEYS,
   SETTING_SECTIONS,
@@ -32,9 +32,9 @@ export const COPILOT_CLIENT_SETTING_EXAMPLE = {
 
 export const COPILOT_CLIENT_SETTING_HINT = [
   'Client-setting cards accept only',
-  OPERATOR_PREF_KEYS.map((key) => `\`${key}\` (${OPERATOR_PREF_VALUES[key].join('|')})`).join(
-    ', ',
-  ) + '; link any other setting with `navigate`.',
+  OPERATOR_PREF_CHOICE_KEYS.map(
+    (key) => `\`${key}\` (${OPERATOR_PREF_VALUES[key].join('|')})`,
+  ).join(', ') + '; link any other setting with `navigate`.',
   'Nothing changes until the operator clicks Apply, which sends you no reply.',
 ].join(' ');
 

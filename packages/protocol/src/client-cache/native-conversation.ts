@@ -6,7 +6,6 @@ import {
   type NativeConversationReset,
   type NativeConversationUpdate,
   type NativeSessionDeltaPayload,
-  type NativeSessionEvent,
   type NativeSessionInfo,
   type NativeSessionOpeningPrompt,
   type NativeSessionReadParams,
@@ -31,11 +30,15 @@ import {
 } from './native-conversation-events.js';
 import {
   applyLegacyConversationDelta,
-  carryInlineHistoryState,
-  computeEarliestLoadedSequence,
   runEarlierHistoryLoad,
 } from './native-conversation-history.js';
+import { runOmittedLoad } from './native-conversation-omissions.js';
 import { keepShownEvents } from './native-conversation-reset.js';
+import {
+  carryInlineHistoryState,
+  computeEarliestLoadedSequence,
+  type NativeInlineHistory,
+} from './native-conversation-window.js';
 import {
   buildResetCoalescedThrough,
   MAX_TOOL_OUTPUT_DELTA_BYTES,
@@ -55,18 +58,10 @@ export interface NativeConversationSnapshot extends NativeConversationReset {
   /** ISO timestamp of the newest event processed by the reducer, including merged/omitted deltas. */
   lastEventAt?: string;
 }
-export interface NativeConversationState extends ResourceQueryState<NativeConversationSnapshot> {
+export interface NativeConversationState
+  extends ResourceQueryState<NativeConversationSnapshot>, NativeInlineHistory {
   /** The attached subscription. It changes on a fresh subscribe even at the same cursor. */
   subscriptionId?: string;
-  history?: { after: number; loading: boolean; page?: NativeSessionReadResult; error?: string };
-  /** Older journal events loaded inline via `loadEarlier` / `loadFromStart`, separate from the 400-row live tail. */
-  prependedEvents?: NativeSessionEvent[];
-  /** Lowest event sequence currently loaded inline (across `prependedEvents` and `data.events`). */
-  earliestLoadedSequence?: number;
-  /** True while `loadEarlier` or `loadFromStart` is fetching older journal pages. */
-  loadingEarlier?: boolean;
-  /** Optional error from the last failed `loadEarlier` / `loadFromStart` call. */
-  earlierError?: string;
 }
 export interface NativeConversationTransport {
   readPage?(params: NativeSessionReadParams): Promise<NativeSessionReadResult>;
@@ -75,15 +70,15 @@ export interface NativeConversationTransport {
   onDelta(listener: (payload: NativeSessionDeltaPayload) => void): () => void;
 }
 export interface NativeConversationCache {
-  readPage(target: NativeSessionTargetParams, after: number): Promise<void>;
   loadEarlier?(target: NativeSessionTargetParams, limit?: number): Promise<void>;
   loadFromStart?(target: NativeSessionTargetParams): Promise<void>;
+  /** Fill cut messages and request details the live projection left out. */
+  loadOmitted?(target: NativeSessionTargetParams): Promise<void>;
   readSessionFromHost(target: NativeSessionTargetParams): Promise<NativeSessionInfo>;
   /** Backwards-compatible lazy opening-prompt fetch (guarded once per session generation). */
   resolveOpeningPrompt?(
     target: NativeSessionTargetParams,
   ): Promise<NativeSessionOpeningPrompt | undefined>;
-  dismissHistory(target: NativeSessionTargetParams): void;
   observe(
     target: NativeSessionTargetParams,
     listener: (state: NativeConversationState) => void,
@@ -234,94 +229,32 @@ export function reduceNativeConversation(
   };
 }
 
-async function readEntryPage(options: {
+function entryHistoryContext(options: {
   entry: Entry;
   target: NativeSessionTargetParams;
-  after: number;
   transport: NativeConversationTransport | undefined;
   isDisposed: () => boolean;
   currentEpoch: () => number;
   notify: (entry: Entry) => void;
   onAuthFailure: (entry: Entry, error: unknown) => void;
-}): Promise<void> {
-  const { entry, target, after, transport, isDisposed, currentEpoch, notify, onAuthFailure } =
-    options;
-  const source = entry.state.data;
-  if (entry.state.status !== 'ready' || !entry.subscriptionId || !transport?.readPage || !source)
-    throw new Error('Wait for the current conversation before paging its journal');
+}) {
+  const { entry, target, transport, isDisposed, currentEpoch, notify, onAuthFailure } = options;
   const ticket = entry.ticket;
   const readingEpoch = currentEpoch();
-  const request = { after, loading: true };
-  entry.state = { ...entry.state, history: request };
-  notify(entry);
-  const current = () =>
-    !isDisposed() &&
-    entry.ticket === ticket &&
-    currentEpoch() === readingEpoch &&
-    entry.state.history === request;
-  try {
-    const page = await transport.readPage({ ...target, after, limit: 200 });
-    if (!current()) return;
-    if (
-      !storedNativeHistoryMatches(target, page) ||
-      page.session.ownerPrincipalId !== source.session.ownerPrincipalId ||
-      page.session.generation !== source.session.generation
-    )
-      throw new Error('Historical page source changed');
-    const data =
-      entry.state.data === source && source.metadataOmitted?.pendingRequests
-        ? {
-            ...source,
-            pendingRequests: page.pendingRequests,
-            metadataOmitted: source.metadataOmitted.commands
-              ? { commands: source.metadataOmitted.commands, pendingRequests: 0 }
-              : undefined,
-          }
-        : entry.state.data;
-    entry.state = { ...entry.state, data, history: { after, loading: false, page } };
-    notify(entry);
-  } catch (error) {
-    if (!current()) return;
-    const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
-    if (code === 'AUTH_FORBIDDEN' || code === 'AUTH_REQUIRED' || code === 'NOT_FOUND') {
-      onAuthFailure(entry, error);
-      return;
-    }
-    const message = error instanceof Error ? error.message : String(error);
-    entry.state = { ...entry.state, history: { after, loading: false, error: message } };
-    notify(entry);
-  }
-}
-
-function invokeEntryEarlierLoad(options: {
-  entry: Entry;
-  target: NativeSessionTargetParams;
-  mode: 'earlier' | 'start';
-  limit?: number;
-  transport: NativeConversationTransport | undefined;
-  isDisposed: () => boolean;
-  currentEpoch: () => number;
-  notify: (entry: Entry) => void;
-  onAuthFailure: (entry: Entry, error: unknown) => void;
-}): Promise<void> {
-  const { entry, target, mode, limit, transport, isDisposed, currentEpoch, notify, onAuthFailure } =
-    options;
-  const ticket = entry.ticket;
-  const readingEpoch = currentEpoch();
-  return runEarlierHistoryLoad({
-    mode,
-    limit,
+  return {
     target,
     hasSubscription: Boolean(entry.subscriptionId),
-    readPage: transport?.readPage ? (params) => transport.readPage!(params) : undefined,
+    readPage: transport?.readPage
+      ? (params: NativeSessionReadParams) => transport.readPage!(params)
+      : undefined,
     getState: () => entry.state,
-    setState: (next) => {
+    setState: (next: NativeConversationState) => {
       entry.state = next;
     },
     notify: () => notify(entry),
     isCurrent: () => !isDisposed() && entry.ticket === ticket && currentEpoch() === readingEpoch,
-    onAuthFailure: (error) => onAuthFailure(entry, error),
-  });
+    onAuthFailure: (error: unknown) => onAuthFailure(entry, error),
+  };
 }
 
 /** Scoped-store owner calls connectionChanged synchronously with its own authority fence. */
@@ -632,6 +565,16 @@ export function createNativeConversationCache(
     detach(entry);
     failure(entry, error);
   };
+  const historyContext = (target: NativeSessionTargetParams) =>
+    entryHistoryContext({
+      entry: entryFor(target),
+      target,
+      transport,
+      isDisposed: () => disposed,
+      currentEpoch: () => epoch,
+      notify,
+      onAuthFailure: onEarlierAuthFailure,
+    });
   const api: NativeConversationCache = {
     readSessionFromHost: (target) =>
       readEntrySessionFromHost(
@@ -652,44 +595,9 @@ export function createNativeConversationCache(
       });
     },
     loadEarlier: (target, limit) =>
-      invokeEntryEarlierLoad({
-        entry: entryFor(target),
-        target,
-        mode: 'earlier',
-        limit,
-        transport,
-        isDisposed: () => disposed,
-        currentEpoch: () => epoch,
-        notify,
-        onAuthFailure: onEarlierAuthFailure,
-      }),
-    loadFromStart: (target) =>
-      invokeEntryEarlierLoad({
-        entry: entryFor(target),
-        target,
-        mode: 'start',
-        transport,
-        isDisposed: () => disposed,
-        currentEpoch: () => epoch,
-        notify,
-        onAuthFailure: onEarlierAuthFailure,
-      }),
-    readPage: (target, after) =>
-      readEntryPage({
-        entry: entryFor(target),
-        target,
-        after,
-        transport,
-        isDisposed: () => disposed,
-        currentEpoch: () => epoch,
-        notify,
-        onAuthFailure: onEarlierAuthFailure,
-      }),
-    dismissHistory(target) {
-      const entry = entryFor(target);
-      entry.state = { ...entry.state, history: undefined };
-      notify(entry);
-    },
+      runEarlierHistoryLoad({ mode: 'earlier', limit, ...historyContext(target) }),
+    loadFromStart: (target) => runEarlierHistoryLoad({ mode: 'start', ...historyContext(target) }),
+    loadOmitted: (target) => runOmittedLoad(historyContext(target)),
     observe(target, listener) {
       if (disposed) throw new Error('Conversation cache is disposed');
       const entry = entryFor(target);
@@ -851,17 +759,4 @@ export function observeLegacyConversation(
     resourceQuery<ChatHistoryResult>(Methods.CHAT_ARCHIVE, { sessionId }),
     listener,
   );
-}
-
-export function nativeConversationOmissionNotice(
-  snapshot: Partial<NativeConversationReset> | undefined,
-  options?: { inlineHistorySupported?: boolean },
-): string {
-  if (snapshot?.metadataOmitted?.pendingRequests)
-    return 'Some request details need an explicit journal read. Input waits for complete request metadata.';
-  const hasMidMessageOmission = (snapshot?.omissions?.length ?? 0) > 0;
-  const hasOmittedOutput = options?.inlineHistorySupported
-    ? hasMidMessageOmission || Boolean(snapshot?.metadataOmitted?.commands)
-    : Boolean(snapshot?.truncated || snapshot?.metadataOmitted?.commands);
-  return hasOmittedOutput ? 'Additional output is available in the saved journal.' : '';
 }

@@ -20,7 +20,6 @@ import {
   buildWorkspaceTargets,
   canStopSession,
   collectSentAttachmentPreviewPatch,
-  computeReadSavedStart,
   createPendingCommand,
   formatWorkerLabel,
   reconcileScopedQueuedReceipts,
@@ -250,7 +249,7 @@ test('collectSentAttachmentPreviewPatch excludes data URIs and empty previews', 
   });
 });
 
-test('computeReadSavedStart, formatWorkerLabel, and canStopSession handle boundary conditions', () => {
+test('formatWorkerLabel and canStopSession handle boundary conditions', () => {
   const snapshot: ConversationSnapshot = {
     session: baseSession,
     cursor: 500,
@@ -265,10 +264,6 @@ test('computeReadSavedStart, formatWorkerLabel, and canStopSession handle bounda
     omissions: [{ anchorSequence: 119, after: 120, through: 200 }],
     scope: { leaseId: 'lease-9', startAfter: 50, endAt: 500, released: true },
   };
-
-  assert.equal(computeReadSavedStart(snapshot, 77), 77);
-  assert.equal(computeReadSavedStart(snapshot), 120);
-  assert.equal(computeReadSavedStart({ ...snapshot, omissions: [] }), 220);
 
   assert.equal(formatWorkerLabel(undefined, snapshot), undefined);
   assert.equal(formatWorkerLabel(sampleWorker, snapshot), 'Worker #1 · Task history');

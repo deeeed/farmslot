@@ -1,8 +1,8 @@
 import type { SettingKey } from './surfaces/settings-view-state.js';
 
 /**
- * The closed list of personal UI preferences the gateway keeps per identity, with every value each
- * accepts; the first value is the default. Gateway configuration, approval and safety policy, and
+ * Personal UI preferences with a closed list of values, which a `client-setting` card may also
+ * propose; the first value is the default. Gateway configuration, approval and safety policy, and
  * device layout never belong here.
  */
 export const OPERATOR_PREF_VALUES = {
@@ -11,21 +11,36 @@ export const OPERATOR_PREF_VALUES = {
   'ui.showAccountProfiles': [false, true],
 } as const satisfies Partial<Record<SettingKey, readonly (string | boolean)[]>>;
 
-export type OperatorPrefKey = keyof typeof OPERATOR_PREF_VALUES;
+export type OperatorPrefChoiceKey = keyof typeof OPERATOR_PREF_VALUES;
+
+/**
+ * Model-written chapters send session text to a model, so only the operator's own settings screen
+ * changes them: no card may propose them. An empty model means the gateway's own cheap tier.
+ */
+export interface SessionChapterPreferences {
+  'chat.chapters.enabled': boolean;
+  /** `provider/model`, or empty. */
+  'chat.chapters.model': string;
+}
 
 export type OperatorUiPreferences = {
-  [K in OperatorPrefKey]: (typeof OPERATOR_PREF_VALUES)[K][number];
-};
+  [K in OperatorPrefChoiceKey]: (typeof OPERATOR_PREF_VALUES)[K][number];
+} & SessionChapterPreferences;
+
+/** Every preference the gateway keeps per identity. */
+export type OperatorPrefKey = keyof OperatorUiPreferences;
 
 /** One setting and a value it accepts. */
 export type OperatorPrefChange = {
-  [K in OperatorPrefKey]: { setting: K; value: OperatorUiPreferences[K] };
-}[OperatorPrefKey];
+  [K in OperatorPrefChoiceKey]: { setting: K; value: OperatorUiPreferences[K] };
+}[OperatorPrefChoiceKey];
 
 export const DEFAULT_OPERATOR_UI_PREFERENCES: Readonly<OperatorUiPreferences> = {
   'chat.composer.delivery': 'queue',
   'chat.composer.shortcut': 'default',
   'ui.showAccountProfiles': false,
+  'chat.chapters.enabled': false,
+  'chat.chapters.model': '',
 };
 
 /** The caller's own preferences, named by the exact identity generation they belong to. */
@@ -51,17 +66,37 @@ export type OperatorPrefsSetResult = OperatorPrefsRecord;
 /** `operator.prefs.updated`: sent only to connections of the identity it names. */
 export type OperatorPrefsUpdatedPayload = OperatorPrefsRecord;
 
-export function isOperatorPrefKey(value: unknown): value is OperatorPrefKey {
+export function isOperatorPrefChoiceKey(value: unknown): value is OperatorPrefChoiceKey {
   return typeof value === 'string' && Object.hasOwn(OPERATOR_PREF_VALUES, value);
 }
 
-export const OPERATOR_PREF_KEYS: readonly OperatorPrefKey[] =
-  Object.keys(OPERATOR_PREF_VALUES).filter(isOperatorPrefKey);
+export function isOperatorPrefKey(value: unknown): value is OperatorPrefKey {
+  return typeof value === 'string' && Object.hasOwn(DEFAULT_OPERATOR_UI_PREFERENCES, value);
+}
+
+export const OPERATOR_PREF_CHOICE_KEYS: readonly OperatorPrefChoiceKey[] =
+  Object.keys(OPERATOR_PREF_VALUES).filter(isOperatorPrefChoiceKey);
+
+export const OPERATOR_PREF_KEYS: readonly OperatorPrefKey[] = Object.keys(
+  DEFAULT_OPERATOR_UI_PREFERENCES,
+).filter(isOperatorPrefKey);
+
+/** A `provider/model` reference; the gateway decides whether it can reach that model. */
+export function isChapterModel(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length <= 200 &&
+    /^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9@][\w.:@/-]*$/.test(value)
+  );
+}
 
 function isOperatorPrefValue<K extends OperatorPrefKey>(
   key: K,
   value: unknown,
 ): value is OperatorUiPreferences[K] {
+  if (key === 'chat.chapters.enabled') return typeof value === 'boolean';
+  if (key === 'chat.chapters.model') return value === '' || isChapterModel(value);
+  if (!isOperatorPrefChoiceKey(key)) return false;
   const accepted: readonly unknown[] = OPERATOR_PREF_VALUES[key];
   return accepted.includes(value);
 }
@@ -74,8 +109,8 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 export function isOperatorPrefs(value: unknown): value is Partial<OperatorUiPreferences> {
   return (
     isPlainRecord(value) &&
-    Object.entries(value).every(([key, entry]) =>
-      isOperatorPrefChange({ setting: key, value: entry }),
+    Object.entries(value).every(
+      ([key, entry]) => isOperatorPrefKey(key) && isOperatorPrefValue(key, entry),
     )
   );
 }
@@ -84,7 +119,9 @@ export function isOperatorPrefChange(change: {
   setting: unknown;
   value: unknown;
 }): change is OperatorPrefChange {
-  return isOperatorPrefKey(change.setting) && isOperatorPrefValue(change.setting, change.value);
+  return (
+    isOperatorPrefChoiceKey(change.setting) && isOperatorPrefValue(change.setting, change.value)
+  );
 }
 
 /** The single-setting update that applies `change`. */
@@ -109,6 +146,8 @@ export function resolveOperatorPrefs(saved: unknown): OperatorUiPreferences {
     'chat.composer.delivery': savedOrDefault(source, 'chat.composer.delivery'),
     'chat.composer.shortcut': savedOrDefault(source, 'chat.composer.shortcut'),
     'ui.showAccountProfiles': savedOrDefault(source, 'ui.showAccountProfiles'),
+    'chat.chapters.enabled': savedOrDefault(source, 'chat.chapters.enabled'),
+    'chat.chapters.model': savedOrDefault(source, 'chat.chapters.model'),
   };
 }
 
@@ -134,6 +173,8 @@ const OPERATOR_PREF_LABELS: Readonly<Record<OperatorPrefKey, string>> = {
   'chat.composer.delivery': 'While a turn is running',
   'chat.composer.shortcut': 'Send shortcut',
   'ui.showAccountProfiles': 'Show multi-account runner profiles',
+  'chat.chapters.enabled': 'Model-written chapter titles',
+  'chat.chapters.model': 'Chapter model',
 };
 
 export function operatorPrefLabel(key: OperatorPrefKey): string {

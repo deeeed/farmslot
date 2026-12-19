@@ -26,6 +26,7 @@ import {
   selectMatchingTaskProgress,
 } from '../native-run-progress-model.js';
 
+import { showSequence } from './native-session-view-outline.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import { timelineDistance } from './native-session-view-types.js';
 
@@ -242,20 +243,13 @@ export function scrollToArtifact(
   item: ConversationArtifactItem,
 ): void {
   host.artifactsDrawerOpen = false;
-  host.highlightedArtifactEntryKey = item.entryKey;
-  if (host.artifactHighlightTimer) clearTimeout(host.artifactHighlightTimer);
-  host.artifactHighlightTimer = setTimeout(() => {
-    host.highlightedArtifactEntryKey = undefined;
-  }, 1800);
   const escapedKey =
     typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
       ? CSS.escape(item.cardKey)
       : item.cardKey.replace(/"/g, '\\"');
-  const cardTarget = host.renderRoot?.querySelector<HTMLElement>(
-    `native-interactive-card[data-card-key="${escapedKey}"]`,
+  void showSequence(host, item.entryKey).then(() =>
+    host.renderRoot
+      ?.querySelector<HTMLElement>(`native-interactive-card[data-card-key="${escapedKey}"]`)
+      ?.scrollIntoView({ block: 'center' }),
   );
-  const target =
-    cardTarget ??
-    host.renderRoot?.querySelector<HTMLElement>(`article[data-sequence="${item.entryKey}"]`);
-  target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }

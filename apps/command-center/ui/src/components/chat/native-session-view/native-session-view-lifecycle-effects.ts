@@ -1,7 +1,10 @@
 import type { PropertyValues } from 'lit';
 
 import { DEFAULT_STANDALONE_APPROVAL_MODE, type NativeSessionEvent } from '@farmslot/protocol';
-import { SUPERSEDED_READ_GRACE_MS } from '@farmslot/protocol/client-cache';
+import {
+  buildNativeHistoryWindowSummary,
+  SUPERSEDED_READ_GRACE_MS,
+} from '@farmslot/protocol/client-cache';
 import {
   catalogForNativeRunners,
   nativeLaunchModel,
@@ -31,6 +34,7 @@ import {
   revokeSentPreviews,
 } from './native-session-view-card-attachment-effects.js';
 import { currentVoiceComposerScope } from './native-session-view-model.js';
+import { loadEarlierNearTop } from './native-session-view-paging.js';
 import { scrollStreamingTails } from './native-session-view-run-effects.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 
@@ -197,6 +201,9 @@ export function handleUpdated(host: NativeSessionViewState, changed: PropertyVal
       host.syncCopilotObservation();
     }
     syncWorkerPropChange(host, changed);
+    const history = buildNativeHistoryWindowSummary(host.historyObservation);
+    // After a view that follows the end has scrolled there.
+    if (history?.windowed) void host.updateComplete.then(() => loadEarlierNearTop(host, history));
   } finally {
     host.dispatchEvent(
       new CustomEvent('native-command-readiness', { bubbles: true, composed: true }),

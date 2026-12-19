@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { useRouter } from 'expo-router';
-import { useCallback, useMemo } from 'react';
+import { useMemo } from 'react';
 import { Pressable } from 'react-native';
 
 import type { NativeSessionInfo } from '@farmslot/protocol';
@@ -19,8 +19,7 @@ interface NativeStackOptionsInput {
   /** The open session; undefined on the launcher, which keeps a plain title. */
   session: NativeSessionInfo | undefined;
   workerLabel: string | undefined;
-  hasSavedOutput: boolean;
-  readSaved: () => Promise<void> | void;
+  onOpenOutline: () => void;
   watched: boolean;
   onToggleWatch?: () => void;
 }
@@ -31,13 +30,11 @@ export function useNativeStackOptions({
   router,
   session,
   workerLabel,
-  hasSavedOutput,
-  readSaved,
+  onOpenOutline,
   watched,
   onToggleWatch,
 }: NativeStackOptionsInput) {
   const info = useNativeHeaderIdentityInfo(session, workerLabel);
-  const onReadSaved = useCallback(() => void readSaved(), [readSaved]);
   return useMemo(() => {
     const openConnection = () => router.push('/connection');
     return {
@@ -50,8 +47,7 @@ export function useNativeStackOptions({
             info={info}
             watched={watched}
             onToggleWatch={onToggleWatch}
-            hasSavedOutput={hasSavedOutput}
-            onReadSaved={onReadSaved}
+            onOpenOutline={onOpenOutline}
             onOpenConnection={openConnection}
           />
         ) : (
@@ -66,5 +62,5 @@ export function useNativeStackOptions({
           </Pressable>
         ),
     };
-  }, [runId, router, info, watched, onToggleWatch, hasSavedOutput, onReadSaved]);
+  }, [runId, router, info, watched, onToggleWatch, onOpenOutline]);
 }

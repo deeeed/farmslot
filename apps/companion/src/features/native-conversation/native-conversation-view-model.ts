@@ -4,6 +4,7 @@ import type {
   NativeSessionInfo,
 } from '@farmslot/protocol';
 import {
+  buildNativeHistoryWindowSummary,
   nativeConversationOmissionNotice,
   nativeImplementableKey,
   nativeMessageShown,
@@ -161,8 +162,11 @@ export function buildConversationViewModel(input: BuildViewModelInput) {
     canStop: canStopSession(writable, session, busy),
     workerLabel: formatWorkerLabel(streaming.worker, snapshot),
     historyObservation: streaming.historyObservation,
-    history: streaming.historyObservation.history,
-    historyNotice: nativeConversationOmissionNotice(snapshot),
+    historyWindow: snapshot && buildNativeHistoryWindowSummary(streaming.historyObservation),
+    historyNotice: snapshot
+      ? (streaming.historyObservation.omittedError ??
+        nativeConversationOmissionNotice(streaming.historyObservation))
+      : '',
     inventoryObservation: streaming.inventoryObservation,
     runObservation: params.runId ? streaming.runObservation : undefined,
     runProgress: streaming.runProgress,

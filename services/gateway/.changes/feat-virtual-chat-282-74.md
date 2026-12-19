@@ -1,0 +1,1 @@
+- Opt-in chapter titles for native sessions. The gateway sends each turn's request, tool names, file names and the start and end of its answer to the model the operator chose, and to no other. Tool input and output are never sent. Titles are kept per owner, only new turns are titled again, and a failed call waits longer before each retry.

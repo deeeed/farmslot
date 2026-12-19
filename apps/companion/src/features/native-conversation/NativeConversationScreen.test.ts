@@ -5,6 +5,7 @@ import React, { type ComponentProps, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 import {
+  DEFAULT_OPERATOR_UI_PREFERENCES,
   deriveInteractiveCardPhase,
   formatChoiceCardReply,
   formatConfirmCardReply,
@@ -12,6 +13,7 @@ import {
   NATIVE_ATTACHMENT_MAX_COUNT,
   type NativeProfileInfo,
   type NativeSessionInfo,
+  type ViewStateField,
 } from '@farmslot/protocol';
 import { nativeTimelineRows } from '@farmslot/protocol/client-cache';
 
@@ -160,7 +162,24 @@ mock.module('../../components/ResourceReadStatus', {
   namedExports: { ResourceReadStatus: () => null },
 });
 mock.module('../../components/view-state', {
-  namedExports: { useViewChoice: () => [{}, () => {}] },
+  namedExports: {
+    useViewChoice: (field: ViewStateField<unknown>) => [
+      field.read(new URLSearchParams()),
+      () => {},
+    ],
+  },
+});
+mock.module('../../store/connection', {
+  namedExports: {
+    useConnectionStore: (select: (state: { client: null; status: string }) => unknown) =>
+      select({ client: null, status: 'disconnected' }),
+  },
+});
+mock.module('../../lib/operator-prefs', {
+  namedExports: {
+    operatorPrefs: { save: async () => undefined },
+    useOperatorPrefs: () => DEFAULT_OPERATOR_UI_PREFERENCES,
+  },
 });
 mock.module('./components/NativeSessionSetup', {
   namedExports: { NativeSessionSetup: () => null },
@@ -445,7 +464,7 @@ async function renderConversation(
     canStop: false,
     workerLabel: undefined,
     historyObservation: { status: 'ready' },
-    history: undefined,
+    historyWindow: undefined,
     historyNotice: '',
     inventoryObservation: { status: 'ready' },
     runObservation: undefined,
@@ -492,8 +511,9 @@ async function renderConversation(
       resume: noAsyncAction,
       implement: noAsyncAction,
     },
-    readSaved: noAsyncAction,
-    dismissSaved: noAction,
+    loadEarlier: noAsyncAction,
+    loadFromStart: noAsyncAction,
+    loadOmitted: noAsyncAction,
     refresh: noAsyncAction,
     retryRun: noAsyncAction,
     send: noAsyncAction,
@@ -628,7 +648,7 @@ test('compact native header omits empty history notice and renders contextual co
     canSend: false,
     canStop: false,
   });
-  assert.doesNotMatch(idleMarkup, /companion-native-history-notice/);
+  assert.doesNotMatch(idleMarkup, /companion-native-load-omitted/);
   assert.match(idleMarkup, /companion-native-header/);
   // One scrollable pill row; title and identity live in the nav bar when not embedded.
   assert.match(idleMarkup, /companion-native-header-strip/);
@@ -666,16 +686,16 @@ test('compact native header omits empty history notice and renders contextual co
 
   const withHistoryNotice = await renderConversation(
     'idle',
-    { historyNotice: 'Older output saved on host' },
+    { historyNotice: 'A long message is cut short here.' },
     { embedded: true },
   );
   // Embedded hosts have no nav bar: title, provider identity and icon actions render inline.
   assert.match(withHistoryNotice, /companion-native-title/);
   assert.match(withHistoryNotice, /companion-native-identity/);
-  assert.match(withHistoryNotice, /companion-native-history-notice/);
-  assert.match(withHistoryNotice, /companion-native-history-open/);
+  assert.match(withHistoryNotice, /companion-native-load-omitted/);
+  assert.match(withHistoryNotice, /companion-native-outline-open/);
   assert.match(withHistoryNotice, /companion-native-info-open/);
-  assert.doesNotMatch(withHistoryNotice, /Older output saved on host/);
+  assert.match(withHistoryNotice, /A long message is cut short here/);
   assert.match(withHistoryNotice, /companion-native-attach-button/);
   assert.doesNotMatch(withHistoryNotice, /companion-native-attach-unsupported/);
 

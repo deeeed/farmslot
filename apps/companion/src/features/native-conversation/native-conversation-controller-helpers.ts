@@ -212,17 +212,6 @@ export function collectSentAttachmentPreviewPatch(
   return previewPatch;
 }
 
-export function computeReadSavedStart(
-  snapshot: ReturnType<typeof useNativeConversationStreaming>['snapshot'],
-  after?: number,
-): number {
-  return (
-    after ??
-    snapshot?.omissions?.[0]?.after ??
-    Math.max(snapshot?.scope?.startAfter ?? 0, (snapshot?.historyBefore ?? 200) - 200)
-  );
-}
-
 export function formatWorkerLabel(
   worker: NativeWorkerViewTarget | undefined,
   snapshot: ReturnType<typeof useNativeConversationStreaming>['snapshot'],

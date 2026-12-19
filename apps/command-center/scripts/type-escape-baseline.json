@@ -43,7 +43,7 @@
     },
     {
       "key": "apps/command-center/ui/src/components/dispatch/dispatch-native-profiles.test.ts:as-unknown-as:as unknown as",
-      "count": 3
+      "count": 2
     },
     {
       "key": "apps/command-center/ui/src/components/evals/eval-cockpit-model.test.ts:as-unknown-as:as unknown as",
@@ -230,10 +230,6 @@
       "count": 1
     },
     {
-      "key": "apps/companion/src/components/view-state-isolation.test.ts:as-unknown-as:as unknown as",
-      "count": 1
-    },
-    {
       "key": "apps/companion/src/features/fleet/use-fleet-refresh-controller.test.ts:as-unknown-as:as unknown as",
       "count": 3
     },
@@ -347,7 +343,7 @@
     },
     {
       "key": "packages/cli/src/commands/node.ts:type-any:: any",
-      "count": 2
+      "count": 1
     },
     {
       "key": "packages/cli/src/commands/pr.ts:type-any:: any",

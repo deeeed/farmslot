@@ -72,7 +72,7 @@ function OpeningPromptSection({
                   style={styles.actionPill}
                   onPress={onReadEarlier}
                 >
-                  <Text style={styles.actionPillText}>Read earlier journal</Text>
+                  <Text style={styles.actionPillText}>Show the start</Text>
                 </Pressable>
               ) : null}
             </View>

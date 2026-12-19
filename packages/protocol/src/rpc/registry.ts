@@ -160,6 +160,8 @@ export const Methods = {
   NATIVE_SESSION_WATCH_LIST: 'native.session.watch.list',
   NATIVE_SESSION_WATCH_CREATE: 'native.session.watch.create',
   NATIVE_SESSION_WATCH_CANCEL: 'native.session.watch.cancel',
+  NATIVE_SESSION_OUTLINE_GET: 'native.session.outline.get',
+  NATIVE_SESSION_OUTLINE_UPDATE: 'native.session.outline.update',
   NATIVE_SESSION_ATTACHMENT_UPLOAD: 'native.session.attachment.upload',
   NATIVE_SESSION_SEND: 'native.session.send',
   NATIVE_SESSION_RESPOND: 'native.session.respond',
@@ -428,12 +430,10 @@ export const Methods = {
   // Improvement
   IMPROVEMENT_CHAT: 'improvement.chat',
   IMPROVEMENT_APPLY: 'improvement.apply',
-
   // LLM Config
   LLM_CONFIG_GET: 'llm.config.get',
   LLM_CONFIG_SET: 'llm.config.set',
   LLM_TIERS: 'llm.tiers',
-
   // Structured assessment providers
   ASSESSMENT_EVALUATE: 'assessment.evaluate',
   ASSESSMENT_GET: 'assessment.get',

@@ -6,7 +6,11 @@ import * as clientCache from '@farmslot/protocol/client-cache';
 
 import { mountHook } from '../../hooks/hook-harness.fixtures';
 import * as nativeConversation from '../../lib/native-conversation';
-import { NATIVE_DRAG_HOLD_MS, NATIVE_FLING_HOLD_MS } from '../../lib/native-conversation';
+import {
+  entriesAfter,
+  NATIVE_DRAG_HOLD_MS,
+  NATIVE_FLING_HOLD_MS,
+} from '../../lib/native-conversation';
 
 import type { TranscriptScrollGestures } from './use-transcript-follow-scroll';
 
@@ -26,6 +30,26 @@ function scrollAt(offset: number, height = 500): ScrollEvent {
   };
 }
 
+const entriesFrom = (first: number, last: number): clientCache.NativeTimelineEntry[] =>
+  Array.from({ length: last - first + 1 }, (_, index) => ({
+    key: first + index,
+    kind: 'user',
+    text: '',
+    event: {
+      sessionId: 'session',
+      generation: 'generation',
+      sequence: first + index,
+      at: '2026-12-01T00:00:00Z',
+      type: 'command.submitted',
+    },
+  }));
+
+test('only entries after the newest seen one are news to a reader who scrolled up', () => {
+  assert.equal(entriesAfter(entriesFrom(1, 5), 5), 0);
+  assert.equal(entriesAfter(entriesFrom(1, 7), 5), 2);
+  assert.equal(entriesAfter(entriesFrom(-40, 5), 5), 0, 'older history is not');
+});
+
 /** A conversation 500px tall showing 1000px of content, with its reader at the end. */
 function mountAtEnd(os = 'android') {
   let now = 10_000;
@@ -37,7 +61,11 @@ function mountAtEnd(os = 'android') {
       return { remove: () => blurListeners.delete(listener) };
     },
   };
-  const params = { cardSessionScope: 'node:session', entriesLength: 3, reportFollow: () => {} };
+  const params = {
+    cardSessionScope: 'node:session',
+    entries: entriesFrom(1, 3),
+    reportFollow: () => {},
+  };
   const hook = mountHook<[typeof params]>(
     new URL('./use-transcript-follow-scroll.ts', import.meta.url),
     'useTranscriptFollowScroll',

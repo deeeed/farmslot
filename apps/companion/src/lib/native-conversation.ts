@@ -9,6 +9,7 @@ import {
   NATIVE_FOLLOW_LATEST,
   nativeFollowScrolled,
   nativeHistoryCanAct,
+  type NativeTimelineEntry,
   type NativeTimelineRow,
   type ResourceQueryState,
 } from '@farmslot/protocol/client-cache';
@@ -153,6 +154,17 @@ export function nativeTranscriptItemKey(item: NativeTranscriptItem): string {
 /** Cells recycle within a type: a tool reuses a tool's cell, a message a message's. */
 export function nativeTranscriptItemType(item: NativeTranscriptItem): string {
   return item.kind === 'entry' ? item.entry.kind : item.kind;
+}
+
+/** Entries newer than `key`. Older history loaded above the reader is not news. */
+export function entriesAfter(
+  entries: readonly NativeTimelineEntry[],
+  key: number | undefined,
+): number {
+  if (key === undefined) return entries.length;
+  let added = 0;
+  while (added < entries.length && entries[entries.length - 1 - added]!.key > key) added += 1;
+  return added;
 }
 
 /**

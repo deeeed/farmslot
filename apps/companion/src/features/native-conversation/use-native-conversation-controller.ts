@@ -188,9 +188,9 @@ function useStableControllerActions(inputs: {
         resume: () => ref.current.actions.resumeActions.resume(),
         implement: (plan: string) => ref.current.actions.resumeActions.implement(plan),
       },
-      readSaved: (...args: Parameters<typeof inputs.streaming.readSaved>) =>
-        ref.current.streaming.readSaved(...args),
-      dismissSaved: () => ref.current.streaming.dismissSaved(),
+      loadEarlier: () => ref.current.streaming.loadHistory('loadEarlier'),
+      loadFromStart: () => ref.current.streaming.loadHistory('loadFromStart'),
+      loadOmitted: () => ref.current.streaming.loadHistory('loadOmitted'),
       refresh: () => ref.current.refs.refreshRef.current(),
       retryRun: () => ref.current.streaming.retryRun(),
       send: (...args: Parameters<typeof inputs.actions.send>) => ref.current.actions.send(...args),

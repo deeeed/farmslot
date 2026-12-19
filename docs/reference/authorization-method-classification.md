@@ -191,6 +191,8 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `native.session.interrupt`              | native-owner         |                                                                                    |
 | `native.session.links.update`           | native-owner         |                                                                                    |
 | `native.session.list`                   | native-owner         |                                                                                    |
+| `native.session.outline.get`            | native-owner         |                                                                                    |
+| `native.session.outline.update`         | native-owner         |                                                                                    |
 | `native.session.read`                   | native-owner         |                                                                                    |
 | `native.session.rename`                 | native-owner         |                                                                                    |
 | `native.session.respond`                | native-owner         |                                                                                    |

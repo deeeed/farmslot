@@ -1,0 +1,3 @@
+- Native conversations page backwards from where they are: `loadEarlier`, `loadFromStart` and `loadOmitted` add older events to the loaded window, up to 20,000. They replace `readPage` and the saved output helpers.
+- Add session bookmarks, a term index, chapters, the rail model and jump targets, shared by Command Center and Companion.
+- Add `native.session.outline.get`, `native.session.outline.update`, the `native.session.outline.changed` event, and the preferences `chat.chapters.enabled` and `chat.chapters.model`.

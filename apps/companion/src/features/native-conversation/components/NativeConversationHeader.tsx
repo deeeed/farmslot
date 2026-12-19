@@ -63,7 +63,9 @@ export interface NativeConversationHeaderProps extends NativeHeaderSkillProps {
   onCycleDisplayMode: () => void;
   onOpenArtifacts: () => void;
   onOpenContextMeter: () => void;
-  onReadSaved: () => void;
+  loadingOmitted: boolean;
+  onLoadOmitted: () => void;
+  onOpenOutline: () => void;
   onRefresh: () => void;
   onRetryRun: () => void;
 }
@@ -217,7 +219,9 @@ interface SelectedConversationHeaderProps extends NativeHeaderSkillProps {
   onCycleDisplayMode: () => void;
   onOpenArtifacts: () => void;
   onOpenContextMeter: () => void;
-  onReadSaved: () => void;
+  loadingOmitted: boolean;
+  onLoadOmitted: () => void;
+  onOpenOutline: () => void;
   onRefresh: () => void;
   onRetryRun: () => void;
 }
@@ -237,8 +241,7 @@ function SelectedConversationHeader(props: SelectedConversationHeaderProps) {
             info={identity}
             watched={props.watched}
             onToggleWatch={props.onToggleWatch}
-            hasSavedOutput={Boolean(props.historyNotice)}
-            onReadSaved={props.onReadSaved}
+            onOpenOutline={props.onOpenOutline}
           />
         </View>
       ) : null}
@@ -296,6 +299,23 @@ function SelectedConversationHeader(props: SelectedConversationHeaderProps) {
           Offline · showing the last saved state
         </Text>
       ) : null}
+      {connected && props.historyNotice ? (
+        <View style={styles.row}>
+          <Text style={styles.muted}>{props.historyNotice}</Text>
+          <Pressable
+            testID="companion-native-load-omitted"
+            accessibilityRole="button"
+            accessibilityState={{ disabled: props.loadingOmitted }}
+            disabled={props.loadingOmitted}
+            style={styles.compactAction}
+            onPress={props.onLoadOmitted}
+          >
+            <Text style={styles.compactActionText}>
+              {props.loadingOmitted ? 'Loading…' : 'Load full output'}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
       {error ? (
         <Text testID="companion-native-error" style={styles.error}>
           {error}
@@ -334,7 +354,9 @@ export const NativeConversationHeader = memo(function NativeConversationHeader({
   onCycleDisplayMode,
   onOpenArtifacts,
   onOpenContextMeter,
-  onReadSaved,
+  loadingOmitted,
+  onLoadOmitted,
+  onOpenOutline,
   onRefresh,
   onRetryRun,
   skillsDisabled,
@@ -367,7 +389,9 @@ export const NativeConversationHeader = memo(function NativeConversationHeader({
           onCycleDisplayMode={onCycleDisplayMode}
           onOpenArtifacts={onOpenArtifacts}
           onOpenContextMeter={onOpenContextMeter}
-          onReadSaved={onReadSaved}
+          loadingOmitted={loadingOmitted}
+          onLoadOmitted={onLoadOmitted}
+          onOpenOutline={onOpenOutline}
           onRefresh={onRefresh}
           onRetryRun={onRetryRun}
           skillsDisabled={skillsDisabled}

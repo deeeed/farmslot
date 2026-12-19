@@ -4,6 +4,7 @@ import { live } from 'lit/directives/live.js';
 
 import {
   DEFAULT_OPERATOR_UI_PREFERENCES,
+  isChapterModel,
   Methods,
   type OperatorUiPreferences,
   type SessionTransport,
@@ -172,10 +173,66 @@ export class DispatchPreferencesSection extends LitElement {
             this._preferences['chat.composer.delivery'],
             (delivery) => this._save({ 'chat.composer.delivery': delivery }),
           )}
+          ${this.composerOnly ? nothing : this._renderChapterPreferences()}
           ${this._renderPreferenceError()}
         </div>
       </div>
     `;
+  }
+
+  private _renderChapterPreferences() {
+    const enabled = this._preferences['chat.chapters.enabled'];
+    const saveModel = (event: Event) => {
+      const input = event.target as HTMLInputElement;
+      const model = input.value.trim();
+      const valid = !model || isChapterModel(model);
+      input.setCustomValidity(valid ? '' : 'Write the model as provider/model.');
+      if (valid) void this._save({ 'chat.chapters.model': model });
+      else input.reportValidity();
+    };
+    return html`<div
+        class="cp-auto-card-head cp-feature-row"
+        data-setting-id="chat.chapters.enabled"
+      >
+        <div>
+          <div class="cp-auto-title">Chapter titles</div>
+          <div class="cp-auto-subtitle">
+            Title the parts of a long chat. When on, the gateway sends your messages and the start
+            of each reply to the model below. Tool output is never sent.
+          </div>
+        </div>
+        <label class="cp-switch-row">
+          <input
+            type="checkbox"
+            data-testid="cc-settings-chapters-enabled"
+            .checked=${live(enabled)}
+            @change=${(event: Event) =>
+              void this._save({
+                'chat.chapters.enabled': (event.target as HTMLInputElement).checked,
+              }).then(() => this.requestUpdate())}
+          />
+          ${enabled ? 'Enabled' : 'Disabled'}
+        </label>
+      </div>
+      <div class="cp-auto-card-head cp-feature-row" data-setting-id="chat.chapters.model">
+        <div>
+          <div class="cp-auto-title">Chapter title model</div>
+          <div class="cp-auto-subtitle">
+            Written as provider/model; a local model works. Empty uses the gateway's fast model. A
+            chat can use its own model from its outline.
+          </div>
+        </div>
+        <input
+          type="text"
+          class="dp-model"
+          aria-label="Chapter title model"
+          data-testid="cc-settings-chapters-model"
+          placeholder="Gateway's fast model"
+          spellcheck="false"
+          .value=${live(this._preferences['chat.chapters.model'])}
+          @change=${saveModel}
+        />
+      </div>`;
   }
 
   override render() {
@@ -226,6 +283,18 @@ export class DispatchPreferencesSection extends LitElement {
           background: ${colors.accent}22;
           color: ${colors.accent};
           font-weight: 600;
+        }
+        dispatch-preferences-section .dp-model {
+          width: 260px;
+          max-width: 100%;
+          box-sizing: border-box;
+          padding: 5px 8px;
+          border: 1px solid ${colors.bgCardHover};
+          border-radius: ${radii.sm};
+          background: ${colors.bgInput};
+          color: ${colors.textPrimary};
+          font-family: ${fonts.mono};
+          font-size: ${fonts.sizeXs};
         }
         dispatch-preferences-section .dp-scope-note {
           font-size: 10px;

@@ -237,6 +237,8 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `native.session.interrupt`              | native           | bounded-write | —                                  | —                                  | Native Session Interrupt gateway method.              |
 | `native.session.links.update`           | native           | bounded-write | —                                  | —                                  | Native Session Links Update gateway method.           |
 | `native.session.list`                   | native           | read-only     | —                                  | —                                  | Native Session List gateway method.                   |
+| `native.session.outline.get`            | native           | read-only     | —                                  | —                                  | Native Session Outline Get gateway method.            |
+| `native.session.outline.update`         | native           | bounded-write | —                                  | —                                  | Native Session Outline Update gateway method.         |
 | `native.session.read`                   | native           | read-only     | —                                  | —                                  | Native Session Read gateway method.                   |
 | `native.session.rename`                 | native           | bounded-write | —                                  | —                                  | Native Session Rename gateway method.                 |
 | `native.session.respond`                | native           | bounded-write | —                                  | —                                  | Native Session Respond gateway method.                |
@@ -608,6 +610,7 @@ Source: `packages/protocol/src/rpc/slot.ts`
 | `machine.pause.updated`          | machine   | Machine Pause Updated gateway event.          |
 | `monitor.violation`              | monitor   | Monitor Violation gateway event.              |
 | `native.session.delta`           | native    | Native Session Delta gateway event.           |
+| `native.session.outline.changed` | native    | Native Session Outline Changed gateway event. |
 | `native.session.watches.changed` | native    | Native Session Watches Changed gateway event. |
 | `node.connected`                 | node      | Node Connected gateway event.                 |
 | `node.disconnected`              | node      | Node Disconnected gateway event.              |

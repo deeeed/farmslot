@@ -4,11 +4,16 @@ import test from 'node:test';
 import {
   buildNativeHistoryWindowSummary,
   createNativeConversationCache,
+  inlineConversationEvents,
+  isNativeHistoryUnloaded,
+  MAX_PREPENDED_EVENTS,
   mergePrependedConversationEvents,
+  nativeCanLoadEarlier,
   nativeConversationOmissionNotice,
   type NativeConversationSnapshot,
   type NativeConversationState,
   type NativeConversationTransport,
+  nativeHistoryLimitText,
   nativeTimeline,
 } from '../../src/client-cache/index.js';
 import type {
@@ -149,15 +154,8 @@ test('loadEarlier and loadFromStart reuse native.session.read, deduplicate seque
   assert.equal(latest.earliestLoadedSequence, 401);
   assert.equal(latest.prependedEvents, undefined);
 
-  // Ordinary windowing (no mid-message omissions) keeps inline banner and suppresses "Read saved output" dialog.
-  assert.equal(nativeConversationOmissionNotice(latest.data, { inlineHistorySupported: true }), '');
-  assert.equal(
-    nativeConversationOmissionNotice(
-      { ...latest.data, omissions: [{ anchorSequence: 410, after: 411, through: 415 }] },
-      { inlineHistorySupported: true },
-    ),
-    'Additional output is available in the saved journal.',
-  );
+  // Older pages load as the reader scrolls, so only a message cut in its middle needs a notice.
+  assert.equal(nativeConversationOmissionNotice(latest), '');
 
   // First `loadEarlier` pulls sequences 201..400 (`after: 200, limit: 200`).
   await cache.api.loadEarlier!(target, 200);
@@ -202,6 +200,154 @@ test('loadEarlier and loadFromStart reuse native.session.read, deduplicate seque
 
   stop();
   await cache.dispose(false);
+});
+
+/** A connected conversation over `total` journal events whose live tail starts after `before`. */
+function openJournal(
+  total: number,
+  before: number,
+  options: {
+    live?: Partial<NativeConversationState['data']>;
+    event?: (sequence: number) => NativeSessionEvent;
+    read?: (page: NativeSessionReadResult) => NativeSessionReadResult;
+  } = {},
+) {
+  const session = makeSession();
+  const event = options.event ?? makeEvent;
+  const reads: NativeSessionReadParams[] = [];
+  const transport: NativeConversationTransport = {
+    subscribe: async () => ({
+      subscriptionId: 'sub-1',
+      kind: 'reset',
+      cursor: {
+        sessionId: session.id,
+        executionNodeId: 'local',
+        hostGeneration: 'host-1',
+        generation: session.generation,
+        sequence: total,
+      },
+      snapshot: {
+        session,
+        events: Array.from({ length: total - before }, (_, index) => event(before + index + 1)),
+        cursor: total,
+        hasMore: false,
+        commands: [],
+        pendingRequests: [],
+        historyBefore: before,
+        truncated: before > 0,
+        ...options.live,
+      },
+    }),
+    unsubscribe: async () => undefined,
+    onDelta: () => () => undefined,
+    async readPage(params) {
+      reads.push(params);
+      const { after = 0, limit = 200 } = params;
+      const through = Math.min(total, after + limit);
+      const page: NativeSessionReadResult = {
+        session,
+        events: Array.from({ length: through - after }, (_, index) => event(after + index + 1)),
+        cursor: through,
+        hasMore: through < total,
+        commands: [],
+        pendingRequests: [],
+      };
+      return options.read?.(page) ?? page;
+    },
+  };
+  const cache = createNativeConversationCache(transport, createMemoryStorage(), () => ({
+    connected: true,
+    foreground: true,
+    capabilities: { conversationStreaming: 1 },
+  }));
+  const target = { sessionId: session.id, executionNodeId: 'local' };
+  const stop = cache.api.observe(target, () => undefined);
+  return {
+    api: cache.api,
+    target,
+    reads,
+    state: () => cache.api.read(target),
+    ready: () => new Promise((resolve) => setTimeout(resolve, 10)),
+    close: async () => {
+      stop();
+      await cache.dispose(false);
+    },
+  };
+}
+
+test('scrolling up stops at the inline cap, and a jump to the start names the gap it leaves', async () => {
+  const total = MAX_PREPENDED_EVENTS + 1_500;
+  const journal = openJournal(total, total - 100);
+  await journal.ready();
+  while (nativeCanLoadEarlier('ready', buildNativeHistoryWindowSummary(journal.state())))
+    await journal.api.loadEarlier!(journal.target, 500);
+  const full = buildNativeHistoryWindowSummary(journal.state())!;
+  assert.equal(journal.state().prependedEvents?.length, MAX_PREPENDED_EVENTS);
+  assert.equal(full.atCapacity, true);
+  assert.equal(full.earliestLoadedSequence, total - 100 - MAX_PREPENDED_EVENTS + 1);
+  assert.match(nativeHistoryLimitText(full), /^The last 20,100 events are loaded/);
+  const reads = journal.reads.length;
+  await journal.api.loadEarlier!(journal.target);
+  assert.equal(journal.reads.length, reads, 'nothing more is read past the cap');
+
+  await journal.api.loadFromStart!(journal.target);
+  const start = buildNativeHistoryWindowSummary(journal.state())!;
+  assert.equal(start.earliestLoadedSequence, 1);
+  assert.equal(start.windowed, false);
+  assert.deepEqual(start.gap, { after: MAX_PREPENDED_EVENTS, through: total - 100 });
+  assert.match(nativeHistoryLimitText(start), /^1,400 events in the middle/);
+  assert.equal(isNativeHistoryUnloaded(start, MAX_PREPENDED_EVENTS), false);
+  assert.equal(isNativeHistoryUnloaded(start, MAX_PREPENDED_EVENTS + 1), true);
+  assert.equal(isNativeHistoryUnloaded(start, total - 99), false);
+  await journal.close();
+});
+
+test('a failed page leaves the reader a message and loads nothing until a retry', async () => {
+  let fail = true;
+  const journal = openJournal(300, 250, {
+    read: (page) => {
+      if (fail) throw new Error('node offline');
+      return page;
+    },
+  });
+  await journal.ready();
+  await journal.api.loadEarlier!(journal.target);
+  const failed = buildNativeHistoryWindowSummary(journal.state());
+  assert.equal(failed?.earlierError, 'node offline');
+  assert.equal(nativeCanLoadEarlier('ready', failed), false);
+  fail = false;
+  await journal.api.loadEarlier!(journal.target);
+  assert.equal(journal.state().earlierError, undefined);
+  assert.equal(journal.state().earliestLoadedSequence, 51);
+  await journal.close();
+});
+
+test('loading omitted output completes a cut message and the request details that block input', async () => {
+  // One message of 60 deltas, of which the live projection kept the first 5 and the last 5.
+  const event = (sequence: number) =>
+    makeEvent(sequence, { commandId: 'cmd', text: `${sequence} ` });
+  const request = makeEvent(60, { type: 'approval.requested', request: { id: 'r', title: 'Run' } });
+  const journal = openJournal(60, 0, {
+    event,
+    live: {
+      events: [1, 2, 3, 4, 5, 56, 57, 58, 59, 60].map(event),
+      omissions: [{ anchorSequence: 5, after: 5, through: 55 }],
+      metadataOmitted: { pendingRequests: true, commands: false },
+    },
+    read: (page) => ({ ...page, pendingRequests: [request] }),
+  });
+  await journal.ready();
+  const text = () =>
+    nativeTimeline(inlineConversationEvents(journal.state(), journal.state().data!.events))
+      .map((entry) => entry.text)
+      .join('');
+  assert.match(nativeConversationOmissionNotice(journal.state()), /Input waits/);
+  assert.doesNotMatch(text(), /30 /);
+  await journal.api.loadOmitted!(journal.target);
+  assert.equal(nativeConversationOmissionNotice(journal.state()), '');
+  assert.equal(text().trim(), Array.from({ length: 60 }, (_, index) => index + 1).join(' '));
+  assert.deepEqual(journal.state().data?.pendingRequests, [request]);
+  await journal.close();
 });
 
 test('nativeTimeline projects context.compacted as a compaction entry with formatted divider text', () => {

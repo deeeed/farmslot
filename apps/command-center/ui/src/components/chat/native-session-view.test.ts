@@ -11,6 +11,7 @@ import {
   type NativeSessionReadResult,
 } from '@farmslot/protocol';
 import {
+  buildNativeHistoryWindowSummary,
   createGatewayResourceCache,
   createMemoryResourceStore,
   type GatewayResourceCache,
@@ -324,6 +325,7 @@ test('native Default sends the selected node model after switching execution nod
     requestUpdate: () => undefined,
     dispatchEvent: () => true,
     executionPicker: picker,
+    historyObservation: {},
     executionNodeId: 'mini',
     connected: true,
     fixture,
@@ -1276,8 +1278,6 @@ function approvalComposer(initialMode: NativeApprovalMode) {
     },
     read: () => state,
     readSessionFromHost,
-    readPage: async () => undefined,
-    dismissHistory: () => undefined,
     retry,
   };
   const publish = (
@@ -1370,18 +1370,14 @@ test('the native message composer is ready when approvals are acknowledged befor
     assert.equal(observedSession(), pending, 'the stream has not confirmed the change yet');
     assert.equal(composerDisabled(), false, 'enabled immediately after the mutation');
 
-    observe({ history: { after: 0, loading: true } });
-    assert.equal(composerDisabled(), false, 'enabled when the saved page starts loading');
-    observe({ history: { after: 0, loading: false, page: snapshot } });
-    assert.equal(composerDisabled(), false, 'enabled when the saved page arrives');
+    observe({ loadingEarlier: true });
+    assert.equal(composerDisabled(), false, 'enabled while older history loads');
+    observe({ prependedEvents: snapshot.events });
+    assert.equal(composerDisabled(), false, 'enabled when older history arrives');
     observe({ status: 'stale' });
     assert.equal(composerDisabled(), true, 'disabled for stale history even before confirmation');
     observe({});
-    assert.equal(
-      composerDisabled(),
-      false,
-      'enabled when the saved page closes on current history',
-    );
+    assert.equal(composerDisabled(), false, 'enabled on current history again');
 
     publish({ ...confirmed });
     assert.equal(composerDisabled(), false, 'enabled after the history refresh');
@@ -1594,7 +1590,7 @@ test('a replacement viewer on a shared stream cannot enable Send using a lagging
     assert.equal(proof.readSessionFromHost.mock.callCount(), 1);
     assert.equal(sendDisabled(), true, 'the host policy disagrees with the replay');
 
-    proof.observe({ history: { after: 0, loading: true } });
+    proof.observe({ loadingEarlier: true });
     await new Promise<void>((resolve) => setImmediate(resolve));
     assert.equal(
       proof.readSessionFromHost.mock.callCount(),
@@ -1700,8 +1696,8 @@ test('saved history keeps the failed policy check retryable until a new viewer v
     assert.equal(status().readError, message);
     assert.equal(typeof retry(), 'function');
 
-    proof.observe({ history: { after: 0, loading: false, page: proof.snapshot } });
-    assert.equal(status().readError, message, 'saved paging preserves the active replay error');
+    proof.observe({ prependedEvents: proof.snapshot.events });
+    assert.equal(status().readError, message, 'paging preserves the active replay error');
     assert.equal(proof.readSessionFromHost.mock.callCount(), 1);
     assert.equal(sendDisabled(), true);
 
@@ -2994,9 +2990,7 @@ test('NativeSessionView renders pinned opening prompt, triggers legacy fallback,
       },
       read: () => ({ status: 'loading' as const }),
       retry() {},
-      readPage: async () => undefined,
       readSessionFromHost: async () => session,
-      dismissHistory() {},
       resolveOpeningPrompt: async () => {
         fallbackCalls += 1;
         return {
@@ -3143,8 +3137,8 @@ test('compact embedded worker layout hides duplicate run/identity bars, keeps Sa
 
   const markup = litText(view.render());
   assert.match(markup, /data-testid="native-compact-worker-bar"/);
-  assert.match(markup, /data-testid="native-read-saved-output"/);
-  assert.match(markup, /Saved journal/);
+  assert.match(markup, /data-testid="native-load-omitted"/);
+  assert.match(markup, /Load full output/);
   assert.match(markup, /data-testid="native-session-details"/);
   assert.match(markup, /data-testid="native-session-details-toggle"/);
   assert.match(markup, /data-testid="native-session-details-popover"/);
@@ -3234,7 +3228,7 @@ test('handleOpenFile routes out-of-workspace links to native-workspace.openExter
   assert.deepEqual(openedInternal, [['src/index.ts', 9]]);
 });
 
-test('NativeSessionView renders inline compaction divider, top-of-timeline Load earlier banner (without Read saved output), and scrollHeight preservation on prepend', async () => {
+test('NativeSessionView renders the compaction divider and loads older history near the top without moving the reader', async () => {
   const session: NativeSessionInfo = {
     id: 'sess-inline-hist',
     generation: 'gen-1',
@@ -3369,7 +3363,18 @@ test('NativeSessionView renders inline compaction divider, top-of-timeline Load 
   view.selectedId = session.id;
   view.selectedNodeId = 'local';
   Object.defineProperty(view, 'isConnected', { value: true, configurable: true });
-  const fakeTimelineEl = { scrollHeight: 800, scrollTop: 120, clientHeight: 400 };
+  let rowTop = 0;
+  const firstRow = {
+    dataset: { sequence: '401' },
+    getBoundingClientRect: () => ({ top: rowTop, bottom: rowTop + 60, height: 60 }),
+  };
+  const fakeTimelineEl = {
+    scrollTop: 120,
+    clientHeight: 400,
+    getBoundingClientRect: () => ({ top: 0 }),
+    querySelectorAll: () => [firstRow],
+    querySelector: () => firstRow,
+  };
   Object.defineProperty(view, 'renderRoot', {
     value: {
       querySelector: (selector: string) => (selector === '.timeline' ? fakeTimelineEl : null),
@@ -3406,9 +3411,7 @@ test('NativeSessionView renders inline compaction divider, top-of-timeline Load 
       },
       read: () => initialState,
       retry: () => {},
-      readPage: async () => {},
       readSessionFromHost: async () => session,
-      dismissHistory: () => {},
       loadEarlier: async (target, limit) => {
         loadEarlierCalls.push({ sessionId: target.sessionId, limit });
         listener?.({
@@ -3434,19 +3437,9 @@ test('NativeSessionView renders inline compaction divider, top-of-timeline Load 
   assert.match(compactionMarkup, /data-testid="native-compaction-divider"/);
   assert.match(compactionMarkup, /Context compacted \(auto\) · 148k → 32k tokens/);
 
-  // Top-of-timeline inline history banner renders without forcing "Read saved output" dialog.
-  assert.match(fullMarkup, /data-testid="native-earlier-history-banner"/);
-  assert.match(fullMarkup, /Showing recent history \(from event #401 of 404\)/);
-  assert.match(fullMarkup, /data-testid="native-load-earlier"/);
-  assert.match(fullMarkup, /data-testid="native-jump-to-start"/);
-  assert.doesNotMatch(fullMarkup, /data-testid="native-read-saved-output"/);
-
-  // Compact mode also renders the top-of-timeline banner without forcing "Read saved output".
-  view.compact = true;
-  const compactMarkup = litText(view.render());
-  assert.match(compactMarkup, /data-testid="native-earlier-history-banner"/);
-  assert.doesNotMatch(compactMarkup, /data-testid="native-read-saved-output"/);
-  view.compact = false;
+  // Older history is not loaded yet, and nothing asks the reader to load it by hand.
+  assert.match(fullMarkup, /data-testid="native-history-loading"/);
+  assert.doesNotMatch(fullMarkup, /native-load-earlier|native-jump-to-start|native-load-omitted/);
 
   // On-demand Session Inspector popover opens to show lifetime lane stats.
   view.contextPopoverOpen = true;
@@ -3460,18 +3453,26 @@ test('NativeSessionView renders inline compaction divider, top-of-timeline Load 
   assert.match(inspectorMarkup, /50 user · 50 assistant/);
   assert.match(inspectorMarkup, /showing from #401 of 404/);
 
-  // Prepending earlier events preserves scroll position via scrollHeight delta.
-  const { loadEarlierHistory } =
-    await import('./native-session-view/native-session-view-history-effects.js');
-  loadEarlierHistory(view, 200);
-  assert.deepEqual(loadEarlierCalls, [{ sessionId: session.id, limit: 200 }]);
+  // Far from the top nothing loads; within a screen and a half it does, once.
+  const { loadEarlierNearTop } =
+    await import('./native-session-view/native-session-view-paging.js');
+  const window = buildNativeHistoryWindowSummary(view.historyObservation);
+  fakeTimelineEl.scrollTop = 700;
+  loadEarlierNearTop(view, window);
+  assert.equal(loadEarlierCalls.length, 0);
+  fakeTimelineEl.scrollTop = 120;
+  view.follow = { following: false, unseen: 0 };
+  rowTop = 40;
+  loadEarlierNearTop(view, window);
+  assert.deepEqual(loadEarlierCalls, [{ sessionId: session.id, limit: undefined }]);
   assert.equal(view.transcript.events[0]?.sequence, 201);
-  // Simulate DOM growth of +650px when earlier messages mount before updateComplete resolves.
-  fakeTimelineEl.scrollHeight = 1450;
+  assert.equal(view.follow.unseen, 0, 'older rows are not news');
+  // The page above pushes the first visible row down by 650px before the update completes.
+  rowTop = 690;
   resolveUpdate?.();
   await Promise.resolve();
   await Promise.resolve();
-  assert.equal(fakeTimelineEl.scrollTop, 120 + (1450 - 800));
+  assert.equal(fakeTimelineEl.scrollTop, 120 + 650);
 });
 
 test('fixedTarget (Co-Pilot) sessions expose Resume conversation and Resume & Send when closed/failed while compact split tiles stay read-only', async () => {
