@@ -40,7 +40,16 @@ export interface NativeWatchlistItem {
   addedAt: string;
 }
 
-export type WatchlistItem = RunWatchlistItem | NativeWatchlistItem;
+/** A slot pinned in Command Center; Companion shows and unpins it. */
+export interface SlotWatchlistItem {
+  kind: 'slot';
+  id: string;
+  slotId: string;
+  title: string;
+  addedAt: string;
+}
+
+export type WatchlistItem = RunWatchlistItem | NativeWatchlistItem | SlotWatchlistItem;
 
 export interface ToggleRunWatchInput {
   runId: string;
@@ -62,8 +71,8 @@ export type WatchlistDestinationHref =
       pathname: '/workspace/slot/[slotId]/slot';
       params: {
         slotId: string;
-        runId: string;
-        recipeRun: string;
+        runId?: string;
+        recipeRun?: string;
         mode: 'chat' | 'terminal' | 'timeline';
       };
     }
@@ -103,85 +112,6 @@ export function runWatchlistId(runId: string): string {
 
 export function nativeWatchlistId(executionNodeId: string, sessionId: string): string {
   return `native:${executionNodeId.trim() || 'local'}:${sessionId.trim()}`;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
-
-function nonEmptyString(value: unknown): string | undefined {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-}
-
-function normalizeWatchlistItem(value: unknown): WatchlistItem | null {
-  if (!isRecord(value)) return null;
-  const kind = value.kind;
-  const addedAt = nonEmptyString(value.addedAt) ?? new Date(0).toISOString();
-
-  if (kind === 'run') {
-    const runId = nonEmptyString(value.runId);
-    const title = nonEmptyString(value.title);
-    if (!runId || !title) return null;
-    const slotId = nonEmptyString(value.slotId);
-    const project = nonEmptyString(value.project);
-    return {
-      kind: 'run',
-      id: runWatchlistId(runId),
-      runId,
-      ...(slotId ? { slotId } : {}),
-      title,
-      ...(project ? { project } : {}),
-      addedAt,
-    };
-  }
-
-  if (kind === 'native') {
-    const sessionId = nonEmptyString(value.sessionId);
-    const executionNodeId = nonEmptyString(value.executionNodeId);
-    const title = nonEmptyString(value.title);
-    if (!sessionId || !executionNodeId || !title) return null;
-    const slotId = nonEmptyString(value.slotId);
-    const runId = nonEmptyString(value.runId);
-    return {
-      kind: 'native',
-      id: nativeWatchlistId(executionNodeId, sessionId),
-      sessionId,
-      executionNodeId,
-      title,
-      ...(slotId ? { slotId } : {}),
-      ...(runId ? { runId } : {}),
-      addedAt,
-    };
-  }
-
-  return null;
-}
-
-export function parseWatchlistStorage(raw: string | null): {
-  items: WatchlistItem[];
-  corrupt: boolean;
-} {
-  if (!raw) return { items: [], corrupt: false };
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return { items: [], corrupt: true };
-  }
-  if (!Array.isArray(parsed)) {
-    return { items: [], corrupt: true };
-  }
-  const seen = new Set<string>();
-  const items: WatchlistItem[] = [];
-  for (const candidate of parsed) {
-    const normalized = normalizeWatchlistItem(candidate);
-    if (!normalized || seen.has(normalized.id)) continue;
-    seen.add(normalized.id);
-    items.push(normalized);
-  }
-  return { items, corrupt: false };
 }
 
 export function toggleRunWatchItem(
@@ -292,6 +222,74 @@ function runHasNativeSession(
   return { hasNative: false };
 }
 
+function resolveSlotItem(
+  item: SlotWatchlistItem,
+  slot: SlotStatus | undefined,
+  runsById: ReadonlyMap<string, RunListRow>,
+): ResolvedWatchlistItem {
+  const run = slot?.currentRunId ? runsById.get(slot.currentRunId) : undefined;
+  const live = Boolean(run && !isTerminalRunStatus(run.status));
+  const statusLabel = run && live ? companionRunStatusLabel(run) : (slot?.lifecycle ?? 'Saved');
+  return {
+    item,
+    title: item.title,
+    subtitle: [slot?.machine, slot?.project, statusLabel].filter(Boolean).join(' · '),
+    live,
+    pulsing: live,
+    statusLabel,
+    statusTone: live ? 'running' : 'muted',
+    talkHref: {
+      pathname: '/workspace/slot/[slotId]/slot',
+      params: {
+        slotId: item.slotId,
+        mode: runHasNativeSession(run, slot).hasNative ? 'chat' : 'terminal',
+        ...(run && live ? { runId: run.id, recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM } : {}),
+      },
+    },
+  };
+}
+
+function resolveNativeItem(
+  item: NativeWatchlistItem,
+  session: NativeSessionInfo | undefined,
+): ResolvedWatchlistItem {
+  const live = session ? isLiveNativeSession(session) : false;
+  const title = session ? session.name?.trim() || nativeSessionTitle(session) : item.title;
+  const statusLabel = session ? session.state : 'offline';
+  const sessionTone = session ? nativeSessionStateTone(session.state) : 'muted';
+  const statusTone: WatchlistStatusTone =
+    session?.state === 'running'
+      ? 'running'
+      : sessionTone === 'ok'
+        ? 'ok'
+        : sessionTone === 'warn'
+          ? 'warn'
+          : 'muted';
+  const routeParams = nativeSessionRouteParams({
+    id: item.sessionId,
+    executionNodeId: item.executionNodeId,
+  });
+
+  return {
+    item,
+    title,
+    subtitle: [item.executionNodeId, session?.cwd ?? item.slotId, statusLabel]
+      .filter(Boolean)
+      .join(' · '),
+    live,
+    pulsing: session?.state === 'running',
+    statusLabel,
+    statusTone,
+    talkHref: {
+      pathname: '/native',
+      params: {
+        ...routeParams,
+        ...(item.runId ? { runId: item.runId } : {}),
+      },
+    },
+  };
+}
+
 export function resolveWatchlistItems(
   items: readonly WatchlistItem[],
   context: {
@@ -309,6 +307,7 @@ export function resolveWatchlistItems(
   );
 
   return items.map((item) => {
+    if (item.kind === 'slot') return resolveSlotItem(item, slotsById.get(item.slotId), runsById);
     if (item.kind === 'run') {
       const run = runsById.get(item.runId);
       const slotId = run?.slotId?.trim() || item.slotId?.trim() || undefined;
@@ -398,41 +397,6 @@ export function resolveWatchlistItems(
       };
     }
 
-    const session = sessionsByKey.get(item.id);
-    const live = session ? isLiveNativeSession(session) : false;
-    const title = session ? session.name?.trim() || nativeSessionTitle(session) : item.title;
-    const statusLabel = session ? session.state : 'offline';
-    const sessionTone = session ? nativeSessionStateTone(session.state) : 'muted';
-    const statusTone: WatchlistStatusTone =
-      session?.state === 'running'
-        ? 'running'
-        : sessionTone === 'ok'
-          ? 'ok'
-          : sessionTone === 'warn'
-            ? 'warn'
-            : 'muted';
-    const routeParams = nativeSessionRouteParams({
-      id: item.sessionId,
-      executionNodeId: item.executionNodeId,
-    });
-
-    return {
-      item,
-      title,
-      subtitle: [item.executionNodeId, session?.cwd ?? item.slotId, statusLabel]
-        .filter(Boolean)
-        .join(' · '),
-      live,
-      pulsing: session?.state === 'running',
-      statusLabel,
-      statusTone,
-      talkHref: {
-        pathname: '/native',
-        params: {
-          ...routeParams,
-          ...(item.runId ? { runId: item.runId } : {}),
-        },
-      },
-    };
+    return resolveNativeItem(item, sessionsByKey.get(item.id));
   });
 }

@@ -1,23 +1,37 @@
 /**
  * Pin edits used outside the shell's cold start (pin buttons, slot labels, sidebar reorder). They
- * share the storage primitives in `pinned-slots.ts`, which the sidebar reads on first paint.
+ * share the reader in `pinned-slots.ts`, which the sidebar reads on first paint.
  */
+import { personalStorageKey } from './personal-storage.js';
 import {
   COPILOT_PIN_KEY,
   copilotSidebarPinIndex,
   isSlotPinned,
   isWorkspacePin,
   isWorkspacePinned,
+  PINNED_SLOTS_CHANGED,
+  PINNED_SLOTS_STORAGE_KEY,
   type PinnedCopilotPreference,
   type PinnedSlotPreference,
   pinnedWorkspaceKey,
+  readPinsCopy,
   readRaw,
   readWithCopilot,
   sameTarget,
   type StoredPin,
   type WorkspacePinTarget,
-  writeRaw,
 } from './pinned-slots.js';
+import { safeLsSet } from './storage.js';
+
+/** False when the browser refused to store them; the pins and their `base` are kept together. */
+export function writeRaw(pins: StoredPin[], base: unknown = readPinsCopy().base): boolean {
+  const saved = safeLsSet(
+    personalStorageKey(PINNED_SLOTS_STORAGE_KEY),
+    JSON.stringify(base ? { pins, base } : pins),
+  );
+  window.dispatchEvent(new CustomEvent(PINNED_SLOTS_CHANGED, { detail: { pins } }));
+  return saved;
+}
 
 /** Pins or unpins the Co-Pilot sidebar shortcut; a re-pin returns it to the top. */
 export function setCopilotSidebarPinned(pinned: boolean): void {

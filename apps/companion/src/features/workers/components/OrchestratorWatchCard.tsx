@@ -22,7 +22,8 @@ export const OrchestratorWatchCard = React.memo(function OrchestratorWatchCard({
   onOpenHref: (href: WatchlistDestinationHref) => void;
   onRemove: (id: string, event?: GestureResponderEvent) => void;
 }) {
-  const isRun = entry.item.kind === 'run';
+  const { item } = entry;
+  const isChat = item.kind === 'native';
   const handlePressCard = useCallback(() => {
     triggerSelectionHaptic();
     onOpenHref(entry.talkHref);
@@ -53,10 +54,10 @@ export const OrchestratorWatchCard = React.memo(function OrchestratorWatchCard({
         <Text style={styles.workerTitle} numberOfLines={1}>
           {entry.title}
         </Text>
-        <View style={isRun ? styles.pinnedBadge : styles.nativeBadge}>
-          {isRun ? null : <Ionicons name="chatbubble-outline" size={9} color={colors.statusOk} />}
-          <Text style={isRun ? styles.pinnedBadgeText : styles.nativeBadgeText}>
-            {isRun ? 'run' : 'chat'}
+        <View style={isChat ? styles.nativeBadge : styles.pinnedBadge}>
+          {isChat ? <Ionicons name="chatbubble-outline" size={9} color={colors.statusOk} /> : null}
+          <Text style={isChat ? styles.nativeBadgeText : styles.pinnedBadgeText}>
+            {isChat ? 'chat' : item.kind}
           </Text>
         </View>
         <SessionStatusBadge label={entry.statusLabel} tone={entry.statusTone} />
@@ -76,11 +77,11 @@ export const OrchestratorWatchCard = React.memo(function OrchestratorWatchCard({
           {entry.subtitle}
         </Text>
       ) : null}
-      {isRun && entry.timelineHref ? (
+      {item.kind === 'run' && entry.timelineHref ? (
         <View style={styles.watchActionRow}>
           <Text style={styles.watchTalkHint}>Tap to talk</Text>
           <Pressable
-            testID={`sessions-watch-timeline-${entry.item.runId}`}
+            testID={`sessions-watch-timeline-${item.runId}`}
             accessibilityRole="button"
             accessibilityLabel={`Open timeline for ${entry.title}`}
             style={styles.timelineChip}

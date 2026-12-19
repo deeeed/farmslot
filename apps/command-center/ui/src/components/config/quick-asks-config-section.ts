@@ -216,7 +216,9 @@ export class QuickAsksConfigSection extends LitElement {
     if (
       typeof window !== 'undefined' &&
       typeof window.confirm === 'function' &&
-      !window.confirm('Restore all built-in Quick Asks and remove custom presets in this browser?')
+      !window.confirm(
+        'Restore all built-in Quick Asks and remove your custom presets on all your devices?',
+      )
     ) {
       return;
     }

@@ -24,6 +24,8 @@ export async function startProofBrowser(options: {
   secret: string;
   route: string;
   children: ChildProcess[];
+  /** Another browser than the shared Agent Chrome. */
+  cdpPort?: number;
 }) {
   const { repo, root, output, gatewayUrl, secret, route, children } = options;
   // The browser signs in with the person credential, as a person does: the page exchanges it
@@ -40,7 +42,7 @@ export async function startProofBrowser(options: {
     FARMSLOT_GATEWAY: gatewayUrl,
     FARMSLOT_GATEWAY_PROFILE: 'proof',
     FARMSLOT_UI_URL: `http://127.0.0.1:${uiPort}`,
-    FARMSLOT_CDP_PORT: process.env.FARMSLOT_CDP_PORT ?? '9323',
+    FARMSLOT_CDP_PORT: String(options.cdpPort ?? process.env.FARMSLOT_CDP_PORT ?? '9323'),
   };
   const log = fs.openSync(path.join(output, 'vite.log'), 'w');
   const ui = spawn(

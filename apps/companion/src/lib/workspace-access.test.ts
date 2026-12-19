@@ -66,7 +66,14 @@ test('native accounts allow standalone native methods and reject farm, worker an
   );
   assert.equal(workspaceAllowsMethod('none', Methods.NATIVE_SESSION_LIST), false);
   assert.equal(workspaceAllowsMethod('none', Methods.GATEWAY_PING), true);
-  for (const method of [Methods.OPERATOR_PREFS_GET, Methods.OPERATOR_PREFS_SET])
+  for (const method of [
+    Methods.OPERATOR_PREFS_GET,
+    Methods.OPERATOR_PREFS_SET,
+    Methods.OPERATOR_PINS_GET,
+    Methods.OPERATOR_PINS_SET,
+    Methods.OPERATOR_QUICK_ASKS_GET,
+    Methods.OPERATOR_QUICK_ASKS_SET,
+  ])
     assert.equal(workspaceAllowsMethod('none', method, {}), true, method);
 });
 

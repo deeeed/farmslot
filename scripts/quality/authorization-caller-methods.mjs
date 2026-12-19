@@ -34,6 +34,8 @@ export const nativeOwnerMethods = new Set([
 // Every signed-in person or service may call these; their routes act only on the caller itself.
 export const authenticatedClientMethods = new Set([
   'gateway.performance.report',
-  'operator.prefs.get',
-  'operator.prefs.set',
+  ...['prefs', 'pins', 'quickAsks'].flatMap((name) => [
+    `operator.${name}.get`,
+    `operator.${name}.set`,
+  ]),
 ]);

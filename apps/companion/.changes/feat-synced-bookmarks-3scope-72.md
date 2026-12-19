@@ -1,0 +1,3 @@
+- Sync the Watching list and Quick Asks with Command Center. Items already saved on the phone are carried over.
+- Show slots pinned in Command Center in the Watching list.
+- Keep personal preferences in sync after the app returns from the background, and for accounts without farm access.

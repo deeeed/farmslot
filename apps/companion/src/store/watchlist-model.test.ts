@@ -9,13 +9,13 @@ import {
   isNativeInWatchlist,
   isRunInWatchlist,
   nativeWatchlistId,
-  parseWatchlistStorage,
   removeWatchlistItem,
   resolveWatchlistItems,
   runWatchlistId,
   toggleNativeWatchItem,
   toggleRunWatchItem,
 } from './watchlist-model';
+import { parseWatchlistStorage } from './watchlist-pins';
 
 function makeRunRow(overrides: Partial<RunListRow> = {}): RunListRow {
   return {

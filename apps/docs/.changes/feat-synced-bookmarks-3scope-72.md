@@ -1,0 +1,1 @@
+- List the pin and Quick Ask methods and events in the gateway API reference.

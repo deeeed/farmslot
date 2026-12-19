@@ -1,0 +1,18 @@
+{
+  "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
+  "title": "Pins and Quick Asks synced between two browsers",
+  "description": "Isolated: an in-process gateway (temp FARMSLOT_HOME/root, own ports, never the operator gateway) and two headless Chromes with separate profiles and different gateway URLs, signed in as one person. Pins and a Quick Ask saved before syncing are handed over; the second browser's older pins are added without replacing a saved one; unpinning, a chat pinned through the RPC and a hidden Quick Ask show in the other browser and a second tab without a reload; a pin made while the gateway is down is merged on reconnect; `farmslot pins --json` lists the same pins; another admin's client hears nothing. Evidence goes to FARMSLOT_BOOKMARKS_PROOF_OUTPUT.",
+  "workflow": {
+    "entry": "bookmarks",
+    "nodes": {
+      "bookmarks": {
+        "action": "command",
+        "cmd": "TSX_TSCONFIG_PATH=services/gateway/tsconfig.json node --import tsx scripts/runner-validation/gateway/synced-bookmarks.mts --out \"${FARMSLOT_BOOKMARKS_PROOF_OUTPUT:-${TMPDIR:-/tmp}/synced-bookmarks-proof}\"",
+        "intent": "hand-over, merge, live, session, quick-ask, private, offline and cli all pass in one isolated stack.",
+        "timeout_ms": 900000,
+        "next": "done"
+      },
+      "done": { "action": "end", "status": "pass" }
+    }
+  }
+}

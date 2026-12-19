@@ -1,101 +1,38 @@
-process.env.NODE_TEST_CONTEXT = '1';
-
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
+import { readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import test, { type TestContext } from 'node:test';
+import test from 'node:test';
 
-import WebSocket from 'ws';
+import { DEFAULT_OPERATOR_UI_PREFERENCES, Events, isRecord, Methods } from '@farmslot/protocol';
+
+import '../runtime/mock-pty.test-support.js';
 
 import {
-  DEFAULT_OPERATOR_UI_PREFERENCES,
-  Events,
-  type GatewayAuthConnectResult,
-  isRecord,
-  Methods,
-  type RoleBinding,
-} from '@farmslot/protocol';
+  ADMIN,
+  type Gateway,
+  reissue,
+  service,
+  signIn as signInClient,
+  startGateway,
+} from './personal-rpc.test-support.js';
 
-await import('../runtime/mock-pty.test-support.js');
-const { createGatewayAuthRuntime, initializeGatewayIdentity } = await import('../security/auth.js');
-const { broadcast, broadcastEvent, createWebSocketServer } = await import('../server.js');
+const { broadcast, broadcastEvent } = await import('../server.js');
 
-const ADMIN: RoleBinding[] = [{ role: 'admin', scope: { kind: 'global' } }];
 const DEFAULTS = DEFAULT_OPERATOR_UI_PREFERENCES;
 const STEER = { 'chat.composer.delivery': 'steer' };
+const storeOf = (gateway: Gateway) => join(gateway.home, 'operator-preferences');
 
-/** A real gateway on its own farm home. */
-async function startGateway(t: TestContext) {
-  const home = mkdtempSync(join(tmpdir(), 'operator-prefs-'));
-  const previousHome = process.env.FARMSLOT_HOME;
-  process.env.FARMSLOT_HOME = home;
-  const runtime = createGatewayAuthRuntime({ FARMSLOT_HOME: home, GATEWAY_HOST: '127.0.0.1' });
-  initializeGatewayIdentity(runtime, { host: '127.0.0.1' });
-  const server = createServer();
-  const wss = createWebSocketServer(server, runtime);
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const address = server.address();
-  assert.ok(address && typeof address === 'object');
-  t.after(async () => {
-    for (const client of wss.clients) client.terminate();
-    await new Promise<void>((resolve) => wss.close(() => resolve()));
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
-    else process.env.FARMSLOT_HOME = previousHome;
-    rmSync(home, { recursive: true, force: true });
-  });
+async function signIn(gateway: Gateway, token?: string, clientKind?: string) {
+  const client = await signInClient(gateway, token, clientKind);
   return {
-    runtime,
-    store: join(home, 'operator-preferences'),
-    url: `ws://127.0.0.1:${address.port}`,
-  };
-}
-
-type Gateway = Awaited<ReturnType<typeof startGateway>>;
-
-/** A signed-in socket and every preference event it received. */
-async function signIn(gateway: Gateway, token?: string, clientKind = 'ui') {
-  const ws = new WebSocket(gateway.url);
-  await new Promise((resolve, reject) => ws.once('open', resolve).once('error', reject));
-  const updates: unknown[] = [];
-  const pending = new Map<string, (frame: Record<string, unknown>) => void>();
-  ws.on('message', (data) => {
-    const frame: unknown = JSON.parse(data.toString());
-    assert.ok(isRecord(frame));
-    if (frame.event === Events.OPERATOR_PREFS_UPDATED) updates.push(frame.payload);
-    if (typeof frame.id === 'string') pending.get(frame.id)?.(frame);
-  });
-  let sequence = 0;
-  const call = (method: string, params: unknown) =>
-    new Promise<Record<string, unknown>>((resolve) => {
-      const id = String(++sequence);
-      pending.set(id, resolve);
-      ws.send(JSON.stringify({ type: 'req', id, method, params }));
-    });
-  const auth = await call(Methods.AUTH_CONNECT, { clientKind, ...(token ? { token } : {}) });
-  assert.equal(auth.ok, true, JSON.stringify(auth.error));
-  const connected = auth.payload as GatewayAuthConnectResult;
-  const ok = async (method: string, params: unknown) => {
-    const frame = await call(method, params);
-    assert.equal(frame.ok, true, JSON.stringify(frame.error));
-    return frame.payload;
-  };
-  return {
-    call,
-    connected,
-    updates,
-    get: () => ok(Methods.OPERATOR_PREFS_GET, {}),
+    ...client,
+    get updates() {
+      return client.heard(Events.OPERATOR_PREFS_UPDATED);
+    },
+    get: () => client.ok(Methods.OPERATOR_PREFS_GET, {}),
     set: (preferences: unknown, extra: object = {}) =>
-      ok(Methods.OPERATOR_PREFS_SET, { preferences, ...extra }),
+      client.ok(Methods.OPERATOR_PREFS_SET, { preferences, ...extra }),
   };
-}
-
-function service(gateway: Gateway, name: string, roles: RoleBinding[] = []) {
-  const { writer } = gateway.runtime;
-  const principal = writer.createPrincipal({ type: 'service', displayName: name }, roles);
-  return { id: principal.id, secret: writer.issueCredential(principal.id, name).secret };
 }
 
 test('each principal reads, changes and hears about only its own preferences', async (t) => {
@@ -140,17 +77,9 @@ test('each principal reads, changes and hears about only its own preferences', a
 test('a reissued principal id starts clean and hears nothing of its predecessor', async (t) => {
   const gateway = await startGateway(t);
   const admin = service(gateway, 'admin', ADMIN);
-  const { writer } = gateway.runtime;
-  const first = writer.createPrincipal({ type: 'service', displayName: 'ada' }, []);
-  const firstKey = writer.issueCredential(first.id, 'first');
-  await (await signIn(gateway, firstKey.secret)).set(STEER);
-
-  writer.revokeCredential(firstKey.record.id);
-  writer.retirePrincipals([first.id]);
-  writer.createPrincipal({ type: 'service', displayName: 'ada' }, [], first.id, {
-    reuseRetiredId: true,
-  });
-  const second = await signIn(gateway, writer.issueCredential(first.id, 'second').secret);
+  const first = service(gateway, 'ada');
+  await (await signIn(gateway, first.secret)).set(STEER);
+  const second = await signIn(gateway, reissue(gateway, first));
   const record = { principalId: first.id, principalGeneration: 1 };
   assert.deepEqual(await second.get(), { ...record, preferences: DEFAULTS, configured: [] });
 
@@ -166,7 +95,7 @@ test('a reissued principal id starts clean and hears nothing of its predecessor'
     [1],
   );
   assert.deepEqual(adminDesktop.updates, []);
-  assert.equal(readdirSync(gateway.store).length, 2);
+  assert.equal(readdirSync(storeOf(gateway)).length, 2);
 });
 
 test('only the listed personal settings are accepted, for the caller alone', async (t) => {
@@ -243,9 +172,9 @@ test('a solo gateway keeps the local admin record and never loses a concurrent c
     saved,
   );
 
-  const [file] = readdirSync(gateway.store);
+  const [file] = readdirSync(storeOf(gateway));
   assert.ok(file);
-  writeFileSync(join(gateway.store, file), '{broken');
+  writeFileSync(join(storeOf(gateway), file), '{broken');
   for (const method of [Methods.OPERATOR_PREFS_GET, Methods.OPERATOR_PREFS_SET]) {
     const params = method === Methods.OPERATOR_PREFS_SET ? { preferences: STEER } : {};
     const { error } = await tab.call(method, params);
