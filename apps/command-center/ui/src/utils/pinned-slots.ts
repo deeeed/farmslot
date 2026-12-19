@@ -161,7 +161,7 @@ function isStoredWorkspacePin(entry: unknown): entry is PinnedWorkspacePreferenc
 
 /** This browser's pins, and the gateway list they started from once they were synced. */
 export function readPinsCopy(): { pins: StoredPin[]; base?: unknown } {
-  const { raw, shared } = readPersonalCopy(PINNED_SLOTS_STORAGE_KEY);
+  const { raw, shared, claimed } = readPersonalCopy(PINNED_SLOTS_STORAGE_KEY);
   if (!raw) return { pins: [] };
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -179,7 +179,9 @@ export function readPinsCopy(): { pins: StoredPin[]; base?: unknown } {
       // The shared copy may hold other identities' sessions; the identity's own copy never does,
       // but its scope text differs per browser and role.
       pins: shared
-        ? pins.filter((pin) => !isWorkspacePin(pin) || matchesPinWorkspaceScope(pin, scope))
+        ? pins.filter((pin) =>
+            'nativeSessionId' in pin ? matchesPinWorkspaceScope(pin, scope) : claimed,
+          )
         : pins.map((pin) => ('nativeSessionId' in pin ? { ...pin, workspaceScope: scope } : pin)),
     };
   } catch {

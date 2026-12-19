@@ -356,9 +356,10 @@ const identity = (
   principalId: string,
   principalGeneration = 0,
   renderKey = `key-${principalId}`,
+  gatewayUrl = 'ws://farm/',
 ) => {
   const metadata: ResourceStoreMetadata = {
-    scope: { gatewayUrl: 'ws://farm/', principalId, principalGeneration },
+    scope: { gatewayUrl, principalId, principalGeneration },
     authority: { roles: [], workspaceAccess: 'farm' },
   };
   return { renderKey, renderMetadata: metadata };
@@ -382,7 +383,9 @@ test('each identity starts from the browser-wide pins and then keeps its own cop
     assert.deepEqual(shownKeys(), ['native:n:s-ada:key-ada']);
 
     bindPersonalOwner(identity('bob'));
-    assert.deepEqual(shownKeys(), ['slot:slot-a', 'native:n:s-bob:key-bob']);
+    assert.deepEqual(shownKeys(), ['native:n:s-bob:key-bob'], 'the unowned pins went to ada');
+    bindPersonalOwner(identity('bob', 0, 'key-bob', 'ws://other-farm/'));
+    assert.deepEqual(shownKeys(), ['slot:slot-a', 'native:n:s-bob:key-bob'], 'first one there');
     bindPersonalOwner(identity('ada', 1));
     assert.deepEqual(shownKeys(), [], 'a reissued id inherits nothing');
 

@@ -155,12 +155,12 @@ interface WorkersListDataParams {
 
 function useOrchestratorWatchlistSlice(rawNativeSessions: readonly NativeSessionInfo[]) {
   const orchestratorWatchlistItems = useWatchlistStore((s) => s.items);
-  const hasWatchedRuns = useMemo(
-    () => orchestratorWatchlistItems.some((item) => item.kind === 'run'),
+  const showsFarmItems = useMemo(
+    () => orchestratorWatchlistItems.some((item) => item.kind !== 'native'),
     [orchestratorWatchlistItems],
   );
-  const fleetSlots = useFleetStore((s) => (hasWatchedRuns ? s.fleet?.slots : undefined));
-  const runs = useRunStore((s) => (hasWatchedRuns ? s.runs : EMPTY_RUNS));
+  const fleetSlots = useFleetStore((s) => (showsFarmItems ? s.fleet?.slots : undefined));
+  const runs = useRunStore((s) => (showsFarmItems ? s.runs : EMPTY_RUNS));
   const resolvedOrchestratorWatchItems = useMemo(
     () =>
       resolveWatchlistItems(orchestratorWatchlistItems, {

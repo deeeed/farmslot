@@ -9,7 +9,7 @@ import {
   quickAskEntries,
   rendersConnection,
 } from '@farmslot/protocol';
-import { resourceStoreScopeId } from '@farmslot/protocol/client-cache';
+import { normalizeResourceStoreScope, resourceStoreScopeId } from '@farmslot/protocol/client-cache';
 
 import { useConnectionStore } from '../store/connection';
 import { useQuickAsksStore } from '../store/quick-asks';
@@ -26,7 +26,7 @@ function connection<E>(
   const client = useConnectionStore.getState().client;
   const principal = client?.authenticatedPrincipal;
   const scope = getResourceStoreMetadata()?.scope;
-  if (!client || !principal || !scope) return undefined;
+  if (client?.connectionState !== 'connected' || !principal || !scope) return undefined;
   if (!rendersConnection(scope, client.gatewayUrl, principal)) return undefined;
   if (client.authenticatedConnection?.capabilities.operatorLists !== 1) return undefined;
   const scopeId = resourceStoreScopeId(scope);
@@ -88,10 +88,18 @@ function followClient(): void {
 function refresh(): void {
   const scope = getResourceStoreMetadata()?.scope;
   if (scope) {
-    // The device-wide copy names no generation, so a reissued principal id must not inherit it.
-    const own = { id: resourceStoreScopeId(scope), inherit: !scope.principalGeneration };
+    const own = {
+      id: resourceStoreScopeId(scope),
+      gatewayUrl: normalizeResourceStoreScope(scope).gatewayUrl,
+      // The device-wide copy names no generation, so a reissued principal id must not inherit it.
+      inherit: !scope.principalGeneration,
+    };
     void useWatchlistStore.getState().hydrate(own);
     void useQuickAsksStore.getState().hydrate(own);
+  } else {
+    // Signed out, or a profile whose identity is not known yet: the previous lists are not its own.
+    useWatchlistStore.getState().close();
+    useQuickAsksStore.getState().close();
   }
   followClient();
 }

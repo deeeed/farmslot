@@ -33,10 +33,14 @@ export interface QuickAsksStore {
   hydrated: boolean;
   scopeId: string;
   storageError: string | null;
+  /** False once an identity signed out; its list is no longer shown or edited. */
+  open: boolean;
   /** Why Quick Asks are not syncing with the gateway. */
   syncError: string | null;
   /** Loads the copy of `scope`, replacing that of another identity. */
   hydrate: (scope?: PersonalScope) => Promise<void>;
+  /** Nobody is signed in any more: shows nothing and refuses edits until the next `hydrate`. */
+  close: () => void;
   adopt: (copy: { entries: OperatorQuickAsk[]; base: OperatorQuickAsk[] }) => void;
   addCustom: (input: AddCustomQuickAskInput) => void;
   updatePreset: (id: string, patch: UpdateQuickAskPresetPatch) => void;
@@ -66,6 +70,10 @@ export function createQuickAsksStore(storage: QuickAsksStorage = AsyncStorage) {
     };
 
     const applyLocalMutation = (mutation: PendingQuickAskMutation): void => {
+      if (!get().open) {
+        set({ storageError: 'Sign in to change Quick Asks.' });
+        return;
+      }
       const nextConfig = applyPendingQuickAskMutation(get().config, mutation);
       set({ config: nextConfig });
       if (!get().hydrated) {
@@ -81,11 +89,25 @@ export function createQuickAsksStore(storage: QuickAsksStorage = AsyncStorage) {
       config: defaultQuickAskConfig(),
       hydrated: false,
       scopeId: '',
+      open: true,
       storageError: null,
       syncError: null,
       adopt: ({ entries, base }) => {
         set({ config: quickAskConfigFromEntries(entries), base });
         void persist();
+      },
+      close: () => {
+        if (!copy.scope.id) return;
+        copy.close();
+        pendingMutations = [];
+        set({
+          config: defaultQuickAskConfig(),
+          base: undefined,
+          hydrated: false,
+          scopeId: '',
+          open: false,
+          syncError: null,
+        });
       },
       hydrate: (next = copy.scope) => {
         // Edits made before any identity was known belong to the first one, never to a later one.
@@ -93,7 +115,7 @@ export function createQuickAsksStore(storage: QuickAsksStorage = AsyncStorage) {
         if (copy.open(next)) {
           if (!carry) pendingMutations = [];
           const shown = carry ? {} : { config: defaultQuickAskConfig(), base: undefined };
-          set({ ...shown, hydrated: false, scopeId: next.id, syncError: null });
+          set({ ...shown, hydrated: false, scopeId: next.id, open: true, syncError: null });
         }
         if (get().hydrated) return Promise.resolve();
         return copy.read(async (raw) => {

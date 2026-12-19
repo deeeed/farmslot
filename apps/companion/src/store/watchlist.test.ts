@@ -178,7 +178,8 @@ test('an identity inherits the device-wide list, keeps pins it cannot show and s
     removeItem: async (key) => void data.delete(key),
   });
   const ids = () => store.getState().items.map((item) => item.id);
-  await store.getState().hydrate({ id: 'ada', inherit: true });
+  const ada = { id: 'ada', gatewayUrl: 'ws://farm/', inherit: true };
+  await store.getState().hydrate(ada);
   assert.deepEqual(ids(), ['run:run-1']);
 
   const run = { kind: 'run' as const, runId: 'run-1', label: 'Renamed', createdAt: addedAt };
@@ -196,9 +197,11 @@ test('an identity inherits the device-wide list, keeps pins it cannot show and s
   assert.deepEqual(kinds(), ['copilot', 'native', 'slot']);
   assert.deepEqual(store.getState().base, synced);
 
-  await store.getState().hydrate({ id: 'ada-reissued', inherit: false });
+  await store.getState().hydrate({ ...ada, id: 'ada-reissued', inherit: false });
   assert.deepEqual(ids(), []);
-  await store.getState().hydrate({ id: 'ada', inherit: true });
+  await store.getState().hydrate({ ...ada, id: 'bob' });
+  assert.deepEqual(ids(), [], 'ada took over the device-wide list of this gateway');
+  await store.getState().hydrate(ada);
   assert.deepEqual(kinds(), ['copilot', 'native', 'slot']);
   assert.deepEqual(store.getState().base, synced);
 });

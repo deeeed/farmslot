@@ -2,29 +2,44 @@
 export interface PersonalScope {
   /** Empty until a gateway identity is known; the device-wide copy is used then. */
   id: string;
+  gatewayUrl: string;
   /** Start from the older device-wide copy while the identity has none of its own. */
   inherit: boolean;
 }
 
-export const NO_PERSONAL_SCOPE: PersonalScope = { id: '', inherit: true };
+export const NO_PERSONAL_SCOPE: PersonalScope = { id: '', gatewayUrl: '', inherit: true };
 
 export function personalCopyKey(base: string, scope: PersonalScope): string {
   return scope.id ? `${base}:${scope.id}` : base;
-}
-
-export async function readPersonalCopy(
-  getItem: (key: string) => Promise<string | null>,
-  base: string,
-  scope: PersonalScope,
-): Promise<string | null> {
-  const own = await getItem(personalCopyKey(base, scope));
-  return own === null && scope.id && scope.inherit ? getItem(base) : own;
 }
 
 export interface PersonalCopyStorage {
   getItem: (key: string) => Promise<string | null>;
   setItem: (key: string, value: string) => Promise<void>;
   removeItem: (key: string) => Promise<void>;
+}
+
+/** Whether this identity is the one that takes over the older device-wide copies on its gateway. */
+async function claimsDeviceCopy(
+  storage: PersonalCopyStorage,
+  scope: PersonalScope,
+): Promise<boolean> {
+  if (!scope.inherit) return false;
+  const key = `farmslot:personal-claim:${scope.gatewayUrl}`;
+  const claimed = await storage.getItem(key);
+  if (claimed === null) await storage.setItem(key, scope.id);
+  return claimed === null || claimed === scope.id;
+}
+
+async function readPersonalCopy(
+  storage: PersonalCopyStorage,
+  base: string,
+  scope: PersonalScope,
+): Promise<string | null> {
+  const own = await storage.getItem(personalCopyKey(base, scope));
+  if (own !== null || !scope.id) return own;
+  const shared = await storage.getItem(base);
+  return shared !== null && (await claimsDeviceCopy(storage, scope)) ? shared : null;
 }
 
 function errorMessage(error: unknown): string {
@@ -58,6 +73,11 @@ export class PersonalCopy {
     return switching;
   }
 
+  /** Nobody is signed in any more; a read still under way is dropped. */
+  close(): void {
+    this.open(NO_PERSONAL_SCOPE);
+  }
+
   /** Shares one read between callers. A failed read is reported and leaves `load` uncalled. */
   read(load: (raw: string | null) => Promise<void>): Promise<void> {
     if (this.reading) return this.reading;
@@ -66,7 +86,7 @@ export class PersonalCopy {
       try {
         // Edits made just before switching identity must be on disk before they are read back.
         if (this.unsaved > 0) await this.writes;
-        const raw = await readPersonalCopy((key) => this.storage.getItem(key), this.key, scope);
+        const raw = await readPersonalCopy(this.storage, this.key, scope);
         if (openings === this.openings) await load(raw);
       } catch (error: unknown) {
         console.warn(`[personal-copy] failed to read ${this.name}:`, error);

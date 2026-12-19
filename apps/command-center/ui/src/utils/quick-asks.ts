@@ -46,8 +46,8 @@ function ensureStorageSyncBridge(): void {
 /** This browser's Quick Asks, and the gateway list they started from once they were synced. */
 export function readQuickAsksCopy(): { config: QuickAskConfig; base?: unknown } {
   ensureStorageSyncBridge();
-  const { raw } = readPersonalCopy(QUICK_ASKS_STORAGE_KEY);
-  if (!raw) return { config: defaultQuickAskConfig() };
+  const { raw, claimed } = readPersonalCopy(QUICK_ASKS_STORAGE_KEY);
+  if (!raw || !claimed) return { config: defaultQuickAskConfig() };
   try {
     const parsed: unknown = JSON.parse(raw);
     return {

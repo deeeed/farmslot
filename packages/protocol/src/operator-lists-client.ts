@@ -90,19 +90,34 @@ export class OperatorListClient<E> {
     } finally {
       if (this.runningKey === key) this.runningKey = '';
     }
-    // A failure on a connection that was since replaced says nothing about the current one.
-    if (!this.live(key) || this.error === error) return;
-    this.error = error;
-    this.host.report(error);
+    this.settle(key, error);
   }
 
   /** An `updated` event. Before the first read the reply to that read is newer. */
   receive(payload: unknown): void {
     const connection = this.host.connection();
-    if (!connection || this.readKey !== connection.key) return;
-    const entries = this.accept(connection, payload);
-    const { base } = this.host.copy();
-    if (entries && base) this.show(entries, base);
+    if (!connection) return;
+    if (this.error) {
+      // The last exchange failed, so this event alone may not be enough to catch up.
+      this.readKey = '';
+      void this.push();
+      return;
+    }
+    if (this.readKey !== connection.key) return;
+    try {
+      const entries = this.accept(connection, payload);
+      const { base } = this.host.copy();
+      if (entries && base) this.show(entries, base);
+    } catch (cause) {
+      this.settle(connection.key, cause instanceof Error ? cause.message : String(cause));
+    }
+  }
+
+  private settle(key: string, error: string): void {
+    // A failure on a connection that was since replaced says nothing about the current one.
+    if (!this.live(key) || this.error === error) return;
+    this.error = error;
+    this.host.report(error);
   }
 
   private live(key: string): boolean {
@@ -137,10 +152,10 @@ export class OperatorListClient<E> {
   /** Shows a gateway record with the edits made to the copy since it equalled `from` on top. */
   private show(record: E[], from: readonly E[]): void {
     const edits = operatorListChange(this.spec, from, this.host.copy().entries);
-    this.host.store({
-      base: record,
-      entries: edits ? applyOperatorListChange(this.spec, record, edits) : record,
-    });
+    const entries = edits ? applyOperatorListChange(this.spec, record, edits) : record;
+    // Storing a list that is too long would drop an edit the gateway never got.
+    if (!this.spec.fits(entries)) throw new Error('Too many entries. Remove some to sync again.');
+    this.host.store({ base: record, entries });
   }
 
   /** The record's entries, unless this client is no longer on that connection and identity. */

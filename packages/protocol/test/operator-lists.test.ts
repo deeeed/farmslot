@@ -6,6 +6,7 @@ import {
   applyOperatorListChange,
   defaultQuickAskConfig,
   OPERATOR_PINS,
+  OPERATOR_PINS_MAX,
   OPERATOR_QUICK_ASKS,
   type OperatorListChange,
   operatorListChange,
@@ -108,6 +109,18 @@ test('a device hands over only what the gateway lacks and loses no prompt', () =
   assert.deepEqual(handed, [ask('custom-ship-2', 'My prompt')]);
   assert.deepEqual(OPERATOR_QUICK_ASKS.handOver(mine, [...saved, ...handed]), [], 'only once');
   assert.deepEqual(OPERATOR_QUICK_ASKS.handOver(saved, saved), []);
+
+  // The id is cut inside this label, right after a word.
+  const label = `${'a'.repeat(48)} second half`;
+  const { id } = addCustomQuickAsk(defaultQuickAskConfig(), {
+    label,
+    prompt: 'One',
+    contexts: ['run'],
+  }).customPresets[0]!;
+  const long = (prompt: string) => ({ ...ask(id, prompt), label });
+  const [renamed] = OPERATOR_QUICK_ASKS.handOver([long('Two')], [long('One')]);
+  assert.ok(renamed);
+  assert.notEqual(OPERATOR_QUICK_ASKS.parse(renamed)?.id, id, 'the gateway keeps both');
 });
 
 /** The gateway's side of the contract: one list, changes in order, every device told. */
@@ -215,6 +228,29 @@ test('edits made offline merge with edits made elsewhere meanwhile', async () =>
   assert.deepEqual(new Set(keys(gateway.entries)), new Set(['slot:b', 'slot:c', 'slot:d']));
   assert.deepEqual(phone.copy.entries, gateway.entries);
   assert.deepEqual(desktop.copy.entries, gateway.entries);
+});
+
+test('an offline edit that no longer fits is kept and reported until there is room', async () => {
+  const gateway = new Gateway();
+  const many = Array.from({ length: OPERATOR_PINS_MAX - 1 }, (_, i) => ({
+    ...a,
+    slotId: `s-${i}`,
+  }));
+  const desktop = new Device(gateway, many);
+  const phone = new Device(gateway);
+  await desktop.client.sync();
+  await phone.client.sync();
+  phone.online = false;
+  await phone.edit([...many, d]);
+  await desktop.edit([...many, c]);
+  await phone.reconnect();
+  assert.equal(phone.errors.length, 1);
+  assert.deepEqual(phone.copy.entries.at(-1), d, 'the edit is still there');
+  await desktop.edit([...many.slice(1), c]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(phone.errors.at(-1), '', 'room elsewhere is enough to catch up');
+  assert.ok(keys(gateway.entries).includes('slot:d'));
+  assert.deepEqual(phone.copy.entries, gateway.entries);
 });
 
 test('an edit made while another is being saved is not lost', async () => {

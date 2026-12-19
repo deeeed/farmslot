@@ -32,11 +32,14 @@ gateway configuration and its admin methods.
 - **Lists are changed per entry.** A client sends the entries it added, removed or moved since the last
   gateway record. Two devices editing at once, or one editing offline, keep each other's entries. When
   both change the same entry, the last write wins.
-- **Older device copies are handed over once per device and identity**, with `onlyIfUnset`, so they add
-  what the gateway lacks and never replace a saved entry. The old device-wide copy stays on the device.
-  A device that connects for the first time can therefore bring back a pin removed elsewhere.
+- **Older device copies are handed over once**, with `onlyIfUnset`, so they add what the gateway lacks
+  and never replace a saved entry. The old copy names no owner, so the first identity to sign in on each
+  gateway address takes it over, and later ones on that address do not see it. It stays on the device. A
+  device that connects for the first time, or through a new address, can therefore bring back a pin
+  removed elsewhere.
 - **Pins name their target, not the device.** Anything that depends on a browser's gateway URL or role is
   added when the list is read.
 - **The device copy is the offline fallback.** Clients render it first and never wait for the gateway.
+  Companion hides it, and refuses edits, while no identity is known.
 
 `farmslot pins` lists the pins of the identity the CLI signs in as.

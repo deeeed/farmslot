@@ -33,12 +33,24 @@ export function personalStorageKey(base: string): string {
   return lastScope ? `${base}:${lastScope}` : base;
 }
 
-/** The identity's copy, or the older browser-wide one, `shared`, until it has its own. */
-export function readPersonalCopy(base: string): { raw: string | null; shared: boolean } {
+/**
+ * The identity's copy, or the older browser-wide one, `shared`, until it has its own. Only the first
+ * identity on a gateway address takes over (`claimed`) what the older copy ties to nobody.
+ */
+export function readPersonalCopy(base: string): {
+  raw: string | null;
+  shared: boolean;
+  claimed: boolean;
+} {
   const key = personalStorageKey(base);
-  const raw = safeLsGet(key);
-  if (raw !== null) return { raw, shared: key === base };
+  const own = safeLsGet(key);
+  if (own !== null) return { raw: own, shared: key === base, claimed: true };
+  const scope = owner.renderMetadata?.scope;
   // The old key names no generation, so a reissued principal id must not inherit it.
-  const reissued = owner.renderMetadata?.scope.principalGeneration;
-  return { raw: reissued ? null : safeLsGet(base), shared: true };
+  const raw = scope?.principalGeneration ? null : safeLsGet(base);
+  if (raw === null || !scope) return { raw, shared: true, claimed: true };
+  const claimKey = `farmslot:personal-claim:${scope.gatewayUrl}`;
+  const claim = safeLsGet(claimKey);
+  if (claim === null) safeLsSet(claimKey, key.slice(base.length));
+  return { raw, shared: true, claimed: claim === null || claim === key.slice(base.length) };
 }
