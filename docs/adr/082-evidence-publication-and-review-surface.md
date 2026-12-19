@@ -1,0 +1,329 @@
+# ADR-082: Evidence publication and the PR evidence review site
+
+**Status:** Accepted (2026-12-19). Phase 1 is implemented; see [Phase 1 implementation notes](#phase-1-implementation-notes)
+**Owner:** Farmslot maintainers
+**Scope:** Publishing finished run evidence to reviewers who have no gateway account, and reusing the same bytes as eval data
+**Builds on:** [ADR-062](062-recorded-run-evidence.md) Amendment 23 (local run evidence viewer), [ADR-039](039-run-portable-bundles.md) Amendment 10 (run traces), [ADR-052](052-recipe-derived-visual-review-boards.md) (visual review boards)
+**Uses:** [ADR-051](051-principal-and-credential-model.md) (credential store), [ADR-068](068-project-recipe-binding-and-conformance.md) (project binding in `project.json`)
+
+Source paths cited below were checked against farmslot `main` at `91b443477`.
+
+## Context
+
+A PR reviewer reads evidence today through one path. `uploadArtifacts` in
+`services/gateway/src/run-completion/publication-artifacts.ts` copies selected media into a
+temp folder and runs `scripts/gh-upload-asset.sh`, which pushes the files into the project's
+`artifacts_repo`. The gateway then links `https://raw.githubusercontent.com/<artifacts_repo>/main/<flow>/<id>/<file>`
+from the PR body, after `assertUploadedArtifactUrlsReachable` probes each URL with `HEAD`.
+A model call (`rewritePRBodyWithLLM`, same file) swaps local paths in the PR prose for those URLs.
+
+That path has five problems we keep paying for:
+
+1. The script header says it plainly: the artifacts repo MUST be public. A private org cannot use it.
+2. The artifacts repo grows forever. Git keeps every clip.
+3. The PR body becomes the viewer. GitHub does not play MP4 inline, so a reviewer gets a list of
+   links and no per-criterion structure.
+4. A model rewrites the PR body to place links. Rewrites drift, and a missed path leaks a local
+   path into a public PR.
+5. The only structured views need more than a browser. `farmslot recipe view` (ADR-062
+   Amendment 23) serves `127.0.0.1` only. Command Center's evidence reviewer
+   (`apps/command-center/ui/src/components/shared/evidence-reviewer.ts`) needs a live gateway and
+   an ADR-051 principal. A reviewer at a partner org, or an OSS maintainer, has neither.
+
+Amendment 23 already proved the useful part. A finished run folder is enough to render Story and
+Evidence views through `runEvidenceView` (`packages/adapter-sdk/src/run-evidence-view.ts`) and
+`renderRunEvidencePage` (`packages/recipe-cli/src/harness/evidence-view-page.ts`). It also put
+hosting and uploading out of scope. This ADR takes that scope.
+
+### Why a new ADR, not ADR-062 Amendment 24
+
+ADR-062 owns capture, claims and verdicts inside one farm. It has 23 amendments. Publication
+crosses four other contracts: the portable bundle (ADR-039), review boards (ADR-052), credentials
+(ADR-051) and project binding (ADR-068). It also has its own threat model, which ADR-062 never
+needed because every reader there is authenticated. A separate ADR keeps that model readable and
+lets ADR-062 stay the authority for verdicts.
+
+## Decision
+
+Farmslot publishes evidence as an immutable, content-addressed bundle, through a pluggable sink,
+and renders it as a static read-only page. A reviewer needs a URL and a browser. No live gateway,
+no Farmslot account, no JavaScript.
+
+We pick this over requiring an org-wide control plane for three reasons. Reviewers outnumber
+operators, and most of them will never install anything. A static page can sit behind whatever
+access an org already runs (SSO proxy, signed URLs, a public bucket). And the bundle stays valid
+when an org later deploys the control plane, so nothing built now becomes migration work.
+
+### Layer 1: `EvidenceReviewBundle`
+
+The bundle is the ADR-062 gate package ("the immutable selected evidence for review and
+authorized publication") written as portable JSON plus blobs. It adds no new evidence model. Its
+review fields are the Amendment 23 `RunEvidenceView` (version 1), with file paths replaced by blob
+digests.
+
+```ts
+export const EVIDENCE_REVIEW_BUNDLE_SCHEMA = 'farmslot-evidence-review-bundle-v1';
+
+export type EvidenceVerdict = 'proven' | 'failed' | 'missing' | 'scope-review' | 'untestable';
+
+export interface EvidenceBlobRef {
+  sha256: string; // hex; also the object key
+  mediaType: 'image/webp' | 'image/png' | 'image/gif' | 'video/mp4' | 'video/webm';
+  bytes: number;
+}
+
+export interface EvidenceClip {
+  video: EvidenceBlobRef; // bounded, re-encoded per AC
+  startMs: number; // padded measured range, ADR-062 single padding rule
+  endMs: number;
+  gifPreview?: EvidenceBlobRef; // optional, for the GitHub comment only
+}
+
+export interface EvidenceCase {
+  id: string; // QA case or recipe occurrence id
+  label: string; // "web 1280", "mobile 375", "read-only share"
+  verdict: EvidenceVerdict;
+  expectations: Array<{ text: string; ok: boolean; traceIndex: number }>;
+  stills: EvidenceBlobRef[];
+  clip?: EvidenceClip;
+  note?: string;
+}
+
+export interface EvidenceCriterion {
+  id: string; // AC id as registered, never renumbered
+  text: string;
+  registration: 'registered' | 'derived';
+  verdict: EvidenceVerdict; // aggregate, see rule below
+  cases: EvidenceCase[];
+  counts: { proven: number; failed: number; missing: number; scopeReview: number };
+}
+
+export interface EvidenceReviewBundle {
+  schema: typeof EVIDENCE_REVIEW_BUNDLE_SCHEMA;
+  task: { initialAsk: string; source?: { kind: 'issue' | 'note'; ref: string } };
+  repo: { name: string; baseSha: string; headSha: string; prNumber?: number };
+  run: { id: string; recipe: string; endedAt: string; producer: string };
+  criteria: EvidenceCriterion[];
+  story: RunEvidenceView['steps']; // intents and HUD captions, trace order
+  policy: { mode: 'stills' | 'clips'; tier: EvidenceAccessTier };
+  redaction: { scrubber: string; version: number };
+}
+```
+
+**Content addressing.** The bundle id is the sha256 of the canonical JSON (sorted keys, UTF-8, no
+whitespace). Blobs live at `blobs/sha256/<hex>`. Any change to a verdict, a still or the head SHA
+yields a new id. Two runs that produce the same still share one blob.
+
+**Honest multi-case aggregation.** One reducer, the ADR-062 ledger reducer, sets the aggregate:
+
+- any required case `failed` makes the criterion `failed`;
+- else any required case `missing` makes it `missing`;
+- else any case `scope-review` makes it `scope-review`;
+- else all required cases `proven` makes it `proven`.
+
+No majority vote. `counts` ships beside the aggregate, so "2 of 3 proven, 1 failed" stays visible
+instead of collapsing to a single badge. `scope-review` means a case exercised behavior the diff
+may not own, and a human decides.
+
+**Media budgets.** `stills` mode ships WebP stills only (ADR-062 Amendment 17). `clips` mode adds
+one re-encoded clip per case, bounded at 20 s and 4 MB, H.264 MP4 with an optional WebM. An
+optional GIF preview (8 s, 480 px wide, 2 MB) exists only because GitHub renders GIFs inline and
+not video. The bundle caps at 40 MB. Over budget, the builder drops clips before stills and
+records each drop in the case `note`. It never drops a verdict.
+
+**Eval reuse with zero translation.** ADR-039 Amendment 10 export (`packages/cli/src/traces/export.ts`)
+copies `bundle.json` and its blobs verbatim into the run folder and adds the bundle id to the
+`index.jsonl` row. A benchmark reads `task.initialAsk`, `repo` and the graded diff as input and
+`criteria[].verdict` as label. Same bytes, same digest, so a dataset row points at exactly what
+the reviewer saw. Transcripts never enter the bundle; they stay private in the episode store.
+
+**Builder.** `buildEvidenceReviewBundle(view, gatePackage, options)` in
+`@farmslot/adapter-sdk/evidence` reads the shared review model, encodes clips on demand (this is
+the "on demand" ADR-062 P3 reserves), applies the Amendment 10 text scrubber to every string, and
+freezes. CLI: `farmslot recipe bundle <run-dir> --mode stills|clips --out <dir>`.
+
+### Layer 2: `EvidencePublisher`
+
+```ts
+export type EvidencePublishMode = 'off' | 'stills' | 'clips';
+export type EvidenceAccessTier = 'public' | 'org' | 'signed';
+
+export interface EvidencePublication {
+  sink: string;
+  bundleId: string;
+  reviewUrl: string; // the static page
+  bundleUrl: string; // bundle.json
+  expiresAt?: string; // signed tier only
+}
+
+export interface EvidencePublisher {
+  readonly kind: 's3' | 'http' | 'local-drop' | 'github-artifacts-repo';
+  readonly tiers: readonly EvidenceAccessTier[];
+  has(sha256: string): Promise<boolean>;
+  putBlob(ref: EvidenceBlobRef, bytes: ReadableStream<Uint8Array>): Promise<void>;
+  putPage(bundleId: string, files: ReadonlyMap<string, Uint8Array>): Promise<void>;
+  resolve(bundleId: string): Promise<EvidencePublication>;
+}
+```
+
+`publishEvidence(bundle, publisher)` uploads missing blobs first, then `bundle.json` and the
+rendered page, then probes `reviewUrl`. A reader never sees a page whose blobs are missing. A
+repeat publish of the same id uploads nothing.
+
+Sinks:
+
+- **`s3`** covers AWS S3, Cloudflare R2 and MinIO through the S3 API. Write keys come from the
+  ADR-051 credential store by name (`evidence.sink.credential`), resolved in the publishing process.
+- **`http`** sends `PUT` to an org endpoint with a stored bearer credential. For orgs with their own
+  artifact service.
+- **`local-drop`** writes to a folder or to `farmslot drop`. Default for solo farms and for tests.
+- **`github-artifacts-repo`** wraps today's `uploadArtifacts` and `gh-upload-asset.sh` behind the
+  interface so existing projects keep working. It is legacy: public tier only, no page, no dedupe.
+  We delete it, the `artifacts_repo` field and `rewritePRBodyWithLLM` once no project config
+  names it.
+
+**Policy.** `project.json` gains `evidence.publish`:
+
+```json
+{
+  "evidence": {
+    "publish": {
+      "mode": "stills",
+      "tier": "org",
+      "sink": { "kind": "s3", "bucket": "acme-evidence", "prefix": "pr/" },
+      "credential": "evidence-r2"
+    }
+  }
+}
+```
+
+A PR overrides `mode` downward or upward with a task flag (`--evidence off|stills|clips`). `off`
+still posts the AC table in the PR comment, with no media and no link. A docs-only or
+dependency-bump PR stays light that way.
+
+**PR comment.** `renderPrBody` (`services/gateway/src/run-completion/pr-body-render.ts`) receives the
+`EvidencePublication` and renders a compact table (AC, verdict, case counts), at most one GIF, and
+one link: "Open Evidence Review". No model rewrites links. The pack renderer keeps its prose.
+
+### Layer 3: `@farmslot/evidence-viewer`
+
+A new package that owns the page renderer now inside `packages/recipe-cli/src/harness/evidence-view-page.ts`
+(`renderRunEvidencePage`, `DEFAULT_RUN_EVIDENCE_SECTIONS`, the template contract). `recipe-cli`
+depends on it, so `farmslot recipe view` and publication render the same HTML from the same
+view-model.
+
+At publish time the viewer renders `index.html` next to `bundle.json`. Story and Evidence are the
+Amendment 23 views, plus an Eval tab (the bundle as JSON) and a PR comment tab. The page works with
+JavaScript off: tabs are CSS, stills are `<img>`, clips are `<video controls preload="none">`. The
+Amendment 23 seek script (`data-seek-video`/`data-seek-ms`) is a progressive extra. A project
+template from `recipe.viewer.template` applies here too.
+
+The page has no form, no `POST`, no gateway URL and no session id. It cannot change a verdict.
+
+**Upgrade path to the control plane.** When an org deploys a gateway and Command Center, nothing
+moves. The bundle id resolves in Command Center's evidence reviewer, which already reads the same
+`RunEvidenceView`. The static page gains an "Open in Command Center" link only when the publication
+names a gateway the org runs. Gate decisions (ADR-062 Amendments 9 and 10) stay in the control
+plane, recorded against the bundle id. Static pages already linked from merged PRs keep working.
+
+## Security and privacy
+
+| Tier     | Who can read                    | Storage                                                                      | Use for                                     |
+| -------- | ------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------- |
+| `public` | anyone with the URL             | public bucket or `local-drop` to a public host                               | OSS repos                                   |
+| `org`    | the org's SSO users             | bucket behind the org's access proxy (Cloudflare Access, IAP, internal host) | private repos in orgs that run an SSO proxy |
+| `signed` | holders of a link, until expiry | private bucket, presigned page and blob URLs, 7 day default                  | private repos with no SSO host              |
+
+Rules:
+
+- Farmslot never runs reviewer auth. The tier picks a sink setup; the host enforces it.
+- Sink write credentials stay in the publishing process, read from the ADR-051 store. They never
+  enter the bundle, the page, the PR body or a log line.
+- The bundle carries no gateway URL, run token, session id, transcript, environment value or
+  absolute local path. The builder fails closed when the scrubber or a path check finds one.
+- `public` on a private repo fails unless the project sets `evidence.publish.allowPublicFromPrivate: true`.
+- The scrubber reads text only. Stills and clips are pixels, so a recipe that shows secrets on
+  screen must run with `mode: off`. The builder cannot catch that.
+- Content addresses are not secrets. A `signed` page re-signs on refresh; blobs never change.
+
+## Rollout
+
+1. **Bundle and local viewer.** Schema in `@farmslot/protocol`, builder in adapter-sdk,
+   `farmslot recipe bundle`, `local-drop` sink, `@farmslot/evidence-viewer` split out of recipe-cli.
+   Canary: one real recipe run, bundle built, page opened with JS off, digest stable across two builds.
+2. **S3 sink and PR comment.** R2 and MinIO checked live. `renderPrBody` posts the table and CTA.
+   `github-artifacts-repo` moves behind the interface with identical output on one project.
+3. **HTTP sink, signed tier, GIF previews, per-PR override.**
+4. **Eval reuse.** Traces export copies bundles verbatim; one benchmark ingests them unchanged.
+5. **Legacy removal.** Delete `github-artifacts-repo`, `artifacts_repo`, `gh-upload-asset.sh` and
+   `rewritePRBodyWithLLM` after the last project moves.
+6. **Control plane link.** Command Center opens a bundle by id and records gate decisions against it.
+
+Each phase closes on a real run, not a mocked publisher.
+
+## Open decisions at draft time
+
+Settled in [Locked Decisions](#locked-decisions-2026-12-19).
+
+1. **Default mode** for a project with no `evidence.publish`: `stills` (recommended) or `off`.
+2. **Page rendering**: prerender `index.html` per bundle (recommended, works JS-off and on any
+   bucket) or one hosted app that fetches `bundle.json` (smaller uploads, needs CORS and JS).
+3. **Budgets**: 20 s and 4 MB per clip, 40 MB per bundle. Accept or set others.
+4. **GIF in the PR comment**: on by default in `clips` mode, or opt-in.
+5. **Public from private**: allow behind the explicit flag above, or forbid outright.
+6. **Legacy deadline** for `github-artifacts-repo`: a date, or "when the last project moves".
+7. **ADR number**: 082 as assigned.
+
+## Alternatives considered
+
+- **Require the control plane for every reviewer.** Gives gate actions in one place, but each
+  reviewer needs an ADR-051 principal and the org needs a reachable gateway. Most PR reviewers
+  only read. Rejected as the entry cost; kept as the upgrade.
+- **Keep the GitHub artifacts repo and improve the PR body.** Still public only, still unbounded
+  Git growth, still no video player. Rejected.
+- **GitHub Actions artifacts or release assets.** Need a GitHub login, expire on their own clock,
+  and cannot host a page. Rejected.
+- **Add Amendment 24 to ADR-062.** See Context.
+- **One hosted SPA over bundle JSON.** Settled by locked decision 3.
+
+## Locked Decisions (2026-12-19)
+
+1. **ADR number.** Confirmed as ADR-082. Local `docs/adr/` on `main` currently ends at 079.
+2. **Default publication mode.** New projects default to `stills`. `clips` stays opt-in per project or PR.
+3. **Static viewer hosting model.** Prerendered static `index.html` per bundle. Zero backend required; works directly from S3, R2, Drops, or local files.
+4. **Clip budgets and GIF previews.** `20s / 4MB` per clip, `40MB` per bundle. PR comment GIF previews stay opt-in in `clips` mode.
+5. **Public tier from private repos and legacy removal.** Flag public-tier publishing from private repos with explicit operator opt-in rather than forbidding it outright. Set the legacy `github-artifacts-repo`, `artifacts_repo`, and `rewritePRBodyWithLLM` removal deadline after the first org S3 rollout.
+
+## Phase 1 implementation notes
+
+Phase 1 ships the schema and validator in `@farmslot/protocol`, the builder in
+`@farmslot/adapter-sdk/evidence`, `farmslot recipe bundle`, and `@farmslot/evidence-viewer` with
+the `local-drop` and `http` sinks and the `s3` contract. `yarn e2e:evidence-review` records a real
+run, bundles it twice and reads the page in headless Chrome. Where the code settled a detail the
+sketches above left open or got wrong, the code is the contract:
+
+- **Story steps carry blob digests.** `RunEvidenceView['steps']` names files and recordings by
+  local path, so a bundle step keeps its intent, result, criteria and time, with `stills` as blob
+  references.
+- **Recorded verdicts map to five.** `awaiting-review`, `weak` and no verdict become `missing`
+  with a note. No Phase 1 source produces `scope-review`. A wait that only times out stays
+  `missing`, as the run recorded it; `failed` needs an assertion that observed the product.
+- **A parent criterion is not double counted.** Its QA checks are its cases. It stays a case of its
+  own only when its verdict or proof is not covered by them.
+- **`EvidencePublisher`** gained `hasPage(bundleId)`, which is what makes a repeat publish upload
+  nothing. `putBlob` takes bytes, not a stream: a bundle is bounded at 40 MB and every digest is
+  checked before the first upload.
+- **Credentials.** The ADR-051 store keeps only scrypt hashes, so it can verify a secret but never
+  return one to send. `evidence.publish.credential` names the credential, the host resolves it,
+  and the CLI reads `FARMSLOT_EVIDENCE_TOKEN`. Where sink secrets are stored is open for Phase 2.
+- **S3.** One `s3` kind covers AWS by `region`, and R2 or MinIO by `endpoint`. No S3 client is
+  bundled: the host supplies an `EvidenceObjectStore` (`has`, `put`). The CLI has none yet and
+  fails with `EVIDENCE_SINK_UNAVAILABLE` before it encodes anything.
+- **Farmslot Drops** keeps one self-contained page, so `bundleUrl` is optional. Its content policy
+  has no `media-src`, so it takes stills and refuses clips. It offers the `org` tier only.
+- **`github-artifacts-repo`** is unchanged and stays selected by `artifacts_repo`. The new config
+  refuses it as a sink kind.
+- **Repository visibility.** `recipe bundle --repo-visibility` states it. Unknown counts as private.
+
+Later phases: the table and link in `renderPrBody`, the per-PR `--evidence` override, traces-export
+reuse, a project template on the published page, and the Command Center link.

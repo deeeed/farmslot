@@ -95,8 +95,20 @@ export const PATH_FILTERS = {
     'yarn.lock',
     '.yarnrc.yml',
     'examples/recipe-library-hello/**',
+    'packages/adapter-sdk/**',
+    'packages/evidence-viewer/**',
     'packages/protocol/**',
     'packages/recipe-cli/**',
+    'packages/recipe-runner/**',
+  ],
+  evidence_viewer: [
+    '.github/workflows/farmslot-quality.yml',
+    'package.json',
+    'yarn.lock',
+    '.yarnrc.yml',
+    'packages/protocol/**',
+    'packages/adapter-sdk/**',
+    'packages/evidence-viewer/**',
     'packages/recipe-runner/**',
   ],
   adapter_sdk: [
@@ -214,6 +226,9 @@ export const TARGET_STEPS = {
     ['recipe-runner quality', ['yarn', 'workspace', '@farmslot/recipe-runner', 'quality']],
   ],
   recipe_cli: [['recipe-cli quality', ['yarn', 'workspace', '@farmslot/recipe-cli', 'quality']]],
+  evidence_viewer: [
+    ['evidence-viewer quality', ['yarn', 'workspace', '@farmslot/evidence-viewer', 'quality']],
+  ],
   adapter_sdk: [['adapter-sdk quality', ['yarn', 'workspace', '@farmslot/adapter-sdk', 'quality']]],
   adapter_node: [
     ['adapter-node quality', ['yarn', 'workspace', '@farmslot/adapter-node', 'quality']],

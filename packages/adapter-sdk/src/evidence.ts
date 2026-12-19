@@ -7,6 +7,18 @@ export {
   restoreRecordingTimeMs,
 } from './evidence-recording-rows.js';
 export type {
+  BuildEvidenceReviewBundleOptions,
+  EvidencePreparedMedia,
+  EvidenceReviewCasePlan,
+  EvidenceReviewGatePackage,
+  EvidenceScrubber,
+} from './evidence-review-bundle.js';
+export {
+  buildEvidenceReviewBundle,
+  evidenceReviewStillPaths,
+  planEvidenceReviewCases,
+} from './evidence-review-bundle.js';
+export type {
   EvidenceReviewArtifact,
   EvidenceReviewClaim,
   EvidenceReviewClaimDisplay,
