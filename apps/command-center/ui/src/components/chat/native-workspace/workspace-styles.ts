@@ -14,6 +14,12 @@ export const nativeWorkspaceStyles = css`
     font-family: ${unsafeCSS(fonts.mono)};
     font-size: ${unsafeCSS(fonts.sizeSm)};
   }
+  .ws-shell {
+    display: contents;
+  }
+  .ws-shell[hidden] {
+    display: none;
+  }
   button {
     font: inherit;
     color: inherit;

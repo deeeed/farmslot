@@ -12,10 +12,12 @@ mock.module('../diff-viewer/pierre-views.js', { namedExports: {} });
 mock.module('../../gateway-client.js', { namedExports: { gateway: {} } });
 
 const { NativeWorkspace } = await import('./native-workspace.js');
+const { WorkspaceDropState } = await import('./native-workspace/workspace-drop-state.js');
 const { getLoadedCsvPreviewRenderer } = await import('./native-workspace/workspace-csv-loader.js');
 
 /** The private state and methods the tests drive. */
 interface Workspace {
+  drop: { key: string };
   tab: 'files' | 'changes';
   changes?: NativeWorkspaceChangesResult;
   selected: string;
@@ -47,8 +49,12 @@ const testDiff: NativeWorkspaceDiffResult = { path: testPath, diff: '+SECRET-TES
 
 // Built from the prototype so no DOM or render cycle is needed; reactive setters stay inert.
 function makeWorkspace(request: Workspace['api']['request']): Workspace {
-  const view = Object.create(NativeWorkspace.prototype) as Workspace;
-  Object.assign(view, { requestUpdate: () => undefined });
+  const element = Object.create(NativeWorkspace.prototype);
+  const view = element as Workspace;
+  Object.assign(view, {
+    requestUpdate: () => undefined,
+    drop: new WorkspaceDropState(element),
+  });
   Object.assign(view, {
     sessionId: 'session-1',
     executionNodeId: 'local',
@@ -643,6 +649,28 @@ test('openExternalPath previews slot and external files read-only without distur
   const normalHtml = litText(view.render());
   assert.doesNotMatch(normalHtml, /data-testid="workspace-external-badge"/);
   assert.match(normalHtml, /data-testid="workspace-diff"/);
+});
+
+test('a file opened from the chat uncovers the workspace, and a refresh keeps the drop', async () => {
+  const view = makeWorkspace(async (_method, params) => ({
+    path: (params as { path?: string }).path ?? '.',
+    content: '',
+    files: [],
+    entries: [],
+  }));
+  const open = [
+    () => view.openPath('src/index.ts'),
+    () => view.openExternalPath('/opt/shared/notes.md'),
+  ];
+  for (const openFile of open) {
+    view.drop.key = 'farm-board';
+    await openFile();
+    assert.equal(view.drop.key, '');
+  }
+  view.drop.key = 'farm-board';
+  await view.refresh();
+  assert.equal(view.externalPath, '/opt/shared/notes.md');
+  assert.equal(view.drop.key, 'farm-board');
 });
 
 test('editor links use the confined result path and preserve the original preview selection', async (t) => {

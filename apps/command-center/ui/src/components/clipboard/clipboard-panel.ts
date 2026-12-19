@@ -13,6 +13,7 @@ import { resourceQuery } from '@farmslot/protocol/client-cache';
 import { MAX_PREVIEW_BYTES, readVerifiedArtifactPreview } from '../../artifact-response.js';
 import { copyTextToClipboard } from '../../utils/clipboard.js';
 import { gatewayHttpOrigin } from '../../utils/gateway-origin.js';
+import { pageBackAction } from '../../utils/page-back.js';
 import { loadDropArtifactGrant } from '../shared/gateway-media-src.js';
 import {
   markdownDocumentStyles,
@@ -23,6 +24,7 @@ import { ResourceQueryController } from '../shared/resource-query-controller.js'
 
 import { DropMarkdownLoader } from './clipboard-markdown-loader.js';
 import {
+  DROP_FRAME_SANDBOX,
   DROP_KIND_FILTERS,
   dropBadgeLabel,
   type DropKindFilter,
@@ -230,7 +232,7 @@ export class ClipboardPanel extends LitElement {
           </div>`
         : nothing}<iframe
         class="frame"
-        sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+        sandbox=${DROP_FRAME_SANDBOX}
         src=${grant.contentUrl}
         title=${title}
       ></iframe>`;
@@ -316,6 +318,7 @@ export class ClipboardPanel extends LitElement {
 
   override render() {
     const queryState = this.dropsController.state;
+    const back = pageBackAction();
     const { drops, sources, activeSource, filtered, selected } = this.resolveViewState();
 
     return html`
@@ -323,6 +326,9 @@ export class ClipboardPanel extends LitElement {
         <section class="list-pane">
           <div class="toolbar">
             <div class="toolbar-head">
+              ${back
+                ? html`<button class="btn" data-testid="drops-back" @click=${back}>Back</button>`
+                : nothing}
               <h2 class="heading">Drops</h2>
               <span class="count">${filtered.length} / ${drops.length}</span>
             </div>

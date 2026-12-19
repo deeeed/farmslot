@@ -114,6 +114,9 @@ export function resolveDropShareViewerUrl(
   return `${origin.replace(/\/+$/u, '')}${dropViewerPath(drop)}`;
 }
 
+/** Drop files run in an opaque origin: no same-origin access, forms, downloads or top navigation. */
+export const DROP_FRAME_SANDBOX = 'allow-scripts allow-popups allow-popups-to-escape-sandbox';
+
 /**
  * Match a browser `securitypolicyviolation` event's `blockedURI` against the active drop
  * iframe URL so older Desktop builds (`frame-src 'self'`) degrade to an explicit fallback.

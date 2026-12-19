@@ -23,6 +23,7 @@ import {
 } from '../../../utils/quick-asks.js';
 import { hashParams, parseHashRoute } from '../../../utils/url-state.js';
 import { heldDataIsSaved, isSupersededRead } from '../../shared/resource-query-controller.js';
+import type { ChatOpenDropDetail } from '../chat-drop-link.js';
 import type { ChatOpenFileDetail } from '../chat-message.js';
 import { nativeWorkerViewKey, type NativeWorkerViewTarget } from '../native-worker-target.js';
 
@@ -206,6 +207,7 @@ export function handleUpdated(host: NativeSessionViewState, changed: PropertyVal
 
 export interface LifecycleListeners {
   openFile: (event: CustomEvent<ChatOpenFileDetail>) => void;
+  openDrop: (event: CustomEvent<ChatOpenDropDetail>) => void;
   fullscreenChanged: () => void;
   onWindowKeyDown: (event: KeyboardEvent) => void;
   onQuickAsksChanged: (event: CustomEvent<QuickAsksChangedDetail>) => void;
@@ -229,6 +231,7 @@ export function connectNativeSessionView(
   });
   host.cardReceipts = loadPersistedCardReceipts();
   host.addEventListener('chat-open-file', listeners.openFile);
+  host.addEventListener('chat-open-drop', listeners.openDrop);
   host.syncCopilotObservation();
   host.globalStop = subscribe(() => {
     host.syncRunProgressObservation();
@@ -237,7 +240,12 @@ export function connectNativeSessionView(
   });
   const params = hashParams();
   if (host.initialExecutionNodeId) host.executionNodeId = host.initialExecutionNodeId;
-  if (!host.compact && host.initialSessionId && params.has('nativeFile')) host.workspace = true;
+  if (
+    !host.compact &&
+    host.initialSessionId &&
+    (params.has('nativeFile') || params.has('nativeDrop'))
+  )
+    host.workspace = true;
   if (!host.compact && params.has('cwd')) {
     host.cwd = params.get('cwd') ?? '';
     host.executionNodeId = params.get('executionNodeId') ?? 'local';
@@ -287,6 +295,7 @@ export function disconnectNativeSessionView(
   host.cardReceiptStop?.();
   host.cardReceiptStop = undefined;
   host.removeEventListener('chat-open-file', listeners.openFile);
+  host.removeEventListener('chat-open-drop', listeners.openDrop);
   clearTimeout(host.savedHistoryBoundary);
   document.removeEventListener('fullscreenchange', listeners.fullscreenChanged);
   if (typeof window !== 'undefined') {
