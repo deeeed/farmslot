@@ -205,7 +205,7 @@ async function optionalText(file: string): Promise<string | undefined> {
  * the exporting shell.
  */
 export async function traceScrubInputs(
-  stores: TraceExportStores,
+  stores: Pick<TraceExportStores, 'home' | 'pool' | 'profiles'>,
   userHome = os.homedir(),
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<ScrubInputs> {

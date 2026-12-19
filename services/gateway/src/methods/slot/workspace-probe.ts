@@ -5,6 +5,7 @@ import type { RawProjectJson, SlotVars } from '../../core/index.js';
 import { readSlotProbe } from '../../core/read-probes.js';
 import { shellQuote } from '../../core/tmux.js';
 import { slotScaffoldingPaths } from '../../fleet/slot-scaffolding.js';
+import { WATCHMAN_COOKIE_PREFIX } from '../../fleet/watchman-cookies.js';
 
 export interface WorkspaceProbe {
   branch: string;
@@ -43,7 +44,7 @@ while i<len(entries):
  name=os.fsdecode(entry[3:]);kind=entry[:2]
  if b'R' in kind or b'C' in kind:
   digest.update(entries[i]+b'\\x00');i+=1
- if kind==b'??' and any(name==x or name.startswith(x+'/') for x in excluded): continue
+ if kind==b'??' and (os.path.basename(name).startswith('${WATCHMAN_COOKIE_PREFIX}') or any(name==x or name.startswith(x+'/') for x in excluded)): continue
  count+=1;digest.update(entry+b'\\x00')
  file=pathlib.Path(repo,name)
  try:

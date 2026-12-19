@@ -1,6 +1,9 @@
 import { shellQuote } from '../../core/tmux.js';
 
-import { WORKSPACE_INDEX_HEALTH_PROGRAM } from './workspace-index-health-program.js';
+import {
+  WORKSPACE_INDEX_BUDGET_SECONDS,
+  WORKSPACE_INDEX_HEALTH_PROGRAM,
+} from './workspace-index-health-program.js';
 import {
   WORKSPACE_METADATA_POLICY,
   type WorkspaceMetadataVersion,
@@ -18,11 +21,12 @@ export interface WorkspaceMetadataRoot {
 export function workspaceMetadataCommand(
   roots: readonly WorkspaceMetadataRoot[],
   inspectIndexes = false,
+  indexBudgetSeconds = WORKSPACE_INDEX_BUDGET_SECONDS,
 ): string {
   return `python3 - ${shellQuote(JSON.stringify(roots))} ${shellQuote(JSON.stringify(WORKSPACE_METADATA_POLICY))} <<'FARMSLOT_WORKSPACE_METADATA'
 import json,os,pathlib,stat,sys
 policy=json.loads(sys.argv[2])
-${inspectIndexes ? WORKSPACE_INDEX_HEALTH_PROGRAM : ''}
+${inspectIndexes ? `index_budget=${indexBudgetSeconds}\n${WORKSPACE_INDEX_HEALTH_PROGRAM}` : ''}
 
 def version(root):
  repo,default=root['repo'],root['defaultBranch']

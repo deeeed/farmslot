@@ -1,0 +1,2 @@
+- Add the `EvidenceReviewBundle` schema with its validator, verdict reducer and content-addressed id (ADR-082).
+- Add the `EvidencePublisher` contract and validation for `project.json` `evidence.publish`.

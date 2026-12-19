@@ -27,12 +27,10 @@ import {
 import { hashParams, parseHashRoute } from '../../../utils/url-state.js';
 import { heldDataIsSaved, isSupersededRead } from '../../shared/resource-query-controller.js';
 import type { ChatOpenFileDetail } from '../chat-message.js';
+import { bindDraftAttachments, unbindDraftAttachments } from '../native-draft-attachments-store.js';
 import { nativeWorkerViewKey, type NativeWorkerViewTarget } from '../native-worker-target.js';
 
-import {
-  revokeDraftPreviews,
-  revokeSentPreviews,
-} from './native-session-view-card-attachment-effects.js';
+import { revokeSentPreviews } from './native-session-view-card-attachment-effects.js';
 import { currentVoiceComposerScope } from './native-session-view-model.js';
 import { loadEarlierNearTop } from './native-session-view-paging.js';
 import { scrollStreamingTails } from './native-session-view-run-effects.js';
@@ -229,6 +227,7 @@ export function connectNativeSessionView(
   host: NativeSessionViewState,
   listeners: LifecycleListeners,
 ): void {
+  bindDraftAttachments(host);
   syncChatPreferences(host);
   host.preferencesStop = subscribeOperatorPrefs(() => syncChatPreferences(host));
   host.cardReceiptStop = subscribeCardReceiptListeners(() => {
@@ -309,8 +308,7 @@ export function disconnectNativeSessionView(
   host.stopRunProgressObservation();
   host.inventoryStops.forEach((stop) => stop());
   host.inventoryStops = [];
-  revokeDraftPreviews(host, host.draftAttachments);
-  revokeDraftPreviews(host, host.newSessionAttachments);
+  unbindDraftAttachments(host);
   revokeSentPreviews(host);
 }
 
