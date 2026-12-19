@@ -9,6 +9,9 @@ import type {
   WorkbenchRowKey,
 } from '@farmslot/protocol';
 
+import './workbench-attention.js';
+import './workbench-chat-layers.js';
+
 import { createLazyViewRegistry } from '../../utils/lazy-views.js';
 import { type LazyViewUpdateHost, renderLazyView } from '../shared/lazy-view-renderer.js';
 
@@ -35,6 +38,8 @@ export interface WorkbenchInspectorProps {
   detail: WorkbenchEntityDetail | null;
   activePane: WorkbenchInspectorPane | '';
   loading: boolean;
+  /** The detail is current enough to act on, not a saved copy. */
+  actable: boolean;
   error: string;
   onSelectPane(pane: WorkbenchInspectorPane): void;
   onSelectRow(key: WorkbenchRowKey): void;
@@ -59,6 +64,12 @@ function renderExecutionPane(record: WorkbenchRecord, detail: WorkbenchEntityDet
         )}
     ${detail?.rootPath
       ? html`<div class="wb-row-meta">workspace: ${detail.rootPath}</div>`
+      : nothing}
+    ${record.ref.entity === 'native' || detail?.tmuxLinks
+      ? html`<workbench-chat-layers
+          .record=${record}
+          .detail=${detail ?? undefined}
+        ></workbench-chat-layers>`
       : nothing}
   </div>`;
 }
@@ -104,9 +115,16 @@ function renderPipelinePane(
 function renderChecklistPane(record: WorkbenchRecord, detail: WorkbenchEntityDetail | null) {
   const task = record.layers.task;
   const items = detail?.checklist?.items ?? [];
+  const chatTask = detail?.chatTask;
   return html`<div class="wb-card" data-testid="workbench-pane-checklist">
     <strong>Checklist (${task?.completedSteps ?? 0}/${task?.totalSteps ?? 0})</strong>
     ${task?.signal ? html`<div class="wb-row-meta">signal: ${task.signal}</div>` : nothing}
+    ${chatTask
+      ? html`<div class="wb-row-meta" data-testid="workbench-chat-task">
+          <span class="wb-badge">${chatTask.bound ? 'attached' : 'attaches on next resume'}</span>
+          <span>from ${chatTask.source}</span>
+        </div>`
+      : nothing}
     ${items.length === 0
       ? html`<div class="wb-row-meta">No checklist items recorded yet.</div>`
       : items.map(
@@ -311,10 +329,12 @@ export function renderWorkbenchInspector(props: WorkbenchInspectorProps) {
             <span>drops: ${record.links.dropCount}</span>
           </div>`}
       ${record.attention.direct
-        ? html`<div class="wb-banner" data-testid="workbench-attention-banner">
-            <span>Attention required: <strong>${record.attention.direct.reason}</strong></span>
-            <span>since ${record.attention.direct.since}</span>
-          </div>`
+        ? html`<workbench-attention
+            data-testid="workbench-attention-banner"
+            .record=${record}
+            .detail=${detail?.attention}
+            .actable=${props.actable}
+          ></workbench-attention>`
         : nothing}
     </header>
 

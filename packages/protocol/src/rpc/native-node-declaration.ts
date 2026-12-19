@@ -29,6 +29,8 @@ export interface NativeExecutionNodeDeclaration {
   supportsRename?: boolean;
   /** Node supports optional `env` process environment overrides on standalone creation. */
   supportsSessionEnv?: boolean;
+  /** Node materializes and reads a chat's attached task (`native.session.task.attach`). */
+  supportsSessionTask?: boolean;
   /** Node `exec` writes the optional `stdin` field to the command, keeping payloads off argv. */
   supportsExecStdin?: boolean;
 }

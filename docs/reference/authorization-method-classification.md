@@ -8,7 +8,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `acceptance.evidence.analyze`           | admin                |                                                                                    |
 | `acceptance.evidence.get`               | admin                |                                                                                    |
 | `analytics.backfill`                    | admin                | writes analytics records and updates runs                                          |
-| `analytics.query`                       | admin                | enumerates and reads analytics paths directly                                      |
+| `analytics.query`                       | admin                | lists and reads analytics by pathname                                              |
 | `assessment.evaluate`                   | admin                |                                                                                    |
 | `assessment.feedback`                   | admin                |                                                                                    |
 | `assessment.get`                        | admin                |                                                                                    |
@@ -202,6 +202,8 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `native.session.steerAllQueued`         | native-owner         |                                                                                    |
 | `native.session.subagent.read`          | native-owner         |                                                                                    |
 | `native.session.subscribe`              | native-owner         |                                                                                    |
+| `native.session.task.attach`            | admin                |                                                                                    |
+| `native.session.tmuxLinks.update`       | admin                |                                                                                    |
 | `native.session.turn.diff`              | native-owner         |                                                                                    |
 | `native.session.unsubscribe`            | native-owner         |                                                                                    |
 | `native.session.watch.cancel`           | native-owner         |                                                                                    |
@@ -435,6 +437,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `tmux.worker.list`                      | admin                |                                                                                    |
 | `tmux.worker.restore`                   | admin                |                                                                                    |
 | `tmux.zoomPane`                         | admin                |                                                                                    |
+| `workbench.attention.resolve`           | admin                |                                                                                    |
 | `workbench.get`                         | admin                |                                                                                    |
 | `workbench.list`                        | admin                |                                                                                    |
 | `worker.session.history.get`            | admin                |                                                                                    |

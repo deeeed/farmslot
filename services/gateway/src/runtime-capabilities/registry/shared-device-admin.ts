@@ -1,4 +1,4 @@
-import { SharedDeviceRefusal } from '@farmslot/protocol';
+import { type RuntimeCapabilityHandoff, SharedDeviceRefusal } from '@farmslot/protocol';
 
 import {
   authorizeSharedDeviceMutation,
@@ -17,6 +17,17 @@ export interface RetryCleanParams {
   physicalId: string;
   actor: SharedDeviceActor;
   currentGeneration: PrincipalGenerationLookup;
+  /** The quarantine the caller saw; a newer one is refused instead of cleaned. */
+  expected?: { handoffId: string; epoch: number };
+}
+
+export function assertExpectedHandoff(
+  handoff: RuntimeCapabilityHandoff | undefined,
+  expected: RetryCleanParams['expected'],
+): void {
+  if (!expected) return;
+  if (handoff?.id !== expected.handoffId || handoff.epoch !== expected.epoch)
+    throw new SharedDeviceRefusal('stale-epoch', 'The device was handed over since it was shown');
 }
 
 /**
@@ -40,6 +51,7 @@ export async function retryCleanSharedDevice(
   return ctx.mutateWhenFree(locked, async () => {
     const snapshot = ctx.options.store.copyForWrite();
     const handoff = latestHandoff(snapshot, params.physicalId);
+    assertExpectedHandoff(handoff, params.expected);
     if (handoff?.state !== 'quarantined') return 'clean';
     const window = windowById(snapshot, handoff.toWindowId ?? handoff.fromWindowId ?? '');
     if (!window || window.slotId !== params.slotId) {

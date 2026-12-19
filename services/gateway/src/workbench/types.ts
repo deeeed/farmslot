@@ -4,8 +4,9 @@ import type {
   NativeSessionSummary,
   PRMonitor,
   Run,
+  SessionTmuxLink,
   SlotStatus,
-  TmuxWorkerSummary,
+  WorkbenchAttention,
   WorkbenchLeaseSummary,
   WorkbenchPrPreview,
   WorkbenchRecord,
@@ -13,6 +14,7 @@ import type {
 } from '@farmslot/protocol';
 
 import type { SessionLinksRecord } from '../native-control/session-links-store.js';
+import type { TmuxInventory } from '../native-control/session-tmux-links.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../runtime-capabilities/store.js';
 
 export interface WorkbenchPrincipalScope {
@@ -33,7 +35,7 @@ export interface WorkbenchProjectionInputs {
   sessionLinks: readonly SessionLinksRecord[];
   liveNativeSessions: readonly NativeSessionSummary[];
   copilotSession: CopilotRuntimeSession | null;
-  tmuxWorkers: readonly TmuxWorkerSummary[];
+  tmux: TmuxInventory;
   capabilitySnapshot: RuntimeCapabilityStoreSnapshot;
   prMonitors: readonly PRMonitor[];
   slots: readonly SlotStatus[];
@@ -43,6 +45,8 @@ export interface WorkbenchProjectionInputs {
 
 export interface WorkbenchProjectedItem {
   record: WorkbenchRecord;
+  /** Every linked pane; a row carries only the count. Empty when redacted. */
+  tmuxLinks: readonly SessionTmuxLink[];
   /** Raw owner principal id for scoping/redaction checks. */
   ownerPrincipalId?: string;
   /** Unbounded search/detail metadata kept in memory for query matching (never serialized on list rows). */
@@ -71,6 +75,14 @@ export interface WorkbenchProjectionSnapshot {
   byKey: Map<WorkbenchRowKey, WorkbenchProjectedItem>;
   leasesByRunId: Map<string, WorkbenchLeaseSummary[]>;
   prCiByKey: Map<string, WorkbenchPrPreview['ci']>;
+}
+
+/** Run inputs indexed once per projection, so each row is a lookup. */
+export interface WorkbenchRunIndexes {
+  leasesByRunId: ReadonlyMap<string, WorkbenchLeaseSummary[]>;
+  prCiByKey: ReadonlyMap<string, WorkbenchPrPreview['ci']>;
+  slots: ReadonlyMap<string, SlotStatus>;
+  quarantineByRunId: ReadonlyMap<string, WorkbenchAttention>;
 }
 
 export function isForeignPrincipal(

@@ -32,6 +32,8 @@ export * from './native-session-analytics.js';
 export * from './native-session-commands.js';
 export * from './native-session-outline.js';
 export * from './native-session-search.js';
+export * from './native-session-task.js';
+export * from './native-session-tmux-links.js';
 export * from './native-session-watches.js';
 export * from './native-subagent-read.js';
 export * from './native-workspace-resolve.js';

@@ -55,6 +55,8 @@ export interface TmuxWorkerSummary {
   pid?: number;
   /** Gateway supports ending this unmanaged session with a fresh identity check. */
   canEndSession?: boolean;
+  /** tmux kept the pane after its process exited (`pane_dead`). Absent on older nodes. */
+  dead?: boolean;
   width?: number;
   height?: number;
   active?: boolean;
@@ -192,6 +194,8 @@ export interface NodeTmuxPane {
   cwd?: string;
   command?: string;
   pid?: number;
+  /** tmux kept the pane after its process exited (`pane_dead`). Absent on older nodes. */
+  dead?: boolean;
   branch?: string;
   observedAt?: number;
   lastChangedAt?: number;

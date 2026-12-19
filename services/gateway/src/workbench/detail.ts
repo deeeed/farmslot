@@ -1,9 +1,12 @@
 // ADR-080 Part A: `workbench.get` detail builder (full work links, rootPath, executions,
 // archived runs, children, checklist/AC ledger, and foreign-principal redaction).
 import {
+  type AgentContext,
   nativeSessionPrKey,
   type NativeSessionSummary,
   type Run,
+  type SessionTmuxLink,
+  type SessionTmuxLinkView,
   type WorkbenchAcLedgerItem,
   type WorkbenchChecklistItem,
   type WorkbenchChildSummary,
@@ -15,6 +18,7 @@ import {
 } from '@farmslot/protocol';
 
 import type { SessionLinksRecord } from '../native-control/session-links-store.js';
+import type { SessionTaskRead } from '../native-control/session-task.js';
 
 import type { WorkbenchProjectedItem, WorkbenchProjectionSnapshot } from './types.js';
 
@@ -23,6 +27,9 @@ export interface WorkbenchDetailLookup {
   linkRecordBySession?: (nodeId: string, sessionId: string) => SessionLinksRecord | undefined;
   liveSessionByKey?: (nodeId: string, sessionId: string) => NativeSessionSummary | undefined;
   slotRootPath?: (slotId: string) => string | undefined;
+  tmuxLiveness?: (links: readonly SessionTmuxLink[]) => SessionTmuxLinkView[];
+  /** The chat's task as its node reads it now, or the reason it could not be read. */
+  chatTask?: SessionTaskRead;
 }
 
 function buildChildren(
@@ -46,6 +53,27 @@ function buildChildren(
   return children;
 }
 
+const AGENT_EXECUTION_STATES: Partial<
+  Record<AgentContext['status'], WorkbenchExecutionRef['state']>
+> = { working: 'active', launching: 'starting', waiting: 'idle', failed: 'failed' };
+
+/** The native sessions a run's agents used; a context that ended for any reason is closed. */
+function agentExecutions(run: Run | undefined): WorkbenchExecutionRef[] {
+  return (run?.agentContexts ?? []).flatMap(({ nativeSession, status }) =>
+    nativeSession
+      ? [
+          {
+            transport: 'native' as const,
+            executionNodeId: nativeSession.executionNodeId,
+            sessionId: nativeSession.sessionId,
+            ...(nativeSession.generation ? { generation: nativeSession.generation } : {}),
+            state: AGENT_EXECUTION_STATES[status] ?? ('closed' as const),
+          },
+        ]
+      : [],
+  );
+}
+
 function buildRunDetail(
   item: WorkbenchProjectedItem,
   run: Run | undefined,
@@ -64,27 +92,7 @@ function buildRunDetail(
       foreignRedacted: true,
     };
   }
-  const executions: WorkbenchExecutionRef[] = record.current ? [record.current] : [];
-  for (const ctx of run?.agentContexts ?? []) {
-    if (ctx.nativeSession) {
-      executions.push({
-        transport: 'native',
-        executionNodeId: ctx.nativeSession.executionNodeId,
-        sessionId: ctx.nativeSession.sessionId,
-        ...(ctx.nativeSession.generation ? { generation: ctx.nativeSession.generation } : {}),
-        state:
-          ctx.status === 'working'
-            ? 'active'
-            : ctx.status === 'launching'
-              ? 'starting'
-              : ctx.status === 'waiting'
-                ? 'idle'
-                : ctx.status === 'failed'
-                  ? 'failed'
-                  : 'closed',
-      });
-    }
-  }
+  const executions = [...(record.current ? [record.current] : []), ...agentExecutions(run)];
   const prs: WorkbenchPrDetail[] = (run?.prPublications ?? []).map((pub) => {
     const host = pub.pr.host.toLowerCase();
     const repo = pub.pr.repo;
@@ -118,9 +126,11 @@ function buildRunDetail(
     text: criterion.text,
     status: 'registered',
   }));
+  const tmuxLinks = lookup.tmuxLiveness?.(item.tmuxLinks) ?? [];
   const rootPath = run?.slotId ? lookup.slotRootPath?.(run.slotId) : undefined;
   return {
     ...(rootPath ? { rootPath } : {}),
+    ...(tmuxLinks.length ? { tmuxLinks } : {}),
     leases,
     executions,
     children: buildChildren(snapshot, record.key),
@@ -161,6 +171,40 @@ function buildRunDetail(
   };
 }
 
+/** Checklist and criteria of a chat's attached task. Verdicts are the recipe engine's, as read. */
+function buildChatTaskDetail(
+  read: SessionTaskRead | undefined,
+): Pick<WorkbenchEntityDetail, 'chatTask' | 'checklist' | 'acLedger'> {
+  if (!read?.task) return {};
+  const { source, attachedAt, signal, steps, criteria } = read.task;
+  return {
+    chatTask: { source, attachedAt, bound: read.bound },
+    checklist: {
+      completedSteps: steps.filter((step) => step.checked).length,
+      totalSteps: steps.length,
+      ...(signal ? { signal } : {}),
+      items: steps.map((step) => ({
+        id: `step-${step.step}`,
+        text: step.text,
+        checked: step.checked,
+      })),
+    },
+    ...(criteria.length
+      ? {
+          acLedger: {
+            proven: criteria.filter((criterion) => criterion.verdict === 'proven').length,
+            total: criteria.length,
+            items: criteria.map(({ id, text, verdict }) => ({
+              id,
+              text,
+              status: verdict ?? 'no verdict',
+            })),
+          },
+        }
+      : {}),
+  };
+}
+
 function buildNativeDetail(
   item: WorkbenchProjectedItem,
   snapshot: WorkbenchProjectionSnapshot,
@@ -191,7 +235,10 @@ function buildNativeDetail(
       ...(pr.role ? { role: pr.role } : {}),
     };
   });
+  const tmuxLinks = lookup.tmuxLiveness?.(item.tmuxLinks) ?? [];
   return {
+    ...(tmuxLinks.length ? { tmuxLinks } : {}),
+    ...buildChatTaskDetail(lookup.chatTask),
     ...(live?.cwd ? { rootPath: live.cwd } : {}),
     ...(workLinks ? { workLinks } : {}),
     leases: record.leases,

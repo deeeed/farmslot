@@ -1,0 +1,1 @@
+- Document the new session task, tmux link and workbench attention methods in the gateway API reference.

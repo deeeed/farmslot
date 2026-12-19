@@ -935,10 +935,10 @@ export class NativeSessionClient {
       this.call<NativeSessionWait[]>({ method: 'listWaits', owner }),
     );
   }
-  list(owner: string) {
+  list(owner: string, id?: string) {
     if (!existsSync(join(this.root, 'host.json')) && !existsSync(join(this.root, 'sessions')))
       return Promise.resolve([]);
-    return this.call<NativeSessionSummary[]>({ method: 'list', owner });
+    return this.call<NativeSessionSummary[]>({ method: 'list', owner, id });
   }
   read(owner: string, id: string, after?: number, limit?: number) {
     return this.call<NativeSessionReadResult>({ method: 'read', owner, id, after, limit });

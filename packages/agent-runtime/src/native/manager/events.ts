@@ -22,6 +22,7 @@ import { compactEventDiagnostics } from './diagnostics.js';
 import { eventCount, retainEvent } from './event-window.js';
 import { persistRecord } from './journal.js';
 import { hydrateRecord } from './journal-replay.js';
+import { stopSessionTaskWatch } from './session-task-watch.js';
 import {
   type ManagerState,
   markClosed,
@@ -160,6 +161,7 @@ function applySessionClosed(
   event: NativeEventInput,
   enriched: NativeSessionEvent,
 ): void {
+  stopSessionTaskWatch(record);
   const priorContextTooLarge = record.turnContextTooLarge;
   record.turnContextTooLarge = undefined;
   if (event.data?.processStopped === true) record.info.processStopped = true;

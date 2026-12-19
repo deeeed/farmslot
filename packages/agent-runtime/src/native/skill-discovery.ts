@@ -352,6 +352,17 @@ function readSkillFromDirectory(
   };
 }
 
+/** Every directory a skill counts as installed in for a chat at `cwd`. */
+export function installedSkillRoots(cwd: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  const home = env.HOME || env.USERPROFILE || homedir();
+  return [
+    ...[cwd, ...(home ? [home] : [])].flatMap((base) =>
+      DEFAULT_SKILL_ROOTS.map((root) => resolve(base, root)),
+    ),
+    bundledRoot(),
+  ];
+}
+
 /**
  * Scan workspace and user skill directories for `SKILL.md` definitions using mtime caches.
  * Workspace skills take precedence over user skills on name collisions.

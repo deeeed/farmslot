@@ -6,7 +6,8 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 
-import { PANE_FIELD_SEPARATOR, PANE_FORMAT, parseTmuxPaneList, readPaneSignals } from './tmux.js';
+import { readPaneSignals } from './tmux.js';
+import { PANE_FIELD_SEPARATOR, PANE_FORMAT, parseTmuxPaneList } from './tmux-pane-list.js';
 
 // Real tmux only on the test runner's private server (scripts/quality/run-tsx-tests.mjs):
 // no $TMUX, and plain `tmux` (from the code under test) resolving to that socket.
@@ -124,6 +125,21 @@ test('parseTmuxPaneList parses real tmux list-panes output with the production f
     assert.equal(panes[0].cwd, resolvedCwd);
     assert.equal(panes[0].command, 'bash');
     assert.equal(panes[0].target, panes[0].paneId);
+    assert.equal(panes[0].dead, false);
+
+    // A kept pane whose process ended is reported dead, from tmux's own flag.
+    const tmux = (...args: string[]) =>
+      execFileAsync('tmux', ['-S', tmuxSandbox!, ...args], { timeout: 2000 });
+    await tmux('set-option', '-t', session, 'remain-on-exit', 'on');
+    await tmux('respawn-pane', '-k', '-t', session, 'true');
+    const deadline = Date.now() + 2000;
+    let dead: boolean | undefined;
+    while (!dead && Date.now() < deadline) {
+      const listed = await tmux('list-panes', '-t', session, '-F', PANE_FORMAT);
+      dead = parseTmuxPaneList(listed.stdout)[0].dead;
+      if (!dead) await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.equal(dead, true);
   } finally {
     await execFileAsync('tmux', ['-S', tmuxSandbox!, 'kill-session', '-t', session], {
       timeout: 2000,

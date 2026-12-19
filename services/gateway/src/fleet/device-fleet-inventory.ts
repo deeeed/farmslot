@@ -16,7 +16,7 @@ import { type SlotDevice, slotDevices } from '../device-control/slot-devices.js'
 import { getCachedRunWithArchived, getRun } from '../runs/store.js';
 import { getRuntimeCapabilityRegistry } from '../runtime-capabilities/registry-handle.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../runtime-capabilities/store.js';
-import { resolveWorkbenchPrincipalScope } from '../workbench/service.js';
+import { resolveWorkbenchPrincipalScope } from '../workbench/principal-scope.js';
 
 import {
   buildFleetDevices,

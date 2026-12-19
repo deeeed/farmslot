@@ -276,8 +276,8 @@ export class NativeSessionManager {
     return listSessionWaits(this.state, owner);
   }
 
-  list(owner: string): NativeSessionSummary[] {
-    return listSessions(this.state, owner);
+  list(owner: string, id?: string): NativeSessionSummary[] {
+    return listSessions(this.state, owner, id);
   }
 
   read(owner: string, id: string, after = 0, limit = 200) {

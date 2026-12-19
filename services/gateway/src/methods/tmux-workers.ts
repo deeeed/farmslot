@@ -395,6 +395,18 @@ export function buildSessionCorrelation(
   return byMachine;
 }
 
+function paneRef(nodeId: string, pane: NodeTmuxPane): TmuxWorkerSummary['ref'] {
+  return {
+    nodeId,
+    session: pane.session,
+    window: pane.window,
+    ...(pane.windowName ? { windowName: pane.windowName } : {}),
+    pane: pane.pane,
+    ...(pane.paneId ? { paneId: pane.paneId } : {}),
+    target: pane.target,
+  };
+}
+
 export function tmuxWorkerFromNodePane(params: {
   nodeId: string;
   pane: NodeTmuxPane;
@@ -406,20 +418,13 @@ export function tmuxWorkerFromNodePane(params: {
   const linkedRunner = paneIsLocatedWorker(pane, correlation) ? correlation?.runner : undefined;
   const isWorkerPane = paneIsWorkerContext(pane, correlation);
   return {
-    ref: {
-      nodeId,
-      session: pane.session,
-      window: pane.window,
-      ...(pane.windowName ? { windowName: pane.windowName } : {}),
-      pane: pane.pane,
-      ...(pane.paneId ? { paneId: pane.paneId } : {}),
-      target: pane.target,
-    },
+    ref: paneRef(nodeId, pane),
     ...(pane.title ? { title: pane.title } : {}),
     ...(pane.cwd ? { cwd: pane.cwd } : {}),
     ...(pane.command ? { command: pane.command } : {}),
     ...(processRunnerIds.length > 0 ? { processRunnerIds } : {}),
     ...(pane.pid != null ? { pid: pane.pid } : {}),
+    ...(pane.dead !== undefined ? { dead: pane.dead } : {}),
     canEndSession:
       !correlation &&
       /^%\d+$/.test(pane.paneId ?? '') &&

@@ -1,8 +1,11 @@
 // ADR-080 Part A: Native-chat, Lead, Co-Pilot, and tmux terminal projection helpers.
 import {
   nativeSessionPrKey,
+  type NativeSessionTaskProgress,
   nativeSessionTicketKey,
+  type SessionTmuxLink,
   type TmuxWorkerSummary,
+  visibleSessionTmuxLinks,
   WORKBENCH_ROW_PR_PREVIEW_MAX,
   type WorkbenchAttention,
   type WorkbenchExecutionRef,
@@ -70,14 +73,14 @@ function buildNativeAttention(
   return {
     reason: 'pending-request',
     since: live.pendingRequestSince ?? linkRecord?.updatedAt ?? new Date(0).toISOString(),
-    ...(scope.callerAuthorized && live.generation
+    ...(scope.callerAuthorized && live.generation && live.pendingRequestId
       ? {
           action: {
             kind: 'native-request',
             executionNodeId,
             sessionId,
             generation: live.generation,
-            requestId: 'pending',
+            requestId: live.pendingRequestId,
           },
         }
       : {}),
@@ -203,6 +206,14 @@ function resolveNativeParentKey(
   return `native:${hierarchy.parentExecutionNodeId ?? 'local'}/${hierarchy.parentSessionId}`;
 }
 
+/** The chat's checklist progress; which generation has it is a detail of the inspector. */
+function taskLayer({
+  boundGeneration: _boundGeneration,
+  ...progress
+}: NativeSessionTaskProgress): WorkbenchRecord['layers']['task'] {
+  return progress;
+}
+
 export function buildNativeItem(
   linkRecord: SessionLinksRecord | undefined,
   live: WorkbenchProjectionInputs['liveNativeSessions'][number] | undefined,
@@ -211,6 +222,7 @@ export function buildNativeItem(
   prCiByKey: ReadonlyMap<string, WorkbenchPrPreview['ci']>,
   workGraphInfo: { workGraphId: string; afkEnvelopeId?: string } | undefined,
   scope: WorkbenchPrincipalScope,
+  autoTmuxLinks: readonly SessionTmuxLink[] = [],
 ): WorkbenchProjectedItem {
   const executionNodeId = live?.executionNodeId ?? linkRecord?.executionNodeId ?? 'local';
   const sessionId = live?.id ?? linkRecord!.sessionId;
@@ -231,6 +243,8 @@ export function buildNativeItem(
       ? 'lead'
       : 'native-chat';
   const workspace = buildNativeWorkspace(workLinks);
+  const tmuxLinks = foreign ? [] : visibleSessionTmuxLinks(linkRecord ?? {}, autoTmuxLinks);
+  const task = linkRecord?.task;
 
   const rawRecord: WorkbenchRecord = {
     key,
@@ -242,17 +256,18 @@ export function buildNativeItem(
     executionCount: current ? 1 : 0,
     ...(parentKey ? { parentKey } : {}),
     links: buildNativeLinksSummary(prs, workLinks),
-    tmuxLinkCount: 0,
+    tmuxLinkCount: tmuxLinks.length,
     ...(workspace ? { workspace } : {}),
     attention: { ...(directAttention ? { direct: directAttention } : {}), descendantCount: 0 },
     leases: [],
     leasesOverflow: false,
-    layers: { passive: { failingChecks } },
+    layers: { passive: { failingChecks }, ...(task ? { task: taskLayer(task) } : {}) },
     updatedAt: linkRecord?.updatedAt ?? live?.pendingRequestSince ?? new Date(0).toISOString(),
     revision,
   };
 
   return {
+    tmuxLinks,
     record: foreign ? redactForeignWorkbenchRecord(rawRecord) : rawRecord,
     ...(ownerPrincipalId ? { ownerPrincipalId } : {}),
     searchMeta: buildNativeSearchMeta(
@@ -313,6 +328,7 @@ export function buildTerminalItem(
     revision,
   };
   return {
+    tmuxLinks: [],
     record,
     searchMeta: {
       branch: worker.branch,

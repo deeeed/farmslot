@@ -170,7 +170,7 @@ export interface SharedFixture {
 
 const METRO: Record<string, number> = { 'slot-a': 8081, 'slot-b': 8082, 'slot-c': 8083 };
 
-export async function sharedFixture(t: TestContext): Promise<SharedFixture> {
+export async function sharedFixture(t: Pick<TestContext, 'after'>): Promise<SharedFixture> {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'shared-device-windows-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const storePath = path.join(directory, 'leases.json');

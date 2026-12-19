@@ -1,7 +1,10 @@
 // ADR-080 Part A: Unified `#sessions` workbench entity contracts, row projection, and view fields.
+import type { NativeSessionCapabilities, NativeSessionEvent } from '../rpc/native-session.js';
 import { isNativeSessionId, type NativeSessionWorkLinks } from '../rpc/native-session-links.js';
+import type { SessionTmuxLinkView } from '../rpc/native-session-tmux-links.js';
 import { viewChoiceField, viewTextField } from '../surfaces/view-state.js';
 
+import type { DecisionAction } from './runs/decisions.js';
 import type { RunStatus } from './runs/status.js';
 import type { RuntimeCapabilityClaimScope } from './runtime-capabilities.js';
 
@@ -92,6 +95,26 @@ export interface WorkbenchAttention {
   since: string;
   action?: WorkbenchAttentionAction;
 }
+
+/** What the operator decides on, read live with the entity. Never on a list row. */
+export type WorkbenchAttentionDetail =
+  | {
+      kind: 'native-request';
+      /** The request as its host recorded it, with the proposed tool action. */
+      event: NativeSessionEvent;
+      capabilities: Pick<NativeSessionCapabilities, 'approvals' | 'questions'>;
+    }
+  | {
+      kind: 'run-decision';
+      title: string;
+      description: string;
+      /**
+       * Empty when the decision carries material the operator has to review (a PR package, review
+       * findings, evidence): those are answered on the run page, which shows and binds it.
+       */
+      actions: DecisionAction[];
+    }
+  | { kind: 'quarantine'; device: string; reason: string };
 
 export interface WorkbenchPrPreview {
   repo: string;
@@ -233,6 +256,11 @@ export interface WorkbenchEntityDetail {
     signal?: string;
     items: WorkbenchChecklistItem[];
   };
+  /** The chat's attached task: `bound` once a runner process has its directory (ADR-080 A4.1). */
+  chatTask?: { source: string; attachedAt: string; bound: boolean };
+  /** Linked panes with their liveness. Metadata only; a link never grants input (ADR-057). */
+  tmuxLinks?: SessionTmuxLinkView[];
+  attention?: WorkbenchAttentionDetail;
   acLedger?: {
     proven: number;
     total: number;

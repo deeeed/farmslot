@@ -60,6 +60,8 @@ function upstreamMethodForKey(
 }
 
 function methodForResourceKey(key: ResourceKey): string | undefined {
+  // A chat's task progress is only in the workbench; a run's has its own read.
+  if (key.family === 'progress' && 'sessionId' in key) return Methods.WORKBENCH_LIST;
   const simple = SIMPLE_RESOURCE_KEY_METHODS[key.family];
   if (simple) return simple;
   if (key.family === 'upstream') return upstreamMethodForKey(key);

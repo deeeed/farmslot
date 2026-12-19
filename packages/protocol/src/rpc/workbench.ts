@@ -1,6 +1,7 @@
 // ADR-080 Part A: RPC contracts and query validation for `workbench.list`, `workbench.get`,
 // and `runtime.capability.claims`.
 import {
+  isWorkbenchRowKey,
   parseWorkbenchRowKey,
   RUNTIME_CAPABILITY_CLAIM_WAITERS_DEFAULT,
   RUNTIME_CAPABILITY_CLAIM_WAITERS_MAX,
@@ -10,6 +11,7 @@ import {
   WORKBENCH_FACETS,
   WORKBENCH_LIST_LIMIT_DEFAULT,
   WORKBENCH_LIST_LIMIT_MAX,
+  type WorkbenchAttentionAction,
   type WorkbenchEntityDetail,
   type WorkbenchEntityKind,
   type WorkbenchEntityRef,
@@ -58,6 +60,22 @@ export interface WorkbenchGetParams {
 export interface WorkbenchGetResult {
   record: WorkbenchRecord;
   detail: WorkbenchEntityDetail;
+}
+
+/** Exactly one answer, of the kind the action takes. A quarantine action takes none. */
+export interface WorkbenchAttentionResolveParams {
+  key: WorkbenchRowKey;
+  /** The action as the client read it; refused when the target no longer offers the same one. */
+  action: WorkbenchAttentionAction;
+  decision?: 'approve' | 'deny';
+  answers?: Record<string, string[]>;
+  actionId?: string;
+}
+
+export interface WorkbenchAttentionResolveResult {
+  /** False when the target was reached and stays blocked, with the `reason`. */
+  resolved: boolean;
+  reason?: string;
 }
 
 export interface RuntimeCapabilityClaimsParams {
@@ -358,4 +376,81 @@ export function normalizeRuntimeCapabilityClaimsParams(
       waitersPerClaim,
     },
   };
+}
+
+const ACTION_FIELDS: Record<
+  WorkbenchAttentionAction['kind'],
+  Record<string, 'string' | 'number'>
+> = {
+  'native-request': {
+    executionNodeId: 'string',
+    sessionId: 'string',
+    generation: 'string',
+    requestId: 'string',
+  },
+  'run-gate': { runId: 'string', gateId: 'string' },
+  decision: { decisionId: 'string' },
+  quarantine: { claimId: 'string', handoffId: 'string', epoch: 'number' },
+};
+
+function isAttentionAction(value: unknown): value is WorkbenchAttentionAction {
+  if (!value || typeof value !== 'object') return false;
+  const action: Record<string, unknown> = { ...value };
+  if (typeof action.kind !== 'string' || !Object.hasOwn(ACTION_FIELDS, action.kind)) return false;
+  const fields = ACTION_FIELDS[action.kind as WorkbenchAttentionAction['kind']];
+  return (
+    Object.keys(action).length === Object.keys(fields).length + 1 &&
+    Object.entries(fields).every(
+      ([name, type]) => typeof action[name] === type && action[name] !== '',
+    )
+  );
+}
+
+/** True when both name the same target at the same generation, request, gate or epoch. */
+export function sameWorkbenchAttentionAction(
+  a: WorkbenchAttentionAction | undefined,
+  b: WorkbenchAttentionAction | undefined,
+): boolean {
+  if (!a || !b || a.kind !== b.kind) return false;
+  const left: Record<string, unknown> = { ...a };
+  const right: Record<string, unknown> = { ...b };
+  return Object.keys(ACTION_FIELDS[a.kind]).every((name) => left[name] === right[name]);
+}
+
+export function normalizeWorkbenchAttentionResolve(
+  value: unknown,
+): Result<WorkbenchAttentionResolveParams> {
+  const input: Record<string, unknown> = value && typeof value === 'object' ? { ...value } : {};
+  const { key, action, decision, answers, actionId } = input;
+  const known = ['key', 'action', 'decision', 'answers', 'actionId'];
+  const unknown = Object.keys(input).find((name) => !known.includes(name));
+  if (unknown) return { ok: false, error: `Unknown parameter ${unknown}` };
+  if (!isWorkbenchRowKey(key)) return { ok: false, error: 'key must be a workbench row key' };
+  if (!isAttentionAction(action)) return { ok: false, error: 'action is not an attention action' };
+  const answered = [decision, answers, actionId].filter((answer) => answer !== undefined).length;
+  if (action.kind === 'quarantine')
+    return answered
+      ? { ok: false, error: 'a quarantine action takes no answer' }
+      : { ok: true, value: { key, action } };
+  if (answered !== 1) return { ok: false, error: 'give exactly one answer' };
+  if (action.kind !== 'native-request')
+    return typeof actionId === 'string' && actionId
+      ? { ok: true, value: { key, action, actionId } }
+      : { ok: false, error: 'a run decision takes an actionId' };
+  if (decision === 'approve' || decision === 'deny')
+    return { ok: true, value: { key, action, decision } };
+  if (!isAnswers(answers))
+    return { ok: false, error: 'a native request takes approve, deny or answers' };
+  return { ok: true, value: { key, action, answers } };
+}
+
+function isAnswers(value: unknown): value is Record<string, string[]> {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.values(value).every(
+      (entry) => Array.isArray(entry) && entry.every((answer) => typeof answer === 'string'),
+    )
+  );
 }

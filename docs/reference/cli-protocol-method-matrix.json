@@ -74,10 +74,7 @@
       "command": "farmslot logout",
       "note": "Confirmed logout revokes the selected CLI device. Device settings or rpc can revoke another owned session."
     },
-    "backlog.archive": {
-      "surface": "typed-command",
-      "command": "farmslot backlog archive"
-    },
+    "backlog.archive": { "surface": "typed-command", "command": "farmslot backlog archive" },
     "backlog.autoDispatchTick": {
       "surface": "typed-command",
       "command": "farmslot backlog",
@@ -727,6 +724,8 @@
       "command": "farmslot chat read <target>",
       "note": "Read structured recent turns, tool calls, and pending requests."
     },
+    "native.session.task.attach": { "surface": "rpc-only", "note": "Attach a checklist." },
+    "native.session.tmuxLinks.update": { "surface": "rpc-only", "note": "Edit linked panes." },
     "native.session.links.update": { "surface": "rpc-only", "note": "Edit owned session links." },
     "native.session.search": { "surface": "typed-command", "command": "farmslot chat search" },
     "native.session.watch.list": { "surface": "typed-command", "command": "farmslot chat watches" },
@@ -1752,6 +1751,7 @@
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
     },
+    "workbench.attention.resolve": { "surface": "rpc-only", "note": "Answer a waiting row." },
     "workbench.get": { "surface": "rpc-only", "note": "Workbench entity detail (ADR-080)." },
     "workbench.list": { "surface": "rpc-only", "note": "Workbench list projection (ADR-080)." },
     "worker.session.history.get": {

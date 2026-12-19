@@ -1,0 +1,1 @@
+- Add `prove-sessions-workbench.mjs`, a browser proof of the `#sessions` workbench's checklist, linked-pane and attention controls on a private gateway.

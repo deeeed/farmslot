@@ -326,6 +326,8 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `native.session.setApprovalMode`   | rpc-only      |                                                |     | Change an idle standalone session tool policy through farmslot rpc native.session.setApprovalMode.       |
 | `native.session.rename`            | typed-command | `farmslot chat rename <target> <name>`         |     | Assign or clear a friendly single-line alias on a standalone native session.                             |
 | `native.session.links.update`      | rpc-only      |                                                |     | Edit owned session links.                                                                                |
+| `native.session.task.attach`       | rpc-only      |                                                |     | Attach a checklist.                                                                                      |
+| `native.session.tmuxLinks.update`  | rpc-only      |                                                |     | Edit linked panes.                                                                                       |
 | `native.session.list`              | typed-command | `farmslot chat list`                           | yes | List active native sessions across execution nodes.                                                      |
 | `native.session.search`            | typed-command | `farmslot chat search`                         |     |                                                                                                          |
 | `native.session.watch.list`        | typed-command | `farmslot chat watches`                        |     |                                                                                                          |
@@ -710,10 +712,11 @@ CI fails when a registry method is missing from the matrix or this file is stale
 
 ## workbench.\*
 
-| Method           | Surface  | CLI command | TUI | Note                                 |
-| ---------------- | -------- | ----------- | --- | ------------------------------------ |
-| `workbench.list` | rpc-only |             |     | Workbench list projection (ADR-080). |
-| `workbench.get`  | rpc-only |             |     | Workbench entity detail (ADR-080).   |
+| Method                        | Surface  | CLI command | TUI | Note                                 |
+| ----------------------------- | -------- | ----------- | --- | ------------------------------------ |
+| `workbench.list`              | rpc-only |             |     | Workbench list projection (ADR-080). |
+| `workbench.get`               | rpc-only |             |     | Workbench entity detail (ADR-080).   |
+| `workbench.attention.resolve` | rpc-only |             |     | Answer a waiting row.                |
 
 ## worker.\*
 

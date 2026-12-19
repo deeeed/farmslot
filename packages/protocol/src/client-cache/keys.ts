@@ -14,6 +14,8 @@ export type ResourceKey =
   | { family: 'review'; runId: string; reviewId?: string }
   | { family: 'artifacts'; runId: string; invocationId?: string }
   | { family: 'progress'; runId: string; contextId?: string }
+  /** Task progress of a native chat, which has no run (ADR-080 A5.4). */
+  | { family: 'progress'; nodeId: string; sessionId: string }
   | { family: 'capabilities'; nodeId?: string; slotId?: string }
   | { family: 'capability'; capabilityId: string }
   | { family: 'capability-claims'; machine?: string }

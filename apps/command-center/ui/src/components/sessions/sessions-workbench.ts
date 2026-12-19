@@ -358,6 +358,12 @@ export class SessionsWorkbench extends LitElement {
     }
   }
 
+  /** After an answer or an edit made here: the row and its detail show what the target says now. */
+  private readonly _reread = (): void => {
+    void this.detailQuery.retry();
+    void this.listQuery.retry();
+  };
+
   override render() {
     const allRows = this._allRows();
     const allClaims = this._allClaims();
@@ -366,7 +372,11 @@ export class SessionsWorkbench extends LitElement {
         ? this._detailRecord
         : (allRows.find((row) => row.key === this._selectedKey) ?? null);
 
-    return html`<div class="wb-shell" data-testid="sessions-workbench">
+    return html`<div
+      class="wb-shell"
+      data-testid="sessions-workbench"
+      @workbench-changed=${this._reread}
+    >
       ${renderWorkbenchRail(
         {
           rows: allRows,
@@ -411,6 +421,7 @@ export class SessionsWorkbench extends LitElement {
         detail: this._detailRecord?.key === this._selectedKey ? this._detail : null,
         activePane: this._activePane,
         loading: this._detailLoading,
+        actable: this.detailQuery.actable,
         error: this._detailError,
         onSelectPane: (pane) => {
           this._activePane = pane;

@@ -9,10 +9,26 @@ import type {
 interface NativeSessionRequestContext {
   event: NativeSessionEvent;
   disabled: boolean;
-  session?: NativeSessionInfo;
+  session?: { capabilities: Pick<NativeSessionInfo['capabilities'], 'approvals' | 'questions'> };
   connected: boolean;
   answer(form: HTMLFormElement): void;
   respond(response: NativeSessionResponse): void;
+}
+
+/** One answer list per question, or undefined while a question has none. */
+export function readQuestionAnswers(
+  event: NativeSessionEvent,
+  form: HTMLFormElement,
+): Record<string, string[]> | undefined {
+  const data = new FormData(form);
+  const answers: Record<string, string[]> = {};
+  for (const question of event.request?.questions ?? []) {
+    const values = data.getAll(question.id).map(String).filter(Boolean);
+    const free = String(data.get(`free:${question.id}`) ?? '').trim();
+    answers[question.id] = free ? [free] : values;
+    if (!answers[question.id].length) return undefined;
+  }
+  return answers;
 }
 
 export function renderNativeSessionRequest(ctx: NativeSessionRequestContext) {

@@ -1,0 +1,1 @@
+- Show attached checklists, linked tmux panes and quarantined devices on workbench rows, and answer approvals, simple run decisions and device cleanups from there. An answer is refused when the request, gate, session generation or device hand-over changed since it was shown.

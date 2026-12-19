@@ -18,11 +18,15 @@ import { runHostTool, runUiTool, sendDeviceInput } from '../../device-control/in
 import { releaseDevice, takeOverDevice } from '../../device-control/takeover.js';
 import { deviceInventoryFleet } from '../../fleet/device-fleet-inventory.js';
 import { runtimeCapabilityRetryClean } from '../../methods/shared-device-admin.js';
-import type { PrincipalGenerationLookup } from '../../runtime-capabilities/shared-devices/authority.js';
 import type { GatewayAuthRuntime } from '../../security/auth.js';
 import { authorizeGatewayMethod } from '../../security/authorization.js';
 
-import { type DomainRouteContext, type DomainRouteTable, routePrincipal } from './types.js';
+import {
+  type DomainRouteContext,
+  type DomainRouteTable,
+  generationLookup,
+  routePrincipal,
+} from './types.js';
 
 const watchedCredentialStores = new WeakSet<GatewayAuthRuntime>();
 
@@ -31,16 +35,6 @@ function watchCredentials(runtime: GatewayAuthRuntime): void {
   if (watchedCredentialStores.has(runtime)) return;
   watchedCredentialStores.add(runtime);
   runtime.store.onChange(() => endRevokedControl());
-}
-
-function generationLookup(runtime: GatewayAuthRuntime): PrincipalGenerationLookup {
-  return (principalId) => {
-    const stored = runtime.store.findPrincipal(principalId);
-    if (stored) return stored.generation ?? 0;
-    // Solo mode has no stored identities, only the local admin.
-    const solo = runtime.resolver.resolvePrincipalId(principalId);
-    return solo.ok ? (solo.principal.generation ?? 0) : null;
-  };
 }
 
 function controlCaller(ctx: DomainRouteContext): ControlCaller {

@@ -207,7 +207,8 @@ export type HostRequest =
       requestId: string;
       response: NativeSessionResponse;
     }
-  | { method: 'list' | 'listWaits'; owner: string }
+  | { method: 'listWaits'; owner: string }
+  | { method: 'list'; owner: string; id?: string } // `id`: only that row; older hosts send all
   | { method: 'archiveSessions'; owner: string; ids: string[] }
   | {
       method: 'commandStatus';
@@ -321,7 +322,8 @@ export function decodeRequest(value: unknown): HostRequest {
   const p = object(value);
   const owner = string(p, 'owner');
   const method = p.method;
-  if (method === 'list' || method === 'listWaits') return { method, owner };
+  if (method === 'listWaits') return { method, owner };
+  if (method === 'list') return { method, owner, id: p.id === undefined ? p.id : string(p, 'id') };
   if (method === 'archiveSessions') return { method, owner, ids: decodeArchiveIds(p.ids) };
   if (method === 'continueWorker') {
     const requester = parseNativeSessionRequester(p.requester);

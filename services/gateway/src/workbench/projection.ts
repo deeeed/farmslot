@@ -3,9 +3,10 @@
 import type { PRMonitor, WorkbenchPrPreview, WorkbenchRowKey } from '@farmslot/protocol';
 
 import type { SessionLinksRecord } from '../native-control/session-links-store.js';
+import { autoTmuxLinksByChat } from '../native-control/session-tmux-links.js';
 
 import { buildNativeItem, buildTerminalItem } from './projection-native.js';
-import { buildRunItem, indexLeasesByRun } from './projection-runs.js';
+import { buildRunItem, indexLeasesByRun, quarantineAttentionByRun } from './projection-runs.js';
 import type {
   WorkbenchProjectedItem,
   WorkbenchProjectionInputs,
@@ -96,19 +97,19 @@ export function buildWorkbenchProjection(
 ): WorkbenchProjectionSnapshot {
   const prCiByKey = buildPrCiIndex(inputs.prMonitors);
   const leasesByRunId = indexLeasesByRun(inputs.capabilitySnapshot.leases);
-  const slotMachines = new Map(inputs.slots.map((slot) => [slot.slot, slot.machine]));
+  const slots = new Map(inputs.slots.map((slot) => [slot.slot, slot]));
+  const runIndexes = {
+    leasesByRunId,
+    prCiByKey,
+    slots,
+    quarantineByRunId: quarantineAttentionByRun(inputs.capabilitySnapshot, inputs.scope),
+  };
+  const autoTmuxLinks = autoTmuxLinksByChat(inputs.runs, slots, inputs.scope);
   const items: WorkbenchProjectedItem[] = [];
   const byKey = new Map<WorkbenchRowKey, WorkbenchProjectedItem>();
 
   for (const run of inputs.runs) {
-    const item = buildRunItem(
-      run,
-      inputs.revision,
-      leasesByRunId,
-      prCiByKey,
-      slotMachines,
-      inputs.scope,
-    );
+    const item = buildRunItem(run, inputs.revision, runIndexes, inputs.scope);
     items.push(item);
     byKey.set(item.record.key, item);
   }
@@ -171,12 +172,13 @@ export function buildWorkbenchProjection(
       prCiByKey,
       inputs.workGraphBySessionKey?.get(sessionKey),
       inputs.scope,
+      autoTmuxLinks.get(sessionKey),
     );
     items.push(item);
     byKey.set(item.record.key, item);
   }
 
-  for (const worker of inputs.tmuxWorkers) {
+  for (const worker of inputs.tmux.workers) {
     if (worker.linkedRunId) continue;
     const item = buildTerminalItem(worker, inputs.revision);
     if (!byKey.has(item.record.key)) {

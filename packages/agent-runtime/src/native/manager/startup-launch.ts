@@ -19,12 +19,14 @@ import {
   extractErrorStringArray,
 } from '../commands.js';
 import type { ProcessIdentity } from '../process-tree.js';
+import { bindSessionTask, SESSION_TASK_DIR_ENV } from '../session-task-dir.js';
 import type { NativeWorkerLaunch } from '../worker-launch.js';
 
 import { snapshotSession } from './conversation-view.js';
 import { appendSessionEvent } from './events.js';
 import { scheduleQueuedInput } from './input-queue.js';
 import { persistRecord } from './journal.js';
+import { stopSessionTaskWatch, watchSessionTask } from './session-task-watch.js';
 import type { NativeRunnerTransport, resolveFilesystemProtection } from './startup-validation.js';
 import { type ManagerState, markFailed, type SessionRecord } from './types.js';
 
@@ -130,6 +132,7 @@ async function handleStartupError(options: {
     error,
   } = options;
   const info = record.info;
+  stopSessionTaskWatch(record);
   const errorStdoutLines = extractErrorStringArray(error, 'stdoutLines');
   const errorStderrTail = extractErrorStringArray(error, 'stderrTail');
   const terminalDiagnostic = formatTerminalDiagnostics(
@@ -190,6 +193,22 @@ async function handleStartupError(options: {
   throw finalError;
 }
 
+/** A run worker keeps the task its launcher gave it; a chat gets only its own attached one. */
+function launchEnvironment(
+  state: ManagerState,
+  environment: NodeJS.ProcessEnv,
+  record: SessionRecord,
+  worker: boolean,
+): NodeJS.ProcessEnv {
+  const { info } = record;
+  const identified = nativeSessionIdentityEnvironment(environment, state.executionNodeId, info.id);
+  if (worker) return identified;
+  const bound = bindSessionTask(identified, info);
+  const taskDir = bound[SESSION_TASK_DIR_ENV];
+  if (taskDir) watchSessionTask(state, record, taskDir);
+  return bound;
+}
+
 export async function launchAdapter(options: {
   state: ManagerState;
   record: SessionRecord;
@@ -248,7 +267,7 @@ export async function launchAdapter(options: {
             persistRecord(state, record);
         },
         executable: resolved.executable,
-        env: nativeSessionIdentityEnvironment(runnerEnvironment, state.executionNodeId, info.id),
+        env: launchEnvironment(state, runnerEnvironment, record, !!workerLaunch),
         processSandbox: hostProtection?.sandbox,
         ...(workerLaunch
           ? {
