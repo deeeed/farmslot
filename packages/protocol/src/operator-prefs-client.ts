@@ -74,15 +74,15 @@ export class OperatorPrefsClient {
         ([key]) => !stored.configured.some((configured) => configured === key),
       ),
     );
-    if (Object.keys(preferences).length === 0) return this.host.store(stored.preferences);
+    if (Object.keys(preferences).length === 0) return this.show(stored);
     const merged = this.accept(await connection.set({ preferences, onlyIfUnset: true }));
-    if (merged) this.host.store(merged.preferences);
+    if (merged) this.show(merged);
   }
 
   /** An `operator.prefs.updated` event. */
   receive(payload: unknown): void {
     const record = this.accept(payload);
-    if (record) this.host.store(record.preferences);
+    if (record) this.show(record);
   }
 
   async save(preferences: Partial<OperatorUiPreferences>): Promise<void> {
@@ -90,7 +90,7 @@ export class OperatorPrefsClient {
     if (!connection) throw new Error('Connect to the gateway to change this setting.');
     const record = this.accept(await connection.set({ preferences }));
     if (!record) throw new Error('The signed-in account changed. Check the setting and try again.');
-    this.host.store(record.preferences);
+    this.show(record);
   }
 
   cardState(cardKey: string, change: OperatorPrefChange): ClientSettingState {
@@ -112,6 +112,12 @@ export class OperatorPrefsClient {
     if (!previous) throw new Error('This change can no longer be undone here.');
     await this.save(operatorPrefUpdate(previous));
     this.undoByCard.delete(cardKey);
+  }
+
+  /** A record from the gateway also ends an earlier sync failure. */
+  private show(record: OperatorPrefsRecord): void {
+    this.syncError = '';
+    this.host.store(record.preferences);
   }
 
   private undoFor(cardKey: string): OperatorPrefChange | undefined {

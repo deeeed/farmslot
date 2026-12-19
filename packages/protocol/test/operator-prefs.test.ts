@@ -156,6 +156,23 @@ test('hydrating hands over device choices once and never replaces a saved one', 
   assert.deepEqual(remote.calls, ['get', 'set', 'get']);
 });
 
+test('a failed sync is reported until the gateway answers again', async () => {
+  const remote = gateway();
+  let offline = true;
+  const device = client(() => ({
+    ...remote.connection,
+    get: async () => {
+      if (offline) throw new Error('gateway restarting');
+      return remote.connection.get();
+    },
+  }));
+  await device.prefs.sync();
+  assert.equal(device.prefs.syncError, 'gateway restarting');
+  offline = false;
+  await device.prefs.save({ 'chat.composer.delivery': 'steer' });
+  assert.equal(device.prefs.syncError, '');
+});
+
 test('records of another identity or generation are ignored', async () => {
   const remote = gateway('ada', 1);
   const device = client(() => remote.connection);
