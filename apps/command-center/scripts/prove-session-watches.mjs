@@ -5,7 +5,16 @@
 // serves the Command Center UI for the browser proof; Ctrl-C tears everything down.
 import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -417,6 +426,9 @@ try {
 } finally {
   client?.close?.();
   await stopGateway();
+  // Keep the native host log for diagnosis before the fixture directory is removed.
+  const hostLog = path.join(fixture.root, 'host.log');
+  if (existsSync(hostLog)) copyFileSync(hostLog, path.join(temporary, 'host.log'));
   // The fixture runner runs from its own directory, outside the native state root the stack stop scans.
   spawnSync('pkill', ['-f', fixture.cwd]);
   await stopNativeStack(fixture);
