@@ -1,0 +1,1 @@
+- Add the shareable `nativeDrop` view parameter: the drop previewed beside a native Chat session.

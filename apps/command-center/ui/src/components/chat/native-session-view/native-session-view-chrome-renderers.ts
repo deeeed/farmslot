@@ -208,6 +208,9 @@ export function renderWorkspacePane(host: NativeSessionViewState, session: Nativ
       expandable
       .expanded=${host.workspaceExpanded}
       @workspace-expand-toggle=${workspaceExpandListener(host)}
+      @workspace-close=${() => {
+        host.workspace = false;
+      }}
       .sessionId=${session.id}
       .executionNodeId=${session.executionNodeId}
       .sessionCwd=${session.cwd}

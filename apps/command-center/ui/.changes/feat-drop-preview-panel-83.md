@@ -1,0 +1,2 @@
+- Drop links in Chat open in a panel beside the conversation, with `Open full page`, `Copy link`, `Open in new tab` and `Close`. Cmd/Ctrl-click still opens a new browser tab. The page address keeps the open drop, so Back and copied links bring it back.
+- `#drops` has a `Back` button that returns to the previous view, even after you followed links inside a drop.

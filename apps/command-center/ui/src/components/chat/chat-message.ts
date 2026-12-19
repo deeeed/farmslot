@@ -9,8 +9,9 @@ import './mermaid-diagram.js';
 import { gateway } from '../../gateway-client.js';
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { highlightGeneration, onHighlighterReady } from '../../utils/code-highlight.js';
-import { chatDropHash, chatPathTargetsKey, renderChatMarkdown } from '../../utils/markdown.js';
-import { navigateHash } from '../../utils/url-state.js';
+import { chatPathTargetsKey, renderChatMarkdown } from '../../utils/markdown.js';
+
+import { openChatDropLink } from './chat-drop-link.js';
 
 /** Asks the chat view to open a workspace file a message names (a file chip was clicked). */
 export interface ChatOpenFileDetail {
@@ -336,12 +337,7 @@ export class ChatMessageElement extends LitElement {
       return;
     }
     const href = target?.closest('a')?.getAttribute('href');
-    const drop = href && chatDropHash(href, gateway.gatewayUrl);
-    if (drop) {
-      event.preventDefault();
-      navigateHash(drop);
-      return;
-    }
+    if (href && openChatDropLink(event, this, href, gateway.gatewayUrl)) return;
     const chip = target?.closest<HTMLAnchorElement>('a[data-file-path]');
     if (!chip) return;
     event.preventDefault();

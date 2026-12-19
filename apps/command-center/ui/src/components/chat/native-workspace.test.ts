@@ -12,6 +12,7 @@ mock.module('../diff-viewer/pierre-views.js', { namedExports: {} });
 mock.module('../../gateway-client.js', { namedExports: { gateway: {} } });
 
 const { NativeWorkspace } = await import('./native-workspace.js');
+const { WorkspaceDropState } = await import('./native-workspace/workspace-drop-state.js');
 const { getLoadedCsvPreviewRenderer } = await import('./native-workspace/workspace-csv-loader.js');
 
 /** The private state and methods the tests drive. */
@@ -47,8 +48,12 @@ const testDiff: NativeWorkspaceDiffResult = { path: testPath, diff: '+SECRET-TES
 
 // Built from the prototype so no DOM or render cycle is needed; reactive setters stay inert.
 function makeWorkspace(request: Workspace['api']['request']): Workspace {
-  const view = Object.create(NativeWorkspace.prototype) as Workspace;
-  Object.assign(view, { requestUpdate: () => undefined });
+  const element = Object.create(NativeWorkspace.prototype);
+  const view = element as Workspace;
+  Object.assign(view, {
+    requestUpdate: () => undefined,
+    drop: new WorkspaceDropState(element),
+  });
   Object.assign(view, {
     sessionId: 'session-1',
     executionNodeId: 'local',

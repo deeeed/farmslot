@@ -46,6 +46,7 @@ import type {
   ChangesViewMode,
 } from './native-workspace/workspace-changes-nav.js';
 import { loadCsvPreviewRenderer } from './native-workspace/workspace-csv-loader.js';
+import { WorkspaceDropState } from './native-workspace/workspace-drop-state.js';
 import {
   computeEditorTargetMeta,
   createWorkspaceBindings,
@@ -161,6 +162,7 @@ export class NativeWorkspace extends LitElement {
   readonly testFilter = new DiffTestFilterController(this, {
     onChange: () => this.leaveHiddenFile(),
   });
+  readonly drop = new WorkspaceDropState(this);
   private readonly displayChoices = new ViewStateBindings(
     this,
     createWorkspaceBindings({
@@ -192,7 +194,7 @@ export class NativeWorkspace extends LitElement {
       setDiffLayout: (v) => (this.diffLayout = v),
       getStatusFilter: () => this.statusFilter,
       setStatusFilter: (v) => (this.statusFilter = v),
-    }),
+    }).concat(this.drop.binding),
     () => {
       if (!this.disableUrlSync && this.hasUpdated && this.sessionId) void this.refresh();
     },
@@ -341,16 +343,22 @@ export class NativeWorkspace extends LitElement {
     const revision = this.revision;
     await refreshing;
     if (external && io.currentScope() === io.scopeKey && io.isCurrentRevision(revision)) {
-      await this.openExternalPath(selected, line);
+      await openExternalWorkspacePath(this.ioContext(), selected, line);
     }
   }
 
   async openPath(path: string, line = 0) {
+    this.drop.clear();
     return openWorkspacePath(this.ioContext(), path, line);
   }
 
   async openExternalPath(path: string, line = 0) {
+    this.drop.clear();
     return openExternalWorkspacePath(this.ioContext(), path, line);
+  }
+
+  openDrop(key: string, opensDrawer = false) {
+    return this.drop.open(key, opensDrawer);
   }
 
   private openFile(
@@ -615,7 +623,7 @@ export class NativeWorkspace extends LitElement {
   }
 
   render() {
-    return renderWorkspaceHost(this, {
+    const workspace = renderWorkspaceHost(this, {
       cache: this.cache,
       mediaState: this.getMediaState(),
       mediaTarget: this.mediaTarget(),
@@ -650,6 +658,7 @@ export class NativeWorkspace extends LitElement {
       handleResizeKeyDown: (event) => this.handleResizeKeyDown(event),
       renderDiff: (diff) => this.renderDiff(diff),
     });
+    return this.drop.renderOver(workspace);
   }
 }
 
