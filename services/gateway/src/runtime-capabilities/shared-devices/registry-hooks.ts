@@ -56,8 +56,11 @@ export interface SharedDeviceHookContext {
   timestamp(): string;
   persist(snapshot: RuntimeCapabilityStoreSnapshot): Promise<void>;
   windowId(): string;
-  /** A controlled install owns this device now, outside the registry lock. */
-  isDeviceLocked(physicalId: string): boolean;
+  /**
+   * A controlled install is working on this device, outside the registry lock. False while it only
+   * waits its turn: whoever holds the registry lock then still finishes what it began there.
+   */
+  isDeviceTaken(physicalId: string): boolean;
 }
 
 export function sharedDeviceOfLease(

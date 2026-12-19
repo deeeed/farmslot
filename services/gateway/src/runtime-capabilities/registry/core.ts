@@ -117,8 +117,8 @@ export class RegistryContext implements SharedDeviceHookContext {
     return this.options.sharedDevices;
   }
 
-  isDeviceLocked(physicalId: string): boolean {
-    return this.deviceLocks.of(physicalId) !== undefined;
+  isDeviceTaken(physicalId: string): boolean {
+    return this.deviceLocks.of(physicalId)?.records !== undefined;
   }
 
   windowId(): string {

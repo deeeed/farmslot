@@ -16,7 +16,8 @@ export interface DeviceLock {
  *
  * - Order: the device first, then the registry. Code holding the registry lock never waits for a
  *   device; it leaves the registry lock, waits for `freed`, and starts over.
- * - Other work reaches a device only under the registry lock with that device's lock free.
+ * - Other work starts on a device only under the registry lock with that device's lock free. An
+ *   install that takes the device lock meanwhile waits for it, then checks its window again.
  * - The holder owns the device's windows, handoffs and epoch. Every store write takes them from
  *   `records`, which is dropped only under the registry lock: no registry draft copied before the
  *   holder's last write can still be written after it.

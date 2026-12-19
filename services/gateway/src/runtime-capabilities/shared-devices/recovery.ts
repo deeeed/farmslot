@@ -72,7 +72,7 @@ export async function recoverSharedDevices(
   const drain: string[] = [];
   for (const physicalId of physicalIds) {
     // Another node's reconnect says nothing about an install this gateway is still waiting for.
-    if (ctx.isDeviceLocked(physicalId)) continue;
+    if (ctx.isDeviceTaken(physicalId)) continue;
     const handoff = latestHandoff(snapshot, physicalId);
     if (handoff?.state === 'incoming') reconcileIncoming(snapshot, handoff, now);
     const slotId =

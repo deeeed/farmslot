@@ -137,7 +137,7 @@ function deviceScope(
     sharedDevices: ctx.sharedDevices,
     timestamp: () => ctx.timestamp(),
     windowId: () => ctx.windowId(),
-    isDeviceLocked: (physicalId) => ctx.isDeviceLocked(physicalId),
+    isDeviceTaken: (physicalId) => ctx.isDeviceTaken(physicalId),
     persist: () => ctx.persistDevice(lock, draft),
   };
 }
@@ -248,7 +248,8 @@ export async function installInControlledWindow(
   try {
     return await installUnderLock(ctx, lock, params);
   } finally {
-    // An error on the way left the holder's records in force; only the registry lock ends that.
+    // A failed write left the holder's records in force. Dropped any earlier, a registry draft from
+    // before the install could still be written and read `ready` over a half-cleaned device.
     if (lock.records) {
       await ctx.mutate(async () => {
         lock.records = undefined;

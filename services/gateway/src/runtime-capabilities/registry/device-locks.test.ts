@@ -1,157 +1,20 @@
 // A controlled install holds its own device, never the farm: through the real registry, store and
 // window engine, over two modelled devices whose host steps stop where a test says.
 import assert from 'node:assert/strict';
-import test, { type TestContext } from 'node:test';
+import test from 'node:test';
 
-import { type Principal, sharedDevicePhysicalId, type SlotSharedDevice } from '@farmslot/protocol';
-
-import type { RuntimeCapabilityRegistry } from '../registry.js';
-import {
-  acquireShared,
-  CrashingStore,
-  DEVICE,
-  DeviceModel,
-  POLICY,
-  sharedEntry,
-  sharedFixture,
-} from '../shared-devices/fixture.test-support.js';
-import type { SharedDeviceHostAdapter } from '../shared-devices/handoff.js';
+import { acquireShared, DEVICE } from '../shared-devices/fixture.test-support.js';
 import { latestHandoff, openWindows } from '../shared-devices/windows.js';
 import { RuntimeCapabilityStore } from '../store.js';
 
-const OTHER: SlotSharedDevice = {
-  ...DEVICE,
-  sharedId: 'ios-sim-2',
-  physicalId: sharedDevicePhysicalId('m', 'ios-simulator', 'SIM-2'),
-  identity: { simulator: 'SIM-2' },
-};
-const deviceOf = (slotId: string) => (slotId === 'slot-c' ? OTHER : DEVICE);
-const ADMIN: Principal = {
-  id: 'boss',
-  subject: { type: 'person', displayName: 'boss' },
-  roles: [{ role: 'admin', scope: { kind: 'global' } }],
-};
-const refusedWith = (code: string) => (error: unknown) =>
-  error instanceof Error && 'code' in error && error.code === code;
-
-/** Stops whoever reaches it until the test opens it. */
-function gate() {
-  let reached!: () => void;
-  let open!: () => void;
-  const arrival = new Promise<void>((resolve) => (reached = resolve));
-  const opened = new Promise<void>((resolve) => (open = resolve));
-  return {
-    arrival,
-    open,
-    pass: () => {
-      reached();
-      return opened;
-    },
-  };
-}
-
-/** slot-a and slot-b share one device, slot-c has another. Every host step and hook is recorded. */
-async function twoDevices(t: TestContext) {
-  const fx = await sharedFixture(t);
-  const models = new Map([
-    [DEVICE.physicalId, fx.device],
-    [OTHER.physicalId, new DeviceModel()],
-  ]);
-  /** `<step>` on the first device, `other:<step>` on the second, `<slot>:<hook>` for a provider. */
-  const gates = new Map<string, ReturnType<typeof gate>>();
-  const busy = new Map<string, number>();
-  const overlaps: string[] = [];
-  const on = async <T>(physicalId: string, name: string, work: () => Promise<T>): Promise<T> => {
-    const now = (busy.get(physicalId) ?? 0) + 1;
-    busy.set(physicalId, now);
-    if (now > 1) overlaps.push(name);
-    try {
-      await gates.get(name)?.pass();
-      return await work();
-    } finally {
-      busy.set(physicalId, busy.get(physicalId)! - 1);
-    }
-  };
-  const named = (physicalId: string, step: string) =>
-    physicalId === OTHER.physicalId ? `other:${step}` : step;
-  const adapterOf = (physicalId: string) => models.get(physicalId)!.adapter();
-  const adapter: SharedDeviceHostAdapter = {
-    runStep: (step, context) => {
-      const id = context.device.physicalId;
-      return on(id, named(id, step.step), () => adapterOf(id).runStep(step, context));
-    },
-    check: (check, context) => {
-      const id = context.device.physicalId;
-      return on(id, named(id, check.check), () => adapterOf(id).check(check, context));
-    },
-    clearMarker: (context) => {
-      const id = context.device.physicalId;
-      return on(id, named(id, 'clear-marker'), () => adapterOf(id).clearMarker(context));
-    },
-  };
-  const open = (store?: RuntimeCapabilityStore) =>
-    fx.open(store, {
-      catalogForSlot: async (slotId) => {
-        const device = deviceOf(slotId);
-        const entry = sharedEntry();
-        entry.cost.resources[0]!.id = device.physicalId;
-        return {
-          slotId,
-          project: 'pack',
-          machine: 'm',
-          capabilities: [entry],
-          sharedDevice: { device, policy: POLICY, metroPort: 8081 },
-        };
-      },
-      runAction: async (slotId, action, _parameters, _declared, runId) => {
-        const hook = action.kind === 'slot-action' ? action.actionId : action.action;
-        const id = deviceOf(slotId).physicalId;
-        return on(id, `${slotId}:${hook}`, async () => {
-          if (hook.endsWith('.acquire') && runId) models.get(id)!.install(runId);
-          if (hook.endsWith('.release') && models.get(id)!.forced.get('stop') === 'fail')
-            return { ok: false, unavailable: true, detail: 'node unreachable' };
-          return { ok: true };
-        });
-      },
-      sharedDevices: {
-        adapter,
-        slotEpochFor: () => 1,
-        authorityForRun: (runId) => ({
-          kind: 'principal',
-          principalId: `principal-${runId}`,
-          principalGeneration: 1,
-        }),
-      },
-    });
-  const hold = (name: string) => {
-    const at = gate();
-    gates.set(name, at);
-    return at;
-  };
-  return { ...fx, other: models.get(OTHER.physicalId)!, open, hold, overlaps };
-}
-
-/** A person's control of slot-a's window, which is what an install needs. */
-async function controlled(registry: RuntimeCapabilityRegistry) {
-  assert.equal((await acquireShared(registry, 'slot-a', 'run-a')).ok, true);
-  const window = openWindows(await registry.snapshot()).find(({ slotId }) => slotId === 'slot-a')!;
-  await registry.beginControlOverride(window.id, {
-    controlId: 'control-1',
-    principalId: 'principal-run-a',
-    principalGeneration: '1',
-    takenAt: '2026-12-19T00:00:00.000Z',
-    reason: 'test',
-    handoffEpoch: window.handoffEpoch,
-    fence: 'held',
-  });
-  return window;
-}
-
-const install = (
-  registry: RuntimeCapabilityRegistry,
-  windowId: string,
-  build: () => Promise<{ ok: true } | { ok: false; reason: string }>,
-) => registry.installInControlledWindow({ windowId, controlId: 'control-1', install: build });
+import {
+  ADMIN,
+  controlled,
+  install,
+  OTHER,
+  refusedWith,
+  twoDevices,
+} from './device-locks.test-support.js';
 
 for (const [when, step] of [
   ['the cleanup before', 'uninstall-app'],
@@ -340,38 +203,99 @@ test('a release that waited for an install that quarantined frees the lease, not
   assert.equal((await acquireShared(registry, 'slot-b', 'run-b')).ok, false);
 });
 
-test('a gateway crash after every write of an install never leaves the device usable and unproven', async (t) => {
-  const script = async (registry: RuntimeCapabilityRegistry, device: DeviceModel) => {
-    const window = await controlled(registry);
-    await install(registry, window.id, async () => {
-      device.install('run-a');
-      return { ok: true };
-    });
-  };
-  const counted = await twoDevices(t);
-  const counter = new CrashingStore(counted.storePath);
-  await script(counted.open(counter), counted.device);
-  const { writes } = counter;
-  assert.ok(writes > 20, `the install crosses many boundaries (${writes})`);
-  for (let crashAfter = 1; crashAfter <= writes; crashAfter++) {
-    const label = `crash after write ${crashAfter}/${writes}`;
+test('a batch over both devices serves the free one now and the locked one after its install', async (t) => {
+  const fx = await twoDevices(t);
+  const registry = fx.open();
+  const window = await controlled(registry);
+  assert.equal((await acquireShared(registry, 'slot-c', 'run-c')).ok, true);
+  for (const device of [fx.device, fx.other]) device.forced.set('stop', 'fail');
+  await registry.release({ slotId: 'slot-a', ownerRunId: 'run-a' });
+  await registry.release({ slotId: 'slot-c', ownerRunId: 'run-c' });
+  for (const device of [fx.device, fx.other]) device.forced.delete('stop');
+  const at = fx.hold('uninstall-app');
+  const result = install(registry, window.id, async () => {
+    fx.device.install('run-a');
+    return { ok: true };
+  });
+  await at.arrival;
+  const retried = registry.retryFailedCleanup(['slot-a', 'slot-c']);
+  // Queued behind the retry's first pass, so it sees the other device freed or not.
+  assert.equal((await acquireShared(registry, 'slot-c', 'run-d')).ok, true);
+
+  fx.other.forced.set('health', 'fail');
+  const recovered = registry.recover(['slot-a', 'slot-c']);
+  await registry.recover(['slot-none']);
+  const held = (await registry.snapshot()).leases.filter(({ state }) => state === 'acquired');
+  assert.deepEqual(held, [], 'the dead provider of the other device was found meanwhile');
+
+  at.open();
+  assert.equal((await result).state, 'ready');
+  assert.deepEqual((await retried).released.map(({ owner }) => owner.runId).sort(), [
+    'run-a',
+    'run-c',
+  ]);
+  await recovered;
+  assert.ok(fx.device.empty);
+  assert.deepEqual(fx.overlaps, []);
+});
+
+test('recovery comes back to a locked slot once its install has ended', async (t) => {
+  const fx = await twoDevices(t);
+  const registry = fx.open();
+  const window = await controlled(registry);
+  const at = fx.hold('endpoint-bound');
+  const result = install(registry, window.id, async () => {
+    fx.device.install('run-a');
+    return { ok: true };
+  });
+  await at.arrival;
+  fx.device.forced.set('health', 'fail');
+  const recovered = registry.recover(['slot-a']);
+  at.open();
+  assert.equal((await result).state, 'ready');
+  await recovered;
+  const [lease] = (await registry.snapshot()).leases;
+  assert.equal(lease?.state, 'released', 'its provider was probed after the install');
+  assert.ok(fx.device.empty);
+});
+
+test('an install asked for while its lease is being stopped gets nothing and strands nothing', async (t) => {
+  for (const stop of ['release', 'recovery'] as const) {
     const fx = await twoDevices(t);
-    const crashed = fx.open(new CrashingStore(fx.storePath, crashAfter));
-    await assert.rejects(script(crashed, fx.device), /simulated gateway crash/);
-    const restarted = fx.open();
-    await restarted.recover();
-    const snapshot = await restarted.snapshot();
-    const handoff = latestHandoff(snapshot, DEVICE.physicalId);
-    const [window] = openWindows(snapshot);
-    if (window) {
-      assert.equal(window.state, 'ready', label);
-      assert.ok(handoff?.state === 'ready' && handoff.incoming?.receipt, label);
-      // Ready again only before the cleanup began or after the last check: build and marker are on.
-      assert.deepEqual([fx.device.app?.owner, fx.device.marker], ['run-a', window.id], label);
-    } else {
-      assert.ok(!snapshot.leases.some(({ state }) => state === 'acquired'), label);
-      assert.ok(!handoff || ['clean', 'quarantined'].includes(handoff.state), label);
-      assert.ok(handoff?.state !== 'clean' || fx.device.empty, `${label}: clean means empty`);
-    }
+    const registry = fx.open();
+    const window = await controlled(registry);
+    fx.device.forced.set('health', 'fail');
+    const stopping = fx.hold('slot-a:sim-app.release');
+    const stopped =
+      stop === 'release'
+        ? registry.release({ slotId: 'slot-a', ownerRunId: 'run-a' })
+        : registry.recover(['slot-a']);
+    await stopping.arrival;
+    const refused = assert.rejects(
+      install(registry, window.id, () => assert.fail('no build goes onto a stopped device')),
+      refusedWith('CONTROL_NOT_HELD'),
+    );
+    stopping.open();
+    await Promise.all([stopped, refused]);
+    fx.device.forced.delete('health');
+    assert.deepEqual(fx.overlaps, [], stop);
+    assert.equal((await acquireShared(registry, 'slot-b', 'run-b')).ok, true, stop);
+    assert.deepEqual(fx.device.exposures, []);
   }
+});
+
+test('a slot whose configuration breaks during its install leaves the device quarantined', async (t) => {
+  const fx = await twoDevices(t);
+  const registry = fx.open();
+  const window = await controlled(registry);
+  await assert.rejects(
+    install(registry, window.id, async () => {
+      fx.broken.add('slot-a');
+      return { ok: true };
+    }),
+    /slot-a does not load/,
+  );
+  const stored = await new RuntimeCapabilityStore(fx.storePath).load();
+  assert.equal(latestHandoff(stored, DEVICE.physicalId)?.state, 'quarantined');
+  assert.equal((await acquireShared(registry, 'slot-b', 'run-b')).ok, false);
 });

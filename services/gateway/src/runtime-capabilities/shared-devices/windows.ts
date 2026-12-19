@@ -13,7 +13,9 @@ import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
 /**
  * ADR-080 B3.3 / B5.2: windows and handoff records, as pure edits of a store
- * draft. The caller holds the registry mutex and persists.
+ * draft. The caller persists, and holds either the registry mutex or, for an
+ * install in a controlled window, that device's own lock. Under a device lock
+ * only the device's own records are kept, so nothing here edits a lease.
  *
  * Lean V1 rules:
  * - a window names exactly ONE shared device;
