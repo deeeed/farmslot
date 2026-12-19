@@ -19,7 +19,16 @@ import {
 } from '@farmslot/protocol';
 import { normalizeRawRuntimeCapabilities } from '@farmslot/slot-config';
 
+import {
+  assertBlindWorkerSurfaces,
+  buildBlindInputAuditCommand,
+  referenceInputMarkers,
+} from '../evals/blind-inputs.js';
+import { unavailableDiff } from '../evals/package-store.js';
+import { workerFamilyId } from '../evals/trial-policy.js';
 import { registerNode, unregisterByWs } from '../fleet/machine-registry.js';
+import { buildSmartBranch } from '../intelligence/engine.js';
+import { candidateVariant } from '../methods/eval.js';
 import { farmslotRoot } from '../projects/repo-root.js';
 
 import { writeTaskFixture } from './writer.test-support.js';
@@ -1002,6 +1011,75 @@ test('blind task generation publishes the contained browser CDP port', async (t)
   });
   taskPath = await writeTaskFixture(run, { skipCollisionCheck: true });
   assert.match(await readFile(taskPath, 'utf8'), /^CDP_PORT: 19444$/mu);
+});
+
+test('blind eval worker inputs carry no PR number, URL, title or operator family id', async (t) => {
+  // An operator family id can name the source PR; the worker must not learn it.
+  const operatorFamily = 'family-pr-4821-sample-repo';
+  const blindRun = makeRun('BLIND-FAMILY', 'blind-family');
+  blindRun.project = legacyProject;
+  blindRun.familyId = operatorFamily;
+  blindRun.engineState = makeArtifactOnlyReplayRun().engineState;
+  // The operator asked for a PR-bearing trial id; the worker-visible names stay opaque.
+  blindRun.variant = candidateVariant('abcdef1234567890', 'pr-4821-retry');
+  blindRun.branch = buildSmartBranch(
+    'dev',
+    'EVAL-0123456789AB',
+    undefined,
+    undefined,
+    blindRun.variant,
+  );
+  const plainRun = makeRun('PLAIN-FAMILY', 'plain-family');
+  plainRun.project = legacyProject;
+  plainRun.familyId = operatorFamily;
+  const written: string[] = [];
+  t.after(async () => {
+    for (const file of written) await rm(path.dirname(file), { recursive: true, force: true });
+  });
+
+  const blindTask = await writeTaskFixture(blindRun, { skipCollisionCheck: true });
+  written.push(blindTask);
+  const opaque = workerFamilyId(blindRun);
+  assert.match(opaque, /^eval-family-[0-9a-f]{16}$/u);
+  assert.match(await readFile(blindTask, 'utf8'), new RegExp(`^FAMILY_ID: ${opaque}$`, 'mu'));
+  // The markers a blind trial forbids for a merged-PR source, plus the bare PR number,
+  // checked by the same fail-closed audit a trial runs over every worker input file.
+  const markers = referenceInputMarkers(
+    {
+      familyId: operatorFamily,
+      packageId: 'package-reference',
+      packageHash: 'hash-reference',
+      diff: unavailableDiff('eval-diff-pending'),
+      source: {
+        kind: 'merged-pr',
+        repo: 'example/repo',
+        prNumber: 4821,
+        url: 'https://github.com/example/repo/pull/4821',
+        title: 'Apply the loyalty discount to fees',
+      },
+    },
+    '/eval/experiment.json',
+    '/eval/reference.result-package.json',
+  );
+  assert.ok(markers.includes('4821') && markers.includes('pr4821'));
+  const audit = spawnSync(
+    'bash',
+    ['-c', buildBlindInputAuditCommand(path.dirname(blindTask), markers)],
+    { encoding: 'utf8' },
+  );
+  assert.equal(audit.status, 0, audit.stderr);
+  assertBlindWorkerSurfaces(
+    { 'task root': path.dirname(blindTask), branch: blindRun.branch, variant: blindRun.variant },
+    markers,
+  );
+
+  // A normal run keeps its real family id.
+  const plainTask = await writeTaskFixture(plainRun, { skipCollisionCheck: true });
+  written.push(plainTask);
+  assert.match(
+    await readFile(plainTask, 'utf8'),
+    new RegExp(`^FAMILY_ID: ${operatorFamily}$`, 'mu'),
+  );
 });
 
 test('writeTaskFile renders selected template variant and leaves source template unchanged', async (t) => {

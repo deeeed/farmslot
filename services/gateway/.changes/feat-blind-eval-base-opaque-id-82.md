@@ -1,0 +1,5 @@
+- Merged-PR coding evals now diff, dispatch and grade from the merge commit's first parent instead of the PR's recorded base, which can lag far behind on squash merges; the PR base and head are kept as provenance only. A merge that does not land exactly the PR's change (same files and line counts) is refused.
+- Blind eval workers see an opaque family id instead of the operator's family id, and the blind input audit now also rejects the operator family id and the source PR title anywhere in worker inputs.
+- Blind trial branch names, variants and task folders no longer carry the operator's label, variant or trial id; they derive from the opaque candidate fingerprint.
+- Blind dispatch now also refuses a bare PR id (`pr<N>`, `<N>` as a whole token) and checks the worker's task root, branch, variant, ticket and launch environment, not only task files, before the worker starts.
+- A capsule trial without its minute-zero isolation probe evidence is refused at isolation and at dispatch.

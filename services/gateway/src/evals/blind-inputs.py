@@ -1,11 +1,20 @@
 """Inspect worker-facing task files without returning their contents."""
 import json
+import re
 from pathlib import Path, PurePosixPath
 import sys
 
 request = json.loads(sys.argv[1])
 root = Path(request['root'])
 markers = [value.lower() for value in request['markers'] if value]
+# A purely numeric marker (a bare PR id) matches only as a whole token, so hex digests never match it.
+tokens = [re.compile('(?<![0-9a-z])' + value + '(?![0-9a-z])') for value in markers if value.isdigit()]
+markers = [value for value in markers if not value.isdigit()]
+
+
+def contains_marker(text):
+    return any(marker in text for marker in markers) or any(token.search(text) for token in tokens)
+
 blocked = {'experiment-manifest.json', 'reference-pr.json', 'reference-context.json',
            'reference-diff.txt', 'reference.result-package.json', 'eval-source.json'}
 # Worker output the gateway keeps apart from its own inputs: these may cite what the worker inspected.
@@ -27,13 +36,13 @@ for path in root.rglob('*'):
     parts = PurePosixPath(relative).parts
     if (output_suffix and path.name.endswith(output_suffix)) or any(parts[:len(prefix)] == prefix for prefix in output_roots):
         continue
-    if path.name in blocked or any(marker in relative.lower() for marker in markers):
+    if path.name in blocked or contains_marker(relative.lower()):
         raise RuntimeError('Reference material is named in worker inputs: ' + relative)
     if path.name == '.npmrc' or path.name == '.env' or path.name.startswith('.env.'):
         raise RuntimeError('Unexpected local environment file in worker inputs: ' + relative)
     if path.suffix.lower() in {'.md', '.json', '.txt', '.diff', '.patch', '.yaml', '.yml', '.sh', '.js', '.ts'} or path.name in {'mark', 'mark-cli'}:
         text = path.read_text().lower()
-        if any(marker in text for marker in markers):
+        if contains_marker(text):
             raise RuntimeError('Reference material is present in worker inputs: ' + relative)
     count += 1
 print(json.dumps({'clean': True, 'files': count}))

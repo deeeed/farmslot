@@ -127,9 +127,11 @@ async function workerEnvironment(
   if (binding)
     writeFileSync(path.join(root, 'task/inputs/recipe-binding.json'), JSON.stringify(binding));
   const run = makeRun({ flowType: 'qa', taskFile: path.join(root, 'task/TASK.md') });
+  // A re-preparation of a verified capsule: its minute-zero probe was recorded the first time.
+  const reprepared = { ...trial, isolation: { ...trial.isolation!, verifiedAt: 'now' } };
   const receipt = await recordBoundaryReceipt(
     run,
-    trial,
+    reprepared,
     { browserCdpPort: 19444 },
     projectJson,
     async () => slotResources,

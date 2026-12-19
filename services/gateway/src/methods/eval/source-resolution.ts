@@ -12,7 +12,9 @@ import {
   type ResultPackageManifest,
   type Run,
 } from '@farmslot/protocol';
+import { parseUnifiedDiff } from '@farmslot/protocol/unified-diff';
 
+import { FULL_COMMIT } from '../../evals/blind-inputs.js';
 import {
   fileExists,
   normalizeStoredResultPackageManifest,
@@ -21,7 +23,7 @@ import {
   unavailableDiff,
   writeJsonFile,
 } from '../../evals/package-store.js';
-import { fetchGitHubPR, fetchPRDiffFiles } from '../../external/github.js';
+import { fetchCommitFirstParent, fetchGitHubPR, fetchPRDiffFiles } from '../../external/github.js';
 import { loadProjectConfig } from '../../fleet/state.js';
 import { github } from '../../integrations/github-client.js';
 import { getAllRuns, getRun } from '../../runs/store.js';
@@ -48,10 +50,13 @@ export interface ResolvedEvalSource {
     body: string;
     bodyExcerpt?: string;
     mergedAt: string;
-    mergeCommitSha?: string;
-    headSha: string;
-    baseRef: string;
+    mergeCommitSha: string;
+    /** `mergeCommitSha^1`; GitHub's own `base.sha` is kept as `prBaseSha` provenance. */
     baseSha: string;
+    headSha: string;
+    prBaseSha: string;
+    prHeadSha: string;
+    baseRef: string;
     headRef: string;
     tickets: string[];
     linkedIssues: string[];
@@ -75,9 +80,9 @@ function buildDiffProvenance(
   baseSha: string,
   headRef: string,
   headSha: string,
-  files: Awaited<ReturnType<typeof fetchPRDiffFiles>>,
+  files: ReadonlyArray<{ additions: number; deletions: number }>,
 ): FamilyDiffProvenance {
-  const summary = files.reduce(
+  const summary = files.reduce<{ files: number; additions: number; deletions: number }>(
     (acc, file) => {
       acc.files += 1;
       acc.additions += file.additions;
@@ -106,6 +111,29 @@ function buildDiffProvenance(
   };
 }
 
+type FileCount = { path: string; additions: number; deletions: number };
+
+/**
+ * A merged PR is graded where it landed: `mergeCommitSha^1...mergeCommitSha`.
+ * GitHub's `base.sha` is the base tip at the PR's last sync and can trail the
+ * landing point by hundreds of files after a squash merge. The landed diff must
+ * be the PR's own change, file by file: a multi-commit rebase merge lands
+ * several commits and its first parent already holds all but the last.
+ */
+export function assertLandedPrChange(landed: FileCount[], pr: FileCount[]): void {
+  const count = (file: FileCount) => `${file.path} +${file.additions} -${file.deletions}`;
+  const landedCounts = new Set(landed.map(count));
+  if (
+    !landed.length ||
+    landedCounts.size !== landed.length ||
+    landed.length !== pr.length ||
+    pr.some((file) => !landedCounts.has(count(file)))
+  )
+    throw new Error(
+      'The merge commit does not land exactly the PR change on its first parent (multi-commit rebase merge?). Use a git-ref source with an explicit base and head.',
+    );
+}
+
 async function resolveMergedPrSource(project: string, ref: string): Promise<ResolvedEvalSource> {
   const projectConfig = await loadProjectConfig(project);
   const normalizedRef = normalizeTicketRef(ref);
@@ -120,20 +148,36 @@ async function resolveMergedPrSource(project: string, ref: string): Promise<Reso
   if (!pr.merged || !pr.mergedAt)
     throw new Error(`Eval source requires a merged PR: ${resolvedRef}`);
 
-  const [diffFiles, rawDiff] = await Promise.all([
-    fetchPRDiffFiles(parsed.repo, pr.number),
-    github.rest<string>('GET', `repos/${parsed.repo}/pulls/${pr.number}`, {
+  const mergeCommitSha = pr.mergeCommitSha;
+  if (!mergeCommitSha || !FULL_COMMIT.test(mergeCommitSha))
+    throw new Error(`Eval source requires the merge commit of merged PR ${resolvedRef}`);
+  const baseSha = await fetchCommitFirstParent(parsed.repo, mergeCommitSha);
+  const [diffText, prFiles] = await Promise.all([
+    github.rest<string>('GET', `repos/${parsed.repo}/compare/${baseSha}...${mergeCommitSha}`, {
       headers: { Accept: 'application/vnd.github.diff' },
       raw: true,
     }),
+    fetchPRDiffFiles(parsed.repo, pr.number),
   ]);
+  // Counts come from the diff itself: the compare file list stops at 300 files.
+  const diffFiles = parseUnifiedDiff(diffText ?? '');
+  assertLandedPrChange(
+    diffFiles,
+    prFiles.map(({ filename, additions, deletions }) => ({ path: filename, additions, deletions })),
+  );
+  const anchors = {
+    baseSha,
+    headSha: mergeCommitSha,
+    prBaseSha: pr.baseSha,
+    prHeadSha: pr.headSha,
+  };
   const diff = buildDiffProvenance(
     parsed.repo,
     pr.number,
     pr.baseRef,
-    pr.baseSha,
+    anchors.baseSha,
     pr.branch,
-    pr.headSha,
+    anchors.headSha,
     diffFiles,
   );
   const tickets = extractGithubIssueRefs(pr.body, parsed.repo);
@@ -146,17 +190,19 @@ async function resolveMergedPrSource(project: string, ref: string): Promise<Reso
       url: pr.url ?? `https://github.com/${parsed.repo}/pull/${pr.number}`,
       title: pr.title,
       baseRef: pr.baseRef,
-      baseSha: pr.baseSha,
+      baseSha: anchors.baseSha,
       headRef: pr.branch,
-      headSha: pr.headSha,
+      headSha: anchors.headSha,
+      prBaseSha: anchors.prBaseSha,
+      prHeadSha: anchors.prHeadSha,
       mergedAt: pr.mergedAt,
-      mergeCommitSha: pr.mergeCommitSha ?? undefined,
+      mergeCommitSha,
     },
     referenceLabel: `${parsed.repo}#${pr.number}`,
     diff,
     contextArtifacts: [],
     packageArtifacts: [],
-    diffText: rawDiff ?? '',
+    diffText: diffText ?? '',
     mergedPr: {
       repo: parsed.repo,
       prNumber: pr.number,
@@ -165,10 +211,9 @@ async function resolveMergedPrSource(project: string, ref: string): Promise<Reso
       body: pr.body,
       bodyExcerpt: pr.body.slice(0, 500) || undefined,
       mergedAt: pr.mergedAt,
-      mergeCommitSha: pr.mergeCommitSha ?? undefined,
-      headSha: pr.headSha,
+      mergeCommitSha,
+      ...anchors,
       baseRef: pr.baseRef,
-      baseSha: pr.baseSha,
       headRef: pr.branch,
       tickets,
       linkedIssues,
@@ -388,6 +433,8 @@ export async function writeMergedPrInputs(
     baseSha: resolved.mergedPr.baseSha,
     headRef: resolved.mergedPr.headRef,
     headSha: resolved.mergedPr.headSha,
+    prBaseSha: resolved.mergedPr.prBaseSha,
+    prHeadSha: resolved.mergedPr.prHeadSha,
   });
   await writeJsonFile(path.join(inputsDir, 'reference-context.json'), {
     linkedIssues: resolved.mergedPr.linkedIssues,

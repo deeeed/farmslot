@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import type { EvalBlindTrial, Run } from '@farmslot/protocol';
 
 import type { RawProjectJson } from '../core/config.js';
@@ -50,4 +52,18 @@ export function usesTrialCdpPort(
   slotResources: Record<string, unknown> | undefined,
 ): boolean {
   return usesBlindSeatbelt(trial) || usesBlindTrialBrowser(projectJson, slotResources);
+}
+
+/**
+ * The family id a worker may see. An eval trial's operator family id can name
+ * its source PR or repository, so the worker gets an opaque id derived from the
+ * experiment id instead; the real family stays gateway- and evaluator-side.
+ */
+export function workerFamilyId(run: Pick<Run, 'familyId' | 'engineState'>): string {
+  const experiment = run.engineState?.evalExperiment;
+  if (!experiment) return run.familyId;
+  const digest = createHash('sha256')
+    .update(`eval-worker-family:${experiment.experimentId}`)
+    .digest('hex');
+  return `eval-family-${digest.slice(0, 16)}`;
 }

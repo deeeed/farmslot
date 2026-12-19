@@ -37,7 +37,7 @@ import {
 } from './blind-boundary-launch.js';
 import { type BlindGitSpec, blindHostRoots, buildBlindGitCommand } from './blind-git.js';
 import {
-  assertBlindProblem,
+  assertBlindRunInputs,
   buildBlindInputAuditCommand,
   FULL_COMMIT,
   stablePatchId,
@@ -47,7 +47,7 @@ import {
   refreshRepoVerdict,
   rethrowRestoreFailure,
 } from './blind-restore-state.js';
-import { recordBoundaryReceipt } from './isolation-probe.js';
+import { recordBoundaryReceipt, verifiedIsolation } from './isolation-probe.js';
 import { sha256Text } from './package-store.js';
 import { freezeProofOutput, readProofOutput } from './proof-output.js';
 import { usesEvalTrialCapsule } from './trial-policy.js';
@@ -322,7 +322,8 @@ export async function auditBlindTrialTask(
 ): Promise<void> {
   if (!run.engineState?.evalExperiment) return;
   const blind = blindFor(run);
-  const problem = assertBlindProblem(run.ticketData?.description, blind.forbiddenInputs);
+  const launch = vars && inWorkerLaunchEnvironment(run, vars, await loadProjectVars(run.project));
+  const problem = assertBlindRunInputs(run, taskRoot, launch?.(''), blind.forbiddenInputs);
   if (sha256Text(problem) !== blind.problemDigest)
     throw new Error('Blind trial problem statement changed.');
   const outputs = blind.firstOutput && !vars ? GATEWAY_WORKER_OUTPUTS : undefined;
@@ -340,8 +341,7 @@ export async function auditBlindTrialTask(
 async function verifyBlindTrialGit(run: Run): Promise<string | undefined> {
   if (!run.engineState?.evalExperiment) return;
   const blind = blindFor(run);
-  const isolation = blind.isolation;
-  if (!isolation?.verifiedAt) throw new Error('Blind trial Git preparation has not been verified.');
+  const isolation = verifiedIsolation(blind);
   // Prepare and dispatch legitimately claim successive epochs for this same run.
   // Fence each operation on its current epoch; keep the capsule's creation identity.
   const epoch = await ownedEpoch(run);

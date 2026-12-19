@@ -1450,24 +1450,13 @@ test('evalTrialStart keeps a native transport distinct from the tmux default', a
   }
 });
 
-test('candidateVariant always preserves the axis fingerprint suffix', () => {
+test('candidateVariant is opaque: no operator label, variant or trial id reaches it', () => {
   const fingerprint = 'abcdef1234567890fedcba9876543210';
-
-  assert.equal(
-    candidateVariant({ variant: 'current-abcdef12' }, fingerprint),
-    'current-abcdef12-abcdef12',
-  );
-  assert.equal(
-    candidateVariant(
-      { label: 'this label is intentionally very long so it must be clamped before suffixing' },
-      fingerprint,
-    ).endsWith('-abcdef12'),
-    true,
-  );
-  assert.equal(
-    candidateVariant({}, fingerprint, 'trial-1234567890-extra'),
-    'eval-abcdef12-trial-1234567890',
-  );
+  assert.equal(candidateVariant(fingerprint), 'eval-abcdef12');
+  const trial = candidateVariant(fingerprint, 'pr-4821-retry');
+  assert.match(trial, /^eval-abcdef12-[0-9a-f]{8}$/u);
+  assert.doesNotMatch(trial, /4821|retry/u);
+  assert.notEqual(candidateVariant(fingerprint, 'pr-4822-retry'), trial);
 });
 
 test('evalTrialStart treats explicit trialId as an idempotency key', async () => {

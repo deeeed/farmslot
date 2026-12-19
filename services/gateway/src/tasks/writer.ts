@@ -78,7 +78,7 @@ import {
   slotReadFile,
   slotWriteFileAtomic,
 } from '../core/slot-io.js';
-import { usesEvalTrialCapsule } from '../evals/trial-policy.js';
+import { usesEvalTrialCapsule, workerFamilyId } from '../evals/trial-policy.js';
 import {
   buildFollowUpScopeContractSection,
   materializeInheritedContext,
@@ -1081,7 +1081,8 @@ export async function writeTaskFile(
     ...(['dev', 'fix-bug', 'qa'].includes(run.flowType) ? { FARM_RECIPE_SHAPE_FEEDBACK: '1' } : {}),
     // Missing legacy modes already use the human-operated preamble.
     MODE: run.mode ?? 'interactive',
-    FAMILY_ID: run.familyId,
+    // A blind eval worker never sees the operator family id; it can name the source PR.
+    FAMILY_ID: workerFamilyId(run),
     SLOT: run.slotId!,
     SLOT_ID: run.slotId!,
     TICKET: ticketRef,

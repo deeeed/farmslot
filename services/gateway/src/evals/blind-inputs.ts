@@ -6,6 +6,7 @@ import {
   type EvalBlindTrial,
   type EvalComparisonEligibility,
   type ResultPackageManifest,
+  type Run,
 } from '@farmslot/protocol';
 import { parseUnifiedDiff } from '@farmslot/protocol/client-cache';
 
@@ -59,12 +60,16 @@ export function sourceComparisonDiff(diff: string, filter: SourceDiffFilter): st
     .join('');
 }
 
-export function referenceCommits(reference: ResultPackageManifest): string[] {
+export function referenceCommits(
+  reference: Pick<ResultPackageManifest, 'source' | 'diff' | 'head'>,
+): string[] {
   const source = reference.source;
   const candidates = [
     reference.diff.headSha,
     reference.head?.headSha,
-    ...(source.kind === 'merged-pr' ? [source.headSha, source.mergeCommitSha] : []),
+    ...(source.kind === 'merged-pr'
+      ? [source.headSha, source.prHeadSha, source.mergeCommitSha]
+      : []),
     ...(source.kind === 'git-ref' ? [source.headSha] : []),
   ];
   return [
@@ -77,7 +82,10 @@ export function referenceCommits(reference: ResultPackageManifest): string[] {
 }
 
 export function referenceInputMarkers(
-  reference: ResultPackageManifest,
+  reference: Pick<
+    ResultPackageManifest,
+    'source' | 'diff' | 'head' | 'familyId' | 'packageId' | 'packageHash'
+  >,
   manifestPath: string,
   packagePath: string,
 ): string[] {
@@ -90,19 +98,73 @@ export function referenceInputMarkers(
         packagePath,
         reference.packageId,
         reference.packageHash,
+        // The operator family id can name the source PR; workers get an opaque one.
+        reference.familyId,
         ...commits.flatMap((sha) => [sha, sha.slice(0, 7)]),
         ...(source.kind === 'merged-pr'
           ? [
               source.url ?? '',
+              source.title ?? '',
               `${source.repo}#${source.prNumber}`,
               `#${source.prNumber}`,
               `/pull/${source.prNumber}`,
+              `pr${source.prNumber}`,
+              // A bare PR id, as in a `<number>-...` slug: matched as a whole token. Shorter
+              // numbers are too common to tell apart; the forms above still cover them.
+              ...(source.prNumber >= 100 ? [String(source.prNumber)] : []),
             ]
           : []),
         ...(source.kind === 'prior-run' ? [source.runId] : []),
       ].filter(Boolean),
     ),
   ];
+}
+
+/**
+ * The first marker found in `text`. A purely numeric marker (a bare PR id) matches only as a
+ * whole alphanumeric token, so hex digests never match it; every other marker is a substring.
+ */
+export function blindMarkerIn(text: string, markers: readonly string[]): string | undefined {
+  const lower = text.toLowerCase();
+  return markers.find((marker) =>
+    /^\d+$/.test(marker)
+      ? new RegExp(`(?<![0-9a-z])${marker}(?![0-9a-z])`).test(lower)
+      : lower.includes(marker.toLowerCase()),
+  );
+}
+
+/**
+ * The blind problem text, once it and every worker-visible name outside the task files (its root
+ * path, branch, variant, ticket and launch environment) are free of reference material.
+ */
+export function assertBlindRunInputs(
+  run: Pick<Run, 'ticketData' | 'branch' | 'variant' | 'ticketOrPr'>,
+  taskRoot: string,
+  launchEnvironment: string | undefined,
+  markers: readonly string[],
+): string {
+  const problem = assertBlindProblem(run.ticketData?.description, markers);
+  assertBlindWorkerSurfaces(
+    {
+      'task root': taskRoot,
+      branch: run.branch,
+      variant: run.variant,
+      ticket: run.ticketOrPr,
+      'launch environment': launchEnvironment,
+    },
+    markers,
+  );
+  return problem;
+}
+
+/** Throws when a worker-visible name carries reference material. */
+export function assertBlindWorkerSurfaces(
+  surfaces: Record<string, string | null | undefined>,
+  markers: readonly string[],
+): void {
+  for (const [name, value] of Object.entries(surfaces))
+    if (value && blindMarkerIn(value, markers) !== undefined)
+      throw new Error(`Reference material is present in the worker ${name}.`);
 }
 
 export function assertBlindProblem(
@@ -114,10 +176,7 @@ export function assertBlindProblem(
     throw new Error(
       'A blind eval requires explicit ticket/problem text. Set the experiment objective; PR descriptions are not used.',
     );
-  if (
-    /^diff --git |^@@ /m.test(text) ||
-    markers.some((marker) => text.toLowerCase().includes(marker.toLowerCase()))
-  )
+  if (/^diff --git |^@@ /m.test(text) || blindMarkerIn(text, markers) !== undefined)
     throw new Error(
       'The problem statement contains reference material. Supply the ticket problem text only.',
     );

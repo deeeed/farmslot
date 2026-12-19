@@ -54,6 +54,7 @@ import {
   readResultPackageManifest,
   REFERENCE_PACKAGE_FILENAME,
   RESULT_PACKAGE_DIR,
+  sha256Text,
   syntheticEvalTicket,
   unavailableDiff,
   visualEvidenceFromArtifacts,
@@ -446,31 +447,17 @@ function trialIdFor(candidateStrategyFingerprint: string, trialSuffix?: string):
   return `trial-${candidateStrategyFingerprint.slice(0, 12)}${suffix}`;
 }
 
+/**
+ * The trial's worker-visible variant, which names its branch and task directory. It never
+ * carries the operator's label, variant or trial id, which can name the source PR; those stay
+ * in the experiment manifest.
+ */
 export function candidateVariant(
-  params: Pick<EvalTrialStartParams, 'variant' | 'label'>,
   candidateStrategyFingerprint: string,
-  trialId?: string,
+  trialSuffix?: string,
 ): string {
-  const requested = (params.variant ?? params.label)?.trim();
-  const fingerprintSuffix = candidateStrategyFingerprint.slice(0, 8);
-  const trialSlug = trialId
-    ? ticketSlug(trialId)
-        .replace(/[^a-zA-Z0-9_.-]/g, '-')
-        .replace(/-+/g, '-')
-        .replace(/^[_.-]+|[_.-]+$/g, '')
-        .slice(0, 16)
-    : '';
-  const trialSegment = trialSlug ? `-${trialSlug}` : '';
-  const invariantSuffix = `-${fingerprintSuffix}${trialSegment}`;
-  const baseBudget = Math.max(1, 48 - invariantSuffix.length);
-  const base =
-    (requested ? ticketSlug(requested) : 'eval')
-      .replace(/[^a-zA-Z0-9_.-]/g, '-')
-      .replace(/-+/g, '-')
-      .replace(/^[_.-]+|[_.-]+$/g, '')
-      .slice(0, baseBudget)
-      .replace(/[_.-]+$/g, '') || 'eval';
-  return `${base}${invariantSuffix}`;
+  const trial = trialSuffix ? `-${sha256Text(`eval-trial:${trialSuffix}`).slice(0, 8)}` : '';
+  return `eval-${candidateStrategyFingerprint.slice(0, 8)}${trial}`;
 }
 
 // Keep strict admission in sync with the protocol, including queued trial payloads.
@@ -852,7 +839,7 @@ async function startTrial(
   const strategyId = strategyIdFor(candidateStrategyFingerprint);
   const trialSuffix = trialSuffixFor(params, explicitTrialId);
   const trialId = trialIdFor(candidateStrategyFingerprint, trialSuffix);
-  const variant = candidateVariant(params, candidateStrategyFingerprint, trialSuffix);
+  const variant = candidateVariant(candidateStrategyFingerprint, trialSuffix);
 
   const reviewer =
     params.reviewRunner !== undefined || params.reviewModel !== undefined
