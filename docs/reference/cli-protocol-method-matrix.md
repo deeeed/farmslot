@@ -228,6 +228,7 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `fleet.refreshSlots`        | rpc-only      |                  |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
 | `fleet.refreshSlots.cancel` | rpc-only      |                  |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
 | `fleet.prSummary`           | rpc-only      |                  |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
+| `fleet.worktrees.prune`     | typed-command | `farmslot fleet` |     |                                                                                                |
 
 ## fs.\*
 

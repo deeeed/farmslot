@@ -1,4 +1,10 @@
-import type { FleetStatusResult, SlotStatus } from '@farmslot/protocol';
+import {
+  type FleetStatusResult,
+  formatDiskBytes,
+  machineDiskStatus,
+  type MachineHealth,
+  type SlotStatus,
+} from '@farmslot/protocol';
 
 import {
   bold,
@@ -54,6 +60,9 @@ export function formatFleetStatus(result: FleetStatusResult): string {
   for (const slot of fleet.slots.filter((s) => !s.enabled && s.repoBlocker))
     lines.push(red(`${slot.slot}: ${slot.repoBlocker}`));
 
+  const disk = buildDiskLines(fleet.machines ?? []);
+  if (disk) lines.push(disk);
+
   lines.push(bold('='.repeat(Math.min(termWidth, 140))));
 
   // Summary
@@ -71,6 +80,21 @@ export function formatFleetStatus(result: FleetStatusResult): string {
   if (active) lines.push(active);
 
   lines.push('');
+  return lines.join('\n');
+}
+
+/** One line per machine that reports disk bytes: free space, size, used percent and alert. */
+export function buildDiskLines(machines: readonly MachineHealth[]): string {
+  const lines = [...machines]
+    .sort((a, b) => a.machine.localeCompare(b.machine))
+    .flatMap((machine) => {
+      const disk = machineDiskStatus(machine);
+      if (!disk) return [];
+      const text = `${machine.machine}: ${formatDiskBytes(disk.freeBytes)} free of ${formatDiskBytes(disk.totalBytes)} (${disk.usedPercent}% used${disk.path ? `, ${disk.path}` : ''})`;
+      if (disk.level === 'critical') return [red(`DISK CRITICAL ${text}`)];
+      if (disk.level === 'warn') return [yellow(`DISK LOW ${text}`)];
+      return [dim(`disk ${text}`)];
+    });
   return lines.join('\n');
 }
 

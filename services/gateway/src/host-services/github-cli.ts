@@ -21,6 +21,7 @@ export const GITHUB_CLI_OPS = {
   authToken: 'githubCli.authToken',
   authStatus: 'githubCli.authStatus',
   checkoutPRForBranch: 'githubCli.checkoutPRForBranch',
+  checkoutPRBranchStates: 'githubCli.checkoutPRBranchStates',
 } as const;
 registerHostOperations(Object.values(GITHUB_CLI_OPS));
 
@@ -30,6 +31,16 @@ export interface CheckoutBranchPR {
   baseRefName?: string;
 }
 
+/** One pull request of a checkout's repository, by head branch. */
+export interface CheckoutPRBranchState {
+  number: number;
+  headRefName: string;
+  state: 'OPEN' | 'MERGED' | 'CLOSED';
+}
+
+/** Recent pull requests `gh pr list --state all` returns; enough to cover live worktrees. */
+export const CHECKOUT_PR_STATES_LIMIT = 2000;
+
 export interface GitHubCliService {
   /** `gh auth token` for a host (and named keyring account). Errors never carry gh's output. */
   authToken(host: string, login?: string): Promise<string>;
@@ -37,6 +48,8 @@ export interface GitHubCliService {
   authStatus(): Promise<unknown>;
   /** `gh pr list --head <branch>` run in the checkout, as gh resolves its repository. */
   checkoutPRForBranch(checkout: string, branch: string): Promise<CheckoutBranchPR | null>;
+  /** The newest pull requests of the checkout's repository in every state; throws when gh fails. */
+  checkoutPRBranchStates(checkout: string): Promise<CheckoutPRBranchState[]>;
 }
 
 /**
@@ -111,4 +124,36 @@ async function checkoutPRForBranch(
   };
 }
 
-export const githubCli: GitHubCliService = { authToken, authStatus, checkoutPRForBranch };
+async function checkoutPRBranchStates(checkout: string): Promise<CheckoutPRBranchState[]> {
+  const { stdout } = await runGh(
+    GITHUB_CLI_OPS.checkoutPRBranchStates,
+    [
+      'pr',
+      'list',
+      '--state',
+      'all',
+      '--limit',
+      String(CHECKOUT_PR_STATES_LIMIT),
+      '--json',
+      'number,headRefName,state',
+    ],
+    { cwd: checkout, env: keyringEnvironment(false), timeout: 60_000, maxBuffer: 16 * 1024 * 1024 },
+  );
+  const rows: unknown = JSON.parse(stdout);
+  if (!Array.isArray(rows)) throw new Error('gh pr list returned no list');
+  return rows.flatMap((row) =>
+    isRecord(row) &&
+    typeof row.number === 'number' &&
+    typeof row.headRefName === 'string' &&
+    (row.state === 'OPEN' || row.state === 'MERGED' || row.state === 'CLOSED')
+      ? [{ number: row.number, headRefName: row.headRefName, state: row.state }]
+      : [],
+  );
+}
+
+export const githubCli: GitHubCliService = {
+  authToken,
+  authStatus,
+  checkoutPRForBranch,
+  checkoutPRBranchStates,
+};

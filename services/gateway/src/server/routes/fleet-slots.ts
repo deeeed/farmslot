@@ -6,6 +6,7 @@ import {
   type FleetRefreshSlotsCancelParams,
   type FleetRefreshSlotsParams,
   type FleetStatusParams,
+  type FleetWorktreesPruneParams,
   Methods,
   type ProviderAccountsSnapshotParams,
   type SlotActionListParams,
@@ -34,6 +35,7 @@ import { GatewayMethodError } from '../../core/method-error.js';
 import { slotCleanup } from '../../fleet/slot-cleanup.js';
 import { fleetStatusIds, fleetStatusVersions } from '../../fleet/slot-entities.js';
 import { slotEntityBase } from '../../fleet/state.js';
+import { fleetWorktreesPrune } from '../../fleet/worktree-prune.js';
 import {
   fleetRefresh,
   fleetStatus,
@@ -100,6 +102,7 @@ export const fleetSlotsRoutes: DomainRouteTable = {
   [Methods.FLEET_REFRESH_SLOTS_CANCEL]: (p) =>
     fleetRefreshSlotsCancel(p as FleetRefreshSlotsCancelParams),
   [Methods.FLEET_PR_SUMMARY]: (p) => fleetPrSummary(p as FleetPrSummaryParams),
+  [Methods.FLEET_WORKTREES_PRUNE]: (p) => fleetWorktreesPrune(p as FleetWorktreesPruneParams),
   [Methods.PROVIDER_ACCOUNTS_SNAPSHOT]: (p, { state }) =>
     providerAccountsSnapshot(p as ProviderAccountsSnapshotParams, {
       legacyClientId: state.id,

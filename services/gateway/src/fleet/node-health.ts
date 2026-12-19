@@ -22,6 +22,7 @@ import {
   type ResourceKey,
   resourceKeyId,
 } from '@farmslot/protocol/client-cache';
+import { collectDiskMetrics, farmDiskPaths } from '@farmslot/protocol/node/disk-volumes';
 import { collectTcpMetrics, formatTcpSnapshotDetail } from '@farmslot/protocol/node/tcp-metrics';
 
 import { reportGatewayWarning } from '../chat/copilot-observer.js';
@@ -29,6 +30,7 @@ import { execFileArgv } from '../core/exec.js';
 import { entityVersionHash } from '../resources/entity-version-hash.js';
 import { type EntitySnapshot, resourceRevisions } from '../resources/revisions.js';
 
+import { applyDiskAlert } from './node-disk.js';
 import { loadPressureHistory, savePressureHistory } from './pressure-history-store.js';
 import { getCachedFleet } from './state.js';
 
@@ -118,7 +120,7 @@ export function updateMachineMetrics(machine: string, metrics: NodeMetricsSample
   const providers = providerCliHealth ?? existing?.providerCliHealth;
   const worker = workerCliHealth ?? existing?.workerCliHealth;
   const headroom = computeHeadroom(metrics.cpuPercent, metrics.memoryPercent, metrics.diskPercent);
-  healthMap.set(machine, {
+  const next: MachineHealth = {
     machine,
     online: true,
     ...(existing?.capabilities ? { capabilities: existing.capabilities } : {}),
@@ -139,7 +141,9 @@ export function updateMachineMetrics(machine: string, metrics: NodeMetricsSample
               providers?.some((health) => health.status === 'probe-timeout'))
           ? 'yellow'
           : headroom,
-  });
+  };
+  applyDiskAlert(next, existing);
+  healthMap.set(machine, next);
   publishMachineObservation(machine);
   const tcp = metrics.tcp;
   if (tcp && tcp.severity !== 'ok' && tcp.severity !== existing?.system?.tcp?.severity) {
@@ -378,19 +382,8 @@ function getLocalCpuPercent(): number {
 
 // These probes run on the gateway's 30 s timer, so they use the async exec wrapper: a blocking
 // call here stalls every stream and RPC. A probe that exits non-zero leaves its metric at the
-// documented fallback (0, unknown thermal, or os.freemem); the next tick tries again.
-async function getLocalDiskPercent(): Promise<number> {
-  const { stdout, exitCode } = await execFileArgv(['df', '-k', '/'], { timeout: 5000 });
-  if (exitCode !== 0) return 0;
-  const capField = stdout
-    .trim()
-    .split('\n')
-    .at(-1)
-    ?.split(/\s+/)
-    .find((p) => p.endsWith('%'));
-  return capField ? parseInt(capField, 10) : 0;
-}
-
+// documented fallback (unknown thermal, or os.freemem); the next tick tries again. Disk is a
+// statfs read; a failed one fails the sample, which keeps the previous metrics.
 type LocalThermal = NodeSystemMetrics['thermalPressure'];
 
 async function getLocalThermal(): Promise<LocalThermal> {
@@ -438,13 +431,14 @@ async function getLocalMemoryUsage(): Promise<LocalMemoryUsage> {
 }
 
 export async function collectLocalMetrics(): Promise<NodeSystemMetrics> {
-  const [{ usedBytes: usedMem, totalBytes: totalMem }, diskPercent, thermalPressure, tcp] =
+  const [{ usedBytes: usedMem, totalBytes: totalMem }, disk, thermalPressure, tcp] =
     await Promise.all([
       getLocalMemoryUsage(),
-      getLocalDiskPercent(),
+      collectDiskMetrics(farmDiskPaths()),
       getLocalThermal(),
       collectTcpMetrics(),
     ]);
+  const { diskPercent } = disk;
   const [loadAvg1, loadAvg5] = os.loadavg();
   const cpuCores = os.cpus().length;
   const cpuPercent = getLocalCpuPercent();
@@ -455,7 +449,7 @@ export async function collectLocalMetrics(): Promise<NodeSystemMetrics> {
     memoryPercent,
     memoryUsedGb: Math.round((usedMem / 1073741824) * 10) / 10,
     memoryTotalGb: Math.round((totalMem / 1073741824) * 10) / 10,
-    diskPercent,
+    ...disk,
     loadAvg1: Math.round(loadAvg1 * 100) / 100,
     loadAvg5: Math.round(loadAvg5 * 100) / 100,
     cpuCores,

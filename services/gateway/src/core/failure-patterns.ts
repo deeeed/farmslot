@@ -13,6 +13,13 @@ interface FailurePattern {
 }
 const PATTERNS: FailurePattern[] = [
   {
+    // The gateway's own find-slot refusal (dispatch/disk-floor.ts), not runner output.
+    id: 'dispatch-disk-floor',
+    category: 'infra',
+    confidence: 'high',
+    re: /dispatch disk floor/i,
+  },
+  {
     id: 'devserver-crashed',
     category: 'infra',
     confidence: 'high',

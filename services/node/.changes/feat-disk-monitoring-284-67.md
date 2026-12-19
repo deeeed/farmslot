@@ -1,0 +1,1 @@
+- Metrics samples read disk space with statfs instead of spawning `df`, and report free and total bytes for each farm volume (root, home, `FARMSLOT_HOME`, `FARMSLOT_RUNS_DIR`).

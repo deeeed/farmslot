@@ -52,6 +52,7 @@ export const Methods = {
   FLEET_REFRESH_SLOTS: 'fleet.refreshSlots',
   FLEET_REFRESH_SLOTS_CANCEL: 'fleet.refreshSlots.cancel',
   FLEET_PR_SUMMARY: 'fleet.prSummary',
+  FLEET_WORKTREES_PRUNE: 'fleet.worktrees.prune',
   DISPATCH_PREVIEW: 'dispatch.preview',
   DISPATCH_PRESSURE_ADMISSION_GET: 'dispatch.pressureAdmission.get',
   DISPATCH_PRESSURE_ADMISSION_SET_ENABLED: 'dispatch.pressureAdmission.setEnabled',
@@ -290,7 +291,6 @@ export const Methods = {
   GIT_DISCARD: 'git.discard',
   SEARCH_QUERY: 'search.query',
   GIT_FILES: 'git.files',
-
   // Diagnostics
   DIAGNOSTICS_RUN: 'diagnostics.run',
 
