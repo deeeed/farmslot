@@ -76,6 +76,7 @@ const args = process.argv.slice(2);
 if (args.includes('--version')) { console.log('1.6.1'); process.exit(0); }
 if (args[0] === 'usage') {
   if (!process.env.AGY_USAGE) { console.error('unknown command "usage"'); process.exit(2); }
+  if (process.env.AGY_USAGE === 'fail') { console.error('quota service unavailable'); process.exit(1); }
   console.log(process.env.AGY_USAGE);
   process.exit(0);
 }
@@ -124,6 +125,16 @@ test('agy found only in ~/.local/bin reports quota windows; older agy keeps its 
     });
     assert.equal(older.login, 'authenticated');
     assert.equal(older.quota, undefined);
+    assert.equal(older.quotaError, 'unsupported');
+
+    // A build with `usage` whose read fails keeps its login and asks to retain the last sample.
+    const failed = await observeAntigravityAccount({
+      cwd: home,
+      env: { ...env, AGY_USAGE: 'fail' },
+      quota: true,
+    });
+    assert.equal(failed.login, 'authenticated');
+    assert.equal(failed.quotaError, 'read-failed');
   } finally {
     cleanup();
   }

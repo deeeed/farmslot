@@ -105,20 +105,15 @@ export function quotaWindowModels(
   });
 }
 
-/** Host-level "% left" when no seat row already shows that quota; null otherwise. */
-export function hostQuotaNote(
-  runner: Pick<ProviderRunnerAccountStatus, 'seats' | 'usage'>,
-): string | null {
-  const usage = runner.usage;
-  if (usage?.remainingPercent == null) return null;
-  const shown = runner.seats?.some(
-    (seat) =>
-      seat.windows?.length &&
-      (seat.seat?.active || (seat.accountEmail && seat.accountEmail === usage.accountEmail)),
+/** True when a seat row already shows the host-level probe's quota. */
+function hostQuotaShown(runner: Pick<ProviderRunnerAccountStatus, 'seats' | 'usage'>): boolean {
+  const email = runner.usage?.accountEmail;
+  return Boolean(
+    runner.seats?.some(
+      (seat) =>
+        seat.windows?.length && (seat.seat?.active || (email && seat.accountEmail === email)),
+    ),
   );
-  if (shown) return null;
-  const owner = runner.seats?.length && usage.accountEmail ? ` for ${usage.accountEmail}` : '';
-  return `${Math.round(usage.remainingPercent)}% left${owner}`;
 }
 
 /** One row per configured seat; cooling comes from the host ledger, not the quota sample. */
@@ -155,30 +150,31 @@ function hostWindows(usage: ProviderRunnerUsageMirror): ProviderUsageWindow[] {
 }
 
 /**
- * Seat rows for one runner; a runner without seat rows yields one host-login row when it has
- * an account or quota. Runners with neither (not installed, unsupported) yield nothing.
+ * Seat rows for one runner, plus a `host` row when the host-level probe read an account no seat
+ * row shows. Without seats, the host login is the only row when it has an account or quota;
+ * runners with neither (not installed, unsupported) yield nothing.
  */
 export function runnerQuotaRows(
   runner: ProviderRunnerAccountStatus,
   nowMs: number,
 ): SeatQuotaRowModel[] {
   const seats = seatQuotaRows(runner, nowMs);
-  if (seats.length) return seats;
   const usage = runner.usage;
   const windows = usage ? hostWindows(usage) : [];
+  const hostRow = (profile: string, state: SeatQuotaRowModel['state']): SeatQuotaRowModel => ({
+    profile,
+    email: usage?.accountEmail ?? null,
+    state,
+    coolingFor: null,
+    windows: quotaWindowModels(windows, nowMs),
+    sampleAge: windows.length ? sampleAge(usage?.observedAt, nowMs) : null,
+    error: usage?.error ?? runner.error ?? null,
+  });
+  if (seats.length)
+    return windows.length && !hostQuotaShown(runner) ? [...seats, hostRow('host', 'idle')] : seats;
   const hasAccount = runner.status === 'bound' || runner.status === 'ambient';
   if (!windows.length && !hasAccount) return [];
-  return [
-    {
-      profile: runner.activeLabel ?? 'ambient',
-      email: usage?.accountEmail ?? null,
-      state: 'active',
-      coolingFor: null,
-      windows: quotaWindowModels(windows, nowMs),
-      sampleAge: windows.length ? sampleAge(usage?.observedAt, nowMs) : null,
-      error: usage?.error ?? runner.error ?? null,
-    },
-  ];
+  return [hostRow(runner.activeLabel ?? 'ambient', 'active')];
 }
 
 /** Every machine × runner × seat with quota or an account, machine then runner order. */

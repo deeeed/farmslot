@@ -2,8 +2,6 @@ import { existsSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import type { NativeSeatQuota } from '@farmslot/protocol';
-
 import {
   accountJsonCommand,
   accountObject,
@@ -158,24 +156,37 @@ async function antigravityAccountBinary(options: NativeAccountProbeOptions): Pro
   }
 }
 
-/** Gemini + Claude/GPT pool windows from `agy usage --json`; undefined when unavailable. */
+/** Inside the node's 15s observation deadline, so a slow read never costs the login result. */
+const ANTIGRAVITY_USAGE_TIMEOUT_MS = 8_000;
+/** agy's exit status for an unknown command or flag; a failed `usage` read exits 1. */
+const AGY_USAGE_ERROR_EXIT = 2;
+
+type AntigravityQuota = Pick<NativeAccountState, 'quota' | 'quotaError'>;
+
+/** Gemini + Claude/GPT pool windows from `agy usage --json`, or why there are none. */
 async function antigravityUsageQuota(context: {
   cwd: string;
   executable: string;
   env: NodeJS.ProcessEnv;
-}): Promise<NativeSeatQuota | undefined> {
+}): Promise<AntigravityQuota> {
   let output: unknown;
   try {
-    output = await accountJsonCommand(context.executable, ['usage', '--json'], context);
-  } catch {
-    // Quota is advisory: agy builds before `usage` fail here and the login result still stands.
-    console.warn('[native-account] antigravity usage read unavailable');
-    return undefined;
+    output = await accountJsonCommand(context.executable, ['usage', '--json'], {
+      ...context,
+      timeoutMs: ANTIGRAVITY_USAGE_TIMEOUT_MS,
+    });
+  } catch (error) {
+    // Quota is advisory and the login result still stands. agy builds before `usage` reject the
+    // command; any other failure keeps the last sample (stale).
+    const unsupported =
+      error instanceof AccountProbeError && error.exitCode === AGY_USAGE_ERROR_EXIT;
+    console.warn(`[native-account] antigravity usage ${unsupported ? 'unsupported' : 'failed'}`);
+    return { quotaError: unsupported ? 'unsupported' : 'read-failed' };
   }
   const windows = antigravityUsageWindows(output);
   return windows.length
-    ? { windows, source: 'native-rpc', observedAt: new Date().toISOString() }
-    : undefined;
+    ? { quota: { windows, source: 'native-rpc', observedAt: new Date().toISOString() } }
+    : { quotaError: 'read-failed' };
 }
 
 /**
@@ -241,7 +252,7 @@ export async function observeAntigravityAccount(options: NativeAccountProbeOptio
         () => exited && cleanupConfirmed,
       );
       const usage = await quota;
-      return usage && state.login === 'authenticated' ? { ...state, quota: usage } : state;
+      return usage && state.login === 'authenticated' ? { ...state, ...usage } : state;
     },
   );
 }

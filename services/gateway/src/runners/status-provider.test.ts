@@ -221,5 +221,19 @@ describe('Antigravity subscription quota', () => {
     assert.equal(sub.remainingPercent, null);
     assert.equal(sub.loginMethod, 'agy 1.6.1');
     assert.deepEqual(sub.outcome, { identity: 'observed', quota: 'absent' });
+    const unsupported = mapAntigravityObservationToSubscription({
+      ...observation,
+      quotaError: 'unsupported',
+    });
+    assert.deepEqual(unsupported.outcome, { identity: 'observed', quota: 'absent' });
+  });
+
+  it('marks a failed usage read as a failed quota so the last sample is kept', () => {
+    const sub = mapAntigravityObservationToSubscription({
+      ...observation,
+      quotaError: 'read-failed',
+    });
+    assert.equal(sub.windows, undefined);
+    assert.deepEqual(sub.outcome, { identity: 'observed', quota: 'failed' });
   });
 });

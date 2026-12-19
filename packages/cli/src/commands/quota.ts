@@ -17,18 +17,17 @@ export function registerQuotaCommand(program: Command): void {
     .command('quota')
     .description('Show subscription quota windows (5h, weekly) for every host and provider seat')
     .option('--machine <id>', 'Limit to a machine (repeatable)', collect, [])
-    .option('--refresh', 'Wait for a live probe instead of the last snapshot (~20s per host)')
-    .action(async (opts: { machine: string[]; refresh?: boolean }, cmd: Command) => {
+    .action(async (opts: { machine: string[] }, cmd: Command) => {
       const { client, output } = resolveContext(cmd);
       const emit = createEmitter(output, cmd);
       try {
         const snapshot = await withProgress(
           'Reading subscription quota',
           () =>
-            client.call<ProviderAccountsSnapshotResult>(Methods.PROVIDER_ACCOUNTS_SNAPSHOT, {
-              ...(opts.machine.length ? { machines: opts.machine } : {}),
-              ...(opts.refresh ? { forceRefresh: true } : {}),
-            }),
+            client.call<ProviderAccountsSnapshotResult>(
+              Methods.PROVIDER_ACCOUNTS_SNAPSHOT,
+              opts.machine.length ? { machines: opts.machine } : {},
+            ),
           !emit.machine,
         );
         const report = quotaReport(snapshot, Date.now());

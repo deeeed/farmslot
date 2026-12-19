@@ -4,12 +4,13 @@ import test from 'node:test';
 import {
   type ProviderAccountsSnapshot,
   providerAccountsStoredData,
+  type ProviderRunnerAccountStatus,
 } from '../../src/contracts/provider-accounts.js';
 import {
   formatResetCountdown,
-  hostQuotaNote,
   providerQuotaRows,
   quotaWindowTitle,
+  runnerQuotaRows,
   seatQuotaRows,
   tightestQuotaWindow,
   windowLabel,
@@ -111,7 +112,7 @@ test('one row per seat with active/cooling state from the host ledger', () => {
   assert.deepEqual(seatQuotaRows({}, NOW), []);
 });
 
-test('the host-level quota stays visible until a seat row shows it', () => {
+test('the host-level quota keeps its own row until a seat row shows it', () => {
   const usage = {
     accountEmail: 'host@example.test',
     remainingPercent: 73,
@@ -130,19 +131,27 @@ test('the host-level quota stays visible until a seat row shows it', () => {
     },
   ];
   const seat = { ...usage, accountEmail: null, seat: { profile: 'ambient', active: true } };
-  assert.equal(hostQuotaNote({ usage }), '73% left');
-  assert.equal(hostQuotaNote({ usage, seats: [seat] }), '73% left for host@example.test');
-  assert.equal(hostQuotaNote({ usage, seats: [{ ...seat, windows }] }), null);
+  const claude = (runner: Partial<ProviderRunnerAccountStatus>) =>
+    runnerQuotaRows({ runner: 'claude', status: 'ambient', activeLabel: null, ...runner }, NOW).map(
+      (row) => [row.profile, row.state, row.email, row.windows.map((w) => w.remaining)],
+    );
+  // No seats: the host login carries the probe's single percentage.
+  assert.deepEqual(claude({ usage }), [['ambient', 'active', 'host@example.test', [73]]]);
+  // A seat without windows does not hide the host probe's quota for another account.
+  assert.deepEqual(claude({ usage, seats: [seat] }), [
+    ['ambient', 'active', null, []],
+    ['host', 'idle', 'host@example.test', [73]],
+  ]);
+  assert.deepEqual(claude({ usage, seats: [{ ...seat, windows }] }), [
+    ['ambient', 'active', null, [73]],
+  ]);
   const idle = { ...seat, windows, seat: { profile: 'work', active: false } };
   assert.equal(
-    hostQuotaNote({ usage, seats: [{ ...idle, accountEmail: 'work@example.test' }] }),
-    '73% left for host@example.test',
+    claude({ usage, seats: [{ ...idle, accountEmail: 'work@example.test' }] }).length,
+    2,
   );
-  assert.equal(
-    hostQuotaNote({ usage, seats: [{ ...idle, accountEmail: usage.accountEmail }] }),
-    null,
-  );
-  assert.equal(hostQuotaNote({ usage: { ...usage, remainingPercent: null } }), null);
+  assert.equal(claude({ usage, seats: [{ ...idle, accountEmail: usage.accountEmail }] }).length, 1);
+  assert.deepEqual(claude({ status: 'unsupported', usage: null }), []);
 
   const aged = (observedAt: string) =>
     seatQuotaRows({ seats: [{ ...seat, windows, observedAt }] }, NOW)[0]?.sampleAge;

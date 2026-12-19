@@ -34,6 +34,11 @@ function colorLeft(remaining: number | null): string {
   return TONE[quotaTone(remaining)](remaining === null ? 'n/a' : `${remaining}%`);
 }
 
+/** Node-reported text is untrusted: control characters could forge rows or move the cursor. */
+function cell(text: string): string {
+  return text.replace(/\p{Cc}+/gu, ' ');
+}
+
 /** One table line per quota window; a seat without windows gets one line with its reason. */
 export function formatQuotaReport(report: QuotaReport): string {
   const table = new TableRenderer()
@@ -46,17 +51,18 @@ export function formatQuotaReport(report: QuotaReport): string {
     .addColumn('NOTE', { shrinkable: true, minWidth: 12 });
   for (const row of report.rows) {
     const seat = row.state === 'active' ? row.profile : `${row.profile} (${row.state})`;
-    const note = row.error ?? (row.sampleAge ? `read ${row.sampleAge} ago` : (row.email ?? ''));
-    const base = [row.machine, row.runner, seat];
+    const error = row.error === null ? null : cell(row.error);
+    const note = error ?? (row.sampleAge ? `read ${row.sampleAge} ago` : cell(row.email ?? ''));
+    const base = [row.machine, row.runner, seat].map(cell);
     if (!row.windows.length) {
-      const reason = row.error ?? 'quota not reported';
+      const reason = error ?? 'quota not reported';
       table.addRow([...base, '-', '-', '-', reason], [...base, '-', '-', '-', dim(reason)]);
       continue;
     }
     for (const window of row.windows) {
       const left = window.remaining === null ? 'n/a' : `${window.remaining}%`;
       const resets = window.resetIn ?? '-';
-      const title = quotaWindowTitle(window);
+      const title = cell(quotaWindowTitle(window));
       table.addRow(
         [...base, title, left, resets, note],
         [...base, title, colorLeft(window.remaining), resets, dim(note)],
@@ -65,7 +71,7 @@ export function formatQuotaReport(report: QuotaReport): string {
   }
   const lines = ['', bold('Subscription quota')];
   if (report.unreachable.length)
-    lines.push(red(`Unreachable: ${report.unreachable.join(', ')} (last known rows only)`));
+    lines.push(red(`Unreachable: ${cell(report.unreachable.join(', '))} (last known rows only)`));
   lines.push(report.rows.length ? table.render() : dim('No provider accounts reported.\n'));
   return lines.join('\n');
 }

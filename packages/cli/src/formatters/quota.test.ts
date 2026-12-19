@@ -56,7 +56,7 @@ const snapshot: ProviderAccountsSnapshot = {
               loginMethod: null,
               source: null,
               seat: { profile: 'work', active: true },
-              error: 'signed-out',
+              error: 'signed-out\n\x1b[2Jforged  row',
             },
           ],
         },
@@ -82,6 +82,8 @@ test('quota report lists one line per window with exact reset and flags unreacha
     '',
   ]);
   assert.deepEqual(line('Gemini Models 5h')?.slice(3, 6), ['Gemini Models 5h', '85%', '-']);
-  assert.deepEqual(line('codex')?.slice(2), ['work', '-', '-', '-', 'signed-out']);
+  // Node-reported text cannot add lines or escape sequences to the table.
+  assert.deepEqual(line('codex')?.slice(2), ['work', '-', '-', '-', 'signed-out [2Jforged', 'row']);
+  assert.ok(!formatQuotaReport(report).includes('\x1b[2J'));
   assert.ok(lines.some((entry) => entry.startsWith('Unreachable: mini')));
 });

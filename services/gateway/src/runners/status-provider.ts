@@ -556,7 +556,7 @@ export function mapAntigravityObservationToSubscription(
   obs: NativeAccountObservation,
 ): RunnerActiveSubscription {
   if (obs.login === 'authenticated') {
-    // Node-reported windows cross a trust boundary: re-project them. agy before `usage` has none.
+    // Node-reported windows cross a trust boundary: re-project them.
     const windows = providerUsageWindows(obs.quota?.windows);
     const tightest = [...windows]
       .filter((window) => window.remainingPercent !== null)
@@ -574,7 +574,11 @@ export function mapAntigravityObservationToSubscription(
       source: 'antigravity-auth',
       supportsAccountBinding: false,
       codexBarProviderId: null,
-      outcome: { identity: 'observed', quota: windows.length ? 'observed' : 'absent' },
+      // A failed read keeps the last sample (stale); agy without `usage` has no quota at all.
+      outcome: {
+        identity: 'observed',
+        quota: windows.length ? 'observed' : obs.quotaError === 'read-failed' ? 'failed' : 'absent',
+      },
     };
   }
   if (!obs.installed || obs.reason === 'not-installed') {

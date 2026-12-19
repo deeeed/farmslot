@@ -2,11 +2,10 @@ import { html, LitElement, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import {
-  hostQuotaNote,
   type ProviderRunnerAccountStatus,
   quotaTone,
   quotaWindowTitle,
-  seatQuotaRows,
+  runnerQuotaRows,
   type SeatQuotaWindowModel,
 } from '@farmslot/protocol';
 
@@ -39,7 +38,7 @@ function renderWindow(window: SeatQuotaWindowModel) {
   </span>`;
 }
 
-/** Per-seat quota rows for one runner: window bars, live reset countdown, active/cooling. */
+/** Quota rows for one runner: window bars, live reset countdown, active/cooling. */
 @customElement('seat-quota-rows')
 export class SeatQuotaRows extends LitElement {
   @property({ attribute: false }) runner?: ProviderRunnerAccountStatus;
@@ -62,8 +61,9 @@ export class SeatQuotaRows extends LitElement {
   }
 
   override render() {
-    const rows = this.runner ? seatQuotaRows(this.runner, this._now) : [];
-    if (!rows.length) return nothing;
+    const rows = this.runner ? runnerQuotaRows(this.runner, this._now) : [];
+    // Seats always show; a seatless runner shows its host row only once it reports quota.
+    if (!this.runner?.seats?.length && !rows.some((row) => row.windows.length)) return nothing;
     return html`
       <style>
         seat-quota-rows {
@@ -150,12 +150,9 @@ export class SeatQuotaRows extends LitElement {
   }
 }
 
-/** The host-level "% left" note unless a seat row shows it, then one row per reported seat. */
+/** One row per seat, plus the host login's windows (e.g. Antigravity's model pools). */
 export function renderRunnerQuota(runner: ProviderRunnerAccountStatus) {
-  const note = hostQuotaNote(runner);
-  return html`${note ? ` · ${note}` : nothing}${runner.seats?.length
-    ? html`<seat-quota-rows .runner=${runner}></seat-quota-rows>`
-    : nothing}`;
+  return html`<seat-quota-rows .runner=${runner}></seat-quota-rows>`;
 }
 
 declare global {

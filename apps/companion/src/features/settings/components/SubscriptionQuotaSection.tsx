@@ -13,7 +13,7 @@ import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { useResourceQuery } from '../../../hooks/useResourceQuery';
 import { colors, fonts, radii, spacing, tabularNums } from '../../../lib/theme';
-import { useConnectionStore } from '../../../store/connection';
+import { useWorkspaceRenderAccess } from '../../../lib/use-workspace-render-access';
 import { settingsStyles } from '../settings.styles';
 import { SettingsRowGroup } from '../SettingsRowGroup';
 import { subscriptionQuotaView } from '../subscription-quota-model';
@@ -30,21 +30,29 @@ const FILL = {
 
 function QuotaWindow({ window }: { window: SeatQuotaWindowModel }) {
   const width = window.remaining ?? 0;
+  const title = quotaWindowTitle(window);
+  const left = window.remaining === null ? 'n/a' : `${width}%`;
+  const reset = window.resetIn ? `resets ${window.resetIn}` : '';
   return (
-    <View style={styles.window} accessible accessibilityLabel={quotaWindowTitle(window)}>
-      <Text style={styles.windowLabel} numberOfLines={1}>
-        {quotaWindowTitle(window)}
-      </Text>
-      <View style={styles.bar}>
-        <View
-          style={[
-            styles.barFill,
-            { width: `${width}%`, backgroundColor: FILL[quotaTone(window.remaining)] },
-          ]}
-        />
+    <View
+      style={styles.window}
+      accessible
+      accessibilityLabel={`${title}: ${left} left${reset ? `, ${reset}` : ''}`}
+    >
+      {/* Full title on its own line: pool names are long, and the duration tells windows apart. */}
+      <Text style={styles.windowLabel}>{title}</Text>
+      <View style={styles.meter}>
+        <View style={styles.bar}>
+          <View
+            style={[
+              styles.barFill,
+              { width: `${width}%`, backgroundColor: FILL[quotaTone(window.remaining)] },
+            ]}
+          />
+        </View>
+        <Text style={styles.percent}>{left}</Text>
+        <Text style={styles.reset}>{reset}</Text>
       </View>
-      <Text style={styles.percent}>{window.remaining === null ? 'n/a' : `${width}%`}</Text>
-      <Text style={styles.reset}>{window.resetIn ? `resets ${window.resetIn}` : ''}</Text>
     </View>
   );
 }
@@ -75,7 +83,8 @@ function QuotaRow({ row, isLast }: { row: ProviderQuotaRowModel; isLast: boolean
 
 /** Weekly and 5h subscription windows for every provider seat on every farm host. */
 export function SubscriptionQuotaSection() {
-  const access = useConnectionStore((s) => s.workspaceAccess);
+  // Kept scope: a cold offline launch still shows the owner's saved snapshot.
+  const access = useWorkspaceRenderAccess();
   const snapshot = useResourceQuery(access === 'farm' ? query : undefined);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -91,7 +100,10 @@ export function SubscriptionQuotaSection() {
   }
   const { rows, footer } = subscriptionQuotaView(snapshot.data, now);
   return (
-    <SettingsRowGroup title="Subscriptions & Weekly Quota" footer={footer}>
+    <SettingsRowGroup
+      title="Subscriptions & Weekly Quota"
+      footer={snapshot.status === 'stale' ? `Saved snapshot, not live. ${footer}` : footer}
+    >
       {rows.length ? (
         rows.map((row, index) => (
           <QuotaRow
@@ -127,17 +139,19 @@ const styles = StyleSheet.create({
     fontSize: fonts.sizeSm,
   },
   window: {
+    gap: spacing.xs,
+  },
+  windowLabel: {
+    color: colors.textSecondary,
+    fontSize: fonts.sizeSm,
+  },
+  meter: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
   },
-  windowLabel: {
-    flex: 1,
-    color: colors.textSecondary,
-    fontSize: fonts.sizeSm,
-  },
   bar: {
-    width: 64,
+    flex: 1,
     height: 6,
     borderRadius: radii.pill,
     backgroundColor: colors.borderStrong,
