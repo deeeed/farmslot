@@ -20,6 +20,7 @@ import {
   registeredCriteriaFromHandoff,
   TaskAcceptanceRefusal,
   transferEngineClaims,
+  transferFailedCaseClaims,
 } from './task-acceptance-ledger.js';
 import type { RecipeLogger, RecipeRunRequest, RecipeRunResult } from './types.js';
 
@@ -76,6 +77,7 @@ export function loadBoundTaskClaims(taskDir: string): RecipeClaimDeclaration[] |
  * Transfer a complete passing retained attempt's engine claims into `<taskDir>/artifacts/acceptance-status.json`
  * and advance `<taskDir>/artifacts/latest-valid-recipe-run.json`.
  * Claims are written before moving the pointer so both artifacts always name the same execution.
+ * A complete failed QA case transfers its claims without moving the pointer.
  */
 export function syncTaskAcceptanceLedger(
   taskDir: string,
@@ -84,7 +86,7 @@ export function syncTaskAcceptanceLedger(
     'status' | 'claimsPath' | 'tracePath' | 'claims' | 'selectedClaims'
   > & { stopAfterNode?: string },
 ): boolean {
-  if (result.status !== 'pass' || result.stopAfterNode !== undefined) return false;
+  if (!['pass', 'fail'].includes(result.status) || result.stopAfterNode !== undefined) return false;
   const artifactsDir = path.join(taskDir, 'artifacts');
   if (!fs.existsSync(artifactsDir)) return false;
   const realArtifacts = fs.realpathSync(artifactsDir);
@@ -98,12 +100,15 @@ export function syncTaskAcceptanceLedger(
   });
   if (!pointer) return false;
 
-  if (fs.existsSync(path.join(taskDir, HANDOFF_INPUT))) {
-    const { claimsPath, tracePath, selectedClaims } = result;
-    // In-memory claims stand in only when the engine wrote no claims package.
-    const claims = fs.existsSync(claimsPath) ? undefined : result.claims;
-    transferEngineClaims(taskDir, claimsPath, tracePath, selectedClaims, claims);
+  const hasHandoff = fs.existsSync(path.join(taskDir, HANDOFF_INPUT));
+  const { claimsPath, tracePath, selectedClaims } = result;
+  // In-memory claims stand in only when the engine wrote no claims package.
+  const claims = fs.existsSync(claimsPath) ? undefined : result.claims;
+  if (result.status === 'fail') {
+    if (hasHandoff) transferFailedCaseClaims(taskDir, claimsPath, tracePath, claims);
+    return false;
   }
+  if (hasHandoff) transferEngineClaims(taskDir, claimsPath, tracePath, selectedClaims, claims);
   writeAtomicJson(path.join(realArtifacts, 'latest-valid-recipe-run.json'), pointer, 0o600);
   return true;
 }
@@ -122,7 +127,7 @@ export function resolveEffectiveTaskClaims(
   return loadBoundTaskClaims(taskDir);
 }
 
-/** Best-effort task ledger sync called at the end of a complete passing runner execution. */
+/** Best-effort task ledger sync called at the end of a complete runner execution. */
 export function maybeSyncTaskAcceptance(
   request: Pick<RecipeRunRequest, 'taskAcceptance' | 'stopAfterNode'>,
   projectRoot: string,
@@ -132,7 +137,6 @@ export function maybeSyncTaskAcceptance(
 ): void {
   if (request.taskAcceptance === 'off' || request.taskAcceptance === 'host') return;
   if (request.stopAfterNode !== undefined) return;
-  if (result.status !== 'pass') return;
   const taskDir = resolveBoundTaskDir(projectRoot, env);
   if (!taskDir) return;
   try {

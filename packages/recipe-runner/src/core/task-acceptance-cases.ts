@@ -1,0 +1,272 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+import type {
+  AcceptanceCriterionRef,
+  RecipeClaimEvidence,
+  RecipeClaimLedger,
+} from '@farmslot/protocol';
+// The portable contract alone: worker scripts load this module on every `./mark`.
+import {
+  ACCEPTANCE_CRITERION_ID_PATTERN,
+  acceptanceRowExecution,
+  validateAcceptanceStatusLedger,
+} from '@farmslot/protocol/scripts/acceptance.mjs';
+
+import {
+  isEnoentError,
+  isRecipeClaimLedger,
+  isRecord,
+  readJsonValue,
+  taskRelativePath,
+} from './task-acceptance-io.js';
+
+// A QA task proves one criterion with several case executions. The task ledger keeps
+// one row per criterion, so that row aggregates every retained case. A failed case
+// blocks the criterion whatever order the cases ran in, and the row's evidence names
+// each contributing case trace so the next merge can rebuild them from their packages.
+
+export type QaClaimRow = RecipeClaimEvidence & { recipeRunId?: string };
+
+type CaseOutcome = 'product-failure' | 'infra-error' | 'incomplete' | 'proven';
+
+interface CaseExecution {
+  /** Task-relative package directory, `artifacts/recipe-runs/<attempt>`. */
+  dir: string;
+  recipeRunId: string;
+  /** Same recipe and parameters: a later execution of it supersedes this one. */
+  identity: string | null;
+  rows: Map<string, QaClaimRow>;
+}
+
+const QA_RESULT_INPUT = path.join('artifacts', 'qa-result.json');
+const INFRA_CAUSES = new Set(['harness', 'environment']);
+const RANK: Record<CaseOutcome, number> = {
+  proven: 1,
+  incomplete: 2,
+  'infra-error': 3,
+  'product-failure': 4,
+};
+const LABEL: Record<CaseOutcome, string> = {
+  proven: 'proven',
+  incomplete: 'incomplete proof',
+  'infra-error': 'infrastructure error',
+  'product-failure': 'product failure',
+};
+
+function readOptionalJson(file: string): unknown {
+  try {
+    return readJsonValue(file);
+  } catch (error) {
+    // An absent or torn package file carries no case data; the case is skipped.
+    if (isEnoentError(error) || error instanceof SyntaxError) return undefined;
+    throw error;
+  }
+}
+
+/** The package directory of a task-relative `.../trace.json`, or null. */
+function traceDir(file: string): string | null {
+  return path.posix.basename(file) === 'trace.json' ? path.posix.dirname(file) : null;
+}
+
+function caseIdentity(taskDir: string, dir: string): string | null {
+  const invocation = readOptionalJson(path.join(taskDir, dir, 'recipe-invocation.json'));
+  if (!isRecord(invocation) || typeof invocation.recipeDigest !== 'string') return null;
+  return `${invocation.recipeDigest}\n${JSON.stringify(invocation.params ?? {})}`;
+}
+
+/** Task-relative package dirs `qa-result.json` selects, or null before it is written. */
+function selectedCaseDirs(taskDir: string): Set<string> | null {
+  const result = readOptionalJson(path.join(taskDir, QA_RESULT_INPUT));
+  if (!isRecord(result) || !isRecord(result.packages)) return null;
+  return new Set(
+    Object.values(result.packages).flatMap((dir) =>
+      typeof dir === 'string' ? [path.posix.join('artifacts', dir)] : [],
+    ),
+  );
+}
+
+/** A criterion row still carries its registered text; other claim ids always do. */
+function registeredText(
+  registered: readonly AcceptanceCriterionRef[],
+  row: { id: string; text: string },
+): boolean {
+  if (!ACCEPTANCE_CRITERION_ID_PATTERN.test(row.id)) return true;
+  return registered.find(({ id }) => id === row.id)?.text === row.text;
+}
+
+/** One retained case rebuilt from its engine package, as the transfer wrote it. */
+function readCase(
+  taskDir: string,
+  dir: string,
+  registered: readonly AcceptanceCriterionRef[],
+): CaseExecution | null {
+  const realTask = fs.realpathSync(taskDir);
+  const root = path.join(taskDir, dir);
+  const claims = readOptionalJson(path.join(root, 'acceptance-status.json'));
+  if (!isRecipeClaimLedger(claims) || !fs.existsSync(path.join(root, 'trace.json'))) return null;
+  const trace = `${dir}/trace.json`;
+  const rows = new Map<string, QaClaimRow>();
+  for (const row of claims.criteria) {
+    if (!registeredText(registered, row)) continue;
+    const evidence = row.evidence
+      .map((file) => taskRelativePath(realTask, path.resolve(root, file)))
+      .filter((file): file is string => file !== null);
+    rows.set(row.id, {
+      ...row,
+      evidence: [...new Set([trace, ...evidence])],
+      recipeRunId: claims.recipeRunId,
+    });
+  }
+  return { dir, recipeRunId: claims.recipeRunId, identity: caseIdentity(taskDir, dir), rows };
+}
+
+/**
+ * Every case the stored ledger still binds: each row names its contributing case
+ * traces. A case whose package is gone or now holds another execution is dropped.
+ * `own` maps a criterion to its stored row, kept on the case it came from.
+ */
+function storedCases(
+  taskDir: string,
+  registered: readonly AcceptanceCriterionRef[],
+  stored: RecipeClaimLedger,
+): { cases: CaseExecution[]; own: Map<string, QaClaimRow> } {
+  const cases = new Map<string, CaseExecution>();
+  const own = new Map<string, QaClaimRow>();
+  for (const row of stored.criteria as readonly QaClaimRow[]) {
+    if (!registeredText(registered, row)) continue;
+    for (const dir of row.evidence.flatMap((file) => traceDir(file) ?? [])) {
+      if (cases.has(dir)) continue;
+      const entry = readCase(taskDir, dir, registered);
+      if (entry) cases.set(dir, entry);
+    }
+    // The stored row keeps transfer-time detail (a repair's retained rows) on its own
+    // case while all of its own evidence is still present.
+    const execution = acceptanceRowExecution(stored, row);
+    const source = [...cases.values()].find((entry) => entry.recipeRunId === execution);
+    if (!source) continue;
+    const evidence = row.evidence.filter((file) => [null, source.dir].includes(traceDir(file)));
+    if (!evidence.every((file) => fs.existsSync(path.join(taskDir, file)))) continue;
+    // The engine note, never a previous aggregate's.
+    const note = source.rows.get(row.id)?.note;
+    const kept: QaClaimRow = { ...row, evidence, recipeRunId: execution, note };
+    source.rows.set(row.id, kept);
+    own.set(row.id, kept);
+  }
+  return { cases: [...cases.values()], own };
+}
+
+/** The new execution's own case, keyed by the package its trace sits in. */
+function newCase(taskDir: string, claims: RecipeClaimLedger): CaseExecution {
+  const dir =
+    claims.criteria.flatMap((row) => row.evidence.flatMap((file) => traceDir(file) ?? []))[0] ?? '';
+  return {
+    dir,
+    recipeRunId: claims.recipeRunId,
+    identity: dir ? caseIdentity(taskDir, dir) : null,
+    rows: new Map(
+      claims.criteria.map((row) => [row.id, { ...row, recipeRunId: claims.recipeRunId }]),
+    ),
+  };
+}
+
+function failedAssertionCauses(taskDir: string, entry: CaseExecution, row: QaClaimRow): string[] {
+  const trace = readOptionalJson(path.join(taskDir, entry.dir, 'trace.json'));
+  const entries = isRecord(trace) && Array.isArray(trace.entries) ? trace.entries : [];
+  return row.assertionIndices.flatMap((index) => {
+    const step: unknown = entries[index];
+    if (!isRecord(step) || step.ok !== false) return [];
+    return [typeof step.cause_class === 'string' ? step.cause_class : 'unknown'];
+  });
+}
+
+function runHadInfraError(taskDir: string, entry: CaseExecution): boolean {
+  const summary = readOptionalJson(path.join(taskDir, entry.dir, 'summary.json'));
+  const counts = isRecord(summary) && isRecord(summary.cause_counts) ? summary.cause_counts : {};
+  return [...INFRA_CAUSES].some((cause) => Number(counts[cause] ?? 0) > 0);
+}
+
+/**
+ * Product failure: a proving assertion failed on the subject (or an unclassified cause).
+ * Infrastructure error: every failed proving assertion blamed the harness or environment.
+ */
+function caseOutcome(taskDir: string, entry: CaseExecution, row: QaClaimRow): CaseOutcome {
+  if (row.verdict === 'proven') return 'proven';
+  if (row.verdict === 'failed') {
+    const causes = failedAssertionCauses(taskDir, entry, row);
+    return causes.length > 0 && causes.every((cause) => INFRA_CAUSES.has(cause))
+      ? 'infra-error'
+      : 'product-failure';
+  }
+  return runHadInfraError(taskDir, entry) ? 'infra-error' : 'incomplete';
+}
+
+/** One criterion row over every case that addresses it; the worst outcome stands. */
+function aggregateRow(
+  taskDir: string,
+  id: string,
+  cases: readonly CaseExecution[],
+  storedRow: QaClaimRow | undefined,
+): QaClaimRow | undefined {
+  const addressed = cases.flatMap((entry) => {
+    const row = entry.rows.get(id);
+    return row && row.recipeNodes.length > 0
+      ? [{ entry, row, outcome: caseOutcome(taskDir, entry, row) }]
+      : [];
+  });
+  if (addressed.length === 0) {
+    // No case proves it: the stored row stands while its case does, else the newest row.
+    const alive = storedRow && cases.some((entry) => entry.rows.get(id) === storedRow);
+    return alive ? storedRow : (cases.at(-1)?.rows.get(id) ?? storedRow);
+  }
+  // Ties go to the newest case, as a rerun's row replaces the one it repeats.
+  const worst = addressed.reduce((best, next) =>
+    RANK[next.outcome] >= RANK[best.outcome] ? next : best,
+  );
+  const evidence = [
+    ...new Set([
+      ...worst.row.evidence,
+      ...addressed.filter((item) => item !== worst).map(({ entry }) => `${entry.dir}/trace.json`),
+    ]),
+  ];
+  if (worst.outcome === 'proven') return { ...worst.row, evidence };
+  const outcomes = addressed.map(({ entry, outcome }) => `${entry.dir} ${LABEL[outcome]}`);
+  const note = [
+    ...(worst.row.note ? [worst.row.note] : []),
+    `${LABEL[worst.outcome]} in ${worst.entry.dir}.`,
+    ...(outcomes.length > 1 ? [`Cases: ${outcomes.join('; ')}.`] : []),
+  ].join(' ');
+  return { ...worst.row, evidence, note };
+}
+
+/**
+ * One QA ledger keyed by claim id over every retained case execution. A later
+ * execution of the same recipe and parameters, a rerun into the same package
+ * directory, or a package `qa-result.json` leaves unselected is superseded.
+ */
+export function aggregateCaseClaims(
+  taskDir: string,
+  registered: readonly AcceptanceCriterionRef[],
+  claims: RecipeClaimLedger,
+  stored: unknown,
+): RecipeClaimLedger {
+  const current = newCase(taskDir, claims);
+  const valid = isRecipeClaimLedger(stored) && validateAcceptanceStatusLedger(stored).length === 0;
+  const prior = valid
+    ? storedCases(taskDir, registered, stored)
+    : { cases: [], own: new Map<string, QaClaimRow>() };
+  const selected = selectedCaseDirs(taskDir);
+  const cases = [
+    ...prior.cases.filter(
+      (entry) =>
+        entry.dir !== current.dir &&
+        entry.recipeRunId !== current.recipeRunId &&
+        (entry.identity === null || entry.identity !== current.identity) &&
+        (!selected || selected.has(entry.dir)),
+    ),
+    current,
+  ];
+  const ids = [...new Set([...claims.criteria.map(({ id }) => id), ...prior.own.keys()])];
+  const criteria = ids.flatMap((id) => aggregateRow(taskDir, id, cases, prior.own.get(id)) ?? []);
+  return { ...claims, criteria };
+}

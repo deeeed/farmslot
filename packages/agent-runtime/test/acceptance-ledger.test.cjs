@@ -174,10 +174,15 @@ test('read-command argument errors never write a ledger', (t) => {
  * One QA case execution and its retained package: rows it addresses carry a proof
  * node, the rest are missing, and every row cites the package trace.
  */
-function caseClaims(dir, recipeRunId, addressed, caseDir = recipeRunId) {
+function caseClaims(dir, recipeRunId, addressed, caseDir = recipeRunId, recipe = recipeRunId) {
   const root = `artifacts/recipe-runs/${caseDir}`;
   mkdirSync(path.join(dir, root), { recursive: true });
   writeFileSync(path.join(dir, root, 'trace.json'), '{}');
+  // Executions of one recipe with the same parameters are attempts of one case.
+  writeFileSync(
+    path.join(dir, root, 'recipe-invocation.json'),
+    JSON.stringify({ recipeDigest: `sha256:${recipe}`, params: {} }),
+  );
   const claims = engineClaims(CRITERIA);
   const ledger = {
     ...claims,
@@ -216,17 +221,23 @@ test('a QA task merges its case executions into one ledger keyed by criterion', 
     ['AC-2', 'weak', 'qa-03'],
     ['AC-3', 'proven', 'qa-08'],
   ]);
-  // A case that addresses none of them keeps every row; a rerun replaces only what it addresses.
+  // A case that addresses none of them keeps every row; a rerun of a case replaces that case.
   setDerivedClaims(dir, caseClaims(dir, 'qa-11', {}));
-  setDerivedClaims(dir, caseClaims(dir, 'qa-03-rerun', { 'AC-2': 'proven' }));
+  setDerivedClaims(
+    dir,
+    caseClaims(dir, 'qa-03-rerun', { 'AC-1': 'proven', 'AC-2': 'proven' }, 'qa-03-rerun', 'qa-03'),
+  );
   assert.deepEqual(rows(dir), [
-    ['AC-1', 'proven', 'qa-03'],
+    ['AC-1', 'proven', 'qa-03-rerun'],
     ['AC-2', 'proven', 'qa-03-rerun'],
     ['AC-3', 'proven', 'qa-08'],
   ]);
   assert.deepEqual(acceptanceContractIssues(dir), []);
   // A later missing verdict replaces earlier proof of the criterion it addresses.
-  setDerivedClaims(dir, caseClaims(dir, 'qa-08-rerun', { 'AC-3': 'missing' }));
+  setDerivedClaims(
+    dir,
+    caseClaims(dir, 'qa-08-rerun', { 'AC-3': 'missing' }, 'qa-08-rerun', 'qa-08'),
+  );
   assert.deepEqual(rows(dir)[2], ['AC-3', 'missing', 'qa-08-rerun']);
   assert.match(acceptanceContractIssues(dir).join('\n'), /AC-3 is missing/);
 });

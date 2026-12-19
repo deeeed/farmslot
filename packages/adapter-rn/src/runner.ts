@@ -1,14 +1,10 @@
-import { createRequire } from 'node:module';
 import path from 'node:path';
 
-import { recordRecipeAttemptSelection } from '@farmslot/agent-runtime/scripts/retained-recipe-attempt.cjs';
 import {
-  type AcceptanceProofMode,
   digestRecipeDocument,
   getRecipeActionManifestActionNames,
   isRecord,
   type RecipeActionManifestDocument,
-  type RecipeClaimEvidence,
 } from '@farmslot/protocol';
 import {
   type ActionHandler,
@@ -16,7 +12,6 @@ import {
   createCaptureHelperVideoRecorder,
   createRecipeRunner,
   createStandardUiAdapters,
-  isSelectableTaskAttemptDir,
   loadRecipeLibraries,
   type RecipeLibrarySource,
   type RecipeVideoRecordingOptions,
@@ -55,23 +50,9 @@ import {
 } from './performance-capture.js';
 import { createRedactingCoreAdapters } from './redaction.js';
 import { createIosSimulatorVideoRecorder } from './simctl-video-recorder.js';
+import { recordTaskExecution, taskClaims } from './task-acceptance.js';
 import { ADAPTER_RN_PACKAGE_VERSIONS } from './version.js';
 import { createAndroidVideoRecorder } from './video-recorder.js';
-
-interface TaskAcceptanceTransport {
-  requireHandoffAcceptanceCriteria(
-    taskDir: string,
-  ): Array<{ id: string; text: string; proofMode?: AcceptanceProofMode }>;
-  transferEngineClaims(
-    taskDir: string,
-    claimsPath: string,
-    tracePath: string,
-    selectedClaims?: readonly RecipeClaimEvidence[],
-  ): unknown;
-}
-const require = createRequire(import.meta.url);
-const taskAcceptance =
-  require('@farmslot/agent-runtime/scripts/acceptance-ledger.cjs') as TaskAcceptanceTransport;
 
 export interface ExpoRecipeRunOptions {
   projectRoot?: string;
@@ -123,13 +104,7 @@ export async function runExpoRecipeDocument(
   );
   const configuredTaskDir = process.env.RECIPE_TASK_DIR || process.env.FARMSLOT_TASK_DIR;
   const taskDir = configuredTaskDir ? path.resolve(projectRoot, configuredTaskDir) : null;
-  const claims = taskDir
-    ? taskAcceptance.requireHandoffAcceptanceCriteria(taskDir).map(({ id, text, proofMode }) => ({
-        id,
-        claim: text,
-        ...(proofMode ? { proofMode } : {}),
-      }))
-    : undefined;
+  const claims = taskDir ? taskClaims(taskDir) : undefined;
 
   const manifest = (await readJsonFile(manifestPath)) as RecipeActionManifestDocument;
   const platform = normalizeRecipeAdapter(process.env.PLATFORM);
@@ -200,19 +175,7 @@ export async function runExpoRecipeDocument(
       taskAcceptance: 'host',
       ...(claims ? { claims } : {}),
     });
-    if (
-      taskDir &&
-      result.status === 'pass' &&
-      isSelectableTaskAttemptDir(taskDir, path.dirname(result.tracePath))
-    ) {
-      taskAcceptance.transferEngineClaims(
-        taskDir,
-        result.claimsPath,
-        result.tracePath,
-        result.selectedClaims,
-      );
-      recordRecipeAttemptSelection(taskDir, path.dirname(result.tracePath));
-    }
+    if (taskDir) recordTaskExecution(taskDir, result);
     return result;
   } finally {
     if (cdpProfile) await closeUiTransportQuietly(cdpProfile, 'CDP profile');

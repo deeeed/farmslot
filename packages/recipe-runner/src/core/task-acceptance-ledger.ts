@@ -12,16 +12,15 @@ import {
   ACCEPTANCE_REGISTRATION_INPUT,
   ACCEPTANCE_STATUS_ARTIFACT,
   acceptanceCriteriaMatch,
-  acceptanceRowExecution,
   INHERITED_ACCEPTANCE_INPUT,
   registeredAcceptanceCriteria,
   validateAcceptanceStatusLedger,
 } from '@farmslot/protocol/scripts/acceptance.mjs';
 
+import { aggregateCaseClaims } from './task-acceptance-cases.js';
 import {
   assertEvidencePath,
   isEnoentError,
-  isRecipeClaimLedger,
   isRecord,
   isValidInheritedReference,
   parseClaimLedger,
@@ -39,8 +38,6 @@ export { assertEvidencePath, TaskAcceptanceRefusal };
 
 const HANDOFF_INPUT = path.join('inputs', 'handoff.json');
 const TERMINAL_CONTRACT_INPUT = path.join('inputs', 'worker-terminal-contract.json');
-
-type QaClaimRow = RecipeClaimEvidence & { recipeRunId?: string };
 
 /** A task-dir JSON object; an absent file reads as `{}`, like every task-dir reader. */
 export function readTaskObject(file: string): Record<string, unknown> {
@@ -221,6 +218,22 @@ export function transferEngineClaims(
 }
 
 /**
+ * A complete failed execution is a QA case result: transfer its claims so the
+ * failure stands against the criteria it addresses. Other flows keep only their
+ * selected passing execution. Returns whether the claims were written.
+ */
+export function transferFailedCaseClaims(
+  taskDir: string,
+  claimsPath: string,
+  tracePath: string,
+  claims?: RecipeClaimLedger,
+): boolean {
+  if (readTaskObject(path.join(taskDir, HANDOFF_INPUT)).flow !== 'qa') return false;
+  transferEngineClaims(taskDir, claimsPath, tracePath, undefined, claims);
+  return true;
+}
+
+/**
  * The retained package a task row came from: the directory of its transported
  * trace whose engine claims still name the row's execution, or null.
  */
@@ -245,11 +258,7 @@ export function rowPackageDir(
   return null;
 }
 
-/**
- * One QA ledger keyed by claim id. A row the new execution addresses (a selected
- * node proves it) replaces the stored row; every other stored row keeps the case
- * execution it came from, so the gate can bind it to that case's package.
- */
+/** A QA ledger aggregates every retained case execution per criterion. */
 function mergeCaseClaims(
   taskDir: string,
   registered: readonly AcceptanceCriterionRef[],
@@ -263,33 +272,5 @@ function mergeCaseClaims(
     if (!(error instanceof TaskAcceptanceRefusal)) throw error;
     stored = null;
   }
-  const kept = new Map<string, QaClaimRow>();
-  if (isRecipeClaimLedger(stored) && validateAcceptanceStatusLedger(stored).length === 0) {
-    const rows: readonly QaClaimRow[] = stored.criteria;
-    for (const row of rows) {
-      const registration = registered.find(({ id }) => id === row.id);
-      if (ACCEPTANCE_CRITERION_ID_PATTERN.test(row.id) && registration?.text !== row.text) continue;
-      const execution = acceptanceRowExecution(stored, row);
-      // A row whose evidence is gone, or whose case directory now holds another
-      // execution, has nothing left to bind; the new row stands.
-      if (
-        !execution ||
-        !row.evidence.every((file) => fs.existsSync(path.join(taskDir, file))) ||
-        !rowPackageDir(taskDir, row, execution)
-      ) {
-        continue;
-      }
-      kept.set(row.id, { ...row, recipeRunId: execution });
-    }
-  }
-  const criteria: QaClaimRow[] = claims.criteria.map(
-    (row) =>
-      (row.recipeNodes.length === 0 && kept.get(row.id)) || {
-        ...row,
-        recipeRunId: claims.recipeRunId,
-      },
-  );
-  const ids = new Set(criteria.map(({ id }) => id));
-  for (const row of kept.values()) if (!ids.has(row.id)) criteria.push(row);
-  return { ...claims, criteria };
+  return aggregateCaseClaims(taskDir, registered, claims, stored);
 }

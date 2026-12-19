@@ -77,6 +77,8 @@ const writeAcceptanceLedger = (...args) => write('writeAcceptanceLedger', args);
 const setDerivedClaims = (...args) => write('setDerivedClaims', args);
 /** Transport one execution's engine claims (`claimsPath`) with evidence led by its trace. */
 const transferEngineClaims = (...args) => write('transferEngineClaims', args);
+/** Transport a complete failed QA case execution; other flows write nothing. */
+const transferFailedCaseClaims = (...args) => write('transferFailedCaseClaims', args);
 /** The retained package directory a task row came from, or null. */
 const rowPackageDir = (...args) => write('rowPackageDir', args);
 
@@ -361,6 +363,7 @@ module.exports = {
   setDerivedClaims,
   summarizeAcceptanceStatus,
   transferEngineClaims,
+  transferFailedCaseClaims,
   validateAcceptanceStatusLedger,
   writeAcceptanceLedger,
 };
