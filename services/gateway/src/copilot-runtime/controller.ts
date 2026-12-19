@@ -41,11 +41,7 @@ import {
 
 import { getActiveResources } from '../fleet/resource-manager.js';
 import { getCachedFleet } from '../fleet/state.js';
-import {
-  ensureSessionLinksRecord,
-  noteSessionClosed,
-  noteSessionState,
-} from '../native-control/session-links.js';
+import { ensureSessionLinksRecord, noteSessionState } from '../native-control/session-links.js';
 import { onNativeSessionChange } from '../resources/native-session-changes.js';
 import { resourceRevisions } from '../resources/revisions.js';
 import { workspaceObservations, workspaceSourceId } from '../resources/workspace-observations.js';
@@ -103,6 +99,7 @@ import {
   sameDirtyPaths,
 } from './resume.js';
 import { copilotSafeReadRoots, resolveCopilotStartSafetyTier } from './safety-tier-policy.js';
+import { noteCopilotSessionClosed, noteCopilotSessionObserved } from './session-analytics.js';
 import {
   type CopilotAuditRecord,
   CopilotRuntimeStore,
@@ -896,7 +893,7 @@ export class CopilotRuntimeController {
         localAutostart,
         startStopSeq,
       });
-      noteSessionClosed(owner, rotateFrom.id); // Retired: closed, already stopped, or gone.
+      noteCopilotSessionClosed(this.native, owner, rotateFrom.id); // Retired or gone.
       // Revalidate live checkout immediately after async journal reads, handover write, and close
       // so a checkout mutation during retirement can never launch in dangerous bypass mode.
       if (safetyTier === 'dangerous' && tierResolution.postRetireCheckoutPolicy !== 'none') {
@@ -1017,7 +1014,7 @@ export class CopilotRuntimeController {
     }
     if (this.hasStopIntent(attempt)) {
       await this.native.close(owner, attempt);
-      noteSessionClosed(owner, attempt);
+      noteCopilotSessionClosed(this.native, owner, attempt);
       throw new Error('Co-Pilot start was stopped');
     }
     if (this.owner() !== owner)
@@ -1124,10 +1121,10 @@ export class CopilotRuntimeController {
         }
         this.assertNative(observed, owner, id);
         if (observed.state === 'closed' && observed.processStopped)
-          return noteSessionState(observed);
+          return noteCopilotSessionObserved(observed);
         authorize();
         await this.native.close(owner, id);
-        noteSessionClosed(owner, id);
+        noteCopilotSessionClosed(this.native, owner, id);
       };
       // Close a materialized process promptly. A pre-ensure reservation remains fenced
       // until its in-flight launch settles, then the host confirms absence or closure.

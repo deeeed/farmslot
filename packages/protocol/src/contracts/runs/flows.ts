@@ -1,5 +1,14 @@
-export type FlowType = 'fix-bug' | 'review-pr' | 'qa' | 'dev' | 'pr-complete' | 'update-branch';
-export type RunLane = 'production' | 'validation' | 'comparison';
+export const FLOW_TYPES = [
+  'fix-bug',
+  'review-pr',
+  'qa',
+  'dev',
+  'pr-complete',
+  'update-branch',
+] as const;
+export type FlowType = (typeof FLOW_TYPES)[number];
+export const RUN_LANES = ['production', 'validation', 'comparison'] as const;
+export type RunLane = (typeof RUN_LANES)[number];
 
 /**
  * Read-only PR evaluation flows that do not mutate the target branch and write

@@ -1,0 +1,1 @@
+- Add `scripts/prove-analytics-cost.mjs`, a live canary that checks the `analytics.query` cost rollup against run-detail subtotals and a native session record.

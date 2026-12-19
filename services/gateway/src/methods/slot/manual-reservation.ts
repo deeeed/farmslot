@@ -25,6 +25,7 @@ import { GatewayMethodError } from '../../core/method-error.js';
 import { manualReservationFromRow } from '../../fleet/manual-reservation.js';
 import { loadFleetStatus, loadProjectConfig, statusRowLifecycle } from '../../fleet/state.js';
 import { assertPackAutoUpdateAdmissionOpen } from '../../host-services/pack-auto-update.js';
+import { noteClosedChatSession } from '../../native-control/session-links-route.js';
 import { nativeSessionRoute } from '../native-session.js';
 
 import {
@@ -78,7 +79,9 @@ function defaultDeps(): SlotManualReservationDeps {
         session: NativeSessionInfo;
       },
     closeNativeSession: async (params, actingPrincipal, emit) => {
-      await nativeSessionRoute(Methods.NATIVE_SESSION_CLOSE, params, actingPrincipal, emit);
+      noteClosedChatSession(
+        await nativeSessionRoute(Methods.NATIVE_SESSION_CLOSE, params, actingPrincipal, emit),
+      );
     },
     checkWorkingTreeClean: (vars, row, deps) =>
       checkWorkspaceBaselineClean(vars, row, { loadProjectConfig: deps.loadProjectConfig }),

@@ -16,11 +16,13 @@ import {
 import { GatewayMethodError } from '../core/method-error.js';
 import { authorizeNativeCaller, nativeSessionRoute } from '../methods/native-session.js';
 import { publishNativeSessionChange } from '../resources/native-session-changes.js';
+import { noteNativeSessionAnalytics } from '../runs/analytics-session.js';
 import { nativeRouteOwner } from '../security/native-standalone.js';
 
 import {
   assertParentInScope,
   decorateNativeResult,
+  decorateNativeSession,
   ensureSessionLinksRecord,
   noteOpeningPrompt,
   noteSessionTitle,
@@ -173,5 +175,13 @@ export async function nativeSessionLinksRoute(
   }
   const renamed = (result as { session?: NativeSessionInfo }).session;
   if (method === Methods.NATIVE_SESSION_RENAME && renamed) noteSessionTitle(renamed);
-  return decorateNativeResult(result);
+  const decorated = decorateNativeResult(result);
+  if (method === Methods.NATIVE_SESSION_CLOSE) noteClosedChatSession(decorated);
+  return decorated;
+}
+
+/** A confirmed standalone chat close, from any route that closes one, records its spend. */
+export function noteClosedChatSession(result: unknown): void {
+  const closed = (result as { session?: NativeSessionInfo } | undefined)?.session;
+  if (closed) noteNativeSessionAnalytics(async () => decorateNativeSession(closed), 'chat');
 }

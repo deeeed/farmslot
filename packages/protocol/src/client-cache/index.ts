@@ -4,6 +4,7 @@ export { createGatewayResourceCache, readRefused } from './cache.js';
 export * from './command-method.js';
 export { runResourceStoreConformance } from './conformance.js';
 export * from './content.js';
+export { analyticsQueryParams } from './d07-domains.js';
 export * from './diff-apply.js';
 export * from './entity-collection.js';
 export * from './entity-guards.js';

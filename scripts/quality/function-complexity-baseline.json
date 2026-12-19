@@ -4697,10 +4697,6 @@
       "lines": 43,
       "complexity": 26
     },
-    "services/gateway/src/runs/analytics.ts::aggregateAnalytics": {
-      "lines": 122,
-      "complexity": 37
-    },
     "services/gateway/src/runs/storage-archive.ts::stageStoragePaths": {
       "lines": 125,
       "complexity": 34
