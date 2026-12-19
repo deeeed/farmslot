@@ -21,15 +21,22 @@ mock.module('../core/exec.js', {
     },
   },
 });
+let collections = 0;
+let tcpGate: Promise<void> = Promise.resolve();
 const realTcp = await import('@farmslot/protocol/node/tcp-metrics');
 mock.module('@farmslot/protocol/node/tcp-metrics', {
   namedExports: {
     ...realTcp,
-    collectTcpMetrics: async () => ({
-      severity: 'unknown',
-      error: 'fixture unavailable',
-      collectedAt: '2024-01-01T00:00:00Z',
-    }),
+    // Runs once per collection on every platform, unlike the darwin-only exec probes.
+    collectTcpMetrics: async () => {
+      collections += 1;
+      await tcpGate;
+      return {
+        severity: 'unknown',
+        error: 'fixture unavailable',
+        collectedAt: '2024-01-01T00:00:00Z',
+      };
+    },
   },
 });
 const { collectLocalMetrics, startLocalCollection, stopLocalCollection } =
@@ -52,25 +59,21 @@ test('failed host probes fall back to documented defaults without blocking', asy
 });
 
 test('a slow collection is not stacked behind by the next tick', async (t) => {
-  calls.length = 0;
+  collections = 0;
   let release!: () => void;
-  const pending = new Promise<void>((resolve) => (release = resolve));
-  reply = async () => {
-    await pending;
-    return { stdout: '', stderr: '', exitCode: 1 };
-  };
+  tcpGate = new Promise<void>((resolve) => (release = resolve));
   t.after(() => {
     stopLocalCollection();
     release();
+    tcpGate = Promise.resolve();
   });
   startLocalCollection('local-test', 10);
   // Poll for the first tick with a ceiling instead of assuming when it lands.
   const deadline = Date.now() + 2_000;
-  while (calls.length === 0 && Date.now() < deadline)
+  while (collections === 0 && Date.now() < deadline)
     await new Promise((resolve) => setTimeout(resolve, 5));
-  const first = calls.length;
-  assert.ok(first > 0, 'the first tick started a collection');
+  assert.equal(collections, 1, 'the first tick started a collection');
   // Several more 10 ms ticks pass while that collection is still pending.
   await new Promise((resolve) => setTimeout(resolve, 60));
-  assert.equal(calls.length, first, 'later ticks waited for the pending collection');
+  assert.equal(collections, 1, 'later ticks waited for the pending collection');
 });
