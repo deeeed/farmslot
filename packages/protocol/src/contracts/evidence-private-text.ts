@@ -1,7 +1,7 @@
 // What an evidence bundle must never carry (ADR-082): the farm's own addresses and paths.
 
 const LOCAL_PATH =
-  /(?<![\w.~/-])\/(?:Users\/[^/\s]+|home\/[^/\s]+\/[^/\s]+|root\/[^/\s]+|private\/[^/\s]+|var\/folders\/[^/\s]+|tmp\/[^/\s]+|Volumes\/[^/\s]+)|\bfile:\/\/|\b[A-Za-z]:\\\w/u;
+  /(?<![\w.~/-])\/(?:Users\/[^/\s]+|home\/[^/\s]+\/[^/\s]+|root\/[^/\s]+|private\/[^/\s]+|(?:var|tmp|opt|srv|mnt|etc|usr|Volumes|Library|Applications)\/[^/\s]+)|\bfile:\/\/|\b[A-Za-z]:\\\w/u;
 const GATEWAY_URL = /\b(?:wss?|farmslot):\/\/[^\s]/iu;
 const PRIVATE_HOST =
   '(?:localhost|127(?:\\.\\d{1,3}){3}|0\\.0\\.0\\.0|\\[[0-9a-f:]*\\]|10(?:\\.\\d{1,3}){3}|192\\.168(?:\\.\\d{1,3}){2}|172\\.(?:1[6-9]|2\\d|3[01])(?:\\.\\d{1,3}){2}|[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.(?:local|lan|internal|ts\\.net))';

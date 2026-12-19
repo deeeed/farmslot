@@ -95,6 +95,10 @@ export function registerRecipeEvidenceCommands(recipe: Command): void {
         else
           output.write(
             `Evidence review: ${result.reviewUrl}\nBundle: ${result.bundleId} (${result.uploadedBlobs} new media files, ${result.tier} tier)\n${
+              result.tier === 'public' && !result.openedAsReader
+                ? 'Not opened as a reader: the page has no web address yet.\n'
+                : ''
+            }${
               result.publicFromPrivate
                 ? 'Warning: evidence from a repository not known to be public is now public, as allowPublicFromPrivate permits.\n'
                 : ''

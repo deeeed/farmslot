@@ -101,9 +101,19 @@ test('a bundle that overstates its cases, hides a field or breaks a budget is re
       (v) => Object.assign(v.run, { token: 'x' }),
       /run\.token is not a bundle field/u,
     ],
+    [
+      'proven over a failed check',
+      (v) => (v.criteria[0]!.cases[0]!.expectations[0]!.ok = false),
+      /criteria\[0\] has a proven case with a failed check/u,
+    ],
+    [
+      'one blob, two sizes',
+      (v) => (v.story[0]!.stills = [{ ...still, bytes: 11 }]),
+      /described in two ways/u,
+    ],
     ['short sha', (v) => (v.repo.headSha = 'b73f0d8'), /headSha must be a full commit/u],
     ['time', (v) => (v.run.endedAt = 'yesterday'), /endedAt/u],
-    ['duplicate id', (v) => v.criteria.push(v.criteria[0]!), /repeats the id AC-1/u],
+    ['duplicate id', (v) => v.criteria.push(v.criteria[0]!), /criteria repeats an id/u],
     [
       'local path',
       (v) => (v.task.initialAsk = 'See /Users/sam/app/notes.ts'),
@@ -146,11 +156,29 @@ test('a bundle that overstates its cases, hides a field or breaks a budget is re
   }
 });
 
+test('the bundle budget counts its own JSON, and no message repeats an id', () => {
+  const full = bundle();
+  const image = (digit: string, bytes: number) => ({ ...still, sha256: digit.repeat(64), bytes });
+  full.criteria[0]!.cases[0]!.stills = ['b', 'c', 'd', 'e'].map((digit) =>
+    image(digit, digit === 'b' ? 10 * 1024 * 1024 - 10 : 10 * 1024 * 1024),
+  );
+  assert.match(evidenceReviewBundleIssues(full).join('\n'), /bundle is \d+ bytes; the limit is/u);
+  const secret = bundle();
+  secret.criteria[0]!.id = 'ghp_secret';
+  secret.criteria[0]!.cases[1]!.id = 'web';
+  secret.criteria.push(secret.criteria[0]!);
+  const issues = evidenceReviewBundleIssues(secret).join('\n');
+  assert.match(issues, /repeats a case id/u);
+  assert.doesNotMatch(issues, /ghp_secret/u);
+});
+
 test('private paths and addresses are found without catching app routes', () => {
   for (const text of [
     'at /Users/sam/app.ts',
     '(/home/sam/app/x)',
     'file:///etc/x',
+    'see /opt/farm/app',
+    'see /srv/app',
     'C:\\work\\x',
     '/private/var/x',
     'farmslot://view/#drops',
@@ -179,7 +207,7 @@ test('evidence.publish accepts each sink and names the field it refuses', () => 
   accept({
     mode: 'clips',
     gifPreview: true,
-    tier: 'signed',
+    tier: 'org',
     credential: 'evidence-r2',
     sink: {
       kind: 's3',
@@ -194,6 +222,9 @@ test('evidence.publish accepts each sink and names the field it refuses', () => 
     [{ mode: 'video' }, /publish\.mode/u],
     [{ token: 'x' }, /publish\.token is not a known field/u],
     [{ tier: 'signed' }, /signed is not available from a local-drop sink/u],
+    [{ tier: 'signed', sink: s3, credential: 'a' }, /signed is not available from a s3 sink/u],
+    [{ tier: null }, /publish\.tier|null is not available/u],
+    [{ sink: null }, /sink/u],
     [{ gifPreview: true }, /gifPreview needs mode clips/u],
     [{ sink: { kind: 'github-artifacts-repo' } }, /artifacts_repo still selects it/u],
     [{ sink: { kind: 'http', url: 'http://evidence.example' } }, /sink\.url/u],

@@ -5,7 +5,7 @@ import {
   EVIDENCE_REVIEW_BUDGETS,
   EVIDENCE_REVIEW_BUNDLE_SCHEMA,
   type EvidenceBlobRef,
-  evidenceBundleBlobs,
+  evidenceBundleBytes,
   type EvidenceCase,
   type EvidenceClip,
   type EvidenceCriterion,
@@ -37,7 +37,7 @@ export interface EvidenceReviewGatePackage {
 export interface EvidenceScrubber {
   name: string;
   version: number;
-  /** Cleaned text. `secret` names the rule that found a credential, and refuses the bundle. */
+  /** Cleaned text. `secret` names the rule that found a credential or a gateway, and refuses. */
   scrub(text: string): { text: string; secret?: string };
 }
 
@@ -119,12 +119,16 @@ export function planEvidenceReviewCases(
     const retained = runId
       ? (criterion.occurrences ?? []).filter((entry) => entry.recipeRunId !== runId)
       : [];
-    const traceIndexes =
+    const own =
       runId && criterion.occurrences
         ? criterion.occurrences
             .filter((entry) => entry.recipeRunId === runId)
             .map((entry) => entry.traceIndex)
         : criterion.traceIndexes;
+    // A proven case shows the steps that prove it; a failed try before the one that counted
+    // stays in the story. Any other case shows every try.
+    const traceIndexes =
+      verdict === 'proven' ? own.filter((index) => criterion.traceIndexes.includes(index)) : own;
     return {
       key: `${root}\n${criterion.id}`,
       criterionId: root,
@@ -186,13 +190,13 @@ function textCleaner(scrubber: EvidenceScrubber) {
     const issue = privateEvidenceTextIssue(text);
     if (issue) refuse(field, issue);
     const result = scrubber.scrub(text);
-    if (result.secret) refuse(field, `a credential (${result.secret})`);
+    if (result.secret) refuse(field, `private data (${result.secret})`);
     return result.text;
   };
   return {
     text: check,
-    /** Ids, commits and repository names are checked, but a redacted one would name nothing. */
-    identity(field: string, value: string): string {
+    /** The repository's own name is checked but kept: the pull request already shows its owner. */
+    repository(field: string, value: string): string {
       check(field, value);
       return value;
     },
@@ -206,10 +210,10 @@ function addNote(entry: EvidenceCase, note: string): void {
 }
 
 /** Drop clips, then stills, proven cases first, until the bundle fits. Verdicts always stay. */
-function fitBundleBudget(criteria: EvidenceCriterion[], story: EvidenceStoryStep[]): void {
+function fitBundleBudget(bundle: EvidenceReviewBundle): void {
+  const { criteria, story } = bundle;
   const limit = EVIDENCE_REVIEW_BUDGETS.bundleBytes;
-  const over = () =>
-    evidenceBundleBlobs({ criteria, story }).reduce((sum, ref) => sum + ref.bytes, 0) > limit;
+  const over = () => evidenceBundleBytes(bundle) > limit;
   const all = criteria.flatMap((criterion) => criterion.cases).reverse();
   const cases = [
     ...all.filter((entry) => entry.verdict === 'proven'),
@@ -249,7 +253,10 @@ export function buildEvidenceReviewBundle(
     });
   if (view.errors.length)
     throw Object.assign(
-      new Error(`The run's evidence package is not valid: ${view.errors.join('; ')}`),
+      // The reader's messages can quote a path or a file, so they stay here.
+      new Error(
+        "The run's evidence package is not valid. `farmslot recipe artifacts validate` says why.",
+      ),
       { code: 'EVIDENCE_PACKAGE_INVALID' },
     );
   const clean = textCleaner(options.scrubber);
@@ -263,10 +270,9 @@ export function buildEvidenceReviewBundle(
     }
     return [...refs.values()];
   };
-  const evidenceCase = (plan: EvidenceReviewCasePlan): EvidenceCase => {
-    const at = `case ${plan.id}`;
+  const evidenceCase = (plan: EvidenceReviewCasePlan, at: string): EvidenceCase => {
     const entry: EvidenceCase = {
-      id: clean.identity(`${at} id`, plan.id),
+      id: clean.text(`${at} id`, plan.id),
       label: clean.text(`${at} label`, plan.label),
       verdict: plan.verdict,
       expectations: plan.traceIndexes.flatMap((traceIndex) => {
@@ -283,12 +289,13 @@ export function buildEvidenceReviewBundle(
     else if (clip) entry.clip = clip;
     return entry;
   };
-  const criteria = [...planEvidenceReviewCases(view)].map(([id, plans]): EvidenceCriterion => {
-    const cases = plans.map(evidenceCase);
+  // Fields are named by position: an id can itself hold what the cleaner refuses.
+  const criteria = [...planEvidenceReviewCases(view)].map(([id, plans], at): EvidenceCriterion => {
+    const cases = plans.map((plan, index) => evidenceCase(plan, `criterion ${at} case ${index}`));
     const text = view.criteria.find((criterion) => criterion.id === id)!.text;
     return {
-      id: clean.identity(`criterion ${id} id`, id),
-      text: clean.text(`criterion ${id}`, text),
+      id: clean.text(`criterion ${at} id`, id),
+      text: clean.text(`criterion ${at} text`, text),
       registration: gate.derivedCriterionIds?.has(id) ? 'derived' : 'registered',
       verdict: reduceEvidenceVerdict(cases),
       cases,
@@ -299,28 +306,28 @@ export function buildEvidenceReviewBundle(
     const at = `step ${step.traceIndex}`;
     return {
       traceIndex: step.traceIndex,
-      nodeId: clean.identity(`${at} node`, step.nodeId),
-      action: clean.identity(`${at} action`, step.action),
+      nodeId: clean.text(`${at} node`, step.nodeId),
+      action: clean.text(`${at} action`, step.action),
       intent: clean.text(`${at} intent`, step.intent),
       ok: step.ok,
-      proves: step.proves.map((id) => clean.identity(`${at} criterion`, id)),
+      proves: step.proves.map((id) => clean.text(`${at} criterion`, id)),
       stills: prepared(stillPaths(step.files)),
       atMs: step.atMs,
     };
   });
-  fitBundleBudget(criteria, story);
   const { source, initialAsk } = gate.task;
   const bundle: EvidenceReviewBundle = {
     schema: EVIDENCE_REVIEW_BUNDLE_SCHEMA,
     task: {
       initialAsk: clean.text('the initial ask', initialAsk),
       ...(source
-        ? { source: { kind: source.kind, ref: clean.identity('the task source', source.ref) } }
+        ? { source: { kind: source.kind, ref: clean.text('the task source', source.ref) } }
         : {}),
     },
-    repo: { ...gate.repo, name: clean.identity('the repository name', gate.repo.name) },
+    repo: { ...gate.repo, name: clean.repository('the repository name', gate.repo.name) },
     run: {
-      id: clean.text('the run id', view.run.id),
+      // The recorded id when there is one: a renamed run folder is still the same run.
+      id: clean.text('the run id', view.flow?.recipeRunId ?? view.run.id),
       recipe: clean.text('the recipe', gate.run.recipe),
       endedAt: view.run.endedAt,
       producer: clean.text('the producer', gate.run.producer),
@@ -332,6 +339,7 @@ export function buildEvidenceReviewBundle(
   };
   // A key set to undefined would change nothing a reader sees but differ from the stored bytes.
   if (bundle.repo.prNumber === undefined) delete bundle.repo.prNumber;
+  fitBundleBudget(bundle);
   assertEvidenceReviewBundle(bundle);
   return deepFreeze(bundle);
 }

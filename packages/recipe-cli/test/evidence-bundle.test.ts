@@ -87,10 +87,28 @@ test('media that is no image, has left the folder or runs too long is dropped wi
   fs.writeFileSync(outside, png());
   fs.symlinkSync(outside, path.join(dir, 'stills/link.png'));
   fs.writeFileSync(path.join(dir, 'stills/page.png'), '<svg onload="alert(1)"/>');
+  // What a still must not carry on: camera or editor metadata, and more than one frame.
+  const riff = (...chunks: string[]) => {
+    const body = Buffer.concat([
+      Buffer.from('WEBP'),
+      ...chunks.map((type) => Buffer.from(`${type}\x02\0\0\0ab`, 'latin1')),
+    ]);
+    const size = Buffer.alloc(4);
+    size.writeUInt32LE(body.length);
+    return Buffer.concat([Buffer.from('RIFF'), size, body]);
+  };
+  fs.writeFileSync(path.join(dir, 'stills/exif.webp'), riff('VP8 ', 'EXIF'));
+  fs.writeFileSync(path.join(dir, 'stills/moving.webp'), riff('VP8X', 'ANIM'));
+  fs.writeFileSync(path.join(dir, 'stills/moving.gif'), 'GIF89a');
+  fs.writeFileSync(path.join(dir, 'stills/plain.webp'), riff('VP8 '));
+  assert.ok('sha256' in (await prepareStill(dir, 'stills/plain.webp', new Map())));
   for (const [file, why] of [
     ['stills/link.png', /no longer holds it/u],
     ['stills/gone.png', /no longer holds it/u],
-    ['stills/page.png', /not a PNG, WebP or GIF/u],
+    ['stills/page.png', /not a PNG or a plain WebP/u],
+    ['stills/exif.webp', /not a PNG or a plain WebP/u],
+    ['stills/moving.webp', /not a PNG or a plain WebP/u],
+    ['stills/moving.gif', /not a PNG or a plain WebP/u],
   ] as const) {
     const media = await prepareStill(dir, file, blobs);
     assert.ok('dropped' in media, file);

@@ -103,14 +103,17 @@ const SINK_FIELDS: Record<EvidenceSinkConfig['kind'], readonly string[]> = {
   http: ['kind', 'url', 'publicUrl'],
   s3: ['kind', 'bucket', 'region', 'endpoint', 'prefix', 'publicUrl'],
 };
-/** Tiers each sink can carry; only S3 can presign a link. */
+/**
+ * Tiers each sink can carry. None offers `signed` yet: a signature on the page does not cover the
+ * stills and clips it links, so a private bucket would open the page and refuse its media.
+ */
 export const EVIDENCE_SINK_TIERS: Record<
   EvidenceSinkConfig['kind'],
   readonly EvidenceAccessTier[]
 > = {
   'local-drop': ['public', 'org'],
   http: ['public', 'org'],
-  s3: ['public', 'org', 'signed'],
+  s3: ['public', 'org'],
 };
 const BUCKET = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/u;
 const PREFIX = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)+$/u;
@@ -184,7 +187,9 @@ export function validateProjectEvidenceConfig(
     if (!PUBLISH_FIELDS.includes(key)) fail(`.${key}`, 'is not a known field');
   if (publish.mode !== undefined && !EVIDENCE_PUBLISH_MODES.some((mode) => mode === publish.mode))
     fail('.mode', `must be ${EVIDENCE_PUBLISH_MODES.join(', ')}`);
-  const tier = EVIDENCE_ACCESS_TIERS.find((entry) => entry === (publish.tier ?? 'org'));
+  const tier = EVIDENCE_ACCESS_TIERS.find(
+    (entry) => entry === (publish.tier === undefined ? 'org' : publish.tier),
+  );
   if (!tier) fail('.tier', `must be ${EVIDENCE_ACCESS_TIERS.join(', ')}`);
   for (const key of ['gifPreview', 'allowPublicFromPrivate'])
     if (publish[key] !== undefined && typeof publish[key] !== 'boolean')
@@ -196,7 +201,7 @@ export function validateProjectEvidenceConfig(
     (typeof publish.credential !== 'string' || !CREDENTIAL.test(publish.credential))
   )
     fail('.credential', 'must be a stored credential name');
-  const sink = publish.sink ?? { kind: 'local-drop' };
+  const sink = publish.sink === undefined ? { kind: 'local-drop' } : publish.sink;
   assertSink(sink);
   if (!EVIDENCE_SINK_TIERS[sink.kind].includes(tier))
     fail('.tier', `${tier} is not available from a ${sink.kind} sink`);

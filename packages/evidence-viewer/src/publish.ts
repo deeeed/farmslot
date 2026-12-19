@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 
 import {
   assertEvidenceReviewBundle,
+  assertEvidenceTierAllowed,
   canonicalEvidenceBundleJson,
   EVIDENCE_SINK_TIERS,
   type EvidenceBlobRef,
@@ -14,7 +15,12 @@ import {
   type EvidenceReviewBundle,
 } from '@farmslot/protocol';
 
-import { directoryStore, type EvidenceObjectStore, httpStore } from './object-store.js';
+import {
+  directoryStore,
+  type EvidenceObjectStore,
+  httpStore,
+  REQUEST_TIMEOUT_MS,
+} from './object-store.js';
 import { renderEvidenceReviewPage } from './review-page.js';
 
 const BUNDLE_ID = /^sha256:([0-9a-f]{64})$/u;
@@ -48,7 +54,9 @@ export function objectStorePublisher(options: {
     tiers,
     has: (sha256) => store.has(evidenceBlobKey(sha256)),
     putBlob: (ref, bytes) => store.put(evidenceBlobKey(ref.sha256), bytes, ref.mediaType),
-    hasPage: (bundleId) => store.has(evidencePageKey(bundleId, 'index.html')),
+    hasPage: async (bundleId) =>
+      (await store.has(evidencePageKey(bundleId, 'bundle.json'))) &&
+      store.has(evidencePageKey(bundleId, 'index.html')),
     async putPage(bundleId, files) {
       for (const [name, bytes] of files)
         await store.put(
@@ -103,6 +111,8 @@ export async function createEvidencePublisher(
     const readUrl = sink.publicUrl ? under(sink.publicUrl) : local.fileUrl;
     return objectStorePublisher({ kind: sink.kind, tiers, store: local, readUrl });
   }
+  if (sink.kind === 's3' && !host.s3)
+    return unavailable('This command has no S3 client for the s3 evidence sink.');
   const name = policy.credential ?? unavailable(`The ${sink.kind} sink names no credential.`);
   if (!host.credential) return unavailable('This command cannot read stored credentials.');
   const credential = await host.credential(name);
@@ -113,8 +123,7 @@ export async function createEvidencePublisher(
       store: httpStore(sink.url, credential),
       readUrl: under(sink.publicUrl ?? sink.url),
     });
-  if (!host.s3) return unavailable('This command has no S3 client for the s3 evidence sink.');
-  return objectStorePublisher({ kind: sink.kind, tiers, ...host.s3(sink, credential) });
+  return objectStorePublisher({ kind: sink.kind, tiers, ...host.s3!(sink, credential) });
 }
 
 const text = new TextEncoder();
@@ -129,25 +138,49 @@ export function evidenceSiteFiles(bundle: EvidenceReviewBundle): Map<string, Uin
 
 export interface EvidencePublishResult extends EvidencePublication {
   uploadedBlobs: number;
+  /** Anyone can now read evidence from a repository not known to be public. */
+  publicFromPrivate: boolean;
+  /** The page opened without a login. Only the public tier can be checked that way. */
+  openedAsReader: boolean;
+}
+
+/** What the publisher cannot see for itself. Absent visibility counts as private. */
+export interface EvidencePublishAccess {
+  repoVisibility?: 'public' | 'private' | 'unknown';
+  allowPublicFromPrivate?: boolean;
+}
+
+async function openAsReader(reviewUrl: string): Promise<void> {
+  const response = await fetch(reviewUrl, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  await response.body?.cancel();
+  if (!response.ok)
+    throw Object.assign(
+      new Error(`The page is stored, but a reader gets ${response.status} from ${reviewUrl}`),
+      { code: 'EVIDENCE_PAGE_UNREACHABLE' },
+    );
 }
 
 /**
- * Upload the blobs the sink lacks, then the page, then check the page is there. A repeat of a
- * published bundle uploads nothing. `blobs` holds bytes by sha256.
+ * Upload the blobs the sink lacks, then the page, then check the page is there. A repeat uploads
+ * only what the sink has lost since. `blobs` holds bytes by sha256.
  */
 export async function publishEvidence(
   bundle: EvidenceReviewBundle,
   blobs: ReadonlyMap<string, Uint8Array>,
   publisher: EvidencePublisher,
+  access: EvidencePublishAccess = {},
 ): Promise<EvidencePublishResult> {
   assertEvidenceReviewBundle(bundle);
-  if (!publisher.tiers.includes(bundle.policy.tier))
-    throw Object.assign(
-      new Error(`The ${publisher.kind} sink cannot publish the ${bundle.policy.tier} tier.`),
-      { code: 'EVIDENCE_TIER_UNSUPPORTED' },
-    );
+  const { tier } = bundle.policy;
+  const { publicFromPrivate } = assertEvidenceTierAllowed(
+    { tier, allowPublicFromPrivate: access.allowPublicFromPrivate === true },
+    access.repoVisibility ?? 'unknown',
+  );
+  if (!publisher.tiers.includes(tier))
+    throw Object.assign(new Error(`The ${publisher.kind} sink cannot publish the ${tier} tier.`), {
+      code: 'EVIDENCE_TIER_UNSUPPORTED',
+    });
   const id = evidenceBundleId(bundle);
-  if (await publisher.hasPage(id)) return { ...(await publisher.resolve(id)), uploadedBlobs: 0 };
   const refs = evidenceBundleBlobs(bundle);
   // Check every blob before the first upload: a page never names bytes nobody has.
   for (const ref of refs) {
@@ -167,10 +200,13 @@ export async function publishEvidence(
     await publisher.putBlob(ref, blobs.get(ref.sha256)!);
     uploadedBlobs += 1;
   }
-  await publisher.putPage(id, evidenceSiteFiles(bundle));
+  if (!(await publisher.hasPage(id))) await publisher.putPage(id, evidenceSiteFiles(bundle));
   if (!(await publisher.hasPage(id)))
     throw Object.assign(new Error('The sink accepted the review page but does not serve it.'), {
       code: 'EVIDENCE_PAGE_UNREACHABLE',
     });
-  return { ...(await publisher.resolve(id)), uploadedBlobs };
+  const publication = await publisher.resolve(id);
+  const openedAsReader = tier === 'public' && /^https?:/u.test(publication.reviewUrl);
+  if (openedAsReader) await openAsReader(publication.reviewUrl);
+  return { ...publication, uploadedBlobs, publicFromPrivate, openedAsReader };
 }

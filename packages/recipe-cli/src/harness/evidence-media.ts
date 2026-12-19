@@ -31,12 +31,21 @@ function store(
   return { sha256, mediaType, bytes: bytes.byteLength };
 }
 
-/** By content, because a capture's path may name any extension. */
-function imageType(bytes: Buffer): 'image/webp' | 'image/png' | 'image/gif' | null {
-  if (bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return 'image/png';
-  if (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP')
-    return 'image/webp';
-  return bytes.toString('latin1', 0, 4) === 'GIF8' ? 'image/gif' : null;
+const isPng = (bytes: Buffer) =>
+  bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'));
+
+/** Pixels of one frame and nothing else: no EXIF, no XMP, no color profile, no animation. */
+function isPlainWebp(bytes: Buffer): boolean {
+  if (bytes.toString('latin1', 0, 4) !== 'RIFF' || bytes.toString('latin1', 8, 12) !== 'WEBP')
+    return false;
+  let offset = 12;
+  while (offset + 8 <= bytes.length) {
+    if (!['VP8 ', 'VP8L', 'VP8X', 'ALPH'].includes(bytes.toString('latin1', offset, offset + 4)))
+      return false;
+    const size = bytes.readUInt32LE(offset + 4);
+    offset += 8 + size + (size % 2);
+  }
+  return offset === bytes.length;
 }
 
 async function withStaging<T>(use: (dir: string) => Promise<T>): Promise<T> {
@@ -60,7 +69,7 @@ async function runFile(runDir: string, relative: string): Promise<string | null>
   }
 }
 
-/** PNG captures become WebP, the bundle's still format; other images keep their bytes. */
+/** PNG captures become WebP, which drops their metadata. A capture already in WebP is kept. */
 export async function prepareStill(
   runDir: string,
   relative: string,
@@ -69,9 +78,8 @@ export async function prepareStill(
   const file = await runFile(runDir, relative);
   if (!file) return { dropped: 'the run folder no longer holds it' };
   const bytes = await fs.readFile(file);
-  const type = imageType(bytes);
-  if (!type) return { dropped: 'it is not a PNG, WebP or GIF image' };
-  if (type !== 'image/png') return store(blobs, bytes, type);
+  if (isPlainWebp(bytes)) return store(blobs, bytes, 'image/webp');
+  if (!isPng(bytes)) return { dropped: 'it is not a PNG or a plain WebP image' };
   return withStaging(async (dir) => {
     await fs.writeFile(path.join(dir, 'still.png'), bytes);
     const still = await publishEvidenceStill(dir, 'still.png', 'webp');

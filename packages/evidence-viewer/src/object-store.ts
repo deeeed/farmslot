@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -12,16 +12,38 @@ export interface EvidenceObjectStore {
   put(key: string, bytes: Uint8Array, contentType: string): Promise<void>;
 }
 
-const REQUEST_TIMEOUT_MS = 60_000;
+export const REQUEST_TIMEOUT_MS = 60_000;
+/** Relative folders and a name, none of them starting with a dot. */
+const KEY = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$/u;
 
 /** A folder any static host can serve, or a browser can open directly. */
 export function directoryStore(
   root: string,
 ): EvidenceObjectStore & { fileUrl(key: string): string } {
-  const file = (key: string) => path.join(root, ...key.split('/'));
+  const file = (key: string) => {
+    if (!KEY.test(key)) throw new Error('Not an evidence object key.');
+    return path.join(root, ...key.split('/'));
+  };
+  /** A link inside the folder would send evidence somewhere the operator did not choose. */
+  const refuseLinks = async (key: string) => {
+    let current = root;
+    for (const segment of key.split('/')) {
+      current = path.join(current, segment);
+      try {
+        if ((await lstat(current)).isSymbolicLink())
+          throw Object.assign(new Error('The evidence folder holds a symbolic link.'), {
+            code: 'EVIDENCE_SINK_REFUSED',
+          });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+        throw error;
+      }
+    }
+  };
   return {
     fileUrl: (key) => pathToFileURL(file(key)).href,
     async has(key) {
+      await refuseLinks(key);
       try {
         return (await stat(file(key))).isFile();
       } catch (error) {
@@ -31,6 +53,7 @@ export function directoryStore(
     },
     async put(key, bytes) {
       const target = file(key);
+      await refuseLinks(key);
       await mkdir(path.dirname(target), { recursive: true });
       // Rename, so a reader or a second publish never meets a half-written object.
       const partial = `${target}.${randomUUID()}.partial`;

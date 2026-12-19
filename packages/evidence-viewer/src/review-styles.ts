@@ -74,7 +74,7 @@ pre{margin:0;background:var(--dark);color:#e4e6ea;border-radius:8px;padding:14px
 table{border-collapse:collapse;width:100%;font-size:13.5px}
 th,td{border:1px solid #d0d7de;padding:6px 10px;text-align:left;vertical-align:top;overflow-wrap:break-word}
 th{background:#f6f8fa}
-td:nth-child(2){min-width:180px}
+td:nth-child(2){min-width:110px}
 .gif{display:block;max-width:100%;margin:14px 0;border:1px solid #d0d7de}
 .cta{display:inline-block;cursor:pointer;background:#1f883d;color:#fff;font-weight:600;padding:7px 16px;border-radius:6px;margin-top:14px}
 footer{padding:18px 0 30px;color:var(--muted);font-size:12px;border-top:1px solid var(--line)}

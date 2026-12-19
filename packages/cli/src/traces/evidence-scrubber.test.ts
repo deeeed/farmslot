@@ -26,3 +26,11 @@ test('names, addresses and machines are replaced without refusing', () => {
   // One text's counts never reach the next.
   assert.equal(scrubber.scrub('The count reads two notes.').text, 'The count reads two notes.');
 });
+
+test('the address of a configured gateway is refused under any scheme', () => {
+  const withGateway = scrubberFor({ secretValues: [], usernames: [], machines: [] }, [
+    'wss://farm.example.org/ws',
+  ]);
+  assert.equal(withGateway.scrub('Open https://farm.example.org/#runs').secret, 'gateway-url');
+  assert.equal(withGateway.scrub('Open https://www.example.org/').secret, undefined);
+});

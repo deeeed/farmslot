@@ -13,7 +13,10 @@ Two pages live here:
   serves, with project templates and live updates.
 
 `publishEvidence(bundle, blobs, publisher)` checks every blob's digest, uploads the ones the sink
-lacks, then `bundle.json`, then `index.html`. Publishing the same bundle again uploads nothing.
+lacks, then `bundle.json`, then `index.html`. Publishing the same bundle again uploads only what the
+sink has lost. A `public` bundle needs `{ repoVisibility: 'public' }` or
+`{ allowPublicFromPrivate: true }` as the fourth argument, and its page is opened once without a
+credential. Reader access to an `org` page is not checked.
 
 ```ts
 import { createEvidencePublisher, publishEvidence } from '@farmslot/evidence-viewer';
@@ -30,11 +33,11 @@ const { reviewUrl } = await publishEvidence(bundle, blobs, publisher);
 
 ## Sinks
 
-| kind         | here                                                                                              |
-| ------------ | ------------------------------------------------------------------------------------------------- |
-| `local-drop` | A folder. Without `dir`, the host supplies a publisher for Farmslot Drops (`drops`).              |
-| `http`       | `HEAD` and `PUT` with a bearer credential. A redirect fails, so the credential never follows one. |
-| `s3`         | AWS, R2 or MinIO. The host supplies the client as an `EvidenceObjectStore` (`s3`).                |
+| kind         | here                                                                                                                |
+| ------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `local-drop` | A folder, never through a symbolic link. Without `dir`, the host supplies a publisher for Farmslot Drops (`drops`). |
+| `http`       | `HEAD` and `PUT` with a bearer credential. A redirect fails, so the credential never follows one.                   |
+| `s3`         | AWS, R2 or MinIO. The host supplies the client as an `EvidenceObjectStore` (`s3`).                                  |
 
 No S3 client ships here: `createEvidencePublisher` fails with `EVIDENCE_SINK_UNAVAILABLE` when the
 host supplies none.

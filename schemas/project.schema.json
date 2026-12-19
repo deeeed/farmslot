@@ -1791,7 +1791,7 @@
           "type": "object",
           "properties": {
             "mode": { "enum": ["off", "stills", "clips"], "default": "stills" },
-            "tier": { "enum": ["public", "org", "signed"], "default": "org" },
+            "tier": { "enum": ["public", "org"], "default": "org" },
             "sink": {
               "type": "object",
               "description": "local-drop (a folder, or Farmslot Drops without dir), http or s3 (R2 and MinIO by endpoint).",
@@ -1806,19 +1806,18 @@
                 "endpoint": { "type": "string", "pattern": "^https?://" },
                 "prefix": { "type": "string", "pattern": "/$" }
               },
+              "if": { "properties": { "kind": { "const": "http" } } },
+              "then": { "required": ["url"] },
               "additionalProperties": false
             },
-            "credential": {
-              "type": "string",
-              "description": "Name of the stored sink credential, never its value."
-            },
+            "credential": { "type": "string", "description": "Name of the sink secret." },
             "gifPreview": { "type": "boolean", "default": false },
-            "allowPublicFromPrivate": {
-              "type": "boolean",
-              "default": false,
-              "description": "Opt in to public evidence from a private repository."
-            }
+            "allowPublicFromPrivate": { "type": "boolean", "default": false }
           },
+          "if": {
+            "properties": { "sink": { "properties": { "kind": { "const": "local-drop" } } } }
+          },
+          "else": { "required": ["credential"] },
           "additionalProperties": false
         }
       },

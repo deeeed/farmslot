@@ -139,11 +139,11 @@ export const canonicalEvidenceBundleJson = (bundle: EvidenceReviewBundle): strin
 export const evidenceBundleId = (bundle: EvidenceReviewBundle): string =>
   digestRecipeDocument(bundle);
 
-/** Every blob the bundle names, once per digest, in reading order. */
-export function evidenceBundleBlobs(
+/** Every blob reference in reading order, repeats included. */
+export function evidenceBundleBlobRefs(
   bundle: Pick<EvidenceReviewBundle, 'criteria' | 'story'>,
 ): EvidenceBlobRef[] {
-  const refs = [
+  return [
     ...bundle.criteria.flatMap((criterion) =>
       criterion.cases.flatMap((entry) => [
         ...entry.stills,
@@ -153,5 +153,18 @@ export function evidenceBundleBlobs(
     ),
     ...bundle.story.flatMap((step) => step.stills),
   ];
-  return [...new Map(refs.map((ref) => [ref.sha256, ref])).values()];
 }
+
+/** Every blob the bundle names, once per digest, in reading order. */
+export const evidenceBundleBlobs = (
+  bundle: Pick<EvidenceReviewBundle, 'criteria' | 'story'>,
+): EvidenceBlobRef[] => [
+  ...new Map(evidenceBundleBlobRefs(bundle).map((ref) => [ref.sha256, ref])).values(),
+];
+
+/** What the 40 MB budget counts: the stored JSON and each blob once. */
+export const evidenceBundleBytes = (bundle: EvidenceReviewBundle): number =>
+  evidenceBundleBlobs(bundle).reduce(
+    (sum, ref) => sum + ref.bytes,
+    new TextEncoder().encode(canonicalEvidenceBundleJson(bundle)).byteLength,
+  );

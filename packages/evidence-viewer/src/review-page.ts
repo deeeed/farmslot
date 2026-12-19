@@ -77,7 +77,7 @@ function caseBody(entry: EvidenceCase, page: EvidenceReviewPageOptions): string 
   return `<div class="case-body${media ? '' : ' text-only'}">${media ? `<div>${media}</div>` : ''}<div><p class="label">Checked steps</p>${
     expectations
       ? `<ul class="exp">${expectations}</ul>`
-      : '<p class="note">No step of this run checked it.</p>'
+      : '<p class="note">No step of this run counts as its check.</p>'
   }${entry.note ? `<p class="why">${e(entry.note)}</p>` : ''}</div></div>`;
 }
 

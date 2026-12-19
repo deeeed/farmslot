@@ -21,7 +21,9 @@ import { evidenceScrubber } from '../traces/evidence-scrubber.js';
 
 import { projectRecipeHostOptions } from './recipe-project.js';
 
-const CREDENTIAL_ENV = 'FARMSLOT_EVIDENCE_TOKEN';
+/** One variable per credential name, so a project can only be sent the secret it names. */
+const credentialEnv = (name: string) =>
+  `FARMSLOT_EVIDENCE_TOKEN_${name.toUpperCase().replace(/[^A-Z0-9]/gu, '_')}`;
 
 export interface BundleOptions {
   ask?: string;
@@ -80,25 +82,26 @@ async function projectPolicy(
 export async function bundleRun(runDir: string, options: BundleOptions, cmd: Command) {
   if (Boolean(options.out) === Boolean(options.publish))
     throw usage('Pass --out <dir> to write the page, or --publish to send it.');
-  const { policy, root } = options.publish
-    ? await projectPolicy(options)
-    : {
-        policy: resolveEvidencePublishPolicy(
-          { publish: { sink: { kind: 'local-drop', dir: resolveRecipeCliPath(options.out!) } } },
-          { mode: options.mode },
-        ),
-        root: process.cwd(),
-      };
+  const project = await projectPolicy(options);
+  // A folder takes the project's media policy too: `off` says the run shows what must not leave.
+  const policy: EvidencePublishPolicy = options.out
+    ? {
+        ...project.policy,
+        tier: 'org',
+        sink: { kind: 'local-drop', dir: resolveRecipeCliPath(options.out) },
+      }
+    : project.policy;
   const { mode, tier } = policy;
   if (mode === 'off') return { published: false as const };
-  const { publicFromPrivate } = assertEvidenceTierAllowed(policy, options.repoVisibility);
-  // Resolve the sink before encoding anything: a missing credential should cost no work.
+  // Checked again at the publish; here, like the sink, a refusal should cost no encoding.
+  assertEvidenceTierAllowed(policy, options.repoVisibility);
   const publisher = await createEvidencePublisher(policy, {
-    resolveDir: (dir) => path.resolve(root, dir),
+    resolveDir: (dir) => path.resolve(project.root, dir),
     drops: () => dropEvidencePublisher(resolveContext(cmd), options),
     credential: (name) => {
-      const secret = process.env[CREDENTIAL_ENV]?.trim();
-      if (!secret) throw usage(`Set ${CREDENTIAL_ENV} to the secret of the credential ${name}.`);
+      const variable = credentialEnv(name);
+      const secret = process.env[variable]?.trim();
+      if (!secret) throw usage(`Set ${variable} to the secret of the credential ${name}.`);
       return secret;
     },
   });
@@ -127,6 +130,9 @@ export async function bundleRun(runDir: string, options: BundleOptions, cmd: Com
     scrubber: await evidenceScrubber(),
     gifPreview: policy.gifPreview,
   });
-  const publication = await publishEvidence(bundle, blobs, publisher);
-  return { published: true as const, publicFromPrivate, mode, tier, ...publication };
+  const publication = await publishEvidence(bundle, blobs, publisher, {
+    repoVisibility: options.repoVisibility,
+    allowPublicFromPrivate: policy.allowPublicFromPrivate,
+  });
+  return { published: true as const, mode, tier, ...publication };
 }

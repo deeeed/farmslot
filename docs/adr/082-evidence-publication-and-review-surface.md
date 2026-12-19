@@ -310,20 +310,33 @@ sketches above left open or got wrong, the code is the contract:
   `missing`, as the run recorded it; `failed` needs an assertion that observed the product.
 - **A parent criterion is not double counted.** Its QA checks are its cases. It stays a case of its
   own only when its verdict or proof is not covered by them.
-- **`EvidencePublisher`** gained `hasPage(bundleId)`, which is what makes a repeat publish upload
-  nothing. `putBlob` takes bytes, not a stream: a bundle is bounded at 40 MB and every digest is
+- **A proven case lists the steps that proved it.** An earlier failed try stays in the story. The
+  validator refuses a proven case with a failed check.
+- **The 40 MB budget** counts `bundle.json` and each blob once. One digest described with two sizes
+  or types is refused.
+- **Private text.** Ids are redacted like any text, and an error names a position, never the id. The
+  repository name is checked and kept. Gateways in the CLI's profiles are refused by address.
+- **`EvidencePublisher`** gained `hasPage(bundleId)`, and a repeat publish uploads only what the sink
+  has lost. `publishEvidence` enforces the private-repository opt-in itself, and opens a `public`
+  page once without a credential. `putBlob` takes bytes, not a stream: a bundle is bounded at 40 MB and every digest is
   checked before the first upload.
 - **Credentials.** The ADR-051 store keeps only scrypt hashes, so it can verify a secret but never
   return one to send. `evidence.publish.credential` names the credential, the host resolves it,
-  and the CLI reads `FARMSLOT_EVIDENCE_TOKEN`. Where sink secrets are stored is open for Phase 2.
+  and the CLI reads `FARMSLOT_EVIDENCE_TOKEN_<NAME>`, so a project is only sent the secret it
+  names. Where sink secrets are stored is open for Phase 2.
 - **S3.** One `s3` kind covers AWS by `region`, and R2 or MinIO by `endpoint`. No S3 client is
   bundled: the host supplies an `EvidenceObjectStore` (`has`, `put`). The CLI has none yet and
   fails with `EVIDENCE_SINK_UNAVAILABLE` before it encodes anything.
+- **The `signed` tier** is in the bundle schema, but no sink offers it yet. A signature on the page
+  does not cover the media it links, so a private bucket would refuse every still.
 - **Farmslot Drops** keeps one self-contained page, so `bundleUrl` is optional. Its content policy
-  has no `media-src`, so it takes stills and refuses clips. It offers the `org` tier only.
+  has no `media-src`, so it takes stills and refuses clips. It offers the `org` tier only. Its link needs access to
+  the gateway, so it does not serve the reviewer without an account; a folder or a web host does. A
+  second command stores the page again under the same slug.
 - **`github-artifacts-repo`** is unchanged and stays selected by `artifacts_repo`. The new config
   refuses it as a sink kind.
 - **Repository visibility.** `recipe bundle --repo-visibility` states it. Unknown counts as private.
+- **`--out`** follows the project's `mode` and `gifPreview`, so `off` stops it too.
 
 Later phases: the table and link in `renderPrBody`, the per-PR `--evidence` override, traces-export
 reuse, a project template on the published page, and the Command Center link.

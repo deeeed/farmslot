@@ -3,6 +3,7 @@ export { directoryStore, type EvidenceObjectStore, httpStore } from './object-st
 export {
   createEvidencePublisher,
   evidencePageBlobUrl,
+  type EvidencePublishAccess,
   type EvidencePublisherHost,
   type EvidencePublishResult,
   evidenceSiteFiles,

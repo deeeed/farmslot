@@ -9,7 +9,9 @@ import {
   EVIDENCE_REVIEW_BUNDLE_SCHEMA,
   EVIDENCE_VERDICTS,
   EVIDENCE_VIDEO_TYPES,
-  evidenceBundleBlobs,
+  type EvidenceBlobRef,
+  evidenceBundleBlobRefs,
+  evidenceBundleBytes,
   type EvidenceReviewBundle,
   type EvidenceVerdict,
   reduceEvidenceVerdict,
@@ -163,14 +165,20 @@ const shape = object({
 /** What the shape cannot say: verdicts match their cases, and media keeps to its budget. */
 function consistencyIssues(bundle: EvidenceReviewBundle): string[] {
   const issues: string[] = [];
-  const duplicate = (ids: readonly string[]) => ids.find((id, index) => ids.indexOf(id) !== index);
-  const repeated = duplicate(bundle.criteria.map((criterion) => criterion.id));
-  if (repeated) issues.push(`criteria repeats the id ${repeated}`);
+  // Positions, not ids: an id can be what the builder refused, and messages reach logs.
+  const repeats = (ids: readonly string[]) => new Set(ids).size !== ids.length;
+  if (repeats(bundle.criteria.map((criterion) => criterion.id)))
+    issues.push('criteria repeats an id');
   if (Number.isNaN(Date.parse(bundle.run.endedAt))) issues.push('run.endedAt must be an ISO time');
-  for (const criterion of bundle.criteria) {
-    const at = `criterion ${criterion.id}`;
-    const repeatedCase = duplicate(criterion.cases.map((entry) => entry.id));
-    if (repeatedCase) issues.push(`${at} repeats the case ${repeatedCase}`);
+  for (const [index, criterion] of bundle.criteria.entries()) {
+    const at = `criteria[${index}]`;
+    if (repeats(criterion.cases.map((entry) => entry.id))) issues.push(`${at} repeats a case id`);
+    if (
+      criterion.cases.some(
+        (entry) => entry.verdict === 'proven' && entry.expectations.some((item) => !item.ok),
+      )
+    )
+      issues.push(`${at} has a proven case with a failed check`);
     const expected: EvidenceVerdict = reduceEvidenceVerdict(criterion.cases);
     if (criterion.verdict !== expected)
       issues.push(`${at} says ${criterion.verdict}, but its cases make it ${expected}`);
@@ -185,10 +193,16 @@ function consistencyIssues(bundle: EvidenceReviewBundle): string[] {
     if (bundle.policy.mode === 'stills' && criterion.cases.some((entry) => entry.clip))
       issues.push(`${at} has a clip in stills mode`);
   }
-  const blobs = evidenceBundleBlobs(bundle);
-  const total = blobs.reduce((sum, ref) => sum + ref.bytes, 0);
+  const blobs = new Map<string, EvidenceBlobRef>();
+  for (const ref of evidenceBundleBlobRefs(bundle)) {
+    const known = blobs.get(ref.sha256) ?? ref;
+    if (known.bytes !== ref.bytes || known.mediaType !== ref.mediaType)
+      issues.push(`blob ${ref.sha256} is described in two ways`);
+    blobs.set(ref.sha256, known);
+  }
+  const total = evidenceBundleBytes(bundle);
   if (total > EVIDENCE_REVIEW_BUDGETS.bundleBytes)
-    issues.push(`media is ${total} bytes; the limit is ${EVIDENCE_REVIEW_BUDGETS.bundleBytes}`);
+    issues.push(`bundle is ${total} bytes; the limit is ${EVIDENCE_REVIEW_BUDGETS.bundleBytes}`);
   return issues;
 }
 

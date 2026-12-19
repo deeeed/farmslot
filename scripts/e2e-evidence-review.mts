@@ -345,7 +345,8 @@ async function readPage(
         problems.push(`${tab}: shows ${seen.shown.join()}`);
       if (seen.overflow > 0) problems.push(`${tab}: ${seen.overflow}px sideways overflow`);
       if (seen.wide.length) problems.push(`${tab}: too wide: ${seen.wide.join()}`);
-      if (seen.scripts || seen.forms) problems.push(`${tab}: has a script or form`);
+      if (seen.scripts) problems.push(`${tab}: has a script`);
+      if (seen.forms) problems.push(`${tab}: has a form`);
       if (seen.unloaded) problems.push(`${tab}: ${seen.unloaded} images did not load`);
       if (screenshot) {
         const shot = await session.call<{ data: string }>('Page.captureScreenshot', {
@@ -459,7 +460,8 @@ try {
       .replace('</main>', '</main><form></form><script>1</script>')
       .replace('<h1>', '<h1 style="width:2000px">')
       .replace('<h2>', '<h2 style="width:2000px">')
-      .replace(/(<img src=")[^"]*/u, '$1missing.webp'),
+      .replace(/(<img src=")[^"]*/u, '$1missing.webp')
+      .replace(/(<video[^>]* src=")[^"]*/u, '$1missing.mp4'),
   );
   const noticed = (await readPage(browser.port, pathToFileURL(broken).href, SIZES[1]!, true)).join(
     '\n',
@@ -467,7 +469,9 @@ try {
   for (const expected of [
     /sideways overflow/u,
     /too wide/u,
-    /script or form/u,
+    /has a script/u,
+    /has a form/u,
+    /video did not play/u,
     /did not load/u,
     /violates/u,
   ])

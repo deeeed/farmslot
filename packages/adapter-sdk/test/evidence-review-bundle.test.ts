@@ -10,6 +10,7 @@ import {
   evidenceReviewStillPaths,
   planEvidenceReviewCases,
   type RunEvidenceCriterion,
+  type RunEvidenceFlowOccurrence,
   type RunEvidenceView,
 } from '../src/evidence.js';
 
@@ -142,7 +143,7 @@ test('an unjudged or weak criterion is missing its proof, never proven', () => {
 });
 
 test('the same run gives the same id, and the result cannot change', () => {
-  const source = view([criterion('AC-1', 'proven', { traceIndexes: [0, 1] })]);
+  const source = view([criterion('AC-1', 'failed', { traceIndexes: [0, 1] })]);
   const first = buildEvidenceReviewBundle(source, gate, options());
   assert.equal(
     evidenceBundleId(first),
@@ -174,6 +175,56 @@ test('names are redacted in text, while credentials, paths and gateways refuse t
     );
 });
 
+test('a proven case lists the step that proved it, not the try before it', () => {
+  const occurrence = (traceIndex: number): RunEvidenceFlowOccurrence => ({
+    recipeRunId: 'recorded-1',
+    traceIndex,
+    invocationId: null,
+    status: traceIndex ? 'fail' : 'pass',
+    decision: { case: null, next: null },
+    claimIds: ['AC-1'],
+    files: [],
+    cue: null,
+  });
+  const source = view([
+    criterion('AC-1', 'proven', {
+      traceIndexes: [0],
+      occurrences: [occurrence(1), occurrence(0)],
+    }),
+  ]);
+  source.flow = {
+    version: 1,
+    recipeRunId: 'recorded-1',
+    rootId: 'root',
+    activeId: null,
+    progress: { current: 2, completed: 2, total: 2, remaining: 0, qualification: 'exact' },
+    nodes: [],
+  };
+  const bundle = buildEvidenceReviewBundle(source, gate, options());
+  assert.deepEqual(
+    bundle.criteria[0]!.cases[0]!.expectations.map((entry) => entry.traceIndex),
+    [0],
+  );
+  // Renaming the run folder changes nothing a reviewer reads.
+  assert.equal(bundle.run.id, 'recorded-1');
+  source.run = { ...source.run!, id: 'run-1-copy' };
+  assert.equal(
+    evidenceBundleId(buildEvidenceReviewBundle(source, gate, options())),
+    evidenceBundleId(bundle),
+  );
+});
+
+test('ids are cleaned like any text, and a refusal never repeats one', () => {
+  const build = (id: string) =>
+    buildEvidenceReviewBundle(view([criterion(id, 'proven')]), gate, options());
+  assert.equal(build('sam-1').criteria[0]!.id, '[REDACTED:username]-1');
+  assert.throws(
+    () => build('ghp_secret'),
+    (error: Error & { code?: string }) =>
+      error.code === 'EVIDENCE_BUNDLE_PRIVATE' && !error.message.includes('ghp_secret'),
+  );
+});
+
 test('an unfinished run or an invalid package is never bundled', () => {
   const running = view([]);
   running.run = { id: 'run-1', status: 'running' };
@@ -181,9 +232,11 @@ test('an unfinished run or an invalid package is never bundled', () => {
     code: 'EVIDENCE_RUN_UNFINISHED',
   });
   const invalid = { ...view([]), errors: ['Digest mismatch.'] };
-  assert.throws(() => buildEvidenceReviewBundle(invalid, gate, options()), {
-    code: 'EVIDENCE_PACKAGE_INVALID',
-  });
+  assert.throws(
+    () => buildEvidenceReviewBundle(invalid, gate, options()),
+    (error: Error & { code?: string }) =>
+      error.code === 'EVIDENCE_PACKAGE_INVALID' && !error.message.includes('Digest mismatch'),
+  );
 });
 
 test('over budget, clips go before stills, proven cases first, and each drop is noted', () => {
@@ -203,12 +256,12 @@ test('over budget, clips go before stills, proven cases first, and each drop is 
         ['3.png', blob('3', 12 * MB)],
       ]),
       clips: new Map(
-        ['1', '2', '3'].map((id) => [`AC-${id}\nAC-${id}`, clip(String(Number(id) + 3), 4 * MB)]),
+        ['1', '2', '3'].map((id) => [`AC-${id}\nAC-${id}`, clip(String(Number(id) + 3), 3 * MB)]),
       ),
     }),
   );
   const cases = bundle.criteria.map((entry) => entry.cases[0]!);
-  // 36 MB of stills leaves room for one clip: the failed case keeps it.
+  // 36 MB of stills leaves room for one 3 MB clip: the failed case keeps it.
   assert.deepEqual(
     cases.map((entry) => [Boolean(entry.clip), entry.stills.length, entry.verdict]),
     [
