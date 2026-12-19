@@ -25,11 +25,8 @@ import type { ProjectVars, RawProjectJson, SlotVars } from '../core/config.js';
 import { execLocal } from '../core/exec.js';
 import { shellQuote } from '../core/tmux.js';
 
-import {
-  ensureBlindTrialBrowser,
-  startBlindTrialBrowser,
-  usesBlindTrialBrowser,
-} from './blind-trial-browser.js';
+import { ensureBlindTrialBrowser, startBlindTrialBrowser } from './blind-trial-browser.js';
+import { usesBlindTrialBrowser } from './trial-policy.js';
 
 const blindGit = fileURLToPath(new URL('./blind-git.py', import.meta.url));
 

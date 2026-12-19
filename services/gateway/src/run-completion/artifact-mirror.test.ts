@@ -1399,3 +1399,60 @@ test('refreshArtifactMirror excludes artifacts/calls/* while mirroring recipe pa
   assert.equal(existsSync(path.join(taskDir, 'artifacts', 'runs/smoke-1/summary.json')), true);
   assert.equal(existsSync(path.join(taskDir, 'artifacts', 'runs/smoke-1/trace.json')), true);
 });
+
+const failedLearnings = (...receipts: string[]) =>
+  [
+    '# Learnings v1',
+    '',
+    ...receipts.flatMap((receipt) => [
+      '- recipe-broken: The close selector moved.',
+      '  recipe: artifacts/recipe.json#close',
+      `  failed: ${receipt}`,
+    ]),
+    '',
+  ].join('\n');
+
+for (const promoted of [true, false]) {
+  test(`refreshArtifactMirror keeps failed runs the learnings cite, ${promoted ? 'beside' : 'without'} a promoted run`, async (t) => {
+    const { taskDir, put, run } = await publishPackageFixture(t, `mirror-cited-${promoted}`);
+    for (const id of ['passed', 'cited', 'uncited']) {
+      await put(`recipe-runs/${id}/summary.json`, '{}');
+      await put(`recipe-runs/${id}/trace.json`, `${id} trace`);
+    }
+    if (promoted)
+      await put(
+        'latest-valid-recipe-run.json',
+        JSON.stringify({ version: 1, relativeArtifactRoot: 'recipe-runs/passed' }),
+      );
+    await put(
+      'learnings.md',
+      failedLearnings(
+        'artifacts/recipe-runs/cited/trace.json:4',
+        'artifacts/recipe-runs/already-gone/trace.json',
+      ),
+    );
+    const local = (file: string) => path.join(taskDir, 'artifacts/recipe-runs', file);
+    for (let refresh = 0; refresh < 2; refresh++) {
+      await refreshArtifactMirror(run);
+      assert.equal(await readFile(local('cited/trace.json'), 'utf8'), 'cited trace');
+      assert.ok(existsSync(local('cited/summary.json')));
+      assert.equal(existsSync(local('passed/trace.json')), promoted);
+      assert.equal(existsSync(local('uncited')), false);
+      assert.equal(existsSync(local('already-gone')), false);
+    }
+  });
+}
+
+test('a cited failed run that would break the size caps is left out without failing the mirror', async (t) => {
+  const { taskDir, workerArtifacts, put, run } = await publishPackageFixture(t, 'mirror-cited-cap');
+  const warnings = captureWarnings(t);
+  await put('report.md', '# Report\n');
+  await put('recipe-runs/cited/video.mp4', '');
+  // Sparse: the guard reads sizes from stat, so no data is written.
+  await truncate(path.join(workerArtifacts, 'recipe-runs/cited/video.mp4'), 2 * 1024 ** 3);
+  await put('learnings.md', failedLearnings('artifacts/recipe-runs/cited/trace.json'));
+  await refreshArtifactMirror(run);
+  assert.ok(existsSync(path.join(taskDir, 'artifacts/report.md')));
+  assert.equal(existsSync(path.join(taskDir, 'artifacts/recipe-runs/cited')), false);
+  assert.ok(warnings.some((line) => line.includes('recipe-runs/cited') && line.includes('caps')));
+});

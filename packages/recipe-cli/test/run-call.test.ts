@@ -3131,6 +3131,7 @@ describe('run', () => {
 
   test('blind recipes refuse a missing or invalid trial allocation', () => {
     process.env.FARMSLOT_BLIND_TRIAL = '1';
+    process.env.FARMSLOT_BLIND_SEATBELT = '1';
     for (const value of [undefined, '', '0', '65536', 'slot:7661']) {
       if (value === undefined) delete process.env.FARMSLOT_BLIND_CDP_PORT;
       else process.env.FARMSLOT_BLIND_CDP_PORT = value;
@@ -3139,6 +3140,15 @@ describe('run', () => {
         /trial-allocated FARMSLOT_BLIND_CDP_PORT/u,
       );
     }
+  });
+
+  test('an unsandboxed blind trial without an allocation uses the slot browser', () => {
+    process.env.FARMSLOT_BLIND_TRIAL = '1';
+    delete process.env.FARMSLOT_BLIND_SEATBELT;
+    delete process.env.FARMSLOT_BLIND_CDP_PORT;
+    assert.equal(recipeRunOptionsFromCli('web', { cdpPort: '7662' }).cdpPort, '7662');
+    process.env.FARMSLOT_BLIND_CDP_PORT = '';
+    assert.throws(() => recipeRunOptionsFromCli('web', {}), /trial-allocated/u);
   });
 
   test('the runtime check, the observers and app.network_capture run on the same ports as the engine', async () => {
