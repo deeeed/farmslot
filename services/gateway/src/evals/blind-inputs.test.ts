@@ -9,6 +9,7 @@ import {
   EVAL_EXPOSED_TRIAL_REASON,
   type EvalBlindTrial,
   evalComparisonEligibility,
+  type ResultPackageManifest,
 } from '@farmslot/protocol';
 
 import { buildSourceDiffFilter } from '../core/source-diff-filter.js';
@@ -17,6 +18,8 @@ import {
   assertBlindProblem,
   blindTrialEligibility,
   buildBlindInputAuditCommand,
+  referenceCommits,
+  referenceInputMarkers,
   sourceComparisonDiff,
   stablePatchId,
 } from './blind-inputs.js';
@@ -56,6 +59,46 @@ test('blind problem input rejects reference links, SHAs, manifests and patches',
     patch('src/a.ts'),
   ])
     assert.throws(() => assertBlindProblem(problem, markers), /problem|reference material/);
+});
+
+test('blind markers forbid the operator family id and every merged PR head', () => {
+  const reference: Pick<
+    ResultPackageManifest,
+    'source' | 'diff' | 'familyId' | 'packageId' | 'packageHash'
+  > = {
+    familyId: 'family-pr-4821-sample-repo',
+    packageId: 'package-reference',
+    packageHash: 'hash-reference',
+    diff: {
+      source: 'artifact',
+      available: true,
+      files: 1,
+      additions: 1,
+      deletions: 1,
+      kind: 'contribution',
+      headSha: 'c'.repeat(40),
+    },
+    source: {
+      kind: 'merged-pr',
+      repo: 'example/repo',
+      prNumber: 4821,
+      baseSha: 'b'.repeat(40),
+      headSha: 'c'.repeat(40),
+      prBaseSha: 'a'.repeat(40),
+      prHeadSha: 'd'.repeat(40),
+      mergeCommitSha: 'c'.repeat(40),
+    },
+  };
+  assert.deepEqual(referenceCommits(reference), ['c'.repeat(40), 'd'.repeat(40)]);
+  const markers = referenceInputMarkers(reference, '/eval/experiment.json', '/eval/ref.json');
+  assert.ok(markers.includes('family-pr-4821-sample-repo'));
+  assert.ok(markers.includes('#4821'));
+  // The landed base is where the worker starts; it is never a forbidden input.
+  assert.ok(!markers.includes('b'.repeat(40)));
+  assert.throws(
+    () => assertBlindProblem('Continue family-pr-4821-sample-repo.', markers),
+    /reference material/,
+  );
 });
 
 test('legacy Markdown reference diffs explain how to recreate a blind experiment', () => {

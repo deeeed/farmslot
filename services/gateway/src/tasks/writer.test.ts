@@ -19,6 +19,8 @@ import {
 } from '@farmslot/protocol';
 import { normalizeRawRuntimeCapabilities } from '@farmslot/slot-config';
 
+import { buildBlindInputAuditCommand } from '../evals/blind-inputs.js';
+import { workerFamilyId } from '../evals/trial-policy.js';
 import { registerNode, unregisterByWs } from '../fleet/machine-registry.js';
 import { farmslotRoot } from '../projects/repo-root.js';
 
@@ -1002,6 +1004,43 @@ test('blind task generation publishes the contained browser CDP port', async (t)
   });
   taskPath = await writeTaskFixture(run, { skipCollisionCheck: true });
   assert.match(await readFile(taskPath, 'utf8'), /^CDP_PORT: 19444$/mu);
+});
+
+test('blind eval task inputs carry an opaque family id, never the operator family id', async (t) => {
+  // An operator family id can name the source PR; the worker must not learn it.
+  const operatorFamily = 'family-pr-4821-sample-repo';
+  const blindRun = makeRun('BLIND-FAMILY', 'blind-family');
+  blindRun.project = legacyProject;
+  blindRun.familyId = operatorFamily;
+  blindRun.engineState = makeArtifactOnlyReplayRun().engineState;
+  const plainRun = makeRun('PLAIN-FAMILY', 'plain-family');
+  plainRun.project = legacyProject;
+  plainRun.familyId = operatorFamily;
+  const written: string[] = [];
+  t.after(async () => {
+    for (const file of written) await rm(path.dirname(file), { recursive: true, force: true });
+  });
+
+  const blindTask = await writeTaskFixture(blindRun, { skipCollisionCheck: true });
+  written.push(blindTask);
+  const opaque = workerFamilyId(blindRun);
+  assert.match(opaque, /^eval-family-[0-9a-f]{16}$/u);
+  assert.match(await readFile(blindTask, 'utf8'), new RegExp(`^FAMILY_ID: ${opaque}$`, 'mu'));
+  // The same fail-closed audit a blind trial runs before dispatch: every worker input file.
+  const audit = spawnSync(
+    'bash',
+    ['-c', buildBlindInputAuditCommand(path.dirname(blindTask), [operatorFamily, '4821'])],
+    { encoding: 'utf8' },
+  );
+  assert.equal(audit.status, 0, audit.stderr);
+
+  // A normal run keeps its real family id.
+  const plainTask = await writeTaskFixture(plainRun, { skipCollisionCheck: true });
+  written.push(plainTask);
+  assert.match(
+    await readFile(plainTask, 'utf8'),
+    new RegExp(`^FAMILY_ID: ${operatorFamily}$`, 'mu'),
+  );
 });
 
 test('writeTaskFile renders selected template variant and leaves source template unchanged', async (t) => {

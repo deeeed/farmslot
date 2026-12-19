@@ -195,6 +195,10 @@ export type EvalPackageSource =
       baseSha?: string;
       headRef?: string;
       headSha?: string;
+      /** Provenance only: GitHub's PR `base.sha`. `baseSha` is the landed first parent. */
+      prBaseSha?: string;
+      /** Provenance only: the PR branch tip. `headSha` is the merge commit. */
+      prHeadSha?: string;
       mergedAt?: string;
       mergeCommitSha?: string;
     }
@@ -734,6 +738,8 @@ function isEvalPackageSource(value: unknown): value is EvalPackageSource {
       isOptionalString(value.baseSha) &&
       isOptionalString(value.headRef) &&
       isOptionalString(value.headSha) &&
+      isOptionalString(value.prBaseSha) &&
+      isOptionalString(value.prHeadSha) &&
       isOptionalString(value.mergedAt) &&
       isOptionalString(value.mergeCommitSha)
     );

@@ -1,0 +1,1 @@
+- Merged-PR eval sources record the PR's own base and head commits as `prBaseSha` / `prHeadSha` provenance next to the landed `baseSha` / `headSha`.

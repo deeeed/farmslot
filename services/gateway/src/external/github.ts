@@ -121,6 +121,28 @@ export async function fetchGitHubPR(
   };
 }
 
+/** First parent of `sha`: the mainline commit a squash, merge or rebase landed on. */
+export async function fetchCommitFirstParent(
+  repo: string,
+  sha: string,
+  opts?: GhRequestOpts,
+): Promise<string> {
+  if (!/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repo)) {
+    throw new Error(`Invalid repo format: ${repo}. Expected owner/repo.`);
+  }
+  if (!/^[0-9a-f]{40}$/i.test(sha))
+    throw new Error('First-parent lookup requires a full commit SHA.');
+  const commit = await github.rest<{ sha?: string; parents?: Array<{ sha?: string }> }>(
+    'GET',
+    `repos/${repo}/git/commits/${sha}`,
+    opts,
+  );
+  const parent = commit.parents?.[0]?.sha;
+  if (commit.sha !== sha || typeof parent !== 'string' || !/^[0-9a-f]{40}$/i.test(parent))
+    throw new Error(`Commit ${sha} in ${repo} has no verifiable first parent.`);
+  return parent;
+}
+
 // ─── PR Diff Files ───
 
 export interface PRDiffFile {

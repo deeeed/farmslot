@@ -59,12 +59,16 @@ export function sourceComparisonDiff(diff: string, filter: SourceDiffFilter): st
     .join('');
 }
 
-export function referenceCommits(reference: ResultPackageManifest): string[] {
+export function referenceCommits(
+  reference: Pick<ResultPackageManifest, 'source' | 'diff' | 'head'>,
+): string[] {
   const source = reference.source;
   const candidates = [
     reference.diff.headSha,
     reference.head?.headSha,
-    ...(source.kind === 'merged-pr' ? [source.headSha, source.mergeCommitSha] : []),
+    ...(source.kind === 'merged-pr'
+      ? [source.headSha, source.prHeadSha, source.mergeCommitSha]
+      : []),
     ...(source.kind === 'git-ref' ? [source.headSha] : []),
   ];
   return [
@@ -77,7 +81,10 @@ export function referenceCommits(reference: ResultPackageManifest): string[] {
 }
 
 export function referenceInputMarkers(
-  reference: ResultPackageManifest,
+  reference: Pick<
+    ResultPackageManifest,
+    'source' | 'diff' | 'head' | 'familyId' | 'packageId' | 'packageHash'
+  >,
   manifestPath: string,
   packagePath: string,
 ): string[] {
@@ -90,6 +97,8 @@ export function referenceInputMarkers(
         packagePath,
         reference.packageId,
         reference.packageHash,
+        // The operator family id can name the source PR; workers get an opaque one.
+        reference.familyId,
         ...commits.flatMap((sha) => [sha, sha.slice(0, 7)]),
         ...(source.kind === 'merged-pr'
           ? [
