@@ -1,4 +1,4 @@
-// Sessions state pills, pinned child lanes, and chat draft attachments, end to end: a private
+// Sessions state pills, pinned child lanes, chat draft attachments, and Gateway Doctor, end to end: a private
 // gateway serving the built UI, native sessions on the fixture runner, and real input in headless
 // Chrome at desktop and phone sizes. Never touches the operator gateway, runs, or home.
 // Needs a current build: yarn --cwd apps/command-center/ui build
@@ -52,6 +52,37 @@ const until = async (read, label, timeout = 30_000) => {
   }
 };
 
+/** Slots with real Git checkouts, so the Doctor Workspace section has indexes to inspect. */
+function seedSlots() {
+  const write = (file, value) => {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify(value));
+  };
+  write(path.join(temporary, 'projects/proof/project.json'), { name: 'proof' });
+  const git = (...args) => {
+    const { status, stderr } = spawnSync('git', args, { encoding: 'utf8' });
+    assert.equal(status, 0, stderr);
+  };
+  const slots = Array.from({ length: 3 }, (_, i) => ({
+    id: `proof-${i + 1}`,
+    repo: path.join(temporary, 'slots', `proof-${i + 1}`),
+    session: `proof-${i + 1}`,
+  }));
+  for (const { repo } of slots) {
+    git('init', '-q', '-b', 'main', repo);
+    writeFileSync(path.join(repo, 'file'), repo);
+    git('-C', repo, 'add', '.');
+  }
+  write(path.join(temporary, 'pool/proof.json'), {
+    machine: hostname().replace(/\.local$/, ''),
+    host: 'localhost',
+    os: 'darwin',
+    project: 'proof',
+    platform: 'cli',
+    slots,
+  });
+}
+
 let gateway;
 let client;
 async function startGateway() {
@@ -59,6 +90,8 @@ async function startGateway() {
     ...process.env,
     FARMSLOT_HOME: home,
     FARMSLOT_RUNS_DIR: path.join(temporary, 'runs'),
+    FARMSLOT_POOL_DIR: path.join(temporary, 'pool'),
+    FARMSLOT_PROJECTS_DIR: path.join(temporary, 'projects'),
     FARMSLOT_NATIVE_STATE_DIR: fixture.root,
     FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID: 'test-automation',
     FARMSLOT_DISABLE_ORCHESTRATION: '1',
@@ -178,6 +211,49 @@ async function browserProof(token, lead) {
   } finally {
     await opened.close();
   }
+}
+
+async function proveDoctor({ page, read, capture }, name) {
+  const sections = () =>
+    read(`const doctor=all.find(e=>e.tagName==='GATEWAY-DOCTOR');
+      return [...(doctor?.shadowRoot.querySelectorAll('section.section')??[])].map(e=>
+        [text(e.querySelector('.section-title > span')),
+         text(e.querySelector('.section-actions > span'))].join(': '));`);
+  const settled = (rows) => rows.length === 7 && rows.every((row) => /: (ok|warn|fail)$/.test(row));
+  const settle = (label) =>
+    until(
+      async () => {
+        const rows = await sections();
+        return settled(rows) && rows;
+      },
+      `${name} ${label} (every section ok, warn or fail)`,
+      30_000,
+    );
+  await page.navigate(`${ui}/#doctor`);
+  await settle('doctor settled');
+  // Sampled each frame from the click on, so a section that waits its turn cannot go unseen.
+  await page.evaluate(`(()=>{${dom}const doctor=all.find(e=>e.tagName==='GATEWAY-DOCTOR');
+    const seen=window.__doctorSeen={running:0,pendingWhileRunning:0,frames:0};
+    const sample=()=>{const count=kind=>Number(text([...doctor.shadowRoot
+      .querySelectorAll('.summary .pill')].find(e=>text(e).endsWith(kind))).split(' ')[0]);
+      const running=count('running');seen.frames++;seen.running=Math.max(seen.running,running);
+      if(running)seen.pendingWhileRunning=Math.max(seen.pendingWhileRunning,count('pending'));
+      if(!seen.done)requestAnimationFrame(sample);};requestAnimationFrame(sample);})()`);
+  const before = Date.now();
+  await page.clickText('Refresh all');
+  await until(() => page.evaluate('window.__doctorSeen.running>0'), `${name} doctor refreshing`);
+  const rows = await settle('doctor refreshed');
+  const ms = Date.now() - before;
+  const seen = await page.evaluate('window.__doctorSeen.done=true,window.__doctorSeen');
+  // The quickest sections can settle before the first frame, so the count of running ones varies.
+  assert.ok(seen.running > 1, 'sections run together');
+  assert.equal(seen.pendingWhileRunning, 0, 'no section waits behind another');
+  const stores = await read(`const doctor=all.find(e=>e.tagName==='GATEWAY-DOCTOR');
+    return text([...doctor.shadowRoot.querySelectorAll('.check')]
+      .find(e=>text(e).includes('Slot Git object stores')));`);
+  assert.match(stores, /found in 3 slot\(s\)/);
+  await capture('doctor');
+  return { rows, ms, seen, stores };
 }
 
 async function proveViews({ page, errors }, token, lead) {
@@ -316,6 +392,9 @@ async function proveViews({ page, errors }, token, lead) {
     await page.click('[data-testid="native-attachment-chip"] .att-remove');
     await until(async () => (await draft()).chips === 0, `${name} attachment removed`);
     assert.equal(await alive(), false, 'preview revoked on removal');
+
+    // (d) Doctor runs every section at once; each one settles.
+    result.doctor = await proveDoctor({ page, read, capture }, name);
     for (const [step, overflow] of Object.entries(result.overflow))
       assert.equal(overflow, 0, `${name} ${step} horizontal overflow`);
     log(name, JSON.stringify(result));
@@ -326,6 +405,7 @@ async function proveViews({ page, errors }, token, lead) {
 }
 
 try {
+  seedSlots();
   const token = await startGateway();
   log('gateway up');
   const lead = await seedSessions();
