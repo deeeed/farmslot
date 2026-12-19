@@ -29,24 +29,34 @@ function exposedIgnoredPaths(targets) {
   if(!ignored.length)return [];
   // Git evaluates its own rules, including the existing global and info exclusions.
   const options=['--git-dir='+text(['rev-parse','--absolute-git-dir'])], exposed=new Set();
-  const local=ignored.filter(file => { if(path.posix.basename(file)!=='.gitignore')return false; const stat=exists(path.join(repo,file)); return !!stat && stat.isFile(); });
-  for(const target of new Set(targets)) {
+  const trees=[...new Set(targets)].map(target => {
     const directory=fs.mkdtempSync(path.join(temporary,'ignore-rules-'));
     const tracked=nul(git(['ls-tree','-r','-z',target]).stdout).flatMap(line => {
       const tab=line.indexOf('\t'), file=line.slice(tab+1), fields=line.slice(0,tab).split(' ');
       return path.posix.basename(file)==='.gitignore' ? [{file,sha:fields[2],regular:['100644','100755'].includes(fields[0])}] : [];
     });
     writeRules(directory,tracked.filter(rule => rule.regular));
-    // An untracked .gitignore that stays ignored (Husky's .husky/_/.gitignore ignores itself)
-    // outlives the reset, so its rules still apply there.
-    let carried=local.filter(file => !tracked.some(rule => rule.file===file));
-    for(const file of carried){ const copy=path.join(directory,file); fs.mkdirSync(path.dirname(copy),{recursive:true}); fs.copyFileSync(path.join(repo,file),copy); }
-    let kept=ignoredUnder(directory,ignored,options);
-    while(carried.some(file => !kept.has(file))) {
-      for(const file of carried)if(!kept.has(file))fs.rmSync(path.join(directory,file));
-      carried=carried.filter(file => kept.has(file));
-      kept=ignoredUnder(directory,ignored,options);
-    }
+    return {directory,tracked};
+  });
+  // An untracked .gitignore that stays ignored (Husky's .husky/_/.gitignore ignores itself)
+  // outlives a reset, so its rules still apply. One capture covers a sequence of targets, so that
+  // holds only while no target tracks the path, in any letter case, or stops ignoring it.
+  const folded=file => file.normalize().toLowerCase();
+  const replaced=new Set(trees.flatMap(tree => tree.tracked.map(rule => folded(rule.file))));
+  let carried=ignored.filter(file => {
+    if(path.posix.basename(file)!=='.gitignore'||replaced.has(folded(file)))return false;
+    const stat=exists(path.join(repo,file)); return !!stat && stat.isFile();
+  });
+  for(const {directory} of trees)for(const file of carried){ const copy=path.join(directory,file); fs.mkdirSync(path.dirname(copy),{recursive:true}); fs.copyFileSync(path.join(repo,file),copy); }
+  const evaluate=() => { for(const tree of trees)tree.kept=ignoredUnder(tree.directory,ignored,options); };
+  const survives=file => trees.every(tree => tree.kept.has(file));
+  evaluate();
+  while(!carried.every(survives)) {
+    for(const file of carried)if(!survives(file))for(const {directory} of trees)fs.rmSync(path.join(directory,file));
+    carried=carried.filter(survives);
+    evaluate();
+  }
+  for(const {directory,kept} of trees) {
     const opened=ignored.filter(entry => !kept.has(entry) && entry.endsWith('/'));
     for(const entry of ignored)if(!kept.has(entry) && !entry.endsWith('/'))exposed.add(entry);
     // The target may still ignore part of a directory it no longer ignores whole. Past 500
@@ -82,15 +92,17 @@ function treeChanges(pairs, pathspecs) {
   }
   return changes;
 }
-// Snapshots that hold nothing but files an unignored parent directory dragged in (saved before
-// ignoredPaths() above), as a map from ref to the commit the snapshot was taken on. Every doubt
-// keeps the snapshot: it must only add files and change no index entry, and each added file must
+// Snapshots that hold nothing but files an unignored parent directory dragged in, as a map from
+// ref to the commit the snapshot was taken on. Only receipts older than ignoredPaths() above are
+// candidates. The snapshot must only add files and change no index entry, and each added file must
 // be ignored by the snapshot's own .gitignore files and by its base's, not collide with the base,
 // and sit in an untracked directory that is not itself ignored. Info and global excludes do not
 // count: they may have changed since. A tree or blob missing from a partial clone proves nothing.
+// Those receipts do not name a reset target other than the base, so an ignored file saved only
+// because another branch tracks it is not told apart.
 function ignoredOnlySnapshots(records) {
   const found=new Map(), pair=(from,to) => from+' '+to, sha=/^[a-f0-9]{40,64}$/;
-  const rows=records.filter(record => record.kind==='worktree' && !record.keepsIgnored && sha.test(record.headSha) && sha.test(record.baseSha));
+  const rows=records.filter(record => record.kind==='worktree' && !record.ignoredVerified && sha.test(record.headSha) && sha.test(record.baseSha));
   const objects=describeObjects(rows.flatMap(record => [...['^1','^{tree}','^1^{tree}','^2:stage0','^2:stage1','^2:stage2','^2:stage3'].map(part => record.headSha+part),record.baseSha+'^{tree}']));
   const groups=new Map();
   for(const [i,record] of rows.entries()) {
@@ -140,7 +152,7 @@ function ignoredOnlySnapshots(records) {
   }
   if(describeObjects(rules.map(rule => rule.sha)).some(object => !object))return found;
   writeRules(worktree,rules);
-  const matched=ignoredUnder(worktree,queries,['-c','core.excludesFile=/dev/null','--git-dir='+path.join(directory,'empty','.git')]);
+  const matched=ignoredUnder(worktree,queries,['-c','core.excludesFile=/dev/null','-c','core.ignoreCase='+(text(['config','--type=bool','--get','core.ignoreCase'],{allow:[1]})||'false'),'--git-dir='+path.join(directory,'empty','.git')]);
   for(const [i,group] of open.entries()) {
     if(group.roots.some(root => matched.has(i+'/saved/'+root)))continue;
     if(group.added.every(({file}) => matched.has(i+'/saved/'+file) && matched.has(i+'/base/'+file)))for(const [ref,commit] of group.refs)found.set(ref,commit);

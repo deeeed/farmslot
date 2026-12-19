@@ -6,11 +6,19 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { isRecord } from '@farmslot/protocol';
+
 import type { execOnSlot } from '../core/exec.js';
+import { claimSlotStatusIf, readSlotRow } from '../core/state.js';
+import {
+  persistSlotParkedInventory,
+  retainSlotParkedWork,
+} from '../run-lifecycle/validation-run-commits.js';
 import { makeVars } from '../runners/test-fixtures.js';
 
 import {
   executeParkedGitMutation,
+  executeSavedGitMutation,
   parkGitWork,
   pruneParkedGitWork,
   readParkedGitWork,
@@ -33,8 +41,8 @@ const sweepingExec =
         'new Set(exposedIgnoredPaths(targets))',
         `new Set(${JSON.stringify(parents)}.filter(file => exists(path.join(repo,file))))`,
       )
-      .replace('keepsIgnored:collisionPaths.size>0', 'keepsIgnored:false');
-    assert.notEqual(swept, command);
+      .replace('record.ignoredVerified=true;', '');
+    assert.equal(swept.includes('ignoredVerified=true') || swept === command, false);
     return localExec(vars, swept);
   };
 
@@ -134,14 +142,15 @@ test('ignored files alone in an unignored parent are not parked, reset after res
 });
 
 test('an untracked file beside ignored ones is parked without them', async (t) => {
-  const { write, park, saved, git } = await fixture(t);
+  const { write, park, saved, git } = await fixture(t, '.agents/skills/*\n.claude/skills/*\n');
   await write('.agents/skills/one/SKILL.md');
+  await write('.claude/skills/one/SKILL.md');
   await write('.agents/notes.md');
   await write('.agents/plans/next.md');
   const { receipt } = await park();
   assert.deepEqual(saved(receipt.ref), ['.agents/notes.md', '.agents/plans/next.md']);
   assert.equal(git('show', `${receipt.ref}:.agents/notes.md`), '.agents/notes.md');
-  assert.equal(receipt.keepsIgnored, undefined);
+  assert.equal(receipt.ignoredVerified, true);
 });
 
 test('only the files a target stops ignoring are parked from an ignored directory', async (t) => {
@@ -157,7 +166,7 @@ test('only the files a target stops ignoring are parked from an ignored director
   await write('.agents/skills/kept/work.md');
   const { capture, receipt } = await park(localExec, ['target']);
   assert.deepEqual(saved(receipt.ref), ['.agents/skills/kept/work.md']);
-  assert.equal(receipt.keepsIgnored, true);
+  assert.equal(receipt.ignoredVerified, true);
   const result = await executeParkedGitMutation(
     vars,
     { slotId: 'proof', targetTrees: ['target'] },
@@ -173,6 +182,41 @@ test('only the files a target stops ignoring are parked from an ignored director
   );
   assert.equal(existsSync(path.join(repo, '.agents/skills/one/SKILL.md')), true);
   assert.deepEqual(await prune(), [], 'ignored files saved on purpose are kept');
+});
+
+// 'Box' is the same directory on a case-insensitive volume.
+for (const local of ['box', 'Box'])
+  test(`an ignored file is parked when a reset replaces its ignore file (${local})`, async (t) => {
+    const { repo, vars, git, write, commit, park } = await fixture(t, '');
+    const main = git('rev-parse', 'HEAD');
+    git('checkout', '-qb', 'tracks');
+    await write('box/.gitignore', 'secret\n');
+    const tracks = commit('a first target tracks the ignore file');
+    git('checkout', '-q', 'main');
+    await write(`${local}/.gitignore`, '*\n');
+    await write(`${local}/secret`);
+    const targetTrees = [tracks, main].map((sha) => git('rev-parse', `${sha}^{tree}`));
+    const { capture, receipt } = await park(localExec, targetTrees);
+    const reset = (sha: string) => `git reset --hard ${sha} && git clean -fd`;
+    const options = { slotId: 'proof', targetTrees, stateTrees: targetTrees };
+    const first = await executeParkedGitMutation(vars, options, capture, reset(tracks), localExec);
+    await executeSavedGitMutation(vars, options, capture, first.state, reset(main), localExec);
+    if (local === 'box') assert.equal(existsSync(path.join(repo, 'box/secret')), false);
+    assert.equal(git('show', `${receipt.ref}:${local}/secret`), `${local}/secret`);
+  });
+
+test('an ignored file is parked when a target would let clean remove its ignore file', async (t) => {
+  const { git, write, commit, park, saved } = await fixture(t, 'box/.gitignore\n');
+  const main = git('rev-parse', 'HEAD');
+  await write('.gitignore', 'secret\n');
+  const first = commit('first target ignores the secret, not the ignore file');
+  git('checkout', '-q', '--detach', main);
+  await write('box/.gitignore', 'secret\n');
+  await write('box/secret');
+  assert.deepEqual(saved((await park(localExec, [first, main])).receipt.ref), [
+    'box/.gitignore',
+    'box/secret',
+  ]);
 });
 
 const sweep = sweepingExec('.agents/', '.husky/_/');
@@ -275,4 +319,40 @@ test('retention keeps files the snapshot itself did not ignore, or ignored with 
   assert.equal(all.length, 2);
   assert.deepEqual(await prune(), []);
   assert.deepEqual(await inventory(), all);
+});
+
+test('retention reads rules in the letter case the slot uses and skips what it cannot read', async (t) => {
+  const { repo, git, write, park, inventory, prune } = await fixture(t, '.agents/Skills/*\n');
+  git('config', 'core.ignorecase', 'false');
+  await write('.agents/skills/mine.md');
+  const { ref, headSha } = (await park(sweep)).receipt;
+  assert.deepEqual(await prune(), [], 'git status reports this file as untracked work');
+
+  const object = path.join(repo, '.git/objects', headSha.slice(0, 2), headSha.slice(2));
+  await rm(object);
+  await writeFile(object, 'damaged');
+  const logged = t.mock.method(console, 'error', () => {});
+  assert.deepEqual(await prune(), []);
+  assert.match(String(logged.mock.calls[0]?.arguments[0]), /kept every ignored-only snapshot/);
+  assert.deepEqual(await inventory(), [ref]);
+});
+
+test('the retention owner drops a swept snapshot and updates the slot row', async (t) => {
+  const { vars, write, park } = await fixture(t);
+  await claimSlotStatusIf('proof', () => true, {
+    lifecycle: 'ready',
+    agent: 'idle',
+    phase: 'idle',
+  });
+  await write('.agents/skills/one/SKILL.md');
+  await park(sweep);
+  await persistSlotParkedInventory(vars, localExec, true);
+  const count = async () => {
+    const parked = (await readSlotRow('proof'))?.parked_work;
+    return isRecord(parked) ? parked.count : undefined;
+  };
+  assert.equal(await count(), 1);
+  const now = new Date('2026-12-02T00:00:00Z');
+  await retainSlotParkedWork(vars, [], now, 14, 'main', localExec);
+  assert.equal(await count(), 0);
 });

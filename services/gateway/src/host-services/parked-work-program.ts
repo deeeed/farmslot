@@ -132,7 +132,7 @@ function snapshot(full) {
   const staged = git(['diff','--cached','--quiet','HEAD','--'], {index:normalized,allow:[1]}).status !== 0;
   const specialFlags = nul(flags).some(line => line[0] === 'S' || line[0] !== line[0].toUpperCase());
   const dirty = staged || specialFlags || worktreeTreeSha !== text(['rev-parse','HEAD^{tree}']);
-  const result = {head,branch:currentBranch,worktreeTreeSha,fingerprint,dirty,extra,keepsIgnored:collisionPaths.size>0,repoKey:repositoryKey(),namespace:prefix};
+  const result = {head,branch:currentBranch,worktreeTreeSha,fingerprint,dirty,extra,repoKey:repositoryKey(),namespace:prefix};
   if (full && dirty) {
     const raw = text(['hash-object','-w','--stdin'], {input:fs.readFileSync(normalized)});
     const roots = [{mode:'100644',type:'blob',sha:raw,file:'index'}];
@@ -190,7 +190,7 @@ function park() {
     const revisions=git(['rev-list',item.headSha,'--not'].concat(input.notRevs || [baseSha,'--remotes'])).stdout.toString('utf8').trim();
     if(input.onlyThreatened && !dirty && !revisions) continue;
     const record={storageVersion:1,slotId:input.slotId,ref,metadataRef:meta,branch:item.branch,baseSha,headSha,sourceHeadSha:item.headSha,commits:revisions?revisions.split('\n'):[],parkedAt:input.at,kind:dirty?'worktree':'commits',purpose:input.purpose,operationKey:input.operationKey,repoKey,fingerprint:state ? state.fingerprint : fingerprint};
-    if(dirty) { record.indexArchiveSha=state.indexArchiveSha; record.worktreeTreeSha=state.worktreeTreeSha; if(state.keepsIgnored)record.keepsIgnored=true; }
+    if(dirty) { record.indexArchiveSha=state.indexArchiveSha; record.worktreeTreeSha=state.worktreeTreeSha; record.ignoredVerified=true; }
     if(input.runId) record.runId=input.runId;
     const json=JSON.stringify(record), blob=text(['hash-object','-w','--stdin'], {input:Buffer.from(json)});
     creates.push('create '+ref+' '+headSha, 'create '+meta+' '+blob);
@@ -337,7 +337,10 @@ function prune() {
     return reachable;
   }
   const aged=record => !!record.parkedAt && Number.isFinite(Date.parse(record.parkedAt)) && Date.parse(record.parkedAt)<before;
-  const ignoredOnly=ignoredOnlySnapshots((input.receipts||[]).filter(record => !protectedRefs.has(record.ref) && !aged(record)));
+  let ignoredOnly=new Map(), ignoredCheckError=null;
+  // An unreadable object proves nothing about any snapshot: all stay, and the other rules go on.
+  try { ignoredOnly=ignoredOnlySnapshots((input.receipts||[]).filter(record => !protectedRefs.has(record.ref) && !aged(record))); }
+  catch(error) { if(error.code!=='GIT_FAILED')throw error; ignoredCheckError=error.message; }
   // A snapshot is also what keeps the commits under it reachable: they must be published.
   const mainline=ignoredOnly.size ? refSha('refs/remotes/origin/'+input.defaultBranch) : null;
   const walked=mainline ? git(['rev-list','--stdin'],{localOnly:true,allow:[128],input:Buffer.from([...new Set(ignoredOnly.values()),'^'+mainline].join('\n')+'\n')}) : null;
@@ -356,7 +359,7 @@ function prune() {
     git(['update-ref','--stdin'],{input:Buffer.from('start\ndelete '+record.ref+' '+record.headSha+'\n'+(old?'update '+meta+' '+blob+' '+old:'create '+meta+' '+blob)+'\nprepare\ncommit\n')});
     pruned.push(fact);
   }
-  return {pruned};
+  return {pruned,ignoredCheckError};
 }
 try {
   let value;

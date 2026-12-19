@@ -114,10 +114,10 @@ const PRUNE_REASONS = ['age', 'remote', 'ignored'] as const;
 /** The receipt's facts that retention reads or writes. */
 function retentionFacts(
   value: Record<string, unknown>,
-): Pick<ParkedRunCommits, 'keepsIgnored' | 'prunedAt' | 'pruneReason'> {
+): Pick<ParkedRunCommits, 'ignoredVerified' | 'prunedAt' | 'pruneReason'> {
   const pruneReason = PRUNE_REASONS.find((reason) => reason === value.pruneReason);
   return {
-    ...(value.keepsIgnored === true ? { keepsIgnored: true } : {}),
+    ...(value.ignoredVerified === true ? { ignoredVerified: true } : {}),
     ...(typeof value.prunedAt === 'string' ? { prunedAt: value.prunedAt } : {}),
     ...(pruneReason ? { pruneReason } : {}),
   };
@@ -432,6 +432,10 @@ export async function pruneParkedGitWork(
   );
   if (!isRecord(value) || !Array.isArray(value.pruned))
     throw new ParkedWorkError('INVALID_METADATA', 'Invalid parked retention result');
+  if (typeof value.ignoredCheckError === 'string')
+    console.error(
+      `[parked-work retention] ${slotId}: kept every ignored-only snapshot: ${redactLogContent(value.ignoredCheckError)}`,
+    );
   const result: ParkedRunCommits[] = [];
   for (const candidate of value.pruned) {
     const receipt = decodeParkedReceipt(candidate);
