@@ -227,6 +227,15 @@ async function stopNativeHosts(root: string): Promise<void> {
   for (const pid of stdout.split('\n').filter(Boolean)) process.kill(Number(pid), 'SIGTERM');
 }
 
+/** A node this proof SIGKILLed leaves its idb_companion, which only the next node would stop. */
+async function stopOrphanCompanions(root: string): Promise<void> {
+  const { stdout } = await run('ps', ['-axo', 'pid=,args=']);
+  for (const line of stdout.split('\n')) {
+    if (!line.includes(`--grpc-domain-sock ${root}/`)) continue;
+    process.kill(Number(line.trim().split(' ')[0]), 'SIGTERM');
+  }
+}
+
 export async function startDeviceStack(options: DeviceStackOptions) {
   const simulator = await cleanSimulator(options.udid);
   const root = await mkdtemp('/tmp/fs-devstack-');
@@ -280,6 +289,7 @@ export async function startDeviceStack(options: DeviceStackOptions) {
     await import('../../services/gateway/src/server.js');
   const { getNode } = await import('../../services/gateway/src/fleet/machine-registry.js');
   const { createRun, updateRun } = await import('../../services/gateway/src/runs/store.js');
+  const { updateSlotStatus } = await import('../../services/gateway/src/core/state.js');
   const auth = createGatewayAuthRuntime({ FARMSLOT_HOME: at('home') });
   const person = (displayName: string) => {
     const principal: Principal = auth.writer.createPrincipal({ type: 'person', displayName }, [
@@ -390,6 +400,8 @@ export async function startDeviceStack(options: DeviceStackOptions) {
     people,
     runs,
     updateRun,
+    setSlotRun: (slotId: string, runId: string | null) =>
+      updateSlotStatus(slotId, { current_run_id: runId }),
     nodeLog: () => nodeLog,
     async restartNode(signal: NodeJS.Signals) {
       const gone = getNode(MACHINE);
@@ -408,6 +420,7 @@ export async function startDeviceStack(options: DeviceStackOptions) {
       for (const listener of listeners) listener.close();
       disposeServerResourceObservations();
       await stopNativeHosts(root);
+      await stopOrphanCompanions(root);
       await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     },
   };

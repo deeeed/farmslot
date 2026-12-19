@@ -103,6 +103,18 @@ export class RegistryContext implements SharedDeviceHookContext {
     return this.windowInstalls.has(windowId);
   }
 
+  /** The install going onto a device that one of these leases holds, settled once it ended. */
+  installUnder(
+    snapshot: RuntimeCapabilityStoreSnapshot,
+    leaseIds: ReadonlySet<string>,
+  ): Promise<void> | undefined {
+    const window = snapshot.windows?.find(
+      (candidate) =>
+        this.isInstalling(candidate.id) && candidate.leaseIds.some((id) => leaseIds.has(id)),
+    );
+    return window && this.windowInstalls.get(window.id);
+  }
+
   windowId(): string {
     return `window-${randomUUID()}`;
   }

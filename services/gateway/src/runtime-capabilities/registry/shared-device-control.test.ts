@@ -315,19 +315,23 @@ test('other devices come and go during an install, and its own waits for it', as
   // A node that reconnects elsewhere, and the next borrower, leave the device alone.
   await registry.recover(['slot-c']);
   assert.equal((await acquireShared(registry, 'slot-b', 'run-b', true)).ok, false);
-  let ended = false;
-  const end = registry.endControlOverride(window.id, 'control-1').then(() => {
-    ended = true;
+  let over = false;
+  const released = registry.release({ slotId: 'slot-a', ownerRunId: 'run-a' }).then((outcome) => {
+    assert.ok(over, 'the device is not stopped under the build going onto it');
+    return outcome;
   });
-  await registry.release({ slotId: 'slot-a', ownerRunId: 'run-a' });
-  assert.equal(openWindows(await registry.snapshot())[0]?.state, 'installing');
-  assert.equal(ended, false, 'the person holds the device until the install has ended');
+  const ended = registry.endControlOverride(window.id, 'control-1').then(() => {
+    assert.ok(over, 'the person holds the device until the install has ended');
+  });
+  assert.equal((await registry.snapshot()).leases[0]?.state, 'acquired');
 
   fx.device.install('run-a');
+  over = true;
   finish(Promise.resolve({ ok: true }));
-  await assert.rejects(result, code('CONTROL_NOT_HELD'));
-  await end;
-  assert.ok(fx.device.empty, 'the release that came meanwhile cleaned the new build off');
+  await result;
+  await ended;
+  assert.equal((await released).ok, true);
+  assert.ok(fx.device.empty, 'the release cleaned the new build off');
   assert.equal(latestHandoff(await registry.snapshot(), DEVICE.physicalId)?.state, 'clean');
   assert.equal((await acquireShared(registry, 'slot-b', 'run-b')).ok, true);
   assert.deepEqual(fx.device.exposures, []);

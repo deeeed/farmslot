@@ -5,11 +5,7 @@ import {
 } from '@farmslot/protocol';
 
 import type { LegOutcome } from '../shared-devices/handoff.js';
-import {
-  closeReleasedSharedWindows,
-  finishReinstall,
-  prepareReinstall,
-} from '../shared-devices/registry-hooks.js';
+import { finishReinstall, prepareReinstall } from '../shared-devices/registry-hooks.js';
 import {
   advanceWindowEpoch,
   latestHandoff,
@@ -18,9 +14,7 @@ import {
 } from '../shared-devices/windows.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
-import { drainClaimIds } from './claim-drain.js';
 import type { RegistryContext } from './core.js';
-import { holdsClaim } from './lease-predicates.js';
 import { rollbackLeases } from './rollback.js';
 import type { RuntimeCapabilityCatalogContext } from './types.js';
 
@@ -160,18 +154,6 @@ async function commitInstall(
   const { catalog, binding } = found;
   const outcome = await finishReinstall(ctx, snapshot, binding, window, installed);
   if (!outcome.ok) return closeOut(ctx, snapshot, catalog, window, outcome.reason);
-  const held = snapshot.leases.some(
-    (lease) => window.leaseIds.includes(lease.id) && holdsClaim(lease),
-  );
-  if (!held) {
-    // Its run gave the device back meanwhile. What a release does happens now, before any waiter.
-    await closeReleasedSharedWindows(ctx, snapshot, binding);
-    if (latestHandoff(snapshot, window.physicalId)?.state === 'clean') {
-      drainClaimIds(ctx, snapshot, [window.physicalId]);
-    }
-    await ctx.persist(snapshot);
-    throw new DeviceControlRefusal('CONTROL_NOT_HELD', 'the run released the device.');
-  }
   if (window.controlOverride) window.controlOverride.handoffEpoch = window.handoffEpoch;
   await ctx.persist(snapshot);
   return window;
@@ -204,11 +186,7 @@ export async function installInControlledWindow(
       const detail = error instanceof Error ? error.message : String(error);
       installed = { ok: false, reason: `unconfirmed: ${detail}` };
     }
-    return await ctx.mutate(async () => {
-      // Committed by this mutation, so what it closes or drains is no longer the install's.
-      ctx.windowInstalls.delete(params.windowId);
-      return commitInstall(ctx, params, installed);
-    });
+    return await ctx.mutate(() => commitInstall(ctx, params, installed));
   } finally {
     ctx.windowInstalls.delete(params.windowId);
     settled();

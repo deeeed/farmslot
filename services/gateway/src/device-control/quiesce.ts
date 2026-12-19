@@ -111,15 +111,24 @@ function interruptWorkers(run: Run, slotId: string): { refused?: string } {
   return outcome;
 }
 
-/** A command that just got its signal needs a moment. The last thing seen running is the reason. */
+/**
+ * A command that just got its signal needs a moment. A read that fails proves nothing, so it only
+ * counts as the reason when no read found something running.
+ */
 async function workLeftBehind(slotId: string, deadline: number): Promise<string | null> {
-  let reason = 'its processes could not be read in time';
+  let running: string | undefined;
+  let unread = 'its processes could not be read in time';
   const gone = await until(deadline, async () => {
-    const left = await leftoverWork(slotId, Math.max(1, deadline - Date.now()));
-    if (left) reason = left;
-    return left === null;
+    try {
+      const left = await leftoverWork(slotId, Math.max(1, deadline - Date.now()));
+      if (left) running = left;
+      return left === null;
+    } catch (error) {
+      unread = `its processes could not be read: ${error instanceof Error ? error.message : String(error)}`;
+      return false;
+    }
   });
-  return gone ? null : reason;
+  return gone ? null : (running ?? unread);
 }
 
 /**
@@ -140,23 +149,24 @@ export async function quiesceSlot(
     throw failed(`the recipe on ${slotId} did not stop ${within}.`);
   }
   const run = typeof row?.current_run_id === 'string' ? getRun(row.current_run_id) : undefined;
-  if (!run) {
-    if (row?.agent === 'working') throw failed(`${slotId} has a working agent without a run.`);
-    return undefined;
-  }
-  const worker = `the worker of run ${run.id.slice(0, 8)}`;
-  // A finished run may still have its agent at work; there is only no engine left to pause.
-  if (!isTerminalRunStatus(run.status)) await pauseEngine(run, io);
-  if (!(await readsIdle(run.id, deadline))) {
-    const interrupt = interruptWorkers(run, slotId);
-    if (!(await until(deadline, () => readsIdle(run.id, deadline)))) {
-      const why = interrupt.refused ? ` (${interrupt.refused})` : '';
-      throw failed(`${worker} did not confirm it stopped ${within}${why}.`);
+  const worker = run ? `the worker of run ${run.id.slice(0, 8)}` : slotId;
+  if (run) {
+    // A finished run may still have its agent at work; there is only no engine left to pause.
+    if (!isTerminalRunStatus(run.status)) await pauseEngine(run, io);
+    if (!(await readsIdle(run.id, deadline))) {
+      const interrupt = interruptWorkers(run, slotId);
+      if (!(await until(deadline, () => readsIdle(run.id, deadline)))) {
+        const why = interrupt.refused ? ` (${interrupt.refused})` : '';
+        throw failed(`${worker} did not confirm it stopped ${within}${why}.`);
+      }
     }
+  } else if (row?.agent === 'working') {
+    throw failed(`${slotId} has a working agent without a run.`);
   }
+  // Also without a run: an earlier one's worker or recipe may have left a command behind.
   const left = await workLeftBehind(slotId, deadline);
   if (left) throw failed(`${worker} is idle, but ${left}.`);
-  return run.id;
+  return run?.id;
 }
 
 /**
@@ -172,15 +182,15 @@ export async function assertSlotQuiet(
   if (activeReruns.has(slotId)) throw busy('its recipe is running');
   const row = await readSlotRow(slotId);
   const run = typeof row?.current_run_id === 'string' ? getRun(row.current_run_id) : undefined;
-  if (!run) {
-    if (row?.agent === 'working') throw busy('it has a working agent');
-    return;
+  if (run) {
+    const name = `its run ${run.id.slice(0, 8)}`;
+    if (ACTIVE_RUN_STATUSES.includes(run.status)) {
+      throw busy(`${name} is ${run.status}: pause it first`);
+    }
+    if (!(await readsIdle(run.id, deadline))) throw busy(`the worker of ${name} is not idle`);
+  } else if (row?.agent === 'working') {
+    throw busy('it has a working agent');
   }
-  const name = `its run ${run.id.slice(0, 8)}`;
-  if (ACTIVE_RUN_STATUSES.includes(run.status)) {
-    throw busy(`${name} is ${run.status}: pause it first`);
-  }
-  if (!(await readsIdle(run.id, deadline))) throw busy(`the worker of ${name} is not idle`);
   const left = await workLeftBehind(slotId, deadline);
-  if (left) throw busy(`of ${name}, ${left}`);
+  if (left) throw busy(left);
 }

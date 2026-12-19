@@ -310,15 +310,22 @@ test(
       stack.updateRun(runId, IDLE_RUN);
       const pid = await leaveBehind(stack, SLOT.android, 97);
       try {
-        const refusal = await owner
-          .takeOver(ANDROID)
-          .then(String, (error: unknown) => String(error));
-        assert.match(refusal, /TAKEOVER_QUIESCE_FAILED: .* a command it started still runs/);
-        assert.match(refusal, new RegExp(`sleep \\(pid ${pid}\\)`));
-        assert.ok(!(await owner.fleet()).some((device) => device.control));
-        return { refusal };
+        // The second time the run is gone from the slot, and what it left behind is not.
+        const refusals: string[] = [];
+        for (const current of [runId, null]) {
+          await stack.setSlotRun(SLOT.android, current);
+          const refusal = await owner
+            .takeOver(ANDROID)
+            .then(String, (error: unknown) => String(error));
+          assert.match(refusal, /TAKEOVER_QUIESCE_FAILED: .* a command it started still runs/);
+          assert.match(refusal, new RegExp(`sleep \\(pid ${pid}\\)`));
+          assert.ok(!(await owner.fleet()).some((device) => device.control));
+          refusals.push(refusal);
+        }
+        return { refusals };
       } finally {
         process.kill(pid, 'SIGKILL');
+        await stack.setSlotRun(SLOT.android, runId);
       }
     });
 

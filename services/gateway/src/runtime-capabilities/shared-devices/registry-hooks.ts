@@ -257,8 +257,6 @@ export async function closeReleasedSharedWindows(
   const policy = { id: binding.policy.id, digest: isolationPolicyDigest(binding.policy) };
   for (const window of openWindows(snapshot)) {
     if (window.physicalId !== binding.device.physicalId) continue;
-    // Cleaning under a running install would prove nothing: the install closes it when it ends.
-    if (ctx.isInstalling(window.id)) continue;
     if (window.leaseIds.some((leaseId) => stillHolds(snapshot, leaseId))) continue;
     const resumable =
       window.state === 'closing' ? latestHandoff(snapshot, window.physicalId) : undefined;
