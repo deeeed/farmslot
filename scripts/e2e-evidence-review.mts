@@ -274,15 +274,8 @@ const INSPECT = `(() => {
       .filter((panel) => panel.checkVisibility()).map((panel) => panel.className),
   };
 })()`;
-interface Inspection {
-  overflow: number;
-  wide: string[];
-  scripts: number;
-  forms: number;
-  images: number;
-  unloaded: number;
-  shown: string[];
-}
+type Inspection = Record<'overflow' | 'scripts' | 'forms' | 'images' | 'unloaded', number> &
+  Record<'wide' | 'shown', string[]>;
 
 async function click(page: CdpWebPage, selector: string): Promise<void> {
   const point = await page.evaluate<{ x: number; y: number }>(`(() => {
