@@ -2,6 +2,8 @@ import type { useRouter } from 'expo-router';
 
 import { type InteractiveCardTarget, resolveCompanionCardTarget } from '@farmslot/protocol';
 
+import { noteSettingsLinkOpened } from '../settings/settings-link-store';
+
 export function openCompanionCardTarget(
   router: Pick<ReturnType<typeof useRouter>, 'push'>,
   target: InteractiveCardTarget,
@@ -55,6 +57,7 @@ export function openCompanionCardTarget(
       return;
     case 'settings':
       router.push({ pathname: '/(tabs)/settings', params: resolved.params });
+      noteSettingsLinkOpened();
       return;
   }
 }

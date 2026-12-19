@@ -11,8 +11,10 @@ import {
   SETTINGS_SECTION_IDS,
 } from '@farmslot/protocol';
 
+import { redirectSystemPath } from '../../app/+native-intent';
 import { openCompanionCardTarget } from '../native-conversation/open-companion-card-target';
 
+import { useSettingsLinkStore } from './settings-link-store';
 import {
   pickSettingAnchor,
   settingAnchorCandidates,
@@ -40,6 +42,26 @@ test('settings card targets forward section and setting to the Settings tab', ()
     pathname: '/(tabs)/settings',
     params: undefined,
   });
+});
+
+test('every opened settings link replays the highlight, and other links do not', async () => {
+  const opened = () => useSettingsLinkStore.getState().opened;
+  const start = opened();
+  pushed({ view: 'settings', setting: 'notifications.watchlistOnly' });
+  pushed({ view: 'settings', setting: 'notifications.watchlistOnly' });
+  assert.equal(opened(), start + 2);
+
+  const link = 'farmslot://view/#config/settings?setting=notifications.watchlistOnly&machines=m1';
+  assert.equal(
+    await redirectSystemPath({ path: link, initial: false }),
+    '/(tabs)/settings?section=notifications&setting=notifications.watchlistOnly&machines=m1',
+  );
+  await redirectSystemPath({ path: 'farmslot:///settings?section=features', initial: false });
+  assert.equal(opened(), start + 4);
+
+  pushed({ view: 'backlog' });
+  await redirectSystemPath({ path: 'farmslot://view/#runs?run=r1', initial: false });
+  assert.equal(opened(), start + 4);
 });
 
 test('Companion rows are highlighted exactly and desktop-only settings open a nearby section', () => {

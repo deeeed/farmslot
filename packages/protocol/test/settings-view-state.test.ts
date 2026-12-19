@@ -109,6 +109,33 @@ test('every registered target resolves to a canonical route on both surfaces and
   );
 });
 
+test('a settings link keeps its project and machine filters on both surfaces', () => {
+  const hash =
+    '#config/settings?setting=notifications.watchlistOnly&projects=farmslot-farm&machines=mac-1';
+  const companion = companionRouteFromViewRoute(`${hash}&token=secret`);
+  const url = new URL(companion ?? '', 'https://companion.example');
+  assert.equal(url.pathname, '/(tabs)/settings');
+  const params = Object.fromEntries(url.searchParams);
+  assert.deepEqual(params, {
+    section: 'notifications',
+    setting: 'notifications.watchlistOnly',
+    projects: 'farmslot-farm',
+    machines: 'mac-1',
+  });
+  // Companion shares its current route, so the target it opened with must resolve again.
+  const shared = resolveSharedViewLink(
+    { companion: { pathname: '/settings', params } },
+    'https://farm.example',
+  );
+  assert.ok(shared.status === 'available');
+  const back = new URLSearchParams(shared.route.split('?')[1]);
+  assert.deepEqual(Object.fromEntries(back), {
+    setting: 'notifications.watchlistOnly',
+    projects: 'farmslot-farm',
+    machines: 'mac-1',
+  });
+});
+
 test('links read leniently: a known setting wins and an unknown one opens its section', () => {
   const read = (query: string) => readSettingsTarget(new URLSearchParams(query));
   const delivery = { section: 'chat-composer', setting: 'chat.composer.delivery' };

@@ -331,9 +331,11 @@ function mapSingleSelectorCollection(
 /** Only a settings target has a Companion screen; other config routes stay Command Center-only. */
 function mapConfigToCompanion(params: URLSearchParams): string | null {
   const target = readSettingsTarget(params);
-  return target
-    ? formatCompanionPath('/(tabs)/settings', new URLSearchParams({ ...target }))
-    : null;
+  if (!target) return null;
+  const out = new URLSearchParams({ ...target });
+  const { section, setting } = SETTINGS_VIEW_FIELDS;
+  appendRemainingParams(params, out, new Set([section.key, setting.key]));
+  return formatCompanionPath('/(tabs)/settings', out);
 }
 
 const COLLECTION_MAPPERS: Readonly<Record<string, (params: URLSearchParams) => string | null>> = {

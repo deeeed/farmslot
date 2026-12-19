@@ -18,9 +18,6 @@ function SettingsTabRoute() {
   const handleConsumeRequestedSheet = useCallback(() => {
     router.setParams({ sheet: undefined });
   }, [router]);
-  const handleConsumeRequestedSetting = useCallback(() => {
-    router.setParams({ section: undefined, setting: undefined });
-  }, [router]);
 
   return (
     <SettingsScreen
@@ -28,7 +25,6 @@ function SettingsTabRoute() {
       onConsumeRequestedSheet={handleConsumeRequestedSheet}
       requestedSection={requestedSection}
       requestedSetting={requestedSetting}
-      onConsumeRequestedSetting={handleConsumeRequestedSetting}
     />
   );
 }

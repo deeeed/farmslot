@@ -32,17 +32,13 @@ import {
 import { useSettingsController, type UseSettingsControllerInput } from './use-settings-controller';
 
 export type SettingsScreenProps = UseSettingsControllerInput &
-  Pick<
-    SettingsSpotlightInput,
-    'requestedSection' | 'requestedSetting' | 'onConsumeRequestedSetting'
-  >;
+  Pick<SettingsSpotlightInput, 'requestedSection' | 'requestedSetting'>;
 
 export function SettingsScreen({
   requestedSheet,
   onConsumeRequestedSheet,
   requestedSection,
   requestedSetting,
-  onConsumeRequestedSetting,
 }: SettingsScreenProps) {
   useShownMarker('companion-screen-settings');
   const insets = useSafeAreaInsets();
@@ -52,7 +48,6 @@ export function SettingsScreen({
   const spotlight = useSettingsSpotlight({
     requestedSection,
     requestedSetting,
-    onConsumeRequestedSetting,
     viewportRef,
     scrollTo: useCallback(
       (y: number) => scrollRef.current?.scrollTo({ y, animated: true }),

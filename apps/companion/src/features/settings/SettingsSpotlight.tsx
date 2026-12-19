@@ -14,6 +14,7 @@ import { Animated, StyleSheet, View, type ViewProps } from 'react-native';
 import { subscribeReduceMotion } from '../../components/ui/LivePulseDot';
 import { colors, radii } from '../../lib/theme';
 
+import { useSettingsLinkStore } from './settings-link-store';
 import {
   pickSettingAnchor,
   settingAnchorCandidates,
@@ -39,8 +40,6 @@ export const SettingsSpotlightContext = createContext<SettingsSpotlightState>({
 export interface SettingsSpotlightInput {
   requestedSection?: SettingsRouteParam;
   requestedSetting?: SettingsRouteParam;
-  /** Clears the route parameters, so opening the same link again highlights it again. */
-  onConsumeRequestedSetting: () => void;
   viewportRef: RefObject<ViewRef | null>;
   scrollTo: (y: number) => void;
   getScrollY: () => number;
@@ -50,12 +49,13 @@ export interface SettingsSpotlightInput {
 export function useSettingsSpotlight({
   requestedSection,
   requestedSetting,
-  onConsumeRequestedSetting,
   viewportRef,
   scrollTo,
   getScrollY,
 }: SettingsSpotlightInput): SettingsSpotlightState {
   const [activeId, setActiveId] = useState<SettingAnchorId | null>(null);
+  // The target stays in the route for Copy link, so a repeat of the same link needs this signal.
+  const linksOpened = useSettingsLinkStore((s) => s.opened);
   const views = useRef(new Map<SettingAnchorId, ViewRef>());
   const pending = useRef<readonly SettingAnchorId[]>([]);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -98,8 +98,7 @@ export function useSettingsSpotlight({
     clearTimeout(timer.current);
     timer.current = setTimeout(() => reveal(true), SETTINGS_SPOTLIGHT_WAIT_MS);
     reveal(false);
-    onConsumeRequestedSetting();
-  }, [onConsumeRequestedSetting, requestedSection, requestedSetting, reveal]);
+  }, [linksOpened, requestedSection, requestedSetting, reveal]);
 
   useEffect(() => () => clearTimeout(timer.current), []);
 
