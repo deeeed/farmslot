@@ -5,11 +5,14 @@ import { resolveNativeSessionContextFill } from '../src/client-cache/native-cont
 import {
   buildNativeSessionHandoverBrief,
   DEFAULT_NATIVE_SESSION_HEALTH_POLICY,
+  dismissNativeSessionHealthBanner,
   evaluateNativeSessionHealth,
-  isNativeSessionHealthBannerVisible,
+  formatNativeSessionHealthPillLabel,
+  formatNativeSessionHealthStripDetail,
   NATIVE_SESSION_HANDOVER_MAX_BYTES,
   nativeSessionHealthAction,
   nativeSessionHealthTurnKey,
+  resolveNativeSessionHealthBannerState,
   resolveNativeSessionHealthPolicy,
 } from '../src/native-session-models/session-health.js';
 import type { NativeSessionCapabilities, NativeSessionEvent } from '../src/rpc/native-session.js';
@@ -116,15 +119,84 @@ test('handover readiness: context-only breach compacts natively, any growth brea
   assert.equal(nativeSessionHealthAction(ok, capabilities(true)), 'none');
 });
 
-test('banner dismissal hides warn for its turn only and never hides critical', () => {
+test('banner dismissal collapses warn and critical into a pill for the turn, lapses next turn, and re-expands on escalation', () => {
   const session = { id: 's1', turnCount: 4 };
   const key = nativeSessionHealthTurnKey(session);
-  assert.equal(isNativeSessionHealthBannerVisible('warn', undefined, key), true);
-  assert.equal(isNativeSessionHealthBannerVisible('warn', key, key), false);
   const nextTurn = nativeSessionHealthTurnKey({ ...session, turnCount: 5 });
-  assert.equal(isNativeSessionHealthBannerVisible('warn', key, nextTurn), true);
-  assert.equal(isNativeSessionHealthBannerVisible('critical', key, key), true);
-  assert.equal(isNativeSessionHealthBannerVisible('ok', undefined, key), false);
+  const otherSession = nativeSessionHealthTurnKey({ id: 's2', turnCount: 4 });
+
+  assert.equal(resolveNativeSessionHealthBannerState('ok', undefined, key), 'hidden');
+  assert.equal(dismissNativeSessionHealthBanner('ok', key), undefined);
+
+  // Warn: starts expanded, collapses when dismissed, re-expands when cleared or on next turn.
+  assert.equal(resolveNativeSessionHealthBannerState('warn', undefined, key), 'expanded');
+  const warnDismissed = dismissNativeSessionHealthBanner('warn', key);
+  assert.deepEqual(warnDismissed, { turnKey: key, tone: 'warn' });
+  assert.equal(resolveNativeSessionHealthBannerState('warn', warnDismissed, key), 'collapsed');
+  assert.equal(resolveNativeSessionHealthBannerState('warn', undefined, key), 'expanded');
+  assert.equal(resolveNativeSessionHealthBannerState('warn', warnDismissed, nextTurn), 'expanded');
+  assert.equal(
+    resolveNativeSessionHealthBannerState('warn', warnDismissed, otherSession),
+    'expanded',
+  );
+
+  // Same-turn escalation from warn -> critical re-expands the strip.
+  assert.equal(resolveNativeSessionHealthBannerState('critical', warnDismissed, key), 'expanded');
+
+  // Critical: collapses into a pill on dismiss (never hidden), re-expands on tap or next turn.
+  const criticalDismissed = dismissNativeSessionHealthBanner('critical', key);
+  assert.deepEqual(criticalDismissed, { turnKey: key, tone: 'critical' });
+  assert.equal(
+    resolveNativeSessionHealthBannerState('critical', criticalDismissed, key),
+    'collapsed',
+  );
+  assert.equal(resolveNativeSessionHealthBannerState('critical', undefined, key), 'expanded');
+  assert.equal(
+    resolveNativeSessionHealthBannerState('critical', criticalDismissed, nextTurn),
+    'expanded',
+  );
+  assert.notEqual(
+    resolveNativeSessionHealthBannerState('critical', criticalDismissed, key),
+    'hidden',
+  );
+});
+
+test('compact pill label and strip detail derive from the highest-severity signal', () => {
+  const ok = evaluateNativeSessionHealth({ fillPercent: 20, now: NOW });
+  assert.equal(formatNativeSessionHealthPillLabel(ok), '');
+  assert.equal(formatNativeSessionHealthStripDetail(ok), '');
+
+  const journalCritical = evaluateNativeSessionHealth({ journalBytes: 760 * MIB, now: NOW });
+  assert.equal(formatNativeSessionHealthPillLabel(journalCritical), '760 MB');
+  assert.equal(formatNativeSessionHealthStripDetail(journalCritical), 'Session too large');
+
+  // Critical journal wins over warn context as highest-severity pill label.
+  const journalCriticalContextWarn = evaluateNativeSessionHealth({
+    fillPercent: 74,
+    journalBytes: 760 * MIB,
+    now: NOW,
+  });
+  assert.equal(formatNativeSessionHealthPillLabel(journalCriticalContextWarn), '760 MB');
+  assert.equal(
+    formatNativeSessionHealthStripDetail(journalCriticalContextWarn),
+    '74% ctx · Session too large',
+  );
+
+  const contextCritical = evaluateNativeSessionHealth({ fillPercent: 92.4, now: NOW });
+  assert.equal(formatNativeSessionHealthPillLabel(contextCritical), '92% ctx');
+  assert.equal(formatNativeSessionHealthStripDetail(contextCritical), 'Session too large');
+
+  const costPolicy = resolveNativeSessionHealthPolicy({ costWarnUsd: 10, costCriticalUsd: 50 });
+  const costWarn = evaluateNativeSessionHealth({ costUsd: 12.4, now: NOW }, costPolicy);
+  assert.equal(formatNativeSessionHealthPillLabel(costWarn), '$12.40');
+  assert.equal(formatNativeSessionHealthStripDetail(costWarn), 'Session growing');
+
+  const ageWarn = evaluateNativeSessionHealth({
+    startedAt: new Date(NOW - 30 * 3_600_000).toISOString(),
+    now: NOW,
+  });
+  assert.equal(formatNativeSessionHealthPillLabel(ageWarn), '30h');
+  assert.equal(formatNativeSessionHealthStripDetail(ageWarn), 'Session growing');
 });
 
 test('handover brief is structured, names the session and stays bounded', () => {

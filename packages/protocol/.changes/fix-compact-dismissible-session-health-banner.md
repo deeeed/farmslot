@@ -1,0 +1,2 @@
+- Replace `isNativeSessionHealthBannerVisible` with `resolveNativeSessionHealthBannerState` and `dismissNativeSessionHealthBanner` so both `warn` and `critical` banners collapse into a visible pill for the current turn (re-expanding on tap, next turn, or same-turn escalation to `critical`).
+- Add `formatNativeSessionHealthPillLabel` and `formatNativeSessionHealthStripDetail` derived from the highest-severity health signal (e.g. `760 MB`, `92% ctx`, `$12.40`).
