@@ -123,6 +123,7 @@ import { handleSubagentSwitchKey } from './native-session-view/native-session-vi
 import { renderNativeSessionView } from './native-session-view/native-session-view-timeline-renderers.js';
 import type { LocalCommand } from './native-session-view/native-session-view-types.js';
 import { timelineFrameStyles } from './session-outline/outline-styles.js';
+import { type ChatOpenDropDetail, handleOpenDrop, restoreDropDrawer } from './chat-drop-link.js';
 import type { ChatOpenFileDetail } from './chat-message.js';
 import { nativeSessionAnalyticsStyles } from './native-analytics-styles.js';
 import { nativeArtifactsDrawerStyles } from './native-artifacts-drawer.js';
@@ -169,6 +170,10 @@ export class NativeSessionView extends NativeSessionViewState {
   private readonly openFile = (event: CustomEvent<ChatOpenFileDetail>) => {
     handleOpenFile(this, event);
   };
+  private readonly openDrop = (event: CustomEvent<ChatOpenDropDetail>) => {
+    handleOpenDrop(this, event);
+  };
+  private readonly restoreDrop = () => restoreDropDrawer(this);
   private readonly onWindowKeyDown = (event: KeyboardEvent) => {
     const analytics = this.session ? resolveCachedSessionAnalytics(this, this.session) : null;
     if (handleSubagentSwitchKey(this, event, analytics)) return;
@@ -181,6 +186,8 @@ export class NativeSessionView extends NativeSessionViewState {
   private get lifecycleListeners() {
     return {
       openFile: this.openFile,
+      openDrop: this.openDrop,
+      restoreDrop: this.restoreDrop,
       fullscreenChanged: this.fullscreenChanged,
       onWindowKeyDown: this.onWindowKeyDown,
       onQuickAsksChanged: this.onQuickAsksChanged,

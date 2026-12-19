@@ -11,6 +11,7 @@ import { loadPersistedCardReceipts } from '../../../utils/native-session-card-re
 import { safeLsGet, safeLsRemove, safeLsSet } from '../../../utils/storage.js';
 import { buildHash, hashParams, navigateHash, parseHashRoute } from '../../../utils/url-state.js';
 import { browserViewState } from '../../../utils/view-state.js';
+import { leaveDropOnSessionChange } from '../chat-drop-link.js';
 import { draftWithContext, takeNativeChatContext } from '../native-chat-context.js';
 import {
   draftAttachmentsKey,
@@ -348,6 +349,7 @@ export function selectRoutedSession(
   host.initialSessionId = id;
   host.initialExecutionNodeId = id ? executionNodeId : host.executionNodeId;
   const params = hashParams();
+  leaveDropOnSessionChange(params, id);
   if (id) {
     params.set('sessionId', id);
     params.set('executionNodeId', executionNodeId);

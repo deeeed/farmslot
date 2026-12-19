@@ -650,6 +650,10 @@ test('plan, drops, aliases and newly registered view parameters validate and san
     sanitizeShareableViewRoute('#chat?sessionId=sess-1&executionNodeId=local'),
     '#native?sessionId=sess-1&executionNodeId=local',
   );
+  assert.equal(
+    sanitizeShareableViewRoute('#native?sessionId=sess-1&nativeDrop=farm-board&draft=private'),
+    '#native?sessionId=sess-1&nativeDrop=farm-board',
+  );
   assert.equal(sanitizeShareableViewRoute('#clipboard?drop=drop-1'), '#drops?drop=drop-1');
   assert.equal(sanitizeShareableViewRoute('#violations'), '#intelligence');
   assert.equal(

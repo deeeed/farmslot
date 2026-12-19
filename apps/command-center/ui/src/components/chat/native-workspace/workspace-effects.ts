@@ -26,6 +26,7 @@ export const workspaceFields = {
   directory: viewTextField('nativeDirectory', '.'),
   file: viewTextField('nativeFile'),
   line: viewIntegerField('nativeFileLine'),
+  drop: viewTextField('nativeDrop'),
   fileView: viewChoiceField<'source' | 'diff'>('nativeFileView', 'diff', ['source', 'diff']),
   markdownView: viewChoiceField<'rendered' | 'raw'>('nativeMarkdownView', 'rendered', [
     'rendered',

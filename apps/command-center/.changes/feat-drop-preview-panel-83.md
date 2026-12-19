@@ -1,0 +1,1 @@
+- `scripts/prove-drop-preview.mjs` checks drop links in Chat end to end against a private gateway: real clicks at 1280x860 and 375x812 open the preview, go to the full page, follow a link inside the drop and come back.

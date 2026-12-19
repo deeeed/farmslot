@@ -47,6 +47,7 @@ export const clipboardPanelStyles = css`
     gap: ${unsafeCSS(spacing.sm)};
   }
   .heading {
+    flex: 1;
     margin: 0;
     font-size: 14px;
     font-weight: 700;
