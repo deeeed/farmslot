@@ -1,23 +1,34 @@
 import { html, LitElement, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
-import type { ProviderRunnerAccountStatus } from '@farmslot/protocol';
+import {
+  hostQuotaNote,
+  type ProviderRunnerAccountStatus,
+  quotaTone,
+  quotaWindowTitle,
+  seatQuotaRows,
+  type SeatQuotaWindowModel,
+} from '@farmslot/protocol';
 
 import { colors, fonts, radii } from '../../styles/theme-tokens.js';
 
-import { hostQuotaNote, seatQuotaRows, type SeatQuotaWindowModel } from './seat-quota-model.js';
-
 const TICK_MS = 30_000;
 
+const FILL = {
+  ok: colors.statusOk,
+  warn: colors.statusWarn,
+  fail: colors.statusFail,
+  unknown: colors.textMuted,
+} as const;
+
 function fill(remaining: number | null): string {
-  if (remaining === null) return colors.textMuted;
-  return remaining > 50 ? colors.statusOk : remaining > 15 ? colors.statusWarn : colors.statusFail;
+  return FILL[quotaTone(remaining)];
 }
 
 function renderWindow(window: SeatQuotaWindowModel) {
   const width = window.remaining ?? 0;
   return html`<span class="sq-window" data-window=${window.kind}>
-    <span class="sq-label">${window.label}</span>
+    <span class="sq-label">${quotaWindowTitle(window)}</span>
     <span class="sq-bar" role="meter" aria-valuenow=${width} aria-valuemin="0" aria-valuemax="100"
       ><span class="sq-fill" style="width:${width}%;background:${fill(window.remaining)}"></span
     ></span>

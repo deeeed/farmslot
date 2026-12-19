@@ -1,0 +1,1 @@
+- Seat quota rows label Antigravity windows with their model pool.

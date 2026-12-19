@@ -231,6 +231,11 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
           usage:
             'Check gateway readiness, per-host provider CLI health, and the last Co-Pilot provider probe.',
         },
+        subscriptionQuota: {
+          command: `farmslot --url ${localGatewayUrl} --json quota`,
+          usage:
+            'Weekly/5h quota % left and `resetsAt` per host, runner and seat. Under 15%: offer a `choice` card of runners with quota.',
+        },
         filteredFleetStatus: {
           command: `farmslot --url ${localGatewayUrl} --json rpc fleet.status '{}' | jq '.fleet.slots[] | select(.lifecycle != "ready" or (.dispatchable | not) or .configError != null or .repoBlocker != null) | {slot, machine, project, lifecycle, phase, dispatchable, branch, health, configError, repoBlocker}'`,
           usage: 'Query per-slot health or topology; always filter through `jq` or Python.',

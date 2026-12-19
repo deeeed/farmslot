@@ -71,6 +71,49 @@ export function claudeRateLimitWindows(info: unknown): ProviderUsageWindow[] {
   );
 }
 
+const ANTIGRAVITY_WINDOWS: Record<string, [ProviderUsageWindow['kind'], number]> = {
+  '5h': ['primary', 300],
+  weekly: ['secondary', 10_080],
+};
+
+/**
+ * `agy usage --json` → one 5h (primary) and one weekly (secondary) window per model group
+ * (Gemini Models, Claude and GPT models). `remaining_fraction` is 0–1; a full bucket omits
+ * its reset. Unknown windows and a non-SUCCESS status yield no windows.
+ */
+export function antigravityUsageWindows(output: unknown): ProviderUsageWindow[] {
+  const value = object(output);
+  const groups = object(object(value?.command)?.data)?.groups;
+  if (value?.status !== 'SUCCESS' || !Array.isArray(groups)) return [];
+  return windows(
+    groups.flatMap((entry) => {
+      const group = object(entry);
+      const buckets = Array.isArray(group?.buckets) ? group.buckets : [];
+      return buckets.flatMap((raw): [ProviderUsageWindow['kind'], unknown][] => {
+        const bucket = object(raw);
+        const name = bucket?.window;
+        const spec =
+          typeof name === 'string' && Object.hasOwn(ANTIGRAVITY_WINDOWS, name)
+            ? ANTIGRAVITY_WINDOWS[name]
+            : undefined;
+        if (!spec) return [];
+        const fraction = bucket?.remaining_fraction;
+        return [
+          [
+            spec[0],
+            {
+              ...(typeof fraction === 'number' ? { remainingPercent: fraction * 100 } : {}),
+              resetsAt: bucket?.reset_time,
+              windowMinutes: spec[1],
+              group: group?.name,
+            },
+          ],
+        ];
+      });
+    }),
+  );
+}
+
 /** One file per seat, so concurrent sessions of different seats never overwrite each other. */
 function seatQuotaPath(runner: string, directory: string, home: string): string {
   const absolute = resolve(directory);

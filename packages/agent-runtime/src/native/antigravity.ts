@@ -2,14 +2,19 @@ import { existsSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+import type { NativeSeatQuota } from '@farmslot/protocol';
+
 import {
+  accountJsonCommand,
   accountObject,
   AccountProbeError,
   accountProtocolProbe,
   observeNativeAccount,
+  resolveNativeAccountExecutable,
   signedOutAccount,
 } from './account-common.js';
-import type { NativeAccountProbeOptions } from './account-types.js';
+import { antigravityUsageWindows } from './account-quota.js';
+import type { NativeAccountProbeOptions, NativeAccountState } from './account-types.js';
 import { acpRunsToolsUnasked, createAcpAdapter } from './acp.js';
 import {
   acpConfigChoices,
@@ -135,16 +140,56 @@ export const antigravityNativeAdapter = createAcpAdapter({
   },
 });
 
+/** The agy installer's default location, often missing from launchd and node-service PATHs. */
+const ANTIGRAVITY_USER_INSTALL = '~/.local/bin/agy';
+
+/** `agy` on PATH, else `~/.local/bin/agy`; explicit executables and overrides pass through. */
+async function antigravityAccountBinary(options: NativeAccountProbeOptions): Promise<string> {
+  const env = options.env ?? process.env;
+  const binary = antigravityBinary(env);
+  if (options.executable || binary !== 'agy') return binary;
+  try {
+    return (await resolveNativeAccountExecutable(binary, options, env))
+      ? binary
+      : ANTIGRAVITY_USER_INSTALL;
+  } catch {
+    // An unreadable PATH entry: observeNativeAccount resolves `agy` again and reports why.
+    return binary;
+  }
+}
+
+/** Gemini + Claude/GPT pool windows from `agy usage --json`; undefined when unavailable. */
+async function antigravityUsageQuota(context: {
+  cwd: string;
+  executable: string;
+  env: NodeJS.ProcessEnv;
+}): Promise<NativeSeatQuota | undefined> {
+  let output: unknown;
+  try {
+    output = await accountJsonCommand(context.executable, ['usage', '--json'], context);
+  } catch {
+    // Quota is advisory: agy builds before `usage` fail here and the login result still stands.
+    console.warn('[native-account] antigravity usage read unavailable');
+    return undefined;
+  }
+  const windows = antigravityUsageWindows(output);
+  return windows.length
+    ? { windows, source: 'native-rpc', observedAt: new Date().toISOString() }
+    : undefined;
+}
+
 /**
  * Structured Antigravity account check over ACP `initialize` + read-only `session/list`.
- * Never opens a new conversation or parses CLI text.
+ * Never opens a new conversation or parses CLI text. With `quota`, `agy usage --json` runs
+ * alongside and its windows attach to an authenticated observation.
  */
-export function observeAntigravityAccount(options: NativeAccountProbeOptions) {
+export async function observeAntigravityAccount(options: NativeAccountProbeOptions) {
   return observeNativeAccount(
     'antigravity',
-    antigravityBinary(options.env),
+    await antigravityAccountBinary(options),
     options,
     async (context) => {
+      const quota = options.quota ? antigravityUsageQuota(context) : undefined;
       let exited = false;
       let cleanupConfirmed = false;
       const child = new AcpRpc(
@@ -166,7 +211,7 @@ export function observeAntigravityAccount(options: NativeAccountProbeOptions) {
           cleanupConfirmed = stopped;
         },
       );
-      return accountProtocolProbe(
+      const state = await accountProtocolProbe<NativeAccountState>(
         child,
         async () => {
           try {
@@ -195,6 +240,8 @@ export function observeAntigravityAccount(options: NativeAccountProbeOptions) {
         },
         () => exited && cleanupConfirmed,
       );
+      const usage = await quota;
+      return usage && state.login === 'authenticated' ? { ...state, quota: usage } : state;
     },
   );
 }

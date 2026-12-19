@@ -75,6 +75,7 @@ function usageFromSubscription(sub: RunnerActiveSubscription): ProviderRunnerUsa
       sub.source === 'grok-auth' ||
       sub.source === 'codex-auth' ||
       sub.source === 'cursor-auth' ||
+      sub.source === 'antigravity-auth' ||
       sub.source === 'codexbar' ||
       sub.source === 'farmslot-bind' ||
       sub.source === 'active-profile' ||
