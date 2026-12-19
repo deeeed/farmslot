@@ -190,6 +190,13 @@ export class GatewayDoctor extends LitElement {
       vertical-align: top;
     }
     @media (max-width: 600px) {
+      .check {
+        grid-template-columns: auto minmax(0, 1fr);
+        gap: ${unsafeCSS(spacing.sm)};
+      }
+      .detail {
+        grid-column: 1 / -1;
+      }
       .performance-table,
       .performance-table tbody,
       .performance-table tr,

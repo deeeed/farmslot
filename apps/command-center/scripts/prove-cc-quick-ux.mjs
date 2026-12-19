@@ -253,7 +253,13 @@ async function proveDoctor({ page, read, capture }, name) {
       .find(e=>text(e).includes('Slot Git object stores')));`);
   assert.match(stores, /found in 3 slot\(s\)/);
   await capture('doctor');
-  return { rows, ms, seen, stores };
+  // The panel scrolls on its own, so the page width alone would hide a sideways scroll inside it.
+  const panel = await read(`const doctor=all.find(e=>e.tagName==='GATEWAY-DOCTOR');
+    const details=[...doctor.shadowRoot.querySelectorAll('.detail')].map(e=>e.clientWidth);
+    return {overflow:doctor.scrollWidth-doctor.clientWidth,detailWidth:Math.min(...details)};`);
+  assert.equal(panel.overflow, 0, `${name} doctor panel horizontal overflow`);
+  assert.ok(panel.detailWidth > 200, `${name} doctor details readable (${panel.detailWidth}px)`);
+  return { rows, ms, seen, stores, panel };
 }
 
 async function proveViews({ page, errors }, token, lead) {
