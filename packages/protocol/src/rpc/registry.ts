@@ -298,7 +298,6 @@ export const Methods = {
   // Workspace — Metro logs
   WORKSPACE_METRO_SUBSCRIBE: 'workspace.metro.subscribe',
   WORKSPACE_METRO_UNSUBSCRIBE: 'workspace.metro.unsubscribe',
-
   // Stream (browser feed) and screen (node-mediated capture)
   STREAM_SUBSCRIBE: 'stream.subscribe',
   STREAM_UNSUBSCRIBE: 'stream.unsubscribe',
