@@ -266,17 +266,25 @@ export function setCopilotSidebarPinned(pinned: boolean): void {
 }
 
 /**
- * Applies a new order to the pins named by `orderedKeys` (the sidebar's visible subset). Each named
- * pin takes the stored position of the one it replaces, so pins hidden by workspace scope or
- * filters keep their positions. A key list that no longer matches storage is ignored.
+ * Reorders the sidebar's visible pins (`visibleKeys`). `move` receives those pins' keys in their
+ * current stored order, so an order saved meanwhile by another tab is the base, and returns the new
+ * order or null for no change. Each moved pin takes the stored position of the one it replaces, so
+ * pins hidden by workspace scope or filters keep their positions.
  */
-export function reorderPinnedWorkspaces(orderedKeys: readonly string[]): void {
-  const pins = orderedKeys.includes(COPILOT_PIN_KEY)
+export function reorderPinnedWorkspaces(
+  visibleKeys: readonly string[],
+  move: (currentKeys: string[]) => string[] | null,
+): void {
+  const pins = visibleKeys.includes(COPILOT_PIN_KEY)
     ? readWithCopilot(new Date().toISOString())
     : readRaw();
-  const byKey = new Map(pins.map((pin) => [pinnedWorkspaceKey(pin), pin]));
+  const visible = new Set(visibleKeys);
+  const current = pins.filter((pin) => visible.has(pinnedWorkspaceKey(pin)));
+  const byKey = new Map(current.map((pin) => [pinnedWorkspaceKey(pin), pin]));
+  const orderedKeys = move([...byKey.keys()]);
+  if (!orderedKeys) return;
   const moving = orderedKeys.flatMap((key) => byKey.get(key) ?? []);
-  if (new Set(moving).size !== orderedKeys.length) return;
+  if (orderedKeys.length !== current.length || new Set(moving).size !== current.length) return;
   const movingSet = new Set<StoredPin>(moving);
   let next = 0;
   writeRaw(pins.map((pin) => (movingSet.has(pin) ? moving[next++] : pin)));

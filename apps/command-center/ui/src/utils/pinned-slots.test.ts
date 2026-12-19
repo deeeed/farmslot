@@ -284,9 +284,14 @@ test('reorder moves a visible subset of mixed pins and keeps other scopes in the
   );
   events.length = 0;
 
-  // Alice drags her session to the top, after Co-Pilot moves to the bottom.
-  reorderPinnedWorkspaces([native, 'slot:slot-a', 'run:run-b', 'copilot']);
-  assert.equal(events.length, 1);
+  const aliceKeys = ['copilot', 'slot:slot-a', 'run:run-b', native];
+  // Alice moves Co-Pilot to the bottom, then drags her session to the top.
+  reorderPinnedWorkspaces(aliceKeys, () => ['slot:slot-a', 'run:run-b', native, 'copilot']);
+  reorderPinnedWorkspaces(aliceKeys, (current) => {
+    assert.deepEqual(current, ['slot:slot-a', 'run:run-b', native, 'copilot']);
+    return [native, ...current.filter((key) => key !== native)];
+  });
+  assert.equal(events.length, 2);
   assert.deepEqual(storedKeys(), [native, 'slot:slot-a', bob, 'run:run-b', 'copilot']);
   assert.equal(copilotSidebarPinIndex(alice), 3);
   // Bob's view is unchanged apart from Alice's pins swapping around his.
@@ -296,10 +301,19 @@ test('reorder moves a visible subset of mixed pins and keeps other scopes in the
   );
   assert.equal(copilotSidebarPinIndex('b'), 3);
 
-  // Stale or duplicate key lists are ignored rather than dropping pins.
-  reorderPinnedWorkspaces(['slot:gone', native]);
-  reorderPinnedWorkspaces([native, native]);
-  assert.equal(events.length, 1);
+  // Another tab's saved order is the base: a stale render moving one pin keeps that order.
+  reorderPinnedWorkspaces(['slot:slot-a', 'run:run-b'], (current) => {
+    assert.deepEqual(current, ['slot:slot-a', 'run:run-b']);
+    return ['run:run-b', 'slot:slot-a'];
+  });
+  assert.deepEqual(storedKeys(), [native, 'run:run-b', bob, 'slot:slot-a', 'copilot']);
+
+  // Orders naming unknown or duplicate pins, or no change, write nothing.
+  events.length = 0;
+  reorderPinnedWorkspaces(['slot:gone', native], () => ['slot:gone', native]);
+  reorderPinnedWorkspaces(aliceKeys, () => [native, native, 'slot:slot-a', 'run:run-b']);
+  reorderPinnedWorkspaces(aliceKeys, () => null);
+  assert.equal(events.length, 0);
   assert.equal(stored().length, 5);
 });
 
@@ -325,6 +339,6 @@ test('corrupt or invalid pin storage falls back to defaults, and duplicate Co-Pi
     listPinnedWorkspaces().map((pin) => pinnedWorkspaceKey(pin)),
     ['slot:slot-a'],
   );
-  reorderPinnedWorkspaces(['slot:slot-a']);
+  reorderPinnedWorkspaces(['slot:slot-a'], (current) => current);
   assert.deepEqual(storedKeys(), ['slot:slot-a', 'copilot']);
 });

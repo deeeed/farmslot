@@ -46,7 +46,8 @@ const {
   renderPinnedSessionCard,
   renderPinnedSlotShortcut,
 } = await import('./pinned-slots-renderers.js');
-const { movePinnedNavKey, resolvePinnedWorkspacesNav } = await import('./pinned-slots-model.js');
+const { resolvePinnedWorkspacesNav } = await import('./pinned-slots-model.js');
+const { movePinnedNavKey } = await import('./pinned-slots-reorder.js');
 
 const now = '2026-12-02T00:00:00.000Z';
 
@@ -393,9 +394,9 @@ test('Co-Pilot sits at its saved position among visible pins and leaves the rail
 
   const unpinned = ordered(null);
   assert.equal(unpinned.copilot, null);
-  // With no shortcut standing in, Co-Pilot's native pins show as ordinary saved pins.
-  assert.equal(unpinned.items.length, 4);
-  assert.equal(unpinned.countLabel, '4');
+  // Unpinning hides Co-Pilot entirely: its own session pins stay behind the unpinned shortcut.
+  assert.deepEqual(keysOf(unpinned), [named, waiting]);
+  assert.equal(unpinned.countLabel, '2');
 });
 
 test('movePinnedNavKey moves a key before or after a target and ignores no-op drops', () => {

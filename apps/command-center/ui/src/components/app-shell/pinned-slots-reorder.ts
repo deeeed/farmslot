@@ -1,6 +1,18 @@
 import { reorderPinnedWorkspaces } from '../../utils/pinned-slots.js';
 
-import { movePinnedNavKey } from './pinned-slots-model.js';
+/** Moves `fromKey` before or after `toKey` within the visible order; null when nothing moves. */
+export function movePinnedNavKey(
+  keys: readonly string[],
+  fromKey: string,
+  toKey: string,
+  after: boolean,
+): string[] | null {
+  if (fromKey === toKey || !keys.includes(fromKey) || !keys.includes(toKey)) return null;
+  const rest = keys.filter((key) => key !== fromKey);
+  const next = [...rest];
+  next.splice(rest.indexOf(toKey) + (after ? 1 : 0), 0, fromKey);
+  return next.every((key, index) => key === keys[index]) ? null : next;
+}
 
 /** Key of the card being dragged; one sidebar drag runs at a time. */
 let dragging: string | null = null;
@@ -22,11 +34,15 @@ function dropsAfter(item: HTMLElement, event: DragEvent): boolean {
  * Drag-and-drop and Alt+Arrow reorder for the pinned sidebar. `keys` is the visible order; the new
  * order goes to storage, whose change event re-renders the list.
  */
-export function pinnedReorderHandlers(keys: readonly string[]) {
+function pinnedReorderHandlers(keys: readonly string[]) {
   const commit = (fromKey: string, toKey: string, after: boolean): boolean => {
-    const next = movePinnedNavKey(keys, fromKey, toKey, after);
-    if (next) reorderPinnedWorkspaces(next);
-    return Boolean(next);
+    let moved = false;
+    reorderPinnedWorkspaces(keys, (current) => {
+      const next = movePinnedNavKey(current, fromKey, toKey, after);
+      moved = Boolean(next);
+      return next;
+    });
+    return moved;
   };
   return {
     dragstart(event: DragEvent) {
@@ -39,10 +55,12 @@ export function pinnedReorderHandlers(keys: readonly string[]) {
     },
     dragover(event: DragEvent) {
       const item = pinItem(event.target);
-      if (!dragging || !item) return;
+      if (!dragging) return;
+      const container = event.currentTarget as Element;
+      // Gaps between cards are not drop targets, so they show no insertion line.
+      if (!item) return clearDropIndicator(container);
       event.preventDefault();
       if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-      const container = event.currentTarget as Element;
       const edge =
         item.dataset.pinKey === dragging ? null : dropsAfter(item, event) ? 'after' : 'before';
       if (item.getAttribute('data-drop') === edge) return;
@@ -81,4 +99,21 @@ export function pinnedReorderHandlers(keys: readonly string[]) {
       );
     },
   };
+}
+
+/** Routes one pinned-list event (drag lifecycle or keydown) to its reorder handler. */
+export function handlePinnedReorderEvent(event: Event, keys: readonly string[]): void {
+  const handlers = pinnedReorderHandlers(keys);
+  if (event instanceof KeyboardEvent) return handlers.keydown(event);
+  if (!(event instanceof DragEvent)) return;
+  switch (event.type) {
+    case 'dragstart':
+      return handlers.dragstart(event);
+    case 'dragover':
+      return handlers.dragover(event);
+    case 'drop':
+      return handlers.drop(event);
+    case 'dragend':
+      return handlers.dragend(event);
+  }
 }

@@ -32,7 +32,6 @@ import {
   resolvePinnedSlotShortcutView,
   resolvePinnedWorkspacesNav,
 } from './pinned-slots-model.js';
-import { pinnedReorderHandlers } from './pinned-slots-reorder.js';
 import type { AppShellHost } from './types.js';
 
 export function renderWorkerReadStatus(host: AppShellHost) {
@@ -382,20 +381,40 @@ export function renderPinnedSlotShortcut(
   );
 }
 
+let reorderModule: typeof import('./pinned-slots-reorder.js') | undefined;
+let reorderLoad: Promise<void> | undefined;
+
+/**
+ * Reorder stays off the cold-start chunk: the list loads it on its first render with two or more
+ * cards and enables dragging once it is ready. A failed load is retried on a later render.
+ */
+function loadPinnedReorder(host: Pick<AppShellHost, 'requestUpdate'>): void {
+  reorderLoad ??= import('./pinned-slots-reorder.js')
+    .then((module) => {
+      reorderModule = module;
+      host.requestUpdate();
+    })
+    .finally(() => {
+      if (!reorderModule) reorderLoad = undefined;
+    });
+}
+
 export function renderPinnedSlotsNav(host: AppShellHost) {
   if (!host._sidebarExpanded) return nothing;
   const nav = resolvePinnedWorkspacesNav(host, host.pinnedCopilotQuery.state.status === 'loading');
   const keys = nav.items.map((item) => item.key);
-  const reorder = pinnedReorderHandlers(keys);
+  const reorderable = keys.length > 1 && Boolean(reorderModule);
+  if (keys.length > 1 && !reorderModule) loadPinnedReorder(host);
+  const reorder = (event: Event) => reorderModule?.handlePinnedReorderEvent(event, keys);
   return html`
     <div
       class="fa-active-runs"
       aria-label="Pinned workspaces"
-      @dragstart=${reorder.dragstart}
-      @dragover=${reorder.dragover}
-      @drop=${reorder.drop}
-      @dragend=${reorder.dragend}
-      @keydown=${reorder.keydown}
+      @dragstart=${reorder}
+      @dragover=${reorder}
+      @drop=${reorder}
+      @dragend=${reorder}
+      @keydown=${reorder}
     >
       <div class="fa-active-runs-head">
         <span>Pinned workspaces</span>
@@ -410,9 +429,9 @@ export function renderPinnedSlotsNav(host: AppShellHost) {
             (item) =>
               html`<div
                 class="fa-pinned-item"
-                draggable=${keys.length > 1 ? 'true' : 'false'}
+                draggable=${reorderable ? 'true' : 'false'}
                 data-pin-key=${item.key}
-                title=${keys.length > 1 ? 'Drag, or Alt+Arrow keys, to reorder' : ''}
+                title=${reorderable ? 'Drag, or Alt+Arrow keys, to reorder' : ''}
               >
                 ${'copilot' in item
                   ? renderPinnedSessionCard(

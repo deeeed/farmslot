@@ -43,10 +43,12 @@ export async function dispatchPointerGesture(call, point, gesture, interceptedDr
     for (const event of events) {
       const data = interceptedDrag();
       if (data && event.type !== 'mousePressed') {
-        const type = event.type === 'mouseReleased' ? 'drop' : entered ? 'dragOver' : 'dragEnter';
-        await call('Input.dispatchDragEvent', { type, x: event.x, y: event.y, data });
-        if (type === 'dragEnter')
-          await call('Input.dispatchDragEvent', { type: 'dragOver', x: event.x, y: event.y, data });
+        const at = { x: event.x, y: event.y, data };
+        // Interception can first land on the release; establish the target before dropping.
+        if (!entered) await call('Input.dispatchDragEvent', { type: 'dragEnter', ...at });
+        await call('Input.dispatchDragEvent', { type: 'dragOver', ...at });
+        if (event.type === 'mouseReleased')
+          await call('Input.dispatchDragEvent', { type: 'drop', ...at });
         entered = true;
       }
       await call('Input.dispatchMouseEvent', event);

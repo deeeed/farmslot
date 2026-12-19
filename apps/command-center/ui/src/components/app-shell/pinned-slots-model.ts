@@ -25,7 +25,7 @@ import { runStatusColor } from '../runs/run-display-primitives.js';
 
 import type { AppShellHost } from './types.js';
 
-/** Saved pins, minus Co-Pilot's own pins while the #1 Co-Pilot shortcut stands in for them. */
+/** Saved pins, minus Co-Pilot's own pins while the Co-Pilot shortcut is available. */
 export function nonCopilotPinnedWorkspaces(
   host: Pick<AppShellHost, 'pinnedSlots' | 'pinnedCopilotSession'>,
   shortcutShown: boolean,
@@ -347,9 +347,11 @@ export function resolvePinnedWorkspacesNav(
 ): PinnedWorkspacesNavView {
   const available = resolveCopilotPinnedShortcutView(host, statusLoading);
   const copilot = host.copilotSidebarPinIndex === null ? null : available;
-  const pins = filteredPinnedSlots(host, !!copilot);
+  // Co-Pilot's own session pins stay behind the shortcut even when it is unpinned, so its × hides
+  // Co-Pilot from the rail instead of surfacing an older pin of the same runtime.
+  const pins = filteredPinnedSlots(host, !!available);
   const extra = copilot ? 1 : 0;
-  const saved = nonCopilotPinnedWorkspaces(host, !!copilot).length;
+  const saved = nonCopilotPinnedWorkspaces(host, !!available).length;
   const hidden = saved - pins.length;
   return {
     copilot,
@@ -358,18 +360,4 @@ export function resolvePinnedWorkspacesNav(
     countLabel: `${pins.length + extra}${hidden > 0 ? `/${saved + extra}` : ''}`,
     emptyLabel: pins.length + extra > 0 ? null : hidden > 0 ? 'hidden by filters' : 'none',
   };
-}
-
-/** Moves `fromKey` before or after `toKey` within the visible order; null when nothing moves. */
-export function movePinnedNavKey(
-  keys: readonly string[],
-  fromKey: string,
-  toKey: string,
-  after: boolean,
-): string[] | null {
-  if (fromKey === toKey || !keys.includes(fromKey) || !keys.includes(toKey)) return null;
-  const rest = keys.filter((key) => key !== fromKey);
-  const next = [...rest];
-  next.splice(rest.indexOf(toKey) + (after ? 1 : 0), 0, fromKey);
-  return next.every((key, index) => key === keys[index]) ? null : next;
 }
