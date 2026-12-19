@@ -6,6 +6,7 @@ import { Methods, type SlotFixtureOverrides, type SlotTemplateVars } from '@farm
 import { gateway } from '../../gateway-client.js';
 import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
 
+import { configText } from './config-contrast.js';
 import { canonicalSlotOverrideMap, planSlotOverridesSave } from './slot-overrides-save.js';
 
 const basename = (value: string) => value.split('/').pop() || value;
@@ -46,7 +47,7 @@ export class SlotOverridesEditor extends LitElement {
       color: ${unsafeCSS(colors.textSecondary)};
     }
     .muted {
-      color: ${unsafeCSS(colors.textMuted)};
+      color: ${unsafeCSS(configText.muted)};
     }
     label {
       display: block;

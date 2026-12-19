@@ -11,6 +11,8 @@ import {
 
 import { colors, fonts, radii } from '../../styles/theme-tokens.js';
 
+import { configText } from './config-contrast.js';
+
 const TICK_MS = 30_000;
 
 const FILL = {
@@ -87,7 +89,7 @@ export class SeatQuotaRows extends LitElement {
         seat-quota-rows .sq-email,
         seat-quota-rows .sq-empty,
         seat-quota-rows .sq-reset {
-          color: ${colors.textMuted};
+          color: ${configText.muted};
         }
         seat-quota-rows .sq-state {
           border: 1px solid ${colors.bgCardHover};

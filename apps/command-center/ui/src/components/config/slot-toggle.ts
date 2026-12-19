@@ -7,6 +7,8 @@ import { Methods } from '@farmslot/protocol';
 import { gateway } from '../../gateway-client.js';
 import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
 
+import { configText } from './config-contrast.js';
+
 @customElement('slot-toggle')
 export class SlotToggle extends LitElement {
   @property() slotId = '';
@@ -84,7 +86,7 @@ export class SlotToggle extends LitElement {
 
     .label {
       font-size: ${unsafeCSS(fonts.sizeXs)};
-      color: ${unsafeCSS(colors.textMuted)};
+      color: ${unsafeCSS(configText.muted)};
     }
   `;
 

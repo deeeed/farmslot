@@ -27,6 +27,7 @@ import {
   updateQuickAsk,
 } from '../../utils/quick-asks.js';
 
+import { configText } from './config-contrast.js';
 import { SettingSpotlightController } from './setting-spotlight.js';
 
 type QuickAskFilterId =
@@ -348,7 +349,7 @@ export class QuickAsksConfigSection extends LitElement {
           border-radius: 999px;
           border: 1px solid rgba(255, 255, 255, 0.12);
           background: ${colors.bgCard};
-          color: ${colors.textMuted};
+          color: ${configText.muted};
           cursor: pointer;
         }
         quick-asks-config-section .qa-ctx-chip.active {
@@ -461,7 +462,7 @@ export class QuickAsksConfigSection extends LitElement {
         }
         quick-asks-config-section .qa-empty {
           font-size: ${fonts.sizeXs};
-          color: ${colors.textMuted};
+          color: ${configText.muted};
           padding: 8px 0;
         }
       </style>

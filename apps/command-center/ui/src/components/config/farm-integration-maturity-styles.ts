@@ -2,6 +2,8 @@ import { css, unsafeCSS } from 'lit';
 
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 
+import { configText } from './config-contrast.js';
+
 export const farmIntegrationMaturityStyles = css`
   :host {
     display: block;
@@ -32,7 +34,7 @@ export const farmIntegrationMaturityStyles = css`
 
   .fm-subtitle {
     font-size: ${unsafeCSS(fonts.sizeXs)};
-    color: ${unsafeCSS(colors.textMuted)};
+    color: ${unsafeCSS(configText.muted)};
   }
 
   .fm-header-actions {
@@ -57,7 +59,7 @@ export const farmIntegrationMaturityStyles = css`
     border-radius: ${unsafeCSS(radii.sm)};
     border: 1px solid ${unsafeCSS(colors.accent)};
     background: transparent;
-    color: ${unsafeCSS(colors.accent)};
+    color: ${unsafeCSS(configText.accent)};
     font-family: ${unsafeCSS(fonts.mono)};
     font-size: ${unsafeCSS(fonts.sizeXs)};
     cursor: pointer;
@@ -107,7 +109,7 @@ export const farmIntegrationMaturityStyles = css`
 
   .fm-guide-intro {
     font-size: ${unsafeCSS(fonts.sizeXs)};
-    color: ${unsafeCSS(colors.textMuted)};
+    color: ${unsafeCSS(configText.muted)};
     line-height: 1.45;
   }
 
@@ -125,7 +127,7 @@ export const farmIntegrationMaturityStyles = css`
   .fm-guide-table th {
     text-align: left;
     font-weight: 600;
-    color: ${unsafeCSS(colors.textMuted)};
+    color: ${unsafeCSS(configText.muted)};
     text-transform: uppercase;
     letter-spacing: 0.04em;
     padding: 6px 8px;
@@ -151,7 +153,7 @@ export const farmIntegrationMaturityStyles = css`
 
   .fm-guide-cap-name {
     margin-top: 3px;
-    color: ${unsafeCSS(colors.textMuted)};
+    color: ${unsafeCSS(configText.muted)};
     font-size: ${unsafeCSS(fonts.sizeXs)};
   }
 
@@ -226,7 +228,7 @@ export const farmIntegrationMaturityStyles = css`
   }
 
   .fm-project-name:hover {
-    color: ${unsafeCSS(colors.accent)};
+    color: ${unsafeCSS(configText.accent)};
     text-decoration: underline;
   }
 
@@ -268,7 +270,7 @@ export const farmIntegrationMaturityStyles = css`
   }
 
   .fm-level-badge.muted {
-    color: ${unsafeCSS(colors.textMuted)};
+    color: ${unsafeCSS(configText.muted)};
     background: ${unsafeCSS(colors.bgInput)};
     border-color: ${unsafeCSS(colors.bgCard)};
     cursor: default;
@@ -276,7 +278,7 @@ export const farmIntegrationMaturityStyles = css`
 
   .fm-slots-meta {
     font-size: ${unsafeCSS(fonts.sizeXs)};
-    color: ${unsafeCSS(colors.textMuted)};
+    color: ${unsafeCSS(configText.muted)};
   }
 
   .fm-card-actions {
@@ -324,7 +326,7 @@ export const farmIntegrationMaturityStyles = css`
   }
 
   .fm-pill.muted {
-    color: ${unsafeCSS(colors.textMuted)};
+    color: ${unsafeCSS(configText.muted)};
     border-color: ${unsafeCSS(colors.bgCard)};
     background: ${unsafeCSS(colors.bgInput)};
   }
@@ -347,7 +349,7 @@ export const farmIntegrationMaturityStyles = css`
 
   .fm-next-title {
     font-size: ${unsafeCSS(fonts.sizeXs)};
-    color: ${unsafeCSS(colors.textMuted)};
+    color: ${unsafeCSS(configText.muted)};
     text-transform: uppercase;
     letter-spacing: 0.05em;
     margin-bottom: 4px;
@@ -404,7 +406,7 @@ export const farmIntegrationMaturityStyles = css`
   }
 
   .fm-detail-why {
-    color: ${unsafeCSS(colors.textMuted)};
+    color: ${unsafeCSS(configText.muted)};
     line-height: 1.45;
   }
 
@@ -413,7 +415,7 @@ export const farmIntegrationMaturityStyles = css`
   }
 
   .fm-detail-why-label {
-    color: ${unsafeCSS(colors.textMuted)};
+    color: ${unsafeCSS(configText.muted)};
     font-weight: 600;
   }
 
@@ -422,7 +424,7 @@ export const farmIntegrationMaturityStyles = css`
   }
 
   .fm-detail-present {
-    color: ${unsafeCSS(colors.textMuted)};
+    color: ${unsafeCSS(configText.muted)};
   }
 
   .fm-empty,
@@ -430,7 +432,7 @@ export const farmIntegrationMaturityStyles = css`
     padding: ${unsafeCSS(spacing.xl)};
     text-align: center;
     font-size: ${unsafeCSS(fonts.sizeSm)};
-    color: ${unsafeCSS(colors.textMuted)};
+    color: ${unsafeCSS(configText.muted)};
   }
 
   .fm-error {
