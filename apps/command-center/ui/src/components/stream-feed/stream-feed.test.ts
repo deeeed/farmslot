@@ -52,6 +52,7 @@ mock.module('./h264-decoder.js', {
 
 const { StreamFeed } = await import('./stream-feed.js');
 const { encodeStreamFrame } = await import('./binary-codec.js');
+const { PaintedFrameTracker } = await import('./painted-frame.js');
 
 function createStreamFeedFixture(overrides: Record<string, unknown> = {}) {
   const feed = Object.create(StreamFeed.prototype) as Record<string, unknown>;
@@ -63,6 +64,8 @@ function createStreamFeedFixture(overrides: Record<string, unknown> = {}) {
     mockSource: undefined,
     paused: false,
     tier: 'grid',
+    chromeless: false,
+    _painted: new PaintedFrameTracker(),
     _effectiveTier: null,
     _protocolVersion: null,
     _ttffMs: null,

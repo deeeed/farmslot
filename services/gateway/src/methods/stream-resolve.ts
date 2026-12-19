@@ -5,6 +5,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { loadProjectVars } from '../core/config.js';
+import { resolveSlot } from '../core/index.js';
+import { slotDevices } from '../device-control/slot-devices.js';
 import { readMachinePoolSnapshot } from '../fleet/machine-pool-snapshot.js';
 import { getCachedFleet } from '../fleet/state.js';
 
@@ -38,6 +40,26 @@ export function resolveAndroidSerialFromResources(
   return emuSerial || deviceSerial;
 }
 
+/**
+ * ADR-081 §4.1: a named device resource streams exactly the device a person would control under
+ * that name, so what is watched and what is touched can never be two devices.
+ */
+async function configuredStream(
+  slotId: string,
+  resourceId: string,
+): Promise<SlotStreamInfo | undefined> {
+  const pools = readMachinePoolSnapshot().poolBySlot.get(slotId);
+  if (!pools) return undefined;
+  const device = slotDevices(await resolveSlot(slotId, pools)).find(
+    (candidate) => candidate.resourceId === resourceId,
+  );
+  if (!device?.identity) return undefined;
+  const { value } = device.identity;
+  return device.platform === 'ios'
+    ? { iosWindowName: value, androidSerial: '', browserPid: null }
+    : { iosWindowName: '', androidSerial: value, browserPid: null };
+}
+
 export async function resolveSlotStreamAsync(
   slotId: string,
   resourceId?: string,
@@ -45,6 +67,8 @@ export async function resolveSlotStreamAsync(
   const fleet = getCachedFleet();
   const slot = fleet?.slots.find((s) => s.slot === slotId);
   const poolResult = getPoolSlot(slotId);
+  const configured = resourceId ? await configuredStream(slotId, resourceId) : undefined;
+  if (configured) return configured;
 
   // Default: derive from slot ID
   let iosWindowName = slotId;

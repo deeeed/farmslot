@@ -1,5 +1,6 @@
 import type { MachineParkPhase } from '@farmslot/protocol';
 
+import { markReisolated } from '../../device-control/human-interventions.js';
 import { execSharedDeviceCommand } from '../../host-services/shared-device-slot-ops.js';
 import { getRun } from '../../runs/store.js';
 
@@ -45,5 +46,6 @@ export function gatewaySharedDeviceOptions(): SharedDeviceRegistryOptions {
         : { kind: 'legacy-unattributed', adoptedAt: now };
     },
     isRunParking: (runId) => isRunParkingForDevices(getRun(runId)?.park?.phase),
+    onWindowAdmitted: markReisolated,
   };
 }

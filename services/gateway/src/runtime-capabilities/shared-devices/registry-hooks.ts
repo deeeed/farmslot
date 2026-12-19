@@ -3,6 +3,7 @@ import {
   type RuntimeCapabilityIsolationPolicy,
   type RuntimeCapabilityLease,
   type RuntimeCapabilityLeaseAuthority,
+  type RuntimeCapabilityWindow,
   SharedDeviceRefusal,
   type SlotSharedDevice,
 } from '@farmslot/protocol';
@@ -23,9 +24,11 @@ import {
 import { isolationPolicyDigest } from './isolation.js';
 import {
   beginOutgoing,
+  beginReadmission,
   latestHandoff,
   openSharedDeviceWindow,
   openWindows,
+  quarantineHandoff,
   windowForLease,
 } from './windows.js';
 
@@ -42,6 +45,8 @@ export interface SharedDeviceRegistryOptions {
   slotEpochFor: (slotId: string) => number | Promise<number>;
   authorityForRun: (runId: string, now: string) => RuntimeCapabilityLeaseAuthority;
   isRunParking?: (runId: string) => boolean;
+  /** A window just sealed its incoming receipt (ADR-081: clears older human taint for its run). */
+  onWindowAdmitted?: (window: RuntimeCapabilityWindow, at: string) => void;
 }
 
 /** The minimal registry surface the hooks use, so they stay testable and acyclic. */
@@ -162,13 +167,49 @@ export async function completeSharedDeviceAdmission(
   if (!handoff || handoff.toWindowId !== window.id || handoff.state !== 'incoming') {
     return { ok: false, reason: `window ${window.id} has no incoming handoff` };
   }
-  return runIncomingPostInstall(
+  const admitted = await runIncomingPostInstall(
     legRuntime(ctx, snapshot, options.adapter),
     snapshot,
     handoff,
     window,
     hostContext(binding, window.slotId, window.id, window.metroPort),
   );
+  if (admitted.ok) options.onWindowAdmitted?.(window, window.updatedAt);
+  return admitted;
+}
+
+/**
+ * ADR-081 §4.2: a sealed build goes onto a shared device only between a full outgoing leg and a
+ * full incoming one, in the holder's own window. The window reads `ready` again only with the
+ * new receipt; a failure anywhere quarantines the device like any other handoff.
+ */
+export async function reinstallInWindow(
+  ctx: SharedDeviceHookContext,
+  snapshot: RuntimeCapabilityStoreSnapshot,
+  binding: SharedDeviceCatalogBinding,
+  window: RuntimeCapabilityWindow,
+  install: () => Promise<LegOutcome>,
+): Promise<LegOutcome> {
+  const options = ctx.sharedDevices;
+  if (!options) {
+    return { ok: false, reason: 'shared device has no trusted host adapter on this gateway' };
+  }
+  const runtime = legRuntime(ctx, snapshot, options.adapter);
+  const host = hostContext(binding, window.slotId, window.id, window.metroPort);
+  const policy = { id: binding.policy.id, digest: isolationPolicyDigest(binding.policy) };
+  const outgoing = beginOutgoing(snapshot, window, policy, ctx.timestamp());
+  const cleaned = await runOutgoing(runtime, snapshot, outgoing, host, true);
+  if (!cleaned.ok) return cleaned;
+  const incoming = beginReadmission(snapshot, window, policy, ctx.timestamp());
+  const admitted = await runIncomingPreInstall(runtime, snapshot, incoming, window, host);
+  if (!admitted.ok) return admitted;
+  const installed = await install();
+  if (!installed.ok) {
+    quarantineHandoff(snapshot, incoming, `install-build: ${installed.reason}`, ctx.timestamp());
+    await ctx.persist(snapshot);
+    return installed;
+  }
+  return runIncomingPostInstall(runtime, snapshot, incoming, window, host);
 }
 
 // The registry's own ownership rule: a lease whose provider stop failed still

@@ -15,7 +15,13 @@ type AdvancedRoute = {
   title: string;
   subtitle: string;
   icon: keyof typeof Ionicons.glyphMap;
-  pathname: '/(tabs)/fleet' | '/(tabs)/prs' | '/(tabs)/inbox' | '/(tabs)/copilot' | '/drops';
+  pathname:
+    | '/(tabs)/fleet'
+    | '/(tabs)/prs'
+    | '/(tabs)/inbox'
+    | '/(tabs)/copilot'
+    | '/devices'
+    | '/drops';
 };
 
 const ADVANCED_ROUTES: AdvancedRoute[] = [
@@ -32,6 +38,13 @@ const ADVANCED_ROUTES: AdvancedRoute[] = [
     subtitle: 'Raw slot grid, lifecycle state, and slot-level drilldowns.',
     icon: 'grid-outline',
     pathname: '/(tabs)/fleet',
+  },
+  {
+    testID: 'companion-advanced-devices',
+    title: 'Devices',
+    subtitle: 'Simulators, emulators and phones on every host: leases, live view and control.',
+    icon: 'phone-portrait-outline',
+    pathname: '/devices',
   },
   {
     testID: 'companion-advanced-prs',

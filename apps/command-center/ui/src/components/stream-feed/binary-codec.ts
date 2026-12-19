@@ -21,6 +21,8 @@ export interface StreamBinaryFrame {
   timestampUs: number;
   captureGen: number;
   geomGen: number;
+  /** Always false for v1: without a verified crop, no input may be mapped. */
+  geometryTrusted: boolean;
   seq: number;
   payload: Uint8Array;
 }
@@ -73,6 +75,7 @@ function decodeLegacyFrame(buffer: ArrayBuffer): StreamBinaryFrame {
     timestampUs: view.getUint32(6, false) * 1000,
     captureGen: 0,
     geomGen: 0,
+    geometryTrusted: false,
     seq: 0,
     payload: new Uint8Array(buffer, HEADER_SIZE, payloadLen),
   };
@@ -96,6 +99,7 @@ export function decodeStreamFrame(buffer: ArrayBuffer): StreamBinaryFrame {
     timestampUs: frame.capturePtsUs,
     captureGen: frame.captureGen,
     geomGen: frame.geomGen,
+    geometryTrusted: frame.geometryTrusted,
     seq: frame.seq,
     payload: frame.payload,
   };

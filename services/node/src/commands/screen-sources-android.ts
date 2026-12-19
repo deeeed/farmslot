@@ -1,7 +1,8 @@
 // screen-sources-android.ts — node-side consumer table for Android scrcpy sources.
 // One AndroidSource per serial (target `android:<serial>`); stream consumers share it and
-// the source runs at the arbitrated tier. Phase 1 is passive: IDR requests are unsupported,
-// so joining or congested consumers wait for the next periodic keyframe.
+// the source runs at the arbitrated tier. A passive source cannot serve IDR requests, so joining
+// or congested consumers wait for the next periodic keyframe; while a control session holds the
+// serial the source runs interactive and resets its encoder instead.
 
 import {
   SCREEN_STREAM_TIER_PROFILES,
@@ -9,6 +10,7 @@ import {
   type ScreenSubscribeResult,
 } from '@farmslot/protocol';
 
+import type { ScrcpyControlChannel } from './scrcpy-control-channel.js';
 import {
   type AndroidSource,
   type AndroidVideoFrame,
@@ -16,7 +18,7 @@ import {
 } from './screen-android.js';
 import { arbitrateTier, hostFocusLedger } from './screen-arbiter.js';
 import { screenHooks } from './screen-hooks.js';
-import { emitSourceFrame } from './screen-sinks.js';
+import { createIdrThrottle, emitSourceFrame, requestCoalescedIdr } from './screen-sinks.js';
 import type { FrameSource, StreamSink } from './screen-types.js';
 
 interface AndroidTarget extends FrameSource {
@@ -38,6 +40,8 @@ interface AndroidTarget extends FrameSource {
 }
 
 const androidTargets = new Map<string, AndroidTarget>();
+/** Serials under an authorized control session; a source started meanwhile opens its control socket. */
+const interactiveSerials = new Set<string>();
 
 function log(action: string, key: string, detail?: string): void {
   console.log(`[screen] ${action} slot=${key}${detail ? ` ${detail}` : ''}`);
@@ -124,6 +128,7 @@ hostFocusLedger.onRelease(() => {
 });
 
 function createTarget(serial: string): AndroidTarget {
+  const idr = createIdrThrottle(screenHooks().idrClock);
   const target: AndroidTarget = {
     targetKey: `android:${serial}`,
     serial,
@@ -139,8 +144,12 @@ function createTarget(serial: string): AndroidTarget {
     geomGen: 0,
     geometryTrusted: true,
     stopped: false,
-    // Passive scrcpy cannot reset the encoder; the 2 s keyframe interval recovers.
-    requestIdr: () => {},
+    // An encoder reset is expensive, so requests coalesce like the macOS ones. A passive source
+    // answers `supported: false`; its 2 s keyframe interval recovers.
+    requestIdr: (kind) =>
+      requestCoalescedIdr(idr, kind, () => {
+        if (!target.stopped) target.source?.requestIdr();
+      }),
   };
   androidTargets.set(target.targetKey, target);
   return target;
@@ -155,6 +164,7 @@ async function startSource(target: AndroidTarget): Promise<void> {
   target.starting = start({
     serial: target.serial,
     profile: SCREEN_STREAM_TIER_PROFILES[target.effectiveTier],
+    interactive: interactiveSerials.has(target.serial),
     onFrame: (frame) => onFrame(target, frame),
     onFatal: (err) => {
       log('android-fatal', target.targetKey, err.message);
@@ -170,6 +180,24 @@ async function startSource(target: AndroidTarget): Promise<void> {
   target.width = source.width;
   target.height = source.height;
   applyTier(target);
+  // Control may have been taken or released while the source was starting.
+  await source.setInteractive(interactiveSerials.has(target.serial));
+}
+
+/** Takes or drops the control socket of a serial, now and for any source started later. */
+export async function setAndroidInteractive(serial: string, interactive: boolean): Promise<void> {
+  if (interactive) interactiveSerials.add(serial);
+  else interactiveSerials.delete(serial);
+  await androidTargets.get(`android:${serial}`)?.source?.setInteractive(interactive);
+}
+
+/** The live capture of a serial: its current geometry and, while interactive, its control socket. */
+export function androidCapture(
+  serial: string,
+): { source: FrameSource; control: ScrcpyControlChannel | null } | null {
+  const target = androidTargets.get(`android:${serial}`);
+  if (!target?.source || target.stopped) return null;
+  return { source: target, control: target.source.control };
 }
 
 /** Attaches a stream consumer, starting the device source when it is the first one. */
@@ -182,8 +210,10 @@ export async function attachAndroidStream(
   target.sinks.set(sink.key, sink);
   log('sink-attach', sink.key, `target=${target.targetKey}`);
   try {
-    if (target.source) applyTier(target);
-    else if (target.starting) await target.starting;
+    if (target.source) {
+      applyTier(target);
+      target.requestIdr('explicit');
+    } else if (target.starting) await target.starting;
     else await startSource(target);
   } catch (err) {
     target.sinks.delete(sink.key);

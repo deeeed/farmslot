@@ -98,8 +98,8 @@ export const Events = {
   STREAM_FRAME: 'stream.frame',
   STREAM_STATUS: 'stream.status',
   STREAM_TIER_CHANGED: 'stream.tierChanged',
+  DEVICE_CONTROL_CHANGED: 'device.control.changed',
 
-  // Dispatch queue
   QUEUE_UPDATED: 'queue.updated',
 
   // Backlog

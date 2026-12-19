@@ -44,6 +44,7 @@ import {
   isUploadableMediaPath,
   resolveSelectedEvidenceRef,
 } from './evidence-paths.js';
+import { assertNotHumanTainted, type HumanTaintOwner } from './human-taint.js';
 import {
   assertPublicationEvidenceSelection,
   type PublicationEvidenceSelection,
@@ -850,6 +851,8 @@ export interface PublicationBaselineContext {
   inventory: readonly ArtifactRef[] | null;
   /** The run whose attestations waive only the baseline match (ADR-062 Amendment 21). */
   attestations?: BeforeAttemptAttestationOwner;
+  /** The run whose human interventions make older attempts operator evidence (ADR-081 §4.4). */
+  taint?: HumanTaintOwner;
 }
 
 type BeforeAttemptAttestationOwner = Pick<Run, 'id' | 'beforeAttemptAttestations'>;
@@ -1010,6 +1013,7 @@ export function publicationBaselineContext(
     branch: run.branch,
     inventory,
     attestations: { id: run.id, beforeAttemptAttestations: run.beforeAttemptAttestations },
+    taint: { id: run.id, humanInterventions: run.humanInterventions },
   };
 }
 
@@ -1518,6 +1522,13 @@ export async function resolvePublicationManifest(
             baseline,
           )
         : null;
+    if (resolved)
+      await assertNotHumanTainted(
+        baseline?.taint,
+        { ...resolved, ...declarations, selectedRoot: artifactRoot ?? selected?.artifactRoot },
+        artifactsDir,
+        io,
+      );
     return resolved
       ? {
           ...resolved,

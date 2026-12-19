@@ -257,6 +257,7 @@ export function normalizeSlotSharedResources(
       physicalId: entry.physicalId,
       identity: { ...entry.config.identity },
       isolation: entry.config.isolation,
+      dedicated: entry.config.meta.dedicated,
     });
   }
   if (sharedDevices.length > 1) {

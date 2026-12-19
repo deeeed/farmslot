@@ -1,4 +1,5 @@
 import type {
+  DeviceControlOverride,
   NormalizedRuntimeCapabilityClaimsParams,
   RuntimeCapabilityAcquireParams,
   RuntimeCapabilityAcquireResult,
@@ -10,6 +11,7 @@ import type {
   RuntimeCapabilityScopedWaitConflict,
   RuntimeCapabilityStatusParams,
   RuntimeCapabilityStatusResult,
+  RuntimeCapabilityWindow,
 } from '@farmslot/protocol';
 
 import { acquireCapability, acquireCapabilityBatch } from './registry/acquire.js';
@@ -39,6 +41,13 @@ import {
   type RetryCleanParams,
   retryCleanSharedDevice,
 } from './registry/shared-device-admin.js';
+import {
+  beginControlOverride,
+  endControlOverride,
+  holdControlOverride,
+  installInControlledWindow,
+  type InstallInWindowParams,
+} from './registry/shared-device-control.js';
 import {
   assertRunReleased,
   getCapabilityStatus,
@@ -239,6 +248,26 @@ export class RuntimeCapabilityRegistry {
   /** ADR-080 B5.3 `retry-clean` on a quarantined shared device. */
   async retryCleanSharedDevice(params: RetryCleanParams): Promise<'clean' | 'quarantined'> {
     return retryCleanSharedDevice(this.ctx, params);
+  }
+
+  /** ADR-081 §4.4: record that a person is taking the window's device. */
+  async beginControlOverride(
+    windowId: string,
+    override: DeviceControlOverride,
+  ): Promise<RuntimeCapabilityWindow> {
+    return beginControlOverride(this.ctx, windowId, override);
+  }
+
+  async holdControlOverride(windowId: string, controlId: string): Promise<void> {
+    return holdControlOverride(this.ctx, windowId, controlId);
+  }
+
+  async endControlOverride(windowId: string, controlId: string): Promise<void> {
+    return endControlOverride(this.ctx, windowId, controlId);
+  }
+
+  async installInControlledWindow(params: InstallInWindowParams): Promise<RuntimeCapabilityWindow> {
+    return installInControlledWindow(this.ctx, params);
   }
 
   /** ADR-080 drain trigger for a config reload. */

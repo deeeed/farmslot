@@ -31,6 +31,7 @@ import {
   emitSourceFrame,
   requestCoalescedIdr,
 } from './screen-sinks.js';
+import { notifySourceGeneration } from './screen-source-events.js';
 import type {
   CaptureSink,
   IdrRequestKind,
@@ -78,8 +79,10 @@ function routeFrame(mc: MachineCapture, frame: HelperFrame): void {
   if (mc.protocol === 2) {
     // A frame from a superseded slot that reused this index is never delivered.
     if (frame.captureGen !== session.generation) return;
+    const moved = frame.geomGen !== session.geomGen;
     session.geomGen = frame.geomGen;
     session.geometryTrusted = frame.geometryTrusted;
+    if (moved) notifySourceGeneration(session.targetKey);
   }
   emitSourceFrame(session, session.sinks.values(), {
     payload: frame.payload,
@@ -201,6 +204,7 @@ function onGeometry(
   session.height = event.height;
   if (event.geomGen !== null) session.geomGen = event.geomGen;
   if (event.geometryTrusted !== null) session.geometryTrusted = event.geometryTrusted;
+  notifySourceGeneration(session.targetKey);
   // Reconfigure commands are serialized per slot, so the ack confirms the requested tier.
   if (event.type === 'reconfigured') session.appliedTier = session.effectiveTier;
   log(event.type, session.targetKey, `${event.width}x${event.height} geomGen=${session.geomGen}`);
@@ -307,6 +311,7 @@ function forgetSession(mc: MachineCapture, session: MacWindowSession): void {
   if (mc.windowIndexToTarget.get(session.windowIndex) === session.targetKey) {
     mc.windowIndexToTarget.delete(session.windowIndex);
   }
+  notifySourceGeneration(session.targetKey);
 }
 
 function removeSessionWindow(mc: MachineCapture, session: MacWindowSession): void {

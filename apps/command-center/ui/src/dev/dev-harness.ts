@@ -92,7 +92,6 @@ import '../components/backlog/backlog-panel.js';
 import '../components/roadmap/roadmap-panel.js';
 import '../components/work-graph/work-graph-panel.js';
 import '../components/resources/resource-panel.js';
-import '../components/device-grid/device-grid.js';
 import './chat-dev.js';
 import './async-section-fixtures.js';
 import './native-interactive-cards-dev.js';
@@ -207,7 +206,6 @@ type DevRoute =
   | 'step-inspector'
   | 'step-artifacts'
   | 'resource-panel'
-  | 'device-grid'
   | 'interactive-packets'
   | 'interactive-cards'
   | 'native-session'
@@ -256,7 +254,6 @@ const DEV_ROUTES: Array<{ route: DevRoute; label: string; group: DevHarnessGroup
   { route: 'run-detail', label: 'Run Detail', group: 'screens' },
   { route: 'review-workspace', label: 'Review Workspace', group: 'screens' },
   { route: 'ready-workspace', label: 'Ready Workspace', group: 'screens' },
-  { route: 'device-grid', label: 'Device Grid', group: 'screens' },
   { route: 'native-session', label: 'Agent workspace', group: 'screens' },
   { route: 'chat', label: 'Chat Co-Pilot', group: 'screens' },
   { route: 'machine-health', label: 'Machine Health', group: 'screens' },
@@ -603,8 +600,6 @@ export class DevHarness extends LitElement {
         return this.renderStepArtifacts();
       case 'resource-panel':
         return this.renderResourcePanel();
-      case 'device-grid':
-        return this.renderDeviceGrid();
       case 'interactive-packets':
         return this.renderInteractivePackets();
       case 'interactive-cards':
@@ -4572,19 +4567,6 @@ All checks passed.`;
             @panel-close=${() => console.log('[dev] panel-close')}
           ></resource-panel>
         </div>
-      </div>
-    `;
-  }
-
-  private renderDeviceGrid() {
-    return html`
-      <p class="section-label">
-        Device Grid (requires live gateway for real resources, or shows empty state)
-      </p>
-      <div
-        style="height: calc(100vh - 160px); border: 1px solid ${colors.bgCard}; border-radius: 8px; overflow: hidden"
-      >
-        <device-grid></device-grid>
       </div>
     `;
   }

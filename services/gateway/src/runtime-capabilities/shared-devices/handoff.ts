@@ -210,6 +210,8 @@ export async function runOutgoing(
   snapshot: RuntimeCapabilityStoreSnapshot,
   handoff: RuntimeCapabilityHandoff,
   context: SharedDeviceHostContext,
+  /** The window is admitted again right after, so it stays open under its leases. */
+  keepWindow = false,
 ): Promise<LegOutcome> {
   const leg = handoff.outgoing!;
   const ran = await runItems(
@@ -243,7 +245,9 @@ export async function runOutgoing(
   handoff.state = 'clean';
   handoff.updatedAt = runtime.now();
   const window = handoff.fromWindowId ? windowById(snapshot, handoff.fromWindowId) : undefined;
-  if (window && window.state !== 'closed') closeWindow(window, 'released clean', runtime.now());
+  if (window && window.state !== 'closed' && !keepWindow) {
+    closeWindow(window, 'released clean', runtime.now());
+  }
   await runtime.persist();
   return { ok: true };
 }

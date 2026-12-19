@@ -455,7 +455,7 @@ function nativeViewUrl(
     return encodeURIComponent(value);
   });
   const supported =
-    /^\/(?:fleet|runs|inbox|plan|drops|clipboard|workers|roadmap|backlog|work-graphs|dispatch-queue|prs|pr-automation|native|native-file|copilot|gate-review\/[^/]+|backlog\/edit\/[^/]+|(?:run|evidence|artifacts|visual-review|family|decision|roadmap|backlog|run-terminal|terminal|diff)\/[^/]+|diff\/slot\/[^/]+|workspace\/(?:run|slot)\/[^/]+\/(?:timeline|evidence|files|diff|gate|slot|terminal))$/.test(
+    /^\/(?:fleet|devices|runs|inbox|plan|drops|clipboard|workers|roadmap|backlog|work-graphs|dispatch-queue|prs|pr-automation|native|native-file|copilot|gate-review\/[^/]+|backlog\/edit\/[^/]+|(?:run|evidence|artifacts|visual-review|family|decision|roadmap|backlog|run-terminal|terminal|diff)\/[^/]+|diff\/slot\/[^/]+|workspace\/(?:run|slot)\/[^/]+\/(?:timeline|evidence|files|diff|gate|slot|terminal))$/.test(
       pathname,
     );
   return complete &&

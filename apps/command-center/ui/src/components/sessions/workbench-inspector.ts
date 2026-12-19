@@ -9,14 +9,28 @@ import type {
   WorkbenchRowKey,
 } from '@farmslot/protocol';
 
+import { createLazyViewRegistry } from '../../utils/lazy-views.js';
+import { type LazyViewUpdateHost, renderLazyView } from '../shared/lazy-view-renderer.js';
+
 import {
   availableInspectorPanes,
+  deviceLeaseOf,
   resolveActiveInspectorPane,
   WORKBENCH_ARCHETYPE_LABELS,
   WORKBENCH_PANE_LABELS,
 } from './workbench-tree-model.js';
 
+const lazyPanes = createLazyViewRegistry({
+  device: {
+    label: 'Device',
+    tagName: 'session-device-pane',
+    load: () => import('../device-control/session-device-pane.js'),
+  },
+});
+
 export interface WorkbenchInspectorProps {
+  /** Rerendered when the lazy device pane has loaded. */
+  host: LazyViewUpdateHost;
   record: WorkbenchRecord | null;
   detail: WorkbenchEntityDetail | null;
   activePane: WorkbenchInspectorPane | '';
@@ -219,8 +233,7 @@ function renderDiffPrsPane(record: WorkbenchRecord, detail: WorkbenchEntityDetai
 function renderPaneBody(
   pane: WorkbenchInspectorPane,
   record: WorkbenchRecord,
-  detail: WorkbenchEntityDetail | null,
-  onSelectRow: (key: WorkbenchRowKey) => void,
+  { detail, host, onSelectRow }: WorkbenchInspectorProps,
 ) {
   switch (pane) {
     case 'chat':
@@ -238,13 +251,20 @@ function renderPaneBody(
       return renderPlanPane(record, detail);
     case 'resources':
       return renderResourcesPane(record, detail);
+    case 'device':
+      return renderLazyView(
+        lazyPanes,
+        'device',
+        () => html`<session-device-pane .lease=${deviceLeaseOf(record)}></session-device-pane>`,
+        host,
+      );
     case 'diff-prs':
       return renderDiffPrsPane(record, detail);
   }
 }
 
 export function renderWorkbenchInspector(props: WorkbenchInspectorProps) {
-  const { record, detail, loading, error, onSelectPane, onSelectRow } = props;
+  const { record, detail, loading, error, onSelectPane } = props;
   if (!record) {
     return html`<main class="wb-inspector" data-testid="workbench-inspector">
       <div class="wb-empty">
@@ -320,7 +340,7 @@ export function renderWorkbenchInspector(props: WorkbenchInspectorProps) {
     <div class="wb-inspector-body">
       ${loading && !detail ? html`<div class="wb-row-meta">Loading entity detail…</div>` : nothing}
       ${resolvedPane
-        ? renderPaneBody(resolvedPane, record, detail, onSelectRow)
+        ? renderPaneBody(resolvedPane, record, props)
         : html`<div class="wb-empty">No inspectable layers for this redacted entity.</div>`}
     </div>
   </main>`;

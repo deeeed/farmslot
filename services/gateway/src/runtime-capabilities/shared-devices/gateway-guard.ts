@@ -4,6 +4,7 @@ import { loadProjectVars, loadSlotVars } from '../../core/config.js';
 import { expandTemplate } from '../../core/hooks.js';
 import { withProjectMachineEnv } from '../../core/project-env.js';
 import { readSlotRow } from '../../core/state.js';
+import { slotFenceRefusal } from '../../device-control/fence.js';
 import { getRuntimeCapabilityRegistryIfRegistered } from '../registry-handle.js';
 
 import { checkSharedDeviceAction } from './action-guard.js';
@@ -29,6 +30,10 @@ export async function sharedHookRefusal(
   extraVars: Record<string, string> | undefined,
   options: { mode?: 'execute' | 'copy'; capabilityDispatch?: boolean } = {},
 ): Promise<string | null> {
+  // ADR-081 §4.4: a person holds the slot's device, shared or not. The lease layer's own boot
+  // and shutdown are judged in sharedControlRefusal, which knows the action.
+  const fenced = options.capabilityDispatch ? null : slotFenceRefusal(slotId);
+  if (fenced) return fenced;
   const verdict = await checkSharedDeviceAction({
     slotId,
     slotVars,
@@ -66,6 +71,10 @@ export async function sharedControlRefusal(
   extraVars: Record<string, string> | undefined,
   options: { capabilityDispatch?: boolean } = {},
 ): Promise<string | null> {
+  // A lease being released still stops its provider; its window closing ends the control session.
+  const releasing = options.capabilityDispatch === true && action === 'shutdown';
+  const fenced = releasing ? null : slotFenceRefusal(slotId);
+  if (fenced) return fenced;
   const slotVars = await loadSlotVars(slotId);
   if (!slotVars.sharedDevices?.length) return null;
   const projectVars = await loadProjectVars(slotVars.projectName);

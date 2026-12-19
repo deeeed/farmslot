@@ -10,7 +10,6 @@
     "apps/command-center/ui/src/components/clipboard/clipboard-panel-model.ts:empty-catch-block": 1,
     "apps/command-center/ui/src/components/clipboard/clipboard-panel.ts:empty-catch-block": 1,
     "apps/command-center/ui/src/components/decisions/decision-inbox-actions.ts:bare-catch-noop": 1,
-    "apps/command-center/ui/src/components/device-grid/device-grid.ts:empty-catch-block": 1,
     "apps/command-center/ui/src/components/interactive/interactive-operator-packets.ts:empty-catch-block": 1,
     "apps/command-center/ui/src/components/recipe-graph/recipe-graph-data.ts:empty-catch-block": 1,
     "apps/command-center/ui/src/components/slot-view/slot-view-edit-effects.ts:bare-catch-noop": 1,

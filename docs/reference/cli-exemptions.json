@@ -49,6 +49,21 @@
     "copilot.formatInstruction": {
       "reason": "Command Center copilot surface (web UI)."
     },
+    "device.control.release": {
+      "reason": "UI only: the socket that holds it."
+    },
+    "device.control.takeOver": {
+      "reason": "UI only: ends with its own socket."
+    },
+    "device.input": {
+      "reason": "UI only: needs a held control session."
+    },
+    "device.tools.host": {
+      "reason": "UI only: needs a held control session."
+    },
+    "device.tools.ui": {
+      "reason": "UI only: needs a held control session."
+    },
     "drop.list": {
       "reason": "Command Center and Companion Drops list."
     },

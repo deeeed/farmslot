@@ -229,3 +229,37 @@ test('resolveSlotStreamAsync selects exact resource serial and fails closed when
     '49011FDKD0012X',
   );
 });
+
+test('a named device streams the device control binds to, whatever the resource is called', async (t) => {
+  t.after(() => setMockPools([]));
+  const pool = {
+    machine: 'm',
+    project: 'p',
+    shared_resources: {
+      'ios-1': {
+        identity: { udid: 'UDID-1' },
+        meta: { kind: 'simulator', platform: 'ios', dedicated: true },
+        isolation: 'wallet',
+      },
+    },
+    slots: [
+      {
+        id: 'm-slot-1',
+        repo: '/tmp/r',
+        resources: {
+          'ios-sim': { $shared: 'ios-1' },
+          tablet: { adb_serial: 'emulator-5556' },
+          'android-emu': { adb_serial: 'emulator-5554' },
+        },
+      },
+    ],
+  };
+  setMockPools([pool]);
+  const named = async (resourceId: string) => {
+    const { iosWindowName, androidSerial } = await resolveSlotStreamAsync('m-slot-1', resourceId);
+    return [iosWindowName, androidSerial];
+  };
+  assert.deepEqual(await named('ios-sim'), ['UDID-1', '']);
+  assert.deepEqual(await named('tablet'), ['', 'emulator-5556']);
+  assert.deepEqual(await named('android-emu'), ['', 'emulator-5554']);
+});

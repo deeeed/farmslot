@@ -37,7 +37,7 @@ for (const child of [
   './analytics/analytics-panel.js',
   './evals/eval-cockpit.js',
   './finetune/finetune-page.js',
-  './device-grid/device-grid.js',
+  './device-hub/device-hub.js',
   './chat/chat-panel.js',
   './config/config-panel.js',
   './doctor/gateway-doctor.js',

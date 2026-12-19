@@ -1,0 +1,1 @@
+- Read `dedicated` from a pool `$shared` device, so the gateway can refuse interactive control of devices that are not marked dedicated.

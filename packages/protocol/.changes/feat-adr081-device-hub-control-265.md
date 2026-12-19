@@ -1,0 +1,4 @@
+- Add the ADR-081 device control contracts: canonical device targets, control sessions, input events, UI and host tools, typed refusal codes, and the fleet device inventory.
+- Add `device.inventory.fleet`, `device.control.takeOver`, `device.control.release`, `device.input`, `device.tools.ui`, `device.tools.host`, `runtime.capability.retryClean` and the `device.control.changed` event.
+- Record human interventions on a run and the control override on a shared-device window.
+- Give `#devices` URL state for the focused device, stream tier and tools drawer, and a Companion `/devices` link.

@@ -3,6 +3,7 @@ import {
   SESSION_GROUP_LABELS,
   type SessionGroupMode,
   type WorkbenchInspectorPane,
+  type WorkbenchLeaseSummary,
   type WorkbenchRecord,
   type WorkbenchRowArchetype,
   type WorkbenchRowKey,
@@ -48,8 +49,14 @@ export const WORKBENCH_PANE_LABELS: Readonly<Record<WorkbenchInspectorPane, stri
   children: 'Children',
   plan: 'Plan',
   resources: 'Resources',
+  device: 'Device',
   'diff-prs': 'Diff & PRs',
 };
+
+/** A shared device's claim id is its physical id (`sharedDevicePhysicalId`). */
+export function deviceLeaseOf(record: WorkbenchRecord): WorkbenchLeaseSummary | undefined {
+  return record.leases.find((lease) => lease.claimId.startsWith('device:'));
+}
 
 export function availableInspectorPanes(record: WorkbenchRecord): WorkbenchInspectorPane[] {
   if (record.foreignRedacted) {
@@ -67,6 +74,7 @@ export function availableInspectorPanes(record: WorkbenchRecord): WorkbenchInspe
     panes.push('children', 'plan');
   }
   if (record.leases.length > 0) panes.push('resources');
+  if (deviceLeaseOf(record)) panes.push('device');
   panes.push('diff-prs');
   return panes;
 }

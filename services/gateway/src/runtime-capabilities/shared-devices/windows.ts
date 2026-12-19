@@ -248,6 +248,70 @@ export function beginOutgoing(
   return handoff;
 }
 
+/**
+ * ADR-081 §4.4 step 5: a person let the device go. The window stays its run's, under a new epoch
+ * that carries the incoming receipt it was admitted with, so input and tools bound to the old
+ * epoch are stale while the borrower keeps its place in front of every waiter.
+ */
+export function advanceWindowEpoch(
+  snapshot: RuntimeCapabilityStoreSnapshot,
+  window: RuntimeCapabilityWindow,
+  now: string,
+): void {
+  const handoff = latestHandoff(snapshot, window.physicalId);
+  if (window.state !== 'ready' || handoff?.state !== 'ready' || handoff.toWindowId !== window.id) {
+    return;
+  }
+  const epoch = nextEpoch(snapshot, window.physicalId);
+  snapshot.handoffs = [
+    ...(snapshot.handoffs ?? []),
+    {
+      ...structuredClone(handoff),
+      id: `handoff-${window.physicalId}-${epoch}`,
+      epoch,
+      updatedAt: now,
+    },
+  ];
+  window.handoffEpoch = epoch;
+  window.updatedAt = now;
+}
+
+/** The same window is admitted again after its outgoing leg, under its own new epoch and receipt. */
+export function beginReadmission(
+  snapshot: RuntimeCapabilityStoreSnapshot,
+  window: RuntimeCapabilityWindow,
+  policy: { id: string; digest: string },
+  now: string,
+): RuntimeCapabilityHandoff {
+  const outgoing = latestHandoff(snapshot, window.physicalId)?.outgoing;
+  const epoch = nextEpoch(snapshot, window.physicalId);
+  const handoff: RuntimeCapabilityHandoff = {
+    id: `handoff-${window.physicalId}-${epoch}`,
+    physicalId: window.physicalId,
+    epoch,
+    fromWindowId: window.id,
+    toWindowId: window.id,
+    ...(outgoing ? { outgoing: structuredClone(outgoing) } : {}),
+    incoming: {
+      binding: {
+        physicalId: window.physicalId,
+        epoch,
+        windowId: window.id,
+        leg: 'incoming',
+        policyId: policy.id,
+        policyDigest: policy.digest,
+      },
+      completedSteps: [],
+    },
+    state: 'incoming',
+    updatedAt: now,
+  };
+  window.handoffEpoch = epoch;
+  window.updatedAt = now;
+  snapshot.handoffs = [...(snapshot.handoffs ?? []), handoff];
+  return handoff;
+}
+
 export function quarantineHandoff(
   snapshot: RuntimeCapabilityStoreSnapshot,
   handoff: RuntimeCapabilityHandoff,

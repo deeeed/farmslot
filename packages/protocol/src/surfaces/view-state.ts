@@ -142,6 +142,17 @@ export function viewStateSearchParams(
   return params;
 }
 
+/** `#devices` and Companion `/devices` (ADR-081 §5.3). A control id never enters a URL. */
+export const DEVICE_MODE_FIELD = viewChoiceField('deviceMode', 'grid', ['grid', 'focus'] as const);
+/** `FleetDevice.id`: `<machine>:<canonicalId>`. */
+export const DEVICE_FOCUS_FIELD = viewTextField('deviceFocus');
+export const DEVICE_TOOLS_FIELD = viewChoiceField('deviceTools', '0', ['0', '1'] as const);
+export const DEVICE_TIER_FIELD = viewChoiceField('deviceTier', 'auto', [
+  'auto',
+  '15',
+  '60',
+] as const);
+
 /** Undefined entries remove old route parameters when a configured default is restored. */
 export function viewStateRoutePatch(
   before: URLSearchParams,
@@ -221,7 +232,7 @@ export function viewToggleOverrideField(
 
 /** Display parameters carried across sibling workspace tabs; no action or authority inputs. */
 export const VIEW_STATE_PARAMETERS: ReadonlySet<string> = new Set(
-  'panels round step section runsTab flow lane sort q tag workers treeOpen branchFilesView branchFilesClosed changesView changesClosed problemSource commentFilter commentAuthor commentThread logFilter compareStep workerSession expandedSlot messages turnFiles rawClaims prReviews prMonitors folds terminalView reviewReport stage delivery diffMode devicePanes pausedDevicePanes deviceLayout nativePanes sidebarWidth diffFilter diffQuery diffPath mobileDiffMode claims evidenceFilter compareIndex mediaIndex mediaSource prFilter subtasks stepDetails mediaGroups reviewTimeline mediaTimelineSource mediaTimelineAt mediaTimelineAnchor familyCompareIndex assessmentConsumer finetuneProject flowNode nativeFilesTab nativeDirectory nativeFile nativeFileLine nativeFileView nativeMarkdownView nativeDiffScope nativeBaseRef subagent subagentScope session slotChatMode copilotArchive copilotTarget projects machines'.split(
+  'panels round step section runsTab flow lane sort q tag workers treeOpen branchFilesView branchFilesClosed changesView changesClosed problemSource commentFilter commentAuthor commentThread logFilter compareStep workerSession expandedSlot messages turnFiles rawClaims prReviews prMonitors folds terminalView reviewReport stage delivery diffMode devicePanes pausedDevicePanes deviceLayout deviceMode deviceFocus deviceTools deviceTier nativePanes sidebarWidth diffFilter diffQuery diffPath mobileDiffMode claims evidenceFilter compareIndex mediaIndex mediaSource prFilter subtasks stepDetails mediaGroups reviewTimeline mediaTimelineSource mediaTimelineAt mediaTimelineAnchor familyCompareIndex assessmentConsumer finetuneProject flowNode nativeFilesTab nativeDirectory nativeFile nativeFileLine nativeFileView nativeMarkdownView nativeDiffScope nativeBaseRef subagent subagentScope session slotChatMode copilotArchive copilotTarget projects machines'.split(
     ' ',
   ),
 );

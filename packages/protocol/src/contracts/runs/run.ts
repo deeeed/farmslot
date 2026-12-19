@@ -66,6 +66,8 @@ export interface Run {
   visualJudgmentReceipts?: import('../../recipe/claim-reviews.js').RecipeVisualJudgmentReceipt[];
   /** Append-only gateway-authorised before-only attempt attestations (ADR-062 Amendment 21). */
   beforeAttemptAttestations?: import('../../recipe/claim-overrides.js').BeforeAttemptAttestation[];
+  /** People who took control of the run's device (ADR-081 §4.4). Append-only. */
+  humanInterventions?: import('../device-control.js').HumanIntervention[];
   /** ADR-069 provisional inputs. These never claim an execution receipt. */
   sourcePlan?: import('../../sources/contracts.js').RunSourcePlan;
   /** Gateway-owned caller choices for revalidation before source-dependent effects. */

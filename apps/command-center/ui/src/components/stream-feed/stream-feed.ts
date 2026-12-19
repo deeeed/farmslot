@@ -12,66 +12,22 @@ import {
 } from '@farmslot/protocol';
 
 import type { MockH264Source } from '../../dev/mock-h264-source.js';
-import { gateway } from '../../gateway-client.js';
+import { type ConnectionState, gateway } from '../../gateway-client.js';
 
 import { decodeStreamFrame } from './binary-codec.js';
+import {
+  enqueueFeedOp,
+  type FeedCoordinatorEntry,
+  getFeedCoordinator,
+  type StreamTarget,
+  streamTargetParams,
+} from './feed-coordinator.js';
 import { H264Decoder } from './h264-decoder.js';
+import { type PaintedFrame, PaintedFrameTracker } from './painted-frame.js';
 import { streamFeedStyles } from './stream-feed.styles.js';
 
 let instanceSeq = 0;
 const STREAM_SUBSCRIBE_TIMEOUT_MS = 90_000;
-
-interface StreamTarget {
-  slotId: string;
-  platform: string;
-  resourceId: string;
-}
-
-interface FeedCoordinatorEntry {
-  owner: StreamFeed | null;
-  seq: number;
-  inFlight: number;
-  tail: Promise<void>;
-}
-
-const feedCoordinators = new WeakMap<object, Map<string, FeedCoordinatorEntry>>();
-
-function feedCoordinationKey(target: StreamTarget): string {
-  return `${target.slotId}:${target.resourceId || target.platform || 'auto'}`;
-}
-
-function getFeedCoordinator(key: string): FeedCoordinatorEntry {
-  let byKey = feedCoordinators.get(gateway);
-  if (!byKey) {
-    byKey = new Map();
-    feedCoordinators.set(gateway, byKey);
-  }
-  let entry = byKey.get(key);
-  if (!entry) {
-    entry = { owner: null, seq: 0, inFlight: 0, tail: Promise.resolve() };
-    byKey.set(key, entry);
-  }
-  return entry;
-}
-
-function enqueueFeedOp(entry: FeedCoordinatorEntry, op: () => Promise<void>): Promise<void> {
-  const run = (): Promise<void> => {
-    entry.inFlight++;
-    let result: Promise<void>;
-    try {
-      result = op();
-    } catch (err) {
-      entry.inFlight--;
-      return Promise.reject(err);
-    }
-    return result.finally(() => {
-      entry.inFlight--;
-    });
-  };
-  const next = entry.inFlight === 0 ? run() : entry.tail.then(run, run);
-  entry.tail = next.catch(() => {});
-  return next;
-}
 
 /** Bench/CDP telemetry (ADR-081): presented = painted to the canvas in `_drawFrame()`. */
 export interface StreamFeedStats {
@@ -103,6 +59,8 @@ export class StreamFeed extends LitElement {
   @property({ attribute: false }) mockSource?: MockH264Source;
   @property({ type: Boolean }) paused = false;
   @property() tier: ScreenStreamTier = 'grid';
+  /** The host draws its own HUD and controls around the picture. */
+  @property({ type: Boolean, reflect: true }) chromeless = false;
 
   @state() private _width = 0;
   @state() private _height = 0;
@@ -111,6 +69,7 @@ export class StreamFeed extends LitElement {
   @state() private _error = '';
   @state() private _infoNotice = '';
   @state() private _effectiveTier: ScreenStreamTier | null = null;
+  private readonly _painted = new PaintedFrameTracker();
   private _protocolVersion: number | null = null;
   private _ttffMs: number | null = null;
   private _subscribeStartedAt = 0;
@@ -128,6 +87,7 @@ export class StreamFeed extends LitElement {
   private _boundOnChunk: ((data: Uint8Array, keyFrame: boolean, timestamp: number) => void) | null =
     null;
   private _unsubBinary: (() => void) | null = null;
+  private _unsubConnection: (() => void) | null = null;
   private _subscribed = false;
   private _subscriptionReady = false;
   private _retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -150,6 +110,7 @@ export class StreamFeed extends LitElement {
   connectedCallback() {
     super.connectedCallback();
     this._disposed = false;
+    this._unsubConnection = gateway.onConnectionChange((state) => this._connectionChanged(state));
     this._log('connectedCallback');
   }
 
@@ -250,13 +211,8 @@ export class StreamFeed extends LitElement {
   /** Throttled by the decoder; the gateway also budgets 1/s per viewer. */
   private _requestKeyframe() {
     if (!this._subscriptionReady || !this._subscribedTarget) return;
-    const { slotId, platform, resourceId } = this._subscribedTarget;
     gateway
-      .request(Methods.STREAM_REQUEST_IDR, {
-        slotId,
-        ...(platform ? { platform } : {}),
-        ...(resourceId ? { resourceId } : {}),
-      })
+      .request(Methods.STREAM_REQUEST_IDR, streamTargetParams(this._subscribedTarget))
       .catch((err: unknown) => this._log('request-idr-failed', String(err)));
   }
 
@@ -275,6 +231,25 @@ export class StreamFeed extends LitElement {
       effectiveTier: this._effectiveTier,
       protocolVersion: this._protocolVersion,
     };
+  }
+
+  /** Null until a frame of the current subscription is on the canvas. */
+  get paintedFrame(): PaintedFrame | null {
+    return this._painted.current;
+  }
+
+  /** `performance.now()` of the last paint, 0 when nothing is painted. */
+  get paintedAt(): number {
+    return this._painted.paintedAt;
+  }
+
+  /** The element box the picture is contained in, for `pointerToVideoFraction`. */
+  get pictureBox(): DOMRect | null {
+    return this._canvas?.getBoundingClientRect() ?? null;
+  }
+
+  private _paintedChanged() {
+    this.dispatchEvent(new CustomEvent('stream-painted-change', { bubbles: true, composed: true }));
   }
 
   private _setupMockSource() {
@@ -332,9 +307,11 @@ export class StreamFeed extends LitElement {
     }
 
     this._ctx.drawImage(frame, 0, 0, this._canvas.width, this._canvas.height);
+    const { timestamp, displayWidth, displayHeight } = frame;
     frame.close();
     this._pendingFrame = null;
     const now = performance.now();
+    if (this._painted.painted(timestamp, displayWidth, displayHeight, now)) this._paintedChanged();
     this._fpsTimestamps.push(now);
     this._frameCount++;
     if (this._ttffMs === null && this._subscribeStartedAt > 0) {
@@ -392,6 +369,8 @@ export class StreamFeed extends LitElement {
 
   private _dispose() {
     this._disposed = true;
+    this._unsubConnection?.();
+    this._unsubConnection = null;
     this._unsubscribeGateway();
     if (this._rafId) {
       cancelAnimationFrame(this._rafId);
@@ -425,7 +404,7 @@ export class StreamFeed extends LitElement {
       platform: this.platform,
       resourceId: this.resourceId,
     };
-    const coord = getFeedCoordinator(feedCoordinationKey(target));
+    const coord = getFeedCoordinator(gateway, target);
     const opSeq = ++coord.seq;
     coord.owner = this;
     this._subscribedTarget = target;
@@ -441,6 +420,7 @@ export class StreamFeed extends LitElement {
         const frame = decodeStreamFrame(buf);
         // Filter by resourceIndex if set (-1 = accept all for backward compat)
         if (this.resourceIndex >= 0 && frame.resourceIndex !== this.resourceIndex) return;
+        this._painted.received(frame);
         this._decoder.decode(frame.payload, frame.timestampUs, frame.keyFrame, frame.catchUp);
       } catch {
         /* malformed frame */
@@ -477,11 +457,7 @@ export class StreamFeed extends LitElement {
           if (coord.owner === this && coord.seq === opSeq) {
             coord.owner = null;
             await gateway
-              .request(Methods.STREAM_UNSUBSCRIBE, {
-                slotId: target.slotId,
-                ...(target.platform ? { platform: target.platform } : {}),
-                ...(target.resourceId ? { resourceId: target.resourceId } : {}),
-              })
+              .request(Methods.STREAM_UNSUBSCRIBE, streamTargetParams(target))
               .catch(() => {});
           }
           return;
@@ -523,6 +499,16 @@ export class StreamFeed extends LitElement {
     });
   }
 
+  /** The gateway drops a viewer with its socket, so a new socket needs a new subscription. */
+  private _connectionChanged(state: ConnectionState) {
+    if (state !== 'connected') this._unsubscribeGateway();
+    else if (this._supported && !this.mockSource && !this.paused && !this._subscribed) {
+      this._error = '';
+      this._setupDecoder();
+      this._subscribeGateway();
+    }
+  }
+
   private _unsubscribeGateway() {
     this._subscribeGeneration++;
     if (this._retryTimer) {
@@ -535,11 +521,12 @@ export class StreamFeed extends LitElement {
       platform: this.platform,
       resourceId: this.resourceId,
     };
-    const coord = this._subscribedCoord?.coord ?? getFeedCoordinator(feedCoordinationKey(target));
+    const coord = this._subscribedCoord?.coord ?? getFeedCoordinator(gateway, target);
     this._subscribedTarget = null;
     this._subscribedCoord = null;
     this._subscriptionReady = false;
     this._log('unsubscribing from gateway');
+    if (this._painted.reset()) this._paintedChanged();
     this._detachListeners();
     this._subscribed = false;
 
@@ -549,21 +536,13 @@ export class StreamFeed extends LitElement {
     }
     void enqueueFeedOp(coord, async () => {
       if (coord.owner !== null && coord.seq > unsubSeq) return;
-      await gateway
-        .request(Methods.STREAM_UNSUBSCRIBE, {
-          slotId: target.slotId,
-          ...(target.platform ? { platform: target.platform } : {}),
-          ...(target.resourceId ? { resourceId: target.resourceId } : {}),
-        })
-        .catch(() => {});
+      await gateway.request(Methods.STREAM_UNSUBSCRIBE, streamTargetParams(target)).catch(() => {});
     });
   }
 
   private _subscribeParams(target: StreamTarget): Record<string, unknown> {
     return {
-      slotId: target.slotId,
-      ...(target.platform ? { platform: target.platform } : {}),
-      ...(target.resourceId ? { resourceId: target.resourceId } : {}),
+      ...streamTargetParams(target),
       protocolVersion: 2,
       tier: this.tier,
     };
@@ -609,18 +588,8 @@ export class StreamFeed extends LitElement {
     this._decoder.decode(data, timestamp, keyFrame);
   }
 
-  render() {
-    if (!H264Decoder.isSupported()) {
-      return html`
-        <div class="toolbar">
-          <span class="toolbar-label">Stream</span>
-        </div>
-        <div class="no-support">WebCodecs not supported. Use Chrome or Edge.</div>
-      `;
-    }
-
+  private _renderToolbar() {
     const pauseBtnLabel = this.paused ? (this._frameCount > 0 ? 'Resume' : 'Stream') : 'Pause';
-
     return html`
       <div class="toolbar">
         <span class="toolbar-label">${this.slotId || 'Stream'}</span>
@@ -638,6 +607,21 @@ export class StreamFeed extends LitElement {
         </button>
         <button class="toolbar-btn" @click=${this._snapshot}>Snapshot</button>
       </div>
+    `;
+  }
+
+  render() {
+    if (!H264Decoder.isSupported()) {
+      return html`
+        <div class="toolbar">
+          <span class="toolbar-label">Stream</span>
+        </div>
+        <div class="no-support">WebCodecs not supported. Use Chrome or Edge.</div>
+      `;
+    }
+
+    return html`
+      ${this.chromeless ? '' : this._renderToolbar()}
       <div class="canvas-wrap">
         ${this._infoNotice && !this.paused
           ? html`

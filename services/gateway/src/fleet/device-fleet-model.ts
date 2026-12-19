@@ -1,0 +1,147 @@
+import type {
+  DeviceInventoryEntry,
+  FleetDevice,
+  FleetDeviceLease,
+  RuntimeCapabilityWindow,
+} from '@farmslot/protocol';
+
+import type { SlotDevice } from '../device-control/slot-devices.js';
+import { scopedWaitOf } from '../runtime-capabilities/registry/lease-predicates.js';
+import { latestHandoff } from '../runtime-capabilities/shared-devices/windows.js';
+import type { RuntimeCapabilityStoreSnapshot } from '../runtime-capabilities/store.js';
+
+/** ADR-081 §5.1, pure: one record per physical device, whatever number of rows or slots name it. */
+
+const RUNNING = new Set(['Booted', 'device']);
+
+type Draft = FleetDevice & { aliases: Set<string> };
+
+/** `simctl` names every simulator twice (name and UDID); the UDID is the device. */
+function draftsOf(machine: string, entries: readonly DeviceInventoryEntry[]): Draft[] {
+  return entries
+    .filter((entry) => entry.key !== 'simulator')
+    .map((entry) => ({
+      id: `${machine}:${entry.identity}`,
+      machine,
+      platform: entry.platform,
+      canonicalId: entry.identity,
+      name: entry.name,
+      state: entry.state,
+      running: RUNNING.has(entry.state),
+      slots: [],
+      aliases: new Set([entry.identity]),
+    }));
+}
+
+function draftFor(drafts: Draft[], device: SlotDevice): Draft {
+  const named = [device.identity?.value, device.avd].filter((value) => value !== undefined);
+  const exact = named
+    .map((value) => drafts.find((draft) => draft.aliases.has(value)))
+    .find((draft) => draft !== undefined);
+  if (exact) return exact;
+  // A simulator named by its title joins that simulator only when the title is unambiguous.
+  const titled = drafts.filter((draft) => draft.platform === 'ios' && named.includes(draft.name));
+  if (titled.length === 1) return titled[0]!;
+  const canonicalId = named[0] ?? device.physicalId;
+  const draft: Draft = {
+    id: `${device.machine}:${canonicalId}`,
+    machine: device.machine,
+    platform: device.platform,
+    canonicalId,
+    name: canonicalId,
+    // No tool lists it: unplugged, or configured with a name the machine does not have.
+    state: null,
+    running: false,
+    slots: [],
+    aliases: new Set(),
+  };
+  drafts.push(draft);
+  return draft;
+}
+
+/** An AVD that runs as a configured serial is that device, not a second one. */
+function mergeAvd(drafts: Draft[], draft: Draft, device: SlotDevice): void {
+  for (const alias of [device.identity?.value, device.avd]) if (alias) draft.aliases.add(alias);
+  if (!device.avd || draft.canonicalId === device.avd) return;
+  const twin = drafts.findIndex((other) => other !== draft && other.canonicalId === device.avd);
+  if (twin < 0) return;
+  draft.slots.push(...drafts[twin]!.slots);
+  if (draft.state === null) draft.state = drafts[twin]!.state;
+  drafts.splice(twin, 1);
+}
+
+export function buildFleetDevices(
+  machine: string,
+  entries: readonly DeviceInventoryEntry[],
+  configured: readonly SlotDevice[],
+): Array<{ device: FleetDevice; physicalIds: Set<string> }> {
+  const drafts = draftsOf(machine, entries);
+  const physicalIds = new Map<Draft, Set<string>>();
+  for (const slotDevice of configured) {
+    const draft = draftFor(drafts, slotDevice);
+    mergeAvd(drafts, draft, slotDevice);
+    draft.slots.push({ slotId: slotDevice.slotId, resourceId: slotDevice.resourceId });
+    physicalIds.set(draft, (physicalIds.get(draft) ?? new Set()).add(slotDevice.physicalId));
+    if (slotDevice.shared) {
+      const { sharedId, physicalId, dedicated } = slotDevice.shared;
+      draft.shared = { sharedId, physicalId, dedicated: dedicated === true };
+    }
+  }
+  return drafts
+    .map((draft) => {
+      const { aliases: _aliases, ...device } = draft;
+      return { device, physicalIds: physicalIds.get(draft) ?? new Set<string>() };
+    })
+    .sort(
+      (a, b) =>
+        a.device.platform.localeCompare(b.device.platform) ||
+        a.device.name.localeCompare(b.device.name) ||
+        a.device.id.localeCompare(b.device.id),
+    );
+}
+
+export interface LeaseViewer {
+  /** Whether this caller may read who holds the window. */
+  owns(window: RuntimeCapabilityWindow): boolean;
+  runLabel(runId: string): string | undefined;
+}
+
+/** The window, queue and quarantine of one shared device, as this caller may read them. */
+export function sharedLeaseView(
+  snapshot: RuntimeCapabilityStoreSnapshot,
+  physicalId: string,
+  viewer: LeaseViewer,
+): FleetDeviceLease | undefined {
+  const handoff = latestHandoff(snapshot, physicalId);
+  const quarantined = handoff?.state === 'quarantined';
+  const windows = (snapshot.windows ?? []).filter((window) => window.physicalId === physicalId);
+  const window = quarantined
+    ? windows.find((candidate) => [handoff.toWindowId, handoff.fromWindowId].includes(candidate.id))
+    : windows.find((candidate) => !['closed', 'quarantined'].includes(candidate.state));
+  const waiters = snapshot.leases.filter(
+    (lease) => scopedWaitOf(lease)?.claimId === physicalId,
+  ).length;
+  if (!window && !quarantined) return undefined;
+  const mine = window ? viewer.owns(window) : false;
+  const runId = window?.owner.runId ?? '';
+  return {
+    state: quarantined || !window || window.state === 'closed' ? 'quarantined' : window.state,
+    since: (quarantined ? handoff.quarantine?.at : window?.openedAt) ?? handoff?.updatedAt ?? '',
+    holder:
+      window && mine
+        ? {
+            label: viewer.runLabel(runId) ?? `run:${runId.slice(0, 8)}`,
+            runId,
+            slotId: window.slotId,
+          }
+        : { redacted: true, label: 'another principal' },
+    waiters,
+    ...(quarantined
+      ? {
+          quarantineReason: mine
+            ? (handoff.quarantine?.reason ?? 'its cleanup did not finish')
+            : 'its cleanup after another principal did not finish',
+        }
+      : {}),
+  };
+}

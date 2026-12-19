@@ -1,11 +1,12 @@
 // screen-rpc.ts — gateway → node screen RPCs: screen.subscribe (idempotent per consumer),
-// screen.unsubscribe and screen.requestIdr. Params are validated here.
+// screen.unsubscribe, screen.requestIdr and screen.thumbnail. Params are validated here.
 
 import { isScreenStreamTier } from '@farmslot/protocol';
 
 import {
   requestCaptureIdr,
   type ScreenCaptureConfig,
+  screenshotForSlot,
   startCapture,
   stopCapture,
   type StreamTransport,
@@ -83,5 +84,6 @@ export async function handleScreenRpc(
       ...optional('captureGen', captureGen),
     });
   }
+  if (method === 'screen.thumbnail') return screenshotForSlot(params);
   throw new Error(`Unknown screen method: ${method}`);
 }

@@ -7,7 +7,13 @@ import {
   type SharedDeviceCatalogBinding,
   type SharedDeviceHookContext,
 } from './registry-hooks.js';
-import { closeWindow, latestHandoff, quarantineHandoff, windowById } from './windows.js';
+import {
+  advanceWindowEpoch,
+  closeWindow,
+  latestHandoff,
+  quarantineHandoff,
+  windowById,
+} from './windows.js';
 
 /**
  * ADR-080 B5.2 restart rules (Lean V1). Resume only a provable, idempotent
@@ -43,12 +49,24 @@ function reconcileIncoming(
   );
 }
 
+/** ADR-081 §4.4: no control session survives its gateway, so no durable override may either. */
+function endInterruptedControl(snapshot: RuntimeCapabilityStoreSnapshot, now: string): void {
+  for (const window of snapshot.windows ?? []) {
+    if (!window.controlOverride) continue;
+    delete window.controlOverride;
+    advanceWindowEpoch(snapshot, window, now);
+  }
+}
+
 export async function recoverSharedDevices(
   ctx: SharedDeviceHookContext,
   snapshot: RuntimeCapabilityStoreSnapshot,
   bindingForSlot: (slotId: string) => Promise<SharedDeviceCatalogBinding | undefined>,
+  /** False when only some slots reconnected: this gateway's control sessions are still live. */
+  afterRestart = true,
 ): Promise<string[]> {
   const now = ctx.timestamp();
+  if (afterRestart) endInterruptedControl(snapshot, now);
   const physicalIds = new Set((snapshot.handoffs ?? []).map((handoff) => handoff.physicalId));
   for (const window of snapshot.windows ?? []) physicalIds.add(window.physicalId);
   const drain: string[] = [];

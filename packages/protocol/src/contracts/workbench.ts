@@ -333,6 +333,7 @@ export const WORKBENCH_INSPECTOR_PANES = [
   'children',
   'plan',
   'resources',
+  'device',
   'diff-prs',
 ] as const;
 export type WorkbenchInspectorPane = (typeof WORKBENCH_INSPECTOR_PANES)[number];

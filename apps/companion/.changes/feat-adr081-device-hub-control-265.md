@@ -1,0 +1,2 @@
+- Devices (Advanced → Devices) lists every host's simulators, emulators and phones with their state, lease, waiters and quarantine reason, and can retry cleaning a quarantined device.
+- Open a device to watch it live, take control, tap and drag on it, and use its tools. If the phone cannot play live video, it shows one snapshot a second and says why.

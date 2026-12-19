@@ -142,6 +142,17 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `decision.advice.analyze` | rpc-only      |                             |     | Admitted pending-decision assessment via farmslot rpc decision.advice.analyze.        |
 | `decision.resolve`        | typed-command | `farmslot decision resolve` |     |                                                                                       |
 
+## device.\*
+
+| Method                    | Surface  | CLI command | TUI | Note                                   |
+| ------------------------- | -------- | ----------- | --- | -------------------------------------- |
+| `device.inventory.fleet`  | rpc-only |             |     | Devices hub and Companion.             |
+| `device.control.takeOver` | na       |             |     | UI only: ends with its own socket.     |
+| `device.control.release`  | na       |             |     | UI only: the socket that holds it.     |
+| `device.input`            | na       |             |     | UI only: needs a held control session. |
+| `device.tools.ui`         | na       |             |     | UI only: needs a held control session. |
+| `device.tools.host`       | na       |             |     | UI only: needs a held control session. |
+
 ## diagnostics.\*
 
 | Method                               | Surface  | CLI command | TUI | Note                                                                                           |
@@ -566,17 +577,18 @@ CI fails when a registry method is missing from the matrix or this file is stale
 
 ## runtime.\*
 
-| Method                        | Surface       | CLI command                              | TUI | Note                                                                                                                                                       |
-| ----------------------------- | ------------- | ---------------------------------------- | --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `runtime.capability.list`     | rpc-only      |                                          |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted.                                                             |
-| `runtime.capability.acquire`  | typed-command | `farmslot resource capability acquire`   |     |                                                                                                                                                            |
-| `runtime.capability.release`  | typed-command | `farmslot resource capability release`   |     | Also used by the Command Center runtime-capabilities panel.                                                                                                |
-| `runtime.capability.status`   | rpc-only      |                                          |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. Also used by the Command Center runtime-capabilities panel. |
-| `runtime.capability.claims`   | rpc-only      |                                          |     | Capability claims/waiters.                                                                                                                                 |
-| `runtime.capability.stopWarm` | typed-command | `farmslot resource capability stop-warm` |     | Also used by the Command Center Slot View to stop a warm provider.                                                                                         |
-| `runtime.posture.status`      | typed-command | `farmslot resource posture status`       |     |                                                                                                                                                            |
-| `runtime.posture.preview`     | typed-command | `farmslot resource posture preview`      |     |                                                                                                                                                            |
-| `runtime.posture.apply`       | typed-command | `farmslot resource posture apply`        |     |                                                                                                                                                            |
+| Method                          | Surface       | CLI command                              | TUI | Note                                                                                                                                                       |
+| ------------------------------- | ------------- | ---------------------------------------- | --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `runtime.capability.list`       | rpc-only      |                                          |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted.                                                             |
+| `runtime.capability.acquire`    | typed-command | `farmslot resource capability acquire`   |     |                                                                                                                                                            |
+| `runtime.capability.release`    | typed-command | `farmslot resource capability release`   |     | Also used by the Command Center runtime-capabilities panel.                                                                                                |
+| `runtime.capability.status`     | rpc-only      |                                          |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. Also used by the Command Center runtime-capabilities panel. |
+| `runtime.capability.claims`     | rpc-only      |                                          |     | Capability claims/waiters.                                                                                                                                 |
+| `runtime.capability.stopWarm`   | typed-command | `farmslot resource capability stop-warm` |     | Also used by the Command Center Slot View to stop a warm provider.                                                                                         |
+| `runtime.capability.retryClean` | rpc-only      |                                          |     | Admin: Devices hub clean.                                                                                                                                  |
+| `runtime.posture.status`        | typed-command | `farmslot resource posture status`       |     |                                                                                                                                                            |
+| `runtime.posture.preview`       | typed-command | `farmslot resource posture preview`      |     |                                                                                                                                                            |
+| `runtime.posture.apply`         | typed-command | `farmslot resource posture apply`        |     |                                                                                                                                                            |
 
 ## screen.\*
 

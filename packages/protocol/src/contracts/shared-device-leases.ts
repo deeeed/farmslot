@@ -6,6 +6,7 @@
  * borrowed one validation window at a time, and every foreign handoff runs a
  * host-verified isolation policy before the next borrower may launch.
  */
+import type { DeviceControlOverride } from './device-control.js';
 import type { RuntimeCapabilityLeaseOwner } from './runtime-capabilities.js';
 
 /** Device classes Lean V1 can isolate with a trusted host adapter. */
@@ -38,6 +39,8 @@ export interface SlotSharedDevice {
   physicalId: string;
   identity: Partial<Record<SharedDeviceIdentityKey, string>>;
   isolation: string;
+  /** `meta.dedicated` from the pool; interactive control refuses anything but `true`. */
+  dedicated?: boolean;
 }
 
 /** The physical claim identity. Aliases never arbitrate; the device does. */
@@ -177,6 +180,8 @@ export interface RuntimeCapabilityWindow {
   handoffEpoch: number;
   /** Borrower Metro port the incoming `endpoint-bound` check expects. */
   metroPort?: number;
+  /** A person holds this device (ADR-081 §4.4). Never carried across a gateway restart. */
+  controlOverride?: DeviceControlOverride;
   openedAt: string;
   updatedAt: string;
   closedAt?: string;
