@@ -31,6 +31,8 @@ farmslot graph add-edge <graphId> --from wn_a --to wn_b --condition merged \
 farmslot graph activate <graphId>
 ```
 
+Steps that have not started can still be added, moved or removed while the plan is active or paused; running steps are refused. To repeat an archived or settled plan, copy it into a new draft with `farmslot graph clone <graphId>`.
+
 The `published` edge records A as B's stack base. A node has one stack base, and both
 nodes must belong to the same project.
 

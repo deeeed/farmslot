@@ -32,6 +32,7 @@ import {
   type WorkGraphProposeStackSplitParams,
   type WorkGraphProposeStackSplitResult,
   type WorkGraphRemoveEdgeParams,
+  type WorkGraphRemoveNodeParams,
   type WorkGraphReorderLaneParams,
   type WorkGraphReorderLaneResult,
   type WorkGraphRetryParams,
@@ -52,9 +53,7 @@ import {
   removeQueueItemInternal,
 } from '../backlog/dispatch-queue.js';
 import {
-  assertBacklogItemAttachedToWorkNode,
   attachBacklogItemToWorkNode,
-  detachBacklogItemFromWorkNode,
   enqueueBacklogItem,
   getBacklogItemSnapshot,
   markBacklogItemNeedsAttention,
@@ -97,6 +96,7 @@ import {
 } from './graph-validation.js';
 import {
   removeWorkGraphEdgeInteractive,
+  shouldReconcileAfterEdgeMutation,
   upsertWorkGraphEdgeInteractive,
   type WorkGraphRecord,
 } from './interactive-edges.js';
@@ -105,11 +105,15 @@ import {
   reorderWorkGraphLaneInteractive,
 } from './interactive-lanes-batch.js';
 import {
+  assertAcceptsNewSteps,
+  initialNodeStatus,
+  removeWorkGraphNodeInteractive,
+} from './interactive-nodes.js';
+import {
   isBacklogNode,
   isReferenceNode,
   isSessionNode,
   patchSessionNode,
-  referenceStatusToNodeStatus,
   sessionNodeOutcome,
   syncReferenceNode,
   syncSessionNode,
@@ -494,11 +498,10 @@ export async function addWorkGraphNode(
   params: WorkGraphAddNodeParams,
   originator?: WorkOriginator,
 ): Promise<{ graph: WorkGraphProjection }> {
-  return withMutation(async () => {
+  const added = await withMutation(async () => {
     const snapshot = requireGraph(params.graphId);
     if (params.kind === 'session') return addWorkGraphSessionNode(snapshot, params, originator);
-    if (snapshot.graph.status !== 'planning')
-      throw new Error('workGraph.addNode requires planning status');
+    assertAcceptsNewSteps(snapshot, 'workGraph.addNode');
     const kind = params.kind ?? (params.reference ? 'reference' : 'backlog');
     if (kind === 'reference') {
       if (params.backlogItemId) throw new Error('Reference work nodes cannot set backlogItemId');
@@ -549,7 +552,7 @@ export async function addWorkGraphNode(
       ...(normalizeRunTags(params.tags ?? backlogItem?.tags).length
         ? { tags: normalizeRunTags(params.tags ?? backlogItem?.tags) }
         : {}),
-      status: 'planned',
+      status: initialNodeStatus(snapshot, params.reference?.status),
       waitingOn: [],
       ...(params.onFailure ? { onFailure: params.onFailure } : {}),
       updatedAt: now,
@@ -571,6 +574,10 @@ export async function addWorkGraphNode(
     emit(snapshot);
     return { graph: project(snapshot) };
   });
+  if (params.kind === 'session' || !shouldReconcileAfterEdgeMutation(added.graph.graph.status))
+    return added;
+  await schedulerTick({ graphId: params.graphId });
+  return { graph: project(requireGraph(params.graphId)) };
 }
 
 export async function addWorkGraphEdge(
@@ -621,6 +628,7 @@ function storeRuntime(): WorkGraphOwnerRuntime {
   return {
     allGraphs: () => [...graphs.values()],
     findGraph: (graphId) => graphs.get(graphId),
+    insertGraphRecord: (snapshot) => void graphs.set(snapshot.graph.id, snapshot),
     removeGraphRecord,
     withMutation,
     requireGraph,
@@ -631,7 +639,6 @@ function storeRuntime(): WorkGraphOwnerRuntime {
     emit,
     project,
     schedulerTick: (params) => schedulerTick(params),
-    referenceStatusToNodeStatus,
   };
 }
 registerWorkGraphRuntime(storeRuntime);
@@ -690,68 +697,11 @@ export function addWorkGraphNodesBatch(
   return addWorkGraphNodesBatchInteractive(storeRuntime(), params, originator);
 }
 
-export async function removeWorkGraphNode(
-  params: {
-    graphId: string;
-    nodeId: string;
-  },
+export function removeWorkGraphNode(
+  params: WorkGraphRemoveNodeParams,
   originator?: WorkOriginator,
 ): Promise<{ graph: WorkGraphProjection }> {
-  return withMutation(async () => {
-    const snapshot = requireGraph(params.graphId);
-    if (snapshot.graph.status !== 'planning') {
-      throw new Error('workGraph.removeNode requires planning status');
-    }
-    const nodeIndex = snapshot.nodes.findIndex((node) => node.id === params.nodeId);
-    if (nodeIndex < 0) throw new Error(`Work node not found: ${params.nodeId}`);
-    const node = snapshot.nodes[nodeIndex]!;
-    if (
-      snapshot.graph.retryHistory?.length &&
-      (node.currentRootRunId ||
-        node.currentFamilyId ||
-        node.latestRunId ||
-        snapshot.ledger.some((entry) => entry.nodeId === node.id) ||
-        getQueueSnapshot().some(
-          (entry) => entry.workGraphId === params.graphId && entry.workNodeId === node.id,
-        ) ||
-        (node.backlogItemId && getBacklogItemSnapshot(node.backlogItemId)?.runId))
-    )
-      throw new Error('Cannot remove a retried graph node with retained execution facts');
-    if (node.backlogItemId) {
-      assertBacklogItemAttachedToWorkNode({
-        itemId: node.backlogItemId,
-        graphId: snapshot.graph.id,
-        nodeId: node.id,
-      });
-    }
-    const previousNodes = snapshot.nodes;
-    const previousEdges = snapshot.edges;
-    snapshot.nodes = snapshot.nodes.filter((candidate) => candidate.id !== params.nodeId);
-    snapshot.edges = snapshot.edges.filter(
-      (edge) => edge.fromNodeId !== params.nodeId && edge.toNodeId !== params.nodeId,
-    );
-    snapshot.graph.updatedAt = new Date().toISOString();
-    try {
-      if (node.backlogItemId) {
-        await detachBacklogItemFromWorkNode(
-          {
-            itemId: node.backlogItemId,
-            graphId: snapshot.graph.id,
-            nodeId: node.id,
-          },
-          originator,
-        );
-      }
-      restampWorkGraph(snapshot, originator);
-      await persistNow(snapshot);
-    } catch (err) {
-      snapshot.nodes = previousNodes;
-      snapshot.edges = previousEdges;
-      throw err;
-    }
-    emit(snapshot);
-    return { graph: project(snapshot) };
-  });
+  return removeWorkGraphNodeInteractive(storeRuntime(), params, originator);
 }
 
 export async function updateWorkGraphNode(

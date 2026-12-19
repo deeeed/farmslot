@@ -490,6 +490,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `workGraph.card.remove`                 | workGraph        | bounded-write | —                                  | —                                  | WorkGraph Card Remove gateway method.                 |
 | `workGraph.card.transition`             | workGraph        | bounded-write | —                                  | —                                  | WorkGraph Card Transition gateway method.             |
 | `workGraph.card.upsert`                 | workGraph        | bounded-write | —                                  | —                                  | WorkGraph Card Upsert gateway method.                 |
+| `workGraph.clone`                       | workGraph        | bounded-write | —                                  | —                                  | WorkGraph Clone gateway method.                       |
 | `workGraph.create`                      | workGraph        | bounded-write | —                                  | —                                  | WorkGraph Create gateway method.                      |
 | `workGraph.delete`                      | workGraph        | high-impact   | —                                  | —                                  | WorkGraph Delete gateway method.                      |
 | `workGraph.gateResolve`                 | workGraph        | bounded-write | —                                  | —                                  | WorkGraph GateResolve gateway method.                 |

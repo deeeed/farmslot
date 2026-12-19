@@ -2,11 +2,13 @@ import { html, nothing, type ReactiveController, type ReactiveControllerHost } f
 
 import type {
   WorkGraphArchiveResult,
+  WorkGraphCloneResult,
   WorkGraphDeleteResult,
   WorkGraphDismissRun,
   WorkGraphProjection,
 } from '@farmslot/protocol';
 import {
+  CLONEABLE_WORK_GRAPH_STATUSES,
   Methods,
   workGraphDeleteConfirmText,
   workGraphExecutingRunCount,
@@ -19,7 +21,7 @@ export type WorkGraphDismissAction = 'archive' | 'delete';
 
 interface DismissFailure {
   graphId: string;
-  action: WorkGraphDismissAction;
+  action: WorkGraphDismissAction | 'clone';
   message: string;
   /** False when the failed call already used `force`; no second Force is offered. */
   canForce: boolean;
@@ -39,6 +41,14 @@ export function workGraphDismissNotice(
     ? `; cancelled ${result.cancelledQueueItems} queued dispatch(es)`
     : '';
   return `${verb} "${title}"${queue}.`;
+}
+
+/** Notice for a finished clone; steps the gateway skipped or changed are named. */
+export function workGraphCloneNotice(result: WorkGraphCloneResult): string {
+  const { graph, nodes } = result.graph;
+  const base = `Cloned into draft "${graph.title}" with ${nodes.length} step(s).`;
+  const changes = result.notices.map((entry) => `${entry.title}: ${entry.kind} (${entry.detail})`);
+  return changes.length ? `${base} Check ${changes.join('; ')}.` : base;
 }
 
 /** Summary notice for "Clear stale/settled"; refusals are listed, never retried with force. */
@@ -62,11 +72,33 @@ export class WorkGraphDismissController implements ReactiveController {
     private readonly host: ReactiveControllerHost,
     private readonly client: WorkGraphRpcClient,
     private readonly onDismissed: (graphId: string) => void,
+    private readonly onCloned?: (graph: WorkGraphProjection) => Promise<void> | void,
   ) {
     host.addController(this);
   }
 
   hostConnected(): void {}
+
+  /** Copies an archived or settled plan into a new draft and hands it to the panel. */
+  async clone(graph: WorkGraphProjection): Promise<void> {
+    const graphId = graph.graph.id;
+    this.busyKey = `clone:${graphId}`;
+    this.failure = undefined;
+    this.notice = '';
+    this.host.requestUpdate();
+    try {
+      const result = await this.client.request<WorkGraphCloneResult>(Methods.WORK_GRAPH_CLONE, {
+        graphId,
+      });
+      this.notice = workGraphCloneNotice(result);
+      await this.onCloned?.(result.graph);
+    } catch (error) {
+      this.failure = { graphId, action: 'clone', message: errorMessage(error), canForce: false };
+    } finally {
+      this.busyKey = '';
+      this.host.requestUpdate();
+    }
+  }
 
   private async call(
     graph: WorkGraphProjection,
@@ -135,6 +167,33 @@ export class WorkGraphDismissController implements ReactiveController {
   }
 }
 
+/** One-click Clone for archived and settled plans; live plans are edited in place. */
+export function renderWorkGraphCloneButton(
+  ctrl: WorkGraphDismissController,
+  graph: WorkGraphProjection,
+  placement: 'overview' | 'header' | 'inventory',
+) {
+  const { id, status, title } = graph.graph;
+  if (!CLONEABLE_WORK_GRAPH_STATUSES.has(status)) return nothing;
+  return html`<button
+    type="button"
+    class="canvas-inventory-toggle accent"
+    data-testid=${placement === 'header'
+      ? 'work-graph-header-clone'
+      : `work-graph-${placement}-clone-${id}`}
+    title="Copy this plan into a new draft you can edit; the original stays as it is"
+    aria-label=${`Clone ${title}`}
+    ?disabled=${Boolean(ctrl.busyKey)}
+    @keydown=${(event: Event) => event.stopPropagation()}
+    @click=${(event: Event) => {
+      event.stopPropagation();
+      void ctrl.clone(graph);
+    }}
+  >
+    ${ctrl.busyKey === `clone:${id}` ? 'Cloning...' : 'Clone'}
+  </button>`;
+}
+
 /** Dismiss/Delete buttons plus the inline delete confirmation for one plan. */
 export function renderWorkGraphDismissButtons(
   ctrl: WorkGraphDismissController,
@@ -149,16 +208,19 @@ export function renderWorkGraphDismissButtons(
       ? `work-graph-overview-${action}-${id}`
       : `work-graph-header-${action}`;
   const executing = workGraphExecutingRunCount(id, runs);
-  return html`<button
-      type="button"
-      class="canvas-inventory-toggle"
-      data-testid=${testId('dismiss')}
-      title="Archive this plan; it stays reachable from the inventory list"
-      ?disabled=${busy}
-      @click=${() => void ctrl.dismiss(graph, 'archive')}
-    >
-      ${ctrl.busyKey === `archive:${id}` ? 'Dismissing...' : 'Dismiss'}
-    </button>
+  return html`${renderWorkGraphCloneButton(ctrl, graph, placement)}
+    ${graph.graph.status === 'archived'
+      ? nothing
+      : html`<button
+          type="button"
+          class="canvas-inventory-toggle"
+          data-testid=${testId('dismiss')}
+          title="Archive this plan; it stays reachable from All plans"
+          ?disabled=${busy}
+          @click=${() => void ctrl.dismiss(graph, 'archive')}
+        >
+          ${ctrl.busyKey === `archive:${id}` ? 'Dismissing...' : 'Dismiss'}
+        </button>`}
     <button
       type="button"
       class="canvas-inventory-toggle"
@@ -188,22 +250,23 @@ export function renderWorkGraphDismissButtons(
     ${renderDismissFailure(ctrl, graph)}`;
 }
 
-function renderDismissFailure(ctrl: WorkGraphDismissController, graph: WorkGraphProjection) {
+export function renderDismissFailure(ctrl: WorkGraphDismissController, graph: WorkGraphProjection) {
   const failure = ctrl.failure;
   if (!failure || failure.graphId !== graph.graph.id) return nothing;
+  const { action } = failure;
   return html`<div class="config-error" data-testid="work-graph-dismiss-error">
     <span>${failure.message}</span>
-    ${failure.canForce
+    ${failure.canForce && action !== 'clone'
       ? html`<button
           type="button"
           class="canvas-inventory-toggle"
-          data-testid=${failure.action === 'delete'
+          data-testid=${action === 'delete'
             ? 'work-graph-delete-force'
             : 'work-graph-archive-force'}
           ?disabled=${Boolean(ctrl.busyKey)}
-          @click=${() => void ctrl.dismiss(graph, failure.action, true)}
+          @click=${() => void ctrl.dismiss(graph, action, true)}
         >
-          Force ${failure.action === 'delete' ? 'delete' : 'dismiss'}
+          Force ${action === 'delete' ? 'delete' : 'dismiss'}
         </button>`
       : nothing}
   </div>`;

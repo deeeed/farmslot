@@ -179,7 +179,7 @@ export interface ExecutionPlanTabOption {
 }
 
 export const EXECUTION_PLAN_TABS: readonly ExecutionPlanTabOption[] = [
-  { id: 'graph', label: 'Graph' },
+  { id: 'graph', label: 'Board' },
   { id: 'queue', label: 'Queue' },
   { id: 'ideas', label: 'Ideas' },
 ];

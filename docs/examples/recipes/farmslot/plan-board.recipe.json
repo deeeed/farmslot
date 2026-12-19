@@ -1,0 +1,21 @@
+{
+  "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
+  "title": "Plan board onboarding, live editing and cloning",
+  "description": "Real browser input against an isolated gateway proves the empty-board guide, the Co-Pilot request, blank plans, drag and drop, edits beside a running step, and cloning an archived plan at desktop and phone widths. No model work starts.",
+  "workflow": {
+    "entry": "plan-board",
+    "nodes": {
+      "plan-board": {
+        "action": "command",
+        "cmd": "node --import tsx scripts/e2e-plan-board.mts",
+        "timeout_ms": 240000,
+        "intent": "Plan board edits persist through the gateway without touching running work.",
+        "next": "done"
+      },
+      "done": {
+        "action": "end",
+        "status": "pass"
+      }
+    }
+  }
+}

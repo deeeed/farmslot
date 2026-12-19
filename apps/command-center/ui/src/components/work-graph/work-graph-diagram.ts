@@ -218,8 +218,7 @@ export function renderWorkGraphDiagram(options: {
         <div>
           <div class="diagram-title">Dependency map</div>
           <div class="small">
-            Left-to-right columns show start dependencies; click any node or edge badge to add,
-            toggle, or remove dependencies.
+            Steps run left to right. Click a step or link badge to add, change or remove links.
           </div>
         </div>
         ${renderWorkGraphLegend()}

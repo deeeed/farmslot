@@ -2,6 +2,7 @@
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   buildLivePlanSections,
@@ -121,6 +122,7 @@ export function NativeLivePlanSheet({
   onClose: () => void;
 }) {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { farm, graph, sections } = useLivePlanSections(session);
   const [showShipped, setShowShipped] = useState(false);
   const [error, setError] = useState('');
@@ -132,11 +134,11 @@ export function NativeLivePlanSheet({
     );
   };
   return (
-    <Modal transparent visible animationType="fade" onRequestClose={onClose}>
+    <Modal transparent visible statusBarTranslucent animationType="fade" onRequestClose={onClose}>
       <Pressable style={styles.shade} onPress={onClose}>
         <Pressable
           testID="companion-live-plan-sheet"
-          style={styles.sheet}
+          style={[styles.sheet, { paddingTop: insets.top + spacing.lg }]}
           onPress={() => undefined}
         >
           <View style={nativeStyles.artifactsSheetHeader}>
@@ -233,7 +235,6 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     maxHeight: '80%',
     padding: spacing.lg,
-    paddingTop: spacing.xxxl,
   },
   list: { gap: spacing.md, paddingBottom: spacing.md },
   section: { gap: spacing.xs },

@@ -8,7 +8,7 @@ import {
   unsafeCSS,
 } from 'lit';
 
-import type { WorkGraphProjection } from '@farmslot/protocol';
+import { EDITABLE_WORK_GRAPH_STATUSES, type WorkGraphProjection } from '@farmslot/protocol';
 
 import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
 
@@ -53,8 +53,8 @@ export const workGraphCanvasBarStyles = css`
   }
 
   .canvas-switcher-select {
-    min-width: 220px;
-    max-width: 380px;
+    min-width: min(220px, 100%);
+    max-width: min(380px, 100%);
     flex: 0 1 320px;
     background: ${unsafeCSS(colors.bgInput)};
     color: ${unsafeCSS(colors.textPrimary)};
@@ -177,29 +177,31 @@ export function renderWorkGraphSwitcherBar(options: {
   const ordered = orderWorkGraphsForAutoOpen(options.graphs);
   const isOverview = options.viewMode === 'overview';
   const selectedId = isOverview ? '' : (options.selectedGraph?.graph.id ?? '');
-  const quickDropDisabled = isOverview || !options.selectedGraph;
+  const quickDropDisabled =
+    isOverview ||
+    !options.selectedGraph ||
+    !EDITABLE_WORK_GRAPH_STATUSES.has(options.selectedGraph.graph.status);
   const quickDropExpanded = !quickDropDisabled && options.quickDropOpen;
   return html`
     <div class="canvas-switcher-bar" data-testid="work-graph-switcher-bar">
       <div class="canvas-switcher-left">
-        <span class="canvas-switcher-label">Plan canvas</span>
+        <span class="canvas-switcher-label">Board</span>
         <select
           class="canvas-switcher-select"
-          aria-label="Switch active work graph"
+          aria-label="Switch plan"
           data-testid="work-graph-switcher"
-          .value=${selectedId}
           @change=${(event: Event) => {
             const nextId = (event.target as HTMLSelectElement).value;
             if (!nextId) options.onSelectViewMode('overview');
             else options.onSelectGraph(nextId);
           }}
         >
-          <option value="" ?selected=${!selectedId}>All active plans (Overview)</option>
+          <option value="" .selected=${!selectedId}>All active plans (Overview)</option>
           ${ordered.map(
             (candidate) => html`
-              <option value=${candidate.graph.id} ?selected=${candidate.graph.id === selectedId}>
+              <option value=${candidate.graph.id} .selected=${candidate.graph.id === selectedId}>
                 ${candidate.graph.title} (${candidate.graph.status} · ${candidate.nodes.length}
-                nodes)
+                steps)
               </option>
             `,
           )}
@@ -208,7 +210,7 @@ export function renderWorkGraphSwitcherBar(options: {
         <div
           class="canvas-view-toggle"
           role="tablist"
-          aria-label="Work graph canvas mode"
+          aria-label="Board view"
           data-testid="work-graph-view-toggle"
         >
           <button
@@ -229,7 +231,7 @@ export function renderWorkGraphSwitcherBar(options: {
             data-testid="work-graph-view-swimlanes"
             @click=${() => options.onSelectViewMode('swimlanes')}
           >
-            Swimlanes
+            Lanes
           </button>
           <button
             type="button"
@@ -239,7 +241,7 @@ export function renderWorkGraphSwitcherBar(options: {
             data-testid="work-graph-view-dag"
             @click=${() => options.onSelectViewMode('dag')}
           >
-            DAG
+            Map
           </button>
         </div>
       </div>
@@ -251,14 +253,14 @@ export function renderWorkGraphSwitcherBar(options: {
           aria-expanded=${quickDropExpanded ? 'true' : 'false'}
           ?disabled=${quickDropDisabled}
           title=${quickDropDisabled
-            ? 'Focus a plan before using Quick Drop'
-            : `Bulk add tickets to ${options.selectedGraph?.graph.title ?? 'focused plan'}`}
+            ? 'Open a plan before adding steps'
+            : `Add steps to ${options.selectedGraph?.graph.title ?? 'this plan'}`}
           data-testid="work-graph-quick-drop-toggle"
           @click=${() => {
             if (!quickDropDisabled) options.onToggleQuickDrop();
           }}
         >
-          ${quickDropExpanded ? 'Hide Quick Drop' : '+ Quick Drop'}
+          ${quickDropExpanded ? 'Hide Add steps' : '+ Add steps'}
         </button>
         <button
           type="button"
@@ -288,7 +290,7 @@ export function renderWorkGraphInventoryHeader(options: {
             data-testid="work-graph-inventory-toggle"
             @click=${() => options.onReturnToCanvas(options.activeGraphId)}
           >
-            Return to active canvas
+            Back to board
           </button>`
         : nothing}
     </div>
@@ -297,7 +299,7 @@ export function renderWorkGraphInventoryHeader(options: {
 
 export function renderWorkGraphLegend(): TemplateResult {
   return html`
-    <div class="legend" aria-label="Work graph status legend">
+    <div class="legend" aria-label="Step status legend">
       <span class="legend-chip" style=${`color:${colors.statusOk}`}
         ><span class="dot"></span>unlocked</span
       >
