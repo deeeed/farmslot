@@ -12,8 +12,10 @@ import {
 import { runActivityView } from '@farmslot/review-dispatch';
 
 import { colors } from '../../styles/theme-tokens.js';
+import { activeSidebarRuns } from '../app-shell-nav-model.js';
 
 import {
+  activeTabCount,
   countRunListProjections,
   filterRunList,
   hasRunListFilters,
@@ -1106,6 +1108,71 @@ test('partitionFilteredRunList collapses superseded failed prepare attempts and 
     ['pass-retry', 'post-prep-fail', 'prep-fail', 'solo-prep-fail'],
   );
   assert.equal(deepLinkView.collapsedByFamily.size, 0);
+});
+
+test('the Active badge and tab count the cards shown, not collapsed failed prepares', () => {
+  const trial = (index: number, retry: boolean) =>
+    run(`trial-${index}-${retry ? 'r1b' : 'r1'}`, {
+      familyId: 'fam-trials',
+      status: retry ? 'monitoring' : 'failed',
+      summary: `Trial ${index}`,
+      createdAt: `2026-05-14T1${retry ? 1 : 0}:0${index}:00.000Z`,
+      steps: [{ name: 'prepare', status: retry ? 'done' : 'failed' }],
+    });
+  const running = [1, 2, 3].map((index) => trial(index, true));
+  const superseded = [1, 2, 3].map((index) => trial(index, false));
+  const solo = run('solo-prep-fail', {
+    familyId: 'fam-solo',
+    status: 'failed',
+    project: 'project-b',
+    steps: [{ name: 'prepare', status: 'failed' }],
+  });
+  const input = {
+    familyFilter: '',
+    familyRuns: null,
+    tagFilter: '',
+    tagRuns: null,
+    runs: [...running, ...superseded],
+    globalFilters: { projects: [] as string[], machines: [] },
+    slotMachines: new Map<string, string>(),
+    tab: 'active' as const,
+    statusFilter: 'all' as const,
+    flowFilter: '' as const,
+    laneFilter: '' as const,
+    searchQuery: '',
+    sortBy: 'newest' as const,
+  };
+  const badge = (view: typeof input) =>
+    activeSidebarRuns(view.runs, view.globalFilters, [], Number.MAX_SAFE_INTEGER).length;
+
+  assert.equal(filterRunList(input).length, 3);
+  assert.equal(badge(input), 3);
+  assert.equal(activeTabCount(input), 3);
+
+  // A failed prepare that no retry superseded is a card, so it counts; filters apply to both.
+  const withSolo = { ...input, runs: [...input.runs, solo] };
+  assert.deepEqual(
+    [filterRunList(withSolo).length, badge(withSolo), activeTabCount(withSolo)],
+    [4, 4, 4],
+  );
+  const onlySolo = { ...withSolo, globalFilters: { projects: ['project-b'], machines: [] } };
+  assert.deepEqual([badge(onlySolo), activeTabCount(onlySolo)], [1, 1]);
+
+  // Manage mode and a selected superseded run show the collapsed cards, and the tab counts them.
+  const managed = { ...input, manageMode: true };
+  assert.deepEqual([filterRunList(managed).length, activeTabCount(managed)], [6, 6]);
+  const selected = { ...input, selectedRunId: 'trial-1-r1' };
+  assert.deepEqual([filterRunList(selected).length, activeTabCount(selected)], [4, 4]);
+
+  // Search and the failed status still list superseded runs; local filters never move the count.
+  const searched = { ...input, searchQuery: 'trial 2' };
+  assert.deepEqual(
+    filterRunList(searched).map((item) => item.id),
+    ['trial-2-r1b', 'trial-2-r1'],
+  );
+  const failed = { ...input, tab: 'all' as const, statusFilter: 'failed' as const };
+  assert.equal(filterRunList(failed).length, 3);
+  assert.deepEqual([activeTabCount(searched), activeTabCount(failed)], [3, 3]);
 });
 
 test('RUN_INVENTORY_COLUMNS exposes Created sort column alongside Updated and widens Runner / model', async () => {

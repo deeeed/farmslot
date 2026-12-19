@@ -31,7 +31,7 @@ import {
   openTmuxSandbox,
   tmuxSandboxEnvironment,
 } from '../../quality/run-tsx-tests.mjs';
-import { startProofBrowser } from '../lib/command-center-proof-browser.mts';
+import { startProofBrowser, watchPageErrors } from '../lib/command-center-proof-browser.mts';
 import {
   cleanupOnExit,
   connectGateway,
@@ -184,49 +184,6 @@ async function startGateway(token: string): Promise<GatewayConnection> {
   gateway = child;
   reaper.group(child.pid);
   return connectGateway({ url, token, gateway: child, log, budgetMs: 90_000 });
-}
-
-/** Console errors and page exceptions of the Command Center tab, read over its own CDP socket. */
-async function watchPageErrors(uiUrl: string) {
-  const cdpPort = process.env.FARMSLOT_CDP_PORT ?? '9323';
-  const tabs = (await (await fetch(`http://127.0.0.1:${cdpPort}/json`)).json()) as Array<{
-    url: string;
-    type: string;
-    webSocketDebuggerUrl: string;
-  }>;
-  const tab = tabs.find((entry) => entry.type === 'page' && entry.url.startsWith(uiUrl));
-  assert.ok(tab, `a Command Center tab on ${uiUrl}`);
-  const socket = new WebSocket(tab.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    socket.onopen = resolve;
-    socket.onerror = reject;
-  });
-  const errors: string[] = [];
-  socket.onmessage = (event) => {
-    const { method, params = {} } = JSON.parse(String(event.data));
-    if (method === 'Runtime.consoleAPICalled' && params.type === 'error')
-      errors.push(`console: ${JSON.stringify(params.args)}`);
-    if (method === 'Runtime.exceptionThrown')
-      errors.push(`exception: ${JSON.stringify(params.exceptionDetails)}`);
-    if (method === 'Log.entryAdded' && params.entry?.level === 'error')
-      errors.push(`log: ${params.entry.text} ${params.entry.url ?? ''}`);
-  };
-  let id = 0;
-  const send = (method: string, params: object = {}) =>
-    socket.send(JSON.stringify({ id: ++id, method, params }));
-  for (const method of ['Runtime.enable', 'Log.enable', 'Page.enable']) send(method);
-  return {
-    errors,
-    resize: (width: number, height: number) =>
-      send('Emulation.setDeviceMetricsOverride', {
-        width,
-        height,
-        deviceScaleFactor: 1,
-        mobile: width < 500,
-      }),
-    reload: () => send('Page.reload'),
-    close: () => socket.close(),
-  };
 }
 
 const results: Record<string, unknown> = {};

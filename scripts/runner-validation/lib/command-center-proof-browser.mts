@@ -123,3 +123,46 @@ export async function startProofBrowser(options: {
   };
   return { cdp, probe, waitFor, shot, dismissNews, uiUrl: env.FARMSLOT_UI_URL };
 }
+
+/** Console errors and page exceptions of the Command Center tab, read over its own CDP socket. */
+export async function watchPageErrors(uiUrl: string) {
+  const cdpPort = process.env.FARMSLOT_CDP_PORT ?? '9323';
+  const tabs = (await (await fetch(`http://127.0.0.1:${cdpPort}/json`)).json()) as Array<{
+    url: string;
+    type: string;
+    webSocketDebuggerUrl: string;
+  }>;
+  const tab = tabs.find((entry) => entry.type === 'page' && entry.url.startsWith(uiUrl));
+  assert.ok(tab, `a Command Center tab on ${uiUrl}`);
+  const socket = new WebSocket(tab.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    socket.onopen = resolve;
+    socket.onerror = reject;
+  });
+  const errors: string[] = [];
+  socket.onmessage = (event) => {
+    const { method, params = {} } = JSON.parse(String(event.data));
+    if (method === 'Runtime.consoleAPICalled' && params.type === 'error')
+      errors.push(`console: ${JSON.stringify(params.args)}`);
+    if (method === 'Runtime.exceptionThrown')
+      errors.push(`exception: ${JSON.stringify(params.exceptionDetails)}`);
+    if (method === 'Log.entryAdded' && params.entry?.level === 'error')
+      errors.push(`log: ${params.entry.text} ${params.entry.url ?? ''}`);
+  };
+  let id = 0;
+  const send = (method: string, params: object = {}) =>
+    socket.send(JSON.stringify({ id: ++id, method, params }));
+  for (const method of ['Runtime.enable', 'Log.enable', 'Page.enable']) send(method);
+  return {
+    errors,
+    resize: (width: number, height: number) =>
+      send('Emulation.setDeviceMetricsOverride', {
+        width,
+        height,
+        deviceScaleFactor: 1,
+        mobile: width < 500,
+      }),
+    reload: () => send('Page.reload'),
+    close: () => socket.close(),
+  };
+}

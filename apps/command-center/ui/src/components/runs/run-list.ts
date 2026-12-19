@@ -75,6 +75,7 @@ import { resolveRunDispositionBadge } from './run-blocked-model.js';
 import { standaloneRunDetailHash } from './run-detail-url-state.js';
 import { runStatusTooltip } from './run-display-primitives.js';
 import { archiveRunSelection } from './run-list-archive.js';
+import { runListFamilyStyles } from './run-list-family-styles.js';
 import {
   renderRunListFilterBar,
   renderRunListManageBar,
@@ -87,9 +88,10 @@ import {
   type RunInventorySortKey,
 } from './run-list-inventory.js';
 import {
-  activeRunsForGlobalFilters,
+  activeTabCount,
   countRunListProjections,
   type FilteredRunListView,
+  type FilterRunListInput,
   hasRunListFilters,
   isArchivableRun,
   partitionFilteredRunList,
@@ -205,6 +207,7 @@ function sortOptionDirection(sort: SortOption): 'asc' | 'desc' {
 export class RunList extends RunListState {
   static styles = [
     runListStyles,
+    runListFamilyStyles,
     runStatusBadgeStyles,
     flowBadgeStyles,
     evalRunBadgeStyles,
@@ -453,8 +456,8 @@ export class RunList extends RunListState {
     };
   }
 
-  private get filteredRunView(): FilteredRunListView {
-    return partitionFilteredRunList({
+  private get listInput(): FilterRunListInput {
+    return {
       ...this.listFilters,
       familyRuns: this.familyRuns,
       tagRuns: this.tagRuns,
@@ -462,7 +465,11 @@ export class RunList extends RunListState {
       sortBy: this.sortBy,
       manageMode: this.manageMode,
       selectedRunId: this.selectedRunId,
-    });
+    };
+  }
+
+  private get filteredRunView(): FilteredRunListView {
+    return partitionFilteredRunList(this.listInput);
   }
 
   private get filteredRuns(): readonly RunListRow[] {
@@ -677,11 +684,6 @@ export class RunList extends RunListState {
   render() {
     const { visible: filtered, collapsedByFamily } = this.filteredRunView;
     const familyGroups = orderFamilyGroupsByRunList(filtered);
-    const activeCount = activeRunsForGlobalFilters(
-      this.runs,
-      this.globalFilters,
-      this.fleet?.slots ?? [],
-    ).length;
     const showCheckboxes = this.manageMode;
     const selCount = this.selectedIds.size;
     const selectedRuns = [...this.selectedIds]
@@ -704,7 +706,7 @@ export class RunList extends RunListState {
       ${renderRunListToolbar({
         totalCount: counts.total,
         tab: this.tab,
-        activeCount,
+        activeCount: activeTabCount(this.listInput),
         manageMode: this.manageMode,
         actionsReady: this.canAct,
         setTab: (tab) => this.setTab(tab),
@@ -1244,6 +1246,12 @@ export class RunList extends RunListState {
               retrospective
             </a>
             <span>${group.runs.length} run${group.runs.length !== 1 ? 's' : ''}</span>
+            ${renderSupersededPrepareToggle(
+              familyKey,
+              collapsedSupersededRuns.length,
+              supersededExpanded,
+              () => this.toggleSupersededPrepareFamily(familyKey),
+            )}
             ${this.renderFamilyReadinessBadges(group)}
             ${group.activeCount ? html`<span>${group.activeCount} active</span>` : nothing}
             ${group.comparisonCount
@@ -1258,12 +1266,6 @@ export class RunList extends RunListState {
             ${group.latestCreatedAt
               ? html`<span>latest ${elapsed(group.latestCreatedAt)}</span>`
               : nothing}
-            ${renderSupersededPrepareToggle(
-              familyKey,
-              collapsedSupersededRuns.length,
-              supersededExpanded,
-              () => this.toggleSupersededPrepareFamily(familyKey),
-            )}
             ${renderFamilyHeaderActions(group, comparePair, this.manageMode, (id, terminalOnly) =>
               this.selectFamilyRuns(id, terminalOnly),
             )}

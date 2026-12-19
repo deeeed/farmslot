@@ -33,7 +33,6 @@ import type { RunLaneFilter, SortOption, StatusFilter, TabFilter } from './run-l
 import { familyLearningTimeAgo } from './run-time-ago.js';
 import { formatElapsed } from './run-utils.js';
 
-export { activeRunsForGlobalFilters } from './active-runs-filter.js';
 export { isArchivableRun };
 
 export const TERMINAL_STATUSES = new Set<RunStatus>(TERMINAL_RUN_STATUSES);
@@ -313,6 +312,24 @@ export function partitionFilteredRunList(input: FilterRunListInput): FilteredRun
 
 export function filterRunList(input: FilterRunListInput): readonly RunListRow[] {
   return partitionFilteredRunList(input).visible;
+}
+
+/**
+ * The `Active (N)` tab count: the cards that tab shows before its local filters. Manage mode and
+ * a selected superseded run show collapsed cards, so they count there as well.
+ */
+export function activeTabCount(input: FilterRunListInput): number {
+  return filterRunList({
+    ...input,
+    tab: 'active',
+    statusFilter: 'all',
+    flowFilter: '',
+    laneFilter: '',
+    familyFilter: '',
+    tagFilter: '',
+    searchQuery: '',
+    sortBy: 'newest',
+  }).length;
 }
 
 export function shouldShowRunFamilyGroups(
