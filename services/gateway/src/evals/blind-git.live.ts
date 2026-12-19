@@ -379,6 +379,10 @@ for (const linked of [false, true])
     writeFileSync(path.join(source, 'value.txt'), 'reference\n');
     writeFileSync(path.join(source, 'answer.txt'), 'later reference-only file\n');
     const reference = commit(source, 'answer');
+    // Main moves on after the answer lands, and the answer is tagged.
+    writeFileSync(path.join(source, 'later.txt'), 'after the merge\n');
+    const later = commit(source, 'later');
+    git(source, 'tag', 'v-answer', reference);
     git(source, 'remote', 'add', 'origin', path.join(root, 'upstream'));
     git(source, 'update-ref', 'refs/remotes/origin/main', reference);
     const refs = git(source, 'for-each-ref', '--format=%(refname) %(objectname)');
@@ -447,6 +451,14 @@ module['boundary'](json.loads(sys.argv[2]))
     assert.equal(git(repo, 'config', '--local', '--get', 'commit.gpgsign'), 'false');
     assert.equal(git(repo, 'config', '--local', '--get', 'user.email'), 'fixture@example.invalid');
     assert.notEqual(spawnSync('git', ['-C', repo, 'cat-file', '-e', reference], { env }).status, 0);
+    // No ref, tag or commit past the base: git log and git show see the base alone.
+    assert.equal(git(repo, 'rev-list', '--all'), base);
+    assert.equal(git(repo, 'tag'), '');
+    for (const args of [
+      ['show', reference],
+      ['cat-file', '-e', later],
+    ])
+      assert.notEqual(spawnSync('git', ['-C', repo, ...args], { env }).status, 0);
     assert.notEqual(spawnSync('git', ['-C', repo, 'fetch', 'origin'], { env }).status, 0);
     git(repo, 'fsck', '--full', '--no-reflogs');
     assert.equal(command('verify', spec).githubAttempt, undefined);

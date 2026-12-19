@@ -1,5 +1,14 @@
 import type { FlashListRef } from '@shopify/flash-list';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { AppState, type LayoutChangeEvent, type NativeScrollEvent, Platform } from 'react-native';
 
 import {
@@ -7,9 +16,11 @@ import {
   type NativeFollow,
   nativeFollowGrew,
   nativeFollowScrolled,
+  type NativeTimelineEntry,
 } from '@farmslot/protocol/client-cache';
 
 import {
+  entriesAfter,
   NATIVE_DRAG_HOLD_MS,
   NATIVE_FLING_HOLD_MS,
   nativeAwayFromEnd,
@@ -83,32 +94,54 @@ function useReaderScrollHold(onScroll: (event: ScrollEvent) => void, onDragStart
 }
 
 /** Following again on a new conversation; counting the entries a reader away from the end missed. */
-function useFollowState(cardSessionScope: string, entriesLength: number) {
+function useFollowState(cardSessionScope: string, entries: readonly NativeTimelineEntry[]) {
   const [follow, setFollow] = useState(NATIVE_FOLLOW_LATEST);
   const followRef = useRef(follow);
   followRef.current = follow;
-  const entryCount = useRef(entriesLength);
+  const newest = useRef(entries.at(-1)?.key);
   useEffect(() => {
-    entryCount.current = entriesLength;
+    newest.current = entries.at(-1)?.key;
     setFollow(NATIVE_FOLLOW_LATEST);
   }, [cardSessionScope]);
   useEffect(() => {
-    const added = entriesLength - entryCount.current;
-    entryCount.current = entriesLength;
-    setFollow((current) => nativeFollowGrew(current, added));
-  }, [entriesLength]);
+    const added = entriesAfter(entries, newest.current);
+    newest.current = entries.at(-1)?.key;
+    if (added) setFollow((current) => nativeFollowGrew(current, added));
+  }, [entries]);
   return { follow, setFollow, followRef };
+}
+
+/** Taking over from a scroll to the end, leaving the end on purpose, and how near the reader is to the oldest loaded row. */
+function useReaderPlace(
+  viewport: RefObject<{ offset: number; height: number }>,
+  autoScrolling: RefObject<boolean>,
+  setFollow: Dispatch<SetStateAction<NativeFollow>>,
+) {
+  const onDragStart = useCallback(() => {
+    autoScrolling.current = false;
+  }, [autoScrolling]);
+  /** The reader went somewhere else on purpose; new output no longer moves the list. */
+  const leaveEnd = useCallback(() => {
+    autoScrolling.current = false;
+    setFollow((current) => ({ ...current, following: false }));
+  }, [autoScrolling, setFollow]);
+  const isNearTop = useCallback(
+    (screens: number) =>
+      viewport.current.height > 0 && viewport.current.offset < viewport.current.height * screens,
+    [viewport],
+  );
+  return { onDragStart, leaveEnd, isNearTop };
 }
 
 /** FlashList follow/auto-scroll tracking: new output keeps a reader at the end in view. */
 export function useTranscriptFollowScroll(params: {
   cardSessionScope: string;
-  entriesLength: number;
+  entries: readonly NativeTimelineEntry[];
   reportFollow: (state: NativeFollow & { distanceFromEnd: number }) => void;
 }) {
-  const { cardSessionScope, entriesLength } = params;
+  const { cardSessionScope, entries } = params;
   const listRef = useRef<FlashListRef<NativeTranscriptItem>>(null);
-  const { follow, setFollow, followRef } = useFollowState(cardSessionScope, entriesLength);
+  const { follow, setFollow, followRef } = useFollowState(cardSessionScope, entries);
   const viewport = useRef({ offset: 0, height: 0, content: 0 });
   const layoutHeight = useRef(0);
   const disclosedRef = useRef(false);
@@ -158,9 +191,7 @@ export function useTranscriptFollowScroll(params: {
     },
     [distanceFromEnd, reportFollow],
   );
-  const onDragStart = useCallback(() => {
-    autoScrolling.current = false;
-  }, []);
+  const { onDragStart, leaveEnd, isNearTop } = useReaderPlace(viewport, autoScrolling, setFollow);
   const { gestures, onReaderScroll, holding, release } = useReaderScrollHold(onScroll, onDragStart);
   const pins = useCallback(
     (disclosed: boolean) =>
@@ -214,6 +245,8 @@ export function useTranscriptFollowScroll(params: {
     disclosedRef,
     disclose,
     handleJumpToLatest,
+    leaveEnd,
+    isNearTop,
     onLayout,
     onScroll: onReaderScroll,
     scrollGestures: gestures,

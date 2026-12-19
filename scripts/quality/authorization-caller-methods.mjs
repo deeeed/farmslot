@@ -29,6 +29,7 @@ export const nativeOwnerMethods = new Set([
   ...['list', 'read', 'changes', 'diff', 'resolve'].map((op) => `native.session.workspace.${op}`),
   ...['turn.diff', 'subagent.read', 'links.update', 'search'].map((op) => `native.session.${op}`),
   ...['list', 'create', 'cancel'].map((op) => `native.session.watch.${op}`),
+  ...['get', 'update'].map((op) => `native.session.outline.${op}`),
 ]);
 
 // Every signed-in person or service may call these; their routes act only on the caller itself.

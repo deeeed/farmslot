@@ -10,6 +10,9 @@ import {
   type SessionTransportSettings,
   type SettingKey,
 } from '@farmslot/protocol';
+import { ChapterModelChoice } from '@farmslot/review-dispatch';
+
+import '../shared/review-dispatch-picker.js';
 
 import { gateway } from '../../gateway-client.js';
 import { colors, fonts, radii } from '../../styles/theme-tokens.js';
@@ -56,6 +59,7 @@ export class DispatchPreferencesSection extends LitElement {
   @state() private _preferences = DEFAULT_OPERATOR_UI_PREFERENCES;
   @state() private _preferenceError = '';
   private _stopPreferences?: () => void;
+  private readonly _chapterModel = new ChapterModelChoice();
   private readonly _transportSettings = new ResourceQueryController<SessionTransportSettings>(
     this,
     undefined,
@@ -77,6 +81,7 @@ export class DispatchPreferencesSection extends LitElement {
 
   private readonly _syncPreferences = (): void => {
     this._preferences = readOperatorPrefs();
+    this._chapterModel.show(this._preferences['chat.chapters.model'] || null, null);
     this._preferenceError = operatorPrefsSyncError();
   };
 
@@ -113,11 +118,17 @@ export class DispatchPreferencesSection extends LitElement {
     }
   }
 
+  private readonly _saveChapterModel = (event: Event): void => {
+    event.stopPropagation();
+    if (this._chapterModel.error) this.requestUpdate();
+    else void this._save({ 'chat.chapters.model': this._chapterModel.model ?? '' });
+  };
+
   private _renderPreferenceError() {
-    return this._preferenceError
-      ? html`<div role="alert" data-testid="cc-settings-preference-error">
-          ${this._preferenceError}
-        </div>`
+    // Read from the choice: every gateway notice re-reads the preferences and their error.
+    const error = this._chapterModel.error || this._preferenceError;
+    return error
+      ? html`<div role="alert" data-testid="cc-settings-preference-error">${error}</div>`
       : nothing;
   }
 
@@ -172,10 +183,58 @@ export class DispatchPreferencesSection extends LitElement {
             this._preferences['chat.composer.delivery'],
             (delivery) => this._save({ 'chat.composer.delivery': delivery }),
           )}
+          ${this.composerOnly ? nothing : this._renderChapterPreferences()}
           ${this._renderPreferenceError()}
         </div>
       </div>
     `;
+  }
+
+  private _renderChapterPreferences() {
+    const enabled = this._preferences['chat.chapters.enabled'];
+    return html`<div
+        class="cp-auto-card-head cp-feature-row"
+        data-setting-id="chat.chapters.enabled"
+      >
+        <div>
+          <div class="cp-auto-title">Chapter titles</div>
+          <div class="cp-auto-subtitle">
+            Title the parts of a long chat. When on, the gateway sends your messages, the start and
+            end of answers, and tool and file names to the model below. Tool output is never sent.
+          </div>
+        </div>
+        <label class="cp-switch-row">
+          <input
+            type="checkbox"
+            data-testid="cc-settings-chapters-enabled"
+            .checked=${live(enabled)}
+            @change=${(event: Event) =>
+              void this._save({
+                'chat.chapters.enabled': (event.target as HTMLInputElement).checked,
+              }).then(() => this.requestUpdate())}
+          />
+          ${enabled ? 'Enabled' : 'Disabled'}
+        </label>
+      </div>
+      <div class="cp-auto-card-head cp-feature-row" data-setting-id="chat.chapters.model">
+        <div>
+          <div class="cp-auto-title">Chapter title model</div>
+          <div class="cp-auto-subtitle">
+            The default is the gateway's fast model. Write another as provider/model, such as a
+            local model served through LiteLLM. A chat can use its own model from its outline.
+          </div>
+        </div>
+        <review-dispatch-picker
+          model-only
+          class="dp-model"
+          role="group"
+          aria-label="Chapter title model"
+          data-testid="cc-settings-chapters-model"
+          .viewModel=${this._chapterModel.picker}
+          .discover=${false}
+          @review-dispatch-change=${this._saveChapterModel}
+        ></review-dispatch-picker>
+      </div>`;
   }
 
   override render() {
@@ -226,6 +285,10 @@ export class DispatchPreferencesSection extends LitElement {
           background: ${colors.accent}22;
           color: ${colors.accent};
           font-weight: 600;
+        }
+        dispatch-preferences-section .dp-model {
+          width: 260px;
+          max-width: 100%;
         }
         dispatch-preferences-section .dp-scope-note {
           font-size: 10px;

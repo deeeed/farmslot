@@ -7,7 +7,6 @@ import { buildContextFillMetrics } from '@farmslot/protocol/client-cache';
 import { litText } from '../../testing/lit-text.js';
 
 import { renderContextFillPill, renderContextFillPopover } from './native-context-meter-ui.js';
-import { renderEarlierHistoryBanner } from './native-history-banner-ui.js';
 
 test('renderContextFillPill hides cleanly when no metrics exist and renders tone + percentage when present', () => {
   assert.equal(
@@ -295,43 +294,4 @@ test('on-demand Session Inspector exposes lifetime lane stats and unobtrusive tr
     }),
   );
   assert.match(fullHistoryPopover, /full history loaded/);
-});
-
-test('renderEarlierHistoryBanner renders inline Load earlier / Jump to start controls only when windowed', () => {
-  assert.equal(
-    litText(
-      renderEarlierHistoryBanner({
-        historyWindow: {
-          scopeStart: 0,
-          earliestLoadedSequence: 1,
-          totalEvents: 50,
-          windowed: false,
-          loadingEarlier: false,
-        },
-        onLoadEarlier: () => {},
-        onJumpToStart: () => {},
-      }),
-    ),
-    '',
-  );
-
-  const windowed = litText(
-    renderEarlierHistoryBanner({
-      historyWindow: {
-        scopeStart: 0,
-        earliestLoadedSequence: 401,
-        totalEvents: 820,
-        windowed: true,
-        loadingEarlier: false,
-      },
-      onLoadEarlier: () => {},
-      onJumpToStart: () => {},
-    }),
-  );
-  assert.match(windowed, /data-testid="native-earlier-history-banner"/);
-  assert.match(windowed, /Showing recent history \(from event #401 of 820\)/);
-  assert.match(windowed, /data-testid="native-load-earlier"/);
-  assert.match(windowed, /Load earlier/);
-  assert.match(windowed, /data-testid="native-jump-to-start"/);
-  assert.match(windowed, /Jump to start/);
 });

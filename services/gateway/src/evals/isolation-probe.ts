@@ -91,6 +91,17 @@ export function isolationProbeFailures(probe: IsolationProbe, blind: EvalBlindTr
   return failures;
 }
 
+const PROBE_MISSING =
+  'Blind trial minute-zero probe evidence is missing, so the worker does not start.';
+
+/** A capsule trial's isolation, once verified and, outside proof trials, probed. */
+export function verifiedIsolation(blind: EvalBlindTrial): EvalTrialIsolation {
+  const isolation = blind.isolation;
+  if (!isolation?.verifiedAt) throw new Error('Blind trial Git preparation has not been verified.');
+  if (!blind.proof && !isolation.probe) throw new Error(PROBE_MISSING);
+  return isolation;
+}
+
 function browserCdpPort(value: unknown): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 65535)
     throw new Error('Blind trial browser CDP port is missing or invalid.');
@@ -122,7 +133,11 @@ export async function recordBoundaryReceipt(
       : undefined,
     providerRootEnv: providerRootEnv(projectJson),
   };
-  if (receipt.probe === undefined) return recorded;
+  if (receipt.probe === undefined) {
+    // A first capsule preparation asks its boundary for the probe; no answer is no evidence.
+    if (!blind.proof && !blind.isolation?.verifiedAt) throw new Error(PROBE_MISSING);
+    return recorded;
+  }
   const link = run.engineState?.evalExperiment;
   if (!link) throw new Error('Blind trial probe has no eval package to record into.');
   if (!isIsolationProbe(receipt.probe)) throw new Error('Invalid blind trial isolation probe.');

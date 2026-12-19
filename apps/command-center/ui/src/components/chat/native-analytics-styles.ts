@@ -146,47 +146,29 @@ export const nativeSessionAnalyticsStyles = css`
     margin: 0;
     text-align: right;
   }
-  /* Quiet inline top-of-timeline history loader banner */
-  .earlier-history-banner {
+  /* Takes no height, so a page loading above the reader moves nothing. */
+  .history-loading {
+    position: sticky;
+    top: 0;
+    z-index: 2;
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px 10px;
-    margin: 0 0 10px;
-    padding: 6px 10px;
-    border-radius: 6px;
-    border: 1px solid ${unsafeCSS(colors.bgCardHover)};
-    background: rgba(255, 255, 255, 0.025);
-    color: ${unsafeCSS(colors.textSecondary)};
+    justify-content: center;
+    height: 0;
+    overflow: visible;
     font-size: ${unsafeCSS(fonts.sizeXs)};
-    font-variant-numeric: tabular-nums;
   }
-  .earlier-history-label {
-    color: ${unsafeCSS(colors.textSecondary)};
-  }
-  .earlier-history-error {
-    color: ${unsafeCSS(colors.statusFail)};
-  }
-  .earlier-history-actions {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    flex-shrink: 0;
-  }
-  .earlier-history-btn {
-    padding: 3px 8px;
-    border-radius: 5px;
+  .history-loading span {
+    height: max-content;
+    padding: 3px 10px;
+    border-radius: 10px;
     border: 1px solid ${unsafeCSS(colors.bgCardHover)};
     background: ${unsafeCSS(colors.bgCard)};
-    color: ${unsafeCSS(colors.textPrimary)};
-    font-size: ${unsafeCSS(fonts.sizeXs)};
-    font-weight: 500;
-    cursor: pointer;
+    color: ${unsafeCSS(colors.textSecondary)};
   }
-  .earlier-history-btn:hover:not(:disabled) {
-    border-color: ${unsafeCSS(colors.accent)};
-    background: ${unsafeCSS(colors.bgCardHover)};
+  .history-edge {
+    margin: 0 0 10px;
+    color: ${unsafeCSS(colors.textSecondary)};
+    font-size: ${unsafeCSS(fonts.sizeXs)};
   }
   /* Subtle inline horizontal compaction divider */
   article.compaction {

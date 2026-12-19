@@ -1,7 +1,7 @@
 /** Brief sections kept beside `bootstrap-brief.ts`: project index, card targets and ADR-078 Lead graph tools. */
 
 import {
-  OPERATOR_PREF_KEYS,
+  OPERATOR_PREF_CHOICE_KEYS,
   OPERATOR_PREF_VALUES,
   SETTING_KEYS,
   SETTING_SECTIONS,
@@ -27,15 +27,15 @@ export const COPILOT_CLIENT_SETTING_EXAMPLE = {
   title: 'Steer running turns',
   setting: 'chat.composer.delivery',
   value: 'steer',
-  reason: 'You asked for messages to interrupt the current turn.',
+  reason: 'You asked to interrupt running turns.',
 } as const;
 
 export const COPILOT_CLIENT_SETTING_HINT = [
   'Client-setting cards accept only',
-  OPERATOR_PREF_KEYS.map((key) => `\`${key}\` (${OPERATOR_PREF_VALUES[key].join('|')})`).join(
-    ', ',
-  ) + '; link any other setting with `navigate`.',
-  'Nothing changes until the operator clicks Apply, which sends you no reply.',
+  OPERATOR_PREF_CHOICE_KEYS.map(
+    (key) => `\`${key}\` (${OPERATOR_PREF_VALUES[key].join('|')})`,
+  ).join(', ') + '; link any other setting with `navigate`.',
+  'Only the operator clicking Apply changes it; you get no reply.',
 ].join(' ');
 
 export interface CopilotProjectIndexEntry {

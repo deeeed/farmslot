@@ -10,10 +10,7 @@
       "note": "Read-only criterion evidence and assessment preview via farmslot rpc acceptance.evidence.get."
     },
     "analytics.backfill": { "surface": "typed-command", "command": "farmslot analytics" },
-    "analytics.query": {
-      "surface": "typed-command",
-      "command": "farmslot analytics"
-    },
+    "analytics.query": { "surface": "typed-command", "command": "farmslot analytics" },
     "assessment.evaluate": {
       "surface": "rpc-only",
       "note": "Owner-scoped assessment monitoring and evaluation; use farmslot rpc assessment.evaluate."
@@ -738,6 +735,8 @@
       "surface": "typed-command",
       "command": "farmslot chat unwatch"
     },
+    "native.session.outline.get": { "surface": "rpc-only", "note": "Chapter titles." },
+    "native.session.outline.update": { "surface": "rpc-only", "note": "Title chapters." },
     "native.session.rename": {
       "surface": "typed-command",
       "command": "farmslot chat rename <target> <name>",

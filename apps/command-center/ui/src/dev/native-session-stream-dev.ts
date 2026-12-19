@@ -264,7 +264,7 @@ export function createNativeStreamFixture(base: NativeSessionInfo): NativeStream
         .snapshot()
         .histograms.find((row) => row.name === 'farmslot_native_text_render_seconds');
       return {
-        rows: measure()?.querySelectorAll(':scope > article').length ?? 0,
+        rows: measure()?.querySelectorAll('article[data-sequence]').length ?? 0,
         deltas,
         layoutMs: stats(layout),
         paintMs: stats(paint),

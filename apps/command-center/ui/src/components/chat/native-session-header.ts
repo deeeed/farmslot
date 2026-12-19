@@ -156,7 +156,8 @@ interface NativeSessionHeaderContext {
   /** Why the session's node needs a redeploy or host refresh (`sessionNodeDrift`). */
   nodeDrift?: string;
   omissionNotice?: string;
-  onReadSavedOutput?: () => void;
+  loadingOmitted?: boolean;
+  onLoadOmitted?: () => void;
   detailsPopover?: TemplateResult | typeof nothing;
   cwdHomeDirectory?: string;
   cwdCopied?: boolean;
@@ -272,17 +273,19 @@ function shouldShowCompactReadStatus(
   return runningWork || needsAttention;
 }
 
-function renderSavedJournalButton(ctx: NativeSessionHeaderContext) {
-  if (!ctx.omissionNotice || !ctx.onReadSavedOutput) return nothing;
+function renderLoadOmittedButton(ctx: NativeSessionHeaderContext) {
+  if (!ctx.omissionNotice || !ctx.onLoadOmitted) return nothing;
+  const label = ctx.loadingOmitted ? 'Loading…' : 'Load full output';
   return html`<button
     type="button"
-    class="saved-journal-pill"
-    data-testid="native-read-saved-output"
+    class="load-omitted-pill"
+    data-testid="native-load-omitted"
     title=${ctx.omissionNotice}
-    aria-label=${`${ctx.omissionNotice} Read saved output`}
-    @click=${ctx.onReadSavedOutput}
+    aria-label=${`${ctx.omissionNotice} ${label}`}
+    ?disabled=${ctx.loadingOmitted}
+    @click=${ctx.onLoadOmitted}
   >
-    ${ctx.compact ? 'Saved journal' : 'Read saved output'}
+    ${label}
   </button>`;
 }
 
@@ -374,7 +377,7 @@ function renderCompactWorkerHeader(
           : nothing}
       </div>
       <div class="bar-group bar-group--right">
-        ${renderSavedJournalButton(ctx)}
+        ${renderLoadOmittedButton(ctx)}
         ${renderSessionCwdChip({
           cwd: session?.cwd,
           homeDirectory: ctx.cwdHomeDirectory,
@@ -451,7 +454,7 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
               .toolbar=${ctx.toolbar}
             ></native-session-cockpit-chips>`
           : nothing}
-        ${renderSavedJournalButton(ctx)} ${renderHeaderUtilityButtons(ctx, session)}
+        ${renderLoadOmittedButton(ctx)} ${renderHeaderUtilityButtons(ctx, session)}
       </div>
     </div>
     ${session && !ctx.worker && ctx.toolbar?.linkedWork !== false

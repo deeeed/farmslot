@@ -1,6 +1,4 @@
 import { html, nothing } from 'lit';
-import { keyed } from 'lit/directives/keyed.js';
-import { repeat } from 'lit/directives/repeat.js';
 
 import type {
   NativeSessionAnalytics,
@@ -36,7 +34,6 @@ import {
 } from '../native-composer-actions.js';
 import { renderContextFillPopover } from '../native-context-meter-ui.js';
 import { buildNativeDisplayRowsForMode, renderQuietTurnPill } from '../native-display-mode.js';
-import { renderEarlierHistoryBanner } from '../native-history-banner-ui.js';
 import {
   renderHostUpdatePendingNotice,
   renderNativeSessionHeader,
@@ -52,23 +49,17 @@ import {
 import { chatWorkspaceLayoutClass, chatWorkspaceSplitStyle } from './native-session-split.js';
 import {
   buildHeaderContext,
+  HISTORY_NOTICE_STYLE,
   renderActiveSubagentsStripIfPresent,
   renderRunStripIfLinked,
-  renderSavedPageDialog,
   renderSessionIdentityBar,
   renderSubagentsPopoverIfPresent,
   renderWorkspacePane,
   resolveCachedSessionAnalytics,
-  SAVED_PAGE_STYLE,
 } from './native-session-view-chrome-renderers.js';
 import { resolveDraftSlashState, toggleQuietTurn } from './native-session-view-composer-effects.js';
 import { renderSessionComposer } from './native-session-view-composer-renderers.js';
 import { renderPendingLocalCommand } from './native-session-view-entry-renderers.js';
-import {
-  loadEarlierHistory,
-  loadHistoryFromStart,
-  readSavedPage,
-} from './native-session-view-history-effects.js';
 import { renderNewSessionView } from './native-session-view-launch-renderers.js';
 import {
   computeCanResume,
@@ -76,6 +67,13 @@ import {
   computeCanStop,
   getCachedArtifacts,
 } from './native-session-view-model.js';
+import { renderSessionOutline, renderTimelineRows } from './native-session-view-outline.js';
+import {
+  loadEarlierNearTop,
+  loadHistoryFromStart,
+  loadOmittedOutput,
+  renderHistoryEdge,
+} from './native-session-view-paging.js';
 import { scrollTimelineToEnd, scrollToArtifact } from './native-session-view-run-effects.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import {
@@ -199,11 +197,7 @@ function renderTimelineOpeningPrompt(
       host.openingPromptOpen = !host.openingPromptOpen;
     },
     onReadEarlier: () => loadHistoryFromStart(host),
-  })}${renderEarlierHistoryBanner({
-    historyWindow,
-    onLoadEarlier: () => loadEarlierHistory(host),
-    onJumpToStart: () => loadHistoryFromStart(host),
-  })}`;
+  })}${renderHistoryEdge(host, historyWindow)}`;
 }
 
 function renderActiveSessionBody(
@@ -256,35 +250,27 @@ function renderActiveSessionBody(
     <div class=${chatWorkspaceLayoutClass(host)} style=${chatWorkspaceSplitStyle(host)}>
       <section class="conversation">
         ${renderSubagentSwitcher(host, session, sessionAnalytics)}
-        <div
-          class="timeline"
-          data-parent-timeline
-          ?hidden=${Boolean(host.subagentView)}
-          aria-label="Agent conversation"
-          @scroll=${(event: Event) => {
-            host.follow = nativeFollowScrolled(
-              host.follow,
-              timelineDistance(event.currentTarget as Element),
-            );
-          }}
-          @cm-mermaid-layout=${(event: Event) => {
-            const timeline = event.currentTarget as Element | null;
-            if (host.follow.following && timeline) timeline.scrollTop = timeline.scrollHeight;
-          }}
-        >
-          ${renderTimelineOpeningPrompt(host, historyWindow)}
-          ${keyed(
-            `${host.selectedNodeId}:${host.selectedId}`,
-            repeat(
+        <div class="timeline-frame" ?hidden=${Boolean(host.subagentView)}>
+          <div
+            class="timeline"
+            data-parent-timeline
+            aria-label="Agent conversation"
+            @scroll=${(event: Event) => {
+              host.follow = nativeFollowScrolled(
+                host.follow,
+                timelineDistance(event.currentTarget as Element),
+              );
+              loadEarlierNearTop(host, historyWindow);
+            }}
+            @cm-mermaid-layout=${(event: Event) => {
+              const timeline = event.currentTarget as Element | null;
+              if (host.follow.following && timeline) timeline.scrollTop = timeline.scrollHeight;
+            }}
+          >
+            ${renderTimelineOpeningPrompt(host, historyWindow)}
+            ${renderTimelineRows(
+              host,
               displayRows,
-              (item) =>
-                item.kind === 'work'
-                  ? `work:${item.key}`
-                  : item.kind === 'activity-group'
-                    ? `activity:${item.key}`
-                    : item.kind === 'quiet-turn'
-                      ? item.turnKey
-                      : item.key,
               (item) =>
                 renderTimelineRow(
                   host,
@@ -294,15 +280,17 @@ function renderActiveSessionBody(
                   turnUsageByEntryKey,
                   supersededCardKeys,
                 ),
-            ),
-          )}
-          ${renderPendingLocalCommand(host, session, lastReceipt)}
-          ${!host.transcript.events.length
-            ? html`<p class="empty">
-                ${host.caughtUp ? 'Send a task to begin.' : 'Loading conversation…'}
-              </p>`
-            : nothing}
-          <div class="jump-anchor">${renderJumpLatestButton(host)}</div>
+              historyWindow,
+            )}
+            ${renderPendingLocalCommand(host, session, lastReceipt)}
+            ${!host.transcript.events.length
+              ? html`<p class="empty">
+                  ${host.caughtUp ? 'Send a task to begin.' : 'Loading conversation…'}
+                </p>`
+              : nothing}
+            <div class="jump-anchor">${renderJumpLatestButton(host)}</div>
+          </div>
+          ${renderSessionOutline(host, historyWindow)}
         </div>
         ${renderSubagentTimeline(host, session, sessionAnalytics)}
         ${renderActiveSubagentsStripIfPresent(host, session, sessionAnalytics)}
@@ -337,14 +325,16 @@ function resolveSessionContextFill(
 
 function renderHistoryNotice(host: NativeSessionViewState) {
   if (!host.compact || host.worker) return nothing;
-  const notice = nativeConversationOmissionNotice(host.historyObservation.data, {
-    inlineHistorySupported: true,
-  });
+  const notice = nativeConversationOmissionNotice(host.historyObservation);
   return notice
     ? html`<div class="native-history-notice" role="status">
         ${notice}
-        <button data-testid="native-read-saved-output" @click=${() => readSavedPage(host)}>
-          Read saved output
+        <button
+          data-testid="native-load-omitted"
+          ?disabled=${host.historyObservation.loadingOmitted}
+          @click=${() => loadOmittedOutput(host)}
+        >
+          ${host.historyObservation.loadingOmitted ? 'Loading…' : 'Load full output'}
         </button>
       </div>`
     : nothing;
@@ -448,7 +438,7 @@ export function renderNativeSessionView(host: NativeSessionViewState) {
     historyWindow,
   );
   return html`
-    ${SAVED_PAGE_STYLE} ${renderSavedPageDialog(host)} ${renderHistoryNotice(host)}
+    ${HISTORY_NOTICE_STYLE} ${renderHistoryNotice(host)}
     ${renderHeaderOrCompactStatus(host, headerContext, session, readError)}
     ${headerContext.sessionSwitcher && !host.compact
       ? html`<details>

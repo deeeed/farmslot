@@ -1,0 +1,6 @@
+- Long chats mount only the rows around the viewport, and older history loads as you scroll up without moving what you read.
+- A rail beside the chat marks prompts, plans, requests and errors. Click or drag it to jump, including into history that is not loaded yet.
+- The outline panel lists bookmarks, chapters and the words the session uses most. Choosing a word steps through the turns that use it.
+- Settings has a switch for model-written chapter titles (off by default) and the model that writes them.
+- The Saved output pager is gone; the chat itself now scrolls to the start. Omitted tool output loads in place.
+- Browser find (Cmd+F) sees only the mounted part of a long chat.

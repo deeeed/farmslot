@@ -1,5 +1,6 @@
 import {
   Methods,
+  type NativeSessionEvent,
   type NativeSessionInfo,
   type NativeSessionReadResult,
   type NativeSessionTargetParams,
@@ -7,7 +8,9 @@ import {
 } from '@farmslot/protocol';
 import {
   appendNativePage,
-  mergePrependedConversationEvents,
+  buildNativeHistoryWindowSummary,
+  inlineConversationEvents,
+  isNativeHistoryAbove,
   nativeCommandLockSettled,
   type NativeConversationCache,
   type NativeConversationState,
@@ -23,6 +26,13 @@ import { isSupersededRead } from '../../shared/resource-query-controller.js';
 import { observeNativeConversationResource } from '../native-session-observation.js';
 import { assertNativeWorkerViewPage, nativeWorkerViewPin } from '../native-worker-target.js';
 
+import { scrollToStart, showSequence } from './native-session-view-outline.js';
+import {
+  captureTimelineAnchors,
+  loadHistoryFromStart,
+  parentTimeline,
+  restoreTimelineAnchor,
+} from './native-session-view-paging.js';
 import { reconcileQueuedCommands } from './native-session-view-sent-commands.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import {
@@ -93,6 +103,38 @@ function settleObservedLocalCommand(
   if (settled) host.releaseLocalCommand(receipt);
 }
 
+/** Older rows arrived above the reader, who keeps the row in view, the end, or the jump's target. */
+function showPrependedHistory(
+  host: NativeSessionViewState,
+  previousEvents: readonly NativeSessionEvent[],
+  before: number,
+): void {
+  const jump = host.jumpAfterLoad;
+  const loaded = !host.historyObservation.loadingEarlier;
+  if (loaded) host.jumpAfterLoad = undefined;
+  if (loaded && jump !== undefined) {
+    const history = buildNativeHistoryWindowSummary(host.historyObservation);
+    // The page that just arrived was already on its way; the jump needs the rest.
+    const incomplete = isNativeHistoryAbove(history, jump.sequence);
+    void host.updateComplete.then(() => {
+      if (incomplete) loadHistoryFromStart(host, jump.sequence);
+      else if (jump.sequence) void showSequence(host, jump.sequence);
+      else void scrollToStart(host);
+    });
+    return;
+  }
+  // Only rows added at the end are news to a reader who scrolled up.
+  const first = previousEvents[0]?.sequence ?? 0;
+  const older = host.timeline().filter((entry) => entry.key < first).length;
+  if (!host.virtualRows && !host.follow.following) {
+    const anchors = captureTimelineAnchors(parentTimeline(host));
+    void host.updateComplete.then(() => {
+      if (!host.virtualRows) restoreTimelineAnchor(parentTimeline(host), anchors);
+    });
+  }
+  host.followTimeline(before + older);
+}
+
 export function observeNativeHistory(host: NativeSessionViewState): void {
   host.historyStop?.();
   host.historyStop = undefined;
@@ -115,15 +157,9 @@ export function observeNativeHistory(host: NativeSessionViewState): void {
     const before = host.timeline().length;
     const previousEvents = host.transcript.events;
     const prevEarliest = previousEvents[0]?.sequence;
-    const timelineEl = host.renderRoot?.querySelector<HTMLElement>('.timeline');
-    const beforeScrollHeight = timelineEl?.scrollHeight ?? 0;
-    const beforeScrollTop = timelineEl?.scrollTop ?? 0;
     const page = state.data;
     applyObservedApprovalState(host, state, page);
-    const mergedEvents = mergePrependedConversationEvents(
-      state.prependedEvents,
-      page?.events ?? [],
-    );
+    const mergedEvents = inlineConversationEvents(state, page?.events ?? []);
     const nextEarliest = mergedEvents[0]?.sequence;
     const prependedOlder =
       prevEarliest !== undefined &&
@@ -146,22 +182,11 @@ export function observeNativeHistory(host: NativeSessionViewState): void {
         void cache?.resolveOpeningPrompt?.(target);
       }
     }
-    if (prependedOlder) {
-      const scrollToStart = host.scrollToStartAfterLoad;
-      host.scrollToStartAfterLoad = false;
-      host.follow = { following: false, unseen: 0 };
-      void host.updateComplete.then(() => {
-        const el = host.renderRoot?.querySelector<HTMLElement>('.timeline');
-        if (!el) return;
-        if (scrollToStart) {
-          el.scrollTop = 0;
-        } else if (el.scrollHeight > beforeScrollHeight) {
-          el.scrollTop = beforeScrollTop + (el.scrollHeight - beforeScrollHeight);
-        }
-      });
-    } else {
-      host.followTimeline(before);
-    }
+    // A jump ends with its session or with a page that did not load.
+    if (host.jumpAfterLoad?.sessionId !== target.sessionId || state.earlierError)
+      host.jumpAfterLoad = undefined;
+    if (prependedOlder) showPrependedHistory(host, previousEvents, before);
+    else host.followTimeline(before);
     refreshConflictingApprovalHistory(host);
   };
   host.historyStop = conversations
@@ -328,46 +353,6 @@ export async function pollFixtureHistory(host: NativeSessionViewState): Promise<
     host.polling = false;
     // Fixture previews drain on explicit events only; production observes the shared cache.
   }
-}
-
-export function readSavedPage(host: NativeSessionViewState, after?: number): void {
-  if (!host.historyTarget) return;
-  const data = host.historyObservation.data;
-  const start =
-    after ??
-    data?.omissions?.[0]?.after ??
-    Math.max(data?.scope?.startAfter ?? 0, (data?.historyBefore ?? 200) - 200);
-  const conversations = host.fixture?.conversations ?? getResourceCache()?.conversations;
-  void conversations?.readPage(host.historyTarget, start).catch((error) => {
-    host.error = error instanceof Error ? error.message : String(error);
-  });
-}
-
-export function loadEarlierHistory(host: NativeSessionViewState, limit?: number): void {
-  if (!host.historyTarget) return;
-  const conversations = host.fixture?.conversations ?? getResourceCache()?.conversations;
-  if (!conversations?.loadEarlier) {
-    readSavedPage(host);
-    return;
-  }
-  host.scrollToStartAfterLoad = false;
-  void conversations.loadEarlier(host.historyTarget, limit).catch((error) => {
-    host.error = error instanceof Error ? error.message : String(error);
-  });
-}
-
-export function loadHistoryFromStart(host: NativeSessionViewState): void {
-  if (!host.historyTarget) return;
-  const conversations = host.fixture?.conversations ?? getResourceCache()?.conversations;
-  if (!conversations?.loadFromStart) {
-    readSavedPage(host, host.historyScope?.startAfter ?? 0);
-    return;
-  }
-  host.scrollToStartAfterLoad = true;
-  void conversations.loadFromStart(host.historyTarget).catch((error) => {
-    host.scrollToStartAfterLoad = false;
-    host.error = error instanceof Error ? error.message : String(error);
-  });
 }
 
 export function toggleTurnDiff(host: NativeSessionViewState, sequence: number, path: string): void {

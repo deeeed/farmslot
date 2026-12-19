@@ -58,7 +58,7 @@ import { DiffTestFilterController } from '../../shared/diff-test-filter-controll
 import { ResourceQueryController } from '../../shared/resource-query-controller.js';
 import type { UnifiedLauncherMode } from '../../shared/unified-session-launcher-model.js';
 import type { DraftNativeAttachment } from '../native-attachments.js';
-import type { NativeDisplayMode } from '../native-display-mode.js';
+import type { NativeDisplayMode, NativeModeDisplayRow } from '../native-display-mode.js';
 import { readNativeDisplayMode } from '../native-display-mode.js';
 import type {
   NativeInteractiveCardSubmitDetail,
@@ -70,6 +70,8 @@ import type { NativeSessionCopilotTarget } from '../native-session-header.js';
 import type { NativeSlashCommandSpec } from '../native-slash-commands.js';
 import { nativeWorkerViewControl, type NativeWorkerViewTarget } from '../native-worker-target.js';
 import type { NativeSessionApi } from '../native-workspace.js';
+import type { SessionOutlineChoices } from '../session-outline/native-session-outline.js';
+import type { VirtualTimelineHandle } from '../virtual-timeline/virtual-timeline.js';
 import { VoiceDictationController } from '../voice-dictation-controller.js';
 
 import type { ManualSlotClosePromptState } from './native-session-manual-slot-close.js';
@@ -304,8 +306,10 @@ export abstract class NativeSessionViewState extends LitElement {
   // so the default test globs apply.
   readonly testFilter = new DiffTestFilterController(this);
   @state() follow: NativeFollow = NATIVE_FOLLOW_LATEST;
-  /** True when the user clicked `Jump to start` so the next prepend scrolls to the top of the timeline. */
-  scrollToStartAfterLoad = false;
+  jumpAfterLoad?: { sessionId: string; sequence: number }; // where to scroll once history loaded
+  displayRows: readonly NativeModeDisplayRow[] = [];
+  virtualRows?: VirtualTimelineHandle;
+  @state() outlineChoices: SessionOutlineChoices = { tab: 'closed', hiddenKinds: [], term: '' };
   /** The selection the timeline DOM was last rendered for. */
   renderedRevision = -1;
   workEvents?: NativeSessionEvent[];

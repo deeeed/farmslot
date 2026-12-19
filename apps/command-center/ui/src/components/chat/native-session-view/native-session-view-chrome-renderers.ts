@@ -22,9 +22,7 @@ import {
 } from '../../../resource-cache.js';
 import { getState } from '../../../state.js';
 import { resolveNativeEditorHost } from '../../../utils/editor-links.js';
-import { createLazyViewRegistry } from '../../../utils/lazy-views.js';
 import { readChatToolbarControls } from '../../../utils/ui-density.js';
-import { renderLazyOverlay } from '../../shared/lazy-view-renderer.js';
 import { isSupersededRead } from '../../shared/resource-query-controller.js';
 import { renderNativeRunProgressStrip } from '../native-run-progress-model.js';
 import { renderSessionCostDetail } from '../native-session-cost-ui.js';
@@ -50,13 +48,13 @@ import {
   resolveCachedLivenessSummary,
 } from './native-session-view-activity-effects.js';
 import { cycleDisplayMode } from './native-session-view-composer-effects.js';
-import { readSavedPage } from './native-session-view-history-effects.js';
 import { toggleFullscreen } from './native-session-view-launch-effects.js';
 import { resolvedCopilotTarget } from './native-session-view-model.js';
+import { loadOmittedOutput } from './native-session-view-paging.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import { selectSubagentView } from './native-session-view-subagent-effects.js';
 
-export const SAVED_PAGE_STYLE = html`<style>
+export const HISTORY_NOTICE_STYLE = html`<style>
   .native-history-notice {
     min-height: 26px;
     max-height: 26px;
@@ -64,32 +62,6 @@ export const SAVED_PAGE_STYLE = html`<style>
     font-size: 12px;
   }
 </style>`;
-
-const savedOutputLazy = createLazyViewRegistry({
-  viewer: {
-    label: 'Saved output',
-    tagName: 'native-saved-output-viewer',
-    load: () => import('./native-saved-output-viewer.js'),
-  },
-});
-
-export function renderSavedPageDialog(host: NativeSessionViewState) {
-  const history = host.historyObservation.history;
-  if (!history) return nothing;
-  const close = () =>
-    host.historyTarget && getResourceCache()?.conversations?.dismissHistory(host.historyTarget);
-  return renderLazyOverlay(
-    savedOutputLazy,
-    'viewer',
-    () =>
-      html`<native-saved-output-viewer
-        .history=${history}
-        .onRead=${(after: number) => readSavedPage(host, after)}
-        .onClose=${close}
-      ></native-saved-output-viewer>`,
-    { host, onClose: close },
-  );
-}
 
 export function renderCompactSessionDetails(
   host: NativeSessionViewState,
@@ -366,9 +338,9 @@ export function buildHeaderContext(
 ) {
   const livenessSummary = resolveCachedLivenessSummary(host, session);
   const hostUpdatePending = isNativeSessionHostUpdatePending(session, host.catalog?.executionNodes);
-  const omissionNotice = nativeConversationOmissionNotice(host.historyObservation.data, {
-    inlineHistorySupported: true,
-  });
+  const omissionNotice =
+    host.historyObservation.omittedError ??
+    nativeConversationOmissionNotice(host.historyObservation);
   return {
     compact: host.compact,
     worker: host.worker,
@@ -466,7 +438,8 @@ export function buildHeaderContext(
     activity: resolveActivityPanel(host, session),
     hostUpdatePending,
     omissionNotice,
-    onReadSavedOutput: omissionNotice ? () => readSavedPage(host) : undefined,
+    loadingOmitted: host.historyObservation.loadingOmitted,
+    onLoadOmitted: omissionNotice ? () => loadOmittedOutput(host) : undefined,
     detailsPopover:
       host.compact && host.worker && session
         ? renderCompactSessionDetails(host, session, sessionAnalytics)

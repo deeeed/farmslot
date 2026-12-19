@@ -1,0 +1,1 @@
+- Document the `native.session.outline.get` and `native.session.outline.update` gateway methods and the `native.session.outline.changed` event.

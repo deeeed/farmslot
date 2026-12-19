@@ -18,7 +18,6 @@ import { LiveScreenCaptureSheet } from './LiveScreenCaptureSheet';
 import { NativeArtifactsSheet } from './NativeArtifactsSheet';
 import { NativeAttachmentPickerModal } from './NativeAttachmentBar';
 import { NativeContextMeterSheet } from './NativeContextMeterSheet';
-import { SavedHistoryModal } from './NativeSavedHistoryModal';
 
 type Screen = ReturnType<typeof useNativeConversationController>;
 
@@ -64,7 +63,6 @@ export interface NativeConversationModalsProps {
 
 function isAnyConversationModalOpen(props: NativeConversationModalsProps): boolean {
   return Boolean(
-    props.vm.history ||
     props.artifactsOpen ||
     props.contextMeterOpen ||
     props.attachOpen ||
@@ -133,13 +131,6 @@ export const NativeConversationModals = memo(function NativeConversationModals(
   } = props;
   return (
     <>
-      {vm.history ? (
-        <SavedHistoryModal
-          history={vm.history}
-          onDismiss={actions.dismissSaved}
-          onReadPage={(after) => void actions.readSaved(after)}
-        />
-      ) : null}
       {artifactsOpen ? (
         <NativeArtifactsSheet
           visible

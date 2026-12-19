@@ -44,6 +44,7 @@ test('native accounts allow standalone native methods and reject farm, worker an
   for (const method of [
     Methods.NATIVE_SESSION_CREATE,
     Methods.NATIVE_SESSION_READ,
+    Methods.NATIVE_SESSION_OUTLINE_GET,
     Methods.NATIVE_SESSION_WORKSPACE_DIFF,
     Methods.GATEWAY_PING,
   ]) {

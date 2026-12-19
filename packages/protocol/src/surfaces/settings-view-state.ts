@@ -17,6 +17,8 @@ export type SettingsSectionId = (typeof SETTINGS_SECTION_IDS)[number];
 export const SETTING_SECTIONS = {
   'chat.composer.shortcut': 'chat-composer',
   'chat.composer.delivery': 'chat-composer',
+  'chat.chapters.enabled': 'chat-composer',
+  'chat.chapters.model': 'chat-composer',
   'dispatch.sessionTransport': 'dispatch',
   'ui.showAccountProfiles': 'dispatch',
   'ui.density': 'interface',

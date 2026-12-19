@@ -1,0 +1,2 @@
+- Older messages load as you scroll up, and what you read stays in place. The Saved output screen is gone.
+- A rail beside the chat marks prompts, plans, requests and errors; tap or drag it to jump. The Outline sheet lists bookmarks, chapters and the most used words.

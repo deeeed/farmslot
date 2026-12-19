@@ -30,6 +30,7 @@ export * from './native-queued.js';
 export * from './native-session.js';
 export * from './native-session-analytics.js';
 export * from './native-session-commands.js';
+export * from './native-session-outline.js';
 export * from './native-session-search.js';
 export * from './native-session-watches.js';
 export * from './native-subagent-read.js';

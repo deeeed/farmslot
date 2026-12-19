@@ -13,6 +13,7 @@ import type { NativeConversationComposerModel } from '../use-native-conversation
 import type { ConversationScreenMeta } from '../use-native-conversation-screen-meta';
 import type { NativeConversationTranscriptModel } from '../use-native-conversation-transcript';
 import { useNativeSessionActivity } from '../use-native-session-activity';
+import { useNativeSessionOutline } from '../use-native-session-outline';
 import { useNativeSkillActions } from '../use-native-skill-actions';
 
 import { NativeActiveSubagentsStrip } from './NativeActiveSubagentsStrip';
@@ -36,7 +37,8 @@ export interface NativeConversationBodyProps {
   composerState: NativeConversationComposerModel;
   recentRecipeFrames: readonly RecentRecipeFrame[];
   onSelectArtifact: (item: ConversationArtifactItem) => void;
-  onReadSaved: () => void;
+  onLoadEarlier: () => void;
+  onLoadOmitted: () => void;
   onRefresh: () => void;
   onRetryRun: () => void;
 }
@@ -177,6 +179,7 @@ export function NativeConversationBody(body: NativeConversationBodyProps) {
   const { attachDisabled, liveCaptureBaseDisabled } = computeCaptureFlags(body);
   const skillActions = useNativeSkillActions(vm, actions);
   const activity = useNativeSessionActivity(vm, screenProps.sessionWatches);
+  const outline = useNativeSessionOutline(vm.session, vm.entries, !vm.workerLabel);
   const interrupt = vm.canStop ? composerState.handleStop : undefined;
 
   return (
@@ -217,7 +220,9 @@ export function NativeConversationBody(body: NativeConversationBodyProps) {
         onCycleDisplayMode={onCycleDisplayMode}
         onOpenArtifacts={meta.openArtifacts}
         onOpenContextMeter={meta.openContextMeter}
-        onReadSaved={body.onReadSaved}
+        loadingOmitted={Boolean(vm.historyObservation.loadingOmitted)}
+        onLoadOmitted={body.onLoadOmitted}
+        onOpenOutline={outline.open}
         onRefresh={body.onRefresh}
         onRetryRun={body.onRetryRun}
         skillsDisabled={!composerState.composerEditable}
@@ -259,7 +264,11 @@ export function NativeConversationBody(body: NativeConversationBodyProps) {
             historyBefore={vm.historyObservation.data?.historyBefore}
             instructions={vm.session?.instructions}
             sessionScope={`${vm.session?.executionNodeId ?? ''}:${vm.session?.id ?? ''}`}
-            onReadEarlier={body.onReadSaved}
+            historyStatus={vm.historyObservation.status}
+            historyWindow={vm.historyWindow}
+            outline={outline}
+            onLoadEarlier={body.onLoadEarlier}
+            onShowStart={transcript.showStart}
           />
         )}
       </View>

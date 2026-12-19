@@ -32,6 +32,8 @@ test('only personal preferences validate', () => {
     'chat.composer.delivery',
     'chat.composer.shortcut',
     'ui.showAccountProfiles',
+    'chat.chapters.enabled',
+    'chat.chapters.model',
   ]);
   assert.ok(OPERATOR_PREF_KEYS.every((key) => SETTING_KEYS.includes(key)));
   assert.ok(isOperatorPrefs({ 'chat.composer.delivery': 'steer', 'ui.showAccountProfiles': true }));
@@ -42,6 +44,16 @@ test('only personal preferences validate', () => {
   assert.equal(isOperatorPrefs({ 'chat.composer.delivery': 'now' }), false);
   assert.equal(isOperatorPrefs({ 'ui.showAccountProfiles': 'true' }), false);
   assert.equal(isOperatorPrefs(['queue']), false);
+});
+
+test('chapter titles are off by default, name a provider and model, and stay out of reach of cards', () => {
+  assert.equal(DEFAULT_OPERATOR_UI_PREFERENCES['chat.chapters.enabled'], false);
+  assert.equal(DEFAULT_OPERATOR_UI_PREFERENCES['chat.chapters.model'], '');
+  for (const model of ['', 'local/small', 'proxy/team/small-v2'])
+    assert.ok(isOperatorPrefs({ 'chat.chapters.model': model }), model);
+  for (const model of ['small', '/small', 'local/', 'local/a b', 7])
+    assert.equal(isOperatorPrefs({ 'chat.chapters.model': model }), false, String(model));
+  assert.equal(isOperatorPrefs({ 'chat.chapters.enabled': 'true' }), false);
 });
 
 test('reading saved preferences falls back per value', () => {
@@ -78,6 +90,11 @@ test('client-setting cards validate against the same closed list', () => {
   );
   for (const setting of PRIVILEGED)
     assert.equal(validateInteractiveCard({ ...card, setting }), null, setting);
+  for (const [setting, value] of [
+    ['chat.chapters.enabled', true],
+    ['chat.chapters.model', 'local/small'],
+  ] as const)
+    assert.equal(validateInteractiveCard({ ...card, setting, value }), null, setting);
   for (const override of [
     { value: 'now' },
     { value: true },

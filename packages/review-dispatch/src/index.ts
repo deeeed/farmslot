@@ -1,6 +1,7 @@
 export * from './account-session.js';
 export * from './artifact-links.js';
 export * from './catalog.js';
+export * from './chapter-model.js';
 export * from './checklist-progress.js';
 export * from './ci-watch-status.js';
 export * from './criterion-drafts.js';

@@ -195,6 +195,10 @@ export type EvalPackageSource =
       baseSha?: string;
       headRef?: string;
       headSha?: string;
+      /** Provenance only: GitHub's PR `base.sha`. `baseSha` is the landed first parent. */
+      prBaseSha?: string;
+      /** Provenance only: the PR branch tip. `headSha` is the merge commit. */
+      prHeadSha?: string;
       mergedAt?: string;
       mergeCommitSha?: string;
     }
@@ -721,6 +725,19 @@ function isEvalEvidenceRequirement(value: unknown): value is EvalEvidenceRequire
   );
 }
 
+const MERGED_PR_OPTIONAL_STRINGS = [
+  'url',
+  'title',
+  'baseRef',
+  'baseSha',
+  'headRef',
+  'headSha',
+  'prBaseSha',
+  'prHeadSha',
+  'mergedAt',
+  'mergeCommitSha',
+] as const satisfies readonly (keyof Extract<EvalPackageSource, { kind: 'merged-pr' }>)[];
+
 function isEvalPackageSource(value: unknown): value is EvalPackageSource {
   if (!isPlainRecord(value)) return false;
   if (value.kind === 'merged-pr') {
@@ -728,14 +745,7 @@ function isEvalPackageSource(value: unknown): value is EvalPackageSource {
       typeof value.repo === 'string' &&
       typeof value.prNumber === 'number' &&
       Number.isFinite(value.prNumber) &&
-      isOptionalString(value.url) &&
-      isOptionalString(value.title) &&
-      isOptionalString(value.baseRef) &&
-      isOptionalString(value.baseSha) &&
-      isOptionalString(value.headRef) &&
-      isOptionalString(value.headSha) &&
-      isOptionalString(value.mergedAt) &&
-      isOptionalString(value.mergeCommitSha)
+      MERGED_PR_OPTIONAL_STRINGS.every((key) => isOptionalString(value[key]))
     );
   }
   if (value.kind === 'prior-run') {

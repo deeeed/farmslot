@@ -136,7 +136,25 @@ async function slotExec(vars: SlotVars, command: string): Promise<ExecResult> {
   if (blindBoundary && command.includes('"action":"boundary"'))
     return {
       exitCode: 0,
-      stdout: JSON.stringify({ status: 'isolated', ...blindBoundary, browserCdpPort: 19444 }),
+      stdout: JSON.stringify({
+        status: 'isolated',
+        ...blindBoundary,
+        browserCdpPort: 19444,
+        // A first boundary reports its minute-zero probe; this fixture's capsule is sealed.
+        ...(command.includes('"probe":true')
+          ? {
+              probe: {
+                baseSha: blindBoundary.baseSha,
+                logAllTip: blindBoundary.baseSha,
+                reachableCommits: [blindBoundary.baseSha],
+                refsPastBase: [],
+                remoteRefs: [],
+                referenceCommits: [],
+                fetch: { url: 'origin', exitCode: 128, stderr: "transport 'file' not allowed" },
+              },
+            }
+          : {}),
+      }),
       stderr: '',
     };
   // The readiness gate has its own tests; this slot is always ready.
