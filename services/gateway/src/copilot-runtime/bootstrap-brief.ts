@@ -7,6 +7,7 @@ import { loadMemory } from '../chat/chat-memory.js';
 import { loadProjectConfigs, observedProjectPackRoot } from '../fleet/state.js';
 
 import {
+  COPILOT_CARD_TARGET_HINT,
   type CopilotPersonaBrief,
   copilotPersonaSections,
   type CopilotProjectIndexEntry,
@@ -403,8 +404,7 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
           html: '<div class="card"><h3 id="flow-title">Dispatch Flow</h3><svg viewBox="0 0 360 64"><rect id="node-gw" x="8" y="12" width="100" height="40" rx="8" fill="var(--fs-surface-2)" stroke="var(--fs-accent)"/><text x="58" y="36" fill="var(--fs-text)" text-anchor="middle" font-size="12">Gateway</text></svg></div>',
         },
       },
-      semanticLinks:
-        'Any card may include optional `links` (and `media`/`diff`/`review-gate` accept `openTarget`) with strictly typed targets (`run` with tab `overview|evidence|timeline|diff`, `slot` with tab `overview|terminal|diff`, `devices` with `slotId:resourceId` panes, `pr`, `backlog`, `settings`) — never raw URLs. Command Center resolves them to hash routes; Companion resolves them to native Expo Router screens.',
+      semanticLinks: COPILOT_CARD_TARGET_HINT,
       constraints: [
         'Always emit strict JSON inside a closed ```farmslot-card ... ``` fence; invalid JSON or unknown fields fall back to plain markdown.',
         'Choice cards support 1..6 questions and 1..12 unique option labels per question.',

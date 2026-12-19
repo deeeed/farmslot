@@ -63,6 +63,7 @@ function ExternalFileFoldersEditor({ saved, ready }: { saved: string; ready: boo
   return (
     <SettingsRowGroup
       title="External file folders"
+      anchor="external-files"
       footer="Add one absolute or ~/ folder per line. Admins in Bypass can preview files in these folders on the session's node."
     >
       <View style={{ padding: spacing.lg, gap: spacing.sm }}>

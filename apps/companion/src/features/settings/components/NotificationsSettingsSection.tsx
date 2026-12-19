@@ -15,6 +15,7 @@ import { sendTestNotification } from '../../../lib/notifications';
 import { colors, fonts, radii, spacing } from '../../../lib/theme';
 import { useAttentionPrefsStore } from '../../../store/attention-prefs';
 import { SettingsRowGroup } from '../SettingsRowGroup';
+import { SettingsSpotlightAnchor } from '../SettingsSpotlight';
 
 function iconForCategory(
   category: NotificationCategory,
@@ -91,13 +92,17 @@ export function NotificationsSettingsSection() {
   return (
     <SettingsRowGroup
       title="Notifications"
+      anchor="notifications"
       footer={
         storageError ??
         'Route decisions, Co-Pilot replies, watched sessions, and run outcomes on this device.'
       }
     >
       {/* Master & delivery chips */}
-      <View style={[styles.block, styles.rowBorder]}>
+      <SettingsSpotlightAnchor
+        anchor="notifications.enabled"
+        style={[styles.block, styles.rowBorder]}
+      >
         <View style={styles.blockHeader}>
           <View style={[styles.iconBadge, { backgroundColor: colors.statusWarn + '1A' }]}>
             <Ionicons name="notifications-outline" size={16} color={colors.statusWarn} />
@@ -138,10 +143,11 @@ export function NotificationsSettingsSection() {
             );
           })}
         </View>
-      </View>
+      </SettingsSpotlightAnchor>
 
       {/* Watchlist-only focus toggle */}
-      <View
+      <SettingsSpotlightAnchor
+        anchor="notifications.watchlistOnly"
         testID="companion-notif-row-watchlistOnly"
         style={[styles.row, styles.rowBorder, !enabled && styles.rowDisabled]}
       >
@@ -166,7 +172,7 @@ export function NotificationsSettingsSection() {
             setWatchlistOnly(next);
           }}
         />
-      </View>
+      </SettingsSpotlightAnchor>
 
       {/* Snooze pills */}
       <View style={[styles.block, styles.rowBorder]} testID="companion-notif-snooze">

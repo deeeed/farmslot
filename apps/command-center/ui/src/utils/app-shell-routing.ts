@@ -1,4 +1,8 @@
-import type { FeatureFlagsMap } from '@farmslot/protocol';
+import {
+  type FeatureFlagsMap,
+  settingsSectionRoute,
+  settingsTargetForRoute,
+} from '@farmslot/protocol';
 import {
   hasLegacyPlanBacklogParams,
   PLAN_ALIAS_ROUTE_TABS,
@@ -164,7 +168,16 @@ function parsePrefixedShellRoute(
     };
   }
   if (hash.startsWith('terminal/')) return { route: 'terminal', slotParam: hash.slice(9) };
-  if (hash.startsWith('config/')) return { route: 'config', configParam: hash.slice(7) };
+  // `#config?setting=…` opens the Settings tab that renders the named setting or section.
+  const settings = settingsTargetForRoute(hash, selection);
+  const path = settings ? settingsSectionRoute(settings.section) : hash;
+  if (path.startsWith('config/')) {
+    return {
+      route: 'config',
+      configParam: path.slice(7),
+      ...(path === hash ? {} : { replaceHash: buildHash(path, selection) }),
+    };
+  }
   if (hash === 'violations') return { route: 'intelligence', replaceHash: '#intelligence' };
   if (hash === 'clipboard') {
     return { route: 'drops', replaceHash: buildHash('drops', selection) };

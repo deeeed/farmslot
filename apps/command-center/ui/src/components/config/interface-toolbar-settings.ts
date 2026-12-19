@@ -12,6 +12,8 @@ import {
   writeUiToolbarControl,
 } from '../../utils/ui-preferences-storage.js';
 
+import { SETTING_SPOTLIGHT_CSS, SettingSpotlightController } from './setting-spotlight.js';
+
 const PRESET_COPY: Record<UiDensityPreset, { label: string; detail: string }> = {
   minimal: {
     label: 'Minimal',
@@ -39,7 +41,13 @@ const CONTROL_COPY: Record<UiToolbarControl, string> = {
 export class InterfaceToolbarSettings extends LitElement {
   private readonly density = new UiDensityController(this);
 
+  constructor() {
+    super();
+    new SettingSpotlightController(this, { sections: ['interface'] });
+  }
+
   static styles = css`
+    ${unsafeCSS(SETTING_SPOTLIGHT_CSS)}
     :host {
       display: block;
       padding: 16px;
@@ -99,12 +107,12 @@ export class InterfaceToolbarSettings extends LitElement {
     const scope = currentUiPreferenceScope();
     const customized = Object.keys(prefs.overrides).length > 0;
     return html`
-      <h2>Interface &amp; Toolbar</h2>
+      <h2 data-settings-section="interface">Interface &amp; Toolbar</h2>
       <p>
         Saved in this browser for your account. Hidden controls stay reachable through ✦ Quick
         Actions and ⌘K Quick Jump.
       </p>
-      <div class="presets" role="group" aria-label="Density preset">
+      <div class="presets" role="group" aria-label="Density preset" data-setting-id="ui.density">
         ${UI_DENSITY_PRESETS.map(
           (preset) =>
             html`<button

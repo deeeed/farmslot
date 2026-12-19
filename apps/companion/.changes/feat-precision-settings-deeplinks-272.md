@@ -1,0 +1,1 @@
+- Settings links from Co-Pilot cards scroll to the matching setting and highlight it. Settings that exist only in Command Center open the nearest section.

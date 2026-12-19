@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { type ComponentRef, useCallback, useRef } from 'react';
 import { View } from 'react-native';
-import Animated from 'react-native-reanimated';
+import Animated, { useAnimatedRef } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -24,14 +24,42 @@ import { SettingsModals } from './components/SettingsModals';
 import { WorkspaceSystemSection } from './components/WorkspaceSystemSection';
 import { settingsStyles as styles } from './settings.styles';
 import { SettingsHeroCard } from './SettingsHeroCard';
+import {
+  SettingsSpotlightContext,
+  type SettingsSpotlightInput,
+  useSettingsSpotlight,
+} from './SettingsSpotlight';
 import { useSettingsController, type UseSettingsControllerInput } from './use-settings-controller';
 
-export type SettingsScreenProps = UseSettingsControllerInput;
+export type SettingsScreenProps = UseSettingsControllerInput &
+  Pick<
+    SettingsSpotlightInput,
+    'requestedSection' | 'requestedSetting' | 'onConsumeRequestedSetting'
+  >;
 
-export function SettingsScreen({ requestedSheet, onConsumeRequestedSheet }: SettingsScreenProps) {
+export function SettingsScreen({
+  requestedSheet,
+  onConsumeRequestedSheet,
+  requestedSection,
+  requestedSetting,
+  onConsumeRequestedSetting,
+}: SettingsScreenProps) {
   useShownMarker('companion-screen-settings');
   const insets = useSafeAreaInsets();
   const { scrollY, scrollHandler } = useCollapsibleHeaderScroll();
+  const viewportRef = useRef<ComponentRef<typeof View>>(null);
+  const scrollRef = useAnimatedRef<Animated.ScrollView>();
+  const spotlight = useSettingsSpotlight({
+    requestedSection,
+    requestedSetting,
+    onConsumeRequestedSetting,
+    viewportRef,
+    scrollTo: useCallback(
+      (y: number) => scrollRef.current?.scrollTo({ y, animated: true }),
+      [scrollRef],
+    ),
+    getScrollY: useCallback(() => scrollY.value, [scrollY]),
+  });
 
   const {
     appDisplayName,
@@ -47,7 +75,7 @@ export function SettingsScreen({ requestedSheet, onConsumeRequestedSheet }: Sett
   } = useSettingsController({ requestedSheet, onConsumeRequestedSheet });
 
   return (
-    <View style={baseStyles.container}>
+    <View ref={viewportRef} collapsable={false} style={baseStyles.container}>
       <CollapsibleHeaderBar
         title="Settings"
         scrollY={scrollY}
@@ -56,6 +84,7 @@ export function SettingsScreen({ requestedSheet, onConsumeRequestedSheet }: Sett
       />
 
       <Animated.ScrollView
+        ref={scrollRef}
         testID="companion-screen-settings"
         keyboardShouldPersistTaps="handled"
         collapsable={false}
@@ -64,46 +93,48 @@ export function SettingsScreen({ requestedSheet, onConsumeRequestedSheet }: Sett
         style={baseStyles.container}
         contentContainerStyle={[styles.content, { paddingBottom: spacing.xxxl + insets.bottom }]}
       >
-        <CollapsibleLargeTitle title="Settings" subtitle={appDisplayName} scrollY={scrollY} />
+        <SettingsSpotlightContext.Provider value={spotlight}>
+          <CollapsibleLargeTitle title="Settings" subtitle={appDisplayName} scrollY={scrollY} />
 
-        <SettingsHeroCard {...heroCardProps} />
+          <SettingsHeroCard {...heroCardProps} />
 
-        <QuickConnectCard {...quickConnectProps} />
+          <QuickConnectCard {...quickConnectProps} />
 
-        <MicrophoneSetupCard {...microphoneCardProps} />
+          <MicrophoneSetupCard {...microphoneCardProps} />
 
-        <SourceStatusSection
-          context={{
-            target: { scope: 'farm', targetId: 'farm' },
-            actions: ['sync', 'pin', 'unpin'],
-          }}
-        />
+          <SourceStatusSection
+            context={{
+              target: { scope: 'farm', targetId: 'farm' },
+              actions: ['sync', 'pin', 'unpin'],
+            }}
+          />
 
-        <NotificationsSettingsSection />
+          <NotificationsSettingsSection />
 
-        <DailyPreferencesSection {...dailyPreferencesProps} />
+          <DailyPreferencesSection {...dailyPreferencesProps} />
 
-        <SessionTransportSettingsSection />
+          <SessionTransportSettingsSection />
 
-        <ExternalFileSettingsSection />
+          <ExternalFileSettingsSection />
 
-        <FeaturesSettingsSection />
+          <FeaturesSettingsSection />
 
-        <QuickAsksSettingsSection
-          sheetOpen={quickAsksSheetOpen}
-          onOpenSheet={onOpenQuickAsksSheet}
-          onCloseSheet={onCloseQuickAsksSheet}
-        />
+          <QuickAsksSettingsSection
+            sheetOpen={quickAsksSheetOpen}
+            onOpenSheet={onOpenQuickAsksSheet}
+            onCloseSheet={onCloseQuickAsksSheet}
+          />
 
-        <WorkspaceSystemSection {...workspaceSystemProps} />
+          <WorkspaceSystemSection {...workspaceSystemProps} />
 
-        <View
-          testID="companion-screen-settings-end"
-          accessible
-          collapsable={false}
-          accessibilityLabel="End of Settings"
-          style={styles.captureEndMarker}
-        />
+          <View
+            testID="companion-screen-settings-end"
+            accessible
+            collapsable={false}
+            accessibilityLabel="End of Settings"
+            style={styles.captureEndMarker}
+          />
+        </SettingsSpotlightContext.Provider>
       </Animated.ScrollView>
 
       <SettingsModals {...modalsProps} />

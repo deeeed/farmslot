@@ -8,6 +8,8 @@ import { gateway } from '../../gateway-client.js';
 import { getResourceWorkspaceKey } from '../../resource-cache.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
+import { SettingSpotlightController } from './setting-spotlight.js';
+
 @customElement('external-file-settings-section')
 export class ExternalFileSettingsSection extends LitElement {
   @state() private draft?: { owner: string | undefined; text: string };
@@ -18,6 +20,11 @@ export class ExternalFileSettingsSection extends LitElement {
     undefined,
     () => gateway.isGlobalAdmin,
   );
+
+  constructor() {
+    super();
+    new SettingSpotlightController(this, { sections: ['external-files'] });
+  }
 
   protected override createRenderRoot(): HTMLElement {
     return this;
@@ -62,7 +69,11 @@ export class ExternalFileSettingsSection extends LitElement {
     const text = draft && draft.owner === owner ? draft.text : current;
     const editable = this.settings.ready && !this.saving;
     return html`
-      <section class="cp-section" data-testid="cc-settings-external-files">
+      <section
+        class="cp-section"
+        data-testid="cc-settings-external-files"
+        data-settings-section="external-files"
+      >
         <label class="cp-section-title" for="external-file-folders">External file folders</label>
         <p class="cp-auto-subtitle">
           Add one absolute or ~/ folder per line. Admins in Bypass can preview files in these

@@ -166,7 +166,7 @@ export const VIEW_QUERY_PARAMETERS: ReadonlySet<string> = new Set([
     'layout lightboxIndex lightboxRecipeRunId machines modal mode model monitorId node panel parentRunId pr prDraft prEditor prHistory prHost project projects ' +
     'prPane prScope prSection prSort prTab prTarget publicationReviews q refresh qaInputs qaProfileId repo reviewMachine ' +
     'reviewValidationDepth round run runner runsTab slot slowest sort snapshotBundle snapshotDecision start_ref startRef state status step suggestion tab tag ticket tokens trajectory transport ' +
-    'validationDepth variant view window worker group promote runnerPicker slotSelector spec workGraphProject wgSort wgDirection sharedView sessionId executionNodeId sessionGroup sessionQuery livePlan kind facet sel pane'
+    'validationDepth variant view window worker group promote runnerPicker slotSelector spec workGraphProject wgSort wgDirection sharedView setting sessionId executionNodeId sessionGroup sessionQuery livePlan kind facet sel pane'
   ).split(' '),
   ...ARTIFACT_BROWSER_PARAMS,
   EVAL_BENCH_VIEW.key,

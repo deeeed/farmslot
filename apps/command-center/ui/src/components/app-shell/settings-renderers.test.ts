@@ -48,6 +48,28 @@ test('#config/interface and #settings/interface open the Interface & Toolbar tab
   assert.equal(settingsTabForRoute({ route: 'config', configParam: 'pool/mac-1' }), 'general');
 });
 
+test('settings links open the tab that renders the setting and canonicalize short forms', () => {
+  for (const [hash, configParam, replaced] of [
+    [
+      '#config?setting=chat.composer.delivery',
+      'settings',
+      '#config/settings?setting=chat.composer.delivery',
+    ],
+    ['#settings?section=notifications', 'settings', '#config/settings?section=notifications'],
+    ['#config?setting=ui.density', 'interface', '#config/interface?setting=ui.density'],
+    ['#config/settings?setting=ui.density', 'interface', '#config/interface?setting=ui.density'],
+    ['#config/settings?setting=chat.composer.delivery', 'settings', undefined],
+    ['#config/settings?section=quick-asks', 'settings', undefined],
+    ['#config?setting=unknown', '', undefined],
+    ['#config/pool/mac-1?setting=ui.density', 'pool/mac-1', undefined],
+  ] as const) {
+    const result = resolve(hash);
+    assert.equal(result.route, 'config', hash);
+    assert.equal(result.configParam, configParam, hash);
+    assert.equal(result.replaceHash, replaced, hash);
+  }
+});
+
 test('#inbox lands on the Decisions inbox and canonicalizes to #decisions with its gate', () => {
   const result = resolve('#inbox?gate=g-1');
   assert.equal(result.route, 'decisions');
