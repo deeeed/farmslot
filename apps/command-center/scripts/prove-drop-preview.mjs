@@ -28,6 +28,9 @@ import { GatewayClient } from '../../../packages/cli/src/gateway-client.ts';
 import { CdpSession, CdpWebPage } from '../../../packages/recipe-runner/src/runtime/cdp.ts';
 import { sandboxGatewayIdentity } from '../../../scripts/lib/test-gateway-identity-source.mts';
 
+import { pointerGestureEvents } from './cdp-pointer.mjs';
+import { DROPS, pushDrops } from './drop-preview-proof-fixture.mjs';
+
 const source = fileURLToPath(new URL('../../../', import.meta.url));
 const port = Number(process.env.DROP_PROOF_GATEWAY_PORT ?? 8849);
 const uiPort = Number(process.env.DROP_PROOF_UI_PORT ?? 5299);
@@ -119,33 +122,6 @@ async function stopGateway() {
   if (gateway.exitCode === null) gateway.kill('SIGKILL');
 }
 
-const PIXEL =
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-const base64 = (text) => Buffer.from(text).toString('base64');
-const BOARD = `<!doctype html><meta name="viewport" content="width=device-width"><body style="margin:0;font:16px system-ui;background:#eef6ee"><a href="#more" style="display:block;padding:30px 20px;background:#bfe3c0">Jump inside the board</a><h1 style="padding:0 20px">Board content</h1><div style="height:1500px"></div><p id="more">More</p></body>`;
-const DROPS = [
-  { slug: 'proof-board', label: 'Proof board', contentType: 'text/html', body: base64(BOARD) },
-  {
-    slug: 'proof-notes',
-    label: 'Proof notes',
-    contentType: 'text/markdown',
-    body: base64('# Notes heading\n\n- first point\n'),
-  },
-  { slug: 'proof-shot', label: 'Proof shot', contentType: 'image/png', body: PIXEL },
-  { slug: 'proof-link', label: 'Proof link', kind: 'link', text: 'https://example.com/proof' },
-  { slug: 'proof-text', label: 'Proof text', kind: 'text', text: 'Plain proof text' },
-];
-
-async function pushDrops(client) {
-  const ids = {};
-  for (const { body, contentType, ...drop } of DROPS) {
-    const artifact = body && { contentBase64: body, contentType };
-    const params = artifact ? { ...drop, kind: 'artifact', artifact } : drop;
-    ids[drop.slug] = (await client.call('drop.push', params)).drop.id;
-  }
-  return ids;
-}
-
 // Runs in the page: every element, through shadow roots, that is actually shown.
 const PAGE_HELPERS = `
   const walk=r=>[...r.querySelectorAll('*')].flatMap(e=>e.shadowRoot?[e,...walk(e.shadowRoot)]:[e]);
@@ -203,19 +179,8 @@ function driver({ page }) {
           overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth,
           panelOverflow:box?Math.max(0,Math.round(box.right-innerWidth),preview.scrollWidth-preview.clientWidth):0};`),
     );
-  const pointer = async (x, y, modifiers = 0) => {
-    for (const type of ['mousePressed', 'mouseReleased'])
-      await page.session.call('Input.dispatchMouseEvent', {
-        type,
-        x,
-        y,
-        button: 'left',
-        clickCount: 1,
-        modifiers,
-      });
-  };
   // A real pointer click in the middle of the element's first line box, once it stops moving.
-  const click = async (find, { modifiers, dy } = {}) => {
+  const click = async (find, { modifiers = 0, dy } = {}) => {
     let last;
     const point = await until(async () => {
       const next = await page.evaluate(
@@ -226,7 +191,8 @@ function driver({ page }) {
       last = next;
       return settled ? next : null;
     }, find);
-    await pointer(point.x, point.y, modifiers);
+    for (const event of pointerGestureEvents(point))
+      await page.session.call('Input.dispatchMouseEvent', { ...event, modifiers });
   };
   const reach = (check, label) =>
     until(async () => {
