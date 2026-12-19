@@ -77,4 +77,7 @@ test('a cookie or a clean moved submodule is not work; edits and own commits are
   farm.git(repo, 'checkout', '-qb', 'wip');
   await farm.commitFile(repo, 'wip.txt', 'unmerged\n');
   assert.equal(await keeps(), 'its commits are unpushed but not merged');
+  farm.git(repo, 'branch', '-qf', 'main', 'wip');
+  farm.git(repo, 'checkout', '-q', '-B', 'merged', 'origin/main');
+  assert.equal(await keeps(), 'its main branch has 1 unmerged commit(s)', 'the reset moves main');
 });

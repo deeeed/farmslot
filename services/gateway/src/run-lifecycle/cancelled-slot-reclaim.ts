@@ -14,14 +14,15 @@ export function isCancelledSlotHolder(
 
 /**
  * Cancel preserves replay until a new selection explicitly needs its slot (the requesting run's
- * id), or automatic reclaim ends a hold that keeps no unmerged work (its reason).
+ * id), or automatic reclaim ends a hold that keeps no unmerged work (its reason). `unchanged`
+ * answers, once this owns the run's transition, whether that still holds.
  */
 export async function reclaimCancelledSlot(
   slotId: string,
-  by: string | { reason: 'expired' | 'merged' },
+  by: string | { reason: 'expired' | 'merged'; unchanged: () => Promise<boolean> },
 ): Promise<boolean> {
   const requestingRunId = typeof by === 'string' ? by : undefined;
-  const claim = typeof by === 'string' ? { byRunId: by } : by;
+  const claim = typeof by === 'string' ? { byRunId: by } : { reason: by.reason };
   const row = await readSlotRow(slotId);
   const holderId = row?.current_run_id;
   if (typeof holderId !== 'string' || holderId === requestingRunId) return false;
@@ -40,6 +41,7 @@ export async function reclaimCancelledSlot(
       return false;
     const { reconcileSlotSnapshotWriteFences } = await import('../review/snapshot-write-fence.js');
     await reconcileSlotSnapshotWriteFences(slotId);
+    if (typeof by !== 'string' && !(await by.unchanged())) return false;
     const { defaultCancelCollaborators } = await import('./cancel-transition.js');
     const cleanup = defaultCancelCollaborators({ keepForReplay: false });
     // Persist refusal before making the slot available, so a crash cannot let an

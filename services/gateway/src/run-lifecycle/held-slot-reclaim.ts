@@ -5,20 +5,32 @@ import {
   isHeldForResultDecision,
   type ProjectAutoRecycleConfig,
   type Run,
+  sameSlotWorkspace,
   type SlotStatus,
   type SlotWorkspace,
 } from '@farmslot/protocol';
 
+import { withFarmGitConfig } from '../core/farm-git.js';
+import { isGatewayDraining } from '../core/gateway-drain.js';
+import { isGatewayShuttingDown } from '../core/gateway-shutdown.js';
 import {
+  execOnSlot,
+  loadProjectVars,
   loadSlotVars,
   readSlotRow,
   SLOT_CLEANUP_STOP_UNCONFIRMED,
   SLOT_PHASE_RELEASING,
+  type SlotVars,
 } from '../core/index.js';
 import { activePrepareSlots } from '../core/native-worker-exclusion.js';
+import { shellQuote } from '../core/tmux.js';
 import { recoveryFromRow } from '../fleet/slot-recovery.js';
 import { loadFleetStatus, loadProjectConfigs } from '../fleet/state.js';
 import { recoverSlotWorkspace } from '../methods/slot/recover-workspace.js';
+import {
+  detectLinkedWorktree,
+  resolveSlotTrackingBranchFromProject,
+} from '../methods/slot/slot-tracking.js';
 import { readMovedSubmodulePointers } from '../methods/slot/submodule-pointers.js';
 import { inspectSlotWorkspace } from '../methods/slot/workspace.js';
 import { CANCELLED_OWNER_REASON } from '../methods/slot/workspace-owners.js';
@@ -103,6 +115,34 @@ export function cancelledHoldEnd(
   return Number.isFinite(since) && now - since >= limit ? 'expired' : null;
 }
 
+/**
+ * The publication covers HEAD only, but the reset also moves the local branch the slot idles on.
+ * Says so when that branch has commits of its own; a squash-merged one counts as unmerged.
+ */
+async function unmergedIdleBranch(
+  vars: SlotVars,
+  current: string,
+  defaultBranch: string,
+): Promise<string | null> {
+  const project = await loadProjectVars(vars.projectName);
+  const linked = await detectLinkedWorktree(vars);
+  const target = resolveSlotTrackingBranchFromProject(project.projectJson, vars, project, linked);
+  if (target === current) return null;
+  const git = `git -C ${shellQuote(vars.remoteRepo)}`;
+  const ref = shellQuote(`refs/heads/${target}`);
+  const result = await execOnSlot(
+    vars,
+    withFarmGitConfig(
+      `if ${git} show-ref --verify --quiet ${ref}; then ${git} rev-list --count ${ref} --not ${shellQuote(`refs/remotes/origin/${defaultBranch}`)}; else echo 0; fi`,
+    ),
+    { cwd: '/', noRetry: true },
+  );
+  const count = result.stdout.trim();
+  if (result.exitCode !== 0 || !/^\d+$/.test(count))
+    return `the commits of its ${target} branch could not be read`;
+  return count === '0' ? null : `its ${target} branch has ${count} unmerged commit(s)`;
+}
+
 /** Why this checkout must stay as it is, or null when resetting it would lose nothing. */
 export async function checkoutKeepsWork(
   slotId: string,
@@ -115,10 +155,13 @@ export async function checkoutKeepsWork(
     return workspace.publication === 'unknown'
       ? 'it is not known whether its commits are merged'
       : `its commits are ${workspace.publication} but not merged`;
+  const { defaultBranch } = workspace;
+  if (!defaultBranch) return 'its default branch is unknown';
+  const vars = await loadSlotVars(slotId);
+  const idle = await unmergedIdleBranch(vars, workspace.branch, defaultBranch);
+  if (idle) return idle;
   if (!workspace.dirtyCount) return null;
-  const moved = workspace.defaultBranch
-    ? await readMovedSubmodulePointers(await loadSlotVars(slotId), workspace.defaultBranch)
-    : [];
+  const moved = await readMovedSubmodulePointers(vars, defaultBranch);
   const changed = workspace.dirtyCount - moved.length;
   return changed ? `it has ${changed} local change${changed === 1 ? '' : 's'}` : null;
 }
@@ -150,7 +193,7 @@ export async function reclaimHeldSlots(
   absentNode: (slotId: string) => Promise<string | null>,
   now: () => number = Date.now,
 ): Promise<void> {
-  if (passInFlight) return;
+  if (passInFlight || isGatewayDraining() || isGatewayShuttingDown()) return;
   passInFlight = true;
   try {
     const seen = new Set<string>();
@@ -228,15 +271,19 @@ async function retryRecovery(slotId: string): Promise<string | null> {
 
 async function endCancelledHold(slot: SlotStatus, run: Run, now: number): Promise<string | null> {
   const config = (await loadProjectConfigs()).find((item) => item.name === slot.project);
+  // An unread `cancelled_hold_hours: 0` must not fall back to the default limit.
+  if (!config) return `the settings of project ${slot.project} are unknown`;
   // Without a pull request only the age can end the hold, so do not read Git before then.
   const waiting = 'it is still kept for replay';
-  if (!run.prNumber && !cancelledHoldEnd(run, 'unknown', config?.auto_recycle, now)) return waiting;
+  if (!run.prNumber && !cancelledHoldEnd(run, 'unknown', config.auto_recycle, now)) return waiting;
   const workspace = await inspectSlotWorkspace(slot.slot, { fetch: true, settledHold: true });
-  const reason = cancelledHoldEnd(run, workspace.publication, config?.auto_recycle, now);
+  const reason = cancelledHoldEnd(run, workspace.publication, config.auto_recycle, now);
   if (!reason) return waiting;
   const keeps = await checkoutKeepsWork(slot.slot, workspace);
   if (keeps) return keeps;
-  return (await reclaimCancelledSlot(slot.slot, { reason }))
+  const unchanged = async () =>
+    sameSlotWorkspace(workspace, await inspectSlotWorkspace(slot.slot, { network: false }));
+  return (await reclaimCancelledSlot(slot.slot, { reason, unchanged }))
     ? null
-    : 'the cancelled run no longer holds it, or its cleanup did not finish';
+    : 'its owner or checkout changed since the inspection, or its cleanup did not finish';
 }

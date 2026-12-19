@@ -194,6 +194,26 @@ test('an expired cancelled hold is released; a recent or never-expiring one is k
   assert.equal(await lifecycle('recent'), 'held');
 });
 
+test('work that appears during the inspection keeps a cancelled hold and its replay', async () => {
+  const repo = farm.addCheckout('raced');
+  const run = cancelledRun('raced', 25);
+  // The inspection asks the remote twice: the fetch, then ls-remote after the local probe. This
+  // remote edits the checkout on the second, so only the check before the release can see it.
+  const wrapper = path.join(farm.root, 'upload-pack.sh');
+  const script = `#!/bin/sh
+if [ -f "$0.fetched" ]; then echo raced > "${repo}/file.txt"; fi
+touch "$0.fetched"
+exec git-upload-pack "$@"
+`;
+  await writeFile(wrapper, script, { mode: 0o755 });
+  farm.git(repo, 'config', 'remote.origin.uploadpack', wrapper);
+  await farm.writeFleet({ raced: replayHold(run) });
+  await attempt();
+  assert.equal(status('raced'), 'M file.txt');
+  assert.equal(await lifecycle('raced'), 'held');
+  assert.equal(store.getRun(run.id)?.slotReclaimed, undefined);
+});
+
 test('active runs, other holds and absent nodes are left alone', async () => {
   farm.addCheckout('active');
   farm.addCheckout('absent');

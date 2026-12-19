@@ -4,7 +4,8 @@ import { withFarmGitConfig } from '../../core/farm-git.js';
 import type { RawProjectJson, SlotVars } from '../../core/index.js';
 import { readSlotProbe } from '../../core/read-probes.js';
 import { shellQuote } from '../../core/tmux.js';
-import { slotScaffoldingPaths, WATCHMAN_COOKIE_PREFIX } from '../../fleet/slot-scaffolding.js';
+import { slotScaffoldingPaths } from '../../fleet/slot-scaffolding.js';
+import { WATCHMAN_COOKIE_PREFIX } from '../../fleet/watchman-cookies.js';
 
 export interface WorkspaceProbe {
   branch: string;

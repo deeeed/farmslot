@@ -438,9 +438,9 @@ export async function recoverSlotWorkspace(
     }
     // The reset moves recorded submodule commits, not the submodules, also before a retry.
     await assertFence();
-    const synced = await syncMovedSubmodulePointers(vars, defaultBranch);
-    if (synced.length) await advanceIdentity();
-    for (const { path, to } of synced) output('submodule', `${path} at ${to.slice(0, 12)}`);
+    const syncSubmodules = () =>
+      syncMovedSubmodulePointers(vars, defaultBranch, advanceIdentity, output);
+    await syncSubmodules();
     // A retry re-syncs fixtures, but never repeats a verified destructive cleanup/reset.
     await save('fixtures');
     await cleanupSlotOwnedPaths(vars, project.projectJson, { beforeRemove: verifyWork });
@@ -480,6 +480,7 @@ export async function recoverSlotWorkspace(
         verifyWork,
       });
       await advanceIdentity();
+      await syncSubmodules();
       await save('fixtures', 'reset');
       await slotFixtureRefresh({ slotId: params.slotId, requestId }, emit);
       await advanceIdentity();

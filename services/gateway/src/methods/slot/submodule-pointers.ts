@@ -89,6 +89,17 @@ async function submodulePointers(
 export const readMovedSubmodulePointers = (vars: SlotVars, defaultBranch: string) =>
   submodulePointers(vars, defaultBranch, false);
 
-/** Check those submodules out at the commit the project records. The caller owns the slot. */
-export const syncMovedSubmodulePointers = (vars: SlotVars, defaultBranch: string) =>
-  submodulePointers(vars, defaultBranch, true);
+/**
+ * After a reset of a slot the caller owns, check those submodules out at the commit the project
+ * records, report each one, and let the caller take in the checkout's new identity.
+ */
+export async function syncMovedSubmodulePointers(
+  vars: SlotVars,
+  defaultBranch: string,
+  advanceIdentity: () => Promise<void>,
+  output: (name: string, detail: string) => void,
+): Promise<void> {
+  const synced = await submodulePointers(vars, defaultBranch, true);
+  if (synced.length) await advanceIdentity();
+  for (const { path, to } of synced) output('submodule', `${path} at ${to.slice(0, 12)}`);
+}

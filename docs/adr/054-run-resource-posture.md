@@ -633,8 +633,9 @@ or another run could end before:
   run records `slotReclaimed.reason`, and a later replay refuses with it.
 
 Both need a fresh fetch and inspection that prove the checkout keeps no work: every commit is in
-the default branch, and nothing is changed except submodules whose only difference is a published
-older commit. Pushed but unmerged commits, local commits, local changes and an unknown
+the default branch, also on the local branch the slot idles on, and nothing is changed except
+submodules whose only difference is a published older commit. A cancelled hold is checked again,
+under the run's transition, before it is released. Pushed but unmerged commits, local commits, local changes and an unknown
 publication keep the hold, however old it is. Active and parked runs, human gates, handoffs,
 manual reservations, unconfirmed stops, preparing slots and slots on an absent node are skipped.
 Existing `refs/farmslot/parked/*` snapshots are neither written nor deleted. Each reclaim logs one

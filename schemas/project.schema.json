@@ -1859,41 +1859,17 @@
     },
     "auto_recycle": {
       "type": "object",
-      "description": "Automatic health recovery for idle slots.",
+      "description": "Automatic upkeep of idle slots: health recovery (`enabled`), hours a cancelled run keeps a slot with no unmerged work (0 never expires), and a periodic refresh of clean idle slots.",
       "properties": {
-        "enabled": {
-          "type": "boolean",
-          "default": false
-        },
-        "interval_min": {
-          "type": "integer",
-          "default": 5,
-          "minimum": 1
-        },
-        "max_failures": {
-          "type": "integer",
-          "default": 2,
-          "minimum": 1
-        },
-        "cancelled_hold_hours": {
-          "type": "number",
-          "description": "Hours a cancelled run keeps its slot for replay before a hold with no unmerged work is released. 0 keeps the hold until it is released or needed.",
-          "default": 24,
-          "minimum": 0
-        },
+        "enabled": { "type": "boolean", "default": false },
+        "interval_min": { "type": "integer", "default": 5, "minimum": 1 },
+        "max_failures": { "type": "integer", "default": 2, "minimum": 1 },
+        "cancelled_hold_hours": { "type": "number", "default": 24, "minimum": 0 },
         "refresh": {
           "type": "object",
-          "description": "Periodic safe refresh of clean idle slots to the default branch. Off unless enabled.",
           "properties": {
-            "enabled": {
-              "type": "boolean",
-              "default": false
-            },
-            "interval_min": {
-              "type": "integer",
-              "default": 60,
-              "minimum": 5
-            }
+            "enabled": { "type": "boolean", "default": false },
+            "interval_min": { "type": "integer", "default": 60, "minimum": 5 }
           },
           "additionalProperties": false
         }
