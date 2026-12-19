@@ -136,8 +136,11 @@ test('a failed case blocks its criterion in either order', async (t) => {
         'artifacts/recipe-runs/failing/trace.json',
         'artifacts/recipe-runs/passing/trace.json',
       ]);
-      assert.match(entry.note ?? '', /product failure in artifacts\/recipe-runs\/failing/);
-      assert.match(entry.note ?? '', /passing proven/);
+      assert.match(
+        entry.note ?? '',
+        /^product failure in artifacts\/recipe-runs\/failing \(failed: prove-1\)\./,
+      );
+      assert.match(entry.note ?? '', /proven in artifacts\/recipe-runs\/passing/);
     });
   }
 });
@@ -165,8 +168,14 @@ test('product failure, infrastructure error and incomplete proof stay distinct',
   runCase(taskDir, 'product', { verdicts: { 'AC-1': 'failed' }, cause: 'subject' });
   runCase(taskDir, 'infra', { verdicts: { 'AC-2': 'failed' }, cause: 'environment' });
   runCase(taskDir, 'stopped', { verdicts: { 'AC-3': 'missing' }, status: 'pass' });
-  assert.match(row(taskDir, 'AC-1').note ?? '', /^product failure in .*product\.$/);
-  assert.match(row(taskDir, 'AC-2').note ?? '', /^infrastructure error in .*infra\.$/);
+  assert.match(
+    row(taskDir, 'AC-1').note ?? '',
+    /^product failure in .*product \(failed: prove-0\)\.$/,
+  );
+  assert.match(
+    row(taskDir, 'AC-2').note ?? '',
+    /^infrastructure error in .*infra \(failed: prove-1\)\.$/,
+  );
   assert.match(row(taskDir, 'AC-3').note ?? '', /incomplete proof in .*stopped\.$/);
   // An infrastructure error never passes: the engine verdict stands.
   assert.deepEqual(verdicts(taskDir), ['AC-1:failed', 'AC-2:failed', 'AC-3:missing']);
@@ -186,12 +195,15 @@ test('the worst case outcome wins: product over infrastructure over incomplete o
   runCase(taskDir, 'weak', { verdicts: { 'AC-1': 'weak' }, status: 'pass' });
   assert.equal(row(taskDir, 'AC-1').verdict, 'weak');
   runCase(taskDir, 'infra', { verdicts: { 'AC-1': 'failed' }, cause: 'harness' });
-  assert.match(row(taskDir, 'AC-1').note ?? '', /^infrastructure error in .*infra\./);
+  assert.match(
+    row(taskDir, 'AC-1').note ?? '',
+    /^infrastructure error in .*infra \(failed: prove-0\)\./,
+  );
   runCase(taskDir, 'product', { verdicts: { 'AC-1': 'failed' } });
   runCase(taskDir, 'proven-again', { verdicts: { 'AC-1': 'proven' } });
   const entry = row(taskDir, 'AC-1');
   assert.equal(entry.recipeRunId, 'product');
-  assert.match(entry.note ?? '', /^product failure in .*product\./);
+  assert.match(entry.note ?? '', /^product failure in .*product \(failed: prove-0\)\./);
   assert.equal(entry.evidence.filter((file) => file.endsWith('trace.json')).length, 5);
 });
 
@@ -217,7 +229,7 @@ test('an infrastructure failure outranks a later stopped case', (t) => {
   });
   const entry = row(taskDir, 'AC-1');
   assert.equal(entry.verdict, 'failed');
-  assert.match(entry.note ?? '', /^infrastructure error in .*broken\./);
+  assert.match(entry.note ?? '', /^infrastructure error in .*broken \(failed: prove-0\)\./);
 });
 
 test('several cases aggregate per criterion', (t) => {
@@ -232,6 +244,6 @@ test('several cases aggregate per criterion', (t) => {
   assert.equal(row(taskDir, 'AC-1').note, undefined);
   assert.match(
     row(taskDir, 'AC-3').note ?? '',
-    /Cases: .*layout-(wide|narrow) product failure; .*layout-(wide|narrow) product failure/,
+    /Cases: product failure in .*layout-(wide|narrow) \(failed: prove-2\); product failure in .*layout-(wide|narrow) \(failed: prove-2\)\./,
   );
 });

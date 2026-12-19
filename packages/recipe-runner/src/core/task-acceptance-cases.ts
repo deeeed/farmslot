@@ -176,12 +176,22 @@ function caseRun(taskDir: string, entry: CaseExecution) {
   return entry.run;
 }
 
-function failedAssertionCauses(taskDir: string, entry: CaseExecution, row: QaClaimRow): string[] {
+/** The failed proving assertions of a row: their node and blamed cause. */
+function failedAssertions(
+  taskDir: string,
+  entry: CaseExecution,
+  row: QaClaimRow,
+): Array<{ nodeId: string; cause: string }> {
   const { entries } = caseRun(taskDir, entry);
   return row.assertionIndices.flatMap((index) => {
     const step: unknown = entries[index];
     if (!isRecord(step) || step.ok !== false) return [];
-    return [typeof step.cause_class === 'string' ? step.cause_class : 'unknown'];
+    return [
+      {
+        nodeId: typeof step.nodeId === 'string' ? step.nodeId : `#${index}`,
+        cause: typeof step.cause_class === 'string' ? step.cause_class : 'unknown',
+      },
+    ];
   });
 }
 
@@ -192,8 +202,8 @@ function failedAssertionCauses(taskDir: string, entry: CaseExecution, row: QaCla
 function caseOutcome(taskDir: string, entry: CaseExecution, row: QaClaimRow): CaseOutcome {
   if (row.verdict === 'proven') return 'proven';
   if (row.verdict === 'failed') {
-    const causes = failedAssertionCauses(taskDir, entry, row);
-    return causes.length > 0 && causes.every((cause) => INFRA_CAUSES.has(cause))
+    const failed = failedAssertions(taskDir, entry, row);
+    return failed.length > 0 && failed.every(({ cause }) => INFRA_CAUSES.has(cause))
       ? 'infra-error'
       : 'product-failure';
   }
@@ -236,10 +246,17 @@ function aggregateRow(
     row.verdict === 'awaiting-review' && outcome === 'incomplete'
       ? 'awaiting review'
       : LABEL[outcome];
-  const outcomes = addressed.map((item) => `${item.entry.dir} ${label(item)}`);
+  // Name the failed assertions, so a case that proved part of a criterion reads as such.
+  const describe = (item: (typeof addressed)[number]) => {
+    const failed =
+      item.row.verdict === 'failed' ? failedAssertions(taskDir, item.entry, item.row) : [];
+    const nodes = failed.map(({ nodeId }) => nodeId).join(', ');
+    return `${label(item)} in ${item.entry.dir}${nodes ? ` (failed: ${nodes})` : ''}`;
+  };
+  const outcomes = addressed.map(describe);
   const note = [
     ...(worst.row.note ? [worst.row.note] : []),
-    `${label(worst)} in ${worst.entry.dir}.`,
+    `${describe(worst)}.`,
     ...(outcomes.length > 1 ? [`Cases: ${outcomes.join('; ')}.`] : []),
   ].join(' ');
   return { ...worst.row, evidence, note };
