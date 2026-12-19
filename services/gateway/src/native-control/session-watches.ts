@@ -32,6 +32,8 @@ const MAX_TIMER_MS = 60 * 60_000;
 /** Startup reconciliation retry: 5s, doubling, at most 5 minutes apart. */
 const RECONCILE_BASE_MS = 5_000;
 const RECONCILE_MAX_MS = 5 * 60_000;
+/** Lane retry key for reconciliation; watch ids start with `w_`. stop() clears it. */
+const RECONCILE_RETRY_KEY = 'reconcile';
 
 /** Work queued by an engine that has since stopped; it must not subscribe, send or write. */
 class EngineStoppedError extends Error {
@@ -84,7 +86,6 @@ export class SessionWatchEngine {
   private epoch = 0;
   /** Sessions known closed whose watches are not pruned yet; they never fire or deliver. */
   private readonly closing = new Set<string>();
-  private reconcileTimer?: ReturnType<typeof setTimeout>;
   private reconcileAttempt = 0;
 
   private readonly firing: WatchFiring;
@@ -127,8 +128,6 @@ export class SessionWatchEngine {
   stop(): void {
     this.running = false;
     this.epoch += 1;
-    if (this.reconcileTimer) clearTimeout(this.reconcileTimer);
-    this.reconcileTimer = undefined;
     for (const unsubscribe of this.unsubscribe.splice(0)) unsubscribe();
     for (const unsubscribe of this.runSubscriptions.values()) unsubscribe();
     this.runSubscriptions.clear();
@@ -167,15 +166,18 @@ export class SessionWatchEngine {
   }
 
   /** Prunes every session recorded closed; one that fails stays excluded and is retried. */
-  async reconcileClosed(): Promise<void> {
+  async reconcileClosed(epoch = this.epoch): Promise<void> {
+    this.assertAlive(epoch);
     const closed = new Map<string, WatchTarget>();
     for (const watch of this.store.all())
       if (this.ports.sessionClosed?.(watch)) closed.set(sessionKey(watch), watch);
     let failed = false;
     for (const target of closed.values()) {
       try {
-        await this.pruneSession(target.executionNodeId, target.sessionId, target.ownerPrincipalId);
+        const { executionNodeId, sessionId, ownerPrincipalId } = target;
+        await this.pruneSession(executionNodeId, sessionId, ownerPrincipalId, epoch);
       } catch (error) {
+        if (error instanceof EngineStoppedError) throw error;
         // The session stays in `closing`, so its watches cannot wake it while the retry waits.
         console.warn(`[session-watches] prune failed for ${target.sessionId}:`, error);
         failed = true;
@@ -184,12 +186,9 @@ export class SessionWatchEngine {
     if (!failed) this.reconcileAttempt = 0;
     else if (this.running) {
       const delay = Math.min(RECONCILE_MAX_MS, RECONCILE_BASE_MS * 2 ** this.reconcileAttempt++);
-      if (this.reconcileTimer) clearTimeout(this.reconcileTimer);
-      this.reconcileTimer = setTimeout(
-        () => this.background(this.reconcileClosed(), 'reconcile'),
-        delay,
+      this.lanes.retry(RECONCILE_RETRY_KEY, delay, () =>
+        this.background(this.reconcileClosed(epoch), 'reconcile'),
       );
-      this.reconcileTimer.unref();
     }
   }
 
@@ -263,10 +262,14 @@ export class SessionWatchEngine {
   }
 
   /** A closed or archived session takes its watches, and their pending wakes, with it. */
-  async pruneSession(node: string, sessionId: string, owner: string): Promise<void> {
+  async pruneSession(
+    node: string,
+    sessionId: string,
+    owner: string,
+    epoch = this.epoch,
+  ): Promise<void> {
     const key = sessionKey({ executionNodeId: node, sessionId });
     this.closing.add(key);
-    const epoch = this.epoch;
     const doomed = this.store
       .forSession(node, sessionId)
       .filter((watch) => watch.ownerPrincipalId === owner);
@@ -282,8 +285,13 @@ export class SessionWatchEngine {
 
   /** A session close observed live; a failed prune is retried like startup reconciliation. */
   sessionClosed(node: string, sessionId: string, owner: string): void {
+    const epoch = this.epoch;
     this.background(
-      this.pruneSession(node, sessionId, owner).catch(() => this.reconcileClosed()),
+      // A stopped engine's rejection ends here; only a real prune failure is retried.
+      this.pruneSession(node, sessionId, owner, epoch).catch((error: unknown) => {
+        if (error instanceof EngineStoppedError) throw error;
+        return this.reconcileClosed(epoch);
+      }),
       'session close',
     );
   }

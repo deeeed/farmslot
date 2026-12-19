@@ -720,3 +720,24 @@ test('M6: stop() ends a running sweep and refuses a write already queued behind 
   const onFile = onDisk(h.file).find((w: { id: string }) => w.id === timer.watch.id);
   assert.equal(onFile.state, 'active', 'the queued cancel never reached the file');
 });
+
+test('M6: a live close prune refused after stop() never restarts reconciliation', async () => {
+  const h = harness();
+  await h.engine.create(ALICE, input({ kind: 'timer', afterMs: 60_000 }));
+  await h.engine.create(ALICE, {
+    ...input({ kind: 'timer', afterMs: 70_000 }),
+    sessionId: OTHER_SESSION,
+  });
+  h.state.closed.add(SESSION);
+  h.state.closed.add(OTHER_SESSION);
+  const before = readFileSync(h.file, 'utf8');
+  const busy = h.engine.store.commit('w_busy', undefined);
+  h.engine.sessionClosed('local', SESSION, ALICE);
+  await new Promise((resolve) => setImmediate(resolve));
+  h.engine.stop();
+  await busy;
+  await h.engine.settled();
+  assert.equal(readFileSync(h.file, 'utf8'), before, 'the stopped engine pruned nothing');
+  assert.equal(h.engine.list(ALICE, 'local', OTHER_SESSION).length, 1);
+  assert.deepEqual(unhandled, []);
+});
