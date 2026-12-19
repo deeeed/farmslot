@@ -43,6 +43,9 @@ import {
   type WorkGraphAddNodesBatchParams,
   type WorkGraphArchiveParams,
   type WorkGraphAttachRunParams,
+  type WorkGraphCardRemoveParams,
+  type WorkGraphCardTransitionParams,
+  type WorkGraphCardUpsertParams,
   type WorkGraphCreateParams,
   type WorkGraphDeleteParams,
   type WorkGraphGateResolveParams,
@@ -108,6 +111,9 @@ import {
   workGraphAddNodesBatch,
   workGraphArchive,
   workGraphAttachRun,
+  workGraphCardRemove,
+  workGraphCardTransition,
+  workGraphCardUpsert,
   workGraphCreate,
   workGraphDelete,
   workGraphGateResolve,
@@ -206,6 +212,10 @@ export const planningRoutes: DomainRouteTable = {
     workGraphGoalConfigure(p as WorkGraphGoalConfigureParams),
   [Methods.WORK_GRAPH_ARCHIVE]: (p) => workGraphArchive(p as WorkGraphArchiveParams),
   [Methods.WORK_GRAPH_DELETE]: (p) => workGraphDelete(p as WorkGraphDeleteParams),
+  [Methods.WORK_GRAPH_CARD_UPSERT]: (p) => workGraphCardUpsert(p as WorkGraphCardUpsertParams),
+  [Methods.WORK_GRAPH_CARD_REMOVE]: (p) => workGraphCardRemove(p as WorkGraphCardRemoveParams),
+  [Methods.WORK_GRAPH_CARD_TRANSITION]: (p) =>
+    workGraphCardTransition(p as WorkGraphCardTransitionParams),
   [Methods.WORK_GRAPH_GOAL_ACTIVATE]: (p, { authorizeInteractiveCommand }) => {
     authorizeInteractiveCommand();
     return workGraphGoalActivate(p as WorkGraphGoalActivateParams);

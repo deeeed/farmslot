@@ -1,0 +1,1 @@
+- Add bounded `WorkGraphCard` / `PlanCard` contracts, `workGraph.card.{upsert,remove,list,transition}` RPCs, and strict fail-closed `visual` HTML validation reusing ADR-073 `farmslot-card` limits.

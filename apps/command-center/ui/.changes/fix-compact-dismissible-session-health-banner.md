@@ -1,0 +1,1 @@
+- Redesign the native session health banner into a compact single-line dismissible strip that collapses on dismiss (including critical alerts) into a tappable red or amber pill on both desktop and narrow mobile viewports.

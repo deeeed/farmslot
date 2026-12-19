@@ -23,6 +23,8 @@ import {
   resolveActiveAfkGoalGraph,
 } from '@farmslot/protocol';
 
+import './plan-lead-cards.js';
+
 import { gateway } from '../../gateway-client.js';
 import {
   type AppState,
@@ -613,6 +615,10 @@ export class ExecutionPlanPanel extends LitElement {
           },
         })}
         ${this._renderAfkDigest(digest)}
+        <plan-lead-cards
+          .graphs=${scopedGraphs}
+          .focusedGraphId=${this._focusedGraphId}
+        ></plan-lead-cards>
 
         <div class="tabs-bar">
           <div class="tabs" role="tablist" aria-label="Execution Plan Views">

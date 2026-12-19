@@ -473,6 +473,7 @@ export abstract class NativeSessionViewState extends LitElement {
   abstract handleSelectSlashCommand(spec: NativeSlashCommandSpec): void;
   abstract dispatchCompact(): Promise<void>;
   abstract startNewSessionHere(session: NativeSessionInfo): void;
+  abstract prepareUnsentDraft(text: string): void;
   abstract submitPrompt(text: string): Promise<void>;
   abstract renderEntry(
     entry: NativeTimelineEntry,

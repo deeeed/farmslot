@@ -7,6 +7,7 @@ import {
   NATIVE_WORKER_RESUME,
   NATIVE_WORKER_TRANSFER,
 } from '@farmslot/agent-runtime/native';
+import { NATIVE_SESSION_COMMAND_STATUS } from '@farmslot/agent-runtime/native/service';
 import {
   isRecord,
   Methods,
@@ -22,6 +23,7 @@ const SINGLE_SESSION_METHODS: ReadonlySet<string> = new Set([
   Methods.NATIVE_SESSION_ENSURE,
   Methods.NATIVE_SESSION_READ,
   Methods.NATIVE_SESSION_RENAME,
+  NATIVE_SESSION_COMMAND_STATUS,
   NATIVE_WORKER_READ,
   Methods.NATIVE_SESSION_CLOSE,
   NATIVE_WORKER_ENSURE,

@@ -6,6 +6,11 @@ import type {
   WorkGraphAddEdgeInput,
   WorkGraphAddNodeInput,
   WorkGraphAddNodesBatchInput,
+  WorkGraphCard,
+  WorkGraphCardListInput,
+  WorkGraphCardRemoveInput,
+  WorkGraphCardTransitionInput,
+  WorkGraphCardUpsertInput,
   WorkGraphCreateInput,
   WorkGraphDismissInput,
   WorkGraphDismissOutcome,
@@ -48,6 +53,10 @@ export const WorkGraphMethods = {
   goalActivate: Methods.WORK_GRAPH_GOAL_ACTIVATE,
   archive: Methods.WORK_GRAPH_ARCHIVE,
   delete: Methods.WORK_GRAPH_DELETE,
+  cardUpsert: Methods.WORK_GRAPH_CARD_UPSERT,
+  cardRemove: Methods.WORK_GRAPH_CARD_REMOVE,
+  cardList: Methods.WORK_GRAPH_CARD_LIST,
+  cardTransition: Methods.WORK_GRAPH_CARD_TRANSITION,
 } as const;
 
 export interface WorkGraphCreateParams extends WorkGraphCreateInput {}
@@ -198,4 +207,29 @@ export interface WorkGraphArchiveResult extends WorkGraphDismissOutcome {
 export interface WorkGraphDeleteParams extends WorkGraphDismissInput {}
 export interface WorkGraphDeleteResult extends WorkGraphDismissOutcome {
   status: 'deleted';
+}
+
+export interface WorkGraphCardUpsertParams extends WorkGraphCardUpsertInput {}
+export interface WorkGraphCardUpsertResult {
+  graph: WorkGraphProjection;
+  card: WorkGraphCard;
+  created: boolean;
+}
+
+export interface WorkGraphCardRemoveParams extends WorkGraphCardRemoveInput {}
+export interface WorkGraphCardRemoveResult {
+  graph: WorkGraphProjection;
+  removedCardId: string;
+}
+
+export interface WorkGraphCardListParams extends WorkGraphCardListInput {}
+export interface WorkGraphCardListResult {
+  graphId: string;
+  cards: WorkGraphCard[];
+}
+
+export interface WorkGraphCardTransitionParams extends WorkGraphCardTransitionInput {}
+export interface WorkGraphCardTransitionResult {
+  graph: WorkGraphProjection;
+  card: WorkGraphCard;
 }

@@ -467,6 +467,10 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `workGraph.addNodesBatch`               | workGraph        | bounded-write | —                                  | —                                  | WorkGraph AddNodesBatch gateway method.               |
 | `workGraph.archive`                     | workGraph        | bounded-write | —                                  | —                                  | WorkGraph Archive gateway method.                     |
 | `workGraph.attachRun`                   | workGraph        | bounded-write | —                                  | —                                  | WorkGraph AttachRun gateway method.                   |
+| `workGraph.card.list`                   | workGraph        | read-only     | —                                  | —                                  | WorkGraph Card List gateway method.                   |
+| `workGraph.card.remove`                 | workGraph        | bounded-write | —                                  | —                                  | WorkGraph Card Remove gateway method.                 |
+| `workGraph.card.transition`             | workGraph        | bounded-write | —                                  | —                                  | WorkGraph Card Transition gateway method.             |
+| `workGraph.card.upsert`                 | workGraph        | bounded-write | —                                  | —                                  | WorkGraph Card Upsert gateway method.                 |
 | `workGraph.create`                      | workGraph        | bounded-write | —                                  | —                                  | WorkGraph Create gateway method.                      |
 | `workGraph.delete`                      | workGraph        | high-impact   | —                                  | —                                  | WorkGraph Delete gateway method.                      |
 | `workGraph.gateResolve`                 | workGraph        | bounded-write | —                                  | —                                  | WorkGraph GateResolve gateway method.                 |
