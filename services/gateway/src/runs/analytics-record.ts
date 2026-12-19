@@ -142,7 +142,12 @@ function workerTokens(run: Run): { total: number | null; byModel: Record<string,
 /** Flatten a terminal Run into a compact analytics record. Pure — no I/O. */
 export function buildAnalyticsRecord(
   run: Run,
-  opts?: { backfilled?: boolean; resolveBilling?: UsageBillingResolver },
+  opts?: {
+    backfilled?: boolean;
+    resolveBilling?: UsageBillingResolver;
+    /** Runs of the same family, so a shared conversation is counted once across them. */
+    familyRuns?: readonly Run[];
+  },
 ): RunAnalyticsRecord {
   const steps = (run.steps ?? []).map((s) => ({
     name: s.name,
@@ -179,7 +184,7 @@ export function buildAnalyticsRecord(
   const failureReason = notFailed ? null : classifyFailureReason(run, failedStep);
   const ci = ciOutputs(run);
   const tokens = workerTokens(run);
-  const usage = buildRunUsage(run, opts?.resolveBilling ?? resolveUsageBilling);
+  const usage = buildRunUsage(run, opts?.resolveBilling ?? resolveUsageBilling, opts?.familyRuns);
   const worker = checklistTimingContext(run, 'CHECKLIST.md');
   const startedAt = worker?.attemptStartedAt ?? worker?.startedAt;
   const checklistSteps = deriveChecklistStepDurations(

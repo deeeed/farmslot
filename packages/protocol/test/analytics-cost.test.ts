@@ -9,6 +9,7 @@ import {
   analyticsCostJson,
   type AnalyticsCostResult,
   analyticsQueryParamsForView,
+  analyticsViewRangeError,
   emptyUsageTotals,
   parseAnalyticsCostCsv,
 } from '../src/index.js';
@@ -92,4 +93,17 @@ test('query selectors are validated, typed and normalized for one cache key', ()
   assert.throws(() => analyticsQueryParams({ window: '90d' }), /Invalid analytics window/);
   assert.throws(() => analyticsQueryParams({ include: ['secrets'] }), /Invalid analytics include/);
   assert.throws(() => analyticsQueryParams({ projects: ['../x'] }), /Invalid domain selector/);
+});
+
+test('a reversed custom range is reported instead of broadening the query', () => {
+  const view = {
+    view: 'cost' as const,
+    range: 'custom' as const,
+    projects: [],
+    from: '2026-12-10',
+    to: '2026-12-05',
+  };
+  assert.match(analyticsViewRangeError(view) ?? '', /after the To date/);
+  assert.equal(analyticsViewRangeError({ ...view, to: '2026-12-10' }), null);
+  assert.equal(analyticsViewRangeError({ ...view, range: '7d' }), null);
 });

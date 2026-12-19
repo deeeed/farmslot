@@ -31,7 +31,8 @@ import {
 
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
-const MAX_BUCKETS = 2_000;
+/** Hourly series longer than this fall back to daily buckets; daily series are never cut. */
+const MAX_HOURLY_BUCKETS = 24 * 62;
 const TOP_RUNS = 20;
 
 type CoverageKind = keyof AnalyticsCostCoverage;
@@ -72,7 +73,13 @@ export function recordUsageView(r: AnalyticsRecord): RecordUsageView {
   };
 }
 
-export function chooseBucket(params: AnalyticsQueryParams, range: AnalyticsRange): AnalyticsBucket {
+export function chooseBucket(
+  params: AnalyticsQueryParams,
+  range: AnalyticsRange,
+  seriesMs: number,
+): AnalyticsBucket {
+  // An hourly series must cover the whole range or the timeline would drop spend the totals keep.
+  if (seriesMs / HOUR > MAX_HOURLY_BUCKETS) return 'day';
   if (params.bucket) return params.bucket;
   return range.spanMs != null && range.spanMs <= 48 * HOUR ? 'hour' : 'day';
 }
@@ -112,8 +119,7 @@ function seriesFrame(
   if (!start) return frame;
   const size = bucket === 'hour' ? HOUR : DAY;
   const end = Date.parse(range.until ?? now);
-  for (let t = bucketStart(start, bucket); t < end && frame.size < MAX_BUCKETS; t += size)
-    frame.set(t, emptySeriesBucket(t));
+  for (let t = bucketStart(start, bucket); t < end; t += size) frame.set(t, emptySeriesBucket(t));
   return frame;
 }
 
@@ -288,11 +294,13 @@ export function aggregateCost(
   const billing = params.billing?.length ? new Set(params.billing) : null;
   const base = records.filter((r) => matchesDimensions(r, params));
   const current = base.filter((r) => inRange(r, range.since, range.until));
-  const bucket = chooseBucket(params, range);
   const firstTs = current.reduce<string | null>(
     (min, r) => (!min || r.ts < min ? r.ts : min),
     null,
   );
+  const seriesStart = range.since ?? firstTs;
+  const seriesMs = seriesStart ? Date.parse(range.until ?? now) - Date.parse(seriesStart) : 0;
+  const bucket = chooseBucket(params, range, seriesMs);
   const frame = seriesFrame(range, firstTs, now, bucket);
   const acc = new CostAccumulator(frame, bucket);
   for (const r of current) {

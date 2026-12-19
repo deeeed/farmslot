@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, rename, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -20,6 +20,7 @@ const {
   readAllAnalyticsRecords,
   emitAnalyticsForTerminalRun,
   aggregateAnalytics,
+  readAnalyticsRecords,
 } = await import('./analytics.js');
 const { isRunRecord } = await import('./analytics-aggregate.js');
 const runRecords = async () => (await readAllAnalyticsRecords()).records.filter(isRunRecord);
@@ -473,4 +474,57 @@ test('percentile uses nearest-rank (no high bias for small n)', () => {
   const monitor = res.bottleneck.find((b) => b.step === 'monitor');
   // nearest-rank p50 of [10,20,30,40] = rank ceil(0.5*4)=2 → 20 (not 30).
   assert.equal(monitor?.stats.p50, 20);
+});
+
+test('usage that lands after the terminal record re-emits it once', async () => {
+  const usage = (costUsd: number, measuredAt: string) => [
+    {
+      runner: 'claude',
+      runnerSessionId: 'late-w1',
+      role: 'primary',
+      totalTokens: 100,
+      costUsd,
+      costStatus: 'estimated' as const,
+      source: 'runner-transcript' as const,
+      measuredAt,
+    },
+  ];
+  const run = makeRun({ id: 'late-usage-1', sessionUsage: usage(1, '2026-06-22T10:30:00.000Z') });
+  await emitAnalyticsForTerminalRun(run);
+  assert.equal(emitAnalyticsForTerminalRun(run), null, 'unchanged accounting is not re-emitted');
+  run.sessionUsage = usage(3, '2026-06-22T11:00:00.000Z');
+  await emitAnalyticsForTerminalRun(run);
+  const rows = (await runRecords()).filter((record) => record.runId === 'late-usage-1');
+  assert.deepEqual(
+    rows.map((record) => record.usage?.totals.valueUsd),
+    [1, 3],
+  );
+});
+
+test('the parsed month cache rereads replaced files and only the tail of appended ones', async () => {
+  const dir = process.env.FARMSLOT_ANALYTICS_DIR;
+  assert.ok(dir);
+  const file = path.join(dir, 'events-2098-03.ndjson');
+  const line = (runId: string) =>
+    `${JSON.stringify(buildAnalyticsRecord(makeRun({ id: runId, completedAt: '2098-03-01T00:00:00.000Z' })))}\n`;
+  const ids = async () =>
+    (await readAnalyticsRecords({ since: '2098-03-01T00:00:00.000Z' })).records
+      .filter(isRunRecord)
+      .map((r) => r.runId)
+      .filter((id) => id.startsWith('cache-'));
+  await writeFile(file, line('cache-a1'));
+  assert.deepEqual(await ids(), ['cache-a1']);
+  // Same size, rewritten in place: a later mtime must not reuse the old parse.
+  await writeFile(file, line('cache-b1'));
+  await utimes(file, new Date(), new Date(Date.now() + 5000));
+  assert.deepEqual(await ids(), ['cache-b1']);
+  // Atomic replacement with a larger file: a new inode is parsed from the start.
+  await writeFile(`${file}.tmp`, line('cache-c1') + line('cache-c2'));
+  await rename(`${file}.tmp`, file);
+  assert.deepEqual(await ids(), ['cache-c1', 'cache-c2']);
+  // Growth of the same file reads only the appended tail.
+  await appendFile(file, line('cache-c3'));
+  const read = await readAnalyticsRecords({ since: '2098-03-01T00:00:00.000Z' });
+  assert.equal(read.stats.bytesRead, Buffer.byteLength(line('cache-c3')));
+  assert.deepEqual(await ids(), ['cache-c1', 'cache-c2', 'cache-c3']);
 });

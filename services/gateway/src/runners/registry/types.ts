@@ -16,8 +16,6 @@ import type {
 } from '../observability-types.js';
 import type { RunnerSessionUsageProvider } from '../session-usage-provider.js';
 
-import type { RunnerBillingProfile } from './billing.js';
-
 /**
  * Env prefix for worker sessions.
  *
@@ -208,8 +206,6 @@ export interface RunnerDefinition {
    * subscription; `offered` lists its seats as provider fallback targets.
    */
   personalSeat?: { vendor: string; offered: boolean };
-  /** How this runner's token usage is paid for, for cost analytics. Absent means `unknown`. */
-  billing?: RunnerBillingProfile;
   /** Structured provider authentication check before a worker process is launched. */
   authCheck?: (vars: SlotVars, model?: string | null) => string;
   /** Structured execution receipts for finite project-owned tasks. */

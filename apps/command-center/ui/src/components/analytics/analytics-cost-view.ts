@@ -1,10 +1,12 @@
 import { html, nothing } from 'lit';
 
 import {
+  addUsageTotals,
   type AnalyticsCostResult,
   type AnalyticsMetric,
   type AnalyticsTopRun,
   type AnalyticsUsageTotals,
+  emptyUsageTotals,
   type UsageBillingMode,
   usageCacheHitRate,
 } from '@farmslot/protocol';
@@ -18,7 +20,14 @@ import {
   renderStackedBars,
   renderValueBar,
 } from './analytics-charts.js';
-import { deltaLabel, formatPct, formatTokens, formatUsd } from './analytics-format.js';
+import {
+  deltaLabel,
+  formatPct,
+  formatTokens,
+  formatUsd,
+  formatValue,
+  pointsDelta,
+} from './analytics-format.js';
 
 // Cost tab: billed spend kept apart from API-equivalent value; unpriced receipts are counted
 // and labelled, never shown as $0.
@@ -52,6 +61,7 @@ function renderKpis(cost: AnalyticsCostResult) {
   const t = cost.totals;
   const p = cost.previous;
   const hit = usageCacheHitRate(t);
+  const previousHit = p ? usageCacheHitRate(p) : null;
   const failShare = t.valueUsd > 0 ? cost.failedValueUsd / t.valueUsd : null;
   return html`<div class="kpis">
     ${kpi(
@@ -63,7 +73,7 @@ function renderKpis(cost: AnalyticsCostResult) {
     )}
     ${kpi(
       'API-equivalent value',
-      formatUsd(t.valueUsd),
+      formatValue(t),
       deltaLabel(t.valueUsd, p?.valueUsd),
       'Shadow value at reference rates, incl. subscription and local',
       'value',
@@ -78,7 +88,7 @@ function renderKpis(cost: AnalyticsCostResult) {
     ${kpi(
       'Cache hit rate',
       formatPct(hit),
-      null,
+      pointsDelta(hit, previousHit),
       `saved ${formatUsd(t.cacheSavingsUsd)} vs uncached input`,
       'cache',
     )}
@@ -102,31 +112,29 @@ function renderKpis(cost: AnalyticsCostResult) {
 }
 
 function billingTotals(cost: AnalyticsCostResult) {
-  const by = new Map<UsageBillingMode, { value: number; billed: number; tokens: number }>();
-  for (const m of cost.byModel) {
-    const e = by.get(m.billing) ?? { value: 0, billed: 0, tokens: 0 };
-    e.value += m.valueUsd;
-    e.billed += m.billedUsd;
-    e.tokens += m.totalTokens;
-    by.set(m.billing, e);
-  }
+  const by = new Map<UsageBillingMode, AnalyticsUsageTotals>();
+  for (const m of cost.byModel)
+    by.set(m.billing, addUsageTotals(by.get(m.billing) ?? emptyUsageTotals(), m));
   return BILLING_ORDER.flatMap((mode) => {
-    const e = by.get(mode);
-    return e ? [{ mode, ...e }] : [];
+    const totals = by.get(mode);
+    return totals ? [{ mode, totals }] : [];
   });
 }
 
-/** Billed amount, with the shadow value labelled for modes billed $0. */
-function billedText(mode: UsageBillingMode, billed: number, value: number): string {
-  if (mode === 'metered') return `billed ${formatUsd(billed)}`;
-  if (mode === 'unknown') return `value ${formatUsd(value)}`;
-  return `billed $0 · shadow ${formatUsd(value)}`;
+/** Billed amount, with the shadow value labelled for modes billed $0. Unpriced is never $0. */
+function billedText(mode: UsageBillingMode, t: AnalyticsUsageTotals): string {
+  if (mode === 'metered')
+    return t.billedUsd === 0 && t.unpricedReceipts
+      ? 'billed unpriced'
+      : `billed ${formatUsd(t.billedUsd)}`;
+  if (mode === 'unknown') return `value ${formatValue(t)}`;
+  return `billed $0 · shadow ${formatValue(t)}`;
 }
 
 function renderBillingCard(cost: AnalyticsCostResult) {
   const rows = billingTotals(cost);
   // One unit for the whole bar: value when anything is priced, else tokens.
-  const byValue = rows.some((r) => r.value > 0);
+  const byValue = rows.some((r) => r.totals.valueUsd > 0);
   const hits = cost.series.map((b) => {
     const read = BILLING_ORDER.reduce((s, m) => s + b.byBilling[m].cacheReadTokens, 0);
     const total = BILLING_ORDER.reduce((s, m) => s + b.byBilling[m].totalTokens, 0);
@@ -135,14 +143,19 @@ function renderBillingCard(cost: AnalyticsCostResult) {
   const t = cost.totals;
   return html`<div class="card" data-card="billing">
     <h3>Billing split</h3>
-    ${renderShareBar(rows.map((r) => ({ mode: r.mode, value: byValue ? r.value : r.tokens })))}
+    ${renderShareBar(
+      rows.map((r) => ({
+        mode: r.mode,
+        value: byValue ? r.totals.valueUsd : r.totals.totalTokens,
+      })),
+    )}
     <ul class="legend-list">
       ${rows.map(
         (r) =>
           html`<li data-billing=${r.mode}>
             <i style="background:${BILLING_COLORS[r.mode]}"></i>${BILLING_LABELS[r.mode]}
-            <strong>${billedText(r.mode, r.billed, r.value)}</strong>
-            <small>${formatTokens(r.tokens)} tok</small>
+            <strong>${billedText(r.mode, r.totals)}</strong>
+            <small>${formatTokens(r.totals.totalTokens)} tok</small>
           </li>`,
       )}
     </ul>
@@ -217,7 +230,7 @@ function renderProjects(context: CostViewContext) {
                     ${r.project}
                   </button>
                 </td>
-                <td>${renderValueBar(r.valueUsd, max, formatUsd(r.valueUsd))}</td>
+                <td>${renderValueBar(r.valueUsd, max, formatValue(r))}</td>
                 <td class="num">${formatUsd(r.billedUsd)}</td>
                 <td class="num">${formatTokens(r.totalTokens)}</td>
                 <td class="num">${cachePct(r)}</td>
@@ -259,7 +272,7 @@ function renderModels(cost: AnalyticsCostResult) {
                   >
                 </td>
                 <td>
-                  ${renderValueBar(r.valueUsd, max, formatUsd(r.valueUsd))}
+                  ${renderValueBar(r.valueUsd, max, formatValue(r))}
                   ${r.unpricedReceipts
                     ? html`<small class="warn">${r.unpricedReceipts} unpriced</small>`
                     : nothing}
@@ -282,7 +295,7 @@ function renderTotalsList(title: string, entries: Record<string, AnalyticsUsageT
       ${rows.map(
         ([k, t]) =>
           html`<li>
-            <span>${k}</span><strong>${formatUsd(t.valueUsd)}</strong
+            <span>${k}</span><strong>${formatValue(t)}</strong
             ><small>${formatTokens(t.totalTokens)}</small>
           </li>`,
       )}
@@ -297,8 +310,7 @@ function renderSeats(cost: AnalyticsCostResult) {
           ${cost.bySeat.map(
             (s) =>
               html`<li data-seat=${s.seat}>
-                <span>${s.seat}</span
-                ><strong>${billedText(s.billing, s.billedUsd, s.valueUsd)}</strong
+                <span>${s.seat}</span><strong>${billedText(s.billing, s)}</strong
                 ><small>${formatTokens(s.totalTokens)}</small>
               </li>`,
           )}
@@ -326,7 +338,7 @@ function renderTopRuns(cost: AnalyticsCostResult) {
               <summary>
                 <span class="top-title">${topRunLink(r)}</span>
                 <span class="muted">${r.project} · ${r.status}</span>
-                <strong>${formatUsd(r.valueUsd)}</strong>
+                <strong>${formatValue(r)}</strong>
                 <span class="muted">${formatTokens(r.totalTokens)}</span>
               </summary>
               <ul class="slices">
@@ -336,7 +348,7 @@ function renderTopRuns(cost: AnalyticsCostResult) {
                       <span>${s.role}</span><span>${s.model}</span
                       ><span class="tag" style="border-color:${BILLING_COLORS[s.billing]}"
                         >${s.billing}</span
-                      ><strong>${s.unpricedReceipts ? 'unpriced' : formatUsd(s.valueUsd)}</strong
+                      ><strong>${formatValue(s)}</strong
                       ><span class="muted">${formatTokens(s.totalTokens)}</span>
                     </li>`,
                 )}
@@ -350,7 +362,9 @@ function coverageLine(cost: AnalyticsCostResult) {
   const t = cost.totals;
   const c = cost.coverage;
   const notes = [
-    t.unpricedReceipts ? `${t.unpricedReceipts} unpriced receipt(s) excluded from $` : '',
+    t.unpricedReceipts
+      ? `${t.unpricedReceipts} unpriced receipt(s) excluded from $ ("+" marks a value with unpriced usage)`
+      : '',
     c.tokensOnly ? `${c.tokensOnly} tokens-only record(s)` : '',
     c.legacyNoUsage ? `${c.legacyNoUsage} legacy record(s) without usage` : '',
   ].filter(Boolean);

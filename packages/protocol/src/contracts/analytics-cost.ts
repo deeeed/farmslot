@@ -45,6 +45,11 @@ export interface AnalyticsUsageSlice extends AnalyticsUsageTotals {
   role: AnalyticsUsageRole;
   /** Runner conversation id when known, so a top run can list its sessions. */
   sessionId?: string | null;
+  /**
+   * The conversation started in an earlier run of the family (warm handoff, retained reviewer);
+   * this slice is only its growth during this run.
+   */
+  carried?: true;
 }
 
 /**
@@ -57,8 +62,10 @@ export interface AnalyticsRecordUsage {
   totals: AnalyticsUsageTotals;
   slices: AnalyticsUsageSlice[];
   coverage: AnalyticsUsageCoverage;
-  /** Sessions owned by an earlier run (warm handoff, shared reviewer); counted there, not here. */
+  /** Conversations carried from an earlier run of the family; only their growth is counted here. */
   sharedSessions: number;
+  /** `costAccountingRevision` of the run when this record was built; a change re-emits it. */
+  accountingRevision?: string;
 }
 
 export type AnalyticsSessionSource = 'chat' | 'copilot';

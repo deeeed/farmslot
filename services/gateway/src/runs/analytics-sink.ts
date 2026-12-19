@@ -61,6 +61,8 @@ export interface AnalyticsReadResult {
 }
 
 interface CachedMonth {
+  ino: number;
+  /** Bytes observed so far (a short read leaves the rest for the next call). */
   size: number;
   mtimeMs: number;
   /** Bytes consumed up to the last complete line; a partial trailing append waits. */
@@ -106,22 +108,32 @@ function parseLines(text: string, into: CachedMonth): number {
 async function readMonth(file: string, stats: AnalyticsReadStats): Promise<CachedMonth> {
   const info = await stat(file);
   const cached = monthCache.get(file);
-  if (cached && cached.size === info.size && cached.mtimeMs === info.mtimeMs) return cached;
-  // Shrunk or replaced: start over. Grown: continue from the last complete line.
-  const entry: CachedMonth =
-    cached && info.size >= cached.size
-      ? { ...cached, records: [...cached.records] }
-      : { size: 0, mtimeMs: 0, offset: 0, records: [], parseFailures: 0 };
-  const length = info.size - entry.offset;
+  if (
+    cached &&
+    cached.ino === info.ino &&
+    cached.size === info.size &&
+    cached.mtimeMs === info.mtimeMs
+  )
+    return cached;
+  // Only verified growth of the same file continues from the last complete line; a replaced,
+  // truncated or rewritten-in-place file is parsed again from the start.
+  const grown = cached && cached.ino === info.ino && info.size > cached.size;
+  const entry: CachedMonth = grown
+    ? { ...cached, records: [...cached.records] }
+    : { ino: info.ino, size: 0, mtimeMs: 0, offset: 0, records: [], parseFailures: 0 };
+  const start = entry.offset;
+  const length = info.size - start;
+  let observed = start;
   if (length > 0) {
     const handle = await open(file, 'r');
     try {
       const buffer = Buffer.alloc(length);
-      const { bytesRead } = await handle.read(buffer, 0, length, entry.offset);
-      const lastNewline = buffer.lastIndexOf(0x0a, bytesRead - 1);
+      const { bytesRead } = await handle.read(buffer, 0, length, start);
+      observed = start + bytesRead;
+      const lastNewline = bytesRead > 0 ? buffer.lastIndexOf(0x0a, bytesRead - 1) : -1;
       if (lastNewline >= 0) {
         stats.linesParsed += parseLines(buffer.toString('utf-8', 0, lastNewline + 1), entry);
-        entry.offset += lastNewline + 1;
+        entry.offset = start + lastNewline + 1;
       }
       stats.filesRead++;
       stats.bytesRead += bytesRead;
@@ -129,8 +141,8 @@ async function readMonth(file: string, stats: AnalyticsReadStats): Promise<Cache
       await handle.close();
     }
   }
-  entry.size = info.size;
-  entry.mtimeMs = info.mtimeMs;
+  entry.size = observed;
+  entry.mtimeMs = observed === info.size ? info.mtimeMs : 0;
   monthCache.set(file, entry);
   return entry;
 }

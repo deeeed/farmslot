@@ -49,18 +49,24 @@ for (const top of cost.topRuns.filter((r) => r.kind === 'run')) {
   const record = JSON.parse(await readFile(path.join(runsDir, `${top.runId}.json`), 'utf8'));
   const summary = runCostSummaryForRun(record);
   const match = /\$([0-9.]+)/.exec(summary?.subtotal ?? '');
-  const detail = match ? Number(match[1]) : null;
-  const local = top.slices.some((s) => s.billing === 'local');
+  const detail = match ? Number(match[1]) : 0;
+  // Run detail leaves a conversation shared with an earlier run unallocated and prices local
+  // inference at $0; analytics counts that growth (`carried`) and a local shadow value. Compare
+  // the rest exactly, and report the carried growth beside it.
+  const comparable = top.slices
+    .filter((s) => !s.carried && s.billing !== 'local')
+    .reduce((sum, s) => sum + s.valueUsd, 0);
+  const carried = top.slices.filter((s) => s.carried).reduce((sum, s) => sum + s.valueUsd, 0);
   // Run detail rounds to cents (4 places under $1); compare at that precision.
-  const digits = detail !== null && detail < 1 ? 4 : 2;
-  const ok = local || (detail ?? 0).toFixed(digits) === top.valueUsd.toFixed(digits);
+  const digits = detail < 1 ? 4 : 2;
   rows.push({
     runId: top.runId.slice(0, 8),
     project: top.project,
-    analyticsValueUsd: Number(top.valueUsd.toFixed(4)),
-    runDetailSubtotal: summary?.subtotal ?? null,
+    analyticsUsd: Number(comparable.toFixed(4)),
+    runDetail: summary?.subtotal ?? null,
+    carriedGrowthUsd: Number(carried.toFixed(4)),
     unpriced: top.unpricedReceipts,
-    ok,
+    ok: detail.toFixed(digits) === comparable.toFixed(digits),
   });
 }
 console.table(rows);

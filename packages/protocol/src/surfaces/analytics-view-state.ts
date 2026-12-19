@@ -1,6 +1,6 @@
 import type { AnalyticsQueryParams } from '../contracts/analytics.js';
 import type { AnalyticsWindow } from '../contracts/analytics-cost.js';
-import type { FlowType } from '../contracts/runs/flows.js';
+import { FLOW_TYPES, type FlowType } from '../contracts/runs/flows.js';
 
 import { viewChoiceField, viewListField, viewTextField } from './view-state.js';
 
@@ -8,15 +8,6 @@ import { viewChoiceField, viewListField, viewTextField } from './view-state.js';
 export type AnalyticsViewTab = 'cost' | 'ops';
 export type AnalyticsRange = AnalyticsWindow | 'all' | 'custom';
 export type AnalyticsMetric = 'value' | 'billed' | 'tokens';
-
-const FLOW_TYPES: readonly FlowType[] = [
-  'fix-bug',
-  'review-pr',
-  'qa',
-  'dev',
-  'pr-complete',
-  'update-branch',
-];
 
 export const ANALYTICS_RANGES: readonly AnalyticsRange[] = ['24h', '7d', '30d', 'all', 'custom'];
 export const ANALYTICS_METRICS: readonly AnalyticsMetric[] = ['value', 'billed', 'tokens'];
@@ -55,6 +46,14 @@ function dayStart(day: string): string | null {
   return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
 }
 
+/** Why a custom range cannot be queried, or null when it can (or is not custom). */
+export function analyticsViewRangeError(view: AnalyticsViewSelection): string | null {
+  if (view.range !== 'custom') return null;
+  const since = dayStart(view.from);
+  const toStart = dayStart(view.to);
+  return since && toStart && since > toStart ? 'The From date is after the To date.' : null;
+}
+
 /**
  * Query params for a view selection. Relative ranges resolve on the gateway at read time, so a
  * long-open dashboard never holds a stale lower bound. An incomplete custom range reads all time.
@@ -72,7 +71,6 @@ export function analyticsQueryParamsForView(view: AnalyticsViewSelection): Analy
     const toStart = dayStart(view.to);
     if (since) params.since = since;
     if (toStart) params.until = new Date(Date.parse(toStart) + 86_400_000).toISOString();
-    if (params.since && params.until && params.since >= params.until) delete params.until;
   }
   if (view.view === 'ops') {
     if (view.host) params.host = view.host;

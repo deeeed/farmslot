@@ -10,6 +10,7 @@ import {
 
 import {
   aggregateAnalytics,
+  analyticsFamilyRuns,
   appendAnalyticsRecord,
   buildAnalyticsRecord,
   readAllAnalyticsRecords,
@@ -42,9 +43,9 @@ export async function analyticsQuery(
 
 /**
  * Seed the sink: write a record for every terminal run in the store that the sink doesn't have.
- * Idempotent — dedups against existing sink records. With `enrich`, runs whose latest record
- * predates the current schema get a fresh record appended (last record wins at query time), so
- * history still in the store picks up usage and cost. Pruned runs keep their older record.
+ * Idempotent — dedups against existing sink records. With `enrich`, a run whose latest record
+ * predates the current schema or whose usage has since changed gets a fresh record appended
+ * (last record wins at query time). Pruned runs keep their older record.
  */
 export async function analyticsBackfill(
   params: AnalyticsBackfillParams = {},
@@ -62,14 +63,24 @@ export async function analyticsBackfill(
     // Dedup on actual sink presence, not the analyticsEmittedAt flag: a run whose live emit set
     // the flag but failed to write (disk error) is absent from `latest`, so backfill recovers it.
     const existing = latest.get(run.id);
+    const build = () =>
+      buildAnalyticsRecord(run, { backfilled: true, familyRuns: analyticsFamilyRuns(run) });
     if (existing) {
-      if (params.enrich && existing.schemaVersion < ANALYTICS_RECORD_SCHEMA_VERSION) {
-        await appendAnalyticsRecord(buildAnalyticsRecord(run, { backfilled: true }));
+      // Enrich appends only when the record would change: an older schema, or usage that
+      // landed after the run's record was written. Re-running it is a no-op.
+      const record = params.enrich ? build() : null;
+      if (
+        record &&
+        (existing.schemaVersion < ANALYTICS_RECORD_SCHEMA_VERSION ||
+          JSON.stringify(existing.usage?.totals ?? null) !==
+            JSON.stringify(record.usage?.totals ?? null))
+      ) {
+        await appendAnalyticsRecord(record);
         enriched++;
       } else skipped++;
       continue;
     }
-    await appendAnalyticsRecord(buildAnalyticsRecord(run, { backfilled: true }));
+    await appendAnalyticsRecord(build());
     // Persist the idempotency flag so a later updateRun on this run won't append a duplicate
     // sink line. updateRun's emit hook is a no-op here (analyticsEmittedAt is now set). This is
     // one updateRun per seeded run — acceptable for an operator command; query-time

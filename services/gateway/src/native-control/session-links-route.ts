@@ -22,6 +22,7 @@ import { nativeRouteOwner } from '../security/native-standalone.js';
 import {
   assertParentInScope,
   decorateNativeResult,
+  decorateNativeSession,
   ensureSessionLinksRecord,
   noteOpeningPrompt,
   noteSessionTitle,
@@ -175,9 +176,12 @@ export async function nativeSessionLinksRoute(
   const renamed = (result as { session?: NativeSessionInfo }).session;
   if (method === Methods.NATIVE_SESSION_RENAME && renamed) noteSessionTitle(renamed);
   const decorated = decorateNativeResult(result);
-  if (method === Methods.NATIVE_SESSION_CLOSE) {
-    const closed = (decorated as { session?: NativeSessionInfo }).session;
-    if (closed) noteNativeSessionAnalytics(async () => closed, 'chat');
-  }
+  if (method === Methods.NATIVE_SESSION_CLOSE) noteClosedChatSession(decorated);
   return decorated;
+}
+
+/** A confirmed standalone chat close, from any route that closes one, records its spend. */
+export function noteClosedChatSession(result: unknown): void {
+  const closed = (result as { session?: NativeSessionInfo } | undefined)?.session;
+  if (closed) noteNativeSessionAnalytics(async () => decorateNativeSession(closed), 'chat');
 }

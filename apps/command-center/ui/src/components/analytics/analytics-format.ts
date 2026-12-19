@@ -33,3 +33,16 @@ export function deltaLabel(current: number, previous: number | null | undefined)
   const pct = Math.round(((current - previous) / previous) * 100);
   return `${pct > 0 ? '+' : ''}${pct}% vs prev`;
 }
+
+/** API-equivalent value that never shows unpriced usage as $0. */
+export function formatValue(t: { valueUsd: number; unpricedReceipts: number }): string {
+  if (t.valueUsd === 0 && t.unpricedReceipts > 0) return 'unpriced';
+  return t.unpricedReceipts ? `${formatUsd(t.valueUsd)}+` : formatUsd(t.valueUsd);
+}
+
+/** Change of a 0-1 ratio against the previous window, in percentage points. */
+export function pointsDelta(current: number | null, previous: number | null): string | null {
+  if (current == null || previous == null) return null;
+  const points = Math.round((current - previous) * 100);
+  return `${points > 0 ? '+' : ''}${points} pts vs prev`;
+}

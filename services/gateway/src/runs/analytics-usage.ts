@@ -13,9 +13,14 @@ import {
   type RunnerSessionUsage,
   type UsageBillingMode,
 } from '@farmslot/protocol';
-import { type CostPhaseName, runCostSessions } from '@farmslot/review-dispatch';
 
 import { modelRouteProvider } from '../runners/usage-billing.js';
+import { sessionUsageKey } from '../runtime/agent-session-rows.js';
+import {
+  familyRunSessionUsageReceipts,
+  isHelperSession,
+  sessionUsageContributions,
+} from '../runtime/session-usage-selection.js';
 
 // Usage block for analytics sink records (schema v3). Pure: billing comes from an injected
 // resolver over declarative runner metadata; dedup comes from the run-detail cost session set.
@@ -95,23 +100,20 @@ function receiptTokens(receipt: RunnerSessionUsage): SliceTokens {
   return { ...tokens, totalTokens: count(receipt.totalTokens) || summed };
 }
 
-/** Phase priority for a conversation that served several phases (warm handoff, nudge reuse). */
-const ROLE_BY_PHASE: ReadonlyArray<[CostPhaseName, AnalyticsUsageRole]> = [
-  ['Implementation', 'worker'],
-  ['Review', 'review'],
-  ['Review fix', 'fix'],
-  ['CI fix', 'fix'],
+/** Role priority for a conversation that served several roles (warm handoff, nudge reuse). */
+const ROLE_PRIORITY: ReadonlyArray<[readonly string[], AnalyticsUsageRole]> = [
+  [['primary', 'dev', 'fix-bug'], 'worker'],
+  [['review'], 'review'],
+  [['review-fix', 'ci-fix'], 'fix'],
 ];
 
-function roleForPhases(
-  phases: readonly CostPhaseName[],
-  receipt: RunnerSessionUsage,
-): AnalyticsUsageRole {
-  if (receipt.kind === 'helper') return 'helper';
-  return ROLE_BY_PHASE.find(([phase]) => phases.includes(phase))?.[1] ?? 'other';
+function receiptRole(receipt: RunnerSessionUsage): AnalyticsUsageRole {
+  if (isHelperSession(receipt)) return 'helper';
+  const roles = [receipt.role, ...(receipt.roles ?? [])];
+  return ROLE_PRIORITY.find(([names]) => roles.some((r) => r && names.includes(r)))?.[1] ?? 'other';
 }
 
-/** Coverage for a set of slices plus any sessions left to the run that owns them. */
+/** Coverage for a set of slices; `sharedSessions` counts conversations carried from earlier runs. */
 export function usageFromSlices(
   slices: AnalyticsUsageSlice[],
   sharedSessions: number,
@@ -121,47 +123,104 @@ export function usageFromSlices(
     emptyUsageTotals(),
   );
   const priced = totals.receipts - totals.unpricedReceipts;
-  const coverage =
-    priced === 0 ? 'tokens-only' : totals.unpricedReceipts || sharedSessions ? 'partial' : 'full';
+  const coverage = priced === 0 ? 'tokens-only' : totals.unpricedReceipts ? 'partial' : 'full';
   return { totals, slices, coverage, sharedSessions };
 }
 
 /**
- * Usage for a terminal run from the canonical run-cost session set. A conversation owned by an
- * earlier run (warm handoff, retained reviewer) is skipped here and counted where it started,
- * so summing records across runs never double-counts it. Undefined when nothing was captured.
+ * One slice per model when the receipt carries a complete per-model breakdown (every entry
+ * priced, or none, and tokens adding up); otherwise one slice for the whole receipt.
+ */
+function receiptModels(
+  receipt: RunnerSessionUsage,
+  model: string,
+): Array<{ model: string; tokens: SliceTokens; cost: number | null }> {
+  const whole = [{ model, tokens: receiptTokens(receipt), cost: recordedSessionCost(receipt) }];
+  const entries = Object.entries(receipt.modelUsage ?? {});
+  if (entries.length < 2) return whole;
+  const priced = entries.filter(([, u]) => typeof u.costUsd === 'number');
+  const tokens = entries.reduce((sum, [, u]) => sum + u.totalTokens, 0);
+  const receiptCost = recordedSessionCost(receipt);
+  const consistent =
+    tokens === count(receipt.totalTokens) &&
+    (receiptCost === null ? priced.length === 0 : priced.length === entries.length);
+  if (!consistent) return whole;
+  return entries.map(([name, u]) => ({
+    model: name,
+    tokens: {
+      inputTokens: count(u.inputTokens),
+      outputTokens: count(u.outputTokens),
+      cacheReadTokens: count(u.cacheRead),
+      cacheWriteTokens: count(u.cacheCreation),
+      reasoningTokens: count(u.reasoningOutputTokens),
+      totalTokens: count(u.totalTokens),
+    },
+    cost: receiptCost === null ? null : (u.costUsd ?? null),
+  }));
+}
+
+/**
+ * Usage for a terminal run from the canonical cross-run session accounting
+ * (`sessionUsageContributions`): a conversation shared with earlier runs of the family (warm
+ * handoff, retained reviewer) contributes only its growth here, so the family's records add up
+ * to each conversation's final lifetime exactly once. Undefined when nothing was captured.
  */
 export function buildRunUsage(
   run: Run,
   resolveBilling: UsageBillingResolver,
+  familyRuns: readonly Run[] = [run],
 ): AnalyticsRecordUsage | undefined {
-  const runModel = run.metrics?.actualModel ?? run.metrics?.model ?? null;
-  const runRunner = run.metrics?.runner ?? null;
+  // Persisted history can predate required fields; the inventory walks steps and decisions.
+  const runs = [run, ...familyRuns.filter((r) => r.id !== run.id)].map((r) => ({
+    ...r,
+    steps: r.steps ?? [],
+    decisions: r.decisions ?? [],
+    metrics: r.metrics ?? { nudgeCount: 0, model: null, runner: null },
+  }));
+  const contributions = sessionUsageContributions(runs, familyRunSessionUsageReceipts).get(run.id);
+  if (!contributions?.length) return undefined;
+  // Conversations an earlier family run already measured: this run carries only their growth.
+  const earlier = new Set(
+    runs
+      .filter(
+        (r) => r.createdAt < run.createdAt || (r.createdAt === run.createdAt && r.id < run.id),
+      )
+      .flatMap((r) => familyRunSessionUsageReceipts(r).map(sessionUsageKey))
+      .filter((key): key is string => !!key),
+  );
+  const routeModel = run.metrics?.model ?? null;
+  const fallbackModel = run.metrics?.actualModel ?? routeModel;
   const slices: AnalyticsUsageSlice[] = [];
-  let shared = 0;
-  for (const session of runCostSessions(run)) {
-    if (session.shared) {
-      shared++;
-      continue;
-    }
-    const { receipt } = session;
-    const model = receipt.actualModel ?? receipt.model ?? runModel ?? 'unknown';
-    const role = roleForPhases(session.phases, receipt);
-    slices.push(
-      usageSlice({
-        tokens: receiptTokens(receipt),
-        model,
-        billing: resolveBilling(receipt.runner ?? runRunner, model),
-        seat: role === 'worker' ? (run.metrics?.providerAccountLabel ?? null) : null,
-        role,
-        sessionId: receipt.runnerSessionId ?? null,
-        recordedCostUsd: recordedSessionCost(receipt),
-        at: receipt.completedAt ?? receipt.measuredAt,
-      }),
-    );
+  let carried = 0;
+  for (const receipt of contributions) {
+    const key = sessionUsageKey(receipt);
+    const isCarried = !!key && earlier.has(key);
+    if (isCarried) carried++;
+    const role = receiptRole(receipt);
+    const runner = receipt.runner ?? run.metrics?.runner ?? null;
+    // Billing follows the structured provider route, never the bare effective model.
+    const billing = resolveBilling(runner, receipt.model ?? routeModel);
+    const model = receipt.actualModel ?? receipt.model ?? fallbackModel ?? 'unknown';
+    const split = isCarried
+      ? [{ model, tokens: receiptTokens(receipt), cost: recordedSessionCost(receipt) }]
+      : receiptModels(receipt, model);
+    for (const part of split)
+      slices.push({
+        ...usageSlice({
+          tokens: part.tokens,
+          model: part.model,
+          billing,
+          seat: role === 'worker' ? (run.metrics?.providerAccountLabel ?? null) : null,
+          role,
+          sessionId: receipt.runnerSessionId ?? null,
+          recordedCostUsd: part.cost,
+          at: receipt.completedAt ?? receipt.measuredAt,
+        }),
+        provider: modelRouteProvider(receipt.model ?? routeModel),
+        ...(isCarried ? { carried: true as const } : {}),
+      });
   }
-  if (!slices.length && !shared) return undefined;
-  return usageFromSlices(slices, shared);
+  return usageFromSlices(slices, carried);
 }
 
 /** Usage for a closed native chat or Co-Pilot session from its final live usage reading. */

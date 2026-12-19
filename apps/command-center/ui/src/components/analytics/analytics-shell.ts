@@ -9,6 +9,7 @@ import {
   analyticsQueryParamsForView,
   type AnalyticsQueryResult,
   type AnalyticsRange,
+  analyticsViewRangeError,
   type AnalyticsViewSelection,
   Methods,
 } from '@farmslot/protocol';
@@ -33,6 +34,10 @@ const RANGES: ReadonlyArray<{ id: AnalyticsRange; label: string }> = [
   { id: 'all', label: 'All' },
   { id: 'custom', label: 'Custom' },
 ];
+
+/** A relative-window result older than this is re-read, since time passing emits no change. */
+const WINDOW_MAX_AGE_MS = 5 * 60_000;
+const WINDOW_CHECK_MS = 60_000;
 
 /** Searchable project picker once the list no longer fits a row of chips. */
 const PROJECT_SEARCH_THRESHOLD = 6;
@@ -60,6 +65,7 @@ export class AnalyticsPanel extends LitElement {
   @state() private projectSearch = '';
   private commandOwner?: string;
   private queryKey = '';
+  private windowTimer?: ReturnType<typeof setInterval>;
   private readonly viewState = useViewState(this);
   private readonly query = new ResourceQueryController<AnalyticsQueryResult>(this, (state) => {
     this.result = this.query.belongsToWorkspace ? (state.data ?? null) : null;
@@ -90,8 +96,33 @@ export class AnalyticsPanel extends LitElement {
 
   connectedCallback() {
     super.connectedCallback();
-    if (this.injectedResult) this.result = this.injectedResult;
-    else void this.load();
+    if (this.injectedResult) {
+      this.result = this.injectedResult;
+      return;
+    }
+    void this.load();
+    this.windowTimer = setInterval(() => this.refreshAgedWindow(), WINDOW_CHECK_MS);
+  }
+
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    clearInterval(this.windowTimer);
+    this.windowTimer = undefined;
+  }
+
+  /**
+   * Sink appends invalidate the shared read, but records also age out of 24h/7d/30d with no
+   * append. Re-read a relative window once its result is older than WINDOW_MAX_AGE_MS.
+   */
+  private refreshAgedWindow() {
+    const { range } = this.selection;
+    const { status, observedAt } = this.query.state;
+    if (range !== '24h' && range !== '7d' && range !== '30d') return;
+    if (status !== 'ready' || observedAt === undefined) return;
+    if (Date.now() - observedAt < WINDOW_MAX_AGE_MS) return;
+    this.query.requireFresh().catch((err: unknown) => {
+      this.error = err instanceof Error ? err.message : String(err);
+    });
   }
 
   /** Hash changes re-render through the view-state controller; restore the query before paint. */
@@ -105,6 +136,16 @@ export class AnalyticsPanel extends LitElement {
   async load() {
     if (this.injectedResult) {
       this.result = this.injectedResult;
+      return;
+    }
+    const rangeError = analyticsViewRangeError(this.selection);
+    if (rangeError) {
+      // An impossible custom range never broadens into another query or export.
+      this.queryKey = '';
+      this.query.setQuery(undefined);
+      this.result = null;
+      this.loading = false;
+      this.error = rangeError;
       return;
     }
     const params = analyticsQueryParamsForView(this.selection);
@@ -312,6 +353,11 @@ export class AnalyticsPanel extends LitElement {
         loading: this.loading,
         hasActiveFilters: Object.keys(filters).length > 0 || sel.projects.length > 0,
         onToggle: (key, value) => this.toggleOpsFilter(key, value),
+        onClear: () =>
+          this.viewState.update((values) => {
+            for (const d of OPS_DIMENSIONS) values.set(F[d.key], '');
+            values.set(F.projects, []);
+          }, 'push'),
       });
     }
     if (!r.cost) return html`<div class="empty">Loading cost…</div>`;

@@ -203,7 +203,7 @@ export interface CiStats {
   inlineFixAttempts: DurationStats;
 }
 
-/** Distinct filter values present in the scanned corpus, for UI dropdowns. */
+/** Distinct filter values in the records read for the query's range, for UI dropdowns. */
 export interface AnalyticsDimensions {
   projects: string[];
   hosts: string[];
@@ -216,7 +216,7 @@ export interface AnalyticsQueryResult {
   generatedAt: string;
   /** Records matching the filter. */
   matchedRuns: number;
-  /** Records scanned before filtering. */
+  /** Records read for the query's range (month files from its start on), before filtering. */
   scannedRuns: number;
   /** Corrupt sink lines skipped while reading; >0 means the numbers cover slightly fewer runs. */
   parseFailures: number;

@@ -82,11 +82,11 @@ test('a review session observed twice is counted once and matches the run-detail
   ]);
   const usage = buildAnalyticsRecord(run).usage;
   assert.ok(usage);
-  assert.equal(usage.slices.length, 2);
-  assert.equal(usage.totals.valueUsd, 2.1);
+  // The second snapshot contributes only its growth over the first.
+  assert.equal(Number(usage.totals.valueUsd.toFixed(10)), 2.1);
   assert.equal(usage.totals.totalTokens, 1800);
   assert.equal(usage.coverage, 'full');
-  assert.deepEqual(usage.slices.map((s) => s.role).sort(), ['review', 'worker']);
+  assert.deepEqual(usage.slices.map((s) => s.role).sort(), ['review', 'review', 'worker']);
   assert.equal(usage.slices.find((s) => s.role === 'worker')?.seat, 'seat-a');
   assert.equal(usage.slices.find((s) => s.role === 'review')?.seat, null);
   // Subscription work is never billed; its value is a shadow amount.
@@ -94,19 +94,52 @@ test('a review session observed twice is counted once and matches the run-detail
   assert.match(runCostSummaryForRun(run)?.subtotal ?? '', /\$2\.10/);
 });
 
-test('a warm-handoff lifetime owned by an earlier run is left to that run', () => {
-  const inherited = receipt({
-    role: 'primary',
-    runnerSessionId: 'w0',
-    includesPriorRunLifetime: true,
-    totalTokens: 9000,
-    costUsd: 9,
-  });
-  const usage = buildAnalyticsRecord(makeRun([worker, inherited])).usage;
-  assert.ok(usage);
-  assert.equal(usage.sharedSessions, 1);
-  assert.equal(usage.totals.valueUsd, 1.5);
-  assert.equal(usage.coverage, 'partial');
+test('a conversation shared across family runs adds up to its final lifetime once', () => {
+  const first = makeRun([worker], { id: 'run-a', createdAt: '2026-12-18T09:00:00.000Z' });
+  const second = makeRun(
+    [
+      receipt({
+        role: 'primary',
+        runnerSessionId: 'w1',
+        includesPriorRunLifetime: true,
+        inputTokens: 2400,
+        outputTokens: 800,
+        cacheRead: 800,
+        totalTokens: 4000,
+        costUsd: 6,
+        measuredAt: '2026-12-18T11:00:00.000Z',
+      }),
+      receipt({ role: 'review', runnerSessionId: 'r9', totalTokens: 500, costUsd: 4 }),
+    ],
+    { id: 'run-b', createdAt: '2026-12-18T10:00:00.000Z' },
+  );
+  const third = makeRun(
+    [
+      receipt({
+        role: 'review',
+        runnerSessionId: 'r9',
+        totalTokens: 700,
+        costUsd: 6,
+        measuredAt: '2026-12-18T12:00:00.000Z',
+      }),
+    ],
+    { id: 'run-c', createdAt: '2026-12-18T11:30:00.000Z' },
+  );
+  const family = [first, second, third];
+  const records = family.map((run) => buildAnalyticsRecord(run, { familyRuns: family }).usage);
+  assert.deepEqual(
+    records.map((u) => u?.totals.valueUsd),
+    [1.5, 8.5, 2],
+    'A keeps $1.5; B adds the $4.5 worker growth and the $4 reviewer; C adds $2 reviewer growth',
+  );
+  assert.equal(
+    records.reduce((sum, u) => sum + (u?.totals.totalTokens ?? 0), 0),
+    4700,
+    'worker lifetime 4000 + reviewer lifetime 700',
+  );
+  assert.equal(records[1]?.sharedSessions, 1);
+  assert.equal(records[1]?.slices.find((s) => s.role === 'worker')?.carried, true);
+  assert.equal(records[2]?.slices[0]?.carried, true);
 });
 
 test('unpriced receipts are counted, excluded from $ and never priced as zero', () => {
@@ -322,4 +355,92 @@ test('a conversation that served several phases is attributed to its primary pha
     makeRun([{ ...worker, roles: ['primary', 'review-fix'] }]),
   ).usage;
   assert.equal(usage?.slices[0]?.role, 'worker');
+});
+
+test('billing follows the provider route even when the receipt reports a bare model', () => {
+  const usage = buildAnalyticsRecord(
+    makeRun(
+      [
+        receipt({
+          role: 'primary',
+          runner: 'pi',
+          runnerSessionId: 'bare',
+          model: 'localsparks/gpt-5.4',
+          actualModel: 'gpt-5.4',
+          inputTokens: 1_000_000,
+          totalTokens: 1_000_000,
+          costUsd: 0,
+        }),
+      ],
+      { metrics: { nudgeCount: 0, model: 'localsparks/gpt-5.4', runner: 'pi' } },
+    ),
+  ).usage;
+  const slice = usage?.slices[0];
+  assert.equal(slice?.billing, 'local');
+  assert.equal(slice?.provider, 'localsparks');
+  assert.equal(slice?.model, 'gpt-5.4');
+  assert.equal(slice?.billedUsd, 0);
+  assert.equal(slice?.valueUsd, 2.5, 'shadow value at the bare model reference rate');
+});
+
+test('a multi-model session splits into per-model slices that keep its subtotal', () => {
+  const usage = buildAnalyticsRecord(
+    makeRun([
+      receipt({
+        role: 'primary',
+        runnerSessionId: 'mm',
+        totalTokens: 1000,
+        costUsd: 10,
+        modelUsage: {
+          'claude-opus-5': { inputTokens: 500, outputTokens: 300, totalTokens: 800, costUsd: 8 },
+          'claude-haiku-5-5': {
+            inputTokens: 150,
+            outputTokens: 50,
+            totalTokens: 200,
+            costUsd: 2,
+          },
+        },
+      }),
+    ]),
+  ).usage;
+  assert.deepEqual(
+    usage?.slices.map((s) => [s.model, s.valueUsd, s.totalTokens]),
+    [
+      ['claude-opus-5', 8, 800],
+      ['claude-haiku-5-5', 2, 200],
+    ],
+  );
+  assert.equal(usage?.totals.valueUsd, 10);
+});
+
+test('rebuilding the same run object after its receipts change uses the new receipts', () => {
+  const run = makeRun([{ ...worker, costUsd: 4 }]);
+  assert.equal(buildAnalyticsRecord(run).usage?.totals.valueUsd, 4);
+  run.sessionUsage = [{ ...worker, costUsd: 7, measuredAt: '2026-12-18T10:40:00.000Z' }];
+  assert.equal(buildAnalyticsRecord(run).usage?.totals.valueUsd, 7);
+});
+
+test('a long hourly request falls back to daily buckets and the series reconciles with totals', () => {
+  const records = [
+    runRecord('sep', '2026-09-02T10:00:00.000Z', 4),
+    runRecord('dec', '2026-12-18T10:00:00.000Z', 6),
+  ];
+  const cost = aggregateAnalytics(
+    records,
+    {
+      since: '2026-09-01T00:00:00.000Z',
+      until: '2026-12-19T00:00:00.000Z',
+      bucket: 'hour',
+      include: ['cost'],
+    },
+    NOW,
+  ).cost;
+  assert.ok(cost);
+  assert.equal(cost.bucket, 'day');
+  const seriesValue = cost.series.reduce(
+    (sum, b) => sum + Object.values(b.byBilling).reduce((s, p) => s + p.valueUsd, 0),
+    0,
+  );
+  assert.equal(seriesValue, cost.totals.valueUsd);
+  assert.equal(cost.totals.valueUsd, 10);
 });

@@ -6,7 +6,7 @@ import {
   USAGE_BILLING_MODES,
 } from '../contracts/analytics-cost.js';
 import { ASSESSMENT_CONSUMERS } from '../contracts/assessment.js';
-import type { FlowType, RunLane } from '../contracts/runs.js';
+import { FLOW_TYPES, RUN_LANES } from '../contracts/runs/flows.js';
 import { GLOBAL_CHAT_SESSION_ID } from '../surfaces/command-center.js';
 
 import type { ResourceKey } from './keys.js';
@@ -63,16 +63,6 @@ export function triageParams(params: unknown): Record<string, unknown> {
     throw new Error('Invalid triage evidence selector');
   return value;
 }
-
-const FLOW_TYPES: readonly FlowType[] = [
-  'fix-bug',
-  'review-pr',
-  'qa',
-  'dev',
-  'pr-complete',
-  'update-branch',
-];
-const RUN_LANES: readonly RunLane[] = ['production', 'validation', 'comparison'];
 
 function choice<T extends string>(entry: unknown, field: string, allowed: readonly T[]): T {
   const match = allowed.find((item) => item === entry);

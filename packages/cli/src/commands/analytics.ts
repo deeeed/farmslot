@@ -40,14 +40,17 @@ function formatQuery(r: AnalyticsQueryResult): string {
   lines.push(`nudges: avg=${r.nudges.avg} zeroRate=${r.nudges.zeroRate}`);
   if (r.cost) {
     const t = r.cost.totals;
+    // Unpriced usage is counted, never printed as $0.
+    const value = (v: { valueUsd: number; unpricedReceipts: number }) =>
+      v.valueUsd === 0 && v.unpricedReceipts
+        ? 'unpriced'
+        : `$${v.valueUsd.toFixed(2)}${v.unpricedReceipts ? '+' : ''}`;
     lines.push('');
     lines.push(
-      `cost: billed=$${t.billedUsd.toFixed(2)} value=$${t.valueUsd.toFixed(2)} tokens=${t.totalTokens} unpriced=${t.unpricedReceipts}/${t.receipts} runs=${r.cost.runs} sessions=${r.cost.sessions}`,
+      `cost: billed=$${t.billedUsd.toFixed(2)} value=${value(t)} tokens=${t.totalTokens} unpriced=${t.unpricedReceipts}/${t.receipts} runs=${r.cost.runs} sessions=${r.cost.sessions}`,
     );
     for (const p of r.cost.byProject.slice(0, 10))
-      lines.push(
-        `  ${p.project.padEnd(24)} value=$${p.valueUsd.toFixed(2)} billed=$${p.billedUsd.toFixed(2)}`,
-      );
+      lines.push(`  ${p.project.padEnd(24)} value=${value(p)} billed=$${p.billedUsd.toFixed(2)}`);
   }
   return lines.join('\n');
 }

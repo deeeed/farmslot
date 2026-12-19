@@ -13,6 +13,7 @@ import { captureRunResources, publishRunResources } from '../resources/run-chang
 import { getAllRuns, getRun } from './store/state.js';
 import { buildAnalyticsRecord, hostFromSlotId, round2 } from './analytics-record.js';
 import { appendAnalyticsRecord } from './analytics-sink.js';
+import { costAccountingRevision } from './cost-accounting-revision.js';
 
 // Run analytics emission. Record building, sink I/O and aggregation live in the sibling
 // analytics-* modules. See docs/plans/pipeline-ops-analytics-goal.md.
@@ -26,6 +27,16 @@ export {
 } from './analytics-sink.js';
 
 const analyticsAppendTails = new Map<string, Promise<void>>();
+/** Accounting revision and usage behind each run's last emitted record, for late usage. */
+const emittedAccounting = new Map<string, { revision: string; usage: string }>();
+
+/** Runs sharing this run's family: the scope of cross-run conversation accounting. */
+export function analyticsFamilyRuns(run: Run): Run[] {
+  if (!run.familyId) return [run];
+  return getAllRuns().filter((candidate) => candidate.familyId === run.familyId);
+}
+
+const usageDigest = (record: RunAnalyticsRecord) => JSON.stringify(record.usage?.totals ?? null);
 
 /**
  * Snapshot machine pressure at prepare start. `load1`/`freeMemPct` reflect the ORCHESTRATOR
@@ -56,7 +67,7 @@ export function captureHostLoadSnapshot(slotId: string | null): HostLoadSnapshot
  */
 export async function recordHeldResultAnalytics(run: Run): Promise<void> {
   if (!isHeldForResultDecision(run)) return;
-  await appendAnalyticsRecord(buildAnalyticsRecord(run));
+  await appendAnalyticsRecord(buildAnalyticsRecord(run, { familyRuns: analyticsFamilyRuns(run) }));
 }
 
 /**
@@ -75,17 +86,28 @@ export function emitAnalyticsForTerminalRun(
   opts?: { backfilled?: boolean },
 ): Promise<void> | null {
   if (!isTerminalRunStatus(run.status)) return null;
-  if (run.analyticsEmittedAt) return null;
+  const emitted = emittedAccounting.get(run.id);
+  if (run.analyticsEmittedAt && !emitted) return null;
   let record: RunAnalyticsRecord;
+  let revision: string;
   try {
-    // buildAnalyticsRecord runs synchronously — keep it inside the try so a malformed run can't
-    // throw out of updateRun/archiveRun/deleteRun. A build failure leaves the run un-emitted
-    // (flag unset) and recoverable via analyticsBackfill.
-    record = buildAnalyticsRecord(run, opts);
+    // Revision and record are built synchronously — keep them inside the try so a malformed run
+    // can't throw out of updateRun/archiveRun/deleteRun. A build failure leaves the run
+    // un-emitted (flag unset) and recoverable via analyticsBackfill.
+    revision = costAccountingRevision(run);
+    // Usage can land after the terminal record (worker discovery at slot release). Only a changed
+    // accounting revision is rebuilt, and only changed usage is appended; the query keeps the
+    // latest record per run. After a restart, `analytics.backfill --enrich` repairs instead.
+    if (run.analyticsEmittedAt && emitted?.revision === revision) return null;
+    record = buildAnalyticsRecord(run, { ...opts, familyRuns: analyticsFamilyRuns(run) });
   } catch (err) {
     console.warn(
       `[analytics] failed to build record for run ${run.id}: ${err instanceof Error ? err.message : String(err)}`,
     );
+    return null;
+  }
+  if (run.analyticsEmittedAt && emitted?.usage === usageDigest(record)) {
+    emittedAccounting.set(run.id, { revision, usage: emitted.usage });
     return null;
   }
   // Snapshot the record at call time, then append behind any in-flight write for
@@ -100,6 +122,7 @@ export function emitAnalyticsForTerminalRun(
     .catch(() => undefined)
     .then(() =>
       appendAnalyticsRecord(record).then(() => {
+        emittedAccounting.set(run.id, { revision, usage: usageDigest(record) });
         // A later hatch mutates this same object to a new completedAt. Stamping
         // the old failure timestamp would block a retry if the override append
         // then failed.

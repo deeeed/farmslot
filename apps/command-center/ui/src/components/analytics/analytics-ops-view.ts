@@ -34,14 +34,23 @@ export interface OpsViewContext {
   loading: boolean;
   hasActiveFilters: boolean;
   onToggle: (key: OpsDimensionKey, value: string) => void;
+  onClear: () => void;
 }
 
-function renderFilters({ result, filters, onToggle }: OpsViewContext) {
+function renderFilters({ result, filters, onToggle, onClear, hasActiveFilters }: OpsViewContext) {
   return html`<div class="filters">
+    ${hasActiveFilters
+      ? html`<div>
+          <button data-action="clear-filters" @click=${onClear}>Clear filters</button>
+        </div>`
+      : nothing}
     ${OPS_DIMENSIONS.map((d) => {
-      const options = result.dimensions[d.dim];
-      if (options.length === 0) return nothing;
       const active = filters[d.key];
+      // A selection outside the records read for this range stays visible and clearable.
+      const options = [
+        ...new Set([...result.dimensions[d.dim], ...(active ? [active] : [])]),
+      ].sort();
+      if (options.length === 0) return nothing;
       return html`<div class="filter-row">
         <span class="dim-label">${d.label}</span>
         <div class="pills">
@@ -143,7 +152,7 @@ export function renderOpsView(context: OpsViewContext) {
   return html`<section data-analytics-view="ops">
     ${renderFilters(context)}
     <div class="stat-line">
-      <strong>${r.matchedRuns}</strong> / ${r.scannedRuns} runs ·
+      <strong>${r.matchedRuns}</strong> / ${r.scannedRuns} runs read for this range ·
       <span class="muted">status</span> ${Object.entries(r.byStatus)
         .map(([k, v]) => `${k}=${v}`)
         .join('  ')}${r.parseFailures > 0

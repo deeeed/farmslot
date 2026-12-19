@@ -231,7 +231,8 @@ export function aggregateAnalytics(
   const matched = runs.filter(
     (r) => matchesDimensions(r, params) && inRange(r, range.since, range.until),
   );
-  // Dimensions reflect the full scanned corpus so UI filter dropdowns offer every value.
+  // Dimensions and scannedRuns cover the records read for this query: month files from the
+  // range start on (all of them for an unbounded range), not only the filtered matches.
   const distinct = (pick: (r: AnalyticsRecord) => string | null) =>
     [...new Set(records.map(pick).filter((v): v is string => !!v))].sort();
 

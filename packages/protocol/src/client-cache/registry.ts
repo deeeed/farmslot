@@ -744,7 +744,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
   [Methods.ANALYTICS_QUERY]: {
     ...domainDefinition,
     normalizeParams: analyticsParams,
-    // Dimensions/scannedRuns cover the whole corpus even on a project-filtered read.
+    // Dimensions/scannedRuns cover every record read for the range, even on a project filter.
     dependencies: () => [farmKey('analytics')],
   },
   [Methods.COPILOT_STATUS]: {

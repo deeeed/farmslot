@@ -29,8 +29,12 @@ type ClosedSession = Pick<
   | 'workLinks'
 >;
 
-/** Sessions already recorded by this gateway; several close paths can observe one close. */
-const recorded = new Set<string>();
+/**
+ * Usage already recorded per session by this gateway. Several close paths can observe one close;
+ * a resumed conversation that spends more and closes again records its new cumulative usage
+ * (the query keeps the latest record per session).
+ */
+const recorded = new Map<string, string>();
 
 /** Pool workspace containing `cwd`, once per close; slot count is bounded by fleet config. */
 async function projectForWorkspace(executionNodeId: string, cwd: string): Promise<string | null> {
@@ -89,7 +93,8 @@ export async function recordNativeSessionAnalytics(
   source: AnalyticsSessionSource,
 ): Promise<void> {
   const key = `${session.executionNodeId}\u0000${session.id}`;
-  if (recorded.has(key)) return;
+  const usageKey = JSON.stringify(session.liveUsage ?? null);
+  if (recorded.get(key) === usageKey) return;
   const project =
     session.workLinks?.project ??
     (await projectForWorkspace(session.executionNodeId, session.cwd)) ??
@@ -97,15 +102,19 @@ export async function recordNativeSessionAnalytics(
   const record = buildSessionAnalyticsRecord(session, source, {
     project,
     host: sessionHost(session.executionNodeId),
-    ts: new Date().toISOString(),
+    // The last usage observation dates the spend, so re-observing a closed session after a
+    // restart rewrites the same record instead of moving it into the current window.
+    ts: session.liveUsage?.observedAt ?? new Date().toISOString(),
   });
-  if (!record || recorded.has(key)) return;
-  recorded.add(key);
+  if (!record || recorded.get(key) === usageKey) return;
+  const previous = recorded.get(key);
+  recorded.set(key, usageKey);
   try {
     await appendAnalyticsRecord(record);
   } catch (error) {
     // Let a later close observation retry the write.
-    recorded.delete(key);
+    if (previous === undefined) recorded.delete(key);
+    else recorded.set(key, previous);
     throw error;
   }
 }

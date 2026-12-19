@@ -3,7 +3,6 @@ import type { UsageBillingMode } from '@farmslot/protocol';
 /**
  * Declarative billing for cost analytics. `providerModes` keys are the provider half of a
  * structured `<provider>/<model>` route this runner reports (e.g. a local inference provider).
- * Kept dependency-free so the analytics sink can resolve billing without loading the registry.
  */
 export interface RunnerBillingProfile {
   mode: UsageBillingMode;
@@ -18,8 +17,13 @@ export const OPEN_PROVIDER_BILLING: RunnerBillingProfile = {
   providerModes: { localsparks: 'local', omlx: 'local', ollama: 'local', lmstudio: 'local' },
 };
 
-/** Billing by runner id; each `RunnerDefinition.billing` references its entry here. */
-export const RUNNER_BILLING: Readonly<Record<string, RunnerBillingProfile>> = {
+/**
+ * The single declarative billing owner, keyed by registry runner id. Kept outside
+ * `RunnerDefinition` so the analytics sink resolves billing without loading the runner registry
+ * (and the run store behind it). `null` declares a runner whose usage has no billing account.
+ * `usage-billing.test.ts` keeps this table and `KNOWN_RUNNERS` in step.
+ */
+export const RUNNER_BILLING: Readonly<Record<string, RunnerBillingProfile | null>> = {
   claude: SUBSCRIPTION_BILLING,
   'claude-acp': SUBSCRIPTION_BILLING,
   codex: SUBSCRIPTION_BILLING,
@@ -28,4 +32,6 @@ export const RUNNER_BILLING: Readonly<Record<string, RunnerBillingProfile>> = {
   antigravity: SUBSCRIPTION_BILLING,
   pi: OPEN_PROVIDER_BILLING,
   opencode: OPEN_PROVIDER_BILLING,
+  none: null,
+  scripted: null,
 };
