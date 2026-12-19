@@ -1,5 +1,11 @@
 import type { WorkerTransport } from './contracts/agents.js';
 import { isRunEvidenceVideoArtifact } from './runs/artifact-media.js';
+import {
+  resolveSettingsTarget,
+  type SettingKey,
+  type SettingsSectionId,
+  settingsTargetHash,
+} from './surfaces/settings-view-state.js';
 import { formatDispatchCardReply, parseDispatchCardPayload } from './interactive-cards-dispatch.js';
 
 export { formatDispatchCardReply };
@@ -149,7 +155,7 @@ const TARGET_KEYS_BY_VIEW: Readonly<Record<string, ReadonlySet<string>>> = {
   devices: new Set(['view', 'panes']),
   pr: new Set(['view', 'repo', 'number']),
   backlog: new Set(['view', 'itemId']),
-  settings: new Set(['view']),
+  settings: new Set(['view', 'section', 'setting']),
 };
 
 export type InteractiveCardRunTab = 'overview' | 'evidence' | 'timeline' | 'diff';
@@ -168,7 +174,7 @@ export type InteractiveCardTarget =
   | { view: 'devices'; panes?: string[] }
   | { view: 'pr'; repo?: string; number?: number }
   | { view: 'backlog'; itemId?: string }
-  | { view: 'settings' };
+  | { view: 'settings'; section?: SettingsSectionId; setting?: SettingKey };
 
 export interface InteractiveCardLink {
   label: string;
@@ -673,6 +679,19 @@ function readSafeViewId(record: Readonly<Record<string, unknown>>, key: string):
   return trimmed;
 }
 
+function validateSettingsTarget(
+  raw: Readonly<Record<string, unknown>>,
+): InteractiveCardTarget | null {
+  if (raw.section === undefined && raw.setting === undefined) return { view: 'settings' };
+  const target = resolveSettingsTarget(raw.section, raw.setting);
+  if (!target) return null;
+  return {
+    view: 'settings',
+    ...(raw.section !== undefined ? { section: target.section } : {}),
+    ...(target.setting ? { setting: target.setting } : {}),
+  };
+}
+
 /** Validate a typed semantic navigation target (strictly Farmslot-native views; never raw URLs). */
 export function validateInteractiveCardTarget(raw: unknown): InteractiveCardTarget | null {
   if (!isPlainRecord(raw)) return null;
@@ -772,7 +791,7 @@ export function validateInteractiveCardTarget(raw: unknown): InteractiveCardTarg
       return { view: 'backlog', itemId };
     }
     case 'settings':
-      return { view: 'settings' };
+      return validateSettingsTarget(raw);
     default:
       return null;
   }
@@ -1846,8 +1865,10 @@ export function resolveCommandCenterCardTarget(target: InteractiveCardTarget): s
     case 'backlog': {
       return target.itemId ? `#backlog?item=${encodeURIComponent(target.itemId)}` : '#backlog';
     }
-    case 'settings':
-      return '#config';
+    case 'settings': {
+      const settings = resolveSettingsTarget(target.section, target.setting);
+      return settings ? settingsTargetHash(settings) : '#config';
+    }
   }
 }
 
@@ -1898,7 +1919,9 @@ export function resolveCompanionCardTarget(target: InteractiveCardTarget): Compa
         ? { pathname: `/backlog/${encodeURIComponent(target.itemId)}` }
         : { pathname: '/(tabs)/backlog' };
     }
-    case 'settings':
-      return { pathname: '/(tabs)/settings' };
+    case 'settings': {
+      const settings = resolveSettingsTarget(target.section, target.setting);
+      return { pathname: '/(tabs)/settings', ...(settings ? { params: { ...settings } } : {}) };
+    }
   }
 }

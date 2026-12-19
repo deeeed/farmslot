@@ -50,8 +50,8 @@ export function sectionForHash(hash: string): ShellRoute | null {
 
 /**
  * Strip shell-global params (`projects`, `machines`, `panels=sidebar`, `sidebarWidth`)
- * and transient markers (`sharedView`) so remembered section hashes never overwrite
- * current global filters or sidebar state when restored later.
+ * and transient markers (`sharedView`, `setting`) so remembered section hashes never overwrite
+ * current global filters or sidebar state, or highlight an old setting, when restored later.
  */
 export function stripShellGlobalParams(hash: string): string {
   const { route, params } = parseHashRoute(hash);
@@ -59,6 +59,7 @@ export function stripShellGlobalParams(hash: string): string {
   params.delete('machines');
   params.delete('sidebarWidth');
   params.delete('sharedView');
+  params.delete('setting');
   if (params.has('panels')) {
     const keptPanels = params
       .getAll('panels')

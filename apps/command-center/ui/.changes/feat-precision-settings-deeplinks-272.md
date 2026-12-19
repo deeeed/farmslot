@@ -1,0 +1,2 @@
+- Settings links such as `#config?setting=chat.composer.delivery` scroll to the exact setting and highlight it for 2.5 seconds.
+- Messages sent while a turn is running now queue by default. A saved Steer choice is kept; change it under Settings → Chat composer.

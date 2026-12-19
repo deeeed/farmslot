@@ -5,21 +5,25 @@ import { StyleSheet, Text, View } from 'react-native';
 import { ScalePressable } from '../../components/ui/ScalePressable';
 import { colors, fonts, radii, spacing, tabularNums } from '../../lib/theme';
 
+import type { SettingAnchorId } from './settings-spotlight-model';
 import type { SettingsStatusTone } from './settings-summary-model';
+import { SettingsSpotlightAnchor } from './SettingsSpotlight';
 
 export interface SettingsRowGroupProps {
   title?: string;
   footer?: string;
+  /** Lets a settings deep link scroll to and highlight this group. */
+  anchor?: SettingAnchorId;
   children: React.ReactNode;
 }
 
-export function SettingsRowGroup({ title, footer, children }: SettingsRowGroupProps) {
+export function SettingsRowGroup({ title, footer, anchor, children }: SettingsRowGroupProps) {
   return (
-    <View style={styles.group}>
+    <SettingsSpotlightAnchor anchor={anchor} style={styles.group}>
       {title ? <Text style={styles.groupTitle}>{title}</Text> : null}
       <View style={styles.card}>{children}</View>
       {footer ? <Text style={styles.groupFooter}>{footer}</Text> : null}
-    </View>
+    </SettingsSpotlightAnchor>
   );
 }
 
@@ -102,6 +106,7 @@ export interface SettingsInlineBlockProps {
   title: string;
   subtitle?: string;
   trailing?: React.ReactNode;
+  anchor?: SettingAnchorId;
   children: React.ReactNode;
   isLast?: boolean;
 }
@@ -112,11 +117,15 @@ export function SettingsInlineBlock({
   title,
   subtitle,
   trailing,
+  anchor,
   children,
   isLast = false,
 }: SettingsInlineBlockProps) {
   return (
-    <View style={[styles.inlineBlock, !isLast && styles.rowBorder]}>
+    <SettingsSpotlightAnchor
+      anchor={anchor}
+      style={[styles.inlineBlock, !isLast && styles.rowBorder]}
+    >
       <View style={styles.inlineHeader}>
         <View style={[styles.iconBadge, { backgroundColor: iconColor + '1A' }]}>
           <Ionicons name={icon} size={16} color={iconColor} />
@@ -134,7 +143,7 @@ export function SettingsInlineBlock({
         {trailing ? <View style={styles.inlineTrailing}>{trailing}</View> : null}
       </View>
       <View style={styles.inlineBody}>{children}</View>
-    </View>
+    </SettingsSpotlightAnchor>
   );
 }
 

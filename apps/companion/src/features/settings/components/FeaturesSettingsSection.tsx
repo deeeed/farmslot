@@ -44,6 +44,7 @@ export function FeaturesSettingsSection() {
   return (
     <SettingsRowGroup
       title="Features"
+      anchor="features"
       footer={
         storageError ??
         'Turn optional Companion features on or off immediately without restarting the app.'

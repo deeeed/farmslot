@@ -1,4 +1,18 @@
-/** Brief sections kept beside `bootstrap-brief.ts`: project index and ADR-078 Lead graph tools. */
+/** Brief sections kept beside `bootstrap-brief.ts`: project index, card targets and ADR-078 Lead graph tools. */
+
+import { SETTING_KEYS, SETTING_SECTIONS, SETTINGS_SECTION_IDS } from '@farmslot/protocol';
+
+/** A setting already opens its own section, so the brief names only the other sections. */
+const SECTIONS_WITHOUT_KEYS = SETTINGS_SECTION_IDS.filter(
+  (id) => !SETTING_KEYS.some((key) => SETTING_SECTIONS[key] === id),
+);
+
+/** Typed `links` / `openTarget` targets a card may use. */
+export const COPILOT_CARD_TARGET_HINT = [
+  '`links` (any card) and `openTarget` (media/diff/review-gate) take typed targets, never URLs:',
+  '`run` (`tab`: overview|evidence|timeline|diff), `slot` (`tab`: overview|terminal|diff), `devices` (`panes`: slotId:resourceId), `pr`, `backlog`,',
+  `\`settings\` (\`setting\`: ${SETTING_KEYS.join('|')}; or \`section\`: ${SECTIONS_WITHOUT_KEYS.join('|')}).`,
+].join(' ');
 
 export interface CopilotProjectIndexEntry {
   name: string;

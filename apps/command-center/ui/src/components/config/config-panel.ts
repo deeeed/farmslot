@@ -9,8 +9,6 @@ import type {
   ConfigProjectAutoRecoveryUpdateResult,
   ConfigProjectResult,
   ConfigProjectsResult,
-  FeatureFlagOverrides,
-  FeatureFlagsMap,
   NotificationCategory,
   NotificationPreferences,
   PoolConfig,
@@ -20,9 +18,7 @@ import type {
   SlotStatus,
 } from '@farmslot/protocol';
 import {
-  isFeatureFlagBlockedByDependency,
   isNotificationSnoozed,
-  listFeatureFlagsForSurface,
   Methods,
   NOTIFICATION_CATEGORY_DEFINITIONS,
   NOTIFICATION_SNOOZE_PRESETS,
@@ -33,6 +29,7 @@ import './config-native-profiles-section.js';
 import './dispatch-preferences-section.js';
 import './external-file-settings-section.js';
 import './farm-integration-maturity.js';
+import './features-settings-section.js';
 import './llm-config.js';
 import './quick-asks-config-section.js';
 import './template-viewer.js';
@@ -44,13 +41,6 @@ import '../shared/source-status-panel.js';
 import { gateway } from '../../gateway-client.js';
 import { getResourceWorkspaceKey } from '../../resource-cache.js';
 import { getState, type GlobalFilters, subscribe } from '../../state.js';
-import {
-  FEATURE_FLAGS_CHANGED,
-  getFeatureFlagOverrides,
-  getFeatureFlags,
-  resetFeatureFlagOverrides,
-  setFeatureFlagOverride,
-} from '../../utils/feature-flags.js';
 import { renderMarkdown } from '../../utils/markdown.js';
 import {
   clearNotificationSnooze,
@@ -88,6 +78,11 @@ import {
 } from './config-panel-url-state.js';
 import { CONFIG_SIDEBAR_POLICIES, filterConfigSidebar } from './config-search-model.js';
 import { renderRunnerQuota } from './seat-quota-rows.js';
+import {
+  SETTING_SPOTLIGHT_CSS,
+  SettingSpotlightController,
+  settingsTargetForHash,
+} from './setting-spotlight.js';
 
 type PoolViewMode = 'structured' | 'editor';
 type ProjectTab = ConfigProjectTab;
@@ -128,13 +123,16 @@ export class ConfigPanel extends LitElement {
   @state() private _projectLearnings = new Map<string, ProjectLearningsDocument>();
   @state() private _projectLearningsLoading = false;
   @state() private _projectLearningsError = '';
-  @state() private _featureFlags: FeatureFlagsMap = getFeatureFlags();
-  @state() private _featureFlagOverrides: FeatureFlagOverrides = getFeatureFlagOverrides();
   @state() private _notificationPrefs: NotificationPreferences = getNotificationPreferences();
   @state() private _notificationPermission: NotificationPermissionState =
     getNotificationPermissionState();
   @state() private _testNotificationStatus = '';
   @state() private _sidebarQuery = '';
+
+  constructor() {
+    super();
+    new SettingSpotlightController(this, { sections: ['notifications'] });
+  }
 
   // Light DOM so Monaco CSS works
   protected override createRenderRoot() {
@@ -239,25 +237,26 @@ export class ConfigPanel extends LitElement {
     }, remainingMs);
   }
 
-  private _onFeatureFlagsChanged = () => {
-    this._featureFlags = getFeatureFlags();
-    this._featureFlagOverrides = getFeatureFlagOverrides();
-  };
-
   private _onNotificationPreferencesChanged = () => {
     this._notificationPrefs = getNotificationPreferences();
     this._notificationPermission = getNotificationPermissionState();
     this._syncSnoozeTimer();
   };
 
+  /** A settings link also leaves a machine or project picked here, which `initialPath` misses. */
+  private _openSettingsTarget = () => {
+    if (!settingsTargetForHash() || this._selection?.kind === 'settings') return;
+    this.leavePoolEditor();
+    this._selection = { kind: 'settings' };
+  };
+
   connectedCallback() {
     super.connectedCallback();
-    this._featureFlags = getFeatureFlags();
-    this._featureFlagOverrides = getFeatureFlagOverrides();
+    this._openSettingsTarget();
+    window.addEventListener('hashchange', this._openSettingsTarget);
     this._notificationPrefs = getNotificationPreferences();
     this._notificationPermission = getNotificationPermissionState();
     this._syncSnoozeTimer();
-    window.addEventListener(FEATURE_FLAGS_CHANGED, this._onFeatureFlagsChanged);
     window.addEventListener(
       NOTIFICATION_PREFERENCES_CHANGED,
       this._onNotificationPreferencesChanged,
@@ -276,9 +275,9 @@ export class ConfigPanel extends LitElement {
 
   disconnectedCallback() {
     super.disconnectedCallback();
+    window.removeEventListener('hashchange', this._openSettingsTarget);
     clearTimeout(this._snoozeTimer);
     this._snoozeTimer = undefined;
-    window.removeEventListener(FEATURE_FLAGS_CHANGED, this._onFeatureFlagsChanged);
     window.removeEventListener(
       NOTIFICATION_PREFERENCES_CHANGED,
       this._onNotificationPreferencesChanged,
@@ -1352,7 +1351,11 @@ export class ConfigPanel extends LitElement {
     return html`
       <dispatch-preferences-section></dispatch-preferences-section>
       <external-file-settings-section></external-file-settings-section>
-      <div class="cp-section" data-testid="cc-settings-notifications">
+      <div
+        class="cp-section"
+        data-testid="cc-settings-notifications"
+        data-settings-section="notifications"
+      >
         <div class="cp-section-title cp-section-title--row">
           <span>Notifications</span>
           <div class="cp-notif-actions">
@@ -1393,7 +1396,7 @@ export class ConfigPanel extends LitElement {
           </div>
         </div>
         <div class="cp-auto-card">
-          <div class="cp-auto-card-head">
+          <div class="cp-auto-card-head" data-setting-id="notifications.enabled">
             <div>
               <div class="cp-auto-title">Enable notifications</div>
               <div class="cp-auto-subtitle">
@@ -1402,7 +1405,7 @@ export class ConfigPanel extends LitElement {
             </div>
             ${this.renderNotificationCoreToggle('enabled', prefs.enabled ? 'Enabled' : 'Disabled')}
           </div>
-          <div class="cp-auto-card-head">
+          <div class="cp-auto-card-head" data-setting-id="notifications.sound">
             <div>
               <div class="cp-auto-title">Sound</div>
               <div class="cp-auto-subtitle">
@@ -1411,7 +1414,7 @@ export class ConfigPanel extends LitElement {
             </div>
             ${this.renderNotificationCoreToggle('sound', 'Sound')}
           </div>
-          <div class="cp-auto-card-head">
+          <div class="cp-auto-card-head" data-setting-id="notifications.background">
             <div>
               <div class="cp-auto-title">Background OS notifications</div>
               <div class="cp-auto-subtitle">
@@ -1420,7 +1423,7 @@ export class ConfigPanel extends LitElement {
             </div>
             ${this.renderNotificationCoreToggle('backgroundNotifications', 'Background')}
           </div>
-          <div class="cp-auto-card-head">
+          <div class="cp-auto-card-head" data-setting-id="notifications.watchlistOnly">
             <div>
               <div class="cp-auto-title">Watchlist-only focus</div>
               <div class="cp-auto-subtitle">
@@ -1492,67 +1495,7 @@ export class ConfigPanel extends LitElement {
           )}
         </div>
       </div>
-      <div class="cp-section" data-testid="cc-settings-features">
-        <div class="cp-section-title cp-section-title--row">
-          <span>Features</span>
-          <button
-            type="button"
-            class="cp-reset-link"
-            data-testid="cc-feature-flags-reset"
-            ?disabled=${Object.keys(this._featureFlagOverrides).length === 0}
-            @click=${() => {
-              this._featureFlags = resetFeatureFlagOverrides();
-              this._featureFlagOverrides = getFeatureFlagOverrides();
-            }}
-          >
-            Reset to defaults
-          </button>
-        </div>
-        <div class="cp-auto-card">
-          ${listFeatureFlagsForSurface('command-center').map((def) => {
-            const blocker = isFeatureFlagBlockedByDependency(this._featureFlags, def.id);
-            const checked = this._featureFlags[def.id];
-            return html`
-              <div
-                class="cp-auto-card-head cp-feature-row ${blocker ? 'is-blocked' : ''}"
-                data-testid=${`cc-feature-flag-row-${def.id}`}
-              >
-                <div>
-                  <div class="cp-auto-title cp-feature-title">
-                    <span>${def.label}</span>
-                    ${def.category === 'experimental'
-                      ? html`<span class="cp-feature-badge">Experimental</span>`
-                      : nothing}
-                  </div>
-                  <div class="cp-auto-subtitle">${def.description}</div>
-                  ${blocker
-                    ? html`<div
-                        class="cp-feature-dep"
-                        data-testid=${`cc-feature-flag-dep-${def.id}`}
-                      >
-                        Requires ${blocker.label}
-                      </div>`
-                    : nothing}
-                </div>
-                <label class="cp-switch-row ${blocker ? 'is-disabled' : ''}">
-                  <input
-                    type="checkbox"
-                    data-testid=${`cc-feature-flag-${def.id}`}
-                    .checked=${checked}
-                    ?disabled=${Boolean(blocker)}
-                    @change=${(e: Event) => {
-                      const enabled = (e.target as HTMLInputElement).checked;
-                      this._featureFlags = setFeatureFlagOverride(def.id, enabled);
-                      this._featureFlagOverrides = getFeatureFlagOverrides();
-                    }}
-                  />
-                  ${checked ? 'Enabled' : 'Disabled'}
-                </label>
-              </div>
-            `;
-          })}
-        </div>
-      </div>
+      <features-settings-section></features-settings-section>
       <quick-asks-config-section></quick-asks-config-section>
     `;
   }
@@ -1665,7 +1608,11 @@ export class ConfigPanel extends LitElement {
 
   render() {
     return html`
-      ${renderConfigPanelStyles()} ${this._loading ? nothing : this.renderSidebar()}
+      ${renderConfigPanelStyles()}
+      <style>
+        ${SETTING_SPOTLIGHT_CSS}
+      </style>
+      ${this._loading ? nothing : this.renderSidebar()}
       <div
         class="cp-content"
         style="${this._selection?.kind === 'flows' ? 'padding:0; overflow:hidden;' : ''}"

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { validateInteractiveCard } from '@farmslot/protocol';
+import { SETTING_KEYS, validateInteractiveCard } from '@farmslot/protocol';
 
 import { buildCopilotBootstrapBrief, sanitizeRepoIdentity } from './bootstrap-brief.js';
 import { DEFAULT_COPILOT_SOUL } from './soul.js';
@@ -149,6 +149,7 @@ test('slim CLI-first bootstrap brief includes soul, CLI directory, cards, and ex
   assert.ok('visual' in parsedCardsDoc.supportedKinds);
   assert.match(brief, /--fs-accent/);
   assert.match(brief, /\/visual/);
+  for (const key of SETTING_KEYS) assert.ok(cardsSection.includes(key), key);
   for (const [kind, example] of exampleEntries) {
     const validated = validateInteractiveCard(example);
     assert.ok(validated, `bootstrap brief example "${kind}" must be parser-valid`);

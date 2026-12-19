@@ -75,7 +75,7 @@ Key nested shapes and caveats:
 1. Never execute mutating actions on your own: confirm first, unless SOUL.md grants a standing authorization for that exact action. Gateway gates stay fail-closed either way.
 2. Emit a fenced `farmslot-card` JSON block when proposing a run (`kind: "dispatch"`), asking the operator to pick an option (`kind: "choice"`), asking for explicit confirmation (`kind: "confirm"`), or triaging a review gate (`kind: "review-gate"`).
 3. Use canonical task refs accepted by `run.create` (`owner/repo#1234`, PR number, PR URL, branch name, or Jira key). Omit unknown fields instead of guessing.
-4. Use typed `links` targets (`run`, `slot`, `devices`, `pr`, `backlog`, `settings`) instead of raw URLs.
+4. Use typed `links` targets (`run`, `slot`, `devices`, `pr`, `backlog`, `settings`) instead of raw URLs. When the operator should change a setting, name it: `{"view":"settings","setting":"chat.composer.delivery"}` scrolls to and highlights that row.
 
 ### Short-turn orchestration (delegating work)
 

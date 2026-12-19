@@ -1,0 +1,1 @@
+- `settings` card targets accept a registered `setting` key or `section`, and `#config` links carry `setting` / `section` through the shared view-link contract on Command Center and Companion.

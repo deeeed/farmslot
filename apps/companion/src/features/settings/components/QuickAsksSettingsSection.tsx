@@ -36,6 +36,7 @@ export function QuickAsksSettingsSection({
     <>
       <SettingsRowGroup
         title="Quick Asks"
+        anchor="quick-asks"
         footer={
           storageError ??
           'Customize one-tap contextual prompts across Co-Pilot, Farmslot Chat, and Terminal Workers.'

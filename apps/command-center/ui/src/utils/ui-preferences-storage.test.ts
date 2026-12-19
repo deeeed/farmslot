@@ -9,6 +9,7 @@ import {
   clampChatWorkspaceSplitRatio,
   clampNativeWorkspaceNavWidth,
   clampReviewNavWidth,
+  COMPOSER_PREF_KEY,
   DEFAULT_CHAT_WORKSPACE_SPLIT,
   DISPATCH_ADVANCED_OPEN_PREF_KEY,
   EDITOR_PREF_KEY,
@@ -16,6 +17,7 @@ import {
   MIN_CHAT_WORKSPACE_SPLIT,
   NATIVE_WORKSPACE_NAV_WIDTH_KEY,
   readChatWorkspaceSplitRatio,
+  readComposerPreferences,
   readDispatchAdvancedOpen,
   readNativeWorkspaceNavWidth,
   readPreferredEditor,
@@ -67,6 +69,23 @@ test('preferred editor persists valid ids and rejects unknown values', () => {
 
     store.set(EDITOR_PREF_KEY, 'emacs');
     assert.equal(readPreferredEditor(), null);
+  });
+});
+
+test('composer delivery defaults to queue and keeps an explicitly saved steer', () => {
+  withMemoryStorage((store) => {
+    assert.equal(readComposerPreferences().delivery, 'queue');
+    assert.equal(readComposerPreferences('user-1').delivery, 'queue');
+    assert.equal(store.size, 0, 'reading the default saves nothing');
+
+    store.set(`${COMPOSER_PREF_KEY}:delivery`, 'steer');
+    store.set(`${COMPOSER_PREF_KEY}:delivery:user-1`, 'steer');
+    assert.equal(readComposerPreferences().delivery, 'steer');
+    assert.equal(readComposerPreferences('user-1').delivery, 'steer');
+    assert.equal(readComposerPreferences('user-2').delivery, 'queue');
+
+    store.set(`${COMPOSER_PREF_KEY}:delivery`, 'queue');
+    assert.equal(readComposerPreferences().delivery, 'queue');
   });
 });
 

@@ -50,7 +50,7 @@ export function readComposerPreferences(scopeKey?: string) {
   const delivery = safeLsGet(scopedStorageKey(`${COMPOSER_PREF_KEY}:delivery`, scopeKey));
   return {
     shortcut: shortcut === 'Enter' || shortcut === 'Shift+Enter' ? shortcut : 'default',
-    delivery: delivery === 'queue' ? 'queue' : 'steer',
+    delivery: delivery === 'steer' ? 'steer' : 'queue',
   } as const;
 }
 

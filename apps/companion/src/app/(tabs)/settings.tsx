@@ -6,7 +6,15 @@ import { SettingsScreen } from '../../features/settings/SettingsScreen';
 
 function SettingsTabRoute() {
   const router = useRouter();
-  const { sheet: requestedSheet } = useLocalSearchParams<{ sheet?: string | string[] }>();
+  const {
+    sheet: requestedSheet,
+    section: requestedSection,
+    setting: requestedSetting,
+  } = useLocalSearchParams<{
+    sheet?: string | string[];
+    section?: string | string[];
+    setting?: string | string[];
+  }>();
   const handleConsumeRequestedSheet = useCallback(() => {
     router.setParams({ sheet: undefined });
   }, [router]);
@@ -15,6 +23,8 @@ function SettingsTabRoute() {
     <SettingsScreen
       requestedSheet={requestedSheet}
       onConsumeRequestedSheet={handleConsumeRequestedSheet}
+      requestedSection={requestedSection}
+      requestedSetting={requestedSetting}
     />
   );
 }
