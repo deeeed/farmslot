@@ -7,10 +7,21 @@ import type {
   RunEvidenceCue,
   RunEvidenceFile,
   RunEvidenceView,
+  RunEvidenceViewRun,
 } from '@farmslot/adapter-sdk/evidence';
 import { isRecord } from '@farmslot/protocol';
 
-import type { RunEvidenceHistoryEntry } from './evidence-view.js';
+import { escapeHtml } from './escape.js';
+
+/** One run in the history beside the page. */
+export interface RunEvidenceHistoryEntry {
+  id: string;
+  title?: string;
+  status: RunEvidenceViewRun['status'];
+  startedAt?: string;
+  /** Newest write in the folder, ISO time. */
+  updatedAt: string;
+}
 
 export interface RunEvidencePageContext {
   /** URL of one of this run's files, for `<img>`, `<video>` and links. */
@@ -41,18 +52,6 @@ export interface RunEvidenceTemplate {
   page?(view: RunEvidenceView, context: RunEvidencePageContext): string;
   /** CSS appended after the default styles. */
   styles?: string;
-}
-
-const ESCAPES: Record<string, string> = {
-  '&': '&amp;',
-  '<': '&lt;',
-  '>': '&gt;',
-  '"': '&quot;',
-  "'": '&#39;',
-};
-
-export function escapeHtml(value: unknown): string {
-  return String(value ?? '').replace(/[&<>"']/gu, (char) => ESCAPES[char]!);
 }
 
 const verdictClass = (verdict: string | null) =>

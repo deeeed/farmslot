@@ -1783,15 +1783,51 @@
       },
       "additionalProperties": false
     },
+    "evidence": {
+      "type": "object",
+      "description": "Publication of finished run evidence as a static review page (ADR-082).",
+      "properties": {
+        "publish": {
+          "type": "object",
+          "properties": {
+            "mode": { "enum": ["off", "stills", "clips"], "default": "stills" },
+            "tier": { "enum": ["public", "org"], "default": "org" },
+            "sink": {
+              "type": "object",
+              "description": "local-drop (a folder, or Farmslot Drops without dir), http or s3 (R2 and MinIO by endpoint).",
+              "required": ["kind"],
+              "properties": {
+                "kind": { "enum": ["local-drop", "http", "s3"] },
+                "dir": { "type": "string", "minLength": 1 },
+                "url": { "type": "string", "pattern": "^https?://" },
+                "publicUrl": { "type": "string", "pattern": "^https?://" },
+                "bucket": { "type": "string", "minLength": 3 },
+                "region": { "type": "string", "minLength": 1 },
+                "endpoint": { "type": "string", "pattern": "^https?://" },
+                "prefix": { "type": "string", "pattern": "/$" }
+              },
+              "if": { "properties": { "kind": { "const": "http" } } },
+              "then": { "required": ["url"] },
+              "additionalProperties": false
+            },
+            "credential": { "type": "string", "description": "Name of the sink secret." },
+            "gifPreview": { "type": "boolean", "default": false },
+            "allowPublicFromPrivate": { "type": "boolean", "default": false }
+          },
+          "if": {
+            "properties": { "sink": { "properties": { "kind": { "const": "local-drop" } } } }
+          },
+          "else": { "required": ["credential"] },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
     "evidence_prefilter": {
       "type": "object",
       "description": "Controls whether historical recipe/evidence matching only suggests prior evidence or may enable autonomous evidence reuse.",
       "properties": {
-        "mode": {
-          "type": "string",
-          "enum": ["suggest", "autonomous"],
-          "default": "suggest"
-        },
+        "mode": { "type": "string", "enum": ["suggest", "autonomous"], "default": "suggest" },
         "min_runs_for_autonomous": {
           "type": "integer",
           "minimum": 0,
@@ -1830,10 +1866,7 @@
           "type": "string",
           "description": "HMAC secret for GitHub webhook validation."
         },
-        "jira_secret": {
-          "type": "string",
-          "description": "Token for Jira webhook validation."
-        },
+        "jira_secret": { "type": "string", "description": "Token for Jira webhook validation." },
         "github_principal_id": {
           "type": "string",
           "minLength": 1,
@@ -1861,20 +1894,9 @@
       "type": "object",
       "description": "Automatic health recovery for idle slots.",
       "properties": {
-        "enabled": {
-          "type": "boolean",
-          "default": false
-        },
-        "interval_min": {
-          "type": "integer",
-          "default": 5,
-          "minimum": 1
-        },
-        "max_failures": {
-          "type": "integer",
-          "default": 2,
-          "minimum": 1
-        }
+        "enabled": { "type": "boolean", "default": false },
+        "interval_min": { "type": "integer", "default": 5, "minimum": 1 },
+        "max_failures": { "type": "integer", "default": 2, "minimum": 1 }
       },
       "additionalProperties": false
     },
@@ -1887,36 +1909,20 @@
           "description": "When true, worker must write terminal SIGNAL.json via ./mark before the run monitor completes.",
           "default": true
         },
-        "complete": {
-          "$ref": "#/$defs/worker_terminal_command_spec"
-        },
-        "no-change": {
-          "$ref": "#/$defs/worker_terminal_command_spec"
-        },
-        "blocked": {
-          "$ref": "#/$defs/worker_terminal_command_spec"
-        },
-        "acceptance": {
-          "$ref": "#/$defs/worker_terminal_acceptance_rules"
-        },
+        "complete": { "$ref": "#/$defs/worker_terminal_command_spec" },
+        "no-change": { "$ref": "#/$defs/worker_terminal_command_spec" },
+        "blocked": { "$ref": "#/$defs/worker_terminal_command_spec" },
+        "acceptance": { "$ref": "#/$defs/worker_terminal_acceptance_rules" },
         "flows": {
           "type": "object",
           "description": "Per-flow overrides keyed by flow type (dev, fix-bug, review-pr, \u2026).",
           "additionalProperties": {
             "type": "object",
             "properties": {
-              "complete": {
-                "$ref": "#/$defs/worker_terminal_command_spec"
-              },
-              "no-change": {
-                "$ref": "#/$defs/worker_terminal_command_spec"
-              },
-              "blocked": {
-                "$ref": "#/$defs/worker_terminal_command_spec"
-              },
-              "acceptance": {
-                "$ref": "#/$defs/worker_terminal_acceptance_rules"
-              }
+              "complete": { "$ref": "#/$defs/worker_terminal_command_spec" },
+              "no-change": { "$ref": "#/$defs/worker_terminal_command_spec" },
+              "blocked": { "$ref": "#/$defs/worker_terminal_command_spec" },
+              "acceptance": { "$ref": "#/$defs/worker_terminal_acceptance_rules" }
             },
             "additionalProperties": false
           }
@@ -1928,21 +1934,13 @@
             "type": "object",
             "required": ["path", "alsoRequire"],
             "properties": {
-              "path": {
-                "type": "string"
-              },
+              "path": { "type": "string" },
               "alsoRequire": {
                 "type": "array",
-                "items": {
-                  "type": "string"
-                }
+                "items": { "type": "string" }
               },
-              "requireRecipeQuality": {
-                "type": "boolean"
-              },
-              "requireRecipeCoverage": {
-                "type": "boolean"
-              }
+              "requireRecipeQuality": { "type": "boolean" },
+              "requireRecipeCoverage": { "type": "boolean" }
             },
             "additionalProperties": false
           }

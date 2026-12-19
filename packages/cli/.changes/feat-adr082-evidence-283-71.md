@@ -1,0 +1,1 @@
+- Add `farmslot recipe bundle`: freeze a finished run as a static review page, to a folder with `--out` or to the project's sink with `--publish`.

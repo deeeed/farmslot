@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { loadRunEvidenceTemplate, type RunEvidenceTemplate } from '@farmslot/evidence-viewer';
 import {
   isRecipeFlowUpdate,
   isTerminalWorkerSignalStatus,
@@ -21,7 +22,6 @@ import {
 import { color } from '../cli-color.js';
 import { harnessContext, harnessContextField } from '../context-state.js';
 import { listRunEvidenceHistory } from '../evidence-view.js';
-import { loadRunEvidenceTemplate, type RunEvidenceTemplate } from '../evidence-view-page.js';
 import { harnessHost, withRecipeSignals } from '../host.js';
 import { EXIT } from '../shared.js';
 import { observeTaskRun, type TaskRunBinding, type TaskRunObserver } from '../task-run.js';

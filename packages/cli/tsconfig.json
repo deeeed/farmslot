@@ -11,6 +11,7 @@
       "@farmslot/recipe-cli/*": ["../recipe-cli/src/*"],
       "@farmslot/recipe-runner": ["../recipe-runner/src/index.ts"],
       "@farmslot/recipe-runner/*": ["../recipe-runner/src/*"],
+      "@farmslot/evidence-viewer": ["../evidence-viewer/src/index.ts"],
       "@farmslot/protocol": ["../protocol/src/index.ts"],
       "@farmslot/protocol/*": ["../protocol/src/*"],
       "@farmslot/review-dispatch": ["../review-dispatch/src/index.ts"],
