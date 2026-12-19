@@ -22,6 +22,11 @@ import {
 } from '../core/config.js';
 import { execArgvOnSlot } from '../core/exec.js';
 import { slotFileExists, slotReadFile, slotRealpath, slotStat } from '../core/slot-io.js';
+import {
+  assertProofExecutionProvenance,
+  proofSourceMatchesExpected,
+  workerQaSelection,
+} from '../evals/proof-scrubbed-commits.js';
 import { retainedRunBundleRef, runBundleStoreFor } from '../run-completion/retained-artifacts.js';
 import { BlockedRunError } from '../run-engine/errors.js';
 import { getRun } from '../runs/store.js';
@@ -96,8 +101,11 @@ export function parseQaResult(value: unknown, run: Run, headSha: string): QaResu
     record(value) && value.version === 1,
     'artifacts/qa-result.json is missing or invalid',
   );
+  const expectedQa = run.qa
+    ? workerQaSelection(run.qa, run.engineState?.evalExperiment?.blind?.proof)
+    : undefined;
   requireProof(
-    value.runId === run.id && run.qa && isDeepStrictEqual(value.qa, run.qa),
+    value.runId === run.id && expectedQa && isDeepStrictEqual(value.qa, expectedQa),
     'result belongs to another run, preset or input snapshot',
   );
   requireProof(
@@ -114,8 +122,8 @@ export function parseQaResult(value: unknown, run: Run, headSha: string): QaResu
   );
   if (run.engineState?.evalExperiment?.blind?.proof)
     requireProof(
-      value.source.baseSha === run.engineState.evalExperiment.blind.proof.source.baseSha,
-      'executed source differs from the frozen proof base',
+      proofSourceMatchesExpected(run.engineState.evalExperiment.blind.proof, value.source),
+      'executed source differs from the frozen proof base/head',
     );
   if (run.qaSource)
     requireProof(
@@ -154,7 +162,7 @@ export function parseQaResult(value: unknown, run: Run, headSha: string): QaResu
   return {
     version: 1,
     runId: run.id,
-    qa: structuredClone(run.qa),
+    qa: structuredClone(expectedQa),
     source: { baseSha: value.source.baseSha, headSha: value.source.headSha },
     scope: {
       path: value.scope.path,
@@ -601,26 +609,11 @@ async function readQaCompletion(
       artifactPaths.add(artifact.path);
     }
     if (measurement) {
-      const provenance = await get('execution-provenance.json');
-      const expected = run.engineState?.evalExperiment?.blind?.proof?.source.headSha;
-      requireProof(
-        record(provenance) &&
-          provenance.schemaVersion === 1 &&
-          provenance.valid === true &&
-          Array.isArray(provenance.drift) &&
-          provenance.drift.length === 0 &&
-          Array.isArray(provenance.snapshots) &&
-          provenance.snapshots.length > 0,
-        'proof execution source provenance is missing or records drift',
+      assertProofExecutionProvenance(
+        await get('execution-provenance.json'),
+        run.engineState?.evalExperiment?.blind?.proof,
+        requireProof,
       );
-      for (const snapshot of provenance.snapshots)
-        requireProof(
-          record(snapshot) &&
-            record(snapshot.product) &&
-            snapshot.product.head === expected &&
-            snapshot.product.status === '',
-          'proof recipe executed different or temporarily modified product source',
-        );
     }
     const digest = validateQaPackage(
       {

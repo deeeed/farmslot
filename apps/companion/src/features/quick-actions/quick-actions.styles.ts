@@ -31,8 +31,6 @@ export const quickActionsStyles = StyleSheet.create({
   },
   overlaySheet: {
     marginHorizontal: 10,
-    height: '74%',
-    maxHeight: '84%',
     backgroundColor: 'rgba(13, 16, 24, 0.86)',
     borderRadius: 24,
     borderWidth: 1,

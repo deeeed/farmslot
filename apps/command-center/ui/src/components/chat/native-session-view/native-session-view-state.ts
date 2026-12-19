@@ -65,6 +65,7 @@ import type {
   NativeInteractiveCardSubmitOutcome,
 } from '../native-interactive-card.js';
 import type { NativeRunStripModel } from '../native-run-progress-model.js';
+import type { NativeSessionCockpitChips } from '../native-session-cockpit-chips.js';
 import type { NativeSessionCopilotTarget } from '../native-session-header.js';
 import type { NativeSlashCommandSpec } from '../native-slash-commands.js';
 import { nativeWorkerViewControl, type NativeWorkerViewTarget } from '../native-worker-target.js';
@@ -174,6 +175,13 @@ export abstract class NativeSessionViewState extends LitElement {
     (control) => {
       if (control === 'workspace') this.workspace = true;
       if (control === 'livePlan') browserViewState.set(LIVE_PLAN_PANEL_FIELD, 'open');
+      if (control === 'skills') {
+        void this.updateComplete.then(() => {
+          void this.renderRoot
+            ?.querySelector<NativeSessionCockpitChips>('native-session-cockpit-chips')
+            ?.openSkills();
+        });
+      }
     },
     () => this.navigationRoute === 'native',
   );
@@ -465,6 +473,7 @@ export abstract class NativeSessionViewState extends LitElement {
   abstract handleSelectSlashCommand(spec: NativeSlashCommandSpec): void;
   abstract dispatchCompact(): Promise<void>;
   abstract startNewSessionHere(session: NativeSessionInfo): void;
+  abstract prepareUnsentDraft(text: string): void;
   abstract submitPrompt(text: string): Promise<void>;
   abstract renderEntry(
     entry: NativeTimelineEntry,

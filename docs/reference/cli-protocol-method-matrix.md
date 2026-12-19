@@ -737,6 +737,10 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `workGraph.goal.activate`     | rpc-only      |                               |     | Operator AFK goal approval.                                                                    |
 | `workGraph.archive`           | typed-command | `farmslot graph archive`      |     |                                                                                                |
 | `workGraph.delete`            | typed-command | `farmslot graph delete`       |     |                                                                                                |
+| `workGraph.card.upsert`       | rpc-only      |                               |     | Upsert a graph Lead card.                                                                      |
+| `workGraph.card.remove`       | rpc-only      |                               |     | Remove a graph Lead card.                                                                      |
+| `workGraph.card.list`         | rpc-only      |                               |     | List graph Lead cards.                                                                         |
+| `workGraph.card.transition`   | rpc-only      |                               |     | Set card receipt status.                                                                       |
 
 ## workspace.\*
 

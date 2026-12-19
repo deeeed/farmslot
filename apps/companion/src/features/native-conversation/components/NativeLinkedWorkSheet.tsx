@@ -1,15 +1,6 @@
 // ADR-079 section 4: linked-work chip and `+ Link` sheet for the open conversation.
 import { memo, useCallback, useEffect, useState } from 'react';
-import {
-  Linking,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import {
   type NativeSessionInfo,
@@ -22,6 +13,7 @@ import {
   type SessionWorkLinkKind,
 } from '@farmslot/protocol';
 
+import { BottomSheet, BottomSheetScrollView } from '../../../components/BottomSheet';
 import { SegmentedControl } from '../../../components/ui/SegmentedControl';
 import { requestNativeSessionLinksUpdate } from '../../../lib/sessions-screen';
 import { colors, fonts, spacing } from '../../../lib/theme';
@@ -211,42 +203,48 @@ export const NativeLinkedWorkButton = memo(function NativeLinkedWorkButton({
           {rows.length ? `Links (${rows.length})` : '+ Link'}
         </Text>
       </Pressable>
-      {open ? (
-        <Modal transparent visible animationType="fade" onRequestClose={() => setOpen(false)}>
-          <View style={styles.historyShade}>
-            <View testID="companion-native-links-sheet" style={styles.artifactsSheet}>
-              <View style={styles.artifactsSheetHeader}>
-                <Text style={styles.heading}>Linked work ({rows.length})</Text>
-                <Pressable
-                  testID="companion-native-links-close"
-                  accessibilityRole="button"
-                  style={styles.compactAction}
-                  onPress={() => setOpen(false)}
-                >
-                  <Text style={styles.compactActionText}>Close</Text>
-                </Pressable>
-              </View>
-              <ScrollView contentContainerStyle={styles.artifactsSheetList}>
-                {rows.map((row) => (
-                  <LinkRow
-                    key={`${row.kind}:${row.id}`}
-                    row={row}
-                    busy={busy}
-                    onOpen={openRow}
-                    onRemove={(remove) => void update({ remove })}
-                  />
-                ))}
-                <AddLinkForm busy={busy} error={error} onLink={link} />
-              </ScrollView>
-            </View>
+      <BottomSheet
+        presentation="modal"
+        visible={open}
+        onClose={() => setOpen(false)}
+        keyboardAvoiding
+        testID="companion-native-links-sheet"
+        backdropTestID="companion-native-links-backdrop"
+        backdropAccessibilityLabel="Close linked work sheet"
+        sheetStyle={sheetStyles.sheet}
+        header={
+          <View style={styles.artifactsSheetHeader}>
+            <Text style={styles.heading}>Linked work ({rows.length})</Text>
+            <Pressable
+              testID="companion-native-links-close"
+              accessibilityRole="button"
+              style={styles.compactAction}
+              onPress={() => setOpen(false)}
+            >
+              <Text style={styles.compactActionText}>Close</Text>
+            </Pressable>
           </View>
-        </Modal>
-      ) : null}
+        }
+      >
+        <BottomSheetScrollView contentContainerStyle={styles.artifactsSheetList}>
+          {rows.map((row) => (
+            <LinkRow
+              key={`${row.kind}:${row.id}`}
+              row={row}
+              busy={busy}
+              onOpen={openRow}
+              onRemove={(remove) => void update({ remove })}
+            />
+          ))}
+          <AddLinkForm busy={busy} error={error} onLink={link} />
+        </BottomSheetScrollView>
+      </BottomSheet>
     </>
   );
 });
 
 const sheetStyles = StyleSheet.create({
+  sheet: { paddingHorizontal: spacing.lg, gap: spacing.md },
   row: { alignItems: 'center', flexDirection: 'row', gap: spacing.sm },
   rowLabel: { flex: 1 },
   label: { color: colors.textPrimary, fontFamily: fonts.mono, fontSize: fonts.sizeXs },

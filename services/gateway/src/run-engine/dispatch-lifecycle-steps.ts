@@ -18,6 +18,7 @@ import {
   slotClaimBlockedByRelease,
 } from '../dispatch/slot-scoring.js';
 import { prepareBlindTrialGit } from '../evals/blind-trial.js';
+import { blindPrepareBaseOptions } from '../evals/proof-scrubbed-commits.js';
 import { usesEvalTrialCapsule } from '../evals/trial-policy.js';
 import { toPortableSkillsSourceOverride } from '../host-services/skills-source-override.js';
 import { parseJsonObject } from '../prepare/pinned-prepare.js';
@@ -219,7 +220,8 @@ async function readObservedBuild(
   run: Run,
   slotId: string,
 ): Promise<RunPrepareArtifact | undefined> {
-  const baseSha = run.startRef?.resolvedSha;
+  const baseSha =
+    run.engineState?.evalExperiment?.blind?.proof?.source.headSha ?? run.startRef?.resolvedSha;
   // Lane and flow first, so a run that is neither pinned nor excluded does no new work.
   if (!baseSha || !isObservedBuildRun(run)) return undefined;
   const projectVars = await loadProjectVarsOrNull(run.project, 'observed build', run.id);
@@ -570,9 +572,7 @@ export async function executePrepareStep(
         (current.engineState?.evalExperiment && !forceNewBranch)
           ? { preserveBranch: true }
           : {}),
-        ...(usesEvalTrialCapsule(current.engineState?.evalExperiment?.blind)
-          ? { blindBaseSha: current.engineState?.evalExperiment?.blind?.baseSha }
-          : {}),
+        ...blindPrepareBaseOptions(current.engineState?.evalExperiment?.blind),
         // Isolation happens in beforeBranchSetup; read its durable result at capture time.
         get blindRepoKey() {
           return getRun(runId)?.engineState?.evalExperiment?.blind?.isolation?.repoKey;

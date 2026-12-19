@@ -1,6 +1,7 @@
 import { memo } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { BottomSheet, BottomSheetScrollView } from '../../../components/BottomSheet';
 import {
   type ConversationArtifactItem,
   splitConversationArtifacts,
@@ -46,90 +47,97 @@ export const NativeArtifactsSheet = memo(function NativeArtifactsSheet({
 }: NativeArtifactsSheetProps) {
   const { open, past } = splitConversationArtifacts(items);
   return (
-    <Modal transparent visible={visible} animationType="fade" onRequestClose={onClose}>
-      <View style={styles.historyShade}>
-        <View testID="companion-native-artifacts-sheet" style={styles.artifactsSheet}>
-          <View style={styles.artifactsSheetHeader}>
-            <Text style={styles.heading}>Cards ({items.length})</Text>
-            <Pressable
-              testID="companion-native-artifacts-close"
-              accessibilityRole="button"
-              style={styles.compactAction}
-              onPress={onClose}
-            >
-              <Text style={styles.compactActionText}>Close</Text>
-            </Pressable>
-          </View>
-          <ScrollView contentContainerStyle={styles.artifactsSheetList}>
-            <Text testID="companion-native-artifacts-open-title" style={sheetStyles.sectionTitle}>
-              Open ({open.length})
-            </Text>
-            {open.length === 0 ? (
-              <Text style={sheetStyles.sectionTitle}>No decisions waiting.</Text>
-            ) : null}
-            {open.map((item) => {
-              const testID = `companion-native-artifact-item-${item.entryKey}-${item.cardIndex}`;
-              return (
-                <View key={item.id} testID={testID} style={styles.artifactRow}>
-                  <ArtifactRowHeader item={item} />
-                  {item.summary ? (
-                    <Text numberOfLines={2} style={styles.artifactRowSummary}>
-                      {item.summary}
-                    </Text>
-                  ) : null}
-                  <View style={sheetStyles.actions}>
-                    <Pressable
-                      testID={`${testID}-handle`}
-                      accessibilityRole="button"
-                      style={styles.compactAction}
-                      onPress={() => onSelect(item)}
-                    >
-                      <Text style={styles.compactActionText}>Handle</Text>
-                    </Pressable>
-                    <Pressable
-                      testID={`${testID}-dismiss`}
-                      accessibilityRole="button"
-                      style={styles.compactAction}
-                      onPress={() => onDismiss(item)}
-                    >
-                      <Text style={styles.compactActionText}>Dismiss</Text>
-                    </Pressable>
-                  </View>
-                </View>
-              );
-            })}
-            {past.length ? (
-              <Text testID="companion-native-artifacts-past-title" style={sheetStyles.sectionTitle}>
-                Past ({past.length})
-              </Text>
-            ) : null}
-            {past.map((item) => {
-              const detail = item.receiptSummary ?? item.summary;
-              return (
+    <BottomSheet
+      presentation="modal"
+      visible={visible}
+      onClose={onClose}
+      testID="companion-native-artifacts-sheet"
+      backdropTestID="companion-native-artifacts-backdrop"
+      backdropAccessibilityLabel="Close cards sheet"
+      sheetStyle={sheetStyles.sheet}
+      header={
+        <View style={styles.artifactsSheetHeader}>
+          <Text style={styles.heading}>Cards ({items.length})</Text>
+          <Pressable
+            testID="companion-native-artifacts-close"
+            accessibilityRole="button"
+            style={styles.compactAction}
+            onPress={onClose}
+          >
+            <Text style={styles.compactActionText}>Close</Text>
+          </Pressable>
+        </View>
+      }
+    >
+      <BottomSheetScrollView contentContainerStyle={styles.artifactsSheetList}>
+        <Text testID="companion-native-artifacts-open-title" style={sheetStyles.sectionTitle}>
+          Open ({open.length})
+        </Text>
+        {open.length === 0 ? (
+          <Text style={sheetStyles.sectionTitle}>No decisions waiting.</Text>
+        ) : null}
+        {open.map((item) => {
+          const testID = `companion-native-artifact-item-${item.entryKey}-${item.cardIndex}`;
+          return (
+            <View key={item.id} testID={testID} style={styles.artifactRow}>
+              <ArtifactRowHeader item={item} />
+              {item.summary ? (
+                <Text numberOfLines={2} style={styles.artifactRowSummary}>
+                  {item.summary}
+                </Text>
+              ) : null}
+              <View style={sheetStyles.actions}>
                 <Pressable
-                  key={item.id}
-                  testID={`companion-native-artifact-item-${item.entryKey}-${item.cardIndex}`}
+                  testID={`${testID}-handle`}
                   accessibilityRole="button"
-                  style={styles.artifactRow}
+                  style={styles.compactAction}
                   onPress={() => onSelect(item)}
                 >
-                  <ArtifactRowHeader item={item} />
-                  {detail ? (
-                    <Text numberOfLines={2} style={styles.artifactRowSummary}>
-                      {detail}
-                    </Text>
-                  ) : null}
+                  <Text style={styles.compactActionText}>Handle</Text>
                 </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
-      </View>
-    </Modal>
+                <Pressable
+                  testID={`${testID}-dismiss`}
+                  accessibilityRole="button"
+                  style={styles.compactAction}
+                  onPress={() => onDismiss(item)}
+                >
+                  <Text style={styles.compactActionText}>Dismiss</Text>
+                </Pressable>
+              </View>
+            </View>
+          );
+        })}
+        {past.length ? (
+          <Text testID="companion-native-artifacts-past-title" style={sheetStyles.sectionTitle}>
+            Past ({past.length})
+          </Text>
+        ) : null}
+        {past.map((item) => {
+          const detail = item.receiptSummary ?? item.summary;
+          return (
+            <Pressable
+              key={item.id}
+              testID={`companion-native-artifact-item-${item.entryKey}-${item.cardIndex}`}
+              accessibilityRole="button"
+              style={styles.artifactRow}
+              onPress={() => onSelect(item)}
+            >
+              <ArtifactRowHeader item={item} />
+              {detail ? (
+                <Text numberOfLines={2} style={styles.artifactRowSummary}>
+                  {detail}
+                </Text>
+              ) : null}
+            </Pressable>
+          );
+        })}
+      </BottomSheetScrollView>
+    </BottomSheet>
   );
 });
 
 const sheetStyles = StyleSheet.create({
+  sheet: { paddingHorizontal: spacing.lg, gap: spacing.md },
   sectionTitle: { color: colors.textSecondary, fontSize: fonts.sizeXs, fontWeight: '700' },
   actions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs },
 });

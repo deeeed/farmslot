@@ -15,6 +15,7 @@ import {
   writeResultPackageManifest,
 } from '../../evals/package-store.js';
 import { admitProofQa } from '../../evals/proof-profile.js';
+import { effectiveProofCommits } from '../../evals/proof-scrubbed-commits.js';
 import { makeEvalResultPackage } from '../../run-engine/test-fixtures.js';
 import { deleteRun, getRun, updateRun } from '../../runs/store.js';
 import { evalTrialStart } from '../eval.js';
@@ -161,11 +162,9 @@ test('proof trial creation admits QA and retains the supplied implementation for
     null,
     'QA source is frozen internally rather than a caller comparison startRef',
   );
-  assert.deepEqual(result.run.qaSource, {
-    baseSha: proof.source.baseSha,
-    headSha: proof.source.headSha,
-  });
-  assert.equal(result.run.engineState?.evalExperiment?.blind?.baseSha, proof.source.headSha);
+  const effective = effectiveProofCommits(proof);
+  assert.deepEqual(result.run.qaSource, effective);
+  assert.equal(result.run.engineState?.evalExperiment?.blind?.baseSha, effective.headSha);
   assert.equal(result.candidatePackage.productRef?.requestedRef, proof.source.headSha);
   assert.deepEqual(result.run.qa, proof.qa);
   assert.equal(result.run.lane, 'comparison');

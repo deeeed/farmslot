@@ -1,0 +1,1 @@
+- Upgrade Companion `NativeSkillsButton` with a dedicated searchable `NativeSkillsSheet` displaying skill descriptions, source badges, per-row Run with optional arguments, and multi-select turn/session load actions.

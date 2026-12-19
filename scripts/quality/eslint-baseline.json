@@ -338,10 +338,6 @@
       "count": 1
     },
     {
-      "key": "packages/protocol/src/visual-card-document.ts:no-useless-assignment",
-      "count": 1
-    },
-    {
       "key": "packages/protocol/test/native-conversation.test.ts:no-useless-assignment",
       "count": 1
     },

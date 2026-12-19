@@ -1,41 +1,33 @@
 import { memo, useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Text } from 'react-native';
 
-import { type NativeSessionInfo, nativeSessionSkillNames } from '@farmslot/protocol';
+import { type NativeSessionInfo, nativeSessionSkills } from '@farmslot/protocol';
 
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 
+import { NativeSkillsSheet } from './NativeSkillsSheet';
+
 /**
- * Header chip listing the session's advertised skills. The chosen skills go into the draft as
- * `/skill` tokens for this turn, or as one message that keeps them loaded for the session.
+ * Header chip opening the searchable Skills browser sheet. Supports per-row direct Run as well as
+ * multi-select loading into the draft for the next turn or the rest of the session.
  */
 export const NativeSkillsButton = memo(function NativeSkillsButton({
   session,
   disabled,
   onInsert,
   onLoadForSession,
+  onRun,
 }: {
   session: NativeSessionInfo;
   disabled: boolean;
   onInsert: (names: readonly string[]) => void;
   onLoadForSession: (names: readonly string[]) => void;
+  /** Optional direct-send handler; when omitted by callers, Run prefills the composer via `onInsert`. */
+  onRun?: (name: string, args?: string) => void;
 }) {
-  const skills = useMemo(() => nativeSessionSkillNames(session), [session]);
+  const skills = useMemo(() => nativeSessionSkills(session), [session]);
   const [open, setOpen] = useState(false);
-  const [chosen, setChosen] = useState<readonly string[]>([]);
   if (!skills.length) return null;
-  const close = () => {
-    setOpen(false);
-    setChosen([]);
-  };
-  const toggle = (name: string) =>
-    setChosen((current) =>
-      current.includes(name) ? current.filter((item) => item !== name) : [...current, name],
-    );
-  const apply = (action: (names: readonly string[]) => void) => {
-    action(chosen);
-    close();
-  };
   return (
     <>
       <Pressable
@@ -48,64 +40,14 @@ export const NativeSkillsButton = memo(function NativeSkillsButton({
       >
         <Text style={styles.artifactsBadgeText}>Skills ({skills.length})</Text>
       </Pressable>
-      {open ? (
-        <Modal transparent visible animationType="fade" onRequestClose={close}>
-          <View style={styles.historyShade}>
-            <View testID="companion-native-skills-sheet" style={styles.artifactsSheet}>
-              <View style={styles.artifactsSheetHeader}>
-                <Text style={styles.heading}>Skills ({chosen.length} chosen)</Text>
-                <Pressable
-                  testID="companion-native-skills-close"
-                  accessibilityRole="button"
-                  style={styles.compactAction}
-                  onPress={close}
-                >
-                  <Text style={styles.compactActionText}>Close</Text>
-                </Pressable>
-              </View>
-              <ScrollView contentContainerStyle={[styles.slashMenuList, skillStyles.wrap]}>
-                {skills.map((name) => {
-                  const selected = chosen.includes(name);
-                  return (
-                    <Pressable
-                      key={name}
-                      testID={`companion-native-skill-${name}`}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked: selected }}
-                      style={[styles.slashPill, selected && styles.slashPillActive]}
-                      onPress={() => toggle(name)}
-                    >
-                      <Text style={styles.slashPillCommand}>/{name}</Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-              <View style={styles.headerControlsRow}>
-                <Pressable
-                  testID="companion-native-skills-insert"
-                  accessibilityRole="button"
-                  disabled={!chosen.length}
-                  style={[styles.compactAction, !chosen.length && styles.disabled]}
-                  onPress={() => apply(onInsert)}
-                >
-                  <Text style={styles.compactActionText}>Use this turn</Text>
-                </Pressable>
-                <Pressable
-                  testID="companion-native-skills-session"
-                  accessibilityRole="button"
-                  disabled={!chosen.length}
-                  style={[styles.compactAction, !chosen.length && styles.disabled]}
-                  onPress={() => apply(onLoadForSession)}
-                >
-                  <Text style={styles.compactActionText}>Keep for session</Text>
-                </Pressable>
-              </View>
-            </View>
-          </View>
-        </Modal>
-      ) : null}
+      <NativeSkillsSheet
+        visible={open}
+        skills={skills}
+        onClose={() => setOpen(false)}
+        onInsert={onInsert}
+        onLoadForSession={onLoadForSession}
+        onRun={onRun}
+      />
     </>
   );
 });
-
-const skillStyles = StyleSheet.create({ wrap: { flexWrap: 'wrap' } });

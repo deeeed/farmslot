@@ -1,0 +1,1 @@
+- Render pinned Co-Pilot Lead custom cards in `PlanScreen` via `PlanLeadCards` reusing `NativeInteractiveCard` / `NativeVisualCard` with live refresh, persisted receipt states, and rollover-safe Co-Pilot replies.

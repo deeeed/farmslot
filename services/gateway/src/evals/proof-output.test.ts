@@ -13,6 +13,7 @@ import { blindTrialEligibility } from './blind-inputs.js';
 import { firstOutputFixture, proofInputFixture } from './first-output.test-support.js';
 import { readEvalReviewContribution } from './judge.js';
 import { freezeProofOutput, readProofOutput } from './proof-output.js';
+import { effectiveProofCommits } from './proof-scrubbed-commits.js';
 
 const proof = proofInputFixture();
 
@@ -76,11 +77,15 @@ test('proof QA gets a one-shot review and measurement instructions while normal 
       },
     },
   };
+  const effective = effectiveProofCommits(proof);
   const proofSection = buildQaTaskSection('task', run);
   assert.match(proofSection, /No retries are required/);
   assert.doesNotMatch(proofSection, /Every declared case must pass/);
-  // The blind gh stand-in invalidates the first output; the local pair replaces PR lookups.
-  assert.ok(proofSection.includes(`git diff ${proof.source.baseSha}..${proof.source.headSha}`));
+  // The blind gh stand-in invalidates the first output; the local scrubbed pair replaces PR lookups.
+  assert.ok(proofSection.includes(`git diff ${effective.baseSha}..${effective.headSha}`));
+  assert.ok(!proofSection.includes('and local `git log`'));
+  assert.ok(!proofSection.includes(proof.source.headSha));
+  assert.ok(!proofSection.includes(proof.source.baseSha));
   assert.match(proofSection, /Never run `gh` \(including `gh api` and `gh pr`\) or any GitHub/);
   assert.doesNotMatch(normal, /Never run `gh`/);
   assert.ok(pipelineStepsForRun(run).includes('review'));

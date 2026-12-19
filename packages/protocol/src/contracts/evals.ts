@@ -1,5 +1,6 @@
 import type { WorkerTransport } from './agents.js';
 import type { EvalTrialIsolation } from './eval-isolation.js';
+import { type EvalProofSource, isEvalProofSource } from './eval-proof.js';
 import {
   type ExecutionTemplateReference,
   isSkillsSourceOverrideProvenance,
@@ -41,13 +42,7 @@ export function evalTaskProfileFlow(profile: EvalTaskProfile): FlowType {
   return profile === 'proof' ? 'qa' : profile;
 }
 
-export interface EvalProofSource {
-  baseSha: string;
-  headSha: string;
-  treeSha: string;
-  diffSha256: string;
-  recordedDiffSha256?: string;
-}
+export type { EvalProofSource };
 
 /** Frozen proof input; the implementation is supplied, not the candidate answer. */
 export interface EvalProofInput {
@@ -59,22 +54,7 @@ export interface EvalProofInput {
 }
 
 export function isEvalProofInput(value: unknown): value is EvalProofInput {
-  if (!isPlainRecord(value) || value.version !== 1 || !isPlainRecord(value.source)) return false;
-  const source = value.source;
-  if (
-    !['baseSha', 'headSha', 'treeSha'].every(
-      (key) =>
-        typeof source[key] === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(source[key]),
-    )
-  )
-    return false;
-  if (typeof source.diffSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(source.diffSha256))
-    return false;
-  if (
-    source.recordedDiffSha256 !== undefined &&
-    (typeof source.recordedDiffSha256 !== 'string' ||
-      !/^[a-f0-9]{64}$/.test(source.recordedDiffSha256))
-  )
+  if (!isPlainRecord(value) || value.version !== 1 || !isEvalProofSource(value.source))
     return false;
   if (
     !Array.isArray(value.acceptanceCriteria) ||

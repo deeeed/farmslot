@@ -1692,6 +1692,10 @@
       "surface": "typed-command",
       "command": "farmslot graph attach-run"
     },
+    "workGraph.card.list": { "surface": "rpc-only", "note": "List graph Lead cards." },
+    "workGraph.card.remove": { "surface": "rpc-only", "note": "Remove a graph Lead card." },
+    "workGraph.card.transition": { "surface": "rpc-only", "note": "Set card receipt status." },
+    "workGraph.card.upsert": { "surface": "rpc-only", "note": "Upsert a graph Lead card." },
     "workGraph.create": {
       "surface": "typed-command",
       "command": "farmslot graph create"

@@ -4,8 +4,11 @@ import { publicationGateColors } from '@farmslot/theme';
 
 import { fonts, radii, spacing } from '../lib/theme';
 
+import { BottomSheet, BottomSheetScrollView } from './BottomSheet';
+
 /** A gate action that needs a written reason: title, why, the reason, confirm and cancel. */
 export interface ReasonSheetProps {
+  visible?: boolean;
   title: string;
   hint: string;
   label: string;
@@ -28,67 +31,89 @@ export function ReasonSheet(props: ReasonSheetProps) {
   const palette = publicationGateColors[appearance === 'light' ? 'light' : 'dark'];
   const confirmDisabled = Boolean(props.busy) || !props.canConfirm;
   return (
-    <View
+    <BottomSheet
+      presentation="modal"
+      visible={props.visible ?? true}
+      dismissible={!props.busy}
+      onClose={props.onCancel}
+      keyboardAvoiding
+      testID={props.testID}
       accessibilityLabel={props.title}
-      style={[styles.sheet, { borderColor: palette.border, backgroundColor: palette.surface }]}
+      backdropTestID={`${props.testID}-backdrop`}
+      backdropAccessibilityLabel={`Close ${props.title}`}
+      sheetStyle={[styles.sheet, { borderColor: palette.border, backgroundColor: palette.surface }]}
     >
-      <Text style={[styles.title, { color: palette.text }]}>{props.title}</Text>
-      <Text style={{ color: palette.secondary }}>{props.hint}</Text>
-      <Text style={[styles.label, { color: palette.text }]}>{props.label}</Text>
-      <TextInput
-        testID={`${props.testID}-reason`}
-        accessibilityLabel={props.label}
-        multiline
-        value={props.value}
-        editable={!props.busy}
-        placeholder={props.placeholder}
-        placeholderTextColor={palette.secondary}
-        onChangeText={props.onChange}
-        style={[
-          styles.input,
-          {
-            color: palette.text,
-            borderColor: palette.border,
-            backgroundColor: palette.background,
-          },
-        ]}
-      />
-      <View style={styles.actions}>
-        <Pressable
-          testID={`${props.testID}-confirm`}
-          accessibilityRole="button"
-          accessibilityState={{ disabled: confirmDisabled }}
-          disabled={confirmDisabled}
-          onPress={props.onConfirm}
+      <BottomSheetScrollView
+        contentContainerStyle={styles.body}
+        keyboardShouldPersistTaps="handled"
+      >
+        <Text style={[styles.title, { color: palette.text }]}>{props.title}</Text>
+        <Text style={{ color: palette.secondary }}>{props.hint}</Text>
+        <Text style={[styles.label, { color: palette.text }]}>{props.label}</Text>
+        <TextInput
+          testID={`${props.testID}-reason`}
+          accessibilityLabel={props.label}
+          multiline
+          value={props.value}
+          editable={!props.busy}
+          placeholder={props.placeholder}
+          placeholderTextColor={palette.secondary}
+          onChangeText={props.onChange}
           style={[
-            styles.button,
-            { borderColor: palette.accent, backgroundColor: palette.accent },
-            confirmDisabled && styles.disabled,
+            styles.input,
+            {
+              color: palette.text,
+              borderColor: palette.border,
+              backgroundColor: palette.background,
+            },
           ]}
-        >
-          <Text style={[styles.buttonText, { color: palette.onAccent }]}>{props.confirmLabel}</Text>
-        </Pressable>
-        <Pressable
-          testID={`${props.testID}-cancel`}
-          accessibilityRole="button"
-          disabled={props.busy}
-          onPress={props.onCancel}
-          style={[styles.button, { borderColor: palette.border, backgroundColor: palette.surface }]}
-        >
-          <Text style={[styles.buttonText, { color: palette.text }]}>{props.cancelLabel}</Text>
-        </Pressable>
-      </View>
-    </View>
+        />
+        <View style={styles.actions}>
+          <Pressable
+            testID={`${props.testID}-confirm`}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: confirmDisabled }}
+            disabled={confirmDisabled}
+            onPress={props.onConfirm}
+            style={[
+              styles.button,
+              { borderColor: palette.accent, backgroundColor: palette.accent },
+              confirmDisabled && styles.disabled,
+            ]}
+          >
+            <Text style={[styles.buttonText, { color: palette.onAccent }]}>
+              {props.confirmLabel}
+            </Text>
+          </Pressable>
+          <Pressable
+            testID={`${props.testID}-cancel`}
+            accessibilityRole="button"
+            disabled={props.busy}
+            onPress={props.onCancel}
+            style={[
+              styles.button,
+              { borderColor: palette.border, backgroundColor: palette.surface },
+            ]}
+          >
+            <Text style={[styles.buttonText, { color: palette.text }]}>{props.cancelLabel}</Text>
+          </Pressable>
+        </View>
+      </BottomSheetScrollView>
+    </BottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
   sheet: {
-    gap: spacing.md,
-    marginTop: spacing.sm,
-    padding: spacing.lg,
     borderWidth: 1,
-    borderRadius: radii.md,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+  },
+  body: {
+    gap: spacing.md,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.sm,
   },
   title: { fontSize: fonts.sizeSm, fontWeight: '700' },
   label: { fontSize: fonts.sizeSm, fontWeight: '600' },

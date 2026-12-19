@@ -1,0 +1,1 @@
+- Upgrade the lazy-loaded Chat `<native-skills-picker>` into a searchable Skills browser modal filtering across name and description with source badges, per-row Run now / optional arguments / Prefill actions, preserved multi-select Load modes, and direct open from Quick Actions and ⌘K when hidden by toolbar preferences.

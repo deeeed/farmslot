@@ -1,0 +1,1 @@
+- Extract `SKILL.md` discovery into `skill-discovery.ts` with directory and file mtime caching, 200-character bounded description truncation, and `workspace` / `user` / `bundled` source attribution preserved across advertised command merges.

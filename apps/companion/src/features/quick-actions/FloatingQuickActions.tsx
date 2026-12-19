@@ -2,9 +2,9 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Modal, Platform, Pressable, Share } from 'react-native';
+import { Alert, Platform, Pressable, Share } from 'react-native';
 import { GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
-import Animated from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { mergeViewStateParams } from '@farmslot/protocol';
 import {
@@ -12,6 +12,8 @@ import {
   resolveSharedViewLink,
 } from '@farmslot/protocol/surfaces/view-links';
 
+import { shouldHideFloatingQuickActions } from '../../components/bottom-sheet-model';
+import { useActiveSheetCount, useReduceMotionPreference } from '../../components/BottomSheet';
 import { GatewayConnectionIndicator } from '../../components/GatewayConnectionIndicator';
 import { getCompanionEnvironment } from '../../lib/app-environment';
 import {
@@ -53,6 +55,40 @@ function sameLocationParams(
   });
 }
 
+function useFabVisibilityStyle(hidden: boolean, reducedMotion: boolean) {
+  const opacity = useSharedValue(hidden ? 0 : 1);
+  useEffect(() => {
+    const target = hidden ? 0 : 1;
+    opacity.value = reducedMotion ? target : withTiming(target, { duration: 160 });
+  }, [hidden, opacity, reducedMotion]);
+  return useAnimatedStyle(() => ({ opacity: opacity.value }));
+}
+
+function ActiveQuickActionsSheet({
+  open,
+  copilotOverlayEnabled,
+  copilotProps,
+  compactProps,
+}: {
+  open: boolean;
+  copilotOverlayEnabled: boolean;
+  copilotProps: React.ComponentProps<typeof CopilotOverlaySheet>;
+  compactProps: React.ComponentProps<typeof CompactQuickActionsSheet>;
+}) {
+  if (!open) return null;
+  const modalOverlayExtra =
+    Platform.OS === 'android' ? <GatewayConnectionIndicator inModal /> : null;
+  return copilotOverlayEnabled ? (
+    <CopilotOverlaySheet {...copilotProps} visible={open} modalOverlayExtra={modalOverlayExtra} />
+  ) : (
+    <CompactQuickActionsSheet
+      {...compactProps}
+      visible={open}
+      modalOverlayExtra={modalOverlayExtra}
+    />
+  );
+}
+
 export function FloatingQuickActions({
   selection,
   beforeVoice,
@@ -69,6 +105,8 @@ export function FloatingQuickActions({
       ? actions.composerInset.height
       : 0;
   const position = useFloatingActionPosition(pathname, composerHeight);
+  const activeSheetCount = useActiveSheetCount();
+  const reducedMotion = useReduceMotionPreference();
   const profileId = useConnectionStore((state) => state.activeProfileId);
   const profiles = useConnectionStore((state) => state.profiles);
   const access = useConnectionStore((state) => state.workspaceAccess);
@@ -284,6 +322,9 @@ export function FloatingQuickActions({
     router.push({ pathname: '/(tabs)/settings', params: { sheet: 'quick-asks' } });
   }, [closeOverlay, router]);
 
+  const fabHidden = shouldHideFloatingQuickActions({ selfOpen: open, activeSheetCount });
+  const fabVisibilityStyle = useFabVisibilityStyle(fabHidden, reducedMotion);
+
   // Never stack the Co-Pilot overlay button on top of the standalone full-screen Co-Pilot tab.
   if (onFullCopilotScreen) return null;
 
@@ -298,10 +339,10 @@ export function FloatingQuickActions({
 
   const floatingFab = (
     <Animated.View
-      pointerEvents={open ? 'none' : 'auto'}
-      accessibilityElementsHidden={open}
-      importantForAccessibility={open ? 'no-hide-descendants' : 'auto'}
-      style={[styles.floating, position.animatedStyle, open && { opacity: 0 }]}
+      pointerEvents={fabHidden ? 'none' : 'auto'}
+      accessibilityElementsHidden={fabHidden}
+      importantForAccessibility={fabHidden ? 'no-hide-descendants' : 'auto'}
+      style={[styles.floating, position.animatedStyle, fabVisibilityStyle]}
     >
       <GestureDetector gesture={position.panGesture}>
         <Pressable
@@ -359,43 +400,37 @@ export function FloatingQuickActions({
       ) : (
         floatingFab
       )}
-      <Modal visible={open} transparent animationType="fade" onRequestClose={closeOverlay}>
-        <GestureHandlerRootView style={styles.modalRoot}>
-          {open ? (
-            copilotOverlayEnabled ? (
-              <CopilotOverlaySheet
-                access={access}
-                screenContext={screenContext}
-                link={link}
-                feedback={feedback}
-                autoStartVoice={autoStartVoice}
-                hasScreenVoiceOverride={hasScreenVoiceOverride}
-                onClose={closeOverlay}
-                onExpandFullView={expandToFullCopilot}
-                onCopyLink={() => void copy()}
-                onShareLink={() => void share()}
-                onOpenSettings={openSettings}
-                onOpenQuickAsksSettings={openQuickAsksSettings}
-                onFallbackVoice={fallbackVoice}
-              />
-            ) : (
-              <CompactQuickActionsSheet
-                screenLabel={screenContext.chipLabel}
-                link={link}
-                feedback={feedback}
-                hasVoiceTarget={hasRegisteredVoiceTarget}
-                copilotEnabled={copilotEnabled}
-                onClose={closeOverlay}
-                onCopyLink={() => void copy()}
-                onShareLink={() => void share()}
-                onVoice={fallbackVoice}
-                onOpenCopilot={expandToFullCopilot}
-              />
-            )
-          ) : null}
-          {Platform.OS === 'android' ? <GatewayConnectionIndicator inModal /> : null}
-        </GestureHandlerRootView>
-      </Modal>
+      <ActiveQuickActionsSheet
+        open={open}
+        copilotOverlayEnabled={copilotOverlayEnabled}
+        copilotProps={{
+          access,
+          screenContext,
+          link,
+          feedback,
+          autoStartVoice,
+          hasScreenVoiceOverride,
+          onClose: closeOverlay,
+          onExpandFullView: expandToFullCopilot,
+          onCopyLink: () => void copy(),
+          onShareLink: () => void share(),
+          onOpenSettings: openSettings,
+          onOpenQuickAsksSettings: openQuickAsksSettings,
+          onFallbackVoice: fallbackVoice,
+        }}
+        compactProps={{
+          screenLabel: screenContext.chipLabel,
+          link,
+          feedback,
+          hasVoiceTarget: hasRegisteredVoiceTarget,
+          copilotEnabled,
+          onClose: closeOverlay,
+          onCopyLink: () => void copy(),
+          onShareLink: () => void share(),
+          onVoice: fallbackVoice,
+          onOpenCopilot: expandToFullCopilot,
+        }}
+      />
     </>
   );
 }

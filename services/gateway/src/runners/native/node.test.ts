@@ -15,7 +15,7 @@ import {
   NATIVE_NODE_REFRESH_MAX_RUNNERS,
   nativeIdleStopCleanupMs,
 } from '@farmslot/agent-runtime/native/host-runtime';
-import { Methods, type Principal } from '@farmslot/protocol';
+import { Methods, type NativeSessionInfo, type Principal } from '@farmslot/protocol';
 
 import {
   getAllNodes,
@@ -231,6 +231,33 @@ test('remote native routing validates reply shape and exact owner, node, and ses
       ],
     };
     assert.deepEqual(await route(Methods.NATIVE_SESSION_LIST), { sessions: [session] });
+    // Session detail preserves skill metadata and bounds oversized descriptions from remote nodes.
+    const longDescription = 'd'.repeat(260);
+    payload = {
+      session: {
+        ...session,
+        availableCommands: [
+          {
+            name: 'brainstorm',
+            source: 'skill',
+            skillSource: 'workspace',
+            description: longDescription,
+          },
+        ],
+      },
+      events: [],
+      cursor: 0,
+      hasMore: false,
+      commands: [],
+      pendingRequests: [],
+    };
+    const readDetail = (await routeNativeExecution(owner, Methods.NATIVE_SESSION_READ, {
+      executionNodeId: machine,
+      sessionId: session.id,
+    })) as { session: NativeSessionInfo };
+    assert.equal(readDetail.session.availableCommands?.[0]?.skillSource, 'workspace');
+    assert.equal(readDetail.session.availableCommands?.[0]?.description?.length, 200);
+    assert.ok(readDetail.session.availableCommands?.[0]?.description?.endsWith('…'));
     const before = requests;
     await assert.rejects(
       routeNativeExecution('other-owner', Methods.NATIVE_SESSION_LIST, {

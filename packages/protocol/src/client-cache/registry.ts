@@ -1027,6 +1027,20 @@ export const RESOURCE_QUERY_DEFINITIONS = {
       },
     ],
   },
+  [Methods.WORK_GRAPH_CARD_LIST]: {
+    persisted: true,
+    maxBytes: 2 * mb,
+    retention: keptUpTo(16 * mb),
+    live: true,
+    normalizeParams: planningObservationParams,
+    dependencies: (params: unknown) => [
+      {
+        family: 'planning',
+        collection: 'work-graphs',
+        itemId: requiredId(params, 'graphId'),
+      },
+    ],
+  },
   [Methods.BACKLOG_LIST]: {
     persisted: true,
     maxBytes: 2 * mb,

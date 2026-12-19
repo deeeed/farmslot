@@ -42,12 +42,21 @@ mock.module('expo-router', {
 mock.module('react-native', {
   namedExports: {
     Platform: { OS: 'android' },
+    BackHandler: { addEventListener: () => ({ remove: () => {} }) },
+    KeyboardAvoidingView: primitive('div'),
+    Modal: ({ visible, children }: Record<string, unknown>) =>
+      visible ? React.createElement('div', null, children as React.ReactNode) : null,
+    ScrollView: primitive('div'),
     View: primitive('div'),
     Text: primitive('span'),
     Pressable: primitive('button'),
     TextInput: primitive('input'),
     ActivityIndicator: primitive('span'),
-    StyleSheet: { create: (sheet: unknown) => sheet, hairlineWidth: 1 },
+    StyleSheet: {
+      absoluteFill: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 },
+      create: (sheet: unknown) => sheet,
+      hairlineWidth: 1,
+    },
     Alert: { alert: () => {} },
     Linking: { openURL: async () => {} },
     AccessibilityInfo: { isReduceMotionEnabled: async () => true },
@@ -59,6 +68,37 @@ mock.module('react-native', {
       Text: primitive('span'),
     },
     useColorScheme: () => 'dark',
+    useWindowDimensions: () => ({ width: 400, height: 800 }),
+  },
+});
+const mockGesture = new Proxy({}, { get: () => () => mockGesture });
+mock.module('react-native-gesture-handler', {
+  namedExports: {
+    Gesture: { Pan: () => mockGesture, Native: () => mockGesture },
+    GestureDetector: ({ children }: { children?: React.ReactNode }) => children ?? null,
+    GestureHandlerRootView: primitive('div'),
+  },
+});
+mock.module('react-native-reanimated', {
+  defaultExport: {
+    View: primitive('div'),
+  },
+  namedExports: {
+    cancelAnimation: () => undefined,
+    runOnJS: <T extends (...args: never[]) => unknown>(fn: T) => fn,
+    useAnimatedStyle: (fn: () => Record<string, unknown>) => fn(),
+    useSharedValue: <T>(initial: T) => ({ value: initial }),
+    withSpring: <T>(value: T) => value,
+    withTiming: <T>(value: T) => value,
+  },
+});
+mock.module('react-native-safe-area-context', {
+  namedExports: { useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) },
+});
+mock.module('../lib/haptics', {
+  namedExports: {
+    triggerSelectionHaptic: () => undefined,
+    triggerImpactLight: () => undefined,
   },
 });
 

@@ -14,6 +14,8 @@ import type { WorkOriginator } from '../security/work-originator.js';
 
 import { queueRowWorkGraphId } from './goal-policy.js';
 import { invalidWorkGraphParams, type WorkGraphRecord } from './interactive-edges.js';
+import { clearWorkGraphCardsOnArchive } from './plan-cards.js';
+import { removePendingPlanCardIndexForGraph } from './plan-cards-reconcile.js';
 import { workGraphRuntime } from './runtime-registry.js';
 import { syncSessionNodeSubscriptions } from './session-nodes.js';
 
@@ -89,13 +91,26 @@ export async function archiveWorkGraph(
     assertDismissible(snapshot, params.force, 'Archive');
     const cancelledQueueItems = await cancelQueuedGraphRows(params.graphId, 'archived');
     const now = new Date().toISOString();
+    const goal = snapshot.graph.executionPolicy;
+    const nextPolicy =
+      goal?.state === 'active' ? { ...goal, state: 'paused' as const, updatedAt: now } : goal;
+    const candidate: WorkGraphRecord = {
+      ...snapshot,
+      graph: {
+        ...snapshot.graph,
+        status: 'archived',
+        updatedAt: now,
+        ...(nextPolicy ? { executionPolicy: nextPolicy } : {}),
+      },
+    };
+    delete candidate.cards;
+    runtime.restampWorkGraph(candidate, originator);
+    await runtime.persistNow(candidate);
     snapshot.graph.status = 'archived';
     snapshot.graph.updatedAt = now;
-    const goal = snapshot.graph.executionPolicy;
-    if (goal?.state === 'active')
-      snapshot.graph.executionPolicy = { ...goal, state: 'paused', updatedAt: now };
-    runtime.restampWorkGraph(snapshot, originator);
-    await runtime.persistNow(snapshot);
+    if (nextPolicy) snapshot.graph.executionPolicy = nextPolicy;
+    if (candidate.originator) snapshot.originator = candidate.originator;
+    clearWorkGraphCardsOnArchive(snapshot);
     runtime.emit(snapshot);
     syncSessionNodeSubscriptions();
     return { graphId: params.graphId, status: 'archived', cancelledQueueItems };
@@ -128,6 +143,7 @@ export async function deleteWorkGraph(
       );
     }
     await runtime.removeGraphRecord(params.graphId);
+    removePendingPlanCardIndexForGraph(params.graphId);
     syncSessionNodeSubscriptions();
     return { graphId: params.graphId, status: 'deleted', cancelledQueueItems };
   });

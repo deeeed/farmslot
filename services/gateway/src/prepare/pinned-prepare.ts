@@ -207,3 +207,36 @@ export async function blindHistoryGitDirExports(
   const historyGitDir = resolveBlindHistoryGitDir(stateRaw, capsulePath);
   return [`export FARMSLOT_PREPARE_HISTORY_GIT_DIR=${shellQuote(historyGitDir)}`];
 }
+
+/** Resolve the commit passed to preflight artifact checks (real commit when scrubbed proof is active). */
+export function resolvePrepareBaseSha(
+  opts: { pinnedPrepareBaseSha?: string; blindBaseSha?: string } | undefined,
+): string | undefined {
+  return opts?.pinnedPrepareBaseSha ?? opts?.blindBaseSha;
+}
+
+/** Resolve FARMSLOT_PREPARE_BASE_SHA and pinned receipt base commit, keeping Runway pinned to the real commit. */
+export function resolvePinnedPrepareBaseSha(
+  pinnedPrepareBaseSha: string | undefined,
+  fallbackSha: string,
+): string {
+  return pinnedPrepareBaseSha ?? fallbackSha;
+}
+
+/**
+ * Shell exports for `FARMSLOT_PREPARE_BASE_SHA`. Exported for pinned runs and whenever
+ * `pinnedPrepareBaseSha` is explicitly supplied (e.g. unpinned QA proof trials whose
+ * capsule HEAD is a scrubbed commit rather than the real product commit).
+ */
+export function prepareBaseShaEnvExports(
+  pinned: boolean,
+  pinnedPrepareBaseSha: string | undefined,
+  resolvedStartRef: { resolvedSha: string } | undefined,
+): string[] {
+  if (!pinned && !pinnedPrepareBaseSha) return [];
+  const baseSha = pinnedPrepareBaseSha ?? resolvedStartRef?.resolvedSha;
+  if (!baseSha) {
+    throw new Error('A pinned prepare reached preflight with no resolved start');
+  }
+  return [`export FARMSLOT_PREPARE_BASE_SHA=${shellQuote(baseSha)}`];
+}
