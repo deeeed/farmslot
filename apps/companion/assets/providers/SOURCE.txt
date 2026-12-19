@@ -1,0 +1,1 @@
+Provider marks from @lobehub/icons-static-png 2.13.0 (MIT, https://github.com/lobehub/lobe-icons), dark variants resized to 96px.

@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import { memo, type ReactNode, useCallback } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { memo, type ReactNode } from 'react';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 
 import type {
   LiveSessionUsage,
@@ -10,13 +10,18 @@ import type {
 } from '@farmslot/protocol';
 import type { NativeContextFillMetrics, NativeWork } from '@farmslot/protocol/client-cache';
 
-import { triggerSelectionHaptic } from '../../../lib/haptics';
 import { type NativeDisplayMode, nativeDisplayModeLabel } from '../../../lib/native-display-mode';
 import { colors } from '../../../lib/theme';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 
 import { NativeActiveSubagentsBadge } from './NativeActiveSubagentsStrip';
 import { NativeContextFillPill } from './NativeContextMeterSheet';
+import {
+  NativeHeaderActions,
+  NativeHeaderTitle,
+  useNativeHeaderIdentityInfo,
+} from './NativeHeaderIdentity';
+import { headerIdentityStyles } from './NativeHeaderIdentity.styles';
 import { NativeLinkedWorkButton } from './NativeLinkedWorkSheet';
 import { NativeLivePlanButton } from './NativeLivePlanButton';
 import { NativeSessionCostPill } from './NativeSessionCostPill';
@@ -34,6 +39,8 @@ export interface NativeHeaderSkillProps {
 export interface NativeConversationHeaderProps extends NativeHeaderSkillProps {
   selected: boolean;
   transparentBackground: boolean;
+  /** No nav bar above this header (embedded hosts): show title and icon actions inline. */
+  inlineIdentity: boolean;
   connected: boolean;
   session: NativeSessionInfo | undefined;
   livenessSummary?: NativeSessionLivenessSummary | null;
@@ -97,7 +104,7 @@ function SelectedHeaderControls({
     ? `Cards: ${openDecisionCount} open`
     : `Cards (${artifactCount})`;
   return (
-    <View style={styles.headerControlsRow}>
+    <>
       {connected && livenessSummary ? (
         <NativeSessionLivenessPill state={sessionState} summary={livenessSummary} />
       ) : null}
@@ -150,7 +157,7 @@ function SelectedHeaderControls({
         onPress={onOpenContextMeter}
       />
       {children}
-    </View>
+    </>
   );
 }
 
@@ -180,12 +187,15 @@ function SessionWorkChips({
 
 interface SelectedConversationHeaderProps extends NativeHeaderSkillProps {
   transparentBackground: boolean;
+  /** Embedded hosts have no nav bar, so the title and icon actions render inline. */
+  inlineIdentity: boolean;
   connected: boolean;
   session: NativeSessionInfo | undefined;
   livenessSummary?: NativeSessionLivenessSummary | null;
   workerLabel: string | undefined;
   work: NativeWork | undefined;
   error: string;
+  historyNotice: string;
   hasRefreshError: boolean;
   hasRunError: boolean;
   displayMode: NativeDisplayMode;
@@ -198,65 +208,57 @@ interface SelectedConversationHeaderProps extends NativeHeaderSkillProps {
   onCycleDisplayMode: () => void;
   onOpenArtifacts: () => void;
   onOpenContextMeter: () => void;
+  onReadSaved: () => void;
   onRefresh: () => void;
   onRetryRun: () => void;
 }
 
 function SelectedConversationHeader(props: SelectedConversationHeaderProps) {
-  const {
-    connected,
-    session,
-    workerLabel,
-    work,
-    error,
-    watched,
-    onToggleWatch,
-    onRefresh,
-    onRetryRun,
-  } = props;
-  const sessionSummary = !connected
-    ? 'Offline'
-    : session
-      ? `${session.runner} · ${session.model ?? 'Default model'}`
-      : 'Conversation';
-  const handleToggleWatch = useCallback(() => {
-    triggerSelectionHaptic();
-    onToggleWatch?.();
-  }, [onToggleWatch]);
-
+  const { connected, session, work, error, onRefresh, onRetryRun } = props;
+  const identity = useNativeHeaderIdentityInfo(session, props.workerLabel);
   return (
     <View
       testID="companion-native-header"
       style={[styles.compactHeader, props.transparentBackground && styles.compactHeaderTransparent]}
     >
-      <View style={styles.compactHeaderTop}>
-        <Text numberOfLines={1} style={styles.compactTitle}>
-          {workerLabel ?? (session?.name ? `${session.name} · ${sessionSummary}` : sessionSummary)}
-        </Text>
-        <View style={styles.compactHeaderMeta}>
+      {props.inlineIdentity && identity ? (
+        <View style={styles.compactHeaderTop}>
+          <NativeHeaderTitle info={identity} />
+          <NativeHeaderActions
+            info={identity}
+            watched={props.watched}
+            onToggleWatch={props.onToggleWatch}
+            hasSavedOutput={Boolean(props.historyNotice)}
+            onReadSaved={props.onReadSaved}
+          />
+        </View>
+      ) : null}
+      {session ? (
+        <ScrollView
+          horizontal
+          testID="companion-native-header-strip"
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={headerIdentityStyles.strip}
+        >
           {/* Kept while disconnected, with the last state and no clock, so the conversation never moves. */}
-          {session ? (
-            <NativeSessionState state={session.state} work={connected ? work : undefined} />
-          ) : null}
-          {session && onToggleWatch ? (
-            <Pressable
-              testID="companion-native-watch-toggle"
-              accessibilityRole="button"
-              accessibilityState={{ selected: watched }}
-              accessibilityLabel={
-                watched ? 'Unpin session from watchlist' : 'Pin session to watchlist'
-              }
-              hitSlop={6}
-              style={[styles.watchButton, watched && styles.watchButtonActive]}
-              onPress={handleToggleWatch}
-            >
-              <Ionicons
-                name={watched ? 'star' : 'star-outline'}
-                size={13}
-                color={watched ? colors.statusWarn : colors.textSecondary}
-              />
-            </Pressable>
-          ) : null}
+          <NativeSessionState state={session.state} work={connected ? work : undefined} />
+          <SelectedHeaderControls
+            connected={connected}
+            sessionState={session.state}
+            sessionLiveUsage={session.liveUsage}
+            sessionModel={session.observedModel ?? session.model}
+            livenessSummary={props.livenessSummary ?? null}
+            displayMode={props.displayMode}
+            artifactCount={props.artifactCount}
+            openDecisionCount={props.openDecisionCount}
+            contextFill={props.contextFill}
+            sessionAnalytics={props.sessionAnalytics}
+            onCycleDisplayMode={props.onCycleDisplayMode}
+            onOpenArtifacts={props.onOpenArtifacts}
+            onOpenContextMeter={props.onOpenContextMeter}
+          >
+            <SessionWorkChips session={session} skills={props} />
+          </SelectedHeaderControls>
           {connected && props.hasRefreshError ? (
             <Pressable
               testID="companion-native-refresh"
@@ -277,38 +279,11 @@ function SelectedConversationHeader(props: SelectedConversationHeaderProps) {
               <Text style={styles.compactActionText}>Retry run</Text>
             </Pressable>
           ) : null}
-        </View>
-      </View>
-      {session ? (
-        <SelectedHeaderControls
-          connected={connected}
-          sessionState={session.state}
-          sessionLiveUsage={session.liveUsage}
-          sessionModel={session.observedModel ?? session.model}
-          livenessSummary={props.livenessSummary ?? null}
-          displayMode={props.displayMode}
-          artifactCount={props.artifactCount}
-          openDecisionCount={props.openDecisionCount}
-          contextFill={props.contextFill}
-          sessionAnalytics={props.sessionAnalytics}
-          onCycleDisplayMode={props.onCycleDisplayMode}
-          onOpenArtifacts={props.onOpenArtifacts}
-          onOpenContextMeter={props.onOpenContextMeter}
-        >
-          <SessionWorkChips session={session} skills={props} />
-        </SelectedHeaderControls>
+        </ScrollView>
       ) : null}
-      {session ? (
-        <Text
-          selectable
-          numberOfLines={1}
-          ellipsizeMode="middle"
-          testID="companion-native-identity"
-          style={styles.identityLine}
-        >
-          {workerLabel
-            ? `${sessionSummary} · ${session.executionNodeId} · ${session.id}`
-            : `${session.executionNodeId} · ${session.id}`}
+      {!connected ? (
+        <Text testID="companion-native-offline" style={styles.muted}>
+          Offline · showing the last saved state
         </Text>
       ) : null}
       {error ? (
@@ -321,12 +296,13 @@ function SelectedConversationHeader(props: SelectedConversationHeaderProps) {
 }
 
 /**
- * Memoized screen header for NativeConversationScreen, including optional saved-history
- * notice banner and either the active session compact header or launcher header.
+ * Memoized screen header for NativeConversationScreen: the open session's single scrollable pill
+ * strip (title and icon actions live in the nav bar, or inline when embedded), or the launcher.
  */
 export const NativeConversationHeader = memo(function NativeConversationHeader({
   selected,
   transparentBackground,
+  inlineIdentity,
   connected,
   session,
   livenessSummary,
@@ -356,30 +332,17 @@ export const NativeConversationHeader = memo(function NativeConversationHeader({
 }: NativeConversationHeaderProps) {
   return (
     <>
-      {historyNotice ? (
-        <View testID="companion-native-history-notice" style={styles.historyNotice}>
-          <Text numberOfLines={1} style={[styles.muted, { flex: 1 }]}>
-            {historyNotice}
-          </Text>
-          <Pressable
-            testID="companion-native-history-open"
-            accessibilityRole="button"
-            style={styles.compactAction}
-            onPress={onReadSaved}
-          >
-            <Text style={styles.compactActionText}>Saved output</Text>
-          </Pressable>
-        </View>
-      ) : null}
       {selected ? (
         <SelectedConversationHeader
           transparentBackground={transparentBackground}
+          inlineIdentity={inlineIdentity}
           connected={connected}
           session={session}
           livenessSummary={livenessSummary}
           workerLabel={workerLabel}
           work={work}
           error={error}
+          historyNotice={historyNotice}
           hasRefreshError={hasRefreshError}
           hasRunError={hasRunError}
           displayMode={displayMode}
@@ -392,6 +355,7 @@ export const NativeConversationHeader = memo(function NativeConversationHeader({
           onCycleDisplayMode={onCycleDisplayMode}
           onOpenArtifacts={onOpenArtifacts}
           onOpenContextMeter={onOpenContextMeter}
+          onReadSaved={onReadSaved}
           onRefresh={onRefresh}
           onRetryRun={onRetryRun}
           skillsDisabled={skillsDisabled}
