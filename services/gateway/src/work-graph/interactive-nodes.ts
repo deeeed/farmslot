@@ -23,6 +23,7 @@ import {
   type WorkGraphStoreRuntime,
 } from './interactive-edges.js';
 import { referenceStatusToNodeStatus } from './node-kinds.js';
+import { stepHasLiveRun, withdrawQueuedStep } from './step-withdrawal.js';
 
 export function assertAcceptsNewSteps(snapshot: WorkGraphRecord, action: string): void {
   if (EDITABLE_WORK_GRAPH_STATUSES.has(snapshot.graph.status)) return;
@@ -40,32 +41,37 @@ export function initialNodeStatus(
   return referenceStatus ? referenceStatusToNodeStatus(referenceStatus) : 'waiting';
 }
 
-function hasExecutionFacts(snapshot: WorkGraphRecord, node: WorkNode): boolean {
+/** A queue row or an attempt that never became a run is not work done, so it does not count. */
+function hasRunHistory(snapshot: WorkGraphRecord, node: WorkNode): boolean {
   return (
     Boolean(node.currentRootRunId || node.currentFamilyId || node.latestRunId) ||
+    snapshot.ledger.some((entry) => entry.nodeId === node.id && entry.result?.startsWith('run:')) ||
+    Boolean(node.backlogItemId && getBacklogItemSnapshot(node.backlogItemId)?.runId) ||
+    stepHasLiveRun(node)
+  );
+}
+
+/** A retried draft keeps every recorded action, including ones that only reached the queue. */
+function hasRetainedFacts(snapshot: WorkGraphRecord, node: WorkNode): boolean {
+  return (
+    hasRunHistory(snapshot, node) ||
     snapshot.ledger.some((entry) => entry.nodeId === node.id) ||
     getQueueSnapshot().some(
       (entry) => entry.workGraphId === snapshot.graph.id && entry.workNodeId === node.id,
-    ) ||
-    Boolean(node.backlogItemId && getBacklogItemSnapshot(node.backlogItemId)?.runId)
+    )
   );
 }
 
 function assertNodeRemovable(snapshot: WorkGraphRecord, node: WorkNode): void {
-  const draft = snapshot.graph.status === 'planning';
-  if (!draft && !isRemovableWorkNode(node)) {
-    throw new Error(
-      `Cannot remove step ${node.id}: it is ${node.status} and its work is already under way`,
-    );
+  if (snapshot.graph.status === 'planning') {
+    if (snapshot.graph.retryHistory?.length && hasRetainedFacts(snapshot, node))
+      throw new Error('Cannot remove a retried graph node with retained execution facts');
+    return;
   }
-  if (draft && !snapshot.graph.retryHistory?.length) return;
-  if (hasExecutionFacts(snapshot, node)) {
-    throw new Error(
-      draft
-        ? 'Cannot remove a retried graph node with retained execution facts'
-        : `Cannot remove step ${node.id}: it has recorded queue or run history`,
-    );
-  }
+  if (!EDITABLE_WORK_GRAPH_STATUSES.has(snapshot.graph.status))
+    throw new Error(`Cannot remove steps from a plan that is ${snapshot.graph.status}`);
+  if (!isRemovableWorkNode(node) || hasRunHistory(snapshot, node))
+    throw new Error(`Cannot remove step ${node.id}: its work has already started`);
 }
 
 /** Unlinks a step that has not started, with its links, from a draft or live plan. */
@@ -82,6 +88,7 @@ export async function removeWorkGraphNodeInteractive(
     assertNodeRemovable(snapshot, node);
     const link = { itemId: node.backlogItemId ?? '', graphId: snapshot.graph.id, nodeId: node.id };
     if (node.backlogItemId) assertBacklogItemAttachedToWorkNode(link);
+    if (snapshot.graph.status !== 'planning') await withdrawQueuedStep(snapshot, node, originator);
     const previousNodes = structuredClone(snapshot.nodes);
     const previousEdges = snapshot.edges;
     const downstream = snapshot.edges.filter((edge) => edge.fromNodeId === node.id);

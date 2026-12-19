@@ -96,6 +96,7 @@ import {
 } from './graph-validation.js';
 import {
   removeWorkGraphEdgeInteractive,
+  shouldReconcileAfterEdgeMutation,
   upsertWorkGraphEdgeInteractive,
   type WorkGraphRecord,
 } from './interactive-edges.js';
@@ -573,7 +574,7 @@ export async function addWorkGraphNode(
     emit(snapshot);
     return { graph: project(snapshot) };
   });
-  if (params.kind === 'session' || !isSchedulerAuthoritativeGraph(added.graph.graph.status))
+  if (params.kind === 'session' || !shouldReconcileAfterEdgeMutation(added.graph.graph.status))
     return added;
   await schedulerTick({ graphId: params.graphId });
   return { graph: project(requireGraph(params.graphId)) };

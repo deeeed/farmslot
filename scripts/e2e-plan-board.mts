@@ -378,7 +378,17 @@ try {
   await click('work-graph-quick-drop-toggle');
   cdp('fill', 'plan', await target('quick-drop-input'), 'Write the release notes');
   await click('quick-drop-submit');
-  await until('live add', async () => (await plan('wg_busy')).nodes.length === 3);
+  // The new step queues at once. Linking it must hold it back without stopping the plan.
+  const newStep = async () =>
+    (await plan('wg_busy')).nodes.find((node) => !['run', 'last'].includes(node.id));
+  await until('live add', async () => (await newStep())?.status === 'queued');
+  const added = await newStep();
+  assert(added);
+  await gateway.call('workGraph.upsertEdge', {
+    graphId: 'wg_busy',
+    edge: { fromNodeId: 'run', toNodeId: added.id, condition: { kind: 'family-done' } },
+  });
+  assert.equal((await newStep())?.status, 'waiting');
   const busy = await plan('wg_busy');
   // A live plan reads `waiting` after a tick that finds nothing else to start.
   assert(['active', 'waiting'].includes(busy.graph.status), busy.graph.status);

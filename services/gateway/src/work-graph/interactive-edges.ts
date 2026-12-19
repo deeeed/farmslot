@@ -24,6 +24,7 @@ import {
   assertValidEdgeCondition,
   stackUpstreamId,
 } from './graph-validation.js';
+import { stepHasLiveRun, withdrawQueuedStep } from './step-withdrawal.js';
 
 export type WorkGraphRecord = WorkGraphSnapshot & { originator?: WorkOriginator };
 
@@ -122,21 +123,19 @@ function buildUpsertedEdge(
 }
 
 /**
- * A new start link into a step that already has a worker would read as a regressed dependency on
- * the next tick and flag that step for attention, so live plans refuse it.
+ * The next tick reads a pending start link into admitted work as a regressed dependency and stops
+ * the whole plan. Live plans therefore refuse the link once the step has a worker or a result, and
+ * return true for a step that is only ready or queued, which must be withdrawn first.
  */
-function assertStartLinkTargetNotExecuting(
-  snapshot: WorkGraphRecord,
-  toNode: WorkNode,
-  nextEdge: WorkEdge,
-): void {
-  if (snapshot.graph.status === 'planning' || toNode.kind !== 'backlog') return;
-  if (nextEdge.blocks === 'completion') return;
-  if (!isRunningWorkNode(toNode) || nextEdge.status !== 'pending') return;
-  throw new Error(
-    `Step ${toNode.id} is already ${toNode.status}; a new start link would interrupt it. ` +
-      'Link a step that has not started, or use a completion link.',
-  );
+function startLinkHoldsBack(snapshot: WorkGraphRecord, toNode: WorkNode, edge: WorkEdge): boolean {
+  if (snapshot.graph.status === 'planning' || toNode.kind !== 'backlog') return false;
+  if (edge.blocks === 'completion' || !edge.required || edge.status !== 'pending') return false;
+  if (isRunningWorkNode(toNode) || toNode.status === 'succeeded' || stepHasLiveRun(toNode))
+    throw new Error(
+      `Step ${toNode.id} is already ${toNode.status === 'succeeded' ? 'done' : 'running'}; ` +
+        'link a step that has not started, or use a completion link.',
+    );
+  return toNode.status === 'ready' || toNode.status === 'queued';
 }
 
 export async function upsertWorkGraphEdgeInteractive(
@@ -168,13 +167,14 @@ export async function upsertWorkGraphEdgeInteractive(
       assertStackEdge(snapshot, fromNode, toNode, backlogProject, existing?.id);
     }
     const nextEdge = buildUpsertedEdge(runtime, snapshot.graph.id, spec, existing);
-    assertStartLinkTargetNotExecuting(snapshot, toNode, nextEdge);
+    const holdsBack = startLinkHoldsBack(snapshot, toNode, nextEdge);
     const candidateEdges =
       existingIndex >= 0
         ? snapshot.edges.map((candidate, index) => (index === existingIndex ? nextEdge : candidate))
         : [...snapshot.edges, nextEdge];
     // Fail closed before mutating snapshot or persisting anything.
     assertNoCycle({ nodes: snapshot.nodes, edges: candidateEdges });
+    if (holdsBack) await withdrawQueuedStep(snapshot, toNode, originator);
     snapshot.edges = candidateEdges;
     if (existing && isStackedPrEdge(existing)) {
       clearOrphanedStackBase(snapshot, existing.toNodeId, existing.fromNodeId);

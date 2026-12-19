@@ -22,7 +22,7 @@ export default function WorkGraphsScreen({
         </Pressable>
         <View>
           <Text style={styles.title}>Plans</Text>
-          <Text style={styles.meta}>{state.graphs.length} graphs</Text>
+          <Text style={styles.meta}>{planCountLabel(state.graphs.length, 'plan')}</Text>
         </View>
       </View>
       <ResourceReadStatus observation={state.observation} label="plans" />

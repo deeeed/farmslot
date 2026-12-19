@@ -435,7 +435,13 @@ export function buildSwimlanesBoardModel(input: {
   }
 
   const sortCards = (cards: SwimlaneCard[]) =>
-    cards.sort((a, b) => a.laneOrder - b.laneOrder || a.nodeId.localeCompare(b.nodeId));
+    // Running cards keep the front of the lane; reordering numbers only the cards around them.
+    cards.sort(
+      (a, b) =>
+        Number(b.executing) - Number(a.executing) ||
+        a.laneOrder - b.laneOrder ||
+        a.nodeId.localeCompare(b.nodeId),
+    );
   for (const lane of laneMap.values()) sortCards(lane.cards);
   sortCards(autoLane.cards);
 

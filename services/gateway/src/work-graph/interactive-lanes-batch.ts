@@ -1,7 +1,6 @@
 import {
   type BacklogItem,
   isRunningWorkNode,
-  isSchedulerAuthoritativeGraph,
   isTerminalRunStatus,
   normalizeRunTags,
   type WorkGraphAddNodesBatchParams,
@@ -27,6 +26,7 @@ import type { WorkOriginator } from '../security/work-originator.js';
 import {
   assertMutableWorkGraph,
   invalidWorkGraphParams,
+  shouldReconcileAfterEdgeMutation,
   type WorkGraphRecord,
   type WorkGraphStoreRuntime,
 } from './interactive-edges.js';
@@ -487,7 +487,7 @@ export async function addWorkGraphNodesBatchInteractive(
     }
     return {
       createdNodeIds: createdNodes.map((node) => node.id),
-      reconcile: isSchedulerAuthoritativeGraph(snapshot.graph.status),
+      reconcile: shouldReconcileAfterEdgeMutation(snapshot.graph.status),
     };
   });
   if (committed.reconcile) await runtime.schedulerTick({ graphId: params.graphId });

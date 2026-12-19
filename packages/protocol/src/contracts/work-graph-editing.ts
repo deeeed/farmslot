@@ -29,11 +29,7 @@ export function isRemovableWorkNode(
   node: Pick<WorkNode, 'status' | 'currentRootRunId' | 'currentFamilyId' | 'latestRunId'>,
 ): boolean {
   return (
-    node.status !== 'queued' &&
-    !isRunningWorkNode(node) &&
-    !node.currentRootRunId &&
-    !node.currentFamilyId &&
-    !node.latestRunId
+    !isRunningWorkNode(node) && !node.currentRootRunId && !node.currentFamilyId && !node.latestRunId
   );
 }
 

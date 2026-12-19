@@ -166,17 +166,94 @@ test('a live plan adds and unlinks steps that have not started while a step keep
   assert.equal(runs.getRun(run.id)?.status, 'monitoring');
 });
 
-test('running, queued and started steps cannot be removed or given a new start link', async () => {
+const waitFor = (graphId: string, fromNodeId: string, toNodeId: string) =>
+  workGraph.upsertWorkGraphEdge(
+    { graphId, edge: { fromNodeId, toNodeId, condition: { kind: 'family-done' } } },
+    operator,
+  );
+
+test('linking a queued step takes it out of the queue until the new upstream is done', async () => {
   const graphId = await chainPlan();
   await workGraph.activateWorkGraph({ graphId }, operator);
+  const run = await startStepA(graphId);
+  const added = await readyItem(`Late step ${counter}`);
+  await workGraph.addWorkGraphNode({ graphId, id: 'late', backlogItemId: added.id }, operator);
+  assert.deepEqual(queuedNodes(graphId), ['late']);
+  await waitFor(graphId, 'a', 'late');
+  assert.deepEqual(queuedNodes(graphId), []);
+  assert.equal(nodeOf(graphId, 'late')?.status, 'waiting');
+  assert.equal(backlog.getBacklogItemSnapshot(added.id)?.status, 'ready');
+  assert.notEqual(graphOf(graphId).graph.status, 'needs-attention');
+  assert.equal(nodeOf(graphId, 'a')?.status, 'running');
+  await workGraph.removeWorkGraphEdge({ graphId, fromNodeId: 'a', toNodeId: 'late' }, operator);
+  assert.deepEqual(queuedNodes(graphId), ['late']);
+  assert.equal(runs.getRun(run.id)?.status, 'monitoring');
+});
+
+test('linking a ready step that the plan does not start by itself only makes it wait', async () => {
+  const graphId = await chainPlan();
+  await workGraph.activateWorkGraph({ graphId }, operator);
+  await startStepA(graphId);
+  const held = await readyItem(`Held step ${counter}`);
+  await backlog.updateBacklogItem({ itemId: held.id, autoDispatch: false }, operator);
+  await workGraph.addWorkGraphNode({ graphId, id: 'held', backlogItemId: held.id }, operator);
+  assert.equal(nodeOf(graphId, 'held')?.status, 'ready');
+  await waitFor(graphId, 'a', 'held');
+  assert.equal(nodeOf(graphId, 'held')?.status, 'waiting');
+  assert.notEqual(graphOf(graphId).graph.status, 'needs-attention');
+});
+
+test('a step whose run was just created refuses a new start link before the next tick', async () => {
+  const graphId = await chainPlan();
+  await workGraph.activateWorkGraph({ graphId }, operator);
+  const row = queue.getQueueSnapshot().find((item) => item.workGraphId === graphId);
+  assert.ok(row);
+  runs.createRun({
+    flowType: 'dev',
+    project,
+    ticketOrPr: row.ticketOrPr,
+    backlogItemId: row.backlogItemId,
+    workGraphId: graphId,
+    workNodeId: 'a',
+  });
+  assert.equal(nodeOf(graphId, 'a')?.status, 'queued');
+  const other = await readyItem(`Gate ${counter}`);
+  await workGraph.pauseWorkGraph({ graphId }, operator);
+  await workGraph.addWorkGraphNode({ graphId, id: 'gate', backlogItemId: other.id }, operator);
+  await assert.rejects(waitFor(graphId, 'gate', 'a'), /already running/);
   await assert.rejects(
     workGraph.removeWorkGraphNode({ graphId, nodeId: 'a' }, operator),
-    /it is queued/,
+    /already started/,
   );
+});
+
+test('queued steps and steps that failed to queue can still leave a live plan', async () => {
+  const graphId = await chainPlan();
+  await workGraph.activateWorkGraph({ graphId }, operator);
+  const first = nodeOf(graphId, 'a')?.backlogItemId;
+  assert.ok(first);
+  await workGraph.removeWorkGraphNode({ graphId, nodeId: 'a' }, operator);
+  assert.equal(nodeOf(graphId, 'a'), undefined);
+  assert.equal(backlog.getBacklogItemSnapshot(first)?.status, 'ready');
+  assert.deepEqual(queuedNodes(graphId), ['b']);
+
+  const { item } = await backlog.createBacklogItem(
+    { project, title: `Not ready ${counter}`, sourceKind: 'manual', flowType: 'dev' },
+    operator,
+  );
+  await workGraph.addWorkGraphNode({ graphId, id: 'early', backlogItemId: item.id }, operator);
+  assert.equal(graphOf(graphId).graph.status, 'needs-attention');
+  await workGraph.removeWorkGraphNode({ graphId, nodeId: 'early' }, operator);
+  assert.notEqual(graphOf(graphId).graph.status, 'needs-attention');
+});
+
+test('running steps cannot be removed or given a new start link', async () => {
+  const graphId = await chainPlan();
+  await workGraph.activateWorkGraph({ graphId }, operator);
   const run = await startStepA(graphId);
   await assert.rejects(
     workGraph.removeWorkGraphNode({ graphId, nodeId: 'a' }, operator),
-    /it is running/,
+    /already started/,
   );
   const other = await readyItem(`Other ${counter}`);
   await workGraph.addWorkGraphNode({ graphId, id: 'other', backlogItemId: other.id }, operator);
