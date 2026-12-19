@@ -5,7 +5,9 @@ import {
   type AddCustomQuickAskInput,
   createCustomQuickAskId,
   defaultQuickAskConfig,
+  type OperatorQuickAsk,
   type QuickAskConfig,
+  quickAskConfigFromEntries,
   type QuickAskContext,
   type ResolvedQuickAsk,
   resolveQuickAsksForContext,
@@ -13,6 +15,7 @@ import {
   type UpdateQuickAskPresetPatch,
 } from '@farmslot/protocol';
 
+import { PersonalCopy, type PersonalCopyStorage, type PersonalScope } from './personal-copy';
 import {
   applyPendingQuickAskMutation,
   hasLocalQuickAskCustomizations,
@@ -21,17 +24,24 @@ import {
   QUICK_ASKS_STORAGE_KEY,
 } from './quick-asks-model';
 
-export interface QuickAsksStorage {
-  getItem: (key: string) => Promise<string | null>;
-  setItem: (key: string, value: string) => Promise<void>;
-  removeItem: (key: string) => Promise<void>;
-}
+export type QuickAsksStorage = PersonalCopyStorage;
 
 export interface QuickAsksStore {
   config: QuickAskConfig;
+  /** The gateway list `config` started from; undefined before the first sync. */
+  base?: OperatorQuickAsk[];
   hydrated: boolean;
+  scopeId: string;
   storageError: string | null;
-  hydrate: () => Promise<void>;
+  /** False once an identity signed out; its list is no longer shown or edited. */
+  open: boolean;
+  /** Why Quick Asks are not syncing with the gateway. */
+  syncError: string | null;
+  /** Loads the copy of `scope`, replacing that of another identity. */
+  hydrate: (scope?: PersonalScope) => Promise<void>;
+  /** Nobody is signed in any more: shows nothing and refuses edits until the next `hydrate`. */
+  close: () => void;
+  adopt: (copy: { entries: OperatorQuickAsk[]; base: OperatorQuickAsk[] }) => void;
   addCustom: (input: AddCustomQuickAskInput) => void;
   updatePreset: (id: string, patch: UpdateQuickAskPresetPatch) => void;
   toggleBuiltInHidden: (id: string, hidden?: boolean) => void;
@@ -44,102 +54,82 @@ export interface QuickAsksStore {
   ) => ResolvedQuickAsk[];
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 export function createQuickAsksStore(storage: QuickAsksStorage = AsyncStorage) {
-  let inFlightHydrate: Promise<void> | null = null;
   let pendingMutations: PendingQuickAskMutation[] = [];
-  let writeChain: Promise<void> = Promise.resolve();
   let preHydrationNonce = 0;
 
   return create<QuickAsksStore>((set, get) => {
-    const enqueuePersist = (config: QuickAskConfig): void => {
-      const payload = hasLocalQuickAskCustomizations(config) ? JSON.stringify(config) : null;
-      writeChain = writeChain.then(async () => {
-        try {
-          if (payload === null) {
-            await storage.removeItem(QUICK_ASKS_STORAGE_KEY);
-          } else {
-            await storage.setItem(QUICK_ASKS_STORAGE_KEY, payload);
-          }
-          if (get().storageError !== null) {
-            set({ storageError: null });
-          }
-        } catch (error: unknown) {
-          const message = `Failed to save Quick Asks: ${errorMessage(error)}`;
-          console.warn('[quick-asks] failed to persist config:', error);
-          set({ storageError: message });
-        }
-      });
+    const copy = new PersonalCopy(storage, QUICK_ASKS_STORAGE_KEY, 'Quick Asks', (storageError) => {
+      if (get().storageError !== storageError) set({ storageError });
+    });
+    const persist = (): Promise<void> => {
+      const { config, base } = get();
+      // An identity keeps even an empty copy, or the older device-wide one would come back.
+      const keep = copy.scope.id || hasLocalQuickAskCustomizations(config);
+      return copy.write(keep ? JSON.stringify({ ...config, base }) : null);
     };
 
     const applyLocalMutation = (mutation: PendingQuickAskMutation): void => {
+      if (!get().open) {
+        set({ storageError: 'Sign in to change Quick Asks.' });
+        return;
+      }
       const nextConfig = applyPendingQuickAskMutation(get().config, mutation);
       set({ config: nextConfig });
       if (!get().hydrated) {
         pendingMutations.push(mutation);
         // Retry hydration if an earlier read failed transiently so user edits eventually persist.
-        if (!inFlightHydrate) {
-          void get().hydrate();
-        }
+        void get().hydrate();
         return;
       }
-      enqueuePersist(nextConfig);
+      void persist();
     };
 
     return {
       config: defaultQuickAskConfig(),
       hydrated: false,
+      scopeId: '',
+      open: true,
       storageError: null,
-      hydrate: () => {
+      syncError: null,
+      adopt: ({ entries, base }) => {
+        set({ config: quickAskConfigFromEntries(entries), base });
+        void persist();
+      },
+      close: () => {
+        if (!copy.scope.id) return;
+        copy.close();
+        pendingMutations = [];
+        set({
+          config: defaultQuickAskConfig(),
+          base: undefined,
+          hydrated: false,
+          scopeId: '',
+          open: false,
+          syncError: null,
+        });
+      },
+      hydrate: (next = copy.scope) => {
+        // Edits made before any identity was known belong to the first one, never to a later one.
+        const carry = !copy.scope.id && !get().hydrated;
+        if (copy.open(next)) {
+          if (!carry) pendingMutations = [];
+          const shown = carry ? {} : { config: defaultQuickAskConfig(), base: undefined };
+          set({ ...shown, hydrated: false, scopeId: next.id, open: true, syncError: null });
+        }
         if (get().hydrated) return Promise.resolve();
-        if (inFlightHydrate) return inFlightHydrate;
-
-        inFlightHydrate = (async () => {
-          try {
-            const raw = await storage.getItem(QUICK_ASKS_STORAGE_KEY);
-            const parsed = parseQuickAsksStorage(raw);
-            let nextError: string | null = null;
-
-            if (parsed.corrupt) {
-              console.warn('[quick-asks] resetting corrupt stored Quick Asks config');
-              try {
-                await storage.removeItem(QUICK_ASKS_STORAGE_KEY);
-              } catch (err: unknown) {
-                nextError = `Failed to reset corrupt Quick Asks: ${errorMessage(err)}`;
-                console.warn('[quick-asks] failed to clear corrupt storage:', err);
-              }
-            }
-
-            const queued = pendingMutations;
-            pendingMutations = [];
-            const merged = queued.reduce<QuickAskConfig>(
-              (acc, mutation) => applyPendingQuickAskMutation(acc, mutation),
-              parsed.config,
-            );
-
-            set({
-              config: merged,
-              hydrated: true,
-              storageError: nextError,
-            });
-            if (queued.length > 0) {
-              enqueuePersist(merged);
-              await writeChain;
-            }
-          } catch (error: unknown) {
-            // Keep hydrated=false so a transient read failure never overwrites saved storage.
-            const message = `Failed to read Quick Asks: ${errorMessage(error)}`;
-            console.warn('[quick-asks] failed to read config:', error);
-            set({ storageError: message });
-          } finally {
-            inFlightHydrate = null;
+        return copy.read(async (raw) => {
+          const parsed = parseQuickAsksStorage(raw);
+          const queued = pendingMutations;
+          pendingMutations = [];
+          const merged = queued.reduce(applyPendingQuickAskMutation, parsed.config);
+          set({ config: merged, base: parsed.base, hydrated: true, storageError: null });
+          if (queued.length > 0) await persist();
+          else if (parsed.corrupt) {
+            console.warn('[personal-copy] resetting unreadable stored Quick Asks');
+            await copy.write(null);
           }
-        })();
-
-        return inFlightHydrate;
+        });
       },
       addCustom: (input) => {
         const existingIds = new Set(get().config.customPresets.map((preset) => preset.id));

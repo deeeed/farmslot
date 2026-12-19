@@ -112,6 +112,14 @@ A report model takes the existing output manifest and `OutputReviewPayload`.
 before returning text. Reviewers can open its case/check claims through the same
 model. No separate QA verdict reducer or player is needed.
 
+### Evidence bundles
+
+`buildEvidenceReviewBundle(view, gate, options)` freezes a finished run's `RunEvidenceView` as the
+portable ADR-082 bundle. It is pure: the host reads and encodes media first
+(`evidenceReviewStillPaths` and `planEvidenceReviewCases` say which), and passes a text scrubber.
+It refuses an unfinished run and any text that holds a credential, an absolute local path or a
+gateway URL.
+
 ### Invocation timing
 
 `runEvidenceView(model, run?)` keeps its existing evidence export and version. Prepared flow rows add optional `timing: RunEvidenceInvocationTiming`; flow also supplies `claimTimings` and `unassignedTiming` from the shared recipe-runner projection. Display each metric's qualification and preserve null unknowns. An inclusive measurement does not imply a measured self duration. Shared AC work is not split equally or charged twice within a rollup. Retained source executions keep their own identity.

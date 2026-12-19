@@ -22,6 +22,7 @@ import {
   resourceStoreScopeId,
 } from '@farmslot/protocol/client-cache';
 
+import { bindPersonalOwner } from './utils/personal-storage.js';
 import type { OwnerContentPrefetch } from './content-prefetch.js';
 import { retireDraftScope } from './draft-scopes.js';
 import { gateway } from './gateway-client.js';
@@ -264,6 +265,7 @@ function retireOtherPrincipalDrafts(): void {
     .catch(reportCloseError);
 }
 
+bindPersonalOwner(owner);
 owner.subscribe(() => {
   syncContentPrefetch();
   retireOtherPrincipalDrafts();

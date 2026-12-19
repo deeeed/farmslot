@@ -1,5 +1,6 @@
 import {
   type RuntimeCapabilityCatalogEntry,
+  type RuntimeCapabilityHandoff,
   type RuntimeCapabilityIsolationPolicy,
   type RuntimeCapabilityLease,
   type RuntimeCapabilityLeaseAuthority,
@@ -55,8 +56,11 @@ export interface SharedDeviceHookContext {
   timestamp(): string;
   persist(snapshot: RuntimeCapabilityStoreSnapshot): Promise<void>;
   windowId(): string;
-  /** A build is going onto this window's device now, outside the registry lock. */
-  isInstalling(windowId: string): boolean;
+  /**
+   * A controlled install is working on this device, outside the registry lock. False while it only
+   * waits its turn: whoever holds the registry lock then still finishes what it began there.
+   */
+  isDeviceTaken(physicalId: string): boolean;
 }
 
 export function sharedDeviceOfLease(
@@ -180,16 +184,29 @@ export async function completeSharedDeviceAdmission(
   return admitted;
 }
 
+/** The window leaves `ready`; the first step of {@link prepareReinstall} makes that durable. */
+export function reserveReinstall(
+  ctx: Pick<SharedDeviceHookContext, 'timestamp'>,
+  snapshot: RuntimeCapabilityStoreSnapshot,
+  binding: SharedDeviceCatalogBinding,
+  window: RuntimeCapabilityWindow,
+): RuntimeCapabilityHandoff {
+  const policy = { id: binding.policy.id, digest: isolationPolicyDigest(binding.policy) };
+  return beginOutgoing(snapshot, window, policy, ctx.timestamp());
+}
+
 /**
  * ADR-081 §4.2, before a sealed build goes onto a shared device in its holder's own window: the
  * full outgoing leg, then the incoming checks up to the install. The window is left `installing`
- * with its handoff `incoming`, which no waiter, release or second install can pass.
+ * with its handoff `incoming`, which no waiter, release or second install can pass. The caller has
+ * already reserved the device with {@link reserveReinstall}.
  */
 export async function prepareReinstall(
   ctx: SharedDeviceHookContext,
   snapshot: RuntimeCapabilityStoreSnapshot,
   binding: SharedDeviceCatalogBinding,
   window: RuntimeCapabilityWindow,
+  outgoing: RuntimeCapabilityHandoff,
 ): Promise<LegOutcome> {
   const options = ctx.sharedDevices;
   if (!options) {
@@ -198,7 +215,6 @@ export async function prepareReinstall(
   const runtime = legRuntime(ctx, snapshot, options.adapter);
   const host = hostContext(binding, window.slotId, window.id, window.metroPort);
   const policy = { id: binding.policy.id, digest: isolationPolicyDigest(binding.policy) };
-  const outgoing = beginOutgoing(snapshot, window, policy, ctx.timestamp());
   const cleaned = await runOutgoing(runtime, snapshot, outgoing, host, true);
   if (!cleaned.ok) return cleaned;
   const incoming = beginReadmission(snapshot, window, policy, ctx.timestamp());

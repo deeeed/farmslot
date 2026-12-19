@@ -18,5 +18,6 @@ export const LAZY_COMMANDS: Readonly<Record<string, RegisterCommand>> = {
   slot: async (program) => (await import('./commands/slot.js')).registerSlotCommand(program),
   fleet: async (program) => (await import('./commands/fleet.js')).registerFleetCommand(program),
   quota: async (program) => (await import('./commands/quota.js')).registerQuotaCommand(program),
+  pins: async (program) => (await import('./commands/pins.js')).registerPinsCommand(program),
   chat: async (program) => (await import('./commands/chat.js')).registerChatCommand(program),
 };

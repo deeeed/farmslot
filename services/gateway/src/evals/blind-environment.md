@@ -370,7 +370,10 @@ Homebrew bash, as an operator's `PATH` usually does.
 
 `FARMSLOT_BLIND_CDP_PORT` carries the boundary's allocated browser port separately
 from the generic adapter variables. Recipe slot hydration and explicit recipe
-CDP flags use that allocation. Application and Metro ports retain their existing
+CDP flags use that allocation. An unsandboxed proof worker whose slot gets no trial
+browser (below) has no allocation: the variable is unset, its TASK.md and `CDP_PORT`
+keep the slot's port, and recipes resolve the slot browser as usual. Seatbelt denies
+the slot port, so a sandboxed worker always has an allocation. Application and Metro ports retain their existing
 selection rules. Non-blind recipes retain slot and explicit-flag precedence.
 
 Prepare starts the slot browser outside the sandbox on the slot's own CDP port,
@@ -408,6 +411,7 @@ provider owns its browser still gets the generic trial browser.
 | Entry                                         | Reason                                                                                            |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | `FARMSLOT_BLIND_CDP_PORT`                     | Assigned by the launch boundary; preserves trial browser ownership across adapter slot hydration. |
+| `recipe.provider.root.env`'s `*_PACKAGE_ROOT` | The root `inputs/recipe-binding.json` records for the task; the pool's own value never enters.    |
 | `RECIPE_TASK_DIR`                             | Locates the admitted recipe task and its artifacts.                                               |
 | `RECIPE_SLOT_ID`                              | Identifies the recipe slot to adapter tools.                                                      |
 | `IOS_SIMULATOR`, `SIM_UDID`, `ANDROID_DEVICE` | Preserve the assigned Mobile device names consumed by adapter tools.                              |

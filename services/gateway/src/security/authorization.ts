@@ -249,6 +249,12 @@ export function ownerAdminAuthority(
   };
 }
 
+const PERSONAL_EVENTS: ReadonlySet<string> = new Set([
+  Events.OPERATOR_PREFS_UPDATED,
+  Events.OPERATOR_PINS_UPDATED,
+  Events.OPERATOR_QUICK_ASKS_UPDATED,
+]);
+
 export function canReceiveBroadcast(
   runtime: GatewayAuthRuntime,
   state: ClientState,
@@ -267,7 +273,7 @@ export function canReceiveBroadcast(
   )
     return false;
   // Personal state belongs to one exact identity; an administrator's role adds no access to it.
-  if (event === Events.OPERATOR_PREFS_UPDATED)
+  if (PERSONAL_EVENTS.has(event))
     return owner?.ownerGeneration !== undefined && principal.subject.type !== 'node';
   if (isAdminPrincipal(principal)) return true;
   if (!hasRole(principal, 'operator')) return false;

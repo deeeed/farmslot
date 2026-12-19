@@ -4,6 +4,9 @@ import {
   defaultQuickAskConfig,
   deleteCustomQuickAsk,
   hasQuickAskCustomizations,
+  OPERATOR_QUICK_ASKS,
+  type OperatorQuickAsk,
+  parseOperatorListEntries,
   type QuickAskConfig,
   resetQuickAskConfig,
   restoreBuiltInQuickAsk,
@@ -25,6 +28,8 @@ export type PendingQuickAskMutation =
 
 export interface ParsedQuickAsksStorage {
   readonly config: QuickAskConfig;
+  /** The gateway list `config` started from; absent before the first sync. */
+  readonly base?: OperatorQuickAsk[];
   readonly corrupt: boolean;
 }
 
@@ -39,6 +44,9 @@ export function parseQuickAsksStorage(raw: string | null): ParsedQuickAsksStorag
     }
     return {
       config: sanitizeQuickAskConfig(parsed),
+      ...('base' in parsed && Array.isArray(parsed.base)
+        ? { base: parseOperatorListEntries(OPERATOR_QUICK_ASKS, parsed.base) }
+        : {}),
       corrupt: false,
     };
   } catch (error: unknown) {

@@ -1,15 +1,9 @@
 import type { Run } from '@farmslot/protocol';
 
-import {
-  type ProjectVars,
-  type RawProjectJson,
-  resolveSlot,
-  type SlotVars,
-} from '../core/config.js';
+import { type ProjectVars, resolveSlot, type SlotVars } from '../core/config.js';
 import { withMachineEnv } from '../core/project-env.js';
 import { shellQuote } from '../core/tmux.js';
 import { execResourceCommand, type ResourceCommandExec } from '../fleet/resource-exec.js';
-import { isSlotResourceConfigured } from '../fleet/resource-manager.js';
 import { withAllowedMachineEnv, wrapWorkerShellCommand } from '../runners/launch-command.js';
 
 import {
@@ -20,6 +14,7 @@ import {
   withTrialBrowserLock,
 } from './blind-git.js';
 import { verifyBlindTrialForDispatch } from './blind-trial.js';
+import { usesBlindTrialBrowser } from './trial-policy.js';
 
 /** How long a started browser gets to answer as this trial's own. */
 const READY_ATTEMPTS = 60;
@@ -27,24 +22,6 @@ const READY_INTERVAL_S = 0.5;
 const PROBE_TIMEOUT_MS = 30_000;
 /** blind-git.py TRIAL_BROWSER_LOCK_WAIT_S: a start may first wait out a restore. */
 const LOCK_WAIT_MS = 180_000;
-
-/**
- * Whether the slot has a browser resource the gateway starts for a capsule
- * trial. Its worker is pointed at the capsule CDP port, so that is where its
- * browser must run. A resource whose own provider launches and adopts its
- * browser sets `blindTrialBrowser: false` and keeps that port to itself.
- */
-export function usesBlindTrialBrowser(
-  projectJson: RawProjectJson,
-  slotResources: Record<string, unknown> | undefined,
-): boolean {
-  return Object.entries(projectJson.resources ?? {}).some(
-    ([id, def]) =>
-      def.type === 'browser' &&
-      def.blindTrialBrowser !== false &&
-      isSlotResourceConfigured(slotResources, id),
-  );
-}
 
 // The browser, its profile and its pid live in the worker's private temp
 // directory ($TMPDIR inside the boundary). blind-git.py stops the recorded

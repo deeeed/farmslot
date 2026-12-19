@@ -2,6 +2,12 @@ import { css, unsafeCSS } from 'lit';
 
 import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
 
+// Comments inside the template ship to the browser, so the layout rules are explained here.
+// `.toolbar` wraps rather than clips, so the bulk release stays reachable in a narrow pane.
+// `.fleet-refresh-trigger` is one line at a stable width (border-box), so a selection count never
+// rewraps the toolbar. `.fleet-release-hint` is always present at a fixed width, so the reason
+// coming or going never moves anything. Toolbar notices share the leftover width on one line, so
+// one coming or going never changes the toolbar's height.
 export const fleetCanvasStyles = css`
   :host {
     display: flex;
@@ -10,7 +16,6 @@ export const fleetCanvasStyles = css`
     min-width: 0;
     overflow: hidden;
   }
-  /* Wraps rather than clips, so the bulk release stays reachable in a narrow pane. */
   .toolbar {
     display: flex;
     flex-wrap: wrap;
@@ -62,13 +67,11 @@ export const fleetCanvasStyles = css`
     color: #fff;
     border-color: ${unsafeCSS(colors.accent)};
   }
-  /* One line at a stable width (border-box), so a selection count never rewraps the toolbar. */
   .fleet-refresh-trigger {
     border-radius: 4px;
     white-space: nowrap;
     min-width: 43ch;
   }
-  /* Always present at a fixed width, so the reason coming or going never moves anything. */
   .fleet-release-hint {
     margin-left: auto;
     width: 34ch;
@@ -114,8 +117,6 @@ export const fleetCanvasStyles = css`
     font-family: ${unsafeCSS(fonts.mono)};
     font-size: ${unsafeCSS(fonts.sizeXs)};
   }
-  /* Toolbar notices share the leftover width on one line, so one coming or going never changes
-     the toolbar's height. */
   .toolbar > .rehydrating-banner {
     flex: 1 1 0;
     min-width: 0;

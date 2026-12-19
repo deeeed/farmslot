@@ -17,13 +17,14 @@ export function renderRecipeCliReference(): string {
     '',
     'Generated from the command registration used by `--help` and shell completion. Do not edit this page by hand.',
     '',
-    'Start with [Recipe concepts](./recipe-concepts.md). Run `farmslot --help` for global options.',
+    'Start with [Recipe concepts](./recipe-concepts.md). Run `farmslot --help` for global options. Every command also takes `-h, --help`.',
     '',
     "Project-specific launch and execution flags come from the selected provider's strict command grammar. The host validates those flags before constructing the provider.",
     '',
   ];
   function append(command: Command, parents: string[]): void {
-    command.configureHelp({ helpWidth: 88 });
+    // One sentence above covers the option every command repeats.
+    command.configureHelp({ helpWidth: 88 }).helpOption(false);
     const words = [...parents, command.name()];
     lines.push(
       `## ${words.join(' ')}`,

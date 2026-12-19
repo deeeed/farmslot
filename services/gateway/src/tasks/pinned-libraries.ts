@@ -30,6 +30,14 @@ export function pinnedTaskLibraries(taskDir: string): Map<string, string> {
   return libraries;
 }
 
+/** The provider root a bound task recorded at task init, from the gateway's mirror of the task. */
+export function boundProviderRoot(taskDir: string): string | undefined {
+  const file = path.join(taskDir, 'inputs/recipe-binding.json');
+  const binding: unknown = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : undefined;
+  const provider = isRecord(binding) ? binding.provider : undefined;
+  return isRecord(provider) && typeof provider.root === 'string' ? provider.root : undefined;
+}
+
 /** A run's pinned recipe libraries, read from its mirrored task. */
 export function runTaskLibraries(run: Pick<Run, 'taskFile'>): Map<string, string> | undefined {
   return run.taskFile ? pinnedTaskLibraries(path.dirname(run.taskFile)) : undefined;

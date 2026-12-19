@@ -62,6 +62,7 @@ import { inputSequenceOf, type TerminalInputSequencing } from './terminal-input-
 import {
   type WorkspaceAccess,
   workspaceAccessFromAuth,
+  workspaceAllowsEvent,
   workspaceAllowsMethod,
 } from './workspace-access';
 import { WsResourceChangeCoalescer } from './ws-resource-coalescer';
@@ -769,8 +770,7 @@ export class GatewayClient {
   }
 
   private dispatchEvent(event: string, payload: unknown): void {
-    if (this.state !== 'connected' || (this.access !== 'farm' && event !== Events.RESOURCE_CHANGED))
-      return;
+    if (this.state !== 'connected' || !workspaceAllowsEvent(this.access, event)) return;
     const subs = this.eventSubs.get(event);
     if (subs) notifySubscribers(subs, payload);
   }

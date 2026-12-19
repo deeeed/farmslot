@@ -173,6 +173,7 @@ export {
   type RecordedEvidencePackageReadIO,
   type RecordedEvidencePackageReadResult,
 } from './evidence/read-package.js';
+export { publishEvidenceStill } from './evidence/still-format.js';
 export { digestFileWithinRoot } from './file-digest.js';
 export { createAndroidMirrorVideoRecorder } from './recording/android-mirror.js';
 export type { CaptureHelperVideoRecorderOptions } from './recording/capture-helper.js';

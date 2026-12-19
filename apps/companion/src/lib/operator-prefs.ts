@@ -45,7 +45,9 @@ export const operatorPrefs = new OperatorPrefsClient({
     const client = useConnectionStore.getState().client;
     const principal = client?.authenticatedPrincipal;
     const owner = getResourceNativeOwnerId();
-    if (!client || !principal || (owner !== undefined && owner !== principal.id)) return undefined;
+    // The principal outlives a pause in the background; a read then would fail and not be retried.
+    if (client?.connectionState !== 'connected' || !principal) return undefined;
+    if (owner !== undefined && owner !== principal.id) return undefined;
     if (client.authenticatedConnection?.capabilities.operatorPrefs !== 1) return undefined;
     return {
       key: `${client.connectionGeneration}:${ownerKey()}`,
