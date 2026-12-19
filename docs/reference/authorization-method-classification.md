@@ -202,6 +202,9 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `native.session.subscribe`              | native-owner         |                                                                                    |
 | `native.session.turn.diff`              | native-owner         |                                                                                    |
 | `native.session.unsubscribe`            | native-owner         |                                                                                    |
+| `native.session.watch.cancel`           | native-owner         |                                                                                    |
+| `native.session.watch.create`           | native-owner         |                                                                                    |
+| `native.session.watch.list`             | native-owner         |                                                                                    |
 | `native.session.workspace.changes`      | native-owner         |                                                                                    |
 | `native.session.workspace.diff`         | native-owner         |                                                                                    |
 | `native.session.workspace.list`         | native-owner         |                                                                                    |

@@ -12,6 +12,7 @@ import { decisionHistoryFile, readDecisionHistoryFile } from '@farmslot/run-bund
 import { forgetRunListRow } from '../list-version.js';
 
 import { archivedRunsDirectory, runsDirectory } from './paths.js';
+import { notifyRunRemoved } from './run-observers.js';
 
 export const runs = new Map<string, Run>();
 const correlationRunIds = new Set<string>();
@@ -79,6 +80,7 @@ export function removeLiveRun(id: string): void {
   runs.delete(id);
   unindexRun(id);
   forgetRunListRow(id);
+  notifyRunRemoved(id);
 }
 
 /** Read audit rows on demand, including archived runs. No routine run read loads the journal. */

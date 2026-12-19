@@ -113,6 +113,7 @@ import {
   resolvePrepareBaseSha,
   sourceBuildRefusal,
 } from './pinned-prepare.js';
+import { admitSlotPrepare } from './prepare-admission.js';
 import { bindRunToSlot } from './prepare-bind.js';
 import {
   buildDevServerPortCleanup,
@@ -168,7 +169,6 @@ import {
   trackedFilesChangedMessage,
   type TrackedFilesSnapshot,
 } from './prepare-tracked-files.js';
-import { assertPrerequisitesPassed, checkProjectPrerequisites } from './prerequisites.js';
 import {
   activePrepareAborts,
   activePrepareSessions,
@@ -378,18 +378,8 @@ async function slotPrepareWithSources(
         }
       }
     }
-    if (vars.slotEnabled) {
-      const prerequisites = await checkProjectPrerequisites(
-        vars,
-        projectVars?.projectJson ?? {},
-        projectVars,
-        resolveEffectiveDomain(params.domain, vars.domain),
-      );
-      if (prerequisites) {
-        stream.step('prerequisites', prerequisites.detail);
-        assertPrerequisitesPassed(prerequisites);
-      }
-    }
+    if (vars.slotEnabled)
+      await admitSlotPrepare({ params, opts, vars, projectVars, signal: prepareSignal, stream });
     sentinel = await acquirePrepareSentinel(vars, params);
     if (sentinel) startPrepareSentinelHeartbeat(sentinel);
     await retireNativeWorkersForSlot(params.slotId, params.runId);

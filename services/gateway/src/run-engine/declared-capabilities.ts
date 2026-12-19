@@ -151,39 +151,70 @@ interface DispatchCapabilityInput {
   assertCurrent?: () => void;
 }
 
-/** Fresh prepared dispatch has one selected-template/preflight/acquisition consumer. */
-export async function prepareDispatchRunCapabilities(
-  input: DispatchCapabilityInput,
-): Promise<void> {
+type SelectedDispatchTemplate = Parameters<typeof checkRecipeDispatchRequirements>[2];
+
+/** The execution template this dispatch runs, or undefined when the project selects none. */
+async function selectedDispatchTemplate(
+  input: DispatchCapabilityInput & { project: ProjectVars },
+): Promise<SelectedDispatchTemplate | undefined> {
   const { run, project, slot, flow } = input;
-  if (!project || flow === 'review-pr') return;
   const initializedTemplate =
     run?.taskFile &&
     run.engineState?.taskInit?.taskFile === run.taskFile &&
     run.engineState.taskInit.status === 'initialized'
       ? run.executionTemplate
       : undefined;
-  if (!initializedTemplate && !projectUsesExecutionTemplateCatalog(project)) return;
-  const selected =
-    initializedTemplate && run
-      ? { frontmatter: await authoredTemplateFrontmatter(run), sha256: initializedTemplate.sha256 }
-      : run?.executionTemplate
-        ? (
-            await readConfiguredExecutionTemplateSnapshot(project, {
-              ...run.executionTemplate,
-              candidateTemplate: run.engineState?.evalExperiment?.candidateTemplate,
-              flow,
-            })
-          ).entry
-        : (
-            await resolveConfiguredExecutionTemplateForSlot(project, {
-              flow,
-              platform: slot.platform,
-              runMode: input.mode,
-              explicitDomain: run?.domain,
-              slotDomain: slot.domain,
-            })
-          ).entry;
+  if (!initializedTemplate && !projectUsesExecutionTemplateCatalog(project)) return undefined;
+  return initializedTemplate && run
+    ? { frontmatter: await authoredTemplateFrontmatter(run), sha256: initializedTemplate.sha256 }
+    : run?.executionTemplate
+      ? (
+          await readConfiguredExecutionTemplateSnapshot(project, {
+            ...run.executionTemplate,
+            candidateTemplate: run.engineState?.evalExperiment?.candidateTemplate,
+            flow,
+          })
+        ).entry
+      : (
+          await resolveConfiguredExecutionTemplateForSlot(project, {
+            flow,
+            platform: slot.platform,
+            runMode: input.mode,
+            explicitDomain: run?.domain,
+            slotDomain: slot.domain,
+          })
+        ).entry;
+}
+
+/** Browsers, devices and services this run needs: named at creation or declared by its template. */
+export async function declaredRunCapabilityIds(
+  run: Run,
+  slot: SlotVars,
+  project: ProjectVars | undefined,
+): Promise<string[]> {
+  const requested = run.engineState?.slotCapabilityRequirements?.capabilityIds ?? [];
+  const template =
+    project && run.flowType !== 'review-pr'
+      ? await selectedDispatchTemplate({
+          run,
+          project,
+          slot,
+          flow: run.flowType,
+          mode: run.mode ?? 'autonomous',
+        })
+      : undefined;
+  const declared = template ? recipeFlowRequirements(template.frontmatter).resources : [];
+  return [...new Set([...requested, ...declared])];
+}
+
+/** Fresh prepared dispatch has one selected-template/preflight/acquisition consumer. */
+export async function prepareDispatchRunCapabilities(
+  input: DispatchCapabilityInput,
+): Promise<void> {
+  const { run, project, slot, flow } = input;
+  if (!project || flow === 'review-pr') return;
+  const selected = await selectedDispatchTemplate({ ...input, project });
+  if (!selected) return;
   assertRecipeDispatchRequirements(
     await checkRecipeDispatchRequirements(project, slot, selected, {
       app: input.app,

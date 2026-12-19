@@ -3782,8 +3782,8 @@
       "complexity": 271
     },
     "services/gateway/src/methods/slot/prepare.ts::slotPrepareWithSources": {
-      "lines": 184,
-      "complexity": 44
+      "lines": 174,
+      "complexity": 40
     },
     "services/gateway/src/methods/slot/recover-workspace.ts::recoverSlotWorkspace": {
       "lines": 440,
@@ -4504,10 +4504,6 @@
     "services/gateway/src/run-engine/worker-launch-preflight.ts::admitWorkerLaunch": {
       "lines": 259,
       "complexity": 8
-    },
-    "services/gateway/src/run-engine/worker-toolchain-preflight.ts::checkToolchainObservation": {
-      "lines": 89,
-      "complexity": 26
     },
     "services/gateway/src/run-lifecycle/browser-session-reap.ts::reapSlotBrowserSession": {
       "lines": 150,

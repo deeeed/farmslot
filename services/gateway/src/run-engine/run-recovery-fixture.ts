@@ -147,6 +147,8 @@ async function slotExec(vars: SlotVars, command: string): Promise<ExecResult> {
       /send-keys|send-text|paste-buffer/,
       'no fixture prompt may be typed',
     );
+    // The readiness gate has its own tests; this slot is always ready.
+    if (command.includes('check_lock')) return { exitCode: 0, stdout: 'done\n', stderr: '' };
     if (command.includes('#{pane_current_command}'))
       return {
         exitCode: 0,

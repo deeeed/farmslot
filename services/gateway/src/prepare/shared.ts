@@ -86,8 +86,11 @@ export interface PrepareCommandError extends Error {
   failedCommand?: string;
   failedLogPath?: string;
   failedPhase?: string;
-  /** A failure the run can act on: the install refused a lockfile that does not match package.json. */
-  failureKind?: 'lockfile-drift';
+  /**
+   * `lockfile-drift` is a failure the run can act on: the install refused a lockfile that does not
+   * match package.json. `infra-readiness` is one only an operator can: the slot cannot run it.
+   */
+  failureKind?: 'lockfile-drift' | 'infra-readiness';
   /** Slot-host paths: the slot's runtime logs. */
   relatedLogs?: string[];
   /** The slot is local, so its related logs are files the gateway can read. */

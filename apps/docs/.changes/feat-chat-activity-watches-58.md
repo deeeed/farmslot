@@ -1,0 +1,1 @@
+- The gateway API reference lists `native.session.watch.list`, `native.session.watch.create` and `native.session.watch.cancel`.

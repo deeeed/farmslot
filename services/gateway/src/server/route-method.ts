@@ -27,6 +27,7 @@ import { workGraphCardList, workGraphGet, workGraphList } from '../methods/work-
 import { withRunSessionAttribution } from '../native-control/session-links.js';
 import { nativeSessionLinksRoute } from '../native-control/session-links-route.js';
 import { searchNativeSessions } from '../native-control/session-links-search.js';
+import { nativeSessionWatchRoute } from '../native-control/session-watches-route.js';
 import { nativeConversations } from '../resources/native-conversations.js';
 import { withRunSessionUsageContext } from '../runtime/run-session-usage-context.js';
 import { authorizeGatewayMethod, isAdminPrincipal } from '../security/authorization.js';
@@ -125,6 +126,28 @@ function routeNativeControlMethod(
           p,
           authorizeGatewayMethod(authRuntime, state, method),
           emit,
+        ),
+      };
+    case Methods.NATIVE_SESSION_WATCH_LIST:
+    case Methods.NATIVE_SESSION_WATCH_CREATE:
+    case Methods.NATIVE_SESSION_WATCH_CANCEL:
+      return {
+        handled: true,
+        value: nativeSessionWatchRoute(
+          method,
+          p,
+          authorizeGatewayMethod(authRuntime, state, method),
+          {
+            canCall: (read) => {
+              try {
+                authorizeGatewayMethod(authRuntime, state, read);
+                return true;
+              } catch {
+                // A refused read means the caller may not watch that data; nothing else to recover.
+                return false;
+              }
+            },
+          },
         ),
       };
     case Methods.NATIVE_SESSION_SEARCH:

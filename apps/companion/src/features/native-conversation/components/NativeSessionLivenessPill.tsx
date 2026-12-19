@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
   deriveNativeSessionLivenessFromSummary,
@@ -10,6 +10,7 @@ import {
 
 import { useSharedClock } from '../../../hooks/useSharedClock';
 import { colors, fonts, spacing, tabularNums } from '../../../lib/theme';
+import type { NativeHeaderActivity } from '../use-native-session-activity';
 
 const LIVENESS_TICK_MS = 10_000;
 
@@ -17,6 +18,8 @@ export interface NativeSessionLivenessPillProps {
   state: NativeSessionInfo['state'];
   summary: NativeSessionLivenessSummary | null;
   ticking?: boolean;
+  /** Live Activity Inspector summary; makes the pill a button that opens the inspector. */
+  activity?: NativeHeaderActivity;
 }
 
 const TONE_COLORS: Record<NativeSessionLivenessTone, string> = {
@@ -35,35 +38,56 @@ export const NativeSessionLivenessPill = memo(function NativeSessionLivenessPill
   state,
   summary,
   ticking = true,
+  activity,
 }: NativeSessionLivenessPillProps) {
   const nowMs = useSharedClock(LIVENESS_TICK_MS, ticking && Boolean(summary));
   const liveness = deriveNativeSessionLivenessFromSummary({ state, summary, nowMs });
-  if (!liveness) return null;
+  const activityLabel = activity?.label ?? '';
+  if (!liveness && !activityLabel) return null;
 
-  const toneColor = TONE_COLORS[liveness.tone];
-  return (
+  const tone = activity?.blocked ? 'stale' : (liveness?.tone ?? 'idle');
+  const toneColor = TONE_COLORS[tone];
+  const detail = [liveness?.detail, activityLabel].filter(Boolean).join('. ');
+  const pill = (
     <View
       testID="native-conversation-liveness"
-      accessible
+      accessible={!activity}
       accessibilityRole="text"
-      accessibilityLabel={liveness.detail}
+      accessibilityLabel={detail}
       style={[
         pillStyles.pill,
-        liveness.tone === 'live' && pillStyles.pillLive,
-        liveness.tone === 'tool' && pillStyles.pillTool,
-        liveness.tone === 'quiet' && pillStyles.pillQuiet,
-        liveness.tone === 'stale' && pillStyles.pillStale,
+        tone === 'live' && pillStyles.pillLive,
+        tone === 'tool' && pillStyles.pillTool,
+        tone === 'quiet' && pillStyles.pillQuiet,
+        tone === 'stale' && pillStyles.pillStale,
       ]}
     >
       <View style={[pillStyles.dot, { backgroundColor: toneColor }]} />
       <Text numberOfLines={1} ellipsizeMode="tail" style={[pillStyles.label, { color: toneColor }]}>
-        {liveness.label}
+        {[liveness?.label, activityLabel].filter(Boolean).join(' · ')}
       </Text>
     </View>
+  );
+  if (!activity) return pill;
+  return (
+    <Pressable
+      testID="native-session-liveness-pill"
+      accessibilityRole="button"
+      accessibilityLabel={`${detail}. Open live activity.`}
+      hitSlop={4}
+      style={pillStyles.pressable}
+      onPress={activity.onOpen}
+    >
+      {pill}
+    </Pressable>
   );
 });
 
 const pillStyles = StyleSheet.create({
+  pressable: {
+    flexShrink: 1,
+    maxWidth: '100%',
+  },
   pill: {
     flexDirection: 'row',
     alignItems: 'center',

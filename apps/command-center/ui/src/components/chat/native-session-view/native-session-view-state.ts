@@ -86,6 +86,7 @@ import type {
   SupersededCards,
 } from './native-session-view-types.js';
 import { nativeSessionViewBindings } from './native-session-view-url-bindings.js';
+import { NativeSessionWatchesController } from './native-session-watches-controller.js';
 
 export abstract class NativeSessionViewState extends LitElement {
   @property({ attribute: false }) api: NativeSessionApi = gateway;
@@ -112,6 +113,8 @@ export abstract class NativeSessionViewState extends LitElement {
   @property() copilotLabel = '';
   readonly gatewayStatusQuery = new ResourceQueryController<GatewayStatusResult>(this);
   readonly voiceDictation = new VoiceDictationController(this);
+  /** The selected session's active watches, for the Activity pill and drawer. */
+  readonly sessionWatches = new NativeSessionWatchesController(this);
   lastVoiceComposerScope = '';
   readonly copilotQuery = new ResourceQueryController<CopilotStatusResult>(this, (state) => {
     this.copilotSession = this.copilotQuery.belongsToWorkspace

@@ -1,0 +1,1 @@
+- `farmslot chat watch [target] --run <id> | --pr <owner/repo#n> | --after <dur> | --every <dur> --max-ticks <n>`, plus `farmslot chat watches [target]` and `farmslot chat unwatch <watchId>`. Inside a Farmslot Chat session the target defaults to the session itself, so an agent can schedule its own wake-up and end its turn instead of polling.

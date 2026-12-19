@@ -137,6 +137,7 @@ import { initRuntimePosture } from './methods/runtime-posture.js';
 import { reconcileStalePrepareLocks } from './methods/slot.js';
 import { isUiBundleRoute, serveStaticUi, serveUiBundleRoute } from './methods/static-ui.js';
 import { wireGatewayDomainPorts } from './methods/wire-domain-ports.js';
+import { startNativeSessionWatches } from './native-control/session-watches-route.js';
 import { startMonitor } from './observability/fleet-monitor.js';
 import { measureGatewayHttpRequest, recordGatewayHttpRoute } from './observability/performance.js';
 import { servePerformanceMetrics } from './observability/performance-http.js';
@@ -488,12 +489,11 @@ async function main(): Promise<void> {
     ENABLE_ORCHESTRATION,
     broadcastPrincipalEvent,
   );
-
+  startNativeSessionWatches(gatewayAuthRuntime);
   // Rehydrate the persisted normalized pressure ring BEFORE ordinary
   // fleet/resource recovery so pressure charts and dispatch admission
   // warm-start instead of waiting for three live 30s samples.
   rehydratePressureHistory();
-
   // Load initial fleet state
   const missingFile = !existsSync(statusFile);
   await initializeSources();
