@@ -1,0 +1,1 @@
+- Redesign the native session health warning into a compact single-line dismissible strip (`Hand over`, optional `Compact`, `Dismiss`) that collapses on dismiss (including critical alerts) into a tappable red or amber pill showing the primary metric.
