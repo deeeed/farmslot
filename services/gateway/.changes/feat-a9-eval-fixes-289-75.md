@@ -1,3 +1,3 @@
 - Blind capsule workers receive the provider root their task is bound to, under the variable the project names in `recipe.provider.root.env` (a `*_PACKAGE_ROOT` name), so task-retained provider tools run without a manual export.
 - Proof trials on a slot without a gateway-started trial browser keep the slot's CDP port in TASK.md and the worker environment instead of a capsule port where nothing listens. Sandboxed trials keep their capsule port.
-- Completion keeps the failed recipe runs that a Learnings v1 `failed:` field cites. When they would push the mirror over its size caps, they are left out with a warning.
+- Completion keeps the failed recipe runs that a Learnings v1 `failed:` field cites. One that would push the mirror over its size caps, or cannot be listed, is left out with a warning.

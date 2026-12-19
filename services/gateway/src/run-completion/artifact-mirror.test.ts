@@ -1443,16 +1443,45 @@ for (const promoted of [true, false]) {
   });
 }
 
-test('a cited failed run that would break the size caps is left out without failing the mirror', async (t) => {
-  const { taskDir, workerArtifacts, put, run } = await publishPackageFixture(t, 'mirror-cited-cap');
-  const warnings = captureWarnings(t);
-  await put('report.md', '# Report\n');
-  await put('recipe-runs/cited/video.mp4', '');
-  // Sparse: the guard reads sizes from stat, so no data is written.
-  await truncate(path.join(workerArtifacts, 'recipe-runs/cited/video.mp4'), 2 * 1024 ** 3);
+test('refreshArtifactMirror keeps a cited failed run whole when the evidence manifest names a file in it', async (t) => {
+  const { taskDir, put, run } = await publishPackageFixture(t, 'mirror-cited-manifest');
+  await put('recipe-runs/cited/trace.json', 'cited trace');
+  await put('recipe-runs/cited/shot.png', 'shot');
+  await put(
+    'evidence-manifest.json',
+    JSON.stringify({ standalone: [{ label: 'x', file: 'artifacts/recipe-runs/cited/shot.png' }] }),
+  );
   await put('learnings.md', failedLearnings('artifacts/recipe-runs/cited/trace.json'));
   await refreshArtifactMirror(run);
-  assert.ok(existsSync(path.join(taskDir, 'artifacts/report.md')));
-  assert.equal(existsSync(path.join(taskDir, 'artifacts/recipe-runs/cited')), false);
-  assert.ok(warnings.some((line) => line.includes('recipe-runs/cited') && line.includes('caps')));
+  for (const file of ['trace.json', 'shot.png'])
+    assert.ok(existsSync(path.join(taskDir, 'artifacts/recipe-runs/cited', file)), file);
+});
+
+test('a cited failed run that breaks the size caps or cannot be listed never fails the mirror', async (t) => {
+  const { taskDir, workerArtifacts, put, run } = await publishPackageFixture(t, 'mirror-cited-cap');
+  const warnings = captureWarnings(t);
+  const local = (file: string) => existsSync(path.join(taskDir, 'artifacts', file));
+  await put('report.md', '# Report\n');
+  await put('recipe-runs/large/video.mp4', '');
+  // Sparse: the guard reads sizes from stat, so no data is written.
+  await truncate(path.join(workerArtifacts, 'recipe-runs/large/video.mp4'), 2 * 1024 ** 3);
+  await put('recipe-runs/small/trace.json', 'small trace');
+  await put(
+    'learnings.md',
+    failedLearnings(
+      'artifacts/recipe-runs/large/trace.json',
+      'artifacts/recipe-runs/small/trace.json',
+    ),
+  );
+  await refreshArtifactMirror(run);
+  assert.ok(local('report.md') && local('recipe-runs/small/trace.json'));
+  assert.equal(local('recipe-runs/large'), false);
+  assert.ok(warnings.some((line) => /\(recipe-runs\/large\).*size caps/.test(line)));
+
+  await put('report.md', '# Second report\n');
+  const locked = path.join(workerArtifacts, 'recipe-runs/small/locked');
+  await mkdir(locked, { mode: 0o000 });
+  await refreshArtifactMirror(run);
+  assert.match(await readFile(path.join(taskDir, 'artifacts/report.md'), 'utf8'), /Second/);
+  assert.ok(warnings.some((line) => /recipe-runs\/small.*scan failed/.test(line)));
 });

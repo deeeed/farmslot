@@ -11,6 +11,7 @@ import { normalizeEvidenceManifestArtifactPath } from './evidence-manifest.js';
 import {
   assertPublishPackageWithinCaps,
   promotedSnapshotLinkEntries,
+  type PublishPackageEntry,
   publishPackageWithinCaps,
   scanPublishPackage,
   selectPublishPackageEntries,
@@ -92,37 +93,80 @@ async function measureMirrorPackage(
   return { scan, inSnapshot, packaged, snapshotEntries };
 }
 
+async function citedFailedRuns(vars: SlotVars, workerArtifactsDir: string): Promise<string[]> {
+  const file = path.join(workerArtifactsDir, 'learnings.md');
+  if (!(await slotFileExists(vars, file))) return [];
+  return failedRunRootsFromLearnings(await slotReadFile(vars, file));
+}
+
+/** The measured package with each cited run that still fits the caps, in citation order. */
+async function planWithCitedRuns(
+  vars: SlotVars,
+  workerArtifactsDir: string,
+  request: MirrorPackageRequest,
+  cited: readonly string[],
+) {
+  const namedPaths = [...request.namedPaths, ...cited];
+  const plan = await measureMirrorPackage(vars, workerArtifactsDir, { ...request, namedPaths });
+  if (plan.scan.truncated) throw new Error('the listing with the cited runs is too long');
+  const within = (root: string) => (entry: PublishPackageEntry) =>
+    entry.path.startsWith(`${root}/`);
+  let entries = plan.packaged.entries.filter((entry) => !cited.some((root) => within(root)(entry)));
+  const admitted: string[] = [];
+  for (const root of cited) {
+    const next = [...entries, ...plan.packaged.entries.filter(within(root))];
+    if (!publishPackageWithinCaps([...next, ...plan.snapshotEntries])) continue;
+    entries = next;
+    admitted.push(root);
+  }
+  return {
+    plan: { ...plan, packaged: { ...plan.packaged, entries } },
+    admitted,
+    reason: 'the mirror would exceed its size caps',
+  };
+}
+
 /**
  * The package to mirror, refused when it exceeds the publish caps. The failed recipe runs the
- * worker's learnings cite join it whole, unless they are what would push it over: a citation
- * never fails a completion, so they are then left out with a warning.
+ * worker's learnings cite join it whole while they fit. A citation never fails a completion: a run
+ * that does not fit, or cannot be listed, is left out with a warning.
  */
 export async function planMirrorPackage(
   vars: SlotVars,
   workerArtifactsDir: string,
   request: MirrorPackageRequest,
 ) {
-  const learningsPath = path.join(workerArtifactsDir, 'learnings.md');
-  const failedRuns =
-    request.exists && (await slotFileExists(vars, learningsPath))
-      ? failedRunRootsFromLearnings(await slotReadFile(vars, learningsPath)).filter(
-          (root) => root !== request.snapshotRoot && !request.namedPaths.includes(root),
-        )
-      : [];
-  if (failedRuns.length > 0) {
-    const namedPaths = [...request.namedPaths, ...failedRuns];
-    const plan = await measureMirrorPackage(vars, workerArtifactsDir, { ...request, namedPaths });
-    if (publishPackageWithinCaps([...plan.packaged.entries, ...plan.snapshotEntries], plan.scan))
-      return { ...plan, namedPaths, failedRuns };
+  const cited = request.exists
+    ? (await citedFailedRuns(vars, workerArtifactsDir)).filter(
+        (root) => root !== request.snapshotRoot,
+      )
+    : [];
+  // A run the evidence names too is part of the package already, caps included.
+  const optional = cited.filter((root) => !request.namedPaths.includes(root));
+  const withoutCited = async (reason: string) => ({
+    plan: await measureMirrorPackage(vars, workerArtifactsDir, request),
+    admitted: [] as string[],
+    reason,
+  });
+  const { plan, admitted, reason } = optional.length
+    ? await planWithCitedRuns(vars, workerArtifactsDir, request, optional).catch((error: unknown) =>
+        // Safe to retry without them: a fault outside the cited runs fails this scan as well.
+        withoutCited(error instanceof Error ? error.message : String(error)),
+      )
+    : await withoutCited('');
+  const leftOut = optional.filter((root) => !admitted.includes(root));
+  if (leftOut.length > 0)
     console.warn(
-      `[run-completion] left out the failed recipe runs learnings.md cites (${failedRuns.join(', ')}): the mirror would exceed its size caps`,
+      `[run-completion] left out failed recipe runs learnings.md cites (${leftOut.join(', ')}): ${reason}`,
     );
-  }
-  const plan = await measureMirrorPackage(vars, workerArtifactsDir, request);
   assertPublishPackageWithinCaps(
     [...plan.packaged.entries, ...plan.snapshotEntries],
     workerArtifactsDir,
     { truncated: plan.scan.truncated },
   );
-  return { ...plan, namedPaths: request.namedPaths, failedRuns: [] };
+  return {
+    ...plan,
+    namedPaths: [...request.namedPaths, ...admitted],
+    failedRuns: cited.filter((root) => !leftOut.includes(root)),
+  };
 }
