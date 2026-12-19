@@ -99,7 +99,7 @@ function treeChanges(pairs, pathspecs) {
 // and sit in an untracked directory that is not itself ignored. Info and global excludes do not
 // count: they may have changed since. A tree or blob missing from a partial clone proves nothing.
 // Those receipts do not name a reset target other than the base, so an ignored file saved only
-// because another branch tracks it is not told apart.
+// because another branch tracks it or stops ignoring it is not told apart.
 function ignoredOnlySnapshots(records) {
   const found=new Map(), pair=(from,to) => from+' '+to, sha=/^[a-f0-9]{40,64}$/;
   const rows=records.filter(record => record.kind==='worktree' && !record.ignoredVerified && sha.test(record.headSha) && sha.test(record.baseSha));
