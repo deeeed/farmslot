@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -122,8 +123,12 @@ test('progress of a running chat is reported, its logs are not, and an ended one
     await manager.close('owner', first.id);
     const live = await start(first.nativeSessionId);
     const dir = join(fixture.cwd, NATIVE_SESSION_TASK_ROOT, first.id);
-    const tick = (done: string) => writeFileSync(join(dir, 'CHECKLIST.md'), `- [${done}] One\n`);
-    mkdirSync(join(dir, 'artifacts'), { recursive: true });
+    // As `mark` and the engine write: a new file renamed over the old one.
+    const replace = (file: string, text: string) => {
+      writeFileSync(join(dir, `${file}.tmp`), text);
+      renameSync(join(dir, `${file}.tmp`), join(dir, file));
+    };
+    const tick = (done: string) => replace('CHECKLIST.md', `- [${done}] One\n`);
     await quiet();
 
     const before = revision();
@@ -131,8 +136,16 @@ test('progress of a running chat is reported, its logs are not, and an ended one
       writeFileSync(join(dir, 'artifacts/build.log'), `${line}\n`, { flag: 'a' });
     await quiet();
     assert.equal(revision(), before, 'a log is not progress');
-    tick('x');
-    await until(() => revision() !== before);
+    for (const write of [
+      () => tick('x'),
+      () => tick(' '),
+      () => replace('artifacts/acceptance-status.json', '{}'),
+    ]) {
+      const last = revision();
+      write();
+      await until(() => revision() !== last);
+      await quiet();
+    }
 
     // The runner goes away by itself: nothing closes this chat.
     process.kill(live.processPid!, 'SIGKILL');
