@@ -1,6 +1,7 @@
 import {
   type FlowType,
   type PhysicalDeviceSlotPolicy,
+  type PrivacyTier,
   type ProjectConfig,
   type ProjectExecutionTemplatesConfig,
   type ProjectQaConfig,
@@ -229,6 +230,7 @@ export interface RawProjectJson {
     auto_dispatch?: { enabled?: boolean };
   };
   slot_selection?: { physical_devices?: PhysicalDeviceSlotPolicy };
+  privacy_tier?: PrivacyTier;
   scripted?: {
     commands?: Record<
       string,

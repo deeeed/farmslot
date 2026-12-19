@@ -193,6 +193,37 @@ export function nativeSessionHealthAction(
   return contextOnly && session.capabilities.contextCompaction === true ? 'compact' : 'handover';
 }
 
+function formatCompactSignalLabel(entry: NativeSessionHealthSignal): string {
+  switch (entry.kind) {
+    case 'context':
+      return `${Math.round(entry.value)}% ctx`;
+    case 'journal':
+      return formatBytes(entry.value, { compactPrecision: true });
+    case 'cost':
+      return formatUsd(entry.value);
+    case 'age':
+      return `${Math.floor(entry.value)}h`;
+  }
+}
+
+/** Compact pill label from the highest-severity signal (e.g. `760 MB`, `92% ctx`, `$12.40`, `72h`). */
+export function formatNativeSessionHealthPillLabel(
+  evaluation: NativeSessionHealthEvaluation,
+): string {
+  const primary = evaluation.signals[0];
+  return primary ? formatCompactSignalLabel(primary) : '';
+}
+
+/** Secondary single-line detail for the expanded strip (extra signals plus concise severity). */
+export function formatNativeSessionHealthStripDetail(
+  evaluation: NativeSessionHealthEvaluation,
+): string {
+  if (evaluation.tone === 'ok' || evaluation.signals.length === 0) return '';
+  const extras = evaluation.signals.slice(1).map(formatCompactSignalLabel);
+  const status = evaluation.tone === 'critical' ? 'Session too large' : 'Session growing';
+  return [...extras, status].join(' · ');
+}
+
 /** Why the banner shows: OOM risk from journal growth and the higher per-turn cost of a long history. */
 export function describeNativeSessionHealth(evaluation: NativeSessionHealthEvaluation): string {
   if (evaluation.tone === 'ok') return '';
@@ -204,15 +235,38 @@ export function describeNativeSessionHealth(evaluation: NativeSessionHealthEvalu
   return `${reasons}. ${risk}`;
 }
 
-/** Banner visibility: `warn` hides for the turn it was dismissed in; `critical` never hides. */
-export function isNativeSessionHealthBannerVisible(
+export type NativeSessionHealthBannerState = 'hidden' | 'expanded' | 'collapsed';
+
+export interface NativeSessionHealthDismissal {
+  turnKey: string;
+  tone: Exclude<NativeSessionHealthTone, 'ok'>;
+}
+
+/** Record a dismissal for the current turn and tone so the banner collapses into a pill. */
+export function dismissNativeSessionHealthBanner(
   tone: NativeSessionHealthTone,
-  dismissedTurnKey: string | undefined,
+  turnKey: string,
+): NativeSessionHealthDismissal | undefined {
+  return tone === 'ok' ? undefined : { turnKey, tone };
+}
+
+/**
+ * Banner visibility and collapse state:
+ * - `ok` is hidden.
+ * - `warn` and `critical` start expanded and collapse into a tappable pill when dismissed for the
+ *   current turn, keeping risk visible (never completely hiding `critical`).
+ * - A dismissal lapses on the next turn, and a same-turn escalation from `warn` to `critical`
+ *   re-expands the strip.
+ */
+export function resolveNativeSessionHealthBannerState(
+  tone: NativeSessionHealthTone,
+  dismissal: NativeSessionHealthDismissal | undefined,
   currentTurnKey: string,
-): boolean {
-  if (tone === 'ok') return false;
-  if (tone === 'critical') return true;
-  return dismissedTurnKey !== currentTurnKey;
+): NativeSessionHealthBannerState {
+  if (tone === 'ok') return 'hidden';
+  if (dismissal?.turnKey !== currentTurnKey) return 'expanded';
+  if (tone === 'critical' && dismissal.tone === 'warn') return 'expanded';
+  return 'collapsed';
 }
 
 /** One key per session turn: a dismissal lapses when the next turn completes. */

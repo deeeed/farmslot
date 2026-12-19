@@ -310,6 +310,7 @@ export function buildRunRecord(inputParams: RunCreateParams, options?: RunRecord
       runnerSessionPath: null,
     },
     safetyTier: resolvedTier,
+    privacyTier: validatedFields.privacyTier ?? parent?.privacyTier,
     engineState: buildInitialEngineState(params, devInteractiveProfile),
     ...buildOwnershipAndIdentityFields(id, params, ownership, lane, variant),
     ...buildOptionalExecutionFields(

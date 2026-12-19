@@ -77,6 +77,7 @@ export function copilotWorkGraphSection(gatewayUrl: string): string {
     `- Record a dependency (upstream must finish first): \`${rpc('workGraph.upsertEdge', '{"graphId":"<graph-id>","edge":{"fromNodeId":"<upstream>","toNodeId":"<downstream>","condition":{"kind":"family-done"}}}')}\``,
     `- Drop a stale dependency: \`${rpc('workGraph.removeEdge', '{"graphId":"<graph-id>","fromNodeId":"<upstream>","toNodeId":"<downstream>"}')}\``,
     `- Propose an AFK goal (saved as draft, never in force on its own): \`${rpc('workGraph.goal.configure', '{"graphId":"<graph-id>","maxConcurrentSlots":1,"onFailure":"isolate","maxSpendUsd":20,"maxDurationMin":480}')}\``,
+    `- Pin/update a Plan card by stable \`cardId\`: \`${rpc('workGraph.card.upsert', '{"graphId":"<id>","cardId":"<card-id>","card":{"version":1,"kind":"visual","title":"...","html":"...","annotatable":true}}')}\` (also \`workGraph.card.list\`, \`workGraph.card.transition\`, \`workGraph.card.remove\`)`,
     'Fail-closed rules:',
     '- Never call `workGraph.goal.activate`, `workGraph.activate`, `workGraph.gateResolve`, or `workGraph.schedulerTick`. After configuring a goal, emit a `confirm` card with the caps and the returned `policyDigest`; the operator activates it from `#plan` with the typed phrase.',
     '- Raising slots, spend, duration, or failure tolerance returns an approved goal to draft. Never re-propose a bigger envelope without saying so in the card.',

@@ -6,6 +6,7 @@ import type {
 import type { AgentContext, SafetyTier, ScriptedRunnerConfig, WorkerTransport } from '../agents.js';
 import type { TaskTemplateSelection, TemplateProvenance } from '../evals.js';
 import type { HarnessProfile } from '../harness-profile.js';
+import type { PrivacyTier, ProviderFallbackReceipt } from '../privacy-tier.js';
 import type { ResourcePostureWaitPolicy, RunResourcePostureState } from '../resource-posture.js';
 import type { RunArtifactBundleRef, RunImportProvenance } from '../run-bundles.js';
 
@@ -305,6 +306,10 @@ export interface Run {
   /** Frozen provenance for a repeated review of the same canonical PR. */
   repeatReviewContext?: RepeatReviewContext;
   safetyTier?: SafetyTier; // runner execution safety tier (ADR-023). undefined on legacy runs.
+  /** Narrows the project's tier for provider fallback; children inherit it. */
+  privacyTier?: PrivacyTier;
+  /** Every provider fallback offered to the operator, oldest first. */
+  providerFallbacks?: ProviderFallbackReceipt[];
   /**
    * Slots the run is allowed to land on, resolved from the UI's global filters
    * (e.g. machines, future filter dimensions) at dispatch time. `null` = unrestricted.

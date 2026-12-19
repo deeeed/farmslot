@@ -1,5 +1,6 @@
 import type { HarnessProfile } from '../contracts/harness-profile.js';
 import type { LiveSessionUsage } from '../contracts/runs/session-usage.js';
+import type { NativeSessionPlanCardClaim } from '../contracts/work-graph-cards.js';
 import type {
   NativeResultSchema,
   NativeStructuredResult,
@@ -238,16 +239,14 @@ export interface NativeSessionReadParams extends NativeSessionTargetParams {
 export interface NativeSessionSendParams extends NativeSessionTargetParams {
   commandId: string;
   text: string;
-  /**
-   * `steer`: add the message to the running turn when the session can take it there
-   * (`capabilities.steer`, a running turn, no pending request); otherwise it is sent as usual.
-   * An older host refuses it rather than queueing it.
-   */
+  /** `steer`: join the running turn when supported; older hosts refuse rather than queue. */
   delivery?: 'steer';
   /** Staged attachments uploaded via `native.session.attachment.upload` for this session. */
   attachments?: NativeChatAttachmentInput[];
   /** Advisory sender session claim (ADR-079) when sent from inside another native session. */
   nativeSession?: NativeSessionAttributionClaim;
+  /** Gateway admission fence verifying a Plan Lead card reply claim is still live before sending. */
+  planCardClaim?: NativeSessionPlanCardClaim;
 }
 export interface NativeSessionSendResult {
   commandId: string;

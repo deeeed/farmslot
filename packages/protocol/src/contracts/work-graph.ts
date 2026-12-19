@@ -1,6 +1,9 @@
 import type { BacklogCreateInput } from './backlog.js';
+import type { WorkGraphCard } from './work-graph-cards.js';
 import type { WorkGraphExecutionPolicy } from './work-graph-goal.js';
 import type { WorkGraphSessionNodeSpec, WorkNodeSession } from './work-graph-session.js';
+
+export * from './work-graph-cards.js';
 
 export type WorkGraphStatus =
   | 'planning'
@@ -273,6 +276,10 @@ export interface WorkGraphSnapshot {
   edges: WorkEdge[];
   gates: GraphGateResolution[];
   ledger: WorkGraphActionLedgerEntry[];
+  /** Number of persisted Lead custom cards on this graph (present on both list and detail projections). */
+  cardCount?: number;
+  /** Bounded Co-Pilot Lead custom cards (included on detail projections; fetched via `workGraph.card.list` from list views). */
+  cards?: WorkGraphCard[];
 }
 
 export interface WorkGraphProjection extends WorkGraphSnapshot {}

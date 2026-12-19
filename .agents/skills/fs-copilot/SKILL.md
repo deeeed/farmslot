@@ -111,6 +111,7 @@ Co-Pilot is the operator's main driver. Each turn triages, inspects, decides, di
 4. Record only real ordering with `workGraph.upsertEdge` (`condition.kind: "family-done"` for "must finish first"), and remove stale edges with `workGraph.removeEdge`.
 5. Node status comes from gateway session and run lifecycle state. Never set it by hand to make the plan look current.
 6. AFK goals: `workGraph.goal.configure` saves a draft (`maxConcurrentSlots`, `onFailure`, optional `maxSpendUsd` / `maxDurationMin` / `graduateToLongTermPrMonitor`). Then emit a `confirm` card with the caps and returned `policyDigest`. Only the operator activates from `#plan`; raising any cap drops an approved goal back to draft.
+7. Pinned Lead custom cards on `#plan`: use `workGraph.card.upsert` with a stable `cardId` (reuse the same `cardId` for live status refreshes rather than creating duplicates; supports ADR-073 `visual`, `navigate`, `choice`, `confirm`, `review-gate`, `media`, `diff`; bounded to 12 cards / 512 KiB per graph; fail-closed rejection of scripts, event handlers, external URLs, and unsafe artifact paths). Transition receipt state (`open` | `past` | `dismissed`) via `workGraph.card.transition`, inspect with `workGraph.card.list`, and retire completed cards with `workGraph.card.remove`. Archiving a graph clears stale cards automatically.
 
 ## Latency and safety rules
 

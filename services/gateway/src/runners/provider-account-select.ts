@@ -1,7 +1,17 @@
 /**
  * Select an eligible provider account for dispatch, applying optional guard skip
- * and exhaustion ledger (without writing ledger on guard below-threshold).
+ * and exhaustion ledger (without writing ledger on guard below-threshold), and
+ * decide which other providers a privacy tier lets an operator fall back to.
  */
+
+import {
+  type PrivacyTier,
+  privacyTierAllows,
+  type PrivacyTierCheck,
+  type ProviderFallbackReceipt,
+  type ProviderFallbackTarget,
+  RUNNER_MODEL_PROVIDERS,
+} from '@farmslot/protocol';
 
 import {
   AMBIENT_ACCOUNT_LABEL,
@@ -13,6 +23,7 @@ import {
   resolveProviderAccountForSlot,
 } from './provider-accounts.js';
 import { consultQuotaGuard, type GuardSpawnFn } from './quota-guard.js';
+import { getRunnerDefinition, isKnownRunner } from './registry.js';
 import {
   type Clock,
   earliestExhaustionExpiry,
@@ -142,6 +153,79 @@ export function nextFailoverLabel(options: {
     );
     return null;
   }
+}
+
+/** The provider a runner and model send work to. An unlisted provider has no tier. */
+export function dispatchProvider(
+  runner: string,
+  model: string | null,
+): { provider: string | null; tier: PrivacyTier | null } {
+  const seat = isKnownRunner(runner) ? getRunnerDefinition(runner).personalSeat : undefined;
+  if (seat) return { provider: seat.vendor, tier: 'personal' };
+  const slash = model?.indexOf('/') ?? -1;
+  if (!model || slash <= 0) return { provider: null, tier: null };
+  const provider = model.slice(0, slash);
+  return { provider, tier: RUNNER_MODEL_PROVIDERS.get(provider)?.tier ?? null };
+}
+
+/**
+ * Tiers that bind a fallback. The provider the run asked for counts as one, so work
+ * configured for the employer gateway stays off personal seats even with no tier set.
+ */
+export function resolvePrivacyTier(input: {
+  run: PrivacyTier | undefined;
+  project: PrivacyTier | undefined;
+  requested: { runner: string; model: string | null };
+}): PrivacyTierCheck {
+  const requestedProvider = dispatchProvider(input.requested.runner, input.requested.model).tier;
+  const known = Boolean(input.run ?? input.project ?? requestedProvider);
+  return {
+    run: input.run ?? null,
+    project: input.project ?? null,
+    requestedProvider,
+    outcome: known ? 'resolved' : 'unknown',
+  };
+}
+
+/**
+ * Why a target is held back, or null when every known tier allows it. `privateProviders` are the
+ * ones whose address was read from the node and is private; a `local` name alone proves nothing.
+ */
+export function fallbackRefusal(
+  check: PrivacyTierCheck,
+  target: Pick<ProviderFallbackTarget, 'runner' | 'model'>,
+  privateProviders: ReadonlySet<string>,
+): ProviderFallbackReceipt['refused'][number]['reason'] | null {
+  const { provider, tier } = dispatchProvider(target.runner, target.model);
+  const allowed =
+    check.outcome === 'resolved' &&
+    [check.run, check.project, check.requestedProvider].every(
+      (source) => source === null || privacyTierAllows(source, tier ?? undefined),
+    );
+  if (!allowed) return 'privacy_tier';
+  return tier === 'local' && !(provider && privateProviders.has(provider))
+    ? 'unverified_address'
+    : null;
+}
+
+/** Split candidates into what the operator may pick and what a tier removed. */
+export function selectProviderFallbacks(input: {
+  privacy: PrivacyTierCheck;
+  requested: { runner: string; model: string | null };
+  candidates: readonly ProviderFallbackTarget[];
+  privateProviders: ReadonlySet<string>;
+}): { allowed: ProviderFallbackTarget[]; refused: ProviderFallbackReceipt['refused'] } {
+  const failed = dispatchProvider(input.requested.runner, input.requested.model).provider;
+  const allowed: ProviderFallbackTarget[] = [];
+  const refused = new Map<string, ProviderFallbackReceipt['refused'][number]>();
+  for (const candidate of input.candidates) {
+    const { provider, tier } = candidate;
+    if (provider === failed) continue;
+    const reason = fallbackRefusal(input.privacy, candidate, input.privateProviders);
+    if (reason) refused.set(provider, { provider, tier, reason });
+    else allowed.push(candidate);
+  }
+  return { allowed, refused: [...refused.values()] };
 }
 
 export { AMBIENT_ACCOUNT_LABEL };

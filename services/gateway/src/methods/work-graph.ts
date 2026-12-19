@@ -5,6 +5,10 @@ import type {
   WorkGraphAddNodesBatchParams,
   WorkGraphArchiveParams,
   WorkGraphAttachRunParams,
+  WorkGraphCardListParams,
+  WorkGraphCardRemoveParams,
+  WorkGraphCardTransitionParams,
+  WorkGraphCardUpsertParams,
   WorkGraphCreateParams,
   WorkGraphDeleteParams,
   WorkGraphGateResolveParams,
@@ -26,6 +30,12 @@ import type {
 import { currentSessionOriginator, workAuthorshipNotice } from '../security/work-originator.js';
 import { activateWorkGraphGoal, configureWorkGraphGoal } from '../work-graph/goal-policy.js';
 import { archiveWorkGraph, deleteWorkGraph } from '../work-graph/lifecycle-dismiss.js';
+import {
+  listWorkGraphCards,
+  removeWorkGraphCard,
+  transitionWorkGraphCard,
+  upsertWorkGraphCard,
+} from '../work-graph/plan-cards.js';
 import {
   activateWorkGraph,
   addWorkGraphEdge,
@@ -50,7 +60,8 @@ import {
 
 export const workGraphCreate = (params: WorkGraphCreateParams) =>
   createWorkGraph(params, currentSessionOriginator());
-export const workGraphGet = (params: WorkGraphGetParams) => getWorkGraph(params);
+export const workGraphGet = (params: WorkGraphGetParams, includeCardBodies = true) =>
+  getWorkGraph(params, includeCardBodies);
 export const workGraphList = (params: WorkGraphListRpcParams = {}) => listWorkGraphs(params);
 export const workGraphAddNode = (params: WorkGraphAddNodeParams) =>
   addWorkGraphNode(params, currentSessionOriginator());
@@ -95,3 +106,10 @@ export const workGraphArchive = (params: WorkGraphArchiveParams) =>
   archiveWorkGraph(params, currentSessionOriginator());
 export const workGraphDelete = (params: WorkGraphDeleteParams) =>
   deleteWorkGraph(params, currentSessionOriginator());
+export const workGraphCardUpsert = (params: WorkGraphCardUpsertParams) =>
+  upsertWorkGraphCard(params);
+export const workGraphCardRemove = (params: WorkGraphCardRemoveParams) =>
+  removeWorkGraphCard(params);
+export const workGraphCardList = (params: WorkGraphCardListParams) => listWorkGraphCards(params);
+export const workGraphCardTransition = (params: WorkGraphCardTransitionParams) =>
+  transitionWorkGraphCard(params);

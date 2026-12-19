@@ -121,6 +121,7 @@ export const Events = {
   RUN_DECISION_UPDATED: 'run.decision.updated',
   RUN_DELETED: 'run.deleted',
   RUN_IMPROVEMENT_FAILED: 'run.improvement.failed',
+  RUN_PROVIDER_FALLBACK: 'run.provider.fallback',
 
   // Machine-scoped pause/release/restore progress
   MACHINE_PAUSE_UPDATED: 'machine.pause.updated',
@@ -244,11 +245,10 @@ export interface PRUpdatedPayload {
 }
 
 /**
- * The gateway finished a refresh of its warm PR list. `prs` is present only
- * when the list changed and replaces the client's copy; without it the client
- * records `fetchedAt` and clears `refreshing`. `error` means the refresh
- * failed and the list the client holds (fetched at `fetchedAt`, if any) is
- * unchanged and possibly old.
+ * The gateway finished a refresh of its warm PR list. `prs` is present only when the list changed
+ * and replaces the client's copy; without it the client records `fetchedAt` and clears `refreshing`.
+ * `error` means the refresh failed and the list the client holds (fetched at `fetchedAt`, if any)
+ * is unchanged and possibly old.
  */
 export interface PRListUpdatedPayload {
   fetchedAt?: string;
