@@ -1,0 +1,209 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  DEFAULT_OPERATOR_UI_PREFERENCES,
+  isOperatorPrefKey,
+  isOperatorPrefs,
+  OPERATOR_PREF_KEYS,
+  OperatorPrefsClient,
+  type OperatorPrefsConnection,
+  type OperatorPrefsRecord,
+  type OperatorUiPreferences,
+  parseOperatorPrefsRecord,
+  resolveOperatorPrefs,
+  SETTING_KEYS,
+  validateInteractiveCard,
+} from '../src/index.js';
+
+const PRIVILEGED = [
+  'approvalMode',
+  'safetyTier',
+  'defaultTransport',
+  'dispatch.sessionTransport',
+  'ui.density',
+  'notifications.enabled',
+  '__proto__',
+  'constructor',
+];
+
+test('only personal preferences validate', () => {
+  assert.deepEqual(OPERATOR_PREF_KEYS, [
+    'chat.composer.delivery',
+    'chat.composer.shortcut',
+    'ui.showAccountProfiles',
+  ]);
+  assert.ok(OPERATOR_PREF_KEYS.every((key) => SETTING_KEYS.includes(key)));
+  assert.ok(isOperatorPrefs({ 'chat.composer.delivery': 'steer', 'ui.showAccountProfiles': true }));
+  for (const key of PRIVILEGED) {
+    assert.equal(isOperatorPrefKey(key), false, key);
+    assert.equal(isOperatorPrefs(JSON.parse(`{${JSON.stringify(key)}:"queue"}`)), false, key);
+  }
+  assert.equal(isOperatorPrefs({ 'chat.composer.delivery': 'now' }), false);
+  assert.equal(isOperatorPrefs({ 'ui.showAccountProfiles': 'true' }), false);
+  assert.equal(isOperatorPrefs(['queue']), false);
+});
+
+test('reading saved preferences falls back per value', () => {
+  assert.deepEqual(resolveOperatorPrefs(null), DEFAULT_OPERATOR_UI_PREFERENCES);
+  assert.deepEqual(
+    resolveOperatorPrefs({ 'chat.composer.delivery': 'steer', 'chat.composer.shortcut': 'Tab' }),
+    { ...DEFAULT_OPERATOR_UI_PREFERENCES, 'chat.composer.delivery': 'steer' },
+  );
+  assert.equal(
+    parseOperatorPrefsRecord({ principalId: 'a', preferences: {}, configured: [] }),
+    null,
+  );
+});
+
+const card = {
+  version: 1,
+  kind: 'client-setting',
+  title: 'Steer running turns',
+  setting: 'chat.composer.delivery',
+  value: 'steer',
+  reason: 'You asked to interrupt.',
+};
+
+test('client-setting cards validate against the same closed list', () => {
+  assert.deepEqual(validateInteractiveCard(card), {
+    ...card,
+    openTarget: { view: 'settings', setting: 'chat.composer.delivery' },
+  });
+  assert.ok(
+    validateInteractiveCard({
+      ...card,
+      openTarget: { view: 'settings', setting: 'chat.composer.delivery' },
+    }),
+  );
+  for (const setting of PRIVILEGED)
+    assert.equal(validateInteractiveCard({ ...card, setting }), null, setting);
+  for (const override of [
+    { value: 'now' },
+    { value: true },
+    { value: undefined },
+    { reason: 4 },
+    { reason: 'x'.repeat(401) },
+    { submitLabel: 'Do it' },
+    { approvalMode: 'bypass' },
+    { openTarget: { view: 'settings', setting: 'ui.density' } },
+    { openTarget: { view: 'run', runId: 'run-1' } },
+  ])
+    assert.equal(validateInteractiveCard({ ...card, ...override }), null, JSON.stringify(override));
+});
+
+/** An in-memory gateway record shared by the clients under test. */
+function gateway(principalId = 'ada', principalGeneration = 0) {
+  const saved: Partial<OperatorUiPreferences> = {};
+  const calls: string[] = [];
+  const record = (): OperatorPrefsRecord => ({
+    principalId,
+    principalGeneration,
+    preferences: resolveOperatorPrefs(saved),
+    configured: OPERATOR_PREF_KEYS.filter((key) => key in saved),
+  });
+  const connection: OperatorPrefsConnection = {
+    key: `${principalId}:${principalGeneration}`,
+    principal: { id: principalId, generation: principalGeneration },
+    get: async () => {
+      calls.push('get');
+      return record();
+    },
+    set: async ({ preferences, onlyIfUnset }) => {
+      calls.push('set');
+      Object.assign(saved, preferences, onlyIfUnset ? { ...saved } : {});
+      return record();
+    },
+  };
+  return { saved, calls, record, connection };
+}
+
+function client(
+  connection: () => OperatorPrefsConnection | undefined,
+  unsynced: Partial<OperatorUiPreferences> = {},
+) {
+  let shown = resolveOperatorPrefs(unsynced);
+  let pending = unsynced;
+  return {
+    shown: () => shown,
+    prefs: new OperatorPrefsClient({
+      connection,
+      unsynced: () => pending,
+      current: () => shown,
+      changed: () => undefined,
+      store: (preferences) => {
+        shown = preferences;
+        pending = {};
+      },
+    }),
+  };
+}
+
+test('hydrating hands over device choices once and never replaces a saved one', async () => {
+  const remote = gateway();
+  remote.saved['chat.composer.shortcut'] = 'Enter';
+  const device = client(() => remote.connection, {
+    'chat.composer.delivery': 'steer',
+    'chat.composer.shortcut': 'Shift+Enter',
+  });
+  await device.prefs.hydrate();
+  assert.deepEqual(remote.saved, {
+    'chat.composer.delivery': 'steer',
+    'chat.composer.shortcut': 'Enter',
+  });
+  assert.equal(device.shown()['chat.composer.shortcut'], 'Enter');
+  await device.prefs.hydrate();
+  assert.deepEqual(remote.calls, ['get', 'set', 'get']);
+});
+
+test('records of another identity or generation are ignored', async () => {
+  const remote = gateway('ada', 1);
+  const device = client(() => remote.connection);
+  const steer = { ...DEFAULT_OPERATOR_UI_PREFERENCES, 'chat.composer.delivery': 'steer' };
+  device.prefs.receive({ ...remote.record(), principalId: 'bob', preferences: steer });
+  device.prefs.receive({ ...remote.record(), principalGeneration: 0, preferences: steer });
+  assert.equal(device.shown()['chat.composer.delivery'], 'queue');
+  device.prefs.receive({ ...remote.record(), preferences: steer });
+  assert.equal(device.shown()['chat.composer.delivery'], 'steer');
+});
+
+test('a card changes nothing until Apply, and Undo restores the earlier value', async () => {
+  const remote = gateway();
+  let online = true;
+  const device = client(() => (online ? remote.connection : undefined));
+  const change = { setting: 'chat.composer.delivery', value: 'steer' } as const;
+  assert.equal(device.prefs.cardState('1:0', change), 'proposed');
+  assert.deepEqual(remote.calls, []);
+
+  // Another device saved a value this one has not seen yet: Undo restores that one.
+  remote.saved['chat.composer.delivery'] = 'steer';
+  await device.prefs.applyCard('0:0', change);
+  await device.prefs.undoCard('0:0');
+  assert.equal(remote.saved['chat.composer.delivery'], 'steer');
+  remote.saved['chat.composer.delivery'] = 'queue';
+  await device.prefs.hydrate();
+
+  await device.prefs.applyCard('1:0', change);
+  assert.equal(remote.saved['chat.composer.delivery'], 'steer');
+  assert.equal(device.prefs.cardState('1:0', change), 'applied');
+  assert.equal(device.prefs.cardState('2:0', change), 'already-set');
+
+  await device.prefs.undoCard('1:0');
+  assert.equal(remote.saved['chat.composer.delivery'], 'queue');
+  assert.equal(device.prefs.cardState('1:0', change), 'proposed');
+
+  online = false;
+  await assert.rejects(device.prefs.applyCard('1:0', change), /Connect to the gateway/);
+  assert.equal(device.shown()['chat.composer.delivery'], 'queue');
+});
+
+test('Undo belongs to the identity that applied the card', async () => {
+  let remote = gateway('ada');
+  const device = client(() => remote.connection);
+  const change = { setting: 'ui.showAccountProfiles', value: true } as const;
+  await device.prefs.applyCard('1:0', change);
+  remote = gateway('ada', 1);
+  assert.equal(device.prefs.cardState('1:0', change), 'already-set');
+  await assert.rejects(device.prefs.undoCard('1:0'), /no longer be undone/);
+  assert.deepEqual(remote.calls, []);
+});

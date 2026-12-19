@@ -3,11 +3,6 @@ import { mock, test } from 'node:test';
 
 import type { NativeProfileReference, NativeSessionCatalogResult } from '@farmslot/protocol';
 
-import {
-  ACCOUNT_PROFILES_PREF_CHANGED,
-  writeShowAccountProfiles,
-} from '../../utils/ui-preferences-storage.js';
-
 import type { DispatchNativeProfileSelection } from './dispatch-native-profile-model.js';
 
 let mockOwnerId: string | undefined = 'user-1';
@@ -16,6 +11,16 @@ const cacheListeners = new Set<() => void>();
 
 // The shared profile picker reads through the gateway; dispatch readiness is decided here.
 mock.module('../chat/native-profiles.js', { namedExports: {} });
+// Offline: the picker then shows this browser's own copy of the preference.
+mock.module('../../gateway-client.js', {
+  namedExports: {
+    gateway: {
+      authenticatedPrincipal: null,
+      onConnectionChange: () => () => undefined,
+      subscribe: () => () => undefined,
+    },
+  },
+});
 mock.module('../../resource-cache.js', {
   namedExports: {
     getResourceNativeOwnerId: () => mockOwnerId,
@@ -197,7 +202,7 @@ test('invalid chosen node or unavailable profile error reveals worker node picke
   assert.match(erroredMarkup, /The selected profile is unavailable/);
 });
 
-test('dispatch-native-profiles reacts to ACCOUNT_PROFILES_PREF_CHANGED updates', () => {
+test('dispatch-native-profiles follows the synced account profile preference until it disconnects', () => {
   const store = new Map<string, string>();
   const listeners = new Map<string, Set<(event: unknown) => void>>();
   const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
@@ -239,15 +244,18 @@ test('dispatch-native-profiles reacts to ACCOUNT_PROFILES_PREF_CHANGED updates',
     el.connectedCallback();
     assert.equal((el as unknown as Picker).showAccountProfiles, false);
 
-    writeShowAccountProfiles(true, mockOwnerId);
+    // Another tab wrote the gateway's record to this browser's copy.
+    store.set(
+      'farmslot:operator-prefs:ws-1',
+      JSON.stringify({ synced: true, preferences: { 'ui.showAccountProfiles': true } }),
+    );
+    const otherTab = { type: 'storage', key: 'farmslot:operator-prefs:ws-1' };
+    for (const listener of listeners.get('storage') ?? []) listener(otherTab);
     assert.equal((el as unknown as Picker).showAccountProfiles, true);
-
-    writeShowAccountProfiles(false, mockOwnerId);
-    assert.equal((el as unknown as Picker).showAccountProfiles, false);
-    assert.equal(listeners.get(ACCOUNT_PROFILES_PREF_CHANGED)?.size, 1);
+    assert.equal(listeners.get('storage')?.size, 1);
 
     el.disconnectedCallback();
-    assert.equal(listeners.get(ACCOUNT_PROFILES_PREF_CHANGED)?.size, 0);
+    assert.equal(listeners.get('storage')?.size, 0);
   } finally {
     if (prevStorage) Object.defineProperty(globalThis, 'localStorage', prevStorage);
     else Reflect.deleteProperty(globalThis, 'localStorage');

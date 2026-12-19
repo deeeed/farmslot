@@ -7,7 +7,7 @@ import {
   resolveNativeQueuedFollowUps,
 } from '@farmslot/protocol/native-session-models/queued-followups';
 
-import type { ComposerDelivery, ComposerShortcut } from '../../utils/ui-preferences-storage.js';
+import type { ComposerDelivery, ComposerShortcut } from '../../utils/operator-prefs.js';
 
 export { type NativeQueuedFollowUp, resolveNativeQueuedFollowUps };
 export {

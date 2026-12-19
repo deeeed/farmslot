@@ -1273,7 +1273,7 @@ test('fail closed on copilot.status error, require confirmed bootstrap on starti
   assert.equal(confirmed.session.copilotStatus, 'running');
 });
 
-test('formatInteractiveCardsPlainText summarizes all 8 card kinds and projectChatTurns tracks tool timestamps', () => {
+test('formatInteractiveCardsPlainText summarizes every card kind and projectChatTurns tracks tool timestamps', () => {
   const fence = (card: unknown) => ['```farmslot-card', JSON.stringify(card), '```'].join('\n');
   const allKindsText = [
     fence({
@@ -1329,6 +1329,12 @@ test('formatInteractiveCardsPlainText summarizes all 8 card kinds and projectCha
         },
       ],
     }),
+    fence({
+      kind: 'client-setting',
+      title: 'Steer running turns',
+      setting: 'chat.composer.delivery',
+      value: 'steer',
+    }),
   ].join('\n\n');
 
   const plain = formatInteractiveCardsPlainText(allKindsText);
@@ -1342,6 +1348,12 @@ test('formatInteractiveCardsPlainText summarizes all 8 card kinds and projectCha
   assert.match(plain, /\[1\] Approve/);
   assert.match(plain, /\[Card: navigate\] Inspect Run/);
   assert.match(plain, /-> Evidence \(#run\/run-1\?/);
+  assert.match(plain, /\[Card: client-setting\] Steer running turns/);
+  assert.match(plain, /While a turn is running → Steer \(apply in Command Center or Companion\)/);
+  assert.match(
+    plain,
+    /-> Show in Settings \(#config\/settings\?setting=chat\.composer\.delivery\)/,
+  );
 
   const turns = projectChatTurns([
     {

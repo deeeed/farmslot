@@ -8,6 +8,8 @@ import { loadProjectConfigs, observedProjectPackRoot } from '../fleet/state.js';
 
 import {
   COPILOT_CARD_TARGET_HINT,
+  COPILOT_CLIENT_SETTING_EXAMPLE,
+  COPILOT_CLIENT_SETTING_HINT,
   type CopilotPersonaBrief,
   copilotPersonaSections,
   type CopilotProjectIndexEntry,
@@ -178,15 +180,15 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
       playbookSkill: {
         path: copilotSkillPath,
         usage:
-          'On-demand troubleshooting and workflow playbook. Read it only for deeper troubleshooting, incident triage, or unfamiliar Farmslot workflows; skip it on cold boot and simple status overviews.',
+          'Read it only for deeper troubleshooting, incident triage, or unfamiliar Farmslot workflows; skip it on cold boot and simple status overviews.',
       },
       sandboxedAccess:
-        'Prefer typed read-only `farmslot --url ... --json rpc ...` calls, which route over WebSocket node-link across all configured machines without SSH or dangerous mode. Note: `health.ssh` in `fleet.status` is a legacy field name indicating node-link reachability — never shell out to manual `ssh` probes.',
+        'Prefer typed read-only `farmslot --url ... --json rpc ...` calls, which reach all configured machines over node-link without SSH or dangerous mode. `health.ssh` in `fleet.status` is a legacy name for node-link reachability; never probe with manual `ssh`.',
       commands: {
         fleetAndActiveRuns: {
           command: `farmslot --url ${localGatewayUrl} --json rpc operator.snapshot '{}'`,
           usage:
-            'Primary fast-path overview of slot counts, machines, activeRuns (capped at 50), queue, pendingDecisions, and recentEvents. Check `fleet.checkedAt` and zero slot counts before treating fleet counts as current; if `counts.activeRuns == 50`, note possible truncation and use filtered `run.list`.',
+            'Overview of slot counts, machines, activeRuns (capped at 50), queue, pendingDecisions, and recentEvents. Check `fleet.checkedAt` and zero slot counts before treating fleet counts as current; if `counts.activeRuns == 50`, note possible truncation and use filtered `run.list`.',
         },
         singleRunInspection: {
           command: `farmslot --url ${localGatewayUrl} --json rpc run.contextBundle '{"runId":"<id>"}'`,
@@ -232,6 +234,11 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
           usage:
             'Check gateway readiness, per-host provider CLI health, and the last Co-Pilot provider probe.',
         },
+        uiPreferences: {
+          command: `farmslot --url ${localGatewayUrl} --json rpc operator.prefs.get '{}'`,
+          usage:
+            'UI settings of the identity this CLI signs in as, maybe not the operator. Never call `operator.prefs.set`; propose a `client-setting` card, which shows the operator their live value.',
+        },
         subscriptionQuota: {
           command: `farmslot --url ${localGatewayUrl} --json quota`,
           usage:
@@ -257,16 +264,15 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
       speedGuardrails: [
         'NEVER run `find` across `~/dev/*` or crawl worktree `temp/tasks`, `.claude`, or `node_modules` for a status overview.',
         'NEVER dump unfiltered `run.list` or `fleet.status` to stdout (they exceed 300 KB).',
-        'Keep overview turns to 1-2 RPC calls (<10s) and offer to drill into a specific run or slot on follow-up.',
       ],
     }),
     copilotWorkGraphSection(localGatewayUrl),
     section('Interactive operator cards (farmslot-card)', {
       fenceTag: 'farmslot-card',
       whenToUse:
-        'Emit a fenced ```farmslot-card JSON block whenever the operator benefits from a structured mobile/desktop card: `choice` for option picking, `dispatch` for run launch settings, `navigate` for semantic deep links, `media` for captured screenshot/video proof strips, `diff` for compact code-change summaries with expandable hunks, `review-gate` for run gate triage with claims/thumbnails/actions, `confirm` for explicit step-by-step confirmation before impactful actions, and `visual` for sandboxed HTML+SVG+CSS architecture diagrams, flowcharts, comparisons, debugging timelines, or `/visual` / "explain visually" requests (with click-to-annotate feedback).',
+        'Emit a fenced ```farmslot-card JSON block whenever the operator benefits from a structured card; the playbook above says when to use each kind. `visual` cards return click-to-annotate feedback.',
       confirmationPolicy:
-        'Cards are strictly proposals for explicit operator confirmation and never execute side effects automatically. Clicking a `review-gate` action sends a structured reply back to Co-Pilot or opens the run gate — it never silently merges, publishes, or resolves a gateway publish gate.',
+        'Cards only propose; nothing runs without the operator. A `review-gate` action sends you a structured reply or opens the run gate; it never merges, publishes, or resolves a publish gate.',
       supportedKinds: {
         choice: {
           version: 1,
@@ -408,14 +414,16 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
           annotatable: true,
           html: '<div class="card"><h3 id="flow-title">Dispatch Flow</h3><svg viewBox="0 0 360 64"><rect id="node-gw" x="8" y="12" width="100" height="40" rx="8" fill="var(--fs-surface-2)" stroke="var(--fs-accent)"/><text x="58" y="36" fill="var(--fs-text)" text-anchor="middle" font-size="12">Gateway</text></svg></div>',
         },
+        'client-setting': COPILOT_CLIENT_SETTING_EXAMPLE,
       },
       semanticLinks: COPILOT_CARD_TARGET_HINT,
       constraints: [
+        COPILOT_CLIENT_SETTING_HINT,
         'Always emit strict JSON inside a closed ```farmslot-card ... ``` fence; invalid JSON or unknown fields fall back to plain markdown.',
         'Choice cards support 1..6 questions and 1..12 unique option labels per question.',
-        'Media items (1..12 in `media`, 0..4 in `review-gate`) must reference `{ runId, artifactPath }` using a safe relative path (never leading `/`, `..`, backslashes, or raw URLs). Include `bundleDigest` only when you have an observed 64-char lowercase hex SHA-256 bundle digest (never a placeholder), and/or `decisionId` / `sha256`, so clients pin reads to the reviewed bundle snapshot; `review-gate` media items require an observed `bundleDigest` (omit `media` thumbnails when none is available).',
+        'Media items (1..12 in `media`, 0..4 in `review-gate`) must reference `{ runId, artifactPath }` using a safe relative path (never leading `/`, `..`, backslashes, or raw URLs). To pin reads to the reviewed bundle, add `decisionId`, `sha256`, or an observed `bundleDigest` (64-char lowercase hex SHA-256, never a placeholder); `review-gate` media requires the `bundleDigest`, so omit `media` without one.',
         'Diff cards support 1..20 files with relative paths; per-file snippets are clamped to <= 25 lines and <= 2000 chars.',
-        'Review-gate cards require `runId` and 1..4 unique actions (`approve`, `request-fix`, `hold`, etc.); clicking an action posts a structured reply or opens the gate and never auto-merges or auto-publishes.',
+        'Review-gate cards require `runId` and 1..4 unique actions (`approve`, `request-fix`, `hold`, etc.).',
         'Confirm cards support optional `severity` (`info|warning|destructive`), 0..10 concise `steps`, optional `allowEdit` note input, and visibly distinct `confirmLabel` / `cancelLabel` values (never swapped or identical).',
         'Dispatch cards prefill live runner/model/effort pickers; use canonical task refs accepted by run.create (for review-pr: PR number like "1234", "owner/repo#1234", PR URL, or branch; for dev/fix-bug: Jira key or GitHub issue ref) and omit unknown fields rather than guessing.',
         'Visual cards render offline inside a strict CSP sandbox (zero external URLs, scripts, fonts, or network fetches). Emit self-contained HTML+SVG+CSS (<= 128 KiB UTF-8) styled with `--fs-bg`, `--fs-surface`, `--fs-surface-2`, `--fs-text`, `--fs-muted`, `--fs-border`, `--fs-accent`, `--fs-success`, `--fs-warning`, and `--fs-danger`; add semantic `id` or `data-testid` attributes to key nodes for clean click-to-annotate pins.',

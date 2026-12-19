@@ -1,6 +1,12 @@
 /** Brief sections kept beside `bootstrap-brief.ts`: project index, card targets and ADR-078 Lead graph tools. */
 
-import { SETTING_KEYS, SETTING_SECTIONS, SETTINGS_SECTION_IDS } from '@farmslot/protocol';
+import {
+  OPERATOR_PREF_KEYS,
+  OPERATOR_PREF_VALUES,
+  SETTING_KEYS,
+  SETTING_SECTIONS,
+  SETTINGS_SECTION_IDS,
+} from '@farmslot/protocol';
 
 /** A setting already opens its own section, so the brief names only the other sections. */
 const SECTIONS_WITHOUT_KEYS = SETTINGS_SECTION_IDS.filter(
@@ -12,6 +18,24 @@ export const COPILOT_CARD_TARGET_HINT = [
   '`links` (any card) and `openTarget` (media/diff/review-gate) take typed targets, never URLs:',
   '`run` (`tab`: overview|evidence|timeline|diff), `slot` (`tab`: overview|terminal|diff), `devices` (`panes`: slotId:resourceId), `pr`, `backlog`,',
   `\`settings\` (\`setting\`: ${SETTING_KEYS.join('|')}; or \`section\`: ${SECTIONS_WITHOUT_KEYS.join('|')}).`,
+].join(' ');
+
+/** The only settings a card may propose, with every value each accepts. */
+export const COPILOT_CLIENT_SETTING_EXAMPLE = {
+  version: 1,
+  kind: 'client-setting',
+  title: 'Steer running turns',
+  setting: 'chat.composer.delivery',
+  value: 'steer',
+  reason: 'You asked for messages to interrupt the current turn.',
+} as const;
+
+export const COPILOT_CLIENT_SETTING_HINT = [
+  'Client-setting cards accept only',
+  OPERATOR_PREF_KEYS.map((key) => `\`${key}\` (${OPERATOR_PREF_VALUES[key].join('|')})`).join(
+    ', ',
+  ) + '; link any other setting with `navigate`.',
+  'Nothing changes until the operator clicks Apply, which sends you no reply.',
 ].join(' ');
 
 export interface CopilotProjectIndexEntry {

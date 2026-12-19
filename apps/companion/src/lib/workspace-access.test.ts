@@ -66,6 +66,8 @@ test('native accounts allow standalone native methods and reject farm, worker an
   );
   assert.equal(workspaceAllowsMethod('none', Methods.NATIVE_SESSION_LIST), false);
   assert.equal(workspaceAllowsMethod('none', Methods.GATEWAY_PING), true);
+  for (const method of [Methods.OPERATOR_PREFS_GET, Methods.OPERATOR_PREFS_SET])
+    assert.equal(workspaceAllowsMethod('none', method, {}), true, method);
 });
 
 test('native owners cannot open a worker route and unassigned users land on Settings pairing', () => {

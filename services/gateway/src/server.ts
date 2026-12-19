@@ -884,6 +884,7 @@ async function dispatchMessage(
         },
         batchedContent: true,
         conditionalFileWrites: true,
+        operatorPrefs: 1,
         terminalInputSequence: { instance: INPUT_SEQUENCE_INSTANCE, durable: true },
         workspaceAccess: gatewayWorkspaceAccess(
           result.principal,
@@ -1307,19 +1308,12 @@ export function broadcast(frame: EventFrame, ownerId?: string, ownerGeneration?:
   let noticeCount = 0;
   const withoutList = withoutHeldList(sent);
   let authorizationFaultLogged = false;
+  const owner = ownerId === undefined ? undefined : { ownerId, ownerGeneration };
   for (const [ws, state] of clients) {
     if (ws.readyState !== WebSocket.OPEN || activeAuthRuntime === null) continue;
     let canReceive: boolean;
     try {
-      canReceive = canReceiveBroadcast(activeAuthRuntime, state, frame.event);
-      if (canReceive && ownerId !== undefined) {
-        const resolved = activeAuthRuntime.resolver.resolveSessionPrincipal(state);
-        canReceive =
-          resolved.ok &&
-          resolved.principal.id === ownerId &&
-          (ownerGeneration === undefined ||
-            (resolved.principal.generation ?? 0) === ownerGeneration);
-      }
+      canReceive = canReceiveBroadcast(activeAuthRuntime, state, frame.event, owner);
     } catch (err) {
       // Live authorization must fail closed for this receiver without turning every
       // timer, monitor, and request that broadcasts into an uncaught crash path.

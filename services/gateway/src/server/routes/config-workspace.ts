@@ -11,6 +11,7 @@ import {
   type ConfigTemplatePreviewParams,
   type ConfigTemplatesParams,
   type DiagnosticsRunParams,
+  Events,
   type FileTransferCancelParams,
   type FileTransferListParams,
   type FileTransferRemoteE2eParams,
@@ -99,6 +100,7 @@ import {
   gitStatus,
   gitUnstage,
 } from '../../methods/git.js';
+import { getOperatorPrefs, setOperatorPrefs } from '../../methods/operator-prefs.js';
 import { projectIntegrationStatus } from '../../methods/project-integration.js';
 import { searchQuery } from '../../methods/search.js';
 import {
@@ -127,7 +129,7 @@ import {
   writeExternalFileSettings,
 } from '../../security/external-file-settings.js';
 
-import type { DomainRouteTable } from './types.js';
+import { type DomainRouteTable, routePrincipal } from './types.js';
 
 export const configWorkspaceRoutes: DomainRouteTable = {
   // Config
@@ -136,6 +138,15 @@ export const configWorkspaceRoutes: DomainRouteTable = {
   [Methods.CONFIG_EXTERNAL_FILES_SET]: (p) => writeExternalFileSettings(p),
   [Methods.CONFIG_SESSION_TRANSPORT_GET]: () => readSessionTransportSettings(),
   [Methods.CONFIG_SESSION_TRANSPORT_SET]: (p) => writeSessionTransportSettings(p),
+  [Methods.OPERATOR_PREFS_GET]: (_p, ctx) => getOperatorPrefs(routePrincipal(ctx), ctx.rawParams),
+  [Methods.OPERATOR_PREFS_SET]: (_p, ctx) =>
+    setOperatorPrefs(routePrincipal(ctx), ctx.rawParams, (payload) =>
+      ctx.broadcast(
+        { type: 'event', event: Events.OPERATOR_PREFS_UPDATED, payload, seq: ctx.nextEventSeq() },
+        payload.principalId,
+        payload.principalGeneration,
+      ),
+    ),
   [Methods.CONFIG_POOL]: (p) => configPool(p as ConfigPoolParams),
   [Methods.CONFIG_POOL_RAW]: (p) => configPoolRaw(p as ConfigPoolParams),
   [Methods.CONFIG_PROJECTS]: () => configProjects(),

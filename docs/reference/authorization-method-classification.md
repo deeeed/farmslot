@@ -212,6 +212,8 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `node.health.all`                       | operator             |                                                                                    |
 | `nodes.deploy`                          | admin                |                                                                                    |
 | `nodes.list`                            | operator             |                                                                                    |
+| `operator.prefs.get`                    | authenticated-client |                                                                                    |
+| `operator.prefs.set`                    | authenticated-client |                                                                                    |
 | `operator.snapshot`                     | admin                | transitively invokes decision.list                                                 |
 | `packs.autoUpdate.status`               | admin                |                                                                                    |
 | `pairing.candidates`                    | admin                |                                                                                    |

@@ -1,14 +1,14 @@
 {
   "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
   "title": "Native chat queue, shortcuts and open cards in Command Center",
-  "description": "Isolated: a synthetic `claude` runner peer answers through the real native host and an in-process gateway (temp FARMSLOT_HOME/root, own ports, never the operator gateway). Command Center from this checkout, driven through CDP with real keys (Agent Chrome on FARMSLOT_CDP_PORT): `/` focuses the composer; the steer chord sends a message into a held turn once; three messages queued by keyboard behind a held turn each show once, in the queued strip only, with the composer free; releasing the turn drains them in order; a worker's queued message under an unanswered choice card leaves the card open. Each node fails when its code path is removed. Evidence goes to FARMSLOT_QUEUE_PROOF_OUTPUT.",
+  "description": "Isolated: a synthetic `claude` runner peer answers through the real native host and an in-process gateway (temp FARMSLOT_HOME/root, own ports, never the operator gateway). Command Center from this checkout, driven through CDP with real keys (Agent Chrome on FARMSLOT_CDP_PORT): `/` focuses the composer; the steer chord sends a message into a held turn once; three messages queued by keyboard behind a held turn each show once, in the queued strip only, with the composer free; releasing the turn drains them in order; a worker's queued message under an unanswered choice card leaves the card open; a client-setting card changes nothing until Apply, which updates a second tab, and Undo restores the saved value. Each node fails when its code path is removed. Evidence goes to FARMSLOT_QUEUE_PROOF_OUTPUT.",
   "workflow": {
     "entry": "queue",
     "nodes": {
       "queue": {
         "action": "command",
         "cmd": "TSX_TSCONFIG_PATH=services/gateway/tsconfig.json node --import tsx scripts/runner-validation/gateway/native-chat-queue-cards.mts --out \"${FARMSLOT_QUEUE_PROOF_OUTPUT:-${TMPDIR:-/tmp}/native-chat-queue-cards-proof}\"",
-        "intent": "focus, steer, queue, drain and card-kept all pass in one isolated stack.",
+        "intent": "focus, steer, queue, drain, card-kept and setting all pass in one isolated stack.",
         "timeout_ms": 900000,
         "next": "done"
       },

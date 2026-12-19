@@ -119,5 +119,5 @@ export async function startProofBrowser(options: {
     )
       await cdp('click', route, 'whats-new-modal >>> button.primary');
   };
-  return { cdp, probe, waitFor, shot, dismissNews };
+  return { cdp, probe, waitFor, shot, dismissNews, uiUrl: env.FARMSLOT_UI_URL };
 }

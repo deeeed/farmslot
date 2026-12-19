@@ -84,11 +84,9 @@ import { renderApprovalModeControl } from './native-session-view/native-session-
 import {
   connectNativeSessionView,
   disconnectNativeSessionView,
-  handleChatPreferenceStorage,
   handleQuickAsksChanged,
   handleUpdated,
   handleWillUpdate,
-  syncChatPreferences,
 } from './native-session-view/native-session-view-lifecycle-effects.js';
 import {
   computeFoldIsOpen,
@@ -177,12 +175,6 @@ export class NativeSessionView extends NativeSessionViewState {
   private readonly onQuickAsksChanged = (event: CustomEvent<QuickAsksChangedDetail>) => {
     handleQuickAsksChanged(this, event);
   };
-  private readonly onChatPreferenceChanged = () => {
-    syncChatPreferences(this);
-  };
-  private readonly onStoragePrefChanged = (event: StorageEvent) => {
-    handleChatPreferenceStorage(this, event);
-  };
 
   private get lifecycleListeners() {
     return {
@@ -190,8 +182,6 @@ export class NativeSessionView extends NativeSessionViewState {
       fullscreenChanged: this.fullscreenChanged,
       onWindowKeyDown: this.onWindowKeyDown,
       onQuickAsksChanged: this.onQuickAsksChanged,
-      onChatPreferenceChanged: this.onChatPreferenceChanged,
-      onStoragePrefChanged: this.onStoragePrefChanged,
     };
   }
 

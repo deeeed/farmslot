@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Synthetic `claude` runner peer (stream-json) for the chat queue and card proof. "Hold" keeps its turn
 // running until the workspace has a `release` file, so a person can queue messages behind it;
-// "card" answers with an open choice card; anything else gets a one-line acknowledgement.
+// "card" answers with an open choice card, "setting" with a client-setting card; anything else gets
+// a one-line acknowledgement.
 const { existsSync } = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
@@ -40,6 +41,22 @@ const card = [
   '```',
 ].join('\n');
 
+const settingCard = [
+  'You can steer running turns.',
+  '',
+  '```farmslot-card',
+  JSON.stringify({
+    version: 1,
+    kind: 'client-setting',
+    id: 'steer',
+    title: 'Steer running turns',
+    reason: 'You asked for messages to interrupt the current turn.',
+    setting: 'chat.composer.delivery',
+    value: 'steer',
+  }),
+  '```',
+].join('\n');
+
 const answer = (id, text) => {
   send({ type: 'stream_event', event: { type: 'message_start', message: { id } } });
   send({
@@ -68,6 +85,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const prompt = JSON.stringify(message.message);
   const id = `msg-${Date.now()}`;
   if (prompt.includes('card')) return answer(id, card);
+  if (prompt.includes('setting')) return answer(id, settingCard);
   if (!prompt.includes('Hold')) return answer(id, `ack: ${prompt.length} chars`);
   holding = true;
   send({ type: 'stream_event', event: { type: 'message_start', message: { id } } });

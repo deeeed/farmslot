@@ -1,4 +1,4 @@
-import type { Principal, SafetyTier } from '@farmslot/protocol';
+import { Events, type Principal, type SafetyTier } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
 import type { ClientState } from '../server/client-state.js';
@@ -9,6 +9,7 @@ import { activeAdminCredentialCount } from './credential-store.js';
 import { hasNativeWorkspaceAccess } from './native-owner.js';
 import { generationMismatchMessage } from './principal-resolver.js';
 import {
+  type PrincipalOwner,
   principalOwnerGeneration,
   replacedWorkOriginator,
   resolveWorkOriginator,
@@ -252,10 +253,22 @@ export function canReceiveBroadcast(
   runtime: GatewayAuthRuntime,
   state: ClientState,
   event: string,
+  owner?: PrincipalOwner,
 ): boolean {
   const resolution = runtime.resolver.resolveSessionPrincipal(state);
   if (!resolution.ok) return false;
   const principal = resolution.principal;
+  if (
+    owner &&
+    !(
+      principal.id === owner.ownerId &&
+      (owner.ownerGeneration === undefined || (principal.generation ?? 0) === owner.ownerGeneration)
+    )
+  )
+    return false;
+  // Personal state belongs to one exact identity; an administrator's role adds no access to it.
+  if (event === Events.OPERATOR_PREFS_UPDATED)
+    return owner?.ownerGeneration !== undefined && principal.subject.type !== 'node';
   if (isAdminPrincipal(principal)) return true;
   if (!hasRole(principal, 'operator')) return false;
   return /^(?:run\.|queue\.|backlog\.|workGraph\.|node\.health|fleet\.node|file\.transfer)/u.test(
