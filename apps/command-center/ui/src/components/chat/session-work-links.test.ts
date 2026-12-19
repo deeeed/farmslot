@@ -61,6 +61,43 @@ test('popover offers Dismiss for auto links and Remove for manual ones, passing 
   ]);
 });
 
+test('popover rows show resolved drop labels, kind and age, and open or remove the linked id', () => {
+  const removed: unknown[] = [];
+  const createdAt = new Date(Date.now() - 2 * 3_600_000).toISOString();
+  const template = renderLinkPopover({
+    links: { ...links, prs: [], tickets: [], runIds: [], dropIds: ['d1aaaaaa-1', 'gone0000-9'] },
+    drops: [
+      {
+        id: 'd1aaaaaa-1',
+        kind: 'artifact',
+        text: '',
+        label: 'Release board',
+        principalId: 'p',
+        createdAt,
+        artifact: { contentType: 'text/html', byteLength: 1, sha256: 'x', path: '/p' },
+      },
+    ],
+    draft: '',
+    busy: false,
+    error: '',
+    onDraft() {},
+    onAdd() {},
+    onRemove: (remove) => removed.push(remove),
+    onClose() {},
+  });
+  const text = litText(template);
+  assert.match(text, /Release board[\s\S]*HTML[\s\S]*2h ago[\s\S]*Remove/);
+  // A drop missing from the list keeps its short id.
+  assert.match(text, /drop gone0000[\s\S]*Remove/);
+  assert.deepEqual(litBindings(template, /href=$/), [
+    '#drops?drop=d1aaaaaa-1',
+    '#drops?drop=gone0000-9',
+  ]);
+  const clicks = litBindings(template, /@click=$/).filter((value) => typeof value === 'function');
+  for (const click of clicks) (click as () => void)();
+  assert.deepEqual(removed, [{ dropIds: ['d1aaaaaa-1'] }, { dropIds: ['gone0000-9'] }]);
+});
+
 test('updateSessionLinks calls native.session.links.update with the session target', async () => {
   // Stubbed RPC port: records the call and echoes links back.
   const calls: Array<{ method: string; params: unknown }> = [];

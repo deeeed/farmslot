@@ -1,4 +1,6 @@
 // ADR-079 section 4: one pure, deterministic session tree and rollup model for every surface.
+import { formatRelativeLivenessAge } from '../native-session-models/session-liveness.js';
+import { type DropItem, type DropKindBadge, dropKindBadge } from '../rpc/clip.js';
 import type { NativeSessionSummary } from '../rpc/native-session.js';
 import {
   nativeSessionPrKey,
@@ -376,6 +378,10 @@ export interface SessionWorkLinkItem {
   /** Web destination for PRs and tickets that carry one; runs and drops open in-app. */
   url?: string;
   remove: NativeSessionWorkLinksRemoval;
+  /** Set on drop rows resolved against the drop list. */
+  badge?: DropKindBadge;
+  /** Relative age of a resolved drop's latest revision, e.g. `3h ago`. */
+  age?: string;
 }
 
 export function sessionWorkLinkItems(
@@ -414,4 +420,44 @@ export function sessionWorkLinkItems(
       remove: { dropIds: [id] },
     })),
   ];
+}
+
+/** `1 drop` / `28 drops`. */
+export function sessionDropCountLabel(count: number): string {
+  return `${count} ${count === 1 ? 'drop' : 'drops'}`;
+}
+
+/** Compact card chips: one per PR, ticket and run, with every drop folded into one count chip. */
+export function sessionWorkLinkChipLabels(links: NativeSessionWorkLinks | undefined): string[] {
+  const drops = links?.dropIds.length ?? 0;
+  const others = sessionWorkLinkItems(links)
+    .filter((item) => item.kind !== 'drop')
+    .map((item) => item.label);
+  return drops ? [sessionDropCountLabel(drops), ...others] : others;
+}
+
+/**
+ * Gives drop rows the drop's label (else its slug), kind badge and age. A drop id that names no
+ * listed drop, by id or slug, keeps its short-id label.
+ */
+export function resolveSessionWorkLinkDrops<T extends SessionWorkLinkItem>(
+  items: readonly T[],
+  drops: readonly DropItem[] | undefined,
+  nowMs = Date.now(),
+): T[] {
+  if (!drops?.length || !items.some((item) => item.kind === 'drop')) return [...items];
+  const byRef = new Map<string, DropItem>();
+  for (const drop of drops) byRef.set(drop.id, drop);
+  for (const drop of drops) if (drop.slug && !byRef.has(drop.slug)) byRef.set(drop.slug, drop);
+  return items.map((item) => {
+    const drop = item.kind === 'drop' ? byRef.get(item.id) : undefined;
+    if (!drop) return item;
+    const at = Date.parse(drop.updatedAt ?? drop.createdAt);
+    return {
+      ...item,
+      label: drop.label?.trim() || drop.slug || item.label,
+      badge: dropKindBadge(drop),
+      ...(Number.isFinite(at) ? { age: formatRelativeLivenessAge(nowMs - at) } : {}),
+    };
+  });
 }

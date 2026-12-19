@@ -1,5 +1,5 @@
 // ADR-079 section 4: linked-work chip and `+ Link` sheet for the open conversation.
-import { memo, useCallback, useEffect, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useState } from 'react';
 import { Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import {
@@ -19,6 +19,8 @@ import { requestNativeSessionLinksUpdate } from '../../../lib/sessions-screen';
 import { colors, fonts, spacing } from '../../../lib/theme';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 
+import { NativeLinkRow } from './NativeLinkRow';
+
 const LINK_KIND_PLACEHOLDER: Readonly<Record<SessionWorkLinkKind, string>> = {
   pr: 'PR URL, owner/name#123, or #123',
   ticket: 'ABC-123 or jira:ABC-123, optionally followed by its URL',
@@ -31,44 +33,6 @@ const KIND_OPTIONS = (['pr', 'ticket', 'run', 'drop'] as const).map((value) => (
   label: value === 'pr' ? 'PR' : `${value.charAt(0).toUpperCase()}${value.slice(1)}`,
   testID: `companion-native-link-kind-${value}`,
 }));
-
-function LinkRow({
-  row,
-  busy,
-  onOpen,
-  onRemove,
-}: {
-  row: SessionWorkLinkItem;
-  busy: boolean;
-  onOpen: (row: SessionWorkLinkItem) => void;
-  onRemove: (remove: NativeSessionWorkLinksRemoval) => void;
-}) {
-  return (
-    <View testID={`companion-native-link-${row.kind}:${row.id}`} style={sheetStyles.row}>
-      <Pressable
-        accessibilityRole="link"
-        disabled={!row.url && row.kind !== 'run' && row.kind !== 'drop'}
-        style={sheetStyles.rowLabel}
-        onPress={() => onOpen(row)}
-      >
-        <Text style={sheetStyles.label} numberOfLines={1}>
-          {row.label}
-          {row.auto ? '  auto' : ''}
-        </Text>
-      </Pressable>
-      <Pressable
-        testID={`companion-native-link-remove-${row.kind}:${row.id}`}
-        accessibilityRole="button"
-        accessibilityHint={row.auto ? 'Auto-attachment will not add it again' : undefined}
-        disabled={busy}
-        style={styles.compactAction}
-        onPress={() => onRemove(row.remove)}
-      >
-        <Text style={styles.compactActionText}>{row.auto ? 'Dismiss' : 'Remove'}</Text>
-      </Pressable>
-    </View>
-  );
-}
 
 /** Kind picker plus one input; the draft clears only after the gateway accepts the link. */
 function AddLinkForm({
@@ -119,6 +83,27 @@ function AddLinkForm({
         </Text>
       ) : null}
     </>
+  );
+}
+
+/** Drop-resolving rows load with the sheet's first open, keeping the header free of store imports. */
+const NativeLinkedWorkRows = lazy(() =>
+  import('./NativeLinkedWorkRows').then(({ NativeLinkedWorkRows: rows }) => ({ default: rows })),
+);
+
+type LinkedWorkRowsProps = Parameters<typeof NativeLinkedWorkRows>[0];
+
+/** Plain rows stand in until the drop-resolving rows load. */
+function LinkedWorkRows(props: LinkedWorkRowsProps) {
+  const { rows, ...rest } = props;
+  return (
+    <Suspense
+      fallback={rows.map((row) => (
+        <NativeLinkRow key={`${row.kind}:${row.id}`} row={row} {...rest} />
+      ))}
+    >
+      <NativeLinkedWorkRows {...props} />
+    </Suspense>
   );
 }
 
@@ -190,6 +175,11 @@ export const NativeLinkedWorkButton = memo(function NativeLinkedWorkButton({
     );
   }, []);
 
+  const removeRow = useCallback(
+    (remove: NativeSessionWorkLinksRemoval) => void update({ remove }),
+    [update],
+  );
+
   return (
     <>
       <Pressable
@@ -227,15 +217,9 @@ export const NativeLinkedWorkButton = memo(function NativeLinkedWorkButton({
         }
       >
         <BottomSheetScrollView contentContainerStyle={styles.artifactsSheetList}>
-          {rows.map((row) => (
-            <LinkRow
-              key={`${row.kind}:${row.id}`}
-              row={row}
-              busy={busy}
-              onOpen={openRow}
-              onRemove={(remove) => void update({ remove })}
-            />
-          ))}
+          {open ? (
+            <LinkedWorkRows rows={rows} busy={busy} onOpen={openRow} onRemove={removeRow} />
+          ) : null}
           <AddLinkForm busy={busy} error={error} onLink={link} />
         </BottomSheetScrollView>
       </BottomSheet>
@@ -246,8 +230,6 @@ export const NativeLinkedWorkButton = memo(function NativeLinkedWorkButton({
 const sheetStyles = StyleSheet.create({
   sheet: { paddingHorizontal: spacing.lg, gap: spacing.md },
   row: { alignItems: 'center', flexDirection: 'row', gap: spacing.sm },
-  rowLabel: { flex: 1 },
-  label: { color: colors.textPrimary, fontFamily: fonts.mono, fontSize: fonts.sizeXs },
   input: {
     flex: 1,
     backgroundColor: colors.bgCard,
