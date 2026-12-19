@@ -34,11 +34,29 @@ export interface DraftNativeAttachment {
   progress: number;
   error?: string;
   ref?: NativeChatAttachmentRef;
+  /** The host generation holding the uploaded file, and when it got there. */
+  staged?: { generation: string; at: number };
 }
 
 export interface AttachmentValidationResult {
   accepted: DraftNativeAttachment[];
   errors: string[];
+}
+
+/** Reuse an upload for less time than the host keeps it (6 hours). */
+const STAGED_REUSE_MS = 5 * 60 * 60 * 1000;
+
+/** The ref to send, unless the session restarted or the host has dropped the file since. */
+export function currentUploadRef(
+  draft: DraftNativeAttachment,
+  generation: string,
+  now = Date.now(),
+): NativeChatAttachmentRef | undefined {
+  return draft.status === 'uploaded' &&
+    draft.staged?.generation === generation &&
+    now - draft.staged.at < STAGED_REUSE_MS
+    ? draft.ref
+    : undefined;
 }
 
 export function bytesToBase64(bytes: Uint8Array): string {

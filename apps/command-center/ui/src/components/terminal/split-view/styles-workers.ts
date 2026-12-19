@@ -140,21 +140,43 @@ export const splitViewWorkerStyles = css`
     color: #fff;
   }
 
-  .sessions-status-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 3px 7px;
-    border-radius: ${unsafeCSS(radii.sm)};
-    font-family: ${unsafeCSS(fonts.mono)};
-    font-size: ${unsafeCSS(fonts.sizeXs)};
-    line-height: 1.2;
-    white-space: nowrap;
+  .sessions-status-chip.running {
+    border-color: ${unsafeCSS(colors.statusOk)}66;
+    background: ${unsafeCSS(colors.statusOk)}14;
+    color: ${unsafeCSS(colors.statusOk)};
   }
 
-  .sessions-status-badge.running {
-    color: ${unsafeCSS(colors.statusOk)};
-    background: ${unsafeCSS(colors.statusOk)}0e;
+  .sessions-status-chip.running:hover,
+  .sessions-status-chip.running.active {
+    border-color: ${unsafeCSS(colors.statusOk)};
+    background: ${unsafeCSS(colors.statusOk)}30;
+    color: #fff;
+  }
+
+  .sessions-status-chip.active-state {
+    border-color: ${unsafeCSS(colors.accentHover)}66;
+    background: ${unsafeCSS(colors.accentHover)}14;
+    color: ${unsafeCSS(colors.accentHover)};
+  }
+
+  .sessions-status-chip.active-state:hover,
+  .sessions-status-chip.active-state.active {
+    border-color: ${unsafeCSS(colors.accentHover)};
+    background: ${unsafeCSS(colors.accentHover)}30;
+    color: #fff;
+  }
+
+  .sessions-status-chip.idle {
+    border-color: ${unsafeCSS(colors.textSecondary)}66;
+    background: ${unsafeCSS(colors.textSecondary)}14;
+    color: ${unsafeCSS(colors.textSecondary)};
+  }
+
+  .sessions-status-chip.idle:hover,
+  .sessions-status-chip.idle.active {
+    border-color: ${unsafeCSS(colors.textSecondary)};
+    background: ${unsafeCSS(colors.textSecondary)}30;
+    color: #fff;
   }
 
   .attention-dot {
@@ -174,8 +196,17 @@ export const splitViewWorkerStyles = css`
     background: ${unsafeCSS(colors.statusWarn)};
   }
 
-  .attention-dot.working {
+  .attention-dot.working,
+  .attention-dot.running {
     background: ${unsafeCSS(colors.statusOk)};
+  }
+
+  .attention-dot.active-state {
+    background: ${unsafeCSS(colors.accentHover)};
+  }
+
+  .attention-dot.idle {
+    background: ${unsafeCSS(colors.textSecondary)};
   }
 
   .sessions-alert-strip {

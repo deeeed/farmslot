@@ -38,6 +38,7 @@ export interface BackgroundHostStatus {
   restarts: number;
   lastExit?: { code: number | null; signal: string | null; at: string };
   rssBytes?: number;
+  /** Operations whose latest failure no later request has recovered from. */
   failures: Partial<Record<BackgroundOperation, BackgroundOperationFailure>>;
   exec: Partial<Record<BackgroundOperation, ExecTally>>;
 }
@@ -161,6 +162,8 @@ export class ForkedBackgroundHost implements BackgroundHost {
   private lastExit?: BackgroundHostStatus['lastExit'];
   private rssBytes?: number;
   private readonly failures: BackgroundHostStatus['failures'] = {};
+  /** The first request id issued after each operation's last failure. */
+  private readonly recoveryIds = new Map<BackgroundOperation, number>();
   private readonly exec: BackgroundHostStatus['exec'] = {};
 
   constructor(private readonly options: BackgroundHostOptions = {}) {}
@@ -344,8 +347,10 @@ export class ForkedBackgroundHost implements BackgroundHost {
     if (!this.pending.has(message.id)) return; // the caller's deadline already passed
     this.missedDeadlines = 0;
     this.lastMissDispatchSeq = 0;
-    if (message.ok) this.settle(message.id, undefined, message.value);
-    else {
+    if (message.ok) {
+      this.recordSuccess(message.operation, message.id);
+      this.settle(message.id, undefined, message.value);
+    } else {
       this.recordFailure(message.operation, message.error.message);
       this.settle(
         message.id,
@@ -421,6 +426,14 @@ export class ForkedBackgroundHost implements BackgroundHost {
       message,
       at: new Date().toISOString(),
     };
+    this.recoveryIds.set(operation, this.nextId);
+  }
+
+  /** A request issued after the failure succeeded, so it is over. An older one proves nothing. */
+  private recordSuccess(operation: BackgroundOperation, id: number): void {
+    if (id < (this.recoveryIds.get(operation) ?? 0)) return;
+    delete this.failures[operation];
+    this.recoveryIds.delete(operation);
   }
 }
 

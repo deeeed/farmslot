@@ -13,7 +13,11 @@ import {
   type WorkerPaneFilter,
 } from '../split-view-model.js';
 
-import type { SessionAlertItem, SessionsAttentionSummary } from './attention-model.js';
+import type {
+  SessionAlertItem,
+  SessionAttentionFilter,
+  SessionsAttentionSummary,
+} from './attention-model.js';
 import { type CatalogViewData, collectCatalogViewData } from './catalog-view-model.js';
 import {
   openAlertItem,
@@ -92,6 +96,70 @@ function workerFilterLabel(
   return `All tmux ${counts.all}`;
 }
 
+interface StatePill {
+  filter: Exclude<SessionAttentionFilter, 'all' | 'attention'>;
+  /** Chip and dot style. */
+  tone: string;
+  label: string;
+  title: string;
+  count: 'needsInputCount' | 'stalledCount' | 'runningCount' | 'activeCount' | 'idleCount';
+}
+
+const STATE_PILLS: readonly StatePill[] = [
+  {
+    filter: 'needs-input',
+    tone: 'needs-input',
+    label: 'Needs input',
+    title: 'Show sessions waiting for input, approval, or decision',
+    count: 'needsInputCount',
+  },
+  {
+    filter: 'stalled',
+    tone: 'stalled',
+    label: 'Stalled',
+    title: 'Show stalled or stale sessions',
+    count: 'stalledCount',
+  },
+  {
+    filter: 'working',
+    tone: 'running',
+    label: 'Running',
+    title: 'Show sessions working right now',
+    count: 'runningCount',
+  },
+  {
+    filter: 'active',
+    tone: 'active-state',
+    label: 'Active',
+    title: 'Show every session that is running, stalled, or needs input',
+    count: 'activeCount',
+  },
+  {
+    filter: 'idle',
+    tone: 'idle',
+    label: 'Idle',
+    title: 'Show open sessions with nothing in progress',
+    count: 'idleCount',
+  },
+];
+
+/** A pill at zero hides, unless it is the filter in force: that one must stay to be cleared. */
+function renderStatePill(host: TerminalSplitViewHost, pill: StatePill, count: number) {
+  const pressed = host._attentionFilter === pill.filter;
+  if (count === 0 && !pressed) return nothing;
+  return html`<button
+    type="button"
+    class="sessions-status-chip ${pill.tone} ${pressed ? 'active' : ''}"
+    data-testid=${`sessions-chip-${pill.filter === 'working' ? 'running' : pill.filter}`}
+    aria-pressed=${pressed ? 'true' : 'false'}
+    title=${pill.title}
+    @click=${() => toggleAttentionFilter(host, pill.filter)}
+  >
+    <span class="attention-dot ${pill.tone}" aria-hidden="true"></span>
+    ${pill.label} (${count})
+  </button>`;
+}
+
 function renderHealthChips(
   host: TerminalSplitViewHost,
   summary: SessionsAttentionSummary,
@@ -112,46 +180,7 @@ function renderHealthChips(
             Read error
           </button>`
         : nothing}
-      ${summary.needsInputCount > 0
-        ? html`<button
-            type="button"
-            class="sessions-status-chip needs-input ${host._attentionFilter === 'needs-input'
-              ? 'active'
-              : ''}"
-            data-testid="sessions-chip-needs-input"
-            aria-pressed=${host._attentionFilter === 'needs-input' ? 'true' : 'false'}
-            title="Show sessions waiting for input, approval, or decision"
-            @click=${() => toggleAttentionFilter(host, 'needs-input')}
-          >
-            <span class="attention-dot needs-input" aria-hidden="true"></span>
-            Needs input (${summary.needsInputCount})
-          </button>`
-        : nothing}
-      ${summary.stalledCount > 0
-        ? html`<button
-            type="button"
-            class="sessions-status-chip stalled ${host._attentionFilter === 'stalled'
-              ? 'active'
-              : ''}"
-            data-testid="sessions-chip-stalled"
-            aria-pressed=${host._attentionFilter === 'stalled' ? 'true' : 'false'}
-            title="Show stalled or stale sessions"
-            @click=${() => toggleAttentionFilter(host, 'stalled')}
-          >
-            <span class="attention-dot stalled" aria-hidden="true"></span>
-            Stalled (${summary.stalledCount})
-          </button>`
-        : nothing}
-      ${summary.runningCount > 0
-        ? html`<span
-            class="sessions-status-badge running"
-            data-testid="sessions-chip-running"
-            title="Actively running sessions"
-          >
-            <span class="attention-dot working" aria-hidden="true"></span>
-            Running (${summary.runningCount})
-          </span>`
-        : nothing}
+      ${STATE_PILLS.map((pill) => renderStatePill(host, pill, summary[pill.count]))}
     </div>
   `;
 }

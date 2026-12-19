@@ -174,8 +174,10 @@ function collectVisibleTmuxWorkers(
     : watchEntries(host);
   const visibleWatchEntries = attentionActive
     ? baseWatchEntries.filter((entry) => {
-        const linkedRunId = entry.worker?.linkedRunId ?? entry.item.linkedRunId;
-        const linkedSlotId = entry.worker?.linkedSlotId ?? entry.item.linkedSlotId;
+        // A watched pane that is gone has no state to filter by, so it is not an idle session.
+        if (!entry.worker) return false;
+        const linkedRunId = entry.worker.linkedRunId ?? entry.item.linkedRunId;
+        const linkedSlotId = entry.worker.linkedSlotId ?? entry.item.linkedSlotId;
         if (isLinkedToActiveRun(linkedRunId, linkedSlotId, activeRunIds, activeSlotIds)) {
           return false;
         }

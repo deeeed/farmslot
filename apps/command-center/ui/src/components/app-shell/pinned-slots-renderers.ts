@@ -144,7 +144,7 @@ export function renderPinnedSessionCard(
     [
       pin ?? key,
       children.lanes,
-      extras?.lanes.isPinnedLaneListExpanded(key),
+      extras?.lanes.pinnedLaneDisclosure(key),
       ariaCurrent,
       view.displayLabel,
       view.summary,

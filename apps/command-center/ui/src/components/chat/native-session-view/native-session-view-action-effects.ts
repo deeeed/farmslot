@@ -10,6 +10,7 @@ import {
 
 import { copyTextToClipboard } from '../../../utils/clipboard.js';
 import { safeLsGet, safeLsSet } from '../../../utils/storage.js';
+import { discardDraftAttachments, draftAttachmentsKey } from '../native-draft-attachments-store.js';
 import { buildCompactSlashPrompt } from '../native-slash-commands.js';
 
 import { sendInteractiveReply } from './native-session-view-card-attachment-effects.js';
@@ -120,6 +121,7 @@ export async function runSessionAction(
 ): Promise<void> {
   if (!host.session || host.busy || !host.connected || !host.inputAllowed) return;
   const revision = host.revision;
+  const closing = method === Methods.NATIVE_SESSION_CLOSE ? draftAttachmentsKey(host, false) : '';
   host.busy = true;
   host.error = '';
   try {
@@ -129,6 +131,7 @@ export async function runSessionAction(
       ...params,
       ...(host.worker ? { worker: host.workerControl } : {}),
     });
+    if (closing) discardDraftAttachments(closing);
   } catch (error) {
     if (revision === host.revision) host.error = (error as Error).message;
   } finally {

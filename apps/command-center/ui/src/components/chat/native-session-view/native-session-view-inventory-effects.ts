@@ -12,13 +12,17 @@ import { safeLsGet, safeLsRemove, safeLsSet } from '../../../utils/storage.js';
 import { buildHash, hashParams, navigateHash, parseHashRoute } from '../../../utils/url-state.js';
 import { browserViewState } from '../../../utils/view-state.js';
 import { draftWithContext, takeNativeChatContext } from '../native-chat-context.js';
+import {
+  draftAttachmentsKey,
+  putDraftAttachments,
+  readDraftAttachments,
+  releaseDraftAttachments,
+  restoreDraftAttachments,
+} from '../native-draft-attachments-store.js';
 import { observeNativeResource } from '../native-session-observation.js';
 import { nativeWorkerAttemptKey } from '../native-worker-target.js';
 
-import {
-  revokeDraftPreviews,
-  revokeSentPreviews,
-} from './native-session-view-card-attachment-effects.js';
+import { revokeSentPreviews } from './native-session-view-card-attachment-effects.js';
 import { chooseLaunch } from './native-session-view-launch-effects.js';
 import {
   parseStoredLocalCommand,
@@ -122,6 +126,13 @@ export async function connectSessionState(host: NativeSessionViewState): Promise
 
 function recoverFixedTargetFirstPrompt(host: NativeSessionViewState): void {
   if (!host.fixedTarget || host.compact || !host.selectedId || host.localCommand) return;
+  const launchKey = draftAttachmentsKey(host, true);
+  const attached = readDraftAttachments(launchKey);
+  if (attached.length) {
+    putDraftAttachments(draftAttachmentsKey(host, false), attached);
+    releaseDraftAttachments(launchKey, attached);
+    restoreDraftAttachments(host);
+  }
   const pending = safeLsGet(host.key('new-prompt'));
   if (!pending) return;
   const previous = host.draft;
@@ -139,6 +150,7 @@ function recoverFixedTargetFirstPrompt(host: NativeSessionViewState): void {
 }
 
 export function loadLocalSessionState(host: NativeSessionViewState): void {
+  restoreDraftAttachments(host);
   host.draft =
     safeLsGet(host.sessionKey(`draft:${host.selectedId}`)) ??
     (host.fixedTarget
@@ -410,9 +422,7 @@ export function selectSession(
   host.caughtUp = false;
   host.error = '';
   host.pollError = '';
-  revokeDraftPreviews(host, host.draftAttachments);
   revokeSentPreviews(host);
-  host.draftAttachments = [];
   host.dragOver = false;
   host.readUnavailableSince = undefined;
   if (host.fixedTarget && host.creatingAttempt && id) {
