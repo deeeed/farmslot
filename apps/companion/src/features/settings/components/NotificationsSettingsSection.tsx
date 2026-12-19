@@ -41,11 +41,44 @@ function formatSnoozeUntil(untilMs: number): string {
   return new Date(untilMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+function WatchlistOnlyRow({ enabled }: { enabled: boolean }) {
+  const watchlistOnly = useAttentionPrefsStore((s) => s.watchlistOnly);
+  const setWatchlistOnly = useAttentionPrefsStore((s) => s.setWatchlistOnly);
+  return (
+    <SettingsSpotlightAnchor
+      anchor="notifications.watchlistOnly"
+      testID="companion-notif-row-watchlistOnly"
+      style={[styles.row, styles.rowBorder, !enabled && styles.rowDisabled]}
+    >
+      <View style={[styles.iconBadge, { backgroundColor: colors.accent + '1A' }]}>
+        <Ionicons name="eye-outline" size={16} color={colors.accent} />
+      </View>
+      <View style={styles.copy}>
+        <Text style={styles.rowTitle}>Watchlist only</Text>
+        <Text style={styles.rowSubtitle} numberOfLines={2}>
+          Only alert for watched runs & sessions. Decisions and Co-Pilot replies still alert.
+        </Text>
+      </View>
+      <Switch
+        testID="companion-notif-watchlistOnly"
+        accessibilityLabel="Watchlist only"
+        value={watchlistOnly}
+        disabled={!enabled}
+        trackColor={{ false: colors.bgInput, true: colors.accent + '99' }}
+        thumbColor={watchlistOnly ? colors.accent : colors.textSecondary}
+        onValueChange={(next) => {
+          triggerSelectionHaptic();
+          setWatchlistOnly(next);
+        }}
+      />
+    </SettingsSpotlightAnchor>
+  );
+}
+
 export function NotificationsSettingsSection() {
   const enabled = useAttentionPrefsStore((s) => s.enabled);
   const sound = useAttentionPrefsStore((s) => s.sound);
   const haptics = useAttentionPrefsStore((s) => s.haptics);
-  const watchlistOnly = useAttentionPrefsStore((s) => s.watchlistOnly);
   const snoozedUntilMs = useAttentionPrefsStore((s) => s.snoozedUntilMs);
   const categories = useAttentionPrefsStore((s) => s.categories);
   const storageError = useAttentionPrefsStore((s) => s.storageError);
@@ -53,7 +86,6 @@ export function NotificationsSettingsSection() {
   const setEnabled = useAttentionPrefsStore((s) => s.setEnabled);
   const setSound = useAttentionPrefsStore((s) => s.setSound);
   const setHaptics = useAttentionPrefsStore((s) => s.setHaptics);
-  const setWatchlistOnly = useAttentionPrefsStore((s) => s.setWatchlistOnly);
   const setCategory = useAttentionPrefsStore((s) => s.setCategory);
   const snooze = useAttentionPrefsStore((s) => s.snooze);
   const clearSnooze = useAttentionPrefsStore((s) => s.clearSnooze);
@@ -145,34 +177,7 @@ export function NotificationsSettingsSection() {
         </View>
       </SettingsSpotlightAnchor>
 
-      {/* Watchlist-only focus toggle */}
-      <SettingsSpotlightAnchor
-        anchor="notifications.watchlistOnly"
-        testID="companion-notif-row-watchlistOnly"
-        style={[styles.row, styles.rowBorder, !enabled && styles.rowDisabled]}
-      >
-        <View style={[styles.iconBadge, { backgroundColor: colors.accent + '1A' }]}>
-          <Ionicons name="eye-outline" size={16} color={colors.accent} />
-        </View>
-        <View style={styles.copy}>
-          <Text style={styles.rowTitle}>Watchlist only</Text>
-          <Text style={styles.rowSubtitle} numberOfLines={2}>
-            Only alert for watched runs & sessions. Decisions and Co-Pilot replies still alert.
-          </Text>
-        </View>
-        <Switch
-          testID="companion-notif-watchlistOnly"
-          accessibilityLabel="Watchlist only"
-          value={watchlistOnly}
-          disabled={!enabled}
-          trackColor={{ false: colors.bgInput, true: colors.accent + '99' }}
-          thumbColor={watchlistOnly ? colors.accent : colors.textSecondary}
-          onValueChange={(next) => {
-            triggerSelectionHaptic();
-            setWatchlistOnly(next);
-          }}
-        />
-      </SettingsSpotlightAnchor>
+      <WatchlistOnlyRow enabled={enabled} />
 
       {/* Snooze pills */}
       <View style={[styles.block, styles.rowBorder]} testID="companion-notif-snooze">
