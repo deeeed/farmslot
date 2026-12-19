@@ -62,7 +62,7 @@ function makeSession(overrides: Partial<NativeSessionInfo> = {}): NativeSessionI
   };
 }
 
-test('Queue Header Bar and Steer all (N) render only when queued.length >= 2', () => {
+test('compact queue header shows Queued (N); Steer all (N) renders only when queued.length >= 2', () => {
   const session = makeSession();
   const single = resolveNativeQueuedFollowUps({
     session,
@@ -89,8 +89,11 @@ test('Queue Header Bar and Steer all (N) render only when queued.length >= 2', (
       onSteerAll: () => {},
     }),
   );
-  assert.doesNotMatch(singleMarkup, /data-testid="native-queued-header"/);
+  assert.match(singleMarkup, /data-testid="native-queued-header"/);
+  assert.match(singleMarkup, /Queued \(1\)/);
   assert.doesNotMatch(singleMarkup, /data-testid="native-queued-steer-all"/);
+  assert.doesNotMatch(singleMarkup, /class="queued-badge"/);
+  assert.doesNotMatch(singleMarkup, /Queued for the next turn/);
   assert.match(singleMarkup, /data-testid="native-queued-edit"/);
   assert.match(singleMarkup, /data-testid="native-queued-cancel"/);
 
@@ -131,7 +134,7 @@ test('Queue Header Bar and Steer all (N) render only when queued.length >= 2', (
     }),
   );
   assert.match(pairMarkup, /data-testid="native-queued-header"/);
-  assert.match(pairMarkup, /2 queued follow-ups/);
+  assert.match(pairMarkup, /Queued \(2\)/);
   assert.match(pairMarkup, /data-testid="native-queued-steer-all"/);
   assert.match(pairMarkup, /Steer all \(2\)/);
   assert.match(pairMarkup, /Interrupt current turn and send all queued messages together/);

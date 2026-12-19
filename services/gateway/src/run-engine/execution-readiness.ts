@@ -89,7 +89,7 @@ check_commit() {
   commit=$(git rev-parse --verify --quiet "$2^{commit}") || { printf 'unresolved\t%s\n' "$1"; return 0; }
   case " $checked " in *" $commit "*) return 0;; esac
   checked="$checked $commit"
-  pin_dir=$(mktemp -d "$(dirname "$PWD")/.farmslot-readiness.XXXXXX" 2>/dev/null || mktemp -d) && copy_pins "$commit" || { printf 'unreadable\t%s\t%s\n' "$1" "$commit"; return 0; }
+  pin_dir=$(mktemp -d "$(dirname "$PWD")/.slot-readiness.XXXXXX" 2>/dev/null || mktemp -d) && copy_pins "$commit" || { printf 'unreadable\t%s\t%s\n' "$1" "$commit"; return 0; }
   if [ -n "$pack_pins" ] && [ ! -f "$pin_dir/.tool-versions" ]; then printf '%s\n' "$pack_pins" > "$pin_dir/.tool-versions"; fi
   if [ -f "$pin_dir/package.json" ] || [ -f "$pin_dir/.nvmrc" ] || [ -f "$pin_dir/.node-version" ] || grep -q '^nodejs' "$pin_dir/.tool-versions" 2>/dev/null; then
     printf 'toolchain\t%s\t%s\t%s\n' "$1" "$commit" "$(cd "$pin_dir" && probe_toolchain)"

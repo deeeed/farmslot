@@ -214,6 +214,7 @@ for (const [name, actual, expected] of [
       refreshSlots: Methods.FLEET_REFRESH_SLOTS,
       refreshSlotsCancel: Methods.FLEET_REFRESH_SLOTS_CANCEL,
       prSummary: Methods.FLEET_PR_SUMMARY,
+      worktreesPrune: Methods.FLEET_WORKTREES_PRUNE,
     },
   ],
   [

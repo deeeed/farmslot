@@ -1,0 +1,2 @@
+- Installing a build on a shared device no longer delays other devices' leases during the cleanup before it or the checks after it. That work now holds a lock on its own device only.
+- Work on the same device waits until such an install has ended: release, letting go of control, `retryClean`, a reconnect's recovery and its retried cleanups. An acquire by the run that holds the device is refused until then.

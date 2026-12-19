@@ -5,6 +5,8 @@ import type { RecipeRunOptions } from '@farmslot/adapter-sdk';
 export function blindRecipeCdpPort(): string | undefined {
   if (process.env.FARMSLOT_BLIND_TRIAL !== '1') return undefined;
   const value = process.env.FARMSLOT_BLIND_CDP_PORT;
+  // An unsandboxed trial without an allocation uses the slot's browser. Seatbelt denies that port.
+  if (value === undefined && process.env.FARMSLOT_BLIND_SEATBELT !== '1') return undefined;
   if (!value || !/^[0-9]+$/.test(value) || Number(value) < 1 || Number(value) > 65535)
     throw new Error('Blind recipes require the trial-allocated FARMSLOT_BLIND_CDP_PORT');
   return value;

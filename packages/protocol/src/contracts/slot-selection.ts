@@ -7,6 +7,8 @@
 // richer, separate core in services/gateway/src/methods/dispatch/slot-scoring.ts —
 // this module answers the simpler operator question find-slot.sh answered.
 
+import { slotDiskFloorBlocker } from '../fleet/disk-space.js';
+
 import type { FleetStatus, SlotStatus } from './slots.js';
 
 export interface SelectSlotOptions {
@@ -20,7 +22,9 @@ export type SelectSlotFailureCode =
   | 'SLOT_NOT_FOUND'
   | 'SLOT_UNAVAILABLE'
   | 'NO_PROJECT_SLOTS'
-  | 'NO_SLOT_AVAILABLE';
+  | 'NO_SLOT_AVAILABLE'
+  /** Infra: every otherwise free candidate sits on a node under the dispatch disk floor. */
+  | 'DISK_FLOOR';
 
 export type SelectSlotResult =
   | { ok: true; slot: SlotStatus }
@@ -103,6 +107,15 @@ export function selectSlot(fleet: FleetStatus, options: SelectSlotOptions): Sele
         details: [],
       };
     }
+    const diskBlocker = slotDiskFloorBlocker(slot);
+    if (diskBlocker) {
+      return {
+        ok: false,
+        code: 'DISK_FLOOR',
+        reason: `Slot ${options.slotId} is refused (infra): ${diskBlocker}.`,
+        details: [],
+      };
+    }
     const blocker = explicitSlotBlocker(slot);
     if (blocker) {
       return {
@@ -137,6 +150,15 @@ export function selectSlot(fleet: FleetStatus, options: SelectSlotOptions): Sele
       ),
     };
   }
-  const best = [...candidates].sort((a, b) => slotSelectionScore(a) - slotSelectionScore(b))[0];
+  const roomy = candidates.filter((slot) => slotDiskFloorBlocker(slot) === null);
+  if (roomy.length === 0) {
+    return {
+      ok: false,
+      code: 'DISK_FLOOR',
+      reason: `Every free ${options.project} slot is refused (infra): its node is under the dispatch disk floor.`,
+      details: candidates.map((slot) => `${slot.slot}: ${slotDiskFloorBlocker(slot)}`),
+    };
+  }
+  const best = [...roomy].sort((a, b) => slotSelectionScore(a) - slotSelectionScore(b))[0];
   return { ok: true, slot: best };
 }
