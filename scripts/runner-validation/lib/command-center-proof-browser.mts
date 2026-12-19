@@ -163,6 +163,10 @@ export async function watchPageErrors(uiUrl: string) {
         mobile: width < 500,
       }),
     reload: () => send('Page.reload'),
-    close: () => socket.close(),
+    /** Closes the tab with its socket, so a shared browser keeps no dead tab. */
+    close: () => {
+      send('Page.close');
+      socket.close();
+    },
   };
 }

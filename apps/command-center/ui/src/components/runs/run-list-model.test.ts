@@ -1158,11 +1158,11 @@ test('the Active badge and tab count the cards shown, not collapsed failed prepa
   const onlySolo = { ...withSolo, globalFilters: { projects: ['project-b'], machines: [] } };
   assert.deepEqual([badge(onlySolo), activeTabCount(onlySolo)], [1, 1]);
 
-  // Manage mode and a selected superseded run show the collapsed cards, and the tab counts them.
+  // Manage mode lists the collapsed cards and counts them; opening a hidden one moves no count.
   const managed = { ...input, manageMode: true };
   assert.deepEqual([filterRunList(managed).length, activeTabCount(managed)], [6, 6]);
   const selected = { ...input, selectedRunId: 'trial-1-r1' };
-  assert.deepEqual([filterRunList(selected).length, activeTabCount(selected)], [4, 4]);
+  assert.deepEqual([filterRunList(selected).length, activeTabCount(selected)], [4, 3]);
 
   // Search and the failed status still list superseded runs; local filters never move the count.
   const searched = { ...input, searchQuery: 'trial 2' };

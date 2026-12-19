@@ -315,8 +315,8 @@ export function filterRunList(input: FilterRunListInput): readonly RunListRow[] 
 }
 
 /**
- * The `Active (N)` tab count: the cards that tab shows before its local filters. Manage mode and
- * a selected superseded run show collapsed cards, so they count there as well.
+ * The `Active (N)` tab count: the cards that tab shows before its local filters. Manage mode lists
+ * collapsed runs, so it counts them; one revealed by selecting or expanding it stays uncounted.
  */
 export function activeTabCount(input: FilterRunListInput): number {
   return filterRunList({
@@ -329,6 +329,7 @@ export function activeTabCount(input: FilterRunListInput): number {
     tagFilter: '',
     searchQuery: '',
     sortBy: 'newest',
+    selectedRunId: undefined,
   }).length;
 }
 

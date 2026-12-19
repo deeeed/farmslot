@@ -272,8 +272,8 @@ test('a busy slot on a node under the dispatch disk floor blocks the run', async
     const run = await findSlot({ allowedSlots: ['o-1', 'q-1'] });
     assert.equal(runSlotQueueWait(run)?.slots[0]?.slotId, 'o-1');
 
+    // The metrics sample itself wakes the wait, as a node's push does.
     reportFreeDisk(20, 1000);
-    resourceRevisions.advance({ family: 'slot', slotId: 'o-1' });
     await until(() => getRun(run.id)!.status === 'blocked', 'the full node ends the queue');
     assertBlocked(getRun(run.id)!);
   } finally {
