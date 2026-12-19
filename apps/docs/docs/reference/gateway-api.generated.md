@@ -176,6 +176,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `fleet.refreshSlots`                    | fleet            | bounded-write | —                                  | —                                  | Fleet RefreshSlots gateway method.                    |
 | `fleet.refreshSlots.cancel`             | fleet            | bounded-write | —                                  | —                                  | Fleet RefreshSlots Cancel gateway method.             |
 | `fleet.status`                          | fleet            | read-only     | —                                  | —                                  | Fleet Status gateway method.                          |
+| `fleet.worktrees.prune`                 | fleet            | bounded-write | —                                  | —                                  | Fleet Worktrees Prune gateway method.                 |
 | `fs.delete`                             | fs               | high-impact   | —                                  | —                                  | Fs Delete gateway method.                             |
 | `fs.hash`                               | fs               | bounded-write | —                                  | —                                  | Fs Hash gateway method.                               |
 | `fs.list`                               | fs               | read-only     | —                                  | —                                  | Fs List gateway method.                               |

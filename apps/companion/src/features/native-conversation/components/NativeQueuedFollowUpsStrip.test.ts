@@ -146,6 +146,11 @@ test('NativeQueuedFollowUpsStrip renders remote queued preview, Other client chi
   );
   // Collapsed by default: full second line is not rendered until expanded.
   assert.doesNotMatch(markup, /Second line details/);
+  // One compact header count; no per-row QUEUED pill or default delivery subtitle.
+  assert.match(markup, /Queued \(3\)/);
+  assert.doesNotMatch(markup, />QUEUED</);
+  assert.doesNotMatch(markup, /Queued for the next turn/);
+  assert.doesNotMatch(markup, /companion-native-queued-status/);
 
   // Steer button targets the first queued remote command cleanly.
   pressHandlers.get('companion-native-queued-strip-steer')?.();
@@ -231,7 +236,7 @@ test('NativeQueuedFollowUpsStrip renders Steer all (N) for >= 2 items, inline ed
   ];
   const steeredAll: string[][] = [];
 
-  // Single item hides Steer all header; >= 2 shows Steer all (2) and triggers callback with FIFO items.
+  // Single item keeps the count header without Steer all; >= 2 shows Steer all (2) with FIFO items.
   const singleMarkup = renderToStaticMarkup(
     React.createElement(NativeQueuedFollowUpsStrip, {
       items: items.slice(0, 1),
@@ -241,7 +246,7 @@ test('NativeQueuedFollowUpsStrip renders Steer all (N) for >= 2 items, inline ed
       onSteerAll: (entries) => steeredAll.push(entries.map((e) => e.commandId)),
     }),
   );
-  assert.doesNotMatch(singleMarkup, /companion-native-queued-header/);
+  assert.match(singleMarkup, /Queued \(1\)/);
   assert.doesNotMatch(singleMarkup, /companion-native-queued-steer-all/);
   assert.match(singleMarkup, /companion-native-queued-strip-edit/);
 
@@ -255,12 +260,27 @@ test('NativeQueuedFollowUpsStrip renders Steer all (N) for >= 2 items, inline ed
     }),
   );
   assert.match(multiMarkup, /companion-native-queued-header/);
-  assert.match(multiMarkup, /2 queued follow-ups/);
+  assert.match(multiMarkup, /Queued \(2\)/);
   assert.match(multiMarkup, /companion-native-queued-steer-all/);
   assert.match(multiMarkup, /Steer all \(2\)/);
 
   pressHandlers.get('companion-native-queued-steer-all')?.();
   assert.deepEqual(steeredAll, [['q-1', 'q-2']]);
+
+  // A steering row shows its non-default delivery status.
+  const steeringMarkup = renderToStaticMarkup(
+    React.createElement(QueuedFollowUpRow, {
+      item: makeItem({ deliveryLabel: 'Interrupting turn to send next' }),
+      expanded: false,
+      disabled: false,
+      onToggle: () => {},
+      onCancel: () => {},
+    }),
+  );
+  assert.match(
+    steeringMarkup,
+    /data-testid="companion-native-queued-status"[^>]*>Interrupting turn to send next/,
+  );
 
   // Inline editor renders TextInput, Save, Cancel, and inline conflict error.
   let saved = 0;

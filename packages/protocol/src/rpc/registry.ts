@@ -52,6 +52,7 @@ export const Methods = {
   FLEET_REFRESH_SLOTS: 'fleet.refreshSlots',
   FLEET_REFRESH_SLOTS_CANCEL: 'fleet.refreshSlots.cancel',
   FLEET_PR_SUMMARY: 'fleet.prSummary',
+  FLEET_WORKTREES_PRUNE: 'fleet.worktrees.prune',
   DISPATCH_PREVIEW: 'dispatch.preview',
   DISPATCH_PRESSURE_ADMISSION_GET: 'dispatch.pressureAdmission.get',
   DISPATCH_PRESSURE_ADMISSION_SET_ENABLED: 'dispatch.pressureAdmission.setEnabled',
@@ -297,7 +298,6 @@ export const Methods = {
   // Workspace — Metro logs
   WORKSPACE_METRO_SUBSCRIBE: 'workspace.metro.subscribe',
   WORKSPACE_METRO_UNSUBSCRIBE: 'workspace.metro.unsubscribe',
-
   // Stream (browser feed) and screen (node-mediated capture)
   STREAM_SUBSCRIBE: 'stream.subscribe',
   STREAM_UNSUBSCRIBE: 'stream.unsubscribe',

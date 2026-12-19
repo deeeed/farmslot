@@ -17,7 +17,43 @@ export const FleetMethods = {
   refreshSlots: Methods.FLEET_REFRESH_SLOTS,
   refreshSlotsCancel: Methods.FLEET_REFRESH_SLOTS_CANCEL,
   prSummary: Methods.FLEET_PR_SUMMARY,
+  worktreesPrune: Methods.FLEET_WORKTREES_PRUNE,
 } as const;
+
+/**
+ * `fleet.worktrees.prune`: operator-triggered removal of dead linked worktrees on the gateway
+ * host. A dry run (the default) only lists what would go. A worktree is removed only when its
+ * branch's pull request is merged or closed and nothing protects it: no open pull request for
+ * the branch, not the primary checkout, not locked, not a farm slot, no process (tmux pane,
+ * session, shell) working inside it, and no tracked or untracked changes.
+ */
+export interface FleetWorktreesPruneParams {
+  /** Any checkout of the repository; defaults to the gateway's own checkout. */
+  repo?: string;
+  /** Remove the candidates. Without it the call is a dry run. */
+  apply?: boolean;
+}
+
+export interface FleetWorktreePruneEntry {
+  path: string;
+  branch?: string;
+  /** Why it is kept, or which pull request made it removable. */
+  reason: string;
+}
+
+export interface FleetWorktreesPruneResult {
+  machine: string;
+  /** Primary checkout of the repository the worktrees belong to. */
+  repo: string;
+  apply: boolean;
+  /** Removable worktrees (dry run) or the ones removed (apply). */
+  removed: FleetWorktreePruneEntry[];
+  kept: FleetWorktreePruneEntry[];
+  /** Removal attempts git refused; the worktree is still there. */
+  failed: FleetWorktreePruneEntry[];
+  diskFreeBeforeBytes?: number;
+  diskFreeAfterBytes?: number;
+}
 
 export interface FleetStatusParams {
   forceRefresh?: boolean;
