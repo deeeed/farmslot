@@ -1254,3 +1254,26 @@ test('runStatusTooltip explains reconciling while preserving other status titles
     'Waiting for posting decision',
   );
 });
+
+test('run progress: a run queued for a busy slot names the slot and never goes stale', () => {
+  const queued = summarize(
+    run('queued', {
+      status: 'slot-finding',
+      steps: [{ name: 'find-slot', status: 'running', startedAt: '2026-05-14T00:10:00.000Z' }],
+      decisions: [
+        {
+          id: 'd1',
+          type: 'engine_no_suitable_slot',
+          title: 'Waiting',
+          description: '',
+          createdAt: '2026-05-14T00:10:00.000Z',
+          actions: [{ id: 'pick', label: 'Use selected slot', style: 'primary' }],
+          payload: { kind: 'slot_picker', queue: { slots: [{ slotId: 'q-1' }], total: 1 } },
+        },
+      ],
+    } as unknown as Partial<Run>),
+    Date.parse('2026-05-14T05:00:00.000Z'),
+  );
+  assert.equal(queued.kind, 'step');
+  assert.equal(queued.text, 'Queued: waiting for q-1');
+});

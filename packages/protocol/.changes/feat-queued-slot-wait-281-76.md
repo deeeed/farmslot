@@ -1,0 +1,1 @@
+- Add `SlotPickerPayload.queue` and shared `runSlotQueueWait` / `decisionNeedsOperator` helpers, so a run waiting for a busy slot displays as `Queued` instead of `blocked`.

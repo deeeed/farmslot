@@ -12,7 +12,7 @@ import {
   resolveEngineDecision,
   setEngineDecisionRuntime,
 } from './engine-decisions.js';
-import { waitForSlotPickerChange } from './find-slot-step.js';
+import { waitForSlotPickerChange } from './slot-picker-wait.js';
 
 async function until(check: () => boolean) {
   const deadline = Date.now() + 3000;

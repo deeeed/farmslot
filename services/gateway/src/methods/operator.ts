@@ -7,6 +7,7 @@ import path from 'node:path';
 import {
   type ChatNextStep,
   type ChatSuggestedAction,
+  decisionNeedsOperator,
   type FailureCategory,
   isCompletionPrerequisiteFailure,
   isTerminalRunStatus,
@@ -97,7 +98,7 @@ export async function operatorSnapshot(): Promise<OperatorSnapshotResult> {
       step: run.steps.find((step) => step.status === 'running')?.name,
       slotId: run.slotId,
       ticketOrPr: run.ticketOrPr,
-      pendingDecisions: operatorRunView(run).decisions.filter((d) => !d.resolvedAt).length,
+      pendingDecisions: operatorRunView(run).decisions.filter(decisionNeedsOperator).length,
     })),
     queue: queueItems.map((item) => ({
       id: item.id,
@@ -589,7 +590,7 @@ function recoveryDescriptors(
     });
   }
 
-  if (run.status === 'blocked' || run.decisions.some((decision) => !decision.resolvedAt)) {
+  if (run.status === 'blocked' || run.decisions.some(decisionNeedsOperator)) {
     descriptors.push({
       id: 'resolve-existing-decision',
       label: 'Use existing decision path',

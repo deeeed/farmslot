@@ -103,7 +103,7 @@ import {
   resetSlotRepoToIdle,
   slotIdleResetStepDetail,
 } from '../prepare/slot-tracking.js';
-import { type GatewayResourceRevisions, resourceRevisions } from '../resources/revisions.js';
+import { resourceRevisions } from '../resources/revisions.js';
 import {
   isCancelledSlotHolder,
   reclaimCancelledSlot,
@@ -152,7 +152,6 @@ import { appBindingMismatch, boundApp, type ProjectAppDefaults } from './app-bin
 import { canReplayBranchAffinityDecision, findLatestResolvedDecision } from './decision-replay.js';
 import { assertNativeRunForSlot, runExplicitRunnerModel } from './dispatch-policy.js';
 import { whileDrainAdmits } from './drain-admission.js';
-import { hasEngineDecisionWaiter, resolveEngineDecision } from './engine-decisions.js';
 import { BlockedRunError } from './errors.js';
 import { recordHostLoadSelection } from './find-slot-host-load.js';
 import {
@@ -167,6 +166,15 @@ import { canReconcileReviewQaRun, reviewQaMigrationPatch } from './review-qa-mig
 import { runSupersededSince } from './run-generation.js';
 import { slotCapabilityBlocker, slotCapabilityCatalogs } from './slot-capability-requirements.js';
 import { describeSlotClaimBlocker, type SlotHistoryRun } from './slot-claim-blocker.js';
+import {
+  findSlotQueueWait,
+  noFreeSlotsDescription,
+  slotAvailabilityFacts,
+  slotHolderActivityChange,
+  slotOnceFree,
+  supersedeAbandonedSlotPickers,
+  waitForSlotPickerChange,
+} from './slot-picker-wait.js';
 
 interface StepIO {
   inputs?: Record<string, unknown>;
@@ -1261,6 +1269,12 @@ function claimConflictPinned(
     : automaticLoadPinned;
 }
 
+function withRequestedSlot(run: Run): Run {
+  return run.requestedSlotId === undefined
+    ? updateRun(run.id, { requestedSlotId: requestedRunSlotId(run) })
+    : run;
+}
+
 /**
  * `generation` is the engine attempt running this step: a cancel, pause or
  * replay that moves the run off it owns the run, and no claim may land for it.
@@ -1271,8 +1285,7 @@ export async function executeFindSlotStep(
   generation: number,
   context: FindSlotStepContext,
 ): Promise<StepIO> {
-  if (run.requestedSlotId === undefined)
-    run = updateRun(runId, { requestedSlotId: requestedRunSlotId(run) });
+  run = withRequestedSlot(supersedeAbandonedSlotPickers(run));
   // An operator's pick stays the pick after Continue, whichever attempt resumes the step.
   const pick = run.slotId ? undefined : continuedOperatorPick(run);
   if (pick) run = updateRun(runId, { slotId: pick, requestedSlotId: pick });
@@ -1414,99 +1427,6 @@ function readSlotPickerPolicies(): Promise<Record<string, SlotScoringProjectConf
     .finally(() => {
       pickerPoliciesRead = undefined;
     }));
-}
-
-/** Keep one decision asleep until its project's observed availability actually changes. */
-export async function waitForSlotPickerChange(
-  runId: string,
-  generation: number,
-  slotIds: ReadonlySet<string>,
-  initialAvailability: string,
-  readAvailability: (reloadSelectionPolicy: boolean) => Promise<string>,
-  decide: (onWaiting: (decisionId: string) => void) => Promise<string>,
-  revisions: GatewayResourceRevisions = resourceRevisions,
-): Promise<string> {
-  if (runSupersededSince(getRun(runId), generation)) return 'abort';
-  let active = true;
-  let refreshing = false;
-  let dirty = false;
-  let configurationDirty = false;
-  let ownedDecisionId: string | undefined;
-  let rejectRefresh!: (error: unknown) => void;
-  const failure = new Promise<never>((_resolve, reject) => {
-    rejectRefresh = reject;
-  });
-  const stop = () => {
-    if (ownedDecisionId) resolveEngineDecision(ownedDecisionId, 'abort');
-  };
-  const refresh = async () => {
-    if (refreshing || !active || !ownedDecisionId) return;
-    refreshing = true;
-    try {
-      do {
-        dirty = false;
-        const reloadSelectionPolicy = configurationDirty;
-        configurationDirty = false;
-        if (runSupersededSince(getRun(runId), generation)) {
-          stop();
-          return;
-        }
-        if (!hasEngineDecisionWaiter(ownedDecisionId)) return;
-        const availability = await readAvailability(reloadSelectionPolicy);
-        if (!active) return;
-        if (runSupersededSince(getRun(runId), generation)) {
-          stop();
-          return;
-        }
-        if (availability !== initialAvailability) {
-          resolveEngineDecision(ownedDecisionId, 'retry');
-          return;
-        }
-      } while (dirty && active);
-    } catch (error) {
-      rejectRefresh(error);
-    } finally {
-      refreshing = false;
-    }
-  };
-  const unsubscribe = revisions.subscribe(({ changes }) => {
-    if (!active) return;
-    const current = getRun(runId);
-    if (changes.some(({ key }) => key.family === 'run' && key.runId === runId)) {
-      if (runSupersededSince(current, generation)) stop();
-      // Run progress does not change fleet availability; only cancellation owns this wake.
-      return;
-    }
-    if (
-      !changes.some(
-        ({ key }) =>
-          (key.family === 'slot' && slotIds.has(key.slotId)) ||
-          (key.family === 'slots' && key.project === current?.project) ||
-          (key.family === 'configuration' && (!key.project || key.project === current?.project)),
-      )
-    )
-      return;
-    // Farm configuration keys include pool membership; compare observed eligibility facts
-    // before retrying, so another project's templates/learnings do not rerun selection.
-    configurationDirty ||= changes.some(
-      ({ key }) =>
-        key.family === 'configuration' && (!key.project || key.project === current?.project),
-    );
-    dirty = true;
-    void refresh();
-  });
-  try {
-    const result = decide((decisionId) => {
-      ownedDecisionId = decisionId;
-      dirty = true;
-      void refresh();
-    });
-    return await Promise.race([result, failure]);
-  } finally {
-    active = false;
-    unsubscribe();
-    stop();
-  }
 }
 
 async function findSlotAttempt(
@@ -1944,15 +1864,8 @@ async function findSlotAttempt(
   if (!run.slotId && eligibleFreeSlots.length === 0) {
     for (const slot of projectSlots) {
       if (!isCancelledSlotHolder(slot.currentRunId, runId)) continue;
-      const available = {
-        ...slot,
-        lifecycle: 'ready' as const,
-        phase: null,
-        currentRunId: null,
-        agent: 'idle' as const,
-        // Cleanup may restore the repo. Its current verdict is checked after reclaim.
-        repoBlocker: undefined,
-      };
+      // Cleanup may restore the repo. Its current verdict is checked after reclaim.
+      const available = { ...slotOnceFree(slot), repoBlocker: undefined };
       const selected = optionsFor(available);
       if (!selected || validateSlotForDispatch(available, fleet.slots, selected)) continue;
       if (await reclaimCancelledSlotForSelection(slot.slot, runId)) {
@@ -2400,13 +2313,31 @@ async function findSlotAttempt(
       machine: s.machine,
     }));
 
+    // Queued while a busy slot this run may use frees by itself; otherwise an operator acts.
+    const queueIn = (snapshot: FleetStatus) =>
+      reason === 'no_free_slots'
+        ? findSlotQueueWait(
+            snapshot.slots.filter(
+              (slot) => slot.project === run.project && (!allowSet || allowSet.has(slot.slot)),
+            ),
+            runId,
+            (freed) => {
+              const selected = optionsFor(freed);
+              return (
+                !!selected &&
+                !validateSlotForDispatch(freed, snapshot.slots, {
+                  ...selected,
+                  automaticLoads: undefined,
+                })
+              );
+            },
+          )
+        : undefined;
+    const queue = queueIn(fleet);
+
     const desc =
       reason === 'no_free_slots'
-        ? `No eligible free slots for **${run.project}**.${
-            guardedFreeSlots.length
-              ? ` ${guardedFreeSlots.join(', ')} read${guardedFreeSlots.length === 1 ? 's' : ''} free but ${guardedFreeSlots.length === 1 ? 'is' : 'are'} still preparing or being serviced.`
-              : ''
-          } Selection resumes automatically when an allowed slot is ready.`
+        ? noFreeSlotsDescription(run.project, guardedFreeSlots, queue)
         : reason === 'missing_required_resources'
           ? `No free slots for **${run.project}** have the isolated simulator resources required by **${requiredPrepareProfile}**. Selection resumes automatically when an allowed resource slot is ready.`
           : !skipPrepare
@@ -2422,12 +2353,14 @@ async function findSlotAttempt(
       project: run.project,
       candidates: allProjectSlots,
       reason,
+      ...(queue ? { queue } : {}),
     };
 
     let currentSelectionPolicy = projectConfigs[run.project];
     const availability = (snapshot: FleetStatus) =>
       canonicalResourceJson({
         policy: currentSelectionPolicy,
+        queue: queueIn(snapshot),
         slots: snapshot.slots
           .filter(
             (slot) =>
@@ -2435,39 +2368,7 @@ async function findSlotAttempt(
               (!allowSet || allowSet.has(slot.slot)) &&
               isFreeSlot(slot),
           )
-          .map((slot) => ({
-            slot: slot.slot,
-            // A free slot under a prepare guard is skipped; its guard clearing is a change.
-            preparing: activePrepareSlots.has(slot.slot),
-            machine: slot.machine,
-            enabled: slot.enabled,
-            dispatchable: slot.dispatchable,
-            missingFromPool: slot.missingFromPool,
-            resources: slot.resources,
-            repo: slot.repo,
-            linkedWorktree: slot.linkedWorktree,
-            repoBlocker: slot.repoBlocker,
-            configError: slot.configError,
-            workspaceError: slot.workspaceError,
-            headSha: slot.headSha,
-            phase: slot.phase,
-            currentRunId: slot.currentRunId,
-            cleanupRunId: slot.cleanupRunId,
-            handoffRunId: slot.handoffRunId,
-            branch: slot.branch,
-            health: slot.health,
-            workspace: slot.workspace
-              ? {
-                  headSha: slot.workspace.headSha,
-                  dirtyFingerprint: slot.workspace.dirtyFingerprint,
-                  dirtyCount: slot.workspace.dirtyCount,
-                  publication: slot.workspace.publication,
-                  remoteDefaultSha: slot.workspace.remoteDefaultSha,
-                  epoch: slot.workspace.epoch,
-                  recoveryId: slot.workspace.recoveryId,
-                }
-              : undefined,
-          }))
+          .map(slotAvailabilityFacts)
           .sort((a, b) => a.slot.localeCompare(b.slot)),
       });
     // A resource change retries the existing selector; it never turns an automatic choice
@@ -2499,6 +2400,8 @@ async function findSlotAttempt(
             slotPickerPayload,
             { canReplay: (decision) => decision.resolvedAction === 'pick', onWaiting, generation },
           ),
+        undefined,
+        slotHolderActivityChange(projectSlots),
       ),
     );
     if (actionId === 'retry') return { inputs, slotAvailabilityChanged: true };

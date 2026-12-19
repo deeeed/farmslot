@@ -1,5 +1,7 @@
 // chat/chat-context.ts — Build fleet context for co-pilot system prompt
 
+import { decisionNeedsOperator } from '@farmslot/protocol';
+
 import { listItems } from '../backlog/dispatch-queue.js';
 import { getAllMachineHealth } from '../fleet/node-health.js';
 import { getCachedFleet } from '../fleet/state.js';
@@ -70,7 +72,7 @@ export async function buildFleetContext(options: { fresh?: boolean } = {}): Prom
     lines.push('|---|---|---|---|---|');
     for (const run of active) {
       const step = run.steps.find((s) => s.status === 'running')?.name ?? '-';
-      const hasPending = run.decisions?.some((d) => !d.resolvedAt);
+      const hasPending = run.decisions?.some(decisionNeedsOperator);
       const status = hasPending ? `${run.status} ⏳DECISION` : run.status;
       lines.push(
         `| ${run.id.slice(0, 8)} | ${run.flowType} | ${status} | ${step} | ${run.slotId ?? '-'} |`,

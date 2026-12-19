@@ -1,7 +1,11 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 
-import type { RunDecision } from '@farmslot/protocol';
+import DOMPurify from 'dompurify';
+
+import type { Run, RunDecision } from '@farmslot/protocol';
+
+import { litText } from '../../testing/lit-text.js';
 
 import {
   decisionActionHelp,
@@ -9,7 +13,9 @@ import {
   linkedRunEvidencePin,
   outputReportHref,
   publicationGateWaitingTitle,
+  renderRunGateSection,
   retainedEvidenceGate,
+  type RunDecisionRenderContext,
 } from './run-detail-decision-renderers.js';
 
 test('publication gate title names review issues instead of worker finished', () => {
@@ -260,4 +266,62 @@ test('linkedRunEvidencePin routes output-review decisions cleanly and enforces a
     outputReportHref('run-1', 'artifacts/report.md'),
     '#run/run-1?artifactRun=run-1&artifact=artifacts%2Freport.md',
   );
+});
+
+test('a queued slot wait keeps the picker and its actions without asking for attention', (t) => {
+  // DOMPurify has no sanitize function without a DOM.
+  const original = Reflect.get(DOMPurify, 'sanitize');
+  Reflect.set(DOMPurify, 'sanitize', (html: string) => html);
+  t.after(() => void Reflect.set(DOMPurify, 'sanitize', original));
+  const section = (status: Run['status'], queue?: object) =>
+    litText(
+      renderRunGateSection(
+        {
+          id: 'run-1',
+          status,
+          project: 'proof',
+          steps: [],
+          decisions: [
+            {
+              id: 'd-1',
+              type: 'engine_no_suitable_slot',
+              title: 'Waiting',
+              description: 'Every slot is busy.',
+              createdAt: '2026-12-19T00:00:00Z',
+              actions: [
+                { id: 'pick', label: 'Use selected slot', style: 'primary' },
+                { id: 'abort', label: 'Abort', style: 'danger' },
+              ],
+              payload: {
+                kind: 'slot_picker',
+                project: 'proof',
+                reason: 'no_free_slots',
+                candidates: [
+                  { slotId: 'q-1', branch: 'main', status: 'busy', agent: 'working', machine: 'm' },
+                ],
+                queue,
+              },
+            },
+          ],
+        } as unknown as Run,
+        {
+          allRuns: [],
+          pendingDecisions: [],
+          recipeRuns: [],
+          selectedSlotId: null,
+          pendingConfirm: null,
+          decisionResolveError: null,
+        } as unknown as RunDecisionRenderContext,
+      ),
+    );
+  const queued = section('slot-finding', { slots: [{ slotId: 'q-1' }], total: 1 });
+  assert.match(queued, /Queued — waiting for a busy slot/);
+  assert.match(queued, /queued-gate/);
+  assert.doesNotMatch(queued, /gate-icon|decision-advice-panel/);
+
+  const blocked = section('blocked');
+  assert.match(blocked, /No suitable slot — pick one/);
+  assert.match(blocked, /gate-icon/);
+  assert.doesNotMatch(blocked, /queued-gate/);
+  for (const text of [queued, blocked]) assert.match(text, /Select a slot[\s\S]*Abort Run/);
 });

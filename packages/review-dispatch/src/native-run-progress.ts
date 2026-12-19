@@ -1,7 +1,9 @@
 import {
   formatRunStatusLabel,
   isBlockedAtOpenHumanGate,
+  QUEUED_FOR_SLOT_LABEL,
   type RunListRow,
+  runSlotQueueWait,
   type RunStatus,
   type RunStep,
   type RunStepDisplayStatus,
@@ -216,7 +218,9 @@ export function buildNativeRunProgressModel(
   const completedSteps = steps.filter(
     (step) => step.status === 'done' || step.status === 'skipped',
   ).length;
-  const statusLabel = formatRunStatusLabel(run.status);
+  const statusLabel = runSlotQueueWait(run)
+    ? QUEUED_FOR_SLOT_LABEL
+    : formatRunStatusLabel(run.status);
 
   const activity = resolveEffectiveRunActivity(run);
   const displayStatuses = resolveRunStepDisplayStatuses(run, steps, activity !== null);

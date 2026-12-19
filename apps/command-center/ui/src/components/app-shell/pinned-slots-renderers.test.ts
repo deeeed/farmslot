@@ -47,7 +47,8 @@ const {
   renderPinnedSessionCard,
   renderPinnedSlotShortcut,
 } = await import('./pinned-slots-renderers.js');
-const { resolvePinnedWorkspacesNav } = await import('./pinned-slots-model.js');
+const { resolvePinnedSlotShortcutView, resolvePinnedWorkspacesNav } =
+  await import('./pinned-slots-model.js');
 const { movePinnedNavKey } = await import('./pinned-slots-reorder.js');
 
 const now = '2026-12-02T00:00:00.000Z';
@@ -466,4 +467,40 @@ test('pinned session shows a child-lane badge with attention and expands to its 
     litText(renderPinnedNativeSessionShortcut(host, pin('sess-selected'))),
     /pinned-child-lanes-toggle/,
   );
+});
+
+test('a pinned run waiting for a busy slot reads Queued without an attention cue', () => {
+  const pinned = (status: string, queue?: object) =>
+    resolvePinnedSlotShortcutView(
+      {
+        ...navHost('fleet', null),
+        tmuxWorkers: [],
+        runs: [
+          {
+            id: 'run-1',
+            status,
+            ticketOrPr: 'TASK-1',
+            steps: [],
+            decisions: [
+              {
+                id: 'd-1',
+                type: 'engine_no_suitable_slot',
+                title: 'Waiting',
+                description: '',
+                actions: [],
+                createdAt: now,
+                payload: { kind: 'slot_picker', queue },
+              },
+            ],
+          },
+        ],
+      } as unknown as Parameters<typeof resolvePinnedSlotShortcutView>[0],
+      { runId: 'run-1', createdAt: now, updatedAt: now } as PinnedRunPreference,
+    );
+  const queued = pinned('slot-finding', { slots: [{ slotId: 'q-1' }], total: 1 });
+  assert.equal(queued.workerStatus, 'Queued');
+  assert.equal(queued.needsAttention, false);
+  const blocked = pinned('blocked');
+  assert.equal(blocked.workerStatus, 'blocked · needs attention');
+  assert.equal(blocked.needsAttention, true);
 });

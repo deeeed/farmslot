@@ -470,3 +470,34 @@ test('summarizeSessionsAttention aggregates counts, deduplicates linked runs, an
   assert.equal(matchesAttentionFilter('stalled', 'needs-input'), false);
   assert.equal(matchesAttentionFilter('stalled', 'stalled'), true);
 });
+
+test('a run queued for a busy slot is working, not needing input', () => {
+  const picker = {
+    id: 'd-queued',
+    type: 'engine_no_suitable_slot',
+    title: 'Waiting',
+    description: '',
+    actions: [],
+    createdAt: new Date(BASE_NOW_MS - RUN_STALE_AFTER_MS - 120_000).toISOString(),
+    payload: { kind: 'slot_picker', queue: { slots: [{ slotId: 'q-1' }], total: 1 } },
+  };
+  const queued = classifyRunAttention(
+    makeRun('r-queued', {
+      status: 'slot-finding',
+      decisions: [picker],
+    } as unknown as Partial<RunListRow>),
+    { nowMs: BASE_NOW_MS },
+  );
+  assert.equal(queued.kind, 'working');
+  assert.equal(queued.label, 'Queued');
+  assert.equal(queued.detail, 'Queued: waiting for q-1');
+
+  const blocked = classifyRunAttention(
+    makeRun('r-blocked', {
+      status: 'blocked',
+      decisions: [{ ...picker, payload: { kind: 'slot_picker' } }],
+    } as unknown as Partial<RunListRow>),
+    { nowMs: BASE_NOW_MS },
+  );
+  assert.equal(blocked.kind, 'needs-input');
+});

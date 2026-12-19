@@ -17,7 +17,9 @@ import {
   isArchivableRun,
   isSettledBlockedRun,
   normalizeRunTags,
+  runSlotQueueWait,
   selectRunList,
+  slotQueueWaitLabel,
   TERMINAL_RUN_STATUSES,
 } from '@farmslot/protocol';
 import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
@@ -96,6 +98,11 @@ export function showsRunProgress(run: Pick<Run, 'status'>): boolean {
   return !TERMINAL_STATUSES.has(run.status);
 }
 
+function pendingDecisionText({ title, actions }: ProgressRun['decisions'][number]): string {
+  const action = actions.find((item) => item.style === 'primary') ?? actions[0];
+  return action ? `${title} → ${action.label}` : title;
+}
+
 /** Whether an active run is moving, waiting on the operator, or stale. */
 export function runProgressSummary(
   run: ProgressRun,
@@ -127,15 +134,15 @@ export function runProgressSummary(
     kind,
     text,
   });
+  const queue = runSlotQueueWait(run);
+  // A queued run moves when a slot frees, so it is neither a gate nor stale.
+  if (queue) return summary('step', slotQueueWaitLabel(queue));
   const pending = run.decisions.find((decision) => !decision.resolvedAt);
   // A blocked run's reason heads its detail; the list names what the run waits on.
   const activity = run.status === 'blocked' ? undefined : deriveRunLifecycleView(run).activityLabel;
   if ((run.waitingForOperator || run.status === 'needs-decision') && activity)
     return summary('gate', activity);
-  if (pending) {
-    const action = pending.actions.find((item) => item.style === 'primary') ?? pending.actions[0];
-    return summary('gate', action ? `${pending.title} → ${action.label}` : pending.title);
-  }
+  if (pending) return summary('gate', pendingDecisionText(pending));
   // A finished interactive worker, or a pause, waits on the operator without a decision.
   if (step?.outputs?.awaitingOperator === true)
     return summary('gate', step.detail ?? 'Waiting for operator action');

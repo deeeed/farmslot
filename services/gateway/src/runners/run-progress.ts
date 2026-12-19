@@ -4,12 +4,15 @@ import {
   type AgentRole,
   CONTEXT_TOO_LARGE_ERROR_CODE,
   detectNativeSnapshotContextTooLarge,
+  isPrerequisiteGatePayload,
   isRecord,
   nativeWorkerBindingIsHeld,
   normalizeRunner,
   type Run,
+  type RunDecision,
   type RunGateReadiness,
   type RunStatus,
+  slotQueueWait,
 } from '@farmslot/protocol';
 
 import { resolveAgentTarget, selectAgentContext } from '../agents/contexts.js';
@@ -67,6 +70,26 @@ export function runDecisionWaitingStatus(
   return progress.kind === 'idle' && ['human_gate', 'review_posting', 'no_change'].includes(reason)
     ? 'human-gating'
     : 'blocked';
+}
+
+/**
+ * A run's status while `decision` is open. A queued slot wait ends by itself, so that run stays
+ * in its step; every other decision waits for an operator.
+ */
+export function decisionWaitingStatus(
+  run: Run,
+  decision: RunDecision,
+  progress: RunProgressObservation,
+  reason: string,
+): RunStatus {
+  if (slotQueueWait(decision)) return 'slot-finding';
+  const { payload } = decision;
+  return runDecisionWaitingStatus(
+    run,
+    progress,
+    reason,
+    isPrerequisiteGatePayload(payload) ? payload.gateReadiness : undefined,
+  );
 }
 
 function structured<T>(reading: ObservabilityReading<T> | null): ObservabilityReading<T> | null {

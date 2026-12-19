@@ -1,0 +1,1 @@
+- Show runs that wait for a busy slot as Queued with the slot they wait for, in neutral colors and without an attention badge. The slot picker and abort stay available in run detail.

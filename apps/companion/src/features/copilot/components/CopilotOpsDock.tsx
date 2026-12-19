@@ -136,7 +136,7 @@ export function CopilotOpsDock({
                             run.needsAttention ? styles.badgeTextWarn : styles.badgeTextOk,
                           ]}
                         >
-                          {run.status}
+                          {run.statusLabel}
                         </Text>
                       </View>
                       <Text numberOfLines={1} style={styles.rowMeta}>

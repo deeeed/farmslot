@@ -10,8 +10,11 @@ import type {
 } from '@farmslot/protocol';
 import {
   ACTIVE_RUN_STATUSES,
+  decisionNeedsOperator,
   deriveNativeSessionLiveness,
   hasUnsettledRunExecution,
+  QUEUED_FOR_SLOT_LABEL,
+  runSlotQueueWait,
   tmuxWorkerRefsMatch,
 } from '@farmslot/protocol';
 
@@ -218,7 +221,7 @@ export function classifyRunAttention(
 ): SessionAttentionStatus {
   if (!run) return { kind: 'idle', label: 'Idle' };
 
-  const pendingDecision = (run.decisions ?? []).find((decision) => !decision.resolvedAt);
+  const pendingDecision = (run.decisions ?? []).find(decisionNeedsOperator);
   if (pendingDecision) {
     return {
       kind: 'needs-input',
@@ -282,7 +285,7 @@ export function classifyRunAttention(
   if (ACTIVE_RUN_STATUS_SET.has(run.status)) {
     return {
       kind: 'working',
-      label: run.status,
+      label: runSlotQueueWait(run) ? QUEUED_FOR_SLOT_LABEL : run.status,
       detail: progress?.text || `${run.ticketOrPr} · ${run.status}`,
     };
   }
