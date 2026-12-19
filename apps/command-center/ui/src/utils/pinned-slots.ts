@@ -33,6 +33,22 @@ export type PinnedWorkspacePreference =
   | PinnedSlotPreference
   | PinnedRunPreference
   | PinnedNativeSessionPreference;
+/**
+ * Sidebar placement of the Co-Pilot shortcut. Stored beside workspace pins so its position is part
+ * of the one pin order; no entry means pinned first, the default for existing users.
+ */
+export interface PinnedCopilotPreference {
+  copilot: true;
+  pinned: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+type StoredPin = PinnedWorkspacePreference | PinnedCopilotPreference;
+
+/** Stable sidebar key for the Co-Pilot shortcut in a pin order. */
+export const COPILOT_PIN_KEY = 'copilot';
+
 export type WorkspacePinTarget =
   | { slotId: string }
   | { runId: string }
@@ -78,7 +94,33 @@ export function isCopilotNativePin(
   );
 }
 
-function sameTarget(pin: WorkspacePinTarget, target: WorkspacePinTarget): boolean {
+function isPinnedCopilotPreference(entry: unknown): entry is PinnedCopilotPreference {
+  return (
+    !!entry &&
+    typeof entry === 'object' &&
+    'copilot' in entry &&
+    entry.copilot === true &&
+    'pinned' in entry &&
+    typeof entry.pinned === 'boolean' &&
+    !('slotId' in entry) &&
+    !('runId' in entry) &&
+    !('nativeSessionId' in entry)
+  );
+}
+
+function isWorkspacePin(pin: StoredPin): pin is PinnedWorkspacePreference {
+  return !('copilot' in pin);
+}
+
+/** Unique key of a stored pin, shared by the sidebar's render keys and its drag reorder. */
+export function pinnedWorkspaceKey(pin: StoredPin): string {
+  if ('copilot' in pin) return COPILOT_PIN_KEY;
+  if ('runId' in pin) return `run:${pin.runId}`;
+  if ('slotId' in pin) return `slot:${pin.slotId}`;
+  return `native:${pin.executionNodeId}:${pin.nativeSessionId}:${pin.workspaceScope?.trim() ?? ''}`;
+}
+
+function sameTarget(pin: StoredPin, target: WorkspacePinTarget): boolean {
   if ('slotId' in target) return 'slotId' in pin && pin.slotId === target.slotId;
   if ('runId' in target) return 'runId' in pin && pin.runId === target.runId;
   return (
@@ -99,6 +141,7 @@ function isPinnedSlotPreference(entry: unknown): entry is PinnedSlotPreference {
     !('runId' in entry) &&
     !('nativeSessionId' in entry) &&
     !('executionNodeId' in entry) &&
+    !('copilot' in entry) &&
     (!('label' in entry) || typeof entry.label === 'string')
   );
 }
@@ -113,6 +156,7 @@ function isPinnedRunPreference(entry: unknown): entry is PinnedRunPreference {
     !('slotId' in entry) &&
     !('nativeSessionId' in entry) &&
     !('executionNodeId' in entry) &&
+    !('copilot' in entry) &&
     (!('label' in entry) || typeof entry.label === 'string')
   );
 }
@@ -129,22 +173,25 @@ function isPinnedNativeSessionPreference(entry: unknown): entry is PinnedNativeS
     entry.executionNodeId.trim().length > 0 &&
     !('slotId' in entry) &&
     !('runId' in entry) &&
+    !('copilot' in entry) &&
     (!('workspaceScope' in entry) || typeof entry.workspaceScope === 'string') &&
     (!('label' in entry) || typeof entry.label === 'string')
   );
 }
 
-function readRaw(): PinnedWorkspacePreference[] {
+function readRaw(): StoredPin[] {
   const raw = safeLsGet(KEY);
   if (!raw) return [];
   try {
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
+    const copilot = parsed.find(isPinnedCopilotPreference);
     return parsed.filter(
-      (entry): entry is PinnedWorkspacePreference =>
+      (entry): entry is StoredPin =>
         isPinnedSlotPreference(entry) ||
         isPinnedRunPreference(entry) ||
-        isPinnedNativeSessionPreference(entry),
+        isPinnedNativeSessionPreference(entry) ||
+        entry === copilot,
     );
   } catch {
     // Corrupt local navigation preferences are recoverable: reset them and fall back to no pins.
@@ -153,9 +200,13 @@ function readRaw(): PinnedWorkspacePreference[] {
   }
 }
 
-function writeRaw(pins: PinnedWorkspacePreference[]): void {
+function writeRaw(pins: StoredPin[]): void {
   safeLsSet(KEY, JSON.stringify(pins));
   window.dispatchEvent(new CustomEvent(PINNED_SLOTS_CHANGED, { detail: { pins } }));
+}
+
+function listWorkspacePins(): PinnedWorkspacePreference[] {
+  return readRaw().filter(isWorkspacePin);
 }
 
 export function listPinnedSlots(): PinnedSlotPreference[] {
@@ -172,7 +223,63 @@ export function listPinnedNativeSessions(
 }
 
 export function listPinnedWorkspaces(workspaceScope?: string | null): PinnedWorkspacePreference[] {
-  return readRaw().filter((pin) => matchesPinWorkspaceScope(pin, workspaceScope));
+  return listWorkspacePins().filter((pin) => matchesPinWorkspaceScope(pin, workspaceScope));
+}
+
+function defaultCopilotPin(now: string): PinnedCopilotPreference {
+  return { copilot: true, pinned: true, createdAt: now, updatedAt: now };
+}
+
+/** Stored pins with the default Co-Pilot placement (first) made explicit. */
+function readWithCopilot(now: string): StoredPin[] {
+  const pins = readRaw();
+  return pins.some((pin) => 'copilot' in pin) ? pins : [defaultCopilotPin(now), ...pins];
+}
+
+/**
+ * Where the Co-Pilot shortcut sits among `listPinnedWorkspaces(workspaceScope)`: the count of those
+ * pins stored before it, or null when the operator unpinned it from the sidebar.
+ */
+export function copilotSidebarPinIndex(workspaceScope?: string | null): number | null {
+  const pins = readWithCopilot('');
+  const index = pins.findIndex((pin) => 'copilot' in pin);
+  const entry = pins[index];
+  if (!('copilot' in entry) || !entry.pinned) return null;
+  return pins
+    .slice(0, index)
+    .filter((pin) => isWorkspacePin(pin) && matchesPinWorkspaceScope(pin, workspaceScope)).length;
+}
+
+export function isCopilotSidebarPinned(): boolean {
+  return copilotSidebarPinIndex() !== null;
+}
+
+/** Pins or unpins the Co-Pilot sidebar shortcut; a re-pin returns it to the top. */
+export function setCopilotSidebarPinned(pinned: boolean): void {
+  if (isCopilotSidebarPinned() === pinned) return;
+  const now = new Date().toISOString();
+  const pins = readRaw();
+  const createdAt = pins.find((pin) => 'copilot' in pin)?.createdAt ?? now;
+  const entry: PinnedCopilotPreference = { copilot: true, pinned, createdAt, updatedAt: now };
+  const rest = pins.filter(isWorkspacePin);
+  writeRaw(pinned ? [entry, ...rest] : [...rest, entry]);
+}
+
+/**
+ * Applies a new order to the pins named by `orderedKeys` (the sidebar's visible subset). Each named
+ * pin takes the stored position of the one it replaces, so pins hidden by workspace scope or
+ * filters keep their positions. A key list that no longer matches storage is ignored.
+ */
+export function reorderPinnedWorkspaces(orderedKeys: readonly string[]): void {
+  const pins = orderedKeys.includes(COPILOT_PIN_KEY)
+    ? readWithCopilot(new Date().toISOString())
+    : readRaw();
+  const byKey = new Map(pins.map((pin) => [pinnedWorkspaceKey(pin), pin]));
+  const moving = orderedKeys.flatMap((key) => byKey.get(key) ?? []);
+  if (new Set(moving).size !== orderedKeys.length) return;
+  const movingSet = new Set<StoredPin>(moving);
+  let next = 0;
+  writeRaw(pins.map((pin) => (movingSet.has(pin) ? moving[next++] : pin)));
 }
 
 export function isWorkspacePinned(target: WorkspacePinTarget): boolean {
@@ -251,7 +358,9 @@ export function setPinnedSlotLabel(slotId: string, label: string | null): void {
   const cleanLabel = label?.trim() || undefined;
   const now = new Date().toISOString();
   const pins = readRaw();
-  const existing = pins.find((pin) => sameTarget(pin, { slotId: trimmed }));
+  const existing = pins.find(
+    (pin): pin is PinnedSlotPreference => 'slotId' in pin && pin.slotId === trimmed,
+  );
   if (existing) {
     existing.updatedAt = now;
     if (cleanLabel) existing.label = cleanLabel;

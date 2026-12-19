@@ -15,7 +15,7 @@
 //   node scripts/cdp.mjs fill <hash> <selector> --stdin Read sensitive input from stdin, keeping it out of process arguments.
 //   node scripts/cdp.mjs click <hash> <selector>       Click a control, searching shadow roots.
 //   node scripts/cdp.mjs click <hash> <selector> --allow-disabled  Send real pointer input to a disabled control for stale-action proofs.
-//   node scripts/cdp.mjs click <hash> <selector> --double | --drag <dx>  Real double-click, or press-drag-release by dx px.
+//   node scripts/cdp.mjs click <hash> <selector> --double | --drag <dx>[,<dy>]  Real double-click, or press-drag-release by dx (and dy) px; native HTML5 drags are replayed as real drag input.
 //   node scripts/cdp.mjs click <hash> <selector> --observe-file <path>  Read a probe immediately after the real click.
 //   node scripts/cdp.mjs key <hash> [Alt+|Control+|Meta+|Shift+]<1-9|Enter|Escape|Tab|/> Send a real key (chord) to the focused control.
 //   node scripts/cdp.mjs select <hash> <selector> <value> Choose a styled choice or native select option.
@@ -52,7 +52,7 @@ import {
 } from '../../../scripts/lib/gateway-profile.mjs';
 
 import { KEY_CHORD_USAGE, keyChordEvent } from './cdp-key-chord.mjs';
-import { parsePointerGesture, pointerGestureEvents } from './cdp-pointer.mjs';
+import { dispatchPointerGesture, parsePointerGesture } from './cdp-pointer.mjs';
 import { grantClipboardRead, selectReusableTab, selectTab } from './cdp-tabs.mjs';
 import {
   measureOfflineClientStore,
@@ -617,8 +617,9 @@ async function clickInTab(
   gesture = undefined,
 ) {
   const tab = await requireTab(hash);
-  let dialog, dialogResult, dialogError;
+  let dialog, dialogResult, dialogError, dragData;
   const { call, close } = await connect(tab.webSocketDebuggerUrl, (event) => {
+    if (event.method === 'Input.dragIntercepted') dragData = event.params.data;
     if (event.method !== 'Page.javascriptDialogOpening' || !dialogChoice) return;
     dialog = event.params.message;
     const matches = event.params.type === 'confirm' && dialog === expectedDialog;
@@ -678,8 +679,7 @@ async function clickInTab(
     } while (Date.now() < clickDeadline);
     if (result.exceptionDetails) throw new Error('Click target unavailable before deadline');
     const clickedAt = Date.now();
-    for (const event of pointerGestureEvents(result.result.value, gesture))
-      await call('Input.dispatchMouseEvent', event);
+    await dispatchPointerGesture(call, result.result.value, gesture, () => dragData);
     if (dialogChoice) {
       await dialogResult;
       if (dialogError) throw dialogError;

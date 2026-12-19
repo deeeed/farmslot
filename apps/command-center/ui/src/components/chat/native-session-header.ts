@@ -429,15 +429,17 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
               .active=${ctx.connected && ctx.caughtUp}
             ></native-session-liveness-pill>`
           : nothing}
-        ${session && !ctx.worker && ctx.pinAllowed !== false
-          ? html`<workspace-pin
-              data-testid="native-session-pin"
-              .nativeSessionId=${session.id}
-              .executionNodeId=${session.executionNodeId}
-              .workspaceScope=${ctx.workspaceScope ?? ''}
-              .label=${pinLabel}
-            ></workspace-pin>`
-          : nothing}
+        ${ctx.fixedTarget && ctx.pinAllowed !== false
+          ? html`<workspace-pin data-testid="copilot-sidebar-pin" copilot></workspace-pin>`
+          : session && !ctx.worker && ctx.pinAllowed !== false
+            ? html`<workspace-pin
+                data-testid="native-session-pin"
+                .nativeSessionId=${session.id}
+                .executionNodeId=${session.executionNodeId}
+                .workspaceScope=${ctx.workspaceScope ?? ''}
+                .label=${pinLabel}
+              ></workspace-pin>`
+            : nothing}
       </div>
       <div class="bar-group bar-group--actions">
         ${session && !ctx.worker

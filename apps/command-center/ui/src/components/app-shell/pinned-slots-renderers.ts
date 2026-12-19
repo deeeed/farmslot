@@ -12,8 +12,10 @@ import {
 import { gateway } from '../../gateway-client.js';
 import { colors } from '../../styles/theme-tokens.js';
 import {
+  COPILOT_PIN_KEY,
   type PinnedNativeSessionPreference,
   type PinnedWorkspacePreference,
+  setCopilotSidebarPinned,
   unpinWorkspace,
 } from '../../utils/pinned-slots.js';
 import {
@@ -30,6 +32,7 @@ import {
   resolvePinnedSlotShortcutView,
   resolvePinnedWorkspacesNav,
 } from './pinned-slots-model.js';
+import { pinnedReorderHandlers } from './pinned-slots-reorder.js';
 import type { AppShellHost } from './types.js';
 
 export function renderWorkerReadStatus(host: AppShellHost) {
@@ -209,11 +212,11 @@ function copilotLanes(host: AppShellHost) {
   };
 }
 
-/** Shared card for pinned chats and the #1 Co-Pilot shortcut; only saved pins can be unpinned. */
+/** Shared card for pinned chats and the Co-Pilot shortcut; `pin` names what its × unpins. */
 export function renderPinnedSessionCard(
   view: PinnedNativeSessionDisplay,
   route: string,
-  pin: PinnedNativeSessionPreference | null,
+  pin: PinnedNativeSessionPreference | typeof COPILOT_PIN_KEY | null,
   key: string,
   children: { lanes: readonly PinnedLane[]; onToggle: () => void } = NO_LANES,
 ) {
@@ -238,6 +241,7 @@ export function renderPinnedSessionCard(
       <div class="fa-active-run-wrap" data-pinned-native-session=${key}>
         <a
           class="fa-active-run ${view.selected ? 'active' : ''}"
+          draggable="false"
           aria-current=${ariaCurrent}
           href=${view.href}
           title=${view.title}
@@ -273,7 +277,8 @@ export function renderPinnedSessionCard(
               @click=${(event: Event) => {
                 event.preventDefault();
                 event.stopPropagation();
-                unpinWorkspace(pin);
+                if (pin === COPILOT_PIN_KEY) setCopilotSidebarPinned(false);
+                else unpinWorkspace(pin);
               }}
             >
               ×
@@ -318,6 +323,7 @@ export function renderPinnedSlotShortcut(
       <div class="fa-active-run-wrap">
         <a
           class="fa-active-run ${view.selected ? 'active' : ''}"
+          draggable="false"
           aria-current=${ariaCurrent}
           href=${view.href}
           title=${`${view.slotId ?? view.runId}${pin.label ? ` · ${pin.label}` : ''}${view.run ? ` · ${view.run.ticketOrPr}` : ''}`}
@@ -379,28 +385,46 @@ export function renderPinnedSlotShortcut(
 export function renderPinnedSlotsNav(host: AppShellHost) {
   if (!host._sidebarExpanded) return nothing;
   const nav = resolvePinnedWorkspacesNav(host, host.pinnedCopilotQuery.state.status === 'loading');
+  const keys = nav.items.map((item) => item.key);
+  const reorder = pinnedReorderHandlers(keys);
   return html`
-    <div class="fa-active-runs" aria-label="Pinned workspaces">
+    <div
+      class="fa-active-runs"
+      aria-label="Pinned workspaces"
+      @dragstart=${reorder.dragstart}
+      @dragover=${reorder.dragover}
+      @drop=${reorder.drop}
+      @dragend=${reorder.dragend}
+      @keydown=${reorder.keydown}
+    >
       <div class="fa-active-runs-head">
         <span>Pinned workspaces</span>
         <span>${nav.countLabel}</span>
       </div>
-      ${nav.copilot
-        ? renderPinnedSessionCard(nav.copilot, host.route, null, 'copilot', copilotLanes(host))
-        : nothing}
       ${renderWorkerReadStatus(host)}
       ${nav.emptyLabel
         ? html`<div class="fa-active-runs-empty">${nav.emptyLabel}</div>`
-        : html`${repeat(
-            nav.pins,
-            (pin) =>
-              'runId' in pin
-                ? `run:${pin.runId}`
-                : 'nativeSessionId' in pin
-                  ? `native:${pin.executionNodeId}:${pin.nativeSessionId}`
-                  : `slot:${pin.slotId}`,
-            (pin) => renderPinnedSlotShortcut(host, pin),
-          )}`}
+        : repeat(
+            nav.items,
+            (item) => item.key,
+            (item) =>
+              html`<div
+                class="fa-pinned-item"
+                draggable=${keys.length > 1 ? 'true' : 'false'}
+                data-pin-key=${item.key}
+                title=${keys.length > 1 ? 'Drag, or Alt+Arrow keys, to reorder' : ''}
+              >
+                ${'copilot' in item
+                  ? renderPinnedSessionCard(
+                      item.copilot,
+                      host.route,
+                      COPILOT_PIN_KEY,
+                      COPILOT_PIN_KEY,
+                      copilotLanes(host),
+                    )
+                  : renderPinnedSlotShortcut(host, item.pin)}
+              </div>`,
+          )}
     </div>
   `;
 }

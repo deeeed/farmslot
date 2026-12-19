@@ -237,7 +237,7 @@ test('native-only shell keeps the session switcher and New session in the header
   assert.deepEqual(selections[0], ['sess-remote', 'node-b']);
 });
 
-test('workspace-pin labels Co-Pilot cleanly and omits pin control for worker-managed sessions', () => {
+test('workspace-pin pins the Co-Pilot sidebar shortcut and omits pin control for worker-managed sessions', () => {
   const session = makeNativeSession('sess-cp', { runner: 'claude', cwd: '/dev/farmslot' });
   const copilotTemplate = renderNativeSessionHeader({
     fixedTarget: true,
@@ -256,8 +256,12 @@ test('workspace-pin labels Co-Pilot cleanly and omits pin control for worker-man
     refresh() {},
     toggleWorkspace() {},
   });
-  assert.equal(litBinding(copilotTemplate, '.nativeSessionId='), 'sess-cp');
-  assert.equal(litBinding(copilotTemplate, '.label='), 'Co-Pilot');
+  // Co-Pilot's header pins the runtime shortcut to the sidebar, not one rollover-bound session.
+  assert.match(
+    litText(copilotTemplate),
+    /<workspace-pin data-testid="copilot-sidebar-pin" copilot>/,
+  );
+  assert.equal(litBinding(copilotTemplate, '.nativeSessionId='), undefined);
 
   const workerTemplate = renderNativeSessionHeader({
     worker: {

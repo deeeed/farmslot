@@ -100,6 +100,12 @@ mock.module('../utils/feature-flags.js', {
 mock.module('../utils/pinned-slots.js', {
   namedExports: {
     PINNED_SLOTS_CHANGED: 'pinned-slots-changed',
+    COPILOT_PIN_KEY: 'copilot',
+    copilotSidebarPinIndex: () => 0,
+    isCopilotSidebarPinned: () => true,
+    pinnedWorkspaceKey: () => '',
+    reorderPinnedWorkspaces: () => undefined,
+    setCopilotSidebarPinned: () => undefined,
     defaultNativeSessionPinLabel: () => 'Native',
     isCopilotNativePin: () => false,
     listPinnedNativeSessions: () => [],

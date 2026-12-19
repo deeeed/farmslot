@@ -19,7 +19,7 @@ test('key chords carry known modifiers and reject unknown ones', () => {
     assert.equal(keyChordEvent(chord), undefined, chord);
 });
 
-test('click gestures: single, double and horizontal drag at the element center', () => {
+test('click gestures: single, double and horizontal or vertical drag at the element center', () => {
   const at = { x: 100, y: 50 };
   assert.deepEqual(
     pointerGestureEvents(at, undefined).map((e) => [e.type, e.clickCount]),
@@ -38,6 +38,10 @@ test('click gestures: single, double and horizontal drag at the element center',
   assert.ok(drag.slice(1, -1).every((e) => e.type === 'mouseMoved' && e.buttons === 1));
   assert.deepEqual([drag.at(-1).type, drag.at(-1).x, drag.at(-1).y], ['mouseReleased', 20, 50]);
   assert.equal(parsePointerGesture('--drag', 'wide'), undefined);
+  const vertical = pointerGestureEvents(at, parsePointerGesture('--drag', '0,70'));
+  assert.deepEqual([vertical.at(-1).x, vertical.at(-1).y], [100, 120]);
+  assert.equal(parsePointerGesture('--drag', '0,tall'), undefined);
+  assert.equal(parsePointerGesture('--drag', '1,2,3'), undefined);
   assert.equal(parsePointerGesture('--allow-disabled'), undefined);
 });
 

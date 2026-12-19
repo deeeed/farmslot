@@ -559,6 +559,15 @@ export function renderAppShellStyles(
       farm-app .fa-active-run-wrap {
         position: relative;
       }
+      farm-app .fa-pinned-item[data-dragging] {
+        opacity: 0.45;
+      }
+      farm-app .fa-pinned-item[data-drop='before'] {
+        box-shadow: 0 -3px 0 -1px ${colors.accent};
+      }
+      farm-app .fa-pinned-item[data-drop='after'] {
+        box-shadow: 0 3px 0 -1px ${colors.accent};
+      }
       farm-app .fa-active-run {
         display: flex;
         flex-direction: column;

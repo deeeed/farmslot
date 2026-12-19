@@ -156,6 +156,7 @@ export class FarmApp extends LitElement implements AppShellHost {
   @state() nativeSessionParam = '';
   @state() nativeNodeParam = '';
   @state() pinnedSlots: PinnedWorkspacePreference[] = [];
+  @state() copilotSidebarPinIndex: number | null = 0;
   @state() pinnedNativeSessionsByKey: ReadonlyMap<string, NativeSessionInfo> = new Map();
   @state() pinnedCopilotSession: CopilotRuntimeSession | null = null;
   @state() copilotNeedsAttention = false;
