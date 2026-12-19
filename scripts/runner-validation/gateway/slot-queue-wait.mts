@@ -36,6 +36,7 @@ import {
   cleanupOnExit,
   connectGateway,
   freePort,
+  installCheckoutCli,
   linkCheckout,
   poll,
   startReaper,
@@ -107,10 +108,6 @@ async function seed(): Promise<void> {
   }
   // Prompt templates are read from the farm root.
   await symlink(path.join(root, 'projects'), path.join(root, 'checkout/projects'));
-  // Task initialization pins an installed CLI snapshot, looked up in the gateway's home.
-  const cli = path.join(root, 'user/.local/bin/farmslot');
-  mkdirSync(path.dirname(cli), { recursive: true });
-  await symlink(path.join(homedir(), '.local/bin/farmslot'), cli);
   execFileSync('tmux', ['new-session', '-d', '-s', BUSY_SLOT, '-c', path.join(root, BUSY_SLOT)], {
     env,
   });
@@ -152,6 +149,7 @@ async function seed(): Promise<void> {
 const port = await freePort();
 const url = `ws://127.0.0.1:${port}/ws`;
 let boots = 0;
+let cli = '';
 async function startGateway(token: string): Promise<GatewayConnection> {
   const log = `gateway-${++boots}.log`;
   const child = startWorkspaceProcess(
@@ -161,6 +159,8 @@ async function startGateway(token: string): Promise<GatewayConnection> {
       env: {
         ...env,
         HOME: path.join(root, 'user'),
+        // Slot readiness checks run the package manager; reuse its cache instead of downloading.
+        COREPACK_HOME: process.env.COREPACK_HOME ?? path.join(homedir(), '.cache/node/corepack'),
         NODE_TEST_CONTEXT: '1',
         FARMSLOT_TEST_STATUS_FILE: path.join(root, 'status/farm-status.json'),
         FARMSLOT_ROOT: path.join(root, 'checkout'),
@@ -171,6 +171,7 @@ async function startGateway(token: string): Promise<GatewayConnection> {
         FARMSLOT_DISPATCH_QUEUE_FILE: path.join(root, 'queue.json'),
         FARMSLOT_NATIVE_STATE_DIR: path.join(root, 'native'),
         FARMSLOT_GATEWAY_PROFILE: 'proof',
+        FARMSLOT_CLI: cli,
         FARMSLOT_DISPATCH_PRESSURE_ADMISSION: 'off',
         FARMSLOT_ENABLE_SCRIPTED_SCENARIOS: '1',
         GATEWAY_HOST: '127.0.0.1',
@@ -231,6 +232,8 @@ async function watchPageErrors(uiUrl: string) {
 const results: Record<string, unknown> = {};
 try {
   await seed();
+  // Task initialization pins this CLI: the checkout's own, so no installed snapshot is copied.
+  cli = await installCheckoutCli(repo, path.join(root, 'checkout'));
   const token = testGatewayIdentity(home, url);
   let connection = await startGateway(token);
   const readRun = async (runId: string) =>
@@ -347,6 +350,7 @@ try {
     return gate?{width:innerWidth,overflow,queued:gate.classList.contains('queued-gate'),
       title:gate.querySelector('.gate-title')?.textContent.trim(),
       icon:!!gate.querySelector('.gate-icon'),
+      marker:all.some(e=>e.matches?.('.decision-pending')),
       border:getComputedStyle(gate).borderTopColor,
       buttons:[...gate.querySelectorAll('button')].map(b=>b.textContent.trim()),
       header:all.filter(e=>/badge|status/.test(String(e.className))&&!e.children.length)
@@ -357,6 +361,7 @@ try {
     queued: boolean;
     title: string;
     icon: boolean;
+    marker: boolean;
     buttons: string[];
     header: string[];
   };
@@ -380,6 +385,7 @@ try {
       assert.ok(seen!.buttons.includes('Abort Run'));
       assert.ok(seen!.buttons.some((label) => /^(Select a slot|Use )/.test(label)));
       assert.equal(seen!.icon, !isQueued);
+      assert.equal(seen!.marker, !isQueued, 'pipeline decision marker');
       return seen!;
     };
     assert.match((await detail(queuedId, true)).title, /^Queued/);
