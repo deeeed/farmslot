@@ -8,7 +8,12 @@ import {
   type NativeSessionOpeningPrompt,
   shouldShowOpeningPromptBanner,
 } from '@farmslot/protocol';
-import { nativePlanOpen } from '@farmslot/protocol/client-cache';
+import {
+  LOAD_EARLIER_SCREENS,
+  nativeCanLoadEarlier,
+  type NativeHistoryWindowSummary,
+  nativePlanOpen,
+} from '@farmslot/protocol/client-cache';
 
 import {
   type NativeTranscriptItem,
@@ -17,15 +22,20 @@ import {
 } from '../../../lib/native-conversation';
 import { resolveThinkingOpenForMode } from '../../../lib/native-display-mode';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
+import { outlineStyles } from '../styles/native-outline.styles';
 import type {
   NativeConversationTranscriptModel,
   TranscriptRenderState,
 } from '../use-native-conversation-transcript';
+import type { NativeSessionOutline } from '../use-native-session-outline';
 
+import { NativeHistoryEdge } from './NativeHistoryEdge';
 import { NativeJumpLatestPill } from './NativeJumpLatestPill';
+import { NativeOutlineRail } from './NativeOutlineRail';
 import { NativeQuietTurnCard } from './NativeQuietTurnCard';
 import { NativeRequestCard } from './NativeRequestCard';
 import { NativeSessionOriginCard } from './NativeSessionOriginCard';
+import { NativeSessionOutlineSheet } from './NativeSessionOutlineSheet';
 import { NativePendingMessageCard, NativeTimelineCard } from './NativeTimelineCard';
 import { NativeWorkCard } from './NativeWorkCard';
 
@@ -37,7 +47,11 @@ export interface NativeConversationTranscriptProps {
   historyBefore?: number;
   instructions?: NativeSessionInstructions;
   sessionScope?: string;
-  onReadEarlier?: () => void;
+  historyStatus: string;
+  historyWindow?: NativeHistoryWindowSummary;
+  outline: NativeSessionOutline;
+  onLoadEarlier: () => void;
+  onShowStart: () => void;
 }
 
 type CellActions = Pick<
@@ -266,31 +280,41 @@ function NativeTranscriptGap() {
   return <View style={styles.gap} />;
 }
 
-/**
- * Memoized FlashList transcript viewport plus floating jump-to-latest pill.
- * Keeps cell rendering referentially stable across streaming tokens via renderStateRef.
- */
-export const NativeConversationTranscript = memo(function NativeConversationTranscript({
-  transcript,
+/** Older rows arriving above the reader do not move what they read. */
+const KEEP_PLACE = {};
+
+/** What stands above the first message: history limits, the profile and where the session began. */
+function useTranscriptHeader({
   profileId,
   openingPrompt,
   events,
   historyBefore,
   instructions,
   sessionScope,
-  onReadEarlier,
+  historyWindow,
+  onLoadEarlier,
+  onShowStart,
 }: NativeConversationTranscriptProps) {
-  const renderItem = useTranscriptItemRenderer(transcript);
   const showOpeningPrompt = useOpeningPromptVisible(
     openingPrompt,
     events ?? EMPTY_EVENTS,
     historyBefore,
   );
   const hasOriginHeader = Boolean(showOpeningPrompt || instructions);
-  const listHeader = useMemo(
+  // Only an error or a limit draws something, so a streamed event does not redraw the header.
+  const historyEdge =
+    historyWindow?.earlierError || historyWindow?.atCapacity || historyWindow?.gap
+      ? historyWindow
+      : undefined;
+  return useMemo(
     () =>
-      profileId || hasOriginHeader ? (
+      profileId || hasOriginHeader || historyEdge ? (
         <View style={styles.listHeader}>
+          <NativeHistoryEdge
+            history={historyEdge}
+            onRetry={onLoadEarlier}
+            onShowStart={onShowStart}
+          />
           {profileId ? (
             <Text testID="companion-native-session-profile" style={styles.muted}>
               Configuration: {profileId}
@@ -302,7 +326,7 @@ export const NativeConversationTranscript = memo(function NativeConversationTran
               showOpeningPrompt={showOpeningPrompt}
               instructions={instructions}
               sessionScope={sessionScope ?? ''}
-              onReadEarlier={onReadEarlier}
+              onReadEarlier={onShowStart}
             />
           ) : null}
         </View>
@@ -310,36 +334,92 @@ export const NativeConversationTranscript = memo(function NativeConversationTran
     [
       hasOriginHeader,
       instructions,
-      onReadEarlier,
+      historyEdge,
+      onLoadEarlier,
+      onShowStart,
       openingPrompt,
       profileId,
       sessionScope,
       showOpeningPrompt,
     ],
   );
+}
+
+/**
+ * Memoized FlashList transcript viewport plus floating jump-to-latest pill.
+ * Keeps cell rendering referentially stable across streaming tokens via renderStateRef.
+ */
+export const NativeConversationTranscript = memo(function NativeConversationTranscript(
+  props: NativeConversationTranscriptProps,
+) {
+  const { transcript, historyStatus, historyWindow, outline, onLoadEarlier, onShowStart } = props;
+  const renderItem = useTranscriptItemRenderer(transcript);
+  const nearTop = nativeCanLoadEarlier(historyStatus, historyWindow);
+  const { jumpTo } = transcript;
+  const { setTab } = outline;
+  const jumpFromSheet = useCallback(
+    (sequence: number) => {
+      // The sheet covers the conversation it points into.
+      setTab('closed');
+      jumpTo(sequence);
+    },
+    [jumpTo, setTab],
+  );
+  const listHeader = useTranscriptHeader(props);
 
   return (
-    <>
-      {/* FlashList v2 measures its rows itself: no estimated item size. */}
-      <FlashList
-        ref={transcript.listRef}
-        testID="companion-native-transcript"
-        data={transcript.items}
-        extraData={transcript.listExtraData}
-        renderItem={renderItem}
-        keyExtractor={nativeTranscriptItemKey}
-        getItemType={nativeTranscriptItemType}
-        ItemSeparatorComponent={NativeTranscriptGap}
-        contentContainerStyle={styles.list}
-        keyboardShouldPersistTaps="handled"
-        ListHeaderComponent={listHeader}
-        onLayout={transcript.onLayout}
-        onScroll={transcript.onScroll}
-        {...transcript.scrollGestures}
-        scrollEventThrottle={100}
-        onContentSizeChange={transcript.onContentSizeChange}
+    <View style={outlineStyles.timelineRow}>
+      <View style={outlineStyles.timelineList}>
+        {/* FlashList v2 measures its rows itself: no estimated item size. */}
+        <FlashList
+          ref={transcript.listRef}
+          testID="companion-native-transcript"
+          data={transcript.items}
+          extraData={transcript.listExtraData}
+          renderItem={renderItem}
+          keyExtractor={nativeTranscriptItemKey}
+          getItemType={nativeTranscriptItemType}
+          ItemSeparatorComponent={NativeTranscriptGap}
+          contentContainerStyle={styles.list}
+          keyboardShouldPersistTaps="handled"
+          ListHeaderComponent={listHeader}
+          onLayout={transcript.onLayout}
+          onScroll={transcript.onScroll}
+          {...transcript.scrollGestures}
+          scrollEventThrottle={100}
+          onContentSizeChange={transcript.onContentSizeChange}
+          maintainVisibleContentPosition={KEEP_PLACE}
+          onStartReached={nearTop ? onLoadEarlier : undefined}
+          onStartReachedThreshold={LOAD_EARLIER_SCREENS}
+        />
+        {historyWindow?.loadingEarlier ? (
+          <View
+            testID="companion-native-history-loading"
+            pointerEvents="none"
+            style={outlineStyles.loading}
+          >
+            <Text style={styles.muted}>Loading earlier messages…</Text>
+          </View>
+        ) : null}
+        <NativeJumpLatestPill
+          label={transcript.jumpLabel}
+          onPress={transcript.handleJumpToLatest}
+        />
+      </View>
+      {historyWindow?.totalEvents ? (
+        <NativeOutlineRail
+          outline={outline}
+          window={historyWindow}
+          position={transcript.position}
+          onJump={transcript.jumpTo}
+        />
+      ) : null}
+      <NativeSessionOutlineSheet
+        outline={outline}
+        history={historyWindow}
+        onJump={jumpFromSheet}
+        onLoadAll={onShowStart}
       />
-      <NativeJumpLatestPill label={transcript.jumpLabel} onPress={transcript.handleJumpToLatest} />
-    </>
+    </View>
   );
 });

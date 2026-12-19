@@ -8,6 +8,7 @@ import {
   type NativeSessionTargetParams,
 } from '@farmslot/protocol';
 import {
+  inlineConversationEvents,
   nativeHistoryParams,
   nativeObservationQuery,
   nativeTimelineRows,
@@ -39,6 +40,7 @@ test('useNativeConversationStreaming keeps worker historyTarget stable across fr
     {
       '@farmslot/protocol': { Methods, nativeMultimodalCapabilities },
       '@farmslot/protocol/client-cache': {
+        inlineConversationEvents,
         nativeHistoryParams,
         nativeObservationQuery,
         nativeTimelineRows,

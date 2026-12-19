@@ -455,13 +455,13 @@ function makeWorkerTarget(session: NativeSessionInfo, label = 'Bugfix'): NativeW
   };
 }
 
-test('compact embedded worker header collapses into a single toolbar with inline working status, saved journal pill, and details popover', () => {
+test('compact embedded worker header collapses into a single toolbar with inline working status, full output button, and details popover', () => {
   const runningSession = makeNativeSession('sess-worker-compact', {
     runner: 'pi',
     model: 'deepseek-v4',
     state: 'running',
   });
-  let readSavedCalls = 0;
+  let loadOmittedCalls = 0;
   const compactRunning = renderNativeSessionHeader({
     compact: true,
     worker: makeWorkerTarget(runningSession),
@@ -477,9 +477,9 @@ test('compact embedded worker header collapses into a single toolbar with inline
     fullscreen: false,
     requestCount: 0,
     work: { since: 1000, tool: 'Run yarn test' },
-    omissionNotice: 'Additional output is available in the saved journal.',
-    onReadSavedOutput: () => {
-      readSavedCalls += 1;
+    omissionNotice: 'A long message is cut short here.',
+    onLoadOmitted: () => {
+      loadOmittedCalls += 1;
     },
     toggleFullscreen() {},
     refresh() {},
@@ -491,16 +491,16 @@ test('compact embedded worker header collapses into a single toolbar with inline
   assert.match(runningText, /data-testid="native-worker-label"/);
   assert.match(runningText, /Bugfix/);
   assert.match(runningText, /<native-read-status class="inline-status"/);
-  assert.match(runningText, /data-testid="native-read-saved-output"/);
-  assert.match(runningText, /Saved journal/);
+  assert.match(runningText, /data-testid="native-load-omitted"/);
+  assert.match(runningText, /Load full output/);
   assert.match(runningText, /Task controls/);
   assert.match(runningText, /data-testid="native-workspace-toggle"/);
   assert.doesNotMatch(runningText, /drawer-shortcut-kbd/);
 
-  const savedClick = litBinding(compactRunning, '@click=');
-  assert.equal(typeof savedClick, 'function');
-  (savedClick as () => void)();
-  assert.equal(readSavedCalls, 1);
+  const omittedClick = litBinding(compactRunning, '@click=');
+  assert.equal(typeof omittedClick, 'function');
+  (omittedClick as () => void)();
+  assert.equal(loadOmittedCalls, 1);
 
   // Idle healthy compact worker omits inline native-read-status to avoid redundant status chrome.
   const idleSession = makeNativeSession('sess-worker-idle', { state: 'idle' });
@@ -526,9 +526,9 @@ test('compact embedded worker header collapses into a single toolbar with inline
   );
   assert.match(compactIdle, /data-testid="native-compact-worker-bar"/);
   assert.doesNotMatch(compactIdle, /<native-read-status/);
-  assert.doesNotMatch(compactIdle, /data-testid="native-read-saved-output"/);
+  assert.doesNotMatch(compactIdle, /data-testid="native-load-omitted"/);
 
-  // Non-compact header renders Read saved output inline inside .bar when omissions exist.
+  // Non-compact header renders Load full output inline inside .bar when omissions exist.
   const fullHeader = litText(
     renderNativeSessionHeader({
       selectedId: idleSession.id,
@@ -542,15 +542,15 @@ test('compact embedded worker header collapses into a single toolbar with inline
       taskHistory: false,
       fullscreen: false,
       requestCount: 0,
-      omissionNotice: 'Additional output is available in the saved journal.',
-      onReadSavedOutput() {},
+      omissionNotice: 'A long message is cut short here.',
+      onLoadOmitted() {},
       toggleFullscreen() {},
       refresh() {},
       toggleWorkspace() {},
     }),
   );
-  assert.match(fullHeader, /data-testid="native-read-saved-output"/);
-  assert.match(fullHeader, /Read saved output/);
+  assert.match(fullHeader, /data-testid="native-load-omitted"/);
+  assert.match(fullHeader, /Load full output/);
 });
 
 test('renders live subagents pill, active strip, and popover details for running and completed subagents', () => {

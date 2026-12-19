@@ -804,7 +804,12 @@ test('a definitive journal-page denial evicts the conversation and withdraws liv
   };
   const controller = createNativeConversationCache(
     {
-      subscribe: async () => ({ ...initial, subscriptionId: 'subscription' }),
+      subscribe: async () => ({
+        kind: 'reset',
+        cursor,
+        subscriptionId: 'subscription',
+        snapshot: { ...page, events: [], historyBefore: 200, truncated: true },
+      }),
       unsubscribe: async () => {
         stops++;
       },
@@ -825,7 +830,7 @@ test('a definitive journal-page denial evicts the conversation and withdraws liv
   const stop = controller.api.observe(target, () => undefined);
   await settle();
   assert.equal(controller.api.read(target).status, 'ready');
-  await controller.api.readPage(target, 0);
+  await controller.api.loadEarlier!(target);
   assert.equal(controller.api.read(target).data, undefined);
   assert.equal(controller.api.read(target).conversation, undefined);
   assert.equal(controller.api.read(target).error?.code, 'AUTH_FORBIDDEN');

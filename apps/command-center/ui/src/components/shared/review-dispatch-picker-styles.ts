@@ -18,6 +18,11 @@ export const reviewDispatchPickerStyles = css`
   :host([compact]) details {
     display: none;
   }
+  /* The caller fixes the runner: only its model is a choice. */
+  :host([model-only]) .runner-field,
+  :host([model-only]) .effort-field {
+    display: none;
+  }
   .rows {
     display: grid;
     gap: 10px;

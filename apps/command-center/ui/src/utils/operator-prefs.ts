@@ -2,7 +2,7 @@ import {
   Events,
   isOperatorPrefs,
   Methods,
-  type OperatorPrefKey,
+  type OperatorPrefChoiceKey,
   OperatorPrefsClient,
   type OperatorPrefsConnection,
   type OperatorUiPreferences,
@@ -26,7 +26,7 @@ const CACHE_KEY = 'farmslot:operator-prefs';
 const CHANGED = 'farmslot:operator-prefs-changed';
 
 /** Where this browser kept each preference before the gateway did. */
-const LEGACY_KEYS: Readonly<Record<OperatorPrefKey, string>> = {
+const LEGACY_KEYS: Readonly<Record<OperatorPrefChoiceKey, string>> = {
   'chat.composer.delivery': 'farmslot:chat-composer:delivery',
   'chat.composer.shortcut': 'farmslot:chat-composer:shortcut',
   'ui.showAccountProfiles': 'farmslot:show-account-profiles',

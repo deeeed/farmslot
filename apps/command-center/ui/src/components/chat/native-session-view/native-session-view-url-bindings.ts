@@ -1,4 +1,5 @@
 import type { ViewStateField } from '@farmslot/protocol';
+import { SESSION_OUTLINE_FIELDS } from '@farmslot/protocol/client-cache';
 
 import { browserViewState, viewBinding, ViewStateBindings } from '../../../utils/view-state.js';
 import { nativeWorkerAttemptKey } from '../native-worker-target.js';
@@ -54,6 +55,28 @@ export function nativeSessionViewBindings(host: NativeSessionViewState): ViewSta
       () => (suppressed() ? browserViewState.get(disclosureFields.files) : [...host.openTurnFiles]),
       (value) => {
         if (!suppressed()) host.openTurnFiles = new Set(value);
+      },
+    ),
+    ...(['tab', 'term'] as const).map((choice) =>
+      viewBinding<string>(
+        SESSION_OUTLINE_FIELDS[choice],
+        () =>
+          suppressed()
+            ? browserViewState.get(SESSION_OUTLINE_FIELDS[choice])
+            : host.outlineChoices[choice],
+        (value) => {
+          if (!suppressed()) host.outlineChoices = { ...host.outlineChoices, [choice]: value };
+        },
+      ),
+    ),
+    viewBinding(
+      SESSION_OUTLINE_FIELDS.hiddenKinds,
+      () =>
+        suppressed()
+          ? browserViewState.get(SESSION_OUTLINE_FIELDS.hiddenKinds)
+          : host.outlineChoices.hiddenKinds,
+      (hiddenKinds) => {
+        if (!suppressed()) host.outlineChoices = { ...host.outlineChoices, hiddenKinds };
       },
     ),
     // Back and Forward move between Parent and subagents; the parent keeps its own scroll.

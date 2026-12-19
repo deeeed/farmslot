@@ -27,6 +27,7 @@ import { workGraphCardList, workGraphGet, workGraphList } from '../methods/work-
 import { withRunSessionAttribution } from '../native-control/session-links.js';
 import { nativeSessionLinksRoute } from '../native-control/session-links-route.js';
 import { searchNativeSessions } from '../native-control/session-links-search.js';
+import { nativeSessionOutlineRoute } from '../native-control/session-outline-route.js';
 import { nativeSessionWatchRoute } from '../native-control/session-watches-route.js';
 import { nativeConversations } from '../resources/native-conversations.js';
 import { withRunSessionUsageContext } from '../runtime/run-session-usage-context.js';
@@ -126,6 +127,16 @@ function routeNativeControlMethod(
           p,
           authorizeGatewayMethod(authRuntime, state, method),
           emit,
+        ),
+      };
+    case Methods.NATIVE_SESSION_OUTLINE_GET:
+    case Methods.NATIVE_SESSION_OUTLINE_UPDATE:
+      return {
+        handled: true,
+        value: nativeSessionOutlineRoute(
+          method,
+          p,
+          authorizeGatewayMethod(authRuntime, state, method),
         ),
       };
     case Methods.NATIVE_SESSION_WATCH_LIST:

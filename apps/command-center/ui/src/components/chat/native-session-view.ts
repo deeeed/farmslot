@@ -122,6 +122,7 @@ import { NativeSessionViewState } from './native-session-view/native-session-vie
 import { handleSubagentSwitchKey } from './native-session-view/native-session-view-subagent-effects.js';
 import { renderNativeSessionView } from './native-session-view/native-session-view-timeline-renderers.js';
 import type { LocalCommand } from './native-session-view/native-session-view-types.js';
+import { timelineFrameStyles } from './session-outline/outline-styles.js';
 import type { ChatOpenFileDetail } from './chat-message.js';
 import { nativeSessionAnalyticsStyles } from './native-analytics-styles.js';
 import { nativeArtifactsDrawerStyles } from './native-artifacts-drawer.js';
@@ -146,6 +147,7 @@ export class NativeSessionView extends NativeSessionViewState {
   static styles = [
     nativeSessionStyles,
     nativeSessionAnalyticsStyles,
+    timelineFrameStyles,
     nativeArtifactsDrawerStyles,
     nativeSessionCompactStyles,
     nativeSessionSplitStyles,

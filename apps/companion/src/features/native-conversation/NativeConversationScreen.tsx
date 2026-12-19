@@ -89,7 +89,8 @@ export function NativeConversationScreen(props: NativeConversationScreenProps) {
     },
     [closeArtifacts, onNavigateCard, onOpenMediaItem, scrollToArtifactEntry],
   );
-  const handleReadSaved = useCallback(() => void actions.readSaved(), [actions]);
+  const handleLoadEarlier = useCallback(() => void actions.loadEarlier(), [actions]);
+  const handleLoadOmitted = useCallback(() => void actions.loadOmitted(), [actions]);
   const handleRefresh = useCallback(() => void actions.refresh(), [actions]);
   const handleRetryRun = useCallback(() => void actions.retryRun(), [actions]);
   const applyBottomSafeArea = props.bottomSafeArea ?? !embedded;
@@ -116,7 +117,8 @@ export function NativeConversationScreen(props: NativeConversationScreenProps) {
         composerState={composerState}
         recentRecipeFrames={recentRecipeFrames}
         onSelectArtifact={handleSelectArtifact}
-        onReadSaved={handleReadSaved}
+        onLoadEarlier={handleLoadEarlier}
+        onLoadOmitted={handleLoadOmitted}
         onRefresh={handleRefresh}
         onRetryRun={handleRetryRun}
       />

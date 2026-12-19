@@ -19,6 +19,8 @@ import {
   viewToggleMapField,
 } from '@farmslot/protocol';
 import {
+  LOAD_EARLIER_SCREENS,
+  nativeCanLoadEarlier,
   type NativeFollow,
   nativeFollowLabel,
   nativeWatchTools,
@@ -39,6 +41,8 @@ import {
   type TranscriptScrollGestures,
   useTranscriptFollowScroll,
 } from './use-transcript-follow-scroll';
+import { transcriptRowFor, useTranscriptJump } from './use-transcript-jump';
+import { type TranscriptPosition, useTranscriptPosition } from './use-transcript-position';
 
 export type { TranscriptRenderState } from './native-conversation-transcript-state';
 
@@ -79,6 +83,10 @@ export interface NativeConversationTranscriptModel {
   respondToRequest: (id: string, response: Parameters<Controller['actions']['respond']>[1]) => void;
   handleJumpToLatest: () => void;
   scrollToArtifactEntry: (item: ConversationArtifactItem) => boolean;
+  /** Shows the row of a journal sequence, loading its history first when needed. */
+  jumpTo: (sequence: number) => void;
+  showStart: () => void;
+  position: TranscriptPosition;
   onLayout: (event: LayoutChangeEvent) => void;
   onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
   scrollGestures: TranscriptScrollGestures;
@@ -175,6 +183,88 @@ function useTranscriptCellActions(params: {
   );
 }
 
+/** Time the list needs to settle after a page arrived, before its place is read. */
+const SETTLE_MS = 300;
+
+/**
+ * The list reports reaching its start once. A page that folds away into a few rows leaves the
+ * reader there with no further report, so the next one loads from here.
+ */
+function useOlderHistoryAtTop(
+  vm: Controller['viewModel'],
+  isNearTop: (screens: number) => boolean,
+  loadEarlier: () => Promise<void>,
+): void {
+  const ready = nativeCanLoadEarlier(vm.historyObservation.status, vm.historyWindow);
+  const earliest = vm.historyWindow?.earliestLoadedSequence;
+  useEffect(() => {
+    if (!ready) return;
+    const timer = setTimeout(() => {
+      if (isNearTop(LOAD_EARLIER_SCREENS)) void loadEarlier();
+    }, SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [ready, earliest, isNearTop, loadEarlier]);
+}
+
+/** Going to a row wherever it is (folded, unloaded or far away), and knowing which one is read. */
+function useTranscriptNavigation(params: {
+  vm: Controller['viewModel'];
+  actions: Controller['actions'];
+  items: NativeConversationTranscriptModel['items'];
+  scope: string;
+  scroll: ReturnType<typeof useTranscriptFollowScroll>;
+  setFoldOpen: LatestCellBindings['setFoldOpen'];
+  setExpandedQuietTurns: Dispatch<SetStateAction<ReadonlySet<string>>>;
+}) {
+  const { vm, actions, items, scope, scroll, setFoldOpen, setExpandedQuietTurns } = params;
+  const openFold = useCallback(
+    (fold: number) => setFoldOpen((current) => ({ ...current, [fold]: true })),
+    [setFoldOpen],
+  );
+  const openQuietTurn = useCallback(
+    (turnKey: string) => setExpandedQuietTurns((current) => new Set(current).add(turnKey)),
+    [setExpandedQuietTurns],
+  );
+  const { loadFromStart } = actions;
+  const jumpTo = useTranscriptJump({
+    listRef: scroll.listRef,
+    scope,
+    rows: vm.rows,
+    items,
+    history: vm.historyObservation,
+    leaveEnd: scroll.leaveEnd,
+    openFold,
+    openQuietTurn,
+    loadFromStart,
+  });
+  const showStart = useCallback(() => jumpTo(0), [jumpTo]);
+  const rowsRef = useRef(vm.rows);
+  rowsRef.current = vm.rows;
+  const scrollToArtifactEntry = useCallback(
+    (item: ConversationArtifactItem): boolean => {
+      if (transcriptRowFor(rowsRef.current, item.entryKey)?.key !== item.entryKey) return false;
+      jumpTo(item.entryKey);
+      return true;
+    },
+    [jumpTo],
+  );
+
+  const position = useTranscriptPosition();
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const { listRef, onScroll: followScroll } = scroll;
+  const onScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      followScroll(event);
+      const first = itemsRef.current[listRef.current?.getFirstVisibleIndex() ?? -1];
+      if (first && 'key' in first) position.set(first.key);
+    },
+    [followScroll, listRef, position],
+  );
+  useOlderHistoryAtTop(vm, scroll.isNearTop, actions.loadEarlier);
+  return { jumpTo, showStart, scrollToArtifactEntry, position, onScroll };
+}
+
 /**
  * Owns transcript list projection, fold/thinking/quiet-turn disclosure state, and
  * FlashList follow/auto-scroll tracking for NativeConversationScreen.
@@ -226,7 +316,7 @@ export function useNativeConversationTranscript(
 
   const scroll = useTranscriptFollowScroll({
     cardSessionScope,
-    entriesLength: vm.entries.length,
+    entries: vm.entries,
     reportFollow: actions.reportFollow,
   });
   const cellActions = useTranscriptCellActions({
@@ -236,28 +326,15 @@ export function useNativeConversationTranscript(
     setExpandedQuietTurns,
   });
 
-  const scrollToArtifactEntry = useCallback(
-    (item: ConversationArtifactItem): boolean => {
-      const targetIndex = items.findIndex(
-        (row) => row.kind === 'entry' && row.key === item.entryKey,
-      );
-      if (targetIndex < 0) return false;
-      try {
-        void scroll.listRef.current?.scrollToIndex({
-          index: targetIndex,
-          animated: true,
-          viewPosition: 0.25,
-        });
-      } catch (error) {
-        // Ignore scroll race when FlashList hasn't measured all rows yet.
-        if (typeof __DEV__ !== 'undefined' && __DEV__) {
-          console.warn('[native-conversation] scrollToIndex skipped before measurement:', error);
-        }
-      }
-      return true;
-    },
-    [items, scroll.listRef],
-  );
+  const { jumpTo, showStart, scrollToArtifactEntry, position, onScroll } = useTranscriptNavigation({
+    vm,
+    actions,
+    items,
+    scope: cardSessionScope,
+    scroll,
+    setFoldOpen,
+    setExpandedQuietTurns,
+  });
 
   const jumpLabel = selected ? nativeFollowLabel(scroll.follow) : undefined;
 
@@ -274,8 +351,11 @@ export function useNativeConversationTranscript(
       ...cellActions,
       handleJumpToLatest: scroll.handleJumpToLatest,
       scrollToArtifactEntry,
+      jumpTo,
+      showStart,
+      position,
       onLayout: scroll.onLayout,
-      onScroll: scroll.onScroll,
+      onScroll,
       scrollGestures: scroll.scrollGestures,
       onContentSizeChange: scroll.onContentSizeChange,
     }),
@@ -289,8 +369,11 @@ export function useNativeConversationTranscript(
       cellActions,
       scroll.handleJumpToLatest,
       scrollToArtifactEntry,
+      jumpTo,
+      showStart,
+      position,
       scroll.onLayout,
-      scroll.onScroll,
+      onScroll,
       scroll.scrollGestures,
       scroll.onContentSizeChange,
     ],

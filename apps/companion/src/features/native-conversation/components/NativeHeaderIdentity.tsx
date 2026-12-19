@@ -159,20 +159,18 @@ export interface NativeHeaderActionsProps {
   info: NativeHeaderIdentityInfo;
   watched: boolean;
   onToggleWatch?: () => void;
-  /** Older output lives only on the host; the Saved output icon shows a dot. */
-  hasSavedOutput: boolean;
-  onReadSaved: () => void;
+  /** Bookmarks, words and chapters of the open session. */
+  onOpenOutline: () => void;
   /** Absent in embedded hosts, which own their own navigation. */
   onOpenConnection?: () => void;
 }
 
-/** Row 1 trailing icons: watchlist star, Saved output, and session details. */
+/** Row 1 trailing icons: watchlist star, session outline, and session details. */
 export const NativeHeaderActions = memo(function NativeHeaderActions({
   info,
   watched,
   onToggleWatch,
-  hasSavedOutput,
-  onReadSaved,
+  onOpenOutline,
   onOpenConnection,
 }: NativeHeaderActionsProps) {
   const [infoOpen, setInfoOpen] = useState(false);
@@ -200,17 +198,14 @@ export const NativeHeaderActions = memo(function NativeHeaderActions({
         </Pressable>
       ) : null}
       <Pressable
-        testID="companion-native-history-open"
+        testID="companion-native-outline-open"
         accessibilityRole="button"
-        accessibilityLabel={hasSavedOutput ? 'Saved output, older output on host' : 'Saved output'}
+        accessibilityLabel="Session outline"
         hitSlop={6}
         style={styles.iconButton}
-        onPress={onReadSaved}
+        onPress={onOpenOutline}
       >
-        <Ionicons name="time-outline" size={19} color={colors.textPrimary} />
-        {hasSavedOutput ? (
-          <View testID="companion-native-history-notice" style={styles.indicator} />
-        ) : null}
+        <Ionicons name="list-outline" size={20} color={colors.textPrimary} />
       </Pressable>
       <Pressable
         testID="companion-native-info-open"

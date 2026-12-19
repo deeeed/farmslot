@@ -11,6 +11,7 @@ import {
   type TaskProgressResult,
 } from '@farmslot/protocol';
 import {
+  inlineConversationEvents,
   nativeHistoryParams,
   nativeObservationQuery,
   nativeTimelineRows,
@@ -43,7 +44,6 @@ import { useConnectionStore } from '../../store/connection';
 import {
   type ConversationConnectionContext,
   type ConversationSharedRefs,
-  type ConversationSnapshot,
   errorMessage,
   type NativeConversationParams,
   type NativeTimelineMemo,
@@ -54,7 +54,6 @@ import {
   buildHistoryQuery,
   buildWorkerSelection,
   buildWorkspaceTargets,
-  computeReadSavedStart,
 } from './native-conversation-controller-helpers';
 
 function useLinkedRunProgress(
@@ -201,13 +200,11 @@ function createStreamingReadActions(input: {
   inventoryQuery: ResourceQuery<NativeSessionListResult> | undefined;
   runQuery: ResourceQuery<RunGetResult> | undefined;
   progressQuery: ResourceQuery<TaskProgressResult> | undefined;
-  snapshot: ConversationSnapshot | undefined;
   storageKey: string;
   refs: ConversationSharedRefs;
   setError: (value: string) => void;
 }) {
-  const { historyTarget, inventoryQuery, runQuery, progressQuery, snapshot, storageKey, refs } =
-    input;
+  const { historyTarget, inventoryQuery, runQuery, progressQuery, storageKey, refs } = input;
   const setScopedError = (cause: unknown) => {
     if (refs.alive.current && refs.currentStorageKey.current === storageKey) {
       input.setError(errorMessage(cause));
@@ -226,19 +223,13 @@ function createStreamingReadActions(input: {
       setScopedError(cause);
     }
   };
-  const readSaved = async (after?: number) => {
+  const loadHistory = async (part: 'loadEarlier' | 'loadFromStart' | 'loadOmitted') => {
     if (!historyTarget) return;
     try {
-      await getResourceCache()?.conversations?.readPage(
-        historyTarget,
-        computeReadSavedStart(snapshot, after),
-      );
+      await getResourceCache()?.conversations?.[part]?.(historyTarget);
     } catch (cause) {
       setScopedError(cause);
     }
-  };
-  const dismissSaved = () => {
-    if (historyTarget) getResourceCache()?.conversations?.dismissHistory(historyTarget);
   };
   const retryRun = async () => {
     if (!runQuery && !progressQuery) return;
@@ -251,19 +242,20 @@ function createStreamingReadActions(input: {
       setScopedError(cause);
     }
   };
-  return { readSaved, dismissSaved, retryRun };
+  return { loadHistory, retryRun };
 }
 
 function deriveObservationSummary(input: {
   allowed: boolean;
   sessionId: string | undefined;
   historyObservation: ReturnType<typeof useNativeConversation>;
+  events: NativeSessionEvent[];
   inventoryObservation: ReturnType<typeof useResourceQuery<NativeSessionListResult>>;
 }) {
   const { allowed, sessionId, historyObservation, inventoryObservation } = input;
   const snapshot = allowed ? historyObservation.data : undefined;
   const transcript: NativeTranscript = {
-    events: snapshot?.events ?? NO_EVENTS,
+    events: snapshot ? input.events : NO_EVENTS,
     cursor: snapshot?.cursor ?? 0,
   };
   const session = snapshot?.session;
@@ -291,6 +283,26 @@ export interface UseNativeConversationStreamingInput {
   storageKey: string;
   refs: ConversationSharedRefs;
   setError: (value: string) => void;
+}
+
+/** A long session's first prompt sits before its loaded history, so it is read by itself. */
+function useOpeningPromptFallback(
+  historyTarget: ReturnType<typeof nativeHistoryParams> | undefined,
+  status: ReturnType<typeof useNativeConversation>['status'],
+  snapshot: ReturnType<typeof deriveObservationSummary>['snapshot'],
+): void {
+  const needsOpeningPromptFallback =
+    status === 'ready' &&
+    Boolean(historyTarget) &&
+    Boolean(snapshot) &&
+    (snapshot?.historyBefore ?? 0) > (snapshot?.scope?.startAfter ?? 0) &&
+    !snapshot?.openingPrompt;
+  const snapshotGeneration = snapshot?.session.generation;
+  const snapshotHostGeneration = snapshot?.streamCursor?.hostGeneration;
+  useEffect(() => {
+    if (!needsOpeningPromptFallback || !historyTarget) return;
+    void getResourceCache()?.conversations?.resolveOpeningPrompt?.(historyTarget);
+  }, [needsOpeningPromptFallback, historyTarget, snapshotGeneration, snapshotHostGeneration]);
 }
 
 export function useNativeConversationStreaming(input: UseNativeConversationStreamingInput) {
@@ -333,31 +345,25 @@ export function useNativeConversationStreaming(input: UseNativeConversationStrea
     conn.access,
     params.runId || params.contextId || params.leaseId || params.generation,
   );
+  const { data, prependedEvents, omittedEvents } = historyObservation;
+  const events = useMemo(
+    () => inlineConversationEvents({ prependedEvents, omittedEvents }, data?.events ?? NO_EVENTS),
+    [prependedEvents, omittedEvents, data?.events],
+  );
   const summary = deriveObservationSummary({
+    events,
     allowed,
     sessionId: params.sessionId,
     historyObservation,
     inventoryObservation,
   });
   const { snapshot, transcript, session } = summary;
-  const needsOpeningPromptFallback =
-    historyObservation.status === 'ready' &&
-    Boolean(historyTarget) &&
-    Boolean(snapshot) &&
-    (snapshot?.historyBefore ?? 0) > (snapshot?.scope?.startAfter ?? 0) &&
-    !snapshot?.openingPrompt;
-  const snapshotGeneration = snapshot?.session.generation;
-  const snapshotHostGeneration = snapshot?.streamCursor?.hostGeneration;
-  useEffect(() => {
-    if (!needsOpeningPromptFallback || !historyTarget) return;
-    void getResourceCache()?.conversations?.resolveOpeningPrompt?.(historyTarget);
-  }, [needsOpeningPromptFallback, historyTarget, snapshotGeneration, snapshotHostGeneration]);
+  useOpeningPromptFallback(historyTarget, historyObservation.status, snapshot);
   const readActions = createStreamingReadActions({
     historyTarget,
     inventoryQuery,
     runQuery: runState.runQuery,
     progressQuery: runState.progressQuery,
-    snapshot,
     storageKey,
     refs,
     setError,

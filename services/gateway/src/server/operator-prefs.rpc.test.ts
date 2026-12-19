@@ -117,6 +117,7 @@ test('only the listed personal settings are accepted, for the caller alone', asy
       { ...STEER, approvalMode: 'bypass' },
       { 'chat.composer.delivery': 'now' },
       { 'ui.showAccountProfiles': 'true' },
+      { 'chat.chapters.model': 'no-provider' },
       {},
       [],
       'steer',
@@ -160,6 +161,8 @@ test('a solo gateway keeps the local admin record and never loses a concurrent c
     principalId: 'local-admin',
     principalGeneration: 0,
     preferences: {
+      'chat.chapters.enabled': false,
+      'chat.chapters.model': '',
       'chat.composer.delivery': 'steer',
       'chat.composer.shortcut': 'Enter',
       'ui.showAccountProfiles': true,
