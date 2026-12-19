@@ -1,11 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 
+import type { OperatorPin } from '@farmslot/protocol';
+
+import { PersonalCopy, type PersonalCopyStorage, type PersonalScope } from './personal-copy';
 import {
   isNativeInWatchlist,
   isRunInWatchlist,
   ORCHESTRATOR_WATCHLIST_STORAGE_KEY,
-  parseWatchlistStorage,
   removeWatchlistItem,
   type ToggleNativeWatchInput,
   toggleNativeWatchItem,
@@ -13,18 +15,33 @@ import {
   toggleRunWatchItem,
   type WatchlistItem,
 } from './watchlist-model';
+import {
+  parseWatchlistStorage,
+  pinsFromWatchlistItems,
+  watchlistItemsFromPins,
+} from './watchlist-pins';
 
-export interface WatchlistStorage {
-  getItem: (key: string) => Promise<string | null>;
-  setItem: (key: string, value: string) => Promise<void>;
-  removeItem: (key: string) => Promise<void>;
-}
+export type WatchlistStorage = PersonalCopyStorage;
 
 export interface WatchlistStore {
+  /** The pins Companion can show. */
   items: WatchlistItem[];
+  /** Every pin of the signed-in identity, in order. */
+  pins: OperatorPin[];
+  /** The gateway list `pins` started from; undefined before the first sync. */
+  base?: OperatorPin[];
   hydrated: boolean;
+  scopeId: string;
   storageError: string | null;
-  hydrate: () => Promise<void>;
+  /** False once an identity signed out; its list is no longer shown or edited. */
+  open: boolean;
+  /** Why pins are not syncing with the gateway. */
+  syncError: string | null;
+  /** Loads the copy of `scope`, replacing that of another identity. */
+  hydrate: (scope?: PersonalScope) => Promise<void>;
+  /** Nobody is signed in any more: shows nothing and refuses edits until the next `hydrate`. */
+  close: () => void;
+  adopt: (copy: { entries: OperatorPin[]; base: OperatorPin[] }) => void;
   toggleRunWatch: (input: ToggleRunWatchInput) => void;
   toggleNativeWatch: (input: ToggleNativeWatchInput) => void;
   removeItem: (id: string) => void;
@@ -55,88 +72,89 @@ function applyPendingMutation(
   }
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 export function createWatchlistStore(storage: WatchlistStorage = AsyncStorage) {
-  let inFlightHydrate: Promise<void> | null = null;
   let pendingMutations: PendingMutation[] = [];
-  let writeChain: Promise<void> = Promise.resolve();
 
   return create<WatchlistStore>((set, get) => {
-    const enqueuePersist = (items: readonly WatchlistItem[]): void => {
-      const payload = JSON.stringify(items);
-      writeChain = writeChain.then(async () => {
-        try {
-          await storage.setItem(ORCHESTRATOR_WATCHLIST_STORAGE_KEY, payload);
-          if (get().storageError !== null) {
-            set({ storageError: null });
-          }
-        } catch (error: unknown) {
-          const message = `Failed to save watchlist: ${errorMessage(error)}`;
-          console.warn('[watchlist] failed to persist orchestrator watchlist:', error);
-          set({ storageError: message });
-        }
-      });
+    const copy = new PersonalCopy(
+      storage,
+      ORCHESTRATOR_WATCHLIST_STORAGE_KEY,
+      'watchlist',
+      (storageError) => {
+        if (get().storageError !== storageError) set({ storageError });
+      },
+    );
+    const persist = (): Promise<void> => {
+      const { items, pins, base } = get();
+      return copy.write(JSON.stringify(copy.scope.id ? { items, pins, base } : items));
     };
 
     const applyAndPersist = (next: WatchlistItem[], pending: PendingMutation): void => {
-      set({ items: next });
+      if (!get().open) {
+        set({ storageError: 'Sign in to change your Watching list.' });
+        return;
+      }
+      set({ items: next, pins: pinsFromWatchlistItems(get().pins, next) });
       if (!get().hydrated) {
         pendingMutations.push(pending);
         return;
       }
-      enqueuePersist(next);
+      void persist();
     };
 
     return {
       items: [],
+      pins: [],
       hydrated: false,
+      scopeId: '',
+      open: true,
       storageError: null,
-      hydrate: () => {
+      syncError: null,
+      adopt: ({ entries, base }) => {
+        set({ pins: entries, base, items: watchlistItemsFromPins(entries, get().items) });
+        void persist();
+      },
+      close: () => {
+        if (!copy.scope.id) return;
+        copy.close();
+        pendingMutations = [];
+        set({
+          items: [],
+          pins: [],
+          base: undefined,
+          hydrated: false,
+          scopeId: '',
+          open: false,
+          syncError: null,
+        });
+      },
+      hydrate: (next = copy.scope) => {
+        // Edits made before any identity was known belong to the first one, never to a later one.
+        const carry = !copy.scope.id && !get().hydrated;
+        if (copy.open(next)) {
+          if (!carry) pendingMutations = [];
+          const shown = carry ? {} : { items: [], pins: [], base: undefined };
+          set({ ...shown, hydrated: false, scopeId: next.id, open: true, syncError: null });
+        }
         if (get().hydrated) return Promise.resolve();
-        if (inFlightHydrate) return inFlightHydrate;
-
-        inFlightHydrate = (async () => {
-          try {
-            const raw = await storage.getItem(ORCHESTRATOR_WATCHLIST_STORAGE_KEY);
-            const parsed = parseWatchlistStorage(raw);
-            let nextError: string | null = null;
-
-            if (parsed.corrupt) {
-              console.warn('[watchlist] resetting corrupt stored orchestrator watchlist');
-              try {
-                await storage.removeItem(ORCHESTRATOR_WATCHLIST_STORAGE_KEY);
-              } catch (err: unknown) {
-                nextError = `Failed to reset corrupt watchlist: ${errorMessage(err)}`;
-                console.warn('[watchlist] failed to clear corrupt watchlist storage:', err);
-              }
-            }
-
-            const queued = pendingMutations;
-            pendingMutations = [];
-            const merged = queued.reduce<WatchlistItem[]>(
-              (acc, mutation) => applyPendingMutation(acc, mutation),
-              parsed.items,
-            );
-
-            set({ items: merged, hydrated: true, storageError: nextError });
-            if (queued.length > 0) {
-              enqueuePersist(merged);
-              await writeChain;
-            }
-          } catch (error: unknown) {
-            // Keep hydrated=false so a transient read failure never overwrites saved storage.
-            const message = `Failed to read watchlist: ${errorMessage(error)}`;
-            console.warn('[watchlist] failed to read orchestrator watchlist:', error);
-            set({ storageError: message });
-          } finally {
-            inFlightHydrate = null;
+        return copy.read(async (raw) => {
+          const parsed = parseWatchlistStorage(raw);
+          const queued = pendingMutations;
+          pendingMutations = [];
+          const merged = queued.reduce(applyPendingMutation, parsed.items);
+          set({
+            items: merged,
+            pins: pinsFromWatchlistItems(parsed.pins, merged),
+            base: parsed.base,
+            hydrated: true,
+            storageError: null,
+          });
+          if (queued.length > 0) await persist();
+          else if (parsed.corrupt) {
+            console.warn('[personal-copy] resetting unreadable stored watchlist');
+            await copy.write(null);
           }
-        })();
-
-        return inFlightHydrate;
+        });
       },
       toggleRunWatch: (input) => {
         const current = get().items;

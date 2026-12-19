@@ -29,6 +29,7 @@ import { ClipBanner } from '../features/clipboard/ClipBanner';
 import { QuickActionsProvider } from '../features/quick-actions/QuickActionsProvider';
 import { QuickActionsRoot } from '../features/quick-actions/QuickActionsRoot';
 import { initNotifications } from '../lib/notifications';
+import { startOperatorLists } from '../lib/operator-lists';
 import {
   getResourceWorkspaceKey,
   initializeNativeResourceCache,
@@ -42,9 +43,7 @@ import { useWorkspaceRenderAccess } from '../lib/use-workspace-render-access';
 import { useAttentionPrefsStore } from '../store/attention-prefs';
 import { useConnectionStore } from '../store/connection';
 import { useFeatureFlagsStore } from '../store/feature-flags';
-import { useQuickAsksStore } from '../store/quick-asks';
 import { useTerminalPrefsStore } from '../store/terminal-prefs';
-import { useWatchlistStore } from '../store/watchlist';
 
 if (typeof enableFreeze === 'function') {
   enableFreeze(true);
@@ -72,9 +71,7 @@ function CompanionRootLayout() {
   const farm = isStoreScreenshotMode || renderAccess === 'farm';
   const initTerminalPrefs = useTerminalPrefsStore((s) => s.init);
   const initAttentionPrefs = useAttentionPrefsStore((s) => s.init);
-  const hydrateWatchlist = useWatchlistStore((s) => s.hydrate);
   const hydrateFeatureFlags = useFeatureFlagsStore((s) => s.hydrate);
-  const hydrateQuickAsks = useQuickAsksStore((s) => s.hydrate);
   const featureFlagsHydrated = useFeatureFlagsStore((s) => s.hydrated);
   const copilotEnabled = useFeatureFlagsStore((s) => s.flags.copilot);
   const dropsEnabled = useFeatureFlagsStore((s) => s.flags.drops);
@@ -89,21 +86,14 @@ function CompanionRootLayout() {
     }
     void initTerminalPrefs();
     void initAttentionPrefs();
-    void hydrateWatchlist();
     void hydrateFeatureFlags();
-    void hydrateQuickAsks();
+    const stopOperatorLists = isStoreScreenshotMode ? () => {} : startOperatorLists();
     return () => {
+      stopOperatorLists();
       stopRunCollections();
       stopResourceCache();
     };
-  }, [
-    hydrateFeatureFlags,
-    hydrateQuickAsks,
-    hydrateWatchlist,
-    init,
-    initAttentionPrefs,
-    initTerminalPrefs,
-  ]);
+  }, [hydrateFeatureFlags, init, initAttentionPrefs, initTerminalPrefs]);
 
   useEffect(() => {
     if (

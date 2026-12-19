@@ -13,7 +13,9 @@ import type {
   SharedDeviceRegistryOptions,
 } from '../shared-devices/registry-hooks.js';
 import { RUNTIME_CAPABILITY_EVENT_LIMIT, type RuntimeCapabilityStoreSnapshot } from '../store.js';
+import { deviceRecords } from '../store-v2.js';
 
+import { type DeviceLock, DeviceLocks } from './device-locks.js';
 import { TerminalFenceTracker } from './fencing.js';
 import { declaredParameterNames } from './lease-factory.js';
 import type {
@@ -36,8 +38,8 @@ export class RegistryContext implements SharedDeviceHookContext {
   readonly slotControlTails = new Map<string, Promise<void>>();
   /** Device controls running now, which the device guard treats as holders. */
   readonly deviceControls = new Set<DeviceControlEntry>();
-  /** Windows a controlled install owns now, each settled once its result is committed. */
-  readonly windowInstalls = new Map<string, Promise<void>>();
+  /** Shared devices a controlled install owns now, outside the registry lock. */
+  readonly deviceLocks = new DeviceLocks();
 
   private pendingEvents: RuntimeCapabilityLifecycleEvent[] = [];
   /**
@@ -52,6 +54,7 @@ export class RegistryContext implements SharedDeviceHookContext {
   private loaded = false;
   private loadPromise: Promise<void> | null = null;
   private mutationTail: Promise<void> = Promise.resolve();
+  private writeTail: Promise<void> = Promise.resolve();
 
   constructor(readonly options: RuntimeCapabilityRegistryOptions) {
     this.now = options.now ?? (() => new Date());
@@ -87,6 +90,21 @@ export class RegistryContext implements SharedDeviceHookContext {
     }
   }
 
+  /** {@link mutate}, once no device that `lockedBy` names is held by an install. */
+  async mutateWhenFree<T>(
+    lockedBy: (snapshot: RuntimeCapabilityStoreSnapshot) => DeviceLock | undefined,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    for (;;) {
+      const pass = await this.mutate<{ lock: DeviceLock } | { value: T }>(async () => {
+        const lock = lockedBy(this.options.store.snapshot());
+        return lock ? { lock } : { value: await operation() };
+      });
+      if ('value' in pass) return pass.value;
+      await pass.lock.freed;
+    }
+  }
+
   async waitMutationTail(): Promise<void> {
     await this.mutationTail;
   }
@@ -99,20 +117,8 @@ export class RegistryContext implements SharedDeviceHookContext {
     return this.options.sharedDevices;
   }
 
-  isInstalling(windowId: string): boolean {
-    return this.windowInstalls.has(windowId);
-  }
-
-  /** The install going onto a device that one of these leases holds, settled once it ended. */
-  installUnder(
-    snapshot: RuntimeCapabilityStoreSnapshot,
-    leaseIds: ReadonlySet<string>,
-  ): Promise<void> | undefined {
-    const window = snapshot.windows?.find(
-      (candidate) =>
-        this.isInstalling(candidate.id) && candidate.leaseIds.some((id) => leaseIds.has(id)),
-    );
-    return window && this.windowInstalls.get(window.id);
+  isDeviceTaken(physicalId: string): boolean {
+    return this.deviceLocks.of(physicalId)?.records !== undefined;
   }
 
   windowId(): string {
@@ -168,13 +174,39 @@ export class RegistryContext implements SharedDeviceHookContext {
     this.fences.syncToSnapshot(snapshot, this.now().getTime(), this.options);
     const grants = this.pendingGrants;
     this.pendingGrants = [];
-    await this.options.store.replace(snapshot);
-    this.options.onCommit?.(this.options.store.snapshot());
+    await this.write(() => snapshot);
     for (const event of events) this.options.onEvent?.(event);
     // After the write, always. A grant is an instruction to go boot a provider;
     // issuing it for a reservation that never reached disk would have the run
     // engine complete a claim no restart could account for.
     for (const grant of grants) this.options.onClaimGranted?.(grant);
+  }
+
+  /**
+   * The lock holder's write: the committed store with this device's records from `draft`. It takes
+   * no registry lock, and flushes no events or grants, which belong to whoever holds that lock.
+   */
+  async persistDevice(lock: DeviceLock, draft: RuntimeCapabilityStoreSnapshot): Promise<void> {
+    lock.records = deviceRecords(draft, lock.physicalId);
+    await this.write(() => this.options.store.copyForWrite());
+  }
+
+  /** One store write at a time, each built on the one before it. */
+  private async write(next: () => RuntimeCapabilityStoreSnapshot): Promise<void> {
+    const previous = this.writeTail;
+    let release!: () => void;
+    this.writeTail = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous;
+    try {
+      const snapshot = next();
+      this.deviceLocks.overlay(snapshot);
+      await this.options.store.replace(snapshot);
+      this.options.onCommit?.(this.options.store.snapshot());
+    } finally {
+      release();
+    }
   }
 
   async runAction(

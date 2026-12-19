@@ -36,7 +36,8 @@ export async function retryCleanSharedDevice(
       `${params.slotId} does not borrow ${params.physicalId}`,
     );
   }
-  return ctx.mutate(async () => {
+  const locked = () => ctx.deviceLocks.of(params.physicalId);
+  return ctx.mutateWhenFree(locked, async () => {
     const snapshot = ctx.options.store.copyForWrite();
     const handoff = latestHandoff(snapshot, params.physicalId);
     if (handoff?.state !== 'quarantined') return 'clean';

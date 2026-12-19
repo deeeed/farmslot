@@ -155,6 +155,13 @@ export function syncShellState(host: AppShellHost, s: AppState): void {
   if (host.shownWorkspaceAccess === 'native') preloadShellRoutePanel(host);
 }
 
+function syncOperatorLists(): void {
+  void import('../../utils/operator-lists.js')
+    .then((lists) => lists.startOperatorLists())
+    // Pins and Quick Asks then stay on this browser's copy until the next page load.
+    .catch((error: unknown) => console.warn('[operator-lists] sync did not load:', error));
+}
+
 export function connectShellSubscriptions(host: AppShellHost): () => void {
   const onHashChange = () => {
     applyShellHash(host);
@@ -231,6 +238,7 @@ export function connectShellSubscriptions(host: AppShellHost): () => void {
     host.requestUpdate();
   });
 
+  syncOperatorLists();
   maybeOpenWhatsNew(host);
   host.uiUpdatePoller = createUiUpdatePoller({
     currentAsset: getCurrentLoadedEntryAsset(),

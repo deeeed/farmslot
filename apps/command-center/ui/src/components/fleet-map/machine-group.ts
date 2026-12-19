@@ -128,6 +128,8 @@ export class MachineGroup extends LitElement {
     slotManualSessionStyles,
     machineGroupSetupStyles,
     slotDisabledReasonStyles,
+    // List view: the select cell is always rendered, so choosing rows never moves a column, and the
+    // behind cell has a fixed width, so a distance arriving never resizes the other columns.
     css`
       :host {
         display: block;
@@ -285,7 +287,6 @@ export class MachineGroup extends LitElement {
         border-color: ${unsafeCSS(colors.accent)};
         color: ${unsafeCSS(colors.accent)};
       }
-      /* ─── List View ─── */
       .slot-table-scroll {
         max-width: 100%;
         overflow-x: auto;
@@ -318,7 +319,6 @@ export class MachineGroup extends LitElement {
         vertical-align: middle;
         white-space: nowrap;
       }
-      /* Always rendered in the table, so choosing rows never moves a column. */
       .slot-table .select-cell {
         width: 16px;
         padding-right: 0;
@@ -422,7 +422,6 @@ export class MachineGroup extends LitElement {
         color: ${unsafeCSS(colors.textMuted)};
         font-size: ${unsafeCSS(fonts.sizeXs)};
       }
-      /* A fixed width, so a distance arriving never resizes the other columns. */
       .slot-row .behind-cell {
         display: inline-block;
         width: 16ch;

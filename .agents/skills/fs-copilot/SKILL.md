@@ -77,6 +77,7 @@ Key nested shapes and caveats:
 3. Use canonical task refs accepted by `run.create` (`owner/repo#1234`, PR number, PR URL, branch name, or Jira key). Omit unknown fields instead of guessing.
 4. Use typed `links` targets (`run`, `slot`, `devices`, `pr`, `backlog`, `settings`) instead of raw URLs. When the operator should change a setting, name it: `{"view":"settings","setting":"chat.composer.delivery"}` scrolls to and highlights that row.
 5. To propose a personal preference (`chat.composer.delivery`, `chat.composer.shortcut`, `ui.showAccountProfiles`), emit a `client-setting` card, which shows each operator their own live value. `operator.prefs.get '{}'` reads only the identity your CLI signs in as, named by `principalId` in the reply. Example: `{"version":1,"kind":"client-setting","title":"Send with Enter","setting":"chat.composer.shortcut","value":"Enter"}`. Never call `operator.prefs.set`; only the operator's Apply click changes it.
+6. `farmslot pins --json` lists the slots, runs and sessions pinned by the identity your CLI signs in as. Treat it as read-only.
 
 ### Short-turn orchestration (delegating work)
 

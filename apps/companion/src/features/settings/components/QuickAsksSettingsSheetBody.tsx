@@ -111,7 +111,7 @@ function ContextPicker({
 
 export function QuickAsksSettingsSheetBody() {
   const config = useQuickAsksStore((s) => s.config);
-  const storageError = useQuickAsksStore((s) => s.storageError);
+  const storageError = useQuickAsksStore((s) => s.storageError ?? s.syncError);
   const addCustom = useQuickAsksStore((s) => s.addCustom);
   const updatePreset = useQuickAsksStore((s) => s.updatePreset);
   const toggleBuiltInHidden = useQuickAsksStore((s) => s.toggleBuiltInHidden);
@@ -193,7 +193,7 @@ export function QuickAsksSettingsSheetBody() {
   const handleDeleteCustom = (preset: ListedQuickAskPreset) => {
     Alert.alert(
       `Delete "${preset.label}"?`,
-      'This custom Quick Ask will be removed from this device.',
+      'This custom Quick Ask will be removed from all your devices.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -210,7 +210,7 @@ export function QuickAsksSettingsSheetBody() {
   const handleReset = () => {
     Alert.alert(
       'Reset Quick Asks?',
-      'Restore all built-in Quick Asks and remove custom presets on this device.',
+      'Restore all built-in Quick Asks and remove your custom presets on all your devices.',
       [
         { text: 'Cancel', style: 'cancel' },
         {

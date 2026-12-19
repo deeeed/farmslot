@@ -6,6 +6,7 @@ import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
 import { drainFreedClaims } from './claim-drain.js';
 import type { RegistryContext } from './core.js';
+import type { DeviceLock } from './device-locks.js';
 import { holdsClaim, releaseOrder } from './lease-predicates.js';
 import type { RuntimeCapabilityCatalogContext, WarmSweepSummary } from './types.js';
 
@@ -176,10 +177,14 @@ async function sweepProviderGroup(
   }
 }
 
-export async function sweepWarmProviders(
+/**
+ * One locked pass over the selected leases, leaving out those on a device an install holds: they
+ * come back as `waiting`, so no other device waits with them.
+ */
+export async function sweepUnlockedProviders(
   ctx: RegistryContext,
   select: (lease: RuntimeCapabilityLease) => boolean,
-): Promise<WarmSweepSummary> {
+): Promise<{ summary: WarmSweepSummary; waiting?: { lock: DeviceLock; leaseIds: Set<string> } }> {
   return ctx.mutate(async () => {
     const summary: WarmSweepSummary = {
       selected: [],
@@ -190,12 +195,21 @@ export async function sweepWarmProviders(
       effects: [],
     };
     const snapshot = ctx.options.store.copyForWrite();
-    const selected = snapshot.leases.filter(
+    const wanted = snapshot.leases.filter(
       (lease) =>
         (lease.state === 'released' ||
           (lease.state === 'error' && Boolean(lease.cleanupFailure))) &&
         select(lease),
     );
+    const wantedIds = new Set(wanted.map((lease) => lease.id));
+    const lock = ctx.deviceLocks.underLeases(snapshot, (id) => wantedIds.has(id));
+    const onLocked = new Set(
+      wanted
+        .filter((lease) => ctx.deviceLocks.underLeases(snapshot, (id) => id === lease.id))
+        .map((lease) => lease.id),
+    );
+    const waiting = lock && { lock, leaseIds: onLocked };
+    const selected = wanted.filter((lease) => !onLocked.has(lease.id));
     summary.selected = selected.map((lease) => structuredClone(lease));
     const selectedIds = new Set(selected.map((lease) => lease.id));
     const { byId, groups, order } = buildSweepOrder(snapshot, selected, selectedIds);
@@ -220,8 +234,29 @@ export async function sweepWarmProviders(
     );
     drainFreedClaims(ctx, snapshot, freed);
     await ctx.persist(snapshot);
-    return summary;
+    return { summary, ...(waiting ? { waiting } : {}) };
   });
+}
+
+export async function sweepWarmProviders(
+  ctx: RegistryContext,
+  select: (lease: RuntimeCapabilityLease) => boolean,
+): Promise<WarmSweepSummary> {
+  const { summary, waiting } = await sweepUnlockedProviders(ctx, select);
+  if (!waiting) return summary;
+  await waiting.lock.freed;
+  const rest = await sweepWarmProviders(
+    ctx,
+    (lease) => waiting.leaseIds.has(lease.id) && select(lease),
+  );
+  return {
+    selected: [...summary.selected, ...rest.selected],
+    deferred: [...summary.deferred, ...rest.deferred],
+    released: [...summary.released, ...rest.released],
+    stillHeld: [...summary.stillHeld, ...rest.stillHeld],
+    failures: [...summary.failures, ...rest.failures],
+    effects: [...new Set([...summary.effects, ...rest.effects])],
+  };
 }
 
 /**

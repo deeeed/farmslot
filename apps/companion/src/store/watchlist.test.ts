@@ -162,3 +162,46 @@ test('failed storage read keeps hydrated=false so saved watchlist is never wiped
     ['run:run-already'],
   );
 });
+
+test('an identity inherits the device-wide list, keeps pins it cannot show and switches cleanly', async () => {
+  const { createWatchlistStore } = await import('./watchlist');
+  const addedAt = '2026-12-05T09:00:00.000Z';
+  const data = new Map([
+    [
+      ORCHESTRATOR_WATCHLIST_STORAGE_KEY,
+      JSON.stringify([{ kind: 'run', runId: 'run-1', title: 'Run 1', slotId: 'slot-1', addedAt }]),
+    ],
+  ]);
+  const store = createWatchlistStore({
+    getItem: async (key) => data.get(key) ?? null,
+    setItem: async (key, value) => void data.set(key, value),
+    removeItem: async (key) => void data.delete(key),
+  });
+  const ids = () => store.getState().items.map((item) => item.id);
+  const ada = { id: 'ada', gatewayUrl: 'ws://farm/', inherit: true };
+  await store.getState().hydrate(ada);
+  assert.deepEqual(ids(), ['run:run-1']);
+
+  const run = { kind: 'run' as const, runId: 'run-1', label: 'Renamed', createdAt: addedAt };
+  const slot = { kind: 'slot' as const, slotId: 'slot-9', createdAt: addedAt };
+  const synced = [{ kind: 'copilot' as const, pinned: true, createdAt: addedAt }, run, slot];
+  store.getState().adopt({ entries: synced, base: synced });
+  assert.deepEqual(ids(), ['run:run-1', 'slot:slot-9']);
+  const [shownRun] = store.getState().items;
+  assert.equal(shownRun?.title, 'Renamed');
+  assert.equal(shownRun?.slotId, 'slot-1', 'details this phone knew are kept');
+
+  store.getState().toggleNativeWatch({ sessionId: 's', executionNodeId: 'local', title: 'Chat' });
+  store.getState().removeItem('run:run-1');
+  const kinds = () => store.getState().pins.map((pin) => pin.kind);
+  assert.deepEqual(kinds(), ['copilot', 'native', 'slot']);
+  assert.deepEqual(store.getState().base, synced);
+
+  await store.getState().hydrate({ ...ada, id: 'ada-reissued', inherit: false });
+  assert.deepEqual(ids(), []);
+  await store.getState().hydrate({ ...ada, id: 'bob' });
+  assert.deepEqual(ids(), [], 'ada took over the device-wide list of this gateway');
+  await store.getState().hydrate(ada);
+  assert.deepEqual(kinds(), ['copilot', 'native', 'slot']);
+  assert.deepEqual(store.getState().base, synced);
+});
