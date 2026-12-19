@@ -1,0 +1,2 @@
+- `providerAccounts.snapshot` reports Antigravity Gemini and Claude/GPT quota windows with remaining percent and exact resets.
+- The Co-Pilot brief points at `farmslot quota` for weekly limits across hosts and providers.

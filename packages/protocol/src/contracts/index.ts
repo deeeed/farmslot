@@ -35,6 +35,7 @@ export * from './pressure-admission.js';
 export * from './privacy-tier.js';
 export * from './project-integration.js';
 export * from './provider-accounts.js';
+export * from './provider-quota-view.js';
 export * from './provider-usage-windows.js';
 export * from './qa.js';
 export * from './readiness.js';

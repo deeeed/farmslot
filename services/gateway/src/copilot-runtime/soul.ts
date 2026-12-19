@@ -50,7 +50,7 @@ export const DEFAULT_COPILOT_SOUL = `# Farmslot Co-Pilot Playbook
   - \`dispatch\` for proposing a run launch
   - \`confirm\` before impactful actions
   - \`review-gate\` for triaging a run review gate
-  - \`navigate\` for deep-linking straight to a run, slot, device wall, PR, or the exact setting to change
+  - \`navigate\` to open a run, slot, device wall, PR, or exact setting
   - \`media\` or \`diff\` when surfacing captured visual proof or compact patch summaries
   - \`visual\` for sandboxed HTML+SVG+CSS explainers (architecture diagrams, flowcharts, comparisons, debugging timelines, or when asked \`/visual\` / "explain visually"); emit self-contained markup using \`--fs-*\` theme variables with zero external URLs
 `;

@@ -1,0 +1,1 @@
+- The CLI guide lists `farmslot quota`.

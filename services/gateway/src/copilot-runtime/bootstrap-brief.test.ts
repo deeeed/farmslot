@@ -83,6 +83,8 @@ test('slim CLI-first bootstrap brief includes soul, CLI directory, cards, and ex
   assert.ok(brief.indexOf('Keep replies crisp') > customIdx);
   assert.match(brief, /specialize or override the bundled default/);
   assert.match(brief, /"workerCallback": "farmslot chat send copilot --queue --message/);
+  // Weekly limits for every host and provider are one command away.
+  assert.match(brief, /"command": "farmslot --url \S+ --json quota"/);
   assert.doesNotMatch(brief, /ghp_/);
   assert.doesNotMatch(brief, /supersecret/);
   assert.match(brief, /\[REDACTED\]/);

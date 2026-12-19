@@ -27,6 +27,7 @@ import { registerPathsCommand } from './commands/paths.js';
 import { registerPRCommand } from './commands/pr.js';
 import { registerPrincipalCommands } from './commands/principal.js';
 import { registerProjectCommand } from './commands/project.js';
+import { registerQuotaCommand } from './commands/quota.js';
 import { registerRecipeCommand } from './commands/recipe.js';
 import { registerResourceCommand } from './commands/resource.js';
 import { registerReviewCommand } from './commands/review.js';
@@ -45,6 +46,7 @@ import { registerWorkspaceCommand } from './commands/workspace.js';
 
 export function registerCommands(program: Command): void {
   registerFleetCommand(program);
+  registerQuotaCommand(program);
   registerInternalCommand(program);
   registerMachineCommand(program);
   registerBacklogCommand(program);

@@ -21,6 +21,7 @@ import { QuickAsksSettingsSection } from './components/QuickAsksSettingsSection'
 import { QuickConnectCard } from './components/QuickConnectCard';
 import { SessionTransportSettingsSection } from './components/SessionTransportSettingsSection';
 import { SettingsModals } from './components/SettingsModals';
+import { SubscriptionQuotaSection } from './components/SubscriptionQuotaSection';
 import { WorkspaceSystemSection } from './components/WorkspaceSystemSection';
 import { settingsStyles as styles } from './settings.styles';
 import { SettingsHeroCard } from './SettingsHeroCard';
@@ -109,6 +110,8 @@ export function SettingsScreen({
           <DailyPreferencesSection {...dailyPreferencesProps} />
 
           <SessionTransportSettingsSection />
+
+          <SubscriptionQuotaSection />
 
           <ExternalFileSettingsSection />
 

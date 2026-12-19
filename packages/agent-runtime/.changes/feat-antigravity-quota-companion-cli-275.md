@@ -1,0 +1,1 @@
+- Antigravity account observations read `agy usage --json` when quota is requested, reporting Gemini and Claude/GPT 5h and weekly windows; `agy` is also found in `~/.local/bin` when it is not on `PATH`. Builds without `usage` report `quotaError: unsupported` and keep their login; a failed read reports `read-failed` so the last sample is kept.

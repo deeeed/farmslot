@@ -1,0 +1,1 @@
+- Settings shows a Subscriptions & Weekly Quota section with 5h and weekly windows for every host and provider seat.

@@ -1,23 +1,33 @@
 import { html, LitElement, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
-import type { ProviderRunnerAccountStatus } from '@farmslot/protocol';
+import {
+  type ProviderRunnerAccountStatus,
+  quotaTone,
+  quotaWindowTitle,
+  runnerQuotaRows,
+  type SeatQuotaWindowModel,
+} from '@farmslot/protocol';
 
 import { colors, fonts, radii } from '../../styles/theme-tokens.js';
 
-import { hostQuotaNote, seatQuotaRows, type SeatQuotaWindowModel } from './seat-quota-model.js';
-
 const TICK_MS = 30_000;
 
+const FILL = {
+  ok: colors.statusOk,
+  warn: colors.statusWarn,
+  fail: colors.statusFail,
+  unknown: colors.textMuted,
+} as const;
+
 function fill(remaining: number | null): string {
-  if (remaining === null) return colors.textMuted;
-  return remaining > 50 ? colors.statusOk : remaining > 15 ? colors.statusWarn : colors.statusFail;
+  return FILL[quotaTone(remaining)];
 }
 
 function renderWindow(window: SeatQuotaWindowModel) {
   const width = window.remaining ?? 0;
   return html`<span class="sq-window" data-window=${window.kind}>
-    <span class="sq-label">${window.label}</span>
+    <span class="sq-label">${quotaWindowTitle(window)}</span>
     <span class="sq-bar" role="meter" aria-valuenow=${width} aria-valuemin="0" aria-valuemax="100"
       ><span class="sq-fill" style="width:${width}%;background:${fill(window.remaining)}"></span
     ></span>
@@ -28,7 +38,7 @@ function renderWindow(window: SeatQuotaWindowModel) {
   </span>`;
 }
 
-/** Per-seat quota rows for one runner: window bars, live reset countdown, active/cooling. */
+/** Quota rows for one runner: window bars, live reset countdown, active/cooling. */
 @customElement('seat-quota-rows')
 export class SeatQuotaRows extends LitElement {
   @property({ attribute: false }) runner?: ProviderRunnerAccountStatus;
@@ -51,8 +61,9 @@ export class SeatQuotaRows extends LitElement {
   }
 
   override render() {
-    const rows = this.runner ? seatQuotaRows(this.runner, this._now) : [];
-    if (!rows.length) return nothing;
+    const rows = this.runner ? runnerQuotaRows(this.runner, this._now) : [];
+    // Seats always show; a seatless runner shows its host row only once it reports quota.
+    if (!this.runner?.seats?.length && !rows.some((row) => row.windows.length)) return nothing;
     return html`
       <style>
         seat-quota-rows {
@@ -139,12 +150,9 @@ export class SeatQuotaRows extends LitElement {
   }
 }
 
-/** The host-level "% left" note unless a seat row shows it, then one row per reported seat. */
+/** One row per seat, plus the host login's windows (e.g. Antigravity's model pools). */
 export function renderRunnerQuota(runner: ProviderRunnerAccountStatus) {
-  const note = hostQuotaNote(runner);
-  return html`${note ? ` · ${note}` : nothing}${runner.seats?.length
-    ? html`<seat-quota-rows .runner=${runner}></seat-quota-rows>`
-    : nothing}`;
+  return html`<seat-quota-rows .runner=${runner}></seat-quota-rows>`;
 }
 
 declare global {
