@@ -2,12 +2,13 @@ import type { ReactiveController, ReactiveControllerHost } from 'lit';
 
 import {
   type SettingsSectionId,
+  settingsSectionRoute,
   type SettingsTarget,
   settingsTargetForRoute,
 } from '@farmslot/protocol';
 
 import { colors } from '../../styles/theme-tokens.js';
-import { parseHashRoute } from '../../utils/url-state.js';
+import { buildHash, navigateHash, parseHashRoute } from '../../utils/url-state.js';
 
 export const SETTING_SPOTLIGHT_MS = 2_500;
 const SPOTLIGHT_ATTRIBUTE = 'data-setting-spotlight';
@@ -31,6 +32,14 @@ export const SETTING_SPOTLIGHT_CSS = `
 export function settingsTargetForHash(hash: string = location.hash): SettingsTarget | null {
   const { route, params } = parseHashRoute(hash);
   return settingsTargetForRoute(route, params);
+}
+
+/** `#config?setting=…` on the tab that renders the named setting, or `null` when already there. */
+export function settingsTabRedirect(hash: string = location.hash): string | null {
+  const { route, params } = parseHashRoute(hash);
+  const target = settingsTargetForRoute(route, params);
+  const tab = target && settingsSectionRoute(target.section);
+  return tab && tab !== route ? buildHash(tab, params) : null;
 }
 
 type SpotlightElement = Pick<
@@ -90,6 +99,12 @@ export class SettingSpotlightController implements ReactiveController {
 
   hostUpdated(): void {
     if (!this.pending) return;
+    const redirect = settingsTabRedirect();
+    if (redirect) {
+      // The shell switches tabs on the `hashchange` this sends, which also arms this again.
+      navigateHash(redirect, 'replace-route');
+      return;
+    }
     const target = settingsTargetForHash();
     if (!target || !this.options.sections.includes(target.section) || !this.enabled) {
       this.pending = false;

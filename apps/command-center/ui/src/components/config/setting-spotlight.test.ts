@@ -9,6 +9,7 @@ import {
   SETTING_SPOTLIGHT_MS,
   SettingSpotlightController,
   type SettingSpotlightOptions,
+  settingsTabRedirect,
   settingsTargetForHash,
 } from './setting-spotlight.js';
 
@@ -52,6 +53,11 @@ function page(t: TestContext, hash: string, options: SettingSpotlightOptions, re
   const globals: Record<string, unknown> = {
     window: Object.assign(events, { matchMedia: () => ({ matches: reduced }) }),
     location,
+    history: {
+      replaceState: (_state: unknown, _title: string, next: string) => {
+        location.hash = next;
+      },
+    },
     requestAnimationFrame: (frame: () => void) => frames.push(frame),
     cancelAnimationFrame: () => {
       frames = [];
@@ -115,6 +121,21 @@ test('only settings hashes carry a settings target', () => {
   }
 });
 
+test('a settings link moves to the tab that renders the setting', () => {
+  for (const [hash, redirect] of [
+    ['#config?setting=chat.composer.delivery', '#config/settings?setting=chat.composer.delivery'],
+    ['#config?section=notifications', '#config/settings?section=notifications'],
+    ['#config/settings?setting=ui.density', '#config/interface?setting=ui.density'],
+    ['#config/interface?setting=ui.density&machines=a', null],
+    ['#config/settings?section=quick-asks', null],
+    ['#config?setting=unknown', null],
+    ['#config', null],
+    ['#config/pool/mac-1?setting=ui.density', null],
+  ] as const) {
+    assert.equal(settingsTabRedirect(hash), redirect, hash);
+  }
+});
+
 test('a target without its own row resolves to its section', () => {
   const section = new Row(COMPOSER);
   const root = { querySelector: (selector: string) => (selector === COMPOSER ? section : null) };
@@ -128,6 +149,7 @@ test('a target without its own row resolves to its section', () => {
 test('a setting link centres, focuses and highlights the exact row, then clears it', (t) => {
   const view = page(t, '#config?setting=chat.composer.delivery', { sections: ['chat-composer'] });
   view.render();
+  assert.equal(view.location.hash, '#config/settings?setting=chat.composer.delivery');
   const section = view.add(COMPOSER);
   const row = view.add(DELIVERY);
   view.render();
@@ -148,7 +170,7 @@ test('a setting link centres, focuses and highlights the exact row, then clears 
 test('Reduce Motion jumps instead of scrolling smoothly and keeps a static highlight', (t) => {
   const view = page(
     t,
-    '#config?setting=chat.composer.delivery',
+    '#config/settings?setting=chat.composer.delivery',
     { sections: ['chat-composer'] },
     true,
   );
@@ -162,13 +184,15 @@ test('Reduce Motion jumps instead of scrolling smoothly and keeps a static highl
 });
 
 test('components ignore targets they do not own or when disabled', (t) => {
-  const other = page(t, '#config?setting=chat.composer.delivery', { sections: ['notifications'] });
+  const other = page(t, '#config/settings?setting=chat.composer.delivery', {
+    sections: ['notifications'],
+  });
   const otherRow = other.add(DELIVERY);
   other.render();
   assert.equal(otherRow.highlighted, false);
   t.mock.timers.reset();
 
-  const popover = page(t, '#config?setting=chat.composer.delivery', {
+  const popover = page(t, '#config/settings?setting=chat.composer.delivery', {
     sections: ['chat-composer'],
     enabled: () => false,
   });
