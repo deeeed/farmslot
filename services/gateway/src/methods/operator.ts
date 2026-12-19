@@ -281,7 +281,7 @@ export async function runRecoveryProposal(
     });
   }
 
-  for (const decision of run.decisions.filter((decision) => !decision.resolvedAt).slice(0, 2)) {
+  for (const decision of run.decisions.filter(decisionNeedsOperator).slice(0, 2)) {
     evidence.push({
       id: `pending-decision-${safeEvidenceId(decision.id)}`,
       source: 'run-state',

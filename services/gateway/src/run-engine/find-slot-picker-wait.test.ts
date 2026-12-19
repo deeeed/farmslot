@@ -387,3 +387,24 @@ test('project inventory notifications include a newly eligible slot outside the 
   assert.equal(hasEngineDecisionWaiter(id), false, 'Refresh the live project inventory');
   assert.equal(await result, 'retry');
 });
+
+test('a holder change wakes the picker when the waiting run changes in the same batch', async (t) => {
+  const h = fixture(t);
+  const result = waitForSlotPickerChange(
+    h.run.id,
+    0,
+    new Set(['owned-slot']),
+    'held',
+    h.read,
+    h.decide,
+    h.revisions,
+    (runId) => runId === 'holder',
+  );
+  await h.waiting();
+  const id = h.pending()!.id;
+  h.ready();
+  h.revisions.advance({ family: 'run', runId: h.run.id });
+  h.revisions.advance({ family: 'run', runId: 'holder' });
+  await until(() => !hasEngineDecisionWaiter(id));
+  assert.equal(await result, 'retry');
+});

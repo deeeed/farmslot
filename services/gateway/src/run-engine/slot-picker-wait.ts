@@ -25,9 +25,10 @@ export function slotOnceFree(slot: SlotStatus): SlotStatus {
   return { ...slot, lifecycle: 'ready', phase: null, currentRunId: null, agent: 'idle' };
 }
 
+/** A run that moves without its operator; one parked on an operator wait keeps its slot. */
 function isWorkingRun(runId: string): boolean {
   const run = getRun(runId);
-  return run !== undefined && ACTIVE_RUN_STATUSES.includes(run.status);
+  return run !== undefined && ACTIVE_RUN_STATUSES.includes(run.status) && !run.waitingForOperator;
 }
 
 /**
@@ -231,9 +232,11 @@ export async function waitForSlotPickerChange(
     if (!active) return;
     const current = getRun(runId);
     if (changes.some(({ key }) => key.family === 'run' && key.runId === runId)) {
-      if (runSupersededSince(current, generation)) stop();
-      // Run progress does not change fleet availability; only cancellation owns this wake.
-      return;
+      // This run's own progress does not change fleet availability; only cancellation does.
+      if (runSupersededSince(current, generation)) {
+        stop();
+        return;
+      }
     }
     if (
       !changes.some(

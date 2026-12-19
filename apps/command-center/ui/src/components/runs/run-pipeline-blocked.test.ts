@@ -18,7 +18,10 @@ import {
   renderReviewPipelineNode,
   type RunPipelineSpecialNodeRenderContext,
 } from './run-pipeline-special-node-renderers.js';
-import { renderDefaultPipelineNode } from './run-pipeline-svg-renderers.js';
+import {
+  renderDefaultPipelineNode,
+  renderPipelineDecisions,
+} from './run-pipeline-svg-renderers.js';
 
 const reason =
   'Step 6 recipe prerequisite cannot be met: the configured action catalog has no rendered ' +
@@ -234,4 +237,27 @@ test('a review with no recorded verdict or error has no red failure glyph', () =
   const review = litText(renderReviewPipelineNode(nodeFor(run, 'review'), context(run)));
   assert.doesNotMatch(review, new RegExp(colors.statusFail));
   assert.doesNotMatch(review, />\s*x\s*<\/text>/);
+});
+
+test('a queued slot wait puts no decision marker on the pipeline; a blocked one does', () => {
+  const markers = (queue?: object) => {
+    const run = {
+      ...blockedRun,
+      decisions: [
+        {
+          id: 'd-1',
+          type: 'engine_no_suitable_slot',
+          title: 'Waiting',
+          description: '',
+          actions: [],
+          createdAt: '2026-12-19T00:00:00Z',
+          payload: { kind: 'slot_picker', queue },
+        },
+      ],
+    } as unknown as Run;
+    const nodes = new Map(computeLayout(run).nodes.map((node) => [node.id, node]));
+    return litText(renderPipelineDecisions(run, nodes));
+  };
+  assert.doesNotMatch(markers({ slots: [{ slotId: 'q-1' }], total: 1 }), /pipeline-decision/);
+  assert.match(markers(), /decision-pending/);
 });

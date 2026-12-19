@@ -239,6 +239,24 @@ test('a slot whose run waits for a person blocks the run', async () => {
   assertBlocked(await findSlot());
 });
 
+test('a slot whose worker is parked on its operator blocks the run until the worker resumes', async () => {
+  const waitingForOperator = {
+    who: 'operator',
+    reason: 'Answer the question',
+    since: new Date().toISOString(),
+    contextId: 'worker',
+    attemptId: 'attempt-1',
+  };
+  const holder = newRun('monitoring', { slotId: 'q-1', waitingForOperator });
+  await writeFleet(heldBy('q-1', holder));
+  const run = await findSlot();
+  assertBlocked(run);
+
+  updateRun(holder.id, { waitingForOperator: undefined });
+  resourceRevisions.advance({ family: 'run', runId: holder.id });
+  await until(() => !!runSlotQueueWait(getRun(run.id)!), 'the resumed worker queues the run');
+});
+
 test('a holder that reaches its human gate turns the queue into a block, and back', async () => {
   const holder = newRun('monitoring', { slotId: 'q-1' });
   await writeFleet(heldBy('q-1', holder));
