@@ -89,7 +89,6 @@ import {
 } from './run-list-inventory.js';
 import {
   activeTabCount,
-  countRunListProjections,
   type FilteredRunListView,
   type FilterRunListInput,
   hasRunListFilters,
@@ -101,6 +100,7 @@ import {
   runListObservationAttributes,
   runProgressSummary,
   shouldShowRunFamilyGroups,
+  shownRunCounts,
   TERMINAL_STATUSES,
 } from './run-list-model.js';
 import {
@@ -682,7 +682,8 @@ export class RunList extends RunListState {
   }
 
   render() {
-    const { visible: filtered, collapsedByFamily } = this.filteredRunView;
+    const view = this.filteredRunView;
+    const { visible: filtered, collapsedByFamily } = view;
     const familyGroups = orderFamilyGroupsByRunList(filtered);
     const showCheckboxes = this.manageMode;
     const selCount = this.selectedIds.size;
@@ -696,15 +697,13 @@ export class RunList extends RunListState {
     const compareAllowed =
       selectedRuns.length === 2 && canCompareRuns(selectedRuns[0], selectedRuns[1]);
     const selectedRunId = this.selectedRunId;
-    // With version lists, every live run's projection counts, even while some rows are not held.
     const projections = getResourceCache()?.runListProjections?.();
-    const counts = projections
-      ? countRunListProjections(projections, this.listFilters)
-      : { total: this.runs.length, filtered: filtered.length };
+    const unfolded = this.expandedSupersededFamilies;
+    const shown = shownRunCounts(projections, this.listInput, view, unfolded);
 
     return html`
       ${renderRunListToolbar({
-        totalCount: counts.total,
+        totalCount: (projections ?? this.runs).length,
         tab: this.tab,
         activeCount: activeTabCount(this.listInput),
         manageMode: this.manageMode,
@@ -720,8 +719,8 @@ export class RunList extends RunListState {
         tagFilter: this.tagFilter,
         flowFilter: this.flowFilter,
         sortBy: this.sortBy,
-        filteredCount: counts.filtered,
-        totalCount: counts.total,
+        filteredCount: shown.filtered,
+        totalCount: shown.total,
         flowOptions: FLOW_OPTIONS,
         sortOptions: SORT_OPTIONS,
         setSearchQuery: (value) => {

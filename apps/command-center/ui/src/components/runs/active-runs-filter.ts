@@ -1,7 +1,6 @@
 import {
-  partitionSupersededPrepareRuns,
   type RunListRow,
-  selectRunList,
+  selectVisibleActiveRuns,
   slotMachineMap,
   type SlotStatus,
 } from '@farmslot/protocol';
@@ -17,11 +16,9 @@ export function activeRunsForGlobalFilters(
   globalFilters: GlobalFilters,
   slots: readonly Pick<SlotStatus, 'slot' | 'machine'>[],
 ): RunListRow[] {
-  const active = selectRunList(runs, {
-    scope: 'active',
+  return selectVisibleActiveRuns(runs, {
     projects: globalFilters.projects,
     machines: globalFilters.machines,
     slotMachines: slotMachineMap(slots),
   });
-  return partitionSupersededPrepareRuns(active).visible;
 }

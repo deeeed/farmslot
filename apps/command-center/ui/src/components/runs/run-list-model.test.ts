@@ -18,6 +18,7 @@ import {
   activeTabCount,
   countRunListProjections,
   filterRunList,
+  type FilterRunListInput,
   hasRunListFilters,
   isArchivableRun,
   partitionFilteredRunList,
@@ -27,6 +28,7 @@ import {
   runListObservationAttributes,
   runProgressSummary,
   shouldShowRunFamilyGroups,
+  shownRunCounts,
   showsRunProgress,
 } from './run-list-model.js';
 
@@ -1157,6 +1159,33 @@ test('the Active badge and tab count the cards shown, not collapsed failed prepa
   );
   const onlySolo = { ...withSolo, globalFilters: { projects: ['project-b'], machines: [] } };
   assert.deepEqual([badge(onlySolo), activeTabCount(onlySolo)], [1, 1]);
+
+  // `Showing X of Y` counts the same cards, from held rows and from version-list projections.
+  const showing = (view: FilterRunListInput, unfolded?: ReadonlySet<string>) => {
+    const partition = partitionFilteredRunList(view);
+    const held = shownRunCounts(undefined, view, partition, unfolded);
+    const projected = shownRunCounts(
+      view.runs.map((row) => runListProjection(row as Run)),
+      view,
+      partition,
+      unfolded,
+    );
+    assert.deepEqual(projected, held);
+    return `${held.filtered} of ${held.total}`;
+  };
+  assert.equal(showing(input), '3 of 3');
+  assert.equal(showing(withSolo), '4 of 4');
+  assert.equal(showing(input, new Set(['project-a::fam-trials'])), '6 of 6');
+  assert.equal(showing({ ...input, manageMode: true }), '6 of 6');
+  assert.equal(showing({ ...input, selectedRunId: 'trial-1-r1' }), '4 of 4');
+  assert.equal(showing({ ...input, searchQuery: 'trial 2' }), '2 of 6');
+  assert.equal(showing({ ...input, tab: 'all', statusFilter: 'failed' }), '3 of 6');
+  // A run the view does not hold still counts.
+  const unheld = [...input.runs, run('unheld', { status: 'monitoring' })].map(runListProjection);
+  assert.deepEqual(shownRunCounts(unheld, input, partitionFilteredRunList(input)), {
+    total: 4,
+    filtered: 4,
+  });
 
   // Manage mode lists the collapsed cards and counts them; opening a hidden one moves no count.
   const managed = { ...input, manageMode: true };

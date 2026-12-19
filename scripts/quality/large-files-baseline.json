@@ -83,7 +83,7 @@
     "apps/command-center/ui/src/components/runs/run-detail-session-renderers.ts": 629,
     "apps/command-center/ui/src/components/runs/run-detail-styles.ts": 749,
     "apps/command-center/ui/src/components/runs/run-list-styles.ts": 636,
-    "apps/command-center/ui/src/components/runs/run-list.ts": 1298,
+    "apps/command-center/ui/src/components/runs/run-list.ts": 1297,
     "apps/command-center/ui/src/components/runs/run-pipeline-model.ts": 836,
     "apps/command-center/ui/src/components/runs/run-pipeline-special-node-renderers.ts": 845,
     "apps/command-center/ui/src/components/runs/run-pipeline.ts": 621,

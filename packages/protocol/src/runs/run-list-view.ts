@@ -186,6 +186,17 @@ export function partitionSupersededPrepareRuns<R extends SupersededPrepareRun>(
   return { visible, collapsedByFamily };
 }
 
+/**
+ * The active runs a run list shows as rows: failed prepares that a newer active retry superseded
+ * are collapsed there, so the active counts of every app leave them out.
+ */
+export function selectVisibleActiveRuns(
+  runs: readonly RunListRow[],
+  query: Omit<RunListQuery, 'scope'> = {},
+): RunListRow[] {
+  return partitionSupersededPrepareRuns(selectRunList(runs, { ...query, scope: 'active' })).visible;
+}
+
 function slotOf(run: Run | RunListRow | RunListProjection): string | null {
   return 'projected' in run ? run.slotId : resolveRunSlotId(run);
 }

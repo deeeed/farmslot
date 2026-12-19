@@ -1,1 +1,2 @@
 - Add `SlotPickerPayload.queue` and shared `runSlotQueueWait` / `decisionNeedsOperator` helpers, so a run waiting for a busy slot displays as `Queued` instead of `blocked`.
+- Add `selectVisibleActiveRuns`, the active runs a run list shows as rows, shared by the Command Center and Companion counts.

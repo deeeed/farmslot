@@ -3,7 +3,7 @@
  * retried, in one family of the real run store behind an in-process gateway. At 1280x860 and
  * 375x812 the sidebar badge, the activity bar and the `Active (N)` tab equal the cards shown, and
  * the toggle for the hidden failures is inside the viewport and opens them. Manage mode shows and
- * counts all six.
+ * counts all six. `Showing X of Y runs` always equals the cards on screen.
  * Isolated: temp home, runs and ports; the run engine never starts.
  * Needs a headless CDP browser on FARMSLOT_CDP_PORT:
  *   FARMSLOT_CDP_PORT=9431 TSX_TSCONFIG_PATH=services/gateway/tsconfig.json node --import tsx \
@@ -76,6 +76,7 @@ interface Seen {
   overflow: number;
   badge: string;
   bar: string;
+  showing: string;
   tab: string;
   cards: number;
   toggle: { left: number; right: number; text: string; reachable: boolean } | null;
@@ -90,6 +91,7 @@ const SEEN = `const d=document.documentElement;const one=s=>all.find(e=>e.matche
   return {width:innerWidth,overflow:Math.max(d.scrollWidth,document.body.scrollWidth)-innerWidth,
     badge:one('[data-sidebar-section=runs]')?.querySelector('.fa-badge-count')?.textContent.trim(),
     bar:(one('fleet-summary-bar')?.shadowRoot.textContent.match(/Runs\\s*(\\d+)\\s*active/)??[])[1],
+    showing:one('.result-count')?.textContent.trim(),
     tab:one('[data-testid=runs-view-active]')?.textContent.trim(),
     cards:all.filter(e=>e.matches('.run-card')&&e.getBoundingClientRect().height>0).length,
     toggle:r?{left:r.left,right:r.right,text:t.textContent.trim(),reachable:hit===t}:null};`;
@@ -173,6 +175,7 @@ try {
     await shot(`${name}-${width}`);
     assert.ok(seen.overflow <= 0, `no horizontal overflow at ${width}`);
     assert.equal(seen.badge, '3', 'the sidebar badge counts the running trials');
+    assert.equal(seen.showing, `Showing ${cards} of ${cards} runs`);
     assert.equal(seen.bar, '3', 'the activity bar counts the running trials');
     return seen;
   };

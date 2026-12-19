@@ -238,6 +238,29 @@ export function countRunListProjections(
   };
 }
 
+/**
+ * The `Showing X of Y` counts. Failed prepares still folded behind a newer retry are in neither
+ * number; a family whose failures are unfolded, like Manage mode, counts them again.
+ */
+export function shownRunCounts(
+  projections: readonly RunListProjection[] | undefined,
+  input: FilterRunListInput,
+  view: FilteredRunListView,
+  unfoldedFamilies: ReadonlySet<string> = new Set(),
+): { total: number; filtered: number } {
+  const folded = new Set<string>();
+  let unfolded = 0;
+  for (const [family, collapsed] of view.collapsedByFamily) {
+    if (unfoldedFamilies.has(family)) unfolded += collapsed.length;
+    else for (const run of collapsed) folded.add(run.id);
+  }
+  const listed = (run: { id: string }) => !folded.has(run.id);
+  // With version lists, every live run's projection counts, even while some rows are not held.
+  return projections
+    ? countRunListProjections(projections.filter(listed), input)
+    : { total: input.runs.filter(listed).length, filtered: view.visible.length + unfolded };
+}
+
 /** The run list's observation, on its host for proofs and the reconnect baseline to read. */
 export function runListObservationAttributes(observation: ResourceQueryState<RunListResult>): {
   'data-runs-status': string;
