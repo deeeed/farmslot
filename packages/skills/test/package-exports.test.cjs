@@ -17,6 +17,7 @@ for (const skillName of [
   'recipe-quality',
   'recipe-doctor',
   'recipe-harness',
+  'local-eval',
   'project-adopt',
   'packet',
   'farmslot-session',
