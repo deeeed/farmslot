@@ -193,3 +193,31 @@ test('selectSlot refuses stale fleet snapshots for both modes', () => {
   assert.ok(!explicit.ok);
   assert.equal(explicit.code, 'FLEET_STALE');
 });
+
+test('find-slot refuses a pinned slot or every candidate on a node under the disk floor', () => {
+  const low = { diskFreeBytes: 20e9, diskFloorBytes: 50e9 };
+  const load = (disk: { diskFreeBytes: number; diskFloorBytes: number }) => ({
+    cpuPercent: 1,
+    memoryPercent: 1,
+    diskPercent: 98,
+    headroom: 'green',
+    ...disk,
+  });
+  const full = slot({ slot: 'full-1', machine: 'full', hostLoad: load(low) });
+  const roomy = slot({
+    slot: 'roomy-1',
+    machine: 'roomy',
+    hostLoad: load({ diskFreeBytes: 400e9, diskFloorBytes: 50e9 }),
+  });
+  const pinned = selectSlot(fleet([full, roomy]), { slotId: 'full-1' });
+  assert.equal(pinned.ok, false);
+  assert.equal(!pinned.ok && pinned.code, 'DISK_FLOOR');
+  assert.match(!pinned.ok ? pinned.reason : '', /refused \(infra\): node full has 20 GB free/u);
+
+  const picked = selectSlot(fleet([full, roomy]), { project: 'demo-farm' });
+  assert.equal(picked.ok && picked.slot.slot, 'roomy-1');
+
+  const none = selectSlot(fleet([full]), { project: 'demo-farm' });
+  assert.equal(!none.ok && none.code, 'DISK_FLOOR');
+  assert.deepEqual(!none.ok && none.details.length, 1);
+});

@@ -26,8 +26,8 @@ export const queuedStripStyles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.accent + '66',
     backgroundColor: colors.accent + '18',
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs + 2,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
     gap: spacing.xs,
   },
   headerRow: {
@@ -80,10 +80,12 @@ export const queuedStripStyles = StyleSheet.create({
     fontSize: fonts.sizeXs,
     fontWeight: '500',
   },
-  chevron: {
-    color: colors.textMuted,
-    fontSize: fonts.sizeXs,
-    flexShrink: 0,
+  previewRow: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs + 2,
   },
   body: {
     borderTopWidth: StyleSheet.hairlineWidth,

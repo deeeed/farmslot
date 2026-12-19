@@ -30,11 +30,14 @@ type ViewRef = ComponentRef<typeof View>;
 export interface SettingsSpotlightState {
   activeId: SettingAnchorId | null;
   register: (id: SettingAnchorId, view: ViewRef) => () => void;
+  /** Scrolls to and highlights one anchor once it is on screen, e.g. a settings search result. */
+  focus: (id: SettingAnchorId) => void;
 }
 
 export const SettingsSpotlightContext = createContext<SettingsSpotlightState>({
   activeId: null,
   register: () => () => undefined,
+  focus: () => undefined,
 });
 
 export interface SettingsSpotlightInput {
@@ -91,14 +94,22 @@ export function useSettingsSpotlight({
     [viewportRef],
   );
 
+  const seek = useCallback(
+    (candidates: readonly SettingAnchorId[]) => {
+      if (!candidates.length) return;
+      pending.current = candidates;
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => reveal(true), SETTINGS_SPOTLIGHT_WAIT_MS);
+      reveal(false);
+    },
+    [reveal],
+  );
+
   useEffect(() => {
-    const candidates = settingAnchorCandidates(requestedSection, requestedSetting);
-    if (!candidates.length) return;
-    pending.current = candidates;
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => reveal(true), SETTINGS_SPOTLIGHT_WAIT_MS);
-    reveal(false);
-  }, [linksOpened, requestedSection, requestedSetting, reveal]);
+    seek(settingAnchorCandidates(requestedSection, requestedSetting));
+  }, [linksOpened, requestedSection, requestedSetting, seek]);
+
+  const focus = useCallback((id: SettingAnchorId) => seek([id]), [seek]);
 
   useEffect(() => () => clearTimeout(timer.current), []);
 
@@ -113,7 +124,7 @@ export function useSettingsSpotlight({
     [reveal],
   );
 
-  return useMemo(() => ({ activeId, register }), [activeId, register]);
+  return useMemo(() => ({ activeId, register, focus }), [activeId, register, focus]);
 }
 
 /** A view that a settings deep link can scroll to and highlight. */

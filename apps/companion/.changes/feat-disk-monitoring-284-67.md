@@ -1,0 +1,1 @@
+- Fleet machine headers show a `DISK` badge with the free space when a node is under 100 GB (warning) or 50 GB (critical), and Ask Co-Pilot includes the disk alert.

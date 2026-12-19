@@ -10,26 +10,18 @@ import {
 } from '../../components/CollapsibleHeader';
 import { useShownMarker } from '../../hooks/useShownMarker';
 import { baseStyles, spacing } from '../../lib/theme';
-import { SourceStatusSection } from '../sources/SourceStatusSection';
 
-import { DailyPreferencesSection } from './components/DailyPreferencesSection';
-import { ExternalFileSettingsSection } from './components/ExternalFileSettingsSection';
-import { FeaturesSettingsSection } from './components/FeaturesSettingsSection';
-import { MicrophoneSetupCard } from './components/MicrophoneSetupCard';
-import { NotificationsSettingsSection } from './components/NotificationsSettingsSection';
-import { QuickAsksSettingsSection } from './components/QuickAsksSettingsSection';
-import { QuickConnectCard } from './components/QuickConnectCard';
-import { SessionTransportSettingsSection } from './components/SessionTransportSettingsSection';
+import { SettingsCategoryContent } from './components/SettingsCategoryContent';
+import { SettingsHub } from './components/SettingsHub';
 import { SettingsModals } from './components/SettingsModals';
-import { SubscriptionQuotaSection } from './components/SubscriptionQuotaSection';
-import { WorkspaceSystemSection } from './components/WorkspaceSystemSection';
 import { settingsStyles as styles } from './settings.styles';
-import { SettingsHeroCard } from './SettingsHeroCard';
+import { SETTINGS_CATEGORY_TITLES } from './settings-hub-model';
 import {
   SettingsSpotlightContext,
   type SettingsSpotlightInput,
   useSettingsSpotlight,
 } from './SettingsSpotlight';
+import { useSettingsCategoryNav } from './use-settings-category-nav';
 import { useSettingsController, type UseSettingsControllerInput } from './use-settings-controller';
 
 export type SettingsScreenProps = UseSettingsControllerInput &
@@ -66,14 +58,27 @@ export function SettingsScreen({
     quickConnectProps,
     microphoneCardProps,
     dailyPreferencesProps,
-    workspaceSystemProps,
+    sheetRowsProps,
     modalsProps,
   } = useSettingsController({ requestedSheet, onConsumeRequestedSheet });
+
+  const { category, openCategory, query, setQuery, openResult } = useSettingsCategoryNav({
+    requestedSection,
+    requestedSetting,
+    quickAsksSheetOpen,
+    focus: spotlight.focus,
+    scrollToTop: useCallback(
+      () => scrollRef.current?.scrollTo({ y: 0, animated: false }),
+      [scrollRef],
+    ),
+  });
+
+  const title = category ? SETTINGS_CATEGORY_TITLES[category] : 'Settings';
 
   return (
     <View ref={viewportRef} collapsable={false} style={baseStyles.container}>
       <CollapsibleHeaderBar
-        title="Settings"
+        title={title}
         scrollY={scrollY}
         showFilterError={false}
         showConnectionBanner={true}
@@ -90,40 +95,36 @@ export function SettingsScreen({
         contentContainerStyle={[styles.content, { paddingBottom: spacing.xxxl + insets.bottom }]}
       >
         <SettingsSpotlightContext.Provider value={spotlight}>
-          <CollapsibleLargeTitle title="Settings" subtitle={appDisplayName} scrollY={scrollY} />
-
-          <SettingsHeroCard {...heroCardProps} />
-
-          <QuickConnectCard {...quickConnectProps} />
-
-          <MicrophoneSetupCard {...microphoneCardProps} />
-
-          <SourceStatusSection
-            context={{
-              target: { scope: 'farm', targetId: 'farm' },
-              actions: ['sync', 'pin', 'unpin'],
-            }}
+          <CollapsibleLargeTitle
+            title={title}
+            subtitle={category ? undefined : appDisplayName}
+            scrollY={scrollY}
           />
 
-          <NotificationsSettingsSection />
-
-          <DailyPreferencesSection {...dailyPreferencesProps} />
-
-          <SessionTransportSettingsSection />
-
-          <SubscriptionQuotaSection />
-
-          <ExternalFileSettingsSection />
-
-          <FeaturesSettingsSection />
-
-          <QuickAsksSettingsSection
-            sheetOpen={quickAsksSheetOpen}
-            onOpenSheet={onOpenQuickAsksSheet}
-            onCloseSheet={onCloseQuickAsksSheet}
-          />
-
-          <WorkspaceSystemSection {...workspaceSystemProps} />
+          {category ? (
+            <SettingsCategoryContent
+              category={category}
+              onBack={() => openCategory(null)}
+              heroCardProps={heroCardProps}
+              quickConnectProps={quickConnectProps}
+              microphoneCardProps={microphoneCardProps}
+              dailyPreferencesProps={dailyPreferencesProps}
+              sheetRowsProps={sheetRowsProps}
+              quickAsksSheetOpen={quickAsksSheetOpen}
+              onOpenQuickAsksSheet={onOpenQuickAsksSheet}
+              onCloseQuickAsksSheet={onCloseQuickAsksSheet}
+            />
+          ) : (
+            <SettingsHub
+              query={query}
+              onChangeQuery={setQuery}
+              onOpenCategory={openCategory}
+              onOpenResult={openResult}
+              heroCardProps={heroCardProps}
+              quickConnectProps={quickConnectProps}
+              sheetRowsProps={sheetRowsProps}
+            />
+          )}
 
           <View
             testID="companion-screen-settings-end"

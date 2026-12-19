@@ -1,0 +1,1 @@
+- The gateway API reference lists `fleet.worktrees.prune`.

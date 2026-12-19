@@ -1,4 +1,5 @@
 import {
+  NATIVE_QUEUED_DELIVERY_LABEL,
   nativeDeliveryLabel,
   nativeMessageCancelable,
   nativeMessageShown,
@@ -85,6 +86,18 @@ export function boundNativeQueuedReceiptText(text: string): {
 export function formatNativeQueuedAttachmentCount(count: number): string | undefined {
   if (count <= 0) return undefined;
   return count === 1 ? '1 attachment' : `${count} attachments`;
+}
+
+/** Compact queued strip header, e.g. `"Queued (3)"`. */
+export function formatNativeQueuedHeader(count: number): string {
+  return `Queued (${count})`;
+}
+
+/** A queued row's delivery status, or undefined while it simply waits for the next turn. */
+export function nativeQueuedRowStatus(
+  item: Pick<NativeQueuedFollowUp, 'deliveryLabel'>,
+): string | undefined {
+  return item.deliveryLabel === NATIVE_QUEUED_DELIVERY_LABEL ? undefined : item.deliveryLabel;
 }
 
 /** Shared truncation caption derived from `NATIVE_QUEUED_TEXT_MAX_BYTES`. */

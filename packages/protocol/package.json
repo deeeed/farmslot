@@ -540,6 +540,11 @@
       "import": "./dist/node/tcp-metrics.js",
       "default": "./dist/node/tcp-metrics.js"
     },
+    "./node/disk-volumes": {
+      "types": "./dist/node/disk-volumes.d.ts",
+      "import": "./dist/node/disk-volumes.js",
+      "default": "./dist/node/disk-volumes.js"
+    },
     "./node/farm-paths": {
       "types": "./dist/node/farm-paths.d.ts",
       "import": "./dist/node/farm-paths.js",

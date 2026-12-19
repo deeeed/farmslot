@@ -4,9 +4,11 @@ import { Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } fro
 import type { NativeChatAttachmentRef } from '@farmslot/protocol';
 import {
   formatNativeQueuedAttachmentCount,
+  formatNativeQueuedHeader,
   formatNativeQueuedTruncatedNotice,
   NATIVE_QUEUED_LEGACY_HINT,
   type NativeQueuedFollowUp,
+  nativeQueuedRowStatus,
   summarizeNativeQueuedFollowUp,
 } from '@farmslot/protocol/native-session-models/queued-followups';
 
@@ -95,7 +97,7 @@ function QueuedFollowUpInlineEditor({
         </Text>
       ) : null}
       <View style={styles.footerRow}>
-        <Text style={styles.metaText}>{item.deliveryLabel}</Text>
+        <Text style={styles.metaText}>{nativeQueuedRowStatus(item) ?? ''}</Text>
         <View style={styles.actionsRow}>
           <Pressable
             testID="companion-native-queued-edit-save"
@@ -125,7 +127,31 @@ function QueuedFollowUpInlineEditor({
   );
 }
 
-function QueuedFollowUpPreviewHeader({
+function QueuedFollowUpChips({
+  item,
+  attachmentPill,
+}: {
+  item: NativeQueuedFollowUp;
+  attachmentPill: string | undefined;
+}) {
+  return (
+    <>
+      {!item.isLocal && (item.text?.trim() || item.attachmentCount > 0) ? (
+        <View testID="companion-native-queued-origin" style={styles.originChip}>
+          <Text style={styles.originChipText}>Other client</Text>
+        </View>
+      ) : null}
+      {attachmentPill ? (
+        <View testID="companion-native-queued-attachments" style={styles.attachmentChip}>
+          <Text style={styles.attachmentChipText}>{attachmentPill}</Text>
+        </View>
+      ) : null}
+    </>
+  );
+}
+
+/** One tight line: optional chips and the first prompt line; tapping it expands the full text. */
+function QueuedFollowUpPreview({
   item,
   preview,
   attachmentPill,
@@ -140,50 +166,26 @@ function QueuedFollowUpPreviewHeader({
   expanded: boolean;
   onToggle: (commandId: string) => void;
 }) {
-  if (hasFullText) {
-    return (
-      <Pressable
-        testID="companion-native-queued-toggle"
-        accessibilityRole="button"
-        accessibilityState={{ expanded }}
-        accessibilityLabel="Toggle queued prompt preview"
-        style={styles.headerRow}
-        onPress={() => onToggle(item.commandId)}
-      >
-        <View style={styles.badge}>
-          <Text style={styles.badgeText}>QUEUED</Text>
-        </View>
-        {!item.isLocal ? (
-          <View testID="companion-native-queued-origin" style={styles.originChip}>
-            <Text style={styles.originChipText}>Other client</Text>
-          </View>
-        ) : null}
-        <Text numberOfLines={1} style={styles.preview}>
-          {preview}
-        </Text>
-        {attachmentPill ? (
-          <View testID="companion-native-queued-attachments" style={styles.attachmentChip}>
-            <Text style={styles.attachmentChipText}>{attachmentPill}</Text>
-          </View>
-        ) : null}
-        <Text style={styles.chevron}>{expanded ? '▾' : '▸'}</Text>
-      </Pressable>
-    );
-  }
-  return (
-    <View style={styles.headerRow}>
-      <View style={styles.badge}>
-        <Text style={styles.badgeText}>QUEUED</Text>
-      </View>
-      {!item.isLocal && item.attachmentCount > 0 ? (
-        <View testID="companion-native-queued-origin" style={styles.originChip}>
-          <Text style={styles.originChipText}>Other client</Text>
-        </View>
-      ) : null}
+  const content = (
+    <>
+      <QueuedFollowUpChips item={item} attachmentPill={attachmentPill} />
       <Text numberOfLines={1} style={styles.preview}>
         {preview}
       </Text>
-    </View>
+    </>
+  );
+  if (!hasFullText) return <View style={styles.previewRow}>{content}</View>;
+  return (
+    <Pressable
+      testID="companion-native-queued-toggle"
+      accessibilityRole="button"
+      accessibilityState={{ expanded }}
+      accessibilityLabel="Toggle queued prompt preview"
+      style={styles.previewRow}
+      onPress={() => onToggle(item.commandId)}
+    >
+      {content}
+    </Pressable>
   );
 }
 
@@ -298,17 +300,33 @@ export function QueuedFollowUpRow({
   const hasFullText = Boolean(item.text?.trim());
   const isLegacyFallback = !hasFullText && !item.isLocal && item.attachmentCount === 0;
   const showInlineEdit = item.inlineEditable && Boolean(onEditStart);
+  const status = nativeQueuedRowStatus(item);
 
   return (
     <View testID="companion-native-queued-item" style={styles.card}>
-      <QueuedFollowUpPreviewHeader
-        item={item}
-        preview={preview}
-        attachmentPill={attachmentPill}
-        hasFullText={hasFullText}
-        expanded={expanded}
-        onToggle={onToggle}
-      />
+      <View style={styles.headerRow}>
+        <QueuedFollowUpPreview
+          item={item}
+          preview={preview}
+          attachmentPill={attachmentPill}
+          hasFullText={hasFullText}
+          expanded={expanded}
+          onToggle={onToggle}
+        />
+        <QueuedFollowUpActions
+          item={item}
+          disabled={disabled}
+          showInlineEdit={showInlineEdit}
+          onSteer={onSteer}
+          onCancel={onCancel}
+          onEditStart={onEditStart}
+        />
+      </View>
+      {status ? (
+        <Text testID="companion-native-queued-status" style={styles.metaText}>
+          {status}
+        </Text>
+      ) : null}
       <NativeMessageAttachments attachments={attachments} previewUris={attachmentPreviewUris} />
       {hasFullText && expanded ? (
         <View testID="companion-native-queued-full-text" style={styles.body}>
@@ -327,17 +345,6 @@ export function QueuedFollowUpRow({
           {NATIVE_QUEUED_LEGACY_HINT}
         </Text>
       ) : null}
-      <View style={styles.footerRow}>
-        <Text style={styles.metaText}>{item.deliveryLabel}</Text>
-        <QueuedFollowUpActions
-          item={item}
-          disabled={disabled}
-          showInlineEdit={showInlineEdit}
-          onSteer={onSteer}
-          onCancel={onCancel}
-          onEditStart={onEditStart}
-        />
-      </View>
     </View>
   );
 }
@@ -431,9 +438,9 @@ export const NativeQueuedFollowUpsStrip = memo(function NativeQueuedFollowUpsStr
 
   return (
     <View testID="companion-native-queued-strip" style={styles.strip}>
-      {items.length >= 2 && onSteerAll ? (
-        <View testID="companion-native-queued-header" style={styles.queueHeader}>
-          <Text style={styles.queueHeaderCount}>{items.length} queued follow-ups</Text>
+      <View testID="companion-native-queued-header" style={styles.queueHeader}>
+        <Text style={styles.queueHeaderCount}>{formatNativeQueuedHeader(items.length)}</Text>
+        {items.length >= 2 && onSteerAll ? (
           <Pressable
             testID="companion-native-queued-steer-all"
             accessibilityRole="button"
@@ -452,8 +459,8 @@ export const NativeQueuedFollowUpsStrip = memo(function NativeQueuedFollowUpsStr
           >
             <Text style={styles.steerButtonText}>Steer all ({items.length})</Text>
           </Pressable>
-        </View>
-      ) : null}
+        ) : null}
+      </View>
       <QueuedRows>
         {items.map((item) => (
           <QueuedFollowUpRow

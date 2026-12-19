@@ -1,12 +1,14 @@
-import type {
-  DecisionAction,
-  MachineHealth,
-  PendingDecision,
-  ProviderCliHealth,
-  Run,
-  RunDecision,
-  RunListRow,
-  SlotStatus,
+import {
+  type DecisionAction,
+  machineDiskAlertText,
+  machineDiskStatus,
+  type MachineHealth,
+  type PendingDecision,
+  type ProviderCliHealth,
+  type Run,
+  type RunDecision,
+  type RunListRow,
+  type SlotStatus,
 } from '@farmslot/protocol';
 
 export const MAX_COMPANION_COPILOT_DRAFT_LENGTH = 600;
@@ -167,7 +169,7 @@ export function isCompanionMachineUnhealthy(machine: MachineHealth | undefined):
   if (machine.workerCliHealth && !machine.workerCliHealth.ok) return true;
   const tcpSeverity = machine.system?.tcp?.severity;
   if (tcpSeverity === 'warning' || tcpSeverity === 'critical') return true;
-  return false;
+  return (machineDiskStatus(machine)?.level ?? 'ok') !== 'ok';
 }
 
 export function buildFleetMachineSections(
@@ -273,6 +275,7 @@ export function buildCompanionMachineCopilotDraft(machine: MachineHealth): strin
     providerIssues.length > 0 ? `Provider CLI: ${providerIssues.join('; ')}` : '',
     workerUnhealthy ? 'Worker CLI: unhealthy' : '',
     tcpWarning ? `TCP: ${tcpWarning}` : '',
+    machineDiskAlertText(machine) ?? '',
     'Explain what is causing this warning and recommend safe remediation.',
   ].filter(Boolean);
 
