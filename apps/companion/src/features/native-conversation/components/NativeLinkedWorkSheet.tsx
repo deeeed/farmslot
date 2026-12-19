@@ -1,5 +1,5 @@
 // ADR-079 section 4: linked-work chip and `+ Link` sheet for the open conversation.
-import { memo, useCallback, useEffect, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useState } from 'react';
 import { Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import {
@@ -8,7 +8,6 @@ import {
   type NativeSessionWorkLinksInput,
   type NativeSessionWorkLinksRemoval,
   parseSessionWorkLinkInput,
-  resolveSessionWorkLinkDrops,
   type SessionWorkLinkItem,
   sessionWorkLinkItems,
   type SessionWorkLinkKind,
@@ -18,7 +17,6 @@ import { BottomSheet, BottomSheetScrollView } from '../../../components/BottomSh
 import { SegmentedControl } from '../../../components/ui/SegmentedControl';
 import { requestNativeSessionLinksUpdate } from '../../../lib/sessions-screen';
 import { colors, fonts, spacing } from '../../../lib/theme';
-import { useDrops } from '../../clipboard/use-clips';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 
 import { NativeLinkRow } from './NativeLinkRow';
@@ -88,29 +86,10 @@ function AddLinkForm({
   );
 }
 
-/** Sheet rows; mounted only while the sheet is open, so the drop list is read only then. */
-function LinkedWorkRows({
-  rows,
-  busy,
-  onOpen,
-  onRemove,
-}: {
-  rows: SessionWorkLinkItem[];
-  busy: boolean;
-  onOpen: (row: SessionWorkLinkItem) => void;
-  onRemove: (remove: NativeSessionWorkLinksRemoval) => void;
-}) {
-  const drops = useDrops();
-  return resolveSessionWorkLinkDrops(rows, drops.data?.drops).map((row) => (
-    <NativeLinkRow
-      key={`${row.kind}:${row.id}`}
-      row={row}
-      busy={busy}
-      onOpen={onOpen}
-      onRemove={onRemove}
-    />
-  ));
-}
+/** Drop-resolving rows load with the sheet's first open, keeping the header free of store imports. */
+const NativeLinkedWorkRows = lazy(() =>
+  import('./NativeLinkedWorkRows').then(({ NativeLinkedWorkRows: rows }) => ({ default: rows })),
+);
 
 /** Header chip that counts linked work and opens the sheet to attach, remove, or dismiss links. */
 export const NativeLinkedWorkButton = memo(function NativeLinkedWorkButton({
@@ -180,6 +159,11 @@ export const NativeLinkedWorkButton = memo(function NativeLinkedWorkButton({
     );
   }, []);
 
+  const removeRow = useCallback(
+    (remove: NativeSessionWorkLinksRemoval) => void update({ remove }),
+    [update],
+  );
+
   return (
     <>
       <Pressable
@@ -218,12 +202,19 @@ export const NativeLinkedWorkButton = memo(function NativeLinkedWorkButton({
       >
         <BottomSheetScrollView contentContainerStyle={styles.artifactsSheetList}>
           {open ? (
-            <LinkedWorkRows
-              rows={rows}
-              busy={busy}
-              onOpen={openRow}
-              onRemove={(remove) => void update({ remove })}
-            />
+            <Suspense
+              fallback={rows.map((row) => (
+                <NativeLinkRow
+                  key={`${row.kind}:${row.id}`}
+                  row={row}
+                  busy={busy}
+                  onOpen={openRow}
+                  onRemove={removeRow}
+                />
+              ))}
+            >
+              <NativeLinkedWorkRows rows={rows} busy={busy} onOpen={openRow} onRemove={removeRow} />
+            </Suspense>
           ) : null}
           <AddLinkForm busy={busy} error={error} onLink={link} />
         </BottomSheetScrollView>
