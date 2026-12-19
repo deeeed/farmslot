@@ -243,8 +243,9 @@ export async function executePlanCardReply(
         receiptStatus: 'open',
         pendingCommand: null,
       });
-    } catch {
+    } catch (rollbackErr) {
       // Best-effort rollback: server state wins if the card changed or connection dropped.
+      console.warn('[plan-cards] failed to release reply claim:', rollbackErr);
     }
   };
 
