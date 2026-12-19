@@ -112,22 +112,32 @@ test('renderSessionHealthBanner renders collapsed tappable red/amber pill with h
   assert.match(warnPill, /\$12\.40/);
 });
 
-test('renderHostSessionHealthBanner collapses critical on Dismiss, re-expands on pill click, and lapses next turn', () => {
+test('renderHostSessionHealthBanner collapses critical on Dismiss, preserves focus, delegates handover draft, and lapses next turn', async () => {
   let updates = 0;
+  const focused: string[] = [];
+  const preparedDrafts: string[] = [];
+  let startedNew = false;
   const host: SessionHealthBannerHost = {
     worker: undefined,
     fixedTarget: false,
     compact: false,
     canSend: true,
-    selectedId: 'sess-1',
-    draft: '',
-    prompt: '',
     dispatchCompact: async () => {},
-    startNewSessionHere: () => {},
+    startNewSessionHere: () => {
+      startedNew = true;
+    },
+    prepareUnsentDraft: (text: string) => {
+      preparedDrafts.push(text);
+    },
     key: (name: string) => name,
-    sessionKey: (name: string) => name,
     requestUpdate: () => {
       updates += 1;
+    },
+    updateComplete: Promise.resolve(true),
+    renderRoot: {
+      querySelector: (selector: string) => ({
+        focus: () => focused.push(selector),
+      }),
     },
   };
   const session: NativeSessionInfo = {
@@ -165,11 +175,19 @@ test('renderHostSessionHealthBanner collapses critical on Dismiss, re-expands on
   assert.match(litText(expanded), /data-testid="native-session-health-banner"/);
   assert.match(litText(expanded), /760 MB/);
 
-  // Click Dismiss -> collapses critical alert into tappable red pill.
+  // Click Hand over -> delegates draft persistence to host.prepareUnsentDraft.
+  litButtonClick(expanded, 'native-session-health-handover')?.();
+  assert.equal(startedNew, true);
+  assert.equal(preparedDrafts.length, 1);
+  assert.match(preparedDrafts[0] ?? '', /# Session handover/);
+
+  // Click Dismiss -> collapses critical alert into tappable red pill and focuses pill.
   const onDismiss = litButtonClick(expanded, 'native-session-health-dismiss');
   assert.ok(onDismiss);
   onDismiss();
+  await host.updateComplete;
   assert.equal(updates, 1);
+  assert.equal(focused.at(-1), '[data-testid="native-session-health-pill"]');
 
   const collapsed = renderHostSessionHealthBanner(host, session, null);
   assert.match(litText(collapsed), /data-testid="native-session-health-pill"/);
@@ -180,11 +198,13 @@ test('renderHostSessionHealthBanner collapses critical on Dismiss, re-expands on
   const nextTurn = renderHostSessionHealthBanner(host, { ...session, turnCount: 5 }, null);
   assert.match(litText(nextTurn), /data-testid="native-session-health-banner"/);
 
-  // Tapping the collapsed pill re-expands on the same turn.
+  // Tapping the collapsed pill re-expands on the same turn and restores focus to Dismiss.
   const onExpand = litButtonClick(collapsed, 'native-session-health-pill');
   assert.ok(onExpand);
   onExpand();
+  await host.updateComplete;
   assert.equal(updates, 2);
+  assert.equal(focused.at(-1), '[data-testid="native-session-health-dismiss"]');
 
   const reExpanded = renderHostSessionHealthBanner(host, session, null);
   assert.match(litText(reExpanded), /data-testid="native-session-health-banner"/);

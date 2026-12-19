@@ -17,7 +17,7 @@ import {
 } from '@farmslot/protocol/native-session-models';
 
 import { copyTextToClipboard } from '../../utils/clipboard.js';
-import { safeLsGet, safeLsSet } from '../../utils/storage.js';
+import { safeLsGet } from '../../utils/storage.js';
 
 import type { NativeSessionViewState } from './native-session-view/native-session-view-state.js';
 
@@ -145,18 +145,31 @@ export type SessionHealthBannerHost = Pick<
   | 'fixedTarget'
   | 'compact'
   | 'canSend'
-  | 'selectedId'
-  | 'draft'
-  | 'prompt'
   | 'dispatchCompact'
   | 'startNewSessionHere'
+  | 'prepareUnsentDraft'
   | 'key'
-  | 'sessionKey'
   | 'requestUpdate'
->;
+> & {
+  updateComplete?: Promise<unknown>;
+  renderRoot?: { querySelector(selector: string): unknown };
+};
 
 /** The turn and tone dismissed per view. Ephemeral: never in the URL. */
 const dismissedByHost = new WeakMap<SessionHealthBannerHost, NativeSessionHealthDismissal>();
+
+function focusControlAfterUpdate(host: SessionHealthBannerHost, testId: string): void {
+  void host.updateComplete?.then(() => {
+    const target = host.renderRoot?.querySelector(`[data-testid="${testId}"]`);
+    if (
+      target &&
+      typeof target === 'object' &&
+      'focus' in target &&
+      typeof target.focus === 'function'
+    )
+      target.focus();
+  });
+}
 
 export interface SessionHealthBannerModel {
   evaluation: NativeSessionHealthEvaluation;
@@ -209,7 +222,7 @@ export function renderSessionHealthBanner(
       role=${critical ? 'alert' : 'status'}
       title=${fullDescription}
     >
-      <div class="session-health-summary">
+      <div class="session-health-summary" aria-label=${fullDescription}>
         <span class="session-health-dot" aria-hidden="true"></span>
         <span class="session-health-text">
           <strong class="session-health-metric">${pillLabel}</strong>
@@ -282,23 +295,20 @@ export function renderHostSessionHealthBanner(
         // already saved for a new session so nothing typed there is lost.
         const saved = safeLsGet(host.key('new-prompt'))?.trim();
         // A repeat handover keeps the whole saved draft, including edits made below the brief.
-        const nextPrompt = !saved ? brief : saved.includes(brief) ? saved : `${brief}\n\n${saved}`;
-        if (host.selectedId) {
-          host.draft = nextPrompt;
-          safeLsSet(host.sessionKey(`draft:${host.selectedId}`), nextPrompt);
-        } else {
-          host.prompt = nextPrompt;
-          safeLsSet(host.key('new-prompt'), nextPrompt);
-        }
+        host.prepareUnsentDraft(
+          !saved ? brief : saved.includes(brief) ? saved : `${brief}\n\n${saved}`,
+        );
       },
       onDismiss: () => {
         const next = dismissNativeSessionHealthBanner(evaluation.tone, turnKey);
         if (next) dismissedByHost.set(host, next);
         host.requestUpdate();
+        focusControlAfterUpdate(host, 'native-session-health-pill');
       },
       onExpand: () => {
         dismissedByHost.delete(host);
         host.requestUpdate();
+        focusControlAfterUpdate(host, 'native-session-health-dismiss');
       },
     },
   );

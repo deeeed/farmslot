@@ -164,6 +164,7 @@ const styles = StyleSheet.create({
   },
   strip: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 6,
     marginHorizontal: 12,
@@ -174,8 +175,10 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   summary: {
-    flex: 1,
-    minWidth: 0,
+    flexGrow: 1,
+    flexShrink: 1,
+    // Keep the health metric visible when large system text forces actions onto a second row.
+    minWidth: 110,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
@@ -202,6 +205,7 @@ const styles = StyleSheet.create({
   },
   actions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 4,
     flexShrink: 0,
