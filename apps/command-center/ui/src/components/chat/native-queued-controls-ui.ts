@@ -3,9 +3,11 @@ import { html, nothing, type TemplateResult } from 'lit';
 import type { NativeSessionInfo } from '@farmslot/protocol';
 import {
   formatNativeQueuedAttachmentCount,
+  formatNativeQueuedHeader,
   formatNativeQueuedTruncatedNotice,
   NATIVE_QUEUED_LEGACY_HINT,
   type NativeQueuedFollowUp,
+  nativeQueuedRowStatus,
   nativeSteerWaitingOnTool,
   summarizeNativeQueuedFollowUp,
 } from '@farmslot/protocol/native-session-models/queued-followups';
@@ -46,6 +48,8 @@ const QUEUED_ORIGIN_CHIP_STYLE =
   'font-size:10px;font-weight:600;padding:1px 6px;border-radius:999px;border:1px solid rgba(255,255,255,0.16);color:#94a3b8;flex-shrink:0;';
 const QUEUED_ATTACHMENT_CHIP_STYLE =
   'font-size:10px;padding:1px 6px;border-radius:999px;background:rgba(255,255,255,0.08);color:#cbd5e1;flex-shrink:0;';
+const QUEUED_STATUS_STYLE =
+  'flex-shrink:1;min-width:0;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
 const QUEUED_SUMMARY_STYLE =
   'display:flex;align-items:center;gap:8px;cursor:pointer;list-style:none;min-width:0;';
 const QUEUED_BODY_STYLE =
@@ -67,8 +71,8 @@ function renderQueueHeaderBar(
   steeringAll: boolean,
   onSteerAll: RenderQueuedFollowUpsStripOptions['onSteerAll'],
   onClearAll: RenderQueuedFollowUpsStripOptions['onClearAll'],
-): TemplateResult | typeof nothing {
-  if (items.length < 2) return nothing;
+): TemplateResult {
+  const many = items.length >= 2;
   const cancelableItems = items.filter((item) => item.cancelable);
   return html`<div
     class="queued-header"
@@ -76,10 +80,10 @@ function renderQueueHeaderBar(
     style=${QUEUED_HEADER_STYLE}
   >
     <span class="queued-count" style=${QUEUED_HEADER_COUNT_STYLE}
-      >${items.length} queued follow-ups</span
+      >${formatNativeQueuedHeader(items.length)}</span
     >
     <div class="queued-header-actions" style=${QUEUED_HEADER_ACTIONS_STYLE}>
-      ${onSteerAll
+      ${many && onSteerAll
         ? html`<button
             type="button"
             class="queued-steer-all"
@@ -92,7 +96,7 @@ function renderQueueHeaderBar(
             ${steeringAll ? 'Steering all…' : `Steer all (${items.length})`}
           </button>`
         : nothing}
-      ${onClearAll && cancelableItems.length > 0
+      ${many && onClearAll && cancelableItems.length > 0
         ? html`<button
             type="button"
             class="queued-clear-all"
@@ -190,7 +194,7 @@ function renderInlineQueuedEditor(
   >
     <div style=${QUEUED_EDIT_FORM_STYLE}>
       <div style="display:flex;align-items:center;gap:6px;">
-        <span class="queued-badge">Editing queued</span>
+        <span class="queued-badge">Editing</span>
         ${originChip}
         ${attachmentPill
           ? html`<span
@@ -259,6 +263,15 @@ function renderInlineQueuedEditor(
   </div>`;
 }
 
+function renderQueuedRowStatus(item: NativeQueuedFollowUp): TemplateResult | typeof nothing {
+  const status = nativeQueuedRowStatus(item);
+  return status
+    ? html`<span class="queued-meta" data-testid="native-queued-status" style=${QUEUED_STATUS_STYLE}
+        >${status}</span
+      >`
+    : nothing;
+}
+
 function renderQueuedFollowUpItem(
   item: NativeQueuedFollowUp,
   options: RenderQueuedFollowUpsStripOptions,
@@ -289,10 +302,9 @@ function renderQueuedFollowUpItem(
       <details
         class="queued-details"
         data-testid="native-queued-details"
-        style="flex:1;min-width:0;"
+        style="flex:1;min-width:0;margin:0;padding:0;border:0;"
       >
         <summary style=${QUEUED_SUMMARY_STYLE} title="Click to inspect full queued prompt">
-          <span class="queued-badge">Queued</span>
           ${originChip}
           <span class="queued-preview">${preview}</span>
           ${attachmentPill
@@ -303,7 +315,7 @@ function renderQueuedFollowUpItem(
                 >${attachmentPill}</span
               >`
             : nothing}
-          <span class="queued-meta">${item.deliveryLabel}</span>
+          ${renderQueuedRowStatus(item)}
         </summary>
         <pre class="queued-body" data-testid="native-queued-full-text" style=${QUEUED_BODY_STYLE}>
 ${item.text}</pre
@@ -323,14 +335,13 @@ ${item.text}</pre
   }
 
   return html`<div class="queued-item" data-testid="native-queued-item">
-    <span class="queued-badge">Queued</span>
     ${!item.isLocal && item.attachmentCount > 0 ? originChip : nothing}
     <span
       class="queued-preview"
       title=${!item.isLocal && item.attachmentCount === 0 ? NATIVE_QUEUED_LEGACY_HINT : nothing}
       >${preview}</span
     >
-    <span class="queued-meta">${item.deliveryLabel}</span>
+    ${renderQueuedRowStatus(item)}
     ${renderQueuedActionButtons(item, controlsDisabled, onCancel, onSteer, onEditStart)}
   </div>`;
 }

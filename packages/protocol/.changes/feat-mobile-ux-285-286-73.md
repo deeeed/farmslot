@@ -1,0 +1,1 @@
+- Add `formatNativeQueuedHeader` and `nativeQueuedRowStatus` so queued follow-up strips show one `Queued (N)` count and hide the default `Queued for the next turn` status.
