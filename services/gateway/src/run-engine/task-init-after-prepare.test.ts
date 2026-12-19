@@ -125,6 +125,8 @@ writeFileSync(
 
 // Git runs for real; tmux never does (prepare only asks whether a session exists).
 async function slotExec(vars: SlotVars, command: string): Promise<ExecResult> {
+  // The readiness gate has its own tests; this slot is always ready.
+  if (command.includes('check_lock')) return { exitCode: 0, stdout: 'done\n', stderr: '' };
   if (command.includes('TMUX_BIN') || /\btmux\b/.test(command))
     return { exitCode: 1, stdout: '', stderr: 'fixture has no tmux server' };
   try {
