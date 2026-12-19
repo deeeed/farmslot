@@ -447,7 +447,7 @@ test('pinned session shows a child-lane badge with attention and expands to its 
   const collapsedText = litText(collapsed);
   assert.match(collapsedText, /data-testid="pinned-child-lanes-toggle"/);
   assert.match(collapsedText, /aria-expanded=false/);
-  assert.match(collapsedText, /▸ 2\/2 · 1!/);
+  assert.match(collapsedText, /▸\s+2\/2 · 1!/);
   assert.doesNotMatch(collapsedText, /data-pinned-lane=/);
 
   const toggle = litBindings(collapsed, /@click/).find((binding) =>
@@ -498,7 +498,7 @@ test('child lanes list attention, running, then idle, with closed lanes behind t
     (handler as (event: Event) => void)({ preventDefault() {}, stopPropagation() {} } as Event);
   };
 
-  assert.match(litText(render()), /▸ 2\/5 · 1!/);
+  assert.match(litText(render()), /▸\s+2\/5 · 1!/);
   assert.match(litText(render()), /5 child lanes: 2 active, 1 idle, 2 closed; 1 need input/);
   click('lanes');
   const open = ['e-wait:attention', 'd-run:running', 'c-idle:idle'];
