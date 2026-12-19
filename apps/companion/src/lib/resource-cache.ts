@@ -11,6 +11,7 @@ import {
   readStoredResource,
   type ResourceConnectionInputs,
   type ResourceQuery,
+  type ResourceStoreMetadata,
   resourceStoreScopeId,
 } from '@farmslot/protocol/client-cache';
 
@@ -295,6 +296,9 @@ export function getResourceWorkspaceAccess(): 'farm' | 'native' | 'none' {
 }
 export function getResourceWorkspaceKey(): string | undefined {
   return owner.renderKey;
+}
+export function getResourceStoreMetadata(): ResourceStoreMetadata | undefined {
+  return owner.renderMetadata;
 }
 export function getResourceStoreNotice(): string | undefined {
   return owner.cache ? (notice ?? artifactNotice) : undefined;

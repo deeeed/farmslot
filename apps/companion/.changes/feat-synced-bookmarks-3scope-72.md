@@ -1,0 +1,2 @@
+- Sync the Watching list and Quick Asks with Command Center. Items already saved on the phone are carried over.
+- Show slots pinned in Command Center in the Watching list.

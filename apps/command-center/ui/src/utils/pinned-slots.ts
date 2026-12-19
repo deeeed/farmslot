@@ -1,10 +1,11 @@
 import type { CopilotRuntimeSession } from '@farmslot/protocol';
 
-import { safeLsGet, safeLsSet } from './storage.js';
+import { personalStorageKey, personalWorkspaceKey, readPersonalCopy } from './personal-storage.js';
+import { safeLsSet } from './storage.js';
 
 export const PINNED_SLOTS_CHANGED = 'farmslot-pinned-slots-changed';
 
-const KEY = 'farmslot:pinned-slots:v1';
+export const PINNED_SLOTS_STORAGE_KEY = 'farmslot:pinned-slots:v1';
 
 export interface PinnedSlotPreference {
   slotId: string;
@@ -131,78 +132,65 @@ export function sameTarget(pin: StoredPin, target: WorkspacePinTarget): boolean 
   );
 }
 
-function isPinnedSlotPreference(entry: unknown): entry is PinnedSlotPreference {
+const PIN_TARGET_FIELDS = ['slotId', 'runId', 'nativeSessionId', 'executionNodeId', 'copilot'];
+
+/** The stored entry targets exactly `fields`, each a non-empty id. */
+function hasTarget(entry: unknown, ...fields: string[]): boolean {
+  if (!entry || typeof entry !== 'object') return false;
+  const values = new Map(Object.entries(entry));
   return (
-    !!entry &&
-    typeof entry === 'object' &&
-    'slotId' in entry &&
-    typeof entry.slotId === 'string' &&
-    entry.slotId.trim().length > 0 &&
-    !('runId' in entry) &&
-    !('nativeSessionId' in entry) &&
-    !('executionNodeId' in entry) &&
-    !('copilot' in entry) &&
-    (!('label' in entry) || typeof entry.label === 'string')
+    PIN_TARGET_FIELDS.every((field) => {
+      const value: unknown = values.get(field);
+      return fields.includes(field)
+        ? typeof value === 'string' && value.trim().length > 0
+        : !values.has(field);
+    }) &&
+    ['label', 'workspaceScope'].every(
+      (field) => !values.has(field) || typeof values.get(field) === 'string',
+    )
   );
 }
 
-function isPinnedRunPreference(entry: unknown): entry is PinnedRunPreference {
+function isStoredWorkspacePin(entry: unknown): entry is PinnedWorkspacePreference {
   return (
-    !!entry &&
-    typeof entry === 'object' &&
-    'runId' in entry &&
-    typeof entry.runId === 'string' &&
-    entry.runId.trim().length > 0 &&
-    !('slotId' in entry) &&
-    !('nativeSessionId' in entry) &&
-    !('executionNodeId' in entry) &&
-    !('copilot' in entry) &&
-    (!('label' in entry) || typeof entry.label === 'string')
+    hasTarget(entry, 'slotId') ||
+    hasTarget(entry, 'runId') ||
+    hasTarget(entry, 'nativeSessionId', 'executionNodeId')
   );
 }
 
-function isPinnedNativeSessionPreference(entry: unknown): entry is PinnedNativeSessionPreference {
-  return (
-    !!entry &&
-    typeof entry === 'object' &&
-    'nativeSessionId' in entry &&
-    typeof entry.nativeSessionId === 'string' &&
-    entry.nativeSessionId.trim().length > 0 &&
-    'executionNodeId' in entry &&
-    typeof entry.executionNodeId === 'string' &&
-    entry.executionNodeId.trim().length > 0 &&
-    !('slotId' in entry) &&
-    !('runId' in entry) &&
-    !('copilot' in entry) &&
-    (!('workspaceScope' in entry) || typeof entry.workspaceScope === 'string') &&
-    (!('label' in entry) || typeof entry.label === 'string')
-  );
-}
-
-export function readRaw(): StoredPin[] {
-  const raw = safeLsGet(KEY);
-  if (!raw) return [];
+/** This browser's pins, and the gateway list they started from once they were synced. */
+export function readPinsCopy(): { pins: StoredPin[]; base?: unknown } {
+  const { raw, shared } = readPersonalCopy(PINNED_SLOTS_STORAGE_KEY);
+  if (!raw) return { pins: [] };
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    const copilot = parsed.find(isPinnedCopilotPreference);
-    return parsed.filter(
-      (entry): entry is StoredPin =>
-        isPinnedSlotPreference(entry) ||
-        isPinnedRunPreference(entry) ||
-        isPinnedNativeSessionPreference(entry) ||
-        entry === copilot,
+    const stored = Array.isArray(parsed) ? { pins: parsed } : parsed;
+    if (!stored || typeof stored !== 'object' || !('pins' in stored)) return { pins: [] };
+    const entries: unknown[] = Array.isArray(stored.pins) ? stored.pins : [];
+    const copilot = entries.find(isPinnedCopilotPreference);
+    const scope = personalWorkspaceKey();
+    const pins = entries.filter(
+      (entry): entry is StoredPin => isStoredWorkspacePin(entry) || entry === copilot,
     );
+    if (!scope) return { ...stored, pins };
+    return {
+      ...stored,
+      // The shared copy may hold other identities' sessions; the identity's own copy never does,
+      // but its scope text differs per browser and role.
+      pins: shared
+        ? pins.filter((pin) => !isWorkspacePin(pin) || matchesPinWorkspaceScope(pin, scope))
+        : pins.map((pin) => ('nativeSessionId' in pin ? { ...pin, workspaceScope: scope } : pin)),
+    };
   } catch {
     // Corrupt local navigation preferences are recoverable: reset them and fall back to no pins.
-    safeLsSet(KEY, '[]');
-    return [];
+    safeLsSet(personalStorageKey(PINNED_SLOTS_STORAGE_KEY), '[]');
+    return { pins: [] };
   }
 }
 
-export function writeRaw(pins: StoredPin[]): void {
-  safeLsSet(KEY, JSON.stringify(pins));
-  window.dispatchEvent(new CustomEvent(PINNED_SLOTS_CHANGED, { detail: { pins } }));
+export function readRaw(): StoredPin[] {
+  return readPinsCopy().pins;
 }
 
 function listWorkspacePins(): PinnedWorkspacePreference[] {

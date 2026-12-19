@@ -885,6 +885,7 @@ async function dispatchMessage(
         batchedContent: true,
         conditionalFileWrites: true,
         operatorPrefs: 1,
+        operatorLists: 1,
         terminalInputSequence: { instance: INPUT_SEQUENCE_INSTANCE, durable: true },
         workspaceAccess: gatewayWorkspaceAccess(
           result.principal,

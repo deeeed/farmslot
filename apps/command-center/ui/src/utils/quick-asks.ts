@@ -17,8 +17,9 @@ import {
   type UpdateQuickAskPresetPatch,
 } from '@farmslot/protocol';
 
+import { personalStorageKey, readPersonalCopy } from './personal-storage.js';
 import { QUICK_ASKS_CHANGED, type QuickAsksChangedDetail } from './quick-asks-events.js';
-import { safeLsGet, safeLsRemove, safeLsSet } from './storage.js';
+import { safeLsRemove, safeLsSet } from './storage.js';
 
 export { QUICK_ASKS_CHANGED, type QuickAsksChangedDetail };
 export const QUICK_ASKS_STORAGE_KEY = 'farmslot.quickAsks.v1';
@@ -36,22 +37,31 @@ function ensureStorageSyncBridge(): void {
   }
   storageBridgeBound = true;
   window.addEventListener('storage', (event: StorageEvent) => {
-    if (event.key !== null && event.key !== QUICK_ASKS_STORAGE_KEY) return;
+    if (event.key !== null && !event.key.startsWith(QUICK_ASKS_STORAGE_KEY)) return;
     lastStorageError = null;
     dispatchQuickAsksChanged(readStoredConfig());
   });
 }
 
-function readStoredConfig(): QuickAskConfig {
+/** This browser's Quick Asks, and the gateway list they started from once they were synced. */
+export function readQuickAsksCopy(): { config: QuickAskConfig; base?: unknown } {
   ensureStorageSyncBridge();
-  const raw = safeLsGet(QUICK_ASKS_STORAGE_KEY);
-  if (!raw) return defaultQuickAskConfig();
+  const { raw } = readPersonalCopy(QUICK_ASKS_STORAGE_KEY);
+  if (!raw) return { config: defaultQuickAskConfig() };
   try {
-    return sanitizeQuickAskConfig(JSON.parse(raw));
+    const parsed: unknown = JSON.parse(raw);
+    return {
+      config: sanitizeQuickAskConfig(parsed),
+      ...(parsed && typeof parsed === 'object' && 'base' in parsed ? { base: parsed.base } : {}),
+    };
   } catch (error) {
     console.warn('[quick-asks] ignoring malformed localStorage config:', error);
-    return defaultQuickAskConfig();
+    return { config: defaultQuickAskConfig() };
   }
+}
+
+function readStoredConfig(): QuickAskConfig {
+  return readQuickAsksCopy().config;
 }
 
 function dispatchQuickAsksChanged(config: QuickAskConfig): void {
@@ -71,11 +81,15 @@ export function getQuickAskConfig(): QuickAskConfig {
   return readStoredConfig();
 }
 
-export function setQuickAskConfig(config: unknown): QuickAskConfig {
-  ensureStorageSyncBridge();
+export function setQuickAskConfig(
+  config: unknown,
+  base: unknown = readQuickAsksCopy().base,
+): QuickAskConfig {
   const sanitized = sanitizeQuickAskConfig(config);
-  if (hasQuickAskCustomizations(sanitized)) {
-    const saved = safeLsSet(QUICK_ASKS_STORAGE_KEY, JSON.stringify(sanitized));
+  const key = personalStorageKey(QUICK_ASKS_STORAGE_KEY);
+  // An identity keeps even an empty copy, or the older browser-wide one would come back.
+  if (key !== QUICK_ASKS_STORAGE_KEY || hasQuickAskCustomizations(sanitized)) {
+    const saved = safeLsSet(key, JSON.stringify(base ? { ...sanitized, base } : sanitized));
     if (!saved) {
       lastStorageError =
         'Unable to save Quick Asks to browser storage (quota exceeded or storage blocked).';
@@ -121,9 +135,5 @@ export function removeCustomQuickAsk(id: string): QuickAskConfig {
 }
 
 export function resetQuickAsks(): QuickAskConfig {
-  safeLsRemove(QUICK_ASKS_STORAGE_KEY);
-  lastStorageError = null;
-  const next = resetQuickAskConfig();
-  dispatchQuickAsksChanged(next);
-  return next;
+  return setQuickAskConfig(resetQuickAskConfig());
 }

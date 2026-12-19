@@ -44,6 +44,10 @@ export function workspaceAllowsMethod(
     method === Methods.GATEWAY_PERFORMANCE_REPORT ||
     method === Methods.OPERATOR_PREFS_GET ||
     method === Methods.OPERATOR_PREFS_SET ||
+    method === Methods.OPERATOR_PINS_GET ||
+    method === Methods.OPERATOR_PINS_SET ||
+    method === Methods.OPERATOR_QUICK_ASKS_GET ||
+    method === Methods.OPERATOR_QUICK_ASKS_SET ||
     method === Methods.AUTH_SESSION_EXCHANGE ||
     method === Methods.AUTH_SESSION_REFRESH ||
     method === Methods.AUTH_SESSION_LIST ||

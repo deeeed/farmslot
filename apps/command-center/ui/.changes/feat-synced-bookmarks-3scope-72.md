@@ -1,0 +1,2 @@
+- Sync pinned slots, runs, sessions and the Co-Pilot placement across your browsers and devices. Pins already saved in the browser are carried over.
+- Sync Quick Asks the same way. Offline edits are merged when the browser reconnects.

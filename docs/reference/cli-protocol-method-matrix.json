@@ -795,6 +795,13 @@
     },
     "operator.prefs.get": { "surface": "rpc-only", "note": "Own synced preferences." },
     "operator.prefs.set": { "surface": "rpc-only", "note": "Own synced preferences." },
+    "operator.pins.get": { "surface": "typed-command", "command": "farmslot pins" },
+    "operator.pins.set": {
+      "surface": "rpc-only",
+      "note": "Own synced pins; changed from Command Center and Companion."
+    },
+    "operator.quickAsks.get": { "surface": "rpc-only", "note": "Own synced Quick Asks." },
+    "operator.quickAsks.set": { "surface": "rpc-only", "note": "Own synced Quick Asks." },
     "node.health": {
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."

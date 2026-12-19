@@ -153,8 +153,10 @@ export const Events = {
   // Large remote file transfer progress (node ↔ gateway ↔ CC)
   FILE_TRANSFER_PROGRESS: 'file.transfer.progress',
   PACKS_AUTO_UPDATE_UPDATED: 'packs.autoUpdate.updated',
-  /** Personal preferences; delivered only to the identity they belong to. */
+  /** Personal state; delivered only to the identity it belongs to. */
   OPERATOR_PREFS_UPDATED: 'operator.prefs.updated',
+  OPERATOR_PINS_UPDATED: 'operator.pins.updated',
+  OPERATOR_QUICK_ASKS_UPDATED: 'operator.quickAsks.updated',
 } as const;
 
 // ─── Event payload types ───

@@ -21,7 +21,7 @@ export function QuickAsksSettingsSection({
   onCloseSheet,
 }: QuickAsksSettingsSectionProps) {
   const config = useQuickAsksStore((s) => s.config);
-  const storageError = useQuickAsksStore((s) => s.storageError);
+  const storageError = useQuickAsksStore((s) => s.storageError ?? s.syncError);
 
   const summary = useMemo(() => {
     const all = listAllQuickAskPresets(config);

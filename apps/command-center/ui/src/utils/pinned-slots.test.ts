@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
 
+import { OPERATOR_PINS, parseOperatorListEntries } from '@farmslot/protocol';
+import type { ResourceStoreMetadata } from '@farmslot/protocol/client-cache';
+
+import { pinEntry, storedPin } from './operator-pin-entries.js';
+import { bindPersonalOwner } from './personal-storage.js';
 import {
   copilotSidebarPinIndex,
   defaultNativeSessionPinLabel,
@@ -11,6 +16,7 @@ import {
   listPinnedSlots,
   listPinnedWorkspaces,
   pinnedWorkspaceKey,
+  readPinsCopy,
 } from './pinned-slots.js';
 import {
   isCopilotSidebarPinned,
@@ -21,6 +27,7 @@ import {
   togglePinnedWorkspace,
   unpinSlot,
   unpinWorkspace,
+  writeRaw,
 } from './pinned-slots-edit.js';
 
 const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
@@ -343,4 +350,68 @@ test('corrupt or invalid pin storage falls back to defaults, and duplicate Co-Pi
   );
   reorderPinnedWorkspaces(['slot:slot-a'], (current) => current);
   assert.deepEqual(storedKeys(), ['slot:slot-a', 'copilot']);
+});
+
+const identity = (
+  principalId: string,
+  principalGeneration = 0,
+  renderKey = `key-${principalId}`,
+) => {
+  const metadata: ResourceStoreMetadata = {
+    scope: { gatewayUrl: 'ws://farm/', principalId, principalGeneration },
+    authority: { roles: [], workspaceAccess: 'farm' },
+  };
+  return { renderKey, renderMetadata: metadata };
+};
+const shownKeys = () => readPinsCopy().pins.map((pin) => pinnedWorkspaceKey(pin));
+
+test('each identity starts from the browser-wide pins and then keeps its own copy', () => {
+  const at = { createdAt: 'x', updatedAt: 'x' };
+  const chat = (id: string, workspaceScope: string) => ({
+    ...at,
+    nativeSessionId: id,
+    executionNodeId: 'n',
+    workspaceScope,
+  });
+  const shared = [{ ...at, slotId: 'slot-a' }, chat('s-ada', 'key-ada'), chat('s-bob', 'key-bob')];
+  values.set('farmslot:pinned-slots:v1', JSON.stringify(shared));
+  try {
+    bindPersonalOwner(identity('ada'));
+    assert.deepEqual(shownKeys(), ['slot:slot-a', 'native:n:s-ada:key-ada'], "no one else's chats");
+    unpinSlot('slot-a');
+    assert.deepEqual(shownKeys(), ['native:n:s-ada:key-ada']);
+
+    bindPersonalOwner(identity('bob'));
+    assert.deepEqual(shownKeys(), ['slot:slot-a', 'native:n:s-bob:key-bob']);
+    bindPersonalOwner(identity('ada', 1));
+    assert.deepEqual(shownKeys(), [], 'a reissued id inherits nothing');
+
+    // A role change renames the workspace scope; the pins stay and follow it.
+    bindPersonalOwner(identity('ada', 0, 'key-ada-admin'));
+    assert.deepEqual(shownKeys(), ['native:n:s-ada:key-ada-admin']);
+    assert.deepEqual(JSON.parse(values.get('farmslot:pinned-slots:v1') ?? ''), shared);
+  } finally {
+    bindPersonalOwner({});
+  }
+});
+
+test('synced pins survive the round trip and edits keep the list they started from', () => {
+  bindPersonalOwner(identity('ada'));
+  try {
+    const createdAt = '2026-12-19T08:00:00.000Z';
+    const entries = parseOperatorListEntries(OPERATOR_PINS, [
+      { kind: 'copilot', pinned: true, createdAt },
+      { kind: 'slot', slotId: 'slot-a', label: 'Mine', createdAt },
+      { kind: 'run', runId: 'run-b', createdAt },
+      { kind: 'native', nativeSessionId: 's', executionNodeId: 'n', createdAt },
+    ]);
+    assert.equal(entries.length, 4);
+    assert.equal(writeRaw(entries.map(storedPin), entries), true);
+    assert.deepEqual(readPinsCopy().pins.map(pinEntry), entries);
+    togglePinnedWorkspace({ runId: 'run-b' });
+    assert.deepEqual(readPinsCopy().base, entries);
+    assert.deepEqual(shownKeys(), ['copilot', 'slot:slot-a', 'native:n:s:key-ada']);
+  } finally {
+    bindPersonalOwner({});
+  }
 });

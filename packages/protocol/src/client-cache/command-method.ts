@@ -107,7 +107,9 @@ export const GATEWAY_COMMAND_METHODS = [
   Methods.NATIVE_SESSION_WATCH_CANCEL,
   Methods.NATIVE_SESSION_WATCH_CREATE,
   Methods.NATIVE_SESSION_WORKSPACE_RESOLVE,
+  Methods.OPERATOR_PINS_SET,
   Methods.OPERATOR_PREFS_SET,
+  Methods.OPERATOR_QUICK_ASKS_SET,
   Methods.PAIRING_CREATE,
   Methods.PR_ADD_COMMENT,
   Methods.PR_DELETE_COMMENT,
@@ -282,7 +284,11 @@ export const GATEWAY_READ_EXCEPTIONS = {
   /** A small gateway-owned wake schedule, re-read on its push event; never shown offline. */
   watches: [Methods.NATIVE_SESSION_WATCH_LIST],
   /** Pushed on change and needed synchronously at first paint, so clients keep their own copy. */
-  personalPreferences: [Methods.OPERATOR_PREFS_GET],
+  personalPreferences: [
+    Methods.OPERATOR_PREFS_GET,
+    Methods.OPERATOR_PINS_GET,
+    Methods.OPERATOR_QUICK_ASKS_GET,
+  ],
 } as const satisfies Record<
   string,
   readonly Exclude<GatewayMethod, ResourceReadMethod | CommandMethod>[]

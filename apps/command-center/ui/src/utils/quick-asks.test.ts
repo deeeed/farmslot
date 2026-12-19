@@ -3,6 +3,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 
 import { defaultQuickAskConfig } from '@farmslot/protocol';
 
+import { bindPersonalOwner } from './personal-storage.js';
 import {
   addQuickAsk,
   getQuickAskConfig,
@@ -191,4 +192,22 @@ test('restoreBuiltInQuickAskOverride reverts a single built-in and surfaces stor
     contexts: ['copilot'],
   });
   assert.match(getQuickAsksStorageError() ?? '', /Unable to save Quick Asks/);
+});
+
+test('a reset by a signed-in identity does not bring back the browser-wide Quick Asks', () => {
+  toggleBuiltInQuickAsk('copilot-blocked', true);
+  bindPersonalOwner({
+    renderMetadata: {
+      scope: { gatewayUrl: 'ws://farm/', principalId: 'ada', principalGeneration: 0 },
+      authority: { roles: [], workspaceAccess: 'farm' },
+    },
+  });
+  try {
+    assert.deepEqual(getQuickAskConfig().hiddenBuiltInIds, ['copilot-blocked']);
+    resetQuickAsks();
+    assert.deepEqual(getQuickAskConfig(), defaultQuickAskConfig());
+    assert.ok(globalThis.localStorage.getItem(QUICK_ASKS_STORAGE_KEY));
+  } finally {
+    bindPersonalOwner({});
+  }
 });
