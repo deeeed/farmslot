@@ -71,9 +71,9 @@ export async function recoverSharedDevices(
   for (const window of snapshot.windows ?? []) physicalIds.add(window.physicalId);
   const drain: string[] = [];
   for (const physicalId of physicalIds) {
-    const handoff = latestHandoff(snapshot, physicalId);
     // Another node's reconnect says nothing about an install this gateway is still waiting for.
-    if (handoff?.toWindowId && ctx.isInstalling(handoff.toWindowId)) continue;
+    if (ctx.isDeviceLocked(physicalId)) continue;
+    const handoff = latestHandoff(snapshot, physicalId);
     if (handoff?.state === 'incoming') reconcileIncoming(snapshot, handoff, now);
     const slotId =
       (snapshot.windows ?? []).find(

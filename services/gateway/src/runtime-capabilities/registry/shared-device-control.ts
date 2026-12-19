@@ -5,7 +5,12 @@ import {
 } from '@farmslot/protocol';
 
 import type { LegOutcome } from '../shared-devices/handoff.js';
-import { finishReinstall, prepareReinstall } from '../shared-devices/registry-hooks.js';
+import {
+  finishReinstall,
+  prepareReinstall,
+  reserveReinstall,
+  type SharedDeviceHookContext,
+} from '../shared-devices/registry-hooks.js';
 import {
   advanceWindowEpoch,
   latestHandoff,
@@ -15,6 +20,7 @@ import {
 import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
 import type { RegistryContext } from './core.js';
+import type { DeviceLock } from './device-locks.js';
 import { rollbackLeases } from './rollback.js';
 import type { RuntimeCapabilityCatalogContext } from './types.js';
 
@@ -81,8 +87,8 @@ export async function endControlOverride(
   windowId: string,
   controlId: string,
 ): Promise<void> {
-  await ctx.windowInstalls.get(windowId);
-  await ctx.mutate(async () => {
+  const locked = () => ctx.deviceLocks.ofWindow(windowId);
+  await ctx.mutateWhenFree(locked, async () => {
     const snapshot = ctx.options.store.copyForWrite();
     const window = windowById(snapshot, windowId);
     if (window?.controlOverride?.controlId !== controlId) return;
@@ -121,74 +127,137 @@ async function closeOut(
   throw new DeviceControlRefusal('DEVICE_QUARANTINED', `${reason}.`);
 }
 
-async function reserveInstall(ctx: RegistryContext, params: InstallInWindowParams): Promise<void> {
-  const snapshot = ctx.options.store.copyForWrite();
-  const window = controlledWindow(snapshot, params.windowId, params.controlId);
-  const { catalog, binding } = await bindingOfWindow(ctx, window);
-  const ready = await prepareReinstall(ctx, snapshot, binding, window);
-  if (!ready.ok) await closeOut(ctx, snapshot, catalog, window, ready.reason);
-  await ctx.persist(snapshot);
+/** The holder's side of the registry: legs run on a private draft that writes only their device. */
+function deviceScope(
+  ctx: RegistryContext,
+  lock: DeviceLock,
+  draft: RuntimeCapabilityStoreSnapshot,
+): SharedDeviceHookContext {
+  return {
+    sharedDevices: ctx.sharedDevices,
+    timestamp: () => ctx.timestamp(),
+    windowId: () => ctx.windowId(),
+    isDeviceLocked: (physicalId) => ctx.isDeviceLocked(physicalId),
+    persist: () => ctx.persistDevice(lock, draft),
+  };
 }
 
-async function commitInstall(
+/** Under the registry lock: the window is checked once nothing else can be using its device. */
+async function reserveInstall(ctx: RegistryContext, params: InstallInWindowParams) {
+  const draft = ctx.options.store.copyForWrite();
+  const window = controlledWindow(draft, params.windowId, params.controlId);
+  const { catalog, binding } = await bindingOfWindow(ctx, window);
+  const outgoing = reserveReinstall(ctx, draft, binding, window);
+  return { draft, window, catalog, binding, outgoing };
+}
+
+/** Under the registry lock: the device's records are the registry's again, then `settle` ends it. */
+async function settleInstall<T>(
   ctx: RegistryContext,
-  params: InstallInWindowParams,
+  lock: DeviceLock,
+  windowId: string,
+  settle: (snapshot: RuntimeCapabilityStoreSnapshot, window: RuntimeCapabilityWindow) => Promise<T>,
+): Promise<T> {
+  return ctx.mutate(async () => {
+    lock.records = undefined;
+    const snapshot = ctx.options.store.copyForWrite();
+    const window = windowById(snapshot, windowId);
+    if (!window) throw new DeviceControlRefusal('CONTROL_NOT_HELD', 'the device window is gone.');
+    return settle(snapshot, window);
+  });
+}
+
+async function installedOutcome(install: () => Promise<LegOutcome>): Promise<LegOutcome> {
+  try {
+    return await install();
+  } catch (error) {
+    // The node went away mid-install: nobody can say what is on the device now.
+    const detail = error instanceof Error ? error.message : String(error);
+    return { ok: false, reason: `unconfirmed: ${detail}` };
+  }
+}
+
+/** The checks after the build, on the window as it was committed before it. */
+async function readmitWindow(
+  ctx: RegistryContext,
+  lock: DeviceLock,
+  windowId: string,
   installed: LegOutcome,
-): Promise<RuntimeCapabilityWindow> {
-  const snapshot = ctx.options.store.copyForWrite();
-  const window = windowById(snapshot, params.windowId);
+) {
+  const draft = ctx.options.store.copyForWrite();
+  const window = windowById(draft, windowId);
   if (!window) throw new DeviceControlRefusal('CONTROL_NOT_HELD', 'the device window is gone.');
   let found: Awaited<ReturnType<typeof bindingOfWindow>>;
   try {
     found = await bindingOfWindow(ctx, window);
   } catch (error) {
     // The slot's config broke meanwhile: nothing can prove the device, so nobody else gets it.
-    const handoff = latestHandoff(snapshot, window.physicalId);
+    const handoff = latestHandoff(draft, window.physicalId);
     const detail = error instanceof Error ? error.message : String(error);
     if (handoff) {
-      quarantineHandoff(snapshot, handoff, `install-build: ${detail}`, ctx.timestamp());
-      await ctx.persist(snapshot);
+      quarantineHandoff(draft, handoff, `install-build: ${detail}`, ctx.timestamp());
+      await ctx.persistDevice(lock, draft);
     }
     throw error;
   }
   const { catalog, binding } = found;
-  const outcome = await finishReinstall(ctx, snapshot, binding, window, installed);
-  if (!outcome.ok) return closeOut(ctx, snapshot, catalog, window, outcome.reason);
-  if (window.controlOverride) window.controlOverride.handoffEpoch = window.handoffEpoch;
-  await ctx.persist(snapshot);
-  return window;
+  const scope = deviceScope(ctx, lock, draft);
+  return { catalog, outcome: await finishReinstall(scope, draft, binding, window, installed) };
+}
+
+async function installUnderLock(
+  ctx: RegistryContext,
+  lock: DeviceLock,
+  params: InstallInWindowParams,
+): Promise<RuntimeCapabilityWindow> {
+  const { windowId } = params;
+  const held = await ctx.mutate(() => reserveInstall(ctx, params));
+  const { draft, window, binding, outgoing } = held;
+  const scope = deviceScope(ctx, lock, draft);
+  let outcome = await prepareReinstall(scope, draft, binding, window, outgoing);
+  let { catalog } = held;
+  if (outcome.ok) {
+    const installed = await installedOutcome(params.install);
+    ({ catalog, outcome } = await readmitWindow(ctx, lock, windowId, installed));
+  }
+  return settleInstall(ctx, lock, windowId, async (snapshot, settled) => {
+    if (!outcome.ok) return closeOut(ctx, snapshot, catalog, settled, outcome.reason);
+    if (settled.controlOverride) settled.controlOverride.handoffEpoch = settled.handoffEpoch;
+    await ctx.persist(snapshot);
+    return settled;
+  });
 }
 
 /**
- * The window under its new epoch and receipt. The reservation is durable before the install and
- * checked again after it; the install itself, minutes long, holds no lock another device needs.
- * Anything that fails, or cannot be confirmed, leaves the device quarantined.
+ * The window under its new epoch and receipt. The device's own lock is held throughout; the
+ * registry lock only to reserve the window and to settle the result, so neither the cleanup, the
+ * install nor the checks after it delay another device. Anything that fails, or cannot be
+ * confirmed, leaves the device quarantined.
  */
 export async function installInControlledWindow(
   ctx: RegistryContext,
   params: InstallInWindowParams,
 ): Promise<RuntimeCapabilityWindow> {
-  let settled!: () => void;
-  const owned = new Promise<void>((resolve) => {
-    settled = resolve;
-  });
-  if (ctx.isInstalling(params.windowId)) {
-    throw new DeviceControlRefusal('INPUT_UNAVAILABLE', 'a build is being installed.');
-  }
-  ctx.windowInstalls.set(params.windowId, owned);
+  await ctx.initialize();
+  const { windowId, controlId } = params;
+  if (ctx.deviceLocks.ofWindow(windowId)) throw installRunning();
+  const { physicalId } = controlledWindow(ctx.options.store.snapshot(), windowId, controlId);
+  const taken = ctx.deviceLocks.tryLock(physicalId, windowId);
+  if (!taken) throw installRunning();
+  const { lock, free } = taken;
   try {
-    await ctx.mutate(() => reserveInstall(ctx, params));
-    let installed: LegOutcome;
-    try {
-      installed = await params.install();
-    } catch (error) {
-      // The node went away mid-install: nobody can say what is on the device now.
-      const detail = error instanceof Error ? error.message : String(error);
-      installed = { ok: false, reason: `unconfirmed: ${detail}` };
-    }
-    return await ctx.mutate(() => commitInstall(ctx, params, installed));
+    return await installUnderLock(ctx, lock, params);
   } finally {
-    ctx.windowInstalls.delete(params.windowId);
-    settled();
+    // An error on the way left the holder's records in force; only the registry lock ends that.
+    if (lock.records) {
+      await ctx.mutate(async () => {
+        lock.records = undefined;
+      });
+    }
+    free();
   }
+}
+
+function installRunning(): DeviceControlRefusal {
+  return new DeviceControlRefusal('INPUT_UNAVAILABLE', 'a build is being installed.');
 }

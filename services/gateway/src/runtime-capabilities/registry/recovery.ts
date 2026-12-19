@@ -175,7 +175,14 @@ export async function recoverCapabilities(ctx: RegistryContext, slotIds?: string
       (runsProvider(lease) || Boolean(lease.cleanupFailure)),
   );
   const stillShared = new Set(swept.stillHeld.map((lease) => lease.id));
-  await ctx.mutate(async () => {
+  // A slot that reconnects mid-install would read its window as never admitted and stop the device.
+  const locked = (current: RuntimeCapabilityStoreSnapshot) =>
+    ctx.deviceLocks.underLeases(current, (id) =>
+      current.leases.some(
+        (lease) => lease.id === id && (!slotIds || slotIds.includes(lease.slotId)),
+      ),
+    );
+  await ctx.mutateWhenFree(locked, async () => {
     const snapshot = ctx.options.store.copyForWrite();
     const active = snapshot.leases.filter(
       (lease) =>

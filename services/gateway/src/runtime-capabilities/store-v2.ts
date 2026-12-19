@@ -110,6 +110,33 @@ export function decodeV2Records(version: number, candidate: SnapshotLike): strin
   return null;
 }
 
+/** Make `target` say exactly what `source` says about one device, and change nothing else in it. */
+export function takeDeviceRecords(
+  target: RuntimeCapabilityStoreV2Records,
+  source: RuntimeCapabilityStoreV2Records,
+  physicalId: string,
+): void {
+  const { windows, handoffs, deviceEpochs } = deviceRecords(source, physicalId);
+  const others = (record: { physicalId: string }) => record.physicalId !== physicalId;
+  target.windows = [...(target.windows ?? []).filter(others), ...windows];
+  target.handoffs = [...(target.handoffs ?? []).filter(others), ...handoffs];
+  target.deviceEpochs = { ...target.deviceEpochs, ...deviceEpochs };
+}
+
+/** A copy of everything the store records about one device. */
+export function deviceRecords(
+  source: RuntimeCapabilityStoreV2Records,
+  physicalId: string,
+): Required<RuntimeCapabilityStoreV2Records> {
+  const own = (record: { physicalId: string }) => record.physicalId === physicalId;
+  const epoch = source.deviceEpochs?.[physicalId];
+  return structuredClone({
+    windows: (source.windows ?? []).filter(own),
+    handoffs: (source.handoffs ?? []).filter(own),
+    deviceEpochs: epoch === undefined ? {} : { [physicalId]: epoch },
+  });
+}
+
 /** Keep only what safety still needs: open windows, the latest handoff per device, every epoch. */
 export function compactV2Records(
   records: RuntimeCapabilityStoreV2Records,

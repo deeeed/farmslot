@@ -180,7 +180,14 @@ export async function sweepWarmProviders(
   ctx: RegistryContext,
   select: (lease: RuntimeCapabilityLease) => boolean,
 ): Promise<WarmSweepSummary> {
-  return ctx.mutate(async () => {
+  const swept = (lease: RuntimeCapabilityLease) =>
+    (lease.state === 'released' || (lease.state === 'error' && Boolean(lease.cleanupFailure))) &&
+    select(lease);
+  const locked = (current: RuntimeCapabilityStoreSnapshot) =>
+    ctx.deviceLocks.underLeases(current, (id) =>
+      current.leases.some((lease) => lease.id === id && swept(lease)),
+    );
+  return ctx.mutateWhenFree(locked, async () => {
     const summary: WarmSweepSummary = {
       selected: [],
       deferred: [],
@@ -190,12 +197,7 @@ export async function sweepWarmProviders(
       effects: [],
     };
     const snapshot = ctx.options.store.copyForWrite();
-    const selected = snapshot.leases.filter(
-      (lease) =>
-        (lease.state === 'released' ||
-          (lease.state === 'error' && Boolean(lease.cleanupFailure))) &&
-        select(lease),
-    );
+    const selected = snapshot.leases.filter(swept);
     summary.selected = selected.map((lease) => structuredClone(lease));
     const selectedIds = new Set(selected.map((lease) => lease.id));
     const { byId, groups, order } = buildSweepOrder(snapshot, selected, selectedIds);
