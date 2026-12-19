@@ -1,0 +1,245 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  type ProviderAccountsSnapshot,
+  providerAccountsStoredData,
+  type ProviderRunnerAccountStatus,
+} from '../../src/contracts/provider-accounts.js';
+import {
+  formatResetCountdown,
+  providerQuotaRows,
+  quotaWindowTitle,
+  runnerQuotaRows,
+  seatQuotaRows,
+  tightestQuotaWindow,
+  windowLabel,
+} from '../../src/contracts/provider-quota-view.js';
+
+const NOW = Date.parse('2026-12-19T00:00:00Z');
+
+test('reset countdown is compact, live against now, and absent without a reset', () => {
+  assert.equal(formatResetCountdown('2026-12-21T04:30:00Z', NOW), '2d 4h');
+  assert.equal(formatResetCountdown('2026-12-19T03:12:00Z', NOW), '3h 12m');
+  assert.equal(formatResetCountdown('2026-12-19T00:12:30Z', NOW), '12m');
+  assert.equal(formatResetCountdown('2026-12-19T00:00:20Z', NOW), '<1m');
+  assert.equal(formatResetCountdown('2026-12-18T23:00:00Z', NOW), 'now');
+  assert.equal(formatResetCountdown(null, NOW), null);
+  assert.equal(windowLabel({ kind: 'primary', windowMinutes: 300 }), '5h');
+  assert.equal(windowLabel({ kind: 'secondary', windowMinutes: 10080 }), '7d');
+  assert.equal(windowLabel({ kind: 'primary', windowMinutes: 15 }), '15m');
+  assert.equal(windowLabel({ kind: 'secondary', windowMinutes: null }), 'secondary');
+});
+
+test('one row per seat with active/cooling state from the host ledger', () => {
+  const window = (kind: 'primary' | 'secondary', remainingPercent: number, resetsAt: string) => ({
+    kind,
+    usedPercent: 100 - remainingPercent,
+    remainingPercent,
+    resetsAt,
+    windowMinutes: kind === 'primary' ? 300 : 10080,
+  });
+  const seat = (profile: string, active: boolean, windows: ReturnType<typeof window>[]) => ({
+    accountEmail: null,
+    remainingPercent: windows[0]?.remainingPercent ?? null,
+    usedPercent: null,
+    resetsAt: null,
+    loginMethod: null,
+    source: 'native-rpc',
+    windows,
+    seat: { profile, active },
+  });
+  const rows = seatQuotaRows(
+    {
+      seats: [
+        seat('ambient', true, [
+          window('primary', 61.6, '2026-12-19T03:12:00Z'),
+          window('secondary', 27, '2026-12-21T22:28:31Z'),
+        ]),
+        seat('work', false, [window('primary', 0, '2026-12-19T04:00:00Z')]),
+        seat('spare', false, []),
+        { ...seat('expired', false, []), error: 'signed-out' },
+      ],
+      cooling: [
+        { label: 'work', tier: 'session', expiresAt: '2026-12-19T04:00:00Z' },
+        { label: 'expired', tier: 'session', expiresAt: '2026-12-18T00:00:00Z' },
+      ],
+    },
+    NOW,
+  );
+  assert.deepEqual(
+    rows.map((row) => [row.profile, row.state, row.coolingFor]),
+    [
+      ['ambient', 'active', null],
+      ['work', 'cooling', '4h'],
+      ['spare', 'idle', null],
+      ['expired', 'idle', null],
+    ],
+  );
+  assert.deepEqual(rows[0]?.windows, [
+    {
+      kind: 'primary',
+      label: '5h',
+      group: null,
+      remaining: 62,
+      resetIn: '3h 12m',
+      resetsAt: '2026-12-19T03:12:00Z',
+    },
+    {
+      kind: 'secondary',
+      label: '7d',
+      group: null,
+      remaining: 27,
+      resetIn: '2d 22h',
+      resetsAt: '2026-12-21T22:28:31Z',
+    },
+  ]);
+  assert.equal(rows[3]?.error, 'signed-out');
+  const [reset] = seatQuotaRows(
+    { seats: [seat('old', false, [window('primary', 0, '2026-12-18T23:00:00Z')])] },
+    NOW,
+  );
+  assert.deepEqual(reset?.windows, [
+    {
+      kind: 'primary',
+      label: '5h',
+      group: null,
+      remaining: null,
+      resetIn: 'now',
+      resetsAt: '2026-12-18T23:00:00Z',
+    },
+  ]);
+  assert.deepEqual(seatQuotaRows({}, NOW), []);
+});
+
+test('the host-level quota keeps its own row until a seat row shows it', () => {
+  const usage = {
+    accountEmail: 'host@example.test',
+    remainingPercent: 73,
+    usedPercent: 27,
+    resetsAt: null,
+    loginMethod: null,
+    source: 'codexbar',
+  };
+  const windows = [
+    {
+      kind: 'primary' as const,
+      usedPercent: 27,
+      remainingPercent: 73,
+      resetsAt: null,
+      windowMinutes: 300,
+    },
+  ];
+  const seat = { ...usage, accountEmail: null, seat: { profile: 'ambient', active: true } };
+  const claude = (runner: Partial<ProviderRunnerAccountStatus>) =>
+    runnerQuotaRows({ runner: 'claude', status: 'ambient', activeLabel: null, ...runner }, NOW).map(
+      (row) => [row.profile, row.state, row.email, row.windows.map((w) => w.remaining)],
+    );
+  // No seats: the host login carries the probe's single percentage.
+  assert.deepEqual(claude({ usage }), [['ambient', 'active', 'host@example.test', [73]]]);
+  // A seat without windows does not hide the host probe's quota for another account.
+  assert.deepEqual(claude({ usage, seats: [seat] }), [
+    ['ambient', 'active', null, []],
+    ['host', 'idle', 'host@example.test', [73]],
+  ]);
+  assert.deepEqual(claude({ usage, seats: [{ ...seat, windows }] }), [
+    ['ambient', 'active', null, [73]],
+  ]);
+  const idle = { ...seat, windows, seat: { profile: 'work', active: false } };
+  assert.equal(
+    claude({ usage, seats: [{ ...idle, accountEmail: 'work@example.test' }] }).length,
+    2,
+  );
+  assert.equal(claude({ usage, seats: [{ ...idle, accountEmail: usage.accountEmail }] }).length, 1);
+  assert.deepEqual(claude({ status: 'unsupported', usage: null }), []);
+
+  const aged = (observedAt: string) =>
+    seatQuotaRows({ seats: [{ ...seat, windows, observedAt }] }, NOW)[0]?.sampleAge;
+  assert.equal(aged('2026-12-18T21:00:00Z'), '3h');
+  assert.equal(aged('2026-12-18T23:55:00Z'), null);
+});
+
+test('fleet rows cover host-level pooled windows, seats, and skip runners without an account', () => {
+  const pool = (group: string, kind: 'primary' | 'secondary', remainingPercent: number) => ({
+    kind,
+    usedPercent: null,
+    remainingPercent,
+    resetsAt: kind === 'secondary' ? '2026-12-19T23:48:22Z' : null,
+    windowMinutes: kind === 'primary' ? 300 : 10080,
+    group,
+  });
+  const snapshot: ProviderAccountsSnapshot = {
+    checkedAt: '2026-12-19T00:00:00Z',
+    machines: [
+      {
+        machine: 'macwork',
+        checkedAt: '2026-12-19T00:00:00Z',
+        runners: [
+          {
+            runner: 'antigravity',
+            status: 'ambient',
+            activeLabel: 'ambient',
+            usage: {
+              accountEmail: null,
+              remainingPercent: 11.7,
+              usedPercent: null,
+              resetsAt: null,
+              loginMethod: 'agy 1.6.1',
+              source: 'antigravity-auth',
+              windows: [
+                pool('Gemini Models', 'secondary', 11.7),
+                pool('Gemini Models', 'primary', 85),
+                pool('Claude and GPT models', 'secondary', 100),
+                pool('Claude and GPT models', 'primary', 100),
+              ],
+            },
+          },
+          { runner: 'pi', status: 'unsupported', activeLabel: null, usage: null },
+          {
+            runner: 'grok',
+            status: 'ambient',
+            activeLabel: 'ambient',
+            usage: {
+              accountEmail: 'op@example.test',
+              remainingPercent: 40,
+              usedPercent: 60,
+              resetsAt: null,
+              loginMethod: null,
+              source: 'codexbar',
+            },
+          },
+        ],
+      },
+      {
+        machine: 'macpro',
+        checkedAt: '2026-12-19T00:00:00Z',
+        runners: [{ runner: 'claude', status: 'ambient', activeLabel: 'ambient', usage: null }],
+      },
+    ],
+  };
+  // Pool names survive the persisted-cache projection.
+  const rows = providerQuotaRows(providerAccountsStoredData(snapshot), NOW);
+  assert.deepEqual(
+    rows.map((row) => [row.machine, row.runner, row.windows.map(quotaWindowTitle)]),
+    [
+      ['macpro', 'claude', []],
+      [
+        'macwork',
+        'antigravity',
+        [
+          'Gemini Models 7d',
+          'Gemini Models 5h',
+          'Claude and GPT models 7d',
+          'Claude and GPT models 5h',
+        ],
+      ],
+      ['macwork', 'grok', ['primary']],
+    ],
+  );
+  const gemini = rows[1]?.windows ?? [];
+  assert.equal(gemini[0]?.remaining, 12);
+  assert.equal(gemini[0]?.resetIn, '23h 48m');
+  assert.equal(tightestQuotaWindow(gemini)?.group, 'Gemini Models');
+  assert.equal(tightestQuotaWindow([]), null);
+  assert.equal(rows[2]?.email, 'op@example.test');
+});

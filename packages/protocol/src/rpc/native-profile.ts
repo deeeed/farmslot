@@ -13,6 +13,11 @@ export interface NativeAccountObservation {
   identityQuality: 'stable-subject' | 'display-only' | 'unavailable';
   /** Live per-seat quota from the runner's native channel, when it exposes one. */
   quota?: NativeSeatQuota;
+  /**
+   * Why a requested quota read returned no windows: the runner has no quota command
+   * (`unsupported`, definitive) or the read failed this time (`read-failed`, keep the last sample).
+   */
+  quotaError?: 'unsupported' | 'read-failed';
   observedAt: string;
   reason?:
     | 'not-installed'

@@ -1,0 +1,1 @@
+- Runner rows in Setup show host-level quota windows as bars with resets, including Antigravity Gemini and Claude/GPT pools, and keep an unmatched host probe as its own row.

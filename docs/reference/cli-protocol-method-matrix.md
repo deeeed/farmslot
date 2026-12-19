@@ -415,9 +415,9 @@ CI fails when a registry method is missing from the matrix or this file is stale
 
 ## providerAccounts.\*
 
-| Method                      | Surface | CLI command | TUI | Note                                                                                                                       |
-| --------------------------- | ------- | ----------- | --- | -------------------------------------------------------------------------------------------------------------------------- |
-| `providerAccounts.snapshot` | na      |             |     | Command Center fleet Setup / provider seats surface (web UI). Labels and identity only — never tokens or credential paths. |
+| Method                      | Surface       | CLI command      | TUI | Note |
+| --------------------------- | ------------- | ---------------- | --- | ---- |
+| `providerAccounts.snapshot` | typed-command | `farmslot quota` |     |      |
 
 ## prPush.\*
 

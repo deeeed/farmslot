@@ -10,11 +10,12 @@
  */
 
 import { observeAntigravityAccount } from '@farmslot/agent-runtime/native/antigravity';
-import type {
-  NativeAccountObservation,
-  ProviderUsageWindow,
-  RunnerAccountInspection,
-  RunnerAccountInventory,
+import {
+  type NativeAccountObservation,
+  type ProviderUsageWindow,
+  providerUsageWindows,
+  type RunnerAccountInspection,
+  type RunnerAccountInventory,
 } from '@farmslot/protocol';
 
 import type { loadSlotVars } from '../core/config.js';
@@ -551,22 +552,33 @@ function inventoryStatusProvider(
   };
 }
 
-function mapAntigravityObservationToSubscription(
+export function mapAntigravityObservationToSubscription(
   obs: NativeAccountObservation,
 ): RunnerActiveSubscription {
   if (obs.login === 'authenticated') {
+    // Node-reported windows cross a trust boundary: re-project them.
+    const windows = providerUsageWindows(obs.quota?.windows);
+    const tightest = [...windows]
+      .filter((window) => window.remainingPercent !== null)
+      .sort((a, b) => (a.remainingPercent ?? 0) - (b.remainingPercent ?? 0))[0];
     return {
       runner: 'antigravity',
       accountLabel: AMBIENT_ACCOUNT_LABEL,
       accountEmail: obs.identity?.email ?? null,
-      remainingPercent: null,
-      usedPercent: null,
-      resetsAt: null,
+      // Legacy single-value fields describe the window the operator runs out of first.
+      remainingPercent: tightest?.remainingPercent ?? null,
+      usedPercent: tightest?.usedPercent ?? null,
+      resetsAt: tightest?.resetsAt ?? null,
+      ...(windows.length ? { windows } : {}),
       loginMethod: obs.version ? `agy ${obs.version}` : 'agy',
       source: 'antigravity-auth',
       supportsAccountBinding: false,
       codexBarProviderId: null,
-      outcome: { identity: 'observed', quota: 'absent' },
+      // A failed read keeps the last sample (stale); agy without `usage` has no quota at all.
+      outcome: {
+        identity: 'observed',
+        quota: windows.length ? 'observed' : obs.quotaError === 'read-failed' ? 'failed' : 'absent',
+      },
     };
   }
   if (!obs.installed || obs.reason === 'not-installed') {
@@ -672,6 +684,7 @@ const antigravityStatusProvider: RunnerStatusProvider = {
         cwd: '/',
         ...(vars.antigravityPath ? { executable: vars.antigravityPath } : {}),
         env: { ...process.env, ...vars.machineEnv },
+        quota: true,
       });
       return mapAntigravityObservationToSubscription(obs);
     }
@@ -684,6 +697,8 @@ const antigravityStatusProvider: RunnerStatusProvider = {
       'antigravity',
       vars.antigravityPath,
       vars.machineEnv,
+      undefined,
+      true,
     );
     return result.observation
       ? mapAntigravityObservationToSubscription(result.observation)
