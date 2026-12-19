@@ -45,8 +45,13 @@ async function finishClose(state: ManagerState, record: SessionRecord): Promise<
   const appendEvent = (target: SessionRecord, event: Parameters<typeof appendSessionEvent>[2]) =>
     appendSessionEvent(state, target, event);
   if (record.info.state !== 'closed') appendEvent(record, { type: 'session.closed' });
-  state.attachments.cleanupSession(record.info.id);
-  await dropCheckpoints(state, record, appendEvent);
+  try {
+    state.attachments.cleanupSession(record.info.id);
+  } finally {
+    await dropCheckpoints(state, record, (target, event) => {
+      if (state.sessions.get(target.info.id) === target) appendEvent(target, event);
+    });
+  }
 }
 
 export async function closeSession(

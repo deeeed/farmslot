@@ -132,33 +132,34 @@ for (const first of ['close', 'runner'] as const)
     assert.equal(session.error, 'start failed');
   });
 
-test('a close still deleting checkpoints leaves a session resumed meanwhile to its new run', async (t) => {
-  let release!: () => void;
-  const removed = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  let starts = 0;
-  const f = sessions(t, {
-    start: () => (++starts === 2 ? new Promise<never>(() => {}) : undefined),
-  });
-  const { id, nativeSessionId, generation } = await f.create();
-  mkdirSync(path.join(f.root, 'checkpoints', id), { recursive: true });
-  t.mock.method(NativeCheckpoints, 'open', async () => ({ remove: () => removed }));
-  f.publish(failedExit);
-  const closing = f.manager.close('owner', id);
-  void f.manager.create('owner', {
-    runner: 'codex',
-    cwd: f.cwd,
-    resumeSessionId: nativeSessionId,
-  });
-  await until(() => starts === 2);
-  release();
-  await closing;
+for (const outcome of ['succeeds', 'fails'] as const)
+  test(`a close whose checkpoint removal ${outcome} late leaves a session resumed meanwhile to its new run`, async (t) => {
+    let release!: () => void;
+    const removed = new Promise<void>((resolve, reject) => {
+      release = outcome === 'succeeds' ? resolve : () => reject(new Error('refs are locked'));
+    });
+    let starts = 0;
+    const f = sessions(t, {
+      start: () => (++starts === 2 ? new Promise<never>(() => {}) : undefined),
+    });
+    const { id, nativeSessionId, generation } = await f.create();
+    mkdirSync(path.join(f.root, 'checkpoints', id), { recursive: true });
+    t.mock.method(NativeCheckpoints, 'open', async () => ({ remove: () => removed }));
+    f.publish(failedExit);
+    const closing = f.manager.close('owner', id);
+    void f.manager.create('owner', {
+      runner: 'codex',
+      cwd: f.cwd,
+      resumeSessionId: nativeSessionId,
+    });
+    await until(() => starts === 2);
+    release();
+    await closing;
 
-  const resumed = f.manager.inspect('owner', id);
-  assert.notEqual(resumed.generation, generation);
-  assert.deepEqual([resumed.state, resumed.closedAt], ['starting', undefined]);
-  // Listed without replaying its journal, so from what this host last wrote about it.
-  const [listed] = f.reload().list('owner');
-  assert.equal(listed.generation, resumed.generation, 'the next host finds the new run');
-});
+    const resumed = f.manager.inspect('owner', id);
+    assert.notEqual(resumed.generation, generation);
+    assert.deepEqual([resumed.state, resumed.closedAt], ['starting', undefined]);
+    // Listed without replaying its journal, so from what this host last wrote about it.
+    const [listed] = f.reload().list('owner');
+    assert.equal(listed.generation, resumed.generation, 'the next host finds the new run');
+  });
