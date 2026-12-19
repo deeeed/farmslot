@@ -146,6 +146,7 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
     classification: 'admin',
     reason: 'a stale read can shell- and git-probe every slot',
   },
+  'fleet.worktrees.prune': { classification: 'admin' },
   'fs.delete': { classification: 'admin' },
   'fs.hash': { classification: 'admin' },
   'fs.list': { classification: 'admin' },

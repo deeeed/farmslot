@@ -1,0 +1,4 @@
+- Node health samples carry per-volume disk telemetry read with statfs: `diskFreeBytes`, `diskTotalBytes`, `diskUsedPercent` and `diskVolumes` for the farm volumes, tightest first. `diskPercent` stays the root volume's used percent.
+- New shared disk helpers: `diskAlertLevel` (warn under 100 GB free, critical under 50 GB), `machineDiskStatus`, `machineDiskAlertText` and `slotDiskFloorBlocker`. `MachineHealth.diskFloorBytes` carries the gateway's dispatch floor, and slot `hostLoad` carries `diskFreeBytes` and `diskFloorBytes`.
+- `selectSlot` refuses with the new `DISK_FLOOR` code when the named slot, or every free candidate, sits on a node under the dispatch disk floor.
+- New `fleet.worktrees.prune` method and `@farmslot/protocol/node/disk-volumes` subpath.

@@ -8,6 +8,7 @@ import type {
   NodeProcessInventory,
   NodeProcessSample,
 } from '@farmslot/protocol';
+import { collectDiskMetrics, farmDiskPaths } from '@farmslot/protocol/node/disk-volumes';
 import { collectTcpMetrics } from '@farmslot/protocol/node/tcp-metrics';
 
 import { getProviderCliHealth } from './provider-cli-health.js';
@@ -81,20 +82,6 @@ function sampleOutput(file: string, args: string[]): Promise<string> {
       error ? reject(error) : resolveOutput(stdout),
     );
   });
-}
-
-async function getDiskPercent(): Promise<number> {
-  try {
-    const output = (await sampleOutput('df', ['-k', '/'])).trim().split('\n').at(-1) ?? '';
-    const parts = output.trim().split(/\s+/);
-    // df output: Filesystem 1K-blocks Used Available Use% Mounted
-    // macOS: Filesystem 1024-blocks Used Available Capacity ...
-    const capField = parts.find((p) => p.endsWith('%'));
-    if (capField) return parseInt(capField, 10);
-    return 0;
-  } catch {
-    return 0;
-  }
 }
 
 async function getThermalPressure(): Promise<
@@ -381,8 +368,14 @@ function processInventoryDue(params: Parameters<typeof processInventoryCadenceMs
 export async function collectMetrics(
   options: { consumeProcessInventory?: boolean; machine?: string } = {},
 ): Promise<SystemMetrics> {
-  const [{ usedBytes: usedMem, totalBytes: totalMem }, diskPercent, thermalPressure] =
-    await Promise.all([getMemoryUsage(), getDiskPercent(), getThermalPressure()]);
+  const [{ usedBytes: usedMem, totalBytes: totalMem }, disk, thermalPressure] = await Promise.all([
+    getMemoryUsage(),
+    // Recovery: a failed statfs publishes no disk bytes, so alerts and the dispatch floor
+    // see no reading rather than a full disk; the next sample reads again.
+    collectDiskMetrics(farmDiskPaths()).catch(() => ({ diskPercent: 0 })),
+    getThermalPressure(),
+  ]);
+  const { diskPercent } = disk;
   const [loadAvg1, loadAvg5] = os.loadavg();
   const cpuCores = os.cpus().length;
   const cpuPercent = getCpuPercent();
@@ -437,7 +430,7 @@ export async function collectMetrics(
     memoryPercent,
     memoryUsedGb: Math.round((usedMem / 1073741824) * 10) / 10,
     memoryTotalGb: Math.round((totalMem / 1073741824) * 10) / 10,
-    diskPercent,
+    ...disk,
     loadAvg1: Math.round(loadAvg1 * 100) / 100,
     loadAvg5: Math.round(loadAvg5 * 100) / 100,
     cpuCores,

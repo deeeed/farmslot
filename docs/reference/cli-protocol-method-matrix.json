@@ -483,6 +483,7 @@
       "command": "farmslot fleet",
       "tui": true
     },
+    "fleet.worktrees.prune": { "surface": "typed-command", "command": "farmslot fleet" },
     "fs.delete": {
       "surface": "na",
       "note": "Slot Workspace IDE file view (web UI)."

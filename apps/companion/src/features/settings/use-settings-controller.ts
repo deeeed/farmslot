@@ -11,7 +11,7 @@ import { useTerminalPrefsStore } from '../../store/terminal-prefs';
 
 import type { DailyPreferencesSectionProps } from './components/DailyPreferencesSection';
 import type { SettingsModalsProps, SettingsSheetKind } from './components/SettingsModals';
-import type { WorkspaceSystemSectionProps } from './components/WorkspaceSystemSection';
+import type { SettingsSheetRowsProps } from './components/SettingsSheetRows';
 import { formatSettingsError } from './settings-errors';
 import { formatDiagnosticsRowSummary } from './settings-summary-model';
 import type { SettingsHeroCardProps } from './SettingsHeroCard';
@@ -163,7 +163,7 @@ export function useSettingsController({
     onSelectTmuxPrefix: setTmuxPrefix,
   };
 
-  const workspaceSystemProps: WorkspaceSystemSectionProps = {
+  const sheetRowsProps: SettingsSheetRowsProps = {
     profilesRowSummary: gateway.profilesRowSummary,
     gatewayTone: gateway.heroStatus.tone,
     voiceAsrRowSummary: voice.voiceAsrRowSummary,
@@ -203,7 +203,7 @@ export function useSettingsController({
     quickConnectProps: gateway.quickConnectProps,
     microphoneCardProps: voice.microphoneCardProps,
     dailyPreferencesProps,
-    workspaceSystemProps,
+    sheetRowsProps,
     modalsProps,
   };
 }

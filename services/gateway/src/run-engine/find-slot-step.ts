@@ -154,6 +154,7 @@ import { assertNativeRunForSlot, runExplicitRunnerModel } from './dispatch-polic
 import { whileDrainAdmits } from './drain-admission.js';
 import { hasEngineDecisionWaiter, resolveEngineDecision } from './engine-decisions.js';
 import { BlockedRunError } from './errors.js';
+import { recordHostLoadSelection } from './find-slot-host-load.js';
 import {
   collectBranchAffinityNudgeCandidates,
   dispatchPreview,
@@ -1413,29 +1414,6 @@ function readSlotPickerPolicies(): Promise<Record<string, SlotScoringProjectConf
     .finally(() => {
       pickerPoliciesRead = undefined;
     }));
-}
-
-/**
- * Persist the automatic load exclusions before any wait. Returns the wait for a pinned slot
- * whose machine is excluded anyway: only a drain does that, and the pin waits before any slot
- * work instead of claiming a slot its node refuses.
- */
-async function recordHostLoadSelection(
-  runId: string,
-  inputs: Record<string, unknown>,
-  slots: readonly SlotStatus[],
-  automaticLoads: SlotSelectionOptions['automaticLoads'],
-): Promise<SlotLoadWait | undefined> {
-  if (automaticLoads?.size) {
-    inputs.hostLoadSelection = Object.fromEntries(automaticLoads);
-    // Persist exclusions before waiting when every allowed node is overloaded.
-    updateRunStep(runId, 'find-slot', { inputs });
-    await persistRunNow(getRun(runId)!, 'find-slot host load selection');
-  }
-  const slotId = getRun(runId)?.slotId;
-  const machine = slots.find((slot) => slot.slot === slotId)?.machine;
-  const load = machine ? automaticLoads?.get(machine) : undefined;
-  return slotId && load?.skipped ? { slotId, reason: load.reason } : undefined;
 }
 
 /** Keep one decision asleep until its project's observed availability actually changes. */

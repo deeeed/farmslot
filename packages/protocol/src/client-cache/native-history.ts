@@ -982,10 +982,13 @@ export function nativeSteerAvailable(
   );
 }
 
+/** Delivery label of a message simply waiting in the host queue; compact queue UIs hide it. */
+export const NATIVE_QUEUED_DELIVERY_LABEL = 'Queued for the next turn';
+
 export function nativeDeliveryLabel(receipt?: NativeCommandReceipt): string {
   if (!receipt) return 'Delivery unknown';
   if (receipt.queued) {
-    return receipt.steered ? 'Interrupting turn to send next' : 'Queued for the next turn';
+    return receipt.steered ? 'Interrupting turn to send next' : NATIVE_QUEUED_DELIVERY_LABEL;
   }
   if (receipt.outcome === 'interrupted') return 'Interrupted';
   if (receipt.outcome === 'cancelled') return receipt.mergedIntoCommandId ? 'Merged' : 'Removed';

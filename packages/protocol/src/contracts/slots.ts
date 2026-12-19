@@ -144,7 +144,14 @@ export interface SlotStatus {
   deviceName: string | null;
   taskPhase: string | null; // e.g. "Validate 5/7"
   taskStepProgress: number | null; // 0.0-1.0
-  hostLoad?: { cpuPercent: number; memoryPercent: number; diskPercent: number; headroom: string };
+  hostLoad?: {
+    cpuPercent: number;
+    memoryPercent: number;
+    diskPercent: number;
+    headroom: string;
+    diskFreeBytes?: number;
+    diskFloorBytes?: number;
+  };
   /** Composite coherence verdict across all watched resources. Computed by gateway in fleet-state builder. */
   resourceRollup?: ResourceRollup;
   /**
@@ -298,12 +305,29 @@ export type NodeTcpMetrics =
       collectedAt: string;
     };
 
+/** One mounted volume behind a farm path, read with statfs. */
+export interface NodeDiskVolume {
+  /** First probed farm path on this volume (not necessarily its mount point). */
+  path: string;
+  freeBytes: number;
+  totalBytes: number;
+  usedPercent: number;
+}
+
 export interface NodeSystemMetrics {
   cpuPercent: number; // 0-100
   memoryPercent: number; // 0-100
   memoryUsedGb: number;
   memoryTotalGb: number;
   diskPercent: number; // 0-100
+  /** Free bytes (statfs bavail) on the tightest probed farm volume. */
+  diskFreeBytes?: number;
+  /** Size of the tightest probed farm volume in bytes. */
+  diskTotalBytes?: number;
+  /** Used percent (0-100) of the tightest probed farm volume. */
+  diskUsedPercent?: number;
+  /** Every distinct volume behind the probed farm paths, tightest first. */
+  diskVolumes?: NodeDiskVolume[];
   loadAvg1: number;
   loadAvg5: number;
   cpuCores?: number;
@@ -350,4 +374,6 @@ export interface MachineHealth {
   system?: NodeSystemMetrics;
   capacity?: { maxSlots: number; activeSlots: number; cpuCores: number };
   headroom: Headroom;
+  /** Gateway dispatch disk floor in bytes (FARMSLOT_DISPATCH_DISK_FLOOR_GB); 0 = off. */
+  diskFloorBytes?: number;
 }

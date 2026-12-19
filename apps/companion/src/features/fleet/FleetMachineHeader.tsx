@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import type { MachineHealth } from '@farmslot/protocol';
+import { formatDiskBytes, machineDiskStatus, type MachineHealth } from '@farmslot/protocol';
 
 import { isCompanionMachineUnhealthy } from '../../lib/copilot-handoff';
 import { colors, fonts, spacing, tabularNums } from '../../lib/theme';
@@ -26,6 +26,14 @@ export function FleetMachineHeader({
 }) {
   const unhealthy = isCompanionMachineUnhealthy(machineHealth);
   const badge = unhealthy && machineHealth ? machineBadge(machineHealth) : null;
+  const disk = machineDiskStatus(machineHealth);
+  const diskAlert =
+    disk && disk.level !== 'ok'
+      ? {
+          label: `DISK ${formatDiskBytes(disk.freeBytes)}`,
+          color: disk.level === 'critical' ? colors.statusFail : colors.statusWarn,
+        }
+      : null;
 
   return (
     <View style={styles.sectionHeader}>
@@ -34,6 +42,16 @@ export function FleetMachineHeader({
         {badge ? (
           <View style={[styles.healthBadge, { backgroundColor: badge.color + '24' }]}>
             <Text style={[styles.healthBadgeText, { color: badge.color }]}>{badge.label}</Text>
+          </View>
+        ) : null}
+        {diskAlert ? (
+          <View
+            testID="fleet-machine-disk-alert"
+            style={[styles.healthBadge, { backgroundColor: diskAlert.color + '24' }]}
+          >
+            <Text style={[styles.healthBadgeText, { color: diskAlert.color }]}>
+              {diskAlert.label}
+            </Text>
           </View>
         ) : null}
       </View>

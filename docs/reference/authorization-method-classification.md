@@ -130,6 +130,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `fleet.refreshSlots`                    | admin                |                                                                                    |
 | `fleet.refreshSlots.cancel`             | admin                |                                                                                    |
 | `fleet.status`                          | admin                | a stale read can shell- and git-probe every slot                                   |
+| `fleet.worktrees.prune`                 | admin                |                                                                                    |
 | `fs.delete`                             | admin                |                                                                                    |
 | `fs.hash`                               | admin                |                                                                                    |
 | `fs.list`                               | admin                |                                                                                    |

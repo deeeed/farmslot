@@ -7,6 +7,8 @@ import { createEmitter } from '../envelope.js';
 import { formatFleetStatus } from '../formatters/fleet.js';
 import { withProgress } from '../progress.js';
 
+import { registerFleetWorktreesCommand } from './fleet-worktrees.js';
+
 /**
  * Event-driven watch: one persistent authenticated connection, re-render on
  * fleet.updated broadcasts — no polling loop. q or Ctrl+C exits.
@@ -71,6 +73,18 @@ async function watchFleet(
   if (socketClosed) output.write('\nconnection closed — exiting watch\n');
 }
 
+const FIND_SLOT_ACTIONS: Record<string, string> = {
+  FLEET_STALE: 'Re-probe the fleet first: `farmslot fleet status --force-refresh`.',
+  SLOT_NOT_FOUND: 'List slot ids with `farmslot fleet status`.',
+  SLOT_UNAVAILABLE: 'Pick another slot or wait: `farmslot fleet status` shows each state.',
+  NO_PROJECT_SLOTS:
+    'Check the project name (`farmslot config projects`) or add slots for it to a pool.',
+  NO_SLOT_AVAILABLE:
+    'Free a slot or check the fleet: `farmslot fleet status`. Details list each blocked slot.',
+  DISK_FLOOR:
+    'Free disk on the node (`farmslot fleet worktrees prune` lists dead worktrees) or lower FARMSLOT_DISPATCH_DISK_FLOOR_GB on the gateway.',
+};
+
 export function registerFleetCommand(program: Command): void {
   const fleet = program.command('fleet').description('Fleet management');
 
@@ -108,16 +122,6 @@ export function registerFleetCommand(program: Command): void {
         emit.fail(err);
       }
     });
-
-  const FIND_SLOT_ACTIONS: Record<string, string> = {
-    FLEET_STALE: 'Re-probe the fleet first: `farmslot fleet status --force-refresh`.',
-    SLOT_NOT_FOUND: 'List slot ids with `farmslot fleet status`.',
-    SLOT_UNAVAILABLE: 'Pick another slot or wait: `farmslot fleet status` shows each state.',
-    NO_PROJECT_SLOTS:
-      'Check the project name (`farmslot config projects`) or add slots for it to a pool.',
-    NO_SLOT_AVAILABLE:
-      'Free a slot or check the fleet: `farmslot fleet status`. Details list each blocked slot.',
-  };
 
   fleet
     .command('find-slot')
@@ -204,4 +208,6 @@ export function registerFleetCommand(program: Command): void {
         emit.fail(err);
       }
     });
+
+  registerFleetWorktreesCommand(fleet);
 }
