@@ -10,8 +10,14 @@ const squash = {
   // GitHub's recorded base lags far behind where the squash landed.
   prBaseSha: sha('a'),
   prHeadSha: sha('d'),
-  landedFiles: ['src/fee.ts', 'src/fee.test.ts'],
-  prFiles: ['src/fee.test.ts', 'src/fee.ts'],
+  landedFiles: [
+    { path: 'src/fee.ts', additions: 4, deletions: 1 },
+    { path: 'src/fee.test.ts', additions: 9, deletions: 0 },
+  ],
+  prFiles: [
+    { path: 'src/fee.test.ts', additions: 9, deletions: 0 },
+    { path: 'src/fee.ts', additions: 4, deletions: 1 },
+  ],
 };
 
 test('a merged PR is anchored on its merge commit first parent, PR shas kept as provenance', () => {
@@ -23,19 +29,24 @@ test('a merged PR is anchored on its merge commit first parent, PR shas kept as 
   });
 });
 
-test('a landed range that does not carry exactly the PR files is refused', () => {
-  // A multi-commit rebase merge: the first parent already holds the earlier commits.
-  assert.throws(
-    () => pinMergedPrAnchors({ ...squash, landedFiles: ['src/fee.test.ts'] }),
-    /does not land exactly the PR files/,
-  );
-  assert.throws(
-    () => pinMergedPrAnchors({ ...squash, landedFiles: [...squash.landedFiles, 'src/other.ts'] }),
-    /does not land exactly the PR files/,
-  );
+test('a landed range that does not carry exactly the PR change is refused', () => {
+  const [fee, feeTest] = squash.landedFiles;
+  for (const landedFiles of [
+    // A multi-commit rebase merge whose last commit touches only some PR files.
+    [feeTest],
+    // ...or touches every PR file, but lands only its own lines.
+    [{ ...fee, additions: 2 }, feeTest],
+    [...squash.landedFiles, { path: 'src/other.ts', additions: 1, deletions: 0 }],
+    [fee, fee],
+    [],
+  ])
+    assert.throws(
+      () => pinMergedPrAnchors({ ...squash, landedFiles }),
+      /does not land exactly the PR change/,
+    );
   assert.throws(
     () => pinMergedPrAnchors({ ...squash, landedFiles: [], prFiles: [] }),
-    /does not land exactly the PR files/,
+    /does not land exactly the PR change/,
   );
 });
 

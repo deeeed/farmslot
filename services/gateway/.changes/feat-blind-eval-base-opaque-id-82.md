@@ -1,2 +1,2 @@
-- Merged-PR coding evals now diff, dispatch and grade from the merge commit's first parent instead of the PR's recorded base, which can lag far behind on squash merges; the PR base and head are kept as provenance only. A merge that does not land exactly the PR's files is refused.
+- Merged-PR coding evals now diff, dispatch and grade from the merge commit's first parent instead of the PR's recorded base, which can lag far behind on squash merges; the PR base and head are kept as provenance only. A merge that does not land exactly the PR's change (same files and line counts) is refused.
 - Blind eval workers see an opaque family id instead of the operator's family id, and the blind input audit now rejects the operator family id anywhere in worker inputs.

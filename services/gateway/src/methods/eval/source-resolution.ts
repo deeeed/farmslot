@@ -24,7 +24,6 @@ import {
 } from '../../evals/package-store.js';
 import { fetchGitHubPR, fetchPRDiffFiles } from '../../external/github.js';
 import { loadProjectConfig } from '../../fleet/state.js';
-import { github } from '../../integrations/github-client.js';
 import { getAllRuns, getRun } from '../../runs/store.js';
 import {
   assertTicketRefMatchesProjectRepo,
@@ -82,9 +81,9 @@ function buildDiffProvenance(
   baseSha: string,
   headRef: string,
   headSha: string,
-  files: Awaited<ReturnType<typeof fetchPRDiffFiles>>,
+  files: ReadonlyArray<{ additions: number; deletions: number }>,
 ): FamilyDiffProvenance {
-  const summary = files.reduce(
+  const summary = files.reduce<{ files: number; additions: number; deletions: number }>(
     (acc, file) => {
       acc.files += 1;
       acc.additions += file.additions;
@@ -127,13 +126,8 @@ async function resolveMergedPrSource(project: string, ref: string): Promise<Reso
   if (!pr.merged || !pr.mergedAt)
     throw new Error(`Eval source requires a merged PR: ${resolvedRef}`);
 
-  const { anchors, files: diffFiles } = await resolveLandedPrRange(parsed.repo, pr);
+  const { anchors, files: diffFiles, diffText } = await resolveLandedPrRange(parsed.repo, pr);
   const mergeCommitSha = anchors.headSha;
-  const rawDiff = await github.rest<string>(
-    'GET',
-    `repos/${parsed.repo}/compare/${anchors.baseSha}...${anchors.headSha}`,
-    { headers: { Accept: 'application/vnd.github.diff' }, raw: true },
-  );
   const diff = buildDiffProvenance(
     parsed.repo,
     pr.number,
@@ -165,7 +159,7 @@ async function resolveMergedPrSource(project: string, ref: string): Promise<Reso
     diff,
     contextArtifacts: [],
     packageArtifacts: [],
-    diffText: rawDiff ?? '',
+    diffText,
     mergedPr: {
       repo: parsed.repo,
       prNumber: pr.number,
