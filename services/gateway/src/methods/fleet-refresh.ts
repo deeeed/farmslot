@@ -8,7 +8,7 @@
 // script.complete (each slot.refresh has its own requestId echoed back
 // in fleet.refresh.scheduled).
 //
-// No timer, no auto-trigger. Operator-initiated only.
+// Operators start it; automation/idle-main-refresh.ts starts it for projects that opted in.
 
 import { randomUUID } from 'node:crypto';
 
@@ -39,6 +39,13 @@ interface BulkRun {
   perSlotRequestIds: Map<string, string>;
   perSlotAborts: Map<string, AbortController>;
   startedAt: number;
+  options?: FleetRefreshOptions;
+}
+
+/** Gateway-internal, never a request field. */
+export interface FleetRefreshOptions {
+  /** Refuse a slot whose checkout is no longer exactly its `expectedWorkspace`. */
+  exactWorkspace?: boolean;
 }
 
 const activeBulkRuns = new Map<string, BulkRun>();
@@ -52,6 +59,7 @@ const GLOBAL_CONCURRENCY_CAP = 4;
 export async function fleetRefreshSlots(
   params: FleetRefreshSlotsParams,
   emit: EventEmitter,
+  options?: FleetRefreshOptions,
 ): Promise<FleetRefreshSlotsResult> {
   if (!Array.isArray(params.slots) || params.slots.length === 0) {
     throw new Error('fleet.refreshSlots: at least one slot required');
@@ -83,6 +91,7 @@ export async function fleetRefreshSlots(
     perSlotRequestIds,
     perSlotAborts: new Map(),
     startedAt: Date.now(),
+    options,
   };
   activeBulkRuns.set(requestId, bulk);
 
@@ -329,6 +338,7 @@ async function runSlot(
       { ...item, requestId: perSlotRequestId },
       emit,
       slotAbort.signal,
+      bulk.options,
     );
     if (!result.refreshed && slotAbort.signal.aborted) {
       emit(Events.FLEET_REFRESH_SLOT_UPDATE, {
@@ -357,8 +367,7 @@ async function runSlot(
       });
       summary.refreshed++;
     } else {
-      // Safe-mode no-op (dirty / stale). UI surfaces a per-row Force button
-      // gated on the typed `recoverableViaForce` flag, not substring grep.
+      // Safe-mode no-op (dirty / stale): the UI's Force button reads `recoverableViaForce`.
       const reason = result.reason;
       emit(Events.FLEET_REFRESH_SLOT_UPDATE, {
         requestId,

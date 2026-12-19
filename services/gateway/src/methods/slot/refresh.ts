@@ -20,6 +20,7 @@ export async function slotRefresh(
   params: SlotRefreshParams,
   emit: EventEmitter,
   signal?: AbortSignal,
+  options?: { exactWorkspace?: boolean },
 ): Promise<SlotRefreshResult> {
   if (params.release) return recoverSlotWorkspace(params, emit, signal);
   const vars = await loadSlotVars(params.slotId);
@@ -29,5 +30,5 @@ export async function slotRefresh(
   if (blocked) throw new Error(blocked);
   // Ordinary refresh keeps its resource posture and owner policy, through the same
   // releasing fence and capture owner as release/recovery. There is no unguarded reset.
-  return recoverSlotWorkspace(params, emit, signal, { resetOnly: true });
+  return recoverSlotWorkspace(params, emit, signal, { ...options, resetOnly: true });
 }

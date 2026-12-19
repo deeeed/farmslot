@@ -85,6 +85,9 @@ export function slotScaffoldingPaths(projectJson: RawProjectJson) {
   };
 }
 
+/** Watchman writes these to learn when its file events caught up, and leaves them if it dies. */
+export const WATCHMAN_COOKIE_PREFIX = '.watchman-cookie-';
+
 /** Generated untracked files are excluded; tracked edits always remain user work. */
 export function hasUserSlotChanges(porcelain: string, projectJson: RawProjectJson = {}): boolean {
   const { owned } = slotScaffoldingPaths(projectJson);
@@ -94,6 +97,7 @@ export function hasUserSlotChanges(porcelain: string, projectJson: RawProjectJso
     .some((entry) => {
       if (!entry.startsWith('?? ')) return true;
       const name = entry.slice(3);
+      if (path.posix.basename(name).startsWith(WATCHMAN_COOKIE_PREFIX)) return false;
       return !owned.some((root) => name === root || name.startsWith(`${root}/`));
     });
 }
@@ -104,9 +108,12 @@ export async function excludeSlotScaffolding(
   projectJson: RawProjectJson,
   execute = execOnSlot,
 ): Promise<boolean> {
-  const patterns = slotScaffoldingPaths(projectJson).owned.map(
-    (root) => `/${root.replace(/[\\*?\[\]]/g, '\\$&')}`,
-  );
+  const patterns = [
+    ...slotScaffoldingPaths(projectJson).owned.map(
+      (root) => `/${root.replace(/[\\*?\[\]]/g, '\\$&')}`,
+    ),
+    `${WATCHMAN_COOKIE_PREFIX}*`,
+  ];
   const command = `if git -C ${shellQuote(vars.remoteRepo)} rev-parse --is-inside-work-tree >/dev/null 2>&1; then
 exclude=$(git -C ${shellQuote(vars.remoteRepo)} rev-parse --git-path info/exclude) || exit 1
 case "$exclude" in /*) ;; *) exclude=${shellQuote(vars.remoteRepo)}/"$exclude" ;; esac

@@ -1,0 +1,1 @@
+- Add `auto_recycle.cancelled_hold_hours` and `auto_recycle.refresh` project settings, and `Run.slotReclaimed.reason` for holds that ended without another run's request (`byRunId` is now optional).

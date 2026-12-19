@@ -615,3 +615,38 @@ bypasses it. The claim write rechecks the cap over every status row, so concurre
 claims on different slots cannot exceed it. PR-affinity reuse ranks priority the same way.
 
 **Public surface:** Two optional pool keys and `SlotStatus.machineDispatch`. No new RPC or CLI flag.
+
+## Amendment: holds that end on their own (2026-12-19)
+
+**Status:** Proposed, MANUAL-000288.
+
+Each minute, beside orphan reconciliation, the gateway looks at two holds that only an operator
+or another run could end before:
+
+- **A failed workspace recovery.** Its cause is often gone by the next try: a dev server or
+  fixture hook that timed out, a Watchman cookie file, a submodule left at an older commit. The
+  same fenced recovery runs again, five minutes after the hold is first seen, then after 5, 10,
+  20, 40 and at most 60 minutes.
+- **A cancelled replay hold.** It ends when its run has been cancelled for
+  `auto_recycle.cancelled_hold_hours` (default 24), or sooner once its pull request's commits are
+  in the default branch. `0` keeps every such hold, as the 10-19 and 10-22 amendments did. The
+  run records `slotReclaimed.reason`, and a later replay refuses with it.
+
+Both need a fresh fetch and inspection that prove the checkout keeps no work: every commit is in
+the default branch, and nothing is changed except submodules whose only difference is a published
+older commit. Pushed but unmerged commits, local commits, local changes and an unknown
+publication keep the hold, however old it is. Active and parked runs, human gates, handoffs,
+manual reservations, unconfirmed stops, preparing slots and slots on an absent node are skipped.
+Existing `refs/farmslot/parked/*` snapshots are neither written nor deleted. Each reclaim logs one
+`slot.hold-reclaimed` JSON record; a hold that stays logs its reason when the reason changes.
+
+A project may also set `auto_recycle.refresh.enabled` to move its clean idle slots to the default
+branch on a schedule (`interval_min`, default 60, at least 5). It is off by default. It uses
+`fleet.refreshSlots` in `safe` mode under the rule above, so a slot with unmerged work, an owner
+or an unfinished run pinned to it is skipped, and a checkout that changed after its inspection is
+refused before anything is stopped. The schedule rests while the gateway drains or updates a
+pack. A scheduled refresh that fails leaves the slot held like a manual one, and the retry above
+then applies.
+
+**Public surface:** `auto_recycle.cancelled_hold_hours`, `auto_recycle.refresh` and
+`Run.slotReclaimed.reason`; `slotReclaimed.byRunId` is absent when no run asked. No new RPC.
