@@ -1,0 +1,1 @@
+- Rework `#analytics` into Cost and Ops tabs: range presets and custom dates, multi-project filter with drill-down, KPI deltas, billing-mode timeline, billing and cache split, project, model and seat tables, expandable top runs, and CSV/JSON export.
