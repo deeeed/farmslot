@@ -7,6 +7,13 @@ import path from 'node:path';
 import { pipeline } from 'node:stream';
 
 import { formatEvidenceReviewVideoTime } from '@farmslot/adapter-sdk/evidence';
+import {
+  escapeHtml,
+  renderRunEvidencePage,
+  renderRunHistoryPage,
+  type RunEvidencePageContext,
+  type RunEvidenceTemplate,
+} from '@farmslot/evidence-viewer';
 
 import {
   isRecipeRunFolder,
@@ -16,13 +23,6 @@ import {
   runEvidenceLive,
   runEvidenceSignature,
 } from '../evidence-view.js';
-import {
-  escapeHtml,
-  renderRunEvidencePage,
-  renderRunHistoryPage,
-  type RunEvidencePageContext,
-  type RunEvidenceTemplate,
-} from '../evidence-view-page.js';
 import { isPathWithin } from '../paths.js';
 
 export interface RunEvidenceServerOptions {

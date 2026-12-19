@@ -12,13 +12,13 @@ import {
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
-test('discoverTypecheckWorkspaces finds all 23 TypeScript workspaces including previously skipped packages', () => {
+test('discoverTypecheckWorkspaces finds all 24 TypeScript workspaces including previously skipped packages', () => {
   const workspaces = discoverTypecheckWorkspaces(REPO_ROOT);
   const names = workspaces.map((ws) => ws.name);
   assert.equal(
     workspaces.length,
-    23,
-    `expected all 23 TS workspaces, found ${workspaces.length}: ${names.join(', ')}`,
+    24,
+    `expected all 24 TS workspaces, found ${workspaces.length}: ${names.join(', ')}`,
   );
   for (const required of [
     '@farmslot/gateway',
@@ -36,6 +36,7 @@ test('discoverTypecheckWorkspaces finds all 23 TypeScript workspaces including p
     '@farmslot/adapter-sdk',
     '@farmslot/capabilities',
     '@farmslot/credential-store',
+    '@farmslot/evidence-viewer',
     '@farmslot/handoff',
     '@farmslot/local-store',
     '@farmslot/pi-extension',

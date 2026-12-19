@@ -7,6 +7,7 @@ import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 
 import { createEvidenceReviewModel, runEvidenceView } from '@farmslot/adapter-sdk/evidence';
+import { DEFAULT_RUN_EVIDENCE_SECTIONS, loadRunEvidenceTemplate } from '@farmslot/evidence-viewer';
 import {
   isRecipeFlowUpdate,
   isRecord,
@@ -28,10 +29,6 @@ import {
   runEvidenceSignature,
   runEvidenceViewHint,
 } from '../src/harness/evidence-view.js';
-import {
-  DEFAULT_RUN_EVIDENCE_SECTIONS,
-  loadRunEvidenceTemplate,
-} from '../src/harness/evidence-view-page.js';
 import { configureHarnessHost, harnessHost } from '../src/harness/host.js';
 
 const fixture = JSON.parse(

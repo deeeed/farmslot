@@ -1,12 +1,11 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import type { RunEvidenceTemplate } from '@farmslot/evidence-viewer';
 import {
   RECIPE_PROCESS_SIGNALS,
   withRecipeExecutionSignal,
 } from '@farmslot/recipe-runner/adapters/core';
-
-import type { RunEvidenceTemplate } from './evidence-view-page.js';
 
 export {
   recipeExecutionSignal,

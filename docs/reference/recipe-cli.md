@@ -2,19 +2,16 @@
 
 Generated from the command registration used by `--help` and shell completion. Do not edit this page by hand.
 
-Start with [Recipe concepts](./recipe-concepts.md). Run `farmslot --help` for global options.
+Start with [Recipe concepts](./recipe-concepts.md). Run `farmslot --help` for global options. Every command also takes `-h, --help`.
 
 Project-specific launch and execution flags come from the selected provider's strict command grammar. The host validates those flags before constructing the provider.
 
 ## farmslot recipe
 
 ```text
-Usage: farmslot recipe [options] [command]
+Usage: farmslot recipe [command]
 
 Checkout recipes and artifact helpers
-
-Options:
-  -h, --help                       display help for command
 
 Commands:
   quality                          Build canonical quality artifacts or request
@@ -35,6 +32,8 @@ Commands:
   artifacts [options] [directory]  Inspect, validate or render retained recipe evidence
   view [options] <run-dir>         Serve a read-only local page of a recipe run's
                                    evidence, live while it runs
+  bundle [options] <run-dir>       Freeze a finished recipe run's evidence as a static,
+                                   read-only review page
   project-hook                     Inspect or execute Recipe v1 project hooks through
                                    the Farmslot gateway
   run [options] [args...]          Run a recipe through the selected project provider
@@ -44,12 +43,9 @@ Commands:
 ## farmslot recipe quality
 
 ```text
-Usage: farmslot recipe quality [options] [command]
+Usage: farmslot recipe quality [command]
 
 Build canonical quality artifacts or request explicit project advice
-
-Options:
-  -h, --help                display help for command
 
 Commands:
   build [options]           Validate and build the quality artifact
@@ -223,7 +219,6 @@ Options:
                                  project
   --library-source <spec>        Standalone recipe library source; repeatable (default:
                                  [])
-  -h, --help                     display help for command
 ```
 
 ## farmslot recipe status
@@ -252,7 +247,6 @@ Options:
   --watch                        Watch the current task without changing it
   --task <path>                  Inspect a specific task
   --all-devices                  Include all discovered devices
-  -h, --help                     display help for command
 ```
 
 ## farmslot recipe launch
@@ -283,7 +277,6 @@ Options:
   --verify                       Verify the launched runtime is ready
   --json-stream                  Stream JSONL progress and a terminal result
   --heal <policy>                Healing policy (choices: "off", "infra-only", "auto")
-  -h, --help                     display help for command
 ```
 
 ## farmslot recipe reload
@@ -308,7 +301,6 @@ Options:
   --runtime-dir <path>           Target-relative recipe runtime directory
   --library <name=path>          Override a recipe library (default: [])
   --target <path>                Checkout to inspect or operate
-  -h, --help                     display help for command
 ```
 
 ## farmslot recipe stop
@@ -333,7 +325,6 @@ Options:
   --runtime-dir <path>           Target-relative recipe runtime directory
   --library <name=path>          Override a recipe library (default: [])
   --target <path>                Checkout to inspect or operate
-  -h, --help                     display help for command
 ```
 
 ## farmslot recipe logs
@@ -365,7 +356,6 @@ Options:
   --events <count>               Number of compact events to follow
   --window                       Reopen the owned primary log window
   --follow                       Follow the selected log until interrupted
-  -h, --help                     display help for command
 ```
 
 ## farmslot recipe call
@@ -412,7 +402,6 @@ Options:
   --source <name>                Filter listed actions by source
   --sort <field>                 Group listed actions (choices: "domain", "name",
                                  "library")
-  -h, --help                     display help for command
 ```
 
 ## farmslot recipe validate
@@ -435,7 +424,6 @@ Options:
   --library-source <spec>     Recipe library source (name=path or path,
                               colon-separated); repeatable. call.refs resolvable here
                               are not reported as unresolved. (default: [])
-  -h, --help                  display help for command
 ```
 
 ## farmslot recipe lint
@@ -454,7 +442,6 @@ Options:
   --task-dir <path>         Task whose registered criteria proofTargets must match
   --library-source <spec>   Recipe library source (name=path or path, colon-separated);
                             repeatable (default: [])
-  -h, --help                display help for command
 ```
 
 ## farmslot recipe artifacts
@@ -493,7 +480,6 @@ Options:
                                       validation logs (Markdown only)
   --out <file>                        Write Markdown or the transcript to this file
                                       instead of stdout
-  -h, --help                          display help for command
 
 Commands:
   validate [options] <artifacts-dir>  Validate a Recipe v1 artifact package directory
@@ -514,7 +500,6 @@ Options:
   --recipe <path>              Resolved recipe.json used for node/artifact cross-checks
   --require-runner-provenance  Require runner provenance in summary, trace metadata,
                                and artifact manifest
-  -h, --help                   display help for command
 ```
 
 ## farmslot recipe view
@@ -531,18 +516,44 @@ Options:
   --port <port>        Port on 127.0.0.1; 0 picks a free one (default: "0")
   --template <module>  Page template module; default: the project's recipe.viewer
   --project <name>     Select a registered project for its page template
-  -h, --help           display help for command
+```
+
+## farmslot recipe bundle
+
+```text
+Usage: farmslot recipe bundle [options] <run-dir>
+
+Freeze a finished recipe run's evidence as a static, read-only review page
+
+Arguments:
+  run-dir                         Finished recipe run folder
+
+Options:
+  --repo <owner/name>             Repository under review
+  --base <sha>                    Full base commit SHA
+  --head <sha>                    Full head commit SHA
+  --pr <number>                   Pull request number
+  --ask <text>                    The task as it was first asked
+  --ask-file <path>               Read the task from a file
+  --source <ref>                  Where the task came from: an issue URL or a short
+                                  note
+  --mode <mode>                   Media to include; default: the project policy, else
+                                  stills (choices: "stills", "clips")
+  --out <dir>                     Write the page, bundle.json and blobs to a folder
+  --publish                       Send them to the project's evidence.publish sink;
+                                  default: Farmslot Drops
+  --project <name>                Select a registered project for its evidence.publish
+                                  policy
+  --repo-visibility <visibility>  Checked before a public-tier publication (choices:
+                                  "public", "private", "unknown", default: "unknown")
 ```
 
 ## farmslot recipe project-hook
 
 ```text
-Usage: farmslot recipe project-hook [options] [command]
+Usage: farmslot recipe project-hook [command]
 
 Inspect or execute Recipe v1 project hooks through the Farmslot gateway
-
-Options:
-  -h, --help                display help for command
 
 Commands:
   command [options] <hook>  Print the expanded project hook command for a slot
@@ -567,7 +578,6 @@ Options:
   --recipe-path <path>    Recipe path on the slot filesystem for recipe_run hooks
   --artifacts-dir <path>  Artifact output directory on the slot filesystem; required
                           for recipe_run hooks
-  -h, --help              display help for command
 ```
 
 ## farmslot recipe project-hook run
@@ -587,7 +597,6 @@ Options:
   --artifacts-dir <path>  Artifact output directory on the slot filesystem; required
                           for recipe_run hooks
   --timeout-ms <ms>       Hook timeout in milliseconds; defaults to 60000
-  -h, --help              display help for command
 ```
 
 ## farmslot recipe run
@@ -643,7 +652,6 @@ Options:
                                  directory, or discover recipes without a project
   --library-source <spec>        Standalone recipe library source; repeatable (default:
                                  [])
-  -h, --help                     display help for command
 ```
 
 ## farmslot doctor
@@ -702,18 +710,14 @@ Options:
   --param <key=value>            Supply checked invocation parameters (default: [])
   --source-trust <trust>         Explicit recipe source trust
   --source-kind <kind>           Explicit recipe source kind
-  -h, --help                     display help for command
 ```
 
 ## farmslot task
 
 ```text
-Usage: farmslot task [options] [command]
+Usage: farmslot task [command]
 
 Initialize, verify and close tasks with retained tooling
-
-Options:
-  -h, --help                                  display help for command
 
 Commands:
   debrief                                     Prepare and read a local task debrief
@@ -730,12 +734,9 @@ Commands:
 ## farmslot task debrief
 
 ```text
-Usage: farmslot task debrief [options] [command]
+Usage: farmslot task debrief [command]
 
 Prepare and read a local task debrief
-
-Options:
-  -h, --help                     display help for command
 
 Commands:
   prepare [options] <task-dir>
@@ -754,7 +755,6 @@ Options:
   --prompt-file <file>  Custom Markdown debrief prompt path
   --project-dir <dir>   Project pack root for debrief config and confined prompt
                         resolution
-  -h, --help            display help for command
 ```
 
 ## farmslot task debrief finalize
@@ -766,7 +766,6 @@ Options:
   --prompt-file <file>  Custom Markdown debrief prompt path
   --project-dir <dir>   Project pack root for debrief config and confined prompt
                         resolution
-  -h, --help            display help for command
 ```
 
 ## farmslot task debrief validate
@@ -779,7 +778,6 @@ Options:
   --project-dir <dir>   Project pack root for debrief config and confined prompt
                         resolution (requires --bound)
   --bound               Verify against the current task evidence
-  -h, --help            display help for command
 ```
 
 ## farmslot task debrief show
@@ -789,7 +787,6 @@ Usage: farmslot task debrief show [options] <task-dir>
 
 Options:
   --export <file>  Write the Markdown view to a new file
-  -h, --help       display help for command
 ```
 
 ## farmslot task init
@@ -838,29 +835,22 @@ Options:
   --domain-dir <name=path>       Domain templates (default: [])
   --var <key=value>              Template variable (default: [])
   --acceptance <criterion>       Acceptance criterion (default: [])
-  -h, --help                     display help for command
 ```
 
 ## farmslot task verify
 
 ```text
-Usage: farmslot task verify [options] <task-dir>
+Usage: farmslot task verify <task-dir>
 
 Verify retained task tooling without running it
-
-Options:
-  -h, --help  display help for command
 ```
 
 ## farmslot task repin
 
 ```text
-Usage: farmslot task repin [options] <task-dir>
+Usage: farmslot task repin <task-dir>
 
 Repin the task to the provider its checkout changed (operator)
-
-Options:
-  -h, --help  display help for command
 ```
 
 ## farmslot task mark
@@ -899,7 +889,6 @@ Options:
   --step <number>
   --from <path>
   --var <key=value>              Subtask template variable (default: [])
-  -h, --help                     display help for command
 ```
 
 ## farmslot task closeout
@@ -927,18 +916,14 @@ Options:
   --config <path>
   --destination <path>
   --metadata <json>
-  -h, --help                     display help for command
 ```
 
 ## farmslot review
 
 ```text
-Usage: farmslot review [options] [command]
+Usage: farmslot review [command]
 
 Compose review rules from the selected project and libraries
-
-Options:
-  -h, --help           display help for command
 
 Commands:
   checklist [options]  Materialize a review checklist
@@ -972,7 +957,6 @@ Options:
   --base <ref>                   Diff base
   --since <ref>                  Incremental review since this revision
   --out <path>                   Write the generated checklist
-  -h, --help                     display help for command
 ```
 
 ## farmslot review domain
@@ -999,5 +983,4 @@ Options:
   --target <path>                Checkout to review
   --domain <name>                Declared domain
   --base <ref>                   Diff base
-  -h, --help                     display help for command
 ```
