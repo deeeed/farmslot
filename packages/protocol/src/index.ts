@@ -103,6 +103,7 @@ export * from './slots/tracking-branch.js';
 export * from './sources/client.js';
 export * from './sources/contracts.js';
 export * from './sources/controller.js';
+export * from './sources/observation-age.js';
 export * from './sources/pins.js';
 export * from './sources/status-view.js';
 export * from './sources/validation.js';
