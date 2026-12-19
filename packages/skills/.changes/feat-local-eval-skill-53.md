@@ -1,0 +1,1 @@
+- Add the `local-eval` skill for running blind proof evals and model or library A/B checks on a single Mac, with a zero-dependency `scripts/local-eval-preflight.mjs` that sizes concurrent trials and the pool `max_concurrent_runs` cap from host memory.
