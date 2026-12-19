@@ -37,9 +37,10 @@ interface CaseExecution {
   /** Same recipe and parameters: a later execution of it supersedes this one. */
   identity: string | null;
   rows: Map<string, QaClaimRow>;
+  /** Trace entries and run-level infrastructure error, read once per merge. */
+  run?: { entries: unknown[]; infraError: boolean };
 }
 
-const QA_RESULT_INPUT = path.join('artifacts', 'qa-result.json');
 const INFRA_CAUSES = new Set(['harness', 'environment']);
 const RANK: Record<CaseOutcome, number> = {
   proven: 1,
@@ -73,17 +74,6 @@ function caseIdentity(taskDir: string, dir: string): string | null {
   const invocation = readOptionalJson(path.join(taskDir, dir, 'recipe-invocation.json'));
   if (!isRecord(invocation) || typeof invocation.recipeDigest !== 'string') return null;
   return `${invocation.recipeDigest}\n${JSON.stringify(invocation.params ?? {})}`;
-}
-
-/** Task-relative package dirs `qa-result.json` selects, or null before it is written. */
-function selectedCaseDirs(taskDir: string): Set<string> | null {
-  const result = readOptionalJson(path.join(taskDir, QA_RESULT_INPUT));
-  if (!isRecord(result) || !isRecord(result.packages)) return null;
-  return new Set(
-    Object.values(result.packages).flatMap((dir) =>
-      typeof dir === 'string' ? [path.posix.join('artifacts', dir)] : [],
-    ),
-  );
 }
 
 /** A criterion row still carries its registered text; other claim ids always do. */
@@ -170,20 +160,29 @@ function newCase(taskDir: string, claims: RecipeClaimLedger): CaseExecution {
   };
 }
 
-function failedAssertionCauses(taskDir: string, entry: CaseExecution, row: QaClaimRow): string[] {
+function caseRun(taskDir: string, entry: CaseExecution) {
+  if (entry.run) return entry.run;
   const trace = readOptionalJson(path.join(taskDir, entry.dir, 'trace.json'));
-  const entries = isRecord(trace) && Array.isArray(trace.entries) ? trace.entries : [];
+  // A trace without runner metadata is written as a bare entry array.
+  const entries = Array.isArray(trace)
+    ? trace
+    : isRecord(trace) && Array.isArray(trace.entries)
+      ? trace.entries
+      : [];
+  const summary = readOptionalJson(path.join(taskDir, entry.dir, 'summary.json'));
+  const counts = isRecord(summary) && isRecord(summary.cause_counts) ? summary.cause_counts : {};
+  const infraError = [...INFRA_CAUSES].some((cause) => Number(counts[cause] ?? 0) > 0);
+  entry.run = { entries, infraError };
+  return entry.run;
+}
+
+function failedAssertionCauses(taskDir: string, entry: CaseExecution, row: QaClaimRow): string[] {
+  const { entries } = caseRun(taskDir, entry);
   return row.assertionIndices.flatMap((index) => {
     const step: unknown = entries[index];
     if (!isRecord(step) || step.ok !== false) return [];
     return [typeof step.cause_class === 'string' ? step.cause_class : 'unknown'];
   });
-}
-
-function runHadInfraError(taskDir: string, entry: CaseExecution): boolean {
-  const summary = readOptionalJson(path.join(taskDir, entry.dir, 'summary.json'));
-  const counts = isRecord(summary) && isRecord(summary.cause_counts) ? summary.cause_counts : {};
-  return [...INFRA_CAUSES].some((cause) => Number(counts[cause] ?? 0) > 0);
 }
 
 /**
@@ -198,7 +197,10 @@ function caseOutcome(taskDir: string, entry: CaseExecution, row: QaClaimRow): Ca
       ? 'infra-error'
       : 'product-failure';
   }
-  return runHadInfraError(taskDir, entry) ? 'infra-error' : 'incomplete';
+  // A required proof that never executed in a run the harness or environment broke.
+  return row.verdict === 'missing' && caseRun(taskDir, entry).infraError
+    ? 'infra-error'
+    : 'incomplete';
 }
 
 /** One criterion row over every case that addresses it; the worst outcome stands. */
@@ -219,10 +221,10 @@ function aggregateRow(
     const alive = storedRow && cases.some((entry) => entry.rows.get(id) === storedRow);
     return alive ? storedRow : (cases.at(-1)?.rows.get(id) ?? storedRow);
   }
-  // Ties go to the newest case, as a rerun's row replaces the one it repeats.
-  const worst = addressed.reduce((best, next) =>
-    RANK[next.outcome] >= RANK[best.outcome] ? next : best,
-  );
+  // A failed verdict outranks any other of the same outcome; remaining ties go to the newest case.
+  const severity = ({ outcome, row }: (typeof addressed)[number]) =>
+    RANK[outcome] * 2 + (row.verdict === 'failed' ? 1 : 0);
+  const worst = addressed.reduce((best, next) => (severity(next) >= severity(best) ? next : best));
   const evidence = [
     ...new Set([
       ...worst.row.evidence,
@@ -230,10 +232,14 @@ function aggregateRow(
     ]),
   ];
   if (worst.outcome === 'proven') return { ...worst.row, evidence };
-  const outcomes = addressed.map(({ entry, outcome }) => `${entry.dir} ${LABEL[outcome]}`);
+  const label = ({ outcome, row }: (typeof addressed)[number]) =>
+    row.verdict === 'awaiting-review' && outcome === 'incomplete'
+      ? 'awaiting review'
+      : LABEL[outcome];
+  const outcomes = addressed.map((item) => `${item.entry.dir} ${label(item)}`);
   const note = [
     ...(worst.row.note ? [worst.row.note] : []),
-    `${LABEL[worst.outcome]} in ${worst.entry.dir}.`,
+    `${label(worst)} in ${worst.entry.dir}.`,
     ...(outcomes.length > 1 ? [`Cases: ${outcomes.join('; ')}.`] : []),
   ].join(' ');
   return { ...worst.row, evidence, note };
@@ -241,8 +247,8 @@ function aggregateRow(
 
 /**
  * One QA ledger keyed by claim id over every retained case execution. A later
- * execution of the same recipe and parameters, a rerun into the same package
- * directory, or a package `qa-result.json` leaves unselected is superseded.
+ * execution of the same recipe and parameters, or a rerun into the same package
+ * directory, supersedes the earlier attempt; every other case stays bound.
  */
 export function aggregateCaseClaims(
   taskDir: string,
@@ -255,14 +261,12 @@ export function aggregateCaseClaims(
   const prior = valid
     ? storedCases(taskDir, registered, stored)
     : { cases: [], own: new Map<string, QaClaimRow>() };
-  const selected = selectedCaseDirs(taskDir);
   const cases = [
     ...prior.cases.filter(
       (entry) =>
         entry.dir !== current.dir &&
         entry.recipeRunId !== current.recipeRunId &&
-        (entry.identity === null || entry.identity !== current.identity) &&
-        (!selected || selected.has(entry.dir)),
+        (entry.identity === null || entry.identity !== current.identity),
     ),
     current,
   ];

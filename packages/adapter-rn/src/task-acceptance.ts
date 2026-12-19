@@ -43,7 +43,15 @@ export function recordTaskExecution(
   const attemptDir = path.dirname(result.tracePath);
   if (!isSelectableTaskAttemptDir(taskDir, attemptDir)) return;
   if (result.status === 'fail') {
-    taskAcceptance.transferFailedCaseClaims(taskDir, result.claimsPath, result.tracePath);
+    try {
+      taskAcceptance.transferFailedCaseClaims(taskDir, result.claimsPath, result.tracePath);
+    } catch (error) {
+      // The failed run's own result is the primary outcome; a refused ledger transfer
+      // must not replace it with an exception. The ledger keeps its previous rows.
+      console.error(
+        `acceptance ledger: failed case not recorded: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`,
+      );
+    }
   } else if (result.status === 'pass') {
     taskAcceptance.transferEngineClaims(
       taskDir,

@@ -207,15 +207,17 @@ test('a rerun of the same case supersedes its earlier attempt', (t) => {
   assert.ok(!entry.evidence.some((file) => file.includes('attempt-1')));
 });
 
-test('a package qa-result.json leaves unselected is superseded', (t) => {
+test('an infrastructure failure outranks a later stopped case', (t) => {
   const taskDir = createTask(t);
-  runCase(taskDir, 'abandoned', { verdicts: { 'AC-1': 'failed' } });
-  fs.writeFileSync(
-    path.join(taskDir, 'artifacts', 'qa-result.json'),
-    JSON.stringify({ packages: { 'case-a': 'recipe-runs/selected' } }),
-  );
-  runCase(taskDir, 'selected', { verdicts: { 'AC-1': 'proven' } });
-  assert.equal(row(taskDir, 'AC-1').verdict, 'proven');
+  runCase(taskDir, 'broken', { verdicts: { 'AC-1': 'failed' }, cause: 'harness' });
+  runCase(taskDir, 'stopped', {
+    verdicts: { 'AC-1': 'missing' },
+    status: 'fail',
+    runCause: 'harness',
+  });
+  const entry = row(taskDir, 'AC-1');
+  assert.equal(entry.verdict, 'failed');
+  assert.match(entry.note ?? '', /^infrastructure error in .*broken\./);
 });
 
 test('several cases aggregate per criterion', (t) => {
