@@ -1,0 +1,2 @@
+- QA tasks now keep every case execution per acceptance criterion: a failed case blocks the criterion whatever order the cases ran in, and the row note separates product failure, infrastructure error and incomplete proof. A rerun of the same recipe and parameters, or a rerun into the same package directory, supersedes the earlier attempt.
+- A complete failed QA case execution now transfers its claims into the task ledger without becoming the selected attempt (`transferFailedCaseClaims`).
