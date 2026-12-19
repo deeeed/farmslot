@@ -424,13 +424,17 @@ try {
   await main();
   log('PASS');
 } finally {
-  client?.close?.();
-  await stopGateway();
-  // Keep the native host log for diagnosis before the fixture directory is removed.
-  const hostLog = path.join(fixture.root, 'host.log');
-  if (existsSync(hostLog)) copyFileSync(hostLog, path.join(temporary, 'host.log'));
-  // The fixture runner runs from its own directory, outside the native state root the stack stop scans.
-  spawnSync('pkill', ['-f', fixture.cwd]);
-  await stopNativeStack(fixture);
-  if (!keep) rmSync(temporary, { recursive: true, force: true });
+  try {
+    client?.close?.();
+    await stopGateway();
+    // Keep the native host log only when artifacts are retained.
+    const hostLog = path.join(fixture.root, 'host.log');
+    if (keep && existsSync(hostLog)) copyFileSync(hostLog, path.join(temporary, 'host.log'));
+  } finally {
+    // Process teardown runs even when stopping the gateway or copying the log failed. The fixture
+    // runner runs from its own directory, outside the native state root the stack stop scans.
+    spawnSync('pkill', ['-f', fixture.cwd]);
+    await stopNativeStack(fixture);
+    if (!keep) rmSync(temporary, { recursive: true, force: true });
+  }
 }

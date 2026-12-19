@@ -116,20 +116,26 @@ export class SessionWatchStore {
     return this.all().filter((watch) => sessionKey(watch) === key);
   }
 
-  put(watch: StoredSessionWatch): void {
-    this.watches.set(watch.id, watch);
-  }
-
-  remove(id: string): void {
-    this.watches.delete(id);
-  }
-
-  /** Persist the current set; writes are serialized so the file always holds the latest set. */
-  flush(): Promise<void> {
-    this.pruneEnded();
-    const snapshot: WatchFile = { version: 1, watches: this.all() };
-    const write = this.writes.then(() => writeAtomicJSON(this.file, snapshot));
-    // The chain only orders writes; each caller awaits and handles its own write's failure.
+  /**
+   * Applies one record change and persists it under a single write lock: no other change is
+   * applied, snapshotted or written until this one is on disk or fully rolled back, so a failed
+   * write can never ride along in a later successful one.
+   */
+  commit(id: string, next: StoredSessionWatch | undefined): Promise<void> {
+    const write = this.writes.then(async () => {
+      const before = new Map(this.watches);
+      if (next) this.watches.set(id, next);
+      else this.watches.delete(id);
+      this.pruneEnded();
+      try {
+        await writeAtomicJSON(this.file, { version: 1, watches: this.all() } satisfies WatchFile);
+      } catch (error) {
+        this.watches.clear();
+        for (const [key, watch] of before) this.watches.set(key, watch);
+        throw error;
+      }
+    });
+    // The lock only orders commits; each caller awaits and handles its own commit's failure.
     this.writes = Promise.allSettled([write]).then(() => undefined);
     return write;
   }

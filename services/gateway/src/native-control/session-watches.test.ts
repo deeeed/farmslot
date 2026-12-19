@@ -51,6 +51,7 @@ function harness() {
     sendGate: undefined as Promise<void> | undefined,
     sending: undefined as (() => void) | undefined,
     readable: true,
+    runReads: 0,
     closed: new Set<string>(),
     runObservers: new Map<string, Set<(t: WatchRunSnapshot) => void>>(),
   };
@@ -64,8 +65,15 @@ function harness() {
       state.sent.push({ owner, ...params });
       return { commandId: params.commandId, queued: true, submitted: false, state: 'pending' };
     },
-    readRun: async (id) => state.runs.get(id),
-    readPr: async (repo, n) => state.prs.get(`${repo}#${n}`),
+    readRun: async (id) => {
+      state.runReads += 1;
+      return state.runs.get(id);
+    },
+    readPr: async (repo, n) => {
+      const pr = state.prs.get(`${repo}#${n}`);
+      if (!pr) throw new Error(`PR ${repo}#${n} unreadable`);
+      return pr;
+    },
     canRead: () => state.readable,
     sessionClosed: (target) => state.closed.has(target.sessionId),
   };
@@ -450,4 +458,141 @@ test('the watch file lives under the gateway home even when native state is redi
     FARMSLOT_NATIVE_STATE_DIR: path.join(root, 'elsewhere'),
   });
   assert.equal(file, path.join(home, 'state', 'native-session-watches.json'));
+});
+
+const offline = () =>
+  Object.assign(new Error('host restarting'), { code: 'NATIVE_SOURCE_UNAVAILABLE' });
+
+test('M1: lost access stops redelivery and evaluation, and drops the pending wake', async () => {
+  const h = harness();
+  h.state.runs.set('run-r', { status: 'monitoring', archived: false });
+  const { watch } = await h.engine.create(ALICE, input({ kind: 'run', runId: 'run-r' }), ADMIN);
+  await h.engine.settled();
+  h.state.sendError = offline();
+  h.transition('run-r', { status: 'done', archived: false });
+  await h.engine.settled();
+  assert.equal(onDisk(h.file)[0].pendingWakes.length, 1, 'fired while allowed, delivery pending');
+  h.state.sendError = undefined;
+  h.state.readable = false;
+  await h.open().recover();
+  assert.equal(h.state.sent.length, 0, 'redelivery rechecks access');
+  const [ended] = onDisk(h.file);
+  assert.deepEqual([ended.id, ended.state, ended.pendingWakes], [watch.id, 'cancelled', undefined]);
+
+  const g = harness();
+  g.state.runs.set('run-s', { status: 'monitoring', archived: false });
+  await g.engine.create(ALICE, input({ kind: 'run', runId: 'run-s' }), ADMIN);
+  await g.engine.settled();
+  const reads = g.state.runReads;
+  g.state.readable = false;
+  await g.engine.sweep();
+  assert.equal(g.state.runReads, reads, 'no read of a run the creator may no longer see');
+  assert.equal(g.engine.list(ALICE, 'local', SESSION, true)[0]!.state, 'cancelled');
+});
+
+test('M2: cancelling an expired watch with an undelivered wake drops it', async () => {
+  const h = harness();
+  const { watch } = await h.engine.create(
+    ALICE,
+    input({ kind: 'interval', intervalMs: 30_000, maxTicks: 1 }),
+  );
+  h.state.sendError = offline();
+  h.state.now += 30_000;
+  await h.engine.runDue();
+  assert.equal(h.engine.list(ALICE, 'local', SESSION, true)[0]!.state, 'expired');
+  const cancelled = await h.engine.cancel(watch.id, () => ALICE);
+  assert.equal(cancelled.state, 'cancelled');
+  assert.equal(onDisk(h.file)[0].pendingWakes, undefined, 'dropped durably before reporting');
+  h.state.sendError = undefined;
+  await h.engine.recover();
+  assert.equal(h.state.sent.length, 0);
+});
+
+test('M3: a failed write never rides along in a concurrent successful one', async () => {
+  const h = harness();
+  const { watch } = await h.engine.create(ALICE, input({ kind: 'timer', afterMs: 60_000 }));
+  const stored = h.engine.store.get(watch.id)!;
+  const poisoned = { ...stored, id: 'w_poisoned' };
+  Object.defineProperty(poisoned, 'label', {
+    enumerable: true,
+    get() {
+      throw new Error('unserializable');
+    },
+  });
+  const good = { ...stored, id: 'w_good', label: 'good' };
+  const results = await Promise.allSettled([
+    h.engine.store.commit(poisoned.id, poisoned),
+    h.engine.store.commit(good.id, good),
+  ]);
+  assert.deepEqual(
+    results.map((r) => r.status),
+    ['rejected', 'fulfilled'],
+  );
+  assert.deepEqual(
+    onDisk(h.file)
+      .map((w: { id: string }) => w.id)
+      .sort(),
+    [watch.id, 'w_good'],
+  );
+  assert.equal(h.engine.store.get('w_poisoned'), undefined, 'rolled back in memory too');
+});
+
+test('M4: one unreadable PR keeps its watch armed and the sweep reaches the others', async () => {
+  const h = harness();
+  h.state.prs.set('o/r#1', { state: 'OPEN', buckets: ['pending'] });
+  h.state.prs.set('o/r#2', { state: 'OPEN', buckets: ['pending'] });
+  const first = await h.engine.create(ALICE, input({ kind: 'pr', pr: 'o/r#1' }), ADMIN);
+  await h.engine.create(ALICE, input({ kind: 'pr', pr: 'o/r#2' }), ADMIN);
+  await h.engine.settled();
+  h.state.prs.delete('o/r#1');
+  h.state.prs.set('o/r#2', { state: 'MERGED' });
+  await h.engine.sweep();
+  await h.engine.settled();
+  assert.deepEqual(
+    h.state.sent.map((s) => s.text.split(' (watch')[0]),
+    ['[watch:pr] PR o/r#2 merged'],
+  );
+  const armed = h.engine.list(ALICE, 'local', SESSION).map((w) => w.id);
+  assert.deepEqual(armed, [first.watch.id]);
+});
+
+test('M5: a failed startup prune keeps other timers running and the closed session silent', async () => {
+  const h = harness();
+  await h.engine.create(ALICE, input({ kind: 'timer', afterMs: 1_000 }));
+  await h.engine.create(ALICE, {
+    ...input({ kind: 'timer', afterMs: 1_000 }),
+    sessionId: OTHER_SESSION,
+  });
+  h.state.closed.add(SESSION);
+  h.state.now += 1_000;
+  const restarted = h.open();
+  rmSync(h.dir, { recursive: true, force: true });
+  writeFileSync(h.dir, 'not a directory');
+  await restarted.recover();
+  rmSync(h.dir, { force: true });
+  mkdirSync(h.dir);
+  await restarted.runDue();
+  await restarted.settled();
+  assert.deepEqual(
+    h.state.sent.map((s) => s.sessionId),
+    [OTHER_SESSION],
+    'the unaffected timer fires; the closed session gets nothing',
+  );
+  await restarted.reconcileClosed();
+  assert.deepEqual(restarted.list(ALICE, 'local', SESSION, true), []);
+});
+
+test('M6: work queued before stop() never sends or writes afterwards', async () => {
+  const h = harness();
+  h.state.runs.set('run-q', { status: 'monitoring', archived: false });
+  const { watch } = await h.engine.create(ALICE, input({ kind: 'run', runId: 'run-q' }), ADMIN);
+  await h.engine.settled();
+  const before = readFileSync(h.file, 'utf8');
+  h.transition('run-q', { status: 'done', archived: false });
+  h.engine.stop();
+  await h.engine.settled();
+  assert.equal(h.state.sent.length, 0);
+  assert.equal(readFileSync(h.file, 'utf8'), before, 'the stopped engine wrote nothing');
+  assert.equal(h.engine.list(ALICE, 'local', SESSION)[0]!.id, watch.id);
+  assert.deepEqual(unhandled, []);
 });

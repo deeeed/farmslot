@@ -3,7 +3,6 @@
 import { randomBytes } from 'node:crypto';
 
 import {
-  formatNativeSessionWatchWake,
   NATIVE_SESSION_WATCH_LIMITS,
   type NativeSessionWatch,
   type NormalizedNativeSessionWatchCreate,
@@ -12,6 +11,7 @@ import {
 
 import { GatewayMethodError } from '../core/method-error.js';
 
+import { WAKE_RETRY_MS, WatchFiring } from './session-watch-firing.js';
 import { WatchLanes } from './session-watch-lanes.js';
 import {
   evaluateWatchTrigger,
@@ -27,11 +27,18 @@ import {
   type WatchRequester,
 } from './session-watches-store.js';
 
-/** Wake delivery retry after a transient failure (node offline, host restarting). */
-const WAKE_RETRY_MS = 30_000;
 /** Longest single timer; a far `nextFireAt` re-arms in steps so clock jumps self-correct. */
 const MAX_TIMER_MS = 60 * 60_000;
-const SESSION_GONE_CODES = new Set(['NATIVE_SESSION_NOT_FOUND', 'NOT_FOUND']);
+/** Startup reconciliation retry: 5s, doubling, at most 5 minutes apart. */
+const RECONCILE_BASE_MS = 5_000;
+const RECONCILE_MAX_MS = 5 * 60_000;
+
+/** Work queued by an engine that has since stopped; it must not subscribe, send or write. */
+class EngineStoppedError extends Error {
+  constructor() {
+    super('Session watch engine stopped');
+  }
+}
 
 export type WatchTarget = Pick<
   StoredSessionWatch,
@@ -59,13 +66,8 @@ export interface SessionWatchHooks {
   observePrs?(changed: (repo: string, pr: number) => void): () => void;
 }
 
-function refusedReceipt(receipt: unknown): boolean {
-  if (!receipt || typeof receipt !== 'object') return false;
-  const r = receipt as Record<string, unknown>;
-  return r.state === 'failed' && !r.queued && !r.submitted && !r.accepted;
-}
-
-const sessionKey = (w: WatchTarget) => `${w.executionNodeId}\u0000${w.sessionId}`;
+const sessionKey = (w: Pick<WatchTarget, 'executionNodeId' | 'sessionId'>) =>
+  `${w.executionNodeId}\u0000${w.sessionId}`;
 
 export class SessionWatchEngine {
   private timer?: ReturnType<typeof setTimeout>;
@@ -78,12 +80,35 @@ export class SessionWatchEngine {
   private dueAgain = false;
   private backoffUntil = 0;
   private running = false;
+  /** Bumped by stop(); work queued under an older epoch is dropped. */
+  private epoch = 0;
+  /** Sessions known closed whose watches are not pruned yet; they never fire or deliver. */
+  private readonly closing = new Set<string>();
+  private reconcileTimer?: ReturnType<typeof setTimeout>;
+  private reconcileAttempt = 0;
+
+  private readonly firing: WatchFiring;
 
   constructor(
     readonly store: SessionWatchStore,
     private readonly ports: SessionWatchPorts,
     private readonly hooks: SessionWatchHooks = {},
-  ) {}
+  ) {
+    this.firing = new WatchFiring({
+      store,
+      ports,
+      lanes: this.lanes,
+      isClosing: (watch) => this.closing.has(sessionKey(watch)),
+      running: () => this.running,
+      epoch: () => this.epoch,
+      assertAlive: (epoch) => this.assertAlive(epoch),
+      commit: (id, next, epoch) => this.commit(id, next, epoch),
+      retire: (id) => this.retire(id),
+      dropRunSubscription: (id) => this.dropRunSubscription(id),
+      background: (work, what) => this.background(work, what),
+      isStopped: (error) => error instanceof EngineStoppedError,
+    });
+  }
 
   start(): void {
     if (this.running) return;
@@ -101,6 +126,9 @@ export class SessionWatchEngine {
 
   stop(): void {
     this.running = false;
+    this.epoch += 1;
+    if (this.reconcileTimer) clearTimeout(this.reconcileTimer);
+    this.reconcileTimer = undefined;
     for (const unsubscribe of this.unsubscribe.splice(0)) unsubscribe();
     for (const unsubscribe of this.runSubscriptions.values()) unsubscribe();
     this.runSubscriptions.clear();
@@ -113,19 +141,46 @@ export class SessionWatchEngine {
 
   /**
    * After a restart: prune sessions closed meanwhile, redeliver persisted wakes, fire what came
-   * due, and re-check run and PR state.
+   * due, and re-check run and PR state. A failed prune never stops the rest of recovery.
    */
   async recover(): Promise<void> {
+    const epoch = this.epoch;
+    await this.reconcileClosed();
+    this.assertAlive(epoch);
+    for (const watch of this.active()) this.subscribeRun(watch);
+    for (const watch of this.store.all())
+      if (watch.pendingWakes?.length)
+        await this.lanes.run(watch.id, () => this.firing.deliver(watch.id, epoch));
+    this.assertAlive(epoch);
+    await this.runDue();
+    await this.sweep();
+  }
+
+  /** Prunes every session recorded closed; one that fails stays excluded and is retried. */
+  async reconcileClosed(): Promise<void> {
     const closed = new Map<string, WatchTarget>();
     for (const watch of this.store.all())
       if (this.ports.sessionClosed?.(watch)) closed.set(sessionKey(watch), watch);
-    for (const target of closed.values())
-      await this.pruneSession(target.executionNodeId, target.sessionId, target.ownerPrincipalId);
-    for (const watch of this.active()) this.subscribeRun(watch);
-    for (const watch of this.store.all())
-      if (watch.pendingWakes?.length) await this.lanes.run(watch.id, () => this.deliver(watch.id));
-    await this.runDue();
-    await this.sweep();
+    let failed = false;
+    for (const target of closed.values()) {
+      try {
+        await this.pruneSession(target.executionNodeId, target.sessionId, target.ownerPrincipalId);
+      } catch (error) {
+        // The session stays in `closing`, so its watches cannot wake it while the retry waits.
+        console.warn(`[session-watches] prune failed for ${target.sessionId}:`, error);
+        failed = true;
+      }
+    }
+    if (!failed) this.reconcileAttempt = 0;
+    else if (this.running) {
+      const delay = Math.min(RECONCILE_MAX_MS, RECONCILE_BASE_MS * 2 ** this.reconcileAttempt++);
+      if (this.reconcileTimer) clearTimeout(this.reconcileTimer);
+      this.reconcileTimer = setTimeout(
+        () => this.background(this.reconcileClosed(), 'reconcile'),
+        delay,
+      );
+      this.reconcileTimer.unref();
+    }
   }
 
   /** Resolves once every queued fire, delivery, cancel and prune has finished. */
@@ -177,7 +232,7 @@ export class SessionWatchEngine {
       ticks: 0,
       ...this.initialSchedule(input.spec),
     };
-    await this.commit(watch.id, watch);
+    await this.commit(watch.id, watch, this.epoch);
     this.subscribeRun(watch);
     this.schedule();
     if (eventDriven) this.background(this.check(watch.id), 'initial check');
@@ -190,9 +245,10 @@ export class SessionWatchEngine {
       const watch = this.store.get(watchId);
       if (!watch || watch.ownerPrincipalId !== ownerOf(watch.executionNodeId))
         throw new GatewayMethodError('NOT_FOUND', `No watch ${watchId}`);
-      if (watch.state !== 'active') return publicWatch(watch);
+      // A fired or expired watch can still hold an undelivered wake; cancelling drops it.
+      if (watch.state !== 'active' && !watch.pendingWakes?.length) return publicWatch(watch);
       const ended = this.ended(watch, 'cancelled', 'cancelled');
-      await this.commit(watchId, ended);
+      await this.commit(watchId, ended, this.epoch);
       this.retire(watchId);
       this.schedule();
       return publicWatch(ended);
@@ -201,16 +257,28 @@ export class SessionWatchEngine {
 
   /** A closed or archived session takes its watches, and their pending wakes, with it. */
   async pruneSession(node: string, sessionId: string, owner: string): Promise<void> {
+    const key = sessionKey({ executionNodeId: node, sessionId });
+    this.closing.add(key);
+    const epoch = this.epoch;
     const doomed = this.store
       .forSession(node, sessionId)
       .filter((watch) => watch.ownerPrincipalId === owner);
     for (const watch of doomed)
       await this.lanes.run(watch.id, async () => {
         if (!this.store.get(watch.id)) return;
-        await this.commit(watch.id, undefined);
+        await this.commit(watch.id, undefined, epoch);
         this.retire(watch.id);
       });
+    this.closing.delete(key);
     this.schedule();
+  }
+
+  /** A session close observed live; a failed prune is retried like startup reconciliation. */
+  sessionClosed(node: string, sessionId: string, owner: string): void {
+    this.background(
+      this.pruneSession(node, sessionId, owner).catch(() => this.reconcileClosed()),
+      'session close',
+    );
   }
 
   /** Fire every timer or interval whose time has come; overlapping calls share one pass. */
@@ -243,13 +311,22 @@ export class SessionWatchEngine {
 
   /** Re-reads every run and PR watch's target; the fallback for a missed event. */
   async sweep(): Promise<void> {
-    for (const watch of this.active())
-      if (watch.spec.kind === 'run' || watch.spec.kind === 'pr') await this.check(watch.id);
+    for (const watch of this.active()) {
+      if (watch.spec.kind !== 'run' && watch.spec.kind !== 'pr') continue;
+      try {
+        await this.check(watch.id);
+      } catch (error) {
+        // One unreadable run or PR keeps its watch armed; the sweep goes on to the others.
+        console.warn(`[session-watches] check failed for ${watch.id}:`, error);
+      }
+    }
   }
 
   private background(work: Promise<unknown>, what: string): void {
     this.lanes.track(work);
     void work.then(undefined, (error: unknown) => {
+      // Work of a stopped engine ends here by design; it already did nothing.
+      if (error instanceof EngineStoppedError) return;
       console.warn(`[session-watches] ${what} failed:`, error);
     });
   }
@@ -269,9 +346,10 @@ export class SessionWatchEngine {
     const { spec } = watch;
     if (spec.kind !== 'run' || watch.state !== 'active' || !this.hooks.observeRun) return;
     if (this.runSubscriptions.has(watch.id)) return;
+    const epoch = this.epoch;
     const stop = this.hooks.observeRun(spec.runId, (transition) =>
       this.background(
-        this.lanes.run(watch.id, () => this.onRunTransition(watch.id, transition)),
+        this.lanes.run(watch.id, () => this.onRunTransition(watch.id, transition, epoch)),
         'run transition',
       ),
     );
@@ -289,18 +367,35 @@ export class SessionWatchEngine {
     this.lanes.clearRetry(watchId);
   }
 
+  private alive(epoch: number): boolean {
+    return epoch === this.epoch;
+  }
+
+  private assertAlive(epoch: number): void {
+    if (!this.alive(epoch)) throw new EngineStoppedError();
+  }
+
   /** Every committed transition is checked in order, so an intermediate state is never lost. */
-  private async onRunTransition(watchId: string, transition: WatchRunSnapshot): Promise<void> {
+  private async onRunTransition(
+    watchId: string,
+    transition: WatchRunSnapshot,
+    epoch: number,
+  ): Promise<void> {
     const watch = this.store.get(watchId);
     if (!watch || watch.state !== 'active' || watch.spec.kind !== 'run') return;
     const reason = runReason(watch.spec, transition);
-    if (reason) await this.fire(watch, reason, true);
+    if (reason) await this.firing.fire(watch, reason, true, epoch);
   }
 
   /** Reads the run or PR outside the lane, then fires inside it only if still active. */
   private async check(watchId: string): Promise<void> {
+    const epoch = this.epoch;
     const watch = this.store.get(watchId);
     if (!watch || watch.state !== 'active' || this.reads.has(watchId)) return;
+    if (!this.firing.readable(watch)) {
+      await this.lanes.run(watchId, () => this.firing.revoke(watch, epoch));
+      return;
+    }
     this.reads.add(watchId);
     let reason: string | undefined;
     try {
@@ -308,22 +403,25 @@ export class SessionWatchEngine {
     } finally {
       this.reads.delete(watchId);
     }
+    this.assertAlive(epoch);
     if (!reason) return;
     const found = reason;
     await this.lanes.run(watchId, async () => {
       const current = this.store.get(watchId);
-      if (current?.state === 'active') await this.fire(current, found, true);
+      if (current?.state === 'active') await this.firing.fire(current, found, true, epoch);
     });
   }
 
   private async dueOnce(): Promise<void> {
+    const epoch = this.epoch;
     const now = this.ports.now();
     for (const watch of this.active()) {
       if (!watch.nextFireAt || Date.parse(watch.nextFireAt) > now) continue;
       const expectedTicks = watch.ticks;
       try {
-        await this.lanes.run(watch.id, () => this.fireDue(watch.id, expectedTicks, now));
+        await this.lanes.run(watch.id, () => this.fireDue(watch.id, expectedTicks, now, epoch));
       } catch (error) {
+        if (error instanceof EngineStoppedError) return;
         // The fire was rolled back; try the due watches again after a pause, not in a hot loop.
         console.warn(`[session-watches] fire failed for ${watch.id}:`, error);
         this.backoffUntil = this.ports.now() + WAKE_RETRY_MS;
@@ -332,127 +430,16 @@ export class SessionWatchEngine {
   }
 
   /** Fires only the deadline this pass saw; another pass that already fired it changed ticks. */
-  private async fireDue(watchId: string, expectedTicks: number, now: number): Promise<void> {
-    const watch = this.store.get(watchId);
+  private async fireDue(id: string, expectedTicks: number, now: number, epoch: number) {
+    const watch = this.store.get(id);
     if (!watch || watch.state !== 'active' || watch.ticks !== expectedTicks) return;
     if (!watch.nextFireAt || Date.parse(watch.nextFireAt) > now) return;
-    if (watch.spec.kind === 'timer') await this.fire(watch, 'timer elapsed', true);
+    if (watch.spec.kind === 'timer') await this.firing.fire(watch, 'timer elapsed', true, epoch);
     if (watch.spec.kind === 'interval') {
       const tick = watch.ticks + 1;
-      await this.fire(watch, `tick ${tick}/${watch.spec.maxTicks}`, tick >= watch.spec.maxTicks);
+      const final = tick >= watch.spec.maxTicks;
+      await this.firing.fire(watch, `tick ${tick}/${watch.spec.maxTicks}`, final, epoch);
     }
-  }
-
-  /**
-   * Runs inside the watch's lane. Records the fired state and appends the wake before sending,
-   * so a crash can never fire twice and a later tick never replaces an undelivered one.
-   */
-  private async fire(watch: StoredSessionWatch, reason: string, final: boolean): Promise<void> {
-    const eventDriven = watch.spec.kind === 'run' || watch.spec.kind === 'pr';
-    if (
-      eventDriven &&
-      this.ports.canRead &&
-      (!watch.requestedBy || !this.ports.canRead(watch.requestedBy))
-    ) {
-      await this.commit(watch.id, this.ended(watch, 'cancelled', 'creator lost read access'));
-      this.retire(watch.id);
-      return;
-    }
-    const ticks = watch.ticks + 1;
-    const now = new Date(this.ports.now()).toISOString();
-    const wake = {
-      commandId: `watch-${watch.id}-${ticks}`,
-      text: formatNativeSessionWatchWake(watch, reason),
-    };
-    const fired: StoredSessionWatch = {
-      ...watch,
-      ticks,
-      lastFiredAt: now,
-      lastReason: reason,
-      updatedAt: now,
-      pendingWakes: [...(watch.pendingWakes ?? []), wake],
-      ...this.afterFire(watch, final),
-    };
-    await this.commit(watch.id, fired);
-    if (fired.state !== 'active') this.dropRunSubscription(watch.id);
-    await this.deliver(watch.id);
-  }
-
-  private afterFire(watch: StoredSessionWatch, final: boolean): Partial<StoredSessionWatch> {
-    if (final)
-      return {
-        state: watch.spec.kind === 'interval' ? 'expired' : 'fired',
-        nextFireAt: undefined,
-      };
-    if (watch.spec.kind !== 'interval') return {};
-    const base = Math.max(Date.parse(watch.nextFireAt ?? '') || 0, this.ports.now());
-    return { nextFireAt: new Date(base + watch.spec.intervalMs).toISOString() };
-  }
-
-  /**
-   * Runs inside the watch's lane. Delivers pending wakes oldest first; a result is recorded only
-   * while the watch still exists and still holds that exact wake, so nothing is resurrected.
-   */
-  private async deliver(watchId: string): Promise<void> {
-    for (;;) {
-      const watch = this.store.get(watchId);
-      const wake = watch?.pendingWakes?.[0];
-      if (!watch || !wake) return;
-      let receipt: unknown;
-      try {
-        receipt = await this.ports.sendWake(watch.ownerPrincipalId, {
-          executionNodeId: watch.executionNodeId,
-          sessionId: watch.sessionId,
-          commandId: wake.commandId,
-          text: wake.text,
-        });
-      } catch (error) {
-        await this.deliveryFailed(watchId, error);
-        return;
-      }
-      const current = this.store.get(watchId);
-      if (!current || current.pendingWakes?.[0]?.commandId !== wake.commandId) return;
-      const refused = refusedReceipt(receipt);
-      const next = refused
-        ? this.ended(current, 'cancelled', 'session refused the wake')
-        : { ...current, pendingWakes: current.pendingWakes.slice(1) };
-      try {
-        await this.commit(watchId, next);
-      } catch (error) {
-        // The wake stays pending on disk; its redelivery reuses the command id the host dedups.
-        console.warn(`[session-watches] recording delivery failed for ${watchId}:`, error);
-        this.retryLater(watchId);
-        return;
-      }
-      this.lanes.clearRetry(watchId);
-      if (refused) {
-        this.retire(watchId);
-        return;
-      }
-    }
-  }
-
-  private async deliveryFailed(watchId: string, error: unknown): Promise<void> {
-    const code = (error as { code?: unknown }).code;
-    const current = this.store.get(watchId);
-    if (current && typeof code === 'string' && SESSION_GONE_CODES.has(code)) {
-      await this.commit(watchId, this.ended(current, 'cancelled', 'session is gone'));
-      this.retire(watchId);
-      return;
-    }
-    // Transient: the wake stays persisted and is redelivered with the same command id.
-    console.warn(`[session-watches] wake delivery failed for ${watchId}:`, error);
-    this.retryLater(watchId);
-  }
-
-  private retryLater(watchId: string): void {
-    if (!this.running) return;
-    this.lanes.retry(watchId, WAKE_RETRY_MS, () =>
-      this.background(
-        this.lanes.run(watchId, () => this.deliver(watchId)),
-        'wake redelivery',
-      ),
-    );
   }
 
   private ended(
@@ -463,18 +450,15 @@ export class SessionWatchEngine {
     return endedWatch(watch, state, reason, this.ports.now());
   }
 
-  /** Applies one record change durably; a failed write restores the previous record. */
-  private async commit(watchId: string, next: StoredSessionWatch | undefined): Promise<void> {
+  /** One record change through the store's write lock; a stopped engine never writes. */
+  private async commit(
+    watchId: string,
+    next: StoredSessionWatch | undefined,
+    epoch: number,
+  ): Promise<void> {
+    this.assertAlive(epoch);
     const previous = this.store.get(watchId);
-    if (next) this.store.put(next);
-    else this.store.remove(watchId);
-    try {
-      await this.store.flush();
-    } catch (error) {
-      if (previous) this.store.put(previous);
-      else this.store.remove(watchId);
-      throw error;
-    }
+    await this.store.commit(watchId, next);
     const target = next ?? previous;
     if (target) this.ports.publish(target);
   }

@@ -86,14 +86,10 @@ export function startNativeSessionWatches(
     observePrs: onPRRawObservation,
   });
   const started = engine;
+  // A failed prune is retried with backoff; the session never receives a wake meanwhile.
   stopSessionPruning = onSessionLinksSaved((record) => {
     if (record.state === 'closed')
-      void started
-        .pruneSession(record.executionNodeId, record.sessionId, record.ownerPrincipalId)
-        .catch((error: unknown) => {
-          // Startup reconciliation prunes again from the recorded close; watches never outlive it.
-          console.warn(`[session-watches] prune failed for ${record.sessionId}:`, error);
-        });
+      started.sessionClosed(record.executionNodeId, record.sessionId, record.ownerPrincipalId);
   });
   engine.start();
   return engine;
