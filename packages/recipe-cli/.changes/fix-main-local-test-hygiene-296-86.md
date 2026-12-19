@@ -1,0 +1,1 @@
+- Catalog retry tests load fewer modules per process and no longer time out on a busy machine.

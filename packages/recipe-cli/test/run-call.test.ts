@@ -5474,7 +5474,9 @@ export const adapter = { id: 'echo', sdkVersion: 1, headless: true,
       module,
       `import fs from 'node:fs';
 import {createAdapterRegistry} from ${JSON.stringify(import.meta.resolve('@farmslot/adapter-sdk'))};
-import {configureHarnessAdapters,declaredAdapters,ensureAdapterLoaded,harnessAdapters,optionValues} from ${JSON.stringify(new URL('../src/harness/index.ts', import.meta.url).href)};
+import {configureHarnessAdapters,harnessAdapters} from ${JSON.stringify(new URL('../src/harness/adapters.ts', import.meta.url).href)};
+import {declaredAdapters,ensureAdapterLoaded} from ${JSON.stringify(new URL('../src/harness/adapter-plugins.ts', import.meta.url).href)};
+import {optionValues} from ${JSON.stringify(new URL('../src/harness/command-contract.ts', import.meta.url).href)};
 import {resolveActionCapabilityMatrix} from ${JSON.stringify(new URL('../src/harness/catalog.ts', import.meta.url).href)};
 const args=process.argv.slice(2);
 if(args[0]!=='actions'||!args.includes('--matrix'))throw new Error('Retry must stay read-only matrix discovery');
@@ -5510,7 +5512,8 @@ console.log(JSON.stringify({adapters:harnessAdapters().list(),actions}));
     const command = userAction.slice(start, end + ' --json'.length);
     const output = execFileSync('/bin/sh', ['-c', command], {
       encoding: 'utf8',
-      timeout: 10_000,
+      // Starting the host compiles its modules: this catches a hang and never judges speed.
+      timeout: 30_000,
       env: {
         ...process.env,
         RECIPE_LIBRARY_PATH: '',

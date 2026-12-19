@@ -50,6 +50,8 @@ for (const [key, value] of Object.entries({
   FARMSLOT_PROJECTS_DIR: join(privateFarm, 'projects'),
   FARMSLOT_NATIVE_STATE_DIR: join(privateFarm, 'native'),
   FARMSLOT_WORKSPACE: undefined,
+  // A worker shell's live node credential outranks the one local setup issues here.
+  FARMSLOT_NODE_TOKEN: undefined,
 })) {
   previousEnvironment.set(key, process.env[key]);
   if (value === undefined) delete process.env[key];

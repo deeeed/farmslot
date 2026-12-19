@@ -1,11 +1,36 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 
 import { Methods, type PersonSessionAuth, type RequestFrame } from '@farmslot/protocol';
 
 import { signOutGatewayDevice, testGatewayConnection } from './gateway-connection-test';
 
-test('connection tests authenticate and prove gateway.ping before succeeding', async () => {
+/**
+ * Run `work` on a test clock that advances 1 ms per event loop turn, so its deadlines of a few
+ * milliseconds measure the order of events and never how busy the machine is.
+ */
+async function onTestClock<T>(t: TestContext, work: () => Promise<T>): Promise<T> {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    let settled = false;
+    const result = work();
+    const settle = () => {
+      settled = true;
+    };
+    result.then(settle, settle);
+    for (let ms = 0; !settled && ms < 1_000; ms += 1) {
+      await nextTurn();
+      t.mock.timers.tick(1);
+    }
+    assert.ok(settled, 'the connection test settles within its own deadlines');
+    return await result;
+  } finally {
+    t.mock.timers.reset();
+  }
+}
+
+test('connection tests authenticate and prove gateway.ping before succeeding', async (t) => {
   const OriginalWebSocket = globalThis.WebSocket;
   const sentMethods: string[] = [];
 
@@ -63,10 +88,12 @@ test('connection tests authenticate and prove gateway.ping before succeeding', a
 
   globalThis.WebSocket = TestWebSocket as unknown as typeof WebSocket;
   try {
-    const result = await testGatewayConnection(
-      'ws://gateway.test/ws',
-      { token: 'test-token' },
-      { connectMs: 5, pingMs: 50 },
+    const result = await onTestClock(t, () =>
+      testGatewayConnection(
+        'ws://gateway.test/ws',
+        { token: 'test-token' },
+        { connectMs: 5, pingMs: 50 },
+      ),
     );
     assert.deepEqual(sentMethods, [Methods.AUTH_CONNECT, Methods.GATEWAY_PING]);
     assert.equal(result.ok, true);
@@ -258,7 +285,7 @@ test('connection tests reject an invalid gateway.ping payload', async () => {
   }
 });
 
-test('connection tests enforce a separate bounded ping timeout after authentication', async () => {
+test('connection tests enforce a separate bounded ping timeout after authentication', async (t) => {
   const OriginalWebSocket = globalThis.WebSocket;
 
   class PingBlackholeWebSocket {
@@ -311,10 +338,12 @@ test('connection tests enforce a separate bounded ping timeout after authenticat
   globalThis.WebSocket = PingBlackholeWebSocket as unknown as typeof WebSocket;
   try {
     await assert.rejects(
-      testGatewayConnection(
-        'ws://gateway.test/ws',
-        { token: 'test-token' },
-        { connectMs: 10, pingMs: 15 },
+      onTestClock(t, () =>
+        testGatewayConnection(
+          'ws://gateway.test/ws',
+          { token: 'test-token' },
+          { connectMs: 10, pingMs: 15 },
+        ),
       ),
       /ping timed out after 15ms/,
     );
@@ -385,7 +414,7 @@ for (const malformed of [
   });
 }
 
-test('signing a device out refreshes its saved login, connects, then revokes the session', async () => {
+test('signing a device out refreshes its saved login, connects, then revokes the session', async (t) => {
   const OriginalWebSocket = globalThis.WebSocket;
   let sentMethods: string[] = [];
   let answerRevoke = true;
@@ -488,7 +517,7 @@ test('signing a device out refreshes its saved login, connects, then revokes the
     );
   globalThis.WebSocket = TestWebSocket as unknown as typeof WebSocket;
   try {
-    await signOut();
+    await onTestClock(t, signOut);
     assert.deepEqual(sentMethods, [
       Methods.AUTH_SESSION_REFRESH,
       Methods.AUTH_CONNECT,
@@ -500,7 +529,7 @@ test('signing a device out refreshes its saved login, connects, then revokes the
     answerRevoke = false;
     sentMethods = [];
     saved = signedIn;
-    await assert.rejects(signOut(), /closed before confirming the sign-out/);
+    await assert.rejects(onTestClock(t, signOut), /closed before confirming the sign-out/);
     assert.equal(sentMethods.at(-1), Methods.AUTH_SESSION_REVOKE);
   } finally {
     globalThis.WebSocket = OriginalWebSocket;

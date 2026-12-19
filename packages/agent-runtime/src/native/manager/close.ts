@@ -1,12 +1,10 @@
-import { join } from 'node:path';
-
 import { NATIVE_CHECKPOINT_WAIT_MS } from '../checkpoint.js';
 
 import { dropCheckpoints, finishTurnChanges } from './checkpoints.js';
 import { appendSessionEvent } from './events.js';
-import { persistRecord, writeSummary } from './journal.js';
+import { persistRecord } from './journal.js';
 import { ownedRecord } from './process-liveness.js';
-import type { ManagerState, SessionRecord } from './types.js';
+import { isEndedState, type ManagerState, markClosed, type SessionRecord } from './types.js';
 
 function cancelQueuedCommands(state: ManagerState, record: SessionRecord): void {
   for (const command of record.commands.values()) {
@@ -36,6 +34,24 @@ function assertIdleForClose(record: SessionRecord): void {
   }
 }
 
+/**
+ * Releases what a session whose runner has stopped still holds. Once it has ended it can be resumed
+ * under the same ID, so nothing but its checkpoints is left to a wait.
+ */
+async function finishClose(state: ManagerState, record: SessionRecord): Promise<void> {
+  cancelQueuedCommands(state, record);
+  const appendEvent = (target: SessionRecord, event: Parameters<typeof appendSessionEvent>[2]) =>
+    appendSessionEvent(state, target, event);
+  if (!isEndedState(record.info.state)) appendEvent(record, { type: 'session.closed' });
+  try {
+    state.attachments.cleanupSession(record.info.id);
+  } finally {
+    await dropCheckpoints(state, record, (target, event) => {
+      if (state.sessions.get(target.info.id) === target) appendEvent(target, event);
+    });
+  }
+}
+
 export async function closeSession(
   state: ManagerState,
   owner: string,
@@ -43,19 +59,14 @@ export async function closeSession(
   options?: { ifIdle?: boolean },
 ): Promise<void> {
   const record = ownedRecord(state, owner, id);
-  const appendEvent = (target: SessionRecord, event: Parameters<typeof appendSessionEvent>[2]) =>
-    appendSessionEvent(state, target, event);
-  if (record.info.state === 'closed' || record.info.state === 'failed') {
+  if (isEndedState(record.info.state)) {
     if (record.info.processPid && !record.info.processStopped)
       throw new Error('Native process cleanup is unconfirmed; close outcome is unknown');
-    // Closing a stopped failed session ends it. Its error and its failed `session.closed` event
-    // stay, so the failure is still on record.
-    record.info.state = 'closed';
-    cancelQueuedCommands(state, record);
-    await dropCheckpoints(state, record, appendEvent);
-    writeSummary(state, record, join(state.root, `${record.info.id}.journal`));
-    state.attachments.cleanupSession(record.info.id);
-    return;
+    // Closing a stopped failed session ends it. Its error and its failed `session.closed` event stay
+    // on record. A close whose own shutdown fails leaves it `failed`, for a second close to end.
+    record.closedAfterEnd = true;
+    markClosed(record.info);
+    return finishClose(state, record);
   }
   if (options?.ifIdle) assertIdleForClose(record);
   record.info.state = 'closing';
@@ -69,12 +80,8 @@ export async function closeSession(
     } catch (error) {
       // Startup rejection is expected after cancellation only when the process
       // adapter has independently confirmed that its entire owned tree stopped.
-      if (record.info.processStopped && ['closed', 'failed'].includes(record.info.state)) {
-        cancelQueuedCommands(state, record);
-        await dropCheckpoints(state, record, appendEvent);
-        state.attachments.cleanupSession(record.info.id);
-        return;
-      }
+      if (record.info.processStopped && isEndedState(record.info.state))
+        return finishClose(state, record);
       throw error;
     }
   }
@@ -82,9 +89,5 @@ export async function closeSession(
   await adapter?.close();
   if (record.info.processPid && !record.info.processStopped)
     throw new Error('Native process cleanup is unconfirmed; close outcome is unknown');
-  cancelQueuedCommands(state, record);
-  if (!['closed', 'failed'].includes(ownedRecord(state, owner, id).info.state))
-    appendSessionEvent(state, record, { type: 'session.closed' });
-  await dropCheckpoints(state, record, appendEvent);
-  state.attachments.cleanupSession(record.info.id);
+  return finishClose(state, record);
 }

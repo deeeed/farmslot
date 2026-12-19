@@ -7,6 +7,8 @@
 //   3. SIGTERM in the middle of a turn;
 //   4. a kill of the supervisor alone, whose host and runner live on, and then of supervisor and
 //      host: nobody reads the session in between, and the next message brings it back.
+// A session whose runner died is then closed: it ends `closed` with the time in `closedAt`, keeps
+// its failure, and reads the same on the next host.
 // Real gateway, node, supervisor and host processes on an isolated fixture; no provider is called.
 //
 // Run: node --import tsx scripts/runner-validation/gateway/native-session-outlives-host.mts [evidence-dir]
@@ -114,7 +116,10 @@ try {
     readFileSync(path.join(stack.holds, 'peer.jsonl'), 'utf8')
       .trim()
       .split('\n')
-      .map((row) => JSON.parse(row) as { launch?: string; text?: string; conversation: string });
+      .map(
+        (row) =>
+          JSON.parse(row) as { pid: number; launch?: string; text?: string; conversation: string },
+      );
 
   const { session: created } = await stack.call<{ session: NativeSessionInfo }>(
     'native.session.create',
@@ -255,11 +260,32 @@ try {
   await nativeHostStopped(fifth);
   await nativeHostBack(native, fifth, Date.now());
   const killed = await read();
-  assert.equal(killed.state, 'failed', 'a crash leaves the session for its next message');
+  assert.equal(killed.state, 'closed', 'a crash leaves the idle session for its next message');
   await log('sent after both kills', await send('after the kills'));
   await answered('after two kills', fifth, 'after the kills');
 
   assert.equal(peer().filter((row) => row.launch === 'new').length, 1, 'one new conversation');
+
+  // 5. Closing a session whose runner already died.
+  const runner = peer().at(-1)!;
+  assert(alive(runner.pid), 'the session runs on its stand-in peer');
+  process.kill(runner.pid, 'SIGKILL');
+  const failed = await untilState('failed');
+  assert.equal(failed.closedAt, undefined, 'a failed session is not closed yet');
+  const closedFrom = Date.now();
+  await stack.call('native.session.close', target);
+  const closed = await read();
+  assert.equal(closed.state, 'closed');
+  assert.ok(closed.closedAt && Date.parse(closed.closedAt) >= closedFrom, 'it has its close time');
+  assert.equal(closed.error, failed.error, 'the failure stays on record');
+  const sixth = host();
+  process.kill(sixth.supervisor, 'SIGTERM');
+  await nativeHostStopped(sixth);
+  await nativeHostBack(native, sixth, Date.now());
+  const { state, closedAt } = await read();
+  assert.deepEqual({ state, closedAt }, { state: 'closed', closedAt: closed.closedAt });
+  result.closedAfterFailure = { failed: failed.error, state, closedAt };
+  await log('closed a failed session', { failed: failed.error, state, closedAt });
   result.launches = peer().filter((row) => row.launch).length;
   result.pass = true;
 } catch (error) {

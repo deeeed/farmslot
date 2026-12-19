@@ -8,6 +8,10 @@ import path from 'node:path';
 import { mock, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
+// Chokidar reads these for every watcher and they override its options. A worker shell sets
+// them to poll, which opens none of the native handles this file is about.
+for (const name of ['CHOKIDAR_USEPOLLING', 'CHOKIDAR_INTERVAL']) delete process.env[name];
+
 const require = createRequire(new URL('../../services/gateway/package.json', import.meta.url));
 const cjs = require('chokidar');
 

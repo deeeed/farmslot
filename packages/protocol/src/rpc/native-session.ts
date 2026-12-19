@@ -353,6 +353,7 @@ export interface NativeSessionInfo
   /** Provisional cumulative live session usage and cost summary, when observed by the host. */
   liveUsage?: LiveSessionUsage;
   state: 'starting' | 'idle' | 'waiting' | 'running' | 'closing' | 'closed' | 'failed';
+  closedAt?: string; // When `state` became `closed`; absent on sessions older hosts closed.
   /** ADR-079 gateway projection from the session-links record; never read from journals. */
   hierarchy?: NativeSessionHierarchy;
   workLinks?: NativeSessionWorkLinks;

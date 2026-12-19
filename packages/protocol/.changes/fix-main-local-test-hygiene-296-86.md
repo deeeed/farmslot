@@ -1,0 +1,1 @@
+- `NativeSessionInfo` has `closedAt`, the time a native session became `closed`.

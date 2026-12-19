@@ -26,7 +26,7 @@ import { appendSessionEvent } from './events.js';
 import { scheduleQueuedInput } from './input-queue.js';
 import { persistRecord } from './journal.js';
 import type { NativeRunnerTransport, resolveFilesystemProtection } from './startup-validation.js';
-import type { ManagerState, SessionRecord } from './types.js';
+import { type ManagerState, markFailed, type SessionRecord } from './types.js';
 
 const processKey = (process: ProcessIdentity) => `${process.pid}:${process.identity}`;
 
@@ -139,7 +139,15 @@ async function handleStartupError(options: {
   let authDetail = detectNativeAuthFailureDetail({ error });
   const isNonAuthAcpError = error instanceof AcpRpcError && error.code !== ACP_AUTH_REQUIRED_CODE;
   const hasStructuredNonAuthCode = hasStructuredNonAuthErrorCode(error);
-  if (!authDetail && !isNonAuthAcpError && !hasStructuredNonAuthCode && transport.account.observe) {
+  // A start its own close aborted failed for that reason; asking the account would only hold it up.
+  const aborted = record.startupAbort?.signal.aborted;
+  if (
+    !authDetail &&
+    !aborted &&
+    !isNonAuthAcpError &&
+    !hasStructuredNonAuthCode &&
+    transport.account.observe
+  ) {
     authDetail = await observeSignedOutAuthDetail(
       transport.account.observe,
       { cwd: params.cwd, executable: resolved.executable, env: runnerEnvironment },
@@ -166,7 +174,10 @@ async function handleStartupError(options: {
         !baseError.message.includes(terminalDiagnostic)
       ? new Error(`${baseError.message} (${terminalDiagnostic})`, { cause: error })
       : baseError;
-  info.state = 'failed';
+  // Closed and resumed meanwhile: the session's journal belongs to its new run.
+  if (state.sessions.get(info.id) !== record) throw finalError;
+  // The session may have been closed while this start was still failing; the error is kept.
+  if (!record.closedAfterEnd) markFailed(info);
   info.error = finalError.message;
   if (finalError instanceof NativeRunnerAuthError) {
     info.errorCode = finalError.code;

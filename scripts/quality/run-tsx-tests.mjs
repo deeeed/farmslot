@@ -28,6 +28,7 @@ import {
   writeTimingArtifact,
 } from './lib/step-timing.mjs';
 import { BATCH_PLAN_ENV } from './lib/tsx-batch-file.mjs';
+import { withoutCallerEnv } from './lib/tsx-test-env.mjs';
 
 export { finish };
 
@@ -124,19 +125,6 @@ export const GIT_LOCATION_ENV = [
   'GIT_NAMESPACE',
   'GIT_PREFIX',
 ];
-
-// A worker shell inherits the operator's farm paths, so a hand-run suite would
-// read and write the live farm home, pool and projects (29 false failures in
-// MANUAL-000224). Test files start without them, as in CI; a test that needs
-// the caller's farm opts in with FARMSLOT_TEST_INHERIT_FARM_ENV=1.
-export const OPERATOR_FARM_ENV = [
-  'FARMSLOT_HOME',
-  'FARMSLOT_POOL_DIR',
-  'FARMSLOT_PROJECTS_DIR',
-  'FARMSLOT_DEMO_POOL',
-  'FARMSLOT_RUN_ARCHIVE_ROOT',
-];
-export const INHERIT_FARM_ENV = 'FARMSLOT_TEST_INHERIT_FARM_ENV';
 
 /**
  * Read the value that must follow `flag`.
@@ -517,11 +505,10 @@ export function openTmuxSandbox(uid = process.getuid?.() ?? 0) {
 
 /** The environment every test file starts from; openFileSandbox adds its own tmux sandbox. */
 function childEnvironment() {
-  const env = { ...process.env, ...compileCacheEnv(), NODE_TEST_CONTEXT: '1' };
+  const env = { ...withoutCallerEnv(process.env), ...compileCacheEnv(), NODE_TEST_CONTEXT: '1' };
   delete env.TMUX;
   delete env.TMUX_PANE;
   for (const key of GIT_LOCATION_ENV) delete env[key];
-  if (env[INHERIT_FARM_ENV] !== '1') for (const key of OPERATOR_FARM_ENV) delete env[key];
   delete env.FARMSLOT_CI_TEST_SELECTION;
   delete env.FARMSLOT_QUALITY_TIMINGS_DIR;
   return env;
