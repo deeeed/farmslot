@@ -86,6 +86,7 @@ export function ClientSettingCard({
           </>
         ) : null}
       </Text>
+      <Text style={styles.text}>Applies to your Command Center.</Text>
       {error ? (
         <Text style={styles.error} accessibilityRole="alert">
           {error}

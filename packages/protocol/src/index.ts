@@ -116,7 +116,6 @@ export * from './transport/events.js';
 export * from './transport/frames.js';
 export * from './transport/gateway-recovery.js';
 export * from './transport/gateway-tls.js';
-export * from './transport/github-quota.js';
 export * from './transport/node-link.js';
 export * from './transport/node-link-operations.js';
 export * from './transport/observations.js';

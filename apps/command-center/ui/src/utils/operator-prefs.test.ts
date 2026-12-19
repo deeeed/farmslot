@@ -133,6 +133,7 @@ test('choices saved by older versions move to the gateway once, only where nothi
   storage.set('farmslot:chat-composer:delivery:ada', 'steer');
   storage.set('farmslot:chat-composer:shortcut:ada', 'Enter');
   storage.set('farmslot:show-account-profiles', 'true');
+  storage.set('farmslot:chat-composer:delivery', 'queue');
   storage.set('farmslot:chat-composer:delivery:bob', 'steer');
   remote.saved = { 'chat.composer.shortcut': 'Shift+Enter' };
   assert.equal(readOperatorPrefs()['chat.composer.delivery'], 'steer');
@@ -141,6 +142,7 @@ test('choices saved by older versions move to the gateway once, only where nothi
   assert.deepEqual(remote.saved, {
     'chat.composer.delivery': 'steer',
     'chat.composer.shortcut': 'Shift+Enter',
+    'ui.showAccountProfiles': true,
   });
   assert.equal(readOperatorPrefs()['chat.composer.shortcut'], 'Shift+Enter');
 

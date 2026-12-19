@@ -62,7 +62,9 @@ function readLegacy(): Partial<OperatorUiPreferences> {
   const principalId = getResourceNativeOwnerId();
   const scope = resolveDispatchPreferenceScope(principalId, getResourceWorkspaceKey());
   const saved = Object.entries(LEGACY_KEYS).flatMap(([key, base]) => {
-    const raw = (scope && safeLsGet(`${base}:${scope}`)) ?? (principalId ? null : safeLsGet(base));
+    // Account profiles always fell back to the browser-wide choice; the composer never did.
+    const browserWide = key === 'ui.showAccountProfiles' || !principalId;
+    const raw = (scope && safeLsGet(`${base}:${scope}`)) ?? (browserWide ? safeLsGet(base) : null);
     const value = key === 'ui.showAccountProfiles' ? parseJson(raw) : raw;
     return isOperatorPrefs({ [key]: value }) ? [[key, value]] : [];
   });

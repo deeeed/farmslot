@@ -478,6 +478,8 @@ export interface ResourceRelaunchedPayload {
   at: string;
 }
 
+export type { GitHubQuotaObservation, GitHubRateLimitPayload } from './github-quota.js';
+
 export interface FleetThumbnail {
   data: string;
   width: number;

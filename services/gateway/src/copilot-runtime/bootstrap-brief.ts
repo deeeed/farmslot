@@ -237,7 +237,7 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
         uiPreferences: {
           command: `farmslot --url ${localGatewayUrl} --json rpc operator.prefs.get '{}'`,
           usage:
-            'UI settings of the identity this CLI signs in as, maybe not the operator. Never call `operator.prefs.set`; propose a `client-setting` card, which shows the operator their live value.',
+            'UI settings of the `principalId` in the reply, which may not be the operator. Never call `operator.prefs.set`; propose a `client-setting` card, which shows the operator their live value.',
         },
         subscriptionQuota: {
           command: `farmslot --url ${localGatewayUrl} --json quota`,

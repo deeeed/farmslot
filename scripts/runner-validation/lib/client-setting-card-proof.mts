@@ -172,6 +172,13 @@ export async function proveClientSettingCard(options: {
   await shot('setting-card-undone');
   await click('open');
   await settingsOpened(browser.uiUrl);
+  const row = `${walk}return all.find(e=>e.matches('[data-setting-id="chat.composer.delivery"]'))?.matches(':focus')??false;`;
+  const focusDeadline = Date.now() + 10_000;
+  while ((await cdp('eval', OPENED_HASH, row)) !== true) {
+    assert.ok(Date.now() < focusDeadline, 'the opened Settings page focuses the row');
+    await delay(100);
+  }
+  await cdp('screenshot', OPENED_HASH, path.join(output, 'setting-card-settings-row.png'));
   const errors = await browserErrors(browser.uiUrl);
   assert.deepEqual(errors, [], 'no page or console errors');
   await cdp('goto', route).catch((error: unknown) => console.warn(String(error)));
