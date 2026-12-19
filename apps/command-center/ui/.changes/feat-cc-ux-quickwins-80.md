@@ -1,3 +1,4 @@
 - Sessions: **Running**, **Active** (running, stalled, or needs input), and **Idle** are now one-click filter pills beside **Needs input** and **Stalled**. They combine with search text and `state:` qualifiers.
 - Pinned workspaces: child lanes list needs-input first, then running, then idle, each with a status dot. The badge shows active lanes out of the total, and closed lanes sit behind a `+N closed` toggle.
 - Chat: pasted, dropped, and attached files stay in the composer when you switch sessions or leave the chat and come back. An upload still in progress finishes in the background.
+- Gateway Doctor: sections now run at the same time, so one slow check no longer leaves the rest pending.

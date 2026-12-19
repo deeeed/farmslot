@@ -14,6 +14,7 @@ import {
 import { readSlotProbe } from '../../core/read-probes.js';
 import { type ConnectedNode, getNode } from '../../fleet/machine-registry.js';
 
+import { WORKSPACE_INDEX_BUDGET_SECONDS } from './workspace-index-health-program.js';
 import type { WorkspaceMetadataVersion } from './workspace-metadata-policy.js';
 import {
   workspaceMetadataCommand,
@@ -35,6 +36,8 @@ interface MetadataBatch {
 }
 const batches = new Map<string, MetadataBatch>();
 const INTERVAL_MS = 15_000;
+/** Leaves the program its index budget plus startup, so a slow host still reports what it read. */
+const INDEX_PROBE_TIMEOUT_MS = WORKSPACE_INDEX_BUDGET_SECONDS * 1000 + 4000;
 
 async function remoteVersions(
   queries: MetadataQuery[],
@@ -68,7 +71,7 @@ async function remoteVersions(
           first.vars,
           workspaceMetadataCommand(roots, inspectIndexes),
           'workspace-metadata',
-          inspectIndexes ? 30_000 : 5000,
+          inspectIndexes ? INDEX_PROBE_TIMEOUT_MS : 5000,
           '/',
         );
         // A replaced node must not attest the new connection's workspace metadata.

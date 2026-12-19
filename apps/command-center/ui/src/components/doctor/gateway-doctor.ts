@@ -287,9 +287,8 @@ export class GatewayDoctor extends LitElement {
         error: '',
         checkedAt: null,
       }));
-      for (const section of sections) {
-        await this.refreshSection(section.id);
-      }
+      // Each section settles on its own, so a slow one never holds the others back.
+      await Promise.all(sections.map((section) => this.refreshSection(section.id)));
     } catch (error) {
       this.error = error instanceof Error ? error.message : String(error);
     } finally {
@@ -361,8 +360,8 @@ export class GatewayDoctor extends LitElement {
           <h1>Gateway Doctor</h1>
           <div class="copy">
             Validates the hosted Command Center connection to your local gateway, projects, slots,
-            nodes, evidence capture, browser/CDP, simulator, and ADB setup. Sections refresh one at
-            a time so slow checks do not freeze the whole page.
+            nodes, evidence capture, browser/CDP, simulator, and ADB setup. Sections refresh
+            independently, so a slow check does not hold up the others.
           </div>
           <div class="meta">Connected gateway: ${gateway.gatewayUrl}</div>
         </div>

@@ -10,7 +10,76 @@ import { isRecord } from '@farmslot/protocol/recipe';
 
 import { execLocal } from '../../core/exec.js';
 
+import { WORKSPACE_INDEX_HEALTH_PROGRAM } from './workspace-index-health-program.js';
 import { workspaceMetadataCommand } from './workspace-metadata-program.js';
+
+test('a packed object is found at any position of a large range, and only on an entry boundary', async () => {
+  const program = `import json,hashlib
+index_budget=1
+${WORKSPACE_INDEX_HEALTH_PROGRAM}
+names=sorted(hashlib.sha1(str(i).encode()).digest() for i in range(3000))
+data=bytes(1032)+b''.join(names)+bytes(40)
+span=lambda oid: pack_has(data,oid,0,len(names))
+absent=[hashlib.sha1(('absent%d'%i).encode()).digest() for i in range(3000)]
+straddling=data[1032+7:1032+27]
+print(json.dumps([all(map(span,names)),any(map(span,absent)),pack_has(data,straddling,0,10),pack_has(data,names[0],1,len(names)),pack_has(data,names[-1],0,len(names)-1)]))
+`;
+  const result = await execLocal(`python3 - <<'EOF'\n${program}\nEOF`, { timeout: 5000 });
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), [true, false, false, false, false]);
+});
+
+test('Doctor index check reports the indexes its time limit left unread', async (t) => {
+  const repo = await mkdtemp(path.join(os.tmpdir(), 'index-budget-'));
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-q', '-b', 'main', repo]);
+  await writeFile(path.join(repo, 'one'), 'one\n');
+  execFileSync('git', ['-C', repo, 'add', '.']);
+  const roots = [{ slotId: 'fixture', machine: 'fixture', repo, defaultBranch: 'main' }];
+  const inspect = async (...budget: number[]) => {
+    const result = await execLocal(workspaceMetadataCommand(roots, true, ...budget), {
+      timeout: 5000,
+    });
+    assert.equal(result.exitCode, 0, result.stderr);
+    const rows: unknown = JSON.parse(result.stdout);
+    assert.ok(Array.isArray(rows) && isRecord(rows[0]));
+    return rows[0];
+  };
+  assert.deepEqual((await inspect()).indexWarnings, []);
+  const cut = await inspect(0);
+  assert.equal(typeof cut.version, 'string', 'the slot itself is still reported');
+  assert.deepEqual(cut.indexErrors, []);
+  assert.deepEqual(cut.indexWarnings, [
+    '1 of 1 Git index(es) not inspected: this host reached its 0 s limit',
+  ]);
+
+  // Time can also run out between packs: the index is then unread, not reported as broken.
+  const tree = execFileSync('git', ['-C', repo, 'write-tree'], { encoding: 'utf8' });
+  execFileSync('git', ['-C', repo, 'pack-objects', '-q', '.git/objects/pack/pack'], {
+    input: tree,
+  });
+  execFileSync('git', ['-C', repo, 'prune-packed', '-q']);
+  const program = `import json,pathlib
+index_budget=8
+${WORKSPACE_INDEX_HEALTH_PROGRAM}
+parse=cache_tree_oids
+def cache_tree_oids(data):
+ global index_deadline
+ trees=parse(data);index_deadline=0
+ return trees
+gitdir=pathlib.Path('.git')
+print(json.dumps([index_health(gitdir,gitdir),len(object_results)]))
+`;
+  const late = await execLocal(`python3 - <<'EOF'\n${program}\nEOF`, { cwd: repo, timeout: 5000 });
+  assert.equal(late.exitCode, 0, late.stderr);
+  assert.deepEqual(JSON.parse(late.stdout), [
+    {
+      indexErrors: [],
+      indexWarnings: ['1 of 1 Git index(es) not inspected: this host reached its 8 s limit'],
+    },
+    0,
+  ]);
+});
 
 test('Doctor index check accepts native v2/v3/v4 indexes and loose/packed trees, flags broken linked indexes', async (t) => {
   const repo = await mkdtemp(path.join(os.tmpdir(), 'index-health-'));
