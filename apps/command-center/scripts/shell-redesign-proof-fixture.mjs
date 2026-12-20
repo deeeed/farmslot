@@ -32,13 +32,27 @@ const uiPort = Number(process.env.SHELL_PROOF_UI_PORT ?? 5853);
 const url = `ws://127.0.0.1:${port}`;
 export const cdpPort = Number(process.env.FARMSLOT_CDP_PORT ?? 9323);
 export const ui = `http://127.0.0.1:${uiPort}`;
+
+/** Rejects on the first signal, so a stopped proof takes the same cleanup path as a failed one. */
+export const interrupted = new Promise((_, reject) => {
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'])
+    process.once(signal, () => reject(new Error(`Stopped by ${signal}`)));
+});
+let stopping = false;
+/** Startup calls this before each thing it opens: once cleanup has begun, nothing new may start. */
+export function assertRunning() {
+  if (stopping) throw new Error('The proof is stopping');
+}
+
 const temporary = realpathSync(mkdtempSync(path.join(tmpdir(), 'shell-proof-')));
+process.once('exit', () => rmSync(temporary, { recursive: true, force: true }));
 const home = path.join(temporary, 'home');
 const root = path.join(temporary, 'root');
 export const output = process.env.SHELL_PROOF_OUTPUT ?? path.join(temporary, 'browser');
 for (const dir of [home, output, path.join(root, 'pool'), path.join(root, 'projects')])
   mkdirSync(dir, { recursive: true });
 const fixture = setup();
+process.once('exit', () => rmSync(fixture.cwd, { recursive: true, force: true }));
 // The fixture runner records its input in its working directory, which can be this checkout.
 const runner = path.join(fixture.cwd, 'codex');
 writeFileSync(runner, readFileSync(runner, 'utf8').replace('\n', '\nprocess.chdir(__dirname);\n'));
@@ -103,6 +117,7 @@ const env = {
 export async function until(read, label, timeout = 30_000) {
   const deadline = Date.now() + timeout;
   for (;;) {
+    assertRunning();
     const value = await read();
     if (value) return value;
     if (Date.now() > deadline) throw new Error(`Timed out: ${label}`);
@@ -200,6 +215,7 @@ let client;
 export async function startStack() {
   sandboxGatewayIdentity(home, url, hostname());
   const { createServer } = await import('vite');
+  assertRunning();
   process.env.FARMSLOT_DEV_UI_HMR = '0';
   process.env.GATEWAY_PORT = String(port);
   const handlers = process.listeners('SIGTERM');
@@ -212,6 +228,7 @@ export async function startStack() {
       server: { host: '127.0.0.1', port: uiPort, strictPort: true, hmr: false },
     }).then((server) => {
       vite = server;
+      assertRunning();
       return server.listen();
     }),
     startGateway(),
@@ -232,6 +249,7 @@ export async function startStack() {
 }
 
 export async function stopStack() {
+  stopping = true;
   try {
     client?.close?.();
     await Promise.all([vite?.close(), stopGateway()]);
@@ -239,6 +257,5 @@ export async function stopStack() {
     // The fixture runner runs from its own directory, outside the state root the stack stop scans.
     spawnSync('pkill', ['-f', fixture.cwd]);
     await stopNativeStack(fixture);
-    rmSync(temporary, { recursive: true, force: true });
   }
 }

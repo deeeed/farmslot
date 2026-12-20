@@ -13,7 +13,9 @@ import { CdpSession, CdpWebPage } from '../../../packages/recipe-runner/src/runt
 
 import { pointerGestureEvents } from './cdp-pointer.mjs';
 import {
+  assertRunning,
   cdpPort,
+  interrupted,
   output,
   readPrimaryNotes,
   seed,
@@ -51,11 +53,14 @@ let closeBrowser;
 async function openBrowser() {
   const version = await (await fetch(`http://127.0.0.1:${cdpPort}/json/version`)).json();
   const browser = await CdpSession.connect(version.webSocketDebuggerUrl);
-  const { browserContextId } = await browser.call('Target.createBrowserContext');
+  assertRunning();
+  const context = browser.call('Target.createBrowserContext');
   closeBrowser = async () => {
+    const { browserContextId } = await context;
     await browser.call('Target.disposeBrowserContext', { browserContextId });
     browser.close();
   };
+  const { browserContextId } = await context;
   const { targetId } = await browser.call('Target.createTarget', {
     url: `${ui}/#fleet`,
     browserContextId,
@@ -152,6 +157,21 @@ async function barAndFilters({ read, reach, click, key, route, shot }, name, cha
   assert.equal(strip, true, `${name} slot capacity fits`);
   await shot(`${name}-1-fleet`);
 
+  // Both notices at once, handed over where the gateway event and the build poller deliver them.
+  const quota = (remaining) => `import('/src/state.ts').then(m=>m.updateGitHubQuota({resource:
+    'graphql',limit:5000,remaining:${remaining},percentUsed:${100 - remaining / 50},
+    observedAt:new Date().toISOString(),resetAt:new Date(Date.now()+3600000).toISOString()}));`;
+  await read(`return ${quota(400)}`);
+  await read("document.querySelector('farm-app').uiUpdateNextAsset='/assets/index-proof0000.js';");
+  const notices = ['github-quota-warning', 'cc-ui-update-reload', 'cc-ui-update-dismiss'];
+  await reach(`return ${JSON.stringify(notices)}.every(n=>id(n));`, 'quota and update notices');
+  for (const control of [...controls, ...notices])
+    assert.equal(await read(`return blocked(id('${control}'));`), '', `${name} + ${control}`);
+  await shot(`${name}-1-notices`);
+  await click("id('cc-ui-update-dismiss')");
+  await read(`return ${quota(5000)}`);
+  await reach(`return !${JSON.stringify(notices)}.some(n=>id(n));`, 'notices gone');
+
   await click("id('connection-host-pill')");
   await reach("return !blocked(id('connection-details-popover'));", 'connection details');
   assert.match(
@@ -231,8 +251,11 @@ async function launchers({ read, reach, click, key, shot }, name) {
   // A phone has no room beside the sidebar, so it opens over the page.
   if (name === 'phone') assert.equal(await read(pageWidth), collapsedWidth, 'page keeps its width');
   await shot(`${name}-4-sidebar-expanded`);
-  await click(toggle);
+  // On a phone, following a link closes it and uncovers the page.
+  await click(name === 'phone' ? "id('sidebar-settings')" : toggle);
   await reach("return !text(id('sidebar-settings')).includes('Settings');", 'collapsed sidebar');
+  if (name === 'phone')
+    await reach("return blocked(id('settings-tab-interface'))==='';", 'the page is uncovered');
 
   for (const [item, hash] of [
     ['dispatch', '#dispatch'],
@@ -253,7 +276,10 @@ async function launchers({ read, reach, click, key, shot }, name) {
     "const o=all.filter(e=>e.getAttribute?.('role')==='option'&&shown(e)).map(text);return o.length&&o;",
     'Quick Jump',
   );
-  assert.ok(entries.some((entry) => entry.includes('Open Settings')));
+  assert.ok(
+    entries.some((entry) => entry.includes('Open Settings')),
+    'Quick Jump lists Open Settings',
+  );
   assert.ok(!entries.some((entry) => /\bConfig\b/.test(entry)), 'no Config label in Quick Jump');
   await key('Escape', 'Escape', 27);
 
@@ -457,11 +483,6 @@ async function main() {
   assert.deepEqual(errors, [], 'no console or page errors');
 }
 
-// A signal ends the proof through the same cleanup as a failure.
-const interrupted = new Promise((_, reject) => {
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'])
-    process.once(signal, () => reject(new Error(`Stopped by ${signal}`)));
-});
 try {
   await Promise.race([main(), interrupted]);
   log('PASS', output);

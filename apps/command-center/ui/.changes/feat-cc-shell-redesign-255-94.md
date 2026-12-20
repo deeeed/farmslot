@@ -1,5 +1,5 @@
 - On phones the top bar now fits: `Sessions`, `Runs`, `Needs you`, the connection dot and `Copy link` stay visible and tappable instead of running under the bell, and the `#fleet` slot counts wrap.
-- On phones the expanded sidebar opens over the page instead of squeezing it, and Expand / Restore is hidden where Chat and Workspace never sit side by side.
+- On phones the expanded sidebar opens over the page instead of squeezing it and closes when you follow a link, and Expand / Restore is hidden where Chat and Workspace never sit side by side.
 - `Settings`, Account and the version are no longer cut off in the collapsed sidebar.
 - The `Interface & Toolbar` and `Doctor` tabs have their padding back, and ⌘K and the chat profile link say `Settings` instead of `Config`.
 - Drops opened beside a chat get the Workspace controls: Expand / Restore and Fullscreen (`Escape` exits).

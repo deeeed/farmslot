@@ -260,6 +260,9 @@ export class FleetSummaryBar extends LitElement {
       }
       .conn {
         position: static;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: 4px 6px;
       }
       .details {
         left: 8px;
