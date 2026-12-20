@@ -632,17 +632,25 @@ test(
     mkdirSync(path.join(capsule, 'boundary'), { recursive: true });
     symlinkSync(root, path.join(capsule, 'boundary/tmp'));
     const script = withBlindTrialBoundary('echo launched', { capsule, baseSha: 'a'.repeat(40) });
-    const launch = (denied: string) => {
-      const rules = `(version 1)(allow default)(deny file-read* (subpath "${root}/${denied}"))`;
-      writeFileSync(path.join(capsule, 'boundary/sandbox.sb'), rules);
+    const runtimes = path.join(root, '.farmslot-runtime');
+    const launch = (rule: string) => {
+      writeFileSync(
+        path.join(capsule, 'boundary/sandbox.sb'),
+        `(version 1)(allow default)${rule}(allow file-read-metadata (literal "${runtimes}"))`,
+      );
       return spawnSync('/bin/sh', ['-c', script], { encoding: 'utf8' });
     };
-    assert.equal(launch('none').stdout, 'launched\n', 'no trial home exists');
-    mkdirSync(path.join(root, '.farmslot-runtime/other/.blind-claude'), { recursive: true });
-    assert.equal(launch('.farmslot-runtime/other').stdout, 'launched\n', 'another slot, denied');
-    const refused = launch('none');
+    // As profiles were: every slot runtime denied, its listing too, except the trial's own.
+    const old = `(deny file-read* (require-all (subpath "${runtimes}") (require-not (subpath "${runtimes}/own"))))`;
+    assert.equal(launch(old).stdout, 'launched\n', 'no trial home exists');
+    mkdirSync(path.join(runtimes, 'other slot/.blind-claude'), { recursive: true });
+    assert.equal(launch(old).stdout, 'launched\n', 'only on another slot, denied already');
+    const own = path.join(runtimes, 'own/.blind-claude');
+    mkdirSync(own, { recursive: true });
+    const refused = launch(old);
     assert.equal(refused.status, 78);
     assert.match(refused.stderr, /prepared by an earlier Farmslot/u);
+    assert.equal(launch(`${old}(deny file-read* (subpath "${own}"))`).stdout, 'launched\n');
   },
 );
 

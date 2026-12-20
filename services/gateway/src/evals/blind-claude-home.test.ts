@@ -240,6 +240,22 @@ test('the login check reads the session a pane launches in, over the tmux server
   ]);
   assert.notEqual(cold.stdout.trim(), '', 'also before the slot has its session');
   assert.equal(read('not-started-yet'), 'server,server,server');
+
+  // After a reboot there is no server either: the pane will start in the user's shell.
+  run('tmux', ['kill-server']);
+  const shell = path.join(socketDir, 'user-shell');
+  writeFileSync(shell, '#!/bin/sh\nexport LOGIN=from-startup-file\nexec /bin/sh "$@"\n', {
+    mode: 0o755,
+  });
+  const rebooted = spawnSync(
+    'bash',
+    ['-c', inPaneEnvironment('echo "$LOGIN"', ['LOGIN'], 'slot')],
+    {
+      env: { ...env, SHELL: shell },
+      encoding: 'utf8',
+    },
+  );
+  assert.equal(rebooted.stdout.trim(), 'from-startup-file');
 });
 
 for (const [name, commit, drop, kept] of [

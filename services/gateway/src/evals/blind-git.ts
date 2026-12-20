@@ -342,13 +342,18 @@ export function withBlindTrialBoundary(
   ]);
   const seatbelt = trial.seatbelt !== false;
   // Every launch and reload starts here. A retained profile from before Claude trial homes existed
-  // can leave them readable; a current one denies listing them. Each is
-  // `<workspace>/.farmslot-runtime/<checkout>/.blind-claude`, the capsule two levels below
-  // `<workspace>/.farmslot-blind-evals`.
-  const claudeHomes = `${shSingleQuote(path.posix.join(trial.capsule, '../../../.farmslot-runtime'))}/*/.blind-claude`;
-  const worker = seatbelt
-    ? `for homes in ${claudeHomes}; do if /bin/ls "$homes" >/dev/null 2>&1; then echo 'This blind trial was prepared by an earlier Farmslot and could read other trials; start a new trial.' >&2; exit 78; fi; done; unset homes; ${command}`
-    : command;
+  // can leave them readable; a current one denies listing them. Found outside the sandbox, which
+  // may hide the directory above them, and tried inside it. The capsule is three levels below the
+  // workspace, a home is `<workspace>/.farmslot-runtime/<checkout>/.blind-claude`.
+  const runtimes = shSingleQuote(path.posix.join(trial.capsule, '../../../.farmslot-runtime'));
+  const claudeHomes = `"$(/usr/bin/find ${runtimes} -maxdepth 2 -name .blind-claude 2>/dev/null)"`;
+  const guard = [
+    "IFS='\n'; set -f",
+    'for homes in $1; do if /bin/ls "$homes" >/dev/null 2>&1; then',
+    "echo 'This blind trial was prepared by an earlier Farmslot and could read other trials; start a new trial.' >&2",
+    'exit 78; fi; done',
+    'unset IFS homes; set +f; shift',
+  ].join('\n');
   // Quoted conditional expansion preserves empty values, spaces and newlines,
   // and omits unset variables. No parent environment enumeration or logging.
   const environment = names.map((name) => `\${${name}+"${name}=$${name}"}`).join(' ');
@@ -388,7 +393,11 @@ export function withBlindTrialBoundary(
     // An empty helper clears inherited helpers such as a keychain.
     'export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= GIT_CONFIG_KEY_1=credential.helper',
     `export GIT_CONFIG_VALUE_1=${shSingleQuote(`!${deny} credential`)}`,
-    `/usr/bin/env -i ${environment} ${seatbelt ? `/usr/bin/sandbox-exec -f ${shSingleQuote(`${boundary}/sandbox.sb`)} ` : ''}/bin/sh -c ${shSingleQuote(worker)}`,
+    `/usr/bin/env -i ${environment} ${
+      seatbelt
+        ? `/usr/bin/sandbox-exec -f ${shSingleQuote(`${boundary}/sandbox.sb`)} /bin/sh -c ${shSingleQuote(`${guard}\n${command}`)} sh ${claudeHomes}`
+        : `/bin/sh -c ${shSingleQuote(command)}`
+    }`,
   ].join(' && ');
 }
 

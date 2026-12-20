@@ -36,7 +36,8 @@ export function inPaneEnvironment(
     'eval "$server_env"; eval "$session_env"; unset server_env session_env',
     // tmux sets these in every pane, and startup files test them. A cold slot has no pane yet.
     'pane="${pane:-tmux,0,0 %0}"; export TMUX="${pane% *}" TMUX_PANE="${pane##* }"',
-    `exec "\${pane_shell:-/bin/sh}" -c ${shSingleQuote(command)}`,
+    // With no server to ask, tmux will start the pane in the user's own shell.
+    `exec "\${pane_shell:-\${SHELL:-/bin/sh}}" -c ${shSingleQuote(command)}`,
   ]);
 }
 
