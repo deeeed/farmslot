@@ -1,6 +1,6 @@
 // Command Center from the keyboard, end to end on the built bundle at 1280x860: a private gateway,
 // local native chats on the fixture runner and a real tmux pane. After sign-in every step is a key
-// press; the mouse is used only to press the dialog's backdrop.
+// press; the mouse is used only to turn the workbench on and to press the dialog's backdrop.
 // Each shortcut is also broken on purpose once, and its own check must then fail.
 // Run: yarn --cwd apps/command-center/ui build
 //      FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-keyboard-nav.mjs
@@ -163,11 +163,12 @@ async function reconnect({ drive }) {
 }
 
 async function workbench({ page, drive, press, create }, [alpha, beta]) {
-  const { reach, shot } = drive;
+  const { reach, shot, click } = drive;
   const keyOf = (chat) => `native:local/${chat.id}`;
   // Open chat panes are restored with the page and take the place of the rail.
   await press('Alt+Shift+w');
   await reach((s) => !s.composer && !s.hash.includes('nativePanes=local'), 'panes closed');
+  await click("id('sessions-workbench-enable-btn')");
   await open({ page }, '#sessions');
   const start = await reach((s) => s.rows.includes(keyOf(beta)), 'rail');
   assert.equal(start.focus, 'page');

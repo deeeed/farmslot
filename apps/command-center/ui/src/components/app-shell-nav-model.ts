@@ -76,6 +76,7 @@ export const SHELL_NAV_ITEMS: readonly ShellNavItem[] = [
   { route: 'fleet', icon: '#', label: 'Fleet', section: 'primary' },
   { route: 'terminal', icon: '>', label: 'Sessions', section: 'primary' },
   { route: 'plan', icon: '≡', label: 'Plan', section: 'primary' },
+  { route: 'runs', icon: '@', label: 'Runs', section: 'primary' },
   { route: 'prs', icon: '&', label: 'PRs', section: 'primary' },
   { route: 'drops', icon: '[]', label: 'Drops', section: 'primary' },
   { route: 'copilot', icon: '✦', label: 'Co-Pilot', section: 'secondary' },

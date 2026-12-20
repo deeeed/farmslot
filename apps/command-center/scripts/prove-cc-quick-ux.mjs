@@ -219,7 +219,7 @@ async function proveDoctor({ page, read, capture }, name) {
       return [...(doctor?.shadowRoot.querySelectorAll('section.section')??[])].map(e=>
         [text(e.querySelector('.section-title > span')),
          text(e.querySelector('.section-actions > span'))].join(': '));`);
-  const settled = (rows) => rows.length === 8 && rows.every((row) => /: (ok|warn|fail)$/.test(row));
+  const settled = (rows) => rows.length === 7 && rows.every((row) => /: (ok|warn|fail)$/.test(row));
   const settle = (label) =>
     until(
       async () => {
@@ -301,13 +301,6 @@ async function proveViews({ page, errors }, token, lead) {
 
     // (a) Each pill is one click and lists only sessions in that state.
     await page.navigate(`${ui}/#sessions`);
-    // The pills are the classic view's; the choice of it lasts for the next viewport.
-    if (name === 'desktop') {
-      const classic = 'sessions-workbench-classic-btn';
-      await until(() => read(`return q('${classic}').length===1;`), 'workbench by default');
-      await dismissTips();
-      await click(classic);
-    }
     await until(() => read("return q('sessions-chip-idle').length===1;"), `${name} state pills`);
     await dismissTips();
     const listed = () =>

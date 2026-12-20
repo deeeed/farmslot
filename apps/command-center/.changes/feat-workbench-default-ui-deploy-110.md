@@ -1,1 +1,1 @@
-- Sessions: the Workbench now opens by default for administrators; **Classic view** is remembered.
+- Runs is back in the sidebar with its active run count, and the run list's controls keep clear of the window's right edge.

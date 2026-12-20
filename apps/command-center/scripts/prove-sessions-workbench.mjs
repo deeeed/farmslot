@@ -20,8 +20,7 @@ import {
 } from './lib/sessions-proof-stack.mjs';
 
 const STATE = `const banner=id('workbench-attention-banner');
-  return {workbench:all.some(e=>e.tagName==='SESSIONS-WORKBENCH'),classic:Boolean(named('BUTTON','Active Runs')),
-    title:text(id('workbench-inspector-title')),banner:text(banner),
+  return {title:text(id('workbench-inspector-title')),banner:text(banner),
     links:ids('workbench-tmux-link').map(text),
     task:text(id('workbench-chat-task')),checklist:text(id('workbench-pane-checklist')),
     ledger:text(id('workbench-pane-ac-ledger')),
@@ -125,22 +124,6 @@ async function runAttention({ page, drive, runs, client }, name) {
   log(`${name} run attention`);
 }
 
-/** The workbench opens by itself; the classic view is one click away, and one click back. */
-async function defaultView({ page, drive }) {
-  const { click, reach } = drive;
-  const saved = () => page.evaluate("localStorage.getItem('farmslot:sessions-workbench')");
-  await open({ page }, '#sessions');
-  await reach((s) => s.workbench && !s.classic, 'workbench by default');
-  assert.equal(await saved(), null, 'nothing was turned on');
-  await click("id('sessions-workbench-classic-btn')");
-  await reach((s) => s.classic && !s.workbench, 'classic view');
-  assert.equal(await saved(), 'false');
-  await click("id('sessions-workbench-enable-btn')");
-  await reach((s) => s.workbench && !s.classic, 'workbench again');
-  assert.equal(await saved(), 'true');
-  log('workbench by default, classic and back');
-}
-
 async function prove({ client, create, page, drive, runs }) {
   const named = { name: 'workbench-proof' };
   const { session: chat } = await until(() => create(named), 'native host', 90_000);
@@ -159,7 +142,10 @@ async function prove({ client, create, page, drive, runs }) {
     ['phone', 375, 812, true],
   ]) {
     await resize(page, width, height, mobile);
-    if (name === 'desktop') await defaultView({ page, drive });
+    if (name === 'desktop') {
+      await open({ page }, '#sessions');
+      await drive.click("id('sessions-workbench-enable-btn')");
+    }
     await open({ page }, `#sessions?sel=${encodeURIComponent(key)}`);
     await chatLayers({ drive, chat, call, resume }, name);
     await runAttention({ page, drive, runs, client }, name);

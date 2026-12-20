@@ -1,5 +1,5 @@
 // ADR-080 A3 parity matrix, end to end: every `#runs`, `#run/<id>` and `#sessions/<slot>` link and
-// workflow on the Sessions surface that replaced the Runs entry, by direct navigation, reload and
+// workflow on the Sessions surface and its Runs entry, by direct navigation, reload and
 // back/forward, at 1280x860 and 375x812, plus the workbench's five row archetypes.
 // Run: FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-sessions-parity.mjs
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
@@ -17,6 +17,7 @@ import {
   operatorLinks,
   viewParams,
 } from './lib/sessions-parity-profiles.mjs';
+import { runListFits } from './lib/run-list-fit.mjs';
 import { env, log, open, reload, resize, runProof, until } from './lib/sessions-proof-stack.mjs';
 
 const STATE = `const list=all.find(e=>e.tagName==='RUN-LIST');const open=all.find(e=>e.tagName==='RUN-DETAIL');
@@ -35,6 +36,7 @@ const STATE = `const list=all.find(e=>e.tagName==='RUN-LIST');const open=all.fin
     title:text(id('workbench-inspector-title')),pane:all.find(e=>e.getAttribute('role')==='tab'&&e.getAttribute('aria-selected')==='true'&&shown(e))?.dataset.testid??'',
     results:text(id('run-results')),groupBy:all.find(e=>/^workbench-group-/.test(e.dataset?.testid??'')&&e.getAttribute('aria-pressed')==='true')?.dataset.testid.slice(16)??'',
     benchSearch:id('workbench-search-input')?.value??'',
+    badge:text(all.find(e=>e.dataset?.sidebarSection==='runs')?.querySelector('.fa-badge-count')),
     nav:all.filter(e=>e.dataset?.sidebarSection).map(e=>e.dataset.sidebarSection),
     activeNav:all.find(e=>e.dataset?.sidebarSection&&e.classList.contains('active'))?.dataset.sidebarSection??'',
     manage:text(all.find(e=>e.classList?.contains('manage')&&e.classList.contains('actions-bar'))),
@@ -85,8 +87,7 @@ const on = (state, ...ids) => ids.every((id) => state.selected.includes(id));
 async function runLinks(ctx, matrix) {
   const { runs } = ctx;
   const go = (name, link, expected, check) => everyWay(ctx, matrix, name, link, expected, check);
-  const inventory = (more) => (s) =>
-    s.inventory && !s.split && s.activeNav === 'terminal' && more(s);
+  const inventory = (more) => (s) => s.inventory && !s.split && s.activeNav === 'runs' && more(s);
   const cases = [
     ['runs', '', (s) => s.page.includes('PARITY-NESTED') && s.tab === 'active'],
     ['runsTab', 'runsTab=all', (s) => s.tab === 'all' && s.page.includes('PARITY-FIX')],
@@ -288,16 +289,23 @@ async function runWorkflows({ client, drive, page, runs }, matrix) {
   log('run workflows');
 }
 
-/** The Runs entry is gone; Sessions leads to the runs and back. */
+/** Runs and Sessions are one sidebar click apart, and Sessions links to the runs and back. */
 async function navigation({ drive, page }, matrix) {
   const { click, reach } = drive;
   // A section reopens where it was left, so start without the last viewport's page.
   await page.evaluate('sessionStorage.clear()');
   await open({ page }, '#fleet');
   const { nav } = await reach((s) => s.nav.length > 3, 'sidebar');
-  assert.deepEqual([nav.includes('terminal'), nav.includes('runs')], [true, false]);
-  await click("all.find(e=>e.dataset?.sidebarSection==='terminal')");
-  await reach((s) => s.hash.startsWith('#terminal') || s.hash.startsWith('#sessions'), 'Sessions');
+  assert.deepEqual([nav.includes('terminal'), nav.includes('runs')], [true, true]);
+  const entry = (section) => `all.find(e=>e.dataset?.sidebarSection==='${section}')`;
+  await click(entry('terminal'));
+  const onSessions = (s) => !s.inventory && (s.split || s.workbench) && s.activeNav === 'terminal';
+  await reach(onSessions, 'Sessions');
+  await click(entry('runs'));
+  const listed = await reach((s) => s.inventory && s.activeNav === 'runs', 'Runs');
+  assert.match(listed.badge, /^[1-9]\d*$/, 'active run count');
+  await click(entry('terminal'));
+  await reach(onSessions, 'Sessions again');
   await open({ page }, '#sessions');
   await click("id('sessions-run-list-link')");
   await reach((s) => s.inventory && s.hash.startsWith('#sessions?kind=run'), 'run list link');
@@ -441,6 +449,8 @@ async function prove(ctx) {
     viewports.push(matrix);
     await resize(page, width, height, mobile);
     await navigation(ctx, matrix);
+    if (viewport === 'desktop') await runListFits(ctx, matrix);
+    await resize(page, width, height, mobile);
     if (viewport === 'desktop') await freshProfile(ctx, matrix, everyWay);
     await workbench(ctx, matrix);
     await runLinks(ctx, matrix);
