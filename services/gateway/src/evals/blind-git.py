@@ -786,7 +786,7 @@ def claude_ready(spec):
                            "trials' Claude homes; start a new trial")
     stored = configured is not None and check_configured_claude_home(configured, profile)
     # Only a native host sees the environment its worker gets, so it checks the login at launch.
-    at_launch = spec.get('loginAtLaunch') and configured is None
+    at_launch = spec.get('loginAtLaunch')
     if not stored and not at_launch and not any(os.environ.get(name, '').strip() for name in spec['authEnvironment']):
         raise RuntimeError('Blind Claude trial has no login: its sandbox denies ~/.claude and the macOS keychain. '
                            'Export one of %s in the startup file of the shell or tmux server that launches '

@@ -182,8 +182,11 @@ export async function prepareBlindBoundary(
 export function blindRunnerHomes(
   blind: NativeWorkerBlindBoundary,
   set: Record<string, string>,
+  host: NodeJS.ProcessEnv,
 ): { codexHome: string; claudeConfigDir: string } {
-  let claudeConfigDir = set.CLAUDE_CONFIG_DIR ?? '';
+  // An unsandboxed proof worker keeps the home its host uses.
+  const home = (name: string) => set[name] ?? (blind.seatbelt ? '' : (host[name] ?? ''));
+  let claudeConfigDir = home('CLAUDE_CONFIG_DIR');
   if (!claudeConfigDir) {
     try {
       claudeConfigDir = readlinkSync(join(blind.capsule, 'boundary', 'claude-config'));
@@ -192,17 +195,44 @@ export function blindRunnerHomes(
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
   }
-  return { codexHome: set.CODEX_HOME ?? '', claudeConfigDir };
+  return { codexHome: home('CODEX_HOME'), claudeConfigDir };
+}
+
+/** Read through the sandbox: what the worker cannot open does not count (blind-git.py). */
+function storedClaudeLogin(profile: string, home: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    execFile(
+      SANDBOX,
+      ['-f', profile, '/bin/cat', join(home, '.credentials.json')],
+      { env: {}, cwd: '/', timeout: PROBE_TIMEOUT_MS },
+      (error, stdout) => {
+        if (error) return resolve(false);
+        try {
+          const token: unknown = JSON.parse(stdout)?.claudeAiOauth?.accessToken;
+          resolve(typeof token === 'string' && token.trim() !== '');
+        } catch {
+          // Not JSON, so it holds no login; the caller refuses the launch and names the remedy.
+          resolve(false);
+        }
+      },
+    );
+  });
 }
 
 /** A sandboxed worker cannot reach the operator's login, so it must bring its own. Names only. */
-export function assertBlindLogin(
+export async function assertBlindLogin(
   blind: NativeWorkerBlindBoundary,
   environment: NodeJS.ProcessEnv,
   runner: string,
   node: string,
-): void {
+): Promise<void> {
   if (!blind.authEnvironment || blind.authEnvironment.some((name) => environment[name]?.trim()))
+    return;
+  const { capsule, storedLoginHome } = blind;
+  if (
+    storedLoginHome &&
+    (await storedClaudeLogin(join(capsule, 'boundary', 'sandbox.sb'), storedLoginHome))
+  )
     return;
   throw new NativeRunnerAuthError({
     runner,

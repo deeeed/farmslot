@@ -64,8 +64,9 @@ export function blindNativeLaunch(input: {
     (name) => !Object.hasOwn(set, name),
   );
   const readiness = seatbelt ? getRunnerDefinition(runner).blindReadiness : undefined;
-  // claude-ready already required a login in a Claude home the project or pool configured.
-  const login = set.CLAUDE_CONFIG_DIR ? undefined : readiness?.authEnvironment;
+  const login = readiness?.authEnvironment;
+  // claude-ready checks a configured home's prompts; only the host can check its login.
+  const storedLoginHome = readiness?.action === 'claude-ready' && set.CLAUDE_CONFIG_DIR;
   return {
     environment: { set, unset },
     blind: {
@@ -74,6 +75,7 @@ export function blindNativeLaunch(input: {
       environmentNames: names,
       environment: blindStaticEnvironment(boundary),
       ...(login ? { authEnvironment: [...login] } : {}),
+      ...(storedLoginHome ? { storedLoginHome: path.posix.resolve('/', storedLoginHome) } : {}),
     },
   };
 }

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { assertBlindLogin, prepareBlindBoundary } from './blind-boundary.js';
+import { assertBlindLogin, blindRunnerHomes, prepareBlindBoundary } from './blind-boundary.js';
 import type { NativeWorkerBlindBoundary } from './blind-launch.js';
 import { runsToolsUnasked, sandboxReplacesApprovals } from './review-sandbox.js';
 import {
@@ -36,6 +36,7 @@ test('the launch contract carries a blind boundary strictly', () => {
     [{ ...blind, environmentNames: [] }, /environment names/],
     [{ ...blind, environmentNames: ['PATH', 'a b'] }, /environment names/],
     [{ ...blind, environment: { GH_TOKEN: 'x' } }, /blind environment/],
+    [{ ...blind, storedLoginHome: 'relative' }, /login home/],
     [{ ...blind, profile: '/elsewhere.sb' }, /Unsupported/],
     [null, /Invalid native worker blind boundary/],
   ];
@@ -59,6 +60,7 @@ test('the launch digest binds the capsule, its sandbox and its environment', () 
     { ...blind, seatbelt: false },
     { ...blind, environmentNames: [...blind.environmentNames, 'GH_TOKEN'] },
     { ...blind, environment: {} },
+    { ...blind, storedLoginHome: '/trial/claude' },
   ];
   for (const next of changed)
     assert.notEqual(nativeWorkerLaunchDigest({ ...launch, blind: next }), digest);
@@ -75,15 +77,51 @@ test('a blind sandbox does not replace the safety tier, as a read-only review sa
   assert.equal(runsToolsUnasked({ processSandbox: trial, safetyTier: 'dangerous' }), true);
 });
 
-test('a missing login names the variables and never a value', () => {
-  assert.doesNotThrow(() => assertBlindLogin(blind, { LITELLM_API_KEY: 'key' }, 'pi', 'node'));
-  assert.throws(
-    () => assertBlindLogin(blind, { LITELLM_API_KEY: ' ', OTHER: 'secret-value' }, 'pi', 'node'),
+test('a missing login names the variables and never a value', async () => {
+  await assertBlindLogin(blind, { LITELLM_API_KEY: 'key' }, 'pi', 'node');
+  await assert.rejects(
+    assertBlindLogin(blind, { LITELLM_API_KEY: ' ', OTHER: 'secret-value' }, 'pi', 'node'),
     (error: Error & { code?: string }) =>
       error.code === 'RUNNER_AUTH_REQUIRED' &&
       /Set one of LITELLM_API_KEY/.test(error.message) &&
       !error.message.includes('secret-value'),
   );
+});
+
+test(
+  'a login stored in a configured Claude home counts only when the sandbox lets the worker read it',
+  { skip: process.platform !== 'darwin' },
+  async (t) => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'blind-login-')));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const home = join(root, 'claude');
+    const profile = join(root, 'boundary', 'sandbox.sb');
+    const credentials = join(home, '.credentials.json');
+    mkdirSync(home);
+    mkdirSync(join(root, 'boundary'));
+    const check = () =>
+      assertBlindLogin({ ...blind, capsule: root, storedLoginHome: home }, {}, 'claude', 'node');
+    writeFileSync(profile, '(version 1)(allow default)');
+    await assert.rejects(check(), /Set one of/, 'no stored login');
+    writeFileSync(credentials, 'not json');
+    await assert.rejects(check(), /Set one of/);
+    writeFileSync(credentials, JSON.stringify({ claudeAiOauth: { accessToken: 'token' } }));
+    await check();
+    writeFileSync(profile, `(version 1)(allow default)(deny file-read* (subpath "${home}"))`);
+    await assert.rejects(check(), /Set one of/, 'the worker could not read it');
+  },
+);
+
+test('only a proof worker records the runner homes its host uses', () => {
+  const host = { CLAUDE_CONFIG_DIR: '/host/claude', CODEX_HOME: '/host/codex' };
+  assert.deepEqual(blindRunnerHomes({ ...blind, seatbelt: false }, {}, host), {
+    codexHome: '/host/codex',
+    claudeConfigDir: '/host/claude',
+  });
+  assert.deepEqual(blindRunnerHomes(blind, { CODEX_HOME: '/trial/codex' }, host), {
+    codexHome: '/trial/codex',
+    claudeConfigDir: '',
+  });
 });
 
 // The private temp directory is macOS-shaped, so the positive path needs its real /private/tmp.

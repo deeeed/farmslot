@@ -116,7 +116,11 @@ export function executionContext(
       : {}),
     home: profile ? (environment.HOME ?? homedir()) : homedir(),
     ...(workerLaunch?.blind
-      ? blindRunnerHomes(workerLaunch.blind, workerLaunch.environment.set)
+      ? blindRunnerHomes(
+          workerLaunch.blind,
+          workerLaunch.environment.set,
+          nativeWorkerEnvironment(workerLaunch),
+        )
       : {
           codexHome: environment.CODEX_HOME ?? '',
           claudeConfigDir: environment.CLAUDE_CONFIG_DIR ?? '',

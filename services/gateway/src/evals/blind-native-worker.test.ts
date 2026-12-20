@@ -52,11 +52,15 @@ test('a native blind launch drops unlisted values and clears what the host proce
     assert.ok(blind.environmentNames.includes(name), name);
 });
 
-test('a configured runner home is kept, and claude-ready owns its login check', () => {
+test('a configured Claude home is kept, and only Claude may use the login stored there', () => {
   const { environment, blind } = launch('claude', 'opus', { CLAUDE_CONFIG_DIR: '/trial/claude' });
   assert.equal(environment.set.CLAUDE_CONFIG_DIR, '/trial/claude');
   assert.ok(!environment.unset.includes('CLAUDE_CONFIG_DIR'));
-  assert.equal(blind.authEnvironment, undefined);
+  assert.deepEqual(blind.authEnvironment, ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY']);
+  assert.equal(blind.storedLoginHome, '/trial/claude');
+  const shared = launch('antigravity', 'gemini-4-neon-low', { CLAUDE_CONFIG_DIR: '/trial/claude' });
+  assert.deepEqual(shared.blind.authEnvironment, ['GEMINI_API_KEY']);
+  assert.equal(shared.blind.storedLoginHome, undefined);
 });
 
 test('a proof worker keeps the operator login and gets no sandbox', () => {

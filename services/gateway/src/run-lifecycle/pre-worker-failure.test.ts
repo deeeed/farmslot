@@ -157,6 +157,18 @@ test('a capsule trial whose first worker never got its prompt relinquishes the c
   assert.equal(failedBeforeWorkerLaunch(trial()), true);
   const started = { promptDeliveryStartedAt: '2026-11-15T07:00:01Z' };
   assert.equal(failedBeforeWorkerLaunch(trial({}, started)), false, 'prompted');
+  const reservation = {
+    sessionId: 'session',
+    executionNodeId: 'fixture',
+    ownerPrincipalId: 'owner',
+    leaseId: 'lease',
+    commandId: 'command',
+  };
+  const native = (fields: object) => trial({}, { nativeSession: { ...reservation, ...fields } });
+  assert.equal(failedBeforeWorkerLaunch(native({})), true, 'no native host was asked');
+  const launchRequestedAt = '2026-11-15T07:00:01Z';
+  assert.equal(failedBeforeWorkerLaunch(native({ launchRequestedAt })), false, 'host was asked');
+  assert.equal(failedBeforeWorkerLaunch(native({ generation: 'g' })), false, 'session ran');
   assert.equal(failedBeforeWorkerLaunch(trial({ firstOutput: {} })), false, 'has output');
   assert.equal(failedBeforeWorkerLaunch(trial({ executionPolicy: 'normal-slot' })), false);
   const relaunch = trial();

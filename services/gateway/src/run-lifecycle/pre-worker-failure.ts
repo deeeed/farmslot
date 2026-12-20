@@ -77,7 +77,9 @@ function capsuleTrialUnprompted(run: Run): boolean {
     !run.agentContexts?.some(
       (context) =>
         context.promptDeliveryStartedAt ||
-        context.nativeSession ||
+        // Saved before the host is first asked; a reservation without it reached no host.
+        context.nativeSession?.launchRequestedAt ||
+        context.nativeSession?.generation ||
         context.nativeSessionHistory?.length,
     )
   );

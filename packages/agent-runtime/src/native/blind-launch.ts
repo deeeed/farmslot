@@ -16,10 +16,26 @@ export interface NativeWorkerBlindBoundary {
   environment: Record<string, string>;
   /** Names of which one must carry the worker's model login, when the runner needs one. */
   authEnvironment?: string[];
+  /** The Claude home this launch configures: a login stored there counts too. */
+  storedLoginHome?: string;
 }
 
 const NAME = /^[A-Z_][A-Z0-9_]*$/;
-const FIELDS = ['capsule', 'seatbelt', 'environmentNames', 'environment', 'authEnvironment'];
+const FIELDS = [
+  'capsule',
+  'seatbelt',
+  'environmentNames',
+  'environment',
+  'authEnvironment',
+  'storedLoginHome',
+];
+
+const hostPath = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  isAbsolute(value) &&
+  normalize(value) === value &&
+  !value.endsWith('/') &&
+  !value.includes('\0');
 
 const names = (value: unknown): value is string[] =>
   Array.isArray(value) &&
@@ -31,22 +47,17 @@ export function decodeNativeWorkerBlindBoundary(value: unknown): NativeWorkerBli
     throw new Error('Invalid native worker blind boundary');
   if (Object.keys(value).some((key) => !FIELDS.includes(key)))
     throw new Error('Unsupported native worker blind boundary field');
-  const { capsule, seatbelt, environmentNames, environment, authEnvironment } = value as Partial<
-    Record<string, unknown>
-  >;
-  if (
-    typeof capsule !== 'string' ||
-    !isAbsolute(capsule) ||
-    normalize(capsule) !== capsule ||
-    capsule.endsWith('/') ||
-    capsule.includes('\0')
-  )
+  const { capsule, seatbelt, environmentNames, environment, authEnvironment, storedLoginHome } =
+    value as Partial<Record<string, unknown>>;
+  if (!hostPath(capsule))
     throw new Error('Native worker blind capsule must be a normalized absolute path');
   if (typeof seatbelt !== 'boolean')
     throw new Error('Native worker blind boundary must state its sandbox');
   if (!names(environmentNames)) throw new Error('Invalid native worker blind environment names');
   if (authEnvironment !== undefined && !names(authEnvironment))
     throw new Error('Invalid native worker blind login names');
+  if (storedLoginHome !== undefined && !hostPath(storedLoginHome))
+    throw new Error('Native worker blind login home must be a normalized absolute path');
   if (!environment || typeof environment !== 'object' || Array.isArray(environment))
     throw new Error('Invalid native worker blind environment');
   const values: Record<string, string> = {};
@@ -61,6 +72,7 @@ export function decodeNativeWorkerBlindBoundary(value: unknown): NativeWorkerBli
     environmentNames,
     environment: values,
     ...(authEnvironment ? { authEnvironment } : {}),
+    ...(storedLoginHome ? { storedLoginHome } : {}),
   };
 }
 
@@ -72,5 +84,6 @@ export function blindBoundaryIdentity(blind: NativeWorkerBlindBoundary) {
     environmentNames: [...new Set(blind.environmentNames)].sort(),
     environment: Object.entries(blind.environment).sort(([a], [b]) => a.localeCompare(b)),
     authEnvironment: [...new Set(blind.authEnvironment ?? [])].sort(),
+    storedLoginHome: blind.storedLoginHome ?? null,
   };
 }

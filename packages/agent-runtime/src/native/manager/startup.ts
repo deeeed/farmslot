@@ -99,7 +99,7 @@ async function resolveLaunchRuntime(options: {
     ? nativeProfileEnvironment(profile, baseEnvironment)
     : (blind?.environment(baseEnvironment) ?? baseEnvironment);
   if (workerLaunch?.blind)
-    assertBlindLogin(workerLaunch.blind, environment, params.runner, state.executionNodeId);
+    await assertBlindLogin(workerLaunch.blind, environment, params.runner, state.executionNodeId);
   const resolved = await resolveNativeExecutable(
     workerLaunch?.executable ?? trustedExecutable ?? transport.binary,
     params.cwd,
