@@ -25,7 +25,11 @@ const writeJson = (file: string, value: unknown) => {
 
 const slots = new Map<string, string>();
 /** One pool file per machine, named after it, so its settings stay unambiguous. */
-function pool(machine: string, host: string, farms: Array<[project: string, prefix: string, count: number]>) {
+function pool(
+  machine: string,
+  host: string,
+  farms: Array<[project: string, prefix: string, count: number]>,
+) {
   const entries = farms.flatMap(([project, prefix, count]) => {
     writeJson(path.join(root, 'projects', project, 'project.json'), { name: project });
     return Array.from({ length: count }, (_, index) => {

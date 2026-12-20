@@ -50,7 +50,7 @@ export type PickerSession = Pick<NativeSessionInfo, 'cwd' | 'executionNodeId'> &
 export interface SlotOccupancyInput {
   choices: readonly NativeLaunchChoice[];
   sessions: readonly PickerSession[];
-  /** Undefined until the fleet has loaded; its slots then read as unknown, never as idle. */
+  /** Undefined until the fleet has loaded; its slots have no known status, so none is idle. */
   slots?: readonly SlotStatus[];
   runs?: readonly RunListRow[];
   /** Every node the choices name, `local` included, to count its sessions on the node it is. */

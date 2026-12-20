@@ -59,7 +59,7 @@ export class NativeWorkspacePicker extends LitElement {
   @property({ attribute: false }) catalogNodes: NativeCatalogNode[] = [];
   @property({ attribute: false }) unavailableNodes: NativeUnavailableNode[] = [];
   @property({ attribute: false }) sessions: PickerSession[] = [];
-  /** Fleet slots, undefined until loaded: occupancy then reads as unknown instead of idle. */
+  /** Fleet slots, undefined until loaded: no slot is called idle before that. */
   @property({ attribute: false }) slots?: readonly SlotStatus[];
   @property({ attribute: false }) runs: readonly RunListRow[] = [];
   @property() value = '';
@@ -103,591 +103,589 @@ export class NativeWorkspacePicker extends LitElement {
     trapModalTabKey(modal, event, active);
   }
 
-  static override styles = [
-    css`
-      :host {
-        display: block;
-        min-width: 0;
-        max-width: 100%;
-        font-family: ${unsafeCSS(fonts.mono)};
-        color: ${unsafeCSS(colors.textPrimary)};
-      }
-      * {
-        box-sizing: border-box;
-      }
-      button,
-      input {
-        font: inherit;
-        color: inherit;
-      }
-      .trigger {
-        width: 100%;
-        min-width: 0;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-        padding: 8px 12px;
-        border-radius: ${unsafeCSS(radii.md)};
-        border: 1px solid #30304d;
-        background: ${unsafeCSS(colors.bgInput)};
-        color: ${unsafeCSS(colors.textPrimary)};
-        text-align: left;
-        cursor: pointer;
-        transition:
-          border-color 0.14s ease,
-          background 0.14s ease;
-      }
-      .trigger:hover:not(:disabled) {
-        border-color: ${unsafeCSS(colors.accent)};
-        background: ${unsafeCSS(colors.bgCard)};
-      }
-      .trigger:focus-visible {
-        outline: 2px solid ${unsafeCSS(colors.accentHover)};
-        outline-offset: 2px;
-        border-color: ${unsafeCSS(colors.accent)};
-      }
-      .trigger:disabled {
-        opacity: 0.48;
-        cursor: not-allowed;
-      }
-      .trigger-body {
-        min-width: 0;
-        flex: 1;
-        display: grid;
-        gap: 2px;
-      }
-      .trigger-title {
-        font-size: 12px;
-        font-weight: 600;
-        color: ${unsafeCSS(colors.textPrimary)};
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-      .trigger-title.placeholder {
-        color: ${unsafeCSS(colors.textSecondary)};
-        font-weight: 400;
-      }
-      .trigger-subtitle {
-        font-size: 11px;
-        color: ${unsafeCSS(colors.textSecondary)};
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-      .trigger-right {
-        flex: none;
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-      }
-      .chevron {
-        color: ${unsafeCSS(colors.textSecondary)};
-        font-size: 11px;
-      }
-      .badge {
-        display: inline-flex;
-        align-items: center;
-        padding: 1px 7px;
-        border-radius: 999px;
-        font-size: 10px;
-        font-weight: 600;
-        border: 1px solid #35355a;
-        background: ${unsafeCSS(colors.bgCard)};
-        color: ${unsafeCSS(colors.textSecondary)};
-        white-space: nowrap;
-      }
-      .badge--accent {
-        border-color: rgba(99, 102, 241, 0.5);
-        background: rgba(99, 102, 241, 0.2);
-        color: ${unsafeCSS(colors.accentHover)};
-      }
-      .badge--warn {
-        border-color: rgba(245, 158, 11, 0.48);
-        background: rgba(245, 158, 11, 0.14);
-        color: ${unsafeCSS(colors.lifecycleBusy)};
-      }
-      .badge--fail {
-        border-color: rgba(255, 68, 68, 0.48);
-        background: rgba(255, 68, 68, 0.14);
-        color: ${unsafeCSS(colors.statusFail)};
-      }
-      .backdrop {
-        position: fixed;
-        inset: 0;
-        z-index: 1100;
-        background: rgba(5, 5, 11, 0.78);
-        backdrop-filter: blur(4px);
-        display: grid;
-        place-items: center;
-        padding: 16px;
-      }
-      .modal {
-        width: min(620px, 100%);
-        max-height: min(82vh, 680px);
-        display: flex;
-        flex-direction: column;
-        overflow: hidden;
-        background: ${unsafeCSS(colors.bgSurface)};
-        border: 1px solid #36365c;
-        border-radius: ${unsafeCSS(radii.lg)};
-        box-shadow: ${unsafeCSS(shadows.elevated)};
-        color: ${unsafeCSS(colors.textPrimary)};
-      }
-      .modal-header {
-        display: flex;
-        align-items: flex-start;
-        justify-content: space-between;
-        gap: 12px;
-        padding: 14px 16px 12px;
-        border-bottom: 1px solid #24243e;
-      }
-      .modal-heading {
-        display: grid;
-        gap: 3px;
-        min-width: 0;
-      }
-      .modal-title {
-        margin: 0;
-        font-size: ${unsafeCSS(fonts.sizeMd)};
-        font-weight: 700;
-        color: ${unsafeCSS(colors.textPrimary)};
-      }
-      .modal-desc {
-        margin: 0;
-        font-size: 11px;
-        color: ${unsafeCSS(colors.textSecondary)};
-      }
-      .close-btn {
-        flex: none;
-        width: 28px;
-        height: 28px;
-        display: inline-grid;
-        place-items: center;
-        border-radius: ${unsafeCSS(radii.md)};
-        border: 1px solid #2d2d4a;
-        background: ${unsafeCSS(colors.bgCard)};
-        color: ${unsafeCSS(colors.textSecondary)};
-        cursor: pointer;
-        padding: 0;
-      }
-      .close-btn:hover {
-        color: ${unsafeCSS(colors.textPrimary)};
-        border-color: ${unsafeCSS(colors.accent)};
-        background: ${unsafeCSS(colors.bgCardHover)};
-      }
-      .tabs {
-        display: flex;
-        gap: 6px;
-        padding: 10px 16px;
-        border-bottom: 1px solid #24243e;
-        background: rgba(10, 10, 18, 0.5);
-      }
-      .tab {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        padding: 6px 12px;
-        border-radius: ${unsafeCSS(radii.md)};
-        border: 1px solid #2d2d4a;
-        background: transparent;
-        color: ${unsafeCSS(colors.textSecondary)};
-        font-size: 12px;
-        font-weight: 600;
-        cursor: pointer;
-        transition:
-          border-color 0.12s ease,
-          background 0.12s ease,
-          color 0.12s ease;
-      }
-      .tab:hover {
-        color: ${unsafeCSS(colors.textPrimary)};
-        border-color: ${unsafeCSS(colors.accent)};
-      }
-      .tab[aria-selected='true'] {
-        border-color: ${unsafeCSS(colors.accent)};
-        background: rgba(99, 102, 241, 0.22);
-        color: ${unsafeCSS(colors.textPrimary)};
-      }
-      .tab-count {
-        font-size: 10px;
-        padding: 1px 6px;
-        border-radius: 999px;
-        background: rgba(255, 255, 255, 0.06);
-        color: ${unsafeCSS(colors.textSecondary)};
-        font-variant-numeric: tabular-nums;
-      }
-      .tab[aria-selected='true'] .tab-count {
-        color: ${unsafeCSS(colors.accentHover)};
-        background: rgba(99, 102, 241, 0.22);
-      }
-      .toolbar {
-        display: grid;
-        gap: 10px;
-        padding: 12px 16px;
-        border-bottom: 1px solid #24243e;
-      }
-      .search-wrap {
-        position: relative;
-        display: flex;
-        align-items: center;
-      }
-      .input {
-        width: 100%;
-        padding: 9px 11px;
-        border-radius: ${unsafeCSS(radii.md)};
-        border: 1px solid #323252;
-        background: ${unsafeCSS(colors.bgInput)};
-        color: ${unsafeCSS(colors.textPrimary)};
-        font-size: 12px;
-        outline: none;
-      }
-      .search-wrap .input {
-        padding-right: 30px;
-      }
-      .input::placeholder {
-        color: ${unsafeCSS(colors.textSecondary)};
-        opacity: 0.72;
-      }
-      .input:focus {
-        border-color: ${unsafeCSS(colors.accent)};
-        box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.24);
-      }
-      .clear-btn {
-        position: absolute;
-        right: 6px;
-        border: 0;
-        background: transparent;
-        color: ${unsafeCSS(colors.textSecondary)};
-        cursor: pointer;
-        padding: 2px 6px;
-      }
-      .clear-btn:hover {
-        color: ${unsafeCSS(colors.textPrimary)};
-      }
-      .pills {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-        align-items: center;
-      }
-      .pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        padding: 4px 10px;
-        border-radius: 999px;
-        border: 1px solid #323252;
-        background: ${unsafeCSS(colors.bgCard)};
-        color: ${unsafeCSS(colors.textSecondary)};
-        font-size: 11px;
-        font-weight: 600;
-        cursor: pointer;
-        transition:
-          border-color 0.12s ease,
-          background 0.12s ease,
-          color 0.12s ease;
-      }
-      .pill:hover:not(:disabled) {
-        color: ${unsafeCSS(colors.textPrimary)};
-        border-color: ${unsafeCSS(colors.accent)};
-      }
-      .pill[aria-pressed='true'] {
-        border-color: ${unsafeCSS(colors.accent)};
-        background: rgba(99, 102, 241, 0.22);
-        color: ${unsafeCSS(colors.textPrimary)};
-      }
-      .pill:disabled {
-        opacity: 0.45;
-        cursor: not-allowed;
-      }
-      .pill-count {
-        font-size: 10px;
-        color: ${unsafeCSS(colors.textSecondary)};
-        font-variant-numeric: tabular-nums;
-      }
-      .pill[aria-pressed='true'] .pill-count {
-        color: ${unsafeCSS(colors.accentHover)};
-      }
-      .pill--unavailable {
-        border-color: rgba(245, 158, 11, 0.38);
-        background: rgba(245, 158, 11, 0.08);
-        color: ${unsafeCSS(colors.textSecondary)};
-        opacity: 0.82;
-      }
-      .pill--unavailable:hover:not(:disabled) {
-        opacity: 1;
-        border-color: rgba(245, 158, 11, 0.72);
-        color: ${unsafeCSS(colors.textPrimary)};
-      }
-      .pill--unavailable[aria-pressed='true'] {
-        opacity: 1;
-        border-color: rgba(245, 158, 11, 0.85);
-        background: rgba(245, 158, 11, 0.18);
-        color: ${unsafeCSS(colors.textPrimary)};
-      }
-      .pill--unavailable[aria-pressed='true'] .pill-count {
-        color: ${unsafeCSS(colors.lifecycleBusy)};
-      }
-      .pill-warn-dot {
-        width: 6px;
-        height: 6px;
-        border-radius: 999px;
-        background: ${unsafeCSS(colors.lifecycleBusy)};
-        flex: none;
-      }
-      .pill-count--warn {
-        color: ${unsafeCSS(colors.lifecycleBusy)};
-      }
-      .listbox {
-        flex: 1;
-        min-height: 0;
-        overflow-y: auto;
-        overscroll-behavior: contain;
-        padding: 8px 10px 12px;
-        display: grid;
-        gap: 4px;
-        align-content: start;
-        outline: none;
-      }
-      .group-label {
-        padding: 8px 10px 4px;
-        font-size: 10px;
-        font-weight: 700;
-        letter-spacing: 0.06em;
-        text-transform: uppercase;
-        color: ${unsafeCSS(colors.textSecondary)};
-      }
-      .option {
-        width: 100%;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-        padding: 9px 11px;
-        border-radius: ${unsafeCSS(radii.md)};
-        border: 1px solid transparent;
-        background: transparent;
-        color: ${unsafeCSS(colors.textPrimary)};
-        text-align: left;
-        cursor: pointer;
-      }
-      .option:hover:not(:disabled),
-      .option[data-active='true']:not(:disabled) {
-        background: ${unsafeCSS(colors.bgCardHover)};
-        border-color: rgba(129, 140, 248, 0.45);
-      }
-      .option[aria-selected='true'] {
-        background: rgba(99, 102, 241, 0.18);
-        border-color: rgba(99, 102, 241, 0.55);
-      }
-      .option:disabled {
-        opacity: 0.45;
-        cursor: not-allowed;
-      }
-      .option-body {
-        min-width: 0;
-        flex: 1;
-        display: grid;
-        gap: 2px;
-      }
-      .option-label {
-        font-size: 12px;
-        font-weight: 600;
-        color: ${unsafeCSS(colors.textPrimary)};
-        overflow-wrap: anywhere;
-      }
-      .option-path {
-        font-size: 11px;
-        color: ${unsafeCSS(colors.textSecondary)};
-        overflow-wrap: anywhere;
-      }
-      .option-meta {
-        flex: none;
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-      }
-      .check {
-        width: 16px;
-        text-align: center;
-        font-size: 13px;
-        font-weight: 700;
-        color: ${unsafeCSS(colors.accentHover)};
-      }
-      .direct-path-cta {
-        margin: 6px 4px;
-        padding: 10px 12px;
-        border-radius: ${unsafeCSS(radii.md)};
-        border: 1px dashed ${unsafeCSS(colors.accent)};
-        background: rgba(99, 102, 241, 0.12);
-        color: ${unsafeCSS(colors.textPrimary)};
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-        cursor: pointer;
-        text-align: left;
-        width: calc(100% - 8px);
-      }
-      .direct-path-cta:hover {
-        background: rgba(99, 102, 241, 0.22);
-      }
-      .empty {
-        padding: ${unsafeCSS(spacing.xxl)} ${unsafeCSS(spacing.lg)};
-        text-align: center;
-        color: ${unsafeCSS(colors.textSecondary)};
-        font-size: 12px;
-        display: grid;
-        gap: 10px;
-        justify-items: center;
-      }
-      .empty--unavailable {
-        margin: 8px 4px;
-        padding: ${unsafeCSS(spacing.lg)};
-        border-radius: ${unsafeCSS(radii.md)};
-        border: 1px solid rgba(245, 158, 11, 0.36);
-        background: rgba(245, 158, 11, 0.08);
-        color: ${unsafeCSS(colors.textPrimary)};
-        text-align: left;
-        justify-items: start;
-        gap: 6px;
-      }
-      .empty-unavailable-message {
-        font-size: 12px;
-        line-height: 1.45;
-        color: ${unsafeCSS(colors.textPrimary)};
-      }
-      .empty-unavailable-list {
-        margin: 4px 0 0;
-        padding-left: 16px;
-        display: grid;
-        gap: 4px;
-        font-size: 11px;
-        color: ${unsafeCSS(colors.textSecondary)};
-      }
-      .custom-body {
-        padding: 16px;
-        display: grid;
-        gap: 14px;
-        overflow-y: auto;
-      }
-      .field {
-        display: grid;
-        gap: 6px;
-      }
-      .field-label {
-        font-size: 11px;
-        font-weight: 600;
-        color: ${unsafeCSS(colors.textSecondary)};
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-      }
-      .roots-section {
-        display: grid;
-        gap: 8px;
-      }
-      .root-chips {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-      }
-      .root-chip {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        padding: 5px 10px;
-        border-radius: ${unsafeCSS(radii.md)};
-        border: 1px solid #323252;
-        background: ${unsafeCSS(colors.bgCard)};
-        color: ${unsafeCSS(colors.textPrimary)};
-        font-size: 11px;
-        cursor: pointer;
-        max-width: 100%;
-      }
-      .root-chip:hover {
-        border-color: ${unsafeCSS(colors.accent)};
-        background: ${unsafeCSS(colors.bgCardHover)};
-      }
-      .root-chip-kind {
-        font-size: 10px;
-        color: ${unsafeCSS(colors.accentHover)};
-        text-transform: uppercase;
-        font-weight: 700;
-      }
-      .root-chip-path {
-        color: ${unsafeCSS(colors.textSecondary)};
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        max-width: 240px;
-      }
-      .error-banner {
-        padding: 8px 10px;
-        border-radius: ${unsafeCSS(radii.md)};
-        border: 1px solid rgba(255, 68, 68, 0.45);
-        background: rgba(255, 68, 68, 0.1);
-        color: ${unsafeCSS(colors.statusFail)};
-        font-size: 12px;
-      }
-      .footer {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-        padding: 10px 16px;
-        border-top: 1px solid #24243e;
-        background: rgba(10, 10, 18, 0.4);
-        font-size: 11px;
-        color: ${unsafeCSS(colors.textSecondary)};
-      }
-      .footer-actions {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-      }
-      .btn {
-        padding: 6px 12px;
-        border-radius: ${unsafeCSS(radii.md)};
-        border: 1px solid #343456;
-        background: ${unsafeCSS(colors.bgCard)};
-        color: ${unsafeCSS(colors.textPrimary)};
-        font-size: 12px;
-        font-weight: 600;
-        cursor: pointer;
-      }
-      .btn:hover:not(:disabled) {
-        border-color: ${unsafeCSS(colors.accent)};
-        background: ${unsafeCSS(colors.bgCardHover)};
-      }
-      .btn:disabled {
-        opacity: 0.45;
-        cursor: not-allowed;
-      }
-      .btn--primary {
-        border-color: ${unsafeCSS(colors.accent)};
-        background: rgba(99, 102, 241, 0.26);
-        color: ${unsafeCSS(colors.textPrimary)};
-      }
-      .btn--primary:hover:not(:disabled) {
-        background: rgba(99, 102, 241, 0.4);
-      }
-      .btn--link {
-        border-color: rgba(99, 102, 241, 0.42);
-        background: rgba(99, 102, 241, 0.12);
-        color: ${unsafeCSS(colors.accentHover)};
-      }
-      .btn--link:hover {
-        color: ${unsafeCSS(colors.textPrimary)};
-        border-color: ${unsafeCSS(colors.accent)};
-        background: rgba(99, 102, 241, 0.24);
-      }
-    `,
-    nativeWorkspaceFarmStyles,
-  ];
+  static override styles = css`
+    :host {
+      display: block;
+      min-width: 0;
+      max-width: 100%;
+      font-family: ${unsafeCSS(fonts.mono)};
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
+    * {
+      box-sizing: border-box;
+    }
+    button,
+    input {
+      font: inherit;
+      color: inherit;
+    }
+    .trigger {
+      width: 100%;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 12px;
+      border-radius: ${unsafeCSS(radii.md)};
+      border: 1px solid #30304d;
+      background: ${unsafeCSS(colors.bgInput)};
+      color: ${unsafeCSS(colors.textPrimary)};
+      text-align: left;
+      cursor: pointer;
+      transition:
+        border-color 0.14s ease,
+        background 0.14s ease;
+    }
+    .trigger:hover:not(:disabled) {
+      border-color: ${unsafeCSS(colors.accent)};
+      background: ${unsafeCSS(colors.bgCard)};
+    }
+    .trigger:focus-visible {
+      outline: 2px solid ${unsafeCSS(colors.accentHover)};
+      outline-offset: 2px;
+      border-color: ${unsafeCSS(colors.accent)};
+    }
+    .trigger:disabled {
+      opacity: 0.48;
+      cursor: not-allowed;
+    }
+    .trigger-body {
+      min-width: 0;
+      flex: 1;
+      display: grid;
+      gap: 2px;
+    }
+    .trigger-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: ${unsafeCSS(colors.textPrimary)};
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .trigger-title.placeholder {
+      color: ${unsafeCSS(colors.textSecondary)};
+      font-weight: 400;
+    }
+    .trigger-subtitle {
+      font-size: 11px;
+      color: ${unsafeCSS(colors.textSecondary)};
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .trigger-right {
+      flex: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .chevron {
+      color: ${unsafeCSS(colors.textSecondary)};
+      font-size: 11px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 600;
+      border: 1px solid #35355a;
+      background: ${unsafeCSS(colors.bgCard)};
+      color: ${unsafeCSS(colors.textSecondary)};
+      white-space: nowrap;
+    }
+    .badge--accent {
+      border-color: rgba(99, 102, 241, 0.5);
+      background: rgba(99, 102, 241, 0.2);
+      color: ${unsafeCSS(colors.accentHover)};
+    }
+    .badge--warn {
+      border-color: rgba(245, 158, 11, 0.48);
+      background: rgba(245, 158, 11, 0.14);
+      color: ${unsafeCSS(colors.lifecycleBusy)};
+    }
+    .badge--fail {
+      border-color: rgba(255, 68, 68, 0.48);
+      background: rgba(255, 68, 68, 0.14);
+      color: ${unsafeCSS(colors.statusFail)};
+    }
+    .backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 1100;
+      background: rgba(5, 5, 11, 0.78);
+      backdrop-filter: blur(4px);
+      display: grid;
+      place-items: center;
+      padding: 16px;
+    }
+    .modal {
+      width: min(620px, 100%);
+      max-height: min(82vh, 680px);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      background: ${unsafeCSS(colors.bgSurface)};
+      border: 1px solid #36365c;
+      border-radius: ${unsafeCSS(radii.lg)};
+      box-shadow: ${unsafeCSS(shadows.elevated)};
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
+    .modal-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 16px 12px;
+      border-bottom: 1px solid #24243e;
+    }
+    .modal-heading {
+      display: grid;
+      gap: 3px;
+      min-width: 0;
+    }
+    .modal-title {
+      margin: 0;
+      font-size: ${unsafeCSS(fonts.sizeMd)};
+      font-weight: 700;
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
+    .modal-desc {
+      margin: 0;
+      font-size: 11px;
+      color: ${unsafeCSS(colors.textSecondary)};
+    }
+    .close-btn {
+      flex: none;
+      width: 28px;
+      height: 28px;
+      display: inline-grid;
+      place-items: center;
+      border-radius: ${unsafeCSS(radii.md)};
+      border: 1px solid #2d2d4a;
+      background: ${unsafeCSS(colors.bgCard)};
+      color: ${unsafeCSS(colors.textSecondary)};
+      cursor: pointer;
+      padding: 0;
+    }
+    .close-btn:hover {
+      color: ${unsafeCSS(colors.textPrimary)};
+      border-color: ${unsafeCSS(colors.accent)};
+      background: ${unsafeCSS(colors.bgCardHover)};
+    }
+    .tabs {
+      display: flex;
+      gap: 6px;
+      padding: 10px 16px;
+      border-bottom: 1px solid #24243e;
+      background: rgba(10, 10, 18, 0.5);
+    }
+    .tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: ${unsafeCSS(radii.md)};
+      border: 1px solid #2d2d4a;
+      background: transparent;
+      color: ${unsafeCSS(colors.textSecondary)};
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition:
+        border-color 0.12s ease,
+        background 0.12s ease,
+        color 0.12s ease;
+    }
+    .tab:hover {
+      color: ${unsafeCSS(colors.textPrimary)};
+      border-color: ${unsafeCSS(colors.accent)};
+    }
+    .tab[aria-selected='true'] {
+      border-color: ${unsafeCSS(colors.accent)};
+      background: rgba(99, 102, 241, 0.22);
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
+    .tab-count {
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      color: ${unsafeCSS(colors.textSecondary)};
+      font-variant-numeric: tabular-nums;
+    }
+    .tab[aria-selected='true'] .tab-count {
+      color: ${unsafeCSS(colors.accentHover)};
+      background: rgba(99, 102, 241, 0.22);
+    }
+    .toolbar {
+      display: grid;
+      gap: 10px;
+      padding: 12px 16px;
+      border-bottom: 1px solid #24243e;
+    }
+    .search-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+    .input {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: ${unsafeCSS(radii.md)};
+      border: 1px solid #323252;
+      background: ${unsafeCSS(colors.bgInput)};
+      color: ${unsafeCSS(colors.textPrimary)};
+      font-size: 12px;
+      outline: none;
+    }
+    .search-wrap .input {
+      padding-right: 30px;
+    }
+    .input::placeholder {
+      color: ${unsafeCSS(colors.textSecondary)};
+      opacity: 0.72;
+    }
+    .input:focus {
+      border-color: ${unsafeCSS(colors.accent)};
+      box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.24);
+    }
+    .clear-btn {
+      position: absolute;
+      right: 6px;
+      border: 0;
+      background: transparent;
+      color: ${unsafeCSS(colors.textSecondary)};
+      cursor: pointer;
+      padding: 2px 6px;
+    }
+    .clear-btn:hover {
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
+    .pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid #323252;
+      background: ${unsafeCSS(colors.bgCard)};
+      color: ${unsafeCSS(colors.textSecondary)};
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition:
+        border-color 0.12s ease,
+        background 0.12s ease,
+        color 0.12s ease;
+    }
+    .pill:hover:not(:disabled) {
+      color: ${unsafeCSS(colors.textPrimary)};
+      border-color: ${unsafeCSS(colors.accent)};
+    }
+    .pill[aria-pressed='true'] {
+      border-color: ${unsafeCSS(colors.accent)};
+      background: rgba(99, 102, 241, 0.22);
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
+    .pill:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .pill-count {
+      font-size: 10px;
+      color: ${unsafeCSS(colors.textSecondary)};
+      font-variant-numeric: tabular-nums;
+    }
+    .pill[aria-pressed='true'] .pill-count {
+      color: ${unsafeCSS(colors.accentHover)};
+    }
+    .pill--unavailable {
+      border-color: rgba(245, 158, 11, 0.38);
+      background: rgba(245, 158, 11, 0.08);
+      color: ${unsafeCSS(colors.textSecondary)};
+      opacity: 0.82;
+    }
+    .pill--unavailable:hover:not(:disabled) {
+      opacity: 1;
+      border-color: rgba(245, 158, 11, 0.72);
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
+    .pill--unavailable[aria-pressed='true'] {
+      opacity: 1;
+      border-color: rgba(245, 158, 11, 0.85);
+      background: rgba(245, 158, 11, 0.18);
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
+    .pill--unavailable[aria-pressed='true'] .pill-count {
+      color: ${unsafeCSS(colors.lifecycleBusy)};
+    }
+    .pill-warn-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: ${unsafeCSS(colors.lifecycleBusy)};
+      flex: none;
+    }
+    .pill-count--warn {
+      color: ${unsafeCSS(colors.lifecycleBusy)};
+    }
+    .listbox {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding: 8px 10px 12px;
+      display: grid;
+      gap: 4px;
+      align-content: start;
+      outline: none;
+    }
+    .group-label {
+      padding: 8px 10px 4px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: ${unsafeCSS(colors.textSecondary)};
+    }
+    .option {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 11px;
+      border-radius: ${unsafeCSS(radii.md)};
+      border: 1px solid transparent;
+      background: transparent;
+      color: ${unsafeCSS(colors.textPrimary)};
+      text-align: left;
+      cursor: pointer;
+    }
+    .option:hover:not(:disabled),
+    .option[data-active='true']:not(:disabled) {
+      background: ${unsafeCSS(colors.bgCardHover)};
+      border-color: rgba(129, 140, 248, 0.45);
+    }
+    .option[aria-selected='true'] {
+      background: rgba(99, 102, 241, 0.18);
+      border-color: rgba(99, 102, 241, 0.55);
+    }
+    .option:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .option-body {
+      min-width: 0;
+      flex: 1;
+      display: grid;
+      gap: 2px;
+    }
+    .option-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: ${unsafeCSS(colors.textPrimary)};
+      overflow-wrap: anywhere;
+    }
+    .option-path {
+      font-size: 11px;
+      color: ${unsafeCSS(colors.textSecondary)};
+      overflow-wrap: anywhere;
+    }
+    .option-meta {
+      flex: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .check {
+      width: 16px;
+      text-align: center;
+      font-size: 13px;
+      font-weight: 700;
+      color: ${unsafeCSS(colors.accentHover)};
+    }
+    .direct-path-cta {
+      margin: 6px 4px;
+      padding: 10px 12px;
+      border-radius: ${unsafeCSS(radii.md)};
+      border: 1px dashed ${unsafeCSS(colors.accent)};
+      background: rgba(99, 102, 241, 0.12);
+      color: ${unsafeCSS(colors.textPrimary)};
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      cursor: pointer;
+      text-align: left;
+      width: calc(100% - 8px);
+    }
+    .direct-path-cta:hover {
+      background: rgba(99, 102, 241, 0.22);
+    }
+    .empty {
+      padding: ${unsafeCSS(spacing.xxl)} ${unsafeCSS(spacing.lg)};
+      text-align: center;
+      color: ${unsafeCSS(colors.textSecondary)};
+      font-size: 12px;
+      display: grid;
+      gap: 10px;
+      justify-items: center;
+    }
+    .empty--unavailable {
+      margin: 8px 4px;
+      padding: ${unsafeCSS(spacing.lg)};
+      border-radius: ${unsafeCSS(radii.md)};
+      border: 1px solid rgba(245, 158, 11, 0.36);
+      background: rgba(245, 158, 11, 0.08);
+      color: ${unsafeCSS(colors.textPrimary)};
+      text-align: left;
+      justify-items: start;
+      gap: 6px;
+    }
+    .empty-unavailable-message {
+      font-size: 12px;
+      line-height: 1.45;
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
+    .empty-unavailable-list {
+      margin: 4px 0 0;
+      padding-left: 16px;
+      display: grid;
+      gap: 4px;
+      font-size: 11px;
+      color: ${unsafeCSS(colors.textSecondary)};
+    }
+    .custom-body {
+      padding: 16px;
+      display: grid;
+      gap: 14px;
+      overflow-y: auto;
+    }
+    .field {
+      display: grid;
+      gap: 6px;
+    }
+    .field-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: ${unsafeCSS(colors.textSecondary)};
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .roots-section {
+      display: grid;
+      gap: 8px;
+    }
+    .root-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .root-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: ${unsafeCSS(radii.md)};
+      border: 1px solid #323252;
+      background: ${unsafeCSS(colors.bgCard)};
+      color: ${unsafeCSS(colors.textPrimary)};
+      font-size: 11px;
+      cursor: pointer;
+      max-width: 100%;
+    }
+    .root-chip:hover {
+      border-color: ${unsafeCSS(colors.accent)};
+      background: ${unsafeCSS(colors.bgCardHover)};
+    }
+    .root-chip-kind {
+      font-size: 10px;
+      color: ${unsafeCSS(colors.accentHover)};
+      text-transform: uppercase;
+      font-weight: 700;
+    }
+    .root-chip-path {
+      color: ${unsafeCSS(colors.textSecondary)};
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 240px;
+    }
+    .error-banner {
+      padding: 8px 10px;
+      border-radius: ${unsafeCSS(radii.md)};
+      border: 1px solid rgba(255, 68, 68, 0.45);
+      background: rgba(255, 68, 68, 0.1);
+      color: ${unsafeCSS(colors.statusFail)};
+      font-size: 12px;
+    }
+    .footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 16px;
+      border-top: 1px solid #24243e;
+      background: rgba(10, 10, 18, 0.4);
+      font-size: 11px;
+      color: ${unsafeCSS(colors.textSecondary)};
+    }
+    .footer-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .btn {
+      padding: 6px 12px;
+      border-radius: ${unsafeCSS(radii.md)};
+      border: 1px solid #343456;
+      background: ${unsafeCSS(colors.bgCard)};
+      color: ${unsafeCSS(colors.textPrimary)};
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:hover:not(:disabled) {
+      border-color: ${unsafeCSS(colors.accent)};
+      background: ${unsafeCSS(colors.bgCardHover)};
+    }
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .btn--primary {
+      border-color: ${unsafeCSS(colors.accent)};
+      background: rgba(99, 102, 241, 0.26);
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
+    .btn--primary:hover:not(:disabled) {
+      background: rgba(99, 102, 241, 0.4);
+    }
+    .btn--link {
+      border-color: rgba(99, 102, 241, 0.42);
+      background: rgba(99, 102, 241, 0.12);
+      color: ${unsafeCSS(colors.accentHover)};
+    }
+    .btn--link:hover {
+      color: ${unsafeCSS(colors.textPrimary)};
+      border-color: ${unsafeCSS(colors.accent)};
+      background: rgba(99, 102, 241, 0.24);
+    }
+    ${nativeWorkspaceFarmStyles}
+  `;
 
   override connectedCallback(): void {
     super.connectedCallback();

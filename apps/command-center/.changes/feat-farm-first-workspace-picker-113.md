@@ -1,0 +1,1 @@
+- Prove the farm-first workspace picker in a real browser with `prove-workspace-picker.mjs`: two nodes, live chats and runs, by mouse and by keyboard, at desktop and phone size.
