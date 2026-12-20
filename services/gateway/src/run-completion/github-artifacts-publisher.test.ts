@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
@@ -17,7 +25,18 @@ writeFileSync(
   process.env.GIT_CONFIG_GLOBAL,
   `[url "file://${root}/"]\n  insteadOf = git@github.com:\n[user]\n  name = Fixture\n  email = fixture@example.invalid\n[commit]\n  gpgsign = false\n`,
 );
+// So does the projects folder: one project per remote that a whole upload goes to.
+process.env.FARMSLOT_PROJECTS_DIR = path.join(root, 'projects');
+mkdirSync(path.join(root, 'projects', 'hooli'), { recursive: true });
+writeFileSync(
+  path.join(root, 'projects', 'hooli', 'project.json'),
+  JSON.stringify({ name: 'hooli', artifacts_repo: 'hooli/evidence' }),
+);
 await import('../runtime/mock-pty.test-support.js');
+const { uploadArtifacts } = await import('./publication-artifacts.js');
+const { retainedRunTaskDirectory } = await import('./retained-artifacts.js');
+const { retainRunFixture } = await import('../run-engine/test-fixtures.js');
+const { makeRun } = await import('./test-fixtures.js');
 const { githubArtifactsRepoPublisher } = await import('./github-artifacts-publisher.js');
 
 async function fixture(owner: string) {
@@ -122,4 +141,24 @@ test('a push that fails is an error, not a set of dead links', async () => {
   });
   await assert.rejects(publisher.putPage(publisher.id, new Map()), /gh-upload-asset\.sh exited/u);
   assert.equal(await publisher.hasPage(publisher.id), false);
+});
+
+test('a pruned file costs an unselected upload its own link, and fails a selected one', async (t) => {
+  const { artifacts, pushed } = await fixture('hooli');
+  // The links are GitHub's; only the probe that follows the push is answered here.
+  t.mock.method(globalThis, 'fetch', async () => new Response(null));
+  const run = makeRun({ project: 'hooli', taskFile: path.join(artifacts, '..', 'TASK.md') });
+  await retainRunFixture(run);
+  const retained = path.join(await retainedRunTaskDirectory(run), 'artifacts');
+  chmodSync(retained, 0o700);
+  rmSync(path.join(retained, 'before.jpg'));
+
+  const links = await uploadArtifacts(run, 42);
+  assert.deepEqual([...links.keys()].sort(), ['copy.png', 'stills/after 1.png']);
+  assert.equal(pushed().length, 3, 'The rest of the folder is pushed');
+  await assert.rejects(
+    uploadArtifacts(run, 42, ['copy.png', 'before.jpg'], { failOnError: true }),
+    /artifact upload failed: ENOENT/u,
+  );
+  assert.equal(pushed().length, 3);
 });

@@ -102,7 +102,17 @@ export async function startChrome(
     }
     throw new Error('Chrome did not open its debugging port in 30 s.');
   })();
-  return { chrome, port: await Promise.race([ready, exited]) };
+  try {
+    return { chrome, port: await Promise.race([ready, exited]) };
+  } catch (error) {
+    // The caller never gets the process, so it ends here. Without a pid it never started.
+    if (chrome.pid && chrome.exitCode === null && chrome.signalCode === null) {
+      const gone = once(chrome, 'exit');
+      chrome.kill();
+      await gone;
+    }
+    throw error;
+  }
 }
 
 async function openPage(port: number): Promise<{ page: CdpWebPage; close(): Promise<void> }> {

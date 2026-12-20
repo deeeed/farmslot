@@ -333,7 +333,10 @@ export async function uploadArtifacts(
     );
   }
   const selection = evidenceSelectionSet(selectedEvidenceKeys, files);
-  if (selection) files = files.filter((file) => evidencePathSelected(file, selection));
+  // Nobody picked these files, so one that retention pruned or archived costs only its own link.
+  files = files.filter((file) =>
+    selection ? evidencePathSelected(file, selection) : existsSync(path.join(artifactsDir, file)),
+  );
   if (files.length === 0) {
     return hasSelectedEvidence
       ? failOrReturnEmpty('artifact upload failed: selected evidence files were not found')

@@ -2,7 +2,8 @@
 // ADR-082 Phase 2 proof: record a real browser run, publish it through the checkout CLI to an S3
 // API over HTTP, publish it again, and read the page from the bucket with JavaScript off.
 // The bucket is a local server that checks every signature itself. To use MinIO or R2 instead, set
-// EVIDENCE_S3_ENDPOINT, EVIDENCE_S3_BUCKET (readable without a login) and EVIDENCE_S3_CREDENTIAL.
+// EVIDENCE_S3_ENDPOINT, EVIDENCE_S3_BUCKET (readable without a login) and EVIDENCE_S3_CREDENTIAL,
+// and EVIDENCE_S3_PUBLIC_URL when readers use another address, as they must on R2.
 // Needs Google Chrome (CHROME_PATH).
 import assert from 'node:assert/strict';
 import type { ChildProcess } from 'node:child_process';
@@ -31,6 +32,7 @@ const cli = path.join(source, 'packages/cli/bin/farmslot.mjs');
 const KEYS = { accessKeyId: 'PROOFACCESSKEY', secretAccessKey: 'proof/secret+access=key' };
 const external = process.env.EVIDENCE_S3_ENDPOINT;
 const bucket = process.env.EVIDENCE_S3_BUCKET ?? 'evidence-proof';
+const publicUrl = process.env.EVIDENCE_S3_PUBLIC_URL;
 const credential =
   process.env.EVIDENCE_S3_CREDENTIAL ?? `${KEYS.accessKeyId}:${KEYS.secretAccessKey}`;
 const secrets = credential.split(':');
@@ -112,7 +114,11 @@ try {
     project('wrong', { sink, credential: 'wrong' }),
     project('missing', { sink, credential: 'missing' }),
     project('closed', { sink, tier: 'public' }),
-    project('opted-in', { sink, tier: 'public', allowPublicFromPrivate: true }),
+    project('opted-in', {
+      sink: { ...sink, ...(publicUrl ? { publicUrl } : {}) },
+      tier: 'public',
+      allowPublicFromPrivate: true,
+    }),
   ]);
   const [run] = await Promise.all([
     recordRun(browser.port, `${app.url}/`, path.join(root, 'run-1')),
@@ -161,11 +167,10 @@ try {
   assert.equal(open.uploadedBlobs, 0, 'Another tier reuses the same media');
   assert.doesNotMatch(open.prSummary, /127\.0\.0\.1|localhost/u);
 
-  const url = `${endpoint}/${bucket}/${page}`;
   const views = await Promise.all(
     SIZES.map(async (size) => {
       const name = `${size.width}x${size.height} js off`;
-      assert.deepEqual(await readPage(browser.port, url, size, false), [], name);
+      assert.deepEqual(await readPage(browser.port, open.reviewUrl, size, false), [], name);
       return name;
     }),
   );

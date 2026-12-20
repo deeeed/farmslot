@@ -29,13 +29,13 @@ export const tallyEvidenceVerdicts = (entries: readonly { verdict: EvidenceVerdi
   });
 
 /** Bundle text as plain words in one table cell: no markup, mention, issue link or new row. */
-function cell(value: string): string {
+function cell(value: string, limit = Infinity): string {
   const line = value.replace(/\s+/gu, ' ').trim();
   const characters = [...line];
   const short =
-    characters.length > MAX_CRITERION_TEXT
+    characters.length > limit
       ? `${characters
-          .slice(0, MAX_CRITERION_TEXT - 1)
+          .slice(0, limit - 1)
           .join('')
           .trimEnd()}…`
       : line;
@@ -51,14 +51,13 @@ function cell(value: string): string {
 }
 
 /**
- * The page's link when a reviewer outside the farm could follow it. Not a local file or a private
+ * The page's link when a reviewer outside the farm could follow it. HTTPS only, not a private
  * address, and not Farmslot Drops, whose link names the gateway; it alone keeps no `bundle.json`.
  */
 function reviewLink(publication: EvidencePublication | undefined): string | undefined {
   if (!publication?.bundleUrl || !URL.canParse(publication.reviewUrl)) return undefined;
   const url = new URL(publication.reviewUrl);
-  const web = url.protocol === 'https:' || url.protocol === 'http:';
-  if (!web || privateEvidenceTextIssue(url.href)) return undefined;
+  if (url.protocol !== 'https:' || privateEvidenceTextIssue(url.href)) return undefined;
   return url.href.replace(/[()]/gu, (char) => (char === '(' ? '%28' : '%29'));
 }
 
@@ -69,7 +68,7 @@ export function renderEvidencePrSummary(
 ): string {
   const rows = bundle.criteria.map(({ id, text, verdict, cases }) => {
     const tally = tallyEvidenceVerdicts(cases).join(', ') || 'none';
-    return `| ${cell(id)} | ${cell(text)} | ${MARKS[verdict]} ${evidenceVerdictLabel(verdict)} | ${tally} |`;
+    return `| ${cell(id)} | ${cell(text, MAX_CRITERION_TEXT)} | ${MARKS[verdict]} ${evidenceVerdictLabel(verdict)} | ${tally} |`;
   });
   const total = tallyEvidenceVerdicts(bundle.criteria).join(', ') || 'no criteria';
   const link = reviewLink(publication);

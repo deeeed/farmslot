@@ -346,7 +346,8 @@ reuse, a project template on the published page, and the Command Center link.
 `yarn e2e:evidence-s3` records a real run, publishes it twice through the CLI to a local S3 API that
 checks every signature, and reads the page from the bucket in headless Chrome with JavaScript off.
 With `EVIDENCE_S3_ENDPOINT`, `EVIDENCE_S3_BUCKET` and `EVIDENCE_S3_CREDENTIAL` it runs the same
-proof against MinIO or R2; MinIO passed it on 2026-12-20. These points replace the Phase 1 notes they touch:
+proof against MinIO or R2 (R2 also needs `EVIDENCE_S3_PUBLIC_URL`, the bucket's public domain);
+MinIO passed it on 2026-12-20. These points replace the Phase 1 notes they touch:
 
 - **S3 client.** `@farmslot/evidence-viewer` signs `HEAD` and `PUT` itself (AWS Signature Version 4,
   tested against the examples AWS publishes). No AWS SDK, and no host hook. An `endpoint` takes the

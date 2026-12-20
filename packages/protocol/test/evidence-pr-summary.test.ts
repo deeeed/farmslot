@@ -97,6 +97,11 @@ test('criterion text stays one cell of plain words', () => {
   );
   const long = renderEvidencePrSummary(bundle(criterion('AC-1', '😀'.repeat(400), 'proven')));
   assert.match(long, /\| (?:😀){159}… \|/u);
+  const id = `AC-${'9'.repeat(190)}`;
+  assert.ok(
+    renderEvidencePrSummary(bundle(criterion(id, 'x', 'proven'))).includes(`| ${id} |`),
+    'An id is never cut, or two could look the same',
+  );
 });
 
 test('only a link a reviewer outside the farm can open is posted', () => {
@@ -106,6 +111,7 @@ test('only a link a reviewer outside the farm can open is posted', () => {
     drop,
     { ...publication, reviewUrl: 'file:///srv/evidence/bundles/aaaa/index.html' },
     { ...publication, reviewUrl: 'http://127.0.0.1:9000/evidence/index.html' },
+    { ...publication, reviewUrl: 'http://evidence.example/review/index.html' },
     { ...publication, reviewUrl: 'https://studio.tail1234.ts.net/index.html' },
   ])
     assert.doesNotMatch(
