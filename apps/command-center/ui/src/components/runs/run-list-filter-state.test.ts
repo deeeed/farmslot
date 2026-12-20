@@ -58,15 +58,15 @@ async function createState(t: TestContext, hash: string) {
 }
 
 test('Active is the default view and All or legacy History deep links still restore', async (t) => {
-  const plain = await createState(t, '#runs');
+  const plain = await createState(t, '#sessions?kind=run');
   assert.equal(plain.view.tab, 'active');
 
-  const all = await createState(t, '#runs?runsTab=all');
+  const all = await createState(t, '#sessions?kind=run&runsTab=all');
   assert.equal(all.view.tab, 'all');
   all.view.setTab('active');
   assert.equal(all.params().get('runsTab'), null);
 
-  const history = await createState(t, '#runs?runsTab=history&status=failed');
+  const history = await createState(t, '#sessions?kind=run&runsTab=history&status=failed');
   assert.equal(history.view.tab, 'history');
   assert.equal(history.view.statusFilter, 'failed');
   history.view._persistHashState();
@@ -74,11 +74,11 @@ test('Active is the default view and All or legacy History deep links still rest
 });
 
 test('a tag leaves Active for All in one step and a deep-linked tag opens All', async (t) => {
-  const linked = await createState(t, '#runs?tag=perps');
+  const linked = await createState(t, '#sessions?kind=run&tag=perps');
   assert.equal(linked.view.tab, 'all');
   assert.equal(linked.view.tagFilter, 'perps');
 
-  const { view, params } = await createState(t, '#runs');
+  const { view, params } = await createState(t, '#sessions?kind=run');
   view.toggleTagFilter('Perps');
   assert.equal(view.tab, 'all');
   assert.equal(view.tagFilter, 'perps');
@@ -98,7 +98,7 @@ test('a tag leaves Active for All in one step and a deep-linked tag opens All', 
 test('legacy lanes still parse and Clear filters resets every filter in one click', async (t) => {
   const { view, params } = await createState(
     t,
-    '#runs?runsTab=history&lane=production&status=done&flow=qa&q=abc&tag=x&family=f1&sort=oldest',
+    '#sessions?kind=run&runsTab=history&lane=production&status=done&flow=qa&q=abc&tag=x&family=f1&sort=oldest',
   );
   assert.equal(view.laneFilter, 'production');
   view.clearFilters();
@@ -110,7 +110,7 @@ test('legacy lanes still parse and Clear filters resets every filter in one clic
   assert.equal(view.tagFilter, '');
   assert.equal(view.familyFilter, '');
   assert.equal(view.sortBy, 'oldest');
-  assert.equal(params().toString(), 'runsTab=all&sort=oldest');
+  assert.equal(params().toString(), 'kind=run&runsTab=all&sort=oldest');
 
   view.setLaneFilter('comparison');
   assert.equal(params().get('lane'), 'comparison');

@@ -20,7 +20,7 @@ function cdp(...args: string[]) {
 function read(expression: string) {
   return JSON.parse(cdp('eval', '-', walk + `return {value:(${expression})};`)).value;
 }
-cdp('eval', '-', `location.hash=${JSON.stringify('#runs?run=' + runId)};return true;`);
+cdp('eval', '-', `location.hash=${JSON.stringify('#sessions?kind=run&run=' + runId)};return true;`);
 for (let i = 0; i < 40; i++) {
   if (read('Boolean(find("diff-review")?.diff)')) break;
   await delay(250);

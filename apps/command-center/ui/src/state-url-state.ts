@@ -2,6 +2,7 @@ import { viewListField } from '@farmslot/protocol';
 import { ARTIFACT_BROWSER_PARAMS } from '@farmslot/protocol/surfaces/view-links';
 
 import { EVIDENCE_REVIEWER_PARAMS } from './components/shared/evidence-reviewer-url-state.js';
+import { isRunInventoryHash, runInventoryHash } from './utils/run-inventory-hash.js';
 import { buildHash, navigateHash, parseHashRoute } from './utils/url-state.js';
 
 export interface GlobalFilters {
@@ -89,14 +90,14 @@ export function writeFiltersToHash(filters: GlobalFilters): void {
   navigateHash(next, 'replace', null, { inheritGlobalFilters: false });
 }
 
-// `#runs` per-page filter state. Keys live alongside the global `projects`/
+// Run inventory (`#sessions?kind=run`) filter state. Keys live alongside the global `projects`/
 // `machines` query params (and the existing `family`/`compare` keys) on the
-// runs route. Read/write is idempotent: writers no-op when the resulting hash
+// route. Read/write is idempotent: writers no-op when the resulting hash
 // matches the current location; readers only return values for keys that are
 // actually present, so unknown query params from a future schema are ignored.
 export function parseRunsHashState(hash: string = location.hash): RunsHashState {
-  const { route, params } = parseHashRoute(hash);
-  if (!route.startsWith('runs')) return {};
+  if (!isRunInventoryHash(hash)) return {};
+  const { params } = parseHashRoute(hash);
   const out: RunsHashState = {};
   const tab = params.get(RUNS_TAB_PARAM);
   if (tab) out.tab = tab;
@@ -111,8 +112,8 @@ export function runsHashWithState(
   next: RunsHashState,
   hash: string = location.hash,
 ): string | null {
-  const { route, params } = parseHashRoute(hash);
-  if (!route.startsWith('runs')) return null;
+  if (!isRunInventoryHash(hash)) return null;
+  const { params } = parseHashRoute(hash);
   if ((next.run ?? '') !== (params.get('run') ?? '')) {
     for (const key of RUN_DETAIL_PARAMS) params.delete(key);
   }
@@ -123,7 +124,7 @@ export function runsHashWithState(
   }
   if (next.tab) params.set(RUNS_TAB_PARAM, next.tab);
   else params.delete(RUNS_TAB_PARAM);
-  return buildHash(route, params);
+  return runInventoryHash(params);
 }
 
 export function writeRunsHashState(

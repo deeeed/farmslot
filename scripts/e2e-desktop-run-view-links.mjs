@@ -32,7 +32,7 @@ await writeFile(
   path.join(profile, 'preferences.json'),
   JSON.stringify({
     shortcut: '',
-    route: '#runs',
+    route: '#sessions?kind=run',
     development: { enabled: true, url: ui },
   }),
 );
@@ -80,35 +80,37 @@ try {
   cdp('click', '-', 'button.primary');
   for (const route of [
     `#run/${runId}?step=monitor`,
-    `#runs?run=${runId}&step=monitor`,
+    `#sessions?kind=run&run=${runId}&step=monitor`,
     `#run/${runId}?artifactRun=${runId}&artifact=artifacts%2Freport.md`,
     `#run/${runId}?artifactRun=${runId}&artifact=artifacts%2Fvideos%2Frecipe-run.mp4&artifactTrace=7&artifactPhase=end`,
   ]) {
+    // Copied and saved routes name Sessions by its canonical path.
+    const saved = route.replace('#sessions?', '#terminal?');
     // Normal URL navigation, followed by the real button and desktop IPC.
     cdp('eval', '-', `location.hash=${JSON.stringify(route)};return true;`);
     await waitFor(() => value('location.hash') === route);
-    if (route.includes('artifact=') || route.startsWith('#runs?')) {
+    if (route.includes('artifact=') || route.startsWith('#sessions?kind=run&')) {
       // Closing the overlay erases the selected artifact; exercise the button's
       // actual native IPC endpoint while that selection remains open.
       const copied = JSON.parse(
         cdp('eval', '-', 'return {link:await window.farmslotDesktop.copyCurrentLink()};'),
       ).link;
-      assert.equal(copied, `farmslot-validation://view/${route}`);
+      assert.equal(copied, `farmslot-validation://view/${saved}`);
     } else {
       cdp('screenshot', '-', '/tmp/desktop-run-copy-before.png');
       cdp('click', '-', 'button.copy-link');
       await waitFor(
         () =>
-          execFileSync('pbpaste', { encoding: 'utf8' }) === `farmslot-validation://view/${route}`,
+          execFileSync('pbpaste', { encoding: 'utf8' }) === `farmslot-validation://view/${saved}`,
       );
     }
     assert.equal(
       execFileSync('pbpaste', { encoding: 'utf8' }),
-      `farmslot-validation://view/${route}`,
+      `farmslot-validation://view/${saved}`,
     );
     // Reopen through the macOS URL event, using the isolated validation bundle.
     cdp('eval', '-', 'location.hash="#fleet";return true;');
-    execFileSync('open', ['-a', app, `farmslot-validation://view/${route}`]);
+    execFileSync('open', ['-a', app, `farmslot-validation://view/${saved}`]);
     await waitFor(() => value('location.hash') === route);
     execFileSync('pbcopy', { input: 'desktop-navigation-test', encoding: 'utf8' });
     execFileSync(
@@ -127,17 +129,17 @@ try {
       { timeout: 10000, stdio: 'pipe' },
     );
     await waitFor(
-      () => execFileSync('pbpaste', { encoding: 'utf8' }) === `farmslot-validation://view/${route}`,
+      () => execFileSync('pbpaste', { encoding: 'utf8' }) === `farmslot-validation://view/${saved}`,
     );
     const preferences = JSON.parse(
       cdp('eval', '-', 'return {route:(await window.farmslotDesktop.loadPreferences()).route};'),
     );
-    assert.equal(preferences.route, route);
+    assert.equal(preferences.route, saved);
   }
   cdp(
     'eval',
     '-',
-    `location.hash=${JSON.stringify(`#runs?run=${runId}&step=monitor&token=fixture-marker`)};return true;`,
+    `location.hash=${JSON.stringify(`#sessions?kind=run&run=${runId}&step=monitor&token=fixture-marker`)};return true;`,
   );
   const rejected = JSON.parse(
     cdp(

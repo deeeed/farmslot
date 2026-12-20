@@ -187,6 +187,7 @@ export function evidenceViewerSessionItems(
         slotId: opening.sharedArtifact.slotId,
         recipeRunId: opening.sharedArtifact.recipeRunId,
         decisionId: opening.sharedArtifact.decisionId,
+        bundleDigest: opening.sharedArtifact.bundleDigest,
       }
     : undefined;
   const context = opening.resolveArtifactUrl

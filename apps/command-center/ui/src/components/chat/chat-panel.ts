@@ -855,7 +855,7 @@ export class ChatPanel extends LitElement {
           : nothing}
         ${!this.overlay
           ? html`<nav class="copilot-bar-links" aria-label="Quick navigation">
-              <a href="#runs">Runs</a>
+              <a href="#sessions?kind=run">Runs</a>
               <a href="#fleet">Fleet</a>
               <a href="#native">Launch an agent</a>
               <a href="#terminal">Sessions</a>

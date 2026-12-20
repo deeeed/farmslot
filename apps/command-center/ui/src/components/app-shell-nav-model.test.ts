@@ -158,21 +158,23 @@ test('nav renames Terminals to Sessions, aliases #sessions to #terminal, and rem
   assert.equal(normalizeShellHashPath('chat/sess-1'), 'native/sess-1');
   assert.equal(normalizeShellHashPath('terminal'), 'terminal');
   assert.equal(normalizeShellHashPath('terminal/macwork-mm-1'), 'terminal/macwork-mm-1');
+  assert.equal(normalizeShellHashPath('runs'), 'terminal');
+  assert.equal(normalizeShellHashPath('runs/compare'), 'runs/compare');
   assert.equal(normalizeShellHashPath('native'), 'native');
   assert.equal(normalizeShellHashPath('copilot'), 'copilot');
 });
 
-test('primary sidebar keeps exactly six routes and moves the rest to Quick Actions / ⌘K', () => {
+test('primary sidebar keeps exactly five routes and moves the rest to Quick Actions / ⌘K', () => {
   const defaults = defaultFeatureFlags();
   const connected = visibleShellNavSections('connected', defaults);
 
   assert.deepEqual(
     connected.primary.map((item) => item.route),
-    ['fleet', 'terminal', 'plan', 'runs', 'prs', 'drops'],
+    ['fleet', 'terminal', 'plan', 'prs', 'drops'],
   );
   assert.deepEqual(
     connected.primary.map((item) => item.label),
-    ['Fleet', 'Sessions', 'Plan', 'Runs', 'PRs', 'Drops'],
+    ['Fleet', 'Sessions', 'Plan', 'PRs', 'Drops'],
   );
   assert.deepEqual(
     connected.secondary.map((item) => item.route),
@@ -194,7 +196,7 @@ test('primary sidebar keeps exactly six routes and moves the rest to Quick Actio
   const withAlpha = visibleShellNavSections('connected', { ...defaults, alphaFeatures: true });
   assert.deepEqual(
     withAlpha.primary.map((item) => item.route),
-    ['fleet', 'terminal', 'plan', 'runs', 'prs', 'drops'],
+    ['fleet', 'terminal', 'plan', 'prs', 'drops'],
   );
   assert.equal(
     withAlpha.secondary.some((item) => ['roadmap', 'backlog', 'work-graphs'].includes(item.route)),

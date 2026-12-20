@@ -48,6 +48,20 @@ test('the Runs tab lists every lane by date, as Command Center does', () => {
   );
 });
 
+test('a shared link keeps its finished-only view and its column order', () => {
+  const runs = [
+    row('live', { project: 'b' }),
+    row('done-b', { project: 'b', status: 'done', createdAt: '2026-11-24T00:00:00.000Z' }),
+    row('done-a', { project: 'a', status: 'failed', createdAt: '2026-11-23T00:00:00.000Z' }),
+  ];
+  const list = (change: Partial<CompanionRunListQuery>) =>
+    selectCompanionRunList(runs, { ...query, ...change }).map((run) => run.id);
+  assert.deepEqual(list({ scope: 'history' }), ['done-b', 'done-a']);
+  assert.deepEqual(list({ sort: 'project' }), ['done-a', 'live', 'done-b']);
+  assert.deepEqual(list({ sort: 'project-desc' }), ['live', 'done-b', 'done-a']);
+  assert.deepEqual(list({ sort: 'ref-desc' }), ['live', 'done-b', 'done-a']);
+});
+
 test('selectCompanionRunList collapses superseded failed prepare attempts and bypasses on status=failed or search', () => {
   const superseded = row('prep-fail', {
     familyId: 'fam-1',
@@ -127,4 +141,25 @@ test('selectCompanionRunList collapses superseded failed prepare attempts and by
     selectCompanionRunList(onlyDoneFamily, { ...query, scope: 'all' }).map((run) => run.id),
     ['recovered'],
   );
+});
+
+test('a family or outcome from a Command Center link narrows the list', () => {
+  const runs = [
+    row('root', { status: 'done' }),
+    row('child', { status: 'failed', familyId: 'root' }),
+    row('other', { status: 'failed' }),
+  ];
+  const ids = (more: Partial<CompanionRunListQuery>, listed = runs) =>
+    selectCompanionRunList(listed, { ...query, ...more }).map((run) => run.id);
+  assert.deepEqual(ids({ family: 'root' }), ['root', 'child']);
+  assert.deepEqual(ids({ status: 'failed' }), ['child', 'other']);
+  assert.deepEqual(ids({ family: 'root', status: 'failed' }), ['child']);
+  // Active keeps every run it lists, whatever outcome is chosen.
+  const live = row('live', { status: 'monitoring' });
+  assert.deepEqual(ids({ scope: 'active', status: 'failed' }, [...runs, live]), [
+    'child',
+    'other',
+    'live',
+  ]);
+  assert.deepEqual(ids({ family: '', status: '' }), ['root', 'child', 'other']);
 });

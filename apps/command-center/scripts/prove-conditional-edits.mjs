@@ -1353,7 +1353,7 @@ if (phase('account')) {
       token: profiles.gateways[fixture.admins[1].profile].secret,
     }),
   ).toString('base64url');
-  const B = await openWindow('admin2', `#runs?connect=${link}`, {
+  const B = await openWindow('admin2', `#sessions?kind=run&connect=${link}`, {
     left: 900,
     top: 39,
     width: 900,

@@ -2,7 +2,7 @@
 import type { NativeSessionCapabilities, NativeSessionEvent } from '../rpc/native-session.js';
 import { isNativeSessionId, type NativeSessionWorkLinks } from '../rpc/native-session-links.js';
 import type { SessionTmuxLinkView } from '../rpc/native-session-tmux-links.js';
-import { viewChoiceField, viewTextField } from '../surfaces/view-state.js';
+import { viewChoiceField, type ViewStateField, viewTextField } from '../surfaces/view-state.js';
 
 import type { DecisionAction } from './runs/decisions.js';
 import type { RunStatus } from './runs/status.js';
@@ -367,7 +367,11 @@ export const WORKBENCH_INSPECTOR_PANES = [
 export type WorkbenchInspectorPane = (typeof WORKBENCH_INSPECTOR_PANES)[number];
 
 export const WORKBENCH_KIND_FIELD = viewChoiceField('kind', 'all', WORKBENCH_KIND_FILTERS);
-export const WORKBENCH_FACET_FIELD = viewChoiceField('facet', 'all', WORKBENCH_FACETS);
+/** Written even for `all`: an address with a facet is a workbench view, whatever the viewer's setting. */
+export const WORKBENCH_FACET_FIELD: ViewStateField<WorkbenchFacet> = {
+  ...viewChoiceField('facet', 'all', WORKBENCH_FACETS),
+  write: (params, value) => params.set('facet', value),
+};
 export const WORKBENCH_SEL_FIELD = viewTextField('sel', '');
 export const WORKBENCH_PANE_FIELD = viewChoiceField('pane', '', [
   '',

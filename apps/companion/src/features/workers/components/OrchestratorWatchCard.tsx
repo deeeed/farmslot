@@ -47,6 +47,7 @@ export const OrchestratorWatchCard = React.memo(function OrchestratorWatchCard({
     <Pressable
       testID={`sessions-watch-${entry.item.id}`}
       style={[styles.watchCard, !entry.live && styles.watchCardStale]}
+      disabled={entry.private}
       onPress={handlePressCard}
     >
       <View style={styles.workerTopRow}>
@@ -77,7 +78,7 @@ export const OrchestratorWatchCard = React.memo(function OrchestratorWatchCard({
           {entry.subtitle}
         </Text>
       ) : null}
-      {item.kind === 'run' && entry.timelineHref ? (
+      {item.kind === 'run' && entry.timelineHref && !entry.private ? (
         <View style={styles.watchActionRow}>
           <Text style={styles.watchTalkHint}>Tap to talk</Text>
           <Pressable

@@ -12,7 +12,15 @@ test('saved run filters restore their known choices', () => {
       search: 'x',
       tag: 'nightly',
     }),
-    { flow: 'qa', lane: 'product', sort: 'oldest', search: '', tag: 'nightly' },
+    {
+      flow: 'qa',
+      lane: 'product',
+      sort: 'oldest',
+      search: '',
+      tag: 'nightly',
+      status: '',
+      family: '',
+    },
   );
 });
 
@@ -25,6 +33,8 @@ test('a choice this build does not know falls back instead of hiding every run',
       sort: 'newest',
       search: '',
       tag: '',
+      status: '',
+      family: '',
     },
   );
 });

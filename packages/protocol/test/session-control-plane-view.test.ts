@@ -176,7 +176,7 @@ test('sessionGroup and sessionQuery omit defaults and round-trip Desktop to Comp
   );
   assert.equal(shared.status, 'available');
   if (shared.status !== 'available') return;
-  assert.equal(viewRouteFromCompanionLink(shared.url), `#terminal?${params}`);
+  assert.equal(viewRouteFromCompanionLink(shared.url), `#terminal?facet=all&${params}`);
 });
 
 test('search queries split free text from typed qualifiers into canonical link identities', () => {

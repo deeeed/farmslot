@@ -17,7 +17,6 @@ export const TOP_LEVEL_SECTIONS: ReadonlySet<ShellRoute> = new Set<ShellRoute>([
   'work-graphs',
   'prs',
   'decisions',
-  'runs',
   'drops',
   'intelligence',
   'analytics',
@@ -40,7 +39,7 @@ export function sectionForHash(hash: string): ShellRoute | null {
     normalized.startsWith('run/') ||
     normalized.startsWith('family/')
   ) {
-    return 'runs';
+    return 'terminal';
   }
   if (normalized.startsWith('slot/')) return 'fleet';
   if (normalized.startsWith('config/')) return 'config';

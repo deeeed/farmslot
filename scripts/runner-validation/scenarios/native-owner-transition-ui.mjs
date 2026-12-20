@@ -148,7 +148,11 @@ export async function runScenario({ explicit, outDir }) {
     assert.equal(switched.requests, 0);
     assert.equal(switched.draft, '');
     report.checks.push('Owner to owner clears the displayed real conversation');
-    for (const route of ['runs', 'slot/native-worker-proof', 'dev/native-owner-forbidden']) {
+    for (const route of [
+      'sessions?kind=run',
+      'slot/native-worker-proof',
+      'dev/native-owner-forbidden',
+    ]) {
       await evalPage(`location.hash=${JSON.stringify('#' + route)};return true;`);
       await new Promise((r) => setTimeout(r, 200));
       emptyFarm(await inspect());

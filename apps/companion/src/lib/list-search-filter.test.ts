@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { PendingDecision, RunListRow } from '@farmslot/protocol';
+import { type PendingDecision, type RunListRow, selectRunList } from '@farmslot/protocol';
 
 import { filterDecisionsByQuery, filterRunsByQuery } from './list-search-filter';
 
@@ -79,6 +79,24 @@ test('filterRunsByQuery returns all runs on blank query and matches key fields c
     ['run-beta'],
   );
   assert.deepEqual(filterRunsByQuery(runs, 'nonexistent'), []);
+
+  // A link's search finds here what it finds in Command Center.
+  const shared = [
+    makeRun({ id: 'linked', linkedTicketRefs: ['MM-77'] }),
+    makeRun({ id: 'closed', metrics: { ...runs[0]!.metrics, disposition: 'not_reproducible' } }),
+  ];
+  for (const [search, id] of [
+    ['mm-77', 'linked'],
+    ['not reproducible', 'closed'],
+  ] as const) {
+    const ids = selectRunList(shared, { scope: 'all', search }).map((run) => run.id);
+    assert.deepEqual(ids, [id], search);
+    assert.deepEqual(
+      filterRunsByQuery(shared, search).map((run) => run.id),
+      ids,
+      search,
+    );
+  }
 });
 
 test('filterDecisionsByQuery matches title, description, ticket/PR, slot, and run ID', () => {

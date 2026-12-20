@@ -918,8 +918,8 @@ process.stdout.write(JSON.stringify(body));
       assert.equal(admitted.qa?.profile.id, selected);
       assert.equal(admitted.qa?.profile.title, selected === 'pr' ? 'PR checks' : 'Daily changes');
       await json(path.join(evidence, `${project}-admitted.json`), admitted);
-      cdp('goto', `#runs?run=${admitted.id}`);
-      activeRoute = 'runs';
+      cdp('goto', `#sessions?kind=run&run=${admitted.id}`);
+      activeRoute = 'sessions';
       await waitUI(
         `return find('[data-testid="run-qa-profile"]')?.element.textContent.includes(${JSON.stringify(admitted.qa?.profile.title)}) && find('[data-testid="run-qa-profile"]')?.element.textContent.includes(${JSON.stringify(selected)});`,
       );

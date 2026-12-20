@@ -49,16 +49,16 @@ test('sidebar anchor navigation remembers section routes, merges current global 
   const scope = 'ws-test';
   const memory = new SectionRouteMemory({ storage: null, resolveScope: () => scope });
   const navigationLinks = new WeakMap<FakeAnchor, NavigationLinkState>();
-  const runsLink = new FakeAnchor('#runs', 'runs');
+  const sessionsLink = new FakeAnchor('#terminal', 'terminal');
   const fleetLink = new FakeAnchor('#fleet', 'fleet');
 
   let currentHash =
     '#fleet?group=project&q=box&projects=alpha&machines=m1&panels=sidebar&sidebarWidth=320';
   const currentHref = () => `${origin}/${currentHash}`;
 
-  // 1. Leave Fleet for Runs: records Fleet without global filters, carries global filters onto Runs.
+  // 1. Leave Fleet for Sessions: records Fleet without global filters, carries global filters onto Sessions.
   applyWorkspaceAnchorNavigation({
-    link: runsLink,
+    link: sessionsLink,
     event: makeClickEvent(),
     navigationLinks,
     currentHash,
@@ -68,13 +68,14 @@ test('sidebar anchor navigation remembers section routes, merges current global 
     memory,
   });
   assert.equal(
-    new URL(runsLink.getAttribute('href')!).hash,
-    '#runs?panels=sidebar&sidebarWidth=320&projects=alpha&machines=m1',
+    new URL(sessionsLink.getAttribute('href')!).hash,
+    '#terminal?panels=sidebar&sidebarWidth=320&projects=alpha&machines=m1',
   );
   assert.equal(memory.get('fleet', scope), '#fleet?group=project&q=box');
 
-  // 2. Simulate user filtering on Runs and changing global filter to projects=beta (clearing machines).
-  currentHash = '#runs?runsTab=all&q=deploy&projects=beta&panels=sidebar&sidebarWidth=320';
+  // 2. Simulate user filtering the run inventory and changing global filter to projects=beta (clearing machines).
+  currentHash =
+    '#sessions?kind=run&runsTab=all&q=deploy&projects=beta&panels=sidebar&sidebarWidth=320';
 
   // 3. Click Fleet in sidebar: restores Fleet's last-visited params merged with CURRENT global filters!
   applyWorkspaceAnchorNavigation({
@@ -91,7 +92,7 @@ test('sidebar anchor navigation remembers section routes, merges current global 
     new URL(fleetLink.getAttribute('href')!).hash,
     '#fleet?group=project&q=box&panels=sidebar&sidebarWidth=320&projects=beta',
   );
-  assert.equal(memory.get('runs', scope), '#runs?runsTab=all&q=deploy');
+  assert.equal(memory.get('terminal', scope), '#sessions?kind=run&runsTab=all&q=deploy');
 
   // 4. Now on Fleet with restored params; Cmd-click / middle-click Fleet does NOT clear Fleet memory.
   currentHash = '#fleet?group=project&q=box&panels=sidebar&sidebarWidth=320&projects=beta';

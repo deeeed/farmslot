@@ -98,7 +98,7 @@ test('desktop copy-current-link supports plan, drops, aliases, strips private pa
       `${origin}/cc/#runs?run=r1&token=secret&connect=cfg&sharedView=1`,
       origin,
     ),
-    'farmslot://view/#runs?run=r1',
+    'farmslot://view/#terminal?kind=run&run=r1',
   );
   assert.equal(
     resolveCopyCurrentViewLink(

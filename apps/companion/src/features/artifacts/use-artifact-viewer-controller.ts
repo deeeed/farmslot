@@ -38,6 +38,7 @@ import {
   resolveRecipeRunSelection,
 } from '../../lib/artifact-url';
 import {
+  ARTIFACT_FILTERS,
   type ArtifactWorkspaceFilter,
   buildArtifactWorkspaceCounts,
   filterArtifactWorkspace,
@@ -61,18 +62,8 @@ import { useRunDetailRun } from '../run-detail/use-run-detail-run';
 import { routeParamString } from '../workspace-shared/route-params';
 
 import { useAcceptanceEvidenceViewer } from './use-acceptance-evidence-viewer';
+import { useSharedOwner } from './use-shared-owner';
 
-const ARTIFACT_FILTERS: Array<{ id: ArtifactWorkspaceFilter; label: string }> = [
-  { id: 'all', label: 'All' },
-  { id: 'before', label: 'Before' },
-  { id: 'after', label: 'After' },
-  { id: 'review', label: 'Review files' },
-  { id: 'visual', label: 'Visual files' },
-  { id: 'docs', label: 'Doc files' },
-  { id: 'diffs', label: 'Diff files' },
-  { id: 'recipes', label: 'Recipe files' },
-  { id: 'supporting', label: 'Other' },
-];
 const ARTIFACT_STICKY_NAV_FALLBACK_THRESHOLD = 180;
 const ARTIFACT_STICKY_NAV_ACTIVATION_LEAD = 96;
 const ARTIFACT_STICKY_NAV_MAX_THRESHOLD = 32;
@@ -207,6 +198,13 @@ export function useArtifactViewerController() {
     recordedEvidence?.report?.artifactBundle?.bundleDigest,
   );
   const resolvedPinnedBundleDigest = pinnedBundleDigest ?? loadedReportBundleDigest;
+  const sharedOwner = useSharedOwner(
+    runId,
+    run?.slotId,
+    pinnedActive,
+    frozenDecisionId,
+    resolvedPinnedBundleDigest,
+  );
   const pinnedBundleMismatchError =
     pinnedBundleDigest &&
     loadedReportBundleDigest &&
@@ -237,6 +235,7 @@ export function useArtifactViewerController() {
       (hasExplicitPin && !resolvedPinnedBundleDigest),
     ),
     evidencePath: routeParamString(evidence).trim(),
+    sharedOwner,
     gatewayUrl,
     authHeaders: artifactAuthHeaders,
   });
@@ -538,28 +537,19 @@ export function useArtifactViewerController() {
   const visualViewerItems = useMemo(
     () =>
       evidenceMediaItems(manifest, artifactUrlFor, artifactAuthHeaders, evidenceModel, {
-        runId,
-        slotId: run?.slotId ?? undefined,
+        ...sharedOwner,
         recipeRunId:
           selectedRecipeRun?.groupKind === CURRENT_ARTIFACTS_RECIPE_RUN_PARAM
             ? undefined
             : selectedRecipeRun?.id,
       }),
-    [
-      artifactAuthHeaders,
-      artifactUrlFor,
-      evidenceModel,
-      manifest,
-      runId,
-      run?.slotId,
-      selectedRecipeRun,
-    ],
+    [artifactAuthHeaders, artifactUrlFor, evidenceModel, manifest, selectedRecipeRun, sharedOwner],
   );
   const viewerIndex = viewerUri ? visualViewerItems.findIndex((item) => item.uri === viewerUri) : 0;
 
   const openDocument = useCallback(
     (url: string, path: string, recipeRunId?: string) => {
-      const sharedArtifact = { runId, path, slotId: run?.slotId ?? undefined, recipeRunId };
+      const sharedArtifact = { ...sharedOwner, path, recipeRunId };
       documentAbortRef.current?.abort();
       const controller = new AbortController();
       documentAbortRef.current = controller;
@@ -584,7 +574,7 @@ export function useArtifactViewerController() {
           setError(`Failed to load ${path}: ${err.message}`);
         });
     },
-    [artifactAuthHeaders, run?.slotId, runId, scopeKey],
+    [artifactAuthHeaders, runId, scopeKey, sharedOwner],
   );
   const openReviewDocument = useCallback(
     (entry: ArtifactManifestEntry) => {

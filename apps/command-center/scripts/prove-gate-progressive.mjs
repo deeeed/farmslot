@@ -594,7 +594,7 @@ try {
   );
   if (releaseNotes.open) await cdp('click', route, 'whats-new-modal >>> button.primary');
   if (codeProof) {
-    route = `runs?run=${run.id}`;
+    route = `sessions?kind=run&run=${run.id}`;
     const { proveCodeReviewGate } = await import('./gate-code-review-proof.mjs');
     await proveCodeReviewGate({
       cdp,
@@ -934,12 +934,12 @@ try {
       route,
       `window.__gateProofMeasurement={}; let begin;window.addEventListener('hashchange',()=>{begin=performance.now()},{once:true,capture:true});const end=performance.now()+30000;const sample=()=>{const all=[];const walk=r=>{for(const e of r.querySelectorAll('*')){if(e.localName==='ready-workspace')all.push(e);if(e.shadowRoot)walk(e.shadowRoot)}};walk(document);const gate=all.find(e=>e.runId===${JSON.stringify(run.id)});if(begin&&gate?.querySelector('[data-testid=acceptance-counts]')&&gate.querySelectorAll('.gate-actions button').length){window.__gateProofMeasurement={paintMs:performance.now()-begin};return}if(performance.now()<end)requestAnimationFrame(sample)};requestAnimationFrame(sample);return {observationInstalled:true};`,
     );
-    route = `runs?run=${run.id}&tab=evidence`;
+    route = `sessions?kind=run&run=${run.id}&tab=evidence`;
     started = Date.now();
     await cdp('goto', origin + '/#' + route);
     // Tab clicks update the same run's URL. Keep the owned run identity as the
     // CDP match, rather than the tab parameter it had when first opened.
-    route = `runs?run=${run.id}`;
+    route = `sessions?kind=run&run=${run.id}`;
     const observe = `const all=[];const walk=r=>{for(const e of r.querySelectorAll('*')){all.push(e);if(e.shadowRoot)walk(e.shadowRoot)}};walk(document);const gate=all.find(e=>e.localName==='ready-workspace');return {gate:!!gate,text:gate?.innerText??'',buttonCount:gate?.querySelectorAll('.gate-actions button').length??0,measurement:window.__gateProofMeasurement,disabled:gate?Array.from(gate.querySelectorAll('.gate-actions button')).every(e=>e.disabled):null,recoveryStatus:!!gate?.querySelector('.rdy-recovery-status')};`;
     const read = async () => JSON.parse(await cdp('eval', route, observe));
     let observed;

@@ -8,7 +8,7 @@ import type {
 } from '@farmslot/protocol';
 
 import {
-  buildTransportFilterOptions,
+  buildFacetOptions,
   buildWorkerFilterOptions,
   countWorkerPanes,
   filterNodesByWorkerPane,
@@ -19,6 +19,7 @@ import {
   normalizeBadgeTone,
   sessionItemKeyExtractor,
   sessionItemType,
+  showsKindFilter,
   type TmuxWorkerItem,
   watchEntryMatchesFilter,
   workerMatchesFilter,
@@ -203,21 +204,20 @@ test('formatWorkerRowTitle, formatSiblingExpandLabel, and normalizeBadgeTone for
 
 test('filter option builders and list key/type helpers match Sessions contract', () => {
   assert.deepEqual(
-    buildTransportFilterOptions('all', { all: 5, native: 2, tmux: 3 }).map((opt) => ({
-      label: opt.label,
-      icon: opt.icon,
-      testID: opt.testID,
-    })),
+    buildFacetOptions({ tmux: 3, 'needs-you': 0 }).map(({ label, testID }) => [label, testID]),
     [
-      { label: 'All 5', icon: undefined, testID: 'sessions-filter-all' },
-      { label: 'Chat 2', icon: 'chatbubble-outline', testID: 'sessions-filter-native' },
-      { label: 'Tmux 3', icon: undefined, testID: 'sessions-filter-tmux' },
+      ['All', 'sessions-filter-all'],
+      ['Needs you 0', 'sessions-filter-needs-you'],
+      ['Runs', 'sessions-filter-runs'],
+      ['Chats', 'sessions-filter-chats'],
+      ['Tmux 3', 'sessions-filter-tmux'],
+      ['Holding device', 'sessions-filter-holding-device'],
     ],
   );
-  assert.deepEqual(
-    buildTransportFilterOptions('tmux', { all: 5, native: 2, tmux: 3 }).map((opt) => opt.label),
-    ['All', 'Chat', 'Tmux 3'],
-  );
+  assert.equal(showsKindFilter('all', 'all'), false);
+  assert.equal(showsKindFilter('needs-you', 'all'), true);
+  // A link can name a kind under any facet, so it stays visible and can be cleared.
+  assert.equal(showsKindFilter('chats', 'native'), true);
   assert.deepEqual(
     buildWorkerFilterOptions({ adhoc: 2, farmslot: 1, all: 3 }).map((opt) => opt.label),
     ['Non-Farmslot 2', 'Farmslot 1', 'All tmux 3'],
@@ -237,5 +237,11 @@ test('filter option builders and list key/type helpers match Sessions contract',
   assert.equal(sessionItemType(workerItem), 'worker');
   assert.equal(sessionItemKeyExtractor(workerItem, 4), 'worker:macwork:%1:4');
   assert.equal(sessionItemKeyExtractor({ type: 'watch-header', count: 2 }, 0), 'watch-header');
-  assert.equal(sessionItemKeyExtractor({ type: 'native-header', count: 1 }, 0), 'native-header');
+  assert.equal(
+    sessionItemKeyExtractor(
+      { type: 'session-group', key: 'repo:a', label: 'a', count: 1, attentionCount: 0 },
+      2,
+    ),
+    'group:repo:a',
+  );
 });

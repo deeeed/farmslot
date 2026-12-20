@@ -495,7 +495,7 @@ export class PRCard extends LitElement {
             ? html`
                 <a
                   class="action-btn"
-                  href="#runs?family=${encodeURIComponent(pr.familyId)}"
+                  href="#sessions?kind=run&family=${encodeURIComponent(pr.familyId)}"
                   @click=${(e: Event) => e.stopPropagation()}
                   >View Family</a
                 >

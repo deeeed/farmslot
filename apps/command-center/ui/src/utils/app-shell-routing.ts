@@ -1,6 +1,8 @@
 import type { FeatureFlagsMap } from '@farmslot/protocol';
 import {
   hasLegacyPlanBacklogParams,
+  isRunInventoryView,
+  nameWorkbenchFacet,
   PLAN_ALIAS_ROUTE_TABS,
 } from '@farmslot/protocol/surfaces/view-links';
 
@@ -17,6 +19,7 @@ import {
   readStoredGatewayConnectionHints,
   storeOnboardingGatewayUrl,
 } from './app-shell-storage.js';
+import { runInventoryHash } from './run-inventory-hash.js';
 import { buildHash, hashParams, navigateHash } from './url-state.js';
 
 interface ImportMetaWithEnv extends ImportMeta {
@@ -34,7 +37,6 @@ export const VALID_SHELL_ROUTES: ReadonlySet<ShellRoute> = new Set<ShellRoute>([
   'plan',
   'prs',
   'decisions',
-  'runs',
   'drops',
   'evals',
   'finetune',
@@ -163,6 +165,7 @@ function parsePrefixedShellRoute(
       slotParam: rest.endsWith('/workspace') ? rest.slice(0, -'/workspace'.length) : rest,
     };
   }
+  if (hash === 'terminal' && isRunInventoryView(selection)) return { route: 'runs', slotParam: '' };
   if (hash.startsWith('terminal/')) return { route: 'terminal', slotParam: hash.slice(9) };
   if (hash.startsWith('config/')) return { route: 'config', configParam: hash.slice(7) };
   if (hash === 'violations') return { route: 'intelligence', replaceHash: '#intelligence' };
@@ -236,9 +239,25 @@ function resolveDirectFarmRoute(
   };
 }
 
+/** The hash an alias is rewritten to, so one view has one address; nothing for any other route. */
+function shellAliasTarget(
+  rawPath: string,
+  hash: string,
+  selection: URLSearchParams,
+): string | undefined {
+  if (hash === 'terminal') {
+    const inventory = isRunInventoryView(selection);
+    if (inventory && rawPath !== 'sessions') return runInventoryHash(selection);
+    const named = nameWorkbenchFacet(selection);
+    if (named !== selection) return buildHash(rawPath, named);
+  }
+  return isCanonicalizedShellAlias(rawPath) ? buildHash(hash, selection) : undefined;
+}
+
 export function resolveShellHashState(input: ResolveShellHashInput): ParsedShellHashResult {
   const { currentHash, access, connection, featureFlags } = input;
-  const selection = hashParams(currentHash);
+  const runsAlias = currentHash.replace('#', '').split('?')[0] === 'runs';
+  const selection = hashParams(runsAlias ? runInventoryHash(hashParams(currentHash)) : currentHash);
   const base: ParsedShellHashResult = {
     decisionGateParam: selection.get('gate') ?? '',
     nativeSessionParam: selection.get('sessionId') ?? '',
@@ -259,12 +278,11 @@ export function resolveShellHashState(input: ResolveShellHashInput): ParsedShell
   const hash = normalizeShellHashPath(rawPath);
   // Shell-only aliases are rewritten to their canonical route so Copy link and Desktop/Companion
   // deep links only ever carry routes from the shared view-link contract.
-  const aliasReplaceHash = isCanonicalizedShellAlias(rawPath)
-    ? buildHash(hash, selection)
-    : undefined;
+  const aliasReplaceHash = shellAliasTarget(rawPath, hash, selection);
   const devCaptureMode = isDevCaptureHash(raw);
   const terminalFields: Partial<ParsedShellHashResult> = {
-    terminalRunParam: hash === 'terminal' ? (selection.get('run') ?? '') : '',
+    terminalRunParam:
+      hash === 'terminal' && !isRunInventoryView(selection) ? (selection.get('run') ?? '') : '',
     terminalLaunchParam:
       hash === 'terminal' && selection.get('view') === 'new' ? selection.toString() : '',
     devCaptureMode,

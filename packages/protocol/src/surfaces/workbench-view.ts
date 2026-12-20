@@ -1,13 +1,39 @@
-// ADR-080 Part A: Pure tree/grouping and inspector-tab model for the `#sessions` workbench.
+// ADR-080 Part A: Pure tree/grouping and inspector-tab model for the `#sessions` workbench, shared
+// by Command Center and Companion.
 import {
   SESSION_GROUP_LABELS,
   type SessionGroupMode,
-  type WorkbenchInspectorPane,
-  type WorkbenchLeaseSummary,
-  type WorkbenchRecord,
-  type WorkbenchRowArchetype,
-  type WorkbenchRowKey,
-} from '@farmslot/protocol';
+} from '../client-cache/session-control-plane-view.js';
+import type {
+  WorkbenchFacet,
+  WorkbenchInspectorPane,
+  WorkbenchKindFilter,
+  WorkbenchLeaseSummary,
+  WorkbenchRecord,
+  WorkbenchRowArchetype,
+  WorkbenchRowKey,
+} from '../contracts/workbench.js';
+
+export interface WorkbenchFilterChoice {
+  facet: WorkbenchFacet;
+  kind: WorkbenchKindFilter;
+}
+
+/** `kind=run` without a facet is the run inventory's address, so All drops it. */
+export function chooseWorkbenchFacet(
+  facet: WorkbenchFacet,
+  kind: WorkbenchKindFilter,
+): WorkbenchFilterChoice {
+  return { facet, kind: facet === 'all' && kind === 'run' ? 'all' : kind };
+}
+
+/** For the same reason, choosing the run kind under All selects the equal Runs facet. */
+export function chooseWorkbenchKind(
+  facet: WorkbenchFacet,
+  kind: WorkbenchKindFilter,
+): WorkbenchFilterChoice {
+  return facet === 'all' && kind === 'run' ? { facet: 'runs', kind: 'all' } : { facet, kind };
+}
 
 export interface WorkbenchTreeNode {
   record: WorkbenchRecord;

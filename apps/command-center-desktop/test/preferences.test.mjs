@@ -27,14 +27,14 @@ test('preferences survive app replacement without storing credentials in routes'
   assert.equal(savedRoute('#fleet?token=private'), '#fleet');
   assert.equal(savedRoute('https://example.com'), '#fleet');
   assert.equal(savedRoute('#family/f1?tokens=run&run=r1'), '#family/f1?tokens=run&run=r1');
-  assert.equal(savedRoute('#runs?run=r1&step=monitor'), '#runs?run=r1&step=monitor');
+  assert.equal(savedRoute('#runs?run=r1&step=monitor'), '#terminal?kind=run&run=r1&step=monitor');
   assert.equal(savedRoute('#runs?password=private'), '#fleet');
   assert.equal(savedRoute('#doctor?connect=cfg'), '#fleet');
   assert.equal(savedRoute('#plan?tab=graph'), '#plan?tab=graph');
   assert.equal(savedRoute('#drops?drop=drop-1'), '#drops?drop=drop-1');
   assert.equal(savedRoute('#sessions/slot-1'), '#terminal/slot-1');
   assert.equal(savedRoute('#future-view?futureParam=1'), '#future-view?futureParam=1');
-  assert.equal(savedRoute('#runs?run=r1&sharedView=1&draft=unsent'), '#runs?run=r1');
+  assert.equal(savedRoute('#runs?run=r1&sharedView=1&draft=unsent'), '#terminal?kind=run&run=r1');
 });
 
 test('a removed display restores the entire window to the remaining display', () => {

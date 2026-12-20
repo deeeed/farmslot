@@ -45,12 +45,25 @@ export const RunsScopeBar = React.memo(function RunsScopeBar({
           <SegmentedControl
             size="sm"
             options={RUNS_SCOPE_OPTIONS}
-            value={runsTab}
+            value={runsTab === 'history' ? 'all' : runsTab}
             onChange={onChangeScope}
             style={styles.scopeSegment}
           />
         </View>
       </View>
+      {runsTab === 'history' ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Show every run, not only finished ones"
+          style={[styles.scopeToggle, styles.scopeToggleActive, styles.finishedOnly]}
+          testID="companion-runs-finished-only"
+          onPress={() => onChangeScope('all')}
+        >
+          <Text style={[styles.scopeToggleText, styles.scopeToggleTextActive]}>
+            Finished only ×
+          </Text>
+        </Pressable>
+      ) : null}
       <InlineSearchInput
         testID="companion-runs-search"
         value={searchQuery}

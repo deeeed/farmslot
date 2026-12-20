@@ -20,15 +20,14 @@ import {
   runSlotQueueWait,
   selectRunList,
   slotQueueWaitLabel,
+  sortRunListView,
   TERMINAL_RUN_STATUSES,
 } from '@farmslot/protocol';
 import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
 
 import type { GlobalFilters } from '../../state.js';
 import { colors } from '../../styles/theme-tokens.js';
-import { compareInventoryValues, sortInventoryRows } from '../shared/work-inventory-table-model.js';
 
-import { type RunInventorySortKey, runInventorySortValue } from './run-list-inventory.js';
 import type { RunLaneFilter, SortOption, StatusFilter, TabFilter } from './run-list-state.js';
 import { familyLearningTimeAgo } from './run-time-ago.js';
 import { formatElapsed } from './run-utils.js';
@@ -313,15 +312,16 @@ export function partitionFilteredRunList(input: FilterRunListInput): FilteredRun
         ? withLive(input.tagRuns)
         : input.runs
       : input.runs;
-  let result: readonly RunListRow[] = selectRunList(source, runListQuery(input));
+  const query = runListQuery(input);
+  let result: readonly RunListRow[] = selectRunList(source, query);
   if (input.familyFilter) {
     result = result.filter((run) => run.familyId === input.familyFilter);
   }
   // Every lane sorts together: a recent eval lists above an older product run.
-  const sorted = sortRunList(result, input.sortBy);
+  const sorted = sortRunListView(result, input.sortBy);
   if (
     shouldBypassSupersededPrepareCollapse({
-      status: input.statusFilter,
+      status: query.status,
       manageMode: input.manageMode,
       search: input.searchQuery,
     })
@@ -431,69 +431,4 @@ export function hasRunListFilters(
     input.familyFilter ||
     input.searchQuery.trim(),
   );
-}
-
-function sortRunList(result: readonly RunListRow[], sortBy: SortOption): readonly RunListRow[] {
-  switch (sortBy) {
-    case 'oldest':
-      return [...result].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-    case 'duration':
-      return [...result].sort((a, b) => (b.metrics.durationMs ?? 0) - (a.metrics.durationMs ?? 0));
-    case 'project':
-    case 'project-desc':
-    case 'flow':
-    case 'flow-desc':
-    case 'status':
-    case 'status-desc': {
-      // Preserve main's recency-aware secondary order (newest first on ties).
-      const inventoryKey = inventoryKeyForSortOption(sortBy);
-      const multiplier = sortBy.endsWith('-desc') ? -1 : 1;
-      return [...result].sort((a, b) => {
-        const primary = compareInventoryValues(
-          runInventorySortValue(a, inventoryKey),
-          runInventorySortValue(b, inventoryKey),
-        );
-        if (primary !== 0) return primary * multiplier;
-        return b.createdAt.localeCompare(a.createdAt);
-      });
-    }
-    case 'ref':
-    case 'ref-desc':
-    case 'slot':
-    case 'slot-desc':
-    case 'runner':
-    case 'runner-desc':
-    case 'updated':
-    case 'updated-desc': {
-      const inventoryKey = inventoryKeyForSortOption(sortBy);
-      const direction = sortBy.endsWith('-desc') ? 'desc' : 'asc';
-      return sortInventoryRows(
-        result,
-        (run) => runInventorySortValue(run, inventoryKey),
-        direction,
-        (run) => run.id,
-      );
-    }
-    case 'grade': {
-      const order: Record<string, number> = { good: 3, ok: 2, bad: 1 };
-      return [...result].sort(
-        (a, b) =>
-          (order[b.humanGrade?.recipe_semantic ?? ''] ?? 0) -
-          (order[a.humanGrade?.recipe_semantic ?? ''] ?? 0),
-      );
-    }
-    default:
-      return result;
-  }
-}
-
-function inventoryKeyForSortOption(sortBy: SortOption): RunInventorySortKey {
-  if (sortBy === 'status' || sortBy === 'status-desc') return 'status';
-  if (sortBy === 'flow' || sortBy === 'flow-desc') return 'flow';
-  if (sortBy === 'project' || sortBy === 'project-desc') return 'project';
-  if (sortBy === 'ref' || sortBy === 'ref-desc') return 'ref';
-  if (sortBy === 'slot' || sortBy === 'slot-desc') return 'slot';
-  if (sortBy === 'runner' || sortBy === 'runner-desc') return 'runner';
-  if (sortBy === 'updated' || sortBy === 'updated-desc') return 'updated';
-  return 'updated';
 }

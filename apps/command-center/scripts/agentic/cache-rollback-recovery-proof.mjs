@@ -243,7 +243,7 @@ try {
     { databaseName: proofDatabase, partialOutage, laterPageOutage },
   );
   await page.bringToFront();
-  await page.goto(`${origin}/#runs?tab=all`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${origin}/#sessions?kind=run&tab=all`, { waitUntil: 'domcontentloaded' });
   const failed = await until(async () => {
     const r = await receipt();
     return r.fault?.failures.length && r;

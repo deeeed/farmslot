@@ -508,7 +508,7 @@ export class CopilotOpsDock extends LitElement {
                   <div class="dock-section-title">Active runs (${dock.totalActiveRuns})</div>
                   ${dock.activeRuns.map((item) => this.renderRunRow(item))}
                   ${dock.overflowRunCount > 0
-                    ? html`<a class="dock-overflow" href="#runs">
+                    ? html`<a class="dock-overflow" href="#sessions?kind=run">
                         +${dock.overflowRunCount} more active
                         ${dock.overflowRunCount === 1 ? 'run' : 'runs'} in Runs →
                       </a>`

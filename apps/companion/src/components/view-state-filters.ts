@@ -1,4 +1,5 @@
 import {
+  RUN_LIST_VIEW_SORTS,
   viewChoiceField,
   viewListField,
   type ViewStateContext,
@@ -10,7 +11,7 @@ import {
   FLOW_FILTERS,
   LANE_FILTERS,
   type RunFilters,
-  SORT_OPTIONS,
+  STATUS_FILTERS,
   useRunFilterStore,
 } from '../store/run-filters';
 
@@ -19,9 +20,11 @@ const fields = {
   machines: viewListField('machines', [], 'csv'),
   flow: viewChoiceField<RunFilters['flow']>('flow', '', [...FLOW_FILTERS]),
   lane: viewChoiceField<RunFilters['lane']>('lane', '', [...LANE_FILTERS]),
-  sort: viewChoiceField<RunFilters['sort']>('sort', 'newest', [...SORT_OPTIONS]),
+  sort: viewChoiceField<RunFilters['sort']>('sort', 'newest', [...RUN_LIST_VIEW_SORTS]),
   search: viewTextField('q'),
   tag: viewTextField('tag'),
+  status: viewChoiceField<RunFilters['status']>('status', '', [...STATUS_FILTERS]),
+  family: viewTextField('family'),
 };
 
 export type GlobalFilterSyncMode = 'auto' | 'inbound' | 'focus';
@@ -65,6 +68,8 @@ function readRunFilters(view: ViewStateContext): RunFilters {
     sort: view.get(fields.sort),
     search: view.get(fields.search),
     tag: view.get(fields.tag),
+    status: view.get(fields.status),
+    family: view.get(fields.family),
   };
 }
 
@@ -127,6 +132,8 @@ export function bindViewStateFilters(
         values.set(fields.sort, run.sort);
         values.set(fields.search, run.search);
         values.set(fields.tag, run.tag);
+        values.set(fields.status, run.status);
+        values.set(fields.family, run.family);
       }, 'replace');
     } finally {
       persisting = false;

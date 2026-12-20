@@ -15,17 +15,20 @@ import {
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
 import { ScrollJumpControls } from '../../components/ScrollJumpControls';
 import { useShownMarker } from '../../hooks/useShownMarker';
-import type { SessionListItem } from '../../lib/sessions-screen';
+import type { SessionListItem } from '../../lib/workbench-sessions';
 import { isNativeInWatchlist } from '../../store/watchlist-model';
 
 import { CopilotPinnedCard } from './components/CopilotPinnedCard';
-import { NativeGroupHeader, NativeSessionCard } from './components/NativeSessionCard';
 import { OrchestratorWatchCard } from './components/OrchestratorWatchCard';
 import { WatchEntryCard } from './components/WatchEntryCard';
+import { WorkbenchInspectorCard } from './components/WorkbenchInspectorCard';
+import { WorkbenchRowCard } from './components/WorkbenchRowCard';
 import { WorkerRowCard } from './components/WorkerRowCard';
 import {
-  NativeSectionHeader,
   NodeHeaderRow,
+  SessionGroupHeader,
+  SessionsMoreRow,
+  SessionsSectionHeader,
   WatchlistSectionHeader,
   WindowHeaderRow,
 } from './components/WorkersListHeaders';
@@ -63,115 +66,192 @@ const WorkersListHeader = React.memo(function WorkersListHeader({
   );
 });
 
+type RowProps = Pick<
+  WorkersController,
+  | 'inspectRow'
+  | 'inspector'
+  | 'loadMore'
+  | 'loadingMore'
+  | 'moreError'
+  | 'openCopilot'
+  | 'openNativeSessions'
+  | 'openRecord'
+  | 'openWatchlistHref'
+  | 'openWorker'
+  | 'openWorkerRef'
+  | 'orchestratorWatchlistItems'
+  | 'remaining'
+  | 'removeWatchedEntry'
+  | 'removeWatchedOrchestratorItem'
+  | 'showClosed'
+  | 'toggleSession'
+  | 'toggleShowClosed'
+  | 'toggleWatchedChat'
+  | 'toggleWatchedWorker'
+  | 'watchItems'
+>;
+
+function renderRow(item: SessionListItem, list: RowProps) {
+  switch (item.type) {
+    case 'copilot-pinned':
+      return <CopilotPinnedCard card={item.card} onPress={list.openCopilot} />;
+    case 'inspector':
+      return <WorkbenchInspectorCard inspector={list.inspector} onOpen={list.openRecord} />;
+    case 'sessions-header':
+      return (
+        <SessionsSectionHeader
+          hint={item.hint}
+          waitingCount={item.waitingCount}
+          showClosed={list.showClosed}
+          onToggleShowClosed={list.toggleShowClosed}
+          onNewChat={list.openNativeSessions}
+        />
+      );
+    case 'session-group':
+      return (
+        <SessionGroupHeader
+          groupKey={item.key}
+          label={item.label}
+          count={item.count}
+          attentionCount={item.attentionCount}
+        />
+      );
+    case 'session': {
+      const { ref } = item.record;
+      return (
+        <WorkbenchRowCard
+          record={item.record}
+          depth={item.depth}
+          watched={
+            ref.entity === 'native' &&
+            isNativeInWatchlist(list.orchestratorWatchlistItems, ref.executionNodeId, ref.sessionId)
+          }
+          onOpen={list.openRecord}
+          onInspect={list.inspectRow}
+          onToggleWatch={list.toggleWatchedChat}
+        />
+      );
+    }
+    case 'sessions-more':
+      return (
+        <SessionsMoreRow
+          remaining={list.remaining}
+          loading={list.loadingMore}
+          error={list.moreError}
+          onLoadMore={list.loadMore}
+        />
+      );
+    case 'watch-header':
+      return <WatchlistSectionHeader count={item.count} />;
+    case 'orchestrator-watch':
+      return (
+        <OrchestratorWatchCard
+          entry={item.entry}
+          onOpenHref={list.openWatchlistHref}
+          onRemove={list.removeWatchedOrchestratorItem}
+        />
+      );
+    case 'watch-entry':
+      return (
+        <WatchEntryCard
+          entry={item.entry}
+          onOpen={list.openWorkerRef}
+          onRemove={list.removeWatchedEntry}
+        />
+      );
+    case 'header':
+      return <NodeHeaderRow node={item.node} />;
+    case 'window':
+      return (
+        <WindowHeaderRow
+          window={item.window}
+          windowName={item.windowName}
+          paneCount={item.paneCount}
+        />
+      );
+    case 'worker':
+      return (
+        <WorkerRowCard
+          item={item}
+          watched={isTmuxWorkerWatched(list.watchItems, item.worker.ref)}
+          onOpen={list.openWorker}
+          onToggleWatch={list.toggleWatchedWorker}
+          onToggleSession={list.toggleSession}
+        />
+      );
+  }
+}
+
 function useWorkersRowRenderer(controller: WorkersController) {
   const {
-    closedNativeCount,
+    inspectRow,
+    inspector,
+    loadMore,
+    loadingMore,
+    moreError,
     openCopilot,
-    openNativeSession,
     openNativeSessions,
+    openRecord,
     openWatchlistHref,
     openWorker,
     openWorkerRef,
     orchestratorWatchlistItems,
+    remaining,
     removeWatchedEntry,
     removeWatchedOrchestratorItem,
-    showClosedNative,
+    showClosed,
     toggleSession,
-    toggleShowClosedNative,
-    toggleWatchedNativeSession,
+    toggleShowClosed,
+    toggleWatchedChat,
     toggleWatchedWorker,
     watchItems,
   } = controller;
-
+  // A row gets a new renderer only when something a row shows or does has changed.
   return useCallback(
-    ({ item }: ListRenderItemInfo<SessionListItem>) => {
-      switch (item.type) {
-        case 'copilot-pinned':
-          return <CopilotPinnedCard card={item.card} onPress={openCopilot} />;
-        case 'native-header':
-          return (
-            <NativeSectionHeader
-              count={item.count}
-              waitingCount={item.waitingCount ?? 0}
-              closedNativeCount={closedNativeCount}
-              showClosedNative={showClosedNative}
-              onToggleShowClosed={toggleShowClosedNative}
-              onNewNativeSession={openNativeSessions}
-            />
-          );
-        case 'native-group':
-          return <NativeGroupHeader label={item.label} rollup={item.rollup} groupKey={item.key} />;
-        case 'native-session':
-          return (
-            <NativeSessionCard
-              session={item.session}
-              cue={item.cue}
-              depth={item.depth ?? 0}
-              lanes={item.lanes}
-              watched={isNativeInWatchlist(
-                orchestratorWatchlistItems,
-                item.session.executionNodeId,
-                item.session.id,
-              )}
-              onPress={openNativeSession}
-              onToggleWatch={toggleWatchedNativeSession}
-            />
-          );
-        case 'watch-header':
-          return <WatchlistSectionHeader count={item.count} />;
-        case 'orchestrator-watch':
-          return (
-            <OrchestratorWatchCard
-              entry={item.entry}
-              onOpenHref={openWatchlistHref}
-              onRemove={removeWatchedOrchestratorItem}
-            />
-          );
-        case 'watch-entry':
-          return (
-            <WatchEntryCard
-              entry={item.entry}
-              onOpen={openWorkerRef}
-              onRemove={removeWatchedEntry}
-            />
-          );
-        case 'header':
-          return <NodeHeaderRow node={item.node} />;
-        case 'window':
-          return (
-            <WindowHeaderRow
-              window={item.window}
-              windowName={item.windowName}
-              paneCount={item.paneCount}
-            />
-          );
-        case 'worker':
-          return (
-            <WorkerRowCard
-              item={item}
-              watched={isTmuxWorkerWatched(watchItems, item.worker.ref)}
-              onOpen={openWorker}
-              onToggleWatch={toggleWatchedWorker}
-              onToggleSession={toggleSession}
-            />
-          );
-      }
-    },
+    ({ item }: ListRenderItemInfo<SessionListItem>) =>
+      renderRow(item, {
+        inspectRow,
+        inspector,
+        loadMore,
+        loadingMore,
+        moreError,
+        openCopilot,
+        openNativeSessions,
+        openRecord,
+        openWatchlistHref,
+        openWorker,
+        openWorkerRef,
+        orchestratorWatchlistItems,
+        remaining,
+        removeWatchedEntry,
+        removeWatchedOrchestratorItem,
+        showClosed,
+        toggleSession,
+        toggleShowClosed,
+        toggleWatchedChat,
+        toggleWatchedWorker,
+        watchItems,
+      }),
     [
-      closedNativeCount,
+      inspectRow,
+      inspector,
+      loadMore,
+      loadingMore,
+      moreError,
       openCopilot,
-      openNativeSession,
       openNativeSessions,
+      openRecord,
       openWatchlistHref,
       openWorker,
       openWorkerRef,
       orchestratorWatchlistItems,
+      remaining,
       removeWatchedEntry,
       removeWatchedOrchestratorItem,
-      showClosedNative,
+      showClosed,
       toggleSession,
-      toggleShowClosedNative,
-      toggleWatchedNativeSession,
+      toggleShowClosed,
+      toggleWatchedChat,
       toggleWatchedWorker,
       watchItems,
     ],
@@ -241,14 +321,17 @@ export function WorkersScreen() {
           style={styles.subBarPadding}
         >
           <WorkersSubBar
-            transportFilter={controller.transportFilter}
-            transportOptions={controller.transportOptions}
+            facet={controller.facet}
+            facetOptions={controller.facetOptions}
+            kind={controller.kind}
+            showsPanes={controller.showsPanes}
             workerFilter={controller.workerFilter}
             workerFilterOptions={controller.workerFilterOptions}
             sessionGroup={controller.sessionGroup}
             sessionQuery={controller.sessionQuery}
             searchError={controller.searchError}
-            onChangeTransportFilter={controller.setTransportFilter}
+            onChangeFacet={controller.setFacet}
+            onChangeKind={controller.setKind}
             onChangeWorkerFilter={controller.setWorkerFilter}
             onChangeSessionGroup={controller.setSessionGroup}
             onChangeSessionQuery={controller.setSessionQuery}

@@ -9,6 +9,7 @@ import {
   isNativeInWatchlist,
   isRunInWatchlist,
   nativeWatchlistId,
+  redactWatchedRun,
   removeWatchlistItem,
   resolveWatchlistItems,
   runWatchlistId,
@@ -198,4 +199,24 @@ test('resolveWatchlistItems routes active slot-bound runs to chat or terminal, c
   assert.equal(closedNative.live, false);
   assert.equal(closedNative.pulsing, false);
   assert.equal(closedNative.statusLabel, 'closed');
+});
+
+test('a watched run Sessions may not describe never shows what the pin saved', () => {
+  const [entry] = resolveWatchlistItems(
+    toggleRunWatchItem([], {
+      runId: '8a5091a6-38a0',
+      slotId: 'slot-9',
+      title: 'SECRET-TICKET',
+      project: 'secret-project',
+    }),
+    {},
+  );
+  assert.ok(entry);
+  for (const owner of ['foreign', 'unknown'] as const) {
+    const { item, ...shown } = redactWatchedRun(entry, owner);
+    assert.equal(item, entry.item);
+    const { title, subtitle, statusLabel } = shown;
+    assert.doesNotMatch([title, subtitle, statusLabel].join(' '), /secret|slot-9/i, owner);
+    assert.equal(Boolean(shown.private), owner === 'foreign');
+  }
 });

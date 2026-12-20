@@ -14,7 +14,7 @@ import type {
   TmuxWorkerSummary,
   TmuxWorkerWatchItem,
 } from '@farmslot/protocol';
-import { DEFAULT_SESSION_GROUP, Methods } from '@farmslot/protocol';
+import { DEFAULT_SESSION_GROUP, Methods, WORKBENCH_FACET_FIELD } from '@farmslot/protocol';
 import { resourceQuery, type ResourceQueryState } from '@farmslot/protocol/client-cache';
 
 import './terminal-view.js';
@@ -23,7 +23,7 @@ import '../shared/workspace-pin.js';
 import '../shared/hydrating-placeholder.js';
 
 import { gateway } from '../../gateway-client.js';
-import { subscribeResourceCache } from '../../resource-cache.js';
+import { getResourceIsGlobalAdmin, subscribeResourceCache } from '../../resource-cache.js';
 import { type AppState, getState, isHydrating, subscribe } from '../../state.js';
 import {
   readSessionsWorkbenchEnabled,
@@ -124,14 +124,13 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
   private _unsubState?: () => void;
   private _unsubResourceCache?: () => void;
   private readonly _onHashChange = () => {
+    this._syncWorkbenchSetting();
     this.requestUpdate();
   };
   private readonly _onWindowKeyDown = (event: KeyboardEvent) => {
     if (!this._showWorkbench()) handleSplitViewKeyDown(this, event);
   };
-  private readonly _onWorkbenchPrefChanged = () => {
-    this._syncWorkbenchSetting();
-  };
+  private readonly _onWorkbenchPrefChanged = () => this._syncWorkbenchSetting();
 
   private _hasTargetedTerminalLink(): boolean {
     if (this.initialRun || this.initialSlot) return true;
@@ -150,7 +149,10 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
   }
 
   private _syncWorkbenchSetting(): void {
-    const enabled = readSessionsWorkbenchEnabled();
+    // A workbench address opens it without touching the setting. Its reads are admin-only, so
+    // anyone else keeps the terminals and their link to the run list, whatever the setting says.
+    const linked = hashParams().has(WORKBENCH_FACET_FIELD.key);
+    const enabled = getResourceIsGlobalAdmin() && (linked || readSessionsWorkbenchEnabled());
     this._workbenchEnabled = enabled;
     if (enabled && !this._workbenchLoaded) {
       void import('../sessions/sessions-workbench.js').then(() => {
@@ -261,6 +263,7 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
     );
     syncNativeAndCopilotQueries(this);
     this._unsubResourceCache = subscribeResourceCache(() => {
+      this._syncWorkbenchSetting();
       syncNativeAndCopilotQueries(this);
       this.requestUpdate();
     });

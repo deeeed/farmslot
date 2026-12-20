@@ -3,10 +3,14 @@ import { html, nothing } from 'lit';
 import { repeat } from 'lit/directives/repeat.js';
 
 import {
+  buildWorkbenchGroups,
+  flattenWorkbenchTree,
   type RuntimeCapabilityClaimEntry,
   SESSION_GROUP_LABELS,
   SESSION_GROUP_MODES,
   type SessionGroupMode,
+  WORKBENCH_ARCHETYPE_LABELS,
+  WORKBENCH_FACET_LABELS,
   WORKBENCH_FACETS,
   WORKBENCH_KIND_FILTERS,
   type WorkbenchFacet,
@@ -14,16 +18,10 @@ import {
   type WorkbenchKindFilter,
   type WorkbenchRecord,
   type WorkbenchRowKey,
+  type WorkbenchTreeNode,
 } from '@farmslot/protocol';
 
 import { renderWorkbenchLeaseStrip } from './workbench-lease-strip.js';
-import {
-  buildWorkbenchGroups,
-  flattenWorkbenchTree,
-  WORKBENCH_ARCHETYPE_LABELS,
-  WORKBENCH_FACET_LABELS,
-  type WorkbenchTreeNode,
-} from './workbench-tree-model.js';
 
 export interface WorkbenchRailCallbacks {
   onGroupChange(mode: SessionGroupMode): void;
@@ -199,6 +197,7 @@ export function renderWorkbenchRail(state: WorkbenchRailState, cb: WorkbenchRail
         Sessions Workbench
         <span class="wb-badge">${state.rows.length}</span>
       </span>
+      <a class="wb-chip" data-testid="sessions-run-list-link" href="#sessions?kind=run">Run list</a>
       <button
         type="button"
         class="wb-chip"

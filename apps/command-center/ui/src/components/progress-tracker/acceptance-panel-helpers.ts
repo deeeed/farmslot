@@ -77,7 +77,9 @@ export function renderPriorFamilyProofNotice(
     <div class="ac-prior-proof-row">
       <span class="ac-prior-proof-summary">
         Previously proven on
-        <a href=${`#runs?run=${encodeURIComponent(prior.runId)}`}>${shortRunId}${shortSha}</a>
+        <a href=${`#sessions?kind=run&run=${encodeURIComponent(prior.runId)}`}
+          >${shortRunId}${shortSha}</a
+        >
         (${prior.provenCount}/${prior.totalCount})
       </span>
       ${showReplay && replay

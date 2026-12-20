@@ -154,7 +154,7 @@ try {
     path.join(profile, 'preferences.json'),
     JSON.stringify({
       shortcut: '',
-      route: '#runs',
+      route: '#sessions?kind=run',
       development: { enabled: true, url: 'http://localhost:5175/' },
     }),
   );
@@ -219,13 +219,14 @@ try {
     (error: NodeJS.ErrnoException) => error.code === 'ESRCH',
   );
   const preferences = JSON.parse(await readFile(path.join(profile, 'preferences.json'), 'utf8'));
-  assert.equal(preferences.route, '#runs');
+  // Saved and copied routes name Sessions by its canonical path.
+  assert.equal(preferences.route, '#terminal?kind=run');
   JSON.parse(cdp('gateway', 'fleet.status', '{}'));
   record('Confirmed quit removes the background process and leaves the gateway running');
   await launch();
   assert.notEqual(pid, firstPid);
   await connected();
-  assert.equal(value('location.hash'), '#runs');
+  assert.equal(value('location.hash'), '#sessions?kind=run');
   record('macOS relaunch starts a fresh connected client with its saved login and route');
 
   // Verify real OS signals and programmatic quit run clean teardown (immediately flushing
@@ -252,7 +253,7 @@ try {
   await launch();
   assert.notEqual(pid, sigtermPid);
   await connected();
-  assert.equal(value('location.hash'), '#runs');
+  assert.equal(value('location.hash'), '#sessions?kind=run');
   const sigintPid = pid;
   const sigintBounds = await native(
     'const w=e.BrowserWindow.getAllWindows()[0];w.setBounds({x:140,y:150,width:1080,height:740});return w.getNormalBounds();',

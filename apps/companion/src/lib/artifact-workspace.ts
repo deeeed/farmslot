@@ -34,6 +34,18 @@ const ARTIFACT_WORKSPACE_FILTERS = new Set<ArtifactWorkspaceFilter>([
   'recipes',
 ]);
 
+export const ARTIFACT_FILTERS: Array<{ id: ArtifactWorkspaceFilter; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'before', label: 'Before' },
+  { id: 'after', label: 'After' },
+  { id: 'review', label: 'Review files' },
+  { id: 'visual', label: 'Visual files' },
+  { id: 'docs', label: 'Doc files' },
+  { id: 'diffs', label: 'Diff files' },
+  { id: 'recipes', label: 'Recipe files' },
+  { id: 'supporting', label: 'Other' },
+];
+
 export function isArtifactWorkspaceFilter(value: string): value is ArtifactWorkspaceFilter {
   return ARTIFACT_WORKSPACE_FILTERS.has(value as ArtifactWorkspaceFilter);
 }

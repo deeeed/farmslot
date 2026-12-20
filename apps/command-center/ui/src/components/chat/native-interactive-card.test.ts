@@ -206,7 +206,7 @@ test('dispatch card pre-fills settings, never auto-dispatches, and creates run w
 
   const dispatchedMarkup = litText(el.render());
   assert.match(dispatchedMarkup, /Dispatched/);
-  assert.match(dispatchedMarkup, /#runs\?run=run-2658/);
+  assert.match(dispatchedMarkup, /#sessions\?kind=run&run=run-2658/);
   assert.match(dispatchedMarkup, /Run run-2658/);
 });
 
@@ -394,7 +394,7 @@ test('dispatch card renders locked dispatching and dispatch-uncertain receipts w
   const uncertainMarkup = litText(el.render());
   assert.match(uncertainMarkup, /Status unknown/);
   assert.match(uncertainMarkup, /Check Runs/);
-  assert.match(uncertainMarkup, /href="#runs"/);
+  assert.match(uncertainMarkup, /href="#sessions\?kind=run"/);
   assert.match(uncertainMarkup, /Dispatch status unknown — check Runs before retrying/);
   assert.doesNotMatch(uncertainMarkup, /Dispatch now/);
 });

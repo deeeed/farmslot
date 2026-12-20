@@ -541,13 +541,13 @@ process.stdout.write(JSON.stringify(body));
       assert.equal(after.run.steps.find((step) => step.name === 'dispatch')?.status, 'done');
       await json(path.join(evidence, `monitor-replay-${state}.json`), after);
     }
-    cdp('goto', `http://127.0.0.1:${uiPort}/#runs?run=ui-review-recovery&step=dispatch`);
+    cdp('goto', '#sessions?kind=run&run=ui-review-recovery&step=dispatch');
     for (let attempt = 0; attempt < 100; attempt++) {
       if (
         JSON.parse(
           cdp(
             'eval',
-            'runs',
+            'sessions',
             walk + `return Boolean(find('[data-testid="review-request-replacement"]'));`,
           ),
         )
@@ -558,19 +558,16 @@ process.stdout.write(JSON.stringify(body));
     const recovery = JSON.parse(
       cdp(
         'eval',
-        'runs',
+        'sessions',
         walk +
           `return {href:find('[data-testid="review-request-replacement"]')?.element.getAttribute('href'),retry:find('step-inspector')?.element.shadowRoot.textContent.includes('Retry from here')};`,
       ),
     );
     assert.equal(recovery.retry, false);
     assert.match(recovery.href, /repo=example%2Fapp&pr=42/);
-    cdp('screenshot', 'runs', path.join(evidence, 'review-recovery.png'));
-    cdp(
-      'click',
-      'runs',
-      cdp('eval', 'runs', walk + `return find('[data-testid="review-request-replacement"]').path;`),
-    );
+    cdp('screenshot', 'sessions', path.join(evidence, 'review-recovery.png'));
+    const replacement = walk + `return find('[data-testid="review-request-replacement"]').path;`;
+    cdp('click', 'sessions', cdp('eval', 'sessions', replacement));
     await waitUI(`return Boolean(find('[data-testid="pr-workspace-request-review"]'));`);
     await waitUI(
       `return find('pr-automation-panel')?.element.reviewBlockedReason === 'PR details are unavailable; review status could not be checked.';`,
@@ -1073,14 +1070,14 @@ process.stdout.write(JSON.stringify(body));
       ['ui-qa-profile', 'run-qa-profile', 'Daily changes'],
       ['ui-automatic-qa', 'run-automatic-qa', 'Automatic QA is disabled'],
     ]) {
-      cdp('goto', `http://127.0.0.1:${uiPort}/#runs?run=${id}`);
+      cdp('goto', `http://127.0.0.1:${uiPort}/#sessions?kind=run&run=${id}`);
       const deadline = Date.now() + 30000;
       let text = '';
       while (Date.now() < deadline) {
         text = JSON.parse(
           cdp(
             'eval',
-            'runs',
+            'sessions',
             walk +
               `return { value: find('[data-testid="${testid}"]')?.element.textContent ?? '' };`,
           ),
@@ -1093,7 +1090,7 @@ process.stdout.write(JSON.stringify(body));
         const badge = JSON.parse(
           cdp(
             'eval',
-            'runs',
+            'sessions',
             walk + `return {label:find('[data-testid="runs-flow"]').element.textContent.trim()};`,
           ),
         );
@@ -1101,26 +1098,26 @@ process.stdout.write(JSON.stringify(body));
         const filter = JSON.parse(
           cdp(
             'eval',
-            'runs',
+            'sessions',
             walk + `return {path:find('[data-testid="runs-flow-filter"]').path};`,
           ),
         );
-        cdp('select', 'runs', filter.path, 'qa');
+        cdp('select', 'sessions', filter.path, 'qa');
         const selected = JSON.parse(
           cdp(
             'eval',
-            'runs',
+            'sessions',
             walk +
               `return {value:find('[data-testid="runs-flow-filter"]').element.value,hash:location.hash};`,
           ),
         );
         assert.equal(selected.value, 'qa');
         assert.match(selected.hash, /flow=qa/);
-        cdp('screenshot', 'runs', path.join(evidence, 'qa-flow-filter.png'));
-        cdp('select', 'runs', filter.path, '');
+        cdp('screenshot', 'sessions', path.join(evidence, 'qa-flow-filter.png'));
+        cdp('select', 'sessions', filter.path, '');
       }
 
-      cdp('screenshot', 'runs', path.join(evidence, testid + '.png'));
+      cdp('screenshot', 'sessions', path.join(evidence, testid + '.png'));
     }
 
     const publicationEvents: unknown[] = [];
@@ -1133,7 +1130,7 @@ process.stdout.write(JSON.stringify(body));
     const publicationBefore = JSON.parse(
       cdp(
         'eval',
-        'runs',
+        'sessions',
         walk + `return {text:find('[data-testid="run-review-publication"]').element.textContent};`,
       ),
     ).text;
@@ -1141,7 +1138,7 @@ process.stdout.write(JSON.stringify(body));
     assert.match(publicationBefore, /fixture-reviewer/);
     cdp(
       'eval',
-      'runs',
+      'sessions',
       walk +
         `const button=find('[data-testid="run-review-publication-retry"]').element;if(button.disabled)throw new Error('Retry is disabled');button.click();return true;`,
     );
@@ -1150,7 +1147,7 @@ process.stdout.write(JSON.stringify(body));
       publicationText = JSON.parse(
         cdp(
           'eval',
-          'runs',
+          'sessions',
           walk +
             `return {text:find('[data-testid="run-review-publication"]').element.textContent};`,
         ),
@@ -1171,14 +1168,14 @@ process.stdout.write(JSON.stringify(body));
       ui: publicationText,
       stored: publicationRun.run.reviewPublication,
     });
-    cdp('screenshot', 'runs', path.join(evidence, 'publication-retry-error.png'));
-    cdp('eval', 'runs', `location.hash='#runs?run=ui-publication-published';return true;`);
+    cdp('screenshot', 'sessions', path.join(evidence, 'publication-retry-error.png'));
+    cdp('goto', '#sessions?kind=run&run=ui-publication-published');
     let publishedText = '';
     for (let attempt = 0; attempt < 100; attempt++) {
       publishedText = JSON.parse(
         cdp(
           'eval',
-          'runs',
+          'sessions',
           walk +
             `return {text:find('[data-testid="run-review-publication"]')?.element.textContent ?? ''};`,
         ),
@@ -1190,7 +1187,7 @@ process.stdout.write(JSON.stringify(body));
     const publishedControls = JSON.parse(
       cdp(
         'eval',
-        'runs',
+        'sessions',
         walk +
           `return {retry:Boolean(find('[data-testid="run-review-publication-retry"]')),url:find('[data-testid="run-review-publication"]')?.element.querySelector('a')?.href};`,
       ),
@@ -1200,7 +1197,7 @@ process.stdout.write(JSON.stringify(body));
       publishedControls.url,
       'https://github.com/example/app/pull/42#pullrequestreview-77',
     );
-    cdp('screenshot', 'runs', path.join(evidence, 'publication-published.png'));
+    cdp('screenshot', 'sessions', path.join(evidence, 'publication-published.png'));
 
     await validateRecovery();
     console.log(

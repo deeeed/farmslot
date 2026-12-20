@@ -56,6 +56,7 @@ mock.module('../../../state.js', {
 
 mock.module('../../../resource-cache.js', {
   namedExports: {
+    getResourceIsGlobalAdmin: () => true,
     getResourceWorkspaceKey: () => 'test-workspace',
     getResourceWorkspaceAccess: () => 'farm',
     getResourceNativeOwnerId: () => 'test-owner',

@@ -4,264 +4,28 @@
 // Run: FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-sessions-workbench.mjs
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
 import assert from 'node:assert/strict';
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import {
-  closeSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  openSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { hostname } from 'node:os';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 
 import {
-  setup,
-  stopNativeStack,
-} from '../../../packages/agent-runtime/src/native/durability.test-support.ts';
-import { GatewayClient } from '../../../packages/cli/src/gateway-client.ts';
-import { CdpSession, CdpWebPage } from '../../../packages/recipe-runner/src/runtime/cdp.ts';
-import { sandboxGatewayIdentity } from '../../../scripts/lib/test-gateway-identity-source.mts';
+  base,
+  fixture,
+  log,
+  open,
+  resize,
+  runProof,
+  tmux,
+  until,
+} from './lib/sessions-proof-stack.mjs';
 
-import { pointerGestureEvents } from './cdp-pointer.mjs';
-
-const source = fileURLToPath(new URL('../../../', import.meta.url));
-const port = Number(process.env.WORKBENCH_PROOF_GATEWAY_PORT ?? 8851);
-const uiPort = Number(process.env.WORKBENCH_PROOF_UI_PORT ?? 5851);
-const cdpPort = Number(process.env.FARMSLOT_CDP_PORT ?? 9323);
-const url = `ws://127.0.0.1:${port}`;
-const ui = `http://127.0.0.1:${uiPort}`;
-// tmux refuses socket paths over 104 bytes, so this root stays short.
-const temporary = realpathSync(mkdtempSync('/tmp/wbp-'));
-const home = path.join(temporary, 'home');
-const output = process.env.WORKBENCH_PROOF_OUTPUT ?? path.join(temporary, 'browser');
-for (const dir of [home, output, path.join(temporary, 'pool'), path.join(temporary, 'tmux')])
-  mkdirSync(dir, { recursive: true });
-const fixture = setup();
-const machine = hostname();
-const started = Date.now();
-const log = (step, detail = '') =>
-  console.log(`[${((Date.now() - started) / 1000).toFixed(1)}s] ${step} ${detail}`.trimEnd());
-
-// A shell started by a farm's gateway carries its settings, the run archive among them. None of
-// them may reach this one, nor the app served from this process.
-for (const name of Object.keys(process.env))
-  if (/^(VITE_)?FARMSLOT_|^(TMUX|TMUX_PANE|GW_URL|GATEWAY_.*)$/.test(name))
-    delete process.env[name];
-const base = { ...process.env, TMUX_TMPDIR: path.join(temporary, 'tmux') };
-const env = {
-  ...base,
-  FARMSLOT_HOME: home,
-  FARMSLOT_POOL_DIR: path.join(temporary, 'pool'),
-  FARMSLOT_RUNS_DIR: path.join(temporary, 'runs'),
-  FARMSLOT_NATIVE_STATE_DIR: fixture.root,
-  FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID: 'test-automation',
-  FARMSLOT_DISABLE_ORCHESTRATION: '1',
-  FARMSLOT_DISABLE_RUN_ENGINE_START: '1',
-  FARMSLOT_GATEWAY_PROFILE: 'proof',
-  GATEWAY_HOST: '127.0.0.1',
-  GATEWAY_PORT: String(port),
-  TSX_TSCONFIG_PATH: path.join(source, 'services/gateway/tsconfig.json'),
-};
-
-async function until(read, label, timeout = 30_000) {
-  const deadline = Date.now() + timeout;
-  for (;;) {
-    const value = await read();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`Timed out: ${label}`);
-    await delay(50);
-  }
-}
-
-const children = [];
-function start(name, entry, childEnv) {
-  const fd = openSync(path.join(output, `${name}.log`), 'w');
-  const child = spawn(process.execPath, ['--import', 'tsx', entry], {
-    cwd: source,
-    env: childEnv,
-    stdio: ['ignore', fd, fd],
-  });
-  closeSync(fd);
-  children.push(child);
-  return child;
-}
-async function stopChildren() {
-  for (const child of children.reverse()) {
-    if (child.exitCode !== null || child.signalCode) continue;
-    const exited = new Promise((resolve) => child.once('exit', resolve));
-    child.kill('SIGTERM');
-    await Promise.race([exited, delay(15_000)]);
-    if (child.exitCode === null && !child.signalCode) child.kill('SIGKILL');
-  }
-}
-const tmux = (...args) => execFileSync('tmux', args, { env: base, encoding: 'utf8' });
-
-async function startGateway() {
-  const gateway = start('gateway', 'services/gateway/src/index.ts', env);
-  const healthy = async () => {
-    assert.equal(gateway.exitCode, null, `gateway exited, see ${output}/gateway.log`);
-    try {
-      return (await fetch(`http://127.0.0.1:${port}/health`)).ok;
-    } catch (error) {
-      if (error instanceof TypeError) return false; // Not listening yet.
-      throw error;
-    }
-  };
-  await until(healthy, 'gateway health', 180_000);
-}
-
-function startNode() {
-  start('node', 'services/node/src/index.ts', {
-    ...base,
-    FARMSLOT_HOME: path.join(temporary, 'node-home'),
-    FARMSLOT_POOL_DIR: path.join(temporary, 'pool'),
-    FARMSLOT_NATIVE_STATE_DIR: path.join(temporary, 'node-native'),
-    FARMSLOT_NODE_TOKEN: readFileSync(path.join(home, 'node.secret'), 'utf8').trim(),
-    FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID: 'test-automation',
-    SCREEN_CONTROL_SOCKET: path.join(temporary, 'screen.sock'),
-    GATEWAY_URL: url,
-    MACHINE_NAME: machine,
-    TSX_TSCONFIG_PATH: path.join(source, 'services/node/tsconfig.json'),
-  });
-}
-
-// Runs in the page: every element, through shadow roots, that is actually shown.
-const PAGE_HELPERS = `
-  const walk=r=>[...r.querySelectorAll('*')].flatMap(e=>e.shadowRoot?[e,...walk(e.shadowRoot)]:[e]);
-  const all=walk(document);
-  const shown=e=>{const b=e.getBoundingClientRect();return b.width>0&&b.height>0;};
-  const ids=n=>all.filter(e=>e.dataset?.testid===n&&shown(e));
-  const id=n=>ids(n)[0];
-  const text=e=>(e?.shadowRoot??e)?.textContent.replace(/\\s+/g,' ').trim()??'';
-  // What a press at this point would reach instead of \`e\`, if anything.
-  const hit=(x,y,e)=>{let t=document.elementFromPoint(x,y);
-    while(t?.shadowRoot){const n=t.shadowRoot.elementFromPoint(x,y);if(!n||n===t)break;t=n;}
-    return t&&(e.contains(t)||t.contains(e))?'':(t?.tagName??'nothing')+' '+(t?.className??'');};
-  const named=(t,n)=>all.find(e=>e.tagName===t&&e.textContent.trim().startsWith(n)&&shown(e));`;
-const inPage = (body) => `(()=>{${PAGE_HELPERS}${body}})()`;
-
-async function openBrowser() {
-  const version = await (await fetch(`http://127.0.0.1:${cdpPort}/json/version`)).json();
-  const browser = await CdpSession.connect(version.webSocketDebuggerUrl);
-  const { browserContextId } = await browser.call('Target.createBrowserContext');
-  const { targetId } = await browser.call('Target.createTarget', {
-    url: `${ui}/#sessions`,
-    browserContextId,
-  });
-  const targets = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
-  const page = await CdpWebPage.connectToTarget(targets.find((target) => target.id === targetId));
-  const errors = [];
-  await page.session.call('Runtime.enable');
-  page.session.on('Runtime.exceptionThrown', (event) =>
-    errors.push(event.exceptionDetails?.exception?.description ?? event.exceptionDetails?.text),
-  );
-  page.session.on('Runtime.consoleAPICalled', (event) => {
-    // The proof server runs without Vite's reload socket; its notice is not the app's.
-    const message = event.args?.map((arg) => arg.value ?? arg.description).join(' ') ?? '';
-    if (event.type === 'error' && !message.startsWith('[vite]')) errors.push(message);
-  });
-  const close = async () => {
-    await browser.call('Target.disposeBrowserContext', { browserContextId });
-    page.session.close();
-    browser.close();
-  };
-  return { page, errors, close };
-}
-
-function driver(page) {
-  const state = () =>
-    page.evaluate(
-      inPage(`const banner=id('workbench-attention-banner');
-        return {hash:location.hash,on:localStorage.getItem('farmslot:sessions-workbench'),title:text(id('workbench-inspector-title')),banner:text(banner),
-          links:ids('workbench-tmux-link').map(text),
-          task:text(id('workbench-chat-task')),checklist:text(id('workbench-pane-checklist')),
-          ledger:text(id('workbench-pane-ac-ledger')),
-          approve:id('native-approve')?.disabled===false,openRun:id('workbench-open-run')?.getAttribute('href'),
-          tabs:all.filter(e=>e.getAttribute('role')==='tab'&&shown(e)).map(text),
-          overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth,
-          clipped:all.filter(e=>shown(e)&&e.closest?.('.wb-inspector-head,.wb-card,section,form')
-            &&e.getBoundingClientRect().right>innerWidth+1).map(e=>e.tagName+':'+text(e).slice(0,40))};`),
-    );
-  // A real pointer click on the element's first line box, once it has held still for 300 ms: the
-  // header above keeps growing while a page loads, and a click on a moving button misses it.
-  const click = async (find) => {
-    let last;
-    let since = 0;
-    let covered = '';
-    const point = await until(async () => {
-      const next = await page.evaluate(
-        inPage(`const e=${find};if(!e||e.disabled)return null;e.scrollIntoView({block:'center'});
-          const b=e.getClientRects()[0];
-          const x=b.left+Math.min(b.width/2,120),y=b.top+b.height/2;
-          return {x,y,over:hit(x,y,e)};`),
-      );
-      covered = next?.over ?? '';
-      if (covered) return null;
-      if (!next || last?.x !== next.x || last.y !== next.y) since = Date.now();
-      last = next;
-      return next && Date.now() - since >= 300 ? next : null;
-    }, find).catch(async (error) => {
-      await capture('failure');
-      throw new Error(`${error.message}${covered && `, covered by ${covered}`}`);
-    });
-    for (const event of pointerGestureEvents(point))
-      await page.session.call('Input.dispatchMouseEvent', event);
-  };
-  const type = async (find, value) => {
-    await click(find);
-    await page.session.call('Input.insertText', { text: value });
-  };
-  const capture = async (name) => {
-    const { data } = await page.session.call('Page.captureScreenshot', { format: 'png' });
-    writeFileSync(path.join(output, `${name}.png`), Buffer.from(data, 'base64'));
-  };
-  const reach = (check, label, timeout) =>
-    until(
-      async () => {
-        const current = await state();
-        return check(current) ? current : null;
-      },
-      label,
-      timeout,
-    ).catch(async (error) => {
-      await capture('failure');
-      throw new Error(`${error.message}: ${JSON.stringify(await state())}`);
-    });
-  const shot = async (name) => {
-    await capture(name);
-    const { overflow, clipped } = await state();
-    assert.deepEqual([overflow, clipped], [0, []], `${name} overflow`);
-  };
-  const tab = (pane) => click(`id('workbench-tab-${pane}')`);
-  return { state, click, type, reach, shot, tab };
-}
-
-async function resize(page, width, height, mobile) {
-  await page.session.call('Emulation.setDeviceMetricsOverride', {
-    width,
-    height,
-    deviceScaleFactor: 1,
-    mobile,
-  });
-}
-
-/** A fresh page at `route`, with the workbench on. */
-async function open({ page }, route) {
-  await page.session.call('Page.navigate', { url: `${ui}/${route}` });
-  let loaded = false;
-  const unsubscribe = page.session.on('Page.loadEventFired', () => (loaded = true));
-  await page.session.call('Page.reload');
-  await until(() => loaded, 'page load', 60_000);
-  unsubscribe();
-  await until(() => page.evaluate("!!document.querySelector('.fa-main')"), 'shell', 60_000);
-}
+const STATE = `const banner=id('workbench-attention-banner');
+  return {title:text(id('workbench-inspector-title')),banner:text(banner),
+    links:ids('workbench-tmux-link').map(text),
+    task:text(id('workbench-chat-task')),checklist:text(id('workbench-pane-checklist')),
+    ledger:text(id('workbench-pane-ac-ledger')),
+    approve:id('native-approve')?.disabled===false,openRun:id('workbench-open-run')?.getAttribute('href'),
+    tabs:all.filter(e=>e.getAttribute('role')==='tab'&&shown(e)).map(text)};`;
 
 const decisions = () => {
   const file = path.join(fixture.cwd, 'decisions');
@@ -270,7 +34,8 @@ const decisions = () => {
 
 /** Passive chat -> Task layer, linked pane, and a live approval. */
 async function chatLayers({ drive, chat, call, resume }, name) {
-  const { click, type, reach, shot, tab } = drive;
+  const { click, type, reach, shot } = drive;
+  const tab = (pane) => click(`id('workbench-tab-${pane}')`);
   await reach((s) => s.title === 'workbench-proof' && s.tabs.length > 0, `${name} chat`);
   if (name === 'desktop') {
     await click("named('SUMMARY','Attach a checklist')");
@@ -359,119 +124,32 @@ async function runAttention({ page, drive, runs, client }, name) {
   log(`${name} run attention`);
 }
 
-async function main() {
-  sandboxGatewayIdentity(home, url, machine);
-  const seeded = path.join(temporary, 'seed.json');
-  execFileSync(
-    process.execPath,
-    ['--import', 'tsx', 'apps/command-center/scripts/sessions-workbench-proof-fixture.mts', seeded],
-    { cwd: source, env: { ...env, NODE_TEST_CONTEXT: '' }, stdio: 'inherit' },
-  );
-  const runs = JSON.parse(readFileSync(seeded, 'utf8'));
-  // The pool names this machine with an enabled slot, as on any farm: local chats and the machine's
-  // tmux inventory share its id, and panes are only read on machines that have slots.
-  const slot = { id: 'proof-1', enabled: true, mode: 'manual', session: 'proof-1' };
-  const repo = path.join(temporary, 'slot');
-  mkdirSync(repo);
-  writeFileSync(
-    path.join(temporary, 'pool', 'proof.json'),
-    JSON.stringify({ machine, host: 'localhost', slots: [{ ...slot, repo }] }),
-  );
-  tmux('new-session', '-d', '-s', 'wb-metro', 'sleep 600');
-  tmux('set-option', '-t', 'wb-metro', 'remain-on-exit', 'on');
+async function prove({ client, create, page, drive, runs }) {
+  const named = { name: 'workbench-proof' };
+  const { session: chat } = await until(() => create(named), 'native host', 90_000);
+  const call = (method, params) =>
+    client.call(method, { sessionId: chat.id, executionNodeId: 'local', ...params });
+  const resume = async () => {
+    await call('native.session.close', {});
+    const { session } = await create({ resumeSessionId: chat.nativeSessionId });
+    assert.equal(session.id, chat.id);
+    assert.notEqual(session.generation, chat.generation);
+  };
 
-  const { createServer } = await import('vite');
-  process.env.FARMSLOT_DEV_UI_HMR = '0';
-  process.env.GATEWAY_PORT = String(port);
-  const [vite] = await Promise.all([
-    createServer({
-      configFile: path.join(source, 'apps/command-center/ui/vite.config.ts'),
-      cacheDir: path.join(temporary, 'vite-cache'),
-      logLevel: 'error',
-      define: { 'import.meta.env.VITE_FARMSLOT_DEV_GATEWAY_PORT': JSON.stringify('') },
-      server: { host: '127.0.0.1', port: uiPort, strictPort: true, hmr: false },
-    }).then((server) => server.listen()),
-    startGateway(),
-  ]);
-  // A closing page can reset its proxied gateway socket; unhandled, that would skip the cleanup.
-  vite.httpServer.on('connection', (socket) =>
-    socket.on('error', (error) => {
-      if (error.code !== 'ECONNRESET' && error.code !== 'EPIPE') throw error;
-    }),
-  );
-  startNode();
-  log('gateway and UI up');
-  let client;
-  let browser;
-  try {
-    const token = JSON.parse(readFileSync(path.join(home, 'gateways.json'), 'utf8')).gateways.proof
-      .secret;
-    client = await new GatewayClient({ url, credential: { token }, timeout: 60_000 }).connect();
-    const create = (extra) =>
-      client
-        .call('native.session.create', {
-          runner: 'codex',
-          cwd: fixture.cwd,
-          approvalMode: 'ask',
-          ...extra,
-        })
-        .catch((error) => {
-          // A busy machine can miss the host's start window; nothing was created, so ask again.
-          if (/^NATIVE_(HOST|SOURCE)_UNAVAILABLE$/.test(error.code)) return null;
-          throw error;
-        });
-    const named = { name: 'workbench-proof' };
-    const { session: chat } = await until(() => create(named), 'native host', 90_000);
-    const call = (method, params) =>
-      client.call(method, { sessionId: chat.id, executionNodeId: 'local', ...params });
-    const resume = async () => {
-      await call('native.session.close', {});
-      const { session } = await create({ resumeSessionId: chat.nativeSessionId });
-      assert.equal(session.id, chat.id);
-      assert.notEqual(session.generation, chat.generation);
-    };
-
-    browser = await openBrowser();
-    const { page, errors } = browser;
-    const drive = driver(page);
-    await page.waitForSelector('.auth-secret', { timeoutMs: 60_000 });
-    await page.setInput('.auth-secret', token);
-    await page.click('.auth-submit');
-    await until(() => page.evaluate("!!document.querySelector('.fa-main')"), 'authenticated UI');
-    // A new browser profile gets the What's New notice once, over the whole page.
-    await drive.click("named('BUTTON','Got it')");
-    const key = `native:local/${chat.id}`;
-    for (const [name, width, height, mobile] of [
-      ['desktop', 1280, 860, false],
-      ['phone', 375, 812, true],
-    ]) {
-      await resize(page, width, height, mobile);
-      await open({ page }, `#sessions?sel=${encodeURIComponent(key)}`);
-      if (name === 'desktop') await drive.click("id('sessions-workbench-enable-btn')");
-      await chatLayers({ drive, chat, call, resume }, name);
-      await runAttention({ page, drive, runs, client }, name);
+  const key = `native:local/${chat.id}`;
+  for (const [name, width, height, mobile] of [
+    ['desktop', 1280, 860, false],
+    ['phone', 375, 812, true],
+  ]) {
+    await resize(page, width, height, mobile);
+    if (name === 'desktop') {
+      await open({ page }, '#sessions');
+      await drive.click("id('sessions-workbench-enable-btn')");
     }
-    writeFileSync(path.join(output, 'results.json'), JSON.stringify({ errors }, null, 2));
-    assert.deepEqual(errors, [], 'no console or page errors');
-  } finally {
-    await browser?.close();
-    client?.close?.();
-    await vite.close();
+    await open({ page }, `#sessions?sel=${encodeURIComponent(key)}`);
+    await chatLayers({ drive, chat, call, resume }, name);
+    await runAttention({ page, drive, runs, client }, name);
   }
 }
 
-try {
-  await main();
-  log('PASS', output);
-} finally {
-  try {
-    await stopChildren();
-  } finally {
-    spawnSync('tmux', ['kill-server'], { env: base });
-    // The fixture runner runs from its own directory, outside the state root the stack stop scans.
-    spawnSync('pkill', ['-f', fixture.cwd]);
-    spawnSync('pkill', ['-f', path.join(temporary, 'node-native')]);
-    await stopNativeStack(fixture);
-    if (!process.env.WORKBENCH_PROOF_OUTPUT) rmSync(temporary, { recursive: true, force: true });
-  }
-}
+await runProof('apps/command-center/scripts/sessions-workbench-proof-fixture.mts', STATE, prove);

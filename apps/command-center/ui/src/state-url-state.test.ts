@@ -16,7 +16,7 @@ test('F414 selecting and closing a run retain shell choices while clearing detai
     ['location', 'history'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
   );
   const location = {
-    hash: '#runs?run=old&panels=sidebar,monitor-details&sidebarWidth=320&file=old.ts&subtasks=%21old%3Aworker&stepDetails=old%3A6',
+    hash: '#sessions?kind=run&run=old&panels=sidebar,monitor-details&sidebarWidth=320&file=old.ts&subtasks=%21old%3Aworker&stepDetails=old%3A6',
   };
   const current = () => new URLSearchParams(location.hash.split('?')[1]);
   const modes: string[] = [];
@@ -54,20 +54,28 @@ test('F414 selecting and closing a run retain shell choices while clearing detai
 });
 
 test('global filters parse and update existing hash params without dropping view params', () => {
-  assert.deepEqual(parseFiltersFromHash('#runs?projects=cc,ui&machines=mac%20mini&family=fam-1'), {
-    projects: ['cc', 'ui'],
-    machines: ['mac mini'],
-  });
+  assert.deepEqual(
+    parseFiltersFromHash('#sessions?kind=run&projects=cc,ui&machines=mac%20mini&family=fam-1'),
+    {
+      projects: ['cc', 'ui'],
+      machines: ['mac mini'],
+    },
+  );
 
   assert.equal(
-    filtersHash({ projects: ['gateway'], machines: [] }, '#runs?family=fam-1&machines=old'),
-    '#runs?family=fam-1&projects=gateway',
+    filtersHash(
+      { projects: ['gateway'], machines: [] },
+      '#sessions?kind=run&family=fam-1&machines=old',
+    ),
+    '#sessions?kind=run&family=fam-1&projects=gateway',
   );
 });
 
 test('runs hash state only applies on runs routes and preserves unrelated params', () => {
   assert.deepEqual(
-    parseRunsHashState('#runs?run=run-1&runsTab=history&tab=pr-preview&status=failed&projects=cc'),
+    parseRunsHashState(
+      '#sessions?kind=run&run=run-1&runsTab=history&tab=pr-preview&status=failed&projects=cc',
+    ),
     {
       run: 'run-1',
       tab: 'history',
@@ -79,9 +87,9 @@ test('runs hash state only applies on runs routes and preserves unrelated params
   assert.equal(
     runsHashWithState(
       { run: 'run-1', tab: 'all', status: '', family: 'fam-2' },
-      '#runs?projects=cc&status=done',
+      '#sessions?kind=run&projects=cc&status=done',
     ),
-    '#runs?projects=cc&run=run-1&family=fam-2&runsTab=all',
+    '#sessions?kind=run&projects=cc&run=run-1&family=fam-2&runsTab=all',
   );
   assert.equal(runsHashWithState({ tab: 'all' }, '#slot/demo'), null);
 });
@@ -90,26 +98,29 @@ test('changing the selected run clears detail-only step and artifact state', () 
   assert.equal(
     runsHashWithState(
       { run: '', tab: 'all' },
-      '#runs?run=run-1&runsTab=all&tab=pr-preview&file=report.md&step=ci-pass&artifactRun=run-1&artifact=report.md&projects=cc',
+      '#sessions?kind=run&run=run-1&runsTab=all&tab=pr-preview&file=report.md&step=ci-pass&artifactRun=run-1&artifact=report.md&projects=cc',
     ),
-    '#runs?runsTab=all&projects=cc',
+    '#sessions?kind=run&runsTab=all&projects=cc',
   );
   assert.equal(
-    runsHashWithState({ run: 'run-2' }, '#runs?run=run-1&step=monitor&projects=cc'),
-    '#runs?run=run-2&projects=cc',
+    runsHashWithState({ run: 'run-2' }, '#sessions?kind=run&run=run-1&step=monitor&projects=cc'),
+    '#sessions?kind=run&run=run-2&projects=cc',
   );
 });
 
 test('explicit empty shared filters override a browser’s previously saved selection', () => {
-  assert.deepEqual(parseFiltersFromHash('#runs?projects=&machines=&runsTab=all'), {
+  assert.deepEqual(parseFiltersFromHash('#sessions?kind=run&projects=&machines=&runsTab=all'), {
     projects: [],
     machines: [],
   });
 });
 
 test('default filters stay out of the URL and restore empty on reload', () => {
-  const hash = filtersHash({ projects: [], machines: [] }, '#runs?projects=&machines=&runsTab=all');
-  assert.equal(hash, '#runs?runsTab=all');
+  const hash = filtersHash(
+    { projects: [], machines: [] },
+    '#sessions?kind=run&projects=&machines=&runsTab=all',
+  );
+  assert.equal(hash, '#sessions?kind=run&runsTab=all');
   assert.equal(parseFiltersFromHash(hash), null);
   assert.equal(filtersHash({ projects: [], machines: [] }, '#fleet'), '#fleet');
 });
@@ -123,15 +134,21 @@ test('changing embedded runs or returning to the list clears artifact browser ch
       path: 'artifacts/report.md',
       preview: false,
     },
-    '#runs?run=run-1&projects=cc',
+    '#sessions?kind=run&run=run-1&projects=cc',
   );
-  assert.equal(runsHashWithState({ run: 'run-2' }, hash), '#runs?run=run-2&projects=cc');
-  assert.equal(runsHashWithState({ run: '', tab: 'all' }, hash), '#runs?projects=cc&runsTab=all');
+  assert.equal(
+    runsHashWithState({ run: 'run-2' }, hash),
+    '#sessions?kind=run&run=run-2&projects=cc',
+  );
+  assert.equal(
+    runsHashWithState({ run: '', tab: 'all' }, hash),
+    '#sessions?kind=run&projects=cc&runsTab=all',
+  );
 });
 
 test('selecting another run or closing detail drops run-owned progress expansion state', () => {
   const hash =
-    '#runs?run=old&subtasks=!old%3Aworker&stepDetails=older%3A6&projects=cc&panels=sidebar&sidebarWidth=320';
+    '#sessions?kind=run&run=old&subtasks=!old%3Aworker&stepDetails=older%3A6&projects=cc&panels=sidebar&sidebarWidth=320';
   for (const run of ['next', '']) {
     const next = runsHashWithState({ run }, hash);
     assert.ok(next);
@@ -144,7 +161,8 @@ test('selecting another run or closing detail drops run-owned progress expansion
 });
 
 test('refreshing the same run retains its progress expansion choices', () => {
-  const hash = '#runs?run=current&subtasks=%21current%3Aworker&stepDetails=current%3A6';
+  const hash =
+    '#sessions?kind=run&run=current&subtasks=%21current%3Aworker&stepDetails=current%3A6';
   assert.equal(runsHashWithState({ run: 'current' }, hash), hash);
 });
 

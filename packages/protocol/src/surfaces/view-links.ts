@@ -5,7 +5,9 @@ import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from './run-view-state.js';
 import {
   COMPANION_NATIVE_QUERY_PARAMETERS,
   companionRouteFromViewRoute,
+  companionSnapshotPins,
   mapCompanionSimplePathToViewRoute,
+  mapWorkspaceRunTab,
   nativeFileHasWorkerPin,
 } from './view-links-companion.js';
 import {
@@ -17,7 +19,9 @@ import {
   CANONICAL_VIEW_ROUTES,
   DEFAULT_EXECUTION_PLAN_TAB,
   hasLegacyPlanBacklogParams,
-  normalizePlanAliasRoute,
+  isRunInventoryView,
+  nameWorkbenchFacet,
+  normalizeViewAliasRoute,
   normalizeViewRoutePath,
   PLAN_ALIAS_ROUTE_TABS,
   type PlanViewTab,
@@ -27,6 +31,7 @@ import {
   type SanitizeViewRouteOptions,
   validViewRoute,
   VIEW_QUERY_PARAMETERS,
+  viewAliasParam,
   viewLinkFromRoute,
   viewRouteFromLink,
   withoutSharedViewMarker,
@@ -40,7 +45,9 @@ export {
   companionRouteFromViewRoute,
   DEFAULT_EXECUTION_PLAN_TAB,
   hasLegacyPlanBacklogParams,
-  normalizePlanAliasRoute,
+  isRunInventoryView,
+  nameWorkbenchFacet,
+  normalizeViewAliasRoute,
   normalizeViewRoutePath,
   PLAN_ALIAS_ROUTE_TABS,
   type PlanViewTab,
@@ -50,6 +57,7 @@ export {
   type SanitizeViewRouteOptions,
   validViewRoute,
   VIEW_QUERY_PARAMETERS,
+  viewAliasParam,
   viewLinkFromRoute,
   viewRouteFromLink,
 };
@@ -60,7 +68,7 @@ export interface CompanionViewLocation {
   projects?: readonly string[];
   machines?: readonly string[];
   runFilters?: SharedRunViewSelection;
-  runsTab?: 'active' | 'all';
+  runsTab?: 'active' | 'history' | 'all';
   artifactSelection?: SharedRunArtifactSelection;
   unavailableMessage?: string;
   workerSelection?: TmuxWorkerRef;
@@ -71,6 +79,8 @@ export interface SharedRunArtifactOwner {
   slotId?: string;
   recipeRunId?: string;
   decisionId?: string;
+  /** The saved snapshot the file was opened from; without one it is the current file. */
+  bundleDigest?: string;
 }
 
 export interface SharedRunRecordingReview {
@@ -92,6 +102,8 @@ export interface SharedRunViewSelection {
   sort: string;
   search: string;
   tag: string;
+  status: string;
+  family: string;
 }
 
 export type SharedViewLocation =
@@ -247,15 +259,7 @@ function companionViewRoute(location: CompanionViewLocation): string | null {
       traceIndex,
       recordingReview,
     } = location.artifactSelection;
-    if (
-      !viewId.test(runId) ||
-      !artifact ||
-      artifact.startsWith('/') ||
-      /[\\\u0000-\u001f]/.test(artifact) ||
-      /^[a-z][a-z0-9+.-]*:/i.test(artifact) ||
-      artifact.split('/').includes('..')
-    )
-      return null;
+    if (!viewId.test(runId) || !isRunFilePath(artifact)) return null;
     if (recordingReview) {
       const { revision, page, atMs } = recordingReview;
       if (
@@ -280,7 +284,8 @@ function companionViewRoute(location: CompanionViewLocation): string | null {
         reviewTimeline: String(page),
       });
     }
-    if (recipeRunId) {
+    const snapshot = location.artifactSelection.bundleDigest;
+    if (recipeRunId && !snapshot) {
       if (criterionId || traceIndex !== undefined) return null;
       if (
         !slotId ||
@@ -305,6 +310,9 @@ function companionViewRoute(location: CompanionViewLocation): string | null {
       artifact,
       artifactAc: criterionId ?? '',
       artifactTrace: traceIndex?.toString() ?? '',
+      ...(snapshot
+        ? { snapshotDecision: decisionId ?? '', snapshotBundle: snapshot }
+        : companionSnapshotPins(one)),
     });
   }
   const run = entity(/^\/run\/([^/]+)$/, 'run', 'id');
@@ -314,19 +322,8 @@ function companionViewRoute(location: CompanionViewLocation): string | null {
     'run',
     'runId',
   );
-  if (workspaceRun) {
-    const tab = path.slice(path.lastIndexOf('/') + 1);
-    // These views have a dedicated selected artifact/decision on the web.
-    if (tab === 'files' || tab === 'diff') return null;
-    if (tab === 'gate')
-      return one('decisionId') ? route('decisions', { gate: one('decisionId') }) : null;
-    return route(workspaceRun, {
-      panel: tab,
-      tab: tab === 'evidence' ? 'evidence' : '',
-      recipeRun: one('recipeRun'),
-      artifact: one('artifact'),
-    });
-  }
+  if (workspaceRun)
+    return mapWorkspaceRunTab(workspaceRun, path.slice(path.lastIndexOf('/') + 1), one, route);
   const family = entity(/^\/family\/([^/]+)$/, 'family', 'familyId');
   if (family) {
     const evidence = one('evidence');
@@ -359,13 +356,16 @@ function companionViewRoute(location: CompanionViewLocation): string | null {
   }
   if (path === '/runs') {
     const selection = location.runFilters;
-    return route('runs', {
+    return route('terminal', {
+      kind: 'run',
       runsTab: location.runsTab ?? '',
       flow: selection?.flow ?? '',
       lane: selection?.lane ?? '',
       sort: selection?.sort === 'newest' ? '' : (selection?.sort ?? ''),
       q: selection?.search ?? '',
       tag: selection?.tag ?? '',
+      status: selection?.status ?? '',
+      family: selection?.family ?? '',
     });
   }
   if (path === '/backlog')
@@ -407,6 +407,17 @@ function configuredNativeScheme(value: string | undefined): string | null {
     : null;
 }
 
+/** A path inside the run's own files. */
+function isRunFilePath(path: string): boolean {
+  return (
+    path !== '' &&
+    !path.startsWith('/') &&
+    !/[\\\u0000-\u001f]/.test(path) &&
+    !/^[a-z][a-z0-9+.-]*:/i.test(path) &&
+    !path.split('/').includes('..')
+  );
+}
+
 /** Native links use existing Expo paths; virtual artifact selections open their real viewer. */
 function nativeViewUrl(
   location: CompanionViewLocation,
@@ -428,11 +439,7 @@ function nativeViewUrl(
     const artifact = location.artifactSelection;
     if (
       !viewId.test(artifact.runId) ||
-      !artifact.path ||
-      artifact.path.startsWith('/') ||
-      /[\\\u0000-\u001f]/.test(artifact.path) ||
-      /^[a-z][a-z0-9+.-]*:/i.test(artifact.path) ||
-      artifact.path.split('/').includes('..') ||
+      !isRunFilePath(artifact.path) ||
       (artifact.traceIndex !== undefined &&
         (!Number.isSafeInteger(artifact.traceIndex) || artifact.traceIndex < 0))
     )
@@ -583,7 +590,7 @@ export function resolveSharedViewLink(
   }
   if (!validViewRoute(candidate))
     return unavailable('Web link unavailable: invalid view selection.', 'invalid-view');
-  const normalizedCandidate = normalizePlanAliasRoute(candidate);
+  const normalizedCandidate = normalizeViewAliasRoute(candidate);
   const [path = '', query = ''] = normalizedCandidate.split('?');
   const params = new URLSearchParams(query);
   if (pinnedNativeFileView(path, params))

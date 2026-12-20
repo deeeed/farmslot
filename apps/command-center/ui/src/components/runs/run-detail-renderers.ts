@@ -1137,7 +1137,7 @@ export function renderRunDetailView(ctx: RunDetailViewContext) {
             <div class="meta-label">Siblings</div>
             <div class="meta-value">
               <a
-                href="#runs?family=${encodeURIComponent(r.familyId)}"
+                href="#sessions?kind=run&family=${encodeURIComponent(r.familyId)}"
                 style="color:${colors.accent}; text-decoration:none"
                 >${ctx.siblings.length}</a
               >
@@ -1566,7 +1566,7 @@ function renderRunDetailHeader(ctx: RunDetailViewContext, r: RunListRow, detail:
         .disabled=${actionsBlocked}
         .saveTags=${(tags: string[]) => (detail ? ctx._setRunTags(detail, tags) : undefined)}
         .filterTag=${(tag: string) => {
-          navigateHash(`runs?tag=${encodeURIComponent(tag)}`);
+          navigateHash(`sessions?kind=run&tag=${encodeURIComponent(tag)}`);
         }}
       ></run-tag-editor>
       ${r.status === 'ci-watching' || r.status === 'failed'
