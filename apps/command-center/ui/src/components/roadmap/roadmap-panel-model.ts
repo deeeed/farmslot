@@ -15,6 +15,7 @@ import {
   summarizeRoadmapDelivery,
 } from '@farmslot/protocol';
 
+import { runFamilyHash } from '../../utils/run-inventory-hash.js';
 import { backlogItemHref } from '../backlog/backlog-panel-model.js';
 
 export type RoadmapSortKey = 'stage' | 'project' | 'id' | 'title' | 'promotion' | 'updated';
@@ -262,7 +263,7 @@ export function roadmapDeliveryBacklinks(
       detail: `${family.latestStatus} · ${family.runIds.length} run${family.runIds.length === 1 ? '' : 's'} in family${
         reachable ? '' : ' · archived, not in the live run list'
       }`,
-      href: reachable ? `#runs?family=${encodeURIComponent(family.familyId)}` : '',
+      href: reachable ? runFamilyHash(family.familyId) : '',
       external: false,
       testId: 'roadmap-delivery-run-link',
     });

@@ -150,7 +150,9 @@ function time(value?: string) {
   return value ? new Date(value).toLocaleString() : 'Not observed yet';
 }
 function runLink(id?: string) {
-  return id ? html`<a href=${`#runs?run=${encodeURIComponent(id)}`}>Open run</a>` : nothing;
+  return id
+    ? html`<a href=${`#sessions?kind=run&run=${encodeURIComponent(id)}`}>Open run</a>`
+    : nothing;
 }
 
 function renderMonitorZeroSlotBadges(monitor: PRMonitor) {
@@ -291,7 +293,7 @@ export function monitorCard(
             ? html`<span class="attention" data-testid="pr-monitor-active-work">
                 ${work.map(
                   (run) =>
-                    html`<a href=${`#runs?run=${encodeURIComponent(run.id)}`}
+                    html`<a href=${`#sessions?kind=run&run=${encodeURIComponent(run.id)}`}
                       >${run.slotId ?? `Run ${run.id.slice(0, 8)}`}</a
                     > `,
                 )}

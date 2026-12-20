@@ -1,11 +1,19 @@
 import type { ChatClientContext } from '../contracts/index.js';
 
+import {
+  isRunInventoryView,
+  normalizeViewAliasRoute,
+  normalizeViewRoutePath,
+} from './view-links-schema.js';
+
 export interface CommandCenterSurfaceDefinition {
   surfaceId: string;
   routePattern: string;
   routeRegex: string;
   routeParamNames: string[];
   queryParams: string[];
+  /** Narrows a route shared by two surfaces to the one its query selects. */
+  matchesQuery?: (params: URLSearchParams) => boolean;
   componentPath: string;
   componentSymbol: string;
   primaryEntities: string[];
@@ -250,20 +258,21 @@ export const COMMAND_CENTER_SURFACES: CommandCenterSurfaceDefinition[] = [
   },
   {
     surfaceId: 'runs-list',
-    routePattern: '#runs?family=:familyId',
-    routeRegex: '^runs$',
+    routePattern: '#sessions?kind=run&family=:familyId',
+    routeRegex: '^terminal$',
     routeParamNames: [],
-    queryParams: ['family'],
+    queryParams: ['kind', 'family'],
+    matchesQuery: isRunInventoryView,
     componentPath: 'apps/command-center/ui/src/components/runs/run-list.ts',
     componentSymbol: 'RunList',
     primaryEntities: ['runs', 'families', 'statuses', 'filters'],
     affordances: ['inspect-runs'],
     preferredTools: ['search_runs', 'list_active_runs', 'operator_snapshot', 'run_context_bundle'],
     sourceAnchors: [
-      'apps/command-center/ui/src/components/app-shell.ts:renderContent runs route',
+      'apps/command-center/ui/src/components/app-shell/main-view-renderers.ts:ROUTE_CONTENT_RENDERERS runs',
       'apps/command-center/ui/src/components/runs/run-list.ts:RunList',
     ],
-    sampleHash: '#runs?family=family-1',
+    sampleHash: '#sessions?kind=run&family=family-1',
   },
   {
     surfaceId: 'runs-compare',
@@ -395,9 +404,13 @@ function queryContext(query: Record<string, string>): Partial<ChatClientContext>
 
 export function matchCommandCenterSurface(hashValue: string): CommandCenterSurfaceMatch | null {
   const { hash, route, query } = parseCommandCenterHash(hashValue);
+  // Aliases (`#sessions`, `#runs`) resolve to the surface of their canonical route.
+  const canonical = parseCommandCenterHash(normalizeViewAliasRoute(hash));
+  const canonicalPath = normalizeViewRoutePath(canonical.route);
+  const canonicalParams = new URLSearchParams(canonical.query);
   for (const surface of COMMAND_CENTER_SURFACES) {
-    const match = route.match(new RegExp(surface.routeRegex));
-    if (!match) continue;
+    const match = canonicalPath.match(new RegExp(surface.routeRegex));
+    if (!match || surface.matchesQuery?.(canonicalParams) === false) continue;
     const routeParams: Record<string, string> = {};
     for (let i = 0; i < surface.routeParamNames.length; i++) {
       const value = decodePart(match[i + 1]);

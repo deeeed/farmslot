@@ -20,6 +20,7 @@ import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
 import type { GlobalFilters } from '../../state.js';
 import { parseRunsHashState, writeRunsHashState } from '../../state.js';
 import { resourcePresentationChanged } from '../../utils/resource-presentation.js';
+import { isRunInventoryHash } from '../../utils/run-inventory-hash.js';
 
 export type TabFilter = 'active' | 'history' | 'all';
 export type StatusFilter = RunStatus | 'all';
@@ -136,8 +137,7 @@ export abstract class RunListState extends LitElement {
   _onHashChange = () => this.restoreHashState();
 
   restoreHashState() {
-    const raw = location.hash.replace(/^#/, '');
-    if (!raw.startsWith('runs')) return;
+    if (!isRunInventoryHash()) return;
     const parsed = parseRunsHashState();
     const familyChanged = (parsed.family ?? '') !== this.familyFilter;
     const tagChanged = (parsed.tag ?? '') !== this.tagFilter;

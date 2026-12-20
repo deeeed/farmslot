@@ -303,7 +303,7 @@ const RUN_LIST_READY_AFTER = (since) => `(async()=>{
       return {observedAt,timeOrigin:performance.timeOrigin};
     await new Promise(resolve=>setTimeout(resolve,20));
   }
-  throw Error('Open the run list (#runs) and wait for it to become ready before measuring');
+  throw Error('Open the run list (#sessions?kind=run) and wait for it to become ready before measuring');
 })()`;
 
 // Gate workspaces render inside run detail's shadow root, so lookups cross shadow roots.

@@ -132,7 +132,7 @@ if (phase === 'store-navigation-web') {
   );
   const base = new URL(process.env.FARMSLOT_UI_URL ?? `http://localhost:${process.env.VITE_PORT}`);
   assert(['localhost', '127.0.0.1', '[::1]'].includes(base.hostname));
-  base.hash = 'runs';
+  base.hash = 'sessions?kind=run';
   await cdp('goto', base.href);
   const current = async () => {
     const deadline = Date.now() + 45000;
@@ -141,10 +141,10 @@ if (phase === 'store-navigation-web') {
       if (
         (await cdp('tabs')).some(
           (tab) =>
-            tab.type === 'page' && tab.url.startsWith(base.origin) && tab.url.includes('#runs'),
+            tab.type === 'page' && tab.url.startsWith(base.origin) && tab.url.includes('kind=run'),
         )
       ) {
-        value = await cdp('eval', 'runs', '--file', probe);
+        value = await cdp('eval', 'sessions', '--file', probe);
         if (value.status === 'ready' && value.diagnostics?.storage === 'opfs-sahpool') return value;
       }
       await delay(50);
@@ -192,7 +192,7 @@ if (phase === 'store-navigation-web') {
     process.env.FARMSLOT_RUN_WEB_EVIDENCE_DIR ?? path.join(home, 'navigation-proof', randomUUID());
   await mkdir(artifacts, { recursive: true });
   await writeFile(path.join(artifacts, 'navigation-cycles.json'), JSON.stringify(cycles, null, 2));
-  await cdp('screenshot', 'runs', path.join(artifacts, 'navigation-restored.png'));
+  await cdp('screenshot', 'sessions', path.join(artifacts, 'navigation-restored.png'));
   console.log(
     JSON.stringify({
       result: 'PASS',
@@ -384,10 +384,10 @@ if (phase === 'list-web') {
   await mkdir(artifacts, { recursive: true });
   const cdpPath = path.join(root, 'apps/command-center/scripts/cdp.mjs');
   const probePath = path.join(root, 'apps/command-center/scripts/probes/offline-run-list.js');
-  const route = 'runs';
+  const route = 'sessions';
   const base = new URL(process.env.FARMSLOT_UI_URL ?? `http://localhost:${process.env.VITE_PORT}`);
   assert(['localhost', '127.0.0.1', '[::1]'].includes(base.hostname));
-  base.hash = `runs?tab=all&tag=${tag}`;
+  base.hash = `sessions?kind=run&tab=all&tag=${tag}`;
   const cdp = async (...args) => {
     const { stdout } = await execute(process.execPath, [cdpPath, ...args], {
       timeout: 60000,
@@ -884,7 +884,7 @@ if (['progress-web', 'progress-detail-web', 'remote-progress-web'].includes(phas
         )
       ).stdout,
     );
-  let route = 'runs';
+  let route = 'sessions';
   const probe = path.join(
     root,
     'apps/command-center/scripts/probes',
@@ -1034,7 +1034,7 @@ if (['progress-web', 'progress-detail-web', 'remote-progress-web'].includes(phas
         };
         if (remote) await waitNode();
         if (detail) route = `run/${runId}`;
-        base.hash = detail ? route : `runs?tab=all&progressRun=${runId}`;
+        base.hash = detail ? route : `sessions?kind=run&tab=all&progressRun=${runId}`;
         await cdp('goto', base.href);
         await cdp('focus', route);
         const initial = await until(
@@ -2703,8 +2703,8 @@ if (phase === 'recipe-owner-web') {
     );
     assert.doesNotMatch(recovered.recipe.output, /Recipe replay accepted/);
     // Navigate using the router, then return to the same canonical fixture.
-    await cdp('eval', route, "location.hash='runs'; return true;");
-    await cdp('eval', 'runs', `location.hash=${JSON.stringify(route)}; return true;`);
+    await cdp('eval', route, "location.hash='sessions?kind=run'; return true;");
+    await cdp('eval', 'sessions', `location.hash=${JSON.stringify(route)}; return true;`);
     const reopened = await until(
       (value) => value.canonical && !value.paused && Boolean(value.recipe),
       'The reopened review must acquire its own idle output panel',
@@ -2739,7 +2739,7 @@ if (phase === 'recipe-owner-web') {
       });
     }
     if (browser) {
-      browser.base.hash = 'runs';
+      browser.base.hash = 'sessions?kind=run';
       await browser.cdp('goto', browser.base.href);
     }
   }
@@ -4023,7 +4023,7 @@ if (phase === 'history-web') {
     observed?.close();
     try {
       await commitStatus(originalStatus);
-      base.hash = 'runs';
+      base.hash = 'sessions?kind=run';
       await cdp('goto', base.href);
     } finally {
       if (seeded)
@@ -4250,7 +4250,7 @@ if (phase === 'slot-run-web') {
       await rpc('run.refreshMirror', { runId });
     }
     await rpc('run.tags.set', { runId, tags: original.tags ?? [] });
-    base.hash = 'runs';
+    base.hash = 'sessions?kind=run';
     await cdp('goto', base.href);
   }
   process.exit(0);
@@ -4440,7 +4440,7 @@ if (phase === 'dispatch-runs-web') {
       };
     },
   );
-  base.hash = 'runs';
+  base.hash = 'sessions?kind=run';
   await cdp('goto', base.href);
   console.log(JSON.stringify(result));
   process.exit(0);
@@ -4472,19 +4472,19 @@ if (phase === 'bulk-archive-web') {
           );
           assert(['localhost', '127.0.0.1', '[::1]'].includes(base.hostname));
           base.searchParams.set('archive-proof', tag);
-          base.hash = `runs?tab=all&tag=${tag}`;
+          base.hash = `sessions?kind=run&tab=all&tag=${tag}`;
           const until = async (ready, label) => {
             const deadline = Date.now() + 45000;
             let value;
             do {
-              value = await cdp('eval', 'runs', '--file', probePath);
+              value = await cdp('eval', 'sessions', '--file', probePath);
               if (ready(value)) return value;
               await delay(100);
             } while (Date.now() < deadline);
             assert.fail(`${label}: ${JSON.stringify(value)}`);
           };
           await cdp('goto', base.href);
-          await cdp('focus', 'runs');
+          await cdp('focus', 'sessions');
           await until(
             (value) =>
               value.freshness === 'ready' &&
@@ -4492,15 +4492,15 @@ if (phase === 'bulk-archive-web') {
               ids.every((id) => value.rows.some((row) => row.id === id && row.visible)),
             'Both disposable runs must be visible and current',
           );
-          await cdp('click', 'runs', 'run-list >>> .manage-btn');
+          await cdp('click', 'sessions', 'run-list >>> .manage-btn');
           for (const id of ids)
-            await cdp('click', 'runs', `run-list >>> [data-row-id="${id}"] .selector-btn`);
+            await cdp('click', 'sessions', `run-list >>> [data-row-id="${id}"] .selector-btn`);
           await until(
             (value) => value.selectedCount === 2 && value.archiveDisabled === false,
             'The explicit archive selection must contain both current runs',
           );
-          await cdp('screenshot', 'runs', path.join(artifacts, 'archive-two-selected.png'));
-          await cdp('click', 'runs', 'run-list >>> .actions-bar.manage .action-btn.cleanup');
+          await cdp('screenshot', 'sessions', path.join(artifacts, 'archive-two-selected.png'));
+          await cdp('click', 'sessions', 'run-list >>> .actions-bar.manage .action-btn.cleanup');
           await until(
             (value) =>
               value.freshness === 'ready' &&
@@ -4520,7 +4520,7 @@ if (phase === 'bulk-archive-web') {
               code: 'RUN_NOT_FOUND',
             });
           }
-          await cdp('screenshot', 'runs', path.join(artifacts, 'archive-two-completed.png'));
+          await cdp('screenshot', 'sessions', path.join(artifacts, 'archive-two-completed.png'));
           return {
             result: 'PASS',
             action: phase,

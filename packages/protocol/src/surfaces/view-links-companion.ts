@@ -5,6 +5,7 @@ import {
   settingsSectionRoute,
 } from './settings-view-state.js';
 import {
+  isRunInventoryView,
   PRIVATE_VIEW_QUERY_PARAMETERS,
   resolvePlanTabFromParams,
   sanitizeShareableViewRoute,
@@ -299,7 +300,17 @@ function mapPrsToCompanion(params: URLSearchParams): string {
   return formatCompanionPath(isAutomation ? '/pr-automation' : '/(tabs)/prs', out);
 }
 
-function mapTerminalToCompanion(params: URLSearchParams): string {
+function mapRunInventoryToCompanion(params: URLSearchParams): string | null {
+  const listParams = new URLSearchParams(params);
+  listParams.delete('kind');
+  const run = listParams.get('run');
+  return run
+    ? mapRunViewToCompanion(run, listParams)
+    : formatCompanionPath('/(tabs)/runs', listParams);
+}
+
+function mapTerminalToCompanion(params: URLSearchParams): string | null {
+  if (isRunInventoryView(params)) return mapRunInventoryToCompanion(params);
   const out = new URLSearchParams();
   const worker = params.get('worker');
   if (worker) {
@@ -349,13 +360,6 @@ const COLLECTION_MAPPERS: Readonly<Record<string, (params: URLSearchParams) => s
   config: mapConfigToCompanion,
   'config/settings': mapConfigToCompanion,
   'config/interface': mapConfigToCompanion,
-  runs: (params) => {
-    const run = params.get('run');
-    if (run) return mapRunViewToCompanion(run, params);
-    const out = new URLSearchParams();
-    appendRemainingParams(params, out, new Set());
-    return formatCompanionPath('/(tabs)/runs', out);
-  },
 };
 
 function mapCollectionRouteToCompanion(path: string, params: URLSearchParams): string | null {

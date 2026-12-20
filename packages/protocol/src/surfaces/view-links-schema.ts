@@ -23,7 +23,6 @@ export const CANONICAL_VIEW_ROUTES: ReadonlySet<string> = new Set([
   'plan',
   'prs',
   'decisions',
-  'runs',
   'runs/compare',
   'drops',
   'evals',
@@ -43,6 +42,26 @@ export const PLAN_ALIAS_ROUTE_TABS: Readonly<Record<string, PlanViewTab>> = {
   backlog: 'queue',
   'work-graphs': 'graph',
 };
+
+/** The query parameter an alias path carries once it lands on its canonical route. */
+export function viewAliasParam(path: string): readonly [key: string, value: string] | undefined {
+  const tab = PLAN_ALIAS_ROUTE_TABS[path];
+  if (tab) return ['tab', tab];
+  return path === 'runs' ? ['kind', 'run'] : undefined;
+}
+
+/**
+ * Whether a Sessions query opens the run inventory (`#sessions?kind=run`). A facet, selection or
+ * pane keeps `kind=run` as a filter inside the workbench.
+ */
+export function isRunInventoryView(params: URLSearchParams): boolean {
+  return (
+    params.get('kind') === 'run' &&
+    !params.get('facet') &&
+    !params.get('sel') &&
+    !params.get('pane')
+  );
+}
 
 const LEGACY_PLAN_BACKLOG_KEYS = [
   'backlogProject',
@@ -91,7 +110,7 @@ const NON_SHAREABLE_ROUTES = new Set(['onboarding', 'dev']);
 
 /** Normalize legacy/alias hash route paths onto their canonical Command Center route. */
 export function normalizeViewRoutePath(path: string): string {
-  if (path === 'sessions') return 'terminal';
+  if (path === 'sessions' || path === 'runs') return 'terminal';
   if (path.startsWith('sessions/')) return `terminal/${path.slice('sessions/'.length)}`;
   if (path === 'chat') return 'native';
   if (path.startsWith('chat/')) return `native/${path.slice('chat/'.length)}`;
@@ -101,23 +120,24 @@ export function normalizeViewRoutePath(path: string): string {
   return path;
 }
 
-/** Normalize legacy planning aliases (`#roadmap`, `#backlog`, `#work-graphs`) and tabless legacy backlog bookmarks onto `#plan?tab=...` while retaining all query parameters. */
-export function normalizePlanAliasRoute(route: string): string {
+/** Normalize aliases that imply a parameter (`#roadmap`, `#backlog`, `#work-graphs`, `#runs`) and tabless legacy backlog bookmarks onto their canonical route while retaining all query parameters. */
+export function normalizeViewAliasRoute(route: string): string {
   const parsed = parseRawViewRoute(route);
   if (!parsed) return route;
   const incoming = new URLSearchParams(parsed.query);
-  const aliasTab =
-    PLAN_ALIAS_ROUTE_TABS[parsed.path] ??
+  const alias =
+    viewAliasParam(parsed.path) ??
     (parsed.path === 'plan' && !incoming.get('tab') && hasLegacyPlanBacklogParams(incoming)
-      ? 'queue'
+      ? (['tab', 'queue'] as const)
       : undefined);
-  if (!aliasTab) return route;
+  if (!alias) return route;
+  const [aliasKey, aliasValue] = alias;
   const next = new URLSearchParams();
-  next.set('tab', aliasTab);
+  next.set(aliasKey, aliasValue);
   for (const [key, value] of incoming) {
-    if (key !== 'tab') next.append(key, value);
+    if (key !== aliasKey) next.append(key, value);
   }
-  return `#plan?${next.toString()}`;
+  return `#${normalizeViewRoutePath(parsed.path)}?${next.toString()}`;
 }
 
 function isKnownViewRoutePath(normalizedPath: string): boolean {
@@ -236,8 +256,8 @@ export function sanitizeShareableViewRoute(
 
   const incoming = new URLSearchParams(parsed.query);
   const sanitized = new URLSearchParams();
-  const aliasTab = PLAN_ALIAS_ROUTE_TABS[parsed.path];
-  if (aliasTab) sanitized.set('tab', aliasTab);
+  const alias = viewAliasParam(parsed.path);
+  if (alias) sanitized.set(alias[0], alias[1]);
   let stripped = false;
   for (const [key, value] of incoming) {
     if (/[\u0000-\u001f]/.test(value)) return null;
@@ -248,7 +268,7 @@ export function sanitizeShareableViewRoute(
     if (!VIEW_QUERY_PARAMETERS.has(key)) {
       if (!allowUnknown || !SAFE_VIEW_PARAM_KEY_RE.test(key)) return null;
     }
-    if (aliasTab && key === 'tab') {
+    if (alias && key === alias[0]) {
       stripped = true;
       continue;
     }

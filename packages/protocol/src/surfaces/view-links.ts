@@ -17,7 +17,8 @@ import {
   CANONICAL_VIEW_ROUTES,
   DEFAULT_EXECUTION_PLAN_TAB,
   hasLegacyPlanBacklogParams,
-  normalizePlanAliasRoute,
+  isRunInventoryView,
+  normalizeViewAliasRoute,
   normalizeViewRoutePath,
   PLAN_ALIAS_ROUTE_TABS,
   type PlanViewTab,
@@ -27,6 +28,7 @@ import {
   type SanitizeViewRouteOptions,
   validViewRoute,
   VIEW_QUERY_PARAMETERS,
+  viewAliasParam,
   viewLinkFromRoute,
   viewRouteFromLink,
   withoutSharedViewMarker,
@@ -40,7 +42,8 @@ export {
   companionRouteFromViewRoute,
   DEFAULT_EXECUTION_PLAN_TAB,
   hasLegacyPlanBacklogParams,
-  normalizePlanAliasRoute,
+  isRunInventoryView,
+  normalizeViewAliasRoute,
   normalizeViewRoutePath,
   PLAN_ALIAS_ROUTE_TABS,
   type PlanViewTab,
@@ -50,6 +53,7 @@ export {
   type SanitizeViewRouteOptions,
   validViewRoute,
   VIEW_QUERY_PARAMETERS,
+  viewAliasParam,
   viewLinkFromRoute,
   viewRouteFromLink,
 };
@@ -359,7 +363,8 @@ function companionViewRoute(location: CompanionViewLocation): string | null {
   }
   if (path === '/runs') {
     const selection = location.runFilters;
-    return route('runs', {
+    return route('terminal', {
+      kind: 'run',
       runsTab: location.runsTab ?? '',
       flow: selection?.flow ?? '',
       lane: selection?.lane ?? '',
@@ -583,7 +588,7 @@ export function resolveSharedViewLink(
   }
   if (!validViewRoute(candidate))
     return unavailable('Web link unavailable: invalid view selection.', 'invalid-view');
-  const normalizedCandidate = normalizePlanAliasRoute(candidate);
+  const normalizedCandidate = normalizeViewAliasRoute(candidate);
   const [path = '', query = ''] = normalizedCandidate.split('?');
   const params = new URLSearchParams(query);
   if (pinnedNativeFileView(path, params))

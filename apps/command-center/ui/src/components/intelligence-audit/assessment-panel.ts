@@ -651,7 +651,7 @@ export class AssessmentPanel extends LitElement {
                 record.consumer === 'copilot-context') &&
               record.subject.run
                 ? html` ·
-                    <a href=${`#runs?run=${encodeURIComponent(record.subject.run.id)}`}
+                    <a href=${`#sessions?kind=run&run=${encodeURIComponent(record.subject.run.id)}`}
                       >${record.consumer === 'decision-advice'
                         ? 'View decision in run'
                         : 'View run'}</a

@@ -675,7 +675,7 @@ export class RunList extends RunListState {
     if (ids.length !== 2) return;
     const [a, b] = ids.map((id) => this.runById(id)).filter(Boolean) as Run[];
     if (a && b && !canCompareRuns(a, b)) {
-      navigateHash(`runs?family=${encodeURIComponent(a.familyId)}`);
+      navigateHash(`sessions?kind=run&family=${encodeURIComponent(a.familyId)}`);
       return;
     }
     navigateHash(`runs/compare?a=${ids[0]}&b=${ids[1]}`);
@@ -1227,7 +1227,7 @@ export class RunList extends RunListState {
             <span class="family-title">${group.familyRootTicketOrPr}</span>
             <a
               class="family-link"
-              href=${`#runs?family=${encodeURIComponent(group.familyId)}`}
+              href=${`#sessions?kind=run&family=${encodeURIComponent(group.familyId)}`}
               @click=${(e: Event) => {
                 e.stopPropagation();
                 this.familyFilter = group.familyId;

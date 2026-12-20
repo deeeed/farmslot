@@ -3,8 +3,11 @@ import { html, LitElement, type PropertyValues } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
 import {
+  chooseWorkbenchFacet,
+  chooseWorkbenchKind,
   DEFAULT_SESSION_GROUP,
   Methods,
+  resolveActiveInspectorPane,
   type RuntimeCapabilityClaimEntry,
   type RuntimeCapabilityClaimsResult,
   SESSION_GROUP_FIELD,
@@ -17,6 +20,7 @@ import {
   type WorkbenchEntityDetail,
   type WorkbenchFacet,
   type WorkbenchFacetCounts,
+  type WorkbenchFilterChoice,
   type WorkbenchGetResult,
   type WorkbenchInspectorPane,
   type WorkbenchKindFilter,
@@ -34,7 +38,6 @@ import { ResourceQueryController } from '../shared/resource-query-controller.js'
 import { renderWorkbenchInspector } from './workbench-inspector.js';
 import { renderWorkbenchRail } from './workbench-rail.js';
 import { workbenchStyles } from './workbench-styles.js';
-import { resolveActiveInspectorPane } from './workbench-tree-model.js';
 
 const EMPTY_COUNTS: WorkbenchFacetCounts = {
   all: 0,
@@ -332,6 +335,11 @@ export class SessionsWorkbench extends LitElement {
     this.detailQuery.setQuery(resourceQuery<WorkbenchGetResult>(Methods.WORKBENCH_GET, { key }));
   }
 
+  private _applyFilter({ facet, kind }: WorkbenchFilterChoice): void {
+    this._facet = facet;
+    this._kind = kind;
+  }
+
   private _handleQueryInput(next: string): void {
     this._query = next;
     browserViewState.set(SESSION_SEARCH_FIELD, next, 'replace');
@@ -401,10 +409,10 @@ export class SessionsWorkbench extends LitElement {
             this._groupMode = mode;
           },
           onFacetChange: (facet) => {
-            this._facet = facet;
+            this._applyFilter(chooseWorkbenchFacet(facet, this._kind));
           },
           onKindChange: (kind) => {
-            this._kind = kind;
+            this._applyFilter(chooseWorkbenchKind(this._facet, kind));
           },
           onQueryInput: (query) => this._handleQueryInput(query),
           onSelectRow: (key) => this._selectRow(key),

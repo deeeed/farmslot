@@ -236,7 +236,7 @@ test('roadmap detail renders clickable backlog, run, and PR backlinks from the p
 
   const run = links.find((link) => link.kind === 'run')!;
   assert.equal(run.label, '2e357072');
-  assert.equal(run.href, '#runs?family=2e357072-36f3-4586-91c4-8e5b6bf362fe');
+  assert.equal(run.href, '#sessions?kind=run&family=2e357072-36f3-4586-91c4-8e5b6bf362fe');
 
   const pr = links.find((link) => link.kind === 'pr')!;
   assert.equal(pr.label, 'deeeed/farmslot#421');
@@ -295,7 +295,7 @@ test('an archived-only run family is shown without a dead navigation link', () =
 
   // A live family keeps its link.
   const live = roadmapDeliveryBacklinks(DELIVERED_PROJECTION).find((l) => l.kind === 'run')!;
-  assert.equal(live.href, '#runs?family=2e357072-36f3-4586-91c4-8e5b6bf362fe');
+  assert.equal(live.href, '#sessions?kind=run&family=2e357072-36f3-4586-91c4-8e5b6bf362fe');
 });
 
 test('delivery revision changes when a run transitions without changing counts', () => {

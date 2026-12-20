@@ -81,7 +81,7 @@ export async function rereviewLatestHead(host: RunDetailHost, run: Run): Promise
     if (!current()) return;
     if (result.mode === 'warm-handoff' && result.runId) {
       // The follow-up went to the retained reviewer session; watch it there.
-      navigateHash(`runs?run=${result.runId}`);
+      navigateHash(`sessions?kind=run&run=${result.runId}`);
       return;
     }
     const pr = result.submission?.request.pr;

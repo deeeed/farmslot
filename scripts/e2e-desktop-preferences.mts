@@ -146,7 +146,7 @@ assert(existsSync(encrypted));
 assert(!(await readFile(encrypted)).includes(token));
 assert.equal((await stat(encrypted)).mode & 0o777, 0o600);
 checks.push('default remembered login connects and writes encrypted credentials');
-cdp('eval', '-', 'location.hash="#runs"; return true;');
+cdp('eval', '-', 'location.hash="#sessions?kind=run"; return true;');
 await native(
   'e.BrowserWindow.getAllWindows()[0].setBounds({x:80,y:80,width:1100,height:760});return true;',
 );
@@ -181,7 +181,7 @@ assert(!existsSync(replacement), 'Use a fresh evidence directory');
 execFileSync('/bin/cp', ['-cR', originalApp, replacement]);
 await launch(replacement);
 await connected();
-assert.equal(value('location.hash'), '#runs');
+assert.equal(value('location.hash'), '#sessions?kind=run');
 assert.deepEqual(
   await native('return e.BrowserWindow.getAllWindows()[0].getNormalBounds();'),
   bounds,

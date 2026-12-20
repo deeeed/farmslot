@@ -26,7 +26,8 @@ test('artifact browser choices round-trip without replacing the evidence viewer 
     path: 'artifacts/checks/close sheet & report.md',
     preview: true,
   };
-  const initial = '#runs?project=demo&run=run-1&tab=evidence&artifactRun=run-1&artifact=other.png';
+  const initial =
+    '#sessions?kind=run&project=demo&run=run-1&tab=evidence&artifactRun=run-1&artifact=other.png';
   const hash = runDetailArtifactBrowserHash('run-1', view, initial);
   assert.deepEqual(artifactBrowserViewFromRunDetailHash(hash), view);
   assert.deepEqual(
@@ -60,9 +61,9 @@ test('returning to inventory drops artifact browser state', () => {
       path: 'artifacts/report.md',
       preview: true,
     },
-    '#runs?project=demo&run=run-1&tab=evidence',
+    '#sessions?kind=run&project=demo&run=run-1&tab=evidence',
   );
-  assert.equal(runInventoryHashFromDetail(hash), '#runs?project=demo');
+  assert.equal(runInventoryHashFromDetail(hash), '#sessions?kind=run&project=demo');
 });
 
 test('run detail helpers read selected step and artifact modal state', () => {
@@ -130,8 +131,14 @@ test('an acceptance evidence link carries its criterion, and closing or a plain 
 });
 
 test('run detail recognizes its embedded runs-inventory route', () => {
-  assert.equal(isRunDetailHashForRun('run-1', '#runs?run=run-1&runsTab=history'), true);
-  assert.equal(isRunDetailHashForRun('run-2', '#runs?run=run-1&runsTab=history'), false);
+  assert.equal(
+    isRunDetailHashForRun('run-1', '#sessions?kind=run&run=run-1&runsTab=history'),
+    true,
+  );
+  assert.equal(
+    isRunDetailHashForRun('run-2', '#sessions?kind=run&run=run-1&runsTab=history'),
+    false,
+  );
 });
 
 test('step hash updates preserve unrelated params and evidence modal params', () => {
@@ -170,15 +177,15 @@ test('artifact modal hash updates preserve step and unrelated params', () => {
 });
 
 test('embedded run detail updates keep the runs inventory route and filters', () => {
-  const hash = '#runs?projects=farmslot-farm&runsTab=all&run=run-1';
+  const hash = '#sessions?kind=run&projects=farmslot-farm&runsTab=all&run=run-1';
 
   assert.equal(
     runDetailStepHash('run-1', 'ci-pass', hash),
-    '#runs?projects=farmslot-farm&runsTab=all&run=run-1&step=ci-pass',
+    '#sessions?kind=run&projects=farmslot-farm&runsTab=all&run=run-1&step=ci-pass',
   );
   assert.equal(
     runDetailEvidenceArtifactHash('run-1', { path: 'captures/after.png' }, hash),
-    '#runs?projects=farmslot-farm&runsTab=all&run=run-1&artifactRun=run-1&artifact=captures%2Fafter.png',
+    '#sessions?kind=run&projects=farmslot-farm&runsTab=all&run=run-1&artifactRun=run-1&artifact=captures%2Fafter.png',
   );
 });
 
@@ -193,7 +200,7 @@ test('full-view navigation preserves filters and selected detail state', () => {
   assert.equal(
     standaloneRunDetailHash(
       'run-1',
-      '#runs?projects=farmslot-farm&runsTab=all&run=run-1&tab=pr-preview&step=ci-pass',
+      '#sessions?kind=run&projects=farmslot-farm&runsTab=all&run=run-1&tab=pr-preview&step=ci-pass',
     ),
     '#run/run-1?projects=farmslot-farm&runsTab=all&tab=pr-preview&step=ci-pass',
   );
@@ -204,7 +211,7 @@ test('back to inventory preserves its filters and removes detail-only state', ()
     runInventoryHashFromDetail(
       '#run/run-1?projects=farmslot-farm&runsTab=history&status=done&tab=pr-preview&file=report.md&step=ci-pass',
     ),
-    '#runs?projects=farmslot-farm&runsTab=history&status=done',
+    '#sessions?kind=run&projects=farmslot-farm&runsTab=history&status=done',
   );
 });
 
@@ -246,7 +253,7 @@ test('choosing another step closes the file the last step had open; history entr
 test('returning from standalone detail drops its run-owned progress expansion state', () => {
   const hash =
     '#run/current?subtasks=!current%3Aworker&stepDetails=current%3A6&projects=cc&panels=sidebar';
-  assert.equal(runInventoryHashFromDetail(hash), '#runs?projects=cc&panels=sidebar');
+  assert.equal(runInventoryHashFromDetail(hash), '#sessions?kind=run&projects=cc&panels=sidebar');
 });
 
 test('content search and its exact match preview round-trip, then leave with the run', () => {
@@ -260,10 +267,14 @@ test('content search and its exact match preview round-trip, then leave with the
     bundleDigest: 'bundle',
     contentSha256: 'a'.repeat(64),
   };
-  const hash = runDetailArtifactBrowserHash('run-1', view, '#runs?run=run-1&projects=cc');
+  const hash = runDetailArtifactBrowserHash(
+    'run-1',
+    view,
+    '#sessions?kind=run&run=run-1&projects=cc',
+  );
   assert.deepEqual(artifactBrowserViewFromRunDetailHash(hash), view);
   const reset = runInventoryHashFromDetail(hash);
-  assert.equal(reset, '#runs?projects=cc');
+  assert.equal(reset, '#sessions?kind=run&projects=cc');
 });
 
 test('run detail ?tab=diff opens the diff artifact view outside publication gates and releases cleanly when cleared', () => {
@@ -381,11 +392,11 @@ test('navigateHash replace-route updates location via replaceState and notifies 
 test('leaving a run or switching run rows clears snapshotDecision and snapshotBundle', async () => {
   const { runsHashWithState } = await import('../../state-url-state.js');
   const digest = 'a'.repeat(64);
-  const pinnedRunHash = `#runs?status=done&run=run-1&tab=diff&snapshotDecision=dec-1&snapshotBundle=${digest}`;
+  const pinnedRunHash = `#sessions?kind=run&status=done&run=run-1&tab=diff&snapshotDecision=dec-1&snapshotBundle=${digest}`;
 
   const backToRuns = runInventoryHashFromDetail(pinnedRunHash);
-  assert.equal(backToRuns, '#runs?status=done');
+  assert.equal(backToRuns, '#sessions?kind=run&status=done');
 
   const switchedRun = runsHashWithState({ status: 'done', run: 'run-2' }, pinnedRunHash);
-  assert.equal(switchedRun, '#runs?status=done&run=run-2');
+  assert.equal(switchedRun, '#sessions?kind=run&status=done&run=run-2');
 });

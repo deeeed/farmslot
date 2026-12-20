@@ -246,9 +246,9 @@ test('connected sidebar renders six primary routes, full-height Pinned Workspace
     },
   });
 
-  const rendered = litText(renderShellSidebar(host as never, 0));
+  const rendered = litText(renderShellSidebar(host as never));
   const sections = [...rendered.matchAll(/data-sidebar-section="?([a-z-]+)/g)].map((m) => m[1]);
-  assert.deepEqual(sections, ['fleet', 'terminal', 'plan', 'runs', 'prs', 'drops', 'config']);
+  assert.deepEqual(sections, ['fleet', 'terminal', 'plan', 'prs', 'drops', 'config']);
   const dropsIndex = rendered.indexOf('data-sidebar-section=drops');
   const pinnedIndex = rendered.indexOf('data-testid="sidebar-pinned-region"');
   const settingsIndex = rendered.indexOf('data-testid="sidebar-settings"');

@@ -184,11 +184,11 @@ try {
   const fleet = JSON.parse(cdp('gateway', 'fleet.status', '{}'));
   assert(fleet, 'Real gateway read must succeed');
   record('Dev profile connects through live UI and real gateway');
-  cdp('eval', '-', 'location.hash="#runs"; return true;');
+  cdp('eval', '-', 'location.hash="#sessions?kind=run"; return true;');
   await writeFile(index, original.replace('Farmslot Command Center', 'Farmslot live reload proof'));
   await waitFor(() => value('document.title === "Farmslot live reload proof"'), 'source reload');
   await connected();
-  assert.equal(value('location.hash'), '#runs');
+  assert.equal(value('location.hash'), '#sessions?kind=run');
   record('Source edit reloads automatically and retains login and route');
   await writeFile(index, original);
   await waitFor(() => value('document.title === "Farmslot Command Center"'), 'restore reload');

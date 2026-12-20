@@ -127,6 +127,7 @@ test('resolveShellHashState keeps Co-Pilot overlay open across normal farm route
   const persistentFarmHashes = [
     '#fleet',
     '#runs',
+    '#sessions?kind=run',
     '#prs',
     '#prs?pr=48322',
     '#plan',
@@ -415,4 +416,38 @@ test('resolveShellHashState normalizes legacy roadmap, backlog, and work-graphs 
   });
   assert.equal(barePlan.route, 'plan');
   assert.equal(barePlan.replaceHash, undefined);
+});
+
+test('#runs lands on the Sessions run inventory with every parameter it carried', () => {
+  const resolve = (currentHash: string) =>
+    resolveShellHashState({
+      currentHash,
+      access: 'farm',
+      connection: 'connected',
+      featureFlags: ALL_ENABLED_FLAGS,
+      defaultRoute: 'fleet',
+    });
+  const query = 'runsTab=all&family=fam-1&flow=dev&lane=fix&sort=oldest&q=deploy&tag=ci&run=r1';
+
+  for (const [currentHash, replaceHash] of [
+    ['#runs', '#sessions?kind=run'],
+    [`#runs?${query}`, `#sessions?kind=run&${query}`],
+    [`#sessions?kind=run&${query}`, undefined],
+    [`#terminal?kind=run&${query}`, undefined],
+  ] as const) {
+    const resolved = resolve(currentHash);
+    assert.equal(resolved.route, 'runs', currentHash);
+    assert.equal(resolved.replaceHash, replaceHash, currentHash);
+    // `run` selects an inventory row here, never a terminal pane.
+    assert.equal(resolved.terminalRunParam, '', currentHash);
+    assert.equal(resolved.slotParam, '', currentHash);
+  }
+
+  // Terminal targets and workbench filters keep the Sessions screen.
+  const pane = resolve('#sessions?run=r1');
+  assert.equal(pane.route, 'terminal');
+  assert.equal(pane.terminalRunParam, 'r1');
+  assert.equal(resolve('#sessions/slot-1?kind=run').slotParam, 'slot-1');
+  for (const workbench of ['facet=runs', 'kind=run&facet=needs-you', 'kind=run&sel=run%3Ar1'])
+    assert.equal(resolve(`#sessions?${workbench}`).route, 'terminal', workbench);
 });

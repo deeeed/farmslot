@@ -54,7 +54,9 @@ function fixture(frames, { closeCount = 1, merged } = {}) {
         return merged
           ? { result: { value: merged } }
           : {
-              exceptionDetails: { exception: { description: 'Error: Open the run list (#runs)' } },
+              exceptionDetails: {
+                exception: { description: 'Error: Open the run list (#sessions?kind=run)' },
+              },
             };
       if (method === 'Runtime.evaluate')
         return {
@@ -90,7 +92,7 @@ function fixture(frames, { closeCount = 1, merged } = {}) {
       receive = listener;
       return socket;
     },
-    tab: { url: 'http://localhost/#runs', webSocketDebuggerUrl: 'ws://localhost/cdp' },
+    tab: { url: 'http://localhost/#sessions?kind=run', webSocketDebuggerUrl: 'ws://localhost/cdp' },
     isClosed: () => closed,
   };
 }

@@ -21,6 +21,7 @@ export function renderRunListToolbar<Tab extends string>(ctx: RunListToolbarCont
     <div class="header">
       <h2>Runs</h2>
       <span class="count">${ctx.totalCount} total</span>
+      <a class="count" data-testid="runs-all-sessions-link" href="#sessions">All sessions</a>
     </div>
     <div class="toolbar">
       <button

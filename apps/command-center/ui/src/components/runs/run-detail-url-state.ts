@@ -1,6 +1,7 @@
 import { isTerminalRunStatus, type Run } from '@farmslot/protocol';
 import { ARTIFACT_BROWSER_PARAMS } from '@farmslot/protocol/surfaces/view-links';
 
+import { isRunInventoryHash, runInventoryHash } from '../../utils/run-inventory-hash.js';
 import { buildHash, parseHashRoute } from '../../utils/url-state.js';
 import {
   type ArtifactBrowserView,
@@ -110,7 +111,7 @@ export function runDetailArtifactBrowserHash(
   view: ArtifactBrowserView,
   hash: string = location.hash,
 ): string {
-  const { route, params } = parseHashRoute(hash);
+  const { params } = parseHashRoute(hash);
   for (const [key, value] of [
     [BROWSER_SEARCH, view.contentQuery !== undefined ? 'contents' : undefined],
     [BROWSER_CONTENT, view.contentQuery],
@@ -132,8 +133,7 @@ export function runDetailArtifactBrowserHash(
   else params.delete(BROWSER_PREVIEW);
   // Clearing or switching away from the diff filter releases a `#run/<id>?tab=diff` fallback.
   if (!view.types.has('diff') && params.get('tab') === 'diff') params.delete('tab');
-  if (!route.startsWith('runs')) params.delete('run');
-  return buildHash(route.startsWith('runs') ? route : runDetailRoute(runId), params);
+  return runDetailHash(runId, hash, params);
 }
 export const ARTIFACT_RUN_PARAM = 'artifactRun';
 export const ARTIFACT_PARAM = 'artifact';
@@ -151,7 +151,7 @@ export const GALLERY_ARTIFACT_VIEW = 'gallery';
 export function isRunDetailHashForRun(runId: string, hash: string = location.hash): boolean {
   const { route, params } = parseHashRoute(hash);
   return (
-    route === runDetailRoute(runId) || (route.startsWith('runs') && params.get('run') === runId)
+    route === runDetailRoute(runId) || (isRunInventoryHash(hash) && params.get('run') === runId)
   );
 }
 
@@ -177,7 +177,7 @@ export function runDetailStepHash(
   stepName: string | null,
   hash: string = location.hash,
 ): string {
-  const { route, params } = parseHashRoute(hash);
+  const { params } = parseHashRoute(hash);
   // Choosing another step closes the file the last step had open. Only here:
   // back/forward lands on a URL whose step and file already belong together.
   if (
@@ -194,8 +194,7 @@ export function runDetailStepHash(
   } else {
     params.delete(STEP_PARAM);
   }
-  if (!route.startsWith('runs')) params.delete('run');
-  return buildHash(route.startsWith('runs') ? route : runDetailRoute(runId), params);
+  return runDetailHash(runId, hash, params);
 }
 
 export function runDetailEvidenceArtifactHash(
@@ -207,7 +206,7 @@ export function runDetailEvidenceArtifactHash(
   /** Run detail's gallery of the criterion's files, rather than its review. */
   gallery = false,
 ): string {
-  const { route, params } = parseHashRoute(hash);
+  const { params } = parseHashRoute(hash);
   params.delete('artifactTrace');
   params.delete('artifactPhase');
   if (item) {
@@ -222,13 +221,13 @@ export function runDetailEvidenceArtifactHash(
   // Run detail's own viewer: never inherit the step inspector's claim.
   if (item && criterionId && gallery) params.set(ARTIFACT_VIEW_PARAM, GALLERY_ARTIFACT_VIEW);
   else params.delete(ARTIFACT_VIEW_PARAM);
-  if (!route.startsWith('runs')) params.delete('run');
-  return buildHash(route.startsWith('runs') ? route : runDetailRoute(runId), params);
+  return runDetailHash(runId, hash, params);
 }
 
 export function standaloneRunDetailHash(runId: string, hash: string = location.hash): string {
   const { params } = parseHashRoute(hash);
   params.delete('run');
+  params.delete('kind');
   return buildHash(runDetailRoute(runId), params);
 }
 
@@ -262,7 +261,14 @@ export function runInventoryHashFromDetail(hash: string = location.hash): string
   ]) {
     params.delete(key);
   }
-  return buildHash('runs', params);
+  return runInventoryHash(params);
+}
+
+/** A run opened from the inventory keeps that view; any other route lands on the run's own page. */
+function runDetailHash(runId: string, hash: string, params: URLSearchParams): string {
+  if (isRunInventoryHash(hash)) return runInventoryHash(params);
+  params.delete('run');
+  return buildHash(runDetailRoute(runId), params);
 }
 
 function runDetailRoute(runId: string): string {

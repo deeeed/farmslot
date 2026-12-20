@@ -17,6 +17,8 @@ import {
 } from '../app-shell-nav-model.js';
 import { decodeNativePaneUrlEntry, NATIVE_PANES_FIELD } from '../terminal/split-view-model.js';
 
+import { runInventoryItem } from './command-palette-run-inventory.js';
+
 export type CommandPaletteCategory =
   | 'Quick Actions'
   | 'Navigation'
@@ -107,7 +109,6 @@ const NAV_KEYWORDS: Partial<Record<ShellRoute, readonly string[]>> = {
   ],
   prs: ['prs', 'pull requests', 'github', 'reviews'],
   decisions: ['decisions', 'review', 'inbox', 'gates', 'approve'],
-  runs: ['runs', 'jobs', 'pipelines', 'history'],
   drops: ['drops', 'drop', 'clipboard', 'clip', 'artifacts', 'boards', 'notes', 'paste', 'share'],
   intelligence: ['intelligence', 'audit', 'incidents'],
   analytics: ['analytics', 'metrics', 'spend', 'telemetry'],
@@ -127,7 +128,6 @@ const NAV_SUBTITLES: Partial<Record<ShellRoute, string>> = {
   plan: 'Visual multi-graph canvas, execution queue, and ideas',
   prs: 'Open pull requests across projects',
   decisions: 'Review inbox and pending approval gates',
-  runs: 'Active and completed run pipelines',
   drops: 'Shared drops, live HTML boards, links, and snippets',
   intelligence: 'Incidents and quality audit feed',
   analytics: 'Fleet throughput and token analytics',
@@ -312,6 +312,8 @@ export function buildCommandPaletteItems(input: CommandPaletteBuildInput): Comma
       keywords: [nav.route, nav.label.toLowerCase(), ...(NAV_KEYWORDS[nav.route] ?? [])],
       href: `#${nav.route}`,
     });
+    // The run inventory lives inside Sessions, so it has no nav item of its own.
+    if (nav.route === 'terminal') items.push(runInventoryItem(input.route));
   }
 
   // 3. Active / Waiting / Parked Runs

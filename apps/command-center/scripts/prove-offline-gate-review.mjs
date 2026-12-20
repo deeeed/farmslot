@@ -657,7 +657,7 @@ const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.l
 async function measure(target, viewer, persistent, connected = true) {
   const samples = [];
   for (let index = 0; index < 5; index++) {
-    await navigate(target, url(`${viewer}-${index}`, '#runs'));
+    await navigate(target, url(`${viewer}-${index}`, '#sessions?kind=run'));
     await until(
       (value) =>
         value.loaded &&
@@ -797,7 +797,7 @@ if (DESKTOP) {
 
 // ── 4. Recovery ──
 await checkpoint('cold-recovery');
-await navigate(A, url('owner', '#runs'));
+await navigate(A, url('owner', '#sessions?kind=run'));
 await until((value) => value.connection === 'connected', 'Owner reconnects', A, {
   timeout: 60000,
 });
@@ -882,7 +882,7 @@ evidence.measurements = { nothingHeld, afterPrefetch, offlineHeld };
 await save('gate-open-measurements', evidence.measurements);
 assert.equal(nothingHeld.samples.length + afterPrefetch.samples.length, 10);
 claims.gateReviewDiffMeasured = true;
-await navigate(A, url('owner', '#runs'));
+await navigate(A, url('owner', '#sessions?kind=run'));
 await until((value) => value.connection === 'connected', 'Owner back on runs', A, {
   timeout: 60000,
 });
@@ -981,7 +981,7 @@ await devtools(async (call) => {
   const { identifier } = await call('Page.addScriptToEvaluateOnNewDocument', {
     source: SOCKET_LOG,
   });
-  await call('Page.navigate', { url: url('operator', '#runs') });
+  await call('Page.navigate', { url: url('operator', '#sessions?kind=run') });
   await delay(3000);
   await call('Page.removeScriptToEvaluateOnNewDocument', { identifier });
 }, A);

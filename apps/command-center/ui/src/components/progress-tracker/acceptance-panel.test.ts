@@ -834,7 +834,7 @@ test('non-recipe follow-up runs render neutral Not run rows, calm Not run packag
   assert.match(text, /data-tone=info/);
   assert.doesNotMatch(text, /Refresh the gate package/);
   assert.match(text, /acceptance-prior-family-proof/);
-  assert.match(text, /#runs\?run=abcdef12-3456-7890-abcd-ef1234567890/);
+  assert.match(text, /#sessions\?kind=run&run=abcdef12-3456-7890-abcd-ef1234567890/);
   assert.match(text, /abcdef12 @ 9876543/);
   assert.match(text, /\(2\/2\)/);
 });

@@ -41,8 +41,9 @@ import { reviewRunLabel } from './pr-review-status.js';
 function formatCardTime(value?: string) {
   return value ? new Date(value).toLocaleString() : 'Not observed yet';
 }
-function cardRunLink(id?: string) {
-  return id ? html`<a href=${`#runs?run=${encodeURIComponent(id)}`}>Open run</a>` : nothing;
+function cardRunLink(id = '') {
+  const href = `#sessions?kind=run&run=${encodeURIComponent(id)}`;
+  return id ? html`<a href=${href}>Open run</a>` : nothing;
 }
 
 export function reviewCard(

@@ -350,11 +350,11 @@ try {
   }
   for (const [width, height] of VIEWPORTS) {
     page.resize(width, height);
-    await cdp('eval', 'run', "location.hash='runs'");
+    await cdp('eval', 'run', "location.hash='sessions?kind=run'");
     const list = async () =>
       (await cdp(
         'eval',
-        'runs',
+        'sessions',
         `const walk=r=>[...r.querySelectorAll('*')].flatMap(e=>e.shadowRoot?[e,...walk(e.shadowRoot)]:[e]);const all=walk(document);${rows}`,
       )) as { width: number; overflow: number; queued: boolean; blocked: boolean };
     const seen = await poll(
@@ -367,8 +367,8 @@ try {
       60_000,
     );
     assert.ok(seen.overflow <= 0, `no horizontal overflow at ${width}`);
-    await cdp('screenshot', 'runs', path.join(output, `run-list-${width}.png`));
-    await cdp('eval', 'runs', `location.hash='run/${queuedId}'`);
+    await cdp('screenshot', 'sessions', path.join(output, `run-list-${width}.png`));
+    await cdp('eval', 'sessions', `location.hash='run/${queuedId}'`);
   }
 
   // A person aborts the queued run from its detail with real clicks.

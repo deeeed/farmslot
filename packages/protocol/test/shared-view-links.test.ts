@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { matchCommandCenterSurface } from '../src/surfaces/command-center.js';
 import {
+  CANONICAL_VIEW_ROUTES,
   commandCenterUrlError,
   companionRouteFromViewRoute,
-  normalizePlanAliasRoute,
+  isRunInventoryView,
+  normalizeViewAliasRoute,
   PRIVATE_VIEW_QUERY_PARAMETERS,
   receiveSharedViewLink,
   resolvePlanTabFromParams,
@@ -376,7 +379,10 @@ test('unfiltered collections explicitly replace saved browser filters and preser
     { companion: { pathname: '/runs', params: {}, projects: [], machines: [], runsTab: 'all' } },
     base,
   );
-  assert.equal(result.status === 'available' ? result.route : null, '#runs?runsTab=all');
+  assert.equal(
+    result.status === 'available' ? result.route : null,
+    '#terminal?kind=run&runsTab=all',
+  );
 });
 
 test('a run terminal without an observed worktree never promises a missing web pane', () => {
@@ -693,9 +699,12 @@ test('sanitizeShareableViewRoute strips private parameters and supports OTA-skew
   }
   assert.equal(
     sanitizeShareableViewRoute('#runs?run=r1&token=secret&connect=cfg&sharedView=1&draft=hello'),
-    '#runs?run=r1',
+    '#terminal?kind=run&run=r1',
   );
-  assert.equal(sanitizeShareableViewRoute('#runs?token=secret&password=pw&code=999'), '#runs');
+  assert.equal(
+    sanitizeShareableViewRoute('#runs?token=secret&password=pw&code=999'),
+    '#terminal?kind=run',
+  );
 
   // Strict mode rejects unknown routes and unknown parameters.
   assert.equal(sanitizeShareableViewRoute('#future-view?futureParam=1'), null);
@@ -944,6 +953,16 @@ test('Desktop view links round-trip into Companion Expo Router paths and strip p
     ],
     ['farmslot://view/#runs?run=run-1&panel=timeline', '/workspace/run/run-1/timeline'],
     ['farmslot://view/#runs?sort=oldest&projects=core', '/(tabs)/runs?sort=oldest&projects=core'],
+    [
+      'farmslot://view/#sessions?kind=run&run=run-1&panel=timeline',
+      '/workspace/run/run-1/timeline',
+    ],
+    ['farmslot://view/#sessions?kind=run&tag=ci', '/(tabs)/runs?tag=ci'],
+    [
+      'farmslot://view/#sessions?kind=run&facet=attention',
+      '/(tabs)/workers?kind=run&facet=attention',
+    ],
+    ['farmslot://view/#sessions?kind=run&sel=run%3Ar1', '/(tabs)/workers?kind=run&sel=run%3Ar1'],
     ['farmslot://view/#dispatch?projects=core', '/dispatch-queue?projects=core'],
   ];
 
@@ -1012,23 +1031,23 @@ test('viewRouteFromCompanionLink maps native Companion links and rejects unsafe 
 
 test('tabless legacy backlog bookmarks resolve to queue while graph deep links preserve graph selection', () => {
   assert.equal(
-    normalizePlanAliasRoute('#plan?item=bl_42&projects=core'),
+    normalizeViewAliasRoute('#plan?item=bl_42&projects=core'),
     '#plan?tab=queue&item=bl_42&projects=core',
   );
   assert.equal(
-    normalizePlanAliasRoute('#plan?create=1&projects=core'),
+    normalizeViewAliasRoute('#plan?create=1&projects=core'),
     '#plan?tab=queue&create=1&projects=core',
   );
   assert.equal(
-    normalizePlanAliasRoute('#plan?item=bl_42&mode=edit'),
+    normalizeViewAliasRoute('#plan?item=bl_42&mode=edit'),
     '#plan?tab=queue&item=bl_42&mode=edit',
   );
   assert.equal(
-    normalizePlanAliasRoute('#plan?sort=title&direction=asc'),
+    normalizeViewAliasRoute('#plan?sort=title&direction=asc'),
     '#plan?tab=queue&sort=title&direction=asc',
   );
-  assert.equal(normalizePlanAliasRoute('#plan?graph=wg_1&view=dag'), '#plan?graph=wg_1&view=dag');
-  assert.equal(normalizePlanAliasRoute('#plan'), '#plan');
+  assert.equal(normalizeViewAliasRoute('#plan?graph=wg_1&view=dag'), '#plan?graph=wg_1&view=dag');
+  assert.equal(normalizeViewAliasRoute('#plan'), '#plan');
 
   assert.equal(resolvePlanTabFromParams(new URLSearchParams('item=bl_42')), 'queue');
   assert.equal(resolvePlanTabFromParams(new URLSearchParams('create=1')), 'queue');
@@ -1051,4 +1070,40 @@ test('tabless legacy backlog bookmarks resolve to queue while graph deep links p
   const fromPlan = companionRouteFromViewRoute('#plan?graph=wg_1&view=dag');
   assert.equal(fromPlan, '/(tabs)/plan?graph=wg_1&view=dag');
   assert.equal(graphField.read(new URLSearchParams(fromPlan?.split('?')[1] ?? '')), 'wg_1');
+});
+
+test('#runs is an alias for the run inventory and keeps every list parameter', () => {
+  const query = 'runsTab=all&family=fam-1&flow=dev&lane=fix&sort=oldest&q=deploy&tag=ci&run=r1';
+  assert.equal(normalizeViewAliasRoute(`#runs?${query}`), `#terminal?kind=run&${query}`);
+  assert.equal(normalizeViewAliasRoute('#runs'), '#terminal?kind=run');
+  assert.equal(normalizeViewAliasRoute('#runs?kind=chat'), '#terminal?kind=run');
+  assert.equal(normalizeViewAliasRoute('#runs/compare?a=r1&b=r2'), '#runs/compare?a=r1&b=r2');
+  assert.equal(CANONICAL_VIEW_ROUTES.has('runs'), false);
+  assert.equal(validViewRoute('#runs?runsTab=all'), true);
+
+  assert.equal(isRunInventoryView(new URLSearchParams('kind=run&family=fam-1')), true);
+  for (const workbench of [
+    '',
+    'kind=chat',
+    'kind=run&facet=runs',
+    'kind=run&sel=x',
+    'kind=run&pane=p',
+  ])
+    assert.equal(isRunInventoryView(new URLSearchParams(workbench)), false, workbench);
+});
+
+test('surface matching resolves Sessions aliases to the surface their query selects', () => {
+  for (const [hash, surfaceId] of [
+    ['#runs?family=fam-1', 'runs-list'],
+    ['#sessions?kind=run&family=fam-1', 'runs-list'],
+    ['#sessions', 'terminal'],
+    ['#sessions?kind=run&facet=attention', 'terminal'],
+    ['#sessions/slot-1', 'terminal'],
+    ['#runs/compare?a=r1&b=r2', 'runs-compare'],
+  ])
+    assert.equal(matchCommandCenterSurface(hash)?.surface.surfaceId, surfaceId, hash);
+  assert.equal(
+    matchCommandCenterSurface('#sessions?kind=run&family=fam-1')?.context.selectedFamilyId,
+    'fam-1',
+  );
 });

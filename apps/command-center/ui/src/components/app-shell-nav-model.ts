@@ -76,7 +76,6 @@ export const SHELL_NAV_ITEMS: readonly ShellNavItem[] = [
   { route: 'fleet', icon: '#', label: 'Fleet', section: 'primary' },
   { route: 'terminal', icon: '>', label: 'Sessions', section: 'primary' },
   { route: 'plan', icon: '≡', label: 'Plan', section: 'primary' },
-  { route: 'runs', icon: '@', label: 'Runs', section: 'primary' },
   { route: 'prs', icon: '&', label: 'PRs', section: 'primary' },
   { route: 'drops', icon: '[]', label: 'Drops', section: 'primary' },
   { route: 'copilot', icon: '✦', label: 'Co-Pilot', section: 'secondary' },
@@ -135,14 +134,14 @@ export function navItemTitle(item: Pick<ShellNavItem, 'label' | 'shortcut'>): st
 }
 
 /**
- * Alias `#sessions` / `#sessions/<slot>` onto `'terminal'`, `#chat` / `#chat/...` onto `'native'`,
+ * Alias `#sessions` / `#sessions/<slot>` / `#runs` onto `'terminal'`, `#chat` / `#chat/...` onto `'native'`,
  * `#settings` / `#settings/...` onto `'config'`, and `#inbox` onto `'decisions'`.
  */
 export function normalizeShellHashPath(hashPath: string): string {
   if (hashPath === 'settings') return 'config';
   if (hashPath.startsWith('settings/')) return `config/${hashPath.slice('settings/'.length)}`;
   if (hashPath === 'inbox') return 'decisions';
-  if (hashPath === 'sessions') return 'terminal';
+  if (hashPath === 'sessions' || hashPath === 'runs') return 'terminal';
   if (hashPath.startsWith('sessions/')) return `terminal/${hashPath.slice('sessions/'.length)}`;
   if (hashPath === 'chat') return 'native';
   if (hashPath.startsWith('chat/')) return `native/${hashPath.slice('chat/'.length)}`;

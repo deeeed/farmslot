@@ -363,3 +363,11 @@ test('stepPaletteIndex wraps cleanly across bounds and handles empty lists', () 
   assert.equal(stepPaletteIndex(4, -1, 1), 0);
   assert.equal(stepPaletteIndex(4, -1, -1), 3);
 });
+
+test('Runs stays in Quick Jump and opens the Sessions run inventory', () => {
+  const runs = (route: 'runs' | 'fleet') =>
+    buildCommandPaletteItems({ route, runs: [], slots: [] }).find((item) => item.id === 'nav:runs');
+  assert.equal(runs('fleet')?.href, '#sessions?kind=run');
+  assert.equal(runs('fleet')?.badge, undefined);
+  assert.equal(runs('runs')?.badge, 'Current');
+});

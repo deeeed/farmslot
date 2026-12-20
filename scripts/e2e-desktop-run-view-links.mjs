@@ -32,7 +32,7 @@ await writeFile(
   path.join(profile, 'preferences.json'),
   JSON.stringify({
     shortcut: '',
-    route: '#runs',
+    route: '#sessions?kind=run',
     development: { enabled: true, url: ui },
   }),
 );
@@ -80,14 +80,14 @@ try {
   cdp('click', '-', 'button.primary');
   for (const route of [
     `#run/${runId}?step=monitor`,
-    `#runs?run=${runId}&step=monitor`,
+    `#sessions?kind=run&run=${runId}&step=monitor`,
     `#run/${runId}?artifactRun=${runId}&artifact=artifacts%2Freport.md`,
     `#run/${runId}?artifactRun=${runId}&artifact=artifacts%2Fvideos%2Frecipe-run.mp4&artifactTrace=7&artifactPhase=end`,
   ]) {
     // Normal URL navigation, followed by the real button and desktop IPC.
     cdp('eval', '-', `location.hash=${JSON.stringify(route)};return true;`);
     await waitFor(() => value('location.hash') === route);
-    if (route.includes('artifact=') || route.startsWith('#runs?')) {
+    if (route.includes('artifact=') || route.startsWith('#sessions?kind=run&')) {
       // Closing the overlay erases the selected artifact; exercise the button's
       // actual native IPC endpoint while that selection remains open.
       const copied = JSON.parse(
@@ -137,7 +137,7 @@ try {
   cdp(
     'eval',
     '-',
-    `location.hash=${JSON.stringify(`#runs?run=${runId}&step=monitor&token=fixture-marker`)};return true;`,
+    `location.hash=${JSON.stringify(`#sessions?kind=run&run=${runId}&step=monitor&token=fixture-marker`)};return true;`,
   );
   const rejected = JSON.parse(
     cdp(
