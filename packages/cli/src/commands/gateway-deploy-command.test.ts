@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 
@@ -58,11 +58,12 @@ async function deployable(t: TestContext, { install = true, startedAgo = 0 } = {
       nodeBinary: process.execPath,
     });
   const entry = path.join(checkout.root, 'services/gateway/dist/.build-hash');
-  const startedAt = () => statSync(entry).mtimeMs + MINUTE - startedAgo;
+  const gatewayProcess = { started: statSync(entry).mtimeMs + MINUTE - startedAgo };
+  const startedAt = () => gatewayProcess.started;
   launchd.calls.length = 0;
   const builds: string[][] = [];
-  /** What the next build script rebuilds. */
-  const changes = { gateway: false, ui: false };
+  /** What the next build script rebuilds, the gateway `built` ms after its process started. */
+  const changes = { gateway: false, ui: false, built: MINUTE };
   const deploy = (...args: string[]) =>
     invoke(
       t,
@@ -76,6 +77,8 @@ async function deployable(t: TestContext, { install = true, startedAgo = 0 } = {
             if (script === 'build-dist-atomic.mjs' && changes.gateway) {
               checkout.write('services/gateway/src/index.ts', `// ${Math.random()}\n`);
               checkout.build('gateway');
+              const later = new Date(gatewayProcess.started + changes.built);
+              utimesSync(entry, later, later);
             }
             if (script === 'build-ui-atomic.mjs' && changes.ui)
               checkout.write('apps/command-center/ui/dist/.build-hash', 'next\n');
@@ -85,7 +88,7 @@ async function deployable(t: TestContext, { install = true, startedAgo = 0 } = {
         args.filter((arg) => !arg.startsWith('--url=')),
       ),
     );
-  return { launchd, checkout, service, builds, changes, deploy };
+  return { launchd, checkout, service, builds, changes, deploy, gatewayProcess };
 }
 
 const restarts = (launchd: FakeLaunchd) =>
@@ -128,6 +131,16 @@ test('gateway deploy keeps a process started within the second its build finishe
   assert.deepEqual(restarts(f.launchd), []);
 });
 
+test('gateway deploy does not restart again a gateway already restarted onto its build', async (t) => {
+  const f = await deployable(t);
+  f.changes.gateway = true;
+  f.gatewayProcess.started += 10 * MINUTE;
+  f.changes.built = -5 * MINUTE;
+  const result = JSON.parse((await f.deploy()).stdout);
+  assert.deepEqual([result.gateway, result.restarted], ['rebuilt', null]);
+  assert.deepEqual(restarts(f.launchd), []);
+});
+
 test('gateway deploy never restarts a service stopped or reinstalled while it built', async (t) => {
   const other = fixtureCheckout(t);
   other.build('gateway');
@@ -146,7 +159,10 @@ test('gateway deploy never restarts a service stopped or reinstalled while it bu
     });
     const result = await f.deploy();
     assert.equal(result.failed, true);
-    assert.match(result.stderr, /stopped or reinstalled during the deploy/);
+    assert.match(
+      result.stderr,
+      reinstall ? /deploy from that checkout/ : /stopped or reinstalled during the deploy/,
+    );
     assert.deepEqual(restarts(f.launchd), []);
   }
 });

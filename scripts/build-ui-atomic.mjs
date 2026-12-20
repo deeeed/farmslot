@@ -104,12 +104,12 @@ function viteBuild(ui, outDir) {
   const manifest = createRequire(path.join(ui, 'package.json')).resolve('vite/package.json');
   const { bin } = JSON.parse(fs.readFileSync(manifest, 'utf8'));
   const vite = path.join(path.dirname(manifest), typeof bin === 'string' ? bin : bin.vite);
-  // Nothing of the calling shell reaches the bundle, so the receipt covers all that does: a hosted
-  // build's base path, VITE_* values (set them in the UI's .env files, which are inputs) and a
-  // development NODE_ENV.
+  // No setting of the calling shell reaches the bundle (a hosted build's base path, VITE_* values,
+  // a variable an .env file expands), so the receipt covers all that does. Set VITE_* values in the
+  // UI's .env files, which are inputs.
   const env = Object.fromEntries(
-    Object.entries(process.env).filter(
-      ([name]) => !name.startsWith('VITE_') && !['FARMSLOT_CC_BASE', 'NODE_ENV'].includes(name),
+    ['PATH', 'HOME', 'TMPDIR', 'TERM', 'CI', 'NODE_OPTIONS'].flatMap((name) =>
+      process.env[name] === undefined ? [] : [[name, process.env[name]]],
     ),
   );
   return new Promise((resolve, reject) => {

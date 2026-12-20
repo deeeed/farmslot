@@ -11,7 +11,7 @@ const FAKE_VITE = `const fs=require('fs'),path=require('path');
 const out=process.argv[process.argv.indexOf('--outDir')+1];
 fs.mkdirSync(out);
 fs.writeFileSync(path.join(out,'partial'),'');
-fs.writeFileSync('../seen',JSON.stringify({live:fs.existsSync('dist/index.html')&&fs.readFileSync('dist/index.html','utf8'),env:['FARMSLOT_CC_BASE','VITE_FARMSLOT_GATEWAY_URL'].filter((name)=>name in process.env)}));
+fs.writeFileSync('../seen',JSON.stringify({live:fs.existsSync('dist/index.html')&&fs.readFileSync('dist/index.html','utf8'),env:['FARMSLOT_CC_BASE','VITE_FARMSLOT_GATEWAY_URL','GATEWAY_HOST'].filter((name)=>name in process.env)}));
 if(fs.existsSync('../during.cjs'))require(path.resolve('../during.cjs'));
 if(fs.existsSync('../fails'))process.exit(1);
 fs.writeFileSync(path.join(out,'index.html'),fs.readFileSync('src/main.ts','utf8'));`;
@@ -107,6 +107,7 @@ test('build-ui-atomic replaces a build without a receipt, and bakes nothing in f
   for (const [name, value] of [
     ['FARMSLOT_CC_BASE', '/cc/'],
     ['VITE_FARMSLOT_GATEWAY_URL', 'ws://elsewhere'],
+    ['GATEWAY_HOST', 'elsewhere'],
   ]) {
     const saved = process.env[name];
     process.env[name] = value;

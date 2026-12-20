@@ -81,13 +81,12 @@ function restartReason(
   if (opts.force || opts.restart) return `--${opts.restart ? 'restart' : 'force'}`;
   // A service the operator stopped stays stopped.
   if (!status.loaded) return null;
-  if (gateway === 'rebuilt') return 'gateway rebuilt';
-  // Built earlier (by hand, or by a deploy that failed before its restart) but not yet running.
+  // The process, not the outcome above, says what it runs: the build may have been made by hand or by a
+  // deploy that failed before its restart, and someone may have restarted onto this one already.
   // The start is known to the second: one within the build's own second counts as after it.
   const started = status.pid === null ? null : startedAt(status.pid);
-  return started === null || started + 1000 <= built
-    ? 'its process predates the current build'
-    : null;
+  if (started !== null && started + 1000 > built) return null;
+  return gateway === 'rebuilt' ? 'gateway rebuilt' : 'its process predates the current build';
 }
 
 /**
@@ -110,6 +109,14 @@ async function restartOnto(
   );
 }
 
+function assertRunsRoot(service: GatewayService, root: string): void {
+  const installed = service.definition();
+  if (installed && !sameRealPath(installed.root, root))
+    throw new GatewayServiceError(
+      `${service.label} runs ${installed.root}, not this checkout (${root}); deploy from that checkout`,
+    );
+}
+
 async function deploy(
   cmd: Command,
   opts: DeployOptions,
@@ -118,13 +125,9 @@ async function deploy(
 ): Promise<DeployResult> {
   const root = deps.root();
   const service = deps.serviceFor(opts.instance);
-  const installed = service.definition();
   // Both are known before the build, which takes about a minute.
-  if (installed && !sameRealPath(installed.root, root))
-    throw new GatewayServiceError(
-      `${service.label} runs ${installed.root}, not this checkout (${root}); deploy from that checkout`,
-    );
-  if (!installed && opts.restart)
+  assertRunsRoot(service, root);
+  if (!service.definition() && opts.restart)
     throw new GatewayServiceError(
       `${service.label} is not installed; run: farmslot gateway install`,
     );
@@ -136,17 +139,21 @@ async function deploy(
   };
   const gatewayEntry = compiledEntryPath(root, 'gateway');
   const gatewayOutcome = track(gatewayEntry);
-  const nodeOutcome = track(compiledEntryPath(root, 'node'));
+  const nodeEntry = compiledEntryPath(root, 'node');
+  const nodeOutcome = track(nodeEntry);
   const uiOutcome = track(uiDistIndex(root));
   deps.build('build-dist-atomic.mjs', [...force, root, ...Object.values(SERVICE_PACKAGES)], root);
   if (!opts.skipUi) deps.build('build-ui-atomic.mjs', [...force, root], root);
 
-  if (!existsSync(gatewayEntry))
-    throw new Error(`${gatewayEntry} is missing from its build; run again with --force`);
+  for (const entry of [gatewayEntry, nodeEntry])
+    if (!existsSync(entry))
+      throw new Error(`${entry} is missing from its build; run again with --force`);
   const gateway = gatewayOutcome();
   let status = service.status();
   const restarted = restartReason(status, gateway, builtAt(gatewayEntry), opts, deps.startedAt);
   if (restarted) {
+    // Reinstalled from another checkout during the build: not ours to drain either.
+    assertRunsRoot(service, root);
     const { loaded } = status;
     const restart = () => restartOnto(service, root, loaded);
     status = await drainThen(cmd, service, opts, output, restart);

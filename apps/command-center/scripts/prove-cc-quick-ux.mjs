@@ -219,7 +219,7 @@ async function proveDoctor({ page, read, capture }, name) {
       return [...(doctor?.shadowRoot.querySelectorAll('section.section')??[])].map(e=>
         [text(e.querySelector('.section-title > span')),
          text(e.querySelector('.section-actions > span'))].join(': '));`);
-  const settled = (rows) => rows.length === 7 && rows.every((row) => /: (ok|warn|fail)$/.test(row));
+  const settled = (rows) => rows.length === 8 && rows.every((row) => /: (ok|warn|fail)$/.test(row));
   const settle = (label) =>
     until(
       async () => {
