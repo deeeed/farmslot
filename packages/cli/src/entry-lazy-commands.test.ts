@@ -18,12 +18,6 @@ function shape(command: Command): unknown {
   };
 }
 
-/**
- * Registered on demand only, so `farmslot --help` and shell completion do not list it yet. Add it
- * to registerCommands, then empty this set.
- */
-const LAZY_ONLY = new Set(['work']);
-
 test('a lazily registered command is exactly the command the full registration builds', async () => {
   const full = new Command();
   registerCommands(full);
@@ -35,10 +29,6 @@ test('a lazily registered command is exactly the command the full registration b
       [name],
       `${name} registers only itself`,
     );
-    if (LAZY_ONLY.has(name)) {
-      assert.ok(!full.commands.some((command) => command.name() === name), `${name} is listed now`);
-      continue;
-    }
     const registered = full.commands.find((command) => command.name() === name);
     assert.ok(registered, `${name} is part of the full registration`);
     assert.deepEqual(shape(alone.commands[0]!), shape(registered), `${name} has the same surface`);
