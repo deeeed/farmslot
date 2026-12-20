@@ -28,6 +28,11 @@ const settingsStyles = html`<style>
     flex-direction: column;
     min-height: 100%;
   }
+  /* The document reset (* { padding: 0 }) beats each tab's :host padding. */
+  farm-app .fa-settings gateway-doctor,
+  farm-app .fa-settings interface-toolbar-settings {
+    padding: 16px;
+  }
   farm-app .fa-settings-tabs {
     display: flex;
     gap: 4px;

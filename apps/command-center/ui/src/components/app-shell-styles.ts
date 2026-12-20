@@ -672,6 +672,11 @@ export function renderAppShellStyles(
       farm-app fleet-summary-bar {
         padding: 0 84px 0 ${spacing.xl};
       }
+      @media (max-width: 720px) {
+        farm-app fleet-summary-bar {
+          padding: 0 72px 0 8px;
+        }
+      }
       farm-app .fa-main {
         flex: 1;
         display: flex;

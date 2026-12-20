@@ -82,6 +82,22 @@ export class CopyViewLink extends LitElement {
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+    /* Phone activity bar: show the result below the button instead of growing the bar. */
+    @media (max-width: 720px) {
+      :host([compact]) {
+        position: relative;
+      }
+      :host([compact]) span:not(:empty) {
+        position: absolute;
+        top: calc(100% + 4px);
+        right: 0;
+        z-index: 50;
+        padding: 4px 8px;
+        border-radius: 5px;
+        background: #292933;
+        color: white;
+      }
+    }
   `;
 
   render() {

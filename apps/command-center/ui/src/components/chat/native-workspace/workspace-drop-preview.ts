@@ -32,7 +32,13 @@ import {
   type MarkdownDocumentView,
   renderMarkdownDocument,
 } from '../../shared/markdown-document-preview.js';
+import { renderPreviewFullscreenButton } from '../../shared/preview-fullscreen-frame.js';
 import { ResourceQueryController } from '../../shared/resource-query-controller.js';
+
+import {
+  renderWorkspaceExpandToggle,
+  requestWorkspaceExpand,
+} from './workspace-chrome-controls.js';
 
 const COPIED_MS = 1500;
 const dropsQuery = resourceQuery<DropListResult>(Methods.DROP_LIST, {});
@@ -90,6 +96,9 @@ export class WorkspaceDropPreview extends LitElement {
 
   /** Drop slug or id. */
   @property() dropKey = '';
+  /** Set beside Chat, where the panel can take the full session width. */
+  @property({ type: Boolean }) expandable = false;
+  @property({ type: Boolean }) expanded = false;
   @state() private grant?: DropArtifactGrant;
   @state() private grantError = '';
   @state() private frameBlocked = false;
@@ -259,6 +268,13 @@ export class WorkspaceDropPreview extends LitElement {
         <div class="preview-title-wrap">
           <div class="preview-title" data-testid="workspace-drop-title">${title}</div>
         </div>
+        ${renderWorkspaceExpandToggle({
+          expandable: this.expandable,
+          expanded: this.expanded,
+          onToggle: () => requestWorkspaceExpand(this, this.expanded),
+          className: 'btn',
+        })}
+        ${renderPreviewFullscreenButton({ testId: 'workspace-drop-fullscreen', className: 'btn' })}
         <button
           class="btn"
           data-testid="workspace-drop-close"
@@ -268,9 +284,13 @@ export class WorkspaceDropPreview extends LitElement {
         </button>
         ${this.renderActions(drop)}
       </div>
-      ${drop
-        ? this.renderBody(drop, title)
-        : html`<div class=${query.error ? 'error' : 'empty'} role="status">${notice}</div>`}`;
+      <preview-fullscreen-frame label=${title}
+        >${drop
+          ? this.renderBody(drop, title)
+          : html`<div class=${query.error ? 'error' : 'empty'} role="status">
+              ${notice}
+            </div>`}</preview-fullscreen-frame
+      >`;
   }
 }
 

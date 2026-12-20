@@ -108,15 +108,21 @@ function renderSidebarSectionStyles(sidebarExpanded: boolean) {
     }
     farm-app .fa-sidebar-footer {
       display: flex;
+      align-self: stretch;
       flex-direction: ${sidebarExpanded ? 'row' : 'column'};
       align-items: center;
-      flex-wrap: wrap;
+      flex-wrap: ${sidebarExpanded ? 'wrap' : 'nowrap'};
       gap: 4px;
       padding: ${sidebarExpanded ? '4px 8px' : '4px 0'};
       border-top: 1px solid ${colors.bgCardHover};
     }
     farm-app .fa-sidebar-footer .fa-version-footer {
-      flex: 1 1 100%;
+      flex: ${sidebarExpanded ? '1 1 100%' : 'none'};
+      max-width: 100%;
+    }
+    farm-app .fa-sidebar-footer .fa-version-footer--compact {
+      margin: 0;
+      padding: 0 0 4px;
     }
     farm-app .fa-sidebar-shortcuts {
       display: flex;

@@ -32,6 +32,7 @@ export interface WorkspaceExpandControl {
   expandable: boolean;
   expanded: boolean;
   onToggle: () => void;
+  className?: string;
 }
 
 export function renderWorkspaceExpandToggle(control?: WorkspaceExpandControl) {
@@ -41,7 +42,7 @@ export function renderWorkspaceExpandToggle(control?: WorkspaceExpandControl) {
     : 'Expand Workspace to full width';
   return html`<button
     type="button"
-    class="ws-icon-btn"
+    class=${control.className ?? 'ws-icon-btn'}
     data-testid="workspace-expand-toggle"
     aria-pressed=${control.expanded}
     aria-label=${label}
