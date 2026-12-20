@@ -5,7 +5,6 @@ import {
   mkdir,
   opendir,
   readFile,
-  readlink,
   realpath,
   rename,
   rm,
@@ -36,6 +35,8 @@ import { loadPoolConfigs } from '../fleet/state.js';
 import { registerHostOperations, withHostOperation } from '../observability/performance.js';
 import { farmslotRoot } from '../projects/repo-root.js';
 
+import { assertSkillsSourceBoundary, hashSymlinkEntry } from './skills-source-boundary.js';
+
 export { normalizeSkillsSourceOverrideInput, toPortableSkillsSourceOverride };
 
 const resolveOperation = 'skillsSourceOverride.resolve';
@@ -49,13 +50,6 @@ const MAX_TREE_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_TREE_TOTAL_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MAX_TREE_ENTRIES = 10_000;
 const DEFAULT_TREE_WALK_TIMEOUT_MS = 10_000;
-const SKILLS_BOUNDARY_MARKERS = [
-  'skills',
-  'templates',
-  'plugins',
-  '.claude-plugin',
-  'SKILL.md',
-] as const;
 
 export interface ResolveSkillsSourceOverrideOptions {
   /** Base node-wide Skills repo used when resolving `ref`-only overrides without mutating it. */
@@ -291,21 +285,6 @@ async function assertGitCheckoutRoot(dir: string, label: string): Promise<void> 
   }
 }
 
-async function assertSkillsSourceBoundary(dir: string, label: string): Promise<void> {
-  for (const marker of SKILLS_BOUNDARY_MARKERS) {
-    try {
-      await lstat(path.join(dir, marker));
-      return;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
-      throw error;
-    }
-  }
-  throw new Error(
-    `${label} (${dir}) does not expose a recognized Skills source boundary (expected one of: ${SKILLS_BOUNDARY_MARKERS.join(', ')}).`,
-  );
-}
-
 async function readHeadAndTree(
   dir: string,
   label: string,
@@ -504,43 +483,20 @@ async function computeCheckoutTreeDigest(input: {
       const info = await lstat(fullPath);
 
       if (info.isSymbolicLink()) {
-        const linkTarget = await readlink(fullPath);
-        let resolvedTarget: string;
-        try {
-          resolvedTarget = await realpath(fullPath);
-        } catch (error) {
-          throw new Error(
-            `Skills override contains an unresolvable symlink "${relPath}" -> "${linkTarget}"; refusing fail-closed.`,
-            { cause: error },
-          );
-        }
-        if (!isWithinRoot(input.canonicalPath, resolvedTarget)) {
-          throw new Error(
-            `Skills override symlink "${relPath}" escapes the checkout root (${resolvedTarget}); refusing fail-closed.`,
-          );
-        }
-        const targetStat = await stat(resolvedTarget);
-        if (!targetStat.isFile()) {
-          throw new Error(
-            `Skills override symlink "${relPath}" does not point to a regular file; refusing fail-closed.`,
-          );
-        }
-        if (targetStat.size > MAX_TREE_FILE_BYTES) {
-          throw new Error(
-            `Skills override file "${relPath}" exceeds the ${MAX_TREE_FILE_BYTES} byte digest limit.`,
-          );
-        }
-        totalBytes += targetStat.size;
-        if (totalBytes > MAX_TREE_TOTAL_BYTES) {
-          throw new Error(
-            `Skills override content exceeds the ${MAX_TREE_TOTAL_BYTES} byte digest limit.`,
-          );
-        }
-        const content = await readBoundedFile(resolvedTarget, budget);
-        hash.update(`symlink:${relPath}:${linkTarget}:${content.length}\n`, 'utf8');
-        hash.update(content);
-        hash.update('\n', 'utf8');
-        captured?.push({ kind: 'symlink', relPath, linkTarget });
+        totalBytes += await hashSymlinkEntry({
+          canonicalPath: input.canonicalPath,
+          fullPath,
+          relPath,
+          totalBytes,
+          maxFileBytes: MAX_TREE_FILE_BYTES,
+          maxTotalBytes: MAX_TREE_TOTAL_BYTES,
+          readFileContent: (filePath) => readBoundedFile(filePath, budget),
+          hash,
+          onSymlink: captured
+            ? (linkRelPath, linkTarget) =>
+                captured.push({ kind: 'symlink', relPath: linkRelPath, linkTarget })
+            : undefined,
+        });
         continue;
       }
 
@@ -736,6 +692,29 @@ type SnapshotCacheInspection =
   | { state: 'stale'; reason: string }
   | { state: 'valid'; digest: string; checkoutPath: string };
 
+async function verifySnapshotBoundaryAndDigest(input: {
+  canonicalCheckout: string;
+  resolvedSha: string;
+  treeSha: string;
+  receipt: SnapshotReceipt;
+  bounds?: TreeWalkBounds;
+}): Promise<SnapshotCacheInspection> {
+  await assertSkillsSourceBoundary(input.canonicalCheckout, 'skills snapshot', input.bounds);
+  const { treeDigest: actualTreeDigest } = await computeCheckoutTreeDigest({
+    canonicalPath: input.canonicalCheckout,
+    resolvedSha: input.resolvedSha,
+    treeSha: input.treeSha,
+    bounds: input.bounds,
+  });
+  if (actualTreeDigest !== input.receipt.treeDigest) {
+    return {
+      state: 'stale',
+      reason: `content digest mismatch (expected ${input.receipt.treeDigest}, found ${actualTreeDigest})`,
+    };
+  }
+  return { state: 'valid', digest: input.receipt.digest, checkoutPath: input.canonicalCheckout };
+}
+
 async function inspectSnapshotBundle(
   bundleDir: string,
   expected: {
@@ -837,20 +816,13 @@ async function inspectSnapshotBundle(
     }
   }
 
-  // Verify complete full-tree byte digest against the trusted receipt (catches ignored files).
-  const { treeDigest: actualTreeDigest } = await computeCheckoutTreeDigest({
-    canonicalPath: canonicalCheckout,
+  return verifySnapshotBoundaryAndDigest({
+    canonicalCheckout,
     resolvedSha: expected.resolvedSha,
     treeSha: expected.treeSha,
+    receipt,
     bounds,
   });
-  if (actualTreeDigest !== receipt.treeDigest) {
-    return {
-      state: 'stale',
-      reason: `content digest mismatch (expected ${receipt.treeDigest}, found ${actualTreeDigest})`,
-    };
-  }
-  return { state: 'valid', digest: receipt.digest, checkoutPath: canonicalCheckout };
 }
 
 function buildProtectBudget(bounds?: TreeWalkBounds): TreeWalkBudget {
@@ -961,7 +933,7 @@ async function materializeReadOnlyRefSnapshot(
       );
     }
     const canonicalStaging = await canonicalDirectory(stagingCheckoutDir, 'skills snapshot');
-    await assertSkillsSourceBoundary(canonicalStaging, 'skills snapshot');
+    await assertSkillsSourceBoundary(canonicalStaging, 'skills snapshot', bounds);
     const { treeDigest } = await computeCheckoutTreeDigest({
       canonicalPath: canonicalStaging,
       resolvedSha,
@@ -1154,7 +1126,7 @@ async function resolveSkillsSourceOverrideInner(
       checkAllowedRoots: true,
     });
     await assertGitCheckoutRoot(canonicalPath, 'skillsSourceOverride.path');
-    await assertSkillsSourceBoundary(canonicalPath, 'skillsSourceOverride.path');
+    await assertSkillsSourceBoundary(canonicalPath, 'skillsSourceOverride.path', walkBounds);
     const { resolvedSha, treeSha } = await readHeadAndTree(
       canonicalPath,
       'skillsSourceOverride.path',
@@ -1246,7 +1218,7 @@ export function verifyResolvedSkillsSourceOverride(
     const label = expected.mode === 'ref' ? 'skills snapshot' : 'skillsSourceOverride.path';
     const canonicalPath = await canonicalDirectory(expected.resolvedPath, label);
     await assertGitCheckoutRoot(canonicalPath, label);
-    await assertSkillsSourceBoundary(canonicalPath, label);
+    await assertSkillsSourceBoundary(canonicalPath, label, options);
     const { resolvedSha, treeSha } = await readHeadAndTree(canonicalPath, label);
     const receipt = await readSnapshotReceipt(snapshotReceiptPath(canonicalPath));
     if (receipt === 'missing' || receipt === 'invalid') {

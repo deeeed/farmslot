@@ -1,0 +1,1 @@
+- Allow Skills source overrides for domain-structured Skills repositories exposing real `domains/*/skills` directories and in-repo directory symlinks while continuing to reject symlinked boundaries, escaping targets, and symlinks to `.git`.
