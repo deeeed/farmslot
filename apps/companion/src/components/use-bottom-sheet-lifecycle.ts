@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { AccessibilityInfo, BackHandler } from 'react-native';
 import {
   cancelAnimation,
+  runOnJS,
   type SharedValue,
   useSharedValue,
   withSpring,
@@ -14,6 +15,18 @@ import {
   BOTTOM_SHEET_TIMING_DURATION_MS,
   resolveMotionTransition,
 } from './bottom-sheet-model';
+import {
+  computeSheetExitDistance,
+  followOwner,
+  initialSheetPresence,
+  isAwaitingNativeDismiss,
+  reduceSheetPresence,
+  resolveSheetEntryFrame,
+  shouldAnimateSheetClose,
+} from './bottom-sheet-presence';
+
+/** Longest wait for UIKit's dismissal report, which normally follows within a frame or two. */
+const NATIVE_DISMISS_TIMEOUT_MS = 1000;
 
 export interface SheetSharedValues {
   translateY: SharedValue<number>;
@@ -53,18 +66,80 @@ export function useReduceMotionPreference(): boolean {
   return reduced;
 }
 
+/** Keeps a sheet rendered until it has slid out, then reports its dismissal once. */
+export function useSheetPresence(
+  visible: boolean,
+  onDismiss: (() => void) | undefined,
+  nativeDismiss: boolean,
+) {
+  const [presence, dispatch] = useReducer(reduceSheetPresence, visible, initialSheetPresence);
+  // Follow the owner during render, so a reopened sheet never paints one closed frame.
+  const next = followOwner(presence.phase, visible);
+  if (next) dispatch(next);
+
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
+  const reportedRef = useRef(presence.dismissals);
+  useEffect(() => {
+    if (reportedRef.current === presence.dismissals) return;
+    reportedRef.current = presence.dismissals;
+    onDismissRef.current?.();
+  }, [presence.dismissals]);
+
+  const finishClose = useCallback(
+    (cycle: number) =>
+      dispatch({ type: 'close-finished', cycle, awaitsNativeDismiss: nativeDismiss }),
+    [nativeDismiss],
+  );
+  const handleNativeDismiss = useCallback(() => dispatch({ type: 'native-dismissed' }), []);
+  const awaitingNative = isAwaitingNativeDismiss(presence.phase);
+  useEffect(() => {
+    if (!awaitingNative) return;
+    const timer = setTimeout(handleNativeDismiss, NATIVE_DISMISS_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [awaitingNative, handleNativeDismiss]);
+  return { phase: presence.phase, cycle: presence.cycle, finishClose, handleNativeDismiss };
+}
+
+/** Slides the sheet below the viewport and fades its backdrop, then runs `onFinish` on JS. */
+export function animateSheetExit(
+  sv: SheetSharedValues,
+  exitDistance: number,
+  animated: boolean,
+  onFinish: () => void,
+) {
+  'worklet';
+  sv.dismissingSV.value = 1;
+  if (!animated) {
+    sv.translateY.value = exitDistance;
+    sv.backdropProgress.value = 0;
+    runOnJS(onFinish)();
+    return;
+  }
+  sv.backdropProgress.value = withTiming(0, { duration: BOTTOM_SHEET_TIMING_DURATION_MS });
+  sv.translateY.value = withTiming(
+    exitDistance,
+    { duration: BOTTOM_SHEET_TIMING_DURATION_MS },
+    (finished) => {
+      if (finished) runOnJS(onFinish)();
+    },
+  );
+}
+
 export function useBottomSheetLifecycle(
   visible: boolean,
+  present: boolean,
   dismissible: boolean,
   onClose: () => void,
 ) {
   const sheetIdRef = useRef<symbol | null>(null);
   if (!sheetIdRef.current) sheetIdRef.current = Symbol('bottom-sheet');
 
+  // Registered until the sheet is gone, so nothing can present over one that is still leaving.
   useEffect(() => {
-    if (!visible || !sheetIdRef.current) return;
+    if (!present || !sheetIdRef.current) return;
     return activeSheetRegistry.open(sheetIdRef.current);
-  }, [visible]);
+  }, [present]);
 
   useEffect(() => {
     if (!visible || typeof BackHandler?.addEventListener !== 'function') return;
@@ -137,6 +212,9 @@ export function useSheetVisibilityMotion(
   sv: SheetSharedValues,
   params: {
     visible: boolean;
+    cycle: number;
+    viewportHeight: number;
+    onCloseFinished: (cycle: number) => void;
     hasDetents: boolean;
     detentHeights: readonly number[];
     initialDetentIndex: number;
@@ -147,6 +225,9 @@ export function useSheetVisibilityMotion(
 ) {
   const {
     visible,
+    cycle,
+    viewportHeight,
+    onCloseFinished,
     hasDetents,
     detentHeights,
     initialDetentIndex,
@@ -155,19 +236,29 @@ export function useSheetVisibilityMotion(
     dismissCalledRef,
   } = params;
   const wasVisibleRef = useRef(false);
+  const closingCycleRef = useRef<number | null>(null);
 
   useEffect(() => {
     const justOpened = visible && !wasVisibleRef.current;
+    const justClosed = !visible && wasVisibleRef.current;
     wasVisibleRef.current = visible;
 
     if (!visible) {
-      cancelAnimation(sv.translateY);
-      cancelAnimation(sv.backdropProgress);
+      if (!justClosed) return;
       cancelAnimation(sv.sheetHeightSV);
-      dismissCalledRef.current = false;
-      sv.dismissingSV.value = 0;
       sv.headerDragActiveSV.value = 0;
       sv.bodyDragActiveSV.value = 0;
+      const animated = shouldAnimateSheetClose({
+        reducedMotion,
+        alreadyOffscreen: dismissCalledRef.current,
+      });
+      dismissCalledRef.current = false;
+      closingCycleRef.current = cycle;
+      const sheetHeight = hasDetents ? sv.sheetHeightSV.value : sv.measuredHeightSV.value;
+      animateSheetExit(sv, computeSheetExitDistance(sheetHeight, viewportHeight), animated, () => {
+        if (closingCycleRef.current === cycle) closingCycleRef.current = null;
+        onCloseFinished(cycle);
+      });
       return;
     }
 
@@ -183,9 +274,11 @@ export function useSheetVisibilityMotion(
       return;
     }
 
+    const midClose = closingCycleRef.current !== null;
+    closingCycleRef.current = null;
     dismissCalledRef.current = false;
     sv.dismissingSV.value = 0;
-    sv.scrollOffsetY.value = 0;
+    if (!midClose) sv.scrollOffsetY.value = 0;
     sv.currentDetentSV.value = initialDetentIndex;
     if (hasDetents) {
       sv.sheetHeightSV.value = initialHeight;
@@ -199,18 +292,24 @@ export function useSheetVisibilityMotion(
       return;
     }
 
-    sv.translateY.value = Math.max(initialHeight, 320);
-    sv.backdropProgress.value = 0;
+    const entry = resolveSheetEntryFrame({ midClose, sheetHeight: initialHeight });
+    if (entry) {
+      sv.translateY.value = entry.translateY;
+      sv.backdropProgress.value = entry.backdropOpacity;
+    }
     sv.translateY.value = withSpring(0, BOTTOM_SHEET_SPRING_CONFIG);
     sv.backdropProgress.value = withTiming(1, { duration: transition.durationMs });
   }, [
+    cycle,
     detentHeights,
     dismissCalledRef,
     hasDetents,
     initialDetentIndex,
     initialHeight,
+    onCloseFinished,
     reducedMotion,
     sv,
+    viewportHeight,
     visible,
   ]);
 }

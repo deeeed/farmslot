@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Linking, Platform } from 'react-native';
+import { Alert, Linking } from 'react-native';
 
 import { useAppUpdates } from '../../hooks/useAppUpdates';
 import { useWhatsNewRuntime } from '../../hooks/useWhatsNewRuntime';
@@ -17,6 +17,9 @@ import { formatDiagnosticsRowSummary } from './settings-summary-model';
 import type { SettingsHeroCardProps } from './SettingsHeroCard';
 import { useSettingsGatewayController } from './use-settings-gateway-controller';
 import { useVoiceSettingsController } from './use-voice-settings-controller';
+
+/** The modal a closing settings sheet opens once it is gone. */
+type SheetHandoff = 'pairing-scanner' | 'whats-new';
 
 export interface UseSettingsControllerInput {
   requestedSheet?: string | string[];
@@ -36,7 +39,7 @@ export function useSettingsController({
   );
   const [whatsNewVisible, setWhatsNewVisible] = useState(false);
   const [activeSheet, setActiveSheet] = useState<SettingsSheetKind>(null);
-  const pendingScannerOpenRef = useRef(false);
+  const pendingHandoffRef = useRef<SheetHandoff | null>(null);
 
   const tmuxPrefix = useTerminalPrefsStore((s) => s.tmuxPrefix);
   const setTmuxPrefix = useTerminalPrefsStore((s) => s.setTmuxPrefix);
@@ -50,7 +53,7 @@ export function useSettingsController({
   }, [onConsumeRequestedSheet, requestedSheet]);
 
   const openSettingsSheet = useCallback((sheet: Exclude<SettingsSheetKind, null>) => {
-    pendingScannerOpenRef.current = false;
+    pendingHandoffRef.current = null;
     setActiveSheet(sheet);
   }, []);
 
@@ -98,30 +101,23 @@ export function useSettingsController({
 
   const { handleOpenPairingScanner } = gateway;
 
+  // iOS refuses a second modal while a sheet is up, so the sheet closes first and hands off.
+  const closeSheetThen = useCallback((handoff: SheetHandoff) => {
+    pendingHandoffRef.current = handoff;
+    setActiveSheet(null);
+  }, []);
+
   const handleOpenPairingFromSheet = useCallback(() => {
-    if (activeSheet !== null) {
-      // Close the active sheet before presenting the QR scanner modal (iOS refuses dual Modals).
-      pendingScannerOpenRef.current = true;
-      setActiveSheet(null);
-      return;
-    }
-    void handleOpenPairingScanner();
-  }, [activeSheet, handleOpenPairingScanner]);
+    if (activeSheet !== null) closeSheetThen('pairing-scanner');
+    else void handleOpenPairingScanner();
+  }, [activeSheet, closeSheetThen, handleOpenPairingScanner]);
 
-  const handleGatewaySheetDismiss = useCallback(() => {
-    if (!pendingScannerOpenRef.current) return;
-    pendingScannerOpenRef.current = false;
-    void handleOpenPairingScanner();
+  const handleSheetDismiss = useCallback(() => {
+    const handoff = pendingHandoffRef.current;
+    pendingHandoffRef.current = null;
+    if (handoff === 'pairing-scanner') void handleOpenPairingScanner();
+    else if (handoff === 'whats-new') setWhatsNewVisible(true);
   }, [handleOpenPairingScanner]);
-
-  useEffect(() => {
-    if (Platform.OS === 'ios') return;
-    if (activeSheet === null && pendingScannerOpenRef.current) {
-      // RN Modal onDismiss is iOS-only; on Android open the scanner once the sheet closes.
-      pendingScannerOpenRef.current = false;
-      void handleOpenPairingScanner();
-    }
-  }, [activeSheet, handleOpenPairingScanner]);
 
   const versionBadgeLabel = appEnvironment.appVersion.startsWith('v')
     ? appEnvironment.appVersion
@@ -187,7 +183,8 @@ export function useSettingsController({
     whatsNewPayload,
     whatsNewVisible,
     onCloseSheet: closeSettingsSheet,
-    onGatewaySheetDismiss: handleGatewaySheetDismiss,
+    onSheetDismiss: handleSheetDismiss,
+    onOpenWhatsNew: () => closeSheetThen('whats-new'),
     onOpenExternalUrl: (url) => void handleOpenExternalUrl(url),
     onBarcodeScanned: (result) => void gateway.handlePairingBarcodeScanned(result),
     onClosePairingScanner: gateway.closePairingScanner,

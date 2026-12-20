@@ -1,0 +1,4 @@
+- Settings, attachments, screen capture, changed files, Skills, Live Plan, terminal keys, window picker, Sources and read-status details now open as the same bottom sheet: drag it down, tap outside or press Back to close.
+- Bottom sheets slide out when you close them instead of vanishing, and close at once with Reduce Motion on.
+- Fix "What's New" inside Updates, Diagnostics & About: the sheet closes first, then the notes open.
+- The floating Quick Actions button hides while any of these sheets is open.

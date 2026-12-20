@@ -174,37 +174,6 @@ export const workerTerminalStyles = StyleSheet.create({
     padding: spacing.sm,
   },
   disabledButton: { opacity: 0.5 },
-  windowPickerBackdrop: {
-    alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    flex: 1,
-    justifyContent: 'center',
-    padding: spacing.lg,
-  },
-  windowPickerCard: {
-    backgroundColor: colors.bgSurface,
-    borderColor: colors.bgCard,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    maxHeight: '70%',
-    padding: spacing.md,
-    width: '100%',
-  },
-  windowPickerHeader: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: spacing.sm,
-  },
-  windowPickerTitle: {
-    color: colors.textPrimary,
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  windowPickerClose: {
-    color: colors.accent,
-    fontSize: 13,
-  },
   windowPickerMuted: {
     color: colors.textMuted,
     padding: spacing.sm,
@@ -215,9 +184,7 @@ export const workerTerminalStyles = StyleSheet.create({
     padding: spacing.sm,
     textAlign: 'center',
   },
-  windowPickerList: {
-    marginTop: spacing.xs,
-  },
+  windowPickerList: { paddingHorizontal: spacing.xl, paddingVertical: spacing.md },
   windowPickerItem: {
     backgroundColor: colors.bgBase,
     borderColor: colors.bgCard,

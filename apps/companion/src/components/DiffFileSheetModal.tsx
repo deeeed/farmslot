@@ -1,26 +1,19 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import {
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import React from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import type { DiffFileEntry, DiffFileFilter } from '../lib/diff';
 import { triggerSelectionHaptic } from '../lib/haptics';
 import { colors, fonts, radii, spacing, tabularNums } from '../lib/theme';
 
+import { BottomSheet, BottomSheetHeader, BottomSheetScrollView } from './BottomSheet';
 import {
   diffProgressSummary,
   isLowSignalDiffFile,
   splitDiffPath,
 } from './mobile-diff-review-model';
+
+// Fixed heights keep the search field above the keyboard however few files match.
+const DETENTS = [0.6, 0.86] as const;
 
 const FILTERS: ReadonlyArray<{ id: DiffFileFilter; label: string }> = [
   { id: 'all', label: 'All' },
@@ -61,59 +54,32 @@ export function DiffFileSheetModal({
   onClose,
   onDismiss,
 }: DiffFileSheetModalProps) {
-  const insets = useSafeAreaInsets();
   const isIos = Platform.OS === 'ios';
-  const [contentMounted, setContentMounted] = useState(visible);
-
-  useEffect(() => {
-    if (visible) {
-      setContentMounted(true);
-    } else if (!isIos) {
-      // RN Modal's onDismiss only fires on iOS; unmount immediately on Android after close.
-      setContentMounted(false);
-    }
-  }, [isIos, visible]);
-
-  const handleDismiss = useCallback(() => {
-    setContentMounted(false);
-    onDismiss?.();
-  }, [onDismiss]);
-
   const progress = diffProgressSummary(files, viewedPaths);
-  const shouldRenderContent = visible || contentMounted;
 
-  const sheetBody = (
-    <View style={[styles.sheet, !isIos && styles.androidSheet]} testID="companion-diff-file-sheet">
-      <View style={styles.handleRow}>
-        <View style={styles.handle} />
-      </View>
-
-      <View style={styles.header}>
-        <View style={styles.headerCopy}>
-          <Text style={styles.title} numberOfLines={1}>
-            Changed files
-          </Text>
-          <Text
-            style={[styles.subtitle, tabularNums, progress.complete && styles.subtitleComplete]}
-            numberOfLines={1}
-          >
-            {progress.label}
-          </Text>
-        </View>
-        <Pressable
-          testID="companion-diff-file-sheet-done"
-          accessibilityRole="button"
-          accessibilityLabel="Done"
-          style={styles.doneButton}
-          onPress={() => {
-            triggerSelectionHaptic();
-            onClose();
-          }}
-        >
-          <Text style={styles.doneText}>Done</Text>
-        </Pressable>
-      </View>
-
+  return (
+    <BottomSheet
+      visible={visible}
+      onClose={onClose}
+      onDismiss={onDismiss}
+      detents={DETENTS}
+      keyboardAvoiding={!isIos}
+      testID="companion-diff-file-sheet"
+      backdropAccessibilityLabel="Close file switcher"
+      header={
+        <BottomSheetHeader
+          title="Changed files"
+          subtitle={
+            <Text style={[tabularNums, progress.complete && styles.subtitleComplete]}>
+              {progress.label}
+            </Text>
+          }
+          closeLabel="Done"
+          closeTestID="companion-diff-file-sheet-done"
+          onClose={onClose}
+        />
+      }
+    >
       <View style={styles.controls}>
         <View style={styles.searchRow}>
           <TextInput
@@ -166,191 +132,81 @@ export function DiffFileSheetModal({
         </ScrollView>
       </View>
 
-      <KeyboardAvoidingView style={styles.flex} behavior={isIos ? undefined : 'height'}>
-        <ScrollView
-          testID="companion-diff-file-sheet-list"
-          collapsable={false}
-          automaticallyAdjustKeyboardInsets={isIos}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={[
-            styles.listContent,
-            { paddingBottom: Math.max(spacing.xxxl, insets.bottom + spacing.xl) },
-          ]}
-        >
-          {filteredFiles.length === 0 ? (
-            <View style={styles.emptyState}>
-              <Text style={styles.emptyText}>No files match this filter.</Text>
-            </View>
-          ) : (
-            filteredFiles.map((file) => {
-              const active = file.path === selectedPath;
-              const viewed = viewedPaths.has(file.path);
-              const lowSignal = isLowSignalDiffFile(file.path);
-              const { basename, directory } = splitDiffPath(file.path);
-              return (
-                <Pressable
-                  key={file.path}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${file.path}${viewed ? ', viewed' : ''}`}
-                  accessibilityState={{ selected: active }}
-                  style={[styles.fileRow, active && styles.fileRowActive]}
-                  onPress={() => {
-                    triggerSelectionHaptic();
-                    onSelectFile(file.path);
-                    onClose();
-                  }}
-                >
-                  <View style={[styles.checkBadge, viewed && styles.checkBadgeViewed]}>
-                    <Text style={[styles.checkText, viewed && styles.checkTextViewed]}>
-                      {viewed ? '✓' : ''}
+      <BottomSheetScrollView
+        testID="companion-diff-file-sheet-list"
+        automaticallyAdjustKeyboardInsets={isIos}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.listContent}
+      >
+        {filteredFiles.length === 0 ? (
+          <View style={styles.emptyState}>
+            <Text style={styles.emptyText}>No files match this filter.</Text>
+          </View>
+        ) : (
+          filteredFiles.map((file) => {
+            const active = file.path === selectedPath;
+            const viewed = viewedPaths.has(file.path);
+            const lowSignal = isLowSignalDiffFile(file.path);
+            const { basename, directory } = splitDiffPath(file.path);
+            return (
+              <Pressable
+                key={file.path}
+                accessibilityRole="button"
+                accessibilityLabel={`${file.path}${viewed ? ', viewed' : ''}`}
+                accessibilityState={{ selected: active }}
+                style={[styles.fileRow, active && styles.fileRowActive]}
+                onPress={() => {
+                  triggerSelectionHaptic();
+                  onSelectFile(file.path);
+                  onClose();
+                }}
+              >
+                <View style={[styles.checkBadge, viewed && styles.checkBadgeViewed]}>
+                  <Text style={[styles.checkText, viewed && styles.checkTextViewed]}>
+                    {viewed ? '✓' : ''}
+                  </Text>
+                </View>
+                <View style={styles.fileCopy}>
+                  <View style={styles.fileNameRow}>
+                    <Text
+                      style={[
+                        styles.fileName,
+                        active && styles.fileNameActive,
+                        viewed && !active && styles.fileNameViewed,
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {basename}
                     </Text>
-                  </View>
-                  <View style={styles.fileCopy}>
-                    <View style={styles.fileNameRow}>
-                      <Text
-                        style={[
-                          styles.fileName,
-                          active && styles.fileNameActive,
-                          viewed && !active && styles.fileNameViewed,
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {basename}
-                      </Text>
-                      {lowSignal ? (
-                        <View style={styles.collapsedPill}>
-                          <Text style={styles.collapsedPillText}>Collapsed</Text>
-                        </View>
-                      ) : null}
-                    </View>
-                    {directory ? (
-                      <Text style={styles.fileDir} numberOfLines={1} ellipsizeMode="head">
-                        {directory}
-                      </Text>
+                    {lowSignal ? (
+                      <View style={styles.collapsedPill}>
+                        <Text style={styles.collapsedPillText}>Collapsed</Text>
+                      </View>
                     ) : null}
                   </View>
-                  <View style={styles.fileStats}>
-                    <Text style={[styles.addStat, tabularNums]}>+{file.additions}</Text>
-                    <Text style={[styles.delStat, tabularNums]}>-{file.deletions}</Text>
-                  </View>
-                </Pressable>
-              );
-            })
-          )}
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </View>
-  );
-
-  return (
-    <Modal
-      visible={visible}
-      animationType="slide"
-      presentationStyle={isIos ? 'pageSheet' : undefined}
-      allowSwipeDismissal={isIos}
-      transparent={!isIos}
-      statusBarTranslucent={!isIos}
-      onRequestClose={onClose}
-      onDismiss={handleDismiss}
-    >
-      {shouldRenderContent ? (
-        isIos ? (
-          sheetBody
-        ) : (
-          <View style={styles.androidBackdrop}>
-            <Pressable
-              style={styles.androidScrim}
-              accessibilityRole="button"
-              accessibilityLabel="Close file switcher"
-              onPress={onClose}
-            />
-            {sheetBody}
-          </View>
-        )
-      ) : null}
-    </Modal>
+                  {directory ? (
+                    <Text style={styles.fileDir} numberOfLines={1} ellipsizeMode="head">
+                      {directory}
+                    </Text>
+                  ) : null}
+                </View>
+                <View style={styles.fileStats}>
+                  <Text style={[styles.addStat, tabularNums]}>+{file.additions}</Text>
+                  <Text style={[styles.delStat, tabularNums]}>-{file.deletions}</Text>
+                </View>
+              </Pressable>
+            );
+          })
+        )}
+      </BottomSheetScrollView>
+    </BottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: {
-    flex: 1,
-  },
-  androidBackdrop: {
-    backgroundColor: 'rgba(0, 0, 0, 0.65)',
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  androidScrim: {
-    flex: 1,
-  },
-  sheet: {
-    backgroundColor: colors.bgBase,
-    flex: 1,
-  },
-  androidSheet: {
-    borderColor: colors.borderSubtle,
-    borderTopLeftRadius: radii.lg + 6,
-    borderTopRightRadius: radii.lg + 6,
-    borderTopWidth: 1,
-    flex: 0,
-    height: '86%',
-    overflow: 'hidden',
-  },
-  handleRow: {
-    alignItems: 'center',
-    paddingBottom: spacing.xs,
-    paddingTop: spacing.md,
-  },
-  handle: {
-    backgroundColor: colors.borderStrong,
-    borderRadius: radii.pill,
-    height: 4,
-    width: 36,
-  },
-  header: {
-    alignItems: 'center',
-    borderBottomColor: colors.borderSubtle,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    flexDirection: 'row',
-    gap: spacing.md,
-    justifyContent: 'space-between',
-    paddingBottom: spacing.md,
-    paddingHorizontal: spacing.xl,
-    paddingTop: spacing.sm,
-  },
-  headerCopy: {
-    flex: 1,
-    gap: 2,
-    minWidth: 0,
-  },
-  title: {
-    color: colors.textPrimary,
-    fontSize: fonts.sizeLg + 1,
-    fontWeight: '800',
-    letterSpacing: -0.2,
-  },
-  subtitle: {
-    color: colors.textMuted,
-    fontSize: fonts.sizeXs + 1,
-    fontWeight: '700',
-  },
   subtitleComplete: {
     color: colors.statusOk,
-  },
-  doneButton: {
-    backgroundColor: colors.accent + '1F',
-    borderColor: colors.accent + '55',
-    borderRadius: radii.pill,
-    borderWidth: 1,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm + 1,
-  },
-  doneText: {
-    color: colors.accent,
-    fontSize: fonts.sizeSm,
-    fontWeight: '800',
   },
   controls: {
     borderBottomColor: colors.borderSubtle,
@@ -413,6 +269,7 @@ const styles = StyleSheet.create({
   listContent: {
     gap: spacing.sm,
     padding: spacing.lg,
+    paddingBottom: spacing.xxxl,
   },
   emptyState: {
     alignItems: 'center',

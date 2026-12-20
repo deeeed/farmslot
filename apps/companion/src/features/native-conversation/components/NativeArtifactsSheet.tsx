@@ -1,7 +1,11 @@
 import { memo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { BottomSheet, BottomSheetScrollView } from '../../../components/BottomSheet';
+import {
+  BottomSheet,
+  BottomSheetHeader,
+  BottomSheetScrollView,
+} from '../../../components/BottomSheet';
 import {
   type ConversationArtifactItem,
   splitConversationArtifacts,
@@ -54,19 +58,13 @@ export const NativeArtifactsSheet = memo(function NativeArtifactsSheet({
       testID="companion-native-artifacts-sheet"
       backdropTestID="companion-native-artifacts-backdrop"
       backdropAccessibilityLabel="Close cards sheet"
-      sheetStyle={sheetStyles.sheet}
       header={
-        <View style={styles.artifactsSheetHeader}>
-          <Text style={styles.heading}>Cards ({items.length})</Text>
-          <Pressable
-            testID="companion-native-artifacts-close"
-            accessibilityRole="button"
-            style={styles.compactAction}
-            onPress={onClose}
-          >
-            <Text style={styles.compactActionText}>Close</Text>
-          </Pressable>
-        </View>
+        <BottomSheetHeader
+          title={`Cards (${items.length})`}
+          closeLabel="Close"
+          closeTestID="companion-native-artifacts-close"
+          onClose={onClose}
+        />
       }
     >
       <BottomSheetScrollView contentContainerStyle={styles.artifactsSheetList}>
@@ -137,7 +135,6 @@ export const NativeArtifactsSheet = memo(function NativeArtifactsSheet({
 });
 
 const sheetStyles = StyleSheet.create({
-  sheet: { paddingHorizontal: spacing.lg, gap: spacing.md },
   sectionTitle: { color: colors.textSecondary, fontSize: fonts.sizeXs, fontWeight: '700' },
   actions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs },
 });

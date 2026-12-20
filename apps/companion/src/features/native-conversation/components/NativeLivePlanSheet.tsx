@@ -1,8 +1,7 @@
-// MANUAL-000245 Live Plan top sheet, loaded on first open so the conversation header stays light.
+// MANUAL-000245 Live Plan sheet, loaded on first open so the conversation header stays light.
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
   buildLivePlanSections,
@@ -15,6 +14,12 @@ import {
   type NativeSessionInfo,
 } from '@farmslot/protocol';
 
+import { BOTTOM_SHEET_DEFAULT_DETENTS } from '../../../components/bottom-sheet-model';
+import {
+  BottomSheet,
+  BottomSheetHeader,
+  BottomSheetScrollView,
+} from '../../../components/BottomSheet';
 import { useResourceQuery } from '../../../hooks/useResourceQuery';
 import { getResourceNativeOwnerId } from '../../../lib/resource-cache';
 import { createStandaloneNativeListQuery } from '../../../lib/sessions-screen';
@@ -122,7 +127,6 @@ export function NativeLivePlanSheet({
   onClose: () => void;
 }) {
   const router = useRouter();
-  const insets = useSafeAreaInsets();
   const { farm, graph, sections } = useLivePlanSections(session);
   const [showShipped, setShowShipped] = useState(false);
   const [error, setError] = useState('');
@@ -134,25 +138,25 @@ export function NativeLivePlanSheet({
     );
   };
   return (
-    <Modal transparent visible statusBarTranslucent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={styles.shade} onPress={onClose}>
-        <Pressable
-          testID="companion-live-plan-sheet"
-          style={[styles.sheet, { paddingTop: insets.top + spacing.lg }]}
-          onPress={() => undefined}
-        >
-          <View style={nativeStyles.artifactsSheetHeader}>
-            <View style={styles.rowBody}>
-              <Text style={nativeStyles.heading}>Live Plan</Text>
-              <Text style={styles.rowDetail} numberOfLines={1}>
-                {graph
-                  ? graph.graph.title
-                  : farm
-                    ? 'No plan graph tracks this session yet'
-                    : 'Plan graphs need a farm connection'}
-              </Text>
-            </View>
-            {graph ? (
+    <BottomSheet
+      visible
+      onClose={onClose}
+      detents={BOTTOM_SHEET_DEFAULT_DETENTS}
+      testID="companion-live-plan-sheet"
+      backdropAccessibilityLabel="Close Live Plan"
+      bodyStyle={styles.body}
+      header={
+        <BottomSheetHeader
+          title="Live Plan"
+          subtitle={
+            graph
+              ? graph.graph.title
+              : farm
+                ? 'No plan graph tracks this session yet'
+                : 'Plan graphs need a farm connection'
+          }
+          actions={
+            graph ? (
               <Pressable
                 testID="companion-live-plan-open-graph"
                 accessibilityRole="link"
@@ -161,81 +165,69 @@ export function NativeLivePlanSheet({
               >
                 <Text style={nativeStyles.compactActionText}>Plan</Text>
               </Pressable>
-            ) : null}
-            <Pressable
-              testID="companion-live-plan-close"
-              accessibilityRole="button"
-              style={nativeStyles.compactAction}
-              onPress={onClose}
-            >
-              <Text style={nativeStyles.compactActionText}>Close</Text>
-            </Pressable>
-          </View>
-          {error ? (
-            <Text testID="companion-live-plan-error" style={styles.error}>
-              {error}
-            </Text>
-          ) : null}
-          {sections.goal ? (
-            <Text
-              testID="companion-live-plan-goal"
-              style={[styles.goal, { color: TONE_COLOR[sections.goal.tone] }]}
-            >
-              {sections.goal.label} · {sections.goal.detail}
-            </Text>
-          ) : null}
-          <ScrollView contentContainerStyle={styles.list}>
-            <Section
-              id="needs-call"
-              title="Needs your call"
-              rows={sections.needsYourCall}
-              empty="Nothing waiting on you"
-              onOpen={open}
-            />
-            <Section
-              id="in-flight"
-              title="In flight"
-              rows={sections.inFlight}
-              empty="Nothing running"
-              onOpen={open}
-            />
-            <Section
-              id="up-next"
-              title="Dependencies & up next"
-              rows={sections.upNext}
-              empty="Nothing queued"
-              onOpen={open}
-            />
-            <Pressable
-              testID="companion-live-plan-shipped"
-              accessibilityRole="button"
-              accessibilityState={{ expanded: showShipped }}
-              onPress={() => setShowShipped((shown) => !shown)}
-            >
-              <Text style={styles.sectionTitle}>Shipped today ({sections.shippedToday.count})</Text>
-            </Pressable>
-            {showShipped
-              ? sections.shippedToday.recent.map((row) => (
-                  <PlanRow key={row.key} row={row} onOpen={open} />
-                ))
-              : null}
-          </ScrollView>
+            ) : null
+          }
+          closeLabel="Close"
+          closeTestID="companion-live-plan-close"
+          onClose={onClose}
+        />
+      }
+    >
+      {error ? (
+        <Text testID="companion-live-plan-error" style={styles.error}>
+          {error}
+        </Text>
+      ) : null}
+      {sections.goal ? (
+        <Text
+          testID="companion-live-plan-goal"
+          style={[styles.goal, { color: TONE_COLOR[sections.goal.tone] }]}
+        >
+          {sections.goal.label} · {sections.goal.detail}
+        </Text>
+      ) : null}
+      <BottomSheetScrollView contentContainerStyle={styles.list}>
+        <Section
+          id="needs-call"
+          title="Needs your call"
+          rows={sections.needsYourCall}
+          empty="Nothing waiting on you"
+          onOpen={open}
+        />
+        <Section
+          id="in-flight"
+          title="In flight"
+          rows={sections.inFlight}
+          empty="Nothing running"
+          onOpen={open}
+        />
+        <Section
+          id="up-next"
+          title="Dependencies & up next"
+          rows={sections.upNext}
+          empty="Nothing queued"
+          onOpen={open}
+        />
+        <Pressable
+          testID="companion-live-plan-shipped"
+          accessibilityRole="button"
+          accessibilityState={{ expanded: showShipped }}
+          onPress={() => setShowShipped((shown) => !shown)}
+        >
+          <Text style={styles.sectionTitle}>Shipped today ({sections.shippedToday.count})</Text>
         </Pressable>
-      </Pressable>
-    </Modal>
+        {showShipped
+          ? sections.shippedToday.recent.map((row) => (
+              <PlanRow key={row.key} row={row} onOpen={open} />
+            ))
+          : null}
+      </BottomSheetScrollView>
+    </BottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  shade: { flex: 1, backgroundColor: '#0008', justifyContent: 'flex-start' },
-  sheet: {
-    backgroundColor: colors.bgSurface,
-    borderBottomLeftRadius: radii.lg,
-    borderBottomRightRadius: radii.lg,
-    gap: spacing.sm,
-    maxHeight: '80%',
-    padding: spacing.lg,
-  },
+  body: { gap: spacing.sm, paddingHorizontal: spacing.xl, paddingTop: spacing.md },
   list: { gap: spacing.md, paddingBottom: spacing.md },
   section: { gap: spacing.xs },
   sectionTitle: { color: colors.textPrimary, fontSize: fonts.sizeSm, fontWeight: '800' },

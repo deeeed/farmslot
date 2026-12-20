@@ -110,19 +110,6 @@ export const nativeStyles = StyleSheet.create({
     backgroundColor: colors.statusWarn + '20',
     borderColor: colors.statusWarn + '88',
   },
-  historyShade: {
-    flex: 1,
-    justifyContent: 'center',
-    padding: spacing.lg,
-    backgroundColor: '#0008',
-  },
-  historyDialog: {
-    height: '85%',
-    backgroundColor: colors.bgSurface,
-    borderRadius: radii.md,
-    padding: spacing.lg,
-    gap: spacing.md,
-  },
   timeline: { flex: 1 },
   // Overlays the bottom of the timeline, so it never moves the conversation or the composer.
   jumpLatestWrap: {
@@ -843,21 +830,10 @@ export const nativeStyles = StyleSheet.create({
     fontSize: fonts.sizeXs,
     lineHeight: 16,
   },
-  artifactsSheet: {
-    maxHeight: '80%',
-    backgroundColor: colors.bgSurface,
-    borderRadius: radii.md,
-    padding: spacing.lg,
-    gap: spacing.md,
-  },
-  artifactsSheetHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
   artifactsSheetList: {
     gap: spacing.sm,
+    paddingHorizontal: spacing.xl,
+    paddingTop: spacing.md,
   },
   artifactRow: {
     padding: spacing.md,

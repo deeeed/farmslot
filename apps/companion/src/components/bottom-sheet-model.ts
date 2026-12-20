@@ -2,6 +2,8 @@ export const BOTTOM_SHEET_DISMISS_VELOCITY_Y = 600;
 export const BOTTOM_SHEET_DISMISS_FRACTION = 0.25;
 export const BOTTOM_SHEET_DISMISS_MAX_DISTANCE = 140;
 export const BOTTOM_SHEET_DEFAULT_DETENTS = [0.6, 0.88] as const;
+/** Corner radius of every sheet; floating cards reuse it for their bottom corners. */
+export const BOTTOM_SHEET_CORNER_RADIUS = 18;
 export const BOTTOM_SHEET_UPWARD_RESISTANCE = 0.16;
 export const BOTTOM_SHEET_TIMING_DURATION_MS = 220;
 export const BOTTOM_SHEET_REDUCED_MOTION_DURATION_MS = 0;

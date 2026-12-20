@@ -1,8 +1,12 @@
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 
 import { type TmuxWorkerSummary } from '@farmslot/protocol';
 
-import { QuickActionsModal as Modal } from '../../quick-actions/QuickActionsModal';
+import {
+  BottomSheet,
+  BottomSheetHeader,
+  BottomSheetScrollView,
+} from '../../../components/BottomSheet';
 import { workerTerminalStyles as styles } from '../styles/worker-terminal.styles';
 
 export function WorkerTmuxShortcutPanel({
@@ -112,38 +116,41 @@ export function WindowPickerModal({
 }) {
   const entries = buildWindowPickerEntries(panes, currentWindow);
   return (
-    <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose}>
-      <Pressable style={styles.windowPickerBackdrop} onPress={onClose}>
-        <Pressable style={styles.windowPickerCard} onPress={(event) => event.stopPropagation()}>
-          <View style={styles.windowPickerHeader}>
-            <Text style={styles.windowPickerTitle}>Switch window</Text>
-            <Pressable onPress={onClose} hitSlop={8}>
-              <Text style={styles.windowPickerClose}>Close</Text>
+    <BottomSheet
+      visible={visible}
+      onClose={onClose}
+      testID="worker-window-picker"
+      backdropAccessibilityLabel="Close window picker"
+      header={
+        <BottomSheetHeader
+          title="Switch window"
+          closeLabel="Close"
+          closeTestID="worker-window-picker-close"
+          onClose={onClose}
+        />
+      }
+    >
+      {loading ? <Text style={styles.windowPickerMuted}>Loading…</Text> : null}
+      {error ? <Text style={styles.windowPickerError}>{error}</Text> : null}
+      {!loading && entries.length > 0 ? (
+        <BottomSheetScrollView contentContainerStyle={styles.windowPickerList}>
+          {entries.map((entry) => (
+            <Pressable
+              key={entry.window}
+              style={[styles.windowPickerItem, entry.active && styles.windowPickerItemActive]}
+              onPress={() => onSelect(entry.window)}
+            >
+              <Text style={styles.windowPickerItemTitle} numberOfLines={1}>
+                {entry.windowName ? `${entry.window} · ${entry.windowName}` : `${entry.window}`}
+              </Text>
+              <Text style={styles.windowPickerItemMeta}>
+                {entry.paneCount} pane{entry.paneCount === 1 ? '' : 's'}
+                {entry.active ? ' · current' : ''}
+              </Text>
             </Pressable>
-          </View>
-          {loading ? <Text style={styles.windowPickerMuted}>Loading…</Text> : null}
-          {error ? <Text style={styles.windowPickerError}>{error}</Text> : null}
-          {!loading && entries.length > 0 ? (
-            <ScrollView style={styles.windowPickerList}>
-              {entries.map((entry) => (
-                <Pressable
-                  key={entry.window}
-                  style={[styles.windowPickerItem, entry.active && styles.windowPickerItemActive]}
-                  onPress={() => onSelect(entry.window)}
-                >
-                  <Text style={styles.windowPickerItemTitle} numberOfLines={1}>
-                    {entry.windowName ? `${entry.window} · ${entry.windowName}` : `${entry.window}`}
-                  </Text>
-                  <Text style={styles.windowPickerItemMeta}>
-                    {entry.paneCount} pane{entry.paneCount === 1 ? '' : 's'}
-                    {entry.active ? ' · current' : ''}
-                  </Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-          ) : null}
-        </Pressable>
-      </Pressable>
-    </Modal>
+          ))}
+        </BottomSheetScrollView>
+      ) : null}
+    </BottomSheet>
   );
 }

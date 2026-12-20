@@ -18,7 +18,11 @@ import {
   sessionWorkLinkList,
 } from '@farmslot/protocol';
 
-import { BottomSheet, BottomSheetScrollView } from '../../../components/BottomSheet';
+import {
+  BottomSheet,
+  BottomSheetHeader,
+  BottomSheetScrollView,
+} from '../../../components/BottomSheet';
 import { InlineSearchInput } from '../../../components/InlineSearchInput';
 import { SegmentedControl } from '../../../components/ui/SegmentedControl';
 import { requestNativeSessionLinksUpdate } from '../../../lib/sessions-screen';
@@ -83,7 +87,7 @@ function AddLinkForm({
   const add = () => onLink(kind, draft);
   return (
     <View testID="companion-native-link-form" style={sheetStyles.form}>
-      <View style={styles.artifactsSheetHeader}>
+      <View style={sheetStyles.formHeader}>
         <Text accessibilityRole="header" style={sheetStyles.formTitle}>
           Link work item
         </Text>
@@ -176,7 +180,7 @@ function LinkedWorkList({ links, editing, busy, onOpen, onRemove }: LinkedWorkLi
           />
         ) : null}
         <BottomSheetScrollView
-          contentContainerStyle={styles.artifactsSheetList}
+          contentContainerStyle={sheetStyles.list}
           keyboardShouldPersistTaps="handled"
         >
           {rows.map((row) => (
@@ -291,31 +295,34 @@ function LinkedWorkSheet({
       testID="companion-native-links-sheet"
       backdropTestID="companion-native-links-backdrop"
       backdropAccessibilityLabel="Close linked work sheet"
-      sheetStyle={sheetStyles.sheet}
       bodyStyle={sheetStyles.body}
       header={
-        <View style={styles.artifactsSheetHeader}>
-          <Text style={[styles.heading, sheetStyles.title]} numberOfLines={1}>
-            Linked work ({count})
-          </Text>
-          {count ? (
-            <HeaderAction
-              label={editing ? 'Done' : 'Edit'}
-              accessibilityLabel={editing ? 'Done editing links' : 'Edit links'}
-              testID="companion-native-links-edit"
-              selected={editing}
-              onPress={() => setEditing(!editing)}
-            />
-          ) : null}
-          <HeaderAction
-            label="+ Add"
-            accessibilityLabel="Link work item"
-            testID="companion-native-links-add-toggle"
-            selected={adding}
-            onPress={() => showForm(!adding)}
-          />
-          <HeaderAction label="Close" testID="companion-native-links-close" onPress={onClose} />
-        </View>
+        <BottomSheetHeader
+          title={`Linked work (${count})`}
+          actions={
+            <>
+              {count ? (
+                <HeaderAction
+                  label={editing ? 'Done' : 'Edit'}
+                  accessibilityLabel={editing ? 'Done editing links' : 'Edit links'}
+                  testID="companion-native-links-edit"
+                  selected={editing}
+                  onPress={() => setEditing(!editing)}
+                />
+              ) : null}
+              <HeaderAction
+                label="+ Add"
+                accessibilityLabel="Link work item"
+                testID="companion-native-links-add-toggle"
+                selected={adding}
+                onPress={() => showForm(!adding)}
+              />
+            </>
+          }
+          closeLabel="Close"
+          closeTestID="companion-native-links-close"
+          onClose={onClose}
+        />
       }
     >
       {adding ? <AddLinkForm busy={busy} onLink={link} onCancel={() => showForm(false)} /> : null}
@@ -372,9 +379,8 @@ export const NativeLinkedWorkButton = memo(function NativeLinkedWorkButton({
 });
 
 const sheetStyles = StyleSheet.create({
-  sheet: { paddingHorizontal: spacing.lg, gap: spacing.md },
-  body: { gap: spacing.md },
-  title: { flex: 1 },
+  body: { gap: spacing.md, paddingHorizontal: spacing.xl, paddingTop: spacing.md },
+  list: { gap: spacing.sm },
   actionText: { color: colors.accentHover, fontSize: fonts.sizeXs, fontWeight: '700' },
   form: {
     backgroundColor: colors.bgSurface,
@@ -383,6 +389,12 @@ const sheetStyles = StyleSheet.create({
     borderWidth: 1,
     gap: spacing.md,
     padding: spacing.md,
+  },
+  formHeader: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: spacing.sm,
+    justifyContent: 'space-between',
   },
   formTitle: { color: colors.textPrimary, fontSize: fonts.sizeSm, fontWeight: '700' },
   filters: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },

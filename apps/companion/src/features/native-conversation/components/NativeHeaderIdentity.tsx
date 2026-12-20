@@ -4,7 +4,7 @@ import { Image, Pressable, Text, View } from 'react-native';
 
 import type { NativeSessionInfo } from '@farmslot/protocol';
 
-import { BottomSheet } from '../../../components/BottomSheet';
+import { BottomSheet, BottomSheetHeader } from '../../../components/BottomSheet';
 import { triggerSelectionHaptic } from '../../../lib/haptics';
 import { compactModelName, nativeProviderIcon } from '../../../lib/native-provider-icon';
 import { colors } from '../../../lib/theme';
@@ -113,7 +113,14 @@ function NativeSessionInfoSheet({
       testID="companion-native-info-sheet"
       backdropTestID="companion-native-info-backdrop"
       backdropAccessibilityLabel="Close session details"
-      header={<Text style={styles.sheetTitle}>{headerTitle(info)}</Text>}
+      header={
+        <BottomSheetHeader
+          title={headerTitle(info)}
+          closeLabel="Close"
+          closeTestID="companion-native-info-close"
+          onClose={onClose}
+        />
+      }
     >
       <View style={styles.sheetBody}>
         <View style={styles.detailRow}>

@@ -5,7 +5,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { SharedViewLink } from '@farmslot/protocol/surfaces/view-links';
 
-import { BottomSheet } from '../../components/BottomSheet';
+import { BOTTOM_SHEET_CORNER_RADIUS } from '../../components/bottom-sheet-model';
+import { BottomSheet, BottomSheetHeader } from '../../components/BottomSheet';
 import { colors, fonts, radii, spacing } from '../../lib/theme';
 
 export interface CompactQuickActionsSheetProps {
@@ -21,38 +22,6 @@ export interface CompactQuickActionsSheetProps {
   onShareLink: () => void;
   onVoice: () => void;
   onOpenCopilot: () => void;
-}
-
-function CompactQuickActionsHeader({
-  screenLabel,
-  onClose,
-}: {
-  screenLabel: string;
-  onClose: () => void;
-}) {
-  return (
-    <View style={styles.header}>
-      <View style={styles.titleRow}>
-        <Text style={styles.title}>Quick Actions</Text>
-        {screenLabel ? (
-          <View style={styles.badge}>
-            <Text style={styles.badgeText} numberOfLines={1}>
-              {screenLabel}
-            </Text>
-          </View>
-        ) : null}
-      </View>
-      <Pressable
-        testID="compact-quick-actions-close"
-        accessibilityRole="button"
-        accessibilityLabel="Close quick actions"
-        onPress={onClose}
-        style={styles.closeButton}
-      >
-        <Ionicons name="close" size={16} color={colors.textSecondary} />
-      </Pressable>
-    </View>
-  );
 }
 
 export function CompactQuickActionsSheet({
@@ -84,8 +53,23 @@ export function CompactQuickActionsSheet({
       backdropAccessibilityLabel="Close quick actions"
       backdropStyle={styles.backdrop}
       sheetStyle={[styles.sheet, { marginBottom: Math.max(insets.bottom + 8, 16) }]}
-      grabberStyle={styles.handle}
-      header={<CompactQuickActionsHeader screenLabel={screenLabel} onClose={onClose} />}
+      header={
+        <BottomSheetHeader
+          title="Quick Actions"
+          titleAccessory={
+            screenLabel ? (
+              <View style={styles.badge}>
+                <Text style={styles.badgeText} numberOfLines={1}>
+                  {screenLabel}
+                </Text>
+              </View>
+            ) : null
+          }
+          closeTestID="compact-quick-actions-close"
+          closeAccessibilityLabel="Close quick actions"
+          onClose={onClose}
+        />
+      }
       modalOverlayExtra={modalOverlayExtra}
     >
       <View style={styles.actions}>
@@ -187,7 +171,7 @@ const styles = StyleSheet.create({
   sheet: {
     marginHorizontal: spacing.md,
     backgroundColor: 'rgba(13, 16, 24, 0.94)',
-    borderRadius: 22,
+    borderRadius: BOTTOM_SHEET_CORNER_RADIUS,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.12)',
     overflow: 'hidden',
@@ -196,37 +180,6 @@ const styles = StyleSheet.create({
     shadowRadius: 18,
     shadowOffset: { width: 0, height: 8 },
     elevation: 14,
-  },
-  handle: {
-    width: 34,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255, 255, 255, 0.24)',
-    alignSelf: 'center',
-    marginTop: 8,
-    marginBottom: 4,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm + 2,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(255, 255, 255, 0.09)',
-  },
-  titleRow: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    minWidth: 0,
-  },
-  title: {
-    color: colors.textPrimary,
-    fontSize: fonts.sizeMd + 1,
-    fontWeight: '700',
   },
   badge: {
     maxWidth: 180,
@@ -241,14 +194,6 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     fontSize: fonts.sizeXs,
     fontWeight: '600',
-  },
-  closeButton: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
   },
   actions: {
     padding: spacing.md,

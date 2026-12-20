@@ -25,7 +25,12 @@ function statusColor(status: AppUpdateStatus): string {
   return colors.statusOk;
 }
 
-export function AppUpdateStatusCard() {
+export interface AppUpdateStatusCardProps {
+  /** Set by a host that is itself a sheet: it closes first, since iOS refuses a nested modal. */
+  onOpenWhatsNew?: () => void;
+}
+
+export function AppUpdateStatusCard({ onOpenWhatsNew }: AppUpdateStatusCardProps) {
   const updateState = useAppUpdates();
   const whatsNewRuntime = useWhatsNewRuntime();
   const [whatsNewVisible, setWhatsNewVisible] = useState(false);
@@ -82,7 +87,7 @@ export function AppUpdateStatusCard() {
         {whatsNewPayload ? (
           <Pressable
             style={[styles.button, styles.secondaryButton]}
-            onPress={() => setWhatsNewVisible(true)}
+            onPress={onOpenWhatsNew ?? (() => setWhatsNewVisible(true))}
             testID="app-update-whats-new-button"
           >
             <Text style={styles.buttonText}>What's New</Text>
@@ -92,7 +97,7 @@ export function AppUpdateStatusCard() {
       {updateState.isEmergencyLaunch ? (
         <Text style={styles.warningText}>Expo Updates started from emergency fallback.</Text>
       ) : null}
-      {whatsNewPayload ? (
+      {whatsNewPayload && !onOpenWhatsNew ? (
         <WhatsNewModal
           visible={whatsNewVisible}
           notes={whatsNewPayload}

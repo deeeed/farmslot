@@ -1,5 +1,5 @@
 import { memo, useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import {
   type NativeSessionSkillDescriptor,
@@ -7,6 +7,11 @@ import {
   skillSourceLabel,
 } from '@farmslot/protocol';
 
+import {
+  BottomSheet,
+  BottomSheetHeader,
+  BottomSheetScrollView,
+} from '../../../components/BottomSheet';
 import { colors, fonts, radii, spacing } from '../../../lib/theme';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 
@@ -15,6 +20,8 @@ import {
   dispatchCompanionSkillRun,
   toggleSkillChoice,
 } from './native-skills-sheet-model';
+
+const DETENTS = [0.65, 0.9] as const;
 
 export interface NativeSkillsSheetProps {
   visible: boolean;
@@ -39,6 +46,7 @@ function SourceFilterBar({
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
+      style={sheetStyles.sourceScroll}
       contentContainerStyle={sheetStyles.sourceRow}
     >
       {(['all', ...sources] as const).map((source) => {
@@ -205,8 +213,6 @@ export const NativeSkillsSheet = memo(function NativeSkillsSheet({
     [skills, query, sourceFilter],
   );
 
-  if (!visible) return null;
-
   const resetAndClose = () => {
     setQuery('');
     setSourceFilter('all');
@@ -228,81 +234,77 @@ export const NativeSkillsSheet = memo(function NativeSkillsSheet({
   };
 
   return (
-    <Modal transparent visible animationType="fade" onRequestClose={resetAndClose}>
-      <View style={styles.historyShade}>
-        <View
-          testID="companion-native-skills-sheet"
-          style={[styles.artifactsSheet, sheetStyles.sheet]}
-        >
-          <View style={styles.artifactsSheetHeader}>
-            <Text style={styles.heading}>
-              Skills ({chosen.length ? `${chosen.length} chosen` : model.countLabel})
-            </Text>
-            <Pressable
-              testID="companion-native-skills-close"
-              accessibilityRole="button"
-              style={styles.compactAction}
-              onPress={resetAndClose}
-            >
-              <Text style={styles.compactActionText}>Close</Text>
-            </Pressable>
-          </View>
-          <TextInput
-            testID="companion-native-skills-search"
-            accessibilityLabel="Search skills by name or description"
-            placeholder="Search skills by name or description..."
-            placeholderTextColor={colors.textMuted}
-            value={query}
-            onChangeText={setQuery}
-            autoCapitalize="none"
-            autoCorrect={false}
-            style={sheetStyles.searchInput}
+    <BottomSheet
+      visible={visible}
+      onClose={resetAndClose}
+      detents={DETENTS}
+      keyboardAvoiding
+      testID="companion-native-skills-sheet"
+      backdropAccessibilityLabel="Close skills"
+      bodyStyle={sheetStyles.body}
+      header={
+        <BottomSheetHeader
+          title={`Skills (${chosen.length ? `${chosen.length} chosen` : model.countLabel})`}
+          closeLabel="Close"
+          closeTestID="companion-native-skills-close"
+          onClose={resetAndClose}
+        />
+      }
+    >
+      <TextInput
+        testID="companion-native-skills-search"
+        accessibilityLabel="Search skills by name or description"
+        placeholder="Search skills by name or description..."
+        placeholderTextColor={colors.textMuted}
+        value={query}
+        onChangeText={setQuery}
+        autoCapitalize="none"
+        autoCorrect={false}
+        style={sheetStyles.searchInput}
+      />
+      <SourceFilterBar
+        sources={model.sources}
+        activeSource={model.activeSource}
+        onSelect={setSourceFilter}
+      />
+      <BottomSheetScrollView
+        contentContainerStyle={sheetStyles.list}
+        keyboardShouldPersistTaps="handled"
+      >
+        {model.visible.map((skill) => (
+          <NativeSkillRow
+            key={skill.name}
+            skill={skill}
+            selected={chosen.includes(skill.name)}
+            argsOpen={expandedArgsFor === skill.name}
+            argsValue={argsBySkill.get(skill.name) ?? ''}
+            onToggleSelect={() => setChosen((cur) => toggleSkillChoice(cur, skill.name))}
+            onToggleArgs={() =>
+              setExpandedArgsFor((cur) => (cur === skill.name ? null : skill.name))
+            }
+            onChangeArgs={(value) =>
+              setArgsBySkill((cur) => {
+                const next = new Map(cur);
+                next.set(skill.name, value);
+                return next;
+              })
+            }
+            onRun={() => runRow(skill.name)}
           />
-          <SourceFilterBar
-            sources={model.sources}
-            activeSource={model.activeSource}
-            onSelect={setSourceFilter}
-          />
-          <ScrollView contentContainerStyle={sheetStyles.list} keyboardShouldPersistTaps="handled">
-            {model.visible.map((skill) => (
-              <NativeSkillRow
-                key={skill.name}
-                skill={skill}
-                selected={chosen.includes(skill.name)}
-                argsOpen={expandedArgsFor === skill.name}
-                argsValue={argsBySkill.get(skill.name) ?? ''}
-                onToggleSelect={() => setChosen((cur) => toggleSkillChoice(cur, skill.name))}
-                onToggleArgs={() =>
-                  setExpandedArgsFor((cur) => (cur === skill.name ? null : skill.name))
-                }
-                onChangeArgs={(value) =>
-                  setArgsBySkill((cur) => {
-                    const next = new Map(cur);
-                    next.set(skill.name, value);
-                    return next;
-                  })
-                }
-                onRun={() => runRow(skill.name)}
-              />
-            ))}
-            {!model.visible.length ? <Text style={styles.muted}>No matching skills.</Text> : null}
-          </ScrollView>
-          <SkillsSheetFooter
-            disabled={!chosen.length}
-            onInsert={() => applyLoad(onInsert)}
-            onLoadForSession={() => applyLoad(onLoadForSession)}
-          />
-        </View>
-      </View>
-    </Modal>
+        ))}
+        {!model.visible.length ? <Text style={styles.muted}>No matching skills.</Text> : null}
+      </BottomSheetScrollView>
+      <SkillsSheetFooter
+        disabled={!chosen.length}
+        onInsert={() => applyLoad(onInsert)}
+        onLoadForSession={() => applyLoad(onLoadForSession)}
+      />
+    </BottomSheet>
   );
 });
 
 const sheetStyles = StyleSheet.create({
-  sheet: {
-    maxHeight: '84%',
-    gap: spacing.sm,
-  },
+  body: { gap: spacing.md, paddingHorizontal: spacing.xl, paddingTop: spacing.md },
   searchInput: {
     borderWidth: 1,
     borderColor: colors.borderSubtle,
@@ -313,6 +315,7 @@ const sheetStyles = StyleSheet.create({
     paddingVertical: spacing.sm,
     fontSize: fonts.sizeSm,
   },
+  sourceScroll: { flexGrow: 0, flexShrink: 0 },
   sourceRow: {
     flexDirection: 'row',
     gap: spacing.xs,
