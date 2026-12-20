@@ -8,11 +8,11 @@ import {
 } from 'react-native';
 
 import {
-  type NativeBookmark,
   type NativeHistoryWindowSummary,
   type NativeRail,
   nativeRailMarks,
   nativeRailOffset,
+  type NativeRailStop,
 } from '@farmslot/protocol/client-cache';
 
 import { triggerSelectionHaptic } from '../../../lib/haptics';
@@ -22,7 +22,7 @@ import {
   eventTime,
   type Landing,
   matchOffsets,
-  neighbourBookmark,
+  neighbourStop,
   previewCardTop,
   type Scrub,
   SCRUB_INSET,
@@ -47,12 +47,12 @@ export interface NativeOutlineScrubberProps {
 const ScrubberMarks = memo(function ScrubberMarks({
   window,
   rail,
-  bookmarks,
+  stops,
   matches,
 }: {
   window: NativeHistoryWindowSummary;
   rail: NativeRail;
-  bookmarks: readonly NativeBookmark[];
+  stops: readonly NativeRailStop[];
   matches?: readonly number[];
 }) {
   return (
@@ -61,12 +61,12 @@ const ScrubberMarks = memo(function ScrubberMarks({
       {unloadedBands(window, rail).map(({ key, top, height }) => (
         <View key={key} style={[styles.unloaded, { top, height }]} />
       ))}
-      {nativeRailMarks(bookmarks, rail).map((mark) => (
+      {nativeRailMarks(stops, rail).map((mark) => (
         <View
-          key={mark.bookmarks[0]!.sequence}
+          key={mark.stops[0]!.sequence}
           style={[
             styles.mark,
-            mark.bookmarks.some(({ kind }) => kind === 'prompt') && styles.markPrompt,
+            mark.stops.some(({ kind }) => !kind || kind === 'prompt') && styles.markWide,
             { top: mark.top },
           ]}
         />
@@ -84,7 +84,7 @@ function PreviewCard({
   trackHeight,
   markTop,
   props,
-  bookmarks,
+  stops,
   landing,
   onDismiss,
 }: {
@@ -93,13 +93,13 @@ function PreviewCard({
   trackHeight: number;
   markTop: number;
   props: NativeOutlineScrubberProps;
-  bookmarks: readonly NativeBookmark[];
+  stops: readonly NativeRailStop[];
   landing: Landing;
   onDismiss: () => void;
 }) {
   const { window, onJump } = props;
   const [height, setHeight] = useState(0);
-  const { position, kind, label, at } = scrubPreview(sequence, window, bookmarks, landing);
+  const { position, kind, label, at } = scrubPreview(sequence, window, stops, landing);
   const time = eventTime(at);
   return (
     <View
@@ -154,7 +154,7 @@ const touchesAlone = ({ nativeEvent }: GestureResponderEvent) =>
  */
 export function NativeOutlineScrubber(props: NativeOutlineScrubberProps) {
   const { outline, window, position, onJump } = props;
-  const { model, hiddenKinds, termKey, entries } = outline;
+  const { model, tab, hiddenKinds, termKey, entries } = outline;
   const landing = useMemo(() => createLanding(entries), [entries]);
   const [trackHeight, setTrackHeight] = useState(0);
   const [target, setTarget] = useState<{ sequence: number; pinned: boolean }>();
@@ -166,17 +166,17 @@ export function NativeOutlineScrubber(props: NativeOutlineScrubberProps) {
     () => ({ scopeStart, totalEvents, height }),
     [scopeStart, totalEvents, height],
   );
-  const { bookmarks: all } = model;
-  const bookmarks = useMemo(
-    () => model.visibleBookmarks(hiddenKinds),
-    // `all` is what the model derives the visible ones from.
-    [model, all, hiddenKinds],
+  const { bookmarks, chapters } = model;
+  const stops = useMemo(
+    () => model.railStops(tab, hiddenKinds),
+    // The model derives the stops from its bookmarks and chapters.
+    [model, bookmarks, chapters, tab, hiddenKinds],
   );
   const here = target?.sequence ?? current ?? totalEvents;
 
   const follow = ({ identifier, locationY }: NativeTouchEvent, before?: Scrub) => {
     const touch = { id: String(identifier), y: locationY };
-    const next = scrubTo(touch, rail, bookmarks, window, before);
+    const next = scrubTo(touch, rail, stops, window, before);
     scrub.current = next;
     if (before?.sequence !== next.sequence) setTarget({ sequence: next.sequence, pinned: false });
   };
@@ -202,7 +202,7 @@ export function NativeOutlineScrubber(props: NativeOutlineScrubberProps) {
     setTarget(undefined);
   };
   const step = (by: 1 | -1) => {
-    const next = neighbourBookmark(bookmarks, here, by);
+    const next = neighbourStop(stops, here, by);
     if (next) setTarget({ sequence: next.sequence, pinned: true });
   };
 
@@ -213,7 +213,7 @@ export function NativeOutlineScrubber(props: NativeOutlineScrubberProps) {
         accessible
         accessibilityRole="adjustable"
         accessibilityLabel="Position in the session"
-        accessibilityHint="Swipe up or down for the next or previous bookmark, then press Jump"
+        accessibilityHint="Swipe up or down for the next or previous mark, then press Jump"
         accessibilityValue={{ text: eventPosition(here, window) }}
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
         onAccessibilityAction={({ nativeEvent }) =>
@@ -233,7 +233,7 @@ export function NativeOutlineScrubber(props: NativeOutlineScrubberProps) {
           <ScrubberMarks
             window={window}
             rail={rail}
-            bookmarks={bookmarks}
+            stops={stops}
             matches={model.selectedTerm(termKey)?.matches}
           />
           {current !== undefined ? (
@@ -251,7 +251,7 @@ export function NativeOutlineScrubber(props: NativeOutlineScrubberProps) {
           trackHeight={trackHeight}
           markTop={SCRUB_INSET + nativeRailOffset(target.sequence, rail)}
           props={props}
-          bookmarks={bookmarks}
+          stops={stops}
           landing={landing}
           onDismiss={cancel}
         />

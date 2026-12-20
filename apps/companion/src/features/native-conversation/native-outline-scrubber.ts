@@ -6,6 +6,7 @@ import {
   nativeOneLine,
   type NativeRail,
   nativeRailOffset,
+  type NativeRailStop,
   nativeRailTarget,
   type NativeTimelineEntry,
 } from '@farmslot/protocol/client-cache';
@@ -18,12 +19,11 @@ const TAP_SLOP = 6;
 const MATCH_GAP = 3;
 const PREVIEW_CHARS = 140;
 
-export const BOOKMARK_NAMES: Readonly<Record<NativeBookmarkKind, string>> = {
+const BOOKMARK_NAMES: Readonly<Record<NativeBookmarkKind, string>> = {
   prompt: 'Prompt',
   plan: 'Plan',
   link: 'Link',
   error: 'Error',
-  burst: 'Tool burst',
 };
 const ENTRY_NAMES: Readonly<Record<NativeTimelineEntry['kind'], string>> = {
   user: 'Prompt',
@@ -46,13 +46,13 @@ export interface Scrub {
 }
 
 /**
- * The event a finger points at; a bookmark close to it wins, except past the ends of the track,
+ * The event a finger points at; a marked stop close to it wins, except past the ends of the track,
  * which mean the first and last event.
  */
 export function scrubTo(
   touch: { id: string; y: number },
   rail: NativeRail,
-  bookmarks: readonly NativeBookmark[],
+  stops: readonly NativeRailStop[],
   window: NativeHistoryWindowSummary,
   previous?: Scrub,
 ): Scrub {
@@ -64,7 +64,7 @@ export function scrubTo(
       ? first
       : top >= rail.height
         ? rail.totalEvents
-        : Math.max(first, nativeRailTarget(top, rail, bookmarks, window).sequence);
+        : Math.max(first, nativeRailTarget(top, rail, stops, window).sequence);
   const originY = previous?.originY ?? touch.y;
   return {
     touchId: touch.id,
@@ -87,15 +87,15 @@ export function scrubReleased(scrub: Scrub): 'jump' | 'preview' {
   return scrub.moved ? 'jump' : 'preview';
 }
 
-/** The next or previous bookmark from a place, for a reader who steps instead of dragging. */
-export function neighbourBookmark(
-  bookmarks: readonly NativeBookmark[],
+/** The next or previous stop from a place, for a reader who steps instead of dragging. */
+export function neighbourStop(
+  stops: readonly NativeRailStop[],
   here: number,
   by: 1 | -1,
-): NativeBookmark | undefined {
+): NativeRailStop | undefined {
   return by > 0
-    ? bookmarks.find(({ sequence }) => sequence > here)
-    : bookmarks.findLast(({ sequence }) => sequence < here);
+    ? stops.find(({ sequence }) => sequence > here)
+    : stops.findLast(({ sequence }) => sequence < here);
 }
 
 /** "Event 120 of 540", counted inside the session's own part of the journal. */
@@ -148,7 +148,7 @@ export interface ScrubPreview {
 export function scrubPreview(
   sequence: number,
   window: NativeHistoryWindowSummary,
-  bookmarks: readonly NativeBookmark[],
+  stops: readonly NativeRailStop[],
   landing: Landing,
 ): ScrubPreview {
   const position = eventPosition(sequence, window);
@@ -159,8 +159,14 @@ export function scrubPreview(
   const at = entry?.event.at;
   if (missing === 'gap')
     return { position, kind: 'Not loaded', label: 'Goes to the nearest message before it.', at };
-  const bookmark = bookmarks.find((item) => item.sequence === sequence);
-  if (bookmark) return { position, kind: BOOKMARK_NAMES[bookmark.kind], label: bookmark.label, at };
+  const stop = stops.find((item) => item.sequence === sequence);
+  if (stop)
+    return {
+      position,
+      kind: stop.kind ? BOOKMARK_NAMES[stop.kind] : 'Chapter',
+      label: stop.label,
+      at,
+    };
   if (!entry) return { position, kind: 'Event', label: 'Nothing to show here.' };
   const kind = ENTRY_NAMES[entry.kind];
   return { position, kind, label: nativeOneLine(entry.text, PREVIEW_CHARS) || kind, at };
@@ -176,6 +182,13 @@ export function eventTime(at: string | undefined): string | undefined {
     hour: '2-digit',
     minute: '2-digit',
   });
+}
+
+/** The small print under a bookmark: what it is and when it happened. */
+export function bookmarkDetail({ kind, signal, at }: NativeBookmark): string {
+  const name =
+    kind === 'prompt' && signal === 'routine' ? 'Automated message' : BOOKMARK_NAMES[kind];
+  return [name, eventTime(at)].filter(Boolean).join(' · ');
 }
 
 /** Parts of the session this client has not loaded, in pixels from the top of the track. */

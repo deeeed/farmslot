@@ -1,0 +1,3 @@
+- The session outline opens on about ten highlights spread over the session. Choose All to see every bookmark and filter by type.
+- The rail beside a chat marks only the highlights, and long sessions without model-written titles show about ten chapters instead of one per message.
+- Bookmarks no longer list runs of tool calls.
