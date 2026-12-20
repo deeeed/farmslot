@@ -40,7 +40,8 @@ import {
 } from './clipboard-panel-model.js';
 import { clipboardPanelStyles } from './clipboard-panel-styles.js';
 import { DropsSearchUrlController } from './clipboard-panel-url-state.js';
-import { DropAnnotationsController, dropAnnotationSubject } from './drop-annotations-controller.js';
+import { DropAnnotationsController } from './drop-annotations-controller.js';
+import { dropAnnotationSubject } from './drop-annotations-model.js';
 import {
   renderAnnotatedBody,
   renderAnnotateToggle,
@@ -118,12 +119,12 @@ export class ClipboardPanel extends LitElement {
       ? resolveDropShareViewerUrl(gatewayHttpOrigin(), selected, this.artifactGrant?.viewerUrl)
       : undefined;
     this.notes.setSubject(
-      dropAnnotationSubject(
-        selected,
-        selected ? dropTitle(selected) : '',
-        viewerUrl,
-        this.frameBlockedByCsp,
-      ),
+      dropAnnotationSubject(selected, {
+        title: selected ? dropTitle(selected) : '',
+        url: viewerUrl,
+        frameBlocked: this.frameBlockedByCsp,
+        maxMarkdownBytes: MAX_PREVIEW_BYTES,
+      }),
     );
   }
 

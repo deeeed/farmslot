@@ -1,7 +1,43 @@
-import type { NativeSessionSendParams, NativeSessionSummary } from '@farmslot/protocol';
+import type {
+  DropItem,
+  NativeSessionSendParams,
+  NativeSessionSendResult,
+  NativeSessionSummary,
+} from '@farmslot/protocol';
 
 import type { BrowserStorageLike } from '../../utils/storage.js';
 import { isLiveNativeSessionState } from '../chat/native-session-switcher.js';
+
+import { isFormattedMarkdownDrop, isImageArtifact } from './clipboard-panel-model.js';
+
+/** What the preview shows: rendered markdown takes text notes, a frame or image takes pins. */
+export type DropAnnotationSurface = 'markdown' | 'overlay';
+
+export interface DropAnnotationSubject {
+  drop: DropItem & { artifact: NonNullable<DropItem['artifact']> };
+  surface: DropAnnotationSurface;
+  title: string;
+  url?: string;
+}
+
+/**
+ * What a previewed drop takes notes on: formatted markdown takes text notes, an image or a shown
+ * HTML frame takes pins. Text, links, and frames the host's CSP blocked take none.
+ */
+export function dropAnnotationSubject(
+  drop: DropItem | undefined,
+  view: { title: string; url?: string; frameBlocked: boolean; maxMarkdownBytes: number },
+): DropAnnotationSubject | undefined {
+  const artifact = drop?.artifact;
+  if (!drop || !artifact) return undefined;
+  const { title, url, frameBlocked } = view;
+  const surface = isFormattedMarkdownDrop(drop, view.maxMarkdownBytes)
+    ? 'markdown'
+    : isImageArtifact(drop) || !frameBlocked
+      ? 'overlay'
+      : undefined;
+  return surface && { drop: { ...drop, artifact }, surface, title, url };
+}
 
 /** Where a note points: rendered markdown text, or a spot on an HTML/image preview. */
 export type DropNoteTargetKind = 'markdown' | 'overlay';
@@ -251,4 +287,23 @@ export function dropNotesSendParams(
     commandId,
     text,
   };
+}
+
+/** The notes still to send after a review went out: those not in it, or edited since. */
+export function notesLeftAfterSend(
+  notes: readonly DropNote[],
+  sent: ReadonlyMap<string, string>,
+): DropNote[] {
+  return notes.filter((note) => sent.get(note.id) !== note.text);
+}
+
+/**
+ * What a send receipt means for the notes: `delivered` (queued, accepted or done) clears them,
+ * `refused` keeps them for a new message, `unconfirmed` keeps them and the command id to retry.
+ */
+export function dropNotesDelivery(
+  result: Pick<NativeSessionSendResult, 'state'>,
+): 'delivered' | 'refused' | 'unconfirmed' {
+  if (result.state === 'failed') return 'refused';
+  return result.state === 'unknown' ? 'unconfirmed' : 'delivered';
 }

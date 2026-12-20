@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { NativeSessionSummary } from '@farmslot/protocol';
+import type { DropItem, NativeSessionSummary } from '@farmslot/protocol';
 
 import type { BrowserStorageLike } from '../../utils/storage.js';
 
 import {
   clampPct,
+  dropAnnotationSubject,
   type DropNote,
+  dropNotesDelivery,
   dropNotesSendParams,
   dropNotesStorageKey,
   dropNoteTargets,
@@ -16,6 +18,7 @@ import {
   loadDropNotes,
   noteLocation,
   noteQuote,
+  notesLeftAfterSend,
   regionFromGesture,
   saveDropNotes,
 } from './drop-annotations-model.js';
@@ -222,4 +225,57 @@ test('send params queue the review: target, command id and text, no steer delive
     text: 'Review notes',
   });
   assert.equal('delivery' in params, false);
+});
+
+test('after a send, only notes sent unedited leave; new and edited ones stay', () => {
+  const sent = new Map([
+    ['n1', 'Tighten this.'],
+    ['n2', 'Old text'],
+  ]);
+  const left = notesLeftAfterSend(
+    [note({}), note({ id: 'n2', text: 'Edited meanwhile' }), note({ id: 'n3', text: 'Added' })],
+    sent,
+  );
+  assert.deepEqual(
+    left.map((entry) => entry.id),
+    ['n2', 'n3'],
+  );
+});
+
+test('a receipt clears notes only when the session took the message', () => {
+  assert.equal(dropNotesDelivery({ state: 'pending' }), 'delivered');
+  assert.equal(dropNotesDelivery({ state: 'accepted' }), 'delivered');
+  assert.equal(dropNotesDelivery({ state: 'completed' }), 'delivered');
+  assert.equal(dropNotesDelivery({ state: 'failed' }), 'refused');
+  assert.equal(dropNotesDelivery({ state: 'unknown' }), 'unconfirmed');
+});
+
+test('markdown takes text notes, images and shown frames take pins, text and blocked frames none', () => {
+  const view = { title: 'T', frameBlocked: false, maxMarkdownBytes: 1000 };
+  const artifact = (
+    contentType: NonNullable<DropItem['artifact']>['contentType'],
+    byteLength = 10,
+  ) => ({
+    contentType,
+    byteLength,
+    sha256: V1,
+    path: '/x',
+    fileName: 'f',
+  });
+  const drop = (extra: Partial<DropItem>): DropItem => ({
+    id: 'd',
+    kind: 'artifact',
+    text: '',
+    principalId: 'p',
+    createdAt: '2026-12-20T10:00:00.000Z',
+    ...extra,
+  });
+  const surface = (extra: Partial<DropItem>, blocked = false) =>
+    dropAnnotationSubject(drop(extra), { ...view, frameBlocked: blocked })?.surface;
+  assert.equal(surface({ artifact: artifact('text/markdown') }), 'markdown');
+  assert.equal(surface({ artifact: artifact('text/markdown', 5000) }), 'overlay');
+  assert.equal(surface({ artifact: artifact('image/png') }, true), 'overlay');
+  assert.equal(surface({ artifact: artifact('text/html') }), 'overlay');
+  assert.equal(surface({ artifact: artifact('text/html') }, true), undefined);
+  assert.equal(surface({ kind: 'text', text: 'hi' }), undefined);
 });

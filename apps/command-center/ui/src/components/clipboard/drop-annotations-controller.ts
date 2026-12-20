@@ -1,7 +1,6 @@
 import type { LitElement, ReactiveController } from 'lit';
 
 import {
-  type DropItem,
   Methods,
   type NativeSessionListResult,
   type NativeSessionSendParams,
@@ -9,14 +8,12 @@ import {
 } from '@farmslot/protocol';
 import { nativeObservationQuery } from '@farmslot/protocol/client-cache';
 
-import { MAX_PREVIEW_BYTES } from '../../artifact-response.js';
 import { gateway } from '../../gateway-client.js';
 import { getResourceNativeOwnerId, getResourceWorkspaceKey } from '../../resource-cache.js';
 import { copyTextToClipboard } from '../../utils/clipboard.js';
 import { type BrowserStorageLike, getBrowserLocalStorage } from '../../utils/storage.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
-import { isFormattedMarkdownDrop, isImageArtifact } from './clipboard-panel-model.js';
 import {
   blockTrigger,
   type DropNoteTrigger,
@@ -25,8 +22,11 @@ import {
   selectionTrigger,
 } from './drop-annotations-dom.js';
 import {
+  type DropAnnotationSubject,
+  type DropAnnotationSurface,
   type DropNote,
   type DropNoteAnchor,
+  dropNotesDelivery,
   dropNotesSendParams,
   dropNotesStorageKey,
   type DropNoteTarget,
@@ -34,39 +34,16 @@ import {
   formatDropNotesMessage,
   isStaleNote,
   loadDropNotes,
+  notesLeftAfterSend,
   saveDropNotes,
 } from './drop-annotations-model.js';
 
 export type DropAnnotateMode = 'off' | 'pin' | 'box';
-/** What the preview shows: rendered markdown takes text notes, a frame or image takes pins. */
-export type DropAnnotationSurface = 'markdown' | 'overlay';
-
-export interface DropAnnotationSubject {
-  drop: DropItem & { artifact: NonNullable<DropItem['artifact']> };
-  surface: DropAnnotationSurface;
-  title: string;
-  url?: string;
-}
-
 /**
- * What a previewed drop takes notes on: formatted markdown takes text notes, an image or a shown
- * HTML frame takes pins. Text, links, and frames the host's CSP blocked take none.
+ * Sends whose receipt never came, per draft: sending the same review to the same session again
+ * reuses the command id, which the gateway deduplicates. Kept for this page's lifetime.
  */
-export function dropAnnotationSubject(
-  drop: DropItem | undefined,
-  title: string,
-  url: string | undefined,
-  frameBlocked: boolean,
-): DropAnnotationSubject | undefined {
-  const artifact = drop?.artifact;
-  if (!drop || !artifact) return undefined;
-  const surface = isFormattedMarkdownDrop(drop, MAX_PREVIEW_BYTES)
-    ? 'markdown'
-    : isImageArtifact(drop) || !frameBlocked
-      ? 'overlay'
-      : undefined;
-  return surface && { drop: { ...drop, artifact }, surface, title, url };
-}
+const unconfirmedSends = new Map<string, { commandId: string; fingerprint: string }>();
 
 type SendNotes = (params: NativeSessionSendParams) => Promise<NativeSessionSendResult>;
 
@@ -100,8 +77,6 @@ export class DropAnnotationsController implements ReactiveController {
   private subjectKey = '';
   /** Where this drop's draft is saved; empty keeps it in memory (no signed-in workspace). */
   private storageKey = '';
-  /** The last send that did not confirm; sending the same review again reuses its command id. */
-  private attempt?: { commandId: string; fingerprint: string };
   private history: DropNote[][] = [];
   private noticeTimer?: ReturnType<typeof setTimeout>;
   private readonly sessions: ResourceQueryController<NativeSessionListResult>;
@@ -126,17 +101,24 @@ export class DropAnnotationsController implements ReactiveController {
     // closes on Escape before the fullscreen preview around it does.
     window.addEventListener('keydown', this.onKeyDown, true);
     window.addEventListener('storage', this.onStorage);
+    document.addEventListener('selectionchange', this.onSelectionChange);
   }
 
   hostDisconnected(): void {
     window.removeEventListener('keydown', this.onKeyDown, true);
     window.removeEventListener('storage', this.onStorage);
+    document.removeEventListener('selectionchange', this.onSelectionChange);
     clearTimeout(this.noticeTimer);
   }
 
   hostUpdated(): void {
     if (this.subject?.surface === 'markdown')
       markNotedBlocks(this.host.renderRoot, this.currentNotes);
+  }
+
+  /** Annotate mode is on, or a note is being written: marks show and stay put. */
+  get annotating(): boolean {
+    return this.active || Boolean(this.composer);
   }
 
   get mode(): DropAnnotateMode {
@@ -164,7 +146,6 @@ export class DropAnnotationsController implements ReactiveController {
     this.notes = this.storageKey ? loadDropNotes(getBrowserLocalStorage(), this.storageKey) : [];
     this.history = [];
     this.targetKey = '';
-    this.attempt = undefined;
     this.active = false;
     this.composer = null;
     this.trigger = null;
@@ -181,11 +162,11 @@ export class DropAnnotationsController implements ReactiveController {
     );
   }
 
-  /** The chosen session, else the preferred one; a chosen session that left is not replaced. */
+  /** The chosen session, else the author or the chat beside; never a guess among the others. */
   get target() {
     const { options, preferred } = this.targets;
     if (this.targetKey) return options.find((option) => option.key === this.targetKey);
-    return options.find((option) => option.key === preferred) ?? options[0];
+    return options.find((option) => option.key === preferred);
   }
 
   get message(): string {
@@ -327,46 +308,61 @@ export class DropAnnotationsController implements ReactiveController {
   }
 
   /**
-   * Queues the review in the chosen session. Only the notes sent, unedited, leave the draft, and
-   * only once the gateway took the message. An unconfirmed send keeps its command id, so sending
-   * the same review again cannot deliver it twice.
+   * Queues the review in the chosen session. Only notes sent unedited leave the draft, and only
+   * once the receipt says the session took it. An unconfirmed send keeps its command id (also
+   * across drops), so sending the same review again cannot deliver it twice.
    */
   async send(): Promise<void> {
     const target = this.target;
     const key = this.subjectKey;
     const storageKey = this.storageKey;
-    if (!key || this.sending || this.notes.length === 0) return;
+    if (!key || this.sending || this.composer || this.notes.length === 0) return;
     if (!target) {
-      this.error = 'Choose a live Farmslot Chat session to send to.';
+      this.error = 'Choose a Farmslot Chat session to send to.';
       this.host.requestUpdate();
       return;
     }
     const message = this.message;
+    const attemptKey = storageKey || key;
     const fingerprint = `${target.key}\n${message}`;
-    const commandId =
-      this.attempt?.fingerprint === fingerprint ? this.attempt.commandId : crypto.randomUUID();
-    this.attempt = { commandId, fingerprint };
-    const sent = new Set(this.notes);
+    const prior = unconfirmedSends.get(attemptKey);
+    const commandId = prior?.fingerprint === fingerprint ? prior.commandId : crypto.randomUUID();
+    unconfirmedSends.set(attemptKey, { commandId, fingerprint });
+    const sent = new Map(this.notes.map((note) => [note.id, note.text]));
+    const shown = () => this.subjectKey === key;
     this.sending = true;
     this.error = '';
     this.host.requestUpdate();
     try {
-      await this.sendNotes(dropNotesSendParams(target, commandId, message));
-      if (this.subjectKey === key) {
-        this.attempt = undefined;
-        this.commit(this.notes.filter((note) => !sent.has(note)));
+      const delivery = dropNotesDelivery(
+        await this.sendNotes(dropNotesSendParams(target, commandId, message)),
+      );
+      if (delivery !== 'unconfirmed') unconfirmedSends.delete(attemptKey);
+      if (delivery !== 'delivered') {
+        if (shown())
+          this.error =
+            delivery === 'refused'
+              ? 'Not delivered: the session refused the message. Your notes are kept.'
+              : 'Not confirmed yet. Your notes are kept; sending again will not duplicate it.';
+        return;
+      }
+      if (shown()) {
+        this.commit(notesLeftAfterSend(this.notes, sent));
         this.history = [];
-      } else if (storageKey) {
+      } else {
         // Another drop opened meanwhile; the sent notes still leave the draft they came from.
         const storage = getBrowserLocalStorage();
-        const ids = new Set([...sent].map((note) => note.id));
-        const left = loadDropNotes(storage, storageKey).filter((note) => !ids.has(note.id));
-        if (storage) this.write(storage, storageKey, left);
+        if (storage && storageKey)
+          this.write(
+            storage,
+            storageKey,
+            notesLeftAfterSend(loadDropNotes(storage, storageKey), sent),
+          );
       }
       this.flash(`Sent ${sent.size} ${sent.size === 1 ? 'note' : 'notes'} to ${target.label}`);
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
-      if (this.subjectKey === key)
+      if (shown())
         this.error = `Not confirmed: ${reason}. Your notes are kept; sending again will not duplicate it.`;
     } finally {
       this.sending = false;
@@ -450,9 +446,15 @@ export class DropAnnotationsController implements ReactiveController {
     }
   }
 
+  /** Touch handles and keyboard selection move the selection without a mouseup. */
+  private readonly onSelectionChange = (): void => {
+    const wrapper = this.active && this.host.renderRoot.querySelector('.dn-md');
+    if (wrapper) this.checkSelection(wrapper);
+  };
+
   /** Another tab changed this drop's draft: show it, so neither tab overwrites the other. */
   private readonly onStorage = (event: StorageEvent): void => {
-    if (!this.storageKey || event.key !== this.storageKey || this.sending) return;
+    if (!this.storageKey || event.key !== this.storageKey) return;
     this.notes = loadDropNotes(getBrowserLocalStorage(), this.storageKey);
     this.history = [];
     this.dropOrphanEditor();

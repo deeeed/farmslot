@@ -27,11 +27,11 @@ import {
 } from '../../clipboard/clipboard-panel-model.js';
 import { clipboardPanelStyles } from '../../clipboard/clipboard-panel-styles.js';
 import { selectedDrop } from '../../clipboard/clipboard-panel-url-state.js';
+import { DropAnnotationsController } from '../../clipboard/drop-annotations-controller.js';
 import {
-  DropAnnotationsController,
   dropAnnotationSubject,
-} from '../../clipboard/drop-annotations-controller.js';
-import type { DropNoteTarget } from '../../clipboard/drop-annotations-model.js';
+  type DropNoteTarget,
+} from '../../clipboard/drop-annotations-model.js';
 import {
   renderAnnotatedBody,
   renderAnnotateToggle,
@@ -165,12 +165,12 @@ export class WorkspaceDropPreview extends LitElement {
     this.showArtifact(drop);
     this.notes.defaultTarget = this.sessionTarget;
     this.notes.setSubject(
-      dropAnnotationSubject(
-        drop,
-        dropPreviewTitle(drop, this.dropKey),
-        drop && dropPreviewTargets(drop, gatewayHttpOrigin(), this.grant).copyText,
-        this.frameBlocked,
-      ),
+      dropAnnotationSubject(drop, {
+        title: dropPreviewTitle(drop, this.dropKey),
+        url: drop && dropPreviewTargets(drop, gatewayHttpOrigin(), this.grant).copyText,
+        frameBlocked: this.frameBlocked,
+        maxMarkdownBytes: MAX_PREVIEW_BYTES,
+      }),
     );
   }
 

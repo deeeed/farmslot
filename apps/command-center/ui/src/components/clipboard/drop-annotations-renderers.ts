@@ -82,9 +82,13 @@ export function renderOverlayStage(
       @pointercancel=${(event: PointerEvent) => ctrl.pointerCancel(event)}
       @lostpointercapture=${(event: PointerEvent) => ctrl.pointerCancel(event)}
     >
-      ${ctrl.currentNotes.map(({ note, number }) =>
-        note.region ? renderMark(note.region, String(number), ctrl.activeId === note.id) : nothing,
-      )}
+      ${ctrl.annotating
+        ? ctrl.currentNotes.map(({ note, number }) =>
+            note.region
+              ? renderMark(note.region, String(number), ctrl.activeId === note.id)
+              : nothing,
+          )
+        : nothing}
       ${ctrl.gesture.region ? renderMark(ctrl.gesture.region, '', false) : nothing}
       ${pending && !ctrl.composer?.editingId ? renderMark(pending, '…', true) : nothing}
     </div>
@@ -104,10 +108,6 @@ export function renderMarkdownAnnotations(
       event.currentTarget instanceof Element && ctrl.hoverBlock(event, event.currentTarget)}
     @mouseup=${(event: MouseEvent) =>
       event.currentTarget instanceof Element && ctrl.checkSelection(event.currentTarget)}
-    @keyup=${(event: KeyboardEvent) =>
-      event.shiftKey &&
-      event.currentTarget instanceof Element &&
-      ctrl.checkSelection(event.currentTarget)}
     @scroll=${{ handleEvent: () => ctrl.hideTrigger(), capture: true }}
   >
     ${doc}
@@ -170,11 +170,19 @@ function renderNote(ctrl: DropAnnotationsController, note: DropNote, number: num
       ${note.quote ? html`<span class="dn-quote">“${note.quote}”</span>` : nothing}
       <span data-testid="dn-note-text">${note.text}</span>
     </button>
-    <button class="btn" data-testid="dn-note-edit" @click=${() => ctrl.edit(note.id)}>Edit</button>
+    <button
+      class="btn"
+      data-testid="dn-note-edit"
+      ?disabled=${ctrl.sending}
+      @click=${() => ctrl.edit(note.id)}
+    >
+      Edit
+    </button>
     <button
       class="btn"
       data-testid="dn-note-delete"
       aria-label="Delete note ${number}"
+      ?disabled=${ctrl.sending}
       @click=${() => ctrl.remove(note.id)}
     >
       Delete
@@ -217,7 +225,7 @@ export function renderNotesTray(ctrl: DropAnnotationsController): TemplateResult
         ? html`<button
             class="btn primary"
             data-testid="dn-send"
-            ?disabled=${ctrl.sending || !target}
+            ?disabled=${ctrl.sending || !target || Boolean(ctrl.composer)}
             @click=${() => void ctrl.send()}
           >
             ${ctrl.sending ? 'Sending…' : `Send ${plural(count)}`}
@@ -230,48 +238,53 @@ export function renderNotesTray(ctrl: DropAnnotationsController): TemplateResult
     ${renderComposer(ctrl)}
     ${ctrl.trayOpen && count
       ? html`<ol class="dn-notes">
-            ${ctrl.notes.map((note, index) => renderNote(ctrl, note, index + 1))}
-          </ol>
-          <div class="dn-row">
-            <label class="dn-grow">
-              Send to
-              <select
-                data-testid="dn-target"
-                .value=${target?.key ?? ''}
-                @change=${(event: Event) =>
-                  event.target instanceof HTMLSelectElement &&
-                  ctrl.selectTarget(event.target.value)}
-              >
-                ${target
-                  ? nothing
-                  : html`<option value="" selected>
-                      ${options.length ? 'Choose a session' : 'No live chat session'}
-                    </option>`}
-                ${options.map(
-                  (option) =>
-                    html`<option value=${option.key} ?selected=${option.key === target?.key}>
-                      ${option.label}
-                    </option>`,
-                )}
-              </select>
-            </label>
-            <button class="btn" data-testid="dn-copy" @click=${() => void ctrl.copy()}>
-              Copy as Markdown
-            </button>
-          </div>`
+          ${ctrl.notes.map((note, index) => renderNote(ctrl, note, index + 1))}
+        </ol>`
+      : nothing}
+    ${count
+      ? html`<div class="dn-row">
+          <label class="dn-grow">
+            Send to
+            <select
+              data-testid="dn-target"
+              .value=${target?.key ?? ''}
+              @change=${(event: Event) =>
+                event.target instanceof HTMLSelectElement && ctrl.selectTarget(event.target.value)}
+            >
+              ${target
+                ? nothing
+                : html`<option value="" selected>
+                    ${options.length ? 'Choose a session' : 'No live chat session'}
+                  </option>`}
+              ${options.map(
+                (option) =>
+                  html`<option value=${option.key} ?selected=${option.key === target?.key}>
+                    ${option.label}
+                  </option>`,
+              )}
+            </select>
+          </label>
+          <button class="btn" data-testid="dn-copy" @click=${() => void ctrl.copy()}>
+            Copy as Markdown
+          </button>
+        </div>`
       : nothing}
   </section>`;
 }
 
 /**
- * The previewed drop with its notes tray: under rendered markdown, or over the bottom of an HTML
- * or image preview, whose size (and so every pin's place) must not change as the tray grows.
+ * The previewed drop with its notes tray. While pins and boxes are drawn, the tray floats over the
+ * bottom of an HTML or image preview, so the preview's size (and every mark's place) holds still;
+ * otherwise it sits below, and the whole drop stays reachable.
  */
 export function renderAnnotatedBody(
   ctrl: DropAnnotationsController,
   body: TemplateResult,
 ): TemplateResult {
-  return html`<div class="dn-body" data-surface=${ctrl.surface ?? 'none'}>
+  return html`<div
+    class="dn-body"
+    ?data-floating-tray=${ctrl.surface === 'overlay' && ctrl.annotating}
+  >
     ${body}${renderNotesTray(ctrl)}
   </div>`;
 }

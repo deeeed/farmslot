@@ -13,10 +13,10 @@ export const dropAnnotationsStyles = css`
     min-height: 0;
     min-width: 0;
   }
-  .dn-body[data-surface='overlay'] {
+  .dn-body[data-floating-tray] {
     position: relative;
   }
-  .dn-body[data-surface='overlay'] > .dn-tray {
+  .dn-body[data-floating-tray] > .dn-tray {
     position: absolute;
     left: 0;
     right: 0;
