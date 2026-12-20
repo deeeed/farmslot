@@ -28,115 +28,206 @@ const started = Date.now();
 const log = (step, detail = '') =>
   console.log(`[${((Date.now() - started) / 1000).toFixed(1)}s] ${step} ${detail}`.trimEnd());
 
-const SETUP = "ids('machine-accounts-btn')[0]";
-const MODAL = "all.find(e=>e.classList.contains('setup-modal')&&shown(e))";
+const setup = (machine) => `ids('machine-accounts-btn')[${machine}]`;
+const MODALS = "all.filter(e=>e.classList.contains('setup-modal')&&shown(e))";
 const SETUP_ERROR = "all.find(e=>e.dataset?.lazyOverlayError==='machine-setup-modal')";
+const setupErrorButton = (action) => `all.find(e=>e.dataset?.${action}==='machine-setup-modal')`;
 const CARDS = "all.filter(e=>e.tagName==='SLOT-CARD'&&shown(e))";
 const button = (label) =>
   `all.find(e=>e.tagName==='BUTTON'&&e.textContent.trim()==='${label}'&&shown(e))`;
 const fetched = (name) =>
   `return performance.getEntriesByType('resource').some(e=>e.name.includes('${name}'));`;
 
-/** Node Setup: a failed load, a slow one closed early, then the modal itself. */
-async function nodeSetup({ read, reach, click, key, shot, block }, page, name) {
-  assert.equal(await read(fetched('machine-setup-modal')), false, `${name} setup is not preloaded`);
-  const errorFocused = `const d=${SETUP_ERROR}?.querySelector('[role=dialog]');return Boolean(d)&&focused()===d;`;
-  const closed = `return !${MODAL}&&!${SETUP_ERROR}&&focused()===${SETUP};`;
+const setupClosed = (machine) =>
+  `return !${MODALS}.length&&!${SETUP_ERROR}&&!${setup(machine)}.classList.contains('open')&&focused()===${setup(machine)};`;
+/** Exactly one modal, for that machine, with focus. */
+const setupOpen = (machine) =>
+  `const m=${MODALS};return m.length===1&&m[0].querySelector('.setup-title').textContent==='${machine}'&&focused()===m[0];`;
+const ERROR_FOCUSED = `const d=${SETUP_ERROR}?.querySelector('[role=dialog]');return Boolean(d)&&focused()===d;`;
 
+const escape = (key) => key('Escape', 'Escape', 27);
+
+/** A new document, so every chunk is asked for again; done once `ready` holds in it. */
+async function fresh({ read, reach, reload }, ready) {
+  const before = await read('return performance.timeOrigin;');
+  await reload();
+  await reach(`return performance.timeOrigin!==${before}&&${ready};`, 'reloaded');
+}
+const TABLE = "ids('machine-accounts-btn').length===2";
+
+/** `next(act)` does `act`, then waits for a request it made for a URL containing `name` to fail. */
+async function watchFailures(page, name) {
+  await page.session.call('Network.enable');
+  const wanted = new Set();
+  let failures = 0;
+  const stops = [
+    page.session.on('Network.requestWillBeSent', ({ requestId, request }) => {
+      if (request.url.includes(name)) wanted.add(requestId);
+    }),
+    page.session.on('Network.loadingFailed', ({ requestId }) => {
+      if (wanted.has(requestId)) failures += 1;
+    }),
+  ];
+  const next = async (act, label) => {
+    const before = failures;
+    await act();
+    await until(() => failures > before, label);
+  };
+  return { next, stop: () => stops.forEach((stop) => stop()) };
+}
+
+/** Holds the next request for a URL containing `name`; `release` waits until it has arrived. */
+async function hold(page, name) {
+  await page.session.call('Network.enable');
+  const held = [];
+  const finished = new Set();
+  const stops = [
+    page.session.on('Fetch.requestPaused', (event) => held.push(event)),
+    page.session.on('Network.loadingFinished', ({ requestId }) => finished.add(requestId)),
+  ];
+  await page.session.call('Fetch.enable', { patterns: [{ urlPattern: `*${name}*` }] });
+  return {
+    waiting: () => until(() => held.length > 0, `${name} is held`),
+    release: async () => {
+      for (const { requestId } of held)
+        await page.session.call('Fetch.continueRequest', { requestId });
+      await until(() => held.every((event) => finished.has(event.networkId)), `${name} arrived`);
+      await page.session.call('Fetch.disable');
+      stops.forEach((stop) => stop());
+      // The module evaluates and the page draws what it would after the arrival.
+      await page.evaluate('new Promise((done)=>setTimeout(done,300))');
+    },
+  };
+}
+
+/** Node Setup that fails to load: focus, Retry, Close and Escape, then a slow Retry cancelled. */
+async function failedSetup({ read, reach, click, key, shot, block }, page, name) {
   await block('*machine-setup-modal*');
-  await click(SETUP);
-  await reach(errorFocused, 'a failed setup takes focus');
+  const failed = await watchFailures(page, 'machine-setup-modal');
+  await failed.next(() => click(setup(0)), 'the first load fails');
+  await reach(ERROR_FOCUSED, 'a failed setup takes focus');
   await shot(`${name}-1-setup-blocked`);
-  await key('Escape', 'Escape', 27);
-  await reach(closed, 'Escape closes the failed setup');
-  await click(SETUP);
-  await reach(errorFocused, 'a second failure takes focus');
+  await escape(key);
+  await reach(setupClosed(0), 'Escape closes the failed setup');
+  await failed.next(() => click(setup(0)), 'opening again asks again');
+  await reach(ERROR_FOCUSED, 'a second failure takes focus');
   for (const action of ['lazyViewRetry', 'lazyViewReload', 'lazyOverlayClose'])
     assert.equal(
-      await read(`return blocked(all.find(e=>e.dataset?.${action}==='machine-setup-modal'));`),
+      await read(`return blocked(${setupErrorButton(action)});`),
       '',
       `${name} ${action}`,
     );
-  const failures = [];
-  const stopCounting = page.session.on('Network.loadingFailed', (event) => failures.push(event));
-  await click("all.find(e=>e.dataset?.lazyViewRetry==='machine-setup-modal')");
-  await until(() => failures.length > 0, 'Retry asks for the setup again');
-  stopCounting();
-  await reach(
-    `return Boolean(${SETUP_ERROR}?.contains(focused()));`,
-    'a failed Retry keeps focus in the dialog',
-  );
-  await click("all.find(e=>e.dataset?.lazyOverlayClose==='machine-setup-modal')");
-  await reach(closed, 'Close closes the failed setup');
+  await failed.next(() => click(setupErrorButton('lazyViewRetry')), 'Retry asks again');
+  await reach(`return Boolean(${SETUP_ERROR}?.contains(focused()));`, 'focus stays in the dialog');
+  await click(setupErrorButton('lazyOverlayClose'));
+  await reach(setupClosed(0), 'Close closes the failed setup');
+  await failed.next(() => click(setup(0)), 'the last load fails');
+  await reach(ERROR_FOCUSED, 'the last failure takes focus');
+  failed.stop();
   await block();
+  const slow = await hold(page, 'machine-setup-modal');
+  await click(setupErrorButton('lazyViewRetry'));
+  await slow.waiting();
+  await escape(key);
+  await reach(setupClosed(0), 'Escape cancels a slow Retry');
+  await slow.release();
+  assert.equal(await read(setupClosed(0)), true, `${name} a late Retry stays closed`);
+}
 
-  // Held in the network: Escape cancels, and the late arrival opens nothing.
-  const held = [];
-  const stopHolding = page.session.on('Fetch.requestPaused', (event) => held.push(event.requestId));
-  await page.session.call('Fetch.enable', { patterns: [{ urlPattern: '*machine-setup-modal*' }] });
-  await click(SETUP);
-  await reach(`return ${SETUP}.classList.contains('open');`, 'setup is loading');
-  await key('Escape', 'Escape', 27);
-  await reach(`return !${SETUP}.classList.contains('open');`, 'Escape cancels the load');
-  assert.ok(held.length > 0, `${name} the setup request was held`);
-  await page.session.call('Fetch.disable');
-  stopHolding();
-  await reach(fetched('machine-setup-modal'), 'the held setup arrived');
-  assert.equal(await read(closed), true, `${name} a late setup stays closed`);
+/** Node Setup on a slow network: Escape from anywhere, and a second machine replaces the first. */
+async function slowSetup(drive, page, name) {
+  const { read, reach, click, key } = drive;
+  let slow = await hold(page, 'machine-setup-modal');
+  await click(setup(0));
+  await slow.waiting();
+  await key('Tab', 'Tab', 9);
+  assert.equal(await read(`return focused()===${setup(0)};`), false, `${name} focus moved on`);
+  await escape(key);
+  await reach(setupClosed(0), 'Escape cancels the load from elsewhere');
+  await slow.release();
+  assert.equal(await read(setupClosed(0)), true, `${name} a late setup stays closed`);
 
-  await click(SETUP);
-  await reach(`const m=${MODAL};return Boolean(m)&&focused()===m;`, 'setup takes focus');
+  await fresh(drive, TABLE);
+  slow = await hold(page, 'machine-setup-modal');
+  await click(setup(0));
+  await click(setup(1));
+  await slow.waiting();
+  await slow.release();
+  await reach(setupOpen('proof-b'), 'only the second machine opens');
+  await escape(key);
+  await reach(setupClosed(1), 'Escape closes it, and nothing is behind it');
+}
+
+async function openSetup({ read, reach, click, key, shot }, name) {
+  await click(setup(0));
+  await reach(setupOpen('proof-a'), 'setup takes focus');
   await reach("return Boolean(id('machine-accounts-refresh'));", 'setup content');
   assert.equal(
-    await read(`const b=box(${MODAL});return b.left>=0&&b.right<=innerWidth;`),
+    await read(`const b=box(${MODALS}[0]);return b.left>=0&&b.right<=innerWidth;`),
     true,
     `${name} setup fits`,
   );
   assert.equal(
-    await read(`return getComputedStyle(${MODAL}).overflowY;`),
+    await read(`return getComputedStyle(${MODALS}[0]).overflowY;`),
     'auto',
     `${name} setup is styled`,
   );
   await shot(`${name}-2-setup`);
-  await key('Escape', 'Escape', 27);
-  await reach(closed, 'Escape closes setup');
-  await click(SETUP);
-  await reach(`const m=${MODAL};return Boolean(m)&&focused()===m;`, 'reopened setup takes focus');
-  await click(`${MODAL}.querySelector('.setup-head .setup-close')`);
-  await reach(closed, 'Close closes setup');
+  await escape(key);
+  await reach(setupClosed(0), 'Escape closes setup');
+  await click(setup(0));
+  await reach(setupOpen('proof-a'), 'reopened setup takes focus');
+  await click(`${MODALS}[0].querySelector('.setup-head .setup-close')`);
+  await reach(setupClosed(0), 'Close closes setup');
+}
+
+async function nodeSetup(drive, page, name) {
+  for (const chunk of ['machine-setup-modal', 'slot-card'])
+    assert.equal(await drive.read(fetched(chunk)), false, `${name} ${chunk} is not preloaded`);
+  await failedSetup(drive, page, name);
+  await fresh(drive, TABLE);
+  await slowSetup(drive, page, name);
+  await openSetup(drive, name);
 }
 
 /** The table is the default; the cards load when chosen, or with a link to them. */
-async function slotCards({ read, reach, click, shot, block, reload, route }, name) {
-  assert.equal(await read(fetched('slot-card')), false, `${name} cards are not preloaded`);
+async function slotCards(drive, name) {
+  const { read, reach, click, shot, block, route } = drive;
+  await fresh(drive, TABLE);
   await block('*slot-card*');
   await click(button('cards'));
   const errors = "all.filter(e=>e.dataset?.lazyViewError==='slot-card'&&shown(e))";
   await reach(`return ${errors}.length===1;`, 'one load error for two machines');
   await shot(`${name}-3-cards-blocked`);
   await click(button('list'));
-  await reach("return ids('machine-accounts-btn').length===2;", 'the table still works');
+  await reach(`return ${TABLE};`, 'the table still works');
   await click(button('cards'));
   await block();
   await click("all.find(e=>e.dataset?.lazyViewRetry==='slot-card')");
   await reach(`return ${CARDS}.length===2;`, 'Retry shows both cards');
   await shot(`${name}-4-cards`);
-  await reload();
-  await reach(`return ${CARDS}.length===2;`, 'a link to the cards opens on them');
-  await route('#fleet', `!${CARDS}.length&&ids('machine-accounts-btn').length===2`);
+  await fresh(drive, `${CARDS}.length===2`); // A link to the cards opens on them.
+  assert.equal(await read(fetched('slot-card')), true, `${name} linked cards load`);
+  await route('#fleet', `!${CARDS}.length&&${TABLE}`);
 }
 
+/** Every route with its own loader in the shell's `lazy-panels.ts`. */
 const ROUTES = {
   native: 'NATIVE-SESSION-VIEW',
   copilot: 'CHAT-PANEL',
   terminal: 'TERMINAL-SPLIT-VIEW',
+  'terminal?view=new': 'TERMINAL-LAUNCH-VIEW',
   plan: 'EXECUTION-PLAN-PANEL',
   runs: 'RUN-LIST',
+  'run/proof-none': 'RUN-DETAIL',
+  'runs/compare?a=proof-none&b=proof-other': 'RUN-COMPARE',
+  'family/proof-none': 'FAMILY-OBSERVABILITY',
   prs: 'PR-BOARD',
   drops: 'CLIPBOARD-PANEL',
   dispatch: 'DISPATCH-WIZARD',
   decisions: 'DECISION-INBOX',
   config: 'CONFIG-PANEL',
+  'config/interface': 'INTERFACE-TOOLBAR-SETTINGS',
   doctor: 'GATEWAY-DOCTOR',
   devices: 'DEVICE-HUB',
   intelligence: 'INTELLIGENCE-INCIDENTS-PANEL',
@@ -183,8 +274,7 @@ async function main() {
     const [name] = viewport;
     await setViewport(page, viewport);
     await drive.route('#fleet');
-    await drive.reload();
-    await drive.reach("return ids('machine-accounts-btn').length===2;", 'two machines');
+    await fresh(drive, TABLE);
     await nodeSetup(drive, page, name);
     log(`${name} Node Setup`);
     await slotCards(drive, name);

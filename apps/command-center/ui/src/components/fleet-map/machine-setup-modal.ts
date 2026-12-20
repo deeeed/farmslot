@@ -275,7 +275,7 @@ function renderSetupRow(r: ProviderRunnerAccountStatus) {
   `;
 }
 
-/** Node setup, drawn in the shadow root of the machine-group that opens it. */
+/** Node setup, drawn in the shadow root of the machine-group that opens it, which owns Escape. */
 export function renderMachineSetupModal(params: MachineSetupModalParams) {
   const { machine, runners, actionable, onClose, onRefresh } = params;
   return html`
@@ -289,9 +289,6 @@ export function renderMachineSetupModal(params: MachineSetupModalParams) {
       @click=${(e: Event) => {
         e.stopPropagation();
         onClose();
-      }}
-      @keydown=${(e: KeyboardEvent) => {
-        if (e.key === 'Escape') onClose();
       }}
     >
       <section

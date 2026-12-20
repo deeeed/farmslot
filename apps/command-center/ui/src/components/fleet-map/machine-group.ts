@@ -112,6 +112,8 @@ export class MachineGroup extends LitElement {
   /** Accounts panel open (subscription matrix lives under a button, not header clutter). */
   @state() private accountsOpen = false;
   private focusedSetupDialog: HTMLElement | null = null;
+  /** One Node Setup at a time: while the modal loads, the other machines' buttons are in reach. */
+  private static setupOwner: MachineGroup | null = null;
 
   private readonly displayChoices = new ViewStateBindings(this, [
     viewBinding(
@@ -526,10 +528,39 @@ export class MachineGroup extends LitElement {
     return 'Setup';
   }
 
-  private closeSetup = () => {
+  private openSetup() {
+    MachineGroup.setupOwner?.dismissSetup();
+    MachineGroup.setupOwner = this;
+    this.accountsOpen = true;
+    // On the window, because focus can be anywhere while the modal loads.
+    window.addEventListener('keydown', this.onSetupKeydown);
+    void fleetLazyPanels.load('machine-setup-modal');
+    // Every open asks the canvas for a fresh snapshot: the map is only
+    // fetched on machine-set changes, so a node that reconnected after
+    // the last fetch would otherwise show stale/empty seats forever.
+    this.requestProviderAccounts(false);
+  }
+
+  private dismissSetup() {
+    if (!this.accountsOpen) return;
     this.accountsOpen = false;
+    MachineGroup.setupOwner = null;
+    window.removeEventListener('keydown', this.onSetupKeydown);
+  }
+
+  private closeSetup = () => {
+    this.dismissSetup();
     this.renderRoot.querySelector<HTMLElement>('.setup-btn')?.focus();
   };
+
+  private onSetupKeydown = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && !e.defaultPrevented) this.closeSetup();
+  };
+
+  override disconnectedCallback() {
+    super.disconnectedCallback();
+    this.dismissSetup();
+  }
 
   private requestProviderAccounts(force: boolean) {
     this.dispatchEvent(
@@ -543,7 +574,7 @@ export class MachineGroup extends LitElement {
 
   /**
    * The modal loads on first use, so focus moves when a dialog appears: the modal, or its load
-   * error. Escape then works from the keyboard either way.
+   * error.
    */
   private focusOpenedSetup() {
     const dialog = this.accountsOpen
@@ -570,18 +601,8 @@ export class MachineGroup extends LitElement {
         title="Node setup — runner seats & subscription bind for ${this.machine}"
         @click=${(e: Event) => {
           e.stopPropagation();
-          this.accountsOpen = !this.accountsOpen;
-          // Every open asks the canvas for a fresh snapshot: the map is only
-          // fetched on machine-set changes, so a node that reconnected after
-          // the last fetch would otherwise show stale/empty seats forever.
-          if (this.accountsOpen) {
-            void fleetLazyPanels.load('machine-setup-modal');
-            this.requestProviderAccounts(false);
-          }
-        }}
-        @keydown=${(e: KeyboardEvent) => {
-          // Focus is still here while the modal loads.
-          if (e.key === 'Escape' && this.accountsOpen) this.closeSetup();
+          if (this.accountsOpen) this.closeSetup();
+          else this.openSetup();
         }}
       >
         <span class="dot ${this.accountsSummaryDotClass()}"></span>
