@@ -69,16 +69,21 @@ function findMonorepoRoot(projectRoot) {
   }
 }
 
+function isInNodeModules(value) {
+  return value.split(/[/\\]/).includes('node_modules');
+}
+
 function checkoutRelativeDir(value, source) {
   const normalized = path.normalize(value).replace(/[/\\]+$/, '');
   if (
     path.isAbsolute(value) ||
     value.split(/[/\\]/).includes('..') ||
+    isInNodeModules(value) ||
     normalized === '' ||
     normalized === '.'
   ) {
     throw new Error(
-      `${source} accepts only non-root checkout-relative directories without "..", received: ${JSON.stringify(value)}`,
+      `${source} accepts only non-root checkout-relative directories without ".." or "node_modules", received: ${JSON.stringify(value)}`,
     );
   }
   return normalized;
@@ -103,7 +108,7 @@ function watchedRoots(options) {
   const checkoutRoots = [projectRoot, options.monorepoRoot ?? findMonorepoRoot(projectRoot)];
   // Expo watches `<repo>/node_modules` itself, where `temp` is a package, not recipe output.
   const extraRoots = [...(options.watchFolders ?? []), ...(options.roots ?? [])].filter(
-    (root) => !path.resolve(root).split(path.sep).includes('node_modules'),
+    (root) => !isInNodeModules(path.resolve(root)),
   );
   return unique([...checkoutRoots, ...extraRoots].flatMap(pathSpellings));
 }
@@ -128,7 +133,8 @@ function createRecipeArtifactBlockList(options = {}) {
       ...dirs,
       ...artifactPaths
         .filter((candidate) => isInside(root, candidate))
-        .map((candidate) => path.relative(root, candidate)),
+        .map((candidate) => path.relative(root, candidate))
+        .filter((dir) => !isInNodeModules(dir)),
     ]).filter((dir) => {
       // A checkout can itself live below a directory named `temp`; never block a watched root.
       const directory = path.join(root, dir);
@@ -161,7 +167,12 @@ function withFarmslotMetroConfig(config, options = {}) {
     );
   }
   const current = config.resolver?.blockList;
-  const existing = Array.isArray(current) ? current : current ? [current] : [];
+  // Metro reuses one combined pattern, so `g` or `y` would make every other match fail.
+  const existing = (Array.isArray(current) ? current : current ? [current] : []).map((pattern) =>
+    pattern.global || pattern.sticky
+      ? new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, ''))
+      : pattern,
+  );
   const patterns = createRecipeArtifactBlockList({
     ...options,
     projectRoot: options.projectRoot ?? config.projectRoot,

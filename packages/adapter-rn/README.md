@@ -129,6 +129,9 @@ const config = getDefaultConfig(__dirname);
 module.exports = withFarmslotMetroConfig(config, { projectRoot: __dirname });
 ```
 
+In an ES module config, use `import { withFarmslotMetroConfig } from '@farmslot/adapter-rn/metro/metro-config.cjs'`
+and `projectRoot: import.meta.dirname`.
+
 Add `.watchmanconfig` at the repository root, then run
 `watchman watch-del <repository root>` and restart Metro:
 
@@ -145,7 +148,7 @@ Before wrapping, check that no source directory at those roots uses one of the n
 
 Block more checkout-relative directories with `extraDirs`, or with the
 comma-separated `METRO_ADDITIONAL_ARTIFACT_DIRS` or `RECIPE_RN_METRO_IGNORE_DIRS`.
-Absolute paths, the root itself and `..` are rejected. `FARMSLOT_RECIPE_ARTIFACTS_DIR`
+Absolute paths, the root itself, `..` and `node_modules` are rejected. `FARMSLOT_RECIPE_ARTIFACTS_DIR`
 and `RECIPE_ARTIFACTS_DIR` are blocked when they are inside a watched root.
 
 The React Native CLI wrapper (`--config metro/metro-config.cjs`) applies the same

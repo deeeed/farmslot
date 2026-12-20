@@ -25,17 +25,14 @@ function resolveExpoConfigLoader(projectRoot) {
 }
 
 async function loadProductConfig(configPath, baseConfig, projectRoot) {
+  const loadSync = resolveExpoConfigLoader(projectRoot) ?? require;
   let loaded;
-  const expoConfigLoader = resolveExpoConfigLoader(projectRoot);
-  if (expoConfigLoader) {
-    loaded = expoConfigLoader(configPath);
-  } else {
-    try {
-      loaded = require(configPath);
-    } catch (error) {
-      if (error?.code !== 'ERR_REQUIRE_ESM') throw error;
-      loaded = await import(pathToFileURL(configPath).href);
-    }
+  try {
+    loaded = loadSync(configPath);
+  } catch (error) {
+    // ES modules that cannot load synchronously, for example because of top-level await.
+    if (!['ERR_REQUIRE_ESM', 'ERR_REQUIRE_ASYNC_MODULE'].includes(error?.code)) throw error;
+    loaded = await import(pathToFileURL(configPath).href);
   }
 
   const moduleValue = await loaded;

@@ -127,6 +127,12 @@ test('merges with existing blockLists and keeps one flag set', async () => {
       );
       assert.equal(isBlocked(list, '/x/two'), true);
       assert.equal(isBlocked(list, path.join(root, 'TEMP/a.ts')), false);
+      const stateful = withFarmslotMetroConfig(
+        { resolver: { blockList: /generated/gi } },
+        { projectRoot: app },
+      );
+      const statefulList = stateful.resolver?.blockList as RegExp[];
+      assert.deepEqual([...new Set(statefulList.map((pattern) => pattern.flags))], ['i']);
       const twice = withFarmslotMetroConfig(list, { projectRoot: app });
       assert.deepEqual(twice.resolver?.blockList, list.resolver?.blockList);
     }),
@@ -161,6 +167,11 @@ test('adds artifact directories from options and the environment', async () => {
         assert.equal(isBlocked(config, path.join(os.tmpdir(), 'elsewhere/a.json')), false);
       },
     );
+    const dependency = path.join(root, 'node_modules/react');
+    await withEnv({ FARMSLOT_RECIPE_ARTIFACTS_DIR: dependency }, () => {
+      const config = withFarmslotMetroConfig({}, { projectRoot: app });
+      assert.equal(isBlocked(config, path.join(dependency, 'index.js')), false);
+    });
     // An artifacts dir that is, or contains, a watched root must not hide the sources.
     for (const directory of [app, path.dirname(app), root, path.dirname(root)]) {
       await withEnv({ FARMSLOT_RECIPE_ARTIFACTS_DIR: directory }, () => {
@@ -173,7 +184,18 @@ test('adds artifact directories from options and the environment', async () => {
 
 test('rejects root, absolute and parent-traversing directories', async () => {
   for (const key of ['METRO_ADDITIONAL_ARTIFACT_DIRS', 'RECIPE_RN_METRO_IGNORE_DIRS']) {
-    for (const value of ['..', '../out', 'out/../../x', 'a/..', '.', './', '/', '/abs/out']) {
+    for (const value of [
+      '..',
+      '../out',
+      'out/../../x',
+      'a/..',
+      '.',
+      './',
+      '/',
+      '/abs/out',
+      'node_modules',
+      'a/node_modules/b',
+    ]) {
       await withEnv({ [key]: value }, () =>
         assert.throws(
           () => withFarmslotMetroConfig({}, { projectRoot: packageRoot }),
@@ -303,6 +325,28 @@ test('doctor requires Metro and Watchman to ignore recipe output', async () => {
 
       await writeFile(watchmanPath, JSON.stringify({ ignore_dirs: DEFAULT_RECIPE_ARTIFACT_DIRS }));
       assert.deepEqual(await doctor(), { status: 'pass', findings: [] });
+
+      for (const [blockList, code] of [
+        ['/\\/(?:\\.agent|\\.task|temp)\\//g', 'metro_recipe_artifacts_unblocked'],
+        ['[/generated/i, /\\/(?:\\.agent|\\.task|temp)\\//]', 'metro_config_load_failed'],
+      ]) {
+        await writeFile(configPath, `module.exports = { resolver: { blockList: ${blockList} } };`);
+        assert.deepEqual(
+          (await doctor()).findings.map((finding) => finding.code),
+          [code],
+        );
+      }
+
+      const moduleConfigPath = path.join(app, 'metro.config.mjs');
+      await rm(configPath);
+      await writeFile(
+        moduleConfigPath,
+        `import { withFarmslotMetroConfig } from ${JSON.stringify(metroConfigPath)};
+         const config = await Promise.resolve({});
+         export default withFarmslotMetroConfig(config, { projectRoot: import.meta.dirname });`,
+      );
+      assert.deepEqual(await doctor(), { status: 'pass', findings: [] });
+      await rm(moduleConfigPath);
 
       await writeFile(configPath, "throw new Error('broken config');");
       const broken = (await doctor()).findings[0];

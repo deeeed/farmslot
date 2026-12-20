@@ -24,11 +24,15 @@ async function metroDefaults(projectRoot) {
 async function unblockedPaths(projectRoot, configPath, probes) {
   const config = await loadProductConfig(configPath, await metroDefaults(projectRoot), projectRoot);
   const blockList = config?.resolver?.blockList ?? [];
-  const patterns = (Array.isArray(blockList) ? blockList : [blockList]).map(
-    // Drop stateful flags so each probe is an independent test.
-    (pattern) => new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, '')),
-  );
-  return probes.filter((probe) => !patterns.some((pattern) => pattern.test(probe)));
+  const patterns = Array.isArray(blockList) ? blockList : [blockList];
+  const flags = patterns[0]?.flags ?? '';
+  if (patterns.some((pattern) => pattern.flags !== flags)) {
+    throw new Error('resolver.blockList patterns have different flags, which Metro refuses.');
+  }
+  if (patterns.length === 0) return probes;
+  // Combined and reused as Metro does it; the second test exposes stateful `g`/`y` patterns.
+  const combined = new RegExp(patterns.map(({ source }) => `(${source})`).join('|'), flags);
+  return probes.filter((probe) => !(combined.test(probe) && combined.test(probe)));
 }
 
 const [projectRoot, configPath, ...probes] = process.argv.slice(2);
