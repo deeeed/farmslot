@@ -20,13 +20,12 @@ import {
   nativePlanStepMark,
   type NativeTimelineEntry,
 } from '@farmslot/protocol/client-cache';
-import { viewRouteFromLink } from '@farmslot/protocol/surfaces/view-links';
 
 import { gateway } from '../../../gateway-client.js';
 import { getState } from '../../../state.js';
 import { copyTextToClipboard } from '../../../utils/clipboard.js';
-import { chatDropHash } from '../../../utils/markdown.js';
-import { openChatDropLink } from '../chat-drop-link.js';
+import { chatViewHash } from '../../../utils/markdown.js';
+import { openChatViewLink } from '../chat-session-link.js';
 import { renderMessageAttachments } from '../native-attachments.js';
 import { resolveThinkingOpenForMode } from '../native-display-mode.js';
 import type { NativeInteractiveCardSubmitDetail } from '../native-interactive-card.js';
@@ -213,12 +212,11 @@ function renderAssistantContent(
 function renderLinkedText(host: NativeSessionViewState, text: string) {
   return html`<span class="body"
     >${dropTextLinkParts(text).map((part) => {
-      const hash =
-        part.href && (chatDropHash(part.href, gateway.gatewayUrl) ?? viewRouteFromLink(part.href));
+      const hash = part.href && chatViewHash(part.href, gateway.gatewayUrl);
       return hash
         ? html`<a
             href=${hash}
-            @click=${(event: MouseEvent) => openChatDropLink(event, host, hash, gateway.gatewayUrl)}
+            @click=${(event: MouseEvent) => openChatViewLink(event, host, hash, gateway.gatewayUrl)}
             >${part.text}</a
           >`
         : part.text;

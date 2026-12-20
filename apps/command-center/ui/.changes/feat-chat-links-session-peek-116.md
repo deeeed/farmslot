@@ -1,0 +1,2 @@
+- Chat links to any Farmslot view (`farmslot://view/#…`), written as markdown links, bare text or inline code, now open in Command Center instead of rendering as dead links.
+- Clicking a linked Farmslot session in Chat opens it live beside the conversation on desktop, with Open full, Expand and Close controls; Workspace keeps its open files underneath.

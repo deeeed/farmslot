@@ -57,6 +57,7 @@ import { browserViewState } from '../../../utils/view-state.js';
 import { DiffTestFilterController } from '../../shared/diff-test-filter-controller.js';
 import { ResourceQueryController } from '../../shared/resource-query-controller.js';
 import type { UnifiedLauncherMode } from '../../shared/unified-session-launcher-model.js';
+import type { ChatOpenSessionDetail } from '../chat-session-link.js';
 import type { DraftNativeAttachment } from '../native-attachments.js';
 import type { NativeDisplayMode, NativeModeDisplayRow } from '../native-display-mode.js';
 import { readNativeDisplayMode } from '../native-display-mode.js';
@@ -174,6 +175,7 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() workspaceSplitRatio = readSavedChatWorkspaceSplit();
   @state() workspaceExpanded = false;
   @state() workspaceSplitDragging = false;
+  @state() peekSession?: ChatOpenSessionDetail;
   /** Controls hidden by Interface & Toolbar that ✦ Quick Actions or ⌘K revealed for this view. */
   readonly toolbarReveal = new ToolbarRevealController(
     this,
@@ -237,9 +239,8 @@ export abstract class NativeSessionViewState extends LitElement {
   timelineEntries: NativeTimelineEntry[] = [];
   /** Expanded message/command and tool keys, shared with the URL display-choice owner. */
   @state() expandedMessages = new Set<string>();
-  /** Manual expand/collapse toggles for thinking entries, keyed by entry sequence. */
+  /** Thinking entries toggled by hand and large tool diffs expanded, keyed by entry sequence. */
   @state() thinkingOpen = new Map<number, boolean>();
-  /** Large inline tool diffs explicitly expanded by the reader, keyed by entry sequence. */
   @state() expandedToolDiffs = new Set<number>();
   /** Activity groups (consecutive reads/searches) explicitly expanded, keyed by first entry key. */
   @state() expandedActivityGroups = new Set<number>();
@@ -253,9 +254,8 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() slashActiveIndex = 0;
   @state() slashDismissedDraft = '';
   @state() slashNotice = '';
-  /** Whether the conversation artifacts drawer is open. */
+  /** Whether the conversation artifacts drawer and the context window fill popover are open. */
   @state() artifactsDrawerOpen = false;
-  /** Whether the context window fill popover is open. */
   @state() contextPopoverOpen = false;
   /** Subagents popover, and the subagent shown in place of the parent timeline (none: Parent). */
   @state() subagentsPopoverOpen = false;

@@ -28,6 +28,7 @@ import { hashParams, parseHashRoute } from '../../../utils/url-state.js';
 import { heldDataIsSaved, isSupersededRead } from '../../shared/resource-query-controller.js';
 import type { ChatOpenDropDetail } from '../chat-drop-link.js';
 import type { ChatOpenFileDetail } from '../chat-message.js';
+import type { ChatOpenSessionDetail } from '../chat-session-link.js';
 import { bindDraftAttachments, unbindDraftAttachments } from '../native-draft-attachments-store.js';
 import { nativeWorkerViewKey, type NativeWorkerViewTarget } from '../native-worker-target.js';
 
@@ -213,6 +214,7 @@ export function handleUpdated(host: NativeSessionViewState, changed: PropertyVal
 export interface LifecycleListeners {
   openFile: (event: CustomEvent<ChatOpenFileDetail>) => void;
   openDrop: (event: CustomEvent<ChatOpenDropDetail>) => void;
+  openSession: (event: CustomEvent<ChatOpenSessionDetail>) => void;
   restoreDrop: () => void;
   fullscreenChanged: () => void;
   onWindowKeyDown: (event: KeyboardEvent) => void;
@@ -239,6 +241,7 @@ export function connectNativeSessionView(
   host.cardReceipts = loadPersistedCardReceipts();
   host.addEventListener('chat-open-file', listeners.openFile);
   host.addEventListener('chat-open-drop', listeners.openDrop);
+  host.addEventListener('chat-open-session', listeners.openSession);
   host.syncCopilotObservation();
   host.globalStop = subscribe(() => {
     host.syncRunProgressObservation();
@@ -300,6 +303,7 @@ export function disconnectNativeSessionView(
   host.cardReceiptStop = undefined;
   host.removeEventListener('chat-open-file', listeners.openFile);
   host.removeEventListener('chat-open-drop', listeners.openDrop);
+  host.removeEventListener('chat-open-session', listeners.openSession);
   clearTimeout(host.savedHistoryBoundary);
   document.removeEventListener('fullscreenchange', listeners.fullscreenChanged);
   if (typeof window !== 'undefined') {

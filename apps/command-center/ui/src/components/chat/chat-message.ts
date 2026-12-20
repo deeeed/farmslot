@@ -11,7 +11,7 @@ import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { highlightGeneration, onHighlighterReady } from '../../utils/code-highlight.js';
 import { chatPathTargetsKey, renderChatMarkdown } from '../../utils/markdown.js';
 
-import { openChatDropLink } from './chat-drop-link.js';
+import { openChatViewLink } from './chat-session-link.js';
 
 /** Asks the chat view to open a workspace file a message names (a file chip was clicked). */
 export interface ChatOpenFileDetail {
@@ -337,7 +337,7 @@ export class ChatMessageElement extends LitElement {
       return;
     }
     const href = target?.closest('a')?.getAttribute('href');
-    if (href && openChatDropLink(event, this, href, gateway.gatewayUrl)) return;
+    if (href && openChatViewLink(event, this, href, gateway.gatewayUrl)) return;
     const chip = target?.closest<HTMLAnchorElement>('a[data-file-path]');
     if (!chip) return;
     event.preventDefault();
