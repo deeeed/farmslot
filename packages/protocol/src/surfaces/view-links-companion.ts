@@ -67,6 +67,7 @@ const COMPANION_COLLECTION_TO_CC: Readonly<Record<string, string>> = {
   '/workers': 'terminal',
   '/dispatch-queue': 'dispatch',
   '/devices': 'devices',
+  '/analytics': 'analytics',
 };
 
 const DIRECT_CC_TO_COMPANION: Readonly<Record<string, string>> = {
@@ -75,6 +76,7 @@ const DIRECT_CC_TO_COMPANION: Readonly<Record<string, string>> = {
   copilot: '/(tabs)/copilot',
   dispatch: '/dispatch-queue',
   devices: '/devices',
+  analytics: '/analytics',
 };
 
 type BuildViewRoute = (

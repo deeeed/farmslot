@@ -1,0 +1,1 @@
+- Analytics uses the same figures and labels as the Companion screen. Token totals over a billion on the Ops tab now read `1.20B` instead of `1200.00M`.

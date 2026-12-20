@@ -174,6 +174,13 @@ function CompanionRootLayout() {
                 }}
               />
               <Stack.Screen
+                name="analytics"
+                options={{
+                  title: 'Usage & cost',
+                  headerLeft: () => <FallbackHeaderBack fallbackHref="/(tabs)/advanced" />,
+                }}
+              />
+              <Stack.Screen
                 name="filters"
                 options={{
                   headerShown: false,

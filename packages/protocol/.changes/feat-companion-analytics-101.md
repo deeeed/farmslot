@@ -1,0 +1,2 @@
+- Add the analytics view model Command Center and Companion share: cost KPIs, billing split, timeline, ops cards, number and delta labels, and filter edits.
+- Map `#analytics` view links to the Companion `/analytics` screen and back.

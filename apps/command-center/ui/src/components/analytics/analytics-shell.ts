@@ -2,16 +2,28 @@ import { html, LitElement, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import {
+  ANALYTICS_RANGE_LABELS,
+  ANALYTICS_RANGES,
   ANALYTICS_VIEW_FIELDS as F,
+  ANALYTICS_VIEW_TABS,
   type AnalyticsBackfillResult,
   analyticsCostCsv,
   analyticsCostJson,
+  analyticsFilterOptions,
+  type AnalyticsOpsDimensionKey,
+  analyticsOpsFilters,
   analyticsQueryParamsForView,
   type AnalyticsQueryResult,
   type AnalyticsRange,
   analyticsViewRangeError,
   type AnalyticsViewSelection,
+  analyticsWindowExpired,
+  clearAnalyticsFilters,
   Methods,
+  readAnalyticsSelection,
+  selectAnalyticsRange,
+  toggleAnalyticsOpsFilter,
+  toggleAnalyticsProject,
 } from '@farmslot/protocol';
 import { type ResourceQuery, resourceQuery } from '@farmslot/protocol/client-cache';
 
@@ -22,21 +34,11 @@ import { useViewState } from '../../utils/view-state.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import { renderCostView } from './analytics-cost-view.js';
-import { OPS_DIMENSIONS, type OpsDimensionKey, renderOpsView } from './analytics-ops-view.js';
+import { renderOpsView } from './analytics-ops-view.js';
 import { analyticsStyles } from './analytics-styles.js';
 
 // `#analytics` shell: Ops/Cost tabs, range and project controls, URL state, query, export.
 
-const RANGES: ReadonlyArray<{ id: AnalyticsRange; label: string }> = [
-  { id: '24h', label: '24h' },
-  { id: '7d', label: '7d' },
-  { id: '30d', label: '30d' },
-  { id: 'all', label: 'All' },
-  { id: 'custom', label: 'Custom' },
-];
-
-/** A relative-window result older than this is re-read, since time passing emits no change. */
-const WINDOW_MAX_AGE_MS = 5 * 60_000;
 const WINDOW_CHECK_MS = 60_000;
 
 /** Searchable project picker once the list no longer fits a row of chips. */
@@ -80,18 +82,7 @@ export class AnalyticsPanel extends LitElement {
   static styles = analyticsStyles;
 
   private get selection(): AnalyticsViewSelection {
-    const v = this.viewState;
-    return {
-      view: v.get(F.view),
-      range: v.get(F.range),
-      projects: v.get(F.projects),
-      from: v.get(F.from),
-      to: v.get(F.to),
-      host: v.get(F.host),
-      flowType: v.get(F.flowType),
-      runner: v.get(F.runner),
-      model: v.get(F.model),
-    };
+    return readAnalyticsSelection(this.viewState);
   }
 
   connectedCallback() {
@@ -112,14 +103,10 @@ export class AnalyticsPanel extends LitElement {
 
   /**
    * Sink appends invalidate the shared read, but records also age out of 24h/7d/30d with no
-   * append. Re-read a relative window once its result is older than WINDOW_MAX_AGE_MS.
+   * append. Re-read a relative window once its result has expired.
    */
   private refreshAgedWindow() {
-    const { range } = this.selection;
-    const { status, observedAt } = this.query.state;
-    if (range !== '24h' && range !== '7d' && range !== '30d') return;
-    if (status !== 'ready' || observedAt === undefined) return;
-    if (Date.now() - observedAt < WINDOW_MAX_AGE_MS) return;
+    if (!analyticsWindowExpired(this.selection.range, this.query.state, Date.now())) return;
     this.query.requireFresh().catch((err: unknown) => {
       this.error = err instanceof Error ? err.message : String(err);
     });
@@ -142,10 +129,7 @@ export class AnalyticsPanel extends LitElement {
     if (rangeError) {
       // An impossible custom range never broadens into another query or export.
       this.queryKey = '';
-      this.query.setQuery(undefined);
-      this.result = null;
-      this.loading = false;
-      this.error = rangeError;
+      this.reject(rangeError);
       return;
     }
     const params = analyticsQueryParamsForView(this.selection);
@@ -157,13 +141,18 @@ export class AnalyticsPanel extends LitElement {
       query = resourceQuery<AnalyticsQueryResult>(Methods.ANALYTICS_QUERY, params);
     } catch (err) {
       // Hash selectors are user input; an invalid query cannot retain the previous filter's data.
-      this.query.setQuery(undefined);
-      this.result = null;
-      this.loading = false;
-      this.error = err instanceof Error ? err.message : String(err);
+      this.reject(err instanceof Error ? err.message : String(err));
       return;
     }
     this.query.setQuery(query);
+  }
+
+  /** Show why a selection cannot be queried, with no data from an earlier one. */
+  private reject(message: string) {
+    this.query.setQuery(undefined);
+    this.result = null;
+    this.loading = false;
+    this.error = message;
   }
 
   private async runBackfill() {
@@ -198,33 +187,15 @@ export class AnalyticsPanel extends LitElement {
   }
 
   private toggleProject(project: string) {
-    const current = this.selection.projects;
-    this.setProjects(
-      current.includes(project) ? current.filter((p) => p !== project) : [...current, project],
-    );
+    this.setProjects(toggleAnalyticsProject(this.selection.projects, project));
   }
 
-  private toggleOpsFilter(key: OpsDimensionKey, value: string) {
-    this.viewState.update((values) => {
-      if (key === 'flowType') {
-        // Dimension values are strings; the field's own reader keeps only known flows.
-        const flow = F.flowType.read(new URLSearchParams({ flowType: value }));
-        values.set(F.flowType, values.get(F.flowType) === flow ? '' : flow);
-        return;
-      }
-      const field = F[key];
-      values.set(field, values.get(field) === value ? '' : value);
-    }, 'push');
+  private toggleOpsFilter(key: AnalyticsOpsDimensionKey, value: string) {
+    this.viewState.update((values) => toggleAnalyticsOpsFilter(values, key, value), 'push');
   }
 
   private setRange(range: AnalyticsRange) {
-    this.viewState.update((values) => {
-      values.set(F.range, range);
-      if (range !== 'custom') {
-        values.set(F.from, '');
-        values.set(F.to, '');
-      }
-    }, 'push');
+    this.viewState.update((values) => selectAnalyticsRange(values, range), 'push');
   }
 
   private exportResult(format: 'csv' | 'json') {
@@ -246,8 +217,8 @@ export class AnalyticsPanel extends LitElement {
   private renderTabs() {
     const view = this.selection.view;
     return html`<div class="tabs" role="tablist">
-      ${(['cost', 'ops'] as const).map(
-        (tab) =>
+      ${ANALYTICS_VIEW_TABS.map(
+        ({ id: tab, label }) =>
           html`<button
             role="tab"
             class=${view === tab ? 'active' : ''}
@@ -255,7 +226,7 @@ export class AnalyticsPanel extends LitElement {
             data-tab=${tab}
             @click=${() => this.viewState.set(F.view, tab, 'push')}
           >
-            ${tab === 'cost' ? 'Cost' : 'Ops'}
+            ${label}
           </button>`,
       )}
     </div>`;
@@ -266,15 +237,15 @@ export class AnalyticsPanel extends LitElement {
     return html`<div class="control-row">
       <span class="dim-label">Range</span>
       <div class="segmented" role="group" aria-label="Range">
-        ${RANGES.map(
-          (r) =>
+        ${ANALYTICS_RANGES.map(
+          (id) =>
             html`<button
-              class=${range === r.id ? 'active' : ''}
-              data-range=${r.id}
-              aria-pressed=${range === r.id}
-              @click=${() => this.setRange(r.id)}
+              class=${range === id ? 'active' : ''}
+              data-range=${id}
+              aria-pressed=${range === id}
+              @click=${() => this.setRange(id)}
             >
-              ${r.label}
+              ${ANALYTICS_RANGE_LABELS[id]}
             </button>`,
         )}
       </div>
@@ -301,7 +272,7 @@ export class AnalyticsPanel extends LitElement {
 
   private renderProjects(options: readonly string[]) {
     const selected = this.selection.projects;
-    const all = [...new Set([...options, ...selected])].sort();
+    const all = analyticsFilterOptions(options, selected);
     const search = this.projectSearch.trim().toLowerCase();
     const shown =
       all.length > PROJECT_SEARCH_THRESHOLD && search
@@ -344,20 +315,14 @@ export class AnalyticsPanel extends LitElement {
   private renderBody(r: AnalyticsQueryResult) {
     const sel = this.selection;
     if (sel.view === 'ops') {
-      const filters = Object.fromEntries(
-        OPS_DIMENSIONS.flatMap((d) => (sel[d.key] ? [[d.key, sel[d.key]]] : [])),
-      );
+      const filters = analyticsOpsFilters(sel);
       return renderOpsView({
         result: r,
         filters,
         loading: this.loading,
         hasActiveFilters: Object.keys(filters).length > 0 || sel.projects.length > 0,
         onToggle: (key, value) => this.toggleOpsFilter(key, value),
-        onClear: () =>
-          this.viewState.update((values) => {
-            for (const d of OPS_DIMENSIONS) values.set(F[d.key], '');
-            values.set(F.projects, []);
-          }, 'push'),
+        onClear: () => this.viewState.update(clearAnalyticsFilters, 'push'),
       });
     }
     if (!r.cost) return html`<div class="empty">Loading cost…</div>`;
