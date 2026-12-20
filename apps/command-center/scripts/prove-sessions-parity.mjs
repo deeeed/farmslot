@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
+import { runListFits } from './lib/run-list-fit.mjs';
 import {
   companionLinkMapping,
   linkQuery as query,
@@ -17,7 +18,6 @@ import {
   operatorLinks,
   viewParams,
 } from './lib/sessions-parity-profiles.mjs';
-import { runListFits } from './lib/run-list-fit.mjs';
 import { env, log, open, reload, resize, runProof, until } from './lib/sessions-proof-stack.mjs';
 
 const STATE = `const list=all.find(e=>e.tagName==='RUN-LIST');const open=all.find(e=>e.tagName==='RUN-DETAIL');
@@ -302,8 +302,8 @@ async function navigation({ drive, page }, matrix) {
   const onSessions = (s) => !s.inventory && (s.split || s.workbench) && s.activeNav === 'terminal';
   await reach(onSessions, 'Sessions');
   await click(entry('runs'));
-  const listed = await reach((s) => s.inventory && s.activeNav === 'runs', 'Runs');
-  assert.match(listed.badge, /^[1-9]\d*$/, 'active run count');
+  const counted = (s) => s.inventory && s.activeNav === 'runs' && /^[1-9]\d*$/.test(s.badge);
+  await reach(counted, 'Runs with its active run count');
   await click(entry('terminal'));
   await reach(onSessions, 'Sessions again');
   await open({ page }, '#sessions');

@@ -2,38 +2,10 @@ import { css, unsafeCSS } from 'lit';
 
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 
+import { runListHeaderStyles } from './run-list-header-styles.js';
+
 export const runListStyles = css`
-  :host {
-    display: block;
-    height: 100%;
-    overflow: auto;
-    /* The document reset (* { padding: 0 }) beats a plain :host rule, leaving the controls cut off
-       against the window's edge. */
-    padding: ${unsafeCSS(spacing.lg)} !important;
-    font-family: ${unsafeCSS(fonts.mono)};
-  }
-  @media (max-width: 720px) {
-    :host {
-      padding: ${unsafeCSS(spacing.sm)} !important;
-    }
-  }
-  .header {
-    display: flex;
-    flex-wrap: wrap;
-    gap: ${unsafeCSS(spacing.sm)};
-    align-items: center;
-    justify-content: space-between;
-    margin-bottom: ${unsafeCSS(spacing.md)};
-  }
-  h2 {
-    margin: 0;
-    font-size: ${unsafeCSS(fonts.sizeLg)};
-    color: ${unsafeCSS(colors.textPrimary)};
-  }
-  .count {
-    color: ${unsafeCSS(colors.textMuted)};
-    font-size: ${unsafeCSS(fonts.sizeSm)};
-  }
+  ${runListHeaderStyles}
   .rehydrating-banner {
     color: ${unsafeCSS(colors.statusWarn)};
     font-size: ${unsafeCSS(fonts.sizeXs)};
