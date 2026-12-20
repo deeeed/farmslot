@@ -5,6 +5,8 @@ export {
   serveRunEvidence,
 } from './commands/view.js';
 export { bundleRunEvidence, type RunEvidenceBundle } from './evidence-bundle.js';
+export { renderEvidencePrMarkdown } from './evidence-pr-markdown.js';
+export { runEvidenceRevision } from './evidence-revision.js';
 export {
   isRecipeRunFolder,
   listRunEvidenceHistory,

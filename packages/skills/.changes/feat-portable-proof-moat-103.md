@@ -1,0 +1,1 @@
+- Add the `proof-before-pr` skill: prove a change, freeze the evidence and publish it with the pull request from t3code, Claude Code, Codex or Cursor, with no Gateway.

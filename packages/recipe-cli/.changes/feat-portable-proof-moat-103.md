@@ -1,0 +1,2 @@
+- Add `standaloneActionManifest`: the manifest a run names, or a built-in one for the runner's core actions without `manual`.
+- Add `runEvidenceRevision` and `renderEvidencePrMarkdown` to the harness entry: the commit a run proves, and a bundle as pull request text. `bundleRunEvidence` also returns `runPassed`.

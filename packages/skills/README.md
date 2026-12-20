@@ -75,6 +75,7 @@ Supported layouts:
 | `recipe-quality`          | Critique recipe and evidence quality; flag fake proof, hidden state injection, and weak claims.         |
 | `recipe-doctor`           | Check local readiness for recipe authoring or execution.                                                |
 | `recipe-harness`          | Help install or run the local recipe runtime when the project has one.                                  |
+| `proof-before-pr`         | Prove a change before its PR from t3code, Claude Code, Codex or Cursor, with no Gateway.                |
 | `local-eval`              | Run proof evals and model/library A/B checks on one Mac, sized by a memory preflight.                   |
 | `task-resume`             | Discover and safely resume Farmslot-compatible tasks after compaction, restart, or agent switch.        |
 | `worker-template-quality` | Lint and review Farmslot worker/execution prompt templates against contract and quality rubrics.        |
