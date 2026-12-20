@@ -20,11 +20,12 @@ export type AnalyticsViewTab = 'cost' | 'ops';
 export type AnalyticsRange = AnalyticsWindow | 'all' | 'custom';
 export type AnalyticsMetric = 'value' | 'billed' | 'tokens';
 
+export const ANALYTICS_VIEW_TABS: readonly AnalyticsViewTab[] = ['cost', 'ops'];
 export const ANALYTICS_RANGES: readonly AnalyticsRange[] = ['24h', '7d', '30d', 'all', 'custom'];
 export const ANALYTICS_METRICS: readonly AnalyticsMetric[] = ['value', 'billed', 'tokens'];
 
 export const ANALYTICS_VIEW_FIELDS = {
-  view: viewChoiceField<AnalyticsViewTab>('view', 'cost', ['cost', 'ops']),
+  view: viewChoiceField<AnalyticsViewTab>('view', 'cost', ANALYTICS_VIEW_TABS),
   range: viewChoiceField<AnalyticsRange>('range', '7d', ANALYTICS_RANGES),
   projects: viewListField('project', [], 'csv'),
   metric: viewChoiceField<AnalyticsMetric>('metric', 'value', ANALYTICS_METRICS),
@@ -36,18 +37,10 @@ export const ANALYTICS_VIEW_FIELDS = {
   model: viewTextField('model'),
 } as const;
 
-export const ANALYTICS_VIEW_TABS: ReadonlyArray<{ id: AnalyticsViewTab; label: string }> = [
-  { id: 'cost', label: 'Cost' },
-  { id: 'ops', label: 'Ops' },
-];
-
-export const ANALYTICS_RANGE_LABELS: Readonly<Record<AnalyticsRange, string>> = {
-  '24h': '24h',
-  '7d': '7d',
-  '30d': '30d',
-  all: 'All',
-  custom: 'Custom',
-};
+/** Display label of a tab or range id: `Cost`, `All`, `24h`. */
+export function analyticsOptionLabel(id: AnalyticsViewTab | AnalyticsRange): string {
+  return id.charAt(0).toUpperCase() + id.slice(1);
+}
 
 export interface AnalyticsViewSelection {
   view: AnalyticsViewTab;

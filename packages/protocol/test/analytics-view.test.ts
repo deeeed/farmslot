@@ -2,8 +2,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { createViewStateContext } from '../src/index.js';
 import {
+  ANALYTICS_RANGES,
+  ANALYTICS_VIEW_TABS,
   ANALYTICS_WINDOW_MAX_AGE_MS,
   analyticsBillingSplit,
   analyticsCostKpis,
@@ -14,6 +15,7 @@ import {
   analyticsOpsCards,
   analyticsOpsFilterRows,
   analyticsOpsFilters,
+  analyticsOptionLabel,
   type AnalyticsQueryResult,
   analyticsScopeLabel,
   analyticsTimeline,
@@ -21,6 +23,7 @@ import {
   type AnalyticsUsageTotals,
   analyticsWindowExpired,
   clearAnalyticsFilters,
+  createViewStateContext,
   emptyUsageTotals,
   formatOpsDuration,
   formatPricedUsd,
@@ -33,8 +36,8 @@ import {
   selectAnalyticsRange,
   toggleAnalyticsOpsFilter,
   toggleAnalyticsProject,
-  type UsageBillingMode,
   usageBilledText,
+  type UsageBillingMode,
   usageDelta,
   usagePointsDelta,
 } from '../src/index.js';
@@ -274,6 +277,18 @@ test('timeline bars stack billing modes for the chosen metric', () => {
   assert.equal(analyticsTimeline({ series, bucket: 'hour' }, 'tokens').max, 16);
   assert.match(analyticsTimeline({ series, bucket: 'day' }, 'value').bars[0]?.label ?? '', /18/);
   assert.deepEqual(analyticsTimeline({ series: [], bucket: 'day' }, 'value'), { bars: [], max: 1 });
+});
+
+test('tab and range ids label themselves', () => {
+  assert.deepEqual([...ANALYTICS_VIEW_TABS, ...ANALYTICS_RANGES].map(analyticsOptionLabel), [
+    'Cost',
+    'Ops',
+    '24h',
+    '7d',
+    '30d',
+    'All',
+    'Custom',
+  ]);
 });
 
 test('scope, coverage and keyed totals describe what is shown', () => {

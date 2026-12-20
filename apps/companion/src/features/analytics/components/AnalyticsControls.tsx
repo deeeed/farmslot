@@ -1,16 +1,16 @@
 import React from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
-import { ANALYTICS_VIEW_TABS } from '@farmslot/protocol';
+import { ANALYTICS_VIEW_TABS, analyticsOptionLabel } from '@farmslot/protocol';
 
 import { SegmentedControl } from '../../../components/ui/SegmentedControl';
 import { analyticsRangeOptions, customRangeLabel } from '../analytics-screen-model';
 import { analyticsStyles as styles } from '../styles/analytics.styles';
 import type { AnalyticsScreenModel } from '../use-analytics-controller';
 
-const VIEW_OPTIONS = ANALYTICS_VIEW_TABS.map(({ id, label }) => ({
+const VIEW_OPTIONS = ANALYTICS_VIEW_TABS.map((id) => ({
   value: id,
-  label,
+  label: analyticsOptionLabel(id),
   testID: `analytics-view-${id}`,
 }));
 

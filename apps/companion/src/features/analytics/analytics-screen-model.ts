@@ -1,7 +1,7 @@
 import {
-  ANALYTICS_RANGE_LABELS,
   ANALYTICS_RANGES,
   type AnalyticsCostResult,
+  analyticsOptionLabel,
   type AnalyticsQueryResult,
   type AnalyticsRange,
   type AnalyticsTimeline,
@@ -88,7 +88,7 @@ export function analyticsRangeOptions(selected: AnalyticsRange) {
   return ANALYTICS_RANGES.filter((range) => range !== 'custom' || selected === 'custom').map(
     (value) => ({
       value,
-      label: ANALYTICS_RANGE_LABELS[value],
+      label: analyticsOptionLabel(value),
       testID: `analytics-range-${value}`,
     }),
   );

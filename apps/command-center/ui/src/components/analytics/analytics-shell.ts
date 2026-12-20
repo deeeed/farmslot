@@ -2,7 +2,6 @@ import { html, LitElement, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import {
-  ANALYTICS_RANGE_LABELS,
   ANALYTICS_RANGES,
   ANALYTICS_VIEW_FIELDS as F,
   ANALYTICS_VIEW_TABS,
@@ -12,6 +11,7 @@ import {
   analyticsFilterOptions,
   type AnalyticsOpsDimensionKey,
   analyticsOpsFilters,
+  analyticsOptionLabel,
   analyticsQueryParamsForView,
   type AnalyticsQueryResult,
   type AnalyticsRange,
@@ -218,7 +218,7 @@ export class AnalyticsPanel extends LitElement {
     const view = this.selection.view;
     return html`<div class="tabs" role="tablist">
       ${ANALYTICS_VIEW_TABS.map(
-        ({ id: tab, label }) =>
+        (tab) =>
           html`<button
             role="tab"
             class=${view === tab ? 'active' : ''}
@@ -226,7 +226,7 @@ export class AnalyticsPanel extends LitElement {
             data-tab=${tab}
             @click=${() => this.viewState.set(F.view, tab, 'push')}
           >
-            ${label}
+            ${analyticsOptionLabel(tab)}
           </button>`,
       )}
     </div>`;
@@ -245,7 +245,7 @@ export class AnalyticsPanel extends LitElement {
               aria-pressed=${range === id}
               @click=${() => this.setRange(id)}
             >
-              ${ANALYTICS_RANGE_LABELS[id]}
+              ${analyticsOptionLabel(id)}
             </button>`,
         )}
       </div>
