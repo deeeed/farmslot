@@ -108,10 +108,27 @@ test('a run whose creation was claimed before the deadline is still returned', a
   }
 });
 
-test('a profile-selected native-only runner refuses the capsule', () => {
-  assert.throws(
-    () => trialExecutionPolicy(params, evalCase('merged-pr'), undefined, 'claude-acp'),
-    /native workers cannot start inside the capsule/,
+test('a native trial takes the capsule; a named native profile cannot', () => {
+  const native = { ...params, transport: 'native' as const };
+  assert.deepEqual(trialExecutionPolicy(native, evalCase('merged-pr'), undefined), {});
+  assert.deepEqual(trialExecutionPolicy(native, evalCase('merged-pr'), proofInputFixture()), {});
+  const profiled = {
+    ...native,
+    nativeProfile: {
+      executionNodeId: 'local',
+      runner: 'claude',
+      profileId: 'work',
+      accountContextId: 'account',
+    },
+  };
+  for (const proof of [undefined, proofInputFixture()])
+    assert.throws(
+      () => trialExecutionPolicy(profiled, evalCase('merged-pr'), proof),
+      /named native profile brings the operator's login/,
+    );
+  assert.deepEqual(
+    trialExecutionPolicy({ ...profiled, isolation: 'exposed' }, evalCase('merged-pr'), undefined),
+    { executionPolicy: 'normal-slot', exposed: true },
   );
 });
 

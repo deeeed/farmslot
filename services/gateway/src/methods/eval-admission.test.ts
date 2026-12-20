@@ -306,11 +306,35 @@ test('an exposed merged-PR trial runs on a normal slot, recorded on run and tria
   );
 });
 
+test('a native merged-PR trial runs in the capsule', async (t) => {
+  const { experimentManifestPath } = await mergedPrExperiment(t);
+  const before = requests.length;
+  await evalTrialStart({ ...trialParams(experimentManifestPath), transport: 'native' }, () => {});
+  const request = requests[before];
+  assert.equal(request?.transport, 'native');
+  const blind = request?.engineState?.evalExperiment?.blind;
+  assert.ok(blind);
+  assert.equal(blind.executionPolicy, undefined, 'the capsule policy');
+  assert.equal(blind.exposed, undefined);
+});
+
 test('a capsule trial that cannot get the capsule refuses to start instead of using a normal slot', async (t) => {
   const { experimentManifestPath } = await mergedPrExperiment(t);
   const before = requests.length;
   await assert.rejects(
-    evalTrialStart({ ...trialParams(experimentManifestPath), transport: 'native' }, () => {}),
+    evalTrialStart(
+      {
+        ...trialParams(experimentManifestPath),
+        transport: 'native',
+        nativeProfile: {
+          executionNodeId: 'local',
+          runner: 'claude',
+          profileId: 'work',
+          accountContextId: '11111111-1111-4111-8111-111111111111',
+        },
+      },
+      () => {},
+    ),
     (error: Error & { code?: string }) =>
       error.code === 'EVAL_CAPSULE_UNAVAILABLE' && /isolation: "exposed"/.test(error.message),
   );
@@ -397,17 +421,16 @@ test('an idempotent start still validates its isolation value', async (t) => {
   );
 });
 
-test('a harness profile that selects a native-only runner cannot take the capsule', async (t) => {
+test('a harness profile that selects a native-only runner takes the capsule', async (t) => {
   const { experimentManifestPath } = await mergedPrExperiment(t);
   const before = requests.length;
-  await assert.rejects(
-    evalTrialStart(
-      { ...trialParams(experimentManifestPath), harnessProfile: 'claude-acp' },
-      () => {},
-    ),
-    (error: Error & { code?: string }) => error.code === 'EVAL_CAPSULE_UNAVAILABLE',
+  await evalTrialStart(
+    { ...trialParams(experimentManifestPath), harnessProfile: 'claude-acp' },
+    () => {},
   );
-  assert.equal(requests.length, before, 'no run is created');
+  const blind = requests[before]?.engineState?.evalExperiment?.blind;
+  assert.ok(blind);
+  assert.equal(blind.executionPolicy, undefined);
 });
 
 test('a trial run takes its transport from the runner it executes, not from its axes', async (t) => {

@@ -116,7 +116,6 @@ import {
   getRunnerDefinition,
   normalizeRunner,
   PromptDeliveryUncertainError,
-  runnerAppliesOwnSandbox,
   runnerDefaultModel,
   runnerDefaultSafetyTier,
   runnerLaunchBlockerAutoActionKey,
@@ -191,7 +190,6 @@ export {
   validateTicketRef,
 } from './ticket-ref.js';
 import { blindLaunchScript, blindTrialWorkerBoundary } from '../../evals/blind-git.js';
-import { usesBlindSeatbelt, usesEvalTrialCapsule } from '../../evals/trial-policy.js';
 import { ensureNodeSupportBundle } from '../../node-support/ensure.js';
 import { assertPinnedRunDispatchable } from '../../run-engine/pinned-prepare.js';
 import { admitWorkerLaunch } from '../../run-engine/worker-launch-preflight.js';
@@ -1234,12 +1232,14 @@ export async function dispatchExecute(
       });
     }
   }
+  const workerSafetyTier = () =>
+    resolveDispatchSafetyTier({
+      paramsTier: params.safetyTier,
+      runTier: currentRun?.safetyTier,
+      projectDefaultRaw: projectJson.default_safety_tier,
+    }) ?? runnerDefaultSafetyTier(runner);
   const launchNative = async () => {
     if (!currentRun) throw new Error('Native dispatch requires a persisted run');
-    if (usesEvalTrialCapsule(currentRun.engineState?.evalExperiment?.blind))
-      throw new Error(
-        'Blind eval trials run terminal workers, which start without GitHub credentials.',
-      );
     const result = await dispatchNativeWorker({
       runId: currentRun.id,
       vars,
@@ -1251,12 +1251,7 @@ export async function dispatchExecute(
       runner,
       model,
       effort,
-      safetyTier:
-        resolveDispatchSafetyTier({
-          paramsTier: params.safetyTier,
-          runTier: currentRun.safetyTier,
-          projectDefaultRaw: projectJson.default_safety_tier,
-        }) ?? runnerDefaultSafetyTier(runner),
+      safetyTier: workerSafetyTier(),
       domain: resolveEffectiveDomain(currentRun.domain, vars.domain),
       project: projectJson,
       projectVars,
@@ -1305,6 +1300,13 @@ export async function dispatchExecute(
     // Re-copying TASK.md here would erase progress written while the gateway was away.
     await prepareRetainedRunCapabilities(currentRun.id);
     try {
+      // The capsule is rechecked here as on every retained dispatch; a worker that never launched
+      // must also still have an untouched checkout.
+      await verifyBlindTrialWorkerForDispatch(
+        currentRun,
+        Boolean(existingNativeBinding?.launchDigest),
+        { vars, project: projectVars, runner, safetyTier: workerSafetyTier() },
+      );
       return await launchNative();
     } catch (error) {
       throw wrapRetainedNativeLaunchError(error);
@@ -1636,24 +1638,11 @@ export async function dispatchExecute(
   }
 
   if (currentRun) {
-    const tier =
-      resolveDispatchSafetyTier({
-        paramsTier: params.safetyTier,
-        runTier: currentRun.safetyTier,
-        projectDefaultRaw: projectJson.default_safety_tier,
-      }) ?? runnerDefaultSafetyTier(runner);
-    if (
-      usesBlindSeatbelt(currentRun.engineState?.evalExperiment?.blind) &&
-      runnerAppliesOwnSandbox(runner, tier)
-    )
-      throw new Error(
-        `Blind eval trials run the worker inside a macOS sandbox, and ${runner} applies its own sandbox in the ${tier} tier, which cannot nest. Choose a tier or runner without its own sandbox.`,
-      );
     await auditBlindTrialTask(currentRun, workerTaskAbs, vars);
     await verifyBlindTrialWorkerForDispatch(
       currentRun,
       options.nativeRetainedFrom?.runId === currentRun.id,
-      { vars, project: projectVars, runner },
+      { vars, project: projectVars, runner, safetyTier: workerSafetyTier() },
     );
   }
 

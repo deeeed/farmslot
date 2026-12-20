@@ -77,7 +77,10 @@ function capsuleTrialUnprompted(run: Run): boolean {
     !run.agentContexts?.some(
       (context) =>
         context.promptDeliveryStartedAt ||
-        context.nativeSession ||
+        // A native session starts without its prompt, so a refused or failed start leaves neither.
+        context.nativeSession?.acceptedAt ||
+        context.nativeSession?.recovery ||
+        context.nativeSession?.handoffFrom ||
         context.nativeSessionHistory?.length,
     )
   );

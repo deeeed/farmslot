@@ -30,6 +30,12 @@
     "count": 2
   },
   {
+    "file": "packages/agent-runtime/src/native/blind-boundary.ts",
+    "literal": ".farmslot-runtime",
+    "count": 1,
+    "reason": "Sibling slot runtimes beside the capsule's workspace, whose trial Claude homes a native blind launch proves unreadable, matching blind-git.ts; not an instance root."
+  },
+  {
     "file": "services/gateway/src/evals/blind-git.ts",
     "literal": "../../../.farmslot-runtime",
     "reason": "Slot runtimes beside the checkouts of the supplied capsule's workspace, matching runner-runtime.cjs, not an instance root.",

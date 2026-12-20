@@ -1,6 +1,7 @@
-import { acpRunsToolsUnasked, createAcpAdapter } from './acp.js';
+import { createAcpAdapter } from './acp.js';
 import { opencodeQuestionPermission } from './model-questions.js';
 import { configureOpenCodeModel } from './opencode-model.js';
+import { runsToolsUnasked } from './review-sandbox.js';
 import type { NativeAdapterOptions } from './types.js';
 
 /**
@@ -12,7 +13,7 @@ import type { NativeAdapterOptions } from './types.js';
  */
 export function opencodeEnvironment(options: NativeAdapterOptions): Record<string, string> {
   const permission = {
-    ...(acpRunsToolsUnasked(options) ? {} : { '*': 'ask' }),
+    ...(runsToolsUnasked(options) ? {} : { '*': 'ask' }),
     ...(options.modelQuestions === 'off' ? opencodeQuestionPermission : {}),
     ...(options.filesystemPolicy
       ? {

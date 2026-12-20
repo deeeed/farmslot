@@ -300,6 +300,8 @@ export function buildClaudeAcpDefinition(claude: RunnerDefinition): RunnerDefini
         nativeChat: true,
       },
     },
+    blindModelEnvironment: claude.blindModelEnvironment,
+    blindReadiness: claude.blindReadiness,
     nativeTransport: 'acp',
     nativeOnly: true,
     nativeChoices: {
@@ -337,6 +339,9 @@ export const ANTIGRAVITY_RUNNER_DEFINITION: RunnerDefinition = {
   // The native journal is the transcript: the ACP adapter records each turn's usage there.
   sessionUsageProvider: runnerSessionUsageProviders.get('antigravity') ?? null,
   reviewResumeEnvironment: () => ['HOME', 'FARMSLOT_AGY_EXECUTABLE'],
+  // Its Google login is in the macOS keychain, which a blind capsule denies.
+  blindModelEnvironment: () => ['GEMINI_API_KEY'],
+  blindReadiness: { authEnvironment: ['GEMINI_API_KEY'] },
   sessionContinuation: {
     native: true,
     terminal: {

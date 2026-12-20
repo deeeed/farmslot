@@ -1,10 +1,11 @@
-import type { Run } from '@farmslot/protocol';
+import type { Run, SafetyTier } from '@farmslot/protocol';
 
 import { type ProjectVars, resolveSlot, type SlotVars } from '../core/config.js';
 import { withMachineEnv } from '../core/project-env.js';
 import { shellQuote } from '../core/tmux.js';
 import { execResourceCommand, type ResourceCommandExec } from '../fleet/resource-exec.js';
 import { withAllowedMachineEnv, wrapWorkerShellCommand } from '../runners/launch-command.js';
+import { runnerAppliesOwnSandbox } from '../runners/registry.js';
 
 import {
   blindEnvironmentNames,
@@ -15,7 +16,7 @@ import {
 } from './blind-git.js';
 import { ensureBlindRunnerReady } from './blind-runner-ready.js';
 import { verifyBlindTrialForDispatch } from './blind-trial.js';
-import { usesBlindTrialBrowser } from './trial-policy.js';
+import { usesBlindSeatbelt, usesBlindTrialBrowser } from './trial-policy.js';
 
 /** How long a started browser gets to answer as this trial's own. */
 const READY_ATTEMPTS = 60;
@@ -173,8 +174,21 @@ export async function ensureBlindTrialBrowser(
 export async function verifyBlindTrialWorkerForDispatch(
   run: Run,
   retained: boolean,
-  launch: { vars: SlotVars; project: ProjectVars | undefined; runner: string },
+  launch: {
+    vars: SlotVars;
+    project: ProjectVars | undefined;
+    runner: string;
+    safetyTier: SafetyTier;
+  },
 ): Promise<void> {
+  const { runner, safetyTier } = launch;
+  if (
+    usesBlindSeatbelt(run.engineState?.evalExperiment?.blind) &&
+    runnerAppliesOwnSandbox(runner, safetyTier)
+  )
+    throw new Error(
+      `Blind eval trials run the worker inside a macOS sandbox, and ${runner} applies its own sandbox in the ${safetyTier} tier, which cannot nest. Choose a tier or runner without its own sandbox.`,
+    );
   await verifyBlindTrialForDispatch(run, retained, launch);
   if (!run.engineState?.evalExperiment) return;
   const boundary = blindTrialWorkerBoundary(run);
