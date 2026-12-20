@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 
-import { type BlindGitSpec, buildBlindGitCommand } from './blind-git.js';
+import { type BlindGitSpec, buildBlindGitCommand, withTrialBrowserLock } from './blind-git.js';
 import { inPaneEnvironment } from './blind-runner-ready.js';
 
 const LOGIN_NAMES = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY'];
@@ -56,7 +56,7 @@ function fixture(t: TestContext) {
     `(version 1)(allow default)(deny file-read* (subpath ${JSON.stringify(path.dirname(claude))}))`,
   );
   const json = (name: string) => JSON.parse(readFileSync(path.join(claude, name), 'utf8'));
-  return { root, home, repo, capsule, claude, ready, json };
+  return { root, home, repo, capsule, claude, spec, ready, json };
 }
 
 test('a blind Claude home answers every startup question and holds no login', (t) => {
@@ -201,61 +201,67 @@ test('a retained sandbox from before trial homes were denied does not launch', (
   assert.match(result.stderr, /prepared by an earlier Farmslot/u);
 });
 
-test('the login check reads the session a pane launches in, over the tmux server', (t) => {
-  const socketDir = mkdtempSync('/tmp/bch-');
-  const env = { PATH: process.env.PATH, HOME: socketDir, TMUX_TMPDIR: socketDir };
-  const run = (command: string, args: string[]) =>
-    spawnSync(command, args, { env, encoding: 'utf8' });
-  t.after(() => {
-    run('tmux', ['kill-server']);
-    rmSync(socketDir, { recursive: true, force: true });
-  });
-  const tmux = (...args: string[]) =>
-    assert.equal(run('tmux', ['-f', '/dev/null', ...args]).status, 0, args.join(' '));
-  tmux('new-session', '-d', '-s', 'slot');
-  tmux('set-option', '-g', 'default-shell', '/bin/sh');
-  tmux('set-environment', '-g', 'SHARED', 'server');
-  tmux('set-environment', '-g', 'OVERRIDDEN', 'server');
-  tmux('set-environment', '-g', 'REMOVED', 'server');
-  tmux('set-environment', '-t', 'slot', 'OVERRIDDEN', 'session');
-  tmux('set-environment', '-t', 'slot', '-r', 'REMOVED');
-  const read = (session: string) =>
-    run('bash', [
-      '-c',
-      inPaneEnvironment(
-        'echo "$SHARED,$OVERRIDDEN,$REMOVED"',
-        ['SHARED', 'OVERRIDDEN', 'REMOVED'],
-        session,
-      ),
-    ]).stdout.trim();
-  assert.equal(read('slot'), 'server,session,');
-  const pane = run('bash', [
-    '-c',
-    inPaneEnvironment('echo "$TMUX $TMUX_PANE"', ['REMOVED'], 'slot'),
-  ]);
-  assert.match(pane.stdout, /^\S+\/default,\d+,0 %\d+$/mu, 'startup files see a tmux pane');
-  const cold = run('bash', [
-    '-c',
-    inPaneEnvironment('echo "$TMUX"', ['REMOVED'], 'not-started-yet'),
-  ]);
-  assert.notEqual(cold.stdout.trim(), '', 'also before the slot has its session');
-  assert.equal(read('not-started-yet'), 'server,server,server');
+const tmuxSandbox = process.env.FARMSLOT_TMUX_SANDBOX;
 
-  // After a reboot there is no server either: the pane will start in the user's shell.
-  run('tmux', ['kill-server']);
-  const shell = path.join(socketDir, 'user-shell');
-  writeFileSync(shell, '#!/bin/sh\nexport LOGIN=from-startup-file\nexec /bin/sh "$@"\n', {
-    mode: 0o755,
-  });
-  const rebooted = spawnSync(
-    'bash',
-    ['-c', inPaneEnvironment('echo "$LOGIN"', ['LOGIN'], 'slot')],
-    {
-      env: { ...env, SHELL: shell },
-      encoding: 'utf8',
-    },
-  );
-  assert.equal(rebooted.stdout.trim(), 'from-startup-file');
+test(
+  'the login check reads the session a pane launches in, over the tmux server',
+  { skip: !tmuxSandbox && 'run with the private tmux test environment' },
+  (t) => {
+    const home = mkdtempSync('/tmp/bch-');
+    const env = { PATH: process.env.PATH, HOME: home, TMUX_TMPDIR: process.env.TMUX_TMPDIR };
+    const tmux = (...args: string[]) =>
+      spawnSync('tmux', ['-S', tmuxSandbox!, '-f', '/dev/null', ...args], {
+        env,
+        encoding: 'utf8',
+      });
+    // The run's other tests share this server: names are this process's, and go with it.
+    const session = `pane-env-${process.pid}`;
+    const [shared, overridden, removed] = ['SHARED', 'OVERRIDDEN', 'REMOVED'].map(
+      (name) => `PANE_ENV_${name}_${process.pid}`,
+    ) as [string, string, string];
+    const names = [shared, overridden, removed];
+    t.after(() => {
+      for (const name of names) tmux('set-environment', '-gu', name);
+      tmux('kill-session', '-t', `=${session}`);
+      rmSync(home, { recursive: true, force: true });
+    });
+    const set = (...args: string[]) => {
+      const result = tmux(...args);
+      assert.equal(result.status, 0, result.stderr);
+    };
+    set('new-session', '-d', '-s', session, 'exec sleep 60');
+    for (const name of names) set('set-environment', '-g', name, 'server');
+    set('set-environment', '-t', session, overridden, 'session');
+    set('set-environment', '-t', session, '-r', removed);
+    const read = (command: string, target: string, extra: Record<string, string> = {}) =>
+      spawnSync('bash', ['-c', inPaneEnvironment(command, names, target)], {
+        env: { ...env, ...extra },
+        encoding: 'utf8',
+      }).stdout.trim();
+    const values = `echo "$${shared},$${overridden},$${removed}"`;
+    assert.equal(read(values, session), 'server,session,');
+    assert.equal(read(values, 'not-started-yet'), 'server,server,server');
+    // Startup files see a tmux pane, also before the slot has its session.
+    assert.match(read('echo "$TMUX $TMUX_PANE"', session), /^\S+\/default,\d+,0 %\d+$/u);
+    assert.notEqual(read('echo "$TMUX"', 'not-started-yet'), '');
+
+    // After a reboot there is no server either: the pane will start in the user's shell.
+    const shell = path.join(home, 'user-shell');
+    const startup = `export ${shared}=from-startup-file`;
+    writeFileSync(shell, `#!/bin/sh\n${startup}\nexec /bin/sh "$@"\n`, { mode: 0o755 });
+    const rebooted = read(`echo "$${shared}"`, session, { SHELL: shell, TMUX_TMPDIR: home });
+    assert.equal(rebooted, 'from-startup-file');
+  },
+);
+
+test('every blind Git command fits in one Linux argument', (t) => {
+  const { spec } = fixture(t);
+  // 128 KiB is the kernel's limit; the rest is room for a real slot's paths and siblings.
+  for (const command of [
+    buildBlindGitCommand('boundary', spec),
+    withTrialBrowserLock('true', '/c'),
+  ])
+    assert.ok(Buffer.byteLength(command) < 96 * 1024, `${Buffer.byteLength(command)} bytes`);
 });
 
 for (const [name, commit, drop, kept] of [

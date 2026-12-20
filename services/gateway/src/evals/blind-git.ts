@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { deflateSync } from 'node:zlib';
 
 import {
   type EvalBlindTrial,
@@ -104,7 +105,12 @@ export function blindHostRoots(
   };
 }
 
-const script = readFileSync(new URL('./blind-git.py', import.meta.url), 'utf8');
+// Compressed: the whole command is one argument of `bash -c`, and Linux limits one to 128 KiB.
+const packed = deflateSync(readFileSync(new URL('./blind-git.py', import.meta.url))).toString(
+  'base64',
+);
+const script = `import base64, zlib
+exec(compile(zlib.decompress(base64.b64decode('${packed}')), 'blind-git.py', 'exec'))`;
 
 export function buildBlindGitCommand(
   action:
