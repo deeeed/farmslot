@@ -492,6 +492,7 @@ export class DecisionInbox extends LitElement implements NeedsYouKeyboardHost {
           : renderNeedsYouEmpty({
               hydrating: this._hydrating,
               missingDecision: single,
+              filtered: this._filterProjects.length > 0 || this._filterMachines.length > 0,
               filter: this._filter,
             })}
         ${single || this._filter === 'review_learnings'

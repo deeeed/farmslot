@@ -62,7 +62,7 @@ test('Command Center Inbox renders waiting standalone native sessions, excludes 
   installFakeGateway(t);
   const { filterWaitingNativeSessions } = await import('./waiting-native-sessions.js');
   const { buildNeedsYouQueue } = await import('./needs-you-model.js');
-  const { renderNeedsYouRow } = await import('./needs-you-renderers.js');
+  const { renderNeedsYouEmpty, renderNeedsYouRow } = await import('./needs-you-renderers.js');
   const rows = (waitingSessions: NativeSessionInfo[]) =>
     buildNeedsYouQueue({
       decisions: [],
@@ -124,6 +124,13 @@ test('Command Center Inbox renders waiting standalone native sessions, excludes 
   );
   assert.equal(resolved.length, 0);
   assert.equal(rows(resolved).length, 0);
+  const empty = { hydrating: false, missingDecision: false, filter: 'all_urgent' } as const;
+  assert.match(litText(renderNeedsYouEmpty({ ...empty, filtered: false })), /Nothing needs you/);
+  assert.match(
+    litText(renderNeedsYouEmpty({ ...empty, filtered: true })),
+    /matches the project and machine filters/,
+    'filters that hide something never read as all clear',
+  );
 });
 
 test('Command Center sidebar shows unpinned waiting chats and badge count, and clears when waiting clears', async (t) => {

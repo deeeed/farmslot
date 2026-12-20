@@ -102,6 +102,7 @@ const STATE = `const inbox=all.find(e=>e.tagName==='DECISION-INBOX');
     focus:at?.dataset?.needsYouKey??(!at||at===document.body?'page':at.tagName.toLowerCase()),
     group:nav?.dataset.sidebarGroup??'',badge:text(id('sidebar-needs-you-badge')),
     pill:text(id('activity-pill-needs-you')),
+    drawer:Boolean(id('cc-copilot-overlay-context-toggle')),
     menu:all.some(e=>e.getAttribute?.('role')==='menu'&&shown(e)),
     hunk:text(all.find(e=>e.tagName==='DIFF-REVIEW')).match(/\\d+\\/\\d+/)?.[0]??'',
     ages:ids('needs-you-age').map(text),
@@ -242,6 +243,17 @@ async function keys(ctx, name, urgent) {
   await press('j', '1');
   const behind = await drive.state();
   assert.deepEqual([behind.active, behind.rows], [[], urgent], 'nothing moved behind the menu');
+  // Nor from inside the Co-Pilot drawer, which leaves the page visible beside it.
+  await click("id('quick-action-copilot')");
+  await reach((s) => s.drawer && !s.menu, `${name} Co-Pilot drawer open`);
+  await click("id('cc-copilot-overlay-context-toggle')");
+  const inDrawer = await drive.read(
+    'const a=document.activeElement;return Boolean(a?.closest("[role=dialog]"));',
+  );
+  assert.equal(inDrawer, true, 'focus is in the drawer');
+  await press('j', '1');
+  const beside = await drive.state();
+  assert.deepEqual([beside.active, beside.rows], [[], urgent], 'nothing moved beside the drawer');
   log(`${name} keys`);
 }
 

@@ -32,6 +32,13 @@ function isPageCovered(): boolean {
   return isModalShown() || deepQueryAll('[role="menu"]').some(isShown);
 }
 
+/** Pressed inside an overlay that leaves the page visible, such as the Co-Pilot drawer. */
+function fromOverlay(event: KeyboardEvent): boolean {
+  return event
+    .composedPath()
+    .some((node) => node instanceof Element && node.matches('[role="dialog"], [role="menu"]'));
+}
+
 export class NeedsYouKeyboard implements ReactiveController {
   constructor(private readonly host: NeedsYouKeyboardHost) {
     host.addController(this);
@@ -51,7 +58,7 @@ export class NeedsYouKeyboard implements ReactiveController {
       ...shortcutFocus(event),
       control: fromControl(event),
     });
-    if (!action || isPageCovered()) return;
+    if (!action || fromOverlay(event) || isPageCovered()) return;
     if ((action === 'next' || action === 'previous') && this.diffHasKeys()) return;
     const { activeKey } = this.host;
     if (action === 'open') {

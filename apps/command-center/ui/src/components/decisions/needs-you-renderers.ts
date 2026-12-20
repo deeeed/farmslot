@@ -91,6 +91,8 @@ export function renderLearningsBucket(count: number, onOpen: () => void) {
 export function renderNeedsYouEmpty(state: {
   hydrating: boolean;
   missingDecision: boolean;
+  /** Global project or machine filters are narrowing the list. */
+  filtered: boolean;
   filter: NeedsYouFilter;
 }) {
   if (state.hydrating) return html`<farm-hydrating message="Loading decisions…"></farm-hydrating>`;
@@ -99,7 +101,9 @@ export function renderNeedsYouEmpty(state: {
     <div class="empty-text">
       ${state.missingDecision
         ? 'This decision is no longer available in the current inbox.'
-        : EMPTY_TEXT[state.filter]}
+        : state.filtered
+          ? 'Nothing here matches the project and machine filters'
+          : EMPTY_TEXT[state.filter]}
     </div>
   </div>`;
 }
