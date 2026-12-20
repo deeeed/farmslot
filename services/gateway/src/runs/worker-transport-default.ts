@@ -7,7 +7,7 @@ import { isFollowUpFlow } from '../family-observability/context.js';
 import { loadFleetStatus, loadProjectConfig } from '../fleet/state.js';
 import { readSessionTransportSettings } from '../methods/session-transport-settings.js';
 
-import { slotRecordsTerminalOnlyRunner, type WorkerTransportDefault } from './worker-transport.js';
+import { isTerminalOnlyRunner, type WorkerTransportDefault } from './worker-transport.js';
 
 type ProjectConfig = Awaited<ReturnType<typeof loadProjectConfig>>;
 
@@ -38,7 +38,7 @@ export async function runTransportDefault(
   const recorded = (await loadFleetStatus()).slots.find(
     (slot) =>
       (named?.length ? named.includes(slot.slot) : slot.project === params.project) &&
-      slotRecordsTerminalOnlyRunner(slot.runner),
+      isTerminalOnlyRunner(slot.runner),
   )?.runner;
   return recorded ? { ...transportDefault, projectRunner: recorded } : transportDefault;
 }

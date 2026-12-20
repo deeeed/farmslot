@@ -22,8 +22,10 @@ export interface WorkerTransportDefault {
 }
 
 export interface WorkerTransportRequest {
-  /** The caller's transport, else the parent run's. Authoritative; callers validate it strictly. */
+  /** The caller's transport. Authoritative; callers validate it strictly. */
   requested: WorkerTransport | undefined;
+  /** The parent run's transport, which applies only where this request's runner supports it. */
+  inherited?: WorkerTransport;
   runner: string | undefined;
   /** A run with a parent keeps the parent's transport, including an older parent's implicit tmux. */
   hasParent: boolean;
@@ -48,8 +50,8 @@ export function ownsNativeWorker(requireOwner: () => string): boolean {
   }
 }
 
-/** Dispatch gives an unnamed runner the slot's recorded one, which then cannot run natively. */
-export function slotRecordsTerminalOnlyRunner(runner: string | null | undefined): boolean {
+/** A named runner that cannot run natively; dispatch gives an unnamed one the slot's recorded runner. */
+export function isTerminalOnlyRunner(runner: string | null | undefined): boolean {
   return Boolean(runner) && !runnerHasNativeTransport(normalizeRunner(runner ?? undefined));
 }
 
@@ -65,14 +67,22 @@ function defaultsToNative(request: WorkerTransportRequest): boolean {
   );
 }
 
+/** A child that names its own runner cannot take a transport that runner lacks. */
+function inheritedTransport({ inherited, runner }: WorkerTransportRequest) {
+  if (inherited === 'native' && isTerminalOnlyRunner(runner)) return 'tmux';
+  if (inherited === 'tmux' && runnerRequiresNativeTransport(runner)) return 'native';
+  return inherited;
+}
+
 /**
- * Requested transport, then a native-only runner, then the operator default where it can apply.
- * Undefined means the operator default does not decide this request; it then runs in tmux.
+ * Requested transport, then the parent's, then a native-only runner, then the operator default where
+ * it can apply. Undefined means the operator default does not decide this request; it then runs in tmux.
  */
 export function resolveWorkerTransport(
   request: WorkerTransportRequest,
 ): WorkerTransport | undefined {
-  if (request.requested) return request.requested;
+  const settled = request.requested ?? inheritedTransport(request);
+  if (settled) return settled;
   if (runnerRequiresNativeTransport(request.runner)) return 'native';
   if (!request.transportDefault || request.hasParent) return undefined;
   if (request.queueKind && request.queueKind !== 'dispatch') return undefined;

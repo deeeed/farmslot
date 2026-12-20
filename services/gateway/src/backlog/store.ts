@@ -2073,7 +2073,7 @@ async function materializeMissingComparisonCandidates(
     ) {
       continue;
     }
-    // The baseline is this row's parent, so the candidate runs on the baseline's transport.
+    // The baseline is this row's parent, so the candidate takes its transport where the runner can.
     const comparisonQueueItem = addItem(
       await buildBacklogQueueParams(
         item,

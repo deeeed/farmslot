@@ -36,6 +36,7 @@ const queue = await import('../../backlog/dispatch-queue.js');
 const backlog = await import('../../backlog/store.js');
 const { dispatchQueueAdd } = await import('../dispatch/queue.js');
 const { runCreate } = await import('./create.js');
+const { requireNativeProfileOwner } = await import('../../security/native-worker-owner.js');
 const { setCachedFleetForTests } = await import('../../fleet/state.js');
 
 const PROJECT = 'farmslot-farm';
@@ -90,7 +91,7 @@ async function create(t: TestContext, extra: Partial<RunCreateParams> = {}, as =
 
 async function enqueue(
   t: TestContext,
-  extra: { transport?: 'tmux' | 'native'; runner?: string } = {},
+  extra: { transport?: 'tmux' | 'native'; runner?: string; parentRunId?: string } = {},
   as = owner,
 ) {
   const { item } = await runWithSessionOriginator(as, () =>
@@ -310,7 +311,8 @@ async function dispatchQueuedRows(t: TestContext, count: number) {
   const dispatched = new Map<string, string | undefined>();
   queue.initDispatchQueue(
     () => {},
-    async (item) => {
+    async (item, _claim, callerRequest) => {
+      assert.equal(callerRequest?.transport, item.transport, 'a replan sees the same transport');
       dispatched.set(item.id, item.transport);
     },
   );
@@ -340,4 +342,39 @@ test('dispatch moves a defaulted row to tmux once its author stops owning native
   const dispatched = await dispatchQueuedRows(t, 2);
   assert.equal(dispatched.get(defaulted.id), 'tmux');
   assert.equal(dispatched.get(explicit.id), 'native', 'an explicit row is refused, never moved');
+});
+
+test('ownership lost while the run is created requeues a defaulted row for tmux', async (t) => {
+  const row = await enqueue(t);
+  recordSlotRunner(t, null);
+  const attempts: (string | undefined)[] = [];
+  queue.initDispatchQueue(
+    () => {},
+    async (item) => {
+      attempts.push(item.transport);
+      if (attempts.length > 1) return;
+      process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = 'other';
+      requireNativeProfileOwner('owner');
+    },
+  );
+  t.after(async () => {
+    process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = 'owner';
+    await queue.resetDispatchQueueForTests();
+  });
+  await queue.tryDispatchNext();
+  assert.equal(queue.listItems().find((item) => item.id === row.id)?.status, 'queued');
+  await queue.tryDispatchNext();
+  assert.deepEqual(attempts, ['native', 'tmux']);
+});
+
+test('a child whose runner lacks the inherited transport uses its own', async (t) => {
+  await writeSessionTransportSettings({ defaultTransport: 'tmux' });
+  const parent = await create(t, { flowType: 'dev' });
+  assert.equal(parent.transport, 'tmux');
+  const child = { parentRunId: parent.id };
+  assert.equal((await enqueue(t, { ...child, runner: 'claude-acp' })).transport, 'native');
+  assert.equal((await enqueue(t, child)).transport, 'tmux');
+  await writeSessionTransportSettings({ defaultTransport: 'native' });
+  const native = await create(t, { flowType: 'dev' });
+  assert.equal((await enqueue(t, { parentRunId: native.id, runner: 'none' })).transport, 'tmux');
 });

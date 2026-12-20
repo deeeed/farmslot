@@ -155,7 +155,7 @@ function setQueueOriginator(record: QueueRecord, originator: WorkOriginator): vo
 
 function reauthorQueueItem(record: QueueRecord, originator: WorkOriginator): void {
   setQueueOriginator(record, originator);
-  settleDefaultedTransport(record, originator);
+  settleDefaultedTransport(record);
 }
 
 function shouldUseIsolatedQueueFile(env: NodeJS.ProcessEnv, argv: readonly string[]): boolean {
@@ -2256,8 +2256,8 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
     if (stopIfClaimLost(claim, 'slot-eligibility')) return;
 
     if (slot) item.slotId = slot.slot;
-    const author = isWorkOriginator(item.originator) ? item.originator : undefined;
-    settleDefaultedTransport(item, author, slot?.runner);
+    // Replans read the captured request, so it must name the transport the run is created with.
+    if (settleDefaultedTransport(item, slot?.runner)) callerRequest.transport = 'tmux';
     delete item.waitingReason;
     // Promote the quiet claim: one durable write + broadcast for the real dispatch.
     renewQueueClaim(claim);
@@ -2296,7 +2296,9 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
       }
       const isStartRef = isStartRefPolicyError(err);
       const isEvalInvalid = item.queueKind === 'eval-cell' && isNonRetryableEvalQueueError(err);
-      const isAuthForbidden = isNonRetryableAuthDispatchError(err);
+      // Ownership lost while the run was being created requeues a defaulted row for tmux.
+      const isAuthForbidden =
+        isNonRetryableAuthDispatchError(err) && !settleDefaultedTransport(item);
       if (isStartRef || isEvalInvalid || isAuthForbidden) {
         // Defense-in-depth: addItem validates startRef, native ownership, and eval queue shape
         // before persistence, but queued JSON or principal posture can change before dispatch.

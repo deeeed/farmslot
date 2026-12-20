@@ -229,7 +229,8 @@ export function resolveTransportAndOwnership(
         inheritableParentOwner(parent),
     );
   const transport = resolveWorkerTransport({
-    requested: explicitTransport,
+    requested: params.transport,
+    inherited: parent?.transport,
     runner: requestedRunner,
     hasParent: Boolean(params.parentRunId),
     transportDefault: options?.transportDefault,

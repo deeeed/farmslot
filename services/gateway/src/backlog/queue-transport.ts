@@ -14,16 +14,16 @@ import {
 } from '../runners/registry.js';
 import { getRun } from '../runs/store.js';
 import {
+  isTerminalOnlyRunner,
   ownsNativeWorker,
   resolveWorkerTransport,
-  slotRecordsTerminalOnlyRunner,
   type WorkerTransportDefault,
 } from '../runs/worker-transport.js';
 import {
   requireNativeProfileOwner,
   resolveReviewWorkspaceOwner,
 } from '../security/native-worker-owner.js';
-import type { WorkOriginator } from '../security/work-originator.js';
+import { isWorkOriginator, type WorkOriginator } from '../security/work-originator.js';
 
 export interface QueueTransportOptions {
   /** Set only by a live admin dispatch.queue.add that delegated static review. */
@@ -48,8 +48,7 @@ export function admitQueueTransport(
   originator: WorkOriginator,
   { delegatedOwnerPrincipalId, transportDefault }: QueueTransportOptions,
 ): QueueTransportRecord & Pick<QueueItem, 'nativeProfile'> {
-  const requested =
-    params.transport ?? (params.parentRunId ? getRun(params.parentRunId)?.transport : undefined);
+  const requested = params.transport;
   if (requested !== undefined && requested !== 'tmux' && requested !== 'native')
     throw new Error('Unknown queued worker transport');
   const runner = params.runner ? normalizeRunner(params.runner) : undefined;
@@ -61,6 +60,7 @@ export function admitQueueTransport(
       : requireNativeProfileOwner(principalId);
   const transport = resolveWorkerTransport({
     requested,
+    inherited: params.parentRunId ? getRun(params.parentRunId)?.transport : undefined,
     runner,
     hasParent: Boolean(params.parentRunId),
     transportDefault,
@@ -94,18 +94,21 @@ export function admitQueueTransport(
  * A defaulted native row moves to tmux when its worker could not launch natively: its author lost
  * ownership (an operator edit re-authored it, or the policy changed while it waited), or it names
  * no runner and the selected slot records one without native support. An explicit native row stays
- * native and is refused at dispatch.
+ * native and is refused at dispatch. Returns whether the row moved.
  */
 export function settleDefaultedTransport(
-  record: QueueTransportRecord & Pick<QueueItem, 'runner'>,
-  originator: WorkOriginator | undefined,
+  record: QueueTransportRecord & Pick<QueueItem, 'runner'> & { originator?: unknown },
   slotRunner?: string | null,
-): void {
-  if (!record.transportDefaulted || record.transport !== 'native') return;
-  const principalId = originator && principalIdOf(originator);
+): boolean {
+  if (!record.transportDefaulted || record.transport !== 'native') return false;
+  const principalId = isWorkOriginator(record.originator)
+    ? principalIdOf(record.originator)
+    : undefined;
   if (
-    (!record.runner && slotRecordsTerminalOnlyRunner(slotRunner)) ||
-    !ownsNativeWorker(() => requireNativeProfileOwner(principalId))
+    (record.runner || !isTerminalOnlyRunner(slotRunner)) &&
+    ownsNativeWorker(() => requireNativeProfileOwner(principalId))
   )
-    record.transport = 'tmux';
+    return false;
+  record.transport = 'tmux';
+  return true;
 }

@@ -70,3 +70,14 @@ test('only an ownership refusal falls back; any other failure surfaces', () => {
   };
   assert.throws(() => resolve({ requireOwner: broken }), /credential store unreadable/);
 });
+
+test("a child keeps its parent's transport unless its own runner lacks it", () => {
+  const child = (inherited: 'tmux' | 'native', runner: string | undefined) =>
+    resolve({ hasParent: true, transportDefault: undefined, inherited, runner });
+  assert.equal(child('tmux', 'claude'), 'tmux');
+  assert.equal(child('native', 'codex'), 'native');
+  assert.equal(child('native', undefined), 'native');
+  assert.equal(child('tmux', 'claude-acp'), 'native');
+  assert.equal(child('native', 'none'), 'tmux');
+  assert.equal(resolve({ requested: 'native', inherited: 'tmux' }), 'native');
+});
