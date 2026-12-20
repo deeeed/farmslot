@@ -33,7 +33,7 @@ export function dropEvidencePublisher(
     async putBlob(ref, bytes) {
       if (ref.mediaType.startsWith('video/'))
         refuse(
-          'Farmslot Drops does not play video. Use --mode stills, or a sink.dir or http sink for clips.',
+          'Farmslot Drops does not play video. Use --evidence stills, or a sink.dir or http sink for clips.',
         );
       blobs.set(
         ref.sha256,

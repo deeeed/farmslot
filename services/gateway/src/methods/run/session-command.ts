@@ -27,6 +27,7 @@ import {
   tmuxAttachCommandForTarget,
 } from '../../core/tmux.js';
 import { blindTrialWorkerBoundary } from '../../evals/blind-git.js';
+import { nativeCodexRuntimeDir } from '../../evals/blind-native-worker.js';
 import {
   buildOperatorPasteableCommand,
   buildRunnerSessionReloadCommand,
@@ -327,7 +328,12 @@ export async function runSessionCommand(
     effort: run.effort,
     runtimeDir:
       native && runner === 'codex'
-        ? (native.stateDirectory ?? path.posix.join(runtimeDir, 'native-workers', native.sessionId))
+        ? nativeCodexRuntimeDir({
+            stateDirectory: native.stateDirectory,
+            runtimeDir,
+            sessionId: native.sessionId,
+            blind: Boolean(blindBoundary),
+          })
         : runtimeDir,
     safetyTier,
     ...(run.taskFile ? { taskDir: path.posix.dirname(run.taskFile) } : {}),

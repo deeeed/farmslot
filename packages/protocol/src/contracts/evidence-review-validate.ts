@@ -1,7 +1,7 @@
 import { isRecord } from '../recipe/common.js';
 
 import { privateEvidenceTextIssue } from './evidence-private-text.js';
-import { EVIDENCE_ACCESS_TIERS } from './evidence-publish.js';
+import { EVIDENCE_ACCESS_TIERS, EVIDENCE_PUBLISH_MODES } from './evidence-publish.js';
 import {
   countEvidenceCases,
   EVIDENCE_IMAGE_TYPES,
@@ -158,7 +158,7 @@ const shape = object({
       },
     }),
   ),
-  policy: object({ mode: oneOf(['stills', 'clips']), tier: oneOf(EVIDENCE_ACCESS_TIERS) }),
+  policy: object({ mode: oneOf(EVIDENCE_PUBLISH_MODES), tier: oneOf(EVIDENCE_ACCESS_TIERS) }),
   redaction: object({ scrubber: text(100), version: integer(1) }),
 });
 
@@ -167,7 +167,8 @@ function consistencyIssues(bundle: EvidenceReviewBundle): string[] {
   const issues: string[] = [];
   // Positions, not ids: an id can be what the builder refused, and messages reach logs.
   const repeats = (ids: readonly string[]) => new Set(ids).size !== ids.length;
-  if (repeats(bundle.criteria.map((criterion) => criterion.id)))
+  // The PR table collapses spaces, so ids it would print alike are one id.
+  if (repeats(bundle.criteria.map((criterion) => criterion.id.replace(/\s+/gu, ' ').trim())))
     issues.push('criteria repeats an id');
   if (Number.isNaN(Date.parse(bundle.run.endedAt))) issues.push('run.endedAt must be an ISO time');
   for (const [index, criterion] of bundle.criteria.entries()) {
@@ -193,8 +194,10 @@ function consistencyIssues(bundle: EvidenceReviewBundle): string[] {
     if (bundle.policy.mode === 'stills' && criterion.cases.some((entry) => entry.clip))
       issues.push(`${at} has a clip in stills mode`);
   }
+  const refs = evidenceBundleBlobRefs(bundle);
+  if (bundle.policy.mode === 'off' && refs.length) issues.push('mode off names media');
   const blobs = new Map<string, EvidenceBlobRef>();
-  for (const ref of evidenceBundleBlobRefs(bundle)) {
+  for (const ref of refs) {
     const known = blobs.get(ref.sha256) ?? ref;
     if (known.bytes !== ref.bytes || known.mediaType !== ref.mediaType)
       issues.push(`blob ${ref.sha256} is described in two ways`);

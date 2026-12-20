@@ -43,7 +43,9 @@ export function inPaneEnvironment(
 
 /**
  * Before a sandboxed blind launch: the runner's trial home answers its startup questions, and the
- * worker's environment carries a login. Fails the dispatch with the reason before any worker starts.
+ * worker's environment carries a login. A native worker has no pane: its host checks the login in
+ * the environment it starts the worker with (agent-runtime blind-boundary.ts). Fails the dispatch
+ * with the reason before any worker starts.
  */
 export async function ensureBlindRunnerReady(
   run: Run,
@@ -53,21 +55,33 @@ export async function ensureBlindRunnerReady(
   const readiness = getRunnerDefinition(launch.runner).blindReadiness;
   const blind = run.engineState?.evalExperiment?.blind;
   const isolation = blind?.isolation;
-  if (!readiness || !boundary || boundary.seatbelt === false || !isolation || !launch.project)
+  if (
+    !readiness?.action ||
+    !boundary ||
+    boundary.seatbelt === false ||
+    !isolation ||
+    !launch.project
+  )
     return;
   const { vars, project } = launch;
+  const native = run.transport === 'native';
   const command = buildBlindGitCommand(readiness.action, {
     ...gitSpec(run, vars, blind, isolation.slotEpoch, boundary.capsule),
     ...blindHostRoots(await blindFarmPaths(vars)),
     authEnvironment: readiness.authEnvironment,
+    ...(native ? { loginAtLaunch: true } : {}),
   });
+  const inLaunchEnvironment = inWorkerLaunchEnvironment(run, vars, project)(command);
   const result = await runRunnerSlotCommand(
     vars,
-    inPaneEnvironment(
-      inWorkerLaunchEnvironment(run, vars, project)(command),
-      [...readiness.authEnvironment, 'CLAUDE_CONFIG_DIR'],
-      await resolveTmuxSession(vars.slotId, vars, { strict: true }),
-    ),
+    native
+      ? // The worker gets only a configured Claude home, never this process's own.
+        `unset CLAUDE_CONFIG_DIR; ${inLaunchEnvironment}`
+      : inPaneEnvironment(
+          inLaunchEnvironment,
+          [...readiness.authEnvironment, 'CLAUDE_CONFIG_DIR'],
+          await resolveTmuxSession(vars.slotId, vars, { strict: true }),
+        ),
     { timeout: 30_000 },
   );
   if (result.exitCode !== 0) {

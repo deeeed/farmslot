@@ -1,0 +1,3 @@
+- Choose a farm first in `Choose workspace or folder`: farm pills sit beside the node pills, work together with them and the search, and show how many slots each farm has.
+- Auto-pick a slot in one click or with Enter: pick a farm, or search for its name, and the top row offers an idle slot. When every slot is taken it offers the least busy one and says why.
+- See at a glance which slots are idle, busy, reserved or have active chats before choosing one.

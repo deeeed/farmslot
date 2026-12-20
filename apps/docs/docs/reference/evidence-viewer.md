@@ -28,7 +28,9 @@ bundles/<hex>/index.html    the page
 | -------- | -------------------------------------------------------------------------------- |
 | `stills` | WebP stills. The default.                                                        |
 | `clips`  | Stills, and one H.264 clip per case, at most 20 s and 4 MB each. Needs `ffmpeg`. |
-| `off`    | Nothing is bundled or sent. Set it in project config.                            |
+| `off`    | Verdicts and case counts only. No still or clip is encoded or sent.              |
+
+`--evidence off|stills|clips` sets the mode for one pull request, over the project's `evidence.publish.mode` either way. With `off`, `--out` writes `pr-proof.md` alone and `--publish` sends nothing.
 
 Stills come from PNG captures, or from WebP captures without metadata or animation. Anything else is left out and noted.
 
@@ -59,7 +61,7 @@ A bundle holds at most 40 MB, its JSON included. Over that, clips are dropped be
 
 A Farmslot Drops link opens for people who can reach your gateway. For reviewers outside it, use a folder, `http` or `s3`.
 
-`credential` is a name, never a secret. Store the secret once on the machine that publishes, from a file or a pipe. It needs at least 8 characters, and so does each part between colons, or the scrubber could not recognise it:
+`credential` is a name, never a secret. Store the secret once on the machine that publishes, from a file or a pipe. It needs at least 8 characters, and so does each part between colons, or the scrubber could not recognise it. This holds for `http` and `s3` sinks alike, and a publish checks a secret from `FARMSLOT_EVIDENCE_TOKEN_<NAME>` the same way:
 
 ```sh
 farmslot credential sink evidence-writer < secret.txt
@@ -90,11 +92,13 @@ The tier records who may read the page. Farmslot does not check readers; the hos
 
 ## In the pull request
 
-The command prints a Markdown section for the pull request, `prSummary` with `--json`: one row per criterion with its verdict and case counts, and a link to the page. The link is left out when a reviewer could not open it: a local file, a private address or a Farmslot Drops link.
+The command prints a Markdown section for the pull request, `prSummary` with `--json`: one row per criterion with its verdict and case counts, and a link to the page. The link is left out when a reviewer could not open it: a local file, a private address or a Farmslot Drops link. Mode `off` says media is off and has no link. In `clips` mode with `gifPreview: true`, the section also shows one GIF preview, at most 8 s, 480 px wide and 2 MB, under the same rule as the link.
+
+A farm publishes the same section. When the project declares `evidence.publish`, the publication package names the bundle, built from the selected recipe attempt and its selected captures. The bundle leaves the farm only after the operator approves that package, and the pull request gets its link then. Such a package sends nothing to `artifacts_repo`, and a change to the project's mode or tier after preparation needs a refreshed package.
 
 ## Privacy
 
-Every string is scrubbed. A credential, an absolute local path, a gateway URL or the address of a gateway in your CLI profiles refuses the bundle, and known names, emails and machine names are redacted. Images and video are not scanned: a recipe that shows a secret on screen should run with mode `off`, which also stops `--out`.
+Every string is scrubbed. A credential, an absolute local path, a gateway URL or the address of a gateway in your CLI profiles refuses the bundle, and known names, emails and machine names are redacted. Images and video are not scanned: a recipe that shows a secret on screen should run with mode `off`, which keeps the table and leaves every image out.
 
 ## In code
 

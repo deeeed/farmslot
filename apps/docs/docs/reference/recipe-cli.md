@@ -541,8 +541,9 @@ Options:
   --ask-file <path>               Read the task from a file
   --source <ref>                  Where the task came from: an issue URL or a short
                                   note
-  --mode <mode>                   Media to include; default: the project policy, else
-                                  stills (choices: "stills", "clips")
+  --evidence <mode>               Media for this PR: off (verdicts only), stills or
+                                  clips; default: the project policy, else stills
+                                  (choices: "off", "stills", "clips")
   --out <dir>                     Write the page, bundle.json and blobs to a folder
   --publish                       Send them to the project's evidence.publish sink;
                                   default: Farmslot Drops
@@ -669,6 +670,13 @@ Arguments:
   checkout                       Checkout to inspect
 
 Options:
+  --nodes                        Compare the setup of every node connected to the
+                                 gateway
+  --machine <name>               With --nodes: report and fix this node only
+  --dry-run                      With --nodes --fix: print the plan and change nothing
+  --yes                          With --nodes --fix: do not ask before running the plan
+  --deploy-gateway               With --nodes --fix: also run `farmslot gateway deploy`
+                                 after the node fixes
   --project <name>               Select a registered project
   --projects-dir <path>          Operator-owned project registry
   --authorize-provider <module>  Authorize an exact discovered provider source
@@ -686,9 +694,8 @@ Options:
   --recording-reason <text>      Explain an explicit recording opt-out
   --target <path>                Checkout to inspect; alternative to the checkout
                                  argument
-  --nodes                        Compare the setup of every node connected to the
-                                 gateway
-  --fix                          Repair declared project readiness problems
+  --fix                          Repair declared project readiness problems, or node
+                                 differences with --nodes
   --expect-live                  Require the selected runtime to be ready
   --print-ready                  Print the project health indicator when ready
   --all-devices                  Include all discovered devices in readiness output

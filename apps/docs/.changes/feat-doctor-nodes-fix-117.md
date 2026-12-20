@@ -1,0 +1,1 @@
+- Add the `farmslot doctor --nodes` fix options to the Recipe CLI reference.

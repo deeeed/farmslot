@@ -1,5 +1,6 @@
 import { normalizeShellHashPath, type ShellRoute } from '../components/app-shell-nav-model.js';
 
+import { isRunInventoryHash } from './run-inventory-hash.js';
 import type { BrowserStorageLike } from './storage.js';
 import { buildHash, parseHashRoute } from './url-state.js';
 
@@ -15,6 +16,7 @@ export const TOP_LEVEL_SECTIONS: ReadonlySet<ShellRoute> = new Set<ShellRoute>([
   'roadmap',
   'backlog',
   'work-graphs',
+  'runs',
   'prs',
   'decisions',
   'drops',
@@ -30,6 +32,8 @@ export const TOP_LEVEL_SECTIONS: ReadonlySet<ShellRoute> = new Set<ShellRoute>([
 export function sectionForHash(hash: string): ShellRoute | null {
   const { route } = parseHashRoute(hash);
   if (!route) return null;
+  // The run inventory lives at `#sessions?kind=run` but has its own sidebar entry.
+  if (isRunInventoryHash(hash)) return 'runs';
   const normalized = normalizeShellHashPath(route);
   if (TOP_LEVEL_SECTIONS.has(normalized as ShellRoute)) return normalized as ShellRoute;
   if (normalized === 'clipboard') return 'drops';
@@ -39,7 +43,7 @@ export function sectionForHash(hash: string): ShellRoute | null {
     normalized.startsWith('run/') ||
     normalized.startsWith('family/')
   ) {
-    return 'terminal';
+    return 'runs';
   }
   if (normalized.startsWith('slot/')) return 'fleet';
   if (normalized.startsWith('config/')) return 'config';

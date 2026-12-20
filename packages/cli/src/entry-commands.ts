@@ -43,6 +43,7 @@ import { registerTuiCommand } from './commands/tui.js';
 import { registerUninstallCommand } from './commands/uninstall.js';
 import { registerUpCommand } from './commands/up.js';
 import { registerUpdateCommand } from './commands/update.js';
+import { registerWorkCommand } from './commands/work.js';
 import { registerWorkspaceCommand } from './commands/workspace.js';
 
 export function registerCommands(program: Command): void {
@@ -80,6 +81,7 @@ export function registerCommands(program: Command): void {
   registerCompletionCommand(program);
   registerNodeCommand(program);
   registerDoctorCommand(program);
+  registerWorkCommand(program);
   registerWorkspaceCommand(program);
   registerProjectCommand(program);
   registerInitCommand(program);

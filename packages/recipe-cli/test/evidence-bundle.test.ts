@@ -123,3 +123,32 @@ test('media that is no image, has left the folder or runs too long is dropped wi
   assert.ok('dropped' in clip && /limit is 20 s/u.test(clip.dropped));
   assert.equal(blobs.size, 0);
 });
+
+test('mode off keeps every verdict and encodes no media; admit leaves out what was not selected', async (t) => {
+  const dir = writeRun(t);
+  const stills = await bundleRunEvidence(dir, gate);
+  const off = await bundleRunEvidence(dir, { ...gate, policy: { mode: 'off', tier: 'org' } });
+  assert.equal(off.blobs.size, 0);
+  assert.equal(off.bundle.policy.mode, 'off');
+  assert.deepEqual(
+    off.bundle.criteria.map(({ id, verdict }) => [id, verdict]),
+    stills.bundle.criteria.map(({ id, verdict }) => [id, verdict]),
+  );
+  assert.ok(
+    off.bundle.criteria.some((criterion) =>
+      criterion.cases.some((entry) => entry.note?.includes('evidence media is off')),
+    ),
+  );
+  const unselected = await bundleRunEvidence(dir, { ...gate, admit: () => false });
+  assert.equal(unselected.blobs.size, 0);
+  assert.ok(
+    unselected.bundle.criteria.some((criterion) =>
+      criterion.cases.some((entry) => entry.note?.includes('not selected for publication')),
+    ),
+  );
+  const selected = await bundleRunEvidence(dir, {
+    ...gate,
+    admit: (runPath) => runPath === 'stills/1.png',
+  });
+  assert.equal(selected.id, stills.id);
+});

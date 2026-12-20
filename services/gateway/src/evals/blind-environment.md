@@ -276,7 +276,7 @@ with each resolved alias and rename guards on their ancestors:
 
 | Store                                                                                                                          | Holds                                                   |
 | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------- |
-| `~/.claude`, `~/.codex`, `~/.pi`, `~/.grok`                                                                                    | Runner logins, sessions, histories and shell snapshots. |
+| `~/.claude`, `~/.codex`, `~/.pi`, `~/.grok`, `~/.gemini`                                                                       | Runner logins, sessions, histories and shell snapshots. |
 | `~/.config`                                                                                                                    | Provider API keys, environment files and backups.       |
 | `~/.farmslot` and every other `~/.farmslot*` directory, `FARMSLOT_HOME`, `FARMSLOT_CONFIG_DIR`                                 | Gateway credentials, native sessions, operator backups. |
 | `~/Library/{Application Support,Preferences,HTTPStorages,Keychains,Cookies}`                                                   | Application tokens, keychains and cookies.              |
@@ -431,6 +431,30 @@ paths on a private tmux server. It reads every ancestor up to the server through
 `KERN_PROCARGS2`. macOS returns no environment for Apple platform binaries such
 as `/bin/sh` and `/bin/bash`, so that test runs the launch shells with a
 Homebrew bash, as an operator's `PATH` usually does.
+
+## Native workers
+
+A Farmslot Chat worker has no pane or launch shell. Its gateway launch
+(`blind-native-worker.ts`) carries the same exact-name list and the same boundary
+values (`blindStaticEnvironment`), and the node's native host builds the worker's
+whole environment from them (`packages/agent-runtime/src/native/blind-boundary.ts`):
+
+- Only listed names pass, from the pool and project environment or from the native
+  host's own. Nothing else the host was started with reaches the runner.
+- The boundary values are applied last, with `boundary/bin` first on `PATH`, ahead
+  of the runner's own directory and the project's tool shims.
+- Names that describe the host process rather than the worker are cleared unless
+  the project or pool sets them: the task, run, slot and `TMUX_PANE` identity, and
+  the runner homes (`CLAUDE_CONFIG_DIR`, `CODEX_HOME` and the like). A proof
+  worker keeps the host's runner homes except Pi's.
+- `FARMSLOT_NATIVE_SESSION_ID` and `FARMSLOT_NATIVE_EXECUTION_NODE_ID`, which other
+  native workers get, are not on the list.
+
+Codex's home is built in the slot runtime instead of the native host's state
+directory, which the sandbox denies. Antigravity keeps its state in the trial's
+private temp directory (`--gemini_dir`) and signs in with `GEMINI_API_KEY`. The
+host checks a required login in the environment it is about to start the worker
+with, and reports the missing variable names, never values.
 
 ## Trial browser routing
 

@@ -92,7 +92,7 @@ test('sidebar anchor navigation remembers section routes, merges current global 
     new URL(fleetLink.getAttribute('href')!).hash,
     '#fleet?group=project&q=box&panels=sidebar&sidebarWidth=320&projects=beta',
   );
-  assert.equal(memory.get('terminal', scope), '#sessions?kind=run&runsTab=all&q=deploy');
+  assert.equal(memory.get('runs', scope), '#sessions?kind=run&runsTab=all&q=deploy');
 
   // 4. Now on Fleet with restored params; Cmd-click / middle-click Fleet does NOT clear Fleet memory.
   currentHash = '#fleet?group=project&q=box&panels=sidebar&sidebarWidth=320&projects=beta';

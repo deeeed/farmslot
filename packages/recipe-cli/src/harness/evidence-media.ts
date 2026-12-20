@@ -97,7 +97,9 @@ async function ffmpeg(args: string[]): Promise<void> {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT')
       throw Object.assign(
-        new Error('clips mode needs ffmpeg. Install it, set FFMPEG_PATH, or use --mode stills.'),
+        new Error(
+          'clips mode needs ffmpeg. Install it, set FFMPEG_PATH, or use --evidence stills.',
+        ),
         { code: 'EVIDENCE_FFMPEG_MISSING', cause: error },
       );
     throw error;

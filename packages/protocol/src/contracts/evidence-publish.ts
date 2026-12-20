@@ -79,6 +79,21 @@ export interface EvidencePublication {
   expiresAt?: string;
 }
 
+/**
+ * A sink secret, and each part of it between colons, is at least this long: the scrubbers leave
+ * shorter values alone, so one could reach a page unseen. The store and every publisher check it.
+ */
+export const EVIDENCE_SINK_SECRET_MIN_PART = 8;
+
+/** Why a sink secret cannot be used, or undefined. Never repeats any part of it. */
+export function evidenceSinkSecretIssue(value: string): string | undefined {
+  if (!/^[\x21-\x7e]+$/u.test(value))
+    return 'The secret must be one line of printable ASCII, without spaces.';
+  if (value.split(':').some((part) => part.length < EVIDENCE_SINK_SECRET_MIN_PART))
+    return `The secret, and each part of it between colons, needs at least ${EVIDENCE_SINK_SECRET_MIN_PART} characters.`;
+  return undefined;
+}
+
 /** One sink. `publishEvidence` uploads the blobs a page names before the page. */
 export interface EvidencePublisher {
   readonly kind: 's3' | 'http' | 'local-drop' | 'github-artifacts-repo';

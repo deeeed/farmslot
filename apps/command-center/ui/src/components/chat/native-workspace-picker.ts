@@ -1,7 +1,7 @@
 import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
-import type { NativeSessionInfo } from '@farmslot/protocol';
+import type { RunListRow, SlotStatus } from '@farmslot/protocol';
 import type { NativeLaunchChoice } from '@farmslot/review-dispatch';
 
 import { colors, fonts, radii, shadows, spacing } from '../../styles/theme-tokens.js';
@@ -18,18 +18,33 @@ import {
   renderCustomQuickRootsSection,
 } from './native-workspace-folder-browser.js';
 import {
+  ALL_FARMS,
+  AUTO_PICK,
+  buildFarmWorkspaceView,
+  type FarmWorkspaceView,
+  type PickerSession,
+  type SessionListStatus,
+  sessionListVouches,
+} from './native-workspace-picker-farms.js';
+import {
   extractNativePickerNodes,
-  filterWorkspaceChoices,
   formatWorkspaceTriggerSummary,
-  groupWorkspaceChoices,
   looksLikeDirectoryPath,
   type NativeCatalogNode,
+  type NativeNodeSelectionState,
   type NativeUnavailableNode,
   resolveNativeNodeSelectionState,
   resolveWorkspaceEmptyState,
   suggestCustomFolderRoots,
   validateCustomFolderSelection,
 } from './native-workspace-picker-model.js';
+import {
+  nativeWorkspaceFarmStyles,
+  renderFarmPills,
+  renderNodePills,
+  renderPickerBadge,
+  renderWorkspaceRows,
+} from './native-workspace-picker-renderers.js';
 
 export interface NativeWorkspacePickDetail {
   key: string;
@@ -43,8 +58,11 @@ export class NativeWorkspacePicker extends LitElement {
   @property({ attribute: false }) choices: NativeLaunchChoice[] = [];
   @property({ attribute: false }) catalogNodes: NativeCatalogNode[] = [];
   @property({ attribute: false }) unavailableNodes: NativeUnavailableNode[] = [];
-  @property({ attribute: false }) sessions: Pick<NativeSessionInfo, 'cwd' | 'executionNodeId'>[] =
-    [];
+  @property({ attribute: false }) sessions: PickerSession[] = [];
+  /** Fleet slots, undefined until loaded: no slot is called idle before that. */
+  @property({ attribute: false }) slots?: readonly SlotStatus[];
+  @property() sessionsStatus: SessionListStatus = 'refreshing';
+  @property({ attribute: false }) runs: readonly RunListRow[] = [];
   @property() value = '';
   @property() executionNodeId = 'local';
   @property() cwd = '';
@@ -56,11 +74,14 @@ export class NativeWorkspacePicker extends LitElement {
   @state() private tab: 'workspaces' | 'custom' = 'workspaces';
   @state() private query = '';
   @state() private nodeFilter = 'all';
+  @state() private farmFilter = ALL_FARMS;
   @state() private customNodeId = '';
   @state() private customPath = '';
   @state() private customError = '';
-  @state() private activeIndex = -1;
+  /** Highlighted option by value, so it stays put when live rows come and go; '' is the default. */
+  @state() private activeKey = '';
 
+  private sessionsKnown = false;
   private readonly listboxId = `native-ws-list-${Math.random().toString(36).slice(2, 9)}`;
 
   private readonly onDocumentKeydown = (event: KeyboardEvent) => {
@@ -666,7 +687,12 @@ export class NativeWorkspacePicker extends LitElement {
       border-color: ${unsafeCSS(colors.accent)};
       background: rgba(99, 102, 241, 0.24);
     }
+    ${nativeWorkspaceFarmStyles}
   `;
+
+  protected override willUpdate(): void {
+    this.sessionsKnown = sessionListVouches(this.sessionsKnown, this.sessionsStatus, this.sessions);
+  }
 
   override connectedCallback(): void {
     super.connectedCallback();
@@ -701,8 +727,20 @@ export class NativeWorkspacePicker extends LitElement {
     });
   }
 
-  private get visibleWorkspaces(): NativeLaunchChoice[] {
-    return filterWorkspaceChoices(this.choices, this.nodeState, this.query);
+  private get farmView(): FarmWorkspaceView {
+    const nodeState = this.nodeState;
+    const nodeById = new Map(nodeState.nodes.map((node) => [node.id, node]));
+    return buildFarmWorkspaceView({
+      choices: this.choices,
+      sessions: this.sessions,
+      sessionsKnown: this.sessionsKnown,
+      slots: this.slots,
+      runs: this.runs,
+      nodeState,
+      farmFilter: this.farmFilter,
+      query: this.query,
+      isUnavailable: (choice) => this.isChoiceUnavailable(choice, nodeById),
+    });
   }
 
   public async openModal(initialTab?: 'workspaces' | 'custom'): Promise<void> {
@@ -712,6 +750,7 @@ export class NativeWorkspacePicker extends LitElement {
     this.customNodeId = '';
     const state = this.nodeState;
     this.nodeFilter = state.showNodePills ? 'all' : (state.autoSelectedNodeId ?? 'all');
+    this.farmFilter = ALL_FARMS;
     this.tab = initialTab ?? (this.customCwd ? 'custom' : 'workspaces');
     if (this.tab === 'custom') {
       // Bind custom-folder drafts to their chosen node so an offline transition never reassigns them.
@@ -725,8 +764,8 @@ export class NativeWorkspacePicker extends LitElement {
       this.customPath = '';
     }
     this.opened = true;
-    const workspaceOptions = this.toPickerOptions(this.visibleWorkspaces);
-    this.activeIndex = resolveInitialActiveIndex(workspaceOptions, this.value);
+    // Open on the current workspace; a changed filter or search starts from the auto-pick instead.
+    this.activeKey = this.customCwd ? '' : this.value;
     await this.updateComplete;
     this.focusActiveTabInput();
     if (this.tab === 'workspaces') {
@@ -746,9 +785,8 @@ export class NativeWorkspacePicker extends LitElement {
   }
 
   private scrollActiveWorkspaceIntoView(): void {
-    if (this.activeIndex < 0) return;
     const activeEl = this.renderRoot.querySelector<HTMLElement>(
-      `[data-workspace-index="${this.activeIndex}"]`,
+      '[data-workspace-index][data-active="true"]',
     );
     activeEl?.scrollIntoView?.({ block: 'nearest' });
   }
@@ -774,14 +812,36 @@ export class NativeWorkspacePicker extends LitElement {
     return Boolean(node && !node.available);
   }
 
-  private toPickerOptions(workspaces: readonly NativeLaunchChoice[]): SleekPickerOption[] {
+  /** Keyboard options in row order, the auto-pick first. */
+  private listOptions(view: FarmWorkspaceView): SleekPickerOption[] {
     const nodeById = new Map(this.nodeState.nodes.map((node) => [node.id, node]));
-    return workspaces.map((choice) => ({
+    const options = view.workspaces.map((choice) => ({
       value: choice.key,
       label: choice.label,
       subtitle: choice.cwd,
       disabled: this.isChoiceUnavailable(choice, nodeById),
     }));
+    return view.autoPick ? [{ value: AUTO_PICK, label: view.autoPick.farm }, ...options] : options;
+  }
+
+  /** The highlighted row, or where the list starts: the auto-pick, else the current workspace. */
+  private activeIndexIn(view: FarmWorkspaceView, options: readonly SleekPickerOption[]): number {
+    const index = options.findIndex(
+      (option) => option.value === this.activeKey && !option.disabled,
+    );
+    if (index >= 0) return index;
+    if (view.autoPick && view.autoPickFirst) return 0;
+    const offset = view.autoPick ? 1 : 0;
+    const start = resolveInitialActiveIndex(options.slice(offset), this.value);
+    return start < 0 ? start : start + offset;
+  }
+
+  /** Applies a filter and returns to the search box, where arrows and Enter work the list. */
+  private applyFilter(change: () => void): void {
+    change();
+    this.activeKey = '';
+    this.focusActiveTabInput();
+    void this.updateComplete.then(() => this.scrollActiveWorkspaceIntoView());
   }
 
   private emitSelection(detail: NativeWorkspacePickDetail): void {
@@ -865,15 +925,19 @@ export class NativeWorkspacePicker extends LitElement {
     ) {
       return;
     }
-    const workspaces = this.visibleWorkspaces;
-    const options = this.toPickerOptions(workspaces);
-    const result = handleSleekPickerKeydown(options, this.activeIndex, event.key);
+    const view = this.farmView;
+    const options = this.listOptions(view);
+    const result = handleSleekPickerKeydown(options, this.activeIndexIn(view, options), event.key);
     if (!result.handled) return;
     event.preventDefault();
     event.stopPropagation();
-    this.activeIndex = result.activeIndex;
+    this.activeKey = options[result.activeIndex]?.value ?? '';
     if (result.selectedOption) {
-      const matched = workspaces.find((choice) => choice.key === result.selectedOption?.value);
+      const key = result.selectedOption.value;
+      const matched =
+        key === AUTO_PICK
+          ? view.autoPick?.choice
+          : view.workspaces.find((choice) => choice.key === key);
       if (matched) this.pickWorkspace(matched);
       return;
     }
@@ -882,12 +946,6 @@ export class NativeWorkspacePicker extends LitElement {
       return;
     }
     void this.updateComplete.then(() => this.scrollActiveWorkspaceIntoView());
-  }
-
-  private renderBadge(label?: string, tone?: 'default' | 'accent' | 'warn' | 'fail') {
-    if (!label) return nothing;
-    const toneClass = tone && tone !== 'default' ? `badge--${tone}` : '';
-    return html`<span class="badge ${toneClass}">${label}</span>`;
   }
 
   private renderUnavailableEmpty(emptyState: ReturnType<typeof resolveWorkspaceEmptyState> | null) {
@@ -911,6 +969,133 @@ export class NativeWorkspacePicker extends LitElement {
     </div>`;
   }
 
+  private renderSearch(activeIndex: number) {
+    return html`<div class="search-wrap">
+      <input
+        class="input search-input"
+        type="text"
+        data-testid="native-workspace-search"
+        role="combobox"
+        aria-expanded="true"
+        aria-autocomplete="list"
+        aria-controls=${this.listboxId}
+        aria-activedescendant=${activeIndex < 0 ? nothing : `${this.listboxId}-${activeIndex}`}
+        aria-label="Search workspaces or enter a folder path"
+        placeholder="Search farms, slots, nodes, or type a /path…"
+        .value=${this.query}
+        @input=${(event: Event) => {
+          event.stopPropagation();
+          this.query = (event.target as HTMLInputElement).value;
+          this.activeKey = '';
+        }}
+        @keydown=${(event: KeyboardEvent) => this.onWorkspaceKeydown(event)}
+      />
+      ${this.query
+        ? html`<button
+            type="button"
+            class="clear-btn"
+            aria-label="Clear search"
+            @click=${() => this.applyFilter(() => (this.query = ''))}
+          >
+            ✕
+          </button>`
+        : nothing}
+    </div>`;
+  }
+
+  private renderEmptyWorkspaces(emptyState: ReturnType<typeof resolveWorkspaceEmptyState>) {
+    if (emptyState.kind !== 'no-matches') return this.renderUnavailableEmpty(emptyState);
+    return html`<div class="empty">
+      <span>${emptyState.message}</span>
+      ${emptyState.showCustomFolderAction
+        ? html`<button
+            type="button"
+            class="btn btn--link"
+            data-no-listbox-enter
+            @click=${() =>
+              this.switchTab('custom', looksLikeDirectoryPath(this.query) ? this.query : undefined)}
+          >
+            Use any custom folder instead →
+          </button>`
+        : nothing}
+    </div>`;
+  }
+
+  private renderWorkspacesTab(state: NativeNodeSelectionState) {
+    const view = this.farmView;
+    const activeIndex = this.activeIndexIn(view, this.listOptions(view));
+    const nodeById = new Map(state.nodes.map((node) => [node.id, node]));
+    const customTargetNode = nodeById.get(state.customTargetNodeId);
+    const filterNode = nodeById.get(state.effectiveNodeFilter);
+    const emptyState = resolveWorkspaceEmptyState(state);
+    const showDirectPathAction =
+      looksLikeDirectoryPath(this.query) &&
+      (!filterNode || filterNode.available) &&
+      Boolean(customTargetNode?.available && customTargetNode?.customAllowed);
+    return html`
+      <div class="toolbar">
+        ${this.renderSearch(activeIndex)}
+        ${renderFarmPills(view.farmPills, view.farm, (farm) =>
+          this.applyFilter(() => (this.farmFilter = farm)),
+        )}
+        ${state.showNodePills
+          ? renderNodePills(view.nodePills, state.effectiveNodeFilter, (nodeId) =>
+              this.applyFilter(() => (this.nodeFilter = nodeId)),
+            )
+          : nothing}
+      </div>
+
+      <div
+        id=${this.listboxId}
+        class="listbox"
+        role="listbox"
+        aria-label="Workspaces"
+        @keydown=${(event: KeyboardEvent) => this.onWorkspaceKeydown(event)}
+      >
+        ${showDirectPathAction
+          ? html`<button
+              type="button"
+              class="direct-path-cta"
+              data-testid="native-direct-custom-path"
+              data-no-listbox-enter
+              @click=${() => this.confirmCustomFolder(this.query)}
+            >
+              <span>
+                Use custom folder <strong>${this.query.trim()}</strong>
+                ${state.showNodePills && customTargetNode ? ` on ${customTargetNode.label}` : ''}
+              </span>
+              <span class="badge badge--accent">Enter path</span>
+            </button>`
+          : nothing}
+        ${view.workspaces.length === 0
+          ? this.renderEmptyWorkspaces(emptyState)
+          : html`${this.renderUnavailableEmpty(emptyState)}${renderWorkspaceRows({
+              view,
+              activeIndex,
+              idPrefix: this.listboxId,
+              selectedKey: this.customCwd ? '' : this.value,
+              showNodes: state.showNodePills,
+              nodeLabel: (id) => nodeById.get(id)?.label ?? id,
+              isUnavailable: (choice) => this.isChoiceUnavailable(choice, nodeById),
+              onActivate: (value) => (this.activeKey = value),
+              onPick: (choice) => this.pickWorkspace(choice),
+            })}`}
+      </div>
+
+      <div class="footer">
+        <span>↑↓ Navigate · Enter Select · Esc Close</span>
+        <button
+          type="button"
+          class="btn btn--link"
+          data-testid="native-switch-to-custom"
+          @click=${() => this.switchTab('custom')}
+        >
+          Custom folder…
+        </button>
+      </div>
+    `;
+  }
+
   override render() {
     const state = this.nodeState;
     const summary = formatWorkspaceTriggerSummary(this.choices, state, {
@@ -920,9 +1105,6 @@ export class NativeWorkspacePicker extends LitElement {
       customCwd: this.customCwd,
     });
     const totalWorkspaceCount = state.nodes.reduce((sum, node) => sum + node.workspaceCount, 0);
-    const visibleWorkspaces = this.opened ? this.visibleWorkspaces : [];
-    const groupedWorkspaces = this.opened ? groupWorkspaceChoices(visibleWorkspaces) : [];
-    const indexByKey = new Map(visibleWorkspaces.map((choice, index) => [choice.key, index]));
     const nodeById = new Map(state.nodes.map((node) => [node.id, node]));
     const customTargetNode = nodeById.get(state.customTargetNodeId);
     const customCatalogNode = this.catalogNodes.find(
@@ -942,18 +1124,6 @@ export class NativeWorkspacePicker extends LitElement {
       (!customTargetNode && state.customTargetNodeId
         ? `${state.customTargetNodeId} is no longer available. Choose another node.`
         : '');
-    const selectedFilterNode =
-      state.effectiveNodeFilter !== 'all'
-        ? state.nodes.find((node) => node.id === state.effectiveNodeFilter)
-        : undefined;
-    const emptyState =
-      this.opened && this.tab === 'workspaces' ? resolveWorkspaceEmptyState(state) : null;
-    const showDirectPathAction =
-      this.tab === 'workspaces' &&
-      looksLikeDirectoryPath(this.query) &&
-      (!selectedFilterNode || selectedFilterNode.available) &&
-      Boolean(customTargetNode?.available && customTargetNode?.customAllowed);
-
     return html`
       <button
         type="button"
@@ -971,7 +1141,7 @@ export class NativeWorkspacePicker extends LitElement {
           <span class="trigger-subtitle">${summary.subtitle}</span>
         </span>
         <span class="trigger-right">
-          ${this.renderBadge(summary.badge, summary.badgeTone)}
+          ${renderPickerBadge(summary.badge, summary.badgeTone)}
           <span class="chevron" aria-hidden="true">${this.opened ? '▴' : '▾'}</span>
         </span>
       </button>
@@ -1040,193 +1210,7 @@ export class NativeWorkspacePicker extends LitElement {
               </div>
 
               ${this.tab === 'workspaces'
-                ? html`
-                    <div class="toolbar">
-                      <div class="search-wrap">
-                        <input
-                          class="input search-input"
-                          type="text"
-                          data-testid="native-workspace-search"
-                          aria-label="Search workspaces or enter a folder path"
-                          placeholder="Search workspaces, slots, or type a /path…"
-                          .value=${this.query}
-                          @input=${(event: Event) => {
-                            event.stopPropagation();
-                            this.query = (event.target as HTMLInputElement).value;
-                            this.activeIndex = resolveInitialActiveIndex(
-                              this.toPickerOptions(this.visibleWorkspaces),
-                              this.value,
-                            );
-                          }}
-                          @keydown=${(event: KeyboardEvent) => this.onWorkspaceKeydown(event)}
-                        />
-                        ${this.query
-                          ? html`<button
-                              type="button"
-                              class="clear-btn"
-                              aria-label="Clear search"
-                              @click=${() => {
-                                this.query = '';
-                                this.activeIndex = resolveInitialActiveIndex(
-                                  this.toPickerOptions(this.visibleWorkspaces),
-                                  this.value,
-                                );
-                                this.renderRoot
-                                  .querySelector<HTMLInputElement>('.search-input')
-                                  ?.focus();
-                              }}
-                            >
-                              ✕
-                            </button>`
-                          : nothing}
-                      </div>
-                      ${state.showNodePills
-                        ? html`<div
-                            class="pills"
-                            role="group"
-                            aria-label="Filter workspaces by node"
-                            data-testid="native-node-filter-pills"
-                          >
-                            ${state.filterPills.map((pill) => {
-                              const isUnavailableNode = pill.id !== 'all' && !pill.available;
-                              const tooltip = pill.unavailableReason ?? '';
-                              return html`
-                                <button
-                                  type="button"
-                                  class="pill ${isUnavailableNode ? 'pill--unavailable' : ''}"
-                                  data-node-pill=${pill.id}
-                                  data-node-available=${String(pill.available)}
-                                  aria-pressed=${String(state.effectiveNodeFilter === pill.id)}
-                                  title=${tooltip || nothing}
-                                  @click=${() => {
-                                    this.nodeFilter = pill.id;
-                                    this.activeIndex = resolveInitialActiveIndex(
-                                      this.toPickerOptions(this.visibleWorkspaces),
-                                      this.value,
-                                    );
-                                  }}
-                                >
-                                  ${isUnavailableNode
-                                    ? html`<span class="pill-warn-dot" aria-hidden="true"></span>`
-                                    : nothing}
-                                  <span>${pill.label}</span>
-                                  <span
-                                    class="pill-count ${isUnavailableNode
-                                      ? 'pill-count--warn'
-                                      : ''}"
-                                    >${isUnavailableNode ? 'unavailable' : pill.count}</span
-                                  >
-                                </button>
-                              `;
-                            })}
-                          </div>`
-                        : nothing}
-                    </div>
-
-                    <div
-                      id=${this.listboxId}
-                      class="listbox"
-                      role="listbox"
-                      aria-label="Workspaces"
-                      @keydown=${(event: KeyboardEvent) => this.onWorkspaceKeydown(event)}
-                    >
-                      ${showDirectPathAction
-                        ? html`<button
-                            type="button"
-                            class="direct-path-cta"
-                            data-testid="native-direct-custom-path"
-                            data-no-listbox-enter
-                            @click=${() => this.confirmCustomFolder(this.query)}
-                          >
-                            <span>
-                              Use custom folder <strong>${this.query.trim()}</strong>
-                              ${state.showNodePills && customTargetNode
-                                ? ` on ${customTargetNode.label}`
-                                : ''}
-                            </span>
-                            <span class="badge badge--accent">Enter path</span>
-                          </button>`
-                        : nothing}
-                      ${visibleWorkspaces.length === 0
-                        ? emptyState?.kind === 'node-unavailable' ||
-                          emptyState?.kind === 'all-nodes-unavailable'
-                          ? this.renderUnavailableEmpty(emptyState)
-                          : html`<div class="empty">
-                              <span>${emptyState?.message ?? 'No matching workspaces found.'}</span>
-                              ${emptyState?.showCustomFolderAction
-                                ? html`<button
-                                    type="button"
-                                    class="btn btn--link"
-                                    data-no-listbox-enter
-                                    @click=${() =>
-                                      this.switchTab(
-                                        'custom',
-                                        looksLikeDirectoryPath(this.query) ? this.query : undefined,
-                                      )}
-                                  >
-                                    Use any custom folder instead →
-                                  </button>`
-                                : nothing}
-                            </div>`
-                        : html`${this.renderUnavailableEmpty(emptyState)}${groupedWorkspaces.map(
-                            (group) => html`
-                              <div class="group-label">${group.name}</div>
-                              ${group.choices.map((choice) => {
-                                const index = indexByKey.get(choice.key) ?? -1;
-                                const isSelected = !this.customCwd && choice.key === this.value;
-                                const isActive = index === this.activeIndex;
-                                const unavailable = this.isChoiceUnavailable(choice, nodeById);
-                                return html`
-                                  <button
-                                    type="button"
-                                    class="option"
-                                    role="option"
-                                    tabindex="-1"
-                                    data-workspace-index=${index}
-                                    data-workspace-key=${choice.key}
-                                    data-choice-value=${choice.key}
-                                    data-choice-label=${choice.label}
-                                    data-active=${String(isActive)}
-                                    aria-selected=${String(isSelected)}
-                                    ?disabled=${unavailable}
-                                    @mouseenter=${() => {
-                                      if (!unavailable) this.activeIndex = index;
-                                    }}
-                                    @click=${() => this.pickWorkspace(choice)}
-                                  >
-                                    <span class="option-body">
-                                      <span class="option-label">${choice.label}</span>
-                                      <span class="option-path">${choice.cwd}</span>
-                                    </span>
-                                    <span class="option-meta">
-                                      ${unavailable
-                                        ? this.renderBadge('Unavailable', 'fail')
-                                        : state.showNodePills
-                                          ? this.renderBadge(choice.executionNodeId, 'default')
-                                          : nothing}
-                                      <span class="check" aria-hidden="true"
-                                        >${isSelected ? '✓' : ''}</span
-                                      >
-                                    </span>
-                                  </button>
-                                `;
-                              })}
-                            `,
-                          )}`}
-                    </div>
-
-                    <div class="footer">
-                      <span>↑↓ Navigate · Enter Select · Esc Close</span>
-                      <button
-                        type="button"
-                        class="btn btn--link"
-                        data-testid="native-switch-to-custom"
-                        @click=${() => this.switchTab('custom')}
-                      >
-                        Custom folder…
-                      </button>
-                    </div>
-                  `
+                ? this.renderWorkspacesTab(state)
                 : html`
                     <div class="custom-body" data-testid="native-custom-folder-panel">
                       ${state.showCustomNodePills

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { isTerminalRunStatus } from '@farmslot/protocol';
+import { isTerminalRunStatus, nativeWorkerBindingIsHeld } from '@farmslot/protocol';
 
 import { loadSlotVars, type SlotVars } from '../core/config.js';
 import { assertNoNativeWorkerRecovery } from '../core/native-worker-exclusion.js';
@@ -59,6 +59,11 @@ export async function restoreLeftoverBlindTrialGit(
   if (!isTerminalRunStatus(run.status) && !released.includes(runId))
     throw new Error(
       `Slot ${vars.slotId} Git is still isolated for blind trial ${runId}, which has not ended (${run.status})`,
+    );
+  // A native worker has no pane: its binding is released only once its host confirmed the stop.
+  if ((run.agentContexts ?? []).some((context) => nativeWorkerBindingIsHeld(context.nativeSession)))
+    throw new Error(
+      `Slot ${vars.slotId} keeps blind trial ${runId} Git isolated until its native worker is confirmed stopped`,
     );
   // An ended run's row says idle even when a gateway crash left its worker running.
   const { probeSlotLiveAgent } = await import('../methods/slot/recovery-admission.js');

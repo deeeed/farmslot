@@ -14,6 +14,7 @@ import {
   nativeProfileEnvironment,
   requireNativeProfile,
 } from '../account-profiles.js';
+import { assertBlindLogin, prepareBlindBoundary } from '../blind-boundary.js';
 import { discoverAdapterSkills } from '../commands.js';
 import type { WorkerContinuation } from '../ipc-decoders.js';
 import type { NativeWorkerLaunch, NativeWorkerResumeParams } from '../worker-launch.js';
@@ -93,9 +94,12 @@ async function resolveLaunchRuntime(options: {
     standaloneEnv,
   } = options;
   const baseEnvironment = resolveBaseEnvironment(workerLaunch, sessionEnvironmentOverrides);
+  const blind = workerLaunch?.blind && (await prepareBlindBoundary(workerLaunch.blind));
   const environment = profile
     ? nativeProfileEnvironment(profile, baseEnvironment)
-    : baseEnvironment;
+    : (blind?.environment(baseEnvironment) ?? baseEnvironment);
+  if (workerLaunch?.blind)
+    await assertBlindLogin(workerLaunch.blind, environment, params.runner, state.executionNodeId);
   const resolved = await resolveNativeExecutable(
     workerLaunch?.executable ?? trustedExecutable ?? transport.binary,
     params.cwd,
@@ -123,7 +127,7 @@ async function resolveLaunchRuntime(options: {
     );
     if (workspaceUnavailable) throw new Error(workspaceUnavailable);
   }
-  const runnerEnvironment = buildRunnerEnvironment(
+  const launchEnvironment = buildRunnerEnvironment(
     resolved.executable,
     environment,
     transport,
@@ -132,13 +136,20 @@ async function resolveLaunchRuntime(options: {
     standaloneEnv,
     profile,
   );
+  // Again, last: the runner's directory and project tools were just put ahead of the stand-ins.
+  const runnerEnvironment = blind?.environment(launchEnvironment) ?? launchEnvironment;
   if (filesystemPolicy)
     transport.trustWorkspace?.(params.cwd, runnerEnvironment, ownerPrincipalId, {
       executable: resolved.executable,
       processSandbox: hostProtection?.sandbox,
       inspectionCwd: hostProtection?.temporaryDirectory,
     });
-  return { resolved, filesystemPolicy, hostProtection, runnerEnvironment };
+  return {
+    resolved,
+    filesystemPolicy,
+    processSandbox: hostProtection?.sandbox ?? blind?.processSandbox,
+    runnerEnvironment,
+  };
 }
 
 function assertNoActiveResumeOwner(state: ManagerState, resumeSessionId?: string): void {
@@ -234,7 +245,7 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
   const mode = params.mode ?? previous?.info.mode ?? 'default';
   if (!transport.adapter.capabilities.modes.includes(mode))
     throw new Error('Native runner does not support this interaction mode');
-  const { resolved, filesystemPolicy, hostProtection, runnerEnvironment } =
+  const { resolved, filesystemPolicy, processSandbox, runnerEnvironment } =
     await resolveLaunchRuntime({
       state,
       ownerPrincipalId,
@@ -309,7 +320,7 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
     discoveredSkills,
     runnerEnvironment,
     filesystemPolicy,
-    hostProtection,
+    processSandbox,
     profile,
     workerLaunch,
   });
@@ -375,6 +386,8 @@ export function continueWorkerSession(
       source;
     const record = sessionRecord(state, workerOwner, sessionId);
     const info = record.info;
+    if (record.context.blindCapsule)
+      throw new Error('A blind trial worker cannot continue as a chat outside its capsule');
     const currentChat = () => {
       if (
         state.sessions.get(sessionId) !== record ||

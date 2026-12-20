@@ -36,6 +36,7 @@ import {
 } from './commands.js';
 import { handleClaudeCompactBoundary } from './compaction-events.js';
 import { JsonLineProcess } from './process.js';
+import { runsToolsUnasked } from './review-sandbox.js';
 import { resolveClaudeCanUseToolEvent } from './safe-read-approval.js';
 import type { NativeAdapter, NativeEventInput } from './types.js';
 
@@ -512,9 +513,8 @@ export const claudeNativeAdapter: NativeAdapter = {
         // refused by the gateway, so it must not ask: on the sandboxed tier it could not run its
         // marker or write its result. ACP reviewers already grant their tools the same way.
         ...(options.approvalMode === 'bypass' ||
-        options.processSandbox ||
         (options.approvalMode === undefined && options.approvalPolicy === 'never') ||
-        (options.safetyTier && options.safetyTier !== 'sandboxed')
+        runsToolsUnasked(options)
           ? ['--dangerously-skip-permissions']
           : []),
         ...(options.effort ? ['--effort', options.effort] : []),

@@ -15,6 +15,7 @@ import {
   type NativeSessionInfo,
   type NativeSessionListResult,
   type NodesListResult,
+  type PendingDecision,
   type PersonDeviceSession,
   type PrincipalListResult,
   type QuickAskConfig,
@@ -33,7 +34,7 @@ import { getDesktopConnection } from '../desktop-connection.js';
 import { type ConnectionState, gateway } from '../gateway-client.js';
 import { readGatewayAuth } from '../gateway-url.js';
 import { getResourceWorkspaceKey } from '../resource-cache.js';
-import type { GlobalFilters } from '../state.js';
+import { getState, type GlobalFilters, subscribe } from '../state.js';
 import { reloadWindow } from '../utils/app-shell-routing.js';
 import { readDismissedUpdateSha } from '../utils/app-shell-storage.js';
 import type { CopilotConversationAlertTracker } from '../utils/copilot-notification-monitor.js';
@@ -79,6 +80,7 @@ import {
   resolveDefaultPairingGatewayUrl,
   resolveDefaultRemotePairingGatewayUrl,
 } from './app-shell/types.js';
+import { buildNeedsYouQueue, selectShellWaitingSessions } from './decisions/needs-you-model.js';
 import { ReadNoticeDelay } from './shared/read-notice-delay.js';
 import { ResourceQueryController } from './shared/resource-query-controller.js';
 import {
@@ -150,6 +152,8 @@ export class FarmApp extends LitElement implements AppShellHost {
   @state() featureFlags: FeatureFlagsMap = getFeatureFlags();
   @state() quickAskConfig?: QuickAskConfig;
   @state() decisionCount = 0;
+  @state() private decisions: readonly PendingDecision[] = [];
+  private stopDecisions?: () => void;
   @state() violationCount = 0;
   @state() runs: RunListRow[] = [];
   @state() terminalRunParam = '';
@@ -302,12 +306,15 @@ export class FarmApp extends LitElement implements AppShellHost {
   connectedCallback() {
     super.connectedCallback();
     this.disconnectShell = connectShellSubscriptions(this);
+    this.decisions = getState().decisions;
+    this.stopDecisions = subscribe(({ decisions }) => (this.decisions = decisions));
   }
 
   disconnectedCallback() {
     super.disconnectedCallback();
     this.disconnectShell?.();
     this.disconnectShell = undefined;
+    this.stopDecisions?.();
   }
 
   protected override updated(changed: Map<string, unknown>): void {
@@ -378,6 +385,13 @@ export class FarmApp extends LitElement implements AppShellHost {
       this.fleetSlots,
       Number.MAX_SAFE_INTEGER,
     );
+    const needsYou = buildNeedsYouQueue({
+      decisions: this.decisions,
+      waitingSessions: selectShellWaitingSessions(this),
+      activeRuns,
+      filters: this.globalFilters,
+      slots: this.fleetSlots,
+    }).urgent.length;
     const filtersActive =
       this.globalFilters.projects.length > 0 || this.globalFilters.machines.length > 0;
     if (this.route === 'dev' && this.devCaptureMode) {
@@ -391,13 +405,13 @@ export class FarmApp extends LitElement implements AppShellHost {
 
     return html`
       ${renderAppShellStyles(this._sidebarExpanded, this._sidebarWidth, this._sidebarResizing)}
-      ${renderShellSidebar(this)}
+      ${renderShellSidebar(this, activeRuns.length, needsYou)}
       <div class="fa-main">
         <farm-notification-tray
           ><div slot="update">${renderUpdateBanner(this)}</div></farm-notification-tray
         >
         <fleet-summary-bar
-          .activity=${shellActivityForHost(this, activeRuns)}
+          .activity=${{ ...shellActivityForHost(this, activeRuns), needsYou }}
           .connection=${this.connection}
           .hydrated=${this.hydrated}
           .quota=${this.githubQuota}

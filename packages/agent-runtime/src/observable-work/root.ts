@@ -1,0 +1,71 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
+
+import { invalid } from './errors.js';
+
+// Observable Work Spec v1 §3.1: exactly one collection root, never a search.
+
+export interface WorkRootOptions {
+  root?: string;
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+}
+export interface WorkRoot {
+  path: string;
+  source: 'argument' | 'environment' | 'git';
+}
+
+function explicitRoot(value: string, source: string): string {
+  if (!path.isAbsolute(value) || value.includes('\0'))
+    throw invalid(`${source} must be an absolute path, got ${JSON.stringify(value)}`);
+  return path.resolve(value);
+}
+
+/** One `git rev-parse` answer as raw bytes: a path need not be valid UTF-8. */
+function gitPath(flag: string, cwd: string, env: NodeJS.ProcessEnv): Buffer {
+  let output: Buffer;
+  try {
+    output = execFileSync('git', ['rev-parse', flag], {
+      cwd,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (error) {
+    throw invalid(
+      `No work root: ${cwd} is not a trusted Git worktree. Pass an absolute --root or set OBSERVABLE_WORK_ROOT (${error instanceof Error ? error.message.split('\n')[1] || error.message.split('\n')[0] : String(error)})`,
+    );
+  }
+  const end = output.at(-1) === 0x0a ? output.length - 1 : output.length;
+  return realpathSync.native(output.subarray(0, end), { encoding: 'buffer' });
+}
+
+export function resolveWorkRoot(options: WorkRootOptions = {}): WorkRoot {
+  const env = options.env ?? process.env;
+  if (options.root !== undefined)
+    return { path: explicitRoot(options.root, '--root'), source: 'argument' };
+  if (env.OBSERVABLE_WORK_ROOT !== undefined)
+    return {
+      path: explicitRoot(env.OBSERVABLE_WORK_ROOT, 'OBSERVABLE_WORK_ROOT'),
+      source: 'environment',
+    };
+  const cwd = options.cwd ?? process.cwd();
+  // An inherited GIT_DIR or GIT_WORK_TREE would name another checkout.
+  const gitEnv = Object.fromEntries(
+    Object.entries(env).filter(([name]) => !name.startsWith('GIT_')),
+  );
+  const key = createHash('sha256')
+    .update(gitPath('--show-toplevel', cwd, gitEnv))
+    .update('\0')
+    .update(gitPath('--absolute-git-dir', cwd, gitEnv))
+    .digest('hex');
+  const home = env.HOME && path.isAbsolute(env.HOME) ? env.HOME : homedir();
+  // XDG: a relative value is invalid and ignored.
+  const state =
+    env.XDG_STATE_HOME && path.isAbsolute(env.XDG_STATE_HOME)
+      ? env.XDG_STATE_HOME
+      : path.join(home, '.local', 'state');
+  return { path: path.join(state, 'observable-work', 'v1', key), source: 'git' };
+}

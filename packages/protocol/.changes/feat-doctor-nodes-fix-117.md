@@ -1,0 +1,1 @@
+- `GatewayDoctorCheck.fixes` gives, for each node a `node-parity` check fails on, a typed `NodeParityFixAction` or the reason an operator has to act; `GatewayDoctorSection.machines` names the nodes compared. `nodeParityActionRefusal` rejects an action with an unsafe host, path or commit.

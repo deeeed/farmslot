@@ -29,12 +29,9 @@ import {
   selectAcpAuthMethod,
   setAcpConfigOption,
 } from './acp-rpc.js';
+import { acpRunnerAccess } from './acp-runner-access.js';
 import { acpSelfTurnCompleted, createAcpSelfTurn } from './acp-self-turn.js';
-import {
-  type AcpToolEventScope,
-  createAcpSubagentTracker,
-  defaultAllowedTranscriptRoots,
-} from './acp-subagents.js';
+import { type AcpToolEventScope, createAcpSubagentTracker } from './acp-subagents.js';
 import {
   type AcpExtensionNotificationHandler,
   acpUsageUpdate,
@@ -60,6 +57,8 @@ export interface AcpAdapterConfig {
   args(options: NativeAdapterOptions): string[];
   /** Omit only for an agent that uses its existing provider login at session start. */
   authMethod?: AcpAuthMethod;
+  /** Login for a blind trial capsule, when the usual one is out of its reach. */
+  sandboxedAuthMethod?: string;
   /** Existing bindings may retain their proven legacy model command. */
   modelConfiguration?: 'advertised' | 'legacy';
   /** Apply explicit effort through the advertised thought-level option. */
@@ -106,14 +105,6 @@ function resolveAcpRpcOptions(
   return config.environment
     ? { ...options, env: { ...(options.env ?? process.env), ...config.environment(options) } }
     : options;
-}
-
-/** A runner may run its tools without asking: inside the host review sandbox, or above the sandboxed tier. */
-export function acpRunsToolsUnasked(options: NativeAdapterOptions): boolean {
-  return (
-    Boolean(options.processSandbox) ||
-    Boolean(options.safetyTier && options.safetyTier !== 'sandboxed')
-  );
 }
 
 function acpSkillHint(text?: string) {
@@ -173,12 +164,12 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
       const publish = (event: NativeEventInput) =>
         emit({ commandId: command?.id, turnId: command?.turnId, ...event });
       const rpcOptions = resolveAcpRpcOptions(config, options);
+      const { login, transcriptRoots } = acpRunnerAccess(config, rpcOptions);
       const subagents = createAcpSubagentTracker({
         publish,
         getParentModel: () => confirmedModel ?? options.model,
         pollIntervalMs: config.subagentPollIntervalMs,
-        allowedTranscriptRoots:
-          config.allowedTranscriptRoots ?? defaultAllowedTranscriptRoots({ env: rpcOptions.env }),
+        allowedTranscriptRoots: transcriptRoots,
       });
       const accept = (started = true) => {
         if (!command) return;
@@ -427,8 +418,8 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
               : {}),
           };
         }
-        if (config.authMethod !== undefined) {
-          const authMethod = selectAcpAuthMethod(result.authMethods, config.authMethod);
+        if (login !== undefined) {
+          const authMethod = selectAcpAuthMethod(result.authMethods, login);
           if (!authMethod)
             throw new Error('Runner did not advertise the required native login method');
           await rpc.request('authenticate', { methodId: authMethod, _meta: { headless: true } });

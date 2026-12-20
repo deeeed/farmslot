@@ -17,7 +17,7 @@ import { nodeExec, nodeExecArgv } from '../fleet/node-rpc.js';
 import { pendingDeliveryTimeoutResult } from '../node-support/delivery-wait.js';
 import { executionKind, measureManagedOperation } from '../observability/performance.js';
 
-import { androidPlatformToolsDirs, resolveAdbBinary } from './adb-path.js';
+import { androidEmulatorDirs, androidPlatformToolsDirs, resolveAdbBinary } from './adb-path.js';
 import { assertCleanupCurrent, cleanupSignal, trackCleanupCommand } from './cleanup-scope.js';
 import type { SlotVars } from './config.js';
 import type { ExecOptions } from './exec-options.js';
@@ -63,6 +63,7 @@ export function buildLocalCommandPath(
   add(path.join(homeDir, '.asdf', 'shims'));
   for (const dir of (basePath ?? '').split(path.delimiter)) add(dir);
   for (const dir of androidPlatformToolsDirs(env, homeDir)) add(dir);
+  for (const dir of androidEmulatorDirs(env, homeDir)) add(dir);
   return entries.join(path.delimiter);
 }
 

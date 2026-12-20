@@ -1,0 +1,2 @@
+- Add `@farmslot/agent-runtime/observable-work`, the vendor-neutral Observable Work Spec v1 runtime: one small `work.json` per attempt, written under a real file lock, with decisions, reader watermarks and three separate proof checks.
+- Add `@farmslot/agent-runtime/observable-work/farmslot`, which projects `SIGNAL.json` and its checklist into a work unit and checks Farmslot evidence bundles.

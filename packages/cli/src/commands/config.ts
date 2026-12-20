@@ -82,7 +82,7 @@ export function registerConfigCommand(program: Command): void {
   config
     .command('session-transport [transport]')
     .description(
-      'Show or set the default for new interactive sessions: native (Farmslot Chat) or tmux',
+      'Show or set the default for new interactive sessions and Runs: native (Farmslot Chat) or tmux',
     )
     .action(async (transport: string | undefined, _: unknown, cmd: Command) => {
       const { client, output } = resolveContext(cmd);

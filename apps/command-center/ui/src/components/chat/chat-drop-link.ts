@@ -34,12 +34,17 @@ export function chatDropLink(
 }
 
 function pageDropKey(href: string, pageUrl: string): string {
+  return dropsSelectionFromHash(samePageHash(href, pageUrl));
+}
+
+/** The route of a link to this page (relative, or made absolute by the shell); else empty. */
+export function samePageHash(href: string, pageUrl: string): string {
   if (!URL.canParse(href, pageUrl)) return '';
   const page = new URL(pageUrl);
   const url = new URL(href, page);
   const samePage =
     url.origin === page.origin && url.pathname === page.pathname && url.search === page.search;
-  return samePage ? dropsSelectionFromHash(url.hash) : '';
+  return samePage ? url.hash : '';
 }
 
 /**

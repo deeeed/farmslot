@@ -1,8 +1,9 @@
 import type { NativeTurnTokens, NativeTurnUsage, SessionModelUsage } from '@farmslot/protocol';
 
-import { acpRunsToolsUnasked, createAcpAdapter } from './acp.js';
+import { createAcpAdapter } from './acp.js';
 import { type AcpObject, acpObject } from './acp-rpc.js';
 import { modelQuestionsOffByRunner } from './model-questions.js';
+import { runsToolsUnasked } from './review-sandbox.js';
 
 const GROK_COST_TICKS_PER_USD = 1e10;
 
@@ -130,7 +131,7 @@ export const grokNativeAdapter = createAcpAdapter({
   args: (options) => [
     '--no-auto-update',
     '--permission-mode',
-    acpRunsToolsUnasked(options) ? 'bypassPermissions' : 'default',
+    runsToolsUnasked(options) ? 'bypassPermissions' : 'default',
     'agent',
     '--no-leader',
     ...(options.effort ? ['--reasoning-effort', options.effort] : []),

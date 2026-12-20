@@ -24,6 +24,7 @@ import type {
   SlotPrepareParams,
   SlotReleaseResult,
   SlotStatus,
+  WorkerTransport,
 } from '@farmslot/protocol';
 
 import type { SlotVars } from '../core/index.js';
@@ -90,6 +91,8 @@ export type RunEngineWarmSessionHandoffResult =
 
 export interface RunEngineBranchAffinitySelectionOptions extends SlotSelectionOptions {
   activeRunIds?: ReadonlySet<string>;
+  /** The requesting run's transport; a nudge is offered only to a worker on the same one. */
+  transport?: WorkerTransport;
 }
 
 export interface RunEngineBranchAffinityNudgeCandidate {

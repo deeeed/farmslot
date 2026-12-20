@@ -82,9 +82,15 @@ import {
   isPackageSelectableEvidenceArtifact,
   mergeEvidenceManifestArtifactRefs,
 } from './draft-pr.js';
-import { withPublicationProvenance } from './evidence-attestation.js';
 import type { EvidenceManifest } from './evidence-manifest.js';
 import { evidenceKeyVariants } from './evidence-paths.js';
+import {
+  artifactsRepoEvidence,
+  freezePackageEvidenceReview,
+  packageEvidenceForBody,
+  type PreparedDraftBodyOptions,
+  publicationPackageWithEvidence,
+} from './evidence-review.js';
 import {
   completionPublicationComparison,
   localPublicationComparison,
@@ -111,7 +117,6 @@ import {
   capturedBeforeAttemptAttestations,
   postProcessPRBody,
   publicationBaselineContext,
-  publishSelectedEvidence,
   readEvidenceManifest,
   scanArtifacts,
 } from './publication-artifacts.js';
@@ -413,9 +418,10 @@ export async function buildPreparedDraftPrBody(
   report: Awaited<ReturnType<typeof readWorkerReport>>,
   artifacts: ArtifactRef[],
   baseBranch: string,
-  options: { tolerateMissingSlot?: boolean; publicationComparison?: ReviewDiffSnapshot } = {},
+  options: PreparedDraftBodyOptions = {},
 ): Promise<string> {
-  const draftBody = await buildDraftPrBody(run, report, artifacts, options.publicationComparison);
+  const { publicationComparison: comparison, evidence } = options;
+  const draftBody = await buildDraftPrBody(run, report, artifacts, comparison, evidence);
   // A detached completion (a historical package re-checked after its slot was
   // released) has no slot to read the template from; its body stands as-is.
   if (options.tolerateMissingSlot && !run.slotId) return draftBody;
@@ -477,6 +483,7 @@ export async function renderCurrentDescription(
     {
       tolerateMissingSlot: Boolean(preparedPackage.headSha),
       publicationComparison: preparedPackage.reviewSnapshot,
+      evidence: await packageEvidenceForBody(current, preparedPackage.evidenceReview),
     },
   );
   const body = await appendVisualJudgmentProvenance(current, draftBody, preparedPackage);
@@ -909,9 +916,19 @@ async function prepareCompletionPackageWithStorageBudget(
   const draftBodyArtifacts = evidenceManifest.length
     ? evidenceManifest
     : mergeEvidenceManifestArtifactRefs(artifacts, runEvidenceManifest);
+  const selectedEvidenceKeys =
+    validSelectedEvidenceKeys ??
+    defaultSelectedEvidenceKeysForPublication({
+      evidenceManifest,
+      trustedEvidenceManifest: runEvidenceManifest,
+    });
+  // Frozen before retention may release staging media, and before the body that renders it.
+  const evidenceInput = { headSha, baseSha: reviewSnapshot.baseSha, evidenceManifest };
+  const frozen = await freezePackageEvidenceReview(run, { ...evidenceInput, selectedEvidenceKeys });
   const draftBody = await buildPreparedDraftPrBody(run, report, draftBodyArtifacts, baseBranch, {
     tolerateMissingSlot: Boolean(options?.headSha),
     publicationComparison: reviewSnapshot,
+    evidence: frozen?.evidence,
   });
   const retentionInventory = [
     ...new Map(
@@ -957,12 +974,8 @@ async function prepareCompletionPackageWithStorageBudget(
     draftTitle: buildDraftPrTitle(run, draftBody),
     draftBody,
     evidenceManifest,
-    selectedEvidenceKeys:
-      validSelectedEvidenceKeys ??
-      defaultSelectedEvidenceKeysForPublication({
-        evidenceManifest,
-        trustedEvidenceManifest: runEvidenceManifest,
-      }),
+    selectedEvidenceKeys,
+    ...(frozen ? { evidenceReview: frozen.review } : {}),
     // The package records whose selection it carries, so a later rebuild keeps the operator's.
     ...(operatorSelectedEvidence ? { operatorSelectedEvidence: true as const } : {}),
     validationSummaryPath: validation.path,
@@ -1152,9 +1165,10 @@ export async function publishCompletionEvidenceAndBody(
     ? await assertAcceptanceCurrent().then(() =>
         timeCompletePhase('evidenceUpload', async () => {
           const { manifest, inventory } = await readCurrentPackageEvidence(run, comparison);
-          const uploaded = await publishSelectedEvidence(
+          const uploaded = await artifactsRepoEvidence(
             run,
             prNumber,
+            {},
             {
               selectedEvidenceKeys: allSelectedEvidenceKeysForPublication(inventory),
               evidenceManifest: inventory,
@@ -1164,7 +1178,7 @@ export async function publishCompletionEvidenceAndBody(
             publishedHeadSha ?? (await snapshotHeadSha(run)),
             comparison,
           );
-          return { ...uploaded, manifest };
+          return { artifactUrls: uploaded.artifactUrls, ...uploaded.body };
         }),
       )
     : undefined;
@@ -1179,7 +1193,7 @@ export async function publishCompletionEvidenceAndBody(
       ciRepo,
       prNumber,
       published?.artifactUrls ?? new Map(),
-      published?.selectedEvidenceKeys,
+      published?.keys,
       { failOnError: true, evidenceManifest: published?.manifest },
     ),
   );
@@ -1669,11 +1683,6 @@ export async function publishCompletionPackage(
           (drift.outOfOrder.length > 0 ? `; out of order ${drift.outOfOrder.join(', ')}` : ''),
       );
     };
-    const publicationPackage = {
-      ...approvedPackage,
-      draftBody: withPublicationProvenance(run, approvedPackage.draftBody),
-    };
-    reportTemplateDrift(publicationPackage.draftBody, 'approved package');
 
     const approvedSelectedEvidenceKeys =
       options?.selectedEvidenceKeys ?? approvedPackage.selectedEvidenceKeys ?? [];
@@ -1696,6 +1705,9 @@ export async function publishCompletionPackage(
       approvedPackage.headSha,
       approvedPackage.reviewSnapshot,
     );
+    // Every local check has passed: only now may the approved bundle reach its sink.
+    const publicationPackage = await publicationPackageWithEvidence(run, approvedPackage, emit);
+    reportTemplateDrift(publicationPackage.draftBody, 'approved package');
 
     const persistPostPrCreateState = async (
       patch: {
@@ -1900,9 +1912,10 @@ export async function publishCompletionPackage(
       name: 'upload-artifacts',
       detail: `Uploading ${selectedEvidenceKeys.length} evidence artifact(s)`,
     });
-    const publishedEvidence = await publishSelectedEvidence(
+    const publishedEvidence = await artifactsRepoEvidence(
       latestRun,
       prNumber,
+      approvedPackage,
       {
         selectedEvidenceKeys,
         evidenceManifest: approvedPackage.evidenceManifest ?? [],
@@ -1927,11 +1940,11 @@ export async function publishCompletionPackage(
       ciRepo,
       prNumber,
       artifactUrls,
-      selectedEvidenceKeys,
+      publishedEvidence.body.keys,
       {
         failOnError: true,
         baseBody: publicationPackage.draftBody,
-        evidenceManifest,
+        evidenceManifest: publishedEvidence.body.manifest,
         beforeAttemptAttestationIds: approvedPackage.beforeAttemptAttestationIds ?? [],
         validateBody: async (body) => {
           await verifyFrozenPublicationEvidence(

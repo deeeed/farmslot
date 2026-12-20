@@ -1,6 +1,6 @@
 # ADR-082: Evidence publication and the PR evidence review site
 
-**Status:** Accepted (2026-12-19). Phases 1 and 2 are in the code; see the notes for [Phase 1](#phase-1-implementation-notes) and [Phase 2](#phase-2-implementation-notes), which list what Phase 2 leaves open
+**Status:** Accepted (2026-12-19). Phases 1 to 3 are in the code; see the notes for [Phase 1](#phase-1-implementation-notes), [Phase 2](#phase-2-implementation-notes) and [Phase 3](#phase-3-implementation-notes), which list what is still open
 **Owner:** Farmslot maintainers
 **Scope:** Publishing finished run evidence to reviewers who have no gateway account, and reusing the same bytes as eval data
 **Builds on:** [ADR-062](062-recorded-run-evidence.md) Amendment 23 (local run evidence viewer), [ADR-039](039-run-portable-bundles.md) Amendment 10 (run traces), [ADR-052](052-recipe-derived-visual-review-boards.md) (visual review boards)
@@ -140,7 +140,7 @@ the reviewer saw. Transcripts never enter the bundle; they stay private in the e
 **Builder.** `buildEvidenceReviewBundle(view, gatePackage, options)` in
 `@farmslot/adapter-sdk/evidence` reads the shared review model, encodes clips on demand (this is
 the "on demand" ADR-062 P3 reserves), applies the Amendment 10 text scrubber to every string, and
-freezes. CLI: `farmslot recipe bundle <run-dir> --mode stills|clips --out <dir>`.
+freezes. CLI: `farmslot recipe bundle <run-dir> --evidence off|stills|clips --out <dir>`.
 
 ### Layer 2: `EvidencePublisher`
 
@@ -371,10 +371,70 @@ MinIO passed it on 2026-12-20. These points replace the Phase 1 notes they touch
   before. Links, commits and pushed files are unchanged. One difference: a failed push is now an
   error where it happens, not a set of dead links.
 
-Open after Phase 2:
+Open after Phase 2 (Phase 3 closes all but the live R2 and AWS check):
 
 - **The gateway does not publish a bundle at approval yet**, so no gateway caller passes evidence to
   `renderPrBody`. The operator approves selected files and a package hash. A bundle built after that
   would publish stills and text nobody approved, so the package has to carry the bundle id first.
 - R2 and AWS have not been tried with a live account.
 - The GIF in the PR body, and the table without media for mode `off`, come with the per-PR override.
+
+## Phase 3 implementation notes
+
+The gateway now publishes the bundle the operator approved, the per-PR override exists, and
+`yarn e2e:proof-standalone` proves the ADR-083 flow in a checkout outside Farmslot. These points
+replace the Phase 2 notes they touch:
+
+- **The package names the bundle.** When the project declares `evidence.publish` and the run's
+  retained artifacts hold a selected recipe attempt (`artifacts/latest-valid-recipe-run.json`),
+  package preparation builds the bundle from the retained copy and freezes it, with its blobs, in `evidence-review/` beside the task's `artifacts/`. The
+  package records `evidenceReview: { bundleId, mode, runPassed }`, which the package hash covers,
+  so approving the package approves that bundle. A still or recording the package did not select
+  is left out of the bundle with a note. Nothing leaves the farm before approval.
+- **Publication follows approval.** After approval the gateway reads the frozen bundle, refuses it
+  unless its id and every blob digest match the package, and publishes it to the project's sink.
+  The approved body already carries the table; publication swaps that exact table for the same one
+  with its link and GIF, and refuses a body that does not carry it. The approval-time freshness
+  check renders the body from the frozen bundle, so a refresh is the only way to change it.
+- **The bundle replaces the legacy upload.** A package that names a bundle sends nothing to
+  `artifacts_repo`, so an org with only an S3 or HTTP sink can publish. A project with mode `off`
+  sends nothing there either, bundle or not. The PR body is then sanitized with no evidence
+  selection; the approved selection still drives every integrity check.
+- **Approval binds the policy.** The package records a digest of the resolved `evidence.publish`
+  policy (mode, tier, sink, credential name, GIF opt-in, public opt-in). If it changed after
+  preparation, publication refuses and asks for a refreshed package. The sink is written only
+  after every local selection and integrity check has passed. The frozen folder must be a real
+  folder in the task, not a link.
+- **Without a reachable page there is no link.** Mode `off` and Farmslot Drops publish nothing from
+  the gateway: the body keeps the table alone. The gateway cannot see repository visibility, so a
+  `public` tier still needs `allowPublicFromPrivate`.
+- **The gateway scrubber** refuses text holding a stored or exported sink secret, and the whole
+  bundle JSON goes through the publication secret scan the PR body already gets before it is
+  frozen. It does not yet redact names, emails and machine names, or match exact configured
+  secret values, as the CLI's trace scrubber does; sharing that scrubber is open.
+- **`--evidence off|stills|clips`** on `farmslot recipe bundle` overrides the project's mode either
+  way and replaces `--mode`. The gateway has no per-run override yet: run creation is outside this
+  phase, so a farm PR follows `evidence.publish.mode`.
+- **Mode `off`** is a bundle mode now: verdicts, cases and notes with no still, clip or story
+  image, which the validator enforces. The run folder is still read for its verdicts; no image is
+  encoded. `--out` writes `pr-proof.md` alone and refuses a folder that holds an earlier page, and
+  `--publish` sends nothing and needs no gateway. The PR section says media is off and has no link.
+- **GIF preview.** When the project opts in (`gifPreview`, `clips` only), the PR section shows the
+  bundle's one GIF above the link, read from the published blob store beside `bundle.json`, under
+  the same rule as the link: HTTPS and not a private address. The 8 s, 480 px and 2 MB budget is
+  the builder's, as before.
+- **Criterion ids** that the table would print alike, because they differ only in spaces, are one
+  id: the validator refuses the bundle.
+- **Sink secrets.** The 8-character minimum, for the whole secret and each part between colons, is
+  one rule in `@farmslot/protocol`. The store and every publisher check it, including a secret a
+  host hands over without the store.
+
+Open after Phase 3:
+
+- One text scrubber for the CLI and the gateway, with the CLI's host inputs.
+
+- A per-run `--evidence` override for gateway dispatches, and an approval surface that shows the
+  bundle's stills.
+- A package refreshed after its slot and task mirror are gone has no recipe attempt to bundle, so
+  it carries no evidence section.
+- R2 and AWS have still not been tried with a live account.

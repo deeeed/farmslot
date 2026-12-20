@@ -1,11 +1,4 @@
-import {
-  css,
-  html,
-  nothing,
-  type ReactiveController,
-  type ReactiveControllerHost,
-  unsafeCSS,
-} from 'lit';
+import { html, nothing, type ReactiveController, type ReactiveControllerHost } from 'lit';
 
 import {
   type CopilotRuntimeSession,
@@ -20,85 +13,19 @@ import {
 import { nativeObservationQuery, resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { getResourceNativeOwnerId } from '../../resource-cache.js';
-import { colors, fonts } from '../../styles/theme-tokens.js';
+import { colors } from '../../styles/theme-tokens.js';
 import { resolveLocalGatewayMachine } from '../../utils/local-gateway-machine.js';
 import type { AppShellHost } from '../app-shell/types.js';
-import { isPinnedNativeSessionVisible, type ShellNavItem } from '../app-shell-nav-model.js';
+import type { ShellNavItem } from '../app-shell-nav-model.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 import { nativeSessionHref } from '../terminal/split-view-model.js';
+
+import { selectShellWaitingSessions } from './needs-you-model.js';
 
 export type SidebarWaitingHost = Pick<
   AppShellHost,
   '_sidebarExpanded' | 'pinnedNativeSessionsByKey' | 'pinnedSlots' | 'globalFilters' | 'fleetSlots'
 > & { pinnedCopilotSession: Pick<CopilotRuntimeSession, 'nativeSession'> | null };
-
-const WARN = unsafeCSS(colors.statusWarn);
-const MONO = unsafeCSS(fonts.mono);
-
-export const waitingNativeSessionsStyles = css`
-  .waiting-sessions-section {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    margin-bottom: 12px;
-    padding: 10px 12px;
-    border-radius: 10px;
-    border: 1px solid ${WARN}44;
-    background: ${WARN}0e;
-  }
-  .waiting-sessions-head,
-  .waiting-session-card {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-  }
-  .waiting-sessions-title {
-    font-size: 12px;
-    font-weight: 700;
-    color: ${WARN};
-  }
-  .waiting-sessions-badge {
-    font-family: ${MONO};
-    font-size: 11px;
-    font-weight: 700;
-    padding: 2px 8px;
-    border-radius: 999px;
-    background: ${WARN}26;
-    color: ${WARN};
-  }
-  .waiting-session-card {
-    padding: 8px 10px;
-    border-radius: 8px;
-    background: ${unsafeCSS(colors.bgCard)};
-    border: 1px solid ${WARN}33;
-  }
-  .waiting-session-info {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-  }
-  .waiting-session-top {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-  }
-  .waiting-session-name {
-    font-size: 13px;
-    font-weight: 600;
-    color: ${unsafeCSS(colors.textPrimary)};
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .waiting-session-meta {
-    font-family: ${MONO};
-    font-size: 11px;
-    color: ${unsafeCSS(colors.textSecondary)};
-  }
-`;
 
 export function filterWaitingNativeSessions(
   sessions: readonly NativeSessionInfo[],
@@ -114,60 +41,6 @@ export function filterWaitingNativeSessions(
       (s.executionNodeId === 'local' &&
         Boolean(localGatewayMachine && filterMachines.includes(localGatewayMachine))),
   );
-}
-
-export const inboxHeaderCount = (pending: number, waiting: number) =>
-  waiting <= 0
-    ? `${pending} pending`
-    : `${pending} pending · ${waiting} waiting chat${waiting === 1 ? '' : 's'}`;
-
-export function renderInboxEmptyState(
-  hydrating: boolean,
-  selectedDecisionId: string,
-  totalDecisions: number,
-) {
-  if (hydrating) return html`<farm-hydrating message="Loading decisions…"></farm-hydrating>`;
-  const text = selectedDecisionId
-    ? 'This decision is no longer available in the current inbox.'
-    : totalDecisions === 0
-      ? 'No pending decisions'
-      : 'No decisions match current filters';
-  return html`<div class="empty-state">
-    <div class="empty-check">&#10003;</div>
-    <div class="empty-text">${text}</div>
-  </div>`;
-}
-
-export function renderWaitingNativeSessionsSection(sessions: readonly NativeSessionInfo[]) {
-  if (sessions.length === 0) return nothing;
-  return html`<section
-    class="waiting-sessions-section"
-    data-testid="inbox-waiting-sessions"
-    aria-label="Waiting standalone chat sessions"
-  >
-    <div class="waiting-sessions-head">
-      <span class="waiting-sessions-title">Waiting Chat Sessions</span>
-      <span class="waiting-sessions-badge" data-testid="inbox-waiting-sessions-count"
-        >${sessions.length} waiting</span
-      >
-    </div>
-    ${sessions.map((s) => {
-      const label = s.name?.trim() || `Chat ${s.id.slice(0, 8)}`;
-      return html`<div class="waiting-session-card" data-waiting-session-id=${s.id}>
-        <div class="waiting-session-info">
-          <div class="waiting-session-top">
-            <span class="waiting-sessions-badge">WAITING</span>
-            <span class="waiting-session-name">${label}</span>
-          </div>
-          <div class="waiting-session-meta">
-            ${s.executionNodeId} · ${s.observedModel || s.model || s.runner} · Waiting for approval
-            or input
-          </div>
-        </div>
-        <a class="decision-open-link" href=${nativeSessionHref(s)}>Open chat -></a>
-      </div>`;
-    })}
-  </section>`;
 }
 
 export class WaitingNativeSessionsController implements ReactiveController {
@@ -236,11 +109,7 @@ export class WaitingNativeSessionsController implements ReactiveController {
 }
 
 export function selectSidebarWaitingSessions(host: Omit<SidebarWaitingHost, '_sidebarExpanded'>) {
-  const local = resolveLocalGatewayMachine(host.fleetSlots);
-  const all = selectWaitingStandaloneNativeSessions(
-    [...host.pinnedNativeSessionsByKey.values()],
-    host.pinnedCopilotSession?.nativeSession,
-  ).filter((s) => isPinnedNativeSessionVisible(s, host.globalFilters, local));
+  const all = selectShellWaitingSessions(host);
   const pinned = new Set(
     host.pinnedSlots.map((p) =>
       'nativeSessionId' in p ? `${p.executionNodeId}:${p.nativeSessionId}` : '',

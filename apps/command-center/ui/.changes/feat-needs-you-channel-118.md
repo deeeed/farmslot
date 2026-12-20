@@ -1,0 +1,4 @@
+- Decisions is now **Needs You**, in the main sidebar: waiting chats, open decisions and runs stopped at an approval gate in one list, longest wait first. Its badge counts only what waits on you. Links to `#decisions` still work, and ⌘K still finds it as "Decisions".
+- Retrospectives, improvement drafts and learnings moved to their own Review & Learnings list, so they no longer bury urgent questions. Filter chips switch between everything urgent, sessions, run gates and reviews.
+- Triage from the keyboard: `j`/`k` move through the list, Enter opens the item, and Escape lets go.
+- Typing a digit into an improvement's message box no longer answers the decision.

@@ -121,7 +121,7 @@ const unxml = (value: string): string =>
     .replace(/&lt;/g, '<')
     .replace(/&amp;/g, '&');
 
-const sameRealPath = (a: string, b: string): boolean => {
+export const sameRealPath = (a: string, b: string): boolean => {
   const real = (p: string) => (existsSync(p) ? realpathSync(p) : resolve(p));
   return real(a) === real(b);
 };

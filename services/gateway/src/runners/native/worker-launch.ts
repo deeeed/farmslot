@@ -24,6 +24,8 @@ import {
   resolveProjectCommandEnv,
 } from '../../core/project-env.js';
 import { shellQuote } from '../../core/tmux.js';
+import type { BlindTrialWorkerBoundary } from '../../evals/blind-git.js';
+import { blindNativeLaunch, nativeCodexRuntimeDir } from '../../evals/blind-native-worker.js';
 import { ensureNodeSupportBundle } from '../../node-support/ensure.js';
 import { resolveRunnerEffort, taskRecipeTrustEnvironment } from '../launch-command.js';
 import {
@@ -37,7 +39,7 @@ import { resolveRunnerAccountForDispatch } from '../status-provider.js';
 import { validateNativeRunner } from './manager.js';
 import { assertNativeProfileSlot } from './worker-profile.js';
 
-export async function prepareNativeWorkerLaunch(input: {
+interface NativeWorkerLaunchInput {
   vars: Awaited<ReturnType<typeof loadSlotVars>>;
   project: RawProjectJson;
   projectVars?: ProjectVars;
@@ -64,7 +66,25 @@ export async function prepareNativeWorkerLaunch(input: {
   recordAccount?: (label: string | undefined) => Promise<void>;
   /** A bound run's pinned recipe libraries (pinnedTaskLibraries). */
   taskLibraries?: ReadonlyMap<string, string>;
-}): Promise<{ launch: NativeWorkerLaunch; accountLabel?: string }> {
+  /** The run's capsule (blindTrialWorkerBoundary); its worker starts inside it or not at all. */
+  blind?: BlindTrialWorkerBoundary;
+}
+
+function codexInstallLocation(input: NativeWorkerLaunchInput) {
+  const runtimeDir = nativeCodexRuntimeDir({
+    stateDirectory: input.stateDirectory,
+    runtimeDir: input.projectVars?.runtimeDir ?? '.agent',
+    sessionId: input.sessionId,
+    blind: Boolean(input.blind),
+  });
+  const installRepo =
+    runtimeDir === input.stateDirectory ? input.stateDirectory : input.vars.remoteRepo;
+  return { installRepo, runtimeDir };
+}
+
+export async function prepareNativeWorkerLaunch(
+  input: NativeWorkerLaunchInput,
+): Promise<{ launch: NativeWorkerLaunch; accountLabel?: string }> {
   const { vars } = input;
   const runner = normalizeRunner(input.runner);
   if (input.profile) {
@@ -136,13 +156,7 @@ export async function prepareNativeWorkerLaunch(input: {
     await input.recordAccount?.(accountLabel);
   }
   if (runner === 'codex' && !input.profile) {
-    const legacyRuntimeDir = path.posix.join(
-      input.projectVars?.runtimeDir ?? '.agent',
-      'native-workers',
-      input.sessionId,
-    );
-    const installRepo = input.stateDirectory ?? vars.remoteRepo;
-    const runtimeDir = input.stateDirectory ?? legacyRuntimeDir;
+    const { installRepo, runtimeDir } = codexInstallLocation(input);
     if (input.prepareAccount) {
       const support = await ensureNodeSupportBundle(
         vars,
@@ -197,7 +211,13 @@ export async function prepareNativeWorkerLaunch(input: {
     launch: {
       leaseId: input.leaseId,
       ...(executable ? { executable } : {}),
-      environment,
+      ...blindNativeLaunch({
+        boundary: input.blind,
+        vars,
+        runner,
+        model: input.model,
+        environment,
+      }),
       ...(input.role === 'review'
         ? {
             reviewerEnvironmentKeys: reviewerLaunchEnvironmentKeys(

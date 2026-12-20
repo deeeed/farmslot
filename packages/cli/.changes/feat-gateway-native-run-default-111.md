@@ -1,0 +1,1 @@
+- `farmslot config session-transport` help says the setting also applies to new Runs.

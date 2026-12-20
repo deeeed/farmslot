@@ -1,0 +1,1 @@
+- Add existing Android SDK `emulator` directories to the node command `PATH`, so `emulator -list-avds` works on nodes whose login shell does not export the SDK.

@@ -61,6 +61,14 @@
       "types": "./dist/tool-usage/index.d.ts",
       "import": "./dist/tool-usage/index.js"
     },
+    "./observable-work": {
+      "types": "./dist/observable-work/index.d.ts",
+      "import": "./dist/observable-work/index.js"
+    },
+    "./observable-work/farmslot": {
+      "types": "./dist/observable-work/farmslot.d.ts",
+      "import": "./dist/observable-work/farmslot.js"
+    },
     "./task-init": {
       "types": "./dist/task-init/index.d.ts",
       "import": "./dist/task-init/index.js"
@@ -97,7 +105,7 @@
   },
   "scripts": {
     "typecheck": "yarn workspace @farmslot/protocol build && tsc --noEmit --project tsconfig.json",
-    "test": "node --test --test-concurrency=2 test/*.test.cjs test/*.test.mjs && node --import tsx ../../scripts/e2e-subtask-mark.mts && node ../../scripts/quality/run-tsx-tests.mjs --cwd . --tsconfig tsconfig.json --workers 2 src/execution-template && node ../../scripts/quality/run-tsx-tests.mjs --cwd . --tsconfig tsconfig.json --workers 2 src/task-init && node ../../scripts/quality/run-tsx-tests.mjs --cwd . --tsconfig tsconfig.json --workers 2 src/native src/tool-usage",
+    "test": "node --test --test-concurrency=2 test/*.test.cjs test/*.test.mjs && node --import tsx ../../scripts/e2e-subtask-mark.mts && node ../../scripts/quality/run-tsx-tests.mjs --cwd . --tsconfig tsconfig.json --workers 2 src/execution-template && node ../../scripts/quality/run-tsx-tests.mjs --cwd . --tsconfig tsconfig.json --workers 2 src/task-init && node ../../scripts/quality/run-tsx-tests.mjs --cwd . --tsconfig tsconfig.json --workers 2 src/native src/tool-usage src/observable-work",
     "format": "prettier --write --ignore-path ../../.prettierignore .",
     "format:check": "prettier --check --ignore-path ../../.prettierignore .",
     "lint": "eslint \"src/**/*.ts\"",

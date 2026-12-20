@@ -10,6 +10,7 @@ import { decisionList } from '../methods/decisions.js';
 import { operatorSnapshot, runContextBundle, runRecoveryProposal } from '../methods/operator.js';
 import { terminalSend } from '../methods/terminal.js';
 import { getRun, listRuns } from '../runs/store.js';
+import { queueTransportDefault } from '../runs/worker-transport-default.js';
 
 import { normalizeSessionId } from './chat-store.js';
 import {
@@ -583,18 +584,17 @@ export async function executeTool(
         const { currentSessionOriginator } = await import('../security/work-originator.js');
         const flowType = parseFlowType(args.flow_type);
         if (!flowType) throw new Error(`Invalid flow_type: ${String(args.flow_type ?? '')}`);
-        const item = addItem(
-          {
-            flowType,
-            project: String(args.project),
-            ticketOrPr: String(args.ticket_or_pr),
-            slotId: args.slot_id as string | undefined,
-            model: args.model as string | undefined,
-            runner: args.runner as string | undefined,
-            priority: 10,
-          },
-          currentSessionOriginator(),
-        );
+        const params = {
+          flowType,
+          project: String(args.project),
+          ticketOrPr: String(args.ticket_or_pr),
+          slotId: args.slot_id as string | undefined,
+          model: args.model as string | undefined,
+          runner: args.runner as string | undefined,
+          priority: 10,
+        };
+        const transportDefault = await queueTransportDefault(params);
+        const item = addItem(params, currentSessionOriginator(), { transportDefault });
         result = { queued: true, itemId: item.id.slice(0, 8) };
         break;
       }

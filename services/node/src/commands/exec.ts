@@ -14,7 +14,7 @@ import {
 import { currentFarmPaths, legacyCliBinDirs } from '@farmslot/protocol/node/farm-paths';
 import { spawnWithStdin } from '@farmslot/protocol/node/spawn-with-stdin';
 
-import { androidPlatformToolsDirs } from './adb-path.js';
+import { androidEmulatorDirs, androidPlatformToolsDirs } from './adb-path.js';
 
 export type { ExecResult };
 
@@ -63,6 +63,7 @@ export function mergeLoginPath(
   for (const cliDir of legacyCliBinDirs(userHome)) append(cliDir);
   append(servicePath);
   for (const sdkDir of androidPlatformToolsDirs(sdkEnv, userHome)) append(sdkDir);
+  for (const sdkDir of androidEmulatorDirs(sdkEnv, userHome)) append(sdkDir);
   append(SYSTEM_PATH_FALLBACK);
   return entries.join(path.delimiter);
 }

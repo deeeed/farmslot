@@ -2528,6 +2528,16 @@ test('build-dist-atomic moves the build into place where dist/ cannot be exchang
   assert.deepEqual(f.leftovers(), []);
 });
 
+test('build-dist-atomic puts dist/ back when the new build cannot be moved into place', async (t) => {
+  const f = atomicFixture(t);
+  await f.build('@fixture/a');
+  const before = f.built();
+  // No such build: moving it in fails after dist/ was moved aside.
+  assert.throws(() => atomicModule.switchDist(f.dir, '.dist-build-gone', () => 'unsupported'));
+  assert.equal(f.built(), before);
+  assert.deepEqual(f.leftovers(), []);
+});
+
 test('build-dist-atomic spares a build another run is still compiling', async (t) => {
   const f = atomicFixture(t);
   // Another run's compile in progress, and one a crash left behind two hours ago.

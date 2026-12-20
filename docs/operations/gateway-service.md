@@ -29,8 +29,10 @@ flowchart LR
 
 ```bash
 node scripts/build-dist-atomic.mjs . @farmslot/gateway @farmslot/node   # dist/ for both + their packages
-yarn workspace @farmslot/command-center-ui build                        # apps/command-center/ui/dist
+node scripts/build-ui-atomic.mjs                                        # apps/command-center/ui/dist
 ```
+
+`farmslot gateway deploy` runs both and then restarts the service if it needs the new code.
 
 `build-dist-atomic` builds each workspace dependency first, skips packages whose `dist/` already
 matches their sources, and swaps each new `dist/` into place in one rename, so a running gateway
@@ -42,6 +44,14 @@ every workspace package it builds against, matches the current sources. A depend
 without a receipt keeps the service stale (the finish step warns); `build-dist-atomic` records
 receipts for the whole chain. `farmslot update` runs both builds.
 
+`build-ui-atomic` does the same for the Command Center UI: it skips a build whose receipt matches
+the UI workspace, the sources of the workspace packages it depends on and `yarn.lock`, and
+otherwise builds beside `dist/` and swaps it in, so pages load throughout. A failed build leaves
+the served UI as it was. Shell settings such as `VITE_*` never reach this build; put them in
+`apps/command-center/ui/.env.local`. `--force` rebuilds either one. A plain `vite build` empties `dist/` for the
+whole build and records no receipt, so `doctor` judges it by modification times and the next
+deploy replaces it.
+
 ## Service commands (macOS)
 
 | Command                                      | Effect                                                                                      |
@@ -49,7 +59,8 @@ receipts for the whole chain. `farmslot update` runs both builds.
 | `farmslot gateway install [--port] [--host]` | Writes `~/Library/LaunchAgents/com.farmslot.gateway.plist` and starts the gateway.          |
 | `farmslot gateway start`                     | Starts the installed service and waits until its own process serves `/health`.              |
 | `farmslot gateway stop`                      | Boots the job out of launchd and waits until its process has exited.                        |
-| `farmslot gateway restart`                   | `stop`, then `start`.                                                                       |
+| `farmslot gateway restart`                   | `stop`, then `start`. Never builds; warns when the gateway or UI build is stale or missing. |
+| `farmslot gateway deploy`                    | Rebuilds what is stale in this checkout, then restarts the service if it needs it.          |
 | `farmslot gateway logs [--follow] [--lines]` | Prints the installed job's log (`<FARMSLOT_HOME>/logs/gateway.log` of the installing home). |
 | `farmslot gateway uninstall`                 | Stops the service and removes its plist. The log stays.                                     |
 
@@ -64,6 +75,15 @@ running installation is then left unchanged. The previous definition is kept at
 `<plist>.previous` until the replacement serves. A replacement that does not serve is stopped and
 the previous definition put back, started again only if it was running. If the failed replacement
 cannot be stopped, the error says so and the previous definition stays at `<plist>.previous`. Until an operator restores or removes that file, `install` refuses to run again.
+
+`deploy` builds gateway, node and UI from the checkout it runs in, and refuses when the installed
+service runs another checkout. It restarts the service when the gateway was rebuilt, or when the
+running process started before the current build. The gateway reads the UI from disk, so a UI-only
+change is live at once and nothing restarts. A stopped service stays stopped. `--restart` restarts
+anyway, `--force` also rebuilds everything, `--skip-ui` leaves the UI, and `--drain` waits for
+in-flight steps before the restart. Node services run a deployed copy, which
+`scripts/deploy-node.sh` updates. `scripts/deploy-gateway.sh` is the same command from the
+checkout's own CLI.
 
 `farmslot update` restarts a gateway service only when its plist runs the updated checkout with
 the same Farmslot home. A node service runs a deployed copy, and redeploying stops it while its

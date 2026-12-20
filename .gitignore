@@ -170,6 +170,7 @@ packages/*/dist/
 packages/*/.dist-*
 services/*/dist/
 services/*/.dist-*
+apps/command-center/ui/.dist-*
 pool/*.bak.*
 
 # Installed-workspace artifacts (only appear if FARMSLOT_WORKSPACE points at a checkout)

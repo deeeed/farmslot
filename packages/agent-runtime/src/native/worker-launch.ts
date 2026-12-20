@@ -10,6 +10,12 @@ import {
   type SafetyTier,
 } from '@farmslot/protocol';
 
+import {
+  blindBoundaryIdentity,
+  decodeNativeWorkerBlindBoundary,
+  type NativeWorkerBlindBoundary,
+} from './blind-launch.js';
+
 const workerEnvironment = createRequire(import.meta.url)('../../scripts/native-worker-env.cjs') as {
   nativeWorkerProcessEnvironment(
     environment: NativeWorkerLaunch['environment'],
@@ -35,6 +41,8 @@ export interface NativeWorkerLaunch {
   /** Optional built-in harness profile id (`pi-stock`, `pi-farmslot-v1`, `pi-farmslot-v1+subagent`). */
   harnessProfileId?: string;
   filesystemPolicy?: NativeWorkerFilesystemPolicy;
+  /** A blind eval trial's capsule. An older host refuses the field, so it cannot run unbounded. */
+  blind?: NativeWorkerBlindBoundary;
 }
 
 /** Source stays readable; tools may write only the separate task/output roots. */
@@ -147,24 +155,31 @@ function object(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+const LAUNCH_FIELDS: readonly string[] = [
+  'leaseId',
+  'executable',
+  'accountLabel',
+  'environment',
+  'effort',
+  'safetyTier',
+  'approvalPolicy',
+  'modelQuestions',
+  'harnessProfileId',
+  'filesystemPolicy',
+  'reviewerEnvironmentKeys',
+  'blind',
+];
+
+function decodeBlindField(launch: Record<string, unknown>): Pick<NativeWorkerLaunch, 'blind'> {
+  if (launch.blind === undefined) return {};
+  if (launch.filesystemPolicy !== undefined)
+    throw new Error('A blind trial worker cannot carry a review filesystem policy');
+  return { blind: decodeNativeWorkerBlindBoundary(launch.blind) };
+}
+
 export function decodeNativeWorkerLaunch(value: unknown): NativeWorkerLaunch {
   const launch = object(value);
-  const unsupported = Object.keys(launch).filter(
-    (key) =>
-      ![
-        'leaseId',
-        'executable',
-        'accountLabel',
-        'environment',
-        'effort',
-        'safetyTier',
-        'approvalPolicy',
-        'modelQuestions',
-        'harnessProfileId',
-        'filesystemPolicy',
-        'reviewerEnvironmentKeys',
-      ].includes(key),
-  );
+  const unsupported = Object.keys(launch).filter((key) => !LAUNCH_FIELDS.includes(key));
   if (unsupported.length)
     throw new Error(`Unsupported native worker launch field: ${unsupported.join(', ')}`);
   if (!['sandboxed', 'full-auto', 'dangerous'].includes(String(launch.safetyTier)))
@@ -229,6 +244,7 @@ export function decodeNativeWorkerLaunch(value: unknown): NativeWorkerLaunch {
           filesystemPolicy: validateNativeWorkerFilesystemPolicy(launch.filesystemPolicy),
         }),
     environment: { set: set as Record<string, string>, unset },
+    ...decodeBlindField(launch),
   };
 }
 
@@ -258,6 +274,7 @@ export function nativeWorkerLaunchDigest(launch: NativeWorkerLaunch): string {
           ? { harnessProfileId: normalizeHarnessProfileId(launch.harnessProfileId) }
           : {}),
         ...(launch.filesystemPolicy ? { filesystemPolicy: launch.filesystemPolicy } : {}),
+        ...(launch.blind ? { blind: blindBoundaryIdentity(launch.blind) } : {}),
         environment: {
           set: Object.entries(launch.environment.set)
             .filter(([name]) => !ROUTING_ENVIRONMENT.has(name) && (!keys || keys.has(name)))
