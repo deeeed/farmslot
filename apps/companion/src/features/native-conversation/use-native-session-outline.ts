@@ -39,7 +39,7 @@ export function useNativeSessionOutline(
   const [termKey, setTermKey] = useViewChoice(SESSION_OUTLINE_FIELDS.term);
   const [settingsError, setSettingsError] = useState('');
   const [, changed] = useReducer((count: number) => count + 1, 0);
-  // Following a streamed answer comes before re-reading the whole session for the rail.
+  // Following a streamed answer comes before re-reading the whole session for the navigator.
   const settled = useDeferredValue(entries);
   const model = useMemo(
     () =>
@@ -60,12 +60,15 @@ export function useNativeSessionOutline(
 
   const sessionId = session?.id;
   const executionNodeId = session?.executionNodeId;
+  const open = tab !== 'closed';
   const wantTerms = tab === 'words' || termKey !== '';
   useEffect(() => {
     model.select(sessionId ? { sessionId, executionNodeId } : undefined);
+    // Nothing beside the chat shows the outline, so a closed navigator reads no history.
+    if (!open) return;
     model.update(settled, wantTerms);
     changed();
-  }, [model, sessionId, executionNodeId, settled, wantTerms]);
+  }, [model, sessionId, executionNodeId, open, settled, wantTerms]);
 
   const readTitles = titlesAvailable && connected && tab === 'chapters' && Boolean(sessionId);
   const { 'chat.chapters.enabled': enabled } = useOperatorPrefs();
@@ -93,11 +96,12 @@ export function useNativeSessionOutline(
       .catch((error: unknown) => setSettingsError(messageOf(error)));
   }, []);
 
-  const open = useCallback(() => setTab('bookmarks'), [setTab]);
+  const openBookmarks = useCallback(() => setTab('bookmarks'), [setTab]);
 
   return {
-    open,
+    open: openBookmarks,
     model,
+    entries: settled,
     tab,
     setTab,
     hiddenKinds,

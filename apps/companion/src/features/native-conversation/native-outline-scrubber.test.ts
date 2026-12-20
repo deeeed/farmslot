@@ -1,0 +1,176 @@
+import assert from 'node:assert/strict';
+import test, { mock } from 'node:test';
+
+import type { NativeSessionEvent } from '@farmslot/protocol';
+import {
+  type NativeHistoryWindowSummary,
+  nativeSessionBookmarks,
+  nativeTimelineRows,
+} from '@farmslot/protocol/client-cache';
+
+import { projectNativeTimeline } from '../../lib/native-streaming-ui';
+
+import {
+  eventPosition,
+  eventTime,
+  matchOffsets,
+  neighbourBookmark,
+  previewCardTop,
+  type Scrub,
+  SCRUB_INSET,
+  scrubPreview,
+  scrubReleased,
+  scrubTo,
+  unloadedBands,
+} from './native-outline-scrubber';
+import { transcriptRowFor } from './use-transcript-jump';
+
+const event = (
+  sequence: number,
+  body: Partial<NativeSessionEvent> & Pick<NativeSessionEvent, 'type'>,
+): NativeSessionEvent => ({
+  sessionId: 'session',
+  generation: 'generation',
+  sequence,
+  at: new Date(Date.UTC(2026, 11, 1, 0, 0, sequence)).toISOString(),
+  ...body,
+});
+const entries = projectNativeTimeline([
+  event(101, { type: 'command.submitted', commandId: 'a', text: 'Fix the login page' }),
+  event(150, { type: 'text.delta', commandId: 'a', text: 'Looking at it.' }),
+  event(160, { type: 'turn.completed', commandId: 'a', status: 'completed' }),
+  event(300, { type: 'command.submitted', commandId: 'b', text: 'Now the tests' }),
+  event(400, { type: 'text.delta', commandId: 'b', text: 'All green.' }),
+]);
+const bookmarks = nativeSessionBookmarks(entries);
+/** A session scoped to events 101 to 600 of its journal, drawn two events to the pixel. */
+const loaded: NativeHistoryWindowSummary = {
+  scopeStart: 100,
+  earliestLoadedSequence: 101,
+  totalEvents: 600,
+  windowed: false,
+  loadingEarlier: false,
+};
+const rail = { scopeStart: 100, totalEvents: 600, height: 250 };
+const touch = (top: number, window = loaded, previous?: Scrub) =>
+  scrubTo(SCRUB_INSET + top, rail, bookmarks, window, previous);
+
+test('the track maps its whole height to the session, and touches past its ends stay in it', () => {
+  assert.equal(touch(0).sequence, 101, 'the first event, not the place before it');
+  assert.equal(touch(-500).sequence, 101);
+  assert.equal(touch(250).sequence, 600);
+  assert.equal(touch(9_000).sequence, 600);
+  assert.equal(touch(60).sequence, 220);
+});
+
+test('a bookmark near the finger wins over the exact event', () => {
+  assert.equal(touch(94).sequence, 300);
+  assert.equal(touch(100).sequence, 300);
+  assert.equal(touch(111).sequence, 322);
+});
+
+test('letting go of a drag jumps; a tap, or a finger that trembled, only previews', () => {
+  const tap = touch(60);
+  assert.equal(scrubReleased(tap), 'preview');
+  assert.equal(scrubReleased(touch(64, loaded, tap)), 'preview');
+  const drag = touch(140, loaded, tap);
+  assert.equal(scrubReleased(drag), 'jump');
+  // Back where it started is still a drag: the reader was choosing.
+  assert.equal(scrubReleased(touch(60, loaded, drag)), 'jump');
+});
+
+test('the preview shows the entry the jump lands on', () => {
+  const rows = nativeTimelineRows(entries);
+  for (const sequence of [101, 155, 220, 300, 350, 600]) {
+    const { at } = scrubPreview(sequence, loaded, bookmarks, entries);
+    assert.equal(at, transcriptRowFor(rows, sequence)?.entry.event.at, `event ${sequence}`);
+  }
+  assert.deepEqual(scrubPreview(300, loaded, bookmarks, entries), {
+    position: 'Event 200 of 500',
+    kind: 'Prompt',
+    label: 'Now the tests',
+    at: '2026-12-01T00:05:00.000Z',
+  });
+  const answer = scrubPreview(450, loaded, bookmarks, entries);
+  assert.deepEqual([answer.kind, answer.label], ['Answer', 'All green.']);
+});
+
+test('history that is not loaded says so, and only a gap names the message it falls back to', () => {
+  const window: NativeHistoryWindowSummary = {
+    ...loaded,
+    windowed: true,
+    earliestLoadedSequence: 150,
+    gap: { after: 160, through: 290 },
+  };
+  const earlier = scrubPreview(120, window, bookmarks, entries);
+  assert.deepEqual([earlier.kind, earlier.at], ['Not loaded yet', undefined]);
+  const gap = scrubPreview(200, window, bookmarks, entries);
+  assert.deepEqual([gap.kind, gap.at], ['Not loaded', '2026-12-01T00:02:40.000Z']);
+  assert.deepEqual(unloadedBands(window, rail), [
+    { key: 'earlier', top: 0, height: 25 },
+    { key: 'gap', top: 30, height: 65 },
+  ]);
+  assert.deepEqual(unloadedBands(loaded, rail), []);
+  // A bookmark beside the gap does not pull a finger out of it.
+  assert.equal(touch(92, window).sequence, 284);
+});
+
+test('stepping goes to the bookmark on either side of a place', () => {
+  assert.equal(neighbourBookmark(bookmarks, 200, 1)?.sequence, 300);
+  assert.equal(neighbourBookmark(bookmarks, 300, -1)?.sequence, 101);
+  assert.equal(neighbourBookmark(bookmarks, 300, 1), undefined);
+});
+
+test('positions count from the start of the session, also before anything happened', () => {
+  assert.equal(eventPosition(100, loaded), 'Event 1 of 500');
+  assert.equal(eventPosition(9_999, loaded), 'Event 500 of 500');
+  assert.equal(eventPosition(0, { scopeStart: 0, totalEvents: 0 }), 'Event 0 of 0');
+  assert.equal(eventTime('not a date'), undefined);
+  assert.equal(eventTime(undefined), undefined);
+  assert.match(eventTime('2026-12-01T12:05:00Z')!, /\d/);
+});
+
+test('a word used in every turn draws few marks, and the card stays beside the track', () => {
+  const everywhere = Array.from({ length: 500 }, (_, index) => 101 + index);
+  const tops = matchOffsets(everywhere, rail);
+  assert.ok(tops.length <= 250 / 3 + 1, `${tops.length} marks`);
+  assert.equal(previewCardTop(5, 100, 274), 0);
+  assert.equal(previewCardTop(137, 100, 274), 87);
+  assert.equal(previewCardTop(270, 100, 274), 174);
+});
+
+test('navigator text is at least 4.5:1 on the surface behind it', async () => {
+  mock.module('react-native', {
+    namedExports: { StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 0.5 } },
+  });
+  const { outlineStyles: styles } = await import('./styles/native-outline.styles');
+  const luminance = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((start) => {
+      const channel = Number.parseInt(hex.slice(start, start + 2), 16) / 255;
+      return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  };
+  const page = styles.page.backgroundColor;
+  const card = styles.preview.backgroundColor;
+  const pairs: [string, string, string][] = [
+    ['title', styles.title.color, page],
+    ['selected tab', styles.tabText.color, page],
+    ['other tab', styles.tabTextOff.color, page],
+    ['row', styles.text.color, page],
+    ['row detail', styles.muted.color, page],
+    ['identifier', styles.identifier.color, page],
+    ['error', styles.error.color, page],
+    ['shown kind', styles.chipText.color, styles.chipOn.backgroundColor],
+    ['hidden kind', styles.chipTextOff.color, page],
+    ['preview', styles.previewText.color, card],
+    ['preview detail', styles.muted.color, card],
+    ['jump button', styles.primaryText.color, styles.primary.backgroundColor],
+    ['scroll pill', styles.pillText.color, styles.pill.backgroundColor],
+  ];
+  for (const [name, text, surface] of pairs) {
+    const [light, dark] = [luminance(text), luminance(surface)].sort((a, b) => b - a);
+    const ratio = (light! + 0.05) / (dark! + 0.05);
+    assert.ok(ratio >= 4.5, `${name}: ${ratio.toFixed(2)}`);
+  }
+});

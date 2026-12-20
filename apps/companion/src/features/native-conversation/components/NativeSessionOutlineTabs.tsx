@@ -1,4 +1,4 @@
-// The open session's outline: bookmarks, words and chapters, each a way to jump into the chat.
+// What the navigator lists: bookmarks, words and chapters, each a way to jump into the chat.
 import { useEffect, useReducer, useState } from 'react';
 import { Pressable, Switch, Text, View } from 'react-native';
 
@@ -6,37 +6,24 @@ import type { NativeSessionOutlineResult } from '@farmslot/protocol';
 import {
   NATIVE_BOOKMARK_KINDS,
   NATIVE_BOOKMARK_LABELS,
-  type NativeHistoryWindowSummary,
   nativeTermKey,
 } from '@farmslot/protocol/client-cache';
 import { ChapterModelChoice } from '@farmslot/review-dispatch';
 
-import { BottomSheet, BottomSheetScrollView } from '../../../components/BottomSheet';
 import { ReviewDispatchPicker } from '../../review-dispatch/ReviewDispatchPicker';
-import { nativeStyles } from '../styles/native-conversation.styles';
-import {
-  BOOKMARK_COLORS,
-  outlineStyles as styles,
-  WORD_SIZES,
-} from '../styles/native-outline.styles';
+import { BOOKMARK_NAMES } from '../native-outline-scrubber';
+import { outlineStyles as styles, WORD_SIZES } from '../styles/native-outline.styles';
 import type { NativeSessionOutline } from '../use-native-session-outline';
 
 /** Rows a list draws before the reader asks for the rest. */
 const LIST_ROWS = 100;
-const TABS = [
-  ['bookmarks', 'Bookmarks'],
-  ['words', 'Words'],
-  ['chapters', 'Chapters'],
-] as const;
 
-export interface NativeSessionOutlineSheetProps {
+export interface OutlineTabProps {
   outline: NativeSessionOutline;
-  history?: NativeHistoryWindowSummary;
   onJump: (sequence: number) => void;
-  onLoadAll: () => void;
 }
 
-function Button({
+export function OutlineButton({
   testID,
   label,
   disabled = false,
@@ -64,7 +51,6 @@ function Button({
 interface EntryRow {
   sequence: number;
   label: string;
-  color: string;
   detail?: string;
 }
 
@@ -74,7 +60,7 @@ function EntryList({ rows, onJump }: { rows: EntryRow[]; onJump: (sequence: numb
   return (
     <>
       {shown.length < rows.length ? (
-        <Button
+        <OutlineButton
           testID="companion-outline-show-all"
           label={`Show ${rows.length - shown.length} earlier`}
           onPress={() => setAll(true)}
@@ -86,7 +72,7 @@ function EntryList({ rows, onJump }: { rows: EntryRow[]; onJump: (sequence: numb
           testID={`companion-outline-entry-${row.sequence}`}
           accessibilityRole="button"
           accessibilityHint="Shows this place in the conversation"
-          style={[styles.entry, { borderLeftColor: row.color }]}
+          style={styles.entry}
           onPress={() => onJump(row.sequence)}
         >
           <Text numberOfLines={2} style={styles.text}>
@@ -99,7 +85,7 @@ function EntryList({ rows, onJump }: { rows: EntryRow[]; onJump: (sequence: numb
   );
 }
 
-function BookmarksTab({ outline, onJump }: NativeSessionOutlineSheetProps) {
+function BookmarksTab({ outline, onJump }: OutlineTabProps) {
   const { model, hiddenKinds, setHiddenKinds } = outline;
   const counts = model.bookmarkCounts();
   const bookmarks = model.visibleBookmarks(hiddenKinds);
@@ -114,14 +100,14 @@ function BookmarksTab({ outline, onJump }: NativeSessionOutlineSheetProps) {
               testID={`companion-outline-kind-${kind}`}
               accessibilityRole="button"
               accessibilityState={{ selected: !hidden }}
-              style={[styles.chip, { borderColor: BOOKMARK_COLORS[kind] }, hidden && styles.off]}
+              style={[styles.chip, !hidden && styles.chipOn]}
               onPress={() =>
                 setHiddenKinds(
                   hidden ? hiddenKinds.filter((item) => item !== kind) : [...hiddenKinds, kind],
                 )
               }
             >
-              <Text style={styles.chipText}>
+              <Text style={[styles.chipText, hidden && styles.chipTextOff]}>
                 {`${NATIVE_BOOKMARK_LABELS[kind]} ${counts.get(kind)}`}
               </Text>
             </Pressable>
@@ -133,7 +119,7 @@ function BookmarksTab({ outline, onJump }: NativeSessionOutlineSheetProps) {
           rows={bookmarks.map(({ sequence, label, kind }) => ({
             sequence,
             label,
-            color: BOOKMARK_COLORS[kind],
+            detail: BOOKMARK_NAMES[kind],
           }))}
           onJump={onJump}
         />
@@ -144,7 +130,7 @@ function BookmarksTab({ outline, onJump }: NativeSessionOutlineSheetProps) {
   );
 }
 
-function WordsTab({ outline, onJump }: NativeSessionOutlineSheetProps) {
+function WordsTab({ outline, onJump }: OutlineTabProps) {
   const { model, termKey, setTermKey } = outline;
   const term = model.selectedTerm(termKey);
   if (!model.terms.length) return <Text style={styles.muted}>Reading the loaded history…</Text>;
@@ -187,7 +173,6 @@ function WordsTab({ outline, onJump }: NativeSessionOutlineSheetProps) {
               label:
                 model.bookmarks.find((bookmark) => bookmark.sequence === sequence)?.label ??
                 `Event ${sequence}`,
-              color: BOOKMARK_COLORS.prompt,
             }))}
             onJump={onJump}
           />
@@ -225,13 +210,13 @@ function ChapterModelSettings({
       />
       {choice.error ? <Text style={styles.error}>{choice.error}</Text> : null}
       <View style={styles.row}>
-        <Button
+        <OutlineButton
           testID="companion-outline-chapters-save"
           label={choice.model ? 'Use this model' : 'Use my default'}
           disabled={Boolean(choice.error) || !choice.changed}
           onPress={() => void model.setModel(choice.model)}
         />
-        <Button
+        <OutlineButton
           testID="companion-outline-chapters-refresh"
           label={titles.running ? 'Writing titles…' : 'Write titles now'}
           disabled={titles.running}
@@ -277,7 +262,7 @@ function ChapterSettings({ outline }: { outline: NativeSessionOutline }) {
   );
 }
 
-function ChaptersTab(props: NativeSessionOutlineSheetProps) {
+function ChaptersTab(props: OutlineTabProps) {
   const { chapters } = props.outline.model;
   return (
     <>
@@ -287,7 +272,6 @@ function ChaptersTab(props: NativeSessionOutlineSheetProps) {
           rows={chapters.map((chapter) => ({
             sequence: chapter.startSequence,
             label: chapter.title,
-            color: chapter.source === 'model' ? BOOKMARK_COLORS.plan : BOOKMARK_COLORS.prompt,
             ...(chapter.turns > 1 ? { detail: `${chapter.turns} messages` } : {}),
           }))}
           onJump={props.onJump}
@@ -301,64 +285,10 @@ function ChaptersTab(props: NativeSessionOutlineSheetProps) {
 
 const TAB_VIEWS = { bookmarks: BookmarksTab, words: WordsTab, chapters: ChaptersTab };
 
-export function NativeSessionOutlineSheet(props: NativeSessionOutlineSheetProps) {
-  const { outline, history, onLoadAll } = props;
-  const { tab, setTab } = outline;
-  if (tab === 'closed') return null;
-  const close = () => setTab('closed');
+export function NativeSessionOutlineTab({
+  tab,
+  ...props
+}: OutlineTabProps & { tab: keyof typeof TAB_VIEWS }) {
   const Tab = TAB_VIEWS[tab];
-  return (
-    <BottomSheet
-      presentation="modal"
-      visible
-      keyboardAvoiding
-      onClose={close}
-      testID="companion-session-outline"
-      backdropTestID="companion-session-outline-backdrop"
-      backdropAccessibilityLabel="Close session outline"
-      sheetStyle={styles.sheet}
-      header={
-        <View style={nativeStyles.artifactsSheetHeader}>
-          <Text style={nativeStyles.heading}>Session outline</Text>
-          <Pressable
-            testID="companion-session-outline-close"
-            accessibilityRole="button"
-            style={nativeStyles.compactAction}
-            onPress={close}
-          >
-            <Text style={nativeStyles.compactActionText}>Close</Text>
-          </Pressable>
-        </View>
-      }
-    >
-      <View style={styles.tabs}>
-        {TABS.map(([id, label]) => (
-          <Pressable
-            key={id}
-            testID={`companion-outline-tab-${id}`}
-            accessibilityRole="button"
-            accessibilityState={{ selected: tab === id }}
-            style={[styles.tab, tab === id && styles.tabOn]}
-            onPress={() => setTab(id)}
-          >
-            <Text style={styles.tabText}>{label}</Text>
-          </Pressable>
-        ))}
-      </View>
-      <BottomSheetScrollView contentContainerStyle={nativeStyles.artifactsSheetList}>
-        {history?.windowed ? (
-          <View style={styles.row}>
-            <Text style={[styles.muted, styles.grow]}>Only loaded history is listed.</Text>
-            <Button
-              testID="companion-outline-load-all"
-              label={history.loadingEarlier ? 'Loading…' : 'Load from the start'}
-              disabled={history.loadingEarlier}
-              onPress={onLoadAll}
-            />
-          </View>
-        ) : null}
-        <Tab {...props} />
-      </BottomSheetScrollView>
-    </BottomSheet>
-  );
+  return <Tab {...props} />;
 }

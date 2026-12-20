@@ -28,14 +28,15 @@ import type {
   TranscriptRenderState,
 } from '../use-native-conversation-transcript';
 import type { NativeSessionOutline } from '../use-native-session-outline';
+import { useScrollPill } from '../use-scroll-pill';
 
 import { NativeHistoryEdge } from './NativeHistoryEdge';
 import { NativeJumpLatestPill } from './NativeJumpLatestPill';
-import { NativeOutlineRail } from './NativeOutlineRail';
 import { NativeQuietTurnCard } from './NativeQuietTurnCard';
 import { NativeRequestCard } from './NativeRequestCard';
+import { NativeScrollNavigatorPill } from './NativeScrollNavigatorPill';
+import { NativeSessionNavigatorOverlay } from './NativeSessionNavigatorOverlay';
 import { NativeSessionOriginCard } from './NativeSessionOriginCard';
-import { NativeSessionOutlineSheet } from './NativeSessionOutlineSheet';
 import { NativePendingMessageCard, NativeTimelineCard } from './NativeTimelineCard';
 import { NativeWorkCard } from './NativeWorkCard';
 
@@ -357,67 +358,59 @@ export const NativeConversationTranscript = memo(function NativeConversationTran
   const nearTop = nativeCanLoadEarlier(historyStatus, historyWindow);
   const { jumpTo } = transcript;
   const { setTab } = outline;
-  const jumpFromSheet = useCallback(
+  const jumpFromNavigator = useCallback(
     (sequence: number) => {
-      // The sheet covers the conversation it points into.
+      // The navigator covers the conversation it points into.
       setTab('closed');
       jumpTo(sequence);
     },
     [jumpTo, setTab],
   );
   const listHeader = useTranscriptHeader(props);
+  const { pill, onScroll, scrollGestures } = useScrollPill(transcript);
 
   return (
-    <View style={outlineStyles.timelineRow}>
-      <View style={outlineStyles.timelineList}>
-        {/* FlashList v2 measures its rows itself: no estimated item size. */}
-        <FlashList
-          ref={transcript.listRef}
-          testID="companion-native-transcript"
-          data={transcript.items}
-          extraData={transcript.listExtraData}
-          renderItem={renderItem}
-          keyExtractor={nativeTranscriptItemKey}
-          getItemType={nativeTranscriptItemType}
-          ItemSeparatorComponent={NativeTranscriptGap}
-          contentContainerStyle={styles.list}
-          keyboardShouldPersistTaps="handled"
-          ListHeaderComponent={listHeader}
-          onLayout={transcript.onLayout}
-          onScroll={transcript.onScroll}
-          {...transcript.scrollGestures}
-          scrollEventThrottle={100}
-          onContentSizeChange={transcript.onContentSizeChange}
-          maintainVisibleContentPosition={KEEP_PLACE}
-          onStartReached={nearTop ? onLoadEarlier : undefined}
-          onStartReachedThreshold={LOAD_EARLIER_SCREENS}
-        />
-        {historyWindow?.loadingEarlier ? (
-          <View
-            testID="companion-native-history-loading"
-            pointerEvents="none"
-            style={outlineStyles.loading}
-          >
-            <Text style={styles.muted}>Loading earlier messages…</Text>
-          </View>
-        ) : null}
-        <NativeJumpLatestPill
-          label={transcript.jumpLabel}
-          onPress={transcript.handleJumpToLatest}
-        />
-      </View>
-      {historyWindow?.totalEvents ? (
-        <NativeOutlineRail
-          outline={outline}
-          window={historyWindow}
-          position={transcript.position}
-          onJump={transcript.jumpTo}
-        />
+    <View style={outlineStyles.timeline}>
+      {/* FlashList v2 measures its rows itself: no estimated item size. */}
+      <FlashList
+        ref={transcript.listRef}
+        testID="companion-native-transcript"
+        data={transcript.items}
+        extraData={transcript.listExtraData}
+        renderItem={renderItem}
+        keyExtractor={nativeTranscriptItemKey}
+        getItemType={nativeTranscriptItemType}
+        ItemSeparatorComponent={NativeTranscriptGap}
+        contentContainerStyle={styles.list}
+        keyboardShouldPersistTaps="handled"
+        ListHeaderComponent={listHeader}
+        onLayout={transcript.onLayout}
+        onScroll={onScroll}
+        {...scrollGestures}
+        scrollEventThrottle={100}
+        onContentSizeChange={transcript.onContentSizeChange}
+        maintainVisibleContentPosition={KEEP_PLACE}
+        onStartReached={nearTop ? onLoadEarlier : undefined}
+        onStartReachedThreshold={LOAD_EARLIER_SCREENS}
+      />
+      {historyWindow?.loadingEarlier ? (
+        <View
+          testID="companion-native-history-loading"
+          pointerEvents="none"
+          style={outlineStyles.loading}
+        >
+          <Text style={styles.muted}>Loading earlier messages…</Text>
+        </View>
       ) : null}
-      <NativeSessionOutlineSheet
+      {historyWindow?.totalEvents ? (
+        <NativeScrollNavigatorPill pill={pill} onPress={outline.open} />
+      ) : null}
+      <NativeJumpLatestPill label={transcript.jumpLabel} onPress={transcript.handleJumpToLatest} />
+      <NativeSessionNavigatorOverlay
         outline={outline}
         history={historyWindow}
-        onJump={jumpFromSheet}
+        position={transcript.position}
+        onJump={jumpFromNavigator}
         onLoadAll={onShowStart}
       />
     </View>
