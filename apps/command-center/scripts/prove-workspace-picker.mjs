@@ -5,7 +5,7 @@
 //      FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-workspace-picker.mjs
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { closeSync, openSync } from 'node:fs';
 import path from 'node:path';
 
@@ -63,6 +63,7 @@ const farmPill = (farm) => inPicker(`[data-farm-pill="${farm}"]`);
 const nodePill = (node) => inPicker(`[data-node-pill="${node}"]`);
 
 function startSecondNode({ name, secret }) {
+  const nativeState = path.join(temporary, 'second-native');
   const fd = openSync(path.join(output, 'second-node.log'), 'w');
   const child = spawn(process.execPath, ['--import', 'tsx', 'services/node/src/index.ts'], {
     cwd: source,
@@ -70,7 +71,7 @@ function startSecondNode({ name, secret }) {
       ...base,
       FARMSLOT_HOME: path.join(temporary, 'second-home'),
       FARMSLOT_POOL_DIR: path.join(temporary, 'pool'),
-      FARMSLOT_NATIVE_STATE_DIR: path.join(temporary, 'second-native'),
+      FARMSLOT_NATIVE_STATE_DIR: nativeState,
       FARMSLOT_NODE_TOKEN: secret,
       FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID: 'test-automation',
       SCREEN_CONTROL_SOCKET: path.join(temporary, 'second.sock'),
@@ -82,12 +83,15 @@ function startSecondNode({ name, secret }) {
   });
   closeSync(fd);
   return async () => {
-    if (child.exitCode !== null || child.signalCode) return;
-    const exited = new Promise((resolve) => child.once('exit', resolve));
-    child.kill('SIGTERM');
-    const timer = setTimeout(() => child.kill('SIGKILL'), 10_000);
-    await exited;
-    clearTimeout(timer);
+    if (child.exitCode === null && !child.signalCode) {
+      const exited = new Promise((resolve) => child.once('exit', resolve));
+      child.kill('SIGTERM');
+      const timer = setTimeout(() => child.kill('SIGKILL'), 10_000);
+      await exited;
+      clearTimeout(timer);
+    }
+    // The node's native host outlives it by design; its state directory names it.
+    spawnSync('pkill', ['-f', nativeState]);
   };
 }
 
