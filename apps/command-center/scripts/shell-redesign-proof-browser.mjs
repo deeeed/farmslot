@@ -71,6 +71,28 @@ export async function openBrowser() {
   return { page, errors };
 }
 
+export const VIEWPORTS = [
+  ['desktop', 1280, 860, false],
+  ['phone', 375, 812, true],
+];
+
+export const setViewport = (page, [, width, height, mobile]) =>
+  page.session.call('Emulation.setDeviceMetricsOverride', {
+    width,
+    height,
+    deviceScaleFactor: 1,
+    mobile,
+  });
+
+/** Signs in with the gateway token and dismisses the What's New notice a new profile gets once. */
+export async function signIn(page, drive, token) {
+  await page.waitForSelector('.auth-secret', { timeoutMs: 60_000 });
+  await page.setInput('.auth-secret', token);
+  await page.click('.auth-submit');
+  await until(() => page.evaluate("!!document.querySelector('.fa-main')"), 'authenticated UI');
+  await drive.click("all.find(e=>e.tagName==='BUTTON'&&e.textContent.trim()==='Got it')");
+}
+
 export function driver(page) {
   const read = (body) => page.evaluate(inPage(body));
   const capture = async (name) => {

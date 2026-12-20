@@ -1,0 +1,2 @@
+- Command Center starts about 19 kB (gzip) lighter: the fleet's slot cards and Node Setup load when you first open them, and chat-only code no longer loads with every page.
+- Node Setup takes keyboard focus when it opens, so Escape closes it and returns focus to the Setup button.

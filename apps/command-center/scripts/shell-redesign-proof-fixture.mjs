@@ -217,24 +217,32 @@ let client;
 /** Gateway, UI and seeded sessions; `client` is the operator's own connection. */
 export async function startStack() {
   sandboxGatewayIdentity(home, url, hostname());
-  const { createServer } = await import('vite');
+  const { createServer, preview } = await import('vite');
   assertRunning();
   process.env.FARMSLOT_DEV_UI_HMR = '0';
   process.env.GATEWAY_PORT = String(port);
   const handlers = process.listeners('SIGTERM');
-  const created = createServer({
-    configFile: path.join(source, 'apps/command-center/ui/vite.config.ts'),
-    cacheDir: path.join(temporary, 'vite-cache'),
-    logLevel: 'error',
-    define: { 'import.meta.env.VITE_FARMSLOT_DEV_GATEWAY_PORT': JSON.stringify('') },
-    server: { host: '127.0.0.1', port: uiPort, strictPort: true, hmr: false },
-  });
+  const configFile = path.join(source, 'apps/command-center/ui/vite.config.ts');
+  // SHELL_PROOF_DIST=1 serves the built bundle, so its real chunks load, instead of the source.
+  const created = process.env.SHELL_PROOF_DIST
+    ? preview({
+        configFile,
+        logLevel: 'error',
+        preview: { host: '127.0.0.1', port: uiPort, strictPort: true },
+      })
+    : createServer({
+        configFile,
+        cacheDir: path.join(temporary, 'vite-cache'),
+        logLevel: 'error',
+        define: { 'import.meta.env.VITE_FARMSLOT_DEV_GATEWAY_PORT': JSON.stringify('') },
+        server: { host: '127.0.0.1', port: uiPort, strictPort: true, hmr: false },
+      });
   const listening = created.then((server) => {
     // Vite exits the process on SIGTERM, which would skip the proof's cleanup.
     for (const listener of process.listeners('SIGTERM'))
       if (!handlers.includes(listener)) process.removeListener('SIGTERM', listener);
     assertRunning();
-    return server.listen();
+    return 'listen' in server ? server.listen() : server; // A preview is already listening.
   });
   starting = Promise.allSettled([created, listening]);
   const [vite] = await Promise.all([listening, startGateway()]);

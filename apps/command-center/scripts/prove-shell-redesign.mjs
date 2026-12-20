@@ -10,7 +10,14 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { pointerGestureEvents } from './cdp-pointer.mjs';
-import { closeBrowser, driver, openBrowser } from './shell-redesign-proof-browser.mjs';
+import {
+  closeBrowser,
+  driver,
+  openBrowser,
+  setViewport,
+  signIn,
+  VIEWPORTS,
+} from './shell-redesign-proof-browser.mjs';
 import {
   interrupted,
   output,
@@ -391,22 +398,10 @@ async function main() {
 
   const { page, errors } = await openBrowser();
   const drive = driver(page);
-  await page.waitForSelector('.auth-secret', { timeoutMs: 60_000 });
-  await page.setInput('.auth-secret', token);
-  await page.click('.auth-submit');
-  await until(() => page.evaluate("!!document.querySelector('.fa-main')"), 'authenticated UI');
-  // A new browser profile gets the What's New notice once, over the whole page.
-  await drive.click("all.find(e=>e.tagName==='BUTTON'&&e.textContent.trim()==='Got it')");
-  for (const [name, width, height, mobile] of [
-    ['desktop', 1280, 860, false],
-    ['phone', 375, 812, true],
-  ]) {
-    await page.session.call('Emulation.setDeviceMetricsOverride', {
-      width,
-      height,
-      deviceScaleFactor: 1,
-      mobile,
-    });
+  await signIn(page, drive, token);
+  for (const viewport of VIEWPORTS) {
+    const [name] = viewport;
+    await setViewport(page, viewport);
     await barAndFilters(drive, name, chatHash);
     await quickActionsLoad(drive, name);
     await launchers(drive, name);
