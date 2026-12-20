@@ -108,6 +108,31 @@ async function barAndFilters({ read, reach, click, key, route, shot }, name, cha
   await click("id('global-filter-toggle')");
 }
 
+// The menu loads on first use. However that goes, focus ends on its first item, and Escape gives it back.
+async function quickActionsLoad({ reach, click, key, block, reload }, name) {
+  const trigger = "id('cc-copilot-overlay-trigger')";
+  if (name === 'phone') {
+    // A page that cannot load the menu says so and offers Retry.
+    await reload();
+    await reach(`return Boolean(${trigger});`, 'reloaded');
+    await block('*quick-actions-menu*');
+    await click(trigger);
+    const retry = "all.find(e=>e.dataset?.lazyViewRetry==='quick-actions-menu')";
+    await reach(`return Boolean(${retry});`, 'a failed menu offers Retry');
+    await block();
+    await click(retry);
+  } else await click(trigger);
+  await reach(
+    "const e=focused();return Boolean(e)&&e===id('quick-actions-menu')?.querySelector('[role=menuitem]');",
+    'the first quick action has focus',
+  );
+  await key('Escape', 'Escape', 27);
+  await reach(
+    `return !id('quick-actions-menu')&&focused()===${trigger};`,
+    'Escape closes the menu',
+  );
+}
+
 async function launchers({ read, reach, click, key, shot }, name) {
   const sidebar = await read(`const region=all.find(e=>e.dataset?.testid==='sidebar-pinned-region');
     const style=getComputedStyle(region);
@@ -383,6 +408,7 @@ async function main() {
       mobile,
     });
     await barAndFilters(drive, name, chatHash);
+    await quickActionsLoad(drive, name);
     await launchers(drive, name);
     await copilotDrawer(drive, name, client);
     await presets(drive, page, name, chatHash);

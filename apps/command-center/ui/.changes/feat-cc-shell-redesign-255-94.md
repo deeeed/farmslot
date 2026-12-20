@@ -4,3 +4,4 @@
 - The `Interface & Toolbar` and `Doctor` tabs have their padding back, and ⌘K and the chat profile link say `Settings` instead of `Config`.
 - Drops opened beside a chat get the Workspace controls: Expand / Restore and Fullscreen (`Escape` exits).
 - The Co-Pilot drawer header keeps the Co-Pilot's name readable on phones.
+- The `✦` Quick Actions menu loads when you first open it, so Command Center has less to download at startup.

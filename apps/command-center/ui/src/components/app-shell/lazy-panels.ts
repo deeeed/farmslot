@@ -12,6 +12,7 @@ import {
   setLoadedCommandPaletteBuilder,
   setLoadedCopilotOverlayDrawerModule,
   setLoadedPairingModule,
+  setLoadedQuickActionsMenuModule,
   setLoadedVersionDetailsModule,
 } from './lazy-modal-bridges.js';
 import type { AppShellHost } from './types.js';
@@ -44,6 +45,7 @@ export type ShellLazyPanelKey =
   | 'pairing'
   | 'version-details'
   | 'account-menu'
+  | 'quick-actions-menu'
   | 'copilot-overlay-drawer'
   | 'update-banner'
   | 'file-transfer-banner';
@@ -201,6 +203,13 @@ export const shellLazyPanels = createLazyViewRegistry<ShellLazyPanelKey>({
     load: async () => {
       const mod = await import('./account-menu.js');
       setLoadedAccountMenuModule({ renderAccountMenu: mod.renderAccountMenu });
+    },
+  },
+  'quick-actions-menu': {
+    label: 'Quick Actions',
+    load: async () => {
+      const mod = await import('./quick-actions-menu.js');
+      setLoadedQuickActionsMenuModule({ renderQuickActionsMenu: mod.renderQuickActionsMenu });
     },
   },
   'copilot-overlay-drawer': {

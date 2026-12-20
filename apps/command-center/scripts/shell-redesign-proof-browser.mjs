@@ -125,5 +125,11 @@ export function driver(page) {
     await capture(name);
     await overflow(name);
   };
-  return { read, reach, click, key, route, shot };
+  /** Fails every request for a URL matching one of `urls`, until called again without it. */
+  const block = async (...urls) => {
+    await page.session.call('Network.enable');
+    await page.session.call('Network.setBlockedURLs', { urls });
+  };
+  const reload = () => page.session.call('Page.reload');
+  return { read, reach, click, key, route, shot, block, reload };
 }
