@@ -24,7 +24,10 @@ Check how far a project can go with recipes today.
 2. Look for recipe files, runner manifests, action manifests, schemas, or artifact conventions.
 3. Check whether `@farmslot/recipe-runner`, an app-specific runner, or a custom script is installed.
 4. Identify proof surfaces: state/log artifacts, screenshots, traces, browser control, mobile bridge, or command output.
-5. Report the smallest useful next step.
+5. For Expo / React Native projects with `@farmslot/adapter-rn`, run `farmslot-adapter-rn doctor` (or `yarn recipe:doctor`). Two findings mean that recipe output can trigger Fast Refresh mid-proof:
+   - `metro_recipe_artifacts_unblocked`: wrap the exported Metro config with `withFarmslotMetroConfig` from `@farmslot/adapter-rn/metro/metro-config.cjs`.
+   - `watchman_recipe_artifacts_unignored`: add the printed `ignore_dirs` to the root `.watchmanconfig`, run `watchman watch-del <repository root>`, and restart Metro.
+6. Report the smallest useful next step.
 
 ## Output
 

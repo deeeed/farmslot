@@ -112,6 +112,49 @@ Pass typed values with `--param key=value`. A task recipe at `artifacts/recipe.j
 and app bridge actions. Command output is sanitized before recipe artifacts are
 written so public Expo config secrets do not leak into `trace.json`.
 
+### Keep recipe output out of Metro
+
+Recipe runs write to `.agent/recipe-runs/`, `.task/` and `temp/tasks/` while the
+app is running. Metro and Watchman must ignore those directories, or each write
+can trigger Fast Refresh in the middle of a proof. `expo start` loads
+`metro.config.js` directly, so wrap the config there:
+
+```js
+// metro.config.js
+const { withFarmslotMetroConfig } = require('@farmslot/adapter-rn/metro/metro-config.cjs');
+const { getDefaultConfig } = require('expo/metro-config');
+
+const config = getDefaultConfig(__dirname);
+
+module.exports = withFarmslotMetroConfig(config, { projectRoot: __dirname });
+```
+
+In an ES module config, use `import { withFarmslotMetroConfig } from '@farmslot/adapter-rn/metro/metro-config.cjs'`
+and `projectRoot: import.meta.dirname`.
+
+Add `.watchmanconfig` at the repository root, then run
+`watchman watch-del <repository root>` and restart Metro:
+
+```json
+{
+  "ignore_dirs": [".task", "temp", ".farmslot", ".agent", ".runs", ".omx", "test-artifacts"]
+}
+```
+
+The wrapper blocks those names directly below the app, the nearest git or
+workspace root (`monorepoRoot` overrides it), `watchFolders` and `roots`. It keeps
+an existing `resolver.blockList` and never matches packages in `node_modules`.
+Before wrapping, check that no source directory at those roots uses one of the names.
+
+Block more checkout-relative directories with `extraDirs`, or with the
+comma-separated `METRO_ADDITIONAL_ARTIFACT_DIRS` or `RECIPE_RN_METRO_IGNORE_DIRS`.
+Absolute paths, the root itself, `..` and `node_modules` are rejected. `FARMSLOT_RECIPE_ARTIFACTS_DIR`
+and `RECIPE_ARTIFACTS_DIR` are blocked when they are inside a watched root.
+
+The React Native CLI wrapper (`--config metro/metro-config.cjs`) applies the same
+rules. When the project has a `metro.config.{js,cjs,mjs}`, `yarn recipe:doctor`
+evaluates it and fails if either guard is missing.
+
 ### Metro bridge port
 
 Recipes that execute Metro-backed actions such as `app.status`, `app.hud`, or

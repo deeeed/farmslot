@@ -126,6 +126,10 @@ When adopting a legacy repository that has pre-existing lint, format, or typeche
 - [ ] Enforce slot-level isolation in `recipe_run` and `prepare` hooks:
   - Web apps: pass slot-scoped `{{port}}` and `{{cdp_port}}`.
   - Expo / React Native apps: pass slot-scoped `{{metro_port}}`, `{{simulator}}`, and `{{adb_serial}}` (isolated simulator/device and Metro port per slot).
+- [ ] Expo / React Native apps: keep recipe output out of Metro, or every artifact write can trigger Fast Refresh mid-proof. First confirm that no root-level source directory uses one of the ignored names, then:
+  - Wrap `metro.config.js`: `const { withFarmslotMetroConfig } = require('@farmslot/adapter-rn/metro/metro-config.cjs');` and `module.exports = withFarmslotMetroConfig(config, { projectRoot: __dirname });`.
+  - Add `.watchmanconfig` at the repository root with `{"ignore_dirs": [".task", "temp", ".farmslot", ".agent", ".runs", ".omx", "test-artifacts"]}`, keeping existing entries. Run `watchman watch-del <repository root>` and restart Metro.
+  - Run `farmslot-adapter-rn doctor` and clear `metro_recipe_artifacts_unblocked` and `watchman_recipe_artifacts_unignored`.
 - [ ] Add a starter smoke recipe that runs end-to-end without hidden state injection and emits Recipe Protocol v1 evidence (`artifacts/evidence-manifest.json`, `artifacts/recipe-coverage.md`).
 - [ ] Keep the built-in `worker_terminal.whenPresent` recipe rule (which already requires `artifacts/recipe-coverage.md`, `artifacts/evidence-manifest.json`, `requireRecipeQuality: true`, and `requireRecipeCoverage: true` whenever `artifacts/recipe.json` is present). If you define an explicit `worker_terminal.whenPresent` array to add project-specific rules, preserve `requireRecipeQuality: true` on the `artifacts/recipe.json` entry so recipe quality gating is not silently dropped:
 
