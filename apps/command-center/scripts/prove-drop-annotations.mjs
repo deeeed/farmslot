@@ -40,7 +40,8 @@ const STATE = `const host=all.find(e=>(e.tagName==='CLIPBOARD-PANEL'||e.tagName=
     pins:qa('.dn-layer .dn-pin').length,boxes:qa('.dn-layer .dn-box').length,
     notice:text(q('[data-testid=dn-notice]')),error:text(q('[data-testid=dn-error]')),
     target:q('[data-testid=dn-target]')?.selectedOptions[0]?.textContent.trim()??'',
-    send:text(q('[data-testid=dn-send]')),layerHeight:layer?Math.round(layer.getBoundingClientRect().height):0,
+    send:text(q('[data-testid=dn-send]')),sendDisabled:Boolean(q('[data-testid=dn-send]')?.disabled),
+    trayBelow:(()=>{const t=q('.dn-tray')?.getBoundingClientRect(),g=q('.dn-stage')?.getBoundingClientRect();return Boolean(t&&g&&t.top>=g.bottom-1);})(),layerHeight:layer?Math.round(layer.getBoundingClientRect().height):0,
     fullscreen:all.some(e=>e.tagName==='PREVIEW-FULLSCREEN-FRAME'&&e.hasAttribute('fullscreen')),
     offscreen:qa('.dn-tray button,.dn-tray select,.preview-bar .btn').filter(e=>shown(e)&&e.getBoundingClientRect().right>innerWidth+1).map(e=>text(e)),
     barWidth:bar?Math.round(bar.right):0,steps:history.length};`;
@@ -152,7 +153,8 @@ async function markdownNotes(ctx, name, ids, author) {
 
   // Edit, delete, undo.
   await drive.click("ids('dn-note-edit')[0]");
-  await drive.reach((s) => s.composer, 'edit composer');
+  const editing = await drive.reach((s) => s.composer, 'edit composer');
+  assert.equal(editing.sendDisabled, true, 'no send while a note is open');
   await keys.key('a', 'KeyA', 65, 0, ['selectAll']);
   await keys.type('Friday is too early; ship Monday');
   await keys.key('Enter', 'Enter', 13, 2);
@@ -267,6 +269,7 @@ async function overlayNotes(ctx, name, beside) {
     (s) => s.mode === 'off' && s.layerEvents === 'none',
     'annotate off',
   );
+  assert.deepEqual([off.trayBelow, off.pins, off.boxes], [true, 0, 0], 'off: tray below, no marks');
   link = await linkPoint();
   // The pointer rests on the link first: the frame's process hit-tests only after the layer let go.
   await keys.hover(link);
