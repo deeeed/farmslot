@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { statSync } from 'node:fs';
+import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 
@@ -122,6 +122,44 @@ test('gateway deploy restarts a process older than a build nobody restarted it o
   assert.deepEqual(restarts(f.launchd), RESTARTED);
 });
 
+test('gateway deploy keeps a process started within the second its build finished', async (t) => {
+  const f = await deployable(t, { startedAgo: MINUTE + 999 });
+  assert.equal(JSON.parse((await f.deploy()).stdout).restarted, null);
+  assert.deepEqual(restarts(f.launchd), []);
+});
+
+test('gateway deploy never restarts a service stopped or reinstalled while it built', async (t) => {
+  const other = fixtureCheckout(t);
+  other.build('gateway');
+  for (const reinstall of [false, true]) {
+    const f = await deployable(t);
+    f.changes.gateway = true;
+    // Between the decision to restart and the restart itself.
+    const status = f.service.status.bind(f.service);
+    t.mock.method(f.service, 'status', () => {
+      const seen = status();
+      const plist = readFileSync(f.service.plist, 'utf8');
+      if (reinstall) writeFileSync(f.service.plist, plist.replaceAll(f.checkout.root, other.root));
+      else f.launchd.host.launchctl(['bootout', 'gui/501/com.farmslot.gateway']);
+      f.launchd.calls.length = 0;
+      return seen;
+    });
+    const result = await f.deploy();
+    assert.equal(result.failed, true);
+    assert.match(result.stderr, /stopped or reinstalled during the deploy/);
+    assert.deepEqual(restarts(f.launchd), []);
+  }
+});
+
+test('gateway deploy keeps the running gateway when the build has no entry point', async (t) => {
+  const f = await deployable(t);
+  rmSync(path.join(f.checkout.root, 'services/gateway/dist/index.js'));
+  const result = await f.deploy('--restart');
+  assert.equal(result.failed, true);
+  assert.match(result.stderr, /missing from its build; run again with --force/);
+  assert.deepEqual(restarts(f.launchd), []);
+});
+
 test('gateway deploy --force rebuilds and restarts, --restart only restarts, --skip-ui leaves the UI', async (t) => {
   const f = await deployable(t);
   assert.equal(JSON.parse((await f.deploy('--force')).stdout).restarted, '--force');
@@ -156,6 +194,7 @@ test('gateway deploy leaves a stopped service stopped and builds where none is i
   stopped.changes.gateway = true;
   assert.equal(JSON.parse((await stopped.deploy()).stdout).restarted, null);
   assert.deepEqual(restarts(stopped.launchd), []);
+  assert.ok(JSON.parse((await stopped.deploy('--restart')).stdout).service.pid, 'asked to restart');
 
   const absent = await deployable(t, { install: false });
   assert.equal(JSON.parse((await absent.deploy()).stdout).service.installed, false);

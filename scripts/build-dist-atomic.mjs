@@ -304,7 +304,12 @@ export function switchDist(packageDir, buildName, exchange = exchangePaths) {
   }
   const old = path.join(packageDir, buildName.replace('.dist-build-', '.dist-old-'));
   fs.renameSync(dist, old);
-  fs.renameSync(build, dist);
+  try {
+    fs.renameSync(build, dist);
+  } catch (error) {
+    fs.renameSync(old, dist);
+    throw error;
+  }
   fs.rmSync(old, { recursive: true, force: true });
   return `moved into place (no exchange: ${why})`;
 }
@@ -496,13 +501,8 @@ async function buildOne(repoRoot, name, { dir, pkg }, hash, log) {
   pruneStale(dir);
   const buildName = `.dist-build-${Date.now()}-${process.pid}-${builds++}`;
   log(`[build-dist-atomic] building ${name} into ${buildName}...`);
-  const status = await run(
-    tscBinary(repoRoot),
-    ['--project', plan.tsconfig, '--outDir', buildName],
-    {
-      cwd: dir,
-    },
-  );
+  const args = ['--project', plan.tsconfig, '--outDir', buildName];
+  const status = await run(tscBinary(repoRoot), args, { cwd: dir });
   if (status !== 0) {
     fs.rmSync(path.join(dir, buildName), { recursive: true, force: true });
     throw new Error(`build-dist-atomic: ${name} build failed; its dist/ is unchanged`);

@@ -3,7 +3,7 @@
 // installed gateway service when its process does not run the built gateway. The gateway reads the
 // UI from disk on every request, so a UI-only change is live without a restart.
 import { spawnSync } from 'node:child_process';
-import { statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import type { Command } from 'commander';
@@ -13,6 +13,7 @@ import {
   type GatewayService,
   GatewayServiceError,
   type GatewayServiceStatus,
+  type InstalledGateway,
   sameRealPath,
 } from '../gateway-service.js';
 import { OutputContext } from '../output.js';
@@ -82,8 +83,31 @@ function restartReason(
   if (!status.loaded) return null;
   if (gateway === 'rebuilt') return 'gateway rebuilt';
   // Built earlier (by hand, or by a deploy that failed before its restart) but not yet running.
+  // The start is known to the second: one within the build's own second counts as after it.
   const started = status.pid === null ? null : startedAt(status.pid);
-  return started === null || started < built ? 'its process predates the current build' : null;
+  return started === null || started + 1000 <= built
+    ? 'its process predates the current build'
+    : null;
+}
+
+/**
+ * Restart onto this checkout's build, checked again under the service lock: during the build or
+ * the drain, someone may have stopped the service or installed it from another checkout.
+ */
+async function restartOnto(
+  service: GatewayService,
+  root: string,
+  wasLoaded: boolean,
+): Promise<GatewayServiceStatus> {
+  const runsRoot = (installed: InstalledGateway) => sameRealPath(installed.root, root);
+  const installed = service.definition();
+  // Asked to restart a stopped service: start it.
+  if (!wasLoaded && installed && runsRoot(installed)) return service.start();
+  const status = await service.restartIf(runsRoot);
+  if (status) return status;
+  throw new GatewayServiceError(
+    `${service.label} was stopped or reinstalled during the deploy and was left as it is; the build is done`,
+  );
 }
 
 async function deploy(
@@ -117,10 +141,16 @@ async function deploy(
   deps.build('build-dist-atomic.mjs', [...force, root, ...Object.values(SERVICE_PACKAGES)], root);
   if (!opts.skipUi) deps.build('build-ui-atomic.mjs', [...force, root], root);
 
+  if (!existsSync(gatewayEntry))
+    throw new Error(`${gatewayEntry} is missing from its build; run again with --force`);
   const gateway = gatewayOutcome();
   let status = service.status();
   const restarted = restartReason(status, gateway, builtAt(gatewayEntry), opts, deps.startedAt);
-  if (restarted) status = await drainThen(cmd, service, opts, output, () => service.restart());
+  if (restarted) {
+    const { loaded } = status;
+    const restart = () => restartOnto(service, root, loaded);
+    status = await drainThen(cmd, service, opts, output, restart);
+  }
   return {
     action: 'deployed',
     root,

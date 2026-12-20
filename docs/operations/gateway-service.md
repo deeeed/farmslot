@@ -47,7 +47,8 @@ receipts for the whole chain. `farmslot update` runs both builds.
 `build-ui-atomic` does the same for the Command Center UI: it skips a build whose receipt matches
 the UI workspace, the sources of the workspace packages it depends on and `yarn.lock`, and
 otherwise builds beside `dist/` and swaps it in, so pages load throughout. A failed build leaves
-the served UI as it was. `--force` rebuilds either one. A plain `vite build` empties `dist/` for the
+the served UI as it was. Shell variables such as `VITE_*` never reach this build; put them in
+`apps/command-center/ui/.env.local`. `--force` rebuilds either one. A plain `vite build` empties `dist/` for the
 whole build and records no receipt, so `doctor` judges it by modification times and the next
 deploy replaces it.
 

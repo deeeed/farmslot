@@ -11,7 +11,7 @@ const FAKE_VITE = `const fs=require('fs'),path=require('path');
 const out=process.argv[process.argv.indexOf('--outDir')+1];
 fs.mkdirSync(out);
 fs.writeFileSync(path.join(out,'partial'),'');
-fs.writeFileSync('../seen',JSON.stringify({live:fs.existsSync('dist/index.html')&&fs.readFileSync('dist/index.html','utf8'),base:process.env.FARMSLOT_CC_BASE??null}));
+fs.writeFileSync('../seen',JSON.stringify({live:fs.existsSync('dist/index.html')&&fs.readFileSync('dist/index.html','utf8'),env:['FARMSLOT_CC_BASE','VITE_FARMSLOT_GATEWAY_URL'].filter((name)=>name in process.env)}));
 if(fs.existsSync('../during.cjs'))require(path.resolve('../during.cjs'));
 if(fs.existsSync('../fails'))process.exit(1);
 fs.writeFileSync(path.join(out,'index.html'),fs.readFileSync('src/main.ts','utf8'));`;
@@ -99,18 +99,25 @@ test('build-ui-atomic leaves the UI as it was when a build fails or its inputs c
   assert.equal(uiBuildState(f.root), 'stale');
 });
 
-test('build-ui-atomic replaces a build without a receipt, and never builds for a hosted base', async (t) => {
+test('build-ui-atomic replaces a build without a receipt, and bakes nothing in from the calling shell', async (t) => {
   const f = fixture(t);
   // What a plain `vite build` leaves: newer than its sources, but for any base path.
   f.write('apps/command-center/ui/dist/index.html', 'hosted');
   assert.equal(uiBuildState(f.root), 'current');
-  const saved = process.env.FARMSLOT_CC_BASE;
-  process.env.FARMSLOT_CC_BASE = '/cc/';
-  t.after(() => {
-    if (saved === undefined) delete process.env.FARMSLOT_CC_BASE;
-    else process.env.FARMSLOT_CC_BASE = saved;
-  });
+  for (const [name, value] of [
+    ['FARMSLOT_CC_BASE', '/cc/'],
+    ['VITE_FARMSLOT_GATEWAY_URL', 'ws://elsewhere'],
+  ]) {
+    const saved = process.env[name];
+    process.env[name] = value;
+    t.after(() => {
+      if (saved === undefined) delete process.env[name];
+      else process.env[name] = saved;
+    });
+  }
   assert.equal(await f.build(), true);
   assert.equal(f.index(), 'one');
-  assert.equal(f.seen().base, null);
+  assert.deepEqual(f.seen().env, []);
+  f.write('apps/command-center/ui/.env', 'VITE_FARMSLOT_GATEWAY_URL=ws://kept');
+  assert.equal(uiBuildState(f.root), 'stale', 'a setting in .env is an input');
 });

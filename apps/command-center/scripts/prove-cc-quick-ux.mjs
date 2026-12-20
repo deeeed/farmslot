@@ -302,7 +302,12 @@ async function proveViews({ page, errors }, token, lead) {
     // (a) Each pill is one click and lists only sessions in that state.
     await page.navigate(`${ui}/#sessions`);
     // The pills are the classic view's; the choice of it lasts for the next viewport.
-    if (name === 'desktop') await click('sessions-workbench-classic-btn');
+    if (name === 'desktop') {
+      const classic = 'sessions-workbench-classic-btn';
+      await until(() => read(`return q('${classic}').length===1;`), 'workbench by default');
+      await dismissTips();
+      await click(classic);
+    }
     await until(() => read("return q('sessions-chip-idle').length===1;"), `${name} state pills`);
     await dismissTips();
     const listed = () =>

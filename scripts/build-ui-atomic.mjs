@@ -104,10 +104,14 @@ function viteBuild(ui, outDir) {
   const manifest = createRequire(path.join(ui, 'package.json')).resolve('vite/package.json');
   const { bin } = JSON.parse(fs.readFileSync(manifest, 'utf8'));
   const vite = path.join(path.dirname(manifest), typeof bin === 'string' ? bin : bin.vite);
-  // The gateway serves the UI from its root: a base set for a hosted build is not for this one.
-  const env = { ...process.env };
-  delete env.FARMSLOT_CC_BASE;
-  delete env.VITE_BASE;
+  // Nothing of the calling shell reaches the bundle, so the receipt covers all that does: a hosted
+  // build's base path, VITE_* values (set them in the UI's .env files, which are inputs) and a
+  // development NODE_ENV.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([name]) => !name.startsWith('VITE_') && !['FARMSLOT_CC_BASE', 'NODE_ENV'].includes(name),
+    ),
+  );
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [vite, 'build', '--outDir', outDir], {
       cwd: ui,
