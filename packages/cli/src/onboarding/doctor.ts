@@ -56,7 +56,7 @@ import {
 } from './pack-parity.js';
 import { readPool } from './pool-config.js';
 import { checkPrereqs, commandPath, detectRunners, runnerHint } from './prereqs.js';
-import { CLI_DEPENDENCY_BUILD_ARGS, PROD_RUNTIME_PACKAGES, UI_BUILD_ARGS } from './update.js';
+import { CLI_DEPENDENCY_BUILD_ARGS, PROD_RUNTIME_PACKAGES } from './update.js';
 import { readState, repoRoot, type Workspace, type WorkspaceState } from './workspace.js';
 
 export interface DoctorCheck {
@@ -501,7 +501,7 @@ export async function prodRuntimeSection(
       existsSync(join(uiDir, 'package.json')) && existsSync(join(uiDir, 'src')),
       () => uiBuildState(root),
       uiDistIndex(root),
-      `run: yarn --cwd ${root} ${UI_BUILD_ARGS.join(' ')}`,
+      `run: node ${join(root, 'scripts', 'build-ui-atomic.mjs')} ${root}`,
       skip.ui,
     ),
   ];

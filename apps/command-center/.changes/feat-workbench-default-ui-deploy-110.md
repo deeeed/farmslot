@@ -1,0 +1,1 @@
+- Sessions: the Workbench now opens by default for administrators; **Classic view** is remembered.

@@ -17,15 +17,18 @@ import {
   readNativeWorkspaceNavWidth,
   readPreferredEditor,
   readReviewNavWidth,
+  readSessionsWorkbenchEnabled,
   readUiDensityPreferences,
   resolveUiDensityPreferences,
   REVIEW_NAV_WIDTH_KEY,
+  SESSIONS_WORKBENCH_PREF_KEY,
   UI_DENSITY_PREF_KEY,
   writeChatWorkspaceSplitRatio,
   writeDispatchAdvancedOpen,
   writeNativeWorkspaceNavWidth,
   writePreferredEditor,
   writeReviewNavWidth,
+  writeSessionsWorkbenchEnabled,
   writeUiDensityPreset,
   writeUiToolbarControl,
 } from './ui-preferences-storage.js';
@@ -200,5 +203,20 @@ test('UI density preset and per-control toggles persist per principal scope', ()
       store.get(`${UI_DENSITY_PREF_KEY}:principal-a`),
       JSON.stringify({ preset: 'direct', overrides: {} }),
     );
+  });
+});
+
+test('Sessions Workbench is on until the classic view is chosen, and can be turned back on', () => {
+  withMemoryStorage((store) => {
+    assert.equal(readSessionsWorkbenchEnabled(), true);
+    assert.equal(store.has(SESSIONS_WORKBENCH_PREF_KEY), false, 'reading saves nothing');
+
+    assert.equal(writeSessionsWorkbenchEnabled(false), true);
+    assert.equal(store.get(SESSIONS_WORKBENCH_PREF_KEY), 'false');
+    assert.equal(readSessionsWorkbenchEnabled(), false);
+
+    assert.equal(writeSessionsWorkbenchEnabled(true), true);
+    assert.equal(store.get(SESSIONS_WORKBENCH_PREF_KEY), 'true');
+    assert.equal(readSessionsWorkbenchEnabled(), true);
   });
 });

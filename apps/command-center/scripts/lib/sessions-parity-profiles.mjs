@@ -1,5 +1,6 @@
-// The parts of prove-sessions-parity.mjs about who opens a workbench link: someone who never turned
-// the workbench on, and an operator the gateway refuses it to.
+// The parts of prove-sessions-parity.mjs about who gets the workbench: an administrator by default,
+// one who chose the classic view only from a workbench link, and an operator, whom the gateway
+// refuses it to, never.
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -28,15 +29,30 @@ export async function clearSearch({ page, drive }) {
 /** The terminals are up, not a workbench still loading. */
 const classic = (s) => s.classic && !s.workbench;
 
-/** A workbench link opens the workbench for someone who never turned it on, and only for that visit. */
+/**
+ * The workbench is on by default. Choosing the classic view lasts; a workbench link then opens the
+ * workbench for that visit only.
+ */
 export async function freshProfile(ctx, matrix, everyWay) {
   const { drive, page, runs } = ctx;
   const { click, reach } = drive;
   const found = (s) => s.workbench && s.rows.map((row) => row.key).join() === `run:${runs.linked}`;
   const link = '#sessions?kind=run&sessionQuery=PARITY-LINKED';
+  const saved = () => page.evaluate("localStorage.getItem('farmslot:sessions-workbench')");
+  assert.equal(await saved(), null, 'a fresh profile saved no choice');
+  await open({ page }, '#sessions');
+  await reach((s) => s.workbench, 'workbench by default');
+  await reload({ page });
+  await reach((s) => s.workbench, 'workbench by default: reload');
+
+  await click("id('sessions-workbench-classic-btn')");
+  await reach(classic, 'classic view chosen');
+  await reload({ page });
+  await reach(classic, 'classic view chosen: reload');
   await everyWay(ctx, matrix, 'workbench-link-fresh', link, `${link}&facet=runs`, found);
   await open({ page }, '#sessions');
-  await reach(classic, 'the setting is still off');
+  await reach(classic, 'a workbench link leaves the choice');
+  assert.equal(await saved(), 'false');
   await open({ page }, link);
   await reach(found, 'workbench link');
   await click("id('sessions-workbench-classic-btn')");
@@ -81,9 +97,11 @@ export async function freshProfile(ctx, matrix, everyWay) {
   await reach((s) => !s.benchSearch && s.rows.length > 1, 'typed text stays undone');
 
   await open({ page }, '#sessions');
-  await reach(classic, 'the setting is still off at the end');
+  await reach(classic, 'still classic at the end');
   await click("id('sessions-workbench-enable-btn')");
   await reach((s) => s.workbench, 'workbench turned on');
+  await reload({ page });
+  await reach((s) => s.workbench, 'workbench turned on: reload');
 }
 
 /** `workbench.*` is admin-only: an operator's workbench link still leads to the runs. */
@@ -101,6 +119,8 @@ export async function operatorLinks({ client, signIn }) {
   await open({ page }, '#sessions?facet=runs');
   const terminals = (s) => classic(s) && !s.turnOn;
   await drive.reach(terminals, 'an operator keeps the terminals');
+  await open({ page }, '#sessions');
+  await drive.reach(terminals, 'an operator keeps the terminals: the default');
   // The setting an administrator left in this browser does not open it either.
   await page.evaluate("localStorage.setItem('farmslot:sessions-workbench','true')");
   await open({ page }, '#sessions');

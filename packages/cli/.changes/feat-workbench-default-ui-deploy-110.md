@@ -1,0 +1,3 @@
+- Add `farmslot gateway deploy [--instance prod|dev] [--drain] [--force] [--restart] [--skip-ui]`: it rebuilds the checkout's stale gateway, node and Command Center UI without downtime, then restarts the installed gateway service only when it needs the new code. A UI-only change goes live without a restart.
+- `farmslot gateway restart` stays fast and now warns when the gateway or Command Center UI build is stale or missing.
+- `farmslot update` rebuilds the Command Center UI beside the served one and swaps it in, so pages keep loading during the build, and skips it when nothing changed.

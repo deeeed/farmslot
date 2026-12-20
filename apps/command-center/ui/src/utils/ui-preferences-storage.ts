@@ -62,8 +62,9 @@ export function writeDispatchAdvancedOpen(open: boolean, scopeKey?: string): boo
   );
 }
 
+/** On unless the operator chose the classic view, which saves an explicit `false`. */
 export function readSessionsWorkbenchEnabled(): boolean {
-  return safeLsGet(SESSIONS_WORKBENCH_PREF_KEY) === 'true';
+  return safeLsGet(SESSIONS_WORKBENCH_PREF_KEY) !== 'false';
 }
 
 export function writeSessionsWorkbenchEnabled(enabled: boolean): boolean {

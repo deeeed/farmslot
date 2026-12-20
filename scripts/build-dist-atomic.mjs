@@ -116,7 +116,7 @@ function upstream(entry, byName) {
 export { BUILD_HASH_FILE };
 
 /** A package's own build inputs: src/, package.json, its tsconfig*.json and the configs they extend. */
-function inputFiles(dir) {
+export function inputFiles(dir) {
   const files = [];
   const walk = (relative) => {
     const entries = fs.readdirSync(path.join(dir, relative), { withFileTypes: true });
@@ -312,7 +312,7 @@ export function switchDist(packageDir, buildName, exchange = exchangePaths) {
 // Another run may be compiling the same package right now, so only builds a crash left behind
 // an hour ago are removed.
 const STALE_MS = 60 * 60 * 1000;
-function pruneStale(packageDir) {
+export function pruneStale(packageDir) {
   for (const entry of fs.readdirSync(packageDir)) {
     if (!entry.startsWith('.dist-') || entry === PUBLISH_LOCK) continue;
     const file = path.join(packageDir, entry);
@@ -425,7 +425,7 @@ function tryReclaimStaleLock(dir, lock) {
  * window. Locks owned by dead PIDs are reclaimed immediately; live holders are never evicted by
  * age, and release verifies token ownership before removing the lock.
  */
-async function withPublishLock(dir, name, publish) {
+export async function withPublishLock(dir, name, publish) {
   const lock = path.join(dir, PUBLISH_LOCK);
   const token = `${process.pid}-${Date.now()}-${lockSeq++}`;
   const staged = path.join(dir, `.dist-lock-stage-${token}`);

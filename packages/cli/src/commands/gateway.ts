@@ -13,6 +13,7 @@ import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 import { bold, cyan, dim, green, red } from '../colors.js';
 import { resolveContext } from '../context.js';
 import { isMachineMode } from '../envelope.js';
+import { processStartedAt } from '../gateway-host-probes.js';
 import { DEFAULT_GATEWAY_PORT } from '../gateway-profiles.js';
 import {
   type GatewayInstance,
@@ -27,6 +28,11 @@ import { repoRoot } from '../onboarding/workspace.js';
 import { isStdoutClosed, onStdoutClosed, OutputContext } from '../output.js';
 import { withProgress } from '../progress.js';
 
+import {
+  registerGatewayDeployCommand,
+  restartInstalled,
+  runBuildScript,
+} from './gateway-deploy-command.js';
 import {
   type DrainServiceOptions,
   drainThen,
@@ -180,11 +186,15 @@ export function registerGatewayCommand(program: Command): void {
 
   registerProfileSubcommands(gateway);
   registerServiceSubcommands(gateway);
-  registerGatewayDrainCommand(
-    gateway,
-    (instance) =>
-      new GatewayService(systemServiceHost(), parseInstance(instance), resolve(farmslotHome())),
-  );
+  const serviceFor = (instance: string | undefined) =>
+    new GatewayService(systemServiceHost(), parseInstance(instance), resolve(farmslotHome()));
+  registerGatewayDrainCommand(gateway, serviceFor);
+  registerGatewayDeployCommand(gateway, {
+    serviceFor,
+    root: repoRoot,
+    build: runBuildScript,
+    startedAt: processStartedAt,
+  });
 }
 
 interface ServiceOptions extends DrainServiceOptions {
@@ -341,7 +351,7 @@ export function registerServiceSubcommands(
   ).action(action('stopped', (service) => service.stop()));
   withDrainOptions(
     withInstance(gateway.command('restart').description('Restart the gateway service')),
-  ).action(action('restarted', (service) => service.restart()));
+  ).action(action('restarted', restartInstalled));
   withInstance(
     gateway.command('uninstall').description('Stop the gateway service and remove its plist'),
   ).action(action('uninstalled', (service) => service.uninstall()));
