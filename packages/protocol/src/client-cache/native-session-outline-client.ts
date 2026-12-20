@@ -11,9 +11,12 @@ import type { NativeTimelineEntry } from './native-history.js';
 import {
   type NativeBookmark,
   type NativeBookmarkKind,
+  nativeCuratedBookmarks,
+  type NativeRailStop,
   nativeSessionBookmarks,
 } from './native-session-bookmarks.js';
 import { type NativeChapter, nativeSessionChapters } from './native-session-chapters.js';
+import type { SessionOutlineTab } from './native-session-outline-fields.js';
 import { type NativeTerm, NativeTermIndex } from './native-session-terms.js';
 
 export interface NativeOutlineHost {
@@ -51,6 +54,8 @@ function isUnsupported(error: unknown): boolean {
  */
 export class NativeSessionOutlineModel {
   bookmarks: readonly NativeBookmark[] = [];
+  /** The few bookmarks to show first. */
+  curatedBookmarks: readonly NativeBookmark[] = [];
   terms: readonly NativeTerm[] = [];
   chapters: readonly NativeChapter[] = [];
   /** The gateway's answer; absent until read, offline, or on a gateway without this feature. */
@@ -58,6 +63,8 @@ export class NativeSessionOutlineModel {
   titlesError = '';
   titlesUnsupported = false;
 
+  /** The marks of the last filtered list: a pointer on the rail asks for them on every move. */
+  private filteredStops?: { key: string; stops: readonly NativeRailStop[] };
   private entries?: readonly NativeTimelineEntry[];
   private index = new NativeTermIndex();
   private stopIndexing?: () => void;
@@ -81,6 +88,8 @@ export class NativeSessionOutlineModel {
     this.entries = undefined;
     this.index = new NativeTermIndex();
     this.bookmarks = [];
+    this.curatedBookmarks = [];
+    this.filteredStops = undefined;
     this.terms = [];
     this.chapters = [];
     this.titles = undefined;
@@ -107,6 +116,28 @@ export class NativeSessionOutlineModel {
     if (!hiddenKinds.length) return this.bookmarks;
     const hidden = new Set(hiddenKinds);
     return this.bookmarks.filter((bookmark) => !hidden.has(bookmark.kind));
+  }
+
+  /** What the rail marks beside a tab: chapter starts, or the landmarks of the listed bookmarks. */
+  railStops(tab: SessionOutlineTab, hiddenKinds: readonly string[]): readonly NativeRailStop[] {
+    if (tab === 'chapters')
+      return this.chapters.map(({ startSequence, title }) => ({
+        sequence: startSequence,
+        label: title,
+      }));
+    if (tab !== 'all' || !hiddenKinds.length) return this.curatedBookmarks;
+    const key = hiddenKinds.join(',');
+    if (this.filteredStops?.key !== key)
+      this.filteredStops = {
+        key,
+        stops: nativeCuratedBookmarks(this.visibleBookmarks(hiddenKinds)),
+      };
+    return this.filteredStops.stops;
+  }
+
+  /** Whether the full list offers more than the landmarks: other bookmarks, or kinds to filter. */
+  hasAllBookmarksView(): boolean {
+    return this.curatedBookmarks.length < this.bookmarks.length || this.bookmarkCounts().size > 1;
   }
 
   bookmarkCounts(): ReadonlyMap<NativeBookmarkKind, number> {
@@ -170,6 +201,8 @@ export class NativeSessionOutlineModel {
   private mark(): void {
     if (!this.entries) return;
     this.bookmarks = nativeSessionBookmarks(this.entries);
+    this.curatedBookmarks = nativeCuratedBookmarks(this.bookmarks);
+    this.filteredStops = undefined;
     this.chapters = nativeSessionChapters(this.entries, this.titles?.outline);
   }
 
