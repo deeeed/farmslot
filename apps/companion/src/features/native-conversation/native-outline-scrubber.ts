@@ -47,7 +47,7 @@ export interface Scrub {
 
 /**
  * The event a finger points at; a bookmark close to it wins, except past the ends of the track,
- * which mean the first and last event. A second finger changes nothing.
+ * which mean the first and last event.
  */
 export function scrubTo(
   touch: { id: string; y: number },
@@ -56,7 +56,6 @@ export function scrubTo(
   window: NativeHistoryWindowSummary,
   previous?: Scrub,
 ): Scrub {
-  if (previous && previous.touchId !== touch.id) return previous;
   const top = touch.y - SCRUB_INSET;
   // `scopeStart` is the place before the first event.
   const first = Math.min(rail.totalEvents, rail.scopeStart + 1);
@@ -73,6 +72,14 @@ export function scrubTo(
     moved: previous?.moved === true || Math.abs(touch.y - originY) > TAP_SLOP,
     sequence,
   };
+}
+
+/** The finger that started the scrub, if it moved or lifted. An event can name another one first. */
+export function scrubTouch<T extends { identifier: string | number }>(
+  scrub: Scrub,
+  changed: readonly T[],
+): T | undefined {
+  return changed.find(({ identifier }) => String(identifier) === scrub.touchId);
 }
 
 /** Letting go of a drag jumps. A tap holds its preview, so a stray touch does not leave the page. */
@@ -101,14 +108,28 @@ export function eventPosition(
   return `Event ${at.toLocaleString('en-US')} of ${total.toLocaleString('en-US')}`;
 }
 
-/** The entry a jump lands on: the event's own, or the one before it (see `transcriptRowFor`). */
-function landingEntry(entries: readonly NativeTimelineEntry[], sequence: number) {
-  let nearest: NativeTimelineEntry | undefined;
-  for (const entry of entries) {
-    if (nearest && entry.key > sequence) break;
-    nearest = entry;
-  }
-  return nearest;
+export type Landing = (sequence: number) => NativeTimelineEntry | undefined;
+
+/**
+ * Finds the entry a jump lands on, the same one `transcriptRowFor` does: the entry before the
+ * first later one. Keys are not always in order, so the search runs on the highest key so far.
+ */
+export function createLanding(entries: readonly NativeTimelineEntry[]): Landing {
+  let highest = Number.NEGATIVE_INFINITY;
+  // The first entry is where a jump before it lands, so its own key never counts.
+  const reach = entries.map(({ key }, index) =>
+    index ? (highest = Math.max(highest, key)) : highest,
+  );
+  return (sequence) => {
+    let low = 0;
+    let high = reach.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (reach[middle]! > sequence) high = middle;
+      else low = middle + 1;
+    }
+    return entries[low - 1];
+  };
 }
 
 export interface ScrubPreview {
@@ -125,13 +146,13 @@ export function scrubPreview(
   sequence: number,
   window: NativeHistoryWindowSummary,
   bookmarks: readonly NativeBookmark[],
-  entries: readonly NativeTimelineEntry[],
+  landing: Landing,
 ): ScrubPreview {
   const position = eventPosition(sequence, window);
   const missing = nativeHistoryMissing(window, sequence);
   if (missing === 'earlier')
     return { position, kind: 'Not loaded yet', label: 'Jumping here loads the earlier messages.' };
-  const entry = landingEntry(entries, sequence);
+  const entry = landing(sequence);
   const at = entry?.event.at;
   if (missing === 'gap')
     return { position, kind: 'Not loaded', label: 'Goes to the nearest message before it.', at };

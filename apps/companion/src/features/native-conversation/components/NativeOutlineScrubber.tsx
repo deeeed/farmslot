@@ -1,5 +1,11 @@
 import { memo, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { type GestureResponderEvent, Pressable, Text, View } from 'react-native';
+import {
+  type GestureResponderEvent,
+  type NativeTouchEvent,
+  Pressable,
+  Text,
+  View,
+} from 'react-native';
 
 import {
   type NativeBookmark,
@@ -11,6 +17,7 @@ import {
 
 import { triggerSelectionHaptic } from '../../../lib/haptics';
 import {
+  createLanding,
   eventPosition,
   eventTime,
   matchOffsets,
@@ -21,6 +28,7 @@ import {
   scrubPreview,
   scrubReleased,
   scrubTo,
+  scrubTouch,
   unloadedBands,
 } from '../native-outline-scrubber';
 import { outlineStyles as styles } from '../styles/native-outline.styles';
@@ -88,7 +96,9 @@ function PreviewCard({
 }) {
   const { outline, window, onJump } = props;
   const [height, setHeight] = useState(0);
-  const { position, kind, label, at } = scrubPreview(sequence, window, bookmarks, outline.entries);
+  const { entries } = outline;
+  const landing = useMemo(() => createLanding(entries), [entries]);
+  const { position, kind, label, at } = scrubPreview(sequence, window, bookmarks, landing);
   const time = eventTime(at);
   return (
     <View
@@ -155,9 +165,7 @@ export function NativeOutlineScrubber(props: NativeOutlineScrubberProps) {
   );
   const here = target?.sequence ?? current ?? totalEvents;
 
-  const follow = (event: GestureResponderEvent) => {
-    const before = scrub.current;
-    const { identifier, locationY } = event.nativeEvent;
+  const follow = ({ identifier, locationY }: NativeTouchEvent, before?: Scrub) => {
     const touch = { id: String(identifier), y: locationY };
     const next = scrubTo(touch, rail, bookmarks, window, before);
     scrub.current = next;
@@ -172,6 +180,18 @@ export function NativeOutlineScrubber(props: NativeOutlineScrubberProps) {
       triggerSelectionHaptic();
       onJump(last.sequence);
     } else setTarget({ sequence: last.sequence, pinned: true });
+  };
+  const move = ({ nativeEvent }: GestureResponderEvent) => {
+    const held = scrub.current;
+    const touch = held && scrubTouch(held, nativeEvent.changedTouches);
+    if (touch) follow(touch, held);
+  };
+  // The release waits for every finger; the one that started the scrub decides. A cancelled touch
+  // also ends here, with no finger left, and is for `cancel`.
+  const end = ({ nativeEvent }: GestureResponderEvent) => {
+    const held = scrub.current;
+    if (held && nativeEvent.touches.length && scrubTouch(held, nativeEvent.changedTouches))
+      release();
   };
   const cancel = () => {
     scrub.current = undefined;
@@ -200,11 +220,9 @@ export function NativeOutlineScrubber(props: NativeOutlineScrubberProps) {
         onStartShouldSetResponder={() => true}
         onMoveShouldSetResponder={() => true}
         onResponderTerminationRequest={() => false}
-        onResponderGrant={(event) => {
-          scrub.current = undefined;
-          follow(event);
-        }}
-        onResponderMove={follow}
+        onResponderGrant={(event) => follow(event.nativeEvent)}
+        onResponderMove={move}
+        onResponderEnd={end}
         onResponderRelease={release}
         onResponderTerminate={cancel}
       >

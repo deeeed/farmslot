@@ -11,6 +11,7 @@ import {
 import { projectNativeTimeline } from '../../lib/native-streaming-ui';
 
 import {
+  createLanding,
   eventPosition,
   eventTime,
   matchOffsets,
@@ -21,6 +22,7 @@ import {
   scrubPreview,
   scrubReleased,
   scrubTo,
+  scrubTouch,
   unloadedBands,
 } from './native-outline-scrubber';
 import { transcriptRowFor } from './use-transcript-jump';
@@ -43,6 +45,7 @@ const entries = projectNativeTimeline([
   event(400, { type: 'text.delta', commandId: 'b', text: 'All green.' }),
 ]);
 const bookmarks = nativeSessionBookmarks(entries);
+const landing = createLanding(entries);
 /** A session scoped to events 101 to 600 of its journal, drawn two events to the pixel. */
 const loaded: NativeHistoryWindowSummary = {
   scopeStart: 100,
@@ -79,11 +82,12 @@ test('the ends of the track are the ends of the session, whatever bookmark is ne
   assert.deepEqual([at(0), at(1), at(249), at(250)], [101, 110, 590, 600]);
 });
 
-test('a second finger on the track does not move the target', () => {
+test('only the finger that started the scrub counts, wherever the event lists it', () => {
   const held = touch(60);
-  const other = { id: '2', y: SCRUB_INSET + 240 };
-  assert.equal(scrubTo(other, rail, bookmarks, loaded, held), held);
-  assert.equal(touch(140, loaded, held).sequence, 380);
+  const first = { identifier: 1, locationY: 140 };
+  const second = { identifier: 2, locationY: 240 };
+  assert.equal(scrubTouch(held, [second, first]), first);
+  assert.equal(scrubTouch(held, [second]), undefined);
 });
 
 test('letting go of a drag jumps; a tap, or a finger that trembled, only previews', () => {
@@ -99,17 +103,32 @@ test('letting go of a drag jumps; a tap, or a finger that trembled, only preview
 test('the preview shows the entry the jump lands on', () => {
   const rows = nativeTimelineRows(entries);
   for (const sequence of [101, 155, 220, 300, 350, 600]) {
-    const { at } = scrubPreview(sequence, loaded, bookmarks, entries);
+    const { at } = scrubPreview(sequence, loaded, bookmarks, landing);
     assert.equal(at, transcriptRowFor(rows, sequence)?.entry.event.at, `event ${sequence}`);
   }
-  assert.deepEqual(scrubPreview(300, loaded, bookmarks, entries), {
+  assert.deepEqual(scrubPreview(300, loaded, bookmarks, landing), {
     position: 'Event 200 of 500',
     kind: 'Prompt',
     label: 'Now the tests',
     at: '2026-12-01T00:05:00.000Z',
   });
-  const answer = scrubPreview(450, loaded, bookmarks, entries);
+  const answer = scrubPreview(450, loaded, bookmarks, landing);
   assert.deepEqual([answer.kind, answer.label], ['Answer', 'All green.']);
+});
+
+test('a landing matches the jump when the keys are out of order', () => {
+  const keyed = (keys: number[]) => keys.map((key) => ({ ...entries[0]!, key }));
+  for (const keys of [[], [5], [5, 3, 9], [9, 2, 4], [1, 7, 4, 4, 8, 6, 12]]) {
+    const mixed = keyed(keys);
+    const find = createLanding(mixed);
+    const rows = mixed.map((entry) => ({ kind: 'entry' as const, key: entry.key, entry }));
+    for (let sequence = 0; sequence <= 13; sequence++)
+      assert.equal(
+        find(sequence),
+        transcriptRowFor(rows, sequence)?.entry,
+        `${keys} @ ${sequence}`,
+      );
+  }
 });
 
 test('history that is not loaded says so, and only a gap names the message it falls back to', () => {
@@ -119,9 +138,9 @@ test('history that is not loaded says so, and only a gap names the message it fa
     earliestLoadedSequence: 150,
     gap: { after: 160, through: 290 },
   };
-  const earlier = scrubPreview(120, window, bookmarks, entries);
+  const earlier = scrubPreview(120, window, bookmarks, landing);
   assert.deepEqual([earlier.kind, earlier.at], ['Not loaded yet', undefined]);
-  const gap = scrubPreview(200, window, bookmarks, entries);
+  const gap = scrubPreview(200, window, bookmarks, landing);
   assert.deepEqual([gap.kind, gap.at], ['Not loaded', '2026-12-01T00:02:40.000Z']);
   assert.deepEqual(unloadedBands(window, rail), [
     { key: 'earlier', top: 0, height: 25 },
