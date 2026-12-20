@@ -19,6 +19,7 @@ import { DropMarkdownLoader } from '../../clipboard/clipboard-markdown-loader.js
 import {
   DROP_FRAME_SANDBOX,
   dropPreviewNotice,
+  dropTitle,
   isBlockedDropFrameViolation,
   isFormattedMarkdownDrop,
   isImageArtifact,
@@ -26,6 +27,18 @@ import {
 } from '../../clipboard/clipboard-panel-model.js';
 import { clipboardPanelStyles } from '../../clipboard/clipboard-panel-styles.js';
 import { selectedDrop } from '../../clipboard/clipboard-panel-url-state.js';
+import {
+  DropAnnotationsController,
+  dropAnnotationSubject,
+} from '../../clipboard/drop-annotations-controller.js';
+import type { DropNoteTarget } from '../../clipboard/drop-annotations-model.js';
+import {
+  renderAnnotatedBody,
+  renderAnnotateToggle,
+  renderMarkdownAnnotations,
+  renderOverlayStage,
+} from '../../clipboard/drop-annotations-renderers.js';
+import { dropAnnotationsStyles } from '../../clipboard/drop-annotations-styles.js';
 import { loadDropArtifactGrant } from '../../shared/gateway-media-src.js';
 import {
   markdownDocumentStyles,
@@ -45,8 +58,7 @@ const COPIED_MS = 1500;
 const dropsQuery = resourceQuery<DropListResult>(Methods.DROP_LIST, {});
 
 export function dropPreviewTitle(drop: DropItem | undefined, key: string): string {
-  if (!drop) return key;
-  return drop.label ?? drop.artifact?.fileName ?? (drop.kind === 'link' ? 'Link' : 'Drop');
+  return drop ? dropTitle(drop) : key;
 }
 
 /** What Copy copies and where Open goes: the viewer for a file, the address for a link. */
@@ -78,6 +90,7 @@ export class WorkspaceDropPreview extends LitElement {
     clipboardPanelStyles,
     markdownDocumentStyles,
     workspaceExpandToggleStyles,
+    dropAnnotationsStyles,
     css`
       :host {
         min-width: 0;
@@ -101,6 +114,8 @@ export class WorkspaceDropPreview extends LitElement {
   /** Set beside Chat, where the panel can take the full session width. */
   @property({ type: Boolean }) expandable = false;
   @property({ type: Boolean }) expanded = false;
+  /** The chat beside the preview, where review notes go by default. */
+  @property({ attribute: false }) sessionTarget?: DropNoteTarget;
   @state() private grant?: DropArtifactGrant;
   @state() private grantError = '';
   @state() private frameBlocked = false;
@@ -111,6 +126,7 @@ export class WorkspaceDropPreview extends LitElement {
   private readonly markdown = new DropMarkdownLoader(readVerifiedArtifactPreview, () =>
     this.requestUpdate(),
   );
+  private readonly notes = new DropAnnotationsController(this);
   private artifactKey = '';
   private grantAbort?: AbortController;
   private copiedTimer?: ReturnType<typeof setTimeout>;
@@ -145,7 +161,17 @@ export class WorkspaceDropPreview extends LitElement {
   }
 
   protected override willUpdate(): void {
-    this.showArtifact(this.drop);
+    const drop = this.drop;
+    this.showArtifact(drop);
+    this.notes.defaultTarget = this.sessionTarget;
+    this.notes.setSubject(
+      dropAnnotationSubject(
+        drop,
+        dropPreviewTitle(drop, this.dropKey),
+        drop && dropPreviewTargets(drop, gatewayHttpOrigin(), this.grant).copyText,
+        this.frameBlocked,
+      ),
+    );
   }
 
   /** Reads a drop file once per content version; a republished drop loads again. */
@@ -198,12 +224,15 @@ export class WorkspaceDropPreview extends LitElement {
       </div>`;
     }
     if (state.status !== 'ready') return html`<div class="empty">Loading markdown…</div>`;
-    return renderMarkdownDocument({
-      markdown: state.text,
-      view: this.markdownView,
-      onViewChange: (view) => (this.markdownView = view),
-      testIdPrefix: 'workspace-drop',
-    });
+    return renderMarkdownAnnotations(
+      this.notes,
+      renderMarkdownDocument({
+        markdown: state.text,
+        view: this.markdownView,
+        onViewChange: (view) => (this.markdownView = view),
+        testIdPrefix: 'workspace-drop',
+      }),
+    );
   }
 
   private renderBody(drop: DropItem, title: string) {
@@ -212,7 +241,13 @@ export class WorkspaceDropPreview extends LitElement {
     if (this.grantError) return html`<div class="error" role="alert">${this.grantError}</div>`;
     if (!this.grant) return html`<div class="empty">Loading sandboxed artifact…</div>`;
     if (isImageArtifact(drop))
-      return html`<div class="img-preview"><img src=${this.grant.contentUrl} alt=${title} /></div>`;
+      return html`<div class="img-preview">
+        ${renderOverlayStage(
+          this.notes,
+          html`<img src=${this.grant.contentUrl} alt=${title} />`,
+          'image',
+        )}
+      </div>`;
     if (isFormattedMarkdownDrop(drop, MAX_PREVIEW_BYTES)) return this.renderMarkdown();
     if (this.frameBlocked) {
       return html`<div class="frame-blocked">
@@ -220,13 +255,17 @@ export class WorkspaceDropPreview extends LitElement {
         instead.
       </div>`;
     }
-    return html`<iframe
-      class="frame"
-      data-testid="workspace-drop-frame"
-      sandbox=${DROP_FRAME_SANDBOX}
-      src=${this.grant.contentUrl}
-      title=${title}
-    ></iframe>`;
+    return renderOverlayStage(
+      this.notes,
+      html`<iframe
+        class="frame"
+        data-testid="workspace-drop-frame"
+        sandbox=${DROP_FRAME_SANDBOX}
+        src=${this.grant.contentUrl}
+        title=${title}
+      ></iframe>`,
+      'frame',
+    );
   }
 
   private renderActions(drop: DropItem | undefined) {
@@ -238,6 +277,7 @@ export class WorkspaceDropPreview extends LitElement {
         href=${dropViewHash(drop?.id ?? this.dropKey)}
         >Open full page</a
       >
+      ${renderAnnotateToggle(this.notes)}
       ${targets
         ? html`<button
             class="btn"
@@ -288,7 +328,7 @@ export class WorkspaceDropPreview extends LitElement {
       </div>
       <preview-fullscreen-frame label=${title}
         >${drop
-          ? this.renderBody(drop, title)
+          ? renderAnnotatedBody(this.notes, this.renderBody(drop, title))
           : html`<div class=${query.error ? 'error' : 'empty'} role="status">
               ${notice}
             </div>`}</preview-fullscreen-frame
