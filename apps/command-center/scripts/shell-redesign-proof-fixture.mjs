@@ -183,22 +183,42 @@ export async function seed(client) {
   return `#native?sessionId=${chat.session.id}&executionNodeId=local`;
 }
 
+const primaryNotes = ['MEMORY.md', 'SOUL.md', 'HANDOVER.md'].map((name) =>
+  path.join(home, 'copilot-runtime', name),
+);
+
+/** Gives the primary Co-Pilot the notes it reads at start: memory, soul and handover. */
+export function writePrimaryNotes() {
+  for (const file of primaryNotes) writeFileSync(file, `Primary ${path.basename(file)}.\n`);
+}
+
+export const readPrimaryNotes = () => primaryNotes.map((file) => readFileSync(file, 'utf8'));
+
+let vite;
+let client;
 /** Gateway, UI and seeded sessions; `client` is the operator's own connection. */
 export async function startStack() {
   sandboxGatewayIdentity(home, url, hostname());
   const { createServer } = await import('vite');
   process.env.FARMSLOT_DEV_UI_HMR = '0';
   process.env.GATEWAY_PORT = String(port);
-  const [vite] = await Promise.all([
+  const handlers = process.listeners('SIGTERM');
+  await Promise.all([
     createServer({
       configFile: path.join(source, 'apps/command-center/ui/vite.config.ts'),
       cacheDir: path.join(temporary, 'vite-cache'),
       logLevel: 'error',
       define: { 'import.meta.env.VITE_FARMSLOT_DEV_GATEWAY_PORT': JSON.stringify('') },
       server: { host: '127.0.0.1', port: uiPort, strictPort: true, hmr: false },
-    }).then((server) => server.listen()),
+    }).then((server) => {
+      vite = server;
+      return server.listen();
+    }),
     startGateway(),
   ]);
+  // Vite exits the process on SIGTERM, which would skip the proof's cleanup.
+  for (const listener of process.listeners('SIGTERM'))
+    if (!handlers.includes(listener)) process.removeListener('SIGTERM', listener);
   // A closing page can reset its proxied gateway socket; unhandled, that would skip the cleanup.
   vite.httpServer.on('connection', (socket) =>
     socket.on('error', (error) => {
@@ -207,17 +227,18 @@ export async function startStack() {
   );
   const token = JSON.parse(readFileSync(path.join(home, 'gateways.json'), 'utf8')).gateways.proof
     .secret;
-  const client = await new GatewayClient({ url, credential: { token }, timeout: 60_000 }).connect();
-  return { vite, client, token };
+  client = await new GatewayClient({ url, credential: { token }, timeout: 60_000 }).connect();
+  return { client, token };
 }
 
 export async function stopStack() {
   try {
-    await stopGateway();
+    client?.close?.();
+    await Promise.all([vite?.close(), stopGateway()]);
   } finally {
     // The fixture runner runs from its own directory, outside the state root the stack stop scans.
     spawnSync('pkill', ['-f', fixture.cwd]);
     await stopNativeStack(fixture);
-    if (!process.env.SHELL_PROOF_OUTPUT) rmSync(temporary, { recursive: true, force: true });
+    rmSync(temporary, { recursive: true, force: true });
   }
 }

@@ -15,11 +15,13 @@ import { pointerGestureEvents } from './cdp-pointer.mjs';
 import {
   cdpPort,
   output,
+  readPrimaryNotes,
   seed,
   startStack,
   stopStack,
   ui,
   until,
+  writePrimaryNotes,
 } from './shell-redesign-proof-fixture.mjs';
 
 const started = Date.now();
@@ -45,10 +47,15 @@ const PAGE_HELPERS = `
     return t&&(e.contains(t)||t.contains(e))?'':'under '+t?.tagName+' '+(t?.className??'');};`;
 const inPage = (body) => `(()=>{${PAGE_HELPERS}${body}})()`;
 
+let closeBrowser;
 async function openBrowser() {
   const version = await (await fetch(`http://127.0.0.1:${cdpPort}/json/version`)).json();
   const browser = await CdpSession.connect(version.webSocketDebuggerUrl);
   const { browserContextId } = await browser.call('Target.createBrowserContext');
+  closeBrowser = async () => {
+    await browser.call('Target.disposeBrowserContext', { browserContextId });
+    browser.close();
+  };
   const { targetId } = await browser.call('Target.createTarget', {
     url: `${ui}/#fleet`,
     browserContextId,
@@ -65,12 +72,7 @@ async function openBrowser() {
     const message = event.args?.map((arg) => arg.value ?? arg.description).join(' ') ?? '';
     if (event.type === 'error' && !message.startsWith('[vite]')) errors.push(message);
   });
-  const close = async () => {
-    await browser.call('Target.disposeBrowserContext', { browserContextId });
-    page.session.close();
-    browser.close();
-  };
-  return { page, errors, close };
+  return { page, errors };
 }
 
 function driver(page) {
@@ -163,9 +165,12 @@ async function barAndFilters({ read, reach, click, key, route, shot }, name, cha
   // The copy result never pushes the bar's height around.
   const barHeight = "return tag('FLEET-SUMMARY-BAR').getBoundingClientRect().height;";
   const height = await read(barHeight);
+  // Recorded in the page: a real write would replace the clipboard of whoever runs this.
+  await read('navigator.clipboard.writeText=async t=>{window.proofCopied=t;};');
   await click("id('copy-view-link')");
   const feedback = "tag('COPY-VIEW-LINK').shadowRoot.querySelector('[role=status]')";
-  await reach(`return text(${feedback})!=='';`, 'copy result');
+  await reach(`return text(${feedback})==='Link copied';`, 'copy result');
+  assert.equal(await read('return window.proofCopied===location.href;'), true, 'copied link');
   assert.equal(await read(`return blocked(${feedback});`), '', `${name} copy result`);
   assert.equal(await read(barHeight), height, `${name} bar height`);
 
@@ -216,11 +221,15 @@ async function launchers({ read, reach, click, key, shot }, name) {
   );
 
   const toggle = "document.querySelector('.fa-nav-toggle')";
+  const pageWidth = "return document.querySelector('.fa-main').getBoundingClientRect().width;";
+  const collapsedWidth = await read(pageWidth);
   await click(toggle);
   await reach("return text(id('sidebar-settings')).includes('Settings');", 'expanded sidebar');
   await delay(300); // The width transition.
   for (const control of ["id('sidebar-settings')", "document.querySelector('.fa-version-footer')"])
     assert.equal(await read(`return blocked(${control});`), '', `${name} expanded ${control}`);
+  // A phone has no room beside the sidebar, so it opens over the page.
+  if (name === 'phone') assert.equal(await read(pageWidth), collapsedWidth, 'page keeps its width');
   await shot(`${name}-4-sidebar-expanded`);
   await click(toggle);
   await reach("return !text(id('sidebar-settings')).includes('Settings');", 'collapsed sidebar');
@@ -267,8 +276,10 @@ async function launchers({ read, reach, click, key, shot }, name) {
 async function copilotDrawer({ read, reach, click, key, route, shot }, name, client) {
   const primary = async () => {
     const { session } = await client.call('copilot.status', {});
-    return [session.runtimeId, session.displayName, session.nativeSession?.sessionId];
+    const identity = [session.runtimeId, session.displayName, session.nativeSession?.sessionId];
+    return [...identity, ...readPrimaryNotes()];
   };
+  writePrimaryNotes();
   const before = await primary();
   await route('#fleet');
   await key('j', 'KeyJ', 74, 4);
@@ -348,16 +359,23 @@ async function split({ read, reach, click, key, route, shot }, page, chatHash) {
   await click("id('chat-workspace-divider')");
   for (let step = 0; step < 2; step += 1) await key('ArrowLeft', 'ArrowLeft', 37);
   await until(async () => (await share()) === 40, 'arrow keys resize');
+  // Workspace keeps at least 350px, so 55% is about as far right as this window allows.
+  const grab = await read(`const d=box(id('chat-workspace-divider')),c=box(${CONVERSATION}),
+    w=box(${WORKSPACE}),x=(d.left+d.right)/2;
+    return {x,y:(d.top+d.bottom)/2,dx:c.left+(w.right-c.left)*.55-x};`);
+  for (const event of pointerGestureEvents(grab, { kind: 'drag', dx: grab.dx, dy: 0 }))
+    await page.session.call('Input.dispatchMouseEvent', event);
+  await until(async () => (await share()) === 55, 'dragging the divider resizes');
   await page.session.call('Page.reload');
   await reach(`return Boolean(${CONVERSATION});`, 'chat after reload');
   await openWorkspace();
-  assert.equal(await share(), 40, 'the split survives reload');
+  assert.equal(await share(), 55, 'the split survives reload');
   await click("id('workspace-expand-toggle')");
   await reach(`return !(${CONVERSATION});`, 'expanded');
   await shot('desktop-9-expanded');
   await click("id('workspace-expand-toggle')");
   await reach(`return Boolean(${CONVERSATION});`, 'restored');
-  assert.equal(await share(), 40, 'Restore returns to the saved split');
+  assert.equal(await share(), 55, 'Restore returns to the saved split');
   await key('D', 'KeyD', 68, 12);
 }
 
@@ -375,6 +393,8 @@ async function dropPreview({ read, reach, click, key, route, shot }, name, chatH
     await shot('desktop-10-drop-expanded');
     await click("id('workspace-expand-toggle')");
     await reach(`return Boolean(${CONVERSATION});`, 'drop restored');
+  } else {
+    assert.equal(await read("return Boolean(id('workspace-expand-toggle'));"), false, 'no split');
   }
   await click("id('workspace-drop-fullscreen')");
   await reach(
@@ -389,57 +409,66 @@ async function dropPreview({ read, reach, click, key, route, shot }, name, chatH
     "return !all.some(e=>e.tagName==='PREVIEW-FULLSCREEN-FRAME'&&e.fullscreen)&&Boolean(id('workspace-drop-frame'));",
     'Escape leaves the drop open',
   );
+  // Keys pressed inside the sandboxed board stay there; Close is always on screen.
+  await click("id('workspace-drop-fullscreen')");
+  await click("id('workspace-drop-frame')");
+  await click("id('preview-fullscreen-close')");
+  await reach(
+    "return !all.some(e=>e.tagName==='PREVIEW-FULLSCREEN-FRAME'&&e.fullscreen)&&Boolean(id('workspace-drop-frame'));",
+    'Close after using the board',
+  );
   await click("id('workspace-drop-close')");
   await reach("return !id('workspace-drop-frame');", 'drop closed');
 }
 
 async function main() {
-  const { vite, client, token } = await startStack();
+  const { client, token } = await startStack();
   log('gateway and UI up');
-  let browser;
-  try {
-    const chatHash = await seed(client);
-    log('sessions, drops and Co-Pilot ready');
+  const chatHash = await seed(client);
+  log('sessions, drops and Co-Pilot ready');
 
-    browser = await openBrowser();
-    const { page, errors } = browser;
-    const drive = driver(page);
-    await page.waitForSelector('.auth-secret', { timeoutMs: 60_000 });
-    await page.setInput('.auth-secret', token);
-    await page.click('.auth-submit');
-    await until(() => page.evaluate("!!document.querySelector('.fa-main')"), 'authenticated UI');
-    // A new browser profile gets the What's New notice once, over the whole page.
-    await drive.click("all.find(e=>e.tagName==='BUTTON'&&e.textContent.trim()==='Got it')");
-    for (const [name, width, height, mobile] of [
-      ['desktop', 1280, 860, false],
-      ['phone', 375, 812, true],
-    ]) {
-      await page.session.call('Emulation.setDeviceMetricsOverride', {
-        width,
-        height,
-        deviceScaleFactor: 1,
-        mobile,
-      });
-      await barAndFilters(drive, name, chatHash);
-      await launchers(drive, name);
-      await copilotDrawer(drive, name, client);
-      await presets(drive, page, name, chatHash);
-      if (name === 'desktop') await split(drive, page, chatHash);
-      await dropPreview(drive, name, chatHash);
-      log(`${name} passed`);
-    }
-    writeFileSync(path.join(output, 'results.json'), JSON.stringify({ errors }, null, 2));
-    assert.deepEqual(errors, [], 'no console or page errors');
-  } finally {
-    await browser?.close();
-    client.close?.();
-    await vite.close();
+  const { page, errors } = await openBrowser();
+  const drive = driver(page);
+  await page.waitForSelector('.auth-secret', { timeoutMs: 60_000 });
+  await page.setInput('.auth-secret', token);
+  await page.click('.auth-submit');
+  await until(() => page.evaluate("!!document.querySelector('.fa-main')"), 'authenticated UI');
+  // A new browser profile gets the What's New notice once, over the whole page.
+  await drive.click("all.find(e=>e.tagName==='BUTTON'&&e.textContent.trim()==='Got it')");
+  for (const [name, width, height, mobile] of [
+    ['desktop', 1280, 860, false],
+    ['phone', 375, 812, true],
+  ]) {
+    await page.session.call('Emulation.setDeviceMetricsOverride', {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile,
+    });
+    await barAndFilters(drive, name, chatHash);
+    await launchers(drive, name);
+    await copilotDrawer(drive, name, client);
+    await presets(drive, page, name, chatHash);
+    if (name === 'desktop') await split(drive, page, chatHash);
+    await dropPreview(drive, name, chatHash);
+    log(`${name} passed`);
   }
+  writeFileSync(path.join(output, 'results.json'), JSON.stringify({ errors }, null, 2));
+  assert.deepEqual(errors, [], 'no console or page errors');
 }
 
+// A signal ends the proof through the same cleanup as a failure.
+const interrupted = new Promise((_, reject) => {
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'])
+    process.once(signal, () => reject(new Error(`Stopped by ${signal}`)));
+});
 try {
-  await main();
+  await Promise.race([main(), interrupted]);
   log('PASS', output);
 } finally {
-  await stopStack();
+  try {
+    await closeBrowser?.();
+  } finally {
+    await stopStack();
+  }
 }

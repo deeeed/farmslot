@@ -38,6 +38,7 @@ import { ResourceQueryController } from '../../shared/resource-query-controller.
 import {
   renderWorkspaceExpandToggle,
   requestWorkspaceExpand,
+  workspaceExpandToggleStyles,
 } from './workspace-chrome-controls.js';
 
 const COPIED_MS = 1500;
@@ -76,6 +77,7 @@ export class WorkspaceDropPreview extends LitElement {
   static styles = [
     clipboardPanelStyles,
     markdownDocumentStyles,
+    workspaceExpandToggleStyles,
     css`
       :host {
         min-width: 0;

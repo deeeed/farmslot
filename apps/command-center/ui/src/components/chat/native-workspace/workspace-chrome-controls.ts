@@ -1,4 +1,4 @@
-import { html, nothing } from 'lit';
+import { css, html, nothing } from 'lit';
 
 /** Event `<native-workspace>` fires when its Expand / Restore control is pressed. */
 export const WORKSPACE_EXPAND_TOGGLE_EVENT = 'workspace-expand-toggle';
@@ -35,6 +35,15 @@ export interface WorkspaceExpandControl {
   className?: string;
 }
 
+/** Below this width Chat and Workspace never sit side by side, so there is no split to expand. */
+export const workspaceExpandToggleStyles = css`
+  @media (max-width: 1000px) {
+    button.ws-expand-toggle {
+      display: none;
+    }
+  }
+`;
+
 export function renderWorkspaceExpandToggle(control?: WorkspaceExpandControl) {
   if (!control?.expandable) return nothing;
   const label = control.expanded
@@ -42,7 +51,7 @@ export function renderWorkspaceExpandToggle(control?: WorkspaceExpandControl) {
     : 'Expand Workspace to full width';
   return html`<button
     type="button"
-    class=${control.className ?? 'ws-icon-btn'}
+    class="ws-expand-toggle ${control.className ?? 'ws-icon-btn'}"
     data-testid="workspace-expand-toggle"
     aria-pressed=${control.expanded}
     aria-label=${label}
