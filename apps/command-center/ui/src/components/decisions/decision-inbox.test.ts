@@ -149,7 +149,8 @@ test('decision-inbox renders Ask Co-Pilot under farm access and dispatches copil
   };
 
   const inbox = new DecisionInbox();
-  Reflect.set(inbox, '_decisions', [decision]);
+  // The list is a keyed `repeat`, which a node test cannot expand, so read the card itself.
+  const card = () => litText(Reflect.get(inbox, '_renderActions').call(inbox, decision));
 
   const origDescriptor = Object.getOwnPropertyDescriptor(
     Object.getPrototypeOf(gateway),
@@ -160,13 +161,13 @@ test('decision-inbox renders Ask Co-Pilot under farm access and dispatches copil
     get: () => 'readonly',
   });
   try {
-    assert.doesNotMatch(litText(inbox.render()), /decision-ask-copilot/);
+    assert.doesNotMatch(card(), /decision-ask-copilot/);
 
     Object.defineProperty(gateway, 'workspaceAccess', {
       configurable: true,
       get: () => 'farm',
     });
-    const rendered = litText(inbox.render());
+    const rendered = card();
     assert.match(rendered, /decision-ask-copilot/);
     assert.match(rendered, /Ask Co-Pilot/);
 

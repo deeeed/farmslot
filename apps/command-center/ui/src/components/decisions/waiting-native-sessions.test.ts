@@ -60,8 +60,19 @@ const makeSidebarHost = (
 
 test('Command Center Inbox renders waiting standalone native sessions, excludes Co-Pilot, and clears when resolved', async (t) => {
   installFakeGateway(t);
-  const { filterWaitingNativeSessions, inboxHeaderCount, renderWaitingNativeSessionsSection } =
-    await import('./waiting-native-sessions.js');
+  const { filterWaitingNativeSessions } = await import('./waiting-native-sessions.js');
+  const { buildNeedsYouQueue } = await import('./needs-you-model.js');
+  const { renderNeedsYouRow } = await import('./needs-you-renderers.js');
+  const rows = (waitingSessions: NativeSessionInfo[]) =>
+    buildNeedsYouQueue({
+      decisions: [],
+      waitingSessions,
+      activeRuns: [],
+      filters: { projects: [], machines: [] },
+      slots: [],
+    }).urgent.flatMap((item) =>
+      item.kind === 'decision' ? [] : [renderNeedsYouRow(item, { active: false, nowMs: 0 })],
+    );
   const waitingChild = makeSession({
     name: 'worker-w2',
     state: 'waiting',
@@ -98,9 +109,8 @@ test('Command Center Inbox renders waiting standalone native sessions, excludes 
     filtered.map((s) => s.id),
     [waitingChild.id],
   );
-  assert.equal(inboxHeaderCount(0, filtered.length), '0 pending · 1 waiting chat');
-  const rendered = litText(renderWaitingNativeSessionsSection(filtered));
-  assert.match(rendered, /Waiting Chat Sessions.*1 waiting.*worker-w2/su);
+  const rendered = litText(rows(filtered));
+  assert.match(rendered, /worker-w2.*Waiting for your approval or answer.*Open chat/su);
   assert.match(rendered, /#native\?sessionId=22222222-2222-4222-8222-222222222222/u);
 
   const resolved = filterWaitingNativeSessions(
@@ -113,8 +123,7 @@ test('Command Center Inbox renders waiting standalone native sessions, excludes 
     },
   );
   assert.equal(resolved.length, 0);
-  assert.equal(litText(renderWaitingNativeSessionsSection(resolved)), '');
-  assert.equal(inboxHeaderCount(0, 0), '0 pending');
+  assert.equal(rows(resolved).length, 0);
 });
 
 test('Command Center sidebar shows unpinned waiting chats and badge count, and clears when waiting clears', async (t) => {
