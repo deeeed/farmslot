@@ -99,8 +99,9 @@ test('a checkout the run changed, or that moved on, no longer proves the commit'
 test('the base comes from the default branch, never from another that happens to match', (t) => {
   const { git, head, runDir } = checkout(t, 'git@github.com:acme/notes.git');
   git('update-ref', 'refs/remotes/origin/main', head);
-  assert.equal(runEvidenceRevision(runDir, {}).baseSha, head);
   const unrelated = git('commit-tree', `${head}^{tree}`, '-m', 'unrelated');
+  git('tag', 'origin/main', unrelated);
+  assert.equal(runEvidenceRevision(runDir, {}).baseSha, head);
   git('update-ref', 'refs/remotes/origin/trunk', unrelated);
   git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk');
   assert.throws(() => runEvidenceRevision(runDir, {}), { code: 'EVIDENCE_REVISION_UNKNOWN' });

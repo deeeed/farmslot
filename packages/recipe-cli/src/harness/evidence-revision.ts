@@ -9,7 +9,8 @@ import { gitOriginUrl, readGit } from './git-read.js';
 /** `git@host:owner/name.git` or `scheme://host/owner/name`; a local path names no repository. */
 const REMOTE =
   /^(?:[^@/]+@[^:/]+:|[a-z+]+:\/\/[^/]+\/)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/u;
-const DEFAULT_BRANCHES = ['origin/HEAD', 'origin/main', 'origin/master'];
+/** In full, because a local tag or branch may also be called `origin/main`. */
+const DEFAULT_BRANCHES = ['HEAD', 'main', 'master'].map((name) => `refs/remotes/origin/${name}`);
 
 function refuse(code: string, message: string): never {
   throw Object.assign(new Error(message), { code });

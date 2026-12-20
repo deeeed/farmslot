@@ -41,9 +41,8 @@ Rules:
 - **The run names its commit.** `bundle` takes the head from the commit the runner observed before
   the first step. It refuses when tracked files were modified then, or when the checkout no longer
   matches that commit, because such a run proves no commit. The repository comes from the checkout's
-  `origin`, and the base from the merge base with origin's default branch. Untracked files do not
-  count as changes, and a step that edits a tracked file and restores it goes unseen, so the skill
-  tells agents to commit first. Explicit `--repo`, `--base` and `--head` still win, and an explicit
+  `origin`, and the base from the merge base with origin's default branch. The check is `git status` without untracked files, so it misses a new file, a file
+  marked `assume-unchanged`, and an edit a step restores. The skill tells agents to commit first. Explicit `--repo`, `--base` and `--head` still win, and an explicit
   `--head` skips these checks.
 - **The page and text share one source.** Both render from the frozen `EvidenceReviewBundle`. No
   model writes a verdict. A failed run can be bundled. Its text says the
@@ -69,8 +68,9 @@ Farmslot promises in return:
   environment variable, config file or state directory.
 - **Output:** `<evidence>/pr-proof.md`, `<evidence>/bundles/<hex>/{index.html,bundle.json}` and
   `<evidence>/blobs/sha256/<hex>`. Links are relative, so the folder can be zipped or hosted as is.
-- **Exit codes:** `recipe run` exits 1 unless the recipe passes. `recipe bundle` exits 0 once the
-  evidence is written, whatever it says, so a caller gates on the run or on `criteria[].verdict` in `bundle.json`.
+- **Exit codes:** `recipe run` exits 1 unless the recipe passes, and that is the gate. `recipe bundle`
+  exits 0 once the evidence is written, whatever it says. `criteria[].verdict` in `bundle.json` adds
+  detail but does not replace the gate: a run can prove every criterion and then fail a later step.
 - **`--json`:** `bundle` returns `bundleId`, `reviewUrl` and `prMarkdown`, the path of the text.
 - **No connection:** with `--out`, neither command opens one, beyond what the recipe's own steps do.
   The CLI test refuses sockets in every Node process. Git runs only local reads, though in a partial
