@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 import {
+  buildClaudeProcessProbeCommand,
   buildClaudePromptAcceptanceCommand,
   claudeProcessRegistration,
   readClaudeProcessBinding,
@@ -238,4 +239,39 @@ test('native prompt acceptance rechecks the exact live process after reading its
     );
     assert.equal(result?.exactPromptMatch ?? false, !replace);
   }
+});
+
+test('only the trial a checkout is isolated for adds its home to the process lookup', (t) => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'claude-roots-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const repo = path.join(root, 'ws/product');
+  mkdirSync(repo, { recursive: true });
+  const pid = String(process.pid);
+  const register = (home: string, sessionId: string, at: Date) => {
+    mkdirSync(path.join(home, 'sessions'), { recursive: true });
+    mkdirSync(path.join(home, 'projects/key'), { recursive: true });
+    const file = path.join(home, 'sessions', `${pid}.json`);
+    writeFileSync(file, JSON.stringify({ pid: process.pid, sessionId, cwd: repo, status: 'idle' }));
+    utimesSync(file, at, at);
+    writeFileSync(path.join(home, 'projects/key', `${sessionId}.jsonl`), '');
+  };
+  const operator = path.join(root, 'operator');
+  const trials = path.join(root, 'ws/.farmslot-runtime/product/.blind-claude');
+  const probe = () =>
+    JSON.parse(
+      execFileSync('bash', ['-c', buildClaudeProcessProbeCommand(pid, repo)], {
+        env: { PATH: process.env.PATH, HOME: root, CLAUDE_CONFIG_DIR: operator },
+        encoding: 'utf8',
+      }),
+    ) as { record?: { sessionId: string } };
+  const later = new Date(Date.now() + 60_000);
+  register(path.join(trials, 'other-run-1'), 'other', later);
+  register(operator, 'current', new Date());
+  assert.equal(probe().record?.sessionId, 'current', 'an ordinary checkout has no trial home');
+  execFileSync('git', ['init', '-q', repo]);
+  execFileSync('git', ['-C', repo, 'config', 'farmslot.blindRun', 'this-run']);
+  assert.equal(probe().record?.sessionId, 'current', 'another trial is never searched');
+  register(path.join(trials, 'this-run-1'), 'trial', new Date());
+  register(operator, 'stale', new Date('2026-01-01T00:00:00Z'));
+  assert.equal(probe().record?.sessionId, 'trial', 'a reused pid in the older home is ignored');
 });

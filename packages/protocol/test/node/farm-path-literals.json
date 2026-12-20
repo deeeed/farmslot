@@ -30,6 +30,12 @@
     "count": 2
   },
   {
+    "file": "services/gateway/src/evals/blind-git.ts",
+    "literal": "../../../.farmslot-runtime",
+    "reason": "Slot runtimes beside the checkouts of the supplied capsule's workspace, matching runner-runtime.cjs, not an instance root.",
+    "count": 1
+  },
+  {
     "file": "services/gateway/src/evals/blind-git.py",
     "literal": ".farmslot-runtime",
     "reason": "Blind worker denials cover every slot runtime beside the supplied checkouts, matching runner-runtime.cjs, not an instance root.",

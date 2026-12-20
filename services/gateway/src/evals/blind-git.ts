@@ -1,11 +1,18 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { deflateSync } from 'node:zlib';
 
-import { type EvalProofSource, primaryRoleForFlow, type Run } from '@farmslot/protocol';
+import {
+  type EvalBlindTrial,
+  type EvalProofSource,
+  primaryRoleForFlow,
+  type Run,
+} from '@farmslot/protocol';
 import type { FarmPaths, legacyRemoteFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import { runnerLaunchDir } from '../../../../scripts/lib/runner-runtime.cjs';
 import { shSingleQuote } from '../../../../scripts/lib/shell-quote.mjs';
+import type { SlotVars } from '../core/config.js';
 import { withFarmGitConfig } from '../core/farm-git.js';
 import { boundProviderRoot } from '../tasks/pinned-libraries.js';
 
@@ -37,6 +44,10 @@ export interface BlindGitSpec {
   /** Protocol-owned directory name, resolved beside the real checkout on the node. */
   priorWorkDirectory?: string;
   proof?: EvalProofSource;
+  /** `claude-ready`: the admitted names, one of which must carry the worker's login. */
+  authEnvironment?: readonly string[];
+  /** `restore`: no worker got this trial's prompt, so its branch goes if it still is the base. */
+  dropTrialBranch?: boolean;
   /** `boundary` also runs the minute-zero leak probe (implementation trials, first preparation). */
   probe?: boolean;
   /** Captured from the admitted project/task, never from worker arguments. */
@@ -45,6 +56,30 @@ export interface BlindGitSpec {
     currentTask: string;
     runtimeRoots: string[];
     deniedRoots: string[];
+  };
+}
+
+/** The trial's identity on its slot, as every blind Git action takes it. */
+export function gitSpec(
+  run: Run,
+  vars: SlotVars,
+  blind: EvalBlindTrial,
+  epoch: number,
+  capsule: string,
+  slotId = run.slotId,
+): BlindGitSpec {
+  if (!run.branch || slotId !== vars.slotId)
+    throw new Error('Blind trial branch/slot identity is missing.');
+  return {
+    slotId: vars.slotId,
+    slotEpoch: epoch,
+    repo: vars.remoteRepo,
+    capsule,
+    runId: run.id,
+    branch: run.branch,
+    baseSha: blind.baseSha,
+    referenceCommits: blind.referenceCommits,
+    ...(blind.proof ? { proof: blind.proof.source } : {}),
   };
 }
 
@@ -70,10 +105,23 @@ export function blindHostRoots(
   };
 }
 
-const script = readFileSync(new URL('./blind-git.py', import.meta.url), 'utf8');
+// Compressed: the whole command is one argument of `bash -c`, and Linux limits one to 128 KiB.
+const packed = deflateSync(readFileSync(new URL('./blind-git.py', import.meta.url))).toString(
+  'base64',
+);
+const script = `import base64, zlib
+exec(compile(zlib.decompress(base64.b64decode('${packed}')), 'blind-git.py', 'exec'))`;
 
 export function buildBlindGitCommand(
-  action: 'plan' | 'isolate' | 'boundary' | 'verify' | 'probe' | 'restore' | 'park-ignored',
+  action:
+    | 'plan'
+    | 'isolate'
+    | 'boundary'
+    | 'verify'
+    | 'probe'
+    | 'claude-ready'
+    | 'restore'
+    | 'park-ignored',
   spec: BlindGitSpec,
 ): string {
   // Each slot's launch directory, own slot first, as tmux-launch-script.ts writes it.
@@ -197,6 +245,7 @@ const BLIND_ENVIRONMENT = [
   // Set by this wrapper, never admitted with ambient values.
   'GH_CONFIG_DIR',
   'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
+  'CLAUDE_CODE_TMPDIR',
   'ZDOTDIR',
   'GIT_TERMINAL_PROMPT',
   'FARMSLOT_CI_BASE_REF',
@@ -298,6 +347,19 @@ export function withBlindTrialBoundary(
     ...(providerRoot ? [providerRoot.name] : []),
   ]);
   const seatbelt = trial.seatbelt !== false;
+  // Every launch and reload starts here. A retained profile from before Claude trial homes existed
+  // can leave them readable; a current one denies listing them. Found outside the sandbox, which
+  // may hide the directory above them, and tried inside it. The capsule is three levels below the
+  // workspace, a home is `<workspace>/.farmslot-runtime/<checkout>/.blind-claude`.
+  const runtimes = shSingleQuote(path.posix.join(trial.capsule, '../../../.farmslot-runtime'));
+  const claudeHomes = `"$(/usr/bin/find ${runtimes} -maxdepth 2 -name .blind-claude 2>/dev/null)"`;
+  const guard = [
+    "IFS='\n'; set -f",
+    'for homes in $1; do if /bin/ls "$homes" >/dev/null 2>&1; then',
+    "echo 'This blind trial was prepared by an earlier Farmslot and could read other trials; start a new trial.' >&2",
+    'exit 78; fi; done',
+    'unset IFS homes; set +f; shift',
+  ].join('\n');
   // Quoted conditional expansion preserves empty values, spaces and newlines,
   // and omits unset variables. No parent environment enumeration or logging.
   const environment = names.map((name) => `\${${name}+"${name}=$${name}"}`).join(' ');
@@ -315,8 +377,12 @@ export function withBlindTrialBoundary(
     `export PATH=${shSingleQuote(`${boundary}/bin`)}:"$PATH"`,
     `TMPDIR="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/tmp`)})"`,
     'export TMPDIR TMP="$TMPDIR" TEMP="$TMPDIR" FARMSLOT_BLIND_BROKER_DIR="$TMPDIR/broker" MAC_CHROMIUM_TMPDIR="$TMPDIR"',
+    // Claude ignores TMPDIR and makes /tmp/claude-<uid>, which Seatbelt denies, for every command.
+    ...(seatbelt ? ['export CLAUDE_CODE_TMPDIR="$TMPDIR"'] : []),
     // Seatbelt denies the operator's Pi home; an unconfigured Pi uses the trial's own.
     `{ [ -n "\${PI_CODING_AGENT_DIR:-}" ] || ! [ -L ${shSingleQuote(`${boundary}/pi-agent`)} ] || export PI_CODING_AGENT_DIR="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/pi-agent`)})"; }`,
+    // The same for Claude, whose home exists only for a sandboxed trial.
+    `{ [ -n "\${CLAUDE_CONFIG_DIR:-}" ] || ! [ -L ${shSingleQuote(`${boundary}/claude-config`)} ] || export CLAUDE_CONFIG_DIR="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/claude-config`)})"; }`,
     'export GIT_TERMINAL_PROMPT=0',
     // Every capsule worker: recipes keep the trial CDP port and Pi releases provider keys.
     'export FARMSLOT_BLIND_TRIAL=1',
@@ -333,7 +399,11 @@ export function withBlindTrialBoundary(
     // An empty helper clears inherited helpers such as a keychain.
     'export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= GIT_CONFIG_KEY_1=credential.helper',
     `export GIT_CONFIG_VALUE_1=${shSingleQuote(`!${deny} credential`)}`,
-    `/usr/bin/env -i ${environment} ${seatbelt ? `/usr/bin/sandbox-exec -f ${shSingleQuote(`${boundary}/sandbox.sb`)} ` : ''}/bin/sh -c ${shSingleQuote(command)}`,
+    `/usr/bin/env -i ${environment} ${
+      seatbelt
+        ? `/usr/bin/sandbox-exec -f ${shSingleQuote(`${boundary}/sandbox.sb`)} /bin/sh -c ${shSingleQuote(`${guard}\n${command}`)} sh ${claudeHomes}`
+        : `/bin/sh -c ${shSingleQuote(command)}`
+    }`,
   ].join(' && ');
 }
 

@@ -341,6 +341,8 @@ export interface EvalBlindTrial {
   proof?: EvalProofInput;
   forbiddenInputs: string[];
   isolation?: EvalTrialIsolation;
+  /** A capsule worker launched, and no dispatch before the latest one delivered a prompt. */
+  unprompted?: true;
   firstOutput?: {
     headSha: string;
     capturedAt: string;
