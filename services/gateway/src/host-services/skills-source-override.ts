@@ -46,7 +46,7 @@ const GIT_TIMEOUT_MS = 30_000;
 const MAX_TREE_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_TREE_TOTAL_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MAX_TREE_ENTRIES = 10_000;
-const DEFAULT_TREE_WALK_TIMEOUT_MS = 10_000;
+const DEFAULT_TREE_WALK_TIMEOUT_MS = 60_000;
 
 export interface ResolveSkillsSourceOverrideOptions {
   /** Base node-wide Skills repo used when resolving `ref`-only overrides without mutating it. */

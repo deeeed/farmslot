@@ -100,7 +100,7 @@ export async function assertSkillsSourceBoundary(
 ): Promise<void> {
   if (await hasRealBoundaryMarker(dir)) return;
   const maxEntries = bounds?.maxTreeEntries ?? 10_000;
-  const timeoutMs = bounds?.treeWalkTimeoutMs ?? 10_000;
+  const timeoutMs = bounds?.treeWalkTimeoutMs ?? 60_000;
   if (await hasDomainSkillsDirectory(dir, maxEntries, timeoutMs)) return;
   throw new Error(
     `${label} (${dir}) does not expose a recognized Skills source boundary (expected one of: ${SKILLS_BOUNDARY_MARKERS.join(', ')}, domains/*/skills).`,
