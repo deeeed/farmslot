@@ -38,7 +38,8 @@ export async function openBrowser() {
   const bounded = { timeoutMs: 15_000 };
   const browser = await CdpSession.connect(version.webSocketDebuggerUrl, bounded);
   assertRunning(() => browser.close());
-  const context = browser.call('Target.createBrowserContext', {}, bounded);
+  // Ends with this connection, even when Chrome is too slow to say which context it made.
+  const context = browser.call('Target.createBrowserContext', { disposeOnDetach: true }, bounded);
   disconnect = async () => {
     const disposed = context.then(({ browserContextId }) =>
       browser.call('Target.disposeBrowserContext', { browserContextId }),

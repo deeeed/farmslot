@@ -250,13 +250,26 @@ export async function startStack() {
   return { client, token };
 }
 
+async function stopVite() {
+  // Vite cannot close a server that is still opening its port, so wait for both steps. A start that
+  // never finishes fails the proof instead, after the gateway has had its own 15 s to stop.
+  const closed = starting?.then(([created]) => created.value?.close());
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Vite did not stop within 20 s')), 20_000);
+  });
+  try {
+    await Promise.race([closed, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function stopStack() {
   stopping = true;
   try {
     client?.close?.();
-    // Vite cannot close a server that is still opening its port, so wait for both steps.
-    const closeVite = starting?.then(([created]) => created.value?.close());
-    await Promise.all([closeVite, stopGateway()]);
+    await Promise.all([stopVite(), stopGateway()]);
   } finally {
     // The fixture runner runs from its own directory, outside the state root the stack stop scans.
     spawnSync('pkill', ['-f', fixture.cwd]);
