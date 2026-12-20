@@ -53,7 +53,7 @@ export const NativeScrollNavigatorPill = memo(function NativeScrollNavigatorPill
           style={styles.pill}
           onPress={() => {
             triggerSelectionHaptic();
-            pill.send('idle');
+            pill.send('leave');
             onPress();
           }}
         >

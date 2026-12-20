@@ -5,9 +5,10 @@ export const SCROLL_PILL_IDLE_MS = 1_300;
 
 /**
  * What happened to the transcript: the reader's finger took it (`drag`), it coasts (`fling`), it
- * was let go (`release`), it moved (`scroll`), or it has been still long enough (`idle`).
+ * was let go (`release`), it moved (`scroll`), it has been still long enough (`idle`), or a
+ * control takes the reader somewhere else (`leave`).
  */
-export type ScrollPillEvent = 'drag' | 'fling' | 'release' | 'scroll' | 'idle';
+export type ScrollPillEvent = 'drag' | 'fling' | 'release' | 'scroll' | 'idle' | 'leave';
 
 export interface ScrollPillState {
   visible: boolean;
@@ -40,6 +41,9 @@ export function nextScrollPill(
       return { ...state, visible: true, readerUntil: now + state.holdMs };
     case 'idle':
       return { ...state, visible: false };
+    case 'leave':
+      // Also ends a fling still coasting: the jump's own scroll is not the reader's.
+      return SCROLL_PILL_HIDDEN;
   }
 }
 
@@ -58,9 +62,11 @@ export function createScrollPill(): ScrollPill {
   const send = (event: ScrollPillEvent) => {
     const before = state;
     state = nextScrollPill(before, event, Date.now());
-    if (event === 'idle' || (event === 'scroll' && state !== before)) clearTimeout(idle);
-    if (event === 'scroll' && state !== before)
+    if (event === 'leave') clearTimeout(idle);
+    if (event === 'scroll' && state !== before) {
+      clearTimeout(idle);
       idle = setTimeout(() => send('idle'), SCROLL_PILL_IDLE_MS);
+    }
     if (state.visible !== before.visible) for (const listener of listeners) listener();
   };
   return {

@@ -64,6 +64,11 @@ test('the pill leaves once, after the list has been still for the idle time', (t
   pill.dispose();
 });
 
+test('a jump during a fling does not count its own scroll as the reader', () => {
+  const jumped = run(['fling', 0], ['scroll', 100], ['leave', 150], ['scroll', 160]);
+  assert.equal(jumped, SCROLL_PILL_HIDDEN);
+});
+
 test('opening the navigator takes the pill away at once, and disposing drops its timer', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000 });
   const pill = createScrollPill();
@@ -71,8 +76,9 @@ test('opening the navigator takes the pill away at once, and disposing drops its
   pill.subscribe(() => seen.push(pill.read()));
   pill.send('drag');
   pill.send('scroll');
-  pill.send('idle');
+  pill.send('leave');
   assert.deepEqual(seen, [true, false]);
+  pill.send('drag');
   pill.send('scroll');
   pill.dispose();
   t.mock.timers.tick(SCROLL_PILL_IDLE_MS * 2);

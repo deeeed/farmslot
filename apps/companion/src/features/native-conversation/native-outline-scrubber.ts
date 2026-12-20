@@ -39,27 +39,39 @@ const ENTRY_NAMES: Readonly<Record<NativeTimelineEntry['kind'], string>> = {
 
 /** One touch on the scrubber, from where the finger landed. */
 export interface Scrub {
+  touchId: string;
   originY: number;
   moved: boolean;
   sequence: number;
 }
 
-/** The event a finger at `touchY` points at; a bookmark close to it wins. */
+/**
+ * The event a finger points at; a bookmark close to it wins, except past the ends of the track,
+ * which mean the first and last event. A second finger changes nothing.
+ */
 export function scrubTo(
-  touchY: number,
+  touch: { id: string; y: number },
   rail: NativeRail,
   bookmarks: readonly NativeBookmark[],
   window: NativeHistoryWindowSummary,
   previous?: Scrub,
 ): Scrub {
-  const top = Math.min(rail.height, Math.max(0, touchY - SCRUB_INSET));
-  const originY = previous?.originY ?? touchY;
-  const { sequence } = nativeRailTarget(top, rail, bookmarks, window);
+  if (previous && previous.touchId !== touch.id) return previous;
+  const top = touch.y - SCRUB_INSET;
+  // `scopeStart` is the place before the first event.
+  const first = Math.min(rail.totalEvents, rail.scopeStart + 1);
+  const sequence =
+    top <= 0
+      ? first
+      : top >= rail.height
+        ? rail.totalEvents
+        : Math.max(first, nativeRailTarget(top, rail, bookmarks, window).sequence);
+  const originY = previous?.originY ?? touch.y;
   return {
+    touchId: touch.id,
     originY,
-    moved: previous?.moved === true || Math.abs(touchY - originY) > TAP_SLOP,
-    // `scopeStart` is the place before the first event.
-    sequence: Math.min(rail.totalEvents, Math.max(rail.scopeStart + 1, sequence)),
+    moved: previous?.moved === true || Math.abs(touch.y - originY) > TAP_SLOP,
+    sequence,
   };
 }
 

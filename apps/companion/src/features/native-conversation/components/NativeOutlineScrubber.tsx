@@ -157,7 +157,9 @@ export function NativeOutlineScrubber(props: NativeOutlineScrubberProps) {
 
   const follow = (event: GestureResponderEvent) => {
     const before = scrub.current;
-    const next = scrubTo(event.nativeEvent.locationY, rail, bookmarks, window, before);
+    const { identifier, locationY } = event.nativeEvent;
+    const touch = { id: String(identifier), y: locationY };
+    const next = scrubTo(touch, rail, bookmarks, window, before);
     scrub.current = next;
     if (before?.sequence !== next.sequence) setTarget({ sequence: next.sequence, pinned: false });
   };

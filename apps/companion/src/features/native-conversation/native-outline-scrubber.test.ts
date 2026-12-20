@@ -53,7 +53,7 @@ const loaded: NativeHistoryWindowSummary = {
 };
 const rail = { scopeStart: 100, totalEvents: 600, height: 250 };
 const touch = (top: number, window = loaded, previous?: Scrub) =>
-  scrubTo(SCRUB_INSET + top, rail, bookmarks, window, previous);
+  scrubTo({ id: '1', y: SCRUB_INSET + top }, rail, bookmarks, window, previous);
 
 test('the track maps its whole height to the session, and touches past its ends stay in it', () => {
   assert.equal(touch(0).sequence, 101, 'the first event, not the place before it');
@@ -67,6 +67,23 @@ test('a bookmark near the finger wins over the exact event', () => {
   assert.equal(touch(94).sequence, 300);
   assert.equal(touch(100).sequence, 300);
   assert.equal(touch(111).sequence, 322);
+});
+
+test('the ends of the track are the ends of the session, whatever bookmark is next to them', () => {
+  const near = [
+    { sequence: 110, kind: 'prompt', label: 'Early', turn: 110 },
+    { sequence: 590, kind: 'prompt', label: 'Late', turn: 590 },
+  ] as const;
+  const at = (top: number) =>
+    scrubTo({ id: '1', y: SCRUB_INSET + top }, rail, near, loaded).sequence;
+  assert.deepEqual([at(0), at(1), at(249), at(250)], [101, 110, 590, 600]);
+});
+
+test('a second finger on the track does not move the target', () => {
+  const held = touch(60);
+  const other = { id: '2', y: SCRUB_INSET + 240 };
+  assert.equal(scrubTo(other, rail, bookmarks, loaded, held), held);
+  assert.equal(touch(140, loaded, held).sequence, 380);
 });
 
 test('letting go of a drag jumps; a tap, or a finger that trembled, only previews', () => {

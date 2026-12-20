@@ -356,18 +356,23 @@ export const NativeConversationTranscript = memo(function NativeConversationTran
   const { transcript, historyStatus, historyWindow, outline, onLoadEarlier, onShowStart } = props;
   const renderItem = useTranscriptItemRenderer(transcript);
   const nearTop = nativeCanLoadEarlier(historyStatus, historyWindow);
-  const { jumpTo } = transcript;
+  const { jumpTo, handleJumpToLatest } = transcript;
+  const { pill, onScroll, scrollGestures } = useScrollPill(transcript);
   const { setTab } = outline;
   const jumpFromNavigator = useCallback(
     (sequence: number) => {
       // The navigator covers the conversation it points into.
       setTab('closed');
+      pill.send('leave');
       jumpTo(sequence);
     },
-    [jumpTo, setTab],
+    [jumpTo, pill, setTab],
   );
+  const jumpToLatest = useCallback(() => {
+    pill.send('leave');
+    handleJumpToLatest();
+  }, [handleJumpToLatest, pill]);
   const listHeader = useTranscriptHeader(props);
-  const { pill, onScroll, scrollGestures } = useScrollPill(transcript);
 
   return (
     <View style={outlineStyles.timeline}>
@@ -405,7 +410,7 @@ export const NativeConversationTranscript = memo(function NativeConversationTran
       {historyWindow?.totalEvents ? (
         <NativeScrollNavigatorPill pill={pill} onPress={outline.open} />
       ) : null}
-      <NativeJumpLatestPill label={transcript.jumpLabel} onPress={transcript.handleJumpToLatest} />
+      <NativeJumpLatestPill label={transcript.jumpLabel} onPress={jumpToLatest} />
       <NativeSessionNavigatorOverlay
         outline={outline}
         history={historyWindow}
