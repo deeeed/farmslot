@@ -1,0 +1,1 @@
+- Store the secrets an evidence sink needs as private files in the farm config folder (ADR-082).

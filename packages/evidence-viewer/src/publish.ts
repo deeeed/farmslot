@@ -22,6 +22,7 @@ import {
   REQUEST_TIMEOUT_MS,
 } from './object-store.js';
 import { renderEvidenceReviewPage } from './review-page.js';
+import { parseS3Credential, s3Store } from './s3-store.js';
 
 const BUNDLE_ID = /^sha256:([0-9a-f]{64})$/u;
 
@@ -81,11 +82,6 @@ export interface EvidencePublisherHost {
   drops?(): EvidencePublisher;
   /** The secret a credential name stands for. Read once, in this process only. */
   credential?(name: string): string | Promise<string>;
-  /** An S3 client for the sink. Farmslot bundles none: the contract is `EvidenceObjectStore`. */
-  s3?(
-    sink: Extract<EvidencePublishPolicy['sink'], { kind: 's3' }>,
-    credential: string,
-  ): { store: EvidenceObjectStore; readUrl(key: string): string };
 }
 
 function unavailable(message: string): never {
@@ -111,11 +107,15 @@ export async function createEvidencePublisher(
     const readUrl = sink.publicUrl ? under(sink.publicUrl) : local.fileUrl;
     return objectStorePublisher({ kind: sink.kind, tiers, store: local, readUrl });
   }
-  if (sink.kind === 's3' && !host.s3)
-    return unavailable('This command has no S3 client for the s3 evidence sink.');
   const name = policy.credential ?? unavailable(`The ${sink.kind} sink names no credential.`);
   if (!host.credential) return unavailable('This command cannot read stored credentials.');
   const credential = await host.credential(name);
+  // fetch quotes a header value it cannot send, so a broken secret stops here.
+  if (!/^[\x21-\x7e]+$/u.test(credential))
+    throw Object.assign(
+      new Error(`The secret of the credential ${name} is not one line of printable ASCII.`),
+      { code: 'EVIDENCE_CREDENTIAL_INVALID' },
+    );
   if (sink.kind === 'http')
     return objectStorePublisher({
       kind: sink.kind,
@@ -123,7 +123,11 @@ export async function createEvidencePublisher(
       store: httpStore(sink.url, credential),
       readUrl: under(sink.publicUrl ?? sink.url),
     });
-  return objectStorePublisher({ kind: sink.kind, tiers, ...host.s3!(sink, credential) });
+  return objectStorePublisher({
+    kind: sink.kind,
+    tiers,
+    ...s3Store(sink, parseS3Credential(credential)),
+  });
 }
 
 const text = new TextEncoder();

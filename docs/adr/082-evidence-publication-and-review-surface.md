@@ -1,6 +1,6 @@
 # ADR-082: Evidence publication and the PR evidence review site
 
-**Status:** Accepted (2026-12-19). Phase 1 is implemented; see [Phase 1 implementation notes](#phase-1-implementation-notes)
+**Status:** Accepted (2026-12-19). Phases 1 and 2 are in the code; see the notes for [Phase 1](#phase-1-implementation-notes) and [Phase 2](#phase-2-implementation-notes), which list what Phase 2 leaves open
 **Owner:** Farmslot maintainers
 **Scope:** Publishing finished run evidence to reviewers who have no gateway account, and reusing the same bytes as eval data
 **Builds on:** [ADR-062](062-recorded-run-evidence.md) Amendment 23 (local run evidence viewer), [ADR-039](039-run-portable-bundles.md) Amendment 10 (run traces), [ADR-052](052-recipe-derived-visual-review-boards.md) (visual review boards)
@@ -340,3 +340,41 @@ sketches above left open or got wrong, the code is the contract:
 
 Later phases: the table and link in `renderPrBody`, the per-PR `--evidence` override, traces-export
 reuse, a project template on the published page, and the Command Center link.
+
+## Phase 2 implementation notes
+
+`yarn e2e:evidence-s3` records a real run, publishes it twice through the CLI to a local S3 API that
+checks every signature, and reads the page from the bucket in headless Chrome with JavaScript off.
+With `EVIDENCE_S3_ENDPOINT`, `EVIDENCE_S3_BUCKET` and `EVIDENCE_S3_CREDENTIAL` it runs the same
+proof against MinIO or R2 (R2 also needs `EVIDENCE_S3_PUBLIC_URL`, the bucket's public domain);
+MinIO passed it on 2026-12-20. These points replace the Phase 1 notes they touch:
+
+- **S3 client.** `@farmslot/evidence-viewer` signs `HEAD` and `PUT` itself (AWS Signature Version 4,
+  tested against the examples AWS publishes). No AWS SDK, and no host hook. An `endpoint` takes the
+  bucket in the path; AWS takes it in the host, or in the path when the name has a dot. The region
+  defaults to `us-east-1`, which R2 and MinIO accept. A redirect is never followed.
+- **The key must be able to list the bucket.** Without that right S3 answers 403, not 404, for an
+  object that is not there. The publish then stops and says so; it does not upload blind.
+- **`publicUrl`** of an `s3` sink is the address of the bucket's root, and `prefix` is added to it.
+- **Sink secrets** live in `evidence-<name>.secret` files in the farm's config folder, mode 0600, one
+  per credential. `farmslot credential sink <name>` writes one from standard input.
+  `FARMSLOT_EVIDENCE_TOKEN_<NAME>` still wins when it is set. They are not in `credentials.json`,
+  whose secrets stay one-way. The `.secret` name is the one the blind-trial sandbox already denies.
+  An `s3` secret is `ACCESS_KEY_ID:SECRET_ACCESS_KEY`, with `:SESSION_TOKEN` for temporary keys.
+- **The scrubber knows them.** A bundle whose text holds a stored or exported sink secret, whole or
+  one of its parts, is refused.
+- **PR summary.** `renderEvidencePrSummary` in `@farmslot/protocol` writes the table and the link.
+  `renderPrBody` appends it when it is given a bundle, and `farmslot recipe bundle` returns it as
+  `prSummary`. Criterion text cannot add markup, a mention or a link. A local file, a private address
+  or a Farmslot Drops link is never posted; the table then stands alone.
+- **`github-artifacts-repo`** is an `EvidencePublisher` in the gateway, chosen by `artifacts_repo` as
+  before. Links, commits and pushed files are unchanged. One difference: a failed push is now an
+  error where it happens, not a set of dead links.
+
+Open after Phase 2:
+
+- **The gateway does not publish a bundle at approval yet**, so no gateway caller passes evidence to
+  `renderPrBody`. The operator approves selected files and a package hash. A bundle built after that
+  would publish stills and text nobody approved, so the package has to carry the bundle id first.
+- R2 and AWS have not been tried with a live account.
+- The GIF in the PR body, and the table without media for mode `off`, come with the per-PR override.

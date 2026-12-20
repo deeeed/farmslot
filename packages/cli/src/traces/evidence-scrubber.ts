@@ -3,8 +3,8 @@ import { resolveReportedFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import { loadProfiles, profilesPath } from '../gateway-profiles.js';
 
-import { traceScrubInputs } from './export.js';
 import { type ScrubInputs, type ScrubRule, TraceScrubber } from './scrub.js';
+import { traceScrubInputs } from './scrub-inputs.js';
 
 /** Bump when a rule changes what a bundle may hold. */
 const SCRUBBER_VERSION = 1;

@@ -181,36 +181,22 @@ test('public evidence needs the opt-in, and a page a reader can open', async (t)
   );
 });
 
-test('s3 runs through the host client, and refuses without one', async () => {
+test('a sink without its credential fails before any request', async (t) => {
+  const { url, requests } = await artifactService(t);
   const policy = resolveEvidencePublishPolicy({
-    publish: {
-      credential: 'evidence-r2',
-      sink: { kind: 's3', bucket: 'acme', endpoint: 'https://account.r2.cloudflarestorage.com' },
-    },
+    publish: { credential: 'evidence', sink: { kind: 'http', url } },
   });
-  const resolveDir = (value: string) => value;
-  const unread = () => assert.fail('No client, so the credential is never read');
-  await assert.rejects(createEvidencePublisher(policy, { resolveDir, credential: unread }), {
+  await assert.rejects(createEvidencePublisher(policy, { resolveDir: (value) => value }), {
     code: 'EVIDENCE_SINK_UNAVAILABLE',
   });
-  const keys = new Set<string>();
-  const publisher = await createEvidencePublisher(policy, {
-    resolveDir,
-    credential: () => 'secret',
-    s3: (sink, credential) => {
-      assert.deepEqual([sink.bucket, credential], ['acme', 'secret']);
-      return {
-        store: {
-          has: async (key) => keys.has(key),
-          put: async (key) => void keys.add(key),
-        },
-        readUrl: (key) => `https://evidence.example/${key}`,
-      };
-    },
-  });
-  const result = await publishEvidence(reviewBundle(), blobs, publisher);
-  assert.match(result.reviewUrl, /^https:\/\/evidence\.example\/bundles\/.*index\.html$/u);
-  assert.equal(keys.size, BLOBS + 2);
+  for (const secret of ['', 'two words', 'line\nbreak'])
+    await assert.rejects(
+      createEvidencePublisher(policy, { resolveDir: (value) => value, credential: () => secret }),
+      (error: Error & { code?: string }) =>
+        error.code === 'EVIDENCE_CREDENTIAL_INVALID' &&
+        (!secret || !error.message.includes(secret)),
+    );
+  assert.equal(requests(), 0);
 });
 
 test('a sink never publishes a tier it cannot enforce', async (t) => {

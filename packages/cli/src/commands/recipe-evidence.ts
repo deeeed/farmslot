@@ -111,7 +111,7 @@ the pull request text.`,
               result.publicFromPrivate
                 ? 'Warning: evidence from a repository not known to be public is now public, as allowPublicFromPrivate permits.\n'
                 : ''
-            }`,
+            }\n${result.prSummary}\n`,
           );
       } catch (error) {
         emit.fail(error);

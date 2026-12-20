@@ -12,6 +12,9 @@ their owning workspaces.
 
 `src/credential-store.ts` owns the persisted schema and runtime; the remaining
 modules own locking, one-way secrets, gateway presence, and mutations.
+`src/sink-credentials.ts` is separate from that store: it keeps the secrets
+Farmslot itself sends to an evidence sink, one private `evidence-<name>.secret`
+file each.
 
 ## Maintenance rules
 

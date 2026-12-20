@@ -33,8 +33,10 @@ export interface EvidenceS3Sink {
   kind: 's3';
   bucket: string;
   region?: string;
+  /** The bucket goes in the path after it. */
   endpoint?: string;
   prefix?: string;
+  /** Where reviewers read the bucket's root; `prefix` is added. Defaults to the bucket's S3 URL. */
   publicUrl?: string;
 }
 
@@ -82,7 +84,11 @@ export interface EvidencePublisher {
   readonly kind: 's3' | 'http' | 'local-drop' | 'github-artifacts-repo';
   readonly tiers: readonly EvidenceAccessTier[];
   has(sha256: string): Promise<boolean>;
-  putBlob(ref: EvidenceBlobRef, bytes: Uint8Array): Promise<void>;
+  /** The legacy sink also takes the media types a bundle does not, so the type is any. */
+  putBlob(
+    ref: Omit<EvidenceBlobRef, 'mediaType'> & { mediaType: string },
+    bytes: Uint8Array,
+  ): Promise<void>;
   /** Whether the bundle's page is already readable. */
   hasPage(bundleId: string): Promise<boolean>;
   /** Stores the files in order; `index.html` comes last, so a listed page is complete. */
@@ -116,6 +122,7 @@ export const EVIDENCE_SINK_TIERS: Record<
   s3: ['public', 'org'],
 };
 const BUCKET = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/u;
+const REGION = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const PREFIX = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)+$/u;
 const CREDENTIAL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 
@@ -144,7 +151,8 @@ const isText = (value: unknown): value is string =>
 function assertS3Sink(sink: Record<string, unknown>): void {
   if (typeof sink.bucket !== 'string' || !BUCKET.test(sink.bucket))
     fail('.sink.bucket', 'must be an S3 bucket name');
-  if (sink.region !== undefined && !isText(sink.region)) fail('.sink.region', 'must be a region');
+  if (sink.region !== undefined && (typeof sink.region !== 'string' || !REGION.test(sink.region)))
+    fail('.sink.region', 'must be a region');
   if (sink.region === undefined && sink.endpoint === undefined)
     fail('.sink', 'needs a region (AWS) or an endpoint (R2, MinIO)');
   if (sink.prefix !== undefined && (typeof sink.prefix !== 'string' || !PREFIX.test(sink.prefix)))

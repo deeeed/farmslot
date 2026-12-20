@@ -87,6 +87,7 @@
     "e2e:subtask-workspace": "tsx scripts/e2e-subtask-workspace.mts",
     "e2e:acceptance-ledger": "tsx scripts/e2e-acceptance-ledger.mts",
     "e2e:evidence-review": "TSX_TSCONFIG_PATH=packages/recipe-cli/tsconfig.json node --import tsx scripts/e2e-evidence-review.mts",
+    "e2e:evidence-s3": "TSX_TSCONFIG_PATH=packages/recipe-cli/tsconfig.json node --import tsx scripts/e2e-evidence-s3.mts",
     "e2e:acceptance-gateway": "tsx scripts/e2e-acceptance-gateway.mts",
     "quality:retired-scripts": "node scripts/quality/check-retired-scripts.mjs",
     "quality:review-loop": "node scripts/quality/check-review-loop-validation-contract.mjs",

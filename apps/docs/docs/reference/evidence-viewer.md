@@ -51,19 +51,46 @@ A bundle holds at most 40 MB, its JSON included. Over that, clips are dropped be
 }
 ```
 
-| sink         | stores in                                                                                   | tiers           |
-| ------------ | ------------------------------------------------------------------------------------------- | --------------- |
-| `local-drop` | The folder `dir`, or Farmslot Drops when there is no `dir`. Drops takes `org` stills only.  | `public`, `org` |
-| `http`       | Any service that takes `PUT` and answers `HEAD` with a bearer credential.                   | `public`, `org` |
-| `s3`         | AWS S3, Cloudflare R2 or MinIO. The host program supplies the client; the CLI has none yet. | `public`, `org` |
+| sink         | stores in                                                                                  | tiers           |
+| ------------ | ------------------------------------------------------------------------------------------ | --------------- |
+| `local-drop` | The folder `dir`, or Farmslot Drops when there is no `dir`. Drops takes `org` stills only. | `public`, `org` |
+| `http`       | Any service that takes `PUT` and answers `HEAD` with a bearer credential.                  | `public`, `org` |
+| `s3`         | AWS S3 by `region`, or Cloudflare R2 and MinIO by `endpoint`.                              | `public`, `org` |
 
 A Farmslot Drops link opens for people who can reach your gateway. For reviewers outside it, use a folder, `http` or `s3`.
 
-`credential` is a name, never a secret. The CLI reads the secret from `FARMSLOT_EVIDENCE_TOKEN_<NAME>`, with the name in capitals and other characters as `_`: `evidence-writer` is `FARMSLOT_EVIDENCE_TOKEN_EVIDENCE_WRITER`.
+`credential` is a name, never a secret. Store the secret once on the machine that publishes, from a file or a pipe. It needs at least 8 characters, and so does each part between colons, or the scrubber could not recognise it:
+
+```sh
+farmslot credential sink evidence-writer < secret.txt
+```
+
+It is kept in your Farmslot config folder, readable by you only; `--remove` deletes it. In CI, set `FARMSLOT_EVIDENCE_TOKEN_<NAME>` instead, with the name in capitals and other characters as `_`: `evidence-writer` is `FARMSLOT_EVIDENCE_TOKEN_EVIDENCE_WRITER`. The variable wins over the file.
+
+### S3, R2 and MinIO
+
+```json
+{
+  "kind": "s3",
+  "bucket": "acme-evidence",
+  "endpoint": "https://<account>.r2.cloudflarestorage.com",
+  "prefix": "pr/",
+  "publicUrl": "https://evidence.acme.com"
+}
+```
+
+- AWS takes `region` and no `endpoint`.
+- `publicUrl` is where reviewers open the bucket's root; `prefix` is added to it. Set it for R2, whose S3 address always asks for a key.
+- The secret is `ACCESS_KEY_ID:SECRET_ACCESS_KEY`, with `:SESSION_TOKEN` for temporary credentials.
+- The key must be able to read, write and list the bucket. Without the list right S3 answers 403 for a missing object, and the command stops.
 
 Publishing the same bundle again uploads only what the sink has lost. Farmslot Drops is the exception: it stores the page again under the same link.
 
 The tier records who may read the page. Farmslot does not check readers; the host you publish to does. A `public` page is opened once without a login, and the command fails if that does not work. For `org`, open the link yourself the first time. A `public` page from a repository that is private, or whose visibility is not stated with `--repo-visibility`, fails unless the project sets `allowPublicFromPrivate: true`.
+
+## In the pull request
+
+The command prints a Markdown section for the pull request, `prSummary` with `--json`: one row per criterion with its verdict and case counts, and a link to the page. The link is left out when a reviewer could not open it: a local file, a private address or a Farmslot Drops link.
 
 ## Privacy
 

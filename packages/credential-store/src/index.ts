@@ -8,3 +8,4 @@ export * from './gateway-presence.js';
 export * from './person-passwords.js';
 export * from './person-sessions.js';
 export * from './secret-work.js';
+export * from './sink-credentials.js';

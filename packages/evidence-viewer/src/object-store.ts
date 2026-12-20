@@ -3,10 +3,7 @@ import { lstat, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-/**
- * What an evidence sink needs from its storage. An S3 adapter implements these two over
- * `HeadObject` and `PutObject`; keys never start with `/` and never hold `..`.
- */
+/** What an evidence sink needs from its storage. Keys never start with `/` and never hold `..`. */
 export interface EvidenceObjectStore {
   has(key: string): Promise<boolean>;
   put(key: string, bytes: Uint8Array, contentType: string): Promise<void>;
@@ -16,12 +13,30 @@ export const REQUEST_TIMEOUT_MS = 60_000;
 /** Relative folders and a name, none of them starting with a dot. */
 const KEY = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$/u;
 
+export function assertObjectKey(key: string): void {
+  if (!KEY.test(key)) throw new Error('Not an evidence object key.');
+}
+
+export function refuseResponse(
+  method: string,
+  key: string,
+  status: number,
+  detail?: string,
+): never {
+  throw Object.assign(
+    new Error(
+      `The evidence sink answered ${status} to ${method} ${key}.${detail ? ` ${detail}` : ''}`,
+    ),
+    { code: 'EVIDENCE_SINK_REFUSED' },
+  );
+}
+
 /** A folder any static host can serve, or a browser can open directly. */
 export function directoryStore(
   root: string,
 ): EvidenceObjectStore & { fileUrl(key: string): string } {
   const file = (key: string) => {
-    if (!KEY.test(key)) throw new Error('Not an evidence object key.');
+    assertObjectKey(key);
     return path.join(root, ...key.split('/'));
   };
   /** A link inside the folder would send evidence somewhere the operator did not choose. */
@@ -82,23 +97,18 @@ export function httpStore(base: string, credential: string): EvidenceObjectStore
     await response.body?.cancel();
     return response;
   };
-  const refuse = (method: string, key: string, status: number): never => {
-    throw Object.assign(new Error(`The evidence sink answered ${status} to ${method} ${key}.`), {
-      code: 'EVIDENCE_SINK_REFUSED',
-    });
-  };
   return {
     async has(key) {
       const response = await request('HEAD', key);
       if (response.status === 404) return false;
-      return response.ok || refuse('HEAD', key, response.status);
+      return response.ok || refuseResponse('HEAD', key, response.status);
     },
     async put(key, bytes, contentType) {
       const response = await request('PUT', key, {
         body: Uint8Array.from(bytes),
         headers: { 'content-type': contentType },
       });
-      if (!response.ok) refuse('PUT', key, response.status);
+      if (!response.ok) refuseResponse('PUT', key, response.status);
     },
   };
 }

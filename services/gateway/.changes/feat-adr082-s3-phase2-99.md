@@ -1,0 +1,2 @@
+- Report a failed push to the artifacts repo as an error instead of returning links that do not open.
+- `renderPrBody` can add the evidence criteria table and review link (ADR-082).

@@ -4,6 +4,9 @@ import path from 'node:path';
 import type { FarmPaths, LegacyFarmStorageFacts } from './farm-paths.js';
 import { expandHome } from './farmslot-home.js';
 
+/** Where farmdev keeps its automation secrets, below the user's home. */
+export const FARM_AUTOMATION_DIRECTORY = '.farmslot-automation';
+
 function readOptional(file: string): unknown {
   try {
     return JSON.parse(readFileSync(file, 'utf8'));

@@ -1,0 +1,3 @@
+- Publish evidence to S3, R2 or MinIO with `farmslot recipe bundle --publish`, which also prints a section for the pull request.
+- Add `farmslot credential sink`: store a sink secret from standard input.
+- Refuse or redact evidence sink secrets in evidence bundles and trace exports.
