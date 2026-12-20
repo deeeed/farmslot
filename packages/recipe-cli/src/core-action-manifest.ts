@@ -2,6 +2,7 @@ import {
   RECIPE_ACTION_MANIFEST_SCHEMA_URL,
   type RecipeActionManifestDocument,
 } from '@farmslot/protocol';
+import { readRecipeCliJsonFile } from '@farmslot/recipe-runner/cli/support';
 
 const text = { type: 'string' } as const;
 const object = (properties: Record<string, unknown>, required: string[] = []) => ({
@@ -167,3 +168,11 @@ export const CORE_ACTION_MANIFEST: RecipeActionManifestDocument = {
     },
   },
 };
+
+/** The manifest a standalone run was given, or the core one. The runner validates either. */
+export async function standaloneActionManifest(
+  file: string | undefined,
+): Promise<RecipeActionManifestDocument> {
+  if (!file) return CORE_ACTION_MANIFEST;
+  return (await readRecipeCliJsonFile(file)) as RecipeActionManifestDocument;
+}
