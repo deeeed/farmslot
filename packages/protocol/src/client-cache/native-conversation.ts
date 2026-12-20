@@ -25,7 +25,6 @@ import {
   latestEventTimestamp,
   readEntrySessionFromHost,
   resolveDeltaPinnedState,
-  resolveEntryOpeningPrompt,
   resolveResetPinnedState,
 } from './native-conversation-events.js';
 import {
@@ -35,6 +34,7 @@ import {
   runEarlierHistoryLoad,
 } from './native-conversation-history.js';
 import { runOmittedLoad } from './native-conversation-omissions.js';
+import { resolveEntryOpeningPrompt } from './native-conversation-opening-prompt.js';
 import { keepShownEvents } from './native-conversation-reset.js';
 import {
   carryInlineHistoryState,

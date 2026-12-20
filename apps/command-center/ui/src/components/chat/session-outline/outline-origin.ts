@@ -38,9 +38,11 @@ function renderPrompt(view: OutlineOriginView, prompt: NativeOriginalPrompt) {
         ${view.copyLabel}
       </button>
     </div>
-    <div class="prompt ${open ? 'open' : ''}" data-testid="outline-prompt-text">
-      ${open ? prompt.text : formatOpeningPromptPreview(prompt.text)}
-    </div>
+    <div
+      class="prompt ${open ? 'whole' : ''}"
+      data-testid="outline-prompt-text"
+      .textContent=${open ? prompt.text : formatOpeningPromptPreview(prompt.text)}
+    ></div>
     ${open && prompt.notice ? html`<p>${prompt.notice}</p>` : nothing}`;
 }
 

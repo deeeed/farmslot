@@ -126,6 +126,8 @@ export const outlineStyles = css`
     flex-direction: column;
     width: 280px;
     min-height: 0;
+    /* A panel too short for its parts scrolls as a whole. */
+    overflow: hidden auto;
     border-left: 1px solid ${c(colors.bgCardHover)};
     background: ${c(colors.bgSurface)};
   }
@@ -140,6 +142,7 @@ export const outlineStyles = css`
   }
   .tabs {
     display: flex;
+    flex: none;
     border-bottom: 1px solid ${c(colors.bgCardHover)};
   }
   .tabs button {
@@ -158,11 +161,12 @@ export const outlineStyles = css`
   }
   .body {
     flex: 1;
-    min-height: 0;
+    min-height: 120px;
     overflow: hidden auto;
     padding: 10px;
   }
   .origin {
+    flex: none;
     padding: 8px 10px;
     border-bottom: 1px solid ${c(colors.bgCardHover)};
   }
@@ -190,7 +194,7 @@ export const outlineStyles = css`
     -webkit-line-clamp: 2;
     overflow-wrap: anywhere;
   }
-  .prompt.open {
+  .prompt.whole {
     display: block;
     max-height: 30vh;
     overflow-y: auto;

@@ -1,14 +1,5 @@
 import type { FlashListRef } from '@shopify/flash-list';
-import {
-  type Dispatch,
-  type RefObject,
-  type SetStateAction,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, type LayoutChangeEvent, type NativeScrollEvent, Platform } from 'react-native';
 
 import {
@@ -108,15 +99,19 @@ function useFollowState(cardSessionScope: string, entries: readonly NativeTimeli
     newest.current = entries.at(-1)?.key;
     if (added) setFollow((current) => nativeFollowGrew(current, added));
   }, [entries]);
-  return { follow, setFollow, followRef };
+  const stopFollowing = useCallback(() => {
+    // The list can grow before the next render; it must not pin to the end then.
+    followRef.current = { ...followRef.current, following: false };
+    setFollow((current) => ({ ...current, following: false }));
+  }, []);
+  return { follow, setFollow, followRef, stopFollowing };
 }
 
 /** Taking over from a scroll to the end, leaving the end on purpose, and how near the reader is to the oldest loaded row. */
 function useReaderPlace(
   viewport: RefObject<{ offset: number; height: number }>,
   autoScrolling: RefObject<boolean>,
-  setFollow: Dispatch<SetStateAction<NativeFollow>>,
-  followRef: RefObject<NativeFollow>,
+  stopFollowing: () => void,
 ) {
   const onDragStart = useCallback(() => {
     autoScrolling.current = false;
@@ -124,10 +119,8 @@ function useReaderPlace(
   /** The reader went somewhere else on purpose; new output no longer moves the list. */
   const leaveEnd = useCallback(() => {
     autoScrolling.current = false;
-    // The list can grow before the next render; it must not pin to the end then.
-    followRef.current = { ...followRef.current, following: false };
-    setFollow((current) => ({ ...current, following: false }));
-  }, [autoScrolling, followRef, setFollow]);
+    stopFollowing();
+  }, [autoScrolling, stopFollowing]);
   const isNearTop = useCallback(
     (screens: number) =>
       viewport.current.height > 0 && viewport.current.offset < viewport.current.height * screens,
@@ -144,7 +137,7 @@ export function useTranscriptFollowScroll(params: {
 }) {
   const { cardSessionScope, entries } = params;
   const listRef = useRef<FlashListRef<NativeTranscriptItem>>(null);
-  const { follow, setFollow, followRef } = useFollowState(cardSessionScope, entries);
+  const { follow, setFollow, followRef, stopFollowing } = useFollowState(cardSessionScope, entries);
   const viewport = useRef({ offset: 0, height: 0, content: 0 });
   const layoutHeight = useRef(0);
   const disclosedRef = useRef(false);
@@ -197,8 +190,7 @@ export function useTranscriptFollowScroll(params: {
   const { onDragStart, leaveEnd, isNearTop } = useReaderPlace(
     viewport,
     autoScrolling,
-    setFollow,
-    followRef,
+    stopFollowing,
   );
   const { gestures, onReaderScroll, holding, release } = useReaderScrollHold(onScroll, onDragStart);
   const pins = useCallback(
