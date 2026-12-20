@@ -142,6 +142,14 @@ test('resolves Command Center view hash deep links including snapshot pins, sele
     ['view/#terminal?kind=run&status=failed', '/(tabs)/runs?status=failed'],
     ['view/#runs?runsTab=all&q=deploy', '/(tabs)/runs?runsTab=all&q=deploy'],
     ['view/#sessions?kind=run', '/(tabs)/runs'],
+    [
+      'view/#sessions?kind=run&runsTab=all&status=failed&q=deploy',
+      '/(tabs)/runs?runsTab=all&status=failed&q=deploy',
+    ],
+    ...['sessions', 'terminal'].map((head) => [
+      `view/#${head}?kind=run&run=run-12`,
+      { pathname: '/workspace/run/[runId]/evidence', params: { runId: 'run-12' } },
+    ]),
     ['view/#sessions?facet=runs&sel=run%3Ar1', '/(tabs)/workers?facet=runs&sel=run%3Ar1'],
     ['view/#terminal?sel=run%3Ar1', '/(tabs)/workers?sel=run%3Ar1&facet=all'],
     ['view/#sessions?token=x', '/(tabs)/workers'],
