@@ -151,13 +151,15 @@ export function chatViewHash(href: string, gatewayUrl: string | null = null): st
   return chatDropHash(href, gatewayUrl) ?? viewRouteFromLink(href) ?? undefined;
 }
 
+const VIEW_LINK = 'farmslot://view/#';
+
 /**
- * The Farmslot view link `text` starts with, without the sentence punctuation after it, when it
- * names a valid view.
+ * The Farmslot view link `text` starts with, up to a space, bracket or angle bracket and without
+ * the sentence punctuation after it, when it names a valid view.
  */
 function bareViewLink(text: string): { raw: string; hash: string } | undefined {
-  if (!text.startsWith('farmslot://view/#')) return undefined;
-  const [first] = dropTextLinkParts(/^\S*/.exec(text)?.[0] ?? '');
+  if (!text.startsWith(VIEW_LINK)) return undefined;
+  const [first] = dropTextLinkParts(/^[^\s<>()]*/.exec(text)?.[0] ?? '');
   const hash = first?.href === first?.text && first?.href ? chatViewHash(first.href) : undefined;
   return first && hash ? { raw: first.text, hash } : undefined;
 }
@@ -172,7 +174,9 @@ function createChatMarked({ fileLinks = false }: ChatMarkdownOptions): Marked {
     },
     renderer: {
       link(token) {
-        const view = chatViewHash(token.href);
+        // marked escapes an autolink's (`<farmslot://…>`) address; its source is the one written.
+        const autolink = /^<farmslot[a-z-]*:[^>]*>$/i.test(token.raw);
+        const view = chatViewHash(autolink ? token.raw.slice(1, -1) : token.href);
         if (view)
           return `<a href="${escapeText(view)}">${this.parser.parseInline(token.tokens)}</a>`;
         // A Farmslot address naming no valid view has nowhere to go: its text stays, unlinked.
@@ -191,9 +195,11 @@ function createChatMarked({ fileLinks = false }: ChatMarkdownOptions): Marked {
       codespan(token) {
         // marked has escaped `text`; the link is read from the source between the backticks.
         const code = token.raw.replace(/^`+|`+$/g, '').trim();
-        const view = 'inLink' in token ? undefined : bareViewLink(code);
-        if (view?.raw === code)
-          return `<a href="${escapeText(view.hash)}"><code>${token.text}</code></a>`;
+        const view =
+          'inLink' in token || !code.startsWith(VIEW_LINK) || /\s/.test(code)
+            ? undefined
+            : chatViewHash(code);
+        if (view) return `<a href="${escapeText(view)}"><code>${token.text}</code></a>`;
         const candidate = fileLinks ? inlineCodeFilePathCandidate(token.text) : null;
         const target = candidate === null ? null : linkedFile(parseMarkdownFileLink(candidate));
         return target
@@ -219,7 +225,7 @@ function createChatMarked({ fileLinks = false }: ChatMarkdownOptions): Marked {
       {
         name: 'farmslotView',
         level: 'inline',
-        start: (src) => src.indexOf('farmslot://view/#'),
+        start: (src) => src.indexOf(VIEW_LINK),
         tokenizer(src) {
           if (this.lexer.state.inLink) return;
           const view = bareViewLink(src);

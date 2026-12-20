@@ -280,8 +280,21 @@ test('every valid farmslot view link opens in app; invalid ones stay inert', () 
     assert.match(html, /<a href="#sessions">farmslot:\/\/view\/#sessions<\/a>!/);
     assert.doesNotMatch(html, /target="_blank"/);
   }
+  const edges = chatMarkdownHtml(
+    '<farmslot://view/#native?sessionId=s-1&executionNodeId=n1>, `farmslot://view/#plan?q=test.`, farmslot://view/#native?sessionId=s-1(details) and (see farmslot://view/#runs?runId=r-1).',
+  );
+  assert.match(edges, /^<p><a href="#native\?sessionId=s-1&amp;executionNodeId=n1">/);
+  assert.match(edges, /<a href="#plan\?q=test\."><code>/, 'a code span links whole');
+  assert.match(
+    edges,
+    /<a href="#native\?sessionId=s-1">farmslot:\/\/view\/#native\?sessionId=s-1<\/a>\(details\)/,
+  );
+  assert.match(
+    edges,
+    /\(see <a href="#runs\?runId=r-1">farmslot:\/\/view\/#runs\?runId=r-1<\/a>\)\./,
+  );
   const rejected = renderChatMarkdown(
-    'farmslot://view/#evil?x=1 and [bad](farmslot://view/#nope) and `farmslot://view/#native?sessionId=s-1 x`',
+    'farmslot://view/#evil?x=1 and [bad](farmslot://view/#nope) and `farmslot://view/#native?sessionId=s-1 x` <farmslot://view/#evil>',
   );
   assert.doesNotMatch(rejected, /href="#|href="farmslot/);
   assert.match(rejected, /farmslot:\/\/view\/#evil\?x=1/);

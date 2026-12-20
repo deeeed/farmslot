@@ -130,6 +130,7 @@ import {
   type ChatOpenSessionDetail,
   closeSessionPeek,
   handleOpenSession,
+  isOwnSessionEvent,
   leaveSessionPeekOnChange,
 } from './chat-session-link.js';
 import { nativeSessionAnalyticsStyles } from './native-analytics-styles.js';
@@ -177,10 +178,12 @@ export class NativeSessionView extends NativeSessionViewState {
     this.fullscreen = this.matches(':fullscreen');
   };
   private readonly openFile = (event: CustomEvent<ChatOpenFileDetail>) => {
+    if (!isOwnSessionEvent(this, event)) return;
     handleOpenFile(this, event);
     if (this.workspace) closeSessionPeek(this);
   };
   private readonly openDrop = (event: CustomEvent<ChatOpenDropDetail>) => {
+    if (!isOwnSessionEvent(this, event)) return;
     handleOpenDrop(this, event);
     if (event.defaultPrevented) closeSessionPeek(this);
   };

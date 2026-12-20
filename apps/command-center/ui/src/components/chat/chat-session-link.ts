@@ -9,7 +9,7 @@ import {
   type WorkspaceNavigationEventLike,
 } from '../app-shell/anchor-navigation.js';
 
-import { openChatDropLink } from './chat-drop-link.js';
+import { openChatDropLink, samePageHash } from './chat-drop-link.js';
 
 /**
  * Asks the chat view to show a session a message links to beside the conversation. A view that
@@ -33,23 +33,17 @@ export function parseChatSessionLink(
   href: string,
   pageUrl = location.href,
 ): ChatOpenSessionDetail | undefined {
-  const hash = viewRouteFromLink(href) ?? pageHash(href, pageUrl);
-  if (!hash || !validViewRoute(hash)) return undefined;
-  const [path = '', query = ''] = hash.slice(1).split('?');
+  const route = viewRouteFromLink(href) ?? samePageHash(href, pageUrl);
+  if (!route || !validViewRoute(route)) return undefined;
+  const [path = '', query = ''] = route.slice(1).split('?');
   if (normalizeViewRoutePath(path) !== 'native') return undefined;
   const params = new URLSearchParams(query);
   const sessionId = params.get('sessionId');
   if (!sessionId) return undefined;
-  return { sessionId, executionNodeId: params.get('executionNodeId') || 'local', hash };
-}
-
-function pageHash(href: string, pageUrl: string): string {
-  if (!URL.canParse(href, pageUrl)) return '';
-  const page = new URL(pageUrl);
-  const url = new URL(href, page);
-  const samePage =
-    url.origin === page.origin && url.pathname === page.pathname && url.search === page.search;
-  return samePage ? url.hash : '';
+  // The full screen selects a session only with its node named, so the hash always names it.
+  const executionNodeId = params.get('executionNodeId') || 'local';
+  params.set('executionNodeId', executionNodeId);
+  return { sessionId, executionNodeId, hash: `#native?${params}` };
 }
 
 /**
@@ -89,7 +83,7 @@ export function openChatViewLink(
 }
 
 export interface ChatSessionPeekHost {
-  readonly session?: { readonly id: string };
+  readonly session?: { readonly id: string; readonly executionNodeId: string };
   readonly compact: boolean;
   peekSession?: ChatOpenSessionDetail;
   workspaceExpanded: boolean;
@@ -107,7 +101,8 @@ export function handleOpenSession(
   if (!host.session || host.compact || narrow) return;
   event.preventDefault();
   // A link to the open conversation is already on screen.
-  if (event.detail.sessionId === host.session.id) return;
+  const { sessionId, executionNodeId } = event.detail;
+  if (sessionId === host.session.id && executionNodeId === host.session.executionNodeId) return;
   host.workspaceExpanded = false;
   host.peekSession = event.detail;
 }
@@ -123,9 +118,19 @@ export function leaveSessionPeekOnChange(
   host: ChatSessionPeekHost,
   changed: ReadonlyMap<PropertyKey, unknown>,
 ): void {
-  if (!host.peekSession) return;
   if (changed.has('selectedId') || changed.has('selectedNodeId') || changed.has('workspace'))
-    host.peekSession = undefined;
+    closeSessionPeek(host);
+}
+
+/**
+ * Whether `host` is the innermost session view an event came through. A file or drop link inside a
+ * peeked session belongs to that session, never to the conversation it sits beside.
+ */
+export function isOwnSessionEvent(host: EventTarget, event: Event): boolean {
+  const view = event
+    .composedPath()
+    .find((target) => 'localName' in target && target.localName === 'native-session-view');
+  return !view || view === host;
 }
 
 declare global {

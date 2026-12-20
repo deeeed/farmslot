@@ -6,6 +6,7 @@ import {
   type ChatSessionPeekHost,
   closeSessionPeek,
   handleOpenSession,
+  isOwnSessionEvent,
   leaveSessionPeekOnChange,
   openChatSessionLink,
   parseChatSessionLink,
@@ -46,7 +47,12 @@ function openEvent(detail: ChatOpenSessionDetail = PEEK) {
 }
 
 function peekHost(overrides: Partial<ChatSessionPeekHost> = {}): ChatSessionPeekHost {
-  return { session: { id: 's1' }, compact: false, workspaceExpanded: false, ...overrides };
+  return {
+    session: { id: 's1', executionNodeId: 'local' },
+    compact: false,
+    workspaceExpanded: false,
+    ...overrides,
+  };
 }
 
 test('parseChatSessionLink reads deep, in-page, alias and absolute session links only', () => {
@@ -56,10 +62,11 @@ test('parseChatSessionLink reads deep, in-page, alias and absolute session links
     'https://farm.test/#native?sessionId=s2&executionNodeId=macwork',
   ])
     assert.deepEqual(parseChatSessionLink(href, PAGE), PEEK, href);
+  // Open full selects a session only with its node named, so the hash always names one.
   assert.deepEqual(parseChatSessionLink('#chat?sessionId=s2', PAGE), {
     sessionId: 's2',
     executionNodeId: 'local',
-    hash: '#chat?sessionId=s2',
+    hash: '#native?sessionId=s2&executionNodeId=local',
   });
   for (const href of [
     '#native',
@@ -129,19 +136,43 @@ test('a desktop conversation shows the linked session; compact and narrow views 
   }
 });
 
-test('a link to the open conversation is a no-op', () => {
+test('a link to the open conversation is a no-op; the same id on another node is not', () => {
   const host = peekHost();
-  const self = openEvent({ ...PEEK, sessionId: 's1' });
+  const self = openEvent({ ...PEEK, sessionId: 's1', executionNodeId: 'local' });
   handleOpenSession(host, self, false);
   assert.equal(self.defaultPrevented, true, 'no navigation to the screen already shown');
   assert.equal(host.peekSession, undefined);
+  const twin = { ...PEEK, sessionId: 's1' };
+  handleOpenSession(host, openEvent(twin), false);
+  assert.deepEqual(host.peekSession, twin);
+});
+
+test('file and drop events belong to the innermost session view they came through', () => {
+  class SessionView extends EventTarget {
+    readonly localName = 'native-session-view';
+  }
+  const outer = new SessionView();
+  const peeked = new SessionView();
+  const event = new Event('chat-open-file');
+  peeked.addEventListener('chat-open-file', () => {
+    assert.equal(isOwnSessionEvent(peeked, event), true);
+    assert.equal(isOwnSessionEvent(outer, event), false, 'the conversation beside it ignores it');
+  });
+  peeked.dispatchEvent(event);
+  const message = new EventTarget();
+  const plain = new Event('chat-open-file');
+  message.addEventListener('chat-open-file', () =>
+    assert.equal(isOwnSessionEvent(outer, plain), true, 'no session view in between'),
+  );
+  message.dispatchEvent(plain);
 });
 
 test('switching conversations or toggling Workspace puts the peek away; close restores', () => {
   for (const key of ['selectedId', 'selectedNodeId', 'workspace']) {
-    const host = peekHost({ peekSession: PEEK });
+    const host = peekHost({ peekSession: PEEK, workspaceExpanded: true });
     leaveSessionPeekOnChange(host, new Map([[key, undefined]]));
     assert.equal(host.peekSession, undefined, key);
+    assert.equal(host.workspaceExpanded, false, `${key}: an expanded peek gives the width back`);
   }
   const kept = peekHost({ peekSession: PEEK });
   leaveSessionPeekOnChange(kept, new Map([['draft', '']]));
