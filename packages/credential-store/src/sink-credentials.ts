@@ -24,6 +24,8 @@ const FILE = /^evidence-.+\.secret$/u;
 const VARIABLE_PREFIX = 'FARMSLOT_EVIDENCE_TOKEN_';
 /** One line, without spaces: what every sink credential is. */
 const VALUE = /^[\x21-\x7e]+$/u;
+/** The scrubbers leave shorter values alone, so one could reach a page unseen. */
+const MIN_PART = 8;
 
 function refuse(message: string): never {
   throw Object.assign(new Error(message), { code: 'SINK_CREDENTIAL_INVALID' });
@@ -31,6 +33,14 @@ function refuse(message: string): never {
 
 function assertName(name: string): void {
   if (!NAME.test(name)) refuse('A sink credential name takes letters, digits, ".", "_" and "-".');
+}
+
+function assertValue(value: string): void {
+  if (!VALUE.test(value)) refuse('The secret must be one line of printable ASCII, without spaces.');
+  if (value.split(':').some((part) => part.length < MIN_PART))
+    refuse(
+      `The secret, and each part of it between colons, needs at least ${MIN_PART} characters.`,
+    );
 }
 
 const configDir = (env: NodeJS.ProcessEnv) => currentFarmPaths('node', env).config;
@@ -64,6 +74,7 @@ export function readSinkCredential(name: string, env: NodeJS.ProcessEnv = proces
     refuse(
       `No secret is stored for the credential ${name}. Pipe it to \`farmslot credential sink ${name}\`, or set ${variable}.`,
     );
+  assertValue(value);
   return value;
 }
 
@@ -75,7 +86,7 @@ export function writeSinkCredential(
 ): string {
   const file = sinkCredentialPath(name, env);
   const value = secret.trim();
-  if (!VALUE.test(value)) refuse('The secret must be one line of printable ASCII, without spaces.');
+  assertValue(value);
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   const partial = `${file}.${randomUUID()}.tmp`;
   try {

@@ -25,8 +25,8 @@ test('a stored secret is private to the user, read back, replaced and removed', 
   const file = writeSinkCredential('evidence-r2', `${SECRET}\n`, env);
   assert.equal(statSync(file).mode & 0o777, 0o600);
   assert.equal(readSinkCredential('evidence-r2', env), SECRET);
-  writeSinkCredential('evidence-r2', 'rotated', env);
-  assert.equal(readSinkCredential('evidence-r2', env), 'rotated');
+  writeSinkCredential('evidence-r2', 'rotated-secret', env);
+  assert.equal(readSinkCredential('evidence-r2', env), 'rotated-secret');
   assert.deepEqual(
     readdirSync(dirname(file)).filter((name) => name.includes('secret')),
     ['evidence-evidence-r2.secret'],
@@ -74,4 +74,21 @@ test('the scrubber gets each secret whole and in parts, stored or exported', (t)
     'not-a-real-secret-key',
     'bearer-value',
   ]);
+});
+
+test('a secret too short for the scrubber is refused, stored or exported', (t) => {
+  const env = farm(t);
+  for (const value of ['7-chars', 'AKIDEXAMPLE:7-chars', '7-chars:not-a-real-secret-key', 'a::b']) {
+    for (const use of [
+      () => writeSinkCredential('evidence', value, env),
+      () => readSinkCredential('evidence', { ...env, FARMSLOT_EVIDENCE_TOKEN_EVIDENCE: value }),
+    ])
+      assert.throws(
+        use,
+        (error: Error) =>
+          /at least 8 characters/u.test(error.message) && !/7-ch/u.test(error.message),
+      );
+  }
+  writeSinkCredential('evidence', '8--chars:8--chars', env);
+  assert.equal(readSinkCredential('evidence', env), '8--chars:8--chars');
 });

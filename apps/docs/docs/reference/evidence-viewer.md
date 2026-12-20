@@ -81,7 +81,7 @@ It is kept in your Farmslot config folder, readable by you only; `--remove` dele
 
 - AWS takes `region` and no `endpoint`.
 - `publicUrl` is where reviewers open the bucket's root; `prefix` is added to it. Set it for R2, whose S3 address always asks for a key.
-- The secret is `ACCESS_KEY_ID:SECRET_ACCESS_KEY`, with `:SESSION_TOKEN` for temporary credentials.
+- The secret is `ACCESS_KEY_ID:SECRET_ACCESS_KEY`, with `:SESSION_TOKEN` for temporary credentials. Each part needs at least 8 characters, or the scrubber could not recognise it.
 - The key must be able to read, write and list the bucket. Without the list right S3 answers 403 for a missing object, and the command stops.
 
 Publishing the same bundle again uploads only what the sink has lost. Farmslot Drops is the exception: it stores the page again under the same link.

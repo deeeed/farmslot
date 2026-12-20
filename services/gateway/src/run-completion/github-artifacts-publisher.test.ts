@@ -25,7 +25,9 @@ writeFileSync(
   process.env.GIT_CONFIG_GLOBAL,
   `[url "file://${root}/"]\n  insteadOf = git@github.com:\n[user]\n  name = Fixture\n  email = fixture@example.invalid\n[commit]\n  gpgsign = false\n`,
 );
-// So does the projects folder: one project per remote that a whole upload goes to.
+// So do the farm's folders, all inside this test's own.
+process.env.FARMSLOT_HOME = path.join(root, 'home');
+process.env.FARMSLOT_RUNS_DIR = path.join(root, 'runs');
 process.env.FARMSLOT_PROJECTS_DIR = path.join(root, 'projects');
 mkdirSync(path.join(root, 'projects', 'hooli'), { recursive: true });
 writeFileSync(
