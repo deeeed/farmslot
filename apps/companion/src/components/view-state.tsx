@@ -184,6 +184,13 @@ export function useViewState(): ViewStateContext {
   return state;
 }
 
+/** Writes several display choices as one change, so Back undoes them together. */
+export function useViewUpdate(): ViewStateContext['update'] {
+  const state = useContext(ViewState);
+  if (!state) throw new Error('Display choices need their screen ViewStateProvider');
+  return state.update;
+}
+
 /** Route files stay thin while the provider sits inside their local Expo route scope. */
 export function withViewState<P extends object>(Screen: ComponentType<P>): ComponentType<P> {
   return function ViewStateScreen(props: P) {

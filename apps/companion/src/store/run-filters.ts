@@ -16,6 +16,9 @@ export type FlowFilter = (typeof FLOW_FILTERS)[number];
 /** `product` hides eval runs (the comparison lane). */
 export const LANE_FILTERS = ['', 'product', 'production', 'validation', 'comparison'] as const;
 export type LaneFilter = (typeof LANE_FILTERS)[number];
+/** The outcomes Command Center's run list filters by. */
+export const STATUS_FILTERS = ['', 'done', 'failed', 'cancelled'] as const;
+export type StatusFilter = (typeof STATUS_FILTERS)[number];
 export const SORT_OPTIONS = ['newest', 'oldest', 'duration'] as const;
 export type SortOption = (typeof SORT_OPTIONS)[number];
 
@@ -25,10 +28,20 @@ export interface RunFilters {
   sort: SortOption;
   search: string;
   tag: string;
+  status: StatusFilter;
+  family: string;
 }
 
 const STORAGE_KEY = '@farmslot:runFilters';
-const DEFAULTS: RunFilters = { flow: '', lane: '', sort: 'newest', search: '', tag: '' };
+const DEFAULTS: RunFilters = {
+  flow: '',
+  lane: '',
+  sort: 'newest',
+  search: '',
+  tag: '',
+  status: '',
+  family: '',
+};
 
 function choice<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
   return allowed.find((option) => option === value) ?? fallback;
@@ -62,6 +75,8 @@ interface RunFilterStore {
   setSort: (sort: SortOption) => void;
   setSearch: (search: string) => void;
   setTag: (tag: string) => void;
+  setStatus: (status: StatusFilter) => void;
+  clearFamily: () => void;
   clearAll: () => void;
   activeCount: () => number;
 }
@@ -127,19 +142,30 @@ export const useRunFilterStore = create<RunFilterStore>((set, get) => ({
     void persist(next);
   },
 
+  // Outcome and family narrow one visit, like search: neither is saved as a preference.
+  setStatus: (status) => {
+    set({ filters: { ...get().filters, status } });
+  },
+
+  clearFamily: () => {
+    set({ filters: { ...get().filters, family: '' } });
+  },
+
   clearAll: () => {
     set({ filters: DEFAULTS });
     void persist(DEFAULTS);
   },
 
   activeCount: () => {
-    const { flow, lane, sort, search, tag } = get().filters;
+    const { family, flow, lane, sort, search, status, tag } = get().filters;
     let count = 0;
     if (flow) count++;
     if (lane) count++;
     if (sort !== 'newest') count++;
     if (search.trim()) count++;
     if (tag.trim()) count++;
+    if (status) count++;
+    if (family) count++;
     return count;
   },
 }));

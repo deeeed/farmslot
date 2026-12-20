@@ -1,12 +1,14 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 
 import { Methods, type TmuxWorkerListResult } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { getResourceCache, getResourceNativeOwnerId } from '../../lib/resource-cache';
+import { openNativeRunHistory, retryNativeRuns } from '../../lib/run-collections';
 import { standaloneListQueryForPrincipal } from '../../lib/sessions-screen';
 import type { SessionsScope, SessionsView } from '../../lib/workbench-sessions';
 import { useConnectionStore } from '../../store/connection';
+import { useRunStore } from '../../store/runs';
 import { useCopilotController } from '../copilot/use-copilot-controller';
 
 import { useHeldRead, useLastActive } from './use-held-read';
@@ -36,20 +38,31 @@ export function useWorkersObservations({
     [principalId],
   );
   const list = useWorkbenchList({ active: focused && !scope.panes, showClosed, view });
-  // `workbench.list` is admin-only; a chat owner without it still reads their own chats.
+  // `workbench.list` is admin-only. A principal without it still has their own chats, and the runs
+  // an operator may list; Needs you, Holding device and tmux searches have no other read.
   const refused = !scope.panes && list.observation.error?.code === 'AUTH_FORBIDDEN';
+  const farm = useConnectionStore((s) => s.workspaceAccess === 'farm');
+  const listsRuns = refused && scope.runs && farm;
+  const runs = useRunStore((s) => (listsRuns ? s.observation : undefined));
+  useEffect(() => {
+    if (focused && listsRuns && showClosed) void openNativeRunHistory();
+  }, [focused, listsRuns, showClosed]);
 
   const readsPanes = scope.panes || (scope.paneWatches && watchesPanes);
   const panes = useHeldRead(focused && readsPanes, PANES_QUERY);
   const readsChats = scope.pinned && (watchesChats || refused);
   const chats = useHeldRead(focused && readsChats, chatsQuery);
+  /** What stands in for the refused rows, if anything does. */
+  const instead = refused && scope.pinned ? chats : runs;
   const observeCopilot = focused && scope.pinned;
   const copilotVm = useLastActive(observeCopilot, useCopilotController(observeCopilot).viewModel);
 
   const refresh = useCallback(() => {
+    if (listsRuns) void retryNativeRuns();
+    if (refused && scope.pinned && chatsQuery) void getResourceCache()?.retry(chatsQuery);
     if (scope.panes) void getResourceCache()?.retry(PANES_QUERY);
     else if (list.query) void getResourceCache()?.retry(list.query);
-  }, [list.query, scope]);
+  }, [chatsQuery, list.query, listsRuns, refused, scope]);
 
   return {
     chats,
@@ -57,11 +70,13 @@ export function useWorkersObservations({
     list,
     panes,
     /** The read the rows on screen come from. */
-    primary: scope.panes ? panes : list.observation,
+    primary: scope.panes ? panes : (instead ?? list.observation),
     readsChats: readsChats && Boolean(chatsQuery),
     readsPanes,
     refresh,
-    refused,
+    /** The rows come from the caller's own reads because the workbench is refused. */
+    ownRows: Boolean(instead),
+    runs,
   };
 }
 

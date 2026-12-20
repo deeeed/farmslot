@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   type NativeSessionInfo,
+  type RunListRow,
   type WorkbenchFacet,
   type WorkbenchKindFilter,
   type WorkbenchRecord,
@@ -15,6 +16,7 @@ import {
   buildSessionListItems,
   filterWorkbenchRows,
   joinWorkbenchPages,
+  listedRunRecord,
   ownChatRecord,
   panesEmptyText,
   sessionOpenTarget,
@@ -268,6 +270,59 @@ test("a refused principal's own chats become rows with their parent, links and w
       .direct,
     undefined,
   );
+});
+
+test("an operator's run row says what run.list says and nests under the chat that started it", () => {
+  const listed: RunListRow = {
+    id: 'r1',
+    familyId: 'r1',
+    lane: 'production',
+    flowType: 'fix-bug',
+    status: 'human-gating',
+    project: 'demo',
+    ticketOrPr: 'TASK-1',
+    slotId: 'mini-1',
+    branch: 'fix/x',
+    taskFile: null,
+    steps: [],
+    decisions: [
+      {
+        id: 'd1',
+        type: 'review_posting',
+        title: '',
+        description: '',
+        actions: [],
+        createdAt: '2026-12-18T09:00:00.000Z',
+      },
+    ],
+    metrics: { nudgeCount: 0, runner: null, model: null },
+    origin: {
+      executionNodeId: 'local',
+      sessionId: uuid(1),
+      sessionGeneration: 'g',
+      principalId: 'me',
+      verifiedAt: '2026-12-18T09:00:00.000Z',
+    },
+    createdAt: '2026-12-18T08:00:00.000Z',
+    updatedAt: '2026-12-18T10:00:00.000Z',
+  };
+  const row = listedRunRecord(listed, 'me');
+  assert.deepEqual(
+    [row.key, row.title, row.parentKey, row.attention.direct?.since],
+    ['run:r1', 'TASK-1', `native:local/${uuid(1)}`, '2026-12-18T09:00:00.000Z'],
+  );
+  assert.equal(sessionRowView(row).context, 'mini-1 · demo · fix/x');
+  assert.deepEqual(sessionOpenTarget(row), {
+    href: { pathname: '/run/[id]', params: { id: 'r1' } },
+  });
+  const ended = listedRunRecord({ ...listed, status: 'done', decisions: [], slotId: null }, 'me');
+  assert.equal(ended.attention.direct, undefined);
+
+  // run.list names everyone's runs; Sessions keeps the projection's redaction.
+  const foreign = listedRunRecord({ ...listed, createdByPrincipalId: 'bob' }, 'me');
+  assert.equal(foreign.foreignRedacted, true);
+  assert.equal(sessionOpenTarget(foreign), null);
+  assert.doesNotMatch(JSON.stringify(foreign), /TASK-1|fix\/x|mini-1|demo/);
 });
 
 test('the list puts details first, then pins, then grouped rows and the next page', () => {

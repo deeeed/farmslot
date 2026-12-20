@@ -160,7 +160,8 @@ if (mode === 'stage-browser-filters') {
       assert.equal(params.get('artifactRun'), fixture.runs[0].id);
       assert.equal(params.get('artifact'), 'artifacts/view-sharing-report.md');
     } else {
-      assert.equal(route, '#sessions?kind=run');
+      assert.equal(route, '#terminal');
+      assert.equal(params.get('kind'), 'run');
       assert.equal(params.get('runsTab'), 'all');
     }
     await save(mode, {

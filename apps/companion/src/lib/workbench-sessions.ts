@@ -1,11 +1,14 @@
 import {
   buildWorkbenchGroups,
+  decisionNeedsOperator,
   deriveRunLifecycleView,
   flattenWorkbenchTree,
   isStandaloneNativeSessionWaiting,
   type NativeSessionInfo,
   parseWorkbenchSearchQuery,
+  type RunListRow,
   type SessionGroupMode,
+  taskTitleText,
   type TmuxWorkerWatchEntry,
   type WorkbenchExecutionState,
   type WorkbenchFacet,
@@ -40,6 +43,8 @@ export interface SessionsScope {
   panes: boolean;
   /** The Co-Pilot card and the pinned runs and chats above the rows. */
   pinned: boolean;
+  /** Runs, which `run.list` can supply to a principal refused the workbench. */
+  runs: boolean;
   /** Pinned tmux panes. */
   paneWatches: boolean;
   /** Closed chats and runs are hidden until asked for. */
@@ -55,6 +60,7 @@ export function sessionsScope({ facet, kind, query }: SessionsView): SessionsSco
   return {
     panes,
     pinned: (facet === 'all' || facet === 'chats') && (kind === 'all' || kind === 'native'),
+    runs: (facet === 'all' || facet === 'runs') && (kind === 'all' || kind === 'run'),
     paneWatches: panes || (facet === 'all' && kind === 'all'),
     closable: facet === 'all' || facet === 'runs' || facet === 'chats',
   };
@@ -290,6 +296,72 @@ export function ownChatRecord(session: NativeSessionInfo): WorkbenchRecord {
     layers: { passive: { failingChecks: 0 } },
     updatedAt: since,
     revision: '',
+  };
+}
+
+/** Whether a listed run is someone else's, whose content Sessions never shows. */
+export function isForeignRun(run: RunListRow, principalId: string | null): boolean {
+  const owner = run.createdByPrincipalId ?? run.nativeOwnerPrincipalId;
+  return Boolean(owner) && owner !== principalId;
+}
+
+/**
+ * A run from `run.list`, for the same principal: the gateway lets an operator list runs, not the
+ * workbench. Leases and pull request checks are only in the projection, so the row leaves them out,
+ * and another principal's run is redacted as the projection redacts it.
+ */
+export function listedRunRecord(run: RunListRow, principalId: string | null): WorkbenchRecord {
+  const ref = { entity: 'run' as const, runId: run.id };
+  const base: WorkbenchRecord = {
+    key: workbenchRowKey(ref),
+    ref,
+    archetype: 'run',
+    title: 'another principal',
+    roles: {},
+    executionCount: 0,
+    links: { prs: [], prCount: 0, ticketCount: 0, runCount: 0, dropCount: 0 },
+    tmuxLinkCount: 0,
+    attention: { descendantCount: 0 },
+    leases: [],
+    leasesOverflow: false,
+    layers: { passive: { failingChecks: 0 } },
+    updatedAt: run.updatedAt,
+    revision: '',
+  };
+  if (isForeignRun(run, principalId)) return { ...base, foreignRedacted: true };
+  const { origin, status } = run;
+  const prs = run.prPublications ?? [];
+  const decision = run.decisions.find(decisionNeedsOperator);
+  const direct = decision
+    ? { reason: 'decision' as const, since: decision.createdAt }
+    : status === 'blocked'
+      ? { reason: 'blocked' as const, since: run.updatedAt }
+      : undefined;
+  return {
+    ...base,
+    title: (run.summary ? taskTitleText(run.summary) : '') || run.ticketOrPr || run.id,
+    ...(origin
+      ? {
+          parentKey: workbenchRowKey({
+            entity: 'native',
+            executionNodeId: origin.executionNodeId,
+            sessionId: origin.sessionId,
+          }),
+        }
+      : {}),
+    links: {
+      ...base.links,
+      prs: prs.slice(0, 3).map(({ pr }) => ({ repo: pr.repo, number: pr.number })),
+      prCount: prs.length,
+      ticketCount: run.ticketOrPr ? 1 : 0,
+    },
+    workspace: {
+      slotId: run.slotId || undefined,
+      project: run.project,
+      branch: run.branch || undefined,
+    },
+    attention: { ...(direct ? { direct } : {}), descendantCount: 0 },
+    layers: { ...base.layers, run: { runId: run.id, status } },
   };
 }
 

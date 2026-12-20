@@ -128,3 +128,17 @@ test('selectCompanionRunList collapses superseded failed prepare attempts and by
     ['recovered'],
   );
 });
+
+test('a family or outcome from a Command Center link narrows the list', () => {
+  const runs = [
+    row('root', { status: 'done' }),
+    row('child', { status: 'failed', familyId: 'root' }),
+    row('other', { status: 'failed' }),
+  ];
+  const ids = (more: Partial<CompanionRunListQuery>) =>
+    selectCompanionRunList(runs, { ...query, ...more }).map((run) => run.id);
+  assert.deepEqual(ids({ family: 'root' }), ['root', 'child']);
+  assert.deepEqual(ids({ status: 'failed' }), ['child', 'other']);
+  assert.deepEqual(ids({ family: 'root', status: 'failed' }), ['child']);
+  assert.deepEqual(ids({ family: '', status: '' }), ['root', 'child', 'other']);
+});

@@ -11,6 +11,7 @@ import {
   type FlowFilter,
   type LaneFilter,
   type SortOption,
+  type StatusFilter,
   useRunFilterStore,
 } from '../store/run-filters';
 
@@ -39,6 +40,13 @@ const SORT_OPTIONS: { label: string; value: SortOption }[] = [
   { label: 'Newest', value: 'newest' },
   { label: 'Oldest', value: 'oldest' },
   { label: 'Duration', value: 'duration' },
+];
+
+const STATUS_OPTIONS: { label: string; value: StatusFilter; color: string }[] = [
+  { label: 'All', value: '', color: colors.textMuted },
+  { label: 'Done', value: 'done', color: colors.statusOk },
+  { label: 'Failed', value: 'failed', color: colors.statusFail },
+  { label: 'Cancelled', value: 'cancelled', color: colors.textMuted },
 ];
 
 function ChipRow<T extends string>({
@@ -78,19 +86,31 @@ function ChipRow<T extends string>({
 
 export function RunFiltersScreen() {
   const insets = useSafeAreaInsets();
-  const { filters, setFlow, setLane, setSort, setSearch, setTag, clearAll, activeCount } =
-    useRunFilterStore(
-      useShallow((s) => ({
-        filters: s.filters,
-        setFlow: s.setFlow,
-        setLane: s.setLane,
-        setSort: s.setSort,
-        setSearch: s.setSearch,
-        setTag: s.setTag,
-        clearAll: s.clearAll,
-        activeCount: s.activeCount,
-      })),
-    );
+  const {
+    filters,
+    setFlow,
+    setLane,
+    setSort,
+    setSearch,
+    setTag,
+    setStatus,
+    clearFamily,
+    clearAll,
+    activeCount,
+  } = useRunFilterStore(
+    useShallow((s) => ({
+      filters: s.filters,
+      setFlow: s.setFlow,
+      setLane: s.setLane,
+      setSort: s.setSort,
+      setSearch: s.setSearch,
+      setTag: s.setTag,
+      setStatus: s.setStatus,
+      clearFamily: s.clearFamily,
+      clearAll: s.clearAll,
+      activeCount: s.activeCount,
+    })),
+  );
   const count = activeCount();
 
   return (
@@ -134,6 +154,27 @@ export function RunFiltersScreen() {
           autoCapitalize="none"
           autoCorrect={false}
         />
+      </View>
+
+      {filters.family ? (
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Family</Text>
+          <ChipRow
+            options={[
+              { label: 'All', value: '' },
+              { label: filters.family, value: filters.family, color: colors.accent },
+            ]}
+            selected={filters.family}
+            onSelect={(family) => {
+              if (!family) clearFamily();
+            }}
+          />
+        </View>
+      ) : null}
+
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Outcome</Text>
+        <ChipRow options={STATUS_OPTIONS} selected={filters.status} onSelect={setStatus} />
       </View>
 
       <View style={styles.section}>

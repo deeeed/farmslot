@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 
 import {
   flattenTmuxWorkers,
+  isTerminalRunStatus,
   type NativeSessionInfo,
   reconcileTmuxWorkerWatchlist,
   type RunListRow,
@@ -12,6 +13,7 @@ import {
   type WorkbenchRecord,
 } from '@farmslot/protocol';
 
+import { filterRunsByQuery } from '../../lib/list-search-filter';
 import type { LabelledReadObservation } from '../../lib/resource-read-status';
 import {
   buildCopilotCardModel,
@@ -23,6 +25,8 @@ import { buildTmuxWorkerRows, filterTmuxWorkerNodes } from '../../lib/tmux-worke
 import {
   buildSessionListItems,
   filterWorkbenchRows,
+  isForeignRun,
+  listedRunRecord,
   ownChatRecord,
   panesEmptyText,
   sessionsHint,
@@ -116,22 +120,46 @@ interface WorkersListDataParams {
   workerFilter: WorkerPaneFilter;
 }
 
-/** The session rows on screen: the workbench's, or the owner's chats where it is refused. */
+/** The session rows on screen: the workbench's, or the caller's own chats and runs. */
 function useSessionRows(
   { observations, scope, showClosed, view }: WorkersListDataParams,
   filters: GlobalFilters,
   copilotEnabled: boolean,
 ) {
   const localMachine = useFleetStore((s) => resolveLocalGatewayMachine(s.fleet?.slots));
-  const { copilotVm, list, refused } = observations;
+  const { copilotVm, list } = observations;
   const chats = observations.chats.data?.sessions ?? EMPTY_CHATS;
-  const ownRows = useMemo(() => {
-    if (!refused || !scope.pinned) return EMPTY_ROWS;
+  const runs = observations.runs?.data?.runs ?? EMPTY_RUNS;
+  const ownChats = useMemo(() => {
+    if (!observations.ownRows || !scope.pinned) return EMPTY_ROWS;
     const own = partitionStandaloneNativeSessions(chats, filters, copilotVm.runtime, localMachine);
     const found = searchSessions({ ...own, showClosed, query: view.query, answer: null });
     return found.sessions.map(ownChatRecord);
-  }, [chats, copilotVm.runtime, filters, localMachine, refused, scope, showClosed, view.query]);
-  const loadedRows = refused ? ownRows : (list.rows ?? EMPTY_ROWS);
+  }, [
+    chats,
+    copilotVm.runtime,
+    filters,
+    localMachine,
+    observations.ownRows,
+    scope,
+    showClosed,
+    view.query,
+  ]);
+  const principalId = useConnectionStore((s) => s.principalId);
+  const ownRuns = useMemo(
+    () =>
+      filterRunsByQuery(runs, view.query)
+        .filter(
+          (run) =>
+            (showClosed || !isTerminalRunStatus(run.status)) &&
+            // A match would tell what the redacted row says.
+            !(view.query.trim() && isForeignRun(run, principalId)),
+        )
+        .map((run) => listedRunRecord(run, principalId)),
+    [principalId, runs, showClosed, view.query],
+  );
+  const ownRows = useMemo(() => [...ownChats, ...ownRuns], [ownChats, ownRuns]);
+  const loadedRows = observations.ownRows ? ownRows : (list.rows ?? EMPTY_ROWS);
   const rows = useMemo(() => {
     const visible = filterWorkbenchRows(loadedRows, filters, localMachine);
     // The pinned card already is the Co-Pilot's row, and without the feature there is none.
@@ -200,14 +228,15 @@ export function useWorkersListData(params: WorkersListDataParams) {
       watchlist.resolved,
     ],
   );
-  const { chats: chatsRead, readsChats, readsPanes } = observations;
+  const { chats: chatsRead, ownRows, readsChats, readsPanes, runs } = observations;
   const readObservations = useMemo(
     (): LabelledReadObservation[] => [
-      ...(scope.panes ? [] : [{ observation: list.observation, label: 'sessions' }]),
+      ...(scope.panes || ownRows ? [] : [{ observation: list.observation, label: 'sessions' }]),
       ...(readsPanes ? [{ observation: panes, label: 'workers' }] : []),
       ...(readsChats ? [{ observation: chatsRead, label: 'chats' }] : []),
+      ...(runs ? [{ observation: runs, label: 'runs' }] : []),
     ],
-    [chatsRead, list.observation, panes, readsChats, readsPanes, scope],
+    [chatsRead, list.observation, ownRows, panes, readsChats, readsPanes, runs, scope],
   );
   const facetOptions = useMemo(
     () => buildFacetOptions(scope.panes ? { tmux: tmux.counts.all } : (list.counts ?? {})),

@@ -18,7 +18,7 @@ import {
 } from '@farmslot/protocol';
 
 import { useCollapsibleHeaderScroll } from '../../components/CollapsibleHeader';
-import { useViewChoice } from '../../components/view-state';
+import { useViewChoice, useViewToggle, useViewUpdate } from '../../components/view-state';
 import { triggerSelectionHaptic } from '../../lib/haptics';
 import { heldDataUsable } from '../../lib/resource-read-status';
 import type { WorkerPaneFilter } from '../../lib/sessions-screen';
@@ -127,8 +127,8 @@ function useWorkersScrollControls(position: string) {
 
 /** The view the URL names; its search text settles once typing pauses. */
 function useSessionsView() {
-  const [facet, setFacet] = useViewChoice(WORKBENCH_FACET_FIELD);
-  const [kind, setKind] = useViewChoice(WORKBENCH_KIND_FIELD);
+  const [facet] = useViewChoice(WORKBENCH_FACET_FIELD);
+  const [kind] = useViewChoice(WORKBENCH_KIND_FIELD);
   const [sessionQuery, setSessionQuery] = useViewChoice(SESSION_SEARCH_FIELD, 'replace');
   const [query, setQuery] = useState(sessionQuery);
   useEffect(() => {
@@ -137,31 +137,25 @@ function useSessionsView() {
   }, [sessionQuery]);
   const view = useMemo((): SessionsView => ({ facet, kind, query }), [facet, kind, query]);
   const scope = useMemo(() => sessionsScope(view), [view]);
+  const update = useViewUpdate();
+  const choose = useCallback(
+    (next: { facet: WorkbenchFacet; kind: WorkbenchKindFilter }, search?: string) =>
+      update((values) => {
+        values.set(WORKBENCH_FACET_FIELD, next.facet);
+        values.set(WORKBENCH_KIND_FIELD, next.kind);
+        if (search !== undefined) values.set(SESSION_SEARCH_FIELD, search);
+      }),
+    [update],
+  );
   const chooseFacet = useCallback(
-    (next: WorkbenchFacet) => {
-      setKind(chooseWorkbenchFacet(next, kind).kind);
-      setFacet(next);
-    },
-    [kind, setFacet, setKind],
+    (next: WorkbenchFacet) => choose(chooseWorkbenchFacet(next, kind)),
+    [choose, kind],
   );
   const chooseKind = useCallback(
-    (next: WorkbenchKindFilter) => {
-      const choice = chooseWorkbenchKind(facet, next);
-      setFacet(choice.facet);
-      setKind(choice.kind);
-    },
-    [facet, setFacet, setKind],
+    (next: WorkbenchKindFilter) => choose(chooseWorkbenchKind(facet, next)),
+    [choose, facet],
   );
-  return {
-    chooseFacet,
-    chooseKind,
-    scope,
-    sessionQuery,
-    setFacet,
-    setKind,
-    setSessionQuery,
-    view,
-  };
+  return { choose, chooseFacet, chooseKind, scope, sessionQuery, setSessionQuery, view };
 }
 
 function useExpandedSessions() {
@@ -211,11 +205,12 @@ function useWatchActions() {
 export function useWorkersScreenController() {
   const focused = useIsFocused();
   const watchesChats = useWatchlistStore((s) => s.items.some((item) => item.kind === 'native'));
-  const { chooseFacet, chooseKind, scope, sessionQuery, setFacet, setKind, setSessionQuery, view } =
+  const { choose, chooseFacet, chooseKind, scope, sessionQuery, setSessionQuery, view } =
     useSessionsView();
   const [sessionGroup, setSessionGroup] = useViewChoice(SESSION_GROUP_FIELD);
   const [workerFilter, setWorkerFilter] = useState<WorkerPaneFilter>('adhoc');
-  const [showClosed, setShowClosed] = useState(false);
+  // Command Center's split view keeps the same choice under the same name.
+  const [showClosed, setShowClosed] = useViewToggle('sessions-show-closed');
   const { expandedSessions, expandSession, toggleSession } = useExpandedSessions();
 
   const inspector = useWorkbenchInspector(focused);
@@ -249,11 +244,9 @@ export function useWorkersScreenController() {
     (paneSessionKey: string) => {
       expandSession(paneSessionKey);
       setWorkerFilter('all');
-      setSessionQuery('');
-      setKind('all');
-      setFacet('tmux');
+      choose({ facet: 'tmux', kind: 'all' }, '');
     },
-    [expandSession, setFacet, setKind, setSessionQuery],
+    [choose, expandSession],
   );
   const navigation = useWorkersNavigation(showPanes);
   const scroll = useWorkersScrollControls(
@@ -262,7 +255,7 @@ export function useWorkersScreenController() {
 
   const toggleShowClosed = useCallback(() => {
     setShowClosed((prev) => !prev);
-  }, []);
+  }, [setShowClosed]);
 
   const listExtraData = useMemo(
     () => ({

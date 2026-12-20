@@ -2,3 +2,6 @@
 - Shared links keep the filter, grouping, search, selected session and details tab between Command Center and the phone.
 - Each row has a details control that shows the session's checklist, acceptance criteria, pipeline, children, device leases, diff and pull requests without leaving the list.
 - Tmux panes moved out of All into their own Tmux filter; pinned panes still show in both.
+- Operators, who may list runs but not read the workbench, see their runs in Sessions too; other people's runs stay redacted there.
+- Review's filters now include outcome and family, so a filtered run link from Command Center shows the same runs.
+- Showing closed sessions is part of the link, and one filter choice is one step Back.

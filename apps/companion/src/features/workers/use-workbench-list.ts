@@ -33,22 +33,26 @@ export function useWorkbenchList({
     [params],
   );
   const observation = useHeldRead(active, query);
-  const page = useShownPage(
+  const shown = useShownPage(
     `${view.facet} ${view.kind}`,
+    query?.id ?? '',
     observation.data,
     Boolean(observation.error),
   );
+  const page = shown?.page;
+  // While another request's page is on screen its cursor must not be read with these filters.
+  const continuable = Boolean(query) && shown?.request === query?.id;
 
   const [more, setMore] = useState<WorkbenchMorePages>();
   const [wanted, setWanted] = useState<{ request: string; revision: string; cursor: string }>();
   const loaded = useMemo(
-    () => page && joinWorkbenchPages(query?.id ?? '', page, more),
-    [more, page, query],
+    () => shown && joinWorkbenchPages(shown.request, shown.page, more),
+    [more, shown],
   );
   // A page is wanted only for the rows it continues: new rows drop the request with its cursor.
   const cursor =
-    wanted && wanted.request === loaded?.request && wanted.revision === loaded.revision
-      ? wanted.cursor
+    continuable && wanted?.request === loaded?.request && wanted?.revision === loaded?.revision
+      ? wanted?.cursor
       : undefined;
   const moreQuery = useMemo(
     () =>
@@ -73,11 +77,11 @@ export function useWorkbenchList({
 
   const loadMore = useCallback(() => {
     if (moreQuery) void getResourceCache()?.retry(moreQuery);
-    else if (loaded?.nextCursor) {
+    else if (continuable && loaded?.nextCursor) {
       const { nextCursor, request: id, revision } = loaded;
       setWanted({ request: id, revision, cursor: nextCursor });
     }
-  }, [loaded, moreQuery]);
+  }, [continuable, loaded, moreQuery]);
   const moreError = moreQuery ? next.error?.message : undefined;
 
   return {
@@ -90,9 +94,16 @@ export function useWorkbenchList({
     query,
     /** Why the gateway's grammar refuses the search text. */
     refusal: 'error' in request ? request.error : '',
-    remaining: loaded?.nextCursor && page ? page.total - loaded.rows.length : 0,
+    remaining: continuable && loaded?.nextCursor && page ? page.total - loaded.rows.length : 0,
     rows: loaded?.rows,
   };
+}
+
+/** A first page and the request it answers. */
+interface ShownPage {
+  scope: string;
+  request: string;
+  page: WorkbenchPage;
 }
 
 /**
@@ -101,11 +112,15 @@ export function useWorkbenchList({
  */
 function useShownPage(
   scope: string,
+  request: string,
   answer: WorkbenchListResult | undefined,
   failed: boolean,
-): WorkbenchPage | undefined {
-  const shown = useRef<{ scope: string; page: WorkbenchPage } | undefined>(undefined);
-  if (answer && !answer.stale) shown.current = { scope, page: answer };
-  else if (failed || shown.current?.scope !== scope) shown.current = undefined;
-  return shown.current?.page;
+): ShownPage | undefined {
+  const shown = useRef<ShownPage | undefined>(undefined);
+  if (answer && !answer.stale) {
+    // Kept identical while nothing changed, so the rows built from it are not rebuilt.
+    if (shown.current?.page !== answer || shown.current.request !== request)
+      shown.current = { scope, request, page: answer };
+  } else if (failed || shown.current?.scope !== scope) shown.current = undefined;
+  return shown.current;
 }
