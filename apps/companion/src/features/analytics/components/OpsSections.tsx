@@ -60,7 +60,7 @@ export function OpsSections({ result }: { result: AnalyticsQueryResult }) {
         {[
           `${result.matchedRuns} runs match`,
           ...statuses,
-          `${result.scannedRuns} records read`,
+          `${result.scannedRuns} runs read before filtering`,
           ...(result.parseFailures ? [`${result.parseFailures} unreadable`] : []),
         ].join(' · ')}
       </Text>

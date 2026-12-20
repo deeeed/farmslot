@@ -138,7 +138,10 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 function dayStart(day: string): string | null {
   if (!DAY.test(day)) return null;
   const ms = Date.parse(`${day}T00:00:00.000Z`);
-  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+  if (!Number.isFinite(ms)) return null;
+  // Date.parse rolls an impossible day over (February 30 becomes March 2).
+  const start = new Date(ms).toISOString();
+  return start.startsWith(day) ? start : null;
 }
 
 /** Why a custom range cannot be queried, or null when it can (or is not custom). */

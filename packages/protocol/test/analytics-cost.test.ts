@@ -112,5 +112,6 @@ test('a reversed custom range is reported instead of broadening the query', () =
   assert.equal(analyticsViewRangeError({ ...view, range: '7d' }), null);
   assert.match(analyticsViewRangeError({ ...view, from: 'garbage' }) ?? '', /From date is not/);
   assert.match(analyticsViewRangeError({ ...view, to: '2026-13-01' }) ?? '', /To date is not/);
+  assert.match(analyticsViewRangeError({ ...view, to: '2026-02-30' }) ?? '', /To date is not/);
   assert.equal(analyticsViewRangeError({ ...view, from: '' }), null, 'an open bound is allowed');
 });
