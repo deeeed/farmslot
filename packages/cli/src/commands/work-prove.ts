@@ -1,0 +1,150 @@
+import type { Command } from 'commander';
+
+import {
+  isWorkState,
+  proveWorkUnit,
+  waitForWorkUnit,
+  WORK_STATES,
+  type WorkWaitCondition,
+} from '@farmslot/agent-runtime/observable-work';
+
+import {
+  collect,
+  expectedSeq,
+  requireId,
+  rootFlags,
+  type RootOptions,
+  seqFlags,
+  type SeqOptions,
+  store,
+  written,
+} from './work-common.js';
+import { usage, wholeNumber } from './work-input.js';
+import { runWorkCommand, type WorkCallContext, workCommand } from './work-output.js';
+
+// `prove` runs a command and keeps what it did as the unit's proof; `wait` blocks until a unit
+// changes the way its owner is waiting for.
+
+const RECORDER = 'farmslot work prove';
+
+interface ProveOptions extends SeqOptions {
+  attach?: string[];
+}
+
+function registerProve(work: Command): void {
+  seqFlags(work.command('prove [id] [command...]'))
+    .description(
+      'Run a command after --, keep its exit code, output and --attach files as evidence, and set the proof',
+    )
+    .option('--attach <path>', 'A file the command wrote, kept as evidence (repeatable)', collect)
+    .action(
+      async (
+        id: string | undefined,
+        argv: string[] | undefined,
+        options: ProveOptions,
+        cmd: Command,
+      ) => {
+        const context: WorkCallContext = { id };
+        await runWorkCommand(cmd, context, async () => {
+          const target = store(options, context);
+          const unit = requireId(id);
+          const seq = expectedSeq(options, target, unit);
+          if (!argv?.length) throw usage('name the command to run after --, like -- yarn test');
+          const result = await proveWorkUnit(
+            unit,
+            seq,
+            {
+              argv,
+              cwd: process.cwd(),
+              attach: options.attach,
+              recorder: RECORDER,
+              // Output goes to stderr as it arrives, so stdout stays one report.
+              onOutput: (chunk) => process.stderr.write(chunk),
+            },
+            target,
+          );
+          const shown = written(result.snapshot, context);
+          const verify = workCommand(`verify ${unit} --require-pass`, context);
+          const how = result.signal ?? `exit code ${String(result.exitCode)}`;
+          return {
+            data: {
+              ...shown.data,
+              digest: result.digest,
+              exitCode: result.exitCode,
+              signal: result.signal,
+              passed: result.passed,
+              provenance: 'cli-command-capture',
+              verifyCommand: verify,
+            },
+            text: `${result.passed ? 'The command passed' : `The command failed (${how})`}; its evidence is ${result.digest}\nCheck it: ${verify}\n${shown.text}`,
+            exitCode: result.passed ? 0 : 1,
+          };
+        });
+      },
+    );
+}
+
+interface WaitOptions extends RootOptions {
+  until?: string;
+  sinceSeq?: string;
+  timeout?: string;
+}
+
+/**
+ * --timeout of this verb. The program's own --timeout <ms> takes the flag wherever it appears, so a
+ * value given on the command line is read back from it.
+ */
+function timeoutSeconds(options: WaitOptions, cmd: Command): string | undefined {
+  if (options.timeout !== undefined) return options.timeout;
+  for (let parent = cmd.parent; parent; parent = parent.parent)
+    if (parent.getOptionValueSource('timeout') === 'cli')
+      return String(parent.getOptionValue('timeout'));
+  return undefined;
+}
+
+function waitMs(seconds: string | undefined): number | undefined {
+  if (seconds === undefined) return undefined;
+  if (!/^\d+(?:\.\d+)?$/.test(seconds))
+    throw usage(`--timeout is in seconds, got ${JSON.stringify(seconds)}`, {
+      '--timeout': '<seconds>',
+    });
+  return Math.round(Number(seconds) * 1000);
+}
+
+function registerWait(work: Command): void {
+  rootFlags(work.command('wait [id]'))
+    .description('Wait until the open question has a reply, or --until a state, or --since-seq')
+    .option('--until <state>', `Wait for this state (${WORK_STATES.join(', ')})`)
+    .option('--since-seq <n>', 'Wait for any revision after this one')
+    .option('--timeout <seconds>', 'Give up after this long and exit 6')
+    .action(async (id: string | undefined, options: WaitOptions, cmd: Command) => {
+      const context: WorkCallContext = { id };
+      await runWorkCommand(cmd, context, async () => {
+        const { root } = store(options, context);
+        const unit = requireId(id);
+        const { until } = options;
+        if (until !== undefined && !isWorkState(until))
+          throw usage(`--until must be one of ${WORK_STATES.join(', ')}`, {
+            '--until': '<state>',
+          });
+        const condition: WorkWaitCondition = {
+          ...(until === undefined ? {} : { until }),
+          ...(options.sinceSeq === undefined
+            ? {}
+            : { sinceSeq: wholeNumber(options.sinceSeq, '--since-seq') }),
+        };
+        const timeoutMs = waitMs(timeoutSeconds(options, cmd));
+        const { snapshot, outcome } = await waitForWorkUnit(root, unit, condition, { timeoutMs });
+        const shown = written(snapshot, context);
+        return {
+          data: { ...shown.data, outcome },
+          text: `${outcome}\n${shown.text}`,
+        };
+      });
+    });
+}
+
+export function registerProveAndWait(work: Command): void {
+  registerProve(work);
+  registerWait(work);
+}

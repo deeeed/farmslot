@@ -1,18 +1,38 @@
 import { Command } from 'commander';
 
-import { loadCheckoutEnv } from './onboarding/env-file.js';
-import { bootstrapFarmslotHome, repoRoot } from './onboarding/workspace.js';
-import { LAZY_COMMANDS } from './entry-lazy-commands.js';
+// Only modules without workspace imports load here: a standalone command (STANDALONE_COMMANDS)
+// must not need the rest of the workspace, built or not.
+import { LAZY_COMMANDS, STANDALONE_COMMANDS } from './entry-lazy-commands.js';
 import { errorEnvelope } from './envelope.js';
-import { DEFAULT_GATEWAY_URL } from './gateway-profiles.js';
+import { DEFAULT_GATEWAY_URL } from './gateway-defaults.js';
 import { installStdoutEpipeHandler, OutputContext } from './output.js';
 
 installStdoutEpipeHandler();
 
-// Load per-checkout .env.ports / .env (FARMSLOT_HOME, GW_URL, ports) before anything reads
-// them; the shell environment always wins. Then recover a custom home from persisted state.
-loadCheckoutEnv(repoRoot());
-bootstrapFarmslotHome();
+// The commands agents call most do not need the unrelated command graph (entry-lazy-commands).
+const valueFlags = new Set(['--url', '--gateway', '--timeout']);
+const invocation = process.argv.slice(2);
+let commandName: string | undefined;
+for (let index = 0; index < invocation.length; index++) {
+  const token = invocation[index]!;
+  if (valueFlags.has(token)) {
+    index++;
+    continue;
+  }
+  if (!token.startsWith('-')) {
+    commandName = token;
+    break;
+  }
+}
+
+if (!commandName || !STANDALONE_COMMANDS.has(commandName)) {
+  // Load per-checkout .env.ports / .env (FARMSLOT_HOME, GW_URL, ports) before anything reads
+  // them; the shell environment always wins. Then recover a custom home from persisted state.
+  const { loadCheckoutEnv } = await import('./onboarding/env-file.js');
+  const { bootstrapFarmslotHome, repoRoot } = await import('./onboarding/workspace.js');
+  loadCheckoutEnv(repoRoot());
+  bootstrapFarmslotHome();
+}
 
 const program = new Command();
 
@@ -32,21 +52,6 @@ program
 // inherited settings at .command() time, so a late override never reaches them.
 program.exitOverride();
 
-// The commands agents call most do not need the unrelated command graph (entry-lazy-commands).
-const valueFlags = new Set(['--url', '--gateway', '--timeout']);
-const invocation = process.argv.slice(2);
-let commandName: string | undefined;
-for (let index = 0; index < invocation.length; index++) {
-  const token = invocation[index]!;
-  if (valueFlags.has(token)) {
-    index++;
-    continue;
-  }
-  if (!token.startsWith('-')) {
-    commandName = token;
-    break;
-  }
-}
 const lazyCommand = commandName ? LAZY_COMMANDS[commandName] : undefined;
 if (lazyCommand) await lazyCommand(program);
 else (await import('./entry-commands.js')).registerCommands(program);

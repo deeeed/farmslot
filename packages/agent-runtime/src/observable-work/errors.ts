@@ -1,5 +1,12 @@
 /** Exit codes of the reference interface (Observable Work Spec v1 §9). */
-export const OBSERVABLE_WORK_EXIT_CODES = { invalid: 2, conflict: 3, busy: 4, io: 5 } as const;
+export const OBSERVABLE_WORK_EXIT_CODES = {
+  invalid: 2,
+  conflict: 3,
+  busy: 4,
+  io: 5,
+  /** `wait` ran out of time before its condition held; nothing was written. */
+  timeout: 6,
+} as const;
 
 export type ObservableWorkErrorKind = keyof typeof OBSERVABLE_WORK_EXIT_CODES;
 

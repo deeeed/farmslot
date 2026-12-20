@@ -19,6 +19,7 @@ import { isLoopbackHost } from '@farmslot/protocol/node/loopback-host';
 
 import { isCheckoutGatewayUrl } from './onboarding/env-file.js';
 import type { GatewayCredential } from './gateway-client.js';
+import { DEFAULT_GATEWAY_PORT, DEFAULT_GATEWAY_URL } from './gateway-defaults.js';
 
 export type { GatewayAuthMode };
 
@@ -38,8 +39,7 @@ export interface GatewayProfilesFile {
 
 const profileVersions = new WeakMap<GatewayProfilesFile, { path: string; digest: string | null }>();
 
-export const DEFAULT_GATEWAY_PORT = 7777;
-export const DEFAULT_GATEWAY_URL = `ws://localhost:${DEFAULT_GATEWAY_PORT}`;
+export { DEFAULT_GATEWAY_PORT, DEFAULT_GATEWAY_URL };
 
 export function profilesPath(env: NodeJS.ProcessEnv = process.env): string {
   return join(currentFarmPaths('node', env).config, 'gateways.json');

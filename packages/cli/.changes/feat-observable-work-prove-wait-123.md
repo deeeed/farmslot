@@ -1,0 +1,5 @@
+- Add `farmslot work prove <id> --if-seq <n> -- <command...>`. It runs the command, keeps its exit code, output and `--attach` files as content-addressed evidence beside the unit, and links it as the unit's proof.
+- Add `farmslot work wait <id>`. It waits for a reply to the open question, or for `--until <state>` or `--since-seq <n>`, without polling hard. `--timeout <seconds>` exits 6 with a JSON envelope.
+- After `farmslot work put --ask`, `next` now points the owner to `farmslot work wait <id>`. `replyCommand` is still for whoever answers.
+- `farmslot work verify` checks captured-command proofs without extra flags, against the repo and HEAD of the current checkout, and reports where the outcome came from (`outcomeSource`).
+- `farmslot work` no longer loads the checkout bootstrap or other workspace packages, so it runs where only its own runtime is available.

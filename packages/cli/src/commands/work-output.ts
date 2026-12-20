@@ -1,6 +1,7 @@
 import { type Command, CommanderError } from 'commander';
 
 import {
+  COMMAND_CAPTURE_FORMAT,
   findWorkUnit,
   isTerminalWorkState,
   ObservableWorkError,
@@ -29,6 +30,8 @@ const EXAMPLES: Record<string, string> = {
   reply: 'reply <id> --if-seq <seq> <choice>',
   resolve: 'resolve <id> --if-seq <seq> <resolution> <state>',
   verify: `verify <id> ${VERIFY_FLAGS}`,
+  prove: 'prove <id> --if-seq <seq> -- <command...>',
+  wait: 'wait <id>',
   reconcile: 'reconcile --task-dir <dir>',
 };
 /** The verbs whose flags are the report itself. */
@@ -63,12 +66,16 @@ export function replyCommand(
 /** The command that moves this unit on from where it is now. */
 export function nextCommand(snapshot: WorkSnapshot, context: WorkCallContext): string {
   const { id, seq, ask, plan } = snapshot;
-  if (isTerminalWorkState(snapshot.state))
-    return workCommand(snapshot.proof ? `verify ${id} ${VERIFY_FLAGS}` : `read ${id}`, context);
+  if (isTerminalWorkState(snapshot.state)) {
+    if (!snapshot.proof) return workCommand(`read ${id}`, context);
+    // A captured command's evidence is beside the unit and its target is the reader's checkout.
+    const captured = snapshot.proof.format === COMMAND_CAPTURE_FORMAT;
+    return workCommand(`verify ${id} ${captured ? '--require-pass' : VERIFY_FLAGS}`, context);
+  }
   if (ask?.reply !== undefined)
     return workCommand(`resolve ${id} --if-seq ${seq} accept running`, context);
-  // Only someone else may answer, so the owner reads until ask.reply is there.
-  if (ask) return workCommand(`read ${id}`, context);
+  // Only someone else may answer, so the owner waits until ask.reply is there.
+  if (ask) return workCommand(`wait ${id}`, context);
   if (plan && plan.done < plan.total)
     return workCommand(`step ${id} --if-seq ${seq} --done ${plan.done + 1}`, context);
   return workCommand(`put ${id} --if-seq ${seq} --state done`, context);
@@ -114,6 +121,8 @@ function userAction(error: ObservableWorkError, cmd: Command, context: WorkCallC
   if (error.commitUnknown)
     return `Read what was published before acting: ${workCommand(`read ${id ?? ''}`.trim(), context)}`;
   if (error.kind === 'busy') return 'Run the same command again; nothing was written.';
+  // Waiting again is safe: wait writes nothing.
+  if (error.kind === 'timeout') return sameCommand(cmd, { '--timeout': '<seconds>' }, context);
   if (verb === 'check') return checkAction(context);
   const snapshot = currentSnapshot(context);
   const read = workCommand(snapshot ? `read ${snapshot.id}` : 'read', context);

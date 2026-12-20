@@ -16,6 +16,8 @@ export interface ProofChecks {
   byteIntegrity: ByteIntegrity;
   targetMatch: TargetMatch;
   executionOutcome: ExecutionOutcome;
+  /** Who recorded the run result the outcome rests on, when the format tells them apart. */
+  outcomeSource?: string;
   reasons: string[];
 }
 

@@ -25,9 +25,22 @@ export interface Envelope {
     units: WorkSnapshot[];
     verifiedPass: boolean;
     byteIntegrity: string;
+    executionOutcome: string;
+    summary: string;
+    outcomeSource?: string;
     reasons: string[];
+    outcome?: string;
+    passed?: boolean;
+    digest?: string;
+    verifyCommand?: string;
+    target?: { repo: string; revision: string; source: string } | null;
   };
-  error: { message: string; userAction: string; details?: { currentSeq?: number } };
+  error: {
+    code: string;
+    message: string;
+    userAction: string;
+    details?: { id?: string; currentSeq?: number };
+  };
 }
 
 export function setup(t: TestContext) {

@@ -1,102 +1,43 @@
-import { statSync } from 'node:fs';
-import path from 'node:path';
-
 import type { Command } from 'commander';
 
 import {
   createWorkUnit,
   isWorkResolution,
   isWorkState,
-  MAX_SNAPSHOT_BYTES,
-  parseStrictJsonObject,
-  parseWorkSnapshot,
   putWorkUnit,
-  readNamedFile,
   readWorkCollection,
   readWorkUnit,
   replyToWorkUnit,
-  resolveWorkRoot,
   resolveWorkUnit,
   sumWorkCost,
-  verifyWorkProof,
-  WORK_ID,
   WORK_RESOLUTIONS,
   WORK_STATES,
-  type WorkSnapshot,
-  type WorkStoreOptions,
 } from '@farmslot/agent-runtime/observable-work';
 
 import {
-  fieldsFromFlags,
-  readStdinFields,
-  usage,
-  wholeNumber,
-  type WorkFieldOptions,
-} from './work-input.js';
+  collect,
+  expectedSeq,
+  requireId,
+  rootFlags,
+  type RootOptions,
+  seqFlags,
+  type SeqOptions,
+  store,
+  writeFlags,
+  written,
+} from './work-common.js';
+import { fieldsFromFlags, readStdinFields, usage, type WorkFieldOptions } from './work-input.js';
 import {
   describeUnit,
-  nextCommand,
-  replyCommand,
   runWorkCommand,
   teachUsageErrors,
   type WorkCallContext,
 } from './work-output.js';
+import { registerProveAndWait } from './work-prove.js';
+import { registerChecks } from './work-verify.js';
 
 // `farmslot work`: the reference interface of docs/specs/observable-work-v1.md §9.
 
-interface RootOptions {
-  root?: string;
-  lockTimeout?: string;
-}
-interface SeqOptions extends RootOptions {
-  ifSeq?: string;
-}
-
-const collect = (value: string, previous: string[] | undefined) => [...(previous ?? []), value];
-
-function store(options: RootOptions, context: WorkCallContext): WorkStoreOptions {
-  context.root = options.root;
-  context.badRoot = true;
-  const { path: root, source } = resolveWorkRoot({ root: options.root });
-  context.rootPath = root;
-  context.badRoot = false;
-  context.absentRoot =
-    source !== 'git' && !statSync(root, { throwIfNoEntry: false })?.isDirectory();
-  return {
-    root,
-    ...(options.lockTimeout === undefined
-      ? {}
-      : { lockTimeoutMs: wholeNumber(options.lockTimeout, '--lock-timeout') }),
-  };
-}
-
-function expectedSeq(options: SeqOptions, target: WorkStoreOptions, id: string): number {
-  if (options.ifSeq !== undefined) return wholeNumber(options.ifSeq, '--if-seq');
-  const { seq } = readWorkUnit(target.root, id).snapshot;
-  throw usage(`--if-seq is required: name the revision you read (the unit is at seq ${seq})`);
-}
-
-function written(snapshot: WorkSnapshot, context: WorkCallContext) {
-  const next = nextCommand(snapshot, context);
-  const reply = replyCommand(snapshot, context);
-  return {
-    data: { snapshot, next, ...(reply ? { replyCommand: reply } : {}) },
-    text: `${describeUnit(snapshot)}\nNext: ${next}\n${reply ? `For whoever answers: ${reply}\n` : ''}`,
-  };
-}
-
-function rootFlags(command: Command): Command {
-  return teachUsageErrors(command).option(
-    '--root <dir>',
-    'Absolute collection root (default: OBSERVABLE_WORK_ROOT, else one per Git worktree)',
-  );
-}
-function writeFlags(command: Command): Command {
-  return rootFlags(command).option('--lock-timeout <ms>', 'How long to wait for another writer');
-}
-function seqFlags(command: Command): Command {
-  return writeFlags(command).option('--if-seq <n>', 'The revision you read; a mismatch exits 3');
-}
 function planFlags(command: Command): Command {
   return command
     .option('--done <n>', 'Finished plan steps')
@@ -230,11 +171,6 @@ async function edit(
   });
 }
 
-function requireId(id: string | undefined): string {
-  if (id === undefined) throw usage('a unit id is required; farmslot work read lists them');
-  return id;
-}
-
 function registerDecisionVerbs(work: Command): void {
   seqFlags(work.command('reply [id] [choice]'))
     .description('Propose an answer to the open question; the first reply wins')
@@ -282,83 +218,6 @@ function registerDecisionVerbs(work: Command): void {
     );
 }
 
-interface VerifyOptions extends RootOptions {
-  store?: string;
-  repo?: string;
-  head?: string;
-  runResult?: string;
-  requirePass?: boolean;
-}
-
-function registerChecks(work: Command): void {
-  rootFlags(work.command('check [id-or-file]'))
-    .description('Validate one snapshot: a unit id under the root, or the path of a file')
-    .action(async (target: string | undefined, options: RootOptions, cmd: Command) => {
-      const context: WorkCallContext = { root: options.root };
-      await runWorkCommand(cmd, context, () => {
-        if (target === undefined) throw usage('a unit id or a snapshot file is required');
-        // Any other text is a path, so ./<id> still names a file that looks like an id.
-        const snapshot = WORK_ID.test(target)
-          ? readWorkUnit(store(options, context).root, target).snapshot
-          : parseWorkSnapshot(readNamedFile(target, MAX_SNAPSHOT_BYTES));
-        const profiles = ['L0', 'L1', 'D', 'P'];
-        return {
-          data: { valid: true, snapshot, supportedProfiles: profiles },
-          text: `valid\n${describeUnit(snapshot)}\n`,
-        };
-      });
-    });
-  rootFlags(work.command('verify [id]'))
-    .description("Check a unit's proof: bytes, target and outcome, reported separately")
-    .option('--store <dir>', 'Local evidence folder holding bundles/ and blobs/')
-    .option('--repo <owner/name>', 'The repository you expect, chosen by you')
-    .option('--head <sha>', 'The full commit you expect, for example the current PR head')
-    .option('--run-result <file>', 'JSON run result you trust, from the recipe run itself')
-    .option('--require-pass', 'Exit 1 unless all three checks hold (verifiedPass is true)')
-    .action(async (id: string | undefined, options: VerifyOptions, cmd: Command) => {
-      const context: WorkCallContext = { id };
-      await runWorkCommand(cmd, context, async () => {
-        const { root } = store(options, context);
-        const { snapshot } = readWorkUnit(root, requireId(id));
-        if ((options.repo === undefined) !== (options.head === undefined))
-          throw usage(
-            '--repo and --head name one target; give both',
-            options.repo === undefined ? { '--repo': '<owner/name>' } : { '--head': '<sha>' },
-          );
-        const report = verifyWorkProof(
-          snapshot.proof,
-          await evidenceRegistry(options),
-          options.repo && options.head ? { repo: options.repo, revision: options.head } : undefined,
-        );
-        return {
-          data: { id: snapshot.id, seq: snapshot.seq, proof: snapshot.proof ?? null, ...report },
-          text: [
-            report.summary,
-            `  bytes: ${report.byteIntegrity}`,
-            `  target: ${report.targetMatch}`,
-            `  outcome: ${report.executionOutcome}`,
-            ...report.reasons.map((reason) => `  ${reason}`),
-            '',
-          ].join('\n'),
-          exitCode: options.requirePass && !report.verifiedPass ? 1 : 0,
-        };
-      });
-    });
-}
-
-async function evidenceRegistry(options: VerifyOptions) {
-  if (options.store === undefined) return new Map();
-  const { FARMSLOT_EVIDENCE_FORMAT, farmslotEvidenceResolver } =
-    await import('@farmslot/agent-runtime/observable-work/farmslot');
-  let runResult: unknown;
-  if (options.runResult !== undefined) {
-    // Strict, because JSON.parse would let a second "runPassed" overrule the first.
-    runResult = parseStrictJsonObject(readNamedFile(options.runResult, MAX_SNAPSHOT_BYTES));
-  }
-  const resolver = farmslotEvidenceResolver({ store: path.resolve(options.store), runResult });
-  return new Map([[FARMSLOT_EVIDENCE_FORMAT, resolver]]);
-}
-
 interface ReconcileCliOptions extends RootOptions {
   taskDir?: string;
   run?: string;
@@ -403,6 +262,7 @@ export function registerWorkCommand(program: Command): void {
   registerOwnerVerbs(work);
   registerRead(work);
   registerDecisionVerbs(work);
+  registerProveAndWait(work);
   registerChecks(work);
   registerReconcile(work);
 }

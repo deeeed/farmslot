@@ -110,7 +110,7 @@ describe('farmslot work ergonomics', () => {
       work(['put', open, '--ask', 'Keep it?', ...CHOICES, ...at]),
       work(verify),
     ]);
-    assert.equal(asked.data.next, `farmslot work read ${open} --root ${root}`);
+    assert.equal(asked.data.next, `farmslot work wait ${open} --root ${root}`);
     assert.equal(
       asked.data.replyCommand,
       `farmslot work reply ${open} --if-seq 2 <choice> --root ${root}`,
@@ -171,9 +171,9 @@ describe('farmslot work ergonomics', () => {
     const { work } = inProcess(t);
     const asked = await work(['init', '--title', 'Choose', '--ask', 'Keep it?', ...CHOICES]);
     const { id } = asked.data.snapshot;
-    const read = await work(asked.data.next.split(' ').slice(2));
+    const read = await work(['read', id]);
     for (const { data } of [asked, read]) {
-      assert.equal(data.next, `farmslot work read ${id}`);
+      assert.equal(data.next, `farmslot work wait ${id}`);
       assert.equal(data.replyCommand, `farmslot work reply ${id} --if-seq 1 <choice>`);
     }
     const replied = await work(['reply', id, 'keep', '--if-seq', '1']);

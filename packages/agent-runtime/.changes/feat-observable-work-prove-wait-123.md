@@ -1,0 +1,2 @@
+- Add the `org.observable-work.command-capture.v1` proof format to the Observable Work runtime (`proveWorkUnit`, `commandCaptureResolver`). It keeps deterministic manifests, content-addressed blobs and a run result that says it was recorded by the capturing tool.
+- Add `waitForWorkUnit`, which waits for a reply, a state or a later revision, driven by a directory watch, plus exit code 6 for a timeout.
