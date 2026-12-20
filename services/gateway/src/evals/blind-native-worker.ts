@@ -65,7 +65,8 @@ export function blindNativeLaunch(input: {
   );
   const readiness = seatbelt ? getRunnerDefinition(runner).blindReadiness : undefined;
   const login = readiness?.authEnvironment;
-  // claude-ready checks a configured home's prompts; only the host can check its login.
+  // claude-ready checks a configured home's prompts; only the host can check its login. Both
+  // resolve a relative home as the worker does, from its checkout.
   const storedLoginHome = readiness?.action === 'claude-ready' && set.CLAUDE_CONFIG_DIR;
   return {
     environment: { set, unset },
@@ -75,7 +76,9 @@ export function blindNativeLaunch(input: {
       environmentNames: names,
       environment: blindStaticEnvironment(boundary),
       ...(login ? { authEnvironment: [...login] } : {}),
-      ...(storedLoginHome ? { storedLoginHome: path.posix.resolve('/', storedLoginHome) } : {}),
+      ...(storedLoginHome
+        ? { storedLoginHome: path.posix.resolve(vars.remoteRepo, storedLoginHome) }
+        : {}),
     },
   };
 }

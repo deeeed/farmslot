@@ -165,10 +165,18 @@ test('a capsule trial whose first worker never got its prompt relinquishes the c
     commandId: 'command',
   };
   const native = (fields: object) => trial({}, { nativeSession: { ...reservation, ...fields } });
+  const at = '2026-11-15T07:00:01Z';
   assert.equal(failedBeforeWorkerLaunch(native({})), true, 'no native host was asked');
-  const launchRequestedAt = '2026-11-15T07:00:01Z';
-  assert.equal(failedBeforeWorkerLaunch(native({ launchRequestedAt })), false, 'host was asked');
-  assert.equal(failedBeforeWorkerLaunch(native({ generation: 'g' })), false, 'session ran');
+  const refused = native({ launchRequestedAt: at });
+  assert.equal(failedBeforeWorkerLaunch(refused), true, 'the host refused the start');
+  refused.agentContexts![0]!.promptDeliveryStartedAt = at;
+  assert.equal(failedBeforeWorkerLaunch(refused), false, 'the prompt may have arrived');
+  for (const used of [
+    { acceptedAt: at },
+    { recovery: { fromGeneration: 'g', commandId: 'c' } },
+    { handoffFrom: { runId: 'r', contextId: 'c', leaseId: 'l' } },
+  ])
+    assert.equal(failedBeforeWorkerLaunch(native(used)), false, Object.keys(used)[0]);
   assert.equal(failedBeforeWorkerLaunch(trial({ firstOutput: {} })), false, 'has output');
   assert.equal(failedBeforeWorkerLaunch(trial({ executionPolicy: 'normal-slot' })), false);
   const relaunch = trial();

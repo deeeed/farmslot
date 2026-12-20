@@ -58,6 +58,11 @@ test('a configured Claude home is kept, and only Claude may use the login stored
   assert.ok(!environment.unset.includes('CLAUDE_CONFIG_DIR'));
   assert.deepEqual(blind.authEnvironment, ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY']);
   assert.equal(blind.storedLoginHome, '/trial/claude');
+  const relative = launch('claude', 'opus', { CLAUDE_CONFIG_DIR: '../trial-login' });
+  assert.equal(
+    relative.blind.storedLoginHome,
+    path.posix.resolve(makeVars().remoteRepo, '../trial-login'),
+  );
   const shared = launch('antigravity', 'gemini-4-neon-low', { CLAUDE_CONFIG_DIR: '/trial/claude' });
   assert.deepEqual(shared.blind.authEnvironment, ['GEMINI_API_KEY']);
   assert.equal(shared.blind.storedLoginHome, undefined);
