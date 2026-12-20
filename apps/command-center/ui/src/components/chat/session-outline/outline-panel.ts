@@ -56,11 +56,11 @@ function currentIndex(starts: readonly number[], current: number | undefined): n
   return current === undefined ? -1 : starts.filter((start) => start <= current).length - 1;
 }
 
-/** Switches between the landmarks and the full list; a short session has nothing more to show. */
+/** Switches between the landmarks and the full list, where that offers more. */
 function renderScope({ model, tab, openTab }: OutlinePanelView) {
   const { length: few } = model.curatedBookmarks;
   const { length: total } = model.bookmarks;
-  if (few === total && tab !== 'all') return nothing;
+  if (!model.hasAllBookmarksView() && tab !== 'all') return nothing;
   const scopes = [
     ['bookmarks', `Highlights (${few})`],
     ['all', `All (${total})`],

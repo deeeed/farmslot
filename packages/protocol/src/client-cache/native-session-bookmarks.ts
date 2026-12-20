@@ -171,14 +171,24 @@ function strongest(
   });
 }
 
+/** The best bookmark of every place: a message that links many pull requests is one place. */
+function onePerSequence(bookmarks: readonly NativeBookmark[]): NativeBookmark[] {
+  const places = new Map<number, NativeBookmark>();
+  for (const bookmark of bookmarks) {
+    const held = places.get(bookmark.sequence);
+    if (!held || signalRank(bookmark) < signalRank(held)) places.set(bookmark.sequence, bookmark);
+  }
+  return [...places.values()];
+}
+
 /**
- * About ten landmarks spread over the bookmarked part of the session, in journal order: the first
- * and last with the best signal there is, and the best one of every tenth of the span between.
- * Where tenths are empty, the best bookmarks farthest from the others fill up.
+ * About ten landmarks spread over the bookmarked part of the session, in journal order, each at a
+ * place of its own: the first and last with the best signal there is, and the best one of every
+ * tenth of the span between. Where tenths are empty, the best bookmarks farthest from the others
+ * fill up.
  */
-export function nativeCuratedBookmarks(
-  bookmarks: readonly NativeBookmark[],
-): readonly NativeBookmark[] {
+export function nativeCuratedBookmarks(all: readonly NativeBookmark[]): readonly NativeBookmark[] {
+  const bookmarks = onePerSequence(all);
   if (bookmarks.length <= LANDMARKS) return bookmarks;
   const start = bookmarks[0]!.sequence;
   const width = (bookmarks.at(-1)!.sequence - start + 1) / LANDMARKS;

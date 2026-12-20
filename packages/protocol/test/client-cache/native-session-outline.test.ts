@@ -339,6 +339,84 @@ test('few bookmarks all show, and work bunched at both ends still fills the land
   assert.ok(landmarks.every(({ signal }) => signal === 'operator'));
 });
 
+test('a message that links many pull requests takes one landmark, in short and long sessions', () => {
+  const links = (from: number, count: number, commandId: string) =>
+    answer(
+      Array.from({ length: count }, (_, i) => `https://github.com/acme/app/pull/${from + i}`).join(
+        ' ',
+      ),
+      commandId,
+    );
+  const places = (landmarks: ReturnType<typeof nativeCuratedBookmarks>) =>
+    landmarks.map(({ sequence }) => sequence);
+  const short = nativeSessionBookmarks(
+    nativeTimeline(
+      journal(prompt('Open the pull requests'), links(1, 8, 'a'), tool('yarn test', 'failed')),
+    ),
+  );
+  assert.equal(short.length, 10);
+  assert.deepEqual(places(nativeCuratedBookmarks(short)), [1, 2, 3]);
+
+  // Work bunched at the start leaves empty tenths, and links fill those before errors do.
+  const events = journal(
+    prompt('Open the pull requests'),
+    links(1, 12, 'a'),
+    ...Array.from({ length: 9 }, (_, index) => tool(`yarn test ${index}`, 'failed')),
+    prompt('Now fix what failed'),
+  );
+  events.at(-1)!.sequence = 1_000;
+  const long = nativeSessionBookmarks(nativeTimeline(events));
+  const landmarks = nativeCuratedBookmarks(long);
+  assert.equal(landmarks.length, 10);
+  assert.equal(new Set(places(landmarks)).size, 10);
+  assert.equal(landmarks.filter(({ kind }) => kind === 'link').length, 1);
+  assert.equal(landmarks.filter(({ kind }) => kind === 'error').length, 7);
+});
+
+test('a short session offers the full list when it has kinds to filter or more to show', () => {
+  const offers = (...bodies: Body[]) => {
+    const { model } = outlineModel(async () => titles);
+    model.select({ sessionId: 'session' });
+    model.update(nativeTimeline(journal(...bodies)), false);
+    return model.hasAllBookmarksView();
+  };
+  assert.equal(offers(prompt('Run the tests'), tool('yarn test', 'failed')), true);
+  assert.equal(offers(prompt('Run the tests'), prompt('Run them again')), false);
+  const links = 'https://github.com/acme/app/pull/1 https://github.com/acme/app/pull/2';
+  assert.equal(offers(answer(links)), true, 'one highlight stands for two links');
+});
+
+test('the marks of a filtered list are worked out once until the session changes', () => {
+  const { model } = outlineModel(async () => titles);
+  model.select({ sessionId: 'session' });
+  model.update(nativeTimeline(session), false);
+  const marks = () => model.railStops('all', ['prompt']);
+  const first = marks();
+  assert.equal(first.length, 2);
+  assert.equal(marks(), first);
+  assert.notEqual(model.railStops('all', ['error']), first);
+  assert.deepEqual(
+    model.railStops('all', ['error']).map(({ kind }) => kind),
+    ['prompt', 'link', 'prompt'],
+  );
+
+  const before = marks();
+  model.update(
+    nativeTimeline([
+      ...session,
+      ...journal(tool('yarn lint', 'failed')).map((event) => ({
+        ...event,
+        sequence: 99,
+      })),
+    ]),
+    false,
+  );
+  assert.notEqual(marks(), before);
+  assert.equal(marks().length, 3, 'the new failure is marked');
+  model.select({ sessionId: 'next' });
+  assert.deepEqual(marks(), []);
+});
+
 test('a long session reads as about ten chapters of even length, named after the operator', () => {
   const steps = nativeSessionSegments(longEntries);
   assert.ok(steps.length > 400, 'the chapter model still reads every step');

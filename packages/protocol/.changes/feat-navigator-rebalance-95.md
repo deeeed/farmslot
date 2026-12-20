@@ -1,3 +1,4 @@
 - Session outline: add `curatedBookmarks`, about ten landmarks spread over a session. The operator's own messages come first, and messages from other agents and watches only where there is nothing else.
 - Session outline: chapters found without a model are merged into about ten of even length on long sessions. Model-written chapters are unchanged.
 - Remove the "Tool bursts" bookmark kind. Old links that still name it keep working.
+- **Breaking:** the client-cache rail helpers mark any stop, not only bookmarks. `nativeRailBookmarkAt` is now `nativeRailStopAt`, `NativeRailMark.bookmarks` is now `stops`, and `nativeRailMarks` takes no gap: marks are always at least 20 px apart.

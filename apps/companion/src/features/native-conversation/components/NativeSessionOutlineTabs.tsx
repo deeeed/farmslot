@@ -51,7 +51,8 @@ export function OutlineButton({
 interface EntryRow {
   sequence: number;
   label: string;
-  detail?: string;
+  /** Read only for rows that draw: a long session lists far more than it shows. */
+  detail?: () => string;
 }
 
 function EntryList({
@@ -86,19 +87,19 @@ function EntryList({
           <Text numberOfLines={labelLines} style={styles.text}>
             {row.label}
           </Text>
-          {row.detail ? <Text style={styles.muted}>{row.detail}</Text> : null}
+          {row.detail ? <Text style={styles.muted}>{row.detail()}</Text> : null}
         </Pressable>
       ))}
     </>
   );
 }
 
-/** Switches between the landmarks and the full list; a short session has nothing more to show. */
+/** Switches between the landmarks and the full list, where that offers more. */
 function BookmarkScope({ outline }: { outline: NativeSessionOutline }) {
   const { model, tab, setTab } = outline;
   const { length: few } = model.curatedBookmarks;
   const { length: total } = model.bookmarks;
-  if (few === total && tab !== 'all') return null;
+  if (!model.hasAllBookmarksView() && tab !== 'all') return null;
   const scopes = [
     ['bookmarks', `Highlights (${few})`],
     ['all', `All (${total})`],
@@ -136,7 +137,7 @@ function BookmarksTab({ outline, onJump }: OutlineTabProps) {
           rows={bookmarks.map((bookmark) => ({
             sequence: bookmark.sequence,
             label: bookmark.label,
-            detail: bookmarkDetail(bookmark),
+            detail: () => bookmarkDetail(bookmark),
           }))}
           labelLines={1}
           onJump={onJump}
@@ -320,7 +321,7 @@ function ChaptersTab(props: OutlineTabProps) {
           rows={chapters.map((chapter) => ({
             sequence: chapter.startSequence,
             label: chapter.title,
-            ...(chapter.turns > 1 ? { detail: `${chapter.turns} messages` } : {}),
+            ...(chapter.turns > 1 ? { detail: () => `${chapter.turns} messages` } : {}),
           }))}
           onJump={props.onJump}
         />
