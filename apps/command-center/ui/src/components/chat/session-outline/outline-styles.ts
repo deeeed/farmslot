@@ -10,7 +10,6 @@ export const outlineStyles = css`
     --plan: #b392f0;
     --link: #56d364;
     --error: ${c(colors.statusFail)};
-    --burst: #e0823d;
     --match: #ffd166;
     display: flex;
     min-height: 0;
@@ -86,9 +85,6 @@ export const outlineStyles = css`
   }
   .rail .mark.error {
     background: var(--error);
-  }
-  .rail .mark.burst {
-    background: var(--burst);
   }
   .rail .match {
     left: 0;
@@ -211,9 +207,6 @@ export const outlineStyles = css`
   .entry.error {
     border-left-color: var(--error);
   }
-  .entry.burst {
-    border-left-color: var(--burst);
-  }
   .entry small {
     display: block;
     color: ${c(colors.textSecondary)};
@@ -225,6 +218,19 @@ export const outlineStyles = css`
     flex-wrap: wrap;
     gap: 4px 6px;
     margin-bottom: 10px;
+  }
+  .scope {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 10px;
+  }
+  .scope button {
+    padding: 2px 8px;
+    color: ${c(colors.textSecondary)};
+  }
+  .scope button[aria-pressed='true'] {
+    color: ${c(colors.textPrimary)};
+    background: ${c(colors.bgCardHover)};
   }
   .chip {
     padding: 2px 8px;
@@ -242,9 +248,6 @@ export const outlineStyles = css`
   }
   .chip.error {
     color: var(--error);
-  }
-  .chip.burst {
-    color: var(--burst);
   }
   .chip[aria-pressed='false'] {
     opacity: 0.45;
@@ -308,6 +311,7 @@ export const outlineStyles = css`
     .tabs button,
     .entry,
     .chip,
+    .scope button,
     .word,
     .actions button,
     .matches button {

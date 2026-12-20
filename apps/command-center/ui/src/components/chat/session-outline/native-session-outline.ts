@@ -8,9 +8,9 @@ import {
   type NativeSessionOutlineResult,
 } from '@farmslot/protocol';
 import {
-  type NativeBookmark,
   type NativeBookmarkKind,
   type NativeHistoryWindowSummary,
+  type NativeRailStop,
   nativeRailTarget,
   NativeSessionOutlineModel,
   type NativeTimelineEntry,
@@ -194,7 +194,7 @@ export class NativeSessionOutline extends LitElement {
     return {
       window,
       height: this.railHeight,
-      bookmarks: model.visibleBookmarks(choices.hiddenKinds),
+      stops: model.railStops(choices.tab, choices.hiddenKinds),
       chapters: model.chapters,
       showChapters: choices.tab === 'chapters',
       matches: model.selectedTerm(choices.term)?.matches ?? [],
@@ -210,30 +210,25 @@ export class NativeSessionOutline extends LitElement {
       view.height,
       Math.max(0, event.clientY - rail.getBoundingClientRect().top),
     );
-    const target = nativeRailTarget(
-      top,
-      { ...window, height: view.height },
-      view.bookmarks,
-      window,
-    );
+    const target = nativeRailTarget(top, { ...window, height: view.height }, view.stops, window);
     const label = target.missing
       ? 'Not loaded yet. Click to load'
       : (target.label ?? chapterTitle(view, target.sequence) ?? `Event ${target.sequence}`);
     return { sequence: target.sequence, top, label };
   }
 
-  private keyed(event: KeyboardEvent, bookmarks: readonly NativeBookmark[]): void {
+  private keyed(event: KeyboardEvent, stops: readonly NativeRailStop[]): void {
     if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
     const at = this.current ?? 0;
     const next =
       event.key === 'Home'
-        ? bookmarks[0]
+        ? stops[0]
         : event.key === 'End'
-          ? bookmarks.at(-1)
+          ? stops.at(-1)
           : event.key === 'ArrowUp'
-            ? bookmarks.filter(({ sequence }) => sequence < at).at(-1)
-            : bookmarks.find(({ sequence }) => sequence > at);
+            ? stops.filter(({ sequence }) => sequence < at).at(-1)
+            : stops.find(({ sequence }) => sequence > at);
     if (!next) return;
     this.current = next.sequence;
     this.onJump(next.sequence);
@@ -241,7 +236,7 @@ export class NativeSessionOutline extends LitElement {
 
   private renderRailColumn(window: NativeHistoryWindowSummary) {
     const view = this.railView(window);
-    const label = view.bookmarks
+    const label = view.stops
       .filter(({ sequence }) => sequence <= (this.current ?? 0))
       .at(-1)?.label;
     const open = this.choices.tab !== 'closed';
@@ -267,7 +262,7 @@ export class NativeSessionOutline extends LitElement {
         aria-valuemax=${window.totalEvents}
         aria-valuenow=${this.current ?? window.totalEvents}
         aria-valuetext=${label ?? nothing}
-        @keydown=${(event: KeyboardEvent) => this.keyed(event, view.bookmarks)}
+        @keydown=${(event: KeyboardEvent) => this.keyed(event, view.stops)}
         @pointermove=${(event: PointerEvent) => {
           this.scrub = this.scrubAt(event, window);
         }}

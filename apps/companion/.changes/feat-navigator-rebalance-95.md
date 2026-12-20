@@ -1,0 +1,4 @@
+- Jump in chat opens on about ten highlights spread over the session, with their type and time. Tap All to see every bookmark and filter by type.
+- The track beside the list marks only the highlights, or the chapter starts on the Chapters tab.
+- Long sessions without model-written titles show about ten chapters instead of one per message.
+- Bookmarks no longer list runs of tool calls.

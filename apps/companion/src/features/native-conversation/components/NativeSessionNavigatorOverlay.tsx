@@ -73,6 +73,8 @@ function NavigatorHeader({
 
 function NavigatorTabs({ outline }: { outline: NativeSessionOutline }) {
   const { tab, setTab, model, titlesAvailable } = outline;
+  // The full list is a view of the bookmarks, not a tab of its own.
+  const selected = tab === 'all' ? 'bookmarks' : tab;
   const hasChapters = titlesAvailable || model.chapters.length > 0 || tab === 'chapters';
   return (
     <View style={styles.tabs}>
@@ -81,11 +83,11 @@ function NavigatorTabs({ outline }: { outline: NativeSessionOutline }) {
           key={id}
           testID={`companion-outline-tab-${id}`}
           accessibilityRole="button"
-          accessibilityState={{ selected: tab === id }}
-          style={[styles.tab, tab === id && styles.tabOn]}
+          accessibilityState={{ selected: selected === id }}
+          style={[styles.tab, selected === id && styles.tabOn]}
           onPress={() => setTab(id)}
         >
-          <Text style={[styles.tabText, tab !== id && styles.tabTextOff]}>{label}</Text>
+          <Text style={[styles.tabText, selected !== id && styles.tabTextOff]}>{label}</Text>
         </Pressable>
       ))}
     </View>
