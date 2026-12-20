@@ -4,6 +4,8 @@ import test, { mock } from 'node:test';
 import React, { type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
+import { bottomSheetStub } from './bottom-sheet.fixtures';
+
 interface PrimitiveProps {
   children?: ReactNode;
   testID?: string;
@@ -18,7 +20,6 @@ let heldConnected = true;
 
 mock.module('react-native', {
   namedExports: {
-    Modal: () => null,
     Pressable: primitive('button'),
     ScrollView: primitive('div'),
     StyleSheet: { create: (styles: unknown) => styles },
@@ -26,6 +27,8 @@ mock.module('react-native', {
     View: primitive('div'),
   },
 });
+
+mock.module('./BottomSheet', { namedExports: bottomSheetStub(primitive('div')) });
 
 mock.module('../store/held-connection', {
   namedExports: {

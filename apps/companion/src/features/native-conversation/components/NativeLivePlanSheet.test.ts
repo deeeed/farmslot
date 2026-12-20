@@ -6,39 +6,31 @@ import { renderToStaticMarkup } from 'react-dom/server';
 
 import type { NativeSessionInfo } from '@farmslot/protocol';
 
+import { bottomSheetStub } from '../../../components/bottom-sheet.fixtures';
+
 interface PrimitiveProps {
   children?: ReactNode;
   testID?: string;
-  style?: unknown;
-  statusBarTranslucent?: boolean;
 }
 
-const rendered: PrimitiveProps[] = [];
 function primitive(tag: string) {
-  return (props: PrimitiveProps) => {
-    rendered.push(props);
-    return React.createElement(tag, { 'data-testid': props.testID }, props.children);
-  };
+  return (props: PrimitiveProps) =>
+    React.createElement(tag, { 'data-testid': props.testID }, props.children);
 }
 
-let topInset = 0;
-let modalProps: PrimitiveProps | undefined;
-
+let sheetProps: object | undefined;
+mock.module('../../../components/BottomSheet', {
+  namedExports: bottomSheetStub(primitive('section'), (props) => {
+    sheetProps = props;
+  }),
+});
 mock.module('react-native', {
   namedExports: {
-    Modal: (props: PrimitiveProps) => {
-      modalProps = props;
-      return React.createElement('section', {}, props.children);
-    },
     Pressable: primitive('div'),
-    ScrollView: primitive('div'),
     StyleSheet: { create: (styles: unknown) => styles },
     Text: primitive('span'),
     View: primitive('div'),
   },
-});
-mock.module('react-native-safe-area-context', {
-  namedExports: { useSafeAreaInsets: () => ({ top: topInset, right: 0, bottom: 0, left: 0 }) },
 });
 mock.module('expo-router', { namedExports: { useRouter: () => ({ push: () => undefined }) } });
 mock.module('../../../hooks/useResourceQuery', {
@@ -66,30 +58,15 @@ mock.module('../styles/native-conversation.styles', { namedExports: { nativeStyl
 
 const session = { id: 'session-1' } as NativeSessionInfo;
 
-async function renderSheet(inset: number) {
+test('the Live Plan is a two-detent sheet with its title, sections and close control', async () => {
   const { NativeLivePlanSheet } = await import('./NativeLivePlanSheet.js');
-  const { spacing } = await import('../../../lib/theme.js');
-  topInset = inset;
-  rendered.length = 0;
-  modalProps = undefined;
+  const onClose = () => undefined;
   const markup = renderToStaticMarkup(
-    React.createElement(NativeLivePlanSheet, { session, onClose: () => undefined }),
+    React.createElement(NativeLivePlanSheet, { session, onClose }),
   );
+  assert.match(markup, /data-testid="companion-live-plan-sheet"/);
+  assert.match(markup, /Live PlanNo plan graph tracks this session yet/);
   assert.match(markup, /data-testid="companion-live-plan-close"/);
-  const sheet = rendered.find((props) => props.testID === 'companion-live-plan-sheet');
-  assert.ok(sheet);
-  const style = Object.assign({}, ...[sheet.style].flat()) as { paddingTop?: number };
-  return { paddingTop: style.paddingTop, spacing };
-}
-
-test('the Live Plan sheet starts below the status bar', async () => {
-  const { paddingTop, spacing } = await renderSheet(44);
-  assert.equal(paddingTop, 44 + spacing.lg);
-  // Android only draws under the status bar, where the inset applies, when the modal opts in.
-  assert.equal(modalProps?.statusBarTranslucent, true);
-});
-
-test('the Live Plan sheet keeps its normal padding without a top inset', async () => {
-  const { paddingTop, spacing } = await renderSheet(0);
-  assert.equal(paddingTop, spacing.lg);
+  assert.match(markup, /data-testid="companion-live-plan-needs-call"/);
+  assert.partialDeepStrictEqual(sheetProps, { visible: true, detents: [0.6, 0.88], onClose });
 });

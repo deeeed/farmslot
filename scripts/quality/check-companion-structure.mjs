@@ -4,6 +4,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
+import { findFakeSheets } from './lib/companion-modal-guard.mjs';
 import { isMainModule } from './lib/step-timing.mjs';
 import {
   countLines,
@@ -164,6 +165,16 @@ export function evaluateCompanionStructure({
   return { violations, warnings };
 }
 
+/** Bottom sheets go through the one `<BottomSheet>` primitive; `<Modal>` is allowlisted. */
+export function evaluateCompanionSheets(companionSrcDir = DEFAULT_COMPANION_SRC) {
+  return walk(companionSrcDir).flatMap((file) =>
+    findFakeSheets(
+      path.relative(companionSrcDir, file).split(path.sep).join('/'),
+      readFileSync(file, 'utf8'),
+    ),
+  );
+}
+
 function stringArg(argv, name) {
   const idx = argv.indexOf(`--${name}`);
   return idx >= 0 ? argv[idx + 1] : undefined;
@@ -190,7 +201,8 @@ export function runCli(argv = process.argv.slice(2)) {
     console.log(`WARN [${w.kind}] ${w.file}: ${w.lines} lines${suffix}`);
   }
 
-  if (violations.length === 0) {
+  const fakeSheets = scope === 'all' ? evaluateCompanionSheets(companionSrcDir) : [];
+  if (violations.length === 0 && fakeSheets.length === 0) {
     console.log(`companion structure (${scope}${strict ? ', strict' : ''}): ok`);
     return 0;
   }
@@ -200,6 +212,10 @@ export function runCli(argv = process.argv.slice(2)) {
       ? ` (frozen legacy cap ${v.limit}, target ${v.targetLimit})`
       : ` (limit ${v.limit})`;
     console.log(`FAIL [${v.kind}] ${v.file}: ${v.lines} lines${suffix}`);
+  }
+
+  for (const v of fakeSheets) {
+    console.log(`FAIL [bottom-sheet] ${v.file}:${v.line}: ${v.message}`);
   }
 
   return strict ? 1 : 0;

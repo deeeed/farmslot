@@ -103,3 +103,64 @@ test('strict mode blocks new oversized (tabs) and *-panels files and blocks grow
     /FAIL \[tab-route\] app\/\(tabs\)\/legacy-tab\.tsx: 701 lines \(frozen legacy cap 700/,
   );
 });
+
+const sheetCheck = (t, files) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'companion-sheets-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const [rel, source] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    writeFileSync(path.join(dir, rel), source);
+  }
+  return spawnSync(process.execPath, [SCRIPT_PATH, '--strict', '--root', dir], {
+    encoding: 'utf8',
+  });
+};
+
+test('strict mode blocks a fake bottom sheet built on <Modal>', (t) => {
+  const res = sheetCheck(t, {
+    'features/demo/FakeSheet.tsx': [
+      "import { Modal, StyleSheet, View } from 'react-native';",
+      'export const FakeSheet = ({ ios }) => (',
+      "  <Modal visible presentationStyle={ios ? 'pageSheet' : undefined}>",
+      '    <View style={styles.androidBackdrop}><View style={styles.handle} /></View>',
+      '  </Modal>',
+      ');',
+      'const styles = StyleSheet.create({ androidBackdrop: { flex: 1 }, handle: { width: 36 } });',
+    ].join('\n'),
+    'features/demo/Renamed.tsx':
+      "import { QuickActionsModal as Popup } from './x';\nexport const A = () => <Popup visible />;",
+    'features/demo/Namespaced.tsx':
+      "import * as RN from 'react-native';\nexport const A = () => <RN.Modal visible />;",
+  });
+  assert.equal(res.status, 1, res.stdout + res.stderr);
+  assert.match(
+    res.stdout,
+    /FAIL \[bottom-sheet\] features\/demo\/FakeSheet\.tsx:1: <Modal> outside/,
+  );
+  assert.match(res.stdout, /FakeSheet\.tsx:3: fake bottom-sheet chrome "pageSheet"/);
+  assert.match(res.stdout, /FakeSheet\.tsx:4: fake bottom-sheet chrome "androidBackdrop"/);
+  assert.match(res.stdout, /FakeSheet\.tsx:7: decorative sheet handle "handle"/);
+  assert.match(res.stdout, /Renamed\.tsx:1: <Modal> outside/);
+  assert.match(res.stdout, /Namespaced\.tsx:2: <Modal> outside/);
+});
+
+test('an allowlisted <Modal> may not grow sheet chrome, and real sheets and comments pass', (t) => {
+  const viewer =
+    "import { Modal } from 'react-native';\nexport const V = () => <Modal visible />;\n";
+  const clean = {
+    'components/MediaViewer.tsx': viewer,
+    'components/BottomSheet.tsx': `${viewer}const styles = { grabber: { width: 36 } };`,
+    'features/demo/Sheet.tsx':
+      "import { BottomSheet } from '../../components/BottomSheet';\n// Never a nested `<Modal>` or pageSheet.\nexport const S = () => <BottomSheet visible />;",
+    'features/demo/Sheet.test.ts': "const stub = { Modal: () => null, style: 'pageSheet' };",
+  };
+  const ok = sheetCheck(t, clean);
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+
+  const grown = sheetCheck(t, {
+    ...clean,
+    'components/MediaViewer.tsx': `${viewer}const styles = { sheetHandle: { width: 36 } };`,
+  });
+  assert.equal(grown.status, 1);
+  assert.match(grown.stdout, /MediaViewer\.tsx:3: decorative sheet handle "sheetHandle"/);
+});

@@ -18,7 +18,11 @@ import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { ArtifactDirectoryBrowser } from '../../../components/ArtifactDirectoryBrowser';
 import { BOTTOM_SHEET_DEFAULT_DETENTS } from '../../../components/bottom-sheet-model';
-import { BottomSheet, BottomSheetScrollView } from '../../../components/BottomSheet';
+import {
+  BottomSheet,
+  BottomSheetHeader,
+  BottomSheetScrollView,
+} from '../../../components/BottomSheet';
 import { DocumentViewer } from '../../../components/DocumentViewer';
 import { EvidenceReviewWorkspace } from '../../../components/EvidenceReviewWorkspace';
 import { MediaViewer, type MediaViewerItem } from '../../../components/MediaViewer';
@@ -369,21 +373,17 @@ export function SlotInspectorSheet({
 
   const header = (
     <>
-      <View style={styles.header}>
-        <View style={styles.headerTitleBlock}>
-          <Text numberOfLines={1} style={styles.headerTitle}>
-            {model.runTitle ?? slot?.slot ?? slotId}
-          </Text>
-          <Text numberOfLines={1} style={styles.headerSubtitle}>
-            {model.mode === 'active'
-              ? [model.phaseLabel, model.stepProgress?.label, model.formattedSpend]
-                  .filter(Boolean)
-                  .join(' · ')
-              : `${slotId}${model.branch ? ` · ${model.branch}` : ''}`}
-          </Text>
-        </View>
-        <View style={styles.headerActions}>
-          {currentRun ? (
+      <BottomSheetHeader
+        title={model.runTitle ?? slot?.slot ?? slotId}
+        subtitle={
+          model.mode === 'active'
+            ? [model.phaseLabel, model.stepProgress?.label, model.formattedSpend]
+                .filter(Boolean)
+                .join(' · ')
+            : `${slotId}${model.branch ? ` · ${model.branch}` : ''}`
+        }
+        actions={
+          currentRun ? (
             <Pressable
               testID="companion-slot-inspector-open-full"
               accessibilityRole="button"
@@ -392,19 +392,12 @@ export function SlotInspectorSheet({
             >
               <Text style={styles.headerActionText}>Full Run ↗</Text>
             </Pressable>
-          ) : null}
-          <Pressable
-            testID="companion-slot-inspector-close"
-            accessibilityRole="button"
-            accessibilityLabel="Close inspector"
-            hitSlop={8}
-            style={styles.closeButton}
-            onPress={onClose}
-          >
-            <Ionicons name="close" size={18} color={colors.textPrimary} />
-          </Pressable>
-        </View>
-      </View>
+          ) : null
+        }
+        closeTestID="companion-slot-inspector-close"
+        closeAccessibilityLabel="Close inspector"
+        onClose={onClose}
+      />
 
       <WorkspaceSectionTabs
         activeTab={activeTab}
@@ -426,9 +419,6 @@ export function SlotInspectorSheet({
         backdropTestID="companion-slot-inspector-backdrop"
         backdropAccessibilityLabel="Close inspector"
         backdropStyle={styles.backdrop}
-        sheetStyle={styles.sheet}
-        grabberRowStyle={styles.grabberRow}
-        grabberStyle={styles.grabber}
         header={header}
       >
         <View style={styles.body}>
@@ -838,53 +828,6 @@ const styles = StyleSheet.create({
   backdrop: {
     backgroundColor: 'rgba(6, 7, 14, 0.64)',
   },
-  sheet: {
-    backgroundColor: colors.bgBase,
-    borderTopColor: colors.bgCardHover,
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
-    borderTopWidth: 1,
-    overflow: 'hidden',
-  },
-  grabberRow: {
-    alignItems: 'center',
-    backgroundColor: colors.bgSurface,
-    paddingTop: spacing.sm,
-    paddingBottom: 0,
-  },
-  grabber: {
-    backgroundColor: colors.bgCardHover,
-    borderRadius: 999,
-    height: 4,
-    width: 36,
-  },
-  header: {
-    alignItems: 'center',
-    backgroundColor: colors.bgSurface,
-    flexDirection: 'row',
-    gap: spacing.md,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-  },
-  headerTitleBlock: {
-    flex: 1,
-    minWidth: 0,
-  },
-  headerTitle: {
-    color: colors.textPrimary,
-    fontSize: fonts.sizeMd,
-    fontWeight: '800',
-  },
-  headerSubtitle: {
-    color: colors.textMuted,
-    fontSize: fonts.sizeXs,
-    marginTop: 2,
-  },
-  headerActions: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
   headerActionButton: {
     backgroundColor: colors.accent + '1E',
     borderColor: colors.accent + '66',
@@ -898,15 +841,8 @@ const styles = StyleSheet.create({
     fontSize: fonts.sizeXs,
     fontWeight: '800',
   },
-  closeButton: {
-    alignItems: 'center',
-    backgroundColor: colors.bgCard,
-    borderRadius: 999,
-    height: 28,
-    justifyContent: 'center',
-    width: 28,
-  },
   body: {
+    backgroundColor: colors.bgBase,
     flex: 1,
   },
   panelScroll: {

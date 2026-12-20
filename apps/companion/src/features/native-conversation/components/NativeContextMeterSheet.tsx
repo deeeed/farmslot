@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 
 import {
   formatNativeSessionAnalyticsDisplay,
@@ -13,8 +13,11 @@ import {
   type NativeContextFillMetrics,
 } from '@farmslot/protocol/client-cache';
 
-import { BottomSheet, BottomSheetScrollView } from '../../../components/BottomSheet';
-import { spacing } from '../../../lib/theme';
+import {
+  BottomSheet,
+  BottomSheetHeader,
+  BottomSheetScrollView,
+} from '../../../components/BottomSheet';
 import { analyticsStyles } from '../styles/native-analytics.styles';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 
@@ -197,26 +200,21 @@ function ContextMeterSheetHeader({
   onClose: () => void;
 }) {
   return (
-    <View style={styles.artifactsSheetHeader}>
-      <View style={styles.contextSheetTitleRow}>
-        <Text style={styles.heading}>{title}</Text>
-        {metrics ? (
+    <BottomSheetHeader
+      title={title}
+      titleAccessory={
+        metrics ? (
           <View style={styles.contextSourceBadge}>
             <Text style={styles.contextSourceBadgeText}>
               {metrics.source === 'reported' ? 'Reported' : 'Estimated'}
             </Text>
           </View>
-        ) : null}
-      </View>
-      <Pressable
-        testID="companion-native-context-meter-close"
-        accessibilityRole="button"
-        style={styles.compactAction}
-        onPress={onClose}
-      >
-        <Text style={styles.compactActionText}>Close</Text>
-      </Pressable>
-    </View>
+        ) : null
+      }
+      closeLabel="Close"
+      closeTestID="companion-native-context-meter-close"
+      onClose={onClose}
+    />
   );
 }
 
@@ -256,7 +254,6 @@ export const NativeContextMeterSheet = memo(function NativeContextMeterSheet({
       testID="companion-native-context-meter-sheet"
       backdropTestID="companion-native-context-meter-backdrop"
       backdropAccessibilityLabel="Close context sheet"
-      sheetStyle={sheetStyles.sheet}
       header={<ContextMeterSheetHeader title={title} metrics={metrics} onClose={onClose} />}
     >
       <BottomSheetScrollView contentContainerStyle={styles.artifactsSheetList}>
@@ -321,8 +318,4 @@ export const NativeContextMeterSheet = memo(function NativeContextMeterSheet({
       </BottomSheetScrollView>
     </BottomSheet>
   );
-});
-
-const sheetStyles = StyleSheet.create({
-  sheet: { paddingHorizontal: spacing.lg, gap: spacing.md },
 });

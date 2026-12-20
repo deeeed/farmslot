@@ -72,6 +72,8 @@ mock.module('react-native', {
   },
 });
 const mockGesture = new Proxy({}, { get: () => () => mockGesture });
+mock.module('./ui/ScalePressable', { namedExports: { ScalePressable: primitive('button') } });
+mock.module('@expo/vector-icons', { namedExports: { Ionicons: () => null } });
 mock.module('react-native-gesture-handler', {
   namedExports: {
     Gesture: { Pan: () => mockGesture, Native: () => mockGesture },

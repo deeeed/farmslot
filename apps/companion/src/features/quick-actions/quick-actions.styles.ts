@@ -1,5 +1,6 @@
 import { StyleSheet } from 'react-native';
 
+import { BOTTOM_SHEET_CORNER_RADIUS } from '../../components/bottom-sheet-model';
 import { colors } from '../../lib/theme';
 
 export const quickActionsStyles = StyleSheet.create({
@@ -11,9 +12,6 @@ export const quickActionsStyles = StyleSheet.create({
     left: 0,
   },
   floating: { position: 'absolute', left: 0, top: 0, zIndex: 50, elevation: 8 },
-  modalRoot: { flex: 1 },
-  overlayContainer: { flex: 1 },
-  overlayAvoiding: { flex: 1, justifyContent: 'flex-end' },
   button: {
     width: 48,
     height: 48,
@@ -32,7 +30,7 @@ export const quickActionsStyles = StyleSheet.create({
   overlaySheet: {
     marginHorizontal: 10,
     backgroundColor: 'rgba(13, 16, 24, 0.86)',
-    borderRadius: 24,
+    borderRadius: BOTTOM_SHEET_CORNER_RADIUS,
     borderWidth: 1,
     borderColor: colors.accent + '44',
     overflow: 'hidden',
@@ -41,44 +39,6 @@ export const quickActionsStyles = StyleSheet.create({
     shadowRadius: 20,
     shadowOffset: { width: 0, height: 10 },
     elevation: 16,
-  },
-  sheetHandle: {
-    width: 34,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255, 255, 255, 0.24)',
-    alignSelf: 'center',
-    marginTop: 7,
-    marginBottom: 3,
-  },
-  overlayHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    backgroundColor: 'rgba(20, 24, 36, 0.56)',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(255, 255, 255, 0.09)',
-  },
-  overlayTitleRow: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    minWidth: 0,
-  },
-  overlayTitleBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    flexShrink: 0,
-  },
-  overlayTitle: {
-    color: colors.textPrimary,
-    fontSize: 15,
-    fontWeight: '700',
   },
   contextPill: {
     flexDirection: 'row',
@@ -110,12 +70,6 @@ export const quickActionsStyles = StyleSheet.create({
   contextPillTextDetached: {
     color: colors.textSecondary,
   },
-  overlayHeaderActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flexShrink: 0,
-  },
   headerActionButton: {
     paddingHorizontal: 9,
     paddingVertical: 5,
@@ -128,14 +82,6 @@ export const quickActionsStyles = StyleSheet.create({
     color: colors.textPrimary,
     fontSize: 12,
     fontWeight: '600',
-  },
-  headerCloseButton: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
   },
   quickStrip: {
     flexDirection: 'row',

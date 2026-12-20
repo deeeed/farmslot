@@ -4,6 +4,7 @@ import test, { mock } from 'node:test';
 import React, { type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
+import { bottomSheetStub } from '../../../components/bottom-sheet.fixtures';
 import type { CompanionDraftAttachment } from '../../../lib/native-attachments';
 
 interface PrimitiveProps {
@@ -21,6 +22,9 @@ function primitive(tag: string) {
   };
 }
 
+mock.module('../../../components/BottomSheet', {
+  namedExports: bottomSheetStub(primitive('div')),
+});
 mock.module('@siteed/audio-studio', {
   namedExports: { useAudioRecorder: () => ({}) },
 });
@@ -55,7 +59,6 @@ mock.module('../../../lib/native-pickers', {
 mock.module('react-native', {
   namedExports: {
     Image: () => React.createElement('img'),
-    Modal: () => null,
     Pressable: primitive('button'),
     ScrollView: primitive('div'),
     StyleSheet: { create: (styles: unknown) => styles },

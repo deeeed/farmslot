@@ -1,23 +1,10 @@
-import React, {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-  useSyncExternalStore,
-} from 'react';
+import React, { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   KeyboardAvoidingView,
   type LayoutChangeEvent,
   Modal,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
   Platform,
   Pressable,
-  ScrollView,
-  type ScrollViewInstance,
-  type ScrollViewProps,
   type StyleProp,
   StyleSheet,
   useWindowDimensions,
@@ -25,26 +12,50 @@ import {
   type ViewStyle,
 } from 'react-native';
 import {
-  Gesture,
   GestureDetector,
   GestureHandlerRootView,
   type GestureType,
 } from 'react-native-gesture-handler';
-import Animated, { type AnimatedStyle, type SharedValue } from 'react-native-reanimated';
+import Animated, { type AnimatedStyle } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors, spacing } from '../lib/theme';
 
-import { activeSheetRegistry, computeDetentHeights } from './bottom-sheet-model';
+import { BottomSheetDismissContext } from './bottom-sheet-dismiss-context';
+import {
+  activeSheetRegistry,
+  BOTTOM_SHEET_CORNER_RADIUS,
+  computeDetentHeights,
+} from './bottom-sheet-model';
+import { awaitsNativeDismiss, isSheetOnScreen } from './bottom-sheet-presence';
+import {
+  BottomSheetScrollContext,
+  type BottomSheetScrollContextValue,
+} from './BottomSheetScrollView';
 import { useBottomSheetGestures } from './use-bottom-sheet-gestures';
-import { useBottomSheetLifecycle, useReduceMotionPreference } from './use-bottom-sheet-lifecycle';
+import {
+  useBottomSheetLifecycle,
+  useReduceMotionPreference,
+  useSheetPresence,
+} from './use-bottom-sheet-lifecycle';
+export { BottomSheetHeader, type BottomSheetHeaderProps } from './BottomSheetHeader';
+export { BottomSheetScrollView, useBottomSheetScrollProps } from './BottomSheetScrollView';
 export { useReduceMotionPreference };
 
 export type BottomSheetPresentation = 'overlay' | 'modal';
 
 export interface BottomSheetProps {
   visible: boolean;
+  /**
+   * Runs after a drag, backdrop, Back or header close has slid the sheet out. It must close the
+   * sheet; set `dismissible={false}` to refuse a close.
+   */
   onClose: () => void;
+  /**
+   * Runs once the sheet is fully gone, on every platform. Present a follow-up modal from here:
+   * iOS refuses a second modal while the first is still up. Needs the sheet to stay mounted.
+   */
+  onDismiss?: () => void;
   presentation?: BottomSheetPresentation;
   /** Optional 2-detent snap fractions of viewport height, e.g. `[0.6, 0.88]`. */
   detents?: readonly [number, number];
@@ -73,8 +84,6 @@ export interface BottomSheetProps {
   backdropStyle?: StyleProp<ViewStyle>;
   sheetStyle?: StyleProp<ViewStyle>;
   bodyStyle?: StyleProp<ViewStyle>;
-  grabberRowStyle?: StyleProp<ViewStyle>;
-  grabberStyle?: StyleProp<ViewStyle>;
   /** Maximum height for single-detent sheets (defaults to 88% of available height). */
   maxHeight?: number | `${number}%`;
   /** Apply bottom safe-area inset padding to the sheet surface (default `true`). */
@@ -84,13 +93,6 @@ export interface BottomSheetProps {
   children: React.ReactNode;
 }
 
-interface BottomSheetScrollContextValue {
-  scrollOffsetY: SharedValue<number>;
-  bodyPanGesture: GestureType;
-  registerScrollable: () => () => void;
-}
-
-const BottomSheetScrollContext = createContext<BottomSheetScrollContextValue | null>(null);
 const NOOP = () => {};
 
 /** Subscribes to the live count of open `<BottomSheet>` instances across the app. */
@@ -101,56 +103,6 @@ export function useActiveSheetCount(): number {
     activeSheetRegistry.getCount,
   );
 }
-
-/** Hooks a nested `<ScrollView>` into the enclosing `<BottomSheet>`'s pull-to-dismiss gesture. */
-export function useBottomSheetScrollProps(
-  externalOnScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void,
-) {
-  const ctx = useContext(BottomSheetScrollContext);
-  const registerScrollable = ctx?.registerScrollable;
-  useEffect(() => registerScrollable?.(), [registerScrollable]);
-  const onScroll = useCallback(
-    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      if (ctx) {
-        ctx.scrollOffsetY.value = event.nativeEvent.contentOffset.y;
-      }
-      externalOnScroll?.(event);
-    },
-    [ctx, externalOnScroll],
-  );
-  return {
-    onScroll,
-    scrollEventThrottle: 16 as const,
-    scrollGesture: ctx?.bodyPanGesture ?? null,
-  };
-}
-
-/** ScrollView wired into the parent `<BottomSheet>` for downward pull-to-dismiss when `scrollOffset <= 0`. */
-export const BottomSheetScrollView = React.forwardRef<ScrollViewInstance, ScrollViewProps>(
-  function BottomSheetScrollView({ onScroll, bounces, ...rest }, ref) {
-    const {
-      onScroll: handleScroll,
-      scrollEventThrottle,
-      scrollGesture,
-    } = useBottomSheetScrollProps(onScroll);
-    const nativeGesture = useMemo(
-      () =>
-        scrollGesture ? Gesture.Native().simultaneousWithExternalGesture(scrollGesture) : null,
-      [scrollGesture],
-    );
-    const scrollElement = (
-      <ScrollView
-        ref={ref}
-        bounces={bounces ?? false}
-        scrollEventThrottle={scrollEventThrottle}
-        onScroll={handleScroll}
-        {...rest}
-      />
-    );
-    if (!nativeGesture) return scrollElement;
-    return <GestureDetector gesture={nativeGesture}>{scrollElement}</GestureDetector>;
-  },
-);
 
 function SheetAlignedCard({
   keyboardAvoiding,
@@ -165,8 +117,6 @@ function SheetAlignedCard({
   bodyDragEnabled,
   scrollContextValue,
   showGrabber,
-  grabberRowStyle,
-  grabberStyle,
   header,
   bodyStyle,
   children,
@@ -183,8 +133,6 @@ function SheetAlignedCard({
   bodyDragEnabled: boolean;
   scrollContextValue: BottomSheetScrollContextValue;
   showGrabber: boolean;
-  grabberRowStyle?: StyleProp<ViewStyle>;
-  grabberStyle?: StyleProp<ViewStyle>;
   header?: React.ReactNode;
   bodyStyle: StyleProp<ViewStyle>;
   children: React.ReactNode;
@@ -206,8 +154,8 @@ function SheetAlignedCard({
         <GestureDetector gesture={headerPanGesture}>
           <View collapsable={false}>
             {showGrabber ? (
-              <View style={[styles.grabberRow, grabberRowStyle]}>
-                <View style={[styles.grabber, grabberStyle]} />
+              <View style={styles.grabberRow}>
+                <View style={styles.grabber} />
               </View>
             ) : null}
             {header}
@@ -244,11 +192,40 @@ function SheetAlignedCard({
   return bounds;
 }
 
+function SheetBackdrop({
+  sheet,
+  dismissible,
+  animatedStyle,
+  onPress,
+}: {
+  sheet: BottomSheetProps;
+  dismissible: boolean;
+  animatedStyle: AnimatedStyle<ViewStyle>;
+  onPress: () => void;
+}) {
+  return (
+    <Animated.View pointerEvents="box-none" style={[StyleSheet.absoluteFill, animatedStyle]}>
+      <Pressable
+        testID={sheet.backdropTestID}
+        accessibilityRole="button"
+        accessibilityLabel={sheet.backdropAccessibilityLabel ?? 'Close sheet'}
+        accessibilityElementsHidden={!dismissible}
+        importantForAccessibility={dismissible ? 'auto' : 'no-hide-descendants'}
+        accessibilityState={{ disabled: !dismissible }}
+        disabled={!dismissible}
+        style={[StyleSheet.absoluteFill, styles.backdrop, sheet.backdropStyle]}
+        onPress={onPress}
+      />
+    </Animated.View>
+  );
+}
+
 function SheetFrame({
   presentation,
   visible,
   dismissible,
   onClose,
+  onNativeDismiss,
   containerTestID,
   modalOverlayExtra,
   children,
@@ -257,11 +234,13 @@ function SheetFrame({
   visible: boolean;
   dismissible: boolean;
   onClose: () => void;
+  onNativeDismiss?: () => void;
   containerTestID?: string;
   modalOverlayExtra?: React.ReactNode;
   children: React.ReactNode;
 }) {
   if (presentation === 'overlay') {
+    if (!visible) return null;
     return (
       <View testID={containerTestID} style={styles.overlayRoot} pointerEvents="box-none">
         {children}
@@ -275,12 +254,34 @@ function SheetFrame({
       animationType="none"
       statusBarTranslucent
       onRequestClose={dismissible ? onClose : NOOP}
+      onDismiss={onNativeDismiss}
     >
-      <GestureHandlerRootView style={styles.modalRoot}>
-        {children}
-        {modalOverlayExtra}
-      </GestureHandlerRootView>
+      {visible ? (
+        <GestureHandlerRootView style={styles.modalRoot}>
+          {children}
+          {modalOverlayExtra}
+        </GestureHandlerRootView>
+      ) : null}
     </Modal>
+  );
+}
+
+/** Counts the sheet's scroll views, which turn on drag-to-dismiss over the body. */
+function useScrollContextValue(
+  { scrollOffsetY, bodyPanGesture }: ReturnType<typeof useBottomSheetGestures>,
+  setRegisteredScrollables: React.Dispatch<React.SetStateAction<number>>,
+): BottomSheetScrollContextValue {
+  const registerScrollable = useCallback(() => {
+    scrollOffsetY.value = 0;
+    setRegisteredScrollables((count) => count + 1);
+    return () => {
+      scrollOffsetY.value = 0;
+      setRegisteredScrollables((count) => Math.max(0, count - 1));
+    };
+  }, [scrollOffsetY, setRegisteredScrollables]);
+  return useMemo(
+    () => ({ scrollOffsetY, bodyPanGesture, registerScrollable }),
+    [bodyPanGesture, registerScrollable, scrollOffsetY],
   );
 }
 
@@ -289,14 +290,24 @@ function SheetFrame({
  * (preserving live sessions and avoiding nested iOS `<Modal>` collisions) and
  * `modal` mode (wrapping inside `<GestureHandlerRootView>`).
  */
-export function BottomSheet(props: BottomSheetProps) {
-  const { visible, onClose, presentation = 'modal', dismissible = true } = props;
+export function BottomSheet(liveProps: BottomSheetProps) {
+  const { visible, onClose, onDismiss, presentation = 'modal', dismissible = true } = liveProps;
+  // While the sheet slides out it shows its last open content, whatever the owner resets on close.
+  const openProps = useRef(liveProps);
+  if (visible) openProps.current = liveProps;
+  const props = openProps.current;
   const insets = useSafeAreaInsets();
   const { height: viewportHeight } = useWindowDimensions();
   const [availableHeight, setAvailableHeight] = useState(0);
   const [registeredScrollables, setRegisteredScrollables] = useState(0);
   const reducedMotion = useReduceMotionPreference();
-  useBottomSheetLifecycle(visible, dismissible, onClose);
+  const nativeDismiss = awaitsNativeDismiss({
+    platform: Platform.OS,
+    presentation,
+    hasOnDismiss: Boolean(onDismiss),
+  });
+  const presence = useSheetPresence(visible, onDismiss, nativeDismiss);
+  const onScreen = isSheetOnScreen(presence.phase);
 
   const effectiveHeight =
     availableHeight > 0 ? Math.min(viewportHeight, availableHeight) : viewportHeight;
@@ -309,42 +320,30 @@ export function BottomSheet(props: BottomSheetProps) {
       ? Math.min(props.initialDetentIndex ?? 1, detentHeights.length - 1)
       : 0;
   const mountBodyGesture = Boolean(props.enableBodyDrag) || registeredScrollables > 0;
-  const bodyDragEnabled = dismissible && mountBodyGesture;
   const gestures = useBottomSheetGestures({
     visible,
+    cycle: presence.cycle,
     dismissible,
-    bodyDragEnabled,
+    bodyDragEnabled: dismissible && mountBodyGesture,
     onClose,
+    onCloseFinished: presence.finishClose,
     viewportHeight: effectiveHeight,
     detentHeights,
     initialDetentIndex: clampedInitialIndex,
     reducedMotion,
   });
+  const scrollContextValue = useScrollContextValue(gestures, setRegisteredScrollables);
+  const { requestDismiss } = gestures;
+  const requestClose = useCallback(() => requestDismiss(), [requestDismiss]);
+  useBottomSheetLifecycle(visible, dismissible, requestClose);
 
   const handleBoundsLayout = useCallback((event: LayoutChangeEvent) => {
     const nextHeight = Math.round(event.nativeEvent.layout.height);
     if (nextHeight > 0) setAvailableHeight((cur) => (cur === nextHeight ? cur : nextHeight));
   }, []);
 
-  const registerScrollable = useCallback(() => {
-    gestures.scrollOffsetY.value = 0;
-    setRegisteredScrollables((count) => count + 1);
-    return () => {
-      gestures.scrollOffsetY.value = 0;
-      setRegisteredScrollables((count) => Math.max(0, count - 1));
-    };
-  }, [gestures.scrollOffsetY]);
-
-  const scrollContextValue = useMemo<BottomSheetScrollContextValue>(
-    () => ({
-      scrollOffsetY: gestures.scrollOffsetY,
-      bodyPanGesture: gestures.bodyPanGesture,
-      registerScrollable,
-    }),
-    [gestures.bodyPanGesture, gestures.scrollOffsetY, registerScrollable],
-  );
-
-  if (!visible) return null;
+  // A closed `<Modal>` stays mounted only for its owner's `onDismiss`: unmounted, iOS never reports it.
+  if (!onScreen && !(presentation === 'modal' && onDismiss)) return null;
 
   const hasDetents = detentHeights.length >= 2;
   const resolvedMaxHeight = hasDetents
@@ -356,54 +355,50 @@ export function BottomSheet(props: BottomSheetProps) {
   return (
     <SheetFrame
       presentation={presentation}
-      visible={visible}
+      visible={onScreen}
       dismissible={dismissible}
-      onClose={onClose}
+      onClose={requestClose}
+      onNativeDismiss={nativeDismiss ? presence.handleNativeDismiss : undefined}
       containerTestID={props.containerTestID}
       modalOverlayExtra={props.modalOverlayExtra}
     >
-      <Animated.View
-        pointerEvents="box-none"
-        style={[StyleSheet.absoluteFill, gestures.backdropAnimatedStyle]}
-      >
-        <Pressable
-          testID={props.backdropTestID}
-          accessibilityRole="button"
-          accessibilityLabel={props.backdropAccessibilityLabel ?? 'Close sheet'}
-          accessibilityElementsHidden={!dismissible}
-          importantForAccessibility={dismissible ? 'auto' : 'no-hide-descendants'}
-          accessibilityState={{ disabled: !dismissible }}
-          disabled={!dismissible}
-          style={[StyleSheet.absoluteFill, styles.backdrop, props.backdropStyle]}
-          onPress={dismissible ? onClose : undefined}
-        />
-      </Animated.View>
-      <SheetAlignedCard
-        keyboardAvoiding={Boolean(props.keyboardAvoiding)}
-        sheetAnimatedStyle={gestures.sheetAnimatedStyle}
-        testID={props.testID}
-        accessibilityLabel={props.accessibilityLabel}
-        onLayout={gestures.handleLayout}
-        onBoundsLayout={handleBoundsLayout}
-        surfaceStyle={[
-          styles.sheetSurface,
-          hasDetents && styles.sheetDetented,
-          resolvedMaxHeight !== undefined && { maxHeight: resolvedMaxHeight },
-          safeBottomPadding !== undefined && { paddingBottom: safeBottomPadding },
-          props.sheetStyle,
-        ]}
-        headerPanGesture={gestures.headerPanGesture}
-        bodyPanGesture={gestures.bodyPanGesture}
-        bodyDragEnabled={mountBodyGesture}
-        scrollContextValue={scrollContextValue}
-        showGrabber={props.showGrabber ?? true}
-        grabberRowStyle={props.grabberRowStyle}
-        grabberStyle={props.grabberStyle}
-        header={props.header}
-        bodyStyle={[hasDetents ? styles.bodyDetented : styles.bodyAuto, props.bodyStyle]}
-      >
-        {props.children}
-      </SheetAlignedCard>
+      {onScreen ? (
+        // A sheet on its way out takes no more taps, so a double tap cannot run an action twice.
+        <View style={StyleSheet.absoluteFill} pointerEvents={visible ? 'box-none' : 'none'}>
+          <SheetBackdrop
+            sheet={props}
+            dismissible={dismissible}
+            animatedStyle={gestures.backdropAnimatedStyle}
+            onPress={requestClose}
+          />
+          <BottomSheetDismissContext.Provider value={requestDismiss}>
+            <SheetAlignedCard
+              keyboardAvoiding={Boolean(props.keyboardAvoiding)}
+              sheetAnimatedStyle={gestures.sheetAnimatedStyle}
+              testID={props.testID}
+              accessibilityLabel={props.accessibilityLabel}
+              onLayout={gestures.handleLayout}
+              onBoundsLayout={handleBoundsLayout}
+              surfaceStyle={[
+                styles.sheetSurface,
+                hasDetents && styles.sheetDetented,
+                resolvedMaxHeight !== undefined && { maxHeight: resolvedMaxHeight },
+                safeBottomPadding !== undefined && { paddingBottom: safeBottomPadding },
+                props.sheetStyle,
+              ]}
+              headerPanGesture={gestures.headerPanGesture}
+              bodyPanGesture={gestures.bodyPanGesture}
+              bodyDragEnabled={mountBodyGesture}
+              scrollContextValue={scrollContextValue}
+              showGrabber={props.showGrabber ?? true}
+              header={props.header}
+              bodyStyle={[hasDetents ? styles.bodyDetented : styles.bodyAuto, props.bodyStyle]}
+            >
+              {props.children}
+            </SheetAlignedCard>
+          </BottomSheetDismissContext.Provider>
+        </View>
+      ) : null}
     </SheetFrame>
   );
 }
@@ -435,8 +430,8 @@ const styles = StyleSheet.create({
   sheetSurface: {
     backgroundColor: colors.bgSurface,
     borderTopColor: colors.bgCardHover,
-    borderTopLeftRadius: 18,
-    borderTopRightRadius: 18,
+    borderTopLeftRadius: BOTTOM_SHEET_CORNER_RADIUS,
+    borderTopRightRadius: BOTTOM_SHEET_CORNER_RADIUS,
     borderTopWidth: 1,
     overflow: 'hidden',
   },

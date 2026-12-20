@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { type ResourceQueryState } from '@farmslot/protocol/client-cache';
 
@@ -13,6 +13,7 @@ import {
 import { baseStyles, colors, spacing } from '../lib/theme';
 import { useHeldConnection } from '../store/held-connection';
 
+import { BottomSheet, BottomSheetHeader, BottomSheetScrollView } from './BottomSheet';
 import { OfflineShown } from './offline-shown';
 
 type ResourceReadStatusProps = {
@@ -88,31 +89,30 @@ export function ResourceReadStatus({
           ) : null}
         </>
       ) : null}
-      <Modal
-        visible={details && Boolean(text)}
-        transparent
-        animationType="none"
-        onRequestClose={() => setDetails(false)}
-      >
-        <View style={styles.backdrop}>
-          <View style={styles.details}>
-            <ScrollView>
-              {messages.map((message, index) => (
-                <Text key={index} style={[baseStyles.textSecondary, styles.detailText]}>
-                  {message}
-                </Text>
-              ))}
-            </ScrollView>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setDetails(false)}
-              style={styles.retry}
-            >
-              <Text style={baseStyles.textPrimary}>Close</Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
+      {details && text ? (
+        <BottomSheet
+          visible
+          onClose={() => setDetails(false)}
+          testID="resource-read-status-details"
+          backdropAccessibilityLabel="Close read status"
+          header={
+            <BottomSheetHeader
+              title="Read status"
+              closeLabel="Close"
+              closeTestID="resource-read-status-close"
+              onClose={() => setDetails(false)}
+            />
+          }
+        >
+          <BottomSheetScrollView contentContainerStyle={styles.details}>
+            {messages.map((message, index) => (
+              <Text key={index} style={baseStyles.textSecondary}>
+                {message}
+              </Text>
+            ))}
+          </BottomSheetScrollView>
+        </BottomSheet>
+      ) : null}
     </View>
   );
 }
@@ -139,12 +139,5 @@ const styles = StyleSheet.create({
   compactMessage: { flex: 1, minWidth: 0, paddingVertical: spacing.xs, justifyContent: 'center' },
   retry: { minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.md },
   compactRetry: { minHeight: 32, justifyContent: 'center', paddingHorizontal: spacing.md },
-  backdrop: { flex: 1, justifyContent: 'center', backgroundColor: '#0009', padding: spacing.lg },
-  details: {
-    maxHeight: '70%',
-    backgroundColor: colors.bgCard,
-    borderRadius: 8,
-    padding: spacing.md,
-  },
-  detailText: { marginBottom: spacing.md },
+  details: { gap: spacing.md, paddingHorizontal: spacing.xl, paddingVertical: spacing.md },
 });

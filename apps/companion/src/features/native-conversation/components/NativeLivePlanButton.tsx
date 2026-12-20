@@ -11,7 +11,7 @@ const NativeLivePlanSheet = lazy(() =>
   import('./NativeLivePlanSheet').then((module) => ({ default: module.NativeLivePlanSheet })),
 );
 
-/** One-tap header chip that opens the Live Plan top sheet bound to this session. */
+/** One-tap header chip that opens the Live Plan sheet bound to this session. */
 export const NativeLivePlanButton = memo(function NativeLivePlanButton({
   session,
 }: {

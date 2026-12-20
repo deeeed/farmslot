@@ -3,7 +3,6 @@ import { StyleSheet } from 'react-native';
 import { colors, fonts, radii, spacing, tabularNums } from '../../../lib/theme';
 
 export const activityStyles = StyleSheet.create({
-  sheet: { paddingHorizontal: spacing.lg, gap: spacing.md },
   section: { gap: spacing.sm },
   sectionHeader: {
     flexDirection: 'row',

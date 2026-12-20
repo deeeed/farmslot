@@ -78,6 +78,9 @@ mock.module('react-native-reanimated', {
     withTiming: <T>(value: T) => value,
   },
 });
+mock.module('../../components/ui/ScalePressable', {
+  namedExports: { ScalePressable: createMockComponent('Pressable', 'button') },
+});
 mock.module('../../lib/haptics', {
   namedExports: {
     triggerSelectionHaptic: () => undefined,

@@ -51,6 +51,13 @@ Before adding logic to a controller or component, check `src/lib/`. Controllers 
 
 Match repo-wide rule: do not `catch` and ignore. Controllers surface `status: 'error'` with a message and `actions.refresh`.
 
+### Bottom sheets & modals
+
+- Anything that slides up from the bottom, plus pickers and detail cards, is a `<BottomSheet>` with a `<BottomSheetHeader>` (both from `components/BottomSheet`) and a `<BottomSheetScrollView>` for long content. The primitive owns the grabber, corner radius, backdrop, drag and exit motion; do not restyle them per caller.
+- To open another modal from a sheet, close the sheet and open the next one from its `onDismiss`, keeping the sheet mounted. iOS refuses a second modal while the first is still up.
+- `onClose` must close the sheet. Use `dismissible={false}` to refuse a close.
+- `<Modal>` is only for full-screen viewers and centered dialogs. `yarn quality:structure:ci` blocks it outside the allowlist in `scripts/quality/lib/companion-modal-guard.mjs`.
+
 ### Shared workspace UI
 
 Slot, family, and decision workspaces share cockpit/evidence/gate patterns. New workspace UI goes in `features/workspace-shared/` unless truly feature-specific.

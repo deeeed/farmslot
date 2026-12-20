@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Platform } from 'react-native';
 
 import { NATIVE_ATTACHMENT_MAX_COUNT } from '@farmslot/protocol';
 
@@ -73,6 +72,7 @@ function useCaptureSheetControls(params: {
     params;
   const [attachOpen, setAttachOpen] = useState(false);
   const [captureSheetOpen, setCaptureSheetOpen] = useState(false);
+  // Runs from the sheet's `onDismiss`: the annotator is a modal and iOS shows one at a time.
   const pendingCaptureActionRef = useRef<
     { kind: 'live' } | { kind: 'frame'; frame: RecentRecipeFrame } | null
   >(null);
@@ -91,18 +91,13 @@ function useCaptureSheetControls(params: {
 
   const handleCaptureLiveFromSheet = useCallback(() => {
     setCaptureSheetOpen(false);
-    if (Platform.OS === 'ios') pendingCaptureActionRef.current = { kind: 'live' };
-    else void liveSlotCapture?.captureNow();
-  }, [liveSlotCapture]);
+    pendingCaptureActionRef.current = { kind: 'live' };
+  }, []);
 
-  const handleSelectRecipeFrameFromSheet = useCallback(
-    (frame: RecentRecipeFrame) => {
-      setCaptureSheetOpen(false);
-      if (Platform.OS === 'ios') pendingCaptureActionRef.current = { kind: 'frame', frame };
-      else setAnnotatingRecipeFrame(frame);
-    },
-    [setAnnotatingRecipeFrame],
-  );
+  const handleSelectRecipeFrameFromSheet = useCallback((frame: RecentRecipeFrame) => {
+    setCaptureSheetOpen(false);
+    pendingCaptureActionRef.current = { kind: 'frame', frame };
+  }, []);
 
   const handleCloseCaptureSheet = useCallback(() => {
     pendingCaptureActionRef.current = null;

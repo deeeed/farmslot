@@ -11,7 +11,11 @@ import {
   type NativeActivityWatch,
 } from '@farmslot/protocol';
 
-import { BottomSheet, BottomSheetScrollView } from '../../../components/BottomSheet';
+import {
+  BottomSheet,
+  BottomSheetHeader,
+  BottomSheetScrollView,
+} from '../../../components/BottomSheet';
 import { useSharedClock } from '../../../hooks/useSharedClock';
 import { activityStyles as styles } from '../styles/native-activity.styles';
 import { nativeStyles } from '../styles/native-conversation.styles';
@@ -226,19 +230,13 @@ export const NativeSessionActivitySheet = memo(function NativeSessionActivityShe
       testID="native-session-activity-sheet"
       backdropTestID="native-session-activity-backdrop"
       backdropAccessibilityLabel="Close live activity"
-      sheetStyle={styles.sheet}
       header={
-        <View style={nativeStyles.artifactsSheetHeader}>
-          <Text style={nativeStyles.heading}>Live activity</Text>
-          <Pressable
-            testID="native-session-activity-close"
-            accessibilityRole="button"
-            style={nativeStyles.compactAction}
-            onPress={onClose}
-          >
-            <Text style={nativeStyles.compactActionText}>Close</Text>
-          </Pressable>
-        </View>
+        <BottomSheetHeader
+          title="Live activity"
+          closeLabel="Close"
+          closeTestID="native-session-activity-close"
+          onClose={onClose}
+        />
       }
     >
       <BottomSheetScrollView contentContainerStyle={nativeStyles.artifactsSheetList}>

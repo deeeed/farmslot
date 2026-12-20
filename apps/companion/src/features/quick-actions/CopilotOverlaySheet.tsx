@@ -7,7 +7,7 @@ import { copilotDisplayName } from '@farmslot/protocol';
 import type { SharedViewLink } from '@farmslot/protocol/surfaces/view-links';
 
 import { BOTTOM_SHEET_DEFAULT_DETENTS } from '../../components/bottom-sheet-model';
-import { BottomSheet } from '../../components/BottomSheet';
+import { BottomSheet, BottomSheetHeader } from '../../components/BottomSheet';
 import { LocalViewStateProvider } from '../../components/view-state';
 import {
   type CompanionCopilotQuickAskChip,
@@ -175,12 +175,9 @@ export function CopilotOverlaySheet({
     (link.reason === 'web-url-unset' || link.reason === 'invalid-web-url');
 
   const header = (
-    <View style={styles.overlayHeader}>
-      <View style={styles.overlayTitleRow}>
-        <View style={styles.overlayTitleBadge}>
-          <Ionicons name="sparkles" size={15} color={colors.accent} />
-          <Text style={styles.overlayTitle}>{copilotDisplayName(vm.runtime)}</Text>
-        </View>
+    <BottomSheetHeader
+      title={copilotDisplayName(vm.runtime)}
+      titleAccessory={
         <Pressable
           testID="companion-copilot-context-toggle"
           accessibilityRole="button"
@@ -212,10 +209,9 @@ export function CopilotOverlaySheet({
           </Text>
           {attachContext ? <Ionicons name="close" size={12} color={colors.textSecondary} /> : null}
         </Pressable>
-      </View>
-
-      <View style={styles.overlayHeaderActions}>
-        {isFarm ? (
+      }
+      actions={
+        isFarm ? (
           <Pressable
             testID="companion-copilot-overlay-expand"
             accessibilityRole="button"
@@ -225,18 +221,12 @@ export function CopilotOverlaySheet({
           >
             <Text style={styles.headerActionText}>Full view ↗</Text>
           </Pressable>
-        ) : null}
-        <Pressable
-          testID="companion-copilot-overlay-close"
-          accessibilityRole="button"
-          accessibilityLabel="Close Co-Pilot overlay"
-          onPress={onClose}
-          style={styles.headerCloseButton}
-        >
-          <Ionicons name="close" size={17} color={colors.textPrimary} />
-        </Pressable>
-      </View>
-    </View>
+        ) : null
+      }
+      closeTestID="companion-copilot-overlay-close"
+      closeAccessibilityLabel="Close Co-Pilot overlay"
+      onClose={onClose}
+    />
   );
 
   return (
@@ -253,7 +243,6 @@ export function CopilotOverlaySheet({
       backdropAccessibilityLabel="Close quick actions"
       backdropStyle={styles.backdrop}
       sheetStyle={[styles.overlaySheet, { marginBottom: Math.max(12, insets.bottom) }]}
-      grabberStyle={styles.sheetHandle}
       header={header}
       modalOverlayExtra={modalOverlayExtra}
     >

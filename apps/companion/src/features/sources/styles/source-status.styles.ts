@@ -12,26 +12,7 @@ export const sourceStyles = StyleSheet.create({
     paddingHorizontal: spacing.md,
   },
   disclosureSummary: { flex: 1, color: colors.textSecondary, fontSize: 11 },
-  backdrop: { flex: 1, backgroundColor: '#0009', justifyContent: 'center', padding: spacing.lg },
-  dialog: { maxHeight: '80%', backgroundColor: colors.bgCard, borderRadius: radii.md },
-  close: {
-    minHeight: 44,
-    alignItems: 'flex-end',
-    justifyContent: 'center',
-    paddingHorizontal: spacing.lg,
-  },
-  panel: {
-    backgroundColor: colors.bgCard,
-    borderRadius: radii.md,
-    padding: spacing.md,
-    marginVertical: spacing.sm,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: spacing.sm,
-  },
+  panel: { paddingHorizontal: spacing.xl, paddingVertical: spacing.md },
   row: { paddingVertical: spacing.sm, borderTopWidth: 1, borderColor: colors.bgCardHover },
   facts: { color: colors.textPrimary, fontFamily: fonts.mono, fontSize: 11, marginVertical: 3 },
   input: {

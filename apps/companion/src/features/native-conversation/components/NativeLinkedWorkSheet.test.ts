@@ -12,6 +12,7 @@ import type {
   NativeSessionWorkLinks,
 } from '@farmslot/protocol';
 
+import { bottomSheetStub } from '../../../components/bottom-sheet.fixtures';
 import { installMinimalDom } from '../../../components/minimal-dom.fixtures';
 
 interface PrimitiveProps {
@@ -57,14 +58,7 @@ mock.module('react-native', {
     View: Primitive,
   },
 });
-mock.module('../../../components/BottomSheet', {
-  namedExports: {
-    BottomSheet: ({ header, children }: { header: ReactNode; children: ReactNode }) =>
-      React.createElement('section', {}, header, children),
-    BottomSheetScrollView: ({ children }: PrimitiveProps) =>
-      React.createElement(Primitive, { testID: 'rows' }, children),
-  },
-});
+mock.module('../../../components/BottomSheet', { namedExports: bottomSheetStub(Primitive) });
 mock.module('../../../components/InlineSearchInput', {
   namedExports: { InlineSearchInput: Primitive },
 });

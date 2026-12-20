@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Pressable, Text, TextInput, View } from 'react-native';
 
 import {
   SOURCE_VIEW_ACTION_LABELS,
@@ -11,6 +11,11 @@ import {
   type SourceStatusViewContext,
 } from '@farmslot/protocol';
 
+import {
+  BottomSheet,
+  BottomSheetHeader,
+  BottomSheetScrollView,
+} from '../../components/BottomSheet';
 import { useViewToggle } from '../../components/view-state';
 import { useSharedClock } from '../../hooks/useSharedClock';
 import { baseStyles } from '../../lib/theme';
@@ -172,124 +177,116 @@ export function SourceStatusSection(props: SourceStatusSectionProps) {
           ) : null}
         </Text>
       </Pressable>
-      <Modal
-        visible={open && !snapshot.hidden && visible}
-        transparent
-        animationType="none"
-        onRequestClose={() => setOpen(false)}
-      >
-        <View style={styles.backdrop}>
-          <View style={styles.dialog}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Close sources"
-              style={styles.close}
-              onPress={() => setOpen(false)}
-            >
-              <Text style={baseStyles.textPrimary}>Close</Text>
-            </Pressable>
-            <ScrollView>
-              <View style={styles.panel} testID="sources-panel">
-                <View style={styles.header}>
-                  <Text style={baseStyles.textPrimary}>Sources</Text>
-                  {view && (
-                    <Text style={styles.facts} testID="sources-line">
-                      {view.line}
-                    </Text>
-                  )}
-                </View>
-                {savedAge && (
-                  <Text style={baseStyles.textSecondary} testID="sources-stale">
-                    Stale · {savedAge}
+      {open && !snapshot.hidden ? (
+        <BottomSheet
+          visible
+          onClose={() => setOpen(false)}
+          keyboardAvoiding
+          testID="sources-sheet"
+          backdropAccessibilityLabel="Close sources"
+          header={
+            <BottomSheetHeader
+              title="Sources"
+              subtitle={view ? <Text testID="sources-line">{view.line}</Text> : undefined}
+              closeLabel="Close"
+              closeAccessibilityLabel="Close sources"
+              onClose={() => setOpen(false)}
+            />
+          }
+        >
+          <BottomSheetScrollView keyboardShouldPersistTaps="handled">
+            <View style={styles.panel} testID="sources-panel">
+              {savedAge && (
+                <Text style={baseStyles.textSecondary} testID="sources-stale">
+                  Stale · {savedAge}
+                </Text>
+              )}
+              {snapshot.unsupported && (
+                <Text style={baseStyles.textSecondary} testID="sources-unsupported">
+                  Live updates unavailable on this gateway.
+                </Text>
+              )}
+              {snapshot.error && (
+                <>
+                  <Text style={styles.error} accessibilityRole="alert">
+                    {snapshot.error}
                   </Text>
-                )}
-                {snapshot.unsupported && (
-                  <Text style={baseStyles.textSecondary} testID="sources-unsupported">
-                    Live updates unavailable on this gateway.
-                  </Text>
-                )}
-                {snapshot.error && (
-                  <>
-                    <Text style={styles.error} accessibilityRole="alert">
-                      {snapshot.error}
-                    </Text>
-                    <Pressable
-                      testID="sources-read-retry"
-                      style={styles.button}
-                      onPress={() => void controller.refresh()}
-                    >
-                      <Text style={baseStyles.textPrimary}>Retry</Text>
-                    </Pressable>
-                  </>
-                )}
-                {snapshot.operationError && (
-                  <Text
-                    style={styles.error}
-                    accessibilityRole="alert"
-                    testID="sources-operation-error"
+                  <Pressable
+                    testID="sources-read-retry"
+                    style={styles.button}
+                    onPress={() => void controller.refresh()}
                   >
-                    {snapshot.operationError}
-                  </Text>
-                )}
-                {snapshot.notice && <Text style={baseStyles.textPrimary}>{snapshot.notice}</Text>}
-                {snapshot.pending && (
-                  <>
-                    <Text style={baseStyles.textPrimary}>{snapshot.pendingLabel}</Text>
-                    <Pressable
-                      testID="sources-retry"
-                      disabled={!snapshot.canRetry}
-                      style={styles.button}
-                      onPress={() => void controller.retry()}
-                    >
-                      <Text style={baseStyles.textPrimary}>Retry this request</Text>
-                    </Pressable>
-                  </>
-                )}
-                {view?.errors.map((error, index) => (
-                  <Text key={index} style={styles.error} testID="sources-status-error">
-                    {error.nodeId ?? error.sourceId ?? error.project}: {error.reason}
-                  </Text>
+                    <Text style={baseStyles.textPrimary}>Retry</Text>
+                  </Pressable>
+                </>
+              )}
+              {snapshot.operationError && (
+                <Text
+                  style={styles.error}
+                  accessibilityRole="alert"
+                  testID="sources-operation-error"
+                >
+                  {snapshot.operationError}
+                </Text>
+              )}
+              {snapshot.notice && <Text style={baseStyles.textPrimary}>{snapshot.notice}</Text>}
+              {snapshot.pending && (
+                <>
+                  <Text style={baseStyles.textPrimary}>{snapshot.pendingLabel}</Text>
+                  <Pressable
+                    testID="sources-retry"
+                    disabled={!snapshot.canRetry}
+                    style={styles.button}
+                    onPress={() => void controller.retry()}
+                  >
+                    <Text style={baseStyles.textPrimary}>Retry this request</Text>
+                  </Pressable>
+                </>
+              )}
+              {view?.errors.map((error, index) => (
+                <Text key={index} style={styles.error} testID="sources-status-error">
+                  {error.nodeId ?? error.sourceId ?? error.project}: {error.reason}
+                </Text>
+              ))}
+              {view &&
+                snapshot.controls &&
+                view.rows.map((row) => (
+                  <SourceRow
+                    key={row.declaration.id}
+                    row={row}
+                    snapshot={snapshot}
+                    controller={controller}
+                  />
                 ))}
-                {view &&
-                  snapshot.controls &&
-                  view.rows.map((row) => (
-                    <SourceRow
-                      key={row.declaration.id}
-                      row={row}
-                      snapshot={snapshot}
-                      controller={controller}
-                    />
-                  ))}
-                {view && view.rows.length > 0 && (
-                  <>
-                    <Pressable
-                      testID="sources-details-toggle"
-                      accessibilityRole="button"
-                      style={styles.button}
-                      onPress={() => setDetails(!details)}
-                    >
-                      <Text style={baseStyles.textSecondary}>
-                        {details ? 'Hide details' : 'Details'}
-                      </Text>
-                    </Pressable>
-                    {details &&
-                      view.rows.map((row) => (
-                        <View key={row.declaration.id} style={styles.row}>
-                          <Text style={styles.facts}>{row.summary}</Text>
-                          {row.details.map((line, index) => (
-                            <Text key={index} style={styles.facts}>
-                              {line}
-                            </Text>
-                          ))}
-                        </View>
-                      ))}
-                  </>
-                )}
-              </View>
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
+              {view && view.rows.length > 0 && (
+                <>
+                  <Pressable
+                    testID="sources-details-toggle"
+                    accessibilityRole="button"
+                    style={styles.button}
+                    onPress={() => setDetails(!details)}
+                  >
+                    <Text style={baseStyles.textSecondary}>
+                      {details ? 'Hide details' : 'Details'}
+                    </Text>
+                  </Pressable>
+                  {details &&
+                    view.rows.map((row) => (
+                      <View key={row.declaration.id} style={styles.row}>
+                        <Text style={styles.facts}>{row.summary}</Text>
+                        {row.details.map((line, index) => (
+                          <Text key={index} style={styles.facts}>
+                            {line}
+                          </Text>
+                        ))}
+                      </View>
+                    ))}
+                </>
+              )}
+            </View>
+          </BottomSheetScrollView>
+        </BottomSheet>
+      ) : null}
     </View>
   );
 }

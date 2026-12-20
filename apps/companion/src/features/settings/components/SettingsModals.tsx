@@ -1,9 +1,14 @@
 import type { BarcodeScanningResult } from 'expo-camera';
 import React from 'react';
 
+import {
+  BottomSheet,
+  BottomSheetHeader,
+  BottomSheetScrollView,
+} from '../../../components/BottomSheet';
 import { WhatsNewModal } from '../../../components/WhatsNewModal';
 import type { WhatsNewDisplayPayload } from '../../../lib/release-notes';
-import { SettingsSheetModal } from '../SettingsSheetModal';
+import { settingsSheetProps, settingsSheetScrollProps } from '../styles/settings-sheet.styles';
 
 import { GatewayPairingScanner } from './GatewayPairingScanner';
 import {
@@ -27,7 +32,9 @@ export interface SettingsModalsProps {
   whatsNewPayload: WhatsNewDisplayPayload | null;
   whatsNewVisible: boolean;
   onCloseSheet: () => void;
-  onGatewaySheetDismiss: () => void;
+  /** A gateway or system sheet is gone; opens the modal it handed off to. */
+  onSheetDismiss: () => void;
+  onOpenWhatsNew: () => void;
   onOpenExternalUrl: (url: string) => void;
   onBarcodeScanned: (result: BarcodeScanningResult) => void;
   onClosePairingScanner: () => void;
@@ -46,7 +53,8 @@ export function SettingsModals({
   whatsNewPayload,
   whatsNewVisible,
   onCloseSheet,
-  onGatewaySheetDismiss,
+  onSheetDismiss,
+  onOpenWhatsNew,
   onOpenExternalUrl,
   onBarcodeScanned,
   onClosePairingScanner,
@@ -54,36 +62,70 @@ export function SettingsModals({
 }: SettingsModalsProps) {
   return (
     <>
-      <SettingsSheetModal
+      <BottomSheet
+        {...settingsSheetProps}
         visible={activeSheet === 'gateway'}
         testID="settings-sheet-gateway"
-        title="Gateway Profiles & Auth"
-        subtitle={profilesRowSummary}
         onClose={onCloseSheet}
-        onDismiss={onGatewaySheetDismiss}
+        onDismiss={onSheetDismiss}
+        header={
+          <BottomSheetHeader
+            title="Gateway Profiles & Auth"
+            subtitle={profilesRowSummary}
+            closeLabel="Done"
+            closeTestID="settings-sheet-gateway-done"
+            onClose={onCloseSheet}
+          />
+        }
       >
-        <GatewaySettingsSheetBody {...gatewaySheetBodyProps} />
-      </SettingsSheetModal>
+        <BottomSheetScrollView {...settingsSheetScrollProps} testID="settings-sheet-gateway-scroll">
+          <GatewaySettingsSheetBody {...gatewaySheetBodyProps} />
+        </BottomSheetScrollView>
+      </BottomSheet>
 
-      <SettingsSheetModal
+      <BottomSheet
+        {...settingsSheetProps}
         visible={activeSheet === 'voice'}
         testID="settings-sheet-voice"
-        title="Voice Models & Setup"
-        subtitle={voiceAsrRowSummary}
         onClose={onCloseSheet}
+        header={
+          <BottomSheetHeader
+            title="Voice Models & Setup"
+            subtitle={voiceAsrRowSummary}
+            closeLabel="Done"
+            closeTestID="settings-sheet-voice-done"
+            onClose={onCloseSheet}
+          />
+        }
       >
-        <VoiceSettingsSheetBody {...voiceSheetBodyProps} />
-      </SettingsSheetModal>
+        <BottomSheetScrollView {...settingsSheetScrollProps} testID="settings-sheet-voice-scroll">
+          <VoiceSettingsSheetBody {...voiceSheetBodyProps} />
+        </BottomSheetScrollView>
+      </BottomSheet>
 
-      <SettingsSheetModal
+      <BottomSheet
+        {...settingsSheetProps}
         visible={activeSheet === 'system'}
         testID="settings-sheet-system"
-        title="Updates, Diagnostics & About"
-        subtitle={diagnosticsRowSummary}
         onClose={onCloseSheet}
+        onDismiss={onSheetDismiss}
+        header={
+          <BottomSheetHeader
+            title="Updates, Diagnostics & About"
+            subtitle={diagnosticsRowSummary}
+            closeLabel="Done"
+            closeTestID="settings-sheet-system-done"
+            onClose={onCloseSheet}
+          />
+        }
       >
-        <SystemSettingsSheetBody onOpenExternalUrl={onOpenExternalUrl} />
-      </SettingsSheetModal>
+        <BottomSheetScrollView {...settingsSheetScrollProps} testID="settings-sheet-system-scroll">
+          <SystemSettingsSheetBody
+            onOpenExternalUrl={onOpenExternalUrl}
+            onOpenWhatsNew={onOpenWhatsNew}
+          />
+        </BottomSheetScrollView>
+      </BottomSheet>
 
       <GatewayPairingScanner
         visible={pairingScannerOpen}

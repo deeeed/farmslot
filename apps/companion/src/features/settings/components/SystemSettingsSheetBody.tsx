@@ -12,14 +12,18 @@ const FARMSLOT_PRIVACY_URL = 'https://siteed.net/farmslot/privacy';
 
 export interface SystemSettingsSheetBodyProps {
   onOpenExternalUrl: (url: string) => void;
+  onOpenWhatsNew: () => void;
 }
 
-export function SystemSettingsSheetBody({ onOpenExternalUrl }: SystemSettingsSheetBodyProps) {
+export function SystemSettingsSheetBody({
+  onOpenExternalUrl,
+  onOpenWhatsNew,
+}: SystemSettingsSheetBodyProps) {
   return (
     <View style={styles.stack}>
       {!isStoreScreenshotMode ? (
         <>
-          <AppUpdateStatusCard />
+          <AppUpdateStatusCard onOpenWhatsNew={onOpenWhatsNew} />
           <AppEnvironmentCard />
         </>
       ) : null}

@@ -18,6 +18,17 @@ import {
   shouldDismissSheet,
   shouldHideFloatingQuickActions,
 } from './bottom-sheet-model';
+import {
+  awaitsNativeDismiss,
+  computeSheetExitDistance,
+  initialSheetPresence,
+  isSheetOnScreen,
+  reduceSheetPresence,
+  resolveSheetEntryFrame,
+  type SheetPresence,
+  type SheetPresenceEvent,
+  shouldAnimateSheetClose,
+} from './bottom-sheet-presence';
 
 test('computeDismissThreshold uses min(25% sheet height, 140px)', () => {
   assert.equal(computeDismissThreshold(360), 90);
@@ -321,4 +332,77 @@ test('activeSheetRegistry and shouldHideFloatingQuickActions handle nested and c
 
   assert.deepEqual(observedCounts, [1, 2, 1, 0]);
   unsubscribe();
+});
+
+const play = (from: SheetPresence, ...events: SheetPresenceEvent[]) =>
+  events.reduce(reduceSheetPresence, from);
+const finish = (cycle: number, awaitsNativeDismiss = false): SheetPresenceEvent => ({
+  type: 'close-finished',
+  cycle,
+  awaitsNativeDismiss,
+});
+
+test('a closed sheet slides out on screen, then reports one dismissal', () => {
+  const open = play(initialSheetPresence(false), { type: 'open' });
+  assert.deepEqual(open, { phase: 'open', cycle: 1, dismissals: 0 });
+
+  const closing = play(open, { type: 'close' });
+  assert.equal(closing.phase, 'closing');
+  assert.equal(isSheetOnScreen(closing.phase), true, 'content stays up while it slides out');
+  assert.equal(closing.dismissals, 0, 'onDismiss waits for the exit');
+
+  const closed = play(closing, finish(1));
+  assert.deepEqual(closed, { phase: 'closed', cycle: 1, dismissals: 1 });
+  assert.equal(isSheetOnScreen(closed.phase), false);
+  assert.equal(play(closed, finish(1), { type: 'native-dismissed' }), closed, 'fires once');
+});
+
+test('iOS holds onDismiss until UIKit reports the modal gone', () => {
+  const ios = { platform: 'ios', presentation: 'modal', hasOnDismiss: true } as const;
+  assert.equal(awaitsNativeDismiss(ios), true);
+  assert.equal(awaitsNativeDismiss({ ...ios, platform: 'android' }), false);
+  assert.equal(awaitsNativeDismiss({ ...ios, platform: 'web' }), false);
+  assert.equal(awaitsNativeDismiss({ ...ios, presentation: 'overlay' }), false);
+  // Without a listener the Modal unmounts, so no native event would ever arrive.
+  assert.equal(awaitsNativeDismiss({ ...ios, hasOnDismiss: false }), false);
+
+  const hidden = play(initialSheetPresence(true), { type: 'close' }, finish(0, true));
+  assert.deepEqual(hidden, { phase: 'awaiting-dismiss', cycle: 0, dismissals: 0 });
+  assert.equal(isSheetOnScreen(hidden.phase), false, 'the Modal hides so UIKit can dismiss it');
+  assert.equal(play(hidden, { type: 'native-dismissed' }).dismissals, 1);
+});
+
+test('a rapid reopen ignores the late end of the earlier close', () => {
+  const reopened = play(initialSheetPresence(true), { type: 'close' }, { type: 'open' });
+  assert.deepEqual(reopened, { phase: 'open', cycle: 1, dismissals: 0 });
+  assert.equal(play(reopened, finish(0)), reopened, 'a stale finish cannot hide it');
+  const closingAgain = play(reopened, { type: 'close' });
+  assert.equal(play(closingAgain, finish(0)), closingAgain, 'nor end the second close early');
+  assert.equal(play(closingAgain, finish(1)).dismissals, 1);
+
+  // Reopened between hiding and UIKit's report: the report belongs to the old presentation.
+  const reopenedLate = play(
+    initialSheetPresence(true),
+    { type: 'close' },
+    finish(0, true),
+    { type: 'open' },
+    { type: 'native-dismissed' },
+  );
+  assert.deepEqual(reopenedLate, { phase: 'open', cycle: 1, dismissals: 0 });
+
+  assert.equal(resolveSheetEntryFrame({ midClose: true, sheetHeight: 600 }), null, 'no jump');
+  assert.deepEqual(resolveSheetEntryFrame({ midClose: false, sheetHeight: 600 }), {
+    translateY: 600,
+    backdropOpacity: 0,
+  });
+});
+
+test('closing animates unless motion is reduced or the sheet already slid out', () => {
+  const close = { reducedMotion: false, alreadyOffscreen: false };
+  assert.equal(shouldAnimateSheetClose(close), true);
+  assert.equal(shouldAnimateSheetClose({ ...close, reducedMotion: true }), false);
+  assert.equal(shouldAnimateSheetClose({ ...close, alreadyOffscreen: true }), false);
+  assert.equal(computeSheetExitDistance(700, 812), 700);
+  assert.equal(computeSheetExitDistance(120, 812), 406);
+  assert.equal(computeSheetExitDistance(120, 400), 320);
 });

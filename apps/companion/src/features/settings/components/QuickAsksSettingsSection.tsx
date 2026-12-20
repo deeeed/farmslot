@@ -2,10 +2,15 @@ import React, { useMemo } from 'react';
 
 import { listAllQuickAskPresets } from '@farmslot/protocol';
 
+import {
+  BottomSheet,
+  BottomSheetHeader,
+  BottomSheetScrollView,
+} from '../../../components/BottomSheet';
 import { colors } from '../../../lib/theme';
 import { useQuickAsksStore } from '../../../store/quick-asks';
 import { SettingsActionRow, SettingsRowGroup } from '../SettingsRowGroup';
-import { SettingsSheetModal } from '../SettingsSheetModal';
+import { settingsSheetProps, settingsSheetScrollProps } from '../styles/settings-sheet.styles';
 
 import { QuickAsksSettingsSheetBody } from './QuickAsksSettingsSheetBody';
 
@@ -54,15 +59,28 @@ export function QuickAsksSettingsSection({
         />
       </SettingsRowGroup>
 
-      <SettingsSheetModal
+      <BottomSheet
+        {...settingsSheetProps}
         visible={sheetOpen}
         testID="settings-sheet-quick-asks"
-        title="Quick Asks"
-        subtitle={summary}
         onClose={onCloseSheet}
+        header={
+          <BottomSheetHeader
+            title="Quick Asks"
+            subtitle={summary}
+            closeLabel="Done"
+            closeTestID="settings-sheet-quick-asks-done"
+            onClose={onCloseSheet}
+          />
+        }
       >
-        <QuickAsksSettingsSheetBody />
-      </SettingsSheetModal>
+        <BottomSheetScrollView
+          {...settingsSheetScrollProps}
+          testID="settings-sheet-quick-asks-scroll"
+        >
+          <QuickAsksSettingsSheetBody />
+        </BottomSheetScrollView>
+      </BottomSheet>
     </>
   );
 }

@@ -104,11 +104,7 @@ export function ReasonSheet(props: ReasonSheetProps) {
 }
 
 const styles = StyleSheet.create({
-  sheet: {
-    borderWidth: 1,
-    borderTopLeftRadius: 18,
-    borderTopRightRadius: 18,
-  },
+  sheet: { borderWidth: 1 },
   body: {
     gap: spacing.md,
     paddingHorizontal: spacing.lg,

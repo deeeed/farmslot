@@ -4,6 +4,8 @@ import test, { before, mock } from 'node:test';
 
 import React from 'react';
 
+import { bottomSheetStub } from './bottom-sheet.fixtures';
+
 interface ModalProps {
   visible?: boolean;
   children?: React.ReactNode;
@@ -59,6 +61,9 @@ mock.module('react-native', {
     StyleSheet: { create: (value: unknown) => value, hairlineWidth: 1 },
     useWindowDimensions: () => ({ width: 400, height: 800 }),
   },
+});
+mock.module('./BottomSheet', {
+  namedExports: bottomSheetStub(({ children }) => React.createElement('div', null, children)),
 });
 mock.module('expo-clipboard', {
   namedExports: { setStringAsync: async () => true },
