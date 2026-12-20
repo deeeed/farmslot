@@ -201,6 +201,7 @@ export function NativeConversationBody(body: NativeConversationBodyProps) {
         inlineIdentity={screenProps.embedded ?? false}
         connected={vm.connected}
         session={vm.session}
+        openingPrompt={vm.historyObservation.data?.openingPrompt}
         livenessSummary={meta.livenessSummary}
         activity={activity.header}
         workerLabel={vm.workerLabel}
@@ -268,7 +269,7 @@ export function NativeConversationBody(body: NativeConversationBodyProps) {
             historyWindow={vm.historyWindow}
             outline={outline}
             onLoadEarlier={body.onLoadEarlier}
-            onShowStart={transcript.showStart}
+            openingPromptSnippet={vm.session?.openingPromptSnippet}
           />
         )}
       </View>

@@ -2,7 +2,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { memo, useCallback, useMemo, useState } from 'react';
 import { Image, Pressable, Text, View } from 'react-native';
 
-import type { NativeSessionInfo } from '@farmslot/protocol';
+import {
+  type NativeOriginalPrompt,
+  nativeOriginalPrompt,
+  type NativeSessionInfo,
+  type NativeSessionOpeningPrompt,
+} from '@farmslot/protocol';
 
 import { BottomSheet, BottomSheetHeader } from '../../../components/BottomSheet';
 import { triggerSelectionHaptic } from '../../../lib/haptics';
@@ -12,8 +17,9 @@ import { useCopyText } from '../use-copy-text';
 
 import { PROVIDER_ICON_SOURCES } from './native-provider-icon-sources';
 import { headerIdentityStyles as styles } from './NativeHeaderIdentity.styles';
+import { NativeOriginalPromptCard } from './NativeOriginalPromptCard';
 
-/** The session fields the nav bar shows; primitives so the header re-renders only when they change. */
+/** The session fields the nav bar shows, kept stable so the header re-renders only when they change. */
 export interface NativeHeaderIdentityInfo {
   id: string;
   name?: string;
@@ -22,12 +28,14 @@ export interface NativeHeaderIdentityInfo {
   model?: string;
   executionNodeId: string;
   cwd?: string;
+  prompt?: NativeOriginalPrompt;
 }
 
 /** Identity fields of the open session, stable while only its live state changes. */
 export function useNativeHeaderIdentityInfo(
   session: NativeSessionInfo | undefined,
   workerLabel: string | undefined,
+  openingPrompt: NativeSessionOpeningPrompt | undefined,
 ): NativeHeaderIdentityInfo | undefined {
   const id = session?.id;
   const name = session?.name;
@@ -35,12 +43,19 @@ export function useNativeHeaderIdentityInfo(
   const model = session?.observedModel ?? session?.model;
   const executionNodeId = session?.executionNodeId;
   const cwd = session?.cwd;
+  // A streamed event can bring an equal copy of the prompt, which is no change to the header.
+  const { text, at, truncated } = openingPrompt ?? {};
+  const snippet = session?.openingPromptSnippet;
+  const prompt = useMemo(
+    () => nativeOriginalPrompt(text === undefined ? undefined : { text, at, truncated }, snippet),
+    [text, at, truncated, snippet],
+  );
   return useMemo(
     () =>
       id && runner && executionNodeId
-        ? { id, name, workerLabel, runner, model, executionNodeId, cwd }
+        ? { id, name, workerLabel, runner, model, executionNodeId, cwd, prompt }
         : undefined,
-    [id, name, workerLabel, runner, model, executionNodeId, cwd],
+    [id, name, workerLabel, runner, model, executionNodeId, cwd, prompt],
   );
 }
 
@@ -144,6 +159,9 @@ function NativeSessionInfoSheet({
         <DetailRow label="Node" value={info.executionNodeId} />
         <DetailRow label="Worker" value={info.workerLabel} />
         <DetailRow label="Directory" value={info.cwd} />
+        {info.prompt ? (
+          <NativeOriginalPromptCard key={info.id} id={info.id} prompt={info.prompt} />
+        ) : null}
         {onOpenConnection ? (
           <Pressable
             testID="companion-native-connection"

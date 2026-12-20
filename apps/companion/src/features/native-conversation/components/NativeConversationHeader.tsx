@@ -7,6 +7,7 @@ import type {
   NativeSessionAnalytics,
   NativeSessionInfo,
   NativeSessionLivenessSummary,
+  NativeSessionOpeningPrompt,
 } from '@farmslot/protocol';
 import type { NativeContextFillMetrics, NativeWork } from '@farmslot/protocol/client-cache';
 
@@ -44,6 +45,7 @@ export interface NativeConversationHeaderProps extends NativeHeaderSkillProps {
   inlineIdentity: boolean;
   connected: boolean;
   session: NativeSessionInfo | undefined;
+  openingPrompt?: NativeSessionOpeningPrompt;
   livenessSummary?: NativeSessionLivenessSummary | null;
   activity?: NativeHeaderActivity;
   workerLabel: string | undefined;
@@ -201,6 +203,7 @@ interface SelectedConversationHeaderProps extends NativeHeaderSkillProps {
   inlineIdentity: boolean;
   connected: boolean;
   session: NativeSessionInfo | undefined;
+  openingPrompt?: NativeSessionOpeningPrompt;
   livenessSummary?: NativeSessionLivenessSummary | null;
   activity?: NativeHeaderActivity;
   workerLabel: string | undefined;
@@ -228,7 +231,7 @@ interface SelectedConversationHeaderProps extends NativeHeaderSkillProps {
 
 function SelectedConversationHeader(props: SelectedConversationHeaderProps) {
   const { connected, session, work, error, onRefresh, onRetryRun } = props;
-  const identity = useNativeHeaderIdentityInfo(session, props.workerLabel);
+  const identity = useNativeHeaderIdentityInfo(session, props.workerLabel, props.openingPrompt);
   return (
     <View
       testID="companion-native-header"

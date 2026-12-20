@@ -99,6 +99,7 @@ export function useNativeSessionOutline(
   const openBookmarks = useCallback(() => setTab('bookmarks'), [setTab]);
 
   return {
+    sessionId: sessionId ?? '',
     open: openBookmarks,
     model,
     entries: settled,

@@ -12,13 +12,17 @@ import {
   NativeHeaderTitle,
   useNativeHeaderIdentityInfo,
 } from './components/NativeHeaderIdentity';
+import type { useNativeConversationController } from './use-native-conversation-controller';
 
 interface NativeStackOptionsInput {
   runId: string | undefined;
   router: ReturnType<typeof useRouter>;
   /** The open session; undefined on the launcher, which keeps a plain title. */
   session: NativeSessionInfo | undefined;
-  workerLabel: string | undefined;
+  viewModel: Pick<
+    ReturnType<typeof useNativeConversationController>['viewModel'],
+    'workerLabel' | 'historyObservation'
+  >;
   onOpenOutline: () => void;
   watched: boolean;
   onToggleWatch?: () => void;
@@ -29,12 +33,16 @@ export function useNativeStackOptions({
   runId,
   router,
   session,
-  workerLabel,
+  viewModel: { workerLabel, historyObservation },
   onOpenOutline,
   watched,
   onToggleWatch,
 }: NativeStackOptionsInput) {
-  const info = useNativeHeaderIdentityInfo(session, workerLabel);
+  const info = useNativeHeaderIdentityInfo(
+    session,
+    workerLabel,
+    historyObservation.data?.openingPrompt,
+  );
   return useMemo(() => {
     const openConnection = () => router.push('/connection');
     return {

@@ -409,7 +409,7 @@ export function NativeConversation({
     runId: params.runId,
     router,
     session: params.sessionId ? selected : undefined,
-    workerLabel: screen.viewModel.workerLabel,
+    viewModel: screen.viewModel,
     onOpenOutline: handleOpenOutline,
     watched: sessionWatched,
     onToggleWatch: handleToggleWatch,

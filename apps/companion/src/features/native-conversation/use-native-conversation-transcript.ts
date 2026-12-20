@@ -86,6 +86,11 @@ export interface NativeConversationTranscriptModel {
   /** Shows the row of a journal sequence, loading its history first when needed. */
   jumpTo: (sequence: number) => void;
   showStart: () => void;
+  /** Loads the whole session around the reader, who stays where they are. */
+  loadAll: () => void;
+  cancelLoad: () => void;
+  /** Runs the older-history load that failed once more. */
+  retryHistory: () => void;
   position: TranscriptPosition;
   onLayout: (event: LayoutChangeEvent) => void;
   onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
@@ -225,8 +230,8 @@ function useTranscriptNavigation(params: {
     (turnKey: string) => setExpandedQuietTurns((current) => new Set(current).add(turnKey)),
     [setExpandedQuietTurns],
   );
-  const { loadFromStart } = actions;
-  const jumpTo = useTranscriptJump({
+  const { loadFromStart, loadStartWindow, cancelEarlierLoad, loadEarlier } = actions;
+  const { jumpTo, cancelLoad } = useTranscriptJump({
     listRef: scroll.listRef,
     scope,
     rows: vm.rows,
@@ -235,9 +240,18 @@ function useTranscriptNavigation(params: {
     leaveEnd: scroll.leaveEnd,
     openFold,
     openQuietTurn,
+    loadStartWindow,
     loadFromStart,
+    cancelEarlierLoad,
   });
   const showStart = useCallback(() => jumpTo(0), [jumpTo]);
+  const loadAll = useCallback(() => void loadFromStart(), [loadFromStart]);
+  const failedLoad = vm.historyWindow?.failedEarlierLoad;
+  const retryHistory = useCallback(() => {
+    if (failedLoad === 'window') showStart();
+    else if (failedLoad === 'start') void loadFromStart();
+    else void loadEarlier();
+  }, [failedLoad, loadEarlier, loadFromStart, showStart]);
   const rowsRef = useRef(vm.rows);
   rowsRef.current = vm.rows;
   const scrollToArtifactEntry = useCallback(
@@ -262,7 +276,11 @@ function useTranscriptNavigation(params: {
     [followScroll, listRef, position],
   );
   useOlderHistoryAtTop(vm, scroll.isNearTop, actions.loadEarlier);
-  return { jumpTo, showStart, scrollToArtifactEntry, position, onScroll };
+  const history = useMemo(
+    () => ({ jumpTo, showStart, loadAll, cancelLoad, retryHistory, scrollToArtifactEntry }),
+    [jumpTo, showStart, loadAll, cancelLoad, retryHistory, scrollToArtifactEntry],
+  );
+  return { history, position, onScroll };
 }
 
 /**
@@ -326,7 +344,7 @@ export function useNativeConversationTranscript(
     setExpandedQuietTurns,
   });
 
-  const { jumpTo, showStart, scrollToArtifactEntry, position, onScroll } = useTranscriptNavigation({
+  const { history, position, onScroll } = useTranscriptNavigation({
     vm,
     actions,
     items,
@@ -350,9 +368,7 @@ export function useNativeConversationTranscript(
       disclose: scroll.disclose,
       ...cellActions,
       handleJumpToLatest: scroll.handleJumpToLatest,
-      scrollToArtifactEntry,
-      jumpTo,
-      showStart,
+      ...history,
       position,
       onLayout: scroll.onLayout,
       onScroll,
@@ -368,9 +384,7 @@ export function useNativeConversationTranscript(
       scroll.disclose,
       cellActions,
       scroll.handleJumpToLatest,
-      scrollToArtifactEntry,
-      jumpTo,
-      showStart,
+      history,
       position,
       scroll.onLayout,
       onScroll,

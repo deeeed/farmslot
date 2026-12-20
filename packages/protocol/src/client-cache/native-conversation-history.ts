@@ -15,6 +15,8 @@ import {
   computeEarliestLoadedSequence,
   dedupeConversationEventsBySequence,
   MAX_PREPENDED_EVENTS,
+  type NativeEarlierLoadMode,
+  type NativeEarlierLoadProgress,
   type NativeHistoryGap,
   type NativeInlineHistory,
 } from './native-conversation-window.js';
@@ -30,17 +32,21 @@ const MAX_READ_PAGE_LIMIT = 500;
 export interface ConversationEarlierLoadContext {
   target: NativeSessionTargetParams;
   source: Pick<NativeConversationReset, 'session' | 'scope' | 'events' | 'historyBefore'>;
-  existingPrepended?: readonly NativeSessionEvent[];
-  earliestLoadedSequence?: number;
   readPage: (params: NativeSessionReadParams) => Promise<NativeSessionReadResult>;
   isCurrent: () => boolean;
 }
 
-interface LoadedInlineHistory {
-  prependedEvents: NativeSessionEvent[];
-  earliestLoadedSequence?: number;
-  historyGap?: NativeHistoryGap;
+/** The load that owns a conversation's inline history; a cancelled or newer load replaces it. */
+export interface EarlierLoadSlot {
+  owner?: { mode: NativeEarlierLoadMode };
 }
+
+/** What the reader asked for goes before what scrolling started, and all of it before a part. */
+const LOAD_RANK: Readonly<Record<NativeEarlierLoadMode, number>> = {
+  earlier: 0,
+  window: 1,
+  start: 2,
+};
 
 export function assertMatchingHistoricalPage(
   target: NativeSessionTargetParams,
@@ -84,79 +90,10 @@ export async function fetchJournalRange(
   return { events, through };
 }
 
-/**
- * Load one backward slice (`limit` events, default 200) immediately preceding the earliest loaded
- * event using `native.session.read`. Returns merged prepended events & updated earliest sequence,
- * or `undefined` if cancelled/superseded.
- */
-export async function loadEarlierConversationSlice(
-  ctx: ConversationEarlierLoadContext,
-  rawLimit = DEFAULT_LOAD_EARLIER_LIMIT,
-): Promise<LoadedInlineHistory | undefined> {
-  const scopeStart = ctx.source.scope?.startAfter ?? 0;
-  const earliest =
-    ctx.earliestLoadedSequence ?? computeEarliestLoadedSequence(ctx.source, ctx.existingPrepended);
-  if (earliest === undefined || earliest <= scopeStart + 1) {
-    return {
-      prependedEvents: [...(ctx.existingPrepended ?? [])],
-      earliestLoadedSequence: earliest,
-    };
-  }
-  const limit = Math.max(1, Math.min(MAX_READ_PAGE_LIMIT, Math.floor(rawLimit)));
-  const targetThrough = earliest - 1;
-  const startAfter = Math.max(scopeStart, targetThrough - limit);
-  const fetched = await fetchJournalRange(ctx, startAfter, targetThrough);
-  if (!fetched) return undefined;
-  // Showing the part that came would hide the hole between it and the loaded rows.
-  if (fetched.through < targetThrough) throw new Error('The session history stopped short');
-  const merged = dedupeConversationEventsBySequence(fetched.events, ctx.existingPrepended);
-  const bounded =
-    merged.length > MAX_PREPENDED_EVENTS ? merged.slice(-MAX_PREPENDED_EVENTS) : merged;
-  return {
-    prependedEvents: bounded,
-    earliestLoadedSequence: computeEarliestLoadedSequence(ctx.source, bounded),
-  };
-}
+type InlineState = NativeInlineHistory & { status: string; data?: NativeConversationReset };
 
-/**
- * Load all journal pages from `scopeStart` up to the earliest currently loaded sequence.
- * Returns merged prepended events & updated earliest sequence, or `undefined` if superseded.
- */
-export async function loadConversationFromStart(
-  ctx: ConversationEarlierLoadContext,
-): Promise<LoadedInlineHistory | undefined> {
-  const scopeStart = ctx.source.scope?.startAfter ?? 0;
-  const earliest =
-    ctx.earliestLoadedSequence ?? computeEarliestLoadedSequence(ctx.source, ctx.existingPrepended);
-  if (earliest === undefined || earliest <= scopeStart + 1) {
-    return {
-      prependedEvents: [...(ctx.existingPrepended ?? [])],
-      earliestLoadedSequence: earliest,
-    };
-  }
-  const fetched = await fetchJournalRange(ctx, scopeStart, earliest - 1);
-  if (!fetched) return undefined;
-  const merged = dedupeConversationEventsBySequence(fetched.events, ctx.existingPrepended);
-  // Past the cap the start and the live tail are loaded, not what lies between them. Rows loaded
-  // before stay only where the read reached them, so there is never a second hole.
-  const reached = fetched.through >= earliest - 1;
-  const kept = reached || merged.length <= MAX_PREPENDED_EVENTS ? merged : fetched.events;
-  const bounded = kept.slice(0, MAX_PREPENDED_EVENTS);
-  const cut = bounded.length < kept.length;
-  const after = cut ? bounded.at(-1)!.sequence : fetched.through;
-  const next = cut || kept !== merged ? (ctx.source.events[0]?.sequence ?? earliest) : earliest;
-  const through = next - 1;
-  return {
-    prependedEvents: bounded,
-    earliestLoadedSequence: computeEarliestLoadedSequence(ctx.source, bounded),
-    ...(after < through ? { historyGap: { after, through } } : {}),
-  };
-}
-
-export interface EarlierHistoryRunnerOptions<
-  TState extends NativeInlineHistory & { status: string; data?: NativeConversationReset },
-> {
-  mode: 'earlier' | 'start';
+export interface EarlierHistoryRunnerOptions<TState extends InlineState> {
+  mode: NativeEarlierLoadMode;
   limit?: number;
   target: NativeSessionTargetParams;
   hasSubscription: boolean;
@@ -166,28 +103,152 @@ export interface EarlierHistoryRunnerOptions<
   notify: () => void;
   isCurrent: () => boolean;
   onAuthFailure: (error: unknown) => void;
+  load: EarlierLoadSlot;
 }
 
-function applyLoadedEarlierEvents<
-  TState extends NativeInlineHistory & { data?: NativeConversationReset },
->(latest: TState, source: NativeConversationReset, loaded: LoadedInlineHistory): TState {
-  const liveData = latest.data ?? source;
-  // `loaded` already holds what was inline when the read began; only rows the live tail evicted
-  // during the read are missing from it.
-  const sourceFirst = source.events[0]?.sequence ?? 0;
-  const evicted = latest.prependedEvents?.filter((event) => event.sequence >= sourceFirst);
-  const merged = dedupeConversationEventsBySequence(loaded.prependedEvents, evicted);
-  const liveFirst = liveData.events[0]?.sequence;
-  const olderOnly =
-    liveFirst !== undefined ? merged.filter((event) => event.sequence < liveFirst) : merged;
+const pageLimit = (limit = DEFAULT_LOAD_EARLIER_LIMIT) =>
+  Math.max(1, Math.min(MAX_READ_PAGE_LIMIT, Math.floor(limit)));
+
+const stoppedShort = () => new Error('The session history stopped short');
+
+/** What a load that ended leaves: its rows, and no trace of it running. */
+const IDLE = {
+  loadingEarlier: false,
+  loadingEarlierProgress: undefined,
+  earlierError: undefined,
+  failedEarlierLoad: undefined,
+} satisfies NativeInlineHistory;
+
+/** Adds rows to what is inline now, which the live tail may have changed since the read began. */
+function withOlderRows<TState extends InlineState>(
+  latest: TState,
+  rows: readonly NativeSessionEvent[],
+  historyGap: NativeHistoryGap | undefined,
+): TState {
+  const merged = dedupeConversationEventsBySequence(rows, latest.prependedEvents);
+  const liveFirst = latest.data?.events[0]?.sequence ?? Infinity;
+  const older = merged.filter((event) => event.sequence < liveFirst);
   return {
     ...latest,
-    prependedEvents: olderOnly.length ? olderOnly : undefined,
-    earliestLoadedSequence: computeEarliestLoadedSequence(liveData, olderOnly),
-    historyGap: loaded.historyGap ?? latest.historyGap,
-    loadingEarlier: false,
-    earlierError: undefined,
+    prependedEvents: older.length ? older : undefined,
+    earliestLoadedSequence: computeEarliestLoadedSequence(latest.data, older),
+    historyGap,
   };
+}
+
+/** Loads the `limit` events right before the earliest loaded one. */
+async function loadSliceBefore<TState extends InlineState>(
+  options: EarlierHistoryRunnerOptions<TState>,
+  ctx: ConversationEarlierLoadContext,
+  range: NativeHistoryGap,
+): Promise<void> {
+  const startAfter = Math.max(range.after, range.through - pageLimit(options.limit));
+  const fetched = await fetchJournalRange(ctx, startAfter, range.through);
+  if (!fetched) return;
+  // Showing the part that came would hide the hole between it and the loaded rows.
+  if (fetched.through < range.through) throw stoppedShort();
+  const next = withOlderRows(options.getState(), fetched.events, undefined);
+  const bounded = next.prependedEvents?.slice(-MAX_PREPENDED_EVENTS);
+  options.setState({
+    ...next,
+    ...IDLE,
+    prependedEvents: bounded,
+    earliestLoadedSequence: computeEarliestLoadedSequence(next.data, bounded),
+  });
+  options.notify();
+}
+
+/** Past the cap the start and the live tail stay loaded, with one gap between them. */
+function cappedFromStart<TState extends InlineState>(
+  latest: TState,
+  head: readonly NativeSessionEvent[],
+  through: number,
+  range: NativeHistoryGap,
+): TState {
+  const next = withOlderRows(latest, head, undefined);
+  // Rows loaded before stay only where the read reached them, so there is never a second gap.
+  const kept = through >= range.through ? (next.prependedEvents ?? []) : head;
+  const bounded = kept.slice(0, MAX_PREPENDED_EVENTS);
+  const after = bounded.length < kept.length ? bounded.at(-1)!.sequence : through;
+  const gapThrough = (latest.data?.events[0]?.sequence ?? range.through + 1) - 1;
+  return {
+    ...next,
+    prependedEvents: bounded,
+    earliestLoadedSequence: computeEarliestLoadedSequence(latest.data, bounded),
+    historyGap: after < gapThrough ? { after, through: gapThrough } : undefined,
+  };
+}
+
+/** Events of the session that are here once everything up to `through` is read. */
+function loadProgress(
+  state: InlineState,
+  through: number,
+  range: NativeHistoryGap,
+): NativeEarlierLoadProgress {
+  const scopeStart = state.data?.scope?.startAfter ?? 0;
+  const totalEvents = Math.max(0, (state.data?.cursor ?? 0) - scopeStart);
+  return { loadedEvents: Math.max(0, totalEvents - (range.through - through)), totalEvents };
+}
+
+/** Reads forward through `range`, showing each page as it arrives, for at most `maxPages`. */
+async function loadForward<TState extends InlineState>(
+  options: EarlierHistoryRunnerOptions<TState>,
+  ctx: ConversationEarlierLoadContext,
+  unloaded: NativeHistoryGap,
+  maxPages: number,
+): Promise<void> {
+  let range = unloaded;
+  const head = (options.getState().prependedEvents ?? []).filter(
+    (event) => event.sequence <= range.after,
+  );
+  let through = range.after;
+  const room = range.through - range.after;
+  // One page asks for a little more when that leaves no small gap behind.
+  const single = room <= MAX_READ_PAGE_LIMIT && room <= 2 * pageLimit(options.limit);
+  const limit = maxPages > 1 || single ? MAX_READ_PAGE_LIMIT : pageLimit(options.limit);
+  for (let page = 1; ; page += 1) {
+    const targetThrough = Math.min(range.through, through + limit);
+    const fetched = await fetchJournalRange(ctx, through, targetThrough, 1);
+    if (!fetched) return;
+    if (fetched.through <= through) throw stoppedShort();
+    head.push(...fetched.events);
+    through = fetched.through;
+    const done =
+      page >= maxPages || through >= range.through || head.length >= MAX_PREPENDED_EVENTS;
+    const latest = options.getState();
+    const gap =
+      head.length && through < range.through
+        ? { after: through, through: range.through }
+        : undefined;
+    let shown = withOlderRows(latest, fetched.events, gap);
+    if ((shown.prependedEvents?.length ?? 0) > MAX_PREPENDED_EVENTS) {
+      shown = cappedFromStart(latest, head, through, range);
+      // Rows it dropped from behind the gap are read again, unless the view is full before that.
+      if (shown.historyGap) range = { ...range, through: shown.historyGap.through };
+    }
+    options.setState({
+      ...shown,
+      ...(done ? IDLE : { loadingEarlierProgress: loadProgress(latest, through, range) }),
+    });
+    options.notify();
+    if (done) return;
+  }
+}
+
+/** The journal range a load may read, or nothing when it is here already. */
+function unloadedRange(state: InlineState, mode: NativeEarlierLoadMode) {
+  const scopeStart = state.data?.scope?.startAfter ?? 0;
+  const earliest =
+    state.earliestLoadedSequence ??
+    computeEarliestLoadedSequence(state.data, state.prependedEvents);
+  const full = (state.prependedEvents?.length ?? 0) >= MAX_PREPENDED_EVENTS;
+  if (earliest !== undefined && earliest > scopeStart + 1) {
+    // Another older page would be evicted as soon as it loaded.
+    if (mode === 'earlier' && full) return undefined;
+    // A full view can evict the start before a gap; reading past both keeps it at one gap.
+    return { after: scopeStart, through: state.historyGap?.through ?? earliest - 1 };
+  }
+  return mode === 'start' && !full ? state.historyGap : undefined;
 }
 
 export function isAuthDenialError(error: unknown): boolean {
@@ -195,49 +256,42 @@ export function isAuthDenialError(error: unknown): boolean {
   return code === 'AUTH_FORBIDDEN' || code === 'AUTH_REQUIRED' || code === 'NOT_FOUND';
 }
 
-/** Shared executor for `NativeConversationCache.loadEarlier` and `loadFromStart`. */
-export async function runEarlierHistoryLoad<
-  TState extends NativeInlineHistory & { status: string; data?: NativeConversationReset },
->(options: EarlierHistoryRunnerOptions<TState>): Promise<void> {
+/** Shared executor for `loadEarlier`, `loadStartWindow` and `loadFromStart`. */
+export async function runEarlierHistoryLoad<TState extends InlineState>(
+  options: EarlierHistoryRunnerOptions<TState>,
+): Promise<void> {
+  const { mode, load } = options;
   const initial = options.getState();
-  if (
-    initial.status !== 'ready' ||
-    !options.hasSubscription ||
-    !options.readPage ||
-    !initial.data
-  ) {
+  const source = initial.data;
+  if (initial.status !== 'ready' || !options.hasSubscription || !options.readPage || !source) {
     throw new Error('Wait for the current conversation before loading earlier history');
   }
-  if (initial.loadingEarlier) return;
-  const source = initial.data;
-  const scopeStart = source.scope?.startAfter ?? 0;
-  const earliest =
-    initial.earliestLoadedSequence ??
-    computeEarliestLoadedSequence(source, initial.prependedEvents);
-  if (earliest === undefined || earliest <= scopeStart + 1) return;
-  // Another older page would be evicted as soon as it loaded.
-  if (options.mode === 'earlier' && (initial.prependedEvents?.length ?? 0) >= MAX_PREPENDED_EVENTS)
-    return;
+  if (initial.loadingEarlier && LOAD_RANK[mode] <= LOAD_RANK[load.owner?.mode ?? 'start']) return;
+  const range = unloadedRange(initial, mode);
+  if (!range) return;
 
-  options.setState({ ...initial, loadingEarlier: true, earlierError: undefined });
+  const owner = { mode };
+  load.owner = owner;
+  options.setState({
+    ...initial,
+    ...IDLE,
+    loadingEarlier: true,
+    ...(mode === 'start'
+      ? { loadingEarlierProgress: loadProgress(initial, range.after, range) }
+      : {}),
+  });
   options.notify();
 
   const ctx: ConversationEarlierLoadContext = {
     target: options.target,
     source,
-    existingPrepended: initial.prependedEvents,
-    earliestLoadedSequence: earliest,
     readPage: options.readPage,
-    isCurrent: () => options.isCurrent() && options.getState().loadingEarlier === true,
+    isCurrent: () =>
+      load.owner === owner && options.isCurrent() && options.getState().loadingEarlier === true,
   };
   try {
-    const loaded =
-      options.mode === 'start'
-        ? await loadConversationFromStart(ctx)
-        : await loadEarlierConversationSlice(ctx, options.limit);
-    if (!loaded || !ctx.isCurrent()) return;
-    options.setState(applyLoadedEarlierEvents(options.getState(), source, loaded));
-    options.notify();
+    if (mode === 'earlier') await loadSliceBefore(options, ctx, range);
+    else await loadForward(options, ctx, range, mode === 'start' ? Infinity : 1);
   } catch (error) {
     if (!ctx.isCurrent()) return;
     if (isAuthDenialError(error)) {
@@ -246,11 +300,23 @@ export async function runEarlierHistoryLoad<
     }
     options.setState({
       ...options.getState(),
-      loadingEarlier: false,
+      ...IDLE,
       earlierError: error instanceof Error ? error.message : String(error),
+      failedEarlierLoad: mode,
     });
     options.notify();
   }
+}
+
+/** Stops the running load. The pages it showed stay, and the page on its way is dropped. */
+export function cancelEarlierHistoryLoad<TState extends InlineState>(
+  options: Pick<EarlierHistoryRunnerOptions<TState>, 'getState' | 'setState' | 'notify' | 'load'>,
+): void {
+  options.load.owner = undefined;
+  const state = options.getState();
+  if (!state.loadingEarlier) return;
+  options.setState({ ...state, ...IDLE });
+  options.notify();
 }
 
 /** Build timeline entries for standalone `turn.changes`, `approval.resolved`, and `context.compacted` events. */

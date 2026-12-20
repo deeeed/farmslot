@@ -109,6 +109,7 @@ export function computeTimeline(host: NativeSessionViewState): NativeTimelineEnt
     // Unchanged entries stay the same objects, so their rows and messages are not rendered again.
     host.timelineEntries = nativeTimeline(host.transcript.events, host.timelineEntries, {
       includeThinking: true,
+      gapAfter: host.transcript.gapAfter,
     });
   }
   return host.timelineEntries;

@@ -1,0 +1,1 @@
+- Load only the first page of a long native session with `loadStartWindow`, show every page of `loadFromStart` as it arrives with its progress, and stop a running load with `cancelEarlierLoad`.

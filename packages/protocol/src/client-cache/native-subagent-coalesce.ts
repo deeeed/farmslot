@@ -274,11 +274,15 @@ export function computeProtectedProjectionWindow<T>(
   };
 }
 
-/** Stateful active-segment tracker for `nativeTimeline` across interleaved background events. */
-export function createNativeTimelineSegmentTracker<TEntry>() {
+/**
+ * Stateful active-segment tracker for `nativeTimeline` across interleaved background events.
+ * A segment ends at `gapAfter`, after which events are not loaded.
+ */
+export function createNativeTimelineSegmentTracker<TEntry>(gapAfter = Infinity) {
   let activeSegment:
     | {
         entry: TEntry;
+        start: number;
         kind: 'assistant' | 'thinking';
         generation: NativeSessionEvent['generation'];
         commandId: NativeSessionEvent['commandId'];
@@ -297,7 +301,8 @@ export function createNativeTimelineSegmentTracker<TEntry>() {
         activeSegment &&
         activeSegment.kind === kind &&
         activeSegment.commandId === event.commandId &&
-        activeSegment.generation === event.generation
+        activeSegment.generation === event.generation &&
+        !(activeSegment.start <= gapAfter && event.sequence > gapAfter)
       ) {
         return activeSegment.entry;
       }
@@ -306,6 +311,7 @@ export function createNativeTimelineSegmentTracker<TEntry>() {
     set(entry: TEntry, kind: 'assistant' | 'thinking', event: NativeSessionEvent): void {
       activeSegment = {
         entry,
+        start: event.sequence,
         kind,
         generation: event.generation,
         commandId: event.commandId,

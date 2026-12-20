@@ -9,7 +9,6 @@ import {
   mergePrependedConversationEvents,
   nativeCanLoadEarlier,
   nativeConversationOmissionNotice,
-  type NativeConversationSnapshot,
   type NativeConversationState,
   type NativeConversationTransport,
   nativeHistoryLimitText,
@@ -20,66 +19,19 @@ import type {
   NativeConversationCursor,
   NativeSessionDeltaPayload,
   NativeSessionEvent,
-  NativeSessionInfo,
   NativeSessionReadParams,
   NativeSessionReadResult,
 } from '../../src/rpc/native-session.js';
 
-function makeSession(): NativeSessionInfo {
-  return {
-    id: 'sess-hist',
-    generation: 'gen-1',
-    hostPid: 1,
-    runner: 'codex',
-    nativeSessionId: 'native-1',
-    ownerPrincipalId: 'owner-1',
-    executionNodeId: 'local',
-    accountContextId: 'acct-1',
-    cwd: '/repo',
-    executable: 'codex',
-    version: '1.0.0',
-    mode: 'default',
-    accountMode: 'native',
-    state: 'idle',
-    capabilities: {
-      modes: ['default'],
-      streaming: true,
-      tools: true,
-      approvals: true,
-      questions: false,
-      interrupt: true,
-      resume: true,
-    },
-  };
-}
-
-function makeEvent(sequence: number, extra: Partial<NativeSessionEvent> = {}): NativeSessionEvent {
-  return {
-    sessionId: 'sess-hist',
-    generation: 'gen-1',
-    sequence,
-    at: `2026-12-08T00:00:${String(sequence % 60).padStart(2, '0')}.000Z`,
-    type: 'text.delta',
-    commandId: `cmd-${Math.ceil(sequence / 2)}`,
-    text: `event-${sequence}`,
-    ...extra,
-  };
-}
-
-function createMemoryStorage() {
-  const map = new Map<string, NativeConversationSnapshot>();
-  return {
-    async load(target: { sessionId: string }) {
-      return map.get(target.sessionId);
-    },
-    async save(target: { sessionId: string }, snapshot: NativeConversationSnapshot) {
-      map.set(target.sessionId, snapshot);
-    },
-    async forget(target: { sessionId: string }) {
-      map.delete(target.sessionId);
-    },
-  };
-}
+import {
+  createMemoryStorage,
+  heldRead,
+  loadedSequences,
+  makeEvent,
+  makeSession,
+  openJournal,
+  range,
+} from './native-conversation-journal.fixtures.js';
 
 test('loadEarlier and loadFromStart reuse native.session.read, deduplicate sequences, and update earliestLoadedSequence', async () => {
   const session = makeSession();
@@ -202,104 +154,6 @@ test('loadEarlier and loadFromStart reuse native.session.read, deduplicate seque
   await cache.dispose(false);
 });
 
-/** A connected conversation over `total` journal events whose live tail starts after `before`. */
-function openJournal(
-  total: number,
-  before: number,
-  options: {
-    live?: Partial<NativeConversationState['data']>;
-    event?: (sequence: number) => NativeSessionEvent;
-    read?: (
-      page: NativeSessionReadResult,
-    ) => NativeSessionReadResult | Promise<NativeSessionReadResult>;
-  } = {},
-) {
-  const session = makeSession();
-  const event = options.event ?? makeEvent;
-  const reads: NativeSessionReadParams[] = [];
-  let deliver: ((payload: NativeSessionDeltaPayload) => void) | undefined;
-  const cursor = (sequence: number): NativeConversationCursor => ({
-    sessionId: session.id,
-    executionNodeId: 'local',
-    hostGeneration: 'host-1',
-    generation: session.generation,
-    sequence,
-  });
-  const transport: NativeConversationTransport = {
-    subscribe: async () => ({
-      subscriptionId: 'sub-1',
-      kind: 'reset',
-      cursor: cursor(total),
-      snapshot: {
-        session,
-        events: Array.from({ length: total - before }, (_, index) => event(before + index + 1)),
-        cursor: total,
-        hasMore: false,
-        commands: [],
-        pendingRequests: [],
-        historyBefore: before,
-        truncated: before > 0,
-        ...options.live,
-      },
-    }),
-    unsubscribe: async () => undefined,
-    onDelta: (listener) => {
-      deliver = listener;
-      return () => undefined;
-    },
-    async readPage(params) {
-      reads.push(params);
-      const { after = 0, limit = 200 } = params;
-      const through = Math.min(total, after + limit);
-      const page: NativeSessionReadResult = {
-        session,
-        events: Array.from({ length: through - after }, (_, index) => event(after + index + 1)),
-        cursor: through,
-        hasMore: through < total,
-        commands: [],
-        pendingRequests: [],
-      };
-      return options.read?.(page) ?? page;
-    },
-  };
-  const cache = createNativeConversationCache(transport, createMemoryStorage(), () => ({
-    connected: true,
-    foreground: true,
-    capabilities: { conversationStreaming: 1 },
-  }));
-  const target = { sessionId: session.id, executionNodeId: 'local' };
-  let stop = cache.api.observe(target, () => undefined);
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
-  return {
-    /** The reader leaves the session and comes back. */
-    reopen: async () => {
-      stop();
-      stop = cache.api.observe(target, () => undefined);
-      await settle();
-    },
-    /** The live tail grows through `sequence`. */
-    grow: async (from: number, through: number) => {
-      const events = Array.from({ length: through - from + 1 }, (_, index) => event(from + index));
-      deliver?.({
-        subscriptionId: 'sub-1',
-        kind: 'delta',
-        cursor: cursor(through),
-        page: { events, cursor: through },
-      });
-      await new Promise((resolve) => setTimeout(resolve, 80));
-    },
-    api: cache.api,
-    target,
-    reads,
-    state: () => cache.api.read(target),
-    ready: settle,
-    close: async () => {
-      stop();
-      await cache.dispose(false);
-    },
-  };
-}
-
 test('scrolling up stops at the inline cap, and a jump to the start names the gap it leaves', async () => {
   const total = MAX_PREPENDED_EVENTS + 1_500;
   const journal = openJournal(total, total - 100);
@@ -326,11 +180,6 @@ test('scrolling up stops at the inline cap, and a jump to the start names the ga
   assert.equal(nativeHistoryMissing(start, total - 99), undefined);
   await journal.close();
 });
-
-const loadedSequences = (state: NativeConversationState) =>
-  inlineConversationEvents(state, state.data!.events).map(({ sequence }) => sequence);
-const range = (first: number, last: number) =>
-  Array.from({ length: last - first + 1 }, (_, index) => first + index);
 
 test('the start of a session longer than the cap names the gap on the first jump too', async () => {
   const total = MAX_PREPENDED_EVENTS + 10_000;
@@ -360,15 +209,6 @@ test('pages the host cut short by size still load without a hole', async () => {
   assert.equal(journal.state().historyGap, undefined);
   await journal.close();
 });
-
-/** Holds the next page back until it is released. */
-function heldRead() {
-  let release: () => void = () => undefined;
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { release, read: (page: NativeSessionReadResult) => held.then(() => page) };
-}
 
 test('events that arrive during the first older page push no row out of sight', async () => {
   const { release, read } = heldRead();
