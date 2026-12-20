@@ -1,76 +1,68 @@
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useMemo } from 'react';
 
-import {
-  Methods,
-  type NativeSessionListResult,
-  type TmuxWorkerListResult,
-} from '@farmslot/protocol';
-import { nativeObservationQuery, resourceQuery } from '@farmslot/protocol/client-cache';
+import { Methods, type TmuxWorkerListResult } from '@farmslot/protocol';
+import { resourceQuery } from '@farmslot/protocol/client-cache';
 
-import { useResourceQuery } from '../../hooks/useResourceQuery';
 import { getResourceCache, getResourceNativeOwnerId } from '../../lib/resource-cache';
-import {
-  type SessionTransportFilter,
-  shouldObserveNativeSessions,
-} from '../../lib/sessions-screen';
+import { standaloneListQueryForPrincipal } from '../../lib/sessions-screen';
+import type { SessionsScope, SessionsView } from '../../lib/workbench-sessions';
 import { useConnectionStore } from '../../store/connection';
 import { useCopilotController } from '../copilot/use-copilot-controller';
 
+import { useHeldRead, useLastActive } from './use-held-read';
+import { useWorkbenchList } from './use-workbench-list';
+
+const PANES_QUERY = resourceQuery<TmuxWorkerListResult>(Methods.TMUX_WORKER_LIST, {});
+
+/** The reads of the Sessions tab, each observed only while the view shows what it carries. */
 export function useWorkersObservations({
   focused,
-  transportFilter,
+  scope,
+  showClosed,
+  view,
+  watchesChats,
+  watchesPanes,
 }: {
   focused: boolean;
-  transportFilter: SessionTransportFilter;
+  scope: SessionsScope;
+  showClosed: boolean;
+  view: SessionsView;
+  watchesChats: boolean;
+  watchesPanes: boolean;
 }) {
   const principalId = useConnectionStore((s) => s.principalId);
-  const query = useMemo(
-    () => resourceQuery<TmuxWorkerListResult>(Methods.TMUX_WORKER_LIST, {}),
-    [],
+  const chatsQuery = useMemo(
+    () => standaloneListQueryForPrincipal(principalId, getResourceNativeOwnerId),
+    [principalId],
   );
-  const observeNative = shouldObserveNativeSessions(focused, transportFilter);
-  const nativeOwner = useMemo(() => {
-    void principalId;
-    return getResourceNativeOwnerId();
-  }, [principalId]);
-  const nativeQuery = useMemo(
-    () =>
-      nativeOwner
-        ? nativeObservationQuery<NativeSessionListResult>(
-            Methods.NATIVE_SESSION_LIST,
-            {},
-            nativeOwner,
-          )
-        : undefined,
-    [nativeOwner],
-  );
-  const live = useResourceQuery(focused ? query : undefined);
-  const liveNative = useResourceQuery(observeNative ? nativeQuery : undefined);
-  const liveCopilot = useCopilotController(observeNative);
+  const list = useWorkbenchList({ active: focused && !scope.panes, showClosed, view });
+  // `workbench.list` is admin-only; a chat owner without it still reads their own chats.
+  const refused = !scope.panes && list.observation.error?.code === 'AUTH_FORBIDDEN';
 
-  // Blur drops the subscription, not the rows: the hidden tab keeps its last list, so coming back
-  // does not rebuild every row while the reread is in flight. The ref only ever holds a snapshot
-  // this render already read, so writing it here is safe.
-  const lastFocused = useRef(live);
-  if (focused) lastFocused.current = live;
-  const observation = focused ? live : lastFocused.current;
+  const readsPanes = scope.panes || (scope.paneWatches && watchesPanes);
+  const panes = useHeldRead(focused && readsPanes, PANES_QUERY);
+  const readsChats = scope.pinned && (watchesChats || refused);
+  const chats = useHeldRead(focused && readsChats, chatsQuery);
+  const observeCopilot = focused && scope.pinned;
+  const copilotVm = useLastActive(observeCopilot, useCopilotController(observeCopilot).viewModel);
 
-  const lastFocusedNative = useRef(liveNative);
-  if (observeNative) lastFocusedNative.current = liveNative;
-  const nativeObservation = observeNative ? liveNative : lastFocusedNative.current;
-
-  const lastFocusedCopilot = useRef(liveCopilot.viewModel);
-  if (observeNative) lastFocusedCopilot.current = liveCopilot.viewModel;
-  const copilotVm = observeNative ? liveCopilot.viewModel : lastFocusedCopilot.current;
-
-  const refresh = useCallback(() => getResourceCache()?.retry(query), [query]);
+  const refresh = useCallback(() => {
+    if (scope.panes) void getResourceCache()?.retry(PANES_QUERY);
+    else if (list.query) void getResourceCache()?.retry(list.query);
+  }, [list.query, scope]);
 
   return {
+    chats,
     copilotVm,
-    nativeObservation,
-    nativeQuery,
-    observation,
+    list,
+    panes,
+    /** The read the rows on screen come from. */
+    primary: scope.panes ? panes : list.observation,
+    readsChats: readsChats && Boolean(chatsQuery),
+    readsPanes,
     refresh,
-    refreshing: observation.status === 'loading',
+    refused,
   };
 }
+
+export type WorkersObservations = ReturnType<typeof useWorkersObservations>;

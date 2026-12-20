@@ -5,18 +5,11 @@ import {
   type CopilotRuntimeSession,
   type NativeSessionInfo,
   type NativeSessionWorkLinks,
-  searchSessions,
-  sessionSearchAnswer,
-  sessionSearchRequest,
   type SlotStatus,
-  type TmuxWorkerNodeResult,
-  type TmuxWorkerWatchEntry,
 } from '@farmslot/protocol';
 
 import {
   buildCopilotCardModel,
-  buildSessionListItems,
-  buildSessionReadObservations,
   filterStandaloneNativeSessions,
   filterWaitingStandaloneNativeSessions,
   inboxWaitingSessions,
@@ -26,18 +19,12 @@ import {
   nativeSessionRouteParams,
   nativeSessionStateTone,
   nativeSessionTitle,
-  nativeSessionTreeItems,
   partitionStandaloneNativeSessions,
   requestNativeSessionLinksUpdate,
   resolveLocalGatewayMachine,
   resolveNativePickerSessionRoute,
-  scheduleNativeSessionSearch,
-  sessionsEmptyText,
-  sessionTransportCounts,
-  shouldObserveNativeSessions,
   withInventoryWorkLinks,
 } from './sessions-screen';
-import { buildTmuxWorkerRows } from './tmux-workers';
 
 function makeNativeSession(
   id: string,
@@ -77,7 +64,6 @@ test('buildCopilotCardModel formats pinned Co-Pilot status, runner/model, and ro
   assert.equal(running.modelLine, 'claude · opus · high');
   assert.equal(running.statusLine, 'Co-Pilot is running');
   assert.equal(running.active, true);
-  assert.equal(running.pathname, '/(tabs)/copilot');
 
   const stoppedWithRetainedNative = buildCopilotCardModel(
     makeCopilotRuntime({ status: 'stopped', effort: undefined }),
@@ -89,14 +75,6 @@ test('buildCopilotCardModel formats pinned Co-Pilot status, runner/model, and ro
   assert.equal(stoppedWithRetainedNative.modelLine, 'claude · opus');
   assert.equal(stoppedWithRetainedNative.active, false);
   assert.equal(isCopilotSessionActive(makeCopilotRuntime({ status: 'stopped' })), false);
-  assert.deepEqual(
-    sessionTransportCounts({
-      copilotActive: stoppedWithRetainedNative.active,
-      nativeCount: 1,
-      tmuxCount: 2,
-    }),
-    { all: 3, native: 1, tmux: 2 },
-  );
 
   const failedWithReason = buildCopilotCardModel(
     makeCopilotRuntime({
@@ -127,11 +105,6 @@ test('buildCopilotCardModel formats pinned Co-Pilot status, runner/model, and ro
   assert.equal(offline.statusLabel, 'offline');
   assert.equal(offline.statusLine, '');
   assert.equal(offline.modelLine, '');
-
-  assert.equal(shouldObserveNativeSessions(true, 'all'), true);
-  assert.equal(shouldObserveNativeSessions(true, 'native'), true);
-  assert.equal(shouldObserveNativeSessions(true, 'tmux'), false);
-  assert.equal(shouldObserveNativeSessions(false, 'all'), false);
 });
 
 test('filterStandaloneNativeSessions excludes workers and pinned Co-Pilot and applies machine filters including gateway-local', () => {
@@ -309,24 +282,6 @@ test('filterStandaloneNativeSessions deduplicates Co-Pilot nativeSession across 
       [],
       `status=${status} must not leak closed Co-Pilot nativeSession into closed list`,
     );
-
-    // Verify transport counts never double-count Co-Pilot + its own native session.
-    const solo = partitionStandaloneNativeSessions(
-      [copilotLive],
-      { projects: [], machines: [] },
-      runtime,
-    );
-    assert.equal(solo.active.length, 0);
-    const counts = sessionTransportCounts({
-      copilotActive: isCopilotSessionActive(runtime),
-      nativeCount: solo.active.length,
-      tmuxCount: 0,
-    });
-    assert.equal(
-      counts.native,
-      isCopilotSessionActive(runtime) ? 1 : 0,
-      `status=${status} must never double-count Co-Pilot`,
-    );
   }
 
   // Omitted executionNodeId on copilot.nativeSession defaults to 'local'.
@@ -373,219 +328,7 @@ test('resolveNativePickerSessionRoute routes Co-Pilot session to Co-Pilot tab an
   );
 });
 
-test('buildSessionListItems switches cleanly between All, Native, and Tmux with pinned Co-Pilot card', () => {
-  const copilotCard = buildCopilotCardModel(makeCopilotRuntime(), true, false);
-  const nativeSessions = [makeNativeSession('native-1')];
-  const nodes: TmuxWorkerNodeResult[] = [
-    {
-      nodeId: 'macwork',
-      connected: true,
-      ok: true,
-      observedAt: 1,
-      workers: [
-        {
-          ref: { nodeId: 'macwork', session: 'dev', target: '%1', window: '0', pane: '0' },
-          status: { source: 'tmux', label: 'idle', stale: false },
-          command: 'zsh',
-        } as TmuxWorkerNodeResult['workers'][number],
-      ],
-    },
-  ];
-  const workerRows = buildTmuxWorkerRows(nodes);
-  const watchEntries: TmuxWorkerWatchEntry[] = [];
-
-  const allItems = buildSessionListItems({
-    transportFilter: 'all',
-    copilotCard,
-    nativeSessions,
-    watchEntries,
-    workerRows,
-  });
-  assert.deepEqual(
-    allItems.map((item) => item.type),
-    ['copilot-pinned', 'native-header', 'native-session', 'header', 'worker'],
-  );
-
-  const nativeOnly = buildSessionListItems({
-    transportFilter: 'native',
-    copilotCard,
-    nativeSessions,
-    watchEntries,
-    workerRows,
-  });
-  assert.deepEqual(
-    nativeOnly.map((item) => item.type),
-    ['copilot-pinned', 'native-header', 'native-session'],
-  );
-
-  const tmuxOnly = buildSessionListItems({
-    transportFilter: 'tmux',
-    copilotCard,
-    nativeSessions,
-    watchEntries,
-    workerRows,
-  });
-  assert.deepEqual(
-    tmuxOnly.map((item) => item.type),
-    ['header', 'worker'],
-  );
-
-  assert.deepEqual(sessionTransportCounts({ copilotActive: true, nativeCount: 1, tmuxCount: 3 }), {
-    all: 5,
-    native: 2,
-    tmux: 3,
-  });
-  assert.equal(
-    sessionsEmptyText({
-      connected: true,
-      transportFilter: 'native',
-      workerFilter: 'adhoc',
-      totalNodeCount: 1,
-      filteredNodeCount: 0,
-    }),
-    'No standalone Farmslot Chat sessions reported.',
-  );
-});
-
-test('buildSessionReadObservations merges active session observations into one list per transport filter', () => {
-  const workersObservation = { status: 'ready' as const };
-  const nativeObservation = { status: 'ready' as const };
-
-  assert.deepEqual(
-    buildSessionReadObservations({
-      transportFilter: 'all',
-      workersObservation,
-      nativeObservation,
-      hasNativeQuery: true,
-    }).map((item) => item.label),
-    ['workers', 'Chat sessions'],
-  );
-
-  assert.deepEqual(
-    buildSessionReadObservations({
-      transportFilter: 'all',
-      workersObservation,
-      nativeObservation,
-      hasNativeQuery: false,
-    }).map((item) => item.label),
-    ['workers'],
-  );
-
-  assert.deepEqual(
-    buildSessionReadObservations({
-      transportFilter: 'native',
-      workersObservation,
-      nativeObservation,
-      hasNativeQuery: true,
-    }).map((item) => item.label),
-    ['Chat sessions'],
-  );
-
-  assert.deepEqual(
-    buildSessionReadObservations({
-      transportFilter: 'tmux',
-      workersObservation,
-      nativeObservation,
-      hasNativeQuery: true,
-    }).map((item) => item.label),
-    ['workers'],
-  );
-});
-
-test('buildSessionListItems places unified Watchlist (runs + native + tmux) directly beneath Co-Pilot', () => {
-  const copilotCard = buildCopilotCardModel(makeCopilotRuntime(), true, false);
-  const nativeSessions = [makeNativeSession('native-1')];
-  const orchestratorWatchItems = [
-    {
-      item: {
-        kind: 'run' as const,
-        id: 'run:run-42',
-        runId: 'run-42',
-        slotId: 'macwork-ff-1',
-        title: 'PR #128',
-        addedAt: '2026-12-05T10:00:00.000Z',
-      },
-      title: 'PR #128',
-      subtitle: 'macwork-ff-1 · Monitoring',
-      live: true,
-      pulsing: true,
-      statusLabel: 'Monitoring',
-      statusTone: 'running' as const,
-      talkHref: {
-        pathname: '/workspace/slot/[slotId]/slot' as const,
-        params: {
-          slotId: 'macwork-ff-1',
-          runId: 'run-42',
-          recipeRun: 'decision-evidence',
-          mode: 'chat' as const,
-        },
-      },
-    },
-  ];
-  const watchEntries: TmuxWorkerWatchEntry[] = [
-    {
-      id: 'tmux-1',
-      live: true,
-      ref: { nodeId: 'macwork', session: 'dev', target: '%1' },
-      item: {
-        id: 'tmux-1',
-        nodeId: 'macwork',
-        target: '%1',
-        ref: { nodeId: 'macwork', session: 'dev', target: '%1' },
-      },
-    } as TmuxWorkerWatchEntry,
-  ];
-
-  const allItems = buildSessionListItems({
-    transportFilter: 'all',
-    copilotCard,
-    nativeSessions,
-    orchestratorWatchItems,
-    watchEntries,
-    workerRows: [],
-  });
-  assert.deepEqual(
-    allItems.map((item) => item.type),
-    [
-      'copilot-pinned',
-      'watch-header',
-      'orchestrator-watch',
-      'watch-entry',
-      'native-header',
-      'native-session',
-    ],
-  );
-  const header = allItems.find((item) => item.type === 'watch-header');
-  assert.equal(header?.type === 'watch-header' ? header.count : 0, 2);
-
-  const nativeItems = buildSessionListItems({
-    transportFilter: 'native',
-    copilotCard,
-    nativeSessions,
-    orchestratorWatchItems,
-    watchEntries,
-    workerRows: [],
-  });
-  assert.deepEqual(
-    nativeItems.map((item) => item.type),
-    ['copilot-pinned', 'watch-header', 'orchestrator-watch', 'native-header', 'native-session'],
-  );
-
-  const tmuxItems = buildSessionListItems({
-    transportFilter: 'tmux',
-    copilotCard,
-    nativeSessions,
-    orchestratorWatchItems,
-    watchEntries,
-    workerRows: [],
-  });
-  assert.deepEqual(
-    tmuxItems.map((item) => item.type),
-    ['watch-header', 'watch-entry'],
-  );
-});
-
-test('Companion Workers and Inbox surface standalone waiting count and clear when resolved', () => {
+test('Inbox surfaces standalone waiting chats and clears them when resolved', () => {
   const copilotId = 'copilot-native';
   const copilot = { nativeSession: { sessionId: copilotId, executionNodeId: 'local' } };
   const waiting = makeNativeSession('waiting-1', {
@@ -627,19 +370,6 @@ test('Companion Workers and Inbox surface standalone waiting count and clear whe
     ['waiting-1'],
   );
 
-  const copilotCard = buildCopilotCardModel(null, true, false);
-  const headerWithWaiting = buildSessionListItems({
-    transportFilter: 'all',
-    copilotCard,
-    nativeSessions: [waiting, running],
-    watchEntries: [],
-    workerRows: [],
-  }).find((item) => item.type === 'native-header');
-  assert.equal(
-    headerWithWaiting?.type === 'native-header' ? headerWithWaiting.waitingCount : -1,
-    1,
-  );
-
   const resolved = makeNativeSession('waiting-1', {
     name: 'worker-w2',
     state: 'running',
@@ -653,160 +383,6 @@ test('Companion Workers and Inbox surface standalone waiting count and clear whe
     ).length,
     0,
   );
-  const clearedHeader = buildSessionListItems({
-    transportFilter: 'all',
-    copilotCard,
-    nativeSessions: [resolved, running],
-    watchEntries: [],
-    workerRows: [],
-  }).find((item) => item.type === 'native-header');
-  assert.equal(clearedHeader?.type === 'native-header' ? clearedHeader.waitingCount : -1, 0);
-});
-
-const LEAD = '11111111-1111-4111-8111-111111111111';
-const lane = (id: string, state: NativeSessionInfo['state'] = 'idle') =>
-  makeNativeSession(id, {
-    state,
-    name: id,
-    hierarchy: { parentSessionId: LEAD, parentExecutionNodeId: 'macwork' },
-  });
-
-test('WorkersScreen rows follow the shared tree: nested lanes with rollups, Repo and PR / Work headers', () => {
-  const pr = {
-    host: 'github.com',
-    repo: 'deeeed/farmslot',
-    number: 3012,
-    url: 'https://github.com/deeeed/farmslot/pull/3012',
-    source: 'auto' as const,
-    attachedAt: '2026-12-17T00:00:00.000Z',
-  };
-  const sessions = [
-    makeNativeSession(LEAD, {
-      name: 'lead',
-      workLinks: { repo: 'deeeed/farmslot', prs: [pr], tickets: [], runIds: [], dropIds: [] },
-    }),
-    lane('lane-a', 'waiting'),
-    lane('lane-b'),
-  ];
-  const tree = nativeSessionTreeItems(sessions);
-  assert.deepEqual(
-    tree.map((item) =>
-      item.type === 'native-session'
-        ? [item.session.id, item.depth, item.lanes?.count, item.lanes?.rollup.attention]
-        : [item.type],
-    ),
-    [
-      [LEAD, 0, 2, 1],
-      ['lane-a', 1, undefined, undefined],
-      ['lane-b', 1, undefined, undefined],
-    ],
-  );
-  const work = nativeSessionTreeItems(sessions, 'work');
-  assert.deepEqual(
-    work.filter((item) => item.type === 'native-group').map((item) => item.label),
-    ['deeeed/farmslot#3012', 'No linked work'],
-  );
-  assert.ok(work.every((item) => item.type !== 'native-session' || item.depth === 0));
-  assert.deepEqual(
-    nativeSessionTreeItems(sessions, 'project')
-      .filter((item) => item.type === 'native-group')
-      .map((item) => item.label),
-    ['deeeed/farmslot', 'No repo'],
-  );
-});
-
-test('Companion search hides closed sessions until shown or asked for, ranks titles first, and cues', () => {
-  const active = [
-    makeNativeSession('a-branch', {
-      name: 'adr080',
-      workLinks: { branch: 'feat/lead', prs: [], tickets: [], runIds: [], dropIds: [] },
-    }),
-    makeNativeSession('z-title', { name: 'lead' }),
-  ];
-  const closed = [makeNativeSession('closed-1', { state: 'closed', name: 'lead old' })];
-  const rows = (query: string, showClosed: boolean) => {
-    const answer = sessionSearchAnswer(sessionSearchRequest(query, showClosed), {
-      hits: ['closed-1', 'a-branch', 'z-title'].map((sessionId) => ({
-        sessionId,
-        executionNodeId: 'macwork',
-        updatedAt: '2026-12-17T00:00:00.000Z',
-        matchReasons: ['text' as const],
-      })),
-    });
-    const found = searchSessions({ active, closed, showClosed, query, answer });
-    return nativeSessionTreeItems(found.sessions, 'hierarchy', found).map((item) =>
-      item.type === 'native-session' ? [item.session.id, item.cue] : [item.type],
-    );
-  };
-  assert.deepEqual(rows('lead', false), [
-    ['z-title', undefined],
-    ['a-branch', 'Matched branch feat/lead'],
-  ]);
-  assert.deepEqual(rows('lead state:closed', false), [['closed-1', undefined]]);
-  assert.deepEqual(
-    rows('lead', true).map(([id]) => id),
-    ['z-title', 'closed-1', 'a-branch'],
-  );
-});
-
-test('scheduleNativeSessionSearch maps hits to tree keys, reports errors, and drops cancelled answers', async () => {
-  const hit = {
-    sessionId: 'lane-a',
-    executionNodeId: 'macwork',
-    updatedAt: '2026-12-17T00:00:00.000Z',
-    matchReasons: ['pr' as const],
-  };
-  const answered = await new Promise((resolve) =>
-    scheduleNativeSessionSearch(
-      'pr:3012',
-      async () => ({ hits: [hit], truncated: false, engine: 'fts5' as const, elapsedMs: 1 }),
-      resolve,
-      0,
-    ),
-  );
-  assert.deepEqual(answered, {
-    answer: {
-      request: 'pr:3012',
-      hits: new Map([['macwork/lane-a', { rank: 0, matchReasons: ['pr'] }]]),
-    },
-    failure: null,
-  });
-  const failed = await new Promise((resolve) =>
-    scheduleNativeSessionSearch(
-      'pr:x',
-      async () => {
-        throw new Error('pr: must be a number');
-      },
-      resolve,
-      0,
-    ),
-  );
-  assert.deepEqual(failed, {
-    answer: null,
-    failure: { request: 'pr:x', message: 'pr: must be a number' },
-  });
-  let late = false;
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const cancel = scheduleNativeSessionSearch(
-    'q',
-    async () => {
-      await gate;
-      return { hits: [hit], truncated: false, engine: 'fts5' as const, elapsedMs: 1 };
-    },
-    () => {
-      late = true;
-    },
-    0,
-  );
-  await new Promise((resolve) => setImmediate(resolve));
-  cancel();
-  release();
-  await gate;
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(late, false);
 });
 
 const linkedWork: NativeSessionWorkLinks = {

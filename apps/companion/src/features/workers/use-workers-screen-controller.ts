@@ -4,54 +4,60 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { GestureResponderEvent } from 'react-native';
 
 import {
-  Methods,
-  type NativeSessionInfo,
-  type NativeSessionSearchResult,
+  chooseWorkbenchFacet,
+  chooseWorkbenchKind,
   SESSION_GROUP_FIELD,
   SESSION_SEARCH_FIELD,
-  sessionSearchRequest,
   type TmuxWorkerRef,
   type TmuxWorkerSummary,
+  WORKBENCH_FACET_FIELD,
+  WORKBENCH_KIND_FIELD,
+  type WorkbenchFacet,
+  type WorkbenchKindFilter,
+  type WorkbenchRecord,
 } from '@farmslot/protocol';
 
 import { useCollapsibleHeaderScroll } from '../../components/CollapsibleHeader';
 import { useViewChoice } from '../../components/view-state';
 import { triggerSelectionHaptic } from '../../lib/haptics';
 import { heldDataUsable } from '../../lib/resource-read-status';
-import {
-  nativeSessionRouteParams,
-  type NativeSessionSearchState,
-  nativeSessionTitle,
-  scheduleNativeSessionSearch,
-  type SessionListItem,
-  type SessionTransportFilter,
-  type WorkerPaneFilter,
-} from '../../lib/sessions-screen';
+import type { WorkerPaneFilter } from '../../lib/sessions-screen';
 import { tmuxWorkerRouteParams, tmuxWorkerRouteParamsFromRef } from '../../lib/tmux-workers';
-import { useConnectionStore } from '../../store/connection';
+import {
+  type SessionListItem,
+  sessionOpenTarget,
+  sessionsScope,
+  type SessionsView,
+} from '../../lib/workbench-sessions';
 import { useWatchlistStore } from '../../store/watchlist';
 import type { WatchlistDestinationHref } from '../../store/watchlist-model';
 
 import { useTerminalWatchlist } from './use-terminal-watchlist';
+import { useWorkbenchInspector } from './use-workbench-inspector';
 import { useWorkersListData } from './use-workers-list-data';
 import { useWorkersObservations } from './use-workers-observations';
 
-function useWorkersNavigation(copilotPathname: '/(tabs)/copilot') {
+const SEARCH_DEBOUNCE_MS = 250;
+
+function useWorkersNavigation(showPanes: (paneSessionKey: string) => void) {
   const router = useRouter();
 
   const openCopilot = useCallback(() => {
-    router.push(copilotPathname);
-  }, [copilotPathname, router]);
+    router.push('/(tabs)/copilot');
+  }, [router]);
 
   const openNativeSessions = useCallback(() => {
     router.push('/native');
   }, [router]);
 
-  const openNativeSession = useCallback(
-    (session: NativeSessionInfo) => {
-      router.push({ pathname: '/native', params: nativeSessionRouteParams(session) });
+  const openRecord = useCallback(
+    (record: WorkbenchRecord) => {
+      const target = sessionOpenTarget(record);
+      if (!target) return;
+      if ('href' in target) router.push(target.href);
+      else showPanes(target.paneSessionKey);
     },
-    [router],
+    [router, showPanes],
   );
 
   const openWorkerRef = useCallback(
@@ -80,18 +86,16 @@ function useWorkersNavigation(copilotPathname: '/(tabs)/copilot') {
 
   return {
     openCopilot,
-    openNativeSession,
     openNativeSessions,
+    openRecord,
     openWatchlistHref,
     openWorker,
     openWorkerRef,
   };
 }
 
-function useWorkersScrollControls(
-  transportFilter: SessionTransportFilter,
-  workerFilter: WorkerPaneFilter,
-) {
+/** `position` names what the list is showing; a change starts it from the top. */
+function useWorkersScrollControls(position: string) {
   const listRef = useRef<FlashListRef<SessionListItem>>(null);
   const [measuredSubBarHeight, setMeasuredSubBarHeight] = useState(72);
   const collapsibleScroll = useCollapsibleHeaderScroll({
@@ -101,7 +105,7 @@ function useWorkersScrollControls(
   useEffect(() => {
     listRef.current?.scrollToOffset({ offset: 0, animated: false });
     collapsibleScroll.reset();
-  }, [collapsibleScroll.reset, transportFilter, workerFilter]);
+  }, [collapsibleScroll.reset, position]);
 
   const scrollToTop = useCallback(() => {
     listRef.current?.scrollToOffset({ offset: 0, animated: true });
@@ -121,60 +125,50 @@ function useWorkersScrollControls(
   };
 }
 
-/** ADR-079 section 3: inline `native.session.search` on the Sessions tab. */
-const IDLE: NativeSessionSearchState = { answer: null, failure: null };
-
-function useNativeSessionSearch(request: string): NativeSessionSearchState {
-  const client = useConnectionStore((state) => state.client);
-  const [state, setState] = useState<NativeSessionSearchState>(IDLE);
+/** The view the URL names; its search text settles once typing pauses. */
+function useSessionsView() {
+  const [facet, setFacet] = useViewChoice(WORKBENCH_FACET_FIELD);
+  const [kind, setKind] = useViewChoice(WORKBENCH_KIND_FIELD);
+  const [sessionQuery, setSessionQuery] = useViewChoice(SESSION_SEARCH_FIELD, 'replace');
+  const [query, setQuery] = useState(sessionQuery);
   useEffect(() => {
-    setState(IDLE);
-    if (!request || !client) return undefined;
-    return scheduleNativeSessionSearch(
-      request,
-      (query) =>
-        client.request<NativeSessionSearchResult>(Methods.NATIVE_SESSION_SEARCH, {
-          query,
-          limit: 100,
-        }),
-      setState,
-    );
-  }, [client, request]);
-  return state;
+    const timer = setTimeout(() => setQuery(sessionQuery), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [sessionQuery]);
+  const view = useMemo((): SessionsView => ({ facet, kind, query }), [facet, kind, query]);
+  const scope = useMemo(() => sessionsScope(view), [view]);
+  const chooseFacet = useCallback(
+    (next: WorkbenchFacet) => {
+      setKind(chooseWorkbenchFacet(next, kind).kind);
+      setFacet(next);
+    },
+    [kind, setFacet, setKind],
+  );
+  const chooseKind = useCallback(
+    (next: WorkbenchKindFilter) => {
+      const choice = chooseWorkbenchKind(facet, next);
+      setFacet(choice.facet);
+      setKind(choice.kind);
+    },
+    [facet, setFacet, setKind],
+  );
+  return {
+    chooseFacet,
+    chooseKind,
+    scope,
+    sessionQuery,
+    setFacet,
+    setKind,
+    setSessionQuery,
+    view,
+  };
 }
 
-export function useWorkersScreenController() {
-  const focused = useIsFocused();
-  const toggleNativeWatch = useWatchlistStore((s) => s.toggleNativeWatch);
-  const removeOrchestratorWatchItem = useWatchlistStore((s) => s.removeItem);
-  const [transportFilter, setTransportFilter] = useState<SessionTransportFilter>('all');
-  const [workerFilter, setWorkerFilter] = useState<WorkerPaneFilter>('adhoc');
-  const [showClosedNative, setShowClosedNative] = useState(false);
-  const [sessionGroup, setSessionGroup] = useViewChoice(SESSION_GROUP_FIELD);
-  const [sessionQuery, setSessionQuery] = useViewChoice(SESSION_SEARCH_FIELD, 'replace');
-  const searchRequest = sessionSearchRequest(sessionQuery, showClosedNative);
-  const search = useNativeSessionSearch(searchRequest);
+function useExpandedSessions() {
   const [expandedSessions, setExpandedSessions] = useState<Set<string>>(() => new Set());
-
-  const observations = useWorkersObservations({ focused, transportFilter });
-  const watchlist = useTerminalWatchlist(observations.observation);
-  const listData = useWorkersListData({
-    copilotVm: observations.copilotVm,
-    expandedSessions,
-    nativeObservation: observations.nativeObservation,
-    nativeQuery: observations.nativeQuery,
-    observation: observations.observation,
-    showClosedNative,
-    sessionGroup,
-    sessionQuery,
-    searchAnswer: search.answer,
-    transportFilter,
-    watchItems: watchlist.watchItems,
-    workerFilter,
-  });
-  const navigation = useWorkersNavigation(listData.copilotCard.pathname);
-  const scroll = useWorkersScrollControls(transportFilter, workerFilter);
-
+  const expandSession = useCallback((sessionKey: string) => {
+    setExpandedSessions((prev) => new Set(prev).add(sessionKey));
+  }, []);
   const toggleSession = useCallback((sessionKey: string) => {
     setExpandedSessions((prev) => {
       const next = new Set(prev);
@@ -183,20 +177,21 @@ export function useWorkersScreenController() {
       return next;
     });
   }, []);
+  return { expandedSessions, expandSession, toggleSession };
+}
 
-  const toggleShowClosedNative = useCallback(() => {
-    setShowClosedNative((prev) => !prev);
-  }, []);
+/** Pins of chats and runs, kept on this device. */
+function useWatchActions() {
+  const toggleNativeWatch = useWatchlistStore((s) => s.toggleNativeWatch);
+  const removeOrchestratorWatchItem = useWatchlistStore((s) => s.removeItem);
 
-  const toggleWatchedNativeSession = useCallback(
-    (session: NativeSessionInfo, event?: GestureResponderEvent) => {
+  const toggleWatchedChat = useCallback(
+    ({ ref, title }: WorkbenchRecord, event?: GestureResponderEvent) => {
       event?.stopPropagation();
+      if (ref.entity !== 'native') return;
       triggerSelectionHaptic();
-      toggleNativeWatch({
-        sessionId: session.id,
-        executionNodeId: session.executionNodeId,
-        title: session.name?.trim() || nativeSessionTitle(session),
-      });
+      const { executionNodeId, sessionId } = ref;
+      toggleNativeWatch({ sessionId, executionNodeId, title });
     },
     [toggleNativeWatch],
   );
@@ -210,22 +205,81 @@ export function useWorkersScreenController() {
     [removeOrchestratorWatchItem],
   );
 
-  const handleRefresh = useCallback(() => {
-    void observations.refresh();
-  }, [observations.refresh]);
+  return { removeWatchedOrchestratorItem, toggleWatchedChat };
+}
+
+export function useWorkersScreenController() {
+  const focused = useIsFocused();
+  const watchesChats = useWatchlistStore((s) => s.items.some((item) => item.kind === 'native'));
+  const { chooseFacet, chooseKind, scope, sessionQuery, setFacet, setKind, setSessionQuery, view } =
+    useSessionsView();
+  const [sessionGroup, setSessionGroup] = useViewChoice(SESSION_GROUP_FIELD);
+  const [workerFilter, setWorkerFilter] = useState<WorkerPaneFilter>('adhoc');
+  const [showClosed, setShowClosed] = useState(false);
+  const { expandedSessions, expandSession, toggleSession } = useExpandedSessions();
+
+  const inspector = useWorkbenchInspector(focused);
+  const watchlist = useTerminalWatchlist();
+  const { refreshWatchItems, watchItems } = watchlist;
+  const observations = useWorkersObservations({
+    focused,
+    scope,
+    showClosed,
+    view,
+    watchesChats,
+    watchesPanes: watchItems.length > 0,
+  });
+  const watchActions = useWatchActions();
+  const { list, panes, primary } = observations;
+  useEffect(() => refreshWatchItems(panes), [panes, refreshWatchItems]);
+  const listData = useWorkersListData({
+    expandedSessions,
+    inspecting: Boolean(inspector.selected),
+    observations,
+    scope,
+    sessionGroup,
+    showClosed,
+    view,
+    watchItems,
+    workerFilter,
+  });
+
+  /** A tmux session opens as its panes, so the operator picks the one to attach. */
+  const showPanes = useCallback(
+    (paneSessionKey: string) => {
+      expandSession(paneSessionKey);
+      setWorkerFilter('all');
+      setSessionQuery('');
+      setKind('all');
+      setFacet('tmux');
+    },
+    [expandSession, setFacet, setKind, setSessionQuery],
+  );
+  const navigation = useWorkersNavigation(showPanes);
+  const scroll = useWorkersScrollControls(
+    [view.facet, view.kind, workerFilter, inspector.selected].join(' '),
+  );
+
+  const toggleShowClosed = useCallback(() => {
+    setShowClosed((prev) => !prev);
+  }, []);
 
   const listExtraData = useMemo(
     () => ({
-      closedNativeCount: listData.closedNativeCount,
+      inspector,
+      list: [list.loadingMore, list.moreError, list.remaining],
       orchestratorWatchlistItems: listData.orchestratorWatchlistItems,
-      showClosedNative,
-      watchItems: watchlist.watchItems,
+      showClosed,
+      watchItems,
     }),
     [
-      listData.closedNativeCount,
+      inspector,
+      list.loadingMore,
+      list.moreError,
+      list.remaining,
       listData.orchestratorWatchlistItems,
-      showClosedNative,
-      watchlist.watchItems,
+      showClosed,
+      watchItems,
     ],
   );
 
@@ -233,30 +287,35 @@ export function useWorkersScreenController() {
     ...listData,
     ...navigation,
     ...scroll,
+    ...watchActions,
     error: watchlist.error,
-    handleRefresh,
+    facet: view.facet,
+    handleRefresh: observations.refresh,
+    inspector,
+    kind: view.kind,
     listExtraData,
+    loadMore: list.loadMore,
+    loadingMore: list.loadingMore,
+    moreError: list.moreError,
     // Rows on screen stay usable while a reread is in flight or is quietly retried.
-    needsRetry:
-      observations.observation.status !== 'ready' &&
-      !heldDataUsable(observations.observation, true),
-    refreshing: observations.refreshing,
+    needsRetry: !list.refusal && primary.status !== 'ready' && !heldDataUsable(primary, true),
+    refreshing: primary.status === 'loading',
+    remaining: list.remaining,
     removeWatchedEntry: watchlist.removeWatchedEntry,
-    removeWatchedOrchestratorItem,
-    searchError: search.failure?.request === searchRequest ? search.failure.message : '',
+    searchError: list.refusal,
     sessionGroup,
     sessionQuery,
+    setFacet: chooseFacet,
+    setKind: chooseKind,
     setSessionGroup,
     setSessionQuery,
-    setTransportFilter,
     setWorkerFilter,
-    showClosedNative,
+    showClosed: scope.closable ? showClosed : undefined,
+    showsPanes: scope.panes,
     toggleSession,
-    toggleShowClosedNative,
-    toggleWatchedNativeSession,
+    toggleShowClosed,
     toggleWatchedWorker: watchlist.toggleWatchedWorker,
-    transportFilter,
-    watchItems: watchlist.watchItems,
+    watchItems,
     workerFilter,
   };
 }

@@ -34,7 +34,7 @@ if (mode === 'stage-browser-filters') {
   const pageId = Number(process.env.FARMSLOT_VIEW_SHARING_WEB_PAGE_ID);
   const url =
     process.env.FARMSLOT_VIEW_SHARING_WEB_BASE +
-    '#runs?projects=' +
+    '#sessions?kind=run&projects=' +
     encodeURIComponent(fixture.project) +
     '&machines=' +
     encodeURIComponent(fixture.machine);
@@ -160,7 +160,7 @@ if (mode === 'stage-browser-filters') {
       assert.equal(params.get('artifactRun'), fixture.runs[0].id);
       assert.equal(params.get('artifact'), 'artifacts/view-sharing-report.md');
     } else {
-      assert.equal(route, '#runs');
+      assert.equal(route, '#sessions?kind=run');
       assert.equal(params.get('runsTab'), 'all');
     }
     await save(mode, {

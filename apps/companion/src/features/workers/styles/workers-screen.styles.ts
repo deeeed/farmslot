@@ -23,6 +23,24 @@ export const workersScreenStyles = StyleSheet.create({
   segmentedControl: {
     flex: 1,
   },
+  chipRow: { alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.md },
+  chipScroll: { flexGrow: 0, paddingBottom: spacing.xs },
+  chip: {
+    backgroundColor: colors.bgCard,
+    borderColor: colors.bgCard,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+  },
+  loadMoreButton: { alignItems: 'center', marginBottom: spacing.sm, paddingVertical: spacing.sm },
+  waitingBadge: {
+    backgroundColor: colors.statusWarn + '26',
+    borderRadius: radii.pill,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  waitingBadgeText: { color: colors.statusWarn, fontSize: 10, fontWeight: '800' },
   filterButtonActive: {
     backgroundColor: colors.accent + '18',
     borderColor: colors.accent,

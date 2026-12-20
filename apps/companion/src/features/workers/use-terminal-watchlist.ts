@@ -1,5 +1,5 @@
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import type { GestureResponderEvent } from 'react-native';
 
 import {
@@ -17,7 +17,7 @@ import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
 
 import { loadTerminalWatchlist, saveTerminalWatchlist } from '../../lib/terminal-watchlist-storage';
 
-export function useTerminalWatchlist(observation: ResourceQueryState<TmuxWorkerListResult>) {
+export function useTerminalWatchlist() {
   const [error, setError] = useState<string | null>(null);
   const [watchItems, setWatchItems] = useState<TmuxWorkerWatchItem[]>([]);
   const [watchItemsLoaded, setWatchItemsLoaded] = useState(false);
@@ -40,20 +40,23 @@ export function useTerminalWatchlist(observation: ResourceQueryState<TmuxWorkerL
     [saveWatchItems],
   );
 
-  useEffect(() => {
-    if (!watchItemsLoaded || observation.status !== 'ready' || !observation.data) return;
-    const next = reconcileTmuxWorkerWatchlist(
-      watchItemsRef.current,
-      flattenTmuxWorkers(observation.data.nodes),
-    ).map((entry) => entry.item);
-    if (
-      watchItemsRef.current.length === next.length &&
-      JSON.stringify(watchItemsRef.current) === JSON.stringify(next)
-    ) {
-      return;
-    }
-    persistWatchItems(next);
-  }, [observation, persistWatchItems, watchItemsLoaded]);
+  const refreshWatchItems = useCallback(
+    (observation: ResourceQueryState<TmuxWorkerListResult>) => {
+      if (!watchItemsLoaded || observation.status !== 'ready' || !observation.data) return;
+      const next = reconcileTmuxWorkerWatchlist(
+        watchItemsRef.current,
+        flattenTmuxWorkers(observation.data.nodes),
+      ).map((entry) => entry.item);
+      if (
+        watchItemsRef.current.length === next.length &&
+        JSON.stringify(watchItemsRef.current) === JSON.stringify(next)
+      ) {
+        return;
+      }
+      persistWatchItems(next);
+    },
+    [persistWatchItems, watchItemsLoaded],
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -93,6 +96,8 @@ export function useTerminalWatchlist(observation: ResourceQueryState<TmuxWorkerL
 
   return {
     error,
+    /** Saves what a fresh pane inventory says about the pinned panes. */
+    refreshWatchItems,
     removeWatchedEntry,
     toggleWatchedWorker,
     watchItems,

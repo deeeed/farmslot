@@ -1,17 +1,19 @@
-import type {
-  TmuxWorkerNodeResult,
-  TmuxWorkerSummary,
-  TmuxWorkerWatchEntry,
+import {
+  type TmuxWorkerNodeResult,
+  type TmuxWorkerSummary,
+  type TmuxWorkerWatchEntry,
+  WORKBENCH_FACET_LABELS,
+  WORKBENCH_FACETS,
+  WORKBENCH_KIND_FILTERS,
+  type WorkbenchFacet,
+  type WorkbenchFacetCounts,
+  type WorkbenchKindFilter,
 } from '@farmslot/protocol';
 
 import type { SegmentedControlOption } from '../../components/ui/segmented-control-model';
-import type {
-  SessionListItem,
-  SessionStatusTone,
-  SessionTransportFilter,
-  WorkerPaneFilter,
-} from '../../lib/sessions-screen';
+import type { SessionStatusTone, WorkerPaneFilter } from '../../lib/sessions-screen';
 import { tmuxWorkerTitle } from '../../lib/tmux-workers';
+import type { SessionListItem } from '../../lib/workbench-sessions';
 import type { WatchlistStatusTone } from '../../store/watchlist-model';
 
 export type TmuxWorkerItem = Extract<SessionListItem, { type: 'worker' }>;
@@ -96,29 +98,38 @@ export function formatSiblingExpandLabel(expanded: boolean, siblingCount: number
   return `${verb} ${siblingCount} other ${noun}`;
 }
 
-export function buildTransportFilterOptions(
-  transportFilter: SessionTransportFilter,
-  counts: Readonly<Record<SessionTransportFilter, number>>,
-): readonly SegmentedControlOption<SessionTransportFilter>[] {
-  const showNativeCounts = transportFilter !== 'tmux';
-  return [
-    {
-      value: 'all',
-      label: showNativeCounts ? `All ${counts.all}` : 'All',
-      testID: 'sessions-filter-all',
-    },
-    {
-      value: 'native',
-      label: showNativeCounts ? `Chat ${counts.native}` : 'Chat',
-      icon: 'chatbubble-outline',
-      testID: 'sessions-filter-native',
-    },
-    {
-      value: 'tmux',
-      label: `Tmux ${counts.tmux}`,
-      testID: 'sessions-filter-tmux',
-    },
-  ];
+/** A facet says how many rows it holds only when the read on screen counted them. */
+export function buildFacetOptions(
+  counts: Readonly<Partial<WorkbenchFacetCounts>>,
+): readonly SegmentedControlOption<WorkbenchFacet>[] {
+  return WORKBENCH_FACETS.map((value) => {
+    const label = WORKBENCH_FACET_LABELS[value];
+    const count = counts[value];
+    return {
+      value,
+      label: count === undefined ? label : `${label} ${count}`,
+      testID: `sessions-filter-${value}`,
+    };
+  });
+}
+
+const KIND_LABELS: Readonly<Record<WorkbenchKindFilter, string>> = {
+  all: 'Any kind',
+  run: 'Runs',
+  native: 'Chats',
+  terminal: 'Tmux',
+};
+
+export const KIND_OPTIONS: readonly SegmentedControlOption<WorkbenchKindFilter>[] =
+  WORKBENCH_KIND_FILTERS.map((value) => ({
+    value,
+    label: KIND_LABELS[value],
+    testID: `sessions-kind-${value}`,
+  }));
+
+/** Runs, Chats and Tmux each hold one kind; the kind row shows where it narrows something. */
+export function showsKindFilter(facet: WorkbenchFacet, kind: WorkbenchKindFilter): boolean {
+  return kind !== 'all' || facet === 'needs-you' || facet === 'holding-device';
 }
 
 export function buildWorkerFilterOptions(
@@ -145,16 +156,14 @@ export function sessionItemType(item: SessionListItem): SessionListItem['type'] 
 }
 
 export function sessionItemKeyExtractor(item: SessionListItem, index: number): string {
-  if (item.type === 'copilot-pinned') return 'copilot-pinned';
-  if (item.type === 'native-header') return 'native-header';
-  if (item.type === 'native-group') return `native-group:${item.key}`;
-  if (item.type === 'native-session') {
-    return `native:${item.session.executionNodeId}:${item.session.id}`;
-  }
-  if (item.type === 'watch-header') return 'watch-header';
+  if (item.type === 'session-group') return `group:${item.key}`;
+  if (item.type === 'session') return item.record.key;
   if (item.type === 'orchestrator-watch') return `orchestrator-watch:${item.entry.item.id}`;
   if (item.type === 'watch-entry') return `watch:${item.entry.id}`;
   if (item.type === 'header') return `node:${item.node.nodeId}`;
   if (item.type === 'window') return `window:${item.windowKey}`;
-  return `worker:${item.worker.ref.nodeId}:${item.worker.ref.target}:${index}`;
+  if (item.type === 'worker') {
+    return `worker:${item.worker.ref.nodeId}:${item.worker.ref.target}:${index}`;
+  }
+  return item.type;
 }

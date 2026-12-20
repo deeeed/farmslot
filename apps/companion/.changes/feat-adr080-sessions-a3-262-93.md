@@ -1,0 +1,4 @@
+- The Terminals tab now lists chats, runs, leads and the Co-Pilot's work from the same workbench as Command Center, with filters for All, Needs you, Runs, Chats, Tmux and Holding device. Large lists load more rows on request.
+- Shared links keep the filter, grouping, search, selected session and details tab between Command Center and the phone.
+- Each row has a details control that shows the session's checklist, acceptance criteria, pipeline, children, device leases, diff and pull requests without leaving the list.
+- Tmux panes moved out of All into their own Tmux filter; pinned panes still show in both.

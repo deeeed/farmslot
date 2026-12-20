@@ -1,0 +1,356 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  type NativeSessionInfo,
+  type WorkbenchFacet,
+  type WorkbenchKindFilter,
+  type WorkbenchRecord,
+  workbenchRowKey,
+} from '@farmslot/protocol';
+
+import type { CopilotCardModel } from './sessions-screen';
+import {
+  appendWorkbenchPage,
+  buildSessionListItems,
+  filterWorkbenchRows,
+  joinWorkbenchPages,
+  ownChatRecord,
+  panesEmptyText,
+  sessionOpenTarget,
+  sessionRowView,
+  sessionsHint,
+  sessionsScope,
+  type SessionsView,
+  workbenchListRequest,
+  type WorkbenchPage,
+} from './workbench-sessions';
+
+const uuid = (n: number) => `${String(n).repeat(8)}-1111-4111-8111-111111111111`;
+
+function record(ref: WorkbenchRecord['ref'], overrides: Partial<WorkbenchRecord> = {}) {
+  const base: WorkbenchRecord = {
+    key: workbenchRowKey(ref),
+    ref,
+    archetype: ref.entity === 'native' ? 'native-chat' : ref.entity,
+    title: 'Sample',
+    roles: {},
+    executionCount: 1,
+    links: { prs: [], prCount: 0, ticketCount: 0, runCount: 0, dropCount: 0 },
+    tmuxLinkCount: 0,
+    attention: { descendantCount: 0 },
+    leases: [],
+    leasesOverflow: false,
+    layers: { passive: { failingChecks: 0 } },
+    updatedAt: '2026-12-18T10:00:00.000Z',
+    revision: 'r1',
+  };
+  return { ...base, ...overrides };
+}
+
+const chat = (n: number, overrides?: Partial<WorkbenchRecord>, executionNodeId = 'local') =>
+  record({ entity: 'native', executionNodeId, sessionId: uuid(n) }, overrides);
+const run = (runId: string, overrides?: Partial<WorkbenchRecord>) =>
+  record({ entity: 'run', runId }, overrides);
+
+const view = (
+  facet: WorkbenchFacet = 'all',
+  kind: WorkbenchKindFilter = 'all',
+  query = '',
+): SessionsView => ({ facet, kind, query });
+
+test('each view observes only what it shows', () => {
+  const scope = (...args: Parameters<typeof view>) => {
+    const { closable, paneWatches, panes, pinned } = sessionsScope(view(...args));
+    return { closable, paneWatches, panes, pinned };
+  };
+  assert.deepEqual(scope(), { closable: true, paneWatches: true, panes: false, pinned: true });
+  assert.deepEqual(scope('chats'), {
+    closable: true,
+    paneWatches: false,
+    panes: false,
+    pinned: true,
+  });
+  assert.deepEqual(scope('runs'), {
+    closable: true,
+    paneWatches: false,
+    panes: false,
+    pinned: false,
+  });
+  for (const panes of [scope('tmux'), scope('all', 'terminal'), scope('tmux', 'terminal')]) {
+    assert.deepEqual([panes.panes, panes.paneWatches, panes.pinned], [true, true, false]);
+  }
+  // Search text and a contradicting kind are the gateway's to answer, not the pane inventory's.
+  assert.equal(scope('tmux', 'all', 'build').panes, false);
+  assert.equal(scope('tmux', 'run').panes, false);
+});
+
+test('the list request hides closed rows unless shown, typed or never hidden there', () => {
+  const query = (shown: SessionsView, showClosed = false) => {
+    const request = workbenchListRequest(shown, showClosed);
+    return 'params' in request ? request.params.query : request;
+  };
+  assert.deepEqual(workbenchListRequest(view('chats', 'native', ' lead '), false), {
+    params: { facet: 'chats', kind: 'native', query: 'lead state:active', limit: 100 },
+  });
+  assert.equal(query(view()), 'state:active');
+  assert.equal(query(view(), true), undefined);
+  assert.equal(query(view('all', 'all', 'state:closed')), 'state:closed');
+  // An ended run can still hold a quarantined device, which is what these facets are for.
+  assert.equal(query(view('needs-you')), undefined);
+  assert.equal(query(view('holding-device')), undefined);
+  assert.deepEqual(query(view('all', 'all', 'pr:x kind:nope')), {
+    error: 'kind: must be run, native, chat, native-chat, terminal, lead, or copilot',
+  });
+});
+
+test('continuation pages join the first page they continue and nothing else', () => {
+  const page = (rows: WorkbenchRecord[], nextCursor?: string, revision = 'r1'): WorkbenchPage => ({
+    stale: false,
+    revision,
+    rows,
+    nextCursor,
+    total: 4,
+    counts: { all: 4, 'needs-you': 0, runs: 4, chats: 0, tmux: 0, 'holding-device': 0 },
+    generatedAt: '2026-12-18T10:00:00.000Z',
+  });
+  const first = page([run('a'), run('b')], 'c1');
+  const opened = joinWorkbenchPages('q', first, undefined);
+  assert.equal(opened.nextCursor, 'c1');
+  const more = appendWorkbenchPage(opened, page([run('b'), run('c')], 'c2'));
+  const joined = joinWorkbenchPages('q', first, more);
+  assert.deepEqual(
+    joined.rows.map((row) => row.key),
+    ['run:a', 'run:b', 'run:c'],
+  );
+  assert.equal(joined.nextCursor, 'c2');
+  const moved = joinWorkbenchPages('q', page([run('z')], 'c9', 'r2'), more);
+  assert.deepEqual([moved.rows.map((row) => row.key), moved.nextCursor], [['run:z'], 'c9']);
+  assert.equal(joinWorkbenchPages('other', first, more).rows.length, 2);
+});
+
+test('global filters hide rows of other projects and machines, never unknown or foreign ones', () => {
+  const rows = [
+    chat(1, { title: 'gateway chat' }),
+    chat(2, { title: 'other machine' }, 'mini'),
+    run('mine', { workspace: { project: 'farm' } }),
+    run('theirs', { workspace: { project: 'elsewhere' } }),
+    run('on-mini', {
+      current: { transport: 'tmux', executionNodeId: 'mini', state: 'active' },
+    }),
+    chat(3, { foreignRedacted: true }, 'mini'),
+  ];
+  const keys = (projects: string[], machines: string[]) =>
+    filterWorkbenchRows(rows, { projects, machines }, 'macwork').map((row) => rows.indexOf(row));
+  assert.deepEqual(keys([], []), [0, 1, 2, 3, 4, 5]);
+  assert.deepEqual(keys(['farm'], []), [0, 1, 2, 4, 5]);
+  assert.deepEqual(keys([], ['macwork']), [0, 2, 3, 5]);
+  assert.deepEqual(keys([], ['mini']), [1, 2, 3, 4, 5]);
+});
+
+test('rows open on their own screens; a tmux session opens as its panes', () => {
+  assert.deepEqual(sessionOpenTarget(run('r1')), {
+    href: { pathname: '/run/[id]', params: { id: 'r1' } },
+  });
+  assert.deepEqual(sessionOpenTarget(chat(1, {}, 'mini')), {
+    href: { pathname: '/native', params: { sessionId: uuid(1), executionNodeId: 'mini' } },
+  });
+  assert.deepEqual(sessionOpenTarget(chat(1, { roles: { copilot: true } })), {
+    href: '/(tabs)/copilot',
+  });
+  assert.deepEqual(
+    sessionOpenTarget(
+      record({ entity: 'terminal', executionNodeId: 'mini', tmuxSession: 'build' }),
+    ),
+    { paneSessionKey: 'mini::build' },
+  );
+  assert.equal(sessionOpenTarget(run('r1', { foreignRedacted: true })), null);
+});
+
+test('a row says its state, place, attention and links, and a foreign one only its leases', () => {
+  const lease = {
+    claimId: 'device:pixel',
+    label: 'Pixel',
+    role: 'waiter' as const,
+    position: 2,
+    manual: false,
+    since: '2026-12-18T10:00:00.000Z',
+  };
+  const waiting = run('r1', {
+    workspace: { slotId: 'mini-ff-1', project: 'farm', branch: 'feat/x' },
+    attention: { direct: { reason: 'manual-hold-contended', since: '' }, descendantCount: 1 },
+    roles: { lead: { childCount: 2, descendantAttention: 1 } },
+    links: {
+      prs: [{ repo: 'o/r', number: 7, ci: 'fail' }],
+      prCount: 2,
+      ticketCount: 1,
+      runCount: 0,
+      dropCount: 28,
+    },
+    leases: [lease],
+    layers: {
+      passive: { failingChecks: 1 },
+      task: { completedSteps: 3, totalSteps: 8, observedAt: '' },
+      run: { runId: 'r1', status: 'monitoring' },
+    },
+  });
+  assert.deepEqual(sessionRowView(waiting), {
+    state: 'monitoring',
+    tone: 'warn',
+    context: 'mini-ff-1 · farm · feat/x',
+    attention: 'manual hold contended',
+    chips: [
+      '2 children · 1 need you',
+      '3/8 steps',
+      'o/r#7 fail',
+      '+1 PRs',
+      '1 ticket',
+      '28 drops',
+      'waits #2 for Pixel',
+    ],
+  });
+  assert.equal(sessionRowView(chat(1)).state, 'closed');
+  assert.deepEqual(sessionRowView({ ...waiting, foreignRedacted: true }), {
+    state: '',
+    tone: 'muted',
+    context: '',
+    attention: '',
+    chips: ['waits #2 for Pixel'],
+  });
+});
+
+test("a refused principal's own chats become rows with their parent, links and waiting state", () => {
+  const session: NativeSessionInfo = {
+    id: uuid(2),
+    generation: 'g',
+    hostPid: 1,
+    ownerPrincipalId: 'me',
+    executionNodeId: 'mini',
+    runner: 'claude',
+    cwd: '/tmp',
+    executable: '/bin/claude',
+    version: '1',
+    mode: 'default',
+    accountMode: 'native',
+    approvalMode: 'ask',
+    state: 'waiting',
+    pendingRequestSince: '2026-12-18T10:00:00.000Z',
+    nativeSessionId: 'n',
+    accountContextId: 'a',
+    capabilities: {
+      modes: ['default'],
+      approvalModes: ['ask'],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: false,
+      interrupt: true,
+      resume: true,
+      contextCompaction: false,
+    },
+    hierarchy: { parentSessionId: uuid(1) },
+    workLinks: { repo: 'o/r', prs: [], tickets: [], runIds: [], dropIds: ['d'] },
+  };
+  const row = ownChatRecord(session);
+  assert.equal(row.key, `native:mini/${uuid(2)}`);
+  assert.equal(row.parentKey, `native:local/${uuid(1)}`);
+  assert.equal(row.title, 'claude · Default model');
+  assert.deepEqual(sessionRowView(row), {
+    state: 'idle',
+    tone: 'warn',
+    context: 'mini · o/r',
+    attention: 'pending request',
+    chips: ['1 drop'],
+  });
+  assert.equal(ownChatRecord({ ...session, state: 'closing' }).current?.state, 'closed');
+  assert.equal(
+    ownChatRecord({ ...session, state: 'running', pendingRequestSince: undefined }).attention
+      .direct,
+    undefined,
+  );
+});
+
+test('the list puts details first, then pins, then grouped rows and the next page', () => {
+  const card: CopilotCardModel = {
+    title: 'Co-Pilot',
+    statusLine: '',
+    modelLine: '',
+    statusLabel: 'running',
+    statusTone: 'ok',
+    active: true,
+  };
+  const lead = chat(1);
+  const sessions = {
+    rows: [run('r1', { parentKey: lead.key, workspace: { repo: 'o/r' } }), lead],
+    group: 'hierarchy' as const,
+    hint: '',
+    waitingCount: 1,
+    hasMore: true,
+  };
+  const build = (parts: Partial<Parameters<typeof buildSessionListItems>[0]>) =>
+    buildSessionListItems({
+      inspecting: false,
+      orchestratorWatchItems: [],
+      watchEntries: [],
+      workerRows: [],
+      ...parts,
+    }).map((item) =>
+      item.type === 'session'
+        ? `${item.record.key}@${item.depth}`
+        : item.type === 'session-group'
+          ? item.label
+          : item.type,
+    );
+  const watchEntries = [
+    {
+      id: 'w',
+      live: false,
+      ref: { nodeId: 'mini', session: 'dev', target: '%1' },
+      item: {
+        id: 'w',
+        nodeId: 'mini',
+        target: '%1',
+        pinnedAt: 1,
+        ref: { nodeId: 'mini', session: 'dev', target: '%1' },
+      },
+    },
+  ];
+  assert.deepEqual(build({ copilotCard: card, inspecting: true, sessions, watchEntries }), [
+    'inspector',
+    'copilot-pinned',
+    'watch-header',
+    'watch-entry',
+    'sessions-header',
+    `${lead.key}@0`,
+    'run:r1@1',
+    'sessions-more',
+  ]);
+  assert.deepEqual(build({ sessions: { ...sessions, group: 'project', hasMore: false } }), [
+    'sessions-header',
+    'o/r',
+    'run:r1@0',
+    'Unassigned',
+    `${lead.key}@0`,
+  ]);
+  assert.deepEqual(build({}), []);
+});
+
+test('an empty list says why', () => {
+  const hint = (overrides: Partial<Parameters<typeof sessionsHint>[0]>) =>
+    sessionsHint({
+      facet: 'all',
+      query: '',
+      loading: false,
+      loadedCount: 0,
+      shownCount: 0,
+      ...overrides,
+    });
+  assert.equal(hint({ loadedCount: 3, shownCount: 1 }), 'Tap a session to open it.');
+  assert.equal(hint({ loading: true }), 'Reading sessions…');
+  assert.match(hint({ loadedCount: 3 }), /filters hide every session/);
+  assert.equal(hint({ query: 'x' }), 'No session matches this search.');
+  assert.equal(hint({ facet: 'needs-you' }), 'Nothing needs you.');
+  const panes = { connected: true, totalNodeCount: 1, filteredNodeCount: 0 };
+  assert.match(panesEmptyText({ ...panes, workerFilter: 'adhoc' }), /current filters/);
+  assert.equal(panesEmptyText({ ...panes, connected: false, workerFilter: 'all' }), '');
+});
