@@ -102,7 +102,8 @@ const BACKGROUND_DECISION_TYPES: ReadonlySet<string> = new Set([
 
 /**
  * A decision is urgent unless it is known background work, so a new gate type is never hidden.
- * A run queued for a busy slot offers actions but needs none.
+ * A run queued for a busy slot offers actions but needs none; the gateway leaves it out of the
+ * inbox, and one that arrives anyway does not count as urgent.
  */
 export function decisionUrgency(
   decision: Pick<PendingDecision, 'type'> & { payload?: unknown },

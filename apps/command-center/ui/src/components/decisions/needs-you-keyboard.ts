@@ -1,7 +1,13 @@
 // Keyboard triage of the Needs You page: `j`/`k` move the active row, Enter opens it, Escape lets go.
 import type { ReactiveController, ReactiveControllerHost } from 'lit';
 
-import { deepActiveElement, isModalShown, shortcutFocus } from '../../utils/keyboard-focus.js';
+import {
+  deepActiveElement,
+  deepQueryAll,
+  isModalShown,
+  isShown,
+  shortcutFocus,
+} from '../../utils/keyboard-focus.js';
 
 import { needsYouKeyAction, stepNeedsYouKey } from './needs-you-model.js';
 
@@ -19,6 +25,11 @@ const CONTROL_SELECTOR = 'a[href], button, summary, audio, video, [role="menuite
 function fromControl(event: KeyboardEvent): boolean {
   const [target] = event.composedPath();
   return target instanceof Element && target.closest(CONTROL_SELECTOR) !== null;
+}
+
+/** A dialog or an open menu, such as Quick Actions, owns the keys while it covers the page. */
+function isPageCovered(): boolean {
+  return isModalShown() || deepQueryAll('[role="menu"]').some(isShown);
 }
 
 export class NeedsYouKeyboard implements ReactiveController {
@@ -40,7 +51,7 @@ export class NeedsYouKeyboard implements ReactiveController {
       ...shortcutFocus(event),
       control: fromControl(event),
     });
-    if (!action || isModalShown()) return;
+    if (!action || isPageCovered()) return;
     if ((action === 'next' || action === 'previous') && this.diffHasKeys()) return;
     const { activeKey } = this.host;
     if (action === 'open') {

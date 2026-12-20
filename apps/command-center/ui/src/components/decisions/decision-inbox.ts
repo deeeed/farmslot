@@ -280,6 +280,8 @@ export class DecisionInbox extends LitElement implements NeedsYouKeyboardHost {
     if (!/^[1-9]$/.test(event.key) || isResultDecision(decision)) return;
     // A digit typed into the card's message box, or Cmd+1, is not an answer.
     if (event.metaKey || event.ctrlKey || event.altKey || shortcutFocus(event).editable) return;
+    // A held key would go on to answer again.
+    if (event.repeat) return;
     const action = decision.actions[Number(event.key) - 1];
     if (!action) return;
     event.preventDefault();
@@ -467,6 +469,7 @@ export class DecisionInbox extends LitElement implements NeedsYouKeyboardHost {
     const queue = this._queue();
     const items = this._itemsToShow(queue);
     const keys = items.map((item) => item.key);
+    // The next row is marked but not focused: a second press of `1` must not answer it unseen.
     this._activeKey = retainNeedsYouKey(this.shownKeys(), keys, this._activeKey);
     this._shownItems = items;
     const counts = needsYouFilterCounts(queue);

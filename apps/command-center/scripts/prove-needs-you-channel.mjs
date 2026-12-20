@@ -6,6 +6,7 @@
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -76,6 +77,15 @@ async function seed(output) {
 
 // The proof stack starts this same file as its seed script, with the output path as the argument.
 if (process.argv[2]) {
+  // Only inside that stack's throwaway root, so a stray argument never writes to a real run store.
+  const { FARMSLOT_GATEWAY_PROFILE: profile, FARMSLOT_RUNS_DIR: runsDir = '' } = process.env;
+  const root = path.dirname(runsDir);
+  assert.ok(
+    profile === 'proof' &&
+      /\/tmp\/wbp-[^/]+$/.test(root) &&
+      path.dirname(path.resolve(process.argv[2])) === root,
+    'This script takes no arguments',
+  );
   await seed(process.argv[2]);
   process.exit(0);
 }
@@ -92,6 +102,7 @@ const STATE = `const inbox=all.find(e=>e.tagName==='DECISION-INBOX');
     focus:at?.dataset?.needsYouKey??(!at||at===document.body?'page':at.tagName.toLowerCase()),
     group:nav?.dataset.sidebarGroup??'',badge:text(id('sidebar-needs-you-badge')),
     pill:text(id('activity-pill-needs-you')),
+    menu:all.some(e=>e.getAttribute?.('role')==='menu'&&shown(e)),
     hunk:text(all.find(e=>e.tagName==='DIFF-REVIEW')).match(/\\d+\\/\\d+/)?.[0]??'',
     ages:ids('needs-you-age').map(text),
     sections:all.filter(e=>e.dataset?.testid?.startsWith('needs-you-section-')&&shown(e)).map(e=>e.dataset.testid.slice(18)),
@@ -223,6 +234,14 @@ async function keys(ctx, name, urgent) {
   await hover("id('needs-you-summary')");
   await press('j');
   await at('decision:ny-improvement', 'j moves between rows again');
+
+  // An open menu owns the keys: `j` must not reach a decision behind it.
+  await visit(ctx, '#decisions', urgent.length, `${name} list again`);
+  await click("id('cc-copilot-overlay-trigger')");
+  await reach((s) => s.menu, `${name} Quick Actions open`);
+  await press('j', '1');
+  const behind = await drive.state();
+  assert.deepEqual([behind.active, behind.rows], [[], urgent], 'nothing moved behind the menu');
   log(`${name} keys`);
 }
 
@@ -269,6 +288,7 @@ async function answers({ page, drive, press, client, call }, urgent, runs) {
   const left = await reach((s) => s.rows.length === urgent.length - 1, 'answered decision leaves');
   assert.equal(left.badge, String(urgent.length - 1));
   assert.deepEqual(left.active, [urgent[1]], 'the next row takes its place');
+  assert.notEqual(left.focus, urgent[1], 'unfocused, so another `1` cannot answer it');
   const { run } = await client.call('run.get', { runId: runs.blocked });
   assert.equal(run.decisions[0].resolvedAction, 'dismiss');
 
