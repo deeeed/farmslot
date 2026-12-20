@@ -285,7 +285,7 @@ interface WorkspacePickerHarness {
   customNodeId: string;
   customPath: string;
   customError: string;
-  activeIndex: number;
+  activeKey: string;
   openModal(initialTab?: 'workspaces' | 'custom'): Promise<void>;
   render(): unknown;
 }
@@ -321,7 +321,7 @@ function createPickerHarness(catalog: NativeSessionCatalogResult) {
     customNodeId: '',
     customPath: '',
     customError: '',
-    activeIndex: 0,
+    activeKey: '',
   });
   return { picker, emitted };
 }
