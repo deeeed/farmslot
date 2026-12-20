@@ -20,6 +20,8 @@ import { shSingleQuote as q } from '../../../../scripts/lib/shell-quote.mjs';
 
 import { type BlindGitSpec, buildBlindGitCommand, withBlindTrialBoundary } from './blind-git.js';
 
+const toolPaths = new URL('../../../../packages/adapter-rn/src/tool-paths.ts', import.meta.url)
+  .href;
 const macOnly = { skip: process.platform !== 'darwin' && 'needs macOS sandbox-exec' };
 const udid = '00000000-0000-0000-0000-00000000FA4E';
 
@@ -63,8 +65,9 @@ def main():
         json.dump([{"udid": target, "path": sock}], stream)
     os.unlink(sock)
     # Real idb starts its companion detached, bound to the socket, and leaves it running.
-    companion = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)",
-                                  "--grpc-domain-sock", sock], start_new_session=True,
+    companion = subprocess.Popen([os.path.join(os.path.dirname(sys.executable), "idb_companion"),
+                                  "--udid", target, "--grpc-domain-sock", sock],
+                                 start_new_session=True,
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL)
     print(json.dumps({"argv0": sys.argv[0], "previous": previous, "log": log, "socket": sock,
@@ -76,7 +79,13 @@ def main():
 function capsuleFixture(t: TestContext, name: string) {
   // In the real home: macOS puts os.tmpdir() under /var/folders, which the profile denies.
   const root = realpathSync(mkdtempSync(path.join(os.homedir(), `.blind-${name}-`)));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const capsule = path.join(root, '.farmslot-blind-evals/slot/run-epoch');
+  const allocation = path.join(capsule, 'boundary/tmp');
+  // One hook, allocation first: a failed preparation can leave its /private/tmp directory.
+  t.after(() => {
+    if (existsSync(allocation)) rmSync(realpathSync(allocation), { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  });
   const repo = path.join(root, 'checkout');
   const bin = path.join(root, 'bin');
   mkdirSync(repo);
@@ -94,7 +103,6 @@ function capsuleFixture(t: TestContext, name: string) {
   git('config', 'user.name', 'Fixture');
   git('config', 'user.email', 'fixture@example.invalid');
   git('-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'base');
-  const capsule = path.join(root, '.farmslot-blind-evals/slot/run-epoch');
   const spec: BlindGitSpec = {
     repo,
     capsule,
@@ -105,11 +113,6 @@ function capsuleFixture(t: TestContext, name: string) {
     baseSha: git('rev-parse', 'HEAD'),
     referenceCommits: [],
   };
-  // Registered first: a failed preparation can leave its /private/tmp allocation behind.
-  const allocation = path.join(capsule, 'boundary/tmp');
-  t.after(() => {
-    if (existsSync(allocation)) rmSync(realpathSync(allocation), { recursive: true, force: true });
-  });
   const action = (name: 'isolate' | 'boundary' | 'restore', boundaryEnv: NodeJS.ProcessEnv = env) =>
     execFileSync('/bin/sh', ['-c', buildBlindGitCommand(name, spec)], {
       env: boundaryEnv,
@@ -157,14 +160,25 @@ test(
       mkdirSync(path.dirname(path.join(site, file)), { recursive: true });
       writeFileSync(path.join(site, file), source.replace('SHARED', JSON.stringify(shared)));
     }
-    // A launcher whose Python is gone comes first on PATH; preparation skips it.
-    const broken = path.join(f.root, 'broken-bin');
-    mkdirSync(broken);
-    launcher(path.join(broken, 'idb'), path.join(f.root, 'removed/bin/python'));
+    // Launchers preparation must skip come first on PATH: a Python that is gone, a directory,
+    // and a program that exits 0 with output but is no Python.
+    const broken = ['removed/bin/python', '/bin', '/bin/echo'].map((interpreter, index) => {
+      const directory = path.join(f.root, `broken-${index}`);
+      mkdirSync(directory);
+      if (interpreter.startsWith('/')) {
+        writeFileSync(path.join(directory, 'idb'), `#!${interpreter}\n`);
+        chmodSync(path.join(directory, 'idb'), 0o755);
+      } else launcher(path.join(directory, 'idb'), path.join(f.root, interpreter));
+      return directory;
+    });
     launcher(path.join(f.bin, 'idb'), python);
+    const companion = path.join(venv, 'bin/idb_companion');
+    // A shebang cannot name the venv Python: its path has a space.
+    writeFileSync(companion, '#!/usr/bin/env python3\nimport time\ntime.sleep(60)\n');
+    chmodSync(companion, 0o755);
     const own = f.prepare({
       ...process.env,
-      PATH: `${broken}:${f.bin}:${process.env.PATH}`,
+      PATH: [...broken, f.bin, process.env.PATH].join(':'),
       HOME: f.root,
     });
     // A checkout module named idb must not shadow the client.
@@ -181,7 +195,7 @@ test(
         try {
           process.kill(pid, 'SIGKILL');
         } catch (error) {
-          // Restoration already stopped it.
+          // Already stopped.
           if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
         }
       }
@@ -248,11 +262,20 @@ print(json.dumps(results))
     assert.deepEqual(readdirSync(shared).sort(), ['logs']);
     assert.deepEqual(readdirSync(path.join(shared, 'logs')), [udid]);
 
-    // Restoration stops the companions bound in its broker before removing the directory.
+    // Restoration stops the companions bound in its broker before removing the directory, and
+    // nothing else that names a path there.
+    // Started through sh, so that once killed it is reaped, not left a zombie of this test.
+    const bystander = Number(
+      execFileSync('/bin/sh', [
+        '-c',
+        `${q(process.execPath)} -e 'setTimeout(() => {}, 60_000)' ${q(`${own}/broker/${udid}_companion.sock`)} >/dev/null 2>&1 & echo $!`,
+      ]),
+    );
+    companions.push(bystander);
     f.action('restore');
+    assert.ok(running(bystander), 'an unrelated process naming the socket survives');
     assert.equal(existsSync(own), false);
-    for (const pid of companions)
-      assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }, `companion ${pid} stopped`);
+    for (const pid of companions.slice(0, -1)) assert.ok(!running(pid), `companion ${pid} stopped`);
   },
 );
 
@@ -273,16 +296,20 @@ test(
     // Only a client whose Python is gone: neither PATH nor adapter-rn may fall back to it.
     launcher(path.join(f.bin, 'idb'), path.join(f.root, 'removed/bin/python'));
     f.action('boundary', { PATH: `${f.bin}:/usr/bin:/bin`, HOME: f.root });
-    const result = f.blind(
-      `"$RECIPE_RN_IDB_PATH" list-targets; echo "status=$?"; idb list-targets`,
-    );
-    assert.equal(result.status, 1);
-    assert.match(result.stdout, /^status=1$/mu);
-    assert.equal(
-      result.stderr.split('cannot run in this blind eval trial').length,
-      3,
-      result.stderr,
-    );
+    // adapter-rn, PATH and the override itself, under Seatbelt and in an unsandboxed proof trial.
+    const resolve = `${q(process.execPath)} --import ${q(import.meta.resolve('tsx'))} --input-type=module -e ${q(
+      `const { resolveMobileToolPath } = await import(${JSON.stringify(toolPaths)});
+console.log(resolveMobileToolPath('idb'));`,
+    )}`;
+    for (const seatbelt of [true, false]) {
+      const result = f.blind(
+        `${resolve}; "$RECIPE_RN_IDB_PATH" list-targets; echo "status=$?"; idb list-targets`,
+        seatbelt,
+      );
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, `${realpathSync(wrapper)}\nstatus=1\n`, result.stderr);
+      assert.equal(result.stderr.split('cannot run in this blind eval trial').length, 3);
+    }
   },
 );
 
@@ -313,4 +340,10 @@ function launcher(file: string, python: string) {
     `#!/bin/sh\n'''exec' '${python}' "$0" "$@"\n' '''\nimport sys\nfrom idb.cli.main import main\nsys.exit(main())\n`,
   );
   chmodSync(file, 0o755);
+}
+
+// Signal 0 also succeeds for a killed process its parent has not reaped yet.
+function running(pid: number) {
+  const state = spawnSync('/bin/ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' });
+  return state.stdout.trim() !== '' && !state.stdout.trim().startsWith('Z');
 }

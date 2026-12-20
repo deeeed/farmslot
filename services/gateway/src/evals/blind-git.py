@@ -969,6 +969,10 @@ def sandbox_profile(spec, capsule, tmux_sockets=None, network_ports=None):
                       *worker_access_rules(repo),
                       '(deny file-read* ' + ' '.join('(subpath %s)' % quote(path) for path in denied) + ')',
                       '(allow file-read* (subpath %s))' % quote((capsule / 'boundary').resolve())]
+    # Node realpath stats each ancestor of a boundary path, such as RECIPE_RN_IDB_PATH.
+    rules += ['(allow file-read-metadata (literal %s))' % quote(p)
+              for parent in (capsule / 'boundary').resolve().parents
+              if any(inside(parent, c.resolve()) for c in capsules) for p in path_aliases(parent)]
     # Restore trusts the retained journal and stores. Protect this capsule and
     # all sibling trees after checkout/runtime exceptions, including aliases.
     protected_capsules = capsules | {capsule}
@@ -1023,7 +1027,10 @@ def sandbox_profile(spec, capsule, tmux_sockets=None, network_ports=None):
     return '\n'.join(rules + [''])
 
 
-def idb_python(candidate):
+IDB_DISCOVERY_S = 30
+
+
+def idb_python(candidate, deadline):
     # The Python that runs one idb script, read from its shebang (pipx writes a #!/bin/sh line
     # that execs the venv Python for paths with spaces), and its virtualenv, if it imports idb.
     try:
@@ -1037,21 +1044,28 @@ def idb_python(candidate):
         command = [pipx.group(1)] if pipx else []
     if command[:1] == ['/usr/bin/env'] and len(command) == 2:
         command = [shutil.which(command[1]) or '']
-    if len(command) != 1 or not os.path.isabs(command[0]) or not os.access(command[0], os.X_OK):
+    python = command[0] if len(command) == 1 else ''
+    if not os.path.isabs(python) or not os.path.isfile(python) or not os.access(python, os.X_OK):
         return None, None
-    check = ('import sys\ndel sys.path[0]\n'
-             'import importlib.util, idb.common.constants as c\n'
+    check = ('import importlib.util, json, sys\ndel sys.path[0]\n'
+             'import idb.common.constants as c\n'
              'missing = [n for n in %r if not isinstance(getattr(c, n, None), str)]\n'
-             'missing or importlib.util.find_spec("idb.cli.main") is None or print(\n'
-             '    sys.prefix if sys.prefix != sys.base_prefix else "")' % IDB_CONSTANTS)
+             'missing or importlib.util.find_spec("idb.cli.main") is None or print(json.dumps(\n'
+             '    {"idb": True, "venv": sys.prefix if sys.prefix != sys.base_prefix else None}))'
+             % IDB_CONSTANTS)
     try:
-        found = subprocess.run([command[0], '-E', '-B', '-c', check], cwd='/', capture_output=True,
-                               text=True, timeout=20)
-    except subprocess.TimeoutExpired:
-        return None, None  # A client that cannot import within the bound is not used.
-    if found.returncode != 0 or not found.stdout.endswith('\n'):
+        found = subprocess.run([python, '-E', '-B', '-c', check], cwd='/', capture_output=True,
+                               text=True, timeout=max(deadline - time.monotonic(), 0.1))
+    except (OSError, subprocess.TimeoutExpired):
+        # An interpreter that cannot start, or not within the discovery bound, runs no client.
         return None, None
-    return command[0], found.stdout.strip()
+    try:
+        answer = json.loads(found.stdout) if found.returncode == 0 else None
+    except ValueError:
+        return None, None  # Not the probe answer: whatever ran is not a Python with idb.
+    if not isinstance(answer, dict) or answer.get('idb') is not True:
+        return None, None
+    return python, answer.get('venv')
 
 
 def write_idb_wrapper(capsule):
@@ -1065,11 +1079,13 @@ def write_idb_wrapper(capsule):
     found = [Path(d) / 'idb' for d in os.environ.get('PATH', '').split(os.pathsep) if d]
     for value in IDB_LOCATIONS:
         found += [Path(p) for p in sorted(glob.glob(os.path.expanduser(value)))]
-    clients = [p for p in found if p.is_file() and os.access(p, os.X_OK) and p.resolve() != own]
+    clients = {p.resolve(): None for p in found if p.is_file() and os.access(p, os.X_OK)}
+    clients.pop(own, None)
     if not clients:
         return None
+    deadline = time.monotonic() + IDB_DISCOVERY_S
     for client in clients:
-        python, venv = idb_python(client)
+        python, venv = idb_python(client, deadline) if time.monotonic() < deadline else (None, None)
         if python:
             break
     else:
@@ -1082,7 +1098,7 @@ def write_idb_wrapper(capsule):
     wrapper.write_text(IDB_WRAPPER % {'state': shlex.quote(state), 'python': shlex.quote(python),
                                       'main': shlex.quote(main)})
     wrapper.chmod(0o700)
-    return venv if venv and (Path(venv) / 'pyvenv.cfg').is_file() else None
+    return venv if isinstance(venv, str) and (Path(venv) / 'pyvenv.cfg').is_file() else None
 
 
 def shared_idb_rules():
@@ -1185,10 +1201,14 @@ def stop_trial_browser(directory):
 
 def stop_idb_companions(directory):
     # boundary/bin/idb starts each idb_companion detached, so it outlives the worker, bound to a
-    # socket in this broker. That argument is the ownership evidence, as the profile is above.
+    # socket in this broker. The companion and that socket argument are the ownership evidence.
     broker = str(directory / 'broker') + '/'
-    stop_owned(lambda arguments: any(a.startswith(broker) for a in arguments),
-               'Blind trial idb companion')
+    def owned(arguments):
+        return any(os.path.basename(a) == 'idb_companion' for a in arguments) and any(
+            flag == '--grpc-domain-sock' and value.startswith(broker)
+            and value.endswith('_companion.sock') and '/' not in value[len(broker):]
+            for flag, value in zip(arguments, arguments[1:]))
+    stop_owned(owned, 'Blind trial idb companion')
 
 
 def remove_worker_temp(capsule):
