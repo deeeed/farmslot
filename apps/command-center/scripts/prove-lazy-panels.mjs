@@ -92,8 +92,11 @@ async function hold(page, name) {
       await until(() => held.every((event) => finished.has(event.networkId)), `${name} arrived`);
       await page.session.call('Fetch.disable');
       stops.forEach((stop) => stop());
-      // The module evaluates and the page draws what it would after the arrival.
-      await page.evaluate('new Promise((done)=>setTimeout(done,300))');
+      // The page's own copy has evaluated once this import settles; then let it draw.
+      const url = JSON.stringify(held[0].request.url);
+      await page.evaluate(
+        `import(${url}).then(()=>new Promise((done)=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)))))`,
+      );
     },
   };
 }
@@ -126,6 +129,13 @@ async function failedSetup({ read, reach, click, key, shot, block }, page, name)
   const slow = await hold(page, 'machine-setup-modal');
   await click(setupErrorButton('lazyViewRetry'));
   await slow.waiting();
+  // Off the dialog, whose own Escape would hide a broken cancel.
+  for (let tabs = 0; tabs < 3; tabs += 1) await key('Tab', 'Tab', 9);
+  assert.equal(
+    await read(`return Boolean(${SETUP_ERROR}?.contains(focused()));`),
+    false,
+    `${name} focus left the dialog`,
+  );
   await escape(key);
   await reach(setupClosed(0), 'Escape cancels a slow Retry');
   await slow.release();
@@ -134,7 +144,7 @@ async function failedSetup({ read, reach, click, key, shot, block }, page, name)
 
 /** Node Setup on a slow network: Escape from anywhere, and a second machine replaces the first. */
 async function slowSetup(drive, page, name) {
-  const { read, reach, click, key } = drive;
+  const { read, reach, click, key, route } = drive;
   let slow = await hold(page, 'machine-setup-modal');
   await click(setup(0));
   await slow.waiting();
@@ -154,6 +164,24 @@ async function slowSetup(drive, page, name) {
   await reach(setupOpen('proof-b'), 'only the second machine opens');
   await escape(key);
   await reach(setupClosed(1), 'Escape closes it, and nothing is behind it');
+
+  await fresh(drive, TABLE);
+  slow = await hold(page, 'machine-setup-modal');
+  await click(setup(0));
+  await slow.waiting();
+  await click("id('fleet-search-input')");
+  await page.session.call('Input.insertText', { text: 'proof-b' });
+  await reach(
+    "return ids('machine-accounts-btn').length===1&&location.hash.includes('q=proof-b');",
+    'the fleet is filtered',
+  );
+  await slow.release();
+  assert.equal(
+    await read(`return !${MODALS}.length&&!${setup(0)}.classList.contains('open');`),
+    true,
+    `${name} a filtered-out machine's setup does not open on another`,
+  );
+  await route('#fleet', TABLE);
 }
 
 async function openSetup({ read, reach, click, key, shot }, name) {

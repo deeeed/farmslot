@@ -1,5 +1,6 @@
 import { html, LitElement } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
+import { repeat } from 'lit/directives/repeat.js';
 
 import {
   Events,
@@ -1463,7 +1464,10 @@ export class FleetCanvas extends LitElement {
     if (this.viewMode === 'card' && fleetLazyPanels.getState('slot-card').status !== 'loaded') {
       return renderLazyView(fleetLazyPanels, 'slot-card', () => html``, this);
     }
-    return groups.map(
+    // Keyed, so a row's open Setup never passes to another machine when the fleet is filtered.
+    return html`${repeat(
+      groups,
+      (g) => g.key,
       (g) => html`
         <machine-group
           .machine=${g.key}
@@ -1514,7 +1518,7 @@ export class FleetCanvas extends LitElement {
           }}
         ></machine-group>
       `,
-    );
+    )}`;
   }
 
   private get slotsById(): Map<string, SlotStatus> {
