@@ -108,10 +108,8 @@ export function mapWorkspaceRunTab(
   one: (key: string) => string,
   route: BuildViewRoute,
 ): string | null {
-  // A file chosen in these views has no exact address on the web; the run's own diff has.
-  if (tab === 'files' || (tab === 'diff' && one('path'))) return null;
-  if (tab === 'diff')
-    return route(run, { tab, ...companionSnapshotPins(one) }, new Set(['panel', 'recipeRun']));
+  // These views have a dedicated selected artifact/decision on the web.
+  if (tab === 'files' || tab === 'diff') return null;
   if (tab === 'gate')
     return one('decisionId') ? route('decisions', { gate: one('decisionId') }) : null;
   return route(run, {

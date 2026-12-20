@@ -313,6 +313,7 @@ test('local-only selections refuse sharing without a parent fallback', () => {
     '/run-filters',
     '/advanced',
     '/workspace/run/run-1/files',
+    '/workspace/run/run-1/diff',
     '/visual-review/run-1',
     '/evidence/run-1',
   ]) {
@@ -1175,17 +1176,18 @@ test('a run link keeps its meaning in Companion', () => {
     },
   };
   assert.match(share(viewer, base), new RegExp(`^#run/r1\\?.*artifact=a.md&${snapshot}$`));
-  const native = new URL(share(viewer));
-  for (const [key, value] of Object.entries({ ...pinned, recipeRun: 'decision-evidence' }))
-    if (key !== 'runId') assert.equal(native.searchParams.get(key), value, key);
-  // A run's diff comes back with its snapshot; a file chosen in it has no address on the web.
+  // The app's own link names the recipe attempt the file came from, pinned or not.
+  const attempt = { ...viewer.artifactSelection, recipeRunId: 'rr-1' };
+  const native = new URL(share({ ...viewer, artifactSelection: attempt }));
+  assert.equal(native.searchParams.get('recipeRun'), 'rr-1');
+  // A diff opens with its snapshot, but is not shared back: it may show one attempt's changes.
   const diff = { pathname: '/workspace/run/[runId]/diff', params: pinned };
   assert.equal(
     companionRouteFromViewRoute(`#runs?run=r1&tab=diff&${snapshot}`),
     `/workspace/run/r1/diff?${pins}`,
   );
-  assert.equal(share(diff, base), `#run/r1?tab=diff&${snapshot}`);
-  assert.equal(share({ ...diff, params: { ...pinned, path: 'a.ts' } }, base), 'unavailable');
+  for (const chosen of [{}, { recipeRun: 'rr-1' }, { diffPath: 'a.ts' }])
+    assert.equal(share({ ...diff, params: { ...pinned, ...chosen } }, base), 'unavailable');
 
   // What the Runs screen itself shares: filters live in its store, not its route.
   const shared = resolveSharedViewLink(

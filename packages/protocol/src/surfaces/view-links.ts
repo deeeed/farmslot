@@ -447,14 +447,7 @@ function nativeViewUrl(
     pathname = `/evidence/${artifact.runId}`;
     params.set('evidence', artifact.path);
     if (artifact.criterionId) params.set('ac', artifact.criterionId);
-    params.set(
-      'recipeRun',
-      (!artifact.bundleDigest && artifact.recipeRunId) || DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-    );
-    if (artifact.bundleDigest) {
-      params.set('bundleDigest', artifact.bundleDigest);
-      if (artifact.decisionId) params.set('evidenceDecision', artifact.decisionId);
-    }
+    params.set('recipeRun', artifact.recipeRunId ?? DECISION_EVIDENCE_RECIPE_RUN_PARAM);
   }
   const worker = params.get('worker');
   if (location.workerSelection && worker) params.set('workerRef', encodeURIComponent(worker));

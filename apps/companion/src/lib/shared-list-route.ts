@@ -20,6 +20,8 @@ export function sharedListRoute(
 
 /** The file a run link names, in the viewer a link from outside the app opens it in. */
 export function sharedEvidenceRoute(runId: string, params: URLSearchParams): Href | undefined {
+  // The viewer does not read this older pin, so its link opens the list of files, which does.
+  if (params.has('reviewDecision')) return undefined;
   const view = new URLSearchParams(params);
   view.delete('kind'); // Said the run came from the run list.
   const [pathname, query] = companionRouteFromViewRoute(`#run/${runId}?${view}`)?.split('?') ?? [];

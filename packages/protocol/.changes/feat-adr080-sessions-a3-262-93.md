@@ -4,4 +4,4 @@
 - `sortRunListView` and `matchesWorkbenchQuery` are exported, so both apps sort runs the same way and search sessions by the gateway's own rules.
 - The `facet` parameter marks an address as a Sessions workbench view, so it is now written for All too, and a search or grouping shared from Companion opens the workbench.
 - A link to a saved evidence snapshot keeps its snapshot between Command Center and Companion, instead of opening the current evidence.
-- A report shared from a pinned snapshot names the snapshot, and a run's diff opened in Companion can be shared back to Command Center.
+- A Command Center link to a report in a pinned snapshot names the snapshot.

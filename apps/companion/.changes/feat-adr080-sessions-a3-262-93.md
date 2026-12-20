@@ -8,7 +8,7 @@
 - A link to a run's file opens that file, not just the list of files, and from the recipe run the link names.
 - Run list and Sessions links saved in Drops keep their filters and selection, and a selected run opens the run instead of a terminal.
 - A pinned run that belongs to someone else no longer shows its title or opens in Sessions, and one that is not among the loaded runs shows as its run id.
-- A file link saved in Drops opens that file, and a report shared from a saved evidence snapshot keeps the snapshot.
+- A file link saved in Drops opens that file, and a Command Center link to a report in a saved evidence snapshot keeps the snapshot.
 - The Runs search box shows and edits the search a link carries, and also finds runs by slot, linked ticket and outcome.
 - Searching under Tmux never shows rows left over from All.
 - A Sessions link to a selected run opens the Runs filter for an operator, who may not read its details, instead of an access message, and an operator who owns no chats sees their runs without a chats error.
