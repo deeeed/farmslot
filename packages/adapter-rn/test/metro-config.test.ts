@@ -132,7 +132,7 @@ test('merges with existing blockLists and keeps one flag set', async () => {
     }),
   );
   assert.throws(
-    () => withFarmslotMetroConfig((async () => ({})) as unknown as MetroConfig),
+    () => Reflect.apply(withFarmslotMetroConfig, undefined, [Promise.resolve({})]),
     /expects a resolved Metro config object/u,
   );
 });

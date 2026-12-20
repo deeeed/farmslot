@@ -137,7 +137,10 @@ function createRecipeArtifactBlockList(options = {}) {
     if (blocked.length === 0) return [];
     const prefix = escapeRegExp(root.endsWith(path.sep) ? root : `${root}${path.sep}`);
     return [
-      new RegExp(`^${prefix}(?:${blocked.map(escapeRegExp).join('|')})(?:[/\\\\]|$)`, options.flags),
+      new RegExp(
+        `^${prefix}(?:${blocked.map(escapeRegExp).join('|')})(?:[/\\\\]|$)`,
+        options.flags,
+      ),
     ];
   });
 }
