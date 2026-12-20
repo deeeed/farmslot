@@ -1,6 +1,12 @@
 import type { Command } from 'commander';
 
-import type { GatewayDoctorParams, GatewayDoctorResult } from '@farmslot/protocol';
+import type {
+  GatewayDoctorParams,
+  GatewayDoctorResult,
+  GatewayDoctorSection,
+  NodeDeployResult,
+} from '@farmslot/protocol';
+import { isLoopbackHost } from '@farmslot/protocol/node/loopback-host';
 
 import { bold, dim, green, red, yellow } from '../colors.js';
 import { resolveContext } from '../context.js';
@@ -9,7 +15,12 @@ import type { DoctorSection } from '../onboarding/doctor.js';
 import type { OutputContext } from '../output.js';
 import { withProgress } from '../progress.js';
 
+import type { NodeFixReport } from './doctor-nodes-fix.js';
+
 const NODE_PARITY_TIMEOUT_MS = 60_000;
+/** Longer than the gateway's own limit on a deploy, so its answer arrives. */
+const NODE_DEPLOY_TIMEOUT_MS = 150_000;
+const RECONNECT_TIMEOUT_MS = 90_000;
 
 export function writeDoctorSections(output: OutputContext, sections: DoctorSection[]): void {
   for (const section of sections) {
@@ -32,24 +43,59 @@ export function writeDoctorVerdict(
   output.write(ok ? `\n${green(passed)}\n` : `\n${red(failed)}\n`);
 }
 
-/** `farmslot doctor --nodes`: the gateway's `node-parity` section; exits 1 when a node differs. */
-export async function renderNodeParity(cmd: Command, output: OutputContext): Promise<void> {
-  try {
-    if (
-      cmd.args.length ||
-      Object.keys(cmd.opts()).some(
-        (name) => name !== 'nodes' && cmd.getOptionValueSource(name) === 'cli',
-      )
-    )
-      throw new Error('--nodes checks the connected nodes; run it without a checkout or options.');
-    const { client } = resolveContext(cmd, { timeout: NODE_PARITY_TIMEOUT_MS });
-    const params: GatewayDoctorParams = { sectionId: 'node-parity' };
-    const result = await withProgress(
-      'Comparing nodes',
-      () => client.call<GatewayDoctorResult>('gateway.doctor', params),
-      !isMachineMode(output),
+export function nodeParityOptions(command: Command): Command {
+  return command
+    .option('--nodes', 'Compare the setup of every node connected to the gateway')
+    .option('--machine <name>', 'With --nodes: report and fix this node only')
+    .option('--dry-run', 'With --nodes --fix: print the plan and change nothing')
+    .option('--yes', 'With --nodes --fix: do not ask before running the plan')
+    .option(
+      '--deploy-gateway',
+      'With --nodes --fix: also run `farmslot gateway deploy` after the node fixes',
     );
-    const sections = result.sections.map(({ label, checks }) => ({
+}
+
+interface NodeParityFlags {
+  nodes?: boolean;
+  fix?: boolean;
+  machine?: string;
+  dryRun?: boolean;
+  yes?: boolean;
+  deployGateway?: boolean;
+}
+
+const FIX_FLAGS = { dryRun: '--dry-run', yes: '--yes', deployGateway: '--deploy-gateway' };
+const NODE_FLAGS = ['nodes', 'fix', 'machine', ...Object.keys(FIX_FLAGS)];
+
+const usage = (message: string, userAction: string) =>
+  Object.assign(new Error(message), { code: 'USAGE_ERROR', userAction });
+
+function assertNodeFlags(cmd: Command, flags: NodeParityFlags, output: OutputContext): void {
+  const given = Object.keys(cmd.opts()).filter((name) => cmd.getOptionValueSource(name) === 'cli');
+  if (!flags.nodes)
+    throw usage(
+      '--machine, --dry-run, --yes and --deploy-gateway require --nodes.',
+      'rerun as `farmslot doctor --nodes --fix`, or drop those flags to check a checkout',
+    );
+  if (cmd.args.length || given.some((name) => !NODE_FLAGS.includes(name)))
+    throw usage(
+      '--nodes checks the connected nodes; run it without a checkout or project options.',
+      'use only --fix, --dry-run, --yes, --machine, --deploy-gateway and --json with --nodes',
+    );
+  const stray = Object.entries(FIX_FLAGS).find(([name]) => given.includes(name));
+  if (stray && !flags.fix)
+    throw usage(`${stray[1]} requires --fix.`, `rerun as \`farmslot doctor --nodes --fix\``);
+  const interactive = !isMachineMode(output) && Boolean(process.stdin.isTTY);
+  if (flags.fix && !flags.yes && !flags.dryRun && !interactive)
+    throw Object.assign(new Error('--fix asks before changing nodes, which needs a terminal.'), {
+      code: 'CONFIRMATION_REQUIRED',
+      userAction: 'preview with --dry-run, then rerun with --yes',
+    });
+}
+
+function reportSections({ label, checks }: Pick<GatewayDoctorSection, 'label' | 'checks'>) {
+  return [
+    {
       title: label,
       checks: checks.map(({ label: name, ok, warn, detail, hint }) => ({
         name,
@@ -58,17 +104,127 @@ export async function renderNodeParity(cmd: Command, output: OutputContext): Pro
         detail,
         hint,
       })),
-    }));
-    const ok = result.summary.fail === 0;
-    if (isMachineMode(output)) {
-      const envelope = okEnvelope('doctor', { ok, sections });
-      output.writeJson(ok ? envelope : { ...envelope, exitCode: 1 });
-    } else {
-      writeDoctorSections(output, sections);
-      writeDoctorVerdict(output, ok, 'nodes match', 'nodes differ');
-    }
-    if (!ok) process.exitCode = 1;
+    },
+  ];
+}
+
+function writeFixReport(output: OutputContext, label: string, report: NodeFixReport): void {
+  const { before, after, dryRun, cancelled, applied, failed } = report;
+  if (after) writeDoctorSections(output, reportSections({ label, checks: after.checks }));
+  const ran = applied.length + failed.length > 0;
+  if (ran) {
+    output.write(`\nApplied ${applied.length}, failed ${failed.length}\n`);
+    output.write(
+      after
+        ? `Failing checks: ${before.summary.fail} before, ${after.summary.fail} after\n`
+        : `Could not compare the nodes again: ${report.recheckError}\n`,
+    );
+    for (const { machine, hint, check, reason } of report.remaining)
+      output.write(`  ${yellow('todo')} ${machine}: ${check} (${reason})\n       ${dim(hint)}\n`);
+  }
+  const failure = cancelled
+    ? 'cancelled; nothing was changed'
+    : dryRun
+      ? 'nodes differ; nothing was changed'
+      : after?.summary.fail === 0
+        ? 'nodes match, but the gateway deploy failed'
+        : 'nodes differ';
+  writeDoctorVerdict(output, report.ok, 'nodes match', failure);
+}
+
+async function runNodeFix(
+  cmd: Command,
+  output: OutputContext,
+  flags: NodeParityFlags,
+): Promise<void> {
+  const fixes = await import('./doctor-nodes-fix.js');
+  const { parityView } = await import('./doctor-nodes-plan.js');
+  const { client, target } = resolveContext(cmd, { timeout: NODE_DEPLOY_TIMEOUT_MS });
+  const gatewayIsLocal = isLoopbackHost(new URL(target.url).hostname);
+  if (flags.deployGateway && !gatewayIsLocal)
+    throw usage(
+      `--deploy-gateway rebuilds the gateway on this machine, but ${target.url} is elsewhere.`,
+      'run this on the gateway host, or drop --deploy-gateway',
+    );
+  const machine = isMachineMode(output);
+  const report = await fixes.fixNodes(
+    {
+      dryRun: Boolean(flags.dryRun),
+      yes: Boolean(flags.yes),
+      deployGateway: Boolean(flags.deployGateway),
+      gatewayIsLocal,
+    },
+    {
+      inspect: async () => parityView(await nodeParitySection(cmd, output), flags.machine),
+      run: fixes.runProcess,
+      deployNode: (name) => client.call<NodeDeployResult>('nodes.deploy', { machine: name }),
+      deployGateway: fixes.runGatewayDeploy,
+      confirm: fixes.confirmOnTerminal,
+      // stdout carries only the envelope in machine mode.
+      say: machine ? () => {} : (text) => output.write(text),
+      settle: { timeoutMs: RECONNECT_TIMEOUT_MS, intervalMs: 3_000 },
+    },
+  );
+  if (machine) {
+    const envelope = okEnvelope('doctor', report);
+    output.writeJson(report.ok ? envelope : { ...envelope, exitCode: 1 });
+  } else writeFixReport(output, 'Node parity', report);
+  if (!report.ok) process.exitCode = 1;
+}
+
+/** The gateway's `node-parity` section. */
+async function nodeParitySection(
+  cmd: Command,
+  output: OutputContext,
+): Promise<GatewayDoctorSection> {
+  const { client } = resolveContext(cmd, { timeout: NODE_PARITY_TIMEOUT_MS });
+  const params: GatewayDoctorParams = { sectionId: 'node-parity' };
+  const result = await withProgress(
+    'Comparing nodes',
+    () => client.call<GatewayDoctorResult>('gateway.doctor', params),
+    !isMachineMode(output),
+  );
+  const section = result.sections.find(({ id }) => id === 'node-parity');
+  if (!section) throw new Error('The gateway did not return its node-parity section.');
+  return section;
+}
+
+async function renderNodeParity(
+  cmd: Command,
+  output: OutputContext,
+  machine: string | undefined,
+): Promise<void> {
+  const section = await nodeParitySection(cmd, output);
+  const shown = machine
+    ? (await import('./doctor-nodes-plan.js')).parityView(section, machine)
+    : section;
+  const sections = reportSections(shown);
+  const ok = shown.checks.every((check) => check.ok);
+  if (isMachineMode(output)) {
+    const envelope = okEnvelope('doctor', { ok, sections });
+    output.writeJson(ok ? envelope : { ...envelope, exitCode: 1 });
+  } else {
+    writeDoctorSections(output, sections);
+    writeDoctorVerdict(output, ok, 'nodes match', 'nodes differ');
+  }
+  if (!ok) process.exitCode = 1;
+}
+
+/**
+ * `farmslot doctor --nodes`: the gateway's `node-parity` section, and with --fix its repairs;
+ * exits 1 when a node differs. False when the command line asks for another kind of doctor.
+ */
+export async function handledNodeParity(cmd: Command, output: OutputContext): Promise<boolean> {
+  const flags = cmd.opts<NodeParityFlags>();
+  const wanted = flags.nodes || flags.machine || flags.dryRun || flags.yes || flags.deployGateway;
+  if (!wanted) return false;
+  try {
+    assertNodeFlags(cmd, flags, output);
+    await (flags.fix
+      ? runNodeFix(cmd, output, flags)
+      : renderNodeParity(cmd, output, flags.machine));
   } catch (error) {
     createEmitter(output, cmd).fail(error);
   }
+  return true;
 }

@@ -28,7 +28,12 @@ import { maybePromptGithubStar, starSupportHint } from '../onboarding/star-promp
 import { resolveWorkspace } from '../onboarding/workspace.js';
 import { OutputContext } from '../output.js';
 
-import { renderNodeParity, writeDoctorSections, writeDoctorVerdict } from './doctor-nodes.js';
+import {
+  handledNodeParity,
+  nodeParityOptions,
+  writeDoctorSections,
+  writeDoctorVerdict,
+} from './doctor-nodes.js';
 import { withLiveRecipeAuthority } from './recipe-live-authority.js';
 import {
   collectRecipeOption,
@@ -41,15 +46,13 @@ import {
 export function registerDoctorCommand(program: Command): void {
   recipeRecordingOptions(
     recipeProjectOptions(
-      program
-        .command('doctor')
+      nodeParityOptions(program.command('doctor'))
         .description('Check installation or a checkout project and recipe conformance')
         .argument('[checkout]', 'Checkout to inspect'),
     ),
   )
     .option('--target <path>', 'Checkout to inspect; alternative to the checkout argument')
-    .option('--nodes', 'Compare the setup of every node connected to the gateway')
-    .option('--fix', 'Repair declared project readiness problems')
+    .option('--fix', 'Repair declared project readiness problems, or node differences with --nodes')
     .option('--expect-live', 'Require the selected runtime to be ready')
     .option('--print-ready', 'Print the project health indicator when ready')
     .option('--all-devices', 'Include all discovered devices in readiness output')
@@ -93,7 +96,7 @@ export function registerDoctorCommand(program: Command): void {
         );
         return;
       }
-      if (options.nodes) return renderNodeParity(cmd, output);
+      if (await handledNodeParity(cmd, output)) return;
       const conformanceOnly = [
         'recordVideo',
         'recordingReason',

@@ -3,7 +3,11 @@ import {
   type GatewayDoctorCheck,
   type GatewayDoctorSection,
   nodeDeployCommand,
+  type NodeParityFix,
+  type NodeParityFixAction,
+  nodeParityActionRefusal,
 } from '@farmslot/protocol';
+import { isLoopbackHost } from '@farmslot/protocol/node/loopback-host';
 
 import type {
   NodeParityFacts,
@@ -34,7 +38,10 @@ interface ParityItem {
   label: string;
   /** Null when the node does not have it. */
   value: (facts: NodeParityFacts) => string | null;
+  /** The command or step shown to the operator. */
   fix: (node: NodeParityReport, baseline?: NodeParityReport) => string;
+  /** The same repair as typed data, or the reason an operator has to do it. */
+  action: (node: NodeParityReport, baseline: NodeParityReport) => NodeParityFixAction | string;
 }
 
 const ssh = (node: NodeParityReport, command: string, flags = '') =>
@@ -45,13 +52,46 @@ const remotePath = (value: string) =>
   value.startsWith('~/') ? `~/${shellQuote(value.slice(2))}` : shellQuote(value);
 
 /** Copies a home-relative file between nodes over SSH, so its content is never printed. */
-const copyFile = (file: string, secret: boolean) => {
-  return (node: NodeParityReport, baseline?: NodeParityReport) => {
+const copyFile = (file: string, secret: boolean): Pick<ParityItem, 'fix' | 'action'> => ({
+  fix: (node, baseline) => {
     const dir = file.slice(0, file.lastIndexOf('/'));
     const source = baseline?.host ?? '<node that has it>';
     return `${ssh(node, `mkdir -p ${secret ? '-m 700 ' : ''}~/${dir}`)} && scp -3p ${source}:${file} ${node.host}:${file}`;
+  },
+  action: (node, baseline) => ({
+    kind: 'copy-file',
+    machine: node.machine,
+    sourceHost: baseline.host,
+    targetHost: node.host,
+    relativePath: file,
+    secret,
+  }),
+});
+
+function skillsAction(
+  node: NodeParityReport,
+  baseline: NodeParityReport,
+): NodeParityFixAction | string {
+  const source = baseline.facts?.skills;
+  if (!node.skillsDir) return 'METAMASK_SKILLS_DIR is not configured for this machine';
+  if (node.facts?.skills?.dirty) return 'the Skills checkout has local changes';
+  if (!source || !baseline.skillsDir || source.dirty)
+    return `the baseline checkout on ${baseline.machine} has local changes`;
+  const clone = !node.facts?.skills;
+  // The target would resolve a loopback name to itself.
+  if (clone && isLoopbackHost(baseline.host.replace(/^.*@/, '')))
+    return `${node.machine} cannot clone from ${baseline.host}, a loopback address`;
+  return {
+    kind: 'skills-sync',
+    machine: node.machine,
+    targetHost: node.host,
+    skillsDir: node.skillsDir,
+    baselineHost: baseline.host,
+    baselineDir: baseline.skillsDir,
+    sha: source.sha,
+    clone,
   };
-};
+}
 
 function runtimeItems(name: string): ParityItem[] {
   return [
@@ -63,6 +103,7 @@ function runtimeItems(name: string): ParityItem[] {
         const version = baseline?.facts?.runtimes[name]?.version?.replace(/^v/, '');
         return `${ssh(node, `asdf install nodejs ${version ?? '<version>'}`)}, then point ${name} at it in pool/${node.machine}.json`;
       },
+      action: () => 'changing a Node version also needs a pool config change',
     },
     {
       id: `yarn:${name}`,
@@ -73,6 +114,16 @@ function runtimeItems(name: string): ParityItem[] {
           node,
           `corepack enable --install-directory ${remotePath(node.facts?.runtimes[name]?.bin ?? `<${name}>`)} yarn`,
         ),
+      action: (node) => {
+        const runtime = node.facts?.runtimes[name];
+        if (!runtime?.version) return `${name} has no working Node on this machine`;
+        return {
+          kind: 'corepack-enable',
+          machine: node.machine,
+          targetHost: node.host,
+          binDir: runtime.bin,
+        };
+      },
     },
   ];
 }
@@ -82,13 +133,13 @@ const FIXED_ITEMS: ParityItem[] = [
     id: 'litellm-key',
     label: 'LITELLM_API_KEY',
     value: (facts) => facts.litellmKey,
-    fix: copyFile('.config/litellm/api-key', true),
+    ...copyFile('.config/litellm/api-key', true),
   },
   {
     id: 'models-json',
     label: 'Pi models.json',
     value: (facts) => facts.modelsJson,
-    fix: copyFile('.pi/agent/models.json', false),
+    ...copyFile('.pi/agent/models.json', false),
   },
   {
     id: 'skills',
@@ -108,32 +159,52 @@ const FIXED_ITEMS: ParityItem[] = [
       const sha = baseline?.facts?.skills?.sha ?? '<sha>';
       return ssh(node, `git -C ${at} fetch origin && git -C ${at} checkout ${sha}`);
     },
+    action: skillsAction,
   },
   {
     id: 'capture-helper',
     label: 'capture-helper version',
     value: (facts) => facts.captureHelper,
     fix: (node) => nodeDeployCommand(node.machine),
+    action: (node) => ({ kind: 'node-deploy', machine: node.machine }),
   },
   {
     id: 'claude-auth',
     label: 'Claude CLI sign-in',
     value: (facts) => (facts.claudeLoggedIn ? 'signed in' : null),
     fix: (node) => ssh(node, 'claude auth login', '-t '),
+    action: () => 'signing in to Claude is interactive',
   },
 ];
 
 /** The value most nodes have; the first node in machine order wins a tie. */
-function baselineValue(values: (string | null)[]): string | undefined {
+function baselineValue(values: (string | null)[]): { value?: string; tied: boolean } {
   const counts = new Map<string, number>();
   for (const value of values) if (value) counts.set(value, (counts.get(value) ?? 0) + 1);
-  return [...counts].sort((left, right) => right[1] - left[1])[0]?.[0];
+  const [first, second] = [...counts].sort((left, right) => right[1] - left[1]);
+  return { value: first?.[0], tied: first !== undefined && first[1] === second?.[1] };
+}
+
+function parityFix(
+  item: ParityItem,
+  node: NodeParityReport,
+  baseline: NodeParityReport,
+  detail: string,
+  replacesTied: boolean,
+): NodeParityFix {
+  const base = { machine: node.machine, detail, hint: item.fix(node, baseline) };
+  const action = item.action(node, baseline);
+  if (typeof action === 'string') return { ...base, manualReason: action };
+  // With no majority nothing says which value is right, so none is overwritten.
+  if (replacesTied) return { ...base, manualReason: 'nodes disagree and no value has a majority' };
+  const refusal = nodeParityActionRefusal(action);
+  return refusal ? { ...base, manualReason: refusal } : { ...base, action };
 }
 
 function parityCheck(item: ParityItem, nodes: NodeParityReport[]): GatewayDoctorCheck {
   const { id, label } = item;
   const values = nodes.map((node) => item.value(node.facts!));
-  const expected = baselineValue(values);
+  const { value: expected, tied } = baselineValue(values);
   if (!expected)
     return {
       id,
@@ -143,17 +214,28 @@ function parityCheck(item: ParityItem, nodes: NodeParityReport[]): GatewayDoctor
       detail: 'not set up on any connected node',
       hint: item.fix(nodes[0]!),
     };
-  const baseline = nodes[values.indexOf(expected)];
+  const baseline = nodes[values.indexOf(expected)]!;
   const off = nodes.flatMap((node, index) =>
     values[index] === expected ? [] : [{ node, value: values[index] }],
   );
   if (!off.length) return { id, label, ok: true, detail: `${expected} on ${nodes.length} node(s)` };
+  const found = ({ node, value }: (typeof off)[number]) => `${node.machine}: ${value ?? 'missing'}`;
+  const fixes = off.map((entry) =>
+    parityFix(
+      item,
+      entry.node,
+      baseline,
+      `expected ${expected}; ${found(entry)}`,
+      tied && entry.value !== null,
+    ),
+  );
   return {
     id,
     label,
     ok: false,
-    detail: `expected ${expected}; ${off.map(({ node, value }) => `${node.machine}: ${value ?? 'missing'}`).join(', ')}`,
-    hint: off.map(({ node }) => item.fix(node, baseline)).join('\n'),
+    detail: `expected ${expected}; ${off.map(found).join(', ')}`,
+    hint: fixes.map(({ hint }) => hint).join('\n'),
+    fixes,
   };
 }
 
@@ -174,25 +256,29 @@ export function nodeParityChecks(reports: NodeParityReport[]): GatewayDoctorChec
           id: `token:${name}`,
           label: name,
           value: (facts) => facts.tokens[name] ?? null,
-          fix: copyFile(`.config/key-rotation/${name}`, true),
+          ...copyFile(`.config/key-rotation/${name}`, true),
         }),
       ),
     ...FIXED_ITEMS,
   ];
   return [
-    ...reports.flatMap(({ machine, error }) =>
-      error === undefined
-        ? []
-        : [
-            {
-              id: `probe:${machine}`,
-              label: `${machine} probe`,
-              ok: false,
-              detail: error,
-              hint: `check the node log, then run: ${nodeDeployCommand(machine)}`,
-            },
-          ],
-    ),
+    ...reports.flatMap(({ machine, error }) => {
+      if (error === undefined) return [];
+      const hint = `check the node log, then run: ${nodeDeployCommand(machine)}`;
+      const fixes = [
+        { machine, detail: error, hint, manualReason: 'the node could not be checked' },
+      ];
+      return [
+        {
+          id: `probe:${machine}`,
+          label: `${machine} probe`,
+          ok: false,
+          detail: error,
+          hint,
+          fixes,
+        },
+      ];
+    }),
     ...(nodes.length ? items.map((item) => parityCheck(item, nodes)) : []),
   ];
 }
@@ -236,6 +322,7 @@ export async function nodeParitySection(
   return {
     id: 'node-parity',
     label: 'Node parity',
+    machines: reports.map(({ machine }) => machine),
     checks: reports.length
       ? nodeParityChecks(reports)
       : [{ id: 'node-parity', label: 'Nodes', ok: true, warn: true, detail: 'no node connected' }],

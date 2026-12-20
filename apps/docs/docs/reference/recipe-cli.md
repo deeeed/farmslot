@@ -669,6 +669,13 @@ Arguments:
   checkout                       Checkout to inspect
 
 Options:
+  --nodes                        Compare the setup of every node connected to the
+                                 gateway
+  --machine <name>               With --nodes: report and fix this node only
+  --dry-run                      With --nodes --fix: print the plan and change nothing
+  --yes                          With --nodes --fix: do not ask before running the plan
+  --deploy-gateway               With --nodes --fix: also run `farmslot gateway deploy`
+                                 after the node fixes
   --project <name>               Select a registered project
   --projects-dir <path>          Operator-owned project registry
   --authorize-provider <module>  Authorize an exact discovered provider source
@@ -686,9 +693,8 @@ Options:
   --recording-reason <text>      Explain an explicit recording opt-out
   --target <path>                Checkout to inspect; alternative to the checkout
                                  argument
-  --nodes                        Compare the setup of every node connected to the
-                                 gateway
-  --fix                          Repair declared project readiness problems
+  --fix                          Repair declared project readiness problems, or node
+                                 differences with --nodes
   --expect-live                  Require the selected runtime to be ready
   --print-ready                  Print the project health indicator when ready
   --all-devices                  Include all discovered devices in readiness output
