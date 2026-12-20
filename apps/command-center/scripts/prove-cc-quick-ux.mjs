@@ -27,6 +27,7 @@ import {
 import { GatewayClient } from '../../../packages/cli/src/gateway-client.ts';
 import { CdpSession, CdpWebPage } from '../../../packages/recipe-runner/src/runtime/cdp.ts';
 import { sandboxGatewayIdentity } from '../../../scripts/lib/test-gateway-identity-source.mts';
+import { DOCTOR_SECTION_DEFINITIONS } from '../../../services/gateway/src/methods/gateway-doctor-sections.ts';
 
 const source = fileURLToPath(new URL('../../../', import.meta.url));
 const cdpPort = Number(process.env.FARMSLOT_CDP_PORT ?? 9323);
@@ -219,33 +220,41 @@ async function proveDoctor({ page, read, capture }, name) {
       return [...(doctor?.shadowRoot.querySelectorAll('section.section')??[])].map(e=>
         [text(e.querySelector('.section-title > span')),
          text(e.querySelector('.section-actions > span'))].join(': '));`);
-  const settled = (rows) => rows.length === 7 && rows.every((row) => /: (ok|warn|fail)$/.test(row));
-  const settle = (label) =>
-    until(
+  const status = /: (ok|warn|fail)$/;
+  const settle = async (label) => {
+    const rows = await until(
       async () => {
-        const rows = await sections();
-        return settled(rows) && rows;
+        const current = await sections();
+        return current.length > 0 && current.every((row) => status.test(row)) && current;
       },
       `${name} ${label} (every section ok, warn or fail)`,
       30_000,
     );
+    // Read from the gateway source, not its RPC, so a section lost on the way to the UI still fails.
+    assert.deepEqual(
+      rows.map((row) => row.replace(status, '')),
+      DOCTOR_SECTION_DEFINITIONS.map((section) => section.label),
+      `${name} ${label}: one row per gateway section`,
+    );
+    return rows;
+  };
   await page.navigate(`${ui}/#doctor`);
   await settle('doctor settled');
-  // Sampled each frame from the click on, so a section that waits its turn cannot go unseen.
+  // Counted on every render from the click on. A refresh can finish between two frames on a busy
+  // machine, so sampling frames would miss it.
   await page.evaluate(`(()=>{${dom}const doctor=all.find(e=>e.tagName==='GATEWAY-DOCTOR');
-    const seen=window.__doctorSeen={running:0,pendingWhileRunning:0,frames:0};
-    const sample=()=>{const count=kind=>Number(text([...doctor.shadowRoot
+    const seen=window.__doctorSeen={running:0,pendingWhileRunning:0,renders:0};
+    new MutationObserver(()=>{const count=kind=>Number(text([...doctor.shadowRoot
       .querySelectorAll('.summary .pill')].find(e=>text(e).endsWith(kind))).split(' ')[0]);
-      const running=count('running');seen.frames++;seen.running=Math.max(seen.running,running);
+      const running=count('running');seen.renders++;seen.running=Math.max(seen.running,running);
       if(running)seen.pendingWhileRunning=Math.max(seen.pendingWhileRunning,count('pending'));
-      if(!seen.done)requestAnimationFrame(sample);};requestAnimationFrame(sample);})()`);
+    }).observe(doctor.shadowRoot,{subtree:true,childList:true,characterData:true});})()`);
   const before = Date.now();
   await page.clickText('Refresh all');
   await until(() => page.evaluate('window.__doctorSeen.running>0'), `${name} doctor refreshing`);
   const rows = await settle('doctor refreshed');
   const ms = Date.now() - before;
-  const seen = await page.evaluate('window.__doctorSeen.done=true,window.__doctorSeen');
-  // The quickest sections can settle before the first frame, so the count of running ones varies.
+  const seen = await page.evaluate('window.__doctorSeen');
   assert.ok(seen.running > 1, 'sections run together');
   assert.equal(seen.pendingWhileRunning, 0, 'no section waits behind another');
   const stores = await read(`const doctor=all.find(e=>e.tagName==='GATEWAY-DOCTOR');
@@ -366,8 +375,12 @@ async function proveViews({ page, errors }, token, lead) {
       await until(() => read(`return !(${pinned.slice(7, -1)});`), 'phone sidebar collapsed');
     }
     await page.setInput('[data-testid="native-message"]', `draft on ${name}`);
-    const box = await read(`const r=q('native-message')[0].getBoundingClientRect();
-      return {x:r.left+24,y:r.top+16};`);
+    // The phone sidebar slides away over the composer. A file dropped on it opens in a new tab.
+    const dropPoint = () =>
+      read(`const e=q('native-message')[0];const r=e.getBoundingClientRect();
+        const at={x:r.left+24,y:r.top+16};
+        return e.getRootNode().elementFromPoint(at.x,at.y)===e&&at;`);
+    const box = await until(dropPoint, `${name} composer uncovered`);
     for (const type of ['dragEnter', 'dragOver', 'drop'])
       await page.session.call('Input.dispatchDragEvent', {
         type,
