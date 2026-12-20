@@ -85,6 +85,7 @@ import {
 import type { EvidenceManifest } from './evidence-manifest.js';
 import { evidenceKeyVariants } from './evidence-paths.js';
 import {
+  artifactsRepoEvidenceKeys,
   freezePackageEvidenceReview,
   packageEvidenceForBody,
   type PreparedDraftBodyOptions,
@@ -1914,7 +1915,7 @@ export async function publishCompletionPackage(
       latestRun,
       prNumber,
       {
-        selectedEvidenceKeys,
+        selectedEvidenceKeys: artifactsRepoEvidenceKeys(approvedPackage, selectedEvidenceKeys),
         evidenceManifest: approvedPackage.evidenceManifest ?? [],
         trustedEvidenceManifest: evidenceManifest,
       },

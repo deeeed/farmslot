@@ -205,6 +205,14 @@ describe('proof without a gateway', { concurrency: true }, () => {
     );
     assert.equal(sent.code, 0, JSON.stringify(sent.json));
     assert.equal(sent.json.prSummary, markdown.trimEnd());
+    // A folder that still holds an earlier page would be shared with the media off turned away.
+    fs.mkdirSync(path.join(repo, '.proof/reused/bundles'), { recursive: true });
+    const reused = await farmslot(
+      ...['recipe', 'bundle', '.proof/run', '--ask', 'Greet.', '--out', '.proof/reused'],
+      ...['--evidence', 'off'],
+    );
+    assert.equal(reused.code, 1);
+    assert.match(String((reused.json.error as { message: string }).message), /empty folder/u);
     assert.equal(fs.existsSync(connections), false, 'No process tried to connect');
     assert.equal(fs.existsSync(path.join(root, 'farm')), false, 'No farm state was made');
   });

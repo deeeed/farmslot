@@ -40,7 +40,9 @@ project('acme', 'stills');
 project('quiet', 'off');
 
 const { makeRun } = await import('./test-fixtures.js');
+const { retainRunFixture } = await import('../run-engine/test-fixtures.js');
 const {
+  artifactsRepoEvidenceKeys,
   freezePackageEvidenceReview,
   packageEvidenceForBody,
   publicationPackageWithEvidence,
@@ -81,7 +83,7 @@ function png(): Buffer {
 const RUN_ROOT = 'artifacts/recipe-runs/proof-1';
 const STILL = `${RUN_ROOT}/stills/1.png`;
 
-function taskRun(name: string, projectName: string) {
+async function taskRun(name: string, projectName: string) {
   const taskDir = path.join(root, 'tasks', name);
   const dir = path.join(taskDir, RUN_ROOT);
   for (const [file, body] of Object.entries(fixture.files)) {
@@ -101,7 +103,15 @@ function taskRun(name: string, projectName: string) {
     JSON.stringify({ version: 1, relativeArtifactRoot: 'recipe-runs/proof-1' }),
   );
   writeFileSync(path.join(taskDir, 'task.md'), '# Task\n');
-  return makeRun({ project: projectName, taskFile: path.join(taskDir, 'task.md') });
+  const run = makeRun({
+    id: `run-${name}`,
+    project: projectName,
+    taskFile: path.join(taskDir, 'task.md'),
+  });
+  await retainRunFixture(run);
+  // Capture keeps media in the retained bundle and releases the staging copy.
+  rmSync(path.join(taskDir, STILL));
+  return run;
 }
 
 const input = (selectedEvidenceKeys: string[]) => ({
@@ -112,7 +122,7 @@ const input = (selectedEvidenceKeys: string[]) => ({
 });
 
 test('the approved bundle is frozen with the package and published only as approved', async () => {
-  const run = taskRun('approved', 'acme');
+  const run = await taskRun('approved', 'acme');
   const frozenReview = await freezePackageEvidenceReview(run, input([STILL]));
   assert.ok(frozenReview);
   const { review } = frozenReview;
@@ -166,7 +176,7 @@ test('the approved bundle is frozen with the package and published only as appro
 });
 
 test('a still the package did not select never enters the bundle', async () => {
-  const run = taskRun('unselected', 'acme');
+  const run = await taskRun('unselected', 'acme');
   const frozen = await freezePackageEvidenceReview(run, input([]));
   assert.ok(frozen);
   const evidence = await packageEvidenceForBody(run, frozen.review);
@@ -177,7 +187,7 @@ test('a still the package did not select never enters the bundle', async () => {
 });
 
 test('mode off posts the table and publishes nothing', async () => {
-  const run = taskRun('off', 'quiet');
+  const run = await taskRun('off', 'quiet');
   const frozen = await freezePackageEvidenceReview(run, input([STILL]));
   assert.equal(frozen?.review.mode, 'off');
   const before = existsSync(sinkDir) ? readdirSync(sinkDir, { recursive: true }).length : 0;
@@ -190,11 +200,39 @@ test('mode off posts the table and publishes nothing', async () => {
 });
 
 test('a run without a recipe attempt or evidence.publish has no evidence review', async () => {
-  const bare = taskRun('bare', 'acme');
-  rmSync(path.join(path.dirname(bare.taskFile!), 'artifacts/latest-valid-recipe-run.json'));
-  assert.equal(await freezePackageEvidenceReview(bare, input([STILL])), undefined);
+  const bare = await taskRun('bare', 'acme');
   assert.equal(
-    await freezePackageEvidenceReview(taskRun('unknown', 'no-such-project'), input([STILL])),
+    await freezePackageEvidenceReview({ ...bare, artifactBundle: undefined }, input([STILL])),
+    undefined,
+    'a run that retained nothing captured no attempt',
+  );
+  assert.equal(
+    await freezePackageEvidenceReview(await taskRun('unknown', 'no-such-project'), input([STILL])),
     undefined,
   );
+});
+
+test('a project that changed its mode or tier after preparation needs a new package', async () => {
+  project('shifting', 'stills');
+  const run = await taskRun('shifting', 'shifting');
+  const frozen = await freezePackageEvidenceReview(run, input([STILL]));
+  assert.ok(frozen);
+  project('shifting', 'off');
+  await assert.rejects(
+    publicationPackageWithEvidence(
+      run,
+      {
+        draftBody: withEvidenceSection('## Summary', frozen.evidence),
+        evidenceReview: frozen.review,
+      },
+      noEmit,
+    ),
+    /evidence\.publish changed since the package was prepared/u,
+  );
+});
+
+test('a package that names a bundle sends nothing to artifacts_repo', () => {
+  const review = { bundleId: `sha256:${'a'.repeat(64)}`, mode: 'stills' as const, runPassed: true };
+  assert.deepEqual(artifactsRepoEvidenceKeys({ evidenceReview: review }, [STILL]), []);
+  assert.deepEqual(artifactsRepoEvidenceKeys({}, [STILL]), [STILL]);
 });

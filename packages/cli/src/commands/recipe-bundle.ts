@@ -1,4 +1,5 @@
 // What `recipe bundle` runs. Loaded on use: no other command pays for the evidence modules.
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -99,6 +100,14 @@ export async function bundleRun(runDir: string, options: BundleOptions, cmd: Com
       }
     : project.policy;
   const { mode, tier } = policy;
+  // A folder that still holds an earlier page would be shared with media this PR turned off.
+  if (mode === 'off' && options.out) {
+    const out = resolveRecipeCliPath(options.out);
+    if (['bundles', 'blobs'].some((name) => existsSync(path.join(out, name))))
+      throw usage(
+        `--evidence off writes pr-proof.md alone, but ${options.out} still holds an earlier review page. Use an empty folder.`,
+      );
+  }
   // `off` keeps the verdicts and sends nothing: no media is read, so no sink or tier applies.
   // Otherwise checked again at the publish; here, like the sink, a refusal costs no encoding.
   if (mode !== 'off') assertEvidenceTierAllowed(policy, options.repoVisibility);

@@ -88,7 +88,7 @@ export function registerRecipeEvidenceCommands(recipe: Command): void {
       `
 Needs no gateway. --head defaults to the commit the run recorded, --repo to that checkout's origin
 and --base to its merge base with origin's default branch. With --out, pr-proof.md in the folder is
-the pull request text. --evidence off keeps the verdict table and reads no still or clip.`,
+the pull request text. --evidence off keeps the verdict table and includes no still or clip.`,
     )
     .action(async (runDir: string, options: BundleOptions, cmd: Command) => {
       const output = new OutputContext(Boolean(cmd.optsWithGlobals().json));

@@ -29,6 +29,7 @@ import { withPublicationProvenance } from './evidence-attestation.js';
 import { resolveSelectedEvidenceRef } from './evidence-paths.js';
 import { linkPublishedEvidence, type PrBodyEvidence } from './pr-body-render.js';
 import { assertPublicationTextSafe } from './publication-secrets.js';
+import { retainedArtifactRun } from './retained-artifacts.js';
 
 /** In the task folder, beside `artifacts/`: gateway-owned, never part of the worker's mirror. */
 export const EVIDENCE_REVIEW_DIR = 'evidence-review';
@@ -102,7 +103,11 @@ export async function freezePackageEvidenceReview(
   input: FreezeEvidenceReviewInput,
 ): Promise<{ review: ReadyGateEvidenceReview; evidence: PrBodyEvidence } | undefined> {
   if (!run.taskFile) return undefined;
-  const taskDir = path.dirname(run.taskFile);
+  // Capture moves media into the retained bundle and releases the staging copies, so the recipe
+  // attempt is read from there. A run that retained nothing captured no attempt.
+  const source = await retainedArtifactRun(run);
+  if (!source.taskFile) return undefined;
+  const taskDir = path.dirname(source.taskFile);
   let pointerText: string;
   try {
     pointerText = await readFile(path.join(taskDir, POINTER), 'utf8');
@@ -209,6 +214,10 @@ export async function publishApprovedEvidenceReview(
   if (!project)
     refuse('The approved package names an evidence bundle, but evidence.publish is gone.');
   const { policy } = project;
+  // The operator approved this mode and tier. A project that turned media off since, or changed
+  // who may read it, needs a new package, not the old bundle.
+  if (policy.mode !== review.mode || policy.tier !== bundle.policy.tier)
+    refuse('evidence.publish changed since the package was prepared; refresh the package.');
   if (review.mode === 'off' || (policy.sink.kind === 'local-drop' && !policy.sink.dir))
     return evidence;
   const { readSinkCredential } = await import('@farmslot/credential-store');
@@ -248,3 +257,12 @@ export async function publicationPackageWithEvidence<
   }
   return { ...approved, draftBody: withPublicationProvenance(run, body) };
 }
+
+/**
+ * What the legacy `artifacts_repo` upload takes. A package that names a bundle sends it nothing:
+ * the bundle carries the approved media, and with mode `off` no media leaves at all.
+ */
+export const artifactsRepoEvidenceKeys = (
+  approved: Pick<ReadyGatePrPackage, 'evidenceReview'>,
+  selectedEvidenceKeys: string[],
+): string[] => (approved.evidenceReview ? [] : selectedEvidenceKeys);

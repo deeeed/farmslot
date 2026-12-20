@@ -1,2 +1,2 @@
-- `bundleRunEvidence` builds mode `off` bundles without reading media, and takes `admit` to leave out stills and recordings that were not selected for publication.
+- `bundleRunEvidence` builds mode `off` bundles without encoding media, and takes `admit` to leave out stills and recordings that were not selected for publication.
 - `pr-proof.md` for mode `off` names no evidence page.

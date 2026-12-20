@@ -81,7 +81,7 @@ The repository, base and head come from the run. `EVIDENCE_SOURCE_DIRTY` means y
 
 The folder holds `pr-proof.md`, the page at `bundles/<hash>/index.html` and its images under `blobs/`.
 
-`--evidence off|stills|clips` sets the media for this pull request. `stills` is the default. `off` keeps the verdict table and reads no still or clip, so the folder holds `pr-proof.md` alone: use it when the screen showed anything private, or for a change with nothing to see. `clips` adds a short video per case when the run recorded the screen.
+`--evidence off|stills|clips` sets the media for this pull request. `stills` is the default. `off` keeps the verdict table and includes no still or clip, so the folder holds `pr-proof.md` alone (give it an empty folder): use it when the screen showed anything private, or for a change with nothing to see. `clips` adds a short video per case when the run recorded the screen.
 
 ## Step 3: Publish
 

@@ -385,9 +385,9 @@ The gateway now publishes the bundle the operator approved, the per-PR override 
 `yarn e2e:proof-standalone` proves the ADR-083 flow in a checkout outside Farmslot. These points
 replace the Phase 2 notes they touch:
 
-- **The package names the bundle.** When the project declares `evidence.publish` and the run has a
-  selected recipe attempt (`artifacts/latest-valid-recipe-run.json`), package preparation builds the
-  bundle and freezes it, with its blobs, in `evidence-review/` beside the task's `artifacts/`. The
+- **The package names the bundle.** When the project declares `evidence.publish` and the run's
+  retained artifacts hold a selected recipe attempt (`artifacts/latest-valid-recipe-run.json`),
+  package preparation builds the bundle from the retained copy and freezes it, with its blobs, in `evidence-review/` beside the task's `artifacts/`. The
   package records `evidenceReview: { bundleId, mode, runPassed }`, which the package hash covers,
   so approving the package approves that bundle. A still or recording the package did not select
   is left out of the bundle with a note. Nothing leaves the farm before approval.
@@ -396,6 +396,10 @@ replace the Phase 2 notes they touch:
   The approved body already carries the table; publication swaps that exact table for the same one
   with its link and GIF, and refuses a body that does not carry it. The approval-time freshness
   check renders the body from the frozen bundle, so a refresh is the only way to change it.
+- **The bundle replaces the legacy upload.** A package that names a bundle sends nothing to
+  `artifacts_repo`, so an org with only an S3 or HTTP sink can publish, and mode `off` keeps every
+  capture in the farm. The PR body is sanitized as before. If the project's mode or tier changed
+  after preparation, publication refuses and asks for a refreshed package.
 - **Without a reachable page there is no link.** Mode `off` and Farmslot Drops publish nothing from
   the gateway: the body keeps the table alone. The gateway cannot see repository visibility, so a
   `public` tier still needs `allowPublicFromPrivate`.
@@ -405,8 +409,9 @@ replace the Phase 2 notes they touch:
   way and replaces `--mode`. The gateway has no per-run override yet: run creation is outside this
   phase, so a farm PR follows `evidence.publish.mode`.
 - **Mode `off`** is a bundle mode now: verdicts, cases and notes with no still, clip or story
-  image, which the validator enforces. `--out` writes `pr-proof.md` alone, and `--publish` sends
-  nothing and needs no gateway. The PR section says media is off and has no link.
+  image, which the validator enforces. The run folder is still read for its verdicts; no image is
+  encoded. `--out` writes `pr-proof.md` alone and refuses a folder that holds an earlier page, and
+  `--publish` sends nothing and needs no gateway. The PR section says media is off and has no link.
 - **GIF preview.** When the project opts in (`gifPreview`, `clips` only), the PR section shows the
   bundle's one GIF above the link, read from the published blob store beside `bundle.json`, under
   the same rule as the link: HTTPS and not a private address. The 8 s, 480 px and 2 MB budget is
