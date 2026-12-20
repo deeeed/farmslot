@@ -391,7 +391,7 @@ export class FarmApp extends LitElement implements AppShellHost {
 
     return html`
       ${renderAppShellStyles(this._sidebarExpanded, this._sidebarWidth, this._sidebarResizing)}
-      ${renderShellSidebar(this)}
+      ${renderShellSidebar(this, activeRuns.length)}
       <div class="fa-main">
         <farm-notification-tray
           ><div slot="update">${renderUpdateBanner(this)}</div></farm-notification-tray

@@ -164,17 +164,17 @@ test('nav renames Terminals to Sessions, aliases #sessions to #terminal, and rem
   assert.equal(normalizeShellHashPath('copilot'), 'copilot');
 });
 
-test('primary sidebar keeps exactly five routes and moves the rest to Quick Actions / ⌘K', () => {
+test('primary sidebar keeps exactly six routes and moves the rest to Quick Actions / ⌘K', () => {
   const defaults = defaultFeatureFlags();
   const connected = visibleShellNavSections('connected', defaults);
 
   assert.deepEqual(
     connected.primary.map((item) => item.route),
-    ['fleet', 'terminal', 'plan', 'prs', 'drops'],
+    ['fleet', 'terminal', 'plan', 'runs', 'prs', 'drops'],
   );
   assert.deepEqual(
     connected.primary.map((item) => item.label),
-    ['Fleet', 'Sessions', 'Plan', 'PRs', 'Drops'],
+    ['Fleet', 'Sessions', 'Plan', 'Runs', 'PRs', 'Drops'],
   );
   assert.deepEqual(
     connected.secondary.map((item) => item.route),
@@ -196,7 +196,7 @@ test('primary sidebar keeps exactly five routes and moves the rest to Quick Acti
   const withAlpha = visibleShellNavSections('connected', { ...defaults, alphaFeatures: true });
   assert.deepEqual(
     withAlpha.primary.map((item) => item.route),
-    ['fleet', 'terminal', 'plan', 'prs', 'drops'],
+    ['fleet', 'terminal', 'plan', 'runs', 'prs', 'drops'],
   );
   assert.equal(
     withAlpha.secondary.some((item) => ['roadmap', 'backlog', 'work-graphs'].includes(item.route)),

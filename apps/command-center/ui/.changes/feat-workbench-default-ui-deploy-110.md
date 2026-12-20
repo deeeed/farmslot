@@ -1,0 +1,3 @@
+- Runs is back in the sidebar with its active run count, one click from Sessions. Each remembers the view you left there.
+- Run list: **All sessions**, **+ New Run** and the filters no longer run into the window's right edge.
+- The Command Center served by the gateway stays available while a new version is being built.

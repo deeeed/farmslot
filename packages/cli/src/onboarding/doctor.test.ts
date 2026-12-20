@@ -136,10 +136,7 @@ test('doctor reports missing, stale and current compiled gateway, node and UI', 
     String(checks.get('compiled gateway')!.hint),
     /build-dist-atomic\.mjs .*@farmslot\/gateway @farmslot\/node/,
   );
-  assert.match(
-    String(checks.get('Command Center UI')!.hint),
-    /workspace @farmslot\/command-center-ui build/,
-  );
+  assert.match(String(checks.get('Command Center UI')!.hint), /build-ui-atomic\.mjs /);
   assert.match(String(checks.get('gateway service')!.detail), /not installed/);
 
   checkout.build('gateway');
