@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, it, type TestContext } from 'node:test';
 
@@ -143,6 +143,31 @@ describe('observable work proof', () => {
     const gone = evidence(t);
     rmSync(gone.manifest);
     assert.deepEqual(checks(gone.verify()), ['unresolved', 'unknown', 'unverified', false]);
+  });
+
+  it('names unusable evidence without its local path', (t) => {
+    const { blob, manifest, passed, verify } = evidence(t);
+    const name = `blob ${path.basename(blob)}`;
+    const reason = () => verify(passed).reasons[0];
+    writeFileSync(blob, 'a much longer file than the manifest declares');
+    assert.equal(reason(), `${name} is larger than 20 bytes`);
+    chmodSync(blob, 0);
+    if (process.getuid?.() !== 0) assert.equal(reason(), `Cannot read ${name}: EACCES`);
+    rmSync(blob);
+    assert.equal(reason(), `${name} is missing`);
+    symlinkSync(manifest, blob);
+    assert.equal(reason(), `${name} is reached through a symbolic link or a non-directory`);
+    rmSync(manifest);
+    mkdirSync(manifest);
+    assert.equal(reason(), 'bundle.json is not a regular file');
+    const text = '/home/someone/proof.png';
+    const digest = `sha256:${createHash('sha256').update(text).digest('hex')}`;
+    const store = temporaryDirectory(t);
+    const folder = path.join(store, 'bundles', digest.slice(7));
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(path.join(folder, 'bundle.json'), text);
+    const { reasons } = farmslotEvidenceResolver({ store })(digest, target);
+    assert.equal(reasons[0], 'bundle.json is not JSON');
   });
 
   it('reports an unknown format and an absent proof as unverified', () => {

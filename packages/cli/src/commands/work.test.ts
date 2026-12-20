@@ -1,106 +1,9 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
-import {
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { describe, it, type TestContext } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { describe, it } from 'node:test';
 
-import { Command } from 'commander';
-
-import type { WorkSnapshot } from '@farmslot/agent-runtime/observable-work';
-
-import { OutputContext } from '../output.js';
-
-import { registerWorkCommand } from './work.js';
-
-const BIN = fileURLToPath(new URL('../../bin/farmslot.mjs', import.meta.url));
-
-interface Envelope {
-  status: string;
-  exitCode: number;
-  data: { snapshot: WorkSnapshot; next: string; units: WorkSnapshot[]; verifiedPass: boolean };
-  error: { message: string; userAction: string; details?: { currentSeq?: number } };
-}
-
-function setup(t: TestContext) {
-  const home = realpathSync(mkdtempSync(path.join(tmpdir(), 'farmslot-work-')));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
-  const checkout = path.join(home, 'checkout');
-  mkdirSync(checkout);
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    HOME: home,
-    FARMSLOT_HOME: path.join(home, 'farm'),
-    XDG_STATE_HOME: path.join(home, 'state'),
-  };
-  delete env.OBSERVABLE_WORK_ROOT;
-  const git = (...args: string[]) =>
-    execFileSync('git', args, { cwd: checkout, env: { PATH: process.env.PATH, HOME: home } });
-  git('init', '-q');
-  /** The real CLI as an agent's shell runs it: no terminal, JSON on stdout. */
-  const work = (args: string[], { cwd = checkout, input }: { cwd?: string; input?: string } = {}) =>
-    new Promise<Envelope & { code: number | null }>((resolve, reject) => {
-      const child = spawn(process.execPath, [BIN, 'work', ...args], {
-        cwd,
-        env,
-        stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-      });
-      let stdout = '';
-      let stderr = '';
-      child.stdout!.on('data', (chunk) => (stdout += String(chunk)));
-      child.stderr!.on('data', (chunk) => (stderr += String(chunk)));
-      child.on('error', reject);
-      child.on('close', (code) => {
-        try {
-          resolve({ code, ...(JSON.parse(stdout) as Envelope) });
-        } catch {
-          reject(new Error(`exit ${code}, not one JSON document: ${stdout}\n${stderr}`));
-        }
-      });
-      child.stdin?.end(input);
-    });
-  return { home, checkout, git, work };
-}
-
-/** The same command tree in this process, for the cases that need no real stdin or exit. */
-function inProcess(t: TestContext) {
-  const home = realpathSync(mkdtempSync(path.join(tmpdir(), 'farmslot-work-')));
-  const { OBSERVABLE_WORK_ROOT: inherited } = process.env;
-  process.env.OBSERVABLE_WORK_ROOT = path.join(home, 'root');
-  t.after(() => {
-    if (inherited === undefined) delete process.env.OBSERVABLE_WORK_ROOT;
-    else process.env.OBSERVABLE_WORK_ROOT = inherited;
-    rmSync(home, { recursive: true, force: true });
-  });
-  const work = async (args: string[]): Promise<Envelope & { code: number | undefined }> => {
-    const program = new Command('farmslot').option('--json').exitOverride();
-    registerWorkCommand(program);
-    // The test runner reports over stdout, so the document is taken before it is written there.
-    let printed: unknown;
-    const write = t.mock.method(OutputContext.prototype, 'writeJson', (data: unknown) => {
-      printed = data;
-    });
-    const before = process.exitCode;
-    process.exitCode = 0;
-    try {
-      await program.parseAsync(['node', 'farmslot', 'work', ...args, '--json']);
-      return { code: Number(process.exitCode), ...(printed as Envelope) };
-    } finally {
-      write.mock.restore();
-      process.exitCode = before;
-    }
-  };
-  return { home, work };
-}
+import { inProcess, setup } from './work.test-support.js';
 
 describe('farmslot work', () => {
   it('each printed command moves the unit on, in its own worktree only', async (t) => {
@@ -180,8 +83,8 @@ describe('farmslot work', () => {
       work(['put', '--unknown']),
     ]);
     assert.deepEqual([empty.code, empty.exitCode, unknown.code, unknown.exitCode], [2, 2, 2, 2]);
-    assert.match(empty.error.userAction, /work init --title/);
-    assert.match(unknown.error.userAction, /work put <id>/);
+    assert.match(empty.error.userAction, /work init --title "<title>"/);
+    assert.equal(unknown.error.userAction, 'farmslot work put --help');
   });
 
   it('every mistake exits 2 with a command that works', async (t) => {
@@ -189,14 +92,20 @@ describe('farmslot work', () => {
     const created = await work(['init', '--title', 'Teach']);
     const { id } = created.data.snapshot;
     const cases: [string[], RegExp][] = [
-      [['step', id, '--done', '1'], new RegExp(`work step ${id} --if-seq 1`)],
+      [['step', id, '--done', '1'], new RegExp(`work step ${id} --if-seq <seq> --done 1$`)],
       [['put', '--if-seq', '1', '--note', 'x'], /work put <id>/],
-      [['put', id, '--if-seq', '1', '--state', 'paused'], new RegExp(`put ${id} --if-seq 1`)],
+      [
+        ['put', id, '--if-seq', '1', '--state', 'paused'],
+        new RegExp(`put ${id} --if-seq 1 --state <state>$`),
+      ],
       [['resolve', id, '--if-seq', '1', 'accept'], /work read [0-9a-f]{32}$/],
-      [['step', id, '--if-seq', '1', '--done', '1'], /--total 3/],
-      [['read', '--root', 'relative'], /work read/],
-      [['read', '--root', path.join(home, 'absent')], /work read/],
-      [['check'], /work check/],
+      [
+        ['step', id, '--if-seq', '1', '--done', '1'],
+        new RegExp(`step ${id} --if-seq 1 --done 1 --total <n>$`),
+      ],
+      [['read', '--root', 'relative'], /work read --root <absolute-dir>$/],
+      [['read', '--root', path.join(home, 'absent')], /work read --root <absolute-dir>$/],
+      [['check'], /work check <id> \(or name a file: farmslot work check \.\/work\.json\)$/],
       [['reconcile', '--task-dir', path.join(home, 'absent')], /--task-dir/],
     ];
     for (const [args, action] of cases) {

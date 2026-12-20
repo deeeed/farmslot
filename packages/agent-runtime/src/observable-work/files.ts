@@ -14,7 +14,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 
-import { errnoOf, invalid, ioFailure } from './errors.js';
+import { errnoOf, invalid, ioFailure, ObservableWorkError } from './errors.js';
 
 // The durable file operations of Observable Work Spec v1 §3.2, shared by units and projections.
 
@@ -116,22 +116,32 @@ function openPinned(directory: string, name: string): number {
 
 /**
  * Read a regular file of at most `limit` bytes without following a link at its name or at its
- * directory's, and without waiting on a pipe. Returns null when it does not exist.
+ * directory's, and without waiting on a pipe. Returns null when it does not exist. Errors call the
+ * file `label`, so a caller whose messages travel can keep the local path out of them.
  */
-export function readRegularFile(directory: string, name: string, limit: number): Buffer | null {
-  const file = path.join(directory, name);
+export function readRegularFile(
+  directory: string,
+  name: string,
+  limit: number,
+  label = path.join(directory, name),
+): Buffer | null {
   let fd: number | undefined;
   try {
     fd = openPinned(directory, name);
-    if (!fstatSync(fd).isFile()) throw invalid(`${file} is not a regular file`);
-    return readUpTo(fd, file, limit);
+    if (!fstatSync(fd).isFile()) throw invalid(`${label} is not a regular file`);
+    return readUpTo(fd, label, limit);
   } catch (error) {
     const code = errnoOf(error);
     if (code === 'ENOENT') return null;
     // Linux reports a link where a directory was required as ENOTDIR.
     if (code === 'ELOOP' || code === 'ENOTDIR')
-      throw invalid(`${file} is reached through a symbolic link or a non-directory`);
-    throw ioFailure(`Cannot read ${file}`, error);
+      throw invalid(`${label} is reached through a symbolic link or a non-directory`);
+    if (code === undefined || error instanceof ObservableWorkError)
+      throw ioFailure(`Cannot read ${label}`, error);
+    // The code alone: Node's message repeats the absolute path.
+    throw new ObservableWorkError('io', `Cannot read ${label}: ${code}`, {}, false, {
+      cause: error,
+    });
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
@@ -143,9 +153,9 @@ export function readNamedFile(file: string, limit: number): Buffer {
   try {
     directory = realpathSync(path.dirname(path.resolve(file)));
   } catch (error) {
-    throw invalid(`${file} cannot be read: ${String(error)}`);
+    throw invalid(`${file} cannot be read: ${errnoOf(error) ?? String(error)}`);
   }
-  const bytes = readRegularFile(directory, path.basename(file), limit);
+  const bytes = readRegularFile(directory, path.basename(file), limit, file);
   if (!bytes) throw invalid(`${file} does not exist`);
   return bytes;
 }

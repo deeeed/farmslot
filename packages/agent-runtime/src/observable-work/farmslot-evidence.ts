@@ -50,9 +50,10 @@ interface Loaded {
   bundle?: EvidenceReviewBundle;
 }
 
-function readStored(directory: string, name: string, limit: number): Buffer | string {
+/** The bytes, or why there are none. `label` names the file: reasons never show a local path. */
+function readStored(directory: string, name: string, limit: number, label = name): Buffer | string {
   try {
-    return readRegularFile(directory, name, limit) ?? `${name} is missing`;
+    return readRegularFile(directory, name, limit, label) ?? `${label} is missing`;
   } catch (error) {
     // Unreadable or oversized evidence is an unverified result, not a failed command.
     if (error instanceof ObservableWorkError) return error.message;
@@ -77,6 +78,9 @@ function loadManifest(store: string, hex: string): Loaded {
       return { byteIntegrity: 'unresolved', reason: 'bundle.json is not canonical' };
     return { byteIntegrity: 'verified', bundle };
   } catch (error) {
+    // A JSON error quotes the bytes it stopped at, which can hold anything.
+    if (error instanceof SyntaxError)
+      return { byteIntegrity: 'unresolved', reason: 'bundle.json is not JSON' };
     const reason = error instanceof Error ? error.message : String(error);
     return { byteIntegrity: 'unresolved', reason: `bundle.json is not valid: ${reason}` };
   }
@@ -90,7 +94,7 @@ function checkBlobs(store: string, bundle: EvidenceReviewBundle): Loaded {
     return { byteIntegrity: 'unresolved', reason: 'the evidence exceeds its budget', bundle };
   const directory = path.join(store, 'blobs', 'sha256');
   for (const ref of refs) {
-    const bytes = readStored(directory, ref.sha256, ref.bytes);
+    const bytes = readStored(directory, ref.sha256, ref.bytes, `blob ${ref.sha256}`);
     if (typeof bytes === 'string') return { byteIntegrity: 'unresolved', reason: bytes, bundle };
     if (bytes.byteLength !== ref.bytes || sha256(bytes) !== ref.sha256)
       return {

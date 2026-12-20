@@ -8,7 +8,6 @@ import {
   isWorkResolution,
   isWorkState,
   MAX_SNAPSHOT_BYTES,
-  ObservableWorkError,
   parseStrictJsonObject,
   parseWorkSnapshot,
   putWorkUnit,
@@ -20,6 +19,7 @@ import {
   resolveWorkUnit,
   sumWorkCost,
   verifyWorkProof,
+  WORK_ID,
   WORK_RESOLUTIONS,
   WORK_STATES,
   type WorkSnapshot,
@@ -29,12 +29,14 @@ import {
 import {
   fieldsFromFlags,
   readStdinFields,
+  usage,
   wholeNumber,
   type WorkFieldOptions,
 } from './work-input.js';
 import {
   describeUnit,
   nextCommand,
+  replyCommand,
   runWorkCommand,
   teachUsageErrors,
   type WorkCallContext,
@@ -50,14 +52,18 @@ interface SeqOptions extends RootOptions {
   ifSeq?: string;
 }
 
-const usage = (message: string) => new ObservableWorkError('invalid', message);
 const collect = (value: string, previous: string[] | undefined) => [...(previous ?? []), value];
 
 function store(options: RootOptions, context: WorkCallContext): WorkStoreOptions {
   context.root = options.root;
-  context.rootPath = resolveWorkRoot({ root: options.root }).path;
+  context.badRoot = true;
+  const { path: root, source } = resolveWorkRoot({ root: options.root });
+  context.rootPath = root;
+  context.badRoot = false;
+  context.absentRoot =
+    source !== 'git' && !statSync(root, { throwIfNoEntry: false })?.isDirectory();
   return {
-    root: context.rootPath,
+    root,
     ...(options.lockTimeout === undefined
       ? {}
       : { lockTimeoutMs: wholeNumber(options.lockTimeout, '--lock-timeout') }),
@@ -72,7 +78,11 @@ function expectedSeq(options: SeqOptions, target: WorkStoreOptions, id: string):
 
 function written(snapshot: WorkSnapshot, context: WorkCallContext) {
   const next = nextCommand(snapshot, context);
-  return { data: { snapshot, next }, text: `${describeUnit(snapshot)}\nNext: ${next}\n` };
+  const reply = replyCommand(snapshot, context);
+  return {
+    data: { snapshot, next, ...(reply ? { replyCommand: reply } : {}) },
+    text: `${describeUnit(snapshot)}\nNext: ${next}\n${reply ? `For whoever answers: ${reply}\n` : ''}`,
+  };
 }
 
 function rootFlags(command: Command): Command {
@@ -119,7 +129,10 @@ function registerRead(work: Command): void {
       await runWorkCommand(cmd, context, () => {
         const { root } = store(options, context);
         if (id !== undefined) return written(readWorkUnit(root, id).snapshot, context);
-        if (resolveWorkRoot({ root: options.root }).source !== 'git') statRoot(root);
+        if (context.absentRoot) {
+          context.badRoot = true;
+          throw usage(`the root ${root} is not a directory; init creates it`);
+        }
         const entries = readWorkCollection(root);
         const units = entries.flatMap((entry) => ('snapshot' in entry ? [entry.snapshot] : []));
         const unreadable = entries.flatMap((entry) =>
@@ -137,11 +150,6 @@ function registerRead(work: Command): void {
     });
 }
 
-function statRoot(root: string): void {
-  if (!statSync(root, { throwIfNoEntry: false })?.isDirectory())
-    throw usage(`the root ${root} is not a directory; init creates it`);
-}
-
 function registerOwnerVerbs(work: Command): void {
   fieldFlags(writeFlags(work.command('init')))
     .description('Start a unit: one attempt at some work, with a fresh id')
@@ -156,7 +164,7 @@ function registerOwnerVerbs(work: Command): void {
         await runWorkCommand(cmd, context, () => {
           const target = store(options, context);
           const { root: _root, lockTimeout: _timeout, producer, parent, ...fields } = options;
-          const input = readStdinFields({ ...fields });
+          const input = readStdinFields({ ...fields }, { '--title': '"<title>"' });
           const snapshot = createWorkUnit(
             {
               producer: 'local.agent-cli',
@@ -200,8 +208,14 @@ async function edit(
     const planned = [fields.done, fields.total, fields.current].some(
       (value) => value !== undefined,
     );
-    if (!stdin && !planned) throw usage('step needs --done, --total or --current');
-    const input = stdin ? readStdinFields(fields) : {};
+    if (!stdin && !planned) {
+      const { plan } = readWorkUnit(target.root, unit).snapshot;
+      throw usage('step needs --done, --total or --current', {
+        '--done': '<n>',
+        ...(plan ? {} : { '--total': '<n>' }),
+      });
+    }
+    const input = stdin ? readStdinFields(fields, { '--note': '"<text>"' }) : {};
     // The plan is completed from the snapshot read under the lock, never from an earlier one.
     const snapshot = putWorkUnit(
       unit,
@@ -273,15 +287,20 @@ interface VerifyOptions extends RootOptions {
   repo?: string;
   head?: string;
   runResult?: string;
+  requirePass?: boolean;
 }
 
 function registerChecks(work: Command): void {
-  teachUsageErrors(work.command('check [file]'))
-    .description('Validate one snapshot file')
-    .action(async (file: string | undefined, _options: unknown, cmd: Command) => {
-      await runWorkCommand(cmd, {}, () => {
-        if (file === undefined) throw usage('a snapshot file is required');
-        const snapshot = parseWorkSnapshot(readNamedFile(file, MAX_SNAPSHOT_BYTES));
+  rootFlags(work.command('check [id-or-file]'))
+    .description('Validate one snapshot: a unit id under the root, or the path of a file')
+    .action(async (target: string | undefined, options: RootOptions, cmd: Command) => {
+      const context: WorkCallContext = { root: options.root };
+      await runWorkCommand(cmd, context, () => {
+        if (target === undefined) throw usage('a unit id or a snapshot file is required');
+        // Any other text is a path, so ./<id> still names a file that looks like an id.
+        const snapshot = WORK_ID.test(target)
+          ? readWorkUnit(store(options, context).root, target).snapshot
+          : parseWorkSnapshot(readNamedFile(target, MAX_SNAPSHOT_BYTES));
         const profiles = ['L0', 'L1', 'D', 'P'];
         return {
           data: { valid: true, snapshot, supportedProfiles: profiles },
@@ -295,13 +314,17 @@ function registerChecks(work: Command): void {
     .option('--repo <owner/name>', 'The repository you expect, chosen by you')
     .option('--head <sha>', 'The full commit you expect, for example the current PR head')
     .option('--run-result <file>', 'JSON run result you trust, from the recipe run itself')
+    .option('--require-pass', 'Exit 1 unless all three checks hold (verifiedPass is true)')
     .action(async (id: string | undefined, options: VerifyOptions, cmd: Command) => {
       const context: WorkCallContext = { id };
       await runWorkCommand(cmd, context, async () => {
         const { root } = store(options, context);
         const { snapshot } = readWorkUnit(root, requireId(id));
         if ((options.repo === undefined) !== (options.head === undefined))
-          throw usage('--repo and --head name one target; give both');
+          throw usage(
+            '--repo and --head name one target; give both',
+            options.repo === undefined ? { '--repo': '<owner/name>' } : { '--head': '<sha>' },
+          );
         const report = verifyWorkProof(
           snapshot.proof,
           await evidenceRegistry(options),
@@ -317,6 +340,7 @@ function registerChecks(work: Command): void {
             ...report.reasons.map((reason) => `  ${reason}`),
             '',
           ].join('\n'),
+          exitCode: options.requirePass && !report.verifiedPass ? 1 : 0,
         };
       });
     });
