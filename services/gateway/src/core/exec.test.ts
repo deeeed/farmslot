@@ -216,3 +216,25 @@ test('execLocal runs local Android resource health commands when launchd PATH om
     fakeAdb,
   );
 });
+
+test('execLocal finds the Android emulator when launchd PATH omits the SDK', async (t) => {
+  const home = mkdtempSync(path.join(tmpdir(), 'farmslot-exec-emulator-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const sdk = path.join(home, 'Library', 'Android', 'sdk');
+  const emulatorDir = path.join(sdk, 'emulator');
+
+  const before = buildLocalCommandPath('/usr/bin:/bin', { ANDROID_HOME: sdk }, home);
+  assert.ok(!before.split(path.delimiter).includes(emulatorDir), 'missing dirs are omitted');
+
+  mkdirSync(emulatorDir, { recursive: true });
+  const fakeEmulator = path.join(emulatorDir, 'emulator');
+  writeFileSync(fakeEmulator, '#!/bin/sh\n[ "$1" = "-list-avds" ] && echo Fixture_AVD\n');
+  chmodSync(fakeEmulator, 0o755);
+
+  const PATH = buildLocalCommandPath('/usr/bin:/bin', { ANDROID_HOME: sdk }, home);
+  assert.equal(PATH.split(path.delimiter).filter((dir) => dir === emulatorDir).length, 1);
+
+  const result = await execLocal('emulator -list-avds', { env: { PATH } });
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.equal(result.stdout.trim(), 'Fixture_AVD');
+});
