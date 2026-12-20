@@ -407,7 +407,8 @@ export function withBlindTrialBoundary(
     `unset ${trial.browserCdpPort ? 'CDP_PORT RECIPE_CDP_PORT ' : ''}FARMSLOT_BLIND_CDP_PORT FARMSLOT_BLIND_TRIAL FARMSLOT_BLIND_SEATBELT`,
     ...Object.entries(blindStaticEnvironment(trial)).map(
       ([name, value]) =>
-        `export ${name}=${/^[A-Za-z0-9_.]+$/.test(value) ? value : shSingleQuote(value)}`,
+        // Only the 0/1/2 flags stay bare.
+        `export ${name}=${/^[0-9]$/.test(value) ? value : shSingleQuote(value)}`,
     ),
     `export PATH=${shSingleQuote(`${boundary}/bin`)}:"$PATH"`,
     `TMPDIR="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/tmp`)})"`,
