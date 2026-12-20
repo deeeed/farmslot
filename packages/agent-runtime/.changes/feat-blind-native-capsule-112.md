@@ -1,0 +1,2 @@
+- Native hosts start blind eval workers inside their trial capsule: the runner runs under the capsule's `sandbox-exec` profile with an exact-name environment, and does not start if the capsule, its profile or the runner's login is missing.
+- A blind native worker resumes only in its own capsule. It cannot continue as a chat or move to another checkout.

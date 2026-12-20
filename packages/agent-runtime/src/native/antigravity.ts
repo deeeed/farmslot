@@ -13,7 +13,7 @@ import {
 } from './account-common.js';
 import { antigravityUsageWindows } from './account-quota.js';
 import type { NativeAccountProbeOptions, NativeAccountState } from './account-types.js';
-import { acpRunsToolsUnasked, createAcpAdapter } from './acp.js';
+import { createAcpAdapter } from './acp.js';
 import {
   acpConfigChoices,
   type AcpObject,
@@ -24,6 +24,7 @@ import {
   setAcpConfigOption,
 } from './acp-rpc.js';
 import { ACP_AUTH_REQUIRED_CODE } from './auth-error.js';
+import { runsToolsUnasked, sandboxReplacesApprovals } from './review-sandbox.js';
 
 export function antigravityBinary(environment: NodeJS.ProcessEnv = process.env): string {
   return environment.FARMSLOT_AGY_EXECUTABLE || 'agy';
@@ -114,6 +115,8 @@ export const antigravityNativeAdapter = createAcpAdapter({
   modes: ['default', 'plan'],
   startsOwnTurns: true,
   promptSteer: true,
+  // The operator's Google login is in the macOS keychain, which a blind capsule denies.
+  sandboxedAuthMethod: 'gemini-api-key',
   args(options) {
     if (options.effort && options.effort !== 'auto') {
       throw new Error('Antigravity effort must be selected through the model ID');
@@ -121,16 +124,21 @@ export const antigravityNativeAdapter = createAcpAdapter({
     const addDirs = options.filesystemPolicy
       ? options.filesystemPolicy.writableRoots.flatMap((root) => ['--add-dir', root])
       : [];
-    const autonomousWorker = options.approvalMode === undefined && acpRunsToolsUnasked(options);
+    const autonomousWorker = options.approvalMode === undefined && runsToolsUnasked(options);
     const useSandbox =
       Boolean(options.filesystemPolicy) ||
-      (autonomousWorker && (Boolean(options.processSandbox) || options.safetyTier === 'full-auto'));
+      (autonomousWorker &&
+        (sandboxReplacesApprovals(options.processSandbox) || options.safetyTier === 'full-auto'));
     return [
       'acp',
       // Isolate approval-gated ACP sessions from personal CLI settings.json (for example
       // toolPermission: "always-proceed") so Farmslot's ask/bypass approval gate stays
       // authoritative while sharing account auth and conversation history under app_data_dir.
       ...(!autonomousWorker ? ['--cli_dir_name', 'farmslot-acp'] : []),
+      // A blind capsule denies ~/.gemini, which holds the operator's conversations.
+      ...(options.processSandbox?.runnerHome
+        ? ['--gemini_dir', join(options.processSandbox.runnerHome, 'gemini')]
+        : []),
       ...addDirs,
       ...(useSandbox ? ['--sandbox'] : []),
       ...(autonomousWorker ? ['--dangerously-skip-permissions'] : []),

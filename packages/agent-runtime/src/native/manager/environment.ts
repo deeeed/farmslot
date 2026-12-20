@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import type { NativeProfileInfo } from '@farmslot/protocol';
 
 import { nativeProfileEnvironment } from '../account-profiles.js';
+import { blindRunnerHomes } from '../blind-boundary.js';
 import { resolveRunnerLaunchCommand, versionProbeOptions } from '../node-entrypoint.js';
 import {
   nativeWorkerEnvironment,
@@ -114,8 +115,12 @@ export function executionContext(
       ? { continuedFrom: continuation.continuedFrom, continuedHome: continuation.continuedHome }
       : {}),
     home: profile ? (environment.HOME ?? homedir()) : homedir(),
-    codexHome: environment.CODEX_HOME ?? '',
-    claudeConfigDir: environment.CLAUDE_CONFIG_DIR ?? '',
+    ...(workerLaunch?.blind
+      ? blindRunnerHomes(workerLaunch.blind, workerLaunch.environment.set)
+      : {
+          codexHome: environment.CODEX_HOME ?? '',
+          claudeConfigDir: environment.CLAUDE_CONFIG_DIR ?? '',
+        }),
     ...(runner === 'cursor'
       ? {
           cursorConfigDir: environment.CURSOR_CONFIG_DIR ?? '',
@@ -125,6 +130,7 @@ export function executionContext(
       : {}),
     ...(runner === 'grok' ? { grokHome: environment.GROK_HOME ?? '' } : {}),
     ...(workerLaunch ? { workerLaunchDigest: nativeWorkerLaunchDigest(workerLaunch) } : {}),
+    ...(workerLaunch?.blind ? { blindCapsule: workerLaunch.blind.capsule } : {}),
     ...(!workerLaunch && sessionEnv && Object.keys(sessionEnv).length > 0
       ? { sessionEnvDigest: nativeSessionEnvDigest(sessionEnv) }
       : {}),

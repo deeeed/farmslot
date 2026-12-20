@@ -150,6 +150,20 @@ export function parseRequestedSessionEnv(
   return parsedEnv.env;
 }
 
+/** Settings that would give a blind trial worker a login or a sandbox from outside its capsule. */
+function assertBlindLaunchSupported(
+  params: NativeSessionCreateParams,
+  transport: NativeRunnerTransport,
+  { blind, safetyTier }: NativeWorkerLaunch,
+): void {
+  if (params.profileId)
+    throw new Error('Blind trial workers cannot use a named native account profile');
+  if (blind?.seatbelt && transport.ownSandboxTiers?.includes(safetyTier))
+    throw new Error(
+      `${params.runner} applies its own sandbox in the ${safetyTier} tier, which cannot nest in the blind trial sandbox`,
+    );
+}
+
 export async function validateTransportAndWorkspace(
   params: NativeSessionCreateParams,
   workerLaunch?: NativeWorkerLaunch,
@@ -165,6 +179,7 @@ export async function validateTransportAndWorkspace(
     throw new Error('Native worker execution is not supported for this runner');
   if (workerLaunch?.filesystemPolicy && !transport.supportsReadOnlyWorkspace)
     throw new Error('Native runner cannot enforce a read-only source workspace');
+  if (workerLaunch?.blind) assertBlindLaunchSupported(params, transport, workerLaunch);
   if (!isAbsolute(params.cwd) || !(await stat(params.cwd)).isDirectory())
     throw new Error('Native cwd must be an existing absolute directory');
   return transport;

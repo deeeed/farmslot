@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
+import type { SafetyTier } from '@farmslot/protocol';
 import { DEFAULT_CODEX_EFFORT, DEFAULT_PI_THINKING } from '@farmslot/protocol/contracts/runs';
 
 import { claudeProfileEnvironment, observeClaudeAccount } from './account-claude.js';
@@ -92,6 +93,8 @@ export interface NativeRunnerDefinition {
     launch?: NativeWorkspaceTrustOptions,
   ) => void;
   supportsReadOnlyWorkspace?: boolean;
+  /** Tiers whose launch applies the runner's own sandbox, which macOS cannot nest in a capsule. */
+  ownSandboxTiers?: readonly SafetyTier[];
   /** Repository startup configuration cannot execute inside a read-only review. Git blobs stay readable. */
   reviewConfigurationRoots?: (cwd: string) => string[];
   /** Exclude repository configuration before the sandbox can deny its startup read. */
@@ -131,6 +134,7 @@ export const nativeRunnerDefinitions: Record<string, NativeRunnerDefinition> = {
     trustWorkspace: workspaceTrustByRunner.codex,
     adapter: codexNativeAdapter,
     binary: 'codex',
+    ownSandboxTiers: ['sandboxed', 'full-auto'],
     supportsWorkers: true,
     supportsReadOnlyWorkspace: true,
     reviewRuntimeRoots: workspaceTrust.reviewRuntimeRootsByRunner.codex,
@@ -170,6 +174,7 @@ export const nativeRunnerDefinitions: Record<string, NativeRunnerDefinition> = {
     reviewRuntimeRoots: workspaceTrust.reviewRuntimeRootsByRunner.cursor,
     adapter: cursorNativeAdapter,
     binary: 'cursor-agent',
+    ownSandboxTiers: ['sandboxed', 'full-auto'],
     supportsWorkers: true,
     account: {
       standardDirectory: (env) => env.HOME || homedir(),
@@ -247,6 +252,7 @@ export const nativeRunnerDefinitions: Record<string, NativeRunnerDefinition> = {
     get binary() {
       return antigravityBinary();
     },
+    ownSandboxTiers: ['sandboxed', 'full-auto'],
     supportsWorkers: true,
     account: {
       standardDirectory: (env) => env.HOME || homedir(),

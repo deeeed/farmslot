@@ -149,6 +149,8 @@ export function buildInitialSessionInfo(options: {
         // A source policy pins exact paths in the launch digest. Relocation must
         // not silently rewrite its grants while resuming the saved conversation.
         !workerLaunch?.filesystemPolicy &&
+        // A capsule covers one slot checkout.
+        !workerLaunch?.blind &&
         !transport.adapter.workspaceResumeUnavailableReason?.(resolved.version),
     },
   };

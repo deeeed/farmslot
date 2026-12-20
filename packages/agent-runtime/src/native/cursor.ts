@@ -1,6 +1,7 @@
-import { acpRunsToolsUnasked, createAcpAdapter } from './acp.js';
+import { createAcpAdapter } from './acp.js';
 import { cursorRequest } from './acp-requests.js';
 import { configureCursorModel } from './cursor-model.js';
+import { runsToolsUnasked } from './review-sandbox.js';
 
 export const cursorNativeAdapter = createAcpAdapter({
   authMethod: 'cursor_login',
@@ -18,7 +19,7 @@ export const cursorNativeAdapter = createAcpAdapter({
             ...options.filesystemPolicy.writableRoots.flatMap((root) => ['--add-dir', root]),
           ]
         : []),
-      ...(acpRunsToolsUnasked(options) ? ['--force'] : []),
+      ...(runsToolsUnasked(options) ? ['--force'] : []),
       'acp',
     ];
   },
