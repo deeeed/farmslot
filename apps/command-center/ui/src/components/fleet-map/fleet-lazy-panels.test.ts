@@ -84,6 +84,8 @@ test('closed fleet modals stay idle and do not trigger lazy loads on default fle
     'resource-overview',
     'machine-pause-dialog',
     'resource-cleanup-preview',
+    'machine-setup-modal',
+    'slot-card',
   ] as const) {
     assert.equal(fleetLazyPanels.getState(key).status, 'idle', `${key} remains idle on boot`);
   }

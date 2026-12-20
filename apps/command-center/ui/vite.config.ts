@@ -54,6 +54,40 @@ const base = process.env.FARMSLOT_CC_BASE || process.env.VITE_BASE || '/';
 const hmr = process.env.FARMSLOT_DEV_UI_HMR !== '0';
 const devBind = commandCenterDevBind(process.env);
 
+/**
+ * `packages/protocol/src/client-cache` modules to leave out of the `protocol-cache` chunk: the
+ * barrel, and code only chat, sessions, plans, diffs or stored artifacts use. Pinning one would load
+ * it, and everything it imports, on every page. Unpinned, Rollup keeps it with the views that use it.
+ */
+const LAZY_CLIENT_CACHE_MODULES = [
+  'artifact-response.ts',
+  'conformance.ts',
+  'diff-apply.ts',
+  'execution-plan.ts',
+  'index.ts',
+  'live-plan-field.ts',
+  'live-plan-panel.ts',
+  'native-context-meter.ts',
+  'native-profile-read-issue.ts',
+  'native-session-bookmarks.ts',
+  'native-session-chapters.ts',
+  'native-session-outline-client.ts',
+  'native-session-outline-fields.ts',
+  'native-session-skills.ts',
+  'native-session-terms.ts',
+  'prefetch-state.ts',
+  'prefetch.ts',
+  'session-control-plane-view.ts',
+  'session-search-view.ts',
+  'session-work-link-list.ts',
+  'terminal-text.ts',
+  'text-diff.ts',
+  'text-links.ts',
+  'work-graph-dismiss.ts',
+  'work-graph-goal-form.ts',
+  'work-graph-node-views.ts',
+];
+
 export default defineConfig({
   base,
   plugins: [
@@ -158,28 +192,7 @@ export default defineConfig({
           if (id.includes('/packages/protocol/src/client-cache/execution-plan-view.ts')) {
             return 'execution-plan-view';
           }
-          // Never pin the barrel `index.ts` or non-cold-start client-cache modules (plan summary,
-          // diffs, context meter, profile issues, stored artifact response readers, background
-          // prefetch, conformance) to `protocol-cache`; otherwise Rollup pulls their dependencies
-          // (such as `diff`) into the cold-start graph.
-          if (
-            id.includes('/packages/protocol/src/client-cache/index.ts') ||
-            id.includes('/packages/protocol/src/client-cache/execution-plan.ts') ||
-            id.includes('/packages/protocol/src/client-cache/text-diff.ts') ||
-            id.includes('/packages/protocol/src/client-cache/native-context-meter.ts') ||
-            id.includes('/packages/protocol/src/client-cache/native-profile-read-issue.ts') ||
-            id.includes('/packages/protocol/src/client-cache/artifact-response.ts') ||
-            id.includes('/packages/protocol/src/client-cache/prefetch.ts') ||
-            id.includes('/packages/protocol/src/client-cache/prefetch-state.ts') ||
-            id.includes('/packages/protocol/src/client-cache/diff-apply.ts') ||
-            id.includes('/packages/protocol/src/client-cache/live-plan-field.ts') ||
-            id.includes('/packages/protocol/src/client-cache/live-plan-panel.ts') ||
-            id.includes('/packages/protocol/src/client-cache/native-session-skills.ts') ||
-            id.includes('/packages/protocol/src/client-cache/work-graph-dismiss.ts') ||
-            id.includes('/packages/protocol/src/client-cache/work-graph-goal-form.ts') ||
-            id.includes('/packages/protocol/src/client-cache/work-graph-node-views.ts') ||
-            id.includes('/packages/protocol/src/client-cache/conformance.ts')
-          ) {
+          if (LAZY_CLIENT_CACHE_MODULES.some((file) => id.endsWith(`/client-cache/${file}`))) {
             return undefined;
           }
           if (

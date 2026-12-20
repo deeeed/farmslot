@@ -5,14 +5,13 @@ import { type Command, Option } from 'commander';
 import {
   getRecipeActionManifestActionNames,
   Methods,
-  type RecipeActionManifestDocument,
   type RecipeProjectHookCommandResult,
   type RecipeProjectHookName,
   type RecipeProjectHookRunResult,
   type RecipeValidationFinding,
   type RecipeValidationResult,
 } from '@farmslot/protocol';
-import { formatRecipeLintResult, lintRecipe } from '@farmslot/recipe-cli';
+import { formatRecipeLintResult, lintRecipe, standaloneActionManifest } from '@farmslot/recipe-cli';
 import type {
   ArtifactValidationResult,
   RecipeArtifactsValidateOptions,
@@ -28,7 +27,6 @@ import {
 } from '@farmslot/recipe-runner';
 import {
   parseRecipeParamAssignments,
-  readRecipeCliJsonFile,
   resolveRecipeCliPath,
   validateRecipeCliInput,
 } from '@farmslot/recipe-runner/cli/support';
@@ -446,10 +444,9 @@ export function registerRecipeCommand(program: Command): void {
 
     try {
       if (!opts.artifactsDir) throw new Error('Missing --artifacts-dir.');
-      if (!opts.actionManifest) throw new Error('Missing --action-manifest.');
-      const actionManifest = await readRecipeCliJsonFile(opts.actionManifest);
+      const actionManifest = await standaloneActionManifest(opts.actionManifest);
       const runner = createRecipeRunner({
-        actionManifest: actionManifest as RecipeActionManifestDocument,
+        actionManifest,
         adapters: createStandardCoreAdapters({
           actions: getRecipeActionManifestActionNames(actionManifest),
         }),

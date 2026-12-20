@@ -1,0 +1,2 @@
+- Sandboxed blind trials can no longer read `/tmp` or `/var/tmp`, where a file left by an earlier run could expose the reference answer. Each trial still reads and writes its own temp directory.
+- Blind trial workers can no longer add or change Git remotes. `git remote add`, `git remote set-url` and `git config remote.*` are refused and recorded as a GitHub access attempt.

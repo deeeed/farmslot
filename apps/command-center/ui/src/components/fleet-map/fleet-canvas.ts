@@ -1,5 +1,6 @@
 import { html, LitElement } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
+import { repeat } from 'lit/directives/repeat.js';
 
 import {
   Events,
@@ -62,6 +63,7 @@ import {
 import { colors } from '../../styles/theme-tokens.js';
 import { progressReadNotice } from '../../utils/progress-read-status.js';
 import { navigateHash } from '../../utils/url-state.js';
+import { renderLazyView } from '../shared/lazy-view-renderer.js';
 import { readStored } from '../shared/read-current.js';
 import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-query-controller.js';
 import type { SlotPendingWork } from '../work-graph/work-graph-execution-overlay.js';
@@ -302,7 +304,12 @@ export class FleetCanvas extends LitElement {
         this.fetchResourceData();
       }
     }
-    if (this.viewMode !== next.viewMode) this.viewMode = next.viewMode;
+    if (this.viewMode !== next.viewMode) {
+      this.viewMode = next.viewMode;
+      // A link to the cards fetches them while the fleet itself loads.
+      if (next.viewMode === 'card' && next.groupBy !== 'resource')
+        void fleetLazyPanels.load('slot-card');
+    }
     if (this.statusFilter !== next.statusFilter) this.statusFilter = next.statusFilter;
     if (this.search !== next.search) this.search = next.search;
     if (next.fleetRefreshOpen !== this.fleetRefreshOpen) {
@@ -1453,7 +1460,14 @@ export class FleetCanvas extends LitElement {
         No slots${this.slots.length === 0 ? ' — waiting for fleet data' : ' match filters'}
       </div>`;
     }
-    return groups.map(
+    // One wait (or one load error) for the fleet, not one per machine.
+    if (this.viewMode === 'card' && fleetLazyPanels.getState('slot-card').status !== 'loaded') {
+      return renderLazyView(fleetLazyPanels, 'slot-card', () => html``, this);
+    }
+    // Keyed, so a row's open Setup never passes to another machine when the fleet is filtered.
+    return html`${repeat(
+      groups,
+      (g) => g.key,
       (g) => html`
         <machine-group
           .machine=${g.key}
@@ -1504,7 +1518,7 @@ export class FleetCanvas extends LitElement {
           }}
         ></machine-group>
       `,
-    );
+    )}`;
   }
 
   private get slotsById(): Map<string, SlotStatus> {

@@ -1167,3 +1167,21 @@ test('surface matching resolves Sessions aliases to the surface their query sele
     'fam-1',
   );
 });
+
+test('analytics selections round-trip between Command Center and Companion', () => {
+  const route = '#analytics?view=ops&range=30d&project=core&flowType=dev';
+  assert.equal(
+    companionRouteFromViewRoute(route),
+    '/analytics?view=ops&range=30d&project=core&flowType=dev',
+  );
+  const shared = resolveSharedViewLink(
+    {
+      companion: {
+        pathname: '/analytics',
+        params: { view: 'ops', range: '30d', project: 'core', flowType: 'dev' },
+      },
+    },
+    base,
+  );
+  assert.equal(shared.status === 'available' && shared.route, route);
+});
