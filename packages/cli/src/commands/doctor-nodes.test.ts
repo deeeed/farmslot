@@ -371,9 +371,9 @@ test('a process reports its exit code and stderr, and a missing program fails', 
 test('flags that do not belong together are refused before the gateway is called', async (t) => {
   const refusal = async (...args: string[]) => {
     let stdout = '';
-    const write = t.mock.method(process.stdout, 'write', (chunk: string) => {
-      stdout += chunk;
-      return true;
+    const output = new OutputContext(true);
+    t.mock.method(output, 'writeJson', (data: unknown) => {
+      stdout += JSON.stringify(data);
     });
     const exitCode = process.exitCode;
     const program = new Command().option('--json').option('--url <url>').option('--gateway <name>');
@@ -382,12 +382,11 @@ test('flags that do not belong together are refused before the gateway is called
       .option('--fix')
       .option('--live')
       .action(async (_checkout, _options, cmd: Command) => {
-        handled = await handledNodeParity(cmd, new OutputContext(true));
+        handled = await handledNodeParity(cmd, output);
       });
     try {
       await program.parseAsync(['node', 'farmslot', '--json', ...args]);
     } finally {
-      write.mock.restore();
       process.exitCode = exitCode;
     }
     return handled ? (JSON.parse(stdout).error as { code: string; message: string }) : null;
