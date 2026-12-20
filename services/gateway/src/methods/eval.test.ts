@@ -1380,7 +1380,7 @@ test('evalTrialStart keeps a native transport distinct from the tmux default', a
     const explicitTmux = await evalTrialStart({ ...trialBase, transport: 'tmux' }, () => {});
     assert.equal(explicitTmux.deduped, true);
     assert.equal(explicitTmux.run?.id, tmux.run?.id);
-    assert.equal(tmux.run?.transport, undefined);
+    assert.equal(tmux.run?.transport, 'tmux');
     assert.equal(tmux.candidatePackage.axes.transport, undefined);
 
     const native = await runWithSessionOriginator(owner, () =>

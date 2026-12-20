@@ -278,6 +278,7 @@ test('a merged-PR fix-bug trial defaults to the blind capsule at its base withou
   assert(blind);
   assert.equal(blind.executionPolicy, undefined, 'absent policy is the capsule');
   assert.equal(blind.exposed, undefined);
+  assert.equal(requests[before]?.transport, 'tmux', 'omitted transport is a tmux candidate');
   assert.equal(blind.baseSha, baseSha);
   assert.deepEqual(blind.referenceCommits.sort(), [headSha, mergeCommitSha].sort());
 });
@@ -292,6 +293,7 @@ test('an exposed merged-PR trial runs on a normal slot, recorded on run and tria
   const blind = requests[before]?.engineState?.evalExperiment?.blind;
   assert.equal(blind?.executionPolicy, 'normal-slot');
   assert.equal(blind?.exposed, true);
+  assert.equal(requests[before]?.transport, 'tmux', 'the operator default never moves a trial');
   assert.equal(result.experimentManifest.trials.at(-1)?.exposed, true);
   await assert.rejects(
     evalTrialStart({ ...trialParams(experimentManifestPath), isolation: 'capsule' }, () => {}),

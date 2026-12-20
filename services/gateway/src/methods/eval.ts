@@ -1006,7 +1006,9 @@ async function startTrial(
       ...(requestedHarness ? { harnessProfile: requestedHarness.profile.id } : {}),
       model: params.model,
       effort: params.effort,
-      ...(params.transport ? { transport: params.transport } : {}),
+      // The candidate's identity fixes its transport (omitted means tmux), so the operator's
+      // session-transport default never changes what a trial measures.
+      transport: axes.transport ?? 'tmux',
       ...(params.nativeProfile ? { nativeProfile: params.nativeProfile } : {}),
       ...(prepareProfile ? { prepareProfile } : {}),
       ...(domain ? { domain } : {}),

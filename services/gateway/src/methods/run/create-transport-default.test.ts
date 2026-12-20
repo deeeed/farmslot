@@ -1,0 +1,240 @@
+// run.create and queue admission follow `farmslot config session-transport` through the real
+// settings file, ownership policy, planner and store.
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { after, beforeEach, test, type TestContext } from 'node:test';
+
+import type { EvalBlindTrial, Principal, RunCreateParams } from '@farmslot/protocol';
+
+const home = await mkdtemp(path.join(os.tmpdir(), 'run-transport-default-'));
+process.env.FARMSLOT_HOME = home;
+process.env.FARMSLOT_POOL_DIR = path.join(home, 'pool');
+await mkdir(process.env.FARMSLOT_POOL_DIR);
+await writeFile(
+  path.join(process.env.FARMSLOT_POOL_DIR, 'transport-host.json'),
+  JSON.stringify({
+    machine: 'transport-host',
+    project: 'farmslot-farm',
+    platform: 'cli',
+    host: 'localhost',
+    ssh_user: 'dev',
+    slots: [{ id: 'transport-1', enabled: false, repo: home, session: 'transport-1' }],
+  }),
+);
+process.env.NODE_TEST_CONTEXT = '1';
+process.env.FARMSLOT_DISABLE_RUN_ENGINE_START = '1';
+process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = 'owner';
+delete process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+after(() => rm(home, { recursive: true, force: true }));
+
+const { writeSessionTransportSettings } = await import('../session-transport-settings.js');
+const { createRun, deleteRun, getRun, updateRun } = await import('../../runs/store.js');
+const { runWithSessionOriginator } = await import('../../security/work-originator.js');
+const queue = await import('../../backlog/dispatch-queue.js');
+const backlog = await import('../../backlog/store.js');
+const { dispatchQueueAdd } = await import('../dispatch/queue.js');
+const { runCreate } = await import('./create.js');
+
+const PROJECT = 'farmslot-farm';
+const person = (id: string): Principal => ({
+  id,
+  subject: { type: 'person', displayName: id },
+  roles: [{ role: 'admin', scope: { kind: 'global' } }],
+});
+const owner = person('owner');
+const other = person('other');
+
+beforeEach(() => writeSessionTransportSettings({ defaultTransport: 'native' }));
+
+let issue = 40_000 + Math.floor(Math.random() * 20_000);
+const nextTicket = () => `deeeed/farmslot#${++issue}`;
+
+function dropRun(t: TestContext, runId: string): void {
+  t.after(async () => {
+    if (!getRun(runId)) return;
+    updateRun(runId, { status: 'done', completedAt: new Date().toISOString() });
+    await deleteRun(runId);
+  });
+}
+
+async function create(t: TestContext, extra: Partial<RunCreateParams> = {}, as = owner) {
+  const { run } = await runWithSessionOriginator(as, () =>
+    runCreate(
+      {
+        flowType: 'fix-bug',
+        project: PROJECT,
+        mode: 'autonomous',
+        runner: 'claude',
+        ticketOrPr: nextTicket(),
+        ticketData: {
+          source: 'github',
+          title: 'Follow the transport default',
+          description: 'Fixture',
+          acceptanceCriteria: [],
+          affectedArea: '',
+          stepsToReproduce: [],
+          screenshots: [],
+          labels: [],
+        },
+        ...extra,
+      },
+      () => {},
+    ),
+  );
+  dropRun(t, run.id);
+  return run;
+}
+
+async function enqueue(t: TestContext, extra: { transport?: 'tmux' | 'native' } = {}, as = owner) {
+  const { item } = await runWithSessionOriginator(as, () =>
+    dispatchQueueAdd({
+      flowType: 'dev',
+      mode: 'autonomous',
+      project: PROJECT,
+      slotId: 'transport-1',
+      runner: 'claude',
+      ticketOrPr: nextTicket(),
+      ...extra,
+    }),
+  );
+  t.after(() => {
+    if (queue.listItems().some((entry) => entry.id === item.id)) queue.removeItem(item.id);
+  });
+  return item;
+}
+
+const forbidden = (error: Error & { code?: string }) => error.code === 'AUTH_FORBIDDEN';
+
+test('run.create and the queue default to native for the native owner', async (t) => {
+  const run = await create(t);
+  assert.equal(run.transport, 'native');
+  assert.equal(run.nativeOwnerPrincipalId, 'owner');
+  assert.equal((await enqueue(t)).transport, 'native');
+});
+
+test('a run that names no runner uses the project default runner', async (t) => {
+  assert.equal((await create(t, { runner: undefined })).transport, 'native');
+});
+
+test('session-transport tmux keeps run.create and the queue on tmux', async (t) => {
+  await writeSessionTransportSettings({ defaultTransport: 'tmux' });
+  assert.equal((await create(t)).transport, 'tmux');
+  assert.equal((await enqueue(t)).transport, 'tmux');
+});
+
+test('an explicit transport outranks the default and native still fails closed', async (t) => {
+  assert.equal((await create(t, { transport: 'tmux' })).transport, 'tmux');
+  assert.equal((await enqueue(t, { transport: 'tmux' })).transport, 'tmux');
+  await assert.rejects(create(t, { transport: 'native' }, other), forbidden);
+  await assert.rejects(enqueue(t, { transport: 'native' }, other), forbidden);
+  await assert.rejects(
+    create(t, { transport: 'native', runner: 'none' }),
+    /no native transport: none/,
+  );
+  await writeSessionTransportSettings({ defaultTransport: 'tmux' });
+  assert.equal((await create(t, { transport: 'native' })).transport, 'native');
+});
+
+test('a caller who does not own the native profile falls back to tmux', async (t) => {
+  const run = await create(t, {}, other);
+  assert.equal(run.transport, 'tmux');
+  assert.equal(run.nativeOwnerPrincipalId, undefined);
+  assert.equal((await enqueue(t, {}, other)).transport, 'tmux');
+});
+
+test('a blind capsule run stays on tmux', async (t) => {
+  const blind: EvalBlindTrial = {
+    version: 1,
+    baseSha: 'a'.repeat(40),
+    problemDigest: 'digest',
+    referenceCommits: [],
+    referencePatchId: 'patch',
+    forbiddenInputs: [],
+  };
+  const run = await create(t, {
+    engineState: {
+      evalExperiment: {
+        experimentId: 'e',
+        experimentKey: 'e',
+        experimentManifestPath: '/experiment.json',
+        packagePath: '/package.json',
+        candidateStrategyFingerprint: 'f',
+        trialId: 't',
+        blind,
+      },
+    },
+  });
+  assert.equal(run.transport, 'tmux');
+});
+
+test('a child keeps its parent transport whatever the default is', async (t) => {
+  for (const [parentTransport, saved] of [
+    ['tmux', 'native'],
+    ['native', 'tmux'],
+    [undefined, 'native'],
+  ] as const) {
+    await writeSessionTransportSettings({ defaultTransport: saved });
+    const ticketOrPr = nextTicket();
+    const parent = runWithSessionOriginator(owner, () =>
+      createRun({
+        flowType: 'fix-bug',
+        project: PROJECT,
+        runner: 'claude',
+        ticketOrPr,
+        ...(parentTransport ? { transport: parentTransport } : {}),
+      }),
+    );
+    dropRun(t, parent.id);
+    updateRun(parent.id, { status: 'done', completedAt: new Date().toISOString() });
+    const child = await create(t, { parentRunId: parent.id, familyId: parent.familyId });
+    assert.equal(child.transport, parentTransport, `${parentTransport} parent, ${saved} default`);
+  }
+});
+
+test('backlog enqueue pins the default, and an update by a non-owner falls back', async (t) => {
+  backlog.initBacklogStore(() => {});
+  const { item } = await backlog.createBacklogItem(
+    {
+      project: PROJECT,
+      title: 'Transport default fixture',
+      sourceKind: 'manual',
+      flowType: 'dev',
+      status: 'ready',
+      runner: 'claude',
+    },
+    { kind: 'principal', principalId: 'owner' },
+  );
+  const { queueItem } = await backlog.enqueueBacklogItem({ itemId: item.id });
+  t.after(async () => {
+    await queue.removeQueueItemInternalNow(queueItem.id, 'test-cleanup');
+    await backlog.deleteBacklogItem(item.id);
+  });
+  assert.equal(queueItem.transport, 'native');
+  assert.equal('transportDefaulted' in queueItem, false, 'the marker stays off the wire');
+  const updated = queue.updateItem(
+    { itemId: queueItem.id, priority: 3 },
+    { kind: 'principal', principalId: 'other' },
+  );
+  assert.equal(updated.transport, 'tmux');
+});
+
+test('a new author does not move an explicit native row', async (t) => {
+  const item = await enqueue(t, { transport: 'native' });
+  const updated = queue.updateItem(
+    { itemId: item.id, priority: 3 },
+    { kind: 'principal', principalId: 'other' },
+  );
+  assert.equal(updated.transport, 'native');
+});
+
+test('a follow-up flow row leaves its transport to run creation', async () => {
+  const { queueTransportDefault } = await import('../../runs/worker-transport-default.js');
+  const row = { project: PROJECT, runner: 'claude', ticketOrPr: nextTicket() };
+  assert.equal(await queueTransportDefault({ ...row, flowType: 'pr-complete' }), undefined);
+  assert.equal(await queueTransportDefault({ ...row, flowType: 'qa' }), undefined);
+  assert.deepEqual(await queueTransportDefault({ ...row, flowType: 'dev' }), {
+    transport: 'native',
+  });
+});

@@ -90,13 +90,13 @@ import {
   useReviewWorkspaceStorage,
 } from '../review-workspaces/storage-use.js';
 import { assertReviewNativeRunnerHealthy } from '../runners/native/review-health.js';
-import {
-  assertNativeRunner,
-  assertRunnerTransport,
-  normalizeRunner,
-  runnerRequiresNativeTransport,
-} from '../runners/registry.js';
+import { assertNativeRunner, assertRunnerTransport, normalizeRunner } from '../runners/registry.js';
 import { discardUndurableRun, getAllRuns, getRun, runRecordPath } from '../runs/store.js';
+import {
+  ownsNativeWorker,
+  resolveWorkerTransport,
+  type WorkerTransportDefault,
+} from '../runs/worker-transport.js';
 import {
   requireNativeProfileOwner,
   resolveReviewWorkspaceOwner,
@@ -134,6 +134,8 @@ export type QueueRecord = QueueItem & {
    * the exact refusal reason.
    */
   pendingBacklogRefusal?: PendingBacklogDispatchRefusal;
+  /** `transport` came from the operator default, so a new author who cannot own it gets tmux. */
+  transportDefaulted?: true;
 };
 
 function isPendingBacklogDispatchRefusal(value: unknown): value is PendingBacklogDispatchRefusal {
@@ -156,6 +158,14 @@ function setQueueOriginator(record: QueueRecord, originator: WorkOriginator): vo
     writable: true,
     configurable: true,
   });
+}
+
+/** Operator edits re-author a row. An explicit native row stays native and is refused at dispatch. */
+function reauthorQueueItem(record: QueueRecord, originator: WorkOriginator): void {
+  setQueueOriginator(record, originator);
+  if (!record.transportDefaulted || record.transport !== 'native') return;
+  const principalId = originator.kind === 'principal' ? originator.principalId : undefined;
+  if (!ownsNativeWorker(() => requireNativeProfileOwner(principalId))) record.transport = 'tmux';
 }
 
 function shouldUseIsolatedQueueFile(env: NodeJS.ProcessEnv, argv: readonly string[]): boolean {
@@ -733,8 +743,15 @@ function assertEvalQueueItem(params: InternalDispatchQueueAddParams): void {
 export function addItem(
   params: InternalDispatchQueueAddParams,
   originator: WorkOriginator,
-  /** Set only by a live admin dispatch.queue.add that delegated static review. */
-  { delegatedOwnerPrincipalId }: { delegatedOwnerPrincipalId?: string } = {},
+  {
+    delegatedOwnerPrincipalId,
+    transportDefault,
+  }: {
+    /** Set only by a live admin dispatch.queue.add that delegated static review. */
+    delegatedOwnerPrincipalId?: string;
+    /** From `queueTransportDefault`; omitted leaves an open transport to run creation. */
+    transportDefault?: WorkerTransportDefault;
+  } = {},
 ): QueueItem {
   if (params.flowType === 'review-pr') assertReviewWorkspaceAdmissionOpen(params);
   if (delegatedOwnerPrincipalId && !delegatesStaticReview(params))
@@ -763,8 +780,19 @@ export function addItem(
   if (normalizedRunner && explicitTransport) {
     assertRunnerTransport(normalizedRunner, explicitTransport);
   }
-  const transport =
-    explicitTransport ?? (runnerRequiresNativeTransport(normalizedRunner) ? 'native' : undefined);
+  const principalId = originator.kind === 'principal' ? originator.principalId : undefined;
+  const requireOwner = () =>
+    params.reviewWorkspaceTarget
+      ? resolveReviewWorkspaceOwner(delegatedOwnerPrincipalId ?? principalId)
+      : requireNativeProfileOwner(principalId);
+  const transport = resolveWorkerTransport({
+    requested: explicitTransport,
+    runner: normalizedRunner,
+    hasParent: Boolean(params.parentRunId),
+    transportDefault,
+    queueKind: params.queueKind,
+    requireOwner,
+  });
   const selectedProfile = params.nativeProfile;
   if (selectedProfile !== undefined && transport !== 'native')
     throw new Error('Native profile selection requires native worker transport');
@@ -774,15 +802,7 @@ export function addItem(
     throw new Error('Selected native profile belongs to another worker runner');
   if (transport === 'native') {
     if (normalizedRunner) assertNativeRunner(normalizedRunner);
-    if (params.reviewWorkspaceTarget)
-      resolveReviewWorkspaceOwner(
-        delegatedOwnerPrincipalId ??
-          (originator.kind === 'principal' ? originator.principalId : undefined),
-      );
-    else
-      requireNativeProfileOwner(
-        originator.kind === 'principal' ? originator.principalId : undefined,
-      );
+    requireOwner();
     if (params.queueKind && params.queueKind !== 'dispatch')
       throw new Error('Native worker transport is only supported for dispatch queue items');
   }
@@ -839,6 +859,7 @@ export function addItem(
     flowType: params.flowType,
     ...(delegatedOwnerPrincipalId ? { delegatedOwnerPrincipalId } : {}),
     ...(transport ? { transport } : {}),
+    ...(transportDefault && !nativeProfile ? { transportDefaulted: true as const } : {}),
     ...(nativeProfile ? { nativeProfile } : {}),
     ...(params.skipPrepare !== undefined ? { skipPrepare: params.skipPrepare } : {}),
     project: params.project,
@@ -1339,7 +1360,7 @@ export function updateItem(
       );
   }
   if (item.reviewSequence) assertWarmReviewContext(item.reviewSequence, item.reviewSequenceContext);
-  setQueueOriginator(item, originator);
+  reauthorQueueItem(item, originator);
   schedulePersist('update');
   broadcastQueue();
   return publicQueueItem(item);
@@ -1374,7 +1395,7 @@ export function reorderItems(itemIds: string[], originator: WorkOriginator): Que
     const item = queue.find((candidate) => candidate.id === id);
     if (item?.status === 'queued') {
       item.priority = (index + 1) * 10;
-      setQueueOriginator(item, originator);
+      reauthorQueueItem(item, originator);
     }
   });
   schedulePersist('reorder');
@@ -1435,7 +1456,11 @@ export function queueRecordOriginator(itemId: string): WorkOriginator | undefine
 }
 
 function publicQueueItem(record: QueueRecord): QueueItem {
-  const { pendingBacklogRefusal: _pendingBacklogRefusal, ...item } = record;
+  const {
+    pendingBacklogRefusal: _pendingBacklogRefusal,
+    transportDefaulted: _transportDefaulted,
+    ...item
+  } = record;
   return structuredClone(item);
 }
 

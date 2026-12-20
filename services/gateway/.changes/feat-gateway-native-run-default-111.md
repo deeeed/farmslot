@@ -1,0 +1,3 @@
+- New Runs and queued dispatches that name no transport follow `farmslot config session-transport` (Farmslot Chat by default). They use tmux when the runner has no Farmslot Chat support, the caller does not own the native runner profile, or the run nudges a worker already in its slot.
+- An explicit `--transport` still wins, and a run with a parent keeps the parent's transport.
+- Eval trials that omit `transport` stay on tmux, so a trial remains the same candidate when the session transport setting changes.

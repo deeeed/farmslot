@@ -45,6 +45,7 @@ import {
   runnerRequiresNativeTransport,
 } from '../../runners/registry.js';
 import { getRun } from '../../runs/store.js';
+import { queueTransportDefault } from '../../runs/worker-transport-default.js';
 import {
   requireNativeProfileOwner,
   resolveStaticReviewOwner,
@@ -242,6 +243,7 @@ export async function dispatchQueueAdd(
       })
     ).reference;
   }
+  const transportDefault = await queueTransportDefault(params);
   authorizeSourceSelections?.();
   const item = addItem(
     {
@@ -254,7 +256,12 @@ export async function dispatchQueueAdd(
       ...(executionTemplate ? { executionTemplate: { ...executionTemplate } } : {}),
     },
     currentSessionOriginator(),
-    staticReviewOwner?.requester ? { delegatedOwnerPrincipalId: staticReviewOwner.ownerId } : {},
+    {
+      ...(staticReviewOwner?.requester
+        ? { delegatedOwnerPrincipalId: staticReviewOwner.ownerId }
+        : {}),
+      transportDefault,
+    },
   );
   return { item };
 }
