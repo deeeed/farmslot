@@ -8,6 +8,7 @@ import {
   readClaudePromptAcceptance,
   readClaudeSessionBinding,
 } from './claude-process-observability.js';
+import { claudeHomeRoots } from './claude-session-roots.js';
 import { readSlotClockMs } from './observability-clock.js';
 import {
   activeToolFromHooks,
@@ -215,10 +216,10 @@ import datetime, json, os, re
 from pathlib import Path
 ${PYTHON_USAGE_TASK_PROMPT}
 home = Path(${homeRoot === undefined ? 'str(Path.home())' : JSON.stringify(homeRoot)})
-root = Path(os.environ.get('CLAUDE_CONFIG_DIR') or str(home / '.claude'))
+${claudeHomeRoots(repo)}
 repo = ${JSON.stringify(repo)}
 keys = {key for name in {repo, os.path.realpath(repo)} for key in {name.replace('/', '-'), re.sub(r'[^a-zA-Z0-9]', '-', name)}}
-directories = [root / 'projects' / key for key in keys]
+directories = [root / 'projects' / key for root in roots for key in keys]
 paths = {os.path.realpath(p) for directory in directories if directory.is_dir() for p in directory.glob('*.jsonl')}
 scope = json.loads(${JSON.stringify(JSON.stringify(usageScope ?? null))})
 if scope:

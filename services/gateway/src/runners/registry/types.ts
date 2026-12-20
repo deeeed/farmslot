@@ -192,6 +192,11 @@ export interface RunnerDefinition {
     model?: string | null,
     environment?: NodeJS.ProcessEnv,
   ) => readonly string[];
+  /**
+   * Node-side check before a sandboxed blind launch, and the admitted names of which one must
+   * carry the login: the sandbox denies the runner's own credential store.
+   */
+  blindReadiness?: { action: 'claude-ready'; authEnvironment: readonly string[] };
   /** Hook destination for a read-only terminal review, shared by launch and observation. */
   reviewObservabilityDir?: (taskDir: string) => string;
   /** Tmux launches install and verify the copied runner observability bundle. */

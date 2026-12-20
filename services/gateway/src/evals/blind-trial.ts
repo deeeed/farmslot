@@ -35,7 +35,7 @@ import {
   resolvedSiblingRepos,
   slotResourcePorts,
 } from './blind-boundary-launch.js';
-import { type BlindGitSpec, blindHostRoots, buildBlindGitCommand } from './blind-git.js';
+import { type BlindGitSpec, blindHostRoots, buildBlindGitCommand, gitSpec } from './blind-git.js';
 import {
   assertBlindRunInputs,
   buildBlindInputAuditCommand,
@@ -74,29 +74,6 @@ async function ownedEpoch(run: Run, expected?: number): Promise<number> {
   )
     throw new Error('Blind trial no longer owns its slot epoch.');
   return epoch;
-}
-
-function gitSpec(
-  run: Run,
-  vars: SlotVars,
-  blind: EvalBlindTrial,
-  epoch: number,
-  capsule: string,
-  slotId = run.slotId,
-): BlindGitSpec {
-  if (!run.branch || slotId !== vars.slotId)
-    throw new Error('Blind trial branch/slot identity is missing.');
-  return {
-    slotId: vars.slotId,
-    slotEpoch: epoch,
-    repo: vars.remoteRepo,
-    capsule,
-    runId: run.id,
-    branch: run.branch,
-    baseSha: blind.baseSha,
-    referenceCommits: blind.referenceCommits,
-    ...(blind.proof ? { proof: blind.proof.source } : {}),
-  };
 }
 
 async function executeGit(
@@ -569,6 +546,7 @@ export async function restoreBlindTrialGit(
   vars: SlotVars,
   epoch: number,
   assertOwnership: () => Promise<void>,
+  dropTrialBranch = false,
 ): Promise<void> {
   const blind = run.engineState?.evalExperiment?.blind;
   const isolation = blind?.isolation;
@@ -583,7 +561,10 @@ export async function restoreBlindTrialGit(
   const receipt = await executeGit(
     'restore',
     vars,
-    gitSpec(run, vars, blind, isolation.slotEpoch, isolation.capsulePath, isolation.slotId),
+    {
+      ...gitSpec(run, vars, blind, isolation.slotEpoch, isolation.capsulePath, isolation.slotId),
+      dropTrialBranch,
+    },
     new AbortController().signal,
   ).catch(rethrowRestoreFailure);
   if (
@@ -599,8 +580,12 @@ export async function restoreBlindTrialGit(
  * Restore a finished trial's original Git while its run still owns the slot, so
  * a failure leaves the slot held for retry instead of ready on the isolated Git.
  * Resolves to why it was not restored, or null when restored or nothing to do.
+ * `dropTrialBranch`: no worker got the prompt, so the run's own branch goes too.
  */
-export async function restoreFinishedBlindTrialGit(run: Run): Promise<string | null> {
+export async function restoreFinishedBlindTrialGit(
+  run: Run,
+  dropTrialBranch = false,
+): Promise<string | null> {
   if (!usesEvalTrialCapsule(run.engineState?.evalExperiment?.blind)) return null;
   const isolation = run.engineState?.evalExperiment?.blind?.isolation;
   if (!isolation || isolation.slotId !== run.slotId) return null;
@@ -618,7 +603,7 @@ export async function restoreFinishedBlindTrialGit(run: Run): Promise<string | n
         throw new Error('slot ownership changed');
     };
     await assertOwnership();
-    await restoreBlindTrialGit(run, vars, epoch, assertOwnership);
+    await restoreBlindTrialGit(run, vars, epoch, assertOwnership, dropTrialBranch);
     return null;
   } catch (error) {
     return `Blind trial Git was not restored: ${(error as Error).message}`;

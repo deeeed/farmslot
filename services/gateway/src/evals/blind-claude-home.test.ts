@@ -1,0 +1,201 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test, { type TestContext } from 'node:test';
+
+import { type BlindGitSpec, buildBlindGitCommand } from './blind-git.js';
+
+const LOGIN_NAMES = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY'];
+const FAKE_KEY = 'FAKE_SECRET-api-key-0123456789-abcdefghij';
+const gitEnv = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+
+function fixture(t: TestContext) {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'blind-claude-home-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const home = path.join(root, 'home');
+  const repo = path.join(root, 'ws/product');
+  const capsule = path.join(root, 'capsules/run-1');
+  mkdirSync(home);
+  mkdirSync(repo, { recursive: true });
+  mkdirSync(path.join(capsule, 'boundary'), { recursive: true });
+  const spec: BlindGitSpec = {
+    slotId: 'fixture-slot',
+    slotEpoch: 1,
+    repo,
+    capsule,
+    runId: 'run-1',
+    branch: 'feat/eval-fixture',
+    baseSha: 'a'.repeat(40),
+    referenceCommits: [],
+    authEnvironment: LOGIN_NAMES,
+  };
+  const ready = (env: Record<string, string> = {}) =>
+    spawnSync('bash', ['-c', buildBlindGitCommand('claude-ready', spec)], {
+      env: { PATH: process.env.PATH, HOME: home, ...env },
+      encoding: 'utf8',
+      timeout: 4_500,
+    });
+  const claude = path.join(root, 'ws/.farmslot-runtime/product/.blind-claude/run-1');
+  const json = (name: string) => JSON.parse(readFileSync(path.join(claude, name), 'utf8'));
+  return { root, home, repo, capsule, claude, ready, json };
+}
+
+test('a blind Claude home answers every startup question and holds no login', (t) => {
+  const { repo, capsule, claude, ready, json } = fixture(t);
+  const result = ready({ ANTHROPIC_API_KEY: FAKE_KEY });
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(`${result.stdout}${result.stderr}`, /FAKE_SECRET|abcdefghij/u);
+  assert.equal(realpathSync(path.join(capsule, 'boundary/claude-config')), claude);
+  assert.equal(statSync(claude).mode & 0o777, 0o700);
+  assert.deepEqual(json('settings.json'), { skipDangerousModePermissionPrompt: true });
+  const config = json('.claude.json');
+  assert.equal(config.hasCompletedOnboarding, true);
+  assert.equal(config.bypassPermissionsModeAccepted, true);
+  assert.equal(config.projects[repo].hasTrustDialogAccepted, true);
+  // Claude's own record of an approved key: its last 20 characters, never the key.
+  assert.deepEqual(config.customApiKeyResponses, { rejected: [], approved: [FAKE_KEY.slice(-20)] });
+  for (const name of readdirSync(claude)) {
+    assert.equal(statSync(path.join(claude, name)).mode & 0o777, 0o600, name);
+    assert.ok(!readFileSync(path.join(claude, name), 'utf8').includes(FAKE_KEY), name);
+  }
+});
+
+test('a retained blind Claude home keeps what Claude and the hook installer wrote', (t) => {
+  const { repo, claude, ready, json } = fixture(t);
+  assert.equal(ready({ CLAUDE_CODE_OAUTH_TOKEN: 'FAKE_SECRET-token' }).status, 0);
+  assert.equal(json('.claude.json').customApiKeyResponses, undefined);
+  writeFileSync(path.join(claude, 'settings.json'), JSON.stringify({ hooks: { Stop: [] } }));
+  writeFileSync(
+    path.join(claude, '.claude.json'),
+    JSON.stringify({ numStartups: 3, projects: { [repo]: { lastCost: 1 }, '/other': {} } }),
+  );
+  assert.equal(ready({ CLAUDE_CODE_OAUTH_TOKEN: 'FAKE_SECRET-token' }).status, 0);
+  assert.deepEqual(json('settings.json'), {
+    hooks: { Stop: [] },
+    skipDangerousModePermissionPrompt: true,
+  });
+  const config = json('.claude.json');
+  assert.equal(config.numStartups, 3);
+  assert.deepEqual(config.projects, {
+    [repo]: { lastCost: 1, hasTrustDialogAccepted: true },
+    '/other': {},
+  });
+});
+
+test('a blind Claude home never reads or writes through a link the worker planted', (t) => {
+  const { root, claude, ready, json } = fixture(t);
+  const login = { CLAUDE_CODE_OAUTH_TOKEN: 'FAKE_SECRET-token' };
+  assert.equal(ready(login).status, 0);
+  const outside = path.join(root, 'outside.json');
+  writeFileSync(outside, '{"outside":true}');
+  rmSync(path.join(claude, 'settings.json'));
+  symlinkSync(outside, path.join(claude, 'settings.json'));
+  assert.equal(ready(login).status, 0);
+  assert.equal(readFileSync(outside, 'utf8'), '{"outside":true}');
+  assert.ok(lstatSync(path.join(claude, 'settings.json')).isFile());
+  assert.deepEqual(json('settings.json'), { skipDangerousModePermissionPrompt: true });
+
+  const elsewhere = path.join(root, 'elsewhere');
+  mkdirSync(elsewhere);
+  rmSync(claude, { recursive: true });
+  symlinkSync(elsewhere, claude);
+  const planted = ready(login);
+  assert.notEqual(planted.status, 0);
+  assert.match(planted.stderr, /Claude home is not a private directory/u);
+  assert.deepEqual(readdirSync(elsewhere), []);
+});
+
+test('a blind Claude launch without a login is refused by name before it starts', (t) => {
+  const { root, home, ready } = fixture(t);
+  for (const env of [undefined, { ANTHROPIC_API_KEY: '  ' }]) {
+    const result = ready(env);
+    assert.notEqual(result.status, 0);
+    const reason = result.stderr.trim().split('\n').at(-1)!;
+    assert.match(reason, /^RuntimeError: Blind Claude trial has no login: /u);
+    for (const name of LOGIN_NAMES) assert.ok(reason.includes(name), reason);
+  }
+  // The operator's own home never serves as the login, even when configured explicitly.
+  mkdirSync(path.join(home, '.claude'));
+  writeFileSync(path.join(home, '.claude/.credentials.json'), '{}');
+  const denied = ready({
+    CLAUDE_CONFIG_DIR: '~/.claude',
+    CLAUDE_CODE_OAUTH_TOKEN: 'FAKE_SECRET-token',
+  });
+  assert.notEqual(denied.status, 0);
+  assert.match(denied.stderr, /CLAUDE_CONFIG_DIR .* is inside a store the blind sandbox denies/u);
+  // A configured home outside the denied stores may hold the login itself.
+  const configured = path.join(root, 'pool-claude-home');
+  mkdirSync(configured);
+  assert.match(ready({ CLAUDE_CONFIG_DIR: configured }).stderr, /has no login/u);
+  writeFileSync(path.join(configured, '.credentials.json'), '{}');
+  const stored = ready({ CLAUDE_CONFIG_DIR: configured });
+  assert.equal(stored.status, 0, stored.stderr);
+  assert.deepEqual(readdirSync(configured), ['.credentials.json']);
+});
+
+test('restore drops an unprompted trial branch, and keeps one that holds work', (t) => {
+  for (const [name, commit, drop, kept] of [
+    ['unprompted', false, true, false],
+    ['prompted', false, false, true],
+    ['with commits', true, true, true],
+  ] as const) {
+    const { capsule, repo } = fixture(t);
+    rmSync(capsule, { recursive: true });
+    const env = { PATH: process.env.PATH, HOME: path.join(repo, '../home'), ...gitEnv };
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-C', repo, ...args], { env, encoding: 'utf8' }).trim();
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.name', 'Fixture');
+    git('config', 'user.email', 'fixture@example.invalid');
+    git('config', 'commit.gpgsign', 'false');
+    writeFileSync(path.join(repo, 'value.txt'), 'base\n');
+    git('add', '.');
+    git('commit', '-qm', 'base');
+    git('branch', 'feat/eval-earlier-run');
+    const spec: BlindGitSpec = {
+      slotId: 'fixture-slot',
+      slotEpoch: 1,
+      repo,
+      capsule,
+      runId: 'run-1',
+      branch: 'feat/eval-fixture',
+      baseSha: git('rev-parse', 'HEAD'),
+      referenceCommits: [],
+      dropTrialBranch: drop,
+    };
+    const run = (action: 'isolate' | 'restore') =>
+      execFileSync('bash', ['-c', buildBlindGitCommand(action, spec)], { env, timeout: 30_000 });
+    run('isolate');
+    if (commit) {
+      writeFileSync(path.join(repo, 'value.txt'), 'worker\n');
+      git('commit', '-qam', 'worker');
+    }
+    run('restore');
+    const branches = git('for-each-ref', '--format=%(refname:short)', 'refs/heads').split('\n');
+    assert.deepEqual(
+      branches,
+      [...(kept ? ['feat/eval-fixture'] : []), 'feat/eval-earlier-run', 'main'].sort(),
+      name,
+    );
+    assert.equal(git('status', '--porcelain'), '', name);
+    // A second restore of the same trial changes nothing.
+    run('restore');
+    assert.equal(
+      git('for-each-ref', '--format=%(refname:short)', 'refs/heads'),
+      branches.join('\n'),
+    );
+  }
+});

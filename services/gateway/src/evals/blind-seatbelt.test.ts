@@ -589,7 +589,7 @@ test('blind boundary strips gateway credentials, routing, tmux and SSH agent var
     timeout: 4500,
   });
   assert.equal(worker.status, 0, worker.stderr);
-  for (const name of ['TMPDIR', 'TMP', 'TEMP', 'MAC_CHROMIUM_TMPDIR'])
+  for (const name of ['TMPDIR', 'TMP', 'TEMP', 'MAC_CHROMIUM_TMPDIR', 'CLAUDE_CODE_TMPDIR'])
     assert.ok(worker.stdout.includes(`${name}=${temporary}\n`));
   assert.ok(worker.stdout.includes(`FARMSLOT_BLIND_BROKER_DIR=${temporary}/broker\n`));
   assert.doesNotMatch(worker.stdout, /^TMUX(?:_TMPDIR)?=/mu);
@@ -926,6 +926,7 @@ print(json.dumps({'profile': profile, 'volume': [str(p) for p in volume]}))`,
     data,
     path.join(root, 'extra'),
     path.join(root, 'ws/.farmslot-runtime/product/.blind-pi'),
+    path.join(root, 'ws/.farmslot-runtime/product/.blind-claude'),
   ];
   const lastAllow = Math.max(
     profile.lastIndexOf('(allow file-read*'),
@@ -959,12 +960,14 @@ print(json.dumps({'profile': profile, 'volume': [str(p) for p in volume]}))`,
   );
   for (const store of [path.join(home, '.farmslot-dev'), path.join(home, '.pi'), data])
     assert.ok(lines.includes(`(deny file-write* (subpath ${q(store)}))`), store);
-  // Only this trial's Pi home survives in the slot runtime's Pi homes.
-  const piHomes = path.join(root, 'ws/.farmslot-runtime/product/.blind-pi');
-  for (const operation of ['file-read*', 'file-write*', 'file-link']) {
-    const rule = lines[denial(operation, piHomes)]!;
-    assert.ok(rule.includes(`(require-not (require-any `), rule);
-    assert.ok(rule.includes(`(subpath ${q(path.join(piHomes, 'run-1'))})`), rule);
+  // Only this trial's homes survive in the slot runtime's runner homes.
+  for (const store of ['.blind-pi', '.blind-claude']) {
+    const homes = path.join(root, 'ws/.farmslot-runtime/product', store);
+    for (const operation of ['file-read*', 'file-write*', 'file-link']) {
+      const rule = lines[denial(operation, homes)]!;
+      assert.ok(rule.includes(`(require-not (require-any `), rule);
+      assert.ok(rule.includes(`(subpath ${q(path.join(homes, 'run-1'))})`), rule);
+    }
   }
   assert.ok(
     profile.includes(`(allow file-read-metadata (literal ${q(path.join(home, '.pi/agent'))}))`),

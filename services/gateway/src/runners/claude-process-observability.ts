@@ -4,6 +4,7 @@ import { execOnSlot } from '../core/exec.js';
 import { lazyImport } from '../core/lazy-import.js';
 import { resolveExactTmuxWindowPane } from '../core/tmux.js';
 
+import { claudeHomeRoots } from './claude-session-roots.js';
 import type { SlotVars } from './observability-types.js';
 import type { probeRunnerDescendantPid } from './session-process.js';
 
@@ -80,8 +81,11 @@ def unavailable():
 try:
     stamp = subprocess.check_output(['ps', '-p', pid, '-o', 'lstart='], env={**os.environ, 'LC_ALL': 'C'}, text=True).strip()
     started = time.mktime(datetime.strptime(stamp, '%a %b %d %H:%M:%S %Y').timetuple()) * 1000
-    root = Path(os.environ.get('CLAUDE_CONFIG_DIR') or str(Path.home() / '.claude'))
-    file = root / 'sessions' / (pid + '.json')
+    home = Path.home()
+    ${claudeHomeRoots(repo)}
+    files = [root / 'sessions' / (pid + '.json') for root in roots]
+    file = max([f for f in files if f.is_file()] or files[:1], key=lambda f: f.stat().st_mtime_ns)
+    root = file.parent.parent
     record = json.loads(file.read_text())
     if not isinstance(record, dict) or os.path.realpath(record.get('cwd', '')) != os.path.realpath(repo):
         unavailable()

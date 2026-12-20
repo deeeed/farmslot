@@ -484,7 +484,9 @@ async function releaseCompletedRunSlotOnce(run: Run): Promise<SlotReleaseResult>
     // a failure holds the slot for retry rather than leaving it on the isolated Git.
     if (!blocker && usesEvalTrialCapsule(run.engineState?.evalExperiment?.blind)) {
       const { restoreFinishedBlindTrialGit } = await import('../../evals/blind-trial.js');
-      blocker = await timePhase('blindRestore', () => restoreFinishedBlindTrialGit(run));
+      blocker = await timePhase('blindRestore', () =>
+        restoreFinishedBlindTrialGit(run, preWorkerFailure),
+      );
       if (blocker) await recordSlotTeardownSkipped(run, blocker);
     }
     const retainedCandidate = Boolean(run.engineState?.evalExperiment?.blind?.firstOutput);
