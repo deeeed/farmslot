@@ -79,11 +79,13 @@ export function renderOverlayStage(
       @pointerdown=${(event: PointerEvent) => ctrl.pointerDown(event)}
       @pointermove=${(event: PointerEvent) => ctrl.pointerMove(event)}
       @pointerup=${(event: PointerEvent) => ctrl.pointerUp(event)}
+      @pointercancel=${(event: PointerEvent) => ctrl.pointerCancel(event)}
+      @lostpointercapture=${(event: PointerEvent) => ctrl.pointerCancel(event)}
     >
       ${ctrl.currentNotes.map(({ note, number }) =>
         note.region ? renderMark(note.region, String(number), ctrl.activeId === note.id) : nothing,
       )}
-      ${ctrl.gesture ? renderMark(ctrl.gesture.region, '', false) : nothing}
+      ${ctrl.gesture.region ? renderMark(ctrl.gesture.region, '', false) : nothing}
       ${pending && !ctrl.composer?.editingId ? renderMark(pending, '…', true) : nothing}
     </div>
   </div>`;
@@ -183,8 +185,8 @@ function renderNote(ctrl: DropAnnotationsController, note: DropNote, number: num
 /** Notes, where they go, and Send / Copy. Hidden while there is nothing to show. */
 export function renderNotesTray(ctrl: DropAnnotationsController): TemplateResult | typeof nothing {
   const count = ctrl.notes.length;
-  if (!ctrl.surface || (!count && !ctrl.active && !ctrl.composer && !ctrl.error && !ctrl.notice))
-    return nothing;
+  const idle = !count && !ctrl.active && !ctrl.composer && !ctrl.canUndo;
+  if (!ctrl.surface || (idle && !ctrl.error && !ctrl.notice)) return nothing;
   const { options } = ctrl.targets;
   const target = ctrl.target;
   return html`<section class="dn-tray" data-testid="dn-tray" aria-label="Review notes">
@@ -240,14 +242,17 @@ export function renderNotesTray(ctrl: DropAnnotationsController): TemplateResult
                   event.target instanceof HTMLSelectElement &&
                   ctrl.selectTarget(event.target.value)}
               >
-                ${options.length
-                  ? options.map(
-                      (option) =>
-                        html`<option value=${option.key} ?selected=${option.key === target?.key}>
-                          ${option.label}
-                        </option>`,
-                    )
-                  : html`<option value="">No live chat session</option>`}
+                ${target
+                  ? nothing
+                  : html`<option value="" selected>
+                      ${options.length ? 'Choose a session' : 'No live chat session'}
+                    </option>`}
+                ${options.map(
+                  (option) =>
+                    html`<option value=${option.key} ?selected=${option.key === target?.key}>
+                      ${option.label}
+                    </option>`,
+                )}
               </select>
             </label>
             <button class="btn" data-testid="dn-copy" @click=${() => void ctrl.copy()}>
@@ -258,10 +263,15 @@ export function renderNotesTray(ctrl: DropAnnotationsController): TemplateResult
   </section>`;
 }
 
-/** The previewed drop with its notes tray under it, as one flex column. */
+/**
+ * The previewed drop with its notes tray: under rendered markdown, or over the bottom of an HTML
+ * or image preview, whose size (and so every pin's place) must not change as the tray grows.
+ */
 export function renderAnnotatedBody(
   ctrl: DropAnnotationsController,
   body: TemplateResult,
 ): TemplateResult {
-  return html`<div class="dn-body">${body}${renderNotesTray(ctrl)}</div>`;
+  return html`<div class="dn-body" data-surface=${ctrl.surface ?? 'none'}>
+    ${body}${renderNotesTray(ctrl)}
+  </div>`;
 }

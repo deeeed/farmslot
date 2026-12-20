@@ -1,4 +1,10 @@
-import { type DropNote, type DropNoteAnchor, noteQuote } from './drop-annotations-model.js';
+import {
+  type DropNote,
+  type DropNoteAnchor,
+  type DropNoteRegion,
+  noteQuote,
+  regionFromGesture,
+} from './drop-annotations-model.js';
 
 /** A `+` beside a block, or `Add note` beside a selection, at a spot in the markdown wrapper. */
 export interface DropNoteTrigger {
@@ -92,4 +98,69 @@ export function markNotedBlocks(
     if (list) block.dataset.dnNotes = list.join(' ');
     else delete block.dataset.dnNotes;
   });
+}
+
+/** One pointer drawing a pin or box on the overlay layer (the event's `currentTarget`). */
+export class DropOverlayGesture {
+  /** The mark as drawn so far, for a live preview. */
+  region: DropNoteRegion | null = null;
+  private pointerId?: number;
+  private origin = { x: 0, y: 0 };
+  private shape: 'pin' | 'box' = 'pin';
+
+  start(event: PointerEvent, shape: 'pin' | 'box'): boolean {
+    const layer = event.currentTarget;
+    if (!(layer instanceof Element)) return false;
+    event.preventDefault();
+    layer.setPointerCapture?.(event.pointerId);
+    this.pointerId = event.pointerId;
+    this.shape = shape;
+    this.origin = this.point(event, layer);
+    this.region = this.regionTo(event, layer);
+    return true;
+  }
+
+  move(event: PointerEvent): boolean {
+    const layer = this.layerOf(event);
+    if (!layer) return false;
+    this.region = this.regionTo(event, layer);
+    return true;
+  }
+
+  /** The finished mark, once its own pointer lifts. */
+  end(event: PointerEvent): DropNoteRegion | undefined {
+    const layer = this.layerOf(event);
+    if (!layer) return undefined;
+    const region = this.regionTo(event, layer);
+    this.reset();
+    return region;
+  }
+
+  cancel(event: PointerEvent): boolean {
+    if (!this.layerOf(event)) return false;
+    this.reset();
+    return true;
+  }
+
+  reset(): void {
+    this.region = null;
+    this.pointerId = undefined;
+  }
+
+  private layerOf(event: PointerEvent): Element | undefined {
+    const layer = event.currentTarget;
+    return this.region && event.pointerId === this.pointerId && layer instanceof Element
+      ? layer
+      : undefined;
+  }
+
+  private point(event: PointerEvent, layer: Element) {
+    const box = layer.getBoundingClientRect();
+    return { x: event.clientX - box.left, y: event.clientY - box.top };
+  }
+
+  private regionTo(event: PointerEvent, layer: Element): DropNoteRegion {
+    const { width, height } = layer.getBoundingClientRect();
+    return regionFromGesture(this.origin, this.point(event, layer), { width, height }, this.shape);
+  }
 }

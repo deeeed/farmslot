@@ -157,26 +157,29 @@ test('the review message numbers each note with its quote, location and comment'
   );
 });
 
-test('drafts are saved per drop, keep their version, and a republished drop marks them stale', () => {
+test('drafts are saved per workspace and drop, keep their version, and a republished drop marks them stale', () => {
   const storage = memoryStorage();
-  saveDropNotes(storage, 'drop-1', [note({})]);
-  assert.ok(storage.data.has(dropNotesStorageKey('drop-1')));
-  const [loaded] = loadDropNotes(storage, 'drop-1');
+  const key = dropNotesStorageKey('gw|alice', 'drop-1');
+  saveDropNotes(storage, key, [note({})]);
+  assert.ok(storage.data.has(key));
+  assert.deepEqual(loadDropNotes(storage, dropNotesStorageKey('gw|bob', 'drop-1')), []);
+  const [loaded] = loadDropNotes(storage, key);
   assert.equal(loaded.sha256, V1);
   assert.equal(isStaleNote(loaded, V1), false);
   assert.equal(isStaleNote(loaded, V2), true);
-  assert.deepEqual(loadDropNotes(storage, 'drop-2'), []);
-  saveDropNotes(storage, 'drop-1', []);
+  assert.deepEqual(loadDropNotes(storage, dropNotesStorageKey('gw|alice', 'drop-2')), []);
+  saveDropNotes(storage, key, []);
   assert.equal(storage.data.size, 0);
 });
 
 test('unreadable or foreign drafts load as no notes', () => {
   const storage = memoryStorage();
-  storage.setItem(dropNotesStorageKey('d'), '{not json');
-  assert.deepEqual(loadDropNotes(storage, 'd'), []);
-  storage.setItem(dropNotesStorageKey('d'), JSON.stringify([{ id: 'x' }, note({})]));
-  assert.equal(loadDropNotes(storage, 'd').length, 1);
-  assert.deepEqual(loadDropNotes(null, 'd'), []);
+  const key = dropNotesStorageKey('gw|alice', 'd');
+  storage.setItem(key, '{not json');
+  assert.deepEqual(loadDropNotes(storage, key), []);
+  storage.setItem(key, JSON.stringify([{ id: 'x' }, note({})]));
+  assert.equal(loadDropNotes(storage, key).length, 1);
+  assert.deepEqual(loadDropNotes(null, key), []);
 });
 
 test('the drop author (source = session name or id) is preferred over the chat beside it', () => {

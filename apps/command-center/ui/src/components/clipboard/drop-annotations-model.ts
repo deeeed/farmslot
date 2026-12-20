@@ -87,8 +87,9 @@ export function noteQuote(text: string): string {
   return flat.length > QUOTE_MAX ? `${flat.slice(0, QUOTE_MAX - 1)}…` : flat;
 }
 
-export function dropNotesStorageKey(dropId: string): string {
-  return `${DRAFT_PREFIX}${dropId}`;
+/** Drafts are private to one workspace (gateway and principal): another sign-in never sees them. */
+export function dropNotesStorageKey(scope: string, dropId: string): string {
+  return `${DRAFT_PREFIX}${scope}:${dropId}`;
 }
 
 function isDropNote(value: unknown): value is DropNote {
@@ -113,9 +114,9 @@ export function isStaleNote(note: Pick<DropNote, 'sha256'>, version: string): bo
  */
 export function loadDropNotes(
   storage: Pick<BrowserStorageLike, 'getItem'> | null,
-  dropId: string,
+  key: string,
 ): DropNote[] {
-  const raw = storage?.getItem(dropNotesStorageKey(dropId));
+  const raw = storage?.getItem(key);
   if (!raw) return [];
   let parsed: unknown;
   try {
@@ -127,12 +128,12 @@ export function loadDropNotes(
   return Array.isArray(parsed) ? parsed.filter(isDropNote) : [];
 }
 
+/** Throws when the browser refuses the write (quota, privacy mode). */
 export function saveDropNotes(
   storage: BrowserStorageLike,
-  dropId: string,
+  key: string,
   notes: readonly DropNote[],
 ): void {
-  const key = dropNotesStorageKey(dropId);
   if (notes.length === 0) storage.removeItem(key);
   else storage.setItem(key, JSON.stringify(notes));
 }

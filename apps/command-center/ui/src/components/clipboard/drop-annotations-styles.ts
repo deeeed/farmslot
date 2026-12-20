@@ -13,6 +13,17 @@ export const dropAnnotationsStyles = css`
     min-height: 0;
     min-width: 0;
   }
+  .dn-body[data-surface='overlay'] {
+    position: relative;
+  }
+  .dn-body[data-surface='overlay'] > .dn-tray {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 3;
+    box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.35);
+  }
   .dn-count {
     margin-left: 6px;
     padding: 0 6px;
@@ -30,12 +41,10 @@ export const dropAnnotationsStyles = css`
     min-width: 0;
     min-height: 0;
   }
-  /* The frame shrinks with its stage, so it never slides over the notes tray below. */
   .dn-stage.dn-frame {
     flex: 1;
     display: flex;
     flex-direction: column;
-    min-height: 80px;
     overflow: hidden;
   }
   .dn-stage.dn-frame > .frame {

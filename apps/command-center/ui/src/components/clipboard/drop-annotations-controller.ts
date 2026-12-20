@@ -11,29 +11,29 @@ import { nativeObservationQuery } from '@farmslot/protocol/client-cache';
 
 import { MAX_PREVIEW_BYTES } from '../../artifact-response.js';
 import { gateway } from '../../gateway-client.js';
-import { getResourceNativeOwnerId } from '../../resource-cache.js';
+import { getResourceNativeOwnerId, getResourceWorkspaceKey } from '../../resource-cache.js';
 import { copyTextToClipboard } from '../../utils/clipboard.js';
-import { getBrowserLocalStorage } from '../../utils/storage.js';
+import { type BrowserStorageLike, getBrowserLocalStorage } from '../../utils/storage.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import { isFormattedMarkdownDrop, isImageArtifact } from './clipboard-panel-model.js';
 import {
   blockTrigger,
   type DropNoteTrigger,
+  DropOverlayGesture,
   markNotedBlocks,
   selectionTrigger,
 } from './drop-annotations-dom.js';
 import {
   type DropNote,
   type DropNoteAnchor,
-  type DropNoteRegion,
   dropNotesSendParams,
+  dropNotesStorageKey,
   type DropNoteTarget,
   dropNoteTargets,
   formatDropNotesMessage,
   isStaleNote,
   loadDropNotes,
-  regionFromGesture,
   saveDropNotes,
 } from './drop-annotations-model.js';
 
@@ -85,7 +85,8 @@ export class DropAnnotationsController implements ReactiveController {
   notes: DropNote[] = [];
   composer: { anchor: DropNoteAnchor; text: string; editingId?: string } | null = null;
   trigger: DropNoteTrigger | null = null;
-  gesture: { start: { x: number; y: number }; region: DropNoteRegion } | null = null;
+  /** The pin or box being drawn on the overlay layer. */
+  readonly gesture = new DropOverlayGesture();
   trayOpen = true;
   targetKey = '';
   sending = false;
@@ -97,6 +98,10 @@ export class DropAnnotationsController implements ReactiveController {
 
   private subject?: DropAnnotationSubject;
   private subjectKey = '';
+  /** Where this drop's draft is saved; empty keeps it in memory (no signed-in workspace). */
+  private storageKey = '';
+  /** The last send that did not confirm; sending the same review again reuses its command id. */
+  private attempt?: { commandId: string; fingerprint: string };
   private history: DropNote[][] = [];
   private noticeTimer?: ReturnType<typeof setTimeout>;
   private readonly sessions: ResourceQueryController<NativeSessionListResult>;
@@ -117,11 +122,15 @@ export class DropAnnotationsController implements ReactiveController {
         ? nativeObservationQuery<NativeSessionListResult>(Methods.NATIVE_SESSION_LIST, {}, owner)
         : undefined,
     );
-    this.host.addEventListener('keydown', this.onKeyDown);
+    // Capture, registered before any fullscreen frame inside the host: a note or annotate mode
+    // closes on Escape before the fullscreen preview around it does.
+    window.addEventListener('keydown', this.onKeyDown, true);
+    window.addEventListener('storage', this.onStorage);
   }
 
   hostDisconnected(): void {
-    this.host.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keydown', this.onKeyDown, true);
+    window.removeEventListener('storage', this.onStorage);
     clearTimeout(this.noticeTimer);
   }
 
@@ -150,12 +159,16 @@ export class DropAnnotationsController implements ReactiveController {
     this.subject = subject;
     if (key === this.subjectKey) return;
     this.subjectKey = key;
-    this.notes = subject ? loadDropNotes(getBrowserLocalStorage(), subject.drop.id) : [];
+    const scope = getResourceWorkspaceKey();
+    this.storageKey = subject && scope ? dropNotesStorageKey(scope, subject.drop.id) : '';
+    this.notes = this.storageKey ? loadDropNotes(getBrowserLocalStorage(), this.storageKey) : [];
     this.history = [];
+    this.targetKey = '';
+    this.attempt = undefined;
     this.active = false;
     this.composer = null;
     this.trigger = null;
-    this.gesture = null;
+    this.gesture.reset();
     this.error = '';
     this.activeId = '';
   }
@@ -168,13 +181,11 @@ export class DropAnnotationsController implements ReactiveController {
     );
   }
 
+  /** The chosen session, else the preferred one; a chosen session that left is not replaced. */
   get target() {
     const { options, preferred } = this.targets;
-    return (
-      options.find((option) => option.key === this.targetKey) ??
-      options.find((option) => option.key === preferred) ??
-      options[0]
-    );
+    if (this.targetKey) return options.find((option) => option.key === this.targetKey);
+    return options.find((option) => option.key === preferred) ?? options[0];
   }
 
   get message(): string {
@@ -199,7 +210,7 @@ export class DropAnnotationsController implements ReactiveController {
   toggle(): void {
     this.active = !this.active;
     this.trigger = null;
-    this.gesture = null;
+    this.gesture.reset();
     if (this.active) this.trayOpen = true;
     this.host.requestUpdate();
   }
@@ -230,7 +241,7 @@ export class DropAnnotationsController implements ReactiveController {
   cancel(): void {
     this.composer = null;
     this.host.requestUpdate();
-    void this.focus('[data-testid="dn-annotate"]');
+    void this.focus('[data-testid="dn-tray-toggle"]');
   }
 
   save(text: string): void {
@@ -256,7 +267,7 @@ export class DropAnnotationsController implements ReactiveController {
     );
     this.composer = null;
     this.host.requestUpdate();
-    void this.focus('[data-testid="dn-annotate"]');
+    void this.focus('[data-testid="dn-tray-toggle"]');
   }
 
   remove(id: string): void {
@@ -273,6 +284,7 @@ export class DropAnnotationsController implements ReactiveController {
     const previous = this.history.pop();
     if (!previous) return;
     this.notes = previous;
+    this.dropOrphanEditor();
     this.persist();
     this.host.requestUpdate();
   }
@@ -314,36 +326,48 @@ export class DropAnnotationsController implements ReactiveController {
     }
   }
 
-  /** Queues the review in the chosen session; the notes clear only once the gateway took it. */
+  /**
+   * Queues the review in the chosen session. Only the notes sent, unedited, leave the draft, and
+   * only once the gateway took the message. An unconfirmed send keeps its command id, so sending
+   * the same review again cannot deliver it twice.
+   */
   async send(): Promise<void> {
     const target = this.target;
     const key = this.subjectKey;
+    const storageKey = this.storageKey;
     if (!key || this.sending || this.notes.length === 0) return;
     if (!target) {
-      this.error = 'No live Farmslot Chat session to send to.';
+      this.error = 'Choose a live Farmslot Chat session to send to.';
       this.host.requestUpdate();
       return;
     }
-    const dropId = this.subject?.drop.id ?? '';
-    const sent = new Set(this.notes.map((note) => note.id));
-    const unsent = (notes: readonly DropNote[]) => notes.filter((note) => !sent.has(note.id));
+    const message = this.message;
+    const fingerprint = `${target.key}\n${message}`;
+    const commandId =
+      this.attempt?.fingerprint === fingerprint ? this.attempt.commandId : crypto.randomUUID();
+    this.attempt = { commandId, fingerprint };
+    const sent = new Set(this.notes);
     this.sending = true;
     this.error = '';
     this.host.requestUpdate();
     try {
-      await this.sendNotes(dropNotesSendParams(target, crypto.randomUUID(), this.message));
+      await this.sendNotes(dropNotesSendParams(target, commandId, message));
       if (this.subjectKey === key) {
-        this.commit(unsent(this.notes));
+        this.attempt = undefined;
+        this.commit(this.notes.filter((note) => !sent.has(note)));
         this.history = [];
-      } else {
+      } else if (storageKey) {
         // Another drop opened meanwhile; the sent notes still leave the draft they came from.
         const storage = getBrowserLocalStorage();
-        if (storage) saveDropNotes(storage, dropId, unsent(loadDropNotes(storage, dropId)));
+        const ids = new Set([...sent].map((note) => note.id));
+        const left = loadDropNotes(storage, storageKey).filter((note) => !ids.has(note.id));
+        if (storage) this.write(storage, storageKey, left);
       }
       this.flash(`Sent ${sent.size} ${sent.size === 1 ? 'note' : 'notes'} to ${target.label}`);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (this.subjectKey === key) this.error = `Not sent: ${message}. Your notes are kept.`;
+      const reason = error instanceof Error ? error.message : String(error);
+      if (this.subjectKey === key)
+        this.error = `Not confirmed: ${reason}. Your notes are kept; sending again will not duplicate it.`;
     } finally {
       this.sending = false;
       this.host.requestUpdate();
@@ -363,7 +387,11 @@ export class DropAnnotationsController implements ReactiveController {
   checkSelection(wrapper: Element): void {
     if (!this.active || this.composer) return;
     const trigger = selectionTrigger(this.host.renderRoot, wrapper);
-    if (!trigger) return;
+    // A dismissed selection takes its `Add note` with it.
+    if (!trigger) {
+      if (this.trigger?.label === 'Add note') this.hideTrigger();
+      return;
+    }
     this.trigger = trigger;
     this.host.requestUpdate();
   }
@@ -375,44 +403,28 @@ export class DropAnnotationsController implements ReactiveController {
   }
 
   pointerDown(event: PointerEvent): void {
-    if (!this.active || this.composer || !(event.currentTarget instanceof Element)) return;
-    event.preventDefault();
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-    const start = this.layerPoint(event, event.currentTarget);
-    this.gesture = { start, region: this.regionTo(start, event.currentTarget) };
-    this.host.requestUpdate();
+    if (!this.active || this.composer) return;
+    if (this.gesture.start(event, this.shape)) this.host.requestUpdate();
   }
 
   pointerMove(event: PointerEvent): void {
-    if (!this.gesture || !(event.currentTarget instanceof Element)) return;
-    this.gesture = {
-      ...this.gesture,
-      region: this.regionTo(this.layerPoint(event, event.currentTarget), event.currentTarget),
-    };
-    this.host.requestUpdate();
+    if (this.gesture.move(event)) this.host.requestUpdate();
   }
 
   pointerUp(event: PointerEvent): void {
-    if (!this.gesture || !(event.currentTarget instanceof Element)) return;
-    const region = this.regionTo(this.layerPoint(event, event.currentTarget), event.currentTarget);
-    this.gesture = null;
-    this.begin({ region });
+    const region = this.gesture.end(event);
+    if (region) this.begin({ region });
   }
 
-  private regionTo(end: { x: number; y: number }, layer: Element): DropNoteRegion {
-    const { width, height } = layer.getBoundingClientRect();
-    return regionFromGesture(this.gesture?.start ?? end, end, { width, height }, this.shape);
-  }
-
-  private layerPoint(event: PointerEvent, layer: Element) {
-    const box = layer.getBoundingClientRect();
-    return { x: event.clientX - box.left, y: event.clientY - box.top };
+  /** A cancelled touch, or capture lost to the page, drops the half-drawn mark. */
+  pointerCancel(event: PointerEvent): void {
+    if (this.gesture.cancel(event)) this.host.requestUpdate();
   }
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
     if (event.key !== 'Escape' || (!this.composer && !this.active)) return;
-    // The note (or annotate mode) closes before an enclosing fullscreen preview does.
-    event.stopPropagation();
+    if (!event.composedPath().includes(this.host)) return;
+    event.stopImmediatePropagation();
     if (this.composer) this.cancel();
     else this.toggle();
   };
@@ -425,7 +437,32 @@ export class DropAnnotationsController implements ReactiveController {
 
   private persist(): void {
     const storage = getBrowserLocalStorage();
-    if (this.subject && storage) saveDropNotes(storage, this.subject.drop.id, this.notes);
+    if (this.storageKey && storage) this.write(storage, this.storageKey, this.notes);
+  }
+
+  private write(storage: BrowserStorageLike, key: string, notes: readonly DropNote[]): void {
+    try {
+      saveDropNotes(storage, key, notes);
+    } catch (error) {
+      // The notes stay in this view, so only their saving failed; the reader is told.
+      const reason = error instanceof Error ? error.message : String(error);
+      this.error = `Notes are not saved in this browser: ${reason}`;
+    }
+  }
+
+  /** Another tab changed this drop's draft: show it, so neither tab overwrites the other. */
+  private readonly onStorage = (event: StorageEvent): void => {
+    if (!this.storageKey || event.key !== this.storageKey || this.sending) return;
+    this.notes = loadDropNotes(getBrowserLocalStorage(), this.storageKey);
+    this.history = [];
+    this.dropOrphanEditor();
+    this.host.requestUpdate();
+  };
+
+  /** An editor whose note is gone (undo, another tab) would save into nothing. */
+  private dropOrphanEditor(): void {
+    const editing = this.composer?.editingId;
+    if (editing && !this.notes.some((note) => note.id === editing)) this.composer = null;
   }
 
   private flash(notice: string): void {

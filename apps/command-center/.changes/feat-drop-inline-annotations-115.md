@@ -1,0 +1,1 @@
+- Add `prove-drop-annotations.mjs`, a browser proof of review notes on drops at desktop and phone sizes: markdown and pin/box notes, links inside the drop staying clickable, and the exact `native.session.send` request when notes are sent or refused.

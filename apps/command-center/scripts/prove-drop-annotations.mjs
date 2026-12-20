@@ -40,7 +40,8 @@ const STATE = `const host=all.find(e=>(e.tagName==='CLIPBOARD-PANEL'||e.tagName=
     pins:qa('.dn-layer .dn-pin').length,boxes:qa('.dn-layer .dn-box').length,
     notice:text(q('[data-testid=dn-notice]')),error:text(q('[data-testid=dn-error]')),
     target:q('[data-testid=dn-target]')?.selectedOptions[0]?.textContent.trim()??'',
-    send:text(q('[data-testid=dn-send]')),
+    send:text(q('[data-testid=dn-send]')),layerHeight:layer?Math.round(layer.getBoundingClientRect().height):0,
+    fullscreen:all.some(e=>e.tagName==='PREVIEW-FULLSCREEN-FRAME'&&e.hasAttribute('fullscreen')),
     offscreen:qa('.dn-tray button,.dn-tray select,.preview-bar .btn').filter(e=>shown(e)&&e.getBoundingClientRect().right>innerWidth+1).map(e=>text(e)),
     barWidth:bar?Math.round(bar.right):0,steps:history.length};`;
 
@@ -245,12 +246,14 @@ async function overlayNotes(ctx, name, beside) {
   let link = await linkPoint();
   // While annotating, a click on the drop's link places a pin instead of following it.
   await keys.tap(link);
+  const composing = await drive.reach((s) => s.composer, 'pin composer');
+  assert.equal(composing.layerHeight, on.layerHeight, 'the open note leaves the frame size alone');
   await writeNote(drive, keys, 'Make this link a button', { ctrlEnter: true });
   assert.equal((await drive.state()).steps, on.steps, 'the layer took the click, not the frame');
 
   await drive.click("id('dn-shape-box')");
-  const from = await pointIn(drive, "r.querySelector('[data-testid=dn-layer]')", 0.2, 0.4);
-  const to = await pointIn(drive, "r.querySelector('[data-testid=dn-layer]')", 0.7, 0.6);
+  const from = await pointIn(drive, "r.querySelector('[data-testid=dn-layer]')", 0.2, 0.12);
+  const to = await pointIn(drive, "r.querySelector('[data-testid=dn-layer]')", 0.7, 0.3);
   await keys.drag(from, to);
   const boxed = await writeNote(drive, keys, 'Heading needs contrast', { ctrlEnter: false });
   assert.deepEqual([boxed.pins, boxed.boxes, boxed.sandbox], [1, 1, SANDBOX]);
@@ -265,6 +268,8 @@ async function overlayNotes(ctx, name, beside) {
     'annotate off',
   );
   link = await linkPoint();
+  // The pointer rests on the link first: the frame's process hit-tests only after the layer let go.
+  await keys.hover(link);
   await keys.tap(link);
   await drive.reach((s) => s.steps === off.steps + 1, 'link inside the drop followed');
 
@@ -309,11 +314,37 @@ async function overlayNotes(ctx, name, beside) {
   );
   await drive.click("id('dn-send')");
   const failed = await drive.reach((s) => s.error && !s.send.startsWith('Sending'), 'send refused');
-  assert.match(failed.error, /^Not sent: .*Your notes are kept\.$/);
+  assert.match(
+    failed.error,
+    /^Not confirmed: .*Your notes are kept; sending again will not duplicate it\.$/,
+  );
   assert.deepEqual([failed.notes.length, failed.count], [1, '1']);
+  // Sending the same review again reuses its command id, so it can never arrive twice.
+  const tries = sends.length;
+  await drive.click("id('dn-send')");
+  await until(() => sends.length === tries + 1, 'retry frame');
+  await drive.reach((s) => s.error && !s.send.startsWith('Sending'), 'retry refused');
+  assert.equal(sends.at(-1).commandId, sends.at(-2).commandId, 'retry reuses the command id');
+  assert.equal(sends.at(-1).text, sends.at(-2).text);
   await shot(drive, `${name}-4-send-refused`);
+  if (name === 'desktop') await escapeInFullscreen(drive, keys, linkPoint);
   log(`${name} overlay notes`, JSON.stringify({ params, error: failed.error }));
   return { params, error: failed.error };
+}
+
+/** In fullscreen, Escape closes the open note first, then annotate mode, then fullscreen. */
+async function escapeInFullscreen(drive, keys, linkPoint) {
+  await drive.click("id('workspace-drop-fullscreen')");
+  await drive.reach((s) => s.fullscreen && s.mode === 'pin', 'fullscreen while annotating');
+  await keys.tap(await linkPoint());
+  await drive.reach((s) => s.composer && s.fullscreen, 'note open in fullscreen');
+  const escape = () => keys.key('Escape', 'Escape', 27);
+  await escape();
+  await drive.reach((s) => !s.composer && s.active && s.fullscreen, 'Escape closes the note only');
+  await escape();
+  await drive.reach((s) => !s.active && s.fullscreen, 'Escape leaves annotate, stays fullscreen');
+  await escape();
+  await drive.reach((s) => !s.fullscreen, 'Escape leaves fullscreen');
 }
 
 async function prove({ page, drive, call, create, client }) {
