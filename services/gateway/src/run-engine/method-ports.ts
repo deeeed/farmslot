@@ -108,6 +108,7 @@ export interface RunEngineDispatchPreviewInternalOptions {
   overridePrincipalId?: string;
   includeProfileFit?: boolean;
   candidateTemplate?: EvalCandidateTemplate;
+  skillsSourceOverride?: Run['skillsSourceOverride'];
   automaticLoadPinned?: boolean;
   sourcePlans?: SourceSlotPlans;
   sourcePlanningReady?: boolean;

@@ -55,7 +55,14 @@ git('add', '.');
 git('commit', '-qm', 'loop 1');
 git('checkout', '-qb', 'loop-2');
 await writeLoop('loop 2');
-git('commit', '-qam', 'loop 2');
+// Only the override has this template, so every selection before dispatch must read the override.
+const templateId = 'dev/loop-2';
+await writeFile(
+  path.join(skills, `templates/${templateId}.md`),
+  `---\nid: ${templateId}\nflow: dev\nplatforms: [cli]\n---\n# Skills loop 2\n- [ ] Observe.\n`,
+);
+git('add', '.');
+git('commit', '-qm', 'loop 2');
 const loop2Sha = git('rev-parse', 'HEAD');
 git('checkout', '-q', 'main');
 
@@ -190,7 +197,8 @@ try {
   run = (
     await call<{ run: Run }>('run.create', {
       project,
-      slotId: slot,
+      // No slot: FIND_SLOT places the run on the remote node.
+      executionTemplateId: templateId,
       flowType: 'dev',
       mode: 'autonomous',
       lane: 'validation',
@@ -238,13 +246,13 @@ try {
     nodeCheckout,
     new RegExp(`/skills-overrides/ref-${loop2Sha}-[0-9a-f]{16}/checkout$`),
   );
-  const nodeTemplate = path.join(nodeCheckout, 'templates/dev/core.md');
+  const nodeTemplate = path.join(nodeCheckout, `templates/${templateId}.md`);
   assert.match(await readFile(nodeTemplate, 'utf8'), /Skills loop 2/);
   assert.equal((await stat(nodeTemplate)).mode & 0o222, 0, 'node copy is read-only');
   const taskDir = path.dirname(path.resolve(slotRepo, run.taskFile));
   const handoff = JSON.parse(await readFile(path.join(taskDir, 'inputs/handoff.json'), 'utf8'));
   assert.equal(handoff.executionTemplate.skillsSourceOverride.resolvedSha, loop2Sha);
-  // The node's task init stamps the template it selected; the base checkout's loop 1 hashes differently.
+  // The node's task init stamps the template it selected.
   const slotHandoff = JSON.parse(
     await readFile(
       path.join(slotRepo, '.task/feat', path.basename(taskDir), 'inputs/handoff.json'),
@@ -266,12 +274,19 @@ try {
   await stack.connection().call('run.cancel', { runId: run.id }, { timeoutMs: 180_000 });
   await chmod(nodeTemplate, 0o600);
   await appendFile(nodeTemplate, 'tampered\n');
-  const refusal = await stack
-    .connection()
-    .call('slot.prepare', { slotId: slot, skillsRef: 'loop-2' }, { timeoutMs: 120_000 })
-    .then(() => undefined, String);
-  result.refusal = refusal;
-  assert.match(refusal ?? 'prepare succeeded', /stale or mutated/);
+  // `bindOnly` without a run to bind is a full prepare, so it needs the node copy as well.
+  for (const options of [{}, { bindOnly: true }]) {
+    const refusal = await stack
+      .connection()
+      .call(
+        'slot.prepare',
+        { slotId: slot, skillsRef: 'loop-2', ...options },
+        { timeoutMs: 120_000 },
+      )
+      .then(() => undefined, String);
+    result.refusal = refusal;
+    assert.match(refusal ?? 'prepare succeeded', /stale or mutated/);
+  }
   result.status = 'PASS';
 } catch (error) {
   result.error = error instanceof Error ? error.stack : String(error);

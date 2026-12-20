@@ -23,7 +23,7 @@ const MAX_BUNDLE_BYTES = 512 * 1024 * 1024;
 
 /**
  * Digest of every entry in a bundle, `.git` and permission bits included, so equal digests mean the
- * node holds the bytes and the read-only modes the gateway verified.
+ * node holds the bytes and modes the gateway verified. An entry that is not read-only is refused.
  */
 export async function bundleDigest(root) {
   const hash = createHash('sha256').update('skills-bundle-v1\n');
@@ -34,6 +34,10 @@ export async function bundleDigest(root) {
     const full = path.join(root, relative);
     const info = await lstat(full);
     const mode = info.mode & 0o777;
+    if (!info.isSymbolicLink() && mode & ~0o500)
+      throw new Error(
+        `Skills snapshot bundle ${root} is stale or mutated (${relative || '.'} has mode ${mode.toString(8)}); remove the corrupted bundle and retry.`,
+      );
     entries += 1;
     if (info.isFile()) bytes += info.size;
     if (entries > MAX_BUNDLE_ENTRIES || bytes > MAX_BUNDLE_BYTES)

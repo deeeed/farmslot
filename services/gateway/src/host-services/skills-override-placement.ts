@@ -1,6 +1,6 @@
 // Where a per-run Skills override is resolved (the gateway host) and consumed (the slot's host).
 import { randomUUID } from 'node:crypto';
-import { readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -76,7 +76,9 @@ export async function verifySkillsOverrideForSlot(
 }
 
 async function archiveBundle(bundleDir: string): Promise<Buffer> {
-  const archive = path.join(os.tmpdir(), `farmslot-skills-${randomUUID()}.tgz`);
+  // A private directory: the archive holds files the snapshot keeps owner-only.
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'farmslot-skills-'));
+  const archive = path.join(directory, 'bundle.tgz');
   try {
     const result = await execFileArgv(
       ['tar', '--no-xattrs', '-czf', archive, '-C', bundleDir, '.'],
@@ -87,7 +89,7 @@ async function archiveBundle(bundleDir: string): Promise<Buffer> {
       throw new Error(`Skills snapshot archive failed: ${result.stderr.trim()}`);
     return await readFile(archive);
   } finally {
-    await rm(archive, { force: true });
+    await rm(directory, { recursive: true, force: true });
   }
 }
 

@@ -82,6 +82,18 @@ test('each missing or drifted setting names the node and a fix command for it', 
   }
 });
 
+test('fix commands survive spaces and a home-relative path', () => {
+  const source = { ...node('a'), host: 'me@a.local', skillsDir: '/my work/skills' };
+  const target = { ...node('b', { skills: null }), host: 'me@b.local', skillsDir: '~/my skills' };
+  const check = nodeParityChecks([source, target]).find(({ id }) => id === 'skills');
+  // What the node's shell receives once the operator's shell has read the hint.
+  const hint = check?.hint ?? '';
+  const words = execFileSync('sh', ['-c', `ssh() { printf '%s\\n' "$@"; }; ${hint}`], {
+    encoding: 'utf8',
+  });
+  assert.equal(words, "me@b.local\ngit clone 'me@a.local:/my work/skills' ~/'my skills'\n");
+});
+
 test('a node that cannot be probed fails by name and does not hide the others', async () => {
   const { checks } = await nodeParitySection(async () => [
     node('a'),

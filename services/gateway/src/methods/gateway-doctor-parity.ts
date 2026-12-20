@@ -22,6 +22,7 @@ const probeProgram = loadNodeProgram(
 
 export interface NodeParityReport {
   machine: string;
+  /** SSH destination, `user@host` when the pool names a user. */
   host: string;
   skillsDir?: string;
   facts?: NodeParityFacts;
@@ -38,6 +39,10 @@ interface ParityItem {
 
 const ssh = (node: NodeParityReport, command: string, flags = '') =>
   `ssh ${flags}${node.host} ${shellQuote(command)}`;
+
+/** Quotes a path for a remote shell, which still has to expand a leading `~`. */
+const remotePath = (value: string) =>
+  value.startsWith('~/') ? `~/${shellQuote(value.slice(2))}` : shellQuote(value);
 
 /** Copies a home-relative file between nodes over SSH, so its content is never printed. */
 const copyFile = (file: string, secret: boolean) => {
@@ -66,7 +71,7 @@ function runtimeItems(name: string): ParityItem[] {
       fix: (node) =>
         ssh(
           node,
-          `corepack enable --install-directory ${shellQuote(node.facts?.runtimes[name]?.bin ?? `<${name}>`)} yarn`,
+          `corepack enable --install-directory ${remotePath(node.facts?.runtimes[name]?.bin ?? `<${name}>`)} yarn`,
         ),
     },
   ];
@@ -92,11 +97,11 @@ const FIXED_ITEMS: ParityItem[] = [
     fix: (node, baseline) => {
       const dir = node.skillsDir;
       if (!dir) return `set METAMASK_SKILLS_DIR in pool/${node.machine}.json`;
-      const at = shellQuote(dir);
+      const at = remotePath(dir);
       if (!node.facts?.skills)
         return ssh(
           node,
-          `git clone ${baseline?.host ?? '<host>'}:${baseline?.skillsDir ?? dir} ${at}`,
+          `git clone ${shellQuote(`${baseline?.host ?? '<host>'}:${baseline?.skillsDir ?? dir}`)} ${at}`,
         );
       if (node.facts.skills.dirty)
         return `${ssh(node, `git -C ${at} status --short`)}, then commit or remove those changes`;
@@ -199,24 +204,25 @@ async function probeConnectedNodes(): Promise<NodeParityReport[]> {
     nodes.map(async ({ machine, farmPaths }): Promise<NodeParityReport> => {
       const slots = pools.filter((pool) => pool.machine === machine).flatMap((pool) => pool.slots);
       if (!slots[0]) return { machine, host: machine, error: 'no pool slot names this machine' };
-      const vars = await loadSlotVars(slots[0].id);
-      const env = vars.machineEnv ?? {};
-      const skillsDir = env.METAMASK_SKILLS_DIR;
-      const report = { machine, host: vars.host, skillsDir };
-      const request: NodeParityRequest = {
-        nodeBins: Object.fromEntries(
-          Object.entries(env).filter(([name]) => /(^|_)NODE\d*_BIN$/.test(name)),
-        ),
-        skillsDir,
-        nodeRoot: farmPaths?.code.node,
-      };
+      let report: NodeParityReport = { machine, host: machine };
       try {
+        const vars = await loadSlotVars(slots[0].id);
+        const env = vars.machineEnv ?? {};
+        const skillsDir = env.METAMASK_SKILLS_DIR;
+        report = { machine, host: vars.sshTarget || vars.host, skillsDir };
+        const request: NodeParityRequest = {
+          nodeBins: Object.fromEntries(
+            Object.entries(env).filter(([name]) => /(^|_)NODE\d*_BIN$/.test(name)),
+          ),
+          skillsDir,
+          nodeRoot: farmPaths?.code.node,
+        };
         const facts = await runNodeProgram<NodeParityFacts>(vars, probeProgram, request, {
           timeout: PROBE_TIMEOUT_MS,
         });
         return { ...report, facts };
       } catch (error) {
-        // One unreachable node must not hide the others; its failure is reported as a check.
+        // One unreachable or misconfigured node must not hide the others; its failure is reported as a check.
         return { ...report, error: error instanceof Error ? error.message : String(error) };
       }
     }),

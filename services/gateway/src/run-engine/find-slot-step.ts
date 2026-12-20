@@ -2494,6 +2494,7 @@ async function findSlotAttempt(
             includeProfileFit: false,
             priorQa: run.priorQa,
             candidateTemplate: run.engineState?.evalExperiment?.candidateTemplate,
+            skillsSourceOverride: run.skillsSourceOverride,
             automaticLoadPinned,
             sourcePlans,
             ...capabilitySelection,

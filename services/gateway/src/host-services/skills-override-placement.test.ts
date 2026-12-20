@@ -125,6 +125,16 @@ test('a mutated node copy is refused instead of reused or replaced', async (t) =
   assert.equal(uploads.length, 1);
 });
 
+test('a gateway snapshot that lost its read-only modes is not sent', async (t) => {
+  const { override, slot, io, uploads } = await fixture(t);
+  await chmod(path.join(override.resolvedPath, 'skills/cook/SKILL.md'), 0o600);
+  await assert.rejects(
+    materializeSkillsOverrideOnSlot(slot('s-1'), override, io),
+    /stale or mutated \(checkout\/skills\/cook\/SKILL\.md has mode 600\)/,
+  );
+  assert.equal(uploads.length, 0);
+});
+
 test('a delivery that arrives damaged publishes nothing and can be retried', async (t) => {
   const { root, override, slot, io, nodeCache } = await fixture(t);
   const other = path.join(root, 'other');

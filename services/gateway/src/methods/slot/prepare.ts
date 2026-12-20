@@ -376,7 +376,7 @@ async function slotPrepareWithSources(
     if (sentinel) startPrepareSentinelHeartbeat(sentinel);
     // Delivered to a remote slot's node before the old worker stops, so a refusal replaces nothing.
     const slotSkillsOverride =
-      resolvedSkillsOverride && vars.slotEnabled && !params.bindOnly
+      resolvedSkillsOverride && vars.slotEnabled && !(params.bindRunId && params.bindOnly)
         ? await materializeSkillsOverrideOnSlot(vars, resolvedSkillsOverride)
         : resolvedSkillsOverride;
     await retireNativeWorkersForSlot(params.slotId, params.runId);
