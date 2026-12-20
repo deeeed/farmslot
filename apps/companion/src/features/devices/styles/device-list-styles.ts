@@ -78,7 +78,7 @@ export const deviceListStyles = StyleSheet.create({
   hostName: { color: colors.textPrimary, flex: 1, fontSize: fonts.sizeLg, fontWeight: '700' },
   hostCount: { ...tabularNums, color: colors.textMuted, fontSize: fonts.sizeSm },
 
-  shutdown: {
+  idle: {
     alignItems: 'center',
     borderColor: colors.borderSubtle,
     borderRadius: radii.md,
@@ -90,7 +90,7 @@ export const deviceListStyles = StyleSheet.create({
     minHeight: 40,
     paddingHorizontal: spacing.lg,
   },
-  shutdownText: {
+  idleText: {
     ...tabularNums,
     color: colors.textSecondary,
     fontSize: fonts.sizeSm,

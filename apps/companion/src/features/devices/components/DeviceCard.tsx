@@ -6,19 +6,23 @@ import type { FleetDevice } from '@farmslot/protocol';
 
 import { colors } from '../../../lib/theme';
 import { deviceBadges, PLATFORM_LABELS, quarantineReason } from '../device-fleet-model';
-import { deviceKind, deviceStateLabel, shortDeviceId } from '../device-list-model';
+import { type DeviceKind, deviceKind, deviceStateLabel, shortDeviceId } from '../device-list-model';
 import { deviceStyles as styles, TONE_COLORS } from '../styles/device-styles';
 
 import { DeviceButton } from './DeviceButton';
 
+const KIND_ICONS = { physical: 'phone-portrait', simulator: 'desktop-outline' } as const;
+const KIND_LABELS: Record<DeviceKind, string> = { physical: 'Physical', simulator: 'Simulator' };
+
 function deviceDetails(device: FleetDevice, showHost: boolean): string {
+  const kind = deviceKind(device);
   const slots = device.slots.map(({ slotId }) => slotId).filter((id) => id !== device.name);
   return [
-    deviceKind(device) === 'physical' ? 'Physical' : 'Simulator',
+    ...(kind ? [KIND_LABELS[kind]] : []),
     PLATFORM_LABELS[device.platform],
     ...(showHost ? [device.machine] : []),
-    ...(slots.length > 0 ? [slots.join(', ')] : []),
     ...(device.canonicalId === device.name ? [] : [shortDeviceId(device)]),
+    ...(slots.length > 0 ? [slots.join(', ')] : []),
   ].join(' · ');
 }
 
@@ -36,7 +40,7 @@ export const DeviceCard = memo(function DeviceCard({
 }) {
   const quarantine = quarantineReason(device);
   const badges = deviceBadges(device);
-  const physical = deviceKind(device) === 'physical';
+  const kind = deviceKind(device);
   const dot = quarantine ? colors.statusFail : device.running ? colors.statusOk : colors.textMuted;
   return (
     <View style={[styles.card, quarantine ? styles.cardQuarantined : null]}>
@@ -50,9 +54,9 @@ export const DeviceCard = memo(function DeviceCard({
       >
         <View style={styles.cardRow}>
           <Ionicons
-            name={physical ? 'phone-portrait' : 'desktop-outline'}
+            name={kind ? KIND_ICONS[kind] : 'help-circle-outline'}
             size={16}
-            color={physical ? colors.accent : colors.textMuted}
+            color={kind === 'physical' ? colors.accent : colors.textMuted}
           />
           <Text
             numberOfLines={1}
@@ -64,7 +68,7 @@ export const DeviceCard = memo(function DeviceCard({
         {/* State leads the line: the floating Co-Pilot button rests over the right edge. */}
         <View style={styles.cardRow}>
           <View style={[styles.dot, { backgroundColor: dot }]} />
-          <Text numberOfLines={1} style={styles.cardDetails}>
+          <Text numberOfLines={2} style={styles.cardDetails}>
             <Text style={styles.cardState}>{deviceStateLabel(device)}</Text>
             {` · ${deviceDetails(device, !onOpen)}`}
           </Text>

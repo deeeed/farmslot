@@ -33,42 +33,44 @@ export const DEVICE_LIST_FIELDS = {
 } as const;
 
 export const hostFoldId = (machine: string): string => `device-host:${machine}`;
-export const shutdownFoldId = (machine: string): string => `device-shutdown:${machine}`;
+export const idleFoldId = (machine: string): string => `device-idle:${machine}`;
 
 const SIMCTL_UDID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const IPHONE_UDID = /^([0-9a-f]{8}-[0-9a-f]{16}|[0-9a-f]{40})$/i;
 /** A USB serial, `host:port`, or adb's own name for a phone paired over Wi-Fi. */
-const PHONE_SERIAL = /^((?=.*\d)[0-9a-z]{6,}|[\w.-]+:\d+|adb-.+\._tcp\.?)$/i;
+const PHONE_SERIAL = /^((?=.*\d)[0-9a-z]{8,}|[\w.-]+:\d+|adb-.+\._tcp\.?)$/i;
 
 /**
  * The fleet record has no hardware field, so this reads what each tool can name: simctl lists only
  * simulators, `emulator -list-avds` says `available`, and adb calls an emulator `emulator-<port>`.
+ * Null when an Android device no tool lists has a name that could be a serial or an AVD.
  */
-export function deviceKind({ platform, canonicalId, state }: FleetDevice): DeviceKind {
+export function deviceKind({ platform, canonicalId, state }: FleetDevice): DeviceKind | null {
   if (platform === 'ios') return IPHONE_UDID.test(canonicalId) ? 'physical' : 'simulator';
   if (/^emulator-\d+$/.test(canonicalId) || state === 'available') return 'simulator';
   // Any other adb state belongs to a phone; unlisted, only the configured name is left to read.
-  return state !== null || PHONE_SERIAL.test(canonicalId) ? 'physical' : 'simulator';
+  return state !== null || PHONE_SERIAL.test(canonicalId) ? 'physical' : null;
 }
 
 export const isDeviceBusy = (device: FleetDevice): boolean =>
   !isDeviceQuarantined(device) && Boolean(device.lease || device.control);
 
-const SHUT_DOWN = new Set(['Shutdown', 'available']);
+const SIMCTL_OFF = 'Shutdown';
+/** An AVD that can be started. Its tool does not say whether it is running. */
+const AVD_LISTED = 'available';
 
-/** Off, held by nobody and not a phone. An unreported state is not called shut down. */
-export const isShutdownSimulator = (device: FleetDevice): boolean =>
+/** A simulator nobody runs or holds. One whose state no tool reported is not called idle. */
+export const isIdleSimulator = (device: FleetDevice): boolean =>
   !device.running &&
   !device.lease &&
   !device.control &&
-  device.state !== null &&
-  SHUT_DOWN.has(device.state) &&
-  deviceKind(device) === 'simulator';
+  (device.state === SIMCTL_OFF || device.state === AVD_LISTED);
 
 export function deviceStateLabel({ running, state }: FleetDevice): string {
   if (running) return 'Running';
   if (state === null) return 'State unknown';
-  return SHUT_DOWN.has(state) ? 'Shut down' : state;
+  if (state === AVD_LISTED) return 'Available';
+  return state === SIMCTL_OFF ? 'Shut down' : state;
 }
 
 /** A simulator's UDID is long and its name often repeated; the tail tells two apart. */
@@ -89,7 +91,7 @@ function deviceRank(device: FleetDevice): number {
 /** What needs a person first, then what is usable now; phones lead within a rank. */
 export function sortDevices(devices: readonly FleetDevice[]): FleetDevice[] {
   return devices
-    .map((device) => ({ device, rank: deviceRank(device), kind: deviceKind(device) }))
+    .map((device) => ({ device, rank: deviceRank(device), kind: deviceKind(device) ?? 'unknown' }))
     .sort(
       (a, b) =>
         a.rank - b.rank ||
@@ -108,7 +110,7 @@ function searchText(device: FleetDevice): string {
     device.machine,
     device.canonicalId,
     PLATFORM_LABELS[device.platform],
-    deviceKind(device),
+    deviceKind(device) ?? '',
     deviceStateLabel(device),
     device.lease ? holderLabel(device.lease) : '',
     device.control?.label ?? '',
@@ -167,11 +169,20 @@ export interface DeviceHostItem {
 export type DeviceListItem =
   | DeviceHostItem
   | { type: 'device'; device: FleetDevice }
-  | { type: 'shutdown'; machine: string; count: number; expanded: boolean }
+  | {
+      type: 'idle';
+      machine: string;
+      count: number;
+      /** Every one is known to be off; a listed AVD is only known to be available. */
+      allShutDown: boolean;
+      expanded: boolean;
+    }
   | { type: 'no-match' };
 
 export interface DeviceListView {
   items: DeviceListItem[];
+  /** The devices that pass the filters, in fleet order. */
+  matches: FleetDevice[];
   fleet: { running: number; physical: number; total: number };
   stateCounts: Record<DeviceStateFilter, number>;
   hosts: string[];
@@ -184,8 +195,8 @@ export function deviceListItemKey(item: DeviceListItem): string {
       return `host:${item.machine.machine}`;
     case 'device':
       return `device:${item.device.id}`;
-    case 'shutdown':
-      return `shutdown:${item.machine}`;
+    case 'idle':
+      return `idle:${item.machine}`;
     case 'no-match':
       return 'no-match';
   }
@@ -217,14 +228,20 @@ function hostItems(
   if (collapsed) return [host];
   const asItem = (device: FleetDevice): DeviceListItem => ({ type: 'device', device });
   const sorted = sortDevices(matched);
-  const shutdown = searching ? [] : sorted.filter(isShutdownSimulator);
-  if (shutdown.length === 0) return [host, ...sorted.map(asItem)];
-  const expanded = folds[shutdownFoldId(name)] === true;
+  const idle = searching ? [] : sorted.filter(isIdleSimulator);
+  if (idle.length === 0) return [host, ...sorted.map(asItem)];
+  const expanded = folds[idleFoldId(name)] === true;
   return [
     host,
-    ...sorted.filter((device) => !isShutdownSimulator(device)).map(asItem),
-    { type: 'shutdown', machine: name, count: shutdown.length, expanded },
-    ...(expanded ? shutdown.map(asItem) : []),
+    ...sorted.filter((device) => !isIdleSimulator(device)).map(asItem),
+    {
+      type: 'idle',
+      machine: name,
+      count: idle.length,
+      allShutDown: idle.every(({ state }) => state === SIMCTL_OFF),
+      expanded,
+    },
+    ...(expanded ? idle.map(asItem) : []),
   ];
 }
 
@@ -238,7 +255,8 @@ export function buildDeviceList(
   const filtered = filterCount > 0;
   const devices = sections.flatMap(({ data }) => data);
   const scoped = devices.filter((device) => matchesScope(device, filters, words));
-  const matched = new Set(scoped.filter((device) => inState(device, filters.state)));
+  const matches = scoped.filter((device) => inState(device, filters.state));
+  const matched = new Set(matches);
   const items = sections.flatMap((section) => {
     if (filters.host && section.machine.machine !== filters.host) return [];
     const own = section.data.filter((device) => matched.has(device));
@@ -247,7 +265,8 @@ export function buildDeviceList(
     return hostItems(section, own, filtered, words.length > 0, folds);
   });
   return {
-    items: filtered && matched.size === 0 ? [{ type: 'no-match' }, ...items] : items,
+    items: filtered && matches.length === 0 ? [{ type: 'no-match' }, ...items] : items,
+    matches,
     fleet: {
       running: runningCount(devices),
       physical: devices.filter((device) => deviceKind(device) === 'physical').length,

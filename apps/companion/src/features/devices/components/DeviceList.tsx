@@ -22,7 +22,7 @@ import type { DevicesScreenModel } from '../use-devices-controller';
 
 import { DeviceCard } from './DeviceCard';
 import { DeviceFilterBar } from './DeviceFilterBar';
-import { DeviceHostHeader, ShutdownToggle } from './DeviceListRows';
+import { DeviceHostHeader, IdleToggle } from './DeviceListRows';
 import { DevicesReadStatus } from './DevicesReadStatus';
 
 const AnimatedDeviceList = createAnimatedFlashList<DeviceListItem>();
@@ -31,19 +31,20 @@ const itemType = ({ type }: DeviceListItem) => type;
 function useDeviceRow({ state, actions, list }: DevicesScreenModel) {
   const { cleaningId } = state;
   const { openDevice, confirmRetryClean } = actions;
-  const { toggleHostFold, toggleShutdown, clearFilters } = list.actions;
+  const { toggleHostFold, toggleIdle, clearFilters } = list.actions;
   return useCallback(
     ({ item }: ListRenderItemInfo<DeviceListItem>) => {
       switch (item.type) {
         case 'host':
           return <DeviceHostHeader item={item} onToggle={toggleHostFold} />;
-        case 'shutdown':
+        case 'idle':
           return (
-            <ShutdownToggle
+            <IdleToggle
               machine={item.machine}
               count={item.count}
+              allShutDown={item.allShutDown}
               expanded={item.expanded}
-              onToggle={toggleShutdown}
+              onToggle={toggleIdle}
             />
           );
         case 'no-match':
@@ -64,7 +65,7 @@ function useDeviceRow({ state, actions, list }: DevicesScreenModel) {
           );
       }
     },
-    [cleaningId, openDevice, confirmRetryClean, toggleHostFold, toggleShutdown, clearFilters],
+    [cleaningId, openDevice, confirmRetryClean, toggleHostFold, toggleIdle, clearFilters],
   );
 }
 

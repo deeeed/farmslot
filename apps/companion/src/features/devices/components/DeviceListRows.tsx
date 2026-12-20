@@ -39,9 +39,8 @@ export function DeviceHostHeader({
         </Text>
         {total > 0 ? (
           <Text style={styles.hostCount}>
-            {matches === null
-              ? `${running} running · ${total} total`
-              : `${matches} of ${total} shown`}
+            {matches === null ? '' : `${matches} match · `}
+            {running} running · {total} total
           </Text>
         ) : null}
       </ScalePressable>
@@ -57,25 +56,27 @@ export function DeviceHostHeader({
   );
 }
 
-export function ShutdownToggle({
+export function IdleToggle({
   machine,
   count,
+  allShutDown,
   expanded,
   onToggle,
 }: {
   machine: string;
   count: number;
+  allShutDown: boolean;
   expanded: boolean;
   onToggle: (machine: string) => void;
 }) {
   return (
     <ScalePressable
-      testID={`device-shutdown-${machine}`}
+      testID={`device-idle-${machine}`}
       accessibilityRole="button"
       accessibilityState={{ expanded }}
       haptic="selection"
       scaleTo={0.985}
-      style={styles.shutdown}
+      style={styles.idle}
       onPress={() => onToggle(machine)}
     >
       <Ionicons
@@ -83,8 +84,9 @@ export function ShutdownToggle({
         size={14}
         color={colors.textMuted}
       />
-      <Text style={styles.shutdownText}>
-        {expanded ? 'Hide' : 'Show'} {count} shutdown {count === 1 ? 'simulator' : 'simulators'}
+      <Text style={styles.idleText}>
+        {expanded ? 'Hide' : 'Show'} {count} {allShutDown ? 'shutdown' : 'idle'}{' '}
+        {count === 1 ? 'simulator' : 'simulators'}
       </Text>
     </ScalePressable>
   );

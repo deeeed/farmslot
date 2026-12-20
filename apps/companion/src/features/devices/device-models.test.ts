@@ -30,7 +30,7 @@ import {
   type DeviceListItem,
   deviceStateLabel,
   hostFoldId,
-  shutdownFoldId,
+  idleFoldId,
   sortDevices,
 } from './device-list-model';
 import { FrameGate } from './device-live-session';
@@ -338,8 +338,8 @@ const row = (item: DeviceListItem): string => {
       return `# ${item.machine.machine}${item.collapsed ? ' (closed)' : ''}`;
     case 'device':
       return item.device.name;
-    case 'shutdown':
-      return `${item.expanded ? 'hide' : 'show'} ${item.count}`;
+    case 'idle':
+      return `${item.expanded ? 'hide' : 'show'} ${item.count}${item.allShutDown ? '' : ' idle'}`;
     case 'no-match':
       return 'no match';
   }
@@ -355,7 +355,8 @@ test('phones and simulators are told apart by what each tool can name', () => {
   assert.equal(deviceKind(fleetDevice('m', 'my sim', { state: null })), 'simulator');
   assert.equal(android('emulator-5554', 'device'), 'simulator');
   assert.equal(android('Pixel_9_API_36', 'available'), 'simulator');
-  assert.equal(android('Pixel_9_API_36', null), 'simulator');
+  assert.equal(android('Pixel_9_API_36', null), null);
+  assert.equal(android('PHONE-1', null), null);
   for (const serial of ['1A2B3C4D5E', '192.168.1.5:5555', 'adb-1A2B-x._adb-tls-connect._tcp'])
     assert.equal(android(serial, null), 'physical', serial);
   assert.equal(android('1A2B3C4D5E', 'unauthorized'), 'physical');
@@ -377,7 +378,7 @@ test('shut-down simulators fold behind one row per host, phones never do', () =>
   const closed = ['# biggy', 'zz broken', 'zz leased', 'zz booted', 'show 4'];
   const others = ['# pro', 'Pixel_9', 'Test iPhone', '# away'];
   assert.deepEqual(rows({}), [...closed, ...others]);
-  assert.deepEqual(rows({}, { [shutdownFoldId('biggy')]: true }), [
+  assert.deepEqual(rows({}, { [idleFoldId('biggy')]: true }), [
     ...closed.slice(0, -1),
     ...['hide 4', 'biggy-mm-2', 'biggy-mm-10', 'iPad (A16)', 'iPad (A16)'],
     ...others,
@@ -399,6 +400,16 @@ test('shut-down simulators fold behind one row per host, phones never do', () =>
     '# biggy',
     'gone',
   ]);
+});
+
+test('a listed AVD is available, not shut down, since its tool cannot say whether it runs', () => {
+  const avd = fleetDevice('biggy', 'Pixel_8_API_35', { platform: 'android', state: 'available' });
+  assert.equal(deviceStateLabel(avd), 'Available');
+  assert.equal(deviceStateLabel(iPadA), 'Shut down');
+  const [section] = listSections();
+  assert.ok(section);
+  const list = buildDeviceList([{ ...section, data: [iPadA, avd] }], ALL, {});
+  assert.deepEqual(list.items.map(row), ['# biggy', 'show 2 idle']);
 });
 
 test('search reads name, host, platform, holder and slot, and needs every word', () => {
@@ -434,6 +445,12 @@ test('filters combine, and counts say what is there and what each state would sh
   const [biggy] = narrowed.items;
   assert.ok(biggy?.type === 'host');
   assert.deepEqual([biggy.running, biggy.total, biggy.matches], [1, 7, 1]);
+  assert.deepEqual(narrowed.matches, [booted], 'what a Focus link without a device may open');
+  assert.deepEqual(
+    all.matches.map(({ id }) => id),
+    [...biggyDevices, iPhone, pixel].map(({ id }) => id),
+    'unfiltered, the order both clients share',
+  );
   assert.equal(activeFilterCount({ ...ALL, query: '  ' }), 0);
   assert.equal(
     activeFilterCount({

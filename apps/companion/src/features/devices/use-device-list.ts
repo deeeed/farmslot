@@ -11,7 +11,7 @@ import {
   type DeviceFilters,
   type DeviceStateFilter,
   hostFoldId,
-  shutdownFoldId,
+  idleFoldId,
 } from './device-list-model';
 
 const FIELDS = DEVICE_LIST_FIELDS;
@@ -61,7 +61,7 @@ export function useDeviceList(sections: readonly DeviceSection[]) {
         }, 'replace');
       },
       toggleHostFold: (machine: string) => toggleFold(hostFoldId(machine)),
-      toggleShutdown: (machine: string) => toggleFold(shutdownFoldId(machine)),
+      toggleIdle: (machine: string) => toggleFold(idleFoldId(machine)),
     };
   }, [view, kind, platform, host]);
 
