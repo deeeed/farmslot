@@ -1,0 +1,3 @@
+- `farmslot recipe run <file> --project-root . --artifacts-dir <dir>` works in any repository without `--action-manifest`, using the built-in core actions.
+- `farmslot recipe bundle` takes `--repo`, `--base` and `--head` from the run's recorded commit when they are left out, and refuses a run made over uncommitted changes.
+- `farmslot recipe bundle --out` also writes `pr-proof.md`, a criteria table ready for a pull request.

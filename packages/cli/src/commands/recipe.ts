@@ -12,7 +12,7 @@ import {
   type RecipeValidationFinding,
   type RecipeValidationResult,
 } from '@farmslot/protocol';
-import { formatRecipeLintResult, lintRecipe } from '@farmslot/recipe-cli';
+import { CORE_ACTION_MANIFEST, formatRecipeLintResult, lintRecipe } from '@farmslot/recipe-cli';
 import type {
   ArtifactValidationResult,
   RecipeArtifactsValidateOptions,
@@ -446,8 +446,9 @@ export function registerRecipeCommand(program: Command): void {
 
     try {
       if (!opts.artifactsDir) throw new Error('Missing --artifacts-dir.');
-      if (!opts.actionManifest) throw new Error('Missing --action-manifest.');
-      const actionManifest = await readRecipeCliJsonFile(opts.actionManifest);
+      const actionManifest = opts.actionManifest
+        ? await readRecipeCliJsonFile(opts.actionManifest)
+        : CORE_ACTION_MANIFEST;
       const runner = createRecipeRunner({
         actionManifest: actionManifest as RecipeActionManifestDocument,
         adapters: createStandardCoreAdapters({

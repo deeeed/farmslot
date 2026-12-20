@@ -1,0 +1,2 @@
+- Export `CORE_ACTION_MANIFEST`, the action manifest for the runner's core actions without `manual`.
+- Add `runEvidenceRevision` and `renderEvidencePrMarkdown` to the harness entry: the commit a run proves, and a bundle as pull request text.

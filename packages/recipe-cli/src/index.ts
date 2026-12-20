@@ -18,6 +18,7 @@ export {
 export { createRecipeCliProgram, type RecipeCliOptions, runRecipeCli } from './cli.js';
 export { type DiscoveryCommandContext, registerDiscoveryCommands } from './commands.js';
 export { explainRecipe, type RecipeComposition, recipeComposition } from './composition.js';
+export { CORE_ACTION_MANIFEST } from './core-action-manifest.js';
 export { DiscoveryError, type DiscoveryErrorCode } from './discovery-error.js';
 export {
   assessRecipe,
