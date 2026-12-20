@@ -1,0 +1,4 @@
+- `farmslot work check` accepts a unit id, with `--root` or `OBSERVABLE_WORK_ROOT`, as well as a file path.
+- Add `farmslot work verify --require-pass`, which exits 1 unless the pass is verified.
+- After `farmslot work put --ask`, `next` tells the owner to read the unit, and the new `replyCommand` is for whoever answers.
+- `farmslot work` error hints repeat your command with the missing or wrong flag marked, instead of an unrelated example, and the `verify` command suggested after `done` names every flag it needs.

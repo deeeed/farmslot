@@ -286,11 +286,11 @@ ow read [ID]                                           -> snapshot or collection
 ow put ID --if-seq N < changes.json                    -> owner edit (also opens an ask)
 ow reply ID --if-seq Q KEY                             -> proposal only
 ow resolve ID --if-seq N accept|reject|withdraw STATE  -> closes the question, sets the next state
-ow check FILE                                          -> validation + supported profiles
-ow verify ID                                           -> { byteIntegrity, targetMatch, executionOutcome }
+ow check ID|FILE                                       -> validation + supported profiles
+ow verify ID [--require-pass]                          -> { byteIntegrity, targetMatch, executionOutcome }
 ```
 
-`put` replaces named mutable fields and preserves the rest. It can't touch an open question, forge a reply or set `last`. Exit codes: `0` success, `2` invalid, `3` conflict or refused, `4` busy, `5` I/O failure (with `commitUnknown: true` when the rename may have happened).
+`put` replaces named mutable fields and preserves the rest. It can't touch an open question, forge a reply or set `last`. Exit codes: `0` success, `1` no verified pass (only with `verify --require-pass`), `2` invalid, `3` conflict or refused, `4` busy, `5` I/O failure (with `commitUnknown: true` when the rename may have happened).
 
 ## 10. Adapters (non-normative)
 

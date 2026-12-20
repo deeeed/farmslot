@@ -1,0 +1,1 @@
+- Evidence checks name an unreadable or altered blob by its digest and no longer print its absolute local path.

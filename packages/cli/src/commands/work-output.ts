@@ -11,44 +11,61 @@ import {
 import { commandPathOf, errorEnvelope, isMachineMode, okEnvelope } from '../envelope.js';
 import { OutputContext } from '../output.js';
 
+import { type FlagFix, WorkUsageError } from './work-input.js';
+
 // What `farmslot work` prints: one envelope or short lines, and always the next valid command.
 
 const quote = (value: string) =>
   /^[\w./:@=+-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
 
+/** What a pass needs. The reader names the target, so nothing here is filled in from the unit. */
+const VERIFY_FLAGS =
+  '--store <evidence-dir> --repo <owner/name> --head <sha> --run-result <file> --require-pass';
+
+// Placeholders stay placeholders: run as printed, an invented value would be a false report.
 const EXAMPLES: Record<string, string> = {
-  init: 'init --title "Fix the login redirect" --total 4',
   read: 'read',
-  put: 'put <id> --if-seq <seq> --note "Running the tests"',
-  step: 'step <id> --if-seq <seq> --done 1 --current "Write the fix"',
   reply: 'reply <id> --if-seq <seq> <choice>',
-  resolve: 'resolve <id> --if-seq <seq> accept running',
-  check: 'check ./work.json',
-  verify: 'verify <id> --store <evidence-dir> --repo <owner/name> --head <sha>',
-  reconcile: 'reconcile --task-dir "$FARMSLOT_TASK_DIR"',
+  resolve: 'resolve <id> --if-seq <seq> <resolution> <state>',
+  verify: `verify <id> ${VERIFY_FLAGS}`,
+  reconcile: 'reconcile --task-dir <dir>',
 };
+/** The verbs whose flags are the report itself. */
+const EDITS = ['init', 'put', 'step'];
 
 export interface WorkCallContext {
   /** The explicit root, repeated in every suggested command. */
   root?: string;
   /** The resolved root, once known. */
   rootPath?: string;
+  /** The root is what was wrong, so suggestions ask for another one. */
+  badRoot?: boolean;
   id?: string;
 }
 
-export function workCommand(rest: string, { root }: WorkCallContext): string {
+export function workCommand(rest: string, { root, badRoot }: WorkCallContext): string {
+  if (badRoot) return `farmslot work ${rest} --root <absolute-dir>`;
   return `farmslot work ${rest}${root === undefined ? '' : ` --root ${quote(root)}`}`;
+}
+
+/** What someone else runs to answer the open question. The choice is left to them. */
+export function replyCommand(
+  { id, seq, ask }: WorkSnapshot,
+  context: WorkCallContext,
+): string | undefined {
+  if (!ask || ask.reply !== undefined) return undefined;
+  return workCommand(`reply ${id} --if-seq ${seq} <choice>`, context);
 }
 
 /** The command that moves this unit on from where it is now. */
 export function nextCommand(snapshot: WorkSnapshot, context: WorkCallContext): string {
   const { id, seq, ask, plan } = snapshot;
   if (isTerminalWorkState(snapshot.state))
-    return workCommand(snapshot.proof ? `verify ${id}` : `read ${id}`, context);
+    return workCommand(snapshot.proof ? `verify ${id} ${VERIFY_FLAGS}` : `read ${id}`, context);
   if (ask?.reply !== undefined)
     return workCommand(`resolve ${id} --if-seq ${seq} accept running`, context);
-  if (ask)
-    return workCommand(`reply ${id} --if-seq ${seq} ${Object.keys(ask.choices)[0]}`, context);
+  // Only someone else may answer, so the owner reads until ask.reply is there.
+  if (ask) return workCommand(`read ${id}`, context);
   if (plan && plan.done < plan.total)
     return workCommand(`step ${id} --if-seq ${seq} --done ${plan.done + 1}`, context);
   return workCommand(`put ${id} --if-seq ${seq} --state done`, context);
@@ -64,47 +81,101 @@ function currentSnapshot({ rootPath, id }: WorkCallContext): WorkSnapshot | unde
   }
 }
 
-function userAction(error: ObservableWorkError, verb: string, context: WorkCallContext): string {
+/** The command as it was given, with the flags in `fix` added or replaced. */
+function sameCommand(
+  cmd: Command,
+  fix: FlagFix,
+  context: WorkCallContext,
+  snapshot?: WorkSnapshot,
+): string {
+  const parts = [cmd.name(), ...cmd.args.map(quote)];
+  const needsId = cmd.registeredArguments.length > 0 && cmd.name() !== 'read';
+  if (needsId && !cmd.args.length) parts.push('<id>');
+  for (const option of cmd.options) {
+    const flag = option.long!;
+    const value: unknown = cmd.getOptionValue(option.attributeName());
+    if (flag === '--root') continue;
+    if (Object.hasOwn(fix, flag)) parts.push(`${flag} ${fix[flag]}`);
+    else if (value === true) parts.push(flag);
+    else if (value !== undefined)
+      for (const entry of Array.isArray(value) ? value : [value])
+        parts.push(`${flag} ${quote(String(entry))}`);
+    else if (flag === '--if-seq') parts.push(`--if-seq ${snapshot?.seq ?? '<seq>'}`);
+  }
+  return workCommand(parts.join(' '), context);
+}
+
+const checkAction = (context: WorkCallContext) =>
+  `${workCommand('check <id>', context)} (or name a file: farmslot work check ./work.json)`;
+
+function userAction(error: ObservableWorkError, cmd: Command, context: WorkCallContext): string {
+  const verb = cmd.name();
   const id = error.details.id ?? context.id;
   if (error.commitUnknown)
     return `Read what was published before acting: ${workCommand(`read ${id ?? ''}`.trim(), context)}`;
   if (error.kind === 'busy') return 'Run the same command again; nothing was written.';
+  if (verb === 'check') return checkAction(context);
   const snapshot = currentSnapshot(context);
-  if (!snapshot) return workCommand(error.kind === 'conflict' ? 'read' : EXAMPLES[verb]!, context);
-  const read = workCommand(`read ${snapshot.id}`, context);
+  const read = workCommand(snapshot ? `read ${snapshot.id}` : 'read', context);
   // After a lost race, or a decision that was not understood, a suggested write could undo
   // someone's choice. The read shows the unit and its next command.
   if (error.kind === 'conflict')
-    return `${read} (it is ${snapshot.state} at seq ${snapshot.seq}); decide from what it shows`;
-  if (snapshot.ask || isTerminalWorkState(snapshot.state) || ['reply', 'resolve'].includes(verb))
-    return read;
-  if (verb === 'step' && snapshot.plan) return nextCommand(snapshot, context);
-  const example = verb === 'step' ? `${EXAMPLES.step} --total 3` : EXAMPLES[verb]!;
-  return workCommand(
-    example.replace('<id>', snapshot.id).replace('<seq>', String(snapshot.seq)),
-    context,
-  );
+    return snapshot
+      ? `${read} (it is ${snapshot.state} at seq ${snapshot.seq}); decide from what it shows`
+      : read;
+  const edit = EDITS.includes(verb);
+  const refusesEdits = snapshot && (snapshot.ask || isTerminalWorkState(snapshot.state));
+  if (snapshot && ['reply', 'resolve'].includes(verb)) return read;
+  if (edit && refusesEdits) return read;
+  return fixAction(error, cmd, context, snapshot);
+}
+
+/** How to correct a call that was refused as given, for a unit that can take it. */
+function fixAction(
+  error: ObservableWorkError,
+  cmd: Command,
+  context: WorkCallContext,
+  snapshot: WorkSnapshot | undefined,
+): string {
+  const verb = cmd.name();
+  const edit = EDITS.includes(verb);
+  const fix = error instanceof WorkUsageError ? error.fix : undefined;
+  if (fix || context.badRoot || error.kind === 'io' || (edit && error instanceof WorkUsageError))
+    return sameCommand(cmd, fix ?? {}, context, snapshot);
+  // The unit cannot be found or read: the list shows the ones there are.
+  if (!snapshot && context.id) return workCommand('read', context);
+  // The message names the field; the help names what each flag accepts.
+  if (edit) return `farmslot work ${verb} --help`;
+  return workCommand(EXAMPLES[verb]!.replace('<id>', snapshot?.id ?? '<id>'), context);
+}
+
+export interface WorkResult {
+  data: unknown;
+  text: string;
+  /** Not 0 when the command worked but its verdict is negative, as in `doctor`. */
+  exitCode?: number;
 }
 
 /** Run one verb and report it with the spec's exit codes. */
 export async function runWorkCommand(
   cmd: Command,
   context: WorkCallContext,
-  action: () => Promise<{ data: unknown; text: string }> | { data: unknown; text: string },
+  action: () => Promise<WorkResult> | WorkResult,
 ): Promise<void> {
   const output = new OutputContext(cmd.optsWithGlobals<{ json?: boolean }>().json === true);
   const machine = isMachineMode(output);
   const path = commandPathOf(cmd);
   try {
-    const { data, text } = await action();
-    if (machine) output.writeJson(okEnvelope(path, data));
+    const { data, text, exitCode = 0 } = await action();
+    if (machine) output.writeJson({ ...okEnvelope(path, data), exitCode });
     else output.write(text);
+    if (exitCode) process.exitCode = exitCode;
   } catch (error) {
     const failure =
       error instanceof ObservableWorkError
         ? error
         : new ObservableWorkError('io', error instanceof Error ? error.message : String(error));
-    const taught = Object.assign(failure, { userAction: userAction(failure, cmd.name(), context) });
+    const taught = Object.assign(failure, { userAction: userAction(failure, cmd, context) });
     if (machine) {
       const envelope = errorEnvelope(path, taught);
       output.writeJson({
@@ -128,13 +199,15 @@ export function teachUsageErrors(command: Command): Command {
   return command.exitOverride((error) => {
     if (error.exitCode === 0) throw error;
     const output = new OutputContext(process.argv.includes('--json'));
+    const verb = command.name() === 'work' ? '' : `${command.name()} `;
+    const help = `farmslot work ${verb}--help`;
     if (isMachineMode(output)) {
       const taught = Object.assign(new Error(error.message), {
         code: 'USAGE_ERROR',
-        userAction: workCommand(EXAMPLES[command.name()] ?? '--help', {}),
+        userAction: help,
       });
       output.writeJson({ ...errorEnvelope(commandPathOf(command), taught), exitCode: 2 });
-    } else process.stderr.write(`Next: ${workCommand(EXAMPLES[command.name()] ?? '--help', {})}\n`);
+    } else process.stderr.write(`Next: ${help}\n`);
     // Reported here; the help code tells the entry point to keep the exit code and print nothing.
     throw new CommanderError(2, 'commander.help', error.message);
   });
