@@ -69,7 +69,7 @@ It exits 1 unless the recipe passes. On a failure, fix the product, commit, and 
 
 Built-in actions: `command`, `wait`, `assert_output`, `assert_exit_code`, `assert_file`, `assert_json`, `state_read`, `switch`, `watch_logs`, `index_artifacts`.
 
-For a still, have a `command` node take the screenshot during the run, with the project's own browser script or `capture-helper snapshot --window-id <id> --output "$RECIPE_ARTIFACTS_DIR/page.png"`. Then add it with an `index_artifacts` node: `"artifacts": ["page.png"]`.
+For a still, have a `command` node take the screenshot during the run, with the project's own browser script or `capture-helper snapshot --window-id <id> --output "$RECIPE_ARTIFACTS_DIR/page-ac1.png"`. Then add it with an `index_artifacts` node: `"artifacts": ["page-ac1.png"]`. Pick a path that does not exist in the project: a project file with the same relative path wins over the new capture.
 
 ## Step 2: Freeze
 
@@ -77,13 +77,13 @@ For a still, have a `command` node take the screenshot during the run, with the 
 farmslot recipe bundle .proof/run-1 --ask "<the request, as the user wrote it>" --out .proof/evidence
 ```
 
-The repository, base and head come from the run. `EVIDENCE_SOURCE_DIRTY` means you ran before committing: commit, then repeat step 1. Pass `--base <sha>` when the pull request targets another branch.
+The repository, base and head come from the run. `EVIDENCE_SOURCE_DIRTY` means you ran before committing, and `EVIDENCE_SOURCE_CHANGED` that the checkout changed since, perhaps by the recipe itself. Commit or undo the changes, then repeat step 1. Pass `--base <sha>` when the pull request targets another branch.
 
 The folder holds `pr-proof.md`, the page at `bundles/<hash>/index.html` and its images under `blobs/`.
 
 ## Step 3: Publish
 
-Read `pr-proof.md` first. If a criterion is not `proven`, go back to step 1, or tell the user what is unproven and let them decide.
+Read `pr-proof.md` first. If it says the run failed, or a criterion is not `proven`, go back to step 1, or tell the user what is unproven and let them decide.
 
 ```bash
 (cat .proof/summary.md; echo; cat .proof/evidence/pr-proof.md) > .proof/body.md

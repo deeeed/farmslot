@@ -38,13 +38,16 @@ Rules:
 - **Core actions are built in.** With `--project-root` and no `--action-manifest`, a run uses the
   manifest for the runner's core actions. `manual` is not in it: it passes without observing
   anything, and no farm gate follows it here. UI actions still need a project manifest and adapter.
-- **The run names its commit.** `bundle` takes the head from the commit the runner observed, the
-  repository from that checkout's `origin`, and the base from the merge base with origin's default
-  branch. A run over modified tracked files is refused, because it proves no commit. The runner
-  does not count untracked files as changes, so the skill tells agents to commit first. Explicit
-  `--repo`, `--base` and `--head` still win.
+- **The run names its commit.** `bundle` takes the head from the commit the runner observed before
+  the first step. It refuses when tracked files were modified then, or when the checkout no longer
+  matches that commit, because such a run proves no commit. The repository comes from the checkout's
+  `origin`, and the base from the merge base with origin's default branch. Untracked files do not
+  count as changes, and a step that edits a tracked file and restores it goes unseen, so the skill
+  tells agents to commit first. Explicit `--repo`, `--base` and `--head` still win, and an explicit
+  `--head` skips these checks.
 - **The page and text share one source.** Both render from the frozen `EvidenceReviewBundle`. No
-  model writes a verdict. A failed run can be bundled, and its table says failed.
+  model writes a verdict. A failed run can be bundled. Its text says the
+  run failed, even when every criterion was proven before the failing step.
 - **No second format.** External sessions produce the same bundle as a farm run. A team that later
   installs a Gateway keeps its recipes and old pages.
 
@@ -69,7 +72,9 @@ Farmslot promises in return:
 - **Exit codes:** `recipe run` exits 1 unless the recipe passes. `recipe bundle` exits 0 once the
   evidence is written, whatever it says, so a caller gates on the run or on `criteria[].verdict` in `bundle.json`.
 - **`--json`:** `bundle` returns `bundleId`, `reviewUrl` and `prMarkdown`, the path of the text.
-- **No connection:** neither command opens one with `--out`. The CLI test enforces this.
+- **No connection:** with `--out`, neither command opens one, beyond what the recipe's own steps do.
+  The CLI test refuses sockets in every Node process. Git runs only local reads, though in a partial
+  clone Git itself may fetch a missing object.
 
 ### t3code
 

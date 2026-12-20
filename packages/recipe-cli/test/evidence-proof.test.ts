@@ -5,9 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 
+import { EVIDENCE_REVIEW_BUNDLE_SCHEMA, type EvidenceReviewBundle } from '@farmslot/protocol';
 import { createRecipeRunner, createStandardCoreAdapters } from '@farmslot/recipe-runner';
 
 import { CORE_ACTION_MANIFEST } from '../src/core-action-manifest.js';
+import { renderEvidencePrMarkdown } from '../src/harness/evidence-pr-markdown.js';
 import { runEvidenceRevision } from '../src/harness/evidence-revision.js';
 
 test('the built-in manifest declares every core action except manual', () => {
@@ -41,7 +43,9 @@ function checkout(t: TestContext, origin: string) {
       { cwd: root, encoding: 'utf8' },
     ).trim();
   git('init', '-q', '-b', 'main');
-  git('commit', '-q', '--allow-empty', '-m', 'base');
+  fs.writeFileSync(path.join(root, 'app.js'), 'one');
+  git('add', '.');
+  git('commit', '-qm', 'base');
   git('remote', 'add', 'origin', origin);
   const runDir = path.join(root, 'run');
   fs.mkdirSync(runDir);
@@ -49,7 +53,7 @@ function checkout(t: TestContext, origin: string) {
     fs.writeFileSync(path.join(runDir, 'summary.json'), JSON.stringify(value));
   const head = git('rev-parse', 'HEAD');
   summary({ sourceCommit: head, sourceDirty: false, sourceRoot: '..' });
-  return { git, head, runDir, summary };
+  return { root, git, head, runDir, summary };
 }
 
 test('a run names its repository from the usual remote spellings', (t) => {
@@ -80,4 +84,55 @@ test('a revision the run cannot vouch for is refused, never guessed', (t) => {
   refused({}, 'EVIDENCE_REVISION_UNKNOWN');
   fs.rmSync(path.join(runDir, 'summary.json'));
   refused({}, 'EVIDENCE_RUN_UNFINISHED');
+});
+
+test('a checkout the run changed, or that moved on, no longer proves the commit', (t) => {
+  const { root, git, head, runDir } = checkout(t, 'git@github.com:acme/notes.git');
+  const given = { base: head };
+  fs.writeFileSync(path.join(root, 'app.js'), 'rewritten by a build step');
+  assert.throws(() => runEvidenceRevision(runDir, given), { code: 'EVIDENCE_SOURCE_CHANGED' });
+  git('commit', '-qam', 'next');
+  assert.throws(() => runEvidenceRevision(runDir, given), { code: 'EVIDENCE_SOURCE_CHANGED' });
+  assert.equal(runEvidenceRevision(runDir, { ...given, head }).headSha, head);
+});
+
+test('the base comes from the default branch, never from another that happens to match', (t) => {
+  const { git, head, runDir } = checkout(t, 'git@github.com:acme/notes.git');
+  git('update-ref', 'refs/remotes/origin/main', head);
+  assert.equal(runEvidenceRevision(runDir, {}).baseSha, head);
+  const unrelated = git('commit-tree', `${head}^{tree}`, '-m', 'unrelated');
+  git('update-ref', 'refs/remotes/origin/trunk', unrelated);
+  git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk');
+  assert.throws(() => runEvidenceRevision(runDir, {}), { code: 'EVIDENCE_REVISION_UNKNOWN' });
+});
+
+test('bundle text stays plain words in the pull request, and a failed run says so', () => {
+  const criterion = {
+    id: 'AC-1',
+    text: 'See https://example.com, www.example.com, @octocat, #12 | <b>`x`</b>\nnext',
+    registration: 'registered' as const,
+    verdict: 'proven' as const,
+    cases: [],
+    counts: { proven: 0, failed: 0, missing: 0, scopeReview: 0 },
+  };
+  const bundle: EvidenceReviewBundle = {
+    schema: EVIDENCE_REVIEW_BUNDLE_SCHEMA,
+    task: { initialAsk: 'Ask.' },
+    repo: { name: 'acme/notes', baseSha: 'a'.repeat(40), headSha: 'b'.repeat(40) },
+    run: { id: 'run', recipe: 'Recipe', endedAt: '2026-01-01T00:00:00.000Z', producer: 'test' },
+    criteria: [criterion],
+    story: [],
+    policy: { mode: 'stills', tier: 'org' },
+    redaction: { scrubber: 'none', version: 1 },
+  };
+  const passed = renderEvidencePrMarkdown(bundle, true);
+  // The exact text GitHub's renderer leaves without a link, a mention or markup.
+  assert.ok(
+    passed.includes(
+      '| See https\u200b://example.com, www\u200b.example.com, @\u200boctocat, #\u200b12 \\| &lt;b&gt;\\`x\\`&lt;/b&gt; next |',
+    ),
+    passed,
+  );
+  assert.doesNotMatch(passed, /run failed/u);
+  assert.match(renderEvidencePrMarkdown(bundle, false), /^❌ The recipe run failed\.$/mu);
 });

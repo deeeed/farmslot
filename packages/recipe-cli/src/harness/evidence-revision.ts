@@ -15,16 +15,39 @@ function refuse(code: string, message: string): never {
   throw Object.assign(new Error(message), { code });
 }
 
-function mergeBase(root: string, head: string): string | undefined {
-  for (const branch of DEFAULT_BRANCHES) {
-    try {
-      return readGit(root, ['merge-base', head, branch]).toString('utf8').trim();
-    } catch (error) {
-      // Git exits non-zero when this remote has no such branch; a missing git is a real failure.
-      if (typeof (error as { status?: unknown }).status !== 'number') throw error;
-    }
+/** Git's answer, or undefined when it has none and exits non-zero; a missing git is a failure. */
+function gitAnswer(root: string, args: readonly string[]): string | undefined {
+  try {
+    return readGit(root, args).toString('utf8').trim();
+  } catch (error) {
+    if (typeof (error as { status?: unknown }).status !== 'number') throw error;
+    return undefined;
   }
-  return undefined;
+}
+
+/** Against the first default branch that exists, so an unrelated one never stands in for it. */
+function mergeBase(root: string, head: string): string | undefined {
+  const branch = DEFAULT_BRANCHES.find((name) =>
+    gitAnswer(root, ['rev-parse', '--verify', '--quiet', `${name}^{commit}`]),
+  );
+  return branch && gitAnswer(root, ['merge-base', head, branch]);
+}
+
+/** The runner looked before the first step; a step may have changed the source since. */
+function assertSourceUnchanged(root: string, commit: string): void {
+  const status = gitAnswer(root, [
+    'status',
+    '--porcelain=v2',
+    '--branch',
+    '--no-ahead-behind',
+    '--untracked-files=no',
+    '--ignore-submodules=none',
+  ])?.split('\n');
+  if (!status?.includes(`# branch.oid ${commit}`) || status.some((line) => !line.startsWith('# ')))
+    refuse(
+      'EVIDENCE_SOURCE_CHANGED',
+      'The checkout no longer matches the commit this run started on. Commit or undo the changes and run the recipe again.',
+    );
 }
 
 /** What the caller leaves out comes from the run: its commit, that checkout's origin and base. */
@@ -53,6 +76,7 @@ export function runEvidenceRevision(
       'The run used uncommitted changes, so it proves no commit. Commit them and run the recipe again.',
     );
   const root = path.resolve(fs.realpathSync(runDir), summary.sourceRoot);
+  if (!given.head) assertSourceUnchanged(root, summary.sourceCommit);
   const headSha = given.head ?? summary.sourceCommit;
   return {
     name:
@@ -62,7 +86,10 @@ export function runEvidenceRevision(
     baseSha:
       given.base ??
       mergeBase(root, headSha) ??
-      refuse('EVIDENCE_REVISION_UNKNOWN', 'No default branch on the origin remote. Pass --base.'),
+      refuse(
+        'EVIDENCE_REVISION_UNKNOWN',
+        "No merge base with origin's default branch. Pass --base.",
+      ),
     headSha,
   };
 }

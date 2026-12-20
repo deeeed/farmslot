@@ -117,7 +117,7 @@ export async function bundleRun(runDir: string, options: BundleOptions, cmd: Com
     },
   });
   const { RECIPE_CLI_VERSION } = await import('@farmslot/recipe-cli');
-  const { bundle, blobs } = await shared.bundleRunEvidence(runFolder, {
+  const { bundle, blobs, runPassed } = await shared.bundleRunEvidence(runFolder, {
     task: {
       initialAsk: await initialAsk(options),
       ...(options.source
@@ -147,7 +147,7 @@ export async function bundleRun(runDir: string, options: BundleOptions, cmd: Com
     const out = resolveRecipeCliPath(options.out);
     await directoryStore(out).put(
       PR_MARKDOWN_FILE,
-      Buffer.from(shared.renderEvidencePrMarkdown(bundle)),
+      Buffer.from(shared.renderEvidencePrMarkdown(bundle, runPassed)),
       'text/markdown',
     );
     prMarkdown = path.join(out, PR_MARKDOWN_FILE);

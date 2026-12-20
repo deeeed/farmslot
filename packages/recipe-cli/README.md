@@ -17,7 +17,7 @@ The package ships no executable. `runRecipeCli` and `registerDiscoveryCommands` 
 
 Docs: https://farmslot.io/docs/reference/recipe-discovery
 
-`farmslot recipe run <file> --project-root . --artifacts-dir <dir>` uses `CORE_ACTION_MANIFEST` when no
+`farmslot recipe run <file> --project-root . --artifacts-dir <dir>` uses the built-in core manifest when no
 `--action-manifest` is given, so commands, assertions and logs need no project setup.
 
 ## Prepare host fixtures

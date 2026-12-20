@@ -33,10 +33,13 @@ const cell = (value: string) =>
     .replace(/</gu, '&lt;')
     .replace(/>/gu, '&gt;')
     .replace(/[\\`*_[\]|~]/gu, '\\$&')
-    // A zero-width space ends what GitHub would turn into a mention, an issue link or a URL.
-    .replace(/([@#]|:\/\/|\bwww\.)(?=\S)/giu, '$1\u200b');
+    // A zero-width space breaks what GitHub turns into a mention or an issue link. In a URL it has
+    // to come before `://` or the dot: GitHub still links a host that starts with one.
+    .replace(/[@#](?=\S)/gu, '$&\u200b')
+    .replace(/:\/\/|(?<=\bwww)\./giu, '\u200b$&');
 
-export function renderEvidencePrMarkdown(bundle: EvidenceReviewBundle): string {
+/** `runPassed` is apart from the criteria: a run can prove each one and still fail a later step. */
+export function renderEvidencePrMarkdown(bundle: EvidenceReviewBundle, runPassed: boolean): string {
   const id = evidenceBundleId(bundle);
   const rows = bundle.criteria.map(
     ({ id: criterion, text, verdict, cases }) =>
@@ -46,6 +49,7 @@ export function renderEvidencePrMarkdown(bundle: EvidenceReviewBundle): string {
     '## Evidence review',
     '',
     `**${tally(bundle.criteria, 'no criteria')}** at \`${bundle.repo.headSha.slice(0, 12)}\``,
+    ...(runPassed ? [] : ['', '❌ The recipe run failed.']),
     ...(rows.length
       ? ['', '| AC | Criterion | Verdict | Cases |', '| --- | --- | --- | --- |', ...rows]
       : []),

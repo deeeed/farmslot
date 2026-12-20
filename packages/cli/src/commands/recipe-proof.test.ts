@@ -82,13 +82,13 @@ function repository(t: TestContext) {
         nodes: {
           greet: {
             action: 'command',
-            cmd: 'node greet.mjs Ada && cp page.png "$RECIPE_ARTIFACTS_DIR/page.png"',
+            cmd: 'node greet.mjs Ada && mkdir -p "$RECIPE_ARTIFACTS_DIR/shots" && cp page.png "$RECIPE_ARTIFACTS_DIR/shots/page.png"',
             intent: 'Greet Ada.',
             next: 'still',
           },
           still: {
             action: 'index_artifacts',
-            artifacts: ['page.png'],
+            artifacts: ['shots/page.png'],
             intent: 'Keep the page.',
             next: 'named',
           },
@@ -174,6 +174,7 @@ describe('proof without a gateway', { concurrency: true }, () => {
 
     const markdown = fs.readFileSync(path.join(site, 'pr-proof.md'), 'utf8');
     assert.equal(json.prMarkdown, path.join(fs.realpathSync(repo), '.proof/site/pr-proof.md'));
+    assert.match(markdown, /^❌ The recipe run failed\.$/mu);
     assert.match(markdown, /^\| AC-1 \| greet prints the name \\\| it is given \| ✅ proven \|/mu);
     assert.match(markdown, /^\| AC-2 \| greet says goodbye \| ❌ failed \|/mu);
     const named = /`(bundles\/[0-9a-f]{64}\/index\.html)`/u.exec(markdown)?.[1];
