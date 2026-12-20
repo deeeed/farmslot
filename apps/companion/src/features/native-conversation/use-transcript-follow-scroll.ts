@@ -116,6 +116,7 @@ function useReaderPlace(
   viewport: RefObject<{ offset: number; height: number }>,
   autoScrolling: RefObject<boolean>,
   setFollow: Dispatch<SetStateAction<NativeFollow>>,
+  followRef: RefObject<NativeFollow>,
 ) {
   const onDragStart = useCallback(() => {
     autoScrolling.current = false;
@@ -123,8 +124,10 @@ function useReaderPlace(
   /** The reader went somewhere else on purpose; new output no longer moves the list. */
   const leaveEnd = useCallback(() => {
     autoScrolling.current = false;
+    // The list can grow before the next render; it must not pin to the end then.
+    followRef.current = { ...followRef.current, following: false };
     setFollow((current) => ({ ...current, following: false }));
-  }, [autoScrolling, setFollow]);
+  }, [autoScrolling, followRef, setFollow]);
   const isNearTop = useCallback(
     (screens: number) =>
       viewport.current.height > 0 && viewport.current.offset < viewport.current.height * screens,
@@ -191,7 +194,12 @@ export function useTranscriptFollowScroll(params: {
     },
     [distanceFromEnd, reportFollow],
   );
-  const { onDragStart, leaveEnd, isNearTop } = useReaderPlace(viewport, autoScrolling, setFollow);
+  const { onDragStart, leaveEnd, isNearTop } = useReaderPlace(
+    viewport,
+    autoScrolling,
+    setFollow,
+    followRef,
+  );
   const { gestures, onReaderScroll, holding, release } = useReaderScrollHold(onScroll, onDragStart);
   const pins = useCallback(
     (disclosed: boolean) =>

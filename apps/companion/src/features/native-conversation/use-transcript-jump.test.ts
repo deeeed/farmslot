@@ -145,7 +145,7 @@ test('a jump opens the fold that hides its row, then scrolls to it on the next f
   t.after(view.close);
   await view.jump(3);
   await view.frame();
-  assert.deepEqual(view.calls, ['leaveEnd', 'fold 6']);
+  assert.deepEqual(view.calls, ['leaveEnd', 'fold 6', 'leaveEnd']);
   assert.deepEqual(view.scrolled, [transcriptCellFor(list('standard', true), 3)!.index]);
 });
 
@@ -178,6 +178,17 @@ test('a failed load drops its jump, and an older failure does not hold up a load
   assert.equal(view.scrolled.length, 1);
 });
 
+test('a jump leaves the end again after its page came in, before it scrolls', async (t) => {
+  const view = await mountJump({ earliestLoadedSequence: 5 });
+  t.after(view.close);
+  await view.jump(0);
+  await view.update({ ...STARTED });
+  assert.deepEqual(view.calls.splice(0), ['leaveEnd', 'loadStartWindow']);
+  await view.frame();
+  assert.deepEqual(view.calls, ['leaveEnd']);
+  assert.deepEqual(view.scrolled, [0]);
+});
+
 /** The state after one page of a 7,248-event session, of which the last 200 were here. */
 const STARTED: Partial<NativeConversationState> = {
   earliestLoadedSequence: 1,
@@ -199,9 +210,10 @@ test('a jump up to the opening prompt loads one page, and one further in loads e
   await view.update({});
   await view.frame();
   assert.equal(view.scrolled.length, 1);
+  view.calls.length = 0;
   await view.jump(0);
   await view.frame();
-  assert.deepEqual(view.calls.splice(0), ['leaveEnd'], 'the start is loaded by now');
+  assert.deepEqual(view.calls.splice(0), ['leaveEnd', 'leaveEnd'], 'the start is loaded by now');
   await view.jump(3_000);
   assert.deepEqual(view.calls, ['leaveEnd', 'loadFromStart']);
 });

@@ -104,6 +104,18 @@ function settleObservedLocalCommand(
 const rowsBefore = (entries: readonly NativeTimelineEntry[], sequence: number) =>
   entries.filter((entry) => entry.key < sequence).length;
 
+/**
+ * Where the gap behind the start ended, when `next` holds more of it. Filling it leaves the first
+ * event as it was, so that alone does not show that older rows arrived.
+ */
+function filledSeam(
+  { historyGap: gap, data }: NativeConversationState,
+  next: NativeConversationState,
+): number | undefined {
+  if (!gap || data?.session.id !== next.data?.session.id) return undefined;
+  return gap.after === next.historyGap?.after ? undefined : gap.through + 1;
+}
+
 /** Older rows arrived above the reader, who keeps the row in view, the end, or the jump's target. */
 function showPrependedHistory(
   host: NativeSessionViewState,
@@ -153,14 +165,8 @@ export function observeNativeHistory(host: NativeSessionViewState): void {
     const previousEvents = host.transcript.events;
     const prevEarliest = previousEvents[0]?.sequence;
     const page = state.data;
-    // A full load fills the gap behind the start, which leaves the first event as it was.
-    const { historyGap, data } = host.historyObservation;
-    const filled =
-      data?.session.id === page?.session.id &&
-      historyGap &&
-      historyGap.after !== state.historyGap?.after;
-    const seam = filled ? historyGap.through + 1 : (prevEarliest ?? 0);
-    const olderBefore = filled ? rowsBefore(entries, seam) : 0;
+    const seam = filledSeam(host.historyObservation, state);
+    const olderBefore = seam ? rowsBefore(entries, seam) : 0;
     applyObservedApprovalState(host, state, page);
     const mergedEvents = inlineConversationEvents(state, page?.events ?? []);
     const nextEarliest = mergedEvents[0]?.sequence;
@@ -188,8 +194,12 @@ export function observeNativeHistory(host: NativeSessionViewState): void {
     // A jump ends with its session or with a page that did not load.
     if (host.jumpAfterLoad?.sessionId !== target.sessionId || state.earlierError)
       host.jumpAfterLoad = undefined;
-    if (prependedOlder || filled)
-      showPrependedHistory(host, before, () => rowsBefore(host.timeline(), seam) - olderBefore);
+    if (prependedOlder || seam)
+      showPrependedHistory(
+        host,
+        before,
+        () => rowsBefore(host.timeline(), seam ?? prevEarliest ?? 0) - olderBefore,
+      );
     else host.followTimeline(before);
     refreshConflictingApprovalHistory(host);
   };

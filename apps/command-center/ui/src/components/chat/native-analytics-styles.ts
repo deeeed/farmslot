@@ -157,6 +157,10 @@ export const nativeSessionAnalyticsStyles = css`
     overflow: visible;
     font-size: ${unsafeCSS(fonts.sizeXs)};
   }
+  /* The folded opening prompt is pinned to the same edge, one line high. */
+  .opening-prompt-card[data-expanded='false'] + .history-loading {
+    top: 42px;
+  }
   .history-loading span {
     height: max-content;
     padding: 3px 10px;

@@ -232,6 +232,18 @@ export function nativeHistoryJumpLoad(
   return sequence <= start && isNativeHistoryAbove(window, sequence) ? 'window' : 'start';
 }
 
+/**
+ * A load the reader asked for failed. They can be anywhere in the conversation, so it is said in
+ * sight; a page that failed on scrolling up is said where it would have appeared.
+ */
+export function nativeHistoryRequestFailed(
+  window: NativeHistoryWindowSummary | null | undefined,
+): boolean {
+  return Boolean(
+    window?.earlierError && window.failedEarlierLoad && window.failedEarlierLoad !== 'earlier',
+  );
+}
+
 /** The label of a running load, with how far a load of the whole session is. */
 export function nativeHistoryProgressText(window: NativeHistoryWindowSummary): string {
   const progress = window.loadingEarlierProgress;

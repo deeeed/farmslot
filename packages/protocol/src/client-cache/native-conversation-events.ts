@@ -460,15 +460,21 @@ export function resolveEntryOpeningPrompt<
   if (source.openingPrompt) return Promise.resolve(source.openingPrompt);
   if (source.historyBefore <= (source.scope?.startAfter ?? 0)) return Promise.resolve(undefined);
   const sourceKey = openingPromptSourceKey(source);
-  if (entry.openingPromptAttemptedSource === sourceKey) return Promise.resolve(undefined);
-  entry.openingPromptAttemptedSource = sourceKey;
   const ticket = entry.ticket;
   const readingEpoch = currentEpoch();
+  // Leaving the session or losing the connection cuts a read off, so the next subscription reads
+  // again; a read that ended is not repeated for the same source.
+  const attempt = `${readingEpoch}:${ticket}:${sourceKey}`;
+  if ([sourceKey, attempt].includes(entry.openingPromptAttemptedSource ?? ''))
+    return Promise.resolve(undefined);
+  entry.openingPromptAttemptedSource = attempt;
+  const isCurrent = () =>
+    !isDisposed() && entry.ticket === ticket && currentEpoch() === readingEpoch;
   return fetchOpeningPromptFallback({
     target,
     snapshot: source,
     readPage,
-    isCurrent: () => !isDisposed() && entry.ticket === ticket && currentEpoch() === readingEpoch,
+    isCurrent,
     onResolved: (openingPrompt) => {
       const current = entry.state.data;
       if (!current || openingPromptSourceKey(current) !== sourceKey) return;
@@ -476,6 +482,8 @@ export function resolveEntryOpeningPrompt<
       notify();
       void save();
     },
+  }).finally(() => {
+    if (isCurrent()) entry.openingPromptAttemptedSource = sourceKey;
   });
 }
 

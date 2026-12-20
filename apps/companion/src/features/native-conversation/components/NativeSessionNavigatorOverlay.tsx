@@ -114,7 +114,8 @@ function NavigatorHistory({
   onRetry,
 }: NativeSessionNavigatorOverlayProps) {
   if (!history?.totalEvents && !prompt) return null;
-  const loading = history?.loadingEarlier ?? false;
+  // A page that loads by itself on scrolling up is not the reader's to cancel.
+  const loading = history?.loadingEarlierProgress !== undefined;
   return (
     <View style={styles.origin}>
       {prompt ? (

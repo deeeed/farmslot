@@ -2,6 +2,7 @@ import { Pressable, Text, View } from 'react-native';
 
 import {
   nativeHistoryLimitText,
+  nativeHistoryRequestFailed,
   type NativeHistoryWindowSummary,
 } from '@farmslot/protocol/client-cache';
 
@@ -18,13 +19,14 @@ export function NativeHistoryEdge({
   onShowStart: () => void;
 }) {
   const limit = nativeHistoryLimitText(history);
-  if (!limit && !history?.earlierError) return null;
+  const pageError = nativeHistoryRequestFailed(history) ? undefined : history?.earlierError;
+  if (!limit && !pageError) return null;
   return (
     <View style={styles.historyEdge}>
-      {history?.earlierError ? (
+      {pageError ? (
         <>
           <Text testID="companion-native-earlier-error" style={styles.error}>
-            {`Earlier messages did not load: ${history.earlierError}`}
+            {`Earlier messages did not load: ${pageError}`}
           </Text>
           <Pressable
             testID="companion-native-earlier-retry"

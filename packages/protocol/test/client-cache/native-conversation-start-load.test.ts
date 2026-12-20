@@ -11,7 +11,12 @@ import {
   nativeHistoryProgressText,
 } from '../../src/client-cache/index.js';
 
-import { loadedSequences, openJournal, range } from './native-conversation-journal.fixtures.js';
+import {
+  loadedSequences,
+  makeEvent,
+  openJournal,
+  range,
+} from './native-conversation-journal.fixtures.js';
 
 const TOTAL = 7_248;
 const TAIL = 7_048;
@@ -246,4 +251,40 @@ test('a jump loads one page for the start and everything for a place further in'
   };
   assert.equal(nativeHistoryJumpLoad(gapped, 0, 2), undefined);
   assert.equal(nativeHistoryJumpLoad(gapped, 300, 2), 'start');
+});
+
+test('a load the reader asks for takes over from the page that scrolling started', async () => {
+  const held: (() => void)[] = [];
+  const journal = openJournal(2_000, 1_900, {
+    read: (page) =>
+      journal.reads.length === 1 ? new Promise((resolve) => held.push(() => resolve(page))) : page,
+  });
+  await journal.ready();
+  const scrolling = journal.api.loadEarlier!(journal.target);
+  await journal.api.loadStartWindow!(journal.target);
+  assert.deepEqual(journal.state().historyGap, { after: 200, through: 1_900 });
+  const started = journal.state();
+  held[0]!();
+  await scrolling;
+  assert.equal(journal.state(), started);
+  await journal.close();
+});
+
+test('an opening-prompt read that leaving cut off runs again on return, and then only once', async () => {
+  const held: (() => void)[] = [];
+  const journal = openJournal(1_000, 900, {
+    event: (sequence) =>
+      makeEvent(sequence, sequence === 2 ? { type: 'command.submitted', text: 'Begin' } : {}),
+    read: (page) =>
+      journal.reads.length === 1 ? new Promise((resolve) => held.push(() => resolve(page))) : page,
+  });
+  await journal.ready();
+  const cut = journal.api.resolveOpeningPrompt!(journal.target);
+  await journal.reopen();
+  assert.equal((await journal.api.resolveOpeningPrompt!(journal.target))?.text, 'Begin');
+  held[0]!();
+  assert.equal(await cut, undefined);
+  assert.equal(journal.state().data?.openingPrompt?.text, 'Begin');
+  assert.equal(journal.reads.length, 2);
+  await journal.close();
 });

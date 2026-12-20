@@ -1,6 +1,6 @@
 import { FlashList, type ListRenderItemInfo } from '@shopify/flash-list';
 import { memo, useCallback, useMemo, useRef } from 'react';
-import { Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 
 import {
   nativeOriginalPrompt,
@@ -12,6 +12,7 @@ import {
 import {
   LOAD_EARLIER_SCREENS,
   nativeCanLoadEarlier,
+  nativeHistoryRequestFailed,
   type NativeHistoryWindowSummary,
   nativePlanOpen,
 } from '@farmslot/protocol/client-cache';
@@ -408,6 +409,20 @@ export const NativeConversationTranscript = memo(function NativeConversationTran
         >
           <Text style={styles.muted}>Loading earlier messages…</Text>
         </View>
+      ) : null}
+      {nativeHistoryRequestFailed(historyWindow) ? (
+        <Pressable
+          testID="companion-native-history-failed"
+          accessibilityRole="button"
+          accessibilityLabel={`Earlier messages did not load: ${historyWindow?.earlierError}. Retry`}
+          style={outlineStyles.failed}
+          onPress={transcript.retryHistory}
+        >
+          <Text style={[outlineStyles.error, outlineStyles.shrink]}>
+            {`Earlier messages did not load: ${historyWindow?.earlierError}`}
+          </Text>
+          <Text style={outlineStyles.pillText}>Retry</Text>
+        </Pressable>
       ) : null}
       {historyWindow?.totalEvents ? (
         <NativeScrollNavigatorPill pill={pill} onPress={outline.open} />

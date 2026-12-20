@@ -6,6 +6,7 @@ import {
   nativeCanLoadEarlier,
   nativeHistoryJumpLoad,
   nativeHistoryLimitText,
+  nativeHistoryRequestFailed,
   type NativeHistoryWindowSummary,
 } from '@farmslot/protocol/client-cache';
 
@@ -102,13 +103,18 @@ export function renderHistoryEdge(
   if (!window) return nothing;
   const { earlierError, loadingEarlier, atCapacity } = window;
   const limit = nativeHistoryLimitText(window);
+  const asked = nativeHistoryRequestFailed(window);
+  const error = html`Earlier messages did not load: ${earlierError}
+    <button data-testid="native-history-retry" @click=${() => retryHistoryLoad(host)}>
+      Retry
+    </button>`;
   return html`<div class="history-loading" role="status" data-testid="native-history-loading">
       ${loadingEarlier ? html`<span>Loading earlier messages…</span>` : nothing}
+      ${asked ? html`<span data-testid="native-history-failed">${error}</span>` : nothing}
     </div>
-    ${earlierError
+    ${earlierError && !asked
       ? html`<p class="history-edge" role="alert" data-testid="native-earlier-history-error">
-          Earlier messages did not load: ${earlierError}
-          <button @click=${() => retryHistoryLoad(host)}>Retry</button>
+          ${error}
         </p>`
       : nothing}
     ${limit

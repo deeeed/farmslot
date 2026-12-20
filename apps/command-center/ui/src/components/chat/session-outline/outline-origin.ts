@@ -51,7 +51,7 @@ export function renderOutlineOrigin(view: OutlineOriginView) {
     ${prompt ? renderPrompt(view, prompt) : nothing}
     <div class="actions">
       <button data-testid="outline-jump-start" @click=${view.jumpToStart}>Jump to start</button>
-      ${history?.loadingEarlier
+      ${history?.loadingEarlierProgress
         ? html`<span role="status" data-testid="outline-progress"
               >${nativeHistoryProgressText(history)}</span
             >

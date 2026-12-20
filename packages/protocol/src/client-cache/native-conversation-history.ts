@@ -38,8 +38,15 @@ export interface ConversationEarlierLoadContext {
 
 /** The load that owns a conversation's inline history; a cancelled or newer load replaces it. */
 export interface EarlierLoadSlot {
-  owner?: object;
+  owner?: { mode: NativeEarlierLoadMode };
 }
+
+/** What the reader asked for goes before what scrolling started, and all of it before a part. */
+const LOAD_RANK: Readonly<Record<NativeEarlierLoadMode, number>> = {
+  earlier: 0,
+  window: 1,
+  start: 2,
+};
 
 export function assertMatchingHistoricalPage(
   target: NativeSessionTargetParams,
@@ -261,11 +268,11 @@ export async function runEarlierHistoryLoad<TState extends InlineState>(
   if (initial.status !== 'ready' || !options.hasSubscription || !options.readPage || !source) {
     throw new Error('Wait for the current conversation before loading earlier history');
   }
-  if (initial.loadingEarlier) return;
+  if (initial.loadingEarlier && LOAD_RANK[mode] <= LOAD_RANK[load.owner?.mode ?? 'start']) return;
   const range = unloadedRange(initial, mode);
   if (!range) return;
 
-  const owner = {};
+  const owner = { mode };
   load.owner = owner;
   options.setState({
     ...initial,

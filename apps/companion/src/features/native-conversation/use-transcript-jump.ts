@@ -84,6 +84,8 @@ export function useTranscriptJump(params: {
     // Nothing cancels it: settling the jump renders again before the frame comes.
     requestAnimationFrame(() => {
       if (ref.current.scope !== wanted.scope) return;
+      // A list still at the end while its page loaded follows the end again, and would return there.
+      ref.current.leaveEnd();
       ref.current.listRef.current
         ?.scrollToIndex({ index: cell.index, animated: false, viewPosition: JUMP_POSITION })
         .catch((error: unknown) => {
