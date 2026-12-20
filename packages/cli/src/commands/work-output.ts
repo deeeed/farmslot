@@ -41,6 +41,8 @@ export interface WorkCallContext {
   rootPath?: string;
   /** The root is what was wrong, so suggestions ask for another one. */
   badRoot?: boolean;
+  /** An explicit root that does not exist yet: init may create it, nothing can read it. */
+  absentRoot?: boolean;
   id?: string;
 }
 
@@ -95,7 +97,8 @@ function sameCommand(cmd: Command, fix: FlagFix, context: WorkCallContext): stri
     else if (value === true) parts.push(flag);
     else if (value !== undefined)
       for (const entry of Array.isArray(value) ? value : [value])
-        parts.push(`${flag} ${quote(String(entry))}`);
+        // After a space, a value like --timeout could be read as a flag of its own.
+        parts.push(`${flag}${String(entry).startsWith('-') ? '=' : ' '}${quote(String(entry))}`);
     // Never filled in: the caller may not have read the current revision.
     else if (flag === '--if-seq') parts.push('--if-seq <seq>');
   }
@@ -140,7 +143,8 @@ function fixAction(
   if (fix || context.badRoot || error.kind === 'io' || (edit && error instanceof WorkUsageError))
     return sameCommand(cmd, fix ?? {}, context);
   // The unit cannot be found or read: the list shows the ones there are.
-  if (!snapshot && context.id) return workCommand('read', context);
+  if (!snapshot && context.id)
+    return workCommand('read', { ...context, badRoot: context.absentRoot });
   // The message names the field; the help names what each flag accepts.
   if (edit) return `farmslot work ${verb} --help`;
   return workCommand(EXAMPLES[verb]!.replace('<id>', snapshot?.id ?? '<id>'), context);

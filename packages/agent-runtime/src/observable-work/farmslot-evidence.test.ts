@@ -160,6 +160,14 @@ describe('observable work proof', () => {
     rmSync(manifest);
     mkdirSync(manifest);
     assert.equal(reason(), 'bundle.json is not a regular file');
+    const text = '/home/someone/proof.png';
+    const digest = `sha256:${createHash('sha256').update(text).digest('hex')}`;
+    const store = temporaryDirectory(t);
+    const folder = path.join(store, 'bundles', digest.slice(7));
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(path.join(folder, 'bundle.json'), text);
+    const { reasons } = farmslotEvidenceResolver({ store })(digest, target);
+    assert.equal(reasons[0], 'bundle.json is not JSON');
   });
 
   it('reports an unknown format and an absent proof as unverified', () => {

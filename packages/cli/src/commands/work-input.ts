@@ -56,20 +56,25 @@ export function wholeNumber(value: string, flag: string): number {
   return number;
 }
 
-const CHOICES_FIX = { '--choice': '<key=label> --choice <key=label>' };
-
-function choices(entries: readonly string[]): JsonObject {
+function choices(entries: readonly string[], lacksAsk: FlagFix): JsonObject {
+  const fix = { ...lacksAsk, '--choice': '<key=label> --choice <key=label>' };
   const result: JsonObject = {};
-  if (entries.length < 2) throw usage('--ask needs 2 to 12 --choice <key=label>', CHOICES_FIX);
+  if (entries.length < 2) throw usage('--ask needs 2 to 12 --choice <key=label>', fix);
   for (const entry of entries) {
     const split = entry.indexOf('=');
     const key = entry.slice(0, split);
-    if (split < 1)
-      throw usage(`--choice must be key=label, got ${JSON.stringify(entry)}`, CHOICES_FIX);
-    if (Object.hasOwn(result, key)) throw usage(`--choice ${key} is given twice`, CHOICES_FIX);
+    if (split < 1) throw usage(`--choice must be key=label, got ${JSON.stringify(entry)}`, fix);
+    if (Object.hasOwn(result, key)) throw usage(`--choice ${key} is given twice`, fix);
     result[key] = entry.slice(split + 1);
   }
   return result;
+}
+
+function askFromFlags(options: WorkFieldOptions): JsonObject {
+  const lacksAsk: FlagFix = options.ask === undefined ? { '--ask': '"<question>"' } : {};
+  const answers = choices(options.choice ?? [], lacksAsk);
+  if (options.ask === undefined) throw usage('--choice needs --ask <question>', lacksAsk);
+  return { text: options.ask, choices: answers };
 }
 
 function planChange(options: WorkFieldOptions, plan: JsonValue | undefined): JsonObject {
@@ -82,8 +87,8 @@ function planChange(options: WorkFieldOptions, plan: JsonValue | undefined): Jso
   if (next.total === undefined) throw usage('a new plan needs --total <n>', { '--total': '<n>' });
   if (Number(next.done) > Number(next.total))
     throw usage(`--done ${String(next.done)} is more than the plan's total ${String(next.total)}`, {
-      // The flag that was given is the one to correct; stored progress is not.
-      ...(options.total === undefined ? {} : { '--total': '<n>' }),
+      // Either may be the mistake, but progress already stored is not.
+      '--total': '<n>',
       ...(options.done === undefined ? {} : { '--done': '<n>' }),
     });
   return next;
@@ -99,26 +104,22 @@ export function fieldsFromFlags(options: WorkFieldOptions, current: JsonObject =
     if (options[key] !== undefined) fields[key] = options[key];
   if ([options.total, options.done, options.current].some((value) => value !== undefined))
     fields.plan = planChange(options, current.plan);
-  if (options.ask !== undefined) {
-    fields.ask = { text: options.ask, choices: choices(options.choice ?? []) };
+  if (options.ask !== undefined || options.choice?.length) {
+    fields.ask = askFromFlags(options);
     fields.state ??= 'blocked';
-  } else if (options.choice?.length)
-    throw usage('--choice needs --ask <question>', {
-      '--ask': '"<question>"',
-      ...(options.choice.length < 2 ? CHOICES_FIX : {}),
-    });
+  }
   if (options.cost !== undefined) {
     if (!/^\d+(\.\d+)?$/.test(options.cost))
       throw usage('--cost must be US dollars, like 1.25', { '--cost': '<usd>' });
     fields.cost = { usd: Number(options.cost), basis: options.costBasis ?? 'estimate' };
   }
   if (options.change !== undefined) {
-    const counts = options.change.split(',');
-    if (counts.length !== 3 || counts.some((count) => !/^\d+$/.test(count)))
+    const counts = options.change.split(',').map((count) => (/^\d+$/.test(count) ? +count : NaN));
+    if (counts.length !== 3 || !counts.every(Number.isSafeInteger))
       throw usage('--change must be added,removed,files, like 120,14,6', {
         '--change': '<added,removed,files>',
       });
-    const [added, removed, files] = counts.map((count) => wholeNumber(count, '--change'));
+    const [added, removed, files] = counts;
     fields.change = { added: added!, removed: removed!, files: files! };
   }
   if (options.review !== undefined)

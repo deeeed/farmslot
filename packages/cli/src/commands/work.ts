@@ -57,10 +57,13 @@ const collect = (value: string, previous: string[] | undefined) => [...(previous
 function store(options: RootOptions, context: WorkCallContext): WorkStoreOptions {
   context.root = options.root;
   context.badRoot = true;
-  context.rootPath = resolveWorkRoot({ root: options.root }).path;
+  const { path: root, source } = resolveWorkRoot({ root: options.root });
+  context.rootPath = root;
   context.badRoot = false;
+  context.absentRoot =
+    source !== 'git' && !statSync(root, { throwIfNoEntry: false })?.isDirectory();
   return {
-    root: context.rootPath,
+    root,
     ...(options.lockTimeout === undefined
       ? {}
       : { lockTimeoutMs: wholeNumber(options.lockTimeout, '--lock-timeout') }),
@@ -126,7 +129,10 @@ function registerRead(work: Command): void {
       await runWorkCommand(cmd, context, () => {
         const { root } = store(options, context);
         if (id !== undefined) return written(readWorkUnit(root, id).snapshot, context);
-        if (resolveWorkRoot({ root: options.root }).source !== 'git') statRoot(root, context);
+        if (context.absentRoot) {
+          context.badRoot = true;
+          throw usage(`the root ${root} is not a directory; init creates it`);
+        }
         const entries = readWorkCollection(root);
         const units = entries.flatMap((entry) => ('snapshot' in entry ? [entry.snapshot] : []));
         const unreadable = entries.flatMap((entry) =>
@@ -142,12 +148,6 @@ function registerRead(work: Command): void {
         };
       });
     });
-}
-
-function statRoot(root: string, context: WorkCallContext): void {
-  if (statSync(root, { throwIfNoEntry: false })?.isDirectory()) return;
-  context.badRoot = true;
-  throw usage(`the root ${root} is not a directory; init creates it`);
 }
 
 function registerOwnerVerbs(work: Command): void {

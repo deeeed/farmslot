@@ -78,6 +78,9 @@ function loadManifest(store: string, hex: string): Loaded {
       return { byteIntegrity: 'unresolved', reason: 'bundle.json is not canonical' };
     return { byteIntegrity: 'verified', bundle };
   } catch (error) {
+    // A JSON error quotes the bytes it stopped at, which can hold anything.
+    if (error instanceof SyntaxError)
+      return { byteIntegrity: 'unresolved', reason: 'bundle.json is not JSON' };
     const reason = error instanceof Error ? error.message : String(error);
     return { byteIntegrity: 'unresolved', reason: `bundle.json is not valid: ${reason}` };
   }

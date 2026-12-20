@@ -206,7 +206,13 @@ describe('farmslot work ergonomics', () => {
       ],
       [['--change', '1,2,x'], '--change <added,removed,files>'],
       [['--cost', 'free'], '--cost <usd>'],
-      [['--done', '3'], '--done <n>'],
+      [
+        ['--choice', 'a=A', '--choice', 'a=B'],
+        '--ask "<question>" --choice <key=label> --choice <key=label>',
+      ],
+      [['--change', '9007199254740992,1,2'], '--change <added,removed,files>'],
+      [['--note=--timeout', '--state', 'paused'], '--note=--timeout --state <state>'],
+      [['--done', '3'], '--done <n> --total <n>'],
       [['--done', '3', '--total', '2'], '--done <n> --total <n>'],
     ];
     for (const [flags, rest] of cases) {
@@ -231,6 +237,8 @@ describe('farmslot work ergonomics', () => {
       const { code, error } = await work(args);
       assert.deepEqual([code, error.userAction], [2, `farmslot work ${action}`]);
     }
+    const nowhere = await work(['read', id, '--root', '/no-such-observable-work']);
+    assert.equal(nowhere.error.userAction, 'farmslot work read --root <absolute-dir>');
     const badDigest = ['--proof', 'sha256:short', '--proof-format', FORMAT];
     const invalid = await work(['put', id, '--if-seq', '2', ...badDigest]);
     assert.deepEqual([invalid.code, invalid.error.userAction], [2, 'farmslot work put --help']);
