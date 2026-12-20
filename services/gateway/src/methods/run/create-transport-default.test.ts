@@ -87,7 +87,11 @@ async function create(t: TestContext, extra: Partial<RunCreateParams> = {}, as =
   return run;
 }
 
-async function enqueue(t: TestContext, extra: { transport?: 'tmux' | 'native' } = {}, as = owner) {
+async function enqueue(
+  t: TestContext,
+  extra: { transport?: 'tmux' | 'native'; runner?: string } = {},
+  as = owner,
+) {
   const { item } = await runWithSessionOriginator(as, () =>
     dispatchQueueAdd({
       flowType: 'dev',
@@ -220,13 +224,15 @@ test('backlog enqueue pins the default, and an update by a non-owner falls back'
   assert.equal(updated.transport, 'tmux');
 });
 
-test('a new author does not move an explicit native row', async (t) => {
-  const item = await enqueue(t, { transport: 'native' });
-  const updated = queue.updateItem(
-    { itemId: item.id, priority: 3 },
-    { kind: 'principal', principalId: 'other' },
-  );
-  assert.equal(updated.transport, 'native');
+test('a new author does not move an explicit native row or a native-only runner', async (t) => {
+  for (const extra of [{ transport: 'native' as const }, { runner: 'claude-acp' }]) {
+    const item = await enqueue(t, extra);
+    const updated = queue.updateItem(
+      { itemId: item.id, priority: 3 },
+      { kind: 'principal', principalId: 'other' },
+    );
+    assert.equal(updated.transport, 'native');
+  }
 });
 
 test('a follow-up flow row leaves its transport to run creation', async () => {

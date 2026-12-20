@@ -28,6 +28,7 @@ import {
   reorderItems,
   updateItem,
 } from '../../backlog/dispatch-queue.js';
+import { admitQueueTransport } from '../../backlog/queue-transport.js';
 import { removeOrphanBacklogQueueItem } from '../../backlog/store.js';
 import { normalizeRawStaticReview } from '../../core/config.js';
 import { loadProjectVars, loadSlotVars } from '../../core/index.js';
@@ -39,17 +40,8 @@ import {
 } from '../../review-workspaces/admission.js';
 import { resolveDirectWorkflowDefaults } from '../../review-workspaces/direct-defaults.js';
 import { configuresReviewSkill } from '../../review-workspaces/skills.js';
-import {
-  assertRunnerTransport,
-  normalizeRunner,
-  runnerRequiresNativeTransport,
-} from '../../runners/registry.js';
-import { getRun } from '../../runs/store.js';
 import { queueTransportDefault } from '../../runs/worker-transport-default.js';
-import {
-  requireNativeProfileOwner,
-  resolveStaticReviewOwner,
-} from '../../security/native-worker-owner.js';
+import { resolveStaticReviewOwner } from '../../security/native-worker-owner.js';
 import { currentSessionOriginator, workAuthorshipNotice } from '../../security/work-originator.js';
 import { captureRunCreationRequest } from '../../sources/creation-request.js';
 import { sourceAuthority, withSourceRequestPlanning } from '../../sources/runtime.js';
@@ -161,18 +153,13 @@ export async function dispatchQueueAdd(
     },
   );
   params = await withValidPublicationChoice(workflowDefaults.params, staticReviewOwner?.ownerId);
-  const normalizedRunner = params.runner ? normalizeRunner(params.runner) : undefined;
-  const explicitTransport =
-    params.transport ?? (params.parentRunId ? getRun(params.parentRunId)?.transport : undefined);
-  if (normalizedRunner && explicitTransport) {
-    assertRunnerTransport(normalizedRunner, explicitTransport);
-  }
-  const effectiveTransport =
-    explicitTransport ?? (runnerRequiresNativeTransport(normalizedRunner) ? 'native' : undefined);
-  if (effectiveTransport === 'native' && !params.reviewWorkspaceTarget) {
-    const originator = currentSessionOriginator();
-    requireNativeProfileOwner(originator.kind === 'principal' ? originator.principalId : undefined);
-  }
+  // Refuse a transport this caller cannot run before template and slot checks.
+  const originator = currentSessionOriginator();
+  const transportOptions = {
+    delegatedOwnerPrincipalId: staticReviewOwner?.requester && staticReviewOwner.ownerId,
+    transportDefault: await queueTransportDefault(params),
+  };
+  admitQueueTransport(params, originator, transportOptions);
   const configuredCatalog = projectUsesExecutionTemplateCatalog(projectVars);
   assertReviewWorkspacePlacement(params);
   const workspaceAdmission = params.reviewWorkspaceTarget
@@ -243,7 +230,6 @@ export async function dispatchQueueAdd(
       })
     ).reference;
   }
-  const transportDefault = await queueTransportDefault(params);
   authorizeSourceSelections?.();
   const item = addItem(
     {
@@ -255,13 +241,8 @@ export async function dispatchQueueAdd(
       ...(normalizedTaskTemplate ? { taskTemplate: normalizedTaskTemplate } : {}),
       ...(executionTemplate ? { executionTemplate: { ...executionTemplate } } : {}),
     },
-    currentSessionOriginator(),
-    {
-      ...(staticReviewOwner?.requester
-        ? { delegatedOwnerPrincipalId: staticReviewOwner.ownerId }
-        : {}),
-      transportDefault,
-    },
+    originator,
+    transportOptions,
   );
   return { item };
 }

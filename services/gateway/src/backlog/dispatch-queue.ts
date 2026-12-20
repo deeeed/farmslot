@@ -12,7 +12,6 @@ import {
   isTerminalRunStatus,
   needsGateParkRestore,
   normalizeRunTags,
-  parseNativeProfileReference,
   type PressureAdmissionDecision,
   type PRExecutionChoice,
   type PRSlotExecutionChoice,
@@ -90,17 +89,7 @@ import {
   useReviewWorkspaceStorage,
 } from '../review-workspaces/storage-use.js';
 import { assertReviewNativeRunnerHealthy } from '../runners/native/review-health.js';
-import { assertNativeRunner, assertRunnerTransport, normalizeRunner } from '../runners/registry.js';
 import { discardUndurableRun, getAllRuns, getRun, runRecordPath } from '../runs/store.js';
-import {
-  ownsNativeWorker,
-  resolveWorkerTransport,
-  type WorkerTransportDefault,
-} from '../runs/worker-transport.js';
-import {
-  requireNativeProfileOwner,
-  resolveReviewWorkspaceOwner,
-} from '../security/native-worker-owner.js';
 import {
   isWorkOriginator,
   runWithSystemOriginator,
@@ -111,6 +100,12 @@ import { beginGoalAdmissionPass } from '../work-graph/goal-policy.js';
 
 import { isQueueCapHeld } from './dispatch-caps.js';
 import { isPinnedPRExecution, preparePRQueueAdmission } from './pr-admission.js';
+import {
+  admitQueueTransport,
+  type QueueTransportOptions,
+  type QueueTransportRecord,
+  settleReauthoredTransport,
+} from './queue-transport.js';
 import { queuedCreatorSourcePlanning } from './queued-creator.js';
 import { mergePendingRestoreFields } from './restore-queue-helpers.js';
 import { migrateQueuedReviewQa } from './review-qa-migration.js';
@@ -134,9 +129,7 @@ export type QueueRecord = QueueItem & {
    * the exact refusal reason.
    */
   pendingBacklogRefusal?: PendingBacklogDispatchRefusal;
-  /** `transport` came from the operator default, so a new author who cannot own it gets tmux. */
-  transportDefaulted?: true;
-};
+} & QueueTransportRecord;
 
 function isPendingBacklogDispatchRefusal(value: unknown): value is PendingBacklogDispatchRefusal {
   if (!value || typeof value !== 'object') return false;
@@ -160,12 +153,9 @@ function setQueueOriginator(record: QueueRecord, originator: WorkOriginator): vo
   });
 }
 
-/** Operator edits re-author a row. An explicit native row stays native and is refused at dispatch. */
 function reauthorQueueItem(record: QueueRecord, originator: WorkOriginator): void {
   setQueueOriginator(record, originator);
-  if (!record.transportDefaulted || record.transport !== 'native') return;
-  const principalId = originator.kind === 'principal' ? originator.principalId : undefined;
-  if (!ownsNativeWorker(() => requireNativeProfileOwner(principalId))) record.transport = 'tmux';
+  settleReauthoredTransport(record, originator);
 }
 
 function shouldUseIsolatedQueueFile(env: NodeJS.ProcessEnv, argv: readonly string[]): boolean {
@@ -743,16 +733,9 @@ function assertEvalQueueItem(params: InternalDispatchQueueAddParams): void {
 export function addItem(
   params: InternalDispatchQueueAddParams,
   originator: WorkOriginator,
-  {
-    delegatedOwnerPrincipalId,
-    transportDefault,
-  }: {
-    /** Set only by a live admin dispatch.queue.add that delegated static review. */
-    delegatedOwnerPrincipalId?: string;
-    /** From `queueTransportDefault`; omitted leaves an open transport to run creation. */
-    transportDefault?: WorkerTransportDefault;
-  } = {},
+  options: QueueTransportOptions = {},
 ): QueueItem {
+  const { delegatedOwnerPrincipalId } = options;
   if (params.flowType === 'review-pr') assertReviewWorkspaceAdmissionOpen(params);
   if (delegatedOwnerPrincipalId && !delegatesStaticReview(params))
     throw new Error('Only a direct static review can be delegated');
@@ -768,44 +751,7 @@ export function addItem(
   if (params.reviewSequence)
     assertWarmReviewContext(params.reviewSequence, params.reviewSequenceContext);
   if (params.workflowExecution) assertPRExecutionProfile(params.workflowExecution);
-  const explicitTransport =
-    params.transport ?? (params.parentRunId ? getRun(params.parentRunId)?.transport : undefined);
-  if (
-    explicitTransport !== undefined &&
-    explicitTransport !== 'tmux' &&
-    explicitTransport !== 'native'
-  )
-    throw new Error('Unknown queued worker transport');
-  const normalizedRunner = params.runner ? normalizeRunner(params.runner) : undefined;
-  if (normalizedRunner && explicitTransport) {
-    assertRunnerTransport(normalizedRunner, explicitTransport);
-  }
-  const principalId = originator.kind === 'principal' ? originator.principalId : undefined;
-  const requireOwner = () =>
-    params.reviewWorkspaceTarget
-      ? resolveReviewWorkspaceOwner(delegatedOwnerPrincipalId ?? principalId)
-      : requireNativeProfileOwner(principalId);
-  const transport = resolveWorkerTransport({
-    requested: explicitTransport,
-    runner: normalizedRunner,
-    hasParent: Boolean(params.parentRunId),
-    transportDefault,
-    queueKind: params.queueKind,
-    requireOwner,
-  });
-  const selectedProfile = params.nativeProfile;
-  if (selectedProfile !== undefined && transport !== 'native')
-    throw new Error('Native profile selection requires native worker transport');
-  const nativeProfile =
-    selectedProfile === undefined ? undefined : parseNativeProfileReference(selectedProfile);
-  if (nativeProfile && normalizedRunner && normalizedRunner !== nativeProfile.runner)
-    throw new Error('Selected native profile belongs to another worker runner');
-  if (transport === 'native') {
-    if (normalizedRunner) assertNativeRunner(normalizedRunner);
-    requireOwner();
-    if (params.queueKind && params.queueKind !== 'dispatch')
-      throw new Error('Native worker transport is only supported for dispatch queue items');
-  }
+  const transportFields = admitQueueTransport(params, originator, options);
   assertAllowedSlots(params.allowedSlots, 'queue dispatch');
   assertEvalQueueItem(params);
   if (params.prWork) {
@@ -858,9 +804,7 @@ export function addItem(
     label: params.label,
     flowType: params.flowType,
     ...(delegatedOwnerPrincipalId ? { delegatedOwnerPrincipalId } : {}),
-    ...(transport ? { transport } : {}),
-    ...(transportDefault && !nativeProfile ? { transportDefaulted: true as const } : {}),
-    ...(nativeProfile ? { nativeProfile } : {}),
+    ...transportFields,
     ...(params.skipPrepare !== undefined ? { skipPrepare: params.skipPrepare } : {}),
     project: params.project,
     ticketOrPr: params.ticketOrPr,
@@ -882,7 +826,7 @@ export function addItem(
     prepareProfile: params.prepareProfile,
     waitPolicy: params.waitPolicy,
     model: params.model,
-    runner: nativeProfile?.runner ?? params.runner,
+    runner: transportFields.nativeProfile?.runner ?? params.runner,
     scripted: params.scripted,
     effort: params.effort,
     mode: params.mode,
