@@ -126,6 +126,12 @@ import type { LocalCommand } from './native-session-view/native-session-view-typ
 import { timelineFrameStyles } from './session-outline/outline-styles.js';
 import { type ChatOpenDropDetail, handleOpenDrop, restoreDropDrawer } from './chat-drop-link.js';
 import type { ChatOpenFileDetail } from './chat-message.js';
+import {
+  type ChatOpenSessionDetail,
+  closeSessionPeek,
+  handleOpenSession,
+  leaveSessionPeekOnChange,
+} from './chat-session-link.js';
 import { nativeSessionAnalyticsStyles } from './native-analytics-styles.js';
 import { nativeArtifactsDrawerStyles } from './native-artifacts-drawer.js';
 import type { DraftNativeAttachment } from './native-attachments.js';
@@ -135,6 +141,7 @@ import { nativeSessionCompactStyles } from './native-session-compact-styles.js';
 import { nativeSessionCwdChipStyles } from './native-session-cwd-chip.js';
 import { nativeSessionLivenessStyles } from './native-session-liveness-ui.js';
 import { nativeSessionOriginStyles } from './native-session-origin-ui.js';
+import { nativeSessionPeekStyles } from './native-session-peek-styles.js';
 import { nativeSessionRenameStyles } from './native-session-rename-ui.js';
 import { nativeSessionSplitStyles } from './native-session-split-styles.js';
 import { nativeSessionStyles } from './native-session-styles.js';
@@ -153,6 +160,7 @@ export class NativeSessionView extends NativeSessionViewState {
     nativeArtifactsDrawerStyles,
     nativeSessionCompactStyles,
     nativeSessionSplitStyles,
+    nativeSessionPeekStyles,
     nativeSessionCwdChipStyles,
     nativeSessionLivenessStyles,
     nativeSessionOriginStyles,
@@ -170,9 +178,14 @@ export class NativeSessionView extends NativeSessionViewState {
   };
   private readonly openFile = (event: CustomEvent<ChatOpenFileDetail>) => {
     handleOpenFile(this, event);
+    if (this.workspace) closeSessionPeek(this);
   };
   private readonly openDrop = (event: CustomEvent<ChatOpenDropDetail>) => {
     handleOpenDrop(this, event);
+    if (event.defaultPrevented) closeSessionPeek(this);
+  };
+  private readonly openSession = (event: CustomEvent<ChatOpenSessionDetail>) => {
+    handleOpenSession(this, event);
   };
   private readonly restoreDrop = () => restoreDropDrawer(this);
   private readonly onWindowKeyDown = (event: KeyboardEvent) => {
@@ -188,6 +201,7 @@ export class NativeSessionView extends NativeSessionViewState {
     return {
       openFile: this.openFile,
       openDrop: this.openDrop,
+      openSession: this.openSession,
       restoreDrop: this.restoreDrop,
       fullscreenChanged: this.fullscreenChanged,
       onWindowKeyDown: this.onWindowKeyDown,
@@ -213,7 +227,8 @@ export class NativeSessionView extends NativeSessionViewState {
     if (changed.has('selectedId')) flushDraftPersist(this);
     return !isTypedDraftOnlyUpdate(this, changed);
   }
-  protected override willUpdate() {
+  protected override willUpdate(changed: PropertyValues) {
+    leaveSessionPeekOnChange(this, changed);
     handleWillUpdate(this);
   }
   protected override updated(changed: PropertyValues): void {

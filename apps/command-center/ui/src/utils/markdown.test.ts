@@ -4,7 +4,7 @@ import test from 'node:test';
 import DOMPurify from 'dompurify';
 
 import { preloadCodeLanguage } from './code-highlight.js';
-import { chatDropHash, chatMarkdownHtml, renderChatMarkdown } from './markdown.js';
+import { chatDropHash, chatMarkdownHtml, chatViewHash, renderChatMarkdown } from './markdown.js';
 
 const NEW_TAB = ' target="_blank" rel="noopener noreferrer"';
 
@@ -249,4 +249,40 @@ test('backticked farmslot drop view URLs render as clickable drop links without 
     );
     assert.doesNotMatch(html, /<a[^>]*><a /);
   }
+});
+
+test('every valid farmslot view link opens in app; invalid ones stay inert', () => {
+  const session = 'farmslot://view/#native?sessionId=s-1&executionNodeId=macwork';
+  const hash = '#native\\?sessionId=s-1&amp;executionNodeId=macwork';
+  assert.equal(chatViewHash(session), '#native?sessionId=s-1&executionNodeId=macwork');
+  assert.equal(chatViewHash('farmslot://view/#drops?drop=farm-board'), '#drops?drop=farm-board');
+  assert.equal(
+    chatViewHash('farmslot://view/#runs?runId=r-1&panels=logs&sidebarWidth=320'),
+    '#runs?runId=r-1&panels=logs&sidebarWidth=320',
+  );
+  for (const invalid of [
+    'farmslot://view/#evil?x=1',
+    'farmslot://view/#runs?token=secret',
+    'farmslot://other/#native?sessionId=s-1',
+    'javascript:alert(1)',
+  ]) {
+    assert.equal(chatViewHash(invalid), undefined, invalid);
+  }
+  for (const fileLinks of [false, true]) {
+    const html = chatMarkdownHtml(
+      `[g3-loop](${session}), see ${session}. Or \`${session}\`, then farmslot://view/#runs?runId=r-1&panels=logs, farmslot://view/#sessions!`,
+      { fileLinks },
+    );
+    assert.match(html, new RegExp(`<a href="${hash}">g3-loop</a>`));
+    assert.match(html, new RegExp(`see <a href="${hash}">farmslot://view/${hash}</a>\\. Or`));
+    assert.match(html, new RegExp(`<a href="${hash}"><code>farmslot://view/${hash}</code></a>,`));
+    assert.match(html, /<a href="#runs\?runId=r-1&amp;panels=logs">farmslot:\/\/view\/#runs/);
+    assert.match(html, /<a href="#sessions">farmslot:\/\/view\/#sessions<\/a>!/);
+    assert.doesNotMatch(html, /target="_blank"/);
+  }
+  const rejected = renderChatMarkdown(
+    'farmslot://view/#evil?x=1 and [bad](farmslot://view/#nope) and `farmslot://view/#native?sessionId=s-1 x`',
+  );
+  assert.doesNotMatch(rejected, /href="#|href="farmslot/);
+  assert.match(rejected, /farmslot:\/\/view\/#evil\?x=1/);
 });

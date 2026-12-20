@@ -1,7 +1,8 @@
 import DOMPurify from 'dompurify';
 import { Marked, marked, Renderer, type Token, type TokensList } from 'marked';
 
-import { bareDropViewLink, dropViewHash, extractDropKeyFromUrl } from '@farmslot/protocol';
+import { dropTextLinkParts, dropViewHash, extractDropKeyFromUrl } from '@farmslot/protocol';
+import { viewRouteFromLink } from '@farmslot/protocol/surfaces/view-links';
 import { needsChatPathResolution } from '@farmslot/protocol/t3-links';
 
 import { type FilePathPosition, formatFilePathPosition } from './t3/fileLinks.js';
@@ -145,6 +146,22 @@ export function chatDropHash(href: string, gatewayUrl: string | null = null) {
   return key ? dropViewHash(key) : undefined;
 }
 
+/** The in-app hash a Farmslot view link (`farmslot://view/#…`, drops included) opens. */
+export function chatViewHash(href: string, gatewayUrl: string | null = null): string | undefined {
+  return chatDropHash(href, gatewayUrl) ?? viewRouteFromLink(href) ?? undefined;
+}
+
+/**
+ * The Farmslot view link `text` starts with, without the sentence punctuation after it, when it
+ * names a valid view.
+ */
+function bareViewLink(text: string): { raw: string; hash: string } | undefined {
+  if (!text.startsWith('farmslot://view/#')) return undefined;
+  const [first] = dropTextLinkParts(/^\S*/.exec(text)?.[0] ?? '');
+  const hash = first?.href === first?.text && first?.href ? chatViewHash(first.href) : undefined;
+  return first && hash ? { raw: first.text, hash } : undefined;
+}
+
 function createChatMarked({ fileLinks = false }: ChatMarkdownOptions): Marked {
   const parser = new Marked({
     breaks: true,
@@ -155,8 +172,11 @@ function createChatMarked({ fileLinks = false }: ChatMarkdownOptions): Marked {
     },
     renderer: {
       link(token) {
-        const drop = chatDropHash(token.href);
-        if (drop) return `<a href="${drop}">${this.parser.parseInline(token.tokens)}</a>`;
+        const view = chatViewHash(token.href);
+        if (view)
+          return `<a href="${escapeText(view)}">${this.parser.parseInline(token.tokens)}</a>`;
+        // A Farmslot address naming no valid view has nowhere to go: its text stays, unlinked.
+        if (/^farmslot[a-z-]*:/i.test(token.href)) return this.parser.parseInline(token.tokens);
         const parsed = fileLinks ? parseMarkdownFileLink(token.href) : null;
         const target = linkedFile(parsed);
         if (parsed && !target) return this.parser.parseInline(token.tokens);
@@ -169,10 +189,11 @@ function createChatMarked({ fileLinks = false }: ChatMarkdownOptions): Marked {
         return Renderer.prototype.link.call(this, token).replace(/^<a /, `<a ${NEW_TAB} `);
       },
       codespan(token) {
-        if (!('inLink' in token) && bareDropViewLink(token.text) === token.text) {
-          const drop = chatDropHash(token.text);
-          if (drop) return `<a href="${drop}"><code>${token.text}</code></a>`;
-        }
+        // marked has escaped `text`; the link is read from the source between the backticks.
+        const code = token.raw.replace(/^`+|`+$/g, '').trim();
+        const view = 'inLink' in token ? undefined : bareViewLink(code);
+        if (view?.raw === code)
+          return `<a href="${escapeText(view.hash)}"><code>${token.text}</code></a>`;
         const candidate = fileLinks ? inlineCodeFilePathCandidate(token.text) : null;
         const target = candidate === null ? null : linkedFile(parseMarkdownFileLink(candidate));
         return target
@@ -196,16 +217,15 @@ function createChatMarked({ fileLinks = false }: ChatMarkdownOptions): Marked {
   parser.use({
     extensions: [
       {
-        name: 'dropView',
+        name: 'farmslotView',
         level: 'inline',
-        start: (src) => src.indexOf('farmslot://view/#drops?'),
+        start: (src) => src.indexOf('farmslot://view/#'),
         tokenizer(src) {
           if (this.lexer.state.inLink) return;
-          const raw = bareDropViewLink(src);
-          const href = raw && chatDropHash(raw);
-          if (raw && href) return { type: 'dropView', raw, href };
+          const view = bareViewLink(src);
+          if (view) return { type: 'farmslotView', raw: view.raw, href: view.hash };
         },
-        renderer: (token) => `<a href="${token.href}">${token.raw}</a>`,
+        renderer: (token) => `<a href="${escapeText(token.href)}">${escapeText(token.raw)}</a>`,
       },
     ],
   });

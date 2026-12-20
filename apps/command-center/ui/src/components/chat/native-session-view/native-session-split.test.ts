@@ -80,3 +80,27 @@ test('expand toggle event sets and clears the expanded workspace state', () => {
   assert.equal(host.workspaceExpanded, false);
   assert.equal(stopped, 2);
 });
+
+test('a peeked session opens the side pane on desktop with or without Workspace', () => {
+  const peekSession = {
+    sessionId: 's-2',
+    executionNodeId: 'macwork',
+    hash: '#native?sessionId=s-2',
+  };
+  assert.equal(
+    chatWorkspaceLayoutClass(splitHost({ workspace: false, peekSession })),
+    'layout workspace-visible workspace-split',
+  );
+  assert.equal(
+    chatWorkspaceLayoutClass(splitHost({ workspace: false, workspaceAllowed: false, peekSession })),
+    'layout workspace-visible workspace-split',
+  );
+  assert.equal(
+    chatWorkspaceSplitStyle(splitHost({ workspace: false, peekSession, workspaceSplitRatio: 0.6 })),
+    '--chat-pane-fr: 0.6fr; --workspace-pane-fr: 0.4fr',
+  );
+  assert.equal(
+    chatWorkspaceLayoutClass(splitHost({ workspace: false, workspaceAllowed: false })),
+    'layout conversation-only',
+  );
+});
