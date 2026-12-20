@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 2.0.0 - 2026-12-20
+
+- Add `stream --framed --protocol-version 2`: a `hello` capability line, JSON stdin commands (`add`, `reconfigure`, `idr`, `remove`, `quit`) with generation checks, and an 18-byte frame header carrying capture/geometry generations, capture PTS and discontinuity/geometry-trusted flags. v1 streams are unchanged.
+- Give each streamed window its own frame rate, size and bitrate, captured as NV12 and encoded with hardware low-latency H.264 (High/Main/Baseline fallback). `idr` on a static window re-encodes the last frame as a keyframe immediately.
+- Crop iOS Simulator windows to the device screen via Accessibility (`cropMode:"content"`), streaming the uncropped window with `geometryTrusted:false` when the screen cannot be located reliably.
+- Cap pending stream video at 2 MiB per consumer: stale frames are dropped and the stream recovers on a forced keyframe flagged as a discontinuity, instead of buffering seconds of old video.
+- Import `capture-helper` v0.4.2 into the Farmslot monorepo as `@farmslot/capture-helper` with workspace-safe scripts (no implicit `postinstall` build during `yarn install`), cross-platform JS tests, and strict publish readiness validation.
+- Include broker start time and active session count in broker hello and doctor diagnostics, and record command and start timestamps in host capture lock markers for preflight health checks.
+- Ensure `scripts/postinstall.js` restores executable mode (`0755`) on `native/capture-helper` when present so package installs cannot leave the bundled binary non-executable.
+
 ## [0.4.2] - 2026-12-02
 
 ### Fixed

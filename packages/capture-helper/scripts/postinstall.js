@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-const { copyFileSync, existsSync, mkdirSync, writeFileSync } = require('node:fs');
+const { chmodSync, copyFileSync, existsSync, mkdirSync, writeFileSync } = require('node:fs');
 const { dirname, join } = require('node:path');
 const { spawnSync } = require('node:child_process');
 const {
@@ -39,6 +39,16 @@ if (process.platform !== 'darwin') {
 }
 
 const nativeBin = join(root, 'native', 'capture-helper');
+if (existsSync(nativeBin)) {
+  try {
+    chmodSync(nativeBin, 0o755);
+  } catch (error) {
+    // Non-fatal on read-only installs when the binary is already executable; assessNativeBinary verifies below.
+    if (error?.code !== 'EACCES' && error?.code !== 'EPERM' && error?.code !== 'EROFS') {
+      throw error;
+    }
+  }
+}
 const nativeAssessment = assessNativeBinary(root, nativeBin);
 
 if (nativeAssessment.ok) {
@@ -59,6 +69,7 @@ if (swiftAvailable) {
     if (releaseBin) {
       mkdirSync(dirname(nativeBin), { recursive: true });
       copyFileSync(releaseBin, nativeBin);
+      chmodSync(nativeBin, 0o755);
       const sign = spawnSync(join(root, 'scripts', 'sign-macos-binary.sh'), [nativeBin], {
         stdio: 'inherit',
       });
