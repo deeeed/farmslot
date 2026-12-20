@@ -232,10 +232,12 @@ export function buildNativeItem(
     ...(ownerPrincipalId ? { ownerPrincipalId } : {}),
     searchMeta: foreign
       ? foreignSearchMetadata(execState === 'closed' ? 'closed' : 'active')
-      : {
-          ...chatSearchMetadata(workLinks, hierarchy, execState === 'closed'),
-          openingPrompt: linkRecord?.openingPromptSnippet,
-        },
+      : chatSearchMetadata(
+          workLinks,
+          hierarchy,
+          linkRecord?.openingPromptSnippet,
+          execState === 'closed',
+        ),
   };
 }
 

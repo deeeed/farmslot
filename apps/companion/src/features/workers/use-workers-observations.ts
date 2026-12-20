@@ -6,7 +6,7 @@ import { resourceQuery } from '@farmslot/protocol/client-cache';
 import { getResourceCache, getResourceNativeOwnerId } from '../../lib/resource-cache';
 import { openNativeRunHistory, retryNativeRuns } from '../../lib/run-collections';
 import { standaloneListQueryForPrincipal } from '../../lib/sessions-screen';
-import { ownRowSearch } from '../../lib/workbench-own-rows';
+import { ownRowSearch, searchesClosedRuns } from '../../lib/workbench-own-rows';
 import type { SessionsScope, SessionsView } from '../../lib/workbench-sessions';
 import { useConnectionStore } from '../../store/connection';
 import { useRunStore } from '../../store/runs';
@@ -50,7 +50,7 @@ export function useWorkersObservations({
     useRunStore((s) => (observesRuns ? s.observation : undefined)),
   );
   const ownSearch = useMemo(() => ownRowSearch(view.query, showClosed), [showClosed, view.query]);
-  const readsHistory = observesRuns && Boolean(ownSearch?.closed);
+  const readsHistory = observesRuns && searchesClosedRuns(ownSearch);
   useEffect(() => {
     if (readsHistory) void openNativeRunHistory();
   }, [readsHistory]);

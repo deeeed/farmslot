@@ -64,10 +64,11 @@ export function runSearchMetadata(
   };
 }
 
-/** A chat's search fields, without its opening prompt, which only the gateway knows. */
+/** A chat's search fields. */
 export function chatSearchMetadata(
   workLinks: NativeSessionWorkLinks | undefined,
   hierarchy: NativeSessionHierarchy | undefined,
+  openingPrompt: string | undefined,
   closed: boolean,
 ): WorkbenchSearchMetadata {
   return {
@@ -76,6 +77,7 @@ export function chatSearchMetadata(
     repo: workLinks?.repo?.toLowerCase(),
     branch: workLinks?.branch,
     laneLabel: hierarchy?.laneLabel,
+    openingPrompt,
     parentSessionId: hierarchy?.parentSessionId,
     prs: (workLinks?.prs ?? []).map(searchedPr),
     tickets: (workLinks?.tickets ?? []).map((ticket) => nativeSessionTicketKey(ticket)),
@@ -139,16 +141,19 @@ function matchesTextTokens(
   return tokens.every((token) => haystack.includes(token.toLowerCase()));
 }
 
-/** Whether a row answers every qualifier and word of `query`. */
-export function matchesWorkbenchQuery(
-  record: WorkbenchRecord,
+/** Every word must be in the opening prompt; a row without one never matches. */
+function matchesPromptQuery(searchMeta: WorkbenchSearchMetadata, words: string): boolean {
+  const prompt = searchMeta.openingPrompt?.toLowerCase() ?? '';
+  return words
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => prompt.includes(word));
+}
+
+function matchesWorkQuery(
   searchMeta: WorkbenchSearchMetadata,
-  query: WorkbenchSearchQuery | undefined,
+  query: WorkbenchSearchQuery,
 ): boolean {
-  if (!query) return true;
-  if (query.kind && !matchesKindQuery(record, query.kind)) return false;
-  if (query.lease && !matchesLeaseQuery(searchMeta, query.lease)) return false;
-  if (query.state && searchMeta.stateBucket !== query.state) return false;
   if (query.repo) {
     const repoHit =
       searchMeta.repo === query.repo || searchMeta.prs.some((pr) => pr.repo === query.repo);
@@ -167,5 +172,20 @@ export function matchesWorkbenchQuery(
   if (query.run && !searchMeta.runIds.includes(query.run)) return false;
   if (query.artifact && !searchMeta.dropIds.includes(query.artifact)) return false;
   if (query.parent && !searchMeta.parentSessionId?.startsWith(query.parent)) return false;
+  return true;
+}
+
+/** Whether a row answers every qualifier and word of `query`. */
+export function matchesWorkbenchQuery(
+  record: WorkbenchRecord,
+  searchMeta: WorkbenchSearchMetadata,
+  query: WorkbenchSearchQuery | undefined,
+): boolean {
+  if (!query) return true;
+  if (query.kind && !matchesKindQuery(record, query.kind)) return false;
+  if (query.lease && !matchesLeaseQuery(searchMeta, query.lease)) return false;
+  if (query.state && searchMeta.stateBucket !== query.state) return false;
+  if (!matchesWorkQuery(searchMeta, query)) return false;
+  if (query.prompt && !matchesPromptQuery(searchMeta, query.prompt)) return false;
   return matchesTextTokens(record, searchMeta, query.text);
 }

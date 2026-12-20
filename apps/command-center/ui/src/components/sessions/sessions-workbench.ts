@@ -340,6 +340,20 @@ export class SessionsWorkbench extends LitElement {
     this._kind = kind;
   }
 
+  /** The address must stop naming a workbench view, or a reload would open it again. */
+  private _switchToClassic(): void {
+    this._applyFilter({ facet: 'all', kind: 'all' });
+    this._selectedKey = '';
+    this._activePane = '';
+    browserViewState.update((values) => {
+      values.set(WORKBENCH_FACET_FIELD, this._facet);
+      values.set(WORKBENCH_KIND_FIELD, this._kind);
+      values.set(WORKBENCH_SEL_FIELD, this._selectedKey);
+      values.set(WORKBENCH_PANE_FIELD, this._activePane);
+    });
+    writeSessionsWorkbenchEnabled(false);
+  }
+
   private _handleQueryInput(next: string): void {
     this._query = next;
     browserViewState.set(SESSION_SEARCH_FIELD, next, 'replace');
@@ -418,9 +432,7 @@ export class SessionsWorkbench extends LitElement {
           onSelectRow: (key) => this._selectRow(key),
           onLoadMoreRows: () => this._loadMoreRows(),
           onLoadMoreClaims: () => this._loadMoreClaims(),
-          onSwitchClassic: () => {
-            writeSessionsWorkbenchEnabled(false);
-          },
+          onSwitchClassic: () => this._switchToClassic(),
         },
       )}
       ${renderWorkbenchInspector({

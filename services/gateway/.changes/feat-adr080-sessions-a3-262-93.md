@@ -1,1 +1,1 @@
-- The workbench's search matching moved to `@farmslot/protocol`, so Companion can apply it to the rows an operator lists. `workbench.list` results are unchanged.
+- The workbench's search matching moved to `@farmslot/protocol`, so Companion can apply it to the rows an operator lists. `prompt:` in a workbench search now matches a chat's opening prompt; it was ignored before.

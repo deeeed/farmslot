@@ -14,8 +14,16 @@ import type {
   TmuxWorkerSummary,
   TmuxWorkerWatchItem,
 } from '@farmslot/protocol';
-import { DEFAULT_SESSION_GROUP, Methods } from '@farmslot/protocol';
+import {
+  DEFAULT_SESSION_GROUP,
+  Methods,
+  WORKBENCH_FACET_FIELD,
+  WORKBENCH_KIND_FIELD,
+  WORKBENCH_PANE_FIELD,
+  WORKBENCH_SEL_FIELD,
+} from '@farmslot/protocol';
 import { resourceQuery, type ResourceQueryState } from '@farmslot/protocol/client-cache';
+import { isRunInventoryView } from '@farmslot/protocol/surfaces/view-links';
 
 import './terminal-view.js';
 import '../chat/native-session-view.js';
@@ -75,6 +83,14 @@ import {
   type WorkerPaneFilter,
 } from './split-view-model.js';
 
+/** Parameters only the workbench has, so a link with one of them names a view in it. */
+const WORKBENCH_LINK_FIELDS = [
+  WORKBENCH_FACET_FIELD,
+  WORKBENCH_KIND_FIELD,
+  WORKBENCH_SEL_FIELD,
+  WORKBENCH_PANE_FIELD,
+];
+
 @customElement('terminal-split-view')
 export class TerminalSplitView extends LitElement implements TerminalSplitViewHost {
   @property({ type: String }) initialSlot = '';
@@ -113,6 +129,8 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
   @state() _localGatewayMachine?: string;
   @state() private _workbenchEnabled = false;
   @state() private _workbenchLoaded = false;
+  /** A link asked for the workbench, which lasts for this visit and leaves the setting alone. */
+  private _workbenchLinked = false;
 
   _nativePanesRestoredFromUrl = false;
 
@@ -124,12 +142,14 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
   private _unsubState?: () => void;
   private _unsubResourceCache?: () => void;
   private readonly _onHashChange = () => {
+    this._syncWorkbenchSetting();
     this.requestUpdate();
   };
   private readonly _onWindowKeyDown = (event: KeyboardEvent) => {
     if (!this._showWorkbench()) handleSplitViewKeyDown(this, event);
   };
   private readonly _onWorkbenchPrefChanged = () => {
+    this._workbenchLinked = false;
     this._syncWorkbenchSetting();
   };
 
@@ -150,7 +170,10 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
   }
 
   private _syncWorkbenchSetting(): void {
-    const enabled = readSessionsWorkbenchEnabled();
+    const params = hashParams();
+    if (!isRunInventoryView(params) && WORKBENCH_LINK_FIELDS.some(({ key }) => params.has(key)))
+      this._workbenchLinked = true;
+    const enabled = this._workbenchLinked || readSessionsWorkbenchEnabled();
     this._workbenchEnabled = enabled;
     if (enabled && !this._workbenchLoaded) {
       void import('../sessions/sessions-workbench.js').then(() => {

@@ -151,6 +151,11 @@ export function ownRowSearch(raw: string, showClosed: boolean): OwnRowSearch | n
   return { query, closed: query.state ? query.state === 'closed' : showClosed };
 }
 
+/** Whether a search asks for closed runs, the only ones that need the run history. */
+export function searchesClosedRuns(search: OwnRowSearch | null): boolean {
+  return Boolean(search?.closed) && (search?.query.kind ?? 'run') === 'run';
+}
+
 /** Why the caller's own rows cannot answer a search; empty when they can. */
 export function ownRowSearchLimit(search: OwnRowSearch | null): string {
   return search?.query.lease ? 'Searching by lease needs access to the workbench.' : '';
@@ -172,7 +177,12 @@ export function searchOwnChats(
   return chats.flatMap((chat) => {
     const record = ownChatRecord(chat);
     const closed = record.current?.state === 'closed';
-    const fields = chatSearchMetadata(chat.workLinks, chat.hierarchy, closed);
+    const fields = chatSearchMetadata(
+      chat.workLinks,
+      chat.hierarchy,
+      chat.openingPromptSnippet,
+      closed,
+    );
     return answersOwnSearch(search, record, fields) ? [record] : [];
   });
 }

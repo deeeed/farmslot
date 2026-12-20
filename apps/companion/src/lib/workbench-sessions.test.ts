@@ -16,6 +16,7 @@ import {
   ownChatRecord,
   ownRowSearch,
   ownRowSearchLimit,
+  searchesClosedRuns,
   searchListedRuns,
   searchOwnChats,
 } from './workbench-own-rows';
@@ -327,7 +328,7 @@ test("an operator's own rows are searched by the workbench's rules", () => {
     { ...listed, id: 'r3', ticketOrPr: 'SECRET-3', createdByPrincipalId: 'bob' },
   ];
   const chats: NativeSessionInfo[] = [
-    nativeChat(1, { name: 'Deploy chat' }),
+    nativeChat(1, { name: 'Deploy chat', openingPromptSnippet: 'Plan the rollback today' }),
     nativeChat(2, { name: 'Old deploy', state: 'closed' }),
   ];
   const find = (query: string, showClosed = false) => {
@@ -346,6 +347,13 @@ test("an operator's own rows are searched by the workbench's rules", () => {
   assert.deepEqual(find('ticket:TASK-1'), ['run:r1']);
   assert.deepEqual(find('kind:chat deploy', true), [c1, c2]);
   assert.deepEqual(find('run:r2 state:closed'), ['run:r2']);
+  assert.deepEqual(find('prompt:"rollback plan"', true), [c1]);
+  assert.deepEqual(
+    ['', 'state:closed', 'state:closed kind:run', 'state:closed kind:chat'].map((raw) =>
+      searchesClosedRuns(ownRowSearch(raw, false)),
+    ),
+    [false, true, true, false],
+  );
   // Another principal's run never answers for what its row leaves out.
   assert.deepEqual(find('SECRET-3'), []);
   assert.deepEqual(find('branch:fix/x'), ['run:r1']);

@@ -60,9 +60,9 @@ async function everyWay({ page, drive }, matrix, name, link, expected, check) {
   arrived(await reach(check, `${name}: back`));
   // Forward onto the view: from the page before it, not from the one after.
   await page.evaluate("location.hash='#drops'");
-  await left('for an in-app link');
+  await left('for a hash change');
   await page.evaluate(`location.hash=${JSON.stringify(link)}`);
-  arrived(await reach(check, `${name}: in-app link`));
+  arrived(await reach(check, `${name}: hash change`));
   await page.evaluate('history.back()');
   await left('by back');
   await page.evaluate('history.forward()');
@@ -419,8 +419,28 @@ async function workbench(ctx, matrix) {
   log(`${matrix.viewport} workbench`);
 }
 
+/** A workbench link opens the workbench for someone who never turned it on, and only for that visit. */
+async function freshProfile(ctx, matrix) {
+  const { drive, page, runs } = ctx;
+  const { click, reach } = drive;
+  const classic = (s) => s.split && !s.workbench;
+  const found = (s) => s.workbench && s.rows.map((row) => row.key).join() === `run:${runs.linked}`;
+  const link = '#sessions?kind=run&sessionQuery=PARITY-LINKED';
+  await everyWay(ctx, matrix, 'workbench-link-fresh', link, `${link}&facet=runs`, found);
+  await open({ page }, '#sessions');
+  await reach(classic, 'the setting is still off');
+  await open({ page }, link);
+  await reach(found, 'workbench link');
+  await click("id('sessions-workbench-classic-btn')");
+  await reach((s) => classic(s) && !query(s.hash).facet, 'back to the terminals');
+  await reload({ page });
+  await reach(classic, 'back to the terminals: reload');
+  await click("id('sessions-workbench-enable-btn')");
+  await reach((s) => s.workbench, 'workbench turned on');
+}
+
 async function prove(ctx) {
-  const { client, drive, page, runs } = ctx;
+  const { client, page, runs } = ctx;
   const companionLinks = companionLinkMapping(runs);
   // The node daemon brings the tmux rows, and registers some time after the gateway is up.
   await until(
@@ -437,8 +457,7 @@ async function prove(ctx) {
     viewports.push(matrix);
     await resize(page, width, height, mobile);
     await navigation(ctx, matrix);
-    await open({ page }, '#sessions');
-    if (viewport === 'desktop') await drive.click("id('sessions-workbench-enable-btn')");
+    if (viewport === 'desktop') await freshProfile(ctx, matrix);
     await workbench(ctx, matrix);
     await runLinks(ctx, matrix);
     if (viewport === 'phone') await runWorkflows(ctx, matrix);

@@ -51,6 +51,12 @@ export function companionLinkMapping({ failed, familyRoot }) {
     ],
     [`#family/${familyRoot}`, `/family/${familyRoot}`, `#family/${familyRoot}`],
     ['#sessions/proof-1', '/workspace/slot/proof-1/terminal', '#terminal/proof-1'],
+    // No phone screen shows several panes: Sessions opens, and the link keeps the layout.
+    [
+      '#sessions?nativePanes=local:c1&nativePanes=local:c2',
+      '/(tabs)/workers?nativePanes=local%3Ac1&nativePanes=local%3Ac2',
+      '#terminal?nativePanes=local:c1&nativePanes=local:c2',
+    ],
     [
       '#sessions?kind=run&sessionQuery=deploy&sessionGroup=project',
       '/(tabs)/workers?kind=run&sessionQuery=deploy&sessionGroup=project&facet=runs',
