@@ -303,6 +303,11 @@ function renderSlotModeSwitcher(
   </div>`;
 }
 
+/** A list being refreshed still holds its last sessions; one never loaded, or failed, is empty. */
+function isSessionListKnown(host: NativeSessionViewState): boolean {
+  return host.inventoryCurrent || host.sessions.length > 0 || Boolean(host.fixture);
+}
+
 function renderLaunchWorkspacePicker(host: NativeSessionViewState) {
   return html`<label
     >Where to run<native-workspace-picker
@@ -311,7 +316,7 @@ function renderLaunchWorkspacePicker(host: NativeSessionViewState) {
       .catalogNodes=${host.catalog?.executionNodes ?? []}
       .unavailableNodes=${host.unavailableNodes}
       .sessions=${host.sessions}
-      .sessionsKnown=${host.inventoryCurrent || Boolean(host.fixture)}
+      .sessionsKnown=${isSessionListKnown(host)}
       .slots=${host.fleetSlotsOverride ?? getState().fleet?.slots}
       .runs=${getState().runs}
       .value=${resolveLaunchSelectionKey(host)}
