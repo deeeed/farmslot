@@ -25,7 +25,6 @@ import {
   fleetSlotParkedWork,
 } from '@farmslot/review-dispatch';
 
-import './slot-card.js';
 import '../shared/cancelled-run-slot-release.js';
 import './machine-health-bar.js';
 import '../runs/run-pipeline-mini.js';
@@ -55,10 +54,9 @@ import {
 import { renderLazyView } from '../shared/lazy-view-renderer.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 import { renderRunTitle } from '../shared/run-title.js';
-import { renderRunnerAccountInventory } from '../shared/runner-account-inventory.js';
 import type { SlotPendingWork } from '../work-graph/work-graph-execution-overlay.js';
 
-import { fleetLazyPanels } from './fleet-lazy-panels.js';
+import { fleetLazyPanels, renderLazyMachineSetupModal } from './fleet-lazy-panels.js';
 import { renderLazyRunPipeline } from './lazy-run-pipeline.js';
 import { machineGroupSetupStyles } from './machine-group-setup-styles.js';
 import { renderNodeDriftBadge } from './node-drift-badge.js';
@@ -113,6 +111,7 @@ export class MachineGroup extends LitElement {
   );
   /** Accounts panel open (subscription matrix lives under a button, not header clutter). */
   @state() private accountsOpen = false;
+  private focusedSetupDialog: HTMLElement | null = null;
 
   private readonly displayChoices = new ViewStateBindings(this, [
     viewBinding(
@@ -529,7 +528,32 @@ export class MachineGroup extends LitElement {
 
   private closeSetup = () => {
     this.accountsOpen = false;
+    this.renderRoot.querySelector<HTMLElement>('.setup-btn')?.focus();
   };
+
+  private requestProviderAccounts(force: boolean) {
+    this.dispatchEvent(
+      new CustomEvent('provider-accounts-refresh', {
+        bubbles: true,
+        composed: true,
+        detail: { machine: this.machine, ...(force ? { force } : {}) },
+      }),
+    );
+  }
+
+  /**
+   * The modal loads on first use, so focus moves when a dialog appears: the modal, or its load
+   * error. Escape then works from the keyboard either way.
+   */
+  private focusOpenedSetup() {
+    const dialog = this.accountsOpen
+      ? this.renderRoot.querySelector<HTMLElement>(
+          '.setup-modal, [data-lazy-overlay-error] [role="dialog"]',
+        )
+      : null;
+    if (dialog !== this.focusedSetupDialog) dialog?.focus();
+    this.focusedSetupDialog = dialog;
+  }
 
   private renderProviderAccounts() {
     this.syncProviderAccountAttrs();
@@ -551,178 +575,31 @@ export class MachineGroup extends LitElement {
           // fetched on machine-set changes, so a node that reconnected after
           // the last fetch would otherwise show stale/empty seats forever.
           if (this.accountsOpen) {
-            this.dispatchEvent(
-              new CustomEvent('provider-accounts-refresh', {
-                bubbles: true,
-                composed: true,
-                detail: { machine: this.machine },
-              }),
-            );
+            void fleetLazyPanels.load('machine-setup-modal');
+            this.requestProviderAccounts(false);
           }
+        }}
+        @keydown=${(e: KeyboardEvent) => {
+          // Focus is still here while the modal loads.
+          if (e.key === 'Escape' && this.accountsOpen) this.closeSetup();
         }}
       >
         <span class="dot ${this.accountsSummaryDotClass()}"></span>
         ${this.setupButtonLabel()}
       </button>
-      ${this.accountsOpen ? this.renderSetupModal(runners) : nothing}
-    `;
-  }
-
-  private renderSetupModal(runners: ProviderRunnerAccountStatus[]) {
-    return html`
-      <div
-        class="setup-backdrop"
-        data-testid="machine-accounts-panel"
-        role="presentation"
-        @click=${(e: Event) => {
-          e.stopPropagation();
-          this.closeSetup();
-        }}
-        @keydown=${(e: KeyboardEvent) => {
-          if (e.key === 'Escape') this.closeSetup();
-        }}
-      >
-        <section
-          class="setup-modal"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Node setup for ${this.machine}"
-          @click=${(e: Event) => e.stopPropagation()}
-        >
-          <header class="setup-head">
-            <div>
-              <div class="setup-kicker">Node setup</div>
-              <h2 class="setup-title">${this.machine}</h2>
-            </div>
-            <button type="button" class="setup-close" @click=${this.closeSetup}>Close</button>
-          </header>
-          <div class="setup-body">
-            <div class="setup-section-label">
-              Runner accounts
-              ${this.providerAccountsFetching
-                ? html`<span class="setup-loading" data-testid="machine-accounts-loading"
-                    >querying node…</span
-                  >`
-                : nothing}
-            </div>
-            ${runners.length
-              ? runners.map((r) => this.renderSetupRow(r))
-              : this.providerAccountsFetching
-                ? html`<div class="setup-empty" data-testid="machine-accounts-empty">
-                    Querying the node for runner accounts…
-                  </div>`
-                : html`<div class="setup-empty" data-testid="machine-accounts-empty">
-                    No provider-account snapshot for <strong>${this.machine}</strong> yet.
-                    ${this.providerAccountsError
-                      ? html`<div class="setup-empty-error">
-                          Last fetch failed: ${this.providerAccountsError}
-                        </div>`
-                      : html`<div>
-                          Usual cause: the machine's node service is not connected, so runner
-                          accounts cannot be probed.
-                        </div>`}
-                    <button
-                      type="button"
-                      class="setup-close"
-                      ?disabled=${!this.providerAccountsActionable}
-                      @click=${() =>
-                        this.dispatchEvent(
-                          new CustomEvent('provider-accounts-refresh', {
-                            bubbles: true,
-                            composed: true,
-                            detail: { machine: this.machine },
-                          }),
-                        )}
-                    >
-                      Retry
-                    </button>
-                  </div>`}
-          </div>
-          <div class="setup-foot">
-            Default host configuration; running sessions may use other accounts. Identity and quota
-            are shown only when reported by the runner or usage provider.
-            <a href="#config/${this.machine}">Machine config →</a>
-            ${this.providerAccounts?.checkedAt
-              ? html`<span class="setup-age"
-                  >snapshot ${new Date(this.providerAccounts.checkedAt).toLocaleTimeString()}</span
-                >`
-              : nothing}
-            <button
-              type="button"
-              class="setup-close"
-              data-testid="machine-accounts-refresh"
-              ?disabled=${!this.providerAccountsActionable}
-              @click=${() =>
-                this.dispatchEvent(
-                  new CustomEvent('provider-accounts-refresh', {
-                    bubbles: true,
-                    composed: true,
-                    detail: { machine: this.machine, force: true },
-                  }),
-                )}
-            >
-              Refresh
-            </button>
-          </div>
-        </section>
-      </div>
-    `;
-  }
-
-  private renderSetupRow(r: ProviderRunnerAccountStatus) {
-    const email = r.usage?.accountEmail?.trim() || null;
-    const label = r.activeLabel && r.activeLabel !== 'ambient' ? r.activeLabel : null;
-    const identity = email ?? label ?? null;
-    const identityTitle = [
-      email,
-      label ? `label: ${label}` : null,
-      r.usage?.loginMethod,
-      r.usage?.error,
-    ]
-      .filter(Boolean)
-      .join(' · ');
-
-    const quota =
-      r.usage?.remainingPercent != null
-        ? `${Math.round(r.usage.remainingPercent)}%`
-        : r.usage?.usedPercent != null
-          ? `${Math.round(r.usage.usedPercent)}% used`
-          : null;
-
-    const cooling = Boolean(r.cooling?.length);
-    let badgeClass = 'off';
-    let badgeText = '—';
-    if (r.inventory && !r.usage && r.inventory.status === 'available') {
-      badgeClass = 'ambient';
-      badgeText = r.inventory.accounts.length ? 'configured' : 'no logins';
-    } else if (cooling) {
-      badgeClass = 'warn';
-      badgeText = 'cool';
-    } else if (r.status === 'bound') {
-      badgeClass = 'bind';
-      badgeText = 'bind';
-    } else if (r.status === 'ambient' || email) {
-      badgeClass = 'ambient';
-      badgeText = 'ambient';
-    } else if (r.status === 'error' || r.usage?.error) {
-      badgeClass = 'off';
-      badgeText = 'n/a';
-    }
-
-    return html`
-      <div class="setup-row" data-runner=${r.runner}>
-        <span class="setup-runner">${r.runner}</span>
-        <span
-          class="setup-identity ${identity || r.inventory?.accounts.length ? '' : 'muted'}"
-          title=${identityTitle || (r.usage?.error ? r.usage.error : '')}
-        >
-          ${renderRunnerAccountInventory(r)}
-        </span>
-        <span class="setup-meta">
-          ${quota ? html`<span>${quota}</span>` : nothing}
-          <span class="setup-badge ${badgeClass}">${badgeText}</span>
-        </span>
-      </div>
+      ${this.accountsOpen
+        ? renderLazyMachineSetupModal({
+            machine: this.machine,
+            runners,
+            checkedAt: this.providerAccounts?.checkedAt,
+            fetching: this.providerAccountsFetching,
+            error: this.providerAccountsError,
+            actionable: this.providerAccountsActionable,
+            onClose: this.closeSetup,
+            onRefresh: (force) => this.requestProviderAccounts(force),
+            host: this,
+          })
+        : nothing}
     `;
   }
 
@@ -805,6 +682,10 @@ ${deployHint}"
           })
         : undefined,
     );
+  }
+
+  protected override updated(): void {
+    this.focusOpenedSetup();
   }
 
   private unhealthyMachineTargets(): MachineHealth[] {

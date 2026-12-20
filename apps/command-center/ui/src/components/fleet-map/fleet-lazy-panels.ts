@@ -24,6 +24,7 @@ import {
 
 import type { ResourceGroup } from './fleet-canvas.js';
 import type { MachinePauseBusyAction } from './machine-pause-dialog.js';
+import type { MachineSetupModalParams } from './machine-setup-modal.js';
 import type { DirtyManualReleasePrompt } from './slot-manual-session-modal.js';
 
 export type FleetLazyPanelKey =
@@ -34,7 +35,11 @@ export type FleetLazyPanelKey =
   | 'resource-overview'
   | 'machine-pause-dialog'
   | 'resource-cleanup-preview'
-  | 'pr-repair-worktrees-strip';
+  | 'pr-repair-worktrees-strip'
+  | 'machine-setup-modal'
+  | 'slot-card';
+
+let loadedMachineSetup: typeof import('./machine-setup-modal.js') | undefined;
 
 export const fleetLazyPanels = createLazyViewRegistry<FleetLazyPanelKey>({
   'slot-actions-modal': {
@@ -77,6 +82,17 @@ export const fleetLazyPanels = createLazyViewRegistry<FleetLazyPanelKey>({
     tagName: 'pr-repair-worktrees-strip',
     load: () => import('./pr-repair-worktrees-strip.js'),
   },
+  'machine-setup-modal': {
+    label: 'Node Setup',
+    load: async () => {
+      loadedMachineSetup = await import('./machine-setup-modal.js');
+    },
+  },
+  'slot-card': {
+    label: 'Slot Cards',
+    tagName: 'slot-card',
+    load: () => import('./slot-card.js'),
+  },
 });
 
 export function preloadFleetResourceViews(): Promise<void> {
@@ -84,6 +100,17 @@ export function preloadFleetResourceViews(): Promise<void> {
     fleetLazyPanels.load('machine-pressure-overview'),
     fleetLazyPanels.load('resource-overview'),
   ]).then(() => undefined);
+}
+
+export function renderLazyMachineSetupModal(
+  params: MachineSetupModalParams & { host: LazyViewUpdateHost },
+): TemplateResult | typeof nothing {
+  return renderLazyOverlay(
+    fleetLazyPanels,
+    'machine-setup-modal',
+    () => loadedMachineSetup?.renderMachineSetupModal(params) ?? html``,
+    { host: params.host, onClose: params.onClose },
+  );
 }
 
 export function renderLazySlotManualSessionModal(params: {
