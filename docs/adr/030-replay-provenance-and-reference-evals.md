@@ -465,3 +465,11 @@ Status: Proposed. Scope approved on 2026-12-18 (MANUAL-000271); paired review is
 Post-run proof input verification reconciles `proof-inputs.json` with legitimate QA worker outputs while staying fail-closed: symbolic links anywhere under pinned roots remain forbidden; admitted files other than `TASK.md` and the entire `assets/` tree stay exact-set byte-immutable; `TASK.md` enforces exact byte-for-byte prefix immutability (requiring a leading `\n` or `\r` separator when appending to a file that lacked a trailing newline); and new regular files directly under `inputs/` are permitted only when not gateway-reserved and matching `^(qa-[a-z0-9._-]+\.(md|json)|smoke-[a-z0-9._-]+\.(md|json))$`. Pre-existing capsules lacking `taskMd`/`inputsDir` metadata fall back to the exact-match digest check.
 
 **Public surface.** Additive optional fields `baseTreeSha`, `scrubbedBaseSha`, and `scrubbedHeadSha` on protocol-owned `EvalProofSource`. No new RPC or CLI flag.
+
+## Amendment 10: native workers in the blind capsule, 2026-12-20
+
+**Status:** Proposed.
+
+**Decision.** A blind worker may run on Farmslot Chat (`native`) transport. This replaces Amendment 3's refusal of native workers; every other refusal stays. The gateway sends the host the capsule path, whether Seatbelt applies and the exact launch environment, and the launch digest binds all of them. The host validates the capsule, runs the same boundary verification as a terminal launch inside the profile, rebuilds the worker environment from a fixed list of names and starts the runner under `sandbox-exec`. A host that does not know the field refuses the launch. A native worker resumes only in its own capsule. Named native profiles are refused, because their login is outside the capsule.
+
+**Public surface.** None. The normative contract is [Blind eval trials](../reference/blind-eval-trials.md).
