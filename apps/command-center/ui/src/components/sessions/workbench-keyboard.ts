@@ -1,6 +1,6 @@
 // Keyboard navigation of the `#sessions` workbench: stepping the rail, search, inspector panes, and
 // opening a session's own view with its message box or terminal focused.
-import type { ReactiveController } from 'lit';
+import type { ReactiveController, ReactiveControllerHost } from 'lit';
 
 import {
   availableInspectorPanes,
@@ -10,8 +10,8 @@ import {
   type WorkbenchRecord,
   type WorkbenchRowKey,
 } from '@farmslot/protocol';
+import { resourceQuery } from '@farmslot/protocol/client-cache';
 
-import { gateway } from '../../gateway-client.js';
 import {
   deepQueryAll,
   focusVisibleInput,
@@ -21,13 +21,11 @@ import {
 } from '../../utils/keyboard-focus.js';
 import { workbenchShortcut } from '../../utils/keyboard-shortcuts-model.js';
 import { navigateHash } from '../../utils/url-state.js';
+import { ResourceQueryController } from '../shared/resource-query-controller.js';
 import { encodeWorkerTerminalRef } from '../terminal/split-view-model.js';
 
-export interface WorkbenchKeyboardHost {
-  readonly isConnected: boolean;
+export interface WorkbenchKeyboardHost extends ReactiveControllerHost {
   readonly renderRoot: HTMLElement | DocumentFragment;
-  readonly updateComplete: Promise<boolean>;
-  addController(controller: ReactiveController): void;
   /** Rail rows in the order they are shown. */
   shownRows(): readonly WorkbenchRecord[];
   selectedRecord(): WorkbenchRecord | null;
@@ -48,10 +46,10 @@ function isOnControl(event: KeyboardEvent): boolean {
 }
 
 /** Opens the session's own view, and focuses its input once that has loaded. */
-async function openSessionInput(
+function openSessionInput(
   record: WorkbenchRecord,
-  stillWanted: () => boolean,
-): Promise<void> {
+  tmuxWorkers: () => TmuxWorkerListResult['workers'],
+): void {
   const { ref } = record;
   if (record.archetype === 'copilot') {
     navigateHash('#copilot');
@@ -81,12 +79,10 @@ async function openSessionInput(
       ),
     );
   } else {
-    const { workers } = await gateway.request<TmuxWorkerListResult>(Methods.TMUX_WORKER_LIST, {});
-    const worker = workers.find(
+    const worker = tmuxWorkers().find(
       (candidate) =>
         candidate.ref.nodeId === ref.executionNodeId && candidate.ref.session === ref.tmuxSession,
     );
-    if (!stillWanted()) return;
     if (!worker) throw new Error(`tmux session ${ref.tmuxSession} is no longer running.`);
     const query = new URLSearchParams({ worker: encodeWorkerTerminalRef(worker.ref) });
     navigateHash(`#sessions?${query}`);
@@ -99,8 +95,15 @@ async function openSessionInput(
 }
 
 export class WorkbenchKeyboard implements ReactiveController {
+  /** The same read the Sessions view around the workbench keeps current. */
+  private readonly workers: ResourceQueryController<TmuxWorkerListResult>;
+
   constructor(private readonly host: WorkbenchKeyboardHost) {
     host.addController(this);
+    this.workers = new ResourceQueryController<TmuxWorkerListResult>(host);
+    this.workers.setQuery(
+      resourceQuery<TmuxWorkerListResult>(Methods.TMUX_WORKER_LIST, { includeDisconnected: true }),
+    );
   }
 
   hostConnected(): void {
@@ -165,13 +168,13 @@ export class WorkbenchKeyboard implements ReactiveController {
   openSelected(): boolean {
     const record = this.host.selectedRecord();
     if (!record || record.foreignRedacted || !record.current) return false;
-    const { hash } = location;
-    const stillWanted = () => this.host.isConnected && location.hash === hash;
-    openSessionInput(record, stillWanted).catch((error: unknown) => {
-      // Reading the tmux list can fail; the operator asked for this session, so say why it stayed.
+    try {
+      openSessionInput(record, () => this.workers.requireReady().workers);
+    } catch (error) {
+      // The tmux session may be gone, or its list not read yet. Say why this session stayed closed.
       const reason = error instanceof Error ? error.message : String(error);
-      if (stillWanted()) this.host.reportOpenError(`Could not open ${record.title}: ${reason}`);
-    });
+      this.host.reportOpenError(`Could not open ${record.title}: ${reason}`);
+    }
     return true;
   }
 

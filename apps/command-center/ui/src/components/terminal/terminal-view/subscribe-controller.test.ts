@@ -62,6 +62,7 @@ mock.module('./pty-controller.js', {
   namedExports: {
     commitInitialPtySize: async () => undefined,
     initTerminalRuntime: () => undefined,
+    noteDroppedTerminal: () => undefined,
     setPaneDirectedInput: () => undefined,
     setupPtyMode: () => undefined,
   },
