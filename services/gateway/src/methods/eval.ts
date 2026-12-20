@@ -92,6 +92,7 @@ import {
   axesWithExecutionDefaults,
   harnessLifecycleForAxes,
   resolveCandidateTemplateProvenance,
+  trialRunTransport,
 } from './eval/candidate-setup.js';
 import {
   type ResolvedEvalSource,
@@ -1006,7 +1007,7 @@ async function startTrial(
       ...(requestedHarness ? { harnessProfile: requestedHarness.profile.id } : {}),
       model: params.model,
       effort: params.effort,
-      ...(params.transport ? { transport: params.transport } : {}),
+      transport: trialRunTransport(params.transport, params.runner ?? requestedHarness?.runner),
       ...(params.nativeProfile ? { nativeProfile: params.nativeProfile } : {}),
       ...(prepareProfile ? { prepareProfile } : {}),
       ...(domain ? { domain } : {}),

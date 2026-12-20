@@ -5,7 +5,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { mock, test } from 'node:test';
 
-import type { EvalExperimentManifest, Run, RunCreateParams } from '@farmslot/protocol';
+import type {
+  EvalExperimentManifest,
+  EvalTrialStartParams,
+  Run,
+  RunCreateParams,
+} from '@farmslot/protocol';
 
 import { writeEvalExperimentManifest, writeResultPackageManifest } from '../evals/package-store.js';
 import {
@@ -278,6 +283,7 @@ test('a merged-PR fix-bug trial defaults to the blind capsule at its base withou
   assert(blind);
   assert.equal(blind.executionPolicy, undefined, 'absent policy is the capsule');
   assert.equal(blind.exposed, undefined);
+  assert.equal(requests[before]?.transport, 'tmux', 'omitted transport is a tmux candidate');
   assert.equal(blind.baseSha, baseSha);
   assert.deepEqual(blind.referenceCommits.sort(), [headSha, mergeCommitSha].sort());
 });
@@ -292,6 +298,7 @@ test('an exposed merged-PR trial runs on a normal slot, recorded on run and tria
   const blind = requests[before]?.engineState?.evalExperiment?.blind;
   assert.equal(blind?.executionPolicy, 'normal-slot');
   assert.equal(blind?.exposed, true);
+  assert.equal(requests[before]?.transport, 'tmux', 'the operator default never moves a trial');
   assert.equal(result.experimentManifest.trials.at(-1)?.exposed, true);
   await assert.rejects(
     evalTrialStart({ ...trialParams(experimentManifestPath), isolation: 'capsule' }, () => {}),
@@ -401,6 +408,30 @@ test('a harness profile that selects a native-only runner cannot take the capsul
     (error: Error & { code?: string }) => error.code === 'EVAL_CAPSULE_UNAVAILABLE',
   );
   assert.equal(requests.length, before, 'no run is created');
+});
+
+test('a trial run takes its transport from the runner it executes, not from its axes', async (t) => {
+  const { experimentManifestPath } = await mergedPrExperiment(t);
+  const start = async (extra: Partial<EvalTrialStartParams>) => {
+    await evalTrialStart({ ...trialParams(experimentManifestPath), ...extra }, () => {});
+    return requests.at(-1)?.transport;
+  };
+  assert.equal(
+    await start({ trialId: 'axis', runner: 'claude', axes: { runner: { name: 'claude-acp' } } }),
+    'tmux',
+    'a capsule admitted for claude stays in tmux',
+  );
+  assert.equal(
+    await start({
+      trialId: 'harness',
+      isolation: 'exposed',
+      harnessProfile: 'claude-acp',
+      runner: undefined,
+      axes: {},
+    }),
+    undefined,
+    'run creation resolves a native-only harness runner',
+  );
 });
 
 test('a start abandoned before its writes cannot overwrite the retry that finished first', async (t) => {

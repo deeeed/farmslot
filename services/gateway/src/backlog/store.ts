@@ -88,6 +88,7 @@ import {
   runnerSupportsModel,
 } from '../runners/registry.js';
 import { getAllRuns, getRun, persistRunNow, updateRun } from '../runs/store.js';
+import { queueTransportDefault } from '../runs/worker-transport-default.js';
 import { requireNativeProfileOwner } from '../security/native-worker-owner.js';
 import { isWorkOriginator, type WorkOriginator } from '../security/work-originator.js';
 import {
@@ -2072,6 +2073,7 @@ async function materializeMissingComparisonCandidates(
     ) {
       continue;
     }
+    // The baseline is this row's parent, so the candidate takes its transport where the runner can.
     const comparisonQueueItem = addItem(
       await buildBacklogQueueParams(
         item,
@@ -2335,7 +2337,9 @@ export async function enqueueBacklogItem(
         options,
         baselineCandidate ?? undefined,
       );
-      const queueItem = addItem(queueParams, dispatchOriginator);
+      const queueItem = addItem(queueParams, dispatchOriginator, {
+        transportDefault: await queueTransportDefault(queueParams),
+      });
       reserveCandidateAttempt(item, queueItem);
       await persistQueueNow();
       item.status = 'queued';

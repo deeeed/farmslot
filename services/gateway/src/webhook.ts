@@ -8,6 +8,7 @@ import type { FlowType, MonitoredPRIdentity, ProjectConfig } from '@farmslot/pro
 
 import { addItem } from './backlog/dispatch-queue.js';
 import { loadProjectConfigs } from './fleet/state.js';
+import { queueTransportDefault } from './runs/worker-transport-default.js';
 import { isAdminPrincipal } from './security/authorization.js';
 import {
   generationMismatchMessage,
@@ -467,15 +468,10 @@ export async function handleJiraWebhook(
   if (!originator) return;
 
   const flowType: FlowType = 'fix-bug';
-  const item = addItem(
-    {
-      flowType,
-      project: project.name,
-      ticketOrPr: issueKey,
-      priority: 10,
-    },
-    originator,
-  );
+  const params = { flowType, project: project.name, ticketOrPr: issueKey, priority: 10 };
+  const item = addItem(params, originator, {
+    transportDefault: await queueTransportDefault(params),
+  });
 
   console.log(
     `[webhook/jira] queued ${flowType} for ${issueKey} (queue item ${item.id.slice(0, 8)})`,

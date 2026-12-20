@@ -6,7 +6,6 @@ import {
   type DispatchPreviewResult,
   type FlowType,
   isPressureAdmissionRejected,
-  nativeWorkerBindingIsHeld,
   pipelineReviewOffReason,
   pipelineReviewPolicyError,
   PR_BOUND_FLOW_TYPES,
@@ -14,6 +13,7 @@ import {
   primaryRoleForFlow,
   type Run,
   type SlotStatus,
+  type WorkerTransport,
 } from '@farmslot/protocol';
 import { currentProjectSources, withProjectSources } from '@farmslot/slot-config';
 
@@ -54,8 +54,6 @@ import {
   runnerModelNodeBlocker,
   runnerModelNodePreference,
   runnerRequiresAccountResolvedModel,
-  runnerSupportsNativeTaskReuse,
-  runnerSupportsTmuxNudges,
   runnerSupportsTmuxNudgesForLaunch,
 } from '../../runners/registry.js';
 import { getRunnerStatusProvider } from '../../runners/status-provider.js';
@@ -81,6 +79,7 @@ import { normalizeRunCreateMode } from '../run-create-mode.js';
 import { configuredPrepareProfileNames, resolvePrepareProfile } from '../slot/prepare-profile.js';
 
 import { inspectReleasableBranchHolders } from './branch-checkout.js';
+import { canNudgeSlotWorker } from './nudge-capability.js';
 import {
   automaticSlotLoads,
   capturePressureAdmissionDecisions,
@@ -401,6 +400,8 @@ async function captureBranchAffinityCandidateMeta(
  */
 export interface BranchAffinitySelectionOptions extends SlotSelectionOptions {
   activeRunIds?: ReadonlySet<string>;
+  /** The requesting run's transport. A nudge cannot cross transports, so it is offered only on a match. */
+  transport?: WorkerTransport;
 }
 
 export function selectBranchAffinityEligibleSlots(
@@ -449,23 +450,10 @@ export function selectBranchAffinityEligibleSlots(
       continue;
     const m = isBranchAffinityCandidateBranchMatch(s, ticketSlug, prNumber, targetBranch);
     if (!m.matched) continue;
-    const primaryRole = s.currentFlowType
-      ? primaryRoleForFlow(s.currentFlowType as FlowType)
-      : null;
-    const nativeWorker = s.agentContexts?.find(
-      (context) => (!primaryRole || context.role === primaryRole) && context.nativeSession,
-    );
     eligible.push({
       slot: s,
       prMatchKind: m.kind,
-      canNudge: nativeWorker
-        ? Boolean(
-            nativeWorkerBindingIsHeld(nativeWorker.nativeSession) &&
-            nativeWorker.nativeSession?.generation &&
-            !nativeWorker.nativeSession.recovery &&
-            runnerSupportsNativeTaskReuse(nativeWorker.runner ?? s.runner),
-          )
-        : runnerSupportsTmuxNudges(s.runner),
+      canNudge: canNudgeSlotWorker(s, options?.transport),
     });
   }
   return eligible;

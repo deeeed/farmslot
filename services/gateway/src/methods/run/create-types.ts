@@ -91,6 +91,8 @@ export interface RunCreateInternalOptions {
 export interface RunCreationPlan {
   priorQa?: Run['priorQa'];
   params: RunCreateParams;
+  /** The runner dispatch uses when `params` names none. */
+  projectRunner?: string;
   workflowExecution: Awaited<ReturnType<typeof resolveDirectWorkflowDefaults>>['execution'];
   reviewQa: ReviewQaDispatchSelection | undefined;
   qaAfterReview: ReturnType<typeof captureQaAfterReview> | undefined;
