@@ -288,9 +288,10 @@ ow reply ID --if-seq Q KEY                             -> proposal only
 ow resolve ID --if-seq N accept|reject|withdraw STATE  -> closes the question, sets the next state
 ow check ID|FILE                                       -> validation + supported profiles
 ow verify ID [--require-pass]                          -> { byteIntegrity, targetMatch, executionOutcome }
+ow wait ID [--until STATE] [--since-seq N] [--timeout S] -> the snapshot once the condition holds (read-only)
 ```
 
-`put` replaces named mutable fields and preserves the rest. It can't touch an open question, forge a reply or set `last`. Exit codes: `0` success, `1` no verified pass (only with `verify --require-pass`), `2` invalid, `3` conflict or refused, `4` busy, `5` I/O failure (with `commitUnknown: true` when the rename may have happened).
+`put` replaces named mutable fields and preserves the rest. It can't touch an open question, forge a reply or set `last`. Exit codes: `0` success, `1` no verified pass (only with `verify --require-pass`), `2` invalid, `3` conflict or refused, `4` busy, `5` I/O failure (with `commitUnknown: true` when the rename may have happened), `6` `wait` timed out.
 
 ## 10. Adapters (non-normative)
 
@@ -374,6 +375,13 @@ Inside Farmslot, `SIGNAL.json` and `CHECKLIST.md` (ADR-045, ADR-060) stay the **
 - **targetMatch:** compare `repo.name` and the full `repo.headSha` with the review's current head. A head supplied by hand can bypass the recipe's capture checks, so it gets no special trust.
 - **executionOutcome:** the run's own `runPassed`, recorded beside the bundle by the recipe runner (`RunEvidenceBundle.runPassed`). Never the bundle exit code, the criteria counts or `pr-proof.md`. Without it, the outcome is `unverified`.
 - Criteria verdicts use the protocol's own set: `proven`, `failed`, `missing`, `scope-review`, `untestable`.
+
+### 10.4a Command capture as a proof format
+
+- `format: org.observable-work.command-capture.v1`. A writer runs one command against a commit and keeps `blobs/sha256/<hex>` (the combined output and named files), then `bundles/<hex>/bundle.json` (canonical JSON: sorted keys, no whitespace, naming the subject repository, full revision and whether tracked files differed from it, the argv, the exit status and each blob), then `run-result.json` beside it, then the pointer. The Farmslot CLI keeps them in `R/<id>/evidence/`.
+- **byteIntegrity:** re-hash the manifest and every blob within a 40 MiB budget.
+- **targetMatch:** compare the subject with the reader's own target, by default the reader's current checkout. A run on uncommitted tracked changes is `unknown`.
+- **executionOutcome:** the run result, bound to the digest, subject and captured exit status. Its source is reported: `cli-command-capture` when it is the capturing tool's own record, `external-run-result` when the reader supplied one. A capture is not an independent verification; readers show which it is.
 
 ### 10.5 Observers
 

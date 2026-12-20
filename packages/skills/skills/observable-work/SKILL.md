@@ -11,7 +11,7 @@ allowed-tools: Bash(farmslot:*)
 
 One attempt at some work is one `work.json`, kept outside the checkout. You own it. No gateway, network or login is needed.
 
-Units live in one root per Git worktree. To use another, pass `--root <absolute-dir>` on every call or set `OBSERVABLE_WORK_ROOT` once. Outside a Git worktree one of them is required.
+Units live in one root per Git worktree, outside the checkout. To use another, pass `--root <absolute-dir>` on every call or set `OBSERVABLE_WORK_ROOT` once (for example a fresh directory per CI job). Outside a Git worktree one of them is required.
 
 ## Turn 1
 
@@ -21,16 +21,34 @@ Every write prints the next command with the right `<id>` and `<seq>`. Pass the 
 farmslot work init --title "Fix the login redirect" --total 4
 farmslot work step <id> --if-seq 1 --done 1 --current "Write the fix"
 farmslot work put <id> --if-seq 2 --ask "Keep the old cookies?" --choice keep="Keep them" --choice drop="Drop them"
-farmslot work read <id>                                # wait here for ask.reply
+farmslot work wait <id> --timeout 600                  # blocks until ask.reply; exit 6 on timeout
 farmslot work resolve <id> --if-seq 4 accept running   # or: reject, withdraw
-farmslot work put <id> --if-seq 5 --proof sha256:<hex> --proof-format <name>
+farmslot work prove <id> --if-seq 5 -- yarn test       # runs it and links the evidence as proof
 farmslot work put <id> --if-seq 6 --state done         # or failed, cancelled
-farmslot work verify <id> --store <dir> --repo <owner/name> --head <sha> --run-result <file> --require-pass
+farmslot work verify <id> --require-pass
 ```
 
 A person or another agent answers with the `replyCommand` that `--ask` printed, like `farmslot work reply <id> --if-seq 3 keep`. Never answer your own question. The first reply wins. Until you close the question, every other write is refused.
 
 Inside a Farmslot run, keep using `mark`. `farmslot work reconcile --task-dir <dir>` (default: `FARMSLOT_TASK_DIR`) projects `SIGNAL.json` and its checklist into a unit. It is safe to repeat; never write that unit yourself.
+
+## Wait
+
+`wait` watches the unit and writes nothing. By default it returns when the open question has a reply (`outcome: replied`) or was closed. `--until <state>` waits for a state and `--since-seq <n>` for any later revision; given both, both must hold. A unit that ends in another final state exits 3. `--timeout <seconds>` exits 6 with a `WORK_TIMEOUT` envelope. Run the same command again to keep waiting.
+
+## Prove
+
+`prove` runs the command after `--` in the current worktree, without a shell. It keeps the exit code, the combined output (up to 8 MiB) and each `--attach <path>` file as content-addressed blobs in `<root>/<id>/evidence/`. Then it sets `proof` under the owner lock, and only if `--if-seq` still matches. Output goes to stderr as it runs. Exit 1 means the command failed. The failing evidence is still linked.
+
+The run result is the CLI's own record (`outcomeSource: cli-command-capture`), not an external verifier. `verify` checks it against the repo and HEAD of the checkout you run it in. Commit before you prove. A run that starts on, or leaves behind, uncommitted tracked changes never verifies as a pass. The command line is kept in the local evidence, so keep tokens out of it.
+
+```bash
+farmslot work prove 3f2a…c9 --if-seq 5 --attach coverage/summary.json -- yarn test
+# The command passed; its evidence is sha256:1b66…
+farmslot work verify 3f2a…c9 --require-pass && echo "verified, passed"
+```
+
+`verify --store <dir> --run-result <file>` reads evidence and a run result from somewhere else, such as an external runner's (`outcomeSource: external-run-result`).
 
 ## Check and link
 
@@ -58,6 +76,7 @@ farmslot work put <id> --if-seq <seq> --review owner/repo#12 --revision <sha> --
 | 3    | Conflict or refused  | Read the unit, then decide. Do not just raise the `seq`.  |
 | 4    | Another writer holds | Run the same command again.                               |
 | 5    | I/O failure          | If `commitUnknown`, read the unit before you write again. |
+| 6    | `wait` timed out     | Nothing changed. Wait again or read the unit.             |
 
 ## Drop-in for AGENTS.md
 
@@ -66,7 +85,8 @@ farmslot work put <id> --if-seq <seq> --review owner/repo#12 --revision <sha> --
 
 - Start each task with `farmslot work init --title "<task>" --total <steps>`.
 - After each step run the `step` command the last write printed.
-- For a decision, use `work put --ask` with `--choice key=label`, then wait for `ask.reply`.
+- For a decision, use `work put --ask` with `--choice key=label`, then `work wait <id>`.
+- Prove with `work prove <id> --if-seq <seq> -- <test command>` after you commit.
 - On exit 3, read the unit again before writing.
 - Finish with `--state done`, `failed` or `cancelled`. Say "verified" only when `work verify` does.
 ```

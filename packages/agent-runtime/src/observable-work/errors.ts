@@ -1,5 +1,12 @@
 /** Exit codes of the reference interface (Observable Work Spec v1 §9). */
-export const OBSERVABLE_WORK_EXIT_CODES = { invalid: 2, conflict: 3, busy: 4, io: 5 } as const;
+export const OBSERVABLE_WORK_EXIT_CODES = {
+  invalid: 2,
+  conflict: 3,
+  busy: 4,
+  io: 5,
+  /** `wait` ran out of time before its condition held; nothing was written. */
+  timeout: 6,
+} as const;
 
 export type ObservableWorkErrorKind = keyof typeof OBSERVABLE_WORK_EXIT_CODES;
 
@@ -8,6 +15,8 @@ export interface ObservableWorkErrorDetails {
   /** The published `seq` a caller must read before it decides what to do next. */
   currentSeq?: number;
   issues?: string[];
+  /** `prove` already ran the command and stored this evidence; link it rather than run again. */
+  proof?: { format: string; digest: string };
 }
 
 /** A refused, failed or uncertain operation. `conflict` also covers edits the rules refuse. */

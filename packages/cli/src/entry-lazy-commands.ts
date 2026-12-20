@@ -22,3 +22,10 @@ export const LAZY_COMMANDS: Readonly<Record<string, RegisterCommand>> = {
   chat: async (program) => (await import('./commands/chat.js')).registerChatCommand(program),
   work: async (program) => (await import('./commands/work.js')).registerWorkCommand(program),
 };
+
+/**
+ * Lazy commands that need nothing from the Farmslot checkout or installation: no checkout .env,
+ * no FARMSLOT_HOME recovery, no gateway profile. Their whole import graph is their own module
+ * and the runtime it calls, so they run even where the other workspace packages are not built.
+ */
+export const STANDALONE_COMMANDS: ReadonlySet<string> = new Set(['work']);
