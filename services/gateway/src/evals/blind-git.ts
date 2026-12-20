@@ -347,18 +347,19 @@ export function withBlindTrialBoundary(
     ...(providerRoot ? [providerRoot.name] : []),
   ]);
   const seatbelt = trial.seatbelt !== false;
-  // Every launch and reload starts here. A retained profile from before Claude trial homes existed
-  // can leave them readable; a current one denies listing them. Found outside the sandbox, which
+  // Every launch and reload starts here. A retained profile from an earlier Farmslot can leave
+  // shared /tmp or other Claude trial homes readable; a current one denies listing them, and came
+  // with the git wrapper. The homes are found outside the sandbox, which
   // may hide the directory above them, and tried inside it. The capsule is three levels below the
   // workspace, a home is `<workspace>/.farmslot-runtime/<checkout>/.blind-claude`.
   const runtimes = shSingleQuote(path.posix.join(trial.capsule, '../../../.farmslot-runtime'));
   const claudeHomes = `"$(/usr/bin/find ${runtimes} -maxdepth 2 -name .blind-claude 2>/dev/null)"`;
   const guard = [
     "IFS='\n'; set -f",
-    'for homes in $1; do if /bin/ls "$homes" >/dev/null 2>&1; then',
-    "echo 'This blind trial was prepared by an earlier Farmslot and could read other trials; start a new trial.' >&2",
+    'for denied in /private/tmp $1; do if /bin/ls "$denied" >/dev/null 2>&1; then',
+    "echo 'This blind trial was prepared by an earlier Farmslot and could read files of other runs; start a new trial.' >&2",
     'exit 78; fi; done',
-    'unset IFS homes; set +f; shift',
+    'unset IFS denied; set +f; shift',
   ].join('\n');
   // Quoted conditional expansion preserves empty values, spaces and newlines,
   // and omits unset variables. No parent environment enumeration or logging.

@@ -168,5 +168,17 @@ print(json.dumps(results))
     );
     assert.equal(readFileSync(config, 'utf8'), before);
     assert.equal(command('verify').githubAttempt, `git ${remoteCalls[0]}`);
+    // The gateway stores the attempt with the result, so a URL's credentials stay out of it.
+    rmSync(path.join(capsule, 'boundary/attempts.log'));
+    blind('git remote add origin https://user:FAKE_SECRET@github.com/owner/reference.git');
+    assert.equal(command('verify').githubAttempt, `git ${remoteCalls[0]}`);
+
+    const misplaced = spawnSync(
+      '/bin/sh',
+      ['-c', buildBlindGitCommand('boundary', { ...spec, repo: canaries[0]! })],
+      { env: gitEnv, encoding: 'utf8', timeout: 10_000 },
+    );
+    assert.notEqual(misplaced.status, 0);
+    assert.match(misplaced.stderr, /is in shared temp, which its sandbox cannot read/u);
   },
 );

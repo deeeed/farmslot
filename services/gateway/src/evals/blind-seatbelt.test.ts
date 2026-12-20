@@ -633,15 +633,17 @@ test(
     symlinkSync(root, path.join(capsule, 'boundary/tmp'));
     const script = withBlindTrialBoundary('echo launched', { capsule, baseSha: 'a'.repeat(40) });
     const runtimes = path.join(root, '.farmslot-runtime');
-    const launch = (rule: string) => {
+    const noSharedTemp = '(deny file-read* (subpath "/private/tmp"))';
+    const launch = (rule: string, sharedTemp = noSharedTemp) => {
       writeFileSync(
         path.join(capsule, 'boundary/sandbox.sb'),
-        `(version 1)(allow default)${rule}(allow file-read-metadata (literal "${runtimes}"))`,
+        `(version 1)(allow default)${sharedTemp}${rule}(allow file-read-metadata (literal "${runtimes}"))`,
       );
       return spawnSync('/bin/sh', ['-c', script], { encoding: 'utf8' });
     };
     // As profiles were: every slot runtime denied, its listing too, except the trial's own.
     const old = `(deny file-read* (require-all (subpath "${runtimes}") (require-not (subpath "${runtimes}/own"))))`;
+    assert.equal(launch(old, '').status, 78, 'shared /tmp is still readable');
     assert.equal(launch(old).stdout, 'launched\n', 'no trial home exists');
     mkdirSync(path.join(runtimes, 'other slot/.blind-claude'), { recursive: true });
     assert.equal(launch(old).stdout, 'launched\n', 'only on another slot, denied already');
@@ -825,6 +827,8 @@ test('boundary git refuses and records remote changes, and passes every other ca
     [0, 'config', '--list'],
     [0, 'config', 'user.name', 'Blind Worker'],
     [0, 'config', 'branch.main.remote', 'origin'],
+    [0, 'config', 'user.email', 'remote.user@example.invalid'],
+    [0, 'config', '--add', 'blind.value', 'remote.origin.url'],
     [0, '-c', 'user.name=Other Name', 'status', '--porcelain'],
   ] as [number, ...string[]][]) {
     const result = run(args);

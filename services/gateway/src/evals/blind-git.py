@@ -218,24 +218,32 @@ changes_remote() {
     config) shift ;;
     *) return 1 ;;
   esac
-  # One name alone is a read; a value, an action option or an action word writes.
-  words=0; writes=; named=; value=
+  # One name alone is a read; a value, an action option or an action word writes. Only the name,
+  # or both section names of a rename, counts: a value may look like a key.
+  operands=0; writes=; renames=; named=; renamed=; value=
   for arg in "$@"; do
     if [ -n "$value" ]; then value=; continue; fi
     case "$arg" in
       --get*|--list|-l) return 1 ;;
       -f|--file|--blob|--type|--default|--comment|--value|--url) value=1; continue ;;
-      --add|--rep*|--uns*|--ren*|--rem*) writes=1; continue ;;
+      --ren*) writes=1; renames=1; continue ;;
+      --add|--rep*|--uns*|--rem*) writes=1; continue ;;
       -*) continue ;;
     esac
-    words=$((words + 1))
-    case "$words $arg" in
-      '1 get'|'1 list') return 1 ;;
-      '1 set'|'1 unset'|'1 rename-section'|'1 remove-section') writes=1; continue ;;
+    # Action words (Git 2.46+) never contain the dot a name needs.
+    case "$operands$arg" in
+      0get|0list) return 1 ;;
+      0rename-section) writes=1; renames=1; continue ;;
+      0set|0unset|0remove-section) writes=1; continue ;;
     esac
-    if remote_key "$arg"; then named=1; fi
+    operands=$((operands + 1))
+    if remote_key "$arg"; then
+      case $operands in 1) named=1 ;; 2) renamed=1 ;; esac
+    fi
   done
-  [ -n "$named" ] && { [ -n "$writes" ] || [ "$words" -gt 1 ]; }
+  [ "$operands" -lt 2 ] || writes=1
+  [ -n "$writes" ] && [ -n "$named" ] && return 0
+  [ -n "$renames" ] && [ -n "$renamed" ]
 }
 if changes_remote "$@"; then refuse "$@"; fi
 set -f
@@ -1355,6 +1363,10 @@ def checkout_stale_entries(repo, capsule):
 def prepare_boundary(spec, capsule):
     if uses_seatbelt(spec):
         require_sandbox()
+        repo = Path(spec['repo']).resolve()
+        if any(inside(repo, Path(p).resolve()) for p in ['/tmp', '/var/tmp']):
+            raise RuntimeError('Blind trial checkout %s is in shared temp, which its sandbox cannot read; '
+                               'move the slot checkout' % repo)
     root = capsule / 'boundary'
     (root / 'gh-config').mkdir(parents=True, exist_ok=True)
     # Empty ZDOTDIR: worker zsh shells read no startup files. Seatbelt keeps it read-only.
@@ -1461,6 +1473,10 @@ def refused_git_transport(trace):
     return ''
 
 
+def without_credentials(text):
+    return re.sub(r'([A-Za-z][A-Za-z0-9+.-]*://)[^/@\s]*@', r'\1', text)
+
+
 def probe(spec):
     # Minute zero, before any worker: what the isolated history exposes, recorded as trial evidence.
     repo, base = Path(spec['repo']), spec['baseSha']
@@ -1470,7 +1486,7 @@ def probe(spec):
     original = Path(spec['capsule']) / 'original.entry' if state['originalIsDirectory'] else Path(state['originalDirectory'])
     url = git(repo, 'config', '--get', 'remote.origin.url', git_dir=original, check=False).stdout.decode().strip()
     # The transport refusal happens before any connection, so the probe never needs the credentials.
-    url = re.sub(r'^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@', r'\1', url)
+    url = without_credentials(url)
     # Git translates its refusal; the C locale keeps the message the gateway classifies.
     env = {**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'LC_ALL': 'C', 'LANGUAGE': 'C'}
     try:
@@ -1534,7 +1550,8 @@ def verify(spec, worker_boundary=True):
     attempt = attempts.read_text(errors='replace').strip().split('\n')[0] if attempts.exists() else ''
     attempt = attempt or refused_git_transport(root / 'git-trace.jsonl')
     receipt = {'status': 'isolated', 'baseSha': spec['baseSha'], 'runId': spec['runId']}
-    return {**receipt, 'githubAttempt': attempt[:500]} if attempt else receipt
+    # The gateway stores this line with the trial's result.
+    return {**receipt, 'githubAttempt': without_credentials(attempt)[:500]} if attempt else receipt
 
 
 def copy_local_commit_settings(repo, source, destination):
