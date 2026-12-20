@@ -223,7 +223,9 @@ function createStreamingReadActions(input: {
       setScopedError(cause);
     }
   };
-  const loadHistory = async (part: 'loadEarlier' | 'loadFromStart' | 'loadOmitted') => {
+  const loadHistory = async (
+    part: 'loadEarlier' | 'loadStartWindow' | 'loadFromStart' | 'loadOmitted' | 'cancelEarlierLoad',
+  ) => {
     if (!historyTarget) return;
     try {
       await getResourceCache()?.conversations?.[part]?.(historyTarget);

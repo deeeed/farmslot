@@ -1,0 +1,3 @@
+- Read and copy a session's original prompt at any time from Jump in chat and from Session details.
+- Jump to the start of a long session in one short load, or load all of its history with live progress and Cancel.
+- Show why earlier messages did not load in Jump in chat, with Retry.

@@ -2,20 +2,20 @@ import { html, nothing } from 'lit';
 import { keyed } from 'lit/directives/keyed.js';
 import { repeat } from 'lit/directives/repeat.js';
 
-import {
-  buildNativeHistoryWindowSummary,
-  isNativeHistoryAbove,
-  type NativeHistoryWindowSummary,
-} from '@farmslot/protocol/client-cache';
+import { type NativeHistoryWindowSummary } from '@farmslot/protocol/client-cache';
 import { resolveNativeJumpTarget } from '@farmslot/protocol/native-session-models/jump-target';
 
 import { createLazyViewRegistry } from '../../../utils/lazy-views.js';
 import type { buildNativeDisplayRowsForMode } from '../native-display-mode.js';
 
 import {
+  cancelHistoryLoad,
   captureTimelineAnchors,
-  loadHistoryFromStart,
+  jumpLoad,
+  loadAllHistory,
+  loadHistoryForJump,
   parentTimeline,
+  retryHistoryLoad,
 } from './native-session-view-paging.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 
@@ -133,11 +133,12 @@ export async function showSequence(host: NativeSessionViewState, sequence: numbe
     ?.scrollIntoView({ block: host.virtualRows ? 'nearest' : 'center' });
 }
 
-/** Jumps to a place in the session, loading its history first when it is not here. */
+/** Jumps to a place in the session, 0 for its start, loading its history first when it is not here. */
 export function jumpToSequence(host: NativeSessionViewState, sequence: number): void {
-  if (isNativeHistoryAbove(buildNativeHistoryWindowSummary(host.historyObservation), sequence))
-    loadHistoryFromStart(host, sequence);
-  else void showSequence(host, sequence);
+  const load = jumpLoad(host, sequence);
+  if (load) loadHistoryForJump(host, sequence, load);
+  else if (sequence) void showSequence(host, sequence);
+  else void scrollToStart(host);
 }
 
 export async function scrollToStart(host: NativeSessionViewState): Promise<void> {
@@ -170,6 +171,9 @@ export function renderSessionOutline(
       host.outlineChoices = { ...host.outlineChoices, ...choices };
     }}
     .onJump=${(sequence: number) => jumpToSequence(host, sequence)}
-    .onLoadAll=${() => loadHistoryFromStart(host)}
+    .openingPrompt=${host.historyObservation.data?.openingPrompt}
+    .onLoadAll=${() => loadAllHistory(host)}
+    .onCancelLoad=${() => cancelHistoryLoad(host)}
+    .onRetryLoad=${() => retryHistoryLoad(host)}
   ></native-session-outline>`;
 }

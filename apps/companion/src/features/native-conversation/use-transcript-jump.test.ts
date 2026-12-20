@@ -91,11 +91,15 @@ async function mountJump(initial: Partial<NativeConversationState>) {
     data: { events, cursor: 7 },
     ...initial,
   } as NativeConversationState;
-  let jump: (sequence: number) => void = () => undefined;
+  let hook: ReturnType<typeof useTranscriptJump> | undefined;
   const list_ = {
     scrollToIndex: async ({ index }: { index: number }) => void scrolled.push(index),
   } as NonNullable<JumpParams['listRef']['current']>;
   const listRef = { current: list_ };
+  const load = (name: string) => {
+    calls.push(name);
+    state = { ...state, loadingEarlier: true, earlierError: undefined };
+  };
   const actions = {
     leaveEnd: () => void calls.push('leaveEnd'),
     openFold: (fold: number) => {
@@ -103,10 +107,12 @@ async function mountJump(initial: Partial<NativeConversationState>) {
       loadable = { ...loadable, items: list('standard', true) };
     },
     openQuietTurn: (turn: string) => void calls.push(`turn ${turn}`),
-    loadFromStart: () => void calls.push('loadFromStart'),
+    loadStartWindow: () => load('loadStartWindow'),
+    loadFromStart: () => load('loadFromStart'),
+    cancelEarlierLoad: () => void calls.push('cancelEarlierLoad'),
   };
   const Host = () => {
-    jump = useTranscriptJump({ listRef, scope: 'one', history: state, ...loadable, ...actions });
+    hook = useTranscriptJump({ listRef, scope: 'one', history: state, ...loadable, ...actions });
     return null;
   };
   const render = () => act(async () => root.render(React.createElement(Host)));
@@ -115,9 +121,10 @@ async function mountJump(initial: Partial<NativeConversationState>) {
     scrolled,
     calls,
     jump: async (sequence: number) => {
-      await act(async () => jump(sequence));
+      await act(async () => hook!.jumpTo(sequence));
       await render();
     },
+    cancel: () => act(async () => hook!.cancelLoad()),
     update: async (next: Partial<NativeConversationState>) => {
       state = { ...state, ...next };
       await render();
@@ -142,13 +149,13 @@ test('a jump opens the fold that hides its row, then scrolls to it on the next f
   assert.deepEqual(view.scrolled, [transcriptCellFor(list('standard', true), 3)!.index]);
 });
 
-test('a jump waits for a page already loading, then loads the rest before it scrolls', async (t) => {
+test('a jump waits for a page already loading, then loads the start before it scrolls', async (t) => {
   const view = await mountJump({ earliestLoadedSequence: 6, loadingEarlier: true });
   t.after(view.close);
   await view.jump(1);
-  assert.deepEqual(view.calls, ['leaveEnd', 'loadFromStart']);
+  assert.deepEqual(view.calls, ['leaveEnd', 'loadStartWindow']);
   await view.update({ earliestLoadedSequence: 5, loadingEarlier: false });
-  assert.deepEqual(view.calls, ['leaveEnd', 'loadFromStart', 'loadFromStart']);
+  assert.deepEqual(view.calls, ['leaveEnd', 'loadStartWindow', 'loadStartWindow']);
   await view.frame();
   assert.deepEqual(view.scrolled, []);
   await view.update({ loadingEarlier: true });
@@ -161,7 +168,7 @@ test('a failed load drops its jump, and an older failure does not hold up a load
   const view = await mountJump({ earliestLoadedSequence: 5 });
   t.after(view.close);
   await view.jump(1);
-  await view.update({ earlierError: 'offline' });
+  await view.update({ earlierError: 'offline', loadingEarlier: false });
   await view.update({ earlierError: undefined, earliestLoadedSequence: 1 });
   await view.frame();
   assert.deepEqual(view.scrolled, []);
@@ -169,4 +176,53 @@ test('a failed load drops its jump, and an older failure does not hold up a load
   await view.jump(7);
   await view.frame();
   assert.equal(view.scrolled.length, 1);
+});
+
+/** The state after one page of a 7,248-event session, of which the last 200 were here. */
+const STARTED: Partial<NativeConversationState> = {
+  earliestLoadedSequence: 1,
+  historyGap: { after: 200, through: 7_048 },
+  loadingEarlier: false,
+};
+
+test('a jump up to the opening prompt loads one page, and one further in loads everything', async (t) => {
+  const openingPrompt = { commandId: 'first', sequence: 2, text: 'First' };
+  const view = await mountJump({
+    earliestLoadedSequence: 5,
+    data: { events, cursor: 7, openingPrompt } as NativeConversationState['data'],
+  });
+  t.after(view.close);
+  await view.jump(2);
+  assert.deepEqual(view.calls.splice(0), ['leaveEnd', 'loadStartWindow']);
+  await view.update(STARTED);
+  assert.deepEqual(view.calls.splice(0), ['fold 6'], 'the gap behind the start holds nothing up');
+  await view.update({});
+  await view.frame();
+  assert.equal(view.scrolled.length, 1);
+  await view.jump(0);
+  await view.frame();
+  assert.deepEqual(view.calls.splice(0), ['leaveEnd'], 'the start is loaded by now');
+  await view.jump(3_000);
+  assert.deepEqual(view.calls, ['leaveEnd', 'loadFromStart']);
+});
+
+test('a jump to the start does not wait for the rest of a full load', async (t) => {
+  const view = await mountJump({ earliestLoadedSequence: 6, loadingEarlier: true });
+  t.after(view.close);
+  await view.jump(0);
+  await view.update({ ...STARTED, loadingEarlier: true });
+  await view.frame();
+  assert.deepEqual(view.scrolled, [0]);
+});
+
+test('cancelling a load drops the jump that waits for it', async (t) => {
+  const view = await mountJump({ ...STARTED });
+  t.after(view.close);
+  await view.jump(3_000);
+  await view.update({ loadingEarlier: true });
+  await view.cancel();
+  await view.update({ historyGap: { after: 700, through: 7_048 }, loadingEarlier: false });
+  await view.frame();
+  assert.deepEqual(view.calls, ['leaveEnd', 'loadFromStart', 'cancelEarlierLoad']);
+  assert.deepEqual(view.scrolled, []);
 });

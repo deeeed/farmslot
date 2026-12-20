@@ -3,6 +3,7 @@ import type {
   NativeSessionInstructions,
   NativeSessionOpeningPrompt,
 } from '../rpc/native-session.js';
+import { NATIVE_SESSION_OPENING_PROMPT_SNIPPET_MAX } from '../rpc/native-session-links.js';
 
 export const NATIVE_OPENING_PROMPT_MAX_BYTES = 16 * 1024;
 export const NATIVE_SYSTEM_PROMPT_MAX_BYTES = 16 * 1024;
@@ -181,6 +182,34 @@ export function formatOpeningPromptTimestamp(at: string | undefined): string | u
   const ms = Date.parse(at);
   if (!Number.isFinite(ms)) return undefined;
   return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+/** The prompt a session began with, as far as this client knows it. */
+export interface NativeOriginalPrompt {
+  text: string;
+  at?: string;
+  /** Said under the text when it is not the whole prompt. */
+  notice?: string;
+}
+
+/** The original prompt to show: the journal's own, or the snippet kept with the session until then. */
+export function nativeOriginalPrompt(
+  openingPrompt: Pick<NativeSessionOpeningPrompt, 'text' | 'at' | 'truncated'> | undefined,
+  snippet: string | undefined,
+): NativeOriginalPrompt | undefined {
+  if (openingPrompt?.text.trim())
+    return {
+      text: openingPrompt.text,
+      ...(openingPrompt.at ? { at: openingPrompt.at } : {}),
+      ...(openingPrompt.truncated ? { notice: formatOpeningPromptTruncatedNotice() } : {}),
+    };
+  if (!snippet?.trim()) return undefined;
+  return {
+    text: snippet,
+    ...(snippet.trimEnd().length >= NATIVE_SESSION_OPENING_PROMPT_SNIPPET_MAX
+      ? { notice: 'Only the start of the prompt is loaded.' }
+      : {}),
+  };
 }
 
 /** Shared truncation caption derived from `NATIVE_OPENING_PROMPT_MAX_BYTES`. */

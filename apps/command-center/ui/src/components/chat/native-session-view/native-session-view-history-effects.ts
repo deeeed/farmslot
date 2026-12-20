@@ -1,6 +1,5 @@
 import {
   Methods,
-  type NativeSessionEvent,
   type NativeSessionInfo,
   type NativeSessionReadResult,
   type NativeSessionTargetParams,
@@ -8,13 +7,12 @@ import {
 } from '@farmslot/protocol';
 import {
   appendNativePage,
-  buildNativeHistoryWindowSummary,
   inlineConversationEvents,
-  isNativeHistoryAbove,
   nativeCommandLockSettled,
   type NativeConversationCache,
   type NativeConversationState,
   nativeHistoryQuery,
+  type NativeTimelineEntry,
   observeNativeConversation,
   resourceQuery,
 } from '@farmslot/protocol/client-cache';
@@ -26,10 +24,10 @@ import { isSupersededRead } from '../../shared/resource-query-controller.js';
 import { observeNativeConversationResource } from '../native-session-observation.js';
 import { assertNativeWorkerViewPage, nativeWorkerViewPin } from '../native-worker-target.js';
 
-import { scrollToStart, showSequence } from './native-session-view-outline.js';
+import { jumpToSequence } from './native-session-view-outline.js';
 import {
   captureTimelineAnchors,
-  loadHistoryFromStart,
+  jumpLoad,
   parentTimeline,
   restoreTimelineAnchor,
 } from './native-session-view-paging.js';
@@ -103,29 +101,25 @@ function settleObservedLocalCommand(
   if (settled) host.releaseLocalCommand(receipt);
 }
 
+const rowsBefore = (entries: readonly NativeTimelineEntry[], sequence: number) =>
+  entries.filter((entry) => entry.key < sequence).length;
+
 /** Older rows arrived above the reader, who keeps the row in view, the end, or the jump's target. */
 function showPrependedHistory(
   host: NativeSessionViewState,
-  previousEvents: readonly NativeSessionEvent[],
   before: number,
+  inserted: () => number,
 ): void {
   const jump = host.jumpAfterLoad;
-  const loaded = !host.historyObservation.loadingEarlier;
-  if (loaded) host.jumpAfterLoad = undefined;
-  if (loaded && jump !== undefined) {
-    const history = buildNativeHistoryWindowSummary(host.historyObservation);
-    // The page that just arrived was already on its way; the jump needs the rest.
-    const incomplete = isNativeHistoryAbove(history, jump.sequence);
-    void host.updateComplete.then(() => {
-      if (incomplete) loadHistoryFromStart(host, jump.sequence);
-      else if (jump.sequence) void showSequence(host, jump.sequence);
-      else void scrollToStart(host);
-    });
+  // A long load shows its pages as they come, so the jump ends once its own is here.
+  if (jump && !(host.historyObservation.loadingEarlier && jumpLoad(host, jump.sequence))) {
+    host.jumpAfterLoad = undefined;
+    // A page that was already on its way when the reader jumped can leave the rest to load.
+    void host.updateComplete.then(() => jumpToSequence(host, jump.sequence));
     return;
   }
   // Only rows added at the end are news to a reader who scrolled up.
-  const first = previousEvents[0]?.sequence ?? 0;
-  const older = host.timeline().filter((entry) => entry.key < first).length;
+  const older = inserted();
   if (!host.virtualRows && !host.follow.following) {
     const anchors = captureTimelineAnchors(parentTimeline(host));
     void host.updateComplete.then(() => {
@@ -154,10 +148,19 @@ export function observeNativeHistory(host: NativeSessionViewState): void {
   if (owner) host.historyQuery = nativeHistoryQuery(target, owner);
   const changed = (state: NativeConversationState) => {
     if (!host.isConnected || revision !== host.revision) return;
-    const before = host.timeline().length;
+    const entries = host.timeline();
+    const before = entries.length;
     const previousEvents = host.transcript.events;
     const prevEarliest = previousEvents[0]?.sequence;
     const page = state.data;
+    // A full load fills the gap behind the start, which leaves the first event as it was.
+    const { historyGap, data } = host.historyObservation;
+    const filled =
+      data?.session.id === page?.session.id &&
+      historyGap &&
+      historyGap.after !== state.historyGap?.after;
+    const seam = filled ? historyGap.through + 1 : (prevEarliest ?? 0);
+    const olderBefore = filled ? rowsBefore(entries, seam) : 0;
     applyObservedApprovalState(host, state, page);
     const mergedEvents = inlineConversationEvents(state, page?.events ?? []);
     const nextEarliest = mergedEvents[0]?.sequence;
@@ -185,7 +188,8 @@ export function observeNativeHistory(host: NativeSessionViewState): void {
     // A jump ends with its session or with a page that did not load.
     if (host.jumpAfterLoad?.sessionId !== target.sessionId || state.earlierError)
       host.jumpAfterLoad = undefined;
-    if (prependedOlder) showPrependedHistory(host, previousEvents, before);
+    if (prependedOlder || filled)
+      showPrependedHistory(host, before, () => rowsBefore(host.timeline(), seam) - olderBefore);
     else host.followTimeline(before);
     refreshConflictingApprovalHistory(host);
   };

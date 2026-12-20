@@ -3,8 +3,8 @@ import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 
 import {
   buildNativeHistoryWindowSummary,
-  isNativeHistoryAbove,
   type NativeConversationState,
+  nativeHistoryJumpLoad,
   type NativeTimelineRow,
 } from '@farmslot/protocol/client-cache';
 
@@ -35,7 +35,18 @@ export function transcriptCellFor(items: readonly NativeTranscriptItem[], entryK
   return item?.kind === 'quiet-turn' ? { index: pill, quietTurn: item.turnKey } : undefined;
 }
 
-/** Jumps to a place in the session: opens what hides it and loads its history when needed. */
+function jumpLoad(history: NativeConversationState, sequence: number) {
+  return nativeHistoryJumpLoad(
+    buildNativeHistoryWindowSummary(history),
+    sequence,
+    history.data?.openingPrompt?.sequence,
+  );
+}
+
+/**
+ * Jumps to a place in the session: opens what hides it and loads its history when needed. The start
+ * takes one page; `cancelLoad` stops a longer load and the jump that waits for it.
+ */
 export function useTranscriptJump(params: {
   listRef: RefObject<FlashListRef<NativeTranscriptItem> | null>;
   scope: string;
@@ -45,7 +56,9 @@ export function useTranscriptJump(params: {
   leaveEnd: () => void;
   openFold: (fold: number) => void;
   openQuietTurn: (turnKey: string) => void;
+  loadStartWindow: () => void;
   loadFromStart: () => void;
+  cancelEarlierLoad: () => void;
 }) {
   const ref = useRef(params);
   ref.current = params;
@@ -53,12 +66,14 @@ export function useTranscriptJump(params: {
 
   useEffect(() => {
     if (!wanted || wanted.scope !== params.scope) return;
-    const { rows, items, history, openFold, openQuietTurn, loadFromStart } = ref.current;
-    if (history.loadingEarlier) return;
-    if (history.earlierError && wanted.loading) return setWanted(undefined);
+    const { rows, items, history, openFold, openQuietTurn } = ref.current;
+    const load = jumpLoad(history, wanted.sequence);
+    // A long load shows its pages as they come, so the jump ends once its own is here.
+    if (load && history.loadingEarlier) return;
+    if (load && history.earlierError && wanted.loading) return setWanted(undefined);
     // The page that just arrived was already on its way; the jump needs the rest.
-    if (isNativeHistoryAbove(buildNativeHistoryWindowSummary(history), wanted.sequence))
-      return loadFromStart();
+    if (load === 'window') return ref.current.loadStartWindow();
+    if (load) return ref.current.loadFromStart();
     const row = transcriptRowFor(rows, wanted.sequence);
     const cell = row && transcriptCellFor(items, row.key);
     if (row && !cell && row.fold !== undefined) return openFold(row.fold);
@@ -78,11 +93,17 @@ export function useTranscriptJump(params: {
     });
   }, [wanted, params.scope, params.items, params.history]);
 
-  return useCallback((sequence: number) => {
-    const { history, scope, leaveEnd, loadFromStart } = ref.current;
-    const loading = isNativeHistoryAbove(buildNativeHistoryWindowSummary(history), sequence);
+  const jumpTo = useCallback((sequence: number) => {
+    const { history, scope, leaveEnd, loadStartWindow, loadFromStart } = ref.current;
+    const load = jumpLoad(history, sequence);
     leaveEnd();
-    if (loading) loadFromStart();
-    setWanted({ sequence, scope, loading });
+    if (load === 'window') loadStartWindow();
+    else if (load) loadFromStart();
+    setWanted({ sequence, scope, loading: Boolean(load) });
   }, []);
+  const cancelLoad = useCallback(() => {
+    setWanted(undefined);
+    ref.current.cancelEarlierLoad();
+  }, []);
+  return { jumpTo, cancelLoad };
 }

@@ -1,8 +1,10 @@
 import { html, nothing } from 'lit';
 
 import {
+  buildNativeHistoryWindowSummary,
   LOAD_EARLIER_SCREENS,
   nativeCanLoadEarlier,
+  nativeHistoryJumpLoad,
   nativeHistoryLimitText,
   type NativeHistoryWindowSummary,
 } from '@farmslot/protocol/client-cache';
@@ -28,15 +30,47 @@ export function loadEarlierHistory(host: NativeSessionViewState): void {
   void conversationsOf(host)?.loadEarlier?.(host.historyTarget).catch(reportTo(host));
 }
 
-/** Loads the first page and everything up to what is here, then shows `sequence`; 0 is the start. */
-export function loadHistoryFromStart(host: NativeSessionViewState, sequence = 0): void {
-  const load = conversationsOf(host)?.loadFromStart;
+/** The load a jump to `sequence` needs; 0 is the start of the session. */
+export function jumpLoad(host: NativeSessionViewState, sequence: number) {
+  const { historyObservation: state } = host;
+  const window = buildNativeHistoryWindowSummary(state);
+  return nativeHistoryJumpLoad(window, sequence, state.data?.openingPrompt?.sequence);
+}
+
+/** Loads what a jump to `sequence` needs, then shows it. */
+export function loadHistoryForJump(
+  host: NativeSessionViewState,
+  sequence: number,
+  mode: 'window' | 'start',
+): void {
+  const conversations = conversationsOf(host);
+  const load = mode === 'window' ? conversations?.loadStartWindow : conversations?.loadFromStart;
   if (!host.historyTarget || !load) return;
   host.jumpAfterLoad = { sessionId: host.historyTarget.sessionId, sequence };
   void load(host.historyTarget).catch((error: unknown) => {
     host.jumpAfterLoad = undefined;
     reportTo(host)(error);
   });
+}
+
+/** Loads the whole session around the reader, who stays where they are. */
+export function loadAllHistory(host: NativeSessionViewState): void {
+  if (!host.historyTarget) return;
+  void conversationsOf(host)?.loadFromStart?.(host.historyTarget).catch(reportTo(host));
+}
+
+/** Stops the running load, and the jump that waits for it. */
+export function cancelHistoryLoad(host: NativeSessionViewState): void {
+  host.jumpAfterLoad = undefined;
+  if (host.historyTarget) conversationsOf(host)?.cancelEarlierLoad?.(host.historyTarget);
+}
+
+/** Runs the older-history load that failed once more. */
+export function retryHistoryLoad(host: NativeSessionViewState): void {
+  const { failedEarlierLoad } = host.historyObservation;
+  if (failedEarlierLoad === 'window') loadHistoryForJump(host, 0, 'window');
+  else if (failedEarlierLoad === 'start') loadAllHistory(host);
+  else loadEarlierHistory(host);
 }
 
 /** Fills cut messages and request details the live stream was too small to carry. */
@@ -63,6 +97,7 @@ export function loadEarlierNearTop(
 export function renderHistoryEdge(
   host: NativeSessionViewState,
   window: NativeHistoryWindowSummary | null,
+  showStart: () => void,
 ) {
   if (!window) return nothing;
   const { earlierError, loadingEarlier, atCapacity } = window;
@@ -73,7 +108,7 @@ export function renderHistoryEdge(
     ${earlierError
       ? html`<p class="history-edge" role="alert" data-testid="native-earlier-history-error">
           Earlier messages did not load: ${earlierError}
-          <button @click=${() => loadEarlierHistory(host)}>Retry</button>
+          <button @click=${() => retryHistoryLoad(host)}>Retry</button>
         </p>`
       : nothing}
     ${limit
@@ -83,7 +118,7 @@ export function renderHistoryEdge(
             ? html`<button
                 data-testid="native-jump-to-start"
                 ?disabled=${loadingEarlier}
-                @click=${() => loadHistoryFromStart(host)}
+                @click=${showStart}
               >
                 Show the start instead
               </button>`

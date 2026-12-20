@@ -3,7 +3,7 @@ import type { useRouter } from 'expo-router';
 import { useMemo } from 'react';
 import { Pressable } from 'react-native';
 
-import type { NativeSessionInfo } from '@farmslot/protocol';
+import type { NativeSessionInfo, NativeSessionOpeningPrompt } from '@farmslot/protocol';
 
 import { colors } from '../../lib/theme';
 
@@ -19,6 +19,7 @@ interface NativeStackOptionsInput {
   /** The open session; undefined on the launcher, which keeps a plain title. */
   session: NativeSessionInfo | undefined;
   workerLabel: string | undefined;
+  openingPrompt: NativeSessionOpeningPrompt | undefined;
   onOpenOutline: () => void;
   watched: boolean;
   onToggleWatch?: () => void;
@@ -30,11 +31,12 @@ export function useNativeStackOptions({
   router,
   session,
   workerLabel,
+  openingPrompt,
   onOpenOutline,
   watched,
   onToggleWatch,
 }: NativeStackOptionsInput) {
-  const info = useNativeHeaderIdentityInfo(session, workerLabel);
+  const info = useNativeHeaderIdentityInfo(session, workerLabel, openingPrompt);
   return useMemo(() => {
     const openConnection = () => router.push('/connection');
     return {

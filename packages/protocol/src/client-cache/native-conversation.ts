@@ -30,6 +30,8 @@ import {
 } from './native-conversation-events.js';
 import {
   applyLegacyConversationDelta,
+  cancelEarlierHistoryLoad,
+  type EarlierLoadSlot,
   runEarlierHistoryLoad,
 } from './native-conversation-history.js';
 import { runOmittedLoad } from './native-conversation-omissions.js';
@@ -71,7 +73,12 @@ export interface NativeConversationTransport {
 }
 export interface NativeConversationCache {
   loadEarlier?(target: NativeSessionTargetParams, limit?: number): Promise<void>;
+  /** Load only the first page of the session; what is left out becomes its history gap. */
+  loadStartWindow?(target: NativeSessionTargetParams, limit?: number): Promise<void>;
+  /** Load the whole session, or the gap left in it, showing each page as it arrives. */
   loadFromStart?(target: NativeSessionTargetParams): Promise<void>;
+  /** Stop the running older-history load and keep the pages it already showed. */
+  cancelEarlierLoad?(target: NativeSessionTargetParams): void;
   /** Fill cut messages and request details the live projection left out. */
   loadOmitted?(target: NativeSessionTargetParams): Promise<void>;
   readSessionFromHost(target: NativeSessionTargetParams): Promise<NativeSessionInfo>;
@@ -134,6 +141,7 @@ interface Entry {
   metricSource?: 'stored' | 'network';
   paints: Set<() => void>;
   openingPromptAttemptedSource?: string;
+  earlierLoad: EarlierLoadSlot;
 }
 const bytes = conversationJsonBytes;
 const MAX_PENDING_BYTES = 1024 * 1024;
@@ -243,6 +251,7 @@ function entryHistoryContext(options: {
   const readingEpoch = currentEpoch();
   return {
     target,
+    load: entry.earlierLoad,
     hasSubscription: Boolean(entry.subscriptionId),
     readPage: transport?.readPage
       ? (params: NativeSessionReadParams) => transport.readPage!(params)
@@ -296,6 +305,7 @@ export function createNativeConversationCache(
         resets: 0,
         denialVersion: 0,
         paints: new Set(),
+        earlierLoad: {},
       };
       entries.set(key, entry);
     }
@@ -343,6 +353,7 @@ export function createNativeConversationCache(
       subscriptionId: _subscription,
       // Loads that were running are abandoned with the ticket.
       loadingEarlier: _earlier,
+      loadingEarlierProgress: _progress,
       loadingOmitted: _omitted,
       ...held
     } = entry.state;
@@ -603,6 +614,9 @@ export function createNativeConversationCache(
     },
     loadEarlier: (target, limit) =>
       runEarlierHistoryLoad({ mode: 'earlier', limit, ...historyContext(target) }),
+    loadStartWindow: (target, limit) =>
+      runEarlierHistoryLoad({ mode: 'window', limit, ...historyContext(target) }),
+    cancelEarlierLoad: (target) => cancelEarlierHistoryLoad(historyContext(target)),
     loadFromStart: (target) => runEarlierHistoryLoad({ mode: 'start', ...historyContext(target) }),
     loadOmitted: (target) => runOmittedLoad(historyContext(target)),
     observe(target, listener) {

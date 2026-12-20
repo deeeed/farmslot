@@ -67,10 +67,13 @@ import {
   computeCanStop,
   getCachedArtifacts,
 } from './native-session-view-model.js';
-import { renderSessionOutline, renderTimelineRows } from './native-session-view-outline.js';
+import {
+  jumpToSequence,
+  renderSessionOutline,
+  renderTimelineRows,
+} from './native-session-view-outline.js';
 import {
   loadEarlierNearTop,
-  loadHistoryFromStart,
   loadOmittedOutput,
   renderHistoryEdge,
 } from './native-session-view-paging.js';
@@ -188,6 +191,7 @@ function renderTimelineOpeningPrompt(
   host: NativeSessionViewState,
   historyWindow: NativeHistoryWindowSummary | null,
 ) {
+  const showStart = () => jumpToSequence(host, 0);
   return html`${renderOpeningPromptCard({
     openingPrompt: host.historyObservation.data?.openingPrompt,
     events: host.transcript.events,
@@ -196,8 +200,8 @@ function renderTimelineOpeningPrompt(
     onToggle: () => {
       host.openingPromptOpen = !host.openingPromptOpen;
     },
-    onReadEarlier: () => loadHistoryFromStart(host),
-  })}${renderHistoryEdge(host, historyWindow)}`;
+    onReadEarlier: showStart,
+  })}${renderHistoryEdge(host, historyWindow, showStart)}`;
 }
 
 function renderActiveSessionBody(

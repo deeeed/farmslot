@@ -14,6 +14,8 @@ import type { ChapterModelChoice } from '@farmslot/review-dispatch';
 
 import '../../shared/review-dispatch-picker.js';
 
+import { type OutlineOriginView, renderOutlineOrigin } from './outline-origin.js';
+
 /** Rows the list draws before the reader asks for the rest. */
 const LIST_ROWS = 300;
 
@@ -28,9 +30,7 @@ export interface OutlinePanelView {
   match: number;
   current?: number;
   showAll: boolean;
-  /** Older history is not loaded, so lists are incomplete. */
-  partial: boolean;
-  loading: boolean;
+  origin: OutlineOriginView;
   chapterModel: ChapterModelChoice;
   settingsError: string;
   openTab(tab: SessionOutlineTab): void;
@@ -39,7 +39,6 @@ export interface OutlinePanelView {
   pickTerm(key: string): void;
   stepMatch(by: number): void;
   expand(): void;
-  loadAll(): void;
   setEnabled(enabled: boolean): void;
   saveModel(event: Event): void;
   refreshTitles(): void;
@@ -253,20 +252,13 @@ export function renderOutlinePanel(view: OutlinePanelView) {
         ×
       </button>
     </div>
+    ${renderOutlineOrigin(view.origin)}
     <div class="body">
       ${tabButton(view.tab) === 'bookmarks'
         ? renderBookmarks(view)
         : view.tab === 'words'
           ? renderWords(view)
           : renderChapters(view)}
-      ${view.partial
-        ? html`<p>
-            Only loaded history is listed.
-            <button data-testid="outline-load-all" ?disabled=${view.loading} @click=${view.loadAll}>
-              ${view.loading ? 'Loading…' : 'Load from the start'}
-            </button>
-          </p>`
-        : nothing}
     </div>
   </section>`;
 }

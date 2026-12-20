@@ -50,6 +50,9 @@ export const outlineStyles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.borderStrong,
   },
+  origin: { gap: spacing.md, paddingHorizontal: spacing.xl, paddingBottom: spacing.md },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.md },
+  shrink: { flexShrink: 1 },
   tabs: {
     flexDirection: 'row',
     flexWrap: 'wrap',

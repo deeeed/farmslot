@@ -3,6 +3,7 @@ import { memo, useCallback, useMemo, useRef } from 'react';
 import { Text, View } from 'react-native';
 
 import {
+  nativeOriginalPrompt,
   type NativeSessionEvent,
   type NativeSessionInstructions,
   type NativeSessionOpeningPrompt,
@@ -51,8 +52,9 @@ export interface NativeConversationTranscriptProps {
   historyStatus: string;
   historyWindow?: NativeHistoryWindowSummary;
   outline: NativeSessionOutline;
+  /** The first words of the session, shown while its opening prompt is read. */
+  openingPromptSnippet?: string;
   onLoadEarlier: () => void;
-  onShowStart: () => void;
 }
 
 type CellActions = Pick<
@@ -293,8 +295,7 @@ function useTranscriptHeader({
   instructions,
   sessionScope,
   historyWindow,
-  onLoadEarlier,
-  onShowStart,
+  transcript: { showStart, retryHistory },
 }: NativeConversationTranscriptProps) {
   const showOpeningPrompt = useOpeningPromptVisible(
     openingPrompt,
@@ -311,11 +312,7 @@ function useTranscriptHeader({
     () =>
       profileId || hasOriginHeader || historyEdge ? (
         <View style={styles.listHeader}>
-          <NativeHistoryEdge
-            history={historyEdge}
-            onRetry={onLoadEarlier}
-            onShowStart={onShowStart}
-          />
+          <NativeHistoryEdge history={historyEdge} onRetry={retryHistory} onShowStart={showStart} />
           {profileId ? (
             <Text testID="companion-native-session-profile" style={styles.muted}>
               Configuration: {profileId}
@@ -327,7 +324,7 @@ function useTranscriptHeader({
               showOpeningPrompt={showOpeningPrompt}
               instructions={instructions}
               sessionScope={sessionScope ?? ''}
-              onReadEarlier={onShowStart}
+              onReadEarlier={showStart}
             />
           ) : null}
         </View>
@@ -336,8 +333,8 @@ function useTranscriptHeader({
       hasOriginHeader,
       instructions,
       historyEdge,
-      onLoadEarlier,
-      onShowStart,
+      retryHistory,
+      showStart,
       openingPrompt,
       profileId,
       sessionScope,
@@ -353,7 +350,7 @@ function useTranscriptHeader({
 export const NativeConversationTranscript = memo(function NativeConversationTranscript(
   props: NativeConversationTranscriptProps,
 ) {
-  const { transcript, historyStatus, historyWindow, outline, onLoadEarlier, onShowStart } = props;
+  const { transcript, historyStatus, historyWindow, outline, onLoadEarlier } = props;
   const renderItem = useTranscriptItemRenderer(transcript);
   const nearTop = nativeCanLoadEarlier(historyStatus, historyWindow);
   const { jumpTo, handleJumpToLatest } = transcript;
@@ -373,6 +370,11 @@ export const NativeConversationTranscript = memo(function NativeConversationTran
     handleJumpToLatest();
   }, [handleJumpToLatest, pill]);
   const listHeader = useTranscriptHeader(props);
+  const { openingPrompt, openingPromptSnippet } = props;
+  const prompt = useMemo(
+    () => nativeOriginalPrompt(openingPrompt, openingPromptSnippet),
+    [openingPrompt, openingPromptSnippet],
+  );
 
   return (
     <View style={outlineStyles.timeline}>
@@ -416,7 +418,10 @@ export const NativeConversationTranscript = memo(function NativeConversationTran
         history={historyWindow}
         position={transcript.position}
         onJump={jumpFromNavigator}
-        onLoadAll={onShowStart}
+        prompt={prompt}
+        onLoadAll={transcript.loadAll}
+        onCancelLoad={transcript.cancelLoad}
+        onRetry={transcript.retryHistory}
       />
     </View>
   );

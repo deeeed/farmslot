@@ -190,6 +190,8 @@ function useStableControllerActions(inputs: {
       },
       loadEarlier: () => ref.current.streaming.loadHistory('loadEarlier'),
       loadFromStart: () => ref.current.streaming.loadHistory('loadFromStart'),
+      loadStartWindow: () => ref.current.streaming.loadHistory('loadStartWindow'),
+      cancelEarlierLoad: () => ref.current.streaming.loadHistory('cancelEarlierLoad'),
       loadOmitted: () => ref.current.streaming.loadHistory('loadOmitted'),
       refresh: () => ref.current.refs.refreshRef.current(),
       retryRun: () => ref.current.streaming.retryRun(),

@@ -12,7 +12,11 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { NativeHistoryWindowSummary } from '@farmslot/protocol/client-cache';
+import type { NativeOriginalPrompt } from '@farmslot/protocol';
+import {
+  nativeHistoryProgressText,
+  type NativeHistoryWindowSummary,
+} from '@farmslot/protocol/client-cache';
 
 import { useBottomSheetLifecycle } from '../../../components/use-bottom-sheet-lifecycle';
 import { colors, spacing } from '../../../lib/theme';
@@ -21,6 +25,7 @@ import { outlineStyles as styles } from '../styles/native-outline.styles';
 import type { NativeSessionOutline } from '../use-native-session-outline';
 import type { TranscriptPosition } from '../use-transcript-position';
 
+import { NativeOriginalPromptCard } from './NativeOriginalPromptCard';
 import { NativeOutlineScrubber } from './NativeOutlineScrubber';
 import { NativeSessionOutlineTab, OutlineButton } from './NativeSessionOutlineTabs';
 
@@ -36,7 +41,11 @@ export interface NativeSessionNavigatorOverlayProps {
   position: TranscriptPosition;
   /** Closes the navigator and shows the event. */
   onJump: (sequence: number) => void;
+  /** What the session began with, once anything of it is known. */
+  prompt?: NativeOriginalPrompt;
   onLoadAll: () => void;
+  onCancelLoad: () => void;
+  onRetry: () => void;
 }
 
 function NavigatorHeader({
@@ -94,8 +103,73 @@ function NavigatorTabs({ outline }: { outline: NativeSessionOutline }) {
   );
 }
 
+/** Always in sight above the lists: how the session began, and the history that is not loaded. */
+function NavigatorHistory({
+  outline,
+  history,
+  prompt,
+  onJump,
+  onLoadAll,
+  onCancelLoad,
+  onRetry,
+}: NativeSessionNavigatorOverlayProps) {
+  if (!history?.totalEvents && !prompt) return null;
+  const loading = history?.loadingEarlier ?? false;
+  return (
+    <View style={styles.origin}>
+      {prompt ? (
+        <NativeOriginalPromptCard key={outline.sessionId} id={outline.sessionId} prompt={prompt} />
+      ) : null}
+      <View style={styles.actions}>
+        <OutlineButton
+          testID="companion-outline-jump-start"
+          label="Jump to start"
+          onPress={() => onJump(0)}
+        />
+        {loading ? (
+          <>
+            <Text
+              testID="companion-outline-progress"
+              accessibilityLiveRegion="polite"
+              style={styles.muted}
+            >
+              {nativeHistoryProgressText(history!)}
+            </Text>
+            <OutlineButton
+              testID="companion-outline-cancel-load"
+              label="Cancel"
+              onPress={onCancelLoad}
+            />
+          </>
+        ) : history?.canLoadAll ? (
+          <OutlineButton
+            testID="companion-outline-load-all"
+            label="Load all history"
+            onPress={onLoadAll}
+          />
+        ) : null}
+      </View>
+      {history?.earlierError ? (
+        <View style={styles.actions}>
+          <Text
+            testID="companion-outline-history-error"
+            accessibilityRole="alert"
+            style={[styles.error, styles.shrink]}
+          >
+            {`Earlier messages did not load: ${history.earlierError}`}
+          </Text>
+          <OutlineButton testID="companion-outline-history-retry" label="Retry" onPress={onRetry} />
+        </View>
+      ) : null}
+      {history?.canLoadAll ? (
+        <Text style={styles.muted}>Only loaded history is listed.</Text>
+      ) : null}
+    </View>
+  );
+}
+
 export function NativeSessionNavigatorOverlay(props: NativeSessionNavigatorOverlayProps) {
-  const { outline, history, position, onJump, onLoadAll } = props;
+  const { outline, history, position, onJump } = props;
   const { tab, setTab } = outline;
   const insets = useSafeAreaInsets();
   const close = useCallback(() => setTab('closed'), [setTab]);
@@ -131,6 +205,7 @@ export function NativeSessionNavigatorOverlay(props: NativeSessionNavigatorOverl
           ]}
         >
           <NavigatorHeader history={history} position={position} onClose={close} />
+          <NavigatorHistory {...props} />
           <NavigatorTabs outline={outline} />
           <View style={styles.body}>
             <ScrollView
@@ -138,17 +213,6 @@ export function NativeSessionNavigatorOverlay(props: NativeSessionNavigatorOverl
               contentContainerStyle={styles.list}
               keyboardShouldPersistTaps="handled"
             >
-              {history?.windowed ? (
-                <View style={styles.row}>
-                  <Text style={[styles.muted, styles.grow]}>Only loaded history is listed.</Text>
-                  <OutlineButton
-                    testID="companion-outline-load-all"
-                    label={history.loadingEarlier ? 'Loading…' : 'Load from the start'}
-                    disabled={history.loadingEarlier}
-                    onPress={onLoadAll}
-                  />
-                </View>
-              ) : null}
               <NativeSessionOutlineTab tab={tab} outline={outline} onJump={onJump} />
             </ScrollView>
             {history?.totalEvents ? (

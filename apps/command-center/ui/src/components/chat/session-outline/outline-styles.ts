@@ -162,15 +162,50 @@ export const outlineStyles = css`
     overflow: hidden auto;
     padding: 10px;
   }
+  .origin {
+    padding: 8px 10px;
+    border-bottom: 1px solid ${c(colors.bgCardHover)};
+  }
+  .origin .actions {
+    align-items: center;
+    margin: 8px 0 0;
+  }
+  .prompt-head {
+    display: flex;
+    gap: 6px;
+  }
+  .prompt-head button {
+    padding: 3px 4px;
+    color: ${c(colors.textSecondary)};
+  }
+  .prompt-head button:first-child {
+    flex: 1;
+    text-align: left;
+  }
+  .prompt {
+    padding: 0 4px;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow-wrap: anywhere;
+  }
+  .prompt.open {
+    display: block;
+    max-height: 30vh;
+    overflow-y: auto;
+    white-space: pre-wrap;
+  }
+  .origin p,
   .body p {
     margin: 8px 0;
     color: ${c(colors.textSecondary)};
     overflow-wrap: anywhere;
   }
-  .body p[role='alert'] {
+  p[role='alert'] {
     color: var(--error);
   }
-  .body p button,
+  p button,
   .more,
   .actions button,
   .matches button {
@@ -314,6 +349,7 @@ export const outlineStyles = css`
     .scope button,
     .word,
     .actions button,
+    .prompt-head button,
     .matches button {
       min-height: 40px;
     }

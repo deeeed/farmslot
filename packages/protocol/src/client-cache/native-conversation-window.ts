@@ -3,16 +3,30 @@ import type { NativeConversationReset, NativeSessionEvent } from '../rpc/native-
 /** Older events a client keeps inline beside the live tail; the oldest go first past it. */
 export const MAX_PREPENDED_EVENTS = 20_000;
 
+/** `earlier` is the next page above, `window` the first page of the session, `start` all of it. */
+export type NativeEarlierLoadMode = 'earlier' | 'window' | 'start';
+
+/** How much of the session is loaded while `loadFromStart` runs. */
+export interface NativeEarlierLoadProgress {
+  loadedEvents: number;
+  totalEvents: number;
+}
+
 export interface NativeHistoryWindowSummary {
   scopeStart: number;
   earliestLoadedSequence?: number;
   totalEvents: number;
   windowed: boolean;
   loadingEarlier: boolean;
+  loadingEarlierProgress?: NativeEarlierLoadProgress;
   earlierError?: string;
+  /** The load `earlierError` is about, for a retry. */
+  failedEarlierLoad?: NativeEarlierLoadMode;
+  /** `loadFromStart` has something to load: older events, or a gap the cap leaves room for. */
+  canLoadAll?: boolean;
   /** The inline cap is reached: scrolling up loads nothing more, only a jump to the start does. */
   atCapacity?: boolean;
-  /** Journal events between the loaded start and the live tail that the inline cap left out. */
+  /** Journal events between the loaded start and the live tail that are not loaded. */
   gap?: NativeHistoryGap;
 }
 
@@ -24,17 +38,20 @@ export interface NativeHistoryGap {
 
 /** Inline history a conversation holds beside its bounded live tail. */
 export interface NativeInlineHistory {
-  /** Older journal events loaded by `loadEarlier` / `loadFromStart`. */
+  /** Older journal events loaded by `loadEarlier`, `loadStartWindow` and `loadFromStart`. */
   prependedEvents?: NativeSessionEvent[];
   /** Journal text the live projection was too small to carry, loaded by `loadOmitted`. */
   omittedEvents?: NativeSessionEvent[];
   /** Lowest event sequence currently loaded inline. */
   earliestLoadedSequence?: number;
   historyGap?: NativeHistoryGap;
-  /** True while `loadEarlier` or `loadFromStart` is fetching older journal pages. */
+  /** True while an older-history load is fetching journal pages. */
   loadingEarlier?: boolean;
-  /** Error of the last failed `loadEarlier` / `loadFromStart` call. */
+  /** Set while `loadFromStart` runs. */
+  loadingEarlierProgress?: NativeEarlierLoadProgress;
+  /** Error of the last failed older-history load. */
   earlierError?: string;
+  failedEarlierLoad?: NativeEarlierLoadMode;
   loadingOmitted?: boolean;
   omittedError?: string;
 }
@@ -131,7 +148,9 @@ export function buildNativeHistoryWindowSummary(input: {
   earliestLoadedSequence?: number;
   historyGap?: NativeHistoryGap;
   loadingEarlier?: boolean;
+  loadingEarlierProgress?: NativeEarlierLoadProgress;
   earlierError?: string;
+  failedEarlierLoad?: NativeEarlierLoadMode;
 }): NativeHistoryWindowSummary | undefined {
   const { data, prependedEvents, loadingEarlier = false, earlierError } = input;
   if (!data) return undefined;
@@ -140,16 +159,22 @@ export function buildNativeHistoryWindowSummary(input: {
     input.earliestLoadedSequence ?? computeEarliestLoadedSequence(data, prependedEvents);
   const totalEvents = Math.max(data.cursor, data.events.at(-1)?.sequence ?? 0);
   const windowed = earliestLoadedSequence !== undefined && earliestLoadedSequence > scopeStart + 1;
+  const full = (prependedEvents?.length ?? 0) >= MAX_PREPENDED_EVENTS;
   return {
     scopeStart,
     ...(earliestLoadedSequence !== undefined ? { earliestLoadedSequence } : {}),
     totalEvents,
     windowed,
     loadingEarlier,
-    ...(earlierError ? { earlierError } : {}),
-    ...(windowed && (prependedEvents?.length ?? 0) >= MAX_PREPENDED_EVENTS
-      ? { atCapacity: true }
+    ...(loadingEarlier && input.loadingEarlierProgress
+      ? { loadingEarlierProgress: input.loadingEarlierProgress }
       : {}),
+    ...(earlierError ? { earlierError } : {}),
+    ...(earlierError && input.failedEarlierLoad
+      ? { failedEarlierLoad: input.failedEarlierLoad }
+      : {}),
+    ...(windowed && full ? { atCapacity: true } : {}),
+    ...(windowed || (input.historyGap && !full) ? { canLoadAll: true } : {}),
     ...(input.historyGap ? { gap: input.historyGap } : {}),
   };
 }
@@ -182,14 +207,37 @@ export function isNativeHistoryAbove(
   );
 }
 
-/** Why a sequence is not on this client: a jump loads `earlier` history, but not a `gap`. */
+/** Why a sequence is not on this client: a jump loads `earlier` history, but not a full view's `gap`. */
 export function nativeHistoryMissing(
   window: NativeHistoryWindowSummary,
   sequence: number,
 ): 'earlier' | 'gap' | undefined {
   const { gap } = window;
-  if (gap && sequence > gap.after && sequence <= gap.through) return 'gap';
+  if (gap && sequence > gap.after && sequence <= gap.through)
+    return window.canLoadAll ? 'earlier' : 'gap';
   return isNativeHistoryAbove(window, sequence) ? 'earlier' : undefined;
+}
+
+/**
+ * The load a jump to `sequence` waits for: one page for the start of the session, up to its opening
+ * prompt, and everything for a place further in. Nothing when the place is loaded, or never will be.
+ */
+export function nativeHistoryJumpLoad(
+  window: NativeHistoryWindowSummary | undefined,
+  sequence: number,
+  openingSequence = 0,
+): 'window' | 'start' | undefined {
+  if (!window || nativeHistoryMissing(window, sequence) !== 'earlier') return undefined;
+  const start = Math.max(openingSequence, window.scopeStart + 1);
+  return sequence <= start && isNativeHistoryAbove(window, sequence) ? 'window' : 'start';
+}
+
+/** The label of a running load, with how far a load of the whole session is. */
+export function nativeHistoryProgressText(window: NativeHistoryWindowSummary): string {
+  const progress = window.loadingEarlierProgress;
+  if (!progress) return 'Loading…';
+  const count = (value: number) => value.toLocaleString('en-US');
+  return `Loading ${count(progress.loadedEvents)} / ${count(progress.totalEvents)}…`;
 }
 
 /** What to tell the reader where loading stops: the inline cap, or a gap it left. */
@@ -230,7 +278,12 @@ export function carryInlineHistoryState(
     earliestLoadedSequence: earliest,
     ...(gap && earliest !== undefined && gap.after >= earliest ? { historyGap: gap } : {}),
     ...(sameSource && previous.loadingEarlier ? { loadingEarlier: true } : {}),
-    ...(sameSource && previous.earlierError ? { earlierError: previous.earlierError } : {}),
+    ...(sameSource && previous.loadingEarlierProgress
+      ? { loadingEarlierProgress: previous.loadingEarlierProgress }
+      : {}),
+    ...(sameSource && previous.earlierError
+      ? { earlierError: previous.earlierError, failedEarlierLoad: previous.failedEarlierLoad }
+      : {}),
     ...(sameSource && previous.loadingOmitted ? { loadingOmitted: true } : {}),
     ...(sameSource && previous.omittedError ? { omittedError: previous.omittedError } : {}),
   };

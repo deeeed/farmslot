@@ -3,7 +3,9 @@ import { customElement, property, state } from 'lit/decorators.js';
 
 import {
   Events,
+  nativeOriginalPrompt,
   type NativeSessionInfo,
+  type NativeSessionOpeningPrompt,
   type NativeSessionOutlineChangedPayload,
   type NativeSessionOutlineResult,
 } from '@farmslot/protocol';
@@ -19,6 +21,7 @@ import {
 import { ChapterModelChoice } from '@farmslot/review-dispatch';
 
 import { gateway } from '../../../gateway-client.js';
+import { copyTextToClipboard } from '../../../utils/clipboard.js';
 import {
   readOperatorPrefs,
   saveOperatorPrefs,
@@ -26,6 +29,7 @@ import {
 } from '../../../utils/operator-prefs.js';
 import type { NativeSessionApi } from '../native-workspace/native-session-api.js';
 
+import type { OutlineOriginView } from './outline-origin.js';
 import { renderOutlinePanel } from './outline-panel.js';
 import { type OutlineRailView, renderRail } from './outline-rail.js';
 import { outlineStyles } from './outline-styles.js';
@@ -63,7 +67,10 @@ export class NativeSessionOutline extends LitElement {
     () => {};
   /** Show the row of a journal sequence, loading it first when it is not here yet. */
   @property({ attribute: false }) onJump: (sequence: number) => void = () => {};
+  @property({ attribute: false }) openingPrompt?: NativeSessionOpeningPrompt;
   @property({ attribute: false }) onLoadAll: () => void = () => {};
+  @property({ attribute: false }) onCancelLoad: () => void = () => {};
+  @property({ attribute: false }) onRetryLoad: () => void = () => {};
   @property({ attribute: false }) timeline: () => HTMLElement | null = () => null;
   @property({ type: Boolean, reflect: true }) overlay = false;
 
@@ -73,6 +80,9 @@ export class NativeSessionOutline extends LitElement {
   @state() private match = 0;
   @state() private showAll = false;
   @state() private settingsError = '';
+  @state() private promptOpen = false;
+  /** Says what the last copy of the prompt did, until the session changes. */
+  @state() private promptCopy = '';
 
   readonly model = new NativeSessionOutlineModel({
     request: (method, params) => this.api.request<NativeSessionOutlineResult>(method, params),
@@ -123,8 +133,7 @@ export class NativeSessionOutline extends LitElement {
     this.model.select(
       session && { sessionId: session.id, executionNodeId: session.executionNodeId },
     );
-    if (changed.has('session') && changed.get('session')?.id !== session?.id)
-      this.chapterModel = new ChapterModelChoice();
+    if (changed.has('session') && changed.get('session')?.id !== session?.id) this.resetSession();
     const { titles } = this.model;
     const own = titles?.modelSource === 'session';
     if (titles) this.chapterModel.show(own ? titles.model : null, own ? null : titles.model);
@@ -297,8 +306,47 @@ export class NativeSessionOutline extends LitElement {
     await this.model.readTitles();
   }
 
+  private resetSession(): void {
+    this.chapterModel = new ChapterModelChoice();
+    this.promptOpen = false;
+    this.promptCopy = '';
+  }
+
+  private async copyPrompt(text: string): Promise<void> {
+    const { session } = this;
+    const copied = await copyTextToClipboard(text).then(
+      () => 'Copied',
+      // The button says so; the reader can still select the text.
+      () => 'Copy failed',
+    );
+    if (this.session?.id === session?.id) this.promptCopy = copied;
+  }
+
+  private originView(): OutlineOriginView {
+    return {
+      prompt: nativeOriginalPrompt(this.openingPrompt, this.session?.openingPromptSnippet),
+      open: this.promptOpen,
+      copyLabel: this.promptCopy || 'Copy',
+      history: this.historyWindow ?? undefined,
+      toggle: () => {
+        this.promptOpen = !this.promptOpen;
+      },
+      copy: (text) => void this.copyPrompt(text),
+      jumpToStart: () => this.jumpFromPanel(0),
+      loadAll: () => this.onLoadAll(),
+      cancelLoad: () => this.onCancelLoad(),
+      retry: () => this.onRetryLoad(),
+    };
+  }
+
+  private jumpFromPanel(sequence: number): void {
+    this.onJump(sequence);
+    // The panel covers the conversation it points into.
+    if (this.overlay) this.onChoose({ tab: 'closed' });
+  }
+
   private renderPanel(tab: Exclude<SessionOutlineTab, 'closed'>) {
-    const { model, choices, historyWindow } = this;
+    const { model, choices } = this;
     const term = model.selectedTerm(choices.term);
     return renderOutlinePanel({
       model,
@@ -309,8 +357,7 @@ export class NativeSessionOutline extends LitElement {
       current: this.current,
       showAll: this.showAll,
       titlesAvailable: this.titlesAvailable,
-      partial: Boolean(historyWindow?.windowed),
-      loading: Boolean(historyWindow?.loadingEarlier),
+      origin: this.originView(),
       chapterModel: this.chapterModel,
       settingsError: this.settingsError,
       openTab: (next) => this.onChoose({ tab: next }),
@@ -320,11 +367,7 @@ export class NativeSessionOutline extends LitElement {
             ? choices.hiddenKinds.filter((hidden) => hidden !== kind)
             : [...choices.hiddenKinds, kind],
         }),
-      jump: (sequence) => {
-        this.onJump(sequence);
-        // The panel covers the conversation it points into.
-        if (this.overlay) this.onChoose({ tab: 'closed' });
-      },
+      jump: (sequence) => this.jumpFromPanel(sequence),
       pickTerm: (key) => {
         this.onChoose({ term: key });
         const first = model.selectedTerm(key)?.matches[0];
@@ -338,7 +381,6 @@ export class NativeSessionOutline extends LitElement {
       expand: () => {
         this.showAll = true;
       },
-      loadAll: () => this.onLoadAll(),
       setEnabled: (enabled) => void this.setEnabled(enabled),
       saveModel: (event) => {
         event.stopPropagation();
