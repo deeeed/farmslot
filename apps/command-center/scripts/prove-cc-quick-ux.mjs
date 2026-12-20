@@ -375,8 +375,12 @@ async function proveViews({ page, errors }, token, lead) {
       await until(() => read(`return !(${pinned.slice(7, -1)});`), 'phone sidebar collapsed');
     }
     await page.setInput('[data-testid="native-message"]', `draft on ${name}`);
-    const box = await read(`const r=q('native-message')[0].getBoundingClientRect();
-      return {x:r.left+24,y:r.top+16};`);
+    // The phone sidebar slides away over the composer. A file dropped on it opens in a new tab.
+    const dropPoint = () =>
+      read(`const e=q('native-message')[0];const r=e.getBoundingClientRect();
+        const at={x:r.left+24,y:r.top+16};
+        return e.getRootNode().elementFromPoint(at.x,at.y)===e&&at;`);
+    const box = await until(dropPoint, `${name} composer uncovered`);
     for (const type of ['dragEnter', 'dragOver', 'drop'])
       await page.session.call('Input.dispatchDragEvent', {
         type,
