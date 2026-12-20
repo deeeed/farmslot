@@ -876,7 +876,6 @@ async function startTrial(
     proof,
     evalRoot,
     baseSha: candidateStartRef.requestedRef,
-    runner: params.runner ?? requestedHarness?.runner,
   });
   const candidateDir = path.join(
     evalRoot,

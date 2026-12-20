@@ -44,6 +44,7 @@ import {
 } from '../../core/index.js';
 import { slotRealpath } from '../../core/slot-io.js';
 import { shellQuote } from '../../core/tmux.js';
+import { blindTrialWorkerBoundary } from '../../evals/blind-git.js';
 import { withRunTransition } from '../../run-lifecycle/transition-coordinator.js';
 import { getAllRuns, getRun, persistRunNow, updateRun } from '../../runs/store.js';
 import { assertNativeRunOwner } from '../../security/native-worker-owner.js';
@@ -810,6 +811,7 @@ export async function dispatchNativeWorker(input: {
     harnessProfileId: explicitPiHarnessProfileForRun(run, input.runner),
     vars,
     taskLibraries: runTaskLibraries(run),
+    blind: blindTrialWorkerBoundary(run, input.role),
     taskDir: path.posix.dirname(input.taskFile),
     leaseId: binding.leaseId,
     sessionId: binding.sessionId,
@@ -851,6 +853,8 @@ export async function dispatchNativeWorker(input: {
     !binding.profile &&
     !binding.launchDigest &&
     !source &&
+    // The operator's login proves nothing here: the capsule denies it and the host checks the trial's.
+    !prepared.launch.blind?.seatbelt &&
     (input.role !== 'review' || input.runner === 'codex')
   ) {
     await assertNativeRunnerAuthReady({

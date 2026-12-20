@@ -456,3 +456,33 @@ test('antigravity native launch accepts unset effort against Claude project defa
     /Selected native runner\/model does not support this effort/,
   );
 });
+
+test('a blind trial launch carries its capsule, filters the pool and keeps Codex out of the host state', async () => {
+  const prepare = (blind?: { capsule: string; baseSha: string }) =>
+    prepareNativeWorkerLaunch({
+      vars: { ...makeVars(), machineEnv: { GH_TOKEN: 'pool-token', OPENAI_API_KEY: 'model-key' } },
+      project: { command_env: { set: { PRIVATE_REGISTRY_TOKEN: 'registry-token' } } },
+      runner: 'codex',
+      model: 'gpt-6.1-sol',
+      role: 'primary',
+      safetyTier: 'dangerous',
+      taskDir: 'tasks/proof',
+      leaseId: 'proof-lease',
+      sessionId: 'proof-session',
+      stateDirectory: '/state/worker',
+      prepareAccount: false,
+      blind,
+    });
+  const ordinary = (await prepare()).launch;
+  assert.equal(ordinary.blind, undefined);
+  assert.equal(ordinary.environment.set.CODEX_HOME, '/state/worker/codex-home');
+  const { launch } = await prepare({ capsule: '/capsule', baseSha: 'a'.repeat(40) });
+  assert.equal(launch.blind?.capsule, '/capsule');
+  assert.equal(launch.blind?.seatbelt, true);
+  assert.deepEqual(Object.keys(launch.environment.set).sort(), ['CODEX_HOME', 'OPENAI_API_KEY']);
+  assert.match(
+    launch.environment.set.CODEX_HOME!,
+    /\/\.farmslot-runtime\/[^/]+\/\.agent\/native-workers\/proof-session\/codex-home$/,
+  );
+  assert.notEqual(nativeWorkerLaunchDigest(launch), nativeWorkerLaunchDigest(ordinary));
+});

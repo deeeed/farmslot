@@ -72,6 +72,36 @@ test('a live agent process keeps an ended trial isolated', async () => {
   }
 });
 
+test('a native worker whose stop is unconfirmed keeps an ended trial isolated', async () => {
+  const { upstream, candidate } = isolatedTrial('native', 'trial-native', 'cancelled');
+  const run = fx.runs.get('trial-native')!;
+  const worker = (closedAt?: string): AgentContext => ({
+    id: 'worker',
+    role: 'dev',
+    label: 'Worker',
+    status: 'complete',
+    slotId: SLOT_ID,
+    runId: run.id,
+    nativeSession: {
+      sessionId: 'session',
+      executionNodeId: 'local',
+      ownerPrincipalId: 'owner',
+      leaseId: 'lease',
+      commandId: 'command',
+      ...(closedAt ? { closedAt } : {}),
+    },
+  });
+  fx.runs.set(run.id, { ...run, agentContexts: [worker()] });
+  await assert.rejects(
+    restoreLeftoverBlindTrialGit(vars(), async () => {}),
+    /until its native worker is confirmed stopped/,
+  );
+  assert.equal(config('farmslot.blindRun'), run.id);
+  fx.runs.set(run.id, { ...run, agentContexts: [worker('2026-12-20T00:00:00.000Z')] });
+  assert.equal(await restoreLeftoverBlindTrialGit(vars(), async () => {}), run.id);
+  assertRestored(upstream, candidate);
+});
+
 test('recovery heals a leftover marker of an ended trial on a free slot', async () => {
   const { upstream, candidate } = isolatedTrial('leftover', 'trial-ended', 'cancelled');
   let fenceChecks = 0;

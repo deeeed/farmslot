@@ -46,6 +46,8 @@ export interface BlindGitSpec {
   proof?: EvalProofSource;
   /** `claude-ready`: the admitted names, one of which must carry the worker's login. */
   authEnvironment?: readonly string[];
+  /** `claude-ready`: a native host checks the login itself, in the environment its worker gets. */
+  loginAtLaunch?: boolean;
   /** `restore`: no worker got this trial's prompt, so its branch goes if it still is the base. */
   dropTrialBranch?: boolean;
   /** `boundary` also runs the minute-zero leak probe (implementation trials, first preparation). */
@@ -329,6 +331,43 @@ export function blindLaunchScript(command: string, after: readonly string[] = []
 }
 
 /**
+ * Boundary values known before launch, for terminal and native workers alike. The node adds the
+ * ones it must read there: PATH, the private temp directory and the trial's runner homes.
+ */
+export function blindStaticEnvironment(trial: BlindTrialWorkerBoundary): Record<string, string> {
+  const boundary = `${trial.capsule}/boundary`;
+  const deny = shSingleQuote(`${boundary}/bin/deny`);
+  const { providerRoot, browserCdpPort } = trial;
+  const port = browserCdpPort ? String(browserCdpPort) : undefined;
+  return {
+    ...(providerRoot ? { [providerRoot.name]: providerRoot.root } : {}),
+    FARMSLOT_CI_BASE_REF: trial.baseSha,
+    GH_CONFIG_DIR: `${boundary}/gh-config`,
+    // The Claude footer PR badge (2.1.352+) runs `gh auth token` in the background; only this
+    // switch reaches it from the environment. The gh stand-in keeps recording any real call.
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+    // zsh always reads $ZDOTDIR/.zshenv; home startup files export operator secrets.
+    ZDOTDIR: `${boundary}/shell`,
+    GIT_TERMINAL_PROMPT: '0',
+    // Every capsule worker: recipes keep the trial CDP port and Pi releases provider keys.
+    FARMSLOT_BLIND_TRIAL: '1',
+    // Only under Seatbelt: browser children must stay in it; preserve TMUX_PANE for hooks.
+    ...(trial.seatbelt !== false ? { FARMSLOT_BLIND_SEATBELT: '1' } : {}),
+    ...(port ? { FARMSLOT_BLIND_CDP_PORT: port, RECIPE_CDP_PORT: port, CDP_PORT: port } : {}),
+    // Records transports the isolated repository refuses, for any git binary.
+    GIT_TRACE2_EVENT: `${boundary}/git-trace.jsonl`,
+    GIT_TRACE2_EVENT_NESTING: '1',
+    GIT_SSH_COMMAND: `${deny} ssh`,
+    // An empty helper clears inherited helpers such as a keychain.
+    GIT_CONFIG_COUNT: '2',
+    GIT_CONFIG_KEY_0: 'credential.helper',
+    GIT_CONFIG_VALUE_0: '',
+    GIT_CONFIG_KEY_1: 'credential.helper',
+    GIT_CONFIG_VALUE_1: `!${deny} credential`,
+  };
+}
+
+/**
  * Start a blind worker without GitHub credentials, under the capsule's sandbox
  * profile (blind-git.py) unless the trial launches without Seatbelt (proof).
  * Its gh, credential-helper and SSH-transport calls reach the capsule's
@@ -340,7 +379,6 @@ export function withBlindTrialBoundary(
   modelEnvironment: readonly string[] = [],
 ): string {
   const boundary = `${trial.capsule}/boundary`;
-  const deny = shSingleQuote(`${boundary}/bin/deny`);
   const { providerRoot } = trial;
   const names = blindEnvironmentNames([
     ...modelEnvironment,
@@ -367,14 +405,10 @@ export function withBlindTrialBoundary(
   return [
     // Without a trial port the worker keeps the slot's CDP port, as an ordinary launch does.
     `unset ${trial.browserCdpPort ? 'CDP_PORT RECIPE_CDP_PORT ' : ''}FARMSLOT_BLIND_CDP_PORT FARMSLOT_BLIND_TRIAL FARMSLOT_BLIND_SEATBELT`,
-    ...(providerRoot ? [`export ${providerRoot.name}=${shSingleQuote(providerRoot.root)}`] : []),
-    `export FARMSLOT_CI_BASE_REF=${shSingleQuote(trial.baseSha)}`,
-    `export GH_CONFIG_DIR=${shSingleQuote(`${boundary}/gh-config`)}`,
-    // The Claude footer PR badge (2.1.352+) runs `gh auth token` in the background; only this
-    // switch reaches it from the environment. The gh stand-in keeps recording any real call.
-    'export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1',
-    // zsh always reads $ZDOTDIR/.zshenv; home startup files export operator secrets.
-    `export ZDOTDIR=${shSingleQuote(`${boundary}/shell`)}`,
+    ...Object.entries(blindStaticEnvironment(trial)).map(
+      ([name, value]) =>
+        `export ${name}=${/^[A-Za-z0-9_.]+$/.test(value) ? value : shSingleQuote(value)}`,
+    ),
     `export PATH=${shSingleQuote(`${boundary}/bin`)}:"$PATH"`,
     `TMPDIR="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/tmp`)})"`,
     'export TMPDIR TMP="$TMPDIR" TEMP="$TMPDIR" FARMSLOT_BLIND_BROKER_DIR="$TMPDIR/broker" MAC_CHROMIUM_TMPDIR="$TMPDIR"',
@@ -384,22 +418,6 @@ export function withBlindTrialBoundary(
     `{ [ -n "\${PI_CODING_AGENT_DIR:-}" ] || ! [ -L ${shSingleQuote(`${boundary}/pi-agent`)} ] || export PI_CODING_AGENT_DIR="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/pi-agent`)})"; }`,
     // The same for Claude, whose home exists only for a sandboxed trial.
     `{ [ -n "\${CLAUDE_CONFIG_DIR:-}" ] || ! [ -L ${shSingleQuote(`${boundary}/claude-config`)} ] || export CLAUDE_CONFIG_DIR="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/claude-config`)})"; }`,
-    'export GIT_TERMINAL_PROMPT=0',
-    // Every capsule worker: recipes keep the trial CDP port and Pi releases provider keys.
-    'export FARMSLOT_BLIND_TRIAL=1',
-    // Only under Seatbelt: browser children must stay in it; preserve TMUX_PANE for hooks.
-    ...(seatbelt ? ['export FARMSLOT_BLIND_SEATBELT=1'] : []),
-    ...(trial.browserCdpPort
-      ? [
-          `export FARMSLOT_BLIND_CDP_PORT=${shSingleQuote(String(trial.browserCdpPort))} RECIPE_CDP_PORT=${shSingleQuote(String(trial.browserCdpPort))} CDP_PORT=${shSingleQuote(String(trial.browserCdpPort))}`,
-        ]
-      : []),
-    // Records transports the isolated repository refuses, for any git binary.
-    `export GIT_TRACE2_EVENT=${shSingleQuote(`${boundary}/git-trace.jsonl`)} GIT_TRACE2_EVENT_NESTING=1`,
-    `export GIT_SSH_COMMAND=${shSingleQuote(`${deny} ssh`)}`,
-    // An empty helper clears inherited helpers such as a keychain.
-    'export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= GIT_CONFIG_KEY_1=credential.helper',
-    `export GIT_CONFIG_VALUE_1=${shSingleQuote(`!${deny} credential`)}`,
     `/usr/bin/env -i ${environment} ${
       seatbelt
         ? `/usr/bin/sandbox-exec -f ${shSingleQuote(`${boundary}/sandbox.sb`)} /bin/sh -c ${shSingleQuote(`${guard}\n${command}`)} sh ${claudeHomes}`

@@ -582,7 +582,7 @@ def slot_runtime_rules(spec, repo, checkouts):
 
 # Operator credential stores, runner sessions and transcripts under HOME;
 # gateway_homes() adds every farm home.
-HOME_SECRET_STORES = ['.claude', '.codex', '.pi', '.grok', '.config', 'farm-paths-brief',
+HOME_SECRET_STORES = ['.claude', '.codex', '.pi', '.grok', '.gemini', '.config', 'farm-paths-brief',
                       'xreview', 'Library/Application Support', 'Library/Preferences',
                       'Library/HTTPStorages', 'Library/Keychains', 'Library/Cookies']
 # Operator stores at the root of a data volume that holds slot checkouts.
@@ -785,7 +785,9 @@ def claude_ready(spec):
         raise RuntimeError('Blind trial sandbox was prepared by an earlier Farmslot and does not deny other '
                            "trials' Claude homes; start a new trial")
     stored = configured is not None and check_configured_claude_home(configured, profile)
-    if not stored and not any(os.environ.get(name, '').strip() for name in spec['authEnvironment']):
+    # Only a native host sees the environment its worker gets, so it checks the login at launch.
+    at_launch = spec.get('loginAtLaunch') and configured is None
+    if not stored and not at_launch and not any(os.environ.get(name, '').strip() for name in spec['authEnvironment']):
         raise RuntimeError('Blind Claude trial has no login: its sandbox denies ~/.claude and the macOS keychain. '
                            'Export one of %s in the startup file of the shell or tmux server that launches '
                            'workers on this machine, then retry' % ', '.join(spec['authEnvironment']))
