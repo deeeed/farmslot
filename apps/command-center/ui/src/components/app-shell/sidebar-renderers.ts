@@ -3,7 +3,7 @@ import { html, nothing } from 'lit';
 import { copilotDisplayName } from '@farmslot/protocol';
 
 import { COMMAND_CENTER_APP_VERSION } from '../../build-info.js';
-import { colors } from '../../styles/theme-tokens.js';
+import { colors, layout } from '../../styles/theme-tokens.js';
 import { isLocalhostOrigin } from '../../utils/app-shell-routing.js';
 import { readCurrentUiDensity } from '../../utils/ui-density.js';
 import {
@@ -135,6 +135,24 @@ function renderSidebarSectionStyles(sidebarExpanded: boolean) {
       width: 32px;
       height: 30px;
       justify-content: center;
+    }
+    /* Phones: the expanded sidebar opens over the page, and the bar stays clear of the bell. */
+    @media (max-width: 720px) {
+      farm-app {
+        position: relative;
+      }
+      farm-app > nav {
+        position: absolute;
+        inset: 0 auto 0 0;
+        z-index: 20;
+        max-width: calc(100vw - ${layout.sidebarWidth});
+      }
+      farm-app .fa-main {
+        margin-left: ${layout.sidebarWidth};
+      }
+      farm-app fleet-summary-bar {
+        padding: 0 72px 0 8px;
+      }
     }
   </style>`;
 }

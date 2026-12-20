@@ -308,7 +308,6 @@ export function renderAppShellStyles(
     <style>
       farm-app {
         display: flex;
-        position: relative;
         width: 100vw;
         height: 100vh;
         overflow: hidden;
@@ -672,24 +671,6 @@ export function renderAppShellStyles(
       /* The document reset (* { padding: 0 }) beats :host; keep the bar clear of the tray bell. */
       farm-app fleet-summary-bar {
         padding: 0 84px 0 ${spacing.xl};
-      }
-      @media (max-width: 720px) {
-        farm-app fleet-summary-bar {
-          padding: 0 72px 0 8px;
-        }
-        /* The expanded sidebar opens over the page, which keeps its width. */
-        farm-app > nav {
-          position: absolute;
-          inset: 0 auto 0 0;
-          z-index: 20;
-          max-width: calc(100vw - ${layout.sidebarWidth});
-        }
-        farm-app .fa-main {
-          margin-left: ${layout.sidebarWidth};
-        }
-        farm-app .fa-main--capture {
-          margin-left: 0;
-        }
       }
       farm-app .fa-main {
         flex: 1;
