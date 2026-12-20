@@ -1,6 +1,6 @@
 import { canonicalRecipeJson, digestRecipeDocument } from '../recipe/digest.js';
 
-import type { EvidenceAccessTier } from './evidence-publish.js';
+import type { EvidenceAccessTier, EvidencePublishMode } from './evidence-publish.js';
 
 // ADR-082: the immutable, content-addressed evidence a reviewer reads without a gateway.
 
@@ -101,7 +101,8 @@ export interface EvidenceReviewBundle {
   run: { id: string; recipe: string; endedAt: string; producer: string };
   criteria: EvidenceCriterion[];
   story: EvidenceStoryStep[];
-  policy: { mode: 'stills' | 'clips'; tier: EvidenceAccessTier };
+  /** `off` keeps verdicts and drops every still and clip: the PR gets the table alone. */
+  policy: { mode: EvidencePublishMode; tier: EvidenceAccessTier };
   redaction: { scrubber: string; version: number };
 }
 

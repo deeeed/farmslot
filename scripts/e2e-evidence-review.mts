@@ -29,7 +29,7 @@ async function bundleRun(runDir: string, out: string, mode: string) {
   const { stdout } = await promisify(execFile)(
     process.execPath,
     [
-      ...[cli, '--json', 'recipe', 'bundle', runDir, '--out', out, '--mode', mode],
+      ...[cli, '--json', 'recipe', 'bundle', runDir, '--out', out, '--evidence', mode],
       ...['--repo', 'pebble-labs/pebblenote', '--pr', '412', '--base', 'a'.repeat(40)],
       ...['--head', 'b'.repeat(40), '--ask', 'Add notes, and let me clear a search.'],
     ],

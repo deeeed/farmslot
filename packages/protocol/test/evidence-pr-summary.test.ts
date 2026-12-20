@@ -132,3 +132,52 @@ test('only a link a reviewer outside the farm can open is posted', () => {
     /\(https:\/\/e\.example\/a%28b%29\)$/u,
   );
 });
+
+test('mode off posts verdicts and counts with no media and no link', () => {
+  const off = {
+    ...bundle(criterion('AC-1', 'x', 'proven', 'failed')),
+    policy: { mode: 'off' as const, tier: 'org' as const },
+  };
+  assert.equal(
+    renderEvidencePrSummary(off, publication),
+    [
+      '## Evidence review',
+      '',
+      '**1 failed** at `222222222222`',
+      '',
+      'Evidence media is off for this pull request: verdicts only.',
+      '',
+      '| AC | Criterion | Verdict | Cases |',
+      '| --- | --- | --- | --- |',
+      '| AC-1 | x | ❌ failed | 1 proven, 1 failed |',
+    ].join('\n'),
+  );
+});
+
+test('a clips bundle shows its one GIF preview beside the link, from the published blobs', () => {
+  const gif = { sha256: 'd'.repeat(64), mediaType: 'image/gif' as const, bytes: 9 };
+  const clip = {
+    video: { sha256: 'c'.repeat(64), mediaType: 'video/mp4' as const, bytes: 9 },
+    startMs: 0,
+    endMs: 1_000,
+  };
+  const clips = bundle(criterion('AC-1', 'x', 'proven'), criterion('AC-2', 'y', 'failed'));
+  clips.policy = { mode: 'clips', tier: 'org' };
+  clips.criteria[0]!.cases[0]!.clip = clip;
+  clips.criteria[1]!.cases[0]!.clip = { ...clip, gifPreview: gif };
+  const lines = renderEvidencePrSummary(clips, publication).split('\n');
+  assert.deepEqual(lines.slice(-3), [
+    `![AC-2 preview](https://evidence.example/pr/blobs/sha256/${'d'.repeat(64)})`,
+    '',
+    '[Open Evidence Review](https://evidence.example/pr/bundles/aaaa/index.html)',
+  ]);
+  // No reader link, no GIF: a local or private page never reaches the body.
+  assert.doesNotMatch(
+    renderEvidencePrSummary(clips, {
+      ...publication,
+      bundleUrl: 'http://127.0.0.1:9000/b/bundle.json',
+    }),
+    /preview/u,
+  );
+  assert.doesNotMatch(renderEvidencePrSummary(clips), /preview/u);
+});

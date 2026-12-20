@@ -68,9 +68,9 @@ export function registerRecipeEvidenceCommands(recipe: Command): void {
     .option('--source <ref>', 'Where the task came from: an issue URL or a short note')
     .addOption(
       new Option(
-        '--mode <mode>',
-        'Media to include; default: the project policy, else stills',
-      ).choices(['stills', 'clips']),
+        '--evidence <mode>',
+        'Media for this PR: off (verdicts only), stills or clips; default: the project policy, else stills',
+      ).choices(['off', 'stills', 'clips']),
     )
     .option('--out <dir>', 'Write the page, bundle.json and blobs to a folder')
     .option(
@@ -88,7 +88,7 @@ export function registerRecipeEvidenceCommands(recipe: Command): void {
       `
 Needs no gateway. --head defaults to the commit the run recorded, --repo to that checkout's origin
 and --base to its merge base with origin's default branch. With --out, pr-proof.md in the folder is
-the pull request text.`,
+the pull request text. --evidence off keeps the verdict table and includes no still or clip.`,
     )
     .action(async (runDir: string, options: BundleOptions, cmd: Command) => {
       const output = new OutputContext(Boolean(cmd.optsWithGlobals().json));
@@ -98,7 +98,11 @@ the pull request text.`,
         const result = await bundleRun(runDir, options, cmd);
         if (output.json) output.writeJson(result);
         else if (!result.published)
-          output.write('evidence.publish.mode is off: nothing was bundled or sent.\n');
+          output.write(
+            `Evidence media is off: no page was written or sent.\n${
+              result.prMarkdown ? `Pull request text: ${result.prMarkdown}\n` : ''
+            }\n${result.prSummary}\n`,
+          );
         else
           output.write(
             `Evidence review: ${result.reviewUrl}\nBundle: ${result.bundleId} (${result.uploadedBlobs} new media files, ${result.tier} tier)\n${

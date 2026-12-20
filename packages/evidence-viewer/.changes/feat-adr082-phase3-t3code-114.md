@@ -1,0 +1,1 @@
+- Refuse a sink secret shorter than 8 characters, or with a shorter part between colons, also when the host supplies it without the credential store.

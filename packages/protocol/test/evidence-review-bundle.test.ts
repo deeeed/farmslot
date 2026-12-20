@@ -115,6 +115,15 @@ test('a bundle that overstates its cases, hides a field or breaks a budget is re
     ['time', (v) => (v.run.endedAt = 'yesterday'), /endedAt/u],
     ['duplicate id', (v) => v.criteria.push(v.criteria[0]!), /criteria repeats an id/u],
     [
+      'ids the table prints alike',
+      (v) => {
+        v.criteria[0]!.id = 'AC 1';
+        v.criteria.push({ ...v.criteria[0]!, id: 'AC \t  1 ' });
+      },
+      /criteria repeats an id/u,
+    ],
+    ['media in mode off', (v) => (v.policy.mode = 'off'), /mode off names media/u],
+    [
       'local path',
       (v) => (v.task.initialAsk = 'See /Users/sam/app/notes.ts'),
       /absolute local path/u,

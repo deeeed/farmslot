@@ -185,6 +185,38 @@ describe('proof without a gateway', { concurrency: true }, () => {
     assert.equal(fs.existsSync(path.join(root, 'farm')), false, 'No farm state was made');
   });
 
+  test('--evidence off writes the verdict table alone and sends nothing, even with --publish', async (t) => {
+    const { root, repo, connections, farmslot } = repository(t);
+    await farmslot(...RUN, '.proof/run');
+    const folder = await farmslot(
+      ...['recipe', 'bundle', '.proof/run', '--ask', 'Greet.', '--out', '.proof/off'],
+      ...['--evidence', 'off'],
+    );
+    assert.equal(folder.code, 0, JSON.stringify(folder.json));
+    assert.equal(folder.json.published, false);
+    assert.deepEqual(fs.readdirSync(path.join(repo, '.proof/off')), ['pr-proof.md']);
+    const markdown = fs.readFileSync(path.join(repo, '.proof/off/pr-proof.md'), 'utf8');
+    assert.match(markdown, /^Evidence media is off for this pull request: verdicts only\.$/mu);
+    assert.match(markdown, /^\| AC-2 \| greet says goodbye \| ❌ failed \| 1 failed \|$/mu);
+    assert.doesNotMatch(markdown, /Evidence page|bundles\//u);
+    // Farmslot Drops needs a gateway; mode off never asks for one.
+    const sent = await farmslot(
+      ...['recipe', 'bundle', '.proof/run', '--ask', 'Greet.', '--publish', '--evidence', 'off'],
+    );
+    assert.equal(sent.code, 0, JSON.stringify(sent.json));
+    assert.equal(sent.json.prSummary, markdown.trimEnd());
+    // A folder that still holds an earlier page would be shared with the media off turned away.
+    fs.mkdirSync(path.join(repo, '.proof/reused/bundles'), { recursive: true });
+    const reused = await farmslot(
+      ...['recipe', 'bundle', '.proof/run', '--ask', 'Greet.', '--out', '.proof/reused'],
+      ...['--evidence', 'off'],
+    );
+    assert.equal(reused.code, 1);
+    assert.match(String((reused.json.error as { message: string }).message), /empty folder/u);
+    assert.equal(fs.existsSync(connections), false, 'No process tried to connect');
+    assert.equal(fs.existsSync(path.join(root, 'farm')), false, 'No farm state was made');
+  });
+
   test('the connection guard sees a command that does need a gateway', async (t) => {
     const { connections, farmslot } = repository(t);
     assert.notEqual((await farmslot('fleet', 'status')).code, 0);

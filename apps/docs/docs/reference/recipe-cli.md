@@ -541,8 +541,9 @@ Options:
   --ask-file <path>               Read the task from a file
   --source <ref>                  Where the task came from: an issue URL or a short
                                   note
-  --mode <mode>                   Media to include; default: the project policy, else
-                                  stills (choices: "stills", "clips")
+  --evidence <mode>               Media for this PR: off (verdicts only), stills or
+                                  clips; default: the project policy, else stills
+                                  (choices: "off", "stills", "clips")
   --out <dir>                     Write the page, bundle.json and blobs to a folder
   --publish                       Send them to the project's evidence.publish sink;
                                   default: Farmslot Drops

@@ -27,6 +27,11 @@ export interface RunEvidenceBundleOptions {
   scrubber: EvidenceScrubber;
   /** Encode one GIF for the PR comment; `clips` mode only. */
   gifPreview?: boolean;
+  /**
+   * Whether a run file may be published, by its path in the run folder. A still or recording it
+   * refuses is left out with a note, as an approval that did not select it requires.
+   */
+  admit?: (runPath: string) => boolean;
 }
 
 export interface RunEvidenceBundle {
@@ -50,18 +55,30 @@ export async function bundleRunEvidence(
 ): Promise<RunEvidenceBundle> {
   const view = await readRunEvidenceView(runDir);
   const prepared: EvidenceBlobs = new Map();
+  const { mode } = options.policy;
+  const refusal = (runPath: string) =>
+    mode === 'off'
+      ? { dropped: 'evidence media is off' }
+      : options.admit && !options.admit(runPath)
+        ? { dropped: 'it was not selected for publication' }
+        : undefined;
   const stills = new Map<string, EvidencePreparedMedia<EvidenceBlobRef>>();
   for (const file of evidenceReviewStillPaths(view))
-    stills.set(file, await prepareStill(runDir, file, prepared));
+    stills.set(file, refusal(file) ?? (await prepareStill(runDir, file, prepared)));
   const clips = new Map<string, EvidencePreparedMedia<EvidenceClip>>();
-  if (options.policy.mode === 'clips') {
+  if (mode === 'clips') {
     const cases = [...planEvidenceReviewCases(view).values()].flat();
-    const preview = options.gifPreview ? previewCase(cases) : undefined;
+    const preview = options.gifPreview
+      ? previewCase(cases.filter((entry) => entry.cue && !refusal(entry.cue.videoPath)))
+      : undefined;
     for (const entry of cases)
       if (entry.cue)
         clips.set(
           entry.key,
-          await prepareClip(runDir, entry.cue, prepared, { gifPreview: entry.key === preview }),
+          refusal(entry.cue.videoPath) ??
+            (await prepareClip(runDir, entry.cue, prepared, {
+              gifPreview: entry.key === preview,
+            })),
         );
   }
   const bundle = buildEvidenceReviewBundle(

@@ -16,7 +16,13 @@ import {
   evidenceManifestArtifactPaths,
 } from './evidence-manifest.js';
 import { exactEvidenceKeys } from './evidence-paths.js';
-import { PR_BODY_ARTIFACT, PR_PROSE_ARTIFACT, renderPrBody } from './pr-body-render.js';
+import {
+  PR_BODY_ARTIFACT,
+  PR_PROSE_ARTIFACT,
+  type PrBodyEvidence,
+  renderPrBody,
+  withEvidenceSection,
+} from './pr-body-render.js';
 import { lowercaseLeadingTitleWord } from './pr-title.js';
 import {
   capturedBeforeAttemptAttestations,
@@ -273,20 +279,27 @@ export async function buildDraftPrBody(
   report: string | null,
   artifacts: ArtifactRef[],
   comparison?: ReviewDiffSnapshot,
+  evidence?: PrBodyEvidence,
 ): Promise<string> {
   // The pack's renderer (when declared) turns the authored prose plus the
   // recipe and run artifacts into the body that is published; the render is
   // used as returned, never read back from the mirror, where a refresh may
   // have put the worker's own pr-body.md. Without a renderer the authored file
   // is the body, as before. Approval re-renders the same way.
-  const render = await renderPrBody(await retainedArtifactRun(run));
+  const render = await renderPrBody(await retainedArtifactRun(run), undefined, evidence);
   if (!render.rendered) {
     console.log(`[run-completion] pr-body not rendered for run ${run.id}: ${render.reason}`);
   }
-  const existing = render.rendered
-    ? render.body
+  // The ADR-082 table follows the body whichever way it was written.
+  const authored = render.rendered
+    ? undefined
     : ((await readTaskArtifactText(run, PR_PROSE_ARTIFACT)) ??
       (await readTaskArtifactText(run, PR_BODY_ARTIFACT)));
+  const existing = render.rendered
+    ? render.body
+    : authored?.trim()
+      ? withEvidenceSection(authored, evidence)
+      : authored;
   if (existing?.trim()) {
     return applyLocalEvidencePreview(
       run,
@@ -313,7 +326,7 @@ export async function buildDraftPrBody(
   ].join('\n');
   return applyLocalEvidencePreview(
     run,
-    await withStackParentLink(run, body),
+    await withStackParentLink(run, withEvidenceSection(body, evidence)),
     artifacts,
     comparison,
   );

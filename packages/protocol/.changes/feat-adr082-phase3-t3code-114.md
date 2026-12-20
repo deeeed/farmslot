@@ -1,0 +1,4 @@
+- Evidence bundles take mode `off`: verdicts and case counts with no still or clip. The PR evidence section says media is off and has no link.
+- The PR evidence section shows the bundle's one GIF preview beside its review link, under the same HTTPS and private-address rule.
+- Refuse a bundle whose criterion ids differ only in spaces, since its table would print them alike.
+- Add `evidenceReview` to the publication package and one shared sink secret rule, `evidenceSinkSecretIssue`.

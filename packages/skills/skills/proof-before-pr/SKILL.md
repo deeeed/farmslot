@@ -69,7 +69,7 @@ It exits 1 unless the recipe passes. On a failure, fix the product, commit, and 
 
 Built-in actions: `command`, `wait`, `assert_output`, `assert_exit_code`, `assert_file`, `assert_json`, `state_read`, `switch`, `watch_logs`, `index_artifacts`.
 
-For a still, have a `command` node take the screenshot during the run, with the project's own browser script or `capture-helper snapshot --window-id <id> --output "$RECIPE_ARTIFACTS_DIR/page-ac1.png"`. Then add it with an `index_artifacts` node: `"artifacts": ["page-ac1.png"]`. Pick a path that does not exist in the project: a project file with the same relative path wins over the new capture.
+For a still, have a `command` node take the screenshot during the run, with the project's own browser script or `capture-helper snapshot --window-id <id> --output "$RECIPE_ARTIFACTS_DIR/page-ac1.png"`. Then add it with an `index_artifacts` node: `"artifacts": ["page-ac1.png"]`. Pick a path that does not exist in the project: a project file with the same relative path wins over the new capture. The page shows such a still in its Story tab, beside the step that took it, not under a criterion: only an assertion can prove one, so do not add `proves` to the `index_artifacts` node.
 
 ## Step 2: Freeze
 
@@ -80,6 +80,8 @@ farmslot recipe bundle .proof/run-1 --ask "<the request, as the user wrote it>" 
 The repository, base and head come from the run. `EVIDENCE_SOURCE_DIRTY` means you ran before committing, and `EVIDENCE_SOURCE_CHANGED` that the checkout changed since, perhaps by the recipe itself. Commit or undo the changes, then repeat step 1. Pass `--base <sha>` when the pull request targets another branch.
 
 The folder holds `pr-proof.md`, the page at `bundles/<hash>/index.html` and its images under `blobs/`.
+
+`--evidence off|stills|clips` sets the media for this pull request. `stills` is the default. `off` keeps the verdict table and includes no still or clip, so the folder holds `pr-proof.md` alone (give it an empty folder): use it when the screen showed anything private, or for a change with nothing to see. `clips` adds a short video per case when the run recorded the screen.
 
 ## Step 3: Publish
 

@@ -15,6 +15,7 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 
+import { evidenceSinkSecretIssue } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 /** The same names `evidence.publish.credential` accepts; each is safe as a file name. */
@@ -22,10 +23,6 @@ const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 /** `*.secret` is the name the blind-trial sandbox and the file denylist already keep private. */
 const FILE = /^evidence-.+\.secret$/u;
 const VARIABLE_PREFIX = 'FARMSLOT_EVIDENCE_TOKEN_';
-/** One line, without spaces: what every sink credential is. */
-const VALUE = /^[\x21-\x7e]+$/u;
-/** The scrubbers leave shorter values alone, so one could reach a page unseen. */
-const MIN_PART = 8;
 
 function refuse(message: string): never {
   throw Object.assign(new Error(message), { code: 'SINK_CREDENTIAL_INVALID' });
@@ -36,11 +33,8 @@ function assertName(name: string): void {
 }
 
 function assertValue(value: string): void {
-  if (!VALUE.test(value)) refuse('The secret must be one line of printable ASCII, without spaces.');
-  if (value.split(':').some((part) => part.length < MIN_PART))
-    refuse(
-      `The secret, and each part of it between colons, needs at least ${MIN_PART} characters.`,
-    );
+  const issue = evidenceSinkSecretIssue(value);
+  if (issue) refuse(issue);
 }
 
 const configDir = (env: NodeJS.ProcessEnv) => currentFarmPaths('node', env).config;

@@ -13,6 +13,7 @@ import {
   type EvidencePublisher,
   type EvidencePublishPolicy,
   type EvidenceReviewBundle,
+  evidenceSinkSecretIssue,
 } from '@farmslot/protocol';
 
 import {
@@ -110,12 +111,13 @@ export async function createEvidencePublisher(
   const name = policy.credential ?? unavailable(`The ${sink.kind} sink names no credential.`);
   if (!host.credential) return unavailable('This command cannot read stored credentials.');
   const credential = await host.credential(name);
-  // fetch quotes a header value it cannot send, so a broken secret stops here.
-  if (!/^[\x21-\x7e]+$/u.test(credential))
-    throw Object.assign(
-      new Error(`The secret of the credential ${name} is not one line of printable ASCII.`),
-      { code: 'EVIDENCE_CREDENTIAL_INVALID' },
-    );
+  // A host may hand over a secret the store never checked. fetch quotes a header value it cannot
+  // send, and the scrubber misses a short one, so either stops here.
+  const issue = evidenceSinkSecretIssue(credential);
+  if (issue)
+    throw Object.assign(new Error(`The credential ${name} cannot be used. ${issue}`), {
+      code: 'EVIDENCE_CREDENTIAL_INVALID',
+    });
   if (sink.kind === 'http')
     return objectStorePublisher({
       kind: sink.kind,
