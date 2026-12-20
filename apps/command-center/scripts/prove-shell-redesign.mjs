@@ -85,7 +85,7 @@ async function barAndFilters({ read, reach, click, key, route, shot }, name, cha
 
   for (const [pill, hash] of [
     ['sessions', '#sessions'],
-    ['runs', '#runs'],
+    ['runs', '#sessions?kind=run'],
     ['needs-you', '#decisions'],
   ]) {
     await click(`id('activity-pill-${pill}')`);
@@ -143,7 +143,7 @@ async function launchers({ read, reach, click, key, shot }, name) {
       clipped:[...document.querySelectorAll('.fa-sidebar-footer .fa-nav-btn,.fa-version-footer')]
         .filter(shown).filter(e=>box(e).left<0||box(e).right>box(document.querySelector('farm-app > nav')).right)
         .map(e=>text(e)+JSON.stringify(box(e)))};`);
-  assert.deepEqual(sidebar.primary, ['fleet', 'terminal', 'plan', 'runs', 'prs', 'drops']);
+  assert.deepEqual(sidebar.primary, ['fleet', 'terminal', 'plan', 'prs', 'drops']);
   assert.deepEqual(
     [sidebar.secondary, sidebar.fills, sidebar.clipped],
     [0, ['1', 'none', 'auto'], []],
