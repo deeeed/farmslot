@@ -7,6 +7,7 @@ import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import { sinkCredentialSecrets } from '@farmslot/credential-store';
 import { resolveReportedFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { readRetainedTaskFileReadOnly, runBundleRetentionSettings } from '@farmslot/run-bundle';
 
@@ -225,6 +226,9 @@ export async function traceScrubInputs(
   for (const profile of Object.values(loadProfiles(stores.profiles).gateways)) {
     if (profile.secret && profile.secret.length >= 8) secretValues.push(profile.secret);
   }
+  // What this host sends evidence sinks, exported or stored (ADR-082).
+  const sinkSecrets = sinkCredentialSecrets(env, path.dirname(stores.profiles));
+  secretValues.push(...sinkSecrets.filter((value) => value.length >= 8));
   const automationDir = path.join(userHome, '.farmslot-automation');
   const automation = existsSync(automationDir)
     ? (await readdir(automationDir))

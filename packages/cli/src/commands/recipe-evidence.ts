@@ -1,6 +1,7 @@
 // `recipe view` and `recipe bundle`: one finished run's evidence, served here or frozen for a
 // reviewer who has no gateway (ADR-082).
 import path from 'node:path';
+import { text } from 'node:stream/consumers';
 
 import { type Command, Option } from 'commander';
 
@@ -102,8 +103,44 @@ export function registerRecipeEvidenceCommands(recipe: Command): void {
               result.publicFromPrivate
                 ? 'Warning: evidence from a repository not known to be public is now public, as allowPublicFromPrivate permits.\n'
                 : ''
-            }`,
+            }\n${result.prSummary}\n`,
           );
+      } catch (error) {
+        emit.fail(error);
+      }
+    });
+
+  recipe
+    .command('sink-credential')
+    .description('Store the secret an evidence.publish sink needs, read from standard input')
+    .argument('<name>', "The project's evidence.publish.credential")
+    .option('--remove', 'Remove the stored secret instead')
+    .addHelpText(
+      'after',
+      `
+An http sink takes a bearer token. An s3 sink takes ACCESS_KEY_ID:SECRET_ACCESS_KEY, with
+:SESSION_TOKEN for temporary credentials. The secret is never an argument and never printed.`,
+    )
+    .action(async (name: string, options: { remove?: boolean }, cmd: Command) => {
+      const output = new OutputContext(Boolean(cmd.optsWithGlobals().json));
+      const emit = createEmitter(output, cmd);
+      try {
+        const { removeSinkCredential, writeSinkCredential } =
+          await import('@farmslot/credential-store');
+        if (options.remove) {
+          const removed = removeSinkCredential(name);
+          if (output.json) output.writeJson({ name, removed });
+          else output.write(removed ? `Removed ${name}.\n` : `Nothing is stored for ${name}.\n`);
+          return;
+        }
+        if (process.stdin.isTTY)
+          throw Object.assign(
+            new Error(`Pipe the secret in: farmslot recipe sink-credential ${name} < <file>`),
+            { code: 'SINK_CREDENTIAL_INVALID' },
+          );
+        const file = writeSinkCredential(name, await text(process.stdin));
+        if (output.json) output.writeJson({ name, stored: true, file });
+        else output.write(`Stored ${name} in ${file}, readable by you only.\n`);
       } catch (error) {
         emit.fail(error);
       }

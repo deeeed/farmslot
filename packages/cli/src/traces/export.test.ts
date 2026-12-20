@@ -302,8 +302,15 @@ test("the gateway host's secret files feed the secret-value rule", async (t) => 
     'automation-token-9999\n',
   );
   await put(path.join(userHome, '.config', 'litellm', 'api-key'), 'litellm-key-0000\n');
-  const inputs = await traceScrubInputs(s, userHome, {});
+  const sinkFile = path.join(path.dirname(s.profiles), 'evidence-r2.secret');
+  await put(sinkFile, 'SINKACCESSKEY:sink/secret+value\n');
+  const inputs = await traceScrubInputs(s, userHome, {
+    FARMSLOT_EVIDENCE_TOKEN_HTTP_SINK: 'exported-bearer',
+  });
   for (const value of [
+    'SINKACCESSKEY',
+    'sink/secret+value',
+    'exported-bearer',
     'sk-provider-value-1234',
     'node-token-value-5678',
     'automation-token-9999',

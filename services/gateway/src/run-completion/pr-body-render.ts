@@ -18,7 +18,13 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { isRecord, type Run } from '@farmslot/protocol';
+import {
+  type EvidencePublication,
+  type EvidenceReviewBundle,
+  isRecord,
+  renderEvidencePrSummary,
+  type Run,
+} from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { readPoolFiles } from '@farmslot/protocol/node/slot-by-repo';
 
@@ -52,6 +58,12 @@ export interface PrBodyRenderer {
   /** The expanded `vars.pr_body_cmd`, e.g. `mm-harness pr-body render`. */
   command: string;
   machineEnv?: Record<string, string>;
+}
+
+/** A frozen evidence bundle, and where it was published; without that the body gets no link. */
+export interface PrBodyEvidence {
+  bundle: EvidenceReviewBundle;
+  publication?: EvidencePublication;
 }
 
 export interface PrBodyRenderDeps {
@@ -152,11 +164,13 @@ function renderFailureMessage(result: ExecResult): string {
  * return the rendered body. Returns without rendering when the run has no
  * task, no authored prose, no slot, or the pack declares no
  * `vars.pr_body_cmd`; throws when the renderer itself fails, carrying its
- * message. Nothing is written into the task directory.
+ * message. Nothing is written into the task directory. `evidence` adds the
+ * ADR-082 criteria table and review link after the pack's own text.
  */
 export async function renderPrBody(
   run: Run,
   deps: PrBodyRenderDeps = depsOverride ?? defaultDeps,
+  evidence?: PrBodyEvidence,
 ): Promise<PrBodyRenderOutcome> {
   if (!run.taskFile) return { rendered: false, reason: 'no-task' };
   const taskDir = path.dirname(run.taskFile);
@@ -177,7 +191,14 @@ export async function renderPrBody(
     if (result.exitCode !== 0) {
       throw new Error(`PR body render failed: ${renderFailureMessage(result)}`);
     }
-    return { rendered: true, command: renderer.command, body: await readFile(out, 'utf-8') };
+    const body = await readFile(out, 'utf-8');
+    return {
+      rendered: true,
+      command: renderer.command,
+      body: evidence
+        ? `${body.trimEnd()}\n\n${renderEvidencePrSummary(evidence.bundle, evidence.publication)}\n`
+        : body,
+    };
   } finally {
     await rm(outDir, { recursive: true, force: true });
   }

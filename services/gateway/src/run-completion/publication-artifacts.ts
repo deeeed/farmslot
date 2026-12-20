@@ -1,6 +1,6 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { lstat, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -20,13 +20,8 @@ import {
 
 import { shouldScanArtifactPath } from '../core/artifact-copy-policy.js';
 import { getProjectField, loadProjectVars } from '../core/config.js';
-import { assertHeavyWriteRoom } from '../core/heavy-write-room.js';
-import {
-  execLocal,
-  farmslotRoot,
-  inferArtifactPurpose,
-  sanitizeLatestValidRecipeRunPointer,
-} from '../core/index.js';
+import { sha256File } from '../core/file-hash.js';
+import { inferArtifactPurpose, sanitizeLatestValidRecipeRunPointer } from '../core/index.js';
 import { github } from '../integrations/github-client.js';
 
 import { markerBaselineVerifier } from './baseline-debug-marker.js';
@@ -44,6 +39,11 @@ import {
   isUploadableMediaPath,
   resolveSelectedEvidenceRef,
 } from './evidence-paths.js';
+import {
+  assertUploadedArtifactUrlsReachable,
+  type GithubArtifactsPublisher,
+  githubArtifactsRepoPublisher,
+} from './github-artifacts-publisher.js';
 import { assertNotHumanTainted, type HumanTaintOwner } from './human-taint.js';
 import {
   assertPublicationEvidenceSelection,
@@ -126,43 +126,6 @@ ${body}`;
 }
 
 // ─── Artifact upload ───
-
-async function fileDigestPrefix(filePath: string): Promise<string> {
-  return createHash('sha256')
-    .update(await readFile(filePath))
-    .digest('hex')
-    .slice(0, 16);
-}
-
-/** Preserve artifact hierarchy while treating every filename as literal URL data. */
-export function uploadedArtifactUrl(baseUrl: string, file: string, digest: string): string {
-  const encodedPath = file.split('/').map(encodeURIComponent).join('/');
-  return `${baseUrl}/${encodedPath}?sha=${digest}`;
-}
-
-/** Git push can succeed locally while raw.githubusercontent.com is still 404 — verify before PR embed. */
-export async function assertUploadedArtifactUrlsReachable(
-  urlMap: Map<string, string>,
-  options: { failOnError?: boolean },
-): Promise<void> {
-  const failures: string[] = [];
-  for (const [file, url] of urlMap.entries()) {
-    const probeUrl = url.split('?')[0] ?? url;
-    try {
-      const response = await fetch(probeUrl, {
-        method: 'HEAD',
-        signal: AbortSignal.timeout(15_000),
-      });
-      if (!response.ok) failures.push(`${file} (${response.status})`);
-    } catch (err) {
-      failures.push(`${file} (${(err as Error).message})`);
-    }
-  }
-  if (failures.length === 0) return;
-  const message = `artifact upload verification failed: ${failures.join(', ')}`;
-  if (options.failOnError) throw new Error(message);
-  console.warn(`[run-completion] ${message}`);
-}
 
 function evidenceRefsForPaths(paths: Iterable<string>): ArtifactRef[] {
   return [...new Set(paths)].map((artifactPath) => ({
@@ -377,54 +340,44 @@ export async function uploadArtifacts(
       : urlMap;
   }
 
-  const flow = run.flowType === 'review-pr' ? 'review' : run.flowType === 'dev' ? 'feature' : 'fix';
-  const flowDir = flow === 'fix' ? 'fixes' : `${flow}s`;
-  // Never replace media linked by a previous body before the new body is posted.
-  const publicationId = `${prNumber}-evidence/${randomUUID()}`;
-  const uploadScript = path.join(farmslotRoot(), 'scripts', 'gh-upload-asset.sh');
-
-  let uploadDir = artifactsDir;
-  let tempUploadDir: string | null = null;
+  let publisher: GithubArtifactsPublisher | undefined;
   try {
-    if (selection) {
-      tempUploadDir = path.join(
-        '/tmp',
-        `farmslot-selected-artifacts-${run.id.slice(0, 8)}-${randomUUID()}`,
-      );
-      await assertHeavyWriteRoom(tempUploadDir);
-      await mkdir(tempUploadDir, { recursive: true });
-      for (const file of files) {
-        const source = path.join(artifactsDir, file);
-        const dest = path.join(tempUploadDir, file);
-        await mkdir(path.dirname(dest), { recursive: true });
-        await writeFile(dest, await readFile(source));
-      }
-      uploadDir = tempUploadDir;
+    const paths = new Map<string, string[]>();
+    for (const file of files) {
+      const sha256 = await sha256File(path.join(artifactsDir, file));
+      paths.set(sha256, [...(paths.get(sha256) ?? []), file]);
+    }
+    publisher = githubArtifactsRepoPublisher({
+      artifactsRepo,
+      flowType: run.flowType,
+      runId: run.id,
+      prNumber,
+      files: paths,
+      ...(selection ? {} : { sourceDir: artifactsDir }),
+    });
+    for (const [sha256, [file]] of paths) {
+      if (await publisher.has(sha256)) continue;
+      const bytes = await readFile(path.join(artifactsDir, file));
+      const mediaType = 'application/octet-stream';
+      await publisher.putBlob({ sha256, mediaType, bytes: bytes.byteLength }, bytes);
     }
     console.log(
-      `[run-completion] uploading ${files.length} artifact(s) to ${artifactsRepo} (${flowDir}/${publicationId})`,
+      `[run-completion] uploading ${files.length} artifact(s) to ${artifactsRepo} (${publisher.folder})`,
     );
-    await execLocal(
-      `bash '${uploadScript}' --dir '${uploadDir}' --artifacts-repo '${artifactsRepo}' --flow '${flow}' --id '${publicationId}'`,
-    );
-    const baseUrl = `https://raw.githubusercontent.com/${artifactsRepo}/main/${flowDir}/${publicationId}`;
-    for (const f of files) {
-      const digest = await fileDigestPrefix(path.join(artifactsDir, f));
-      urlMap.set(f, uploadedArtifactUrl(baseUrl, f, digest));
-    }
+    await publisher.putPage(publisher.id, new Map());
+    const digests = new Map([...paths].flatMap(([sha, names]) => names.map((name) => [name, sha])));
+    for (const file of files) urlMap.set(file, publisher.fileUrl(file, digests.get(file)!));
     console.log(`[run-completion] uploaded ${files.length} artifact(s): ${files.join(', ')}`);
     await assertUploadedArtifactUrlsReachable(urlMap, options);
   } catch (err) {
     return failOrReturnEmpty(`artifact upload failed: ${(err as Error).message}`);
   } finally {
-    if (tempUploadDir) {
-      try {
-        await rm(tempUploadDir, { recursive: true, force: true });
-      } catch (err) {
-        console.warn(
-          `[run-completion] selected artifact staging cleanup failed: ${(err as Error).message.slice(0, 200)}`,
-        );
-      }
+    try {
+      await publisher?.close();
+    } catch (err) {
+      console.warn(
+        `[run-completion] selected artifact staging cleanup failed: ${(err as Error).message.slice(0, 200)}`,
+      );
     }
   }
   return urlMap;

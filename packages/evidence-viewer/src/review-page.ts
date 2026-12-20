@@ -3,6 +3,7 @@
 import { formatEvidenceReviewVideoTime } from '@farmslot/adapter-sdk/evidence';
 import {
   assertEvidenceReviewBundle,
+  EVIDENCE_VERDICTS,
   type EvidenceBlobRef,
   evidenceBundleBlobs,
   evidenceBundleId,
@@ -10,6 +11,8 @@ import {
   type EvidenceCriterion,
   type EvidenceReviewBundle,
   type EvidenceVerdict,
+  evidenceVerdictLabel,
+  tallyEvidenceVerdicts,
 } from '@farmslot/protocol';
 
 import { escapeHtml as e } from './escape.js';
@@ -27,15 +30,7 @@ const TONES: Record<EvidenceVerdict, string> = {
   'scope-review': 'warn',
   untestable: 'muted',
 };
-const VERDICTS: readonly EvidenceVerdict[] = [
-  'proven',
-  'failed',
-  'missing',
-  'scope-review',
-  'untestable',
-];
 
-const label = (verdict: EvidenceVerdict) => verdict.replace('-', ' ');
 const badge = (text: string, tone: string) => `<span class="badge ${tone}">${e(text)}</span>`;
 const time = (ms: number) => e(formatEvidenceReviewVideoTime(ms / 1000));
 const short = (value: string) => value.replace(/^(sha256:)?(.{12}).*$/u, '$1$2');
@@ -43,14 +38,6 @@ const size = (bytes: number) =>
   bytes < 1024 * 1024
     ? `${Math.max(1, Math.round(bytes / 1024))} KB`
     : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-
-/** "2 proven, 1 failed", in a fixed order and without the zeros. */
-function tally(entries: readonly { verdict: EvidenceVerdict }[]): string[] {
-  return VERDICTS.flatMap((verdict) => {
-    const count = entries.filter((entry) => entry.verdict === verdict).length;
-    return count ? [`${count} ${label(verdict)}`] : [];
-  });
-}
 
 function stills(refs: readonly EvidenceBlobRef[], name: string, page: EvidenceReviewPageOptions) {
   if (!refs.length) return '';
@@ -88,9 +75,9 @@ function criterionCard(criterion: EvidenceCriterion, page: EvidenceReviewPageOpt
     const media = entry.clip
       ? `clip ${time(entry.clip.startMs)} to ${time(entry.clip.endMs)}`
       : `${entry.stills.length} ${entry.stills.length === 1 ? 'still' : 'stills'}`;
-    return `<details class="case"${open ? ' open' : ''}><summary>${badge(label(entry.verdict), TONES[entry.verdict])} <span class="case-label">${e(entry.label)}</span> <span class="note">${media}</span></summary>${caseBody(entry, page)}</details>`;
+    return `<details class="case"${open ? ' open' : ''}><summary>${badge(evidenceVerdictLabel(entry.verdict), TONES[entry.verdict])} <span class="case-label">${e(entry.label)}</span> <span class="note">${media}</span></summary>${caseBody(entry, page)}</details>`;
   });
-  return `<article class="card ac ${TONES[criterion.verdict]}"><div class="ac-head"><h2>${e(criterion.id)}</h2><div><div class="ac-text">${e(criterion.text)}</div><div class="note">${criterion.registration === 'derived' ? 'derived from the ask' : 'registered'}</div></div><div class="ac-right">${badge(label(criterion.verdict).toUpperCase(), TONES[criterion.verdict])}<span class="note">${e(tally(criterion.cases).join(', ') || 'no cases')}</span></div></div>${cases.join('')}</article>`;
+  return `<article class="card ac ${TONES[criterion.verdict]}"><div class="ac-head"><h2>${e(criterion.id)}</h2><div><div class="ac-text">${e(criterion.text)}</div><div class="note">${criterion.registration === 'derived' ? 'derived from the ask' : 'registered'}</div></div><div class="ac-right">${badge(evidenceVerdictLabel(criterion.verdict).toUpperCase(), TONES[criterion.verdict])}<span class="note">${e(tallyEvidenceVerdicts(criterion.cases).join(', ') || 'no cases')}</span></div></div>${cases.join('')}</article>`;
 }
 
 function evidencePanel(bundle: EvidenceReviewBundle, page: EvidenceReviewPageOptions): string {
@@ -125,10 +112,10 @@ function previewGif(bundle: EvidenceReviewBundle): EvidenceBlobRef | undefined {
 function commentPanel(bundle: EvidenceReviewBundle, page: EvidenceReviewPageOptions): string {
   const rows = bundle.criteria.map(
     (criterion) =>
-      `<tr><td>${e(criterion.id)}</td><td>${e(criterion.text)}</td><td>${label(criterion.verdict)}</td><td>${criterion.counts.proven}/${criterion.cases.length}</td></tr>`,
+      `<tr><td>${e(criterion.id)}</td><td>${e(criterion.text)}</td><td>${evidenceVerdictLabel(criterion.verdict)}</td><td>${e(tallyEvidenceVerdicts(criterion.cases).join(', ') || 'none')}</td></tr>`,
   );
   const gif = previewGif(bundle);
-  return `<p class="note">What the pull request comment shows.</p><div class="card"><p class="label">Evidence: ${e(tally(bundle.criteria).join(', ') || 'no criteria')}</p><div class="scroll"><table><thead><tr><th>AC</th><th>Criterion</th><th>Verdict</th><th>Cases</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>${gif ? `<img class="gif" src="${e(page.blobUrl(gif))}" alt="Clip preview" loading="lazy">` : ''}<label class="cta" for="tab-evidence">Open Evidence Review</label></div>`;
+  return `<p class="note">What the pull request comment shows.</p><div class="card"><p class="label">Evidence: ${e(tallyEvidenceVerdicts(bundle.criteria).join(', ') || 'no criteria')}</p><div class="scroll"><table><thead><tr><th>AC</th><th>Criterion</th><th>Verdict</th><th>Cases</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>${gif ? `<img class="gif" src="${e(page.blobUrl(gif))}" alt="Clip preview" loading="lazy">` : ''}<label class="cta" for="tab-evidence">Open Evidence Review</label></div>`;
 }
 
 /** Refuses an invalid bundle, so a page never states a verdict its cases do not support. */
@@ -142,9 +129,9 @@ export function renderEvidenceReviewPage(
   const cases = bundle.criteria.flatMap((criterion) => criterion.cases);
   const blobs = evidenceBundleBlobs(bundle);
   const title = `Evidence review: ${repo.name}${repo.prNumber ? ` #${repo.prNumber}` : ''}`;
-  const score = VERDICTS.flatMap((verdict) => {
+  const score = EVIDENCE_VERDICTS.flatMap((verdict) => {
     const count = bundle.criteria.filter((criterion) => criterion.verdict === verdict).length;
-    return count ? [badge(`${count} ${label(verdict)}`, TONES[verdict])] : [];
+    return count ? [badge(`${count} ${evidenceVerdictLabel(verdict)}`, TONES[verdict])] : [];
   });
   const media = blobs.reduce((sum, ref) => sum + ref.bytes, 0);
   const tabs = [

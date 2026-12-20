@@ -17,6 +17,7 @@ export * from './dispatch.js';
 export * from './eval-bench.js';
 export * from './eval-isolation.js';
 export * from './evals.js';
+export * from './evidence-pr-summary.js';
 export * from './evidence-private-text.js';
 export * from './evidence-publish.js';
 export * from './evidence-review-bundle.js';

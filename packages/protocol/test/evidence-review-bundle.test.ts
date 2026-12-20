@@ -232,6 +232,7 @@ test('evidence.publish accepts each sink and names the field it refuses', () => 
     [{ sink: { kind: 'http', url: 'https://evidence.example' } }, /credential is required/u],
     [{ sink: s3 }, /credential is required/u],
     [{ sink: { ...s3, region: undefined }, credential: 'a' }, /needs a region/u],
+    [{ sink: { ...s3, region: 'evil.example/' }, credential: 'a' }, /sink\.region/u],
     [{ sink: { ...s3, bucket: 'Bad_Bucket' }, credential: 'a' }, /sink\.bucket/u],
     [{ sink: { ...s3, prefix: '../x/' }, credential: 'a' }, /sink\.prefix/u],
     [{ sink: { ...s3, secret: 'x' }, credential: 'a' }, /sink\.secret is not a s3 field/u],
