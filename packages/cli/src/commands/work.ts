@@ -208,8 +208,13 @@ async function edit(
     const planned = [fields.done, fields.total, fields.current].some(
       (value) => value !== undefined,
     );
-    if (!stdin && !planned)
-      throw usage('step needs --done, --total or --current', { '--done': '<n>' });
+    if (!stdin && !planned) {
+      const { plan } = readWorkUnit(target.root, unit).snapshot;
+      throw usage('step needs --done, --total or --current', {
+        '--done': '<n>',
+        ...(plan ? {} : { '--total': '<n>' }),
+      });
+    }
     const input = stdin ? readStdinFields(fields, { '--note': '"<text>"' }) : {};
     // The plan is completed from the snapshot read under the lock, never from an earlier one.
     const snapshot = putWorkUnit(
@@ -289,7 +294,7 @@ function registerChecks(work: Command): void {
   rootFlags(work.command('check [id-or-file]'))
     .description('Validate one snapshot: a unit id under the root, or the path of a file')
     .action(async (target: string | undefined, options: RootOptions, cmd: Command) => {
-      const context: WorkCallContext = {};
+      const context: WorkCallContext = { root: options.root };
       await runWorkCommand(cmd, context, () => {
         if (target === undefined) throw usage('a unit id or a snapshot file is required');
         // Any other text is a path, so ./<id> still names a file that looks like an id.

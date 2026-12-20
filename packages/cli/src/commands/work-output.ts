@@ -15,8 +15,9 @@ import { type FlagFix, WorkUsageError } from './work-input.js';
 
 // What `farmslot work` prints: one envelope or short lines, and always the next valid command.
 
+// A leading = is quoted too: zsh expands =name to the path of that command.
 const quote = (value: string) =>
-  /^[\w./:@=+-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
+  /^[\w./:@+-][\w./:@=+-]*$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
 
 /** What a pass needs. The reader names the target, so nothing here is filled in from the unit. */
 const VERIFY_FLAGS =
@@ -82,12 +83,7 @@ function currentSnapshot({ rootPath, id }: WorkCallContext): WorkSnapshot | unde
 }
 
 /** The command as it was given, with the flags in `fix` added or replaced. */
-function sameCommand(
-  cmd: Command,
-  fix: FlagFix,
-  context: WorkCallContext,
-  snapshot?: WorkSnapshot,
-): string {
+function sameCommand(cmd: Command, fix: FlagFix, context: WorkCallContext): string {
   const parts = [cmd.name(), ...cmd.args.map(quote)];
   const needsId = cmd.registeredArguments.length > 0 && cmd.name() !== 'read';
   if (needsId && !cmd.args.length) parts.push('<id>');
@@ -100,7 +96,8 @@ function sameCommand(
     else if (value !== undefined)
       for (const entry of Array.isArray(value) ? value : [value])
         parts.push(`${flag} ${quote(String(entry))}`);
-    else if (flag === '--if-seq') parts.push(`--if-seq ${snapshot?.seq ?? '<seq>'}`);
+    // Never filled in: the caller may not have read the current revision.
+    else if (flag === '--if-seq') parts.push('--if-seq <seq>');
   }
   return workCommand(parts.join(' '), context);
 }
@@ -141,7 +138,7 @@ function fixAction(
   const edit = EDITS.includes(verb);
   const fix = error instanceof WorkUsageError ? error.fix : undefined;
   if (fix || context.badRoot || error.kind === 'io' || (edit && error instanceof WorkUsageError))
-    return sameCommand(cmd, fix ?? {}, context, snapshot);
+    return sameCommand(cmd, fix ?? {}, context);
   // The unit cannot be found or read: the list shows the ones there are.
   if (!snapshot && context.id) return workCommand('read', context);
   // The message names the field; the help names what each flag accepts.

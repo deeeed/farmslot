@@ -60,6 +60,7 @@ const CHOICES_FIX = { '--choice': '<key=label> --choice <key=label>' };
 
 function choices(entries: readonly string[]): JsonObject {
   const result: JsonObject = {};
+  if (entries.length < 2) throw usage('--ask needs 2 to 12 --choice <key=label>', CHOICES_FIX);
   for (const entry of entries) {
     const split = entry.indexOf('=');
     const key = entry.slice(0, split);
@@ -81,7 +82,9 @@ function planChange(options: WorkFieldOptions, plan: JsonValue | undefined): Jso
   if (next.total === undefined) throw usage('a new plan needs --total <n>', { '--total': '<n>' });
   if (Number(next.done) > Number(next.total))
     throw usage(`--done ${String(next.done)} is more than the plan's total ${String(next.total)}`, {
-      '--done': '<n>',
+      // The flag that was given is the one to correct; stored progress is not.
+      ...(options.total === undefined ? {} : { '--total': '<n>' }),
+      ...(options.done === undefined ? {} : { '--done': '<n>' }),
     });
   return next;
 }
@@ -100,7 +103,10 @@ export function fieldsFromFlags(options: WorkFieldOptions, current: JsonObject =
     fields.ask = { text: options.ask, choices: choices(options.choice ?? []) };
     fields.state ??= 'blocked';
   } else if (options.choice?.length)
-    throw usage('--choice needs --ask <question>', { '--ask': '"<question>"' });
+    throw usage('--choice needs --ask <question>', {
+      '--ask': '"<question>"',
+      ...(options.choice.length < 2 ? CHOICES_FIX : {}),
+    });
   if (options.cost !== undefined) {
     if (!/^\d+(\.\d+)?$/.test(options.cost))
       throw usage('--cost must be US dollars, like 1.25', { '--cost': '<usd>' });

@@ -197,7 +197,9 @@ describe('farmslot work ergonomics', () => {
         ['--note', "It's on", '--checks', 'passing'],
         `--note 'It'\\''s on' --review <ref> --checks passing`,
       ],
-      [['--choice', 'a=A'], '--ask "<question>" --choice a=A'],
+      [['--choice', 'a=A'], '--ask "<question>" --choice <key=label> --choice <key=label>'],
+      [CHOICES, `--ask "<question>" --choice 'keep=Keep it' --choice 'drop=Drop it'`],
+      [['--ask', 'q'], '--ask q --choice <key=label> --choice <key=label>'],
       [
         ['--ask', 'Which?', '--choice', 'a'],
         `--ask 'Which?' --choice <key=label> --choice <key=label>`,
@@ -205,13 +207,32 @@ describe('farmslot work ergonomics', () => {
       [['--change', '1,2,x'], '--change <added,removed,files>'],
       [['--cost', 'free'], '--cost <usd>'],
       [['--done', '3'], '--done <n>'],
+      [['--done', '3', '--total', '2'], '--done <n> --total <n>'],
     ];
     for (const [flags, rest] of cases) {
       const { code, error } = await work(['put', id, '--if-seq', '1', ...flags]);
       assert.deepEqual([code, error.userAction], [2, `${put} ${rest}`]);
     }
+    await work(['step', id, '--if-seq', '1', '--done', '2']);
+    const bare = (await work(['init', '--title', 'No plan'])).data.snapshot.id;
+    const others: [string[], string][] = [
+      // Finished steps stay finished: the total is the mistake.
+      [['step', id, '--if-seq', '2', '--total', '1'], `step ${id} --if-seq 2 --total <n>`],
+      [['step', id, '--if-seq', '2'], `step ${id} --if-seq 2 --done <n>`],
+      [['step', bare, '--if-seq', '1'], `step ${bare} --if-seq 1 --done <n> --total <n>`],
+      // The revision is the caller's to name, and zsh would expand a bare =git.
+      [['put', id, '--note', '=git'], `put ${id} --if-seq <seq> --note '=git'`],
+      [
+        ['check', '--root', '/units'],
+        'check <id> --root /units (or name a file: farmslot work check ./work.json)',
+      ],
+    ];
+    for (const [args, action] of others) {
+      const { code, error } = await work(args);
+      assert.deepEqual([code, error.userAction], [2, `farmslot work ${action}`]);
+    }
     const badDigest = ['--proof', 'sha256:short', '--proof-format', FORMAT];
-    const invalid = await work(['put', id, '--if-seq', '1', ...badDigest]);
+    const invalid = await work(['put', id, '--if-seq', '2', ...badDigest]);
     assert.deepEqual([invalid.code, invalid.error.userAction], [2, 'farmslot work put --help']);
     const unknown = await work(['put', '0'.repeat(32), '--if-seq', '1', '--note', 'x']);
     assert.deepEqual([unknown.code, unknown.error.userAction], [2, 'farmslot work read']);

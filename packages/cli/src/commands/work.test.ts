@@ -92,7 +92,7 @@ describe('farmslot work', () => {
     const created = await work(['init', '--title', 'Teach']);
     const { id } = created.data.snapshot;
     const cases: [string[], RegExp][] = [
-      [['step', id, '--done', '1'], new RegExp(`work step ${id} --if-seq 1 --done 1$`)],
+      [['step', id, '--done', '1'], new RegExp(`work step ${id} --if-seq <seq> --done 1$`)],
       [['put', '--if-seq', '1', '--note', 'x'], /work put <id>/],
       [
         ['put', id, '--if-seq', '1', '--state', 'paused'],
