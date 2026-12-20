@@ -4,18 +4,21 @@ import test, { mock } from 'node:test';
 import type { NativeSessionEvent } from '@farmslot/protocol';
 import {
   type NativeHistoryWindowSummary,
+  nativeRailMarks,
   nativeSessionBookmarks,
+  NativeSessionOutlineModel,
   nativeTimelineRows,
 } from '@farmslot/protocol/client-cache';
 
 import { projectNativeTimeline } from '../../lib/native-streaming-ui';
 
 import {
+  bookmarkDetail,
   createLanding,
   eventPosition,
   eventTime,
   matchOffsets,
-  neighbourBookmark,
+  neighbourStop,
   previewCardTop,
   type Scrub,
   SCRUB_INSET,
@@ -151,10 +154,62 @@ test('history that is not loaded says so, and only a gap names the message it fa
   assert.equal(touch(92, window).sequence, 284);
 });
 
-test('stepping goes to the bookmark on either side of a place', () => {
-  assert.equal(neighbourBookmark(bookmarks, 200, 1)?.sequence, 300);
-  assert.equal(neighbourBookmark(bookmarks, 300, -1)?.sequence, 101);
-  assert.equal(neighbourBookmark(bookmarks, 300, 1), undefined);
+test('stepping goes to the mark on either side of a place', () => {
+  assert.equal(neighbourStop(bookmarks, 200, 1)?.sequence, 300);
+  assert.equal(neighbourStop(bookmarks, 300, -1)?.sequence, 101);
+  assert.equal(neighbourStop(bookmarks, 300, 1), undefined);
+});
+
+test('the track of a long session has few marks on every tab, and previews a chapter as one', () => {
+  const events = 20_000;
+  const long = projectNativeTimeline(
+    Array.from({ length: events }, (_, index) => {
+      const sequence = index + 1;
+      if (index % 29)
+        return event(sequence, { type: 'text.delta', commandId: `a${index}`, text: 'Working' });
+      const asked = index % 290 === 0;
+      return event(sequence, {
+        type: 'command.submitted',
+        commandId: `p${index}`,
+        text: asked ? `Change the parser, part ${index}` : `[from: lead] ping ${index}`,
+      });
+    }),
+  );
+  const model = new NativeSessionOutlineModel({
+    request: () => Promise.reject(new Error('offline')),
+    changed: () => undefined,
+    whenIdle: () => () => undefined,
+  });
+  model.select({ sessionId: 'session' });
+  model.update(long, false);
+  assert.equal(model.bookmarks.length, 690);
+  assert.ok(model.curatedBookmarks.length <= 12);
+  assert.ok(model.curatedBookmarks.every(({ label }) => label.startsWith('Change the parser')));
+
+  const track = { scopeStart: 0, totalEvents: events, height: 560 };
+  const window = { ...loaded, scopeStart: 0, earliestLoadedSequence: 1, totalEvents: events };
+  for (const tab of ['bookmarks', 'all', 'words', 'chapters'] as const) {
+    const tops = nativeRailMarks(model.railStops(tab, []), track).map(({ top }) => top);
+    assert.ok(tops.length >= 8 && tops.length <= 12, `${tab}: ${tops.length} marks`);
+    assert.ok(
+      tops.every((top, index) => !index || top - tops[index - 1]! >= 20),
+      tab,
+    );
+  }
+  const chapter = model.chapters[3]!;
+  const stops = model.railStops('chapters', []);
+  const y = SCRUB_INSET + (chapter.startSequence / events) * track.height + 4;
+  const { sequence } = scrubTo({ id: '1', y }, track, stops, window);
+  const preview = scrubPreview(sequence, window, stops, createLanding(long));
+  assert.deepEqual([sequence, preview.kind], [chapter.startSequence, 'Chapter']);
+  assert.equal(preview.label, chapter.title);
+});
+
+test('a row says what it is and when, and tells a message of another agent apart', () => {
+  const [asked] = bookmarks;
+  assert.match(bookmarkDetail(asked!), /^Prompt · .*\d/);
+  assert.equal(bookmarkDetail({ ...asked!, at: '' }), 'Prompt');
+  assert.match(bookmarkDetail({ ...asked!, signal: 'routine' }), /^Automated message · /);
 });
 
 test('positions count from the start of the session, also before anything happened', () => {

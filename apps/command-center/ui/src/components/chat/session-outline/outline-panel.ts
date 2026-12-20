@@ -56,48 +56,80 @@ function currentIndex(starts: readonly number[], current: number | undefined): n
   return current === undefined ? -1 : starts.filter((start) => start <= current).length - 1;
 }
 
-function renderBookmarks(view: OutlinePanelView) {
+/** Switches between the landmarks and the full list; a short session has nothing more to show. */
+function renderScope({ model, tab, openTab }: OutlinePanelView) {
+  const { length: few } = model.curatedBookmarks;
+  const { length: total } = model.bookmarks;
+  if (few === total && tab !== 'all') return nothing;
+  const scopes = [
+    ['bookmarks', `Highlights (${few})`],
+    ['all', `All (${total})`],
+  ] as const;
+  return html`<div class="scope" role="group" aria-label="Bookmarks shown">
+    ${scopes.map(
+      ([id, label]) =>
+        html`<button
+          aria-pressed=${tab === id ? 'true' : 'false'}
+          data-testid=${`outline-scope-${id}`}
+          @click=${() => openTab(id)}
+        >
+          ${label}
+        </button>`,
+    )}
+  </div>`;
+}
+
+function renderKindChips(view: OutlinePanelView) {
   const counts = view.model.bookmarkCounts();
-  const bookmarks = view.model.visibleBookmarks(view.hiddenKinds);
+  return html`<div class="chips" role="group" aria-label="Bookmark kinds">
+    ${NATIVE_BOOKMARK_KINDS.filter((kind) => counts.get(kind)).map(
+      (kind) =>
+        html`<button
+          class="chip ${kind}"
+          aria-pressed=${view.hiddenKinds.includes(kind) ? 'false' : 'true'}
+          @click=${() => view.toggleKind(kind)}
+        >
+          ${NATIVE_BOOKMARK_LABELS[kind]} ${counts.get(kind)}
+        </button>`,
+    )}
+  </div>`;
+}
+
+function renderBookmarks(view: OutlinePanelView) {
+  const { model } = view;
+  const all = view.tab === 'all';
+  const bookmarks = all ? model.visibleBookmarks(view.hiddenKinds) : model.curatedBookmarks;
   const shown = view.showAll ? bookmarks : bookmarks.slice(-LIST_ROWS);
   const here = currentIndex(
     shown.map(({ sequence }) => sequence),
     view.current,
   );
-  return html`<div class="chips" role="group" aria-label="Bookmark kinds">
-      ${NATIVE_BOOKMARK_KINDS.filter((kind) => counts.get(kind)).map(
-        (kind) =>
-          html`<button
-            class="chip ${kind}"
-            aria-pressed=${view.hiddenKinds.includes(kind) ? 'false' : 'true'}
-            @click=${() => view.toggleKind(kind)}
-          >
-            ${NATIVE_BOOKMARK_LABELS[kind]} ${counts.get(kind)}
-          </button>`,
-      )}
-    </div>
-    ${shown.length < bookmarks.length
-      ? html`<button class="more" @click=${view.expand}>
-          Show ${bookmarks.length - shown.length} earlier
-        </button>`
-      : nothing}
-    ${shown.length
-      ? html`<ol>
-          ${shown.map(
-            (bookmark, index) =>
-              html`<li>
-                <button
-                  class="entry ${bookmark.kind}"
-                  aria-current=${index === here ? 'location' : nothing}
-                  @click=${() => view.jump(bookmark.sequence)}
-                >
-                  ${bookmark.label}
-                </button>
-              </li>`,
-          )}
-        </ol>`
-      : html`<p>No bookmarks in the loaded history.</p>`}`;
+  return html`${renderScope(view)}${all ? renderKindChips(view) : nothing}
+  ${shown.length < bookmarks.length
+    ? html`<button class="more" @click=${view.expand}>
+        Show ${bookmarks.length - shown.length} earlier
+      </button>`
+    : nothing}
+  ${shown.length
+    ? html`<ol>
+        ${shown.map(
+          (bookmark, index) =>
+            html`<li>
+              <button
+                class="entry ${bookmark.kind}"
+                aria-current=${index === here ? 'location' : nothing}
+                @click=${() => view.jump(bookmark.sequence)}
+              >
+                ${bookmark.label}
+              </button>
+            </li>`,
+        )}
+      </ol>`
+    : html`<p>No bookmarks in the loaded history.</p>`}`;
 }
+
+/** The full list is a view of the bookmarks, not a tab of its own. */
+const tabButton = (tab: SessionOutlineTab) => (tab === 'all' ? 'bookmarks' : tab);
 
 function renderWords(view: OutlinePanelView) {
   const { term } = view;
@@ -210,7 +242,7 @@ export function renderOutlinePanel(view: OutlinePanelView) {
       ${TABS.map(
         ([tab, label]) =>
           html`<button
-            aria-pressed=${view.tab === tab ? 'true' : 'false'}
+            aria-pressed=${tabButton(view.tab) === tab ? 'true' : 'false'}
             data-testid=${`outline-tab-${tab}`}
             @click=${() => view.openTab(tab)}
           >
@@ -222,7 +254,7 @@ export function renderOutlinePanel(view: OutlinePanelView) {
       </button>
     </div>
     <div class="body">
-      ${view.tab === 'bookmarks'
+      ${tabButton(view.tab) === 'bookmarks'
         ? renderBookmarks(view)
         : view.tab === 'words'
           ? renderWords(view)

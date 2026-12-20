@@ -11,7 +11,7 @@ import {
 import { ChapterModelChoice } from '@farmslot/review-dispatch';
 
 import { ReviewDispatchPicker } from '../../review-dispatch/ReviewDispatchPicker';
-import { BOOKMARK_NAMES } from '../native-outline-scrubber';
+import { bookmarkDetail } from '../native-outline-scrubber';
 import { outlineStyles as styles, WORD_SIZES } from '../styles/native-outline.styles';
 import type { NativeSessionOutline } from '../use-native-session-outline';
 
@@ -54,7 +54,15 @@ interface EntryRow {
   detail?: string;
 }
 
-function EntryList({ rows, onJump }: { rows: EntryRow[]; onJump: (sequence: number) => void }) {
+function EntryList({
+  rows,
+  labelLines = 2,
+  onJump,
+}: {
+  rows: EntryRow[];
+  labelLines?: number;
+  onJump: (sequence: number) => void;
+}) {
   const [all, setAll] = useState(false);
   const shown = all ? rows : rows.slice(-LIST_ROWS);
   return (
@@ -75,7 +83,7 @@ function EntryList({ rows, onJump }: { rows: EntryRow[]; onJump: (sequence: numb
           style={styles.entry}
           onPress={() => onJump(row.sequence)}
         >
-          <Text numberOfLines={2} style={styles.text}>
+          <Text numberOfLines={labelLines} style={styles.text}>
             {row.label}
           </Text>
           {row.detail ? <Text style={styles.muted}>{row.detail}</Text> : null}
@@ -85,48 +93,88 @@ function EntryList({ rows, onJump }: { rows: EntryRow[]; onJump: (sequence: numb
   );
 }
 
+/** Switches between the landmarks and the full list; a short session has nothing more to show. */
+function BookmarkScope({ outline }: { outline: NativeSessionOutline }) {
+  const { model, tab, setTab } = outline;
+  const { length: few } = model.curatedBookmarks;
+  const { length: total } = model.bookmarks;
+  if (few === total && tab !== 'all') return null;
+  const scopes = [
+    ['bookmarks', `Highlights (${few})`],
+    ['all', `All (${total})`],
+  ] as const;
+  return (
+    <View style={styles.scopes}>
+      {scopes.map(([id, label]) => (
+        <Pressable
+          key={id}
+          testID={`companion-outline-scope-${id}`}
+          accessibilityRole="button"
+          accessibilityState={{ selected: tab === id }}
+          hitSlop={6}
+          style={[styles.scope, tab === id && styles.chipOn]}
+          onPress={() => setTab(id)}
+        >
+          <Text style={[styles.chipText, tab !== id && styles.tabTextOff]}>{label}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
 function BookmarksTab({ outline, onJump }: OutlineTabProps) {
-  const { model, hiddenKinds, setHiddenKinds } = outline;
-  const counts = model.bookmarkCounts();
-  const bookmarks = model.visibleBookmarks(hiddenKinds);
+  const { model, tab, hiddenKinds } = outline;
+  const all = tab === 'all';
+  const bookmarks = all ? model.visibleBookmarks(hiddenKinds) : model.curatedBookmarks;
   return (
     <>
-      <View style={styles.chips}>
-        {NATIVE_BOOKMARK_KINDS.filter((kind) => counts.get(kind)).map((kind) => {
-          const hidden = hiddenKinds.includes(kind);
-          return (
-            <Pressable
-              key={kind}
-              testID={`companion-outline-kind-${kind}`}
-              accessibilityRole="button"
-              accessibilityState={{ selected: !hidden }}
-              style={[styles.chip, !hidden && styles.chipOn]}
-              onPress={() =>
-                setHiddenKinds(
-                  hidden ? hiddenKinds.filter((item) => item !== kind) : [...hiddenKinds, kind],
-                )
-              }
-            >
-              <Text style={[styles.chipText, hidden && styles.chipTextOff]}>
-                {`${NATIVE_BOOKMARK_LABELS[kind]} ${counts.get(kind)}`}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      <BookmarkScope outline={outline} />
+      {all ? <KindChips outline={outline} /> : null}
       {bookmarks.length ? (
         <EntryList
-          rows={bookmarks.map(({ sequence, label, kind }) => ({
-            sequence,
-            label,
-            detail: BOOKMARK_NAMES[kind],
+          key={tab}
+          rows={bookmarks.map((bookmark) => ({
+            sequence: bookmark.sequence,
+            label: bookmark.label,
+            detail: bookmarkDetail(bookmark),
           }))}
+          labelLines={1}
           onJump={onJump}
         />
       ) : (
         <Text style={styles.muted}>No bookmarks in the loaded history.</Text>
       )}
     </>
+  );
+}
+
+function KindChips({ outline }: { outline: NativeSessionOutline }) {
+  const { model, hiddenKinds, setHiddenKinds } = outline;
+  const counts = model.bookmarkCounts();
+  return (
+    <View style={styles.chips}>
+      {NATIVE_BOOKMARK_KINDS.filter((kind) => counts.get(kind)).map((kind) => {
+        const hidden = hiddenKinds.includes(kind);
+        return (
+          <Pressable
+            key={kind}
+            testID={`companion-outline-kind-${kind}`}
+            accessibilityRole="button"
+            accessibilityState={{ selected: !hidden }}
+            style={[styles.chip, !hidden && styles.chipOn]}
+            onPress={() =>
+              setHiddenKinds(
+                hidden ? hiddenKinds.filter((item) => item !== kind) : [...hiddenKinds, kind],
+              )
+            }
+          >
+            <Text style={[styles.chipText, hidden && styles.chipTextOff]}>
+              {`${NATIVE_BOOKMARK_LABELS[kind]} ${counts.get(kind)}`}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
   );
 }
 
@@ -283,7 +331,12 @@ function ChaptersTab(props: OutlineTabProps) {
   );
 }
 
-const TAB_VIEWS = { bookmarks: BookmarksTab, words: WordsTab, chapters: ChaptersTab };
+const TAB_VIEWS = {
+  bookmarks: BookmarksTab,
+  all: BookmarksTab,
+  words: WordsTab,
+  chapters: ChaptersTab,
+};
 
 export function NativeSessionOutlineTab({
   tab,

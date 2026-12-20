@@ -1,17 +1,18 @@
 import { html, nothing } from 'lit';
 
 import {
-  type NativeBookmark,
   type NativeChapter,
   type NativeHistoryWindowSummary,
   nativeRailMarks,
   nativeRailOffset,
+  type NativeRailStop,
 } from '@farmslot/protocol/client-cache';
 
 export interface OutlineRailView {
   window: NativeHistoryWindowSummary;
   height: number;
-  bookmarks: readonly NativeBookmark[];
+  /** What the rail marks and a pointer snaps to. */
+  stops: readonly NativeRailStop[];
   chapters: readonly NativeChapter[];
   showChapters: boolean;
   /** Turns that use the selected word. */
@@ -50,12 +51,12 @@ export function renderRail(view: OutlineRailView) {
           at(view, chapter.endSequence),
         ),
       )
-    : nativeRailMarks(view.bookmarks, { scopeStart, totalEvents, height: view.height }).map(
+    : nativeRailMarks(view.stops, { scopeStart, totalEvents, height: view.height }).map(
         (mark) =>
           html`<i
-            class="mark ${mark.bookmarks.some(({ kind }) => kind === 'error')
+            class="mark ${mark.stops.some(({ kind }) => kind === 'error')
               ? 'error'
-              : mark.bookmarks[0]!.kind}"
+              : mark.stops[0]!.kind}"
             style=${`top:${mark.top}px`}
           ></i>`,
       )}

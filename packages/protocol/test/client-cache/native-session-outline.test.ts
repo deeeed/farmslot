@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  NATIVE_BOOKMARK_KINDS,
+  nativeCuratedBookmarks,
   nativeEntryTurns,
   type NativeOutlineHost,
   nativeRailMarks,
@@ -15,6 +17,7 @@ import {
   nativeTermKey,
   nativeTimeline,
   nativeTimelineRows,
+  SESSION_OUTLINE_FIELDS,
 } from '../../src/client-cache/index.js';
 import { buildNativeDisplayRowsForMode } from '../../src/native-session-models/display-mode.js';
 import { resolveNativeJumpTarget } from '../../src/native-session-models/jump-target.js';
@@ -67,7 +70,7 @@ const session = journal(
   done,
 );
 
-test('bookmarks mark prompts, first links, failures and tool bursts in journal order', () => {
+test('bookmarks mark prompts, first links and failures in journal order', () => {
   assert.deepEqual(
     nativeSessionBookmarks(nativeTimeline(session)).map(({ sequence, kind, label, turn }) => [
       sequence,
@@ -80,7 +83,6 @@ test('bookmarks mark prompts, first links, failures and tool bursts in journal o
       [2, 'link', 'acme/app #12', 1],
       [3, 'error', 'Run yarn test', 1],
       [5, 'prompt', 'Now the docs', 5],
-      [6, 'burst', '8 tool calls', 5],
     ],
   );
 });
@@ -95,7 +97,7 @@ test('the rail merges marks a pointer could not tell apart and names where a dra
   });
   const bookmarks = [at(100), at(110), at(500)];
   assert.deepEqual(
-    nativeRailMarks(bookmarks, rail).map(({ top, bookmarks: held }) => [top, held.length]),
+    nativeRailMarks(bookmarks, rail).map(({ top, stops }) => [top, stops.length]),
     [
       [10, 2],
       [50, 1],
@@ -215,6 +217,182 @@ test('chapters start at a message, a proposed plan or a return after ten minutes
       ['Parser repair', 'model'],
       ['Docs', 'rules'],
     ],
+  );
+});
+
+/**
+ * A long agent session: 20,208 events, with 446 messages of which 22 are the operator's, 66 links,
+ * 39 failed tools and 138 turns of many tool calls, all spread over it.
+ */
+const LONG_EVENTS = 20_208;
+const longSession = journal(
+  ...Array.from({ length: LONG_EVENTS }, (_, index): Body => {
+    const at = (count: number, offset: number) =>
+      Math.floor(((index - offset + 1) * count) / LONG_EVENTS) >
+        Math.floor(((index - offset) * count) / LONG_EVENTS) && index >= offset;
+    if (at(22, 7)) return prompt(`Please rework part ${index} of the navigator`);
+    if (at(424, 0))
+      return prompt(
+        index % 2 ? `[from: lead] status of ${index}?` : `[watch:run] run ${index} reached done`,
+      );
+    if (at(66, 3)) return answer(`Opened https://github.com/acme/app/pull/${index}`, `a${index}`);
+    if (at(39, 11)) return tool(`yarn test ${index}`, 'failed');
+    return tool(`cat src/file-${index}.ts`);
+  }),
+);
+const longEntries = nativeTimeline(longSession);
+
+test('a long session opens on about ten landmarks spread over it, the operator first', () => {
+  const bookmarks = nativeSessionBookmarks(longEntries);
+  assert.ok(bookmarks.length > 500, `${bookmarks.length} bookmarks`);
+  assert.deepEqual(
+    [...new Set(bookmarks.map(({ kind }) => kind))].sort(),
+    ['error', 'link', 'prompt'],
+    'runs of tool calls are no bookmarks',
+  );
+  assert.equal((NATIVE_BOOKMARK_KINDS as readonly string[]).includes('burst'), false);
+
+  const landmarks = nativeCuratedBookmarks(bookmarks);
+  assert.ok(landmarks.length >= 8 && landmarks.length <= 12, `${landmarks.length} landmarks`);
+  for (const { label, signal } of landmarks) {
+    assert.match(label, /^Please rework/);
+    assert.equal(signal, 'operator');
+  }
+  const asked = bookmarks.filter(({ signal }) => signal === 'operator');
+  assert.equal(landmarks[0], asked[0]);
+  assert.equal(landmarks.at(-1), asked.at(-1));
+  const places = landmarks.map(({ sequence }) => sequence);
+  assert.deepEqual(
+    places,
+    places.toSorted((a, b) => a - b),
+  );
+  const widest = Math.max(...places.slice(1).map((place, index) => place - places[index]!));
+  assert.ok(widest < LONG_EVENTS / 5, `${widest} events without a landmark`);
+
+  const rail = { scopeStart: 0, totalEvents: LONG_EVENTS, height: 600 };
+  for (const stops of [landmarks, bookmarks]) {
+    const tops = nativeRailMarks(stops, rail).map(({ top }) => top);
+    assert.ok(tops.length <= 600 / 20 + 1, `${tops.length} marks`);
+    assert.ok(tops.every((top, index) => index === 0 || top - tops[index - 1]! >= 20));
+  }
+});
+
+test('each part of a session shows its best signal, and a ping only where there is nothing else', () => {
+  const ping = (index: number) => prompt(`[from: worker] ping ${index}`);
+  const link = answer('See https://github.com/acme/app/pull/7', 'link');
+  const proposal: Body = { type: 'plan.updated', plan: { kind: 'proposal', text: 'Split it' } };
+  const bodies = Array.from({ length: 100 }, (_, index) => ping(index));
+  bodies[4] = prompt('Build the importer');
+  bodies[22] = tool('yarn build', 'failed');
+  bodies[25] = link;
+  bodies[33] = tool('yarn lint', 'failed');
+  bodies[42] = prompt('go on');
+  bodies[45] = proposal;
+  bodies[55] = {
+    ...proposal,
+    commandId: 'second',
+    plan: { kind: 'proposal', text: 'Merge it' },
+  };
+  bodies[57] = answer('See https://github.com/acme/app/pull/8', 'other');
+  bodies[95] = prompt('Now release the importer');
+  const landmarks = nativeCuratedBookmarks(
+    nativeSessionBookmarks(nativeTimeline(journal(...bodies))),
+  );
+  assert.deepEqual(
+    landmarks.map(({ signal }) => signal),
+    [
+      'operator',
+      'routine',
+      'link',
+      'error',
+      'reply',
+      'proposal',
+      'routine',
+      'routine',
+      'routine',
+      'operator',
+    ],
+  );
+});
+
+test('few bookmarks all show, and work bunched at both ends still fills the landmarks', () => {
+  const few = nativeSessionBookmarks(
+    nativeTimeline(
+      journal(
+        ...Array(10)
+          .fill(0)
+          .map((_, i) => prompt(`[from: a] ${i}`)),
+      ),
+    ),
+  );
+  assert.equal(nativeCuratedBookmarks(few).length, 10);
+  const bunched = nativeSessionBookmarks(
+    nativeTimeline(
+      Array.from({ length: 40 }, (_, index) => ({
+        ...journal(prompt(index % 4 ? `[watch:pr] PR ${index}` : `Change number ${index}`))[0]!,
+        sequence: index < 20 ? index + 1 : 20_000 + index,
+      })),
+    ),
+  );
+  const landmarks = nativeCuratedBookmarks(bunched);
+  assert.equal(landmarks.length, 10);
+  assert.ok(landmarks.every(({ signal }) => signal === 'operator'));
+});
+
+test('a long session reads as about ten chapters of even length, named after the operator', () => {
+  const steps = nativeSessionSegments(longEntries);
+  assert.ok(steps.length > 400, 'the chapter model still reads every step');
+  const chapters = nativeSessionChapters(longEntries, undefined);
+  assert.ok(chapters.length >= 8 && chapters.length <= 12, `${chapters.length} chapters`);
+  assert.equal(chapters[0]!.startSequence, steps[0]!.startSequence);
+  assert.equal(chapters.at(-1)!.endSequence, steps.at(-1)!.endSequence);
+  const turnsOf = (list: typeof steps) => list.reduce((total, { turns }) => total + turns, 0);
+  assert.equal(turnsOf(chapters), turnsOf(steps));
+  for (const [index, { startSequence, endSequence, title }] of chapters.entries()) {
+    assert.match(title, /^Please rework/);
+    const span = endSequence - startSequence;
+    assert.ok(span > LONG_EVENTS / 20 && span < LONG_EVENTS / 5, `${span} events`);
+    if (index) assert.ok(startSequence > chapters[index - 1]!.endSequence);
+  }
+
+  const written = { startSequence: 1, endSequence: 9_000, title: 'Importer', turns: 200 };
+  const mixed = nativeSessionChapters(longEntries, { chapters: [written], coveredThrough: 9_000 });
+  assert.deepEqual(mixed[0], { ...written, source: 'model' });
+  assert.ok(mixed.length >= 9 && mixed.length <= 13, `${mixed.length} chapters`);
+  assert.ok(mixed[1]!.startSequence > 9_000);
+});
+
+test('one very long step does not swallow the chapters around it', () => {
+  const at = (sequence: number) => ({ ...journal(prompt(`Request ${sequence}`))[0]!, sequence });
+  const chapters = nativeSessionChapters(
+    nativeTimeline([
+      ...Array.from({ length: 8 }, (_, index) => at(index + 1)),
+      { ...journal(answer('Working', 'Request 8'))[0]!, sequence: 9_000 },
+      ...Array.from({ length: 8 }, (_, index) => at(9_001 + index)),
+    ]),
+    undefined,
+  );
+  assert.equal(chapters.length, 10);
+});
+
+test('the rail marks chapter starts, or the landmarks of what the list shows', () => {
+  const { model } = outlineModel(async () => titles);
+  model.select({ sessionId: 'session' });
+  model.update(longEntries, false);
+  assert.deepEqual(model.railStops('closed', []), model.curatedBookmarks);
+  assert.deepEqual(model.railStops('bookmarks', ['prompt']), model.curatedBookmarks);
+  assert.deepEqual(
+    model.railStops('chapters', []).map(({ sequence }) => sequence),
+    model.chapters.map(({ startSequence }) => startSequence),
+  );
+  const errors = model.railStops('all', ['prompt', 'link']);
+  assert.ok(errors.length <= 12 && errors.every(({ kind }) => kind === 'error'));
+  // An old link can still hide the kind that is gone.
+  const { hiddenKinds } = SESSION_OUTLINE_FIELDS;
+  const old = hiddenKinds.read(new URLSearchParams('outlineKinds=burst,error'));
+  assert.equal(
+    model.visibleBookmarks(old).length,
+    model.bookmarks.filter(({ kind }) => kind !== 'error').length,
   );
 });
 

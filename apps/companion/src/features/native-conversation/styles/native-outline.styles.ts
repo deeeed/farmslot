@@ -98,7 +98,7 @@ export const outlineStyles = StyleSheet.create({
     marginTop: -1,
     backgroundColor: colors.textSecondary,
   },
-  markPrompt: { left: TRACK_CENTER - 9, width: 18, backgroundColor: colors.textPrimary },
+  markWide: { left: TRACK_CENTER - 9, width: 18, backgroundColor: colors.textPrimary },
   match: {
     position: 'absolute',
     left: TRACK_CENTER + 12,
@@ -151,6 +151,19 @@ export const outlineStyles = StyleSheet.create({
   chipOn: { backgroundColor: colors.bgCardHover },
   chipText: { color: colors.textPrimary, fontSize: fonts.sizeSm, fontWeight: '600' },
   chipTextOff: { color: colors.textSecondary, textDecorationLine: 'line-through' },
+  scopes: {
+    flexDirection: 'row',
+    alignSelf: 'flex-start',
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+  },
+  scope: {
+    minHeight: 32,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.lg,
+    borderRadius: radii.pill,
+  },
   off: { opacity: 0.45 },
   entry: {
     minHeight: 48,

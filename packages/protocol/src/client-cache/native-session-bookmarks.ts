@@ -11,7 +11,7 @@ import {
 } from './native-history.js';
 import { textLinkParts } from './text-links.js';
 
-export const NATIVE_BOOKMARK_KINDS = ['prompt', 'plan', 'link', 'error', 'burst'] as const;
+export const NATIVE_BOOKMARK_KINDS = ['prompt', 'plan', 'link', 'error'] as const;
 export type NativeBookmarkKind = (typeof NATIVE_BOOKMARK_KINDS)[number];
 
 export const NATIVE_BOOKMARK_LABELS: Readonly<Record<NativeBookmarkKind, string>> = {
@@ -19,22 +19,43 @@ export const NATIVE_BOOKMARK_LABELS: Readonly<Record<NativeBookmarkKind, string>
   plan: 'Plans',
   link: 'Links',
   error: 'Errors',
-  burst: 'Tool bursts',
 };
+
+/**
+ * How much a bookmark says about the session, best first: what the operator asked, a short reply
+ * such as "go on", a proposed plan, a pull request or drop, a failure, and last the routine ones:
+ * messages from other agents and watches, and checklist progress.
+ */
+const NATIVE_BOOKMARK_SIGNALS = [
+  'operator',
+  'reply',
+  'proposal',
+  'link',
+  'error',
+  'routine',
+] as const;
+export type NativeBookmarkSignal = (typeof NATIVE_BOOKMARK_SIGNALS)[number];
 
 /** A place in a session worth jumping to, found by rules alone. */
 export interface NativeBookmark {
   /** Journal sequence of the row to show. */
   sequence: number;
   kind: NativeBookmarkKind;
+  signal: NativeBookmarkSignal;
   label: string;
+  /** When it happened, as the journal has it. */
+  at: string;
   /** Sequence of the message that started the turn, or 0 before the first loaded one. */
   turn: number;
 }
 
 const LABEL_CHARS = 60;
-/** Tool calls in one turn that make it a burst. */
-const BURST_TOOLS = 8;
+/** A prompt shorter than this is a reply, not a new request. */
+const REPLY_CHARS = 12;
+/** Bookmarks shown before the reader asks for all of them. */
+const LANDMARKS = 10;
+/** The sender tag on messages from other sessions, and the one on watch wake-ups. */
+const AUTOMATED_PROMPT = /^\s*\[(?:from|watch):/i;
 const FAILED_STATUSES = new Set(['failed', 'failure', 'error', 'errored']);
 const PR_PATH = /^\/([^/]+\/[^/]+)\/pull\/(\d+)(?:\/|$)/;
 
@@ -46,6 +67,12 @@ export function nativeOneLine(text: string, max = LABEL_CHARS): string {
     .replace(/\s+/g, ' ')
     .trim();
   return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
+}
+
+/** Whether the operator asked something, replied, or another agent or a watch sent the message. */
+export function nativePromptSignal(text: string): 'operator' | 'reply' | 'routine' {
+  if (AUTOMATED_PROMPT.test(text)) return 'routine';
+  return text.trim().length < REPLY_CHARS ? 'reply' : 'operator';
 }
 
 /** Whether the entry records a failure: a failed tool, a runner error or a failed turn. */
@@ -96,40 +123,87 @@ export function nativeSessionBookmarks(entries: readonly NativeTimelineEntry[]):
   const turns = nativeEntryTurns(entries);
   const bookmarks: NativeBookmark[] = [];
   const seenLinks = new Set<string>();
-  const turnTools = new Map<number, NativeTimelineEntry[]>();
   let lastPlan = '';
   entries.forEach((entry, index) => {
     const turn = turns[index]!;
-    const add = (kind: NativeBookmarkKind, label: string) =>
-      bookmarks.push({ sequence: entry.key, kind, label: nativeOneLine(label), turn });
-    if (entry.kind === 'user') add('prompt', entry.text || 'Attachment');
+    const add = (kind: NativeBookmarkKind, signal: NativeBookmarkSignal, label: string) =>
+      bookmarks.push({
+        sequence: entry.key,
+        kind,
+        signal,
+        label: nativeOneLine(label),
+        at: entry.event.at,
+        turn,
+      });
+    if (entry.kind === 'user')
+      add('prompt', nativePromptSignal(entry.text), entry.text || 'Attachment');
     else if (entry.kind === 'plan' && entry.event.plan) {
       const plan = JSON.stringify(entry.event.plan);
-      if (plan !== lastPlan) add('plan', nativePlanText(entry.event.plan) || 'Plan');
+      if (plan !== lastPlan)
+        add(
+          'plan',
+          entry.event.plan.kind === 'proposal' ? 'proposal' : 'routine',
+          nativePlanText(entry.event.plan) || 'Plan',
+        );
       lastPlan = plan;
     } else if (entry.kind === 'assistant') {
       for (const link of sessionLinks(entry)) {
         if (seenLinks.has(link.href)) continue;
         seenLinks.add(link.href);
-        add('link', link.label);
+        add('link', 'link', link.label);
       }
-    } else if (entry.kind === 'tool') {
-      const tools = turnTools.get(turn);
-      if (tools) tools.push(entry);
-      else turnTools.set(turn, [entry]);
     }
-    if (isNativeErrorEntry(entry)) add('error', entry.text || 'Error');
+    if (isNativeErrorEntry(entry)) add('error', 'error', entry.text || 'Error');
   });
-  for (const [turn, tools] of turnTools) {
-    if (tools.length < BURST_TOOLS) continue;
-    bookmarks.push({
-      sequence: tools[0]!.key,
-      kind: 'burst',
-      label: `${tools.length} tool calls`,
-      turn,
-    });
-  }
   return bookmarks.sort((a, b) => a.sequence - b.sequence);
+}
+
+const signalRank = ({ signal }: NativeBookmark) => NATIVE_BOOKMARK_SIGNALS.indexOf(signal);
+
+/** The bookmark with the best signal; among equals the one `score` rates highest. */
+function strongest(
+  bookmarks: readonly NativeBookmark[],
+  score: (bookmark: NativeBookmark) => number,
+): NativeBookmark {
+  return bookmarks.reduce((best, bookmark) => {
+    const better = signalRank(best) - signalRank(bookmark);
+    return better > 0 || (better === 0 && score(bookmark) > score(best)) ? bookmark : best;
+  });
+}
+
+/**
+ * About ten landmarks spread over the bookmarked part of the session, in journal order: the first
+ * and last with the best signal there is, and the best one of every tenth of the span between.
+ * Where tenths are empty, the best bookmarks farthest from the others fill up.
+ */
+export function nativeCuratedBookmarks(
+  bookmarks: readonly NativeBookmark[],
+): readonly NativeBookmark[] {
+  if (bookmarks.length <= LANDMARKS) return bookmarks;
+  const start = bookmarks[0]!.sequence;
+  const width = (bookmarks.at(-1)!.sequence - start + 1) / LANDMARKS;
+  const slices = Array.from({ length: LANDMARKS }, (): NativeBookmark[] => []);
+  for (const bookmark of bookmarks)
+    slices[Math.floor((bookmark.sequence - start) / width)]!.push(bookmark);
+  const landmarks = new Set([
+    strongest(bookmarks, ({ sequence }) => -sequence),
+    strongest(bookmarks, ({ sequence }) => sequence),
+  ]);
+  slices.forEach((slice, index) => {
+    if (!slice.length || slice.some((bookmark) => landmarks.has(bookmark))) return;
+    const middle = start + (index + 0.5) * width;
+    landmarks.add(strongest(slice, ({ sequence }) => -Math.abs(sequence - middle)));
+  });
+  while (landmarks.size < LANDMARKS) {
+    const places = [...landmarks].map(({ sequence }) => sequence);
+    landmarks.add(
+      strongest(
+        bookmarks.filter((bookmark) => !landmarks.has(bookmark)),
+        ({ sequence }) => Math.min(...places.map((place) => Math.abs(sequence - place))),
+      ),
+    );
+  }
+  return bookmarks.filter((bookmark) => landmarks.has(bookmark));
 }
 
 /** A strip of `height` pixels that stands for the whole session. */
@@ -139,24 +213,32 @@ export interface NativeRail {
   height: number;
 }
 
-/** Bookmarks drawn as one mark on the rail, `top` pixels from its start. */
-export interface NativeRailMark {
-  top: number;
-  bookmarks: NativeBookmark[];
+/** A place the rail marks and a pointer snaps to: a bookmark, or without a kind a chapter start. */
+export interface NativeRailStop {
+  sequence: number;
+  label: string;
+  kind?: NativeBookmarkKind;
 }
 
-/** Marks closer than `minGap` pixels merge, so each stays a target a pointer can hit. */
+/** Stops drawn as one mark on the rail, `top` pixels from its start. */
+export interface NativeRailMark {
+  top: number;
+  stops: NativeRailStop[];
+}
+
+/** Stops closer than this merge, so the marks never fill the rail. */
+const MARK_GAP_PX = 20;
+
 export function nativeRailMarks(
-  bookmarks: readonly NativeBookmark[],
+  stops: readonly NativeRailStop[],
   rail: NativeRail,
-  minGap = 4,
 ): NativeRailMark[] {
   const marks: NativeRailMark[] = [];
-  for (const bookmark of bookmarks) {
-    const top = nativeRailOffset(bookmark.sequence, rail);
+  for (const stop of stops) {
+    const top = nativeRailOffset(stop.sequence, rail);
     const last = marks.at(-1);
-    if (last && top - last.top < minGap) last.bookmarks.push(bookmark);
-    else marks.push({ top, bookmarks: [bookmark] });
+    if (last && top - last.top < MARK_GAP_PX) last.stops.push(stop);
+    else marks.push({ top, stops: [stop] });
   }
   return marks;
 }
@@ -173,19 +255,19 @@ export function nativeRailSequence(top: number, rail: NativeRail): number {
   return Math.round(rail.scopeStart + share * (rail.totalEvents - rail.scopeStart));
 }
 
-/** The bookmark a pointer at `top` means: the closest one, if it is within `reach`. */
-export function nativeRailBookmarkAt(
-  bookmarks: readonly NativeBookmark[],
+/** The stop a pointer at `top` means: the closest one, if it is within `reach`. */
+export function nativeRailStopAt(
+  stops: readonly NativeRailStop[],
   top: number,
   rail: NativeRail,
   reach = 10,
-): NativeBookmark | undefined {
-  let best: NativeBookmark | undefined;
+): NativeRailStop | undefined {
+  let best: NativeRailStop | undefined;
   let distance = reach;
-  for (const bookmark of bookmarks) {
-    const away = Math.abs(nativeRailOffset(bookmark.sequence, rail) - top);
+  for (const stop of stops) {
+    const away = Math.abs(nativeRailOffset(stop.sequence, rail) - top);
     if (away > distance) continue;
-    best = bookmark;
+    best = stop;
     distance = away;
   }
   return best;
@@ -195,13 +277,13 @@ export function nativeRailBookmarkAt(
 export function nativeRailTarget(
   top: number,
   rail: NativeRail,
-  bookmarks: readonly NativeBookmark[],
+  stops: readonly NativeRailStop[],
   window: NativeHistoryWindowSummary,
 ): { sequence: number; label?: string; missing?: 'earlier' } {
   const sequence = nativeRailSequence(top, rail);
   const missing = nativeHistoryMissing(window, sequence);
   if (missing === 'earlier') return { sequence, missing };
   if (missing === 'gap') return { sequence, label: 'Not loaded. Goes to the nearest message' };
-  const bookmark = nativeRailBookmarkAt(bookmarks, top, rail);
-  return bookmark ? { sequence: bookmark.sequence, label: bookmark.label } : { sequence };
+  const stop = nativeRailStopAt(stops, top, rail);
+  return stop ? { sequence: stop.sequence, label: stop.label } : { sequence };
 }

@@ -11,9 +11,12 @@ import type { NativeTimelineEntry } from './native-history.js';
 import {
   type NativeBookmark,
   type NativeBookmarkKind,
+  nativeCuratedBookmarks,
+  type NativeRailStop,
   nativeSessionBookmarks,
 } from './native-session-bookmarks.js';
 import { type NativeChapter, nativeSessionChapters } from './native-session-chapters.js';
+import type { SessionOutlineTab } from './native-session-outline-fields.js';
 import { type NativeTerm, NativeTermIndex } from './native-session-terms.js';
 
 export interface NativeOutlineHost {
@@ -51,6 +54,8 @@ function isUnsupported(error: unknown): boolean {
  */
 export class NativeSessionOutlineModel {
   bookmarks: readonly NativeBookmark[] = [];
+  /** The few bookmarks to show first. */
+  curatedBookmarks: readonly NativeBookmark[] = [];
   terms: readonly NativeTerm[] = [];
   chapters: readonly NativeChapter[] = [];
   /** The gateway's answer; absent until read, offline, or on a gateway without this feature. */
@@ -81,6 +86,7 @@ export class NativeSessionOutlineModel {
     this.entries = undefined;
     this.index = new NativeTermIndex();
     this.bookmarks = [];
+    this.curatedBookmarks = [];
     this.terms = [];
     this.chapters = [];
     this.titles = undefined;
@@ -107,6 +113,18 @@ export class NativeSessionOutlineModel {
     if (!hiddenKinds.length) return this.bookmarks;
     const hidden = new Set(hiddenKinds);
     return this.bookmarks.filter((bookmark) => !hidden.has(bookmark.kind));
+  }
+
+  /** What the rail marks beside a tab: chapter starts, or the landmarks of the listed bookmarks. */
+  railStops(tab: SessionOutlineTab, hiddenKinds: readonly string[]): readonly NativeRailStop[] {
+    if (tab === 'chapters')
+      return this.chapters.map(({ startSequence, title }) => ({
+        sequence: startSequence,
+        label: title,
+      }));
+    return tab === 'all' && hiddenKinds.length
+      ? nativeCuratedBookmarks(this.visibleBookmarks(hiddenKinds))
+      : this.curatedBookmarks;
   }
 
   bookmarkCounts(): ReadonlyMap<NativeBookmarkKind, number> {
@@ -170,6 +188,7 @@ export class NativeSessionOutlineModel {
   private mark(): void {
     if (!this.entries) return;
     this.bookmarks = nativeSessionBookmarks(this.entries);
+    this.curatedBookmarks = nativeCuratedBookmarks(this.bookmarks);
     this.chapters = nativeSessionChapters(this.entries, this.titles?.outline);
   }
 

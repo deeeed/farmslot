@@ -1,0 +1,3 @@
+- Session outline: add `curatedBookmarks`, about ten landmarks spread over a session. The operator's own messages come first, and messages from other agents and watches only where there is nothing else.
+- Session outline: chapters found without a model are merged into about ten of even length on long sessions. Model-written chapters are unchanged.
+- Remove the "Tool bursts" bookmark kind. Old links that still name it keep working.
