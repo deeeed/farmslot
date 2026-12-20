@@ -4,7 +4,6 @@ import { colors, fonts, radii, spacing, tabularNums } from '../../../lib/theme';
 import type { BadgeTone } from '../device-fleet-model';
 
 export const TONE_COLORS: Record<BadgeTone, string> = {
-  good: colors.statusOk,
   info: colors.textSecondary,
   warn: colors.statusWarn,
   bad: colors.statusFail,
@@ -12,10 +11,7 @@ export const TONE_COLORS: Record<BadgeTone, string> = {
 
 export const deviceStyles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.bgBase },
-  list: { padding: spacing.lg, gap: spacing.md },
-  section: { gap: spacing.xs, paddingTop: spacing.md },
-  sectionRow: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md },
-  title: { color: colors.textPrimary, fontSize: fonts.sizeLg, fontWeight: '700' },
+  panel: { flexGrow: 1 },
   text: { color: colors.textPrimary, fontSize: fonts.sizeMd },
   muted: { color: colors.textMuted, fontSize: fonts.sizeSm },
   problem: { color: colors.statusFail, fontSize: fonts.sizeSm },
@@ -26,19 +22,29 @@ export const deviceStyles = StyleSheet.create({
     borderColor: colors.borderSubtle,
     borderRadius: radii.md,
     borderWidth: 1,
-    gap: spacing.sm,
-    padding: spacing.lg,
+    marginBottom: spacing.sm + 2,
   },
-  stopped: { opacity: 0.7 },
+  cardQuarantined: { borderColor: colors.statusFail + '66' },
+  cardPress: { gap: spacing.sm, paddingHorizontal: spacing.lg, paddingVertical: spacing.md + 2 },
+  cardRow: { alignItems: 'center', flexDirection: 'row', gap: spacing.md },
+  cardName: { color: colors.textPrimary, flex: 1, fontSize: fonts.sizeMd, fontWeight: '600' },
+  cardNameOff: { color: colors.textSecondary, fontWeight: '500' },
+  cardState: { color: colors.textSecondary, fontWeight: '600' },
+  cardDetails: { color: colors.textMuted, flex: 1, fontSize: fonts.sizeSm },
+  cardActions: { flexDirection: 'row', paddingBottom: spacing.lg, paddingHorizontal: spacing.lg },
+  /** Centred under the 16pt kind icon. */
+  dot: { borderRadius: radii.pill, height: 8, marginHorizontal: spacing.sm, width: 8 },
+  pills: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   row: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
-  badge: {
+  pill: {
     ...tabularNums,
     borderRadius: radii.sm,
-    borderWidth: 1,
     fontSize: fonts.sizeXs,
     fontWeight: '700',
+    maxWidth: '100%',
+    overflow: 'hidden',
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
+    paddingVertical: spacing.xs + 1,
   },
   button: {
     borderColor: colors.accent + '66',
@@ -63,7 +69,7 @@ export const deviceStyles = StyleSheet.create({
     minWidth: 140,
     paddingHorizontal: spacing.lg,
   },
-  stage: { backgroundColor: '#000', flex: 1, overflow: 'hidden' },
+  stage: { backgroundColor: '#000', flex: 1, minHeight: 180, overflow: 'hidden' },
   player: { backgroundColor: '#000', flex: 1 },
   stageLabel: {
     ...tabularNums,

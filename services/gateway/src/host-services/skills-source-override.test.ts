@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -402,6 +403,235 @@ test('fail-closed validation rejects unsafe paths, git subdirectories, non-skill
     /recognized Skills source boundary/,
   );
 
+  // Domain-structured Skills repo exposing real domains/*/skills directories is accepted (path + ref)
+  const domainSkillsRepo = path.join(root, 'domain-skills');
+  mkdirSync(path.join(domainSkillsRepo, 'domains', 'agentic', 'skills', 'recipe-cook'), {
+    recursive: true,
+  });
+  git(domainSkillsRepo, 'init', '-q', '-b', 'main');
+  git(domainSkillsRepo, 'config', 'user.email', 'test@farmslot.local');
+  git(domainSkillsRepo, 'config', 'user.name', 'Farmslot Test');
+  git(domainSkillsRepo, 'config', 'commit.gpgsign', 'false');
+  writeFileSync(
+    path.join(domainSkillsRepo, 'domains', 'agentic', 'skills', 'recipe-cook', 'SKILL.md'),
+    '# recipe-cook\n',
+    'utf8',
+  );
+  git(domainSkillsRepo, 'add', '.');
+  git(domainSkillsRepo, 'commit', '-q', '-m', 'init');
+  const domainCache = path.join(root, 'domain-cache');
+  const byPath = await resolveSkillsSourceOverride(
+    { path: domainSkillsRepo },
+    { cacheRoot: domainCache },
+  );
+  assert.equal(byPath.mode, 'path');
+  await removeProtectedSkillsSnapshot(byPath.resolvedPath);
+  const byRef = await resolveSkillsSourceOverride(
+    { ref: 'main' },
+    { baseSkillsDir: domainSkillsRepo, cacheRoot: domainCache },
+  );
+  assert.equal(byRef.mode, 'ref');
+  await removeProtectedSkillsSnapshot(byRef.resolvedPath);
+
+  // domains/ without any skills subdirectory must still be rejected
+  const nonSkillsDomainRepo = path.join(root, 'non-skills-domains');
+  mkdirSync(path.join(nonSkillsDomainRepo, 'domains', 'auth'), { recursive: true });
+  git(nonSkillsDomainRepo, 'init', '-q', '-b', 'main');
+  git(nonSkillsDomainRepo, 'config', 'user.email', 'test@farmslot.local');
+  git(nonSkillsDomainRepo, 'config', 'user.name', 'Farmslot Test');
+  git(nonSkillsDomainRepo, 'config', 'commit.gpgsign', 'false');
+  writeFileSync(
+    path.join(nonSkillsDomainRepo, 'domains', 'auth', 'index.ts'),
+    'export {};\n',
+    'utf8',
+  );
+  git(nonSkillsDomainRepo, 'add', '.');
+  git(nonSkillsDomainRepo, 'commit', '-q', '-m', 'init');
+  await assert.rejects(
+    () => resolveSkillsSourceOverride({ path: nonSkillsDomainRepo }, { cacheRoot: domainCache }),
+    /recognized Skills source boundary/,
+  );
+
+  // Symlinked domains/ or domains/*/skills must be rejected
+  const targetSkillsDir = path.join(root, 'symlink-target-skills');
+  mkdirSync(targetSkillsDir, { recursive: true });
+  writeFileSync(path.join(targetSkillsDir, 'SKILL.md'), '# target\n', 'utf8');
+
+  const symlinkDomainsRepo = path.join(root, 'symlink-domains');
+  mkdirSync(symlinkDomainsRepo, { recursive: true });
+  git(symlinkDomainsRepo, 'init', '-q', '-b', 'main');
+  git(symlinkDomainsRepo, 'config', 'user.email', 'test@farmslot.local');
+  git(symlinkDomainsRepo, 'config', 'user.name', 'Farmslot Test');
+  git(symlinkDomainsRepo, 'config', 'commit.gpgsign', 'false');
+  symlinkSync(targetSkillsDir, path.join(symlinkDomainsRepo, 'domains'));
+  git(symlinkDomainsRepo, 'add', '.');
+  git(symlinkDomainsRepo, 'commit', '-q', '-m', 'init');
+  await assert.rejects(
+    () => resolveSkillsSourceOverride({ path: symlinkDomainsRepo }, { cacheRoot: domainCache }),
+    /recognized Skills source boundary/,
+  );
+
+  const symlinkSkillsRepo = path.join(root, 'symlink-domain-skills');
+  mkdirSync(path.join(symlinkSkillsRepo, 'domains', 'agentic'), { recursive: true });
+  git(symlinkSkillsRepo, 'init', '-q', '-b', 'main');
+  git(symlinkSkillsRepo, 'config', 'user.email', 'test@farmslot.local');
+  git(symlinkSkillsRepo, 'config', 'user.name', 'Farmslot Test');
+  git(symlinkSkillsRepo, 'config', 'commit.gpgsign', 'false');
+  symlinkSync(targetSkillsDir, path.join(symlinkSkillsRepo, 'domains', 'agentic', 'skills'));
+  git(symlinkSkillsRepo, 'add', '.');
+  git(symlinkSkillsRepo, 'commit', '-q', '-m', 'init');
+  await assert.rejects(
+    () => resolveSkillsSourceOverride({ path: symlinkSkillsRepo }, { cacheRoot: domainCache }),
+    /recognized Skills source boundary/,
+  );
+
+  // Symlinked top-level legacy boundary marker (`skills`) must be rejected
+  const symlinkTopSkillsRepo = path.join(root, 'symlink-top-skills');
+  mkdirSync(symlinkTopSkillsRepo, { recursive: true });
+  git(symlinkTopSkillsRepo, 'init', '-q', '-b', 'main');
+  git(symlinkTopSkillsRepo, 'config', 'user.email', 'test@farmslot.local');
+  git(symlinkTopSkillsRepo, 'config', 'user.name', 'Farmslot Test');
+  git(symlinkTopSkillsRepo, 'config', 'commit.gpgsign', 'false');
+  symlinkSync(targetSkillsDir, path.join(symlinkTopSkillsRepo, 'skills'));
+  git(symlinkTopSkillsRepo, 'add', '.');
+  git(symlinkTopSkillsRepo, 'commit', '-q', '-m', 'init');
+  await assert.rejects(
+    () => resolveSkillsSourceOverride({ path: symlinkTopSkillsRepo }, { cacheRoot: domainCache }),
+    /recognized Skills source boundary/,
+  );
+
+  // Cached ref snapshot whose only boundary marker is a regular file named `skills` fails closed
+  const legacyFileBoundaryRepo = path.join(root, 'legacy-file-boundary');
+  mkdirSync(legacyFileBoundaryRepo, { recursive: true });
+  git(legacyFileBoundaryRepo, 'init', '-q', '-b', 'main');
+  git(legacyFileBoundaryRepo, 'config', 'user.email', 'test@farmslot.local');
+  git(legacyFileBoundaryRepo, 'config', 'user.name', 'Farmslot Test');
+  git(legacyFileBoundaryRepo, 'config', 'commit.gpgsign', 'false');
+  writeFileSync(path.join(legacyFileBoundaryRepo, 'skills'), 'not a directory\n', 'utf8');
+  git(legacyFileBoundaryRepo, 'add', '.');
+  git(legacyFileBoundaryRepo, 'commit', '-q', '-m', 'init');
+  const legacySha = git(legacyFileBoundaryRepo, 'rev-parse', 'HEAD');
+  const legacyTree = git(legacyFileBoundaryRepo, 'rev-parse', 'HEAD^{tree}');
+  const legacyContent = Buffer.from('not a directory\n', 'utf8');
+  const legacyTreeDigest = createHash('sha256')
+    .update(
+      ['skills-tree-v4', `sha:${legacySha}`, `tree:${legacyTree}`, ''].join('\n') +
+        `file:skills:-:${legacyContent.length}\n`,
+      'utf8',
+    )
+    .update(legacyContent)
+    .update('\n', 'utf8')
+    .digest('hex');
+  const legacyDigest = createHash('sha256')
+    .update(`skills-binding-v4\ndirty:false\ntreeDigest:${legacyTreeDigest}\n`, 'utf8')
+    .digest('hex');
+  const legacyCache = path.join(root, 'legacy-boundary-cache');
+  const legacyBundle = path.join(legacyCache, 'skills-overrides', `ref-${legacySha}`);
+  const legacyCheckout = path.join(legacyBundle, 'checkout');
+  mkdirSync(path.dirname(legacyBundle), { recursive: true });
+  git(root, 'clone', '-q', legacyFileBoundaryRepo, legacyCheckout);
+  writeFileSync(
+    path.join(legacyBundle, 'receipt.json'),
+    `${JSON.stringify({
+      schemaVersion: 2,
+      mode: 'ref',
+      resolvedSha: legacySha,
+      treeSha: legacyTree,
+      dirty: false,
+      treeDigest: legacyTreeDigest,
+      digest: legacyDigest,
+      materializedAt: new Date().toISOString(),
+    })}\n`,
+    'utf8',
+  );
+  await assert.rejects(
+    () =>
+      resolveSkillsSourceOverride(
+        { ref: 'main' },
+        { baseSkillsDir: legacyFileBoundaryRepo, cacheRoot: legacyCache },
+      ),
+    /recognized Skills source boundary/,
+  );
+
+  // In-repo relative directory symlinks and cycle symlinks pass path + ref resolution and verify
+  const dirSymlinkRepo = path.join(root, 'dir-symlink-skills');
+  mkdirSync(path.join(dirSymlinkRepo, 'domains', 'assets', 'kit'), { recursive: true });
+  mkdirSync(path.join(dirSymlinkRepo, 'domains', 'assets', 'fixtures'), { recursive: true });
+  mkdirSync(path.join(dirSymlinkRepo, 'domains', 'agentic', 'skills', 'recipe-cook'), {
+    recursive: true,
+  });
+  git(dirSymlinkRepo, 'init', '-q', '-b', 'main');
+  git(dirSymlinkRepo, 'config', 'user.email', 'test@farmslot.local');
+  git(dirSymlinkRepo, 'config', 'user.name', 'Farmslot Test');
+  git(dirSymlinkRepo, 'config', 'commit.gpgsign', 'false');
+  writeFileSync(
+    path.join(dirSymlinkRepo, 'domains', 'agentic', 'skills', 'recipe-cook', 'SKILL.md'),
+    '# recipe-cook\n',
+    'utf8',
+  );
+  writeFileSync(
+    path.join(dirSymlinkRepo, 'domains', 'assets', 'kit', 'item.txt'),
+    'asset\n',
+    'utf8',
+  );
+  symlinkSync('../kit', path.join(dirSymlinkRepo, 'domains', 'assets', 'fixtures', 'kit'));
+  symlinkSync('..', path.join(dirSymlinkRepo, 'domains', 'agentic', 'loop'));
+  git(dirSymlinkRepo, 'add', '.');
+  git(dirSymlinkRepo, 'commit', '-q', '-m', 'init');
+  const dirSymCache = path.join(root, 'dir-symlink-cache');
+  const dirSymPath = await resolveSkillsSourceOverride(
+    { path: dirSymlinkRepo },
+    { cacheRoot: dirSymCache },
+  );
+  await verifyResolvedSkillsSourceOverride(dirSymPath);
+  const dirSymRef = await resolveSkillsSourceOverride(
+    { ref: 'main' },
+    { baseSkillsDir: dirSymlinkRepo, cacheRoot: dirSymCache },
+  );
+  await verifyResolvedSkillsSourceOverride(dirSymRef);
+  await removeProtectedSkillsSnapshot(dirSymPath.resolvedPath);
+  await removeProtectedSkillsSnapshot(dirSymRef.resolvedPath);
+
+  // Symlink targeting .git fails closed
+  const gitLinkRepo = path.join(root, 'git-symlink-skills');
+  mkdirSync(path.join(gitLinkRepo, 'domains', 'agentic', 'skills', 's'), { recursive: true });
+  git(gitLinkRepo, 'init', '-q', '-b', 'main');
+  git(gitLinkRepo, 'config', 'user.email', 'test@farmslot.local');
+  git(gitLinkRepo, 'config', 'user.name', 'Farmslot Test');
+  git(gitLinkRepo, 'config', 'commit.gpgsign', 'false');
+  writeFileSync(
+    path.join(gitLinkRepo, 'domains', 'agentic', 'skills', 's', 'SKILL.md'),
+    '# s\n',
+    'utf8',
+  );
+  symlinkSync('../../.git', path.join(gitLinkRepo, 'domains', 'agentic', 'gitlink'));
+  git(gitLinkRepo, 'add', '.');
+  git(gitLinkRepo, 'commit', '-q', '-m', 'init');
+  await assert.rejects(
+    () => resolveSkillsSourceOverride({ path: gitLinkRepo }, { cacheRoot: domainCache }),
+    /targets \.git/,
+  );
+
+  // Escaping directory symlink fails closed
+  const escapeDirRepo = path.join(root, 'escape-dir-symlink-skills');
+  mkdirSync(path.join(escapeDirRepo, 'domains', 'agentic', 'skills', 's'), { recursive: true });
+  git(escapeDirRepo, 'init', '-q', '-b', 'main');
+  git(escapeDirRepo, 'config', 'user.email', 'test@farmslot.local');
+  git(escapeDirRepo, 'config', 'user.name', 'Farmslot Test');
+  git(escapeDirRepo, 'config', 'commit.gpgsign', 'false');
+  writeFileSync(
+    path.join(escapeDirRepo, 'domains', 'agentic', 'skills', 's', 'SKILL.md'),
+    '# s\n',
+    'utf8',
+  );
+  symlinkSync(targetSkillsDir, path.join(escapeDirRepo, 'domains', 'agentic', 'escape-dir'));
+  git(escapeDirRepo, 'add', '.');
+  git(escapeDirRepo, 'commit', '-q', '-m', 'init');
+  await assert.rejects(
+    () => resolveSkillsSourceOverride({ path: escapeDirRepo }, { cacheRoot: domainCache }),
+    /escapes the checkout root/,
+  );
+
   // Approved canonical root check rejects paths outside configured roots
   const otherRoot = path.join(root, 'approved-only');
   mkdirSync(otherRoot, { recursive: true });
@@ -413,7 +643,11 @@ test('fail-closed validation rejects unsafe paths, git subdirectories, non-skill
   // Unknown ref fails closed
   const cacheRoot = path.join(root, 'cache');
   await assert.rejects(
-    () => resolveSkillsSourceOverride({ ref: 'nonexistent/ref' }, { baseSkillsDir: validRepo, cacheRoot }),
+    () =>
+      resolveSkillsSourceOverride(
+        { ref: 'nonexistent/ref' },
+        { baseSkillsDir: validRepo, cacheRoot },
+      ),
     /could not be resolved/,
   );
 
@@ -422,7 +656,8 @@ test('fail-closed validation rejects unsafe paths, git subdirectories, non-skill
   mkdirSync(staleSnapshot, { recursive: true });
   writeFileSync(path.join(staleSnapshot, 'corrupt.txt'), 'dirty\n', 'utf8');
   await assert.rejects(
-    () => resolveSkillsSourceOverride({ ref: 'eval/loop-2' }, { baseSkillsDir: validRepo, cacheRoot }),
+    () =>
+      resolveSkillsSourceOverride({ ref: 'eval/loop-2' }, { baseSkillsDir: validRepo, cacheRoot }),
     /is stale or mutated/,
   );
   rmSync(staleSnapshot, { recursive: true, force: true });
@@ -780,7 +1015,11 @@ test('hardened git flags block crafted fsmonitor across resolver/catalog/writer,
   chmodSync(ignoredV1.resolvedPath, 0o755);
   chmodSync(path.join(ignoredV1.resolvedPath, 'skills'), 0o755);
   chmodSync(path.join(ignoredV1.resolvedPath, 'skills/local-ignored.txt'), 0o644);
-  writeFileSync(path.join(ignoredV1.resolvedPath, 'skills/local-ignored.txt'), 'tampered\n', 'utf8');
+  writeFileSync(
+    path.join(ignoredV1.resolvedPath, 'skills/local-ignored.txt'),
+    'tampered\n',
+    'utf8',
+  );
   assert.equal(git(ignoredV1.resolvedPath, 'status', '--porcelain'), '');
   await assert.rejects(
     () => verifyResolvedSkillsSourceOverride(ignoredV1),
@@ -814,7 +1053,10 @@ test('hardened git flags block crafted fsmonitor across resolver/catalog/writer,
     /overlaps slot checkout/,
   );
   await assert.rejects(
-    () => assertSkillsOverrideDisjointFromSlotRepo(path.join(slotRepoDir, 'nested'), { resolvedPath: slotRepoDir }),
+    () =>
+      assertSkillsOverrideDisjointFromSlotRepo(path.join(slotRepoDir, 'nested'), {
+        resolvedPath: slotRepoDir,
+      }),
     /overlaps slot checkout/,
   );
   await assert.doesNotReject(() =>
@@ -871,7 +1113,9 @@ test('hardened git flags block crafted fsmonitor across resolver/catalog/writer,
 
   // 10. Private snapshot storage & non-widening permissions, independent Git object inodes,
   //     atomic concurrent bundle publication, and source-local staged-only / .git/info/exclude cases
-  const collectGitObjectMeta = (gitDir: string): Map<string, { ino: number; mode: number; nlink: number }> => {
+  const collectGitObjectMeta = (
+    gitDir: string,
+  ): Map<string, { ino: number; mode: number; nlink: number }> => {
     const out = new Map<string, { ino: number; mode: number; nlink: number }>();
     const walkObjs = (dir: string, rel: string) => {
       for (const name of readdirSync(dir)) {
@@ -907,20 +1151,27 @@ test('hardened git flags block crafted fsmonitor across resolver/catalog/writer,
   assert.equal(racePathA.dirty, false);
   assert.equal(racePathA.resolvedPath, racePathB.resolvedPath);
   assert.equal(racePathA.digest, racePathB.digest);
-  assert.equal(
-    (await verifyResolvedSkillsSourceOverride(racePathA)).digest,
-    racePathA.digest,
-  );
+  assert.equal((await verifyResolvedSkillsSourceOverride(racePathA)).digest, racePathA.digest);
   // Check private permissions: cache root 0700, bundle 0500, receipt 0400, secret file/dir strictly owner-only read-only
   const overridesRoot = path.join(privateCache, 'skills-overrides');
   assert.equal(lstatSync(overridesRoot).mode & 0o777, 0o700);
   const snapshotBundleDir = path.dirname(racePathA.resolvedPath);
   assert.equal(lstatSync(snapshotBundleDir).mode & 0o777, 0o500);
   assert.equal(lstatSync(path.join(snapshotBundleDir, 'receipt.json')).mode & 0o777, 0o400);
-  const frozenSecretDirMode = lstatSync(path.join(racePathA.resolvedPath, 'skills/private-dir')).mode & 0o777;
-  const frozenSecretFileMode = lstatSync(path.join(racePathA.resolvedPath, 'skills/private-dir/secret.txt')).mode & 0o777;
-  assert.equal(frozenSecretDirMode & 0o277, 0, 'frozen dir must strip write and all group/other bits');
-  assert.equal(frozenSecretFileMode & 0o277, 0, 'frozen private file must strip write and all group/other bits');
+  const frozenSecretDirMode =
+    lstatSync(path.join(racePathA.resolvedPath, 'skills/private-dir')).mode & 0o777;
+  const frozenSecretFileMode =
+    lstatSync(path.join(racePathA.resolvedPath, 'skills/private-dir/secret.txt')).mode & 0o777;
+  assert.equal(
+    frozenSecretDirMode & 0o277,
+    0,
+    'frozen dir must strip write and all group/other bits',
+  );
+  assert.equal(
+    frozenSecretFileMode & 0o277,
+    0,
+    'frozen private file must strip write and all group/other bits',
+  );
   assert.equal(frozenSecretFileMode, 0o400);
   // No leftover .tmp staging directories after competing-writer resolution
   assert.deepEqual(
@@ -931,7 +1182,11 @@ test('hardened git flags block crafted fsmonitor across resolver/catalog/writer,
   const snapObjs = collectGitObjectMeta(racePathA.resolvedPath);
   const sourceInos = new Set([...sourceObjsBefore.values()].map((entry) => entry.ino));
   for (const obj of snapObjs.values()) {
-    assert.equal(sourceInos.has(obj.ino), false, 'snapshot Git object must not share inode with source');
+    assert.equal(
+      sourceInos.has(obj.ino),
+      false,
+      'snapshot Git object must not share inode with source',
+    );
   }
   await removeProtectedSkillsSnapshot(racePathA.resolvedPath);
   assert.deepEqual(collectGitObjectMeta(privateRepo), sourceObjsBefore);
@@ -939,8 +1194,14 @@ test('hardened git flags block crafted fsmonitor across resolver/catalog/writer,
   // Concurrent ref-mode resolution also publishes atomically with independent Git objects
   const refRaceCache = path.join(root, 'ref-race-cache');
   const [raceRefA, raceRefB] = await Promise.all([
-    resolveSkillsSourceOverride({ ref: 'eval/loop-2' }, { baseSkillsDir: privateRepo, cacheRoot: refRaceCache }),
-    resolveSkillsSourceOverride({ ref: 'eval/loop-2' }, { baseSkillsDir: privateRepo, cacheRoot: refRaceCache }),
+    resolveSkillsSourceOverride(
+      { ref: 'eval/loop-2' },
+      { baseSkillsDir: privateRepo, cacheRoot: refRaceCache },
+    ),
+    resolveSkillsSourceOverride(
+      { ref: 'eval/loop-2' },
+      { baseSkillsDir: privateRepo, cacheRoot: refRaceCache },
+    ),
   ]);
   assert.equal(raceRefA.resolvedPath, raceRefB.resolvedPath);
   assert.equal(raceRefA.digest, raceRefB.digest);
@@ -952,10 +1213,16 @@ test('hardened git flags block crafted fsmonitor across resolver/catalog/writer,
   // Staged-only change where working-tree bytes match HEAD succeeds with dirty=true and distinct digest
   const stagedOnlyRepo = path.join(root, 'staged-only-skills');
   createTempSkillsRepo(stagedOnlyRepo);
-  const stagedClean = await resolveSkillsSourceOverride({ path: stagedOnlyRepo }, { cacheRoot: privateCache });
+  const stagedClean = await resolveSkillsSourceOverride(
+    { path: stagedOnlyRepo },
+    { cacheRoot: privateCache },
+  );
   assert.equal(stagedClean.dirty, false);
   git(stagedOnlyRepo, 'rm', '--cached', '-q', 'skills/asset.bin');
-  const stagedDirty = await resolveSkillsSourceOverride({ path: stagedOnlyRepo }, { cacheRoot: privateCache });
+  const stagedDirty = await resolveSkillsSourceOverride(
+    { path: stagedOnlyRepo },
+    { cacheRoot: privateCache },
+  );
   assert.equal(stagedDirty.dirty, true);
   assert.notEqual(stagedDirty.digest, stagedClean.digest);
   assert.equal((await verifyResolvedSkillsSourceOverride(stagedDirty)).digest, stagedDirty.digest);
