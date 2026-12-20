@@ -160,7 +160,11 @@ async function launchers({ read, reach, click, key, shot }, name) {
     const inSidebar = "document.activeElement.closest('farm-app > nav')";
     for (let tab = 0; tab < 40 && (await read(`return Boolean(${inSidebar});`)); tab += 1)
       await key('Tab', 'Tab', 9);
-    await reach(`return !${inSidebar}&&${collapsed};`, 'tabbing out closes it');
+    const pageFocus = `return ${collapsed}&&document.querySelector('.fa-main')
+      .contains(document.activeElement)&&blocked(focused())==='';`;
+    await reach(pageFocus, 'tabbing out closes it');
+    await delay(300); // The width transition.
+    assert.equal(await read(pageFocus), true, 'focus stays on a visible page control');
   }
 
   for (const [item, hash] of [
@@ -236,7 +240,6 @@ async function copilotDrawer({ read, reach, click, key, route, shot }, name, cli
 }
 
 async function presets({ read, reach, click, key, route, shot }, page, name, chatHash) {
-  const buttons = ['native-workspace-toggle'];
   const chat = "Boolean(tag('NATIVE-SESSION-VIEW')?.shadowRoot.querySelector('.conversation'))";
   const choose = async (preset) => {
     await route('#config/interface', `Boolean(id('ui-density-preset-${preset}'))`);
@@ -248,7 +251,7 @@ async function presets({ read, reach, click, key, route, shot }, page, name, cha
     await route(chatHash, chat);
   };
   const visible = () =>
-    read(`return ['native-toggle-workspace'].concat(${JSON.stringify(buttons)}).filter(n=>id(n)).length
+    read(`return ids('native-workspace-toggle').length
       +all.filter(e=>e.tagName==='BUTTON'&&shown(e)&&/^(Live Plan|Skills|Files \\/ Changes)/.test(text(e))).length;`);
   await choose('minimal');
   await until(async () => (await visible()) === 0, 'Minimal hides chat controls');
@@ -282,6 +285,8 @@ async function split({ read, reach, click, key, route, shot }, page, chatHash) {
     read(`const c=box(${CONVERSATION}),w=box(${WORKSPACE});
       return Math.round((c.right-c.left)/(w.right-c.left)*100);`);
   const openWorkspace = async () => {
+    // The shortcut works once the session allows a Workspace, which is when this button appears.
+    await reach("return Boolean(id('native-workspace-toggle'));", 'Workspace available');
     await key('D', 'KeyD', 68, 12);
     await reach("return Boolean(id('chat-workspace-divider'));", 'split');
   };

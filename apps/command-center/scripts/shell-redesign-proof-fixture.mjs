@@ -33,15 +33,18 @@ const url = `ws://127.0.0.1:${port}`;
 export const cdpPort = Number(process.env.FARMSLOT_CDP_PORT ?? 9323);
 export const ui = `http://127.0.0.1:${uiPort}`;
 
-/** Rejects on the first signal, so a stopped proof takes the same cleanup path as a failed one. */
+/** Rejects on the first signal or after 15 minutes, so a stopped or stuck proof still cleans up. */
 export const interrupted = new Promise((_, reject) => {
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'])
     process.once(signal, () => reject(new Error(`Stopped by ${signal}`)));
+  setTimeout(() => reject(new Error('The proof took over 15 minutes')), 900_000).unref();
 });
 let stopping = false;
-/** Startup calls this before each thing it opens: once cleanup has begun, nothing new may start. */
-export function assertRunning() {
-  if (stopping) throw new Error('The proof is stopping');
+/** Startup calls this around each thing it opens: once cleanup has begun, nothing may stay open. */
+export function assertRunning(release) {
+  if (!stopping) return;
+  release?.();
+  throw new Error('The proof is stopping');
 }
 
 const temporary = realpathSync(mkdtempSync(path.join(tmpdir(), 'shell-proof-')));
@@ -219,20 +222,21 @@ export async function startStack() {
   process.env.FARMSLOT_DEV_UI_HMR = '0';
   process.env.GATEWAY_PORT = String(port);
   const handlers = process.listeners('SIGTERM');
-  starting = createServer({
+  const created = createServer({
     configFile: path.join(source, 'apps/command-center/ui/vite.config.ts'),
     cacheDir: path.join(temporary, 'vite-cache'),
     logLevel: 'error',
     define: { 'import.meta.env.VITE_FARMSLOT_DEV_GATEWAY_PORT': JSON.stringify('') },
     server: { host: '127.0.0.1', port: uiPort, strictPort: true, hmr: false },
   });
-  const listening = starting.then((server) => {
+  const listening = created.then((server) => {
     // Vite exits the process on SIGTERM, which would skip the proof's cleanup.
     for (const listener of process.listeners('SIGTERM'))
       if (!handlers.includes(listener)) process.removeListener('SIGTERM', listener);
     assertRunning();
     return server.listen();
   });
+  starting = Promise.allSettled([created, listening]);
   const [vite] = await Promise.all([listening, startGateway()]);
   // A closing page can reset its proxied gateway socket; unhandled, that would skip the cleanup.
   vite.httpServer.on('connection', (socket) =>
@@ -250,9 +254,9 @@ export async function stopStack() {
   stopping = true;
   try {
     client?.close?.();
-    // A failed start has already failed the proof; there is no server to close then.
-    const server = starting?.catch(() => undefined);
-    await Promise.all([server?.then((vite) => vite?.close()), stopGateway()]);
+    // Vite cannot close a server that is still opening its port, so wait for both steps.
+    const closeVite = starting?.then(([created]) => created.value?.close());
+    await Promise.all([closeVite, stopGateway()]);
   } finally {
     // The fixture runner runs from its own directory, outside the state root the stack stop scans.
     spawnSync('pkill', ['-f', fixture.cwd]);

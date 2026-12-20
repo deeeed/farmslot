@@ -20,6 +20,7 @@ const PAGE_HELPERS = `
   const text=e=>(e?.shadowRoot??e)?.textContent.replace(/\\s+/g,' ').trim()??'';
   const box=e=>{if(!e)return null;const b=e.getBoundingClientRect();
     return {left:b.left,top:b.top,right:b.right,bottom:b.bottom};};
+  const focused=()=>{let e=document.activeElement;while(e?.shadowRoot?.activeElement)e=e.shadowRoot.activeElement;return e;};
   // Why a press in the middle of \`e\` (its first line, when it wraps) would not reach it, or '' when it would.
   const blocked=e=>{if(!e)return 'missing';const b=e.getClientRects()[0];if(!b)return 'hidden';
     if(b.left<0||b.right>innerWidth+1||b.top<0||b.bottom>innerHeight+1)return 'off screen';
@@ -34,9 +35,10 @@ export const closeBrowser = () => disconnect?.();
 
 export async function openBrowser() {
   const version = await (await fetch(`http://127.0.0.1:${cdpPort}/json/version`)).json();
-  const browser = await CdpSession.connect(version.webSocketDebuggerUrl);
-  assertRunning();
-  const context = browser.call('Target.createBrowserContext');
+  const bounded = { timeoutMs: 15_000 };
+  const browser = await CdpSession.connect(version.webSocketDebuggerUrl, bounded);
+  assertRunning(() => browser.close());
+  const context = browser.call('Target.createBrowserContext', {}, bounded);
   disconnect = async () => {
     const disposed = context.then(({ browserContextId }) =>
       browser.call('Target.disposeBrowserContext', { browserContextId }),
