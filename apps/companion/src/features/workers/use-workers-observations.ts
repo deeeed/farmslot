@@ -17,8 +17,11 @@ import { useWorkbenchList } from './use-workbench-list';
 
 const PANES_QUERY = resourceQuery<TmuxWorkerListResult>(Methods.TMUX_WORKER_LIST, {});
 
-/** Whether the gateway serves this principal the admin-only workbench, once it has said. */
-export type WorkbenchAccess = 'unknown' | 'served' | 'refused';
+/**
+ * Whether the gateway serves this principal the admin-only workbench: `asking` while the list is
+ * being read, and `unasked` when this view reads none or the read failed for another reason.
+ */
+export type WorkbenchAccess = 'asking' | 'unasked' | 'served' | 'refused';
 
 /** The reads of the Sessions tab, each observed only while the view shows what it carries. */
 export function useWorkersObservations({
@@ -51,9 +54,11 @@ export function useWorkersObservations({
   const asks = !scope.panes && Boolean(list.query) && !list.observation.error;
   const access: WorkbenchAccess = refused
     ? 'refused'
-    : served.current || !asks
+    : served.current
       ? 'served'
-      : 'unknown';
+      : asks
+        ? 'asking'
+        : 'unasked';
   const farm = useConnectionStore((s) => s.workspaceAccess === 'farm');
   const listsRuns = refused && scope.runs && farm;
   const observesRuns = focused && listsRuns;

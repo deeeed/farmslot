@@ -125,6 +125,20 @@ test('resolves Command Center view hash deep links including snapshot pins, sele
         params: { runId: 'run-12', evidenceDecision: 'dec-12' },
       },
     ],
+    // A named file opens in the viewer, as the same link does from outside the app.
+    ...['terminal?kind=run&run=r1&', 'run/r1?'].map((view) => [
+      `view/#${view}artifactRun=r1&artifact=a.md&artifactAc=AC-1&recipeRun=rr-1&snapshotDecision=dec-12`,
+      {
+        pathname: '/evidence/[runId]',
+        params: {
+          runId: 'r1',
+          evidenceDecision: 'dec-12',
+          evidence: 'a.md',
+          ac: 'AC-1',
+          recipeRun: 'rr-1',
+        },
+      },
+    ]),
     ['view/#terminal?kind=run&status=failed', '/(tabs)/runs?status=failed'],
     ['view/#runs?runsTab=all&q=deploy', '/(tabs)/runs?runsTab=all&q=deploy'],
     ['view/#sessions?kind=run', '/(tabs)/runs'],
@@ -138,7 +152,7 @@ test('resolves Command Center view hash deep links including snapshot pins, sele
     // What Companion itself shares.
     ['runs?kind=run&status=failed', '/(tabs)/runs?status=failed'],
     ['workers?facet=all&sessionQuery=deploy', '/(tabs)/workers?facet=all&sessionQuery=deploy'],
-  ] as const) {
+  ] as [string, unknown][]) {
     const resolved = resolveClipLink(`farmslot://${link}`);
     assert.deepEqual(
       resolved?.kind === 'in-app' && resolved.target.kind === 'route' && resolved.target.route,

@@ -66,8 +66,16 @@ export async function freshProfile(ctx, matrix, everyWay) {
   await page.evaluate("location.hash='#sessions?facet=all&sessionQuery=PARITY-LINKED'");
   await reach(found, 'a search to go back from');
   await click("id('workbench-search-input')");
+  const typing = Date.now();
   await page.session.call('Input.insertText', { text: 'x' });
-  await page.evaluate('history.back()');
+  // One call, so the typed text is seen in the box and the address and then left at once.
+  const typed =
+    await page.evaluate(`(()=>{const find=(root)=>{for(const e of root.querySelectorAll('*')){
+    if(e.dataset?.testid==='workbench-search-input')return e;const f=e.shadowRoot&&find(e.shadowRoot);if(f)return f}};
+    const seen=[find(document).value,location.hash];history.back();return seen})()`);
+  assert.match(typed[0], /x/);
+  assert.equal(query(typed[1]).sessionQuery, typed[0]);
+  assert.ok(Date.now() - typing < 170, 'left before the typed text was searched');
   await reach((s) => !s.benchSearch && s.rows.length > 1, 'back from typed text');
   await delay(600);
   await reach((s) => !s.benchSearch && s.rows.length > 1, 'typed text stays undone');

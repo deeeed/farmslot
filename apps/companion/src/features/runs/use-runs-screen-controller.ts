@@ -140,7 +140,9 @@ function useRunsScopeHandlers({
   initRunFilters: () => Promise<void>;
 }) {
   const router = useRouter();
-  const [searchQuery, setSearchQuery] = useState('');
+  // The box shows the link's `q`, which the filter sheet edits too.
+  const searchQuery = useRunFilterStore((s) => s.filters.search);
+  const setSearchQuery = useRunFilterStore((s) => s.setSearch);
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const [runsTab, setRunsTab] = useViewChoice(RUNS_TAB_FIELD);
   const showAllRuns = runsTab !== 'active';
@@ -177,7 +179,7 @@ function useRunsScopeHandlers({
   );
 
   const handleOpenFilters = useCallback(() => router.push('/run-filters'), [router]);
-  const handleClearSearch = useCallback(() => setSearchQuery(''), []);
+  const handleClearSearch = useCallback(() => setSearchQuery(''), [setSearchQuery]);
 
   return {
     runsTab,

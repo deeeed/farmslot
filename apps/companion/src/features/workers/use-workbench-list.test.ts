@@ -87,12 +87,12 @@ test('pages join live rows, restart when the rows moved, and typing never blanks
     dom.restore();
   });
   let list!: ReturnType<typeof useWorkbenchList>;
-  function Probe({ view }: { view: SessionsView }) {
-    list = useWorkbenchList({ active: true, showClosed: false, view });
+  function Probe({ active = true, view }: { active?: boolean; view: SessionsView }) {
+    list = useWorkbenchList({ active, showClosed: false, view });
     return null;
   }
-  const show = async (view: SessionsView) =>
-    act(async () => root.render(React.createElement(Probe, { view })));
+  const show = async (view: SessionsView, active = true) =>
+    act(async () => root.render(React.createElement(Probe, { active, view })));
   const keys = () => list.rows?.map((row) => row.key) ?? [];
   const everything: SessionsView = { facet: 'all', kind: 'all', query: '' };
 
@@ -137,4 +137,16 @@ test('pages join live rows, restart when the rows moved, and typing never blanks
   assert.deepEqual([keys()[0], list.remaining], ['run:r2-leader-0', 1]);
   await act(async () => list.loadMore());
   assert.deepEqual(keys(), ['run:r2-leader-0', 'run:r2-leader-1', 'run:r2-leader-2']);
+
+  // Rows held while Tmux shows its panes are still All's: a Tmux search never starts from them.
+  const tmux: SessionsView = { facet: 'tmux', kind: 'all', query: '' };
+  await show(tmux, false);
+  held = true;
+  await show({ ...tmux, query: 'metro' });
+  assert.deepEqual([keys(), list.loading], [[], true]);
+  await show(everything);
+  await show(tmux, false);
+  await show({ ...tmux, query: 'pr:x' });
+  assert.deepEqual(keys(), []);
+  held = false;
 });

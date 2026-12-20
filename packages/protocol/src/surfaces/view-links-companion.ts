@@ -101,6 +101,28 @@ type BuildViewRoute = (
   omit?: ReadonlySet<string>,
 ) => string;
 
+/** One tab of a run's workspace as the same tab of the run in Command Center. */
+export function mapWorkspaceRunTab(
+  run: string,
+  tab: string,
+  one: (key: string) => string,
+  route: BuildViewRoute,
+): string | null {
+  // A file chosen in these views has no exact address on the web; the run's own diff has.
+  if (tab === 'files' || (tab === 'diff' && one('path'))) return null;
+  if (tab === 'diff')
+    return route(run, { tab, ...companionSnapshotPins(one) }, new Set(['panel', 'recipeRun']));
+  if (tab === 'gate')
+    return one('decisionId') ? route('decisions', { gate: one('decisionId') }) : null;
+  return route(run, {
+    panel: tab,
+    tab: tab === 'evidence' ? 'evidence' : '',
+    recipeRun: one('recipeRun'),
+    artifact: one('artifact'),
+    ...companionSnapshotPins(one),
+  });
+}
+
 function mapCompanionNativeFile(
   one: (key: string) => string,
   route: BuildViewRoute,

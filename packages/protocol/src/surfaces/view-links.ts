@@ -7,6 +7,7 @@ import {
   companionRouteFromViewRoute,
   companionSnapshotPins,
   mapCompanionSimplePathToViewRoute,
+  mapWorkspaceRunTab,
   nativeFileHasWorkerPin,
 } from './view-links-companion.js';
 import {
@@ -78,6 +79,8 @@ export interface SharedRunArtifactOwner {
   slotId?: string;
   recipeRunId?: string;
   decisionId?: string;
+  /** The saved snapshot the file was opened from; without one it is the current file. */
+  bundleDigest?: string;
 }
 
 export interface SharedRunRecordingReview {
@@ -256,15 +259,7 @@ function companionViewRoute(location: CompanionViewLocation): string | null {
       traceIndex,
       recordingReview,
     } = location.artifactSelection;
-    if (
-      !viewId.test(runId) ||
-      !artifact ||
-      artifact.startsWith('/') ||
-      /[\\\u0000-\u001f]/.test(artifact) ||
-      /^[a-z][a-z0-9+.-]*:/i.test(artifact) ||
-      artifact.split('/').includes('..')
-    )
-      return null;
+    if (!viewId.test(runId) || !isRunFilePath(artifact)) return null;
     if (recordingReview) {
       const { revision, page, atMs } = recordingReview;
       if (
@@ -289,7 +284,8 @@ function companionViewRoute(location: CompanionViewLocation): string | null {
         reviewTimeline: String(page),
       });
     }
-    if (recipeRunId) {
+    const snapshot = location.artifactSelection.bundleDigest;
+    if (recipeRunId && !snapshot) {
       if (criterionId || traceIndex !== undefined) return null;
       if (
         !slotId ||
@@ -314,7 +310,9 @@ function companionViewRoute(location: CompanionViewLocation): string | null {
       artifact,
       artifactAc: criterionId ?? '',
       artifactTrace: traceIndex?.toString() ?? '',
-      ...companionSnapshotPins(one),
+      ...(snapshot
+        ? { snapshotDecision: decisionId ?? '', snapshotBundle: snapshot }
+        : companionSnapshotPins(one)),
     });
   }
   const run = entity(/^\/run\/([^/]+)$/, 'run', 'id');
@@ -324,20 +322,8 @@ function companionViewRoute(location: CompanionViewLocation): string | null {
     'run',
     'runId',
   );
-  if (workspaceRun) {
-    const tab = path.slice(path.lastIndexOf('/') + 1);
-    // These views have a dedicated selected artifact/decision on the web.
-    if (tab === 'files' || tab === 'diff') return null;
-    if (tab === 'gate')
-      return one('decisionId') ? route('decisions', { gate: one('decisionId') }) : null;
-    return route(workspaceRun, {
-      panel: tab,
-      tab: tab === 'evidence' ? 'evidence' : '',
-      recipeRun: one('recipeRun'),
-      artifact: one('artifact'),
-      ...companionSnapshotPins(one),
-    });
-  }
+  if (workspaceRun)
+    return mapWorkspaceRunTab(workspaceRun, path.slice(path.lastIndexOf('/') + 1), one, route);
   const family = entity(/^\/family\/([^/]+)$/, 'family', 'familyId');
   if (family) {
     const evidence = one('evidence');
@@ -421,6 +407,17 @@ function configuredNativeScheme(value: string | undefined): string | null {
     : null;
 }
 
+/** A path inside the run's own files. */
+function isRunFilePath(path: string): boolean {
+  return (
+    path !== '' &&
+    !path.startsWith('/') &&
+    !/[\\\u0000-\u001f]/.test(path) &&
+    !/^[a-z][a-z0-9+.-]*:/i.test(path) &&
+    !path.split('/').includes('..')
+  );
+}
+
 /** Native links use existing Expo paths; virtual artifact selections open their real viewer. */
 function nativeViewUrl(
   location: CompanionViewLocation,
@@ -442,11 +439,7 @@ function nativeViewUrl(
     const artifact = location.artifactSelection;
     if (
       !viewId.test(artifact.runId) ||
-      !artifact.path ||
-      artifact.path.startsWith('/') ||
-      /[\\\u0000-\u001f]/.test(artifact.path) ||
-      /^[a-z][a-z0-9+.-]*:/i.test(artifact.path) ||
-      artifact.path.split('/').includes('..') ||
+      !isRunFilePath(artifact.path) ||
       (artifact.traceIndex !== undefined &&
         (!Number.isSafeInteger(artifact.traceIndex) || artifact.traceIndex < 0))
     )
@@ -454,7 +447,14 @@ function nativeViewUrl(
     pathname = `/evidence/${artifact.runId}`;
     params.set('evidence', artifact.path);
     if (artifact.criterionId) params.set('ac', artifact.criterionId);
-    params.set('recipeRun', artifact.recipeRunId ?? DECISION_EVIDENCE_RECIPE_RUN_PARAM);
+    params.set(
+      'recipeRun',
+      (!artifact.bundleDigest && artifact.recipeRunId) || DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+    );
+    if (artifact.bundleDigest) {
+      params.set('bundleDigest', artifact.bundleDigest);
+      if (artifact.decisionId) params.set('evidenceDecision', artifact.decisionId);
+    }
   }
   const worker = params.get('worker');
   if (location.workerSelection && worker) params.set('workerRef', encodeURIComponent(worker));

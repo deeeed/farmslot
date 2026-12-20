@@ -14,7 +14,7 @@ import {
   type WorkbenchPage,
 } from '../../lib/workbench-sessions';
 
-import { useHeldRead } from './use-held-read';
+import { useHeldRead, useLastActive } from './use-held-read';
 
 /** The `workbench.list` rows of a view: its first page, live, and the pages asked for after it. */
 export function useWorkbenchList({
@@ -33,9 +33,10 @@ export function useWorkbenchList({
     [params],
   );
   const observation = useHeldRead(active, query);
+  // A held answer keeps the request it was read for, whatever the hidden list's view becomes.
   const shown = useShownPage(
     `${view.facet} ${view.kind}`,
-    query?.id ?? '',
+    useLastActive(active, query?.id ?? ''),
     observation.data,
     Boolean(observation.error),
   );

@@ -5,7 +5,7 @@ import { isRunInventoryView } from '@farmslot/protocol/surfaces/view-links';
 
 import { capCompanionDraft, copilotHandoffRoute } from './copilot-handoff';
 import { queueCompanionCopilotDraft as queueNativeConversationDraft } from './copilot-ops-dock';
-import { sharedListRoute } from './shared-list-route';
+import { sharedEvidenceRoute, sharedListRoute } from './shared-list-route';
 
 export const NOT_A_WEB_LINK_MESSAGE = 'Not a web link; copy it instead.';
 export const UNSUPPORTED_FARMSLOT_LINK_MESSAGE = 'Unsupported Farmslot link; copy it instead.';
@@ -333,21 +333,29 @@ function resolveNativeLink(href: string, params: URLSearchParams): ResolvedClipL
   return inAppRoute(href, route, subtitle);
 }
 
+function resolveRunLink(
+  href: string,
+  rawRunId: string | null,
+  params: URLSearchParams,
+  isHashView: boolean,
+): ResolvedClipLink {
+  const runId = safeId(rawRunId);
+  const routeParams = runId && safeRunParams(runId, params);
+  if (!runId || !routeParams) return unsupported(href);
+  const file = isHashView && sharedEvidenceRoute(runId, params);
+  if (file) return inAppRoute(href, file, `Farmslot · Evidence ${runId}`);
+  const pathname = runTabPathname(
+    params.get('panel') ?? params.get('tab') ?? params.get('packageTab'),
+  );
+  return inAppRoute(href, { pathname, params: routeParams }, `Farmslot · Run ${runId}`);
+}
+
 function resolveRunListLink(
   href: string,
   params: URLSearchParams,
   isHashView: boolean,
 ): ResolvedClipLink {
-  if (params.has('run')) {
-    const runId = safeId(params.get('run'));
-    if (!runId) return unsupported(href);
-    const routeParams = safeRunParams(runId, params);
-    if (!routeParams) return unsupported(href);
-    const pathname = runTabPathname(
-      params.get('panel') ?? params.get('tab') ?? params.get('packageTab'),
-    );
-    return inAppRoute(href, { pathname, params: routeParams }, `Farmslot · Run ${runId}`);
-  }
+  if (params.has('run')) return resolveRunLink(href, params.get('run'), params, isHashView);
   return inAppRoute(href, sharedListRoute('runs', params, isHashView), 'Farmslot · Runs');
 }
 
@@ -383,14 +391,7 @@ function resolveFarmslotRoute(
     const isWorkspaceSuffix =
       isHashView && segments.length === 3 && segments[2].toLowerCase() === 'workspace';
     if (segments.length !== 2 && !isWorkspaceSuffix) return unsupported(href);
-    const runId = safeId(segments[1]);
-    if (!runId) return unsupported(href);
-    const routeParams = safeRunParams(runId, params);
-    if (!routeParams) return unsupported(href);
-    const pathname = runTabPathname(
-      params.get('panel') ?? params.get('tab') ?? params.get('packageTab'),
-    );
-    return inAppRoute(href, { pathname, params: routeParams }, `Farmslot · Run ${runId}`);
+    return resolveRunLink(href, segments[1], params, isHashView);
   }
 
   if (head === 'workspace' && !isHashView && segments.length === 4) {

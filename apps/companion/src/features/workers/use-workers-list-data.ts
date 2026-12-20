@@ -103,12 +103,11 @@ function useOrchestratorWatchlist(chats: readonly NativeSessionInfo[]) {
   const runs = useRunStore((s) => (showsFarmItems ? s.runs : EMPTY_RUNS));
   const principalId = useConnectionStore((s) => s.principalId);
   const resolved = useMemo(() => {
-    const foreign = new Set(
-      runs.filter((run) => isForeignRun(run, principalId)).map((run) => run.id),
-    );
-    return resolveWatchlistItems(items, { runs, slots, nativeSessions: chats }).map((entry) =>
-      entry.item.kind === 'run' && foreign.has(entry.item.runId) ? redactWatchedRun(entry) : entry,
-    );
+    const owned = new Map(runs.map((run) => [run.id, !isForeignRun(run, principalId)]));
+    return resolveWatchlistItems(items, { runs, slots, nativeSessions: chats }).map((entry) => {
+      const own = entry.item.kind !== 'run' || owned.get(entry.item.runId);
+      return own ? entry : redactWatchedRun(entry, own === false ? 'foreign' : 'unknown');
+    });
   }, [chats, items, principalId, runs, slots]);
   return { items, resolved };
 }

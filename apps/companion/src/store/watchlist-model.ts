@@ -104,6 +104,8 @@ export interface ResolvedWatchlistItem {
   statusTone: WatchlistStatusTone;
   talkHref: WatchlistDestinationHref;
   timelineHref?: WatchlistDestinationHref;
+  /** Another principal's: its card opens nothing. */
+  private?: boolean;
 }
 
 export function runWatchlistId(runId: string): string {
@@ -401,16 +403,25 @@ export function resolveWatchlistItems(
   });
 }
 
-/** A watched run another principal started: the card, like its Sessions row, says only that. */
-export function redactWatchedRun(entry: ResolvedWatchlistItem): ResolvedWatchlistItem {
+/**
+ * A watched run Sessions may not describe. Another principal's says only that and opens nothing,
+ * like its row. One missing from the loaded runs has no known owner, so it is named by its id.
+ */
+export function redactWatchedRun(
+  entry: ResolvedWatchlistItem,
+  owner: 'foreign' | 'unknown',
+): ResolvedWatchlistItem {
+  if (entry.item.kind !== 'run') return entry;
+  if (owner === 'unknown')
+    return { ...entry, title: `Run ${entry.item.runId.slice(0, 8)}`, subtitle: entry.statusLabel };
   return {
     ...entry,
     title: 'another principal',
     subtitle: '',
     live: false,
     pulsing: false,
+    private: true,
     statusLabel: 'Private',
     statusTone: 'muted',
-    talkHref: entry.timelineHref ?? entry.talkHref,
   };
 }

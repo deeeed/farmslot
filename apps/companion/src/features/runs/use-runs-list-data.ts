@@ -95,6 +95,7 @@ export function useRunsListData({
     () =>
       selectCompanionRunList(listRuns, {
         ...listRunFilters,
+        search: '', // Applied below: this screen also finds a run by its branch, project or id.
         scope: listScope,
         projects: listFilters.projects,
         machines: listFilters.machines,

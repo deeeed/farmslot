@@ -1,4 +1,9 @@
-import type { PendingDecision, RunListRow } from '@farmslot/protocol';
+import {
+  type PendingDecision,
+  resolveRunSlotId,
+  runLinkedTicketRefs,
+  type RunListRow,
+} from '@farmslot/protocol';
 
 import { presentDecision } from './decision-presentation';
 
@@ -31,6 +36,10 @@ export function filterRunsByQuery<T extends RunListRow>(runs: readonly T[], quer
       run.flowType,
       run.familyId,
       ...(run.tags ?? []),
+      // With these it finds at least what the shared run search finds for the same link.
+      resolveRunSlotId(run),
+      ...runLinkedTicketRefs(run),
+      run.metrics.disposition?.replace(/_/g, ' '),
     ]),
   );
 }

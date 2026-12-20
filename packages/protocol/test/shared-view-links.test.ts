@@ -6,6 +6,7 @@ import {
   CANONICAL_VIEW_ROUTES,
   commandCenterUrlError,
   companionRouteFromViewRoute,
+  type CompanionViewLocation,
   isRunInventoryView,
   normalizeViewAliasRoute,
   PRIVATE_VIEW_QUERY_PARAMETERS,
@@ -312,7 +313,6 @@ test('local-only selections refuse sharing without a parent fallback', () => {
     '/run-filters',
     '/advanced',
     '/workspace/run/run-1/files',
-    '/workspace/run/run-1/diff',
     '/visual-review/run-1',
     '/evidence/run-1',
   ]) {
@@ -1153,11 +1153,39 @@ test('a run link keeps its meaning in Companion', () => {
   }
   const pinned = { runId: 'r1', evidenceDecision: 'dec-1', bundleDigest: bundle };
   const file = { pathname: '/evidence/[runId]', params: pinned };
-  const sharedFile = resolveSharedViewLink(
-    { companion: { ...file, artifactSelection: { runId: 'r1', path: 'a.md' } } },
-    base,
+  const share = (companion: CompanionViewLocation, web?: string) => {
+    const link = resolveSharedViewLink({ companion }, web, 'farmslot');
+    return link.status === 'available' ? (web ? link.route : link.url) : link.status;
+  };
+  assert.match(
+    share({ ...file, artifactSelection: { runId: 'r1', path: 'a.md' } }, base),
+    new RegExp(snapshot),
   );
-  assert.match(sharedFile.status === 'available' ? sharedFile.route : '', new RegExp(snapshot));
+  // The document viewer shares its own selection: a retained file's recipe run is not a slot's.
+  const viewer = {
+    pathname: '/artifacts',
+    params: {},
+    artifactSelection: {
+      runId: 'r1',
+      path: 'a.md',
+      slotId: 's1',
+      recipeRunId: 'current-artifacts',
+      decisionId: 'dec-1',
+      bundleDigest: bundle,
+    },
+  };
+  assert.match(share(viewer, base), new RegExp(`^#run/r1\\?.*artifact=a.md&${snapshot}$`));
+  const native = new URL(share(viewer));
+  for (const [key, value] of Object.entries({ ...pinned, recipeRun: 'decision-evidence' }))
+    if (key !== 'runId') assert.equal(native.searchParams.get(key), value, key);
+  // A run's diff comes back with its snapshot; a file chosen in it has no address on the web.
+  const diff = { pathname: '/workspace/run/[runId]/diff', params: pinned };
+  assert.equal(
+    companionRouteFromViewRoute(`#runs?run=r1&tab=diff&${snapshot}`),
+    `/workspace/run/r1/diff?${pins}`,
+  );
+  assert.equal(share(diff, base), `#run/r1?tab=diff&${snapshot}`);
+  assert.equal(share({ ...diff, params: { ...pinned, path: 'a.ts' } }, base), 'unavailable');
 
   // What the Runs screen itself shares: filters live in its store, not its route.
   const shared = resolveSharedViewLink(
