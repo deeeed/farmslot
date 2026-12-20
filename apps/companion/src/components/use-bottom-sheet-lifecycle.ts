@@ -17,12 +17,12 @@ import {
 } from './bottom-sheet-model';
 import {
   computeSheetExitDistance,
+  followOwner,
   initialSheetPresence,
   isAwaitingNativeDismiss,
   reduceSheetPresence,
   resolveSheetEntryFrame,
   shouldAnimateSheetClose,
-  wantsSheetOpen,
 } from './bottom-sheet-presence';
 
 /** Longest wait for UIKit's dismissal report, which normally follows within a frame or two. */
@@ -74,7 +74,8 @@ export function useSheetPresence(
 ) {
   const [presence, dispatch] = useReducer(reduceSheetPresence, visible, initialSheetPresence);
   // Follow the owner during render, so a reopened sheet never paints one closed frame.
-  if (visible !== wantsSheetOpen(presence.phase)) dispatch({ type: visible ? 'open' : 'close' });
+  const next = followOwner(presence.phase, visible);
+  if (next) dispatch(next);
 
   const onDismissRef = useRef(onDismiss);
   onDismissRef.current = onDismiss;

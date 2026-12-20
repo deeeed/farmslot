@@ -21,6 +21,7 @@ import {
 import {
   awaitsNativeDismiss,
   computeSheetExitDistance,
+  followOwner,
   initialSheetPresence,
   isAwaitingNativeDismiss,
   isSheetOnScreen,
@@ -390,7 +391,18 @@ test('a rapid reopen ignores the late end of the earlier close', () => {
   assert.equal(wantsSheetOpen(queued.phase), true);
   assert.equal(isAwaitingNativeDismiss(queued.phase), true);
   assert.equal(play(queued, { type: 'open' }), queued);
-  const reopenedLate = play(queued, { type: 'native-dismissed' });
+  // The report settles in one render against what the owner wants by then.
+  const settle = (state: SheetPresence, visible: boolean): SheetPresence => {
+    const event = followOwner(state.phase, visible);
+    return event ? settle(reduceSheetPresence(state, event), visible) : state;
+  };
+  const reported = play(queued, { type: 'native-dismissed' });
+  assert.deepEqual(
+    settle(reported, false),
+    { phase: 'closed', cycle: 0, dismissals: 1 },
+    'closed in the same render: it never opened, so no exit is left to wait for',
+  );
+  const reopenedLate = settle(reported, true);
   assert.deepEqual(reopenedLate, { phase: 'open', cycle: 1, dismissals: 0 });
   // The owed onDismiss follows the next close, exactly once.
   const dismissed = play(

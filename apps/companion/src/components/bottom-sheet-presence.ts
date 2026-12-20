@@ -5,8 +5,16 @@
  * hiding an iOS `<Modal>` and UIKit reporting it gone: presenting another modal earlier is refused.
  * `reopening` is a sheet opened again inside that gap. It waits for the report too, because React
  * Native applies a late one to the new presentation and then never reports the next close.
+ * `reopen-ready` is that report arriving: `followOwner` resolves it in the same render, so it opens
+ * only if the owner still wants it.
  */
-export type SheetPhase = 'closed' | 'open' | 'closing' | 'awaiting-dismiss' | 'reopening';
+export type SheetPhase =
+  | 'closed'
+  | 'open'
+  | 'closing'
+  | 'awaiting-dismiss'
+  | 'reopening'
+  | 'reopen-ready';
 
 export interface SheetPresence {
   phase: SheetPhase;
@@ -38,6 +46,9 @@ export function reduceSheetPresence(
         : { ...state, phase: 'open', cycle: state.cycle + 1 };
     case 'close':
       if (state.phase === 'reopening') return { ...state, phase: 'awaiting-dismiss' };
+      if (state.phase === 'reopen-ready') {
+        return { ...state, phase: 'closed', dismissals: state.dismissals + 1 };
+      }
       return state.phase === 'open' ? { ...state, phase: 'closing' } : state;
     case 'close-finished':
       if (state.phase !== 'closing' || event.cycle !== state.cycle) return state;
@@ -47,7 +58,7 @@ export function reduceSheetPresence(
     case 'native-dismissed':
       // The reopened sheet keeps its owed `onDismiss` for the next close: a follow-up modal presented
       // now would collide with it.
-      if (state.phase === 'reopening') return { ...state, phase: 'open', cycle: state.cycle + 1 };
+      if (state.phase === 'reopening') return { ...state, phase: 'reopen-ready' };
       return state.phase === 'awaiting-dismiss'
         ? { ...state, phase: 'closed', dismissals: state.dismissals + 1 }
         : state;
@@ -57,6 +68,12 @@ export function reduceSheetPresence(
 /** The owner asked for an open sheet, shown already or not. */
 export function wantsSheetOpen(phase: SheetPhase): boolean {
   return phase === 'open' || phase === 'reopening';
+}
+
+/** What the sheet must do next to match its owner's `visible`; `null` once it does. */
+export function followOwner(phase: SheetPhase, visible: boolean): SheetPresenceEvent | null {
+  if (phase !== 'reopen-ready' && visible === wantsSheetOpen(phase)) return null;
+  return { type: visible ? 'open' : 'close' };
 }
 
 /** Waits on UIKit, which reports nothing for a modal it never got to present. */

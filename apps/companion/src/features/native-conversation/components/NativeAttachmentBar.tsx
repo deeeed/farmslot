@@ -142,6 +142,28 @@ export function NativeAttachmentPreviewStrip({
   );
 }
 
+async function deleteTempFile(fileUri: string): Promise<void> {
+  try {
+    await FileSystem.deleteAsync(fileUri, { idempotent: true });
+  } catch {
+    // Best-effort temp file cleanup on device cache.
+  }
+}
+
+async function getFileSize(fileUri: string): Promise<number | null> {
+  try {
+    const info = await FileSystem.getInfoAsync(fileUri);
+    return info.exists && 'size' in info && typeof info.size === 'number' ? info.size : null;
+  } catch {
+    // An unreadable size is unknown; the read that follows reports the real failure.
+    return null;
+  }
+}
+
+function readBase64(fileUri: string): Promise<string> {
+  return FileSystem.readAsStringAsync(fileUri, { encoding: FileSystem.EncodingType.Base64 });
+}
+
 export function NativeAttachmentPickerModal({
   visible,
   capabilities,
@@ -182,31 +204,6 @@ export function NativeAttachmentPickerModal({
   const imagePickerAvailable = isImagePickerNativeAvailable();
   const documentPickerAvailable = isDocumentPickerNativeAvailable();
 
-  const deleteTempFile = useCallback(async (fileUri: string) => {
-    try {
-      await FileSystem.deleteAsync(fileUri, { idempotent: true });
-    } catch {
-      // Best-effort temp file cleanup on device cache.
-    }
-  }, []);
-
-  const getFileSize = useCallback(async (fileUri: string): Promise<number | null> => {
-    try {
-      const info = await FileSystem.getInfoAsync(fileUri);
-      return info.exists && 'size' in info && typeof info.size === 'number' ? info.size : null;
-    } catch {
-      return null;
-    }
-  }, []);
-
-  const readBase64 = useCallback(
-    (fileUri: string) =>
-      FileSystem.readAsStringAsync(fileUri, {
-        encoding: FileSystem.EncodingType.Base64,
-      }),
-    [],
-  );
-
   const discardActiveRecording = useCallback(async () => {
     if (!recordingRef.current) return;
     recordingRef.current = false;
@@ -216,7 +213,7 @@ export function NativeAttachmentPickerModal({
     } catch {
       // Recorder may already have stopped during modal dismissal/unmount.
     }
-  }, [deleteTempFile]);
+  }, []);
 
   useEffect(() => {
     if (!visible) {
@@ -239,6 +236,12 @@ export function NativeAttachmentPickerModal({
   const cancelPendingPick = () => {
     pickerSessionRef.current += 1;
     void discardActiveRecording();
+  };
+
+  /** Whether the sheet was closed since the returned check was made. */
+  const trackPickerSession = () => {
+    const session = pickerSessionRef.current;
+    return () => pickerSessionRef.current !== session;
   };
 
   const closeAll = () => {
@@ -426,14 +429,17 @@ export function NativeAttachmentPickerModal({
   };
 
   const handlePasteImage = async () => {
+    const closed = trackPickerSession();
     setStatusError('');
     try {
       const hasImage = await Clipboard.hasImageAsync();
+      if (closed()) return;
       if (!hasImage) {
         setStatusError('No image found on the clipboard.');
         return;
       }
       const image = await Clipboard.getImageAsync({ format: 'png' });
+      if (closed()) return;
       if (!image?.data) {
         setStatusError('Clipboard image could not be read.');
         return;
@@ -451,6 +457,10 @@ export function NativeAttachmentPickerModal({
           // Preview falls back to draft base64 if cache write is unavailable.
         }
       }
+      if (closed()) {
+        if (previewUri) await deleteTempFile(previewUri);
+        return;
+      }
       onAttach({
         filename: `clipboard-${Date.now()}.png`,
         mimeType: 'image/png',
@@ -459,13 +469,15 @@ export function NativeAttachmentPickerModal({
       });
       closeAll();
     } catch (cause) {
-      setStatusError(cause instanceof Error ? cause.message : String(cause));
+      if (!closed()) setStatusError(cause instanceof Error ? cause.message : String(cause));
     }
   };
 
   const handleOpenCamera = async () => {
+    const closed = trackPickerSession();
     setStatusError('');
     const current = cameraPermission?.granted ? cameraPermission : await requestCameraPermission();
+    if (closed()) return;
     if (!current?.granted) {
       setStatusError('Camera permission is required to take a photo.');
       return;
@@ -474,12 +486,17 @@ export function NativeAttachmentPickerModal({
   };
 
   const handleCapturePhoto = async () => {
+    const closed = trackPickerSession();
     setStatusError('');
     try {
       const captured = await cameraRef.current?.takePictureAsync({
         base64: true,
         quality: 0.75,
       });
+      if (closed()) {
+        if (captured?.uri) await deleteTempFile(captured.uri);
+        return;
+      }
       if (!captured?.base64) {
         setStatusError('Could not capture photo.');
         return;
@@ -492,15 +509,17 @@ export function NativeAttachmentPickerModal({
       });
       closeAll();
     } catch (cause) {
-      setStatusError(cause instanceof Error ? cause.message : String(cause));
+      if (!closed()) setStatusError(cause instanceof Error ? cause.message : String(cause));
     }
   };
 
   const handleToggleAudioRecord = async () => {
+    const closed = trackPickerSession();
     setStatusError('');
     try {
       if (!recordingRef.current) {
         const perm = await ensureMicrophonePermission();
+        if (closed()) return;
         if (!perm.granted) {
           setStatusError(perm.message);
           return;
@@ -513,6 +532,10 @@ export function NativeAttachmentPickerModal({
         };
         await audioRecorder.startRecording(config);
         recordingRef.current = true;
+        if (closed()) {
+          await discardActiveRecording();
+          return;
+        }
         setRecording(true);
         return;
       }
@@ -520,17 +543,11 @@ export function NativeAttachmentPickerModal({
       setRecording(false);
       const result = await audioRecorder.stopRecording();
       if (!result?.fileUri) {
-        setStatusError('Recorded audio file was not saved.');
+        if (!closed()) setStatusError('Recorded audio file was not saved.');
         return;
       }
-      const base64 = await readAndDeleteRecordedAudio(
-        result.fileUri,
-        (uri) =>
-          FileSystem.readAsStringAsync(uri, {
-            encoding: FileSystem.EncodingType.Base64,
-          }),
-        deleteTempFile,
-      );
+      const base64 = await readAndDeleteRecordedAudio(result.fileUri, readBase64, deleteTempFile);
+      if (closed()) return;
       onAttach({
         filename: `audio-${Date.now()}.wav`,
         mimeType: 'audio/wav',
@@ -540,14 +557,16 @@ export function NativeAttachmentPickerModal({
     } catch (cause) {
       recordingRef.current = false;
       setRecording(false);
-      setStatusError(cause instanceof Error ? cause.message : String(cause));
+      if (!closed()) setStatusError(cause instanceof Error ? cause.message : String(cause));
     }
   };
 
   const handlePasteClipboardDoc = async () => {
+    const closed = trackPickerSession();
     setStatusError('');
     try {
       const text = await Clipboard.getStringAsync();
+      if (closed()) return;
       if (!text.trim()) {
         setStatusError('Clipboard text is empty.');
         return;
@@ -559,7 +578,7 @@ export function NativeAttachmentPickerModal({
       });
       closeAll();
     } catch (cause) {
-      setStatusError(cause instanceof Error ? cause.message : String(cause));
+      if (!closed()) setStatusError(cause instanceof Error ? cause.message : String(cause));
     }
   };
 

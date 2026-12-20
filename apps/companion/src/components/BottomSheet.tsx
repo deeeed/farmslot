@@ -110,6 +110,7 @@ export function useActiveSheetCount(): number {
 }
 
 function SheetAlignedCard({
+  interactive,
   keyboardAvoiding,
   sheetAnimatedStyle,
   testID,
@@ -126,6 +127,7 @@ function SheetAlignedCard({
   bodyStyle,
   children,
 }: {
+  interactive: boolean;
   keyboardAvoiding: boolean;
   sheetAnimatedStyle: AnimatedStyle<ViewStyle>;
   testID?: string;
@@ -142,6 +144,8 @@ function SheetAlignedCard({
   bodyStyle: StyleProp<ViewStyle>;
   children: React.ReactNode;
 }) {
+  // React Native Web re-enables the children of a nested `box-none`, so this layer turns off too.
+  const pointerEvents = interactive ? 'box-none' : 'none';
   const bodyContent = (
     <View collapsable={false} style={bodyStyle}>
       {children}
@@ -178,7 +182,7 @@ function SheetAlignedCard({
   );
 
   const bounds = (
-    <View style={styles.sheetAligner} pointerEvents="box-none" onLayout={onBoundsLayout}>
+    <View style={styles.sheetAligner} pointerEvents={pointerEvents} onLayout={onBoundsLayout}>
       {card}
     </View>
   );
@@ -188,7 +192,7 @@ function SheetAlignedCard({
       <KeyboardAvoidingView
         style={styles.sheetAligner}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        pointerEvents="box-none"
+        pointerEvents={pointerEvents}
       >
         {bounds}
       </KeyboardAvoidingView>
@@ -340,7 +344,8 @@ export function BottomSheet(liveProps: BottomSheetProps) {
     reducedMotion,
   });
   const scrollContextValue = useScrollContextValue(gestures, setRegisteredScrollables);
-  const { requestDismiss, dismissing } = gestures;
+  const { requestDismiss } = gestures;
+  const interactive = open && !gestures.dismissing;
   const requestClose = useCallback(() => requestDismiss(), [requestDismiss]);
   useBottomSheetLifecycle(open, presence.phase !== 'closed', dismissible, requestClose);
 
@@ -371,10 +376,7 @@ export function BottomSheet(liveProps: BottomSheetProps) {
     >
       {onScreen ? (
         // A sheet on its way out takes no more taps, so a double tap cannot run an action twice.
-        <View
-          style={StyleSheet.absoluteFill}
-          pointerEvents={open && !dismissing ? 'box-none' : 'none'}
-        >
+        <View style={StyleSheet.absoluteFill} pointerEvents={interactive ? 'box-none' : 'none'}>
           <SheetBackdrop
             sheet={props}
             dismissible={dismissible}
@@ -383,6 +385,7 @@ export function BottomSheet(liveProps: BottomSheetProps) {
           />
           <BottomSheetDismissContext.Provider value={requestDismiss}>
             <SheetAlignedCard
+              interactive={interactive}
               keyboardAvoiding={Boolean(props.keyboardAvoiding)}
               sheetAnimatedStyle={gestures.sheetAnimatedStyle}
               testID={props.testID}
