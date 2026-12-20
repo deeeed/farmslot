@@ -98,13 +98,14 @@ test('RPC parameter normalizers enforce strict A5.5 bounds', () => {
   assert.equal(normalizeRuntimeCapabilityClaimsParams({ machine: 'bad host!' }).ok, false);
 });
 
-test('workbench URL view fields omit defaults and round-trip through validViewRoute', () => {
+test('workbench URL view fields round-trip through validViewRoute', () => {
   const params = new URLSearchParams();
   WORKBENCH_KIND_FIELD.write(params, 'all');
   WORKBENCH_FACET_FIELD.write(params, 'all');
   WORKBENCH_SEL_FIELD.write(params, '');
   WORKBENCH_PANE_FIELD.write(params, '');
-  assert.equal(params.toString(), '');
+  // The facet marks an address as a workbench view, so it is the one field written at its default.
+  assert.equal(params.toString(), 'facet=all');
 
   WORKBENCH_KIND_FIELD.write(params, 'run');
   WORKBENCH_FACET_FIELD.write(params, 'needs-you');

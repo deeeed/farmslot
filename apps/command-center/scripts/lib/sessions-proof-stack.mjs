@@ -326,7 +326,20 @@ async function withStack(seedScript, stateBody, prove) {
   startNode();
   log('gateway and UI up');
   let client;
-  let browser;
+  const browsers = [];
+  const signIn = async (secret) => {
+    const browser = await openBrowser();
+    browsers.push(browser);
+    const { page } = browser;
+    const drive = driver(page, stateBody);
+    await page.waitForSelector('.auth-secret', { timeoutMs: 60_000 });
+    await page.setInput('.auth-secret', secret);
+    await page.click('.auth-submit');
+    await until(() => page.evaluate("!!document.querySelector('.fa-main')"), 'authenticated UI');
+    // A new browser profile gets the What's New notice once, over the whole page.
+    await drive.click("named('BUTTON','Got it')");
+    return { page, drive };
+  };
   try {
     const token = JSON.parse(readFileSync(path.join(home, 'gateways.json'), 'utf8')).gateways.proof
       .secret;
@@ -345,23 +358,16 @@ async function withStack(seedScript, stateBody, prove) {
           throw error;
         });
     const call = (method, params) => client.call(method, params);
-    browser = await openBrowser();
-    const { page, errors } = browser;
-    const drive = driver(page, stateBody);
-    await page.waitForSelector('.auth-secret', { timeoutMs: 60_000 });
-    await page.setInput('.auth-secret', token);
-    await page.click('.auth-submit');
-    await until(() => page.evaluate("!!document.querySelector('.fa-main')"), 'authenticated UI');
-    // A new browser profile gets the What's New notice once, over the whole page.
-    await drive.click("named('BUTTON','Got it')");
-    const results = await prove({ client, call, create, page, drive, runs, token });
+    const { page, drive } = await signIn(token);
+    const results = await prove({ client, call, create, page, drive, runs, signIn, token });
+    const errors = browsers.flatMap((browser) => browser.errors);
     writeFileSync(
       path.join(output, 'results.json'),
       JSON.stringify({ errors, ...results }, null, 2),
     );
     assert.deepEqual(errors, [], 'no console or page errors');
   } finally {
-    await browser?.close();
+    for (const browser of browsers) await browser.close();
     client?.close?.();
     await vite.close();
   }

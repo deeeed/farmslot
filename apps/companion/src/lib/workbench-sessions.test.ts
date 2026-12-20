@@ -349,10 +349,14 @@ test("an operator's own rows are searched by the workbench's rules", () => {
   assert.deepEqual(find('run:r2 state:closed'), ['run:r2']);
   assert.deepEqual(find('prompt:"rollback plan"', true), [c1]);
   assert.deepEqual(
-    ['', 'state:closed', 'state:closed kind:run', 'state:closed kind:chat'].map((raw) =>
-      searchesClosedRuns(ownRowSearch(raw, false)),
-    ),
-    [false, true, true, false],
+    [
+      '',
+      'state:closed',
+      'state:closed kind:run',
+      'state:closed kind:chat',
+      'state:closed prompt:x',
+    ].map((raw) => searchesClosedRuns(ownRowSearch(raw, false))),
+    [false, true, true, false, false],
   );
   // Another principal's run never answers for what its row leaves out.
   assert.deepEqual(find('SECRET-3'), []);

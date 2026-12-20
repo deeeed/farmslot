@@ -1,0 +1,86 @@
+// The parts of prove-sessions-parity.mjs about who opens a workbench link: someone who never turned
+// the workbench on, and an operator the gateway refuses it to.
+import assert from 'node:assert/strict';
+
+import { viewRouteFromCompanionLink } from '@farmslot/protocol/surfaces/view-links';
+
+import { linkQuery as query } from './sessions-parity-companion-links.mjs';
+import { log, open, reload, resize } from './sessions-proof-stack.mjs';
+
+const without = (params, ...keys) =>
+  Object.fromEntries(Object.entries(params).filter(([key]) => !keys.includes(key)));
+/** View parameters only: the shell adds its own sidebar state. */
+export const viewParams = (hash) => without(query(hash), 'panels', 'sidebarWidth');
+
+/** Selects the workbench's search text and deletes it, by key. */
+export async function clearSearch({ page, drive }) {
+  await drive.click("id('workbench-search-input')");
+  for (const command of ['selectAll', 'deleteBackward'])
+    for (const type of ['keyDown', 'keyUp'])
+      await page.session.call('Input.dispatchKeyEvent', {
+        type,
+        key: 'Unidentified',
+        ...(type === 'keyDown' ? { commands: [command] } : {}),
+      });
+}
+
+/** The terminals are up, not a workbench still loading. */
+const classic = (s) => s.classic && !s.workbench;
+
+/** A workbench link opens the workbench for someone who never turned it on, and only for that visit. */
+export async function freshProfile(ctx, matrix, everyWay) {
+  const { drive, page, runs } = ctx;
+  const { click, reach } = drive;
+  const found = (s) => s.workbench && s.rows.map((row) => row.key).join() === `run:${runs.linked}`;
+  const link = '#sessions?kind=run&sessionQuery=PARITY-LINKED';
+  await everyWay(ctx, matrix, 'workbench-link-fresh', link, `${link}&facet=runs`, found);
+  await open({ page }, '#sessions');
+  await reach(classic, 'the setting is still off');
+  await open({ page }, link);
+  await reach(found, 'workbench link');
+  await click("id('sessions-workbench-classic-btn')");
+  await reach((s) => classic(s) && !query(s.hash).facet, 'back to the terminals');
+  await reload({ page });
+  await reach(classic, 'back to the terminals: reload');
+
+  // Back and Forward between two Sessions links: each address keeps its own view.
+  await open({ page }, '#sessions');
+  await reach(classic, 'plain Sessions');
+  await page.evaluate("location.hash='#sessions?facet=runs'");
+  await reach((s) => s.workbench, 'workbench from Sessions');
+  await page.evaluate('history.back()');
+  await reach(classic, 'plain Sessions: back');
+  await page.evaluate('history.forward()');
+  await reach((s) => s.workbench, 'workbench from Sessions: forward');
+
+  // What Companion shares when only a search is set, then with that search cleared.
+  const shared = viewRouteFromCompanionLink('farmslot://workers?sessionQuery=PARITY-LINKED');
+  await open({ page }, shared);
+  await reach(found, 'a search shared from Companion');
+  await clearSearch(ctx);
+  const all = await reach((s) => s.workbench && s.rows.length > 1, 'shared search cleared');
+  assert.deepEqual(viewParams(all.hash), { facet: 'all' });
+  await open({ page }, '#sessions');
+  await reach(classic, 'the setting is still off at the end');
+  await click("id('sessions-workbench-enable-btn')");
+  await reach((s) => s.workbench, 'workbench turned on');
+}
+
+/** `workbench.*` is admin-only: an operator's workbench link still leads to the runs. */
+export async function operatorLinks({ client, signIn }) {
+  const { principal } = await client.call('principal.create', {
+    subject: { type: 'service', displayName: 'Parity operator' },
+    roles: [{ role: 'operator', scope: { kind: 'global' } }],
+  });
+  const { secret } = await client.call('credential.issue', {
+    principalId: principal.id,
+    displayName: 'parity',
+  });
+  const { page, drive } = await signIn(secret);
+  await resize(page, 1280, 860, false);
+  await open({ page }, '#sessions?facet=runs');
+  await drive.reach(classic, 'an operator keeps the terminals');
+  await drive.click("id('sessions-run-list-link')");
+  await drive.reach((s) => s.inventory && s.refs.includes('PARITY-NESTED'), 'operator run list');
+  log('operator links');
+}

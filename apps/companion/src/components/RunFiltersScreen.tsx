@@ -180,7 +180,7 @@ export function RunFiltersScreen() {
       ) : null}
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Outcome</Text>
+        <Text style={styles.sectionTitle}>Outcome (not used in Active)</Text>
         <ChipRow options={STATUS_OPTIONS} selected={filters.status} onSelect={setStatus} />
       </View>
 

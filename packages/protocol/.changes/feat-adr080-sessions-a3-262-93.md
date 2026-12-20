@@ -2,3 +2,4 @@
 - `#runs` links resolve to the run list in Sessions (`#sessions?kind=run`) with every parameter kept, and Companion links to the run list round-trip to it. `normalizePlanAliasRoute` is renamed `normalizeViewAliasRoute`.
 - Run links keep more of their meaning in Companion: a finished-only list stays finished-only, a tagged list opens every run, and a recording link still names its position when shared back.
 - `sortRunListView` and `matchesWorkbenchQuery` are exported, so both apps sort runs the same way and search sessions by the gateway's own rules.
+- The `facet` parameter marks an address as a Sessions workbench view, so it is now written for All too, and a search or grouping shared from Companion opens the workbench.

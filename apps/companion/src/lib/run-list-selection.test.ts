@@ -149,10 +149,17 @@ test('a family or outcome from a Command Center link narrows the list', () => {
     row('child', { status: 'failed', familyId: 'root' }),
     row('other', { status: 'failed' }),
   ];
-  const ids = (more: Partial<CompanionRunListQuery>) =>
-    selectCompanionRunList(runs, { ...query, ...more }).map((run) => run.id);
+  const ids = (more: Partial<CompanionRunListQuery>, listed = runs) =>
+    selectCompanionRunList(listed, { ...query, ...more }).map((run) => run.id);
   assert.deepEqual(ids({ family: 'root' }), ['root', 'child']);
   assert.deepEqual(ids({ status: 'failed' }), ['child', 'other']);
   assert.deepEqual(ids({ family: 'root', status: 'failed' }), ['child']);
+  // Active keeps every run it lists, whatever outcome is chosen.
+  const live = row('live', { status: 'monitoring' });
+  assert.deepEqual(ids({ scope: 'active', status: 'failed' }, [...runs, live]), [
+    'child',
+    'other',
+    'live',
+  ]);
   assert.deepEqual(ids({ family: '', status: '' }), ['root', 'child', 'other']);
 });

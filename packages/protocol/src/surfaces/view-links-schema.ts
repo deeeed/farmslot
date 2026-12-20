@@ -62,14 +62,18 @@ export function isRunInventoryView(params: URLSearchParams): boolean {
 }
 
 /**
- * A workbench view filtered to runs, with the equal Runs facet named. Without it, clearing the
- * search or selection that tells the view apart would leave the run inventory's address.
+ * A view only the workbench has, with its facet named: the facet is what marks an address as a
+ * workbench view, so clearing the other filters does not turn it into another screen's address.
  */
-export function nameRunsFacet(params: URLSearchParams): URLSearchParams {
-  if (params.get('kind') !== 'run' || params.get('facet') || isRunInventoryView(params))
+export function nameWorkbenchFacet(params: URLSearchParams): URLSearchParams {
+  if (
+    params.get('facet') ||
+    isRunInventoryView(params) ||
+    !['kind', 'sel', 'pane'].some((key) => params.get(key))
+  )
     return params;
   const named = new URLSearchParams(params);
-  named.set('facet', 'runs');
+  named.set('facet', params.get('kind') === 'run' ? 'runs' : 'all');
   return named;
 }
 

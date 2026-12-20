@@ -26,7 +26,8 @@ export const WorkbenchRowCard = React.memo(function WorkbenchRowCard({
   depth: number;
   watched: boolean;
   onOpen: (record: WorkbenchRecord) => void;
-  onInspect: (key: WorkbenchRowKey) => void;
+  /** Absent when the reader may not read a row's details. */
+  onInspect?: (key: WorkbenchRowKey) => void;
   onToggleWatch: (record: WorkbenchRecord, event?: GestureResponderEvent) => void;
 }) {
   const view = sessionRowView(record);
@@ -36,7 +37,7 @@ export const WorkbenchRowCard = React.memo(function WorkbenchRowCard({
   const handleInspect = useCallback(
     (event: GestureResponderEvent) => {
       event.stopPropagation();
-      onInspect(record.key);
+      onInspect?.(record.key);
     },
     [onInspect, record.key],
   );
@@ -86,15 +87,17 @@ export const WorkbenchRowCard = React.memo(function WorkbenchRowCard({
           </Text>
         </View>
         {view.state ? <SessionStatusBadge label={view.state} tone={view.tone} /> : null}
-        <Pressable
-          testID={`sessions-details-${record.key}`}
-          accessibilityRole="button"
-          accessibilityLabel={`Details of ${record.title}`}
-          onPress={handleInspect}
-          hitSlop={10}
-        >
-          <Ionicons name="information-circle-outline" size={18} color={colors.textMuted} />
-        </Pressable>
+        {onInspect ? (
+          <Pressable
+            testID={`sessions-details-${record.key}`}
+            accessibilityRole="button"
+            accessibilityLabel={`Details of ${record.title}`}
+            onPress={handleInspect}
+            hitSlop={10}
+          >
+            <Ionicons name="information-circle-outline" size={18} color={colors.textMuted} />
+          </Pressable>
+        ) : null}
       </View>
       {view.context ? (
         <Text style={styles.workerRef} numberOfLines={1}>

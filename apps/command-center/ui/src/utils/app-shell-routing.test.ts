@@ -460,4 +460,7 @@ test('#runs lands on the Sessions run inventory with every parameter it carried'
     resolve('#sessions?kind=run&sessionQuery=deploy').replaceHash,
     '#sessions?kind=run&sessionQuery=deploy&facet=runs',
   );
+  assert.equal(resolve('#sessions?sel=run%3Ar1').replaceHash, '#sessions?sel=run%3Ar1&facet=all');
+  // The terminals search and group too, so those alone do not name the workbench.
+  assert.equal(resolve('#sessions?sessionQuery=deploy').replaceHash, undefined);
 });

@@ -111,10 +111,9 @@ test('pages join live rows, restart when the rows moved, and typing never blanks
   assert.deepEqual([list.remaining, list.loadingMore], [1, false]);
 
   // New text still being read, or refused, keeps the rows; another facet's never show.
-  await act(async () => list.loadMore());
   held = true;
   await show({ ...everything, query: 'leader' });
-  assert.deepEqual(keys(), ['run:r2-lead-0', 'run:r2-lead-1', 'run:r2-lead-2']);
+  assert.deepEqual(keys(), ['run:r2-lead-0', 'run:r2-lead-1']);
   // Their next page belongs to the old text, so it waits for the new text's first page.
   assert.equal(list.remaining, 0);
   await act(async () => list.loadMore());
@@ -122,6 +121,12 @@ test('pages join live rows, restart when the rows moved, and typing never blanks
   assert.ok(
     ![...states.keys(), ...listeners.keys()].some((id) => /leader.*r2:2|r2:2.*leader/.test(id)),
   );
+  await show({ ...everything, query: 'lead' });
+  held = false;
+  await act(async () => list.loadMore());
+  held = true;
+  await show({ ...everything, query: 'leader' });
+  assert.deepEqual(keys(), ['run:r2-lead-0', 'run:r2-lead-1', 'run:r2-lead-2']);
   await show({ ...everything, query: 'pr:x' });
   assert.equal(keys()[0], 'run:r2-lead-0');
   assert.match(list.refusal, /pr:/);

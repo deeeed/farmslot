@@ -5,3 +5,4 @@
 - Operators, who may list runs but not read the workbench, see their runs in Sessions too and search them with the same `state:`, `ticket:` and other terms; other people's runs stay redacted there.
 - Review's filters now include outcome and family, and a link's finished-only view and sort order apply, so a run link from Command Center shows the same runs in the same order.
 - Showing closed sessions is part of the link, and one filter choice is one step Back.
+- A link to a run's file opens that file, not just the list of files.

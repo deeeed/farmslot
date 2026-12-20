@@ -6,7 +6,7 @@ import {
 } from './settings-view-state.js';
 import {
   isRunInventoryView,
-  nameRunsFacet,
+  nameWorkbenchFacet,
   PRIVATE_VIEW_QUERY_PARAMETERS,
   resolvePlanTabFromParams,
   sanitizeShareableViewRoute,
@@ -78,6 +78,8 @@ const DIRECT_CC_TO_COMPANION: Readonly<Record<string, string>> = {
   dispatch: '/dispatch-queue',
   devices: '/devices',
 };
+
+const WORKBENCH_VIEW_KEYS = ['kind', 'sel', 'pane', 'sessionQuery', 'sessionGroup'];
 
 type BuildViewRoute = (
   name: string,
@@ -165,9 +167,10 @@ export function mapCompanionSimplePathToViewRoute(
   if (path === '/work-graphs') return route('plan', { tab: 'graph' });
   if (path === '/native-file') return mapCompanionNativeFile(one, route);
   if (path === '/settings') return mapCompanionSettings(one, route);
-  // Companion's Sessions never is the run inventory, whose address `kind=run` alone would be.
-  if (path === '/workers' && one('kind') === 'run' && !one('facet'))
-    return route('terminal', { facet: 'runs' });
+  // Companion's Sessions is the workbench, so a view of it must not open the run inventory or the
+  // terminals, which share some of its parameters.
+  if (path === '/workers' && !one('facet') && WORKBENCH_VIEW_KEYS.some((key) => one(key)))
+    return route('terminal', { facet: one('kind') === 'run' ? 'runs' : 'all' });
   const evidence = mapCompanionEvidencePath(path, one, route);
   if (evidence) return evidence;
   const collection = COMPANION_COLLECTION_TO_CC[path];
@@ -315,7 +318,7 @@ function mapTerminalToCompanion(params: URLSearchParams): string | null {
     appendRemainingParams(params, out, new Set(['worker']));
     return formatCompanionPath('/terminal/worker', out);
   }
-  appendRemainingParams(nameRunsFacet(params), out, new Set());
+  appendRemainingParams(nameWorkbenchFacet(params), out, new Set());
   return formatCompanionPath('/(tabs)/workers', out);
 }
 

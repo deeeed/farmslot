@@ -13,6 +13,9 @@ import {
   SESSION_GROUP_FIELD,
   SESSION_SEARCH_FIELD,
   type SessionGroupMode,
+  type ViewStateField,
+  type ViewStateHistory,
+  viewTextField,
   WORKBENCH_FACET_FIELD,
   WORKBENCH_KIND_FIELD,
   WORKBENCH_PANE_FIELD,
@@ -346,7 +349,7 @@ export class SessionsWorkbench extends LitElement {
     this._selectedKey = '';
     this._activePane = '';
     browserViewState.update((values) => {
-      values.set(WORKBENCH_FACET_FIELD, this._facet);
+      values.set(viewTextField(WORKBENCH_FACET_FIELD.key), '');
       values.set(WORKBENCH_KIND_FIELD, this._kind);
       values.set(WORKBENCH_SEL_FIELD, this._selectedKey);
       values.set(WORKBENCH_PANE_FIELD, this._activePane);
@@ -354,9 +357,17 @@ export class SessionsWorkbench extends LitElement {
     writeSessionsWorkbenchEnabled(false);
   }
 
+  /** Search and grouping also exist in the terminals, so their address names the workbench. */
+  private _recordShared<T>(field: ViewStateField<T>, value: T, history: ViewStateHistory): void {
+    browserViewState.update((values) => {
+      values.set(field, value);
+      values.set(WORKBENCH_FACET_FIELD, this._facet);
+    }, history);
+  }
+
   private _handleQueryInput(next: string): void {
     this._query = next;
-    browserViewState.set(SESSION_SEARCH_FIELD, next, 'replace');
+    this._recordShared(SESSION_SEARCH_FIELD, next, 'replace');
     clearTimeout(this._searchTimer);
     this._searchTimer = setTimeout(() => {
       this._debouncedQuery = next;
@@ -419,9 +430,7 @@ export class SessionsWorkbench extends LitElement {
           error: this._listError,
         },
         {
-          onGroupChange: (mode) => {
-            this._groupMode = mode;
-          },
+          onGroupChange: (mode) => this._recordShared(SESSION_GROUP_FIELD, mode, 'push'),
           onFacetChange: (facet) => {
             this._applyFilter(chooseWorkbenchFacet(facet, this._kind));
           },

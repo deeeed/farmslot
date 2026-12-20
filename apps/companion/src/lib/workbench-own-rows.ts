@@ -151,9 +151,10 @@ export function ownRowSearch(raw: string, showClosed: boolean): OwnRowSearch | n
   return { query, closed: query.state ? query.state === 'closed' : showClosed };
 }
 
-/** Whether a search asks for closed runs, the only ones that need the run history. */
+/** Whether a search can find closed runs, the only ones that need the run history. */
 export function searchesClosedRuns(search: OwnRowSearch | null): boolean {
-  return Boolean(search?.closed) && (search?.query.kind ?? 'run') === 'run';
+  if (!search?.closed || search.query.prompt) return false; // Only chats have an opening prompt.
+  return (search.query.kind ?? 'run') === 'run';
 }
 
 /** Why the caller's own rows cannot answer a search; empty when they can. */

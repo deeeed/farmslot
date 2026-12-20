@@ -63,6 +63,11 @@ export function companionLinkMapping({ failed, familyRoot }) {
       '#terminal?kind=run&sessionQuery=deploy&sessionGroup=project&facet=runs',
     ],
     [
+      '#sessions?sel=run:r1',
+      '/(tabs)/workers?sel=run%3Ar1&facet=all',
+      '#terminal?sel=run:r1&facet=all',
+    ],
+    [
       '#sessions?facet=runs&sessionGroup=flat&sel=run:r1&pane=pipeline',
       '/(tabs)/workers?facet=runs&sessionGroup=flat&sel=run%3Ar1&pane=pipeline',
       '#terminal?facet=runs&sessionGroup=flat&sel=run:r1&pane=pipeline',

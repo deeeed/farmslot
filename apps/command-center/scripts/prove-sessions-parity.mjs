@@ -4,16 +4,24 @@
 // Run: FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-sessions-parity.mjs
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 
 import {
   companionLinkMapping,
   linkQuery as query,
 } from './lib/sessions-parity-companion-links.mjs';
-import { log, open, reload, resize, runProof, until } from './lib/sessions-proof-stack.mjs';
+import {
+  clearSearch,
+  freshProfile,
+  operatorLinks,
+  viewParams,
+} from './lib/sessions-parity-profiles.mjs';
+import { env, log, open, reload, resize, runProof, until } from './lib/sessions-proof-stack.mjs';
 
 const STATE = `const list=all.find(e=>e.tagName==='RUN-LIST');const open=all.find(e=>e.tagName==='RUN-DETAIL');
   const bench=all.find(e=>e.tagName==='SESSIONS-WORKBENCH');const split=all.find(e=>e.tagName==='TERMINAL-SPLIT-VIEW');
-  return {inventory:Boolean(list&&shown(list)),workbench:Boolean(bench),split:Boolean(split),slot:split?.initialSlot??'',
+  return {inventory:Boolean(list&&shown(list)),workbench:Boolean(bench),split:Boolean(split),classic:Boolean(id('sessions-workbench-enable-btn')),slot:split?.initialSlot??'',
     layout:split?[split._layout,...split._selectedNativeSessions.map(p=>p.sessionId)]:[],
     detail:open?.runId??'',compare:(e=>e?[e.runIdA,e.runIdB]:null)(all.find(e=>e.tagName==='RUN-COMPARE')),
     family:all.find(e=>e.tagName==='FAMILY-OBSERVABILITY')?.familyId??'',
@@ -34,11 +42,6 @@ const STATE = `const list=all.find(e=>e.tagName==='RUN-LIST');const open=all.fin
     // Every text, tooltip and field value, through shadow roots, shown or not.
     page:all.filter(e=>!/^(STYLE|SCRIPT)$/.test(e.tagName)).flatMap(e=>[e.title,e.value,...[...e.childNodes].filter(n=>n.nodeType===3).map(n=>n.data.trim())])
       .filter(v=>v&&typeof v==='string').join(' ')};`;
-
-const without = (params, ...keys) =>
-  Object.fromEntries(Object.entries(params).filter(([key]) => !keys.includes(key)));
-/** View parameters only: the shell adds its own sidebar state. */
-const viewParams = (hash) => without(query(hash), 'panels', 'sidebarWidth');
 
 /** The view a link opens must be the same direct, reloaded, and reached with Back and Forward. */
 async function everyWay({ page, drive }, matrix, name, link, expected, check) {
@@ -212,6 +215,7 @@ async function runWorkflows({ client, drive, page, runs }, matrix) {
       const { runs: live } = await client.call('run.list', { limit: 200 });
       return !live.some((run) => run.id === runId);
     }, `${runId} left the live list`);
+  const stored = (dir, runId) => existsSync(path.join(env.FARMSLOT_RUNS_DIR, dir, `${runId}.json`));
   const select = async (label, q) => {
     await open({ page }, `#runs?runsTab=all&q=${q}`);
     await reach((s) => s.refs.join() === q, `${label} filtered`);
@@ -246,9 +250,11 @@ async function runWorkflows({ client, drive, page, runs }, matrix) {
   await shot(`${matrix.viewport}-bulk-select`);
   await click(button('Archive'));
   await gone(runs.archive);
+  assert.ok(stored('archive', runs.archive), 'an archived run is kept');
   await select('delete', 'PARITY-DELETE');
   await click(button('Delete'));
   await gone(runs.remove);
+  assert.ok(!stored('archive', runs.remove) && !stored('', runs.remove), 'a deleted run is gone');
 
   await open({ page }, `#runs?runsTab=all&family=${runs.familyRoot}`);
   await reach((s) => s.refs.join() === 'PARITY-FAMILY', 'family');
@@ -389,14 +395,7 @@ async function workbench(ctx, matrix) {
       s.rows.map((row) => row.key).join() === `run:${runs.linked}`,
   );
   // Clearing what told it from the run list leaves it the workbench, here and on reload.
-  await click("id('workbench-search-input')");
-  for (const command of ['selectAll', 'deleteBackward'])
-    for (const type of ['keyDown', 'keyUp'])
-      await page.session.call('Input.dispatchKeyEvent', {
-        type,
-        key: 'Unidentified',
-        ...(type === 'keyDown' ? { commands: [command] } : {}),
-      });
+  await clearSearch(ctx);
   await click("id('workbench-group-hierarchy')");
   const cleared = (s) =>
     s.workbench && !s.inventory && !s.benchSearch && s.rows.some((row) => row.kind === 'run');
@@ -419,26 +418,6 @@ async function workbench(ctx, matrix) {
   log(`${matrix.viewport} workbench`);
 }
 
-/** A workbench link opens the workbench for someone who never turned it on, and only for that visit. */
-async function freshProfile(ctx, matrix) {
-  const { drive, page, runs } = ctx;
-  const { click, reach } = drive;
-  const classic = (s) => s.split && !s.workbench;
-  const found = (s) => s.workbench && s.rows.map((row) => row.key).join() === `run:${runs.linked}`;
-  const link = '#sessions?kind=run&sessionQuery=PARITY-LINKED';
-  await everyWay(ctx, matrix, 'workbench-link-fresh', link, `${link}&facet=runs`, found);
-  await open({ page }, '#sessions');
-  await reach(classic, 'the setting is still off');
-  await open({ page }, link);
-  await reach(found, 'workbench link');
-  await click("id('sessions-workbench-classic-btn')");
-  await reach((s) => classic(s) && !query(s.hash).facet, 'back to the terminals');
-  await reload({ page });
-  await reach(classic, 'back to the terminals: reload');
-  await click("id('sessions-workbench-enable-btn')");
-  await reach((s) => s.workbench, 'workbench turned on');
-}
-
 async function prove(ctx) {
   const { client, page, runs } = ctx;
   const companionLinks = companionLinkMapping(runs);
@@ -457,11 +436,12 @@ async function prove(ctx) {
     viewports.push(matrix);
     await resize(page, width, height, mobile);
     await navigation(ctx, matrix);
-    if (viewport === 'desktop') await freshProfile(ctx, matrix);
+    if (viewport === 'desktop') await freshProfile(ctx, matrix, everyWay);
     await workbench(ctx, matrix);
     await runLinks(ctx, matrix);
     if (viewport === 'phone') await runWorkflows(ctx, matrix);
   }
+  await operatorLinks(ctx);
   return { companionLinks, viewports };
 }
 

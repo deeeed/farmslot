@@ -260,6 +260,7 @@ export function useWorkersScreenController() {
   const listExtraData = useMemo(
     () => ({
       inspector,
+      ownRows: observations.ownRows,
       list: [list.loadingMore, list.moreError, list.remaining],
       orchestratorWatchlistItems: listData.orchestratorWatchlistItems,
       showClosed,
@@ -271,6 +272,7 @@ export function useWorkersScreenController() {
       list.moreError,
       list.remaining,
       listData.orchestratorWatchlistItems,
+      observations.ownRows,
       showClosed,
       watchItems,
     ],
@@ -284,6 +286,8 @@ export function useWorkersScreenController() {
     error: watchlist.error,
     facet: view.facet,
     handleRefresh: observations.refresh,
+    /** `workbench.get` is refused with the rest, so a reader's own rows offer no details. */
+    inspectRow: observations.ownRows ? undefined : inspector.inspect,
     inspector,
     kind: view.kind,
     listExtraData,

@@ -44,7 +44,7 @@ const chat: WorkbenchRecord = {
   revision: 'r1',
 };
 
-async function markup(record: WorkbenchRecord) {
+async function markup(record: WorkbenchRecord, inspects = true) {
   const { WorkbenchRowCard } = await import('./WorkbenchRowCard');
   return renderToStaticMarkup(
     React.createElement(WorkbenchRowCard, {
@@ -52,7 +52,7 @@ async function markup(record: WorkbenchRecord) {
       depth: 0,
       watched: false,
       onOpen: () => {},
-      onInspect: () => {},
+      onInspect: inspects ? () => {} : undefined,
       onToggleWatch: () => {},
     }),
   );
@@ -68,4 +68,5 @@ test("a chat row opens, pins and shows details; another principal's only shows d
   assert.match(foreign, /another principal/);
   assert.match(foreign, /sessions-details-/);
   assert.doesNotMatch(foreign, /companion-session-watch-toggle|28 drops/);
+  assert.doesNotMatch(await markup(chat, false), /sessions-details-/);
 });

@@ -29,7 +29,8 @@ export function selectCompanionRunList(
   runs: readonly RunListRow[],
   query: CompanionRunListQuery,
 ): readonly RunListRow[] {
-  const status = query.status || undefined;
+  // As in Command Center, the outcome filters every scope but Active.
+  const status = (query.scope !== 'active' && query.status) || undefined;
   const { family } = query;
   const selected = selectRunList(family ? runs.filter((run) => run.familyId === family) : runs, {
     ...query,

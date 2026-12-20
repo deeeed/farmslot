@@ -1103,13 +1103,17 @@ test('a run link keeps its meaning in Companion', () => {
     ['#sessions?kind=run&tag=ci', '/(tabs)/runs?tag=ci&runsTab=all'],
     ['#sessions?kind=run&tag=ci&runsTab=active', '/(tabs)/runs?tag=ci&runsTab=active'],
     ['#sessions?kind=run&sessionQuery=x', '/(tabs)/workers?kind=run&sessionQuery=x&facet=runs'],
+    ['#sessions?sel=run%3Ar1', '/(tabs)/workers?sel=run%3Ar1&facet=all'],
   ])
     assert.equal(companionRouteFromViewRoute(route!), companion, route);
   // Companion's Sessions filtered to runs is not the run list.
-  assert.equal(
-    viewRouteFromCompanionLink('farmslot://workers?kind=run'),
-    '#terminal?facet=runs&kind=run',
-  );
+  for (const [workers, view] of [
+    ['?kind=run', '#terminal?facet=runs&kind=run'],
+    ['?sessionQuery=deploy', '#terminal?facet=all&sessionQuery=deploy'],
+    ['?sessionGroup=flat', '#terminal?facet=all&sessionGroup=flat'],
+    ['', '#terminal'],
+  ])
+    assert.equal(viewRouteFromCompanionLink(`farmslot://workers${workers}`), view, workers);
 
   const recording = 'artifactTrace=7&artifactPhase=end';
   const evidence = companionRouteFromViewRoute(

@@ -142,8 +142,11 @@ async function prove({ client, create, page, drive, runs }) {
     ['phone', 375, 812, true],
   ]) {
     await resize(page, width, height, mobile);
+    if (name === 'desktop') {
+      await open({ page }, '#sessions');
+      await drive.click("id('sessions-workbench-enable-btn')");
+    }
     await open({ page }, `#sessions?sel=${encodeURIComponent(key)}`);
-    if (name === 'desktop') await drive.click("id('sessions-workbench-enable-btn')");
     await chatLayers({ drive, chat, call, resume }, name);
     await runAttention({ page, drive, runs, client }, name);
   }

@@ -2,7 +2,7 @@ import type { FeatureFlagsMap } from '@farmslot/protocol';
 import {
   hasLegacyPlanBacklogParams,
   isRunInventoryView,
-  nameRunsFacet,
+  nameWorkbenchFacet,
   PLAN_ALIAS_ROUTE_TABS,
 } from '@farmslot/protocol/surfaces/view-links';
 
@@ -248,7 +248,7 @@ function shellAliasTarget(
   if (hash === 'terminal') {
     const inventory = isRunInventoryView(selection);
     if (inventory && rawPath !== 'sessions') return runInventoryHash(selection);
-    const named = nameRunsFacet(selection);
+    const named = nameWorkbenchFacet(selection);
     if (named !== selection) return buildHash(rawPath, named);
   }
   return isCanonicalizedShellAlias(rawPath) ? buildHash(hash, selection) : undefined;

@@ -68,6 +68,7 @@ const WorkersListHeader = React.memo(function WorkersListHeader({
 
 type RowProps = Pick<
   WorkersController,
+  | 'inspectRow'
   | 'inspector'
   | 'loadMore'
   | 'loadingMore'
@@ -126,7 +127,7 @@ function renderRow(item: SessionListItem, list: RowProps) {
             isNativeInWatchlist(list.orchestratorWatchlistItems, ref.executionNodeId, ref.sessionId)
           }
           onOpen={list.openRecord}
-          onInspect={list.inspector.inspect}
+          onInspect={list.inspectRow}
           onToggleWatch={list.toggleWatchedChat}
         />
       );
@@ -183,6 +184,7 @@ function renderRow(item: SessionListItem, list: RowProps) {
 
 function useWorkersRowRenderer(controller: WorkersController) {
   const {
+    inspectRow,
     inspector,
     loadMore,
     loadingMore,
@@ -208,6 +210,7 @@ function useWorkersRowRenderer(controller: WorkersController) {
   return useCallback(
     ({ item }: ListRenderItemInfo<SessionListItem>) =>
       renderRow(item, {
+        inspectRow,
         inspector,
         loadMore,
         loadingMore,
@@ -230,6 +233,7 @@ function useWorkersRowRenderer(controller: WorkersController) {
         watchItems,
       }),
     [
+      inspectRow,
       inspector,
       loadMore,
       loadingMore,
