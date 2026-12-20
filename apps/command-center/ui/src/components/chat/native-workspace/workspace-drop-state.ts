@@ -14,6 +14,9 @@ export interface WorkspaceDropHost {
   readonly disableUrlSync: boolean;
   readonly expandable: boolean;
   readonly expanded: boolean;
+  /** The chat this workspace belongs to; review notes on a drop go there by default. */
+  readonly sessionId?: string;
+  readonly executionNodeId?: string;
   requestUpdate(): void;
   dispatchEvent(event: Event): boolean;
 }
@@ -75,6 +78,12 @@ export class WorkspaceDropState {
             .dropKey=${this.key}
             .expandable=${this.host.expandable}
             .expanded=${this.host.expanded}
+            .sessionTarget=${this.host.sessionId
+              ? {
+                  sessionId: this.host.sessionId,
+                  executionNodeId: this.host.executionNodeId ?? 'local',
+                }
+              : undefined}
             @drop-preview-close=${() => void this.close()}
           ></workspace-drop-preview>`
         : nothing}`;

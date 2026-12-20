@@ -65,6 +65,11 @@ export function formatDropBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+/** A drop's display title: its label, file name, or kind. */
+export function dropTitle(drop: DropItem): string {
+  return drop.label ?? drop.artifact?.fileName ?? (drop.kind === 'link' ? 'Link' : 'Drop');
+}
+
 export function isImageArtifact(drop: DropItem): boolean {
   const ct = drop.artifact?.contentType;
   return ct === 'image/png' || ct === 'image/jpeg' || ct === 'image/webp';

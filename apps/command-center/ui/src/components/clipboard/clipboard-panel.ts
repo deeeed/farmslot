@@ -30,6 +30,7 @@ import {
   type DropKindFilter,
   dropPreviewNotice,
   dropsViewState,
+  dropTitle,
   formatDropBytes,
   isBlockedDropFrameViolation,
   isFormattedMarkdownDrop,
@@ -39,12 +40,21 @@ import {
 } from './clipboard-panel-model.js';
 import { clipboardPanelStyles } from './clipboard-panel-styles.js';
 import { DropsSearchUrlController } from './clipboard-panel-url-state.js';
+import { DropAnnotationsController } from './drop-annotations-controller.js';
+import { dropAnnotationSubject } from './drop-annotations-model.js';
+import {
+  renderAnnotatedBody,
+  renderAnnotateToggle,
+  renderMarkdownAnnotations,
+  renderOverlayStage,
+} from './drop-annotations-renderers.js';
+import { dropAnnotationsStyles } from './drop-annotations-styles.js';
 
 const dropsQuery = resourceQuery<DropListResult>(Methods.DROP_LIST, {});
 
 @customElement('clipboard-panel')
 export class ClipboardPanel extends LitElement {
-  static styles = [clipboardPanelStyles, markdownDocumentStyles];
+  static styles = [clipboardPanelStyles, markdownDocumentStyles, dropAnnotationsStyles];
 
   private readonly dropsController = new ResourceQueryController<DropListResult>(this);
   private readonly searchUrl = new DropsSearchUrlController(this, (q, drop, restore) => {
@@ -60,6 +70,7 @@ export class ClipboardPanel extends LitElement {
   private readonly markdown = new DropMarkdownLoader(readVerifiedArtifactPreview, () =>
     this.requestUpdate(),
   );
+  private readonly notes = new DropAnnotationsController(this);
 
   @state() private kindFilter: DropKindFilter = 'all';
   @state() private sourceFilter = '';
@@ -104,6 +115,17 @@ export class ClipboardPanel extends LitElement {
     const selected = this.resolveViewState().selected;
     const nextKey = selected?.artifact ? `${selected.id}:${selected.artifact.sha256}` : '';
     if (nextKey !== this.grantKey) this.resetGrantState();
+    const viewerUrl = selected?.artifact
+      ? resolveDropShareViewerUrl(gatewayHttpOrigin(), selected, this.artifactGrant?.viewerUrl)
+      : undefined;
+    this.notes.setSubject(
+      dropAnnotationSubject(selected, {
+        title: selected ? dropTitle(selected) : '',
+        url: viewerUrl,
+        frameBlocked: this.frameBlockedByCsp,
+        maxMarkdownBytes: MAX_PREVIEW_BYTES,
+      }),
+    );
   }
 
   protected override updated(): void {
@@ -190,19 +212,22 @@ export class ClipboardPanel extends LitElement {
     }
     if (state.status !== 'ready') return html`<div class="empty">Loading markdown…</div>`;
     const copyId = `${drop.id}:markdown`;
-    return renderMarkdownDocument({
-      markdown: state.text,
-      view: this.markdownView,
-      onViewChange: (view) => (this.markdownView = view),
-      testIdPrefix: 'drops',
-      actions: html`<button
-        class="btn"
-        data-testid="drops-copy-markdown"
-        @click=${() => void this.copyText(copyId, state.text)}
-      >
-        ${this.copiedId === copyId ? 'Copied markdown' : 'Copy markdown'}
-      </button>`,
-    });
+    return renderMarkdownAnnotations(
+      this.notes,
+      renderMarkdownDocument({
+        markdown: state.text,
+        view: this.markdownView,
+        onViewChange: (view) => (this.markdownView = view),
+        testIdPrefix: 'drops',
+        actions: html`<button
+          class="btn"
+          data-testid="drops-copy-markdown"
+          @click=${() => void this.copyText(copyId, state.text)}
+        >
+          ${this.copiedId === copyId ? 'Copied markdown' : 'Copy markdown'}
+        </button>`,
+      }),
+    );
   }
 
   private renderArtifactBody(drop: DropItem, title: string) {
@@ -210,7 +235,13 @@ export class ClipboardPanel extends LitElement {
     if (this.artifactError) return html`<div class="error">${this.artifactError}</div>`;
     if (!grant) return html`<div class="empty">Loading sandboxed artifact…</div>`;
     if (isImageArtifact(drop)) {
-      return html`<div class="img-preview"><img src=${grant.contentUrl} alt=${title} /></div>`;
+      return html`<div class="img-preview">
+        ${renderOverlayStage(
+          this.notes,
+          html`<img src=${grant.contentUrl} alt=${title} />`,
+          'image',
+        )}
+      </div>`;
     }
     if (isFormattedMarkdownDrop(drop, MAX_PREVIEW_BYTES))
       return this.renderMarkdownBody(drop, grant.viewerUrl);
@@ -226,16 +257,20 @@ export class ClipboardPanel extends LitElement {
       </div>`;
     }
     return html`${isMarkdownArtifact(drop)
-        ? html`<div class="empty" data-testid="drops-markdown-raw-frame">
-            Too large to format inline (${formatDropBytes(drop.artifact?.byteLength ?? 0)} &gt;
-            ${formatDropBytes(MAX_PREVIEW_BYTES)}); showing the raw file.
-          </div>`
-        : nothing}<iframe
+      ? html`<div class="empty" data-testid="drops-markdown-raw-frame">
+          Too large to format inline (${formatDropBytes(drop.artifact?.byteLength ?? 0)} &gt;
+          ${formatDropBytes(MAX_PREVIEW_BYTES)}); showing the raw file.
+        </div>`
+      : nothing}${renderOverlayStage(
+      this.notes,
+      html`<iframe
         class="frame"
         sandbox=${DROP_FRAME_SANDBOX}
         src=${grant.contentUrl}
         title=${title}
-      ></iframe>`;
+      ></iframe>`,
+      'frame',
+    )}`;
   }
 
   private renderPreview(drop: DropItem | undefined, query: typeof this.dropsController.state) {
@@ -251,7 +286,7 @@ export class ClipboardPanel extends LitElement {
     const attribution = [drop.source ?? drop.principalId, drop.sourceKind]
       .filter(Boolean)
       .join(' · ');
-    const title = drop.label ?? drop.artifact?.fileName ?? (drop.kind === 'link' ? 'Link' : 'Drop');
+    const title = dropTitle(drop);
     const canonicalViewerUrl = drop.artifact
       ? resolveDropShareViewerUrl(gatewayHttpOrigin(), drop, this.artifactGrant?.viewerUrl)
       : undefined;
@@ -270,6 +305,7 @@ export class ClipboardPanel extends LitElement {
           </div>
         </div>
         <div class="actions">
+          ${renderAnnotateToggle(this.notes)}
           ${drop.artifact && canonicalViewerUrl
             ? html`
                 <button class="btn" @click=${() => void this.copyText(drop.id, canonicalViewerUrl)}>
@@ -309,7 +345,7 @@ export class ClipboardPanel extends LitElement {
       </div>
 
       ${drop.artifact
-        ? this.renderArtifactBody(drop, title)
+        ? renderAnnotatedBody(this.notes, this.renderArtifactBody(drop, title))
         : html`<div class="text-preview">
             <pre class="text-pre">${drop.text}</pre>
           </div>`}
