@@ -20,10 +20,37 @@ function git(args: string[], cwd: string, env: NodeJS.ProcessEnv) {
   return result;
 }
 
-/** `owner/name` of a GitHub-style remote URL (scp, ssh or https form), else undefined. */
+const REPO_PART = /^[A-Za-z0-9._-]+$/;
+
+/**
+ * `owner/name` from the path of a remote URL (scp, ssh or https form), else undefined. Only the
+ * path is read: user names, passwords, hosts and query strings never reach the evidence.
+ */
 export function repoNameOfRemote(url: string): string | undefined {
-  const match = /[:/]([^/:\s]+\/[^/\s]+?)(?:\.git)?\/?$/.exec(url.trim());
-  return match?.[1];
+  const value = url.trim();
+  let pathname: string;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
+    try {
+      pathname = new URL(value).pathname;
+    } catch (error) {
+      // An unparsable remote names no repository; the caller falls back to the directory name.
+      if (error instanceof TypeError) return undefined;
+      throw error;
+    }
+  } else {
+    // scp form: [user@]host:path
+    const colon = value.indexOf(':');
+    if (colon < 0) return undefined;
+    pathname = value.slice(colon + 1);
+  }
+  const parts = pathname
+    .replace(/\.git\/?$/, '')
+    .split('/')
+    .filter(Boolean);
+  const [owner, name] = parts.slice(-2);
+  if (parts.length < 2 || !owner || !name || ![owner, name].every((part) => REPO_PART.test(part)))
+    return undefined;
+  return `${owner}/${name}`;
 }
 
 /** The subject of the worktree at `cwd`, or an error naming what is missing. */

@@ -5,7 +5,13 @@ import path from 'node:path';
 import { invalid, ObservableWorkError } from './errors.js';
 import { ensureDirectory, publishFile, readRegularFile } from './files.js';
 import type { GitSubject } from './git-subject.js';
-import { isJsonObject, MAX_SNAPSHOT_BYTES, parseStrictJsonObject, textIssue } from './json.js';
+import {
+  isJsonObject,
+  type JsonObject,
+  MAX_SNAPSHOT_BYTES,
+  parseStrictJsonObject,
+  textIssue,
+} from './json.js';
 import type { ExecutionOutcome, ProofChecks, ProofResolver, ProofTarget } from './proof.js';
 
 // A proof format for one command a tool ran and captured itself: the evidence is the command, its
@@ -23,6 +29,8 @@ export const MAX_ATTACHMENTS = 64;
 const MAX_MANIFEST_BYTES = MAX_SNAPSHOT_BYTES;
 const RUN_RESULT_FILE = 'run-result.json';
 const HEX = /^[0-9a-f]{64}$/;
+const FULL_REVISION = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const OUTCOME_SOURCES: readonly string[] = ['cli-command-capture', 'external-run-result'];
 
 /** Who established the outcome: the tool that ran the command, or a result the reader named. */
 export type CommandOutcomeSource = 'cli-command-capture' | 'external-run-result';
@@ -82,6 +90,17 @@ function checkText(values: readonly string[], what: string): void {
     const issue = textIssue(value);
     if (issue) throw invalid(`${what} ${JSON.stringify(value)} ${issue}; put it in a script file`);
   }
+}
+
+/** What can be refused before the command runs: the command line and the attachment names. */
+export function assertCapturable(argv: readonly string[], attachments: readonly string[]): void {
+  if (!argv.length) throw invalid('name the command to run after --');
+  if (attachments.length > MAX_ATTACHMENTS) throw invalid(`at most ${MAX_ATTACHMENTS} attachments`);
+  checkText(argv, 'the command argument');
+  checkText(
+    attachments.map((file) => path.basename(file)),
+    'the attachment name',
+  );
 }
 
 export const unitEvidenceStore = (root: string, id: string) =>
@@ -157,22 +176,53 @@ const isBlob = (value: unknown): value is CapturedBlob =>
   HEX.test(value.sha256) &&
   Number.isSafeInteger(value.bytes);
 
-function isManifest(value: unknown): value is CommandCaptureManifest {
-  if (!isJsonObject(value) || value.schema !== COMMAND_CAPTURE_FORMAT) return false;
-  const { subject, command, result, log, attachments } = value;
+const hasKeys = (value: JsonObject, keys: readonly string[]) =>
+  Object.keys(value).sort().join() === [...keys].sort().join();
+
+/** Exactly one exit: a code without a signal, or a signal without a code. */
+const isExit = (value: unknown) =>
+  isJsonObject(value) &&
+  hasKeys(value, ['exitCode', 'signal']) &&
+  ((Number.isSafeInteger(value.exitCode) && value.signal === null) ||
+    (value.exitCode === null && typeof value.signal === 'string' && value.signal !== ''));
+
+function isManifest(value: JsonObject): value is JsonObject & CommandCaptureManifest {
+  const { subject, command, result, log, attachments, provenance } = value;
   return (
+    hasKeys(value, [
+      'schema',
+      'subject',
+      'command',
+      'result',
+      'log',
+      'attachments',
+      'provenance',
+    ]) &&
+    value.schema === COMMAND_CAPTURE_FORMAT &&
     isJsonObject(subject) &&
+    hasKeys(subject, ['repo', 'revision', 'dirty']) &&
     typeof subject.repo === 'string' &&
+    subject.repo !== '' &&
     typeof subject.revision === 'string' &&
+    FULL_REVISION.test(subject.revision) &&
     typeof subject.dirty === 'boolean' &&
     isJsonObject(command) &&
+    hasKeys(command, ['argv']) &&
     Array.isArray(command.argv) &&
-    isJsonObject(result) &&
-    (result.exitCode === null || Number.isSafeInteger(result.exitCode)) &&
+    command.argv.length > 0 &&
+    command.argv.every((arg) => typeof arg === 'string') &&
+    isExit(result) &&
     isBlob(log) &&
+    isJsonObject(log) &&
+    Number.isSafeInteger(log.truncatedBytes) &&
     Array.isArray(attachments) &&
     attachments.length <= MAX_ATTACHMENTS &&
-    attachments.every((file) => isBlob(file) && isJsonObject(file) && typeof file.name === 'string')
+    attachments.every(
+      (file) => isBlob(file) && isJsonObject(file) && typeof file.name === 'string',
+    ) &&
+    isJsonObject(provenance) &&
+    provenance.source === 'cli-command-capture' &&
+    typeof provenance.recorder === 'string'
   );
 }
 
@@ -192,7 +242,7 @@ function loadManifest(store: string, hex: string): Loaded {
   if (typeof bytes === 'string') return { byteIntegrity: 'unresolved', reason: bytes };
   if (sha256(bytes) !== hex)
     return { byteIntegrity: 'mismatch', reason: 'bundle.json does not match its digest' };
-  let manifest: unknown;
+  let manifest: JsonObject;
   try {
     manifest = parseStrictJsonObject(bytes);
   } catch (error) {
@@ -203,6 +253,9 @@ function loadManifest(store: string, hex: string): Loaded {
   }
   if (!isManifest(manifest))
     return { byteIntegrity: 'unresolved', reason: `bundle.json is not ${COMMAND_CAPTURE_FORMAT}` };
+  // Only canonical bytes are the manifest's identity.
+  if (canonicalJson(manifest) !== bytes.toString('utf8'))
+    return { byteIntegrity: 'unresolved', reason: 'bundle.json is not canonical' };
   return { byteIntegrity: 'verified', manifest };
 }
 
@@ -243,18 +296,26 @@ function compareTarget(manifest: CommandCaptureManifest | undefined, target?: Pr
 
 const isRunResult = (value: unknown): value is CommandRunResult =>
   isJsonObject(value) &&
+  hasKeys(value, ['digest', 'repo', 'revision', 'exitCode', 'passed', 'source']) &&
   ['digest', 'repo', 'revision'].every((key) => typeof value[key] === 'string') &&
   (value.exitCode === null || Number.isSafeInteger(value.exitCode)) &&
-  typeof value.passed === 'boolean';
+  typeof value.passed === 'boolean' &&
+  typeof value.source === 'string' &&
+  OUTCOME_SOURCES.includes(value.source);
 
 function readOutcome(
   manifest: CommandCaptureManifest | undefined,
   digest: string,
   result: unknown,
-): { executionOutcome: ExecutionOutcome; reason?: string } {
+  supplied: boolean,
+): { executionOutcome: ExecutionOutcome; reason?: string; source?: CommandOutcomeSource } {
   const unverified = (reason: string) => ({ executionOutcome: 'unverified' as const, reason });
   if (result === undefined) return unverified('no run result was recorded');
   if (!isRunResult(result)) return unverified('the run result is not valid');
+  // The record names who wrote it. One found beside the bundle can only be the capture's own.
+  const { source } = result;
+  if (!supplied && source !== 'cli-command-capture')
+    return unverified('the stored run result claims another recorder');
   if (!manifest || result.digest !== digest)
     return unverified('the run result is for other evidence');
   if (
@@ -265,9 +326,9 @@ function readOutcome(
     return unverified('the run result does not match the captured run');
   if (!result.passed || result.exitCode !== 0) {
     const how = manifest.result.signal ?? `exit code ${String(manifest.result.exitCode)}`;
-    return { executionOutcome: 'failed', reason: `the command failed (${how})` };
+    return { executionOutcome: 'failed', reason: `the command failed (${how})`, source };
   }
-  return { executionOutcome: 'passed' };
+  return { executionOutcome: 'passed', source };
 }
 
 function storedRunResult(store: string, hex: string): unknown {
@@ -300,14 +361,14 @@ export function commandCaptureResolver(options: CommandProofResolverOptions): Pr
     const loaded = loadManifest(options.store, hex);
     const bytes = loaded.manifest ? checkBlobs(options.store, loaded.manifest) : loaded;
     const subject = compareTarget(loaded.manifest, target);
-    const external = options.runResult !== undefined;
-    const result = external ? options.runResult : storedRunResult(options.store, hex);
-    const outcome = readOutcome(loaded.manifest, digest, result);
+    const supplied = options.runResult !== undefined;
+    const result = supplied ? options.runResult : storedRunResult(options.store, hex);
+    const outcome = readOutcome(loaded.manifest, digest, result, supplied);
     return {
       byteIntegrity: bytes.byteIntegrity,
       targetMatch: subject.targetMatch,
       executionOutcome: outcome.executionOutcome,
-      outcomeSource: external ? 'external-run-result' : 'cli-command-capture',
+      ...(outcome.source ? { outcomeSource: outcome.source } : {}),
       reasons: [bytes.reason, subject.reason, outcome.reason].filter(
         (reason) => reason !== undefined,
       ),

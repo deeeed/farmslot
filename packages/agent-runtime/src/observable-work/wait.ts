@@ -1,5 +1,6 @@
 import { type FSWatcher, watch } from 'node:fs';
 
+import { questionRevision } from './decisions.js';
 import { ObservableWorkError, refused } from './errors.js';
 import { isTerminalWorkState, type WorkSnapshot, type WorkState } from './schema.js';
 import { readWorkUnit, unitDirectory } from './store.js';
@@ -52,9 +53,10 @@ export function waitOutcome(
       });
     return null;
   }
-  if (snapshot.ask?.reply !== undefined) return 'replied';
-  if (snapshot.ask) return null;
-  return askedAt === undefined ? 'no-question' : 'closed';
+  if (!snapshot.ask) return askedAt === undefined ? 'no-question' : 'closed';
+  // The question waited on was closed and another one opened before this read.
+  if (askedAt !== undefined && questionRevision(snapshot) !== askedAt) return 'closed';
+  return snapshot.ask.reply === undefined ? null : 'replied';
 }
 
 export async function waitForWorkUnit(
@@ -65,7 +67,7 @@ export async function waitForWorkUnit(
 ): Promise<WorkWaitResult> {
   const directory = unitDirectory(root, id);
   const first = readWorkUnit(root, id).snapshot;
-  const askedAt = first.ask ? first.seq : undefined;
+  const askedAt = questionRevision(first);
   const ready = waitOutcome(first, condition, askedAt);
   if (ready) return { snapshot: first, outcome: ready };
   return new Promise((resolve, reject) => {
@@ -87,28 +89,35 @@ export async function waitForWorkUnit(
       }
     };
     // Rename events arrive for temp files and work.json alike; each one costs one small read.
-    watcher = watch(directory, { persistent: true }, check);
-    watcher.on('error', () => {
-      // The re-read below still notices changes; a watch is only the fast path.
-      watcher?.close();
+    // A watch is only the fast path: where it cannot start or fails, the re-read below still runs.
+    try {
+      watcher = watch(directory, { persistent: true }, check);
+      watcher.on('error', () => {
+        // The interval re-read keeps waiting correctly without the watch.
+        watcher?.close();
+        watcher = undefined;
+      });
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      // No watch on this filesystem: the interval re-read is the whole mechanism.
       watcher = undefined;
-    });
+    }
     timers.push(setInterval(check, options.pollMs ?? DEFAULT_POLL_MS));
     if (options.timeoutMs !== undefined)
       timers.push(
-        setTimeout(
-          () =>
-            finish(() =>
-              reject(
-                new ObservableWorkError(
-                  'timeout',
-                  `still waiting after ${options.timeoutMs} ms; nothing changed that was awaited`,
-                  { id, currentSeq: last.seq },
-                ),
+        setTimeout(() => {
+          // One last read, so a change a missed event left unseen is not reported as a timeout.
+          check();
+          finish(() =>
+            reject(
+              new ObservableWorkError(
+                'timeout',
+                `still waiting after ${options.timeoutMs} ms; nothing changed that was awaited`,
+                { id, currentSeq: last.seq },
               ),
             ),
-          options.timeoutMs,
-        ),
+          );
+        }, options.timeoutMs),
       );
     // A write between the first read and the watch would otherwise wait for the next poll.
     check();

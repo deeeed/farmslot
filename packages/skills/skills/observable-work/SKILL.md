@@ -40,7 +40,7 @@ Inside a Farmslot run, keep using `mark`. `farmslot work reconcile --task-dir <d
 
 `prove` runs the command after `--` in the current worktree, without a shell. It keeps the exit code, the combined output (up to 8 MiB) and each `--attach <path>` file as content-addressed blobs in `<root>/<id>/evidence/`. Then it sets `proof` under the owner lock, and only if `--if-seq` still matches. Output goes to stderr as it runs. Exit 1 means the command failed. The failing evidence is still linked.
 
-The run result is the CLI's own record (`outcomeSource: cli-command-capture`), not an external verifier. `verify` checks it against the repo and HEAD of the checkout you run it in. Commit before you prove: a run on uncommitted tracked changes never verifies as a pass.
+The run result is the CLI's own record (`outcomeSource: cli-command-capture`), not an external verifier. `verify` checks it against the repo and HEAD of the checkout you run it in. Commit before you prove. A run that starts on, or leaves behind, uncommitted tracked changes never verifies as a pass. The command line is kept in the local evidence, so keep tokens out of it.
 
 ```bash
 farmslot work prove 3f2a…c9 --if-seq 5 --attach coverage/summary.json -- yarn test

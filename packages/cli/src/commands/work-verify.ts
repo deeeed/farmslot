@@ -82,7 +82,7 @@ function selectTarget(
   }
 }
 
-async function evidenceRegistry(options: VerifyOptions, root: string, id: string) {
+async function evidenceRegistry(options: VerifyOptions, root: string, snapshot: WorkSnapshot) {
   let runResult: unknown;
   if (options.runResult !== undefined) {
     // Strict, because JSON.parse would let a second "runPassed" overrule the first.
@@ -93,10 +93,16 @@ async function evidenceRegistry(options: VerifyOptions, root: string, id: string
   const registry = new Map<string, ProofResolver>([
     [
       COMMAND_CAPTURE_FORMAT,
-      commandCaptureResolver({ store: evidence ?? unitEvidenceStore(root, id), runResult }),
+      commandCaptureResolver({
+        store: evidence ?? unitEvidenceStore(root, snapshot.id),
+        runResult,
+      }),
     ],
   ]);
-  if (evidence === undefined) return registry;
+  // The Farmslot adapter needs the protocol package: load it only for a proof that may use it.
+  const format = snapshot.proof?.format;
+  if (evidence === undefined || format === undefined || format === COMMAND_CAPTURE_FORMAT)
+    return registry;
   const { FARMSLOT_EVIDENCE_FORMAT, farmslotEvidenceResolver } =
     await import('@farmslot/agent-runtime/observable-work/farmslot');
   registry.set(FARMSLOT_EVIDENCE_FORMAT, farmslotEvidenceResolver({ store: evidence, runResult }));
@@ -119,7 +125,7 @@ function registerVerify(work: Command): void {
         const selected = selectTarget(options, snapshot);
         const report = verifyWorkProof(
           snapshot.proof,
-          await evidenceRegistry(options, root, snapshot.id),
+          await evidenceRegistry(options, root, snapshot),
           selected?.target,
         );
         const target = selected ? { ...selected.target, source: selected.source } : null;

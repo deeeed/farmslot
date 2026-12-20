@@ -28,33 +28,42 @@ registerHooks({
   },
 });`;
 
+interface Envelope {
+  status: string;
+  exitCode: number;
+  data: { snapshot: { id: string; title: string }; verifiedPass?: boolean };
+}
+
 test('farmslot work runs without any other workspace package built', (t) => {
   const home = realpathSync(mkdtempSync(path.join(tmpdir(), 'farmslot-work-alone-')));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  execFileSync('git', ['init', '-q'], { cwd: home });
-  const env: NodeJS.ProcessEnv = { ...process.env, OBSERVABLE_WORK_ROOT: path.join(home, 'root') };
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+      cwd: home,
+      env: { PATH: process.env.PATH, HOME: home },
+    });
+  git('init', '-q');
+  git('-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'first');
+  const root = path.join(home, 'root');
+  const env: NodeJS.ProcessEnv = { ...process.env, OBSERVABLE_WORK_ROOT: root };
   // No tsconfig is found from this directory, so nothing maps @farmslot/* to sources.
   delete env.TSX_TSCONFIG_PATH;
-  const run = spawnSync(
-    process.execPath,
-    [
-      '--import',
-      import.meta.resolve('tsx'),
-      '--import',
-      `data:text/javascript,${encodeURIComponent(HOOK)}`,
-      ENTRY,
-      'work',
-      'init',
-      '--title',
-      'Alone',
-      '--json',
-    ],
-    { cwd: home, env, encoding: 'utf8', timeout: 20_000 },
-  );
-  assert.equal(run.status, 0, run.stderr);
-  const envelope = JSON.parse(run.stdout) as {
-    status: string;
-    data: { snapshot: { title: string } };
+  const hook = `data:text/javascript,${encodeURIComponent(HOOK)}`;
+  const work = (...args: string[]): Envelope => {
+    const run = spawnSync(
+      process.execPath,
+      ['--import', import.meta.resolve('tsx'), '--import', hook, ENTRY, 'work', ...args, '--json'],
+      { cwd: home, env, encoding: 'utf8', timeout: 20_000 },
+    );
+    assert.ok(run.stdout, run.stderr);
+    return JSON.parse(run.stdout) as Envelope;
   };
-  assert.deepEqual([envelope.status, envelope.data.snapshot.title], ['ok', 'Alone']);
+  const created = work('init', '--title', 'Alone');
+  assert.deepEqual([created.status, created.data.snapshot.title], ['ok', 'Alone']);
+  const { id } = created.data.snapshot;
+  assert.equal(work('prove', id, '--if-seq', '1', '--', 'true').exitCode, 0);
+  // An explicit evidence folder still loads nothing beyond the runtime for a captured command.
+  const store = path.join(root, id, 'evidence');
+  const verified = work('verify', id, '--store', store, '--require-pass');
+  assert.deepEqual([verified.exitCode, verified.data.verifiedPass], [0, true]);
 });

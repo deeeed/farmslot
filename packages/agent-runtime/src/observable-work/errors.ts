@@ -15,6 +15,8 @@ export interface ObservableWorkErrorDetails {
   /** The published `seq` a caller must read before it decides what to do next. */
   currentSeq?: number;
   issues?: string[];
+  /** `prove` already ran the command and stored this evidence; link it rather than run again. */
+  proof?: { format: string; digest: string };
 }
 
 /** A refused, failed or uncertain operation. `conflict` also covers edits the rules refuse. */

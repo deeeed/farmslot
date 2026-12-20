@@ -91,24 +91,39 @@ interface WaitOptions extends RootOptions {
 }
 
 /**
- * --timeout of this verb. The program's own --timeout <ms> takes the flag wherever it appears, so a
- * value given on the command line is read back from it.
+ * --timeout of this verb, in seconds. The program's own --timeout <ms> (the gateway call timeout)
+ * takes the flag wherever it appears, so a value written after `wait` is read back from it. One
+ * written before `work` stays the gateway's and is not a wait limit.
  */
 function timeoutSeconds(options: WaitOptions, cmd: Command): string | undefined {
   if (options.timeout !== undefined) return options.timeout;
+  const args = process.argv.slice(2);
+  const end = args.indexOf('--');
+  const verb = args.indexOf(cmd.name());
+  const given = args
+    .slice(verb + 1, end === -1 ? undefined : end)
+    .some((arg) => arg === '--timeout' || arg.startsWith('--timeout='));
+  if (verb === -1 || !given) return undefined;
   for (let parent = cmd.parent; parent; parent = parent.parent)
     if (parent.getOptionValueSource('timeout') === 'cli')
       return String(parent.getOptionValue('timeout'));
   return undefined;
 }
 
+/** setTimeout fires at once for a longer delay, so longer waits are refused. */
+const MAX_WAIT_MS = 2 ** 31 - 1;
+
 function waitMs(seconds: string | undefined): number | undefined {
   if (seconds === undefined) return undefined;
-  if (!/^\d+(?:\.\d+)?$/.test(seconds))
-    throw usage(`--timeout is in seconds, got ${JSON.stringify(seconds)}`, {
-      '--timeout': '<seconds>',
-    });
-  return Math.round(Number(seconds) * 1000);
+  const ms = Math.round(Number(seconds) * 1000);
+  if (!/^\d+(?:\.\d+)?$/.test(seconds) || ms > MAX_WAIT_MS)
+    throw usage(
+      `--timeout is in seconds, up to ${Math.floor(MAX_WAIT_MS / 1000)}; got ${JSON.stringify(seconds)}`,
+      {
+        '--timeout': '<seconds>',
+      },
+    );
+  return ms;
 }
 
 function registerWait(work: Command): void {

@@ -5,15 +5,17 @@ import path from 'node:path';
 import { describe, it, type TestContext } from 'node:test';
 
 import {
+  canonicalJson,
   COMMAND_CAPTURE_FORMAT,
   commandCaptureResolver,
+  storeCommandCapture,
   unitEvidenceStore,
 } from './command-proof.js';
 import { ObservableWorkError } from './errors.js';
 import { readGitSubject, repoNameOfRemote } from './git-subject.js';
 import { verifyWorkProof } from './proof.js';
 import { proveWorkUnit } from './prove.js';
-import { createWorkUnit, putWorkUnit, replyToWorkUnit } from './store.js';
+import { createWorkUnit, putWorkUnit, replyToWorkUnit, resolveWorkUnit } from './store.js';
 import { waitForWorkUnit } from './wait.js';
 import { initial, question, temporaryDirectory } from './work.test-support.js';
 
@@ -110,7 +112,7 @@ describe('observable work prove', () => {
     const forged = { ...JSON.parse(readFileSync(resultFile, 'utf8')), exitCode: 0, passed: true };
     writeFileSync(resultFile, JSON.stringify(forged));
     assert.deepEqual(verify().reasons, ['the run result does not match the captured run']);
-    assert.equal(verify(forged).outcomeSource, 'external-run-result');
+    assert.equal(verify(forged).executionOutcome, 'unverified');
     // One changed byte of the same length is a mismatch, never a pass.
     const [blob] = readdirSync(path.join(store, 'blobs', 'sha256'));
     const blobFile = path.join(store, 'blobs', 'sha256', blob!);
@@ -163,6 +165,73 @@ describe('observable work prove', () => {
     assert.equal(repoNameOfRemote('ssh://git@github.com/acme/widgets'), 'acme/widgets');
     assert.throws(() => readGitSubject(temporaryDirectory(t)), ObservableWorkError);
   });
+  it('marks a run that changed tracked files as dirty, and keeps the stored evidence on a lost race', async (t) => {
+    const { repo, options, target } = checkout(t);
+    const { id } = createWorkUnit(initial(), options);
+    const edits = await proveWorkUnit(
+      id,
+      1,
+      { argv: ['sh', '-c', 'echo edited > tracked.txt'], cwd: repo, recorder },
+      options,
+    );
+    const store = unitEvidenceStore(options.root, id);
+    const registry = new Map([[COMMAND_CAPTURE_FORMAT, commandCaptureResolver({ store })]]);
+    const report = verifyWorkProof(edits.snapshot.proof, registry, target);
+    assert.deepEqual(
+      [edits.passed, report.targetMatch, report.verifiedPass],
+      [true, 'unknown', false],
+    );
+    // Another write lands while the same command runs again: nothing is linked, the evidence is named.
+    execFileSync('git', ['-C', repo, 'checkout', '--', 'tracked.txt']);
+    const slow = { argv: ['sh', '-c', 'sleep 0.2'], cwd: repo, recorder };
+    const first = await proveWorkUnit(id, 2, slow, options);
+    const racing = proveWorkUnit(id, 3, slow, options);
+    setTimeout(() => putWorkUnit(id, 3, { note: 'moved on' }, options), 50);
+    await assert.rejects(racing, {
+      kind: 'conflict',
+      details: {
+        id,
+        currentSeq: 4,
+        proof: { format: COMMAND_CAPTURE_FORMAT, digest: first.digest },
+      },
+    });
+  });
+
+  it('refuses contradictory manifests and run results that misstate their recorder', (t) => {
+    const { home, target } = checkout(t);
+    const store = path.join(home, 'evidence');
+    const base = {
+      subject: { ...target, dirty: false },
+      argv: ['true'],
+      log: Buffer.from(''),
+      truncatedBytes: 0,
+      attachments: [],
+      recorder,
+    };
+    const resolve = (digest: string, runResult?: unknown) =>
+      verifyWorkProof(
+        { format: COMMAND_CAPTURE_FORMAT, digest },
+        new Map([[COMMAND_CAPTURE_FORMAT, commandCaptureResolver({ store, runResult })]]),
+        target,
+      );
+    const odd = storeCommandCapture(store, { ...base, exitCode: 0, signal: 'SIGTERM' });
+    assert.deepEqual(
+      [resolve(odd).byteIntegrity, resolve(odd).verifiedPass],
+      ['unresolved', false],
+    );
+    const digest = storeCommandCapture(store, { ...base, exitCode: 0, signal: null });
+    const file = path.join(store, 'bundles', digest.slice('sha256:'.length), 'run-result.json');
+    const own = JSON.parse(readFileSync(file, 'utf8'));
+    // Handing the capture's own record back as if external still reports who recorded it.
+    assert.equal(resolve(digest, own).outcomeSource, 'cli-command-capture');
+    writeFileSync(file, canonicalJson({ ...own, source: 'external-run-result' }));
+    assert.deepEqual(resolve(digest).reasons, ['the stored run result claims another recorder']);
+    assert.equal(
+      repoNameOfRemote('https://user:SECRET@git.example.com/acme/widgets.git?x=1'),
+      'acme/widgets',
+    );
+    assert.equal(repoNameOfRemote('https://user:SECRET@git.example.com/'), undefined);
+  });
 });
 
 describe('observable work wait', () => {
@@ -182,6 +251,13 @@ describe('observable work wait', () => {
       exitCode: 6,
       details: { id, currentSeq: 2 },
     });
+    // A question closed and replaced before the waiter reads again is not the one it waited on.
+    const replaced = createWorkUnit(initial(question), options);
+    const waitingOnFirst = waitForWorkUnit(root, replaced.id, {}, { timeoutMs: 5_000 });
+    resolveWorkUnit(replaced.id, 1, 'withdraw', 'running', options);
+    putWorkUnit(replaced.id, 2, question, options);
+    replyToWorkUnit(replaced.id, 3, 'keep', options);
+    assert.equal((await waitingOnFirst).outcome, 'closed');
     const plain = createWorkUnit(initial(), options);
     assert.equal((await waitForWorkUnit(root, plain.id, {})).outcome, 'no-question');
     putWorkUnit(plain.id, 1, { state: 'cancelled' }, options);

@@ -118,6 +118,13 @@ const checkAction = (context: WorkCallContext) =>
 function userAction(error: ObservableWorkError, cmd: Command, context: WorkCallContext): string {
   const verb = cmd.name();
   const id = error.details.id ?? context.id;
+  // prove already ran the command and stored its evidence: link that, never run it again.
+  const { proof } = error.details;
+  if (proof && !error.commitUnknown)
+    return workCommand(
+      `put ${id ?? '<id>'} --if-seq <seq> --proof ${proof.digest} --proof-format ${proof.format}`,
+      context,
+    );
   if (error.commitUnknown)
     return `Read what was published before acting: ${workCommand(`read ${id ?? ''}`.trim(), context)}`;
   if (error.kind === 'busy') return 'Run the same command again; nothing was written.';
