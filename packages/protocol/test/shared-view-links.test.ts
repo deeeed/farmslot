@@ -957,7 +957,7 @@ test('Desktop view links round-trip into Companion Expo Router paths and strip p
       'farmslot://view/#sessions?kind=run&run=run-1&panel=timeline',
       '/workspace/run/run-1/timeline',
     ],
-    ['farmslot://view/#sessions?kind=run&tag=ci', '/(tabs)/runs?tag=ci'],
+    ['farmslot://view/#sessions?kind=run&tag=ci', '/(tabs)/runs?tag=ci&runsTab=all'],
     [
       'farmslot://view/#sessions?kind=run&facet=attention',
       '/(tabs)/workers?kind=run&facet=attention',
@@ -1088,8 +1088,56 @@ test('#runs is an alias for the run inventory and keeps every list parameter', (
     'kind=run&facet=runs',
     'kind=run&sel=x',
     'kind=run&pane=p',
+    'kind=run&sessionQuery=deploy',
+    'kind=run&sessionGroup=project',
   ])
     assert.equal(isRunInventoryView(new URLSearchParams(workbench)), false, workbench);
+});
+
+test('a run link keeps its meaning in Companion, whose History lists every run', () => {
+  for (const [route, companion] of [
+    ['#runs?runsTab=history&status=failed', '/(tabs)/runs?runsTab=all&status=failed'],
+    ['#sessions?kind=run&tag=ci', '/(tabs)/runs?tag=ci&runsTab=all'],
+    ['#sessions?kind=run&tag=ci&runsTab=active', '/(tabs)/runs?tag=ci&runsTab=active'],
+    ['#sessions?kind=run&sessionQuery=x', '/(tabs)/workers?kind=run&sessionQuery=x'],
+  ])
+    assert.equal(companionRouteFromViewRoute(route!), companion, route);
+
+  const recording = 'artifactTrace=7&artifactPhase=end';
+  const evidence = companionRouteFromViewRoute(
+    `#sessions?kind=run&run=r1&artifactRun=r1&artifact=artifacts%2Fa.mp4&${recording}`,
+  );
+  assert.match(evidence ?? '', /^\/evidence\/r1\?/);
+  const back = new URLSearchParams(
+    viewRouteFromCompanionLink(`farmslot:/${evidence}`)?.split('?')[1],
+  );
+  assert.deepEqual([back.get('artifactTrace'), back.get('artifactPhase')], ['7', 'end']);
+
+  // What the Runs screen itself shares: filters live in its store, not its route.
+  const shared = resolveSharedViewLink(
+    {
+      companion: {
+        pathname: '/runs',
+        params: {},
+        runsTab: 'all',
+        runFilters: {
+          flow: '',
+          lane: '',
+          sort: 'newest',
+          search: '',
+          tag: '',
+          status: 'failed',
+          family: 'fam-1',
+        },
+      },
+    },
+    base,
+  );
+  assert.equal(shared.status, 'available');
+  assert.match(
+    shared.status === 'available' ? shared.route : '',
+    /^#terminal\?.*kind=run&runsTab=all&status=failed&family=fam-1/,
+  );
 });
 
 test('surface matching resolves Sessions aliases to the surface their query selects', () => {

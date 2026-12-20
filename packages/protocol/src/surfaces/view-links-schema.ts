@@ -51,15 +51,13 @@ export function viewAliasParam(path: string): readonly [key: string, value: stri
 }
 
 /**
- * Whether a Sessions query opens the run inventory (`#sessions?kind=run`). A facet, selection or
- * pane keeps `kind=run` as a filter inside the workbench.
+ * Whether a Sessions query opens the run inventory (`#sessions?kind=run`). Any parameter only the
+ * workbench has keeps `kind=run` as a filter inside it.
  */
 export function isRunInventoryView(params: URLSearchParams): boolean {
   return (
     params.get('kind') === 'run' &&
-    !params.get('facet') &&
-    !params.get('sel') &&
-    !params.get('pane')
+    !['facet', 'sel', 'pane', 'sessionQuery', 'sessionGroup'].some((key) => params.get(key))
   );
 }
 

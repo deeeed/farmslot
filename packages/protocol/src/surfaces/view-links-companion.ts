@@ -204,16 +204,7 @@ function mapRunViewToCompanion(runId: string, params: URLSearchParams): string |
     appendRemainingParams(
       params,
       out,
-      new Set([
-        'run',
-        'panel',
-        'tab',
-        'artifact',
-        'artifactRun',
-        'artifactAc',
-        'artifactTrace',
-        'recipeRun',
-      ]),
+      new Set(['run', 'panel', 'tab', 'artifact', 'artifactRun', 'artifactAc', 'recipeRun']),
     );
     return formatCompanionPath(`/evidence/${runId}`, out);
   }
@@ -304,6 +295,11 @@ function mapRunInventoryToCompanion(params: URLSearchParams): string | null {
   const listParams = new URLSearchParams(params);
   listParams.delete('kind');
   const run = listParams.get('run');
+  // Companion's History tab lists every run; Command Center opens a bare tag there too.
+  const tab = listParams.get('runsTab');
+  if (!run && (tab === 'history' || (!tab && listParams.get('tag')))) {
+    listParams.set('runsTab', 'all');
+  }
   return run
     ? mapRunViewToCompanion(run, listParams)
     : formatCompanionPath('/(tabs)/runs', listParams);

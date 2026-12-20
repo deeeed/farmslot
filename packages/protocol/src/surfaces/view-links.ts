@@ -96,6 +96,8 @@ export interface SharedRunViewSelection {
   sort: string;
   search: string;
   tag: string;
+  status: string;
+  family: string;
 }
 
 export type SharedViewLocation =
@@ -371,6 +373,8 @@ function companionViewRoute(location: CompanionViewLocation): string | null {
       sort: selection?.sort === 'newest' ? '' : (selection?.sort ?? ''),
       q: selection?.search ?? '',
       tag: selection?.tag ?? '',
+      status: selection?.status ?? '',
+      family: selection?.family ?? '',
     });
   }
   if (path === '/backlog')
