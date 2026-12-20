@@ -29,7 +29,6 @@ mock.module('./components/AnalyticsControls', {
 });
 mock.module('./components/CostSections', { namedExports: { CostSections: marker('cost') } });
 mock.module('./components/OpsSections', { namedExports: { OpsSections: marker('ops') } });
-const { AnalyticsScreen } = await import('./AnalyticsScreen');
 
 const noop = () => undefined;
 const actions: AnalyticsScreenModel['actions'] = {
@@ -68,7 +67,10 @@ const emptyResult: NonNullable<AnalyticsScreenModel['state']['observation']['dat
   dimensions: { projects: [], hosts: [], flowTypes: [], runners: [], models: [] },
 };
 
-function render(state: Pick<AnalyticsScreenModel['state'], 'observation' | 'body'>): string {
+async function render(
+  state: Pick<AnalyticsScreenModel['state'], 'observation' | 'body'>,
+): Promise<string> {
+  const { AnalyticsScreen } = await import('./AnalyticsScreen');
   return renderToStaticMarkup(
     React.createElement(AnalyticsScreen, {
       actions,
@@ -86,8 +88,8 @@ function render(state: Pick<AnalyticsScreenModel['state'], 'observation' | 'body
   );
 }
 
-test('a saved empty result still reports that its refresh failed', () => {
-  const markup = render({
+test('a saved empty result still reports that its refresh failed', async () => {
+  const markup = await render({
     observation: {
       status: 'stale',
       data: emptyResult,
@@ -99,8 +101,8 @@ test('a saved empty result still reports that its refresh failed', () => {
   assert.match(markup, /read-status/);
 });
 
-test('a read with nothing to show reports its error once, with a retry', () => {
-  const markup = render({
+test('a read with nothing to show reports its error once, with a retry', async () => {
+  const markup = await render({
     observation: { status: 'stale', error: { code: 'TIMEOUT', message: 'timed out' } },
     body: {
       kind: 'message',
