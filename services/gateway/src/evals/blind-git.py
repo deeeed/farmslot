@@ -1,6 +1,7 @@
 """Gateway-owned eval Git preparation and ignored-input parking; sent to the node on stdin."""
 import fcntl
 import fnmatch
+import glob
 import hashlib
 import json
 import os
@@ -258,6 +259,36 @@ done
 echo 'git: command not found' >&2
 exit 127
 '''
+# Facebook idb keeps companion sockets, state, pid and the stderr logs of idb_companion under a fixed
+# /tmp/idb (idb.common.constants), whatever TMPDIR says. Logs of other runs there name their
+# temporary paths, and Seatbelt denies the directory. boundary/bin/idb runs the idb of the node with
+# those constants moved into the trial directory before any idb module copies them. Its sockets
+# go in broker, the only directory where Seatbelt admits Unix connects and socket removal.
+IDB_CONSTANTS = ['BASE_IDB_FILE_PATH', 'IDB_PID_PATH', 'IDB_LOGS_PATH', 'IDB_STATE_FILE_PATH']
+IDB_MAIN = '''import sys
+# -c puts the working directory first on sys.path, where a checkout could shadow idb.
+if sys.path[:1] == [""]:
+    del sys.path[0]
+import idb.common.constants as constants
+constants.BASE_IDB_FILE_PATH = %(broker)s
+constants.IDB_PID_PATH = %(state)s + "/pid"
+constants.IDB_LOGS_PATH = %(state)s + "/logs"
+constants.IDB_STATE_FILE_PATH = %(state)s + "/state"
+sys.argv[0] = "idb"
+from idb.cli.main import main
+sys.exit(main())
+'''
+IDB_WRAPPER = '''#!/bin/sh
+(umask 077 && /bin/mkdir -p %(state)s) || exit 1
+exec %(python)s -E -B -c %(main)s "$@"
+'''
+IDB_REFUSAL = '''#!/bin/sh
+echo 'idb: the idb client of this node keeps its state in shared /tmp/idb and cannot run in this blind eval trial.' >&2
+exit 1
+'''
+# Where pip, pipx and Homebrew install the client, after PATH of the node (adapter-rn tool-paths.ts).
+IDB_LOCATIONS = ['/opt/homebrew/bin/idb', '/usr/local/bin/idb', '~/.local/bin/idb',
+                 os.path.join('~/Library/Python', '*', 'bin', 'idb')]
 SANDBOX = '/usr/bin/sandbox-exec'
 SANDBOX_REQUIRED = 'Blind eval trials need macOS sandbox-exec on the slot node; refusing an unsandboxed worker'
 NODE_INSTALLATIONS = ['farmslot-node', 'farmslot-node-dev']
@@ -938,6 +969,10 @@ def sandbox_profile(spec, capsule, tmux_sockets=None, network_ports=None):
                       *worker_access_rules(repo),
                       '(deny file-read* ' + ' '.join('(subpath %s)' % quote(path) for path in denied) + ')',
                       '(allow file-read* (subpath %s))' % quote((capsule / 'boundary').resolve())]
+    # Node realpath stats each ancestor of a boundary path, such as RECIPE_RN_IDB_PATH.
+    rules += ['(allow file-read-metadata (literal %s))' % quote(p)
+              for parent in (capsule / 'boundary').resolve().parents
+              if any(inside(parent, c.resolve()) for c in capsules) for p in path_aliases(parent)]
     # Restore trusts the retained journal and stores. Protect this capsule and
     # all sibling trees after checkout/runtime exceptions, including aliases.
     protected_capsules = capsules | {capsule}
@@ -986,9 +1021,92 @@ def sandbox_profile(spec, capsule, tmux_sockets=None, network_ports=None):
               for operation in ['file-read*', 'file-write*', 'file-link'] for p in path_aliases(repo / '.agent/.launch')]
     rules += slot_runtime_rules(spec, repo, checkouts)
     rules += worker_private_rules(spec, capsule)
-    # Last: no later allowance reopens a credential store.
+    # Last: no later allowance reopens a credential store or shared idb state.
     rules += host_secret_rules(spec, repo, capsule, checkouts)
+    rules += shared_idb_rules()
     return '\n'.join(rules + [''])
+
+
+IDB_DISCOVERY_S = 30
+
+
+def idb_python(candidate, deadline):
+    # The Python that runs one idb script, read from its shebang (pipx writes a #!/bin/sh line
+    # that execs the venv Python for paths with spaces), and its virtualenv, if it imports idb.
+    try:
+        with open(candidate, 'rb') as script:
+            lines = script.read(4096).decode(errors='replace').splitlines()[:2] + ['', '']
+    except OSError:
+        return None, None  # Removed or unreadable since the listing: not a client to run.
+    command = lines[0][2:].split() if lines[0].startswith('#!') else []
+    if command == ['/bin/sh']:
+        pipx = re.fullmatch("'''exec' '([^']+)' \"\\$0\" \"\\$@\"", lines[1])
+        command = [pipx.group(1)] if pipx else []
+    if command[:1] == ['/usr/bin/env'] and len(command) == 2:
+        command = [shutil.which(command[1]) or '']
+    python = command[0] if len(command) == 1 else ''
+    if not os.path.isabs(python) or not os.path.isfile(python) or not os.access(python, os.X_OK):
+        return None, None
+    check = ('import importlib.util, json, sys\ndel sys.path[0]\n'
+             'import idb.common.constants as c\n'
+             'missing = [n for n in %r if not isinstance(getattr(c, n, None), str)]\n'
+             'missing or importlib.util.find_spec("idb.cli.main") is None or print(json.dumps(\n'
+             '    {"idb": True, "venv": sys.prefix if sys.prefix != sys.base_prefix else None}))'
+             % IDB_CONSTANTS)
+    try:
+        found = subprocess.run([python, '-E', '-B', '-c', check], cwd='/', capture_output=True,
+                               text=True, timeout=max(deadline - time.monotonic(), 0.1))
+    except (OSError, subprocess.TimeoutExpired):
+        # An interpreter that cannot start, or not within the discovery bound, runs no client.
+        return None, None
+    try:
+        answer = json.loads(found.stdout) if found.returncode == 0 else None
+    except ValueError:
+        return None, None  # Not the probe answer: whatever ran is not a Python with idb.
+    if not isinstance(answer, dict) or answer.get('idb') is not True:
+        return None, None
+    return python, answer.get('venv')
+
+
+def write_idb_wrapper(capsule):
+    # Returns the virtualenv of the client, which Seatbelt must let it read (pipx keeps them in the
+    # denied Application Support). A node without idb gets no wrapper, and adapter-rn skips the
+    # missing RECIPE_RN_IDB_PATH file as it does an unset path. An idb this cannot redirect gets a
+    # refusing stand-in, so neither adapter-rn nor PATH falls back to the shared /tmp/idb client.
+    wrapper = capsule / 'boundary/bin/idb'
+    wrapper.unlink(missing_ok=True)
+    own = wrapper.resolve()
+    found = [Path(d) / 'idb' for d in os.environ.get('PATH', '').split(os.pathsep) if d]
+    for value in IDB_LOCATIONS:
+        found += [Path(p) for p in sorted(glob.glob(os.path.expanduser(value)))]
+    clients = {p.resolve(): None for p in found if p.is_file() and os.access(p, os.X_OK)}
+    clients.pop(own, None)
+    if not clients:
+        return None
+    deadline = time.monotonic() + IDB_DISCOVERY_S
+    for client in clients:
+        python, venv = idb_python(client, deadline) if time.monotonic() < deadline else (None, None)
+        if python:
+            break
+    else:
+        wrapper.write_text(IDB_REFUSAL)
+        wrapper.chmod(0o700)
+        return None
+    temporary = worker_temp(capsule)
+    state, broker = str(temporary / 'idb'), str(temporary / 'broker')
+    main = IDB_MAIN % {'broker': json.dumps(broker), 'state': json.dumps(state)}
+    wrapper.write_text(IDB_WRAPPER % {'state': shlex.quote(state), 'python': shlex.quote(python),
+                                      'main': shlex.quote(main)})
+    wrapper.chmod(0o700)
+    return venv if isinstance(venv, str) and (Path(venv) / 'pyvenv.cfg').is_file() else None
+
+
+def shared_idb_rules():
+    # Last, after every temp allowance. file-test-existence too: without it mkdir answers EEXIST
+    # and access() succeeds for an existing denied path, so a probe still learns it is there.
+    quote = lambda value: json.dumps(value, ensure_ascii=False)
+    return ['(deny file-read* file-write* file-link file-test-existence (subpath %s))' % quote(p)
+            for p in path_aliases('/tmp/idb')]
 
 
 def worker_temp(capsule):
@@ -1001,15 +1119,15 @@ def worker_temp(capsule):
     return directory
 
 
-def trial_browser_pids(profile):
+def owned_pids(owned):
     listing = subprocess.run(['/bin/ps', '-axww', '-o', 'pid=,command='], capture_output=True)
     if listing.returncode != 0:
-        # Without a process listing a live browser cannot be ruled out; keep the hold.
-        raise RuntimeError('Cannot list processes to stop the blind trial browser')
+        # Without a process listing a live process cannot be ruled out; keep the hold.
+        raise RuntimeError('Cannot list processes to stop blind trial processes')
     pids = []
     for line in listing.stdout.decode(errors='replace').splitlines():
         pid, _, command = line.strip().partition(' ')
-        if profile in command.split(' '):
+        if owned(command.split(' ')):
             pids.append(int(pid))
     return pids
 
@@ -1053,16 +1171,9 @@ def start_trial_browser(request):
     os.execv('/bin/sh', ['/bin/sh', '-c', request['command']])
 
 
-def stop_trial_browser(directory):
-    # The gateway starts the trial browser from the worker temp directory
-    # (blind-trial-browser.ts). Stop the browser, and every helper or
-    # replacement running with its profile, before that directory goes. The
-    # worker can rewrite its pid record, so the profile in each process's
-    # arguments is the ownership evidence; a process without it is never
-    # signalled.
-    profile = '--user-data-dir=' + str(directory / 'farmslot-trial-browser/profile')
+def stop_owned(owned, label):
     for sig in [signal.SIGTERM, signal.SIGKILL]:
-        pids = trial_browser_pids(profile)
+        pids = owned_pids(owned)
         if not pids:
             return
         for pid in pids:
@@ -1072,9 +1183,32 @@ def stop_trial_browser(directory):
                 pass  # It exited between the listing and the signal.
         for _ in range(50):
             time.sleep(0.1)
-            if not trial_browser_pids(profile):
+            if not owned_pids(owned):
                 return
-    raise RuntimeError('Blind trial browser %s did not stop' % trial_browser_pids(profile))
+    raise RuntimeError('%s %s did not stop' % (label, owned_pids(owned)))
+
+
+def stop_trial_browser(directory):
+    # The gateway starts the trial browser from the worker temp directory
+    # (blind-trial-browser.ts). Stop the browser, and every helper or
+    # replacement running with its profile, before that directory goes. The
+    # worker can rewrite its pid record, so the profile in each process's
+    # arguments is the ownership evidence; a process without it is never
+    # signalled.
+    profile = '--user-data-dir=' + str(directory / 'farmslot-trial-browser/profile')
+    stop_owned(lambda arguments: profile in arguments, 'Blind trial browser')
+
+
+def stop_idb_companions(directory):
+    # boundary/bin/idb starts each idb_companion detached, so it outlives the worker, bound to a
+    # socket in this broker. The companion and that socket argument are the ownership evidence.
+    broker = str(directory / 'broker') + '/'
+    def owned(arguments):
+        return any(os.path.basename(a) == 'idb_companion' for a in arguments) and any(
+            flag == '--grpc-domain-sock' and value.startswith(broker)
+            and value.endswith('_companion.sock') and '/' not in value[len(broker):]
+            for flag, value in zip(arguments, arguments[1:]))
+    stop_owned(owned, 'Blind trial idb companion')
 
 
 def remove_worker_temp(capsule):
@@ -1086,6 +1220,7 @@ def remove_worker_temp(capsule):
     try:
         if link.exists():
             stop_trial_browser(worker_temp(capsule))
+            stop_idb_companions(worker_temp(capsule))
             shutil.rmtree(worker_temp(capsule))
             link.unlink()
     finally:
@@ -1440,6 +1575,7 @@ def prepare_boundary(spec, capsule):
     (root / 'bin/git').write_text(GIT_WRAPPER.replace('ATTEMPTS', attempts)
                                   .replace('GIT_WRAPPER_PATH', shlex.quote(str(root / 'bin/git'))))
     (root / 'bin/git').chmod(0o700)
+    idb_venv = write_idb_wrapper(capsule)
     script = BOUNDARY_SCRIPT.replace('ATTEMPTS', attempts)
     for name in ['gh', 'deny']:
         (root / 'bin' / name).write_text(script)
@@ -1468,7 +1604,9 @@ def prepare_boundary(spec, capsule):
         state['browserCdpPort'] = port
         save(state_file, state)
     if uses_seatbelt(spec):
-        (root / 'sandbox.sb').write_text(sandbox_profile(spec, capsule, live_tmux_sockets(), network_ports))
+        readable = spec.get('hostReadableRoots', []) + ([idb_venv] if idb_venv else [])
+        (root / 'sandbox.sb').write_text(sandbox_profile({**spec, 'hostReadableRoots': readable}, capsule,
+                                                         live_tmux_sockets(), network_ports))
         checked = subprocess.run([SANDBOX, '-f', str(root / 'sandbox.sb'), '/usr/bin/true'], capture_output=True)
         if checked.returncode:
             raise RuntimeError(SANDBOX_REQUIRED + ': ' + checked.stderr.decode(errors='replace').strip())

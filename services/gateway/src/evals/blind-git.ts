@@ -266,6 +266,9 @@ const BLIND_ENVIRONMENT = [
   'GIT_CONFIG_VALUE_0',
   'GIT_CONFIG_KEY_1',
   'GIT_CONFIG_VALUE_1',
+  'GIT_CONFIG_KEY_2',
+  'GIT_CONFIG_VALUE_2',
+  'RECIPE_RN_IDB_PATH',
 ];
 
 /** Every name a blind worker may receive: the fixed list plus its runner's model entries. */
@@ -359,11 +362,17 @@ export function blindStaticEnvironment(trial: BlindTrialWorkerBoundary): Record<
     GIT_TRACE2_EVENT_NESTING: '1',
     GIT_SSH_COMMAND: `${deny} ssh`,
     // An empty helper clears inherited helpers such as a keychain.
-    GIT_CONFIG_COUNT: '2',
+    GIT_CONFIG_COUNT: '3',
     GIT_CONFIG_KEY_0: 'credential.helper',
     GIT_CONFIG_VALUE_0: '',
     GIT_CONFIG_KEY_1: 'credential.helper',
     GIT_CONFIG_VALUE_1: `!${deny} credential`,
+    // The operator's commit.gpgsign would reach a signing key or agent the trial cannot use.
+    GIT_CONFIG_KEY_2: 'commit.gpgsign',
+    GIT_CONFIG_VALUE_2: 'false',
+    // idb keeps its companion sockets, state and logs in shared /tmp/idb; this wrapper moves
+    // them into the trial directory. Absent when the node has no idb, like an unset path.
+    RECIPE_RN_IDB_PATH: `${boundary}/bin/idb`,
   };
 }
 
@@ -407,7 +416,7 @@ export function withBlindTrialBoundary(
     `unset ${trial.browserCdpPort ? 'CDP_PORT RECIPE_CDP_PORT ' : ''}FARMSLOT_BLIND_CDP_PORT FARMSLOT_BLIND_TRIAL FARMSLOT_BLIND_SEATBELT`,
     ...Object.entries(blindStaticEnvironment(trial)).map(
       ([name, value]) =>
-        // Only the 0/1/2 flags stay bare.
+        // Only single-digit flags and counts stay bare.
         `export ${name}=${/^[0-9]$/.test(value) ? value : shSingleQuote(value)}`,
     ),
     `export PATH=${shSingleQuote(`${boundary}/bin`)}:"$PATH"`,
