@@ -9,19 +9,15 @@ import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { CdpSession, CdpWebPage } from '../../../packages/recipe-runner/src/runtime/cdp.ts';
-
 import { pointerGestureEvents } from './cdp-pointer.mjs';
+import { closeBrowser, driver, openBrowser } from './shell-redesign-proof-browser.mjs';
 import {
-  assertRunning,
-  cdpPort,
   interrupted,
   output,
   readPrimaryNotes,
   seed,
   startStack,
   stopStack,
-  ui,
   until,
   writePrimaryNotes,
 } from './shell-redesign-proof-fixture.mjs';
@@ -29,113 +25,6 @@ import {
 const started = Date.now();
 const log = (step, detail = '') =>
   console.log(`[${((Date.now() - started) / 1000).toFixed(1)}s] ${step} ${detail}`.trimEnd());
-
-// Runs in the page: every element, through shadow roots, that is actually shown.
-const PAGE_HELPERS = `
-  const walk=r=>[...r.querySelectorAll('*')].flatMap(e=>e.shadowRoot?[e,...walk(e.shadowRoot)]:[e]);
-  const all=walk(document);
-  const shown=e=>{const b=e.getBoundingClientRect();return b.width>0&&b.height>0;};
-  const ids=n=>all.filter(e=>e.dataset?.testid===n&&shown(e));
-  const id=n=>ids(n)[0];
-  const tag=n=>all.find(e=>e.tagName===n&&shown(e));
-  const text=e=>(e?.shadowRoot??e)?.textContent.replace(/\\s+/g,' ').trim()??'';
-  const box=e=>{if(!e)return null;const b=e.getBoundingClientRect();
-    return {left:b.left,top:b.top,right:b.right,bottom:b.bottom};};
-  // Why a press in the middle of \`e\` (its first line, when it wraps) would not reach it, or '' when it would.
-  const blocked=e=>{if(!e)return 'missing';const b=e.getClientRects()[0];if(!b)return 'hidden';
-    if(b.left<0||b.right>innerWidth+1||b.top<0||b.bottom>innerHeight+1)return 'off screen';
-    const x=b.left+b.width/2,y=b.top+b.height/2;let t=document.elementFromPoint(x,y);
-    while(t?.shadowRoot){const n=t.shadowRoot.elementFromPoint(x,y);if(!n||n===t)break;t=n;}
-    return t&&(e.contains(t)||t.contains(e))?'':'under '+t?.tagName+' '+(t?.className??'');};`;
-const inPage = (body) => `(()=>{${PAGE_HELPERS}${body}})()`;
-
-let closeBrowser;
-async function openBrowser() {
-  const version = await (await fetch(`http://127.0.0.1:${cdpPort}/json/version`)).json();
-  const browser = await CdpSession.connect(version.webSocketDebuggerUrl);
-  assertRunning();
-  const context = browser.call('Target.createBrowserContext');
-  closeBrowser = async () => {
-    const { browserContextId } = await context;
-    await browser.call('Target.disposeBrowserContext', { browserContextId });
-    browser.close();
-  };
-  const { browserContextId } = await context;
-  const { targetId } = await browser.call('Target.createTarget', {
-    url: `${ui}/#fleet`,
-    browserContextId,
-  });
-  const targets = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
-  const page = await CdpWebPage.connectToTarget(targets.find((target) => target.id === targetId));
-  const errors = [];
-  await page.session.call('Runtime.enable');
-  page.session.on('Runtime.exceptionThrown', (event) =>
-    errors.push(event.exceptionDetails?.exception?.description ?? event.exceptionDetails?.text),
-  );
-  page.session.on('Runtime.consoleAPICalled', (event) => {
-    // The proof server runs without Vite's reload socket; its notice is not the app's.
-    const message = event.args?.map((arg) => arg.value ?? arg.description).join(' ') ?? '';
-    if (event.type === 'error' && !message.startsWith('[vite]')) errors.push(message);
-  });
-  return { page, errors };
-}
-
-function driver(page) {
-  const read = (body) => page.evaluate(inPage(body));
-  const capture = async (name) => {
-    const { data } = await page.session.call('Page.captureScreenshot', { format: 'png' });
-    writeFileSync(path.join(output, `${name}.png`), Buffer.from(data, 'base64'));
-  };
-  const reach = (body, label) =>
-    until(() => read(body), label).catch(async (error) => {
-      await capture('failure');
-      throw error;
-    });
-  const overflow = async (name) =>
-    assert.equal(
-      await read('return document.documentElement.scrollWidth-innerWidth;'),
-      0,
-      `${name} overflow`,
-    );
-  // A real press in the middle of the element, once nothing covers it and it holds still.
-  const click = async (find) => {
-    let last;
-    let why = '';
-    const point = await until(async () => {
-      const next = await read(`const e=${find};if(!e||e.disabled)return null;
-        e.scrollIntoView({block:'nearest'});const b=e.getClientRects()[0];if(!b)return null;
-        return {x:b.left+b.width/2,y:b.top+b.height/2,why:blocked(e)};`);
-      why = next?.why ?? 'missing or disabled';
-      const settled = next && !why && last?.x === next.x && last.y === next.y;
-      last = next;
-      return settled ? next : null;
-    }, find).catch(async (error) => {
-      await capture('failure');
-      throw new Error(`${error.message} (${why})`);
-    });
-    for (const event of pointerGestureEvents(point))
-      await page.session.call('Input.dispatchMouseEvent', event);
-  };
-  const key = async (name, code, windowsVirtualKeyCode, modifiers = 0) => {
-    for (const type of ['keyDown', 'keyUp'])
-      await page.session.call('Input.dispatchKeyEvent', {
-        type,
-        key: name,
-        code,
-        windowsVirtualKeyCode,
-        modifiers,
-      });
-  };
-  const route = async (hash, ready = 'true') => {
-    await page.evaluate(`location.hash=${JSON.stringify(hash)}`);
-    await reach(`return ${ready};`, hash);
-  };
-  const shot = async (name) => {
-    await capture(name);
-    await overflow(name);
-  };
-  return { read, reach, click, key, route, shot };
-}
 
 const CAPACITY = "tag('SLOT-CAPACITY-STRIP')";
 
@@ -254,8 +143,25 @@ async function launchers({ read, reach, click, key, shot }, name) {
   // On a phone, following a link closes it and uncovers the page.
   await click(name === 'phone' ? "id('sidebar-settings')" : toggle);
   await reach("return !text(id('sidebar-settings')).includes('Settings');", 'collapsed sidebar');
-  if (name === 'phone')
+  if (name === 'phone') {
+    const collapsed = "!text(id('sidebar-settings')).includes('Settings')";
     await reach("return blocked(id('settings-tab-interface'))==='';", 'the page is uncovered');
+    // So does Quick Jump, opened from the sidebar itself.
+    await click(toggle);
+    await click("id('cc-command-palette-trigger')");
+    await reach(
+      `return ${collapsed}&&all.some(e=>e.getAttribute?.('role')==='option'&&shown(e));`,
+      'Quick Jump closes it',
+    );
+    await key('Escape', 'Escape', 27);
+    // And so does tabbing past its last control, which would otherwise focus something covered.
+    await click(toggle);
+    await reach("return text(id('sidebar-settings')).includes('Settings');", 'expanded again');
+    const inSidebar = "document.activeElement.closest('farm-app > nav')";
+    for (let tab = 0; tab < 40 && (await read(`return Boolean(${inSidebar});`)); tab += 1)
+      await key('Tab', 'Tab', 9);
+    await reach(`return !${inSidebar}&&${collapsed};`, 'tabbing out closes it');
+  }
 
   for (const [item, hash] of [
     ['dispatch', '#dispatch'],
@@ -488,7 +394,7 @@ try {
   log('PASS', output);
 } finally {
   try {
-    await closeBrowser?.();
+    await closeBrowser();
   } finally {
     await stopStack();
   }

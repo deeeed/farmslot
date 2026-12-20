@@ -84,18 +84,24 @@ export function applyShellHash(host: AppShellHost): void {
   preloadShellRoutePanel(host);
 }
 
+/**
+ * A phone's expanded sidebar covers the page. Using or focusing anything outside it, or following
+ * one of its links, closes it.
+ */
+export function dismissPhoneSidebar(host: AppShellHost, event: Event): void {
+  if (!host._sidebarExpanded || !window.matchMedia('(max-width: 720px)').matches) return;
+  const path = event.composedPath().filter((node) => node instanceof Element);
+  const inside = path.some((node) => node.matches('farm-app > nav'));
+  const followsLink =
+    event instanceof MouseEvent &&
+    isPrimaryUnmodifiedClick(event) &&
+    path.some((node) => node instanceof HTMLAnchorElement);
+  if (!inside || followsLink) host.toggleSidebar();
+}
+
 export function handleWorkspaceAnchorNavigation(host: AppShellHost, event: MouseEvent): void {
   const link = event.composedPath().find((node) => node instanceof HTMLAnchorElement);
   if (!(link instanceof HTMLAnchorElement)) return;
-  // A phone's expanded sidebar covers the page, so following one of its links closes it. This runs
-  // first because the link inherits the sidebar state.
-  if (
-    host._sidebarExpanded &&
-    isPrimaryUnmodifiedClick(event) &&
-    link.closest('farm-app > nav') &&
-    window.matchMedia('(max-width: 720px)').matches
-  )
-    host.toggleSidebar();
   const snapshot = currentLocationSnapshot();
   applyWorkspaceAnchorNavigation({
     link,

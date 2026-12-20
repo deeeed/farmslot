@@ -48,6 +48,7 @@ import { preloadShellRoutePanel, shellLazyPanels } from './lazy-panels.js';
 import { maybeOpenWhatsNew } from './modals-controller.js';
 import {
   applyShellHash,
+  dismissPhoneSidebar,
   handleGlobalShellKeyDown,
   handleWorkspaceAnchorNavigation,
   navigateShellRoute,
@@ -167,7 +168,10 @@ export function connectShellSubscriptions(host: AppShellHost): () => void {
     applyShellHash(host);
     if (host.copilotOverlayOpen) host.requestUpdate();
   };
+  const onFocusIn = (event: Event) => dismissPhoneSidebar(host, event);
   const onWorkspaceNavigation = (event: Event) => {
+    // First, because a link inherits the sidebar state.
+    dismissPhoneSidebar(host, event);
     if (event instanceof MouseEvent) handleWorkspaceAnchorNavigation(host, event);
   };
   const onGlobalKeyDown = (event: KeyboardEvent) => handleGlobalShellKeyDown(host, event);
@@ -198,6 +202,7 @@ export function connectShellSubscriptions(host: AppShellHost): () => void {
 
   applyShellHash(host);
   window.addEventListener('hashchange', onHashChange);
+  host.addEventListener('focusin', onFocusIn);
   host.addEventListener('click', onWorkspaceNavigation, true);
   host.addEventListener('auxclick', onWorkspaceNavigation, true);
   host.addEventListener('contextmenu', onWorkspaceNavigation, true);
@@ -255,6 +260,7 @@ export function connectShellSubscriptions(host: AppShellHost): () => void {
     host.uiUpdatePoller?.dispose();
     host.uiUpdatePoller = undefined;
     window.removeEventListener('hashchange', onHashChange);
+    host.removeEventListener('focusin', onFocusIn);
     host.removeEventListener('click', onWorkspaceNavigation, true);
     host.removeEventListener('auxclick', onWorkspaceNavigation, true);
     host.removeEventListener('contextmenu', onWorkspaceNavigation, true);

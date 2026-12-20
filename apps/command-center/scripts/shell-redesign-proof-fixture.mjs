@@ -209,7 +209,7 @@ export function writePrimaryNotes() {
 
 export const readPrimaryNotes = () => primaryNotes.map((file) => readFileSync(file, 'utf8'));
 
-let vite;
+let starting;
 let client;
 /** Gateway, UI and seeded sessions; `client` is the operator's own connection. */
 export async function startStack() {
@@ -219,23 +219,21 @@ export async function startStack() {
   process.env.FARMSLOT_DEV_UI_HMR = '0';
   process.env.GATEWAY_PORT = String(port);
   const handlers = process.listeners('SIGTERM');
-  await Promise.all([
-    createServer({
-      configFile: path.join(source, 'apps/command-center/ui/vite.config.ts'),
-      cacheDir: path.join(temporary, 'vite-cache'),
-      logLevel: 'error',
-      define: { 'import.meta.env.VITE_FARMSLOT_DEV_GATEWAY_PORT': JSON.stringify('') },
-      server: { host: '127.0.0.1', port: uiPort, strictPort: true, hmr: false },
-    }).then((server) => {
-      vite = server;
-      assertRunning();
-      return server.listen();
-    }),
-    startGateway(),
-  ]);
-  // Vite exits the process on SIGTERM, which would skip the proof's cleanup.
-  for (const listener of process.listeners('SIGTERM'))
-    if (!handlers.includes(listener)) process.removeListener('SIGTERM', listener);
+  starting = createServer({
+    configFile: path.join(source, 'apps/command-center/ui/vite.config.ts'),
+    cacheDir: path.join(temporary, 'vite-cache'),
+    logLevel: 'error',
+    define: { 'import.meta.env.VITE_FARMSLOT_DEV_GATEWAY_PORT': JSON.stringify('') },
+    server: { host: '127.0.0.1', port: uiPort, strictPort: true, hmr: false },
+  });
+  const listening = starting.then((server) => {
+    // Vite exits the process on SIGTERM, which would skip the proof's cleanup.
+    for (const listener of process.listeners('SIGTERM'))
+      if (!handlers.includes(listener)) process.removeListener('SIGTERM', listener);
+    assertRunning();
+    return server.listen();
+  });
+  const [vite] = await Promise.all([listening, startGateway()]);
   // A closing page can reset its proxied gateway socket; unhandled, that would skip the cleanup.
   vite.httpServer.on('connection', (socket) =>
     socket.on('error', (error) => {
@@ -252,7 +250,9 @@ export async function stopStack() {
   stopping = true;
   try {
     client?.close?.();
-    await Promise.all([vite?.close(), stopGateway()]);
+    // A failed start has already failed the proof; there is no server to close then.
+    const server = starting?.catch(() => undefined);
+    await Promise.all([server?.then((vite) => vite?.close()), stopGateway()]);
   } finally {
     // The fixture runner runs from its own directory, outside the state root the stack stop scans.
     spawnSync('pkill', ['-f', fixture.cwd]);
