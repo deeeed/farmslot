@@ -1,6 +1,7 @@
 """Gateway-owned eval Git preparation and ignored-input parking; sent to the node on stdin."""
 import fcntl
 import fnmatch
+import glob
 import hashlib
 import json
 import os
@@ -258,6 +259,32 @@ done
 echo 'git: command not found' >&2
 exit 127
 '''
+# Facebook idb keeps companion sockets, state, pid and the stderr logs of idb_companion under a fixed
+# /tmp/idb (idb.common.constants), whatever TMPDIR says. Logs of other runs there name their
+# temporary paths, and Seatbelt denies the directory. boundary/bin/idb runs the idb of the node with
+# those constants moved into the trial directory before any idb module copies them. Its sockets
+# go in broker, the only directory where Seatbelt admits Unix connects and socket removal.
+IDB_CONSTANTS = ['BASE_IDB_FILE_PATH', 'IDB_PID_PATH', 'IDB_LOGS_PATH', 'IDB_STATE_FILE_PATH']
+IDB_MAIN = '''import sys
+# -c puts the working directory first on sys.path, where a checkout could shadow idb.
+if sys.path[:1] == [""]:
+    del sys.path[0]
+import idb.common.constants as constants
+constants.BASE_IDB_FILE_PATH = %(broker)s
+constants.IDB_PID_PATH = %(state)s + "/pid"
+constants.IDB_LOGS_PATH = %(state)s + "/logs"
+constants.IDB_STATE_FILE_PATH = %(state)s + "/state"
+sys.argv[0] = "idb"
+from idb.cli.main import main
+sys.exit(main())
+'''
+IDB_WRAPPER = '''#!/bin/sh
+(umask 077 && /bin/mkdir -p %(state)s) || exit 1
+exec %(python)s -E -B -c %(main)s "$@"
+'''
+# Where pip, pipx and Homebrew install the client, after PATH of the node (adapter-rn tool-paths.ts).
+IDB_LOCATIONS = ['/opt/homebrew/bin/idb', '/usr/local/bin/idb', '~/.local/bin/idb',
+                 os.path.join('~/Library/Python', '*', 'bin', 'idb')]
 SANDBOX = '/usr/bin/sandbox-exec'
 SANDBOX_REQUIRED = 'Blind eval trials need macOS sandbox-exec on the slot node; refusing an unsandboxed worker'
 NODE_INSTALLATIONS = ['farmslot-node', 'farmslot-node-dev']
@@ -986,9 +1013,68 @@ def sandbox_profile(spec, capsule, tmux_sockets=None, network_ports=None):
               for operation in ['file-read*', 'file-write*', 'file-link'] for p in path_aliases(repo / '.agent/.launch')]
     rules += slot_runtime_rules(spec, repo, checkouts)
     rules += worker_private_rules(spec, capsule)
-    # Last: no later allowance reopens a credential store.
+    # Last: no later allowance reopens a credential store or shared idb state.
     rules += host_secret_rules(spec, repo, capsule, checkouts)
+    rules += shared_idb_rules()
     return '\n'.join(rules + [''])
+
+
+def idb_interpreter(own):
+    # The Python that runs the idb script of the node, read from its shebang (pipx writes a
+    # #!/bin/sh line that execs the venv Python for paths with spaces). Never this wrapper.
+    found = [Path(d) / 'idb' for d in os.environ.get('PATH', '').split(os.pathsep) if d]
+    for value in IDB_LOCATIONS:
+        found += [Path(p) for p in sorted(glob.glob(os.path.expanduser(value)))]
+    for candidate in found:
+        if not candidate.is_file() or not os.access(candidate, os.X_OK) or candidate.resolve() == own:
+            continue
+        with open(candidate, 'rb') as script:
+            lines = script.read(4096).decode(errors='replace').splitlines()[:2] + ['', '']
+        command = lines[0][2:].split() if lines[0].startswith('#!') else []
+        if command == ['/bin/sh']:
+            pipx = re.fullmatch("'''exec' '([^']+)' \"\\$0\" \"\\$@\"", lines[1])
+            command = [pipx.group(1)] if pipx else []
+        if command[:1] == ['/usr/bin/env'] and len(command) == 2:
+            command = [shutil.which(command[1]) or '']
+        if len(command) != 1 or not os.path.isabs(command[0]):
+            continue
+        check = ('import sys\ndel sys.path[0]\n'
+                 'import importlib.util, idb.common.constants as c\n'
+                 'missing = [n for n in %r if not isinstance(getattr(c, n, None), str)]\n'
+                 'missing or importlib.util.find_spec("idb.cli.main") is None or print(\n'
+                 '    sys.prefix if sys.prefix != sys.base_prefix else "")' % IDB_CONSTANTS)
+        found = subprocess.run([command[0], '-E', '-B', '-c', check], cwd='/', capture_output=True,
+                               text=True, timeout=60)
+        if found.returncode == 0 and found.stdout.endswith('\n'):
+            return command[0], found.stdout.strip()
+    return None, None
+
+
+def write_idb_wrapper(capsule):
+    # A node without a usable idb gets no wrapper; RECIPE_RN_IDB_PATH then names a missing file,
+    # which adapter-rn skips, as it does an unset path.
+    # Returns the virtualenv of the client, which Seatbelt must let it read (pipx keeps them in the
+    # denied Application Support).
+    wrapper = capsule / 'boundary/bin/idb'
+    wrapper.unlink(missing_ok=True)
+    python, venv = idb_interpreter(wrapper.resolve())
+    if not python:
+        return None
+    temporary = worker_temp(capsule)
+    state, broker = str(temporary / 'idb'), str(temporary / 'broker')
+    main = IDB_MAIN % {'broker': json.dumps(broker), 'state': json.dumps(state)}
+    wrapper.write_text(IDB_WRAPPER % {'state': shlex.quote(state), 'python': shlex.quote(python),
+                                      'main': shlex.quote(main)})
+    wrapper.chmod(0o700)
+    return venv if venv and (Path(venv) / 'pyvenv.cfg').is_file() else None
+
+
+def shared_idb_rules():
+    # Last, after every temp allowance. file-test-existence too: without it mkdir answers EEXIST
+    # and access() succeeds for an existing denied path, so a probe still learns it is there.
+    quote = lambda value: json.dumps(value, ensure_ascii=False)
+    return ['(deny file-read* file-write* file-link file-test-existence (subpath %s))' % quote(p)
+            for p in path_aliases('/tmp/idb')]
 
 
 def worker_temp(capsule):
@@ -1440,6 +1526,7 @@ def prepare_boundary(spec, capsule):
     (root / 'bin/git').write_text(GIT_WRAPPER.replace('ATTEMPTS', attempts)
                                   .replace('GIT_WRAPPER_PATH', shlex.quote(str(root / 'bin/git'))))
     (root / 'bin/git').chmod(0o700)
+    idb_venv = write_idb_wrapper(capsule)
     script = BOUNDARY_SCRIPT.replace('ATTEMPTS', attempts)
     for name in ['gh', 'deny']:
         (root / 'bin' / name).write_text(script)
@@ -1468,7 +1555,9 @@ def prepare_boundary(spec, capsule):
         state['browserCdpPort'] = port
         save(state_file, state)
     if uses_seatbelt(spec):
-        (root / 'sandbox.sb').write_text(sandbox_profile(spec, capsule, live_tmux_sockets(), network_ports))
+        readable = spec.get('hostReadableRoots', []) + ([idb_venv] if idb_venv else [])
+        (root / 'sandbox.sb').write_text(sandbox_profile({**spec, 'hostReadableRoots': readable}, capsule,
+                                                         live_tmux_sockets(), network_ports))
         checked = subprocess.run([SANDBOX, '-f', str(root / 'sandbox.sb'), '/usr/bin/true'], capture_output=True)
         if checked.returncode:
             raise RuntimeError(SANDBOX_REQUIRED + ': ' + checked.stderr.decode(errors='replace').strip())

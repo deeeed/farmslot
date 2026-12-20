@@ -122,6 +122,9 @@ inherited Git configuration cannot cross the boundary.
 | `GIT_CONFIG_VALUE_0`                       | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                |
 | `GIT_CONFIG_KEY_1`                         | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                |
 | `GIT_CONFIG_VALUE_1`                       | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                |
+| `GIT_CONFIG_KEY_2`                         | Assigned `commit.gpgsign`; the operator's signing setting cannot reach a key or agent.              |
+| `GIT_CONFIG_VALUE_2`                       | Assigned `false`, so worker commits never start a signing program.                                  |
+| `RECIPE_RN_IDB_PATH`                       | Assigned `boundary/bin/idb`, which keeps idb state in the trial directory.                          |
 
 The runner registry's `blindModelEnvironment` capability adds the runner's
 model authentication, endpoint and provider configuration variables. Authentication
@@ -505,6 +508,45 @@ provider owns its browser still gets the generic trial browser.
 | `RECIPE_TASK_DIR`                             | Locates the admitted recipe task and its artifacts.                                               |
 | `RECIPE_SLOT_ID`                              | Identifies the recipe slot to adapter tools.                                                      |
 | `IOS_SIMULATOR`, `SIM_UDID`, `ANDROID_DEVICE` | Preserve the assigned Mobile device names consumed by adapter tools.                              |
+
+## Commit signing
+
+The boundary sets `commit.gpgsign=false` through `GIT_CONFIG_KEY_2`/`GIT_CONFIG_VALUE_2`,
+which Git applies after system, global and repository configuration. An operator or
+checkout that enables signing would otherwise start `gpg` or `ssh-keygen` against a
+key or agent the trial cannot reach, and every worker commit would fail. An explicit
+`git commit -S` still asks for a signature.
+
+## idb state
+
+Facebook idb keeps companion sockets, its state file, a pid file and each
+`idb_companion`'s stderr log under a fixed `/tmp/idb` (`idb.common.constants`),
+whatever `TMPDIR` or the working directory says. Other runs' logs there name their
+temporary paths. Boundary preparation finds the node's idb on its `PATH`, then in
+`/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin` and `~/Library/Python/*/bin`,
+reads its Python from the shebang (pipx's `#!/bin/sh` launcher included) and keeps
+the first one that imports `idb.cli.main`. It writes `boundary/bin/idb`, which runs
+that Python with `-E`, drops the working directory from `sys.path`, and sets the
+four constants before any idb module copies them: state, pid and logs go to the
+trial directory's mode-0700 `idb`, companion sockets to `broker`, the only
+directory where Seatbelt admits Unix connects and socket removal. A socket in
+`$TMPDIR/idb` binds but its `connect` fails with `EPERM`. `RECIPE_RN_IDB_PATH`
+names the wrapper, and `boundary/bin` is first on `PATH`. A pipx virtualenv lies in
+the denied `~/Library/Application Support`; Seatbelt lets the trial read that one
+virtualenv, never write it. A node without idb gets no wrapper, and adapter-rn
+skips the missing `RECIPE_RN_IDB_PATH` file as it does an unset one.
+
+Seatbelt denies `/tmp/idb` and `/private/tmp/idb` for reads, writes, links and
+`file-test-existence`, after every temporary allowance. `file-read*` alone does
+not hide an existing directory on macOS 27.2: `mkdir` answers `EEXIST` and
+`access(F_OK)` succeeds. With `file-test-existence` denied, `mkdir`, `stat`,
+`lstat`, `listdir` and `open` on either spelling, and on any path below such as
+`logs/<udid>`, fail with `EPERM`, and `access(F_OK)` is false, whether or not the
+directory exists. Other shared-temp paths still answer `EEXIST` and `ENOTDIR`.
+Inside Seatbelt, `idb_companion` itself cannot reach MobileDevice
+(`AMDeviceNotificationSubscribe` fails), so `idb list-targets` reports no targets;
+proof trials, which run without Seatbelt, list and drive simulators through the
+wrapper.
 
 ## Trial temporary files and Mobile broker
 
