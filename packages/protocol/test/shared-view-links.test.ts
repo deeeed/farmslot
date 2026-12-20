@@ -1113,6 +1113,10 @@ test('a run link keeps its meaning in Companion', () => {
     ['?sessionGroup=flat', '#terminal?facet=all&sessionGroup=flat'],
     ['', '#terminal?facet=all'],
     ['?nativePanes=local%3Ac1', '#terminal?nativePanes=local%3Ac1'],
+    [
+      '?nativePanes=local%3Ac1&nativePanes=local%3Ac2',
+      '#terminal?nativePanes=local%3Ac1&nativePanes=local%3Ac2',
+    ],
   ])
     assert.equal(viewRouteFromCompanionLink(`farmslot://workers${workers}`), view, workers);
 

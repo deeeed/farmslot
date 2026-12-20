@@ -67,7 +67,6 @@ const COMPANION_COLLECTION_TO_CC: Readonly<Record<string, string>> = {
   '/drops': 'drops',
   '/clipboard': 'drops',
   '/copilot': 'copilot',
-  '/workers': 'terminal',
   '/dispatch-queue': 'dispatch',
   '/devices': 'devices',
   '/analytics': 'analytics',
@@ -83,7 +82,7 @@ const DIRECT_CC_TO_COMPANION: Readonly<Record<string, string>> = {
 };
 
 /** What opens the terminals, not the workbench, in Command Center. */
-const TERMINAL_TARGET_KEYS = ['nativePanes', 'run', 'slot', 'contextId', 'worker'];
+const TERMINAL_TARGET_KEYS = ['nativePanes', 'run', 'slot', 'worker'];
 
 /** A saved snapshot of a run's evidence: Command Center's parameter, then Companion's. */
 const SNAPSHOT_PINS = [
@@ -167,6 +166,17 @@ function mapCompanionSettings(one: (key: string) => string, route: BuildViewRout
   );
 }
 
+/**
+ * Companion's Sessions is the workbench, so every view of it names the facet: without one the
+ * address opens the run inventory or the terminals.
+ */
+function mapCompanionSessions(route: BuildViewRoute): string {
+  const view = route('terminal');
+  const params = new URLSearchParams(view.split('?')[1]);
+  if (['facet', ...TERMINAL_TARGET_KEYS].some((key) => params.get(key))) return view;
+  return route('terminal', { facet: params.get('kind') === 'run' ? 'runs' : 'all' });
+}
+
 export function mapCompanionSimplePathToViewRoute(
   path: string,
   one: (key: string) => string,
@@ -183,10 +193,7 @@ export function mapCompanionSimplePathToViewRoute(
   if (path === '/work-graphs') return route('plan', { tab: 'graph' });
   if (path === '/native-file') return mapCompanionNativeFile(one, route);
   if (path === '/settings') return mapCompanionSettings(one, route);
-  // Companion's Sessions is the workbench, so every view of it names the facet: without one the
-  // address opens the run inventory or the terminals.
-  if (path === '/workers' && !one('facet') && !TERMINAL_TARGET_KEYS.some((key) => one(key)))
-    return route('terminal', { facet: one('kind') === 'run' ? 'runs' : 'all' });
+  if (path === '/workers') return mapCompanionSessions(route);
   const evidence = mapCompanionEvidencePath(path, one, route);
   if (evidence) return evidence;
   const collection = COMPANION_COLLECTION_TO_CC[path];
