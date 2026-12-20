@@ -23,6 +23,19 @@ const PANES_QUERY = resourceQuery<TmuxWorkerListResult>(Methods.TMUX_WORKER_LIST
  */
 export type WorkbenchAccess = 'asking' | 'unasked' | 'served' | 'refused';
 
+function useWorkbenchAccess(
+  list: ReturnType<typeof useWorkbenchList>,
+  refused: boolean,
+  listed: boolean,
+): WorkbenchAccess {
+  // One answer settles it for the visit, so a filter being read does not blank open details.
+  const served = useRef(false);
+  if (list.observation.data) served.current = true;
+  if (refused) return 'refused';
+  if (served.current) return 'served';
+  return listed && list.query && !list.observation.error ? 'asking' : 'unasked';
+}
+
 /** The reads of the Sessions tab, each observed only while the view shows what it carries. */
 export function useWorkersObservations({
   focused,
@@ -48,17 +61,7 @@ export function useWorkersObservations({
   // `workbench.list` is admin-only. A principal without it still has their own chats, and the runs
   // an operator may list; Needs you, Holding device and tmux searches have no other read.
   const refused = !scope.panes && list.observation.error?.code === 'AUTH_FORBIDDEN';
-  // One answer settles it for the visit, so a filter being read does not blank open details.
-  const served = useRef(false);
-  if (list.observation.data) served.current = true;
-  const asks = !scope.panes && Boolean(list.query) && !list.observation.error;
-  const access: WorkbenchAccess = refused
-    ? 'refused'
-    : served.current
-      ? 'served'
-      : asks
-        ? 'asking'
-        : 'unasked';
+  const access = useWorkbenchAccess(list, refused, !scope.panes);
   const farm = useConnectionStore((s) => s.workspaceAccess === 'farm');
   const listsRuns = refused && scope.runs && farm;
   const observesRuns = focused && listsRuns;
