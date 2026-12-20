@@ -1,4 +1,5 @@
 // The `node-parity` doctor section: every connected node carries the same baseline setup.
+import os from 'node:os';
 import path from 'node:path';
 
 import {
@@ -31,8 +32,8 @@ export interface NodeParityReport {
   /** SSH destination, `user@host` when the pool names a user. */
   host: string;
   skillsDir?: string;
-  /** The instance deploy-node.sh installs at the node's farm home; unset for any other home. */
-  instance?: 'dev' | 'prod';
+  /** What `nodes.deploy` needs to update this node, or why it cannot. */
+  deploy: { instance: 'dev' | 'prod' } | { refusal: string };
   facts?: NodeParityFacts;
   error?: string;
 }
@@ -170,10 +171,10 @@ const FIXED_ITEMS: ParityItem[] = [
     label: 'capture-helper version',
     value: (facts) => facts.captureHelper,
     fix: (node) => nodeDeployCommand(node.machine),
-    action: ({ machine, instance }) =>
-      instance
-        ? { kind: 'node-deploy', machine, instance }
-        : 'the node does not run from a dev or prod farm home',
+    action: ({ machine, deploy }) =>
+      'refusal' in deploy
+        ? deploy.refusal
+        : { kind: 'node-deploy', machine, instance: deploy.instance },
   },
   {
     id: 'claude-auth',
@@ -206,7 +207,8 @@ function parityFix(
   const base = { machine: node.machine, detail, hint: item.fix(node, baseline) };
   const action = item.action(node, baseline);
   if (typeof action === 'string') return { ...base, manualReason: action };
-  // With no majority nothing says which value is right, so none is overwritten.
+  // With no majority nothing says which value is right, so none is copied or overwritten:
+  // copying one to a node that has none would give it the majority on the next run.
   if (contested) return { ...base, manualReason: 'nodes disagree and no value has a majority' };
   const refusal = nodeParityActionRefusal(action);
   return refusal ? { ...base, manualReason: refusal } : { ...base, action };
@@ -232,13 +234,7 @@ function parityCheck(item: ParityItem, nodes: NodeParityReport[]): GatewayDoctor
   if (!off.length) return { id, label, ok: true, detail: `${expected} on ${nodes.length} node(s)` };
   const found = ({ node, value }: (typeof off)[number]) => `${node.machine}: ${value ?? 'missing'}`;
   const fixes = off.map((entry) =>
-    parityFix(
-      item,
-      entry.node,
-      baseline,
-      `expected ${expected}; ${found(entry)}`,
-      !majority && entry.value !== null,
-    ),
+    parityFix(item, entry.node, baseline, `expected ${expected}; ${found(entry)}`, !majority),
   );
   return {
     id,
@@ -294,10 +290,20 @@ export function nodeParityChecks(reports: NodeParityReport[]): GatewayDoctorChec
   ];
 }
 
-function deployInstance(home: string | undefined): NodeParityReport['instance'] {
-  const name = home && path.posix.basename(home).replace(/^\./, '');
-  if (name === 'farmslot') return 'prod';
-  return name === 'farmslot-dev' ? 'dev' : undefined;
+/** deploy-node.sh refuses another machine without its token file, and picks the home by instance. */
+export function nodeDeployTarget(
+  machine: string,
+  home: string | undefined,
+  self = { hostname: os.hostname(), home: os.homedir() },
+): NodeParityReport['deploy'] {
+  if (machine !== self.hostname.split('.')[0])
+    return {
+      refusal: "deploying to another machine needs --node-token-file with that node's token",
+    };
+  const instances = { farmslot: 'prod', 'farmslot-dev': 'dev' } as const;
+  for (const [name, instance] of Object.entries(instances))
+    if (home === path.join(self.home, `.${name}`)) return { instance };
+  return { refusal: 'the node does not run from the default dev or prod farm home' };
 }
 
 async function probeConnectedNodes(): Promise<NodeParityReport[]> {
@@ -306,14 +312,15 @@ async function probeConnectedNodes(): Promise<NodeParityReport[]> {
   return Promise.all(
     nodes.map(async ({ machine, farmPaths }): Promise<NodeParityReport> => {
       const slots = pools.filter((pool) => pool.machine === machine).flatMap((pool) => pool.slots);
-      if (!slots[0]) return { machine, host: machine, error: 'no pool slot names this machine' };
-      let report: NodeParityReport = { machine, host: machine };
+      const deploy = nodeDeployTarget(machine, farmPaths?.home);
+      if (!slots[0])
+        return { machine, host: machine, deploy, error: 'no pool slot names this machine' };
+      let report: NodeParityReport = { machine, host: machine, deploy };
       try {
         const vars = await loadSlotVars(slots[0].id);
         const env = vars.machineEnv ?? {};
         const skillsDir = env.METAMASK_SKILLS_DIR;
-        const instance = deployInstance(farmPaths?.home);
-        report = { machine, host: vars.sshTarget || vars.host, skillsDir, instance };
+        report = { machine, host: vars.sshTarget || vars.host, skillsDir, deploy };
         const request: NodeParityRequest = {
           nodeBins: Object.fromEntries(
             Object.entries(env).filter(([name]) => /(^|_)NODE\d*_BIN$/.test(name)),

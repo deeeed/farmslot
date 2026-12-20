@@ -16,6 +16,8 @@ export interface NodeParityView {
   /** The nodes covered: every connected one, or the machine asked for while it is connected. */
   machines: string[];
   connected: string[];
+  /** The connected nodes whose setup could be read: what each check compared. */
+  compared: string[];
   checks: GatewayDoctorCheck[];
   summary: GatewayDoctorResult['summary'];
 }
@@ -79,10 +81,13 @@ export function parityView(
   if (!section?.machines) throw oldGateway();
   const { label, machines } = section;
   if (section.checks.some((check) => !check.ok && !check.fixes?.length)) throw oldGateway();
+  const failed = new Set(section.checks.filter(({ ok }) => !ok).map(({ id }) => id));
+  const compared = machines.filter((name) => !failed.has(`probe:${name}`));
   const view = (covered: string[], checks: GatewayDoctorCheck[]): NodeParityView => ({
     label,
     machines: covered,
     connected: machines,
+    compared,
     checks,
     summary: summarizeChecks(checks),
   });

@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import type { NodeParityFacts } from '../../../../scripts/lib/node-parity-probe.mjs';
 
 import {
+  nodeDeployTarget,
   nodeParityChecks,
   type NodeParityReport,
   nodeParitySection,
@@ -30,7 +31,7 @@ const node = (machine: string, changes?: Partial<NodeParityFacts>): NodeParityRe
   machine,
   host: `${machine}.local`,
   skillsDir: '/skills',
-  instance: 'prod',
+  deploy: { instance: 'prod' },
   facts: facts(changes),
 });
 
@@ -151,8 +152,12 @@ test('a repair that needs an operator has a reason instead of an action', () => 
     ['skills', { ...node('c', { skills: null }), skillsDir: undefined }, /not configured/],
     ['node:CORE_NODE_BIN', node('c', { runtimes: { CORE_NODE_BIN: missing } }), /pool config/],
     ['yarn:CORE_NODE_BIN', node('c', { runtimes: { CORE_NODE_BIN: missing } }), /no working Node/],
-    ['probe:c', { machine: 'c', host: 'c.local', error: 'timed out' }, /could not be checked/],
-    ['capture-helper', { ...node('c', { captureHelper: null }), instance: undefined }, /farm home/],
+    ['probe:c', { ...node('c'), facts: undefined, error: 'timed out' }, /could not be checked/],
+    [
+      'capture-helper',
+      { ...node('c', { captureHelper: null }), deploy: nodeDeployTarget('c', '/x') },
+      /token/,
+    ],
     ['litellm-key', { ...node('c', { litellmKey: null }), host: '-oProxyCommand=x' }, /unsafe/],
   ];
   for (const [id, broken, reason] of cases)
@@ -164,16 +169,25 @@ test('a repair that needs an operator has a reason instead of an action', () => 
   assert.match(manualReason(loopback, 'skills') ?? '', /loopback/);
 });
 
-test('without a majority a missing file is copied but no existing one is replaced', () => {
+test('without a majority no value is copied or replaced', () => {
   const nodes = [node('a'), node('b', { litellmKey: 'ffff9999' }), node('c', { litellmKey: null })];
   const fixes = nodeParityChecks(nodes).find(({ id }) => id === 'litellm-key')?.fixes ?? [];
   assert.deepEqual(
     fixes.map((fix) => [fix.machine, 'action' in fix]),
     [
       ['b', false],
-      ['c', true],
+      ['c', false],
     ],
   );
+});
+
+test('only a default instance on the gateway machine can be deployed unattended', () => {
+  const self = { hostname: 'mac.local', home: '/Users/me' };
+  assert.deepEqual(nodeDeployTarget('mac', '/Users/me/.farmslot', self), { instance: 'prod' });
+  assert.deepEqual(nodeDeployTarget('mac', '/Users/me/.farmslot-dev', self), { instance: 'dev' });
+  for (const home of ['/srv/test/farmslot', '/srv/.farmslot', undefined])
+    assert.match(JSON.stringify(nodeDeployTarget('mac', home, self)), /default dev or prod/);
+  assert.match(JSON.stringify(nodeDeployTarget('mini', '/Users/me/.farmslot', self)), /token-file/);
 });
 
 test('a 2-1-1 split is no majority', () => {
@@ -202,7 +216,7 @@ test('fix commands survive spaces and a home-relative path', () => {
 test('a node that cannot be probed fails by name and does not hide the others', async () => {
   const { checks } = await nodeParitySection(async () => [
     node('a'),
-    { machine: 'b', host: 'b.local', error: 'timed out' },
+    { ...node('b'), facts: undefined, error: 'timed out' },
   ]);
   assert.deepEqual(
     checks.filter((check) => !check.ok).map(({ id, detail }) => ({ id, detail })),

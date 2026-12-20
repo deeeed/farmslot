@@ -110,26 +110,30 @@ export const runGatewayDeploy = (instance: GatewayInstance): Promise<ProcessResu
 interface ServiceProbe {
   instance: GatewayInstance;
   definition: () => { port: number } | null;
-  notServing: () => Promise<string | null>;
+  /** Healthy, and no other process listens on any address of the port. */
+  servesAll: (port: number) => Promise<boolean>;
 }
 
 /** The installed service whose own process is the gateway on `port`, or null when none is. */
 export async function gatewayInstanceOn(
   port: number,
   services: ServiceProbe[] = (['prod', 'dev'] as const).map((instance) => {
-    const service = new GatewayService(systemServiceHost(), instance, farmslotHome());
+    const host = systemServiceHost();
+    const service = new GatewayService(host, instance, farmslotHome());
     return {
       instance,
       definition: () => service.definition(),
-      notServing: async () => {
+      servesAll: async (port: number) => {
         const installed = service.definition();
-        return installed ? service.notServing(installed) : 'not installed';
+        if (!installed || (await service.notServing(installed)) !== null) return false;
+        const pid = service.pid();
+        return host.listeners(port).every((listener) => listener.pid === pid);
       },
     };
   }),
 ): Promise<GatewayInstance | null> {
   for (const service of services) {
-    if (service.definition()?.port === port && (await service.notServing()) === null)
+    if (service.definition()?.port === port && (await service.servesAll(port)))
       return service.instance;
   }
   return null;
@@ -144,8 +148,15 @@ export async function confirmOnTerminal(question: string): Promise<boolean> {
   }
 }
 
+/** The last line a tool printed, without URLs: those can carry credentials. */
 const lastLine = (text: string) =>
-  text.trim().split('\n').at(-1)?.trim().slice(0, 300) || 'no error output';
+  text
+    .trim()
+    .split('\n')
+    .at(-1)
+    ?.replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<url>')
+    .trim()
+    .slice(0, 300) || 'no error output';
 
 const exited = (command: string, exitCode: number | null) =>
   exitCode === null ? `${command} did not finish` : `${command} exited ${exitCode}`;
@@ -210,25 +221,24 @@ async function applyPlan(
   return { applied, failed };
 }
 
-/** A node that was compared before and is gone now has not been shown to match. */
-function withAbsentNodes(view: NodeParityView, expected: string[]): NodeParityView {
-  const absent = expected.filter((machine) => !view.machines.includes(machine));
-  if (!absent.length) return view;
-  const checks = [
-    ...absent.map((machine): GatewayDoctorCheck => {
-      const detail = 'the node has not reconnected since the fix';
-      const hint = `check the node log, then run: farmslot node status`;
-      const fixes = [{ machine, detail, hint, manualReason: 'the node is not connected' }];
+/** A node compared before and missing now has not been shown to match, nor has any node without it. */
+function withMissingNodes(view: NodeParityView, missing: string[]): NodeParityView {
+  const reported = new Set(view.checks.map(({ id }) => id));
+  const added = missing
+    .filter((machine) => !reported.has(`probe:${machine}`))
+    .map((machine): GatewayDoctorCheck => {
+      const detail = 'the node has not come back since the fix';
+      const hint = 'check the node log, then run: farmslot node status';
+      const fixes = [{ machine, detail, hint, manualReason: 'the node cannot be compared' }];
       return { id: `probe:${machine}`, label: `${machine} probe`, ok: false, detail, hint, fixes };
-    }),
-    ...view.checks,
-  ];
+    });
+  const checks = [...added, ...view.checks];
   return { ...view, checks, summary: summarizeChecks(checks) };
 }
 
-/** Compare again, giving nodes and a gateway that this fix restarted time to come back. */
+/** Compare again, once every node compared before is back or the time for that is up. */
 async function recheck(
-  expected: string[],
+  before: NodeParityView,
   restarted: boolean,
   deps: NodeFixDeps,
 ): Promise<NodeParityView> {
@@ -236,8 +246,9 @@ async function recheck(
   for (;;) {
     const late = Date.now() >= deadline;
     try {
-      const view = withAbsentNodes(await deps.inspect(), expected);
-      if (late || !view.checks.some(({ id, ok }) => !ok && id.startsWith('probe:'))) return view;
+      const view = await deps.inspect();
+      const missing = before.compared.filter((machine) => !view.compared.includes(machine));
+      if (late || !missing.length) return withMissingNodes(view, missing);
     } catch (error) {
       // A restarting gateway refuses or drops connections until it is back.
       if (late || !(error instanceof GatewayConnectionError)) throw error;
@@ -296,7 +307,7 @@ export async function fixNodes(options: NodeFixOptions, deps: NodeFixDeps): Prom
   const restarted =
     gatewayDeploy !== null || plan.actions.some(({ action }) => action.kind === 'node-deploy');
   try {
-    const after = await recheck(before.machines, restarted, deps);
+    const after = await recheck(before, restarted, deps);
     const next = planNodeFixes(after.checks, options);
     // What an action was meant to repair and did not is the operator's now.
     const unrepaired = next.actions.map(({ check, action, detail, command }) => ({

@@ -293,11 +293,14 @@ test('a clean recheck passes, but not when the gateway deploy failed', async () 
   const sections = [section([failing('yarn:X', corepack)]), section([passing('yarn:X')])];
   assert.equal((await fixNodes(OPTIONS, harness(sections).deps)).ok, true);
   const h = harness(sections, {
-    deployGateway: async () => ({ exitCode: 1, stderr: 'building\nbuild broke\n' }),
+    deployGateway: async () => ({
+      exitCode: 1,
+      stderr: 'building\ncannot read https://me:tok@example.com/x.git?sig=s\n',
+    }),
   });
   const report = await fixNodes({ ...OPTIONS, deployGateway: 'prod' }, h.deps);
   assert.equal(report.ok, false);
-  assert.equal(report.failed[0]?.error, 'gateway deploy exited 1: build broke');
+  assert.equal(report.failed[0]?.error, 'gateway deploy exited 1: cannot read <url>');
 });
 
 test('a deployed node must reconnect before the nodes count as matching', async () => {
@@ -316,7 +319,19 @@ test('a deployed node must reconnect before the nodes count as matching', async 
 
   const never = await fixNodes(OPTIONS, harness([before, gone]).deps);
   assert.equal(never.ok, false);
-  assert.match(never.after?.checks[0]?.detail ?? '', /has not reconnected/);
+  assert.match(never.after?.checks[0]?.detail ?? '', /has not come back/);
+});
+
+test('a scoped recheck waits for the nodes its machine is compared with', async () => {
+  const before = section([failing('yarn:X', corepack)], ['a', 'b']);
+  // Only b is back: compared with itself it matches.
+  const alone = section([passing('yarn:X')], ['b']);
+  const all = section([failing('yarn:X', corepack)], ['a', 'b']);
+  const options: NodeFixOptions = { ...OPTIONS, deployGateway: 'prod', machine: 'b' };
+  const back = await fixNodes(options, harness([before, alone, all], {}, 'b').deps);
+  assert.deepEqual([back.ok, back.after?.summary.fail], [false, 1]);
+  const never = await fixNodes(options, harness([before, alone], {}, 'b').deps);
+  assert.deepEqual([never.ok, never.after?.checks[0]?.id], [false, 'probe:a']);
 });
 
 test('an unknown machine is an error, not a node without differences', async () => {
@@ -333,15 +348,15 @@ test('applied steps are still reported when the nodes cannot be compared again',
 });
 
 test('a gateway deploy targets the installed instance that serves the port', async () => {
-  const service = (instance: 'prod' | 'dev', port: number, down: string | null = null) => ({
+  const service = (instance: 'prod' | 'dev', port: number, serves = true) => ({
     instance,
     definition: () => ({ port }),
-    notServing: async () => down,
+    servesAll: async () => serves,
   });
   const services = [service('prod', 7001), service('dev', 7002)];
   assert.equal(await gatewayInstanceOn(7002, services), 'dev');
   assert.equal(await gatewayInstanceOn(7003, services), null);
-  assert.equal(await gatewayInstanceOn(7001, [service('prod', 7001, 'another process')]), null);
+  assert.equal(await gatewayInstanceOn(7001, [service('prod', 7001, false)]), null);
 });
 
 test('a process reports its exit code and stderr, and a missing program fails', async () => {
