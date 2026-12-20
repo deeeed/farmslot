@@ -1,0 +1,4 @@
+- Type without reaching for the mouse: `i`, `/` or Cmd/Ctrl+Shift+L focuses the open message box or terminal, and Shift+Esc leaves it or returns to it, also from inside a terminal.
+- The Sessions workbench works from the keyboard: `j`/`k` or the arrow keys step through sessions, Enter opens one ready to type in, `f` searches, and `1`–`5` switch inspector tabs.
+- Go to a page with two keys, such as `g s` for Sessions or `g f` for Fleet, and press `?` for the full list of shortcuts.
+- A link to a tmux terminal opens its pane also when Sessions is already on screen.

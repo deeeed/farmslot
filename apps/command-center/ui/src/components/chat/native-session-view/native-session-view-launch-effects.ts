@@ -1,6 +1,7 @@
 import { DEFAULT_STANDALONE_APPROVAL_MODE, type NativeSessionInfo } from '@farmslot/protocol';
 import { catalogForNativeRunners, nativeLaunchContextKey } from '@farmslot/review-dispatch';
 
+import { isShown } from '../../../utils/keyboard-focus.js';
 import { resolvePathLinkTarget, splitFilePathPosition } from '../../../utils/t3/fileLinks.js';
 import { isAbsolutePath, workspaceRelativeFilePath } from '../../../utils/t3/path.js';
 import { buildHash, hashParams, navigateHash, parseHashRoute } from '../../../utils/url-state.js';
@@ -230,21 +231,22 @@ function activeShadowElement(): Element | null {
   return current;
 }
 
-function focusComposerFromShortcut(host: NativeSessionViewState, event: KeyboardEvent): void {
-  if (!isActiveShortcutTarget(host, event)) return;
+/** Focuses the message box with the caret after the draft. False when there is none to type in. */
+export function focusComposer(host: NativeSessionViewState): boolean {
   const textarea = host.renderRoot?.querySelector<HTMLTextAreaElement>(
     '[data-testid="native-message"]',
   );
-  if (!textarea || textarea.disabled) return;
-  event.preventDefault();
+  if (!textarea || textarea.disabled || !isShown(textarea)) return false;
   textarea.focus();
   textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+  textarea.scrollIntoView({ block: 'nearest' });
+  return true;
 }
 
 export function handleWindowKeyDown(host: NativeSessionViewState, event: KeyboardEvent): void {
   if (event.defaultPrevented) return;
   if (isComposerFocusShortcutKey(event)) {
-    focusComposerFromShortcut(host, event);
+    if (isActiveShortcutTarget(host, event) && focusComposer(host)) event.preventDefault();
     return;
   }
   if (!isSplitDrawerShortcutKey(event)) return;

@@ -40,7 +40,10 @@ export interface CommandPaletteItem {
     | 'switch-chat-session'
     | 'open-drops'
     | 'open-config'
-    | 'reveal-toolbar-control';
+    | 'reveal-toolbar-control'
+    | 'focus-input'
+    | 'focus-session-search'
+    | 'show-shortcuts';
 }
 
 export interface CommandPaletteBuildInput {
@@ -110,6 +113,43 @@ function openChatNode(input: CommandPaletteBuildInput): string {
   const [pane, ...rest] = NATIVE_PANES_FIELD.read(hashParams(input.hash));
   return pane && !rest.length ? (decodeNativePaneUrlEntry(pane)?.executionNodeId ?? '') : '';
 }
+
+/** What the keyboard can do, for someone who does not know its shortcut yet. */
+const KEYBOARD_ITEMS: readonly CommandPaletteItem[] = [
+  {
+    id: 'action:focus-input',
+    category: 'Quick Actions',
+    title: 'Focus message / terminal input',
+    subtitle: 'Type in the open chat or terminal',
+    icon: '>',
+    shortcut: 'i',
+    keywords: ['focus', 'message', 'composer', 'terminal', 'input', 'type', 'keyboard'],
+    href: '#sessions',
+    actionId: 'focus-input',
+  },
+  {
+    id: 'action:focus-session-search',
+    category: 'Quick Actions',
+    title: 'Focus session search',
+    subtitle: 'Find a session by text, PR, ticket or branch',
+    icon: '/',
+    shortcut: 'f',
+    keywords: ['focus', 'search', 'find', 'filter', 'sessions', 'keyboard'],
+    href: '#sessions',
+    actionId: 'focus-session-search',
+  },
+  {
+    id: 'action:keyboard-shortcuts',
+    category: 'Quick Actions',
+    title: 'Keyboard shortcuts (?)',
+    subtitle: 'Every shortcut in Command Center',
+    icon: '?',
+    shortcut: '?',
+    keywords: ['keyboard', 'shortcuts', 'keys', 'hotkeys', 'help'],
+    href: '#sessions',
+    actionId: 'show-shortcuts',
+  },
+];
 
 /** Quick Actions: direct jumps that don't map one-to-one onto a nav surface. */
 function buildQuickActionItems(
@@ -202,6 +242,7 @@ function buildQuickActionItems(
       href: '#config',
       actionId: 'open-config',
     },
+    ...KEYBOARD_ITEMS,
   ];
 }
 

@@ -9,6 +9,7 @@ import '../progress-tracker/progress-tracker.js';
 import '../chat/native-session-view.js';
 
 import { gateway } from '../../gateway-client.js';
+import { isShown } from '../../utils/keyboard-focus.js';
 import {
   getQuickAskConfig,
   QUICK_ASKS_CHANGED,
@@ -82,6 +83,13 @@ export class TerminalView extends TerminalViewState implements TerminalViewHost 
     if (PROGRESS_SYNC_KEYS.some((key) => changed.has(key))) {
       syncProgressQuery(this);
     }
+  }
+
+  /** Focuses the terminal. False while it is not mounted, or a native worker's chat covers it. */
+  focusTerminal(): boolean {
+    if (!this._terminal || !isShown(this._termContainer)) return false;
+    this._terminal.focus();
+    return true;
   }
 
   connectedCallback() {

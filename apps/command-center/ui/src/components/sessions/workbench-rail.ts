@@ -28,6 +28,7 @@ export interface WorkbenchRailCallbacks {
   onFacetChange(facet: WorkbenchFacet): void;
   onKindChange(kind: WorkbenchKindFilter): void;
   onQueryInput(query: string): void;
+  onSearchKeyDown(event: KeyboardEvent): void;
   onSelectRow(key: WorkbenchRowKey): void;
   onLoadMoreRows(): void;
   onLoadMoreClaims(): void;
@@ -183,8 +184,19 @@ function renderRailFilters(state: WorkbenchRailState, cb: WorkbenchRailCallbacks
       @input=${(event: Event) => {
         cb.onQueryInput((event.target as HTMLInputElement).value);
       }}
+      @keydown=${cb.onSearchKeyDown}
     />
   </div>`;
+}
+
+/** Every row in the order the rail shows them. */
+export function shownWorkbenchRows(
+  rows: readonly WorkbenchRecord[],
+  groupMode: SessionGroupMode,
+): WorkbenchRecord[] {
+  return buildWorkbenchGroups(rows, groupMode).flatMap((group) =>
+    flattenWorkbenchTree(group.nodes).map((node) => node.record),
+  );
 }
 
 export function renderWorkbenchRail(state: WorkbenchRailState, cb: WorkbenchRailCallbacks) {

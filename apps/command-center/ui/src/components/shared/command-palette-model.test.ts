@@ -127,6 +127,9 @@ test('buildCommandPaletteItems creates categorized quick actions, nav, active ru
       'Switch Chat Session',
       'Go to Drops',
       'Open Settings',
+      'Focus message / terminal input',
+      'Focus session search',
+      'Keyboard shortcuts (?)',
     ],
   );
   assert.equal(quickActions[0]?.shortcut, undefined);
@@ -370,4 +373,21 @@ test('Runs stays in Quick Jump and opens the Sessions run inventory', () => {
   assert.equal(runs('fleet')?.href, '#sessions?kind=run');
   assert.equal(runs('fleet')?.badge, undefined);
   assert.equal(runs('runs')?.badge, 'Current');
+});
+
+test('the palette offers input focus, session search and the shortcuts reference on every page', () => {
+  for (const route of ['fleet', 'terminal', 'slot'] as const) {
+    const items = buildCommandPaletteItems({ route, hash: '', runs: [], slots: [] });
+    const titleOf = (actionId: CommandPaletteItem['actionId']) =>
+      items.find((item) => item.actionId === actionId)?.title;
+    assert.equal(titleOf('focus-input'), 'Focus message / terminal input');
+    assert.equal(titleOf('focus-session-search'), 'Focus session search');
+    assert.equal(titleOf('show-shortcuts'), 'Keyboard shortcuts (?)');
+  }
+  const items = buildCommandPaletteItems({ route: 'fleet', runs: [], slots: [] });
+  assert.equal(
+    filterCommandPaletteItems(items, 'keyboard shortcuts')[0]?.actionId,
+    'show-shortcuts',
+  );
+  assert.equal(filterCommandPaletteItems(items, 'focus message')[0]?.actionId, 'focus-input');
 });

@@ -1,6 +1,7 @@
 import { Methods } from '@farmslot/protocol';
 
 import { gateway } from '../../../gateway-client.js';
+import { isTerminalReleaseKey } from '../../../utils/keyboard-shortcuts-model.js';
 import {
   DISABLE_CLIENT_TRACKING_MODES_SEQ,
   filterOutgoingTerminalInput,
@@ -196,6 +197,8 @@ export function setupPtyMode(host: TerminalViewHost): void {
   // Return false = we handled it (prevent browser + xterm default).
   // Return true  = let xterm.js handle it normally.
   host._terminal.attachCustomKeyEventHandler((e: KeyboardEvent) => {
+    // The shell moves focus out of the terminal on these; every other key is the PTY's.
+    if (isTerminalReleaseKey(e)) return false;
     if (e.type !== 'keydown') return true;
     // Ctrl+B — tmux prefix. Browsers may intercept this (bold shortcut, bookmarks, etc.)
     // Force it through to the PTY.

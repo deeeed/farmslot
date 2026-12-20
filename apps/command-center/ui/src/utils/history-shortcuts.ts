@@ -45,7 +45,7 @@ export interface InstallHistoryShortcutsOptions {
   history?: HistoryControllerLike;
 }
 
-function isXtermNode(node: unknown): boolean {
+export function isXtermNode(node: unknown): boolean {
   if (!node || typeof node !== 'object') return false;
   if (
     'classList' in node &&

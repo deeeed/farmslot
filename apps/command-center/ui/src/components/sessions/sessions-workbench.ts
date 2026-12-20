@@ -8,8 +8,6 @@ import {
   DEFAULT_SESSION_GROUP,
   Methods,
   resolveActiveInspectorPane,
-  type RuntimeCapabilityClaimEntry,
-  type RuntimeCapabilityClaimsResult,
   SESSION_GROUP_FIELD,
   SESSION_SEARCH_FIELD,
   type SessionGroupMode,
@@ -34,12 +32,15 @@ import {
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
+import { focusVisibleInput } from '../../utils/keyboard-focus.js';
 import { writeSessionsWorkbenchEnabled } from '../../utils/ui-preferences-storage.js';
 import { browserViewState, viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
+import { WorkbenchClaims } from './workbench-claims.js';
 import { renderWorkbenchInspector } from './workbench-inspector.js';
-import { renderWorkbenchRail } from './workbench-rail.js';
+import { WorkbenchKeyboard, type WorkbenchKeyboardHost } from './workbench-keyboard.js';
+import { renderWorkbenchRail, shownWorkbenchRows } from './workbench-rail.js';
 import { workbenchStyles } from './workbench-styles.js';
 
 const EMPTY_COUNTS: WorkbenchFacetCounts = {
@@ -52,9 +53,11 @@ const EMPTY_COUNTS: WorkbenchFacetCounts = {
 };
 
 const SEARCH_DEBOUNCE_MS = 180;
+/** Holding a key down steps past rows faster than their details are worth reading. */
+const STEP_DETAIL_DELAY_MS = 120;
 
 @customElement('sessions-workbench')
-export class SessionsWorkbench extends LitElement {
+export class SessionsWorkbench extends LitElement implements WorkbenchKeyboardHost {
   @state() private _groupMode: SessionGroupMode = DEFAULT_SESSION_GROUP;
   @state() private _facet: WorkbenchFacet = 'all';
   @state() private _kind: WorkbenchKindFilter = 'all';
@@ -69,11 +72,6 @@ export class SessionsWorkbench extends LitElement {
   @state() private _listTotal = 0;
   @state() private _loadingMoreRows = false;
   @state() private _counts: WorkbenchFacetCounts = EMPTY_COUNTS;
-  @state() private _claims: RuntimeCapabilityClaimEntry[] = [];
-  @state() private _extraClaims: RuntimeCapabilityClaimEntry[] = [];
-  @state() private _claimsNextCursor?: string;
-  @state() private _claimsTotal = 0;
-  @state() private _loadingMoreClaims = false;
   @state() private _detail: WorkbenchEntityDetail | null = null;
   @state() private _detailRecord: WorkbenchRecord | null = null;
   @state() private _listError = '';
@@ -82,10 +80,14 @@ export class SessionsWorkbench extends LitElement {
   @state() private _detailLoading = false;
 
   private _searchTimer?: ReturnType<typeof setTimeout>;
+  private _detailTimer?: ReturnType<typeof setTimeout>;
+  private _stepping = false;
+  /** The search whose first match Enter asked to open, until its rows arrive. */
+  private _openFirstOf?: string;
+  private readonly _keyboard = new WorkbenchKeyboard(this);
   private _listRevision?: string;
-  private _claimsSnapshotId?: string;
+  private _listedQuery = '';
   private _appliedListCursor?: string;
-  private _appliedClaimsCursor?: string;
 
   static styles = [workbenchStyles];
 
@@ -156,6 +158,7 @@ export class SessionsWorkbench extends LitElement {
     if (this._extraRows.length === 0) {
       this._listNextCursor = data.nextCursor;
     }
+    this._openFirstWhenListed();
   });
 
   readonly listMoreQuery = new ResourceQueryController<WorkbenchListResult>(this, (state) => {
@@ -193,7 +196,6 @@ export class SessionsWorkbench extends LitElement {
   });
 
   private _pendingListCursor?: string;
-  private _pendingClaimsCursor?: string;
 
   readonly detailQuery = new ResourceQueryController<WorkbenchGetResult>(this, (state) => {
     this._detailLoading = state.status === 'loading';
@@ -207,71 +209,22 @@ export class SessionsWorkbench extends LitElement {
     this._detail = state.data.detail;
   });
 
-  readonly claimsQuery = new ResourceQueryController<RuntimeCapabilityClaimsResult>(
-    this,
-    (state) => {
-      const data = state.data;
-      if (!data) return;
-      const snapshotId = `${data.generatedAt}:${data.total}:${data.claims.map((c) => c.claimKey).join(',')}`;
-      if (this._claimsSnapshotId !== undefined && this._claimsSnapshotId !== snapshotId) {
-        this._extraClaims = [];
-        this._pendingClaimsCursor = undefined;
-        this._appliedClaimsCursor = undefined;
-        this._loadingMoreClaims = false;
-        this.claimsMoreQuery.setQuery(undefined);
-      }
-      this._claimsSnapshotId = snapshotId;
-      this._claims = data.claims;
-      this._claimsTotal = data.total;
-      if (this._extraClaims.length === 0) {
-        this._claimsNextCursor = data.nextCursor;
-      }
-    },
-  );
-
-  readonly claimsMoreQuery = new ResourceQueryController<RuntimeCapabilityClaimsResult>(
-    this,
-    (state) => {
-      this._loadingMoreClaims = Boolean(this._pendingClaimsCursor) && state.status === 'loading';
-      if (state.error) {
-        this._pendingClaimsCursor = undefined;
-        this._loadingMoreClaims = false;
-      }
-      const data = state.data;
-      if (!data) return;
-      const pageCursor = this._pendingClaimsCursor;
-      if (!pageCursor || this._appliedClaimsCursor === pageCursor) return;
-      this._appliedClaimsCursor = pageCursor;
-      this._pendingClaimsCursor = undefined;
-      this._loadingMoreClaims = false;
-      const seen = new Set([
-        ...this._claims.map((claim) => claim.claimKey),
-        ...this._extraClaims.map((claim) => claim.claimKey),
-      ]);
-      const appended = data.claims.filter((claim) => !seen.has(claim.claimKey));
-      if (appended.length > 0) this._extraClaims = [...this._extraClaims, ...appended];
-      this._claimsNextCursor = data.nextCursor;
-      this._claimsTotal = data.total;
-    },
-  );
+  private readonly _claims = new WorkbenchClaims(this);
 
   override connectedCallback(): void {
     super.connectedCallback();
     this._debouncedQuery = this._query;
     this._syncListQuery();
     this._syncDetailQuery();
-    this.claimsQuery.setQuery(
-      resourceQuery<RuntimeCapabilityClaimsResult>(Methods.RUNTIME_CAPABILITY_CLAIMS, {
-        limit: 25,
-        waitersPerClaim: 5,
-      }),
-    );
+    this._claims.load();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     clearTimeout(this._searchTimer);
     this._searchTimer = undefined;
+    clearTimeout(this._detailTimer);
+    this._openFirstOf = undefined;
   }
 
   protected override updated(changed: PropertyValues): void {
@@ -279,7 +232,11 @@ export class SessionsWorkbench extends LitElement {
       this._syncListQuery();
     }
     if (changed.has('_selectedKey')) {
-      this._syncDetailQuery();
+      clearTimeout(this._detailTimer);
+      if (this._stepping) {
+        this._detailTimer = setTimeout(() => this._syncDetailQuery(), STEP_DETAIL_DELAY_MS);
+      } else this._syncDetailQuery();
+      this._stepping = false;
     }
   }
 
@@ -293,6 +250,7 @@ export class SessionsWorkbench extends LitElement {
   }
 
   private _syncListQuery(): void {
+    this._listedQuery = this._debouncedQuery;
     this._extraRows = [];
     this._listNextCursor = undefined;
     this._pendingListCursor = undefined;
@@ -301,6 +259,7 @@ export class SessionsWorkbench extends LitElement {
     this.listQuery.setQuery(
       resourceQuery<WorkbenchListResult>(Methods.WORKBENCH_LIST, this._baseListParams()),
     );
+    this._openFirstWhenListed();
   }
 
   private _loadMoreRows(): void {
@@ -310,19 +269,6 @@ export class SessionsWorkbench extends LitElement {
     this.listMoreQuery.setQuery(
       resourceQuery<WorkbenchListResult>(Methods.WORKBENCH_LIST, {
         ...this._baseListParams(),
-        cursor,
-      }),
-    );
-  }
-
-  private _loadMoreClaims(): void {
-    const cursor = this._claimsNextCursor;
-    if (!cursor || this._loadingMoreClaims) return;
-    this._pendingClaimsCursor = cursor;
-    this.claimsMoreQuery.setQuery(
-      resourceQuery<RuntimeCapabilityClaimsResult>(Methods.RUNTIME_CAPABILITY_CLAIMS, {
-        limit: 25,
-        waitersPerClaim: 5,
         cursor,
       }),
     );
@@ -368,6 +314,7 @@ export class SessionsWorkbench extends LitElement {
   }
 
   private _handleQueryInput(next: string): void {
+    this._openFirstOf = undefined;
     this._query = next;
     this._recordShared(SESSION_SEARCH_FIELD, next, 'replace');
     clearTimeout(this._searchTimer);
@@ -376,12 +323,66 @@ export class SessionsWorkbench extends LitElement {
     }, SEARCH_DEBOUNCE_MS);
   }
 
-  private _allRows(): WorkbenchRecord[] {
-    return this._extraRows.length > 0 ? [...this._rows, ...this._extraRows] : this._rows;
+  private _openFirstMatch(): void {
+    clearTimeout(this._searchTimer);
+    this._openFirstOf = this._query;
+    this._debouncedQuery = this._query;
+    this._openFirstWhenListed();
   }
 
-  private _allClaims(): RuntimeCapabilityClaimEntry[] {
-    return this._extraClaims.length > 0 ? [...this._claims, ...this._extraClaims] : this._claims;
+  /** Only rows listed for that exact search count, never the ones it is replacing. */
+  private _openFirstWhenListed(): void {
+    if (this._openFirstOf === undefined || this._openFirstOf !== this._listedQuery) return;
+    if (this.listQuery.state.status !== 'ready') return;
+    this._openFirstOf = undefined;
+    const [first] = this.shownRows();
+    if (!first) return;
+    this.stepToRow(first.key);
+    this._keyboard.openSelected();
+  }
+
+  shownRows(): readonly WorkbenchRecord[] {
+    return shownWorkbenchRows(this._allRows(), this._groupMode);
+  }
+
+  selectedRecord(): WorkbenchRecord | null {
+    if (this._detailRecord?.key === this._selectedKey) return this._detailRecord;
+    return this._allRows().find((row) => row.key === this._selectedKey) ?? null;
+  }
+
+  stepToRow(key: WorkbenchRowKey): void {
+    if (key === this._selectedKey) return;
+    this._stepping = true;
+    this._selectRow(key);
+    browserViewState.update((values) => {
+      values.set(WORKBENCH_SEL_FIELD, this._selectedKey);
+      values.set(WORKBENCH_PANE_FIELD, this._activePane);
+    }, 'replace');
+  }
+
+  selectPane(pane: WorkbenchInspectorPane): void {
+    this._activePane = pane;
+  }
+
+  reportOpenError(message: string): void {
+    this._listError = message;
+  }
+
+  /** Focuses an input on screen, the Co-Pilot drawer's first, or opens the selected session's. */
+  focusPrimaryInput(): boolean {
+    return focusVisibleInput() || this._keyboard.openSelected();
+  }
+
+  focusSearch(): boolean {
+    return this._keyboard.focusSearch();
+  }
+
+  focusRail(): void {
+    this._keyboard.focusRail();
+  }
+
+  private _allRows(): WorkbenchRecord[] {
+    return this._extraRows.length > 0 ? [...this._rows, ...this._extraRows] : this._rows;
   }
 
   private _selectRow(key: WorkbenchRowKey): void {
@@ -401,11 +402,8 @@ export class SessionsWorkbench extends LitElement {
 
   override render() {
     const allRows = this._allRows();
-    const allClaims = this._allClaims();
-    const selectedRecord =
-      this._detailRecord && this._detailRecord.key === this._selectedKey
-        ? this._detailRecord
-        : (allRows.find((row) => row.key === this._selectedKey) ?? null);
+    const selectedRecord = this.selectedRecord();
+    const detailShown = this._detailRecord?.key === this._selectedKey;
 
     return html`<div
       class="wb-shell"
@@ -419,10 +417,10 @@ export class SessionsWorkbench extends LitElement {
           hasMoreRows: Boolean(this._listNextCursor),
           loadingMoreRows: this._loadingMoreRows,
           counts: this._counts,
-          claims: allClaims,
-          totalClaims: this._claimsTotal,
-          hasMoreClaims: Boolean(this._claimsNextCursor),
-          loadingMoreClaims: this._loadingMoreClaims,
+          claims: this._claims.all(),
+          totalClaims: this._claims.total,
+          hasMoreClaims: Boolean(this._claims.nextCursor),
+          loadingMoreClaims: this._claims.loadingMore,
           groupMode: this._groupMode,
           facet: this._facet,
           kind: this._kind,
@@ -440,19 +438,21 @@ export class SessionsWorkbench extends LitElement {
             this._applyFilter(chooseWorkbenchKind(this._facet, kind));
           },
           onQueryInput: (query) => this._handleQueryInput(query),
+          onSearchKeyDown: (event) =>
+            this._keyboard.onSearchKeyDown(event, () => this._openFirstMatch()),
           onSelectRow: (key) => this._selectRow(key),
           onLoadMoreRows: () => this._loadMoreRows(),
-          onLoadMoreClaims: () => this._loadMoreClaims(),
+          onLoadMoreClaims: () => this._claims.loadMore(),
           onSwitchClassic: () => this._switchToClassic(),
         },
       )}
       ${renderWorkbenchInspector({
         host: this,
         record: selectedRecord,
-        detail: this._detailRecord?.key === this._selectedKey ? this._detail : null,
+        detail: detailShown ? this._detail : null,
         activePane: this._activePane,
         loading: this._detailLoading,
-        actable: this.detailQuery.actable,
+        actable: detailShown && this.detailQuery.actable,
         error: this._detailError,
         onSelectPane: (pane) => {
           this._activePane = pane;

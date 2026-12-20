@@ -41,6 +41,7 @@ export type ShellLazyPanelKey =
   | 'doctor'
   | 'settings-interface'
   | 'command-palette'
+  | 'keyboard-shortcuts'
   | 'whats-new'
   | 'pairing'
   | 'version-details'
@@ -170,6 +171,11 @@ export const shellLazyPanels = createLazyViewRegistry<ShellLazyPanelKey>({
       ]);
       setLoadedCommandPaletteBuilder(model.buildCommandPaletteItems);
     },
+  },
+  'keyboard-shortcuts': {
+    label: 'Keyboard Shortcuts',
+    tagName: 'keyboard-shortcuts-modal',
+    load: () => import('../shared/keyboard-shortcuts-modal.js'),
   },
   'whats-new': {
     label: "What's New",

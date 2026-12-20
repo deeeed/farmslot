@@ -123,8 +123,10 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
 
   private _unsubState?: () => void;
   private _unsubResourceCache?: () => void;
+  private _routeWorker = '';
   private readonly _onHashChange = () => {
     this._syncWorkbenchSetting();
+    this._followRouteWorker();
     this.requestUpdate();
   };
   private readonly _onWindowKeyDown = (event: KeyboardEvent) => {
@@ -142,6 +144,14 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
       params.get('worker') ||
       NATIVE_PANES_FIELD.read(params).length > 0,
     );
+  }
+
+  /** A `worker` link opens its pane on arrival, also when Sessions is already on screen. */
+  private _followRouteWorker(): void {
+    const worker = isOnSessionsRoute() ? (hashParams().get('worker') ?? '') : '';
+    if (worker === this._routeWorker) return;
+    this._routeWorker = worker;
+    applyRouteWorker(this);
   }
 
   private _showWorkbench(): boolean {
@@ -255,7 +265,8 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
     window.addEventListener(SESSIONS_WORKBENCH_PREF_CHANGED, this._onWorkbenchPrefChanged);
     window.addEventListener('hashchange', this._onHashChange);
     loadSavedSplitView(this);
-    applyRouteWorker(this);
+    this._routeWorker = '';
+    this._followRouteWorker();
     fetchSplitViewSlots(this);
     this.activeRunsQuery.setQuery(resourceQuery<RunListResult>(Methods.RUN_LIST, { active: true }));
     this.workerQuery.setQuery(

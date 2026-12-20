@@ -58,6 +58,19 @@ export function renderWhatsNewModal(host: AppShellHost) {
   );
 }
 
+export function renderShortcutsModal(host: AppShellHost) {
+  if (!host.shortcutsOpen) return nothing;
+  const close = () => {
+    host.shortcutsOpen = false;
+  };
+  return renderLazyOverlay(
+    shellLazyPanels,
+    'keyboard-shortcuts',
+    () => html`<keyboard-shortcuts-modal @dismiss=${close}></keyboard-shortcuts-modal>`,
+    { onClose: close },
+  );
+}
+
 function initializePairingIfOpen(host: AppShellHost): void {
   if (!host.pairingOpen) return;
   getLoadedPairingModule()?.openPairingPanel(host);
