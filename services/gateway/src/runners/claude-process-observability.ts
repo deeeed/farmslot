@@ -70,7 +70,7 @@ export function claudeProcessRegistration(
 /** Reads only public native session metadata, never runner credentials or output text. */
 export function buildClaudeProcessProbeCommand(pid: string, repo: string): string {
   return `python3 - <<'PY'
-import json, os, subprocess, time
+import json, os, re, subprocess, time
 from datetime import datetime
 from pathlib import Path
 pid = ${JSON.stringify(pid)}
@@ -84,7 +84,7 @@ try:
     home = Path.home()
     ${claudeHomeRoots(repo)}
     files = [root / 'sessions' / (pid + '.json') for root in roots]
-    # A retained trial home can hold an earlier process with this pid: its file predates this one.
+    # A home can hold an earlier process with this pid: its file predates this one.
     files = [f for f in files if f.is_file() and f.stat().st_mtime >= started / 1000]
     if not files:
         unavailable()

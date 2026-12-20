@@ -241,7 +241,7 @@ test('native prompt acceptance rechecks the exact live process after reading its
   }
 });
 
-test('an older process with the same pid in a retained trial home does not hide this one', (t) => {
+test('only the trial a checkout is isolated for adds its home to the process lookup', (t) => {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'claude-roots-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const repo = path.join(root, 'ws/product');
@@ -264,10 +264,14 @@ test('an older process with the same pid in a retained trial home does not hide 
         encoding: 'utf8',
       }),
     ) as { record?: { sessionId: string } };
-  register(path.join(trials, 'earlier'), 'stale', new Date('2026-01-01T00:00:00Z'));
-  assert.deepEqual(probe(), {}, 'a stale file alone is no registration');
+  const later = new Date(Date.now() + 60_000);
+  register(path.join(trials, 'other-run-1'), 'other', later);
   register(operator, 'current', new Date());
-  assert.equal(probe().record?.sessionId, 'current');
-  register(path.join(trials, 'this-trial'), 'trial', new Date(Date.now() + 1_000));
-  assert.equal(probe().record?.sessionId, 'trial');
+  assert.equal(probe().record?.sessionId, 'current', 'an ordinary checkout has no trial home');
+  execFileSync('git', ['init', '-q', repo]);
+  execFileSync('git', ['-C', repo, 'config', 'farmslot.blindRun', 'this-run']);
+  assert.equal(probe().record?.sessionId, 'current', 'another trial is never searched');
+  register(path.join(trials, 'this-run-1'), 'trial', new Date());
+  register(operator, 'stale', new Date('2026-01-01T00:00:00Z'));
+  assert.equal(probe().record?.sessionId, 'trial', 'a reused pid in the older home is ignored');
 });

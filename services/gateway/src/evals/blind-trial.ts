@@ -563,7 +563,7 @@ export async function restoreBlindTrialGit(
     vars,
     {
       ...gitSpec(run, vars, blind, isolation.slotEpoch, isolation.capsulePath, isolation.slotId),
-      dropTrialBranch,
+      ...(dropTrialBranch ? { dropTrialBranch } : {}),
     },
     new AbortController().signal,
   ).catch(rethrowRestoreFailure);

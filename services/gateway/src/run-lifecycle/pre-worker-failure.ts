@@ -2,7 +2,7 @@ import type { Run } from '@farmslot/protocol';
 
 import { contextLaunched } from '../agents/contexts.js';
 import { runUsesEvalTrialCapsule } from '../evals/trial-policy.js';
-import { getRun, updateRun } from '../runs/store.js';
+import { getRun, persistRunNow, updateRun } from '../runs/store.js';
 
 export const BEFORE_WORKER_LAUNCH = 'before-worker-launch';
 /** This dispatch launched a capsule trial's first worker; no earlier one can have left work. */
@@ -34,8 +34,9 @@ export function trackLaunchPhase(
 ) {
   let failedPhase = workerMayHaveStarted(run) ? WORKER_LAUNCH : BEFORE_WORKER_LAUNCH;
   stepIO.set(run.id, { outputs: { failedPhase } });
-  // Outlives a gateway restart and a retry, unlike the step's partial output. A retry's new launch
-  // resets the delivery marker, so a trial that was prompted loses this first.
+  // Outlives a gateway restart and a retry, unlike the step's partial output. A prompted trial loses
+  // this before the new launch resets its delivery marker. Both are in one run record, so no write
+  // can hold the reset marker with this still set.
   const rememberUnprompted = (unprompted: true | undefined) => {
     const engineState = getRun(run.id)?.engineState;
     const experiment = engineState?.evalExperiment;
@@ -53,13 +54,14 @@ export function trackLaunchPhase(
   };
   return {
     onLaunchAttempt: () => record(WORKER_LAUNCH),
-    onFreshLaunchAttempt: () => {
+    onFreshLaunchAttempt: async () => {
       if (failedPhase === WORKER_LAUNCH || !runUsesEvalTrialCapsule(run)) {
         record(WORKER_LAUNCH);
         return;
       }
-      rememberUnprompted(true);
       record(FIRST_WORKER_LAUNCH);
+      rememberUnprompted(true);
+      await persistRunNow(getRun(run.id) ?? run, 'blind trial first launch');
     },
   };
 }

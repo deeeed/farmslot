@@ -672,7 +672,7 @@ def seed_claude_home(spec, directory, approved_key):
         write_private_json(directory, '.claude.json', seeded)
 
 
-def check_configured_claude_home(configured):
+def check_configured_claude_home(configured, profile):
     # An operator-chosen home outside the denied stores: never written, so it must be complete.
     def field(name, *keys):
         try:
@@ -687,7 +687,12 @@ def check_configured_claude_home(configured):
         raise RuntimeError('Blind trial CLAUDE_CONFIG_DIR %s has not accepted bypass mode, so Claude would stop on '
                            'that prompt; accept it there or unset it so the trial uses its own Claude home'
                            % json.dumps(str(configured)))
-    return bool(field('.credentials.json', 'claudeAiOauth', 'accessToken'))
+    token = field('.credentials.json', 'claudeAiOauth', 'accessToken')
+    if not isinstance(token, str) or not token.strip():
+        return False
+    # It is the worker's login only if the worker can open it.
+    return subprocess.run([SANDBOX, '-f', str(profile), '/bin/cat', str(configured / '.credentials.json')],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
 
 def claude_ready(spec):
@@ -696,10 +701,11 @@ def claude_ready(spec):
     capsule = Path(spec['capsule'])
     configured = check_runner_home(spec, capsule, 'CLAUDE_CONFIG_DIR', 'Claude')
     homes = json.dumps(str(blind_claude_home(spec, capsule)[0]), ensure_ascii=False)
-    if homes not in (capsule / 'boundary/sandbox.sb').read_text():
+    profile = capsule / 'boundary/sandbox.sb'
+    if homes not in profile.read_text():
         raise RuntimeError('Blind trial sandbox was prepared by an earlier Farmslot and does not deny other '
                            "trials' Claude homes; start a new trial")
-    stored = configured is not None and check_configured_claude_home(configured)
+    stored = configured is not None and check_configured_claude_home(configured, profile)
     if not stored and not any(os.environ.get(name, '').strip() for name in spec['authEnvironment']):
         raise RuntimeError('Blind Claude trial has no login: its sandbox denies ~/.claude and the macOS keychain. '
                            'Export one of %s in the startup file of the shell or tmux server that launches '
@@ -2124,7 +2130,12 @@ def restore(spec):
         fcntl.flock(lock, fcntl.LOCK_EX)
         receipt = restore_locked(spec)
         if spec.get('dropTrialBranch') and receipt['status'] == 'restored':
-            drop_trial_branch(Path(spec['repo']), spec)
+            journal = Path(spec['capsule']) / 'state.json'
+            state = json.loads(journal.read_text())
+            # Once: a later restore must not touch a branch somebody made since.
+            if not state.get('trialBranchSettled'):
+                drop_trial_branch(Path(spec['repo']), spec)
+                save(journal, {**state, 'trialBranchSettled': True})
         return receipt
 
 

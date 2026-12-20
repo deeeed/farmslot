@@ -944,8 +944,8 @@ export async function dispatchExecute(
     preparationRan?: boolean;
     /** Slot activation keeps its run's existing evidence baseline after preparation. */
     preserveDispatchBaseline?: boolean;
-    /** Synchronous notification before a launch can reach a worker. */
-    onLaunchAttempt?: () => void;
+    /** Awaited before a launch can reach a worker. */
+    onLaunchAttempt?: () => void | Promise<void>;
   } = {},
 ): Promise<{ dispatched: boolean; launchCommand?: string }> {
   options.assertCurrent?.();
@@ -1263,7 +1263,7 @@ export async function dispatchExecute(
       accountLabel: params.providerAccountLabel,
       beforeInput: async () => {
         await runPressureGate();
-        options.onLaunchAttempt?.();
+        await options.onLaunchAttempt?.();
       },
       beforeFreshLaunch: async () => {
         await ensureRunRuntimeReady(
@@ -1272,7 +1272,7 @@ export async function dispatchExecute(
           runPressureGate,
           options.assertCurrent,
         );
-        options.onLaunchAttempt?.();
+        await options.onLaunchAttempt?.();
       },
       assertCurrent: options.assertCurrent,
       emit,
@@ -1917,7 +1917,7 @@ export async function dispatchExecute(
         'launch',
         `Resuming reviewer session ${binding.runnerSessionId} from run ${binding.priorRunId.slice(0, 8)}...`,
       );
-      options.onLaunchAttempt?.();
+      await options.onLaunchAttempt?.();
       const resumeEffort =
         runnerDefersOmittedEffort(runner) && (effort ?? null) === null
           ? (repeatReviewResumePlan.binding.effort ?? null)
@@ -1987,7 +1987,7 @@ export async function dispatchExecute(
       const beforeRoleRespawn = async () => {
         await runPressureGate();
         if (launchCarriesPrompt) await markPromptDeliveryStarted();
-        options.onLaunchAttempt?.();
+        await options.onLaunchAttempt?.();
       };
       await respawnRoleWindowWithCommand(
         vars,
@@ -2022,7 +2022,7 @@ export async function dispatchExecute(
       const launchCommand = await writeTmuxLaunchScript(vars, workerTarget, agentLaunch);
       if (launchCarriesPrompt) await markPromptDeliveryStarted();
       await runPressureGate();
-      options.onLaunchAttempt?.();
+      await options.onLaunchAttempt?.();
       const launched = await runLaunchPreludeAndSend({
         runner,
         target: workerTarget,

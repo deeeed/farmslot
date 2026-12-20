@@ -1,4 +1,4 @@
-import type { Run } from '@farmslot/protocol';
+import type { AgentRole, Run } from '@farmslot/protocol';
 
 import { shSingleQuote } from '../../../../scripts/lib/shell-quote.mjs';
 import type { ProjectVars, SlotVars } from '../core/config.js';
@@ -10,14 +10,15 @@ import { blindFarmPaths, inWorkerLaunchEnvironment } from './blind-boundary-laun
 import {
   blindHostRoots,
   type BlindTrialWorkerBoundary,
+  blindTrialWorkerBoundary,
   buildBlindGitCommand,
   gitSpec,
 } from './blind-git.js';
 
 /**
- * Runs `command` with `names` as a pane of `session` would have them: from the tmux server, the
- * session's overrides and the shell's startup file, not from the gateway's own environment.
- * Values stay in shell variables.
+ * Runs `command` as a pane of `session` would: with the tmux server's environment, the session's
+ * overrides and removals and the shell's startup file. `names` never come from the gateway's own
+ * environment. Values stay in shell variables.
  */
 export function inPaneEnvironment(
   command: string,
@@ -25,17 +26,14 @@ export function inPaneEnvironment(
   session: string,
 ): string {
   return tmuxShellScript([
-    `unset ${names.join(' ')}`,
     `session=${shSingleQuote(`=${session}`)}`,
-    `for name in ${names.join(' ')}; do`,
-    '  entry=$("$TMUX_BIN" show-environment -t "$session" "$name" 2>/dev/null) ||',
-    '    entry=$("$TMUX_BIN" show-environment -g "$name" 2>/dev/null) || continue',
-    // `-NAME` is a variable the session removes.
-    '  case "$entry" in "$name="*) export "$entry" ;; esac',
-    'done',
-    'unset entry',
     'pane_shell=$("$TMUX_BIN" show-options -Av -t "$session:" default-shell 2>/dev/null)',
     '[ -n "$pane_shell" ] || pane_shell=$("$TMUX_BIN" show-options -gv default-shell 2>/dev/null)',
+    // Read everything before any of it applies: it can hold TMUX_TMPDIR. `-s` quotes for sh.
+    'server_env=$("$TMUX_BIN" show-environment -gs 2>/dev/null)',
+    'session_env=$("$TMUX_BIN" show-environment -s -t "$session" 2>/dev/null)',
+    `unset ZDOTDIR ${names.join(' ')}`,
+    'eval "$server_env"; eval "$session_env"; unset server_env session_env',
     `exec "\${pane_shell:-/bin/sh}" -c ${shSingleQuote(command)}`,
   ]);
 }
@@ -65,7 +63,7 @@ export async function ensureBlindRunnerReady(
     inPaneEnvironment(
       inWorkerLaunchEnvironment(run, vars, project)(command),
       [...readiness.authEnvironment, 'CLAUDE_CONFIG_DIR'],
-      await resolveTmuxSession(vars.slotId, vars),
+      await resolveTmuxSession(vars.slotId, vars, { strict: true }),
     ),
     { timeout: 30_000 },
   );
@@ -74,4 +72,17 @@ export async function ensureBlindRunnerReady(
     const reason = result.stderr.trim().split('\n').at(-1) || `exit ${result.exitCode}`;
     throw new Error(`Blind trial worker is not ready: ${reason.replace(/^RuntimeError: /u, '')}`);
   }
+}
+
+/** A reload's boundary, held to the same check: it relaunches without going through dispatch. */
+export async function readyBoundary(
+  run: Run,
+  role: AgentRole,
+  vars: SlotVars,
+  project: ProjectVars,
+  runner: string,
+): Promise<BlindTrialWorkerBoundary | undefined> {
+  const boundary = blindTrialWorkerBoundary(run, role);
+  await ensureBlindRunnerReady(run, boundary, { vars, project, runner });
+  return boundary;
 }

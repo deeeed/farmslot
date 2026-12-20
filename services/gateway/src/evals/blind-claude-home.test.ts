@@ -21,6 +21,7 @@ import { inPaneEnvironment } from './blind-runner-ready.js';
 
 const LOGIN_NAMES = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY'];
 const FAKE_KEY = 'FAKE_SECRET-api-key-0123456789-abcdefghij';
+const darwin = { skip: process.platform !== 'darwin' && 'needs macOS sandbox-exec' };
 const gitEnv = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
 
 function fixture(t: TestContext) {
@@ -52,7 +53,7 @@ function fixture(t: TestContext) {
   const claude = path.join(root, 'ws/.farmslot-runtime/product/.blind-claude/run-1');
   writeFileSync(
     path.join(capsule, 'boundary/sandbox.sb'),
-    `(deny file-read* (subpath ${JSON.stringify(path.dirname(claude))}))`,
+    `(version 1)(allow default)(deny file-read* (subpath ${JSON.stringify(path.dirname(claude))}))`,
   );
   const json = (name: string) => JSON.parse(readFileSync(path.join(claude, name), 'utf8'));
   return { root, home, repo, capsule, claude, ready, json };
@@ -124,7 +125,7 @@ test('a blind Claude home never reads or writes through a link the worker plante
 });
 
 test('a blind Claude launch without a login is refused by name before it starts', (t) => {
-  const { root, home, ready } = fixture(t);
+  const { home, ready } = fixture(t);
   const unusable: Array<Record<string, string>> = [
     {},
     { ANTHROPIC_API_KEY: '  ' },
@@ -146,6 +147,10 @@ test('a blind Claude launch without a login is refused by name before it starts'
   });
   assert.notEqual(denied.status, 0);
   assert.match(denied.stderr, /CLAUDE_CONFIG_DIR .* is inside a store the blind sandbox denies/u);
+});
+
+test('a configured Claude home serves as it is only when complete', darwin, (t) => {
+  const { root, capsule, ready } = fixture(t);
   // A configured home outside the denied stores may hold the login itself. It is never written,
   // so one that would still ask about bypass mode is refused too.
   const configured = path.join(root, 'pool-claude-home');
@@ -159,7 +164,15 @@ test('a blind Claude launch without a login is refused by name before it starts'
   const accepted = ready({ CLAUDE_CONFIG_DIR: configured });
   assert.equal(accepted.status, 0, accepted.stderr);
   assert.doesNotMatch(`${asks.stderr}${accepted.stdout}${accepted.stderr}`, /FAKE_SECRET/u);
-  stored('.credentials.json', {});
+  for (const accessToken of ['', '  ', 7, undefined]) {
+    stored('.credentials.json', { claudeAiOauth: { accessToken } });
+    assert.match(ready({ CLAUDE_CONFIG_DIR: configured }).stderr, /has no login/u);
+  }
+  // A login the sandbox keeps from the worker is none, whatever rule denies it.
+  stored('.credentials.json', { claudeAiOauth: { accessToken: 'FAKE_SECRET-stored' } });
+  const profile = path.join(capsule, 'boundary/sandbox.sb');
+  const rule = `(deny file-read* (subpath ${JSON.stringify(configured)}))`;
+  writeFileSync(profile, readFileSync(profile, 'utf8') + rule);
   assert.match(ready({ CLAUDE_CONFIG_DIR: configured }).stderr, /has no login/u);
   assert.deepEqual(readdirSync(configured).sort(), ['.credentials.json', 'settings.json']);
 });
@@ -208,6 +221,7 @@ for (const [name, commit, drop, kept] of [
   ['prompted', false, false, true],
   ['ahead of its base', true, true, true],
   ['checked out in another worktree', false, true, true],
+  ['made again after the first restore', false, true, true],
 ] as const)
   test(`restoring a trial branch that is ${name} ${kept ? 'keeps' : 'drops'} it`, (t) => {
     const { capsule, repo } = fixture(t);
@@ -242,8 +256,13 @@ for (const [name, commit, drop, kept] of [
       git('commit', '-qam', 'worker');
     }
     run('restore');
+    if (name === 'made again after the first restore') git('branch', spec.branch, 'main');
     if (name === 'checked out in another worktree') {
-      // The first restore dropped it; an operator checked it out elsewhere before a second one.
+      // The first restore stopped before recording the drop; somebody has used the name since.
+      const journal = path.join(capsule, 'state.json');
+      const { trialBranchSettled, ...state } = JSON.parse(readFileSync(journal, 'utf8'));
+      assert.equal(trialBranchSettled, true);
+      writeFileSync(journal, JSON.stringify(state));
       git('worktree', 'add', '-q', '-b', 'feat/eval-fixture', path.join(repo, '../other'), 'main');
       run('restore');
     }

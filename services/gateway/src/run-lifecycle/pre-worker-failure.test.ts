@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { makeRun } from '../run-engine/test-fixtures.js';
 import { createRun, getRun, updateRun } from '../runs/store.js';
+import { runRecordPath } from '../runs/store/paths.js';
 
 import {
   BEFORE_WORKER_LAUNCH,
@@ -205,7 +207,7 @@ function storedRun(trial: boolean) {
   return { id, io, worker, phase: () => io.get(id)?.outputs?.failedPhase };
 }
 
-test('only a capsule trial tells its first launch apart, and never from a reused worker', () => {
+test('only a capsule trial tells its first launch apart, and never from a reused worker', async () => {
   const trial = storedRun(true);
   const fresh = trackLaunchPhase(getRun(trial.id)!, trial.io);
   assert.equal(trial.phase(), BEFORE_WORKER_LAUNCH);
@@ -213,35 +215,37 @@ test('only a capsule trial tells its first launch apart, and never from a reused
     inputs: { slotId: 'slot' },
     outputs: { ...trial.io.get(trial.id)!.outputs, kept: 1 },
   });
-  fresh.onFreshLaunchAttempt();
+  await fresh.onFreshLaunchAttempt();
   assert.deepEqual(trial.io.get(trial.id), {
     inputs: { slotId: 'slot' },
     outputs: { failedPhase: FIRST_WORKER_LAUNCH, kept: 1 },
   });
   fresh.onLaunchAttempt();
-  fresh.onFreshLaunchAttempt();
+  await fresh.onFreshLaunchAttempt();
   assert.equal(trial.phase(), WORKER_LAUNCH, 'a reused worker stays recorded');
 
   const ordinary = storedRun(false);
-  trackLaunchPhase(getRun(ordinary.id)!, ordinary.io).onFreshLaunchAttempt();
+  await trackLaunchPhase(getRun(ordinary.id)!, ordinary.io).onFreshLaunchAttempt();
   assert.equal(ordinary.phase(), WORKER_LAUNCH);
 });
 
-test('a retry or a restart after an unprompted launch is still before any work', () => {
+test('a retry or a restart after an unprompted launch is still before any work', async () => {
   const trial = storedRun(true);
-  trackLaunchPhase(getRun(trial.id)!, trial.io).onFreshLaunchAttempt();
+  await trackLaunchPhase(getRun(trial.id)!, trial.io).onFreshLaunchAttempt();
+  const onDisk = JSON.parse(readFileSync(runRecordPath(trial.id), 'utf8'));
+  assert.equal(onDisk.engineState.evalExperiment.blind.unprompted, true, 'saved before the launch');
   const session = { startedAt: '2026-11-15T07:00:00Z', runnerSessionId: 'captured' };
   trial.worker(session);
   assert.equal(workerMayHaveStarted(getRun(trial.id)!), false);
-  trackLaunchPhase(getRun(trial.id)!, trial.io).onFreshLaunchAttempt();
+  await trackLaunchPhase(getRun(trial.id)!, trial.io).onFreshLaunchAttempt();
   assert.equal(trial.phase(), FIRST_WORKER_LAUNCH);
 
   // That launch got the prompt. The next dispatch clears the marker, and must not forget it.
   trial.worker({ ...session, promptDeliveryStartedAt: '2026-11-15T07:00:01Z' });
   assert.equal(workerMayHaveStarted(getRun(trial.id)!), true);
-  trackLaunchPhase(getRun(trial.id)!, trial.io).onFreshLaunchAttempt();
+  await trackLaunchPhase(getRun(trial.id)!, trial.io).onFreshLaunchAttempt();
   assert.equal(trial.phase(), WORKER_LAUNCH);
   trial.worker(session);
-  trackLaunchPhase(getRun(trial.id)!, trial.io).onFreshLaunchAttempt();
+  await trackLaunchPhase(getRun(trial.id)!, trial.io).onFreshLaunchAttempt();
   assert.equal(trial.phase(), WORKER_LAUNCH, 'the prompted launch is remembered');
 });

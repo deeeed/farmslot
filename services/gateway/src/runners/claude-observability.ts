@@ -210,13 +210,14 @@ export function buildClaudeSessionDiscoveryCommand(
   repo: string,
   homeRoot?: string,
   usageScope?: ClaudeUsageScope,
+  runId?: string,
 ): string {
   return `python3 - <<'PY'
 import datetime, json, os, re
 from pathlib import Path
 ${PYTHON_USAGE_TASK_PROMPT}
 home = Path(${homeRoot === undefined ? 'str(Path.home())' : JSON.stringify(homeRoot)})
-${claudeHomeRoots(repo)}
+${claudeHomeRoots(repo, runId)}
 repo = ${JSON.stringify(repo)}
 keys = {key for name in {repo, os.path.realpath(repo)} for key in {name.replace('/', '-'), re.sub(r'[^a-zA-Z0-9]', '-', name)}}
 directories = [root / 'projects' / key for root in roots for key in keys]

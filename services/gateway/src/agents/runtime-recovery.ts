@@ -32,7 +32,7 @@ import {
   tmuxFieldFormat,
   tmuxShellSnippet,
 } from '../core/tmux.js';
-import { blindTrialWorkerBoundary } from '../evals/blind-git.js';
+import { readyBoundary } from '../evals/blind-runner-ready.js';
 import { canonicalAgentContextTarget } from '../methods/dispatch/role-target.js';
 import { resolveDispatchSafetyTier } from '../methods/dispatch/safety-tier.js';
 import { ensureNodeSupportBundle } from '../node-support/ensure.js';
@@ -898,7 +898,7 @@ export async function restoreTmuxWorker(
           `Cannot verify the saved ${runner} session at ${sessionBinding.runnerSessionPath} on ${params.slotId}: the probe exited ${saved.exitCode}${saved.stderr?.trim() ? ` (${saved.stderr.trim().slice(0, 200)})` : ''}. The session binding is unchanged; retry the reload.`,
         );
     }
-    const blindTrialBoundary = blindTrialWorkerBoundary(run, selected.role);
+    const blindTrialBoundary = await readyBoundary(run, selected.role, vars, projectVars, runner);
     const launchCommand = `${workerShellPrefix(vars.slotId, run.id)}${buildRunnerSessionReloadCommand(
       vars,
       runner,
