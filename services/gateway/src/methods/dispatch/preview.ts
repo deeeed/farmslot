@@ -72,6 +72,7 @@ import { inheritedPRCompletionAcceptance } from '../../tasks/completion-intake.j
 import type { EvalCandidateTemplate } from '../../tasks/eval-candidate-template.js';
 import {
   projectUsesExecutionTemplateCatalog,
+  resolveConfiguredExecutionTemplateForRunSlot,
   resolveConfiguredExecutionTemplateForSlot,
 } from '../../tasks/execution-template-catalog.js';
 import { checkRecipeDispatchRequirements } from '../../tasks/recipe-dispatch-check.js';
@@ -970,6 +971,8 @@ async function previewDispatch(
     priorQa?: Run['priorQa'];
     /** Frozen trial snapshot from FIND_SLOT; never a public preview parameter. */
     candidateTemplate?: EvalCandidateTemplate;
+    /** The run's frozen Skills binding from FIND_SLOT; never a public preview parameter. */
+    skillsSourceOverride?: Run['skillsSourceOverride'];
     /** Original caller intent, before gateway candidate narrowing. */
     automaticLoadPinned?: boolean;
     /** Trusted gateway plans; never accepted from RPC parameters. */
@@ -1236,18 +1239,14 @@ async function previewDispatch(
           `Project "${params.project}" advertises execution templates but its validated configuration does not contain them.`,
         );
       }
-      if (!params.mode) {
-        throw new Error('Configured execution-template preview requires an explicit run mode.');
-      }
       const slotVars = await loadSlotVars(slotInfo.slot);
-      const selected = await resolveConfiguredExecutionTemplateForSlot(projectVars, {
-        flow: params.flowType,
+      const selected = await resolveConfiguredExecutionTemplateForRunSlot(projectVars, slotVars, {
+        flowType: params.flowType,
+        mode: params.mode,
+        domain: params.domain,
+        executionTemplateId: params.executionTemplateId,
         candidateTemplate: internalOptions.candidateTemplate,
-        platform: slotVars.platform,
-        runMode: params.mode,
-        ...(params.domain ? { explicitDomain: params.domain } : {}),
-        ...(slotVars.domain ? { slotDomain: slotVars.domain } : {}),
-        ...(params.executionTemplateId ? { explicitId: params.executionTemplateId } : {}),
+        skillsSourceOverride: internalOptions.skillsSourceOverride,
       });
       result.preview.executionTemplate = selected.reference;
       result.preview.recipeCompatibility = await checkRecipeDispatchRequirements(

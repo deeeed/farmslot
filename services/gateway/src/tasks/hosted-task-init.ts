@@ -47,12 +47,8 @@ import { getNode } from '../fleet/machine-registry.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
 import { taskRuntimeThroughNodeLink } from '../fleet/node-link-process.js';
 import { nodeTaskRuntime } from '../fleet/node-rpc.js';
-import {
-  assertSkillsOverrideDisjointFromSlotRepo,
-  assertSkillsOverrideSlotHostCompatible,
-  skillsOverrideEnv,
-  verifyResolvedSkillsSourceOverride,
-} from '../host-services/skills-source-override.js';
+import { materializeSkillsOverrideOnSlot } from '../host-services/skills-override-placement.js';
+import { skillsOverrideEnv } from '../host-services/skills-source-override.js';
 import {
   NODE_SUPPORT_FINALIZING_GRACE_MS,
   NodeSupportPendingError,
@@ -87,12 +83,10 @@ async function hostedTaskRuntime(
   assertAdmitted?: () => Promise<void>,
 ) {
   assertCleanupCurrent();
-  if (run?.skillsSourceOverride) {
-    assertSkillsOverrideSlotHostCompatible(slot, run.skillsSourceOverride);
-    await assertSkillsOverrideDisjointFromSlotRepo(slot.remoteRepo, run.skillsSourceOverride);
-    await verifyResolvedSkillsSourceOverride(run.skillsSourceOverride);
-  }
-  const skillsEnv = skillsOverrideEnv(run?.skillsSourceOverride);
+  const skillsEnv = skillsOverrideEnv(
+    run?.skillsSourceOverride &&
+      (await materializeSkillsOverrideOnSlot(slot, run.skillsSourceOverride)),
+  );
   const effectiveSlot =
     Object.keys(skillsEnv).length > 0
       ? { ...slot, machineEnv: { ...slot.machineEnv, ...skillsEnv } }

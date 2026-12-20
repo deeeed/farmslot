@@ -45,13 +45,15 @@ import { assertSlotMounted } from '../../fleet/slot-storage.js';
 import { assertPackAutoUpdateAdmissionOpen } from '../../host-services/pack-auto-update.js';
 import { waitForSlotGitIndex } from '../../host-services/parked-work.js';
 import {
-  assertSkillsOverrideDisjointFromSlotRepo,
-  assertSkillsOverrideSlotHostCompatible,
+  assertSkillsOverrideDisjointFromSlot,
+  deliverSkillsOverrideForPrepare,
+  resolveSkillsSourceOverrideForPlacement,
+  verifySkillsOverrideForSlot,
+} from '../../host-services/skills-override-placement.js';
+import {
   normalizeSkillsSourceOverrideInput,
-  resolveSkillsSourceOverride,
   type RunSkillsSourceOverride,
   skillsOverrideEnv,
-  verifyResolvedSkillsSourceOverride,
 } from '../../host-services/skills-source-override.js';
 import { ensureNodeSupportBundle } from '../../node-support/ensure.js';
 import {
@@ -344,28 +346,18 @@ async function slotPrepareWithSources(
     const effectiveBoundSkillsOverride = boundSkillsOverride ?? opts?.resolvedSkillsOverride;
     let resolvedSkillsOverride: RunSkillsSourceOverride | undefined;
     if (effectiveBoundSkillsOverride && !explicitCallerSkillsOverride) {
-      assertSkillsOverrideSlotHostCompatible(vars, effectiveBoundSkillsOverride);
-      await assertSkillsOverrideDisjointFromSlotRepo(vars.remoteRepo, effectiveBoundSkillsOverride);
-      resolvedSkillsOverride = await verifyResolvedSkillsSourceOverride(
+      resolvedSkillsOverride = await verifySkillsOverrideForSlot(
+        vars,
         effectiveBoundSkillsOverride,
       );
     } else {
       const skillsOverrideInput = normalizeSkillsSourceOverrideInput(params);
       if (skillsOverrideInput) {
-        assertSkillsOverrideSlotHostCompatible(vars, {
-          resolvedPath:
-            skillsOverrideInput.path ?? skillsOverrideInput.ref ?? 'local-skills-override',
-        });
-        if (skillsOverrideInput.path) {
-          await assertSkillsOverrideDisjointFromSlotRepo(vars.remoteRepo, {
-            resolvedPath: skillsOverrideInput.path,
-          });
-        }
-        resolvedSkillsOverride = await resolveSkillsSourceOverride(skillsOverrideInput, {
-          baseSkillsDir: vars.machineEnv?.METAMASK_SKILLS_DIR,
-        });
-        assertSkillsOverrideSlotHostCompatible(vars, resolvedSkillsOverride);
-        await assertSkillsOverrideDisjointFromSlotRepo(vars.remoteRepo, resolvedSkillsOverride);
+        resolvedSkillsOverride = await resolveSkillsSourceOverrideForPlacement(
+          skillsOverrideInput,
+          { project: vars.projectName, slotVars: vars },
+        );
+        await assertSkillsOverrideDisjointFromSlot(vars, resolvedSkillsOverride);
         if (
           effectiveBoundSkillsOverride &&
           (resolvedSkillsOverride.resolvedSha !== effectiveBoundSkillsOverride.resolvedSha ||
@@ -382,10 +374,16 @@ async function slotPrepareWithSources(
       await admitSlotPrepare({ params, opts, vars, projectVars, signal: prepareSignal, stream });
     sentinel = await acquirePrepareSentinel(vars, params);
     if (sentinel) startPrepareSentinelHeartbeat(sentinel);
+    // Before the old worker stops, so a refusal replaces nothing.
+    const slotSkillsOverride = await deliverSkillsOverrideForPrepare(
+      params,
+      vars,
+      resolvedSkillsOverride,
+    );
     await retireNativeWorkersForSlot(params.slotId, params.runId);
     const result = await slotPrepareInner(
       params,
-      { vars, projectVars, selectedApp, resolvedSkillsOverride },
+      { vars, projectVars, selectedApp, resolvedSkillsOverride: slotSkillsOverride },
       stream,
       prepareSignal,
       opts,

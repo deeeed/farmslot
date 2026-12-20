@@ -686,6 +686,8 @@ Options:
   --recording-reason <text>      Explain an explicit recording opt-out
   --target <path>                Checkout to inspect; alternative to the checkout
                                  argument
+  --nodes                        Compare the setup of every node connected to the
+                                 gateway
   --fix                          Repair declared project readiness problems
   --expect-live                  Require the selected runtime to be ready
   --print-ready                  Print the project health indicator when ready

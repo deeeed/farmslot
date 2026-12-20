@@ -12,11 +12,11 @@ import { loadProjectVars, loadSlotVars } from '../../core/config.js';
 import { GatewayMethodError } from '../../core/method-error.js';
 import { loadProjectConfig } from '../../fleet/state.js';
 import {
-  assertSkillsOverrideDisjointFromSlotRepo,
-  assertSkillsOverrideSlotHostCompatible,
-  localSkillsOverrideAllowedSlots,
-  normalizeSkillsSourceOverrideInput,
+  assertSkillsOverrideDisjointFromSlot,
   resolveSkillsSourceOverrideForPlacement,
+} from '../../host-services/skills-override-placement.js';
+import {
+  normalizeSkillsSourceOverrideInput,
   type RunSkillsSourceOverride,
   verifyResolvedSkillsSourceOverride,
 } from '../../host-services/skills-source-override.js';
@@ -188,24 +188,8 @@ export async function resolveSkillsOverrideForCreate(
       slotVars: loadedSlotVars,
     });
   }
-  if (skillsSourceOverride) {
-    if (loadedSlotVars) {
-      assertSkillsOverrideSlotHostCompatible(loadedSlotVars, skillsSourceOverride);
-      await assertSkillsOverrideDisjointFromSlotRepo(
-        loadedSlotVars.remoteRepo,
-        skillsSourceOverride,
-      );
-    } else if (!params.slotId && options.expectedSkillsSourceOverride) {
-      const { hasProjectSlots, localSlotIds } = await localSkillsOverrideAllowedSlots(
-        params.project,
-        params.allowedSlots,
-      );
-      if (hasProjectSlots && localSlotIds.length === 0) {
-        throw new Error(
-          `Local skillsSourceOverride (${skillsSourceOverride.resolvedPath}) requires a slot on the gateway host, but project "${params.project}" has no eligible local slots.`,
-        );
-      }
-    }
+  if (skillsSourceOverride && loadedSlotVars) {
+    await assertSkillsOverrideDisjointFromSlot(loadedSlotVars, skillsSourceOverride);
   }
   return { skillsSourceOverride, loadedSlotVars };
 }

@@ -21,13 +21,14 @@ import type {
 } from '@farmslot/recipe-cli/harness';
 import { parseRecipeParamAssignments } from '@farmslot/recipe-runner/cli/support';
 
-import { bold, dim, green, red, yellow } from '../colors.js';
+import { dim, green, red, yellow } from '../colors.js';
 import { createEmitter, errorEnvelope, isMachineMode, okEnvelope } from '../envelope.js';
 import { runDoctor } from '../onboarding/doctor.js';
 import { maybePromptGithubStar, starSupportHint } from '../onboarding/star-prompt.js';
 import { resolveWorkspace } from '../onboarding/workspace.js';
 import { OutputContext } from '../output.js';
 
+import { renderNodeParity, writeDoctorSections, writeDoctorVerdict } from './doctor-nodes.js';
 import { withLiveRecipeAuthority } from './recipe-live-authority.js';
 import {
   collectRecipeOption,
@@ -47,6 +48,7 @@ export function registerDoctorCommand(program: Command): void {
     ),
   )
     .option('--target <path>', 'Checkout to inspect; alternative to the checkout argument')
+    .option('--nodes', 'Compare the setup of every node connected to the gateway')
     .option('--fix', 'Repair declared project readiness problems')
     .option('--expect-live', 'Require the selected runtime to be ready')
     .option('--print-ready', 'Print the project health indicator when ready')
@@ -91,6 +93,7 @@ export function registerDoctorCommand(program: Command): void {
         );
         return;
       }
+      if (options.nodes) return renderNodeParity(cmd, output);
       const conformanceOnly = [
         'recordVideo',
         'recordingReason',
@@ -158,23 +161,8 @@ export function registerDoctorCommand(program: Command): void {
         const envelope = okEnvelope('doctor', report);
         output.writeJson(report.ok ? envelope : { ...envelope, exitCode: 1 });
       } else {
-        for (const section of report.sections) {
-          output.write(`${bold(section.title)}\n`);
-          for (const check of section.checks) {
-            const mark = !check.ok ? red('[FAIL]') : check.warn ? yellow('[WARN]') : green('[OK]');
-            output.write(
-              `  ${mark} ${check.name}${check.detail ? dim(`  ${check.detail}`) : ''}\n`,
-            );
-            if ((!check.ok || check.warn) && check.hint) {
-              output.write(`         ${dim(`fix: ${check.hint}`)}\n`);
-            }
-          }
-        }
-        output.write(
-          report.ok
-            ? `\n${green('doctor: all checks passed')}\n`
-            : `\n${red('doctor: checks failed')}\n`,
-        );
+        writeDoctorSections(output, report.sections);
+        writeDoctorVerdict(output, report.ok, 'doctor: all checks passed', 'doctor: checks failed');
       }
       if (!report.ok) process.exitCode = 1;
       if (!isMachineMode(output) && report.ok) {

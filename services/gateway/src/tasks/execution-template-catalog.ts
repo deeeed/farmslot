@@ -322,6 +322,10 @@ export async function resolveConfiguredExecutionTemplate(
   return { ...selected, markdown: snapshot.markdown };
 }
 
+function skillsCatalogEnv(override?: RunSkillsSourceOverride): NodeJS.ProcessEnv | undefined {
+  return override && { ...process.env, ...skillsOverrideEnv(override) };
+}
+
 export async function readConfiguredExecutionTemplateSnapshot(
   projectVars: ProjectVars,
   query: Pick<ExecutionTemplateCatalogQuery, 'flow'> & {
@@ -329,13 +333,17 @@ export async function readConfiguredExecutionTemplateSnapshot(
     sourceId: string;
     sha256: string;
     candidateTemplate?: EvalCandidateTemplate;
+    /** The run's Skills binding: its template is read from that snapshot, not the base checkout. */
+    runSkillsSource?: RunSkillsSourceOverride;
   },
 ): Promise<ConfiguredExecutionTemplateSnapshot> {
   if (query.candidateTemplate) return readEvalCandidateTemplate(query.candidateTemplate);
   if (!projectUsesExecutionTemplateCatalog(projectVars)) {
     throw new Error(`Project "${projectVars.projectName}" has no execution-template catalog.`);
   }
-  const { sources } = await configuredCatalog(projectVars);
+  const { sources } = await configuredCatalog(projectVars, {
+    env: skillsCatalogEnv(query.runSkillsSource),
+  });
   const entry = listExecutionTemplates({
     sources,
     ...(query.flow
@@ -418,9 +426,7 @@ export async function resolveConfiguredExecutionTemplateForRunSlot(
   if (!runContext.mode) {
     throw new Error('Configured execution-template selection requires an explicit run mode.');
   }
-  const skillsEnv = runContext.skillsSourceOverride
-    ? { ...process.env, ...skillsOverrideEnv(runContext.skillsSourceOverride) }
-    : undefined;
+  const skillsEnv = skillsCatalogEnv(runContext.skillsSourceOverride);
   const selected = await resolveConfiguredExecutionTemplateForSlot(projectVars, {
     flow: runContext.flowType,
     candidateTemplate: runContext.candidateTemplate,

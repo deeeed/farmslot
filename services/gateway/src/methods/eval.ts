@@ -79,7 +79,7 @@ import {
   type TrialStartCaller,
 } from '../evals/trial-admission.js';
 import { EVAL_TRIAL_START_VALIDATION_PREFIX } from '../evals/trial-validation.js';
-import { resolveSkillsSourceOverrideForPlacement } from '../host-services/skills-source-override.js';
+import { resolveSkillsSourceOverrideForPlacement } from '../host-services/skills-override-placement.js';
 import { buildSmartBranch, ticketSlug } from '../intelligence/engine.js';
 import { resolveReviewRunnerModel } from '../review/orchestrator.js';
 import { getReviewConfig } from '../review/templates.js';

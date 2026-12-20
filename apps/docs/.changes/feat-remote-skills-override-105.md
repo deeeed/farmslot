@@ -1,0 +1,1 @@
+- Add `farmslot doctor --nodes` to the Recipe CLI reference.

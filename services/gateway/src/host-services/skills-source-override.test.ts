@@ -29,10 +29,9 @@ import { withRunPrepareContext } from '../methods/slot/prepare-run-context.js';
 import { resolveConfiguredExecutionTemplateForRunSlot } from '../tasks/execution-template-catalog.js';
 import { buildTemplateProvenance } from '../tasks/writer.js';
 
+import { eligibleLocalSkillsDirs } from './skills-override-placement.js';
 import {
   assertSkillsOverrideDisjointFromSlotRepo,
-  assertSkillsOverrideSlotHostCompatible,
-  localSkillsOverrideAllowedSlots,
   removeProtectedSkillsSnapshot,
   resolveSkillsSourceOverride,
   skillsOverrideEnv,
@@ -346,7 +345,7 @@ test('ref-mode override materializes isolated snapshot, verifies detached SHA wi
   );
 });
 
-test('fail-closed validation rejects unsafe paths, git subdirectories, non-skills repos, stale/unreadable caches, and remote slots', async (t) => {
+test('fail-closed validation rejects unsafe paths, git subdirectories, non-skills repos, and stale/unreadable caches', async (t) => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'farmslot-skills-bad-')));
   t.after(async () => {
     await removeProtectedSkillsSnapshot(root);
@@ -681,22 +680,6 @@ test('fail-closed validation rejects unsafe paths, git subdirectories, non-skill
       chmodSync(lockedParent, 0o755);
     }
   }
-
-  // Remote slot host incompatibility fails closed
-  assert.doesNotThrow(() =>
-    assertSkillsOverrideSlotHostCompatible(
-      { slotId: 'local-1', host: 'localhost', machine: 'mini' },
-      { resolvedPath: validRepo },
-    ),
-  );
-  assert.throws(
-    () =>
-      assertSkillsOverrideSlotHostCompatible(
-        { slotId: 'remote-1', host: 'remote-box.example.com', machine: 'remote-box' },
-        { resolvedPath: validRepo },
-      ),
-    /cannot be applied to remote slot/,
-  );
 });
 
 test('withRunPrepareContext carries exact persisted SHA (not symbolic ref) and leaves default runs untouched', () => {
@@ -1100,10 +1083,7 @@ test('hardened git flags block crafted fsmonitor across resolver/catalog/writer,
   process.env.FARMSLOT_POOL_DIR = tempPoolDir;
   delete process.env.METAMASK_SKILLS_DIR;
   try {
-    const discovered = await localSkillsOverrideAllowedSlots('auto-skills-project');
-    assert.equal(discovered.hasProjectSlots, true);
-    assert.deepEqual(discovered.localSlotIds, ['auto-1']);
-    assert.deepEqual(discovered.baseSkillsDirs, [repo]);
+    assert.deepEqual(await eligibleLocalSkillsDirs('auto-skills-project'), [repo]);
   } finally {
     if (prevPoolDir === undefined) delete process.env.FARMSLOT_POOL_DIR;
     else process.env.FARMSLOT_POOL_DIR = prevPoolDir;

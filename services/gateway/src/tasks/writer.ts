@@ -84,11 +84,7 @@ import {
   materializeInheritedContext,
 } from '../family-observability/context.js';
 import { getNode } from '../fleet/machine-registry.js';
-import {
-  assertSkillsOverrideDisjointFromSlotRepo,
-  assertSkillsOverrideSlotHostCompatible,
-  verifyResolvedSkillsSourceOverride,
-} from '../host-services/skills-source-override.js';
+import { verifySkillsOverrideForSlot } from '../host-services/skills-override-placement.js';
 import {
   buildSmartBranch,
   flowDir as computeFlowDir,
@@ -852,9 +848,7 @@ export async function writeTaskFile(
     throw new Error('Configured execution-template selection requires an explicit run mode.');
   }
   if (run.skillsSourceOverride) {
-    assertSkillsOverrideSlotHostCompatible(slotVars, run.skillsSourceOverride);
-    await assertSkillsOverrideDisjointFromSlotRepo(slotVars.remoteRepo, run.skillsSourceOverride);
-    await verifyResolvedSkillsSourceOverride(run.skillsSourceOverride);
+    await verifySkillsOverrideForSlot(slotVars, run.skillsSourceOverride);
   }
   const configuredTemplate = usesConfiguredCatalog
     ? await resolveConfiguredExecutionTemplateForRunSlot(projectVars, slotVars, {
