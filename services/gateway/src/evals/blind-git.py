@@ -177,6 +177,87 @@ if [ -n "$template" ]; then
 fi
 exec "$real" "$@"
 '''
+# The isolated repository has no remotes, and verify fails a trial that gained a URL. Refuse
+# and record the calls that would add one; reading remotes and every other call reach real Git.
+# The record drops a URL's user, query and fragment, as without_credentials does.
+GIT_WRAPPER = '''#!/bin/sh
+refuse() {
+  printf 'git %s\\n' "$*" | LC_ALL=C sed -e 's|://[^/@[:space:]]*@|://|g' \\
+    -e 's|\\(://[^?#[:space:]]*\\)[?#][^[:space:]]*|\\1|g' >> ATTEMPTS
+  echo 'Changing Git remotes is unavailable in this blind eval trial.' >&2
+  exit 1
+}
+# Section and variable names are case-insensitive. url.* holds only insteadOf and pushInsteadOf.
+remote_key() {
+  case "$1" in
+    [rR][eE][mM][oO][tT][eE]|[rR][eE][mM][oO][tT][eE].*|[uU][rR][lL].*) return 0 ;;
+  esac
+  return 1
+}
+changes_remote() {
+  while :; do
+    case "${1-}" in
+      -c|--config-env) if remote_key "${2-}"; then return 0; fi; skip=2 ;;
+      --config-env=*) if remote_key "${1#*=}"; then return 0; fi; skip=1 ;;
+      -C|--git-dir|--work-tree|--namespace|--super-prefix|--attr-source) skip=2 ;;
+      -*) skip=1 ;;
+      *) break ;;
+    esac
+    [ $# -ge $skip ] || return 1
+    shift $skip
+  done
+  case "${1-}" in
+    remote)
+      shift
+      for arg in "$@"; do
+        case "$arg" in
+          -*) ;;
+          show|get-url) return 1 ;;
+          *) return 0 ;;
+        esac
+      done
+      return 1 ;;
+    config) shift ;;
+    *) return 1 ;;
+  esac
+  # One name alone is a read; a value, an action option or an action word writes. Only the name,
+  # or both section names of a rename, counts: a value may look like a key.
+  operands=0; writes=; renames=; named=; renamed=; value=; ended=
+  for arg in "$@"; do
+    if [ -n "$value" ]; then value=; continue; fi
+    [ -n "$ended" ] || case "$arg" in
+      --) ended=1; continue ;;
+      --get*|--list|-l) return 1 ;;
+      -f|--file|--blob|--type|--default|--comment|--value|--url) value=1; continue ;;
+      --ren*) writes=1; renames=1; continue ;;
+      --add|--rep*|--uns*|--rem*) writes=1; continue ;;
+      -*) continue ;;
+    esac
+    # Action words (Git 2.46+) never contain the dot a name needs. After -- they are operands.
+    [ -n "$ended" ] || case "$operands$arg" in
+      0get|0list) return 1 ;;
+      0rename-section) writes=1; renames=1; continue ;;
+      0set|0unset|0remove-section) writes=1; continue ;;
+    esac
+    operands=$((operands + 1))
+    if remote_key "$arg"; then
+      case $operands in 1) named=1 ;; 2) renamed=1 ;; esac
+    fi
+  done
+  [ "$operands" -lt 2 ] || writes=1
+  [ -n "$writes" ] && [ -n "$named" ] && return 0
+  [ -n "$renames" ] && [ -n "$renamed" ]
+}
+if changes_remote "$@"; then refuse "$@"; fi
+set -f
+IFS=:
+for dir in $PATH; do
+  real=${dir:-.}/git
+  if [ -f "$real" ] && [ -x "$real" ] && ! [ "$real" -ef GIT_WRAPPER_PATH ]; then exec "$real" "$@"; fi
+done
+echo 'git: command not found' >&2
+exit 127
+'''
 SANDBOX = '/usr/bin/sandbox-exec'
 SANDBOX_REQUIRED = 'Blind eval trials need macOS sandbox-exec on the slot node; refusing an unsandboxed worker'
 NODE_INSTALLATIONS = ['farmslot-node', 'farmslot-node-dev']
@@ -797,6 +878,37 @@ def host_secret_rules(spec, repo, capsule, checkouts):
     return rules + rename_guard_rules(roots)
 
 
+def private_records(directory):
+    try:
+        found = os.lstat(directory)
+    except FileNotFoundError:
+        return True  # A launch outside the trial may still create it at this path.
+    return stat.S_ISDIR(found.st_mode) and found.st_uid == os.getuid()
+
+
+def shared_temp_read_rules(temporary):
+    # Files other runs left in /tmp can hold the reference answer: a denied `> /tmp/x` must not
+    # be followed by reading an older x. /var/folders stays readable: dyld, CFPreferences and
+    # CoreSimulator keep per-user caches there.
+    quote = lambda value: json.dumps(value, ensure_ascii=False)
+    shared = [p for value in ['/tmp', '/var/tmp'] for p in path_aliases(value)]
+    rules = ['(deny file-read* (subpath %s))' % quote(p) for p in shared]
+    # realpath and stat pass through the directories themselves; their listing stays denied.
+    rules += ['(allow file-read-metadata (literal %s))' % quote(p) for p in shared]
+    # The browser launcher (packages/adapter-web/src/chrome-args.cjs) checks here that no earlier
+    # launch still holds its CDP port. Only those records (port, profile, lease) are readable.
+    # The paths are fixed: resolving a link planted there would reopen whatever it points to.
+    records = '/tmp/farmslot-browser-validation-%d' % os.getuid()
+    if private_records(records):
+        for p in [records, '/private' + records]:
+            rules += ['(allow file-read-metadata (literal %s))' % quote(p),
+                      '(allow file-read* (require-all (vnode-type REGULAR-FILE) (regex %s)))'
+                      % quote('^' + re.escape(p) + '/port-[0-9]+[.]json$')]
+    if temporary.exists():
+        rules += ['(allow file-read* (subpath %s))' % quote(p) for p in path_aliases(temporary)]
+    return rules
+
+
 def sandbox_profile(spec, capsule, tmux_sockets=None, network_ports=None):
     # Deny reads of other slot checkouts, the original checkout a linked worktree
     # shares objects with, every blind capsule except this boundary, and the
@@ -819,6 +931,7 @@ def sandbox_profile(spec, capsule, tmux_sockets=None, network_ports=None):
     rules = ['(version 1)', '(allow default)',
                       *['(deny file-write* (subpath %s))' % quote(p)
                         for value in shared_temp for p in path_aliases(value)],
+                      *shared_temp_read_rules(temporary),
                       '(allow file-write* (subpath %s))' % quote(repo),
                       *worker_access_rules(repo),
                       '(deny file-read* ' + ' '.join('(subpath %s)' % quote(path) for path in denied) + ')',
@@ -1270,6 +1383,10 @@ def checkout_stale_entries(repo, capsule):
 def prepare_boundary(spec, capsule):
     if uses_seatbelt(spec):
         require_sandbox()
+        repo = Path(spec['repo']).resolve()
+        if any(inside(repo, Path(p).resolve()) for p in ['/tmp', '/var/tmp']):
+            raise RuntimeError('Blind trial checkout %s is in shared temp, which its sandbox cannot read; '
+                               'move the slot checkout' % repo)
     root = capsule / 'boundary'
     (root / 'gh-config').mkdir(parents=True, exist_ok=True)
     # Empty ZDOTDIR: worker zsh shells read no startup files. Seatbelt keeps it read-only.
@@ -1317,7 +1434,11 @@ def prepare_boundary(spec, capsule):
     # Bare macOS mktemp ignores TMPDIR. Workers find this wrapper first on PATH.
     (root / 'bin/mktemp').write_text(MKTEMP_WRAPPER)
     (root / 'bin/mktemp').chmod(0o700)
-    script = BOUNDARY_SCRIPT.replace('ATTEMPTS', shlex.quote(str(root / 'attempts.log')))
+    attempts = shlex.quote(str(root / 'attempts.log'))
+    (root / 'bin/git').write_text(GIT_WRAPPER.replace('ATTEMPTS', attempts)
+                                  .replace('GIT_WRAPPER_PATH', shlex.quote(str(root / 'bin/git'))))
+    (root / 'bin/git').chmod(0o700)
+    script = BOUNDARY_SCRIPT.replace('ATTEMPTS', attempts)
     for name in ['gh', 'deny']:
         (root / 'bin' / name).write_text(script)
         (root / 'bin' / name).chmod(0o700)
@@ -1365,10 +1486,17 @@ def refused_git_transport(trace):
             except ValueError:
                 continue
             if event.get('event') == 'start':
-                argv[event.get('sid')] = ' '.join(event.get('argv') or ['git'])
+                # boundary/bin/git starts the real Git by its absolute path.
+                argv[event.get('sid')] = ' '.join(['git'] + (event.get('argv') or [])[1:])
             elif event.get('event') == 'error' and event.get('fmt') == "transport '%s' not allowed":
                 return argv.get(event.get('sid'), 'git') + ': ' + str(event.get('msg'))
     return ''
+
+
+def without_credentials(text):
+    # A URL can carry a token in its user part, its query or its fragment.
+    text = re.sub(r'(://)[^/@\s]*@', r'\1', text)
+    return re.sub(r'(://[^?#\s]*)[?#]\S*', r'\1', text)
 
 
 def probe(spec):
@@ -1380,7 +1508,7 @@ def probe(spec):
     original = Path(spec['capsule']) / 'original.entry' if state['originalIsDirectory'] else Path(state['originalDirectory'])
     url = git(repo, 'config', '--get', 'remote.origin.url', git_dir=original, check=False).stdout.decode().strip()
     # The transport refusal happens before any connection, so the probe never needs the credentials.
-    url = re.sub(r'^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@', r'\1', url)
+    url = without_credentials(url)
     # Git translates its refusal; the C locale keeps the message the gateway classifies.
     env = {**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'LC_ALL': 'C', 'LANGUAGE': 'C'}
     try:
@@ -1444,7 +1572,8 @@ def verify(spec, worker_boundary=True):
     attempt = attempts.read_text(errors='replace').strip().split('\n')[0] if attempts.exists() else ''
     attempt = attempt or refused_git_transport(root / 'git-trace.jsonl')
     receipt = {'status': 'isolated', 'baseSha': spec['baseSha'], 'runId': spec['runId']}
-    return {**receipt, 'githubAttempt': attempt[:500]} if attempt else receipt
+    # The gateway stores this line with the trial's result.
+    return {**receipt, 'githubAttempt': without_credentials(attempt)[:500]} if attempt else receipt
 
 
 def copy_local_commit_settings(repo, source, destination):

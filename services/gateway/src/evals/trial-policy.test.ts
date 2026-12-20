@@ -156,7 +156,11 @@ async function workerEnvironment(
   // The sandbox itself is macOS only; every assertion is about the environment it would receive.
   const result = spawnSync(
     '/bin/sh',
-    ['-c', launch.replace(/\/usr\/bin\/sandbox-exec -f \S+ /, '')],
+    [
+      '-c',
+      // Without the sandbox /private/tmp is listable, which the launch guard refuses.
+      launch.replace(/\/usr\/bin\/sandbox-exec -f \S+ /, '').replace('in /private/tmp $1', 'in $1'),
+    ],
     {
       encoding: 'utf8',
       env: { PATH: '/usr/bin:/bin', CDP_PORT: '7662', RECIPE_CDP_PORT: '7662' },
