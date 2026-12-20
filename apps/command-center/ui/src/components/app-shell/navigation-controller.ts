@@ -16,7 +16,7 @@ import {
 import type { CommandPaletteItem } from '../shared/command-palette-model.js';
 import { isCommandPaletteShortcutKey } from '../shared/command-palette-shortcut.js';
 
-import { applyWorkspaceAnchorNavigation } from './anchor-navigation.js';
+import { applyWorkspaceAnchorNavigation, isPrimaryUnmodifiedClick } from './anchor-navigation.js';
 import { openFullCopilot, setCopilotOverlayOpen } from './copilot-controller.js';
 import { preloadShellRoutePanel } from './lazy-panels.js';
 import { dismissWhatsNew } from './modals-controller.js';
@@ -82,6 +82,21 @@ export function applyShellHash(host: AppShellHost): void {
   }
   if (result.shouldLoadDevHarness) void loadShellDevHarness(host);
   preloadShellRoutePanel(host);
+}
+
+/**
+ * A phone's expanded sidebar covers the page. Using or focusing anything outside it, or following
+ * one of its links, closes it.
+ */
+export function dismissPhoneSidebar(host: AppShellHost, event: Event): void {
+  if (!host._sidebarExpanded || !window.matchMedia('(max-width: 720px)').matches) return;
+  const path = event.composedPath().filter((node) => node instanceof Element);
+  const inside = path.some((node) => node.matches('farm-app > nav'));
+  const followsLink =
+    event instanceof MouseEvent &&
+    isPrimaryUnmodifiedClick(event) &&
+    path.some((node) => node instanceof HTMLAnchorElement);
+  if (!inside || followsLink) host.toggleSidebar();
 }
 
 export function handleWorkspaceAnchorNavigation(host: AppShellHost, event: MouseEvent): void {

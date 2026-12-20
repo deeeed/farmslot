@@ -258,7 +258,7 @@ test('progressive disclosure hides empty non-manageable picker while preserving 
   view.showWhenEmpty = true;
   const optInMarkup = JSON.stringify(view.render());
   assert.match(optInMarkup, /Account profile/);
-  assert.match(optInMarkup, /Manage profiles in Config/);
+  assert.match(optInMarkup, /Manage profiles in Settings/);
   assert.match(optInMarkup, /#config\/mini/);
   assert.doesNotMatch(optInMarkup, /Add another account/);
   assert.doesNotMatch(optInMarkup, /native-profile-remove/);
@@ -274,17 +274,17 @@ test('progressive disclosure hides empty non-manageable picker while preserving 
   listChanged!({ status: 'ready', data: { profiles: [work] } });
   const autoRevealMarkup = JSON.stringify(view.render());
   assert.match(autoRevealMarkup, /Account profile/);
-  assert.match(autoRevealMarkup, /Manage profiles in Config/);
+  assert.match(autoRevealMarkup, /Manage profiles in Settings/);
   assert.doesNotMatch(autoRevealMarkup, /Add another account/);
   assert.doesNotMatch(autoRevealMarkup, /native-profile-remove/);
   assert.doesNotMatch(autoRevealMarkup, /read-feedback/);
 
-  // Manageable mode shows Add form and Remove button (when a profile is selected), without the Config link.
+  // Manageable mode shows Add form and Remove button (when a profile is selected), without the Settings link.
   view.manageable = true;
   view.selected = work.id;
   const manageableMarkup = JSON.stringify(view.render());
   assert.match(manageableMarkup, /Add another account/);
   assert.match(manageableMarkup, /native-profile-remove/);
-  assert.doesNotMatch(manageableMarkup, /Manage profiles in Config/);
+  assert.doesNotMatch(manageableMarkup, /Manage profiles in Settings/);
   assert.doesNotMatch(manageableMarkup, /read-feedback/);
 });

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { createViewStateContext, type DropItem } from '@farmslot/protocol';
 
-import { litBinding, litButtonClick, litText } from '../../../testing/lit-text.js';
+import { litBinding, litBindings, litButtonClick, litText } from '../../../testing/lit-text.js';
 import { PAGE_ORIGIN as ORIGIN } from '../../../testing/page-globals.js';
 
 import { dropPreviewTargets, WorkspaceDropPreview } from './workspace-drop-preview.js';
@@ -78,6 +78,8 @@ function stateFor(overrides: Partial<WorkspaceDropHost> = {}) {
     selected: '',
     externalPath: '',
     disableUrlSync: false,
+    expandable: false,
+    expanded: false,
     requestUpdate: () => undefined,
     dispatchEvent: (event) => events.push(event.type) > 0,
     ...overrides,
@@ -158,4 +160,28 @@ test('the Close control asks the workspace to close the preview', () => {
   preview.addEventListener('drop-preview-close', () => closed++);
   litButtonClick(preview.render(), 'workspace-drop-close')?.();
   assert.equal(closed, 1);
+});
+
+test('beside Chat the preview offers Expand / Restore and Fullscreen; elsewhere only Fullscreen', async () => {
+  const { state } = stateFor({ expandable: true, expanded: true });
+  await state.open('farm-board', true);
+  const covered = state.renderOver('FILES');
+  assert.equal(litBinding(covered, '.expandable='), true);
+  assert.equal(litBinding(covered, '.expanded='), true);
+
+  const preview = previewOf('farm-board', [page]);
+  assert.match(
+    JSON.stringify(litBindings(preview.render(), 'data-testid=')),
+    /workspace-drop-fullscreen/,
+  );
+  assert.doesNotMatch(litText(preview.render()), /workspace-expand-toggle/);
+  preview.expandable = true;
+  const asked: boolean[] = [];
+  preview.addEventListener('workspace-expand-toggle', (event) => {
+    if (event instanceof CustomEvent) asked.push(event.detail.expanded);
+  });
+  litButtonClick(preview.render(), 'workspace-expand-toggle')?.();
+  preview.expanded = true;
+  litButtonClick(preview.render(), 'workspace-expand-toggle')?.();
+  assert.deepEqual(asked, [true, false]);
 });

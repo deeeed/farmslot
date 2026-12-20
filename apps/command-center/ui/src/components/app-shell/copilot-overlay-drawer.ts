@@ -250,6 +250,15 @@ const COPILOT_OVERLAY_DRAWER_CSS = `
         overflow: hidden;
         background: transparent;
       }
+      /* Phone widths: the name and screen context keep their own row above the actions. */
+      @media (max-width: 560px) {
+        farm-app .fa-copilot-overlay-header {
+          flex-wrap: wrap;
+        }
+        farm-app .fa-copilot-overlay-title-group {
+          flex: 1 0 100%;
+        }
+      }
 `;
 
 function renderCopilotOverlayDrawerStyles() {

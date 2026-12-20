@@ -233,6 +233,44 @@ export class FleetSummaryBar extends LitElement {
     .quota-label {
       color: ${unsafeCSS(colors.textMuted)};
     }
+    .pill-glyph {
+      display: none;
+    }
+    /* Phone widths: the collapsed sidebar's glyphs and counts, so every pill stays tappable. */
+    @media (max-width: 720px) {
+      :host {
+        position: relative;
+        height: auto;
+        min-height: ${unsafeCSS(layout.summaryHeight)};
+        flex-wrap: wrap;
+        gap: 4px ${unsafeCSS(spacing.sm)};
+      }
+      .pills {
+        gap: 4px;
+      }
+      .pill {
+        padding: 3px 6px;
+      }
+      .pill-glyph {
+        display: inline;
+      }
+      .pill-word,
+      .conn-meta {
+        display: none;
+      }
+      .conn {
+        position: static;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: 4px 6px;
+      }
+      .details {
+        left: 8px;
+        right: 8px;
+        min-width: 0;
+        max-width: none;
+      }
+    }
   `;
 
   render() {
@@ -240,21 +278,33 @@ export class FleetSummaryBar extends LitElement {
     const quota = githubQuotaView(this.quota);
     return html`
       <nav class="pills" aria-label="Activity">
-        <a class="pill" href="#sessions" data-testid="activity-pill-sessions">
-          <span class="pill-label">Sessions</span>
-          <span class="count">${a.sessionsRunning}</span> running
+        <a
+          class="pill"
+          href="#sessions"
+          data-testid="activity-pill-sessions"
+          aria-label=${`Sessions: ${a.sessionsRunning} running${a.sessionsWaiting > 0 ? `, ${a.sessionsWaiting} waiting` : ''}`}
+        >
+          <span class="pill-label pill-glyph">&gt;</span>
+          <span class="pill-label pill-word">Sessions</span>
+          <span class="count">${a.sessionsRunning}</span><span class="pill-word">running</span>
           ${a.sessionsWaiting > 0
             ? html`<span class="pill-sub warn" data-testid="activity-pill-sessions-waiting"
-                >${a.sessionsWaiting} waiting</span
+                >${a.sessionsWaiting}<span class="pill-word"> waiting</span></span
               >`
             : nothing}
         </a>
-        <a class="pill" href="#runs" data-testid="activity-pill-runs">
-          <span class="pill-label">Runs</span>
-          <span class="count">${a.runsActive}</span> active
+        <a
+          class="pill"
+          href="#runs"
+          data-testid="activity-pill-runs"
+          aria-label=${`Runs: ${a.runsActive} active${a.runsGated > 0 ? `, ${a.runsGated} blocked or gated` : ''}`}
+        >
+          <span class="pill-label pill-glyph">@</span>
+          <span class="pill-label pill-word">Runs</span>
+          <span class="count">${a.runsActive}</span><span class="pill-word">active</span>
           ${a.runsGated > 0
             ? html`<span class="pill-sub warn" data-testid="activity-pill-runs-gated"
-                >${a.runsGated} blocked/gate</span
+                >${a.runsGated}<span class="pill-word"> blocked/gate</span></span
               >`
             : nothing}
         </a>
@@ -263,8 +313,9 @@ export class FleetSummaryBar extends LitElement {
           href="#inbox"
           data-testid="activity-pill-needs-you"
           title="Open decision gates and chat sessions waiting on you"
+          aria-label=${`Needs you: ${a.needsYou}`}
         >
-          <span class="pill-label">Needs you</span>
+          <span class="pill-label">Needs<span class="pill-word"> you</span></span>
           <span class="count">${a.needsYou}</span>
         </a>
       </nav>

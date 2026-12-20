@@ -1,0 +1,1 @@
+- `scripts/prove-shell-redesign.mjs` checks the Command Center shell end to end against a private gateway: real clicks and keys at 1280x860 and 375x812 cover the top bar, filters, sidebar, Quick Actions, Settings tabs, Co-Pilot sidekicks, density presets, the Chat / Workspace split and fullscreen drops.

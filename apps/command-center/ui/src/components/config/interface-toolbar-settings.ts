@@ -71,10 +71,12 @@ export class InterfaceToolbarSettings extends LitElement {
     }
     .presets {
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
       gap: 8px;
     }
     .preset {
+      display: flex;
+      flex-direction: column;
       text-align: left;
       font: inherit;
       color: inherit;

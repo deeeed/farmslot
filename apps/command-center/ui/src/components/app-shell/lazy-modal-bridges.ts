@@ -22,6 +22,10 @@ export interface LoadedAccountMenuModule {
   renderAccountMenu(host: AppShellHost): TemplateResult;
 }
 
+export interface LoadedQuickActionsMenuModule {
+  renderQuickActionsMenu(host: AppShellHost): TemplateResult;
+}
+
 export interface LoadedCopilotOverlayDrawerModule {
   renderCopilotOverlayDrawer(host: AppShellHost): TemplateResult;
 }
@@ -31,6 +35,7 @@ let loadedVersionDetails: LoadedVersionDetailsModule | null = null;
 let loadedCopilotOverlayDrawer: LoadedCopilotOverlayDrawerModule | null = null;
 let loadedCommandPaletteBuilder: CommandPaletteItemsBuilder | null = null;
 let loadedAccountMenu: LoadedAccountMenuModule | null = null;
+let loadedQuickActionsMenu: LoadedQuickActionsMenuModule | null = null;
 
 export function setLoadedCommandPaletteBuilder(builder: CommandPaletteItemsBuilder): void {
   loadedCommandPaletteBuilder = builder;
@@ -72,10 +77,19 @@ export function getLoadedAccountMenuModule(): LoadedAccountMenuModule | null {
   return loadedAccountMenu;
 }
 
+export function setLoadedQuickActionsMenuModule(mod: LoadedQuickActionsMenuModule): void {
+  loadedQuickActionsMenu = mod;
+}
+
+export function getLoadedQuickActionsMenuModule(): LoadedQuickActionsMenuModule | null {
+  return loadedQuickActionsMenu;
+}
+
 export function resetLazyModalBridgesForTests(): void {
   loadedPairing = null;
   loadedVersionDetails = null;
   loadedCopilotOverlayDrawer = null;
   loadedCommandPaletteBuilder = null;
   loadedAccountMenu = null;
+  loadedQuickActionsMenu = null;
 }

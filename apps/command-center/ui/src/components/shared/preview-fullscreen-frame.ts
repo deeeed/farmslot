@@ -177,10 +177,13 @@ export class PreviewFullscreenFrame extends LitElement {
   }
 }
 
-/** Toggles the nearest enclosing `<preview-fullscreen-frame>` of a toolbar button. */
+/** Toggles the `<preview-fullscreen-frame>` around a toolbar button, or the one in its shadow root. */
 export function togglePreviewFullscreen(trigger: EventTarget | null): void {
   if (!(trigger instanceof Element)) return;
-  const frame = trigger.closest('preview-fullscreen-frame');
+  const root = trigger.getRootNode();
+  const frame =
+    trigger.closest('preview-fullscreen-frame') ??
+    (root instanceof ShadowRoot ? root.querySelector('preview-fullscreen-frame') : null);
   if (frame instanceof PreviewFullscreenFrame) frame.fullscreen = !frame.fullscreen;
 }
 

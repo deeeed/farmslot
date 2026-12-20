@@ -48,6 +48,7 @@ import { preloadShellRoutePanel, shellLazyPanels } from './lazy-panels.js';
 import { maybeOpenWhatsNew } from './modals-controller.js';
 import {
   applyShellHash,
+  dismissPhoneSidebar,
   handleGlobalShellKeyDown,
   handleWorkspaceAnchorNavigation,
   navigateShellRoute,
@@ -162,13 +163,27 @@ function syncOperatorLists(): void {
     .catch((error: unknown) => console.warn('[operator-lists] sync did not load:', error));
 }
 
+/** Links inherit the shell's view state; using the page closes a phone's expanded sidebar. */
+function bindShellLinks(host: AppShellHost): () => void {
+  const onFocusIn = (event: Event) => dismissPhoneSidebar(host, event);
+  const onWorkspaceNavigation = (event: Event) => {
+    // First, because a link inherits the sidebar state.
+    dismissPhoneSidebar(host, event);
+    if (event instanceof MouseEvent) handleWorkspaceAnchorNavigation(host, event);
+  };
+  const pointerEvents = ['click', 'auxclick', 'contextmenu'];
+  host.addEventListener('focusin', onFocusIn);
+  for (const type of pointerEvents) host.addEventListener(type, onWorkspaceNavigation, true);
+  return () => {
+    host.removeEventListener('focusin', onFocusIn);
+    for (const type of pointerEvents) host.removeEventListener(type, onWorkspaceNavigation, true);
+  };
+}
+
 export function connectShellSubscriptions(host: AppShellHost): () => void {
   const onHashChange = () => {
     applyShellHash(host);
     if (host.copilotOverlayOpen) host.requestUpdate();
-  };
-  const onWorkspaceNavigation = (event: Event) => {
-    if (event instanceof MouseEvent) handleWorkspaceAnchorNavigation(host, event);
   };
   const onGlobalKeyDown = (event: KeyboardEvent) => handleGlobalShellKeyDown(host, event);
   const onCopilotPrompt = (event: Event) =>
@@ -198,9 +213,7 @@ export function connectShellSubscriptions(host: AppShellHost): () => void {
 
   applyShellHash(host);
   window.addEventListener('hashchange', onHashChange);
-  host.addEventListener('click', onWorkspaceNavigation, true);
-  host.addEventListener('auxclick', onWorkspaceNavigation, true);
-  host.addEventListener('contextmenu', onWorkspaceNavigation, true);
+  const unbindLinks = bindShellLinks(host);
   window.addEventListener('keydown', onGlobalKeyDown);
   window.addEventListener('pointermove', host.onSidebarResizeMove);
   window.addEventListener('pointerup', host.onSidebarResizeEnd);
@@ -255,9 +268,7 @@ export function connectShellSubscriptions(host: AppShellHost): () => void {
     host.uiUpdatePoller?.dispose();
     host.uiUpdatePoller = undefined;
     window.removeEventListener('hashchange', onHashChange);
-    host.removeEventListener('click', onWorkspaceNavigation, true);
-    host.removeEventListener('auxclick', onWorkspaceNavigation, true);
-    host.removeEventListener('contextmenu', onWorkspaceNavigation, true);
+    unbindLinks();
     window.removeEventListener('keydown', onGlobalKeyDown);
     window.removeEventListener('pointermove', host.onSidebarResizeMove);
     window.removeEventListener('pointerup', host.onSidebarResizeEnd);
