@@ -674,10 +674,12 @@ def seed_claude_home(spec, directory, approved_key):
 
 def check_configured_claude_home(configured, profile):
     # An operator-chosen home outside the denied stores: never written, so it must be complete.
+    # Read through the sandbox: what the worker cannot open does not count.
     def field(name, *keys):
+        read = subprocess.run([SANDBOX, '-f', str(profile), '/bin/cat', str(configured / name)], capture_output=True)
         try:
-            value = json.loads((configured / name).read_text())
-        except (OSError, ValueError):
+            value = json.loads(read.stdout)
+        except ValueError:
             return None
         for key in keys:
             value = value.get(key) if isinstance(value, dict) else None
@@ -688,11 +690,7 @@ def check_configured_claude_home(configured, profile):
                            'that prompt; accept it there or unset it so the trial uses its own Claude home'
                            % json.dumps(str(configured)))
     token = field('.credentials.json', 'claudeAiOauth', 'accessToken')
-    if not isinstance(token, str) or not token.strip():
-        return False
-    # It is the worker's login only if the worker can open it.
-    return subprocess.run([SANDBOX, '-f', str(profile), '/bin/cat', str(configured / '.credentials.json')],
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    return isinstance(token, str) and bool(token.strip())
 
 
 def claude_ready(spec):
@@ -2132,10 +2130,10 @@ def restore(spec):
         if spec.get('dropTrialBranch') and receipt['status'] == 'restored':
             journal = Path(spec['capsule']) / 'state.json'
             state = json.loads(journal.read_text())
-            # Once: a later restore must not touch a branch somebody made since.
+            # Once, recorded first: a later restore must not touch a branch somebody made since.
             if not state.get('trialBranchSettled'):
-                drop_trial_branch(Path(spec['repo']), spec)
                 save(journal, {**state, 'trialBranchSettled': True})
+                drop_trial_branch(Path(spec['repo']), spec)
         return receipt
 
 

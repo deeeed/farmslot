@@ -1,4 +1,4 @@
-import type { AgentRole, Run } from '@farmslot/protocol';
+import type { Run } from '@farmslot/protocol';
 
 import { shSingleQuote } from '../../../../scripts/lib/shell-quote.mjs';
 import type { ProjectVars, SlotVars } from '../core/config.js';
@@ -10,7 +10,6 @@ import { blindFarmPaths, inWorkerLaunchEnvironment } from './blind-boundary-laun
 import {
   blindHostRoots,
   type BlindTrialWorkerBoundary,
-  blindTrialWorkerBoundary,
   buildBlindGitCommand,
   gitSpec,
 } from './blind-git.js';
@@ -32,8 +31,11 @@ export function inPaneEnvironment(
     // Read everything before any of it applies: it can hold TMUX_TMPDIR. `-s` quotes for sh.
     'server_env=$("$TMUX_BIN" show-environment -gs 2>/dev/null)',
     'session_env=$("$TMUX_BIN" show-environment -s -t "$session" 2>/dev/null)',
+    `pane=$("$TMUX_BIN" display-message -p -t "$session:" '#{socket_path},#{pid},0 #{pane_id}' 2>/dev/null)`,
     `unset ZDOTDIR ${names.join(' ')}`,
     'eval "$server_env"; eval "$session_env"; unset server_env session_env',
+    // tmux sets these in every pane, and startup files test them.
+    '[ -z "$pane" ] || export TMUX="${pane% *}" TMUX_PANE="${pane##* }"',
     `exec "\${pane_shell:-/bin/sh}" -c ${shSingleQuote(command)}`,
   ]);
 }
@@ -72,17 +74,4 @@ export async function ensureBlindRunnerReady(
     const reason = result.stderr.trim().split('\n').at(-1) || `exit ${result.exitCode}`;
     throw new Error(`Blind trial worker is not ready: ${reason.replace(/^RuntimeError: /u, '')}`);
   }
-}
-
-/** A reload's boundary, held to the same check: it relaunches without going through dispatch. */
-export async function readyBoundary(
-  run: Run,
-  role: AgentRole,
-  vars: SlotVars,
-  project: ProjectVars,
-  runner: string,
-): Promise<BlindTrialWorkerBoundary | undefined> {
-  const boundary = blindTrialWorkerBoundary(run, role);
-  await ensureBlindRunnerReady(run, boundary, { vars, project, runner });
-  return boundary;
 }

@@ -341,6 +341,8 @@ export function withBlindTrialBoundary(
     ...(providerRoot ? [providerRoot.name] : []),
   ]);
   const seatbelt = trial.seatbelt !== false;
+  // `<workspace>/.farmslot-blind-evals/<slot>/<capsule>`: every Claude trial home in the workspace.
+  const claudeHomes = `${shSingleQuote(path.posix.join(trial.capsule, '../../../.farmslot-runtime'))}/*/.blind-claude`;
   // Quoted conditional expansion preserves empty values, spaces and newlines,
   // and omits unset variables. No parent environment enumeration or logging.
   const environment = names.map((name) => `\${${name}+"${name}=$${name}"}`).join(' ');
@@ -364,6 +366,13 @@ export function withBlindTrialBoundary(
     `{ [ -n "\${PI_CODING_AGENT_DIR:-}" ] || ! [ -L ${shSingleQuote(`${boundary}/pi-agent`)} ] || export PI_CODING_AGENT_DIR="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/pi-agent`)})"; }`,
     // The same for Claude, whose home exists only for a sandboxed trial.
     `{ [ -n "\${CLAUDE_CONFIG_DIR:-}" ] || ! [ -L ${shSingleQuote(`${boundary}/claude-config`)} ] || export CLAUDE_CONFIG_DIR="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/claude-config`)})"; }`,
+    // Every launch and reload passes here. A retained profile from before those homes existed
+    // would leave them readable.
+    ...(seatbelt
+      ? [
+          `if ls -d ${claudeHomes} >/dev/null 2>&1 && ! grep -qF /.blind-claude ${shSingleQuote(`${boundary}/sandbox.sb`)}; then echo 'This blind trial was prepared by an earlier Farmslot and could read other trials; start a new trial.' >&2; exit 78; fi`,
+        ]
+      : []),
     'export GIT_TERMINAL_PROMPT=0',
     // Every capsule worker: recipes keep the trial CDP port and Pi releases provider keys.
     'export FARMSLOT_BLIND_TRIAL=1',

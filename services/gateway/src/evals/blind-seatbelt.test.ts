@@ -613,6 +613,26 @@ test('blind boundary strips gateway credentials, routing, tmux and SSH agent var
   assert.match(worker.stdout, /^ASDF_NODEJS_LEGACY_FILE_DYNAMIC_STRATEGY=latest_installed$/mu);
   assert.ok(worker.stdout.includes(`ZDOTDIR=${root}/boundary/shell\n`));
   assert.doesNotMatch(worker.stdout, /^(?:BASH_ENV|ENV)=/mu);
+  // A retained profile that does not deny other trials' homes launches only where there are none.
+  const capsule = path.join(root, '.farmslot-blind-evals/slot/run-1');
+  mkdirSync(path.join(capsule, 'boundary'), { recursive: true });
+  symlinkSync(temporary, path.join(capsule, 'boundary/tmp'));
+  const profile = path.join(capsule, 'boundary/sandbox.sb');
+  const launch = () => {
+    const script = withBlindTrialBoundary('env', { capsule, baseSha: 'a'.repeat(40) });
+    const before = script.slice(0, script.indexOf('/usr/bin/env -i'));
+    return spawnSync('/bin/sh', ['-c', `${before} echo launched`], { encoding: 'utf8' });
+  };
+  writeFileSync(profile, '(version 1)');
+  assert.equal(launch().stdout, 'launched\n');
+  mkdirSync(path.join(root, '.farmslot-runtime/product/.blind-claude'), { recursive: true });
+  assert.equal(launch().status, 78);
+  assert.match(launch().stderr, /prepared by an earlier Farmslot/u);
+  writeFileSync(
+    profile,
+    '(deny file-read* (subpath "/ws/.farmslot-runtime/product/.blind-claude"))',
+  );
+  assert.equal(launch().stdout, 'launched\n');
   // An unsandboxed proof worker can write Claude's own default.
   const proof = withBlindTrialBoundary('env', {
     capsule: root,

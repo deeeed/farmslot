@@ -150,7 +150,7 @@ test('a blind Claude launch without a login is refused by name before it starts'
 });
 
 test('a configured Claude home serves as it is only when complete', darwin, (t) => {
-  const { root, capsule, ready } = fixture(t);
+  const { root, home, capsule, ready } = fixture(t);
   // A configured home outside the denied stores may hold the login itself. It is never written,
   // so one that would still ask about bypass mode is refused too.
   const configured = path.join(root, 'pool-claude-home');
@@ -168,11 +168,27 @@ test('a configured Claude home serves as it is only when complete', darwin, (t) 
     stored('.credentials.json', { claudeAiOauth: { accessToken } });
     assert.match(ready({ CLAUDE_CONFIG_DIR: configured }).stderr, /has no login/u);
   }
-  // A login the sandbox keeps from the worker is none, whatever rule denies it.
+  // What the sandbox keeps from the worker does not count, login or answer, whatever denies it.
+  mkdirSync(path.join(home, '.claude'));
+  writeFileSync(
+    path.join(home, '.claude/settings.json'),
+    '{"skipDangerousModePermissionPrompt":true}',
+  );
+  rmSync(path.join(configured, 'settings.json'));
+  symlinkSync(path.join(home, '.claude/settings.json'), path.join(configured, 'settings.json'));
   stored('.credentials.json', { claudeAiOauth: { accessToken: 'FAKE_SECRET-stored' } });
   const profile = path.join(capsule, 'boundary/sandbox.sb');
-  const rule = `(deny file-read* (subpath ${JSON.stringify(configured)}))`;
-  writeFileSync(profile, readFileSync(profile, 'utf8') + rule);
+  const deny = (target: string) => {
+    const text = readFileSync(profile, 'utf8');
+    writeFileSync(profile, `${text}(deny file-read* (subpath ${JSON.stringify(target)}))`);
+  };
+  assert.equal(ready({ CLAUDE_CONFIG_DIR: configured }).status, 0);
+  deny(path.join(home, '.claude'));
+  assert.match(ready({ CLAUDE_CONFIG_DIR: configured }).stderr, /has not accepted bypass mode/u);
+  rmSync(path.join(configured, 'settings.json'));
+  stored('settings.json', { skipDangerousModePermissionPrompt: true });
+  stored('.credentials.json', { claudeAiOauth: { accessToken: 'FAKE_SECRET-stored' } });
+  deny(path.join(configured, '.credentials.json'));
   assert.match(ready({ CLAUDE_CONFIG_DIR: configured }).stderr, /has no login/u);
   assert.deepEqual(readdirSync(configured).sort(), ['.credentials.json', 'settings.json']);
 });
@@ -213,6 +229,11 @@ test('the login check reads the session a pane launches in, over the tmux server
       ),
     ]).stdout.trim();
   assert.equal(read('slot'), 'server,session,');
+  const pane = run('bash', [
+    '-c',
+    inPaneEnvironment('echo "$TMUX $TMUX_PANE"', ['REMOVED'], 'slot'),
+  ]);
+  assert.match(pane.stdout, /^\S+\/default,\d+,0 %\d+$/mu, 'startup files see a tmux pane');
   assert.equal(read('not-started-yet'), 'server,server,server');
 });
 
@@ -258,7 +279,7 @@ for (const [name, commit, drop, kept] of [
     run('restore');
     if (name === 'made again after the first restore') git('branch', spec.branch, 'main');
     if (name === 'checked out in another worktree') {
-      // The first restore stopped before recording the drop; somebody has used the name since.
+      // As if the drop were still due, with the name in use elsewhere.
       const journal = path.join(capsule, 'state.json');
       const { trialBranchSettled, ...state } = JSON.parse(readFileSync(journal, 'utf8'));
       assert.equal(trialBranchSettled, true);
