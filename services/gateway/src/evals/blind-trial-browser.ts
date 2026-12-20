@@ -13,6 +13,7 @@ import {
   withBlindTrialBoundary,
   withTrialBrowserLock,
 } from './blind-git.js';
+import { ensureBlindRunnerReady } from './blind-runner-ready.js';
 import { verifyBlindTrialForDispatch } from './blind-trial.js';
 import { usesBlindTrialBrowser } from './trial-policy.js';
 
@@ -168,15 +169,17 @@ export async function ensureBlindTrialBrowser(
   });
 }
 
-/** Dispatch's last blind check: the isolation is intact and the trial browser answers. */
+/** Dispatch's last blind check: isolation intact, the runner can start, the trial browser answers. */
 export async function verifyBlindTrialWorkerForDispatch(
   run: Run,
   retained: boolean,
-  launch: { vars: SlotVars; project: ProjectVars | undefined },
+  launch: { vars: SlotVars; project: ProjectVars | undefined; runner: string },
 ): Promise<void> {
   await verifyBlindTrialForDispatch(run, retained, launch);
   if (!run.engineState?.evalExperiment) return;
-  const browser = await ensureBlindTrialBrowser(run, blindTrialWorkerBoundary(run), launch);
+  const boundary = blindTrialWorkerBoundary(run);
+  await ensureBlindRunnerReady(run, boundary, launch);
+  const browser = await ensureBlindTrialBrowser(run, boundary, launch);
   if (browser !== 'not-applicable')
     console.log(`[dispatch] blind trial ${run.id} browser ${browser} on its capsule CDP port`);
 }

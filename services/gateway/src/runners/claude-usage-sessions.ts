@@ -35,12 +35,17 @@ export async function recoverClaudeUsageSessions(run: Run): Promise<RecoveredUsa
     if (!Number.isFinite(startedAt) || !ownedTaskDir) continue;
     const result = await execOnSlot(
       vars,
-      buildClaudeSessionDiscoveryCommand(vars.remoteRepo, undefined, {
-        taskDir: ownedTaskDir,
-        startedAt,
-        endedAt,
-        reviewerIntervals: scope.reviewerIntervals,
-      }),
+      buildClaudeSessionDiscoveryCommand(
+        vars.remoteRepo,
+        undefined,
+        {
+          taskDir: ownedTaskDir,
+          startedAt,
+          endedAt,
+          reviewerIntervals: scope.reviewerIntervals,
+        },
+        run.id,
+      ),
       { timeout: 10_000, selectNodeSupport: false },
     );
     if (result.exitCode !== 0) throw new Error('Claude usage session recovery failed');

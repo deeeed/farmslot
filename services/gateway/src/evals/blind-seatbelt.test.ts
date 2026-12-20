@@ -589,7 +589,7 @@ test('blind boundary strips gateway credentials, routing, tmux and SSH agent var
     timeout: 4500,
   });
   assert.equal(worker.status, 0, worker.stderr);
-  for (const name of ['TMPDIR', 'TMP', 'TEMP', 'MAC_CHROMIUM_TMPDIR'])
+  for (const name of ['TMPDIR', 'TMP', 'TEMP', 'MAC_CHROMIUM_TMPDIR', 'CLAUDE_CODE_TMPDIR'])
     assert.ok(worker.stdout.includes(`${name}=${temporary}\n`));
   assert.ok(worker.stdout.includes(`FARMSLOT_BLIND_BROKER_DIR=${temporary}/broker\n`));
   assert.doesNotMatch(worker.stdout, /^TMUX(?:_TMPDIR)?=/mu);
@@ -613,7 +613,46 @@ test('blind boundary strips gateway credentials, routing, tmux and SSH agent var
   assert.match(worker.stdout, /^ASDF_NODEJS_LEGACY_FILE_DYNAMIC_STRATEGY=latest_installed$/mu);
   assert.ok(worker.stdout.includes(`ZDOTDIR=${root}/boundary/shell\n`));
   assert.doesNotMatch(worker.stdout, /^(?:BASH_ENV|ENV)=/mu);
+  // An unsandboxed proof worker can write Claude's own default.
+  const proof = withBlindTrialBoundary('env', {
+    capsule: root,
+    baseSha: 'a'.repeat(40),
+    seatbelt: false,
+  });
+  assert.doesNotMatch(proof, /export CLAUDE_CODE_TMPDIR/u);
 });
+
+test(
+  'a retained profile launches only while it keeps the trial homes there are from the worker',
+  { skip: process.platform !== 'darwin' && 'needs macOS sandbox-exec' },
+  (t) => {
+    const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'blind-old-profile-')));
+    t.after(() => rmSync(root, { recursive: true }));
+    const capsule = path.join(root, '.farmslot-blind-evals/slot/run-1');
+    mkdirSync(path.join(capsule, 'boundary'), { recursive: true });
+    symlinkSync(root, path.join(capsule, 'boundary/tmp'));
+    const script = withBlindTrialBoundary('echo launched', { capsule, baseSha: 'a'.repeat(40) });
+    const runtimes = path.join(root, '.farmslot-runtime');
+    const launch = (rule: string) => {
+      writeFileSync(
+        path.join(capsule, 'boundary/sandbox.sb'),
+        `(version 1)(allow default)${rule}(allow file-read-metadata (literal "${runtimes}"))`,
+      );
+      return spawnSync('/bin/sh', ['-c', script], { encoding: 'utf8' });
+    };
+    // As profiles were: every slot runtime denied, its listing too, except the trial's own.
+    const old = `(deny file-read* (require-all (subpath "${runtimes}") (require-not (subpath "${runtimes}/own"))))`;
+    assert.equal(launch(old).stdout, 'launched\n', 'no trial home exists');
+    mkdirSync(path.join(runtimes, 'other slot/.blind-claude'), { recursive: true });
+    assert.equal(launch(old).stdout, 'launched\n', 'only on another slot, denied already');
+    const own = path.join(runtimes, 'own/.blind-claude');
+    mkdirSync(own, { recursive: true });
+    const refused = launch(old);
+    assert.equal(refused.status, 78);
+    assert.match(refused.stderr, /prepared by an earlier Farmslot/u);
+    assert.equal(launch(`${old}(deny file-read* (subpath "${own}"))`).stdout, 'launched\n');
+  },
+);
 
 test('blind profile denies system ps execution, including aliases', (t) => {
   const { profile } = generatedProfile(t);
@@ -926,6 +965,7 @@ print(json.dumps({'profile': profile, 'volume': [str(p) for p in volume]}))`,
     data,
     path.join(root, 'extra'),
     path.join(root, 'ws/.farmslot-runtime/product/.blind-pi'),
+    path.join(root, 'ws/.farmslot-runtime/product/.blind-claude'),
   ];
   const lastAllow = Math.max(
     profile.lastIndexOf('(allow file-read*'),
@@ -959,12 +999,14 @@ print(json.dumps({'profile': profile, 'volume': [str(p) for p in volume]}))`,
   );
   for (const store of [path.join(home, '.farmslot-dev'), path.join(home, '.pi'), data])
     assert.ok(lines.includes(`(deny file-write* (subpath ${q(store)}))`), store);
-  // Only this trial's Pi home survives in the slot runtime's Pi homes.
-  const piHomes = path.join(root, 'ws/.farmslot-runtime/product/.blind-pi');
-  for (const operation of ['file-read*', 'file-write*', 'file-link']) {
-    const rule = lines[denial(operation, piHomes)]!;
-    assert.ok(rule.includes(`(require-not (require-any `), rule);
-    assert.ok(rule.includes(`(subpath ${q(path.join(piHomes, 'run-1'))})`), rule);
+  // Only this trial's homes survive in the slot runtime's runner homes.
+  for (const store of ['.blind-pi', '.blind-claude']) {
+    const homes = path.join(root, 'ws/.farmslot-runtime/product', store);
+    for (const operation of ['file-read*', 'file-write*', 'file-link']) {
+      const rule = lines[denial(operation, homes)]!;
+      assert.ok(rule.includes(`(require-not (require-any `), rule);
+      assert.ok(rule.includes(`(subpath ${q(path.join(homes, 'run-1'))})`), rule);
+    }
   }
   assert.ok(
     profile.includes(`(allow file-read-metadata (literal ${q(path.join(home, '.pi/agent'))}))`),

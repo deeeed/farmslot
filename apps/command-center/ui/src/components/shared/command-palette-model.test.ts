@@ -126,7 +126,7 @@ test('buildCommandPaletteItems creates categorized quick actions, nav, active ru
       'New Chat Session',
       'Switch Chat Session',
       'Go to Drops',
-      'Open Config',
+      'Open Settings',
     ],
   );
   assert.equal(quickActions[0]?.shortcut, undefined);

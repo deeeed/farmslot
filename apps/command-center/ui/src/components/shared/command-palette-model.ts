@@ -195,7 +195,7 @@ function buildQuickActionItems(
     {
       id: 'action:open-config',
       category: 'Quick Actions',
-      title: 'Open Config',
+      title: 'Open Settings',
       subtitle: 'Configure machines, projects, and farm policies',
       icon: '~',
       keywords: ['config', 'settings', 'preferences', 'policies', 'quick'],

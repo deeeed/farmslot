@@ -12,6 +12,8 @@ export interface WorkspaceDropHost {
   readonly selected: string;
   readonly externalPath: string;
   readonly disableUrlSync: boolean;
+  readonly expandable: boolean;
+  readonly expanded: boolean;
   requestUpdate(): void;
   dispatchEvent(event: Event): boolean;
 }
@@ -71,6 +73,8 @@ export class WorkspaceDropState {
         ? html`<workspace-drop-preview
             data-testid="workspace-drop-preview"
             .dropKey=${this.key}
+            .expandable=${this.host.expandable}
+            .expanded=${this.host.expanded}
             @drop-preview-close=${() => void this.close()}
           ></workspace-drop-preview>`
         : nothing}`;

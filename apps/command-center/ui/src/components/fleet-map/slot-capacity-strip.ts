@@ -27,7 +27,8 @@ export class SlotCapacityStrip extends LitElement {
     :host {
       display: flex;
       align-items: center;
-      gap: 12px;
+      flex-wrap: wrap;
+      gap: 4px 12px;
       font-family: ${unsafeCSS(fonts.mono)};
       font-size: ${unsafeCSS(fonts.sizeSm)};
       color: ${unsafeCSS(colors.textSecondary)};

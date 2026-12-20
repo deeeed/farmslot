@@ -24,11 +24,7 @@ import { toPortableSkillsSourceOverride } from '../host-services/skills-source-o
 import { parseJsonObject } from '../prepare/pinned-prepare.js';
 import { PINNED_SKIP_PREPARE_REFUSAL } from '../projects/pinned-prepare-policy.js';
 import { ensureFrozenQaSource } from '../qa/frozen-source.js';
-import {
-  BEFORE_WORKER_LAUNCH,
-  WORKER_LAUNCH,
-  workerMayHaveStarted,
-} from '../run-lifecycle/pre-worker-failure.js';
+import { trackLaunchPhase } from '../run-lifecycle/pre-worker-failure.js';
 import { withRunTransition } from '../run-lifecycle/transition-coordinator.js';
 import { assertRunnerLaunchPrerequisites } from '../runners/launch-command.js';
 import { nudgeNativeWorker } from '../runners/native/worker-nudge.js';
@@ -843,13 +839,7 @@ export async function executeDispatchStep(
 ): Promise<StepIO> {
   const { blockedRunError, stepPartialIO } = context;
   const entry = ensureRunSlotBinding(runId);
-  stepPartialIO.set(runId, {
-    outputs: { failedPhase: workerMayHaveStarted(entry) ? WORKER_LAUNCH : BEFORE_WORKER_LAUNCH },
-  });
-  const onLaunchAttempt = () => {
-    const io = stepPartialIO.get(runId);
-    stepPartialIO.set(runId, { ...io, outputs: { ...io?.outputs, failedPhase: WORKER_LAUNCH } });
-  };
+  const { onLaunchAttempt, onFreshLaunchAttempt } = trackLaunchPhase(entry, stepPartialIO);
   // Restore the slot binding first: update-branch has no PREPARE step, and restart
   // recovery can mark one done before its task initialized.
   await completeRunTaskInitialization(runId, { onlyPending: true });
@@ -1150,7 +1140,7 @@ export async function executeDispatchStep(
         {
           preparationRan: current.engineState?.flags?.skipPrepare !== true,
           preserveDispatchBaseline,
-          onLaunchAttempt,
+          onLaunchAttempt: onFreshLaunchAttempt,
         },
       );
       if (forcedLabel && slotVars) {

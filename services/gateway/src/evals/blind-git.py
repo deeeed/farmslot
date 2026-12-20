@@ -508,11 +508,21 @@ HOME_SECRET_STORES = ['.claude', '.codex', '.pi', '.grok', '.config', 'farm-path
 VOLUME_SECRET_STORES = ['lanes', 'slot-retained', 'xreview', 'dev/xreview-personal', '*archive*']
 
 
+def blind_runner_home(spec, capsule, store):
+    runtime = slot_launch_dirs(spec, Path(spec['repo']).resolve(), [])[0].parent.parent
+    return runtime / store, runtime / store / capsule.name
+
+
 def blind_pi_home(spec, capsule):
     # Pi's operator home holds its logins and every session, and Pi refuses an
     # unreadable auth.json. A blind Pi without its own home gets one per trial.
-    runtime = slot_launch_dirs(spec, Path(spec['repo']).resolve(), [])[0].parent.parent
-    return runtime / '.blind-pi', runtime / '.blind-pi' / capsule.name
+    return blind_runner_home(spec, capsule, '.blind-pi')
+
+
+def blind_claude_home(spec, capsule):
+    # Claude cannot read ~/.claude/settings.json in the sandbox, where the operator
+    # accepted bypass mode, and stops on that prompt. A sandboxed trial gets its own home.
+    return blind_runner_home(spec, capsule, '.blind-claude')
 
 
 # Providers the Farmslot Pi extension registers for a blind worker, and the
@@ -523,16 +533,21 @@ PI_STATIC_MODEL_FIELDS = ['id', 'name', 'api', 'reasoning', 'input', 'inputLimit
                           'contextWindow', 'maxTokens', 'thinkingLevelMap', 'compat']
 
 
-def check_pi_agent_dir(spec, capsule):
-    # A configured Pi home inside a denied store would reopen the operator's logins.
-    configured = os.environ.get('PI_CODING_AGENT_DIR')
+def check_runner_home(spec, capsule, name, owner):
+    # A configured home inside a denied store would reopen the operator's logins.
+    configured = os.environ.get(name)
     if not configured:
-        return
-    agent = Path(os.path.expanduser(configured)).resolve()
+        return None
+    home = Path(os.path.expanduser(configured)).resolve()
     repo = Path(spec['repo']).resolve()
-    if any(inside(agent, Path(p).resolve()) for p in host_secret_paths(spec, repo, capsule, [])):
-        raise RuntimeError('Blind trial PI_CODING_AGENT_DIR %s is inside a store the blind sandbox '
-                           'denies; unset it so the trial uses its own Pi home' % json.dumps(configured))
+    if any(inside(home, Path(p).resolve()) for p in host_secret_paths(spec, repo, capsule, [])):
+        raise RuntimeError('Blind trial %s %s is inside a store the blind sandbox denies; '
+                           'unset it so the trial uses its own %s home' % (name, json.dumps(configured), owner))
+    return home
+
+
+def check_pi_agent_dir(spec, capsule):
+    check_runner_home(spec, capsule, 'PI_CODING_AGENT_DIR', 'Pi')
 
 
 # Never copy a value under a credential-like key, at any depth: apiKey, headers,
@@ -577,6 +592,127 @@ def private_dir(path):
         raise RuntimeError('Blind trial Pi home is not a private directory')
 
 
+def open_private_dir(path, owner, parent=None):
+    # Everything below goes through this descriptor, so replacing the path later redirects nothing.
+    try:
+        directory = os.open(path if parent is None else path.name,
+                            os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    except OSError:
+        raise RuntimeError('Blind trial %s home is not a private directory' % owner) from None
+    if os.fstat(directory).st_uid != os.getuid():
+        os.close(directory)
+        raise RuntimeError('Blind trial %s home is not a private directory' % owner)
+    return directory
+
+
+def write_private_json(directory, target, value):
+    # A fresh exclusive temporary file, never an existing path or link, then an
+    # atomic rename that replaces any link at target.
+    name = '.%s.%s.pending' % (target.lstrip('.').split('.')[0], os.urandom(8).hex())
+    handle = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+    with os.fdopen(handle, 'w') as file:
+        file.write(json.dumps(value, indent=1) + '\n')
+    os.replace(name, target, src_dir_fd=directory, dst_dir_fd=directory)
+
+
+def read_private_json(directory, name):
+    # The worker can replace this file too: a link, another file type or broken JSON reads as
+    # empty, so its content is never taken from outside the trial home.
+    try:
+        with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)) as file:
+            value = json.load(file) if stat.S_ISREG(os.fstat(file.fileno()).st_mode) else {}
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def prepare_blind_claude_home(spec, capsule, approved_key=''):
+    # Answers Claude's startup questions before it starts: onboarding, this checkout's trust,
+    # bypass mode and, for a worker that receives one, the API key. Holds no login.
+    homes, home = blind_claude_home(spec, capsule)
+    homes.mkdir(mode=0o700, parents=True, exist_ok=True)
+    parent = open_private_dir(homes, 'Claude')
+    try:
+        try:
+            os.mkdir(home.name, 0o700, dir_fd=parent)
+        except FileExistsError:
+            pass  # A retained trial's home, or whatever replaced it: opening it decides.
+        directory = open_private_dir(home, 'Claude', parent)
+    finally:
+        os.close(parent)
+    try:
+        seed_claude_home(spec, directory, approved_key)
+    finally:
+        os.close(directory)
+    link = capsule / 'boundary/claude-config'
+    if not link.is_symlink():
+        link.symlink_to(home)
+
+
+def seed_claude_home(spec, directory, approved_key):
+    settings = read_private_json(directory, 'settings.json')
+    if settings.get('skipDangerousModePermissionPrompt') is not True:
+        write_private_json(directory, 'settings.json', {**settings, 'skipDangerousModePermissionPrompt': True})
+    # A retained trial keeps what Claude recorded here; only missing answers are written.
+    config = read_private_json(directory, '.claude.json')
+    entry = lambda value: value if isinstance(value, dict) else {}
+    projects = entry(config.get('projects'))
+    seeded = {**config, 'hasCompletedOnboarding': True, 'bypassPermissionsModeAccepted': True,
+              'projects': {**projects, **{path: {**entry(projects.get(path)), 'hasTrustDialogAccepted': True}
+                                          for path in {spec['repo'], str(Path(spec['repo']).resolve())}}}}
+    if approved_key:
+        # Claude records an approved key by its last 20 characters.
+        responses = entry(config.get('customApiKeyResponses'))
+        approved = responses.get('approved')
+        approved = approved if isinstance(approved, list) else []
+        if approved_key[-20:] not in approved:
+            approved = approved + [approved_key[-20:]]
+        seeded['customApiKeyResponses'] = {'rejected': [], **responses, 'approved': approved}
+    if seeded != config:
+        write_private_json(directory, '.claude.json', seeded)
+
+
+def check_configured_claude_home(configured, profile):
+    # An operator-chosen home outside the denied stores: never written, so it must be complete.
+    # Read through the sandbox: what the worker cannot open does not count.
+    def field(name, *keys):
+        read = subprocess.run([SANDBOX, '-f', str(profile), '/bin/cat', str(configured / name)], capture_output=True)
+        try:
+            value = json.loads(read.stdout)
+        except ValueError:
+            return None
+        for key in keys:
+            value = value.get(key) if isinstance(value, dict) else None
+        return value
+    if (field('settings.json', 'skipDangerousModePermissionPrompt') is not True
+            and field('.claude.json', 'bypassPermissionsModeAccepted') is not True):
+        raise RuntimeError('Blind trial CLAUDE_CONFIG_DIR %s has not accepted bypass mode, so Claude would stop on '
+                           'that prompt; accept it there or unset it so the trial uses its own Claude home'
+                           % json.dumps(str(configured)))
+    token = field('.credentials.json', 'claudeAiOauth', 'accessToken')
+    return isinstance(token, str) and bool(token.strip())
+
+
+def claude_ready(spec):
+    # Runs in the worker's launch environment right before a sandboxed Claude starts. Without a
+    # login it would show a normal composer and fail every request. Reports names, never values.
+    capsule = Path(spec['capsule'])
+    configured = check_runner_home(spec, capsule, 'CLAUDE_CONFIG_DIR', 'Claude')
+    homes = json.dumps(str(blind_claude_home(spec, capsule)[0]), ensure_ascii=False)
+    profile = capsule / 'boundary/sandbox.sb'
+    if homes not in profile.read_text():
+        raise RuntimeError('Blind trial sandbox was prepared by an earlier Farmslot and does not deny other '
+                           "trials' Claude homes; start a new trial")
+    stored = configured is not None and check_configured_claude_home(configured, profile)
+    if not stored and not any(os.environ.get(name, '').strip() for name in spec['authEnvironment']):
+        raise RuntimeError('Blind Claude trial has no login: its sandbox denies ~/.claude and the macOS keychain. '
+                           'Export one of %s in the startup file of the shell or tmux server that launches '
+                           'workers on this machine, then retry' % ', '.join(spec['authEnvironment']))
+    if configured is None:
+        prepare_blind_claude_home(spec, capsule, os.environ.get('ANTHROPIC_API_KEY', '').strip())
+    return {'status': 'ready'}
+
+
 def write_blind_pi_models(target):
     # The extension keeps the operator's static model definitions for its
     # providers (preservePiStaticModels). Copy only those definitions: keys are
@@ -605,16 +741,9 @@ def write_blind_pi_models(target):
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         # Never report parser details: they can quote the operator's key bytes.
         raise RuntimeError('Cannot read the operator Pi static models for the blind trial') from None
-    # Write through the directory itself: a fresh exclusive temporary file, never
-    # an existing path or link, then an atomic rename that replaces any link at target.
-    private_dir(target.parent)
-    directory = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    directory = open_private_dir(target.parent, 'Pi')
     try:
-        name = '.models.%s.pending' % os.urandom(8).hex()
-        handle = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
-        with os.fdopen(handle, 'w') as file:
-            file.write(json.dumps({'providers': static}, indent=1) + '\n')
-        os.replace(name, target.name, src_dir_fd=directory, dst_dir_fd=directory)
+        write_private_json(directory, target.name, {'providers': static})
     finally:
         os.close(directory)
 
@@ -622,8 +751,8 @@ def write_blind_pi_models(target):
 def host_secret_paths(spec, repo, capsule, checkouts):
     home = Path.home()
     denied = [home / name for name in HOME_SECRET_STORES] + sorted(gateway_homes())
-    # Other trials' Pi homes in this slot runtime.
-    denied.append(blind_pi_home(spec, capsule)[0])
+    # Other trials' runner homes in this slot runtime.
+    denied += [blind_pi_home(spec, capsule)[0], blind_claude_home(spec, capsule)[0]]
     # The gateway passes the node's farm home, data, archive and run roots.
     denied += [Path(os.path.expanduser(p)) for p in spec.get('hostDeniedRoots', [])]
     volumes = {Path(*p.parts[:3]) for p in [repo] + checkouts
@@ -639,9 +768,9 @@ def host_secret_paths(spec, repo, capsule, checkouts):
 
 def host_secret_rules(spec, repo, capsule, checkouts):
     quote = lambda value: json.dumps(str(value), ensure_ascii=False)
-    # The worker's own checkout, capsule, slot runtime and Pi home stay usable.
+    # The worker's own checkout, capsule, slot runtime and runner homes stay usable.
     writable = [repo, capsule, slot_launch_dirs(spec, repo, checkouts)[0].parent.parent,
-                blind_pi_home(spec, capsule)[1]]
+                blind_pi_home(spec, capsule)[1], blind_claude_home(spec, capsule)[1]]
     # Read-only: pinned task CLIs, installed node code and Pi's managed fd/rg.
     readable = writable + [Path.home() / '.pi/agent/bin']
     readable += [h / p for h in gateway_homes() for p in ['task-pins', 'state/task-pins', 'code']]
@@ -1162,6 +1291,9 @@ def prepare_boundary(spec, capsule):
         (root / 'pi-agent').symlink_to(pi)
     check_pi_agent_dir(spec, capsule)
     write_blind_pi_models(pi / 'models.json')
+    # An unsandboxed proof worker keeps the operator's Claude home and keychain login.
+    if uses_seatbelt(spec):
+        prepare_blind_claude_home(spec, capsule)
     # Keep socket paths below sockaddr_un's macOS limit even for deep capsules.
     temporary = root / 'tmp'
     if not temporary.is_symlink():
@@ -1994,7 +2126,36 @@ def restore(spec):
     capsule.parent.mkdir(parents=True, exist_ok=True)
     with open(capsule.parent / (capsule.name + '.lock'), 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        return restore_locked(spec)
+        receipt = restore_locked(spec)
+        if spec.get('dropTrialBranch') and receipt['status'] == 'restored':
+            journal = Path(spec['capsule']) / 'state.json'
+            state = json.loads(journal.read_text())
+            # Once, recorded first: a later restore must not touch a branch somebody made since.
+            if not state.get('trialBranchSettled'):
+                save(journal, {**state, 'trialBranchSettled': True})
+                try:
+                    drop_trial_branch(Path(spec['repo']), spec)
+                except Exception:
+                    save(journal, state)  # Still there: the next restore tries again.
+                    raise
+        return receipt
+
+
+def drop_trial_branch(repo, spec):
+    # The trial failed before its worker got a prompt. Its branch exists only because restore
+    # recreated it, so it goes, unless it holds anything past the trial base.
+    branch = 'refs/heads/' + spec['branch']
+    tip = git(repo, 'rev-parse', '--verify', '--quiet', branch, check=False).stdout.decode().strip()
+    if tip != spec['baseSha']:
+        return
+    current = git(repo, 'symbolic-ref', '--quiet', 'HEAD', check=False).stdout.decode().strip() == branch
+    worktrees = git(repo, 'worktree', 'list', '--porcelain').stdout.decode(errors='replace').splitlines()
+    if worktrees.count('branch ' + branch) > current:
+        return  # Another worktree is on it.
+    if current:
+        # Same commit: the index and worktree stay as they are for the idle return to inspect.
+        git(repo, 'update-ref', '--no-deref', 'HEAD', tip)
+    git(repo, 'update-ref', '-d', branch, tip)
 
 
 def allocate_backup_dest(dirty_dir, bucket, rel, retry_state):
@@ -2328,6 +2489,6 @@ if __name__ == '__main__':
         repo_key = hashlib.sha256(os.path.abspath(repo / common).encode()).hexdigest()
         result = {'status': 'planned', 'capsule': str(capsule), 'repoKey': repo_key}
     else:
-        result = {'isolate': isolate, 'boundary': boundary, 'verify': verify, 'probe': probe, 'restore': restore, 'park-ignored': park_ignored,
+        result = {'isolate': isolate, 'boundary': boundary, 'verify': verify, 'probe': probe, 'claude-ready': claude_ready, 'restore': restore, 'park-ignored': park_ignored,
                   'trial-browser-start': start_trial_browser}[action](request)
     print(json.dumps(result))

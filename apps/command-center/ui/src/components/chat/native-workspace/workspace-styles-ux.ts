@@ -2,7 +2,10 @@ import { css, unsafeCSS } from 'lit';
 
 import { colors, fonts, radii } from '../../../styles/theme-tokens.js';
 
+import { workspaceExpandToggleStyles } from './workspace-chrome-controls.js';
+
 export const nativeWorkspaceUxStyles = css`
+  ${workspaceExpandToggleStyles}
   .ws-editor-split {
     position: relative;
     display: inline-flex;

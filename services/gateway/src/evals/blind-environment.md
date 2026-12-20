@@ -106,6 +106,7 @@ inherited Git configuration cannot cross the boundary.
 | `PYTHONDONTWRITEBYTECODE`                  | Selects installed toolchains or project build mode.                                                 |
 | `GH_CONFIG_DIR`                            | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                |
 | `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` | Assigned `1` by the boundary wrapper; stops background runner calls such as the PR badge's `gh`.    |
+| `CLAUDE_CODE_TMPDIR`                       | Assigned the trial temporary directory; Seatbelt denies Claude's default `/tmp/claude-<uid>`.       |
 | `ZDOTDIR`                                  | Assigned by the boundary wrapper to the empty, read-only `boundary/shell`; zsh reads no home rc.    |
 | `GIT_TERMINAL_PROMPT`                      | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                |
 | `FARMSLOT_CI_BASE_REF`                     | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                |
@@ -273,6 +274,7 @@ with each resolved alias and rename guards on their ancestors:
 | On a `/Volumes/<name>` volume holding slot checkouts: `lanes`, `slot-retained`, `xreview`, `dev/xreview-personal`, `*archive*` | Lanes, retained slots and archives.                     |
 | `FARMSLOT_BLIND_DENIED_PATHS` (machine environment, colon separated)                                                           | Node-local additions.                                   |
 | `<slot runtime>/.blind-pi` except this trial's directory                                                                       | Earlier trials' Pi homes on this slot.                  |
+| `<slot runtime>/.blind-claude` except this trial's directory                                                                   | Earlier trials' Claude homes on this slot.              |
 
 A store that contains the operator's home is skipped. These carve-outs remain,
 each excluded from the denial only, never added as an allowance:
@@ -281,6 +283,7 @@ each excluded from the denial only, never added as an allowance:
 | ---------------------------------------------------------------------------------------------------------------------------------- | -------------- | ----------------------------------------------------------------------------------------- |
 | The trial's checkout, capsule and slot runtime                                                                                     | Read and write | The worker's own work; earlier rules still apply.                                         |
 | `<slot runtime>/.blind-pi/<capsule>`                                                                                               | Read and write | This trial's Pi home (below).                                                             |
+| `<slot runtime>/.blind-claude/<capsule>`                                                                                           | Read and write | This trial's Claude home (below).                                                         |
 | `task-pins`, `state/task-pins` and `code` in each farm home, and the gateway's pin store and CLI, support and runtime script roots | Read only      | `./mark` and task tools run the pinned CLI; layout 2 installs node code in the farm home. |
 | `~/.pi/agent/bin`                                                                                                                  | Read only      | Pi's managed `fd`, linked from the trial's Pi home.                                       |
 
@@ -331,9 +334,61 @@ launches are unchanged.
 Residual: other runs' task pins (pinned CLI copies and retained recipe inputs)
 stay readable; `~/.claude.json`, other home files, other checkouts on the volume
 that are not slots of this node, and anything outside these lists remain
-readable until reads are denied by default under a separate uid. Claude, Codex,
-Grok and OpenCode blind workers must use a runner home outside the denied
-stores.
+readable until reads are denied by default under a separate uid. Codex, Grok and
+OpenCode blind workers must use a runner home outside the denied stores.
+
+### Claude home and login
+
+Claude keeps its settings in `~/.claude` and its login in the macOS keychain, and
+the sandbox denies both. With its operator home denied, Claude forgets that bypass
+mode was accepted and waits on that prompt for good. So a sandboxed trial without
+`CLAUDE_CONFIG_DIR` gets its own home, `<slot runtime>/.blind-claude/<capsule>`
+(mode 0700), linked as `boundary/claude-config` and exported by the launch wrapper.
+Boundary preparation answers Claude's startup questions there: `settings.json`
+accepts the bypass prompt; `.claude.json` marks onboarding done, bypass accepted
+and this checkout trusted. A retained launch keeps whatever Claude and the
+observability hooks wrote since, and adds only missing answers. Files are written
+as Pi's are, so a planted link is replaced, never followed. The home holds no login
+and nothing from `~/.claude`.
+
+The login has to reach the worker as `CLAUDE_CODE_OAUTH_TOKEN` or
+`ANTHROPIC_API_KEY`. Export one where worker panes pick
+it up on that machine: the startup file their shell reads for a command
+(`~/.zshenv` for zsh), or the tmux server's environment. `claude setup-token`
+issues a long-lived `CLAUDE_CODE_OAUTH_TOKEN`.
+
+Right before launch, dispatch runs the `claude-ready` action in the same
+environment the pane will have, not the gateway's. It refuses a trial with no
+login within seconds, names the variables it looked for and never prints a value.
+Without this check Claude shows a normal composer and every request fails. When
+the login is an API key, the action also records the key's last 20 characters in
+the trial's `.claude.json`, which is how Claude stores an approved key; otherwise
+it stops to ask. The action also refuses a retained sandbox profile from before
+these homes existed, which would leave other trials' homes readable.
+
+An explicit `CLAUDE_CONFIG_DIR` is used as it is and never written. It must already
+have accepted bypass mode, and its `.credentials.json` can hold the login. One
+inside a denied store is refused.
+
+Proof trials launch unsandboxed and keep the operator's Claude home and keychain.
+
+`yarn test:blind-claude-dispatch-live` (macOS, `TMUX` unset) proves this and the
+next section with real Claude, a synthetic login and a local API, through
+`eval.trial.start` and the run engine. `BLIND_CLAUDE_SCENARIOS` picks scenarios,
+`BLIND_CLAUDE_LOGIN=ANTHROPIC_API_KEY` uses the other login and
+`BLIND_CLAUDE_FULL_TIMEOUT=1` waits out the real ready timeout.
+
+## Failed dispatch
+
+A capsule trial that fails before its worker got the prompt has nothing to keep.
+That covers a failure before the launch, and one after the run's first launch while
+the context has no `promptDeliveryStartedAt`: that marker is persisted before the
+first key and cleared only when the composer is confirmed untouched. Release then
+restores the original Git, deletes the run's own `feat/eval-*` branch and returns
+the checkout to the default branch with its fixtures, so the slot is ready without
+a manual refresh. The branch is deleted only while it still points at the trial
+base. Anything else keeps it: a later commit, a prompt that may have been
+delivered, an earlier worker of the same run. Other runs' branches are not touched.
 
 ## Launch shells
 
@@ -420,8 +475,8 @@ provider owns its browser still gets the generic trial browser.
 
 The boundary allocates a mode-0700 directory under `/private/tmp/fs-blind-*`,
 retains its protected `boundary/tmp` link across launches, and removes the
-directory during restoration. The wrapper assigns `TMPDIR`, `TMP`, `TEMP` and
-`MAC_CHROMIUM_TMPDIR` from that link, replacing ambient values. macOS `mktemp`
+directory during restoration. The wrapper assigns `TMPDIR`, `TMP`, `TEMP`,
+`CLAUDE_CODE_TMPDIR` and `MAC_CHROMIUM_TMPDIR` from that link, replacing ambient values. macOS `mktemp`
 still ignores that `TMPDIR` and writes under `/var/folders`, which the profile
 denies. `boundary/bin/mktemp` is first on `PATH` and places a default, `-t`,
 combined-flag, or `--directory` template in the trial directory. An explicit

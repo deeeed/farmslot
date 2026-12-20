@@ -487,7 +487,7 @@ export class NativeProfiles extends LitElement {
             class="manage-profiles-link"
             data-testid="native-profiles-manage-link"
             href=${this.manageConfigHref()}
-            >Manage profiles in Config →</a
+            >Manage profiles in Settings →</a
           >`}
     </div>`;
   }

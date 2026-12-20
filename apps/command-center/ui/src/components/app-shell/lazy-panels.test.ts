@@ -58,6 +58,7 @@ test('registers on-demand shell modals and conditional chrome as idle lazy entri
     'whats-new',
     'pairing',
     'version-details',
+    'quick-actions-menu',
     'copilot-overlay-drawer',
     'update-banner',
     'file-transfer-banner',
