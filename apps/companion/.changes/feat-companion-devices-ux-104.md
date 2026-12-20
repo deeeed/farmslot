@@ -1,3 +1,4 @@
 - Devices: the title collapses as you scroll, and search plus State, Kind, Platform and Host chips narrow the fleet, with one tap to clear them.
 - Devices: quarantined, in-use and running devices and phones come first on each host; hosts fold, and idle shut-down simulators sit behind "Show N shutdown simulators".
 - Devices: denser cards show physical or simulator, state and holder at a glance, and no longer repeat the host name.
+- Devices: at large text sizes slot and holder labels wrap in full, and a device panel scrolls so Retry clean and the controls stay reachable.

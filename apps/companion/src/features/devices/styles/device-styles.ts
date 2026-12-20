@@ -11,6 +11,8 @@ export const TONE_COLORS: Record<BadgeTone, string> = {
 
 export const deviceStyles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.bgBase },
+  panel: { flexGrow: 1 },
+  panelHeld: { flex: 1 },
   text: { color: colors.textPrimary, fontSize: fonts.sizeMd },
   muted: { color: colors.textMuted, fontSize: fonts.sizeSm },
   problem: { color: colors.statusFail, fontSize: fonts.sizeSm },
@@ -69,6 +71,8 @@ export const deviceStyles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
   },
   stage: { backgroundColor: '#000', flex: 1, overflow: 'hidden' },
+  /** Keeps the picture usable while the panel scrolls. */
+  stageMin: { minHeight: 180 },
   player: { backgroundColor: '#000', flex: 1 },
   stageLabel: {
     ...tabularNums,

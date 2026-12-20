@@ -91,7 +91,7 @@ function stageLabel({ live, snapshot }: DeviceVideo): string {
 export function DeviceStage({ video, control }: { video: DeviceVideo; control: DeviceControl }) {
   const snapshots = video.live.phase === 'snapshot';
   return (
-    <View style={styles.stage}>
+    <View style={[styles.stage, !control.session && styles.stageMin]}>
       {snapshots ? (
         video.snapshot.uri ? (
           <Image

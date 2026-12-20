@@ -77,7 +77,6 @@ export const DeviceCard = memo(function DeviceCard({
             {badges.map(({ label, tone }) => (
               <Text
                 key={label}
-                numberOfLines={1}
                 style={[
                   styles.pill,
                   { color: TONE_COLORS[tone], backgroundColor: `${TONE_COLORS[tone]}1F` },

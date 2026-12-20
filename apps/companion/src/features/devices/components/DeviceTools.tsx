@@ -85,6 +85,7 @@ export function DeviceTools({
   return (
     <ScrollView
       testID="device-tools"
+      nestedScrollEnabled
       style={styles.tools}
       contentContainerStyle={styles.bar}
       keyboardShouldPersistTaps="handled"
