@@ -1,90 +1,17 @@
 import { Stack } from 'expo-router';
-import { useCallback } from 'react';
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
-  RefreshControl,
-  SectionList,
-  Text,
-  View,
-} from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, Text, View } from 'react-native';
+import { useSharedValue } from 'react-native-reanimated';
 
-import type { FleetDevice } from '@farmslot/protocol';
-
+import { CollapsibleHeaderBar } from '../../components/CollapsibleHeader';
 import { FallbackHeaderBack } from '../../components/FallbackHeaderBack';
-import { ResourceReadStatus } from '../../components/ResourceReadStatus';
-import { colors, spacing } from '../../lib/theme';
+import { colors } from '../../lib/theme';
 
 import { DeviceButton } from './components/DeviceButton';
-import { DeviceCard } from './components/DeviceCard';
+import { DeviceList } from './components/DeviceList';
 import { DevicePanel } from './components/DevicePanel';
+import { DevicesReadStatus } from './components/DevicesReadStatus';
 import { deviceStyles as styles } from './styles/device-styles';
-import type { DeviceSection } from './device-fleet-model';
 import type { DevicesScreenModel } from './use-devices-controller';
-
-function SectionHeader({ section: { machine, problems, data } }: { section: DeviceSection }) {
-  return (
-    <View style={styles.section} testID={`device-host-${machine.machine}`}>
-      <View style={styles.sectionRow}>
-        <Text style={styles.title}>{machine.machine}</Text>
-        <Text style={styles.muted}>
-          {data.length} {data.length === 1 ? 'device' : 'devices'}
-        </Text>
-      </View>
-      {problems.map((problem) => (
-        <Text key={problem} style={styles.problem}>
-          {problem}
-        </Text>
-      ))}
-      {data.length === 0 && problems.length === 0 ? (
-        <Text style={styles.muted}>No devices on this host.</Text>
-      ) : null}
-    </View>
-  );
-}
-
-function DeviceList({ screen: { state, actions } }: { screen: DevicesScreenModel }) {
-  const insets = useSafeAreaInsets();
-  const { cleaningId } = state;
-  const { openDevice, confirmRetryClean } = actions;
-  const renderItem = useCallback(
-    ({ item }: { item: FleetDevice }) => (
-      <DeviceCard
-        device={item}
-        cleaning={cleaningId === item.id}
-        onOpen={openDevice}
-        onRetryClean={confirmRetryClean}
-      />
-    ),
-    [cleaningId, openDevice, confirmRetryClean],
-  );
-  return (
-    <SectionList
-      testID="companion-devices-list"
-      sections={state.sections}
-      keyExtractor={({ id }) => id}
-      renderItem={renderItem}
-      renderSectionHeader={({ section }) => <SectionHeader section={section} />}
-      contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + spacing.xxxl }]}
-      refreshControl={
-        <RefreshControl
-          refreshing={state.refreshing}
-          onRefresh={actions.refresh}
-          tintColor={colors.accent}
-        />
-      }
-      ListEmptyComponent={
-        state.observation.status === 'loading' ? (
-          <ActivityIndicator color={colors.accent} />
-        ) : (
-          <Text style={styles.muted}>No hosts in this machine scope.</Text>
-        )
-      }
-    />
-  );
-}
 
 function DevicesBody({ screen }: { screen: DevicesScreenModel }) {
   const { state, actions } = screen;
@@ -94,7 +21,6 @@ function DevicesBody({ screen }: { screen: DevicesScreenModel }) {
         {state.refusal ?? 'Open a farm workspace to see its devices.'}
       </Text>
     );
-  if (!state.open) return <DeviceList screen={screen} />;
   if (state.device) return <DevicePanel screen={screen} device={state.device} />;
   return (
     <View style={styles.message}>
@@ -108,31 +34,37 @@ function DevicesBody({ screen }: { screen: DevicesScreenModel }) {
   );
 }
 
+/** One device, or why there is no list: nothing scrolls the title away. */
+function FixedHeaderBody({ screen }: { screen: DevicesScreenModel }) {
+  const scrollY = useSharedValue(0);
+  return (
+    <>
+      <CollapsibleHeaderBar
+        title="Devices"
+        scrollY={scrollY}
+        alwaysShowTitle
+        leftSlot={<FallbackHeaderBack fallbackHref="/(tabs)/advanced" />}
+      />
+      <DevicesReadStatus screen={screen} />
+      <DevicesBody screen={screen} />
+    </>
+  );
+}
+
 export default function DevicesScreen({ screen }: { screen: DevicesScreenModel }) {
-  const { state } = screen;
+  const { canRead, refusal, open } = screen.state;
   return (
     <KeyboardAvoidingView
       testID="companion-screen-devices"
       style={styles.page}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={90}
     >
-      <Stack.Screen
-        options={{
-          title: 'Devices',
-          headerLeft: () => <FallbackHeaderBack fallbackHref="/(tabs)/advanced" />,
-        }}
-      />
-      {state.refusal ? null : (
-        <ResourceReadStatus
-          observation={state.observation}
-          label="devices"
-          notice={state.notice}
-          onRetry={screen.actions.refresh}
-          collapseWhenIdle
-        />
+      <Stack.Screen options={{ title: 'Devices', headerShown: false }} />
+      {canRead && !refusal && !open ? (
+        <DeviceList screen={screen} />
+      ) : (
+        <FixedHeaderBody screen={screen} />
       )}
-      <DevicesBody screen={screen} />
     </KeyboardAvoidingView>
   );
 }
