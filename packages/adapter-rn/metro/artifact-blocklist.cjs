@@ -70,7 +70,7 @@ function findMonorepoRoot(projectRoot) {
 }
 
 function isInNodeModules(value) {
-  return value.split(/[/\\]/).includes('node_modules');
+  return /(?:^|[/\\])node_modules(?:[/\\]|$)/i.test(value);
 }
 
 function checkoutRelativeDir(value, source) {
@@ -126,7 +126,8 @@ function createRecipeArtifactBlockList(options = {}) {
   const roots = watchedRoots(options);
   const dirs = artifactDirs(options, env);
   const artifactPaths = ARTIFACT_PATH_ENV.flatMap((name) =>
-    env[name] ? pathSpellings(env[name]) : [],
+    // Checked before symlinks resolve: a workspace package is linked from node_modules.
+    env[name] && !isInNodeModules(path.resolve(env[name])) ? pathSpellings(env[name]) : [],
   );
   return roots.flatMap((root) => {
     const blocked = unique([

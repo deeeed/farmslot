@@ -172,6 +172,15 @@ test('adds artifact directories from options and the environment', async () => {
       const config = withFarmslotMetroConfig({}, { projectRoot: app });
       assert.equal(isBlocked(config, path.join(dependency, 'index.js')), false);
     });
+    const workspacePackage = path.join(root, 'packages/linked');
+    const link = path.join(root, 'node_modules/linked');
+    await mkdir(workspacePackage, { recursive: true });
+    await mkdir(path.dirname(link), { recursive: true });
+    await symlink(workspacePackage, link);
+    await withEnv({ FARMSLOT_RECIPE_ARTIFACTS_DIR: link }, () => {
+      const config = withFarmslotMetroConfig({}, { projectRoot: app });
+      assert.equal(isBlocked(config, path.join(workspacePackage, 'src/index.ts')), false);
+    });
     // An artifacts dir that is, or contains, a watched root must not hide the sources.
     for (const directory of [app, path.dirname(app), root, path.dirname(root)]) {
       await withEnv({ FARMSLOT_RECIPE_ARTIFACTS_DIR: directory }, () => {
@@ -195,6 +204,7 @@ test('rejects root, absolute and parent-traversing directories', async () => {
       '/abs/out',
       'node_modules',
       'a/node_modules/b',
+      'NODE_MODULES',
     ]) {
       await withEnv({ [key]: value }, () =>
         assert.throws(
