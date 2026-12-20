@@ -205,6 +205,17 @@ describe('observable work Farmslot projection', () => {
     const projected = reconcileFarmslotTask({ ...options, subtask: 'worker' }).snapshot!;
     assert.deepEqual([projected.state, projected.parent], ['done', parent.id]);
     assert.equal(readWorkUnit(root, parent.id).snapshot.state, 'running');
+    // The parent failed and resumed; its closed unit is about to be replaced.
+    signal({ contextId: 'worker', status: 'failed' });
+    reconcileFarmslotTask(options);
+    signal({ contextId: 'worker' });
+    child('index.json', { schemaVersion: 1, units: [{ id: 'late', parent: link }] });
+    child('late.md', '# Late\n\n- [ ] Look\n');
+    child('late-SIGNAL.json', { status: 'running', attemptId: 'attempt-1', contextId: 'late' });
+    const late = { ...options, subtask: 'late' };
+    assert.match(reconcileFarmslotTask(late).reason!, /reconcile it first/);
+    const reopened = reconcileFarmslotTask(options).snapshot!;
+    assert.equal(reconcileFarmslotTask(late).snapshot!.parent, reopened.id);
   });
 
   it('follows the checklist the signal names and later corrections to its timing', (t) => {
@@ -224,6 +235,9 @@ describe('observable work Farmslot projection', () => {
     signal({ status: 'complete', checklistTiming });
     rmSync(path.join(taskDir, 'CHECKLIST.md'));
     assert.match(reconcile().reason!, /no CHECKLIST.md/);
+    const unusable = { ...checklistTiming, source: './CHECKLIST.md' };
+    signal({ status: 'complete', checklistTiming: unusable });
+    assert.match(reconcile().reason!, /no readable checklist/);
   });
 
   it('starts a new unit when an attempt fails, resumes and fails again unseen', (t) => {
@@ -272,6 +286,17 @@ describe('observable work Farmslot projection', () => {
     assert.equal(scrubWorkText(text, 512), 'Use [REDACTED] from [email] in [path] or [REDACTED]');
     assert.equal([...scrubWorkText('🧪'.repeat(200), 120)!].length, 120);
     assert.equal(scrubWorkText(' \n ', 120), undefined);
-    assert.equal(scrubWorkText('retry with access_token=Zx81Kq02Lm49Pw77Rt', 120), undefined);
+    const commands: [string, string][] = [
+      ['Retry with --token Zx81Kq02Lm49Pw77Rt now', 'Retry with [REDACTED] now'],
+      ['run x --db-password "a b" -v', 'run x [REDACTED] -v'],
+      ['retry with access_token=Zx81Kq02Lm49Pw77Rt', 'retry with [REDACTED]'],
+      ['the password is hunter2 ok', 'the [REDACTED] ok'],
+      ['paste Zx81Kq02Lm49Pw77Rt here', 'paste [REDACTED] here'],
+      ['Refresh the token in handleLoginRedirect', 'Refresh the token in handleLoginRedirect'],
+    ];
+    for (const [text, expected] of commands) assert.equal(scrubWorkText(text, 120), expected);
+    // What redaction cannot take out cleanly is withheld whole.
+    const key = `-----BEGIN PRIVATE KEY----- ${'MIIEvQIBADANBg '.repeat(3)}`;
+    assert.equal(scrubWorkText(key, 120), undefined);
   });
 });

@@ -70,22 +70,18 @@ function userAction(error: ObservableWorkError, verb: string, context: WorkCallC
     return `Read what was published before acting: ${workCommand(`read ${id ?? ''}`.trim(), context)}`;
   if (error.kind === 'busy') return 'Run the same command again; nothing was written.';
   const snapshot = currentSnapshot(context);
-  // A lost race needs a fresh look first: repeating the write at the new seq would be a rebase.
+  if (!snapshot) return workCommand(error.kind === 'conflict' ? 'read' : EXAMPLES[verb]!, context);
+  const read = workCommand(`read ${snapshot.id}`, context);
+  // After a lost race, or a decision that was not understood, a suggested write could undo
+  // someone's choice. The read shows the unit and its next command.
   if (error.kind === 'conflict')
-    return snapshot
-      ? `${workCommand(`read ${snapshot.id}`, context)} (it is ${snapshot.state} at seq ${snapshot.seq}), then for example: ${nextCommand(snapshot, context)}`
-      : workCommand('read', context);
-  const example = EXAMPLES[verb]!;
-  // `verify` and `check` change nothing, so their own example always holds.
-  const reads = ['read', 'check', 'verify', 'reconcile'].includes(verb);
-  if (!snapshot) return workCommand(example, context);
-  // Only an open unit without a question accepts an edit; otherwise name what it does accept.
-  const editable = !snapshot.ask && !isTerminalWorkState(snapshot.state);
-  if (!reads && (!editable || !['put', 'step'].includes(verb)))
-    return nextCommand(snapshot, context);
-  const planned = verb === 'step' && !snapshot.plan ? `${example} --total 3` : example;
+    return `${read} (it is ${snapshot.state} at seq ${snapshot.seq}); decide from what it shows`;
+  if (snapshot.ask || isTerminalWorkState(snapshot.state) || ['reply', 'resolve'].includes(verb))
+    return read;
+  if (verb === 'step' && snapshot.plan) return nextCommand(snapshot, context);
+  const example = verb === 'step' ? `${EXAMPLES.step} --total 3` : EXAMPLES[verb]!;
   return workCommand(
-    planned.replace('<id>', snapshot.id).replace('<seq>', String(snapshot.seq)),
+    example.replace('<id>', snapshot.id).replace('<seq>', String(snapshot.seq)),
     context,
   );
 }

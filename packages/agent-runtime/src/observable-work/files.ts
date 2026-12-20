@@ -137,6 +137,19 @@ export function readRegularFile(directory: string, name: string, limit: number):
   }
 }
 
+/** Read a file a person named. Its folder may be reached through a link; the file may not be one. */
+export function readNamedFile(file: string, limit: number): Buffer {
+  let directory: string;
+  try {
+    directory = realpathSync(path.dirname(path.resolve(file)));
+  } catch (error) {
+    throw invalid(`${file} cannot be read: ${String(error)}`);
+  }
+  const bytes = readRegularFile(directory, path.basename(file), limit);
+  if (!bytes) throw invalid(`${file} does not exist`);
+  return bytes;
+}
+
 function readUpTo(fd: number, file: string, limit: number): Buffer {
   const size = fstatSync(fd).size;
   if (size > limit) throw invalid(`${file} is larger than ${limit} bytes`);

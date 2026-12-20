@@ -4,7 +4,7 @@
 export * from './decisions.js';
 export { applyEdit, createSnapshot } from './edits.js';
 export * from './errors.js';
-export type { PublishIo } from './files.js';
+export { type PublishIo, readNamedFile } from './files.js';
 export * from './json.js';
 export { DEFAULT_LOCK_TIMEOUT_MS, type LockStrategy } from './lock.js';
 export * from './proof.js';

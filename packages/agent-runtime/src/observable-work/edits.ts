@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 
 import { invalid, refused } from './errors.js';
-import { isJsonObject, type JsonObject } from './json.js';
+import { isJsonObject, type JsonObject, parseStrictJsonObject } from './json.js';
 import {
   assertWorkSnapshot,
   isTerminalWorkState,
@@ -34,6 +34,17 @@ const TRANSITIONS: Record<WorkState, readonly WorkState[]> = {
   failed: [],
   cancelled: [],
 };
+
+/** The caller's fields read once into plain data, so what is checked is what is published. */
+function detached(input: JsonObject): JsonObject {
+  let text: string;
+  try {
+    text = JSON.stringify(input);
+  } catch (error) {
+    throw invalid(`The fields are not plain JSON: ${String(error)}`);
+  }
+  return parseStrictJsonObject(Buffer.from(text));
+}
 
 function assertFields(input: JsonObject, allowed: readonly string[], action: string): void {
   const unknown = Object.keys(input).filter((key) => !allowed.includes(key));
@@ -80,7 +91,8 @@ export function assertEditable(current: WorkSnapshot): void {
     );
 }
 
-export function createSnapshot(input: JsonObject, id: string, at: number): WorkSnapshot {
+export function createSnapshot(fields: JsonObject, id: string, at: number): WorkSnapshot {
+  const input = detached(fields);
   assertFields(input, CREATE_FIELDS, 'init');
   const snapshot: unknown = {
     v: 1,
@@ -101,8 +113,9 @@ const progressOf = (plan: unknown) =>
  * Replace the named fields and keep the rest. `null` removes an optional field. `ext` merges by
  * extension name, so an entry this writer does not know survives unless it is named.
  */
-export function applyEdit(current: WorkSnapshot, changes: JsonObject, at: number): WorkSnapshot {
+export function applyEdit(current: WorkSnapshot, fields: JsonObject, at: number): WorkSnapshot {
   assertEditable(current);
+  const changes = detached(fields);
   assertFields(changes, MUTABLE_FIELDS, 'put');
   if (changes.ext === null) throw invalid('put removes extensions by name, not all at once');
   const merged: JsonObject = { ...changes };

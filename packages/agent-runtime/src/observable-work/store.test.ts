@@ -68,9 +68,19 @@ describe('observable work store', () => {
     ] as const)
       assert.throws(() => putWorkUnit(id, 1, fields, options), { exitCode: 3, message });
     assert.equal(readWorkUnit(options.root, id).snapshot.seq, 1);
-    putWorkUnit(id, 1, { state: 'done' }, options);
+    let reads = 0;
+    const shifting = {
+      state: 'blocked',
+      get ask() {
+        reads += 1;
+        return reads === 1 ? question.ask : { ...question.ask, reply: 'keep' };
+      },
+    };
+    const asked = putWorkUnit(id, 1, () => shifting, options);
+    assert.deepEqual([asked.ask?.reply, reads], [undefined, 1]);
+    resolveWorkUnit(id, 2, 'withdraw', 'done', options);
     for (const state of ['running', 'blocked', 'failed', 'done'])
-      assert.throws(() => putWorkUnit(id, 2, { state, note: 'Again' }, options), {
+      assert.throws(() => putWorkUnit(id, 3, { state, note: 'Again' }, options), {
         exitCode: 3,
         message: /final; reopening means a new unit/,
       });

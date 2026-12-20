@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import path from 'node:path';
 
 import type { Command } from 'commander';
@@ -12,6 +12,7 @@ import {
   parseStrictJsonObject,
   parseWorkSnapshot,
   putWorkUnit,
+  readNamedFile,
   readWorkCollection,
   readWorkUnit,
   replyToWorkUnit,
@@ -280,11 +281,7 @@ function registerChecks(work: Command): void {
     .action(async (file: string | undefined, _options: unknown, cmd: Command) => {
       await runWorkCommand(cmd, {}, () => {
         if (file === undefined) throw usage('a snapshot file is required');
-        const stats = statSync(file, { throwIfNoEntry: false });
-        if (!stats?.isFile()) throw usage(`${file} is not a file`);
-        if (stats.size > MAX_SNAPSHOT_BYTES)
-          throw usage(`${file} is larger than ${MAX_SNAPSHOT_BYTES} bytes`);
-        const snapshot = parseWorkSnapshot(readFileSync(file));
+        const snapshot = parseWorkSnapshot(readNamedFile(file, MAX_SNAPSHOT_BYTES));
         const profiles = ['L0', 'L1', 'D', 'P'];
         return {
           data: { valid: true, snapshot, supportedProfiles: profiles },
@@ -331,10 +328,8 @@ async function evidenceRegistry(options: VerifyOptions) {
     await import('@farmslot/agent-runtime/observable-work/farmslot');
   let runResult: unknown;
   if (options.runResult !== undefined) {
-    const stats = statSync(options.runResult, { throwIfNoEntry: false });
-    if (!stats?.isFile()) throw usage(`--run-result ${options.runResult} is not a file`);
     // Strict, because JSON.parse would let a second "runPassed" overrule the first.
-    runResult = parseStrictJsonObject(readFileSync(options.runResult));
+    runResult = parseStrictJsonObject(readNamedFile(options.runResult, MAX_SNAPSHOT_BYTES));
   }
   const resolver = farmslotEvidenceResolver({ store: path.resolve(options.store), runResult });
   return new Map([[FARMSLOT_EVIDENCE_FORMAT, resolver]]);

@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   containsCredentialLiteral,
   isRecord,
+  isSecretValue,
   isTerminalWorkerSignalStatus,
   isWorkerSignalStatus,
   privateEvidenceTextIssue,
@@ -23,6 +24,7 @@ import {
   subtaskPaths,
   SUBTASKS_DIR,
   TASK_PROGRESS_MARKDOWN,
+  WORKER_SIGNAL_FILE,
 } from '@farmslot/protocol/checklist-target';
 
 import { successor } from './edits.js';
@@ -90,20 +92,31 @@ const STATES: Record<WorkerSignalStatus, WorkState> = {
   failed: 'failed',
 };
 
+/** A credential flag or label and the value after it, as in `--token abc` or `password: abc`. */
+const CREDENTIAL_PAIR =
+  /(?:--?[\w-]*(?:token|secret|passw(?:or)?d|passphrase|key|credentials?|auth)\b|\b(?:token|secret|password|passwd|passphrase|api[ _-]?key)\b(?= *(?:[:=]|is\b)))(?: *[:=] *| +is +| +)(?:"[^"]*"|'[^']*'|\S+)/gi;
+
 /**
  * One plain line without credentials, private addresses, local paths or email addresses.
  * Undefined when nothing is left, or when it may still hold a credential.
  */
 export function scrubWorkText(value: string, limit: number): string | undefined {
+  // A label has no length limit of its own; the patterns below need one.
   const line = value
+    .slice(0, 8_192)
     .replace(/\p{Cs}/gu, '')
     .replace(/[\p{Cc}\s]+/gu, ' ')
     .trim();
   const clean = redactPrivateOrigins(redactCommandCredentials(line).text)
     .replace(/\b[Bb]earer +\S+/g, '[REDACTED]')
+    .replace(CREDENTIAL_PAIR, '[REDACTED]')
     .replace(/[^\s@"'<>()]+@[^\s@"'<>()]+\.[^\s@"'<>()]+/g, '[email]')
     .split(' ')
-    .map((word) => (privateEvidenceTextIssue(word) || /^["'(]?~\//.test(word) ? '[path]' : word))
+    .map((word) => {
+      if (privateEvidenceTextIssue(word) || /^["'(]?~\//.test(word)) return '[path]';
+      // An opaque value with no name beside it; the digit spares ordinary identifiers.
+      return /\d/.test(word) && isSecretValue(word) ? '[REDACTED]' : word;
+    })
     .join(' ');
   if (!clean || containsCredentialLiteral(clean)) return undefined;
   const characters = [...clean];
@@ -146,12 +159,15 @@ function authorityFiles(subtask: string | undefined): AuthorityFiles {
   return { checklist: [paths.checklist], signal: paths.signal };
 }
 
-/** The checklist the signal was recorded against. Another file would count other rows. */
+/**
+ * The checklist the signal was recorded against. Another file would count other rows, so a source
+ * this adapter cannot read gives none rather than a substitute.
+ */
 function checklistNames(signal: Record<string, unknown>, files: AuthorityFiles): readonly string[] {
   const timing = signal.checklistTiming;
   const source = isRecord(timing) ? timing.source : undefined;
   if (files.checklist.length === 1 || typeof source !== 'string') return files.checklist;
-  return /^[\w.-]+\.md$/.test(source) ? [source] : files.checklist;
+  return /^[\w.-]+\.md$/.test(source) ? [source] : [];
 }
 
 /** Both files of one moment: `mark` replaces them one after the other. */
@@ -165,7 +181,8 @@ function readAuthority(taskDir: string, files: AuthorityFiles): Authority | stri
       .map((name) => readText(taskDir, name))
       .find((text) => text !== undefined);
     if (before !== readText(taskDir, files.signal) || !signal) continue;
-    if (checklist === undefined) return `there is no ${names[0]}`;
+    if (checklist === undefined)
+      return `there is no ${names[0] ?? 'readable checklist named by the signal'}`;
     if (!isWorkerSignalStatus(signal.status))
       throw invalid(`${files.signal} has an unknown status`);
     if (typeof signal.attemptId !== 'string' || !signal.attemptId)
@@ -317,20 +334,32 @@ function parentUnit(
   const unit = units.find((entry) => isRecord(entry) && entry.id === options.subtask);
   const link = isRecord(unit) && isRecord(unit.parent) ? unit.parent : undefined;
   if (typeof link?.checklist !== 'string') return `${options.subtask} is not a registered child`;
-  const signal = readRecord(taskDir, signalFileForChecklist(path.basename(link.checklist)));
+  const checklist = path.basename(link.checklist);
+  const files: AuthorityFiles =
+    signalFileForChecklist(checklist) === WORKER_SIGNAL_FILE
+      ? authorityFiles(undefined)
+      : { checklist: [checklist], signal: signalFileForChecklist(checklist) };
+  const signal = readRecord(taskDir, files.signal);
   const contextId = typeof signal?.contextId === 'string' ? signal.contextId : '';
-  const directory = mappingDirectory(options.root, {
-    run,
-    contextId,
-    attemptId: authority.attemptId,
-  });
-  const missing = 'the parent attempt has no unit yet; reconcile it first';
+  const { attemptId } = authority;
+  const directory = mappingDirectory(options.root, { run, contextId, attemptId });
+  const missing = 'the parent attempt has no current unit yet; reconcile it first';
   if (readMapping(directory) === undefined) return missing;
-  // The edge is permanent, so the parent's unit must exist, not just its reserved id. Its projector
-  // lock is always taken after the child's, never the other way round.
+  // The edge is permanent, so it must name the unit the parent keeps, not a reserved id or one a
+  // reopened parent is about to replace. The parent's projector lock is always taken after the
+  // child's, never the other way round.
   return asProjector(directory, options, () => {
     const id = readMapping(directory);
-    return id !== undefined && findWorkUnit(options.root, id) ? { parent: id } : missing;
+    const unit = id === undefined ? null : findWorkUnit(options.root, id);
+    if (!unit) return missing;
+    const now = readAuthority(taskDir, files);
+    // A parent that has moved to a newer attempt leaves this attempt's unit as it is.
+    const sameAttempt = typeof now !== 'string' && now.attemptId === attemptId;
+    if (sameAttempt && isTerminalWorkState(unit.snapshot.state)) {
+      const projection = project(now, options, taskDir);
+      if (typeof projection === 'string' || claimsDiffer(unit.snapshot, projection)) return missing;
+    }
+    return { parent: unit.snapshot.id };
   });
 }
 

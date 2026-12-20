@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it, type TestContext } from 'node:test';
@@ -124,9 +132,14 @@ describe('farmslot work', () => {
     assert.equal(state, 'blocked');
     const bypass = await work(['put', id, '--if-seq', '1', '--state', 'done']);
     assert.deepEqual([bypass.code, bypass.exitCode, bypass.error.details?.currentSeq], [3, 3, 1]);
-    assert.match(bypass.error.userAction, new RegExp(`farmslot work reply ${id} --if-seq 1 keep`));
+    assert.match(
+      bypass.error.userAction,
+      new RegExp(`^farmslot work read ${id} \\(it is blocked at seq 1`),
+    );
     const replied = await work(['reply', id, 'keep', '--if-seq', '1']);
     assert.equal(replied.data.next, `farmslot work resolve ${id} --if-seq 2 accept running`);
+    const misread = await work(['resolve', id, '--if-seq', '2', 'accept', 'cancelled']);
+    assert.deepEqual([misread.code, misread.error.userAction], [2, `farmslot work read ${id}`]);
     const resolved = await work(replied.data.next.split(' ').slice(2));
     assert.deepEqual(resolved.data.snapshot.last, { q: 1, accepted: 'keep' });
     const noted = await work(['put', id, '--if-seq', '3', '--note', 'Moving', '--cost', '1.25']);
@@ -179,7 +192,7 @@ describe('farmslot work', () => {
       [['step', id, '--done', '1'], new RegExp(`work step ${id} --if-seq 1`)],
       [['put', '--if-seq', '1', '--note', 'x'], /work put <id>/],
       [['put', id, '--if-seq', '1', '--state', 'paused'], new RegExp(`put ${id} --if-seq 1`)],
-      [['resolve', id, '--if-seq', '1', 'accept'], /--state done/],
+      [['resolve', id, '--if-seq', '1', 'accept'], /work read [0-9a-f]{32}$/],
       [['step', id, '--if-seq', '1', '--done', '1'], /--total 3/],
       [['read', '--root', 'relative'], /work read/],
       [['read', '--root', path.join(home, 'absent')], /work read/],
@@ -224,5 +237,9 @@ describe('farmslot work', () => {
     const ambiguous = ['--store', home, '--run-result', runResult];
     const refused = await work(['verify', proven.data.snapshot.id, ...ambiguous]);
     assert.match(refused.error.message, /duplicate key "runPassed"/);
+    const alias = path.join(home, 'alias.json');
+    symlinkSync(runResult, alias);
+    const linked = await work(['check', alias]);
+    assert.deepEqual([linked.code, /symbolic link/.test(linked.error.message)], [2, true]);
   });
 });
