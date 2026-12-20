@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { Alert, ScrollView, type ScrollViewInstance, Text, TextInput, View } from 'react-native';
+import { useState } from 'react';
+import { Alert, ScrollView, Text, TextInput, View } from 'react-native';
 
 import {
   DEVICE_TIER_FIELD,
@@ -106,22 +106,16 @@ export function DevicePanel({
   const { state, control, video, actions } = screen;
   const snapshots = video.live.phase === 'snapshot';
   const unseen = deviceStreamBlock(device);
-  // A drag on the live stage belongs to the device, so under control the panel fits the screen.
-  const held = control.session !== null;
-  const scroll = useRef<ScrollViewInstance>(null);
-  useEffect(() => {
-    // iOS keeps the old offset when the content shrinks.
-    if (held) scroll.current?.scrollTo({ y: 0, animated: false });
-  }, [held]);
+  // A drag on the live stage belongs to the device, so the panel holds still until it ends.
+  const [touching, setTouching] = useState(false);
   return (
     // The stage takes the spare height, so this scrolls only when large text or many pills need it.
     <ScrollView
-      ref={scroll}
       testID="device-panel"
       style={styles.page}
-      contentContainerStyle={held ? styles.panelHeld : styles.panel}
+      contentContainerStyle={styles.panel}
       alwaysBounceVertical={false}
-      scrollEnabled={!held}
+      scrollEnabled={!touching}
       keyboardShouldPersistTaps="handled"
     >
       <View style={styles.bar}>
@@ -171,7 +165,7 @@ export function DevicePanel({
               {unseen}
             </Text>
           ) : (
-            <DeviceStage video={video} control={control} />
+            <DeviceStage video={video} control={control} onTouching={setTouching} />
           )}
           <View style={styles.bar}>
             <ControlBar screen={screen} device={device} />

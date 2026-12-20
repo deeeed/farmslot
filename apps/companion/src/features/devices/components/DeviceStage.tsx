@@ -37,8 +37,15 @@ function DevicePlayer({ video, page }: { video: DeviceVideo; page: number }) {
   );
 }
 
+interface DeviceStageProps {
+  video: DeviceVideo;
+  control: DeviceControl;
+  /** Whether a finger is on the live stage. Must be stable: a new one lifts the finger. */
+  onTouching: (touching: boolean) => void;
+}
+
 /** Touches over the video, mapped on the frame the operator sees. */
-function TouchLayer({ video, control }: { video: DeviceVideo; control: DeviceControl }) {
+function TouchLayer({ video, control, onTouching }: DeviceStageProps) {
   const { gesture } = control;
   const painted = video.live.painted;
   const size = useRef({ width: 0, height: 0 });
@@ -50,8 +57,9 @@ function TouchLayer({ video, control }: { video: DeviceVideo; control: DeviceCon
   useEffect(
     () => () => {
       if (lastPainted.current) gesture.cancel(lastPainted.current);
+      onTouching(false);
     },
-    [gesture, geometry],
+    [gesture, geometry, onTouching],
   );
 
   if (!painted) return null;
@@ -72,10 +80,21 @@ function TouchLayer({ video, control }: { video: DeviceVideo; control: DeviceCon
       }}
       onStartShouldSetResponder={() => true}
       onResponderTerminationRequest={() => false}
-      onResponderGrant={(event) => gesture.down(painted, point(event))}
+      onResponderGrant={(event) => {
+        onTouching(true);
+        gesture.down(painted, point(event));
+        // Stops Android's scroller from taking the drag before the panel re-renders.
+        return true;
+      }}
       onResponderMove={(event) => gesture.move(painted, point(event))}
-      onResponderRelease={(event) => gesture.up(painted, point(event))}
-      onResponderTerminate={() => gesture.cancel(painted)}
+      onResponderRelease={(event) => {
+        onTouching(false);
+        gesture.up(painted, point(event));
+      }}
+      onResponderTerminate={() => {
+        onTouching(false);
+        gesture.cancel(painted);
+      }}
     />
   );
 }
@@ -88,10 +107,10 @@ function stageLabel({ live, snapshot }: DeviceVideo): string {
   return `Live · ${live.fps} FPS${live.effectiveTier ? ` · ${live.effectiveTier}` : ''}${size}`;
 }
 
-export function DeviceStage({ video, control }: { video: DeviceVideo; control: DeviceControl }) {
+export function DeviceStage({ video, control, onTouching }: DeviceStageProps) {
   const snapshots = video.live.phase === 'snapshot';
   return (
-    <View style={[styles.stage, !control.session && styles.stageMin]}>
+    <View style={styles.stage}>
       {snapshots ? (
         video.snapshot.uri ? (
           <Image
@@ -105,12 +124,13 @@ export function DeviceStage({ video, control }: { video: DeviceVideo; control: D
       ) : video.page === null ? null : (
         <DevicePlayer video={video} page={video.page} />
       )}
-      {control.session?.inputCapability === 'ready' && !snapshots ? (
-        <TouchLayer video={video} control={control} />
-      ) : null}
       <Text testID="device-stage-label" style={styles.stageLabel}>
         {stageLabel(video)}
       </Text>
+      {/* Above the label, which large text can spread over the whole picture. */}
+      {control.session?.inputCapability === 'ready' && !snapshots ? (
+        <TouchLayer video={video} control={control} onTouching={onTouching} />
+      ) : null}
     </View>
   );
 }
