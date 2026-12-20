@@ -111,7 +111,7 @@ function renderSidebarSectionStyles(sidebarExpanded: boolean) {
       align-self: stretch;
       flex-direction: ${sidebarExpanded ? 'row' : 'column'};
       align-items: center;
-      flex-wrap: ${sidebarExpanded ? 'wrap' : 'nowrap'};
+      flex-wrap: wrap;
       gap: 4px;
       padding: ${sidebarExpanded ? '4px 8px' : '4px 0'};
       border-top: 1px solid ${colors.bgCardHover};
