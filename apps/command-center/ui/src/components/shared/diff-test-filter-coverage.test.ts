@@ -33,7 +33,7 @@ const KNOWN_DIFF_VIEWS = [
   'components/chat/native-interactive-card/native-interactive-card-diff-renderer.ts',
   'components/chat/native-session-view/native-session-view-tool-plan-renderers.ts',
   'components/chat/native-workspace.ts',
-  'components/decisions/decision-inbox.ts',
+  'components/decisions/decision-improvement-renderer.ts',
   'components/shared/diff-viewer-modal.ts',
   'components/shared/media-lightbox.ts',
   'components/slot-view/slot-view-source-renderers.ts',

@@ -34,7 +34,7 @@ const NAV_KEYWORDS: Partial<Record<ShellRoute, readonly string[]>> = {
     'autonomous',
   ],
   prs: ['prs', 'pull requests', 'github', 'reviews'],
-  decisions: ['decisions', 'review', 'inbox', 'gates', 'approve'],
+  decisions: ['decisions', 'review', 'inbox', 'gates', 'approve', 'triage', 'blocked'],
   runs: ['runs', 'jobs', 'pipelines', 'history'],
   drops: ['drops', 'drop', 'clipboard', 'clip', 'artifacts', 'boards', 'notes', 'paste', 'share'],
   intelligence: ['intelligence', 'audit', 'incidents'],
@@ -54,7 +54,7 @@ const NAV_SUBTITLES: Partial<Record<ShellRoute, string>> = {
   dispatch: 'Launch a new run onto a slot',
   plan: 'Visual multi-graph canvas, execution queue, and ideas',
   prs: 'Open pull requests across projects',
-  decisions: 'Review inbox and pending approval gates',
+  decisions: 'Waiting chats, decisions and approval gates',
   runs: 'Active and completed run pipelines',
   drops: 'Shared drops, live HTML boards, links, and snippets',
   intelligence: 'Incidents and quality audit feed',
@@ -89,12 +89,10 @@ export function buildNavigationItems(
       badgeTone = 'muted';
     }
 
-    const displayTitle = nav.route === 'decisions' ? 'Review / Decisions' : nav.label;
-
     items.push({
       id: `nav:${nav.route}`,
       category: 'Navigation',
-      title: displayTitle,
+      title: nav.label,
       subtitle: NAV_SUBTITLES[nav.route] ?? `Open ${nav.label}`,
       icon: nav.icon,
       badge,

@@ -74,6 +74,7 @@ export interface ShellNavItem {
 export const SHELL_NAV_ITEMS: readonly ShellNavItem[] = [
   { route: 'onboarding', icon: '*', label: 'Setup', section: 'primary' },
   { route: 'fleet', icon: '#', label: 'Fleet', section: 'primary' },
+  { route: 'decisions', icon: '?', label: 'Needs You', section: 'primary' },
   { route: 'terminal', icon: '>', label: 'Sessions', section: 'primary' },
   { route: 'plan', icon: '≡', label: 'Plan', section: 'primary' },
   { route: 'runs', icon: '@', label: 'Runs', section: 'primary' },
@@ -81,7 +82,6 @@ export const SHELL_NAV_ITEMS: readonly ShellNavItem[] = [
   { route: 'drops', icon: '[]', label: 'Drops', section: 'primary' },
   { route: 'copilot', icon: '✦', label: 'Co-Pilot', section: 'secondary' },
   { route: 'dispatch', icon: '!', label: 'Dispatch', section: 'secondary' },
-  { route: 'decisions', icon: '?', label: 'Decisions', section: 'secondary' },
   { route: 'config', icon: '~', label: 'Settings', section: 'secondary' },
   { route: 'devices', icon: '=', label: 'Devices', section: 'secondary' },
   {

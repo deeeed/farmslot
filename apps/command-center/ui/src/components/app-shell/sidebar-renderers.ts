@@ -47,27 +47,39 @@ export function loadSidebarWaitingModule(host?: Pick<AppShellHost, 'requestUpdat
   return waitingLoad;
 }
 
+/** Live counts beside primary routes, computed once by the shell per render. */
+interface SidebarCounts {
+  activeRuns: number;
+  /** Chats, decisions and gated runs waiting on a person; background reviews are not counted. */
+  needsYou: number;
+}
+
 function renderNavItemBadge(
   host: AppShellHost,
   route: ShellNavItem['route'],
-  activeRunCount: number,
+  counts: SidebarCounts,
 ) {
   if (route === 'terminal' && waitingMod) {
     return waitingMod.renderSidebarWaitingBadge(host, route);
   }
-  if (route === 'decisions' && host.decisionCount > 0) {
-    return html`<span class="fa-badge-count">${host.decisionCount}</span>`;
+  if (route === 'decisions' && counts.needsYou > 0) {
+    return html`<span
+      class="fa-badge-count"
+      data-testid="sidebar-needs-you-badge"
+      title=${`${counts.needsYou} waiting for you`}
+      >${counts.needsYou}</span
+    >`;
   }
   if (route === 'intelligence' && host.violationCount > 0) {
     return html`<span class="fa-badge-count">${host.violationCount}</span>`;
   }
-  if (route === 'runs' && activeRunCount > 0) {
-    return html`<span class="fa-badge-count">${activeRunCount}</span>`;
+  if (route === 'runs' && counts.activeRuns > 0) {
+    return html`<span class="fa-badge-count">${counts.activeRuns}</span>`;
   }
   return '';
 }
 
-function renderSidebarNavItem(host: AppShellHost, item: ShellNavItem, activeRunCount: number) {
+function renderSidebarNavItem(host: AppShellHost, item: ShellNavItem, counts: SidebarCounts) {
   return html`
     <a
       class="fa-nav-btn ${host.route === item.route ? 'active' : ''} ${item.maturity === 'alpha'
@@ -91,7 +103,7 @@ function renderSidebarNavItem(host: AppShellHost, item: ShellNavItem, activeRunC
       ${item.maturity === 'alpha' && host._sidebarExpanded
         ? html`<span class="fa-alpha-badge" title=${ALPHA_COPY}>ALPHA</span>`
         : nothing}
-      ${renderNavItemBadge(host, item.route, activeRunCount)}
+      ${renderNavItemBadge(host, item.route, counts)}
     </a>
   `;
 }
@@ -204,7 +216,8 @@ function renderSecondaryShortcuts(host: AppShellHost, secondary: readonly ShellN
   </div>`;
 }
 
-export function renderShellSidebar(host: AppShellHost, activeRunCount: number) {
+export function renderShellSidebar(host: AppShellHost, activeRuns: number, needsYou = 0) {
+  const counts: SidebarCounts = { activeRuns, needsYou };
   if (host.pinnedNativeSessionsByKey.size > 0 && !waitingMod) void loadSidebarWaitingModule(host);
   const { primary, secondary } = visibleShellNavSections(host.connection, host.featureFlags);
   return html`
@@ -254,7 +267,7 @@ export function renderShellSidebar(host: AppShellHost, activeRunCount: number) {
               <kbd class="fa-palette-trigger-kbd">⌘K</kbd>`
           : html`<span class="fa-palette-trigger-compact-kbd">K</span>`}
       </button>
-      ${primary.map((item) => renderSidebarNavItem(host, item, activeRunCount))}
+      ${primary.map((item) => renderSidebarNavItem(host, item, counts))}
       <div class="fa-sidebar-scroll" data-testid="sidebar-pinned-region">
         ${renderPinnedSlotsNav(host)}${waitingMod?.renderUnpinnedWaitingNav(host) ?? nothing}
       </div>

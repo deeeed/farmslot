@@ -1,17 +1,13 @@
 import { html, LitElement, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
+import { repeat } from 'lit/directives/repeat.js';
 
 import type {
-  DecisionAction,
   DecisionListResult,
-  DecisionType,
   ImprovementApplyResult,
   ImprovementDiffPayload,
-  ImprovementFileChange,
-  LearningsDraftPayload,
   PendingDecision,
-  RetrospectivePayload,
-  RunMeta,
+  RunListRow,
   SlotStatus,
 } from '@farmslot/protocol';
 import {
@@ -20,85 +16,63 @@ import {
   improvementApplyOutcome,
   Methods,
 } from '@farmslot/protocol';
-import { createTextDiff, type ResourceQueryState } from '@farmslot/protocol/client-cache';
-import { evidenceOnlyDecisionIds, isResultDecision } from '@farmslot/review-dispatch';
-
-import '../diff-viewer/diff-review.js';
-import '../shared/hydrating-placeholder.js';
+import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
+import { isResultDecision } from '@farmslot/review-dispatch';
 
 import { gateway } from '../../gateway-client.js';
 import { type AppState, getState, isHydrating, subscribe as subscribeState } from '../../state.js';
-import { colors } from '../../styles/theme-tokens.js';
-import { formatDiffFileCount } from '../../utils/diff-test-filter.js';
+import { shortcutFocus } from '../../utils/keyboard-focus.js';
 import { navigateHash } from '../../utils/url-state.js';
+import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import {
   buildDecisionCopilotPrompt,
   dispatchCopilotPromptRequest,
 } from '../chat/copilot-handoff-prompts.js';
-import {
-  feedbackSummaryLabel,
-  renderFeedbackCandidates,
-} from '../runs/family-observability-retrospective-renderers.js';
-import { flowColor, flowLabel } from '../runs/run-utils.js';
+import { activeRunsForGlobalFilters } from '../runs/active-runs-filter.js';
 import { DiffTestFilterController } from '../shared/diff-test-filter-controller.js';
 import { canActOn } from '../shared/resource-query-controller.js';
 import { renderRunTitle } from '../shared/run-title.js';
 
-import { filterDecisionsForGlobalFilters } from './decision-filters.js';
+import {
+  actionStyle,
+  decisionWorkspaceLink,
+  renderDecisionChecks,
+  renderDecisionMeta,
+  renderLearningsDraftCard,
+  typeColor,
+} from './decision-card-renderers.js';
+import { renderImprovementCard } from './decision-improvement-renderer.js';
 import { assertInboxDecisionReady, resolveInboxDecision } from './decision-inbox-actions.js';
 import { decisionInboxStyles } from './decision-inbox-styles.js';
-import * as waitingSessions from './waiting-native-sessions.js';
+import { renderRetrospectiveCard } from './decision-retrospective-renderer.js';
+import { NeedsYouKeyboard, type NeedsYouKeyboardHost } from './needs-you-keyboard.js';
+import {
+  buildNeedsYouQueue,
+  NEEDS_YOU_FILTER_FIELD,
+  type NeedsYouFilter,
+  needsYouFilterCounts,
+  type NeedsYouItem,
+  needsYouItems,
+  type NeedsYouQueue,
+  retainNeedsYouKey,
+} from './needs-you-model.js';
+import {
+  needsYouRowHref,
+  renderLearningsBucket,
+  renderNeedsYouBadges,
+  renderNeedsYouEmpty,
+  renderNeedsYouHeader,
+  renderNeedsYouRow,
+  renderNeedsYouSection,
+} from './needs-you-renderers.js';
+import { needsYouStyles } from './needs-you-styles.js';
+import { WaitingNativeSessionsController } from './waiting-native-sessions.js';
 
-function toUnifiedDiff(change: ImprovementFileChange): string {
-  return createTextDiff(change.filePath, change.filePath, change.before, change.after);
-}
-
-function typeColor(type: DecisionType | string): string {
-  switch (type) {
-    case 'engine_learnings_draft':
-      return '#06b6d4';
-    case 'collision_check':
-      return colors.statusWarn;
-    case 'plan_confirmation':
-      return colors.accent;
-    case 'retrospective':
-      return '#8b5cf6';
-    case 'review_posting':
-      return '#06b6d4';
-    case 'blocked_alert':
-      return colors.statusFail;
-    case 'review_comments':
-      return colors.statusWarn;
-    case 'ci_ci_timeout':
-      return colors.statusWarn;
-    case 'ci_ci_failed':
-      return colors.statusFail;
-    case 'ci_merge_conflict':
-      return colors.statusFail;
-    case 'ci_review_comments':
-      return colors.statusWarn;
-    case 'ci_review_comments_early':
-      return colors.statusWarn;
-    case 'improvement':
-      return '#22d3ee';
-    default:
-      return colors.statusUnknown;
-  }
-}
-
-function actionStyle(style: DecisionAction['style']): string {
-  switch (style) {
-    case 'primary':
-      return `background:${colors.accent}; color:#fff; border-color:${colors.accent};`;
-    case 'danger':
-      return `background:${colors.statusFail}22; color:${colors.statusFail}; border-color:${colors.statusFail}44;`;
-    default:
-      return `background:${colors.bgCard}; color:${colors.textPrimary}; border-color:#2a2a44;`;
-  }
-}
+/** Keeps the shown waits current while nothing else changes. */
+const AGE_REFRESH_MS = 30_000;
 
 @customElement('decision-inbox')
-export class DecisionInbox extends LitElement {
+export class DecisionInbox extends LitElement implements NeedsYouKeyboardHost {
   @property() selectedDecisionId = '';
   @state() private _decisions: PendingDecision[] = [];
   @state() private _filterProjects: string[] = [];
@@ -114,12 +88,25 @@ export class DecisionInbox extends LitElement {
   @state() private _observation: ResourceQueryState<DecisionListResult> = { status: 'loading' };
   @state() private _resolveErrors = new Map<string, string>();
   private readonly _testFilter = new DiffTestFilterController(this);
-  private readonly _waitingSessions = new waitingSessions.WaitingNativeSessionsController(this);
+  private readonly _waitingSessions = new WaitingNativeSessionsController(this);
+  @state() private _filter: NeedsYouFilter = 'all_urgent';
+  @state() private _runs: readonly RunListRow[] = [];
   private _slots: readonly SlotStatus[] = [];
+  private _activeKey = '';
+  private _shownItems: readonly NeedsYouItem[] = [];
+  private _ageTimer?: ReturnType<typeof setInterval>;
+  readonly keyboard = new NeedsYouKeyboard(this);
+  readonly displayChoices = new ViewStateBindings(this, [
+    viewBinding(
+      NEEDS_YOU_FILTER_FIELD,
+      () => this._filter,
+      (value) => this._setFilter(value),
+    ),
+  ]);
 
   private _unsubState?: () => void;
 
-  static styles = [decisionInboxStyles, waitingSessions.waitingNativeSessionsStyles];
+  static styles = [decisionInboxStyles, needsYouStyles];
 
   connectedCallback() {
     super.connectedCallback();
@@ -129,12 +116,45 @@ export class DecisionInbox extends LitElement {
     this._unsubState = subscribeState((s) => {
       this._syncFromState(s);
     });
+    this._ageTimer = setInterval(() => this.requestUpdate(), AGE_REFRESH_MS);
+  }
+
+  get activeKey(): string {
+    return this._activeKey;
+  }
+
+  set activeKey(key: string) {
+    if (key === this._activeKey) return;
+    this._activeKey = key;
+    this.requestUpdate();
+  }
+
+  shownKeys(): readonly string[] {
+    return this._shownItems.map((item) => item.key);
+  }
+
+  /** Enter: the screen that owns the row, or this decision on its own. */
+  openRow(key: string): void {
+    const item = this._shownItems.find((candidate) => candidate.key === key);
+    if (!item) return;
+    if (item.kind !== 'decision') navigateHash(needsYouRowHref(item));
+    else
+      navigateHash(
+        decisionWorkspaceLink(item.decision)?.href ??
+          `#decisions?gate=${encodeURIComponent(item.decision.id)}`,
+      );
+  }
+
+  private _setFilter(filter: NeedsYouFilter): void {
+    this._filter = filter;
+    this.activeKey = '';
   }
 
   private _syncFromState(s: AppState) {
     this._filterProjects = s.globalFilters.projects;
     this._filterMachines = s.globalFilters.machines;
     this._waitingSessions.syncContext(s.globalFilters.machines, s.fleet?.slots, s.workspaceAccess);
+    this._runs = s.runs;
     this._hydrating = isHydrating(s, 'decisions');
     this._observation = s.decisionsObservation;
     // Observed slots give each gate its real machine and project for filtering
@@ -161,6 +181,7 @@ export class DecisionInbox extends LitElement {
   disconnectedCallback() {
     super.disconnectedCallback();
     this._unsubState?.();
+    clearInterval(this._ageTimer);
   }
 
   private get _canAct(): boolean {
@@ -171,17 +192,22 @@ export class DecisionInbox extends LitElement {
     return assertInboxDecisionReady(decision.id);
   }
 
-  private get _filtered(): PendingDecision[] {
-    // A held run's output review is the evidence under its result decision, not an item.
-    const evidenceOnly = evidenceOnlyDecisionIds(this._decisions);
-    const result = this._decisions.filter(
-      (d) =>
-        !evidenceOnly.has(d.id) && (!this.selectedDecisionId || d.id === this.selectedDecisionId),
-    );
-    return filterDecisionsForGlobalFilters(
-      result,
-      { projects: this._filterProjects, machines: this._filterMachines },
-      this._slots,
+  private _queue(): NeedsYouQueue {
+    const filters = { projects: this._filterProjects, machines: this._filterMachines };
+    return buildNeedsYouQueue({
+      decisions: this._decisions,
+      waitingSessions: this._waitingSessions.waitingSessions,
+      activeRuns: activeRunsForGlobalFilters(this._runs, filters, this._slots),
+      filters,
+      slots: this._slots,
+    });
+  }
+
+  /** The rows to show. A decision opened by its own link shows alone, whatever the filter. */
+  private _itemsToShow(queue: NeedsYouQueue): NeedsYouItem[] {
+    if (!this.selectedDecisionId) return needsYouItems(queue, this._filter);
+    return [...queue.urgent, ...queue.learnings].filter(
+      (item) => item.kind === 'decision' && item.decision.id === this.selectedDecisionId,
     );
   }
 
@@ -252,6 +278,10 @@ export class DecisionInbox extends LitElement {
 
   private _handleDecisionKeydown(event: KeyboardEvent, decision: PendingDecision) {
     if (!/^[1-9]$/.test(event.key) || isResultDecision(decision)) return;
+    // A digit typed into the card's message box, or Cmd+1, is not an answer.
+    if (event.metaKey || event.ctrlKey || event.altKey || shortcutFocus(event).editable) return;
+    // A held key would go on to answer again.
+    if (event.repeat) return;
     const action = decision.actions[Number(event.key) - 1];
     if (!action) return;
     event.preventDefault();
@@ -324,494 +354,152 @@ export class DecisionInbox extends LitElement {
     }
   }
 
-  private _renderLearningsDraftCard(d: PendingDecision) {
-    const payload = d.payload as LearningsDraftPayload | undefined;
-    if (!payload || payload.kind !== 'learnings-draft') return nothing;
-    return html`
-      ${payload.destination
-        ? html`<div class="improvement-rationale" data-testid="learnings-destination">
-            Canonical destination: <code>${payload.destination.repo}</code> ·
-            <code>${payload.destination.path}</code>
-            <span style="opacity:0.7">(from ${payload.destination.source})</span>
-          </div>`
-        : nothing}
-      ${payload.drafts.map(
-        (draft) => html`
-          <div class="improvement-rationale">
-            <strong>${draft.id}</strong> →
-            <code>${draft.targetRepo ? `${draft.targetRepo}:` : ''}${draft.targetPath}</code>
-            <div><em>Symptom:</em> ${draft.symptom}</div>
-            <div><em>Cause:</em> ${draft.cause}</div>
-            <div><em>Action:</em> ${draft.action}</div>
-            <div style="opacity:0.7" title=${draft.sourceEntry}>
-              source: ${draft.sourceEntry.slice(0, 220)}
-            </div>
-          </div>
-        `,
-      )}
-      ${payload.holds.map(
-        (hold) => html`
-          <div class="improvement-rationale" style="border-left-color:${colors.statusWarn};">
-            <strong>Held:</strong> ${hold.reason}
-            <div style="opacity:0.7" title=${hold.entry}>${hold.entry.slice(0, 220)}</div>
-          </div>
-        `,
-      )}
-      ${renderFeedbackCandidates(payload.feedbackCandidates, undefined)}
-      ${payload.receipt
-        ? html`<div class="improvement-rationale" style="opacity:0.8">
-            Inbox receipt:
-            ${payload.receipt.status === 'appended'
-              ? `appended for package ${payload.receipt.packageId}`
-              : payload.receipt.status === 'already-processed'
-                ? `already processed (${payload.receipt.packageId})`
-                : `skipped — ${payload.receipt.reason}`}
-          </div>`
-        : nothing}
-    `;
+  private _renderImprovement(d: PendingDecision) {
+    return renderImprovementCard({
+      payload: this._livePayloads.get(d.id) ?? (d.payload as ImprovementDiffPayload | undefined),
+      testFilter: this._testFilter,
+      canAct: this._canAct,
+      chatInput: this._chatInputs.get(d.id) ?? '',
+      chatResponse: this._chatResponses.get(d.id),
+      sending: this._chatSending.has(d.id),
+      toast: this._applyToast.get(d.id),
+      onChatInput: (value) => {
+        this._chatInputs = new Map([...this._chatInputs, [d.id, value]]);
+      },
+      onChatSend: () => void this._sendChat(d),
+    });
   }
 
-  private _renderImprovementCard(d: PendingDecision) {
-    const raw = this._livePayloads.get(d.id) ?? (d.payload as ImprovementDiffPayload | undefined);
-    if (!raw || raw.kind !== 'improvement') return nothing;
-
-    // Lifecycle states added with combined-learnings landing — surface them as
-    // dedicated cards so silent skips are visible.
-    const status = raw.analysisStatus;
-    if (status === 'analyzing') {
-      return html`<div class="improvement-rationale">
-        Analyzing combined learnings… typically 1-3 minutes. The card will update with proposed
-        changes (or a "no changes" notice) when the LLM finishes.
-      </div>`;
-    }
-    if (status === 'no-content') {
-      return html`<div class="improvement-rationale">
-        ${raw.rationale ||
-        'No learnings.md content was found, so the improvement engine has nothing to analyze.'}
-      </div>`;
-    }
-    if (status === 'no-changes') {
-      return html`<div class="improvement-rationale">
-        No template changes proposed. ${raw.rationale ?? ''}
-      </div>`;
-    }
-    if (status === 'error') {
-      return html`<div class="improvement-rationale" style="border-left-color:#ff4444;">
-        Improvement analysis failed: ${raw.analysisError ?? raw.rationale}
-      </div>`;
-    }
-
-    const chatInput = this._chatInputs.get(d.id) ?? '';
-    const chatResponse = this._chatResponses.get(d.id);
-    const isSending = this._chatSending.has(d.id);
-    const toast = this._applyToast.get(d.id);
-    // Proposals carry before/after text, not line counts; the split only needs paths.
-    const changeSplit = this._testFilter.split(
-      raw.proposedChanges.map((change) => ({
-        path: change.filePath,
-        additions: 0,
-        deletions: 0,
-        change,
-      })),
-    );
-
+  private _renderDecision(item: Extract<NeedsYouItem, { kind: 'decision' }>, nowMs: number) {
+    const d = item.decision;
+    const color = typeColor(d.type);
+    const workspaceLink = decisionWorkspaceLink(d);
+    const active = item.key === this._activeKey;
     return html`
-      ${raw.rationale ? html` <div class="improvement-rationale">${raw.rationale}</div> ` : nothing}
-
-      <div class="improvement-chat">
-        <div class="chat-row">
-          <input
-            class="chat-input"
-            type="text"
-            placeholder="Ask about these changes..."
-            .value=${chatInput}
-            @input=${(e: InputEvent) => {
-              const val = (e.target as HTMLInputElement).value;
-              this._chatInputs = new Map([...this._chatInputs, [d.id, val]]);
-            }}
-            @keydown=${(e: KeyboardEvent) => {
-              if (e.key === 'Enter' && !isSending) this._sendChat(d);
-            }}
-          />
-          <button
-            class="chat-send-btn"
-            ?disabled=${!this._canAct || isSending || !chatInput.trim()}
-            @click=${() => this._sendChat(d)}
+      <div
+        class="decision ${this._newIds.has(d.id) ? 'new' : ''}"
+        tabindex="0"
+        data-needs-you-key=${item.key}
+        ?data-active=${active}
+        @keydown=${(event: KeyboardEvent) => this._handleDecisionKeydown(event, d)}
+      >
+        <div class="decision-top">
+          <div
+            class="type-icon"
+            style="background:${color}22; color:${color}"
+            title=${d.type}
+            aria-label=${`Decision type: ${typeLabel(d.type)}`}
           >
-            ${isSending ? '...' : 'Send'}
-          </button>
+            ${item.kindLabel}
+          </div>
+          <span class="decision-title">${item.title}</span>
         </div>
-        ${chatResponse ? html`<div class="chat-response">${chatResponse}</div>` : nothing}
+        ${renderNeedsYouBadges(item, nowMs)} ${d.runMeta ? renderDecisionMeta(d.runMeta) : nothing}
+        ${d.runMeta?.summary ? renderRunTitle(d.runMeta, 'decision-summary') : nothing}
+        <div class="decision-desc">${d.description}</div>
+        ${renderDecisionChecks(d)}
+        ${d.type === 'retrospective' ? renderRetrospectiveCard(d) : nothing}
+        ${d.type === 'improvement' ? this._renderImprovement(d) : nothing}
+        ${d.type === 'engine_learnings_draft' ? renderLearningsDraftCard(d) : nothing}
+        <div class="decision-actions">
+          ${workspaceLink
+            ? html`<a class="decision-open-link" href=${workspaceLink.href}
+                >${workspaceLink.label} →</a
+              >`
+            : nothing}
+          ${this._renderActions(d)}
+        </div>
+        ${this._resolveErrors.has(d.id)
+          ? html`<div class="inbox-error" data-decision-error=${d.id} role="alert">
+              ${this._resolveErrors.get(d.id)}
+            </div>`
+          : nothing}
       </div>
+    `;
+  }
 
-      <div class="improvement-diff-count">
-        ${formatDiffFileCount(changeSplit)} file${raw.proposedChanges.length !== 1 ? 's' : ''}
-        ${this._testFilter.renderControls(changeSplit.summary)}
-      </div>
-
-      ${changeSplit.visible.map(
-        ({ change }) => html`
-          <div class="improvement-diff">
-            <diff-review .diff=${toUnifiedDiff(change)} .filename=${change.filePath}></diff-review>
+  private _renderActions(d: PendingDecision) {
+    const disabled = !this._canAct || this._resolving.has(d.id);
+    return html`
+      ${gateway.workspaceAccess === 'farm'
+        ? html`
+            <button
+              type="button"
+              class="decision-btn decision-ask-copilot-btn"
+              data-testid="decision-ask-copilot"
+              data-decision-id=${d.id}
+              @click=${() => this._askCopilot(d)}
+            >
+              Ask Co-Pilot
+            </button>
+          `
+        : nothing}
+      ${(isResultDecision(d) ? [] : d.actions).map(
+        (action, index) => html`
+          <div class="decision-action">
+            <button
+              class="decision-btn"
+              data-action-id=${action.id}
+              data-decision-id=${d.id}
+              style=${actionStyle(action.style)}
+              title=${action.description ?? ''}
+              ?disabled=${disabled}
+              @click=${() => this._resolve(d, action.id)}
+            >
+              <span class="decision-shortcut">${index + 1}</span>
+              ${action.label}
+            </button>
+            ${action.description
+              ? html`<div class="decision-action-desc">${action.description}</div>`
+              : nothing}
           </div>
         `,
       )}
-      ${raw.learningContent
-        ? html`
-            <details class="improvement-learning">
-              <summary>Learning content</summary>
-              <div class="improvement-learning-body">${raw.learningContent}</div>
-            </details>
-          `
-        : nothing}
-      ${toast
-        ? html`
-            <div class="apply-toast ${toast.startsWith('ok:') ? 'ok' : 'fail'}">
-              ${toast.slice(3)}
-            </div>
-          `
-        : nothing}
     `;
   }
 
-  private _renderRetrospectiveCard(d: PendingDecision) {
-    const payload = d.payload as RetrospectivePayload | undefined;
-    if (!payload || payload.kind !== 'retrospective') return nothing;
-    const familyHref = d.runMeta?.familyId
-      ? `#family/${d.runMeta.familyId}${d.runMeta.runId ? `?run=${encodeURIComponent(d.runMeta.runId)}` : ''}`
-      : null;
-
-    return html`
-      <div class="retro-card">
-        <div class="retro-what">${payload.whatThisIs}</div>
-        <div class="retro-row">
-          <span class="retro-label">Outcome</span
-          ><span class="retro-value">${payload.outcome}</span>
-        </div>
-        ${payload.ciWatch
-          ? html`
-              <div class="retro-row">
-                <span class="retro-label">CI Watch</span>
-                <span class="retro-value">
-                  ${payload.ciWatch.result ?? 'unknown'}
-                  ${payload.ciWatch.total != null
-                    ? html` · ${payload.ciWatch.passed ?? 0}/${payload.ciWatch.total} passed`
-                    : nothing}
-                  ${(payload.ciWatch.failed ?? 0) > 0
-                    ? html` · ${payload.ciWatch.failed} failed`
-                    : nothing}
-                  ${(payload.ciWatch.pending ?? 0) > 0
-                    ? html` · ${payload.ciWatch.pending} pending`
-                    : nothing}
-                </span>
-              </div>
-            `
-          : nothing}
-        ${payload.reviewVerdict
-          ? html`
-              <div class="retro-row">
-                <span class="retro-label">Review</span
-                ><span class="retro-value">${payload.reviewVerdict}</span>
-              </div>
-            `
-          : nothing}
-        ${payload.reviewSummary
-          ? html`
-              <div class="retro-row">
-                <span class="retro-label">Review Summary</span>
-                <div class="retro-text">${payload.reviewSummary}</div>
-              </div>
-            `
-          : nothing}
-        ${payload.commentsTriageSummary
-          ? html`
-              <div class="retro-row">
-                <span class="retro-label">Reviewer comments</span>
-                <span class="retro-value">
-                  ${payload.commentsTriageSummary.total} total ·
-                  ${payload.commentsTriageSummary.real} REAL ·
-                  ${payload.commentsTriageSummary.fixed} fixed
-                  ${payload.commentsTriageSummary.actionablePaths?.length
-                    ? html` · paths: ${payload.commentsTriageSummary.actionablePaths.join(', ')}`
-                    : nothing}
-                </span>
-              </div>
-            `
-          : nothing}
-        ${payload.feedbackSummary
-          ? html`
-              <div class="retro-row">
-                <span class="retro-label">Feedback</span>
-                <span class="retro-value" data-testid="feedback-summary"
-                  >${feedbackSummaryLabel(payload.feedbackSummary)}</span
-                >
-              </div>
-            `
-          : nothing}
-        ${payload.rootLearnings || payload.deltaLearnings
-          ? html`
-              ${payload.rootLearnings
-                ? html`
-                    <details class="retro-details">
-                      <summary>
-                        Original fix-bug
-                        learnings${payload.rootRunId
-                          ? html` (run ${payload.rootRunId.slice(0, 8)})`
-                          : nothing}
-                      </summary>
-                      <div class="retro-text">${payload.rootLearnings}</div>
-                    </details>
-                  `
-                : nothing}
-              ${payload.deltaLearnings
-                ? html`
-                    <details class="retro-details" open>
-                      <summary>Reviewer-driven delta</summary>
-                      <div class="retro-text">${payload.deltaLearnings}</div>
-                    </details>
-                  `
-                : nothing}
-            `
-          : payload.workerLearnings
-            ? html`
-                <details class="retro-details">
-                  <summary>Worker Learnings</summary>
-                  <div class="retro-text">${payload.workerLearnings}</div>
-                </details>
-              `
-            : nothing}
-        ${payload.reportExcerpt
-          ? html`
-              <details class="retro-details">
-                <summary>Worker Report</summary>
-                <div class="retro-text">${payload.reportExcerpt}</div>
-              </details>
-            `
-          : nothing}
-        ${familyHref
-          ? html`<a class="retro-open" href=${familyHref}>Open retrospective →</a>`
-          : nothing}
-        <div class="retro-effects">
-          ${payload.actionEffects.map(
-            (effect) => html`
-              <div class="retro-effect">
-                <div class="retro-effect-label">
-                  ${d.actions.find((action) => action.id === effect.actionId)?.label ??
-                  effect.actionId}
-                </div>
-                <div class="retro-effect-text">${effect.summary}</div>
-              </div>
-            `,
-          )}
-        </div>
-      </div>
-    `;
-  }
-
-  private _workspaceCta(d: PendingDecision): { href: string; label: string } | null {
-    const kind = (d.payload as { kind?: string } | undefined)?.kind;
-    const context = d.context as { kind?: string; route?: string } | undefined;
-    if (context?.kind === 'roadmap-promotion' && context.route) {
-      return { href: context.route, label: 'Open roadmap item' };
-    }
-    if (isResultDecision(d) && d.runMeta?.runId) {
-      return { href: `#run/${d.runMeta.runId}`, label: 'Open decision' };
-    }
-    if ((kind === 'review' || kind === 'ready') && d.runMeta?.runId) {
-      return {
-        href: `#run/${d.runMeta.runId}`,
-        label: kind === 'review' ? 'Open review screen' : 'Open ready screen',
-      };
-    }
-    if (kind === 'retrospective' && d.runMeta?.familyId && d.runMeta?.runId) {
-      return {
-        href: `#family/${d.runMeta.familyId}?run=${encodeURIComponent(d.runMeta.runId)}`,
-        label: 'Open retrospective',
-      };
-    }
-    return null;
-  }
-
-  private _formatTime(iso: string): string {
-    const d = new Date(iso);
-    const now = Date.now();
-    const diffMs = now - d.getTime();
-    const diffMin = Math.floor(diffMs / 60000);
-    if (diffMin < 1) return 'just now';
-    if (diffMin < 60) return `${diffMin}m ago`;
-    const diffHrs = Math.floor(diffMin / 60);
-    if (diffHrs < 24) return `${diffHrs}h ago`;
-    return d.toLocaleDateString();
-  }
-
-  private _prUrl(meta: RunMeta): string | null {
-    // ticketOrPr like "example-org/example-mobile#28072" or just "#28072"
-    const t = meta.ticketOrPr;
-    if (!t) return null;
-    const full = t.match(/^([^#]+)#(\d+)$/);
-    if (full) return `https://github.com/${full[1]}/pull/${full[2]}`;
-    const short = t.match(/^#(\d+)$/);
-    if (short && meta.prNumber) return null; // no repo info
-    return null;
-  }
-
-  private _renderChecks(d: PendingDecision) {
-    const checks = (d.context as Record<string, unknown>)?.checks as
-      | Array<{ name: string; status: string }>
-      | undefined;
-    if (!checks?.length) return nothing;
-    const failed = checks.filter((c) => c.status === 'fail');
-    const pending = checks.filter((c) => c.status === 'pending');
-    const items = [
-      ...failed.map((c) => ({ name: c.name, color: colors.statusFail })),
-      ...pending.map((c) => ({ name: c.name, color: colors.statusWarn })),
-    ];
-    if (!items.length) return nothing;
-    return html`
-      <div class="check-list">
-        ${items.map(
-          (i) => html`
-            <div class="check-item">
-              <span class="check-dot" style="background:${i.color}"></span>
-              <span class="check-name">${i.name}</span>
-            </div>
-          `,
-        )}
-      </div>
-    `;
-  }
-
-  private _renderMeta(meta: RunMeta) {
-    const fc = flowColor(meta.flowType);
-    const prUrl = this._prUrl(meta);
-    const prLabel = meta.prNumber ? `PR #${meta.prNumber}` : null;
-    const runner = [meta.runner, meta.model].filter(Boolean).join('/');
-
-    return html`
-      <div class="decision-meta">
-        <span class="meta-flow" style="background:${fc}22; color:${fc}"
-          >${flowLabel(meta.flowType)}</span
-        >
-        ${prLabel
-          ? prUrl
-            ? html`<a class="meta-pr" href=${prUrl} target="_blank" rel="noopener">${prLabel}</a>`
-            : html`<span class="meta-pr">${prLabel}</span>`
-          : nothing}
-        ${meta.branch
-          ? html`<span class="meta-sep">·</span><span class="meta-branch">${meta.branch}</span>`
-          : nothing}
-        ${runner
-          ? html`<span class="meta-sep">·</span><span class="meta-runner">${runner}</span>`
-          : nothing}
-        <a class="meta-view-run" href="#run/${meta.runId}">View run →</a>
-      </div>
-    `;
+  /** Tab or a click moves the active row too, so `j` continues from there. */
+  private _onRowFocus(event: FocusEvent): void {
+    const target = event.target instanceof Element ? event.target : null;
+    const key = target?.closest('[data-needs-you-key]')?.getAttribute('data-needs-you-key');
+    if (key) this.activeKey = key;
   }
 
   render() {
-    const waiting = this.selectedDecisionId ? [] : this._waitingSessions.waitingSessions;
+    const queue = this._queue();
+    const items = this._itemsToShow(queue);
+    const keys = items.map((item) => item.key);
+    // The next row is marked but not focused: a second press of `1` must not answer it unseen.
+    this._activeKey = retainNeedsYouKey(this.shownKeys(), keys, this._activeKey);
+    this._shownItems = items;
+    const counts = needsYouFilterCounts(queue);
+    const nowMs = Date.now();
+    const single = Boolean(this.selectedDecisionId);
+    const section = items[0]?.source === 'review_learnings' ? 'review_learnings' : this._filter;
+    const rows = repeat(
+      items,
+      (item) => item.key,
+      (item) =>
+        item.kind === 'decision'
+          ? this._renderDecision(item, nowMs)
+          : renderNeedsYouRow(item, { active: item.key === this._activeKey, nowMs }),
+    );
     return html`
-      <div class="inbox-header">
-        <span class="inbox-title">Decisions</span>
-        <span class="inbox-count"
-          >${waitingSessions.inboxHeaderCount(this._filtered.length, waiting.length)}</span
-        >
-      </div>
-      <div class="inbox-body">
-        ${waitingSessions.renderWaitingNativeSessionsSection(waiting)}
-        ${this._filtered.length === 0
-          ? waitingSessions.renderInboxEmptyState(
-              this._hydrating,
-              this.selectedDecisionId,
-              this._decisions.length,
-            )
-          : this._filtered.map((d) => {
-              const color = typeColor(d.type);
-              const isNew = this._newIds.has(d.id);
-              const isResolving = this._resolving.has(d.id);
-              const workspaceCta = this._workspaceCta(d);
-
-              return html`
-                <div
-                  class="decision ${isNew ? 'new' : ''}"
-                  tabindex="0"
-                  @keydown=${(event: KeyboardEvent) => this._handleDecisionKeydown(event, d)}
-                >
-                  <div class="decision-top">
-                    <div
-                      class="type-icon"
-                      style="background:${color}22; color:${color}"
-                      title=${d.type}
-                      aria-label=${`Decision type: ${typeLabel(d.type)}`}
-                    >
-                      ${typeLabel(d.type)}
-                    </div>
-                    <span class="decision-title">${d.title}</span>
-                    ${d.slotId ? html`<span class="decision-slot">${d.slotId}</span>` : ''}
-                    <span class="decision-time">${this._formatTime(d.createdAt)}</span>
-                  </div>
-                  ${d.runMeta ? this._renderMeta(d.runMeta) : nothing}
-                  ${d.runMeta?.summary
-                    ? html`${renderRunTitle(d.runMeta, 'decision-summary')}`
-                    : nothing}
-                  <div class="decision-desc">${d.description}</div>
-                  ${this._renderChecks(d)}
-                  ${d.type === 'retrospective' ? this._renderRetrospectiveCard(d) : nothing}
-                  ${d.type === 'improvement' ? this._renderImprovementCard(d) : nothing}
-                  ${d.type === 'engine_learnings_draft'
-                    ? this._renderLearningsDraftCard(d)
-                    : nothing}
-                  <div class="decision-actions">
-                    ${workspaceCta
-                      ? html`
-                          <a class="decision-open-link" href=${workspaceCta.href}
-                            >${workspaceCta.label} →</a
-                          >
-                        `
-                      : nothing}
-                    ${gateway.workspaceAccess === 'farm'
-                      ? html`
-                          <button
-                            type="button"
-                            class="decision-btn decision-ask-copilot-btn"
-                            data-testid="decision-ask-copilot"
-                            data-decision-id=${d.id}
-                            @click=${() => this._askCopilot(d)}
-                          >
-                            Ask Co-Pilot
-                          </button>
-                        `
-                      : nothing}
-                    ${(isResultDecision(d) ? [] : d.actions).map(
-                      (action, index) => html`
-                        <div class="decision-action">
-                          <button
-                            class="decision-btn"
-                            data-action-id=${action.id}
-                            data-decision-id=${d.id}
-                            style=${actionStyle(action.style)}
-                            title=${action.description ?? ''}
-                            ?disabled=${!this._canAct || isResolving}
-                            @click=${() => this._resolve(d, action.id)}
-                          >
-                            <span class="decision-shortcut">${index + 1}</span>
-                            ${action.label}
-                          </button>
-                          ${action.description
-                            ? html`<div class="decision-action-desc">${action.description}</div>`
-                            : nothing}
-                        </div>
-                      `,
-                    )}
-                  </div>
-                  ${this._resolveErrors.has(d.id)
-                    ? html`<div class="inbox-error" data-decision-error=${d.id} role="alert">
-                        ${this._resolveErrors.get(d.id)}
-                      </div>`
-                    : nothing}
-                </div>
-              `;
+      ${renderNeedsYouHeader(counts, this._filter, (filter) => this._setFilter(filter), single)}
+      <div class="inbox-body" @focusin=${(event: FocusEvent) => this._onRowFocus(event)}>
+        ${items.length > 0
+          ? renderNeedsYouSection(section, rows)
+          : renderNeedsYouEmpty({
+              hydrating: this._hydrating,
+              missingDecision: single,
+              filtered: this._filterProjects.length > 0 || this._filterMachines.length > 0,
+              filter: this._filter,
             })}
+        ${single || this._filter === 'review_learnings'
+          ? nothing
+          : renderLearningsBucket(counts.review_learnings, () =>
+              this._setFilter('review_learnings'),
+            )}
       </div>
     `;
   }
