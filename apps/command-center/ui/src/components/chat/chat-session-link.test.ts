@@ -21,11 +21,13 @@ const PEEK: ChatOpenSessionDetail = {
 
 function withPage(t: { after(fn: () => void): void }) {
   const saved = Object.getOwnPropertyDescriptor(globalThis, 'location');
-  Object.defineProperty(globalThis, 'location', { configurable: true, value: { href: PAGE } });
+  const page = { href: PAGE, hash: '#native?sessionId=s1' };
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: page });
   t.after(() => {
     if (saved) Object.defineProperty(globalThis, 'location', saved);
     else Reflect.deleteProperty(globalThis, 'location');
   });
+  return page;
 }
 
 function click(overrides: { button?: number; metaKey?: boolean; shiftKey?: boolean } = {}) {
@@ -82,7 +84,7 @@ test('parseChatSessionLink reads deep, in-page, alias and absolute session links
 });
 
 test('a session link asks an ancestor to show it and navigates when none does', (t) => {
-  withPage(t);
+  const page = withPage(t);
   const source = new EventTarget();
   const shown: ChatOpenSessionDetail[] = [];
   const take = (event: CustomEvent<ChatOpenSessionDetail>) => {
@@ -96,9 +98,16 @@ test('a session link asks an ancestor to show it and navigates when none does', 
   assert.deepEqual(shown, [PEEK]);
   source.removeEventListener('chat-open-session', take as EventListener);
 
+  assert.equal(page.hash, '#native?sessionId=s1', 'a shown session leaves the page where it is');
+
   const untaken = click();
-  assert.equal(openChatSessionLink(untaken, source, PEEK.hash), false);
-  assert.equal(untaken.defaultPrevented, false, 'the browser follows the hash link');
+  assert.equal(openChatSessionLink(untaken, source, '#native?sessionId=s2&sidebarWidth=320'), true);
+  assert.equal(untaken.defaultPrevented, true);
+  assert.equal(
+    page.hash,
+    '#native?sessionId=s2&sidebarWidth=320&executionNodeId=local',
+    'the full screen gets the session with its node named',
+  );
   assert.equal(openChatSessionLink(click(), source, '#runs?runId=r1'), false);
 });
 

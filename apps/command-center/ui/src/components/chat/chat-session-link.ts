@@ -4,6 +4,7 @@ import {
   viewRouteFromLink,
 } from '@farmslot/protocol/surfaces/view-links';
 
+import { navigateHash } from '../../utils/url-state.js';
 import {
   isPrimaryUnmodifiedClick,
   type WorkspaceNavigationEventLike,
@@ -47,8 +48,8 @@ export function parseChatSessionLink(
 }
 
 /**
- * Opens a clicked session link beside the chat and reports whether it did. Modified clicks keep
- * the browser's own new-tab behavior; a link no view takes navigates as written.
+ * Opens a clicked session link beside the chat, or on its own screen when no view takes it, and
+ * reports whether it handled the click. Modified clicks keep the browser's own new-tab behavior.
  */
 export function openChatSessionLink(
   event: WorkspaceNavigationEventLike & Pick<Event, 'preventDefault'>,
@@ -66,8 +67,10 @@ export function openChatSessionLink(
       cancelable: true,
     }),
   );
-  if (taken) event.preventDefault();
-  return taken;
+  event.preventDefault();
+  // The full screen selects a session only with its node named, which the link may leave out.
+  if (!taken) navigateHash(detail.hash);
+  return true;
 }
 
 /** Opens a clicked drop or session link beside the chat; false leaves the click alone. */

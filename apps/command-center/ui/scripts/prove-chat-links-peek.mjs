@@ -33,7 +33,7 @@ const STATE = `const main=all.find(e=>e.tagName==='NATIVE-SESSION-VIEW'&&!e.hasA
     title:text(id('session-peek')?.querySelector('.session-peek-title')),
     peekText:text(peek?.shadowRoot?.querySelector('.timeline')).slice(0,300),
     workspace:!ws?'none':ws.hidden?'hidden':shown(ws)?'shown':'mounted',
-    hrefs:Object.fromEntries(['g3-loop','other','runs-link','me'].map(t=>[t,link(t)?.getAttribute('href')??'']))};`;
+    hrefs:Object.fromEntries(['g3-loop','g3-bare','other','runs-link','me'].map(t=>[t,link(t)?.getAttribute('href')??'']))};`;
 
 const anchor = (label, where = "e.closest('chat-message')") =>
   `all.find(e=>e.tagName==='A'&&text(e)===${JSON.stringify(label)}&&${where}&&shown(e))`;
@@ -64,6 +64,7 @@ async function desktop({ page, drive }, chats, runId) {
   const ready = await reach((s) => s.hrefs['g3-loop'] && s.hrefs['runs-link'], 'desktop chat');
   assert.deepEqual(ready.hrefs, {
     'g3-loop': route(b),
+    'g3-bare': `#native?sessionId=${b.id}`,
     other: route(c),
     'runs-link': `#runs?runId=${runId}`,
     me: route(main),
@@ -131,7 +132,8 @@ async function phone({ page, drive }, chats) {
   await open({ page }, route(main));
   await reach((s) => s.hrefs['g3-loop'], 'phone chat');
   await shot('phone-1-chat');
-  await click(anchor('g3-loop'));
+  // A link without its node still selects the session: the screen gets it with the node named.
+  await click(anchor('g3-bare'));
   const moved = await reach((s) => s.main === b.id && !s.peek, 'narrow view navigates');
   assert.equal(moved.hash, route(b));
   await shot('phone-2-navigated');
@@ -143,7 +145,7 @@ async function prove(ctx) {
   const c = await chat(ctx, 'peek-c', () => `peek target c. Back to [b-from-c](${deep(b)})`);
   const main = await chat(ctx, 'peek-main', (self) =>
     [
-      `Loop: [g3-loop](${deep(b)}) and [other](${deep(c)}).`,
+      `Loop: [g3-loop](${deep(b)}) and [other](${deep(c)}), no node [g3-bare](farmslot://view/#native?sessionId=${b.id}).`,
       `Run: [runs-link](farmslot://view/#runs?runId=${runs.decision}), self [me](${deep(self)}).`,
       `Code: \`${deep(c)}\``,
     ].join('\n'),
