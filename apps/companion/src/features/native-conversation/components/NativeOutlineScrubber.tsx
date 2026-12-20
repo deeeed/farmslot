@@ -20,6 +20,7 @@ import {
   createLanding,
   eventPosition,
   eventTime,
+  type Landing,
   matchOffsets,
   neighbourBookmark,
   previewCardTop,
@@ -84,6 +85,7 @@ function PreviewCard({
   markTop,
   props,
   bookmarks,
+  landing,
   onDismiss,
 }: {
   sequence: number;
@@ -92,12 +94,11 @@ function PreviewCard({
   markTop: number;
   props: NativeOutlineScrubberProps;
   bookmarks: readonly NativeBookmark[];
+  landing: Landing;
   onDismiss: () => void;
 }) {
-  const { outline, window, onJump } = props;
+  const { window, onJump } = props;
   const [height, setHeight] = useState(0);
-  const { entries } = outline;
-  const landing = useMemo(() => createLanding(entries), [entries]);
   const { position, kind, label, at } = scrubPreview(sequence, window, bookmarks, landing);
   const time = eventTime(at);
   return (
@@ -146,7 +147,8 @@ function PreviewCard({
  */
 export function NativeOutlineScrubber(props: NativeOutlineScrubberProps) {
   const { outline, window, position, onJump } = props;
-  const { model, hiddenKinds, termKey } = outline;
+  const { model, hiddenKinds, termKey, entries } = outline;
+  const landing = useMemo(() => createLanding(entries), [entries]);
   const [trackHeight, setTrackHeight] = useState(0);
   const [target, setTarget] = useState<{ sequence: number; pinned: boolean }>();
   const scrub = useRef<Scrub>(undefined);
@@ -171,10 +173,12 @@ export function NativeOutlineScrubber(props: NativeOutlineScrubberProps) {
     scrub.current = next;
     if (before?.sequence !== next.sequence) setTarget({ sequence: next.sequence, pinned: false });
   };
-  const release = () => {
+  // The lift of the finger that started it, not the responder's release: that one waits for every
+  // finger, and its end also comes for a cancelled touch.
+  const lift = ({ nativeEvent }: GestureResponderEvent) => {
     const last = scrub.current;
+    if (!last || !scrubTouch(last, nativeEvent.changedTouches)) return;
     scrub.current = undefined;
-    if (!last) return;
     // The event the card showed, not a new reading: the session may have grown under the finger.
     if (scrubReleased(last) === 'jump') {
       triggerSelectionHaptic();
@@ -185,13 +189,6 @@ export function NativeOutlineScrubber(props: NativeOutlineScrubberProps) {
     const held = scrub.current;
     const touch = held && scrubTouch(held, nativeEvent.changedTouches);
     if (touch) follow(touch, held);
-  };
-  // The release waits for every finger; the one that started the scrub decides. A cancelled touch
-  // also ends here, with no finger left, and is for `cancel`.
-  const end = ({ nativeEvent }: GestureResponderEvent) => {
-    const held = scrub.current;
-    if (held && nativeEvent.touches.length && scrubTouch(held, nativeEvent.changedTouches))
-      release();
   };
   const cancel = () => {
     scrub.current = undefined;
@@ -222,8 +219,7 @@ export function NativeOutlineScrubber(props: NativeOutlineScrubberProps) {
         onResponderTerminationRequest={() => false}
         onResponderGrant={(event) => follow(event.nativeEvent)}
         onResponderMove={move}
-        onResponderEnd={end}
-        onResponderRelease={release}
+        onTouchEnd={lift}
         onResponderTerminate={cancel}
       >
         <View pointerEvents="none" style={styles.track}>
@@ -249,6 +245,7 @@ export function NativeOutlineScrubber(props: NativeOutlineScrubberProps) {
           markTop={SCRUB_INSET + nativeRailOffset(target.sequence, rail)}
           props={props}
           bookmarks={bookmarks}
+          landing={landing}
           onDismiss={cancel}
         />
       ) : null}
