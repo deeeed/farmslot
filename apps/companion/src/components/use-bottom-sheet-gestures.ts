@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { LayoutChangeEvent } from 'react-native';
 import { Gesture } from 'react-native-gesture-handler';
 import {
@@ -34,6 +34,8 @@ export interface BottomSheetGestureParams {
   dismissible: boolean;
   bodyDragEnabled: boolean;
   onClose: () => void;
+  /** The user started a close; `onClose` follows once the sheet has slid out. */
+  onCloseStart?: () => void;
   /** The close of `cycle` reached its last frame. */
   onCloseFinished: (cycle: number) => void;
   viewportHeight: number;
@@ -48,10 +50,11 @@ function useSheetSettleWorklet(
     hasDetents: boolean;
     detentHeights: readonly number[];
     viewportHeight: number;
+    beginDismissOnJS: () => void;
     finishDismissOnJS: () => void;
   },
 ) {
-  const { hasDetents, detentHeights, viewportHeight, finishDismissOnJS } = params;
+  const { hasDetents, detentHeights, viewportHeight, beginDismissOnJS, finishDismissOnJS } = params;
   return useCallback(
     (translationY: number, velocityY: number) => {
       'worklet';
@@ -68,6 +71,7 @@ function useSheetSettleWorklet(
 
       if (decision.action === 'dismiss') {
         runOnJS(triggerImpactLight)();
+        runOnJS(beginDismissOnJS)();
         animateSheetExit(
           sv,
           computeSheetExitDistance(activeSheetHeight, viewportHeight),
@@ -95,7 +99,7 @@ function useSheetSettleWorklet(
         sv.sheetHeightSV.value = withSpring(decision.targetHeight, BOTTOM_SHEET_SPRING_CONFIG);
       }
     },
-    [detentHeights, finishDismissOnJS, hasDetents, sv, viewportHeight],
+    [beginDismissOnJS, detentHeights, finishDismissOnJS, hasDetents, sv, viewportHeight],
   );
 }
 
@@ -278,14 +282,19 @@ function useSheetDismissal(
     visible: boolean;
     dismissible: boolean;
     onClose: () => void;
+    onCloseStart?: () => void;
     hasDetents: boolean;
     viewportHeight: number;
     reducedMotion: boolean;
   },
 ) {
-  const { visible, dismissible, onClose, hasDetents, viewportHeight, reducedMotion } = params;
+  const { visible, dismissible, onClose, onCloseStart, hasDetents, viewportHeight, reducedMotion } =
+    params;
+  const [dismissing, setDismissing] = useState(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const onCloseStartRef = useRef(onCloseStart);
+  onCloseStartRef.current = onCloseStart;
   const dismissibleRef = useRef(dismissible);
   dismissibleRef.current = dismissible;
   const visibleRef = useRef(visible);
@@ -294,6 +303,12 @@ function useSheetDismissal(
 
   // The header close that started the exit may carry its own handler; a drag falls back to `onClose`.
   const afterExitRef = useRef<(() => void) | null>(null);
+
+  const beginDismissOnJS = useCallback(() => {
+    if (!visibleRef.current || !dismissibleRef.current) return;
+    setDismissing(true);
+    onCloseStartRef.current?.();
+  }, []);
 
   const finishDismissOnJS = useCallback(() => {
     if (dismissCalledRef.current || !visibleRef.current || !dismissibleRef.current) return;
@@ -312,6 +327,7 @@ function useSheetDismissal(
       }
       if (dismissCalledRef.current || afterExitRef.current) return;
       afterExitRef.current = afterExit ?? onCloseRef.current;
+      beginDismissOnJS();
       const sheetHeight = hasDetents ? sv.sheetHeightSV.value : sv.measuredHeightSV.value;
       animateSheetExit(
         sv,
@@ -320,15 +336,16 @@ function useSheetDismissal(
         finishDismissOnJS,
       );
     },
-    [finishDismissOnJS, hasDetents, reducedMotion, sv, viewportHeight],
+    [beginDismissOnJS, finishDismissOnJS, hasDetents, reducedMotion, sv, viewportHeight],
   );
 
   // Closed, reopened or locked: whatever exit was under way no longer counts.
   useEffect(() => {
     afterExitRef.current = null;
+    setDismissing(false);
   }, [visible, dismissible]);
 
-  return { dismissCalledRef, finishDismissOnJS, requestDismiss };
+  return { dismissing, dismissCalledRef, beginDismissOnJS, finishDismissOnJS, requestDismiss };
 }
 
 /** A sheet that becomes locked mid-drag or mid-exit returns to its place. */
@@ -368,6 +385,7 @@ export function useBottomSheetGestures({
   dismissible,
   bodyDragEnabled,
   onClose,
+  onCloseStart,
   onCloseFinished,
   viewportHeight,
   detentHeights,
@@ -381,14 +399,16 @@ export function useBottomSheetGestures({
     : fallbackSheetHeight;
 
   const sv = useSheetSharedValues(initialHeight, initialDetentIndex, reducedMotion);
-  const { dismissCalledRef, finishDismissOnJS, requestDismiss } = useSheetDismissal(sv, {
-    visible,
-    dismissible,
-    onClose,
-    hasDetents,
-    viewportHeight,
-    reducedMotion,
-  });
+  const { dismissing, dismissCalledRef, beginDismissOnJS, finishDismissOnJS, requestDismiss } =
+    useSheetDismissal(sv, {
+      visible,
+      dismissible,
+      onClose,
+      onCloseStart,
+      hasDetents,
+      viewportHeight,
+      reducedMotion,
+    });
   useRestoreWhenLocked(sv, {
     visible,
     dismissible,
@@ -424,6 +444,7 @@ export function useBottomSheetGestures({
     hasDetents,
     detentHeights,
     viewportHeight,
+    beginDismissOnJS,
     finishDismissOnJS,
   });
   const restoreAfterCancel = useSheetRestoreWorklet(sv, { hasDetents, detentHeights });
@@ -460,6 +481,7 @@ export function useBottomSheetGestures({
   );
 
   return {
+    dismissing,
     requestDismiss,
     scrollOffsetY: sv.scrollOffsetY,
     headerPanGesture,

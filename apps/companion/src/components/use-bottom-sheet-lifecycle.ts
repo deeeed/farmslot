@@ -18,10 +18,15 @@ import {
 import {
   computeSheetExitDistance,
   initialSheetPresence,
+  isAwaitingNativeDismiss,
   reduceSheetPresence,
   resolveSheetEntryFrame,
   shouldAnimateSheetClose,
+  wantsSheetOpen,
 } from './bottom-sheet-presence';
+
+/** Longest wait for UIKit's dismissal report, which normally follows within a frame or two. */
+const NATIVE_DISMISS_TIMEOUT_MS = 1000;
 
 export interface SheetSharedValues {
   translateY: SharedValue<number>;
@@ -69,10 +74,7 @@ export function useSheetPresence(
 ) {
   const [presence, dispatch] = useReducer(reduceSheetPresence, visible, initialSheetPresence);
   // Follow the owner during render, so a reopened sheet never paints one closed frame.
-  if (visible !== (presence.phase === 'open')) {
-    if (visible) dispatch({ type: 'open' });
-    else if (presence.phase === 'open') dispatch({ type: 'close' });
-  }
+  if (visible !== wantsSheetOpen(presence.phase)) dispatch({ type: visible ? 'open' : 'close' });
 
   const onDismissRef = useRef(onDismiss);
   onDismissRef.current = onDismiss;
@@ -89,6 +91,12 @@ export function useSheetPresence(
     [nativeDismiss],
   );
   const handleNativeDismiss = useCallback(() => dispatch({ type: 'native-dismissed' }), []);
+  const awaitingNative = isAwaitingNativeDismiss(presence.phase);
+  useEffect(() => {
+    if (!awaitingNative) return;
+    const timer = setTimeout(handleNativeDismiss, NATIVE_DISMISS_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [awaitingNative, handleNativeDismiss]);
   return { phase: presence.phase, cycle: presence.cycle, finishClose, handleNativeDismiss };
 }
 
@@ -119,16 +127,18 @@ export function animateSheetExit(
 
 export function useBottomSheetLifecycle(
   visible: boolean,
+  present: boolean,
   dismissible: boolean,
   onClose: () => void,
 ) {
   const sheetIdRef = useRef<symbol | null>(null);
   if (!sheetIdRef.current) sheetIdRef.current = Symbol('bottom-sheet');
 
+  // Registered until the sheet is gone, so nothing can present over one that is still leaving.
   useEffect(() => {
-    if (!visible || !sheetIdRef.current) return;
+    if (!present || !sheetIdRef.current) return;
     return activeSheetRegistry.open(sheetIdRef.current);
-  }, [visible]);
+  }, [present]);
 
   useEffect(() => {
     if (!visible || typeof BackHandler?.addEventListener !== 'function') return;

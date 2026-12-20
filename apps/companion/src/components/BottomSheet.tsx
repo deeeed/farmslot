@@ -52,6 +52,11 @@ export interface BottomSheetProps {
    */
   onClose: () => void;
   /**
+   * Runs the moment a drag, backdrop, Back or header close begins, before the sheet slides out.
+   * Cancel work here that must not complete once the user has closed the sheet.
+   */
+  onCloseStart?: () => void;
+  /**
    * Runs once the sheet is fully gone, on every platform. Present a follow-up modal from here:
    * iOS refuses a second modal while the first is still up. Needs the sheet to stay mounted.
    */
@@ -308,6 +313,7 @@ export function BottomSheet(liveProps: BottomSheetProps) {
   });
   const presence = useSheetPresence(visible, onDismiss, nativeDismiss);
   const onScreen = isSheetOnScreen(presence.phase);
+  const open = presence.phase === 'open';
 
   const effectiveHeight =
     availableHeight > 0 ? Math.min(viewportHeight, availableHeight) : viewportHeight;
@@ -321,11 +327,12 @@ export function BottomSheet(liveProps: BottomSheetProps) {
       : 0;
   const mountBodyGesture = Boolean(props.enableBodyDrag) || registeredScrollables > 0;
   const gestures = useBottomSheetGestures({
-    visible,
+    visible: open,
     cycle: presence.cycle,
     dismissible,
     bodyDragEnabled: dismissible && mountBodyGesture,
     onClose,
+    onCloseStart: liveProps.onCloseStart,
     onCloseFinished: presence.finishClose,
     viewportHeight: effectiveHeight,
     detentHeights,
@@ -333,9 +340,9 @@ export function BottomSheet(liveProps: BottomSheetProps) {
     reducedMotion,
   });
   const scrollContextValue = useScrollContextValue(gestures, setRegisteredScrollables);
-  const { requestDismiss } = gestures;
+  const { requestDismiss, dismissing } = gestures;
   const requestClose = useCallback(() => requestDismiss(), [requestDismiss]);
-  useBottomSheetLifecycle(visible, dismissible, requestClose);
+  useBottomSheetLifecycle(open, presence.phase !== 'closed', dismissible, requestClose);
 
   const handleBoundsLayout = useCallback((event: LayoutChangeEvent) => {
     const nextHeight = Math.round(event.nativeEvent.layout.height);
@@ -364,7 +371,10 @@ export function BottomSheet(liveProps: BottomSheetProps) {
     >
       {onScreen ? (
         // A sheet on its way out takes no more taps, so a double tap cannot run an action twice.
-        <View style={StyleSheet.absoluteFill} pointerEvents={visible ? 'box-none' : 'none'}>
+        <View
+          style={StyleSheet.absoluteFill}
+          pointerEvents={open && !dismissing ? 'box-none' : 'none'}
+        >
           <SheetBackdrop
             sheet={props}
             dismissible={dismissible}

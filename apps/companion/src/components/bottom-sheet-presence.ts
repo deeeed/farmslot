@@ -3,8 +3,10 @@
  *
  * `closing` keeps the sheet on screen while it slides out. `awaiting-dismiss` covers the gap between
  * hiding an iOS `<Modal>` and UIKit reporting it gone: presenting another modal earlier is refused.
+ * `reopening` is a sheet opened again inside that gap. It waits for the report too, because React
+ * Native applies a late one to the new presentation and then never reports the next close.
  */
-export type SheetPhase = 'closed' | 'open' | 'closing' | 'awaiting-dismiss';
+export type SheetPhase = 'closed' | 'open' | 'closing' | 'awaiting-dismiss' | 'reopening';
 
 export interface SheetPresence {
   phase: SheetPhase;
@@ -30,8 +32,12 @@ export function reduceSheetPresence(
 ): SheetPresence {
   switch (event.type) {
     case 'open':
-      return state.phase === 'open' ? state : { ...state, phase: 'open', cycle: state.cycle + 1 };
+      if (wantsSheetOpen(state.phase)) return state;
+      return state.phase === 'awaiting-dismiss'
+        ? { ...state, phase: 'reopening' }
+        : { ...state, phase: 'open', cycle: state.cycle + 1 };
     case 'close':
+      if (state.phase === 'reopening') return { ...state, phase: 'awaiting-dismiss' };
       return state.phase === 'open' ? { ...state, phase: 'closing' } : state;
     case 'close-finished':
       if (state.phase !== 'closing' || event.cycle !== state.cycle) return state;
@@ -39,10 +45,23 @@ export function reduceSheetPresence(
         ? { ...state, phase: 'awaiting-dismiss' }
         : { ...state, phase: 'closed', dismissals: state.dismissals + 1 };
     case 'native-dismissed':
+      // The reopened sheet keeps its owed `onDismiss` for the next close: a follow-up modal presented
+      // now would collide with it.
+      if (state.phase === 'reopening') return { ...state, phase: 'open', cycle: state.cycle + 1 };
       return state.phase === 'awaiting-dismiss'
         ? { ...state, phase: 'closed', dismissals: state.dismissals + 1 }
         : state;
   }
+}
+
+/** The owner asked for an open sheet, shown already or not. */
+export function wantsSheetOpen(phase: SheetPhase): boolean {
+  return phase === 'open' || phase === 'reopening';
+}
+
+/** Waits on UIKit, which reports nothing for a modal it never got to present. */
+export function isAwaitingNativeDismiss(phase: SheetPhase): boolean {
+  return phase === 'awaiting-dismiss' || phase === 'reopening';
 }
 
 /** The sheet subtree renders only while it can be seen. */

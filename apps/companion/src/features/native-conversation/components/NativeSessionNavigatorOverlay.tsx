@@ -100,8 +100,9 @@ export function NativeSessionNavigatorOverlay(props: NativeSessionNavigatorOverl
   const insets = useSafeAreaInsets();
   const close = useCallback(() => setTab('closed'), [setTab]);
   // Counts as an open sheet, so the floating Co-Pilot button does not cover the track.
-  useBottomSheetLifecycle(tab !== 'closed', true, close);
-  if (tab === 'closed') return null;
+  const open = tab !== 'closed';
+  useBottomSheetLifecycle(open, open, true, close);
+  if (!open) return null;
   return (
     <Modal
       visible

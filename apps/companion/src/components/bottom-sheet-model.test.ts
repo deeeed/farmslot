@@ -22,12 +22,14 @@ import {
   awaitsNativeDismiss,
   computeSheetExitDistance,
   initialSheetPresence,
+  isAwaitingNativeDismiss,
   isSheetOnScreen,
   reduceSheetPresence,
   resolveSheetEntryFrame,
   type SheetPresence,
   type SheetPresenceEvent,
   shouldAnimateSheetClose,
+  wantsSheetOpen,
 } from './bottom-sheet-presence';
 
 test('computeDismissThreshold uses min(25% sheet height, 140px)', () => {
@@ -380,15 +382,27 @@ test('a rapid reopen ignores the late end of the earlier close', () => {
   assert.equal(play(closingAgain, finish(0)), closingAgain, 'nor end the second close early');
   assert.equal(play(closingAgain, finish(1)).dismissals, 1);
 
-  // Reopened between hiding and UIKit's report: the report belongs to the old presentation.
-  const reopenedLate = play(
-    initialSheetPresence(true),
+  // Reopened between hiding and UIKit's report: nothing is presented until the old modal is gone.
+  const hidden = play(initialSheetPresence(true), { type: 'close' }, finish(0, true));
+  const queued = play(hidden, { type: 'open' });
+  assert.deepEqual(queued, { phase: 'reopening', cycle: 0, dismissals: 0 });
+  assert.equal(isSheetOnScreen(queued.phase), false);
+  assert.equal(wantsSheetOpen(queued.phase), true);
+  assert.equal(isAwaitingNativeDismiss(queued.phase), true);
+  assert.equal(play(queued, { type: 'open' }), queued);
+  const reopenedLate = play(queued, { type: 'native-dismissed' });
+  assert.deepEqual(reopenedLate, { phase: 'open', cycle: 1, dismissals: 0 });
+  // The owed onDismiss follows the next close, exactly once.
+  const dismissed = play(
+    reopenedLate,
     { type: 'close' },
-    finish(0, true),
-    { type: 'open' },
+    finish(1, true),
+    { type: 'native-dismissed' },
     { type: 'native-dismissed' },
   );
-  assert.deepEqual(reopenedLate, { phase: 'open', cycle: 1, dismissals: 0 });
+  assert.deepEqual(dismissed, { phase: 'closed', cycle: 1, dismissals: 1 });
+  // Closed again while still queued: back to waiting, then one dismissal.
+  assert.deepEqual(play(queued, { type: 'close' }), hidden);
 
   assert.equal(resolveSheetEntryFrame({ midClose: true, sheetHeight: 600 }), null, 'no jump');
   assert.deepEqual(resolveSheetEntryFrame({ midClose: false, sheetHeight: 600 }), {

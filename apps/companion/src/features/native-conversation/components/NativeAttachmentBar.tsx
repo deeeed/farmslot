@@ -235,9 +235,14 @@ export function NativeAttachmentPickerModal({
     [discardActiveRecording],
   );
 
-  const closeAll = () => {
+  /** Files still being read and a running recording are dropped, not attached. */
+  const cancelPendingPick = () => {
     pickerSessionRef.current += 1;
     void discardActiveRecording();
+  };
+
+  const closeAll = () => {
+    cancelPendingPick();
     setCameraOpen(false);
     setNoteOpen(false);
     setStatusError('');
@@ -583,6 +588,7 @@ export function NativeAttachmentPickerModal({
     <BottomSheet
       visible={visible}
       onClose={closeAll}
+      onCloseStart={cancelPendingPick}
       onDismiss={handleSheetDismiss}
       keyboardAvoiding
       testID="companion-native-attach-modal"
