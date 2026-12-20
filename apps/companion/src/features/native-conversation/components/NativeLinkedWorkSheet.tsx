@@ -137,6 +137,8 @@ function LinkedWorkList({ links, editing, busy, onOpen, onRemove }: LinkedWorkLi
   const [chosen, setChosen] = useState<SessionWorkLinkFilter>('all');
   const [query, setQuery] = useState('');
   const items = sessionWorkLinkItems(links);
+  // Removing the last link of a kind drops its filter for good.
+  if (chosen !== 'all' && !items.some((item) => item.kind === chosen)) setChosen('all');
   const render = (drops?: readonly DropItem[]) => {
     const { filters, filter, rows } = sessionWorkLinkList(
       resolveSessionWorkLinkDrops(items, drops),
@@ -284,6 +286,8 @@ function LinkedWorkSheet({
       visible
       onClose={onClose}
       keyboardAvoiding
+      // Always on: toggling it with the list would remount the form and lose its draft.
+      enableBodyDrag
       testID="companion-native-links-sheet"
       backdropTestID="companion-native-links-backdrop"
       backdropAccessibilityLabel="Close linked work sheet"

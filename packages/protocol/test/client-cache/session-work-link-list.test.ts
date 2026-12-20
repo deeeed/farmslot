@@ -31,7 +31,8 @@ const items = sessionWorkLinkItems({
   prs: [pr(1), pr(2)],
   tickets: [{ tracker: 'jira', key: 'ABC-1', source: 'auto', attachedAt: AT }],
   runIds: ['run-old', 'run-new'],
-  dropIds: ['d-early', 'd-gone', 'd-late', 'live-board'],
+  // Attached out of order: neither attach order nor its reverse is newest first.
+  dropIds: ['d-late', 'live-board', 'd-gone', 'd-early'],
 });
 const drops = [
   drop('d-early', 1),
@@ -46,9 +47,9 @@ const ids = (rows: readonly { id: string }[]) => rows.map((row) => row.id);
 test('each kind lists newest first, drops by the revision their age shows', () => {
   assert.deepEqual(ids(list().rows), [
     'live-board',
-    'd-late',
-    // Not in the drop list: stays third, its place in reverse attach order.
+    // Not in the drop list: stays second, its place in reverse attach order.
     'd-gone',
+    'd-late',
     'd-early',
     'github.com/acme/app#2',
     'github.com/acme/app#1',
@@ -58,10 +59,10 @@ test('each kind lists newest first, drops by the revision their age shows', () =
   ]);
   // Before the drop list loads, reverse attach order stands in.
   assert.deepEqual(ids(sessionWorkLinkList(items).rows).slice(0, 4), [
+    'd-early',
+    'd-gone',
     'live-board',
     'd-late',
-    'd-gone',
-    'd-early',
   ]);
 });
 
@@ -89,13 +90,14 @@ test('search matches every word in label, id or badge, and updates the counts', 
   assert.deepEqual(ids(list('all', 'text').rows), ['live-board', 'd-late', 'd-early']);
   // A resolved drop is still found by its id, but a short word never matches inside one.
   const uuid = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
-  const search = (query: string) =>
-    ids(
-      sessionWorkLinkList([{ ...items[0]!, kind: 'drop', id: uuid, label: 'Report 1' }], { query })
-        .rows,
-    );
+  const named = [
+    { ...items[0]!, kind: 'drop' as const, id: uuid, label: 'Report 1' },
+    { ...items[0]!, kind: 'drop' as const, id: 'daily', label: 'Morning snapshot' },
+  ];
+  const search = (query: string) => ids(sessionWorkLinkList(named, { query }).rows);
   assert.deepEqual(search('7c9e6679'), [uuid]);
   assert.deepEqual(search('report 7'), []);
+  assert.deepEqual(search('daily'), ['daily']);
   const searched = list('drop', 'acme');
   assert.equal(searched.filter, 'drop');
   assert.deepEqual(searched.rows, []);

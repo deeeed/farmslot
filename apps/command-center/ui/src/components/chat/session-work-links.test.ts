@@ -49,8 +49,17 @@ const NEW_VIEW: LinkPopoverView = {
   query: '',
   draft: '',
 };
-const popover = (context: Partial<LinkPopoverContext>) =>
-  renderLinkPopover({
+/** Renders the rows of the keyed `repeat` list, which lit only does in a DOM. */
+const expandRepeat = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(expandRepeat);
+  if (typeof value !== 'object' || value === null) return value;
+  if (!('values' in value) || !Array.isArray(value.values)) return value;
+  const { values } = value;
+  if ('_$litDirective$' in value) return values[0].map(values[2]);
+  return { ...value, values: values.map(expandRepeat) };
+};
+const popover = (context: Partial<LinkPopoverContext>) => {
+  const template = renderLinkPopover({
     links,
     view: NEW_VIEW,
     busy: false,
@@ -61,6 +70,8 @@ const popover = (context: Partial<LinkPopoverContext>) =>
     onClose() {},
     ...context,
   });
+  return expandRepeat(template);
+};
 const testIds = (template: unknown) =>
   [...litText(template).matchAll(/data-testid="([^"]+)"/g)].map((match) => match[1]);
 

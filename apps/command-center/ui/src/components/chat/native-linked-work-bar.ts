@@ -62,6 +62,8 @@ export class NativeLinkedWorkBar extends LitElement {
   @state() private popoverMod?: PopoverModule;
   @state() private open = false;
   @state() private view = NEW_VIEW;
+  /** The button that opened the popover, focused again when it closes. */
+  private opener = 'native-link-toggle';
   @state() private busy = false;
   @state() private error = '';
 
@@ -237,6 +239,9 @@ export class NativeLinkedWorkBar extends LitElement {
       this.syncListed();
     }
     if (this.open && this.links?.dropIds.length) this.observeDrops();
+    const { filter } = this.view;
+    if (filter !== 'all' && !linkedWorkItems(this.links).some((item) => item.kind === filter))
+      this.view = { ...this.view, filter: 'all' };
   }
 
   /** Starts on the first open with linked drops; the cache shares the read with the Drops view. */
@@ -266,20 +271,29 @@ export class NativeLinkedWorkBar extends LitElement {
       this.open = false;
       return;
     }
-    if (!this.open) this.view = NEW_VIEW;
+    this.view = { ...(this.open ? this.view : NEW_VIEW), adding };
     this.open = true;
     this.error = '';
+    this.opener = adding ? 'native-link-toggle' : 'native-link-drops';
     this.popoverMod ??= await loadLinkPopover();
-    if (adding) await this.setView({ adding });
+    if (this.view.adding) await this.focusOn('native-link-input');
+  }
+
+  private async close(): Promise<void> {
+    this.open = false;
+    await this.focusOn(this.opener);
+  }
+
+  private async focusOn(testId: string): Promise<void> {
+    await this.updateComplete;
+    this.renderRoot.querySelector<HTMLElement>(`[data-testid="${testId}"]`)?.focus();
   }
 
   private async setView(change: Partial<LinkPopoverView>): Promise<void> {
     this.view = { ...this.view, ...change };
     if (change.adding === undefined) return;
     this.error = '';
-    if (!change.adding) return;
-    await this.updateComplete;
-    this.renderRoot.querySelector<HTMLInputElement>('#native-link-input')?.focus();
+    await this.focusOn(change.adding ? 'native-link-input' : 'native-link-add-toggle');
   }
 
   private async update_(change: {
@@ -289,6 +303,7 @@ export class NativeLinkedWorkBar extends LitElement {
     const session = this.session;
     if (!session || !this.popoverMod || this.busy) return;
     const key = this.key;
+    const { draft } = this.view;
     this.busy = true;
     this.error = '';
     try {
@@ -299,10 +314,11 @@ export class NativeLinkedWorkBar extends LitElement {
         ...change,
       });
       this.savedLinks = { key, links: result.workLinks };
-      if (change.add) this.view = { ...this.view, adding: false, draft: '' };
+      // A form reopened meanwhile starts empty and stays open.
+      if (change.add && this.view.draft === draft) void this.setView({ adding: false, draft: '' });
     } catch (error) {
       // The gateway rejects bad or over-cap links with a message the operator can act on.
-      this.error = error instanceof Error ? error.message : String(error);
+      if (key === this.key) this.error = error instanceof Error ? error.message : String(error);
     } finally {
       this.busy = false;
     }
@@ -371,9 +387,7 @@ export class NativeLinkedWorkBar extends LitElement {
             onView: (change) => void this.setView(change),
             onAdd: () => this.add(),
             onRemove: (remove) => void this.update_({ remove }),
-            onClose: () => {
-              this.open = false;
-            },
+            onClose: () => void this.close(),
           })
         : nothing}
     `;

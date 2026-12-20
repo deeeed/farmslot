@@ -13,7 +13,7 @@ const KIND_LABELS = [
   ['run', 'Runs'],
 ] as const satisfies readonly (readonly [SessionWorkLinkKind, string])[];
 
-/** Length of the short id a row shows. Shorter words skip the id: `7` is in most random ids. */
+/** Length of the short id a row shows. A shorter word must be the whole id: `7` is in most ids. */
 const SHORT_ID = 8;
 
 /** Lists shorter than this need no search field. */
@@ -63,7 +63,8 @@ export function sessionWorkLinkList<T extends SessionWorkLinkItem>(
     const text = `${item.label} ${item.badge ?? ''}`.toLowerCase();
     const id = item.id.toLowerCase();
     return words.every(
-      (word) => text.includes(word) || (word.length >= SHORT_ID && id.includes(word)),
+      (word) =>
+        text.includes(word) || id === word || (word.length >= SHORT_ID && id.includes(word)),
     );
   });
   const kinds = KIND_LABELS.filter(([kind]) => items.some((item) => item.kind === kind));

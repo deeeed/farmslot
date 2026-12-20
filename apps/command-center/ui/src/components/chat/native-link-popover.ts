@@ -1,5 +1,6 @@
 // ADR-079 section 4: the lazily loaded linked-work popover behind the session linked-work bar.
 import { html, nothing } from 'lit';
+import { repeat } from 'lit/directives/repeat.js';
 
 import {
   type DropItem,
@@ -154,7 +155,12 @@ function renderList(items: LinkedWorkItem[], ctx: LinkPopoverContext) {
       : nothing}
     ${rows.length
       ? html`<ul>
-          ${rows.map((item) => renderRow(item, ctx))}
+          ${repeat(
+            rows,
+            // Keyed, so a live reorder never points a focused Remove at another link.
+            (item) => `${item.kind}:${item.id}`,
+            (item) => renderRow(item, ctx),
+          )}
         </ul>`
       : html`<p>No linked work matches.</p>`}`;
 }

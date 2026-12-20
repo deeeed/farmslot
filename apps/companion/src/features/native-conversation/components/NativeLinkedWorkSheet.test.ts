@@ -157,6 +157,20 @@ test('Edit shows the removal controls and Done hides them', async () => {
   await sheet.close();
 });
 
+test('removing the last link of the chosen kind goes back to All for good', async () => {
+  const sheet = await openSheet(links);
+  await press('companion-native-links-filter-run');
+  await press('companion-native-links-edit');
+  answer = () => ({ ...links, runIds: [] });
+  await press('companion-native-link-remove-run:run-1');
+  assert.equal(shownIds('link-open').length, 50);
+  answer = () => links;
+  await press(`companion-native-link-remove-drop:${ids(50)[49]}`);
+  assert.equal(shownIds('link-open').length, 51);
+  updates.length = 0;
+  await sheet.close();
+});
+
 test('+ Add opens the form above the list; a rejected link keeps it, a saved one closes it', async () => {
   const sheet = await openSheet(links);
   await press('companion-native-links-add-toggle');
