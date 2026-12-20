@@ -311,6 +311,7 @@ function renderLaunchWorkspacePicker(host: NativeSessionViewState) {
       .catalogNodes=${host.catalog?.executionNodes ?? []}
       .unavailableNodes=${host.unavailableNodes}
       .sessions=${host.sessions}
+      .sessionsKnown=${host.inventoryCurrent || Boolean(host.fixture)}
       .slots=${host.fleetSlotsOverride ?? getState().fleet?.slots}
       .runs=${getState().runs}
       .value=${resolveLaunchSelectionKey(host)}

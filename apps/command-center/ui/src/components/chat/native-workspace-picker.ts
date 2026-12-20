@@ -19,6 +19,7 @@ import {
 } from './native-workspace-folder-browser.js';
 import {
   ALL_FARMS,
+  AUTO_PICK,
   buildFarmWorkspaceView,
   type FarmWorkspaceView,
   type PickerSession,
@@ -43,9 +44,6 @@ import {
   renderWorkspaceRows,
 } from './native-workspace-picker-renderers.js';
 
-/** Option value of the auto-pick row; a pick always reports the slot it resolved to. */
-const AUTO_PICK = 'auto-pick';
-
 export interface NativeWorkspacePickDetail {
   key: string;
   kind: 'workspace' | 'custom';
@@ -61,6 +59,8 @@ export class NativeWorkspacePicker extends LitElement {
   @property({ attribute: false }) sessions: PickerSession[] = [];
   /** Fleet slots, undefined until loaded: no slot is called idle before that. */
   @property({ attribute: false }) slots?: readonly SlotStatus[];
+  /** Whether `sessions` is current; until then no slot is called idle. */
+  @property({ type: Boolean }) sessionsKnown = false;
   @property({ attribute: false }) runs: readonly RunListRow[] = [];
   @property() value = '';
   @property() executionNodeId = 'local';
@@ -77,7 +77,8 @@ export class NativeWorkspacePicker extends LitElement {
   @state() private customNodeId = '';
   @state() private customPath = '';
   @state() private customError = '';
-  @state() private activeIndex = -1;
+  /** Highlighted option by value, so it stays put when live rows come and go; '' is the default. */
+  @state() private activeKey = '';
 
   private readonly listboxId = `native-ws-list-${Math.random().toString(36).slice(2, 9)}`;
 
@@ -726,12 +727,10 @@ export class NativeWorkspacePicker extends LitElement {
     return buildFarmWorkspaceView({
       choices: this.choices,
       sessions: this.sessions,
+      sessionsKnown: this.sessionsKnown,
       slots: this.slots,
       runs: this.runs,
       nodeState,
-      allNodes: extractNativePickerNodes(this.choices, this.catalogNodes, this.unavailableNodes, {
-        preserveNodeId: 'local',
-      }),
       farmFilter: this.farmFilter,
       query: this.query,
       isUnavailable: (choice) => this.isChoiceUnavailable(choice, nodeById),
@@ -759,11 +758,8 @@ export class NativeWorkspacePicker extends LitElement {
       this.customPath = '';
     }
     this.opened = true;
-    const { options, offset } = this.listOptions();
     // Open on the current workspace; a changed filter or search starts from the auto-pick instead.
-    this.activeIndex = options.some((option) => option.value === this.value && !option.disabled)
-      ? resolveInitialActiveIndex(options.slice(offset), this.value) + offset
-      : resolveInitialActiveIndex(options, '');
+    this.activeKey = this.customCwd ? '' : this.value;
     await this.updateComplete;
     this.focusActiveTabInput();
     if (this.tab === 'workspaces') {
@@ -783,9 +779,8 @@ export class NativeWorkspacePicker extends LitElement {
   }
 
   private scrollActiveWorkspaceIntoView(): void {
-    if (this.activeIndex < 0) return;
     const activeEl = this.renderRoot.querySelector<HTMLElement>(
-      `[data-workspace-index="${this.activeIndex}"]`,
+      '[data-workspace-index][data-active="true"]',
     );
     activeEl?.scrollIntoView?.({ block: 'nearest' });
   }
@@ -811,8 +806,8 @@ export class NativeWorkspacePicker extends LitElement {
     return Boolean(node && !node.available);
   }
 
-  /** Keyboard options in row order; with an auto-pick, `offset` is 1 and it is the first. */
-  private listOptions(view = this.farmView): { options: SleekPickerOption[]; offset: number } {
+  /** Keyboard options in row order, the auto-pick first. */
+  private listOptions(view: FarmWorkspaceView): SleekPickerOption[] {
     const nodeById = new Map(this.nodeState.nodes.map((node) => [node.id, node]));
     const options = view.workspaces.map((choice) => ({
       value: choice.key,
@@ -820,25 +815,25 @@ export class NativeWorkspacePicker extends LitElement {
       subtitle: choice.cwd,
       disabled: this.isChoiceUnavailable(choice, nodeById),
     }));
-    if (!view.autoPick) return { options, offset: 0 };
-    return { options: [{ value: AUTO_PICK, label: view.autoPick.farm }, ...options], offset: 1 };
+    return view.autoPick ? [{ value: AUTO_PICK, label: view.autoPick.farm }, ...options] : options;
   }
 
-  private resetActiveIndex(): void {
-    const view = this.farmView;
-    const { options, offset } = this.listOptions(view);
-    if (offset && view.autoPickFirst) {
-      this.activeIndex = 0;
-      return;
-    }
-    const index = resolveInitialActiveIndex(options.slice(offset), this.value);
-    this.activeIndex = index < 0 ? index : index + offset;
+  /** The highlighted row, or where the list starts: the auto-pick, else the current workspace. */
+  private activeIndexIn(view: FarmWorkspaceView, options: readonly SleekPickerOption[]): number {
+    const index = options.findIndex(
+      (option) => option.value === this.activeKey && !option.disabled,
+    );
+    if (index >= 0) return index;
+    if (view.autoPick && view.autoPickFirst) return 0;
+    const offset = view.autoPick ? 1 : 0;
+    const start = resolveInitialActiveIndex(options.slice(offset), this.value);
+    return start < 0 ? start : start + offset;
   }
 
   /** Applies a filter and returns to the search box, where arrows and Enter work the list. */
   private applyFilter(change: () => void): void {
     change();
-    this.resetActiveIndex();
+    this.activeKey = '';
     this.focusActiveTabInput();
     void this.updateComplete.then(() => this.scrollActiveWorkspaceIntoView());
   }
@@ -925,12 +920,12 @@ export class NativeWorkspacePicker extends LitElement {
       return;
     }
     const view = this.farmView;
-    const { options } = this.listOptions(view);
-    const result = handleSleekPickerKeydown(options, this.activeIndex, event.key);
+    const options = this.listOptions(view);
+    const result = handleSleekPickerKeydown(options, this.activeIndexIn(view, options), event.key);
     if (!result.handled) return;
     event.preventDefault();
     event.stopPropagation();
-    this.activeIndex = result.activeIndex;
+    this.activeKey = options[result.activeIndex]?.value ?? '';
     if (result.selectedOption) {
       const key = result.selectedOption.value;
       const matched =
@@ -968,19 +963,24 @@ export class NativeWorkspacePicker extends LitElement {
     </div>`;
   }
 
-  private renderSearch() {
+  private renderSearch(activeIndex: number) {
     return html`<div class="search-wrap">
       <input
         class="input search-input"
         type="text"
         data-testid="native-workspace-search"
+        role="combobox"
+        aria-expanded="true"
+        aria-autocomplete="list"
+        aria-controls=${this.listboxId}
+        aria-activedescendant=${activeIndex < 0 ? nothing : `${this.listboxId}-${activeIndex}`}
         aria-label="Search workspaces or enter a folder path"
         placeholder="Search farms, slots, nodes, or type a /path…"
         .value=${this.query}
         @input=${(event: Event) => {
           event.stopPropagation();
           this.query = (event.target as HTMLInputElement).value;
-          this.resetActiveIndex();
+          this.activeKey = '';
         }}
         @keydown=${(event: KeyboardEvent) => this.onWorkspaceKeydown(event)}
       />
@@ -1017,6 +1017,7 @@ export class NativeWorkspacePicker extends LitElement {
 
   private renderWorkspacesTab(state: NativeNodeSelectionState) {
     const view = this.farmView;
+    const activeIndex = this.activeIndexIn(view, this.listOptions(view));
     const nodeById = new Map(state.nodes.map((node) => [node.id, node]));
     const customTargetNode = nodeById.get(state.customTargetNodeId);
     const filterNode = nodeById.get(state.effectiveNodeFilter);
@@ -1027,7 +1028,7 @@ export class NativeWorkspacePicker extends LitElement {
       Boolean(customTargetNode?.available && customTargetNode?.customAllowed);
     return html`
       <div class="toolbar">
-        ${this.renderSearch()}
+        ${this.renderSearch(activeIndex)}
         ${renderFarmPills(view.farmPills, view.farm, (farm) =>
           this.applyFilter(() => (this.farmFilter = farm)),
         )}
@@ -1064,12 +1065,13 @@ export class NativeWorkspacePicker extends LitElement {
           ? this.renderEmptyWorkspaces(emptyState)
           : html`${this.renderUnavailableEmpty(emptyState)}${renderWorkspaceRows({
               view,
-              activeIndex: this.activeIndex,
+              activeIndex,
+              idPrefix: this.listboxId,
               selectedKey: this.customCwd ? '' : this.value,
               showNodes: state.showNodePills,
               nodeLabel: (id) => nodeById.get(id)?.label ?? id,
               isUnavailable: (choice) => this.isChoiceUnavailable(choice, nodeById),
-              onActivate: (index) => (this.activeIndex = index),
+              onActivate: (value) => (this.activeKey = value),
               onPick: (choice) => this.pickWorkspace(choice),
             })}`}
       </div>

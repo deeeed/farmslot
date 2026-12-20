@@ -6,6 +6,7 @@ import type { NativeLaunchChoice } from '@farmslot/review-dispatch';
 import { colors } from '../../styles/theme-tokens.js';
 
 import {
+  AUTO_PICK,
   autoPickTitle,
   type FarmWorkspaceView,
   type NativeFarmFilterPill,
@@ -145,12 +146,14 @@ export function renderNodePills(
 export interface WorkspaceRowsContext {
   view: FarmWorkspaceView;
   activeIndex: number;
+  /** Rows are `<idPrefix>-<index>`, for the search box to name the active one. */
+  idPrefix: string;
   /** Key of the workspace already chosen; empty for a custom folder. */
   selectedKey: string;
   showNodes: boolean;
   nodeLabel: (nodeId: string) => string;
   isUnavailable: (choice: NativeLaunchChoice) => boolean;
-  onActivate: (index: number) => void;
+  onActivate: (optionValue: string) => void;
   onPick: (choice: NativeLaunchChoice) => void;
 }
 
@@ -163,12 +166,13 @@ function renderAutoPickRow(ctx: WorkspaceRowsContext) {
     class="option option--auto"
     role="option"
     tabindex="-1"
+    id="${ctx.idPrefix}-0"
     data-testid="native-auto-pick"
     data-workspace-index="0"
     data-auto-pick-key=${choice.key}
     data-active=${String(ctx.activeIndex === 0)}
     aria-selected="false"
-    @mouseenter=${() => ctx.onActivate(0)}
+    @mouseenter=${() => ctx.onActivate(AUTO_PICK)}
     @click=${() => ctx.onPick(choice)}
   >
     <span class="option-body">
@@ -190,6 +194,7 @@ function renderWorkspaceRow(ctx: WorkspaceRowsContext, choice: NativeLaunchChoic
     class="option"
     role="option"
     tabindex="-1"
+    id="${ctx.idPrefix}-${index}"
     data-workspace-index=${index}
     data-workspace-key=${choice.key}
     data-choice-value=${choice.key}
@@ -198,7 +203,7 @@ function renderWorkspaceRow(ctx: WorkspaceRowsContext, choice: NativeLaunchChoic
     aria-selected=${String(selected)}
     ?disabled=${unavailable}
     @mouseenter=${() => {
-      if (!unavailable) ctx.onActivate(index);
+      if (!unavailable) ctx.onActivate(choice.key);
     }}
     @click=${() => ctx.onPick(choice)}
   >

@@ -55,7 +55,7 @@ pool(hostname(), 'localhost', [
   ['a-farm-with-quite-a-long-project-name', 'long', 8],
 ]);
 // A `localhost` pool would be listed as the gateway's own node.
-pool(SECOND_NODE, `${SECOND_NODE}.invalid`, [['wallet-app', 'mini-wallet', 4]]);
+pool(SECOND_NODE, `${SECOND_NODE}.invalid`, [['wallet-app', 'zeta-wallet', 4]]);
 
 const writer = new CredentialStoreWriter(new CredentialStoreRuntime(process.env), true);
 const node = writer.createPrincipal(

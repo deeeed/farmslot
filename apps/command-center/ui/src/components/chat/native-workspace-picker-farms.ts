@@ -10,15 +10,17 @@ import {
 } from '@farmslot/protocol';
 import type { NativeLaunchChoice } from '@farmslot/review-dispatch';
 
+import { resolveSlotForLaunchChoice } from '../shared/unified-session-launcher-model.js';
+
 import {
   filterWorkspaceChoices,
-  findRedundantLocalReplacement,
   type NativeNodeFilterPill,
   type NativeNodeSelectionState,
-  type NativePickerNode,
 } from './native-workspace-picker-model.js';
 
 export const ALL_FARMS = 'all';
+/** Option value of the auto-pick row; a pick always reports the slot it resolved to. */
+export const AUTO_PICK = 'auto-pick';
 
 export interface NativeFarmFilterPill {
   id: string;
@@ -50,11 +52,11 @@ export type PickerSession = Pick<NativeSessionInfo, 'cwd' | 'executionNodeId'> &
 export interface SlotOccupancyInput {
   choices: readonly NativeLaunchChoice[];
   sessions: readonly PickerSession[];
+  /** False until the session list is current: no slot is called idle on a list that is not. */
+  sessionsKnown: boolean;
   /** Undefined until the fleet has loaded; its slots have no known status, so none is idle. */
   slots?: readonly SlotStatus[];
   runs?: readonly RunListRow[];
-  /** Every node the choices name, `local` included, to count its sessions on the node it is. */
-  nodes: readonly NativePickerNode[];
 }
 
 function farmOf(choice: NativeLaunchChoice): string {
@@ -110,74 +112,116 @@ export function countNodePillsForFarm(
   }));
 }
 
-function workspaceKey(nodeId: string, cwd: string): string {
-  return JSON.stringify([nodeId, cwd.trim().replace(/(?<=.)\/+$/, '')]);
+const trimPath = (path: string) => path.trim().replace(/(?<=.)\/+$/, '');
+const pairKey = (a: string, b: string) => JSON.stringify([a, b]);
+
+/**
+ * Active sessions by slot checkout and by node. A session in a folder inside a checkout occupies
+ * it too. The gateway's own machine can be listed twice, as `local` and by name: both ids reach
+ * the same slots, so they share one count.
+ */
+function countSessions(choices: readonly NativeLaunchChoice[], sessions: readonly PickerSession[]) {
+  const checkoutOf = new Map<string, string>();
+  const nodesOf = new Map<string, Set<string>>();
+  for (const choice of choices) {
+    if (choice.kind !== 'workspace' || !choice.slotId) continue;
+    const checkout = pairKey(choice.slotId, trimPath(choice.cwd));
+    checkoutOf.set(pairKey(choice.executionNodeId, trimPath(choice.cwd)), checkout);
+    nodesOf.set(checkout, (nodesOf.get(checkout) ?? new Set()).add(choice.executionNodeId));
+  }
+  const shared = [...nodesOf.values()].find((ids) => ids.size > 1 && ids.has('local'));
+  const localName = [...(shared ?? [])].find((id) => id !== 'local') ?? 'local';
+  const nodeOf = (id: string) => (id === 'local' ? localName : id);
+
+  const byCheckout = new Map<string, number>();
+  const byNode = new Map<string, number>();
+  for (const session of sessions) {
+    if (nativeSessionSearchState(session.state) !== 'active') continue;
+    const id = session.executionNodeId || 'local';
+    byNode.set(nodeOf(id), (byNode.get(nodeOf(id)) ?? 0) + 1);
+    for (let path = trimPath(session.cwd); path; path = path.slice(0, path.lastIndexOf('/'))) {
+      const checkout = checkoutOf.get(pairKey(id, path));
+      if (!checkout) continue;
+      byCheckout.set(checkout, (byCheckout.get(checkout) ?? 0) + 1);
+      break;
+    }
+  }
+  return {
+    inSlot: (choice: NativeLaunchChoice) =>
+      byCheckout.get(pairKey(choice.slotId ?? '', trimPath(choice.cwd))) ?? 0,
+    onNode: (choice: NativeLaunchChoice) => byNode.get(nodeOf(choice.executionNodeId)) ?? 0,
+  };
 }
 
 type SlotHold = Pick<SlotOccupancy, 'kind' | 'reason'>;
+const UNKNOWN: SlotHold = { kind: 'unknown', reason: 'status unknown' };
 
 function slotHold(slot: SlotStatus, active: ActiveSlotItem | undefined): SlotHold {
   if (slot.enabled === false || slot.lifecycle === 'disabled' || slot.missingFromPool)
     return { kind: 'disabled', reason: 'slot disabled' };
-  if (active && slot.lifecycle === 'held') return { kind: 'reserved', reason: 'held for a PR' };
+  if (active && slot.lifecycle === 'held')
+    return {
+      kind: 'reserved',
+      reason: slot.phase === 'occupied' ? 'held by leftover work' : 'held for a PR',
+    };
   if (active) return { kind: 'busy', reason: active.runId ? 'run active' : 'slot busy' };
   if (slot.manualReservation || slot.lifecycle === 'manual')
     return { kind: 'reserved', reason: 'in manual use' };
   return { kind: 'idle', reason: 'idle' };
 }
 
-/** What the fleet and its runs say of each slot, before counting chats. */
+/**
+ * What the fleet and its runs say of each slot, before counting chats. A slot the fleet has not
+ * reported is unknown unless a run is known to be on it.
+ */
 function slotHolds(
+  choices: readonly NativeLaunchChoice[],
   slots: readonly SlotStatus[],
   runs: readonly RunListRow[],
 ): Map<string, SlotHold> {
-  const { activeSlots } = buildSlotMultiplexerSummary({ slots, runs, queueItems: [] });
+  const reported = new Set(slots.map((slot) => slot.slot));
+  const unreported = choices.flatMap((choice) =>
+    choice.slotId && !reported.has(choice.slotId)
+      ? (resolveSlotForLaunchChoice(choice, []) ?? [])
+      : [],
+  );
+  const all = [...slots, ...unreported];
+  const { activeSlots } = buildSlotMultiplexerSummary({ slots: all, runs, queueItems: [] });
   const active = new Map(activeSlots.items.map((item) => [item.slotId, item]));
-  return new Map(slots.map((slot) => [slot.slot, slotHold(slot, active.get(slot.slot))]));
+  return new Map(
+    all.map((slot) => {
+      const hold = slotHold(slot, active.get(slot.slot));
+      return [slot.slot, hold.kind === 'idle' && !reported.has(slot.slot) ? UNKNOWN : hold];
+    }),
+  );
 }
 
 /** Occupancy of every slot workspace by choice key, in one pass over sessions, slots and runs. */
 export function buildSlotOccupancy(input: SlotOccupancyInput): Map<string, SlotOccupancy> {
-  // The gateway's own machine can be listed twice, as `local` and by name. Sessions recorded under
-  // either id are on the same checkout.
-  const localName = findRedundantLocalReplacement(input.nodes, input.choices);
-  const nodeOf = (id: string | undefined) => (!id || id === 'local' ? (localName ?? 'local') : id);
-
-  const byWorkspace = new Map<string, number>();
-  const byNode = new Map<string, number>();
-  for (const session of input.sessions) {
-    if (nativeSessionSearchState(session.state) !== 'active') continue;
-    const node = nodeOf(session.executionNodeId);
-    const key = workspaceKey(node, session.cwd);
-    byWorkspace.set(key, (byWorkspace.get(key) ?? 0) + 1);
-    byNode.set(node, (byNode.get(node) ?? 0) + 1);
-  }
-
-  const holds = slotHolds(input.slots ?? [], input.runs ?? []);
+  const { choices, sessions, sessionsKnown, slots = [], runs = [] } = input;
+  const chats = countSessions(choices, sessions);
+  const holds = slotHolds(choices, slots, runs);
   const occupancy = new Map<string, SlotOccupancy>();
-  for (const choice of input.choices) {
+  for (const choice of choices) {
     if (choice.kind !== 'workspace' || !choice.slotId) continue;
-    const node = nodeOf(choice.executionNodeId);
-    const activeSessions = byWorkspace.get(workspaceKey(node, choice.cwd)) ?? 0;
-    const hold: SlotHold = holds.get(choice.slotId) ?? {
-      kind: 'unknown',
-      reason: 'status unknown',
-    };
-    const chatsOnly = activeSessions > 0 && (hold.kind === 'idle' || hold.kind === 'unknown');
-    const held: SlotHold = chatsOnly
-      ? {
+    const activeSessions = chats.inSlot(choice);
+    let hold = holds.get(choice.slotId) ?? UNKNOWN;
+    if (hold.kind === 'idle' || hold.kind === 'unknown') {
+      if (activeSessions > 0)
+        hold = {
           kind: 'chats',
           reason: `${activeSessions} active chat${activeSessions === 1 ? '' : 's'}`,
-        }
-      : hold;
-    occupancy.set(choice.key, { ...held, activeSessions, nodeSessions: byNode.get(node) ?? 0 });
+        };
+      else if (!sessionsKnown) hold = UNKNOWN;
+    }
+    occupancy.set(choice.key, { ...hold, activeSessions, nodeSessions: chats.onNode(choice) });
   }
   return occupancy;
 }
 
 /**
  * The slot to start in for a farm: an idle one when there is one, otherwise the least busy, with
- * its reason. Ties go to the fewest sessions in the slot, then on the node, then slot order.
+ * its reason. A disabled slot is never offered. Ties go to the fewest sessions in the slot, then on the node, then slot order.
  */
 export function pickBestSlotForFarm(
   choices: readonly NativeLaunchChoice[],
@@ -189,6 +233,7 @@ export function pickBestSlotForFarm(
     const slot = occupancy.get(choice.key);
     const eligible =
       slot &&
+      slot.kind !== 'disabled' &&
       choice.kind === 'workspace' &&
       !choice.unavailableReason &&
       farmOf(choice) === farm &&
@@ -236,9 +281,8 @@ export interface FarmWorkspaceView {
 
 /** Everything the Workspaces tab lists for the current farm, node and search. */
 export function buildFarmWorkspaceView(
-  input: Omit<SlotOccupancyInput, 'nodes'> & {
+  input: SlotOccupancyInput & {
     nodeState: NativeNodeSelectionState;
-    allNodes: readonly NativePickerNode[];
     farmFilter: string;
     query: string;
     isUnavailable: (choice: NativeLaunchChoice) => boolean;
@@ -250,7 +294,7 @@ export function buildFarmWorkspaceView(
     ? input.farmFilter
     : ALL_FARMS;
   const workspaces = filterChoicesByFarm(filterWorkspaceChoices(choices, nodeState, query), farm);
-  const occupancy = buildSlotOccupancy({ ...input, nodes: input.allNodes });
+  const occupancy = buildSlotOccupancy(input);
 
   const onNode = filterWorkspaceChoices(choices, nodeState);
   const farms = [...new Set(onNode.map(farmOf).filter(Boolean))];

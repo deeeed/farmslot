@@ -40,6 +40,7 @@ const STATE = `const picker=all.find(e=>e.tagName==='NATIVE-WORKSPACE-PICKER'&&s
     badges:Object.fromEntries(rows.map(e=>[e.dataset.choiceLabel,text(e.querySelector('[data-slot-occupancy]'))])),
     auto:text(auto?.querySelector('.option-label')),
     active:active?(active===auto?'auto':active.dataset.choiceLabel):'',
+    described:(({shadowRoot:r}={})=>text(r?.getElementById(r.activeElement?.getAttribute('aria-activedescendant'))?.querySelector('.option-label')))(picker??{}),
     focus:picker?.shadowRoot.activeElement?.dataset.testid??'',
     chosen:picker?{cwd:picker.cwd,node:picker.executionNodeId,custom:picker.customCwd}:null,
     spill:modal?[...$('.pill,.option,.toolbar,.footer,.tabs'),...$('.listbox')].filter(e=>!inside(e,modal))
@@ -115,18 +116,19 @@ async function viewport({ page, drive, runs }, size) {
   assert.equal(all.badges['wallet-3'], 'idle');
   await shown('1-all');
 
-  // Mouse: farm pill, then the auto-pick row. The chats are on the first node, so the idle slots
-  // of the second one win the tie.
+  // Mouse: farm pill, then the auto-pick row. The chats are on the first node, so the second one's
+  // idle slots win the tie, although their names sort last.
   await click(farmPill('wallet-app'));
   const wallet = await farmIs('wallet-app', (s) => s.labels.length === 16);
-  assert.equal(wallet.auto, `Auto-pick idle slot · mini-wallet-1 · ${secondNode.name} (idle)`);
+  assert.equal(wallet.auto, `Auto-pick idle slot · zeta-wallet-1 · ${secondNode.name} (idle)`);
   assert.equal(wallet.nodes[secondNode.name], '4', 'node pills count the farm');
   assert.deepEqual([wallet.active, wallet.focus], ['auto', 'native-workspace-search']);
+  assert.equal(wallet.described, wallet.auto, 'the search box names the highlighted row');
   await shown('2-farm');
   await click(inPicker('[data-auto-pick-key]'));
-  const mouse = await reach((s) => !s.open && s.trigger === 'mini-wallet-1', 'mouse pick');
+  const mouse = await reach((s) => !s.open && s.trigger === 'zeta-wallet-1', 'mouse pick');
   assert.deepEqual(mouse.chosen, {
-    cwd: slots['mini-wallet-1'],
+    cwd: slots['zeta-wallet-1'],
     node: secondNode.name,
     custom: false,
   });

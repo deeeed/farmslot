@@ -118,19 +118,19 @@ interface Fleet {
   sessions?: PickerSession[];
   runs?: RunListRow[];
   nodes?: string[];
+  sessionsKnown?: boolean;
 }
 
-function occupancyOf({ slotIds = SLOTS, fleet, sessions = [], runs, nodes }: Fleet) {
+function occupancyOf(input: Fleet) {
+  const { slotIds = SLOTS, fleet, sessions = [], runs, nodes, sessionsKnown = true } = input;
   const catalog = catalogOf(slotIds, nodes);
   const choices = choicesOf(catalog);
   const occupancy = buildSlotOccupancy({
     choices,
     sessions,
+    sessionsKnown,
     runs,
     slots: fleet ?? slotIds.map((entry) => slot(entry.split('/')[1])),
-    nodes: extractNativePickerNodes(choices, catalog.executionNodes, [], {
-      preserveNodeId: 'local',
-    }),
   });
   return { choices, occupancy };
 }
@@ -147,14 +147,14 @@ function view(
   const slotIds = options.slotIds ?? SLOTS;
   const catalog = catalogOf(slotIds, options.nodes);
   const choices = choicesOf(catalog);
-  const allNodes = extractNativePickerNodes(choices, catalog.executionNodes);
+  const nodes = extractNativePickerNodes(choices, catalog.executionNodes);
   return buildFarmWorkspaceView({
     choices,
     sessions: options.sessions ?? [],
+    sessionsKnown: options.sessionsKnown ?? true,
     slots: options.fleet ?? slotIds.map((entry) => slot(entry.split('/')[1])),
     runs: options.runs,
-    allNodes,
-    nodeState: resolveNativeNodeSelectionState(allNodes, {
+    nodeState: resolveNativeNodeSelectionState(nodes, {
       requestedNodeFilter: options.node ?? 'all',
     }),
     farmFilter: options.farm ?? 'all',
@@ -259,10 +259,10 @@ test('a farm with no idle slot offers the least busy one and its reason', () => 
     'docs-2: Auto-pick least busy slot (1 active chat)',
     'fewest chats first',
   );
-  assert.equal(
-    pick('docs', { fleet: [slot('docs-1', { enabled: false }), slot('docs-2')] }, 'biggy'),
-    'docs-1: Auto-pick least busy slot (slot disabled)',
-  );
+  const held = (phase: SlotStatus['phase']) =>
+    pick('docs', { fleet: [slot('docs-1', { lifecycle: 'held', phase })] }, 'biggy');
+  assert.equal(held('pr-watch'), 'docs-1: Auto-pick least busy slot (held for a PR)');
+  assert.equal(held('occupied'), 'docs-1: Auto-pick least busy slot (held by leftover work)');
 });
 
 test('a slot the fleet has not reported is never called idle', () => {
@@ -272,9 +272,25 @@ test('a slot the fleet has not reported is never called idle', () => {
     'docs-2: Auto-pick idle slot (idle)',
     'a known idle slot wins',
   );
+  assert.equal(
+    pick('docs', { fleet: [], runs: [run('docs-1')] }),
+    'docs-2: Auto-pick slot (status unknown)',
+    'a known run counts before the fleet has loaded',
+  );
+  assert.equal(
+    pick('docs', { sessionsKnown: false }),
+    'docs-1: Auto-pick slot (status unknown)',
+    'nor is any slot idle before the session list has loaded',
+  );
 });
 
-test('unavailable slots are never picked', () => {
+test('unavailable and disabled slots are never picked', () => {
+  const off = slot('docs-1', { enabled: false });
+  assert.equal(pick('docs', { fleet: [off, slot('docs-2')] }, 'biggy'), null);
+  assert.equal(
+    pick('docs', { fleet: [off, slot('docs-2')], sessions: [chat('macpro', 'docs-2')] }),
+    'docs-2: Auto-pick least busy slot (1 active chat)',
+  );
   const { choices, occupancy } = occupancyOf({});
   const down = choices.map((choice) =>
     choice.executionNodeId === 'biggy' ? { ...choice, unavailableReason: 'Offline' } : choice,
@@ -292,6 +308,21 @@ test('sessions recorded as local count on the host node that replaces it', () =>
     pick('wallet', { slotIds, nodes, sessions: [chat(node, 'wallet-1')] }, 'biggy');
   assert.equal(picked('local'), 'wallet-2: Auto-pick idle slot (idle)');
   assert.equal(picked('biggy'), 'wallet-2: Auto-pick idle slot (idle)');
+  const partly = [...slotIds, 'local/docs-1'];
+  assert.equal(
+    pick('wallet', { slotIds: partly, nodes, sessions: [chat('local', 'wallet-1')] }, 'biggy'),
+    'wallet-2: Auto-pick idle slot (idle)',
+    'also when local lists more slots than the host',
+  );
+});
+
+test('a chat in a folder inside a checkout occupies that slot only', () => {
+  const inside = { ...chat('biggy', 'wallet-1'), cwd: '/work/wallet-1/packages/app' };
+  const { choices, occupancy } = occupancyOf({ sessions: [inside] });
+  const chats = choices.flatMap((choice) =>
+    occupancy.get(choice.key)?.activeSessions ? [choice.label] : [],
+  );
+  assert.deepEqual(chats, ['wallet-1']);
 });
 
 test('auto-pick stands for the selected, the only, or the searched farm', () => {
