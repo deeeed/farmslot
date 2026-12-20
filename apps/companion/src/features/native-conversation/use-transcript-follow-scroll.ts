@@ -129,6 +129,16 @@ function useReaderPlace(
   return { onDragStart, leaveEnd, isNearTop };
 }
 
+/** The list's place and size as last reported, and how far its end is. */
+function useViewport() {
+  const viewport = useRef({ offset: 0, height: 0, content: 0 });
+  const distanceFromEnd = useCallback(
+    (contentHeight: number) => contentHeight - viewport.current.offset - viewport.current.height,
+    [],
+  );
+  return { viewport, distanceFromEnd };
+}
+
 /** FlashList follow/auto-scroll tracking: new output keeps a reader at the end in view. */
 export function useTranscriptFollowScroll(params: {
   cardSessionScope: string;
@@ -138,17 +148,13 @@ export function useTranscriptFollowScroll(params: {
   const { cardSessionScope, entries } = params;
   const listRef = useRef<FlashListRef<NativeTranscriptItem>>(null);
   const { follow, setFollow, followRef, stopFollowing } = useFollowState(cardSessionScope, entries);
-  const viewport = useRef({ offset: 0, height: 0, content: 0 });
+  const { viewport, distanceFromEnd } = useViewport();
   const layoutHeight = useRef(0);
   const disclosedRef = useRef(false);
   const autoScrolling = useRef(false);
   const reportRef = useRef(params.reportFollow);
   reportRef.current = params.reportFollow;
 
-  const distanceFromEnd = useCallback(
-    (contentHeight: number) => contentHeight - viewport.current.offset - viewport.current.height,
-    [],
-  );
   const disclose = useCallback(() => {
     disclosedRef.current = true;
   }, []);
