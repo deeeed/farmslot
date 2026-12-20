@@ -4,11 +4,14 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as wait } from 'node:timers/promises';
 
-import type { GatewayDoctorCheck, NodeDeployResult } from '@farmslot/protocol';
+import type { GatewayDoctorCheck, NodeDeployParams, NodeDeployResult } from '@farmslot/protocol';
+import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 
 import { GatewayConnectionError } from '../gateway-client.js';
+import { type GatewayInstance, GatewayService, systemServiceHost } from '../gateway-service.js';
 
 import {
+  assertMachineCovered,
   type ManualItem,
   type NodeFixPlan,
   type NodeParityView,
@@ -20,7 +23,6 @@ import {
 
 const REMOTE_TIMEOUT_MS = 10 * 60_000;
 const GATEWAY_DEPLOY_TIMEOUT_MS = 20 * 60_000;
-export const GATEWAY_DEPLOY_COMMAND = 'farmslot gateway deploy';
 
 export interface ProcessResult {
   /** Null when the process did not start or was stopped. */
@@ -32,8 +34,8 @@ export interface NodeFixDeps {
   /** Compare the nodes now. */
   inspect: () => Promise<NodeParityView>;
   run: (command: string, args: string[]) => Promise<ProcessResult>;
-  deployNode: (machine: string) => Promise<NodeDeployResult>;
-  deployGateway: () => Promise<ProcessResult>;
+  deployNode: (params: NodeDeployParams) => Promise<NodeDeployResult>;
+  deployGateway: (instance: GatewayInstance) => Promise<ProcessResult>;
   confirm: (question: string) => Promise<boolean>;
   /** Progress and the plan, for a person. */
   say: (text: string) => void;
@@ -44,8 +46,11 @@ export interface NodeFixDeps {
 export interface NodeFixOptions {
   dryRun: boolean;
   yes: boolean;
-  deployGateway: boolean;
+  /** The installed gateway service to rebuild and restart, or null to leave it. */
+  deployGateway: GatewayInstance | null;
   gatewayIsLocal: boolean;
+  /** Limit the fix to this node. */
+  machine?: string;
 }
 
 export interface StepResult {
@@ -95,12 +100,40 @@ export function runProcess(
 }
 
 /** Run this same CLI's `gateway deploy`; its build output goes to stderr. */
-export const runGatewayDeploy = (): Promise<ProcessResult> =>
+export const runGatewayDeploy = (instance: GatewayInstance): Promise<ProcessResult> =>
   runProcess(
     process.execPath,
-    [...process.execArgv, process.argv[1]!, 'gateway', 'deploy', '--json'],
+    [...process.execArgv, process.argv[1]!, 'gateway', 'deploy', '--instance', instance, '--json'],
     GATEWAY_DEPLOY_TIMEOUT_MS,
   );
+
+interface ServiceProbe {
+  instance: GatewayInstance;
+  definition: () => { port: number } | null;
+  notServing: () => Promise<string | null>;
+}
+
+/** The installed service whose own process is the gateway on `port`, or null when none is. */
+export async function gatewayInstanceOn(
+  port: number,
+  services: ServiceProbe[] = (['prod', 'dev'] as const).map((instance) => {
+    const service = new GatewayService(systemServiceHost(), instance, farmslotHome());
+    return {
+      instance,
+      definition: () => service.definition(),
+      notServing: async () => {
+        const installed = service.definition();
+        return installed ? service.notServing(installed) : 'not installed';
+      },
+    };
+  }),
+): Promise<GatewayInstance | null> {
+  for (const service of services) {
+    if (service.definition()?.port === port && (await service.notServing()) === null)
+      return service.instance;
+  }
+  return null;
+}
 
 export async function confirmOnTerminal(question: string): Promise<boolean> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -123,7 +156,10 @@ async function runAction(
 ): Promise<Pick<StepResult, 'exitCode' | 'error'>> {
   if (action.kind === 'node-deploy') {
     try {
-      const { success, output } = await deps.deployNode(action.machine);
+      const { success, output } = await deps.deployNode({
+        machine: action.machine,
+        instance: action.instance,
+      });
       return success ? { exitCode: 0 } : { exitCode: 1, error: lastLine(output) };
     } catch (error) {
       // One node's failed deploy is recorded; the other actions do not depend on it.
@@ -143,6 +179,7 @@ async function runAction(
 
 async function applyPlan(
   plan: NodeFixReport['plan'],
+  gateway: GatewayInstance | null,
   deps: NodeFixDeps,
 ): Promise<{ applied: StepResult[]; failed: StepResult[] }> {
   const applied: StepResult[] = [];
@@ -157,8 +194,8 @@ async function applyPlan(
     const outcome = await runAction(planned, deps);
     record({ check, machine: action.machine, kind: action.kind, command, ...outcome });
   }
-  if (plan.gatewayDeploy) {
-    const { exitCode, stderr } = await deps.deployGateway();
+  if (gateway && plan.gatewayDeploy) {
+    const { exitCode, stderr } = await deps.deployGateway(gateway);
     record({
       check: 'gateway-deploy',
       machine: null,
@@ -231,8 +268,11 @@ const state = ({ summary, checks }: NodeParityView): ParityState => ({ summary, 
 
 export async function fixNodes(options: NodeFixOptions, deps: NodeFixDeps): Promise<NodeFixReport> {
   const before = await deps.inspect();
+  assertMachineCovered(before, options.machine);
   const planned = planNodeFixes(before.checks, options);
-  const gatewayDeploy = options.deployGateway ? GATEWAY_DEPLOY_COMMAND : null;
+  const gatewayDeploy = options.deployGateway
+    ? `farmslot gateway deploy --instance ${options.deployGateway}`
+    : null;
   const plan = { ...planned, gatewayDeploy };
   const report: NodeFixReport = {
     ok: before.summary.fail === 0,
@@ -252,7 +292,7 @@ export async function fixNodes(options: NodeFixOptions, deps: NodeFixDeps): Prom
   if (!options.yes && !(await deps.confirm(`Run ${count} action(s)?`)))
     return { ...report, ok: false, cancelled: true };
 
-  const { applied, failed } = await applyPlan(plan, deps);
+  const { applied, failed } = await applyPlan(plan, options.deployGateway, deps);
   const restarted =
     gatewayDeploy !== null || plan.actions.some(({ action }) => action.kind === 'node-deploy');
   try {

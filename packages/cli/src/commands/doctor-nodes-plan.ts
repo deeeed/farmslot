@@ -13,7 +13,9 @@ import { shellQuote, shellQuoteArg } from '@farmslot/recipe-cli/harness';
 /** The `node-parity` answer, limited to one machine when asked. */
 export interface NodeParityView {
   label: string;
+  /** The nodes covered: every connected one, or the machine asked for while it is connected. */
   machines: string[];
+  connected: string[];
   checks: GatewayDoctorCheck[];
   summary: GatewayDoctorResult['summary'];
 }
@@ -43,9 +45,6 @@ export interface RemoteCommand {
   command: 'ssh' | 'scp';
   args: string[];
 }
-
-const usage = (message: string, userAction: string) =>
-  Object.assign(new Error(message), { code: 'USAGE_ERROR', userAction });
 
 const oldGateway = () =>
   Object.assign(new Error('This gateway does not say which node each difference is on.'), {
@@ -80,13 +79,15 @@ export function parityView(
   if (!section?.machines) throw oldGateway();
   const { label, machines } = section;
   if (section.checks.some((check) => !check.ok && !check.fixes?.length)) throw oldGateway();
-  if (!machine)
-    return { label, machines, checks: section.checks, summary: summarizeChecks(section.checks) };
-  if (!machines.includes(machine))
-    throw usage(
-      `No connected node is named ${machine}.`,
-      `choose one of: ${machines.join(', ') || '(no node is connected)'}`,
-    );
+  const view = (covered: string[], checks: GatewayDoctorCheck[]): NodeParityView => ({
+    label,
+    machines: covered,
+    connected: machines,
+    checks,
+    summary: summarizeChecks(checks),
+  });
+  if (machine === undefined) return view(machines, section.checks);
+  if (!machines.includes(machine)) return view([], []);
   const probe = section.checks.find((check) => check.id === `probe:${machine}`);
   // An unprobed node was never compared, so nothing else may be reported about it.
   const checks = probe
@@ -94,7 +95,16 @@ export function parityView(
     : section.checks
         .filter(({ id }) => !id.startsWith('probe:'))
         .map((check) => checkFor(check, machine));
-  return { label, machines: [machine], checks, summary: summarizeChecks(checks) };
+  return view([machine], checks);
+}
+
+/** A mistyped or disconnected machine must not read as one without differences. */
+export function assertMachineCovered(view: NodeParityView, machine: string | undefined): void {
+  if (machine === undefined || view.machines.includes(machine)) return;
+  throw Object.assign(new Error(`No connected node is named ${machine}.`), {
+    code: 'USAGE_ERROR',
+    userAction: `choose one of: ${view.connected.join(', ') || '(no node is connected)'}`,
+  });
 }
 
 const SSH_OPTIONS = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10'];
@@ -117,6 +127,8 @@ export function remoteCommands(action: NodeParityFixAction): RemoteCommand[] {
       const { relativePath: file, secret, sourceHost, targetHost } = action;
       const dir = remotePath(`~/${file.slice(0, file.lastIndexOf('/'))}`);
       return [
+        // The fingerprint can come from the node's environment while its file is missing or blank.
+        ssh(sourceHost, `grep -q '[^[:space:]]' ${remotePath(`~/${file}`)}`),
         ssh(targetHost, `mkdir -p ${secret ? '-m 700 ' : ''}${dir}`),
         {
           command: 'scp',
@@ -140,12 +152,12 @@ export function remoteCommands(action: NodeParityFixAction): RemoteCommand[] {
         const source = shellQuote(`${action.baselineHost}:${action.baselineDir}`);
         return [ssh(action.targetHost, `git clone ${source} ${at}`)];
       }
-      // The node may have changed since the check: look again right before moving the checkout.
-      const clean = `changes=$(git -C ${at} status --porcelain) && { test -z "$changes" || { echo "the checkout has local changes" >&2; exit 3; }; }`;
+      // The node may have changed since the check, and again during the fetch.
+      const clean = `changes=$(git -C ${at} status --porcelain --untracked-files=normal) && { test -z "$changes" || { echo "the checkout has local changes" >&2; exit 3; }; }`;
       return [
         ssh(
           action.targetHost,
-          `${clean} && git -C ${at} fetch origin && git -C ${at} checkout ${action.sha}`,
+          `${clean} && git -C ${at} fetch origin && ${clean} && git -C ${at} checkout ${action.sha}`,
         ),
       ];
     }
@@ -155,7 +167,8 @@ export function remoteCommands(action: NodeParityFixAction): RemoteCommand[] {
 }
 
 function displayCommand(action: NodeParityFixAction): string {
-  if (action.kind === 'node-deploy') return `farmslot node deploy ${action.machine}`;
+  if (action.kind === 'node-deploy')
+    return `farmslot node deploy ${action.machine} --instance ${action.instance}`;
   return remoteCommands(action)
     .map(({ command, args }) => [command, ...args.map(shellQuoteArg)].join(' '))
     .join(' && ');

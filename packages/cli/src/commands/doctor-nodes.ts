@@ -82,6 +82,8 @@ function assertNodeFlags(cmd: Command, flags: NodeParityFlags, output: OutputCon
       '--nodes checks the connected nodes; run it without a checkout or project options.',
       'use only --fix, --dry-run, --yes, --machine, --deploy-gateway and --json with --nodes',
     );
+  if (flags.machine === '')
+    throw usage('--machine is empty.', 'pass a node name, or drop --machine to cover every node');
   const stray = Object.entries(FIX_FLAGS).find(([name]) => given.includes(name));
   if (stray && !flags.fix)
     throw usage(`${stray[1]} requires --fix.`, `rerun as \`farmslot doctor --nodes --fix\``);
@@ -140,24 +142,30 @@ async function runNodeFix(
   const fixes = await import('./doctor-nodes-fix.js');
   const { parityView } = await import('./doctor-nodes-plan.js');
   const { client, target } = resolveContext(cmd, { timeout: NODE_DEPLOY_TIMEOUT_MS });
-  const gatewayIsLocal = isLoopbackHost(new URL(target.url).hostname);
-  if (flags.deployGateway && !gatewayIsLocal)
+  const url = new URL(target.url);
+  const gatewayIsLocal = isLoopbackHost(url.hostname);
+  const port = Number(url.port) || (url.protocol === 'wss:' ? 443 : 80);
+  const instance =
+    flags.deployGateway && gatewayIsLocal ? await fixes.gatewayInstanceOn(port) : null;
+  // `gateway deploy` acts on an installed service, which must be the gateway being asked here.
+  if (flags.deployGateway && !instance)
     throw usage(
-      `--deploy-gateway rebuilds the gateway on this machine, but ${target.url} is elsewhere.`,
-      'run this on the gateway host, or drop --deploy-gateway',
+      `--deploy-gateway needs an installed gateway service of this machine, and ${url.host} is not one.`,
+      'run this on the gateway host against its service, or drop --deploy-gateway',
     );
   const machine = isMachineMode(output);
   const report = await fixes.fixNodes(
     {
       dryRun: Boolean(flags.dryRun),
       yes: Boolean(flags.yes),
-      deployGateway: Boolean(flags.deployGateway),
+      deployGateway: instance,
       gatewayIsLocal,
+      machine: flags.machine,
     },
     {
       inspect: async () => parityView(await nodeParitySection(cmd, output), flags.machine),
       run: fixes.runProcess,
-      deployNode: (name) => client.call<NodeDeployResult>('nodes.deploy', { machine: name }),
+      deployNode: (params) => client.call<NodeDeployResult>('nodes.deploy', params),
       deployGateway: fixes.runGatewayDeploy,
       confirm: fixes.confirmOnTerminal,
       // stdout carries only the envelope in machine mode.
@@ -189,15 +197,20 @@ async function nodeParitySection(
   return section;
 }
 
+async function machineView(section: GatewayDoctorSection, machine: string) {
+  const { assertMachineCovered, parityView } = await import('./doctor-nodes-plan.js');
+  const view = parityView(section, machine);
+  assertMachineCovered(view, machine);
+  return view;
+}
+
 async function renderNodeParity(
   cmd: Command,
   output: OutputContext,
   machine: string | undefined,
 ): Promise<void> {
   const section = await nodeParitySection(cmd, output);
-  const shown = machine
-    ? (await import('./doctor-nodes-plan.js')).parityView(section, machine)
-    : section;
+  const shown = machine ? await machineView(section, machine) : section;
   const sections = reportSections(shown);
   const ok = shown.checks.every((check) => check.ok);
   if (isMachineMode(output)) {
@@ -216,8 +229,8 @@ async function renderNodeParity(
  */
 export async function handledNodeParity(cmd: Command, output: OutputContext): Promise<boolean> {
   const flags = cmd.opts<NodeParityFlags>();
-  const wanted = flags.nodes || flags.machine || flags.dryRun || flags.yes || flags.deployGateway;
-  if (!wanted) return false;
+  const asked = [flags.nodes, flags.machine, flags.dryRun, flags.yes, flags.deployGateway];
+  if (asked.every((flag) => flag === undefined)) return false;
   try {
     assertNodeFlags(cmd, flags, output);
     await (flags.fix

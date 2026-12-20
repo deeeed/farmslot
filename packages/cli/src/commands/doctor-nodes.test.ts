@@ -17,7 +17,13 @@ import { GatewayConnectionError } from '../gateway-client.js';
 import { OutputContext } from '../output.js';
 
 import { handledNodeParity, nodeParityOptions } from './doctor-nodes.js';
-import { fixNodes, type NodeFixDeps, type NodeFixOptions, runProcess } from './doctor-nodes-fix.js';
+import {
+  fixNodes,
+  gatewayInstanceOn,
+  type NodeFixDeps,
+  type NodeFixOptions,
+  runProcess,
+} from './doctor-nodes-fix.js';
 import { parityView, planNodeFixes, remoteCommands } from './doctor-nodes-plan.js';
 
 const SHA = 'd'.repeat(40);
@@ -45,7 +51,7 @@ const skills: NodeParityFixAction = {
   sha: SHA,
   clone: false,
 };
-const deploy: NodeParityFixAction = { kind: 'node-deploy', machine: 'b' };
+const deploy: NodeParityFixAction = { kind: 'node-deploy', machine: 'b', instance: 'dev' };
 
 const failing = (
   id: string,
@@ -66,10 +72,14 @@ const section = (checks: GatewayDoctorCheck[], machines = ['a', 'b']): GatewayDo
 });
 
 const LOCAL = { gatewayIsLocal: true };
-const OPTIONS: NodeFixOptions = { dryRun: false, yes: true, deployGateway: false, ...LOCAL };
+const OPTIONS: NodeFixOptions = { dryRun: false, yes: true, deployGateway: null, ...LOCAL };
 
 /** Records every effect; `sections` are the successive gateway answers, the last one repeating. */
-function harness(sections: (GatewayDoctorSection | Error)[], changes: Partial<NodeFixDeps> = {}) {
+function harness(
+  sections: (GatewayDoctorSection | Error)[],
+  changes: Partial<NodeFixDeps> = {},
+  machine?: string,
+) {
   const effects: string[] = [];
   let said = '';
   let call = 0;
@@ -77,18 +87,18 @@ function harness(sections: (GatewayDoctorSection | Error)[], changes: Partial<No
     inspect: async () => {
       const answer = sections[Math.min(call++, sections.length - 1)]!;
       if (answer instanceof Error) throw answer;
-      return parityView(answer);
+      return parityView(answer, machine);
     },
     run: async (command, args) => {
       effects.push([command, ...args].join(' '));
       return { exitCode: 0, stderr: '' };
     },
-    deployNode: async (machine) => {
-      effects.push(`deploy ${machine}`);
-      return { machine, success: true, output: '' };
+    deployNode: async (params) => {
+      effects.push(`deploy ${params.machine} ${params.instance}`);
+      return { machine: params.machine, success: true, output: '' };
     },
-    deployGateway: async () => {
-      effects.push('gateway deploy');
+    deployGateway: async (instance) => {
+      effects.push(`gateway deploy ${instance}`);
       return { exitCode: 0, stderr: '' };
     },
     confirm: async () => assert.fail('asked although --yes was given'),
@@ -103,10 +113,11 @@ test('each action becomes fixed ssh/scp argv with remote paths quoted', () => {
   const remote = (action: NodeParityFixAction) =>
     remoteCommands(action).map(({ command, args }) => [command, ...args.slice(4)]);
   assert.deepEqual(remote(copy), [
+    ['ssh', 'me@a.local', "grep -q '[^[:space:]]' ~/'.config/litellm/api-key'"],
     ['ssh', 'me@b.local', "mkdir -p -m 700 ~/'.config/litellm'"],
     ['scp', '-3p', 'me@a.local:.config/litellm/api-key', 'me@b.local:.config/litellm/api-key'],
   ]);
-  assert.deepEqual(remote({ ...copy, secret: false })[0], [
+  assert.deepEqual(remote({ ...copy, secret: false })[1], [
     'ssh',
     'me@b.local',
     "mkdir -p ~/'.config/litellm'",
@@ -122,7 +133,7 @@ test('each action becomes fixed ssh/scp argv with remote paths quoted', () => {
     ['ssh', 'me@b.local', "git clone 'me@a.local:/skills' ~/'my skills'"],
   ]);
   const [[, , sync]] = remote(skills) as [string[]];
-  assert.match(sync!, /status --porcelain\) && .*exit 3.* fetch origin && .* checkout d{40}$/);
+  assert.match(sync!, /exit 3.* fetch origin && .*status --porcelain.*exit 3.* checkout d{40}$/);
   assert.deepEqual(remote(deploy), []);
 });
 
@@ -180,7 +191,7 @@ test('the plan runs deploys last and leaves manual items and their hints to the 
     plan.actions.map(({ check }) => check),
     ['litellm-key', 'capture-helper'],
   );
-  assert.equal(plan.actions[1]?.command, 'farmslot node deploy b');
+  assert.equal(plan.actions[1]?.command, 'farmslot node deploy b --instance dev');
   assert.deepEqual(
     plan.manual.map(({ check, reason, hint }) => [check, reason, hint]),
     [['claude-auth', 'signing in to Claude is interactive', 'hint for claude-auth']],
@@ -213,7 +224,6 @@ test('--machine keeps only that node, and an unprobed node is not reported as ma
     parityView(all, 'c').checks.map(({ id }) => id),
     ['probe:c'],
   );
-  assert.throws(() => parityView(all, 'nope'), /No connected node is named nope/);
 });
 
 test('a gateway without per-node fixes is refused instead of running its hint text', () => {
@@ -224,11 +234,11 @@ test('a gateway without per-node fixes is refused instead of running its hint te
 
 test('--dry-run changes nothing and reports the whole plan', async () => {
   const h = harness([section([failing('litellm-key', copy), failing('claude-auth', 'manual')])]);
-  const report = await fixNodes({ ...OPTIONS, dryRun: true, deployGateway: true }, h.deps);
+  const report = await fixNodes({ ...OPTIONS, dryRun: true, deployGateway: 'prod' }, h.deps);
   assert.deepEqual(h.effects, []);
   assert.equal(h.calls(), 1);
   assert.deepEqual([report.ok, report.dryRun, report.after], [false, true, null]);
-  assert.equal(report.plan.gatewayDeploy, 'farmslot gateway deploy');
+  assert.equal(report.plan.gatewayDeploy, 'farmslot gateway deploy --instance prod');
   assert.equal(report.plan.actions.length, 1);
   assert.equal(report.skipped.length, 1);
   assert.match(h.said(), /Plan: 2 action\(s\)[\s\S]*scp [\s\S]*Left to you: 1/);
@@ -257,9 +267,9 @@ test('a failed step is recorded, the others still run and the recheck decides', 
     },
     deployNode: async () => Promise.reject(new Error('gateway said no')),
   });
-  const report = await fixNodes({ ...OPTIONS, deployGateway: true }, h.deps);
-  assert.equal(effects.length, 3);
-  assert.deepEqual(h.effects, ['gateway deploy']);
+  const report = await fixNodes({ ...OPTIONS, deployGateway: 'prod' }, h.deps);
+  assert.equal(effects.length, 4);
+  assert.deepEqual(h.effects, ['gateway deploy prod']);
   assert.deepEqual(
     report.applied.map(({ check }) => check),
     ['yarn:X', 'gateway-deploy'],
@@ -285,7 +295,7 @@ test('a clean recheck passes, but not when the gateway deploy failed', async () 
   const h = harness(sections, {
     deployGateway: async () => ({ exitCode: 1, stderr: 'building\nbuild broke\n' }),
   });
-  const report = await fixNodes({ ...OPTIONS, deployGateway: true }, h.deps);
+  const report = await fixNodes({ ...OPTIONS, deployGateway: 'prod' }, h.deps);
   assert.equal(report.ok, false);
   assert.equal(report.failed[0]?.error, 'gateway deploy exited 1: build broke');
 });
@@ -299,9 +309,20 @@ test('a deployed node must reconnect before the nodes count as matching', async 
   assert.equal((await fixNodes(OPTIONS, h.deps)).ok, true);
   assert.equal(h.calls(), 4);
 
+  // The same wait applies when only that node is in scope.
+  const scoped = harness([before, gone, back], {}, 'b');
+  assert.equal((await fixNodes({ ...OPTIONS, machine: 'b' }, scoped.deps)).ok, true);
+  assert.deepEqual(scoped.effects, ['deploy b dev']);
+
   const never = await fixNodes(OPTIONS, harness([before, gone]).deps);
   assert.equal(never.ok, false);
   assert.match(never.after?.checks[0]?.detail ?? '', /has not reconnected/);
+});
+
+test('an unknown machine is an error, not a node without differences', async () => {
+  const h = harness([section([failing('yarn:X', corepack)])], {}, 'nope');
+  await assert.rejects(fixNodes({ ...OPTIONS, machine: 'nope' }, h.deps), /is named nope/);
+  assert.deepEqual(h.effects, []);
 });
 
 test('applied steps are still reported when the nodes cannot be compared again', async () => {
@@ -309,6 +330,18 @@ test('applied steps are still reported when the nodes cannot be compared again',
   const report = await fixNodes(OPTIONS, h.deps);
   assert.deepEqual([report.ok, report.after, report.recheckError], [false, null, 'gateway broke']);
   assert.equal(report.applied.length, 1);
+});
+
+test('a gateway deploy targets the installed instance that serves the port', async () => {
+  const service = (instance: 'prod' | 'dev', port: number, down: string | null = null) => ({
+    instance,
+    definition: () => ({ port }),
+    notServing: async () => down,
+  });
+  const services = [service('prod', 7001), service('dev', 7002)];
+  assert.equal(await gatewayInstanceOn(7002, services), 'dev');
+  assert.equal(await gatewayInstanceOn(7003, services), null);
+  assert.equal(await gatewayInstanceOn(7001, [service('prod', 7001, 'another process')]), null);
 });
 
 test('a process reports its exit code and stderr, and a missing program fails', async () => {
@@ -354,6 +387,16 @@ test('flags that do not belong together are refused before the gateway is called
   );
   assert.match((await refusal('doctor', '--nodes', '--live'))?.message ?? '', /without a checkout/);
   assert.match((await refusal('doctor', '--nodes', 'x'))?.message ?? '', /without a checkout/);
-  const remote = ['--url', 'ws://gateway.example:1', 'doctor', '--nodes', '--fix', '--yes'];
-  assert.match((await refusal(...remote, '--deploy-gateway'))?.message ?? '', /is elsewhere/);
+  assert.match((await refusal('doctor', '--nodes', '--machine', ''))?.message ?? '', /is empty/);
+  const remote = [
+    '--url',
+    'ws://user:pw@gateway.example:1/?token=tk',
+    'doctor',
+    '--nodes',
+    '--fix',
+    '--yes',
+  ];
+  const message = (await refusal(...remote, '--deploy-gateway'))?.message ?? '';
+  assert.match(message, /gateway\.example:1 is not one/);
+  assert.doesNotMatch(message, /pw|tk/);
 });

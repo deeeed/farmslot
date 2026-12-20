@@ -30,6 +30,7 @@ const node = (machine: string, changes?: Partial<NodeParityFacts>): NodeParityRe
   machine,
   host: `${machine}.local`,
   skillsDir: '/skills',
+  instance: 'prod',
   facts: facts(changes),
 });
 
@@ -134,7 +135,11 @@ test('safe repairs are typed actions for the node that differs', () => {
   assert.deepEqual(action(nodes, 'skills'), sync);
   const absent = [node('a'), node('c', { skills: null })];
   assert.deepEqual(action(absent, 'skills'), { ...sync, clone: true });
-  assert.deepEqual(action(nodes, 'capture-helper'), { kind: 'node-deploy', machine: 'c' });
+  assert.deepEqual(action(nodes, 'capture-helper'), {
+    kind: 'node-deploy',
+    machine: 'c',
+    instance: 'prod',
+  });
 });
 
 test('a repair that needs an operator has a reason instead of an action', () => {
@@ -147,6 +152,7 @@ test('a repair that needs an operator has a reason instead of an action', () => 
     ['node:CORE_NODE_BIN', node('c', { runtimes: { CORE_NODE_BIN: missing } }), /pool config/],
     ['yarn:CORE_NODE_BIN', node('c', { runtimes: { CORE_NODE_BIN: missing } }), /no working Node/],
     ['probe:c', { machine: 'c', host: 'c.local', error: 'timed out' }, /could not be checked/],
+    ['capture-helper', { ...node('c', { captureHelper: null }), instance: undefined }, /farm home/],
     ['litellm-key', { ...node('c', { litellmKey: null }), host: '-oProxyCommand=x' }, /unsafe/],
   ];
   for (const [id, broken, reason] of cases)
@@ -167,6 +173,17 @@ test('without a majority a missing file is copied but no existing one is replace
       ['b', false],
       ['c', true],
     ],
+  );
+});
+
+test('a 2-1-1 split is no majority', () => {
+  const nodes = ['a', 'b', 'c', 'd'].map((name, index) =>
+    node(name, { litellmKey: ['aaaa1111', 'aaaa1111', 'bbbb2222', 'cccc3333'][index] }),
+  );
+  const fixes = nodeParityChecks(nodes).find(({ id }) => id === 'litellm-key')?.fixes ?? [];
+  assert.deepEqual(
+    fixes.map((fix) => 'action' in fix),
+    [false, false],
   );
 });
 

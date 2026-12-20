@@ -1,4 +1,6 @@
 // The `node-parity` doctor section: every connected node carries the same baseline setup.
+import path from 'node:path';
+
 import {
   type GatewayDoctorCheck,
   type GatewayDoctorSection,
@@ -29,6 +31,8 @@ export interface NodeParityReport {
   /** SSH destination, `user@host` when the pool names a user. */
   host: string;
   skillsDir?: string;
+  /** The instance deploy-node.sh installs at the node's farm home; unset for any other home. */
+  instance?: 'dev' | 'prod';
   facts?: NodeParityFacts;
   error?: string;
 }
@@ -166,7 +170,10 @@ const FIXED_ITEMS: ParityItem[] = [
     label: 'capture-helper version',
     value: (facts) => facts.captureHelper,
     fix: (node) => nodeDeployCommand(node.machine),
-    action: (node) => ({ kind: 'node-deploy', machine: node.machine }),
+    action: ({ machine, instance }) =>
+      instance
+        ? { kind: 'node-deploy', machine, instance }
+        : 'the node does not run from a dev or prod farm home',
   },
   {
     id: 'claude-auth',
@@ -177,12 +184,16 @@ const FIXED_ITEMS: ParityItem[] = [
   },
 ];
 
-/** The value most nodes have; the first node in machine order wins a tie. */
-function baselineValue(values: (string | null)[]): { value?: string; tied: boolean } {
+/**
+ * The value most nodes have; the first node in machine order wins a tie. `majority` is true when
+ * more than half of the nodes that have a value have this one.
+ */
+function baselineValue(values: (string | null)[]): { value?: string; majority: boolean } {
   const counts = new Map<string, number>();
   for (const value of values) if (value) counts.set(value, (counts.get(value) ?? 0) + 1);
-  const [first, second] = [...counts].sort((left, right) => right[1] - left[1]);
-  return { value: first?.[0], tied: first !== undefined && first[1] === second?.[1] };
+  const [first] = [...counts].sort((left, right) => right[1] - left[1]);
+  const present = values.filter(Boolean).length;
+  return { value: first?.[0], majority: first !== undefined && first[1] * 2 > present };
 }
 
 function parityFix(
@@ -190,13 +201,13 @@ function parityFix(
   node: NodeParityReport,
   baseline: NodeParityReport,
   detail: string,
-  replacesTied: boolean,
+  contested: boolean,
 ): NodeParityFix {
   const base = { machine: node.machine, detail, hint: item.fix(node, baseline) };
   const action = item.action(node, baseline);
   if (typeof action === 'string') return { ...base, manualReason: action };
   // With no majority nothing says which value is right, so none is overwritten.
-  if (replacesTied) return { ...base, manualReason: 'nodes disagree and no value has a majority' };
+  if (contested) return { ...base, manualReason: 'nodes disagree and no value has a majority' };
   const refusal = nodeParityActionRefusal(action);
   return refusal ? { ...base, manualReason: refusal } : { ...base, action };
 }
@@ -204,7 +215,7 @@ function parityFix(
 function parityCheck(item: ParityItem, nodes: NodeParityReport[]): GatewayDoctorCheck {
   const { id, label } = item;
   const values = nodes.map((node) => item.value(node.facts!));
-  const { value: expected, tied } = baselineValue(values);
+  const { value: expected, majority } = baselineValue(values);
   if (!expected)
     return {
       id,
@@ -226,7 +237,7 @@ function parityCheck(item: ParityItem, nodes: NodeParityReport[]): GatewayDoctor
       entry.node,
       baseline,
       `expected ${expected}; ${found(entry)}`,
-      tied && entry.value !== null,
+      !majority && entry.value !== null,
     ),
   );
   return {
@@ -283,6 +294,12 @@ export function nodeParityChecks(reports: NodeParityReport[]): GatewayDoctorChec
   ];
 }
 
+function deployInstance(home: string | undefined): NodeParityReport['instance'] {
+  const name = home && path.posix.basename(home).replace(/^\./, '');
+  if (name === 'farmslot') return 'prod';
+  return name === 'farmslot-dev' ? 'dev' : undefined;
+}
+
 async function probeConnectedNodes(): Promise<NodeParityReport[]> {
   const pools = await loadPoolConfigs();
   const nodes = getAllNodes().sort((left, right) => left.machine.localeCompare(right.machine));
@@ -295,7 +312,8 @@ async function probeConnectedNodes(): Promise<NodeParityReport[]> {
         const vars = await loadSlotVars(slots[0].id);
         const env = vars.machineEnv ?? {};
         const skillsDir = env.METAMASK_SKILLS_DIR;
-        report = { machine, host: vars.sshTarget || vars.host, skillsDir };
+        const instance = deployInstance(farmPaths?.home);
+        report = { machine, host: vars.sshTarget || vars.host, skillsDir, instance };
         const request: NodeParityRequest = {
           nodeBins: Object.fromEntries(
             Object.entries(env).filter(([name]) => /(^|_)NODE\d*_BIN$/.test(name)),

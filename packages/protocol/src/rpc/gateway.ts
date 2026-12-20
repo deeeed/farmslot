@@ -4,6 +4,7 @@
 // origin's default branch). There is no semver release stream, so "a new version
 // is available" is expressed as the local HEAD being behind origin/<branch>.
 
+import type { NodeDeployParams } from './nodes.js';
 import type { UpstreamObservation } from './resource-observers.js';
 
 /** Lightweight authenticated liveness response with no filesystem or network I/O. */
@@ -202,7 +203,7 @@ export type NodeParityFixAction =
       /** The target has no checkout: clone the baseline's instead of moving to `sha`. */
       clone: boolean;
     }
-  | { kind: 'node-deploy'; machine: string };
+  | { kind: 'node-deploy'; machine: string; instance: NonNullable<NodeDeployParams['instance']> };
 
 /** What one node needs to pass a parity check. */
 export type NodeParityFix = {
@@ -243,7 +244,7 @@ export function nodeParityActionRefusal(action: NodeParityFixAction): string | n
         return 'unsafe Skills directory';
       return COMMIT_SHA.test(action.sha) ? null : 'unsafe Skills commit';
     case 'node-deploy':
-      return null;
+      return ['dev', 'prod'].includes(action.instance) ? null : 'unknown node instance';
     default:
       return 'unknown action; update this client';
   }

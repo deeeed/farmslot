@@ -103,7 +103,8 @@ async function gateway(t: TestContext, root: string, machines: string[]) {
       ['--input-type=module', '-e', script, JSON.stringify(request)],
       { env: { HOME: path.join(root, machine), PATH: `${root}/bin:/usr/bin:/bin`, FLEET: root } },
     );
-    return { machine, host: machine, skillsDir: '~/my skills', facts: JSON.parse(stdout) };
+    const facts = JSON.parse(stdout);
+    return { machine, host: machine, skillsDir: '~/my skills', instance: 'prod' as const, facts };
   };
   const answer = async (method: string, params: { machine?: string }) => {
     if (method === 'nodes.deploy') {
