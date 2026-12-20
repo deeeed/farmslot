@@ -112,15 +112,18 @@ export type Landing = (sequence: number) => NativeTimelineEntry | undefined;
 
 /**
  * Finds the entry a jump lands on, the same one `transcriptRowFor` does: the entry before the
- * first later one. Keys are not always in order, so the search runs on the highest key so far.
+ * first later one. Keys are not always in order, so the search runs on the highest key so far,
+ * read once when a reader first asks.
  */
 export function createLanding(entries: readonly NativeTimelineEntry[]): Landing {
-  let highest = Number.NEGATIVE_INFINITY;
-  // The first entry is where a jump before it lands, so its own key never counts.
-  const reach = entries.map(({ key }, index) =>
-    index ? (highest = Math.max(highest, key)) : highest,
-  );
+  let reach: number[] | undefined;
+  const readReach = () => {
+    let highest = Number.NEGATIVE_INFINITY;
+    // The first entry is where a jump before it lands, so its own key never counts.
+    return entries.map(({ key }, index) => (index ? (highest = Math.max(highest, key)) : highest));
+  };
   return (sequence) => {
+    reach ??= readReach();
     let low = 0;
     let high = reach.length;
     while (low < high) {

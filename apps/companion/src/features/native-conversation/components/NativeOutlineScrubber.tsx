@@ -194,6 +194,12 @@ export function NativeOutlineScrubber(props: NativeOutlineScrubberProps) {
     scrub.current = undefined;
     setTarget(undefined);
   };
+  // Every finger is up. A scrub still open took the id of a finger that landed beside the track in
+  // the same instant, and no lift will come for it.
+  const release = (event: GestureResponderEvent) => {
+    lift(event);
+    if (scrub.current) cancel();
+  };
   const step = (by: 1 | -1) => {
     const next = neighbourBookmark(bookmarks, here, by);
     if (next) setTarget({ sequence: next.sequence, pinned: true });
@@ -220,6 +226,7 @@ export function NativeOutlineScrubber(props: NativeOutlineScrubberProps) {
         onResponderGrant={(event) => follow(event.nativeEvent)}
         onResponderMove={move}
         onTouchEnd={lift}
+        onResponderRelease={release}
         onResponderTerminate={cancel}
       >
         <View pointerEvents="none" style={styles.track}>
