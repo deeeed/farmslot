@@ -7,10 +7,15 @@ import type {
   NativeSessionWorkLinks,
 } from '@farmslot/protocol';
 
-import { litBindings, litText } from '../../testing/lit-text.js';
+import { litBindings, litButtonClick, litText } from '../../testing/lit-text.js';
 import type { PaletteSessionResults } from '../shared/command-palette-sessions.js';
 
-import { renderLinkPopover, updateSessionLinks } from './native-link-popover.js';
+import {
+  type LinkPopoverContext,
+  type LinkPopoverView,
+  renderLinkPopover,
+  updateSessionLinks,
+} from './native-link-popover.js';
 import { renderNativeSessionHeader } from './native-session-header.js';
 import type { NativeWorkerViewTarget } from './native-worker-target.js';
 
@@ -37,17 +42,35 @@ const links: NativeSessionWorkLinks = {
   dropIds: [],
 };
 
-test('popover offers Dismiss for auto links and Remove for manual ones, passing the removal', () => {
-  const removed: unknown[] = [];
-  const template = renderLinkPopover({
+const NEW_VIEW: LinkPopoverView = {
+  adding: false,
+  editing: false,
+  filter: 'all',
+  query: '',
+  draft: '',
+};
+const popover = (context: Partial<LinkPopoverContext>) =>
+  renderLinkPopover({
     links,
-    draft: '',
+    view: NEW_VIEW,
     busy: false,
     error: '',
-    onDraft() {},
+    onView() {},
     onAdd() {},
-    onRemove: (remove) => removed.push(remove),
+    onRemove() {},
     onClose() {},
+    ...context,
+  });
+const testIds = (template: unknown) =>
+  [...litText(template).matchAll(/data-testid="([^"]+)"/g)].map((match) => match[1]);
+
+test('popover offers Dismiss for auto links and Remove for manual ones, passing the removal', () => {
+  const removed: unknown[] = [];
+  // Browsing shows no removal controls; editing puts one on each row.
+  assert.ok(!testIds(popover({})).includes('native-link-remove'));
+  const template = popover({
+    view: { ...NEW_VIEW, editing: true },
+    onRemove: (remove) => removed.push(remove),
   });
   const text = litText(template);
   assert.match(text, /deeeed\/farmslot#3012[\s\S]*auto[\s\S]*Dismiss/);
@@ -64,7 +87,8 @@ test('popover offers Dismiss for auto links and Remove for manual ones, passing 
 test('popover rows show resolved drop labels, kind and age, and open or remove the linked id', () => {
   const removed: unknown[] = [];
   const createdAt = new Date(Date.now() - 2 * 3_600_000).toISOString();
-  const template = renderLinkPopover({
+  const template = popover({
+    view: { ...NEW_VIEW, editing: true },
     links: { ...links, prs: [], tickets: [], runIds: [], dropIds: ['d1aaaaaa-1', 'gone0000-9'] },
     drops: [
       {
@@ -77,25 +101,58 @@ test('popover rows show resolved drop labels, kind and age, and open or remove t
         artifact: { contentType: 'text/html', byteLength: 1, sha256: 'x', path: '/p' },
       },
     ],
-    draft: '',
-    busy: false,
-    error: '',
-    onDraft() {},
-    onAdd() {},
     onRemove: (remove) => removed.push(remove),
-    onClose() {},
   });
   const text = litText(template);
   assert.match(text, /Release board[\s\S]*HTML[\s\S]*2h ago[\s\S]*Remove/);
-  // A drop missing from the list keeps its short id.
+  // A drop missing from the list keeps its short id and its place, newest attached first.
   assert.match(text, /drop gone0000[\s\S]*Remove/);
   assert.deepEqual(litBindings(template, /href=$/), [
-    '#drops?drop=d1aaaaaa-1',
     '#drops?drop=gone0000-9',
+    '#drops?drop=d1aaaaaa-1',
   ]);
   const clicks = litBindings(template, /@click=$/).filter((value) => typeof value === 'function');
   for (const click of clicks) (click as () => void)();
-  assert.deepEqual(removed, [{ dropIds: ['d1aaaaaa-1'] }, { dropIds: ['gone0000-9'] }]);
+  assert.deepEqual(removed, [{ dropIds: ['gone0000-9'] }, { dropIds: ['d1aaaaaa-1'] }]);
+});
+
+test('popover filters and searches above the rows, and keeps the form behind + Add', () => {
+  const changes: Partial<LinkPopoverView>[] = [];
+  const many = { ...links, dropIds: Array.from({ length: 50 }, (_, i) => `drop-${i}`) };
+  const onView = (change: Partial<LinkPopoverView>) => changes.push(change);
+  const browsing = popover({ links: many, onView });
+  assert.deepEqual(testIds(browsing).slice(0, 10), [
+    'native-link-popover',
+    'native-link-edit',
+    'native-link-add-toggle',
+    'native-link-close',
+    ...Array<string>(5).fill('native-link-filter'),
+    'native-link-search',
+  ]);
+  assert.match(
+    litText(browsing),
+    /Linked work \(53\)[\s\S]*All 53[\s\S]*Drops 50[\s\S]*PRs 1[\s\S]*Tickets 1[\s\S]*Runs 1/,
+  );
+  assert.equal(litBindings(browsing, /href=$/)[0], '#drops?drop=drop-49');
+  // Three links need no search field.
+  assert.ok(!testIds(popover({})).includes('native-link-search'));
+
+  const runs = popover({ links: many, view: { ...NEW_VIEW, filter: 'run' } });
+  assert.deepEqual(litBindings(runs, /href=$/), ['#run/run-1']);
+  const nothingFound = popover({ links: many, view: { ...NEW_VIEW, query: 'zzz' } });
+  assert.match(litText(nothingFound), /All 0[\s\S]*No linked work matches/);
+
+  assert.ok(!testIds(browsing).includes('native-link-form'));
+  litButtonClick(browsing, 'native-link-add-toggle')?.();
+  const adding = popover({ links: many, view: { ...NEW_VIEW, adding: true }, onView });
+  const order = testIds(adding);
+  assert.ok(order.indexOf('native-link-form') < order.indexOf('native-link-filter'));
+  assert.match(litText(adding), /<label for="native-link-input">Link work item<\/label>/);
+  litButtonClick(adding, 'native-link-cancel')?.();
+  assert.deepEqual(changes, [
+    { adding: true, draft: '' },
+    { adding: false, draft: '' },
+  ]);
 });
 
 test('updateSessionLinks calls native.session.links.update with the session target', async () => {

@@ -1,0 +1,1 @@
+- The Linked work popover in Chat lists the newest links first, with type filter chips, counts and search above a scrolling list. `+ Add` opens a labelled form, and Remove shows only while `Edit` is on.

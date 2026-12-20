@@ -1,0 +1,2 @@
+- The Linked work sheet now opens on its list with the newest links first, type filter chips with counts, and a search field above the scrolling rows.
+- Adding a link moved from the bottom of the list to a `+ Add` form under the header, and Remove shows only while `Edit` is on.

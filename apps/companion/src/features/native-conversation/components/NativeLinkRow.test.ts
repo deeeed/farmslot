@@ -122,18 +122,22 @@ test('linked-work rows show resolved drop label, kind and age, and keep open and
   );
   const opened: string[] = [];
   const removed: unknown[] = [];
-  const markup = rows
-    .map((row) =>
-      renderToStaticMarkup(
-        React.createElement(NativeLinkRow, {
-          row,
-          busy: false,
-          onOpen: (item) => opened.push(item.id),
-          onRemove: (remove) => removed.push(remove),
-        }),
-      ),
-    )
-    .join('');
+  const render = (editing: boolean) =>
+    rows
+      .map((row) =>
+        renderToStaticMarkup(
+          React.createElement(NativeLinkRow, {
+            row,
+            editing,
+            busy: false,
+            onOpen: (item) => opened.push(item.id),
+            onRemove: (remove) => removed.push(remove),
+          }),
+        ),
+      )
+      .join('');
+  assert.doesNotMatch(render(false), /Remove/);
+  const markup = render(true);
   assert.match(markup, /Release board[\s\S]*MD · 3h ago[\s\S]*Remove/);
   assert.match(markup, /drop 00000002/);
   for (const id of [dropId(1), dropId(2)]) {

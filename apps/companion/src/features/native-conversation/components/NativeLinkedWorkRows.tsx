@@ -1,33 +1,14 @@
-import {
-  type NativeSessionWorkLinksRemoval,
-  resolveSessionWorkLinkDrops,
-  type SessionWorkLinkItem,
-} from '@farmslot/protocol';
+import type { ReactNode } from 'react';
+
+import type { DropItem } from '@farmslot/protocol';
 
 import { useDrops } from '../../clipboard/use-clips';
 
-import { NativeLinkRow } from './NativeLinkRow';
-
-/** Linked-work rows with drops resolved against the farm's drop list for label, kind and age. */
+/** Reads the farm's drop list for the linked-work rows; its store imports load with this file. */
 export function NativeLinkedWorkRows({
-  rows,
-  busy,
-  onOpen,
-  onRemove,
+  children,
 }: {
-  rows: SessionWorkLinkItem[];
-  busy: boolean;
-  onOpen: (row: SessionWorkLinkItem) => void;
-  onRemove: (remove: NativeSessionWorkLinksRemoval) => void;
+  children: (drops: readonly DropItem[] | undefined) => ReactNode;
 }) {
-  const drops = useDrops();
-  return resolveSessionWorkLinkDrops(rows, drops.data?.drops).map((row) => (
-    <NativeLinkRow
-      key={`${row.kind}:${row.id}`}
-      row={row}
-      busy={busy}
-      onOpen={onOpen}
-      onRemove={onRemove}
-    />
-  ));
+  return children(useDrops().data?.drops);
 }
