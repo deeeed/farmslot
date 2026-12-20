@@ -36,6 +36,7 @@ const MODIFIERS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
 const KEYS = {
   Escape: ['Escape', 27],
   Enter: ['Enter', 13, '\r'],
+  Tab: ['Tab', 9],
   ArrowDown: ['ArrowDown', 40],
   ArrowUp: ['ArrowUp', 38],
   '/': ['Slash', 191, '/'],
@@ -101,7 +102,8 @@ async function chatComposer({ page, drive, press }, chat) {
 
 const pane = () => tmux('capture-pane', '-p', '-t', 'kb-shell');
 
-async function terminal({ page, drive, press, client }) {
+async function terminal(ctx) {
+  const { page, drive, press, client } = ctx;
   const { reach, shot } = drive;
   const worker = await until(async () => {
     const { workers } = await client.call('tmux.worker.list', {});
@@ -133,7 +135,31 @@ async function terminal({ page, drive, press, client }) {
   await press('Meta+Shift+l');
   await reach((s) => s.focus === 'page', 'Cmd+Shift+L leaves the terminal');
   assert.match(pane(), /i\/jkgf\?1\^\[\^C\s*$/, 'leaving sends nothing');
+  // A connection that drops and returns is nobody's request: focus stays where the operator left it.
+  assert.equal(await reconnect(ctx), 'page', 'a recovered terminal leaves focus alone');
+  await open({ page }, `#sessions?${link}`);
+  await reach((s) => s.live && s.focus === 'terminal', 'opened again');
+  assert.equal(await reconnect(ctx), 'terminal', 'and returns it to the terminal they were in');
+  await press('Shift+Escape');
+  await reach((s) => s.focus === 'page', 'left the recovered terminal');
   log('terminal');
+}
+
+/** Drops the page's gateway connection, and answers where focus is once the terminal is back. */
+async function reconnect({ drive }) {
+  await drive.read(
+    "window.proofView=all.find(e=>e.tagName==='TERMINAL-VIEW');window.proofSockets.forEach(s=>s.close());return true;",
+  );
+  // A tmux pane gets a new view once the connection is back.
+  await until(
+    () =>
+      drive.read(
+        "return all.some(e=>e.tagName==='TERMINAL-VIEW'&&e!==window.proofView&&e._attachPhase==='live');",
+      ),
+    'terminal recovered',
+    30_000,
+  );
+  return (await drive.state()).focus;
 }
 
 async function workbench({ page, drive, press, create }, [alpha, beta]) {
@@ -183,6 +209,23 @@ async function workbench({ page, drive, press, create }, [alpha, beta]) {
 
   await press('Shift+Escape', 'g', 's');
   await reach((s) => s.bench && s.rows.length > 0, 'g s returns to the rail');
+  // Tab moves focus between rows without selecting. Enter opens the row in focus.
+  await stepTo(keyOf(beta));
+  await press('Tab', 'Enter');
+  const tabbed = await reach((s) => s.focus === 'composer', 'Enter after Tab');
+  assert.equal(tabbed.chat, alpha.id, 'the row in focus, not the one selected');
+  await press('Shift+Escape', 'g', 's');
+  await reach((s) => s.bench && s.rows.length > 0, 'the rail after Tab');
+  // Escape while Enter still waits for its results: they must not open anything.
+  await press('f');
+  await reach((s) => s.focus === 'search', 'f for a slow search');
+  await drive.read('window.proofListDelay=700;return true;');
+  await page.session.call('Input.insertText', { text: 'kb-alpha' });
+  await press('Enter', 'Escape');
+  const dropped = await reach((s) => s.rows.length === 1, 'the slow results');
+  assert.ok(dropped.bench && dropped.focus !== 'composer', 'Escape drops a waiting Enter');
+  await open({ page }, '#sessions');
+  await reach((s) => s.rows.length > 1, 'the rail unfiltered');
   await press('f');
   await reach((s) => s.focus === 'search', 'f focuses search');
   await page.session.call('Input.insertText', { text: 'kb-beta' });
@@ -224,7 +267,7 @@ async function shell({ page, drive, press }, alpha) {
     ['d', 'decisions'],
     ['p', 'prs'],
     ['r', 'drops'],
-    [',', 'settings'],
+    [',', 'config'],
     ['s', 'sessions'],
   ]) {
     await press('g', key);
@@ -308,6 +351,14 @@ async function breakChecks({ page, drive, press }, alpha) {
       (s) => s.row !== '',
     ],
     [
+      'focusedRow',
+      '#sessions',
+      (s) => s.rows.length > 2,
+      `all.find(e=>e.tagName==='SESSIONS-WORKBENCH')._keyboard.focusedRow=()=>undefined;`,
+      ['j', 'Tab', 'j'],
+      (s) => s.row === s.rows[2],
+    ],
+    [
       'page shortcuts',
       '#sessions',
       (s) => s.rows.length > 0,
@@ -354,6 +405,13 @@ async function breakTerminal({ drive, press }) {
 async function prove({ client, create, page, drive }) {
   await resize(page, 1280, 860, false);
   tmux('new-session', '-d', '-s', 'kb-shell', 'stty raw -echo; exec cat -v');
+  // Lets the proof drop the gateway connection and slow the session list down.
+  await page.session.call('Page.addScriptToEvaluateOnNewDocument', {
+    source: `window.proofSockets=new Set();const send=WebSocket.prototype.send;
+      WebSocket.prototype.send=function(data){window.proofSockets.add(this);
+        if(window.proofListDelay&&String(data).includes('workbench.list'))setTimeout(()=>send.call(this,data),window.proofListDelay);
+        else send.call(this,data);};`,
+  });
   const chats = [];
   for (const name of ['kb-alpha', 'kb-beta'])
     chats.push((await until(() => create({ name }), name, 90_000)).session);

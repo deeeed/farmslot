@@ -88,7 +88,11 @@ export class TerminalView extends TerminalViewState implements TerminalViewHost 
   /** Focuses the terminal. False while it is not mounted, or a native worker's chat covers it. */
   focusTerminal(): boolean {
     if (!this._terminal || !isShown(this._termContainer)) return false;
-    this._terminal.focus();
+    // A polled terminal takes no keys itself; its input bar sends them.
+    const inputBar =
+      this._mode === 'poll' ? this.renderRoot.querySelector<HTMLElement>('.input-field') : null;
+    if (inputBar) inputBar.focus();
+    else this._terminal.focus();
     return true;
   }
 

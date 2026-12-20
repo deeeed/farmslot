@@ -40,6 +40,12 @@ export function deepActiveElement(): HTMLElement | null {
   return active instanceof HTMLElement ? active : null;
 }
 
+/** Whether the keyboard is in some text input, so something that finished loading must not take it. */
+export function isTyping(): boolean {
+  const active = deepActiveElement();
+  return Boolean(active?.isContentEditable || active?.matches('input, textarea, select'));
+}
+
 type InputView = HTMLElementTagNameMap['native-session-view' | 'terminal-view'];
 
 /** The view whose input the keyboard left last, so Shift+Escape returns to that split pane. */

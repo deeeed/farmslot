@@ -29,6 +29,7 @@ export interface WorkbenchRailCallbacks {
   onKindChange(kind: WorkbenchKindFilter): void;
   onQueryInput(query: string): void;
   onSearchKeyDown(event: KeyboardEvent): void;
+  onSearchBlur(): void;
   onSelectRow(key: WorkbenchRowKey): void;
   onLoadMoreRows(): void;
   onLoadMoreClaims(): void;
@@ -185,6 +186,7 @@ function renderRailFilters(state: WorkbenchRailState, cb: WorkbenchRailCallbacks
         cb.onQueryInput((event.target as HTMLInputElement).value);
       }}
       @keydown=${cb.onSearchKeyDown}
+      @blur=${cb.onSearchBlur}
     />
   </div>`;
 }

@@ -440,6 +440,10 @@ export class SessionsWorkbench extends LitElement implements WorkbenchKeyboardHo
           onQueryInput: (query) => this._handleQueryInput(query),
           onSearchKeyDown: (event) =>
             this._keyboard.onSearchKeyDown(event, () => this._openFirstMatch()),
+          // Leaving the box also drops an Enter whose results have not arrived.
+          onSearchBlur: () => {
+            this._openFirstOf = undefined;
+          },
           onSelectRow: (key) => this._selectRow(key),
           onLoadMoreRows: () => this._loadMoreRows(),
           onLoadMoreClaims: () => this._claims.loadMore(),

@@ -90,6 +90,11 @@ async function openSessionInput(
     if (!worker) throw new Error(`tmux session ${ref.tmuxSession} is no longer running.`);
     const query = new URLSearchParams({ worker: encodeWorkerTerminalRef(worker.ref) });
     navigateHash(`#sessions?${query}`);
+    focusWhenReady(() =>
+      deepQueryAll('terminal-view').some(
+        (view) => view.workerRefJson === query.get('worker') && view.focusTerminal(),
+      ),
+    );
   }
 }
 
@@ -113,6 +118,10 @@ export class WorkbenchKeyboard implements ReactiveController {
       control: isOnControl(event),
     });
     if (action.kind === 'none' || isModalShown()) return;
+    // Tab moves focus between rows without selecting them; the keys act on the row in focus.
+    const focused = this.focusedRow(event);
+    if (focused && (action.kind === 'step-row' || action.kind === 'open-row'))
+      this.host.stepToRow(focused.key);
     let handled = true;
     if (action.kind === 'step-row') this.step(action.direction);
     else if (action.kind === 'open-row') handled = this.openSelected();
@@ -164,6 +173,13 @@ export class WorkbenchKeyboard implements ReactiveController {
       if (stillWanted()) this.host.reportOpenError(`Could not open ${record.title}: ${reason}`);
     });
     return true;
+  }
+
+  private focusedRow(event: KeyboardEvent): WorkbenchRecord | undefined {
+    const [target] = event.composedPath();
+    const row = target instanceof Element ? target.closest('[data-workbench-row]') : null;
+    const key = row?.getAttribute('data-workbench-row');
+    return key ? this.host.shownRows().find((record) => record.key === key) : undefined;
   }
 
   private step(direction: -1 | 1): void {
