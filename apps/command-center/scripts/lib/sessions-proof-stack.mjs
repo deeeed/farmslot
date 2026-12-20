@@ -263,11 +263,12 @@ export const reload = ({ page }) => load(page, 'Page.reload', {});
 
 /**
  * Boots the stack over the runs and records `seedScript` writes, signs a browser in, and hands the
- * proof `{ client, create, page, errors, runs }`. Any console or page error fails it.
+ * proof `{ client, create, page, errors, runs }`. Any console or page error fails it. `built` serves
+ * `ui/dist` as it was last built, instead of the sources.
  */
-export async function runProof(seedScript, stateBody, prove) {
+export async function runProof(seedScript, stateBody, prove, { built = false } = {}) {
   try {
-    await withStack(seedScript, stateBody, prove);
+    await withStack(seedScript, stateBody, prove, built);
     log('PASS', output);
   } finally {
     try {
@@ -283,7 +284,25 @@ export async function runProof(seedScript, stateBody, prove) {
   }
 }
 
-async function withStack(seedScript, stateBody, prove) {
+/** The app from its sources, or the built bundle, proxying the private gateway either way. */
+async function serveUi(built) {
+  const vite = await import('vite');
+  const shared = {
+    configFile: path.join(source, 'apps/command-center/ui/vite.config.ts'),
+    logLevel: 'error',
+  };
+  const listen = { host: '127.0.0.1', port: uiPort, strictPort: true };
+  if (built) return vite.preview({ ...shared, preview: listen });
+  const server = await vite.createServer({
+    ...shared,
+    cacheDir: path.join(temporary, 'vite-cache'),
+    define: { 'import.meta.env.VITE_FARMSLOT_DEV_GATEWAY_PORT': JSON.stringify('') },
+    server: { ...listen, hmr: false },
+  });
+  return server.listen();
+}
+
+async function withStack(seedScript, stateBody, prove, built) {
   sandboxGatewayIdentity(home, url, machine);
   const seeded = path.join(temporary, 'seed.json');
   execFileSync(process.execPath, ['--import', 'tsx', seedScript, seeded], {
@@ -304,19 +323,9 @@ async function withStack(seedScript, stateBody, prove) {
   tmux('new-session', '-d', '-s', 'wb-metro', 'sleep 600');
   tmux('set-option', '-t', 'wb-metro', 'remain-on-exit', 'on');
 
-  const { createServer } = await import('vite');
   process.env.FARMSLOT_DEV_UI_HMR = '0';
   process.env.GATEWAY_PORT = String(port);
-  const [vite] = await Promise.all([
-    createServer({
-      configFile: path.join(source, 'apps/command-center/ui/vite.config.ts'),
-      cacheDir: path.join(temporary, 'vite-cache'),
-      logLevel: 'error',
-      define: { 'import.meta.env.VITE_FARMSLOT_DEV_GATEWAY_PORT': JSON.stringify('') },
-      server: { host: '127.0.0.1', port: uiPort, strictPort: true, hmr: false },
-    }).then((server) => server.listen()),
-    startGateway(),
-  ]);
+  const [vite] = await Promise.all([serveUi(built), startGateway()]);
   // A closing page can reset its proxied gateway socket; unhandled, that would skip the cleanup.
   vite.httpServer.on('connection', (socket) =>
     socket.on('error', (error) => {

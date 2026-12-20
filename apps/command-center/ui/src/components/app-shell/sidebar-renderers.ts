@@ -118,6 +118,16 @@ function renderSidebarSectionStyles(sidebarExpanded: boolean) {
       margin: 0;
       padding: 0 0 4px;
     }
+    farm-app .fa-shortcuts-btn {
+      padding: 2px 8px;
+      border: 1px solid ${colors.bgCardHover};
+      border-radius: 4px;
+      background: transparent;
+      color: ${colors.textMuted};
+      font: inherit;
+      font-size: 11px;
+      cursor: pointer;
+    }
     farm-app .fa-sidebar-shortcuts {
       display: flex;
       flex-wrap: wrap;
@@ -246,6 +256,18 @@ export function renderShellSidebar(host: AppShellHost) {
       ${renderSecondaryShortcuts(host, secondary)}
       <div class="fa-sidebar-footer">
         ${renderSettingsFooterButton(host)} ${renderAccountControl(host)} ${renderDraftNotice()}
+        <button
+          type="button"
+          class="fa-shortcuts-btn"
+          data-testid="sidebar-shortcuts-help"
+          title="Keyboard shortcuts (?)"
+          aria-label="Keyboard shortcuts"
+          @click=${() => {
+            host.shortcutsOpen = true;
+          }}
+        >
+          <kbd>?</kbd>
+        </button>
         ${renderVersionFooter(host)}
       </div>
       ${isLocalhostOrigin()

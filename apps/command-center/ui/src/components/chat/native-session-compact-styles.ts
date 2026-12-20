@@ -275,4 +275,21 @@ export const nativeSessionCompactStyles = css`
     min-height: 0;
     border-left: 0;
   }
+  /* Takes only the room the controls leave, so it never adds a line. */
+  .key-hint {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    opacity: 0.75;
+  }
+  .key-hint kbd {
+    font: inherit;
+  }
+  @media (hover: none), (max-width: 720px) {
+    .key-hint {
+      display: none;
+    }
+  }
 `;

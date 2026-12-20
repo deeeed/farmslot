@@ -9,7 +9,7 @@ import {
 } from '../terminal-view-model.js';
 import { syncTerminalRunnerAccent } from '../terminal-view-styles.js';
 
-import { initTerminalRuntime } from './pty-controller.js';
+import { initTerminalRuntime, noteDroppedTerminal } from './pty-controller.js';
 import { disposeTerminal, teardownTerminalStreams } from './stream-teardown.js';
 import { enterTerminalPostmortem, subscribeTerminal } from './subscribe-controller.js';
 import { refreshTmuxList } from './tmux-controller.js';
@@ -139,6 +139,7 @@ export async function handleTerminalReconnect(host: TerminalViewHost): Promise<v
   host._exited = false;
   host._lastSubscribeError = '';
   host._log('reconnect');
+  host._terminal?.focus();
 
   // Immediate visual feedback
   host._terminal?.clear();
@@ -174,6 +175,7 @@ export function handleGatewayConnection(host: TerminalViewHost, state: Connectio
 
   if (state === 'disconnected') {
     host._log('gateway disconnected');
+    if (host._activeSubscribeIdentity) noteDroppedTerminal(host);
     host._reconnecting = true;
     host._attachPhase = 'idle';
     host._recoveryMessage = 'Waiting for gateway';

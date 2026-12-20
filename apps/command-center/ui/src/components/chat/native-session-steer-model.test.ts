@@ -3,6 +3,8 @@ import { test } from 'node:test';
 
 import { resolveQuickAsksForContext } from '@farmslot/protocol';
 
+import { isFocusInputKey } from '../../utils/keyboard-shortcuts-model.js';
+
 import {
   buildNativeSessionSteerChips,
   isEditableShortcutTarget,
@@ -65,6 +67,11 @@ test('isSplitDrawerShortcutKey matches Cmd+Shift+D / Ctrl+Shift+D always and des
     false,
   );
   assert.equal(isSplitDrawerShortcutKey({ key: 'k', metaKey: true, shiftKey: true }), false);
+  // Cmd+Shift+L belongs to the message box and terminal shortcuts, and the drawer leaves it alone.
+  const inputToggle = { key: 'l', metaKey: true, ctrlKey: false, altKey: false, shiftKey: true };
+  assert.equal(isSplitDrawerShortcutKey(inputToggle), false);
+  assert.equal(isFocusInputKey(inputToggle), true);
+  assert.equal(isFocusInputKey({ ...inputToggle, key: 'd' }), false);
 });
 
 test('buildNativeSessionSteerChips hides when disabled, typing, or recording voice', () => {

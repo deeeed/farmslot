@@ -18,6 +18,10 @@ import { isCommandPaletteShortcutKey } from '../shared/command-palette-shortcut.
 
 import { applyWorkspaceAnchorNavigation, isPrimaryUnmodifiedClick } from './anchor-navigation.js';
 import { openFullCopilot, setCopilotOverlayOpen } from './copilot-controller.js';
+import {
+  createShortcutHandler,
+  runKeyboardPaletteAction,
+} from './keyboard-shortcuts-controller.js';
 import { preloadShellRoutePanel } from './lazy-panels.js';
 import { dismissWhatsNew } from './modals-controller.js';
 import { runHiddenToolbarPaletteItem, setQuickActionsOpen } from './quick-actions-renderers.js';
@@ -29,9 +33,21 @@ function sectionMemoryScope(): string {
   );
 }
 
-export function navigateShellRoute(route: ShellRoute): void {
+function navigateShellPath(path: string): void {
   sectionRouteMemory.record(currentLocationSnapshot().hash, sectionMemoryScope());
-  navigateHash(`#${route}`);
+  navigateHash(`#${path}`);
+}
+
+export function navigateShellRoute(route: ShellRoute): void {
+  navigateShellPath(route);
+}
+
+/** Shortcuts first, then the keys that open and close the shell's own panels. */
+export function createShellKeyHandler(host: AppShellHost): (event: KeyboardEvent) => void {
+  const handleShortcut = createShortcutHandler(host, navigateShellPath);
+  return (event) => {
+    if (!handleShortcut(event)) handleGlobalShellKeyDown(host, event);
+  };
 }
 
 export async function loadShellDevHarness(host: AppShellHost): Promise<void> {
@@ -121,6 +137,11 @@ export function handleGlobalShellKeyDown(host: AppShellHost, e: KeyboardEvent): 
     host.commandPaletteOpen = false;
     return;
   }
+  if (e.key === 'Escape' && host.shortcutsOpen) {
+    // The open dialog takes its own Escape; this one came while it was still loading.
+    host.shortcutsOpen = false;
+    return;
+  }
   if (e.key === 'Escape' && host.quickActionsOpen) {
     e.preventDefault();
     setQuickActionsOpen(host, false);
@@ -153,6 +174,7 @@ export function handleGlobalShellKeyDown(host: AppShellHost, e: KeyboardEvent): 
   }
   if (isCommandPaletteShortcutKey(e)) {
     e.preventDefault();
+    host.shortcutsOpen = false;
     host.commandPaletteOpen = !host.commandPaletteOpen;
     return;
   }
@@ -172,6 +194,7 @@ export function handleGlobalShellKeyDown(host: AppShellHost, e: KeyboardEvent): 
 
 export function handleCommandPaletteSelect(host: AppShellHost, item: CommandPaletteItem): void {
   host.commandPaletteOpen = false;
+  if (runKeyboardPaletteAction(host, item.actionId, navigateShellPath)) return;
   if (item.actionId === 'open-copilot') {
     if (!host.featureFlags.copilot) return;
     openFullCopilot(host);

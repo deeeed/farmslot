@@ -92,6 +92,8 @@ export interface AppShellHost {
   versionDetailsCopied: boolean;
   whatsNewOpen: boolean;
   commandPaletteOpen: boolean;
+  /** Keyboard shortcuts reference (`?`). */
+  shortcutsOpen: boolean;
   copilotOverlayOpen: boolean;
   /** `✦` Quick Actions launcher menu. */
   quickActionsOpen: boolean;

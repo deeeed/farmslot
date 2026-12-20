@@ -30,6 +30,17 @@ export const terminalViewStyles = css`
     border-left-width: 3px;
   }
 
+  .key-hint {
+    font: inherit;
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    color: ${unsafeCSS(colors.textMuted)};
+    white-space: nowrap;
+  }
+  @media (hover: none), (max-width: 720px) {
+    .key-hint {
+      display: none;
+    }
+  }
   .header {
     display: flex;
     align-items: center;

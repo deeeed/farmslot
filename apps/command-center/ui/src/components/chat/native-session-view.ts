@@ -75,6 +75,7 @@ import {
   selectSession,
 } from './native-session-view/native-session-view-inventory-effects.js';
 import {
+  focusComposer,
   handleOpenFile,
   handleWindowKeyDown,
   startNewSessionHere,
@@ -232,6 +233,11 @@ export class NativeSessionView extends NativeSessionViewState {
     this.removeEventListener(NATIVE_SKILLS_APPLY_EVENT, this.onSkillsApply);
     flushDraftPersist(this);
     disconnectNativeSessionView(this, this.lifecycleListeners);
+  }
+
+  /** Focuses the message box, caret at the end. False when this view has none to type in. */
+  public focusComposer(): boolean {
+    return focusComposer(this);
   }
 
   /** Move only unsent composer text when the operator changes launch targets. */
@@ -403,5 +409,11 @@ export class NativeSessionView extends NativeSessionViewState {
   }
   override render() {
     return renderNativeSessionView(this);
+  }
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    'native-session-view': NativeSessionView;
   }
 }

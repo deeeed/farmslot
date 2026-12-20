@@ -65,6 +65,7 @@ import {
   openLazyPairingPanel,
   renderCommandPalette,
   renderLazyPairingPanel,
+  renderShortcutsModal,
   renderUpdateBanner,
   renderVersionDetailsModal,
   renderWhatsNewModal,
@@ -135,6 +136,7 @@ export class FarmApp extends LitElement implements AppShellHost {
   @state() versionDetailsCopied = false;
   @state() whatsNewOpen = false;
   @state() commandPaletteOpen = false;
+  @state() shortcutsOpen = false;
   @state() copilotOverlayOpen = false;
   @state() quickActionsOpen = false;
   @state() copilotDrawerTarget = 'primary';
@@ -424,7 +426,8 @@ export class FarmApp extends LitElement implements AppShellHost {
       </div>
 
       ${renderLazyPairingPanel(this)} ${renderVersionDetailsModal(this)}
-      ${renderWhatsNewModal(this)} ${renderCommandPalette(this)} ${renderCopilotOverlay(this)}
+      ${renderWhatsNewModal(this)} ${renderCommandPalette(this)} ${renderShortcutsModal(this)}
+      ${renderCopilotOverlay(this)}
     `;
   }
 }

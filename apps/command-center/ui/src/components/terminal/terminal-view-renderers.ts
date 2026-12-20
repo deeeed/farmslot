@@ -3,16 +3,8 @@ import { html } from 'lit';
 import { Methods, type ResolvedQuickAsk } from '@farmslot/protocol';
 import { type nativeWorkerTabs, nativeWorkerTargetLive } from '@farmslot/review-dispatch';
 
-import '../shared/workspace-pin.js';
-
-import { renderRunTitle } from '../shared/run-title.js';
-import { renderRunnerModelBadge } from '../shared/runner-model-badge-render.js';
-
-import {
-  terminalAttachOverlay,
-  type TerminalAttachPhase,
-  terminalShowsLiveBadge,
-} from './terminal-view-attach-model.js';
+import { terminalAttachOverlay, type TerminalAttachPhase } from './terminal-view-attach-model.js';
+import { renderTerminalHeader } from './terminal-view-header.js';
 
 export type TerminalMode = 'pty' | 'poll' | 'none';
 
@@ -29,23 +21,6 @@ export interface TmuxWindowSummary {
   name: string;
   active: boolean;
   panes: Array<{ index: number; active: boolean }>;
-}
-
-export function renderRunnerBadge(runner: string, model: string, agent: string) {
-  return runner ? renderRunnerModelBadge({ runner, model, idle: !agent || agent === 'idle' }) : '';
-}
-
-export function renderTerminalModeBadge(mode: TerminalMode, attachPhase: TerminalAttachPhase) {
-  if (terminalShowsLiveBadge(mode, attachPhase)) {
-    return html`<span class="badge mode-pty">LIVE</span>`;
-  }
-  if (mode === 'poll' && attachPhase === 'live') {
-    return html`<span class="badge mode-poll">OBSERVE</span>`;
-  }
-  if (mode === 'pty' && attachPhase !== 'idle') {
-    return html`<span class="badge mode-connecting">ATTACH</span>`;
-  }
-  return '';
 }
 
 export interface TmuxToolbarContext {
@@ -319,53 +294,7 @@ export interface TerminalChromeContext {
 
 export function renderTerminalChrome(ctx: TerminalChromeContext) {
   return html`
-    <div class="header" @click=${ctx.onHeaderClick}>
-      <span class="slot-id">${ctx.targetLabel}</span>
-      ${ctx.slotTerminal ? html`<span class="badge mode-poll">SLOT TERMINAL</span>` : ''}
-      ${ctx.isWorkerTarget ? html`<span class="badge mode-pty">worker</span>` : ''}
-      ${!ctx.isWorkerTarget && ctx.lifecycle
-        ? html` <span class="badge ${ctx.lifecycle}">${ctx.lifecycle}</span> `
-        : ''}
-      ${renderRunnerBadge(ctx.runner, ctx.model, ctx.agent)}
-      ${renderTerminalModeBadge(ctx.mode, ctx.attachPhase)}
-      ${ctx.agent && ctx.agent !== ctx.lifecycle
-        ? html`<span class="agent-state">${ctx.agent}</span>`
-        : ''}
-      ${ctx.summary ? html`${renderRunTitle({ summary: ctx.summary }, 'task-summary')}` : ''}
-      <span style="flex:1"></span>
-      ${!ctx.isWorkerTarget && (ctx.slotId || ctx.runId)
-        ? html`
-            <workspace-pin .slotId=${ctx.slotId} .runId=${ctx.runId}></workspace-pin>
-            <a
-              class="slot-link"
-              href=${ctx.slotId ? `#slot/${ctx.slotId}` : `#run/${encodeURIComponent(ctx.runId)}`}
-              @click=${(event: Event) => event.stopPropagation()}
-              title="Open workspace"
-              >&#x2197;</a
-            >
-            ${!ctx.slotId
-              ? html`<a
-                  class="slot-link"
-                  data-testid="open-in-sessions"
-                  href=${`#terminal?run=${encodeURIComponent(ctx.runId)}`}
-                  @click=${(event: Event) => event.stopPropagation()}
-                  title="Open in Sessions"
-                  >Sessions</a
-                >`
-              : ''}
-          `
-        : ''}
-      ${ctx.hasTarget
-        ? html`<button
-            class="slot-link close"
-            type="button"
-            @click=${ctx.onCloseClick}
-            title="Close terminal view"
-          >
-            ×
-          </button>`
-        : ''}
-    </div>
+    ${renderTerminalHeader(ctx)}
     ${ctx.taskMarkdown
       ? html`
           <div class="progress-strip">

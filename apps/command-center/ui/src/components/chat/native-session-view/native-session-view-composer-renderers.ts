@@ -257,8 +257,8 @@ function renderComposerTextarea(
       data-testid="native-message"
       ?disabled=${!host.inputAllowed}
       aria-label="Message"
-      aria-keyshortcuts="/"
-      title="Press / to focus"
+      aria-keyshortcuts="/ i Shift+Escape"
+      title="Press i or / to focus, Shift+Esc to leave"
       rows=${host.compact ? 1 : 3}
       style=${host.compact && !host.draft ? 'height: auto' : nothing}
       placeholder=${composerState.placeholder}
@@ -354,6 +354,9 @@ function renderComposerActions(
           >· ${composerState.shortcutHint}</span
         >`
       : nothing}
+    <span class="meta key-hint" data-testid="native-focus-hint"
+      ><kbd>i</kbd> focus · <kbd>Shift+Esc</kbd> leave</span
+    >
   </div>`;
 }
 

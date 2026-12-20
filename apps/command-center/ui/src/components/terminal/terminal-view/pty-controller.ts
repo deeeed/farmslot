@@ -1,6 +1,8 @@
 import { Methods } from '@farmslot/protocol';
 
 import { gateway } from '../../../gateway-client.js';
+import { deepActiveElement, isTyping } from '../../../utils/keyboard-focus.js';
+import { isTerminalReleaseKey } from '../../../utils/keyboard-shortcuts-model.js';
 import {
   DISABLE_CLIENT_TRACKING_MODES_SEQ,
   filterOutgoingTerminalInput,
@@ -144,6 +146,24 @@ function handleMetaShortcut(
   return false;
 }
 
+/**
+ * Terminals that lost the gateway while the keyboard was elsewhere. Kept outside the view, because
+ * a tmux pane gets a new one when the connection returns.
+ */
+const droppedTargets = new Set<string>();
+/** What each view attached last. It can attach again to the same target, unasked. */
+const attachedTargets = new WeakMap<TerminalViewHost, string>();
+
+function targetKey(host: TerminalViewHost): string {
+  return JSON.stringify(host._targetParams());
+}
+
+/** Call when an attached terminal loses the gateway connection. */
+export function noteDroppedTerminal(host: TerminalViewHost): void {
+  const focused = deepActiveElement();
+  if (!focused || !host._termContainer?.contains(focused)) droppedTargets.add(targetKey(host));
+}
+
 export function setupPtyMode(host: TerminalViewHost): void {
   if (!host._terminal) return;
   if (host._ptyInputBound) {
@@ -196,6 +216,8 @@ export function setupPtyMode(host: TerminalViewHost): void {
   // Return false = we handled it (prevent browser + xterm default).
   // Return true  = let xterm.js handle it normally.
   host._terminal.attachCustomKeyEventHandler((e: KeyboardEvent) => {
+    // The shell moves focus out of the terminal on these; every other key is the PTY's.
+    if (isTerminalReleaseKey(e)) return false;
     if (e.type !== 'keydown') return true;
     // Ctrl+B — tmux prefix. Browsers may intercept this (bold shortcut, bookmarks, etc.)
     // Force it through to the PTY.
@@ -215,8 +237,13 @@ export function setupPtyMode(host: TerminalViewHost): void {
   host._xtermDataDisposable = host._terminal.onData(send);
   host._ptyInputBound = true;
 
-  // Focus terminal for keyboard capture
-  host._terminal.focus();
+  // A terminal just opened takes the keyboard. One coming back after a dropped connection, or
+  // attaching while the operator types elsewhere, does not.
+  const target = targetKey(host);
+  const comesBack = droppedTargets.delete(target);
+  const attachedBefore = attachedTargets.get(host) === target;
+  attachedTargets.set(host, target);
+  if (!attachedBefore && !comesBack && !isTyping()) host._terminal.focus();
 }
 
 export async function commitInitialPtySize(

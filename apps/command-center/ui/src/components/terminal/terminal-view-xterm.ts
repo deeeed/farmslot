@@ -2,6 +2,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 
 import { colors, fonts } from '../../styles/theme-tokens.js';
+import { isTerminalReleaseKey } from '../../utils/keyboard-shortcuts-model.js';
 
 import { installTerminalQuerySilencer } from './terminal-view-queries.js';
 
@@ -42,6 +43,8 @@ export function createTerminalRuntime(
   const fitAddon = new FitAddon();
   terminal.loadAddon(fitAddon);
   installTerminalQuerySilencer(terminal, isPaneDirectedInput);
+  // Until a PTY binds its own handler, which releases the same keys.
+  terminal.attachCustomKeyEventHandler((event) => !isTerminalReleaseKey(event));
   terminal.open(container);
   fitAddon.fit();
 

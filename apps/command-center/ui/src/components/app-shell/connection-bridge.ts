@@ -48,8 +48,8 @@ import { preloadShellRoutePanel, shellLazyPanels } from './lazy-panels.js';
 import { maybeOpenWhatsNew } from './modals-controller.js';
 import {
   applyShellHash,
+  createShellKeyHandler,
   dismissPhoneSidebar,
-  handleGlobalShellKeyDown,
   handleWorkspaceAnchorNavigation,
   navigateShellRoute,
 } from './navigation-controller.js';
@@ -108,6 +108,7 @@ export function bindPinnedNativeInventory(host: AppShellHost): void {
 export function syncShellState(host: AppShellHost, s: AppState): void {
   if (host.shownWorkspaceAccess !== 'farm') {
     if (host.commandPaletteOpen) host.commandPaletteOpen = false;
+    if (host.shortcutsOpen) host.shortcutsOpen = false;
     if (host.copilotOverlayOpen) host.copilotOverlayOpen = false;
   }
   const principalId = gateway.authenticatedPrincipalId;
@@ -185,7 +186,7 @@ export function connectShellSubscriptions(host: AppShellHost): () => void {
     applyShellHash(host);
     if (host.copilotOverlayOpen) host.requestUpdate();
   };
-  const onGlobalKeyDown = (event: KeyboardEvent) => handleGlobalShellKeyDown(host, event);
+  const onGlobalKeyDown = createShellKeyHandler(host);
   const onCopilotPrompt = (event: Event) =>
     handleCopilotPromptRequest(host, event as CustomEvent<CopilotPromptRequestDetail>);
   const onOpenCopilotOverlay = () => handleOpenCopilotOverlayEvent(host);
