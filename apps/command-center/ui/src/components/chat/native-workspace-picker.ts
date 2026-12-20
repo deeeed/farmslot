@@ -23,6 +23,8 @@ import {
   buildFarmWorkspaceView,
   type FarmWorkspaceView,
   type PickerSession,
+  type SessionListStatus,
+  sessionListVouches,
 } from './native-workspace-picker-farms.js';
 import {
   extractNativePickerNodes,
@@ -59,8 +61,7 @@ export class NativeWorkspacePicker extends LitElement {
   @property({ attribute: false }) sessions: PickerSession[] = [];
   /** Fleet slots, undefined until loaded: no slot is called idle before that. */
   @property({ attribute: false }) slots?: readonly SlotStatus[];
-  /** Whether `sessions` is current; until then no slot is called idle. */
-  @property({ type: Boolean }) sessionsKnown = false;
+  @property() sessionsStatus: SessionListStatus = 'refreshing';
   @property({ attribute: false }) runs: readonly RunListRow[] = [];
   @property() value = '';
   @property() executionNodeId = 'local';
@@ -80,6 +81,7 @@ export class NativeWorkspacePicker extends LitElement {
   /** Highlighted option by value, so it stays put when live rows come and go; '' is the default. */
   @state() private activeKey = '';
 
+  private sessionsKnown = false;
   private readonly listboxId = `native-ws-list-${Math.random().toString(36).slice(2, 9)}`;
 
   private readonly onDocumentKeydown = (event: KeyboardEvent) => {
@@ -687,6 +689,10 @@ export class NativeWorkspacePicker extends LitElement {
     }
     ${nativeWorkspaceFarmStyles}
   `;
+
+  protected override willUpdate(): void {
+    this.sessionsKnown = sessionListVouches(this.sessionsKnown, this.sessionsStatus, this.sessions);
+  }
 
   override connectedCallback(): void {
     super.connectedCallback();

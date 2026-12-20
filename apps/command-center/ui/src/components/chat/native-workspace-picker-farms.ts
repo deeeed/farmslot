@@ -49,6 +49,21 @@ export interface SlotPick {
 export type PickerSession = Pick<NativeSessionInfo, 'cwd' | 'executionNodeId'> &
   Partial<Pick<NativeSessionInfo, 'state'>>;
 
+export type SessionListStatus = 'current' | 'refreshing' | 'failed';
+
+/**
+ * Whether the session list can vouch for an idle slot. A refresh keeps the answer of the list it
+ * replaces, so badges hold steady; a saved list the gateway has not confirmed vouches for nothing.
+ */
+export function sessionListVouches(
+  before: boolean,
+  status: SessionListStatus,
+  sessions: readonly PickerSession[],
+): boolean {
+  if (status === 'refreshing') return before && sessions.length > 0;
+  return status === 'current';
+}
+
 export interface SlotOccupancyInput {
   choices: readonly NativeLaunchChoice[];
   sessions: readonly PickerSession[];
@@ -114,6 +129,8 @@ export function countNodePillsForFarm(
 
 const trimPath = (path: string) => path.trim().replace(/(?<=.)\/+$/, '');
 const pairKey = (a: string, b: string) => JSON.stringify([a, b]);
+const checkoutKey = ({ kind, slotId, cwd }: NativeLaunchChoice) =>
+  kind === 'workspace' && slotId ? pairKey(slotId, trimPath(cwd)) : '';
 
 /**
  * Active sessions by slot checkout and by node. A session in a folder inside a checkout occupies
@@ -121,34 +138,37 @@ const pairKey = (a: string, b: string) => JSON.stringify([a, b]);
  * the same slots, so they share one count.
  */
 function countSessions(choices: readonly NativeLaunchChoice[], sessions: readonly PickerSession[]) {
-  const checkoutOf = new Map<string, string>();
   const nodesOf = new Map<string, Set<string>>();
   for (const choice of choices) {
-    if (choice.kind !== 'workspace' || !choice.slotId) continue;
-    const checkout = pairKey(choice.slotId, trimPath(choice.cwd));
-    checkoutOf.set(pairKey(choice.executionNodeId, trimPath(choice.cwd)), checkout);
+    const checkout = checkoutKey(choice);
+    if (!checkout) continue;
     nodesOf.set(checkout, (nodesOf.get(checkout) ?? new Set()).add(choice.executionNodeId));
   }
   const shared = [...nodesOf.values()].find((ids) => ids.size > 1 && ids.has('local'));
   const localName = [...(shared ?? [])].find((id) => id !== 'local') ?? 'local';
   const nodeOf = (id: string) => (id === 'local' ? localName : id);
+  const checkoutOf = new Map(
+    choices.map((choice) => [
+      pairKey(nodeOf(choice.executionNodeId), trimPath(choice.cwd)),
+      checkoutKey(choice),
+    ]),
+  );
 
   const byCheckout = new Map<string, number>();
   const byNode = new Map<string, number>();
   for (const session of sessions) {
     if (nativeSessionSearchState(session.state) !== 'active') continue;
-    const id = session.executionNodeId || 'local';
-    byNode.set(nodeOf(id), (byNode.get(nodeOf(id)) ?? 0) + 1);
+    const node = nodeOf(session.executionNodeId || 'local');
+    byNode.set(node, (byNode.get(node) ?? 0) + 1);
     for (let path = trimPath(session.cwd); path; path = path.slice(0, path.lastIndexOf('/'))) {
-      const checkout = checkoutOf.get(pairKey(id, path));
+      const checkout = checkoutOf.get(pairKey(node, path));
       if (!checkout) continue;
       byCheckout.set(checkout, (byCheckout.get(checkout) ?? 0) + 1);
       break;
     }
   }
   return {
-    inSlot: (choice: NativeLaunchChoice) =>
-      byCheckout.get(pairKey(choice.slotId ?? '', trimPath(choice.cwd))) ?? 0,
+    inSlot: (choice: NativeLaunchChoice) => byCheckout.get(checkoutKey(choice)) ?? 0,
     onNode: (choice: NativeLaunchChoice) => byNode.get(nodeOf(choice.executionNodeId)) ?? 0,
   };
 }

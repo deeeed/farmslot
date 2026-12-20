@@ -12,6 +12,7 @@ import {
   extractNativeFarmPills,
   pickBestSlotForFarm,
   type PickerSession,
+  sessionListVouches,
 } from './native-workspace-picker-farms.js';
 import {
   extractNativePickerNodes,
@@ -284,6 +285,15 @@ test('a slot the fleet has not reported is never called idle', () => {
   );
 });
 
+test('only a list the gateway confirmed vouches for idle slots, also while it refreshes', () => {
+  const sessions = [chat('biggy', 'docs-1')];
+  assert.equal(sessionListVouches(false, 'current', []), true);
+  assert.equal(sessionListVouches(true, 'refreshing', sessions), true);
+  assert.equal(sessionListVouches(false, 'refreshing', sessions), false, 'a saved list');
+  assert.equal(sessionListVouches(true, 'refreshing', []), false, 'a list being replaced');
+  assert.equal(sessionListVouches(true, 'failed', sessions), false);
+});
+
 test('unavailable and disabled slots are never picked', () => {
   const off = slot('docs-1', { enabled: false });
   assert.equal(pick('docs', { fleet: [off, slot('docs-2')] }, 'biggy'), null);
@@ -313,6 +323,11 @@ test('sessions recorded as local count on the host node that replaces it', () =>
     pick('wallet', { slotIds: partly, nodes, sessions: [chat('local', 'wallet-1')] }, 'biggy'),
     'wallet-2: Auto-pick idle slot (idle)',
     'also when local lists more slots than the host',
+  );
+  assert.equal(
+    pick('docs', { slotIds: partly, nodes, sessions: [chat('biggy', 'docs-1')] }),
+    'docs-1: Auto-pick least busy slot (1 active chat)',
+    'and for a slot only local lists',
   );
 });
 

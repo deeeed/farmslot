@@ -24,6 +24,7 @@ import { renderAttachButton, renderComposerAttachmentStrip } from '../native-att
 import { isComposerSubmit } from '../native-composer-actions.js';
 import type { NativeProfileSelection } from '../native-profiles.js';
 import type { NativeWorkspacePickDetail } from '../native-workspace-picker.js';
+import type { SessionListStatus } from '../native-workspace-picker-farms.js';
 import {
   isBrowserVoiceDictationSupported,
   renderVoiceDictationBar,
@@ -303,9 +304,9 @@ function renderSlotModeSwitcher(
   </div>`;
 }
 
-/** A list being refreshed still holds its last sessions; one never loaded, or failed, is empty. */
-function isSessionListKnown(host: NativeSessionViewState): boolean {
-  return host.inventoryCurrent || host.sessions.length > 0 || Boolean(host.fixture);
+function sessionListStatus(host: NativeSessionViewState): SessionListStatus {
+  if (!host.connected || host.inventoryError) return 'failed';
+  return host.inventoryCurrent || host.fixture ? 'current' : 'refreshing';
 }
 
 function renderLaunchWorkspacePicker(host: NativeSessionViewState) {
@@ -316,7 +317,7 @@ function renderLaunchWorkspacePicker(host: NativeSessionViewState) {
       .catalogNodes=${host.catalog?.executionNodes ?? []}
       .unavailableNodes=${host.unavailableNodes}
       .sessions=${host.sessions}
-      .sessionsKnown=${isSessionListKnown(host)}
+      .sessionsStatus=${sessionListStatus(host)}
       .slots=${host.fleetSlotsOverride ?? getState().fleet?.slots}
       .runs=${getState().runs}
       .value=${resolveLaunchSelectionKey(host)}
