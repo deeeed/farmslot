@@ -81,10 +81,10 @@ function isTerminalTurnStatus(event: NativeSessionEvent): boolean {
 export function projectNativeTimeline(
   events: NativeSessionEvent[],
   previous?: readonly NativeTimelineEntry[],
+  gapAfter?: number,
 ): NativeTimelineEntry[] {
-  return previous
-    ? nativeTimeline(events, previous, { includeThinking: true })
-    : nativeTimeline(events, { includeThinking: true });
+  const options = { includeThinking: true, gapAfter };
+  return previous ? nativeTimeline(events, previous, options) : nativeTimeline(events, options);
 }
 
 /** Whether a `thinking` row is actively streaming (open turn, no later same-turn entry). */

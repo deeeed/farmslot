@@ -136,6 +136,8 @@ export async function showSequence(host: NativeSessionViewState, sequence: numbe
 /** Jumps to a place in the session, 0 for its start, loading its history first when it is not here. */
 export function jumpToSequence(host: NativeSessionViewState, sequence: number): void {
   const load = jumpLoad(host, sequence);
+  // The newest jump is the one to go to, also while the load of an older one still runs.
+  host.jumpAfterLoad = undefined;
   if (load) loadHistoryForJump(host, sequence, load);
   else if (sequence) void showSequence(host, sequence);
   else void scrollToStart(host);

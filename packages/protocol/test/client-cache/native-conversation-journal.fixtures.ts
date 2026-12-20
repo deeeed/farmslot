@@ -86,6 +86,7 @@ export function openJournal(
     ) => NativeSessionReadResult | Promise<NativeSessionReadResult>;
   } = {},
 ) {
+  let tail = { total, before };
   const session = makeSession();
   const event = options.event ?? makeEvent;
   const reads: NativeSessionReadParams[] = [];
@@ -101,16 +102,16 @@ export function openJournal(
     subscribe: async () => ({
       subscriptionId: 'sub-1',
       kind: 'reset',
-      cursor: cursor(total),
+      cursor: cursor(tail.total),
       snapshot: {
         session,
-        events: Array.from({ length: total - before }, (_, index) => event(before + index + 1)),
-        cursor: total,
+        events: range(tail.before + 1, tail.total).map(event),
+        cursor: tail.total,
         hasMore: false,
         commands: [],
         pendingRequests: [],
-        historyBefore: before,
-        truncated: before > 0,
+        historyBefore: tail.before,
+        truncated: tail.before > 0,
         ...options.live,
       },
     }),
@@ -122,12 +123,12 @@ export function openJournal(
     async readPage(params) {
       reads.push(params);
       const { after = 0, limit = 200 } = params;
-      const through = Math.min(total, after + limit);
+      const through = Math.min(tail.total, after + limit);
       const page: NativeSessionReadResult = {
         session,
         events: Array.from({ length: through - after }, (_, index) => event(after + index + 1)),
         cursor: through,
-        hasMore: through < total,
+        hasMore: through < tail.total,
         commands: [],
         pendingRequests: [],
       };
@@ -144,9 +145,10 @@ export function openJournal(
   let stop = observe();
   const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
   return {
-    /** The reader leaves the session and comes back. */
-    reopen: async () => {
+    /** The reader leaves the session and comes back, to a longer journal when one is given. */
+    reopen: async (next = tail) => {
       stop();
+      tail = next;
       stop = observe();
       await settle();
     },

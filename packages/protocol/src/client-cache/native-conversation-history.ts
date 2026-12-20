@@ -194,9 +194,10 @@ function loadProgress(
 async function loadForward<TState extends InlineState>(
   options: EarlierHistoryRunnerOptions<TState>,
   ctx: ConversationEarlierLoadContext,
-  range: NativeHistoryGap,
+  unloaded: NativeHistoryGap,
   maxPages: number,
 ): Promise<void> {
+  let range = unloaded;
   const head = (options.getState().prependedEvents ?? []).filter(
     (event) => event.sequence <= range.after,
   );
@@ -219,19 +220,16 @@ async function loadForward<TState extends InlineState>(
       head.length && through < range.through
         ? { after: through, through: range.through }
         : undefined;
-    const shown = withOlderRows(latest, fetched.events, gap);
-    const fits = (shown.prependedEvents?.length ?? 0) <= MAX_PREPENDED_EVENTS;
-    // Rows that do not fit wait for the end, which decides what they replace.
-    if (done)
-      options.setState({
-        ...(fits ? shown : cappedFromStart(latest, head, through, range)),
-        ...IDLE,
-      });
-    else
-      options.setState({
-        ...(fits ? shown : latest),
-        loadingEarlierProgress: loadProgress(latest, through, range),
-      });
+    let shown = withOlderRows(latest, fetched.events, gap);
+    if ((shown.prependedEvents?.length ?? 0) > MAX_PREPENDED_EVENTS) {
+      shown = cappedFromStart(latest, head, through, range);
+      // Rows it dropped from behind the gap are read again, unless the view is full before that.
+      if (shown.historyGap) range = { ...range, through: shown.historyGap.through };
+    }
+    options.setState({
+      ...shown,
+      ...(done ? IDLE : { loadingEarlierProgress: loadProgress(latest, through, range) }),
+    });
     options.notify();
     if (done) return;
   }

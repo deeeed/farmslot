@@ -175,7 +175,11 @@ export function observeNativeHistory(host: NativeSessionViewState): void {
       nextEarliest !== undefined &&
       nextEarliest < prevEarliest &&
       previousEvents.length > 0;
-    host.transcript = { events: mergedEvents, cursor: page?.cursor ?? 0 };
+    host.transcript = {
+      events: mergedEvents,
+      cursor: page?.cursor ?? 0,
+      gapAfter: state.historyGap?.after,
+    };
     host.historyScope = page?.scope;
     host.receipts = page?.commands ?? [];
     host.requests = page?.pendingRequests ?? [];

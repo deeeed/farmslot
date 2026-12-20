@@ -179,6 +179,8 @@ export function isRoutineTurnCompletedStatus(entry: NativeTimelineEntry): boolea
 export interface NativeTimelineOptions {
   /** Include coalesced `thinking` entries. Off by default until a surface renders collapsible thinking blocks. */
   includeThinking?: boolean;
+  /** Last event before a history gap; text does not run on across it. */
+  gapAfter?: number;
 }
 
 /** The events each entry was built from, compared by identity to reuse an unchanged entry. */
@@ -212,7 +214,7 @@ export function nativeTimeline(
   const includeThinking = options?.includeThinking === true;
   const entries: NativeTimelineEntry[] = [];
   const sources = new Map<NativeTimelineEntry, NativeSessionEvent[]>();
-  const segments = createNativeTimelineSegmentTracker<NativeTimelineEntry>();
+  const segments = createNativeTimelineSegmentTracker<NativeTimelineEntry>(options?.gapAfter);
   const add = (entry: NativeTimelineEntry, ...from: NativeSessionEvent[]) => {
     entries.push(entry);
     sources.set(entry, from);
@@ -926,6 +928,8 @@ export function nativeHistoryCanAct(
 export interface NativeTranscript {
   events: NativeSessionEvent[];
   cursor: number;
+  /** Last event before a history gap. */
+  gapAfter?: number;
 }
 
 /** Page sequence is authoritative. Ignore repeats; reject a gap rather than hide missing history. */

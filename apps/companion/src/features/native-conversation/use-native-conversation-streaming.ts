@@ -129,13 +129,17 @@ function useLinkedRunProgress(
   };
 }
 
-function useTimelineProjection(events: NativeSessionEvent[], historyIdentity: string) {
+function useTimelineProjection(
+  events: NativeSessionEvent[],
+  historyIdentity: string,
+  gapAfter: number | undefined,
+) {
   const timelineMemo = useRef<NativeTimelineMemo & { work?: ReturnType<typeof nativeWork> }>({});
   // Built once per transcript change, never while typing. Unchanged entries and rows stay the same
   // objects, so a streamed delta re-renders only the row it extends.
   return useMemo(() => {
     const previous = timelineMemo.current.session === historyIdentity ? timelineMemo.current : {};
-    const entries = projectNativeTimeline(events, previous.entries);
+    const entries = projectNativeTimeline(events, previous.entries, gapAfter);
     const rows = nativeTimelineRows(entries, previous.rows);
     const nextWork = nativeWork(events);
     const prevWork = previous.work;
@@ -145,7 +149,7 @@ function useTimelineProjection(events: NativeSessionEvent[], historyIdentity: st
         : nextWork;
     timelineMemo.current = { session: historyIdentity, entries, rows, work };
     return { entries, rows, work };
-  }, [events, historyIdentity]);
+  }, [events, historyIdentity, gapAfter]);
 }
 
 function useWorkerTargetBinding(
@@ -397,7 +401,11 @@ export function useNativeConversationStreaming(input: UseNativeConversationStrea
     () => buildWorkspaceTargets(params.sessionId, node, cwd, workerState.worker, conn.access),
     [params.sessionId, node, cwd, workerState.worker, conn.access],
   );
-  const timeline = useTimelineProjection(transcript.events, `${node}:${params.sessionId ?? ''}`);
+  const timeline = useTimelineProjection(
+    transcript.events,
+    `${node}:${params.sessionId ?? ''}`,
+    historyObservation.historyGap?.after,
+  );
 
   return {
     ...runState,

@@ -264,12 +264,39 @@ export function nativeHistoryLimitText(
   return `The last ${events(totalEvents - earliestLoadedSequence + 1)} are loaded, the most this view keeps.`;
 }
 
+type HeldHistory = NativeInlineHistory & { data?: NativeConversationReset };
+
+/**
+ * What stays when the live tail moved past events this client never got, as after a long
+ * disconnect. Those become the one gap behind a loaded start; pages that do not reach the start go,
+ * because nothing would tell the reader about the hole after them. A running load ends: its range
+ * is out of date.
+ */
+function heldPastMissedEvents(previous: HeldHistory, data: NativeConversationReset): HeldHistory {
+  const { prependedEvents, historyGap } = previous;
+  const scopeStart = data.scope?.startAfter ?? 0;
+  if (!prependedEvents?.length || prependedEvents[0]!.sequence > scopeStart + 1) return {};
+  const after = historyGap?.after ?? previous.data!.cursor;
+  const rows = dedupeConversationEventsBySequence(prependedEvents, previous.data!.events).filter(
+    ({ sequence }) => sequence <= after,
+  );
+  const kept = rows.slice(0, MAX_PREPENDED_EVENTS);
+  const lastKept = kept.length < rows.length ? kept.at(-1)!.sequence : after;
+  return {
+    prependedEvents: kept,
+    omittedEvents: previous.omittedEvents?.filter(({ sequence }) => sequence <= lastKept),
+    historyGap: { after: lastKept, through: data.historyBefore },
+  };
+}
+
 /** The inline history that stays valid when the live projection moves to `data`. */
 export function carryInlineHistoryState(
-  previous: NativeInlineHistory & { data?: NativeConversationReset },
+  shown: HeldHistory,
   data: NativeConversationReset,
   sameSource: boolean,
 ): NativeInlineHistory {
+  const missed = sameSource && shown.data && data.historyBefore > shown.data.cursor;
+  const previous = missed ? heldPastMissedEvents(shown, data) : shown;
   const prependedEvents = sameSource
     ? bridgeEvictedEventsIntoPrepended(
         previous.prependedEvents,
