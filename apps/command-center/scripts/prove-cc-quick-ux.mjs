@@ -27,6 +27,7 @@ import {
 import { GatewayClient } from '../../../packages/cli/src/gateway-client.ts';
 import { CdpSession, CdpWebPage } from '../../../packages/recipe-runner/src/runtime/cdp.ts';
 import { sandboxGatewayIdentity } from '../../../scripts/lib/test-gateway-identity-source.mts';
+import { DOCTOR_SECTION_DEFINITIONS } from '../../../services/gateway/src/methods/gateway-doctor-sections.ts';
 
 const source = fileURLToPath(new URL('../../../', import.meta.url));
 const cdpPort = Number(process.env.FARMSLOT_CDP_PORT ?? 9323);
@@ -219,16 +220,24 @@ async function proveDoctor({ page, read, capture }, name) {
       return [...(doctor?.shadowRoot.querySelectorAll('section.section')??[])].map(e=>
         [text(e.querySelector('.section-title > span')),
          text(e.querySelector('.section-actions > span'))].join(': '));`);
-  const settled = (rows) => rows.length === 7 && rows.every((row) => /: (ok|warn|fail)$/.test(row));
-  const settle = (label) =>
-    until(
+  const status = /: (ok|warn|fail)$/;
+  const settle = async (label) => {
+    const rows = await until(
       async () => {
-        const rows = await sections();
-        return settled(rows) && rows;
+        const current = await sections();
+        return current.length > 0 && current.every((row) => status.test(row)) && current;
       },
       `${name} ${label} (every section ok, warn or fail)`,
       30_000,
     );
+    // Read from the gateway source, not its RPC, so a section lost on the way to the UI still fails.
+    assert.deepEqual(
+      rows.map((row) => row.replace(status, '')),
+      DOCTOR_SECTION_DEFINITIONS.map((section) => section.label),
+      `${name} ${label}: one row per gateway section`,
+    );
+    return rows;
+  };
   await page.navigate(`${ui}/#doctor`);
   await settle('doctor settled');
   // Sampled each frame from the click on, so a section that waits its turn cannot go unseen.

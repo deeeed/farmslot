@@ -1,0 +1,1 @@
+- `scripts/prove-cc-quick-ux.mjs` now expects the Doctor sections the gateway defines, not a fixed count of seven, and names any section the panel misses.
