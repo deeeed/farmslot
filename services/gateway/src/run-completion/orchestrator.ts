@@ -85,7 +85,7 @@ import {
 import type { EvidenceManifest } from './evidence-manifest.js';
 import { evidenceKeyVariants } from './evidence-paths.js';
 import {
-  artifactsRepoEvidenceKeys,
+  artifactsRepoEvidence,
   freezePackageEvidenceReview,
   packageEvidenceForBody,
   type PreparedDraftBodyOptions,
@@ -117,7 +117,6 @@ import {
   capturedBeforeAttemptAttestations,
   postProcessPRBody,
   publicationBaselineContext,
-  publishSelectedEvidence,
   readEvidenceManifest,
   scanArtifacts,
 } from './publication-artifacts.js';
@@ -1166,9 +1165,10 @@ export async function publishCompletionEvidenceAndBody(
     ? await assertAcceptanceCurrent().then(() =>
         timeCompletePhase('evidenceUpload', async () => {
           const { manifest, inventory } = await readCurrentPackageEvidence(run, comparison);
-          const uploaded = await publishSelectedEvidence(
+          const uploaded = await artifactsRepoEvidence(
             run,
             prNumber,
+            {},
             {
               selectedEvidenceKeys: allSelectedEvidenceKeysForPublication(inventory),
               evidenceManifest: inventory,
@@ -1178,7 +1178,7 @@ export async function publishCompletionEvidenceAndBody(
             publishedHeadSha ?? (await snapshotHeadSha(run)),
             comparison,
           );
-          return { ...uploaded, manifest };
+          return { artifactUrls: uploaded.artifactUrls, ...uploaded.body };
         }),
       )
     : undefined;
@@ -1193,7 +1193,7 @@ export async function publishCompletionEvidenceAndBody(
       ciRepo,
       prNumber,
       published?.artifactUrls ?? new Map(),
-      published?.selectedEvidenceKeys,
+      published?.keys,
       { failOnError: true, evidenceManifest: published?.manifest },
     ),
   );
@@ -1683,8 +1683,6 @@ export async function publishCompletionPackage(
           (drift.outOfOrder.length > 0 ? `; out of order ${drift.outOfOrder.join(', ')}` : ''),
       );
     };
-    const publicationPackage = await publicationPackageWithEvidence(run, approvedPackage, emit);
-    reportTemplateDrift(publicationPackage.draftBody, 'approved package');
 
     const approvedSelectedEvidenceKeys =
       options?.selectedEvidenceKeys ?? approvedPackage.selectedEvidenceKeys ?? [];
@@ -1707,6 +1705,9 @@ export async function publishCompletionPackage(
       approvedPackage.headSha,
       approvedPackage.reviewSnapshot,
     );
+    // Every local check has passed: only now may the approved bundle reach its sink.
+    const publicationPackage = await publicationPackageWithEvidence(run, approvedPackage, emit);
+    reportTemplateDrift(publicationPackage.draftBody, 'approved package');
 
     const persistPostPrCreateState = async (
       patch: {
@@ -1911,11 +1912,12 @@ export async function publishCompletionPackage(
       name: 'upload-artifacts',
       detail: `Uploading ${selectedEvidenceKeys.length} evidence artifact(s)`,
     });
-    const publishedEvidence = await publishSelectedEvidence(
+    const publishedEvidence = await artifactsRepoEvidence(
       latestRun,
       prNumber,
+      approvedPackage,
       {
-        selectedEvidenceKeys: artifactsRepoEvidenceKeys(approvedPackage, selectedEvidenceKeys),
+        selectedEvidenceKeys,
         evidenceManifest: approvedPackage.evidenceManifest ?? [],
         trustedEvidenceManifest: evidenceManifest,
       },
@@ -1938,11 +1940,11 @@ export async function publishCompletionPackage(
       ciRepo,
       prNumber,
       artifactUrls,
-      selectedEvidenceKeys,
+      publishedEvidence.body.keys,
       {
         failOnError: true,
         baseBody: publicationPackage.draftBody,
-        evidenceManifest,
+        evidenceManifest: publishedEvidence.body.manifest,
         beforeAttemptAttestationIds: approvedPackage.beforeAttemptAttestationIds ?? [],
         validateBody: async (body) => {
           await verifyFrozenPublicationEvidence(

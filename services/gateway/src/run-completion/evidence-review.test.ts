@@ -42,7 +42,7 @@ project('quiet', 'off');
 const { makeRun } = await import('./test-fixtures.js');
 const { retainRunFixture } = await import('../run-engine/test-fixtures.js');
 const {
-  artifactsRepoEvidenceKeys,
+  artifactsRepoEvidence,
   freezePackageEvidenceReview,
   packageEvidenceForBody,
   publicationPackageWithEvidence,
@@ -231,8 +231,32 @@ test('a project that changed its mode or tier after preparation needs a new pack
   );
 });
 
-test('a package that names a bundle sends nothing to artifacts_repo', () => {
-  const review = { bundleId: `sha256:${'a'.repeat(64)}`, mode: 'stills' as const, runPassed: true };
-  assert.deepEqual(artifactsRepoEvidenceKeys({ evidenceReview: review }, [STILL]), []);
-  assert.deepEqual(artifactsRepoEvidenceKeys({}, [STILL]), [STILL]);
+test('a named bundle or mode off sends nothing to artifacts_repo and keeps the selection', async () => {
+  const review = {
+    bundleId: `sha256:${'a'.repeat(64)}`,
+    mode: 'stills' as const,
+    runPassed: true,
+    policyDigest: 'sha256:x',
+  };
+  const selection = {
+    selectedEvidenceKeys: [STILL],
+    evidenceManifest: [{ path: STILL, purpose: 'screenshot' }],
+    trustedEvidenceManifest: null,
+  };
+  const none = [undefined, undefined, undefined] as const;
+  for (const [run, approved] of [
+    [await taskRun('legacy-bundle', 'acme'), { evidenceReview: review }],
+    [await taskRun('legacy-off', 'quiet'), {}],
+  ] as const) {
+    const result = await artifactsRepoEvidence(run, 7, approved, selection, ...none);
+    assert.deepEqual(result.selectedEvidenceKeys, [STILL], 'integrity checks keep the selection');
+    assert.equal(result.artifactUrls.size, 0);
+    assert.deepEqual(result.body, { keys: [], manifest: null });
+  }
+  // Without either, the legacy step runs as before: this project names no artifacts_repo, so a
+  // selected still refuses publication there, exactly as it did.
+  await assert.rejects(
+    artifactsRepoEvidence(await taskRun('legacy-on', 'acme'), 7, {}, selection, ...none),
+    /no artifacts_repo configured/u,
+  );
 });

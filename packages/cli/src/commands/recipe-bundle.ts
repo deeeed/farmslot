@@ -108,7 +108,7 @@ export async function bundleRun(runDir: string, options: BundleOptions, cmd: Com
         `--evidence off writes pr-proof.md alone, but ${options.out} still holds an earlier review page. Use an empty folder.`,
       );
   }
-  // `off` keeps the verdicts and sends nothing: no media is read, so no sink or tier applies.
+  // `off` keeps the verdicts and sends nothing: no media is encoded, so no sink or tier applies.
   // Otherwise checked again at the publish; here, like the sink, a refusal costs no encoding.
   if (mode !== 'off') assertEvidenceTierAllowed(policy, options.repoVisibility);
   const shared = await import('@farmslot/recipe-cli/harness');

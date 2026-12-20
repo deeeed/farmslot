@@ -79,6 +79,8 @@ export interface ReadyGateEvidenceReview {
   mode: import('../evidence-publish.js').EvidencePublishMode;
   /** The recipe run's own result; the bundle holds verdicts only. */
   runPassed: boolean;
+  /** Digest of the resolved `evidence.publish` policy, names only: a changed sink needs a new package. */
+  policyDigest: string;
 }
 
 export interface ReadyGatePrPackage {

@@ -124,7 +124,7 @@ test('media that is no image, has left the folder or runs too long is dropped wi
   assert.equal(blobs.size, 0);
 });
 
-test('mode off keeps every verdict and reads no media; admit leaves out what was not selected', async (t) => {
+test('mode off keeps every verdict and encodes no media; admit leaves out what was not selected', async (t) => {
   const dir = writeRun(t);
   const stills = await bundleRunEvidence(dir, gate);
   const off = await bundleRunEvidence(dir, { ...gate, policy: { mode: 'off', tier: 'org' } });

@@ -1,7 +1,7 @@
 // ADR-082: the evidence bundle a publication package names. It is frozen with the package, so the
 // operator approves its id with everything else, and it leaves the farm only after that approval.
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { EvidenceScrubber } from '@farmslot/adapter-sdk/evidence';
@@ -10,6 +10,7 @@ import {
   type ArtifactRef,
   assertEvidenceReviewBundle,
   canonicalEvidenceBundleJson,
+  digestRecipeDocument,
   evidenceBundleBlobs,
   evidenceBundleId,
   type EvidencePublishPolicy,
@@ -19,6 +20,7 @@ import {
   resolveEvidencePublishPolicy,
   type ReviewDiffSnapshot,
   type Run,
+  type RunArtifactBundleRef,
   sanitizeLatestValidRecipeRunPointer,
   validateProjectEvidenceConfig,
 } from '@farmslot/protocol';
@@ -26,8 +28,11 @@ import {
 import { getProjectFieldRaw, loadProjectVars } from '../core/config.js';
 
 import { withPublicationProvenance } from './evidence-attestation.js';
+import type { EvidenceManifest } from './evidence-manifest.js';
 import { resolveSelectedEvidenceRef } from './evidence-paths.js';
 import { linkPublishedEvidence, type PrBodyEvidence } from './pr-body-render.js';
+import { type PublishedEvidence, publishSelectedEvidence } from './publication-artifacts.js';
+import type { PublicationEvidenceSelection } from './publication-evidence-policy.js';
 import { assertPublicationTextSafe } from './publication-secrets.js';
 import { retainedArtifactRun } from './retained-artifacts.js';
 
@@ -58,6 +63,13 @@ async function projectEvidencePolicy(
   };
 }
 
+/** A run without project config (fixtures, imported runs) has no evidence.publish either. */
+const optionalEvidencePolicy = (project: string) =>
+  projectEvidencePolicy(project).catch((error: Error) => {
+    if (!/not found/iu.test(error.message)) throw error;
+    return undefined;
+  });
+
 /** Text with a stored sink secret refuses the bundle; the full secret scan runs on its JSON. */
 function gatewayEvidenceScrubber(): EvidenceScrubber {
   const secrets = sinkCredentialSecrets();
@@ -71,12 +83,22 @@ function gatewayEvidenceScrubber(): EvidenceScrubber {
   };
 }
 
-const frozenDir = (run: Run, bundleId: string) => {
+/** The gateway-owned folder; a link or file in its place could send writes outside the task. */
+async function frozenDir(run: Run, bundleId: string): Promise<string> {
   if (!run.taskFile) refuse('The evidence review needs the run task folder.');
-  const hex = /^sha256:([0-9a-f]{64})$/u.exec(bundleId)?.[1];
-  if (!hex) refuse('The package names no evidence bundle id.');
-  return path.join(path.dirname(run.taskFile), EVIDENCE_REVIEW_DIR);
-};
+  if (!/^sha256:[0-9a-f]{64}$/u.test(bundleId)) refuse('The package names no evidence bundle id.');
+  const dir = path.join(path.dirname(run.taskFile), EVIDENCE_REVIEW_DIR);
+  const stat = await lstat(dir).catch((error: NodeJS.ErrnoException) => {
+    // Not there yet: the first freeze creates it.
+    if (error.code === 'ENOENT') return undefined;
+    throw error;
+  });
+  if (stat && !stat.isDirectory())
+    refuse(`${EVIDENCE_REVIEW_DIR} in the task folder is not a folder.`);
+  return dir;
+}
+
+const policyDigest = (policy: EvidencePublishPolicy): string => digestRecipeDocument(policy);
 
 /** How a package body is prepared: its slot tolerance, comparison and frozen evidence. */
 export interface PreparedDraftBodyOptions {
@@ -116,12 +138,7 @@ export async function freezePackageEvidenceReview(
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
   }
-  // A run without project config (fixtures, imported runs) has no evidence.publish, as
-  // package preparation already treats it.
-  const project = await projectEvidencePolicy(run.project).catch((error: Error) => {
-    if (!/not found/iu.test(error.message)) throw error;
-    return undefined;
-  });
+  const project = await optionalEvidencePolicy(run.project);
   if (!project) return undefined;
   const pointer = sanitizeLatestValidRecipeRunPointer(JSON.parse(pointerText));
   if (!pointer) refuse('The selected recipe attempt pointer is invalid.');
@@ -155,7 +172,7 @@ export async function freezePackageEvidenceReview(
   });
   await assertPublicationTextSafe(canonicalEvidenceBundleJson(bundle));
   const { directoryStore } = await import('@farmslot/evidence-viewer');
-  const store = directoryStore(frozenDir(run, id));
+  const store = directoryStore(await frozenDir(run, id));
   for (const ref of evidenceBundleBlobs(bundle))
     await store.put(`blobs/sha256/${ref.sha256}`, blobs.get(ref.sha256)!, ref.mediaType);
   await store.put(
@@ -164,14 +181,14 @@ export async function freezePackageEvidenceReview(
     'application/json',
   );
   return {
-    review: { bundleId: id, mode: policy.mode, runPassed },
+    review: { bundleId: id, mode: policy.mode, runPassed, policyDigest: policyDigest(policy) },
     evidence: { bundle, runPassed },
   };
 }
 
 /** The frozen bundle and its blob bytes, refused unless they are exactly what the package names. */
 async function readFrozenEvidenceReview(run: Run, review: ReadyGateEvidenceReview) {
-  const dir = frozenDir(run, review.bundleId);
+  const dir = await frozenDir(run, review.bundleId);
   const hex = review.bundleId.slice('sha256:'.length);
   const bundle: unknown = JSON.parse(
     await readFile(path.join(dir, 'bundles', hex, 'bundle.json'), 'utf8'),
@@ -214,9 +231,9 @@ export async function publishApprovedEvidenceReview(
   if (!project)
     refuse('The approved package names an evidence bundle, but evidence.publish is gone.');
   const { policy } = project;
-  // The operator approved this mode and tier. A project that turned media off since, or changed
-  // who may read it, needs a new package, not the old bundle.
-  if (policy.mode !== review.mode || policy.tier !== bundle.policy.tier)
+  // The operator approved this policy: its mode, tier, sink, credential name and GIF opt-in. A
+  // project that changed any of them since needs a new package, not the old bundle.
+  if (policyDigest(policy) !== review.policyDigest)
     refuse('evidence.publish changed since the package was prepared; refresh the package.');
   if (review.mode === 'off' || (policy.sink.kind === 'local-drop' && !policy.sink.dir))
     return evidence;
@@ -259,10 +276,31 @@ export async function publicationPackageWithEvidence<
 }
 
 /**
- * What the legacy `artifacts_repo` upload takes. A package that names a bundle sends it nothing:
- * the bundle carries the approved media, and with mode `off` no media leaves at all.
+ * The legacy `artifacts_repo` step, with `publishSelectedEvidence`'s arguments. It uploads as
+ * before, unless the package names a bundle, which carries the approved media, or the project
+ * turned media off: then nothing is uploaded and the body is rewritten with no evidence selection,
+ * so it keeps no screenshots section and its local paths are sanitized away. The real selection
+ * stays for the integrity checks.
  */
-export const artifactsRepoEvidenceKeys = (
+export async function artifactsRepoEvidence(
+  run: Run,
+  prNumber: number,
   approved: Pick<ReadyGatePrPackage, 'evidenceReview'>,
-  selectedEvidenceKeys: string[],
-): string[] => (approved.evidenceReview ? [] : selectedEvidenceKeys);
+  selection: PublicationEvidenceSelection & { selectedEvidenceKeys: string[] },
+  ...rest: [RunArtifactBundleRef | undefined, string | undefined, ReviewDiffSnapshot | undefined]
+): Promise<
+  PublishedEvidence & { body: { keys: string[]; manifest: EvidenceManifest | null | undefined } }
+> {
+  const project = approved.evidenceReview ? undefined : await optionalEvidencePolicy(run.project);
+  if (approved.evidenceReview || project?.policy.mode === 'off')
+    return {
+      selectedEvidenceKeys: selection.selectedEvidenceKeys,
+      artifactUrls: new Map(),
+      body: { keys: [], manifest: null },
+    };
+  const uploaded = await publishSelectedEvidence(run, prNumber, selection, ...rest);
+  return {
+    ...uploaded,
+    body: { keys: uploaded.selectedEvidenceKeys, manifest: selection.trustedEvidenceManifest },
+  };
+}

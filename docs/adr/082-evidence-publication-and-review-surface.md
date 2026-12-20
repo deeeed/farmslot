@@ -397,14 +397,21 @@ replace the Phase 2 notes they touch:
   with its link and GIF, and refuses a body that does not carry it. The approval-time freshness
   check renders the body from the frozen bundle, so a refresh is the only way to change it.
 - **The bundle replaces the legacy upload.** A package that names a bundle sends nothing to
-  `artifacts_repo`, so an org with only an S3 or HTTP sink can publish, and mode `off` keeps every
-  capture in the farm. The PR body is sanitized as before. If the project's mode or tier changed
-  after preparation, publication refuses and asks for a refreshed package.
+  `artifacts_repo`, so an org with only an S3 or HTTP sink can publish. A project with mode `off`
+  sends nothing there either, bundle or not. The PR body is then sanitized with no evidence
+  selection; the approved selection still drives every integrity check.
+- **Approval binds the policy.** The package records a digest of the resolved `evidence.publish`
+  policy (mode, tier, sink, credential name, GIF opt-in, public opt-in). If it changed after
+  preparation, publication refuses and asks for a refreshed package. The sink is written only
+  after every local selection and integrity check has passed. The frozen folder must be a real
+  folder in the task, not a link.
 - **Without a reachable page there is no link.** Mode `off` and Farmslot Drops publish nothing from
   the gateway: the body keeps the table alone. The gateway cannot see repository visibility, so a
   `public` tier still needs `allowPublicFromPrivate`.
 - **The gateway scrubber** refuses text holding a stored or exported sink secret, and the whole
-  bundle JSON goes through the publication secret scan before it is frozen.
+  bundle JSON goes through the publication secret scan the PR body already gets before it is
+  frozen. It does not yet redact names, emails and machine names, or match exact configured
+  secret values, as the CLI's trace scrubber does; sharing that scrubber is open.
 - **`--evidence off|stills|clips`** on `farmslot recipe bundle` overrides the project's mode either
   way and replaces `--mode`. The gateway has no per-run override yet: run creation is outside this
   phase, so a farm PR follows `evidence.publish.mode`.
@@ -423,6 +430,8 @@ replace the Phase 2 notes they touch:
   host hands over without the store.
 
 Open after Phase 3:
+
+- One text scrubber for the CLI and the gateway, with the CLI's host inputs.
 
 - A per-run `--evidence` override for gateway dispatches, and an approval surface that shows the
   bundle's stills.

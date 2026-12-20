@@ -1,1 +1,2 @@
 - When a project declares `evidence.publish`, the publication package names a frozen evidence bundle, and the gateway publishes that bundle after approval and links it from the pull request's evidence table.
+- A package that names a bundle, or a project with evidence mode `off`, sends nothing to `artifacts_repo`. Publication refuses a package whose `evidence.publish` policy changed after preparation.
