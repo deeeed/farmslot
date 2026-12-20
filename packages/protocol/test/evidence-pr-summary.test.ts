@@ -84,7 +84,7 @@ test('criterion text stays one cell of plain words', () => {
     bundle(
       criterion(
         'AC-1',
-        'a | b\n| x | <img src=x> [l](https://evil.example) `c` @octocat fixes #12 & www.evil.example',
+        'a | b\n| x | <img src=x> [l](https://evil.example) `c` @octocat fixes #12 & www.evil.example _www.evil.example',
         'proven',
       ),
     ),
@@ -93,7 +93,7 @@ test('criterion text stays one cell of plain words', () => {
     .slice(-1);
   assert.equal(
     row,
-    '| AC-1 | a \\| b \\| x \\| &lt;img src=x&gt; \\[l\\](https://\u200bevil.example) \\`c\\` @\u200boctocat fixes #\u200b12 &amp; www.\u200bevil.example | ✅ proven | 1 proven |',
+    '| AC-1 | a \\| b \\| x \\| &lt;img src=x&gt; \\[l\\](https\u200b://evil.example) \\`c\\` @\u200boctocat fixes #\u200b12 &amp; www\u200b.evil.example \\_www\u200b.evil.example | ✅ proven | 1 proven |',
   );
   const long = renderEvidencePrSummary(bundle(criterion('AC-1', '😀'.repeat(400), 'proven')));
   assert.match(long, /\| (?:😀){159}… \|/u);

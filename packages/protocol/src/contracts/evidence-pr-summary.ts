@@ -45,8 +45,10 @@ function cell(value: string, limit = Infinity): string {
       .replace(/</gu, '&lt;')
       .replace(/>/gu, '&gt;')
       .replace(/[\\`*_[\]|~]/gu, '\\$&')
-      // A zero-width space ends what GitHub would turn into a mention, an issue link or a URL.
-      .replace(/([@#]|:\/\/|\bwww\.)(?=\S)/giu, '$1\u200b')
+      // A zero-width space ends what GitHub would turn into a mention, an issue link or a URL. In
+      // a URL it goes before `://` or the dot: GitHub still links a host that starts with one.
+      .replace(/[@#](?=\S)/gu, '$&\u200b')
+      .replace(/:\/\/|(?<=www)\./giu, '\u200b$&')
   );
 }
 
