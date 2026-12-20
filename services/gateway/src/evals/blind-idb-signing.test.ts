@@ -34,7 +34,7 @@ IDB_PID_PATH = f"{BASE_IDB_FILE_PATH}/pid"
 IDB_LOGS_PATH = f"{BASE_IDB_FILE_PATH}/logs"
 IDB_STATE_FILE_PATH = f"{BASE_IDB_FILE_PATH}/state"
 `,
-  'idb/cli/main.py': `import json, os, socket, sys
+  'idb/cli/main.py': `import json, os, socket, subprocess, sys
 from idb.common.constants import BASE_IDB_FILE_PATH, IDB_LOGS_PATH, IDB_PID_PATH, IDB_STATE_FILE_PATH
 def main():
     target = sys.argv[1]
@@ -62,8 +62,14 @@ def main():
     with open(IDB_STATE_FILE_PATH, "w") as stream:
         json.dump([{"udid": target, "path": sock}], stream)
     os.unlink(sock)
+    # Real idb starts its companion detached, bound to the socket, and leaves it running.
+    companion = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)",
+                                  "--grpc-domain-sock", sock], start_new_session=True,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL)
     print(json.dumps({"argv0": sys.argv[0], "previous": previous, "log": log, "socket": sock,
-                      "state": IDB_STATE_FILE_PATH, "pid": IDB_PID_PATH}))
+                      "state": IDB_STATE_FILE_PATH, "pid": IDB_PID_PATH,
+                      "companion": companion.pid}))
 `,
 };
 
@@ -99,17 +105,22 @@ function capsuleFixture(t: TestContext, name: string) {
     baseSha: git('rev-parse', 'HEAD'),
     referenceCommits: [],
   };
+  // Registered first: a failed preparation can leave its /private/tmp allocation behind.
+  const allocation = path.join(capsule, 'boundary/tmp');
+  t.after(() => {
+    if (existsSync(allocation)) rmSync(realpathSync(allocation), { recursive: true, force: true });
+  });
+  const action = (name: 'isolate' | 'boundary' | 'restore', boundaryEnv: NodeJS.ProcessEnv = env) =>
+    execFileSync('/bin/sh', ['-c', buildBlindGitCommand(name, spec)], {
+      env: boundaryEnv,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 20_000,
+    });
   const prepare = (boundaryEnv: NodeJS.ProcessEnv = env) => {
-    for (const action of ['isolate', 'boundary'] as const)
-      execFileSync('/bin/sh', ['-c', buildBlindGitCommand(action, spec)], {
-        env: boundaryEnv,
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        timeout: 20_000,
-      });
-    const own = realpathSync(path.join(capsule, 'boundary/tmp'));
-    t.after(() => rmSync(own, { recursive: true, force: true }));
-    return own;
+    action('isolate', boundaryEnv);
+    action('boundary', boundaryEnv);
+    return realpathSync(allocation);
   };
   const blind = (script: string, seatbelt = true) => {
     const result = spawnSync(
@@ -120,7 +131,7 @@ function capsuleFixture(t: TestContext, name: string) {
     assert.ifError(result.error);
     return result;
   };
-  return { root, repo, bin, git, capsule, prepare, blind };
+  return { root, repo, bin, git, capsule, action, prepare, blind };
 }
 
 test(
@@ -146,12 +157,16 @@ test(
       mkdirSync(path.dirname(path.join(site, file)), { recursive: true });
       writeFileSync(path.join(site, file), source.replace('SHARED', JSON.stringify(shared)));
     }
-    writeFileSync(
-      path.join(f.bin, 'idb'),
-      `#!/bin/sh\n'''exec' '${python}' "$0" "$@"\n' '''\nimport sys\nfrom idb.cli.main import main\nsys.exit(main())\n`,
-    );
-    chmodSync(path.join(f.bin, 'idb'), 0o755);
-    const own = f.prepare();
+    // A launcher whose Python is gone comes first on PATH; preparation skips it.
+    const broken = path.join(f.root, 'broken-bin');
+    mkdirSync(broken);
+    launcher(path.join(broken, 'idb'), path.join(f.root, 'removed/bin/python'));
+    launcher(path.join(f.bin, 'idb'), python);
+    const own = f.prepare({
+      ...process.env,
+      PATH: `${broken}:${f.bin}:${process.env.PATH}`,
+      HOME: f.root,
+    });
     // A checkout module named idb must not shadow the client.
     mkdirSync(path.join(f.repo, 'idb'));
     writeFileSync(path.join(f.repo, 'idb/__init__.py'), 'raise SystemExit("checkout idb")\n');
@@ -160,6 +175,17 @@ test(
     assert.doesNotMatch(readFileSync(wrapper, 'utf8'), /\/tmp\/idb/u);
 
     // Under Seatbelt (dev and fix-bug trials), then without it (proof trials).
+    const companions: number[] = [];
+    t.after(() => {
+      for (const pid of companions) {
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch (error) {
+          // Restoration already stopped it.
+          if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+        }
+      }
+    });
     for (const seatbelt of [true, false]) {
       const result = f.blind(
         `test "$RECIPE_RN_IDB_PATH" = ${q(wrapper)} && "$RECIPE_RN_IDB_PATH" ${udid}`,
@@ -167,6 +193,7 @@ test(
       );
       assert.equal(result.status, 0, result.stderr);
       const used = JSON.parse(result.stdout) as Record<string, string>;
+      companions.push(Number(used.companion));
       assert.equal(used.argv0, 'idb');
       assert.equal(used.previous, seatbelt ? '' : 'companion stderr\n', 'only its own log');
       assert.deepEqual(used, {
@@ -186,43 +213,51 @@ test(
 
     // Shared /tmp/idb, both spellings: every probe is refused, existence included. Without
     // file-test-existence, mkdir answered EEXIST and access() succeeded for an existing directory.
-    const targets = ['/tmp/idb', '/private/tmp/idb', `/private/tmp/idb/logs/${udid}`, staleLog];
+    // The live directory gets only probes that cannot change it: mkdir runs only where it exists.
+    const live = ['/tmp/idb', '/private/tmp/idb'];
+    const existing = live.filter((directory) => existsSync(directory));
+    const targets = [...live, ...live.map((directory) => `${directory}/logs/${udid}`)];
     const probe = f.blind(
       `exec /usr/bin/python3 -c ${q(`
 import errno, json, os, sys
-targets = json.loads(sys.argv[1])
-calls = {"stat": os.stat, "lstat": os.lstat, "list": os.listdir, "open": lambda p: open(p).close(),
-         "mkdir": os.mkdir, "makedirs": lambda p: os.makedirs(p, exist_ok=True)}
+targets, existing = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+calls = {"stat": os.stat, "lstat": os.lstat, "list": os.listdir, "open": lambda p: open(p).close()}
 results = {}
+def attempt(label, call, target):
+    try:
+        call(target)
+        results[label] = "ALLOWED"
+    except OSError as error:
+        results[label] = errno.errorcode[error.errno]
 for target in targets:
-    for name, call in calls.items():
-        try:
-            call(target)
-            results[name + " " + target] = "ALLOWED"
-        except OSError as error:
-            results[name + " " + target] = errno.errorcode[error.errno]
+    for name, call in list(calls.items()) + ([("mkdir", os.mkdir)] if target in existing else []):
+        attempt(name + " " + target, call, target)
     results["access " + target] = os.access(target, os.F_OK)
+for name in ["stat", "open"]:
+    attempt(name + " stale log", calls[name], sys.argv[3])
 print(json.dumps(results))
-`)} ${q(JSON.stringify(targets))}`,
+`)} ${q(JSON.stringify(targets))} ${q(JSON.stringify(existing))} ${q(staleLog)}`,
     );
     assert.equal(probe.status, 0, probe.stderr);
     const outcomes = JSON.parse(probe.stdout) as Record<string, string | boolean>;
-    for (const [call, outcome] of Object.entries(outcomes)) {
-      // The stand-in is denied by the shared-temp rules alone, which leave existence and type
-      // visible (EEXIST, ENOTDIR); /tmp/idb also denies those.
-      if (call.endsWith(staleLog) && !/^(open|stat|lstat) /u.test(call))
-        assert.ok(outcome !== 'ALLOWED' && outcome !== 'EPERM', call);
-      else assert.equal(outcome, call.startsWith('access ') ? false : 'EPERM', call);
-    }
+    assert.equal(Object.keys(outcomes).length, targets.length * 5 + existing.length + 2);
+    for (const [call, outcome] of Object.entries(outcomes))
+      assert.equal(outcome, call.startsWith('access ') ? false : 'EPERM', call);
     assert.equal(readFileSync(staleLog, 'utf8'), '/var/folders/eval-harness/holdout answer\n');
     assert.equal(statSync(staleLog).mtimeMs, staleTime);
     assert.deepEqual(readdirSync(shared).sort(), ['logs']);
     assert.deepEqual(readdirSync(path.join(shared, 'logs')), [udid]);
+
+    // Restoration stops the companions bound in its broker before removing the directory.
+    f.action('restore');
+    assert.equal(existsSync(own), false);
+    for (const pid of companions)
+      assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }, `companion ${pid} stopped`);
   },
 );
 
 test(
-  'a node without idb gets no wrapper',
+  'a node without idb gets no wrapper, and one whose idb cannot be redirected gets a refusal',
   {
     skip:
       macOnly.skip ||
@@ -231,9 +266,23 @@ test(
   },
   (t) => {
     const f = capsuleFixture(t, 'no-idb');
+    const wrapper = path.join(f.capsule, 'boundary/bin/idb');
     // System directories only, and a home without ~/.local/bin or ~/Library/Python.
     f.prepare({ PATH: '/usr/bin:/bin', HOME: f.root });
-    assert.equal(existsSync(path.join(f.capsule, 'boundary/bin/idb')), false);
+    assert.equal(existsSync(wrapper), false);
+    // Only a client whose Python is gone: neither PATH nor adapter-rn may fall back to it.
+    launcher(path.join(f.bin, 'idb'), path.join(f.root, 'removed/bin/python'));
+    f.action('boundary', { PATH: `${f.bin}:/usr/bin:/bin`, HOME: f.root });
+    const result = f.blind(
+      `"$RECIPE_RN_IDB_PATH" list-targets; echo "status=$?"; idb list-targets`,
+    );
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /^status=1$/mu);
+    assert.equal(
+      result.stderr.split('cannot run in this blind eval trial').length,
+      3,
+      result.stderr,
+    );
   },
 );
 
@@ -256,3 +305,12 @@ test('a blind commit never signs, even when the operator enables commit.gpgsign'
   assert.doesNotMatch(result.stdout, /gpgsig/u);
   assert.match(result.stdout, /\nchange\n$/u);
 });
+
+function launcher(file: string, python: string) {
+  // The pipx launcher form: `#!/bin/sh`, then a line that execs the virtualenv Python.
+  writeFileSync(
+    file,
+    `#!/bin/sh\n'''exec' '${python}' "$0" "$@"\n' '''\nimport sys\nfrom idb.cli.main import main\nsys.exit(main())\n`,
+  );
+  chmodSync(file, 0o755);
+}

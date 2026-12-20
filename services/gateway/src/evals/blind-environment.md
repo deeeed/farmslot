@@ -533,8 +533,16 @@ directory where Seatbelt admits Unix connects and socket removal. A socket in
 `$TMPDIR/idb` binds but its `connect` fails with `EPERM`. `RECIPE_RN_IDB_PATH`
 names the wrapper, and `boundary/bin` is first on `PATH`. A pipx virtualenv lies in
 the denied `~/Library/Application Support`; Seatbelt lets the trial read that one
-virtualenv, never write it. A node without idb gets no wrapper, and adapter-rn
-skips the missing `RECIPE_RN_IDB_PATH` file as it does an unset one.
+virtualenv, never write it. Discovery skips a launcher whose Python is gone or does
+not import idb within 20 seconds. A node without idb gets no wrapper, and adapter-rn
+skips the missing `RECIPE_RN_IDB_PATH` file as it does an unset one. A node whose
+only idb cannot be redirected gets a `boundary/bin/idb` that refuses, so neither
+adapter-rn nor `PATH` falls back to a client that writes `/tmp/idb`.
+
+idb starts each companion detached, and it outlives the worker. Restoration stops
+every process with an argument in this trial's `broker` (the companion's
+`--grpc-domain-sock`), as it stops the trial browser by its profile, before it
+removes the trial directory.
 
 Seatbelt denies `/tmp/idb` and `/private/tmp/idb` for reads, writes, links and
 `file-test-existence`, after every temporary allowance. `file-read*` alone does

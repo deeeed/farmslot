@@ -282,6 +282,10 @@ IDB_WRAPPER = '''#!/bin/sh
 (umask 077 && /bin/mkdir -p %(state)s) || exit 1
 exec %(python)s -E -B -c %(main)s "$@"
 '''
+IDB_REFUSAL = '''#!/bin/sh
+echo 'idb: the idb client of this node keeps its state in shared /tmp/idb and cannot run in this blind eval trial.' >&2
+exit 1
+'''
 # Where pip, pipx and Homebrew install the client, after PATH of the node (adapter-rn tool-paths.ts).
 IDB_LOCATIONS = ['/opt/homebrew/bin/idb', '/usr/local/bin/idb', '~/.local/bin/idb',
                  os.path.join('~/Library/Python', '*', 'bin', 'idb')]
@@ -1019,46 +1023,58 @@ def sandbox_profile(spec, capsule, tmux_sockets=None, network_ports=None):
     return '\n'.join(rules + [''])
 
 
-def idb_interpreter(own):
-    # The Python that runs the idb script of the node, read from its shebang (pipx writes a
-    # #!/bin/sh line that execs the venv Python for paths with spaces). Never this wrapper.
-    found = [Path(d) / 'idb' for d in os.environ.get('PATH', '').split(os.pathsep) if d]
-    for value in IDB_LOCATIONS:
-        found += [Path(p) for p in sorted(glob.glob(os.path.expanduser(value)))]
-    for candidate in found:
-        if not candidate.is_file() or not os.access(candidate, os.X_OK) or candidate.resolve() == own:
-            continue
+def idb_python(candidate):
+    # The Python that runs one idb script, read from its shebang (pipx writes a #!/bin/sh line
+    # that execs the venv Python for paths with spaces), and its virtualenv, if it imports idb.
+    try:
         with open(candidate, 'rb') as script:
             lines = script.read(4096).decode(errors='replace').splitlines()[:2] + ['', '']
-        command = lines[0][2:].split() if lines[0].startswith('#!') else []
-        if command == ['/bin/sh']:
-            pipx = re.fullmatch("'''exec' '([^']+)' \"\\$0\" \"\\$@\"", lines[1])
-            command = [pipx.group(1)] if pipx else []
-        if command[:1] == ['/usr/bin/env'] and len(command) == 2:
-            command = [shutil.which(command[1]) or '']
-        if len(command) != 1 or not os.path.isabs(command[0]):
-            continue
-        check = ('import sys\ndel sys.path[0]\n'
-                 'import importlib.util, idb.common.constants as c\n'
-                 'missing = [n for n in %r if not isinstance(getattr(c, n, None), str)]\n'
-                 'missing or importlib.util.find_spec("idb.cli.main") is None or print(\n'
-                 '    sys.prefix if sys.prefix != sys.base_prefix else "")' % IDB_CONSTANTS)
+    except OSError:
+        return None, None  # Removed or unreadable since the listing: not a client to run.
+    command = lines[0][2:].split() if lines[0].startswith('#!') else []
+    if command == ['/bin/sh']:
+        pipx = re.fullmatch("'''exec' '([^']+)' \"\\$0\" \"\\$@\"", lines[1])
+        command = [pipx.group(1)] if pipx else []
+    if command[:1] == ['/usr/bin/env'] and len(command) == 2:
+        command = [shutil.which(command[1]) or '']
+    if len(command) != 1 or not os.path.isabs(command[0]) or not os.access(command[0], os.X_OK):
+        return None, None
+    check = ('import sys\ndel sys.path[0]\n'
+             'import importlib.util, idb.common.constants as c\n'
+             'missing = [n for n in %r if not isinstance(getattr(c, n, None), str)]\n'
+             'missing or importlib.util.find_spec("idb.cli.main") is None or print(\n'
+             '    sys.prefix if sys.prefix != sys.base_prefix else "")' % IDB_CONSTANTS)
+    try:
         found = subprocess.run([command[0], '-E', '-B', '-c', check], cwd='/', capture_output=True,
-                               text=True, timeout=60)
-        if found.returncode == 0 and found.stdout.endswith('\n'):
-            return command[0], found.stdout.strip()
-    return None, None
+                               text=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        return None, None  # A client that cannot import within the bound is not used.
+    if found.returncode != 0 or not found.stdout.endswith('\n'):
+        return None, None
+    return command[0], found.stdout.strip()
 
 
 def write_idb_wrapper(capsule):
-    # A node without a usable idb gets no wrapper; RECIPE_RN_IDB_PATH then names a missing file,
-    # which adapter-rn skips, as it does an unset path.
     # Returns the virtualenv of the client, which Seatbelt must let it read (pipx keeps them in the
-    # denied Application Support).
+    # denied Application Support). A node without idb gets no wrapper, and adapter-rn skips the
+    # missing RECIPE_RN_IDB_PATH file as it does an unset path. An idb this cannot redirect gets a
+    # refusing stand-in, so neither adapter-rn nor PATH falls back to the shared /tmp/idb client.
     wrapper = capsule / 'boundary/bin/idb'
     wrapper.unlink(missing_ok=True)
-    python, venv = idb_interpreter(wrapper.resolve())
-    if not python:
+    own = wrapper.resolve()
+    found = [Path(d) / 'idb' for d in os.environ.get('PATH', '').split(os.pathsep) if d]
+    for value in IDB_LOCATIONS:
+        found += [Path(p) for p in sorted(glob.glob(os.path.expanduser(value)))]
+    clients = [p for p in found if p.is_file() and os.access(p, os.X_OK) and p.resolve() != own]
+    if not clients:
+        return None
+    for client in clients:
+        python, venv = idb_python(client)
+        if python:
+            break
+    else:
+        wrapper.write_text(IDB_REFUSAL)
+        wrapper.chmod(0o700)
         return None
     temporary = worker_temp(capsule)
     state, broker = str(temporary / 'idb'), str(temporary / 'broker')
@@ -1087,15 +1103,15 @@ def worker_temp(capsule):
     return directory
 
 
-def trial_browser_pids(profile):
+def owned_pids(owned):
     listing = subprocess.run(['/bin/ps', '-axww', '-o', 'pid=,command='], capture_output=True)
     if listing.returncode != 0:
-        # Without a process listing a live browser cannot be ruled out; keep the hold.
-        raise RuntimeError('Cannot list processes to stop the blind trial browser')
+        # Without a process listing a live process cannot be ruled out; keep the hold.
+        raise RuntimeError('Cannot list processes to stop blind trial processes')
     pids = []
     for line in listing.stdout.decode(errors='replace').splitlines():
         pid, _, command = line.strip().partition(' ')
-        if profile in command.split(' '):
+        if owned(command.split(' ')):
             pids.append(int(pid))
     return pids
 
@@ -1139,16 +1155,9 @@ def start_trial_browser(request):
     os.execv('/bin/sh', ['/bin/sh', '-c', request['command']])
 
 
-def stop_trial_browser(directory):
-    # The gateway starts the trial browser from the worker temp directory
-    # (blind-trial-browser.ts). Stop the browser, and every helper or
-    # replacement running with its profile, before that directory goes. The
-    # worker can rewrite its pid record, so the profile in each process's
-    # arguments is the ownership evidence; a process without it is never
-    # signalled.
-    profile = '--user-data-dir=' + str(directory / 'farmslot-trial-browser/profile')
+def stop_owned(owned, label):
     for sig in [signal.SIGTERM, signal.SIGKILL]:
-        pids = trial_browser_pids(profile)
+        pids = owned_pids(owned)
         if not pids:
             return
         for pid in pids:
@@ -1158,9 +1167,28 @@ def stop_trial_browser(directory):
                 pass  # It exited between the listing and the signal.
         for _ in range(50):
             time.sleep(0.1)
-            if not trial_browser_pids(profile):
+            if not owned_pids(owned):
                 return
-    raise RuntimeError('Blind trial browser %s did not stop' % trial_browser_pids(profile))
+    raise RuntimeError('%s %s did not stop' % (label, owned_pids(owned)))
+
+
+def stop_trial_browser(directory):
+    # The gateway starts the trial browser from the worker temp directory
+    # (blind-trial-browser.ts). Stop the browser, and every helper or
+    # replacement running with its profile, before that directory goes. The
+    # worker can rewrite its pid record, so the profile in each process's
+    # arguments is the ownership evidence; a process without it is never
+    # signalled.
+    profile = '--user-data-dir=' + str(directory / 'farmslot-trial-browser/profile')
+    stop_owned(lambda arguments: profile in arguments, 'Blind trial browser')
+
+
+def stop_idb_companions(directory):
+    # boundary/bin/idb starts each idb_companion detached, so it outlives the worker, bound to a
+    # socket in this broker. That argument is the ownership evidence, as the profile is above.
+    broker = str(directory / 'broker') + '/'
+    stop_owned(lambda arguments: any(a.startswith(broker) for a in arguments),
+               'Blind trial idb companion')
 
 
 def remove_worker_temp(capsule):
@@ -1172,6 +1200,7 @@ def remove_worker_temp(capsule):
     try:
         if link.exists():
             stop_trial_browser(worker_temp(capsule))
+            stop_idb_companions(worker_temp(capsule))
             shutil.rmtree(worker_temp(capsule))
             link.unlink()
     finally:
