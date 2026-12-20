@@ -4,6 +4,7 @@
 // origin's default branch). There is no semver release stream, so "a new version
 // is available" is expressed as the local HEAD being behind origin/<branch>.
 
+import type { NodeDeployParams } from './nodes.js';
 import type { UpstreamObservation } from './resource-observers.js';
 
 /** Lightweight authenticated liveness response with no filesystem or network I/O. */
@@ -172,11 +173,88 @@ export interface GatewayDoctorCheck {
   warn?: boolean;
   detail: string;
   hint?: string;
+  /** `node-parity` only: one entry per node the check fails on. */
+  fixes?: NodeParityFix[];
+}
+
+/**
+ * A `node-parity` repair a client may run without an operator reading it first. Clients build
+ * commands from these fields only, never from `hint`, and check `nodeParityActionRefusal` first.
+ */
+export type NodeParityFixAction =
+  | {
+      /** Copy a home-relative file between nodes; a secret's content is never shown. */
+      kind: 'copy-file';
+      machine: string;
+      sourceHost: string;
+      targetHost: string;
+      relativePath: string;
+      secret: boolean;
+    }
+  | { kind: 'corepack-enable'; machine: string; targetHost: string; binDir: string }
+  | {
+      kind: 'skills-sync';
+      machine: string;
+      targetHost: string;
+      skillsDir: string;
+      baselineHost: string;
+      baselineDir: string;
+      sha: string;
+      /** The target has no checkout: clone the baseline's instead of moving to `sha`. */
+      clone: boolean;
+    }
+  | { kind: 'node-deploy'; machine: string; instance: NonNullable<NodeDeployParams['instance']> };
+
+/** What one node needs to pass a parity check. */
+export type NodeParityFix = {
+  machine: string;
+  detail: string;
+  /** The command or step for an operator; display only. */
+  hint: string;
+} & ({ action: NodeParityFixAction } | { manualReason: string });
+
+const NODE_MACHINE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const NODE_SSH_HOST = /^(?:[A-Za-z0-9_][A-Za-z0-9._-]*@)?[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const HOME_RELATIVE_FILE = /^[A-Za-z0-9._][A-Za-z0-9._-]*(?:\/[A-Za-z0-9._-]+)+$/;
+const COMMIT_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+
+const hasDotSegment = (value: string) =>
+  value.split('/').some((part) => part === '.' || part === '..');
+/** A directory on a node: absolute or under `~/`, with no way back out of it. */
+const isNodeDirectory = (value: string) =>
+  /^(?:~?\/)[^\p{Cc}]+$/u.test(value) && !hasDotSegment(value);
+
+/** Why an action must not run, or null when every field is safe to build a command from. */
+export function nodeParityActionRefusal(action: NodeParityFixAction): string | null {
+  if (!NODE_MACHINE.test(action.machine)) return 'unsafe machine name';
+  switch (action.kind) {
+    case 'copy-file':
+      if (![action.sourceHost, action.targetHost].every((host) => NODE_SSH_HOST.test(host)))
+        return 'unsafe SSH host';
+      if (!HOME_RELATIVE_FILE.test(action.relativePath) || hasDotSegment(action.relativePath))
+        return 'file path is not a plain path under the home directory';
+      return null;
+    case 'corepack-enable':
+      if (!NODE_SSH_HOST.test(action.targetHost)) return 'unsafe SSH host';
+      return isNodeDirectory(action.binDir) ? null : 'unsafe Node bin directory';
+    case 'skills-sync':
+      if (![action.baselineHost, action.targetHost].every((host) => NODE_SSH_HOST.test(host)))
+        return 'unsafe SSH host';
+      if (![action.skillsDir, action.baselineDir].every(isNodeDirectory))
+        return 'unsafe Skills directory';
+      return COMMIT_SHA.test(action.sha) ? null : 'unsafe Skills commit';
+    case 'node-deploy':
+      return ['dev', 'prod'].includes(action.instance) ? null : 'unknown node instance';
+    default:
+      return 'unknown action; update this client';
+  }
 }
 
 export interface GatewayDoctorSection {
   id: GatewayDoctorSectionId;
   label: string;
+  /** `node-parity` only: every connected node the section covers. */
+  machines?: string[];
   checks: GatewayDoctorCheck[];
 }
 

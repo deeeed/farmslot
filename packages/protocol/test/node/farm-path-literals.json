@@ -330,6 +330,12 @@
     "count": 1
   },
   {
+    "file": "packages/cli/src/commands/gateway-deploy-command.ts",
+    "literal": "service instance: prod (com.farmslot.gateway) or dev",
+    "reason": "CLI option help text naming the macOS launchd job label, not a filesystem path.",
+    "count": 1
+  },
+  {
     "file": "packages/cli/src/commands/gateway.ts",
     "literal": "service instance: prod (com.farmslot.gateway) or dev",
     "reason": "CLI option help text naming the macOS launchd job label, not a filesystem path.",
