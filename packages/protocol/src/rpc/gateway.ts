@@ -142,7 +142,8 @@ export type GatewayDoctorSectionId =
   | 'capture'
   | 'browser'
   | 'simulator'
-  | 'android';
+  | 'android'
+  | 'node-parity';
 
 export interface GatewayDoctorSectionDefinition {
   id: GatewayDoctorSectionId;

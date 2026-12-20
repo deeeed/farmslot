@@ -91,12 +91,7 @@ import {
   mapLifecycleAndPhase,
   statusRowLifecycle,
 } from '../fleet/state.js';
-import {
-  assertSkillsOverrideDisjointFromSlotRepo,
-  assertSkillsOverrideSlotHostCompatible,
-  localSkillsOverrideAllowedSlots,
-  verifyResolvedSkillsSourceOverride,
-} from '../host-services/skills-source-override.js';
+import { verifySkillsOverrideForSlot } from '../host-services/skills-override-placement.js';
 import {
   assertSlotNotOperatorRoot,
   reprobeSlotRepoBlocker,
@@ -545,9 +540,7 @@ async function claimAdmittedSlot(
   }
   if (run.nativeProfile) assertNativeProfileSlot(run.nativeProfile, slotVars!);
   if (run.skillsSourceOverride) {
-    assertSkillsOverrideSlotHostCompatible(slotVars!, run.skillsSourceOverride);
-    await assertSkillsOverrideDisjointFromSlotRepo(slotVars!.remoteRepo, run.skillsSourceOverride);
-    await verifyResolvedSkillsSourceOverride(run.skillsSourceOverride);
+    await verifySkillsOverrideForSlot(slotVars!, run.skillsSourceOverride);
   }
   if (opts?.takeoverLiveOwner || opts?.reserveOnly) assertNativeSlotReplacementOwner(slotId, runId);
   let selectedExecutionTemplate:
@@ -1490,26 +1483,6 @@ async function findSlotAttempt(
       throw new Error('Selected slot does not belong to the native profile execution node');
     run = updateRun(runId, { allowedSlots });
     await persistRunNow(run, 'native profile slot eligibility');
-  }
-  if (run.skillsSourceOverride) {
-    const { hasProjectSlots, localSlotIds } = await localSkillsOverrideAllowedSlots(
-      run.project,
-      run.allowedSlots ?? undefined,
-    );
-    if (hasProjectSlots && localSlotIds.length === 0) {
-      throw new Error(
-        `Local skillsSourceOverride (${run.skillsSourceOverride.resolvedPath}) requires a slot on the gateway host, but project "${run.project}" has no eligible local slots.`,
-      );
-    }
-    if (run.slotId && hasProjectSlots && !localSlotIds.includes(run.slotId)) {
-      throw new Error(
-        `Local skillsSourceOverride (${run.skillsSourceOverride.resolvedPath}) cannot be applied to remote slot "${run.slotId}": local Skills overrides require a slot on the gateway host.`,
-      );
-    }
-    if (localSlotIds.length > 0) {
-      run = updateRun(runId, { allowedSlots: localSlotIds });
-      await persistRunNow(run, 'local skills override slot eligibility');
-    }
   }
   const {
     broadcastFn,

@@ -22,7 +22,16 @@ test('gatewayDoctor returns a gateway-owned catalog without running checks', asy
 
   assert.deepEqual(
     result.availableSections.map((section) => section.id),
-    ['gateway', 'workspace', 'readiness', 'capture', 'browser', 'simulator', 'android'],
+    [
+      'gateway',
+      'workspace',
+      'readiness',
+      'capture',
+      'browser',
+      'simulator',
+      'android',
+      'node-parity',
+    ],
   );
   assert.deepEqual(result.requestedSectionIds, [
     'gateway',
@@ -32,6 +41,7 @@ test('gatewayDoctor returns a gateway-owned catalog without running checks', asy
     'browser',
     'simulator',
     'android',
+    'node-parity',
   ]);
   assert.equal(result.sections.length, 0);
   assert.deepEqual(result.summary, { ok: 0, warn: 0, fail: 0 });

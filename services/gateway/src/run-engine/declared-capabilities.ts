@@ -172,6 +172,7 @@ async function selectedDispatchTemplate(
           await readConfiguredExecutionTemplateSnapshot(project, {
             ...run.executionTemplate,
             candidateTemplate: run.engineState?.evalExperiment?.candidateTemplate,
+            runSkillsSource: run.skillsSourceOverride,
             flow,
           })
         ).entry

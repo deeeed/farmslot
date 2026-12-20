@@ -10,7 +10,6 @@ import {
   type GatewayDoctorParams,
   type GatewayDoctorResult,
   type GatewayDoctorSection,
-  type GatewayDoctorSectionDefinition,
   type GatewayDoctorSectionId,
 } from '@farmslot/protocol';
 import { captureHelperPath } from '@farmslot/protocol/node/capture-helper-path';
@@ -44,49 +43,13 @@ import { activeAdminCredentialCount } from '../security/credential-store.js';
 
 import { passiveWorkspaceVersions } from './slot/workspace-metadata.js';
 import { androidSection, type DoctorCommandResult } from './gateway-doctor-adb.js';
+import { nodeParitySection } from './gateway-doctor-parity.js';
+import { DOCTOR_SECTION_DEFINITIONS } from './gateway-doctor-sections.js';
 import { gatewayStatus } from './gateway-status.js';
 
 const execFile = promisify(execFileCb);
 const CHECK_TIMEOUT_MS = 5_000;
 export const DOCTOR_HOST_CONCURRENCY = 4;
-
-const DOCTOR_SECTION_DEFINITIONS: GatewayDoctorSectionDefinition[] = [
-  {
-    id: 'gateway',
-    label: 'Gateway',
-    description: 'Gateway version, checkout freshness, and connected node summary.',
-  },
-  {
-    id: 'workspace',
-    label: 'Workspace',
-    description: 'Imported projects and configured farm slots.',
-  },
-  {
-    id: 'readiness',
-    label: 'Pack readiness',
-    description: 'Declared project requires (tools, env, files) with exact fix commands.',
-  },
-  {
-    id: 'capture',
-    label: 'Evidence capture',
-    description: 'External screenshot/video capture helper readiness.',
-  },
-  {
-    id: 'browser',
-    label: 'Browser/CDP',
-    description: 'Chrome/Chromium and active CDP debugging session detection.',
-  },
-  {
-    id: 'simulator',
-    label: 'iOS simulator',
-    description: 'macOS Xcode simulator tooling availability.',
-  },
-  {
-    id: 'android',
-    label: 'Android',
-    description: 'ADB availability and connected Android device summary.',
-  },
-];
 
 type GatewayDoctorRunner = () => Promise<GatewayDoctorSection>;
 
@@ -98,6 +61,7 @@ const SECTION_RUNNERS: Record<GatewayDoctorSectionId, GatewayDoctorRunner> = {
   browser: browserSection,
   simulator: simulatorSection,
   android: () => androidSection({ runCommand: runDoctorCommand }),
+  'node-parity': () => nodeParitySection(),
 };
 
 export async function gatewayDoctor(

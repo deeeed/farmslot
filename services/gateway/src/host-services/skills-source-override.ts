@@ -27,11 +27,8 @@ import {
   type SkillsSourceOverrideProvenance,
   toPortableSkillsSourceOverride,
 } from '@farmslot/protocol';
-import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
-import { loadSlotVars, type SlotVars } from '../core/config.js';
-import { execFileArgv, isLocal } from '../core/exec.js';
-import { loadPoolConfigs } from '../fleet/state.js';
+import { execFileArgv } from '../core/exec.js';
 import { registerHostOperations, withHostOperation } from '../observability/performance.js';
 import { farmslotRoot } from '../projects/repo-root.js';
 
@@ -1268,21 +1265,6 @@ export function verifyResolvedSkillsSourceOverride(
 }
 
 /**
- * Local Skills overrides resolve to a gateway-host path and cannot be applied on a remote node
- * without host-side materialization. Refuse remote placements fail-closed.
- */
-export function assertSkillsOverrideSlotHostCompatible(
-  slot: Pick<SlotVars, 'slotId' | 'host' | 'machine'>,
-  override: Pick<RunSkillsSourceOverride, 'resolvedPath'>,
-): void {
-  if (!isLocal(slot.host, slot.machine)) {
-    throw new Error(
-      `Local skillsSourceOverride (${override.resolvedPath}) cannot be applied to remote slot "${slot.slotId}" on host "${slot.host || slot.machine}": local Skills overrides require a slot on the gateway host.`,
-    );
-  }
-}
-
-/**
  * Prepare resets, switches branches, and cleans `slotRepo` before running fixtures and hooks.
  * Refuse any Skills override path that overlaps the slot checkout so prepare cannot mutate its
  * own Skills source mid-run.
@@ -1319,85 +1301,6 @@ export async function assertSkillsOverrideDisjointFromSlotRepo(
       `skillsSourceOverride (${canonicalOverride}) overlaps slot checkout (${canonicalSlotRepo}); use a Skills checkout outside the slot repository so prepare cannot mutate its own Skills source.`,
     );
   }
-}
-
-/**
- * Return project slots that reside on the local gateway host (eligible for local Skills overrides)
- * along with any distinct `METAMASK_SKILLS_DIR` values configured on those local pools.
- */
-export async function localSkillsOverrideAllowedSlots(
-  project: string,
-  allowedSlots?: readonly string[],
-): Promise<{ hasProjectSlots: boolean; localSlotIds: string[]; baseSkillsDirs: string[] }> {
-  const allowed = allowedSlots && allowedSlots.length > 0 ? new Set(allowedSlots) : null;
-  const pools = await loadPoolConfigs(currentFarmPaths('gateway').pool);
-  let hasProjectSlots = false;
-  const localSlotIds: string[] = [];
-  const baseSkillsDirs = new Set<string>();
-  for (const pool of pools) {
-    const poolIsLocal = isLocal(pool.host, pool.machine);
-    let firstLocalSlotId: string | undefined;
-    for (const slot of pool.slots ?? []) {
-      const slotProject = slot.project ?? pool.project;
-      if (slotProject !== project) continue;
-      if (allowed && !allowed.has(slot.id)) continue;
-      hasProjectSlots = true;
-      if (poolIsLocal) {
-        localSlotIds.push(slot.id);
-        if (!firstLocalSlotId) firstLocalSlotId = slot.id;
-      }
-    }
-    if (firstLocalSlotId) {
-      const slotVars = await loadSlotVars(firstLocalSlotId);
-      const configuredSkillsDir =
-        slotVars.machineEnv?.METAMASK_SKILLS_DIR?.trim() || process.env.METAMASK_SKILLS_DIR?.trim();
-      if (configuredSkillsDir) baseSkillsDirs.add(configuredSkillsDir);
-    }
-  }
-  return { hasProjectSlots, localSlotIds, baseSkillsDirs: [...baseSkillsDirs] };
-}
-
-/**
- * Resolve a requested override against the Skills checkout of its placement: the explicit
- * slot when `slotVars` is given, otherwise the project's eligible local slots. Shared by
- * run creation and eval trial admission so both bind the same base checkout and refusals.
- */
-export async function resolveSkillsSourceOverrideForPlacement(
-  input: SkillsSourceOverride,
-  placement: { project: string; allowedSlots?: readonly string[]; slotVars?: SlotVars },
-): Promise<RunSkillsSourceOverride> {
-  const { slotVars } = placement;
-  let baseSkillsDir: string | undefined;
-  if (slotVars) {
-    assertSkillsOverrideSlotHostCompatible(slotVars, {
-      resolvedPath: input.path ?? slotVars.machineEnv?.METAMASK_SKILLS_DIR ?? '',
-    });
-    if (input.path) {
-      await assertSkillsOverrideDisjointFromSlotRepo(slotVars.remoteRepo, {
-        resolvedPath: input.path,
-      });
-    }
-    baseSkillsDir = slotVars.machineEnv?.METAMASK_SKILLS_DIR;
-  } else {
-    const { hasProjectSlots, localSlotIds, baseSkillsDirs } = await localSkillsOverrideAllowedSlots(
-      placement.project,
-      placement.allowedSlots,
-    );
-    if (hasProjectSlots && localSlotIds.length === 0) {
-      throw new Error(
-        `Local skillsSourceOverride requires a slot on the gateway host, but project "${placement.project}" has no eligible local slots.`,
-      );
-    }
-    if (!input.path) {
-      if (baseSkillsDirs.length > 1) {
-        throw new Error(
-          `Eligible local pools for project "${placement.project}" configure conflicting METAMASK_SKILLS_DIR values (${baseSkillsDirs.join(', ')}); pass an explicit slotId or skillsSourceOverride.path.`,
-        );
-      }
-      baseSkillsDir = baseSkillsDirs[0];
-    }
-  }
-  return resolveSkillsSourceOverride(input, { baseSkillsDir });
 }
 
 /** Per-run environment bindings exported to write-task, hosted-task-init, fixtures, and prepare hooks. */

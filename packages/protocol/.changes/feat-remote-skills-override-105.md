@@ -1,0 +1,1 @@
+- `GatewayDoctorSectionId` includes `node-parity`.

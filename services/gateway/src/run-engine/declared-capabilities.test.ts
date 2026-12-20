@@ -115,6 +115,57 @@ test('dispatch of an initialized task keeps its frozen template after a pack edi
   await prepareDispatchRunCapabilities({ run, project, slot, flow: 'dev', mode: 'autonomous' });
 });
 
+test('a run with a Skills override reads its template from that snapshot, not the base checkout', async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'dispatch-skills-override-'));
+  const base = process.env.METAMASK_SKILLS_DIR;
+  t.after(async () => {
+    if (base === undefined) delete process.env.METAMASK_SKILLS_DIR;
+    else process.env.METAMASK_SKILLS_DIR = base;
+    await rm(directory, { recursive: true, force: true });
+  });
+  for (const name of ['base', 'override']) {
+    await mkdir(path.join(directory, name, 'dev'), { recursive: true });
+    await writeFile(
+      path.join(directory, name, 'dev/core.md'),
+      `---\nid: dev/core\nflow: dev\nplatforms: [cli]\n---\n# ${name}\n- [ ] Work\n`,
+    );
+  }
+  const project: ProjectVars = {
+    projectName: 'skills-fixture',
+    projectConfig: path.join(directory, 'project.json'),
+    projectFixturesDir: path.join(directory, 'fixtures'),
+    projectTemplatesDir: path.join(directory, 'templates'),
+    projectJson: {
+      name: 'skills-fixture',
+      execution_templates: {
+        sources: [{ id: 'skills', kind: 'workspace', root: { env: 'METAMASK_SKILLS_DIR' } }],
+        defaults: [{ when: { flow: 'dev' }, templateId: 'dev/core' }],
+      },
+    },
+    artifactDir: 'artifacts',
+    runtimeDir: '.agent',
+  };
+  process.env.METAMASK_SKILLS_DIR = path.join(directory, 'override');
+  const selected = await resolveConfiguredExecutionTemplate(project, {
+    flow: 'dev',
+    platform: 'cli',
+    runMode: 'autonomous',
+  });
+  process.env.METAMASK_SKILLS_DIR = path.join(directory, 'base');
+  const { run } = fixture();
+  run.flowType = 'dev';
+  run.executionTemplate = executionTemplateReference(selected.entry);
+  run.skillsSourceOverride = {
+    mode: 'ref',
+    resolvedPath: path.join(directory, 'override'),
+    resolvedSha: 'a'.repeat(40),
+    dirty: false,
+    digest: 'b'.repeat(64),
+  };
+  const slot = makeVars({ platform: 'cli', slotId: run.slotId!, remoteRepo: directory });
+  await prepareDispatchRunCapabilities({ run, project, slot, flow: 'dev', mode: 'autonomous' });
+});
+
 test('declared IDs consume frozen inputs and leave unrelated authored requirements unacquired', async () => {
   const requirements = [
     requirement,

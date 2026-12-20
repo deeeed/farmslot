@@ -1,0 +1,1 @@
+- New `farmslot doctor --nodes` compares the setup of every node connected to the gateway, prints a fix command for each missing or different setting, and exits 1 when nodes differ.

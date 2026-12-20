@@ -1,0 +1,18 @@
+{
+  "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
+  "title": "Skills override on a remote node",
+  "description": "An isolated gateway and a remote node that has no Skills checkout. A run created with skillsRef must prepare, initialize its task and dispatch from the gateway's snapshot copied to the node; a mutated node copy must be refused; the node-parity doctor section must probe the node. No model or production run is used, and every fixture resource is cleaned.",
+  "workflow": {
+    "entry": "dispatch",
+    "nodes": {
+      "dispatch": {
+        "action": "command",
+        "cmd": "TSX_TSCONFIG_PATH=services/gateway/tsconfig.json node --import tsx scripts/runner-validation/gateway/skills-override-remote.mts",
+        "timeout_ms": 600000,
+        "intent": "Prove a remote slot reads the overridden Skills ref from a verified read-only copy on its own node.",
+        "next": "done"
+      },
+      "done": { "action": "end", "status": "pass" }
+    }
+  }
+}

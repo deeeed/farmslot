@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import type { NodeParityFacts } from '../../../../scripts/lib/node-parity-probe.mjs';
+
+import {
+  nodeParityChecks,
+  type NodeParityReport,
+  nodeParitySection,
+} from './gateway-doctor-parity.js';
+
+const facts = (changes: Partial<NodeParityFacts> = {}): NodeParityFacts => ({
+  runtimes: {
+    CORE_NODE_BIN: { bin: '/n/nodejs/26.12.1/bin', version: 'v26.12.1', yarnShim: true },
+  },
+  litellmKey: 'aaaa1111',
+  modelsJson: 'bbbb2222',
+  tokens: { GITHUB_TOKEN_OWNER: 'cccc3333' },
+  skills: { sha: 'd'.repeat(40), dirty: false },
+  captureHelper: '0.4.2',
+  claudeLoggedIn: true,
+  ...changes,
+});
+const node = (machine: string, changes?: Partial<NodeParityFacts>): NodeParityReport => ({
+  machine,
+  host: `${machine}.local`,
+  skillsDir: '/skills',
+  facts: facts(changes),
+});
+
+test('matching nodes pass every parity check', () => {
+  const checks = nodeParityChecks([node('a'), node('b'), node('c')]);
+  assert.deepEqual(
+    checks.filter((check) => !check.ok || check.warn),
+    [],
+  );
+  assert.equal(checks.length, 8);
+});
+
+test('each missing or drifted setting names the node and a fix command for it', () => {
+  const broken = node('c', {
+    runtimes: {
+      CORE_NODE_BIN: { bin: '/n/nodejs/26.0.0/bin', version: 'v26.0.0', yarnShim: false },
+    },
+    litellmKey: null,
+    modelsJson: 'eeee5555',
+    tokens: {},
+    skills: { sha: 'f'.repeat(40), dirty: false },
+    captureHelper: '0.3.0',
+    claudeLoggedIn: false,
+  });
+  const checks = new Map(
+    nodeParityChecks([node('a'), node('b'), broken]).map((check) => [check.id, check]),
+  );
+  const expected: Record<string, [RegExp, RegExp]> = {
+    'node:CORE_NODE_BIN': [
+      /expected v26\.12\.1; c: v26\.0\.0/,
+      /c\.local 'asdf install nodejs 26\.12\.1'/,
+    ],
+    'yarn:CORE_NODE_BIN': [
+      /c: missing/,
+      /corepack enable --install-directory .*26\.0\.0\/bin.* yarn/,
+    ],
+    'litellm-key': [/c: missing/, /scp -3p a\.local:\.config\/litellm\/api-key c\.local:/],
+    'models-json': [/c: eeee5555/, /scp -3p a\.local:\.pi\/agent\/models\.json c\.local:/],
+    'token:GITHUB_TOKEN_OWNER': [/c: missing/, /key-rotation\/GITHUB_TOKEN_OWNER c\.local:/],
+    skills: [/c: f{12}/, /c\.local .*checkout d{40}/],
+    'capture-helper': [/c: 0\.3\.0/, /deploy-node\.sh c/],
+    'claude-auth': [/c: missing/, /ssh -t c\.local 'claude auth login'/],
+  };
+  assert.equal(checks.size, Object.keys(expected).length);
+  for (const [id, [detail, hint]] of Object.entries(expected)) {
+    const check = checks.get(id);
+    assert.equal(check?.ok, false, id);
+    assert.match(check?.detail ?? '', detail, id);
+    assert.match(check?.hint ?? '', hint, id);
+  }
+});
+
+test('a node that cannot be probed fails by name and does not hide the others', async () => {
+  const { checks } = await nodeParitySection(async () => [
+    node('a'),
+    { machine: 'b', host: 'b.local', error: 'timed out' },
+  ]);
+  assert.deepEqual(
+    checks.filter((check) => !check.ok).map(({ id, detail }) => ({ id, detail })),
+    [{ id: 'probe:b', detail: 'timed out' }],
+  );
+});
+
+test('the probe reports fingerprints and sign-in state, never secrets or account details', async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'node-parity-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const write = async (file: string, content: string, mode = 0o600) => {
+    await mkdir(path.dirname(path.join(home, file)), { recursive: true });
+    await writeFile(path.join(home, file), content);
+    await chmod(path.join(home, file), mode);
+  };
+  await write('.config/litellm/api-key', 'litellm-secret\n');
+  await write('.config/key-rotation/GITHUB_TOKEN_OWNER', 'github-secret\n');
+  await write('.config/key-rotation/NPM_TOKEN', 'npm-secret\n');
+  await write('.pi/agent/models.json', '{"apiKey":"models-secret"}');
+  await write(
+    'bin/claude',
+    '#!/bin/sh\necho \'{"loggedIn":true,"email":"person@example.com"}\'\n',
+    0o755,
+  );
+  await write(
+    'bin/capture-helper',
+    '#!/bin/sh\necho \'{"osVersion":"27.2.1","version":"0.4.2"}\'\n',
+    0o755,
+  );
+  await write('lib/corepack/dist/yarn.js', '');
+  await symlink('../lib/corepack/dist/yarn.js', path.join(home, 'bin/yarn'));
+  await symlink(process.execPath, path.join(home, 'bin/node'));
+
+  const probe = fileURLToPath(
+    new URL('../../../../scripts/lib/node-parity-probe.mjs', import.meta.url),
+  );
+  const stdout = execFileSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `import { main } from ${JSON.stringify(probe)}; console.log(JSON.stringify(await main(JSON.parse(process.argv[1]))));`,
+      JSON.stringify({ nodeBins: { CORE_NODE_BIN: '~/bin' }, skillsDir: '~/absent' }),
+    ],
+    { encoding: 'utf8', env: { HOME: home, PATH: `${home}/bin:/usr/bin:/bin` } },
+  );
+  assert.doesNotMatch(stdout, /secret|person@example/);
+  const found = JSON.parse(stdout) as NodeParityFacts;
+  assert.match(found.litellmKey ?? '', /^[0-9a-f]{8}$/);
+  assert.match(found.modelsJson ?? '', /^[0-9a-f]{8}$/);
+  assert.deepEqual(Object.keys(found.tokens), ['GITHUB_TOKEN_OWNER']);
+  assert.deepEqual(found.runtimes.CORE_NODE_BIN, {
+    bin: path.join(home, 'bin'),
+    version: process.version,
+    yarnShim: true,
+  });
+  assert.equal(found.skills, null);
+  assert.equal(found.captureHelper, '0.4.2');
+  assert.equal(found.claudeLoggedIn, true);
+});
