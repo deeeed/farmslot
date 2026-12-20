@@ -35,8 +35,6 @@ const setupErrorButton = (action) => `all.find(e=>e.dataset?.${action}==='machin
 const CARDS = "all.filter(e=>e.tagName==='SLOT-CARD'&&shown(e))";
 const button = (label) =>
   `all.find(e=>e.tagName==='BUTTON'&&e.textContent.trim()==='${label}'&&shown(e))`;
-const fetched = (name) =>
-  `return performance.getEntriesByType('resource').some(e=>e.name.includes('${name}'));`;
 
 const setupClosed = (machine) =>
   `return !${MODALS}.length&&!${SETUP_ERROR}&&!${setup(machine)}.classList.contains('open')&&focused()===${setup(machine)};`;
@@ -182,8 +180,6 @@ async function openSetup({ read, reach, click, key, shot }, name) {
 }
 
 async function nodeSetup(drive, page, name) {
-  for (const chunk of ['machine-setup-modal', 'slot-card'])
-    assert.equal(await drive.read(fetched(chunk)), false, `${name} ${chunk} is not preloaded`);
   await failedSetup(drive, page, name);
   await fresh(drive, TABLE);
   await slowSetup(drive, page, name);
@@ -192,8 +188,9 @@ async function nodeSetup(drive, page, name) {
 
 /** The table is the default; the cards load when chosen, or with a link to them. */
 async function slotCards(drive, name) {
-  const { read, reach, click, shot, block, route } = drive;
+  const { reach, click, shot, block, route } = drive;
   await fresh(drive, TABLE);
+  // Cards that came with the page would draw here, not fail.
   await block('*slot-card*');
   await click(button('cards'));
   const errors = "all.filter(e=>e.dataset?.lazyViewError==='slot-card'&&shown(e))";
@@ -207,7 +204,6 @@ async function slotCards(drive, name) {
   await reach(`return ${CARDS}.length===2;`, 'Retry shows both cards');
   await shot(`${name}-4-cards`);
   await fresh(drive, `${CARDS}.length===2`); // A link to the cards opens on them.
-  assert.equal(await read(fetched('slot-card')), true, `${name} linked cards load`);
   await route('#fleet', `!${CARDS}.length&&${TABLE}`);
 }
 
