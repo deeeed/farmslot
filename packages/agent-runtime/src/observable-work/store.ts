@@ -176,7 +176,12 @@ export function putWorkUnit(
   options: WorkStoreOptions,
 ): WorkSnapshot {
   return mutateAt(id, expectedSeq, options, (current, at) =>
-    applyEdit(current, typeof changes === 'function' ? changes(current) : changes, at),
+    // The callback gets a copy: the rules below judge the snapshot as published.
+    applyEdit(
+      current,
+      typeof changes === 'function' ? changes(structuredClone(current)) : changes,
+      at,
+    ),
   );
 }
 

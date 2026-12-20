@@ -9,6 +9,7 @@ import {
   isWorkState,
   MAX_SNAPSHOT_BYTES,
   ObservableWorkError,
+  parseStrictJsonObject,
   parseWorkSnapshot,
   putWorkUnit,
   readWorkCollection,
@@ -330,11 +331,10 @@ async function evidenceRegistry(options: VerifyOptions) {
     await import('@farmslot/agent-runtime/observable-work/farmslot');
   let runResult: unknown;
   if (options.runResult !== undefined) {
-    try {
-      runResult = JSON.parse(readFileSync(options.runResult, 'utf8'));
-    } catch (error) {
-      throw usage(`--run-result cannot be read: ${String(error)}`);
-    }
+    const stats = statSync(options.runResult, { throwIfNoEntry: false });
+    if (!stats?.isFile()) throw usage(`--run-result ${options.runResult} is not a file`);
+    // Strict, because JSON.parse would let a second "runPassed" overrule the first.
+    runResult = parseStrictJsonObject(readFileSync(options.runResult));
   }
   const resolver = farmslotEvidenceResolver({ store: path.resolve(options.store), runResult });
   return new Map([[FARMSLOT_EVIDENCE_FORMAT, resolver]]);

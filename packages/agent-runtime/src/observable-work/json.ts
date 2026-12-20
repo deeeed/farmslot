@@ -11,7 +11,16 @@ export interface JsonObject {
 export const MAX_SNAPSHOT_BYTES = 16_384;
 export const MAX_SNAPSHOT_DEPTH = 8;
 
-const NUMBER = /-?(?:0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?/y;
+const NUMBER = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
+/** Whether a JSON number is whole as written. Number() would round a tiny fraction away first. */
+function isWholeLiteral(literal: string): boolean {
+  const [, whole = '', fraction = '', exponent = '0'] =
+    /^-?(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(literal) ?? [];
+  const significant = `${whole}${fraction}`.replace(/0+$/, '');
+  const trailingZeros = whole.length + fraction.length - significant.length;
+  return significant === '' || fraction.length - Number(exponent) <= trailingZeros;
+}
+
 const ESCAPES: Readonly<Record<string, string>> = {
   '"': '"',
   '\\': '\\',
@@ -147,9 +156,7 @@ class StrictParser {
     if (!match) this.fail('expected a value');
     const value = Number(match[0]);
     if (path !== 'cost.usd') {
-      // Compare the written digits too: Number() rounds a tiny fraction away.
-      const fraction = match[2] === undefined && /[1-9]/.test(match[1] ?? '');
-      if (fraction || !Number.isInteger(value)) this.fail('a number is not an integer');
+      if (!isWholeLiteral(match[0])) this.fail('a number is not an integer');
       if (!Number.isSafeInteger(value)) this.fail('an integer is outside the safe range');
     } else if (!Number.isFinite(value)) this.fail('a number is out of range');
     this.offset += match[0].length;

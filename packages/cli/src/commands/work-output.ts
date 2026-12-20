@@ -75,11 +75,19 @@ function userAction(error: ObservableWorkError, verb: string, context: WorkCallC
     return snapshot
       ? `${workCommand(`read ${snapshot.id}`, context)} (it is ${snapshot.state} at seq ${snapshot.seq}), then for example: ${nextCommand(snapshot, context)}`
       : workCommand('read', context);
-  if (!snapshot) return workCommand(EXAMPLES[verb]!, context);
-  const example = EXAMPLES[verb]!.replace('<id>', snapshot.id)
-    .replace('<seq>', String(snapshot.seq))
-    .replace('<choice>', Object.keys(snapshot.ask?.choices ?? {})[0] ?? '<choice>');
-  return workCommand(example, context);
+  const example = EXAMPLES[verb]!;
+  // `verify` and `check` change nothing, so their own example always holds.
+  const reads = ['read', 'check', 'verify', 'reconcile'].includes(verb);
+  if (!snapshot) return workCommand(example, context);
+  // Only an open unit without a question accepts an edit; otherwise name what it does accept.
+  const editable = !snapshot.ask && !isTerminalWorkState(snapshot.state);
+  if (!reads && (!editable || !['put', 'step'].includes(verb)))
+    return nextCommand(snapshot, context);
+  const planned = verb === 'step' && !snapshot.plan ? `${example} --total 3` : example;
+  return workCommand(
+    planned.replace('<id>', snapshot.id).replace('<seq>', String(snapshot.seq)),
+    context,
+  );
 }
 
 /** Run one verb and report it with the spec's exit codes. */

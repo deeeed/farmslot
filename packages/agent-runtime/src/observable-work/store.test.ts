@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import {
   mkdirSync,
   readdirSync,
@@ -92,12 +93,21 @@ describe('observable work store', () => {
     const asked = putWorkUnit(id, 1, question, options);
     const cost = { usd: 1, basis: 'metered' };
     const edits: JsonObject[] = [{ note: 'x' }, { cost }, { plan: { total: 2, done: 1 } }];
-    const states: JsonObject[] = [{ state: 'done' }, { state: 'cancelled' }, { state: 'running', ask: null }];
+    const states: JsonObject[] = [
+      { state: 'done' },
+      { state: 'cancelled' },
+      { state: 'running', ask: null },
+    ];
     for (const fields of [...edits, ...states])
       assert.throws(() => putWorkUnit(id, 2, fields, options), {
         exitCode: 3,
         message: /question is open/,
       });
+    const erase = (current: { ask?: unknown }) => {
+      delete current.ask;
+      return { state: 'running' };
+    };
+    assert.throws(() => putWorkUnit(id, 2, erase, options), /question is open/);
     assert.throws(() => replyToWorkUnit(id, 2, 'other', options), { exitCode: 2 });
     assert.throws(() => resolveWorkUnit(id, 2, 'accept', 'running', options), /no reply to accept/);
     const replied = replyToWorkUnit(id, 2, 'keep', options);
@@ -110,6 +120,7 @@ describe('observable work store', () => {
     assert.throws(() => putWorkUnit(id, 3, { state: 'done' }, options), /question is open/);
     assert.throws(() => resolveWorkUnit(id, 3, 'withdraw', 'running', options), /arrived first/);
     assert.throws(() => resolveWorkUnit(id, 3, 'accept', 'queued', options), /cannot go from/);
+    assert.throws(() => resolveWorkUnit(id, 3, 'accept', 'cancelled', options), /use reject/);
     const settled = resolveWorkUnit(id, 3, 'accept', 'running', options);
     assert.deepEqual(
       [settled.seq, settled.state, settled.last, settled.ask],
@@ -165,19 +176,28 @@ describe('observable work store', () => {
     const directory = temporaryDirectory(t);
     const root = path.join(directory, 'root');
     const options = { root };
-    const units = Array.from({ length: 4 }, () => createWorkUnit(initial(), options).id);
-    const [linkedFile, linkedUnit, corrupt, good] = units as [string, string, string, string];
+    const units = Array.from({ length: 5 }, () => createWorkUnit(initial(), options).id);
+    const [linkedFile, linkedUnit, corrupt, pipe, good] = units as [
+      string,
+      string,
+      string,
+      string,
+      string,
+    ];
     renameSync(path.join(root, linkedFile, 'work.json'), path.join(directory, 'outside.json'));
     symlinkSync(path.join(directory, 'outside.json'), path.join(root, linkedFile, 'work.json'));
     renameSync(path.join(root, linkedUnit), path.join(directory, 'outside'));
     symlinkSync(path.join(directory, 'outside'), path.join(root, linkedUnit));
     writeFileSync(path.join(root, corrupt, 'work.json'), '{"v":1');
+    // A pipe must be refused, not waited on.
+    rmSync(path.join(root, pipe, 'work.json'));
+    execFileSync('mkfifo', [path.join(root, pipe, 'work.json')]);
     // Neither an unfinished creation nor a leftover temporary file is a unit.
     mkdirSync(path.join(root, 'f'.repeat(32)));
     writeFileSync(path.join(root, good, 'work.json.0000.tmp'), '{');
     const entries = new Map(readWorkCollection(root).map((entry) => [entry.id, entry]));
     assert.deepEqual([...entries.keys()].sort(), [...units].sort());
-    for (const id of [linkedFile, linkedUnit, corrupt]) {
+    for (const id of [linkedFile, linkedUnit, corrupt, pipe]) {
       assert.ok('error' in entries.get(id)!, id);
       assert.throws(() => putWorkUnit(id, 1, { note: 'x' }, options), { exitCode: 2 });
     }
@@ -186,6 +206,23 @@ describe('observable work store', () => {
     assert.throws(() => putWorkUnit(good, 1, { note: 'x' }, options), { exitCode: 2 });
     assert.throws(() => putWorkUnit('0'.repeat(32), 1, { note: 'x' }, options), { exitCode: 2 });
     assert.throws(() => readWorkUnit(root, '../outside'), { exitCode: 2 });
+  });
+});
+
+describe('observable work public surface', () => {
+  it('offers no way around the decision rules', async () => {
+    assert.ok(!('mutateWorkUnit' in (await import('./index.js'))));
+  });
+  it('refuses the macOS lock elsewhere instead of locking nothing', (t) => {
+    const root = temporaryDirectory(t);
+    const { id } = createWorkUnit(initial(), { root });
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
+    t.after(() => Object.defineProperty(process, 'platform', platform));
+    assert.throws(
+      () => withFileLock(path.join(root, id, 'owner.lock'), () => {}, { strategy: 'native' }),
+      /works only on macOS/,
+    );
   });
 });
 

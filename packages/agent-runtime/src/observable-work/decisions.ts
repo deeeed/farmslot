@@ -47,6 +47,8 @@ export function applyResolve(
   }
   if (ask.reply === undefined)
     throw refused(`there is no reply to ${resolution}; withdraw the question instead`, details);
+  if (resolution === 'accept' && state === 'cancelled')
+    throw invalid('cancelling rejects the reply: use reject cancelled', details);
   const last = resolution === 'accept' ? { q, accepted: ask.reply } : { q };
   return successor(current, { ...rest, state, last }, at);
 }

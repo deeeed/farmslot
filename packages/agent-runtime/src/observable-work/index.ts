@@ -11,4 +11,20 @@ export * from './proof.js';
 export * from './reader.js';
 export * from './root.js';
 export * from './schema.js';
-export * from './store.js';
+// mutateWorkUnit stays internal: it publishes any valid successor, without the §4 and §9 rules.
+export {
+  createWorkUnit,
+  findWorkUnit,
+  newWorkId,
+  OWNER_LOCK_FILE,
+  putWorkUnit,
+  readWorkCollection,
+  readWorkUnit,
+  replyToWorkUnit,
+  resolveWorkUnit,
+  SNAPSHOT_FILE,
+  type WorkChanges,
+  type WorkCollectionEntry,
+  type WorkStoreOptions,
+  type WorkUnit,
+} from './store.js';

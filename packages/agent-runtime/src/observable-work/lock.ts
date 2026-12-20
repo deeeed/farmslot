@@ -102,7 +102,11 @@ export function withFileLock<T>(
   action: () => T,
   options: { timeoutMs?: number; strategy?: LockStrategy } = {},
 ): T {
-  const strategy = options.strategy ?? (process.platform === 'darwin' ? 'native' : 'helper');
+  const darwin = process.platform === 'darwin';
+  const strategy = options.strategy ?? (darwin ? 'native' : 'helper');
+  // Elsewhere 0x20 is another flag or none, and the open would succeed without any lock.
+  if (strategy === 'native' && !darwin)
+    throw invalid('the native lock strategy works only on macOS; use the helper');
   const fd = acquire(file, options.timeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS, strategy);
   try {
     const held = fstatSync(fd);

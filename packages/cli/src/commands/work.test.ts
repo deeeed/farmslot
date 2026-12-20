@@ -179,7 +179,8 @@ describe('farmslot work', () => {
       [['step', id, '--done', '1'], new RegExp(`work step ${id} --if-seq 1`)],
       [['put', '--if-seq', '1', '--note', 'x'], /work put <id>/],
       [['put', id, '--if-seq', '1', '--state', 'paused'], new RegExp(`put ${id} --if-seq 1`)],
-      [['resolve', id, '--if-seq', '1', 'accept'], /accept running/],
+      [['resolve', id, '--if-seq', '1', 'accept'], /--state done/],
+      [['step', id, '--if-seq', '1', '--done', '1'], /--total 3/],
       [['read', '--root', 'relative'], /work read/],
       [['read', '--root', path.join(home, 'absent')], /work read/],
       [['check'], /work check/],
@@ -218,5 +219,10 @@ describe('farmslot work', () => {
     );
     const checked = await work(['verify', proven.data.snapshot.id, '--store', home]);
     assert.deepEqual([checked.code, checked.data.verifiedPass], [0, false]);
+    const runResult = path.join(home, 'run.json');
+    writeFileSync(runResult, '{"runPassed":false,"runPassed":true}');
+    const ambiguous = ['--store', home, '--run-result', runResult];
+    const refused = await work(['verify', proven.data.snapshot.id, ...ambiguous]);
+    assert.match(refused.error.message, /duplicate key "runPassed"/);
   });
 });

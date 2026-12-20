@@ -4,10 +4,10 @@ import {
   constants,
   fstatSync,
   fsyncSync,
-  lstatSync,
   mkdirSync,
   openSync,
   readSync,
+  realpathSync,
   renameSync,
   unlinkSync,
   writeFileSync,
@@ -89,26 +89,48 @@ export function createLockFile(file: string): void {
   closeSync(openSync(file, 'wx', 0o600));
 }
 
+/** Darwin: refuse a symbolic link in any component of the path, inside open(2) itself. */
+const O_NOFOLLOW_ANY = 0x20000000;
+
+/**
+ * Open `directory/name` through the one directory that name stands for now. Node has no openat, so
+ * Darwin opens a resolved path that may hold no link at all, and Linux opens through the pinned
+ * directory descriptor. Swapping the directory for a link meanwhile cannot redirect either.
+ */
+function openPinned(directory: string, name: string): number {
+  // The parent is the reader's own trusted location and may itself be reached through a link.
+  const resolved = path.join(realpathSync(path.dirname(directory)), path.basename(directory));
+  const flags = constants.O_RDONLY | constants.O_NONBLOCK;
+  if (process.platform === 'darwin')
+    return openSync(path.join(resolved, name), flags | O_NOFOLLOW_ANY);
+  const pinned = openSync(
+    resolved,
+    constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+  );
+  try {
+    return openSync(`/proc/self/fd/${pinned}/${name}`, flags | constants.O_NOFOLLOW);
+  } finally {
+    closeSync(pinned);
+  }
+}
+
 /**
  * Read a regular file of at most `limit` bytes without following a link at its name or at its
- * directory's. Returns null when it does not exist.
+ * directory's, and without waiting on a pipe. Returns null when it does not exist.
  */
 export function readRegularFile(directory: string, name: string, limit: number): Buffer | null {
   const file = path.join(directory, name);
   let fd: number | undefined;
   try {
-    const before = lstatSync(directory);
-    if (!before.isDirectory()) throw invalid(`${directory} is not a directory`);
-    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    const after = lstatSync(directory);
-    if (!after.isDirectory() || after.ino !== before.ino || after.dev !== before.dev)
-      throw invalid(`${directory} changed while it was read`);
+    fd = openPinned(directory, name);
     if (!fstatSync(fd).isFile()) throw invalid(`${file} is not a regular file`);
     return readUpTo(fd, file, limit);
   } catch (error) {
     const code = errnoOf(error);
     if (code === 'ENOENT') return null;
-    if (code === 'ELOOP') throw invalid(`${file} is a symbolic link`);
+    // Linux reports a link where a directory was required as ENOTDIR.
+    if (code === 'ELOOP' || code === 'ENOTDIR')
+      throw invalid(`${file} is reached through a symbolic link or a non-directory`);
     throw ioFailure(`Cannot read ${file}`, error);
   } finally {
     if (fd !== undefined) closeSync(fd);

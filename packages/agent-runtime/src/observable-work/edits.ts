@@ -48,7 +48,7 @@ function nextSeq(current: WorkSnapshot): number {
   return current.seq + 1;
 }
 
-/** Commit a candidate as the successor of `current`, once it is legal and says something new. */
+/** Number and date a candidate as the successor of `current`, once the transition is legal. */
 export function successor(
   current: WorkSnapshot,
   candidate: Omit<WorkSnapshot, 'seq' | 'at'>,
@@ -60,15 +60,11 @@ export function successor(
     });
   const next = { ...candidate, seq: nextSeq(current), at };
   assertWorkSnapshot(next);
-  if (!substantiveChange(current, next))
-    throw refused('nothing changed; writes report real changes, never heartbeats', {
-      currentSeq: current.seq,
-    });
   return next;
 }
 
 /** A clock or `progressAt` moving on its own is a heartbeat, not a change. */
-export function substantiveChange(current: WorkSnapshot, next: WorkSnapshot): boolean {
+function substantiveChange(current: WorkSnapshot, next: WorkSnapshot): boolean {
   const content = ({ seq: _seq, at: _at, progressAt: _progressAt, ...rest }: WorkSnapshot) => rest;
   return !isDeepStrictEqual(content(current), content(next));
 }
@@ -130,5 +126,10 @@ export function applyEdit(current: WorkSnapshot, changes: JsonObject, at: number
   );
   // The schema check types the merged value; successor() then assigns the real seq and at.
   assertWorkSnapshot(candidate);
-  return successor(current, candidate, at);
+  const next = successor(current, candidate, at);
+  if (!substantiveChange(current, next))
+    throw refused('nothing changed; writes report real changes, never heartbeats', {
+      currentSeq: current.seq,
+    });
+  return next;
 }

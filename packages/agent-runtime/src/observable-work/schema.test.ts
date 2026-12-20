@@ -56,12 +56,28 @@ describe('observable work L0 snapshot', () => {
       ['control character in a key', raw('"ext":{"a.b":{"\\u0007":1}}'), /control character/],
       ['fraction', raw('"progressAt":1.5'), /not an integer/],
       ['fraction lost to rounding', raw('"progressAt":1.00000000000000000001'), /not an integer/],
+      [
+        'rounded fraction with an exponent',
+        raw('"progressAt":1.00000000000000000001e0'),
+        /integer/,
+      ],
+      ['fraction that underflows', raw('"progressAt":1e-400'), /not an integer/],
       ['unsafe integer', raw('"progressAt":9007199254740992'), /safe range/],
       ['fraction in an extension', raw('"ext":{"a.b":{"x":0.5}}'), /not an integer/],
       ['leading zero', raw('"progressAt":01'), /expected "," or "}"/],
     ];
     for (const [name, bytes, message] of cases)
       assert.throws(() => parse(bytes), { exitCode: 2, message }, name);
+  });
+
+  it('accepts whole numbers however they are written', () => {
+    for (const [literal, value] of [
+      ['1.0', 1],
+      ['1.5e1', 15],
+      ['100e-2', 1],
+      ['0e-9', 0],
+    ] as const)
+      assert.equal(parse(raw(`"progressAt":${literal}`)).progressAt, value);
   });
 
   it('holds the byte, depth and code point limits at their exact edges', () => {

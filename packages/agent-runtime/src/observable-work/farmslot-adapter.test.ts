@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, it, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -169,8 +169,86 @@ describe('observable work Farmslot projection', () => {
     assert.deepEqual([projected.parent, projected.state], [parent.id, 'running']);
     mark('sub', 'child', 'complete', '--mark-last');
     assert.equal(reconcileFarmslotTask(child).snapshot!.state, 'done');
-    // A settled child never closes its parent.
+    // A settled child never closes its parent, and neither does one sharing its context name.
     assert.equal(readWorkUnit(root, parent.id).snapshot.state, 'running');
+  });
+
+  it('keeps a child apart from a parent context of the same name, and from an unborn parent', (t) => {
+    const { rows, signal, options, taskDir, root } = task(t);
+    rows(false);
+    signal({ contextId: 'worker' });
+    mkdirSync(path.join(taskDir, 'subtasks'));
+    const child = (file: string, body: unknown) =>
+      writeFileSync(
+        path.join(taskDir, 'subtasks', file),
+        typeof body === 'string' ? body : JSON.stringify(body),
+      );
+    const link = { checklist: 'CHECKLIST.md', stepNumber: 1 };
+    child('index.json', { schemaVersion: 1, units: [{ id: 'worker', parent: link }] });
+    child('worker.md', '# Child\n\n- [x] Look\n');
+    child('worker-SIGNAL.json', {
+      status: 'complete',
+      attemptId: 'attempt-1',
+      contextId: 'worker',
+    });
+    // The parent's projector reserved an id and died before its unit existed.
+    const dying = {
+      rename(from: string, to: string) {
+        if (to.endsWith('work.json')) throw new Error('killed');
+        renameSync(from, to);
+      },
+    };
+    assert.throws(() => reconcileFarmslotTask({ ...options, io: dying }), { exitCode: 5 });
+    const early = reconcileFarmslotTask({ ...options, subtask: 'worker' });
+    assert.match(early.reason!, /reconcile it first/);
+    const parent = reconcileFarmslotTask(options).snapshot!;
+    const projected = reconcileFarmslotTask({ ...options, subtask: 'worker' }).snapshot!;
+    assert.deepEqual([projected.state, projected.parent], ['done', parent.id]);
+    assert.equal(readWorkUnit(root, parent.id).snapshot.state, 'running');
+  });
+
+  it('follows the checklist the signal names and later corrections to its timing', (t) => {
+    const { rows, signal, reconcile, taskDir } = task(t);
+    rows(true, false);
+    signal({}, 0);
+    const first = reconcile().snapshot!;
+    assert.equal(reconcile().outcome, 'unchanged');
+    // `mark` ticked the row first and recorded its event a moment later.
+    signal({}, 1);
+    const corrected = reconcile();
+    assert.deepEqual(
+      [corrected.outcome, corrected.snapshot!.seq, corrected.snapshot!.progressAt],
+      ['updated', first.seq + 1, Date.parse(at(1))],
+    );
+    const checklistTiming = { schemaVersion: 1, source: 'CHECKLIST.md', events: [] };
+    signal({ status: 'complete', checklistTiming });
+    rmSync(path.join(taskDir, 'CHECKLIST.md'));
+    assert.match(reconcile().reason!, /no CHECKLIST.md/);
+  });
+
+  it('starts a new unit when an attempt fails, resumes and fails again unseen', (t) => {
+    const { rows, signal, reconcile } = task(t);
+    rows(true, false);
+    signal({ status: 'failed', reason: 'First' }, 0);
+    const first = reconcile().snapshot!;
+    assert.equal(reconcile().outcome, 'unchanged');
+    signal({ status: 'failed', reason: 'Second' }, 0);
+    const second = reconcile().snapshot!;
+    assert.notEqual(second.id, first.id);
+    assert.deepEqual([second.note, reconcile().outcome], ['Second', 'unchanged']);
+  });
+
+  it('reads authority from regular files only', (t) => {
+    const { rows, signal, reconcile, taskDir } = task(t);
+    rows(false);
+    signal({});
+    const checklist = path.join(taskDir, 'CHECKLIST.md');
+    rmSync(checklist);
+    symlinkSync('/etc/hosts', checklist);
+    assert.throws(reconcile, { exitCode: 2, message: /symbolic link/ });
+    rmSync(checklist);
+    execFileSync('mkfifo', [checklist]);
+    assert.throws(reconcile, { exitCode: 2, message: /not a regular file/ });
   });
 
   it('waits for an authority and never writes one', (t) => {
@@ -194,5 +272,6 @@ describe('observable work Farmslot projection', () => {
     assert.equal(scrubWorkText(text, 512), 'Use [REDACTED] from [email] in [path] or [REDACTED]');
     assert.equal([...scrubWorkText('🧪'.repeat(200), 120)!].length, 120);
     assert.equal(scrubWorkText(' \n ', 120), undefined);
+    assert.equal(scrubWorkText('retry with access_token=Zx81Kq02Lm49Pw77Rt', 120), undefined);
   });
 });
