@@ -36,6 +36,7 @@ import { headerSessionSwitcher } from '../native-session-switcher.js';
 import { nativeWorkerViewPin } from '../native-worker-target.js';
 import { workspaceRefreshToken } from '../native-workspace/workspace-cache.js';
 
+import { renderSessionPeek } from './native-session-peek-renderers.js';
 import { renderChatWorkspaceDivider, workspaceExpandListener } from './native-session-split.js';
 import {
   cancelSessionRename,
@@ -147,7 +148,8 @@ export function renderSessionIdentityBar(
 }
 
 export function renderWorkspacePane(host: NativeSessionViewState, session: NativeSessionInfo) {
-  if (!host.workspace || !host.workspaceAllowed) return nothing;
+  const workspace = host.workspace && host.workspaceAllowed;
+  if (!workspace && !(host.peekSession && !host.compact)) return nothing;
   const sessionHost = resolveNativeEditorHost(session.executionNodeId, getState().fleet?.slots);
   const refreshToken = workspaceRefreshToken(host.transcript.events);
   if (host.compact) {
@@ -176,21 +178,34 @@ export function renderWorkspacePane(host: NativeSessionViewState, session: Nativ
       ></native-workspace>
     </div>`;
   }
-  return html`${renderChatWorkspaceDivider(host)}<native-workspace
-      expandable
-      .expanded=${host.workspaceExpanded}
-      @workspace-expand-toggle=${workspaceExpandListener(host)}
-      @workspace-close=${() => {
-        host.workspace = false;
-      }}
-      .sessionId=${session.id}
-      .executionNodeId=${session.executionNodeId}
-      .sessionCwd=${session.cwd}
-      .sessionHost=${sessionHost}
-      .refreshToken=${refreshToken}
-      .api=${host.api}
-      .worker=${host.worker ? nativeWorkerViewPin(host.worker) : undefined}
-    ></native-workspace>`;
+  // A peeked session covers Workspace, which stays mounted to keep its open files and drops.
+  return html`${renderChatWorkspaceDivider(host)}${workspace
+    ? renderDesktopWorkspace(host, session, sessionHost, refreshToken)
+    : nothing}${renderSessionPeek(host)}`;
+}
+
+function renderDesktopWorkspace(
+  host: NativeSessionViewState,
+  session: NativeSessionInfo,
+  sessionHost: ReturnType<typeof resolveNativeEditorHost>,
+  refreshToken: ReturnType<typeof workspaceRefreshToken>,
+) {
+  return html`<native-workspace
+    ?hidden=${Boolean(host.peekSession)}
+    expandable
+    .expanded=${host.workspaceExpanded}
+    @workspace-expand-toggle=${workspaceExpandListener(host)}
+    @workspace-close=${() => {
+      host.workspace = false;
+    }}
+    .sessionId=${session.id}
+    .executionNodeId=${session.executionNodeId}
+    .sessionCwd=${session.cwd}
+    .sessionHost=${sessionHost}
+    .refreshToken=${refreshToken}
+    .api=${host.api}
+    .worker=${host.worker ? nativeWorkerViewPin(host.worker) : undefined}
+  ></native-workspace>`;
 }
 
 export function renderActiveSubagentsStripIfPresent(

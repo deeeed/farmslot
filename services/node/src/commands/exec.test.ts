@@ -124,7 +124,7 @@ test('probeLoginEnvironment preserves user CLI bin dirs when a login profile res
   assert.equal(new Set(mergedEntries).size, mergedEntries.length);
 });
 
-test('probeLoginEnvironment and mergeLoginPath append existing Android SDK platform-tools dirs', async (t) => {
+test('probeLoginEnvironment and mergeLoginPath append existing Android SDK tool dirs', async (t) => {
   const fakeHome = await mkdtemp(path.join(tmpdir(), 'node-exec-android-sdk-'));
   t.after(() => rm(fakeHome, { recursive: true, force: true }));
   const profileReset = 'export PATH="/usr/bin:/bin"\n';
@@ -136,6 +136,10 @@ test('probeLoginEnvironment and mergeLoginPath append existing Android SDK platf
   const envSdkTools = path.join(fakeHome, 'custom-sdk', 'platform-tools');
   await mkdir(macSdkTools, { recursive: true });
   await mkdir(envSdkTools, { recursive: true });
+  const macEmulator = path.join(fakeHome, 'Library', 'Android', 'sdk', 'emulator');
+  const envEmulator = path.join(fakeHome, 'custom-sdk', 'emulator');
+  await mkdir(macEmulator, { recursive: true });
+  await mkdir(envEmulator, { recursive: true });
 
   const env = await probeLoginEnvironment({
     HOME: fakeHome,
@@ -146,6 +150,8 @@ test('probeLoginEnvironment and mergeLoginPath append existing Android SDK platf
   const entries = (env.PATH ?? '').split(path.delimiter);
   assert.ok(entries.includes(envSdkTools), `expected ${envSdkTools} in ${env.PATH}`);
   assert.ok(entries.includes(macSdkTools), `expected ${macSdkTools} in ${env.PATH}`);
+  assert.ok(entries.includes(envEmulator), `expected ${envEmulator} in ${env.PATH}`);
+  assert.ok(entries.includes(macEmulator), `expected ${macEmulator} in ${env.PATH}`);
   assert.equal(new Set(entries).size, entries.length, 'PATH must be deduplicated');
 });
 

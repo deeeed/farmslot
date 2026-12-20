@@ -15,6 +15,8 @@ export interface ChatWorkspaceSplitHost {
   workspaceSplitRatio: number;
   workspaceExpanded: boolean;
   workspaceSplitDragging: boolean;
+  /** A linked session shown beside Chat in place of Workspace. */
+  readonly peekSession?: unknown;
 }
 
 /** Divider keyboard model: arrows step, Home/End jump to the clamps, Enter resets to 50/50. */
@@ -33,12 +35,17 @@ export function chatWorkspaceSplitFromPointer(clientX: number, left: number, wid
   return clampChatWorkspaceSplitRatio((clientX - left) / width);
 }
 
+/** Workspace, or a peeked session, has the pane beside Chat. */
+export function chatSidePaneOpen(host: ChatWorkspaceSplitHost): boolean {
+  return (host.workspace && host.workspaceAllowed) || Boolean(host.peekSession);
+}
+
 export function chatWorkspaceSplitVisible(host: ChatWorkspaceSplitHost): boolean {
-  return host.workspace && host.workspaceAllowed && !host.compact;
+  return chatSidePaneOpen(host) && !host.compact;
 }
 
 export function chatWorkspaceLayoutClass(host: ChatWorkspaceSplitHost): string {
-  if (!host.workspace || !host.workspaceAllowed) return 'layout conversation-only';
+  if (!chatSidePaneOpen(host)) return 'layout conversation-only';
   if (!chatWorkspaceSplitVisible(host)) return 'layout workspace-visible';
   const expanded = host.workspaceExpanded ? ' workspace-expanded' : '';
   return `layout workspace-visible workspace-split${expanded}`;
