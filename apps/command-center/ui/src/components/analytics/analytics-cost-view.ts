@@ -17,6 +17,7 @@ import {
   formatUsageTokens,
   formatUsageUsd,
   formatUsageValue,
+  projectBilledText,
   USAGE_BILLING_LABELS,
   USAGE_BILLING_MODES,
   usageBilledText,
@@ -123,7 +124,8 @@ function renderTimeline(context: CostViewContext) {
 const cachePct = (t: AnalyticsUsageTotals) => formatUsagePct(usageCacheHitRate(t));
 
 function renderProjects(context: CostViewContext) {
-  const rows = context.cost.byProject;
+  const { cost } = context;
+  const rows = cost.byProject;
   if (context.projects.length === 1) return nothing;
   const max = Math.max(0, ...rows.map((r) => r.valueUsd));
   return html`<div class="card wide" data-card="projects">
@@ -154,7 +156,7 @@ function renderProjects(context: CostViewContext) {
                   </button>
                 </td>
                 <td>${renderValueBar(r.valueUsd, max, formatUsageValue(r))}</td>
-                <td class="num">${formatUsageUsd(r.billedUsd)}</td>
+                <td class="num">${projectBilledText(cost, r)}</td>
                 <td class="num">${formatUsageTokens(r.totalTokens)}</td>
                 <td class="num">${cachePct(r)}</td>
                 <td class="num">

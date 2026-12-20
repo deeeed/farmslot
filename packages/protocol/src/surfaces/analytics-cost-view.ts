@@ -123,6 +123,18 @@ export function usageBilledText(mode: UsageBillingMode, t: AnalyticsUsageTotals)
   return `billed $0 · shadow ${formatUsageValue(t)}`;
 }
 
+/**
+ * Billed spend of one project. The rollup counts unpriced metered receipts only for the whole
+ * range, so a project with unpriced usage is marked as a lower bound while any of them exist.
+ */
+export function projectBilledText(
+  cost: AnalyticsCostResult,
+  project: AnalyticsUsageTotals,
+): string {
+  const atLeast = cost.meteredUnpricedReceipts && project.unpricedReceipts;
+  return `${formatUsageUsd(project.billedUsd)}${atLeast ? '+' : ''}`;
+}
+
 export interface AnalyticsBillingRow {
   mode: UsageBillingMode;
   totals: AnalyticsUsageTotals;

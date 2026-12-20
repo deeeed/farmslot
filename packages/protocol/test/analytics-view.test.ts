@@ -32,6 +32,7 @@ import {
   formatUsageTokens,
   formatUsageUsd,
   pricedUsageDelta,
+  projectBilledText,
   readAnalyticsSelection,
   selectAnalyticsRange,
   toggleAnalyticsOpsFilter,
@@ -242,6 +243,14 @@ test('the billing split merges models per mode and shares one unit', () => {
   );
   assert.deepEqual(analyticsBillingSplit(costResult()), []);
   assert.equal(analyticsBillingSplit(costResult({ byModel: [model('local', {})] }))[0]?.share, 0);
+});
+
+test('project billed spend is a lower bound while metered receipts are unpriced', () => {
+  const gap = costResult({ meteredUnpricedReceipts: 1 });
+  assert.equal(projectBilledText(gap, usage({ unpricedReceipts: 1 })), '$0+');
+  assert.equal(projectBilledText(gap, usage({ billedUsd: 2, unpricedReceipts: 1 })), '$2.00+');
+  assert.equal(projectBilledText(gap, usage({ billedUsd: 2 })), '$2.00');
+  assert.equal(projectBilledText(costResult(), usage({ unpricedReceipts: 1 })), '$0');
 });
 
 test('timeline bars stack billing modes for the chosen metric', () => {

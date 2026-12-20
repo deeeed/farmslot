@@ -12,8 +12,8 @@ import {
   formatPricedUsd,
   formatUsagePct,
   formatUsageTokens,
-  formatUsageUsd,
   formatUsageValue,
+  projectBilledText,
   USAGE_BILLING_LABELS,
   USAGE_BILLING_MODES,
   usageBilledText,
@@ -163,7 +163,7 @@ export function projectRows(cost: AnalyticsCostResult): AnalyticsUsageRow[] {
       tokens(row),
       cache(row),
     ].join(' · '),
-    billed: `billed ${formatUsageUsd(row.billedUsd)}`,
+    billed: `billed ${projectBilledText(cost, row)}`,
   }));
 }
 

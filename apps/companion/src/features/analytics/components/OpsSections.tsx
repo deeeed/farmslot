@@ -58,8 +58,9 @@ export function OpsSections({ result }: { result: AnalyticsQueryResult }) {
     <>
       <Text testID="analytics-summary" style={styles.summary}>
         {[
-          `${result.matchedRuns} of ${result.scannedRuns} runs in this range`,
+          `${result.matchedRuns} runs match`,
           ...statuses,
+          `${result.scannedRuns} records read`,
           ...(result.parseFailures ? [`${result.parseFailures} unreadable`] : []),
         ].join(' · ')}
       </Text>

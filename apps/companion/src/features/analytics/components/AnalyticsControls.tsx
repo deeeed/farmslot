@@ -15,11 +15,13 @@ const VIEW_OPTIONS = ANALYTICS_VIEW_TABS.map((id) => ({
 }));
 
 function Chip({
+  filter,
   label,
   selected,
   testID,
   onPress,
 }: {
+  filter: string;
   label: string;
   selected: boolean;
   testID: string;
@@ -29,6 +31,7 @@ function Chip({
     <Pressable
       testID={testID}
       accessibilityRole="button"
+      accessibilityLabel={`${filter}: ${label}`}
       accessibilityState={{ selected }}
       hitSlop={{ top: 6, bottom: 6 }}
       style={[styles.chip, selected && styles.chipSelected]}
@@ -67,6 +70,7 @@ function ChipRow({
         contentContainerStyle={styles.chips}
       >
         <Chip
+          filter={label}
           label="All"
           testID={`analytics-${id}-all`}
           selected={selected.length === 0}
@@ -75,6 +79,7 @@ function ChipRow({
         {options.map((option) => (
           <Chip
             key={option}
+            filter={label}
             label={option}
             testID={`analytics-${id}-${option}`}
             selected={selected.includes(option)}

@@ -55,10 +55,9 @@ function AnalyticsBodyView({ state, actions }: AnalyticsScreenModel) {
 
 export function AnalyticsScreen(screen: AnalyticsScreenModel) {
   const { state, actions } = screen;
-  const shown = state.body.kind === 'cost' || state.body.kind === 'ops';
   return (
     <View style={styles.page}>
-      {shown ? (
+      {state.observation.data ? (
         <ResourceReadStatus
           observation={state.observation}
           label="analytics"

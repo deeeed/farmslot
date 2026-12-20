@@ -146,6 +146,8 @@ export function analyticsViewRangeError(view: AnalyticsViewSelection): string | 
   if (view.range !== 'custom') return null;
   const since = dayStart(view.from);
   const toStart = dayStart(view.to);
+  if (view.from && !since) return 'The From date is not a valid date.';
+  if (view.to && !toStart) return 'The To date is not a valid date.';
   return since && toStart && since > toStart ? 'The From date is after the To date.' : null;
 }
 
