@@ -788,7 +788,7 @@ test('bidirectional route mappings cover plan, drops, copilot, work-graphs, pr-a
     },
     {
       companion: { pathname: '/(tabs)/workers', params: {}, machines: ['macpro'] },
-      expectedRoute: '#terminal?machines=macpro',
+      expectedRoute: '#terminal?machines=macpro&facet=all',
       expectedNativePath: '/workers',
     },
     {
@@ -1111,7 +1111,8 @@ test('a run link keeps its meaning in Companion', () => {
     ['?kind=run', '#terminal?facet=runs&kind=run'],
     ['?sessionQuery=deploy', '#terminal?facet=all&sessionQuery=deploy'],
     ['?sessionGroup=flat', '#terminal?facet=all&sessionGroup=flat'],
-    ['', '#terminal'],
+    ['', '#terminal?facet=all'],
+    ['?nativePanes=local%3Ac1', '#terminal?nativePanes=local%3Ac1'],
   ])
     assert.equal(viewRouteFromCompanionLink(`farmslot://workers${workers}`), view, workers);
 
@@ -1124,6 +1125,35 @@ test('a run link keeps its meaning in Companion', () => {
     viewRouteFromCompanionLink(`farmslot:/${evidence}`)?.split('?')[1],
   );
   assert.deepEqual([back.get('artifactTrace'), back.get('artifactPhase')], ['7', 'end']);
+
+  // A link to a saved snapshot never opens the current evidence instead, in either app.
+  const bundle = 'a'.repeat(64);
+  const snapshot = `snapshotDecision=dec-1&snapshotBundle=${bundle}`;
+  const pins = `evidenceDecision=dec-1&bundleDigest=${bundle}`;
+  for (const [view, companion] of [
+    [`#runs?run=r1&${snapshot}`, `/workspace/run/r1/evidence?${pins}`],
+    [
+      `#run/r1?artifactRun=r1&artifact=a.md&${snapshot}`,
+      `/evidence/r1?${pins}&evidence=a.md&recipeRun=decision-evidence`,
+    ],
+  ]) {
+    assert.equal(companionRouteFromViewRoute(view!), companion, view);
+    const returned = new URLSearchParams(
+      viewRouteFromCompanionLink(`farmslot:/${companion}`)?.split('?')[1],
+    );
+    assert.deepEqual(
+      [returned.get('snapshotDecision'), returned.get('snapshotBundle')],
+      ['dec-1', bundle],
+      companion,
+    );
+  }
+  const pinned = { runId: 'r1', evidenceDecision: 'dec-1', bundleDigest: bundle };
+  const file = { pathname: '/evidence/[runId]', params: pinned };
+  const sharedFile = resolveSharedViewLink(
+    { companion: { ...file, artifactSelection: { runId: 'r1', path: 'a.md' } } },
+    base,
+  );
+  assert.match(sharedFile.status === 'available' ? sharedFile.route : '', new RegExp(snapshot));
 
   // What the Runs screen itself shares: filters live in its store, not its route.
   const shared = resolveSharedViewLink(

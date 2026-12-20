@@ -116,6 +116,37 @@ test('resolves Command Center view hash deep links including snapshot pins, sele
     },
   );
 
+  // The run list and the workbench share `#terminal` with the terminals; a drop keeps their view.
+  for (const [link, route] of [
+    [
+      'view/#terminal?kind=run&run=run-12&snapshotDecision=dec-12',
+      {
+        pathname: '/workspace/run/[runId]/evidence',
+        params: { runId: 'run-12', evidenceDecision: 'dec-12' },
+      },
+    ],
+    ['view/#terminal?kind=run&status=failed', '/(tabs)/runs?status=failed'],
+    ['view/#runs?runsTab=all&q=deploy', '/(tabs)/runs?runsTab=all&q=deploy'],
+    ['view/#sessions?kind=run', '/(tabs)/runs'],
+    ['view/#sessions?facet=runs&sel=run%3Ar1', '/(tabs)/workers?facet=runs&sel=run%3Ar1'],
+    ['view/#terminal?sel=run%3Ar1', '/(tabs)/workers?sel=run%3Ar1&facet=all'],
+    ['view/#sessions?token=x', '/(tabs)/workers'],
+    [
+      'view/#sessions/slot-1',
+      { pathname: '/workspace/slot/[slotId]/terminal', params: { slotId: 'slot-1' } },
+    ],
+    // What Companion itself shares.
+    ['runs?kind=run&status=failed', '/(tabs)/runs?status=failed'],
+    ['workers?facet=all&sessionQuery=deploy', '/(tabs)/workers?facet=all&sessionQuery=deploy'],
+  ] as const) {
+    const resolved = resolveClipLink(`farmslot://${link}`);
+    assert.deepEqual(
+      resolved?.kind === 'in-app' && resolved.target.kind === 'route' && resolved.target.route,
+      route,
+      link,
+    );
+  }
+
   assert.deepEqual(resolveClipLink('farmslot-preview://view/#runs'), {
     kind: 'in-app',
     href: 'farmslot-preview://view/#runs',

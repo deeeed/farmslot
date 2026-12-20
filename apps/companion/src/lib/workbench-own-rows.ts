@@ -71,7 +71,7 @@ export function ownChatRecord(session: NativeSessionInfo): WorkbenchRecord {
 }
 
 /** Whether a listed run is someone else's, whose content Sessions never shows. */
-function isForeignRun(run: RunListRow, principalId: string | null): boolean {
+export function isForeignRun(run: RunListRow, principalId: string | null): boolean {
   const owner = run.createdByPrincipalId ?? run.nativeOwnerPrincipalId;
   return Boolean(owner) && owner !== principalId;
 }
@@ -153,7 +153,8 @@ export function ownRowSearch(raw: string, showClosed: boolean): OwnRowSearch | n
 
 /** Whether a search can find closed runs, the only ones that need the run history. */
 export function searchesClosedRuns(search: OwnRowSearch | null): boolean {
-  if (!search?.closed || search.query.prompt) return false; // Only chats have an opening prompt.
+  // Only chats have an opening prompt, and a search these rows cannot answer reads nothing.
+  if (!search?.closed || search.query.prompt || ownRowSearchLimit(search)) return false;
   return (search.query.kind ?? 'run') === 'run';
 }
 

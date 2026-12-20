@@ -400,3 +400,17 @@ export function resolveWatchlistItems(
     return resolveNativeItem(item, sessionsByKey.get(item.id));
   });
 }
+
+/** A watched run another principal started: the card, like its Sessions row, says only that. */
+export function redactWatchedRun(entry: ResolvedWatchlistItem): ResolvedWatchlistItem {
+  return {
+    ...entry,
+    title: 'another principal',
+    subtitle: '',
+    live: false,
+    pulsing: false,
+    statusLabel: 'Private',
+    statusTone: 'muted',
+    talkHref: entry.timelineHref ?? entry.talkHref,
+  };
+}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import { Methods, type TmuxWorkerListResult } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
@@ -16,6 +16,9 @@ import { useHeldRead, useLastActive } from './use-held-read';
 import { useWorkbenchList } from './use-workbench-list';
 
 const PANES_QUERY = resourceQuery<TmuxWorkerListResult>(Methods.TMUX_WORKER_LIST, {});
+
+/** Whether the gateway serves this principal the admin-only workbench, once it has said. */
+export type WorkbenchAccess = 'unknown' | 'served' | 'refused';
 
 /** The reads of the Sessions tab, each observed only while the view shows what it carries. */
 export function useWorkersObservations({
@@ -42,6 +45,15 @@ export function useWorkersObservations({
   // `workbench.list` is admin-only. A principal without it still has their own chats, and the runs
   // an operator may list; Needs you, Holding device and tmux searches have no other read.
   const refused = !scope.panes && list.observation.error?.code === 'AUTH_FORBIDDEN';
+  // One answer settles it for the visit, so a filter being read does not blank open details.
+  const served = useRef(false);
+  if (list.observation.data) served.current = true;
+  const asks = !scope.panes && Boolean(list.query) && !list.observation.error;
+  const access: WorkbenchAccess = refused
+    ? 'refused'
+    : served.current || !asks
+      ? 'served'
+      : 'unknown';
   const farm = useConnectionStore((s) => s.workspaceAccess === 'farm');
   const listsRuns = refused && scope.runs && farm;
   const observesRuns = focused && listsRuns;
@@ -72,6 +84,7 @@ export function useWorkersObservations({
   }, [chatsQuery, list.query, listsRuns, refused, scope]);
 
   return {
+    access,
     chats,
     copilotVm,
     list,

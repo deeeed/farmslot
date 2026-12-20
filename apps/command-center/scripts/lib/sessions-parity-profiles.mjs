@@ -1,6 +1,7 @@
 // The parts of prove-sessions-parity.mjs about who opens a workbench link: someone who never turned
 // the workbench on, and an operator the gateway refuses it to.
 import assert from 'node:assert/strict';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { viewRouteFromCompanionLink } from '@farmslot/protocol/surfaces/view-links';
 
@@ -60,6 +61,17 @@ export async function freshProfile(ctx, matrix, everyWay) {
   await clearSearch(ctx);
   const all = await reach((s) => s.workbench && s.rows.length > 1, 'shared search cleared');
   assert.deepEqual(viewParams(all.hash), { facet: 'all' });
+
+  // Back before typed text is searched: the search must not come after it.
+  await page.evaluate("location.hash='#sessions?facet=all&sessionQuery=PARITY-LINKED'");
+  await reach(found, 'a search to go back from');
+  await click("id('workbench-search-input')");
+  await page.session.call('Input.insertText', { text: 'x' });
+  await page.evaluate('history.back()');
+  await reach((s) => !s.benchSearch && s.rows.length > 1, 'back from typed text');
+  await delay(600);
+  await reach((s) => !s.benchSearch && s.rows.length > 1, 'typed text stays undone');
+
   await open({ page }, '#sessions');
   await reach(classic, 'the setting is still off at the end');
   await click("id('sessions-workbench-enable-btn')");
@@ -79,7 +91,12 @@ export async function operatorLinks({ client, signIn }) {
   const { page, drive } = await signIn(secret);
   await resize(page, 1280, 860, false);
   await open({ page }, '#sessions?facet=runs');
-  await drive.reach(classic, 'an operator keeps the terminals');
+  const terminals = (s) => classic(s) && !s.turnOn;
+  await drive.reach(terminals, 'an operator keeps the terminals');
+  // The setting an administrator left in this browser does not open it either.
+  await page.evaluate("localStorage.setItem('farmslot:sessions-workbench','true')");
+  await open({ page }, '#sessions');
+  await drive.reach(terminals, 'an operator keeps the terminals: setting on');
   await drive.click("id('sessions-run-list-link')");
   await drive.reach((s) => s.inventory && s.refs.includes('PARITY-NESTED'), 'operator run list');
   log('operator links');

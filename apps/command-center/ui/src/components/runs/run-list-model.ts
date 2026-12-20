@@ -312,7 +312,8 @@ export function partitionFilteredRunList(input: FilterRunListInput): FilteredRun
         ? withLive(input.tagRuns)
         : input.runs
       : input.runs;
-  let result: readonly RunListRow[] = selectRunList(source, runListQuery(input));
+  const query = runListQuery(input);
+  let result: readonly RunListRow[] = selectRunList(source, query);
   if (input.familyFilter) {
     result = result.filter((run) => run.familyId === input.familyFilter);
   }
@@ -320,7 +321,7 @@ export function partitionFilteredRunList(input: FilterRunListInput): FilteredRun
   const sorted = sortRunListView(result, input.sortBy);
   if (
     shouldBypassSupersededPrepareCollapse({
-      status: input.statusFilter,
+      status: query.status,
       manageMode: input.manageMode,
       search: input.searchQuery,
     })

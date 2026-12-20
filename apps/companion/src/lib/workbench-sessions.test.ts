@@ -355,8 +355,9 @@ test("an operator's own rows are searched by the workbench's rules", () => {
       'state:closed kind:run',
       'state:closed kind:chat',
       'state:closed prompt:x',
+      'state:closed lease:any',
     ].map((raw) => searchesClosedRuns(ownRowSearch(raw, false))),
-    [false, true, true, false, false],
+    [false, true, true, false, false, false],
   );
   // Another principal's run never answers for what its row leaves out.
   assert.deepEqual(find('SECRET-3'), []);

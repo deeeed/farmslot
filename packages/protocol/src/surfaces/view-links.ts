@@ -5,6 +5,7 @@ import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from './run-view-state.js';
 import {
   COMPANION_NATIVE_QUERY_PARAMETERS,
   companionRouteFromViewRoute,
+  companionSnapshotPins,
   mapCompanionSimplePathToViewRoute,
   nativeFileHasWorkerPin,
 } from './view-links-companion.js';
@@ -313,6 +314,7 @@ function companionViewRoute(location: CompanionViewLocation): string | null {
       artifact,
       artifactAc: criterionId ?? '',
       artifactTrace: traceIndex?.toString() ?? '',
+      ...companionSnapshotPins(one),
     });
   }
   const run = entity(/^\/run\/([^/]+)$/, 'run', 'id');
@@ -333,6 +335,7 @@ function companionViewRoute(location: CompanionViewLocation): string | null {
       tab: tab === 'evidence' ? 'evidence' : '',
       recipeRun: one('recipeRun'),
       artifact: one('artifact'),
+      ...companionSnapshotPins(one),
     });
   }
   const family = entity(/^\/family\/([^/]+)$/, 'family', 'familyId');

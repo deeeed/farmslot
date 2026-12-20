@@ -150,9 +150,9 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
 
   private _syncWorkbenchSetting(): void {
     // A workbench address opens it without touching the setting. Its reads are admin-only, so
-    // anyone else keeps the terminals and their link to the run list.
-    const linked = hashParams().has(WORKBENCH_FACET_FIELD.key) && getResourceIsGlobalAdmin();
-    const enabled = linked || readSessionsWorkbenchEnabled();
+    // anyone else keeps the terminals and their link to the run list, whatever the setting says.
+    const linked = hashParams().has(WORKBENCH_FACET_FIELD.key);
+    const enabled = getResourceIsGlobalAdmin() && (linked || readSessionsWorkbenchEnabled());
     this._workbenchEnabled = enabled;
     if (enabled && !this._workbenchLoaded) {
       void import('../sessions/sessions-workbench.js').then(() => {

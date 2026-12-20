@@ -21,9 +21,9 @@ import { env, log, open, reload, resize, runProof, until } from './lib/sessions-
 
 const STATE = `const list=all.find(e=>e.tagName==='RUN-LIST');const open=all.find(e=>e.tagName==='RUN-DETAIL');
   const bench=all.find(e=>e.tagName==='SESSIONS-WORKBENCH');const split=all.find(e=>e.tagName==='TERMINAL-SPLIT-VIEW');
-  return {inventory:Boolean(list&&shown(list)),workbench:Boolean(bench),split:Boolean(split),classic:Boolean(id('sessions-workbench-enable-btn')),slot:split?.initialSlot??'',
+  return {inventory:Boolean(list&&shown(list)),workbench:Boolean(bench),split:Boolean(split),classic:Boolean(named('BUTTON','Active Runs')),turnOn:Boolean(id('sessions-workbench-enable-btn')),slot:split?.initialSlot??'',
     layout:split?[split._layout,...split._selectedNativeSessions.map(p=>p.sessionId)]:[],
-    detail:open?.runId??'',compare:(e=>e?[e.runIdA,e.runIdB]:null)(all.find(e=>e.tagName==='RUN-COMPARE')),
+    detail:open?.runId??'',compare:(e=>e?.runA&&e.runB?[e.runA.id,e.runB.id]:null)(all.find(e=>e.tagName==='RUN-COMPARE')),
     family:all.find(e=>e.tagName==='FAMILY-OBSERVABILITY')?.familyId??'',
     runs:all.filter(e=>e.tagName==='A'||e.getAttribute('role')==='row').flatMap(e=>{const id=e.dataset?.runId;return id?[id]:[];}),
     refs:[...new Set(ids('runs-ref').map(text))],
@@ -42,6 +42,11 @@ const STATE = `const list=all.find(e=>e.tagName==='RUN-LIST');const open=all.fin
     // Every text, tooltip and field value, through shadow roots, shown or not.
     page:all.filter(e=>!/^(STYLE|SCRIPT)$/.test(e.tagName)).flatMap(e=>[e.title,e.value,...[...e.childNodes].filter(n=>n.nodeType===3).map(n=>n.data.trim())])
       .filter(v=>v&&typeof v==='string').join(' ')};`;
+
+/** Both runs are read and shown, in either order. */
+const compares = (runs) => (s) =>
+  s.compare?.toSorted().join() === [runs.familyRoot, runs.sibling].toSorted().join() &&
+  !s.page.includes('runs not found');
 
 /** The view a link opens must be the same direct, reloaded, and reached with Back and Forward. */
 async function everyWay({ page, drive }, matrix, name, link, expected, check) {
@@ -175,7 +180,7 @@ async function runLinks(ctx, matrix) {
     'compare',
     `#runs/compare?a=${runs.familyRoot}&b=${runs.sibling}`,
     `#runs/compare?a=${runs.familyRoot}&b=${runs.sibling}`,
-    (s) => s.compare?.join() === [runs.familyRoot, runs.sibling].join(),
+    compares(runs),
   );
   await go(
     'family-page',
@@ -254,7 +259,8 @@ async function runWorkflows({ client, drive, page, runs }, matrix) {
   await select('delete', 'PARITY-DELETE');
   await click(button('Delete'));
   await gone(runs.remove);
-  assert.ok(!stored('archive', runs.remove) && !stored('', runs.remove), 'a deleted run is gone');
+  // The list drops it before its files are gone.
+  await until(() => !stored('archive', runs.remove) && !stored('', runs.remove), 'files deleted');
 
   await open({ page }, `#runs?runsTab=all&family=${runs.familyRoot}`);
   await reach((s) => s.refs.join() === 'PARITY-FAMILY', 'family');
@@ -262,8 +268,7 @@ async function runWorkflows({ client, drive, page, runs }, matrix) {
   await click(button('Select visible'));
   await reach((s) => s.manage.startsWith('2 selected'), 'two selected');
   await click(button('Compare'));
-  const compared = await reach((s) => s.compare, 'compare opens');
-  assert.deepEqual([...compared.compare].sort(), [runs.familyRoot, runs.sibling].sort());
+  await reach(compares(runs), 'compare opens');
 
   await open({ page }, '#runs?runsTab=all');
   await click(button('Cleanup'));

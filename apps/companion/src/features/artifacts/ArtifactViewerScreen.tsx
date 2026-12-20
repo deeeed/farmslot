@@ -116,7 +116,7 @@ export default function ArtifactViewerScreen() {
     },
     [artifactUrlFor, openDiffPath, openDocument, openVisualArtifact, runId],
   );
-  useLinkedEvidenceFile(manifest, openArtifactEntry);
+  useLinkedEvidenceFile(manifest, selectedRecipeRunId, openArtifactEntry);
 
   const annotateArtifactEntry = useCallback(
     (item: ArtifactManifestEntry) => {

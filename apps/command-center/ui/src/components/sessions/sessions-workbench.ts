@@ -129,6 +129,8 @@ export class SessionsWorkbench extends LitElement {
       restore: (values) => {
         const next = values.get(SESSION_SEARCH_FIELD);
         if (next === this._query) return false;
+        // Text still waiting to be searched must not undo Back.
+        clearTimeout(this._searchTimer);
         this._query = next;
         this._debouncedQuery = next;
         return true;

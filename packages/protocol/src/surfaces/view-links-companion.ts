@@ -20,6 +20,7 @@ const VIEW_LINK_EXTRACT_RE = /^(?:farmslot(?:-[a-z0-9-]+)?:\/\/)?\/?view\/(#.*)$
 export const COMPANION_NATIVE_QUERY_PARAMETERS: ReadonlySet<string> = new Set([
   'ac',
   'attentionId',
+  'bundleDigest',
   'decisionId',
   'evidenceDecision',
   'evidenceExecution',
@@ -81,7 +82,19 @@ const DIRECT_CC_TO_COMPANION: Readonly<Record<string, string>> = {
   analytics: '/analytics',
 };
 
-const WORKBENCH_VIEW_KEYS = ['kind', 'sel', 'pane', 'sessionQuery', 'sessionGroup'];
+/** What opens the terminals, not the workbench, in Command Center. */
+const TERMINAL_TARGET_KEYS = ['nativePanes', 'run', 'slot', 'contextId', 'worker'];
+
+/** A saved snapshot of a run's evidence: Command Center's parameter, then Companion's. */
+const SNAPSHOT_PINS = [
+  ['snapshotDecision', 'evidenceDecision'],
+  ['snapshotBundle', 'bundleDigest'],
+] as const;
+
+/** Companion's snapshot pins under Command Center's names. */
+export function companionSnapshotPins(one: (key: string) => string): Record<string, string> {
+  return Object.fromEntries(SNAPSHOT_PINS.map(([view, native]) => [view, one(native)]));
+}
 
 type BuildViewRoute = (
   name: string,
@@ -135,6 +148,7 @@ function mapCompanionEvidencePath(
       artifact,
       artifactAc: ac && VIEW_ID_RE.test(ac) ? ac : '',
       recipeRun: recipeRun && recipeRun !== DECISION_EVIDENCE_RECIPE_RUN_PARAM ? recipeRun : '',
+      ...companionSnapshotPins(one),
     },
     new Set(['evidence', 'recipeRun']),
   );
@@ -169,9 +183,9 @@ export function mapCompanionSimplePathToViewRoute(
   if (path === '/work-graphs') return route('plan', { tab: 'graph' });
   if (path === '/native-file') return mapCompanionNativeFile(one, route);
   if (path === '/settings') return mapCompanionSettings(one, route);
-  // Companion's Sessions is the workbench, so a view of it must not open the run inventory or the
-  // terminals, which share some of its parameters.
-  if (path === '/workers' && !one('facet') && WORKBENCH_VIEW_KEYS.some((key) => one(key)))
+  // Companion's Sessions is the workbench, so every view of it names the facet: without one the
+  // address opens the run inventory or the terminals.
+  if (path === '/workers' && !one('facet') && !TERMINAL_TARGET_KEYS.some((key) => one(key)))
     return route('terminal', { facet: one('kind') === 'run' ? 'runs' : 'all' });
   const evidence = mapCompanionEvidencePath(path, one, route);
   if (evidence) return evidence;
@@ -198,6 +212,11 @@ function formatCompanionPath(pathname: string, params: URLSearchParams): string 
 function mapRunViewToCompanion(runId: string, params: URLSearchParams): string | null {
   if (!VIEW_ID_RE.test(runId)) return null;
   const out = new URLSearchParams();
+  for (const [view, native] of SNAPSHOT_PINS) {
+    const pin = params.get(view);
+    if (pin) out.set(native, pin);
+  }
+  const pins = SNAPSHOT_PINS.map(([view]) => view);
   const artifact = params.get('artifact');
   const hasArtifactSelector =
     Boolean(artifact) &&
@@ -213,13 +232,22 @@ function mapRunViewToCompanion(runId: string, params: URLSearchParams): string |
     appendRemainingParams(
       params,
       out,
-      new Set(['run', 'panel', 'tab', 'artifact', 'artifactRun', 'artifactAc', 'recipeRun']),
+      new Set([
+        ...pins,
+        'run',
+        'panel',
+        'tab',
+        'artifact',
+        'artifactRun',
+        'artifactAc',
+        'recipeRun',
+      ]),
     );
     return formatCompanionPath(`/evidence/${runId}`, out);
   }
   const requested = (params.get('panel') ?? params.get('tab') ?? '').toLowerCase();
   const tab = RUN_WORKSPACE_TABS.has(requested) ? requested : 'evidence';
-  appendRemainingParams(params, out, new Set(['run', 'panel', 'tab']));
+  appendRemainingParams(params, out, new Set([...pins, 'run', 'panel', 'tab']));
   return formatCompanionPath(`/workspace/run/${runId}/${tab}`, out);
 }
 

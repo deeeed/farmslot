@@ -19,7 +19,12 @@ import {
   type WorkerPaneFilter,
 } from '../../lib/sessions-screen';
 import { buildTmuxWorkerRows, filterTmuxWorkerNodes } from '../../lib/tmux-workers';
-import { ownRowSearchLimit, searchListedRuns, searchOwnChats } from '../../lib/workbench-own-rows';
+import {
+  isForeignRun,
+  ownRowSearchLimit,
+  searchListedRuns,
+  searchOwnChats,
+} from '../../lib/workbench-own-rows';
 import {
   buildSessionListItems,
   filterWorkbenchRows,
@@ -35,7 +40,7 @@ import { useFleetStore } from '../../store/fleet';
 import { useHeldConnection } from '../../store/held-connection';
 import { useRunStore } from '../../store/runs';
 import { useWatchlistStore } from '../../store/watchlist';
-import { resolveWatchlistItems } from '../../store/watchlist-model';
+import { redactWatchedRun, resolveWatchlistItems } from '../../store/watchlist-model';
 
 import type { WorkersObservations } from './use-workers-observations';
 import {
@@ -96,10 +101,15 @@ function useOrchestratorWatchlist(chats: readonly NativeSessionInfo[]) {
   const showsFarmItems = useMemo(() => items.some((item) => item.kind !== 'native'), [items]);
   const slots = useFleetStore((s) => (showsFarmItems ? s.fleet?.slots : undefined));
   const runs = useRunStore((s) => (showsFarmItems ? s.runs : EMPTY_RUNS));
-  const resolved = useMemo(
-    () => resolveWatchlistItems(items, { runs, slots, nativeSessions: chats }),
-    [chats, items, runs, slots],
-  );
+  const principalId = useConnectionStore((s) => s.principalId);
+  const resolved = useMemo(() => {
+    const foreign = new Set(
+      runs.filter((run) => isForeignRun(run, principalId)).map((run) => run.id),
+    );
+    return resolveWatchlistItems(items, { runs, slots, nativeSessions: chats }).map((entry) =>
+      entry.item.kind === 'run' && foreign.has(entry.item.runId) ? redactWatchedRun(entry) : entry,
+    );
+  }, [chats, items, principalId, runs, slots]);
   return { items, resolved };
 }
 

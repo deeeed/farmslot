@@ -1087,6 +1087,10 @@ test('partitionFilteredRunList collapses superseded failed prepare attempts and 
   );
   assert.equal(failedView.collapsedByFamily.size, 0);
 
+  // Active lists no outcome, so an outcome chosen in All unfolds nothing here.
+  const activeFailed = partitionFilteredRunList({ ...baseInput, statusFilter: 'failed' });
+  assert.deepEqual(activeFailed, defaultView);
+
   // Bypass 2: manageMode === true
   const manageView = partitionFilteredRunList({ ...baseInput, manageMode: true });
   assert.deepEqual(

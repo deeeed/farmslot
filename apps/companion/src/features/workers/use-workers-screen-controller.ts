@@ -213,7 +213,6 @@ export function useWorkersScreenController() {
   const [showClosed, setShowClosed] = useViewToggle('sessions-show-closed');
   const { expandedSessions, expandSession, toggleSession } = useExpandedSessions();
 
-  const inspector = useWorkbenchInspector(focused);
   const watchlist = useTerminalWatchlist();
   const { refreshWatchItems, watchItems } = watchlist;
   const observations = useWorkersObservations({
@@ -224,6 +223,7 @@ export function useWorkersScreenController() {
     watchesChats,
     watchesPanes: watchItems.length > 0,
   });
+  const inspector = useWorkbenchInspector(focused, observations.access);
   const watchActions = useWatchActions();
   const { list, panes, primary } = observations;
   useEffect(() => refreshWatchItems(panes), [panes, refreshWatchItems]);
