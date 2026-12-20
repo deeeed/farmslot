@@ -192,6 +192,24 @@
     "count": 1
   },
   {
+    "file": "packages/agent-runtime/src/observable-work/farmslot-adapter.ts",
+    "literal": ".farmslot-projections",
+    "reason": "Projection mapping directory under the caller-supplied observable work root, not a farm storage root.",
+    "count": 1
+  },
+  {
+    "file": "packages/agent-runtime/src/observable-work/farmslot-adapter.ts",
+    "literal": "io.farmslot.run",
+    "reason": "Observable Work producer identifier, not a filesystem path.",
+    "count": 1
+  },
+  {
+    "file": "packages/agent-runtime/src/observable-work/farmslot-evidence.ts",
+    "literal": "io.farmslot.evidence-review-bundle.v1",
+    "reason": "Proof format identifier, not a filesystem path.",
+    "count": 1
+  },
+  {
     "file": "packages/agent-runtime/src/task-init/pin.ts",
     "literal": ".farmslot-task-pin-",
     "reason": "Temporary sibling staging directory prefix for cross-volume EXDEV pin rename beside the caller-supplied destination, not an instance root.",
