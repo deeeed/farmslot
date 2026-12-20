@@ -46,7 +46,7 @@ import { assertPackAutoUpdateAdmissionOpen } from '../../host-services/pack-auto
 import { waitForSlotGitIndex } from '../../host-services/parked-work.js';
 import {
   assertSkillsOverrideDisjointFromSlot,
-  materializeSkillsOverrideOnSlot,
+  deliverSkillsOverrideForPrepare,
   resolveSkillsSourceOverrideForPlacement,
   verifySkillsOverrideForSlot,
 } from '../../host-services/skills-override-placement.js';
@@ -374,11 +374,12 @@ async function slotPrepareWithSources(
       await admitSlotPrepare({ params, opts, vars, projectVars, signal: prepareSignal, stream });
     sentinel = await acquirePrepareSentinel(vars, params);
     if (sentinel) startPrepareSentinelHeartbeat(sentinel);
-    // Delivered to a remote slot's node before the old worker stops, so a refusal replaces nothing.
-    const slotSkillsOverride =
-      resolvedSkillsOverride && vars.slotEnabled && !(params.bindRunId && params.bindOnly)
-        ? await materializeSkillsOverrideOnSlot(vars, resolvedSkillsOverride)
-        : resolvedSkillsOverride;
+    // Before the old worker stops, so a refusal replaces nothing.
+    const slotSkillsOverride = await deliverSkillsOverrideForPrepare(
+      params,
+      vars,
+      resolvedSkillsOverride,
+    );
     await retireNativeWorkersForSlot(params.slotId, params.runId);
     const result = await slotPrepareInner(
       params,

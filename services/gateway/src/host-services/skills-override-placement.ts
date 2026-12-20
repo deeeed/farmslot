@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import type { SlotPrepareParams } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { reportedFarmPaths } from '@farmslot/slot-config';
 
@@ -162,6 +163,16 @@ export async function materializeSkillsOverrideOnSlot(
       );
     return { ...verified, resolvedPath: found.checkoutPath };
   });
+}
+
+/** The override as the slot's host reads it; a prepare that runs no hooks needs no node copy. */
+export async function deliverSkillsOverrideForPrepare(
+  params: Pick<SlotPrepareParams, 'bindRunId' | 'bindOnly'>,
+  vars: SlotVars,
+  override: RunSkillsSourceOverride | undefined,
+): Promise<RunSkillsSourceOverride | undefined> {
+  if (!override || !vars.slotEnabled || (params.bindRunId && params.bindOnly)) return override;
+  return materializeSkillsOverrideOnSlot(vars, override);
 }
 
 /** Distinct `METAMASK_SKILLS_DIR` values of the project's eligible slots on the gateway host. */

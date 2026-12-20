@@ -1239,9 +1239,6 @@ async function previewDispatch(
           `Project "${params.project}" advertises execution templates but its validated configuration does not contain them.`,
         );
       }
-      if (!params.mode) {
-        throw new Error('Configured execution-template preview requires an explicit run mode.');
-      }
       const slotVars = await loadSlotVars(slotInfo.slot);
       const selected = await resolveConfiguredExecutionTemplateForRunSlot(projectVars, slotVars, {
         flowType: params.flowType,
