@@ -1,0 +1,3 @@
+- Chats use the full width of the screen: the colored outline bar on the right edge is gone.
+- A small Jump button shows while you scroll a chat and fades away when you stop. It opens the same navigator as the outline button in the header.
+- The session outline is now a full-screen page. Drag its track to preview any event with its time and text, then let go to jump there, or tap the track and press Jump. Bookmarks, Words and Chapters are on the same page, and choosing an entry closes it.
