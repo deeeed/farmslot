@@ -1,13 +1,13 @@
 // Reads the operator default for requests that leave their worker transport open.
-import { DEFAULT_RUNNER, type FlowType } from '@farmslot/protocol';
+import { DEFAULT_RUNNER, type FlowType, type RunCreateParams } from '@farmslot/protocol';
 
 import type { InternalDispatchQueueAddParams } from '../core/queue-types.js';
 import { projectFlowDefault } from '../dispatch/slot-scoring/state.js';
 import { isFollowUpFlow } from '../family-observability/context.js';
-import { loadProjectConfig } from '../fleet/state.js';
+import { loadFleetStatus, loadProjectConfig } from '../fleet/state.js';
 import { readSessionTransportSettings } from '../methods/session-transport-settings.js';
 
-import type { WorkerTransportDefault } from './worker-transport.js';
+import { slotRecordsTerminalOnlyRunner, type WorkerTransportDefault } from './worker-transport.js';
 
 type ProjectConfig = Awaited<ReturnType<typeof loadProjectConfig>>;
 
@@ -25,6 +25,22 @@ export async function readWorkerTransportDefault(
 ): Promise<WorkerTransportDefault> {
   const { defaultTransport } = await readSessionTransportSettings();
   return { transport: defaultTransport, ...(projectRunner ? { projectRunner } : {}) };
+}
+
+/** The default for a run about to be created, whose slot may still be open. */
+export async function runTransportDefault(
+  params: Pick<RunCreateParams, 'runner' | 'project' | 'slotId' | 'allowedSlots'>,
+  projectRunner: string | undefined,
+): Promise<WorkerTransportDefault> {
+  const transportDefault = await readWorkerTransportDefault(projectRunner);
+  if (params.runner || transportDefault.transport !== 'native') return transportDefault;
+  const named = params.slotId ? [params.slotId] : params.allowedSlots;
+  const recorded = (await loadFleetStatus()).slots.find(
+    (slot) =>
+      (named?.length ? named.includes(slot.slot) : slot.project === params.project) &&
+      slotRecordsTerminalOnlyRunner(slot.runner),
+  )?.runner;
+  return recorded ? { ...transportDefault, projectRunner: recorded } : transportDefault;
 }
 
 /**

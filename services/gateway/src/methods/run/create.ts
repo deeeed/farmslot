@@ -23,7 +23,7 @@ import {
   withTaskAdmission,
 } from '../../runs/store.js';
 import type { WorkerTransportDefault } from '../../runs/worker-transport.js';
-import { readWorkerTransportDefault } from '../../runs/worker-transport-default.js';
+import { runTransportDefault } from '../../runs/worker-transport-default.js';
 import { captureRunCreationRequest } from '../../sources/creation-request.js';
 import { withSourceCreationPlan } from '../../sources/runtime.js';
 
@@ -48,7 +48,7 @@ async function transportDefaultForCreate(
   options: RunCreateInternalOptions,
 ): Promise<WorkerTransportDefault | undefined> {
   if (params.transport !== undefined || params.parentRunId || options.prWork) return undefined;
-  return readWorkerTransportDefault(plan.projectRunner);
+  return runTransportDefault(params, plan.projectRunner);
 }
 
 function recordOptions(

@@ -16,6 +16,7 @@ import { getRun } from '../runs/store.js';
 import {
   ownsNativeWorker,
   resolveWorkerTransport,
+  slotRecordsTerminalOnlyRunner,
   type WorkerTransportDefault,
 } from '../runs/worker-transport.js';
 import {
@@ -90,14 +91,21 @@ export function admitQueueTransport(
 }
 
 /**
- * Operator edits re-author a row. A defaulted native row its new author cannot own moves to tmux;
- * an explicit native row stays native and is refused at dispatch.
+ * A defaulted native row moves to tmux when its worker could not launch natively: its author lost
+ * ownership (an operator edit re-authored it, or the policy changed while it waited), or it names
+ * no runner and the selected slot records one without native support. An explicit native row stays
+ * native and is refused at dispatch.
  */
-export function settleReauthoredTransport(
-  record: QueueTransportRecord,
-  originator: WorkOriginator,
+export function settleDefaultedTransport(
+  record: QueueTransportRecord & Pick<QueueItem, 'runner'>,
+  originator: WorkOriginator | undefined,
+  slotRunner?: string | null,
 ): void {
   if (!record.transportDefaulted || record.transport !== 'native') return;
-  if (!ownsNativeWorker(() => requireNativeProfileOwner(principalIdOf(originator))))
+  const principalId = originator && principalIdOf(originator);
+  if (
+    (!record.runner && slotRecordsTerminalOnlyRunner(slotRunner)) ||
+    !ownsNativeWorker(() => requireNativeProfileOwner(principalId))
+  )
     record.transport = 'tmux';
 }

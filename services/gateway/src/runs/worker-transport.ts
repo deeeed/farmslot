@@ -17,7 +17,7 @@ import {
 /** The operator's `config.sessionTransport`, read by an async caller before the decision. */
 export interface WorkerTransportDefault {
   transport: SessionTransport;
-  /** The runner the project gives this flow when the request names none. */
+  /** The runner an unnamed request falls back to, from its candidate slots or its project. */
   projectRunner?: string;
 }
 
@@ -46,6 +46,11 @@ export function ownsNativeWorker(requireOwner: () => string): boolean {
     if (error instanceof GatewayMethodError && error.code === 'AUTH_FORBIDDEN') return false;
     throw error;
   }
+}
+
+/** Dispatch gives an unnamed runner the slot's recorded one, which then cannot run natively. */
+export function slotRecordsTerminalOnlyRunner(runner: string | null | undefined): boolean {
+  return Boolean(runner) && !runnerHasNativeTransport(normalizeRunner(runner ?? undefined));
 }
 
 function defaultsToNative(request: WorkerTransportRequest): boolean {

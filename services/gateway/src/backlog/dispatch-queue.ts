@@ -104,7 +104,7 @@ import {
   admitQueueTransport,
   type QueueTransportOptions,
   type QueueTransportRecord,
-  settleReauthoredTransport,
+  settleDefaultedTransport,
 } from './queue-transport.js';
 import { queuedCreatorSourcePlanning } from './queued-creator.js';
 import { mergePendingRestoreFields } from './restore-queue-helpers.js';
@@ -155,7 +155,7 @@ function setQueueOriginator(record: QueueRecord, originator: WorkOriginator): vo
 
 function reauthorQueueItem(record: QueueRecord, originator: WorkOriginator): void {
   setQueueOriginator(record, originator);
-  settleReauthoredTransport(record, originator);
+  settleDefaultedTransport(record, originator);
 }
 
 function shouldUseIsolatedQueueFile(env: NodeJS.ProcessEnv, argv: readonly string[]): boolean {
@@ -2256,6 +2256,8 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
     if (stopIfClaimLost(claim, 'slot-eligibility')) return;
 
     if (slot) item.slotId = slot.slot;
+    const author = isWorkOriginator(item.originator) ? item.originator : undefined;
+    settleDefaultedTransport(item, author, slot?.runner);
     delete item.waitingReason;
     // Promote the quiet claim: one durable write + broadcast for the real dispatch.
     renewQueueClaim(claim);

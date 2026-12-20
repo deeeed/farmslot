@@ -1979,10 +1979,18 @@ test('native nudge eligibility follows the primary context and refuses stopped o
     currentFlowType: 'dev',
     agentContexts: [context],
   });
-  const eligible = (slot: SlotStatus) =>
-    selectBranchAffinityEligibleSlots([slot], PROJECT, PR_TICKET, { targetBranch: PR_BRANCH })[0]
-      .canNudge;
+  const eligible = (slot: SlotStatus, transport?: 'tmux' | 'native') =>
+    selectBranchAffinityEligibleSlots([slot], PROJECT, PR_TICKET, {
+      targetBranch: PR_BRANCH,
+      transport,
+    })[0].canNudge;
   assert.equal(eligible(native), true);
+  // Nudging across transports is refused at dispatch, so the card offers it only on a match.
+  const tmux = { ...native, runner: 'claude', agentContexts: [] };
+  assert.equal(eligible(native, 'native'), true);
+  assert.equal(eligible(native, 'tmux'), false);
+  assert.equal(eligible(tmux, 'tmux'), true);
+  assert.equal(eligible(tmux, 'native'), false);
   assert.equal(
     eligible({
       ...native,

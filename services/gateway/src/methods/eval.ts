@@ -92,6 +92,7 @@ import {
   axesWithExecutionDefaults,
   harnessLifecycleForAxes,
   resolveCandidateTemplateProvenance,
+  trialRunTransport,
 } from './eval/candidate-setup.js';
 import {
   type ResolvedEvalSource,
@@ -1006,9 +1007,7 @@ async function startTrial(
       ...(requestedHarness ? { harnessProfile: requestedHarness.profile.id } : {}),
       model: params.model,
       effort: params.effort,
-      // The candidate's identity fixes its transport (omitted means tmux), so the operator's
-      // session-transport default never changes what a trial measures.
-      transport: axes.transport ?? 'tmux',
+      transport: trialRunTransport(params.transport, params.runner ?? requestedHarness?.runner),
       ...(params.nativeProfile ? { nativeProfile: params.nativeProfile } : {}),
       ...(prepareProfile ? { prepareProfile } : {}),
       ...(domain ? { domain } : {}),

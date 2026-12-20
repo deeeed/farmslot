@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, beforeEach, test, type TestContext } from 'node:test';
 
-import type { EvalBlindTrial, Principal, RunCreateParams } from '@farmslot/protocol';
+import type { EvalBlindTrial, Principal, RunCreateParams, SlotStatus } from '@farmslot/protocol';
 
 const home = await mkdtemp(path.join(os.tmpdir(), 'run-transport-default-'));
 process.env.FARMSLOT_HOME = home;
@@ -36,6 +36,7 @@ const queue = await import('../../backlog/dispatch-queue.js');
 const backlog = await import('../../backlog/store.js');
 const { dispatchQueueAdd } = await import('../dispatch/queue.js');
 const { runCreate } = await import('./create.js');
+const { setCachedFleetForTests } = await import('../../fleet/state.js');
 
 const PROJECT = 'farmslot-farm';
 const person = (id: string): Principal => ({
@@ -243,4 +244,100 @@ test('a follow-up flow row leaves its transport to run creation', async () => {
   assert.deepEqual(await queueTransportDefault({ ...row, flowType: 'dev' }), {
     transport: 'native',
   });
+});
+
+function recordSlotRunner(t: TestContext, runner: string | null): void {
+  const slot: SlotStatus = {
+    slot: 'transport-1',
+    machine: 'transport-host',
+    platform: 'cli',
+    project: PROJECT,
+    health: { ssh: 'LOCAL', device: '-', devserver: 'OK', cdp: '-', fixtures: '-' },
+    branch: 'main',
+    agent: 'idle',
+    enabled: true,
+    dispatchable: true,
+    lifecycle: 'ready',
+    phase: null,
+    warm: false,
+    taskId: null,
+    taskFile: null,
+    currentRunId: null,
+    currentFlowType: null,
+    currentTicketOrPr: null,
+    currentMode: null,
+    currentFamilyId: null,
+    currentLane: null,
+    currentVariant: null,
+    dispatchedAt: null,
+    completedAt: null,
+    runner,
+    model: null,
+    deviceName: null,
+    taskPhase: null,
+    taskStepProgress: null,
+  };
+  setCachedFleetForTests({
+    checkedAt: new Date().toISOString(),
+    slots: [slot],
+    summary: {
+      total: 1,
+      ready: 1,
+      busy: 0,
+      held: 0,
+      manual: 0,
+      disabled: 0,
+      blocked: 0,
+      warmCount: 0,
+    },
+  });
+  t.after(() => setCachedFleetForTests(null));
+}
+
+test('an unnamed runner stays on tmux when a candidate slot records one without native', async (t) => {
+  const unnamed = { runner: undefined };
+  recordSlotRunner(t, 'none');
+  assert.equal((await create(t, { ...unnamed, slotId: 'transport-1' })).transport, 'tmux');
+  assert.equal((await create(t, { ...unnamed, allowedSlots: ['transport-1'] })).transport, 'tmux');
+  assert.equal((await create(t, unnamed)).transport, 'tmux');
+  assert.equal((await create(t, { slotId: 'transport-1' })).transport, 'native');
+  recordSlotRunner(t, 'codex');
+  assert.equal((await create(t, { ...unnamed, slotId: 'transport-1' })).transport, 'native');
+});
+
+/** Attaches the dispatcher only now, so rows wait out whatever changed since they were queued. */
+async function dispatchQueuedRows(t: TestContext, count: number) {
+  const dispatched = new Map<string, string | undefined>();
+  queue.initDispatchQueue(
+    () => {},
+    async (item) => {
+      dispatched.set(item.id, item.transport);
+    },
+  );
+  t.after(() => queue.resetDispatchQueueForTests());
+  for (let pass = 0; pass < count; pass += 1) await queue.tryDispatchNext();
+  assert.equal(dispatched.size, count, 'every row was dispatched');
+  return dispatched;
+}
+
+test('dispatch moves a defaulted unnamed row to tmux for a slot whose runner has no native', async (t) => {
+  const [unnamed, named] = [await enqueue(t, { runner: undefined }), await enqueue(t)];
+  assert.equal(unnamed.transport, 'native');
+  recordSlotRunner(t, 'none');
+  const dispatched = await dispatchQueuedRows(t, 2);
+  assert.equal(dispatched.get(unnamed.id), 'tmux');
+  assert.equal(dispatched.get(named.id), 'native');
+});
+
+test('dispatch moves a defaulted row to tmux once its author stops owning native', async (t) => {
+  const [defaulted, explicit] = [await enqueue(t), await enqueue(t, { transport: 'native' })];
+  assert.equal(defaulted.transport, 'native');
+  recordSlotRunner(t, null);
+  process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = 'other';
+  t.after(() => {
+    process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = 'owner';
+  });
+  const dispatched = await dispatchQueuedRows(t, 2);
+  assert.equal(dispatched.get(defaulted.id), 'tmux');
+  assert.equal(dispatched.get(explicit.id), 'native', 'an explicit row is refused, never moved');
 });
