@@ -16,13 +16,11 @@ const KIND_LABELS: Record<DeviceKind, string> = { physical: 'Physical', simulato
 
 function deviceDetails(device: FleetDevice, showHost: boolean): string {
   const kind = deviceKind(device);
-  const slots = device.slots.map(({ slotId }) => slotId).filter((id) => id !== device.name);
   return [
     ...(kind ? [KIND_LABELS[kind]] : []),
     PLATFORM_LABELS[device.platform],
     ...(showHost ? [device.machine] : []),
     ...(device.canonicalId === device.name ? [] : [shortDeviceId(device)]),
-    ...(slots.length > 0 ? [slots.join(', ')] : []),
   ].join(' · ');
 }
 
@@ -68,7 +66,8 @@ export const DeviceCard = memo(function DeviceCard({
         {/* State leads the line: the floating Co-Pilot button rests over the right edge. */}
         <View style={styles.cardRow}>
           <View style={[styles.dot, { backgroundColor: dot }]} />
-          <Text numberOfLines={2} style={styles.cardDetails}>
+          {/* Wraps as far as it needs: the id at its end tells same-name simulators apart. */}
+          <Text style={styles.cardDetails}>
             <Text style={styles.cardState}>{deviceStateLabel(device)}</Text>
             {` · ${deviceDetails(device, !onOpen)}`}
           </Text>

@@ -75,7 +75,21 @@ export const deviceListStyles = StyleSheet.create({
 
   host: { gap: spacing.xs, paddingBottom: spacing.md, paddingTop: spacing.md },
   hostRow: { alignItems: 'center', flexDirection: 'row', gap: spacing.sm + 2, minHeight: 36 },
-  hostName: { color: colors.textPrimary, flex: 1, fontSize: fonts.sizeLg, fontWeight: '700' },
+  /** Counts drop under the name when large text leaves no room beside it. */
+  hostText: {
+    alignItems: 'center',
+    columnGap: spacing.md,
+    flex: 1,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+  },
+  hostName: {
+    color: colors.textPrimary,
+    maxWidth: '100%',
+    fontSize: fonts.sizeLg,
+    fontWeight: '700',
+  },
   hostCount: { ...tabularNums, color: colors.textMuted, fontSize: fonts.sizeSm },
 
   idle: {

@@ -59,7 +59,7 @@ export function holderLabel({ holder }: FleetDeviceLease): string {
   return holder.redacted ? holder.label : `${holder.label} · ${holder.slotId}`;
 }
 
-/** Pills for who has a device and why it cannot be used; a free device has none. */
+/** Pills for who has a device, why it cannot be used and which other slots may use it. */
 export function deviceBadges(device: FleetDevice): DeviceBadge[] {
   const { lease, control } = device;
   const badges: DeviceBadge[] = [];
@@ -77,6 +77,10 @@ export function deviceBadges(device: FleetDevice): DeviceBadge[] {
     });
     if (lease.waiters > 0) badges.push({ label: `${lease.waiters} waiting`, tone: 'warn' });
   }
+  const holder = lease && !lease.holder.redacted ? lease.holder.slotId : undefined;
+  for (const slotId of new Set(device.slots.map((slot) => slot.slotId)))
+    if (slotId !== holder && slotId !== device.name)
+      badges.push({ label: `Slot ${slotId}`, tone: 'info' });
   return badges;
 }
 

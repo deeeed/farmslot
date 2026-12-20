@@ -111,7 +111,7 @@ test('a foreign holder is only "another principal"; a visible one names its slot
   assert.equal(holderLabel(foreign.lease), 'another principal');
   assert.deepEqual(
     deviceBadges(foreign).map(({ label }) => label),
-    ['Quarantined', 'Held by another principal', '2 waiting'],
+    ['Quarantined', 'Held by another principal', '2 waiting', 'Slot app-1', 'Slot app-2'],
   );
   assert.equal(quarantineReason(foreign), 'The gateway gave no reason.');
 
@@ -127,10 +127,15 @@ test('a foreign holder is only "another principal"; a visible one names its slot
   assert.equal(holderLabel(visible.lease), 'Arthur · app-2');
   assert.deepEqual(
     deviceBadges(visible).map(({ label }) => label),
-    ['Held by Arthur · app-2', '2 waiting'],
+    ['Held by Arthur · app-2', '2 waiting', 'Slot app-1'],
   );
   assert.equal(quarantineReason(visible), null);
-  assert.deepEqual(deviceBadges(device), [], 'a free device needs no pill');
+  assert.deepEqual(
+    deviceBadges({ ...device, name: 'app-1' }).map(({ label }) => label),
+    ['Slot app-2'],
+    'a device named after its slot does not repeat it',
+  );
+  assert.deepEqual(deviceBadges({ ...device, slots: [] }), []);
 });
 
 test('auto takes a 60 FPS seat only while driving', () => {
@@ -357,6 +362,7 @@ test('phones and simulators are told apart by what each tool can name', () => {
   assert.equal(android('Pixel_9_API_36', 'available'), 'simulator');
   assert.equal(android('Pixel_9_API_36', null), null);
   assert.equal(android('PHONE-1', null), null);
+  assert.equal(android('Pixel9Pro', null), null);
   for (const serial of ['1A2B3C4D5E', '192.168.1.5:5555', 'adb-1A2B-x._adb-tls-connect._tcp'])
     assert.equal(android(serial, null), 'physical', serial);
   assert.equal(android('1A2B3C4D5E', 'unauthorized'), 'physical');

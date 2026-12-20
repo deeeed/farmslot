@@ -37,8 +37,8 @@ export const idleFoldId = (machine: string): string => `device-idle:${machine}`;
 
 const SIMCTL_UDID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const IPHONE_UDID = /^([0-9a-f]{8}-[0-9a-f]{16}|[0-9a-f]{40})$/i;
-/** A USB serial, `host:port`, or adb's own name for a phone paired over Wi-Fi. */
-const PHONE_SERIAL = /^((?=.*\d)[0-9a-z]{8,}|[\w.-]+:\d+|adb-.+\._tcp\.?)$/i;
+/** A USB serial (one case, unlike an AVD named `Pixel9Pro`), `host:port`, or adb's own name for a phone paired over Wi-Fi. */
+const PHONE_SERIAL = /^((?=.*\d)([0-9A-Z]{8,}|[0-9a-f]{8,})|[\w.-]+:\d+|adb-.+\._tcp\.?)$/;
 
 /**
  * The fleet record has no hardware field, so this reads what each tool can name: simctl lists only

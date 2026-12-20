@@ -27,7 +27,11 @@ function DevicesBody({ screen }: { screen: DevicesScreenModel }) {
       {state.observation.status === 'loading' ? (
         <ActivityIndicator color={colors.accent} />
       ) : (
-        <Text style={styles.warn}>{state.focusId} is not in the fleet any more.</Text>
+        <Text style={styles.warn}>
+          {state.focusId
+            ? `${state.focusId} is not in the fleet any more.`
+            : 'No device matches this link.'}
+        </Text>
       )}
       <DeviceButton label="All devices" onPress={actions.closeDevice} />
     </View>

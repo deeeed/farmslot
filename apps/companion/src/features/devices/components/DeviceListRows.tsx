@@ -34,15 +34,17 @@ export function DeviceHostHeader({
             color={colors.textMuted}
           />
         ) : null}
-        <Text numberOfLines={1} style={styles.hostName}>
-          {name}
-        </Text>
-        {total > 0 ? (
-          <Text style={styles.hostCount}>
-            {matches === null ? '' : `${matches} match · `}
-            {running} running · {total} total
+        <View style={styles.hostText}>
+          <Text numberOfLines={1} style={styles.hostName}>
+            {name}
           </Text>
-        ) : null}
+          {total > 0 ? (
+            <Text style={styles.hostCount}>
+              {matches === null ? '' : `${matches} match · `}
+              {running} running · {total} total
+            </Text>
+          ) : null}
+        </View>
       </ScalePressable>
       {problems.map((problem) => (
         <Text key={problem} style={deviceStyles.problem}>
