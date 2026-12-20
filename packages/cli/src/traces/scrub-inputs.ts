@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { sinkCredentialSecrets } from '@farmslot/credential-store';
+import { FARM_AUTOMATION_DIRECTORY } from '@farmslot/protocol/node/farm-paths';
 
 import { loadProfiles } from '../gateway-profiles.js';
 
@@ -41,7 +42,7 @@ export async function traceScrubInputs(
   // What this host sends evidence sinks, exported or stored (ADR-082).
   const sinkSecrets = sinkCredentialSecrets(env, path.dirname(stores.profiles));
   secretValues.push(...sinkSecrets.filter((value) => value.length >= 8));
-  const automationDir = path.join(userHome, '.farmslot-automation');
+  const automationDir = path.join(userHome, FARM_AUTOMATION_DIRECTORY);
   const automation = existsSync(automationDir)
     ? (await readdir(automationDir))
         .filter((name) => name.endsWith('.secret'))

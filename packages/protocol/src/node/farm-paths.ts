@@ -3,9 +3,9 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { readLegacyStorageFacts } from './farm-paths-storage.js';
+import { FARM_AUTOMATION_DIRECTORY, readLegacyStorageFacts } from './farm-paths-storage.js';
 import { expandHome } from './farmslot-home.js';
-export { readLegacyStorageFacts };
+export { FARM_AUTOMATION_DIRECTORY, readLegacyStorageFacts };
 
 export const FARM_INSTANCE_CLAIM = '.farmslot-instance';
 /** Prior eval inputs stay beside the resolved checkout so parking is a rename. */
