@@ -94,13 +94,15 @@ function checkText(values: readonly string[], what: string): void {
 
 /** What can be refused before the command runs: the command line and the attachment names. */
 export function assertCapturable(argv: readonly string[], attachments: readonly string[]): void {
-  if (!argv.length) throw invalid('name the command to run after --');
+  if (!argv.length || argv[0] === '') throw invalid('name the command to run after --');
+  // The manifest holds the command line and the names, so a line too long for it is refused now,
+  // before the command can act. The margin covers every other manifest field.
+  const names = attachments.map((file) => path.basename(file));
+  if (Buffer.byteLength(JSON.stringify([argv, names])) > MAX_MANIFEST_BYTES - 4096)
+    throw invalid('the command line and attachment names are too long; put them in a script file');
   if (attachments.length > MAX_ATTACHMENTS) throw invalid(`at most ${MAX_ATTACHMENTS} attachments`);
   checkText(argv, 'the command argument');
-  checkText(
-    attachments.map((file) => path.basename(file)),
-    'the attachment name',
-  );
+  checkText(names, 'the attachment name');
 }
 
 export const unitEvidenceStore = (root: string, id: string) =>
@@ -170,14 +172,21 @@ function readStored(directory: string, name: string, limit: number, label: strin
   }
 }
 
-const isBlob = (value: unknown): value is CapturedBlob =>
-  isJsonObject(value) &&
-  typeof value.sha256 === 'string' &&
-  HEX.test(value.sha256) &&
-  Number.isSafeInteger(value.bytes);
-
 const hasKeys = (value: JsonObject, keys: readonly string[]) =>
   Object.keys(value).sort().join() === [...keys].sort().join();
+
+const isCount = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0;
+
+/** A blob reference with exactly `keys`: a digest, a size that is never negative, and `extra`. */
+const isBlob = (
+  value: unknown,
+  extra: readonly string[] = [],
+): value is JsonObject & CapturedBlob =>
+  isJsonObject(value) &&
+  hasKeys(value, ['sha256', 'bytes', ...extra]) &&
+  typeof value.sha256 === 'string' &&
+  HEX.test(value.sha256) &&
+  isCount(value.bytes);
 
 /** Exactly one exit: a code without a signal, or a signal without a code. */
 const isExit = (value: unknown) =>
@@ -211,16 +220,17 @@ function isManifest(value: JsonObject): value is JsonObject & CommandCaptureMani
     Array.isArray(command.argv) &&
     command.argv.length > 0 &&
     command.argv.every((arg) => typeof arg === 'string') &&
+    command.argv[0] !== '' &&
     isExit(result) &&
-    isBlob(log) &&
-    isJsonObject(log) &&
-    Number.isSafeInteger(log.truncatedBytes) &&
+    isBlob(log, ['truncatedBytes']) &&
+    isCount(log.truncatedBytes) &&
     Array.isArray(attachments) &&
     attachments.length <= MAX_ATTACHMENTS &&
     attachments.every(
-      (file) => isBlob(file) && isJsonObject(file) && typeof file.name === 'string',
+      (file) => isBlob(file, ['name']) && typeof file.name === 'string' && file.name !== '',
     ) &&
     isJsonObject(provenance) &&
+    hasKeys(provenance, ['source', 'recorder']) &&
     provenance.source === 'cli-command-capture' &&
     typeof provenance.recorder === 'string'
   );

@@ -69,7 +69,12 @@ function selectTarget(
       '--repo and --head name one target; give both',
       options.repo === undefined ? { '--repo': '<owner/name>' } : { '--head': '<sha>' },
     );
-  if (options.repo && options.head)
+  if (options.repo === '' || options.head === '')
+    throw usage('--repo and --head must not be empty', {
+      '--repo': '<owner/name>',
+      '--head': '<sha>',
+    });
+  if (options.repo !== undefined && options.head !== undefined)
     return { target: { repo: options.repo, revision: options.head }, source: 'argument' };
   if (snapshot.proof?.format !== COMMAND_CAPTURE_FORMAT) return undefined;
   try {

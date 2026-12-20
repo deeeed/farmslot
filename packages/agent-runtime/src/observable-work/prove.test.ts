@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, it, type TestContext } from 'node:test';
 
@@ -153,6 +154,13 @@ describe('observable work prove', () => {
       proveWorkUnit(id, 1, { ...run, argv: ['no-such-command-here'] }, options),
       { kind: 'invalid' },
     );
+    // A command line too long for the manifest is refused before it can run.
+    await assert.rejects(
+      proveWorkUnit(id, 1, { ...run, argv: ['touch', marker, 'x'.repeat(17_000)] }, options),
+      {
+        kind: 'invalid',
+      },
+    );
     putWorkUnit(id, 1, question, options);
     await assert.rejects(proveWorkUnit(id, 2, run, options), { kind: 'conflict' });
     assert.throws(() => readFileSync(marker), { code: 'ENOENT' });
@@ -226,6 +234,21 @@ describe('observable work prove', () => {
     assert.equal(resolve(digest, own).outcomeSource, 'cli-command-capture');
     writeFileSync(file, canonicalJson({ ...own, source: 'external-run-result' }));
     assert.deepEqual(resolve(digest).reasons, ['the stored run result claims another recorder']);
+    // Hand-made manifests with a matching digest: a negative size or an extra key is refused.
+    const manifest = JSON.parse(
+      readFileSync(path.join(store, 'bundles', digest.slice(7), 'bundle.json'), 'utf8'),
+    );
+    for (const changed of [
+      { ...manifest, log: { ...manifest.log, bytes: -1 } },
+      { ...manifest, provenance: { ...manifest.provenance, passed: false } },
+      { ...manifest, command: { argv: [''] } },
+    ]) {
+      const bytes = Buffer.from(canonicalJson(changed));
+      const hex = createHash('sha256').update(bytes).digest('hex');
+      mkdirSync(path.join(store, 'bundles', hex));
+      writeFileSync(path.join(store, 'bundles', hex, 'bundle.json'), bytes);
+      assert.equal(resolve(`sha256:${hex}`).byteIntegrity, 'unresolved');
+    }
     assert.equal(
       repoNameOfRemote('https://user:SECRET@git.example.com/acme/widgets.git?x=1'),
       'acme/widgets',

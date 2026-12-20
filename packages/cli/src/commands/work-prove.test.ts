@@ -108,6 +108,17 @@ describe('farmslot work prove and wait', () => {
     const bytes = readFileSync(blob);
     bytes[0] = bytes[0]! ^ 1;
     writeFileSync(blob, bytes);
+    // An empty explicit target is a mistake, never a fallback to the current checkout.
+    const empty = await work([
+      'verify',
+      id,
+      '--repo',
+      'acme/widgets',
+      '--head',
+      '',
+      '--require-pass',
+    ]);
+    assert.equal(empty.code, 2);
     const tampered = await work(['verify', id, '--require-pass']);
     assert.deepEqual([tampered.code, tampered.data.byteIntegrity], [1, 'mismatch']);
   });

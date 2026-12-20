@@ -99,7 +99,7 @@ function timeoutSeconds(options: WaitOptions, cmd: Command): string | undefined 
   if (options.timeout !== undefined) return options.timeout;
   const args = process.argv.slice(2);
   const end = args.indexOf('--');
-  const verb = args.indexOf(cmd.name());
+  const verb = verbIndex(args.slice(0, end === -1 ? undefined : end), ['work', cmd.name()]);
   const given = args
     .slice(verb + 1, end === -1 ? undefined : end)
     .some((arg) => arg === '--timeout' || arg.startsWith('--timeout='));
@@ -108,6 +108,22 @@ function timeoutSeconds(options: WaitOptions, cmd: Command): string | undefined 
     if (parent.getOptionValueSource('timeout') === 'cli')
       return String(parent.getOptionValue('timeout'));
   return undefined;
+}
+
+/** Program flags that take a value, whose value is never a command name. */
+const PROGRAM_VALUE_FLAGS = new Set(['--url', '--gateway', '--timeout']);
+
+/** Where the last of `path` (like work, wait) stands among the positional tokens, or -1. */
+function verbIndex(args: readonly string[], path: readonly string[]): number {
+  let matched = 0;
+  for (let index = 0; index < args.length; index++) {
+    const token = args[index]!;
+    if (PROGRAM_VALUE_FLAGS.has(token)) index++;
+    else if (token.startsWith('-')) continue;
+    else if (token !== path[matched]) return -1;
+    else if (++matched === path.length) return index;
+  }
+  return -1;
 }
 
 /** setTimeout fires at once for a longer delay, so longer waits are refused. */
