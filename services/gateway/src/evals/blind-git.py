@@ -179,9 +179,11 @@ exec "$real" "$@"
 '''
 # The isolated repository has no remotes, and verify fails a trial that gained a URL. Refuse
 # and record the calls that would add one; reading remotes and every other call reach real Git.
+# The record drops a URL's user, query and fragment, as without_credentials does.
 GIT_WRAPPER = '''#!/bin/sh
 refuse() {
-  printf 'git %s\\n' "$*" | /usr/bin/sed 's|://[^/@ ]*@|://|g' >> ATTEMPTS
+  printf 'git %s\\n' "$*" | LC_ALL=C sed -e 's|://[^/@[:space:]]*@|://|g' \\
+    -e 's|\\(://[^?#[:space:]]*\\)[?#][^[:space:]]*|\\1|g' >> ATTEMPTS
   echo 'Changing Git remotes is unavailable in this blind eval trial.' >&2
   exit 1
 }
@@ -231,8 +233,8 @@ changes_remote() {
       --add|--rep*|--uns*|--rem*) writes=1; continue ;;
       -*) continue ;;
     esac
-    # Action words (Git 2.46+) never contain the dot a name needs.
-    case "$operands$arg" in
+    # Action words (Git 2.46+) never contain the dot a name needs. After -- they are operands.
+    [ -n "$ended" ] || case "$operands$arg" in
       0get|0list) return 1 ;;
       0rename-section) writes=1; renames=1; continue ;;
       0set|0unset|0remove-section) writes=1; continue ;;
@@ -876,6 +878,14 @@ def host_secret_rules(spec, repo, capsule, checkouts):
     return rules + rename_guard_rules(roots)
 
 
+def private_records(directory):
+    try:
+        found = os.lstat(directory)
+    except FileNotFoundError:
+        return True  # A launch outside the trial may still create it at this path.
+    return stat.S_ISDIR(found.st_mode) and found.st_uid == os.getuid()
+
+
 def shared_temp_read_rules(temporary):
     # Files other runs left in /tmp can hold the reference answer: a denied `> /tmp/x` must not
     # be followed by reading an older x. /var/folders stays readable: dyld, CFPreferences and
@@ -887,9 +897,13 @@ def shared_temp_read_rules(temporary):
     rules += ['(allow file-read-metadata (literal %s))' % quote(p) for p in shared]
     # The browser launcher (packages/adapter-web/src/chrome-args.cjs) checks here that no earlier
     # launch still holds its CDP port. Only those records (port, profile, lease) are readable.
-    for p in path_aliases('/tmp/farmslot-browser-validation-%d' % os.getuid()):
-        rules += ['(allow file-read-metadata (literal %s))' % quote(p),
-                  '(allow file-read* (regex %s))' % quote('^' + re.escape(p) + '/port-[0-9]+[.]json$')]
+    # The paths are fixed: resolving a link planted there would reopen whatever it points to.
+    records = '/tmp/farmslot-browser-validation-%d' % os.getuid()
+    if private_records(records):
+        for p in [records, '/private' + records]:
+            rules += ['(allow file-read-metadata (literal %s))' % quote(p),
+                      '(allow file-read* (require-all (vnode-type REGULAR-FILE) (regex %s)))'
+                      % quote('^' + re.escape(p) + '/port-[0-9]+[.]json$')]
     if temporary.exists():
         rules += ['(allow file-read* (subpath %s))' % quote(p) for p in path_aliases(temporary)]
     return rules
@@ -1480,7 +1494,9 @@ def refused_git_transport(trace):
 
 
 def without_credentials(text):
-    return re.sub(r'([A-Za-z][A-Za-z0-9+.-]*://)[^/@\s]*@', r'\1', text)
+    # A URL can carry a token in its user part, its query or its fragment.
+    text = re.sub(r'(://)[^/@\s]*@', r'\1', text)
+    return re.sub(r'(://[^?#\s]*)[?#]\S*', r'\1', text)
 
 
 def probe(spec):

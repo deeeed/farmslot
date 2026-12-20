@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -126,27 +136,58 @@ print(json.dumps(results))
     for (const file of stale)
       assert.equal(readFileSync(file, 'utf8'), 'stale answer from another run');
 
-    // The browser launcher's port records stay readable, nothing else beside them.
-    const quarantine = path.dirname(validationPortQuarantinePath(1));
-    const record = path.join(quarantine, 'port-1.json');
-    const other = path.join(quarantine, `fs-seatbelt-read-canary-${process.pid}.js`);
-    t.after(() => {
-      for (const file of [record, other]) rmSync(file, { force: true });
-    });
-    const held = { schemaVersion: 1, port: 1, profile: '/held/profile' };
-    writeFileSync(record, JSON.stringify(held), { mode: 0o600 });
-    writeFileSync(other, 'stale answer from another run');
+    // The browser launcher's port records stay readable, nothing else beside them. That directory
+    // is machine-wide: claim names nothing holds, and remove only those.
+    let port = 0;
+    const claim = (create: (file: string) => void) => {
+      while (port < 1024) {
+        const file = validationPortQuarantinePath(++port);
+        try {
+          create(file);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue;
+          throw error;
+        }
+        t.after(() => rmSync(file, { recursive: true }));
+        return { file, port };
+      }
+      throw new Error('no free port record');
+    };
+    const profile = '/held/profile';
+    const record = claim((file) =>
+      writeFileSync(file, JSON.stringify({ schemaVersion: 1, port, profile }), {
+        mode: 0o600,
+        flag: 'wx',
+      }),
+    );
+    const link = claim((file) => symlinkSync(stale[0]!, file));
+    const directory = claim((file) => mkdirSync(file));
+    while (existsSync(validationPortQuarantinePath(++port)));
+    const quarantine = path.dirname(record.file);
+    const other = path.join(quarantine, `fs-seatbelt-read-canary-${randomUUID()}.js`);
+    writeFileSync(other, 'stale answer from another run', { flag: 'wx' });
+    t.after(() => rmSync(other));
     const launcher = blind(
       `exec ${q(process.execPath)} -e ${q(`
 const { readValidationPortQuarantine, clearValidationPortQuarantine } = require(${JSON.stringify(chromeArgs)});
-clearValidationPortQuarantine(2, '/own/profile');
-console.log(JSON.stringify([1, 2].map((port) => readValidationPortQuarantine(port)?.profile ?? null)));
+clearValidationPortQuarantine(${port}, '/own/profile');
+console.log(JSON.stringify([${record.port}, ${port}].map((port) => readValidationPortQuarantine(port))));
 `)}`,
     );
     assert.equal(launcher.status, 0, launcher.stderr);
-    assert.deepEqual(JSON.parse(launcher.stdout), [held.profile, null]);
-    for (const script of [`ls ${q(quarantine)}`, `cat ${q(other)}`, `rm ${q(record)}`])
-      assert.match(blind(script).stderr, /Operation not permitted/u, script);
+    assert.deepEqual(JSON.parse(launcher.stdout), [{ path: record.file, profile }, null]);
+    for (const script of [
+      `ls ${q(quarantine)}`,
+      `cat ${q(other)}`,
+      `rm ${q(record.file)}`,
+      `cat ${q(link.file)}`,
+      `stat ${q(link.file)}`,
+      `ls ${q(directory.file)}`,
+    ]) {
+      const result = blind(script);
+      assert.notEqual(result.status, 0, script);
+      assert.match(result.stderr, /Operation not permitted/u, script);
+    }
 
     const usable = blind(
       [
@@ -200,7 +241,9 @@ console.log(JSON.stringify([1, 2].map((port) => readValidationPortQuarantine(por
     // The gateway stores the attempt with the result, so a URL's credentials stay out of it.
     const attempts = path.join(capsule, 'boundary/attempts.log');
     rmSync(attempts);
-    blind('git remote add origin https://user:FAKE_SECRET@github.com/owner/reference.git');
+    blind(
+      'git remote add origin https://user:FAKE_SECRET@github.com/owner/reference.git?token=FAKE_SECRET',
+    );
     assert.doesNotMatch(readFileSync(attempts, 'utf8'), /FAKE_SECRET/u);
     assert.equal(command('verify').githubAttempt, `git ${remoteCalls[0]}`);
 
