@@ -290,7 +290,7 @@ test('the index and README are scrubbed like every other file', async (t) => {
 
 test("the gateway host's secret files feed the secret-value rule", async (t) => {
   const { root, s } = await stores(t);
-  const { traceScrubInputs } = await import('./export.js');
+  const { traceScrubInputs } = await import('./scrub-inputs.js');
   const userHome = path.join(root, 'user');
   await put(
     path.join(s.home, 'providers.env'),
@@ -330,7 +330,7 @@ test('a date-only --until covers that whole day; a bad date is refused', async (
 
 test('provider values that are not secrets stay; client profile tokens are secrets', async (t) => {
   const { root, s } = await stores(t);
-  const { traceScrubInputs } = await import('./export.js');
+  const { traceScrubInputs } = await import('./scrub-inputs.js');
   await put(
     path.join(s.home, 'providers.env'),
     'OPENAI_BASE_URL=https://api.example.test/v1\nDEFAULT_MODEL=claude-opus-5-5\n',

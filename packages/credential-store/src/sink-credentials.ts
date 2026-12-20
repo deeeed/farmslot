@@ -62,7 +62,7 @@ export function readSinkCredential(name: string, env: NodeJS.ProcessEnv = proces
   const value = fromEnv || (existsSync(file) ? readSecretFile(file) : '');
   if (!value)
     refuse(
-      `No secret is stored for the credential ${name}. Pipe it to \`farmslot recipe sink-credential ${name}\`, or set ${variable}.`,
+      `No secret is stored for the credential ${name}. Pipe it to \`farmslot credential sink ${name}\`, or set ${variable}.`,
     );
   return value;
 }

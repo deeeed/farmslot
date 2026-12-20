@@ -62,7 +62,7 @@ A Farmslot Drops link opens for people who can reach your gateway. For reviewers
 `credential` is a name, never a secret. Store the secret once on the machine that publishes, from a file or a pipe:
 
 ```sh
-farmslot recipe sink-credential evidence-writer < secret.txt
+farmslot credential sink evidence-writer < secret.txt
 ```
 
 It is kept in your Farmslot config folder, readable by you only; `--remove` deletes it. In CI, set `FARMSLOT_EVIDENCE_TOKEN_<NAME>` instead, with the name in capitals and other characters as `_`: `evidence-writer` is `FARMSLOT_EVIDENCE_TOKEN_EVIDENCE_WRITER`. The variable wins over the file.

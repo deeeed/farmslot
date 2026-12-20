@@ -4,19 +4,24 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 
-import { sinkCredentialSecrets } from '@farmslot/credential-store';
 import { resolveReportedFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { readRetainedTaskFileReadOnly, runBundleRetentionSettings } from '@farmslot/run-bundle';
 
-import { loadProfiles, profilesPath } from '../gateway-profiles.js';
+import { profilesPath } from '../gateway-profiles.js';
 
 import { grokToSessionTrace, priceCost } from './formats.js';
-import { SCRUB_RULES, type ScrubInputs, TraceScrubber } from './scrub.js';
-
-type Json = Record<string, unknown>;
+import { SCRUB_RULES, TraceScrubber } from './scrub.js';
+import { traceScrubInputs } from './scrub-inputs.js';
+import {
+  type Json,
+  jsonFiles,
+  missing,
+  optionalText,
+  readJson,
+  StoreReadError,
+} from './store-files.js';
 
 export interface TraceExportOptions {
   out: string;
@@ -89,41 +94,6 @@ export function gatewayTraceStores(
 
 const sha256 = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
 
-/** A gateway store file that exists but cannot be read or parsed. */
-class StoreReadError extends Error {
-  constructor(file: string, cause: unknown) {
-    super(`${file}: ${(cause as Error).message}`, { cause });
-  }
-}
-
-const missing = (error: unknown) =>
-  ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '');
-
-/** A JSON file, or undefined when it does not exist; unreadable or malformed files throw. */
-async function readJson(file: string): Promise<Json | undefined> {
-  let raw: string;
-  try {
-    raw = await readFile(file, 'utf8');
-  } catch (error) {
-    if (missing(error)) return undefined;
-    throw new StoreReadError(file, error);
-  }
-  try {
-    return JSON.parse(raw) as Json;
-  } catch (error) {
-    throw new StoreReadError(file, new Error(`not valid JSON: ${(error as Error).message}`));
-  }
-}
-
-async function jsonFiles(dir: string): Promise<string[]> {
-  try {
-    return (await readdir(dir)).filter((name) => name.endsWith('.json')).sort();
-  } catch (error) {
-    if (missing(error)) return [];
-    throw new StoreReadError(dir, error);
-  }
-}
-
 /** The run record, live or archived; read for grades and the retained bundle ref only. */
 async function runRecord(stores: TraceExportStores, runId: string): Promise<Json | undefined> {
   return (
@@ -190,71 +160,6 @@ async function tracesEnabled(stores: TraceExportStores, project: string): Promis
 }
 
 /** A file's text, or undefined when it does not exist; any other read error is raised. */
-async function optionalText(file: string): Promise<string | undefined> {
-  try {
-    return await readFile(file, 'utf8');
-  } catch (error) {
-    if (missing(error)) return undefined;
-    throw new StoreReadError(file, error);
-  }
-}
-
-/**
- * Secret values, users and machines the scrubber removes, read from the gateway host: the
- * provider environment (`<home>/providers.env`), the node token (`<home>/node.secret`, or the
- * farm automation secrets the dev gateway uses), the LiteLLM key, and secret-named variables in
- * the exporting shell.
- */
-export async function traceScrubInputs(
-  stores: Pick<TraceExportStores, 'home' | 'pool' | 'profiles'>,
-  userHome = os.homedir(),
-  env: NodeJS.ProcessEnv = process.env,
-): Promise<ScrubInputs> {
-  const secretName = /(?:TOKEN|KEY|SECRET|PASSWORD|DSN)$/;
-  const secretValues = Object.entries(env)
-    .filter(([name, value]) => secretName.test(name) && value && value.length >= 8)
-    .map(([, value]) => value!);
-  // Secret-named values of the private provider environment file (base URLs and model ids are
-  // left alone, so labels keep them).
-  const providers = await optionalText(path.join(stores.home, 'providers.env'));
-  for (const line of providers?.split('\n') ?? []) {
-    const match = /^\s*(?:export\s+)?([A-Za-z0-9_]+)\s*=\s*["']?([^"'\n]+?)["']?\s*$/.exec(line);
-    if (match && secretName.test(match[1]!) && match[2]!.length >= 8) secretValues.push(match[2]!);
-  }
-  // Gateway tokens: the gateway stores only their hashes, so the raw tokens come from the client
-  // profiles on this host (the node role's config), read and validated as the CLI reads them.
-  for (const profile of Object.values(loadProfiles(stores.profiles).gateways)) {
-    if (profile.secret && profile.secret.length >= 8) secretValues.push(profile.secret);
-  }
-  // What this host sends evidence sinks, exported or stored (ADR-082).
-  const sinkSecrets = sinkCredentialSecrets(env, path.dirname(stores.profiles));
-  secretValues.push(...sinkSecrets.filter((value) => value.length >= 8));
-  const automationDir = path.join(userHome, '.farmslot-automation');
-  const automation = existsSync(automationDir)
-    ? (await readdir(automationDir))
-        .filter((name) => name.endsWith('.secret'))
-        .map((name) => path.join(automationDir, name))
-    : [];
-  for (const file of [
-    path.join(stores.home, 'node.secret'),
-    path.join(userHome, '.config', 'litellm', 'api-key'),
-    ...automation,
-  ]) {
-    const value = (await optionalText(file))?.trim();
-    if (value && value.length >= 8) secretValues.push(value);
-  }
-  const usernames = new Set([os.userInfo().username]);
-  const machines = new Set<string>();
-  for (const name of await jsonFiles(stores.pool)) {
-    const pool = await readJson(path.join(stores.pool, name));
-    if (typeof pool?.machine === 'string') machines.add(pool.machine);
-    for (const value of [pool?.sshTarget, pool?.ssh_target, pool?.host]) {
-      if (typeof value === 'string' && value.includes('@')) usernames.add(value.split('@')[0]!);
-    }
-  }
-  return { secretValues, usernames: [...usernames], machines: [...machines] };
-}
-
 interface Selected {
   episode: Json;
   runId: string;

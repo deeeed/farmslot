@@ -120,7 +120,7 @@ try {
       ['evidence-r2', credential],
       ['wrong', `${secrets[0]}:not-the-secret`],
     ].map(async ([name, secret]) => {
-      const { code, out } = await farmslot(['recipe', 'sink-credential', name!], secret);
+      const { code, out } = await farmslot(['credential', 'sink', name!], secret);
       assert.equal(code, 0, out);
     }),
   ]);

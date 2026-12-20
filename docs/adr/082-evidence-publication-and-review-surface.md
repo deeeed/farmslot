@@ -356,7 +356,7 @@ proof against MinIO or R2; MinIO passed it on 2026-12-20. These points replace t
   object that is not there. The publish then stops and says so; it does not upload blind.
 - **`publicUrl`** of an `s3` sink is the address of the bucket's root, and `prefix` is added to it.
 - **Sink secrets** live in `evidence-<name>.secret` files in the farm's config folder, mode 0600, one
-  per credential. `farmslot recipe sink-credential <name>` writes one from standard input.
+  per credential. `farmslot credential sink <name>` writes one from standard input.
   `FARMSLOT_EVIDENCE_TOKEN_<NAME>` still wins when it is set. They are not in `credentials.json`,
   whose secrets stay one-way. The `.secret` name is the one the blind-trial sandbox already denies.
   An `s3` secret is `ACCESS_KEY_ID:SECRET_ACCESS_KEY`, with `:SESSION_TOKEN` for temporary keys.

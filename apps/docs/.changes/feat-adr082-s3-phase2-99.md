@@ -1,1 +1,1 @@
-- Document S3, R2 and MinIO evidence sinks and `farmslot recipe sink-credential`.
+- Document S3, R2 and MinIO evidence sinks and `farmslot credential sink`.

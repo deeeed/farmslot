@@ -18,34 +18,30 @@ Usage: farmslot recipe [command]
 Checkout recipes and artifact helpers
 
 Commands:
-  quality                           Build canonical quality artifacts or request
-                                    explicit project advice
-  actions [options] [query]         Discover actions from the selected project provider
-                                    and libraries
-  status [options]                  Status the selected project runtime
-  launch [options] [args...]        Launch the selected project runtime
-  reload [options]                  Reload the selected project runtime
-  stop [options]                    Stop the selected project runtime
-  logs [options]                    Logs the selected project runtime
-  call [options] [args...]          Run one action through the selected project
-                                    provider
-  validate [options] <recipes...>   Validate one or more recipe graphs (and an optional
-                                    artifact package) against the Farmslot Recipe v1
-                                    contract
-  lint [options] <recipe>           Check a recipe without running it: schema, manifest
-                                    actions, task claims and command quoting
-  artifacts [options] [directory]   Inspect, validate or render retained recipe
-                                    evidence
-  view [options] <run-dir>          Serve a read-only local page of a recipe run's
-                                    evidence, live while it runs
-  bundle [options] <run-dir>        Freeze a finished recipe run's evidence as a
-                                    static, read-only review page
-  sink-credential [options] <name>  Store the secret an evidence.publish sink needs,
-                                    read from standard input
-  project-hook                      Inspect or execute Recipe v1 project hooks through
-                                    the Farmslot gateway
-  run [options] [args...]           Run a recipe through the selected project provider
-  help [command]                    display help for command
+  quality                          Build canonical quality artifacts or request
+                                   explicit project advice
+  actions [options] [query]        Discover actions from the selected project provider
+                                   and libraries
+  status [options]                 Status the selected project runtime
+  launch [options] [args...]       Launch the selected project runtime
+  reload [options]                 Reload the selected project runtime
+  stop [options]                   Stop the selected project runtime
+  logs [options]                   Logs the selected project runtime
+  call [options] [args...]         Run one action through the selected project provider
+  validate [options] <recipes...>  Validate one or more recipe graphs (and an optional
+                                   artifact package) against the Farmslot Recipe v1
+                                   contract
+  lint [options] <recipe>          Check a recipe without running it: schema, manifest
+                                   actions, task claims and command quoting
+  artifacts [options] [directory]  Inspect, validate or render retained recipe evidence
+  view [options] <run-dir>         Serve a read-only local page of a recipe run's
+                                   evidence, live while it runs
+  bundle [options] <run-dir>       Freeze a finished recipe run's evidence as a static,
+                                   read-only review page
+  project-hook                     Inspect or execute Recipe v1 project hooks through
+                                   the Farmslot gateway
+  run [options] [args...]          Run a recipe through the selected project provider
+  help [command]                   display help for command
 ```
 
 ## farmslot recipe quality
@@ -554,20 +550,6 @@ Options:
                                   policy
   --repo-visibility <visibility>  Checked before a public-tier publication (choices:
                                   "public", "private", "unknown", default: "unknown")
-```
-
-## farmslot recipe sink-credential
-
-```text
-Usage: farmslot recipe sink-credential [options] <name>
-
-Store the secret an evidence.publish sink needs, read from standard input
-
-Arguments:
-  name      The project's evidence.publish.credential
-
-Options:
-  --remove  Remove the stored secret instead
 ```
 
 ## farmslot recipe project-hook
