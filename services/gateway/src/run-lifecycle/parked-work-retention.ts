@@ -1,7 +1,9 @@
-import { isTerminalRunStatus } from '@farmslot/protocol';
+import { DEFAULT_BRANCH, isTerminalRunStatus } from '@farmslot/protocol';
 
 import {
   execOnSlot,
+  getProjectField,
+  loadProjectVars,
   loadSlotVars,
   markSlotStatusIf,
   readSlotRow,
@@ -16,6 +18,13 @@ import { runNeedsExecutionStorage } from '../review-workspaces/storage-use.js';
 import { getAllRuns } from '../runs/store.js';
 
 import { retainSlotParkedWork } from './validation-run-commits.js';
+
+async function retainSlot(slotId: string, protectedRefs: string[], now: Date, days: number) {
+  const vars = await loadSlotVars(slotId);
+  const { projectJson } = await loadProjectVars(vars.projectName);
+  const defaultBranch = getProjectField(projectJson, 'default_branch') || DEFAULT_BRANCH;
+  await retainSlotParkedWork(vars, protectedRefs, now, days, defaultBranch, execOnSlot);
+}
 
 /** Existing hourly retention owns this pass. Slot fences keep it out of live work. */
 export async function parkedWorkRetentionPass(now = new Date()): Promise<void> {
@@ -73,13 +82,7 @@ export async function parkedWorkRetentionPass(now = new Date()): Promise<void> {
         );
         if (!mark.applied) continue;
         claimed = true;
-        await retainSlotParkedWork(
-          await loadSlotVars(slotId),
-          protectedBySlot.get(slotId) ?? [],
-          now,
-          days,
-          execOnSlot,
-        );
+        await retainSlot(slotId, protectedBySlot.get(slotId) ?? [], now, days);
         // The same fence: remote refs whose branch origin deleted go here, at most once a day.
         await pruneSlotRemoteRefs(slotId);
       } catch (error) {

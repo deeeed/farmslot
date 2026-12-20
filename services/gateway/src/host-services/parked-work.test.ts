@@ -337,6 +337,7 @@ test('retention uses parking age, protects required refs and never early-prunes 
       protectedRefs,
       before,
       '2026-12-01T00:00:00Z',
+      'main',
       localExec,
     );
   const remote = await prune('2026-11-01T00:00:00Z');
@@ -424,6 +425,7 @@ test('retention keeps unknown promisor ancestry local and still prunes verified 
       protectedRefs,
       '2026-11-01T00:00:00Z',
       '2026-11-14T00:00:00Z',
+      'main',
       tracedExec,
     );
   const unknown = await prune();

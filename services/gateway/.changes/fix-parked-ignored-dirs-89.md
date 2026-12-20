@@ -1,0 +1,1 @@
+- Parking local work no longer saves gitignored files that sit alone in an untracked parent directory (such as `.agents/skills/*`), so a clean slot reset stops adding a parked snapshot each time. Untracked files that are not ignored are still saved. Hourly retention drops existing snapshots that hold only such ignored files once the commit under them is published.

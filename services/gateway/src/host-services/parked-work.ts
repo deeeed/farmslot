@@ -109,6 +109,20 @@ function parseJson(
   }
 }
 
+const PRUNE_REASONS = ['age', 'remote', 'ignored'] as const;
+
+/** The receipt's facts that retention reads or writes. */
+function retentionFacts(
+  value: Record<string, unknown>,
+): Pick<ParkedRunCommits, 'ignoredVerified' | 'prunedAt' | 'pruneReason'> {
+  const pruneReason = PRUNE_REASONS.find((reason) => reason === value.pruneReason);
+  return {
+    ...(value.ignoredVerified === true ? { ignoredVerified: true } : {}),
+    ...(typeof value.prunedAt === 'string' ? { prunedAt: value.prunedAt } : {}),
+    ...(pruneReason ? { pruneReason } : {}),
+  };
+}
+
 /** One boundary decoder; no unchecked domain assertion crosses the slot transport. */
 export function decodeParkedReceipt(value: unknown): ParkedRunCommits | undefined {
   if (!isRecord(value) || (value.storageVersion !== undefined && value.storageVersion !== 1))
@@ -150,9 +164,7 @@ export function decodeParkedReceipt(value: unknown): ParkedRunCommits | undefine
   if (typeof value.worktreeTreeSha === 'string') result.worktreeTreeSha = value.worktreeTreeSha;
   if (typeof value.runId === 'string') result.runId = value.runId;
   if (value.storageVersion === 1) result.storageVersion = 1;
-  if (typeof value.prunedAt === 'string') result.prunedAt = value.prunedAt;
-  if (value.pruneReason === 'age' || value.pruneReason === 'remote')
-    result.pruneReason = value.pruneReason;
+  Object.assign(result, retentionFacts(value));
   if (
     result.kind === 'worktree' &&
     (!result.sourceHeadSha || !result.indexArchiveSha || !result.worktreeTreeSha)
@@ -409,11 +421,21 @@ export async function pruneParkedGitWork(
   protectedRefs: string[],
   before: string,
   at: string,
+  defaultBranch: string,
   exec: Executor = execOnSlot,
 ): Promise<ParkedRunCommits[]> {
-  const value = await request(vars, 'prune', { slotId, receipts, protectedRefs, before, at }, exec);
+  const value = await request(
+    vars,
+    'prune',
+    { slotId, receipts, protectedRefs, before, at, defaultBranch },
+    exec,
+  );
   if (!isRecord(value) || !Array.isArray(value.pruned))
     throw new ParkedWorkError('INVALID_METADATA', 'Invalid parked retention result');
+  if (typeof value.ignoredCheckError === 'string')
+    console.error(
+      `[parked-work retention] ${slotId}: kept every ignored-only snapshot: ${redactLogContent(value.ignoredCheckError)}`,
+    );
   const result: ParkedRunCommits[] = [];
   for (const candidate of value.pruned) {
     const receipt = decodeParkedReceipt(candidate);
