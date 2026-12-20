@@ -234,6 +234,11 @@ test('the login check reads the session a pane launches in, over the tmux server
     inPaneEnvironment('echo "$TMUX $TMUX_PANE"', ['REMOVED'], 'slot'),
   ]);
   assert.match(pane.stdout, /^\S+\/default,\d+,0 %\d+$/mu, 'startup files see a tmux pane');
+  const cold = run('bash', [
+    '-c',
+    inPaneEnvironment('echo "$TMUX"', ['REMOVED'], 'not-started-yet'),
+  ]);
+  assert.notEqual(cold.stdout.trim(), '', 'also before the slot has its session');
   assert.equal(read('not-started-yet'), 'server,server,server');
 });
 
@@ -243,6 +248,7 @@ for (const [name, commit, drop, kept] of [
   ['ahead of its base', true, true, true],
   ['checked out in another worktree', false, true, true],
   ['made again after the first restore', false, true, true],
+  ['locked during the first restore', false, true, false],
 ] as const)
   test(`restoring a trial branch that is ${name} ${kept ? 'keeps' : 'drops'} it`, (t) => {
     const { capsule, repo } = fixture(t);
@@ -275,6 +281,12 @@ for (const [name, commit, drop, kept] of [
     if (commit) {
       writeFileSync(path.join(repo, 'value.txt'), 'worker\n');
       git('commit', '-qam', 'worker');
+    }
+    if (name === 'locked during the first restore') {
+      // Only a deletion takes this lock.
+      writeFileSync(path.join(capsule, 'original.entry/packed-refs.lock'), '');
+      assert.throws(() => run('restore'), /packed-refs/u);
+      rmSync(path.join(repo, '.git/packed-refs.lock'));
     }
     run('restore');
     if (name === 'made again after the first restore') git('branch', spec.branch, 'main');

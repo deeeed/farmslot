@@ -2133,7 +2133,11 @@ def restore(spec):
             # Once, recorded first: a later restore must not touch a branch somebody made since.
             if not state.get('trialBranchSettled'):
                 save(journal, {**state, 'trialBranchSettled': True})
-                drop_trial_branch(Path(spec['repo']), spec)
+                try:
+                    drop_trial_branch(Path(spec['repo']), spec)
+                except Exception:
+                    save(journal, state)  # Still there: the next restore tries again.
+                    raise
         return receipt
 
 

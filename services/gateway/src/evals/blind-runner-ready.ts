@@ -34,8 +34,8 @@ export function inPaneEnvironment(
     `pane=$("$TMUX_BIN" display-message -p -t "$session:" '#{socket_path},#{pid},0 #{pane_id}' 2>/dev/null)`,
     `unset ZDOTDIR ${names.join(' ')}`,
     'eval "$server_env"; eval "$session_env"; unset server_env session_env',
-    // tmux sets these in every pane, and startup files test them.
-    '[ -z "$pane" ] || export TMUX="${pane% *}" TMUX_PANE="${pane##* }"',
+    // tmux sets these in every pane, and startup files test them. A cold slot has no pane yet.
+    'pane="${pane:-tmux,0,0 %0}"; export TMUX="${pane% *}" TMUX_PANE="${pane##* }"',
     `exec "\${pane_shell:-/bin/sh}" -c ${shSingleQuote(command)}`,
   ]);
 }
