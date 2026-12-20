@@ -1,0 +1,2 @@
+- Add a Usage & cost screen, opened from Advanced: billed spend, API-equivalent value, tokens, cache hit rate and failed spend against the previous window, the billing split, a timeline, and spend by project, model, run, seat, role and flow.
+- Switch between Cost and Ops, pick 24h, 7d, 30d or all time, and filter by project. Shared `#analytics` links open the same view on the phone.

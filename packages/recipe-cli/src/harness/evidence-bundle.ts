@@ -33,6 +33,8 @@ export interface RunEvidenceBundle {
   id: string;
   bundle: EvidenceReviewBundle;
   blobs: EvidenceBlobs;
+  /** The run's own result; the bundle holds verdicts only. */
+  runPassed: boolean;
 }
 
 /** The case the PR comment's one GIF shows: the first failed one, else the first with a cue. */
@@ -76,5 +78,5 @@ export async function bundleRunEvidence(
   const blobs: EvidenceBlobs = new Map(
     evidenceBundleBlobs(bundle).map((ref) => [ref.sha256, prepared.get(ref.sha256)!]),
   );
-  return { id: evidenceBundleId(bundle), bundle, blobs };
+  return { id: evidenceBundleId(bundle), bundle, blobs, runPassed: view.run?.status === 'pass' };
 }

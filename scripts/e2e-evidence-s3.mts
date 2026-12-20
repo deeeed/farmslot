@@ -146,6 +146,7 @@ try {
   const hex = first.bundleId.slice('sha256:'.length);
   const page = `${prefix}bundles/${hex}/index.html`;
   assert.equal(first.reviewUrl, `https://evidence.example/${page}`);
+  assert.match(first.prSummary, /^❌ The recipe run failed\.$/mu);
   assert.match(first.prSummary, /\| AC-1 \| .* \| ✅ proven \| 1 proven \|/u);
   assert.match(first.prSummary, /\| AC-2 \| .* \| ❌ failed \| 1 failed \|/u);
   assert.ok(first.prSummary.endsWith(`[Open Evidence Review](${first.reviewUrl})`));

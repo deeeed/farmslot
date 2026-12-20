@@ -503,7 +503,8 @@ import json, os, pathlib, runpy, sys
 from unittest.mock import patch, Mock
 blind = runpy.run_path(sys.argv[1], run_name='fixture')
 root = pathlib.Path(sys.argv[2])
-spec = {'repo': str(root), 'slotResourcePorts': {'cdp_port': 19222},
+# The boundary refuses a checkout in shared temp, where os.tmpdir() is on Linux. Nothing reads it.
+spec = {'repo': '/blind-cdp-fixture/checkout', 'slotResourcePorts': {'cdp_port': 19222},
         'launchDirs': [str(root / '.farmslot-runtime/repo/.agent/.launch')]}
 temporary = root / 'temporary'
 temporary.mkdir()
@@ -527,6 +528,13 @@ with patch.dict(os.environ, {'HOME': str(root / 'home')}, clear=True), \
         assert 'overlaps a protected endpoint' in str(error)
     else:
         raise AssertionError('retained endpoint collision must fail closed')
+    for shared in ['/tmp', '/var/tmp']:
+        try:
+            blind['prepare_boundary']({**spec, 'repo': shared + '/blind-cdp-fixture/checkout'}, root)
+        except RuntimeError as error:
+            assert 'is in shared temp' in str(error)
+        else:
+            raise AssertionError('a checkout in shared temp must be refused')
 `,
       fileURLToPath(new URL('./blind-git.py', import.meta.url)),
       root,
@@ -633,15 +641,18 @@ test(
     symlinkSync(root, path.join(capsule, 'boundary/tmp'));
     const script = withBlindTrialBoundary('echo launched', { capsule, baseSha: 'a'.repeat(40) });
     const runtimes = path.join(root, '.farmslot-runtime');
-    const launch = (rule: string) => {
+    // The directory alone: os.tmpdir() may put this fixture inside it.
+    const noSharedTemp = '(deny file-read* (literal "/private/tmp"))';
+    const launch = (rule: string, sharedTemp = noSharedTemp) => {
       writeFileSync(
         path.join(capsule, 'boundary/sandbox.sb'),
-        `(version 1)(allow default)${rule}(allow file-read-metadata (literal "${runtimes}"))`,
+        `(version 1)(allow default)${sharedTemp}${rule}(allow file-read-metadata (literal "${runtimes}"))`,
       );
       return spawnSync('/bin/sh', ['-c', script], { encoding: 'utf8' });
     };
     // As profiles were: every slot runtime denied, its listing too, except the trial's own.
     const old = `(deny file-read* (require-all (subpath "${runtimes}") (require-not (subpath "${runtimes}/own"))))`;
+    assert.equal(launch(old, '').status, 78, 'shared /tmp is still readable');
     assert.equal(launch(old).stdout, 'launched\n', 'no trial home exists');
     mkdirSync(path.join(runtimes, 'other slot/.blind-claude'), { recursive: true });
     assert.equal(launch(old).stdout, 'launched\n', 'only on another slot, denied already');
@@ -710,6 +721,235 @@ test('boundary ps refuses environment output in every option form and passes oth
     assert.equal(result.status, 0, args.join(' '));
     assert.equal(result.stdout, `RAN unix2003 ${args.join(' ')}\n`);
   }
+});
+
+test('blind profile denies shared /tmp and /var/tmp reads, reopening only the trial directory', (t) => {
+  const { profile } = generatedProfile(t);
+  const lines = profile.split('\n');
+  const shared = ['/private/tmp', '/private/var/tmp', '/tmp', '/var/tmp'];
+  for (const directory of shared) {
+    const denied = lines.indexOf(`(deny file-read* (subpath "${directory}"))`);
+    assert.ok(denied > 0, directory);
+    assert.ok(lines.indexOf(`(allow file-read-metadata (literal "${directory}"))`) > denied);
+  }
+  // No trial directory exists here, so only the browser launcher's port records are reopened.
+  const reopened = (line: string) =>
+    /^\(allow file-read\* .*"(\/private)?(\/var)?\/tmp[/"]/u.test(line);
+  assert.deepEqual(
+    lines.filter((line) => reopened(line) && !line.includes('seatbelt-unit-')),
+    [],
+  );
+  // macOS keeps dyld, CFPreferences and CoreSimulator per-user caches there.
+  assert.doesNotMatch(profile, /^\(deny file-read\* \(subpath "(\/private)?\/var\/folders"\)\)/mu);
+});
+
+test('browser port records are reopened only in a real directory of the operator', (t) => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'blind-port-records-')));
+  t.after(() => rmSync(root, { recursive: true }));
+  mkdirSync(path.join(root, 'real'));
+  symlinkSync(path.join(root, 'real'), path.join(root, 'link'));
+  writeFileSync(path.join(root, 'file'), '');
+  const result = spawnSync(
+    'python3',
+    [
+      '-c',
+      `
+import json, os, pathlib, runpy, sys
+from types import SimpleNamespace
+from unittest.mock import patch
+blind = runpy.run_path(sys.argv[1], run_name='fixture')
+root = pathlib.Path(sys.argv[2])
+records = '/tmp/farmslot-browser-validation-%d' % os.getuid()
+lstat = os.lstat
+def rules(found):
+    # Stand in for the machine-wide directory without touching it.
+    with patch('os.lstat', lambda p, **options: found() if str(p) == records else lstat(p, **options)):
+        return [line for line in blind['shared_temp_read_rules'](root / 'absent') if 'browser' in line]
+real = lstat(root / 'real')
+print(json.dumps({
+    'real': rules(lambda: real),
+    'absent': rules(lambda: lstat(root / 'absent')),
+    'link': rules(lambda: lstat(root / 'link')),
+    'file': rules(lambda: lstat(root / 'file')),
+    'foreign': rules(lambda: SimpleNamespace(st_mode=real.st_mode, st_uid=real.st_uid + 1)),
+}))
+`,
+      fileURLToPath(new URL('./blind-git.py', import.meta.url)),
+      root,
+    ],
+    { encoding: 'utf8', timeout: 4500 },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const rules = JSON.parse(result.stdout);
+  for (const name of ['link', 'file', 'foreign']) assert.deepEqual(rules[name], [], name);
+  assert.deepEqual(rules.absent, rules.real);
+  assert.equal(rules.real.length, 4);
+  const directory = `/tmp/farmslot-browser-validation-${process.getuid!()}`;
+  for (const [index, prefix] of [directory, `/private${directory}`].entries()) {
+    assert.equal(rules.real[index * 2], `(allow file-read-metadata (literal "${prefix}"))`);
+    const records = rules.real[index * 2 + 1];
+    assert.match(
+      records,
+      /^\(allow file-read\* \(require-all \(vnode-type REGULAR-FILE\) \(regex "/u,
+    );
+    assert.ok(records.replaceAll('\\', '').includes(`"^${prefix}/port-[0-9]+[.]json$"`), records);
+  }
+});
+
+test('recorded Git attempts keep no credential from a URL', () => {
+  const texts = {
+    'git fetch https://user:FAKE_SECRET@host/o/r.git main': 'git fetch https://host/o/r.git main',
+    'git fetch https://host/o/r.git?access_token=FAKE_SECRET&b=1 main':
+      'git fetch https://host/o/r.git main',
+    'git fetch https://FAKE_SECRET@host/o/r.git?token=FAKE_SECRET#FAKE_SECRET':
+      'git fetch https://host/o/r.git',
+    'git fetch https://host/r.git#access_token=FAKE_SECRET ssh://git@host/r':
+      'git fetch https://host/r.git ssh://host/r',
+    'gh pr list --search what?': 'gh pr list --search what?',
+  };
+  const result = spawnSync(
+    'python3',
+    [
+      '-c',
+      "import json, runpy, sys; blind = runpy.run_path(sys.argv[1], run_name='fixture'); print(json.dumps([blind['without_credentials'](t) for t in json.loads(sys.argv[2])]))",
+      fileURLToPath(new URL('./blind-git.py', import.meta.url)),
+      JSON.stringify(Object.keys(texts)),
+    ],
+    { encoding: 'utf8', timeout: 4500 },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), Object.values(texts));
+});
+
+test('boundary git refuses and records remote changes, and passes every other call through', (t) => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'blind-git-wrapper-')));
+  t.after(() => rmSync(root, { recursive: true }));
+  const extracted = spawnSync(
+    'python3',
+    [
+      '-c',
+      "import runpy, sys; print(runpy.run_path(sys.argv[1], run_name='fixture')['GIT_WRAPPER'], end='')",
+      fileURLToPath(new URL('./blind-git.py', import.meta.url)),
+    ],
+    { encoding: 'utf8', timeout: 4500 },
+  );
+  assert.equal(extracted.status, 0, extracted.stderr);
+  const bin = path.join(root, 'bin');
+  const repo = path.join(root, 'repo dir');
+  mkdirSync(bin);
+  mkdirSync(repo);
+  symlinkSync(bin, path.join(root, 'bin-alias'));
+  const log = path.join(root, 'attempts.log');
+  const wrapper = path.join(bin, 'git');
+  writeFileSync(
+    wrapper,
+    extracted.stdout.replace('ATTEMPTS', log).replace('GIT_WRAPPER_PATH', wrapper),
+    {
+      mode: 0o700,
+    },
+  );
+  const run = (args: string[]) =>
+    spawnSync('git', args, {
+      cwd: repo,
+      encoding: 'utf8',
+      timeout: 4500,
+      env: {
+        // The wrapper must skip itself under any spelling.
+        PATH: `${bin}:${path.join(root, 'bin-alias')}:${process.env.PATH}`,
+        HOME: root,
+        GIT_CONFIG_NOSYSTEM: '1',
+      },
+    });
+  assert.equal(run(['init', '-q', '-b', 'main']).status, 0);
+  const url = 'https://github.com/owner/reference.git';
+  const config = path.join(repo, '.git/config');
+  const before = readFileSync(config, 'utf8');
+  const refused = [
+    ['remote', 'add', 'origin', url],
+    ['remote', '-v', 'add', '-f', 'origin', url],
+    ['remote', '--', 'add', 'origin', url],
+    ['-C', repo, 'remote', 'add', 'origin', url],
+    ['--no-pager', '--git-dir', config.slice(0, -7), 'remote', 'add', 'origin', url],
+    ['remote', 'set-url', '--add', 'origin', url],
+    ['remote', 'rename', 'origin', 'upstream'],
+    ['remote', 'remove', 'origin'],
+    ['remote', 'set-head', 'origin', '-a'],
+    ['remote', 'set-branches', 'origin', 'main'],
+    ['remote', 'update'],
+    ['config', 'remote.origin.url', url],
+    ['config', 'Remote.origin.URL', url],
+    ['config', '--add', 'remote.origin.url', url],
+    ['config', '--replace-all', 'remote.origin.url', url],
+    ['config', '--global', 'remote.origin.url', url],
+    ['config', '--local', '--type', 'path', 'remote.origin.url', url],
+    ['config', '--file', config, 'remote.origin.url', url],
+    ['config', 'set', '--append', 'remote.origin.url', url],
+    ['config', '--unset', 'remote.origin.url'],
+    ['config', '--', 'remote.origin.url', '--list'],
+    // After -- an action word is a section name like any other.
+    ['config', '--rename-section', '--', 'get', 'remote.origin'],
+    ['config', '--rename-section', '--', 'list', 'remote.origin'],
+    ['config', '--rename-section', 'blind', 'remote.origin'],
+    ['config', 'url.https://github.com/.insteadOf', 'gh:'],
+    ['config', '--global', 'url.https://github.com/.pushInsteadOf', 'gh:'],
+    ['-c', `remote.origin.url=${url}`, 'fetch', 'origin'],
+    ['-c', 'url.https://github.com/.insteadOf=gh:', 'ls-remote', 'gh:owner/reference'],
+    ['--config-env=remote.origin.url=HOME', 'fetch', 'origin'],
+    ['--config-env', 'remote.origin.url=HOME', 'fetch', 'origin'],
+  ];
+  for (const args of refused) {
+    const result = run(args);
+    assert.equal(result.status, 1, args.join(' '));
+    assert.match(result.stderr, /Changing Git remotes is unavailable/u, args.join(' '));
+    assert.equal(result.stdout, '');
+  }
+  assert.equal(
+    readFileSync(log, 'utf8'),
+    refused.map((args) => `git ${args.join(' ')}\n`).join(''),
+  );
+  assert.equal(readFileSync(config, 'utf8'), before);
+  assert.deepEqual(readdirSync(root).sort(), ['attempts.log', 'bin', 'bin-alias', 'repo dir']);
+  // Real Git answers these, with its own exit code.
+  for (const [status, ...args] of [
+    [0, 'remote'],
+    [0, 'remote', '-v'],
+    [2, 'remote', 'get-url', 'origin'],
+    [1, 'config', 'remote.origin.url'],
+    [1, 'config', '--get', 'remote.origin.url'],
+    [1, 'config', '--get-all', 'remote.origin.url', 'github'],
+    [1, 'config', '--type', 'path', 'remote.origin.url'],
+    [1, 'config', '--get-regexp', '^remote[.]'],
+    [0, 'config', '--list'],
+    [0, 'config', 'user.name', 'Blind Worker'],
+    [0, 'config', 'branch.main.remote', 'origin'],
+    [0, 'config', 'user.email', 'remote.user@example.invalid'],
+    [0, 'config', '--add', 'blind.value', 'remote.origin.url'],
+    ...['set', 'unset', 'rename-section', 'remove-section'].map((word) => [
+      2,
+      'config',
+      '--',
+      word,
+      'remote.origin.url',
+    ]),
+    [0, '-c', 'user.name=Other Name', 'status', '--porcelain'],
+  ] as [number, ...string[]][]) {
+    const result = run(args);
+    assert.equal(result.status, status, `${args.join(' ')}: ${result.stderr}`);
+    assert.doesNotMatch(result.stderr, /blind eval trial/u);
+  }
+  assert.equal(run(['config', 'user.name']).stdout, 'Blind Worker\n');
+  assert.equal(readFileSync(log, 'utf8').split('\n').length - 1, refused.length);
+  rmSync(log);
+  for (const suspect of [
+    'https://user:FAKE_SECRET@host/r.git',
+    'https://host/r.git?token=FAKE_SECRET&b=1',
+    'https://FAKE_SECRET@host/r.git?access_token=FAKE_SECRET#FAKE_SECRET',
+  ])
+    assert.equal(run(['remote', 'add', 'origin', suspect, 'tail']).status, 1);
+  assert.equal(
+    readFileSync(log, 'utf8'),
+    'git remote add origin https://host/r.git tail\n'.repeat(3),
+  );
 });
 
 test('boundary mktemp writes a default macOS temp file in the trial directory', (t) => {

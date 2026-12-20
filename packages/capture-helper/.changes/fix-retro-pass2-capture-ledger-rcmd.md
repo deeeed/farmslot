@@ -1,1 +1,0 @@
-- Include broker start time and active session count in broker hello and doctor diagnostics, and record command and start timestamps in host capture lock markers for preflight health checks.

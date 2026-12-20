@@ -59,9 +59,9 @@ export function registerRecipeEvidenceCommands(recipe: Command): void {
     .command('bundle')
     .description("Freeze a finished recipe run's evidence as a static, read-only review page")
     .argument('<run-dir>', 'Finished recipe run folder')
-    .requiredOption('--repo <owner/name>', 'Repository under review')
-    .requiredOption('--base <sha>', 'Full base commit SHA')
-    .requiredOption('--head <sha>', 'Full head commit SHA')
+    .option('--repo <owner/name>', 'Repository under review')
+    .option('--base <sha>', 'Full base commit SHA')
+    .option('--head <sha>', 'Full head commit SHA')
     .option('--pr <number>', 'Pull request number')
     .option('--ask <text>', 'The task as it was first asked')
     .option('--ask-file <path>', 'Read the task from a file')
@@ -83,6 +83,13 @@ export function registerRecipeEvidenceCommands(recipe: Command): void {
         .choices(['public', 'private', 'unknown'])
         .default('unknown'),
     )
+    .addHelpText(
+      'after',
+      `
+Needs no gateway. --head defaults to the commit the run recorded, --repo to that checkout's origin
+and --base to its merge base with origin's default branch. With --out, pr-proof.md in the folder is
+the pull request text.`,
+    )
     .action(async (runDir: string, options: BundleOptions, cmd: Command) => {
       const output = new OutputContext(Boolean(cmd.optsWithGlobals().json));
       const emit = createEmitter(output, cmd);
@@ -95,6 +102,8 @@ export function registerRecipeEvidenceCommands(recipe: Command): void {
         else
           output.write(
             `Evidence review: ${result.reviewUrl}\nBundle: ${result.bundleId} (${result.uploadedBlobs} new media files, ${result.tier} tier)\n${
+              result.prMarkdown ? `Pull request text: ${result.prMarkdown}\n` : ''
+            }${
               result.tier === 'public' && !result.openedAsReader
                 ? 'Not opened as a reader: the page has no web address yet.\n'
                 : ''

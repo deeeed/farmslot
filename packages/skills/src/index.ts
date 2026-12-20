@@ -5,6 +5,7 @@ export const FARMSLOT_SKILL_NAMES = [
   'recipe-quality',
   'recipe-doctor',
   'recipe-harness',
+  'proof-before-pr',
   'local-eval',
   'project-adopt',
   'packet',

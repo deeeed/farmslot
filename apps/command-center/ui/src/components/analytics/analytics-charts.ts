@@ -1,37 +1,19 @@
 import { html, nothing, svg, type TemplateResult } from 'lit';
 
-import type {
-  AnalyticsCostSeriesBucket,
-  AnalyticsMetric,
-  UsageBillingMode,
+import {
+  type AnalyticsCostResult,
+  type AnalyticsMetric,
+  analyticsTimeline,
+  formatUsageMetric,
+  formatUsagePct,
+  USAGE_BILLING_LABELS,
+  type UsageBillingMode,
 } from '@farmslot/protocol';
+import { BILLING_COLORS } from '@farmslot/theme';
 
 import { colors } from '../../styles/theme-tokens.js';
 
-import { formatMetric } from './analytics-format.js';
-
 // Hand-rolled inline SVG charts for the cost view. No chart library: native <title> hover.
-
-export const BILLING_ORDER: readonly UsageBillingMode[] = [
-  'subscription',
-  'metered',
-  'local',
-  'unknown',
-];
-
-export const BILLING_LABELS: Readonly<Record<UsageBillingMode, string>> = {
-  subscription: 'Flat subscription',
-  metered: 'Metered API',
-  local: 'Local inference',
-  unknown: 'Unknown billing',
-};
-
-export const BILLING_COLORS: Readonly<Record<UsageBillingMode, string>> = {
-  subscription: '#6b9cf0',
-  metered: '#e3a33b',
-  local: '#3ec48f',
-  unknown: colors.statusUnknown,
-};
 
 const W = 720;
 const H = 200;
@@ -39,41 +21,19 @@ const PAD_LEFT = 48;
 const PAD_BOTTOM = 22;
 const PAD_TOP = 8;
 
-function metricValue(
-  bucket: AnalyticsCostSeriesBucket,
-  mode: UsageBillingMode,
-  metric: AnalyticsMetric,
-): number {
-  const point = bucket.byBilling[mode];
-  if (metric === 'billed') return point.billedUsd;
-  if (metric === 'tokens') return point.totalTokens;
-  return point.valueUsd;
-}
-
-function bucketLabel(t: string, hourly: boolean): string {
-  const d = new Date(t);
-  return hourly
-    ? `${String(d.getUTCHours()).padStart(2, '0')}:00`
-    : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
-}
-
 /** Stacked bars per bucket, one segment per billing mode. */
 export function renderStackedBars(
-  series: readonly AnalyticsCostSeriesBucket[],
+  cost: AnalyticsCostResult,
   metric: AnalyticsMetric,
-  hourly: boolean,
 ): TemplateResult {
-  if (!series.length)
+  const { bars, max } = analyticsTimeline(cost, metric);
+  if (!bars.length)
     return html`<div class="chart-empty" data-chart="timeline">No usage in this range.</div>`;
-  const totals = series.map((b) =>
-    BILLING_ORDER.reduce((s, m) => s + metricValue(b, m, metric), 0),
-  );
-  const max = Math.max(...totals, 0) || 1;
   const plotW = W - PAD_LEFT;
   const plotH = H - PAD_BOTTOM - PAD_TOP;
-  const slot = plotW / series.length;
+  const slot = plotW / bars.length;
   const barW = Math.max(1, slot * 0.82);
-  const labelEvery = Math.max(1, Math.ceil(series.length / 8));
+  const labelEvery = Math.max(1, Math.ceil(bars.length / 8));
   const ticks = [0, 0.5, 1];
   return html`<svg
     class="chart"
@@ -85,43 +45,38 @@ export function renderStackedBars(
     ${ticks.map((f) => {
       const y = PAD_TOP + plotH * (1 - f);
       return svg`<line x1=${PAD_LEFT} x2=${W} y1=${y} y2=${y} stroke=${colors.bgCard} stroke-width="1"></line>
-        <text x=${PAD_LEFT - 4} y=${y + 3} text-anchor="end" class="axis">${formatMetric(max * f, metric)}</text>`;
+        <text x=${PAD_LEFT - 4} y=${y + 3} text-anchor="end" class="axis">${formatUsageMetric(max * f, metric)}</text>`;
     })}
-    ${series.map((bucket, i) => {
+    ${bars.map(({ t, label, total, segments }, i) => {
       const x = PAD_LEFT + i * slot + (slot - barW) / 2;
       let y = PAD_TOP + plotH;
-      const label = bucketLabel(bucket.t, hourly);
-      const segments = BILLING_ORDER.map((mode) => {
-        const v = metricValue(bucket, mode, metric);
-        if (v <= 0) return nothing;
-        const h = (v / max) * plotH;
+      const rects = segments.map(({ mode, value }) => {
+        const h = (value / max) * plotH;
         y -= h;
         return svg`<rect x=${x} y=${y} width=${barW} height=${h} fill=${BILLING_COLORS[mode]}
-          data-billing=${mode}><title>${label} · ${BILLING_LABELS[mode]}: ${formatMetric(v, metric)}</title></rect>`;
+          data-billing=${mode}><title>${label} · ${USAGE_BILLING_LABELS[mode]}: ${formatUsageMetric(value, metric)}</title></rect>`;
       });
       const tick =
         i % labelEvery === 0
           ? svg`<text x=${x + barW / 2} y=${H - 6} text-anchor="middle" class="axis">${label}</text>`
           : nothing;
-      return svg`<g data-bucket=${bucket.t}><title>${label}: ${formatMetric(totals[i] ?? 0, metric)}</title>${segments}${tick}</g>`;
+      return svg`<g data-bucket=${t}><title>${label}: ${formatUsageMetric(total, metric)}</title>${rects}${tick}</g>`;
     })}
   </svg>`;
 }
 
 /** One horizontal share bar split by billing mode. */
-export function renderShareBar(parts: ReadonlyArray<{ mode: UsageBillingMode; value: number }>) {
-  const total = parts.reduce((s, p) => s + p.value, 0);
-  if (total <= 0) return html`<div class="share-bar empty"></div>`;
+export function renderShareBar(parts: ReadonlyArray<{ mode: UsageBillingMode; share: number }>) {
+  const shown = parts.filter((p) => p.share > 0);
+  if (!shown.length) return html`<div class="share-bar empty"></div>`;
   return html`<div class="share-bar" role="img" aria-label="Billing split">
-    ${parts
-      .filter((p) => p.value > 0)
-      .map(
-        (p) =>
-          html`<span
-            style="width:${(p.value / total) * 100}%;background:${BILLING_COLORS[p.mode]}"
-            title="${BILLING_LABELS[p.mode]} ${Math.round((p.value / total) * 100)}%"
-          ></span>`,
-      )}
+    ${shown.map(
+      (p) =>
+        html`<span
+          style="width:${p.share * 100}%;background:${BILLING_COLORS[p.mode]}"
+          title="${USAGE_BILLING_LABELS[p.mode]} ${formatUsagePct(p.share)}"
+        ></span>`,
+    )}
   </div>`;
 }
 

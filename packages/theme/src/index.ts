@@ -1,3 +1,4 @@
+export { BILLING_COLORS } from './billing';
 export { evalCandidateLabel, FLOW_COLORS, FLOW_LABELS, flowColor, flowLabel } from './flow';
 export { KIND_COLORS } from './kind';
 export { LIFECYCLE_COLORS, lifecycleColor } from './lifecycle';

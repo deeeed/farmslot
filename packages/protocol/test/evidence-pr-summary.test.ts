@@ -79,6 +79,15 @@ test('a bundle without criteria has no empty table', () => {
   );
 });
 
+test('a failed run is named even when every criterion is proven', () => {
+  const proven = bundle(criterion('AC-1', 'x', 'proven'));
+  assert.match(
+    renderEvidencePrSummary(proven, publication, false),
+    /^\*\*1 proven\*\* at `2{12}`\n\n❌ The recipe run failed\.\n\n\| AC \|/mu,
+  );
+  assert.doesNotMatch(renderEvidencePrSummary(proven, publication), /run failed/u);
+});
+
 test('criterion text stays one cell of plain words', () => {
   const [row] = renderEvidencePrSummary(
     bundle(

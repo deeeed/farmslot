@@ -5,7 +5,11 @@ import path from 'node:path';
 import type { Command } from 'commander';
 
 import { readSinkCredential } from '@farmslot/credential-store';
-import { createEvidencePublisher, publishEvidence } from '@farmslot/evidence-viewer';
+import {
+  createEvidencePublisher,
+  directoryStore,
+  publishEvidence,
+} from '@farmslot/evidence-viewer';
 import {
   assertEvidenceTierAllowed,
   type EvidencePublishPolicy,
@@ -23,13 +27,16 @@ import { evidenceScrubber } from '../traces/evidence-scrubber.js';
 
 import { projectRecipeHostOptions } from './recipe-project.js';
 
+/** Beside the evidence, ready for `gh pr create --body-file`. */
+const PR_MARKDOWN_FILE = 'pr-proof.md';
+
 export interface BundleOptions {
   ask?: string;
   askFile?: string;
   source?: string;
-  repo: string;
-  base: string;
-  head: string;
+  repo?: string;
+  base?: string;
+  head?: string;
   pr?: string;
   mode?: 'stills' | 'clips';
   out?: string;
@@ -93,14 +100,17 @@ export async function bundleRun(runDir: string, options: BundleOptions, cmd: Com
   if (mode === 'off') return { published: false as const };
   // Checked again at the publish; here, like the sink, a refusal should cost no encoding.
   assertEvidenceTierAllowed(policy, options.repoVisibility);
+  const shared = await import('@farmslot/recipe-cli/harness');
+  const runFolder = resolveRecipeCliPath(runDir);
+  const revision = shared.runEvidenceRevision(runFolder, options);
   const publisher = await createEvidencePublisher(policy, {
     resolveDir: (dir) => path.resolve(project.root, dir),
-    drops: () => dropEvidencePublisher(resolveContext(cmd), options),
+    drops: () =>
+      dropEvidencePublisher(resolveContext(cmd), { repo: revision.name, pr: options.pr }),
     credential: (name) => readSinkCredential(name),
   });
-  const shared = await import('@farmslot/recipe-cli/harness');
   const { RECIPE_CLI_VERSION } = await import('@farmslot/recipe-cli');
-  const { bundle, blobs } = await shared.bundleRunEvidence(resolveRecipeCliPath(runDir), {
+  const { bundle, blobs, runPassed } = await shared.bundleRunEvidence(runFolder, {
     task: {
       initialAsk: await initialAsk(options),
       ...(options.source
@@ -113,9 +123,7 @@ export async function bundleRun(runDir: string, options: BundleOptions, cmd: Com
         : {}),
     },
     repo: {
-      name: options.repo,
-      baseSha: options.base,
-      headSha: options.head,
+      ...revision,
       ...(options.pr === undefined ? {} : { prNumber: Number(options.pr) }),
     },
     policy: { mode, tier },
@@ -127,11 +135,22 @@ export async function bundleRun(runDir: string, options: BundleOptions, cmd: Com
     repoVisibility: options.repoVisibility,
     allowPublicFromPrivate: policy.allowPublicFromPrivate,
   });
+  let prMarkdown: string | undefined;
+  if (options.out) {
+    const out = resolveRecipeCliPath(options.out);
+    await directoryStore(out).put(
+      PR_MARKDOWN_FILE,
+      Buffer.from(shared.renderEvidencePrMarkdown(bundle, runPassed)),
+      'text/markdown',
+    );
+    prMarkdown = path.join(out, PR_MARKDOWN_FILE);
+  }
   return {
     published: true as const,
     mode,
     tier,
     ...publication,
-    prSummary: renderEvidencePrSummary(bundle, publication),
+    prSummary: renderEvidencePrSummary(bundle, publication, runPassed),
+    ...(prMarkdown ? { prMarkdown } : {}),
   };
 }

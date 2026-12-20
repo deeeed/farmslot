@@ -39,6 +39,10 @@ test('redirectSystemPath maps Desktop Copy link URLs to matching Companion route
     ],
     ['farmslot://view/#slot/slot-1?runId=run-1', '/workspace/slot/slot-1/slot?runId=run-1'],
     ['farmslot://view/#decisions?gate=dec-1', '/decision/dec-1'],
+    [
+      'farmslot://view/#analytics?view=ops&range=30d&project=core&token=secret',
+      '/analytics?view=ops&range=30d&project=core',
+    ],
     ['/view/#fleet?projects=core&machines=macpro', '/(tabs)/fleet?projects=core&machines=macpro'],
   ];
 

@@ -63,10 +63,14 @@ function reviewLink(publication: EvidencePublication | undefined): string | unde
   return url.href.replace(/[()]/gu, (char) => (char === '(' ? '%28' : '%29'));
 }
 
-/** The section a PR body gets. Without a link a reviewer can open, it has the table alone. */
+/**
+ * The section a PR body gets. Without a link a reviewer can open, it has the table alone.
+ * `runPassed` is apart from the criteria: a run can prove each one and still fail a later step.
+ */
 export function renderEvidencePrSummary(
   bundle: EvidenceReviewBundle,
   publication?: EvidencePublication,
+  runPassed = true,
 ): string {
   const rows = bundle.criteria.map(({ id, text, verdict, cases }) => {
     const tally = tallyEvidenceVerdicts(cases).join(', ') || 'none';
@@ -78,6 +82,7 @@ export function renderEvidencePrSummary(
     EVIDENCE_PR_HEADING,
     '',
     `**${total}** at \`${bundle.repo.headSha.slice(0, 12)}\``,
+    ...(runPassed ? [] : ['', '❌ The recipe run failed.']),
     ...(rows.length
       ? ['', '| AC | Criterion | Verdict | Cases |', '| --- | --- | --- | --- |', ...rows]
       : []),
