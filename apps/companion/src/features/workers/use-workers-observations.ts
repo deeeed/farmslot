@@ -72,12 +72,15 @@ export function useWorkersObservations({
     if (readsHistory) void openNativeRunHistory();
   }, [readsHistory]);
 
-  const readsPanes = scope.panes || (scope.paneWatches && watchesPanes);
+  // Panes are admin-only too, so pinned ones are not read above a refused list.
+  const readsPanes = scope.panes || (scope.paneWatches && watchesPanes && !refused);
   const panes = useHeldRead(focused && readsPanes, PANES_QUERY);
   const readsChats = scope.pinned && (watchesChats || refused);
   const chats = useHeldRead(focused && readsChats, chatsQuery);
+  // An operator need not own chats: that refusal says nothing about the runs they may list.
+  const onlyRuns = listsRuns && chats.error?.code === 'AUTH_FORBIDDEN';
   /** What stands in for the refused rows, if anything does. */
-  const instead = refused && scope.pinned ? chats : runs;
+  const instead = refused && scope.pinned && !onlyRuns ? chats : runs;
   const observeCopilot = focused && scope.pinned;
   const copilotVm = useLastActive(observeCopilot, useCopilotController(observeCopilot).viewModel);
 
@@ -96,7 +99,7 @@ export function useWorkersObservations({
     panes,
     /** The read the rows on screen come from. */
     primary: scope.panes ? panes : (instead ?? list.observation),
-    readsChats: readsChats && Boolean(chatsQuery),
+    readsChats: readsChats && Boolean(chatsQuery) && !onlyRuns,
     readsPanes,
     refresh,
     /** The rows come from the caller's own reads because the workbench is refused. */

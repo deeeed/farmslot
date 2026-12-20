@@ -11,4 +11,4 @@
 - A file link saved in Drops opens that file, and a report shared from a saved evidence snapshot keeps the snapshot.
 - The Runs search box shows and edits the search a link carries, and also finds runs by slot, linked ticket and outcome.
 - Searching under Tmux never shows rows left over from All.
-- A Sessions link to a selected run opens the Runs filter for an operator, who may not read its details, instead of an access message.
+- A Sessions link to a selected run opens the Runs filter for an operator, who may not read its details, instead of an access message, and an operator who owns no chats sees their runs without a chats error.

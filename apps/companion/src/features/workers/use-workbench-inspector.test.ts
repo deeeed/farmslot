@@ -79,7 +79,7 @@ test('a link to a selected session takes a reader without the workbench to their
     ['all', 'run:r1', 'refused', 'runs'],
     ['needs-you', 'run:r1', 'refused', 'runs'],
     ['tmux', 'run:r1', 'unasked', 'runs'],
-    ['needs-you', 'native:local:c1', 'refused', 'all'],
+    ['needs-you', 'native:local/8a5091a6-38a0-4b55-9d0e-1f2a3b4c5d6e', 'refused', 'all'],
   ] as const) {
     await show('asking');
     await follow(facet, selected);
