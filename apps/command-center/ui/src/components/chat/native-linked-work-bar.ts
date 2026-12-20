@@ -18,9 +18,11 @@ import {
 import { colors } from '../../styles/theme-tokens.js';
 import type { ResourceQueryController } from '../shared/resource-query-controller.js';
 
+import type { LinkPopoverView } from './native-link-popover.js';
+
 type PopoverModule = typeof import('./native-link-popover.js');
 let popoverModule: Promise<PopoverModule> | undefined;
-/** The popover, its parser and the update call load on first `+ Link`, never at cold start. */
+/** The popover, its parser and the update call load on its first open, never at cold start. */
 export const loadLinkPopover = () => (popoverModule ??= import('./native-link-popover.js'));
 
 export type LinkedWorkItem = SessionWorkLinkItem & { href?: string };
@@ -39,6 +41,14 @@ export function linkedWorkItems(links: NativeSessionWorkLinks | undefined): Link
   });
 }
 
+const NEW_VIEW: LinkPopoverView = {
+  adding: false,
+  editing: false,
+  filter: 'all',
+  query: '',
+  draft: '',
+};
+
 @customElement('native-linked-work-bar')
 export class NativeLinkedWorkBar extends LitElement {
   @property({ attribute: false }) session?: NativeSessionInfo;
@@ -51,7 +61,9 @@ export class NativeLinkedWorkBar extends LitElement {
   private dropsStarted = false;
   @state() private popoverMod?: PopoverModule;
   @state() private open = false;
-  @state() private draft = '';
+  @state() private view = NEW_VIEW;
+  /** The button that opened the popover, focused again when it closes. */
+  private opener = 'native-link-toggle';
   @state() private busy = false;
   @state() private error = '';
 
@@ -79,37 +91,83 @@ export class NativeLinkedWorkBar extends LitElement {
     a[data-auto] {
       border-style: dashed;
     }
+    button[aria-pressed='true'] {
+      border-color: ${unsafeCSS(colors.accentHover)};
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
     .link-popover {
       position: absolute;
       top: 100%;
       left: 12px;
       z-index: 20;
-      display: grid;
-      gap: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
       box-sizing: border-box;
-      min-width: min(320px, calc(100% - 24px));
-      max-width: calc(100% - 24px);
+      width: min(440px, calc(100% - 24px));
+      max-height: min(60vh, 480px);
       padding: 8px;
     }
-    .link-popover form,
-    .link-popover li {
-      display: flex;
+    .link-popover button {
+      min-height: 24px;
+    }
+    .link-popover input {
+      box-sizing: border-box;
+      min-height: 28px;
+      flex: none;
+      padding: 0 8px;
+      border: 1px solid ${unsafeCSS(colors.bgCardHover)};
+      border-radius: 6px;
+      color: ${unsafeCSS(colors.textPrimary)};
+      background: ${unsafeCSS(colors.bgInput)};
+      color-scheme: dark;
+      font: inherit;
+    }
+    .link-popover input::placeholder {
+      color: ${unsafeCSS(colors.textSecondary)};
+    }
+    .link-popover form {
+      display: grid;
       gap: 6px;
+      padding: 8px;
+      border: 1px solid ${unsafeCSS(colors.bgCardHover)};
+      border-radius: 6px;
+    }
+    .link-popover p {
+      margin: 0;
     }
     .link-popover ul {
       margin: 0;
-      padding: 0;
+      padding: 0 8px 0 0;
+      overflow-y: auto;
       list-style: none;
     }
-    .link-popover .link-meta {
-      color: ${unsafeCSS(colors.textMuted)};
+    .link-row,
+    .link-popover li {
+      display: flex;
+      align-items: center;
+      gap: 6px;
     }
-    .link-popover input,
-    .link-popover li > :first-child {
+    .link-popover li {
+      min-height: 28px;
+    }
+    .link-filters {
+      flex-wrap: wrap;
+    }
+    .link-popover strong,
+    .link-popover label {
+      flex: 1;
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
+    .link-row input,
+    .link-label {
       flex: 1;
       min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .link-meta {
       white-space: nowrap;
     }
     .link-error {
@@ -181,6 +239,9 @@ export class NativeLinkedWorkBar extends LitElement {
       this.syncListed();
     }
     if (this.open && this.links?.dropIds.length) this.observeDrops();
+    const { filter } = this.view;
+    if (filter !== 'all' && !linkedWorkItems(this.links).some((item) => item.kind === filter))
+      this.view = { ...this.view, filter: 'all' };
   }
 
   /** Starts on the first open with linked drops; the cache shares the read with the Drops view. */
@@ -204,10 +265,36 @@ export class NativeLinkedWorkBar extends LitElement {
     );
   }
 
-  private async toggle(): Promise<void> {
-    this.open = !this.open;
+  /** `+ Link` opens the popover on its form, the drops chip on the list; each closes it again. */
+  private async toggle(adding: boolean): Promise<void> {
+    if (this.open && (!adding || this.view.adding)) {
+      this.open = false;
+      return;
+    }
+    this.view = { ...(this.open ? this.view : NEW_VIEW), adding };
+    this.open = true;
     this.error = '';
-    if (this.open && !this.popoverMod) this.popoverMod = await loadLinkPopover();
+    this.opener = adding ? 'native-link-toggle' : 'native-link-drops';
+    this.popoverMod ??= await loadLinkPopover();
+    if (this.view.adding) await this.focusOn('native-link-input');
+  }
+
+  private async close(): Promise<void> {
+    this.open = false;
+    // The drops chip is gone once its last drop is removed.
+    await this.focusOn(this.links?.dropIds.length ? this.opener : 'native-link-toggle');
+  }
+
+  private async focusOn(testId: string): Promise<void> {
+    await this.updateComplete;
+    this.renderRoot.querySelector<HTMLElement>(`[data-testid="${testId}"]`)?.focus();
+  }
+
+  private async setView(change: Partial<LinkPopoverView>): Promise<void> {
+    this.view = { ...this.view, ...change };
+    if (change.adding === undefined) return;
+    this.error = '';
+    await this.focusOn(change.adding ? 'native-link-input' : 'native-link-add-toggle');
   }
 
   private async update_(change: {
@@ -217,6 +304,7 @@ export class NativeLinkedWorkBar extends LitElement {
     const session = this.session;
     if (!session || !this.popoverMod || this.busy) return;
     const key = this.key;
+    const { draft } = this.view;
     this.busy = true;
     this.error = '';
     try {
@@ -227,10 +315,11 @@ export class NativeLinkedWorkBar extends LitElement {
         ...change,
       });
       this.savedLinks = { key, links: result.workLinks };
-      if (change.add) this.draft = '';
+      // A form reopened meanwhile starts empty and stays open.
+      if (change.add && this.view.draft === draft) void this.setView({ adding: false, draft: '' });
     } catch (error) {
       // The gateway rejects bad or over-cap links with a message the operator can act on.
-      this.error = error instanceof Error ? error.message : String(error);
+      if (key === this.key) this.error = error instanceof Error ? error.message : String(error);
     } finally {
       this.busy = false;
     }
@@ -238,7 +327,7 @@ export class NativeLinkedWorkBar extends LitElement {
 
   private add(): void {
     if (!this.popoverMod) return;
-    const parsed = this.popoverMod.parseSessionWorkLinkInput(this.draft, {
+    const parsed = this.popoverMod.parseSessionWorkLinkInput(this.view.draft, {
       defaultRepo: this.links?.repo,
     });
     if (!parsed.ok) {
@@ -264,7 +353,7 @@ export class NativeLinkedWorkBar extends LitElement {
             data-link-kind="drop"
             aria-expanded=${this.open ? 'true' : 'false'}
             title="Show linked drops"
-            @click=${() => void this.toggle()}
+            @click=${() => void this.toggle(false)}
           >
             ${sessionDropCountLabel(drops)}
           </button>`
@@ -285,7 +374,7 @@ export class NativeLinkedWorkBar extends LitElement {
         type="button"
         data-testid="native-link-toggle"
         aria-expanded=${this.open ? 'true' : 'false'}
-        @click=${() => void this.toggle()}
+        @click=${() => void this.toggle(true)}
       >
         + Link
       </button>
@@ -293,17 +382,13 @@ export class NativeLinkedWorkBar extends LitElement {
         ? this.popoverMod.renderLinkPopover({
             links: this.links,
             drops: listedDrops,
-            draft: this.draft,
+            view: this.view,
             busy: this.busy,
             error: this.error,
-            onDraft: (value) => {
-              this.draft = value;
-            },
+            onView: (change) => void this.setView(change),
             onAdd: () => this.add(),
             onRemove: (remove) => void this.update_({ remove }),
-            onClose: () => {
-              this.open = false;
-            },
+            onClose: () => void this.close(),
           })
         : nothing}
     `;
