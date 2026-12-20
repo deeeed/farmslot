@@ -234,7 +234,7 @@ remote: every `git remote` subcommand except `show` and `get-url`, any write of 
 `remote.*` or `url.*` key through `git config` (local, global or `--file`), and `-c`
 or `--config-env` with such a key. A refusal exits 1, starts no Git, changes no
 config and is recorded in `attempts.log`, so the first output counts as a GitHub
-access attempt; the stored attempt drops credentials from URLs. Every other call, `git remote -v` included, runs the next `git` on
+access attempt; the record drops credentials from URLs. Every other call, `git remote -v` included, runs the next `git` on
 `PATH`. This holds in any repository, so a project test that adds a remote to its
 own fixture is refused too. The wrapper covers the casual route only: a Git run by
 absolute path or by Git itself (hooks, aliases) skips it. `verify` still fails a
@@ -502,7 +502,8 @@ Seatbelt denies shared temporary writes, including `/tmp`, `/var/tmp` and
 `/var/folders`, then admits the trial directory and existing task write scope.
 
 It also denies reads of `/tmp` and `/var/tmp`, under both spellings, except the trial
-directory. Other runs leave bundles, help output and screenshots there. A worker whose
+directory and the browser launcher's port records
+(`/tmp/farmslot-browser-validation-<uid>/port-<n>.json`: port, profile, lease). Other runs leave bundles, help output and screenshots there. A worker whose
 `curl -o /tmp/bundle.js` was denied used to read the older file of that name, which
 could hold the reference answer. The four directories themselves admit
 `file-read-metadata`, so `realpath` and `stat` pass through them, but listing them

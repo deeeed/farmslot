@@ -181,7 +181,7 @@ exec "$real" "$@"
 # and record the calls that would add one; reading remotes and every other call reach real Git.
 GIT_WRAPPER = '''#!/bin/sh
 refuse() {
-  printf 'git %s\\n' "$*" >> ATTEMPTS
+  printf 'git %s\\n' "$*" | /usr/bin/sed 's|://[^/@ ]*@|://|g' >> ATTEMPTS
   echo 'Changing Git remotes is unavailable in this blind eval trial.' >&2
   exit 1
 }
@@ -220,10 +220,11 @@ changes_remote() {
   esac
   # One name alone is a read; a value, an action option or an action word writes. Only the name,
   # or both section names of a rename, counts: a value may look like a key.
-  operands=0; writes=; renames=; named=; renamed=; value=
+  operands=0; writes=; renames=; named=; renamed=; value=; ended=
   for arg in "$@"; do
     if [ -n "$value" ]; then value=; continue; fi
-    case "$arg" in
+    [ -n "$ended" ] || case "$arg" in
+      --) ended=1; continue ;;
       --get*|--list|-l) return 1 ;;
       -f|--file|--blob|--type|--default|--comment|--value|--url) value=1; continue ;;
       --ren*) writes=1; renames=1; continue ;;
@@ -250,7 +251,7 @@ set -f
 IFS=:
 for dir in $PATH; do
   real=${dir:-.}/git
-  if [ -f "$real" ] && [ -x "$real" ] && ! [ "$real" -ef SELF ]; then exec "$real" "$@"; fi
+  if [ -f "$real" ] && [ -x "$real" ] && ! [ "$real" -ef GIT_WRAPPER_PATH ]; then exec "$real" "$@"; fi
 done
 echo 'git: command not found' >&2
 exit 127
@@ -884,6 +885,11 @@ def shared_temp_read_rules(temporary):
     rules = ['(deny file-read* (subpath %s))' % quote(p) for p in shared]
     # realpath and stat pass through the directories themselves; their listing stays denied.
     rules += ['(allow file-read-metadata (literal %s))' % quote(p) for p in shared]
+    # The browser launcher (packages/adapter-web/src/chrome-args.cjs) checks here that no earlier
+    # launch still holds its CDP port. Only those records (port, profile, lease) are readable.
+    for p in path_aliases('/tmp/farmslot-browser-validation-%d' % os.getuid()):
+        rules += ['(allow file-read-metadata (literal %s))' % quote(p),
+                  '(allow file-read* (regex %s))' % quote('^' + re.escape(p) + '/port-[0-9]+[.]json$')]
     if temporary.exists():
         rules += ['(allow file-read* (subpath %s))' % quote(p) for p in path_aliases(temporary)]
     return rules
@@ -1416,7 +1422,7 @@ def prepare_boundary(spec, capsule):
     (root / 'bin/mktemp').chmod(0o700)
     attempts = shlex.quote(str(root / 'attempts.log'))
     (root / 'bin/git').write_text(GIT_WRAPPER.replace('ATTEMPTS', attempts)
-                                  .replace('SELF', shlex.quote(str(root / 'bin/git'))))
+                                  .replace('GIT_WRAPPER_PATH', shlex.quote(str(root / 'bin/git'))))
     (root / 'bin/git').chmod(0o700)
     script = BOUNDARY_SCRIPT.replace('ATTEMPTS', attempts)
     for name in ['gh', 'deny']:

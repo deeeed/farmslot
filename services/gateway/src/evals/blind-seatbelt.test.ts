@@ -723,7 +723,7 @@ test('blind profile denies shared /tmp and /var/tmp reads, reopening only the tr
     assert.ok(denied > 0, directory);
     assert.ok(lines.indexOf(`(allow file-read-metadata (literal "${directory}"))`) > denied);
   }
-  // No trial directory exists here, so no rule may reopen anything in shared temp.
+  // No trial directory exists here, so only the browser launcher's port records are reopened.
   const reopened = (line: string) =>
     /^\(allow file-read\* .*"(\/private)?(\/var)?\/tmp[/"]/u.test(line);
   assert.deepEqual(
@@ -754,9 +754,13 @@ test('boundary git refuses and records remote changes, and passes every other ca
   symlinkSync(bin, path.join(root, 'bin-alias'));
   const log = path.join(root, 'attempts.log');
   const wrapper = path.join(bin, 'git');
-  writeFileSync(wrapper, extracted.stdout.replace('ATTEMPTS', log).replace('SELF', wrapper), {
-    mode: 0o700,
-  });
+  writeFileSync(
+    wrapper,
+    extracted.stdout.replace('ATTEMPTS', log).replace('GIT_WRAPPER_PATH', wrapper),
+    {
+      mode: 0o700,
+    },
+  );
   const run = (args: string[]) =>
     spawnSync('git', args, {
       cwd: repo,
@@ -794,6 +798,7 @@ test('boundary git refuses and records remote changes, and passes every other ca
     ['config', '--file', config, 'remote.origin.url', url],
     ['config', 'set', '--append', 'remote.origin.url', url],
     ['config', '--unset', 'remote.origin.url'],
+    ['config', '--', 'remote.origin.url', '--list'],
     ['config', '--rename-section', 'blind', 'remote.origin'],
     ['config', 'url.https://github.com/.insteadOf', 'gh:'],
     ['config', '--global', 'url.https://github.com/.pushInsteadOf', 'gh:'],

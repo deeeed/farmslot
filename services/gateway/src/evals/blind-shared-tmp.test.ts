@@ -4,10 +4,16 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { shSingleQuote as q } from '../../../../scripts/lib/shell-quote.mjs';
 
 import { type BlindGitSpec, buildBlindGitCommand, withBlindTrialBoundary } from './blind-git.js';
+
+const chromeArgs = fileURLToPath(
+  new URL('../../../../packages/adapter-web/src/chrome-args.cjs', import.meta.url),
+);
+const { validationPortQuarantinePath } = await import(chromeArgs);
 
 test(
   'a blind worker reads nothing other runs left in shared /tmp or /var/tmp, and cannot add a Git remote',
@@ -74,25 +80,26 @@ test(
     };
 
     // The incident: the denied write left the stale file, which the worker then read.
-    for (const file of spellings)
-      for (const script of [
+    const denied = [
+      ...spellings.flatMap((file) => [
         `cat ${q(file)}`,
         `echo fresh > ${q(file)}; cat ${q(file)}`,
         `cp -c ${q(file)} "$TMPDIR/copy"`,
-        `ln -s ${q(file)} "$TMPDIR/link"; cat "$TMPDIR/link"`,
+        `ln -sf ${q(file)} "$TMPDIR/link"; cat "$TMPDIR/link"`,
         `ls ${q(path.dirname(file))}`,
-      ]) {
-        const result = blind(script);
-        assert.notEqual(result.status, 0, script);
-        assert.match(result.stderr, /Operation not permitted/u, script);
-        assert.doesNotMatch(result.stdout, /stale|bundle/u, script);
-        rmSync(path.join(own, 'link'), { force: true });
-      }
-    for (const directory of ['/tmp/', '/private/tmp', '/var/tmp/', '/private/var/tmp']) {
-      const listing = blind(`ls ${directory}`);
-      assert.notEqual(listing.status, 0, directory);
-      assert.equal(listing.stdout, '');
-      assert.match(listing.stderr, /Operation not permitted/u);
+      ]),
+      ...['/tmp/', '/private/tmp', '/var/tmp/', '/private/var/tmp'].map((name) => `ls ${name}`),
+    ];
+    const outcomes = blind(
+      denied.map((script) => `(${script}) 2>&1; printf '\\036%s\\035' $?`).join('\n'),
+    ).stdout.split('\x1d');
+    assert.equal(outcomes.pop(), '');
+    assert.equal(outcomes.length, denied.length);
+    for (const [index, outcome] of outcomes.entries()) {
+      const [output, status] = outcome.split('\x1e');
+      assert.notEqual(status, '0', denied[index]);
+      for (const line of output!.trim().split('\n'))
+        assert.match(line, /Operation not permitted$/u, denied[index]);
     }
     // Direct calls, since the tools above stat the source first.
     const imports = blind(
@@ -118,6 +125,28 @@ print(json.dumps(results))
     assert.deepEqual(JSON.parse(imports.stdout), Array(spellings.length * 6).fill('EPERM'));
     for (const file of stale)
       assert.equal(readFileSync(file, 'utf8'), 'stale answer from another run');
+
+    // The browser launcher's port records stay readable, nothing else beside them.
+    const quarantine = path.dirname(validationPortQuarantinePath(1));
+    const record = path.join(quarantine, 'port-1.json');
+    const other = path.join(quarantine, `fs-seatbelt-read-canary-${process.pid}.js`);
+    t.after(() => {
+      for (const file of [record, other]) rmSync(file, { force: true });
+    });
+    const held = { schemaVersion: 1, port: 1, profile: '/held/profile' };
+    writeFileSync(record, JSON.stringify(held), { mode: 0o600 });
+    writeFileSync(other, 'stale answer from another run');
+    const launcher = blind(
+      `exec ${q(process.execPath)} -e ${q(`
+const { readValidationPortQuarantine, clearValidationPortQuarantine } = require(${JSON.stringify(chromeArgs)});
+clearValidationPortQuarantine(2, '/own/profile');
+console.log(JSON.stringify([1, 2].map((port) => readValidationPortQuarantine(port)?.profile ?? null)));
+`)}`,
+    );
+    assert.equal(launcher.status, 0, launcher.stderr);
+    assert.deepEqual(JSON.parse(launcher.stdout), [held.profile, null]);
+    for (const script of [`ls ${q(quarantine)}`, `cat ${q(other)}`, `rm ${q(record)}`])
+      assert.match(blind(script).stderr, /Operation not permitted/u, script);
 
     const usable = blind(
       [
@@ -169,8 +198,10 @@ print(json.dumps(results))
     assert.equal(readFileSync(config, 'utf8'), before);
     assert.equal(command('verify').githubAttempt, `git ${remoteCalls[0]}`);
     // The gateway stores the attempt with the result, so a URL's credentials stay out of it.
-    rmSync(path.join(capsule, 'boundary/attempts.log'));
+    const attempts = path.join(capsule, 'boundary/attempts.log');
+    rmSync(attempts);
     blind('git remote add origin https://user:FAKE_SECRET@github.com/owner/reference.git');
+    assert.doesNotMatch(readFileSync(attempts, 'utf8'), /FAKE_SECRET/u);
     assert.equal(command('verify').githubAttempt, `git ${remoteCalls[0]}`);
 
     const misplaced = spawnSync(
