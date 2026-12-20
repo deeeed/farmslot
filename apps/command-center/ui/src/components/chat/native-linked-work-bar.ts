@@ -281,7 +281,8 @@ export class NativeLinkedWorkBar extends LitElement {
 
   private async close(): Promise<void> {
     this.open = false;
-    await this.focusOn(this.opener);
+    // The drops chip is gone once its last drop is removed.
+    await this.focusOn(this.links?.dropIds.length ? this.opener : 'native-link-toggle');
   }
 
   private async focusOn(testId: string): Promise<void> {
