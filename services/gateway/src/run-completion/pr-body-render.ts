@@ -64,6 +64,29 @@ export interface PrBodyRenderer {
 export interface PrBodyEvidence {
   bundle: EvidenceReviewBundle;
   publication?: EvidencePublication;
+  /** The recipe run's own result; a run can prove every criterion and fail a later step. */
+  runPassed?: boolean;
+}
+
+const evidenceSection = ({ bundle, publication, runPassed }: PrBodyEvidence): string =>
+  renderEvidencePrSummary(bundle, publication, runPassed);
+
+/** The ADR-082 criteria table, and its review link once published, after the body's own text. */
+export function withEvidenceSection(body: string, evidence: PrBodyEvidence | undefined): string {
+  return evidence ? `${body.trimEnd()}\n\n${evidenceSection(evidence)}\n` : body;
+}
+
+/**
+ * The approved body with its evidence section as published: the same table, now with the link
+ * and GIF the publication adds. Refuses a body whose section is not the approved one, so the
+ * swap never touches text the operator did not approve.
+ */
+export function linkPublishedEvidence(body: string, evidence: PrBodyEvidence): string {
+  const approved = evidenceSection({ ...evidence, publication: undefined });
+  const at = body.lastIndexOf(approved);
+  if (at < 0 || body.indexOf(approved) !== at)
+    throw new Error('The approved PR body does not carry its evidence table; refresh the package.');
+  return `${body.slice(0, at)}${evidenceSection(evidence)}${body.slice(at + approved.length)}`;
 }
 
 export interface PrBodyRenderDeps {
@@ -195,9 +218,7 @@ export async function renderPrBody(
     return {
       rendered: true,
       command: renderer.command,
-      body: evidence
-        ? `${body.trimEnd()}\n\n${renderEvidencePrSummary(evidence.bundle, evidence.publication)}\n`
-        : body,
+      body: withEvidenceSection(body, evidence),
     };
   } finally {
     await rm(outDir, { recursive: true, force: true });

@@ -1,0 +1,1 @@
+- Document `--evidence off|stills|clips`, the GIF preview, and gateway publication of the approved evidence bundle.

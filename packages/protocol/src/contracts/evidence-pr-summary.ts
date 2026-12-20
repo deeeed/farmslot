@@ -56,16 +56,32 @@ function cell(value: string, limit = Infinity): string {
  * The page's link when a reviewer outside the farm could follow it. HTTPS only, not a private
  * address, and not Farmslot Drops, whose link names the gateway; it alone keeps no `bundle.json`.
  */
-function reviewLink(publication: EvidencePublication | undefined): string | undefined {
-  if (!publication?.bundleUrl || !URL.canParse(publication.reviewUrl)) return undefined;
-  const url = new URL(publication.reviewUrl);
+function readerUrl(href: string | undefined): string | undefined {
+  if (!href || !URL.canParse(href)) return undefined;
+  const url = new URL(href);
   if (url.protocol !== 'https:' || privateEvidenceTextIssue(url.href)) return undefined;
   return url.href.replace(/[()]/gu, (char) => (char === '(' ? '%28' : '%29'));
 }
 
 /**
- * The section a PR body gets. Without a link a reviewer can open, it has the table alone.
- * `runPassed` is apart from the criteria: a run can prove each one and still fail a later step.
+ * The one GIF a `clips` bundle may carry, beside `bundle.json` as the published layout keeps it:
+ * `bundles/<id>/bundle.json` and `blobs/sha256/<hex>`. GitHub plays GIF inline, never video.
+ */
+function gifPreview(bundle: EvidenceReviewBundle, bundleUrl: string): string | undefined {
+  for (const criterion of bundle.criteria)
+    for (const entry of criterion.cases) {
+      const gif = entry.clip?.gifPreview;
+      if (!gif) continue;
+      const url = readerUrl(new URL(`../../blobs/sha256/${gif.sha256}`, bundleUrl).href);
+      return url && `![${cell(criterion.id)} preview](${url})`;
+    }
+  return undefined;
+}
+
+/**
+ * The section a PR body gets. Without a link a reviewer can open, it has the table alone; mode
+ * `off` never has one. `runPassed` is apart from the criteria: a run can prove each one and still
+ * fail a later step.
  */
 export function renderEvidencePrSummary(
   bundle: EvidenceReviewBundle,
@@ -77,15 +93,20 @@ export function renderEvidencePrSummary(
     return `| ${cell(id)} | ${cell(text, MAX_CRITERION_TEXT)} | ${MARKS[verdict]} ${evidenceVerdictLabel(verdict)} | ${tally} |`;
   });
   const total = tallyEvidenceVerdicts(bundle.criteria).join(', ') || 'no criteria';
-  const link = reviewLink(publication);
+  const off = bundle.policy.mode === 'off';
+  const link = off || !publication?.bundleUrl ? undefined : readerUrl(publication.reviewUrl);
+  const gif =
+    link && publication?.bundleUrl ? gifPreview(bundle, publication.bundleUrl) : undefined;
   return [
     EVIDENCE_PR_HEADING,
     '',
     `**${total}** at \`${bundle.repo.headSha.slice(0, 12)}\``,
     ...(runPassed ? [] : ['', '❌ The recipe run failed.']),
+    ...(off ? ['', 'Evidence media is off for this pull request: verdicts only.'] : []),
     ...(rows.length
       ? ['', '| AC | Criterion | Verdict | Cases |', '| --- | --- | --- | --- |', ...rows]
       : []),
+    ...(gif ? ['', gif] : []),
     ...(link ? ['', `[Open Evidence Review](${link})`] : []),
   ].join('\n');
 }

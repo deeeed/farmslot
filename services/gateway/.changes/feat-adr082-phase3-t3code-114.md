@@ -1,0 +1,1 @@
+- When a project declares `evidence.publish`, the publication package names a frozen evidence bundle, and the gateway publishes that bundle after approval and links it from the pull request's evidence table.

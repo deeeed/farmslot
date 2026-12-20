@@ -82,9 +82,14 @@ import {
   isPackageSelectableEvidenceArtifact,
   mergeEvidenceManifestArtifactRefs,
 } from './draft-pr.js';
-import { withPublicationProvenance } from './evidence-attestation.js';
 import type { EvidenceManifest } from './evidence-manifest.js';
 import { evidenceKeyVariants } from './evidence-paths.js';
+import {
+  freezePackageEvidenceReview,
+  packageEvidenceForBody,
+  type PreparedDraftBodyOptions,
+  publicationPackageWithEvidence,
+} from './evidence-review.js';
 import {
   completionPublicationComparison,
   localPublicationComparison,
@@ -413,9 +418,10 @@ export async function buildPreparedDraftPrBody(
   report: Awaited<ReturnType<typeof readWorkerReport>>,
   artifacts: ArtifactRef[],
   baseBranch: string,
-  options: { tolerateMissingSlot?: boolean; publicationComparison?: ReviewDiffSnapshot } = {},
+  options: PreparedDraftBodyOptions = {},
 ): Promise<string> {
-  const draftBody = await buildDraftPrBody(run, report, artifacts, options.publicationComparison);
+  const { publicationComparison: comparison, evidence } = options;
+  const draftBody = await buildDraftPrBody(run, report, artifacts, comparison, evidence);
   // A detached completion (a historical package re-checked after its slot was
   // released) has no slot to read the template from; its body stands as-is.
   if (options.tolerateMissingSlot && !run.slotId) return draftBody;
@@ -477,6 +483,7 @@ export async function renderCurrentDescription(
     {
       tolerateMissingSlot: Boolean(preparedPackage.headSha),
       publicationComparison: preparedPackage.reviewSnapshot,
+      evidence: await packageEvidenceForBody(current, preparedPackage.evidenceReview),
     },
   );
   const body = await appendVisualJudgmentProvenance(current, draftBody, preparedPackage);
@@ -909,9 +916,19 @@ async function prepareCompletionPackageWithStorageBudget(
   const draftBodyArtifacts = evidenceManifest.length
     ? evidenceManifest
     : mergeEvidenceManifestArtifactRefs(artifacts, runEvidenceManifest);
+  const selectedEvidenceKeys =
+    validSelectedEvidenceKeys ??
+    defaultSelectedEvidenceKeysForPublication({
+      evidenceManifest,
+      trustedEvidenceManifest: runEvidenceManifest,
+    });
+  // Frozen before retention may release staging media, and before the body that renders it.
+  const evidenceInput = { headSha, baseSha: reviewSnapshot.baseSha, evidenceManifest };
+  const frozen = await freezePackageEvidenceReview(run, { ...evidenceInput, selectedEvidenceKeys });
   const draftBody = await buildPreparedDraftPrBody(run, report, draftBodyArtifacts, baseBranch, {
     tolerateMissingSlot: Boolean(options?.headSha),
     publicationComparison: reviewSnapshot,
+    evidence: frozen?.evidence,
   });
   const retentionInventory = [
     ...new Map(
@@ -957,12 +974,8 @@ async function prepareCompletionPackageWithStorageBudget(
     draftTitle: buildDraftPrTitle(run, draftBody),
     draftBody,
     evidenceManifest,
-    selectedEvidenceKeys:
-      validSelectedEvidenceKeys ??
-      defaultSelectedEvidenceKeysForPublication({
-        evidenceManifest,
-        trustedEvidenceManifest: runEvidenceManifest,
-      }),
+    selectedEvidenceKeys,
+    ...(frozen ? { evidenceReview: frozen.review } : {}),
     // The package records whose selection it carries, so a later rebuild keeps the operator's.
     ...(operatorSelectedEvidence ? { operatorSelectedEvidence: true as const } : {}),
     validationSummaryPath: validation.path,
@@ -1669,10 +1682,7 @@ export async function publishCompletionPackage(
           (drift.outOfOrder.length > 0 ? `; out of order ${drift.outOfOrder.join(', ')}` : ''),
       );
     };
-    const publicationPackage = {
-      ...approvedPackage,
-      draftBody: withPublicationProvenance(run, approvedPackage.draftBody),
-    };
+    const publicationPackage = await publicationPackageWithEvidence(run, approvedPackage, emit);
     reportTemplateDrift(publicationPackage.draftBody, 'approved package');
 
     const approvedSelectedEvidenceKeys =

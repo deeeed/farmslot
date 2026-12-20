@@ -1,0 +1,1 @@
+- Check sink secrets with the shared `@farmslot/protocol` rule that publishers also apply.

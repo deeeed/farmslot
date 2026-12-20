@@ -189,7 +189,8 @@ test('a sink without its credential fails before any request', async (t) => {
   await assert.rejects(createEvidencePublisher(policy, { resolveDir: (value) => value }), {
     code: 'EVIDENCE_SINK_UNAVAILABLE',
   });
-  for (const secret of ['', 'two words', 'line\nbreak'])
+  // The store's minimum holds for a secret a host hands over too: the scrubber misses short ones.
+  for (const secret of ['', 'two words', 'line\nbreak', 'short', 'long-enough:short'])
     await assert.rejects(
       createEvidencePublisher(policy, { resolveDir: (value) => value, credential: () => secret }),
       (error: Error & { code?: string }) =>

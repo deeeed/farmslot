@@ -114,9 +114,19 @@ Checked against `pingdotgg/t3code` at `d50e17d4c`. Farmslot needs no t3code plug
    `yarn install`, link `packages/cli/bin/farmslot.mjs`. Nothing is started. Publishing a `farmslot`
    package to npm would replace that. The retired `farmslot-recipe` executable stays retired
    ([project recipe contract](../reference/project-recipe-contract.md)).
-2. **One renderer.** ADR-082 Phase 2 adds `renderEvidencePrSummary` to `@farmslot/protocol` for
-   hosted publication. Once both are on `main`, `pr-proof.md` takes its table from there and keeps
-   only its own line about the evidence folder.
+2. **A still under its criterion.** A terminal recipe indexes a still with `index_artifacts`,
+   which cannot prove anything, so the page shows it in the Story tab only. Binding a capture to
+   the assertion that proves its criterion is a runner change.
+
+## Canary
+
+`yarn e2e:proof-standalone` makes a Git repository outside the Farmslot checkout, as a t3code
+thread's worktree holds it, and follows the `proof-before-pr` skill with the commands its
+`SKILL.md` prints. No process may open a connection, and no farm state may appear. It freezes the
+run with `--evidence off`, `stills` and `clips`, checks that each `bundle.json` and blob is named by
+the sha256 of its bytes, and reads each page from disk in headless Chrome with JavaScript off. Mode
+`off` writes `pr-proof.md` alone. `pr-proof.md` and hosted publication share one renderer,
+`renderEvidencePrSummary`.
 
 ## Alternatives considered
 

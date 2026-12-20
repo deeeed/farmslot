@@ -1,0 +1,200 @@
+import assert from 'node:assert/strict';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test, { after } from 'node:test';
+import { crc32, deflateSync } from 'node:zlib';
+
+// The approval handoff end to end over a real recipe run folder and a real folder sink.
+const root = mkdtempSync(path.join(tmpdir(), 'evidence-review-'));
+after(() => rmSync(root, { recursive: true, force: true }));
+process.env.FARMSLOT_HOME = path.join(root, 'home');
+process.env.FARMSLOT_RUNS_DIR = path.join(root, 'runs');
+process.env.FARMSLOT_PROJECTS_DIR = path.join(root, 'projects');
+const sinkDir = path.join(root, 'sink');
+const project = (name: string, mode: string) => {
+  mkdirSync(path.join(root, 'projects', name), { recursive: true });
+  writeFileSync(
+    path.join(root, 'projects', name, 'project.json'),
+    JSON.stringify({
+      name,
+      ci: { repo: 'acme/notes' },
+      evidence: {
+        publish: {
+          mode,
+          sink: { kind: 'local-drop', dir: sinkDir, publicUrl: 'https://evidence.example/r' },
+        },
+      },
+    }),
+  );
+};
+project('acme', 'stills');
+project('quiet', 'off');
+
+const { makeRun } = await import('./test-fixtures.js');
+const {
+  freezePackageEvidenceReview,
+  packageEvidenceForBody,
+  publicationPackageWithEvidence,
+  publishApprovedEvidenceReview,
+} = await import('./evidence-review.js');
+const { linkPublishedEvidence, withEvidenceSection } = await import('./pr-body-render.js');
+const noEmit = () => {};
+
+const fixture = JSON.parse(
+  readFileSync(
+    new URL(
+      '../../../../packages/recipe-runner/test/fixtures/visual-review-package.json',
+      import.meta.url,
+    ),
+    'utf8',
+  ),
+) as { files: Record<string, string> };
+
+/** A real 2x2 PNG: the still encoder decodes it. */
+function png(): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+    const frame = Buffer.alloc(8);
+    frame.writeUInt32BE(data.length, 0);
+    frame.writeUInt32BE(crc32(body), 4);
+    return Buffer.concat([frame.subarray(0, 4), body, frame.subarray(4)]);
+  };
+  const header = Buffer.from([0, 0, 0, 2, 0, 0, 0, 2, 8, 2, 0, 0, 0]);
+  const rows = Buffer.from([0, 200, 30, 30, 30, 200, 30, 0, 30, 30, 200, 250, 250, 250]);
+  return Buffer.concat([
+    Buffer.from('89504e470d0a1a0a', 'hex'),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(rows)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+const RUN_ROOT = 'artifacts/recipe-runs/proof-1';
+const STILL = `${RUN_ROOT}/stills/1.png`;
+
+function taskRun(name: string, projectName: string) {
+  const taskDir = path.join(root, 'tasks', name);
+  const dir = path.join(taskDir, RUN_ROOT);
+  for (const [file, body] of Object.entries(fixture.files)) {
+    mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    writeFileSync(path.join(dir, file), body);
+  }
+  writeFileSync(path.join(taskDir, STILL), png());
+  writeFileSync(
+    path.join(dir, 'summary.json'),
+    JSON.stringify({
+      ...JSON.parse(fixture.files['summary.json']!),
+      endedAt: '2026-01-01T00:00:02.000Z',
+    }),
+  );
+  writeFileSync(
+    path.join(taskDir, 'artifacts/latest-valid-recipe-run.json'),
+    JSON.stringify({ version: 1, relativeArtifactRoot: 'recipe-runs/proof-1' }),
+  );
+  writeFileSync(path.join(taskDir, 'task.md'), '# Task\n');
+  return makeRun({ project: projectName, taskFile: path.join(taskDir, 'task.md') });
+}
+
+const input = (selectedEvidenceKeys: string[]) => ({
+  headSha: 'b'.repeat(40),
+  baseSha: 'a'.repeat(40),
+  selectedEvidenceKeys,
+  evidenceManifest: [{ path: STILL, purpose: 'screenshot' }],
+});
+
+test('the approved bundle is frozen with the package and published only as approved', async () => {
+  const run = taskRun('approved', 'acme');
+  const frozenReview = await freezePackageEvidenceReview(run, input([STILL]));
+  assert.ok(frozenReview);
+  const { review } = frozenReview;
+  assert.equal(review.mode, 'stills');
+  assert.match(review.bundleId, /^sha256:[0-9a-f]{64}$/u);
+  // The approval-time render reads the same table back from the frozen bundle.
+  const approvedBody = withEvidenceSection('## Summary\n\nx', frozenReview.evidence);
+  assert.equal(
+    withEvidenceSection('## Summary\n\nx', await packageEvidenceForBody(run, review)),
+    approvedBody,
+  );
+  assert.match(approvedBody, /## Evidence review/u);
+  assert.doesNotMatch(approvedBody, /Open Evidence Review/u);
+  assert.ok(!existsSync(sinkDir), 'nothing leaves the farm before approval');
+
+  // A frozen bundle that changed after approval is refused, not republished.
+  const hex = review.bundleId.slice('sha256:'.length);
+  const frozen = path.join(
+    path.dirname(run.taskFile!),
+    'evidence-review/bundles',
+    hex,
+    'bundle.json',
+  );
+  const original = readFileSync(frozen, 'utf8');
+  writeFileSync(frozen, original.replace('"text":"', '"text":"Not what was approved. '));
+  await assert.rejects(
+    publicationPackageWithEvidence(
+      run,
+      { draftBody: approvedBody, evidenceReview: review },
+      noEmit,
+    ),
+    /not the one the package names/u,
+  );
+  writeFileSync(frozen, original);
+  assert.ok(!existsSync(sinkDir), 'a refused bundle sends nothing');
+
+  const events: string[] = [];
+  const published = await publicationPackageWithEvidence(
+    run,
+    { draftBody: approvedBody, evidenceReview: review },
+    (_event, payload) => events.push(payload.name ?? ''),
+  );
+  assert.deepEqual(events, ['publish-evidence']);
+  assert.ok(existsSync(path.join(sinkDir, 'bundles', hex, 'index.html')));
+  assert.equal(readdirSync(path.join(sinkDir, 'blobs/sha256')).length, 1);
+  const link = `[Open Evidence Review](https://evidence.example/r/bundles/${hex}/index.html)`;
+  assert.ok(published.draftBody.startsWith(`${approvedBody.trimEnd()}\n\n${link}`));
+  // A package without an evidence review publishes its body as approved.
+  const plain = await publicationPackageWithEvidence(run, { draftBody: '## Summary' }, noEmit);
+  assert.ok(plain.draftBody.startsWith('## Summary'));
+});
+
+test('a still the package did not select never enters the bundle', async () => {
+  const run = taskRun('unselected', 'acme');
+  const frozen = await freezePackageEvidenceReview(run, input([]));
+  assert.ok(frozen);
+  const evidence = await packageEvidenceForBody(run, frozen.review);
+  assert.deepEqual(
+    evidence?.bundle.criteria.flatMap((criterion) => criterion.cases.flatMap((c) => c.stills)),
+    [],
+  );
+});
+
+test('mode off posts the table and publishes nothing', async () => {
+  const run = taskRun('off', 'quiet');
+  const frozen = await freezePackageEvidenceReview(run, input([STILL]));
+  assert.equal(frozen?.review.mode, 'off');
+  const before = existsSync(sinkDir) ? readdirSync(sinkDir, { recursive: true }).length : 0;
+  const published = await publishApprovedEvidenceReview(run, frozen!.review);
+  assert.equal(published.publication, undefined);
+  assert.equal(existsSync(sinkDir) ? readdirSync(sinkDir, { recursive: true }).length : 0, before);
+  const body = withEvidenceSection('## Summary', published);
+  assert.match(body, /Evidence media is off for this pull request/u);
+  assert.equal(linkPublishedEvidence(body, published), body);
+});
+
+test('a run without a recipe attempt or evidence.publish has no evidence review', async () => {
+  const bare = taskRun('bare', 'acme');
+  rmSync(path.join(path.dirname(bare.taskFile!), 'artifacts/latest-valid-recipe-run.json'));
+  assert.equal(await freezePackageEvidenceReview(bare, input([STILL])), undefined);
+  assert.equal(
+    await freezePackageEvidenceReview(taskRun('unknown', 'no-such-project'), input([STILL])),
+    undefined,
+  );
+});

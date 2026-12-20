@@ -1,0 +1,1 @@
+- `farmslot recipe bundle --evidence off|stills|clips` sets the evidence mode for one pull request and replaces `--mode`. With `off`, `--out` writes `pr-proof.md` alone and `--publish` sends nothing.

@@ -72,7 +72,17 @@ export type RunReviewResult = Pick<
   reviewTask?: { round: number; mode: 'cold' | 'warm'; changedFiles?: string[] };
 };
 
+/** ADR-082: the evidence bundle a package was prepared with; approving the package approves it. */
+export interface ReadyGateEvidenceReview {
+  /** `sha256:<hex>` of the frozen bundle. */
+  bundleId: string;
+  mode: import('../evidence-publish.js').EvidencePublishMode;
+  /** The recipe run's own result; the bundle holds verdicts only. */
+  runPassed: boolean;
+}
+
 export interface ReadyGatePrPackage {
+  evidenceReview?: ReadyGateEvidenceReview;
   artifactBundle?: RunArtifactBundleRef;
   /** Gateway override receipts applied when this package was prepared. */
   claimOverrideReceiptIds?: string[];

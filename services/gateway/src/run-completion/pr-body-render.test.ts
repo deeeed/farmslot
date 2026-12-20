@@ -11,10 +11,12 @@ import type { ProjectVars, RawPoolJson, SlotVars } from '../core/config.js';
 import type { ExecResult } from '../core/exec.js';
 
 import {
+  linkPublishedEvidence,
   type PrBodyRenderDeps,
   type PrBodyRendererConfigDeps,
   renderPrBody,
   resolvePackRenderer,
+  withEvidenceSection,
 } from './pr-body-render.js';
 import { makeRun } from './test-fixtures.js';
 
@@ -336,4 +338,36 @@ test('renderPrBody adds the criteria table and the review link after the pack te
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('publication swaps only the approved evidence table for the linked one', () => {
+  const bundle = evidenceBundle();
+  const approved = withEvidenceSection('## Summary\n\nx', { bundle, runPassed: false });
+  assert.ok(!approved.includes('Open Evidence Review'), 'no link before publication');
+  assert.match(approved, /The recipe run failed/);
+  const published = linkPublishedEvidence(`${approved}\n<!-- provenance -->`, {
+    bundle,
+    runPassed: false,
+    publication: PUBLICATION,
+  });
+  assert.ok(published.startsWith('## Summary\n\nx\n\n## Evidence review'));
+  assert.ok(
+    published.endsWith(`[Open Evidence Review](${PUBLICATION.reviewUrl})\n\n<!-- provenance -->`),
+  );
+  assert.match(published, /The recipe run failed/);
+  // A body that does not carry exactly the approved table is never rewritten.
+  const tampered = approved.replace('1 proven, 1 failed', '2 proven');
+  assert.throws(
+    () => linkPublishedEvidence(tampered, { bundle, runPassed: false, publication: PUBLICATION }),
+    /does not carry its evidence table/,
+  );
+  assert.throws(
+    () =>
+      linkPublishedEvidence(`${approved}\n${approved}`, {
+        bundle,
+        runPassed: false,
+        publication: PUBLICATION,
+      }),
+    /does not carry its evidence table/,
+  );
 });
