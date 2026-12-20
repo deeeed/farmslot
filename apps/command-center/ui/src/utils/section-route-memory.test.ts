@@ -29,10 +29,11 @@ function createMemoryStorage(): BrowserStorageLike & { dump(): Record<string, st
 test('sectionForHash maps top-level sections, aliases, and nested detail routes', () => {
   assert.equal(sectionForHash('#fleet?group=project'), 'fleet');
   assert.equal(sectionForHash('#slot/slot-1?activity=info'), 'fleet');
-  assert.equal(sectionForHash('#runs?runsTab=all'), 'runs');
-  assert.equal(sectionForHash('#run/run-42?tab=evidence'), 'runs');
-  assert.equal(sectionForHash('#family/fam-7?run=run-42'), 'runs');
-  assert.equal(sectionForHash('#runs/compare?a=r1&b=r2'), 'runs');
+  assert.equal(sectionForHash('#sessions?kind=run&runsTab=all'), 'terminal');
+  assert.equal(sectionForHash('#sessions?kind=run&runsTab=all'), 'terminal');
+  assert.equal(sectionForHash('#run/run-42?tab=evidence'), 'terminal');
+  assert.equal(sectionForHash('#family/fam-7?run=run-42'), 'terminal');
+  assert.equal(sectionForHash('#runs/compare?a=r1&b=r2'), 'terminal');
   assert.equal(sectionForHash('#prs?prSort=updated'), 'prs');
   assert.equal(sectionForHash('#plan?tab=graph&graph=wg_1'), 'plan');
   assert.equal(sectionForHash('#roadmap?item=rm_1'), 'roadmap');
@@ -64,9 +65,9 @@ test('sectionForHash maps top-level sections, aliases, and nested detail routes'
 test('stripShellGlobalParams removes global filters and sidebar state while keeping route-local toggles', () => {
   assert.equal(
     stripShellGlobalParams(
-      '#runs?runsTab=all&projects=alpha&machines=box1&panels=sidebar,monitor-details&sidebarWidth=320&sharedView=1',
+      '#sessions?kind=run&runsTab=all&projects=alpha&machines=box1&panels=sidebar,monitor-details&sidebarWidth=320&sharedView=1',
     ),
-    '#runs?runsTab=all&panels=monitor-details',
+    '#sessions?kind=run&runsTab=all&panels=monitor-details',
   );
   assert.equal(
     stripShellGlobalParams('#fleet?projects=alpha&panels=sidebar&sidebarWidth=280'),
@@ -83,16 +84,18 @@ test('SectionRouteMemory persists per-section routes in sessionStorage scoped by
   const storage = createMemoryStorage();
   const memory = new SectionRouteMemory({ storage, resolveScope: () => 'ws-a' });
 
-  memory.record('#runs?runsTab=all&q=deploy&projects=alpha&panels=sidebar&sidebarWidth=300');
+  memory.record(
+    '#sessions?kind=run&runsTab=all&q=deploy&projects=alpha&panels=sidebar&sidebarWidth=300',
+  );
   memory.record('#plan?tab=graph&graph=wg_1&machines=box1');
 
-  assert.equal(memory.get('runs'), '#runs?runsTab=all&q=deploy');
+  assert.equal(memory.get('terminal'), '#sessions?kind=run&runsTab=all&q=deploy');
   assert.equal(memory.get('plan'), '#plan?tab=graph&graph=wg_1');
-  assert.equal(memory.get('runs', 'ws-b'), null);
+  assert.equal(memory.get('terminal', 'ws-b'), null);
 
   // Recording a clean section root clears previously stored sub-state for that section.
-  memory.record('#runs?projects=beta&panels=sidebar');
-  assert.equal(memory.get('runs'), null);
+  memory.record('#terminal?projects=beta&panels=sidebar');
+  assert.equal(memory.get('terminal'), null);
   assert.equal(memory.get('plan'), '#plan?tab=graph&graph=wg_1');
 });
 
@@ -100,21 +103,24 @@ test('SectionRouteMemory resolves cross-section restore and active-section escap
   const storage = createMemoryStorage();
   const memory = new SectionRouteMemory({ storage, resolveScope: () => 'ws-a' });
 
-  memory.record('#runs?runsTab=all&q=deploy');
+  memory.record('#sessions?kind=run&runsTab=all&q=deploy');
   memory.record('#plan?tab=ideas&item=rm_1');
 
-  // Switching from fleet to runs restores runs memory.
+  // Switching from Fleet back to Sessions restores the run inventory left there.
   assert.equal(
-    memory.resolveSidebarTarget('runs', '#fleet?projects=alpha'),
-    '#runs?runsTab=all&q=deploy',
+    memory.resolveSidebarTarget('terminal', '#fleet?projects=alpha'),
+    '#sessions?kind=run&runsTab=all&q=deploy',
   );
 
-  // Clicking active section runs resets to clean #runs and clears stored runs memory.
+  // Re-clicking Sessions leaves the run inventory for the clean list and clears its memory.
   assert.equal(
-    memory.resolveSidebarTarget('runs', '#runs?runsTab=all&q=deploy&projects=alpha'),
-    '#runs',
+    memory.resolveSidebarTarget(
+      'terminal',
+      '#sessions?kind=run&runsTab=all&q=deploy&projects=alpha',
+    ),
+    '#terminal',
   );
-  assert.equal(memory.get('runs'), null);
+  assert.equal(memory.get('terminal'), null);
 
   // Clicking active section plan when commitReset=false (middle/cmd click) keeps memory intact.
   assert.equal(
@@ -123,10 +129,10 @@ test('SectionRouteMemory resolves cross-section restore and active-section escap
   );
   assert.equal(memory.get('plan'), '#plan?tab=ideas&item=rm_1');
 
-  // Detail sub-route #run/r1 counts as inside active section runs -> clicking Runs resets to #runs.
+  // A run's own page counts as inside Sessions, so clicking Sessions resets it too.
   memory.record('#run/r1?tab=evidence');
-  assert.equal(memory.resolveSidebarTarget('runs', '#run/r1?tab=evidence'), '#runs');
-  assert.equal(memory.get('runs'), null);
+  assert.equal(memory.resolveSidebarTarget('terminal', '#run/r1?tab=evidence'), '#terminal');
+  assert.equal(memory.get('terminal'), null);
 });
 
 test('SectionRouteMemory falls back to in-memory Map when sessionStorage is unavailable or throws', () => {
@@ -160,12 +166,13 @@ test('SectionRouteMemory ignores corrupt or cross-section entries in storage', (
   storage.setItem(
     'farmslot:section-route-memory:v1:ws-corrupt',
     JSON.stringify({
-      runs: '#fleet?q=wrong-section',
+      runs: '#sessions?kind=run&runsTab=all',
+      terminal: '#fleet?q=wrong-section',
       plan: '#plan?tab=graph&projects=stale',
       unknown: '#unknown',
     }),
   );
   const memory = new SectionRouteMemory({ storage, resolveScope: () => 'ws-corrupt' });
-  assert.equal(memory.get('runs'), null);
+  assert.equal(memory.get('terminal'), null);
   assert.equal(memory.get('plan'), '#plan?tab=graph');
 });

@@ -1,0 +1,14 @@
+- The Terminals tab now lists chats, runs, leads and the Co-Pilot's work from the same workbench as Command Center, with filters for All, Needs you, Runs, Chats, Tmux and Holding device. Large lists load more rows on request.
+- Shared links keep the filter, grouping, search, selected session and details tab between Command Center and the phone.
+- Each row has a details control that shows the session's checklist, acceptance criteria, pipeline, children, device leases, diff and pull requests without leaving the list.
+- Tmux panes moved out of All into their own Tmux filter; pinned panes still show in both.
+- Operators, who may list runs but not read the workbench, see their runs in Sessions too and search them with the same `state:`, `ticket:` and other terms; other people's runs stay redacted there.
+- Review's filters now include outcome and family, and a link's finished-only view and sort order apply, so a run link from Command Center shows the same runs in the same order.
+- Showing closed sessions is part of the link, and one filter choice is one step Back.
+- A link to a run's file opens that file, not just the list of files, and from the recipe run the link names.
+- Run list and Sessions links saved in Drops keep their filters and selection, and a selected run opens the run instead of a terminal.
+- A pinned run that belongs to someone else no longer shows its title or opens in Sessions, and one that is not among the loaded runs shows as its run id.
+- A file link saved in Drops opens that file, and a Command Center link to a report in a saved evidence snapshot keeps the snapshot.
+- The Runs search box shows and edits the search a link carries, and also finds runs by slot, linked ticket and outcome.
+- Searching under Tmux never shows rows left over from All.
+- A Sessions link to a selected run opens the Runs filter for an operator, who may not read its details, instead of an access message, and an operator who owns no chats sees their runs without a chats error.

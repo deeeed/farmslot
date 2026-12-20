@@ -262,7 +262,7 @@ test('decisions exclude evidence-only and resolved items, sort newest first, and
   assert.deepEqual(state.pendingDecisions[2]!.quickActions, []);
 });
 
-test('global project and machine filters keep dock entries aligned with #decisions and #runs', () => {
+test('global project and machine filters keep dock entries aligned with #decisions and #sessions?kind=run', () => {
   const slotProjectMap = new Map([
     ['macpro-1', 'alpha'],
     ['mini-1', 'beta'],
@@ -365,7 +365,7 @@ test('active runs prioritize attention statuses including unarchived failed runs
     ['run-needs-decision', 'run-human-gating', 'run-blocked', 'run-failed', 'run-working-new'],
   );
   assert.equal(state.activeRuns[0]!.needsAttention, true);
-  assert.equal(state.activeRuns[0]!.runHref, '#runs?run=run-needs-decision');
+  assert.equal(state.activeRuns[0]!.runHref, '#sessions?kind=run&run=run-needs-decision');
   assert.match(state.activeRuns[0]!.askPrompt, /run-needs-decision/);
   assert.equal(state.activeRuns[2]!.activeStep, 'prepare');
   assert.equal(state.activeRuns[3]!.needsAttention, true);

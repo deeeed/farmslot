@@ -1,39 +1,20 @@
 import {
-  buildSessionControlPlaneView,
   type CopilotRuntimeSession,
   type CopilotStatusResult,
-  DEFAULT_SESSION_GROUP,
   isStandaloneNativeSessionWaiting,
   Methods,
   type NativeSessionInfo,
   type NativeSessionLinksUpdateParams,
   type NativeSessionLinksUpdateResult,
   type NativeSessionListResult,
-  type NativeSessionSearchResult,
   nativeSessionSearchState,
-  type SessionGroupMode,
-  type SessionRollup,
-  type SessionSearchAnswer,
-  sessionSearchAnswer,
-  type SessionSearchResults,
-  type SessionTreeNode,
   type SlotStatus,
-  type TmuxWorkerWatchEntry,
 } from '@farmslot/protocol';
-import {
-  nativeObservationQuery,
-  resourceQuery,
-  type ResourceQueryState,
-} from '@farmslot/protocol/client-cache';
+import { nativeObservationQuery, resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { copilotStatusLine, copilotTerminalNotice } from '../features/copilot/copilot-status';
 import { type GlobalFilters, normalizeFilters } from '../store/filters';
-import type { ResolvedWatchlistItem } from '../store/watchlist-model';
 
-import type { LabelledReadObservation } from './resource-read-status';
-import type { TmuxWorkerListItem } from './tmux-workers';
-
-export type SessionTransportFilter = 'all' | 'native' | 'tmux';
 export type WorkerPaneFilter = 'adhoc' | 'all' | 'farmslot';
 export type SessionStatusTone = 'ok' | 'warn' | 'muted';
 
@@ -44,52 +25,6 @@ export interface CopilotCardModel {
   statusLabel: string;
   statusTone: SessionStatusTone;
   active: boolean;
-  pathname: '/(tabs)/copilot';
-}
-
-export type SessionListItem =
-  | { type: 'copilot-pinned'; card: CopilotCardModel }
-  | { type: 'native-header'; count: number; waitingCount?: number }
-  | { type: 'native-group'; key: string; label: string; rollup: SessionRollup }
-  | {
-      type: 'native-session';
-      session: NativeSessionInfo;
-      /** Tree depth and the rollup over child lanes; absent outside the Tree grouping. */
-      depth?: number;
-      /** Why the session matched the search when its title does not show it. */
-      cue?: string;
-      lanes?: { count: number; rollup: SessionRollup };
-    }
-  | { type: 'watch-header'; count: number }
-  | { type: 'orchestrator-watch'; entry: ResolvedWatchlistItem }
-  | { type: 'watch-entry'; entry: TmuxWorkerWatchEntry }
-  | TmuxWorkerListItem;
-
-export function shouldObserveNativeSessions(
-  focused: boolean,
-  transportFilter: SessionTransportFilter,
-): boolean {
-  return focused && transportFilter !== 'tmux';
-}
-
-/**
- * Combines the active Sessions read observations into a single list so the screen
- * mounts at most one collapsible status strip instead of stacking multiple empty slots.
- */
-export function buildSessionReadObservations(params: {
-  transportFilter: SessionTransportFilter;
-  workersObservation: ResourceQueryState;
-  nativeObservation: ResourceQueryState;
-  hasNativeQuery: boolean;
-}): LabelledReadObservation[] {
-  const reads: LabelledReadObservation[] = [];
-  if (params.transportFilter !== 'native') {
-    reads.push({ observation: params.workersObservation, label: 'workers' });
-  }
-  if (params.transportFilter !== 'tmux' && params.hasNativeQuery) {
-    reads.push({ observation: params.nativeObservation, label: 'Chat sessions' });
-  }
-  return reads;
 }
 
 export function isCopilotSessionActive(
@@ -147,7 +82,6 @@ export function buildCopilotCardModel(
     statusLabel,
     statusTone,
     active,
-    pathname: '/(tabs)/copilot',
   };
 }
 
@@ -302,161 +236,6 @@ export function resolveNativePickerSessionRoute(
       ...nativeSessionRouteParams(session),
       ...(options?.draft ? { draft: options.draft } : {}),
     },
-  };
-}
-
-export function sessionTransportCounts(params: {
-  copilotActive: boolean;
-  nativeCount: number;
-  tmuxCount: number;
-}): Record<SessionTransportFilter, number> {
-  const native = params.nativeCount + (params.copilotActive ? 1 : 0);
-  return {
-    all: native + params.tmuxCount,
-    native,
-    tmux: params.tmuxCount,
-  };
-}
-
-/** ADR-079: the shared session tree flattened into list rows, with group headers for Repo and PR / Work. */
-export function nativeSessionTreeItems(
-  sessions: readonly NativeSessionInfo[],
-  mode: SessionGroupMode = DEFAULT_SESSION_GROUP,
-  search?: Pick<SessionSearchResults<NativeSessionInfo>, 'ranked' | 'cues'>,
-): SessionListItem[] {
-  const view = buildSessionControlPlaneView(sessions, mode, search?.ranked);
-  const headed = view.mode === 'project' || view.mode === 'work';
-  const rows = (node: SessionTreeNode<NativeSessionInfo>): SessionListItem[] => [
-    {
-      type: 'native-session',
-      session: node.session,
-      depth: node.depth,
-      ...(search?.cues.has(node.key) ? { cue: search.cues.get(node.key) } : {}),
-      ...(node.children.length
-        ? { lanes: { count: node.children.length, rollup: node.rollup } }
-        : {}),
-    },
-    ...node.children.flatMap(rows),
-  ];
-  return view.groups.flatMap((group) => [
-    ...(headed
-      ? [
-          {
-            type: 'native-group' as const,
-            key: group.key,
-            label: group.label,
-            rollup: group.rollup,
-          },
-        ]
-      : []),
-    ...group.nodes.flatMap(rows),
-  ]);
-}
-
-export function buildSessionListItems(params: {
-  transportFilter: SessionTransportFilter;
-  copilotCard: CopilotCardModel;
-  nativeSessions: readonly NativeSessionInfo[];
-  nativeSearch?: Pick<SessionSearchResults<NativeSessionInfo>, 'ranked' | 'cues'>;
-  sessionGroup?: SessionGroupMode;
-  closedNativeCount?: number;
-  orchestratorWatchItems?: readonly ResolvedWatchlistItem[];
-  watchEntries: readonly TmuxWorkerWatchEntry[];
-  workerRows: readonly TmuxWorkerListItem[];
-}): SessionListItem[] {
-  const items: SessionListItem[] = [];
-  if (params.transportFilter !== 'tmux') {
-    items.push({ type: 'copilot-pinned', card: params.copilotCard });
-  }
-
-  const visibleOrchestratorWatch =
-    params.transportFilter === 'tmux' ? [] : (params.orchestratorWatchItems ?? []);
-  const visibleTmuxWatch = params.transportFilter === 'native' ? [] : params.watchEntries;
-  const totalWatchCount = visibleOrchestratorWatch.length + visibleTmuxWatch.length;
-  if (totalWatchCount > 0) {
-    items.push({ type: 'watch-header', count: totalWatchCount });
-    for (const entry of visibleOrchestratorWatch) {
-      items.push({ type: 'orchestrator-watch', entry });
-    }
-    for (const entry of visibleTmuxWatch) {
-      items.push({ type: 'watch-entry', entry });
-    }
-  }
-
-  if (params.transportFilter !== 'tmux') {
-    if (
-      params.nativeSessions.length > 0 ||
-      (params.closedNativeCount ?? 0) > 0 ||
-      params.transportFilter === 'native'
-    ) {
-      const waitingCount = params.nativeSessions.filter((session) =>
-        isStandaloneNativeSessionWaiting(session),
-      ).length;
-      items.push({ type: 'native-header', count: params.nativeSessions.length, waitingCount });
-      items.push(
-        ...nativeSessionTreeItems(params.nativeSessions, params.sessionGroup, params.nativeSearch),
-      );
-    }
-  }
-  if (params.transportFilter !== 'native') {
-    items.push(...params.workerRows);
-  }
-  return items;
-}
-
-export function sessionsEmptyText(params: {
-  connected: boolean;
-  transportFilter: SessionTransportFilter;
-  workerFilter: WorkerPaneFilter;
-  totalNodeCount: number;
-  filteredNodeCount: number;
-}): string {
-  if (!params.connected) return '';
-  if (params.transportFilter === 'native') {
-    return 'No standalone Farmslot Chat sessions reported.';
-  }
-  if (params.totalNodeCount > 0 && params.filteredNodeCount === 0) {
-    return 'No tmux sessions match the current filters.';
-  }
-  if (params.workerFilter === 'adhoc') {
-    return 'No non-Farmslot tmux panes reported by registered nodes.';
-  }
-  return 'No tmux panes reported by registered nodes.';
-}
-
-export const NATIVE_SESSION_SEARCH_DEBOUNCE_MS = 250;
-
-/** The newest search answer and failure, each tied to the exact request that produced it. */
-export interface NativeSessionSearchState {
-  answer: SessionSearchAnswer | null;
-  failure: { request: string; message: string } | null;
-}
-
-export type NativeSessionSearchRequest = (request: string) => Promise<NativeSessionSearchResult>;
-
-/** Runs one debounced search; `onResult` never fires after cancel. */
-export function scheduleNativeSessionSearch(
-  request: string,
-  search: NativeSessionSearchRequest,
-  onResult: (state: NativeSessionSearchState) => void,
-  delayMs = NATIVE_SESSION_SEARCH_DEBOUNCE_MS,
-): () => void {
-  let live = true;
-  const timer = setTimeout(() => {
-    search(request).then(
-      (result) => {
-        if (live) onResult({ answer: sessionSearchAnswer(request, result), failure: null });
-      },
-      (error: unknown) => {
-        // A rejected qualifier or an older gateway leaves local text matching in place.
-        const message = error instanceof Error ? error.message : String(error);
-        if (live) onResult({ answer: null, failure: { request, message } });
-      },
-    );
-  }, delayMs);
-  return () => {
-    live = false;
-    clearTimeout(timer);
   };
 }
 

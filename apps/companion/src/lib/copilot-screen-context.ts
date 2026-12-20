@@ -367,6 +367,8 @@ function collectFilterTags(
   }
   if (runFilters?.flow?.trim()) tags.push(`flow:${runFilters.flow.trim()}`);
   if (runFilters?.lane?.trim()) tags.push(`lane:${runFilters.lane.trim()}`);
+  if (runFilters?.status) tags.push(`status:${runFilters.status}`);
+  if (runFilters?.family) tags.push(`family:${runFilters.family}`);
   if (runFilters?.tag?.trim()) tags.push(`tag:${runFilters.tag.trim()}`);
   if (runFilters?.search?.trim()) tags.push(`q:${runFilters.search.trim()}`);
   return tags;

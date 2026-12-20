@@ -589,7 +589,7 @@ function bindFarmCollections(): void {
       cache.read(runHistoryQuery),
     );
     state.runsObservation = result;
-    publishReadNotice('farm:runs', workspaceKey, activeRunsQuery, result, '#runs', {
+    publishReadNotice('farm:runs', workspaceKey, activeRunsQuery, result, '#sessions?kind=run', {
       connected: gateway.connectionState === 'connected',
       retry: () => {
         if (current())

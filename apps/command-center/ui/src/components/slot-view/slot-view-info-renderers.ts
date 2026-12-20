@@ -3,6 +3,7 @@ import { html, nothing } from 'lit';
 import type { SlotStatus } from '@farmslot/protocol';
 
 import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
+import { runFamilyHash } from '../../utils/run-inventory-hash.js';
 import { navigateHash } from '../../utils/url-state.js';
 import { flowColor, flowLabel, routeForRun, runStatusColor } from '../runs/run-utils.js';
 
@@ -222,7 +223,7 @@ export function renderSlotViewInfoPanel(view: SlotView) {
                       >family:${view._linkedRun.familyId.slice(0, 8)}</span
                     >
                     <a
-                      href="#runs?family=${encodeURIComponent(view._linkedRun.familyId)}"
+                      href=${runFamilyHash(view._linkedRun.familyId)}
                       style="color:${colors.accent}; text-decoration:none; font-size:10px"
                       >runs</a
                     >

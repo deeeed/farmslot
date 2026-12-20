@@ -41,7 +41,7 @@ try {
       error.message.replace(/((?:token|password)=)[^&\s]+/gi, '$1[redacted]').slice(0, 500),
     ),
   );
-  await page.goto(new URL('#runs', targetUrl).href, { waitUntil: 'domcontentloaded' });
+  await page.goto(new URL('#sessions?kind=run', targetUrl).href, { waitUntil: 'domcontentloaded' });
   await page.reload({ waitUntil: 'domcontentloaded' });
   const bootstrap = await poll(
     () =>

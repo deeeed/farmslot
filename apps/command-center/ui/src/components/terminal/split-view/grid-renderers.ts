@@ -193,6 +193,9 @@ export function renderSplitViewToolbar(
       <a class="layout-btn" data-testid="terminal-new" href="#terminal?view=new&transport=native"
         >New session</a
       >
+      <a class="layout-btn" data-testid="sessions-run-list-link" href="#sessions?kind=run"
+        >Run list</a
+      >
       ${repeat(
         slotsToShow.map((_, i) => i),
         (i) => i,

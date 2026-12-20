@@ -1,0 +1,7 @@
+- Runs moved into Sessions: the sidebar has one Sessions entry, with a Run list link to the runs and an All sessions link back. Old `#runs` links open the run list with their filters and selected run, and `#run/<id>` pages are unchanged. The count of active runs stays in the activity bar.
+- Choosing Run under All now shows the Runs filter of the Sessions workbench.
+- Saved Sessions links with a search or grouping keep opening the workbench, also after you clear them, and a copied run-list link shows the same address as the list itself.
+- A link to a Sessions workbench view opens the workbench for an admin even if they never turned it on, and Back returns to the view before it. The setting stays as it was, and Classic view goes back to the terminals.
+- Operators no longer see the Workbench button or open the workbench from a saved setting: only admins can read it.
+- Back while a Sessions search is being typed no longer brings that search back.
+- A failed outcome chosen under All no longer unfolds retried prepares under Active.

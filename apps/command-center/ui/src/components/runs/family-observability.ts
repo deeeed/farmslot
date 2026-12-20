@@ -784,7 +784,7 @@ export class FamilyObservability extends FamilyObservabilityState {
       renderRunDetail: (targetRun) => this._renderRunDetail(targetRun),
       renderDiffModal: () => this._renderDiffModal(),
       onBackToRuns: () => {
-        navigateHash('runs');
+        navigateHash('sessions?kind=run');
       },
       onGenerateReport: () => {
         void this._generateReport();

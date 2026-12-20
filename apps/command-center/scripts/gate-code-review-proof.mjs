@@ -337,7 +337,7 @@ export async function proveCodeReviewGate({
   expectMissing,
   fixture,
 }) {
-  let route = `runs?run=${run.id}`;
+  let route = `sessions?kind=run&run=${run.id}`;
   await cdp('goto', `${origin}/#${route}&tab=evidence`);
   const query = async (expression) => JSON.parse(await cdp('eval', route, expression));
   const read = () =>

@@ -116,6 +116,66 @@ test('resolves Command Center view hash deep links including snapshot pins, sele
     },
   );
 
+  // The run list and the workbench share `#terminal` with the terminals; a drop keeps their view.
+  for (const [link, route] of [
+    [
+      'view/#terminal?kind=run&run=run-12&snapshotDecision=dec-12',
+      {
+        pathname: '/workspace/run/[runId]/evidence',
+        params: { runId: 'run-12', evidenceDecision: 'dec-12' },
+      },
+    ],
+    // A named file opens in the viewer, as the same link does from outside the app.
+    ...['terminal?kind=run&run=r1&', 'run/r1?'].map((view) => [
+      `view/#${view}artifactRun=r1&artifact=a.md&artifactAc=AC-1&recipeRun=rr-1&snapshotDecision=dec-12`,
+      {
+        pathname: '/evidence/[runId]',
+        params: {
+          runId: 'r1',
+          evidenceDecision: 'dec-12',
+          evidence: 'a.md',
+          ac: 'AC-1',
+          recipeRun: 'rr-1',
+        },
+      },
+    ]),
+    ...['run/r1?', 'runs?run=r1&', 'terminal?kind=run&run=r1&'].map((view) => [
+      `view/#${view}artifactRun=r1&artifact=a.md&reviewDecision=dec-old`,
+      {
+        pathname: '/workspace/run/[runId]/evidence',
+        params: { runId: 'r1', artifact: 'a.md', evidenceDecision: 'dec-old' },
+      },
+    ]),
+    ['view/#terminal?kind=run&status=failed', '/(tabs)/runs?status=failed'],
+    ['view/#runs?runsTab=all&q=deploy', '/(tabs)/runs?runsTab=all&q=deploy'],
+    ['view/#sessions?kind=run', '/(tabs)/runs'],
+    [
+      'view/#sessions?kind=run&runsTab=all&status=failed&q=deploy',
+      '/(tabs)/runs?runsTab=all&status=failed&q=deploy',
+    ],
+    ...['sessions', 'terminal'].map((head) => [
+      `view/#${head}?kind=run&run=run-12`,
+      { pathname: '/workspace/run/[runId]/evidence', params: { runId: 'run-12' } },
+    ]),
+    ['view/#sessions?facet=runs&sel=run%3Ar1', '/(tabs)/workers?facet=runs&sel=run%3Ar1'],
+    ['view/#terminal?sel=run%3Ar1', '/(tabs)/workers?sel=run%3Ar1&facet=all'],
+    ['view/#sessions?token=x', '/(tabs)/workers'],
+    [
+      'view/#sessions/slot-1',
+      { pathname: '/workspace/slot/[slotId]/terminal', params: { slotId: 'slot-1' } },
+    ],
+    // What Companion itself shares.
+    ['runs?kind=run&status=failed', '/(tabs)/runs?status=failed'],
+    ['workers?facet=all&sessionQuery=deploy', '/(tabs)/workers?facet=all&sessionQuery=deploy'],
+  ] as [string, unknown][]) {
+    const resolved = resolveClipLink(`farmslot://${link}`);
+    assert.deepEqual(
+      resolved?.kind === 'in-app' && resolved.target.kind === 'route' && resolved.target.route,
+      route,
+      link,
+    );
+  }
+
   assert.deepEqual(resolveClipLink('farmslot-preview://view/#runs'), {
     kind: 'in-app',
     href: 'farmslot-preview://view/#runs',

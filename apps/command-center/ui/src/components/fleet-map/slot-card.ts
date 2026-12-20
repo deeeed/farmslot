@@ -21,6 +21,7 @@ import './slot-headroom-dot.js';
 import { gateway } from '../../gateway-client.js';
 import { getProjectSlotTrackingConfigs } from '../../state.js';
 import { colors, lifecycleColor } from '../../styles/theme-tokens.js';
+import { runFamilyHash } from '../../utils/run-inventory-hash.js';
 import { navigateHash } from '../../utils/url-state.js';
 import { dispatchLazySlotCopilotHandoff, isSlotUnhealthy } from '../chat/copilot-handoff-health.js';
 import { runStatusColor } from '../runs/run-display-primitives.js';
@@ -368,7 +369,7 @@ export class SlotCard extends LitElement {
       </div>
       <div class="run-summary">
         <a
-          href="#runs?family=${encodeURIComponent(run.familyId)}"
+          href=${runFamilyHash(run.familyId)}
           style="color:${colors.accent}; text-decoration:none"
           @click=${(e: Event) => e.stopPropagation()}
         >

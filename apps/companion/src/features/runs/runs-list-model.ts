@@ -11,7 +11,8 @@ import {
 import type { SegmentedControlOption } from '../../components/ui/segmented-control-model';
 import { targetWorkspaceRouteContextParams } from '../../lib/workspace-navigation';
 
-export type RunsScopeTab = 'active' | 'all';
+/** `history` is a link's finished-only view; the History segment lists every run. */
+export type RunsScopeTab = 'active' | 'history' | 'all';
 
 export type RunsListRow =
   | { kind: 'family'; group: RunFamilyGroup; familyIndex: number; familyCount: number }
@@ -34,7 +35,11 @@ export type RunsEmptyStateKind =
 
 export const DIFF_ROUTE_CONTEXT = targetWorkspaceRouteContextParams('diff');
 
-export const RUNS_TAB_FIELD = viewChoiceField<RunsScopeTab>('runsTab', 'active', ['active', 'all']);
+export const RUNS_TAB_FIELD = viewChoiceField<RunsScopeTab>('runsTab', 'active', [
+  'active',
+  'history',
+  'all',
+]);
 
 export const RUNS_SCOPE_OPTIONS: readonly SegmentedControlOption<RunsScopeTab>[] = [
   { value: 'active', label: 'Active' },

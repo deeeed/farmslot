@@ -2,11 +2,16 @@
 // Renders only tabs whose layer is attached on the selected entity; zero eager xterm/diff2html.
 import { html, nothing } from 'lit';
 
-import type {
-  WorkbenchEntityDetail,
-  WorkbenchInspectorPane,
-  WorkbenchRecord,
-  WorkbenchRowKey,
+import {
+  availableInspectorPanes,
+  deviceLeaseOf,
+  resolveActiveInspectorPane,
+  WORKBENCH_ARCHETYPE_LABELS,
+  WORKBENCH_PANE_LABELS,
+  type WorkbenchEntityDetail,
+  type WorkbenchInspectorPane,
+  type WorkbenchRecord,
+  type WorkbenchRowKey,
 } from '@farmslot/protocol';
 
 import './workbench-attention.js';
@@ -14,14 +19,6 @@ import './workbench-chat-layers.js';
 
 import { createLazyViewRegistry } from '../../utils/lazy-views.js';
 import { type LazyViewUpdateHost, renderLazyView } from '../shared/lazy-view-renderer.js';
-
-import {
-  availableInspectorPanes,
-  deviceLeaseOf,
-  resolveActiveInspectorPane,
-  WORKBENCH_ARCHETYPE_LABELS,
-  WORKBENCH_PANE_LABELS,
-} from './workbench-tree-model.js';
 
 const lazyPanes = createLazyViewRegistry({
   device: {

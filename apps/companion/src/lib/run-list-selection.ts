@@ -4,14 +4,19 @@ import {
   type RunListLaneFilter,
   type RunListQuery,
   type RunListRow,
+  type RunListViewSort,
+  type RunStatus,
   selectRunList,
   shouldBypassSupersededPrepareCollapse,
+  sortRunListView,
 } from '@farmslot/protocol';
 
-export interface CompanionRunListQuery extends Omit<RunListQuery, 'flow' | 'lane'> {
+export interface CompanionRunListQuery extends Omit<RunListQuery, 'flow' | 'lane' | 'status'> {
   flow: FlowType | '';
   lane: RunListLaneFilter | '';
-  sort: 'newest' | 'oldest' | 'duration';
+  status?: RunStatus | '';
+  family?: string;
+  sort: RunListViewSort;
   /** Keep superseded failed `prepare` rows visible when a downstream search filter applies. */
   includeSupersededPrepare?: boolean;
 }
@@ -23,22 +28,23 @@ export interface CompanionRunListQuery extends Omit<RunListQuery, 'flow' | 'lane
 export function selectCompanionRunList(
   runs: readonly RunListRow[],
   query: CompanionRunListQuery,
-): RunListRow[] {
-  const selected = selectRunList(runs, {
+): readonly RunListRow[] {
+  // As in Command Center, the outcome filters every scope but Active.
+  const status = (query.scope !== 'active' && query.status) || undefined;
+  const { family } = query;
+  const selected = selectRunList(family ? runs.filter((run) => run.familyId === family) : runs, {
     ...query,
     flow: query.flow || undefined,
     lane: query.lane || undefined,
+    status,
   });
   const bypassCollapse = shouldBypassSupersededPrepareCollapse({
-    status: query.status,
+    status,
     search: query.search,
     includeSupersededPrepare: query.includeSupersededPrepare,
   });
-  const result = bypassCollapse ? selected : partitionSupersededPrepareRuns(selected).visible;
-  if (query.sort === 'oldest') {
-    result.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
-  } else if (query.sort === 'duration') {
-    result.sort((a, b) => (b.metrics?.durationMs ?? 0) - (a.metrics?.durationMs ?? 0));
-  }
-  return result;
+  return sortRunListView(
+    bypassCollapse ? selected : partitionSupersededPrepareRuns(selected).visible,
+    query.sort,
+  );
 }

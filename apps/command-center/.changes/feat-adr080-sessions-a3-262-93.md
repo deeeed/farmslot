@@ -1,0 +1,1 @@
+- Add `prove-sessions-parity.mjs`, a browser proof that every old Runs link and run-list workflow works on the Sessions surface that replaced it. Other proof scripts open the run list at `#sessions?kind=run`.

@@ -20,6 +20,7 @@ import {
   subscribeResourceCache,
 } from '../resource-cache.js';
 import { resourceViewMatches } from '../utils/resource-view-sync.js';
+import { isRunInventoryHash } from '../utils/run-inventory-hash.js';
 import { hashRoute } from '../utils/url-state.js';
 
 @customElement('farm-resource-store-notice')
@@ -50,7 +51,7 @@ export class ResourceStoreNotice extends LitElement {
   private stop?: () => void;
   private bindSync(): void {
     const cache = getResourceCache();
-    const route = hashRoute();
+    const route = isRunInventoryHash() ? 'runs' : hashRoute();
     if (cache === this.cache && route === this.route) return;
     this.stopSync?.();
     this.cache = cache;

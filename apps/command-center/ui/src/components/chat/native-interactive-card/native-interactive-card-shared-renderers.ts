@@ -111,7 +111,9 @@ function renderDispatchUncertainReceipt(
         <span class="pill pill--warn">Status unknown</span>
         <strong class="title">${title}</strong>
       </div>
-      <a class="run-link" data-testid="interactive-card-runs-link" href="#runs"> Check Runs </a>
+      <a class="run-link" data-testid="interactive-card-runs-link" href="#sessions?kind=run">
+        Check Runs
+      </a>
     </div>
     <div class="summary-row">
       <span class="summary-text">${summary}</span>
@@ -139,7 +141,7 @@ function renderDispatchedReceipt(
       <a
         class="run-link"
         data-testid="interactive-card-run-link"
-        href=${`#runs?run=${encodeURIComponent(runId)}`}
+        href=${`#sessions?kind=run&run=${encodeURIComponent(runId)}`}
       >
         Run ${runId}
       </a>

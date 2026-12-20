@@ -42,7 +42,9 @@ test('screen URLs own global/run filters before preferences load, including omit
   const { bindViewStateFilters } = await import('../components/view-state-filters');
   const { useFilterStore } = await import('../store/filters');
   const { useRunFilterStore } = await import('../store/run-filters');
-  const fake = createFakeView('projects=chosen&machines=mini&sort=oldest');
+  const fake = createFakeView(
+    'projects=chosen&machines=mini&sort=oldest&status=failed&family=fam-1&q=deploy',
+  );
   const stop = bindViewStateFilters(fake.view);
   try {
     await useFilterStore.getState().init();
@@ -51,7 +53,11 @@ test('screen URLs own global/run filters before preferences load, including omit
       projects: ['chosen'],
       machines: ['mini'],
     });
-    assert.equal(useRunFilterStore.getState().filters.sort, 'oldest');
+    const { family, search, sort, status } = useRunFilterStore.getState().filters;
+    assert.deepEqual([sort, status, family, search], ['oldest', 'failed', 'fam-1', 'deploy']);
+    assert.equal(useRunFilterStore.getState().activeCount(), 4, 'Refine counts what hides runs');
+    useRunFilterStore.getState().clearFamily();
+    assert.equal(fake.getParams().has('family'), false);
     useFilterStore.getState().toggleProject('second');
     assert.deepEqual(fake.view.get(viewListField('projects', [], 'csv')), ['chosen', 'second']);
     useFilterStore.getState().clearAll();

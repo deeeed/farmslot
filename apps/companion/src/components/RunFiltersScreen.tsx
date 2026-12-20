@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useShallow } from 'zustand/react/shallow';
 
+import type { RunListViewSort } from '@farmslot/protocol';
 import { FLOW_COLORS, FLOW_LABELS } from '@farmslot/theme';
 
 import { colors, fonts, radii, spacing } from '../lib/theme';
@@ -10,7 +11,7 @@ import {
   FLOW_FILTERS,
   type FlowFilter,
   type LaneFilter,
-  type SortOption,
+  type StatusFilter,
   useRunFilterStore,
 } from '../store/run-filters';
 
@@ -35,10 +36,24 @@ const LANE_OPTIONS: { label: string; value: LaneFilter; color: string }[] = [
   { label: 'Comparison (evals)', value: 'comparison', color: '#f59e0b' },
 ];
 
-const SORT_OPTIONS: { label: string; value: SortOption }[] = [
+const SORT_OPTIONS: { label: string; value: RunListViewSort }[] = [
   { label: 'Newest', value: 'newest' },
   { label: 'Oldest', value: 'oldest' },
   { label: 'Duration', value: 'duration' },
+];
+
+/** The usual orders, and the one a shared link chose if it is another. */
+function sortOptions(sort: RunListViewSort): { label: string; value: RunListViewSort }[] {
+  if (SORT_OPTIONS.some(({ value }) => value === sort)) return SORT_OPTIONS;
+  const label = sort.replace('-', ' ');
+  return [...SORT_OPTIONS, { label: `By ${label}`, value: sort }];
+}
+
+const STATUS_OPTIONS: { label: string; value: StatusFilter; color: string }[] = [
+  { label: 'All', value: '', color: colors.textMuted },
+  { label: 'Done', value: 'done', color: colors.statusOk },
+  { label: 'Failed', value: 'failed', color: colors.statusFail },
+  { label: 'Cancelled', value: 'cancelled', color: colors.textMuted },
 ];
 
 function ChipRow<T extends string>({
@@ -78,19 +93,31 @@ function ChipRow<T extends string>({
 
 export function RunFiltersScreen() {
   const insets = useSafeAreaInsets();
-  const { filters, setFlow, setLane, setSort, setSearch, setTag, clearAll, activeCount } =
-    useRunFilterStore(
-      useShallow((s) => ({
-        filters: s.filters,
-        setFlow: s.setFlow,
-        setLane: s.setLane,
-        setSort: s.setSort,
-        setSearch: s.setSearch,
-        setTag: s.setTag,
-        clearAll: s.clearAll,
-        activeCount: s.activeCount,
-      })),
-    );
+  const {
+    filters,
+    setFlow,
+    setLane,
+    setSort,
+    setSearch,
+    setTag,
+    setStatus,
+    clearFamily,
+    clearAll,
+    activeCount,
+  } = useRunFilterStore(
+    useShallow((s) => ({
+      filters: s.filters,
+      setFlow: s.setFlow,
+      setLane: s.setLane,
+      setSort: s.setSort,
+      setSearch: s.setSearch,
+      setTag: s.setTag,
+      setStatus: s.setStatus,
+      clearFamily: s.clearFamily,
+      clearAll: s.clearAll,
+      activeCount: s.activeCount,
+    })),
+  );
   const count = activeCount();
 
   return (
@@ -136,6 +163,27 @@ export function RunFiltersScreen() {
         />
       </View>
 
+      {filters.family ? (
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Family</Text>
+          <ChipRow
+            options={[
+              { label: 'All', value: '' },
+              { label: filters.family, value: filters.family, color: colors.accent },
+            ]}
+            selected={filters.family}
+            onSelect={(family) => {
+              if (!family) clearFamily();
+            }}
+          />
+        </View>
+      ) : null}
+
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Outcome (not used in Active)</Text>
+        <ChipRow options={STATUS_OPTIONS} selected={filters.status} onSelect={setStatus} />
+      </View>
+
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Flow type</Text>
         <ChipRow options={FLOW_OPTIONS} selected={filters.flow} onSelect={setFlow} />
@@ -149,7 +197,7 @@ export function RunFiltersScreen() {
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Sort</Text>
         <ChipRow
-          options={SORT_OPTIONS.map((o) => ({ ...o, color: colors.accent }))}
+          options={sortOptions(filters.sort).map((o) => ({ ...o, color: colors.accent }))}
           selected={filters.sort}
           onSelect={setSort}
         />

@@ -17,7 +17,7 @@ test('a review view round-trips through the hash, other params kept', () => {
     check: 0,
     timelinePage: 2,
   };
-  const hash = evidenceReviewerHash(view, '#runs?run=r1&tab=evidence');
+  const hash = evidenceReviewerHash(view, '#sessions?kind=run&run=r1&tab=evidence');
   assert.match(hash, /run=r1/);
   assert.match(hash, /tab=evidence/);
   assert.deepEqual(evidenceReviewerViewFromHash(hash), view);
@@ -26,15 +26,17 @@ test('a review view round-trips through the hash, other params kept', () => {
 test('closing the review drops only its params', () => {
   const hash = evidenceReviewerHash(
     null,
-    '#runs?run=r1&review=AC-2&reviewFile=a.webp&reviewAt=3.0&reviewCheck=4&reviewTimeline=0&reviewRecording=a.mp4',
+    '#sessions?kind=run&run=r1&review=AC-2&reviewFile=a.webp&reviewAt=3.0&reviewCheck=4&reviewTimeline=0&reviewRecording=a.mp4',
   );
-  assert.equal(hash, '#runs?run=r1');
+  assert.equal(hash, '#sessions?kind=run&run=r1');
   assert.equal(evidenceReviewerViewFromHash(hash), null);
 });
 
 test('a malformed time or step is ignored, not applied', () => {
   assert.deepEqual(
-    evidenceReviewerViewFromHash('#runs?review=AC-1&reviewAt=x&reviewCheck=1.5&reviewTimeline=-1'),
+    evidenceReviewerViewFromHash(
+      '#sessions?kind=run&review=AC-1&reviewAt=x&reviewCheck=1.5&reviewTimeline=-1',
+    ),
     {
       claimId: 'AC-1',
     },
@@ -43,7 +45,9 @@ test('a malformed time or step is ignored, not applied', () => {
 
 test('the view key matches what the link records, to a millisecond', () => {
   const shown = { claimId: 'AC-2', atMs: 78_213 };
-  const linked = evidenceReviewerViewFromHash(evidenceReviewerHash(shown, '#runs?run=r1'));
+  const linked = evidenceReviewerViewFromHash(
+    evidenceReviewerHash(shown, '#sessions?kind=run&run=r1'),
+  );
   assert.equal(evidenceReviewerViewKey(shown), evidenceReviewerViewKey(linked));
   assert.notEqual(evidenceReviewerViewKey(shown), evidenceReviewerViewKey({ ...shown, check: 2 }));
   assert.equal(evidenceReviewerViewKey(null), '');
@@ -62,8 +66,8 @@ test('fractional seconds decode to integer milliseconds', () => {
 
 test('an outgoing review cannot write its recording into another run route', () => {
   assert.equal(reviewLinkMatchesRun('r1', '#run/r2?review=AC-1'), false);
-  assert.equal(reviewLinkMatchesRun('r1', '#runs?run=r2&review=AC-1'), false);
-  assert.equal(reviewLinkMatchesRun('r1', '#runs'), false);
+  assert.equal(reviewLinkMatchesRun('r1', '#sessions?kind=run&run=r2&review=AC-1'), false);
+  assert.equal(reviewLinkMatchesRun('r1', '#sessions?kind=run'), false);
   assert.equal(reviewLinkMatchesRun('r1', '#run/r1?review=AC-1'), true);
   assert.equal(reviewLinkMatchesRun('r1', '#decisions?review=AC-1'), true);
 });

@@ -83,7 +83,7 @@ try {
     );
     assert.ok(selected, 'Require the owned app tab');
     page = await CdpWebPage.connectToTarget(selected);
-    await page.navigate(`${config.origin}/#runs`);
+    await page.navigate(`${config.origin}/#sessions?kind=run`);
     const app = await page.evaluate<{ origin: string; textLength: number }>(
       '({ origin: location.origin, textLength: document.body.innerText.length })',
     );

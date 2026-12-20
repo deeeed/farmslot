@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { WorkbenchRecord } from '@farmslot/protocol';
-
 import {
   availableInspectorPanes,
   buildWorkbenchGroups,
+  chooseWorkbenchFacet,
+  chooseWorkbenchKind,
   deviceLeaseOf,
   flattenWorkbenchTree,
   resolveActiveInspectorPane,
-} from './workbench-tree-model.js';
+  type WorkbenchRecord,
+} from '../src/index.js';
 
 function makeRecord(overrides: Partial<WorkbenchRecord>): WorkbenchRecord {
   return {
@@ -147,4 +148,11 @@ test('the device pane opens only for a session that holds or queues a device', (
     availableInspectorPanes({ ...queued, foreignRedacted: true }).includes('device'),
     false,
   );
+});
+
+test('workbench filters never land on the run inventory address', () => {
+  assert.deepEqual(chooseWorkbenchKind('all', 'run'), { facet: 'runs', kind: 'all' });
+  assert.deepEqual(chooseWorkbenchKind('needs-you', 'run'), { facet: 'needs-you', kind: 'run' });
+  assert.deepEqual(chooseWorkbenchFacet('all', 'run'), { facet: 'all', kind: 'all' });
+  assert.deepEqual(chooseWorkbenchFacet('all', 'native'), { facet: 'all', kind: 'native' });
 });

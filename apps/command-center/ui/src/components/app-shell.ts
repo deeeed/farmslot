@@ -376,7 +376,6 @@ export class FarmApp extends LitElement implements AppShellHost {
       this.fleetSlots,
       Number.MAX_SAFE_INTEGER,
     );
-    const activeRunCount = activeRuns.length;
     const filtersActive =
       this.globalFilters.projects.length > 0 || this.globalFilters.machines.length > 0;
     if (this.route === 'dev' && this.devCaptureMode) {
@@ -390,7 +389,7 @@ export class FarmApp extends LitElement implements AppShellHost {
 
     return html`
       ${renderAppShellStyles(this._sidebarExpanded, this._sidebarWidth, this._sidebarResizing)}
-      ${renderShellSidebar(this, activeRunCount)}
+      ${renderShellSidebar(this)}
       <div class="fa-main">
         <farm-notification-tray
           ><div slot="update">${renderUpdateBanner(this)}</div></farm-notification-tray

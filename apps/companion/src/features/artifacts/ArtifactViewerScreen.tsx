@@ -39,6 +39,7 @@ import { useEvidenceAnnotator } from '../visual-review/use-evidence-annotator';
 import { ArtifactHeader, ArtifactStickyFilter } from './components/artifact-viewer-panels';
 import { artifactViewerStyles as styles } from './styles/artifact-viewer.styles';
 import { useArtifactViewerController } from './use-artifact-viewer-controller';
+import { useLinkedEvidenceFile } from './use-linked-evidence-file';
 
 const EMPTY_TYPES = new Set<never>();
 
@@ -105,10 +106,9 @@ export default function ArtifactViewerScreen() {
       if (!runId) return;
       const url = artifactUrlFor(item);
       const mediaType = classifyArtifact(item);
-      const isDiffArtifact = diffArtifactCandidate([item])?.path === item.path;
       if (mediaType === 'image' || mediaType === 'video') {
         openVisualArtifact(url);
-      } else if (isDiffArtifact) {
+      } else if (diffArtifactCandidate([item])?.path === item.path) {
         openDiffPath(item.path);
       } else {
         openDocument(url, item.path, item.recipeRunId);
@@ -116,6 +116,7 @@ export default function ArtifactViewerScreen() {
     },
     [artifactUrlFor, openDiffPath, openDocument, openVisualArtifact, runId],
   );
+  useLinkedEvidenceFile(manifest, selectedRecipeRunId, openArtifactEntry);
 
   const annotateArtifactEntry = useCallback(
     (item: ArtifactManifestEntry) => {

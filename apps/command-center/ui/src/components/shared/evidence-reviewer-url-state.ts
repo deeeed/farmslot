@@ -1,3 +1,4 @@
+import { isRunInventoryHash } from '../../utils/run-inventory-hash.js';
 import { buildHash, hashParams, navigateHash, parseHashRoute } from '../../utils/url-state.js';
 
 /** What the review shows, as a shareable link records it. */
@@ -102,7 +103,7 @@ export function evidenceReviewerViewKey(view: EvidenceReviewerView | null): stri
 
 export function reviewLinkMatchesRun(runId: string, hash: string = location.hash): boolean {
   const { route, params } = parseHashRoute(hash);
-  if (route === 'runs') return params.get('run') === runId;
+  if (isRunInventoryHash(hash)) return params.get('run') === runId;
   if (route.startsWith('run/')) return route === `run/${encodeURIComponent(runId)}`;
   return true;
 }

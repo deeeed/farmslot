@@ -11,6 +11,7 @@ import type {
   RunListLaneFilter,
   RunListResult,
   RunListRow,
+  RunListViewSort,
   RunStatus,
   TaskProgressSummary,
 } from '@farmslot/protocol';
@@ -20,30 +21,13 @@ import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
 import type { GlobalFilters } from '../../state.js';
 import { parseRunsHashState, writeRunsHashState } from '../../state.js';
 import { resourcePresentationChanged } from '../../utils/resource-presentation.js';
+import { isRunInventoryHash } from '../../utils/run-inventory-hash.js';
 
 export type TabFilter = 'active' | 'history' | 'all';
 export type StatusFilter = RunStatus | 'all';
 /** A run lane, or `product`: every lane except the eval/comparison lane. */
 export type RunLaneFilter = RunListLaneFilter | '';
-export type SortOption =
-  | 'newest'
-  | 'oldest'
-  | 'project'
-  | 'project-desc'
-  | 'flow'
-  | 'flow-desc'
-  | 'status'
-  | 'status-desc'
-  | 'ref'
-  | 'ref-desc'
-  | 'slot'
-  | 'slot-desc'
-  | 'runner'
-  | 'runner-desc'
-  | 'updated'
-  | 'updated-desc'
-  | 'duration'
-  | 'grade';
+export type SortOption = RunListViewSort;
 
 export const STATUS_PILLS: { label: string; value: StatusFilter }[] = [
   { label: 'All', value: 'all' },
@@ -136,8 +120,7 @@ export abstract class RunListState extends LitElement {
   _onHashChange = () => this.restoreHashState();
 
   restoreHashState() {
-    const raw = location.hash.replace(/^#/, '');
-    if (!raw.startsWith('runs')) return;
+    if (!isRunInventoryHash()) return;
     const parsed = parseRunsHashState();
     const familyChanged = (parsed.family ?? '') !== this.familyFilter;
     const tagChanged = (parsed.tag ?? '') !== this.tagFilter;

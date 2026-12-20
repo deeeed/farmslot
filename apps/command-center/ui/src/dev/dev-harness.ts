@@ -2566,7 +2566,7 @@ All checks passed.`;
             .tags=${['demo', 'onboarding']}
             .saveTags=${async () => undefined}
             .filterTag=${(tag: string) => {
-              navigateHash(`runs?tag=${encodeURIComponent(tag)}`);
+              navigateHash(`sessions?kind=run&tag=${encodeURIComponent(tag)}`);
             }}
           ></run-tag-editor>
         </div>

@@ -150,7 +150,7 @@ cdp('select', '-', '#auth-mode', 'token');
 cdp('fill', '-', '#secret', token);
 cdp('click', '-', '#connection-form button');
 await connected();
-await expectRoute(`#runs?run=${runId}`);
+await expectRoute(`#sessions?kind=run&run=${runId}`);
 record('macOS link waits for login and opens the real run gate');
 const count = await verifyBadge();
 record('Dock badge matches gateway-derived pending decisions shown in the UI');
@@ -160,7 +160,7 @@ await native(
 await waitFor(
   () =>
     execFileSync('/usr/bin/pbpaste', { encoding: 'utf8', timeout: 5000 }) ===
-    `farmslot://view/#runs?run=${runId}`,
+    `farmslot://view/#terminal?kind=run&run=${runId}`,
 );
 record('native menu copies a credential-free run link');
 await native('e.BrowserWindow.getAllWindows()[0].hide();return true;');
@@ -170,7 +170,7 @@ assert.equal(await native('return e.BrowserWindow.getAllWindows()[0].isVisible()
 record('macOS slot link restores a hidden window');
 await native('e.BrowserWindow.getAllWindows()[0].minimize();return true;');
 openLink(`farmslot://run/${runId}`);
-await expectRoute(`#runs?run=${runId}`);
+await expectRoute(`#sessions?kind=run&run=${runId}`);
 assert.equal(await native('return e.BrowserWindow.getAllWindows()[0].isMinimized();'), false);
 record('macOS run link restores a minimized window');
 await native(
@@ -211,7 +211,7 @@ await waitFor(async () => {
   } // Cold launch has not opened its debugger endpoint yet.
 });
 await connected();
-await expectRoute(`#runs?run=${runId}`);
+await expectRoute(`#sessions?kind=run&run=${runId}`);
 await verifyBadge();
 record('cold macOS URL launch restores login and opens the requested gate');
 await quit();

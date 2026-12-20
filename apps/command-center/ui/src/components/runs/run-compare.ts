@@ -275,7 +275,7 @@ export class RunCompare extends LitElement {
           <div
             class="back"
             @click=${() => {
-              navigateHash('runs');
+              navigateHash('sessions?kind=run');
             }}
           >
             &lt; Back to runs
@@ -287,7 +287,7 @@ export class RunCompare extends LitElement {
         <div
           class="back"
           @click=${() => {
-            navigateHash('runs');
+            navigateHash('sessions?kind=run');
           }}
         >
           &lt; Back to runs
@@ -306,7 +306,7 @@ export class RunCompare extends LitElement {
       <div
         class="back"
         @click=${() => {
-          navigateHash('runs');
+          navigateHash('sessions?kind=run');
         }}
       >
         &lt; Back to runs
@@ -315,7 +315,7 @@ export class RunCompare extends LitElement {
       ${!familyMismatch
         ? html`<div class="empty" style="text-align:left; margin-bottom: 12px;">
             <a
-              href="#runs?family=${encodeURIComponent(this.runA.familyId)}"
+              href="#sessions?kind=run&family=${encodeURIComponent(this.runA.familyId)}"
               style="color:${colors.accent}; text-decoration:none"
               >View family runs</a
             >

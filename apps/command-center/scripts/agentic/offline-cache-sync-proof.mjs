@@ -158,7 +158,7 @@ try {
     };
   });
   await page.bringToFront();
-  await page.goto(`${origin}/#runs?tab=all`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${origin}/#sessions?kind=run&tab=all`, { waitUntil: 'domcontentloaded' });
   const recovered = await until(async () => {
     const state = await receipt();
     return (

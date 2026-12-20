@@ -252,7 +252,7 @@ export function buildCopilotOpsDockState({
   } = selectOpsDockActiveRuns(matchingActiveRuns, MAX_COPILOT_OPS_DOCK_RUNS);
   const activeRuns: CopilotOpsDockRunItem[] = selectedActiveRuns.map((run) => ({
     ...run,
-    runHref: `#runs?run=${encodeURIComponent(run.id)}`,
+    runHref: `#sessions?kind=run&run=${encodeURIComponent(run.id)}`,
     askPrompt: buildCopilotRunAskPrompt(run, run.activeStep),
   }));
 

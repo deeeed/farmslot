@@ -43,7 +43,7 @@ test('actual navigation builders round trip through the desktop contract', () =>
   assert.ok(target);
   const routes = [
     new URL(target.viewUrl).hash,
-    runDetailStepHash('run-1', 'monitor', '#runs?run=run-1'),
+    runDetailStepHash('run-1', 'monitor', '#sessions?kind=run&run=run-1'),
     runDetailArtifactBrowserHash(
       'run-1',
       {
@@ -52,12 +52,12 @@ test('actual navigation builders round trip through the desktop contract', () =>
         path: 'artifacts/report.md',
         preview: false,
       },
-      '#runs?run=run-1',
+      '#sessions?kind=run&run=run-1',
     ),
     runDetailEvidenceArtifactHash('run-1', { path: 'artifacts/report.md' }, '#run/run-1'),
     runsHashWithState(
       { tab: 'history', status: 'failed', q: 'release', tag: 'daily', family: 'f1' },
-      '#runs',
+      '#sessions?kind=run',
     )!,
     familyRunHash('f1', 'run-1', { tokens: 'run', evidence: 'all', gate: 'max' }),
   ];

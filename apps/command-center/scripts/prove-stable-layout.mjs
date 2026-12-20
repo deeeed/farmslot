@@ -559,7 +559,7 @@ try {
     await delay(100);
   }
   assert(ready, viteLog);
-  const opened = await cdp('goto', `http://127.0.0.1:${uiPort}/#runs`, '--new');
+  const opened = await cdp('goto', `http://127.0.0.1:${uiPort}/#sessions?kind=run`, '--new');
   target = '@' + opened.id;
   const record = (name, run) =>
     recordBrowserProof({ name, run, browserCall, emulation, output, save });

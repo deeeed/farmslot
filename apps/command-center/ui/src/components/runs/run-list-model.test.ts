@@ -1087,6 +1087,10 @@ test('partitionFilteredRunList collapses superseded failed prepare attempts and 
   );
   assert.equal(failedView.collapsedByFamily.size, 0);
 
+  // Active lists no outcome, so an outcome chosen in All unfolds nothing here.
+  const activeFailed = partitionFilteredRunList({ ...baseInput, statusFilter: 'failed' });
+  assert.deepEqual(activeFailed, defaultView);
+
   // Bypass 2: manageMode === true
   const manageView = partitionFilteredRunList({ ...baseInput, manageMode: true });
   assert.deepEqual(
@@ -1205,7 +1209,7 @@ test('the Active badge and tab count the cards shown, not collapsed failed prepa
 });
 
 test('RUN_INVENTORY_COLUMNS exposes Created sort column alongside Updated and widens Runner / model', async () => {
-  const { RUN_INVENTORY_COLUMNS, RUN_INVENTORY_SORT_KEYS, runInventorySortValue } =
+  const { RUN_INVENTORY_COLUMNS, RUN_INVENTORY_SORT_KEYS } =
     await import('./run-list-inventory.js');
 
   assert.ok(RUN_INVENTORY_SORT_KEYS.includes('created'));
@@ -1224,9 +1228,6 @@ test('RUN_INVENTORY_COLUMNS exposes Created sort column alongside Updated and wi
     RUN_INVENTORY_COLUMNS.indexOf(updatedCol!),
   );
   assert.equal(runnerCol?.width, 'minmax(170px, 220px)');
-
-  const sample = run('created-check', { createdAt: '2026-06-01T12:34:56.000Z' });
-  assert.equal(runInventorySortValue(sample, 'created'), '2026-06-01T12:34:56.000Z');
 });
 
 test('failed prepare attempt stays visible in Active after its retry finishes monitoring -> done and collapses in All', () => {

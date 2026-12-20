@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { Run } from '@farmslot/protocol';
+import type { SharedRunArtifactOwner } from '@farmslot/protocol/surfaces/view-links';
 import { acceptanceClaimRows } from '@farmslot/review-dispatch';
 
 import type { EvidenceAcceptanceReview } from '../../components/EvidenceAcOverlay';
@@ -26,6 +27,7 @@ export interface AcceptanceEvidenceViewerInput {
   recipeRunId?: string;
   decisionId?: string;
   bundleDigest?: string;
+  sharedOwner: SharedRunArtifactOwner;
   disabled?: boolean;
   gatewayUrl: string;
   authHeaders: ArtifactHttpHeaders;
@@ -129,12 +131,11 @@ export function useAcceptanceEvidenceViewer(input: AcceptanceEvidenceViewerInput
         evidenceKey: acceptance.evidenceKey,
         resolveArtifactUrl,
         sharedArtifact: {
-          runId,
           path: item.path,
-          slotId: run?.slotId ?? undefined,
           recipeRunId: acceptance.recipeRunId ?? undefined,
           decisionId,
           criterionId,
+          ...input.sharedOwner,
         },
       })),
     [
@@ -145,9 +146,8 @@ export function useAcceptanceEvidenceViewer(input: AcceptanceEvidenceViewerInput
       input.bundleDigest,
       criterionId,
       decisionId,
+      input.sharedOwner,
       resolveArtifactUrl,
-      run?.slotId,
-      runId,
       viewer,
     ],
   );

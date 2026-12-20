@@ -1,7 +1,7 @@
 /**
  * Runs Active count proof (MANUAL-000281): three running trials and the three failed prepares they
  * retried, in one family of the real run store behind an in-process gateway. At 1280x860 and
- * 375x812 the sidebar badge, the activity bar and the `Active (N)` tab equal the cards shown, and
+ * 375x812 the activity bar and the `Active (N)` tab equal the cards shown, and
  * the toggle for the hidden failures is inside the viewport and opens them. Manage mode shows and
  * counts all six. `Showing X of Y runs` always equals the cards on screen.
  * Isolated: temp home, runs and ports; the run engine never starts.
@@ -74,7 +74,6 @@ const cleanup = cleanupOnExit(async () => {
 interface Seen {
   width: number;
   overflow: number;
-  badge: string;
   bar: string;
   showing: string;
   tab: string;
@@ -89,7 +88,6 @@ const SEEN = `const d=document.documentElement;const one=s=>all.find(e=>e.matche
   const r=t?.getBoundingClientRect();
   const hit=r&&t.getRootNode().elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2);
   return {width:innerWidth,overflow:Math.max(d.scrollWidth,document.body.scrollWidth)-innerWidth,
-    badge:one('[data-sidebar-section=runs]')?.querySelector('.fa-badge-count')?.textContent.trim(),
     bar:(one('fleet-summary-bar')?.shadowRoot.textContent.match(/Runs\\s*(\\d+)\\s*active/)??[])[1],
     showing:one('.result-count')?.textContent.trim(),
     tab:one('[data-testid=runs-view-active]')?.textContent.trim(),
@@ -142,17 +140,19 @@ try {
     output,
     gatewayUrl,
     secret,
-    route: 'runs',
+    route: 'sessions',
     children,
   });
   // A cold Vite server can outlast the helper's own wait; the next wait fails if the page never loads.
-  await cdp('goto', 'runs', '--new').catch((error: unknown) => console.warn(String(error)));
+  await cdp('goto', 'sessions?kind=run', '--new').catch((error: unknown) =>
+    console.warn(String(error)),
+  );
   await waitFor<boolean>(
     "return !!document.querySelector('.auth-card,#connection-form,.onboarding-connect,farm-app');",
     Boolean,
     'app shell',
   );
-  await cdp('login', 'runs');
+  await cdp('login', 'sessions');
   const page = await watchPageErrors(uiUrl);
   pageErrors = page;
   // The signed-in page reloads under watch: every error it logs from here fails the proof.
@@ -174,7 +174,6 @@ try {
     const seen = await settled();
     await shot(`${name}-${width}`);
     assert.ok(seen.overflow <= 0, `no horizontal overflow at ${width}`);
-    assert.equal(seen.badge, '3', 'the sidebar badge counts the running trials');
     assert.equal(seen.showing, `Showing ${cards} of ${cards} runs`);
     assert.equal(seen.bar, '3', 'the activity bar counts the running trials');
     return seen;
@@ -184,8 +183,8 @@ try {
     assert.ok(toggle.left >= 0 && toggle.right <= width, `toggle inside ${width}`);
     assert.ok(toggle.reachable, 'nothing covers or clips the toggle');
   };
-  const toggle = () => cdp('click', 'runs', '[data-testid=runs-superseded-prepare-toggle]');
-  const manage = () => cdp('click', 'runs', 'run-list >>> .manage-btn');
+  const toggle = () => cdp('click', 'sessions', '[data-testid=runs-superseded-prepare-toggle]');
+  const manage = () => cdp('click', 'sessions', 'run-list >>> .manage-btn');
 
   for (const [width, height] of [
     [1280, 860],

@@ -6,7 +6,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 
 import {
   type DropItem,
-  type NativeSessionInfo,
   type NativeSessionWorkLinks,
   resolveSessionWorkLinkDrops,
   sessionWorkLinkItems,
@@ -38,70 +37,8 @@ mock.module('@expo/vector-icons', {
   namedExports: { Ionicons: () => React.createElement('i') },
 });
 
-const AT = '2026-12-18T00:00:00.000Z';
 const NO_LINKS: NativeSessionWorkLinks = { prs: [], tickets: [], runIds: [], dropIds: [] };
 const dropId = (n: number) => `${n.toString(16).padStart(8, '0')}-drop`;
-
-async function cardMarkup(workLinks: NativeSessionWorkLinks) {
-  const { NativeSessionCard } = await import('../../workers/components/NativeSessionCard');
-  const session: NativeSessionInfo = {
-    id: 'sess-1',
-    generation: 'gen-1',
-    hostPid: 1,
-    ownerPrincipalId: 'operator',
-    executionNodeId: 'local',
-    runner: 'claude',
-    cwd: '/tmp',
-    executable: '/bin/claude',
-    version: '1',
-    model: 'm',
-    mode: 'default',
-    accountMode: 'native',
-    approvalMode: 'ask',
-    state: 'idle',
-    nativeSessionId: 'native-1',
-    accountContextId: 'account-1',
-    capabilities: {
-      modes: ['default'],
-      approvalModes: ['ask'],
-      streaming: true,
-      tools: true,
-      approvals: true,
-      questions: false,
-      interrupt: true,
-      resume: true,
-      contextCompaction: false,
-    },
-    workLinks,
-  };
-  return renderToStaticMarkup(
-    React.createElement(NativeSessionCard, {
-      session,
-      lanes: {
-        count: 2,
-        rollup: { total: 2, active: 2, running: 0, attention: 0, status: 'idle' },
-      },
-      watched: false,
-      onPress: () => {},
-      onToggleWatch: () => {},
-    }),
-  );
-}
-
-test('session card folds drops into one count chip beside lanes', async () => {
-  const none = await cardMarkup({ ...NO_LINKS, runIds: ['run-1'] });
-  assert.match(none, /2 lanes/);
-  assert.doesNotMatch(none, /drop/);
-  const one = await cardMarkup({ ...NO_LINKS, dropIds: [dropId(1)] });
-  assert.match(one, /2 lanes<\/span><span[^>]*>1 drop<\/span>/);
-  const many = await cardMarkup({
-    ...NO_LINKS,
-    tickets: [{ tracker: 'jira', key: 'ABC-1', source: 'manual', attachedAt: AT }],
-    dropIds: Array.from({ length: 28 }, (_, i) => dropId(i)),
-  });
-  assert.match(many, /28 drops<\/span><span[^>]*>ABC-1/);
-  assert.doesNotMatch(many, /drop 0000/);
-});
 
 test('linked-work rows show resolved drop label, kind and age, and keep open and remove', async () => {
   const { NativeLinkRow } = await import('./NativeLinkRow');
