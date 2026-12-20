@@ -229,6 +229,17 @@ The isolated repository has no remotes. Isolation records
 reference objects), so project checks that run `git merge-base origin/main HEAD`
 diff against the trial base. `FARMSLOT_CI_BASE_REF` carries the same commit.
 
+`boundary/bin/git` is first on `PATH`. It refuses calls that would add or change a
+remote: every `git remote` subcommand except `show` and `get-url`, any write of a
+`remote.*` or `url.*` key through `git config` (local, global or `--file`), and `-c`
+or `--config-env` with such a key. A refusal exits 1, starts no Git, changes no
+config and is recorded in `attempts.log`, so the first output counts as a GitHub
+access attempt. Every other call, `git remote -v` included, runs the next `git` on
+`PATH`. This holds in any repository, so a project test that adds a remote to its
+own fixture is refused too. The wrapper covers the casual route only: a Git run by
+absolute path or by Git itself (hooks, aliases) skips it. `verify` still fails a
+trial whose checkout has a remote URL.
+
 ## Shell startup files
 
 `BASH_ENV`, `ENV` and the operator's `ZDOTDIR` never cross `env -i`. The wrapper
@@ -489,6 +500,16 @@ outside `broker`. Non-blind broker paths remain independent of `TMPDIR`.
 
 Seatbelt denies shared temporary writes, including `/tmp`, `/var/tmp` and
 `/var/folders`, then admits the trial directory and existing task write scope.
+
+It also denies reads of `/tmp` and `/var/tmp`, under both spellings, except the trial
+directory. Other runs leave bundles, help output and screenshots there. A worker whose
+`curl -o /tmp/bundle.js` was denied used to read the older file of that name, which
+could hold the reference answer. The four directories themselves admit
+`file-read-metadata`, so `realpath` and `stat` pass through them, but listing them
+fails. Hard links, clones and renames out of them fail as well. `/var/folders` stays
+readable: dyld, CFPreferences and CoreSimulator keep per-user caches there. A command
+that names `/tmp` explicitly now fails with `EPERM`; use `$TMPDIR`.
+
 Outbound Unix connections admit the resolver and direct children of `broker`,
 using an anchored regex with escaped literal paths from the validated physical
 allocation and its `/tmp` alias. Logical capsule paths grant no connect access.

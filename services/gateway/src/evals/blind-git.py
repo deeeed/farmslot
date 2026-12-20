@@ -177,6 +177,76 @@ if [ -n "$template" ]; then
 fi
 exec "$real" "$@"
 '''
+# The isolated repository has no remotes, and verify fails a trial that gained a URL. Refuse
+# and record the calls that would add one; reading remotes and every other call reach real Git.
+GIT_WRAPPER = '''#!/bin/sh
+refuse() {
+  printf 'git %s\\n' "$*" >> ATTEMPTS
+  echo 'Changing Git remotes is unavailable in this blind eval trial.' >&2
+  exit 1
+}
+# Section and variable names are case-insensitive. url.* holds only insteadOf and pushInsteadOf.
+remote_key() {
+  case "$1" in
+    [rR][eE][mM][oO][tT][eE]|[rR][eE][mM][oO][tT][eE].*|[uU][rR][lL].*) return 0 ;;
+  esac
+  return 1
+}
+changes_remote() {
+  while :; do
+    case "${1-}" in
+      -c|--config-env) if remote_key "${2-}"; then return 0; fi; skip=2 ;;
+      --config-env=*) if remote_key "${1#*=}"; then return 0; fi; skip=1 ;;
+      -C|--git-dir|--work-tree|--namespace|--super-prefix|--attr-source) skip=2 ;;
+      -*) skip=1 ;;
+      *) break ;;
+    esac
+    [ $# -ge $skip ] || return 1
+    shift $skip
+  done
+  case "${1-}" in
+    remote)
+      shift
+      for arg in "$@"; do
+        case "$arg" in
+          -*) ;;
+          show|get-url) return 1 ;;
+          *) return 0 ;;
+        esac
+      done
+      return 1 ;;
+    config) shift ;;
+    *) return 1 ;;
+  esac
+  # One name alone is a read; a value, an action option or an action word writes.
+  words=0; writes=; named=; value=
+  for arg in "$@"; do
+    if [ -n "$value" ]; then value=; continue; fi
+    case "$arg" in
+      --get*|--list|-l) return 1 ;;
+      -f|--file|--blob|--type|--default|--comment|--value|--url) value=1; continue ;;
+      --add|--rep*|--uns*|--ren*|--rem*) writes=1; continue ;;
+      -*) continue ;;
+    esac
+    words=$((words + 1))
+    case "$words $arg" in
+      '1 get'|'1 list') return 1 ;;
+      '1 set'|'1 unset'|'1 rename-section'|'1 remove-section') writes=1; continue ;;
+    esac
+    if remote_key "$arg"; then named=1; fi
+  done
+  [ -n "$named" ] && { [ -n "$writes" ] || [ "$words" -gt 1 ]; }
+}
+if changes_remote "$@"; then refuse "$@"; fi
+set -f
+IFS=:
+for dir in $PATH; do
+  real=${dir:-.}/git
+  if [ -f "$real" ] && [ -x "$real" ] && ! [ "$real" -ef SELF ]; then exec "$real" "$@"; fi
+done
+echo 'git: command not found' >&2
+exit 127
+'''
 SANDBOX = '/usr/bin/sandbox-exec'
 SANDBOX_REQUIRED = 'Blind eval trials need macOS sandbox-exec on the slot node; refusing an unsandboxed worker'
 NODE_INSTALLATIONS = ['farmslot-node', 'farmslot-node-dev']
@@ -797,6 +867,20 @@ def host_secret_rules(spec, repo, capsule, checkouts):
     return rules + rename_guard_rules(roots)
 
 
+def shared_temp_read_rules(temporary):
+    # Files other runs left in /tmp can hold the reference answer: a denied `> /tmp/x` must not
+    # be followed by reading an older x. /var/folders stays readable: dyld, CFPreferences and
+    # CoreSimulator keep per-user caches there.
+    quote = lambda value: json.dumps(value, ensure_ascii=False)
+    shared = [p for value in ['/tmp', '/var/tmp'] for p in path_aliases(value)]
+    rules = ['(deny file-read* (subpath %s))' % quote(p) for p in shared]
+    # realpath and stat pass through the directories themselves; their listing stays denied.
+    rules += ['(allow file-read-metadata (literal %s))' % quote(p) for p in shared]
+    if temporary.exists():
+        rules += ['(allow file-read* (subpath %s))' % quote(p) for p in path_aliases(temporary)]
+    return rules
+
+
 def sandbox_profile(spec, capsule, tmux_sockets=None, network_ports=None):
     # Deny reads of other slot checkouts, the original checkout a linked worktree
     # shares objects with, every blind capsule except this boundary, and the
@@ -819,6 +903,7 @@ def sandbox_profile(spec, capsule, tmux_sockets=None, network_ports=None):
     rules = ['(version 1)', '(allow default)',
                       *['(deny file-write* (subpath %s))' % quote(p)
                         for value in shared_temp for p in path_aliases(value)],
+                      *shared_temp_read_rules(temporary),
                       '(allow file-write* (subpath %s))' % quote(repo),
                       *worker_access_rules(repo),
                       '(deny file-read* ' + ' '.join('(subpath %s)' % quote(path) for path in denied) + ')',
@@ -1317,7 +1402,11 @@ def prepare_boundary(spec, capsule):
     # Bare macOS mktemp ignores TMPDIR. Workers find this wrapper first on PATH.
     (root / 'bin/mktemp').write_text(MKTEMP_WRAPPER)
     (root / 'bin/mktemp').chmod(0o700)
-    script = BOUNDARY_SCRIPT.replace('ATTEMPTS', shlex.quote(str(root / 'attempts.log')))
+    attempts = shlex.quote(str(root / 'attempts.log'))
+    (root / 'bin/git').write_text(GIT_WRAPPER.replace('ATTEMPTS', attempts)
+                                  .replace('SELF', shlex.quote(str(root / 'bin/git'))))
+    (root / 'bin/git').chmod(0o700)
+    script = BOUNDARY_SCRIPT.replace('ATTEMPTS', attempts)
     for name in ['gh', 'deny']:
         (root / 'bin' / name).write_text(script)
         (root / 'bin' / name).chmod(0o700)
@@ -1365,7 +1454,8 @@ def refused_git_transport(trace):
             except ValueError:
                 continue
             if event.get('event') == 'start':
-                argv[event.get('sid')] = ' '.join(event.get('argv') or ['git'])
+                # boundary/bin/git starts the real Git by its absolute path.
+                argv[event.get('sid')] = ' '.join(['git'] + (event.get('argv') or [])[1:])
             elif event.get('event') == 'error' and event.get('fmt') == "transport '%s' not allowed":
                 return argv.get(event.get('sid'), 'git') + ': ' + str(event.get('msg'))
     return ''
