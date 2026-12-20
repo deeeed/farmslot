@@ -321,6 +321,7 @@ const lifecycle = (launchd: FakeLaunchd) =>
 test("update rebuilds the compiled gateway, node and UI, restarts this checkout's gateway and reports its node redeploy", async (t) => {
   const launchd = fakeLaunchd(t);
   const { checkout, home } = await installedCheckout(t, launchd, 'prod', 7795);
+  checkout.write('scripts/build-ui-atomic.mjs', '');
   nodeService(launchd, 'com.farmslot.node', 'ws://127.0.0.1:7795');
   launchd.calls.length = 0;
   const ran: Ran = [];
@@ -340,7 +341,7 @@ test("update rebuilds the compiled gateway, node and UI, restarts this checkout'
     },
     { step: (label) => steps.push(label), info: () => {} },
   );
-  // Atomic dist builds (a running gateway never sees dist/ missing), then the served UI.
+  // Atomic dist builds (a running gateway never sees dist/ missing), and the same for the served UI.
   assert.deepEqual(ran.slice(0, 2), [
     {
       cmd: 'node',
@@ -352,7 +353,11 @@ test("update rebuilds the compiled gateway, node and UI, restarts this checkout'
       ],
       env: undefined,
     },
-    { cmd: 'yarn', args: [...UI_BUILD_ARGS], env: undefined },
+    {
+      cmd: 'node',
+      args: [path.join(checkout.root, 'scripts', 'build-ui-atomic.mjs'), checkout.root],
+      env: undefined,
+    },
   ]);
   assert.deepEqual([...PROD_RUNTIME_PACKAGES], ['@farmslot/gateway', '@farmslot/node']);
   assert.deepEqual(lifecycle(launchd), [
@@ -538,13 +543,15 @@ test('update leaves a stopped or absent gateway service alone', async (t) => {
   assert.deepEqual(lifecycle(launchd), []);
 
   const linux = fakeLaunchd(t, 'linux');
+  // This clone is from before build-ui-atomic, so its UI is built by its own script.
   const ran: string[] = [];
   const onLinux = await refreshProdRuntime(
     checkout.root,
-    { ...deps, host: linux.host, run: (cmd) => ran.push(cmd) },
+    { ...deps, host: linux.host, run: (cmd, args) => ran.push([cmd, ...args].join(' ')) },
     quietProgress,
   );
-  assert.deepEqual(ran, ['node', 'yarn']);
+  assert.match(ran[0], /^node .*build-dist-atomic\.mjs /);
+  assert.deepEqual(ran.slice(1), [`yarn ${UI_BUILD_ARGS.join(' ')}`]);
   assert.deepEqual(onLinux, { restarted: [], pending: [] });
   assert.deepEqual(linux.calls, []);
 });

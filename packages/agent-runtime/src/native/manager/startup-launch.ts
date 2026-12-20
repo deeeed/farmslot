@@ -19,6 +19,7 @@ import {
   extractErrorStringArray,
 } from '../commands.js';
 import type { ProcessIdentity } from '../process-tree.js';
+import type { NativeProcessSandbox } from '../review-sandbox.js';
 import { bindSessionTask, SESSION_TASK_DIR_ENV } from '../session-task-dir.js';
 import type { NativeWorkerLaunch } from '../worker-launch.js';
 
@@ -27,7 +28,7 @@ import { appendSessionEvent } from './events.js';
 import { scheduleQueuedInput } from './input-queue.js';
 import { persistRecord } from './journal.js';
 import { stopSessionTaskWatch, watchSessionTask } from './session-task-watch.js';
-import type { NativeRunnerTransport, resolveFilesystemProtection } from './startup-validation.js';
+import type { NativeRunnerTransport } from './startup-validation.js';
 import { type ManagerState, markFailed, type SessionRecord } from './types.js';
 
 const processKey = (process: ProcessIdentity) => `${process.pid}:${process.identity}`;
@@ -147,6 +148,8 @@ async function handleStartupError(options: {
   if (
     !authDetail &&
     !aborted &&
+    // Asking the account runs the runner outside the capsule, against the operator's login.
+    !workerLaunch?.blind &&
     !isNonAuthAcpError &&
     !hasStructuredNonAuthCode &&
     transport.account.observe
@@ -193,16 +196,20 @@ async function handleStartupError(options: {
   throw finalError;
 }
 
-/** A run worker keeps the task its launcher gave it; a chat gets only its own attached one. */
+/**
+ * A run worker keeps the task its launcher gave it; a chat gets only its own attached one. A blind
+ * worker's environment is already final: its allowlist has no session identity.
+ */
 function launchEnvironment(
   state: ManagerState,
   environment: NodeJS.ProcessEnv,
   record: SessionRecord,
-  worker: boolean,
+  workerLaunch?: NativeWorkerLaunch,
 ): NodeJS.ProcessEnv {
   const { info } = record;
+  if (workerLaunch?.blind) return environment;
   const identified = nativeSessionIdentityEnvironment(environment, state.executionNodeId, info.id);
-  if (worker) return identified;
+  if (workerLaunch) return identified;
   const bound = bindSessionTask(identified, info);
   const taskDir = bound[SESSION_TASK_DIR_ENV];
   if (taskDir) watchSessionTask(state, record, taskDir);
@@ -220,7 +227,7 @@ export async function launchAdapter(options: {
   discoveredSkills: NativeSessionAdvertisedCommand[];
   runnerEnvironment: NodeJS.ProcessEnv;
   filesystemPolicy: NativeWorkerLaunch['filesystemPolicy'];
-  hostProtection: Awaited<ReturnType<typeof resolveFilesystemProtection>>['hostProtection'];
+  processSandbox?: NativeProcessSandbox;
   profile?: NativeProfileInfo;
   workerLaunch?: NativeWorkerLaunch;
 }): Promise<NativeSessionInfo> {
@@ -235,14 +242,15 @@ export async function launchAdapter(options: {
     discoveredSkills,
     runnerEnvironment,
     filesystemPolicy,
-    hostProtection,
+    processSandbox,
     profile,
     workerLaunch,
   } = options;
   const info = record.info;
   try {
     // A read-only checkout is never written, so its turns change nothing to checkpoint.
-    record.readOnlyCheckout = !!filesystemPolicy;
+    // A blind worker controls its checkout's Git configuration, so the host never runs Git there.
+    record.readOnlyCheckout = !!filesystemPolicy || !!workerLaunch?.blind;
     record.startupAbort = new AbortController();
     const { env: _standaloneEnv, ...adapterParams } = params;
     record.startup = transport.adapter.start(
@@ -267,8 +275,8 @@ export async function launchAdapter(options: {
             persistRecord(state, record);
         },
         executable: resolved.executable,
-        env: launchEnvironment(state, runnerEnvironment, record, !!workerLaunch),
-        processSandbox: hostProtection?.sandbox,
+        env: launchEnvironment(state, runnerEnvironment, record, workerLaunch),
+        processSandbox,
         ...(workerLaunch
           ? {
               effort: workerLaunch.effort,

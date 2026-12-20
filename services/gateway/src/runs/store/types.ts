@@ -16,6 +16,8 @@ import type {
   RunStatus,
 } from '@farmslot/protocol';
 
+import type { WorkerTransportDefault } from '../worker-transport.js';
+
 export interface ReviewPredecessorAdmission {
   runId: string;
   generation: number;
@@ -51,6 +53,8 @@ export interface RunRecordOptions {
   skillsSourceOverride?: RunSkillsSourceOverride;
   /** ADR-080 Part A: Gateway-verified origin native session stamped once at run.create. */
   origin?: RunOrigin;
+  /** Operator default for a request that names no transport. Omitted leaves such a run in tmux. */
+  transportDefault?: WorkerTransportDefault;
 }
 
 export interface RunRecordBuildOptions extends RunRecordOptions {

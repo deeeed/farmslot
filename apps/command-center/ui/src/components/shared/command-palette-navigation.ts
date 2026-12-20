@@ -66,20 +66,13 @@ const NAV_SUBTITLES: Partial<Record<ShellRoute, string>> = {
   onboarding: 'Connect and configure gateway',
 };
 
-/** The sidebar's entries, and the run list, which lives inside Sessions and has no entry there. */
-const PALETTE_NAV_ITEMS: typeof SHELL_NAV_ITEMS = SHELL_NAV_ITEMS.flatMap((nav) =>
-  nav.route === 'terminal'
-    ? [nav, { ...nav, route: 'runs', label: 'Runs', icon: '@', shortcut: undefined }]
-    : [nav],
-);
-
 /** The palette's Navigation category: every page this viewer can open. */
 export function buildNavigationItems(
   input: CommandPaletteBuildInput,
   flags: FeatureFlagsMap,
 ): CommandPaletteItem[] {
   const items: CommandPaletteItem[] = [];
-  for (const nav of PALETTE_NAV_ITEMS) {
+  for (const nav of SHELL_NAV_ITEMS) {
     if (nav.route === 'onboarding' && input.connection === 'connected') continue;
     if (!isShellRouteEnabled(nav.route, flags)) continue;
 

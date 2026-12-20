@@ -16,7 +16,6 @@ import {
 import { GatewayMethodError } from '../core/method-error.js';
 import type { RunCreateInternalOptions } from '../methods/run/create-types.js';
 import { resolveProjectSourceDiffFilter } from '../run-engine/diff-artifacts.js';
-import { runnerRequiresNativeTransport } from '../runners/registry.js';
 import { getRunWithArchived } from '../runs/store.js';
 
 import {
@@ -169,23 +168,20 @@ export function assertTrialIsolationRequest(
     );
 }
 
-/** `runner` is the runner creation uses, including one selected only by the harness profile. */
 export function trialExecutionPolicy(
   params: EvalTrialStartParams,
   evalCase: EvalCase,
   proof: EvalProofInput | undefined,
-  runner: string | undefined = params.runner,
 ): Pick<EvalBlindTrial, 'executionPolicy' | 'exposed'> {
   assertTrialIsolationRequest(params, proof);
   const request = params.isolation;
-  if (proof) return {};
   if (request === 'exposed') return { executionPolicy: 'normal-slot', exposed: true };
-  if (request !== 'capsule' && evalCase.source.kind !== 'merged-pr')
+  if (!proof && request !== 'capsule' && evalCase.source.kind !== 'merged-pr')
     return { executionPolicy: 'normal-slot' };
-  if (params.transport === 'native' || runnerRequiresNativeTransport(runner))
+  if (params.nativeProfile)
     throw new GatewayMethodError(
       'EVAL_CAPSULE_UNAVAILABLE',
-      `${EVAL_TRIAL_START_VALIDATION_PREFIX} blind capsule unavailable for this trial: native workers cannot start inside the capsule's sandbox. ${EXPOSED_HINT}`,
+      `${EVAL_TRIAL_START_VALIDATION_PREFIX} blind capsule unavailable for this trial: a named native profile brings the operator's login and history, which the capsule denies. Omit nativeProfile.${proof ? '' : ` ${EXPOSED_HINT}`}`,
     );
   return {};
 }
@@ -219,10 +215,9 @@ export async function admitBlindTrial(input: {
   proof: EvalProofInput | undefined;
   evalRoot: string;
   baseSha: string;
-  runner: string | undefined;
 }): Promise<{ blind: EvalBlindTrial; problem: string }> {
   const { params, evalCase, referencePackage, proof } = input;
-  const policy = trialExecutionPolicy(params, evalCase, proof, input.runner);
+  const policy = trialExecutionPolicy(params, evalCase, proof);
   const effective = proof ? effectiveProofCommits(proof) : undefined;
   const allowed = effective
     ? [effective.baseSha, effective.headSha].flatMap((sha) => [sha, sha.slice(0, 7)])

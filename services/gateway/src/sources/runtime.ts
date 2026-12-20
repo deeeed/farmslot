@@ -282,6 +282,8 @@ export async function replanSourceRun(
       ? await runWithPrincipalOwner({ ownerId: run.createdByPrincipalId }, replan)
       : await replan();
   assertReplannedQa(run, plan);
+  // The transport was decided at creation; a later operator default never moves the run.
+  plan.params.transport ??= run.transport;
   const next = buildRunRecord(plan.params, {
     runId: run.id,
     createdByPrincipalId: run.createdByPrincipalId,

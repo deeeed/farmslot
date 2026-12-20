@@ -12,7 +12,6 @@ import {
   isTerminalRunStatus,
   needsGateParkRestore,
   normalizeRunTags,
-  parseNativeProfileReference,
   type PressureAdmissionDecision,
   type PRExecutionChoice,
   type PRSlotExecutionChoice,
@@ -90,17 +89,7 @@ import {
   useReviewWorkspaceStorage,
 } from '../review-workspaces/storage-use.js';
 import { assertReviewNativeRunnerHealthy } from '../runners/native/review-health.js';
-import {
-  assertNativeRunner,
-  assertRunnerTransport,
-  normalizeRunner,
-  runnerRequiresNativeTransport,
-} from '../runners/registry.js';
 import { discardUndurableRun, getAllRuns, getRun, runRecordPath } from '../runs/store.js';
-import {
-  requireNativeProfileOwner,
-  resolveReviewWorkspaceOwner,
-} from '../security/native-worker-owner.js';
 import {
   isWorkOriginator,
   runWithSystemOriginator,
@@ -111,6 +100,12 @@ import { beginGoalAdmissionPass } from '../work-graph/goal-policy.js';
 
 import { isQueueCapHeld } from './dispatch-caps.js';
 import { isPinnedPRExecution, preparePRQueueAdmission } from './pr-admission.js';
+import {
+  admitQueueTransport,
+  type QueueTransportOptions,
+  type QueueTransportRecord,
+  settleDefaultedTransport,
+} from './queue-transport.js';
 import { queuedCreatorSourcePlanning } from './queued-creator.js';
 import { mergePendingRestoreFields } from './restore-queue-helpers.js';
 import { migrateQueuedReviewQa } from './review-qa-migration.js';
@@ -134,7 +129,7 @@ export type QueueRecord = QueueItem & {
    * the exact refusal reason.
    */
   pendingBacklogRefusal?: PendingBacklogDispatchRefusal;
-};
+} & QueueTransportRecord;
 
 function isPendingBacklogDispatchRefusal(value: unknown): value is PendingBacklogDispatchRefusal {
   if (!value || typeof value !== 'object') return false;
@@ -156,6 +151,11 @@ function setQueueOriginator(record: QueueRecord, originator: WorkOriginator): vo
     writable: true,
     configurable: true,
   });
+}
+
+function reauthorQueueItem(record: QueueRecord, originator: WorkOriginator): void {
+  setQueueOriginator(record, originator);
+  settleDefaultedTransport(record);
 }
 
 function shouldUseIsolatedQueueFile(env: NodeJS.ProcessEnv, argv: readonly string[]): boolean {
@@ -733,9 +733,9 @@ function assertEvalQueueItem(params: InternalDispatchQueueAddParams): void {
 export function addItem(
   params: InternalDispatchQueueAddParams,
   originator: WorkOriginator,
-  /** Set only by a live admin dispatch.queue.add that delegated static review. */
-  { delegatedOwnerPrincipalId }: { delegatedOwnerPrincipalId?: string } = {},
+  options: QueueTransportOptions = {},
 ): QueueItem {
+  const { delegatedOwnerPrincipalId } = options;
   if (params.flowType === 'review-pr') assertReviewWorkspaceAdmissionOpen(params);
   if (delegatedOwnerPrincipalId && !delegatesStaticReview(params))
     throw new Error('Only a direct static review can be delegated');
@@ -751,41 +751,7 @@ export function addItem(
   if (params.reviewSequence)
     assertWarmReviewContext(params.reviewSequence, params.reviewSequenceContext);
   if (params.workflowExecution) assertPRExecutionProfile(params.workflowExecution);
-  const explicitTransport =
-    params.transport ?? (params.parentRunId ? getRun(params.parentRunId)?.transport : undefined);
-  if (
-    explicitTransport !== undefined &&
-    explicitTransport !== 'tmux' &&
-    explicitTransport !== 'native'
-  )
-    throw new Error('Unknown queued worker transport');
-  const normalizedRunner = params.runner ? normalizeRunner(params.runner) : undefined;
-  if (normalizedRunner && explicitTransport) {
-    assertRunnerTransport(normalizedRunner, explicitTransport);
-  }
-  const transport =
-    explicitTransport ?? (runnerRequiresNativeTransport(normalizedRunner) ? 'native' : undefined);
-  const selectedProfile = params.nativeProfile;
-  if (selectedProfile !== undefined && transport !== 'native')
-    throw new Error('Native profile selection requires native worker transport');
-  const nativeProfile =
-    selectedProfile === undefined ? undefined : parseNativeProfileReference(selectedProfile);
-  if (nativeProfile && normalizedRunner && normalizedRunner !== nativeProfile.runner)
-    throw new Error('Selected native profile belongs to another worker runner');
-  if (transport === 'native') {
-    if (normalizedRunner) assertNativeRunner(normalizedRunner);
-    if (params.reviewWorkspaceTarget)
-      resolveReviewWorkspaceOwner(
-        delegatedOwnerPrincipalId ??
-          (originator.kind === 'principal' ? originator.principalId : undefined),
-      );
-    else
-      requireNativeProfileOwner(
-        originator.kind === 'principal' ? originator.principalId : undefined,
-      );
-    if (params.queueKind && params.queueKind !== 'dispatch')
-      throw new Error('Native worker transport is only supported for dispatch queue items');
-  }
+  const transportFields = admitQueueTransport(params, originator, options);
   assertAllowedSlots(params.allowedSlots, 'queue dispatch');
   assertEvalQueueItem(params);
   if (params.prWork) {
@@ -838,8 +804,7 @@ export function addItem(
     label: params.label,
     flowType: params.flowType,
     ...(delegatedOwnerPrincipalId ? { delegatedOwnerPrincipalId } : {}),
-    ...(transport ? { transport } : {}),
-    ...(nativeProfile ? { nativeProfile } : {}),
+    ...transportFields,
     ...(params.skipPrepare !== undefined ? { skipPrepare: params.skipPrepare } : {}),
     project: params.project,
     ticketOrPr: params.ticketOrPr,
@@ -861,7 +826,7 @@ export function addItem(
     prepareProfile: params.prepareProfile,
     waitPolicy: params.waitPolicy,
     model: params.model,
-    runner: nativeProfile?.runner ?? params.runner,
+    runner: transportFields.nativeProfile?.runner ?? params.runner,
     scripted: params.scripted,
     effort: params.effort,
     mode: params.mode,
@@ -1339,7 +1304,7 @@ export function updateItem(
       );
   }
   if (item.reviewSequence) assertWarmReviewContext(item.reviewSequence, item.reviewSequenceContext);
-  setQueueOriginator(item, originator);
+  reauthorQueueItem(item, originator);
   schedulePersist('update');
   broadcastQueue();
   return publicQueueItem(item);
@@ -1374,7 +1339,7 @@ export function reorderItems(itemIds: string[], originator: WorkOriginator): Que
     const item = queue.find((candidate) => candidate.id === id);
     if (item?.status === 'queued') {
       item.priority = (index + 1) * 10;
-      setQueueOriginator(item, originator);
+      reauthorQueueItem(item, originator);
     }
   });
   schedulePersist('reorder');
@@ -1435,7 +1400,11 @@ export function queueRecordOriginator(itemId: string): WorkOriginator | undefine
 }
 
 function publicQueueItem(record: QueueRecord): QueueItem {
-  const { pendingBacklogRefusal: _pendingBacklogRefusal, ...item } = record;
+  const {
+    pendingBacklogRefusal: _pendingBacklogRefusal,
+    transportDefaulted: _transportDefaulted,
+    ...item
+  } = record;
   return structuredClone(item);
 }
 
@@ -2287,6 +2256,8 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
     if (stopIfClaimLost(claim, 'slot-eligibility')) return;
 
     if (slot) item.slotId = slot.slot;
+    // Replans read the captured request, so it must name the transport the run is created with.
+    if (settleDefaultedTransport(item, slot?.runner)) callerRequest.transport = 'tmux';
     delete item.waitingReason;
     // Promote the quiet claim: one durable write + broadcast for the real dispatch.
     renewQueueClaim(claim);
@@ -2325,7 +2296,9 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
       }
       const isStartRef = isStartRefPolicyError(err);
       const isEvalInvalid = item.queueKind === 'eval-cell' && isNonRetryableEvalQueueError(err);
-      const isAuthForbidden = isNonRetryableAuthDispatchError(err);
+      // Ownership lost while the run was being created requeues a defaulted row for tmux.
+      const isAuthForbidden =
+        isNonRetryableAuthDispatchError(err) && !settleDefaultedTransport(item);
       if (isStartRef || isEvalInvalid || isAuthForbidden) {
         // Defense-in-depth: addItem validates startRef, native ownership, and eval queue shape
         // before persistence, but queued JSON or principal posture can change before dispatch.

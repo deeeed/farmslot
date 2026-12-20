@@ -22,6 +22,8 @@ import {
   updateRun,
   withTaskAdmission,
 } from '../../runs/store.js';
+import type { WorkerTransportDefault } from '../../runs/worker-transport.js';
+import { runTransportDefault } from '../../runs/worker-transport-default.js';
 import { captureRunCreationRequest } from '../../sources/creation-request.js';
 import { withSourceCreationPlan } from '../../sources/runtime.js';
 
@@ -39,12 +41,24 @@ import {
 import { assertValidTicketData } from './ticket-data-validation.js';
 import { jiraTicketDataForCreate } from './ticket-policy.js';
 
+/** Read only when the planned request leaves its transport open; PR automation owns its own. */
+async function transportDefaultForCreate(
+  params: RunCreateParams,
+  plan: RunCreationPlan,
+  options: RunCreateInternalOptions,
+): Promise<WorkerTransportDefault | undefined> {
+  if (params.transport !== undefined || params.parentRunId || options.prWork) return undefined;
+  return runTransportDefault(params, plan.projectRunner);
+}
+
 function recordOptions(
   plan: RunCreationPlan,
   options: RunCreateInternalOptions,
   dispatchRequest: ReturnType<typeof captureRunCreationRequest>,
+  transportDefault: WorkerTransportDefault | undefined,
 ): RunRecordBuildOptions {
   return {
+    ...(transportDefault ? { transportDefault } : {}),
     runId: options.sourceCreationRunId,
     dispatchRequest,
     deferBackgroundPersist: Boolean(options.awaitPersist),
@@ -75,6 +89,7 @@ function createRunRecordFromPlan(
   options: RunCreateInternalOptions,
   dispatchRequest: ReturnType<typeof captureRunCreationRequest>,
   expectedQa: QueuedQaExpectation | undefined,
+  transportDefault: WorkerTransportDefault | undefined,
 ): Run {
   options.beforeCreate?.();
   // The ticket read awaited after the planner's duplicate check; a replace has archived by now.
@@ -84,7 +99,7 @@ function createRunRecordFromPlan(
   // Defer background persist on the claim handoff path so the Run file cannot
   // appear on disk before durableStamp writes the queue runId (restart would
   // otherwise redispatch an unstamped row while the Run already exists).
-  let run = createRun(params, recordOptions(plan, options, dispatchRequest));
+  let run = createRun(params, recordOptions(plan, options, dispatchRequest, transportDefault));
   if (run.sourcePlan && options.sourceCallerRequest) {
     run.slotId = options.sourceCallerRequest.slotId ?? null;
   }
@@ -183,16 +198,17 @@ async function runCreateWithSources(
   // candidate slot and on source replans.
   const ticketData = await jiraTicketDataForCreate(params);
   if (ticketData !== params.ticketData) params = { ...params, ticketData };
+  const transportDefault = await transportDefaultForCreate(params, plan, options);
   if (params.replaceFailed) {
     // Archive only once the normalized create is planned, read, admitted, and every refusal the
     // record build can raise (field boundaries such as domain) has passed on the same inputs.
     if (plan.workspaceAdmission) assertReviewWorkspaceAdmitted(plan.workspaceAdmission);
     assertExpectedQaSelection(plan.reviewQa, expectedQa);
-    assertRunCreatable(params, recordOptions(plan, options, dispatchRequest));
+    assertRunCreatable(params, recordOptions(plan, options, dispatchRequest, transportDefault));
     await archiveFailedRunsForReplace(params, emit);
   }
   const createRecord = (): Run =>
-    createRunRecordFromPlan(params, plan, options, dispatchRequest, expectedQa);
+    createRunRecordFromPlan(params, plan, options, dispatchRequest, expectedQa, transportDefault);
   let run = options.sourceCreationSeal
     ? await options.sourceCreationSeal(createRecord)
     : createRecord();

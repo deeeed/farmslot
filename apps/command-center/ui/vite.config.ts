@@ -142,6 +142,8 @@ export default defineConfig({
     // settle, then reloads once. `hmr.overlay: false` keeps the page interactive
     // so the user can still kill a runaway tab.
     watch: {
+      // A served-UI build in progress beside dist/ (scripts/build-ui-atomic.mjs).
+      ignored: ['**/.dist-*/**'],
       awaitWriteFinish: { stabilityThreshold: 400, pollInterval: 50 },
     },
     hmr: hmr ? { overlay: false } : false,

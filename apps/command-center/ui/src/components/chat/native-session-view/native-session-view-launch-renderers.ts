@@ -24,6 +24,7 @@ import { renderAttachButton, renderComposerAttachmentStrip } from '../native-att
 import { isComposerSubmit } from '../native-composer-actions.js';
 import type { NativeProfileSelection } from '../native-profiles.js';
 import type { NativeWorkspacePickDetail } from '../native-workspace-picker.js';
+import type { SessionListStatus } from '../native-workspace-picker-farms.js';
 import {
   isBrowserVoiceDictationSupported,
   renderVoiceDictationBar,
@@ -303,6 +304,11 @@ function renderSlotModeSwitcher(
   </div>`;
 }
 
+function sessionListStatus(host: NativeSessionViewState): SessionListStatus {
+  if (!host.connected || host.inventoryError) return 'failed';
+  return host.inventoryCurrent || host.fixture ? 'current' : 'refreshing';
+}
+
 function renderLaunchWorkspacePicker(host: NativeSessionViewState) {
   return html`<label
     >Where to run<native-workspace-picker
@@ -311,6 +317,9 @@ function renderLaunchWorkspacePicker(host: NativeSessionViewState) {
       .catalogNodes=${host.catalog?.executionNodes ?? []}
       .unavailableNodes=${host.unavailableNodes}
       .sessions=${host.sessions}
+      .sessionsStatus=${sessionListStatus(host)}
+      .slots=${host.fleetSlotsOverride ?? getState().fleet?.slots}
+      .runs=${getState().runs}
       .value=${resolveLaunchSelectionKey(host)}
       .executionNodeId=${host.executionNodeId}
       .cwd=${host.cwd}

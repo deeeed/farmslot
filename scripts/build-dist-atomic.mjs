@@ -116,7 +116,7 @@ function upstream(entry, byName) {
 export { BUILD_HASH_FILE };
 
 /** A package's own build inputs: src/, package.json, its tsconfig*.json and the configs they extend. */
-function inputFiles(dir) {
+export function inputFiles(dir) {
   const files = [];
   const walk = (relative) => {
     const entries = fs.readdirSync(path.join(dir, relative), { withFileTypes: true });
@@ -304,7 +304,12 @@ export function switchDist(packageDir, buildName, exchange = exchangePaths) {
   }
   const old = path.join(packageDir, buildName.replace('.dist-build-', '.dist-old-'));
   fs.renameSync(dist, old);
-  fs.renameSync(build, dist);
+  try {
+    fs.renameSync(build, dist);
+  } catch (error) {
+    fs.renameSync(old, dist);
+    throw error;
+  }
   fs.rmSync(old, { recursive: true, force: true });
   return `moved into place (no exchange: ${why})`;
 }
@@ -312,7 +317,7 @@ export function switchDist(packageDir, buildName, exchange = exchangePaths) {
 // Another run may be compiling the same package right now, so only builds a crash left behind
 // an hour ago are removed.
 const STALE_MS = 60 * 60 * 1000;
-function pruneStale(packageDir) {
+export function pruneStale(packageDir) {
   for (const entry of fs.readdirSync(packageDir)) {
     if (!entry.startsWith('.dist-') || entry === PUBLISH_LOCK) continue;
     const file = path.join(packageDir, entry);
@@ -425,7 +430,7 @@ function tryReclaimStaleLock(dir, lock) {
  * window. Locks owned by dead PIDs are reclaimed immediately; live holders are never evicted by
  * age, and release verifies token ownership before removing the lock.
  */
-async function withPublishLock(dir, name, publish) {
+export async function withPublishLock(dir, name, publish) {
   const lock = path.join(dir, PUBLISH_LOCK);
   const token = `${process.pid}-${Date.now()}-${lockSeq++}`;
   const staged = path.join(dir, `.dist-lock-stage-${token}`);
@@ -496,13 +501,8 @@ async function buildOne(repoRoot, name, { dir, pkg }, hash, log) {
   pruneStale(dir);
   const buildName = `.dist-build-${Date.now()}-${process.pid}-${builds++}`;
   log(`[build-dist-atomic] building ${name} into ${buildName}...`);
-  const status = await run(
-    tscBinary(repoRoot),
-    ['--project', plan.tsconfig, '--outDir', buildName],
-    {
-      cwd: dir,
-    },
-  );
+  const args = ['--project', plan.tsconfig, '--outDir', buildName];
+  const status = await run(tscBinary(repoRoot), args, { cwd: dir });
   if (status !== 0) {
     fs.rmSync(path.join(dir, buildName), { recursive: true, force: true });
     throw new Error(`build-dist-atomic: ${name} build failed; its dist/ is unchanged`);

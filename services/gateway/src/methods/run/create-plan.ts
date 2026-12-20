@@ -11,6 +11,7 @@ import { currentProjectSources } from '@farmslot/slot-config';
 import { loadProjectConfig } from '../../fleet/state.js';
 import { resolvePriorQaRun } from '../../qa/lineage.js';
 import { normalizeRunClassification } from '../../runs/store.js';
+import { projectRunnerForFlow } from '../../runs/worker-transport-default.js';
 import { SourceAdmissionRefusal } from '../../sources/runtime.js';
 import { normalizeTicketRef, resolvePrBoundTicketRef } from '../dispatch/ticket-ref.js';
 import { normalizeRunCreateMode } from '../run-create-mode.js';
@@ -137,6 +138,7 @@ export async function planRunCreation(
   );
   return {
     params: createParams,
+    projectRunner: projectRunnerForFlow(projectConfig, createParams.flowType),
     priorQa,
     workflowExecution: options.workflowExecution ?? workflow.workflowDefaults.execution,
     reviewQa: workflow.reviewQa,

@@ -30,6 +30,12 @@
     "count": 2
   },
   {
+    "file": "packages/agent-runtime/src/native/blind-boundary.ts",
+    "literal": ".farmslot-runtime",
+    "count": 1,
+    "reason": "Sibling slot runtimes beside the capsule's workspace, whose trial Claude homes a native blind launch proves unreadable, matching blind-git.ts; not an instance root."
+  },
+  {
     "file": "services/gateway/src/evals/blind-git.ts",
     "literal": "../../../.farmslot-runtime",
     "reason": "Slot runtimes beside the checkouts of the supplied capsule's workspace, matching runner-runtime.cjs, not an instance root.",
@@ -321,6 +327,12 @@
     "file": "packages/recipe-runner/src/core/artifact-destination.ts",
     "literal": ".farmslot-recipe-flow.json",
     "reason": "Reserved transient pending-flow snapshot relative to the current recipe invocation's caller-supplied artifacts directory.",
+    "count": 1
+  },
+  {
+    "file": "packages/cli/src/commands/gateway-deploy-command.ts",
+    "literal": "service instance: prod (com.farmslot.gateway) or dev",
+    "reason": "CLI option help text naming the macOS launchd job label, not a filesystem path.",
     "count": 1
   },
   {

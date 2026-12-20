@@ -1919,6 +1919,7 @@ async function findSlotAttempt(
           targetBranch: targetBranch ?? null,
           requiredPrepareProfile,
           activeRunIds: activeRunIds(getAllRuns(), runId),
+          transport: run.transport ?? 'tmux',
           plans: sourcePlans,
           ...capabilitySelection,
         },

@@ -6,15 +6,16 @@
 // the Command Center UI and restarts a running gateway service so the prod
 // runtime never serves stale code. Ends with doctor (command side).
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 
 import { shSingleQuote } from '../../../../scripts/lib/shell-quote.mjs';
 import {
   type GatewayInstance,
   GatewayService,
   plistString,
+  sameRealPath,
   type ServiceHost,
   systemServiceHost,
 } from '../gateway-service.js';
@@ -60,7 +61,8 @@ export const CLI_DEPENDENCY_BUILD_ARGS = [
 // The compiled ("prod") runtime: built atomically (scripts/build-dist-atomic.mjs) so a gateway
 // running from dist/ never sees it missing mid-build, with every workspace package they import.
 export const PROD_RUNTIME_PACKAGES = ['@farmslot/gateway', '@farmslot/node'] as const;
-// The Command Center the gateway serves on its own port (apps/command-center/ui/dist).
+// The Command Center the gateway serves on its own port (apps/command-center/ui/dist), built in
+// place. Only for a clone without scripts/build-ui-atomic.mjs, or before anything serves dist/.
 export const UI_BUILD_ARGS = ['workspace', '@farmslot/command-center-ui', 'build'] as const;
 /** A node LaunchAgent deploy-node.sh installs: the legacy labels and Layout 2's com.farmslot.node.<identity>. */
 const NODE_SERVICE_PLIST = /^com\.farmslot\.node(\.[A-Za-z0-9_-]+)?\.plist$/;
@@ -152,11 +154,6 @@ export interface ProdRuntimeDeps {
   machine: string;
 }
 
-const samePath = (a: string, b: string): boolean => {
-  const real = (p: string) => (existsSync(p) ? realpathSync(p) : resolve(p));
-  return real(a) === real(b);
-};
-
 /**
  * Build the CLI's workspace dependencies. Uses `scripts/build-dist-atomic.mjs` when the updated
  * clone ships it so shared `dist/` outputs stay live for a running compiled gateway; falls back
@@ -215,7 +212,9 @@ export async function refreshProdRuntime(
     [join(clone, 'scripts', 'build-dist-atomic.mjs'), clone, ...PROD_RUNTIME_PACKAGES],
     clone,
   );
-  deps.run('yarn', [...UI_BUILD_ARGS], clone);
+  const uiBuilder = join(clone, 'scripts', 'build-ui-atomic.mjs');
+  if (existsSync(uiBuilder)) deps.run('node', [uiBuilder, clone], clone);
+  else deps.run('yarn', [...UI_BUILD_ARGS], clone);
   progress.step('compiled gateway, node and Command Center UI rebuilt');
 
   const result: ProdRuntimeResult = { restarted: [], pending: [] };
@@ -225,14 +224,14 @@ export async function refreshProdRuntime(
     const service = new GatewayService(deps.host, instance, deps.home);
     const installed = service.definition();
     if (!installed || !service.loaded()) continue;
-    if (!samePath(installed.root, clone) || !samePath(installed.home, deps.home)) {
+    if (!sameRealPath(installed.root, clone) || !sameRealPath(installed.home, deps.home)) {
       progress.info(
         `${service.label} runs ${installed.root} (home ${installed.home}); not part of this update`,
       );
       continue;
     }
     const restarted = await service.restartIf(
-      (current) => samePath(current.root, clone) && samePath(current.home, deps.home),
+      (current) => sameRealPath(current.root, clone) && sameRealPath(current.home, deps.home),
     );
     if (!restarted) continue;
     const current = service.definition();

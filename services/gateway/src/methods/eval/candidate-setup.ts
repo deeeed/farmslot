@@ -16,6 +16,7 @@ import {
   type TaskTemplateSelection,
   type TemplateProvenance,
   toPortableSkillsSourceOverride,
+  type WorkerTransport,
 } from '@farmslot/protocol';
 
 import { loadProjectVars } from '../../core/config.js';
@@ -28,6 +29,7 @@ import {
   getRunnerDefinition,
   isKnownRunner,
   normalizeRunner,
+  runnerRequiresNativeTransport,
 } from '../../runners/registry.js';
 import {
   configuredExecutionTemplateOptions,
@@ -78,6 +80,18 @@ export function axesForTrialTransport(
     (normalizedRunner && getRunnerDefinition(normalizedRunner).nativeOnly ? 'native' : undefined);
   if (normalizedRunner) assertRunnerTransport(normalizedRunner, effectiveTransport ?? 'tmux');
   return effectiveTransport === 'native' ? { ...rest, transport: 'native' } : rest;
+}
+
+/**
+ * The transport a trial's run is created with. An omitted one means tmux for the runner the trial
+ * executes, so the operator's session-transport default never changes what a trial measures. A
+ * native-only runner stays open and run creation resolves it.
+ */
+export function trialRunTransport(
+  transport: EvalTrialStartParams['transport'],
+  runner: string | undefined,
+): WorkerTransport | undefined {
+  return transport ?? (runnerRequiresNativeTransport(runner) ? undefined : 'tmux');
 }
 
 function fullSha(value: string | undefined): string | undefined {

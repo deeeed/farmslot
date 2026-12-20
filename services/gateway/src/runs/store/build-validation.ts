@@ -16,7 +16,6 @@ import { reviewPRIdentity } from '../../review/pr-identity.js';
 import {
   assertRunnerTransport,
   assertSupportedRunnerSpelling,
-  getRunnerDefinition,
   normalizeRunner,
   resolveRequestedHarnessProfile,
 } from '../../runners/registry.js';
@@ -27,6 +26,7 @@ import {
 } from '../../security/native-worker-owner.js';
 import { currentSessionOriginator } from '../../security/work-originator.js';
 import { isLeakedGatewayTestFixture } from '../test-run-leak.js';
+import { resolveWorkerTransport } from '../worker-transport.js';
 
 import { isProductionRunsDir } from './paths.js';
 import { getAllRuns } from './state.js';
@@ -222,18 +222,27 @@ export function resolveTransportAndOwnership(
   assertSupportedRunnerSpelling(params.runner);
   const requestedHarness = resolveRequestedHarnessProfile(params.runner, params.harnessProfile);
   const requestedRunner = params.runner ? normalizeRunner(params.runner) : requestedHarness?.runner;
-  const transport =
-    explicitTransport ??
-    (requestedRunner && getRunnerDefinition(requestedRunner).nativeOnly ? 'native' : undefined);
+  const requireOwner = () =>
+    (params.reviewWorkspaceTarget ? resolveReviewWorkspaceOwner : resolveNativeWorkerOwner)(
+      options?.delegatedReviewOwner ??
+        options?.nativeOwnerPrincipalId ??
+        inheritableParentOwner(parent),
+    );
+  const transport = resolveWorkerTransport({
+    requested: params.transport,
+    inherited: parent?.transport,
+    runner: requestedRunner,
+    hasParent: Boolean(params.parentRunId),
+    transportDefault: options?.transportDefault,
+    blind: params.engineState?.evalExperiment?.blind,
+    nudgeReuse: params.nudgeReuse,
+    requireOwner,
+  });
   // Refuse before a slot is found or prepared.
   if (requestedRunner) assertRunnerTransport(requestedRunner, transport ?? 'tmux');
   const nativeOwnerPrincipalId =
     transport === 'native' || (transport === 'tmux' && params.reviewWorkspaceTarget)
-      ? (params.reviewWorkspaceTarget ? resolveReviewWorkspaceOwner : resolveNativeWorkerOwner)(
-          options?.delegatedReviewOwner ??
-            options?.nativeOwnerPrincipalId ??
-            inheritableParentOwner(parent),
-        )
+      ? requireOwner()
       : undefined;
   const selectedProfile = params.nativeProfile;
   if (selectedProfile !== undefined && transport !== 'native')

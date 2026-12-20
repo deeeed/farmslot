@@ -33,8 +33,16 @@ export function alive(pid: number): boolean {
 }
 
 export function processStartTime(pid: number): string | null {
-  const result = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' });
+  // The C locale, so the date reads the same from every shell and Date.parse accepts it.
+  const env = { ...process.env, LC_ALL: 'C' };
+  const result = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env });
   if (result.error || result.status !== 0) return null;
   const started = result.stdout.trim();
   return started || null;
+}
+
+/** When a process started, in epoch milliseconds (whole seconds), or null when it cannot be read. */
+export function processStartedAt(pid: number): number | null {
+  const started = Date.parse(processStartTime(pid) ?? '');
+  return Number.isNaN(started) ? null : started;
 }
