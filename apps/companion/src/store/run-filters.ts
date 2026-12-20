@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 
-import { normalizeFlowType } from '@farmslot/protocol';
+import { normalizeFlowType, RUN_LIST_VIEW_SORTS, type RunListViewSort } from '@farmslot/protocol';
 
 export const FLOW_FILTERS = [
   '',
@@ -19,13 +19,11 @@ export type LaneFilter = (typeof LANE_FILTERS)[number];
 /** The outcomes Command Center's run list filters by. */
 export const STATUS_FILTERS = ['', 'done', 'failed', 'cancelled'] as const;
 export type StatusFilter = (typeof STATUS_FILTERS)[number];
-export const SORT_OPTIONS = ['newest', 'oldest', 'duration'] as const;
-export type SortOption = (typeof SORT_OPTIONS)[number];
 
 export interface RunFilters {
   flow: FlowFilter;
   lane: LaneFilter;
-  sort: SortOption;
+  sort: RunListViewSort;
   search: string;
   tag: string;
   status: StatusFilter;
@@ -59,7 +57,7 @@ export function restoredRunFilters(saved: Partial<Record<keyof RunFilters, unkno
     ...DEFAULTS,
     flow: choice(flow, FLOW_FILTERS, DEFAULTS.flow),
     lane: choice(saved.lane, LANE_FILTERS, DEFAULTS.lane),
-    sort: choice(saved.sort, SORT_OPTIONS, DEFAULTS.sort),
+    sort: choice(saved.sort, RUN_LIST_VIEW_SORTS, DEFAULTS.sort),
     tag: typeof saved.tag === 'string' ? saved.tag : DEFAULTS.tag,
   };
 }
@@ -72,7 +70,7 @@ interface RunFilterStore {
   init: () => Promise<void>;
   setFlow: (flow: FlowFilter) => void;
   setLane: (lane: LaneFilter) => void;
-  setSort: (sort: SortOption) => void;
+  setSort: (sort: RunListViewSort) => void;
   setSearch: (search: string) => void;
   setTag: (tag: string) => void;
   setStatus: (status: StatusFilter) => void;

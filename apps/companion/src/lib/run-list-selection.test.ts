@@ -48,6 +48,20 @@ test('the Runs tab lists every lane by date, as Command Center does', () => {
   );
 });
 
+test('a shared link keeps its finished-only view and its column order', () => {
+  const runs = [
+    row('live', { project: 'b' }),
+    row('done-b', { project: 'b', status: 'done', createdAt: '2026-11-24T00:00:00.000Z' }),
+    row('done-a', { project: 'a', status: 'failed', createdAt: '2026-11-23T00:00:00.000Z' }),
+  ];
+  const list = (change: Partial<CompanionRunListQuery>) =>
+    selectCompanionRunList(runs, { ...query, ...change }).map((run) => run.id);
+  assert.deepEqual(list({ scope: 'history' }), ['done-b', 'done-a']);
+  assert.deepEqual(list({ sort: 'project' }), ['done-a', 'live', 'done-b']);
+  assert.deepEqual(list({ sort: 'project-desc' }), ['live', 'done-b', 'done-a']);
+  assert.deepEqual(list({ sort: 'ref-desc' }), ['live', 'done-b', 'done-a']);
+});
+
 test('selectCompanionRunList collapses superseded failed prepare attempts and bypasses on status=failed or search', () => {
   const superseded = row('prep-fail', {
     familyId: 'fam-1',

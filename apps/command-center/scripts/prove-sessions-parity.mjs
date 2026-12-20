@@ -6,10 +6,9 @@
 import assert from 'node:assert/strict';
 
 import {
-  companionRouteFromViewRoute,
-  viewRouteFromCompanionLink,
-} from '@farmslot/protocol/surfaces/view-links';
-
+  companionLinkMapping,
+  linkQuery as query,
+} from './lib/sessions-parity-companion-links.mjs';
 import { log, open, reload, resize, runProof, until } from './lib/sessions-proof-stack.mjs';
 
 const STATE = `const list=all.find(e=>e.tagName==='RUN-LIST');const open=all.find(e=>e.tagName==='RUN-DETAIL');
@@ -36,10 +35,6 @@ const STATE = `const list=all.find(e=>e.tagName==='RUN-LIST');const open=all.fin
     page:all.filter(e=>!/^(STYLE|SCRIPT)$/.test(e.tagName)).flatMap(e=>[e.title,e.value,...[...e.childNodes].filter(n=>n.nodeType===3).map(n=>n.data.trim())])
       .filter(v=>v&&typeof v==='string').join(' ')};`;
 
-const query = (hash) => {
-  const params = new URLSearchParams(hash.split('?')[1] ?? '');
-  return Object.fromEntries([...params.keys()].map((key) => [key, params.getAll(key).join()]));
-};
 const without = (params, ...keys) =>
   Object.fromEntries(Object.entries(params).filter(([key]) => !keys.includes(key)));
 /** View parameters only: the shell adds its own sidebar state. */
@@ -64,7 +59,9 @@ async function everyWay({ page, drive }, matrix, name, link, expected, check) {
   await page.evaluate('history.back()');
   arrived(await reach(check, `${name}: back`));
   // Forward onto the view: from the page before it, not from the one after.
-  await page.evaluate(`location.hash='#drops';location.hash=${JSON.stringify(link)}`);
+  await page.evaluate("location.hash='#drops'");
+  await left('for an in-app link');
+  await page.evaluate(`location.hash=${JSON.stringify(link)}`);
   arrived(await reach(check, `${name}: in-app link`));
   await page.evaluate('history.back()');
   await left('by back');
@@ -85,6 +82,14 @@ async function runLinks(ctx, matrix) {
   const cases = [
     ['runs', '', (s) => s.page.includes('PARITY-NESTED') && s.tab === 'active'],
     ['runsTab', 'runsTab=all', (s) => s.tab === 'all' && s.page.includes('PARITY-FIX')],
+    [
+      'finished',
+      'runsTab=history',
+      (s) =>
+        s.page.includes('Finished only') &&
+        s.refs.includes('PARITY-FIX') &&
+        !s.refs.includes('PARITY-NESTED'),
+    ],
     ['family', `runsTab=all&family=${runs.familyRoot}`, (s) => s.refs.join() === 'PARITY-FAMILY'],
     ['flow', 'runsTab=all&flow=fix-bug', (s) => s.refs.join() === 'PARITY-FIX'],
     ['lane', 'runsTab=all&lane=comparison', (s) => on(s, 'runs-lane-comparison') && !s.refs.length],
@@ -97,6 +102,16 @@ async function runLinks(ctx, matrix) {
       'sort',
       'runsTab=all&sort=oldest',
       (s) => s.refs.length > 4 && s.refs[0] === 'PARITY-NESTED' && s.refs[1] === 'PARITY-LINKED',
+    ],
+    [
+      'column-sort',
+      'runsTab=all&sort=ref-desc',
+      (s) => {
+        const at = ['PARITY-STALE', 'PARITY-NESTED', 'PARITY-FIX'].map((ref) =>
+          s.refs.indexOf(ref),
+        );
+        return at[0] >= 0 && at[0] < at[1] && at[1] < at[2];
+      },
     ],
     [
       'q',
@@ -365,7 +380,7 @@ async function workbench(ctx, matrix) {
     matrix,
     'saved-workbench-search',
     saved,
-    saved,
+    `${saved}&facet=runs`,
     (s) =>
       s.workbench &&
       !s.inventory &&
@@ -373,6 +388,25 @@ async function workbench(ctx, matrix) {
       s.groupBy === 'project' &&
       s.rows.map((row) => row.key).join() === `run:${runs.linked}`,
   );
+  // Clearing what told it from the run list leaves it the workbench, here and on reload.
+  await click("id('workbench-search-input')");
+  for (const command of ['selectAll', 'deleteBackward'])
+    for (const type of ['keyDown', 'keyUp'])
+      await page.session.call('Input.dispatchKeyEvent', {
+        type,
+        key: 'Unidentified',
+        ...(type === 'keyDown' ? { commands: [command] } : {}),
+      });
+  await click("id('workbench-group-hierarchy')");
+  const cleared = (s) =>
+    s.workbench && !s.inventory && !s.benchSearch && s.rows.some((row) => row.kind === 'run');
+  const unfiltered = await reach(
+    (s) => cleared(s) && !query(s.hash).sessionQuery && !query(s.hash).sessionGroup,
+    'saved search cleared',
+  );
+  assert.deepEqual(viewParams(unfiltered.hash), { facet: 'runs', kind: 'run' });
+  await reload({ page });
+  await reach(cleared, 'saved search cleared: reload');
   await open({ page }, `#sessions?sel=${encodeURIComponent(`run:${runs.nested}`)}&pane=resources`);
   await reach((s) => s.pane === 'workbench-tab-resources', 'resources pane');
   await click("id('workbench-tab-pipeline')");
@@ -385,67 +419,9 @@ async function workbench(ctx, matrix) {
   log(`${matrix.viewport} workbench`);
 }
 
-/** Companion and Command Center name the same view in both directions. */
-function companionRoundTrips({ failed, familyRoot }) {
-  const trips = [
-    [
-      '#runs?runsTab=all&flow=fix-bug&sort=oldest',
-      '/(tabs)/runs?runsTab=all&flow=fix-bug&sort=oldest',
-      '#terminal?kind=run&runsTab=all&flow=fix-bug&sort=oldest',
-    ],
-    [
-      `#runs?runsTab=all&family=${familyRoot}&lane=production&status=failed&q=deploy`,
-      `/(tabs)/runs?runsTab=all&family=${familyRoot}&lane=production&status=failed&q=deploy`,
-      `#terminal?kind=run&runsTab=all&family=${familyRoot}&lane=production&status=failed&q=deploy`,
-    ],
-    [
-      '#sessions?kind=run&tag=parity',
-      '/(tabs)/runs?tag=parity&runsTab=all',
-      '#terminal?kind=run&tag=parity&runsTab=all',
-    ],
-    [
-      `#runs?run=${failed}`,
-      `/workspace/run/${failed}/evidence`,
-      `#run/${failed}?panel=evidence&tab=evidence`,
-    ],
-    [
-      `#run/${failed}?artifactRun=${failed}&artifact=artifacts/a.mp4&artifactTrace=7`,
-      `/evidence/${failed}?evidence=artifacts%2Fa.mp4&recipeRun=decision-evidence&artifactTrace=7`,
-      `#run/${failed}?panel=evidence&tab=evidence&artifactRun=${failed}&artifact=artifacts/a.mp4&artifactTrace=7`,
-    ],
-    [
-      `#run/${failed}?tab=timeline`,
-      `/workspace/run/${failed}/timeline`,
-      `#run/${failed}?panel=timeline`,
-    ],
-    [`#family/${familyRoot}`, `/family/${familyRoot}`, `#family/${familyRoot}`],
-    ['#sessions/proof-1', '/workspace/slot/proof-1/terminal', '#terminal/proof-1'],
-    [
-      '#sessions?kind=run&sessionQuery=deploy&sessionGroup=project',
-      '/(tabs)/workers?kind=run&sessionQuery=deploy&sessionGroup=project',
-      '#terminal?kind=run&sessionQuery=deploy&sessionGroup=project',
-    ],
-    [
-      '#sessions?facet=runs&sessionGroup=flat&sel=run:r1&pane=pipeline',
-      '/(tabs)/workers?facet=runs&sessionGroup=flat&sel=run%3Ar1&pane=pipeline',
-      '#terminal?facet=runs&sessionGroup=flat&sel=run:r1&pane=pipeline',
-    ],
-  ];
-  return trips.map(([view, companion, back]) => {
-    assert.equal(companionRouteFromViewRoute(view), companion, view);
-    // A link outside the app names the screen, not the router's tab group.
-    const returned = viewRouteFromCompanionLink(
-      `farmslot://${companion.replace(/^\/(\(tabs\)\/)?/, '')}`,
-    );
-    assert.equal(returned?.split('?')[0], back.split('?')[0], companion);
-    assert.deepEqual(query(returned), query(back), companion);
-    return { view, companion, returned };
-  });
-}
-
 async function prove(ctx) {
   const { client, drive, page, runs } = ctx;
-  const companion = companionRoundTrips(runs);
+  const companionLinks = companionLinkMapping(runs);
   // The node daemon brings the tmux rows, and registers some time after the gateway is up.
   await until(
     async () => (await client.call('workbench.list', { facet: 'tmux' })).rows?.length,
@@ -467,7 +443,7 @@ async function prove(ctx) {
     await runLinks(ctx, matrix);
     if (viewport === 'phone') await runWorkflows(ctx, matrix);
   }
-  return { companion, viewports };
+  return { companionLinks, viewports };
 }
 
 await runProof('apps/command-center/scripts/sessions-parity-proof-fixture.mts', STATE, prove);

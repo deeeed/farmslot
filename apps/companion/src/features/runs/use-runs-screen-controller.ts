@@ -88,13 +88,13 @@ function useRunsScrollControls({
   runRowsLength,
   filters,
   runFilters,
-  showAllRuns,
+  runsTab,
 }: {
   showScopeBar: boolean;
   runRowsLength: number;
   filters: GlobalFilters;
   runFilters: RunFilters;
-  showAllRuns: boolean;
+  runsTab: RunsScopeTab;
 }) {
   const listRef = useRef<FlashListRef<RunsListRow>>(null);
   const [measuredSubBarHeight, setMeasuredSubBarHeight] = useState(88);
@@ -106,7 +106,7 @@ function useRunsScrollControls({
   useEffect(() => {
     listRef.current?.scrollToOffset({ offset: 0, animated: false });
     resetScroll();
-  }, [filters, resetScroll, runFilters, showAllRuns]);
+  }, [filters, resetScroll, runFilters, runsTab]);
 
   useEffect(() => {
     if (runRowsLength === 0) resetScroll();
@@ -143,12 +143,12 @@ function useRunsScopeHandlers({
   const [searchQuery, setSearchQuery] = useState('');
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const [runsTab, setRunsTab] = useViewChoice(RUNS_TAB_FIELD);
-  const showAllRuns = runsTab === 'all';
+  const showAllRuns = runsTab !== 'active';
 
   useSharedViewSelection({
     pathname: '/runs',
     params: {},
-    runsTab: showAllRuns ? 'all' : 'active',
+    runsTab,
   });
 
   useEffect(() => {
@@ -230,7 +230,7 @@ export function useRunsScreenController() {
     runFilters: store.runFilters,
     runFilterCount: store.runFilterCount,
     slotMachines: store.slotMachines,
-    showAllRuns: scope.showAllRuns,
+    scope: scope.runsTab,
     deferredSearchQuery: scope.deferredSearchQuery,
   });
   const archive = useRunsArchive(store.client);
@@ -240,7 +240,7 @@ export function useRunsScreenController() {
     runRowsLength: listData.runRows.length,
     filters: store.filters,
     runFilters: store.runFilters,
-    showAllRuns: scope.showAllRuns,
+    runsTab: scope.runsTab,
   });
 
   const watchlistExtraKey = useMemo(

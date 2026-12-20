@@ -91,6 +91,7 @@ export * from './runs/run-engine-label.js';
 export * from './runs/run-family-groups.js';
 export * from './runs/run-list-filter.js';
 export * from './runs/run-list-observation.js';
+export * from './runs/run-list-sort.js';
 export * from './runs/run-list-view.js';
 export * from './runs/run-mode.js';
 export * from './runs/run-status-label.js';

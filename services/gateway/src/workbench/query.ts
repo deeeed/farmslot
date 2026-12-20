@@ -1,11 +1,11 @@
 // ADR-080 Part A: Principal scoping, facet counts, query matching, sorting, and cursor pagination.
-import type {
-  NormalizedWorkbenchListParams,
-  WorkbenchFacet,
-  WorkbenchFacetCounts,
-  WorkbenchListResult,
-  WorkbenchRecord,
-  WorkbenchSearchQuery,
+import {
+  matchesWorkbenchQuery,
+  type NormalizedWorkbenchListParams,
+  type WorkbenchFacet,
+  type WorkbenchFacetCounts,
+  type WorkbenchListResult,
+  type WorkbenchRecord,
 } from '@farmslot/protocol';
 
 import type { WorkbenchProjectedItem, WorkbenchProjectionSnapshot } from './types.js';
@@ -67,88 +67,6 @@ function principalScopedItems(items: readonly WorkbenchProjectedItem[]): Workben
   return items.filter((item) => !item.record.foreignRedacted || item.record.leases.length > 0);
 }
 
-function matchesKindQuery(
-  record: WorkbenchRecord,
-  kind: NonNullable<WorkbenchSearchQuery['kind']>,
-): boolean {
-  if (kind === 'run') return record.ref.entity === 'run';
-  if (kind === 'native' || kind === 'chat') return record.ref.entity === 'native';
-  if (kind === 'terminal') return record.ref.entity === 'terminal';
-  return record.archetype === kind;
-}
-
-function matchesLeaseQuery(item: WorkbenchProjectedItem, leaseFilter: string): boolean {
-  if (leaseFilter === 'any') return item.searchMeta.claimIds.length > 0;
-  if (leaseFilter === 'holder' || leaseFilter === 'waiter') {
-    return item.searchMeta.leaseRoles.includes(leaseFilter);
-  }
-  return item.searchMeta.claimIds.some((id) => id.toLowerCase().includes(leaseFilter));
-}
-
-function matchesPrQuery(
-  item: WorkbenchProjectedItem,
-  pr: NonNullable<WorkbenchSearchQuery['pr']>,
-): boolean {
-  return item.searchMeta.prs.some(
-    (entry) =>
-      entry.number === pr.number &&
-      (!pr.host || entry.host === pr.host) &&
-      (!pr.repo || entry.repo === pr.repo),
-  );
-}
-
-function matchesTextTokens(item: WorkbenchProjectedItem, tokens: readonly string[]): boolean {
-  if (tokens.length === 0) return true;
-  const { record, searchMeta } = item;
-  const haystack = [
-    record.title,
-    record.key,
-    searchMeta.project,
-    searchMeta.repo,
-    searchMeta.branch,
-    searchMeta.laneLabel,
-    searchMeta.openingPrompt,
-    ...searchMeta.tickets,
-    ...searchMeta.runIds,
-    ...searchMeta.claimIds,
-    ...searchMeta.prs.map((pr) => `${pr.repo}#${pr.number}`),
-  ]
-    .filter(Boolean)
-    .join(' ')
-    .toLowerCase();
-  return tokens.every((token) => haystack.includes(token.toLowerCase()));
-}
-
-function matchesQuery(
-  item: WorkbenchProjectedItem,
-  query: WorkbenchSearchQuery | undefined,
-): boolean {
-  if (!query) return true;
-  const { record, searchMeta } = item;
-  if (query.kind && !matchesKindQuery(record, query.kind)) return false;
-  if (query.lease && !matchesLeaseQuery(item, query.lease)) return false;
-  if (query.state && searchMeta.stateBucket !== query.state) return false;
-  if (query.repo) {
-    const repoHit =
-      searchMeta.repo === query.repo || searchMeta.prs.some((pr) => pr.repo === query.repo);
-    if (!repoHit) return false;
-  }
-  if (query.pr && !matchesPrQuery(item, query.pr)) return false;
-  if (query.ticket) {
-    const ticketHit = searchMeta.tickets.some((ticket) =>
-      query.ticket!.includes(':')
-        ? ticket === query.ticket
-        : ticket === query.ticket || ticket.endsWith(`:${query.ticket}`),
-    );
-    if (!ticketHit) return false;
-  }
-  if (query.branch && searchMeta.branch?.toLowerCase() !== query.branch.toLowerCase()) return false;
-  if (query.run && !searchMeta.runIds.includes(query.run)) return false;
-  if (query.artifact && !searchMeta.dropIds.includes(query.artifact)) return false;
-  if (query.parent && !searchMeta.parentSessionId?.startsWith(query.parent)) return false;
-  return matchesTextTokens(item, query.text);
-}
-
 function matchesFacet(record: WorkbenchRecord, facet: WorkbenchFacet): boolean {
   switch (facet) {
     case 'all':
@@ -206,7 +124,9 @@ export function queryWorkbenchProjection(
 
   // Principal scoping happens before facet counts and pagination.
   const scoped = principalScopedItems(snapshot.items);
-  const queryMatched = scoped.filter((item) => matchesQuery(item, params.query));
+  const queryMatched = scoped.filter((item) =>
+    matchesWorkbenchQuery(item.record, item.searchMeta, params.query),
+  );
   const counts = computeFacetCounts(queryMatched);
 
   const explicitTerminalRequest =

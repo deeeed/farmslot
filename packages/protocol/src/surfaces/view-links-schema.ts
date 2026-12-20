@@ -61,6 +61,18 @@ export function isRunInventoryView(params: URLSearchParams): boolean {
   );
 }
 
+/**
+ * A workbench view filtered to runs, with the equal Runs facet named. Without it, clearing the
+ * search or selection that tells the view apart would leave the run inventory's address.
+ */
+export function nameRunsFacet(params: URLSearchParams): URLSearchParams {
+  if (params.get('kind') !== 'run' || params.get('facet') || isRunInventoryView(params))
+    return params;
+  const named = new URLSearchParams(params);
+  named.set('facet', 'runs');
+  return named;
+}
+
 const LEGACY_PLAN_BACKLOG_KEYS = [
   'backlogProject',
   'backlogStatus',

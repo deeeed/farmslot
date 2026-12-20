@@ -1,14 +1,9 @@
 import {
   buildWorkbenchGroups,
-  decisionNeedsOperator,
   deriveRunLifecycleView,
   flattenWorkbenchTree,
-  isStandaloneNativeSessionWaiting,
-  type NativeSessionInfo,
   parseWorkbenchSearchQuery,
-  type RunListRow,
   type SessionGroupMode,
-  taskTitleText,
   type TmuxWorkerWatchEntry,
   type WorkbenchExecutionState,
   type WorkbenchFacet,
@@ -17,18 +12,13 @@ import {
   type WorkbenchListParams,
   type WorkbenchListResult,
   type WorkbenchRecord,
-  workbenchRowKey,
 } from '@farmslot/protocol';
 
 import { type GlobalFilters, normalizeFilters } from '../store/filters';
 import type { ResolvedWatchlistItem, WatchlistStatusTone } from '../store/watchlist-model';
 
 import { companionRunStatusLabel } from './run-status-display';
-import {
-  type CopilotCardModel,
-  nativeSessionTitle,
-  type WorkerPaneFilter,
-} from './sessions-screen';
+import { type CopilotCardModel, type WorkerPaneFilter } from './sessions-screen';
 import { type TmuxWorkerListItem, tmuxWorkerSessionKey } from './tmux-workers';
 
 export interface SessionsView {
@@ -246,129 +236,6 @@ export function leaseLabel(lease: WorkbenchLeaseSummary): string {
 
 function counted(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`;
-}
-
-/**
- * A chat from the owner's own `native.session.list`, for a principal the gateway refuses the
- * admin-only workbench: the row shows what that inventory says and nothing else.
- */
-export function ownChatRecord(session: NativeSessionInfo): WorkbenchRecord {
-  const { executionNodeId, hierarchy, id, workLinks } = session;
-  const ref = { entity: 'native' as const, executionNodeId, sessionId: id };
-  const waiting = isStandaloneNativeSessionWaiting(session);
-  const since = session.pendingRequestSince ?? '';
-  return {
-    key: workbenchRowKey(ref),
-    ref,
-    archetype: 'native-chat',
-    title: session.name?.trim() || nativeSessionTitle(session),
-    roles: {},
-    current: { transport: 'native', executionNodeId, sessionId: id, state: chatState(session) },
-    executionCount: 1,
-    ...(hierarchy
-      ? {
-          parentKey: workbenchRowKey({
-            entity: 'native',
-            executionNodeId: hierarchy.parentExecutionNodeId ?? 'local',
-            sessionId: hierarchy.parentSessionId,
-          }),
-        }
-      : {}),
-    links: {
-      prs: (workLinks?.prs ?? []).map(({ repo, number }) => ({ repo, number })),
-      prCount: workLinks?.prs.length ?? 0,
-      ticketCount: workLinks?.tickets.length ?? 0,
-      runCount: workLinks?.runIds.length ?? 0,
-      dropCount: workLinks?.dropIds.length ?? 0,
-    },
-    tmuxLinkCount: 0,
-    workspace: {
-      project: workLinks?.project,
-      repo: workLinks?.repo,
-      branch: workLinks?.branch,
-    },
-    attention: {
-      ...(waiting ? { direct: { reason: 'pending-request', since } } : {}),
-      descendantCount: 0,
-    },
-    leases: [],
-    leasesOverflow: false,
-    layers: { passive: { failingChecks: 0 } },
-    updatedAt: since,
-    revision: '',
-  };
-}
-
-/** Whether a listed run is someone else's, whose content Sessions never shows. */
-export function isForeignRun(run: RunListRow, principalId: string | null): boolean {
-  const owner = run.createdByPrincipalId ?? run.nativeOwnerPrincipalId;
-  return Boolean(owner) && owner !== principalId;
-}
-
-/**
- * A run from `run.list`, for the same principal: the gateway lets an operator list runs, not the
- * workbench. Leases and pull request checks are only in the projection, so the row leaves them out,
- * and another principal's run is redacted as the projection redacts it.
- */
-export function listedRunRecord(run: RunListRow, principalId: string | null): WorkbenchRecord {
-  const ref = { entity: 'run' as const, runId: run.id };
-  const base: WorkbenchRecord = {
-    key: workbenchRowKey(ref),
-    ref,
-    archetype: 'run',
-    title: 'another principal',
-    roles: {},
-    executionCount: 0,
-    links: { prs: [], prCount: 0, ticketCount: 0, runCount: 0, dropCount: 0 },
-    tmuxLinkCount: 0,
-    attention: { descendantCount: 0 },
-    leases: [],
-    leasesOverflow: false,
-    layers: { passive: { failingChecks: 0 } },
-    updatedAt: run.updatedAt,
-    revision: '',
-  };
-  if (isForeignRun(run, principalId)) return { ...base, foreignRedacted: true };
-  const { origin, status } = run;
-  const prs = run.prPublications ?? [];
-  const decision = run.decisions.find(decisionNeedsOperator);
-  const direct = decision
-    ? { reason: 'decision' as const, since: decision.createdAt }
-    : status === 'blocked'
-      ? { reason: 'blocked' as const, since: run.updatedAt }
-      : undefined;
-  return {
-    ...base,
-    title: (run.summary ? taskTitleText(run.summary) : '') || run.ticketOrPr || run.id,
-    ...(origin
-      ? {
-          parentKey: workbenchRowKey({
-            entity: 'native',
-            executionNodeId: origin.executionNodeId,
-            sessionId: origin.sessionId,
-          }),
-        }
-      : {}),
-    links: {
-      ...base.links,
-      prs: prs.slice(0, 3).map(({ pr }) => ({ repo: pr.repo, number: pr.number })),
-      prCount: prs.length,
-      ticketCount: run.ticketOrPr ? 1 : 0,
-    },
-    workspace: {
-      slotId: run.slotId || undefined,
-      project: run.project,
-      branch: run.branch || undefined,
-    },
-    attention: { ...(direct ? { direct } : {}), descendantCount: 0 },
-    layers: { ...base.layers, run: { runId: run.id, status } },
-  };
-}
-
-function chatState({ state }: NativeSessionInfo): WorkbenchExecutionState {
-  if (state === 'running') return 'active';
-  if (state === 'starting' || state === 'failed' || state === 'closed') return state;
-  return state === 'closing' ? 'closed' : 'idle';
 }
 
 export type SessionListItem =

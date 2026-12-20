@@ -1,0 +1,1 @@
+- The workbench's search matching moved to `@farmslot/protocol`, so Companion can apply it to the rows an operator lists. `workbench.list` results are unchanged.

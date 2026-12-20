@@ -69,5 +69,6 @@ export * from './terminal-input-record.js';
 export * from './tmux.js';
 export * from './work-graph.js';
 export * from './workbench.js';
+export * from './workbench-search.js';
 export * from './worker-session-history.js';
 export * from './workspace.js';

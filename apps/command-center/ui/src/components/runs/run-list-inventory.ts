@@ -1,5 +1,4 @@
 import type { RunListRow } from '@farmslot/protocol';
-import { resolveRunSlotId } from '@farmslot/protocol';
 
 import {
   activePublicationReviewLabel,
@@ -37,29 +36,6 @@ export const RUN_INVENTORY_COLUMNS: WorkInventoryColumnDef<RunInventorySortKey>[
   { key: 'created', label: 'Created', width: '86px', testId: 'runs-sort-created' },
   { key: 'updated', label: 'Updated', width: '86px', testId: 'runs-sort-updated' },
 ];
-
-export function runInventorySortValue(run: RunListRow, key: RunInventorySortKey): string {
-  switch (key) {
-    case 'status':
-      return run.status;
-    case 'flow':
-      return run.flowType;
-    case 'project':
-      return run.project;
-    case 'ref':
-      return run.ticketOrPr;
-    case 'slot':
-      return resolveRunSlotId(run) ?? '';
-    case 'runner':
-      return `${run.metrics?.runner ?? ''} ${run.metrics?.model ?? ''}`.trim();
-    case 'created':
-      return run.createdAt;
-    case 'updated':
-      return run.updatedAt;
-    case 'pipeline':
-      return compactRunPipelineLabel(run);
-  }
-}
 
 /**
  * Compact pipeline/review label for inventory cells.

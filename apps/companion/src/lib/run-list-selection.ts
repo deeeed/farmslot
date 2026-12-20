@@ -4,9 +4,11 @@ import {
   type RunListLaneFilter,
   type RunListQuery,
   type RunListRow,
+  type RunListViewSort,
   type RunStatus,
   selectRunList,
   shouldBypassSupersededPrepareCollapse,
+  sortRunListView,
 } from '@farmslot/protocol';
 
 export interface CompanionRunListQuery extends Omit<RunListQuery, 'flow' | 'lane' | 'status'> {
@@ -14,7 +16,7 @@ export interface CompanionRunListQuery extends Omit<RunListQuery, 'flow' | 'lane
   lane: RunListLaneFilter | '';
   status?: RunStatus | '';
   family?: string;
-  sort: 'newest' | 'oldest' | 'duration';
+  sort: RunListViewSort;
   /** Keep superseded failed `prepare` rows visible when a downstream search filter applies. */
   includeSupersededPrepare?: boolean;
 }
@@ -26,7 +28,7 @@ export interface CompanionRunListQuery extends Omit<RunListQuery, 'flow' | 'lane
 export function selectCompanionRunList(
   runs: readonly RunListRow[],
   query: CompanionRunListQuery,
-): RunListRow[] {
+): readonly RunListRow[] {
   const status = query.status || undefined;
   const { family } = query;
   const selected = selectRunList(family ? runs.filter((run) => run.familyId === family) : runs, {
@@ -40,11 +42,8 @@ export function selectCompanionRunList(
     search: query.search,
     includeSupersededPrepare: query.includeSupersededPrepare,
   });
-  const result = bypassCollapse ? selected : partitionSupersededPrepareRuns(selected).visible;
-  if (query.sort === 'oldest') {
-    result.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
-  } else if (query.sort === 'duration') {
-    result.sort((a, b) => (b.metrics?.durationMs ?? 0) - (a.metrics?.durationMs ?? 0));
-  }
-  return result;
+  return sortRunListView(
+    bypassCollapse ? selected : partitionSupersededPrepareRuns(selected).visible,
+    query.sort,
+  );
 }

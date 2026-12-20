@@ -3,6 +3,7 @@ import {
   decisionNeedsOperator,
   isTerminalRunStatus,
   type Run,
+  runSearchMetadata,
   type RuntimeCapabilityLease,
   taskTitleText,
   WORKBENCH_ROW_LEASE_PREVIEW_MAX,
@@ -28,7 +29,6 @@ import {
   type WorkbenchPrincipalScope,
   type WorkbenchProjectedItem,
   type WorkbenchRunIndexes,
-  type WorkbenchSearchMetadata,
 } from './types.js';
 
 export const EMPTY_WORKBENCH_LINKS = {
@@ -211,11 +211,9 @@ function collectRunPrs(
   prCiByKey: ReadonlyMap<string, WorkbenchPrPreview['ci']>,
 ): {
   prs: WorkbenchPrPreview[];
-  searchPrs: WorkbenchSearchMetadata['prs'];
   failingChecks: number;
 } {
   const prs: WorkbenchPrPreview[] = [];
-  const searchPrs: WorkbenchSearchMetadata['prs'] = [];
   let failingChecks = 0;
   for (const pub of run.prPublications ?? []) {
     const host = pub.pr.host.toLowerCase();
@@ -223,12 +221,11 @@ function collectRunPrs(
     const number = pub.pr.number;
     const ci = prCiByKey.get(`${host}/${repo.toLowerCase()}#${number}`);
     if (ci === 'fail') failingChecks += 1;
-    searchPrs.push({ host, repo: repo.toLowerCase(), number });
     if (prs.length < WORKBENCH_ROW_PR_PREVIEW_MAX) {
       prs.push({ repo, number, ...(ci ? { ci } : {}) });
     }
   }
-  return { prs, searchPrs, failingChecks };
+  return { prs, failingChecks };
 }
 
 function buildRunLayers(
@@ -261,31 +258,6 @@ function buildRunLayers(
   };
 }
 
-function buildRunSearchMeta(
-  run: Run,
-  foreign: boolean,
-  searchPrs: WorkbenchSearchMetadata['prs'],
-  allLeases: readonly WorkbenchLeaseSummary[],
-): WorkbenchSearchMetadata {
-  const stateBucket = isTerminalRunStatus(run.status) ? 'closed' : 'active';
-  const claimIds = allLeases.map((lease) => lease.claimId);
-  const leaseRoles = allLeases.map((lease) => lease.role);
-  if (foreign) {
-    return { prs: [], tickets: [], runIds: [], dropIds: [], stateBucket, claimIds, leaseRoles };
-  }
-  return {
-    project: run.project,
-    branch: run.branch ?? undefined,
-    prs: searchPrs,
-    tickets: run.ticketOrPr ? [run.ticketOrPr.toUpperCase()] : [],
-    runIds: [run.id],
-    dropIds: [],
-    stateBucket,
-    claimIds,
-    leaseRoles,
-  };
-}
-
 function buildRunCurrent(
   run: Run,
   slots: WorkbenchRunIndexes['slots'],
@@ -312,7 +284,7 @@ export function buildRunItem(
   const key: WorkbenchRowKey = `run:${run.id}`;
   const allLeases = leasesByRunId.get(run.id) ?? [];
   const leases = allLeases.slice(0, WORKBENCH_ROW_LEASE_PREVIEW_MAX);
-  const { prs, searchPrs, failingChecks } = collectRunPrs(run, prCiByKey);
+  const { prs, failingChecks } = collectRunPrs(run, prCiByKey);
   // Only verified Run.origin parents a run under its origin native chat (never bare workLinks.runIds).
   const parentKey: WorkbenchRowKey | undefined = run.origin
     ? `native:${run.origin.executionNodeId}/${run.origin.sessionId}`
@@ -337,7 +309,7 @@ export function buildRunItem(
     ...(parentKey ? { parentKey } : {}),
     links: {
       prs,
-      prCount: searchPrs.length,
+      prCount: run.prPublications?.length ?? 0,
       ticketCount: run.ticketOrPr ? 1 : 0,
       runCount: 0,
       dropCount: 0,
@@ -360,6 +332,10 @@ export function buildRunItem(
     tmuxLinks: tmuxLink && !foreign ? [tmuxLink] : [],
     record: foreign ? redactForeignWorkbenchRecord(rawRecord) : rawRecord,
     ...(ownerPrincipalId ? { ownerPrincipalId } : {}),
-    searchMeta: buildRunSearchMeta(run, foreign, searchPrs, allLeases),
+    searchMeta: {
+      ...runSearchMetadata(run, foreign),
+      claimIds: allLeases.map((lease) => lease.claimId),
+      leaseRoles: allLeases.map((lease) => lease.role),
+    },
   };
 }

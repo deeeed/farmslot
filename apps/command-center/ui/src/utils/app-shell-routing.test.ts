@@ -455,4 +455,9 @@ test('#runs lands on the Sessions run inventory with every parameter it carried'
     'kind=run&sessionQuery=deploy&sessionGroup=project',
   ])
     assert.equal(resolve(`#sessions?${workbench}`).route, 'terminal', workbench);
+  // Named, the facet keeps it the workbench after the search is cleared.
+  assert.equal(
+    resolve('#sessions?kind=run&sessionQuery=deploy').replaceHash,
+    '#sessions?kind=run&sessionQuery=deploy&facet=runs',
+  );
 });

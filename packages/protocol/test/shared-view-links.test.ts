@@ -962,7 +962,10 @@ test('Desktop view links round-trip into Companion Expo Router paths and strip p
       'farmslot://view/#sessions?kind=run&facet=attention',
       '/(tabs)/workers?kind=run&facet=attention',
     ],
-    ['farmslot://view/#sessions?kind=run&sel=run%3Ar1', '/(tabs)/workers?kind=run&sel=run%3Ar1'],
+    [
+      'farmslot://view/#sessions?kind=run&sel=run%3Ar1',
+      '/(tabs)/workers?kind=run&sel=run%3Ar1&facet=runs',
+    ],
     ['farmslot://view/#dispatch?projects=core', '/dispatch-queue?projects=core'],
   ];
 
@@ -1094,14 +1097,19 @@ test('#runs is an alias for the run inventory and keeps every list parameter', (
     assert.equal(isRunInventoryView(new URLSearchParams(workbench)), false, workbench);
 });
 
-test('a run link keeps its meaning in Companion, whose History lists every run', () => {
+test('a run link keeps its meaning in Companion', () => {
   for (const [route, companion] of [
-    ['#runs?runsTab=history&status=failed', '/(tabs)/runs?runsTab=all&status=failed'],
+    ['#runs?runsTab=history&status=failed', '/(tabs)/runs?runsTab=history&status=failed'],
     ['#sessions?kind=run&tag=ci', '/(tabs)/runs?tag=ci&runsTab=all'],
     ['#sessions?kind=run&tag=ci&runsTab=active', '/(tabs)/runs?tag=ci&runsTab=active'],
-    ['#sessions?kind=run&sessionQuery=x', '/(tabs)/workers?kind=run&sessionQuery=x'],
+    ['#sessions?kind=run&sessionQuery=x', '/(tabs)/workers?kind=run&sessionQuery=x&facet=runs'],
   ])
     assert.equal(companionRouteFromViewRoute(route!), companion, route);
+  // Companion's Sessions filtered to runs is not the run list.
+  assert.equal(
+    viewRouteFromCompanionLink('farmslot://workers?kind=run'),
+    '#terminal?facet=runs&kind=run',
+  );
 
   const recording = 'artifactTrace=7&artifactPhase=end';
   const evidence = companionRouteFromViewRoute(

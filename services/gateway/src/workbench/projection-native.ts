@@ -1,8 +1,9 @@
 // ADR-080 Part A: Native-chat, Lead, Co-Pilot, and tmux terminal projection helpers.
 import {
+  chatSearchMetadata,
+  foreignSearchMetadata,
   nativeSessionPrKey,
   type NativeSessionTaskProgress,
-  nativeSessionTicketKey,
   type SessionTmuxLink,
   type TmuxWorkerSummary,
   visibleSessionTmuxLinks,
@@ -28,7 +29,6 @@ import {
   type WorkbenchPrincipalScope,
   type WorkbenchProjectedItem,
   type WorkbenchProjectionInputs,
-  type WorkbenchSearchMetadata,
 } from './types.js';
 
 function nativeExecutionState(state: string | undefined): WorkbenchExecutionState {
@@ -45,21 +45,18 @@ function collectNativePrs(
   prCiByKey: ReadonlyMap<string, WorkbenchPrPreview['ci']>,
 ): {
   prs: WorkbenchPrPreview[];
-  searchPrs: WorkbenchSearchMetadata['prs'];
   failingChecks: number;
 } {
   const prs: WorkbenchPrPreview[] = [];
-  const searchPrs: WorkbenchSearchMetadata['prs'] = [];
   let failingChecks = 0;
   for (const pr of workLinks?.prs ?? []) {
     const ci = prCiByKey.get(nativeSessionPrKey(pr));
     if (ci === 'fail') failingChecks += 1;
-    searchPrs.push({ host: pr.host.toLowerCase(), repo: pr.repo.toLowerCase(), number: pr.number });
     if (prs.length < WORKBENCH_ROW_PR_PREVIEW_MAX) {
       prs.push({ repo: pr.repo, number: pr.number, ...(ci ? { ci } : {}) });
     }
   }
-  return { prs, searchPrs, failingChecks };
+  return { prs, failingChecks };
 }
 
 function buildNativeAttention(
@@ -84,43 +81,6 @@ function buildNativeAttention(
           },
         }
       : {}),
-  };
-}
-
-function buildNativeSearchMeta(
-  foreign: boolean,
-  execState: WorkbenchExecutionState,
-  workLinks: SessionLinksRecord['workLinks'] | undefined,
-  hierarchy: SessionLinksRecord['hierarchy'] | undefined,
-  linkRecord: SessionLinksRecord | undefined,
-  searchPrs: WorkbenchSearchMetadata['prs'],
-): WorkbenchSearchMetadata {
-  const stateBucket = execState === 'closed' ? 'closed' : 'active';
-  if (foreign) {
-    return {
-      prs: [],
-      tickets: [],
-      runIds: [],
-      dropIds: [],
-      stateBucket,
-      claimIds: [],
-      leaseRoles: [],
-    };
-  }
-  return {
-    project: workLinks?.project,
-    repo: workLinks?.repo?.toLowerCase(),
-    branch: workLinks?.branch,
-    laneLabel: hierarchy?.laneLabel,
-    openingPrompt: linkRecord?.openingPromptSnippet,
-    parentSessionId: hierarchy?.parentSessionId,
-    prs: searchPrs,
-    tickets: (workLinks?.tickets ?? []).map((ticket) => nativeSessionTicketKey(ticket)),
-    runIds: workLinks?.runIds ?? [],
-    dropIds: workLinks?.dropIds ?? [],
-    stateBucket,
-    claimIds: [],
-    leaseRoles: [],
   };
 }
 
@@ -232,7 +192,7 @@ export function buildNativeItem(
   const workLinks = linkRecord?.workLinks ?? live?.workLinks;
   const hierarchy = linkRecord?.hierarchy ?? live?.hierarchy;
   const parentKey = resolveNativeParentKey(hierarchy);
-  const { prs, searchPrs, failingChecks } = collectNativePrs(workLinks, prCiByKey);
+  const { prs, failingChecks } = collectNativePrs(workLinks, prCiByKey);
   const execState = nativeExecutionState(live?.state ?? linkRecord?.state);
   const current = buildNativeCurrent(live, linkRecord, executionNodeId, sessionId, execState);
   const directAttention = buildNativeAttention(live, linkRecord, executionNodeId, sessionId, scope);
@@ -270,14 +230,12 @@ export function buildNativeItem(
     tmuxLinks,
     record: foreign ? redactForeignWorkbenchRecord(rawRecord) : rawRecord,
     ...(ownerPrincipalId ? { ownerPrincipalId } : {}),
-    searchMeta: buildNativeSearchMeta(
-      foreign,
-      execState,
-      workLinks,
-      hierarchy,
-      linkRecord,
-      searchPrs,
-    ),
+    searchMeta: foreign
+      ? foreignSearchMetadata(execState === 'closed' ? 'closed' : 'active')
+      : {
+          ...chatSearchMetadata(workLinks, hierarchy, execState === 'closed'),
+          openingPrompt: linkRecord?.openingPromptSnippet,
+        },
   };
 }
 

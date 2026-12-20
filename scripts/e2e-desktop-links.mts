@@ -142,7 +142,7 @@ openLink(`farmslot://gate/${runId}`);
 await waitFor(
   () =>
     value('(async()=> (await window.farmslotDesktop.loadPreferences()).route)()') ===
-    `#terminal?kind=run&run=${runId}`,
+    `#runs?run=${runId}`,
 );
 assert.equal(value('location.pathname'), '/settings');
 cdp('fill', '-', '#gateway-url', gateway);

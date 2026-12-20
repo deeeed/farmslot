@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useShallow } from 'zustand/react/shallow';
 
+import type { RunListViewSort } from '@farmslot/protocol';
 import { FLOW_COLORS, FLOW_LABELS } from '@farmslot/theme';
 
 import { colors, fonts, radii, spacing } from '../lib/theme';
@@ -10,7 +11,6 @@ import {
   FLOW_FILTERS,
   type FlowFilter,
   type LaneFilter,
-  type SortOption,
   type StatusFilter,
   useRunFilterStore,
 } from '../store/run-filters';
@@ -36,11 +36,18 @@ const LANE_OPTIONS: { label: string; value: LaneFilter; color: string }[] = [
   { label: 'Comparison (evals)', value: 'comparison', color: '#f59e0b' },
 ];
 
-const SORT_OPTIONS: { label: string; value: SortOption }[] = [
+const SORT_OPTIONS: { label: string; value: RunListViewSort }[] = [
   { label: 'Newest', value: 'newest' },
   { label: 'Oldest', value: 'oldest' },
   { label: 'Duration', value: 'duration' },
 ];
+
+/** The usual orders, and the one a shared link chose if it is another. */
+function sortOptions(sort: RunListViewSort): { label: string; value: RunListViewSort }[] {
+  if (SORT_OPTIONS.some(({ value }) => value === sort)) return SORT_OPTIONS;
+  const label = sort.replace('-', ' ');
+  return [...SORT_OPTIONS, { label: `By ${label}`, value: sort }];
+}
 
 const STATUS_OPTIONS: { label: string; value: StatusFilter; color: string }[] = [
   { label: 'All', value: '', color: colors.textMuted },
@@ -190,7 +197,7 @@ export function RunFiltersScreen() {
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Sort</Text>
         <ChipRow
-          options={SORT_OPTIONS.map((o) => ({ ...o, color: colors.accent }))}
+          options={sortOptions(filters.sort).map((o) => ({ ...o, color: colors.accent }))}
           selected={filters.sort}
           onSelect={setSort}
         />

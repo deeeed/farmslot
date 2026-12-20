@@ -1,3 +1,4 @@
 - The workbench tree, grouping and filter rules that Command Center used are now exported, so Companion shows the same rows the same way.
 - `#runs` links resolve to the run list in Sessions (`#sessions?kind=run`) with every parameter kept, and Companion links to the run list round-trip to it. `normalizePlanAliasRoute` is renamed `normalizeViewAliasRoute`.
-- Run links keep more of their meaning in Companion: a Completed or tagged list opens History, and a recording link keeps its position.
+- Run links keep more of their meaning in Companion: a finished-only list stays finished-only, a tagged list opens every run, and a recording link still names its position when shared back.
+- `sortRunListView` and `matchesWorkbenchQuery` are exported, so both apps sort runs the same way and search sessions by the gateway's own rules.

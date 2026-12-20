@@ -11,6 +11,7 @@ import type {
   RunListLaneFilter,
   RunListResult,
   RunListRow,
+  RunListViewSort,
   RunStatus,
   TaskProgressSummary,
 } from '@farmslot/protocol';
@@ -26,25 +27,7 @@ export type TabFilter = 'active' | 'history' | 'all';
 export type StatusFilter = RunStatus | 'all';
 /** A run lane, or `product`: every lane except the eval/comparison lane. */
 export type RunLaneFilter = RunListLaneFilter | '';
-export type SortOption =
-  | 'newest'
-  | 'oldest'
-  | 'project'
-  | 'project-desc'
-  | 'flow'
-  | 'flow-desc'
-  | 'status'
-  | 'status-desc'
-  | 'ref'
-  | 'ref-desc'
-  | 'slot'
-  | 'slot-desc'
-  | 'runner'
-  | 'runner-desc'
-  | 'updated'
-  | 'updated-desc'
-  | 'duration'
-  | 'grade';
+export type SortOption = RunListViewSort;
 
 export const STATUS_PILLS: { label: string; value: StatusFilter }[] = [
   { label: 'All', value: 'all' },

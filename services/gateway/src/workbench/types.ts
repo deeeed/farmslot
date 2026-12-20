@@ -11,6 +11,7 @@ import type {
   WorkbenchPrPreview,
   WorkbenchRecord,
   WorkbenchRowKey,
+  WorkbenchSearchMetadata,
 } from '@farmslot/protocol';
 
 import type { SessionLinksRecord } from '../native-control/session-links-store.js';
@@ -51,22 +52,6 @@ export interface WorkbenchProjectedItem {
   ownerPrincipalId?: string;
   /** Unbounded search/detail metadata kept in memory for query matching (never serialized on list rows). */
   searchMeta: WorkbenchSearchMetadata;
-}
-
-export interface WorkbenchSearchMetadata {
-  project?: string;
-  repo?: string;
-  branch?: string;
-  laneLabel?: string;
-  openingPrompt?: string;
-  parentSessionId?: string;
-  prs: Array<{ host: string; repo: string; number: number }>;
-  tickets: string[];
-  runIds: string[];
-  dropIds: string[];
-  stateBucket: 'active' | 'closed';
-  claimIds: string[];
-  leaseRoles: Array<'holder' | 'waiter'>;
 }
 
 export interface WorkbenchProjectionSnapshot {

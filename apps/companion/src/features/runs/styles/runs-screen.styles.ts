@@ -100,6 +100,9 @@ export const runsScreenStyles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs + 1,
   },
+  finishedOnly: {
+    alignSelf: 'flex-start',
+  },
   scopeToggleActive: {
     backgroundColor: colors.statusOk + '22',
     borderColor: colors.statusOk + '88',

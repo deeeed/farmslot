@@ -295,7 +295,6 @@ export function useWorkersScreenController() {
     refreshing: primary.status === 'loading',
     remaining: list.remaining,
     removeWatchedEntry: watchlist.removeWatchedEntry,
-    searchError: list.refusal,
     sessionGroup,
     sessionQuery,
     setFacet: chooseFacet,

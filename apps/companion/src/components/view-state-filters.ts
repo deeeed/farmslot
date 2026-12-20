@@ -1,4 +1,5 @@
 import {
+  RUN_LIST_VIEW_SORTS,
   viewChoiceField,
   viewListField,
   type ViewStateContext,
@@ -10,7 +11,6 @@ import {
   FLOW_FILTERS,
   LANE_FILTERS,
   type RunFilters,
-  SORT_OPTIONS,
   STATUS_FILTERS,
   useRunFilterStore,
 } from '../store/run-filters';
@@ -20,7 +20,7 @@ const fields = {
   machines: viewListField('machines', [], 'csv'),
   flow: viewChoiceField<RunFilters['flow']>('flow', '', [...FLOW_FILTERS]),
   lane: viewChoiceField<RunFilters['lane']>('lane', '', [...LANE_FILTERS]),
-  sort: viewChoiceField<RunFilters['sort']>('sort', 'newest', [...SORT_OPTIONS]),
+  sort: viewChoiceField<RunFilters['sort']>('sort', 'newest', [...RUN_LIST_VIEW_SORTS]),
   search: viewTextField('q'),
   tag: viewTextField('tag'),
   status: viewChoiceField<RunFilters['status']>('status', '', [...STATUS_FILTERS]),

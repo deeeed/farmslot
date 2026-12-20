@@ -2,18 +2,15 @@ import { useMemo } from 'react';
 
 import {
   flattenTmuxWorkers,
-  isTerminalRunStatus,
   type NativeSessionInfo,
   reconcileTmuxWorkerWatchlist,
   type RunListRow,
-  searchSessions,
   type SessionGroupMode,
   type TmuxWorkerNodeResult,
   type TmuxWorkerWatchItem,
   type WorkbenchRecord,
 } from '@farmslot/protocol';
 
-import { filterRunsByQuery } from '../../lib/list-search-filter';
 import type { LabelledReadObservation } from '../../lib/resource-read-status';
 import {
   buildCopilotCardModel,
@@ -22,12 +19,10 @@ import {
   type WorkerPaneFilter,
 } from '../../lib/sessions-screen';
 import { buildTmuxWorkerRows, filterTmuxWorkerNodes } from '../../lib/tmux-workers';
+import { ownRowSearchLimit, searchListedRuns, searchOwnChats } from '../../lib/workbench-own-rows';
 import {
   buildSessionListItems,
   filterWorkbenchRows,
-  isForeignRun,
-  listedRunRecord,
-  ownChatRecord,
   panesEmptyText,
   sessionsHint,
   type SessionsScope,
@@ -122,7 +117,7 @@ interface WorkersListDataParams {
 
 /** The session rows on screen: the workbench's, or the caller's own chats and runs. */
 function useSessionRows(
-  { observations, scope, showClosed, view }: WorkersListDataParams,
+  { observations, scope }: WorkersListDataParams,
   filters: GlobalFilters,
   copilotEnabled: boolean,
 ) {
@@ -130,36 +125,19 @@ function useSessionRows(
   const { copilotVm, list } = observations;
   const chats = observations.chats.data?.sessions ?? EMPTY_CHATS;
   const runs = observations.runs?.data?.runs ?? EMPTY_RUNS;
+  const { ownRows: reading, ownSearch } = observations;
   const ownChats = useMemo(() => {
-    if (!observations.ownRows || !scope.pinned) return EMPTY_ROWS;
+    if (!reading || !ownSearch || !scope.pinned) return EMPTY_ROWS;
     const own = partitionStandaloneNativeSessions(chats, filters, copilotVm.runtime, localMachine);
-    const found = searchSessions({ ...own, showClosed, query: view.query, answer: null });
-    return found.sessions.map(ownChatRecord);
-  }, [
-    chats,
-    copilotVm.runtime,
-    filters,
-    localMachine,
-    observations.ownRows,
-    scope,
-    showClosed,
-    view.query,
-  ]);
+    return searchOwnChats([...own.active, ...own.closed], ownSearch);
+  }, [chats, copilotVm.runtime, filters, localMachine, ownSearch, reading, scope]);
   const principalId = useConnectionStore((s) => s.principalId);
   const ownRuns = useMemo(
-    () =>
-      filterRunsByQuery(runs, view.query)
-        .filter(
-          (run) =>
-            (showClosed || !isTerminalRunStatus(run.status)) &&
-            // A match would tell what the redacted row says.
-            !(view.query.trim() && isForeignRun(run, principalId)),
-        )
-        .map((run) => listedRunRecord(run, principalId)),
-    [principalId, runs, showClosed, view.query],
+    () => (ownSearch ? searchListedRuns(runs, principalId, ownSearch) : EMPTY_ROWS),
+    [ownSearch, principalId, runs],
   );
   const ownRows = useMemo(() => [...ownChats, ...ownRuns], [ownChats, ownRuns]);
-  const loadedRows = observations.ownRows ? ownRows : (list.rows ?? EMPTY_ROWS);
+  const loadedRows = reading ? ownRows : (list.rows ?? EMPTY_ROWS);
   const rows = useMemo(() => {
     const visible = filterWorkbenchRows(loadedRows, filters, localMachine);
     // The pinned card already is the Co-Pilot's row, and without the feature there is none.
@@ -254,6 +232,7 @@ export function useWorkersListData(params: WorkersListDataParams) {
     items,
     orchestratorWatchlistItems: watchlist.items,
     readObservations,
+    searchError: list.refusal || (ownRows ? ownRowSearchLimit(observations.ownSearch) : ''),
     status,
     workerFilterOptions: tmux.workerFilterOptions,
   };

@@ -12,12 +12,18 @@ import {
 
 import type { CopilotCardModel } from './sessions-screen';
 import {
+  listedRunRecord,
+  ownChatRecord,
+  ownRowSearch,
+  ownRowSearchLimit,
+  searchListedRuns,
+  searchOwnChats,
+} from './workbench-own-rows';
+import {
   appendWorkbenchPage,
   buildSessionListItems,
   filterWorkbenchRows,
   joinWorkbenchPages,
-  listedRunRecord,
-  ownChatRecord,
   panesEmptyText,
   sessionOpenTarget,
   sessionRowView,
@@ -221,13 +227,13 @@ test('a row says its state, place, attention and links, and a foreign one only i
   });
 });
 
-test("a refused principal's own chats become rows with their parent, links and waiting state", () => {
-  const session: NativeSessionInfo = {
-    id: uuid(2),
+function nativeChat(n: number, overrides: Partial<NativeSessionInfo>): NativeSessionInfo {
+  return {
+    id: uuid(n),
     generation: 'g',
     hostPid: 1,
     ownerPrincipalId: 'me',
-    executionNodeId: 'mini',
+    executionNodeId: 'local',
     runner: 'claude',
     cwd: '/tmp',
     executable: '/bin/claude',
@@ -235,8 +241,7 @@ test("a refused principal's own chats become rows with their parent, links and w
     mode: 'default',
     accountMode: 'native',
     approvalMode: 'ask',
-    state: 'waiting',
-    pendingRequestSince: '2026-12-18T10:00:00.000Z',
+    state: 'idle',
     nativeSessionId: 'n',
     accountContextId: 'a',
     capabilities: {
@@ -250,9 +255,18 @@ test("a refused principal's own chats become rows with their parent, links and w
       resume: true,
       contextCompaction: false,
     },
+    ...overrides,
+  };
+}
+
+test("a refused principal's own chats become rows with their parent, links and waiting state", () => {
+  const session = nativeChat(2, {
+    executionNodeId: 'mini',
+    state: 'waiting',
+    pendingRequestSince: '2026-12-18T10:00:00.000Z',
     hierarchy: { parentSessionId: uuid(1) },
     workLinks: { repo: 'o/r', prs: [], tickets: [], runIds: [], dropIds: ['d'] },
-  };
+  });
   const row = ownChatRecord(session);
   assert.equal(row.key, `native:mini/${uuid(2)}`);
   assert.equal(row.parentKey, `native:local/${uuid(1)}`);
@@ -272,40 +286,75 @@ test("a refused principal's own chats become rows with their parent, links and w
   );
 });
 
-test("an operator's run row says what run.list says and nests under the chat that started it", () => {
-  const listed: RunListRow = {
-    id: 'r1',
-    familyId: 'r1',
-    lane: 'production',
-    flowType: 'fix-bug',
-    status: 'human-gating',
-    project: 'demo',
-    ticketOrPr: 'TASK-1',
-    slotId: 'mini-1',
-    branch: 'fix/x',
-    taskFile: null,
-    steps: [],
-    decisions: [
-      {
-        id: 'd1',
-        type: 'review_posting',
-        title: '',
-        description: '',
-        actions: [],
-        createdAt: '2026-12-18T09:00:00.000Z',
-      },
-    ],
-    metrics: { nudgeCount: 0, runner: null, model: null },
-    origin: {
-      executionNodeId: 'local',
-      sessionId: uuid(1),
-      sessionGeneration: 'g',
-      principalId: 'me',
-      verifiedAt: '2026-12-18T09:00:00.000Z',
+const listed: RunListRow = {
+  id: 'r1',
+  familyId: 'r1',
+  lane: 'production',
+  flowType: 'fix-bug',
+  status: 'human-gating',
+  project: 'demo',
+  ticketOrPr: 'TASK-1',
+  slotId: 'mini-1',
+  branch: 'fix/x',
+  taskFile: null,
+  steps: [],
+  decisions: [
+    {
+      id: 'd1',
+      type: 'review_posting',
+      title: '',
+      description: '',
+      actions: [],
+      createdAt: '2026-12-18T09:00:00.000Z',
     },
-    createdAt: '2026-12-18T08:00:00.000Z',
-    updatedAt: '2026-12-18T10:00:00.000Z',
+  ],
+  metrics: { nudgeCount: 0, runner: null, model: null },
+  origin: {
+    executionNodeId: 'local',
+    sessionId: uuid(1),
+    sessionGeneration: 'g',
+    principalId: 'me',
+    verifiedAt: '2026-12-18T09:00:00.000Z',
+  },
+  createdAt: '2026-12-18T08:00:00.000Z',
+  updatedAt: '2026-12-18T10:00:00.000Z',
+};
+
+test("an operator's own rows are searched by the workbench's rules", () => {
+  const runs: RunListRow[] = [
+    listed,
+    { ...listed, id: 'r2', status: 'done', ticketOrPr: 'TASK-2' },
+    { ...listed, id: 'r3', ticketOrPr: 'SECRET-3', createdByPrincipalId: 'bob' },
+  ];
+  const chats: NativeSessionInfo[] = [
+    nativeChat(1, { name: 'Deploy chat' }),
+    nativeChat(2, { name: 'Old deploy', state: 'closed' }),
+  ];
+  const find = (query: string, showClosed = false) => {
+    const search = ownRowSearch(query, showClosed);
+    if (!search) return null;
+    return [...searchListedRuns(runs, 'me', search), ...searchOwnChats(chats, search)].map(
+      ({ key }) => key,
+    );
   };
+  const [c1, c2] = [`native:local/${uuid(1)}`, `native:local/${uuid(2)}`];
+  assert.deepEqual(find(''), ['run:r1', 'run:r3', c1]);
+  assert.deepEqual(find('', true), ['run:r1', 'run:r2', 'run:r3', c1, c2]);
+  // A typed state beats the toggle, both ways.
+  assert.deepEqual(find('state:closed'), ['run:r2', c2]);
+  assert.deepEqual(find('state:active', true), ['run:r1', 'run:r3', c1]);
+  assert.deepEqual(find('ticket:TASK-1'), ['run:r1']);
+  assert.deepEqual(find('kind:chat deploy', true), [c1, c2]);
+  assert.deepEqual(find('run:r2 state:closed'), ['run:r2']);
+  // Another principal's run never answers for what its row leaves out.
+  assert.deepEqual(find('SECRET-3'), []);
+  assert.deepEqual(find('branch:fix/x'), ['run:r1']);
+  assert.equal(find('kind:nonsense'), null);
+  assert.equal(ownRowSearchLimit(ownRowSearch('deploy', false)), '');
+  assert.match(ownRowSearchLimit(ownRowSearch('lease:any', false)), /access to the workbench/);
+});
+
+test("an operator's run row says what run.list says and nests under the chat that started it", () => {
   const row = listedRunRecord(listed, 'me');
   assert.deepEqual(
     [row.key, row.title, row.parentKey, row.attention.direct?.since],

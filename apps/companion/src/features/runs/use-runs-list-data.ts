@@ -11,6 +11,7 @@ import {
   buildRunsListRows,
   formatRunsScopeSummary,
   type RunsListRow,
+  type RunsScopeTab,
   selectRecentFamilyShortcuts,
 } from './runs-list-model';
 
@@ -23,7 +24,7 @@ export interface UseRunsListDataInput {
   runFilters: RunFilters;
   runFilterCount: number;
   slotMachines: ReadonlyMap<string, string>;
-  showAllRuns: boolean;
+  scope: RunsScopeTab;
   deferredSearchQuery: string;
 }
 
@@ -45,7 +46,7 @@ export function useRunsListData({
   runFilters,
   runFilterCount,
   slotMachines,
-  showAllRuns,
+  scope,
   deferredSearchQuery,
 }: UseRunsListDataInput): RunsListData {
   // Latch list inputs while blurred so background store churn skips filter/sort/group work;
@@ -56,7 +57,7 @@ export function useRunsListData({
     filters,
     runFilters,
     slotMachines,
-    showAllRuns,
+    scope,
     deferredSearchQuery,
   });
   if (focused || focusedInputsRef.current.epoch !== authorityEpoch) {
@@ -66,7 +67,7 @@ export function useRunsListData({
       filters,
       runFilters,
       slotMachines,
-      showAllRuns,
+      scope,
       deferredSearchQuery,
     };
   }
@@ -75,7 +76,7 @@ export function useRunsListData({
     filters: listFilters,
     runFilters: listRunFilters,
     slotMachines: listSlotMachines,
-    showAllRuns: listShowAllRuns,
+    scope: listScope,
     deferredSearchQuery: listSearchQuery,
   } = focusedInputsRef.current;
 
@@ -94,13 +95,13 @@ export function useRunsListData({
     () =>
       selectCompanionRunList(listRuns, {
         ...listRunFilters,
-        scope: listShowAllRuns ? 'all' : 'active',
+        scope: listScope,
         projects: listFilters.projects,
         machines: listFilters.machines,
         slotMachines: listSlotMachines,
         includeSupersededPrepare: hasSearchQuery,
       }),
-    [hasSearchQuery, listFilters, listRunFilters, listRuns, listShowAllRuns, listSlotMachines],
+    [hasSearchQuery, listFilters, listRunFilters, listRuns, listScope, listSlotMachines],
   );
   const visibleRuns = useMemo(
     () => filterRunsByQuery(scopedVisibleRuns, listSearchQuery),

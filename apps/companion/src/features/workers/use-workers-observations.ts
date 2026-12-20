@@ -6,6 +6,7 @@ import { resourceQuery } from '@farmslot/protocol/client-cache';
 import { getResourceCache, getResourceNativeOwnerId } from '../../lib/resource-cache';
 import { openNativeRunHistory, retryNativeRuns } from '../../lib/run-collections';
 import { standaloneListQueryForPrincipal } from '../../lib/sessions-screen';
+import { ownRowSearch } from '../../lib/workbench-own-rows';
 import type { SessionsScope, SessionsView } from '../../lib/workbench-sessions';
 import { useConnectionStore } from '../../store/connection';
 import { useRunStore } from '../../store/runs';
@@ -43,10 +44,16 @@ export function useWorkersObservations({
   const refused = !scope.panes && list.observation.error?.code === 'AUTH_FORBIDDEN';
   const farm = useConnectionStore((s) => s.workspaceAccess === 'farm');
   const listsRuns = refused && scope.runs && farm;
-  const runs = useRunStore((s) => (listsRuns ? s.observation : undefined));
+  const observesRuns = focused && listsRuns;
+  const runs = useLastActive(
+    focused,
+    useRunStore((s) => (observesRuns ? s.observation : undefined)),
+  );
+  const ownSearch = useMemo(() => ownRowSearch(view.query, showClosed), [showClosed, view.query]);
+  const readsHistory = observesRuns && Boolean(ownSearch?.closed);
   useEffect(() => {
-    if (focused && listsRuns && showClosed) void openNativeRunHistory();
-  }, [focused, listsRuns, showClosed]);
+    if (readsHistory) void openNativeRunHistory();
+  }, [readsHistory]);
 
   const readsPanes = scope.panes || (scope.paneWatches && watchesPanes);
   const panes = useHeldRead(focused && readsPanes, PANES_QUERY);
@@ -76,6 +83,7 @@ export function useWorkersObservations({
     refresh,
     /** The rows come from the caller's own reads because the workbench is refused. */
     ownRows: Boolean(instead),
+    ownSearch,
     runs,
   };
 }

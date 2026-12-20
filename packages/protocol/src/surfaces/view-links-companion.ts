@@ -6,6 +6,7 @@ import {
 } from './settings-view-state.js';
 import {
   isRunInventoryView,
+  nameRunsFacet,
   PRIVATE_VIEW_QUERY_PARAMETERS,
   resolvePlanTabFromParams,
   sanitizeShareableViewRoute,
@@ -164,6 +165,9 @@ export function mapCompanionSimplePathToViewRoute(
   if (path === '/work-graphs') return route('plan', { tab: 'graph' });
   if (path === '/native-file') return mapCompanionNativeFile(one, route);
   if (path === '/settings') return mapCompanionSettings(one, route);
+  // Companion's Sessions never is the run inventory, whose address `kind=run` alone would be.
+  if (path === '/workers' && one('kind') === 'run' && !one('facet'))
+    return route('terminal', { facet: 'runs' });
   const evidence = mapCompanionEvidencePath(path, one, route);
   if (evidence) return evidence;
   const collection = COMPANION_COLLECTION_TO_CC[path];
@@ -295,11 +299,8 @@ function mapRunInventoryToCompanion(params: URLSearchParams): string | null {
   const listParams = new URLSearchParams(params);
   listParams.delete('kind');
   const run = listParams.get('run');
-  // Companion's History tab lists every run; Command Center opens a bare tag there too.
-  const tab = listParams.get('runsTab');
-  if (!run && (tab === 'history' || (!tab && listParams.get('tag')))) {
-    listParams.set('runsTab', 'all');
-  }
+  // Command Center searches a bare tag in every run, active or not.
+  if (!run && !listParams.get('runsTab') && listParams.get('tag')) listParams.set('runsTab', 'all');
   return run
     ? mapRunViewToCompanion(run, listParams)
     : formatCompanionPath('/(tabs)/runs', listParams);
@@ -314,7 +315,7 @@ function mapTerminalToCompanion(params: URLSearchParams): string | null {
     appendRemainingParams(params, out, new Set(['worker']));
     return formatCompanionPath('/terminal/worker', out);
   }
-  appendRemainingParams(params, out, new Set());
+  appendRemainingParams(nameRunsFacet(params), out, new Set());
   return formatCompanionPath('/(tabs)/workers', out);
 }
 

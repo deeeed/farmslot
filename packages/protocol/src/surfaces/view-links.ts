@@ -18,6 +18,7 @@ import {
   DEFAULT_EXECUTION_PLAN_TAB,
   hasLegacyPlanBacklogParams,
   isRunInventoryView,
+  nameRunsFacet,
   normalizeViewAliasRoute,
   normalizeViewRoutePath,
   PLAN_ALIAS_ROUTE_TABS,
@@ -43,6 +44,7 @@ export {
   DEFAULT_EXECUTION_PLAN_TAB,
   hasLegacyPlanBacklogParams,
   isRunInventoryView,
+  nameRunsFacet,
   normalizeViewAliasRoute,
   normalizeViewRoutePath,
   PLAN_ALIAS_ROUTE_TABS,
@@ -64,7 +66,7 @@ export interface CompanionViewLocation {
   projects?: readonly string[];
   machines?: readonly string[];
   runFilters?: SharedRunViewSelection;
-  runsTab?: 'active' | 'all';
+  runsTab?: 'active' | 'history' | 'all';
   artifactSelection?: SharedRunArtifactSelection;
   unavailableMessage?: string;
   workerSelection?: TmuxWorkerRef;
