@@ -219,7 +219,8 @@ try {
     (error: NodeJS.ErrnoException) => error.code === 'ESRCH',
   );
   const preferences = JSON.parse(await readFile(path.join(profile, 'preferences.json'), 'utf8'));
-  assert.equal(preferences.route, '#sessions?kind=run');
+  // Saved and copied routes name Sessions by its canonical path.
+  assert.equal(preferences.route, '#terminal?kind=run');
   JSON.parse(cdp('gateway', 'fleet.status', '{}'));
   record('Confirmed quit removes the background process and leaves the gateway running');
   await launch();

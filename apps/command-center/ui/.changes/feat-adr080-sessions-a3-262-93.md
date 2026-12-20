@@ -1,2 +1,3 @@
 - Runs moved into Sessions: the sidebar has one Sessions entry, with a Run list link to the runs and an All sessions link back. Old `#runs` links open the run list with their filters and selected run, and `#run/<id>` pages are unchanged. The count of active runs stays in the activity bar.
 - Choosing Run under All now shows the Runs filter of the Sessions workbench.
+- Saved Sessions links with a search or grouping keep opening the workbench, and a copied run-list link shows the same address as the list itself.

@@ -4,10 +4,14 @@
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
+import type { Run } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import { CopilotRuntimeStore } from '../../../services/gateway/src/copilot-runtime/session-store.js';
+import { getOrchestratorTaskRoot } from '../../../services/gateway/src/core/config.js';
 import { ensureSessionLinksRecord } from '../../../services/gateway/src/native-control/session-links.js';
+import { outputManifestDigest } from '../../../services/gateway/src/run-completion/output.js';
+import { retainRunArtifacts } from '../../../services/gateway/src/run-completion/retained-artifacts.js';
 import {
   createRun,
   getRun,
@@ -92,6 +96,30 @@ const failed = await seed(
   { status: 'failed', completedAt: now },
   { flowType: 'fix-bug', tags: ['parity'] },
 );
+// The failed run kept a report, which a row, a link and the run page all lead to.
+const taskDir = path.join(getOrchestratorTaskRoot(project), 'parity-fix');
+mkdirSync(path.join(taskDir, 'artifacts'), { recursive: true });
+writeFileSync(path.join(taskDir, 'TASK.md'), '# Parity fix\n');
+writeFileSync(
+  path.join(taskDir, 'artifacts/report.md'),
+  '# Parity report\n\nPARITY-EVIDENCE-BODY\n',
+);
+const report = { path: 'artifacts/report.md', purpose: 'report', type: 'markdown' } as const;
+const failedRun: Run = getRun(failed)!;
+updateRun(failed, {
+  taskFile: path.join(taskDir, 'TASK.md'),
+  steps: failedRun.steps.map((step) =>
+    step.name === 'monitor' ? { ...step, status: 'done', outputs: { artifacts: [report] } } : step,
+  ),
+  output: {
+    capturedAt: now,
+    workerFinished: true,
+    artifactManifest: [report],
+    manifestDigest: outputManifestDigest([report]),
+  },
+});
+await persistRunNow(getRun(failed)!, 'parity proof evidence');
+await retainRunArtifacts(failed);
 const archive = await seed('PARITY-ARCHIVE', { status: 'done', completedAt: now });
 const remove = await seed('PARITY-DELETE', { status: 'done', completedAt: now });
 const stale = await seed('PARITY-STALE', { status: 'cancelled', completedAt: old, updatedAt: old });

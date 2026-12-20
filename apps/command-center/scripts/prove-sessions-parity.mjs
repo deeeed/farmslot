@@ -26,6 +26,8 @@ const STATE = `const list=all.find(e=>e.tagName==='RUN-LIST');const open=all.fin
     rows:all.filter(e=>e.dataset?.workbenchRow).map(e=>({key:e.dataset.workbenchRow,kind:e.dataset.archetype,depth:Number(e.dataset.depth),
       parent:e.dataset.parentKey??'',redacted:e.dataset.foreignRedacted==='true',text:text(e)})),
     title:text(id('workbench-inspector-title')),pane:all.find(e=>e.getAttribute('role')==='tab'&&e.getAttribute('aria-selected')==='true'&&shown(e))?.dataset.testid??'',
+    results:text(id('run-results')),groupBy:all.find(e=>/^workbench-group-/.test(e.dataset?.testid??'')&&e.getAttribute('aria-pressed')==='true')?.dataset.testid.slice(16)??'',
+    benchSearch:id('workbench-search-input')?.value??'',
     nav:all.filter(e=>e.dataset?.sidebarSection).map(e=>e.dataset.sidebarSection),
     activeNav:all.find(e=>e.dataset?.sidebarSection&&e.classList.contains('active'))?.dataset.sidebarSection??'',
     manage:text(all.find(e=>e.classList?.contains('manage')&&e.classList.contains('actions-bar'))),
@@ -43,7 +45,7 @@ const without = (params, ...keys) =>
 /** View parameters only: the shell adds its own sidebar state. */
 const viewParams = (hash) => without(query(hash), 'panels', 'sidebarWidth');
 
-/** A link must show the same view when opened, reloaded, and reached with Back and Forward. */
+/** The view a link opens must be the same direct, reloaded, and reached with Back and Forward. */
 async function everyWay({ page, drive }, matrix, name, link, expected, check) {
   const arrived = (state) => {
     assert.equal(state.hash.split('?')[0], expected.split('?')[0], `${name} route`);
@@ -55,12 +57,19 @@ async function everyWay({ page, drive }, matrix, name, link, expected, check) {
   await reload({ page });
   arrived(await reach(check, `${name}: reload`));
   await shot(`${matrix.viewport}-${name}`);
+  const left = (step) =>
+    reach((s) => s.hash.startsWith('#drops') && !check(s), `${name}: left ${step}`);
   await page.evaluate("location.hash='#drops'");
-  await reach((s) => s.hash.startsWith('#drops') && !check(s), `${name}: left`);
+  await left('by link');
   await page.evaluate('history.back()');
   arrived(await reach(check, `${name}: back`));
+  // Forward onto the view: from the page before it, not from the one after.
+  await page.evaluate(`location.hash='#drops';location.hash=${JSON.stringify(link)}`);
+  arrived(await reach(check, `${name}: in-app link`));
+  await page.evaluate('history.back()');
+  await left('by back');
   await page.evaluate('history.forward()');
-  await reach((s) => s.hash.startsWith('#drops'), `${name}: forward`);
+  arrived(await reach(check, `${name}: forward`));
   matrix.links.push({ name, link, lands: expected });
   log(`${matrix.viewport} ${name}`);
 }
@@ -113,6 +122,13 @@ async function runLinks(ctx, matrix) {
     '#sessions?kind=run&runsTab=all&flow=fix-bug',
     inventory((s) => s.refs.join() === 'PARITY-FIX'),
   );
+  // What Desktop copies and saves: the same view under the route's canonical name.
+  await go(
+    'copied-link',
+    '#terminal?kind=run&runsTab=all&flow=fix-bug',
+    '#sessions?kind=run&runsTab=all&flow=fix-bug',
+    inventory((s) => s.refs.join() === 'PARITY-FIX'),
+  );
   await go(
     'run',
     `#runs?runsTab=all&run=${runs.failed}`,
@@ -124,8 +140,19 @@ async function runLinks(ctx, matrix) {
     'run-page',
     `#run/${runs.failed}?tab=evidence`,
     `#run/${runs.failed}?tab=evidence`,
-    (s) => s.detail === runs.failed && !s.inventory,
+    (s) => s.detail === runs.failed && !s.inventory && s.results.includes('Browse files (1)'),
   );
+  const report = `artifactRun=${runs.failed}&artifact=artifacts/report.md`;
+  for (const [name, path] of [
+    ['run-evidence', `#run/${runs.failed}?`],
+    ['list-run-evidence', `#sessions?kind=run&run=${runs.failed}&`],
+  ])
+    await go(
+      name,
+      path + report,
+      path + report,
+      (s) => s.detail === runs.failed && s.page.includes('PARITY-EVIDENCE-BODY'),
+    );
   await go(
     'compare',
     `#runs/compare?a=${runs.familyRoot}&b=${runs.sibling}`,
@@ -188,6 +215,18 @@ async function runWorkflows({ client, drive, page, runs }, matrix) {
   await click("id('runs-clear-filters')");
   await reach((s) => s.refs.length > 4, 'filters cleared');
 
+  // From a row to its run to its report, and back to the list that was filtered.
+  await open({ page }, '#runs?runsTab=all&q=PARITY-FIX');
+  await click(`id('runs-row-${runs.failed}')`);
+  await reach((s) => s.detail === runs.failed && s.results.includes('Browse files (1)'), 'run');
+  await click("all.find(e=>e.tagName==='SUMMARY'&&text(e).startsWith('Browse files'))");
+  await click("all.find(e=>e.tagName==='A'&&text(e)==='report.md'&&shown(e))");
+  await reach((s) => s.page.includes('PARITY-EVIDENCE-BODY'), 'report by click');
+  await shot(`${matrix.viewport}-evidence`);
+  await click(button('Close'));
+  await click("id('runs-back-to-list')");
+  await reach((s) => s.inventory && !s.detail && s.refs.join() === 'PARITY-FIX', 'list again');
+
   await select('archive', 'PARITY-ARCHIVE');
   await shot(`${matrix.viewport}-bulk-select`);
   await click(button('Archive'));
@@ -212,7 +251,14 @@ async function runWorkflows({ client, drive, page, runs }, matrix) {
   await shot(`${matrix.viewport}-cleanup`);
   await click(button('Confirm Cleanup'));
   await gone(runs.stale);
-  matrix.workflows = ['filters', 'bulk archive', 'bulk delete', 'bulk compare', 'cleanup'];
+  matrix.workflows = [
+    'filters',
+    'row to evidence',
+    'bulk archive',
+    'bulk delete',
+    'bulk compare',
+    'cleanup',
+  ];
   log('run workflows');
 }
 
@@ -296,7 +342,7 @@ async function workbench(ctx, matrix) {
   const view = {
     facet: 'holding-device',
     kind: 'run',
-    sessionGroup: 'state',
+    sessionGroup: 'flat',
     sel: `run:${runs.nested}`,
     pane: 'resources',
   };
@@ -309,7 +355,23 @@ async function workbench(ctx, matrix) {
     (s) =>
       s.workbench &&
       s.title.includes('Started from the lead chat') &&
+      s.groupBy === 'flat' &&
       s.pane === 'workbench-tab-resources',
+  );
+  // A workbench link saved before the run list had this address: only the workbench searches so.
+  const saved = '#sessions?kind=run&sessionQuery=PARITY-LINKED&sessionGroup=project';
+  await everyWay(
+    ctx,
+    matrix,
+    'saved-workbench-search',
+    saved,
+    saved,
+    (s) =>
+      s.workbench &&
+      !s.inventory &&
+      s.benchSearch === 'PARITY-LINKED' &&
+      s.groupBy === 'project' &&
+      s.rows.map((row) => row.key).join() === `run:${runs.linked}`,
   );
   await open({ page }, `#sessions?sel=${encodeURIComponent(`run:${runs.nested}`)}&pane=resources`);
   await reach((s) => s.pane === 'workbench-tab-resources', 'resources pane');
@@ -329,17 +391,44 @@ function companionRoundTrips({ failed, familyRoot }) {
     [
       '#runs?runsTab=all&flow=fix-bug&sort=oldest',
       '/(tabs)/runs?runsTab=all&flow=fix-bug&sort=oldest',
-      '#terminal?kind=run',
+      '#terminal?kind=run&runsTab=all&flow=fix-bug&sort=oldest',
     ],
-    ['#sessions?kind=run&tag=parity', '/(tabs)/runs?tag=parity', '#terminal?kind=run&tag=parity'],
-    [`#runs?run=${failed}`, `/workspace/run/${failed}/evidence`, `#run/${failed}`],
-    [`#run/${failed}?tab=timeline`, `/workspace/run/${failed}/timeline`, `#run/${failed}`],
+    [
+      `#runs?runsTab=all&family=${familyRoot}&lane=production&status=failed&q=deploy`,
+      `/(tabs)/runs?runsTab=all&family=${familyRoot}&lane=production&status=failed&q=deploy`,
+      `#terminal?kind=run&runsTab=all&family=${familyRoot}&lane=production&status=failed&q=deploy`,
+    ],
+    [
+      '#sessions?kind=run&tag=parity',
+      '/(tabs)/runs?tag=parity&runsTab=all',
+      '#terminal?kind=run&tag=parity&runsTab=all',
+    ],
+    [
+      `#runs?run=${failed}`,
+      `/workspace/run/${failed}/evidence`,
+      `#run/${failed}?panel=evidence&tab=evidence`,
+    ],
+    [
+      `#run/${failed}?artifactRun=${failed}&artifact=artifacts/a.mp4&artifactTrace=7`,
+      `/evidence/${failed}?evidence=artifacts%2Fa.mp4&recipeRun=decision-evidence&artifactTrace=7`,
+      `#run/${failed}?panel=evidence&tab=evidence&artifactRun=${failed}&artifact=artifacts/a.mp4&artifactTrace=7`,
+    ],
+    [
+      `#run/${failed}?tab=timeline`,
+      `/workspace/run/${failed}/timeline`,
+      `#run/${failed}?panel=timeline`,
+    ],
     [`#family/${familyRoot}`, `/family/${familyRoot}`, `#family/${familyRoot}`],
     ['#sessions/proof-1', '/workspace/slot/proof-1/terminal', '#terminal/proof-1'],
     [
-      '#sessions?facet=runs&sessionGroup=state',
-      '/(tabs)/workers?facet=runs&sessionGroup=state',
-      '#terminal?facet=runs',
+      '#sessions?kind=run&sessionQuery=deploy&sessionGroup=project',
+      '/(tabs)/workers?kind=run&sessionQuery=deploy&sessionGroup=project',
+      '#terminal?kind=run&sessionQuery=deploy&sessionGroup=project',
+    ],
+    [
+      '#sessions?facet=runs&sessionGroup=flat&sel=run:r1&pane=pipeline',
+      '/(tabs)/workers?facet=runs&sessionGroup=flat&sel=run%3Ar1&pane=pipeline',
+      '#terminal?facet=runs&sessionGroup=flat&sel=run:r1&pane=pipeline',
     ],
   ];
   return trips.map(([view, companion, back]) => {
@@ -348,7 +437,8 @@ function companionRoundTrips({ failed, familyRoot }) {
     const returned = viewRouteFromCompanionLink(
       `farmslot://${companion.replace(/^\/(\(tabs\)\/)?/, '')}`,
     );
-    assert.ok(returned?.startsWith(back), `${companion} returned ${returned}`);
+    assert.equal(returned?.split('?')[0], back.split('?')[0], companion);
+    assert.deepEqual(query(returned), query(back), companion);
     return { view, companion, returned };
   });
 }

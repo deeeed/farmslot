@@ -433,7 +433,7 @@ test('#runs lands on the Sessions run inventory with every parameter it carried'
     ['#runs', '#sessions?kind=run'],
     [`#runs?${query}`, `#sessions?kind=run&${query}`],
     [`#sessions?kind=run&${query}`, undefined],
-    [`#terminal?kind=run&${query}`, undefined],
+    [`#terminal?kind=run&${query}`, `#sessions?kind=run&${query}`],
   ] as const) {
     const resolved = resolve(currentHash);
     assert.equal(resolved.route, 'runs', currentHash);
@@ -448,6 +448,11 @@ test('#runs lands on the Sessions run inventory with every parameter it carried'
   assert.equal(pane.route, 'terminal');
   assert.equal(pane.terminalRunParam, 'r1');
   assert.equal(resolve('#sessions/slot-1?kind=run').slotParam, 'slot-1');
-  for (const workbench of ['facet=runs', 'kind=run&facet=needs-you', 'kind=run&sel=run%3Ar1'])
+  for (const workbench of [
+    'facet=runs',
+    'kind=run&facet=needs-you',
+    'kind=run&sel=run%3Ar1',
+    'kind=run&sessionQuery=deploy&sessionGroup=project',
+  ])
     assert.equal(resolve(`#sessions?${workbench}`).route, 'terminal', workbench);
 });

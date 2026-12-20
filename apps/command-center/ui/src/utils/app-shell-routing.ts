@@ -238,13 +238,14 @@ function resolveDirectFarmRoute(
   };
 }
 
-/** The canonical hash a shell alias is rewritten to; nothing for a route that is not an alias. */
+/** The hash an alias is rewritten to, so one view has one address; nothing for any other route. */
 function shellAliasTarget(
   rawPath: string,
   hash: string,
   selection: URLSearchParams,
 ): string | undefined {
-  if (rawPath === 'runs') return runInventoryHash(selection);
+  const inventory = hash === 'terminal' && isRunInventoryView(selection);
+  if (inventory && rawPath !== 'sessions') return runInventoryHash(selection);
   return isCanonicalizedShellAlias(rawPath) ? buildHash(hash, selection) : undefined;
 }
 

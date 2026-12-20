@@ -142,7 +142,7 @@ openLink(`farmslot://gate/${runId}`);
 await waitFor(
   () =>
     value('(async()=> (await window.farmslotDesktop.loadPreferences()).route)()') ===
-    `#runs?run=${runId}`,
+    `#terminal?kind=run&run=${runId}`,
 );
 assert.equal(value('location.pathname'), '/settings');
 cdp('fill', '-', '#gateway-url', gateway);
@@ -160,7 +160,7 @@ await native(
 await waitFor(
   () =>
     execFileSync('/usr/bin/pbpaste', { encoding: 'utf8', timeout: 5000 }) ===
-    `farmslot://view/#runs?run=${runId}`,
+    `farmslot://view/#terminal?kind=run&run=${runId}`,
 );
 record('native menu copies a credential-free run link');
 await native('e.BrowserWindow.getAllWindows()[0].hide();return true;');
