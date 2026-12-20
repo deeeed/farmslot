@@ -18,6 +18,7 @@ for (const skillName of [
   'recipe-doctor',
   'recipe-harness',
   'proof-before-pr',
+  'observable-work',
   'local-eval',
   'project-adopt',
   'packet',

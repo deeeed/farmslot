@@ -1,0 +1,52 @@
+import { successor } from './edits.js';
+import { invalid, refused } from './errors.js';
+import type { WorkSnapshot, WorkState } from './schema.js';
+
+// Observable Work Spec v1 §4: one recorded outcome per question, decided under the owner's lock.
+
+export const WORK_RESOLUTIONS = ['accept', 'reject', 'withdraw'] as const;
+export type WorkResolution = (typeof WORK_RESOLUTIONS)[number];
+export const isWorkResolution = (value: unknown): value is WorkResolution =>
+  WORK_RESOLUTIONS.some((resolution) => resolution === value);
+
+/** The revision a question is frozen at: a pending reply is the only write after it. */
+export function questionRevision(snapshot: WorkSnapshot): number | undefined {
+  if (!snapshot.ask) return undefined;
+  return snapshot.ask.reply === undefined ? snapshot.seq : snapshot.seq - 1;
+}
+
+/** A responder's proposal. The caller has already matched `seq` to the question's revision. */
+export function applyReply(current: WorkSnapshot, key: string, at: number): WorkSnapshot {
+  const details = { currentSeq: current.seq };
+  if (!current.ask) throw refused('no question is open', details);
+  if (current.ask.reply !== undefined)
+    throw refused('the question already has a reply; the first one wins', details);
+  if (!Object.hasOwn(current.ask.choices, key))
+    throw invalid(
+      `${JSON.stringify(key)} is not a choice; choose ${Object.keys(current.ask.choices).join(' or ')}`,
+      details,
+    );
+  return successor(current, { ...current, ask: { ...current.ask, reply: key } }, at);
+}
+
+/** The owner closes the question and names the next state in the same commit. */
+export function applyResolve(
+  current: WorkSnapshot,
+  resolution: WorkResolution,
+  state: WorkState,
+  at: number,
+): WorkSnapshot {
+  const details = { currentSeq: current.seq };
+  const q = questionRevision(current);
+  if (!current.ask || q === undefined) throw refused('no question is open', details);
+  const { ask, ...rest } = current;
+  if (resolution === 'withdraw') {
+    if (ask.reply !== undefined)
+      throw refused('a reply arrived first; accept or reject it', details);
+    return successor(current, { ...rest, state, last: { q } }, at);
+  }
+  if (ask.reply === undefined)
+    throw refused(`there is no reply to ${resolution}; withdraw the question instead`, details);
+  const last = resolution === 'accept' ? { q, accepted: ask.reply } : { q };
+  return successor(current, { ...rest, state, last }, at);
+}

@@ -1,0 +1,1 @@
+- Add `farmslot work` to report one attempt at some work, ask and answer a decision, verify its proof, and project a Farmslot task, with no gateway needed.

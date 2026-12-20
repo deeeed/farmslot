@@ -1,0 +1,375 @@
+import { createHash } from 'node:crypto';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
+import path from 'node:path';
+
+import {
+  isRecord,
+  isTerminalWorkerSignalStatus,
+  isWorkerSignalStatus,
+  privateEvidenceTextIssue,
+  redactCommandCredentials,
+  redactPrivateOrigins,
+  type WorkerSignalStatus,
+} from '@farmslot/protocol';
+import {
+  checklistStepName,
+  enumerateChecklistCheckboxes,
+  INTERACTIVE_CHECKLIST_MARKDOWN,
+  signalFileForChecklist,
+  SUBTASK_ID_PATTERN,
+  SUBTASK_INDEX_FILE,
+  subtaskPaths,
+  SUBTASKS_DIR,
+  TASK_PROGRESS_MARKDOWN,
+} from '@farmslot/protocol/checklist-target';
+
+import { substantiveChange, successor } from './edits.js';
+import { errnoOf, invalid, ioFailure, ObservableWorkError } from './errors.js';
+import { createLockFile, ensureDirectory, publishFile, readRegularFile } from './files.js';
+import type { JsonObject } from './json.js';
+import { withFileLock } from './lock.js';
+import { isTerminalWorkState, WORK_ID, type WorkSnapshot, type WorkState } from './schema.js';
+import {
+  createWorkUnit,
+  findWorkUnit,
+  mutateWorkUnit,
+  newWorkId,
+  OWNER_LOCK_FILE,
+  type WorkStoreOptions,
+} from './store.js';
+
+// Observable Work Spec v1 §10.3. SIGNAL.json and the checklist are the only authority for a
+// managed run; work.json is a projection this module alone writes. Task paths stay in here.
+
+export const FARMSLOT_RUN_PRODUCER = 'io.farmslot.run';
+/** Not a unit id, so collection readers pass over it. */
+const PROJECTIONS_DIR = '.farmslot-projections';
+const MAPPING_FILE = 'unit.json';
+const MAX_AUTHORITY_BYTES = 4 * 1024 * 1024;
+
+export interface ReconcileOptions extends WorkStoreOptions {
+  taskDir: string;
+  /** The run's own identity. Defaults to the physical task directory, never to its name. */
+  run?: string;
+  /** A registered child unit (ADR-060) instead of the task's own checklist. */
+  subtask?: string;
+  title?: string;
+}
+
+export interface ReconcileResult {
+  outcome: 'created' | 'updated' | 'unchanged' | 'deferred';
+  /** Why nothing was projected. The next reconcile reads the authority again. */
+  reason?: string;
+  snapshot?: WorkSnapshot;
+}
+
+/** The fields this projector owns. Every other field of the unit is preserved. */
+interface Projection {
+  title: string;
+  state: WorkState;
+  note?: string;
+  plan?: { total: number; done: number; current?: string };
+  progressAt?: number;
+}
+
+interface Authority {
+  signal: Record<string, unknown>;
+  status: WorkerSignalStatus;
+  attemptId: string;
+  contextId: string;
+  checklist: string;
+}
+
+const STATES: Record<WorkerSignalStatus, WorkState> = {
+  running: 'running',
+  blocked: 'blocked',
+  complete: 'done',
+  done: 'done',
+  failed: 'failed',
+};
+
+/** One plain line without credentials, private addresses, local paths or email addresses. */
+export function scrubWorkText(value: string, limit: number): string | undefined {
+  const line = value
+    .replace(/\p{Cs}/gu, '')
+    .replace(/[\p{Cc}\s]+/gu, ' ')
+    .trim();
+  const clean = redactPrivateOrigins(redactCommandCredentials(line).text)
+    .replace(/\b[Bb]earer +\S+/g, '[REDACTED]')
+    .replace(/[^\s@"'<>()]+@[^\s@"'<>()]+\.[^\s@"'<>()]+/g, '[email]')
+    .split(' ')
+    .map((word) => (privateEvidenceTextIssue(word) || /^["'(]?~\//.test(word) ? '[path]' : word))
+    .join(' ');
+  const characters = [...clean];
+  if (!characters.length) return undefined;
+  return characters.length <= limit ? clean : `${characters.slice(0, limit - 1).join('')}…`;
+}
+
+function readText(taskDir: string, name: string): string | undefined {
+  const file = path.join(taskDir, name);
+  try {
+    if (statSync(file).size > MAX_AUTHORITY_BYTES) throw invalid(`${file} is too large`);
+    return readFileSync(file, 'utf8');
+  } catch (error) {
+    if (errnoOf(error) === 'ENOENT') return undefined;
+    throw ioFailure(`Cannot read ${file}`, error);
+  }
+}
+
+function readRecord(taskDir: string, name: string): Record<string, unknown> | undefined {
+  const text = readText(taskDir, name);
+  if (text === undefined) return undefined;
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    throw invalid(`${name} is not valid JSON: ${String(error)}`);
+  }
+  if (!isRecord(value)) throw invalid(`${name} is not a JSON object`);
+  return value;
+}
+
+interface AuthorityFiles {
+  checklist: readonly string[];
+  signal: string;
+}
+
+function authorityFiles(subtask: string | undefined): AuthorityFiles {
+  if (subtask === undefined)
+    return {
+      checklist: [INTERACTIVE_CHECKLIST_MARKDOWN, TASK_PROGRESS_MARKDOWN],
+      signal: signalFileForChecklist(INTERACTIVE_CHECKLIST_MARKDOWN),
+    };
+  if (!SUBTASK_ID_PATTERN.test(subtask)) throw invalid(`${subtask} is not a subtask id`);
+  const paths = subtaskPaths(subtask);
+  return { checklist: [paths.checklist], signal: paths.signal };
+}
+
+/** Both files of one moment: `mark` replaces them one after the other. */
+function readAuthority(taskDir: string, files: AuthorityFiles): Authority | string {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const before = readText(taskDir, files.signal);
+    if (before === undefined) return `there is no ${files.signal}`;
+    const checklist = files.checklist
+      .map((name) => readText(taskDir, name))
+      .find((text) => text !== undefined);
+    const signal = readRecord(taskDir, files.signal);
+    if (before !== readText(taskDir, files.signal) || !signal) continue;
+    if (checklist === undefined) return `there is no ${files.checklist[0]}`;
+    if (!isWorkerSignalStatus(signal.status))
+      throw invalid(`${files.signal} has an unknown status`);
+    if (typeof signal.attemptId !== 'string' || !signal.attemptId)
+      return `${files.signal} names no attempt; mark start records one`;
+    return {
+      signal,
+      status: signal.status,
+      attemptId: signal.attemptId,
+      contextId: typeof signal.contextId === 'string' ? signal.contextId : '',
+      checklist,
+    };
+  }
+  return `${files.signal} kept changing while it was read`;
+}
+
+function latestProgress(signal: Record<string, unknown>): number | undefined {
+  const timing = signal.checklistTiming;
+  if (!isRecord(timing) || !Array.isArray(timing.events)) return undefined;
+  const times = timing.events
+    .map((event) =>
+      isRecord(event) && typeof event.checkedAt === 'string' ? Date.parse(event.checkedAt) : NaN,
+    )
+    .filter((time) => Number.isSafeInteger(time) && time >= 0);
+  return times.length ? Math.max(...times) : undefined;
+}
+
+function noteOf({ signal, status }: Authority): string | undefined {
+  const wait = signal.waitingForOperator;
+  if (status === 'running') {
+    if (!isRecord(wait)) return undefined;
+    const reason = typeof wait.reason === 'string' ? wait.reason : '';
+    return scrubWorkText(`Waiting for operator: ${reason}`, 512);
+  }
+  return typeof signal.reason === 'string' ? scrubWorkText(signal.reason, 512) : undefined;
+}
+
+/** The projection the authority supports, or why it cannot be projected yet. */
+function project(authority: Authority, options: ReconcileOptions, taskDir: string) {
+  const { signal, status, checklist } = authority;
+  const rows = enumerateChecklistCheckboxes(checklist);
+  const open = rows.filter((row) => !row.checked);
+  // `mark no-change` ends a run early by design and leaves the remaining rows unchecked. So does
+  // a failure. Any other success with unchecked rows contradicts its own checklist.
+  const endsEarly =
+    status === 'failed' ||
+    signal.disposition === 'already_fixed' ||
+    signal.disposition === 'not_reproducible';
+  if (isTerminalWorkerSignalStatus(status) && status !== 'blocked' && open.length && !endsEarly)
+    return `the signal is ${status} but ${open.length} checklist row(s) are unchecked`;
+  const heading = /^#\s+(.+)$/m;
+  const title =
+    options.title ??
+    heading.exec(readText(taskDir, TASK_PROGRESS_MARKDOWN) ?? '')?.[1] ??
+    heading.exec(checklist)?.[1];
+  const current = open[0] && scrubWorkText(checklistStepName(open[0].rawLabel), 120);
+  const waiting = status === 'running' && isRecord(signal.waitingForOperator);
+  const projection: Projection = {
+    title: (title && scrubWorkText(title, 120)) || 'Farmslot run',
+    state: waiting ? 'blocked' : STATES[status],
+  };
+  const note = noteOf(authority);
+  if (note) projection.note = note;
+  if (rows.length)
+    projection.plan = {
+      total: rows.length,
+      done: rows.length - open.length,
+      ...(current ? { current } : {}),
+    };
+  const progressAt = latestProgress(signal);
+  if (progressAt !== undefined) projection.progressAt = progressAt;
+  return projection;
+}
+
+const mappingDirectory = (root: string, run: string, contextId: string, attemptId: string) =>
+  path.join(
+    root,
+    PROJECTIONS_DIR,
+    createHash('sha256')
+      .update(JSON.stringify([run, contextId, attemptId]))
+      .digest('hex'),
+  );
+
+function readMapping(directory: string): string | undefined {
+  const bytes = readRegularFile(directory, MAPPING_FILE, 1024);
+  if (!bytes) return undefined;
+  const id = bytes.toString('utf8').trim();
+  if (!WORK_ID.test(id)) throw invalid(`${path.join(directory, MAPPING_FILE)} is not valid`);
+  return id;
+}
+
+/** Hold this attempt's projector lock: one projector reads the authority and writes at a time. */
+function asProjector<T>(directory: string, options: ReconcileOptions, action: () => T): T {
+  const lock = path.join(directory, OWNER_LOCK_FILE);
+  ensureDirectory(directory);
+  try {
+    createLockFile(lock);
+  } catch (error) {
+    // The lock file is created once and then shared by every projector of this attempt.
+    if (errnoOf(error) !== 'EEXIST') throw ioFailure(`Cannot create ${lock}`, error);
+  }
+  return withFileLock(lock, action, {
+    timeoutMs: options.lockTimeoutMs,
+    strategy: options.lockStrategy,
+  });
+}
+
+/** The published unit, or undefined when a new id is needed (§3.2 recovery). */
+function usableUnit(root: string, id: string | undefined, state: WorkState) {
+  if (id === undefined) return undefined;
+  let current: WorkSnapshot | undefined;
+  try {
+    current = findWorkUnit(root, id)?.snapshot;
+  } catch (error) {
+    // A corrupt projection is left in place, quarantined, and replaced by a fresh unit.
+    if (error instanceof ObservableWorkError && error.kind === 'invalid') return undefined;
+    throw error;
+  }
+  // The same attempt went on after its unit closed: reopening means a new id.
+  if (current && isTerminalWorkState(current.state) && current.state !== state) return undefined;
+  return current;
+}
+
+function parentUnit(
+  taskDir: string,
+  run: string,
+  authority: Authority,
+  options: ReconcileOptions,
+): { parent?: string } | string {
+  if (options.subtask === undefined) return {};
+  const index = readRecord(taskDir, `${SUBTASKS_DIR}/${SUBTASK_INDEX_FILE}`);
+  const units: unknown[] = Array.isArray(index?.units) ? index.units : [];
+  const unit = units.find((entry) => isRecord(entry) && entry.id === options.subtask);
+  const link = isRecord(unit) && isRecord(unit.parent) ? unit.parent : undefined;
+  if (typeof link?.checklist !== 'string') return `${options.subtask} is not a registered child`;
+  const signal = readRecord(taskDir, signalFileForChecklist(path.basename(link.checklist)));
+  const contextId = typeof signal?.contextId === 'string' ? signal.contextId : '';
+  const id = readMapping(mappingDirectory(options.root, run, contextId, authority.attemptId));
+  return id === undefined
+    ? 'the parent attempt has no unit yet; reconcile it first'
+    : { parent: id };
+}
+
+function createProjection(
+  directory: string,
+  projection: Projection,
+  parent: { parent?: string },
+  options: ReconcileOptions,
+): ReconcileResult {
+  // The id is recorded first. A crash before the unit exists leaves an id that no unit has, and
+  // the next projector replaces it.
+  const id = newWorkId();
+  publishFile(directory, MAPPING_FILE, Buffer.from(`${id}\n`), options.io);
+  const input: JsonObject = {
+    producer: FARMSLOT_RUN_PRODUCER,
+    title: projection.title,
+    state: projection.state,
+    ...(projection.note ? { note: projection.note } : {}),
+    ...(projection.plan ? { plan: { ...projection.plan } } : {}),
+    ...(projection.progressAt === undefined ? {} : { progressAt: projection.progressAt }),
+    ...parent,
+  };
+  return { outcome: 'created', snapshot: createWorkUnit(input, options, id) };
+}
+
+function updateProjection(
+  id: string,
+  projection: Projection,
+  options: ReconcileOptions,
+): ReconcileResult {
+  let question = false;
+  const { snapshot, changed } = mutateWorkUnit(id, options, (current, at) => {
+    question = current.ask !== undefined;
+    if (question || isTerminalWorkState(current.state)) return null;
+    const { title: _t, state: _s, note: _n, plan: _p, progressAt: _a, ...kept } = current;
+    const candidate = { ...kept, ...projection };
+    return substantiveChange(current, candidate) ? successor(current, candidate, at) : null;
+  });
+  if (question)
+    return {
+      outcome: 'deferred',
+      reason: 'a question is open; its owner closes it first',
+      snapshot,
+    };
+  return { outcome: changed ? 'updated' : 'unchanged', snapshot };
+}
+
+/**
+ * Reread the authority and publish what differs. It always reads both files, whether or not a
+ * unit exists, so a projection a crash left behind is corrected by the next call.
+ */
+export function reconcileFarmslotTask(options: ReconcileOptions): ReconcileResult {
+  const files = authorityFiles(options.subtask);
+  let taskDir: string;
+  try {
+    taskDir = realpathSync(options.taskDir);
+  } catch (error) {
+    throw invalid(`No task directory at ${options.taskDir}: ${String(error)}`);
+  }
+  const run = options.run ?? `task-dir:${taskDir}`;
+  const first = readAuthority(taskDir, files);
+  if (typeof first === 'string') return { outcome: 'deferred', reason: first };
+  const directory = mappingDirectory(options.root, run, first.contextId, first.attemptId);
+  return asProjector(directory, options, () => {
+    // The first read only chose the lock. What is published is read while holding it.
+    const authority = readAuthority(taskDir, files);
+    if (typeof authority === 'string') return { outcome: 'deferred', reason: authority };
+    if (authority.attemptId !== first.attemptId || authority.contextId !== first.contextId)
+      return { outcome: 'deferred', reason: 'a new attempt started; reconcile again' };
+    const projection = project(authority, options, taskDir);
+    if (typeof projection === 'string') return { outcome: 'deferred', reason: projection };
+    const current = usableUnit(options.root, readMapping(directory), projection.state);
+    if (current) return updateProjection(current.id, projection, options);
+    const parent = parentUnit(taskDir, run, authority, options);
+    if (typeof parent === 'string') return { outcome: 'deferred', reason: parent };
+    return createProjection(directory, projection, parent, options);
+  });
+}
