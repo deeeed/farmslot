@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import type { Command } from 'commander';
 
+import { readSinkCredential } from '@farmslot/credential-store';
 import {
   createEvidencePublisher,
   directoryStore,
@@ -14,6 +15,7 @@ import {
   type EvidencePublishPolicy,
   isRecord,
   type ProjectEvidenceConfig,
+  renderEvidencePrSummary,
   resolveEvidencePublishPolicy,
   validateProjectEvidenceConfig,
 } from '@farmslot/protocol';
@@ -24,10 +26,6 @@ import { dropEvidencePublisher } from '../evidence-drop-publisher.js';
 import { evidenceScrubber } from '../traces/evidence-scrubber.js';
 
 import { projectRecipeHostOptions } from './recipe-project.js';
-
-/** One variable per credential name, so a project can only be sent the secret it names. */
-const credentialEnv = (name: string) =>
-  `FARMSLOT_EVIDENCE_TOKEN_${name.toUpperCase().replace(/[^A-Z0-9]/gu, '_')}`;
 
 /** Beside the evidence, ready for `gh pr create --body-file`. */
 const PR_MARKDOWN_FILE = 'pr-proof.md';
@@ -109,12 +107,7 @@ export async function bundleRun(runDir: string, options: BundleOptions, cmd: Com
     resolveDir: (dir) => path.resolve(project.root, dir),
     drops: () =>
       dropEvidencePublisher(resolveContext(cmd), { repo: revision.name, pr: options.pr }),
-    credential: (name) => {
-      const variable = credentialEnv(name);
-      const secret = process.env[variable]?.trim();
-      if (!secret) throw usage(`Set ${variable} to the secret of the credential ${name}.`);
-      return secret;
-    },
+    credential: (name) => readSinkCredential(name),
   });
   const { RECIPE_CLI_VERSION } = await import('@farmslot/recipe-cli');
   const { bundle, blobs, runPassed } = await shared.bundleRunEvidence(runFolder, {
@@ -157,6 +150,7 @@ export async function bundleRun(runDir: string, options: BundleOptions, cmd: Com
     mode,
     tier,
     ...publication,
+    prSummary: renderEvidencePrSummary(bundle, publication, runPassed),
     ...(prMarkdown ? { prMarkdown } : {}),
   };
 }

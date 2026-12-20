@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import type { EvidencePublication, EvidenceReviewBundle } from '@farmslot/protocol';
+
 import type { ProjectVars, RawPoolJson, SlotVars } from '../core/config.js';
 import type { ExecResult } from '../core/exec.js';
 
@@ -23,6 +25,39 @@ async function makeTaskDir(withProse = true): Promise<string> {
   if (withProse)
     await writeFile(path.join(root, 'artifacts', 'pr-description.md'), '## **Description**\n\nx\n');
   return root;
+}
+
+const PUBLICATION: EvidencePublication = {
+  sink: 's3',
+  bundleId: `sha256:${'a'.repeat(64)}`,
+  reviewUrl: 'https://evidence.example/bundles/aaaa/index.html',
+  bundleUrl: 'https://evidence.example/bundles/aaaa/bundle.json',
+};
+
+function evidenceBundle(): EvidenceReviewBundle {
+  const check = { expectations: [], stills: [] };
+  return {
+    schema: 'farmslot-evidence-review-bundle-v1',
+    task: { initialAsk: 'Let me clear a search.' },
+    repo: { name: 'acme/notes', baseSha: '1'.repeat(40), headSha: '2'.repeat(40) },
+    run: { id: 'run-1', recipe: 'Notes', endedAt: '2026-12-18T16:42:00.000Z', producer: 'test' },
+    criteria: [
+      {
+        id: 'AC-1',
+        text: 'Clear turns on.',
+        registration: 'registered',
+        verdict: 'failed',
+        cases: [
+          { id: 'web', label: 'web', verdict: 'proven', ...check },
+          { id: 'mobile', label: 'mobile', verdict: 'failed', ...check },
+        ],
+        counts: { proven: 1, failed: 1, missing: 0, scopeReview: 0 },
+      },
+    ],
+    story: [],
+    policy: { mode: 'stills', tier: 'org' },
+    redaction: { scrubber: 'test', version: 1 },
+  };
 }
 
 function deps(overrides: Partial<PrBodyRenderDeps> & { calls: string[] }): PrBodyRenderDeps {
@@ -265,4 +300,40 @@ test('declared provider rendering refuses missing or conflicting host roots befo
   );
   assert.ok(typeof plain !== 'string');
   assert.equal(plain.machineEnv, undefined);
+});
+
+test('renderPrBody adds the criteria table and the review link after the pack text', async () => {
+  const root = await makeTaskDir();
+  try {
+    const run = makeRun({ taskFile: path.join(root, 'task.md'), slotId: 'macwork-mmdev-1' });
+    const evidence = { bundle: evidenceBundle(), publication: PUBLICATION };
+    const outcome = await renderPrBody(run, deps({ calls: [] }), evidence);
+    assert.equal(
+      outcome.body,
+      [
+        '## **Description**',
+        '',
+        'rendered',
+        '',
+        '## Evidence review',
+        '',
+        '**1 failed** at `222222222222`',
+        '',
+        '| AC | Criterion | Verdict | Cases |',
+        '| --- | --- | --- | --- |',
+        '| AC-1 | Clear turns on. | ❌ failed | 1 proven, 1 failed |',
+        '',
+        `[Open Evidence Review](${PUBLICATION.reviewUrl})`,
+        '',
+      ].join('\n'),
+    );
+    const local = await renderPrBody(run, deps({ calls: [] }), {
+      ...evidence,
+      publication: { ...PUBLICATION, reviewUrl: `file://${root}/index.html` },
+    });
+    assert.match(local.body!, /AC-1/);
+    assert.ok(!local.body!.includes(root), 'a local page is never linked');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

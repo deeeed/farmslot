@@ -37,10 +37,12 @@ const { reviewUrl } = await publishEvidence(bundle, blobs, publisher);
 | ------------ | ------------------------------------------------------------------------------------------------------------------- |
 | `local-drop` | A folder, never through a symbolic link. Without `dir`, the host supplies a publisher for Farmslot Drops (`drops`). |
 | `http`       | `HEAD` and `PUT` with a bearer credential. A redirect fails, so the credential never follows one.                   |
-| `s3`         | AWS, R2 or MinIO. The host supplies the client as an `EvidenceObjectStore` (`s3`).                                  |
+| `s3`         | AWS, R2 or MinIO, through `HEAD` and `PUT` signed here. No AWS SDK. A redirect is refused.                          |
 
-No S3 client ships here: `createEvidencePublisher` fails with `EVIDENCE_SINK_UNAVAILABLE` when the
-host supplies none.
+The host resolves a credential name to its secret (`credential`). For `s3` the secret is
+`ACCESS_KEY_ID:SECRET_ACCESS_KEY`, with `:SESSION_TOKEN` for temporary credentials. The key needs to
+read, write and list: without the list right S3 answers 403 for a missing object, and the publish
+stops.
 
 ## Source layout
 
@@ -50,6 +52,8 @@ host supplies none.
 | `src/review-styles.ts` | Its stylesheet, including the CSS tabs                              |
 | `src/publish.ts`       | Key layout, upload order and the publisher for each sink            |
 | `src/object-store.ts`  | The `has`/`put` storage contract, with folder and HTTP stores       |
+| `src/s3-store.ts`      | The same contract over any S3 API                                   |
+| `src/sigv4.ts`         | AWS Signature Version 4 for one object request                      |
 | `src/run-page.ts`      | The local run and history pages, their sections and template loader |
 | `src/escape.ts`        | HTML escaping both pages use                                        |
 
@@ -65,4 +69,5 @@ host supplies none.
 ```sh
 yarn workspace @farmslot/evidence-viewer quality
 yarn e2e:evidence-review # records, bundles and reads a real run in headless Chrome
+yarn e2e:evidence-s3     # publishes one to an S3 API and reads it from the bucket
 ```

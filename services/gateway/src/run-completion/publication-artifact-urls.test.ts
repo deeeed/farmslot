@@ -7,7 +7,7 @@ import test from 'node:test';
 
 await import('../runtime/mock-pty.test-support.js');
 const { uploadedArtifactUrl, assertUploadedArtifactUrlsReachable } =
-  await import('./publication-artifacts.js');
+  await import('./github-artifacts-publisher.js');
 
 test('uploaded URLs and HEAD verification preserve literal percent escapes and special filename characters', async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'publication-artifact-urls-'));

@@ -253,3 +253,8 @@ accounts do not change. Node owner reassignment and retirement of temporary
 person identities are separate operator actions, after active sessions and
 owner-scoped configuration have been preserved; no history is migrated by this
 feature.
+
+## Evidence sinks
+
+`farmslot credential sink <name>` is different: it stores a secret Farmslot sends, not one it checks.
+The [evidence viewer guide](../../apps/docs/docs/reference/evidence-viewer.md#publishing) covers it.

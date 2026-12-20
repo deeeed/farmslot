@@ -23,8 +23,10 @@ import { createEmitter } from '../envelope.js';
 import { exchangePerson, probeGatewayAuth, verifyAndSavePersonExchange } from '../gateway-auth.js';
 import { loadProfiles, profileForUrl, saveProfiles } from '../gateway-profiles.js';
 
+import { credentialCommand } from './credential-sink.js';
+
 export function registerCredentialCommands(program: Command): void {
-  const credential = program.command('credential').description('Manage gateway credentials');
+  const credential = credentialCommand(program);
 
   credential
     .command('issue')
