@@ -3,9 +3,9 @@ import {
   type GatewayDoctorCheck,
   type GatewayDoctorSection,
   nodeDeployCommand,
+  nodeParityActionRefusal,
   type NodeParityFix,
   type NodeParityFixAction,
-  nodeParityActionRefusal,
 } from '@farmslot/protocol';
 import { isLoopbackHost } from '@farmslot/protocol/node/loopback-host';
 

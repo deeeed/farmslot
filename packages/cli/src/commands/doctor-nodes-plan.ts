@@ -4,8 +4,8 @@ import {
   type GatewayDoctorCheck,
   type GatewayDoctorResult,
   type GatewayDoctorSection,
-  type NodeParityFixAction,
   nodeParityActionRefusal,
+  type NodeParityFixAction,
 } from '@farmslot/protocol';
 import { isLoopbackHost } from '@farmslot/protocol/node/loopback-host';
 import { shellQuote, shellQuoteArg } from '@farmslot/recipe-cli/harness';
