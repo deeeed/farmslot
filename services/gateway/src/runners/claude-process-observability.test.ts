@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 import {
+  buildClaudeProcessProbeCommand,
   buildClaudePromptAcceptanceCommand,
   claudeProcessRegistration,
   readClaudeProcessBinding,
@@ -238,4 +239,35 @@ test('native prompt acceptance rechecks the exact live process after reading its
     );
     assert.equal(result?.exactPromptMatch ?? false, !replace);
   }
+});
+
+test('an older process with the same pid in a retained trial home does not hide this one', (t) => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'claude-roots-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const repo = path.join(root, 'ws/product');
+  mkdirSync(repo, { recursive: true });
+  const pid = String(process.pid);
+  const register = (home: string, sessionId: string, at: Date) => {
+    mkdirSync(path.join(home, 'sessions'), { recursive: true });
+    mkdirSync(path.join(home, 'projects/key'), { recursive: true });
+    const file = path.join(home, 'sessions', `${pid}.json`);
+    writeFileSync(file, JSON.stringify({ pid: process.pid, sessionId, cwd: repo, status: 'idle' }));
+    utimesSync(file, at, at);
+    writeFileSync(path.join(home, 'projects/key', `${sessionId}.jsonl`), '');
+  };
+  const operator = path.join(root, 'operator');
+  const trials = path.join(root, 'ws/.farmslot-runtime/product/.blind-claude');
+  const probe = () =>
+    JSON.parse(
+      execFileSync('bash', ['-c', buildClaudeProcessProbeCommand(pid, repo)], {
+        env: { PATH: process.env.PATH, HOME: root, CLAUDE_CONFIG_DIR: operator },
+        encoding: 'utf8',
+      }),
+    ) as { record?: { sessionId: string } };
+  register(path.join(trials, 'earlier'), 'stale', new Date('2026-01-01T00:00:00Z'));
+  assert.deepEqual(probe(), {}, 'a stale file alone is no registration');
+  register(operator, 'current', new Date());
+  assert.equal(probe().record?.sessionId, 'current');
+  register(path.join(trials, 'this-trial'), 'trial', new Date(Date.now() + 1_000));
+  assert.equal(probe().record?.sessionId, 'trial');
 });

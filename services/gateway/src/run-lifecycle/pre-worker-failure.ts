@@ -2,14 +2,18 @@ import type { Run } from '@farmslot/protocol';
 
 import { contextLaunched } from '../agents/contexts.js';
 import { runUsesEvalTrialCapsule } from '../evals/trial-policy.js';
+import { getRun, updateRun } from '../runs/store.js';
 
 export const BEFORE_WORKER_LAUNCH = 'before-worker-launch';
-/** This dispatch launched the run's first worker; no earlier one can have left work. */
+/** This dispatch launched a capsule trial's first worker; no earlier one can have left work. */
 export const FIRST_WORKER_LAUNCH = 'first-worker-launch';
 export const WORKER_LAUNCH = 'worker-launch';
 
 /** A replay or retained reservation must not start a fresh pre-worker scope. */
 export function workerMayHaveStarted(run: Run): boolean {
+  // Session and context records alone do not mean work once every launch is known unprompted.
+  if (run.engineState?.evalExperiment?.blind?.unprompted && capsuleTrialUnprompted(run))
+    return false;
   return Boolean(
     run.metrics.runnerSessionId ||
     run.metrics.runnerSessionPath ||
@@ -30,6 +34,18 @@ export function trackLaunchPhase(
 ) {
   let failedPhase = workerMayHaveStarted(run) ? WORKER_LAUNCH : BEFORE_WORKER_LAUNCH;
   stepIO.set(run.id, { outputs: { failedPhase } });
+  // Outlives a gateway restart and a retry, unlike the step's partial output. A retry's new launch
+  // resets the delivery marker, so a trial that was prompted loses this first.
+  const rememberUnprompted = (unprompted: true | undefined) => {
+    const engineState = getRun(run.id)?.engineState;
+    const experiment = engineState?.evalExperiment;
+    if (!experiment?.blind || experiment.blind.unprompted === unprompted) return;
+    const blind = { ...experiment.blind, unprompted };
+    updateRun(run.id, {
+      engineState: { ...engineState, evalExperiment: { ...experiment, blind } },
+    });
+  };
+  if (failedPhase === WORKER_LAUNCH) rememberUnprompted(undefined);
   const record = (phase: string) => {
     failedPhase = phase;
     const io = stepIO.get(run.id);
@@ -37,8 +53,14 @@ export function trackLaunchPhase(
   };
   return {
     onLaunchAttempt: () => record(WORKER_LAUNCH),
-    onFreshLaunchAttempt: () =>
-      record(failedPhase === WORKER_LAUNCH ? WORKER_LAUNCH : FIRST_WORKER_LAUNCH),
+    onFreshLaunchAttempt: () => {
+      if (failedPhase === WORKER_LAUNCH || !runUsesEvalTrialCapsule(run)) {
+        record(WORKER_LAUNCH);
+        return;
+      }
+      rememberUnprompted(true);
+      record(FIRST_WORKER_LAUNCH);
+    },
   };
 }
 
@@ -46,7 +68,7 @@ export function trackLaunchPhase(
  * A capsule trial whose first worker started but never got its prompt. The delivery marker is
  * written before the first key and cleared only when the composer is confirmed untouched.
  */
-function failedBeforeTrialPrompt(run: Run): boolean {
+function capsuleTrialUnprompted(run: Run): boolean {
   return (
     runUsesEvalTrialCapsule(run) &&
     !run.engineState?.evalExperiment?.blind?.firstOutput &&
@@ -71,6 +93,6 @@ export function failedBeforeWorkerLaunch(run: Run): boolean {
     ((['find-slot', 'write-task', 'prepare'].includes(failed.name) && !workerMayHaveStarted(run)) ||
       (failed.name === 'dispatch' &&
         (failed.outputs?.failedPhase === BEFORE_WORKER_LAUNCH ||
-          (failed.outputs?.failedPhase === FIRST_WORKER_LAUNCH && failedBeforeTrialPrompt(run))))),
+          (failed.outputs?.failedPhase === FIRST_WORKER_LAUNCH && capsuleTrialUnprompted(run))))),
   );
 }

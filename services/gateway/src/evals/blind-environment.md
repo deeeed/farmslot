@@ -351,8 +351,8 @@ observability hooks wrote since, and adds only missing answers. Files are writte
 as Pi's are, so a planted link is replaced, never followed. The home holds no login
 and nothing from `~/.claude`.
 
-The login has to reach the worker as `CLAUDE_CODE_OAUTH_TOKEN`,
-`ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`. Export one where worker panes pick
+The login has to reach the worker as `CLAUDE_CODE_OAUTH_TOKEN` or
+`ANTHROPIC_API_KEY`. Export one where worker panes pick
 it up on that machine: the startup file their shell reads for a command
 (`~/.zshenv` for zsh), or the tmux server's environment. `claude setup-token`
 issues a long-lived `CLAUDE_CODE_OAUTH_TOKEN`.
@@ -363,17 +363,20 @@ login within seconds, names the variables it looked for and never prints a value
 Without this check Claude shows a normal composer and every request fails. When
 the login is an API key, the action also records the key's last 20 characters in
 the trial's `.claude.json`, which is how Claude stores an approved key; otherwise
-it stops to ask. An explicit `CLAUDE_CONFIG_DIR` is used as it is, with its own
-answers and, if present, its `.credentials.json` login. One inside a denied store
-is refused.
+it stops to ask. The action also refuses a retained sandbox profile from before
+these homes existed, which would leave other trials' homes readable.
+
+An explicit `CLAUDE_CONFIG_DIR` is used as it is and never written. It must already
+have accepted bypass mode, and its `.credentials.json` can hold the login. One
+inside a denied store is refused.
 
 Proof trials launch unsandboxed and keep the operator's Claude home and keychain.
 
-`yarn test:blind-claude-dispatch-live` (macOS, `TMUX` unset and a private
-`TMUX_TMPDIR`) proves this and the next section with real Claude, a synthetic login
-and a local API, through `eval.trial.start` and the run engine.
-`BLIND_CLAUDE_SCENARIOS` picks scenarios and `BLIND_CLAUDE_FULL_TIMEOUT=1` waits out
-the real ready timeout.
+`yarn test:blind-claude-dispatch-live` (macOS, `TMUX` unset) proves this and the
+next section with real Claude, a synthetic login and a local API, through
+`eval.trial.start` and the run engine. `BLIND_CLAUDE_SCENARIOS` picks scenarios,
+`BLIND_CLAUDE_LOGIN=ANTHROPIC_API_KEY` uses the other login and
+`BLIND_CLAUDE_FULL_TIMEOUT=1` waits out the real ready timeout.
 
 ## Failed dispatch
 

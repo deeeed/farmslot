@@ -613,6 +613,13 @@ test('blind boundary strips gateway credentials, routing, tmux and SSH agent var
   assert.match(worker.stdout, /^ASDF_NODEJS_LEGACY_FILE_DYNAMIC_STRATEGY=latest_installed$/mu);
   assert.ok(worker.stdout.includes(`ZDOTDIR=${root}/boundary/shell\n`));
   assert.doesNotMatch(worker.stdout, /^(?:BASH_ENV|ENV)=/mu);
+  // An unsandboxed proof worker can write Claude's own default.
+  const proof = withBlindTrialBoundary('env', {
+    capsule: root,
+    baseSha: 'a'.repeat(40),
+    seatbelt: false,
+  });
+  assert.doesNotMatch(proof, /export CLAUDE_CODE_TMPDIR/u);
 });
 
 test('blind profile denies system ps execution, including aliases', (t) => {

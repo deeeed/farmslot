@@ -59,7 +59,7 @@ export const CLAUDE_RUNNER_DEFINITION: RunnerDefinition = {
   ],
   blindReadiness: {
     action: 'claude-ready',
-    authEnvironment: ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'],
+    authEnvironment: ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY'],
   },
   sessionContinuation: {
     native: true,

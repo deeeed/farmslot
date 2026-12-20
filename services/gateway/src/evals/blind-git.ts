@@ -359,7 +359,7 @@ export function withBlindTrialBoundary(
     `TMPDIR="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/tmp`)})"`,
     'export TMPDIR TMP="$TMPDIR" TEMP="$TMPDIR" FARMSLOT_BLIND_BROKER_DIR="$TMPDIR/broker" MAC_CHROMIUM_TMPDIR="$TMPDIR"',
     // Claude ignores TMPDIR and makes /tmp/claude-<uid>, which Seatbelt denies, for every command.
-    'export CLAUDE_CODE_TMPDIR="$TMPDIR"',
+    ...(seatbelt ? ['export CLAUDE_CODE_TMPDIR="$TMPDIR"'] : []),
     // Seatbelt denies the operator's Pi home; an unconfigured Pi uses the trial's own.
     `{ [ -n "\${PI_CODING_AGENT_DIR:-}" ] || ! [ -L ${shSingleQuote(`${boundary}/pi-agent`)} ] || export PI_CODING_AGENT_DIR="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/pi-agent`)})"; }`,
     // The same for Claude, whose home exists only for a sandboxed trial.

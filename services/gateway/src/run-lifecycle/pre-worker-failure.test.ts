@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { makeRun } from '../run-engine/test-fixtures.js';
+import { createRun, getRun, updateRun } from '../runs/store.js';
 
 import {
   BEFORE_WORKER_LAUNCH,
@@ -164,19 +165,83 @@ test('a capsule trial whose first worker never got its prompt relinquishes the c
   assert.equal(failedBeforeWorkerLaunch(ordinary), false, 'ordinary runs keep replay retention');
 });
 
-test('a fresh launch is the first worker only when no earlier one may have run', () => {
-  const run = makeRun({ steps: [{ name: 'dispatch', status: 'running' }] });
+/** A stored run, since the launch phase of a capsule trial outlives the process. */
+function storedRun(trial: boolean) {
+  const { id } = createRun({ flowType: 'dev', project: 'proof', ticketOrPr: `row-${trial}` });
+  if (trial) {
+    const evalExperiment = {
+      experimentId: 'experiment',
+      experimentKey: 'key',
+      experimentManifestPath: '/manifest.json',
+      packagePath: '/package.json',
+      candidateStrategyFingerprint: 'fingerprint',
+      trialId: 'trial',
+      blind: {
+        version: 1 as const,
+        baseSha: 'a'.repeat(40),
+        problemDigest: 'problem',
+        referenceCommits: [],
+        referencePatchId: 'reference',
+        forbiddenInputs: [],
+      },
+    };
+    updateRun(id, { engineState: { ...getRun(id)!.engineState, evalExperiment } });
+  }
   const io = new Map<string, { inputs?: object; outputs?: Record<string, unknown> }>();
-  const phase = () => io.get(run.id)?.outputs?.failedPhase;
-  const fresh = trackLaunchPhase(run, io);
-  assert.equal(phase(), BEFORE_WORKER_LAUNCH);
-  io.set(run.id, { inputs: { slotId: 'slot' }, outputs: { ...io.get(run.id)!.outputs, kept: 1 } });
+  const worker = (fields: object) =>
+    updateRun(id, {
+      agentContexts: [
+        {
+          id: 'dev',
+          role: 'dev',
+          label: 'Dev',
+          status: 'failed',
+          slotId: null,
+          runId: id,
+          ...fields,
+        },
+      ],
+    });
+  return { id, io, worker, phase: () => io.get(id)?.outputs?.failedPhase };
+}
+
+test('only a capsule trial tells its first launch apart, and never from a reused worker', () => {
+  const trial = storedRun(true);
+  const fresh = trackLaunchPhase(getRun(trial.id)!, trial.io);
+  assert.equal(trial.phase(), BEFORE_WORKER_LAUNCH);
+  trial.io.set(trial.id, {
+    inputs: { slotId: 'slot' },
+    outputs: { ...trial.io.get(trial.id)!.outputs, kept: 1 },
+  });
   fresh.onFreshLaunchAttempt();
-  assert.deepEqual(io.get(run.id), {
+  assert.deepEqual(trial.io.get(trial.id), {
     inputs: { slotId: 'slot' },
     outputs: { failedPhase: FIRST_WORKER_LAUNCH, kept: 1 },
   });
   fresh.onLaunchAttempt();
   fresh.onFreshLaunchAttempt();
-  assert.equal(phase(), WORKER_LAUNCH, 'a reused worker stays recorded');
+  assert.equal(trial.phase(), WORKER_LAUNCH, 'a reused worker stays recorded');
+
+  const ordinary = storedRun(false);
+  trackLaunchPhase(getRun(ordinary.id)!, ordinary.io).onFreshLaunchAttempt();
+  assert.equal(ordinary.phase(), WORKER_LAUNCH);
+});
+
+test('a retry or a restart after an unprompted launch is still before any work', () => {
+  const trial = storedRun(true);
+  trackLaunchPhase(getRun(trial.id)!, trial.io).onFreshLaunchAttempt();
+  const session = { startedAt: '2026-11-15T07:00:00Z', runnerSessionId: 'captured' };
+  trial.worker(session);
+  assert.equal(workerMayHaveStarted(getRun(trial.id)!), false);
+  trackLaunchPhase(getRun(trial.id)!, trial.io).onFreshLaunchAttempt();
+  assert.equal(trial.phase(), FIRST_WORKER_LAUNCH);
+
+  // That launch got the prompt. The next dispatch clears the marker, and must not forget it.
+  trial.worker({ ...session, promptDeliveryStartedAt: '2026-11-15T07:00:01Z' });
+  assert.equal(workerMayHaveStarted(getRun(trial.id)!), true);
+  trackLaunchPhase(getRun(trial.id)!, trial.io).onFreshLaunchAttempt();
+  assert.equal(trial.phase(), WORKER_LAUNCH);
+  trial.worker(session);
+  trackLaunchPhase(getRun(trial.id)!, trial.io).onFreshLaunchAttempt();
+  assert.equal(trial.phase(), WORKER_LAUNCH, 'the prompted launch is remembered');
 });

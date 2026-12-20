@@ -10,6 +10,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -29,12 +30,12 @@ import {
 
 import { modelApi } from './claude-model-api.test-support.js';
 
-const isolated =
-  process.platform === 'darwin' && !process.env.TMUX && Boolean(process.env.TMUX_TMPDIR);
+const isolated = process.platform === 'darwin' && !process.env.TMUX;
 
 const PROJECT = 'blind-dispatch-fixture';
 const SLOT = 'blind-dispatch-slot';
-const LOGIN = 'CLAUDE_CODE_OAUTH_TOKEN';
+/** The other admitted login is `ANTHROPIC_API_KEY`, which Claude asks about in a fresh home. */
+const LOGIN = process.env.BLIND_CLAUDE_LOGIN ?? 'CLAUDE_CODE_OAUTH_TOKEN';
 const FAKE_LOGIN = 'FAKE_SECRET-blind-dispatch-login';
 /** Comma-separated scenarios to run, so each can have its own process; all of them by default. */
 const selected = process.env.BLIND_CLAUDE_SCENARIOS?.split(',');
@@ -50,7 +51,7 @@ const PROBE = [
 
 test(
   'blind Claude trials start unattended, and one that never gets its prompt returns the slot',
-  { skip: !isolated, timeout: 720_000 },
+  { skip: !isolated, timeout: 1_500_000 },
   async (t) => {
     const claude = execFileSync('/usr/bin/which', ['claude'], { encoding: 'utf8' }).trim();
     const code = fileURLToPath(new URL('../../../../', import.meta.url));
@@ -181,7 +182,10 @@ test(
       }),
     );
     // A private tmux server whose shells skip the operator's startup files, so no real login loads.
-    const socket = path.join(process.env.TMUX_TMPDIR!, `tmux-${process.getuid!()}`, 'default');
+    // Its directory is new, so teardown can only ever stop the server started here.
+    const tmuxDir = realpathSync(mkdtempSync('/tmp/bct-'));
+    process.env.TMUX_TMPDIR = tmuxDir;
+    const socket = path.join(tmuxDir, `tmux-${process.getuid!()}`, 'default');
     mkdirSync(path.dirname(socket), { recursive: true, mode: 0o700 });
     mkdirSync(path.join(root, 'zdotdir'));
     const serverEnv = {
@@ -192,15 +196,18 @@ test(
       SHELL: '/bin/zsh',
       TERM: 'xterm-256color',
       ZDOTDIR: path.join(root, 'zdotdir'),
-      TMUX_TMPDIR: process.env.TMUX_TMPDIR,
+      TMUX_TMPDIR: tmuxDir,
     };
     const tmux = (...args: string[]) =>
       spawnSync('tmux', ['-S', socket, '-f', '/dev/null', ...args], {
         env: serverEnv,
         encoding: 'utf8',
       });
+    t.after(() => {
+      tmux('kill-server');
+      rmSync(tmuxDir, { recursive: true, force: true });
+    });
     assert.equal(tmux('new-session', '-d', '-s', 'keeper', '-x', '160', '-y', '50').status, 0);
-    t.after(() => void tmux('kill-server'));
 
     const { createNativeProofFixture } =
       await import('../runtime/native-proof-fixture.live-support.js');
@@ -303,7 +310,7 @@ test(
     const { loadFleetStatus } = await import('../fleet/state.js');
     const { enrichFleetWorkspaces } = await import('../methods/slot/workspace.js');
     const failedDispatch = async (runId: string) => {
-      const run = await until(`run ${runId} to fail`, silent ? 480_000 : 150_000, async () => {
+      const run = await until(`run ${runId} to fail`, silent ? 600_000 : 300_000, async () => {
         const current = await getRun(runId);
         return current.status === 'failed' ? current : undefined;
       });
@@ -388,14 +395,14 @@ test(
       scenario('ready'),
       async () => {
         const runId = await startTrial('ready');
-        const dispatched = await until('the prompt to be accepted', 150_000, async () => {
+        const dispatched = await until('the prompt to be accepted', 300_000, async () => {
           const run = await getRun(runId);
           assert.notEqual(run.status, 'failed', run.error ?? '');
           return run.steps.find((step) => step.name === 'dispatch')?.status === 'done'
             ? run
             : undefined;
         });
-        const output = await until('the Bash result to reach the model', 30_000, async () =>
+        const output = await until('the Bash result to reach the model', 90_000, async () =>
           api.toolResults.at(0),
         );
         t.diagnostic(`probe: ${output.replaceAll(os.homedir(), '~')}`);
@@ -407,7 +414,12 @@ test(
         assert.match(output, /DENIED \S+\/\.\./u);
         assert.doesNotMatch(output, /OPEN /u);
         assert.match(output, /SEATBELT 1/u);
-        assert.deepEqual([...api.logins], [`Bearer ${FAKE_LOGIN}`], 'the admitted login was used');
+        const scheme = LOGIN === 'ANTHROPIC_API_KEY' ? 'Key' : 'Bearer';
+        assert.deepEqual(
+          [...api.logins],
+          [`${scheme} ${FAKE_LOGIN}`],
+          'the admitted login was used',
+        );
 
         const used = readdirSync(homes)
           .map((name) => path.join(homes, name))

@@ -1,0 +1,1 @@
+- Blind eval trials record `unprompted` while no worker has received their prompt, so a retry or a gateway restart still returns the slot by itself.

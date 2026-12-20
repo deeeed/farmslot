@@ -1,3 +1,3 @@
 - Sandboxed blind trials on Claude start unattended. Each gets its own Claude home beside the slot, so the denied `~/.claude` no longer leaves Claude waiting on the Bypass Permissions prompt.
-- A sandboxed Claude trial with no login fails its dispatch within seconds and names the variables to export (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`), because its sandbox denies the macOS keychain.
+- A sandboxed Claude trial with no login fails its dispatch within seconds and names the variables to export (`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`), because its sandbox denies the macOS keychain.
 - A blind trial that fails before its worker gets the prompt returns its slot to a clean default branch with fixtures and deletes its own `feat/eval-*` branch, with no manual slot refresh.

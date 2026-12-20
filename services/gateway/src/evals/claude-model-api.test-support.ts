@@ -21,7 +21,8 @@ export async function modelApi(t: TestContext, command: string) {
       response.writeHead(request.method === 'HEAD' ? 200 : 404).end();
       return;
     }
-    logins.add(String(request.headers.authorization ?? ''));
+    const key = request.headers['x-api-key'];
+    logins.add(request.headers.authorization ?? (key ? `Key ${String(key)}` : ''));
     if (request.url.includes('count_tokens')) {
       response.writeHead(200, { 'content-type': 'application/json' }).end('{"input_tokens":1}');
       return;

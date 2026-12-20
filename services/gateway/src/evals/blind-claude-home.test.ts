@@ -17,6 +17,7 @@ import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 
 import { type BlindGitSpec, buildBlindGitCommand } from './blind-git.js';
+import { inPaneEnvironment } from './blind-runner-ready.js';
 
 const LOGIN_NAMES = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY'];
 const FAKE_KEY = 'FAKE_SECRET-api-key-0123456789-abcdefghij';
@@ -49,6 +50,10 @@ function fixture(t: TestContext) {
       timeout: 4_500,
     });
   const claude = path.join(root, 'ws/.farmslot-runtime/product/.blind-claude/run-1');
+  writeFileSync(
+    path.join(capsule, 'boundary/sandbox.sb'),
+    `(deny file-read* (subpath ${JSON.stringify(path.dirname(claude))}))`,
+  );
   const json = (name: string) => JSON.parse(readFileSync(path.join(claude, name), 'utf8'));
   return { root, home, repo, capsule, claude, ready, json };
 }
@@ -120,7 +125,12 @@ test('a blind Claude home never reads or writes through a link the worker plante
 
 test('a blind Claude launch without a login is refused by name before it starts', (t) => {
   const { root, home, ready } = fixture(t);
-  for (const env of [undefined, { ANTHROPIC_API_KEY: '  ' }]) {
+  const unusable: Array<Record<string, string>> = [
+    {},
+    { ANTHROPIC_API_KEY: '  ' },
+    { ANTHROPIC_AUTH_TOKEN: 'other' },
+  ];
+  for (const env of unusable) {
     const result = ready(env);
     assert.notEqual(result.status, 0);
     const reason = result.stderr.trim().split('\n').at(-1)!;
@@ -136,22 +146,70 @@ test('a blind Claude launch without a login is refused by name before it starts'
   });
   assert.notEqual(denied.status, 0);
   assert.match(denied.stderr, /CLAUDE_CONFIG_DIR .* is inside a store the blind sandbox denies/u);
-  // A configured home outside the denied stores may hold the login itself.
+  // A configured home outside the denied stores may hold the login itself. It is never written,
+  // so one that would still ask about bypass mode is refused too.
   const configured = path.join(root, 'pool-claude-home');
+  const stored = (name: string, value: object) =>
+    writeFileSync(path.join(configured, name), JSON.stringify(value));
   mkdirSync(configured);
+  stored('.credentials.json', { claudeAiOauth: { accessToken: 'FAKE_SECRET-stored' } });
+  const asks = ready({ CLAUDE_CONFIG_DIR: configured });
+  assert.match(asks.stderr, /has not accepted bypass mode/u);
+  stored('settings.json', { skipDangerousModePermissionPrompt: true });
+  const accepted = ready({ CLAUDE_CONFIG_DIR: configured });
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.doesNotMatch(`${asks.stderr}${accepted.stdout}${accepted.stderr}`, /FAKE_SECRET/u);
+  stored('.credentials.json', {});
   assert.match(ready({ CLAUDE_CONFIG_DIR: configured }).stderr, /has no login/u);
-  writeFileSync(path.join(configured, '.credentials.json'), '{}');
-  const stored = ready({ CLAUDE_CONFIG_DIR: configured });
-  assert.equal(stored.status, 0, stored.stderr);
-  assert.deepEqual(readdirSync(configured), ['.credentials.json']);
+  assert.deepEqual(readdirSync(configured).sort(), ['.credentials.json', 'settings.json']);
 });
 
-test('restore drops an unprompted trial branch, and keeps one that holds work', (t) => {
-  for (const [name, commit, drop, kept] of [
-    ['unprompted', false, true, false],
-    ['prompted', false, false, true],
-    ['with commits', true, true, true],
-  ] as const) {
+test('a retained sandbox from before trial homes were denied does not launch', (t) => {
+  const { capsule, ready } = fixture(t);
+  writeFileSync(path.join(capsule, 'boundary/sandbox.sb'), '(version 1)(allow default)');
+  const result = ready({ CLAUDE_CODE_OAUTH_TOKEN: 'FAKE_SECRET-token' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /prepared by an earlier Farmslot/u);
+});
+
+test('the login check reads the session a pane launches in, over the tmux server', (t) => {
+  const socketDir = mkdtempSync('/tmp/bch-');
+  const env = { PATH: process.env.PATH, HOME: socketDir, TMUX_TMPDIR: socketDir };
+  const run = (command: string, args: string[]) =>
+    spawnSync(command, args, { env, encoding: 'utf8' });
+  t.after(() => {
+    run('tmux', ['kill-server']);
+    rmSync(socketDir, { recursive: true, force: true });
+  });
+  const tmux = (...args: string[]) =>
+    assert.equal(run('tmux', ['-f', '/dev/null', ...args]).status, 0, args.join(' '));
+  tmux('new-session', '-d', '-s', 'slot');
+  tmux('set-option', '-g', 'default-shell', '/bin/sh');
+  tmux('set-environment', '-g', 'SHARED', 'server');
+  tmux('set-environment', '-g', 'OVERRIDDEN', 'server');
+  tmux('set-environment', '-g', 'REMOVED', 'server');
+  tmux('set-environment', '-t', 'slot', 'OVERRIDDEN', 'session');
+  tmux('set-environment', '-t', 'slot', '-r', 'REMOVED');
+  const read = (session: string) =>
+    run('bash', [
+      '-c',
+      inPaneEnvironment(
+        'echo "$SHARED,$OVERRIDDEN,$REMOVED"',
+        ['SHARED', 'OVERRIDDEN', 'REMOVED'],
+        session,
+      ),
+    ]).stdout.trim();
+  assert.equal(read('slot'), 'server,session,');
+  assert.equal(read('not-started-yet'), 'server,server,server');
+});
+
+for (const [name, commit, drop, kept] of [
+  ['unprompted', false, true, false],
+  ['prompted', false, false, true],
+  ['ahead of its base', true, true, true],
+  ['checked out in another worktree', false, true, true],
+] as const)
+  test(`restoring a trial branch that is ${name} ${kept ? 'keeps' : 'drops'} it`, (t) => {
     const { capsule, repo } = fixture(t);
     rmSync(capsule, { recursive: true });
     const env = { PATH: process.env.PATH, HOME: path.join(repo, '../home'), ...gitEnv };
@@ -184,6 +242,11 @@ test('restore drops an unprompted trial branch, and keeps one that holds work', 
       git('commit', '-qam', 'worker');
     }
     run('restore');
+    if (name === 'checked out in another worktree') {
+      // The first restore dropped it; an operator checked it out elsewhere before a second one.
+      git('worktree', 'add', '-q', '-b', 'feat/eval-fixture', path.join(repo, '../other'), 'main');
+      run('restore');
+    }
     const branches = git('for-each-ref', '--format=%(refname:short)', 'refs/heads').split('\n');
     assert.deepEqual(
       branches,
@@ -197,5 +260,4 @@ test('restore drops an unprompted trial branch, and keeps one that holds work', 
       git('for-each-ref', '--format=%(refname:short)', 'refs/heads'),
       branches.join('\n'),
     );
-  }
-});
+  });

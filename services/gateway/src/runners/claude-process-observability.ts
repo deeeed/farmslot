@@ -84,7 +84,11 @@ try:
     home = Path.home()
     ${claudeHomeRoots(repo)}
     files = [root / 'sessions' / (pid + '.json') for root in roots]
-    file = max([f for f in files if f.is_file()] or files[:1], key=lambda f: f.stat().st_mtime_ns)
+    # A retained trial home can hold an earlier process with this pid: its file predates this one.
+    files = [f for f in files if f.is_file() and f.stat().st_mtime >= started / 1000]
+    if not files:
+        unavailable()
+    file = max(files, key=lambda f: f.stat().st_mtime_ns)
     root = file.parent.parent
     record = json.loads(file.read_text())
     if not isinstance(record, dict) or os.path.realpath(record.get('cwd', '')) != os.path.realpath(repo):
