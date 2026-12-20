@@ -1,3 +1,4 @@
+const { withFarmslotMetroConfig } = require('@farmslot/adapter-rn/metro/metro-config.cjs');
 const { getDefaultConfig } = require('expo/metro-config');
 const path = require('path');
 
@@ -92,4 +93,5 @@ config.resolver = {
   },
 };
 
-module.exports = config;
+// Recipe output below the app or the repo root must never trigger Fast Refresh.
+module.exports = withFarmslotMetroConfig(config, { projectRoot, monorepoRoot });

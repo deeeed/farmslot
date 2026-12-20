@@ -24,6 +24,7 @@
     "./bridge-runtime/lib/ws-client.cjs": "./bridge-runtime/lib/ws-client.cjs",
     "./bridge-runtime/bridge-core.cjs": "./bridge-runtime/bridge-core.cjs",
     "./bridge-runtime/console-forwarder.cjs": "./bridge-runtime/console-forwarder.cjs",
+    "./metro/artifact-blocklist.cjs": "./metro/artifact-blocklist.cjs",
     "./metro/coalesce-metro-log.cjs": "./metro/coalesce-metro-log.cjs",
     "./metro/launch-metro.cjs": "./metro/launch-metro.cjs",
     "./metro/metro-config.cjs": "./metro/metro-config.cjs",

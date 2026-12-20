@@ -1,0 +1,2 @@
+- Add `withFarmslotMetroConfig` so Expo and React Native apps stop reloading when recipe runs write to `.task/`, `.agent/`, `temp/` and other artifact directories in the app or monorepo root. The React Native CLI wrapper uses the same rules.
+- `farmslot-adapter-rn doctor` now fails when a project's Metro config or root `.watchmanconfig` does not ignore recipe output, and prints the fix.

@@ -17,6 +17,7 @@ import {
   DEFAULT_EXPO_RECIPE_PATH,
 } from './constants.js';
 import { readJsonFile } from './json.js';
+import { checkMetroArtifactIsolation } from './metro-artifact-doctor.js';
 import type { ExpoRecipeRunOptions } from './runner.js';
 import { packageScripts } from './scaffold.js';
 
@@ -72,6 +73,8 @@ export async function runExpoRecipeDoctor(
     const manifest = (await readJsonFile(manifestAbsolutePath)) as RecipeActionManifestDocument;
     findings.push(...(await checkBridgeContract(manifest, providerAbsolutePath)));
   }
+
+  findings.push(...(await checkMetroArtifactIsolation(projectRoot)));
 
   const status = findings.some((finding) => finding.severity === 'error') ? 'fail' : 'pass';
   return { status, projectRoot, recipePath, manifestPath, findings };

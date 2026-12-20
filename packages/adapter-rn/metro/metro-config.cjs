@@ -5,19 +5,11 @@ const { createRequire } = require('node:module');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function appendBlockList(blockList, pattern) {
-  if (Array.isArray(blockList)) return [...blockList, pattern];
-  return blockList instanceof RegExp ? [blockList, pattern] : [pattern];
-}
-
-function blockListFlags(blockList) {
-  const first = Array.isArray(blockList) ? blockList[0] : blockList;
-  return first instanceof RegExp && first.ignoreCase ? 'i' : '';
-}
+const {
+  DEFAULT_RECIPE_ARTIFACT_DIRS,
+  createRecipeArtifactBlockList,
+  withFarmslotMetroConfig,
+} = require('./artifact-blocklist.cjs');
 
 function resolveExpoConfigLoader(projectRoot) {
   const requireFromProject = createRequire(path.join(projectRoot, 'package.json'));
@@ -55,7 +47,7 @@ async function loadProductConfig(configPath, baseConfig, projectRoot) {
   return typeof config === 'function' ? config(baseConfig) : config;
 }
 
-module.exports = async function harnessMetroConfig(baseConfig) {
+async function harnessMetroConfig(baseConfig) {
   const projectRoot = path.resolve(process.env.RECIPE_RN_METRO_PROJECT_ROOT || process.cwd());
   const productConfigPath = path.resolve(
     process.env.RECIPE_RN_METRO_BASE_CONFIG || path.join(projectRoot, 'metro.config.js'),
@@ -70,23 +62,26 @@ module.exports = async function harnessMetroConfig(baseConfig) {
     productConfig = await loadProductConfig(productConfigPath, baseConfig, projectRoot);
   }
 
-  const tempRoot = path.join(projectRoot, 'temp');
-  const existingBlockList = productConfig.resolver?.blockList ?? baseConfig.resolver?.blockList;
-  const tempPattern = new RegExp(
-    `^${escapeRegExp(tempRoot)}(?:${escapeRegExp(path.sep)}|$)`,
-    blockListFlags(existingBlockList),
-  );
   // Inline environment values affect transformed JavaScript. Keep separate
   // cache generations for those inputs instead of deleting the shared cache.
   const envFingerprint = process.env.RECIPE_RN_METRO_ENV_FINGERPRINT;
-  return {
-    ...productConfig,
-    ...(envFingerprint
-      ? { cacheVersion: `${productConfig.cacheVersion ?? ''}:mm-env:${envFingerprint}` }
-      : {}),
-    resolver: {
-      ...productConfig.resolver,
-      blockList: appendBlockList(existingBlockList, tempPattern),
+  return withFarmslotMetroConfig(
+    {
+      ...productConfig,
+      ...(envFingerprint
+        ? { cacheVersion: `${productConfig.cacheVersion ?? ''}:mm-env:${envFingerprint}` }
+        : {}),
+      resolver: {
+        ...productConfig.resolver,
+        blockList: productConfig.resolver?.blockList ?? baseConfig.resolver?.blockList,
+      },
     },
-  };
-};
+    { projectRoot },
+  );
+}
+
+module.exports = harnessMetroConfig;
+module.exports.DEFAULT_RECIPE_ARTIFACT_DIRS = DEFAULT_RECIPE_ARTIFACT_DIRS;
+module.exports.createRecipeArtifactBlockList = createRecipeArtifactBlockList;
+module.exports.loadProductConfig = loadProductConfig;
+module.exports.withFarmslotMetroConfig = withFarmslotMetroConfig;

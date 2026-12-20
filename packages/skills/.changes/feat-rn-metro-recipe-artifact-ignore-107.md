@@ -1,0 +1,1 @@
+- `project-adopt` and `recipe-doctor` now cover keeping recipe output out of Metro and Watchman in Expo and React Native projects.

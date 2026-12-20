@@ -1,0 +1,1 @@
+- Recipe runs no longer trigger Fast Refresh in a development build of the app.

@@ -9,6 +9,28 @@ native peers.
 
 The files use Recipe Protocol v1, but the project-facing path and scripts are intentionally versionless so future protocol upgrades do not churn app code.
 
+## Keep recipe output out of Metro
+
+Recipe runs write to `.agent/recipe-runs/`, `.task/` and `temp/` while the app is
+running. Wrap `metro.config.js` so those writes never trigger Fast Refresh:
+
+```js
+const { withFarmslotMetroConfig } = require('@farmslot/adapter-rn/metro/metro-config.cjs');
+
+module.exports = withFarmslotMetroConfig(config, { projectRoot: __dirname });
+```
+
+Add `.watchmanconfig` at the repository root, then run
+`watchman watch-del <repository root>` and restart Metro:
+
+```json
+{
+  "ignore_dirs": [".task", "temp", ".farmslot", ".agent", ".runs", ".omx", "test-artifacts"]
+}
+```
+
+`yarn recipe:doctor` fails when a Metro config exists and either guard is missing.
+
 ## Quality rules
 
 - Keep the default manifest small. Add only capabilities this project actually supports.
