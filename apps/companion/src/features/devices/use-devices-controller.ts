@@ -25,6 +25,7 @@ import { useFilterStore } from '../../store/filters';
 
 import { deviceFleetQuery, deviceRefusal, deviceSections, streamTier } from './device-fleet-model';
 import { useDeviceControl } from './use-device-control';
+import { useDeviceList } from './use-device-list';
 import { useDeviceVideo } from './use-device-video';
 
 const RETRY_CLEAN_TIMEOUT_MS = 180_000;
@@ -56,10 +57,11 @@ export function useDevicesController() {
 
   const fleet = observation.data;
   const sections = useMemo(() => (fleet ? deviceSections(fleet, machines) : []), [fleet, machines]);
+  const list = useDeviceList(sections);
   const focusId = view.get(DEVICE_FOCUS_FIELD);
   const open = view.get(DEVICE_MODE_FIELD) === 'focus';
   // A link names its device whatever the filters hide; without one, the first they show.
-  const choices = focusId ? (fleet?.devices ?? []) : sections.flatMap(({ data }) => data);
+  const choices = focusId ? (fleet?.devices ?? []) : list.list.matches;
   const device = open ? focusedDevice(choices, focusId) : undefined;
   const target = (device && deviceBinding(device)) ?? undefined;
   const watched = device && deviceStreamBlock(device) === null ? target : undefined;
@@ -117,7 +119,6 @@ export function useDevicesController() {
       connected,
       observation,
       refusal: deviceRefusal(observation),
-      sections,
       refreshing,
       notice,
       cleaningId,
@@ -128,6 +129,7 @@ export function useDevicesController() {
       tierChoice,
       toolsOpen: view.get(DEVICE_TOOLS_FIELD) === '1',
     },
+    list,
     control,
     video,
     actions: {

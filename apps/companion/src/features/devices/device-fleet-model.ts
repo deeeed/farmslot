@@ -1,7 +1,5 @@
 import {
   type DeviceInventoryFleetResult,
-  type DeviceLeaseBadge,
-  deviceLeaseBadge,
   type FleetDevice,
   type FleetDeviceLease,
   type FleetDeviceMachine,
@@ -15,7 +13,7 @@ export const deviceFleetQuery = resourceQuery<DeviceInventoryFleetResult>(
   Methods.DEVICE_INVENTORY_FLEET,
 );
 
-export type BadgeTone = 'good' | 'info' | 'warn' | 'bad';
+export type BadgeTone = 'info' | 'warn' | 'bad';
 export interface DeviceBadge {
   label: string;
   tone: BadgeTone;
@@ -61,25 +59,29 @@ export function holderLabel({ holder }: FleetDeviceLease): string {
   return holder.redacted ? holder.label : `${holder.label} · ${holder.slotId}`;
 }
 
-const LEASE_TONES: Record<DeviceLeaseBadge['tone'], BadgeTone> = {
-  idle: 'info',
-  run: 'info',
-  foreign: 'warn',
-  human: 'warn',
-  error: 'bad',
-};
-
+/** Pills for who has a device, why it cannot be used and which other slots may use it. */
 export function deviceBadges(device: FleetDevice): DeviceBadge[] {
-  const lease = deviceLeaseBadge(device);
-  const waiters = device.lease?.waiters ?? 0;
-  return [
-    {
-      label: device.state ?? (device.running ? 'Running' : 'State unknown'),
-      tone: device.running ? 'good' : 'info',
-    },
-    { label: lease.text, tone: LEASE_TONES[lease.tone] },
-    ...(waiters > 0 ? [{ label: `${waiters} waiting`, tone: 'warn' as const }] : []),
-  ];
+  const { lease, control } = device;
+  const badges: DeviceBadge[] = [];
+  if (isDeviceQuarantined(device)) badges.push({ label: 'Quarantined', tone: 'bad' });
+  if (control)
+    badges.push({
+      label: control.mine ? 'You control it' : `Controlled by ${control.label}`,
+      tone: 'warn',
+    });
+  if (lease) {
+    const settled = lease.state === 'ready' || lease.state === 'quarantined';
+    badges.push({
+      label: `Held by ${holderLabel(lease)}${settled ? '' : ` · ${lease.state}`}`,
+      tone: lease.holder.redacted ? 'warn' : 'info',
+    });
+    if (lease.waiters > 0) badges.push({ label: `${lease.waiters} waiting`, tone: 'warn' });
+  }
+  const holder = lease && !lease.holder.redacted ? lease.holder.slotId : undefined;
+  for (const slotId of new Set(device.slots.map((slot) => slot.slotId)))
+    if (slotId !== holder && slotId !== device.name)
+      badges.push({ label: `Slot ${slotId}`, tone: 'info' });
+  return badges;
 }
 
 export function quarantineReason(device: FleetDevice): string | null {

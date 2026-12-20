@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Text, TextInput, View } from 'react-native';
+import { Alert, ScrollView, Text, TextInput, View } from 'react-native';
 
 import {
   DEVICE_TIER_FIELD,
@@ -62,7 +62,7 @@ function ControlBar({
             onPress={() => void control.release()}
           />
         ) : blocked ? (
-          <Text testID="device-control-blocked" style={styles.text}>
+          <Text testID="device-control-blocked" style={[styles.text, { flexShrink: 1 }]}>
             {blocked}
           </Text>
         ) : (
@@ -106,8 +106,18 @@ export function DevicePanel({
   const { state, control, video, actions } = screen;
   const snapshots = video.live.phase === 'snapshot';
   const unseen = deviceStreamBlock(device);
+  // A drag on the live stage belongs to the device, so the panel holds still until it ends.
+  const [touching, setTouching] = useState(false);
   return (
-    <View testID="device-panel" style={styles.page}>
+    // The stage takes the spare height, so this scrolls only when large text or many pills need it.
+    <ScrollView
+      testID="device-panel"
+      style={styles.page}
+      contentContainerStyle={styles.panel}
+      alwaysBounceVertical={false}
+      scrollEnabled={!touching}
+      keyboardShouldPersistTaps="handled"
+    >
       <View style={styles.bar}>
         <View style={styles.row}>
           <DeviceButton testID="device-back" label="All devices" onPress={actions.closeDevice} />
@@ -155,7 +165,7 @@ export function DevicePanel({
               {unseen}
             </Text>
           ) : (
-            <DeviceStage video={video} control={control} />
+            <DeviceStage video={video} control={control} onTouching={setTouching} />
           )}
           <View style={styles.bar}>
             <ControlBar screen={screen} device={device} />
@@ -165,6 +175,6 @@ export function DevicePanel({
           ) : null}
         </>
       )}
-    </View>
+    </ScrollView>
   );
 }
