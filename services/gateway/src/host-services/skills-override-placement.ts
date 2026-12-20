@@ -1,5 +1,4 @@
 // Where a per-run Skills override is resolved (the gateway host) and consumed (the slot's host).
-import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
