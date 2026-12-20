@@ -101,6 +101,7 @@ test('the base comes from the default branch, never from another that happens to
   git('update-ref', 'refs/remotes/origin/main', head);
   const unrelated = git('commit-tree', `${head}^{tree}`, '-m', 'unrelated');
   git('tag', 'origin/main', unrelated);
+  git('tag', 'refs/remotes/origin/HEAD', unrelated);
   assert.equal(runEvidenceRevision(runDir, {}).baseSha, head);
   git('update-ref', 'refs/remotes/origin/trunk', unrelated);
   git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk');

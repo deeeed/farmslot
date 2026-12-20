@@ -28,10 +28,12 @@ function gitAnswer(root: string, args: readonly string[]): string | undefined {
 
 /** Against the first default branch that exists, so an unrelated one never stands in for it. */
 function mergeBase(root: string, head: string): string | undefined {
-  const branch = DEFAULT_BRANCHES.find((name) =>
-    gitAnswer(root, ['rev-parse', '--verify', '--quiet', `${name}^{commit}`]),
-  );
-  return branch && gitAnswer(root, ['merge-base', head, branch]);
+  for (const ref of DEFAULT_BRANCHES) {
+    // Exact, unlike rev-parse, which falls back to a local tag of the same full name.
+    const commit = gitAnswer(root, ['show-ref', '--verify', '--hash', ref]);
+    if (commit) return gitAnswer(root, ['merge-base', head, commit]);
+  }
+  return undefined;
 }
 
 /** The runner looked before the first step; a step may have changed the source since. */
