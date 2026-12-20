@@ -21,7 +21,8 @@ type AdvancedRoute = {
     | '/(tabs)/inbox'
     | '/(tabs)/copilot'
     | '/devices'
-    | '/drops';
+    | '/drops'
+    | '/analytics';
 };
 
 const ADVANCED_ROUTES: AdvancedRoute[] = [
@@ -45,6 +46,13 @@ const ADVANCED_ROUTES: AdvancedRoute[] = [
     subtitle: 'Simulators, emulators and phones on every host: leases, live view and control.',
     icon: 'phone-portrait-outline',
     pathname: '/devices',
+  },
+  {
+    testID: 'companion-advanced-analytics',
+    title: 'Usage & cost',
+    subtitle: 'Spend, tokens and billing split, plus pipeline bottlenecks and failures.',
+    icon: 'stats-chart-outline',
+    pathname: '/analytics',
   },
   {
     testID: 'companion-advanced-prs',

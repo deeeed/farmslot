@@ -1,0 +1,122 @@
+import { StyleSheet } from 'react-native';
+
+import { colors, fonts, radii, spacing, tabularNums } from '../../../lib/theme';
+
+export const analyticsStyles = StyleSheet.create({
+  page: { flex: 1, backgroundColor: colors.bgBase },
+  scroll: { flex: 1 },
+  content: { padding: spacing.lg, gap: spacing.lg },
+  muted: { color: colors.textSecondary, fontSize: fonts.sizeSm, ...tabularNums },
+  warn: { color: colors.statusWarn, fontSize: fonts.sizeSm, marginTop: spacing.sm },
+  errorText: { color: colors.statusFail },
+  link: { color: colors.accent, fontSize: fonts.sizeSm, fontWeight: '700' },
+  summary: { color: colors.textSecondary, fontSize: fonts.sizeSm, ...tabularNums },
+
+  controls: { gap: spacing.md },
+  filterRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  filterLabel: { color: colors.textSecondary, fontSize: fonts.sizeSm, fontWeight: '700' },
+  chipScroll: { flex: 1 },
+  chips: { gap: spacing.sm, paddingVertical: spacing.xs },
+  chip: {
+    minHeight: 32,
+    maxWidth: 220,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.lg,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.bgCard,
+  },
+  chipSelected: { borderColor: colors.accent, backgroundColor: colors.accent },
+  chipText: { color: colors.textSecondary, fontSize: fonts.sizeSm, fontWeight: '600' },
+  chipTextSelected: { color: colors.bgBase },
+
+  message: { alignItems: 'center', gap: spacing.md, paddingVertical: spacing.xxxl },
+  messageTitle: { color: colors.textPrimary, fontSize: fonts.sizeLg, fontWeight: '700' },
+  messageDetail: {
+    color: colors.textSecondary,
+    fontSize: fonts.sizeMd,
+    lineHeight: 20,
+    textAlign: 'center',
+  },
+  button: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.xxl,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.accent,
+  },
+  buttonText: { color: colors.accent, fontSize: fonts.sizeMd, fontWeight: '700' },
+
+  card: {
+    gap: spacing.md,
+    padding: spacing.lg,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    backgroundColor: colors.bgCard,
+  },
+  cardTitle: { color: colors.textPrimary, fontSize: fonts.sizeMd, fontWeight: '700' },
+
+  kpis: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
+  kpi: {
+    flexBasis: '45%',
+    flexGrow: 1,
+    gap: spacing.xs,
+    padding: spacing.lg,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    backgroundColor: colors.bgCard,
+  },
+  kpiLabel: { color: colors.textSecondary, fontSize: fonts.sizeSm, fontWeight: '600' },
+  kpiValue: {
+    color: colors.textPrimary,
+    fontSize: fonts.sizeXl,
+    fontWeight: '800',
+    ...tabularNums,
+  },
+  kpiDelta: { color: colors.accent, fontSize: fonts.sizeSm, ...tabularNums },
+  kpiNote: { color: colors.textSecondary, fontSize: fonts.sizeXs, lineHeight: 14 },
+
+  shareBar: {
+    flexDirection: 'row',
+    height: 10,
+    borderRadius: radii.pill,
+    overflow: 'hidden',
+    backgroundColor: colors.borderSubtle,
+  },
+  legendRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  legendCopy: { flex: 1, minWidth: 0, gap: spacing.xs },
+  legendFigures: { alignItems: 'flex-end', gap: spacing.xs },
+  dot: { width: 10, height: 10, borderRadius: radii.pill },
+
+  chart: { flexDirection: 'row', height: 140, gap: 1 },
+  bar: { flex: 1, flexDirection: 'column-reverse' },
+  axis: { flexDirection: 'row', justifyContent: 'space-between' },
+
+  usageRow: { gap: spacing.sm, minHeight: 44, justifyContent: 'center' },
+  usageHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  usageTitle: { color: colors.textPrimary, fontSize: fonts.sizeMd },
+  grow: { flex: 1, minWidth: 0 },
+  usageValue: {
+    color: colors.textPrimary,
+    fontSize: fonts.sizeMd,
+    fontWeight: '700',
+    ...tabularNums,
+  },
+  track: {
+    height: 4,
+    borderRadius: radii.pill,
+    overflow: 'hidden',
+    backgroundColor: colors.borderSubtle,
+  },
+  trackFill: { position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: radii.pill },
+
+  opsBar: { gap: spacing.sm },
+  p90: { backgroundColor: colors.borderStrong },
+  p50: { backgroundColor: colors.accent },
+  countRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  countLabel: { color: colors.textSecondary, fontSize: fonts.sizeSm },
+});

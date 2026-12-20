@@ -1052,3 +1052,21 @@ test('tabless legacy backlog bookmarks resolve to queue while graph deep links p
   assert.equal(fromPlan, '/(tabs)/plan?graph=wg_1&view=dag');
   assert.equal(graphField.read(new URLSearchParams(fromPlan?.split('?')[1] ?? '')), 'wg_1');
 });
+
+test('analytics selections round-trip between Command Center and Companion', () => {
+  const route = '#analytics?view=ops&range=30d&project=core&flowType=dev';
+  assert.equal(
+    companionRouteFromViewRoute(route),
+    '/analytics?view=ops&range=30d&project=core&flowType=dev',
+  );
+  const shared = resolveSharedViewLink(
+    {
+      companion: {
+        pathname: '/analytics',
+        params: { view: 'ops', range: '30d', project: 'core', flowType: 'dev' },
+      },
+    },
+    base,
+  );
+  assert.equal(shared.status === 'available' && shared.route, route);
+});
