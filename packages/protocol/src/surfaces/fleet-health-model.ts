@@ -245,7 +245,7 @@ function parityFacts(node: FleetNodeFacts): FleetHealthFact[] {
   if (node.parityCheckedAt === undefined)
     return [{ ...base, status: 'unknown', detail: 'Not checked yet' }];
   if (node.parity.length === 0)
-    return [{ ...base, status: 'ok', detail: 'Matches the other nodes' }];
+    return [{ ...base, status: 'ok', detail: 'No difference from the other nodes' }];
   // A difference between nodes is a warning for this one, whichever node is the odd one out.
   return node.parity.map((check) => ({ ...check, status: 'warn' }));
 }

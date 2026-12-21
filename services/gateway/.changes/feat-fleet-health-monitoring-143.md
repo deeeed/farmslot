@@ -1,2 +1,3 @@
-- Watch gateway and node health in the background: node state, load and gateway checks every minute and on each connect or disconnect; parity, capture and workspace checks every five minutes.
+- Watch gateway and node health in the background: node state, load and gateway checks every minute and on each connect or disconnect; node parity and workspace checks every five minutes.
 - Serve the cached result through `fleet.health.get`, run checks on demand with `fleet.health.refresh`, and broadcast `fleet.health.updated` when health changes, with the last 20 incidents.
+- Doctor reports a capture-helper that is in use by another capture as a warning, not a failure, and names failed checks instead of printing the raw report.

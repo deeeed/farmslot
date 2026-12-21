@@ -16,7 +16,8 @@ export type FleetHealthSeverity = 'healthy' | 'warning' | 'degraded' | 'offline'
 
 /**
  * `fast` reads what the gateway already holds (node registry, node metrics, its own state) every
- * minute. `parity` runs commands on the gateway host and every node, every five minutes.
+ * minute. `parity` runs commands on the gateway host and every node, every five minutes;
+ * a requested parity run also runs the capture-helper doctor.
  */
 export type FleetHealthTier = 'fast' | 'parity';
 

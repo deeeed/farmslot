@@ -435,3 +435,28 @@ test('source transition invalidates prior readiness immediately and ignores stal
     [['bound: tool definitely-missing-tool-manual-000232', false]],
   );
 });
+
+test('a capture-helper that another capture is using warns; one that cannot capture fails', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'farmslot-doctor-capture-'));
+  const held = process.env.CAPTURE_HELPER_PATH;
+  t.after(() => {
+    if (held === undefined) delete process.env.CAPTURE_HELPER_PATH;
+    else process.env.CAPTURE_HELPER_PATH = held;
+    rmSync(root, { recursive: true, force: true });
+  });
+  const run = async (...codes: string[]) => {
+    const checks = codes.map((code) => ({ code, message: `${code} text`, ok: false }));
+    const helper = path.join(root, 'capture-helper');
+    writeFileSync(helper, `#!/bin/sh\necho '${JSON.stringify({ checks })}'\nexit 1\n`, {
+      mode: 0o755,
+    });
+    process.env.CAPTURE_HELPER_PATH = helper;
+    const { sections } = await gatewayDoctor({ sectionId: 'capture' });
+    return sections[0].checks[0];
+  };
+  const busy = await run('capture_busy');
+  assert.deepEqual([busy.ok, busy.warn, busy.detail], [true, true, 'capture_busy text']);
+  const denied = await run('capture_busy', 'permission_denied');
+  assert.equal(denied.ok, false);
+  assert.equal(denied.detail, 'capture_busy text; permission_denied text');
+});

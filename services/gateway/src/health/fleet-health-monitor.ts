@@ -67,6 +67,14 @@ export class FleetHealthMonitor {
   private readonly incidents: FleetHealthIncidents;
   private readonly fast = new SerialRuns(() => this.runFast());
   private readonly parity = new SerialRuns((machine) => this.runParity(machine));
+  /**
+   * capture-helper's doctor holds the host's only capture slot while it runs, so on a timer it
+   * could refuse someone's recording. It runs when an operator asks for a full recheck.
+   */
+  private readonly capture = new SerialRuns(async () => {
+    await this.evaluateSection('capture', FLEET_HEALTH_TIMING.parityTimeoutMs);
+    this.settle();
+  });
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private disposed = false;
 
@@ -133,6 +141,7 @@ export class FleetHealthMonitor {
     await Promise.all([
       this.fast.request(),
       ...(tier === 'parity' ? [this.parity.request(machine)] : []),
+      ...(tier === 'parity' && machine === undefined ? [this.capture.request()] : []),
     ]);
     this.commit(true);
     return this.snapshot();
@@ -173,7 +182,7 @@ export class FleetHealthMonitor {
     this.settle('fast');
   }
 
-  /** A run for one machine probes that node only; the gateway host's own sections wait. */
+  /** A run for one machine probes that node only; the gateway host's own section waits. */
   private async runParity(machine?: string): Promise<void> {
     const { parityTimeoutMs } = FLEET_HEALTH_TIMING;
     await Promise.all([
@@ -187,12 +196,7 @@ export class FleetHealthMonitor {
           for (const report of reports) this.probed.set(report.machine, { report, checkedAt });
         },
       ),
-      ...(machine === undefined
-        ? [
-            this.evaluateSection('capture', parityTimeoutMs),
-            this.evaluateSection('workspace', parityTimeoutMs),
-          ]
-        : []),
+      ...(machine === undefined ? [this.evaluateSection('workspace', parityTimeoutMs)] : []),
     ]);
     // One node's probe is not a completed tier: that node carries its own check time.
     this.settle(machine === undefined ? 'parity' : undefined);

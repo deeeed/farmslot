@@ -130,7 +130,7 @@ test('each tier runs on its own cadence and reads nothing before its time', asyn
 
   await advance(firstParityMs - firstFastMs);
   assert.deepEqual(calls.parity, [undefined]);
-  assert.deepEqual(calls.sections, ['gateway', 'capture', 'workspace']);
+  assert.deepEqual(calls.sections, ['gateway', 'workspace']);
 
   await advance(fastMs - (firstParityMs - firstFastMs) - 1);
   assert.equal(calls.fleet, 1, 'one millisecond before the next fast run');
@@ -230,6 +230,19 @@ test('only a meaningful change is published', async (t) => {
   await advance(fastMs);
   assert.equal(published.length, 4, 'the same state again');
   assert.ok(monitor.snapshot().revision > published[3].revision);
+});
+
+test('the capture check, which takes the capture slot, runs only when asked', async (t) => {
+  const { monitor, calls, advance } = setup(t);
+  monitor.start();
+  await advance(firstParityMs);
+  await advance(parityMs);
+  assert.equal(calls.parity.length, 2);
+  assert.equal(calls.sections.includes('capture'), false);
+  await monitor.refresh({ tier: 'parity', machine: 'a' });
+  assert.equal(calls.sections.includes('capture'), false);
+  await monitor.refresh({ tier: 'parity' });
+  assert.equal(calls.sections.includes('capture'), true);
 });
 
 test('an explicit refresh always publishes, and one machine probes only that node', async (t) => {
