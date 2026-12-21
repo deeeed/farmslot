@@ -127,6 +127,8 @@ test('the host daemons every slot shares do not occupy the checkout that started
   const held = processInSlotRepoReason('80');
   assert.equal(daemon('adb logcat', 40), held);
   assert.equal(daemon('adb logcat', 1, 40), held);
+  assert.equal(daemon('adb logcat -f ./device.log'), held, 'a detached client');
+  assert.equal(daemon('watchman -p -j'), held);
   assert.equal(daemon('vim /sdk/platform-tools/adb'), held);
   assert.equal(daemon('node server.js'), held);
 });

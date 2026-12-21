@@ -241,6 +241,12 @@ mock.module('../core/index.js', {
         return { stdout: shellChildIdentity, stderr: '', exitCode: shellChildProbeExit };
       if (cmd.startsWith('ps -ww -o args= -p'))
         return { stdout: logTailArgs, stderr: '', exitCode: logTailArgsExitCode };
+      if (cmd.startsWith('ps -ww -o pid=,args= -p'))
+        return {
+          stdout: slotProcesses.map((proc) => `${proc.pid} ${proc.args}\n`).join(''),
+          stderr: '',
+          exitCode: 0,
+        };
       if (cmd.startsWith('ps -ww -o command= -p'))
         return { stdout: paneLaunch, stderr: '', exitCode: paneLaunch ? 0 : 1 };
       const display = /display-message -p -t '(%\d+)'/.exec(cmd);
@@ -1574,8 +1580,20 @@ test('a dev server the gateway does not watch still holds the slot', async () =>
 function sharedHostDaemons(): SlotProcess[] {
   const shared = { ppid: 1, cwd: '/slot', alive: true, launchedBy: RUN_ID };
   return [
-    { ...shared, pid: 22553, pgid: 22553, args: 'adb', comm: 'adb' },
-    { ...shared, pid: 22554, pgid: 22554, args: 'watchman', comm: '/opt/homebrew/bin/watchman' },
+    {
+      ...shared,
+      pid: 22553,
+      pgid: 22553,
+      args: 'adb -L tcp:5037 fork-server server --reply-fd 4',
+      comm: 'adb',
+    },
+    {
+      ...shared,
+      pid: 22554,
+      pgid: 22554,
+      args: '/opt/homebrew/bin/watchman --foreground --logfile=/tmp/log',
+      comm: '/opt/homebrew/bin/watchman',
+    },
   ];
 }
 
@@ -1606,6 +1624,7 @@ test('an adb command that is not the detached server still holds the slot', asyn
   for (const client of [
     { ...server, ppid: 40 },
     { ...server, pgid: 40 },
+    { ...server, args: 'adb logcat -f ./device.log' },
   ]) {
     slotProcesses = [client];
     assert.equal(
@@ -2527,6 +2546,29 @@ test('a run whose node command will not end keeps its slot, then releases it onc
     assert.equal(node.asked[0]?.runId, RUN_ID, 'only its own commands are cancelled');
     left = [];
     assert.equal((await releaseCompletedRunSlot(run)).released, true);
+    assert.equal(slotRow?.lifecycle, 'ready');
+  } finally {
+    node.disconnect();
+  }
+});
+
+test('a command the run left running in its checkout is ended before the checkout is inspected', async () => {
+  run.status = 'done';
+  const child = {
+    pid: 50000,
+    ppid: 700,
+    pgid: 700,
+    args: 'node build.js',
+    cwd: '/slot',
+    alive: true,
+  };
+  slotProcesses = [child];
+  const node = connectSettlingNode('teardown-node', () => {
+    child.alive = false;
+    return [];
+  });
+  try {
+    assert.deepEqual(await releaseCompletedRunSlot(run), { released: true });
     assert.equal(slotRow?.lifecycle, 'ready');
   } finally {
     node.disconnect();

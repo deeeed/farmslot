@@ -1,14 +1,16 @@
-import type { NodeLinkSettleParams, NodeLinkUnsettledCommand, Run } from '@farmslot/protocol';
+import {
+  NodeLinkFailure,
+  type NodeLinkSettleParams,
+  type NodeLinkUnsettledCommand,
+  type Run,
+} from '@farmslot/protocol';
 
 import { loadSlotVars } from '../core/index.js';
 import { unsettledCommandSlots } from '../core/native-worker-exclusion.js';
 
 import { type ConnectedNode, getNode } from './machine-registry.js';
-import {
-  isNodeTransportUnavailableError,
-  NodeRpcTimeoutError,
-  sendNodeRequest,
-} from './node-rpc.js';
+import { execThroughNodeLink } from './node-link-process.js';
+import { isNodeTransportUnavailableError, sendNodeRequest } from './node-rpc.js';
 
 /** A release lets the run's last commands end by themselves for this long, then cancels them. */
 const RELEASE_CANCEL_AFTER_MS = 10_000;
@@ -28,6 +30,7 @@ export interface SlotOnNode {
 export interface CloseoutDeps {
   node?: (machine: string) => ConnectedNode | undefined;
   send?: typeof sendNodeRequest;
+  probe?: (slot: SlotOnNode) => Promise<unknown>;
   sleep?: (ms: number) => Promise<unknown>;
 }
 
@@ -68,18 +71,42 @@ function isUnsettledList(value: unknown): value is { unsettled: NodeLinkUnsettle
   );
 }
 
+/** A command with no effect: a node admits it only when no other owner's command is open. */
+async function runNothing({ slotId }: SlotOnNode): Promise<unknown> {
+  const options = { cwd: '/', timeout: 10_000 };
+  return execThroughNodeLink(await loadSlotVars(slotId), ['true'], options, 'service');
+}
+
+/**
+ * Asks a node that cannot list its open commands the way the next owner would find out: by
+ * running one. Such a node cannot wait or cancel either, so only a claim asks it.
+ */
+async function probeOlderNode(slot: SlotOnNode, { probe = runNothing }: CloseoutDeps) {
+  try {
+    await probe(slot);
+    return null;
+  } catch (error) {
+    const refused = error instanceof NodeLinkFailure && error.details?.admitted === false;
+    if (!refused && !isNodeTransportUnavailableError(error)) throw error;
+    return `Node ${slot.machine} refuses a new owner for ${slot.slotId}: ${error.message} Update its node agent to see and close out the open command.`;
+  }
+}
+
 /**
  * Waits on the slot's node for commands that would refuse its next owner (`RESOURCE_BUSY`), and
- * names what is left. Null also when there is nothing to ask: no node link, an older node, or a
- * connection that closed, which retires every command it carried before the node takes new ones.
+ * names what is left. Null also when there is no node link to ask. A node that did not answer, or
+ * left while it was asked, has confirmed nothing.
  */
 async function settleSlotCommands(
-  { slotId, machine }: SlotOnNode,
+  slot: SlotOnNode,
   params: Omit<NodeLinkSettleParams, 'resourceId'>,
-  { node: nodeOf = getNode, send = sendNodeRequest }: CloseoutDeps,
+  deps: CloseoutDeps,
 ): Promise<string | null> {
+  const { slotId, machine } = slot;
+  const { node: nodeOf = getNode, send = sendNodeRequest } = deps;
   const node = nodeOf(machine);
-  if (node?.nodeLink?.resourceSettle !== 1) return null;
+  if (node?.nodeLink?.commands !== 1) return null;
+  if (node.nodeLink.resourceSettle !== 1) return params.runId ? null : probeOlderNode(slot, deps);
   let reply: unknown;
   try {
     reply = await send(
@@ -89,11 +116,8 @@ async function settleSlotCommands(
       { timeout: params.waitMs + REPLY_GRACE_MS, requireSameConnection: true },
     );
   } catch (error) {
-    // A timeout is a kind of unavailable transport, but its connection still holds the commands.
-    if (error instanceof NodeRpcTimeoutError)
-      return `Node ${machine} did not confirm that earlier commands on ${slotId} closed out`;
-    if (isNodeTransportUnavailableError(error)) return null;
-    throw error;
+    if (!isNodeTransportUnavailableError(error)) throw error;
+    return `Node ${machine} did not confirm that earlier commands on ${slotId} closed out: ${error.message}`;
   }
   if (!isUnsettledList(reply)) throw new Error(`Node ${machine} returned an invalid settle result`);
   return reply.unsettled.length ? describe(slotId, reply.unsettled) : null;

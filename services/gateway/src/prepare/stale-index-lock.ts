@@ -7,7 +7,8 @@
  * Everything uncertain keeps the lock:
  * - the lock is not older than 30 seconds, or changes while it is being checked;
  * - a live `git` process has its directory in this checkout or its git dir, or names either one;
- * - such a process's directory cannot be read, or the process list is unavailable;
+ * - a live `git` process elsewhere names a git dir or work tree that resolves into either one;
+ * - its directory or arguments cannot be read, or the process list is unavailable;
  * - `lsof` is missing, lists a holder, or does not list the check's own directory, which proves
  *   that it ran and spells paths the same way.
  *
@@ -38,11 +39,26 @@ in_repo() { awk 'function within(root, text, at, next_char) {
 }
 within(ENVIRON["FARMSLOT_LOCK_TOP"], $0) || within(ENVIRON["FARMSLOT_LOCK_COMMON"], $0) || within(ENVIRON["FARMSLOT_LOCK_DIR"], $0) { found = 1 }
 END { exit !found }'; }
+names_repo() ( set -f; named=
+for word in $args; do
+  case $word in
+    (--git-dir=* | --work-tree=*) named=yes; value=${'${'}word#*=} ;;
+    (--git-dir | --work-tree) named=yes; value= ;;
+    (*) value="$value${'${'}value:+ }$word" ;;
+  esac
+  [ -n "$named" ] && [ -n "$value" ] || continue
+  found_dir=$(cd "$cwd" 2>/dev/null && real_dir "$value") && printf '%s\n' "$found_dir" | in_repo && exit 0
+done
+exit 1 )
 live=$(printf '%s\n' "$processes" | awk '$2 !~ /^Z/ { pid = $1; sub(/^ *[0-9]+ +[^ ]+ +/, ""); n = split($0, part, "/"); if (part[n] ~ /^git(-|$)/) print pid }' | while IFS= read -r pid; do
   cwd=$(lsof -a -d cwd -Fn -p "$pid" 2>/dev/null | sed -n 's/^n//p')
   args=$(ps -ww -o args= -p "$pid" 2>/dev/null)
-  [ -n "$args" ] || continue
-  if [ -z "$cwd" ] || printf '%s\n%s\n' "$cwd" "$args" | in_repo; then echo "$pid"; fi
+  if [ -z "$args" ]; then
+    case $(LC_ALL=C kill -0 "$pid" 2>&1) in (*[Nn]'o such process'*) continue ;; esac
+    echo "$pid"
+    continue
+  fi
+  if [ -z "$cwd" ] || printf '%s\n%s\n' "$cwd" "$args" | in_repo || names_repo; then echo "$pid"; fi
 done)
 [ -z "$live" ] || exit 0
 open_files=$(cd "$lock_dir" && lsof -Fn "$lock_dir" "$lock" 2>/dev/null; echo)

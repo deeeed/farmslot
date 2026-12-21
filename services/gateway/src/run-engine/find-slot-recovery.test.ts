@@ -165,3 +165,21 @@ test('a claim that meets a running recovery on an ownerless slot is a conflict t
   assert.ok(refused instanceof Error, 'the claim is refused');
   assert.ok('claimConflict' in refused && refused.claimConflict, 'as a conflict, not a failure');
 });
+
+test('a prepare guard taken while a claim waited refuses its write as a conflict', async () => {
+  const { activePrepareSlots } = await import('../core/native-worker-exclusion.js');
+  await seed({ workspace_recovery: null, lifecycle: 'ready', phase: null });
+  const claim = () =>
+    commitSlotClaim('example-slot', 'example-run', 0, 'preparing', undefined, undefined, {
+      runLookup: () => ({ status: 'slot-finding' }),
+    });
+  activePrepareSlots.add('example-slot');
+  try {
+    await assert.rejects(claim(), /Slot example-slot is preparing/);
+    assert.equal((await core.readSlotRow('example-slot'))?.current_run_id, null);
+  } finally {
+    activePrepareSlots.delete('example-slot');
+  }
+  await claim();
+  assert.equal((await core.readSlotRow('example-slot'))?.current_run_id, 'example-run');
+});

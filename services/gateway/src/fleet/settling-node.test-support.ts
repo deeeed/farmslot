@@ -57,7 +57,7 @@ export function connectSettlingNode(
     undefined,
     undefined,
     undefined,
-    { node: {}, nodeLink: { resourceSettle: 1 } },
+    { node: {}, nodeLink: { commands: 1, resourceSettle: 1 } },
   );
   return { asked, disconnect: () => void unregisterByWs(socket) };
 }

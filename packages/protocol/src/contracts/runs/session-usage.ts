@@ -105,6 +105,8 @@ export interface RunnerSessionUsage {
   costStatus?: 'estimated' | 'unpriced';
   costReason?: string;
   captureGaps?: string[];
+  /** Turns interrupted before their usage was reported: `costUsd` leaves them out. */
+  unmeteredTurns?: number;
   outcome?: 'completed' | 'failed';
   runnerSessionId?: string | null;
   runnerSessionPath?: string | null;

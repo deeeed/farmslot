@@ -40,21 +40,23 @@ export function isWithinPath(root: string, file: string): boolean {
   return file === root || file.startsWith(`${root}/`);
 }
 
-/** The program path of a row whose `command` holds full arguments (`args=`). */
-export function programPath(args: string): string {
-  return args.split(/\s/, 1)[0];
-}
-
 /**
  * A daemon every slot of the host shares, which keeps the working directory of whichever command
  * happened to start it (adb and watchman both do). It never occupies that checkout, no slot may
- * stop it, and it outlives every run. Only the daemon qualifies: detached, leading its own group.
- * The browser reap alone decides agent-browser, so that one is not listed.
+ * stop it, and it outlives every run. Only the server's own command line qualifies, detached and
+ * leading its group: a detached client such as `adb logcat -f` still works in the checkout. The
+ * browser reap alone decides agent-browser, so that one is not listed.
  */
-function isSharedHostDaemon(row: ProcessCensusRow, program: string): boolean {
+function isSharedHostDaemon(row: ProcessCensusRow, args: string): boolean {
   return (
-    row.parent === '1' && String(row.group) === row.pid && /(?:^|\/)(?:adb|watchman)$/.test(program)
+    leadsDetachedGroup(row) &&
+    (/^(?:\S*\/)?adb\s(?:.*\s)?fork-server server(?:\s|$)/.test(args) ||
+      /^(?:\S*\/)?watchman\s(?:.*\s)?--foreground(?:\s|$)/.test(args))
   );
+}
+
+function leadsDetachedGroup(row: ProcessCensusRow): boolean {
+  return row.parent === '1' && String(row.group) === row.pid;
 }
 
 /** A tmux server or client: it hosts the slot session, it never occupies the checkout. */
@@ -63,10 +65,31 @@ export function isTmuxProcess(command: string): boolean {
   return name === 'tmux' || name === 'tmux:';
 }
 
+/** A process whose directory says nothing about the checkout it is in. */
+export function occupiesNoCheckout(row: ProcessCensusRow, args: string): boolean {
+  return isTmuxProcess(args) || isSharedHostDaemon(row, args);
+}
+
 /**
- * A process whose directory says nothing about the checkout it is in. `program` is the row's
- * program path, which an `args=` census must take out of its command.
+ * The same over a `comm=` census. That names a daemon's program but not whether it is the server,
+ * so `readArgs` answers `pid args` lines for the few candidates; one it leaves out is an occupant.
  */
-export function occupiesNoCheckout(row: ProcessCensusRow, program = row.command): boolean {
-  return isTmuxProcess(program) || isSharedHostDaemon(row, program);
+export async function checkoutlessPids(
+  rows: readonly ProcessCensusRow[],
+  readArgs: (pids: string[]) => Promise<string>,
+): Promise<Set<string>> {
+  const candidates = rows.filter(
+    (row) => leadsDetachedGroup(row) && /(?:^|\/)(?:adb|watchman)$/.test(row.command),
+  );
+  const args = new Map<string, string>();
+  if (candidates.length)
+    for (const line of (await readArgs(candidates.map((row) => row.pid))).split('\n')) {
+      const match = /^\s*(\d+)\s+(.+)$/.exec(line);
+      if (match) args.set(match[1], match[2]);
+    }
+  return new Set(
+    rows
+      .filter((row) => occupiesNoCheckout(row, args.get(row.pid) ?? row.command))
+      .map((row) => row.pid),
+  );
 }

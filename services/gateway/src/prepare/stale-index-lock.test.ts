@@ -92,7 +92,12 @@ test('the lock of a Git command killed in the middle is removed, and checkouts w
   const lock = lockOf(repo);
   const writer = spawn('git', ['-C', repo, 'update-index', '--index-info'], { env });
   const closed = once(writer, 'close');
-  while (!existsSync(lock)) await new Promise((resolve) => setTimeout(resolve, 5));
+  t.after(() => writer.kill('SIGKILL'));
+  const deadline = Date.now() + 3000;
+  while (!existsSync(lock)) {
+    assert.ok(writer.exitCode === null && Date.now() < deadline, 'Git takes the lock');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
   const old = new Date(Date.now() - 60_000);
   utimesSync(lock, old, old);
   unlock(repo);
@@ -117,25 +122,39 @@ test('a linked worktree clears its own lock and never its siblings', (t) => {
   assert.ok(existsSync(main));
 });
 
-test('a live Git process on the repository keeps the lock, however it names it', async (t) => {
-  const { root, repo, linked, lockOf } = fixture(t);
-  const cases: Array<[string, string, string[], string]> = [
-    ['inside the checkout', repo, [], repo],
-    ['sent there with -C', repo, ['-C', repo], root],
-    ['only naming the git dir', repo, [`--git-dir=${repo}/.git`], root],
-    ['inside a linked worktree', linked, [], linked],
-  ];
-  for (const [name, checkout, args, cwd] of cases) {
-    const lock = lockOf(checkout);
+type Naming = (paths: { root: string; repo: string; linked: string }) => {
+  checkout: string;
+  args: string[];
+  cwd: string;
+};
+const LIVE_GIT: Record<string, Naming> = {
+  'inside the checkout': ({ repo }) => ({ checkout: repo, args: [], cwd: repo }),
+  'sent there with -C': ({ root, repo }) => ({ checkout: repo, args: ['-C', repo], cwd: root }),
+  'only naming the git dir': ({ root, repo }) => ({
+    checkout: repo,
+    args: [`--git-dir=${repo}/.git`],
+    cwd: root,
+  }),
+  'naming it by a relative path': ({ root, repo }) => ({
+    checkout: repo,
+    args: [`--git-dir=${path.relative(root, repo)}/.git`],
+    cwd: root,
+  }),
+  'inside a linked worktree': ({ linked }) => ({ checkout: linked, args: [], cwd: linked }),
+};
+for (const [name, naming] of Object.entries(LIVE_GIT))
+  test(`a live Git process ${name} keeps the lock`, async (t) => {
+    const paths = fixture(t);
+    const { checkout, args, cwd } = naming(paths);
+    const lock = paths.lockOf(checkout);
     const stop = await liveGit(t, args, cwd);
     leaveLock(lock);
     unlock(checkout);
-    assert.ok(existsSync(lock), name);
+    assert.ok(existsSync(lock));
     await stop();
     unlock(checkout);
-    assert.equal(existsSync(lock), false, `${name}: gone with the process`);
-  }
-});
+    assert.equal(existsSync(lock), false, 'gone with the process');
+  });
 
 test('Git at work in another repository does not keep the lock', async (t) => {
   const { root, repo, lockOf } = fixture(t);
@@ -143,6 +162,7 @@ test('Git at work in another repository does not keep the lock', async (t) => {
   const other = path.join(root, 'repo-2');
   execFileSync('git', ['clone', '-q', repo, other], { env });
   await liveGit(t, ['-C', other], root);
+  await liveGit(t, ['--git-dir=repo-2/.git', '-c', 'a.b=git --git-dir="$1" x'], root);
   leaveLock(lockOf(repo));
   unlock(repo);
   assert.equal(existsSync(lockOf(repo)), false);
@@ -188,6 +208,29 @@ test('a check that cannot see the processes or open files keeps the lock', (t) =
   withShim('ps', 'exit 0');
   withShim('lsof', 'exit 1');
   withShim('lsof', 'echo "lsof: permission denied" >&2; exit 1');
+  unlock(repo);
+  assert.equal(existsSync(lock), false);
+});
+
+test('a live Git process whose arguments cannot be read keeps the lock', async (t) => {
+  const { root, repo, lockOf } = fixture(t);
+  const lock = lockOf(repo);
+  const other = path.join(root, 'elsewhere');
+  execFileSync('git', ['clone', '-q', repo, other], { env });
+  const stop = await liveGit(t, ['-C', other], root);
+  leaveLock(lock);
+  const shims = path.join(root, 'shims');
+  mkdirSync(shims);
+  // Lists the processes, then answers nothing about any one of them.
+  writeFileSync(
+    path.join(shims, 'ps'),
+    `#!/bin/sh\ncase "$*" in *args=*) exit 1 ;; esac\nPATH=/usr/bin:/bin exec ps "$@"\n`,
+    { mode: 0o755 },
+  );
+  const shimmed = { path: `${shims}:${process.env.PATH}` };
+  unlock(repo, shimmed);
+  assert.ok(existsSync(lock));
+  await stop();
   unlock(repo);
   assert.equal(existsSync(lock), false);
 });

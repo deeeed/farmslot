@@ -74,12 +74,12 @@ import {
   UNREADABLE_CENSUS_REASON,
 } from './cleanup-hold.js';
 import {
+  checkoutlessPids,
   isWithinPath,
   occupiesNoCheckout,
   parseLsofNames,
   parseProcessCensus,
   type ProcessCensusRow,
-  programPath,
 } from './process-census.js';
 
 export interface RunSlotCleanupFence {
@@ -448,9 +448,10 @@ export async function slotTeardownBlocker(
   });
   if (census.exitCode !== 0 && census.exitCode !== 1)
     return 'Workspace process census is unavailable; slot teardown was skipped';
-  const passive = new Set(
-    censusRows.filter((row) => occupiesNoCheckout(row)).map((row) => row.pid),
-  );
+  const passive = await checkoutlessPids(censusRows, async (pids) => {
+    const command = `ps -ww -o pid=,args= -p ${pids.join(',')}`;
+    return (await execOnSlot(vars, command, { cwd: '/', timeout: 15000 })).stdout;
+  });
   const ownedProviders = new Set<string>();
   const ownedGroups = new Set<number>();
   for (const lease of status.leases.filter(
@@ -646,9 +647,7 @@ export function runlessCensusOccupant(census: RunlessCensus): string | null {
     idleShells.add(panePid);
   }
   const residents = new Set(
-    [...rows.values()]
-      .filter((row) => occupiesNoCheckout(row, programPath(row.command)))
-      .map((row) => row.pid),
+    [...rows.values()].filter((row) => occupiesNoCheckout(row, row.command)).map((row) => row.pid),
   );
   const residentGroups = new Set(census.residentPids);
   for (const pid of census.residentPids) residents.add(String(pid));
@@ -711,8 +710,9 @@ export async function recordSlotTeardownBlocker(
   run: Run,
   workerBlocker?: string | null,
 ): Promise<string | null> {
-  const reason =
-    workerBlocker ?? (await slotTeardownBlocker(run)) ?? (await closeoutReleasedRun(run));
+  // First: a command the run left running in the checkout is an occupant only its node can end.
+  const openCommands = await closeoutReleasedRun(run);
+  const reason = workerBlocker ?? (await slotTeardownBlocker(run)) ?? openCommands;
   await recordSlotTeardownSkipped(run, reason);
   return reason;
 }

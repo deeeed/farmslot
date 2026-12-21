@@ -722,6 +722,21 @@ export function machineRunCapRefusal(
     : null;
 }
 
+/**
+ * What refuses an otherwise allowed claim at its write: a prepare guard taken while the claim
+ * waited (for the node to settle, say) would refuse this run's own prepare, and the cap may have
+ * filled meanwhile.
+ */
+function claimWriteRefusal(
+  slotId: string,
+  phase: 'preparing' | 'working',
+  rows: ReadonlyArray<Readonly<Record<string, unknown>>>,
+  opts: SlotClaimOptions | undefined,
+): string | null {
+  if (phase === 'preparing' && activePrepareSlots.has(slotId)) return `Slot ${slotId} is preparing`;
+  return opts?.machineCap ? machineRunCapRefusal(opts.machineCap, slotId, rows) : null;
+}
+
 export interface SlotClaimOptions {
   takeoverLiveOwner?: boolean;
   reserveOnly?: boolean;
@@ -814,17 +829,14 @@ export async function commitSlotClaim(
   let overwritten: Record<string, unknown> = {};
   // The owner a reservation was taken beside; the undo only restores beside it.
   let ownerBefore: unknown = null;
-  let capRefusal: string | null = null;
+  let refusal: string | null = null;
   const claim = await claimIf(
     slotId,
     (slot, slots) => {
       if (!slotClaimAllowed(slot, runId, generation, runLookup, Boolean(opts?.takeoverLiveOwner)))
         return false;
-      capRefusal =
-        opts?.machineCap && !reservation
-          ? machineRunCapRefusal(opts.machineCap, slotId, slots ?? [slot])
-          : null;
-      if (capRefusal) return false;
+      refusal = reservation ? null : claimWriteRefusal(slotId, phase, slots ?? [slot], opts);
+      if (refusal) return false;
       overwritten = snapshotSlotFields(slot, fields);
       ownerBefore = slot.current_run_id ?? null;
       // Transfer a retained delivery's stopped-server obligation before epoch advances.
@@ -840,8 +852,8 @@ export async function commitSlotClaim(
     fields,
   );
   if (!claim.claimed) {
-    // Selection waits for a capped machine; send the run back to it.
-    if (capRefusal) throw slotClaimRefusedError(slotId, capRefusal, true);
+    // Selection waits for a capped machine or a guarded slot; send the run back to it.
+    if (refusal) throw slotClaimRefusedError(slotId, refusal, true);
     let row = await readRow(slotId);
     if (row?.workspace_recovery && row.current_run_id === runId) {
       const released = await releaseRecoveryClaim(row);

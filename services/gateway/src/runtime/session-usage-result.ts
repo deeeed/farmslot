@@ -149,11 +149,16 @@ export function mergeModelUsage(
 }
 
 /** Turns interrupted before their usage arrived: the measured cost is a lower bound. */
-function unmeteredTurnsGap(turns: number | null): string[] {
-  if (!turns) return [];
-  return [
-    `Cost excludes ${turns} interrupted turn${turns === 1 ? '' : 's'} whose usage was never reported`,
-  ];
+function unmeteredTurnsGap(turns: number): string {
+  return `Cost excludes ${turns} interrupted turn${turns === 1 ? '' : 's'} whose usage was never reported`;
+}
+
+function unmeteredTurns(turns: number, otherGaps: string[]): Partial<RunnerSessionUsage> {
+  const captureGaps = turns ? [...otherGaps, unmeteredTurnsGap(turns)] : otherGaps;
+  return {
+    ...(captureGaps.length ? { captureGaps } : {}),
+    ...(turns ? { unmeteredTurns: turns } : {}),
+  };
 }
 
 export function parseSessionUsageOutput(
@@ -166,10 +171,6 @@ export function parseSessionUsageOutput(
   const lines = stdout.split('\n');
   const providerReportedCostUsd = parseNumberLine(lines, 'provider_reported_cost_usd=');
   const toolUsage = parseToolUsage(lines);
-  const captureGaps = [
-    ...(lines.includes('receipt_detail_limited=yes') ? [REMOTE_USAGE_DETAIL_NOTE] : []),
-    ...unmeteredTurnsGap(parseNumberLine(lines, 'unmetered_turns=')),
-  ];
   // Pi's default breakdown contains SDK amounts without verified pricing provenance.
   if (seed.pricingScope === 'remote-tmux-pi' && toolUsage.toolUsage) {
     for (const step of toolUsage.toolUsage.steps) {
@@ -193,7 +194,10 @@ export function parseSessionUsageOutput(
       ? { costStatus: 'unpriced', costReason: parseStringLine(lines, 'cost_reason=') ?? undefined }
       : {}),
     ...toolUsage,
-    ...(captureGaps.length ? { captureGaps } : {}),
+    ...unmeteredTurns(
+      parseNumberLine(lines, 'unmetered_turns=') ?? 0,
+      lines.includes('receipt_detail_limited=yes') ? [REMOTE_USAGE_DETAIL_NOTE] : [],
+    ),
     measuredAt: new Date().toISOString(),
     source: 'runner-transcript',
     scope: 'session-total',
@@ -457,10 +461,14 @@ export function combineWorkerSessionUsages(usages: RunnerSessionUsage[]): Runner
     usage.providerReportedCostUsd === undefined ? [] : [usage.providerReportedCostUsd],
   );
   const toolUsage = totalToolUsage(usages);
-  const captureGaps = [...new Set(usages.flatMap((usage) => usage.captureGaps ?? []))];
+  const unmetered = usages.reduce((sum, usage) => sum + (usage.unmeteredTurns ?? 0), 0);
+  // The turns are counted across sessions and noted once, instead of each session's own note.
+  const otherGaps = usages.flatMap(({ captureGaps = [], unmeteredTurns: turns }) =>
+    captureGaps.filter((gap) => !turns || gap !== unmeteredTurnsGap(turns)),
+  );
   return {
     ...usages[0],
-    ...(captureGaps.length ? { captureGaps } : {}),
+    ...unmeteredTurns(unmetered, [...new Set(otherGaps)]),
     modelUsage: mergeModelUsage(usages),
     toolUsage: toolUsage ?? undefined,
     toolUsageError: toolUsage

@@ -93,7 +93,11 @@ async function linkFixture(t: TestContext) {
       `require('node:fs').writeFileSync(${JSON.stringify(marker)}, ''); setInterval(() => {}, 1000)`,
       runId,
     );
-    while (!existsSync(marker)) await new Promise((resolve) => setTimeout(resolve, 5));
+    const deadline = Date.now() + 3000;
+    while (!existsSync(marker)) {
+      assert.ok(Date.now() < deadline, 'the command starts');
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
     return { result };
   };
   const pendingIndex = async (): Promise<unknown> =>

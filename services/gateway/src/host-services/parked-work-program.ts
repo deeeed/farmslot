@@ -93,7 +93,8 @@ function waitForIndex(indexPath) {
   let unlockAt=found.mtimeMs+31000, announced=false;
   while(exists(lock)) {
     if(Date.now()>=unlockAt) {
-      cp.spawnSync('bash',['-c',UNLOCK_STALE_INDEX_LOCK],{cwd:repo,env,stdio:['ignore','ignore','inherit'],timeout:20000});
+      const unlock=cp.spawnSync('bash',['-c',UNLOCK_STALE_INDEX_LOCK],{cwd:repo,env,stdio:['ignore','ignore','inherit'],timeout:20000});
+      if(unlock.error) process.stderr.write('Could not check whether '+lock+' is orphaned: '+unlock.error.message+'\n');
       unlockAt=Date.now()+5000;
       continue;
     }

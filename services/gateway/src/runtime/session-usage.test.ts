@@ -432,4 +432,9 @@ test('a cost that leaves out interrupted turns is measured and says what it excl
   const combined = combineWorkerSessionUsages([complete, interrupted]);
   assert.equal(combined.costUsd, 0.911195244);
   assert.deepEqual(combined.captureGaps, gap);
+  const both = combineWorkerSessionUsages([interrupted, interrupted]);
+  assert.equal(both.unmeteredTurns, 2);
+  assert.deepEqual(both.captureGaps, [
+    'Cost excludes 2 interrupted turns whose usage was never reported',
+  ]);
 });

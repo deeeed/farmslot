@@ -339,6 +339,16 @@ test('a tmux Pi receipt quotes gateway LiteLLM rates only through the request en
     const alone = await summarize([user, request('r2', gateway), partial], { liteLlmRoute: route });
     assert.doesNotMatch(alone, /^cost_usd=/m);
     assert.match(alone, /cost_reason=Every turn was interrupted/);
+    // The same holds for what was added since a snapshot of priced turns.
+    const since = { liteLlmRoute: route, slotId: `pi-since-${stopReason}` };
+    await summarize(bound, { ...since, action: 'snapshot' });
+    const added = await summarize([...bound, request('r2', gateway), partial], {
+      ...since,
+      action: 'report',
+    });
+    assert.match(added, /^unmetered_turns=1$/m);
+    assert.doesNotMatch(added, /^cost_usd=/m);
+    assert.match(added, /cost_reason=Every turn was interrupted/);
     // A turn with tokens and no verified price still voids the session's cost.
     const unpriced = await summarize(
       [...bound, request('r3', 'sha256:other'), turn('a3', 'r3'), request('r2', gateway), partial],

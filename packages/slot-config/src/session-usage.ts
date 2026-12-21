@@ -1909,7 +1909,7 @@ async function toolUsageLines(
 }
 
 function diffSessionTotals(current: SessionTotals, base: SessionTotals): SessionTotals {
-  return {
+  const delta: SessionTotals = {
     cost_reason: current.cost_reason ?? base.cost_reason,
     model: current.model,
     turns: current.turns - base.turns,
@@ -1924,6 +1924,8 @@ function diffSessionTotals(current: SessionTotals, base: SessionTotals): Session
     unmetered_turns: (current.unmetered_turns ?? 0) - (base.unmetered_turns ?? 0),
     model_usage: diffModelUsage(current.model_usage, base.model_usage),
   };
+  settlePiCost(delta, delta.cost_usd);
+  return delta;
 }
 
 // ─── Public API ───────────────────────────────────────────────────────────────
