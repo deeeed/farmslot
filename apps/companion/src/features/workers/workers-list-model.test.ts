@@ -372,6 +372,17 @@ test('idle shells default hidden and filterNodesByIdleShells hides only explicit
     ],
   );
 
+  const exempted = filterNodesByIdleShells(nodes, true, new Set(['macwork::shell-only']));
+  assert.equal(exempted.idleShellCount, 1);
+  assert.equal(exempted.hiddenIdleShellCount, 1);
+  assert.deepEqual(
+    exempted.nodes.map((node) => ({ id: node.nodeId, count: node.workers.length })),
+    [
+      { id: 'macwork', count: 4 },
+      { id: 'offline', count: 0 },
+    ],
+  );
+
   const revealed = filterNodesByIdleShells(nodes, false);
   assert.equal(revealed.idleShellCount, 2);
   assert.equal(revealed.hiddenIdleShellCount, 0);
@@ -433,7 +444,16 @@ test('sub-bar filter summary, collapsible helpers, and compact item type match m
       needsYouCount: 2,
       activeFacetCount: 2,
     }),
-    { label: 'Needs you 2 · Chats', active: true, needsAttentionDot: false },
+    { label: 'Needs you · Chats', active: true, needsAttentionDot: false },
+  );
+  assert.deepEqual(
+    formatSubBarFilterSummary({
+      facet: 'needs-you',
+      kind: 'all',
+      needsYouCount: 2,
+      activeFacetCount: 2,
+    }),
+    { label: 'Needs you 2', active: true, needsAttentionDot: false },
   );
   assert.deepEqual(
     formatSubBarFilterSummary({

@@ -239,11 +239,13 @@ function counted(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 
+/** Aligned with the shared `state:active` / live-session rollup across gateway and protocol. */
 export function isWorkbenchRecordActive(record: WorkbenchRecord): boolean {
   if (record.foreignRedacted) return false;
-  if (record.current?.state === 'active' || record.current?.state === 'starting') return true;
   const runStatus = record.layers.run?.status;
-  return runStatus !== undefined && !isTerminalRunStatus(runStatus);
+  if (runStatus !== undefined) return !isTerminalRunStatus(runStatus);
+  const state = record.current?.state;
+  return state === 'starting' || state === 'active' || state === 'idle';
 }
 
 export type SessionListItem =

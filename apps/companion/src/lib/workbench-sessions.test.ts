@@ -466,17 +466,18 @@ test('collapsible Repo and PR / Work groups fold children and compute active/tot
       dropCount: 0,
     },
   });
-  const idleChat = chat(1, {
+  const closedChat = chat(1, {
     workspace: { repo: 'o/r', branch: 'feat/a' },
-    current: { transport: 'native', executionNodeId: 'local', state: 'idle' },
+    current: { transport: 'native', executionNodeId: 'local', state: 'closed' },
   });
-  const otherChat = chat(2, {
+  const idleChat = chat(2, {
     workspace: { repo: 'o/other' },
-    current: { transport: 'native', executionNodeId: 'local', state: 'active' },
+    current: { transport: 'native', executionNodeId: 'local', state: 'idle' },
   });
 
   assert.equal(isWorkbenchRecordActive(activeRun), true);
-  assert.equal(isWorkbenchRecordActive(idleChat), false);
+  assert.equal(isWorkbenchRecordActive(idleChat), true);
+  assert.equal(isWorkbenchRecordActive(closedChat), false);
   assert.equal(isWorkbenchRecordActive({ ...activeRun, foreignRedacted: true }), false);
 
   const expandedRepo = buildSessionListItems({
@@ -485,7 +486,7 @@ test('collapsible Repo and PR / Work groups fold children and compute active/tot
     watchEntries: [],
     workerRows: [],
     sessions: {
-      rows: [activeRun, idleChat, otherChat],
+      rows: [activeRun, closedChat, idleChat],
       group: 'project',
       hint: '',
       waitingCount: 1,
@@ -507,7 +508,7 @@ test('collapsible Repo and PR / Work groups fold children and compute active/tot
     watchEntries: [],
     workerRows: [],
     sessions: {
-      rows: [activeRun, idleChat, otherChat],
+      rows: [activeRun, closedChat, idleChat],
       group: 'project',
       hint: '',
       waitingCount: 1,
@@ -522,7 +523,7 @@ test('collapsible Repo and PR / Work groups fold children and compute active/tot
   assert.equal(foldedHeader.collapsed, true);
   assert.deepEqual(
     collapsedRepo.filter((item) => item.type === 'session').map((item) => item.record.key),
-    [otherChat.key],
+    [idleChat.key],
   );
 
   // PR / Work bucket also collapses cleanly
@@ -532,7 +533,7 @@ test('collapsible Repo and PR / Work groups fold children and compute active/tot
     watchEntries: [],
     workerRows: [],
     sessions: {
-      rows: [activeRun, otherChat],
+      rows: [activeRun, idleChat],
       group: 'work',
       hint: '',
       waitingCount: 1,
@@ -542,7 +543,7 @@ test('collapsible Repo and PR / Work groups fold children and compute active/tot
   });
   assert.deepEqual(
     collapsedWork.filter((item) => item.type === 'session').map((item) => item.record.key),
-    [otherChat.key],
+    [idleChat.key],
   );
 });
 
@@ -557,7 +558,7 @@ test('collapsible Tree parents fold descendants, Flat sets compact rows, and idl
   });
   const grandchild = run('r2', {
     parentKey: child.key,
-    current: { transport: 'tmux', executionNodeId: 'local', state: 'idle' },
+    current: { transport: 'tmux', executionNodeId: 'local', state: 'closed' },
   });
 
   const expandedTree = buildSessionListItems({

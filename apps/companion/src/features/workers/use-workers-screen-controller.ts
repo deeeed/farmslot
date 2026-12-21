@@ -201,6 +201,7 @@ function useCollapsibleSessions() {
 
 function useWorkersSheetControls(
   choose: (next: { facet: WorkbenchFacet; kind: WorkbenchKindFilter }, search?: string) => void,
+  setWorkerFilter: (value: WorkerPaneFilter) => void,
 ) {
   const [hideIdleShells, setHideIdleShells] = useViewToggle(
     'sessions-hide-idle-shells',
@@ -220,18 +221,17 @@ function useWorkersSheetControls(
   }, []);
   const resetFilters = useCallback(() => {
     triggerSelectionHaptic();
+    setWorkerFilter('adhoc');
+    setHideIdleShells(DEFAULT_HIDE_IDLE_SHELLS);
     choose({ facet: 'all', kind: 'all' }, '');
-  }, [choose]);
+  }, [choose, setHideIdleShells, setWorkerFilter]);
   return {
-    controls: {
-      closeFilterSheet,
-      filterSheetOpen,
-      hideIdleShells,
-      openFilterSheet,
-      resetFilters,
-      toggleHideIdleShells,
-    },
-    setHideIdleShells,
+    closeFilterSheet,
+    filterSheetOpen,
+    hideIdleShells,
+    openFilterSheet,
+    resetFilters,
+    toggleHideIdleShells,
   };
 }
 
@@ -328,7 +328,7 @@ export function useWorkersScreenController() {
     useSessionsView();
   const [sessionGroup, setSessionGroup] = useViewChoice(SESSION_GROUP_FIELD);
   const [workerFilter, setWorkerFilter] = useState<WorkerPaneFilter>('adhoc');
-  const sheet = useWorkersSheetControls(choose);
+  const sheet = useWorkersSheetControls(choose, setWorkerFilter);
   // Command Center's split view keeps the same choice under the same name.
   const [showClosed, setShowClosed] = useViewToggle('sessions-show-closed');
   const { expandedSessions, expandSession, toggleSession } = useExpandedSessions();
@@ -352,7 +352,7 @@ export function useWorkersScreenController() {
     collapsedGroups,
     collapsedParents,
     expandedSessions,
-    hideIdleShells: sheet.controls.hideIdleShells,
+    hideIdleShells: sheet.hideIdleShells,
     inspecting: Boolean(inspector.selected),
     observations,
     scope,
@@ -363,15 +363,14 @@ export function useWorkersScreenController() {
     workerFilter,
   });
 
-  /** A tmux session opens as its panes, so the operator picks the one to attach. */
+  /** A tmux session opens as its panes; expanding it exempts it from idle-shell hiding. */
   const showPanes = useCallback(
     (paneSessionKey: string) => {
       expandSession(paneSessionKey);
       setWorkerFilter('all');
-      sheet.setHideIdleShells(false);
       choose({ facet: 'tmux', kind: 'all' }, '');
     },
-    [choose, expandSession, sheet.setHideIdleShells],
+    [choose, expandSession],
   );
   const navigation = useWorkersNavigation(showPanes);
   const scroll = useWorkersScrollControls(
@@ -385,7 +384,7 @@ export function useWorkersScreenController() {
   const listExtraData = useWorkersListExtraData({
     collapsedGroups,
     collapsedParents,
-    hideIdleShells: sheet.controls.hideIdleShells,
+    hideIdleShells: sheet.hideIdleShells,
     inspector,
     loadingMore: list.loadingMore,
     moreError: list.moreError,
@@ -401,7 +400,7 @@ export function useWorkersScreenController() {
     ...listData,
     ...navigation,
     ...scroll,
-    ...sheet.controls,
+    ...sheet,
     ...watchActions,
     error: watchlist.error,
     facet: view.facet,

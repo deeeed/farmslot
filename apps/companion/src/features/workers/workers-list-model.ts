@@ -86,11 +86,12 @@ export interface IdleShellFilterResult {
 /**
  * Hides tmux sessions whose panes are all explicitly idle shells so `idleShellCount` matches
  * the exact top-level rows revealed when toggling `Show` (never counting collapsed siblings
- * inside active agent sessions).
+ * inside active agent sessions or explicitly opened/exempted sessions).
  */
 export function filterNodesByIdleShells(
   nodes: readonly TmuxWorkerNodeResult[],
   hideIdleShells: boolean,
+  exemptSessionKeys?: ReadonlySet<string>,
 ): IdleShellFilterResult {
   const idleSessionKeys = new Set<string>();
   for (const node of nodes) {
@@ -103,6 +104,7 @@ export function filterNodesByIdleShells(
       else bySession.set(sessionKey, [worker]);
     }
     for (const [sessionKey, panes] of bySession) {
+      if (exemptSessionKeys?.has(sessionKey)) continue;
       if (panes.length > 0 && panes.every(isIdleTmuxShell)) {
         idleSessionKeys.add(sessionKey);
       }
@@ -211,8 +213,11 @@ export function formatSubBarFilterSummary(params: {
 }): SubBarFilterSummary {
   const { activeFacetCount, facet, kind, needsYouCount } = params;
   const base = SHORT_FACET_LABELS[facet];
+  // Facet counts are computed before `kind` filtering, so omit the count when `kind` narrows it.
   const countSuffix =
-    activeFacetCount !== undefined && facet !== 'all' ? ` ${activeFacetCount}` : '';
+    activeFacetCount !== undefined && facet !== 'all' && kind === 'all'
+      ? ` ${activeFacetCount}`
+      : '';
   const kindSuffix = kind !== 'all' ? ` · ${KIND_LABELS[kind]}` : '';
   return {
     label: `${base}${countSuffix}${kindSuffix}`,

@@ -81,8 +81,8 @@ function useTmuxWorkerSlice(params: {
     [machineFilteredNodes, workerFilter],
   );
   const idleShellFiltered = useMemo(
-    () => filterNodesByIdleShells(paneFilteredNodes, hideIdleShells),
-    [hideIdleShells, paneFilteredNodes],
+    () => filterNodesByIdleShells(paneFilteredNodes, hideIdleShells, expandedSessions),
+    [expandedSessions, hideIdleShells, paneFilteredNodes],
   );
   const counts = useMemo(() => countWorkerPanes(machineFilteredWorkers), [machineFilteredWorkers]);
   const watchEntries = useMemo(

@@ -37,7 +37,11 @@ import {
 import { WorkersSubBar } from './components/WorkersSubBar';
 import { workersScreenStyles as styles } from './styles/workers-screen.styles';
 import { useWorkersScreenController } from './use-workers-screen-controller';
-import { sessionItemKeyExtractor, sessionItemType } from './workers-list-model';
+import {
+  DEFAULT_HIDE_IDLE_SHELLS,
+  sessionItemKeyExtractor,
+  sessionItemType,
+} from './workers-list-model';
 
 const AnimatedSessionsList = createAnimatedFlashList<SessionListItem>();
 
@@ -329,7 +333,9 @@ function WorkersSubBarChrome({ controller }: { controller: WorkersController }) 
         hasActiveFilters={
           controller.facet !== 'all' ||
           controller.kind !== 'all' ||
-          controller.sessionQuery.trim().length > 0
+          controller.sessionQuery.trim().length > 0 ||
+          controller.workerFilter !== 'adhoc' ||
+          controller.hideIdleShells !== DEFAULT_HIDE_IDLE_SHELLS
         }
         onClose={controller.closeFilterSheet}
         onResetFilters={controller.resetFilters}
