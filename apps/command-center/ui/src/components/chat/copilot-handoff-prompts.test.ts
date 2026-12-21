@@ -224,6 +224,8 @@ test('buildMachineCopilotPrompt includes headroom, provider CLI mismatches, TCP 
     });
   assert.equal(isMachineUnhealthy(withFreeDisk(500)), false);
   assert.equal(isMachineUnhealthy(withFreeDisk(40)), true, 'low disk alone');
+  assert.match(buildMachineCopilotPrompt(withFreeDisk(40)), /disk \w+: 40 GB free of/);
+  assert.doesNotMatch(buildMachineCopilotPrompt(withFreeDisk(500)), /free of/);
 
   const prompt = buildMachineCopilotPrompt(machine);
   assert.match(prompt, /macpro/);

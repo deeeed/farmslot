@@ -38,14 +38,14 @@ export function summarizeFleetCounts(slots: readonly SlotStatus[]): FleetCountsS
   let disabled = 0;
 
   for (const slot of slots) {
-    const slotDisabled = isFleetSlotDisabled(slot);
-    if (slotDisabled) {
+    // Before the disabled skip: a disabled ghost is still an issue, and the issues filter lists it.
+    if (slotHasFleetIssue(slot)) issues += 1;
+    if (isFleetSlotDisabled(slot)) {
       disabled += 1;
       continue;
     }
     if (slot.lifecycle === 'busy') busy += 1;
     else if (slot.lifecycle === 'ready') ready += 1;
-    if (slotHasFleetIssue(slot)) issues += 1;
   }
 
   return {

@@ -145,6 +145,7 @@ test('issues skip disabled slots, running blind trials, and slots on an unhealth
       enabled: false,
       repoBlocker: 'Storage unavailable: /Volumes/ext is not mounted',
     }),
+    makeSlot({ slot: 'ghost', lifecycle: 'disabled', enabled: false, missingFromPool: true }),
     makeSlot({ slot: 'trial', lifecycle: 'busy', repoBlocker }),
     makeSlot({ slot: 'trial-held', lifecycle: 'held', repoBlocker }),
     makeSlot({ slot: 'trial-ready', repoBlocker }),
@@ -155,14 +156,17 @@ test('issues skip disabled slots, running blind trials, and slots on an unhealth
 
   // Passing the hosts again must not bring their alerts back onto the slots.
   const counts = Reflect.apply(summarizeFleetCounts, undefined, [slots, [lowDisk]]);
-  assert.equal(counts.issues, 2);
+  assert.equal(counts.issues, 3, 'the count matches what the issues filter lists');
   const options = { query: '', statusFilter: 'issues' as const, machines: [lowDisk] };
   const issues = filterFleetSlots(slots, options);
   assert.deepEqual(
     issues.visibleSlots.map((slot) => slot.slot),
     ['trial-held', 'trial-ready'],
   );
-  assert.deepEqual(issues.disabledSlots, []);
+  assert.deepEqual(
+    issues.disabledSlots.map((slot) => slot.slot),
+    ['ghost'],
+  );
 });
 
 test('filterFleetSlots collapses disabled slots by default and reveals them on toggle or query', () => {

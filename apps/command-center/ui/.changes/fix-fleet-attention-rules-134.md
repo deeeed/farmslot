@@ -1,2 +1,2 @@
 - Fleet's Attention filter no longer lists every slot of a machine that is unhealthy or low on disk; the alert stays on the machine header. It also skips disabled slots, unless they are missing from the pool or have a pending decision, and busy slots running a blind trial.
-- A machine whose only problem is low disk space now shows Ask Co-Pilot on its header.
+- A machine whose only problem is low disk space now shows Ask Co-Pilot on its header, and the prompt includes the disk alert.
