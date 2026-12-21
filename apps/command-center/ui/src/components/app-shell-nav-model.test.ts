@@ -7,6 +7,7 @@ import { filterRunList } from './runs/run-list-model.js';
 import {
   activeSidebarRuns,
   clampSidebarWidth,
+  contentClassForRoute,
   isShellRouteEnabled,
   navItemTitle,
   normalizeShellHashPath,
@@ -233,4 +234,10 @@ test('#settings, #settings/<path>, and #inbox alias onto Settings and the Decisi
   assert.equal(normalizeShellHashPath('inbox'), 'decisions');
   assert.equal(normalizeShellHashPath('config'), 'config');
   assert.equal(normalizeShellHashPath('doctor'), 'doctor');
+});
+
+test('config and doctor routes receive fa-content--stacked so settings tabs stay height-bounded', () => {
+  assert.equal(contentClassForRoute('config'), 'fa-content fa-content--stacked');
+  assert.equal(contentClassForRoute('doctor'), 'fa-content fa-content--stacked');
+  assert.equal(contentClassForRoute('fleet'), 'fa-content');
 });

@@ -1,0 +1,1 @@
+- Fix scrolling across Doctor and Settings tabs (`#doctor`, `#config`, and `#config/interface`) so diagnostics scroll cleanly to the bottom, General settings fill the full height below the tab strip, and Interface & Toolbar scrolls along the right edge without double scrollbars.
