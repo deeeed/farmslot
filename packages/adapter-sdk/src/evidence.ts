@@ -1,5 +1,14 @@
 /** The shared package-validation surface used by CLI, gateway and both review clients. */
 export {
+  confineEvidenceClipTime,
+  evidenceClaimHeading,
+  type EvidenceClipConfinement,
+  evidenceClipPlayFromSec,
+  type EvidenceClipWindow,
+  evidenceClipWindow,
+  evidenceInlineClipForRow,
+} from './evidence-clip-window.js';
+export {
   evidenceRecordingRevision,
   type EvidenceReviewerTimeline,
   evidenceReviewerTimeline,

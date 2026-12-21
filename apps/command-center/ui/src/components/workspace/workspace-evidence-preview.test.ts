@@ -323,3 +323,42 @@ test('the evidence view names the next action the gate offers', () => {
     ['Review rounds spent: 4 issues open'],
   );
 });
+
+test('a clip-backed AC previews its confined sub-clip instead of empty Before/After slots', () => {
+  const fixture: { input: RecordedEvidencePackageInput } = JSON.parse(
+    readFileSync(
+      new URL(
+        '../../../../../../packages/recipe-runner/test/fixtures/visual-review-package.json',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+  );
+  const pkg = fixture.input;
+  assert.ok(pkg.claims);
+  const claim = pkg.claims.criteria.find((row) => row.id === 'check-1')!;
+  claim.text = `${claim.id}: ${claim.text}`;
+  const model = createEvidenceReviewModel({ package: pkg });
+  const row = model.comparisonView.rows.find((entry) => entry.claim.id === claim.id)!;
+  const clip = row.primaryClip ?? row.claim.clips[0];
+  assert.ok(clip && !row.selectedBefore && !row.selectedAfter);
+  const opened: Array<[string, number]> = [];
+  const rendered = renderWorkspaceEvidencePreview({
+    title: 'Evidence',
+    items: [],
+    comparison: {
+      model,
+      artifactUrl: (path) => path,
+      openMedia() {},
+      openMoment: (id, index) => opened.push([id, index]),
+      changed() {},
+    },
+  });
+  const text = litText(rendered);
+  const card = text.slice(text.indexOf(`${claim.id}:`));
+  assert.ok(!text.includes(`${claim.id}: ${claim.id}:`), 'AC id is not repeated');
+  assert.match(card, /AC proof · recorded clip/);
+  assert.ok(card.includes(clip.caption));
+  assert.match(card, /\d+\.\ds(-\d+\.\ds)?/);
+  assert.ok(!card.slice(0, card.indexOf('Fullscreen')).includes('No qualified'));
+});

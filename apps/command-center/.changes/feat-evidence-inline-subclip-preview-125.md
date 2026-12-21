@@ -1,0 +1,2 @@
+- Compare by AC cards with a recorded clip but no Before/After capture play that clip inline (Play/Pause, Replay, Fullscreen, range badge), confined to its window, instead of empty "No qualified capture" slots.
+- AC card headings no longer repeat the AC id (`AC-1: AC-1: ...`).

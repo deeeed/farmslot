@@ -1,9 +1,11 @@
 import { html, nothing, type TemplateResult } from 'lit';
 
-import type {
-  EvidenceReviewComparisonFilter,
-  EvidenceReviewComparisonMedia,
-  EvidenceReviewModel,
+import {
+  evidenceClaimHeading,
+  evidenceInlineClipForRow,
+  type EvidenceReviewComparisonFilter,
+  type EvidenceReviewComparisonMedia,
+  type EvidenceReviewModel,
 } from '@farmslot/adapter-sdk/evidence';
 import {
   type ArtifactRef,
@@ -24,6 +26,7 @@ import {
   workspaceArtifactBasename,
   workspaceArtifactTypeBadge,
 } from './workspace-artifacts.js';
+import { renderInlineEvidenceClip } from './workspace-evidence-inline-clip.js';
 
 export interface WorkspaceEvidencePreviewItem {
   artifact: ArtifactRef;
@@ -285,8 +288,21 @@ function renderComparisonPreview(input: WorkspaceEvidenceComparison): TemplateRe
           </button>`,
       )}
     </div>`;
-  const side = (row: EvidenceReviewModel['comparisons'][number], role: 'before' | 'after') => {
+  const unavailable = (candidates: readonly EvidenceReviewComparisonMedia[], role: string) =>
+    candidates.some((media) => !media.eligible)
+      ? html`<details>
+          <summary>Recorded ${role} media unavailable for comparison</summary>
+          ${candidates.filter((media) => !media.eligible).map(card)}
+        </details>`
+      : nothing;
+  const side = (
+    row: EvidenceReviewModel['comparisons'][number],
+    role: 'before' | 'after',
+    clipBacked: boolean,
+  ) => {
     const candidates = row[role];
+    // A clip-backed AC drops the empty placeholder; a chooser or unavailable media stay reachable.
+    if (clipBacked && candidates.length <= 1) return unavailable(candidates, role);
     const selected = role === 'before' ? row.selectedBefore : row.selectedAfter;
     const visibleSelected =
       selected && candidates.some((entry) => entry.identity === selected.identity)
@@ -325,12 +341,7 @@ function renderComparisonPreview(input: WorkspaceEvidenceComparison): TemplateRe
               ? 'Choose a capture to compare'
               : `No qualified ${role} capture`}
           </div>`}
-      ${candidates.some((media) => !media.eligible)
-        ? html`<details>
-            <summary>Recorded ${role} media unavailable for comparison</summary>
-            ${candidates.filter((media) => !media.eligible).map(card)}
-          </details>`
-        : nothing}
+      ${unavailable(candidates, role)}
     </div>`;
   };
   return html`<section
@@ -455,119 +466,104 @@ function renderComparisonPreview(input: WorkspaceEvidenceComparison): TemplateRe
           select another capture.
         </p>`,
     )}
-    ${view.rows.map(
-      (row) =>
-        html`<article
-          data-ac=${row.claim.id}
-          style="border:1px solid ${colors.bgCardHover};border-radius:${radii.md};padding:12px;background:${colors.bgCard};"
-        >
-          <div style="display:flex;justify-content:space-between;gap:12px;">
-            <strong>${row.claim.id}: ${row.claim.text}</strong> ${row.sourceUrl
-              ? html`<a href=${row.sourceUrl} target="_blank" rel="noopener">Original Jira AC</a>`
-              : nothing}
-          </div>
-          <div style="margin:8px 0;color:${colors.textSecondary};">
-            ${acceptanceClaimLabel(
-              acceptanceClaimRows({ claims: [row.claim], recording: model.recording })[0],
-            )}
-            ${row.claim.reviewLabels?.length
-              ? html`<div>${row.claim.reviewLabels.join(' · ')}</div>`
-              : nothing}
-          </div>
-          ${row.primaryFiles.map(
-            (file) =>
-              html`<div>
-                <a
-                  data-selected-proof-file
-                  href=${gatewayMediaSrc(input.artifactUrl(file.artifactPath))}
-                  target="_blank"
-                  rel="noopener"
-                  @click=${(event: MouseEvent) => {
-                    if (!input.openProofFile || !isPlainClick(event)) return;
-                    event.preventDefault();
-                    input.openProofFile(row.claim.id, file.artifactPath);
-                  }}
-                >
-                  Selected file · ${file.name}
-                </a>
-              </div>`,
+    ${view.rows.map((row) => {
+      const inlineClip = evidenceInlineClipForRow(row);
+      return html`<article
+        data-ac=${row.claim.id}
+        style="border:1px solid ${colors.bgCardHover};border-radius:${radii.md};padding:12px;background:${colors.bgCard};"
+      >
+        <div style="display:flex;justify-content:space-between;gap:12px;">
+          <strong>${evidenceClaimHeading(row.claim)}</strong> ${row.sourceUrl
+            ? html`<a href=${row.sourceUrl} target="_blank" rel="noopener">Original Jira AC</a>`
+            : nothing}
+        </div>
+        <div style="margin:8px 0;color:${colors.textSecondary};">
+          ${acceptanceClaimLabel(
+            acceptanceClaimRows({ claims: [row.claim], recording: model.recording })[0],
           )}
-          <div
-            style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:12px;"
-          >
-            ${side(row, 'before')}${side(row, 'after')}
-          </div>
-          ${!row.selectedBefore && !row.selectedAfter && row.claim.clips[0]
-            ? html`<div style="margin-top:12px;">
-                <strong>AC proof · recorded moment</strong
-                ><button
-                  style="display:block;width:100%;height:210px;margin-top:8px;background:${colors.bgBase};"
-                  @click=${() => input.openMoment(row.claim.id, 0)}
-                  aria-label=${`Open fullscreen proof for ${row.claim.id}`}
-                >
-                  <video
-                    src=${gatewayVideoSrc(
-                      input.artifactUrl(model.artifactPath(row.claim.clips[0]!.videoPath)),
-                    )}
-                    muted
-                    preload="metadata"
-                    style="width:100%;height:100%;object-fit:contain;"
-                    @loadedmetadata=${(event: Event) => {
-                      const video = event.currentTarget as HTMLVideoElement;
-                      const clip = row.claim.clips[0]!;
-                      video.currentTime = (clip.momentMs ?? clip.startMs) / 1000;
-                    }}
-                  ></video>
-                </button>
-              </div>`
+          ${row.claim.reviewLabels?.length
+            ? html`<div>${row.claim.reviewLabels.join(' · ')}</div>`
             : nothing}
-          ${row.review.length
-            ? html`<details>
-                <summary>Review media (${row.review.length})</summary>
-                <div
-                  style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;"
-                >
-                  ${row.review.map(card)}
-                </div>
-              </details>`
-            : nothing}
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
-            ${(row.primaryClip ? [row.primaryClip] : []).map(
-              (clip, index) =>
-                html`<button
-                  type="button"
-                  data-video-claim=${row.claim.id}
-                  data-video-moment=${index}
-                  @click=${() => input.openMoment(row.claim.id, index)}
-                >
-                  Video ${formatMoment(clip.momentMs ?? clip.startMs)} · ${clip.caption}
-                </button>`,
-            )}
-          </div>
-          ${!row.claim.clips.length && !row.before.length && !row.after.length && !row.review.length
-            ? html`<p style="color:${colors.textMuted};font-size:12px;">
-                No AC-bound capture. Retained unbound media is in Unassigned.
-              </p>`
-            : nothing}
-          ${(() => {
-            const judgment = model
-              .judgmentRows(input.reviewer ?? null)
-              .find((entry) => entry.claim.id === row.claim.id);
-            return judgment
-              ? renderVisualClaimJudgment({
-                  row: judgment,
-                  busy: input.reviewing || !input.recordReview,
-                  feedback: input.feedback,
-                  reason: input.reviewReason?.(row.claim.id) ?? '',
-                  changeReason: (reason) => input.changeReviewReason?.(row.claim.id, reason),
-                  record: (verdict) => {
-                    void input.recordReview?.(row.claim.id, verdict);
-                  },
-                })
-              : nothing;
-          })()}
-        </article>`,
-    )}
+        </div>
+        ${row.primaryFiles.map(
+          (file) =>
+            html`<div>
+              <a
+                data-selected-proof-file
+                href=${gatewayMediaSrc(input.artifactUrl(file.artifactPath))}
+                target="_blank"
+                rel="noopener"
+                @click=${(event: MouseEvent) => {
+                  if (!input.openProofFile || !isPlainClick(event)) return;
+                  event.preventDefault();
+                  input.openProofFile(row.claim.id, file.artifactPath);
+                }}
+              >
+                Selected file · ${file.name}
+              </a>
+            </div>`,
+        )}
+        ${inlineClip
+          ? renderInlineEvidenceClip({
+              claimId: row.claim.id,
+              clip: inlineClip,
+              url: input.artifactUrl(model.artifactPath(inlineClip.videoPath)),
+              openFullscreen: () =>
+                input.openMoment(row.claim.id, Math.max(0, row.claim.clips.indexOf(inlineClip))),
+            })
+          : nothing}
+        <div
+          style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:12px;"
+        >
+          ${side(row, 'before', Boolean(inlineClip))}${side(row, 'after', Boolean(inlineClip))}
+        </div>
+        ${row.review.length
+          ? html`<details>
+              <summary>Review media (${row.review.length})</summary>
+              <div
+                style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;"
+              >
+                ${row.review.map(card)}
+              </div>
+            </details>`
+          : nothing}
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+          ${(row.primaryClip ? [row.primaryClip] : []).map(
+            (clip, index) =>
+              html`<button
+                type="button"
+                data-video-claim=${row.claim.id}
+                data-video-moment=${index}
+                @click=${() => input.openMoment(row.claim.id, index)}
+              >
+                Video ${formatMoment(clip.momentMs ?? clip.startMs)} · ${clip.caption}
+              </button>`,
+          )}
+        </div>
+        ${!row.claim.clips.length && !row.before.length && !row.after.length && !row.review.length
+          ? html`<p style="color:${colors.textMuted};font-size:12px;">
+              No AC-bound capture. Retained unbound media is in Unassigned.
+            </p>`
+          : nothing}
+        ${(() => {
+          const judgment = model
+            .judgmentRows(input.reviewer ?? null)
+            .find((entry) => entry.claim.id === row.claim.id);
+          return judgment
+            ? renderVisualClaimJudgment({
+                row: judgment,
+                busy: input.reviewing || !input.recordReview,
+                feedback: input.feedback,
+                reason: input.reviewReason?.(row.claim.id) ?? '',
+                changeReason: (reason) => input.changeReviewReason?.(row.claim.id, reason),
+                record: (verdict) => {
+                  void input.recordReview?.(row.claim.id, verdict);
+                },
+              })
+            : nothing;
+        })()}
+      </article>`;
+    })}
     ${model.comparisonFilter === 'all' && rawArtifacts.length
       ? html`<details data-testid="comparison-raw-artifacts">
           <summary>raw artifacts (${rawArtifacts.length})</summary>

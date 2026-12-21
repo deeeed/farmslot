@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
   Linking,
   Pressable,
@@ -10,9 +10,12 @@ import {
   View,
 } from 'react-native';
 
-import type {
-  EvidenceReviewComparisonFilter,
-  EvidenceReviewModel,
+import {
+  evidenceClaimHeading,
+  evidenceInlineClipForRow,
+  type EvidenceReviewComparisonFilter,
+  type EvidenceReviewComparisonMedia,
+  type EvidenceReviewModel,
 } from '@farmslot/adapter-sdk/evidence';
 import { type SelfPrincipalSummary, viewChoiceField, viewIntegerField } from '@farmslot/protocol';
 import { acceptanceClaimLabel, acceptanceClaimRows } from '@farmslot/review-dispatch';
@@ -37,9 +40,16 @@ import { colors, fonts, radii, spacing } from '../lib/theme';
 import type { UniversalImageTarget } from '../lib/universal-visual-feedback';
 
 import { ArtifactImage } from './ArtifactImage';
-import { BeforeAfterPreview, CompareMedia } from './BeforeAfterPreview';
+import { BeforeAfterPreview } from './BeforeAfterPreview';
 import { buildAcStoryStripModel } from './evidence-ac-strip-model';
+import {
+  inlineClipKey,
+  inlineMediaKey,
+  pairVideoSide,
+  reduceActiveInlineClip,
+} from './evidence-inline-clip-model';
 import { EvidenceAcStoryStrip } from './EvidenceAcStoryStrip';
+import { comparisonArtifact, EvidenceComparisonSlots } from './EvidenceComparisonSlots';
 import { EvidenceReviewSkeleton } from './EvidenceReviewSkeleton';
 import { SkeletonError } from './Skeleton';
 import { useViewChoice, useViewToggle } from './view-state';
@@ -176,10 +186,19 @@ export function EvidenceReviewWorkspace({
   }, [artifactCounts, evidenceFilter]);
   const [compareIndex, setCompareIndex] = useViewChoice(viewIntegerField('compareIndex'));
   const [activeClaimId, setActiveClaimId] = useState<string | null>(focusClaim?.claimId ?? null);
+  const [activeInlineKey, dispatchInlineClip] = useReducer(reduceActiveInlineClip, null);
+  const artifactUrl = (path: string) =>
+    recordedEvidenceArtifactUrl(gatewayUrl, runId, evidenceModel, path);
+  const focusInlineClip = (claimId: string) => {
+    const row = evidenceModel?.comparisonView.rows.find((entry) => entry.claim.id === claimId);
+    const key = row && evidenceInlineClipForRow(row) ? inlineClipKey(claimId) : null;
+    dispatchInlineClip({ type: 'focus', key });
+  };
 
   const jumpToClaim = (claimId: string) => {
     if (!evidenceModel) return;
     setActiveClaimId(claimId);
+    focusInlineClip(claimId);
     const offset = layouts.current.rows[claimId];
     if (evidenceModel.comparisonFilter === 'all' && typeof offset === 'number') {
       focusRow(layouts.current.rail + offset);
@@ -198,6 +217,7 @@ export function EvidenceReviewWorkspace({
     if (!focusClaim || !evidenceModel) return;
     const id = focusClaim.claimId;
     setActiveClaimId(id);
+    focusInlineClip(id);
     const offset = layouts.current.rows[id];
     if (evidenceModel.comparisonFilter === 'all' && typeof offset === 'number')
       focusRow(layouts.current.rail + offset);
@@ -339,18 +359,8 @@ export function EvidenceReviewWorkspace({
           </View>
           {evidenceModel.comparisonView.rows.map((row) => {
             const primaryClip = row.primaryClip;
-            const convert = (media: NonNullable<typeof row.selectedBefore>) => ({
-              ...media,
-              type: media.mediaType,
-              purpose: media.capture?.role ?? 'evidence',
-              url: recordedEvidenceArtifactUrl(
-                gatewayUrl,
-                runId,
-                evidenceModel,
-                media.artifactPath,
-              ),
-              path: media.artifactPath,
-            });
+            const convert = (media: EvidenceReviewComparisonMedia) =>
+              comparisonArtifact(media, artifactUrl(media.artifactPath));
             const before =
               row.selectedBefore &&
               row.before.some((media) => media.identity === row.selectedBefore?.identity)
@@ -373,9 +383,7 @@ export function EvidenceReviewWorkspace({
                   }
                 }}
               >
-                <Text style={styles.railTitle}>
-                  {row.claim.id}: {row.claim.text}
-                </Text>
+                <Text style={styles.railTitle}>{evidenceClaimHeading(row.claim)}</Text>
                 {row.primaryFiles.map((file, index) => (
                   <Pressable
                     key={file.artifactPath}
@@ -439,6 +447,14 @@ export function EvidenceReviewWorkspace({
                       authHeaders={authHeaders}
                       title={row.claim.text}
                       allowFullscreen={false}
+                      inlineVideo={{
+                        activeSide: pairVideoSide(activeInlineKey, row.claim.id),
+                        activate: (role) =>
+                          dispatchInlineClip({
+                            type: 'activate',
+                            key: inlineMediaKey(row.claim.id, role),
+                          }),
+                      }}
                       onOpenArtifact={(path) => {
                         const media = [row.selectedBefore, row.selectedAfter].find(
                           (entry) => entry?.artifactPath === path,
@@ -502,66 +518,18 @@ export function EvidenceReviewWorkspace({
                     ) : null}
                   </>
                 ) : (
-                  <View style={styles.deltaActionRow}>
-                    {(['before', 'after'] as const).map((role) => {
-                      const media = role === 'before' ? row.selectedBefore : row.selectedAfter;
-                      const converted = media ? convert(media) : null;
-                      return (
-                        <View key={role} style={{ flex: 1, gap: spacing.xs }}>
-                          <Text style={styles.railTitle}>
-                            {role === 'before' ? 'Before' : 'After'}
-                          </Text>
-                          {media && converted ? (
-                            <>
-                              <Pressable
-                                onPress={() => {
-                                  evidenceModel.selectComparisonMedia(media.identity);
-                                  open(media.artifactPath);
-                                }}
-                                testID={`companion-evidence-comparison-${row.claim.id}-${role}`}
-                                accessibilityRole="button"
-                                accessibilityLabel={`Open ${role} artifact ${media.artifactPath}`}
-                              >
-                                <CompareMedia
-                                  artifact={converted}
-                                  testIdPrefix={`companion-evidence-comparison-${row.claim.id}-${role}`}
-                                  authHeaders={authHeaders}
-                                  height={180}
-                                  active={false}
-                                />
-                              </Pressable>
-                              {onAnnotateVisual && media.mediaType === 'image' ? (
-                                <Pressable
-                                  testID={`companion-evidence-annotate-${row.claim.id}-${role}`}
-                                  accessibilityRole="button"
-                                  style={styles.deltaAction}
-                                  onPress={() =>
-                                    onAnnotateVisual({
-                                      uri: converted.url,
-                                      label: `${row.claim.id} · ${role === 'before' ? 'Before' : 'After'}`,
-                                      artifactPath: media.artifactPath,
-                                      runId,
-                                      recipeRunId:
-                                        media.recipeRunId ??
-                                        artifactMetaByPath.get(media.artifactPath)?.recipeRunId,
-                                      bundleDigest: artifactMetaByPath.get(media.artifactPath)
-                                        ?.bundleDigest,
-                                      headers: authHeaders,
-                                      sha256: artifactMetaByPath.get(media.artifactPath)?.sha256,
-                                    })
-                                  }
-                                >
-                                  <Text style={styles.deltaActionText}>Annotate</Text>
-                                </Pressable>
-                              ) : null}
-                            </>
-                          ) : (
-                            <Text style={styles.railSubtitle}>No qualified {role} capture</Text>
-                          )}
-                        </View>
-                      );
-                    })}
-                  </View>
+                  <EvidenceComparisonSlots
+                    row={row}
+                    evidenceModel={evidenceModel}
+                    runId={runId}
+                    authHeaders={authHeaders}
+                    artifactMetaByPath={artifactMetaByPath}
+                    artifactUrl={artifactUrl}
+                    open={open}
+                    onAnnotateVisual={onAnnotateVisual}
+                    activeInlineKey={activeInlineKey}
+                    onInlineClip={dispatchInlineClip}
+                  />
                 )}
                 {[...row.before, ...row.after]
                   .filter((media) => !media.eligible)

@@ -1,7 +1,5 @@
-import { useVideoPlayer, VideoView } from 'expo-video';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  type ImageStyle,
   type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -10,7 +8,6 @@ import {
   ScrollView,
   type ScrollViewInstance,
   StatusBar,
-  type StyleProp,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -28,7 +25,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { EvidenceReviewModel } from '@farmslot/adapter-sdk/evidence';
 
 import { QuickActionsModal as Modal } from '../features/quick-actions/QuickActionsModal';
-import { useArtifactSource } from '../hooks/useArtifactSource';
 import {
   type ArtifactHttpHeaders,
   type ArtifactManifestEntry,
@@ -54,12 +50,29 @@ import {
   toggleBlinkSide,
   WIPE_DEFAULT_RATIO,
 } from './before-after-model';
+import { CompareMedia } from './CompareMedia';
 import { useViewToggle } from './view-state';
 
 interface ActiveCompareState {
   mode: BeforeAfterCompareMode;
   side: CompareSide;
   wipeRatio: number;
+}
+
+export interface InlineCompareVideo {
+  activeSide: CompareSide | null;
+  activate(side: CompareSide): void;
+}
+
+function inlineVideoProps(
+  inline: InlineCompareVideo | undefined,
+  side: CompareSide,
+  playing: boolean,
+) {
+  return {
+    active: playing || inline?.activeSide === side,
+    onActivate: inline ? () => inline.activate(side) : undefined,
+  };
 }
 
 interface BeforeAfterPreviewProps<T extends ArtifactManifestEntry = ArtifactManifestEntry> {
@@ -80,6 +93,8 @@ interface BeforeAfterPreviewProps<T extends ArtifactManifestEntry = ArtifactMani
   initialWipeRatio?: number;
   testIdPrefix?: string;
   playVideo?: boolean;
+  /** Inline playback of one video side, owned by the caller's single active decoder. */
+  inlineVideo?: InlineCompareVideo;
   onActiveStateChange?: (state: ActiveCompareState) => void;
 }
 
@@ -102,6 +117,7 @@ export function BeforeAfterPreview<T extends ArtifactManifestEntry = ArtifactMan
   initialWipeRatio = WIPE_DEFAULT_RATIO,
   testIdPrefix,
   playVideo = false,
+  inlineVideo,
   onActiveStateChange,
 }: BeforeAfterPreviewProps<T>) {
   const { height: windowHeight } = useWindowDimensions();
@@ -177,10 +193,9 @@ export function BeforeAfterPreview<T extends ArtifactManifestEntry = ArtifactMan
       setFullscreenOpen(true);
       return;
     }
-    const artifact = target === 'before' ? pair.before : pair.after;
     const callback = target === 'before' ? onOpenBefore : onOpenAfter;
     if (callback) callback();
-    else onOpenArtifact?.(artifact.path);
+    else onOpenArtifact?.(pair[target].path);
   };
 
   const handleLayout = (event: LayoutChangeEvent) => {
@@ -324,7 +339,7 @@ export function BeforeAfterPreview<T extends ArtifactManifestEntry = ArtifactMan
                     testIdPrefix={`${resolvedTestIdPrefix}-${role}`}
                     authHeaders={authHeaders}
                     height={imageHeight}
-                    active={playVideo}
+                    {...inlineVideoProps(inlineVideo, role, playVideo)}
                     imageStyle={{
                       transform: [
                         {
@@ -405,7 +420,7 @@ export function BeforeAfterPreview<T extends ArtifactManifestEntry = ArtifactMan
                       width={viewportWidth}
                       imageHeight={imageHeight}
                       authHeaders={authHeaders}
-                      active={playVideo && side === 'before'}
+                      {...inlineVideoProps(inlineVideo, 'before', playVideo && side === 'before')}
                       onOpen={() => openSide('before')}
                       openLabel={allowFullscreen ? 'Fullscreen' : 'Open file'}
                       testIdPrefix={resolvedTestIdPrefix}
@@ -416,7 +431,7 @@ export function BeforeAfterPreview<T extends ArtifactManifestEntry = ArtifactMan
                       width={viewportWidth}
                       imageHeight={imageHeight}
                       authHeaders={authHeaders}
-                      active={playVideo && side === 'after'}
+                      {...inlineVideoProps(inlineVideo, 'after', playVideo && side === 'after')}
                       onOpen={() => openSide('after')}
                       openLabel={allowFullscreen ? 'Fullscreen' : 'Open file'}
                       testIdPrefix={resolvedTestIdPrefix}
@@ -875,6 +890,7 @@ function ComparePage<T extends ArtifactManifestEntry>({
   imageHeight,
   authHeaders,
   active,
+  onActivate,
   onOpen,
   openLabel,
   testIdPrefix,
@@ -885,6 +901,7 @@ function ComparePage<T extends ArtifactManifestEntry>({
   imageHeight: number;
   authHeaders?: ArtifactHttpHeaders;
   active: boolean;
+  onActivate?: () => void;
   onOpen: () => void;
   openLabel: string;
   testIdPrefix: string;
@@ -903,6 +920,7 @@ function ComparePage<T extends ArtifactManifestEntry>({
         authHeaders={authHeaders}
         height={imageHeight}
         active={active}
+        onActivate={onActivate}
       />
       <View style={styles.pageFooter}>
         <Text style={[styles.pageLabel, { color: tone }]}>{side}</Text>
@@ -912,74 +930,6 @@ function ComparePage<T extends ArtifactManifestEntry>({
         <Text style={styles.openLabel}>{openLabel}</Text>
       </View>
     </Pressable>
-  );
-}
-
-export function CompareMedia<T extends ArtifactManifestEntry>({
-  artifact,
-  authHeaders,
-  height,
-  active,
-  imageStyle,
-  testIdPrefix,
-}: {
-  artifact: T & { url: string };
-  authHeaders?: ArtifactHttpHeaders;
-  height: number;
-  active: boolean;
-  imageStyle?: StyleProp<ImageStyle>;
-  testIdPrefix?: string;
-}) {
-  const mediaType = classifyArtifact(artifact);
-  if (mediaType === 'video') {
-    return active ? (
-      <ComparisonVideo artifact={artifact} authHeaders={authHeaders} height={height} />
-    ) : (
-      <View
-        testID={testIdPrefix ? `${testIdPrefix}-video` : undefined}
-        style={[styles.document, { height }]}
-      >
-        <Text style={styles.documentKind}>VIDEO</Text>
-      </View>
-    );
-  }
-  if (mediaType === 'image') {
-    return (
-      <ArtifactImage
-        artifact={artifact}
-        uri={artifact.url}
-        authHeaders={authHeaders}
-        style={[styles.media, { height }, imageStyle]}
-        resizeMode="contain"
-      />
-    );
-  }
-  return (
-    <View style={[styles.document, { height }]}>
-      <Text style={styles.documentKind}>{mediaType.toUpperCase()}</Text>
-    </View>
-  );
-}
-
-function ComparisonVideo<T extends ArtifactManifestEntry>({
-  artifact,
-  authHeaders,
-  height,
-}: {
-  artifact: T & { url: string };
-  authHeaders?: ArtifactHttpHeaders;
-  height: number;
-}) {
-  const source = useArtifactSource(artifact.url, authHeaders, artifact.sha256);
-  const player = useVideoPlayer(source);
-  return (
-    <VideoView
-      player={player}
-      style={[styles.media, { height }]}
-      nativeControls
-      fullscreenOptions={{ enable: true }}
-      contentFit="contain"
-    />
   );
 }
 
@@ -1198,21 +1148,6 @@ const styles = StyleSheet.create({
     borderRadius: radii.md,
     borderWidth: 1,
     overflow: 'hidden',
-  },
-  media: {
-    backgroundColor: colors.bgInput,
-    width: '100%',
-  },
-  document: {
-    alignItems: 'center',
-    backgroundColor: colors.bgInput,
-    justifyContent: 'center',
-    width: '100%',
-  },
-  documentKind: {
-    color: colors.textMuted,
-    fontSize: fonts.sizeXs,
-    fontWeight: '900',
   },
   pageFooter: {
     alignItems: 'center',
