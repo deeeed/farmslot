@@ -17,6 +17,8 @@ export interface NativeSessionHealthSheetProps {
   model: CompanionSessionHealthBannerModel;
   /** The last copy of the brief failed, so the primary action offers a retry. */
   copyFailed: boolean;
+  /** Runs as soon as the user starts closing the sheet, before it slides out. */
+  onCloseStart: () => void;
   onClose: () => void;
   /** Runs once the sheet is fully gone, so a follow-up screen never opens under it. */
   onDismiss: () => void;
@@ -50,6 +52,7 @@ export const NativeSessionHealthSheet = memo(function NativeSessionHealthSheet({
   visible,
   model,
   copyFailed,
+  onCloseStart,
   onClose,
   onDismiss,
   onConfirmHandover,
@@ -61,6 +64,7 @@ export const NativeSessionHealthSheet = memo(function NativeSessionHealthSheet({
     <BottomSheet
       presentation="modal"
       visible={visible}
+      onCloseStart={onCloseStart}
       onClose={onClose}
       onDismiss={onDismiss}
       testID="companion-native-session-health-sheet"

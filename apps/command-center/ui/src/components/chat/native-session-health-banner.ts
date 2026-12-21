@@ -175,19 +175,29 @@ const snoozedBySession = new Map<string, NativeSessionHealthDismissal>();
 interface DetailsPanelState {
   sessionId: string;
   copyFailed: boolean;
+  /** A copy is in flight for this panel; its result applies only while this object is current. */
+  copying: boolean;
 }
 const detailsByHost = new WeakMap<SessionHealthBannerHost, DetailsPanelState>();
 
-function focusControlAfterUpdate(host: SessionHealthBannerHost, testId: string): void {
+/** The strip's summary or the pill, whichever the next render shows. */
+const BANNER_TRIGGERS = ['native-session-health-summary', 'native-session-health-pill'];
+
+/** Focus the first of `testIds` present after the next render. */
+function focusControlAfterUpdate(host: SessionHealthBannerHost, testIds: string | string[]): void {
   void host.updateComplete?.then(() => {
-    const target = host.renderRoot?.querySelector(`[data-testid="${testId}"]`);
-    if (
-      target &&
-      typeof target === 'object' &&
-      'focus' in target &&
-      typeof target.focus === 'function'
-    )
-      target.focus();
+    for (const testId of typeof testIds === 'string' ? [testIds] : testIds) {
+      const target = host.renderRoot?.querySelector(`[data-testid="${testId}"]`);
+      if (
+        target &&
+        typeof target === 'object' &&
+        'focus' in target &&
+        typeof target.focus === 'function'
+      ) {
+        target.focus();
+        return;
+      }
+    }
   });
 }
 
@@ -309,27 +319,25 @@ interface HostBannerContext {
   host: SessionHealthBannerHost;
   session: NativeSessionInfo;
   evaluation: NativeSessionHealthEvaluation;
-  displayState: Exclude<NativeSessionHealthBannerState, 'hidden'>;
   canStartHere: boolean;
   panel: DetailsPanelState | undefined;
 }
 
 function hostBannerActions(context: HostBannerContext): SessionHealthBannerActions {
-  const { host, session, evaluation, displayState, canStartHere, panel } = context;
-  const trigger =
-    displayState === 'collapsed' ? 'native-session-health-pill' : 'native-session-health-summary';
+  const { host, session, evaluation, canStartHere, panel } = context;
   const setPanel = (next: DetailsPanelState | undefined) => {
     if (next) detailsByHost.set(host, next);
     else detailsByHost.delete(host);
     host.requestUpdate();
   };
   const openPanel = () => {
-    setPanel({ sessionId: session.id, copyFailed: false });
+    setPanel({ sessionId: session.id, copyFailed: false, copying: false });
     focusControlAfterUpdate(host, 'native-session-health-details');
   };
   const closePanel = () => {
     setPanel(undefined);
-    focusControlAfterUpdate(host, trigger);
+    // Resolved after the render, so a pill that escalated to the strip still gets focus back.
+    focusControlAfterUpdate(host, BANNER_TRIGGERS);
   };
   return {
     onCompact: () => {
@@ -345,12 +353,24 @@ function hostBannerActions(context: HostBannerContext): SessionHealthBannerActio
         startHereWithBrief(host, session, brief);
         return;
       }
+      if (panel?.copying) return;
+      const pending: DetailsPanelState = {
+        sessionId: session.id,
+        copyFailed: false,
+        copying: true,
+      };
+      setPanel(pending);
+      // A result lands only on the panel it was started from: one closed, reopened or switched
+      // since then is left alone.
+      const current = () => detailsByHost.get(host) === pending;
       copyTextToClipboard(brief).then(
         () => {
-          if (detailsByHost.get(host)?.sessionId === session.id) closePanel();
+          if (current()) closePanel();
         },
         // A failed copy is shown on the panel's primary button, which retries it.
-        () => setPanel({ sessionId: session.id, copyFailed: true }),
+        () => {
+          if (current()) setPanel({ sessionId: session.id, copyFailed: true, copying: false });
+        },
       );
     },
     onSnooze: () => {
@@ -402,6 +422,6 @@ export function renderHostSessionHealthBanner(
       canStartHere,
       snoozed: isNativeSessionHealthSnoozed(evaluation.tone, session.id, snooze),
     },
-    hostBannerActions({ host, session, evaluation, displayState, canStartHere, panel }),
+    hostBannerActions({ host, session, evaluation, canStartHere, panel }),
   );
 }

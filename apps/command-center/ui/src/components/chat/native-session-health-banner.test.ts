@@ -76,7 +76,13 @@ function newLog(): HostLog {
   return { updates: 0, focused: [], drafts: [], started: 0, compacts: 0 };
 }
 
-function makeHost(log: HostLog, options: { fixedTarget?: boolean } = {}) {
+interface HostOptions {
+  fixedTarget?: boolean;
+  /** Whether the next render shows the control; every control by default. */
+  present?: (selector: string) => boolean;
+}
+
+function makeHost(log: HostLog, options: HostOptions = {}) {
   const host: SessionHealthBannerHost = {
     worker: undefined,
     fixedTarget: options.fixedTarget ?? false,
@@ -97,9 +103,8 @@ function makeHost(log: HostLog, options: { fixedTarget?: boolean } = {}) {
     },
     updateComplete: Promise.resolve(true),
     renderRoot: {
-      querySelector: (selector: string) => ({
-        focus: () => log.focused.push(selector),
-      }),
+      querySelector: (selector: string) =>
+        (options.present?.(selector) ?? true) ? { focus: () => log.focused.push(selector) } : null,
     },
   };
   return host;
@@ -385,4 +390,111 @@ test('an open panel belongs to its session: switching away and back, or recoveri
     litText(renderHostSessionHealthBanner(host, a, null)),
     /data-testid="native-session-health-details"/,
   );
+});
+
+/** A clipboard whose writes stay in flight until the test settles them. */
+function holdClipboard() {
+  const writes: Array<{ text: string; settle: (ok: boolean) => void }> = [];
+  Object.defineProperty(globalThis.navigator, 'clipboard', {
+    configurable: true,
+    value: {
+      writeText: (text: string) =>
+        new Promise<void>((resolve, reject) =>
+          writes.push({ text, settle: (ok) => (ok ? resolve() : reject(new Error('denied'))) }),
+        ),
+    },
+  });
+  return {
+    writes,
+    restore: () => Reflect.deleteProperty(globalThis.navigator, 'clipboard'),
+  };
+}
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+test('a copy result lands only on the panel it started from, and a copy in flight ignores repeats', async () => {
+  const clipboard = holdClipboard();
+  try {
+    const host = makeHost(newLog(), { fixedTarget: true });
+    const a = makeSession({ id: 'sess-late', journalBytes: 200 * MIB });
+    const open = () => {
+      litButtonClick(
+        renderHostSessionHealthBanner(host, a, null),
+        'native-session-health-handover',
+      )?.();
+      return renderHostSessionHealthBanner(host, a, null);
+    };
+    const detailsShown = () =>
+      /data-testid="native-session-health-details"/.test(
+        litText(renderHostSessionHealthBanner(host, a, null)),
+      );
+
+    // A repeat press while copying starts no second copy.
+    const panel = open();
+    litButtonClick(panel, 'native-session-health-confirm-handover')?.();
+    litButtonClick(
+      renderHostSessionHealthBanner(host, a, null),
+      'native-session-health-confirm-handover',
+    )?.();
+    assert.equal(clipboard.writes.length, 1);
+
+    // Closed, then the copy fails: the panel stays closed.
+    litButtonClick(
+      renderHostSessionHealthBanner(host, a, null),
+      'native-session-health-details-close',
+    )?.();
+    clipboard.writes[0]?.settle(false);
+    await tick();
+    assert.equal(detailsShown(), false);
+
+    // Reopened after a copy started from an earlier panel: that late success leaves it open.
+    litButtonClick(open(), 'native-session-health-confirm-handover')?.();
+    litButtonClick(
+      renderHostSessionHealthBanner(host, a, null),
+      'native-session-health-details-close',
+    )?.();
+    open();
+    clipboard.writes[1]?.settle(true);
+    await tick();
+    assert.equal(detailsShown(), true);
+  } finally {
+    clipboard.restore();
+  }
+});
+
+test('closing the panel returns focus to whichever trigger survives, including after escalation and Compact', async () => {
+  const clipboard = holdClipboard();
+  try {
+    const log = newLog();
+    let rendered = '';
+    const host = makeHost(log, {
+      fixedTarget: true,
+      present: (selector) => rendered.includes(selector.replace(/^\[|\]$/g, '')),
+    });
+    const render = (session: NativeSessionInfo) => {
+      const result = renderHostSessionHealthBanner(host, session, null);
+      rendered = litText(result);
+      return result;
+    };
+    // A copy starts from the quiet pill's panel; the session escalates to the strip before it lands.
+    const quiet = makeSession({ id: 'sess-focus', journalBytes: 60 * MIB });
+    litButtonClick(render(quiet), 'native-session-health-pill')?.();
+    litButtonClick(render(quiet), 'native-session-health-confirm-handover')?.();
+    const escalated = { ...quiet, journalBytes: 200 * MIB };
+    render(escalated);
+    clipboard.writes[0]?.settle(true);
+    await tick();
+    render(escalated);
+    await host.updateComplete;
+    assert.doesNotMatch(rendered, /data-testid="native-session-health-details"/);
+    assert.equal(log.focused.at(-1), '[data-testid="native-session-health-summary"]');
+
+    litButtonClick(render(escalated), 'native-session-health-summary')?.();
+    litButtonClick(render(escalated), 'native-session-health-details-compact')?.();
+    render(escalated);
+    await host.updateComplete;
+    assert.equal(log.compacts, 1);
+    assert.equal(log.focused.at(-1), '[data-testid="native-session-health-summary"]');
+  } finally {
+    clipboard.restore();
+  }
 });

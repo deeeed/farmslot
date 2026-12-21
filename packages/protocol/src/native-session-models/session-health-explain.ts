@@ -100,16 +100,30 @@ function whyLine(entry: NativeSessionHealthSignal, compacts: boolean, lean: bool
       return `The session has run for ${formatAge(entry.value)} ${thresholdNote(entry, `${entry.threshold}h`)}. ${
         lean
           ? 'Compaction keeps prompt context lean, but a long-lived session keeps adding to its log and host memory until you start a fresh one.'
-          : 'A long-lived session carries a long history, so turns get slower and cost more.'
+          : 'Its log and host memory keep growing until you start a fresh session.'
       }`;
     case 'cost':
       return `This session has spent ${formatNativeSessionHealthUsd(entry.value)} ${thresholdNote(entry, formatNativeSessionHealthUsd(entry.threshold))}. ${
         lean
           ? 'Compaction keeps each turn’s prompt small, so this mostly reflects how long the session has run.'
-          : 'A longer history makes every turn cost more.'
+          : 'Spend is cumulative; a fresh session starts a new count.'
       }`;
   }
 }
+
+/** Headlines name the signal that fired, so spend or age alone never reads as a large session. */
+const CRITICAL_HEADLINE: Record<NativeSessionHealthSignalKind, string> = {
+  context: 'Context is nearly full. Start a fresh session soon.',
+  journal: 'This session is too large. Start a fresh one soon.',
+  cost: 'This session has spent a lot. Consider a fresh one.',
+  age: 'This session has run for a long time. Consider a fresh one.',
+};
+const WARN_HEADLINE: Record<NativeSessionHealthSignalKind, string> = {
+  context: 'Context is filling up.',
+  journal: 'The session log is growing.',
+  cost: 'Spend is adding up.',
+  age: 'This session has been running a long time.',
+};
 
 function headline(
   evaluation: NativeSessionHealthEvaluation,
@@ -117,12 +131,11 @@ function headline(
   quiet: boolean,
   contextMeasured: boolean,
 ): string {
+  const primary = evaluation.signals[0]?.kind;
   if (evaluation.tone === 'critical') {
     if (nativeSessionHealthAction(evaluation, session) === 'compact')
       return 'Context is nearly full. Compact it now.';
-    return evaluation.signals.some((entry) => entry.kind === 'journal' && entry.tone === 'critical')
-      ? 'This session is too large. Start a fresh one soon.'
-      : 'This session has grown large. Start a fresh one soon.';
+    return CRITICAL_HEADLINE[primary ?? 'journal'];
   }
   if (quiet)
     return contextMeasured
@@ -130,7 +143,7 @@ function headline(
       : 'Long-running session. This runner compacts its prompt context.';
   return evaluation.signals.some((entry) => entry.kind === 'context')
     ? 'Context is filling up.'
-    : 'This session is growing.';
+    : WARN_HEADLINE[primary ?? 'journal'];
 }
 
 function metrics(

@@ -248,25 +248,29 @@ export function nativeSessionHealthContextIsLean(
   );
 }
 
-/** Why the banner shows, compaction-aware: a lean prompt context never "re-sends more history". */
+/** Why the banner shows: only a breaching context signal claims each turn re-sends more history. */
 export function describeNativeSessionHealth(
   evaluation: NativeSessionHealthEvaluation,
   session: Pick<NativeSessionInfo, 'capabilities'>,
 ): string {
   if (evaluation.tone === 'ok') return '';
   const reasons = evaluation.signals.map((entry) => entry.label).join(' · ');
-  const lean = nativeSessionHealthContextIsLean(evaluation, session);
-  // Only a grown journal threatens host memory; context, spend and age do not.
+  const critical = evaluation.tone === 'critical';
+  // Only a grown journal threatens host memory, and only a full context makes each turn re-send
+  // a long history; spend and age alone claim neither.
   const oom = evaluation.signals.some(
     (entry) => entry.kind === 'journal' && entry.tone === 'critical',
   )
     ? 'It risks a host out-of-memory crash. '
     : '';
-  const risk = lean
-    ? `${oom}Compaction keeps prompt context lean, but the session log and host memory keep growing until you start a fresh session.`
-    : evaluation.tone === 'critical'
-      ? `${oom}Every turn re-sends a very long history.`
-      : 'Each turn re-sends more history, so it costs more, and the host holds more memory.';
+  const growth = evaluation.signals.some((entry) => entry.kind === 'context')
+    ? critical
+      ? 'Every turn re-sends a very long history.'
+      : 'Each turn re-sends more history, so it costs more.'
+    : nativeSessionHealthContextIsLean(evaluation, session)
+      ? 'Compaction keeps prompt context lean, but the session log and host memory keep growing until you start a fresh session.'
+      : 'The session log and host memory keep growing until you start a fresh session.';
+  const risk = `${oom}${growth}`;
   return `${reasons}. ${risk}`;
 }
 

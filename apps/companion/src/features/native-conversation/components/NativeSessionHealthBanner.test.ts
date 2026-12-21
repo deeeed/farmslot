@@ -49,7 +49,9 @@ mock.module('react-native', {
   },
 });
 /** The last props the sheet rendered with, to finish its slide-out by hand. */
-let lastSheet: { visible: boolean; onDismiss?: () => void } | undefined;
+let lastSheet:
+  | { visible: boolean; onCloseStart?: () => void; onClose?: () => void; onDismiss?: () => void }
+  | undefined;
 mock.module('../../../components/BottomSheet', {
   namedExports: bottomSheetStub(Primitive, (props) => (lastSheet = props)),
 });
@@ -133,6 +135,7 @@ async function mountBanner(session: NativeSessionInfo, onNewSessionHere: () => v
 
 test('a quiet pill opens the sheet, which explains compaction and a non-destructive handover', async () => {
   let started = 0;
+  copied.length = 0;
   const banner = await mountBanner(
     makeSession({ id: 'sess-quiet', journalBytes: 60 * MIB }),
     () => (started += 1),
@@ -147,7 +150,7 @@ test('a quiet pill opens the sheet, which explains compaction and a non-destruct
   assert.match(banner.text(), /This session stays open and keeps running/);
   assert.doesNotMatch(banner.text(), /re-sends/);
   assert.match(banner.text(), /Snooze until critical/);
-  assert.equal(started, 0);
+  assert.deepEqual([started, copied.length], [0, 0]);
   await banner.close();
 });
 
@@ -203,14 +206,37 @@ test('a failed copy keeps the sheet with a retry, and closing during a copy canc
   let release: (copied: boolean) => void = () => {};
   copyResult = () => new Promise<boolean>((resolve) => (release = resolve));
   await press('companion-native-session-health-confirm');
-  await press('companion-native-session-health-sheet-close');
+  // The user starts a close; the copy lands during the slide-out, before the sheet's onClose.
   await act(async () => {
+    lastSheet?.onCloseStart?.();
     release(true);
     await settle();
+  });
+  // Like `BottomSheet`, the slide-out reports `onClose` only if the sheet is still visible.
+  await act(async () => {
+    if (lastSheet?.visible) lastSheet.onClose?.();
   });
   await dismissSheet();
   assert.equal(started, 0, 'closing the sheet cancels the handover in flight');
   copyResult = async () => true;
+  await banner.close();
+});
+
+test('a session that recovers drops a pending launch, so a later close never launches', async () => {
+  let started = 0;
+  const session = makeSession({ id: 'sess-recover', journalBytes: 760 * MIB });
+  const banner = await mountBanner(session, () => (started += 1));
+  await press('companion-native-session-health-handover');
+  await press('companion-native-session-health-confirm');
+  assert.equal(isShown('companion-native-session-health-sheet'), false);
+  // Health recovers before the sheet reports it is gone, then degrades again.
+  await banner.render({ ...session, journalBytes: MIB });
+  assert.equal(isShown('companion-native-session-health-banner'), false);
+  await banner.render(session);
+  await press('companion-native-session-health-handover');
+  await press('companion-native-session-health-sheet-close');
+  await dismissSheet();
+  assert.equal(started, 0);
   await banner.close();
 });
 

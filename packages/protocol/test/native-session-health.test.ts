@@ -262,7 +262,13 @@ test('explanations are compaction-aware and describe handover as non-destructive
     explainNativeSessionHealth(plainWarn, plain, null, { now: NOW }).urgency,
     'recommended',
   );
-  assert.match(describeNativeSessionHealth(plainWarn, plain), /re-sends more history/);
+  assert.doesNotMatch(describeNativeSessionHealth(plainWarn, plain), /re-sends/);
+  assert.match(
+    describeNativeSessionHealth(plainWarn, plain),
+    /session log and host memory keep growing/,
+  );
+  const plainContextWarn = evaluateNativeSessionHealth({ fillPercent: 75, now: NOW });
+  assert.match(describeNativeSessionHealth(plainContextWarn, plain), /re-sends more history/);
   const contextWarn = evaluateNativeSessionHealth({ fillPercent: 75, now: NOW });
   const contextCopy = explainNativeSessionHealth(
     contextWarn,
@@ -295,14 +301,35 @@ test('explanations are compaction-aware and describe handover as non-destructive
     /This runner compacts its prompt context/,
   );
 
-  // Spend alone never threatens host memory.
-  const costCritical = evaluateNativeSessionHealth({ costUsd: 250, now: NOW });
-  assert.doesNotMatch(describeNativeSessionHealth(costCritical, lean), /out-of-memory/);
-  assert.doesNotMatch(describeNativeSessionHealth(costCritical, plain), /out-of-memory/);
-  assert.match(
-    explainNativeSessionHealth(costCritical, plain, null, { now: NOW }).headline,
-    /grown large/,
-  );
+  // Spend alone, with a small context and log, claims neither a large session nor a long history.
+  const costCritical = evaluateNativeSessionHealth({
+    costUsd: 250,
+    fillPercent: 1,
+    journalBytes: 1024,
+    now: NOW,
+  });
+  for (const subject of [lean, plain]) {
+    const text = describeNativeSessionHealth(costCritical, subject);
+    assert.doesNotMatch(text, /out-of-memory|re-sends|long history/);
+    const copy = explainNativeSessionHealth(
+      costCritical,
+      subject,
+      { fillPercent: 1 },
+      { now: NOW },
+    );
+    assert.equal(copy.headline, 'This session has spent a lot. Consider a fresh one.');
+    assert.doesNotMatch(
+      [copy.headline, ...copy.whyTriggered].join(' '),
+      /too large|long history|re-sends/,
+    );
+  }
+  const ageWarn = evaluateNativeSessionHealth({
+    startedAt: new Date(NOW - 30 * 3_600_000).toISOString(),
+    now: NOW,
+  });
+  const ageCopy = explainNativeSessionHealth(ageWarn, plain, null, { now: NOW });
+  assert.equal(ageCopy.headline, 'This session has been running a long time.');
+  assert.doesNotMatch(ageCopy.whyTriggered.join(' '), /long history|re-sends/);
 
   const urgent = explainNativeSessionHealth(
     critical,

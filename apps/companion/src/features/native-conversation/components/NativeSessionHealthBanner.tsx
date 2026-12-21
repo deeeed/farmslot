@@ -133,7 +133,8 @@ function HealthStrip({ model, onOpenSheet, onCompact, onSnooze }: SurfaceProps) 
 /**
  * Sheet visibility and the copy-then-launch handover. The launcher opens only from the sheet's
  * `onDismiss`, once the modal is gone (iOS refuses a push under a closing modal). A press while a
- * copy is in flight is ignored, and closing the sheet cancels a copy still in flight.
+ * copy is in flight is ignored. A close the user starts cancels a copy still in flight; it runs
+ * from `onCloseStart`, before the slide-out, because the sheet's `onClose` comes only after it.
  */
 function useHandoverSheet(onNewSessionHere: (() => void) | undefined) {
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -146,9 +147,13 @@ function useHandoverSheet(onNewSessionHere: (() => void) | undefined) {
     setCopyFailed(false);
     setSheetOpen(true);
   };
-  const close = () => {
+  const cancel = () => {
     attempt.current += 1;
     busy.current = false;
+    launchOnDismiss.current = false;
+  };
+  const close = () => {
+    cancel();
     setSheetOpen(false);
   };
   const confirm = (brief: string) => {
@@ -184,30 +189,28 @@ function useHandoverSheet(onNewSessionHere: (() => void) | undefined) {
     launchOnDismiss.current = false;
     onNewSessionHere?.();
   };
-  return { sheetOpen, copyFailed, open, close, confirm, onDismiss };
+  return { sheetOpen, copyFailed, open, close, cancel, confirm, onDismiss };
 }
 
 type SessionBannerProps = NativeSessionHealthBannerProps & { session: NativeSessionInfo };
 
-/** One session's banner. Keyed by session id, so a switch drops its sheet and any copy in flight. */
-function SessionHealthBanner({
+interface EligibleBannerProps extends Omit<SessionBannerProps, 'contextFill'> {
+  model: CompanionSessionHealthBannerModel;
+  snooze: (dismissal: NativeSessionHealthDismissal | undefined) => void;
+}
+
+/**
+ * The banner while it shows. Mounted only then, so a session that recovers drops its sheet and
+ * any handover still pending instead of launching on a later close.
+ */
+function EligibleHealthBanner({
   session,
-  contextFill,
+  model,
+  snooze,
   onCompact,
   onNewSessionHere,
-}: SessionBannerProps) {
-  const [dismissal, snooze] = useSessionSnooze(session.id);
+}: EligibleBannerProps) {
   const sheet = useHandoverSheet(onNewSessionHere);
-  const model = resolveCompanionSessionHealthBannerModel({
-    session,
-    contextFill,
-    dismissal,
-    canCompact: Boolean(onCompact),
-    canStartHere: Boolean(onNewSessionHere),
-    now: Date.now(),
-  });
-  if (!model) return null;
-
   const snoozeHere = () => {
     snooze(dismissNativeSessionHealthBanner(model.tone, session.id));
     sheet.close();
@@ -227,6 +230,7 @@ function SessionHealthBanner({
         visible={sheet.sheetOpen}
         model={model}
         copyFailed={sheet.copyFailed}
+        onCloseStart={sheet.cancel}
         onClose={sheet.close}
         onDismiss={sheet.onDismiss}
         onConfirmHandover={() =>
@@ -237,6 +241,20 @@ function SessionHealthBanner({
       />
     </>
   );
+}
+
+/** One session's banner. Keyed by session id, so a switch drops its sheet and any copy in flight. */
+function SessionHealthBanner({ contextFill, ...props }: SessionBannerProps) {
+  const [dismissal, snooze] = useSessionSnooze(props.session.id);
+  const model = resolveCompanionSessionHealthBannerModel({
+    session: props.session,
+    contextFill,
+    dismissal,
+    canCompact: Boolean(props.onCompact),
+    canStartHere: Boolean(props.onNewSessionHere),
+    now: Date.now(),
+  });
+  return model ? <EligibleHealthBanner {...props} model={model} snooze={snooze} /> : null;
 }
 
 /**
