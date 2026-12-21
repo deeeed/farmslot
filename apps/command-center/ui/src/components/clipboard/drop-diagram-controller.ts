@@ -1,9 +1,10 @@
 import type { ReactiveController, ReactiveControllerHost } from 'lit';
 
-import type {
-  DropItem,
-  NativeSessionSendParams,
-  NativeSessionSendResult,
+import {
+  type DropItem,
+  dropNotesDelivery,
+  type NativeSessionSendParams,
+  type NativeSessionSendResult,
 } from '@farmslot/protocol';
 
 import { putCapped } from '../../utils/markdown.js';
@@ -11,11 +12,7 @@ import type { MermaidOutcome } from '../chat/mermaid-diagram.js';
 import type { MermaidImage } from '../chat/mermaid-dialog.js';
 
 import { dropTitle } from './clipboard-panel-model.js';
-import {
-  dropNotesDelivery,
-  dropNotesSendParams,
-  type DropNoteTargetOption,
-} from './drop-annotations-model.js';
+import { dropNotesSendParams, type DropNoteTargetOption } from './drop-annotations-model.js';
 import {
   type DiagramBlock,
   DiagramDraft,
