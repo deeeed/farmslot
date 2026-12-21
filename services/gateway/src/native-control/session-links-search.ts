@@ -166,14 +166,16 @@ const optional = (key: string, value: unknown) =>
   typeof value === 'string' && value ? { [key]: value } : {};
 
 function prRepoFromIndexEntry(linkKey: unknown, url: unknown): string | undefined {
-  if (typeof url === 'string') {
-    const fromUrl = parseGitHubPrWorkLinkFromUrl(url)?.repo;
-    if (fromUrl) return fromUrl;
-  }
   if (typeof linkKey !== 'string') return undefined;
   const slash = linkKey.indexOf('/');
   const hash = linkKey.lastIndexOf('#');
-  return slash >= 0 && hash > slash + 1 ? linkKey.slice(slash + 1, hash) : undefined;
+  if (slash < 0 || hash <= slash + 1) return undefined;
+  const fromKey = linkKey.slice(slash + 1, hash);
+  if (typeof url === 'string') {
+    const fromUrl = parseGitHubPrWorkLinkFromUrl(url)?.repo;
+    if (fromUrl && fromUrl.toLowerCase() === fromKey.toLowerCase()) return fromUrl;
+  }
+  return fromKey;
 }
 
 function rowSecondaryRepos(row: Record<string, unknown>): string[] {

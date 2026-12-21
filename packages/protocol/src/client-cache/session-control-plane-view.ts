@@ -235,7 +235,8 @@ function workGroup(session: SessionControlPlaneSession): { key: string; label: s
 }
 
 function repoGroup(session: SessionControlPlaneSession): { key: string; label: string } | null {
-  const name = resolveNativeSessionRepos(session.workLinks, session.cwdGit).primaryRepo;
+  const extra = session.secondaryRepos?.map((repo) => ({ repo }));
+  const name = resolveNativeSessionRepos(session.workLinks, session.cwdGit, extra).primaryRepo;
   return name ? { key: `repo:${name.toLowerCase()}`, label: name } : null;
 }
 

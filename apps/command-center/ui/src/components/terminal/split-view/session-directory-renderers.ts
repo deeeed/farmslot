@@ -87,9 +87,11 @@ function renderRowBadges(badges: readonly RowBadge[] | undefined) {
 
 function entryRowBadges(entry: DirectoryEntry, mode: SessionGroupMode): RowBadge[] {
   const badges: RowBadge[] = [];
+  const extra = entry.secondaryRepos?.map((repo) => ({ repo }));
   const { primaryRepo, secondaryRepos: derivedSecondary } = resolveNativeSessionRepos(
     entry.workLinks,
     entry.cwdGit,
+    extra,
   );
   const secondaryRepos = entry.secondaryRepos?.length ? entry.secondaryRepos : derivedSecondary;
   if (secondaryRepos.length > 0 && mode !== 'flat') {
@@ -335,7 +337,8 @@ function repoPill(entry: DirectoryEntry): string | undefined {
 }
 
 function workPill(entry: DirectoryEntry): string | undefined {
-  const repo = resolveNativeSessionRepos(entry.workLinks, entry.cwdGit).primaryRepo;
+  const extra = entry.secondaryRepos?.map((repo) => ({ repo }));
+  const repo = resolveNativeSessionRepos(entry.workLinks, entry.cwdGit, extra).primaryRepo;
   return repo ? (repo.split('/').at(-1) ?? repo) : undefined;
 }
 

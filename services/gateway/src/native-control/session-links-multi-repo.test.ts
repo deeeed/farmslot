@@ -49,6 +49,7 @@ const { searchSessionLinks } = await import('./session-links-search.js');
 const { nativeSessionWatchRoute, startNativeSessionWatches, stopNativeSessionWatches } =
   await import('./session-watches-route.js');
 const { buildNativeItem } = await import('../workbench/projection-native.js');
+const { buildRunItem } = await import('../workbench/projection-runs.js');
 const { buildWorkbenchDetail } = await import('../workbench/detail.js');
 const { queryWorkbenchProjection } = await import('../workbench/query.js');
 
@@ -397,4 +398,134 @@ test('fallback order, secondaryRepos projection, workbench detail, and repo: sea
     liveSessionByKey: () => undefined,
   });
   assert.deepEqual(detail.detail.secondaryRepos, ['MetaMask/core', 'MetaMask/mobile']);
+});
+
+test('PR watch owner mismatch, idempotency retry, mismatched manual PR URL, and 4-PR run projection stay consistent', async () => {
+  // 1. Existing record owned by another principal is never mutated by a PR watch.
+  links.ensureSessionLinksRecord({ id: S1, executionNodeId: 'local', ownerPrincipalId: 'mallory' });
+  liveReads.set(`local/${S1}`, {
+    id: S1,
+    executionNodeId: 'local',
+    ownerPrincipalId: 'alice',
+    state: 'idle',
+  });
+  await as(alice, () =>
+    nativeSessionWatchRoute(
+      Methods.NATIVE_SESSION_WATCH_CREATE,
+      { sessionId: S1, watch: { kind: 'pr', pr: 'MetaMask/core#42' } },
+      alice,
+      { canCall: () => true },
+    ),
+  );
+  assert.equal(getRecord(S1)?.ownerPrincipalId, 'mallory');
+  assert.deepEqual(getRecord(S1)?.workLinks.prs, []);
+
+  // 2. Idempotent watch retry with a different PR attaches only the original watch's PR.
+  liveReads.set(`local/${S2}`, {
+    id: S2,
+    executionNodeId: 'local',
+    ownerPrincipalId: 'alice',
+    state: 'idle',
+  });
+  await as(alice, () =>
+    nativeSessionWatchRoute(
+      Methods.NATIVE_SESSION_WATCH_CREATE,
+      { sessionId: S2, idempotencyKey: 'k1', watch: { kind: 'pr', pr: 'org/first#1' } },
+      alice,
+      { canCall: () => true },
+    ),
+  );
+  await as(alice, () =>
+    nativeSessionWatchRoute(
+      Methods.NATIVE_SESSION_WATCH_CREATE,
+      { sessionId: S2, idempotencyKey: 'k1', watch: { kind: 'pr', pr: 'org/second#2' } },
+      alice,
+      { canCall: () => true },
+    ),
+  );
+  assert.deepEqual(
+    getRecord(S2)?.workLinks.prs.map((p) => `${p.repo}#${p.number}`),
+    ['org/first#1'],
+  );
+
+  // 3. Mismatched manual PR URL never overrides canonical link_key repo in search secondaryRepos.
+  links.ensureSessionLinksRecord(
+    { id: S3, executionNodeId: 'local', ownerPrincipalId: 'alice', name: 'mismatched-url' },
+    {
+      workLinks: {
+        ...emptyNativeSessionWorkLinks(),
+        repo: 'deeeed/farmslot',
+        prs: [
+          {
+            host: 'github.com',
+            repo: 'org/real',
+            number: 7,
+            url: 'https://github.com/org/other-url/pull/99',
+            source: 'manual',
+            attachedAt: '2026-12-21T00:00:00.000Z',
+          },
+        ],
+      },
+    },
+  );
+  const mismatchHit = searchIds('repo:org/real').hits.find((h) => h.sessionId === S3);
+  assert.deepEqual(mismatchHit?.secondaryRepos, ['org/real']);
+
+  // 4. Run projection derives secondaryRepos across all 4+ PR publications before preview truncation.
+  const runItem = buildRunItem(
+    {
+      id: 'run-4pr',
+      familyId: 'fam-1',
+      lane: 'production',
+      flowType: 'dev',
+      status: 'monitoring',
+      project: 'umbrella',
+      ticketOrPr: 'TASK-1',
+      slotId: null,
+      branch: 'feat/multi',
+      taskFile: null,
+      steps: [],
+      decisions: [],
+      metrics: {
+        nudgeCount: 0,
+        model: 'opus',
+        runner: 'claude',
+        runnerSessionId: null,
+        runnerSessionPath: null,
+      },
+      prPublications: [
+        {
+          pr: { host: 'github.com', repo: 'org/a', number: 1 },
+          publishedAt: '2026-12-21T00:00:00.000Z',
+        },
+        {
+          pr: { host: 'github.com', repo: 'org/a', number: 2 },
+          publishedAt: '2026-12-21T00:00:01.000Z',
+        },
+        {
+          pr: { host: 'github.com', repo: 'org/a', number: 3 },
+          publishedAt: '2026-12-21T00:00:02.000Z',
+        },
+        {
+          pr: { host: 'github.com', repo: 'org/b', number: 4 },
+          publishedAt: '2026-12-21T00:00:03.000Z',
+        },
+      ],
+      createdAt: '2026-12-21T00:00:00.000Z',
+      startedAt: '2026-12-21T00:00:00.000Z',
+      updatedAt: '2026-12-21T00:00:00.000Z',
+    },
+    'rev1',
+    {
+      leasesByRunId: new Map(),
+      prCiByKey: new Map(),
+      slots: new Map(),
+      quarantineByRunId: new Map(),
+    },
+    { callerPrincipalId: 'alice', callerAuthorized: true },
+  );
+  assert.equal(runItem.record.links.prs.length, 3);
+  assert.equal(runItem.record.links.prCount, 4);
+  assert.equal(runItem.record.workspace?.repo, undefined);
+  assert.deepEqual(runItem.record.workspace?.secondaryRepos, ['org/a', 'org/b']);
 });

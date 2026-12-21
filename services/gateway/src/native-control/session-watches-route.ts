@@ -173,26 +173,29 @@ async function createWatch(
     principalId: principal.id,
     generation: principal.generation ?? 0,
   });
-  if (spec.kind === 'pr') {
-    const ownedSession = {
-      ...session,
-      id: input.sessionId,
-      executionNodeId: input.executionNodeId,
-      ownerPrincipalId: owner,
-    };
-    try {
-      ensureSessionLinksRecord(ownedSession);
-      if (ownedSession.cwdGit) noteSessionState(ownedSession);
-    } catch (error) {
-      // Watch is already committed; a link-record write failure only warns.
-      console.warn(
-        `[session-watches] could not ensure session links for ${input.sessionId}: ${String(error)}`,
-      );
+  const effectiveSpec = result.watch.spec;
+  if (effectiveSpec.kind === 'pr') {
+    const ref = { executionNodeId: input.executionNodeId, sessionId: input.sessionId };
+    const existing = sessionLinks().store.get(ref);
+    if (!existing || existing.ownerPrincipalId === owner) {
+      const ownedSession = {
+        ...session,
+        id: input.sessionId,
+        executionNodeId: input.executionNodeId,
+        ownerPrincipalId: owner,
+      };
+      try {
+        const record = ensureSessionLinksRecord(ownedSession);
+        if (record.ownerPrincipalId !== owner) return result;
+        if (ownedSession.cwdGit) noteSessionState(ownedSession);
+      } catch (error) {
+        // Watch is already committed; a link-record write failure only warns.
+        console.warn(
+          `[session-watches] could not ensure session links for ${input.sessionId}: ${String(error)}`,
+        );
+      }
+      attachAfterCommit(ref, { prs: [nativeSessionGitHubPrLink(effectiveSpec)] });
     }
-    attachAfterCommit(
-      { executionNodeId: input.executionNodeId, sessionId: input.sessionId },
-      { prs: [nativeSessionGitHubPrLink(spec)] },
-    );
   }
   return result;
 }

@@ -200,7 +200,7 @@ export class SessionLinksStore {
   }
 }
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 const LINK_TABLES = ['session_prs', 'session_tickets', 'session_runs', 'session_drops'] as const;
 // Normalized tables come first and stand alone; FTS is an optional accelerator on top of them.
 const SCHEMA = `

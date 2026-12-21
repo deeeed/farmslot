@@ -18,6 +18,7 @@ import type { WorkbenchSearchQuery } from './workbench.js';
 export interface WorkbenchSearchMetadata {
   project?: string;
   repo?: string;
+  secondaryRepos?: string[];
   branch?: string;
   laneLabel?: string;
   openingPrompt?: string;
@@ -74,13 +75,25 @@ export function chatSearchMetadata(
   openingPrompt: string | undefined,
   closed: boolean,
   extraPrs?: readonly Pick<NativeSessionPrLink, 'host' | 'repo' | 'number'>[],
+  projectedSecondaryRepos?: readonly string[],
 ): WorkbenchSearchMetadata {
-  const { primaryRepo } = resolveNativeSessionRepos(workLinks, undefined, extraPrs);
+  const extraRepoRefs = [
+    ...(extraPrs ?? []),
+    ...(projectedSecondaryRepos ?? []).map((repo) => ({ repo })),
+  ];
+  const { primaryRepo, secondaryRepos } = resolveNativeSessionRepos(
+    workLinks,
+    undefined,
+    extraRepoRefs,
+  );
   const allPrs = [...(workLinks?.prs ?? []), ...(extraPrs ?? [])];
   return {
     ...foreignSearchMetadata(closed ? 'closed' : 'active'),
     project: workLinks?.project,
     repo: primaryRepo?.toLowerCase(),
+    ...(secondaryRepos.length
+      ? { secondaryRepos: secondaryRepos.map((repo) => repo.toLowerCase()) }
+      : {}),
     branch: workLinks?.branch,
     laneLabel: hierarchy?.laneLabel,
     openingPrompt,
@@ -162,7 +175,13 @@ function matchesWorkQuery(
 ): boolean {
   if (query.repo) {
     if (
-      !matchesNativeSessionRepo(query.repo, searchMeta.repo, searchMeta.prs, searchMeta.project)
+      !matchesNativeSessionRepo(
+        query.repo,
+        searchMeta.repo,
+        searchMeta.prs,
+        searchMeta.project,
+        searchMeta.secondaryRepos,
+      )
     ) {
       return false;
     }

@@ -311,4 +311,35 @@ test('Repo view keeps one row per session with exact unique counts and badge for
     ),
     'PRs (4): deeeed/farmslot#10, MetaMask/core#20, +2 more',
   );
+
+  // Overflow secondaryRepos prevents misclassifying 20 PRs in repo A as a sole-repo session.
+  const overflowSession: SessionControlPlaneSession = {
+    id: '00000003-0000-4000-8000-000000000000',
+    executionNodeId: 'local',
+    state: 'running',
+    name: 'overflow-multi',
+    workLinks: {
+      ...emptyNativeSessionWorkLinks(),
+      project: 'umbrella',
+      prs: [pr('org/a', 1), pr('org/a', 2)],
+    },
+    secondaryRepos: ['org/a', 'org/overflow'],
+  };
+  const overflowGroups = buildSessionControlPlaneView([overflowSession], 'project').groups;
+  assert.deepEqual(
+    overflowGroups.map((g) => g.label),
+    ['umbrella'],
+  );
+  // chatSearchMetadata + matchesWorkbenchQuery honors projectedSecondaryRepos for repo: search.
+  const overflowMeta = chatSearchMetadata(
+    overflowSession.workLinks,
+    undefined,
+    undefined,
+    false,
+    undefined,
+    overflowSession.secondaryRepos,
+  );
+  const overflowQuery = parseWorkbenchSearchQuery('repo:org/overflow');
+  assert.ok(overflowQuery.ok);
+  assert.equal(matchesWorkbenchQuery(wbRecord, overflowMeta, overflowQuery.value), true);
 });

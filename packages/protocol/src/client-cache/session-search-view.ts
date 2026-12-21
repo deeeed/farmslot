@@ -39,8 +39,11 @@ type LabelledField = readonly [label: string, value: string];
 /** Searchable fields besides the title, most telling first: a cue names the first that matched. */
 function labelledFields(session: SessionSearchCandidate): LabelledField[] {
   const links = session.workLinks;
-  const resolved = resolveNativeSessionRepos(links, session.cwdGit);
-  const secondaryRepos = session.secondaryRepos ?? resolved.secondaryRepos;
+  const extra = session.secondaryRepos?.map((repo) => ({ repo }));
+  const resolved = resolveNativeSessionRepos(links, session.cwdGit, extra);
+  const secondaryRepos = session.secondaryRepos?.length
+    ? session.secondaryRepos
+    : resolved.secondaryRepos;
   const fields: Array<readonly [string, string | undefined]> = [
     ['lane', session.hierarchy?.laneLabel],
     ['branch', links?.branch],

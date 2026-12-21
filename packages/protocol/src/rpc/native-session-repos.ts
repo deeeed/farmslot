@@ -106,17 +106,19 @@ export function resolveNativeSessionRepos(
   };
 }
 
-/** Whether `queryRepo` matches the resolved primary repo or any linked PR repo. */
+/** Whether `queryRepo` matches the resolved primary repo, any linked PR repo, or projected secondary repos. */
 export function matchesNativeSessionRepo(
   queryRepo: string,
   primaryRepo: string | undefined,
   prs: readonly Pick<NativeSessionPrLink, 'repo'>[],
   project?: string,
+  secondaryRepos?: readonly string[],
 ): boolean {
   const needle = queryRepo.toLowerCase();
   const effectivePrimary = (primaryRepo ?? project)?.toLowerCase();
   if (effectivePrimary === needle) return true;
-  return prs.some((pr) => pr.repo.toLowerCase() === needle);
+  if (prs.some((pr) => pr.repo.toLowerCase() === needle)) return true;
+  return (secondaryRepos ?? []).some((repo) => repo.toLowerCase() === needle);
 }
 
 /** Compact multi-repo pill label: `+1 repo`, `+2 repos`. */

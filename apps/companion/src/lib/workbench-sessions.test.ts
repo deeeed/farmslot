@@ -729,4 +729,31 @@ test('Repo view keeps unique single-row counts for multi-repo sessions and passe
     accessibilityLabel: 'PRs (2): deeeed/farmslot#10, MetaMask/core#20',
   });
   assert.equal(sessionRowView(solePr, 'work').prStackBadge, undefined);
+
+  // Own-chat fallback preserves overflow secondaryRepos for grouping and repo: search.
+  const overflowChat = nativeChat(9, {
+    name: 'overflow-chat',
+    workLinks: {
+      project: 'umbrella',
+      prs: [
+        {
+          host: 'github.com',
+          repo: 'org/a',
+          number: 1,
+          url: 'https://github.com/org/a/pull/1',
+          source: 'auto',
+          attachedAt: '2026-12-21T00:00:00.000Z',
+        },
+      ],
+      tickets: [],
+      runIds: [],
+      dropIds: [],
+    },
+    secondaryRepos: ['org/a', 'org/overflow'],
+  });
+  const overflowRow = ownChatRecord(overflowChat);
+  assert.equal(overflowRow.workspace?.repo, undefined);
+  assert.deepEqual(overflowRow.workspace?.secondaryRepos, ['org/a', 'org/overflow']);
+  const foundOverflow = searchOwnChats([overflowChat], ownRowSearch('repo:org/overflow', true)!);
+  assert.equal(foundOverflow.length, 1);
 });
