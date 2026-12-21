@@ -57,15 +57,13 @@ import {
   stopResourceWatch,
   type WatchInstruction,
 } from './commands/resource-watch.js';
-import {
-  getMacOsCaptureOwnerStatus,
-  stopAllCaptures,
-  type StreamTransport,
-} from './commands/screen.js';
+import { stopAllCaptures, type StreamTransport } from './commands/screen.js';
 import { sweepOwnedScrcpyForwards } from './commands/screen-android.js';
 import { startScreenControlServer, stopScreenControlServer } from './commands/screen-control.js';
 import { waitForRetiringCaptures } from './commands/screen-helper-process.js';
+import { currentMachineCapture, isMachineCaptureIdle } from './commands/screen-macos.js';
 import { handleScreenRpc } from './commands/screen-rpc.js';
+import { androidTargetForSinkPrefix } from './commands/screen-sources-android.js';
 import { NodeSources } from './commands/sources.js';
 import { startStorageWatch, stopStorageWatch } from './commands/storage-watch.js';
 import {
@@ -151,20 +149,32 @@ const NODE_OBSERVATION_CAPABILITIES = {
   storage: 1,
 } as const;
 
+/** Gateway requests this daemon is still handling, on any socket: every exec and link command. */
+let inFlightRequests = 0;
+
+/** No request in flight and no macOS or Android capture running or starting. */
+function idleForReconnect(): boolean {
+  const capture = currentMachineCapture();
+  return (
+    inFlightRequests === 0 &&
+    (!capture || isMachineCaptureIdle(capture)) &&
+    !androidTargetForSinkPrefix('')
+  );
+}
+
 /**
  * Called once capture-helper reports capture supported after this socket registered it as busy.
  * node.connect is the only capability declaration, so reconnect: the fresh handshake re-runs the
- * doctor and re-declares. A reconnect aborts in-flight executions, node-link commands and capture
- * sessions, so while any run it defers (returns false) and the watch re-probes later.
+ * doctor and re-declares. A reconnect aborts in-flight requests and capture sessions, so while any
+ * run it defers (returns false) and the watch re-probes later. `terminate` rather than `close`: a
+ * closing socket still delivers requests whose replies would be dropped.
  */
 function redeclareCapture(socket: WebSocket): boolean {
   // This socket is gone or the node is stopping: nothing left to re-declare on.
   if (ws !== socket || disposed || socket.readyState !== WebSocket.OPEN) return true;
-  const work = drain.status();
-  if (work.activeExecs || work.activeNodeLinkCommands || getMacOsCaptureOwnerStatus().sessionCount)
-    return false;
+  if (!idleForReconnect()) return false;
   console.log('[capture] capture-helper is free; reconnecting to re-declare capture capabilities');
-  socket.close(1000, 'capture capabilities changed');
+  socket.terminate();
   return true;
 }
 
@@ -205,7 +215,12 @@ function connect(): void {
           );
           return;
         }
-        await drain.handle(frame, socket, sendResponse, requests, handleRequest);
+        inFlightRequests += 1;
+        try {
+          await drain.handle(frame, socket, sendResponse, requests, handleRequest);
+        } finally {
+          inFlightRequests -= 1;
+        }
       }
     } catch (err) {
       console.error('Failed to handle message:', err);
