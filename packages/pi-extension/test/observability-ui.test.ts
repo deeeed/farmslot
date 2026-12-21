@@ -307,6 +307,18 @@ describe('Live telemetry footer and rollover colors', () => {
     assert.match(plain2, /lint ok/);
   });
 
+  it('marks a session cost Pi only quoted', () => {
+    const { sessionUsage } = sampleTelemetry();
+    const lines = renderFooterLines({
+      width: 120,
+      telemetry: sampleTelemetry({ sessionUsage: { ...sessionUsage, quotedCostUsd: 0.02 } }),
+      gitBranch: 'main',
+      extensionStatuses: new Map(),
+      theme: ANSI_THEME,
+    });
+    assert.match(stripAnsi(lines[1]), /~\$0\.14/);
+  });
+
   it('never overflows narrow terminal widths', () => {
     const telemetry = sampleTelemetry();
     const statuses = new Map([['farmslot', 'farmslot 3/7 (in_progress)']]);

@@ -21,6 +21,7 @@ import {
   resolveSlotResources,
   setCachedResourceStatus,
 } from './resource-manager.js';
+import { trackRunningStop } from './running-stops.js';
 import { cleanupSlotStorage } from './slot-storage-cleanup.js';
 
 const PER_RESOURCE_TIMEOUT_MS = 15_000;
@@ -233,6 +234,7 @@ export async function shutdownSlotResource(
       },
     );
     pending.push(late);
+    trackRunningStop(slotId, late);
 
     console.warn(
       `[teardown] slot=${slotId} resource=${resourceId} action=shutdown error=${result.detail ?? 'unknown'} duration=${duration}ms`,

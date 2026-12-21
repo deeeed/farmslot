@@ -161,3 +161,17 @@ test('each turn is quoted by the provider that served it, live or restored', () 
   assert.equal(quoted('litellm', 'openai', 'litellm'), 0.02);
   assert.equal(quoted('openai', 'openai', 'openai'), 0);
 });
+
+test('restored turns that name no provider are read as served by the session being restored', () => {
+  const tracker = new LiveTelemetryTracker();
+  const restore = (provider: string) => {
+    const usage = { input: 10, output: 10, cacheRead: 0, cacheWrite: 0, cost: { total: 0.1 } };
+    tracker.reset([{ type: 'message', message: { role: 'assistant', usage } }], {
+      cwd: '/tmp/workspace',
+      model: { id: 'm', provider, contextWindow: 128_000 },
+    });
+    return tracker.getSnapshot().sessionUsage.quotedCostUsd;
+  };
+  assert.equal(restore('litellm'), 0.1);
+  assert.equal(restore('openai'), 0, 'the reused tracker drops the last session provider');
+});

@@ -223,11 +223,12 @@ export class LiveTelemetryTracker {
     this.lastCompletedTool = null;
     this.touchedFiles.clear();
 
-    if (entries) {
-      this.hydrateFromSessionEntries(entries);
-    }
+    // First, so restored turns that name no provider are read as this session's, not the last one's.
     if (ctx) {
       this.syncContextMetadata(ctx);
+    }
+    if (entries) {
+      this.hydrateFromSessionEntries(entries);
     }
   }
 

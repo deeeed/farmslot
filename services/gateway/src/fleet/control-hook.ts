@@ -28,18 +28,25 @@ export async function sendControlHook(
   } catch (error) {
     return { detail: (error as Error).message, hookSent: false };
   }
+  let dispatched = false;
   try {
     const exec = (await sendNodeRequest(
       node,
       'exec',
       { cmd, cwd: slotVars.repo, timeout: timeoutMs },
-      { timeout: timeoutMs + 10_000, requireSameConnection: true },
+      {
+        timeout: timeoutMs + 10_000,
+        requireSameConnection: true,
+        onRequestId: () => {
+          dispatched = true;
+        },
+      },
     )) as { stdout: string; stderr: string; exitCode: number };
     return { exec };
   } catch (error) {
-    // Unless the node refused it, the hook was or may have been run.
-    const refused = isNodeRequestNotAcceptedError(error);
-    return { detail: (error as Error).message, ...(refused ? { hookSent: false } : {}) };
+    // Once dispatched, the hook ran or may have, unless the node refused it.
+    const neverRan = !dispatched || isNodeRequestNotAcceptedError(error);
+    return { detail: (error as Error).message, ...(neverRan ? { hookSent: false } : {}) };
   }
 }
 

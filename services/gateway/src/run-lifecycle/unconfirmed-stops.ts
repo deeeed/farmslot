@@ -1,5 +1,6 @@
 // Stops of a finished run's slot resources that its cleanup could not confirm in time.
 import { SLOT_CLEANUP_STOP_UNCONFIRMED, updateSlotStatusIf } from '../core/index.js';
+import { runningStops } from '../fleet/running-stops.js';
 import type { ResourceShutdownOutcome } from '../fleet/slot-cleanup.js';
 
 // A hook still running past this holds its slot, not every slot's runtime controls (F330).
@@ -33,8 +34,9 @@ const latestHold = new Map<string, CleanupHold>();
 
 /**
  * Hands `hold` back to the held-slot pass once every hook that outlived its grace has ended in a
- * confirmed stop, or never ran. A stop that failed keeps waiting for an operator, and so does one
- * whose gateway restarted first: nothing is left to say how it ended.
+ * confirmed stop, or never ran: its own, and any an earlier cleanup of the slot left running. A
+ * stop that failed keeps waiting for an operator, and so does one whose gateway restarted first:
+ * nothing is left to say how it ended.
  */
 export function retryHoldOnceStopped(hold: CleanupHold, stops: UnconfirmedStops | undefined): void {
   latestHold.set(hold.slotId, hold);
@@ -46,7 +48,7 @@ export function retryHoldOnceStopped(hold: CleanupHold, stops: UnconfirmedStops 
 }
 
 async function clearSettledHold(hold: CleanupHold, stops: UnconfirmedStops): Promise<void> {
-  const outcomes = await Promise.all(stops.late);
+  const outcomes = await Promise.all([...stops.late, ...runningStops(hold.slotId)]);
   if (!outcomes.every((outcome) => outcome && !stopUnconfirmed(outcome))) return;
   const cleared = await updateSlotStatusIf(
     hold.slotId,

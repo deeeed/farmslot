@@ -3,7 +3,7 @@ import { EventEmitter, once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { beforeEach, mock, test } from 'node:test';
+import { beforeEach, mock, test, type TestContext } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { inspect } from 'node:util';
 
@@ -101,7 +101,7 @@ let shutdownHookNeverSettles = false;
 let shutdownHookNotSent = false;
 let slowShutdown = false;
 const slowShutdownStarted = new EventEmitter();
-const finishSlowShutdowns = new Map<string, () => void>();
+const finishSlowShutdowns = new Map<string, (ok?: boolean) => void>();
 const retainedDevices: Promise<unknown>[] = [];
 let onResolveResources: (() => void) | null = null;
 
@@ -431,7 +431,9 @@ mock.module('../fleet/resource-manager.js', {
       stoppedResources.push(resourceId);
       if (slowShutdown)
         return new Promise<{ ok: boolean; detail: string }>((resolve) => {
-          finishSlowShutdowns.set(resourceId, () => resolve({ ok: true, detail: 'stopped' }));
+          finishSlowShutdowns.set(resourceId, (ok = true) =>
+            resolve({ ok, detail: ok ? 'stopped' : 'still running' }),
+          );
           slowShutdownStarted.emit(resourceId);
         });
       if (shutdownHookNotSent)
@@ -800,44 +802,62 @@ for (const healthy of [false, true])
     },
   );
 
-for (const superseded of ['failed operator release', 'second cleanup', 'new epoch'] as const)
+/** Holds the slot on a dev-server stop that outlasts its grace; returns what ends that stop. */
+async function holdOnLateStop(t: TestContext) {
+  const started = once(slowShutdownStarted, 'dev-server');
+  const released = releaseCompletedRunSlot(run);
+  await started;
+  t.mock.timers.tick(15_000);
+  await setImmediate();
+  t.mock.timers.tick(30_000);
+  assert.equal((await released).released, false);
+  assert.equal(slotRow?.cleanup_stop_unconfirmed, true);
+  const finish = finishSlowShutdowns.get('dev-server')!;
+  return async (ok = true) => {
+    finish(ok);
+    for (let turn = 0; turn < 20; turn++) await setImmediate();
+  };
+}
+
+function lateStopFixture(t: TestContext) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  run.status = 'done';
+  configuredResources = slotRuntimeResources().filter((resource) => resource.id === 'dev-server');
+  slowShutdown = true;
+}
+
+for (const superseded of ['failed operator release', 'new epoch'] as const)
   test(
     `a stop confirmed after the grace leaves a hold from a ${superseded} alone`,
     { timeout: 5_000 },
     async (t) => {
-      t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
-      run.status = 'done';
-      configuredResources = slotRuntimeResources().filter(
-        (resource) => resource.id === 'dev-server',
-      );
-      slowShutdown = true;
-      const holdOnce = async () => {
-        const started = once(slowShutdownStarted, 'dev-server');
-        const released = releaseCompletedRunSlot(run);
-        await started;
-        t.mock.timers.tick(15_000);
-        await setImmediate();
-        t.mock.timers.tick(30_000);
-        assert.equal((await released).released, false);
-        return finishSlowShutdowns.get('dev-server')!;
-      };
-      const settle = async (finish: () => void) => {
-        finish();
-        for (let turn = 0; turn < 20; turn++) await setImmediate();
-      };
-      const finishFirst = await holdOnce();
+      lateStopFixture(t);
+      const finish = await holdOnLateStop(t);
       if (superseded === 'failed operator release')
         slotRow = { ...slotRow, held_reason: 'timed out. Cleanup stop is unconfirmed; retry' };
-      if (superseded === 'new epoch')
-        slotRow = { ...slotRow, slot_epoch: Number(slotRow?.slot_epoch) + 1 };
-      const finishSecond = superseded === 'second cleanup' ? await holdOnce() : undefined;
-      await settle(finishFirst);
+      else slotRow = { ...slotRow, slot_epoch: Number(slotRow?.slot_epoch) + 1 };
+      await finish();
       assert.equal(slotRow?.cleanup_stop_unconfirmed, true);
-      if (!finishSecond) return;
-      await settle(finishSecond);
-      assert.notEqual(slotRow?.cleanup_stop_unconfirmed, true, 'its own stop still clears it');
     },
   );
+
+// Two cleanups of one slot can each leave a stop running; the retry must wait for both.
+for (const [ending, firstEnds, clears] of [
+  ['the earlier one first', 'first', true],
+  ['the earlier one last', 'last', true],
+  ['the earlier one last, in a failure', 'last', false],
+] as const)
+  test(`a hold waits for the stops of two cleanups, ${ending}`, { timeout: 5_000 }, async (t) => {
+    lateStopFixture(t);
+    const finishEarlier = await holdOnLateStop(t);
+    const finishLater = await holdOnLateStop(t);
+    if (firstEnds === 'first') await finishEarlier();
+    else await finishLater();
+    assert.equal(slotRow?.cleanup_stop_unconfirmed, true, 'the other stop is still running');
+    if (firstEnds === 'first') await finishLater();
+    else await finishEarlier(clears);
+    assert.equal(slotRow?.cleanup_stop_unconfirmed !== true, clears);
+  });
 
 for (const resourceId of ['browser', 'dev-server'])
   for (const healthy of [false, true]) {
