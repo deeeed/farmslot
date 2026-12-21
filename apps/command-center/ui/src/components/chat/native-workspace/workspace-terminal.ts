@@ -32,6 +32,7 @@ import { workspaceFields } from './workspace-effects.js';
 import {
   attachablePanes,
   linkedPane,
+  tmuxCommandTarget,
   tmuxPaneChatMessage,
   tmuxPaneLink,
   tmuxPaneTarget,
@@ -314,7 +315,7 @@ export class WorkspaceTerminal extends LitElement {
 
   private copyTarget(ref: TmuxWorkerRef) {
     return this.act('copy', async () => {
-      await copyTextToClipboard(tmuxPaneTarget(ref));
+      await copyTextToClipboard(tmuxCommandTarget(ref));
       this.showNotice('Copied tmux target');
     });
   }
@@ -398,7 +399,7 @@ export class WorkspaceTerminal extends LitElement {
           ? html`<button
                 type="button"
                 data-testid="workspace-terminal-copy"
-                title="Copy the target tmux commands take after -t"
+                title=${`Copy ${tmuxCommandTarget(ref)}, the target tmux commands take after -t`}
                 @click=${() => void this.copyTarget(ref)}
               >
                 Copy target

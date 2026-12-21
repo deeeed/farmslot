@@ -74,7 +74,8 @@ mock.module('../../../utils/clipboard.js', {
   namedExports: { copyTextToClipboard: async (text: string) => void copied.push(text) },
 });
 const copied: string[] = [];
-const { attachablePanes, linkedPane, tmuxPaneLink } = await import('./workspace-terminal-model.js');
+const { attachablePanes, linkedPane, tmuxCommandTarget, tmuxPaneLink } =
+  await import('./workspace-terminal-model.js');
 const { WorkspaceTerminal } = await import('./workspace-terminal.js');
 
 function pane(session: string, id: number, extra: Partial<TmuxWorkerSummary> = {}) {
@@ -270,7 +271,9 @@ test('the target is copied for tmux -t, and sending it is one chat message', asy
   links = [link(workers[0]!)];
   const view = mount();
   await press(view, 'workspace-terminal-copy');
-  assert.deepEqual(copied, ['dev:0.0']);
+  assert.deepEqual(copied, ['%1'], 'the id survives a pane reorder');
+  const { paneId: _id, ...unnamed } = workers[0]!.ref;
+  assert.equal(tmuxCommandTarget(unnamed), 'dev:0.0', 'only a pane without an id uses its indexes');
   await press(view, 'workspace-terminal-send');
   assert.equal(calls.length, 1);
   assert.equal(calls[0]!.method, Methods.NATIVE_SESSION_SEND);

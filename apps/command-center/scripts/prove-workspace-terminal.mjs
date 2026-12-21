@@ -92,7 +92,8 @@ async function pairedChat(ctx) {
 
   await page.evaluate(`navigator.clipboard.writeText=async(value)=>{window.__copied=value}`);
   await click(byId('workspace-terminal-copy'));
-  await reach((s) => s.copied === live.target && /Copied/.test(s.status), 'copied target');
+  const paneId = tmux('display-message', '-p', '-t', live.target, '#{pane_id}').trim();
+  await reach((s) => s.copied === paneId && /Copied/.test(s.status), 'copied pane id');
   await click(byId('workspace-terminal-send'));
   await reach(
     (s) =>

@@ -6,9 +6,14 @@ import type {
   TmuxWorkerSummary,
 } from '@farmslot/protocol';
 
-/** The name tmux commands take after `-t`. */
+/** The readable name of a pane, as shown. Its indexes can shift; commands use tmuxCommandTarget. */
 export function tmuxPaneTarget({ session, window, pane, target }: TmuxWorkerRef): string {
   return window !== undefined && pane !== undefined ? `${session}:${window}.${pane}` : target;
+}
+
+/** What to pass after `-t`: the pane id never changes, so a later command cannot hit another pane. */
+export function tmuxCommandTarget(ref: TmuxWorkerRef): string {
+  return ref.paneId ?? tmuxPaneTarget(ref);
 }
 
 /**
@@ -16,7 +21,7 @@ export function tmuxPaneTarget({ session, window, pane, target }: TmuxWorkerRef)
  * pane by id: the agent runs them later, when window and pane indexes may have shifted.
  */
 export function tmuxPaneChatMessage(ref: TmuxWorkerRef): string {
-  const target = ref.paneId ?? tmuxPaneTarget(ref);
+  const target = tmuxCommandTarget(ref);
   return [
     `I am watching tmux pane \`${tmuxPaneTarget(ref)}\` on ${ref.nodeId}. Run your commands there so I can follow:`,
     `- type: \`tmux send-keys -t '${target}' '<command>' Enter\``,
