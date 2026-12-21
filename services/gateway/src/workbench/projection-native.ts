@@ -17,7 +17,10 @@ import {
   type WorkbenchRowKey,
 } from '@farmslot/protocol';
 
-import type { SessionLinksRecord } from '../native-control/session-links-store.js';
+import {
+  effectiveWorkLinks,
+  type SessionLinksRecord,
+} from '../native-control/session-links-store.js';
 
 import {
   clampWorkbenchText,
@@ -189,7 +192,7 @@ export function buildNativeItem(
   const key: WorkbenchRowKey = `native:${executionNodeId}/${sessionId}`;
   const ownerPrincipalId = live?.ownerPrincipalId ?? linkRecord?.ownerPrincipalId;
   const foreign = isForeignPrincipal(ownerPrincipalId, scope);
-  const workLinks = linkRecord?.workLinks ?? live?.workLinks;
+  const workLinks = effectiveWorkLinks(linkRecord, live);
   const hierarchy = linkRecord?.hierarchy ?? live?.hierarchy;
   const parentKey = resolveNativeParentKey(hierarchy);
   const { prs, failingChecks } = collectNativePrs(workLinks, prCiByKey);

@@ -228,6 +228,50 @@ export function emptyNativeSessionWorkLinks(): NativeSessionWorkLinks {
   return { prs: [], tickets: [], runIds: [], dropIds: [] };
 }
 
+/** Git identity of a session's working directory, read by the host that owns the directory. */
+export interface NativeSessionCwdGit {
+  /** `owner/repo` from the `origin` remote, else the main checkout's folder name. */
+  repo?: string;
+  /** Current branch, or the short commit SHA on a detached HEAD. */
+  branch?: string;
+}
+
+/** Session-row fields the gateway projects from links and the owning host's cwd detection. */
+export interface NativeSessionLinkProjection {
+  /** ADR-079 gateway projection from the session-links record; never read from journals. */
+  hierarchy?: NativeSessionHierarchy;
+  workLinks?: NativeSessionWorkLinks;
+  /** Repo and branch of `cwd`, detected by the owning host; absent on older hosts or non-git dirs. */
+  cwdGit?: NativeSessionCwdGit;
+  /** First prompt captured at send time, capped at 512 characters. */
+  openingPromptSnippet?: string;
+}
+
+/** A host-reported `cwdGit` as bounded single-line strings; anything malformed reads as absent. */
+export function normalizeNativeSessionCwdGit(value: unknown): NativeSessionCwdGit | undefined {
+  const parsed = capture(() => {
+    const fields = record(value, 'cwdGit');
+    return { repo: text(fields.repo, 'cwdGit.repo'), branch: text(fields.branch, 'cwdGit.branch') };
+  });
+  if (!parsed.ok) return undefined;
+  const { repo, branch } = parsed.value;
+  return repo || branch ? { ...(repo ? { repo } : {}), ...(branch ? { branch } : {}) } : undefined;
+}
+
+/**
+ * Work links with the host-detected repo and branch filling only unset fields. Explicit links and
+ * a farm run's `project` always win; the detection is never written into `workLinks` itself.
+ */
+export function withDetectedGitLinks(
+  links: NativeSessionWorkLinks,
+  detected: NativeSessionCwdGit | undefined,
+): NativeSessionWorkLinks {
+  const repo = links.repo ? undefined : detected?.repo;
+  const branch = links.branch ? undefined : detected?.branch;
+  if (!repo && !branch) return links;
+  return { ...links, ...(repo ? { repo } : {}), ...(branch ? { branch } : {}) };
+}
+
 /**
  * Auto links that did not fit under a cap. Never evicted: projections stay capped while every
  * attributed link stays in the record, so an index rebuild keeps all of them reachable.

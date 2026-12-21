@@ -207,9 +207,17 @@ test('search queries split free text from typed qualifiers into canonical link i
     ok: true,
     value: { text: [], pr: { number: 12 } },
   });
+  // A checkout without an origin remote is searched by its folder name.
+  for (const [query, repo] of [
+    ['repo:scratch', 'scratch'],
+    ['repo:"My Project"', 'my project'],
+    ['repo:Café', 'café'],
+    ['repo:group/sub/app', 'group/sub/app'],
+  ] as const)
+    assert.deepEqual(parseNativeSessionSearchQuery(query), { ok: true, value: { text: [], repo } });
   for (const [query, error] of [
     ['state:open', /state: must be active or closed/],
-    ['repo:nope', /owner\/name/],
+    ['repo:no!pe', /name or owner\/name/],
     ['pr:abc', /pr: must be/],
     ['parent:xyz!', /parent:/],
     ['pr:1 pr:2', /only once/],

@@ -9,6 +9,7 @@ import {
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
+import { recordListedSessions } from '../native-control/session-links-listed.js';
 import { publishNativeSessionChange } from '../resources/native-session-changes.js';
 import {
   listNativeExecutions,
@@ -103,6 +104,7 @@ async function listOwnedStandaloneSessions(
             'Native target authority changed while listing sessions',
           );
         const inventory = result as NativeSessionListResult;
+        recordListedSessions(owner, executionNodeId, inventory.sessions);
         sessions.push(...inventory.sessions.filter((session) => !session.workerManaged));
       } catch (error) {
         unavailableExecutionNodes.push({
@@ -114,7 +116,9 @@ async function listOwnedStandaloneSessions(
     standaloneOwners(actingPrincipal);
     return { sessions, unavailableExecutionNodes };
   }
-  const result = await listNativeExecutions(principal);
+  const result = await listNativeExecutions(principal, (node, rows) =>
+    recordListedSessions(principal, node, rows),
+  );
   return { ...result, sessions: result.sessions.filter((session) => !session.workerManaged) };
 }
 

@@ -552,7 +552,11 @@ export async function routeNativeExecution(
   });
 }
 
-export async function listNativeExecutions(owner: string): Promise<NativeSessionListResult> {
+/** Each node's rows reach `onNodeSessions` with the node they were routed to. */
+export async function listNativeExecutions(
+  owner: string,
+  onNodeSessions?: (executionNodeId: string, sessions: readonly NativeSessionInfo[]) => void,
+): Promise<NativeSessionListResult> {
   const assigned = nativeOwnerAssignedMachines(readCredentialStoreSnapshot().principals, owner);
   const nodes = [
     ...new Set([
@@ -579,9 +583,11 @@ export async function listNativeExecutions(owner: string): Promise<NativeSession
     NativeSessionListResult['unavailableExecutionNodes']
   > = [];
   for (const [index, result] of results.entries()) {
-    if (result.status === 'fulfilled')
-      sessions.push(...(result.value as NativeSessionListResult).sessions);
-    else {
+    if (result.status === 'fulfilled') {
+      const page = (result.value as NativeSessionListResult).sessions;
+      onNodeSessions?.(nodes[index], page);
+      sessions.push(...page);
+    } else {
       if (result.reason instanceof GatewayMethodError && result.reason.code.startsWith('AUTH_'))
         throw result.reason;
       // Partial inventory is explicit: an offline host must not hide sessions on healthy hosts.

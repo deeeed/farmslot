@@ -1,0 +1,2 @@
+- `NativeSessionInfo.cwdGit` carries the repo and branch the owning host detected for the session cwd. `withDetectedGitLinks` fills unset work-link `repo` and `branch` from it, and `normalizeNativeSessionCwdGit` checks host-reported values.
+- `repo:` session search accepts a bare or quoted checkout name and nested paths, as well as `owner/name`.

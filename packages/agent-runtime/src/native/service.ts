@@ -15,6 +15,7 @@ import { Methods } from '@farmslot/protocol/rpc';
 
 import type { NativeAttachmentChunkPayload } from './attachments.js';
 import { type NativeSessionClient, observeExistingNativeHost } from './client.js';
+import { withCwdGit } from './cwd-git.js';
 import { preservedNativeHostCode } from './host-unavailable.js';
 import {
   decodeQueuedEditText,
@@ -347,7 +348,7 @@ export async function routeNativeSession(
               'INVALID_PARAMS',
               'Reserved sessionId is not for resume',
             );
-          return {
+          return withSessionCwdGit({
             session: await client.ensure(
               principal,
               {
@@ -357,17 +358,17 @@ export async function routeNativeSession(
               requester,
               resolvedExecutable || undefined,
             ),
-          };
+          });
         }
         if (p.resumeSessionId !== undefined) params.resumeSessionId = string(p, 'resumeSessionId');
-        return {
+        return withSessionCwdGit({
           session: await client.create(
             principal,
             params,
             requester,
             resolvedExecutable || undefined,
           ),
-        };
+        });
       }
       case Methods.NATIVE_SESSION_SET_APPROVAL_MODE:
         if (p.approvalMode !== 'ask' && p.approvalMode !== 'bypass')
@@ -391,9 +392,13 @@ export async function routeNativeSession(
         return client.listWaits(principal);
       case Methods.NATIVE_SESSION_LIST:
         // An older host still sends full rows; the RPC answers with summaries either way.
-        return { sessions: (await client.list(principal)).map(nativeSessionSummary) };
+        return {
+          sessions: await withCwdGit((await client.list(principal)).map(nativeSessionSummary)),
+        };
       case Methods.NATIVE_SESSION_READ:
-        return await observeExistingNativeHost(() => readPage(client, principal, p));
+        return withSessionCwdGit(
+          await observeExistingNativeHost(() => readPage(client, principal, p)),
+        );
       case Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD: {
         return await client.uploadAttachment(
           principal,
@@ -454,6 +459,11 @@ export async function routeNativeSession(
   } catch (error) {
     throw toNativeSessionMethodError(error);
   }
+}
+
+async function withSessionCwdGit<R extends { session: { cwd: string } }>(result: R): Promise<R> {
+  const [session] = await withCwdGit([result.session]);
+  return { ...result, session };
 }
 
 function readPage(client: NativeSessionClient, principal: string, p: Record<string, unknown>) {

@@ -9,6 +9,7 @@ import {
   type MonitoredPRIdentity,
   NATIVE_SESSION_OPENING_PROMPT_SNIPPET_MAX,
   type NativeSessionAttributionClaim,
+  type NativeSessionCwdGit,
   type NativeSessionHierarchy,
   type NativeSessionInfo,
   nativeSessionSearchState,
@@ -30,10 +31,13 @@ import { isStandaloneAdmin, nativeRouteOwner } from '../security/native-standalo
 import { observeWorkGraphSessionState } from '../work-graph/session-nodes.js';
 
 import {
+  effectiveWorkLinks,
+  launchIntoDetectedRecord,
   SessionLinksIndex,
   type SessionLinksRecord,
   SessionLinksStore,
   type SessionRef,
+  withCheckedCwdGit,
 } from './session-links-store.js';
 
 interface SessionLinksRuntime {
@@ -118,6 +122,11 @@ export function ensureSessionLinksRecord(
     executionNodeId: session.executionNodeId,
     sessionId: session.id,
   });
+  if (existing?.detectedOnly) {
+    const launched = launchIntoDetectedRecord(existing, session, init);
+    saveSessionLinks(launched);
+    return launched;
+  }
   if (existing) {
     if (session.generation && existing.generation !== session.generation) {
       const updated = { ...existing, generation: session.generation };
@@ -147,12 +156,15 @@ export function ensureSessionLinksRecord(
   return record;
 }
 
-type SessionRow = {
+export type SessionRow = {
   id: string;
   executionNodeId?: string;
   ownerPrincipalId?: string;
   state?: NativeSessionInfo['state'];
   generation?: string;
+  name?: string;
+  workerManaged?: boolean;
+  cwdGit?: NativeSessionCwdGit;
 };
 
 /** The record for a session row, only when the row's node and owner both match it. */
@@ -167,11 +179,13 @@ export function decorateNativeSession<T extends SessionRow>(
 ): T & Partial<Pick<NativeSessionInfo, 'hierarchy' | 'workLinks' | 'openingPromptSnippet'>> {
   const ref = { executionNodeId: session.executionNodeId ?? 'local', sessionId: session.id };
   const record = ownedRecord(ref, session.ownerPrincipalId);
-  if (!record) return session;
+  // Unrecorded sessions still group by the repo their own host detected.
+  const workLinks = effectiveWorkLinks(record, session);
+  if (!record) return workLinks ? { ...session, workLinks } : session;
   return {
     ...session,
     ...(record.hierarchy ? { hierarchy: record.hierarchy } : {}),
-    workLinks: record.workLinks,
+    ...(workLinks ? { workLinks } : {}),
     ...(record.openingPromptSnippet ? { openingPromptSnippet: record.openingPromptSnippet } : {}),
   };
 }
@@ -182,6 +196,7 @@ export function decorateNativeSession<T extends SessionRow>(
  * keeps `updatedAt` so observing an old session never moves it up the results.
  */
 export function noteSessionState(session: SessionRow): void {
+  noteDetectedGit(session);
   if (!session.state && !session.generation) return;
   if (session.state) observeWorkGraphSessionState(session);
   const ref = { executionNodeId: session.executionNodeId ?? 'local', sessionId: session.id };
@@ -198,6 +213,23 @@ export function noteSessionState(session: SessionRow): void {
   }
 }
 
+/**
+ * Keeps the host-detected repo and branch on the record, apart from explicit links, so `repo:` and
+ * `branch:` search find sessions that never set them. Written only on change, keeping `updatedAt`.
+ */
+function noteDetectedGit(session: SessionRow): void {
+  const detected = session.cwdGit;
+  if (!detected) return;
+  const ref = { executionNodeId: session.executionNodeId ?? 'local', sessionId: session.id };
+  const record = ownedRecord(ref, session.ownerPrincipalId);
+  if (
+    !record ||
+    (record.detectedGit?.repo === detected.repo && record.detectedGit?.branch === detected.branch)
+  )
+    return;
+  saveSessionLinks({ ...record, detectedGit: detected });
+}
+
 /** A close the caller's native host confirmed for this owner's local session. */
 export function noteSessionClosed(ownerPrincipalId: string, id: string): void {
   noteSessionState({ id, executionNodeId: 'local', ownerPrincipalId, state: 'closed' });
@@ -206,12 +238,14 @@ export function noteSessionClosed(ownerPrincipalId: string, id: string): void {
 export function decorateNativeResult(result: unknown): unknown {
   if (!result || typeof result !== 'object') return result;
   if ('session' in result && result.session && typeof result.session === 'object') {
-    noteSessionState(result.session as SessionRow);
-    return { ...result, session: decorateNativeSession(result.session as SessionRow) };
+    const session = withCheckedCwdGit(result.session as SessionRow);
+    noteSessionState(session);
+    return { ...result, session: decorateNativeSession(session) };
   }
   if ('sessions' in result && Array.isArray(result.sessions)) {
-    for (const session of result.sessions as SessionRow[]) noteSessionState(session);
-    return { ...result, sessions: result.sessions.map(decorateNativeSession) };
+    const sessions = (result.sessions as SessionRow[]).map(withCheckedCwdGit);
+    for (const session of sessions) noteSessionState(session);
+    return { ...result, sessions: sessions.map(decorateNativeSession) };
   }
   return result;
 }
