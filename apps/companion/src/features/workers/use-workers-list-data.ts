@@ -47,6 +47,7 @@ import {
   buildFacetOptions,
   buildWorkerFilterOptions,
   countWorkerPanes,
+  filterNodesByIdleShells,
   filterNodesByWorkerPane,
   watchEntryMatchesFilter,
 } from './workers-list-model';
@@ -59,12 +60,23 @@ const EMPTY_RUNS: readonly RunListRow[] = [];
 function useTmuxWorkerSlice(params: {
   expandedSessions: ReadonlySet<string>;
   filters: GlobalFilters;
+  hideIdleShells: boolean;
   nodes: TmuxWorkerNodeResult[];
+  revealedIdleSessionKey: string | null;
   scope: SessionsScope;
   watchItems: readonly TmuxWorkerWatchItem[];
   workerFilter: WorkerPaneFilter;
 }) {
-  const { expandedSessions, filters, nodes, scope, watchItems, workerFilter } = params;
+  const {
+    expandedSessions,
+    filters,
+    hideIdleShells,
+    nodes,
+    revealedIdleSessionKey,
+    scope,
+    watchItems,
+    workerFilter,
+  } = params;
   const machineFilteredNodes = useMemo(
     () => filterTmuxWorkerNodes(nodes, filters),
     [filters, nodes],
@@ -73,9 +85,17 @@ function useTmuxWorkerSlice(params: {
     () => flattenTmuxWorkers(machineFilteredNodes),
     [machineFilteredNodes],
   );
-  const filteredNodes = useMemo(
+  const paneFilteredNodes = useMemo(
     () => filterNodesByWorkerPane(machineFilteredNodes, workerFilter),
     [machineFilteredNodes, workerFilter],
+  );
+  const exemptSessions = useMemo(
+    () => (revealedIdleSessionKey ? new Set([revealedIdleSessionKey]) : undefined),
+    [revealedIdleSessionKey],
+  );
+  const idleShellFiltered = useMemo(
+    () => filterNodesByIdleShells(paneFilteredNodes, hideIdleShells, exemptSessions),
+    [exemptSessions, hideIdleShells, paneFilteredNodes],
   );
   const counts = useMemo(() => countWorkerPanes(machineFilteredWorkers), [machineFilteredWorkers]);
   const watchEntries = useMemo(
@@ -89,11 +109,19 @@ function useTmuxWorkerSlice(params: {
     [machineFilteredWorkers, scope, watchItems, workerFilter],
   );
   const workerRows = useMemo(
-    () => (scope.panes ? buildTmuxWorkerRows(filteredNodes, expandedSessions) : []),
-    [expandedSessions, filteredNodes, scope],
+    () => (scope.panes ? buildTmuxWorkerRows(idleShellFiltered.nodes, expandedSessions) : []),
+    [expandedSessions, idleShellFiltered.nodes, scope],
   );
   const workerFilterOptions = useMemo(() => buildWorkerFilterOptions(counts), [counts]);
-  return { counts, filteredNodes, watchEntries, workerFilterOptions, workerRows };
+  return {
+    counts,
+    filteredNodes: idleShellFiltered.nodes,
+    hiddenIdleShellCount: idleShellFiltered.hiddenIdleShellCount,
+    idleShellCount: idleShellFiltered.idleShellCount,
+    watchEntries,
+    workerFilterOptions,
+    workerRows,
+  };
 }
 
 function useOrchestratorWatchlist(chats: readonly NativeSessionInfo[]) {
@@ -113,9 +141,13 @@ function useOrchestratorWatchlist(chats: readonly NativeSessionInfo[]) {
 }
 
 interface WorkersListDataParams {
+  collapsedGroups: ReadonlySet<string>;
+  collapsedParents: ReadonlySet<string>;
   expandedSessions: ReadonlySet<string>;
+  hideIdleShells: boolean;
   inspecting: boolean;
   observations: WorkersObservations;
+  revealedIdleSessionKey: string | null;
   scope: SessionsScope;
   sessionGroup: SessionGroupMode;
   showClosed: boolean;
@@ -156,7 +188,16 @@ function useSessionRows(
 }
 
 export function useWorkersListData(params: WorkersListDataParams) {
-  const { inspecting, observations, scope, sessionGroup, view } = params;
+  const {
+    collapsedGroups,
+    collapsedParents,
+    hideIdleShells,
+    inspecting,
+    observations,
+    scope,
+    sessionGroup,
+    view,
+  } = params;
   const { copilotVm, list, panes } = observations;
 
   const status = useConnectionStore((s) => s.status);
@@ -195,12 +236,20 @@ export function useWorkersListData(params: WorkersListDataParams) {
               waitingCount:
                 list.counts?.['needs-you'] ?? rows.filter((row) => row.attention.direct).length,
               hasMore: list.remaining > 0,
+              collapsedGroups,
+              collapsedParents,
             },
+        idleShells: scope.panes
+          ? { hiddenCount: tmux.idleShellCount, hiding: hideIdleShells }
+          : undefined,
         workerRows: tmux.workerRows,
       }),
     [
+      collapsedGroups,
+      collapsedParents,
       copilotCard,
       copilotEnabled,
+      hideIdleShells,
       inspecting,
       list.counts,
       list.loading,
@@ -209,6 +258,7 @@ export function useWorkersListData(params: WorkersListDataParams) {
       rows,
       scope,
       sessionGroup,
+      tmux.idleShellCount,
       tmux.watchEntries,
       tmux.workerRows,
       view,
@@ -225,10 +275,11 @@ export function useWorkersListData(params: WorkersListDataParams) {
     ],
     [chatsRead, list.observation, ownRows, panes, readsChats, readsPanes, runs, scope],
   );
-  const facetOptions = useMemo(
-    () => buildFacetOptions(scope.panes ? { tmux: tmux.counts.all } : (list.counts ?? {})),
+  const facetCounts = useMemo(
+    () => (scope.panes ? { tmux: tmux.counts.all } : (list.counts ?? {})),
     [list.counts, scope, tmux.counts.all],
   );
+  const facetOptions = useMemo(() => buildFacetOptions(facetCounts), [facetCounts]);
 
   return {
     emptyText: panesEmptyText({
@@ -237,7 +288,10 @@ export function useWorkersListData(params: WorkersListDataParams) {
       totalNodeCount: nodes.length,
       filteredNodeCount: tmux.filteredNodes.length,
     }),
+    facetCounts,
     facetOptions,
+    hiddenIdleShellCount: tmux.hiddenIdleShellCount,
+    idleShellCount: tmux.idleShellCount,
     items,
     orchestratorWatchlistItems: watchlist.items,
     readObservations,

@@ -1,71 +1,101 @@
-import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import React, { useCallback } from 'react';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import {
-  SESSION_GROUP_LABELS,
-  SESSION_GROUP_MODES,
-  type SessionGroupMode,
-  type WorkbenchFacet,
-  type WorkbenchKindFilter,
+import type {
+  SessionGroupMode,
+  WorkbenchFacet,
+  WorkbenchFacetCounts,
+  WorkbenchKindFilter,
 } from '@farmslot/protocol';
 
 import type { SegmentedControlOption } from '../../../components/ui/segmented-control-model';
 import { SegmentedControl } from '../../../components/ui/SegmentedControl';
 import type { WorkerPaneFilter } from '../../../lib/sessions-screen';
-import { colors, fonts, radii, spacing } from '../../../lib/theme';
+import { colors, fonts, radii, spacing, tabularNums } from '../../../lib/theme';
 import { workersScreenStyles as styles } from '../styles/workers-screen.styles';
-import { KIND_OPTIONS, showsKindFilter } from '../workers-list-model';
+import {
+  formatSubBarFilterSummary,
+  SESSION_GROUP_OPTIONS,
+  type SubBarFilterSummary,
+} from '../workers-list-model';
 
-const GROUP_OPTIONS: readonly SegmentedControlOption<SessionGroupMode>[] = SESSION_GROUP_MODES.map(
-  (mode) => ({
-    value: mode,
-    label: SESSION_GROUP_LABELS[mode],
-    testID: `companion-sessions-group-${mode}`,
-  }),
-);
-
-/** Six facets with counts do not fit a phone's width, so they scroll sideways. */
-function FacetChips({
-  options,
-  value,
-  onChange,
+const WorkersSearchRow = React.memo(function WorkersSearchRow({
+  sessionQuery,
+  filterSummary,
+  onChangeSessionQuery,
+  onClearSearch,
+  onOpenFilters,
 }: {
-  options: readonly SegmentedControlOption<WorkbenchFacet>[];
-  value: WorkbenchFacet;
-  onChange: (value: WorkbenchFacet) => void;
+  sessionQuery: string;
+  filterSummary: SubBarFilterSummary;
+  onChangeSessionQuery: (value: string) => void;
+  onClearSearch: () => void;
+  onOpenFilters: () => void;
 }) {
   return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      keyboardShouldPersistTaps="handled"
-      style={styles.chipScroll}
-      contentContainerStyle={styles.chipRow}
-    >
-      {options.map((option) => {
-        const selected = option.value === value;
-        return (
+    <View testID="companion-sessions-subbar-row-1" style={styles.filterRow}>
+      <View style={localStyles.searchBox}>
+        <Ionicons name="search-outline" size={14} color={colors.textMuted} />
+        <TextInput
+          testID="companion-sessions-search"
+          accessibilityLabel="Search sessions"
+          accessibilityHint="Free text plus pr:, ticket:, branch:, repo:, run:, artifact:, parent:, kind:, lease:, state:active or closed. state: is the last state the gateway observed."
+          style={localStyles.searchInput}
+          placeholder="Search sessions, pr:, repo:, state:"
+          placeholderTextColor={colors.textMuted}
+          autoCapitalize="none"
+          autoCorrect={false}
+          returnKeyType="search"
+          clearButtonMode="never"
+          value={sessionQuery}
+          onChangeText={onChangeSessionQuery}
+        />
+        {sessionQuery.length > 0 ? (
           <Pressable
-            key={option.value}
-            testID={option.testID}
+            testID="companion-sessions-search-clear"
             accessibilityRole="button"
-            accessibilityState={{ selected }}
-            style={[styles.chip, selected && styles.filterButtonActive]}
-            onPress={() => onChange(option.value)}
+            accessibilityLabel="Clear search"
+            hitSlop={8}
+            onPress={onClearSearch}
           >
-            <Text style={[styles.filterButtonText, selected && styles.filterButtonTextActive]}>
-              {option.label}
-            </Text>
+            <Ionicons name="close-circle" size={15} color={colors.textMuted} />
           </Pressable>
-        );
-      })}
-    </ScrollView>
+        ) : null}
+      </View>
+      <Pressable
+        testID="companion-sessions-filter-trigger"
+        accessibilityRole="button"
+        accessibilityLabel={`Filter and group sessions, current view ${filterSummary.label}`}
+        accessibilityState={{ selected: filterSummary.active }}
+        style={[localStyles.filterTrigger, filterSummary.active && styles.filterButtonActive]}
+        onPress={onOpenFilters}
+      >
+        <Ionicons
+          name="options-outline"
+          size={14}
+          color={filterSummary.active ? colors.accent : colors.textSecondary}
+        />
+        <Text
+          style={[
+            localStyles.filterTriggerText,
+            filterSummary.active && styles.filterButtonTextActive,
+          ]}
+          numberOfLines={1}
+        >
+          {filterSummary.label}
+        </Text>
+        {filterSummary.needsAttentionDot ? (
+          <View testID="companion-sessions-filter-attention-dot" style={localStyles.attentionDot} />
+        ) : null}
+      </Pressable>
+    </View>
   );
-}
+});
 
 export const WorkersSubBar = React.memo(function WorkersSubBar({
   facet,
-  facetOptions,
+  facetCounts,
   kind,
   showsPanes,
   workerFilter,
@@ -73,14 +103,13 @@ export const WorkersSubBar = React.memo(function WorkersSubBar({
   sessionGroup,
   sessionQuery,
   searchError,
-  onChangeFacet,
-  onChangeKind,
+  onOpenFilters,
   onChangeWorkerFilter,
   onChangeSessionGroup,
   onChangeSessionQuery,
 }: {
   facet: WorkbenchFacet;
-  facetOptions: readonly SegmentedControlOption<WorkbenchFacet>[];
+  facetCounts: Readonly<Partial<WorkbenchFacetCounts>>;
   kind: WorkbenchKindFilter;
   showsPanes: boolean;
   workerFilter: WorkerPaneFilter;
@@ -88,47 +117,36 @@ export const WorkersSubBar = React.memo(function WorkersSubBar({
   sessionGroup: SessionGroupMode;
   sessionQuery: string;
   searchError: string;
-  onChangeFacet: (value: WorkbenchFacet) => void;
-  onChangeKind: (value: WorkbenchKindFilter) => void;
+  onOpenFilters: () => void;
   onChangeWorkerFilter: (value: WorkerPaneFilter) => void;
   onChangeSessionGroup: (value: SessionGroupMode) => void;
   onChangeSessionQuery: (value: string) => void;
 }) {
+  const filterSummary = formatSubBarFilterSummary({
+    facet,
+    kind,
+    needsYouCount: facetCounts['needs-you'],
+    activeFacetCount: facetCounts[facet],
+  });
+  const handleClearSearch = useCallback(() => {
+    onChangeSessionQuery('');
+  }, [onChangeSessionQuery]);
+
   return (
-    <>
-      <FacetChips options={facetOptions} value={facet} onChange={onChangeFacet} />
-      {showsKindFilter(facet, kind) ? (
-        <View style={styles.filterRow}>
-          <SegmentedControl
-            size="sm"
-            options={KIND_OPTIONS}
-            value={kind}
-            onChange={onChangeKind}
-            style={styles.segmentedControl}
-          />
-        </View>
-      ) : null}
-      <View style={styles.filterRow}>
-        <TextInput
-          testID="companion-sessions-search"
-          accessibilityLabel="Search sessions"
-          accessibilityHint="Free text plus pr:, ticket:, branch:, repo:, run:, artifact:, parent:, kind:, lease:, state:active or closed. state: is the last state the gateway observed."
-          style={localStyles.searchInput}
-          placeholder="Search sessions, pr:, ticket:, repo:, state:"
-          placeholderTextColor={colors.textMuted}
-          autoCapitalize="none"
-          autoCorrect={false}
-          clearButtonMode="while-editing"
-          value={sessionQuery}
-          onChangeText={onChangeSessionQuery}
-        />
-      </View>
+    <View testID="companion-sessions-subbar">
+      <WorkersSearchRow
+        sessionQuery={sessionQuery}
+        filterSummary={filterSummary}
+        onChangeSessionQuery={onChangeSessionQuery}
+        onClearSearch={handleClearSearch}
+        onOpenFilters={onOpenFilters}
+      />
       {searchError ? (
         <Text testID="companion-sessions-search-error" style={styles.errorText}>
           {searchError}
         </Text>
       ) : null}
-      <View style={styles.filterRow}>
+      <View testID="companion-sessions-subbar-row-2" style={styles.filterRow}>
         {showsPanes ? (
           <SegmentedControl
             size="sm"
@@ -140,26 +158,65 @@ export const WorkersSubBar = React.memo(function WorkersSubBar({
         ) : (
           <SegmentedControl
             size="sm"
-            options={GROUP_OPTIONS}
+            options={SESSION_GROUP_OPTIONS}
             value={sessionGroup}
             onChange={onChangeSessionGroup}
             style={styles.segmentedControl}
           />
         )}
       </View>
-    </>
+    </View>
   );
 });
 
 const localStyles = StyleSheet.create({
-  searchInput: {
-    flex: 1,
+  searchBox: {
+    alignItems: 'center',
     backgroundColor: colors.bgCard,
+    borderColor: colors.borderSubtle,
     borderRadius: radii.md,
+    borderWidth: 1,
+    flex: 1,
+    flexDirection: 'row',
+    gap: spacing.xs + 2,
+    minHeight: 32,
+    minWidth: 0,
+    paddingHorizontal: spacing.sm + 2,
+    paddingVertical: spacing.xs,
+  },
+  searchInput: {
     color: colors.textPrimary,
+    flex: 1,
     fontFamily: fonts.mono,
     fontSize: 12,
-    paddingHorizontal: spacing.sm,
+    minWidth: 0,
+    paddingVertical: 0,
+  },
+  filterTrigger: {
+    alignItems: 'center',
+    backgroundColor: colors.bgCard,
+    borderColor: colors.borderSubtle,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: spacing.xs + 1,
+    maxWidth: 146,
+    minHeight: 32,
+    paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs,
+  },
+  filterTriggerText: {
+    ...tabularNums,
+    color: colors.textSecondary,
+    flexShrink: 1,
+    fontFamily: fonts.mono,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  attentionDot: {
+    backgroundColor: colors.statusWarn,
+    borderRadius: radii.pill,
+    height: 6,
+    width: 6,
   },
 });

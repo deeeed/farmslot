@@ -36,6 +36,13 @@ import { useTerminalWatchlist } from './use-terminal-watchlist';
 import { useWorkbenchInspector } from './use-workbench-inspector';
 import { useWorkersListData } from './use-workers-list-data';
 import { useWorkersObservations } from './use-workers-observations';
+import {
+  DEFAULT_HIDE_IDLE_SHELLS,
+  readCollapsedSessionFolds,
+  SESSIONS_FOLDS_FIELD,
+  toggleCollapsedFold,
+  toggleKeyInSet,
+} from './workers-list-model';
 
 const SEARCH_DEBOUNCE_MS = 250;
 
@@ -164,14 +171,137 @@ function useExpandedSessions() {
     setExpandedSessions((prev) => new Set(prev).add(sessionKey));
   }, []);
   const toggleSession = useCallback((sessionKey: string) => {
-    setExpandedSessions((prev) => {
-      const next = new Set(prev);
-      if (next.has(sessionKey)) next.delete(sessionKey);
-      else next.add(sessionKey);
-      return next;
-    });
+    setExpandedSessions((prev) => toggleKeyInSet(prev, sessionKey));
   }, []);
   return { expandedSessions, expandSession, toggleSession };
+}
+
+function useCollapsibleSessions() {
+  const [folds, setFolds] = useViewChoice(SESSIONS_FOLDS_FIELD);
+  const { collapsedGroups, collapsedParents } = useMemo(
+    () => readCollapsedSessionFolds(folds),
+    [folds],
+  );
+  const toggleGroup = useCallback(
+    (groupKey: string) => {
+      triggerSelectionHaptic();
+      setFolds((prev) => toggleCollapsedFold(prev, 'group', groupKey));
+    },
+    [setFolds],
+  );
+  const toggleParent = useCallback(
+    (parentKey: string) => {
+      triggerSelectionHaptic();
+      setFolds((prev) => toggleCollapsedFold(prev, 'parent', parentKey));
+    },
+    [setFolds],
+  );
+  return { collapsedGroups, collapsedParents, toggleGroup, toggleParent };
+}
+
+function useWorkersSheetControls(
+  choose: (next: { facet: WorkbenchFacet; kind: WorkbenchKindFilter }, search?: string) => void,
+  setWorkerFilter: (value: WorkerPaneFilter) => void,
+  showsPanes: boolean,
+) {
+  const [hideIdleShells, setHideIdleShells] = useViewToggle(
+    'sessions-hide-idle-shells',
+    DEFAULT_HIDE_IDLE_SHELLS,
+  );
+  const [revealedIdleSessionKey, setRevealedIdleSessionKey] = useState<string | null>(null);
+  const [filterSheetOpen, setFilterSheetOpen] = useState(false);
+  useEffect(() => {
+    if (!showsPanes) setRevealedIdleSessionKey(null);
+  }, [showsPanes]);
+  const toggleHideIdleShells = useCallback(() => {
+    triggerSelectionHaptic();
+    setRevealedIdleSessionKey(null);
+    setHideIdleShells((prev) => !prev);
+  }, [setHideIdleShells]);
+  const openFilterSheet = useCallback(() => {
+    triggerSelectionHaptic();
+    setFilterSheetOpen(true);
+  }, []);
+  const closeFilterSheet = useCallback(() => {
+    setFilterSheetOpen(false);
+  }, []);
+  const resetFilters = useCallback(() => {
+    triggerSelectionHaptic();
+    setRevealedIdleSessionKey(null);
+    setWorkerFilter('adhoc');
+    setHideIdleShells(DEFAULT_HIDE_IDLE_SHELLS);
+    choose({ facet: 'all', kind: 'all' }, '');
+  }, [choose, setHideIdleShells, setWorkerFilter]);
+  return {
+    controls: {
+      closeFilterSheet,
+      filterSheetOpen,
+      hideIdleShells,
+      openFilterSheet,
+      resetFilters,
+      toggleHideIdleShells,
+    },
+    revealedIdleSessionKey,
+    revealIdleSession: setRevealedIdleSessionKey,
+  };
+}
+
+function useWorkersListExtraData(params: {
+  collapsedGroups: ReadonlySet<string>;
+  collapsedParents: ReadonlySet<string>;
+  hideIdleShells: boolean;
+  inspector: ReturnType<typeof useWorkbenchInspector>;
+  loadingMore: boolean;
+  moreError?: string;
+  orchestratorWatchlistItems: ReturnType<typeof useWorkersListData>['orchestratorWatchlistItems'];
+  ownRows: boolean;
+  remaining: number;
+  sessionGroup: string;
+  showClosed: boolean;
+  watchItems: ReturnType<typeof useTerminalWatchlist>['watchItems'];
+}) {
+  const {
+    collapsedGroups,
+    collapsedParents,
+    hideIdleShells,
+    inspector,
+    loadingMore,
+    moreError,
+    orchestratorWatchlistItems,
+    ownRows,
+    remaining,
+    sessionGroup,
+    showClosed,
+    watchItems,
+  } = params;
+  return useMemo(
+    () => ({
+      collapsedGroups,
+      collapsedParents,
+      hideIdleShells,
+      inspector,
+      ownRows,
+      list: [loadingMore, moreError, remaining],
+      orchestratorWatchlistItems,
+      sessionGroup,
+      showClosed,
+      watchItems,
+    }),
+    [
+      collapsedGroups,
+      collapsedParents,
+      hideIdleShells,
+      inspector,
+      loadingMore,
+      moreError,
+      orchestratorWatchlistItems,
+      ownRows,
+      remaining,
+      sessionGroup,
+      showClosed,
+      watchItems,
+    ],
+  );
 }
 
 /** Pins of chats and runs, kept on this device. */
@@ -209,9 +339,11 @@ export function useWorkersScreenController() {
     useSessionsView();
   const [sessionGroup, setSessionGroup] = useViewChoice(SESSION_GROUP_FIELD);
   const [workerFilter, setWorkerFilter] = useState<WorkerPaneFilter>('adhoc');
+  const sheet = useWorkersSheetControls(choose, setWorkerFilter, scope.panes);
   // Command Center's split view keeps the same choice under the same name.
   const [showClosed, setShowClosed] = useViewToggle('sessions-show-closed');
   const { expandedSessions, expandSession, toggleSession } = useExpandedSessions();
+  const { collapsedGroups, collapsedParents, toggleGroup, toggleParent } = useCollapsibleSessions();
 
   const watchlist = useTerminalWatchlist();
   const { refreshWatchItems, watchItems } = watchlist;
@@ -228,9 +360,13 @@ export function useWorkersScreenController() {
   const { list, panes, primary } = observations;
   useEffect(() => refreshWatchItems(panes), [panes, refreshWatchItems]);
   const listData = useWorkersListData({
+    collapsedGroups,
+    collapsedParents,
     expandedSessions,
+    hideIdleShells: sheet.controls.hideIdleShells,
     inspecting: Boolean(inspector.selected),
     observations,
+    revealedIdleSessionKey: sheet.revealedIdleSessionKey,
     scope,
     sessionGroup,
     showClosed,
@@ -239,14 +375,15 @@ export function useWorkersScreenController() {
     workerFilter,
   });
 
-  /** A tmux session opens as its panes, so the operator picks the one to attach. */
+  /** A tmux session opens as its panes; scoped exemption keeps it visible until reset/nav away. */
   const showPanes = useCallback(
     (paneSessionKey: string) => {
       expandSession(paneSessionKey);
+      sheet.revealIdleSession(paneSessionKey);
       setWorkerFilter('all');
       choose({ facet: 'tmux', kind: 'all' }, '');
     },
-    [choose, expandSession],
+    [choose, expandSession, sheet.revealIdleSession],
   );
   const navigation = useWorkersNavigation(showPanes);
   const scroll = useWorkersScrollControls(
@@ -257,31 +394,26 @@ export function useWorkersScreenController() {
     setShowClosed((prev) => !prev);
   }, [setShowClosed]);
 
-  const listExtraData = useMemo(
-    () => ({
-      inspector,
-      ownRows: observations.ownRows,
-      list: [list.loadingMore, list.moreError, list.remaining],
-      orchestratorWatchlistItems: listData.orchestratorWatchlistItems,
-      showClosed,
-      watchItems,
-    }),
-    [
-      inspector,
-      list.loadingMore,
-      list.moreError,
-      list.remaining,
-      listData.orchestratorWatchlistItems,
-      observations.ownRows,
-      showClosed,
-      watchItems,
-    ],
-  );
+  const listExtraData = useWorkersListExtraData({
+    collapsedGroups,
+    collapsedParents,
+    hideIdleShells: sheet.controls.hideIdleShells,
+    inspector,
+    loadingMore: list.loadingMore,
+    moreError: list.moreError,
+    orchestratorWatchlistItems: listData.orchestratorWatchlistItems,
+    ownRows: observations.ownRows,
+    remaining: list.remaining,
+    sessionGroup,
+    showClosed,
+    watchItems,
+  });
 
   return {
     ...listData,
     ...navigation,
     ...scroll,
+    ...sheet.controls,
     ...watchActions,
     error: watchlist.error,
     facet: view.facet,
@@ -308,6 +440,8 @@ export function useWorkersScreenController() {
     setWorkerFilter,
     showClosed: scope.closable ? showClosed : undefined,
     showsPanes: scope.panes,
+    toggleGroup,
+    toggleParent,
     toggleSession,
     toggleShowClosed,
     toggleWatchedWorker: watchlist.toggleWatchedWorker,

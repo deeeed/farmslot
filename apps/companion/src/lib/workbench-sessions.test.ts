@@ -24,6 +24,7 @@ import {
   appendWorkbenchPage,
   buildSessionListItems,
   filterWorkbenchRows,
+  isWorkbenchRecordActive,
   joinWorkbenchPages,
   panesEmptyText,
   sessionOpenTarget,
@@ -450,6 +451,205 @@ test('the list puts details first, then pins, then grouped rows and the next pag
     `${lead.key}@0`,
   ]);
   assert.deepEqual(build({}), []);
+});
+
+test('collapsible Repo and PR / Work groups fold children and compute active/total/attention counts', () => {
+  const activeRun = run('r1', {
+    workspace: { repo: 'o/r', branch: 'feat/a' },
+    current: { transport: 'tmux', executionNodeId: 'local', state: 'active' },
+    attention: { direct: { reason: 'gate', since: '' }, descendantCount: 0 },
+    links: {
+      prs: [{ repo: 'o/r', number: 10 }],
+      prCount: 1,
+      ticketCount: 0,
+      runCount: 0,
+      dropCount: 0,
+    },
+  });
+  const closedChat = chat(1, {
+    workspace: { repo: 'o/r', branch: 'feat/a' },
+    current: { transport: 'native', executionNodeId: 'local', state: 'closed' },
+  });
+  const idleChat = chat(2, {
+    workspace: { repo: 'o/other' },
+    current: { transport: 'native', executionNodeId: 'local', state: 'idle' },
+  });
+
+  assert.equal(isWorkbenchRecordActive(activeRun), true);
+  assert.equal(isWorkbenchRecordActive(idleChat), true);
+  assert.equal(isWorkbenchRecordActive(closedChat), false);
+  assert.equal(
+    isWorkbenchRecordActive(
+      record(
+        { entity: 'terminal', executionNodeId: 'local', tmuxSession: 'shell' },
+        { current: { transport: 'tmux', executionNodeId: 'local', state: 'idle' } },
+      ),
+    ),
+    false,
+  );
+  assert.equal(
+    isWorkbenchRecordActive(
+      record(
+        { entity: 'terminal', executionNodeId: 'local', tmuxSession: 'agent' },
+        { current: { transport: 'tmux', executionNodeId: 'local', state: 'active' } },
+      ),
+    ),
+    true,
+  );
+  assert.equal(isWorkbenchRecordActive({ ...activeRun, foreignRedacted: true }), false);
+
+  const expandedRepo = buildSessionListItems({
+    inspecting: false,
+    orchestratorWatchItems: [],
+    watchEntries: [],
+    workerRows: [],
+    sessions: {
+      rows: [activeRun, closedChat, idleChat],
+      group: 'project',
+      hint: '',
+      waitingCount: 1,
+      hasMore: false,
+    },
+  });
+  const repoHeader = expandedRepo.find(
+    (item) => item.type === 'session-group' && item.key === 'repo:o/r',
+  );
+  assert.ok(repoHeader && repoHeader.type === 'session-group');
+  assert.equal(repoHeader.count, 2);
+  assert.equal(repoHeader.activeCount, 1);
+  assert.equal(repoHeader.attentionCount, 1);
+  assert.equal(repoHeader.collapsed, false);
+
+  const collapsedRepo = buildSessionListItems({
+    inspecting: false,
+    orchestratorWatchItems: [],
+    watchEntries: [],
+    workerRows: [],
+    sessions: {
+      rows: [activeRun, closedChat, idleChat],
+      group: 'project',
+      hint: '',
+      waitingCount: 1,
+      hasMore: false,
+      collapsedGroups: new Set(['repo:o/r']),
+    },
+  });
+  const foldedHeader = collapsedRepo.find(
+    (item) => item.type === 'session-group' && item.key === 'repo:o/r',
+  );
+  assert.ok(foldedHeader && foldedHeader.type === 'session-group');
+  assert.equal(foldedHeader.collapsed, true);
+  assert.deepEqual(
+    collapsedRepo.filter((item) => item.type === 'session').map((item) => item.record.key),
+    [idleChat.key],
+  );
+
+  // PR / Work bucket also collapses cleanly
+  const collapsedWork = buildSessionListItems({
+    inspecting: false,
+    orchestratorWatchItems: [],
+    watchEntries: [],
+    workerRows: [],
+    sessions: {
+      rows: [activeRun, idleChat],
+      group: 'work',
+      hint: '',
+      waitingCount: 1,
+      hasMore: false,
+      collapsedGroups: new Set(['pr:o/r#10']),
+    },
+  });
+  assert.deepEqual(
+    collapsedWork.filter((item) => item.type === 'session').map((item) => item.record.key),
+    [idleChat.key],
+  );
+});
+
+test('collapsible Tree parents fold descendants, Flat sets compact rows, and idle-shells pill emits for panes', () => {
+  const lead = chat(1, {
+    current: { transport: 'native', executionNodeId: 'local', state: 'active' },
+  });
+  const child = run('r1', {
+    parentKey: lead.key,
+    current: { transport: 'tmux', executionNodeId: 'local', state: 'active' },
+    attention: { direct: { reason: 'decision', since: '' }, descendantCount: 0 },
+  });
+  const grandchild = run('r2', {
+    parentKey: child.key,
+    current: { transport: 'tmux', executionNodeId: 'local', state: 'closed' },
+  });
+
+  const expandedTree = buildSessionListItems({
+    inspecting: false,
+    orchestratorWatchItems: [],
+    watchEntries: [],
+    workerRows: [],
+    sessions: {
+      rows: [lead, child, grandchild],
+      group: 'hierarchy',
+      hint: '',
+      waitingCount: 1,
+      hasMore: false,
+    },
+  });
+  const expandedSessions = expandedTree.filter((item) => item.type === 'session');
+  assert.equal(expandedSessions.length, 3);
+  assert.equal(expandedSessions[0]?.childCount, 2);
+  assert.equal(expandedSessions[0]?.activeChildCount, 1);
+  assert.equal(expandedSessions[0]?.attentionChildCount, 1);
+  assert.equal(expandedSessions[0]?.collapsed, false);
+  assert.equal(expandedSessions[0]?.compact, false);
+
+  const collapsedTree = buildSessionListItems({
+    inspecting: false,
+    orchestratorWatchItems: [],
+    watchEntries: [],
+    workerRows: [],
+    sessions: {
+      rows: [lead, child, grandchild],
+      group: 'hierarchy',
+      hint: '',
+      waitingCount: 1,
+      hasMore: false,
+      collapsedParents: new Set([lead.key]),
+    },
+  });
+  const collapsedSessions = collapsedTree.filter((item) => item.type === 'session');
+  assert.deepEqual(
+    collapsedSessions.map((item) => item.record.key),
+    [lead.key],
+  );
+  assert.equal(collapsedSessions[0]?.collapsed, true);
+  assert.equal(collapsedSessions[0]?.childCount, 2);
+
+  const flatItems = buildSessionListItems({
+    inspecting: false,
+    orchestratorWatchItems: [],
+    watchEntries: [],
+    workerRows: [],
+    sessions: {
+      rows: [lead, child],
+      group: 'flat',
+      hint: '',
+      waitingCount: 1,
+      hasMore: false,
+    },
+  });
+  const flatSessions = flatItems.filter((item) => item.type === 'session');
+  assert.equal(flatSessions.length, 2);
+  assert.equal(
+    flatSessions.every((item) => item.compact),
+    true,
+  );
+
+  const paneItems = buildSessionListItems({
+    inspecting: false,
+    orchestratorWatchItems: [],
+    watchEntries: [],
+    idleShells: { hiddenCount: 3, hiding: true },
+    workerRows: [],
+  });
+  assert.deepEqual(paneItems, [{ type: 'idle-shells-toggle', hiddenCount: 3, hiding: true }]);
 });
 
 test('an empty list says why', () => {
