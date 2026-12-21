@@ -112,8 +112,40 @@ const OWN_DIGEST_KEYS = new Set([
   'mergeSha',
 ]);
 
+/**
+ * Whether valid JSON repeats a key inside one object. One pass over the text: strings are
+ * skipped whole, and a string right after `{` or an object's `,` is a key.
+ */
+export function hasDuplicateJsonKeys(json: string): boolean {
+  const objects: (Set<string> | undefined)[] = [];
+  let expectKey = false;
+  for (let i = 0; i < json.length; i++) {
+    const char = json[i];
+    if (char === '"') {
+      let end = i + 1;
+      while (end < json.length && json[end] !== '"') end += json[end] === '\\' ? 2 : 1;
+      if (expectKey) {
+        const key = JSON.parse(json.slice(i, end + 1)) as string;
+        const keys = objects.at(-1)!;
+        if (keys.has(key)) return true;
+        keys.add(key);
+        expectKey = false;
+      }
+      i = end;
+    } else if (char === '{') {
+      objects.push(new Set());
+      expectKey = true;
+    } else if (char === '[') objects.push(undefined);
+    else if (char === '}' || char === ']') objects.pop();
+    else if (char === ',') expectKey = objects.at(-1) !== undefined;
+  }
+  return false;
+}
+
 export class TraceScrubber {
   readonly counts = new Map<ScrubRule, number>();
+  /** JSON lines whose objects repeat a key: parsing keeps only the last value of each. */
+  duplicateKeyLines = 0;
   private readonly rules: { rule: ScrubRule; pattern: RegExp; replace?: string }[];
 
   constructor(inputs: ScrubInputs) {
@@ -245,7 +277,10 @@ export class TraceScrubber {
           flush();
           const scrubbed = JSON.stringify(this.value(parsed));
           // A line with nothing redacted keeps its bytes (and numbers past 2^53 their digits).
-          out.push(scrubbed === JSON.stringify(parsed) ? line : scrubbed);
+          // A repeated key's earlier values were never scrubbed, so that line is written back.
+          const duplicate = hasDuplicateJsonKeys(trimmed);
+          if (duplicate) this.duplicateKeyLines += 1;
+          out.push(scrubbed === JSON.stringify(parsed) && !duplicate ? line : scrubbed);
           continue;
         }
       }

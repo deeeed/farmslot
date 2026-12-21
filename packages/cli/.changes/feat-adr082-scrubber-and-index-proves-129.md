@@ -1,1 +1,2 @@
 - Build evidence bundles and trace exports with the shared `@farmslot/trace-scrubber` package, which now also removes person-session refresh tokens and the node token local setup writes to the gateway config folder.
+- Trace export writes a JSON line that repeats a key back without the shadowed values, which were never scrubbed.

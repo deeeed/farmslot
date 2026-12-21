@@ -46,7 +46,9 @@ export function evidenceTextScrubber(
       const lower = value.toLowerCase();
       const secret =
         EVIDENCE_REFUSING_RULES.find((rule) => scrubber.counts.has(rule) || raw.counts.has(rule)) ??
-        (gateways.some((host) => lower.includes(`//${host}`)) ? 'gateway-url' : undefined);
+        (gateways.some((host) => lower.includes(`//${host}`)) ? 'gateway-url' : undefined) ??
+        // A repeated JSON key hides every value but the last from the key rules: refused.
+        (scrubber.duplicateKeyLines ? 'duplicate-json-key' : undefined);
       return { text, ...(secret ? { secret } : {}) };
     },
   };

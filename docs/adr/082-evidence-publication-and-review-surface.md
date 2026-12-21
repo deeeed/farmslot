@@ -450,8 +450,9 @@ note on the gateway scrubber:
   it, and both bundles name it `traces-export`, version 1.
 - **Refused.** An exact configured secret value (a sink secret whole or any part of it included), a
   named token, a private key, a DSN, a secret-named variable, and the address of a client profile's
-  gateway. Credentials are judged on the raw text as well, so a JSON duplicate key or an image
-  payload cannot hide one.
+  gateway. Credentials are judged on the raw text as well, so an image payload cannot hide one. A
+  JSON line that repeats a key is refused too: parsing keeps only the last value, so the key rules
+  never saw the others.
 - **Redacted in place.** Emails, this host's users and pool machine names.
 - **Paths and local addresses.** The builder checks each text before the scrubber: an absolute
   local path, home folders included, still refuses the bundle, and a private network URL, with

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 
-import { TraceScrubber } from './scrub.js';
+import { hasDuplicateJsonKeys, TraceScrubber } from './scrub.js';
 
 const scrubber = () =>
   new TraceScrubber({
@@ -352,4 +352,19 @@ test('scrubbing time grows with the input, not its square', () => {
   const ms = performance.now() - started;
   // About 10 MB in all; the gitleaks patterns took about 12 s a megabyte.
   assert.ok(ms < 5000, `${Math.round(ms)} ms`);
+});
+
+test('a JSON line that repeats a key is written back without the shadowed values', () => {
+  const s = scrubber();
+  const out = s.text('{"note":"farmops was here","note":"fine"}\n{"a":[{"b":1},{"b":2}]}');
+  assert.equal(out, '{"note":"fine"}\n{"a":[{"b":1},{"b":2}]}');
+  assert.equal(s.duplicateKeyLines, 1);
+});
+
+test('duplicate keys are found at any depth, and only within one object', () => {
+  assert.equal(hasDuplicateJsonKeys('{"a":{"b":1},"a":2}'), true);
+  assert.equal(hasDuplicateJsonKeys('{"x":{"a":1,"a":2}}'), true);
+  assert.equal(hasDuplicateJsonKeys('{"a\\"":1,"a\\"":2}'), true);
+  assert.equal(hasDuplicateJsonKeys('[{"a":1},{"a":2}]'), false);
+  assert.equal(hasDuplicateJsonKeys('{"a":"a","b":["a","a"]}'), false);
 });

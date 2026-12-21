@@ -321,6 +321,7 @@ test('bundle text goes through the shared host scrubber: credentials refuse, nam
     ['sentry https://abc123@o1.ingest.sentry.io/42', 'dsn'],
     [`privateKey = 0x${'ab'.repeat(32)}`, 'private-key'],
     ['open https://farm.internal.example/#runs', 'gateway-url'],
+    ['{"password":"privatepass1234","password":""}', 'duplicate-json-key'],
   ])
     await assert.rejects(freeze(title), (error: Error & { code?: string }) => {
       assert.equal(error.code, 'EVIDENCE_BUNDLE_PRIVATE', title);

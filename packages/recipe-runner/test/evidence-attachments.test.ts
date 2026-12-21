@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { ProofDocument } from '../src/evidence/assertions.js';
+import type { ProofDocument, ProofNode } from '../src/evidence/assertions.js';
 import { deriveRecipeClaims } from '../src/evidence/claims.js';
 import { planRecipeEvidence } from '../src/evidence/plan.js';
 
@@ -130,4 +130,35 @@ test('an assertion over a read of the indexed file list observes nothing', () =>
   // A read of a real observation still proves.
   const observed = { ...listing, read: { ...listing.read, source: 'capture' }, capture };
   assert.doesNotThrow(() => planRecipeEvidence(recipe(observed), new Map()));
+});
+
+test('a templated read is judged on the source it resolved to at run time', () => {
+  const listing = new Map<string, ProofNode>([
+    ['attach', { ...indexStill }],
+    ['capture', { ...capture }],
+    ['read', { action: 'state_read', source: '{{params.from}}', path: '$.artifacts[0]' }],
+    ['check', { ...check, source: 'read', contains: 'window.png' }],
+  ]);
+  const derive = (resolved: string | undefined) =>
+    deriveRecipeClaims({
+      recipeRunId: 'attempt',
+      declarations,
+      nodes: listing,
+      trace: [
+        { nodeId: 'capture', action: 'command', ok: true, output: { stdout: 'one row' } },
+        { nodeId: 'attach', action: 'index_artifacts', ok: true, output: {} },
+        {
+          nodeId: 'read',
+          action: 'state_read',
+          ok: true,
+          output: { ...(resolved ? { source: resolved } : {}), value: 'window.png' },
+        },
+        { nodeId: 'check', action: 'assert_output', ok: true, output: { matched: true } },
+      ],
+      artifacts: [],
+      segments: [],
+    })[0]?.verdict;
+  assert.equal(derive('attach'), 'missing', 'it read the indexed file list');
+  assert.equal(derive(undefined), 'missing', 'an unrecorded template cannot be followed');
+  assert.equal(derive('capture'), 'proven', 'it read a real observation');
 });
