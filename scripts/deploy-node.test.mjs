@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -82,6 +83,7 @@ const deployFixture = (t, prefix) => {
     'scripts/lib/systemd-unit-env.sh',
     'scripts/lib/launchd-reload.sh',
     'scripts/deploy-node-drain.sh',
+    'scripts/lib/gateway-alias.cjs',
     'scripts/lib/deploy-paths.mts',
     'services/node/package.json',
   ])
@@ -2100,6 +2102,69 @@ for (const listening of [true, false])
     assert.ok(!calls.some((call) => 'farmslotUrl' in call));
   });
 
+// A gateway answering /health from its own process (fixture.deploy blocks this one); the instance
+// id is `two` for a client that dialed localhost when split, else `one`.
+const healthGateway = async (t, { split = false } = {}) => {
+  const child = spawn(
+    process.execPath,
+    [
+      '-e',
+      `const server = require('node:http').createServer((req, res) => {
+        const host = new URL('http://' + req.headers.host).hostname;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ status: 'ok', instance: ${split} && host === 'localhost' ? 'two' : 'one' }));
+      });
+      server.listen(0, () => console.log(server.address().port));`,
+    ],
+    { stdio: ['ignore', 'pipe', 'inherit'] },
+  );
+  t.after(() => child.kill('SIGKILL'));
+  const [chunk] = await once(child.stdout, 'data');
+  return String(chunk).trim();
+};
+
+test('the worker verify states the redeploy fix outright when /health proves the alias is the same gateway', async (t) => {
+  const fixture = cliFixture(t);
+  const port = await healthGateway(t);
+  seedProfiles(fixture, port, { answers: true });
+  assert.throws(
+    () => fixture.deploy({ env: { GATEWAY_PORT: port } }),
+    (error) => {
+      const stderr = String(error.stderr);
+      assert.match(stderr, /^ {2}both hosts answer \/health as the same gateway process$/m);
+      assert.match(stderr, /^ {2}fix: redeploy the node to dial that host:$/m);
+      assert.match(
+        stderr,
+        new RegExp(
+          `^ {4}GATEWAY_PORT=${port} bash scripts/deploy-node\\.sh fixture-machine localhost$`,
+          'm',
+        ),
+      );
+      assert.doesNotMatch(stderr, /if it is the same gateway/);
+      return true;
+    },
+  );
+});
+
+test('the worker verify never names a profile whose host answers /health as another gateway', async (t) => {
+  const fixture = cliFixture(t);
+  const port = await healthGateway(t, { split: true });
+  seedProfiles(fixture, port, { answers: true });
+  assert.throws(
+    () => fixture.deploy({ env: { GATEWAY_PORT: port } }),
+    (error) => {
+      const stderr = String(error.stderr);
+      assert.doesNotMatch(
+        stderr,
+        /answers gateway\.status|deploy-node\.sh fixture-machine localhost/,
+      );
+      assert.match(stderr, /fix: store a service gateway profile for that URL in /);
+      return true;
+    },
+  );
+  assert.ok(!fixture.calls().some((call) => call.argv.includes('--gateway')));
+});
+
 test('the worker verify keeps the generic fix when no alias profile answers', async (t) => {
   const fixture = cliFixture(t);
   const port = await loopbackPort(t, { listening: true });
@@ -2757,6 +2822,9 @@ for (const phase of ['list-sessions', 'new-session', 'kill-session', 'success'])
           'fixture-machine',
           healthFile,
           fixture.agentEntry,
+          '',
+          '',
+          fs.readFileSync(path.join(repo, 'scripts/lib/gateway-alias.cjs'), 'utf8'),
         ],
         {
           detached: true,

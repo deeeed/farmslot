@@ -1,0 +1,71 @@
+// Classifies the stored gateway profiles (`farmslot --json gateway list` on stdin) against a
+// gateway URL, the way the CLI routes an explicit URL: scheme, host, effective port, exact path
+// and query, the active profile winning a tie.
+//
+//   node gateway-alias.cjs <gateway-url>
+//
+// Prints `exact\t<name>` for the profile storing that URL. Otherwise one line per logged-in
+// profile on the same scheme, port and path under another host name (macpro.local vs a MagicDNS
+// name): `alias\t<name>\t<host>\t<identity>`, where identity is `same` when both hosts answer
+// /health with one gateway process instance id, `different` when they answer with two, and
+// `unknown` when either does not answer. Names and URLs only, never credentials. A port is never
+// crossed, so a dev gateway URL never resolves to the prod one.
+'use strict';
+
+const defaultPort = (u) => u.port || (u.protocol === 'wss:' ? '443' : '80');
+const place = (u) => `${u.protocol}${defaultPort(u)}${u.pathname.replace(/\/+$/u, '')}${u.search}`;
+const exactKey = (u) => `${u.protocol}//${u.hostname}:${defaultPort(u)}${u.pathname}${u.search}`;
+
+// The gateway's unauthenticated /health names its process instance (a random UUID per start).
+async function instanceAt(u) {
+  const health = new URL('/health', u);
+  health.protocol = u.protocol === 'wss:' ? 'https:' : 'http:';
+  try {
+    const response = await fetch(health, { signal: AbortSignal.timeout(3_000) });
+    if (!response.ok) return undefined;
+    const { instance } = await response.json();
+    return typeof instance === 'string' && instance ? instance : undefined;
+  } catch {
+    // Unreachable, not a gateway, or a certificate this host does not trust: identity unknown.
+    return undefined;
+  }
+}
+
+async function classify(input, gatewayUrl) {
+  let parsed;
+  try {
+    parsed = JSON.parse(input);
+  } catch {
+    return [];
+  }
+  const target = new URL(gatewayUrl);
+  const listed = ((parsed.data ?? parsed).gateways ?? [])
+    .filter((p) => typeof p.url === 'string' && URL.canParse(p.url))
+    .sort((a, b) => Number(Boolean(b.active)) - Number(Boolean(a.active)));
+  const exact = listed.find((p) => exactKey(new URL(p.url)) === exactKey(target));
+  if (exact) return [`exact\t${exact.name}`];
+  const aliases = listed.filter((p) => {
+    const u = new URL(p.url);
+    return p.loggedIn && u.hostname !== target.hostname && place(u) === place(target);
+  });
+  if (!aliases.length) return [];
+  const [own, ...theirs] = await Promise.all(
+    [target, ...aliases.map((p) => new URL(p.url))].map(instanceAt),
+  );
+  return aliases.map((p, i) => {
+    const identity =
+      own === undefined || theirs[i] === undefined
+        ? 'unknown'
+        : own === theirs[i]
+          ? 'same'
+          : 'different';
+    return `alias\t${p.name}\t${new URL(p.url).hostname}\t${identity}`;
+  });
+}
+
+let input = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => (input += chunk));
+process.stdin.on('end', async () => {
+  for (const line of await classify(input, process.argv[2])) console.log(line);
+});

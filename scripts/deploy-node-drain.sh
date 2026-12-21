@@ -2,9 +2,12 @@
 # deploy-node-drain.sh: source it. deploy-node's pre-restart node drain.
 #
 # Callers set DRAIN_CLI_ENTRY (the farmslot CLI bin), DRAIN_GATEWAY_URL (the gateway the
-# deployed node registers with) and NODE_MACHINE_NAME. Both the drain and its cancel go to
-# DRAIN_GATEWAY_URL only: prod and dev nodes on one host share a machine name, so the CLI's
-# active profile or FARMSLOT_URL could name the other instance.
+# deployed node registers with) and NODE_MACHINE_NAME. Both the drain and its cancel go to the
+# gateway at DRAIN_GATEWAY_URL only: prod and dev nodes on one host share a machine name, so the
+# CLI's active profile or FARMSLOT_URL could name the other instance. When no stored profile names
+# DRAIN_GATEWAY_URL (the node dials macpro.local, this host logged in at 127.0.0.1 or a MagicDNS
+# name), a logged-in profile on the same scheme, port and path whose host answers /health with
+# the same gateway instance id is used instead (lib/gateway-alias.cjs); the cancel reuses it.
 #
 # drain_node_before_restart <timeout sec>
 #   Waits until nothing runs on the node. A failure or timeout exits the deploy (the CLI
@@ -18,8 +21,26 @@
 DRAIN_HELD=false
 # One hold id for this deploy's drain, so its cleanup never cancels a hold another operator opened.
 DRAIN_HOLD_ID=""
+# The CLI's gateway selection for the drain and its cancel, set once by resolve_drain_target.
+DRAIN_TARGET=(--url "$DRAIN_GATEWAY_URL")
 
-drain_cli() { node "$DRAIN_CLI_ENTRY" --url "$DRAIN_GATEWAY_URL" "$@"; }
+drain_cli() { node "$DRAIN_CLI_ENTRY" "${DRAIN_TARGET[@]}" "$@"; }
+
+resolve_drain_target() {
+  local kind name host identity
+  DRAIN_TARGET=(--url "$DRAIN_GATEWAY_URL")
+  while IFS=$'\t' read -r kind name host identity; do
+    [[ "$kind" == exact ]] && return 0
+    if [[ "$kind" == alias && "$identity" == same ]]; then
+      echo "[deploy] no stored profile names $DRAIN_GATEWAY_URL; using profile '$name' at $host, the same gateway (matching /health instance)"
+      DRAIN_TARGET=(--gateway "$name")
+      return 0
+    fi
+  done < <(
+    node "$DRAIN_CLI_ENTRY" --json gateway list < /dev/null 2> /dev/null |
+      node "$(dirname "${BASH_SOURCE[0]}")/lib/gateway-alias.cjs" "$DRAIN_GATEWAY_URL"
+  )
+}
 
 # No `local` here: bash 5.3 runs this EXIT trap without a function scope after an errexit inside
 # a local deploy's `run` (eval), where `local` itself fails and the cancel never ran.
@@ -41,6 +62,7 @@ drain_node_before_restart() {
     { uuidgen 2>/dev/null || node -e 'console.log(require("node:crypto").randomUUID())'; } |
       tr '[:upper:]' '[:lower:]'
   )"
+  resolve_drain_target
   echo "[deploy] draining node $NODE_MACHINE_NAME via $DRAIN_GATEWAY_URL (timeout ${1}s)..."
   drain_cli node drain "$NODE_MACHINE_NAME" --drain-timeout "$1" --reason "deploy-node.sh" \
     --hold-id "$DRAIN_HOLD_ID"
