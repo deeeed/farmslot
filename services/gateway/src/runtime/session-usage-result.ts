@@ -148,6 +148,14 @@ export function mergeModelUsage(
   return Object.fromEntries([...merged.entries()].sort(([a], [b]) => a.localeCompare(b)));
 }
 
+/** Turns interrupted before their usage arrived: the measured cost is a lower bound. */
+function unmeteredTurnsGap(turns: number | null): string[] {
+  if (!turns) return [];
+  return [
+    `Cost excludes ${turns} interrupted turn${turns === 1 ? '' : 's'} whose usage was never reported`,
+  ];
+}
+
 export function parseSessionUsageOutput(
   stdout: string,
   seed: Pick<
@@ -158,6 +166,10 @@ export function parseSessionUsageOutput(
   const lines = stdout.split('\n');
   const providerReportedCostUsd = parseNumberLine(lines, 'provider_reported_cost_usd=');
   const toolUsage = parseToolUsage(lines);
+  const captureGaps = [
+    ...(lines.includes('receipt_detail_limited=yes') ? [REMOTE_USAGE_DETAIL_NOTE] : []),
+    ...unmeteredTurnsGap(parseNumberLine(lines, 'unmetered_turns=')),
+  ];
   // Pi's default breakdown contains SDK amounts without verified pricing provenance.
   if (seed.pricingScope === 'remote-tmux-pi' && toolUsage.toolUsage) {
     for (const step of toolUsage.toolUsage.steps) {
@@ -181,9 +193,7 @@ export function parseSessionUsageOutput(
       ? { costStatus: 'unpriced', costReason: parseStringLine(lines, 'cost_reason=') ?? undefined }
       : {}),
     ...toolUsage,
-    ...(lines.includes('receipt_detail_limited=yes')
-      ? { captureGaps: [REMOTE_USAGE_DETAIL_NOTE] }
-      : {}),
+    ...(captureGaps.length ? { captureGaps } : {}),
     measuredAt: new Date().toISOString(),
     source: 'runner-transcript',
     scope: 'session-total',
@@ -447,8 +457,10 @@ export function combineWorkerSessionUsages(usages: RunnerSessionUsage[]): Runner
     usage.providerReportedCostUsd === undefined ? [] : [usage.providerReportedCostUsd],
   );
   const toolUsage = totalToolUsage(usages);
+  const captureGaps = [...new Set(usages.flatMap((usage) => usage.captureGaps ?? []))];
   return {
     ...usages[0],
+    ...(captureGaps.length ? { captureGaps } : {}),
     modelUsage: mergeModelUsage(usages),
     toolUsage: toolUsage ?? undefined,
     toolUsageError: toolUsage

@@ -53,6 +53,11 @@ import {
   type PiModelCostRates,
 } from './litellm-model-info.mjs';
 import {
+  LOCAL_PI_PROVIDERS,
+  piInterruptedTurn,
+  UNMETERED_TURNS_ONLY,
+} from './pi-interrupted-turn.mjs';
+import {
   matchesPiRouteEndpoint,
   resolveLiteLlmEndpoint,
   resolveRouteStaticEndpointId,
@@ -104,6 +109,8 @@ interface SessionTotals {
   cost_usd: number | null;
   cost_reason?: string;
   provider_reported_cost_usd?: number;
+  /** Interrupted turns whose usage was never reported: `cost_usd` excludes whatever they cost. */
+  unmetered_turns?: number;
   model_usage?: Record<string, SessionModelUsage>;
 }
 
@@ -942,6 +949,8 @@ export interface PiAssistantUsage {
   costUsd: number | null;
   costReason?: string;
   providerReportedCostUsd?: number;
+  /** The turn was interrupted before its usage was reported; its cost is unknown, not zero. */
+  unmetered?: true;
   model: string | null;
 }
 
@@ -973,27 +982,17 @@ export function readPiAssistantUsage(
     'totalFromProvider' in cost &&
     cost.totalFromProvider === true;
   const noUsage = inputTokens + outputTokens + cacheCreation + cacheRead === 0;
-  // A request that failed before any response (an HTTP error such as a 520) or was aborted before
-  // any content or tokens arrived (e.g. clean worker stop) billed nothing: it is a zero-cost turn,
-  // not an unpriced one that voids the session's cost.
-  if (
-    !providerCharge &&
-    noUsage &&
-    // Local providers stay unpriced (below), so this zero is never their cost.
-    !(provider && ['ollama', 'sparks', 'localsparks', 'lmstudio'].includes(provider)) &&
-    'stopReason' in message &&
-    (message.stopReason === 'error' || message.stopReason === 'aborted') &&
-    'content' in message &&
-    Array.isArray(message.content) &&
-    message.content.length === 0
-  )
+  const interrupted = !providerCharge && noUsage ? piInterruptedTurn(message, provider) : null;
+  if (interrupted === 'empty' || (interrupted === 'partial' && !costUsd))
     return {
       inputTokens,
       outputTokens,
       cacheCreation,
       cacheRead,
       totalTokens: 0,
-      costUsd: 0,
+      ...(interrupted === 'empty'
+        ? { costUsd: 0 }
+        : { costUsd: null, costReason: UNMETERED_TURNS_ONLY, unmetered: true }),
       model,
     };
   // Pi initializes this counter to zero even when a stream supplies no usage.
@@ -1040,12 +1039,7 @@ export function readPiAssistantUsage(
       quoted ??
       (allowVerifiedQuoteFallback && verifiedRequestQuote !== null ? verifiedRequestQuote : null);
   }
-  if (
-    provider &&
-    ['ollama', 'sparks', 'localsparks', 'lmstudio'].includes(provider) &&
-    !providerCharge
-  )
-    costUsd = null;
+  if (provider && LOCAL_PI_PROVIDERS.includes(provider) && !providerCharge) costUsd = null;
   return {
     inputTokens,
     outputTokens,
@@ -1054,7 +1048,7 @@ export function readPiAssistantUsage(
     ...(costUsd === null
       ? {
           costReason:
-            provider && ['ollama', 'sparks', 'localsparks', 'lmstudio'].includes(provider)
+            provider && LOCAL_PI_PROVIDERS.includes(provider)
               ? 'local, unpriced'
               : 'No verified model price for all used token categories',
         }
@@ -1078,6 +1072,23 @@ function piRoutePrices(
     : NO_ROUTE_PRICES;
 }
 
+/** An unpriced turn voids the sum; an interrupted turn's unknown charge does not. */
+function addPiTurnCost(totals: SessionTotals, usage: PiAssistantUsage, sum: number | null) {
+  if (usage.unmetered) {
+    totals.unmetered_turns = (totals.unmetered_turns ?? 0) + 1;
+    return sum;
+  }
+  if (usage.costUsd === null) totals.cost_reason = usage.costReason;
+  return sum === null || usage.costUsd === null ? null : sum + usage.costUsd;
+}
+
+/** With unmetered turns, the sum is a cost only when some other turn's tokens were priced. */
+function settlePiCost(totals: SessionTotals, verifiedCost: number | null): void {
+  const nothingMetered = Boolean(totals.unmetered_turns) && totals.total_tokens === 0;
+  totals.cost_usd = nothingMetered ? null : verifiedCost;
+  if (nothingMetered) totals.cost_reason ??= UNMETERED_TURNS_ONLY;
+}
+
 async function summarizePi(
   filePath: string,
   environment: NodeJS.ProcessEnv,
@@ -1087,8 +1098,7 @@ async function summarizePi(
   captureToolStream = false,
 ): Promise<{ totals: SessionTotals; toolStream?: ToolUsageStream }> {
   const totals = emptyTotals();
-  let cost = 0;
-  let completeCost = true;
+  let cost: number | null = 0;
   const prices = new Map<string, PiRequestCost>();
   let gatewayPrices = liteLlmPrices;
   let gatewayEndpointId: string | undefined;
@@ -1192,14 +1202,11 @@ async function summarizePi(
     )
       totals.provider_reported_cost_usd =
         (totals.provider_reported_cost_usd ?? 0) + usage.providerReportedCostUsd;
-    if (usage.costUsd === null) {
-      completeCost = false;
-      totals.cost_reason = usage.costReason;
-    } else cost += usage.costUsd;
+    cost = addPiTurnCost(totals, usage, cost);
   }
   if (totals.turns === 0 && !window)
     throw new Error('ERROR: Pi transcript contains no assistant usage');
-  totals.cost_usd = completeCost ? cost : null;
+  settlePiCost(totals, cost);
   return { totals, ...(piParser ? { toolStream: piParser.stream() } : {}) };
 }
 
@@ -1445,6 +1452,7 @@ function formatTotals(totals: SessionTotals): string[] {
   }
   if (totals.provider_reported_cost_usd !== undefined)
     lines.push(`provider_reported_cost_usd=${totals.provider_reported_cost_usd.toFixed(10)}`);
+  if (totals.unmetered_turns) lines.push(`unmetered_turns=${totals.unmetered_turns}`);
   if (totals.cost_reason) lines.push(`cost_reason=${totals.cost_reason}`);
   if (totals.model_usage && Object.keys(totals.model_usage).length > 0)
     lines.push(`model_usage=${JSON.stringify(totals.model_usage)}`);
@@ -1913,6 +1921,7 @@ function diffSessionTotals(current: SessionTotals, base: SessionTotals): Session
     total_tokens: current.total_tokens - base.total_tokens,
     cost_usd:
       current.cost_usd !== null && base.cost_usd !== null ? current.cost_usd - base.cost_usd : null,
+    unmetered_turns: (current.unmetered_turns ?? 0) - (base.unmetered_turns ?? 0),
     model_usage: diffModelUsage(current.model_usage, base.model_usage),
   };
 }
