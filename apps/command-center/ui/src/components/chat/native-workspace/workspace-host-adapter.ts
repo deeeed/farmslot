@@ -1,5 +1,3 @@
-import { html, nothing } from 'lit';
-
 import type {
   NativeWorkerControlTarget,
   NativeWorkspaceChangesResult,
@@ -8,8 +6,6 @@ import type {
   NativeWorkspaceListResult,
   NativeWorkspaceReadResult,
 } from '@farmslot/protocol';
-
-import './workspace-terminal.js';
 
 import { type EditorId, writePreferredEditor } from '../../../utils/editor-links.js';
 import type { DiffTestFilterController } from '../../shared/diff-test-filter-controller.js';
@@ -36,11 +32,8 @@ import {
 } from './workspace-media.js';
 import type { WorkspaceMediaState } from './workspace-media-controller.js';
 import { renderNativeWorkspaceView, type WorkspacePresenterState } from './workspace-presenter.js';
-import {
-  renderWorkspaceHeader,
-  type WorkspaceCsvView,
-  type WorkspaceDiffLayout,
-} from './workspace-renderers.js';
+import { type WorkspaceCsvView, type WorkspaceDiffLayout } from './workspace-renderers.js';
+import { renderWorkspaceTerminalTab } from './workspace-terminal-tab.js';
 
 export interface NativeWorkspaceViewHost {
   sessionId: string;
@@ -138,8 +131,8 @@ function selectEditor(host: NativeWorkspaceViewHost, id: EditorId): void {
 /** The shared header over the chat's live tmux panes; file reads and their errors stay hidden. */
 function renderTerminalTab(host: NativeWorkspaceViewHost, handlers: NativeWorkspaceHostHandlers) {
   const meta = computeEditorTargetMeta({ ...host, canOpenEditor: handlers.canOpenEditor });
-  return html`${renderWorkspaceHeader({
-      tab: 'terminal',
+  return renderWorkspaceTerminalTab(
+    {
       changeCount: host.changes?.files.length ?? 0,
       hasReadError: false,
       canOpenEditor: meta.canOpenEditor,
@@ -149,7 +142,6 @@ function renderTerminalTab(host: NativeWorkspaceViewHost, handlers: NativeWorksp
       sessionCwd: host.sessionCwd,
       copiedCwd: Boolean(host.copiedCwd),
       onCopyCwd: () => void handlers.copyCwd(),
-      testFilterControls: nothing,
       expandControl: expandControl(host),
       onSwitchTab: (tab) => handlers.switchTab(tab),
       onRetry: () => void host.reads.retry(),
@@ -159,13 +151,9 @@ function renderTerminalTab(host: NativeWorkspaceViewHost, handlers: NativeWorksp
       },
       onOpenEditor: () => handlers.openInEditor(),
       onSelectEditor: (id) => selectEditor(host, id),
-    })}<workspace-terminal
-      data-testid="workspace-terminal"
-      .sessionId=${host.sessionId}
-      .executionNodeId=${host.executionNodeId}
-      .sessionCwd=${host.sessionCwd}
-      .disableUrlSync=${Boolean(host.disableUrlSync)}
-    ></workspace-terminal>`;
+    },
+    host,
+  );
 }
 
 export function renderWorkspaceHost(
