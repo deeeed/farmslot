@@ -1,4 +1,10 @@
-import { type Run, runDisplayTitle } from '@farmslot/protocol';
+import {
+  decisionNeedsOperator,
+  isStaleReceiptSendBackHold,
+  isTerminalRunStatus,
+  type Run,
+  runDisplayTitle,
+} from '@farmslot/protocol';
 
 /** A run's state as committed by one store write; observers never re-read a later state. */
 export interface RunTransition {
@@ -6,6 +12,22 @@ export interface RunTransition {
   /** Archived, or removed from the live store. */
   archived: boolean;
   title?: string;
+  /** The open decision an active run waits on a person for. */
+  pendingDecision?: { type: string; title: string };
+  /** `needs-decision` while the engine still answers its own hold: nobody is asked yet. */
+  heldByEngine?: true;
+}
+
+/** An archived or finished run waits for nobody; its retrospective never blocks anything. */
+export function runTransition(run: Run, archived = Boolean(run.archivedAt)): RunTransition {
+  const base = { status: run.status, archived, title: runDisplayTitle(run).title };
+  if (archived || isTerminalRunStatus(run.status)) return base;
+  if (isStaleReceiptSendBackHold(run)) return { ...base, heldByEngine: true };
+  const pending = run.decisions.find(
+    (decision) => decision.type !== 'retrospective' && decisionNeedsOperator(decision),
+  );
+  if (!pending) return base;
+  return { ...base, pendingDecision: { type: pending.type, title: pending.title } };
 }
 
 /** Observers indexed by run id, so a write to an unobserved run costs one map lookup. */
@@ -32,8 +54,7 @@ function deliver(runId: string, transition: RunTransition): void {
 
 export function notifyRunChanged(run: Run): void {
   if (!observers.has(run.id)) return;
-  const title = runDisplayTitle(run).title;
-  deliver(run.id, { status: run.status, archived: Boolean(run.archivedAt), title });
+  deliver(run.id, runTransition(run));
 }
 
 export function notifyRunRemoved(runId: string): void {

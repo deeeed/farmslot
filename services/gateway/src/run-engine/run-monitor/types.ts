@@ -58,6 +58,8 @@ export interface MonitorResult {
   violations: Array<{ type: string; message: string; timestamp: string }>;
   snapshots: MonitorSnapshot[];
   workerSignal?: WorkerSignal;
+  /** The worker is gone without a terminal signal and nobody is asked: the run fails with this. */
+  failureReason?: string;
 }
 
 export type FreshnessAgentContext = Pick<

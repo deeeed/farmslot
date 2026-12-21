@@ -1084,7 +1084,7 @@ async function runNativeReviewAttempt(
           command?.state === 'completed' &&
           command.outcome === 'completed' &&
           !probe.ok &&
-          probe.code === 'missing'
+          (probe.code === 'missing' || probe.code === 'unreadable')
         )
           throw new Error(
             `Native reviewer completed its turn but its terminal signal remains unavailable: ${probe.message}`,

@@ -1,0 +1,1 @@
+- `farmslot chat watch --run <id>` also wakes the session when the run needs a decision. Pass `--state done,failed,cancelled,archived` to wake only when the run ends.

@@ -51,6 +51,24 @@ export function makeMonitorResult(
       };
 }
 
+/**
+ * Nobody answers a blind trial's handoff, so a worker confirmed gone without a terminal signal
+ * fails the run. `idle` is as final as `no-tmux`: the runner process has exited, so no nudge can
+ * reach it (a live but silent worker reads `working` and ends in `handleStallViolation`). A
+ * signal that could not be read is no proof of a missing one: `recheck` on the next poll.
+ */
+function blindWorkerLoss(
+  ctx: MonitorLoopContext,
+  run: Run,
+  status: 'idle' | 'no-tmux',
+): MonitorResult | 'recheck' | null {
+  if (!run.engineState?.evalExperiment?.blind) return null;
+  if (ctx.signalUnreadable) return 'recheck';
+  const failureReason = `Blind trial worker exited without a terminal signal (${status})`;
+  console.log(`[run-monitor] run ${ctx.runId.slice(0, 8)} — ${failureReason}; failing the run`);
+  return { ...makeMonitorResult(ctx, 'error'), failureReason };
+}
+
 /** Immediate startup checks — worker may have finished while gateway was down. */
 export async function runStartupCheck(ctx: MonitorLoopContext): Promise<MonitorResult | null> {
   const existingSignal = await checkSignalFile(ctx);
@@ -93,6 +111,9 @@ export async function runStartupCheck(ctx: MonitorLoopContext): Promise<MonitorR
       `[run-monitor] run ${ctx.runId.slice(0, 8)} — worker already done on start (agent=${startupAgent})`,
     );
     if (holdIfMissingSignal(ctx, ctx.initialRun)) {
+      const loss = blindWorkerLoss(ctx, ctx.initialRun, startupAgent);
+      if (loss === 'recheck') return null;
+      if (loss) return loss;
       const actionId = await createMonitorDecision(
         ctx,
         ctx.runId,
@@ -150,6 +171,9 @@ export async function handleIdleOrExitedWorker(
     `[run-monitor] run ${ctx.runId.slice(0, 8)} — worker done (agent=${agentStatus}, confirmed=${recoveredStatus})`,
   );
   if (holdIfMissingSignal(ctx, currentRun)) {
+    const loss = blindWorkerLoss(ctx, currentRun, recoveredStatus);
+    if (loss === 'recheck') return { kind: 'next-poll' };
+    if (loss) return { kind: 'return', result: loss };
     ctx.snapshots.push({ timestamp: new Date().toISOString(), trigger: 'decision' });
     const actionId = await createMonitorDecision(
       ctx,

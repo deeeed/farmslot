@@ -230,6 +230,15 @@ export async function probeWorkerSignalForRun(
   try {
     const vars = await loadSlotVars(slotId);
     const result = await readMonitorSignalFile(vars, signalJsonPath);
+    // `cat` exits 1 for a missing file; anything else is the transport, not the file.
+    if (result.exitCode !== 0 && result.exitCode !== 1) {
+      return {
+        ok: false,
+        code: 'unreadable',
+        message: `Failed to read SIGNAL.json: slot command exited ${result.exitCode}.`,
+        signalFile: displayPath,
+      };
+    }
     if (result.exitCode !== 0 || !result.stdout.trim()) {
       return {
         ok: false,
@@ -280,7 +289,7 @@ export async function probeWorkerSignalForRun(
   } catch (err) {
     return {
       ok: false,
-      code: 'missing',
+      code: 'unreadable',
       message: `Failed to read SIGNAL.json: ${(err as Error).message}`,
       signalFile: displayPath,
     };

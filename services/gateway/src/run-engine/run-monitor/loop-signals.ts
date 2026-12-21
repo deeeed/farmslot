@@ -226,6 +226,7 @@ async function handleTerminalContractInfraFailure(
 
 // Helper: check SIGNAL.json directly via slot read (fallback when push fails)
 export async function checkSignalFile(ctx: MonitorLoopContext): Promise<WorkerSignal | undefined> {
+  ctx.signalUnreadable = false;
   try {
     const signalJsonPath = await resolveSignalJsonPathForRun(
       ctx.initialRun,
@@ -242,6 +243,7 @@ export async function checkSignalFile(ctx: MonitorLoopContext): Promise<WorkerSi
       return undefined;
     }
     const probe = await probeWorkerSignalForRun(ctx.runId, ctx.slotId, currentMonitorContext(ctx));
+    ctx.signalUnreadable = probe.code === 'unreadable';
     ctx.latestSignal = probe.ok || probe.code === 'non_terminal' ? probe.signal : undefined;
     const latestRun = getRun(ctx.runId);
     if (
@@ -260,6 +262,7 @@ export async function checkSignalFile(ctx: MonitorLoopContext): Promise<WorkerSi
     if (probe.ok) ctx.lastArtifactContractMessage = null;
     return probe.ok ? probe.signal : undefined;
   } catch (err) {
+    ctx.signalUnreadable = true;
     ctx.latestSignal = undefined;
     recordOperatorWait(ctx, false);
     console.warn(

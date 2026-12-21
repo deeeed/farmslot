@@ -72,6 +72,8 @@ export interface MonitorLoopContext {
   answeredFailureAt: number | undefined;
   pushedTerminalSignal: boolean;
   latestSignal: WorkerSignal | undefined;
+  /** The last signal check could not read the slot, so it proves nothing about the worker. */
+  signalUnreadable: boolean;
   projectedWait: Run['waitingForOperator'];
   signalResolve: (() => void) | undefined;
   signalPromise: Promise<void>;
@@ -135,6 +137,7 @@ export function createMonitorLoopContext(options: {
     answeredFailureAt: undefined,
     pushedTerminalSignal: false,
     latestSignal: undefined,
+    signalUnreadable: false,
     projectedWait: undefined,
     signalResolve: undefined,
     signalPromise: Promise.resolve(),

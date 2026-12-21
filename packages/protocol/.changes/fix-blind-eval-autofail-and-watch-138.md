@@ -1,0 +1,2 @@
+- Run watches wake on `needs-decision` by default, next to `done`, `failed`, `cancelled` and `archived`. Pass those four states explicitly for a watch that only fires when the run ends.
+- Worker signal probes report `unreadable` when the slot could not be read, separate from `missing`.
