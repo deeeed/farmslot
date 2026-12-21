@@ -5,15 +5,16 @@
 //   node gateway-alias.cjs <gateway-url>
 //
 // Prints `exact\t<name>` for the profile storing that URL. Otherwise one line per logged-in
-// profile on the same scheme, port and path under another host name (macpro.local vs a MagicDNS
-// name): `alias\t<name>\t<host>\t<identity>`, where identity is `same` when both hosts answer
-// /health with one gateway process instance id, `different` when they answer with two, and
-// `unknown` when either does not answer. Names and URLs only, never credentials. A port is never
+// profile on the same scheme, port, path and query under another host name (macpro.local vs a
+// MagicDNS name): `alias\t<name>\t<host>\t<identity>\t<profile url>`, where identity is `same`
+// when both hosts answer /health with one gateway process instance id, `different` when they
+// answer with two, and `unknown` when either does not answer; `same` lines come first. Names and URLs only, never credentials. A port is never
 // crossed, so a dev gateway URL never resolves to the prod one.
 'use strict';
 
 const defaultPort = (u) => u.port || (u.protocol === 'wss:' ? '443' : '80');
-const place = (u) => `${u.protocol}${defaultPort(u)}${u.pathname.replace(/\/+$/u, '')}${u.search}`;
+// Exact path and query, as the CLI matches them: `/` and `//` may be different proxy routes.
+const place = (u) => `${u.protocol}${defaultPort(u)}${u.pathname}${u.search}`;
 const exactKey = (u) => `${u.protocol}//${u.hostname}:${defaultPort(u)}${u.pathname}${u.search}`;
 
 // The gateway's unauthenticated /health names its process instance (a random UUID per start).
@@ -21,7 +22,11 @@ async function instanceAt(u) {
   const health = new URL('/health', u);
   health.protocol = u.protocol === 'wss:' ? 'https:' : 'http:';
   try {
-    const response = await fetch(health, { signal: AbortSignal.timeout(3_000) });
+    // A redirect would prove the identity of wherever it leads, not of this host.
+    const response = await fetch(health, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(3_000),
+    });
     if (!response.ok) return undefined;
     const { instance } = await response.json();
     return typeof instance === 'string' && instance ? instance : undefined;
@@ -52,15 +57,21 @@ async function classify(input, gatewayUrl) {
   const [own, ...theirs] = await Promise.all(
     [target, ...aliases.map((p) => new URL(p.url))].map(instanceAt),
   );
-  return aliases.map((p, i) => {
-    const identity =
-      own === undefined || theirs[i] === undefined
-        ? 'unknown'
-        : own === theirs[i]
-          ? 'same'
-          : 'different';
-    return `alias\t${p.name}\t${new URL(p.url).hostname}\t${identity}`;
-  });
+  const rank = { same: 0, unknown: 1, different: 2 };
+  return aliases
+    .map((p, i) => ({
+      p,
+      identity:
+        own === undefined || theirs[i] === undefined
+          ? 'unknown'
+          : own === theirs[i]
+            ? 'same'
+            : 'different',
+    }))
+    .sort((a, b) => rank[a.identity] - rank[b.identity])
+    .map(
+      ({ p, identity }) => `alias\t${p.name}\t${new URL(p.url).hostname}\t${identity}\t${p.url}`,
+    );
 }
 
 let input = '';

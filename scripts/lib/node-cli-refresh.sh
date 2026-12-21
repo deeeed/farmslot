@@ -635,12 +635,12 @@ if ! FARMSLOT_GATEWAY_RECONNECT_MS=0 farmslot rpc gateway.status < /dev/null > /
   }
   # Workers take the stored profile whose URL is exactly GW_URL. Classify the stored
   # profiles (names and URLs, never secrets) with lib/gateway-alias.cjs: "exact <name>" for that
-  # profile, else "alias <name> <host> <identity>" for each logged-in one on the same scheme, port
-  # and path under another host name (macpro.local vs a MagicDNS name), with whether both hosts
-  # answer /health as the same gateway process.
+  # profile, else "alias <name> <host> <identity> <url>" for each logged-in one on the same scheme,
+  # port, path and query under another host name (macpro.local vs a MagicDNS name), proven same
+  # gateway processes (/health instance id) first.
   profiles=$(farmslot --json gateway list < /dev/null 2> /dev/null | node "$alias_script" "$GW_URL")
   exact=""
-  while IFS=$'\t' read -r kind name alias_host identity; do
+  while IFS=$'\t' read -r kind name alias_host identity _; do
     if [ "$kind" = exact ]; then exact=$name; continue; fi
     # A host answering /health as another gateway process is not this gateway under another name.
     [ "$kind" = alias ] && [ "$identity" != different ] || continue

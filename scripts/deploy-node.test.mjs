@@ -2103,8 +2103,8 @@ for (const listening of [true, false])
   });
 
 // A gateway answering /health from its own process (fixture.deploy blocks this one); the instance
-// id is `two` for a client that dialed localhost when split, else `one`.
-const healthGateway = async (t, { split = false } = {}) => {
+// id is `one` unless byHost names another for the host the client dialed (null: no id).
+const healthGateway = async (t, byHost = {}) => {
   const child = spawn(
     process.execPath,
     [
@@ -2112,7 +2112,8 @@ const healthGateway = async (t, { split = false } = {}) => {
       `const server = require('node:http').createServer((req, res) => {
         const host = new URL('http://' + req.headers.host).hostname;
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ status: 'ok', instance: ${split} && host === 'localhost' ? 'two' : 'one' }));
+        const byHost = ${JSON.stringify(byHost)};
+        res.end(JSON.stringify({ status: 'ok', instance: host in byHost ? byHost[host] : 'one' }));
       });
       server.listen(0, () => console.log(server.address().port));`,
     ],
@@ -2146,9 +2147,31 @@ test('the worker verify states the redeploy fix outright when /health proves the
   );
 });
 
+test('the worker verify names a proven same-gateway alias before an active one of unknown identity', async (t) => {
+  const fixture = cliFixture(t);
+  const port = await healthGateway(t, { localhost: null });
+  seedProfiles(fixture, port, { answers: true });
+  const listed = JSON.parse(fs.readFileSync(path.join(fixture.home, 'gateways-list.json'), 'utf8'));
+  listed.gateways.push({ name: 'ipv6-gw', url: `ws://[::1]:${port}`, loggedIn: true });
+  fixture.write('home/gateways-list.json', JSON.stringify(listed));
+  assert.throws(
+    () => fixture.deploy({ env: { GATEWAY_PORT: port } }),
+    (error) => {
+      const stderr = String(error.stderr);
+      assert.match(
+        stderr,
+        /profile 'ipv6-gw' answers gateway\.status on the same port at host \[::1\]$/m,
+      );
+      assert.match(stderr, /^ {2}both hosts answer \/health as the same gateway process$/m);
+      assert.doesNotMatch(stderr, /profile 'fixture-gw'/);
+      return true;
+    },
+  );
+});
+
 test('the worker verify never names a profile whose host answers /health as another gateway', async (t) => {
   const fixture = cliFixture(t);
-  const port = await healthGateway(t, { split: true });
+  const port = await healthGateway(t, { localhost: 'two' });
   seedProfiles(fixture, port, { answers: true });
   assert.throws(
     () => fixture.deploy({ env: { GATEWAY_PORT: port } }),

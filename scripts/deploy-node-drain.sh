@@ -7,7 +7,8 @@
 # CLI's active profile or FARMSLOT_URL could name the other instance. When no stored profile names
 # DRAIN_GATEWAY_URL (the node dials macpro.local, this host logged in at 127.0.0.1 or a MagicDNS
 # name), a logged-in profile on the same scheme, port and path whose host answers /health with
-# the same gateway instance id is used instead (lib/gateway-alias.cjs); the cancel reuses it.
+# the same gateway instance id is used instead, by its URL (lib/gateway-alias.cjs); the cancel
+# reuses it.
 #
 # drain_node_before_restart <timeout sec>
 #   Waits until nothing runs on the node. A failure or timeout exits the deploy (the CLI
@@ -27,13 +28,15 @@ DRAIN_TARGET=(--url "$DRAIN_GATEWAY_URL")
 drain_cli() { node "$DRAIN_CLI_ENTRY" "${DRAIN_TARGET[@]}" "$@"; }
 
 resolve_drain_target() {
-  local kind name host identity
+  local kind name host identity url
   DRAIN_TARGET=(--url "$DRAIN_GATEWAY_URL")
-  while IFS=$'\t' read -r kind name host identity; do
+  while IFS=$'\t' read -r kind name host identity url; do
     [[ "$kind" == exact ]] && return 0
     if [[ "$kind" == alias && "$identity" == same ]]; then
       echo "[deploy] no stored profile names $DRAIN_GATEWAY_URL; using profile '$name' at $host, the same gateway (matching /health instance)"
-      DRAIN_TARGET=(--gateway "$name")
+      # The verified URL itself, not the profile name: the CLI takes the credential stored for
+      # exactly that URL, so a profile edited mid-deploy can never move the drain or its cancel.
+      DRAIN_TARGET=(--url "$url")
       return 0
     fi
   done < <(
