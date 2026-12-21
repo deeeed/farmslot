@@ -3,6 +3,7 @@ import {
   searchSessions,
   sessionControlPlaneKey,
   type TmuxWorkerSummary,
+  type TmuxWorkerWatchEntry,
 } from '@farmslot/protocol';
 
 import {
@@ -152,6 +153,7 @@ function isLinkedToActiveRun(
 function collectVisibleTmuxWorkers(
   host: TerminalSplitViewHost,
   allMachineWorkers: readonly TmuxWorkerSummary[],
+  reconciledWatch: readonly TmuxWorkerWatchEntry[],
   activeRuns: readonly RunListRow[],
   attentionActive: boolean,
 ): {
@@ -164,13 +166,13 @@ function collectVisibleTmuxWorkers(
   );
 
   const baseWatchEntries = attentionActive
-    ? reconcileTerminalWatchlist(host._workerWatchItems, allMachineWorkers).filter((entry) =>
+    ? reconciledWatch.filter((entry) =>
         matchesWorkerSearch(
           host._workerSearch,
           `${watchEntryTitle(entry)} ${watchEntryDescription(entry)}`,
         ),
       )
-    : watchEntries(host);
+    : watchEntries(host, reconciledWatch);
   const visibleWatchEntries = attentionActive
     ? baseWatchEntries.filter((entry) => {
         // A watched pane that is gone has no state to filter by, so it is not an idle session.
@@ -280,9 +282,12 @@ export function collectCatalogViewData(host: TerminalSplitViewHost): CatalogView
     }))
     .filter(({ attention }) => matchesAttentionFilter(attention.kind, host._attentionFilter));
 
+  // One join of starred sessions to live panes serves the rows and the total.
+  const reconciledWatch = reconcileTerminalWatchlist(host._workerWatchItems, allMachineWorkers);
   const { visibleWatchEntries, visibleLiveUnwatched } = collectVisibleTmuxWorkers(
     host,
     allMachineWorkers,
+    reconciledWatch,
     activeRuns,
     attentionActive,
   );
@@ -293,10 +298,7 @@ export function collectCatalogViewData(host: TerminalSplitViewHost): CatalogView
   const showTmux = attentionActive || host._transportFilter !== 'native';
   const nativeCount = standaloneNative.length + (copilotActive ? 1 : 0);
   // A starred session whose pane is gone still lists a row, so it counts toward the total too.
-  const unavailableStarred = reconcileTerminalWatchlist(
-    host._workerWatchItems,
-    allMachineWorkers,
-  ).filter((entry) => !entry.live).length;
+  const unavailableStarred = reconciledWatch.filter((entry) => !entry.live).length;
   const tmuxCount = counts.all + unavailableStarred;
   const totalCount = nativeCount + tmuxCount + (attentionActive ? matchingAttentionRuns.length : 0);
   const visibleNativeCount = showNative ? matchingNative.length + (copilotMatches ? 1 : 0) : 0;

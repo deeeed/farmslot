@@ -47,7 +47,7 @@ import {
   syncNativeAndCopilotQueries,
   syncSplitViewRuns,
 } from './split-view/persistence-controller.js';
-import { renderedRailWidth } from './split-view/rail-controller.js';
+import { cancelRailDrag, renderedRailWidth } from './split-view/rail-controller.js';
 import { DEFAULT_RAIL_PREFS, railStacked } from './split-view/rail-layout.js';
 import { applySlotFilters, isOnSessionsRoute, maxSplitSlots } from './split-view/selectors.js';
 import type { SessionTintId } from './split-view/session-tint.js';
@@ -325,6 +325,7 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
     window.removeEventListener('keydown', this._onWindowKeyDown);
     this._railBoundsObserver?.disconnect();
     this._railBoundsObserver = undefined;
+    cancelRailDrag(this);
     clearInterval(this._workerAgeTimer);
     this._workerAgeTimer = undefined;
     clearInterval(this._attentionTimer);

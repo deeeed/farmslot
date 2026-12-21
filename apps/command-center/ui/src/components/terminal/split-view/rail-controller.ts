@@ -30,12 +30,16 @@ export function setRailWidth(host: RailHost, width: number): void {
   persist(host);
 }
 
-/** Drops the drag in progress, if any, leaving the width where it started. */
-let cancelActiveDrag: (() => void) | undefined;
+/** Each host's drag in progress; cancelling drops it and leaves the width where it started. */
+const activeDrags = new WeakMap<RailHost, () => void>();
+
+/** Collapsing or leaving the page removes the splitter, whose capture may then never end. */
+export function cancelRailDrag(host: RailHost): void {
+  activeDrags.get(host)?.();
+}
 
 export function setRailCollapsed(host: RailHost, collapsed: boolean): void {
-  // Collapsing removes the splitter, and a detached handle may never see its capture end.
-  cancelActiveDrag?.();
+  cancelRailDrag(host);
   host._railCollapsed = collapsed;
   persist(host);
 }
@@ -88,17 +92,17 @@ export function startRailDrag(host: RailHost, event: PointerEvent): void {
     handle.removeEventListener('pointercancel', end);
     handle.removeEventListener('lostpointercapture', end);
     delete shell.dataset.railDragging;
-    cancelActiveDrag = undefined;
+    activeDrags.delete(host);
   };
   const end = (endEvent: PointerEvent) => {
     if (endEvent.pointerId !== pointerId) return;
     stop();
     if (width !== startWidth) setRailWidth(host, width);
   };
-  cancelActiveDrag = () => {
+  activeDrags.set(host, () => {
     stop();
     shell.style.setProperty('--rail-w', `${startWidth}px`);
-  };
+  });
   handle.addEventListener('pointermove', move);
   handle.addEventListener('pointerup', end);
   handle.addEventListener('pointercancel', end);
