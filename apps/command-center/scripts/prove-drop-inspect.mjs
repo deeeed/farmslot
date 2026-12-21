@@ -331,6 +331,31 @@ async function layoutRules({ page, drive, push }) {
   return findings;
 }
 
+/** What the copy must not change: a checked radio beside a template, and an SVG image's id. */
+async function formParts({ page, drive, push }) {
+  const radio = '<input type="radio" name="plan" checked>';
+  const pixel =
+    "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/%3E";
+  const { id } = await push(
+    'inspect-form',
+    `<!doctype html>${radio}<template>${radio}</template><form><img id="matches" alt="">
+    <svg width="99" height="50"><image id="title" href="${pixel}" width="9" height="9"/><use href="#title" x="40"/></svg></form>`,
+  );
+  await open({ page }, `#drops?drop=${id}`);
+  await drive.click("id('dn-annotate')");
+  await drive.click("id('dn-shape-inspect')");
+  await drive.reach((s) => s.review, 'static copy');
+  const frame = await reviewFrame(drive);
+  await until(() => frame.read(`document.readyState==='complete'`), 'static copy loaded');
+  assert.deepEqual(
+    await frame.read(`({checked:document.querySelector('input').checked,
+      image:document.querySelector('svg image').id,used:document.querySelector('use').getBBox().width,
+      method:document.querySelector('form').matches('form')})`),
+    { checked: true, image: 'title', used: 9, method: true },
+  );
+  frame.close();
+}
+
 /** A match past the search limit is no match to act on, and a page nested too deep says so. */
 async function limits({ page, drive, keys, push }, logged) {
   const buy = '<button id="buy">Buy</button>';
@@ -402,6 +427,7 @@ async function prove({ page, drive, call, create, token }) {
   };
   await resize(page, 1280, 860, false);
   const rules = await layoutRules(ctx);
+  await formParts(ctx);
   await limits(ctx, logged);
   const drops = await review(ctx, 'drops', {
     route: (id) => `#drops?drop=${id}`,

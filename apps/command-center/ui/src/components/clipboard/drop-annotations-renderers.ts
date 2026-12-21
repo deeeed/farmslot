@@ -346,16 +346,18 @@ export function renderNotesTray(ctrl: DropAnnotationsController): TemplateResult
 /**
  * The previewed drop with its notes tray. While pins and boxes are drawn, the tray floats over the
  * bottom of an HTML or image preview, so the preview's size (and every mark's place) holds still;
- * otherwise it sits below, and the whole drop stays reachable.
+ * otherwise it sits below, and the whole drop stays reachable. A `cover` hides both, still mounted.
  */
 export function renderAnnotatedBody(
   ctrl: DropAnnotationsController,
   body: TemplateResult,
+  cover?: TemplateResult,
 ): TemplateResult {
   return html`<div
     class="dn-body"
+    ?data-covered=${Boolean(cover)}
     ?data-floating-tray=${ctrl.surface === 'overlay' && ctrl.annotating && !ctrl.inspecting}
   >
-    ${body}${renderNotesTray(ctrl)}${renderCheckerFrame(ctrl.review)}
+    ${body}${renderNotesTray(ctrl)}${renderCheckerFrame(ctrl.review)}${cover ?? nothing}
   </div>`;
 }

@@ -1,0 +1,2 @@
+- Show Changes on a drop with an earlier revision and Edit diagram on a drop with Mermaid diagrams, on the Drops page and beside Chat. The preview and its notes stay as they were under an open tool, and Escape returns to them.
+- Send a diagram edit to the session chosen for the drop's notes first.

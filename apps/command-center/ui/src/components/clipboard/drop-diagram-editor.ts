@@ -19,7 +19,11 @@ import { drawMermaid } from '../chat/mermaid-diagram.js';
 import { loadDropArtifactGrant } from '../shared/gateway-media-src.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
-import { type DropNoteTarget, dropNoteTargets } from './drop-annotations-model.js';
+import {
+  type DropNoteTarget,
+  dropNoteTargetKey,
+  dropNoteTargets,
+} from './drop-annotations-model.js';
 import { DropDiagramController, type DropDiagramDeps } from './drop-diagram-controller.js';
 import { dropDiagramStyles, dropToolStyles } from './drop-diagram-styles.js';
 
@@ -48,7 +52,7 @@ export class DropDiagramEditor extends LitElement {
   static override styles = [dropToolStyles, dropDiagramStyles];
 
   @property({ attribute: false }) drop?: DropItem;
-  /** The chat this preview sits beside, chosen unless the drop's author is live. */
+  /** The session the preview's notes go to, proposed first; without one, the drop's live author. */
   @property({ attribute: false }) defaultTarget?: DropNoteTarget;
   @state() private targetKey = '';
   @state() private copied = '';
@@ -189,16 +193,15 @@ export class DropDiagramEditor extends LitElement {
     </div>`;
   }
 
+  /** Controls first: the app's floating button covers the bottom right corner. */
   private renderSend() {
     const { editor } = this;
     const { options, preferred } = this.targets;
-    const key = this.targetKey || preferred || '';
+    const proposed = this.defaultTarget && dropNoteTargetKey(this.defaultTarget);
+    const key = this.targetKey || proposed || preferred || '';
     const target = options.find((option) => option.key === key);
     const { blocked } = editor;
     return html`<div class="bar">
-      <span class="muted grow"
-        >${blocked || 'Sends a proposal. Nothing is published from here.'}</span
-      >
       <select
         aria-label="Send to session"
         data-testid="drop-diagram-target"
@@ -222,6 +225,7 @@ export class DropDiagramEditor extends LitElement {
       >
         ${editor.sending ? 'Sending' : 'Propose edit'}
       </button>
+      <span class="muted">${blocked || 'Sends a proposal. Nothing is published from here.'}</span>
     </div>`;
   }
 

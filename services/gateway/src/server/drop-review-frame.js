@@ -209,11 +209,12 @@ async function settle() {
   schedule();
 }
 
-/** An image's id can stand in for a method of the form that owns it. */
+/** An image's id can stand in for a method of the form that owns it. A form owns no SVG image. */
 function freeFormMethods() {
   for (const image of document.querySelectorAll(`[${formImage}]`)) {
     image.removeAttribute(formImage);
-    if (image.id in HTMLFormElement.prototype) image.removeAttribute('id');
+    if (image instanceof HTMLImageElement && image.id in HTMLFormElement.prototype)
+      image.removeAttribute('id');
   }
 }
 

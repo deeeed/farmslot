@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { IncomingMessage } from 'node:http';
 import { Socket } from 'node:net';
 import test from 'node:test';
@@ -113,6 +114,62 @@ test('each radio group keeps the one it had checked, and no name is made up', as
     ),
     ['c:plan'],
     'no owner is one group, however it is written',
+  );
+});
+
+test('a radio inside a template leaves the shown groups alone', async () => {
+  const radio = (id: string) => `<input type="radio" id="${id}" name="plan" checked>`;
+  const shown = (id: string) => `<input type="radio" id="${id}" name="plan" checked="" form="">`;
+  const inside = `<template><form id="f">${radio('hidden')}</form></template>`;
+  assert.ok((await copyOf(`${radio('a')}${inside}`)).startsWith(shown('a')), 'after it');
+  assert.ok((await copyOf(`${inside}${radio('a')}`)).endsWith(shown('a')), 'before it');
+
+  // The form around a template still owns what follows it, as a group of its own.
+  const around = await copyOf(`<form>${radio('a')}${inside}${radio('b')}</form>${radio('c')}`);
+  assert.doesNotMatch(around, /id="a"[^>]* checked/);
+  assert.ok(around.includes(`${shown('b')}</form>`));
+  // A form id that is only in a template owns nothing.
+  const owner = radio('b').replace('>', ' form="f">');
+  const orphan = await copyOf(`${inside}${radio('a')}${owner}`);
+  assert.doesNotMatch(orphan, /id="a"[^>]* checked/);
+});
+
+test('an SVG image in a form keeps the id that <use> points at', async () => {
+  const html = await copyOf(
+    '<form><svg><image id="title"/><use href="#title"/></svg><img id="matches"><img id="photo"></form>',
+  );
+  assert.match(html, /<image id="title"[^>]*><\/image><use href="#title">/);
+
+  // The frame's own code, over the images a browser would make of that markup.
+  class Element {
+    removed: string[] = [];
+    constructor(readonly id: string) {}
+    removeAttribute(name: string) {
+      this.removed.push(name);
+    }
+  }
+  class HTMLImageElement extends Element {}
+  class HTMLFormElement {
+    matches() {}
+  }
+  Object.defineProperty(HTMLFormElement.prototype, 'title', { value: '' });
+  const images = [
+    new Element('title'),
+    new HTMLImageElement('matches'),
+    new HTMLImageElement('photo'),
+  ];
+  const source = readFileSync(new URL('./drop-review-frame.js', import.meta.url), 'utf8');
+  const code = /^function freeFormMethods\(\) \{[\s\S]*?^\}/mu.exec(source)?.[0];
+  assert.ok(code);
+  vm.runInNewContext(`${code} freeFormMethods();`, {
+    document: { querySelectorAll: () => images },
+    formImage: 'mark',
+    HTMLImageElement,
+    HTMLFormElement,
+  });
+  assert.deepEqual(
+    images.map(({ removed }) => removed),
+    [['mark'], ['mark', 'id'], ['mark']],
   );
 });
 

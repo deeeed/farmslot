@@ -31,6 +31,11 @@ export class DropMarkdownLoader {
     private readonly onChange: () => void,
   ) {}
 
+  /** The text once it is read. */
+  get text(): string | undefined {
+    return this.state.status === 'ready' ? this.state.text : undefined;
+  }
+
   /** Starts reading `request` unless it is already the current request. */
   load(request: DropMarkdownRequest): void {
     if (this.request?.key === request.key) return;

@@ -25,6 +25,18 @@ export const dropAnnotationsStyles = css`
     z-index: 3;
     box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.35);
   }
+  .dn-body[data-covered] > :not(.dn-tool, .dn-checker) {
+    visibility: hidden;
+  }
+  .dn-tool {
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+    background: ${unsafeCSS(colors.bgBase)};
+  }
   .dn-count {
     margin-left: 6px;
     padding: 0 6px;
