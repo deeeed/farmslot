@@ -2706,19 +2706,19 @@
       "complexity": 7
     },
     "packages/recipe-runner/src/evidence/assertions.ts::executedProofIndices": {
-      "lines": 49,
-      "complexity": 29
+      "lines": 43,
+      "complexity": 26
     },
     "packages/recipe-runner/src/evidence/capture-comparisons.ts::groupRecipeCaptureComparisons.visit": {
       "lines": 71,
       "complexity": 34
     },
     "packages/recipe-runner/src/evidence/claims.ts::deriveRecipeClaims": {
-      "lines": 196,
+      "lines": 178,
       "complexity": 2
     },
     "packages/recipe-runner/src/evidence/claims.ts::deriveRecipeClaims.cb:input.declarations.map": {
-      "lines": 150,
+      "lines": 132,
       "complexity": 32
     },
     "packages/recipe-runner/src/evidence/package.ts::validatePackage": {

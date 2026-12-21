@@ -112,8 +112,40 @@ const OWN_DIGEST_KEYS = new Set([
   'mergeSha',
 ]);
 
+/**
+ * Whether valid JSON repeats a key inside one object. One pass over the text: strings are
+ * skipped whole, and a string right after `{` or an object's `,` is a key.
+ */
+export function hasDuplicateJsonKeys(json: string): boolean {
+  const objects: (Set<string> | undefined)[] = [];
+  let expectKey = false;
+  for (let i = 0; i < json.length; i++) {
+    const char = json[i];
+    if (char === '"') {
+      let end = i + 1;
+      while (end < json.length && json[end] !== '"') end += json[end] === '\\' ? 2 : 1;
+      if (expectKey) {
+        const key = JSON.parse(json.slice(i, end + 1)) as string;
+        const keys = objects.at(-1)!;
+        if (keys.has(key)) return true;
+        keys.add(key);
+        expectKey = false;
+      }
+      i = end;
+    } else if (char === '{') {
+      objects.push(new Set());
+      expectKey = true;
+    } else if (char === '[') objects.push(undefined);
+    else if (char === '}' || char === ']') objects.pop();
+    else if (char === ',') expectKey = objects.at(-1) !== undefined;
+  }
+  return false;
+}
+
 export class TraceScrubber {
   readonly counts = new Map<ScrubRule, number>();
+  /** JSON lines whose objects repeat a key: parsing keeps only the last value of each. */
+  duplicateKeyLines = 0;
   private readonly rules: { rule: ScrubRule; pattern: RegExp; replace?: string }[];
 
   constructor(inputs: ScrubInputs) {
@@ -221,26 +253,15 @@ export class TraceScrubber {
 
   /**
    * File contents, line by line. A JSON line is scrubbed value by value and written back, so
-   * JSONL stays valid even when a pattern would span quotes. Other lines are scrubbed as text,
-   * after a pass over each stretch of them for PEM keys that span lines: every line a key covers
-   * becomes a marker, so the line count stays the same.
+   * JSONL stays valid even when a pattern would span quotes. Each stretch of other lines is
+   * scrubbed with `plain`.
    */
   text(content: string): string {
     const out: string[] = [];
     let block: string[] = [];
     const flush = () => {
       if (!block.length) return;
-      let keys = 0;
-      const keyed = block.join('\n').replace(PEM_KEY, (key) => {
-        keys += 1;
-        return key
-          .split('\n')
-          .map(() => '[REDACTED:private-key]')
-          .join('\n');
-      });
-      this.count('private-key', keys);
-      for (const line of keyed.split('\n'))
-        out.push(this.apply(line, (rule) => `[REDACTED:${rule}]`));
+      out.push(this.plain(block.join('\n')));
       block = [];
     };
     for (const line of content.split('\n')) {
@@ -256,7 +277,10 @@ export class TraceScrubber {
           flush();
           const scrubbed = JSON.stringify(this.value(parsed));
           // A line with nothing redacted keeps its bytes (and numbers past 2^53 their digits).
-          out.push(scrubbed === JSON.stringify(parsed) ? line : scrubbed);
+          // A repeated key's earlier values were never scrubbed, so that line is written back.
+          const duplicate = hasDuplicateJsonKeys(trimmed);
+          if (duplicate) this.duplicateKeyLines += 1;
+          out.push(scrubbed === JSON.stringify(parsed) && !duplicate ? line : scrubbed);
           continue;
         }
       }
@@ -264,6 +288,26 @@ export class TraceScrubber {
     }
     flush();
     return out.join('\n');
+  }
+
+  /**
+   * Text as text: no line is read as JSON and no image payload is skipped. PEM keys that span
+   * lines are found first; every line a key covers becomes a marker, so the line count stays.
+   */
+  plain(content: string): string {
+    let keys = 0;
+    const keyed = content.replace(PEM_KEY, (key) => {
+      keys += 1;
+      return key
+        .split('\n')
+        .map(() => '[REDACTED:private-key]')
+        .join('\n');
+    });
+    this.count('private-key', keys);
+    return keyed
+      .split('\n')
+      .map((line) => this.apply(line, (rule) => `[REDACTED:${rule}]`))
+      .join('\n');
   }
 
   /** File names take a token without brackets or a colon. */

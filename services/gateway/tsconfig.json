@@ -2,6 +2,8 @@
   "extends": "../../apps/command-center/tsconfig.base.json",
   "compilerOptions": {
     "paths": {
+      "@farmslot/trace-scrubber": ["../../packages/trace-scrubber/src/index.ts"],
+      "@farmslot/trace-scrubber/host": ["../../packages/trace-scrubber/src/host.ts"],
       "@farmslot/agent-runtime": ["../../packages/agent-runtime/src/index.ts"],
       "@farmslot/agent-runtime/*": ["../../packages/agent-runtime/src/*"],
       "@farmslot/protocol": ["../../packages/protocol/src/index.ts"],

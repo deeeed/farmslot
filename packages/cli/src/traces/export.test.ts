@@ -25,6 +25,7 @@ async function stores(t: TestContext) {
     pool: path.join(root, 'pool'),
     bundleStoreRoot: path.join(root, 'run-bundles'),
     home: path.join(root, 'home'),
+    config: path.join(root, 'home', 'gateway-config'),
     profiles: path.join(root, 'home', 'config', 'gateways.json'),
   };
   await put(path.join(s.projects, 'farm', 'project.json'), '{}');
@@ -288,37 +289,6 @@ test('the index and README are scrubbed like every other file', async (t) => {
   assert.doesNotMatch(await readFile(path.join(out, 'index.jsonl'), 'utf8'), /\bops\b/);
 });
 
-test("the gateway host's secret files feed the secret-value rule", async (t) => {
-  const { root, s } = await stores(t);
-  const { traceScrubInputs } = await import('./scrub-inputs.js');
-  const userHome = path.join(root, 'user');
-  await put(
-    path.join(s.home, 'providers.env'),
-    'export OPENAI_API_KEY="sk-provider-value-1234"\nBASE=https://x\n',
-  );
-  await put(path.join(s.home, 'node.secret'), 'node-token-value-5678\n');
-  await put(
-    path.join(userHome, '.farmslot-automation', 'macwork-node-automation.secret'),
-    'automation-token-9999\n',
-  );
-  await put(path.join(userHome, '.config', 'litellm', 'api-key'), 'litellm-key-0000\n');
-  const sinkFile = path.join(path.dirname(s.profiles), 'evidence-r2.secret');
-  await put(sinkFile, 'SINKACCESSKEY:sink/secret+value\n');
-  const inputs = await traceScrubInputs(s, userHome, {
-    FARMSLOT_EVIDENCE_TOKEN_HTTP_SINK: 'exported-bearer',
-  });
-  for (const value of [
-    'SINKACCESSKEY',
-    'sink/secret+value',
-    'exported-bearer',
-    'sk-provider-value-1234',
-    'node-token-value-5678',
-    'automation-token-9999',
-    'litellm-key-0000',
-  ])
-    assert.ok(inputs.secretValues.includes(value), value);
-});
-
 test('a date-only --until covers that whole day; a bad date is refused', async () => {
   const { normalizeTraceRange } = await import('./export.js');
   assert.deepEqual(normalizeTraceRange({ since: '2026-11-24', until: '2026-11-24' }), {
@@ -326,26 +296,6 @@ test('a date-only --until covers that whole day; a bad date is refused', async (
     until: '2026-11-24T23:59:59.999Z',
   });
   assert.throws(() => normalizeTraceRange({ since: 'last week' }), /--since must be an ISO date/);
-});
-
-test('provider values that are not secrets stay; client profile tokens are secrets', async (t) => {
-  const { root, s } = await stores(t);
-  const { traceScrubInputs } = await import('./scrub-inputs.js');
-  await put(
-    path.join(s.home, 'providers.env'),
-    'OPENAI_BASE_URL=https://api.example.test/v1\nDEFAULT_MODEL=claude-opus-5-5\n',
-  );
-  await put(
-    s.profiles,
-    JSON.stringify({
-      active: 'local',
-      gateways: { local: { url: 'ws://x', authMode: 'token', secret: 'client-profile-token-1' } },
-    }),
-  );
-  const inputs = await traceScrubInputs(s, path.join(root, 'user'), {});
-  assert.ok(inputs.secretValues.includes('client-profile-token-1'));
-  assert.ok(!inputs.secretValues.includes('claude-opus-5-5'));
-  assert.ok(!inputs.secretValues.includes('https://api.example.test/v1'));
 });
 
 test('one unreadable run record skips its run, and index redactions are counted', async (t) => {

@@ -17,6 +17,7 @@ import { reachableNodes } from '../core/graph.js';
 
 import {
   executedProofIndices,
+  isEvidenceAttachment,
   type ProofNode,
   type ProofTraceEntry,
   qualifyProofNodeRef,
@@ -95,13 +96,7 @@ export function deriveRecipeClaims(
   let unboundEvidence: Map<string, string> | undefined;
   const claims = input.declarations.map((declaration): RecipeClaimEvidence => {
     const id = normalizeRecipeClaimId(declaration.id);
-    const recipeNodes = [...input.nodes]
-      .filter(
-        ([nodeId, node]) =>
-          !excluded.has(nodeId) &&
-          node.proves?.some((claim) => normalizeRecipeClaimId(claim) === id),
-      )
-      .map(([nodeId]) => nodeId);
+    const { recipeNodes, attachments } = claimNodes(input.nodes, excluded, id);
     // Only declared retry groups may replace an earlier result. Repeated ordinary
     // occurrences remain required, so their failure cannot disappear.
     const required = new Map<string, (number | null)[]>();
@@ -166,28 +161,16 @@ export function deriveRecipeClaims(
     else if (!recipeNodes.length || indices.some((index) => index === null)) verdict = 'missing';
     else if (proofMode !== 'state' && timing === 'outside-recording') verdict = 'weak';
     else verdict = proofMode === 'state' ? 'proven' : 'awaiting-review';
-    const assertionNodes = new Set(
-      assertionIndices.map((index) => input.trace[index]?.nodeId ?? input.trace[index]?.id),
+    const evidence = claimEvidenceFiles(
+      input,
+      new Set(momentData.flatMap((moment) => moment.segments.map((segment) => segment.videoPath))),
+      new Set([
+        ...recipeNodes,
+        ...attachments,
+        ...assertionIndices.map((index) => input.trace[index]?.nodeId ?? input.trace[index]?.id),
+      ]),
+      recipeNodes,
     );
-    const media = new Set(
-      momentData.flatMap((moment) => moment.segments.map((segment) => segment.videoPath)),
-    );
-    const assertionFiles = new Set(
-      recipeNodes.flatMap((nodeId) =>
-        typeof input.nodes.get(nodeId)?.path === 'string'
-          ? [String(input.nodes.get(nodeId)!.path)]
-          : [],
-      ),
-    );
-    const evidence = input.artifacts
-      .filter(
-        (artifact) =>
-          media.has(artifact.path) ||
-          assertionFiles.has(artifact.path) ||
-          (artifact.nodeId !== undefined &&
-            (recipeNodes.includes(artifact.nodeId) || assertionNodes.has(artifact.nodeId))),
-      )
-      .map((artifact) => artifact.path);
     const moments = momentData.flatMap(({ traceIndex, segments }) =>
       segments.map((segment) => ({
         recipeRunId: input.recipeRunId,
@@ -279,6 +262,46 @@ export function deriveRecipeClaims(
     return claim;
   }
   return claims.map((claim) => aggregate(claim.id));
+}
+
+/** ADR-083: an attachment adds its indexed files to the evidence and is never required. */
+function claimNodes(
+  nodes: ReadonlyMap<string, ProofNode>,
+  excluded: ReadonlySet<string>,
+  id: string,
+): { recipeNodes: string[]; attachments: string[] } {
+  const naming = [...nodes].filter(
+    ([nodeId, node]) =>
+      !excluded.has(nodeId) && node.proves?.some((claim) => normalizeRecipeClaimId(claim) === id),
+  );
+  const ids = (attachment: boolean) =>
+    naming
+      .filter(([, node]) => isEvidenceAttachment(node) === attachment)
+      .map(([nodeId]) => nodeId);
+  return { recipeNodes: ids(false), attachments: ids(true) };
+}
+
+/** The claim's recordings, the files its nodes assert on, and what its nodes indexed. */
+function claimEvidenceFiles(
+  input: DeriveRecipeClaimsInput,
+  media: ReadonlySet<string>,
+  nodes: ReadonlySet<string | undefined>,
+  recipeNodes: readonly string[],
+): string[] {
+  const assertionFiles = new Set(
+    recipeNodes.flatMap((nodeId) => {
+      const file = input.nodes.get(nodeId)?.path;
+      return typeof file === 'string' ? [file] : [];
+    }),
+  );
+  return input.artifacts
+    .filter(
+      (artifact) =>
+        media.has(artifact.path) ||
+        assertionFiles.has(artifact.path) ||
+        (artifact.nodeId !== undefined && nodes.has(artifact.nodeId)),
+    )
+    .map((artifact) => artifact.path);
 }
 
 /** Reuse the engine's graph traversal: an unselected branch is not a skipped required check. */

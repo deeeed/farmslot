@@ -8,12 +8,7 @@ import path from 'node:path';
 
 import { resolveReportedFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { readRetainedTaskFileReadOnly, runBundleRetentionSettings } from '@farmslot/run-bundle';
-
-import { profilesPath } from '../gateway-profiles.js';
-
-import { grokToSessionTrace, priceCost } from './formats.js';
-import { SCRUB_RULES, TraceScrubber } from './scrub.js';
-import { traceScrubInputs } from './scrub-inputs.js';
+import { SCRUB_RULES, TraceScrubber } from '@farmslot/trace-scrubber';
 import {
   type Json,
   jsonFiles,
@@ -21,7 +16,12 @@ import {
   optionalText,
   readJson,
   StoreReadError,
-} from './store-files.js';
+  traceScrubInputs,
+} from '@farmslot/trace-scrubber/host';
+
+import { profilesPath } from '../gateway-profiles.js';
+
+import { grokToSessionTrace, priceCost } from './formats.js';
 
 export interface TraceExportOptions {
   out: string;
@@ -44,6 +44,8 @@ export interface TraceExportStores {
   pool: string;
   bundleStoreRoot: string;
   home: string;
+  /** The gateway config folder, where local setup writes the node token. */
+  config: string;
   /** The client gateway profiles on this host (`farmslot gateway` logins). */
   profiles: string;
 }
@@ -83,6 +85,7 @@ export function gatewayTraceStores(
     pool: paths.pool,
     bundleStoreRoot: runBundleRetentionSettings(paths.home).storeRoot ?? paths.data.runBundles,
     home: paths.home,
+    config: paths.config,
     profiles: profilesPath(env),
   };
   if (!existsSync(stores.episodes))

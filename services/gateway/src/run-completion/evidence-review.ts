@@ -4,8 +4,6 @@ import { createHash } from 'node:crypto';
 import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import type { EvidenceScrubber } from '@farmslot/adapter-sdk/evidence';
-import { sinkCredentialSecrets } from '@farmslot/credential-store';
 import {
   type ArtifactRef,
   assertEvidenceReviewBundle,
@@ -24,6 +22,7 @@ import {
   sanitizeLatestValidRecipeRunPointer,
   validateProjectEvidenceConfig,
 } from '@farmslot/protocol';
+import { hostEvidenceScrubber } from '@farmslot/trace-scrubber/host';
 
 import { getProjectFieldRaw, loadProjectVars } from '../core/config.js';
 
@@ -39,7 +38,6 @@ import { retainedArtifactRun } from './retained-artifacts.js';
 /** In the task folder, beside `artifacts/`: gateway-owned, never part of the worker's mirror. */
 export const EVIDENCE_REVIEW_DIR = 'evidence-review';
 const POINTER = 'artifacts/latest-valid-recipe-run.json';
-const BUNDLE_SCRUBBER_VERSION = 1;
 
 function refuse(message: string): never {
   throw Object.assign(new Error(message), { code: 'EVIDENCE_REVIEW_INVALID' });
@@ -69,19 +67,6 @@ const optionalEvidencePolicy = (project: string) =>
     if (!/not found/iu.test(error.message)) throw error;
     return undefined;
   });
-
-/** Text with a stored sink secret refuses the bundle; the full secret scan runs on its JSON. */
-function gatewayEvidenceScrubber(): EvidenceScrubber {
-  const secrets = sinkCredentialSecrets();
-  return {
-    name: 'gateway-publication',
-    version: BUNDLE_SCRUBBER_VERSION,
-    scrub: (text) =>
-      secrets.some((secret) => text.includes(secret))
-        ? { text, secret: 'sink-credential' }
-        : { text },
-  };
-}
 
 /** The gateway-owned folder; a link or file in its place could send writes outside the task. */
 async function frozenDir(run: Run, bundleId: string): Promise<string> {
@@ -166,7 +151,9 @@ export async function freezePackageEvidenceReview(
     },
     policy: { mode: policy.mode, tier: policy.tier },
     producer: '@farmslot/gateway',
-    scrubber: gatewayEvidenceScrubber(),
+    // ADR-082: the CLI's scrubber with this host's inputs. A credential, a client profile's
+    // gateway or a sink secret refuses the bundle; names, emails and machines are redacted.
+    scrubber: await hostEvidenceScrubber(),
     gifPreview: policy.gifPreview,
     admit: (runPath) => selected.has(`${root}/${runPath}`),
   });

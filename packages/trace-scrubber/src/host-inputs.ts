@@ -1,16 +1,53 @@
 // What this host must keep out of any text it exports (ADR-039 Amendment 10, ADR-082).
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { sinkCredentialSecrets } from '@farmslot/credential-store';
-import { FARM_AUTOMATION_DIRECTORY } from '@farmslot/protocol/node/farm-paths';
+import {
+  gatewayProfileCredentials,
+  type GatewayProfilesFile,
+  parseGatewayProfilesFile,
+  sinkCredentialSecrets,
+} from '@farmslot/credential-store';
+import {
+  currentFarmPaths,
+  FARM_AUTOMATION_DIRECTORY,
+  resolveReportedFarmPaths,
+} from '@farmslot/protocol/node/farm-paths';
 
-import { loadProfiles } from '../gateway-profiles.js';
-
+import { type EvidenceTextScrubber, evidenceTextScrubber } from './evidence-scrubber.js';
 import type { ScrubInputs } from './scrub.js';
 import { jsonFiles, optionalText, readJson } from './store-files.js';
+
+/** The gateway home, config folder and pool, and the client profiles file in the node's config. */
+export interface HostScrubStores {
+  home: string;
+  config: string;
+  pool: string;
+  profiles: string;
+}
+
+/** This host's stores, resolved the same way for the CLI and the gateway process. */
+export function hostScrubStores(env: NodeJS.ProcessEnv = process.env): HostScrubStores {
+  const paths = resolveReportedFarmPaths({ role: 'gateway', env });
+  return {
+    home: paths.home,
+    config: paths.config,
+    pool: paths.pool,
+    profiles: path.join(currentFarmPaths('node', env).config, 'gateways.json'),
+  };
+}
+
+/**
+ * The client profiles (`gateways.json`), validated as the CLI validates them. A file that is not
+ * there has none; one that cannot be read as profiles throws, so the scrubber never runs blind.
+ */
+export function readGatewayProfiles(file: string): GatewayProfilesFile {
+  return existsSync(file)
+    ? parseGatewayProfilesFile(readFileSync(file, 'utf8'), file)
+    : { gateways: {} };
+}
 
 /**
  * Secret values, users and machines the scrubber removes, read from the gateway host: the
@@ -19,7 +56,7 @@ import { jsonFiles, optionalText, readJson } from './store-files.js';
  * the exporting shell.
  */
 export async function traceScrubInputs(
-  stores: { home: string; pool: string; profiles: string },
+  stores: HostScrubStores,
   userHome = os.homedir(),
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<ScrubInputs> {
@@ -34,10 +71,10 @@ export async function traceScrubInputs(
     const match = /^\s*(?:export\s+)?([A-Za-z0-9_]+)\s*=\s*["']?([^"'\n]+?)["']?\s*$/.exec(line);
     if (match && secretName.test(match[1]!) && match[2]!.length >= 8) secretValues.push(match[2]!);
   }
-  // Gateway tokens: the gateway stores only their hashes, so the raw tokens come from the client
-  // profiles on this host (the node role's config), read and validated as the CLI reads them.
-  for (const profile of Object.values(loadProfiles(stores.profiles).gateways)) {
-    if (profile.secret && profile.secret.length >= 8) secretValues.push(profile.secret);
+  // Gateway tokens: the gateway stores only their hashes, so the raw tokens and person-session
+  // refresh tokens come from the client profiles on this host (the node role's config).
+  for (const credential of gatewayProfileCredentials(readGatewayProfiles(stores.profiles))) {
+    if (credential.length >= 8) secretValues.push(credential);
   }
   // What this host sends evidence sinks, exported or stored (ADR-082).
   const sinkSecrets = sinkCredentialSecrets(env, path.dirname(stores.profiles));
@@ -49,6 +86,9 @@ export async function traceScrubInputs(
         .map((name) => path.join(automationDir, name))
     : [];
   for (const file of [
+    // Local setup writes the node token to the gateway config folder; a dev stack reads it from
+    // the home. In the legacy layout the two are the same file.
+    path.join(stores.config, 'node.secret'),
     path.join(stores.home, 'node.secret'),
     path.join(userHome, '.config', 'litellm', 'api-key'),
     ...automation,
@@ -66,4 +106,20 @@ export async function traceScrubInputs(
     }
   }
   return { secretValues, usernames: [...usernames], machines: [...machines] };
+}
+
+/**
+ * The evidence scrubber with this host's secrets, users and machine names, refusing text that
+ * names a gateway of the client profiles. The CLI's `recipe bundle` and the gateway's package
+ * preparation both build bundles through it.
+ */
+export async function hostEvidenceScrubber(
+  stores: HostScrubStores = hostScrubStores(),
+  userHome = os.homedir(),
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<EvidenceTextScrubber> {
+  return evidenceTextScrubber(
+    await traceScrubInputs(stores, userHome, env),
+    Object.values(readGatewayProfiles(stores.profiles).gateways).map((profile) => profile.url),
+  );
 }

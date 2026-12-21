@@ -69,7 +69,7 @@ It exits 1 unless the recipe passes. On a failure, fix the product, commit, and 
 
 Built-in actions: `command`, `wait`, `assert_output`, `assert_exit_code`, `assert_file`, `assert_json`, `state_read`, `switch`, `watch_logs`, `index_artifacts`.
 
-For a still, have a `command` node take the screenshot during the run, with the project's own browser script or `capture-helper snapshot --window-id <id> --output "$RECIPE_ARTIFACTS_DIR/page-ac1.png"`. Then add it with an `index_artifacts` node: `"artifacts": ["page-ac1.png"]`. Pick a path that does not exist in the project: a project file with the same relative path wins over the new capture. The page shows such a still in its Story tab, beside the step that took it, not under a criterion: only an assertion can prove one, so do not add `proves` to the `index_artifacts` node.
+For a still, have a `command` node take the screenshot during the run, with the project's own browser script or `capture-helper snapshot --window-id <id> --output "$RECIPE_ARTIFACTS_DIR/page-ac1.png"`. Then add it with an `index_artifacts` node: `"artifacts": ["page-ac1.png"]`. Pick a path that does not exist in the project: a project file with the same relative path wins over the new capture. To show the still under its criterion, add `"proves": ["AC-1"]` to the `index_artifacts` node. That files the still under the claim; it proves nothing, so the claim still needs its own assertion (`assert_output`, `assert_file` or `assert_json`) with `proves`. A claim with only an `index_artifacts` node is refused. Without `proves`, the still shows in the Story tab beside the step that took it.
 
 ## Step 2: Freeze
 

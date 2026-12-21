@@ -76,12 +76,41 @@ export const PROOF_INPUT_ACTIONS: ReadonlySet<string> = new Set([
   'ui.long_press',
 ]);
 
+/**
+ * ADR-083: an `index_artifacts` node that names claims in `proves` files what it indexes under
+ * them. It is evidence for the claim, never a required expectation of it.
+ */
+export function isEvidenceAttachment(node: ProofNode): boolean {
+  return node.action === 'index_artifacts';
+}
+
 export function isProofObservation(action: string): boolean {
   return !controlActions.has(action) && !assertionActions.has(action);
 }
 
+/**
+ * `state_read` only projects another node's output, so it observes what its source observes. A
+ * chain of reads that ends at a known node which is not an observation (an `index_artifacts`
+ * listing, a `set`, an assertion's own result) observed nothing. A source planning cannot resolve
+ * (a template) is checked against the trace when claims are derived.
+ */
+function readsNonObservation(id: string, nodes: ReadonlyMap<string, ProofNode>): boolean {
+  const seen = new Set<string>();
+  for (let current = id; !seen.has(current); ) {
+    seen.add(current);
+    const node = nodes.get(current);
+    if (!node) return false;
+    if (node.action !== 'state_read') return !isProofObservation(node.action);
+    current = proofAssertionSource(current, node);
+  }
+  // A read of itself observes nothing.
+  return true;
+}
+
+const authoredSource = (node: ProofNode) => String(node.source ?? node.node ?? '');
+
 export function proofAssertionSource(id: string, node: ProofNode): string {
-  return qualifyProofNodeRef(id, String(node.source ?? node.node ?? ''));
+  return qualifyProofNodeRef(id, authoredSource(node));
 }
 
 export function qualifyProofNodeRef(id: string, target: string): string {
@@ -142,8 +171,11 @@ export function potentiallyEligibleProof(
     );
   if (!hasProofExpectation(node)) return false;
   if (node.action === 'assert_output') {
-    const source = nodes.get(proofAssertionSource(id, node));
-    return Boolean(source && isProofObservation(source.action));
+    const sourceId = proofAssertionSource(id, node);
+    const source = nodes.get(sourceId);
+    return Boolean(
+      source && isProofObservation(source.action) && !readsNonObservation(sourceId, nodes),
+    );
   }
   if (node.action === 'ui.wait_for')
     return [...nodes.values()].some((entry) => PROOF_INPUT_ACTIONS.has(entry.action));
@@ -186,14 +218,8 @@ export function executedProofIndices(
   }
   if (!assertionActions.has(node.action) || !hasProofExpectation(node)) return [];
   if (current.ok && (!current.output || typeof current.output !== 'object')) return [];
-  if (node.action === 'assert_output') {
-    const source = proofAssertionSource(id, node);
-    const prior = entries[lastTraceIndex(entries, source, currentIndex)];
-    const action = nodes.get(source)?.action;
-    return prior && action && action === prior.action && isProofObservation(action)
-      ? [currentIndex]
-      : [];
-  }
+  if (node.action === 'assert_output')
+    return observedAssertion(id, node, nodes, entries, currentIndex) ? [currentIndex] : [];
   if (node.action === 'ui.wait_for')
     return entries
       .slice(0, currentIndex)
@@ -212,6 +238,40 @@ export function executedProofIndices(
     artifacts.some((artifact) => artifact.path === node.path && artifact.category === 'proof')
     ? [currentIndex]
     : [];
+}
+
+/**
+ * The source an `assert_output` checked ran before it and observed something. A `state_read`
+ * observes what its executed source observed: the source it recorded at run time (a templated
+ * source resolves only then), followed back through the trace to an executed observation.
+ */
+function observedAssertion(
+  id: string,
+  node: ProofNode,
+  nodes: ReadonlyMap<string, ProofNode>,
+  entries: readonly ProofTraceEntry[],
+  currentIndex: number,
+): boolean {
+  const seen = new Set<string>();
+  let index = currentIndex;
+  for (let current = proofAssertionSource(id, node); !seen.has(current); ) {
+    seen.add(current);
+    index = lastTraceIndex(entries, current, index);
+    const entry = entries[index];
+    const read = nodes.get(current);
+    if (!entry || !read || read.action !== entry.action || !isProofObservation(read.action))
+      return false;
+    if (read.action !== 'state_read') return true;
+    const recorded = isRecord(entry.output) ? entry.output.source : undefined;
+    const source = typeof recorded === 'string' && recorded ? recorded : authoredSource(read);
+    // The runner refuses a read without a source, so only a hand-made trace reaches this; it
+    // keeps the read itself as the observation, as before.
+    if (!source) return true;
+    // A template the trace did not record resolving cannot be followed.
+    if (source.includes('{{')) return false;
+    current = qualifyProofNodeRef(current, source);
+  }
+  return false;
 }
 
 function lastTraceIndex(

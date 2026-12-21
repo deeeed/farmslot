@@ -7,10 +7,14 @@ import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import { withCredentialLock } from '@farmslot/credential-store';
+import {
+  type GatewayProfile,
+  type GatewayProfilesFile,
+  parseGatewayProfilesFile,
+  withCredentialLock,
+} from '@farmslot/credential-store';
 import {
   type GatewayAuthMode,
-  parsePersonSessionAuth,
   type PersonSessionAuth,
   PersonSessionChangedError,
 } from '@farmslot/protocol';
@@ -21,21 +25,7 @@ import { isCheckoutGatewayUrl } from './onboarding/env-file.js';
 import type { GatewayCredential } from './gateway-client.js';
 import { DEFAULT_GATEWAY_PORT, DEFAULT_GATEWAY_URL } from './gateway-defaults.js';
 
-export type { GatewayAuthMode };
-
-export interface GatewayProfile {
-  url: string;
-  /** Auth mode the credential belongs to; absent until login. */
-  authMode?: Exclude<GatewayAuthMode, 'none'>;
-  /** Pairing/auth credential; never printed in logs or --json output. */
-  secret?: string;
-  personSession?: PersonSessionAuth;
-}
-
-export interface GatewayProfilesFile {
-  active?: string;
-  gateways: Record<string, GatewayProfile>;
-}
+export type { GatewayAuthMode, GatewayProfile, GatewayProfilesFile };
 
 const profileVersions = new WeakMap<GatewayProfilesFile, { path: string; digest: string | null }>();
 
@@ -45,12 +35,6 @@ export function profilesPath(env: NodeJS.ProcessEnv = process.env): string {
   return join(currentFarmPaths('node', env).config, 'gateways.json');
 }
 
-// Names the file (and the profile) but never echoes its contents: the store
-// holds credentials, and a JSON.parse message quotes the input around the error.
-function invalidProfilesFile(path: string, detail: string): Error {
-  return new Error(`Invalid gateway profiles file: ${path} — ${detail}; fix or remove it`);
-}
-
 export function loadProfiles(path: string = profilesPath()): GatewayProfilesFile {
   if (!existsSync(path)) {
     const empty: GatewayProfilesFile = { gateways: {} };
@@ -58,36 +42,7 @@ export function loadProfiles(path: string = profilesPath()): GatewayProfilesFile
     return empty;
   }
   const raw = readFileSync(path, 'utf-8');
-  let parsed: GatewayProfilesFile;
-  try {
-    parsed = JSON.parse(raw) as GatewayProfilesFile;
-  } catch {
-    throw invalidProfilesFile(path, 'not valid JSON');
-  }
-  if (
-    typeof parsed !== 'object' ||
-    parsed === null ||
-    typeof parsed.gateways !== 'object' ||
-    parsed.gateways === null ||
-    Array.isArray(parsed.gateways)
-  ) {
-    throw invalidProfilesFile(path, 'expected a "gateways" object');
-  }
-  for (const [name, profile] of Object.entries(parsed.gateways as Record<string, unknown>)) {
-    const p = profile as Partial<Record<keyof GatewayProfile, unknown>> | null;
-    if (
-      typeof p !== 'object' ||
-      p === null ||
-      typeof p.url !== 'string' ||
-      (p.authMode !== undefined && p.authMode !== 'token' && p.authMode !== 'password') ||
-      (p.secret !== undefined && typeof p.secret !== 'string') ||
-      (p.personSession !== undefined &&
-        (!parsePersonSessionAuth(p.personSession) || p.secret !== undefined))
-    ) {
-      throw invalidProfilesFile(path, `profile '${name}' is malformed`);
-    }
-  }
-  const result = { active: parsed.active, gateways: parsed.gateways ?? {} };
+  const result = parseGatewayProfilesFile(raw, path);
   profileVersions.set(result, { path, digest: createHash('sha256').update(raw).digest('hex') });
   return result;
 }
