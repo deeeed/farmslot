@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { MachineHealth, SlotStatus } from '@farmslot/protocol';
+import { DISK_GB, type MachineHealth, type SlotStatus } from '@farmslot/protocol';
 
 import { litText } from '../../testing/lit-text.js';
 
@@ -127,6 +127,30 @@ test('Attention skips cold OFF slots and flags FAIL probes, ghosts, and unhealth
     2,
   );
   assert.equal(computeFleetStatusCounts(cold).attention, 0);
+
+  // Ready but undispatchable while warm: something other than coldness blocks it.
+  const blocked = slot({ slot: 'blocked', dispatchable: false, health: health({}) });
+  assert.equal(matchesFleetStatusFilter(blocked, 'attention'), true);
+
+  // A disk alert alone flags the host even with green headroom.
+  const lowDisk: MachineHealth = {
+    machine: 'local',
+    online: true,
+    headroom: 'green',
+    system: {
+      cpuPercent: 10,
+      memoryPercent: 10,
+      memoryUsedGb: 1,
+      memoryTotalGb: 10,
+      diskPercent: 80,
+      loadAvg1: 0,
+      loadAvg5: 0,
+      collectedAt: '2026-12-21T00:00:00.000Z',
+      diskFreeBytes: 40 * DISK_GB,
+      diskTotalBytes: 200 * DISK_GB,
+    },
+  };
+  assert.equal(matchesFleetStatusFilter(cold[0]!, 'attention', 0, lowDisk), true);
 });
 
 test('matchesFleetSearch matches slot id, project, machine, branch, taskId, and manual reservation metadata', () => {

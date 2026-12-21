@@ -1,9 +1,13 @@
 import { css, html, unsafeCSS } from 'lit';
 
-import { type MachineHealth, slotHealthHasFailure, type SlotStatus } from '@farmslot/protocol';
+import {
+  isFleetMachineUnhealthy,
+  type MachineHealth,
+  slotHasFleetIssue,
+  type SlotStatus,
+} from '@farmslot/protocol';
 
 import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
-import { isMachineUnhealthy } from '../chat/copilot-handoff-health.js';
 
 import { canLaunchManualSessionOnSlot } from './slot-manual-session-ui.js';
 
@@ -34,8 +38,9 @@ export function isFleetSlotActive(slot: SlotStatus): boolean {
 }
 
 /**
- * Whether a slot needs operator attention. A cold slot (device or dev server OFF, not booted yet)
- * is not one on its own: only FAIL probes, blockers, and an unhealthy host are.
+ * Whether a slot needs operator attention: Companion's Fleet issue rule (`slotHasFleetIssue` or an
+ * unhealthy host), plus pending decisions, PR trouble, and an orphan hold. A cold slot (device or
+ * dev server OFF, not booted yet) is not one on its own.
  */
 export function isFleetSlotAttention(
   slot: SlotStatus,
@@ -43,11 +48,7 @@ export function isFleetSlotAttention(
   machine?: MachineHealth,
 ): boolean {
   if (pendingDecisions > 0) return true;
-  if (slot.repoBlocker || slot.configError || slot.workspaceError || slot.missingFromPool) {
-    return true;
-  }
-  if (slotHealthHasFailure(slot.health)) return true;
-  if (isMachineUnhealthy(machine)) return true;
+  if (slotHasFleetIssue(slot) || isFleetMachineUnhealthy(machine)) return true;
   if (slot.prHealth?.conflict || (slot.prHealth?.ciFailed ?? 0) > 0) return true;
   if (slot.lifecycle === 'held' && !slot.manualReservation) return true;
   return false;

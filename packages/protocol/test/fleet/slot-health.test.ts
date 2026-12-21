@@ -5,6 +5,7 @@ import type { SlotHealth, SlotStatus } from '../../src/contracts/slots.js';
 import {
   isColdReadySlot,
   isSlotHealthValueFailed,
+  slotHasFleetIssue,
   slotHealthHasFailure,
   slotHealthIsCold,
 } from '../../src/fleet/slot-health.js';
@@ -92,4 +93,18 @@ test('isColdReadySlot holds only for an idle, healthy, unblocked ready slot that
   for (const [label, overrides] of notCold) {
     assert.equal(isColdReadySlot(makeSlot(overrides)), false, label);
   }
+});
+
+test('slotHasFleetIssue skips cold and busy slots and flags undispatchable warm ready slots', () => {
+  assert.equal(slotHasFleetIssue(makeSlot({})), false, 'cold ready');
+  assert.equal(slotHasFleetIssue(makeSlot({ dispatchable: true, health: health() })), false);
+  assert.equal(slotHasFleetIssue(makeSlot({ lifecycle: 'busy', health: health() })), false);
+  assert.equal(slotHasFleetIssue(makeSlot({ enabled: false, health: health() })), false);
+  assert.equal(slotHasFleetIssue(makeSlot({ health: health() })), true, 'warm, not dispatchable');
+  assert.equal(slotHasFleetIssue(makeSlot({ lifecycle: 'busy', repoBlocker: 'dirty' })), true);
+  assert.equal(slotHasFleetIssue(makeSlot({ lifecycle: 'busy', missingFromPool: true })), true);
+  assert.equal(
+    slotHasFleetIssue(makeSlot({ lifecycle: 'busy', health: health({ device: 'emu:FAIL' }) })),
+    true,
+  );
 });

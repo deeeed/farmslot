@@ -38,3 +38,18 @@ export function isColdReadySlot(slot: SlotStatus): boolean {
     slotHealthIsCold(slot.health)
   );
 }
+
+/**
+ * Whether a slot needs attention on its own, without its host: a blocker or load error, a ghost
+ * missing from the pool, a FAIL probe, or a ready slot that cannot take work for a reason other
+ * than being cold. Fleet clients add their host check (`isFleetMachineUnhealthy`) to this.
+ */
+export function slotHasFleetIssue(slot: SlotStatus): boolean {
+  if (slot.workspaceError?.trim() || slot.configError?.trim() || slot.repoBlocker?.trim()) {
+    return true;
+  }
+  if (slot.missingFromPool) return true;
+  if (slotHealthHasFailure(slot.health)) return true;
+  const disabled = slot.lifecycle === 'disabled' || !slot.enabled;
+  return !disabled && slot.lifecycle === 'ready' && !slot.dispatchable && !isColdReadySlot(slot);
+}

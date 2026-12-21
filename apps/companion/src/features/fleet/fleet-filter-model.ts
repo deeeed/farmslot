@@ -1,13 +1,12 @@
 import {
-  isColdReadySlot,
+  isFleetMachineUnhealthy,
   type MachineHealth,
   type Run,
   type RunListRow,
-  slotHealthHasFailure,
+  slotHasFleetIssue,
   type SlotStatus,
 } from '@farmslot/protocol';
 
-import { isCompanionMachineUnhealthy } from '../../lib/copilot-handoff';
 import { runDisplayTitle } from '../../lib/run-display';
 
 export type FleetStatusFilter = 'all' | 'busy' | 'ready' | 'issues';
@@ -41,39 +40,15 @@ export function isFleetSlotDisabled(slot: SlotStatus): boolean {
 }
 
 /**
- * Whether a slot needs attention. A cold ready slot (device or dev server not booted yet) is
- * idle and healthy: dispatch still takes it and prepare boots what it needs.
+ * Whether a slot needs attention: the shared slot rule (`slotHasFleetIssue`) or an unhealthy host.
+ * A cold ready slot (device or dev server not booted yet) is idle and healthy: dispatch still
+ * takes it and prepare boots what it needs.
  */
 export function fleetSlotHasIssue(
   slot: SlotStatus,
   machineById?: ReadonlyMap<string, MachineHealth>,
 ): boolean {
-  if (
-    Boolean(slot.workspaceError?.trim()) ||
-    Boolean(slot.configError?.trim()) ||
-    Boolean(slot.repoBlocker?.trim()) ||
-    Boolean(slot.missingFromPool)
-  ) {
-    return true;
-  }
-  if (slotHealthHasFailure(slot.health)) {
-    return true;
-  }
-  const machine = machineById?.get(slot.machine);
-  if (machine && isCompanionMachineUnhealthy(machine)) {
-    return true;
-  }
-  if (
-    !isFleetSlotDisabled(slot) &&
-    !slot.dispatchable &&
-    slot.lifecycle !== 'busy' &&
-    slot.lifecycle !== 'held' &&
-    slot.lifecycle !== 'manual' &&
-    !isColdReadySlot(slot)
-  ) {
-    return true;
-  }
-  return false;
+  return slotHasFleetIssue(slot) || isFleetMachineUnhealthy(machineById?.get(slot.machine));
 }
 
 function machineMap(

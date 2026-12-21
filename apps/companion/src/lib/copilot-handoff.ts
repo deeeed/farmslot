@@ -1,10 +1,10 @@
 import {
   type DecisionAction,
+  failingProviderCliHealth,
+  isFleetMachineUnhealthy,
   machineDiskAlertText,
-  machineDiskStatus,
   type MachineHealth,
   type PendingDecision,
-  type ProviderCliHealth,
   type Run,
   type RunDecision,
   type RunListRow,
@@ -154,24 +154,6 @@ function compactField(value: string | null | undefined, maxLength: number): stri
   return `${cleaned.slice(0, Math.max(1, maxLength - 1)).trimEnd()}…`;
 }
 
-function failingProviderCli(entries: ProviderCliHealth[] | undefined): ProviderCliHealth[] {
-  if (!entries?.length) return [];
-  return entries.filter(
-    (entry) => !entry.ok || (entry.status !== undefined && entry.status !== 'verified'),
-  );
-}
-
-export function isCompanionMachineUnhealthy(machine: MachineHealth | undefined): boolean {
-  if (!machine) return false;
-  if (!machine.online) return true;
-  if (machine.headroom !== 'green') return true;
-  if (failingProviderCli(machine.providerCliHealth).length > 0) return true;
-  if (machine.workerCliHealth && !machine.workerCliHealth.ok) return true;
-  const tcpSeverity = machine.system?.tcp?.severity;
-  if (tcpSeverity === 'warning' || tcpSeverity === 'critical') return true;
-  return (machineDiskStatus(machine)?.level ?? 'ok') !== 'ok';
-}
-
 export function buildFleetMachineSections(
   slots: readonly SlotStatus[],
   machines: readonly MachineHealth[] | undefined,
@@ -189,7 +171,7 @@ export function buildFleetMachineSections(
   }
   if (!hasFilters) {
     for (const machine of machines ?? []) {
-      if (!grouped.has(machine.machine) && isCompanionMachineUnhealthy(machine)) {
+      if (!grouped.has(machine.machine) && isFleetMachineUnhealthy(machine)) {
         grouped.set(machine.machine, []);
       }
     }
@@ -250,7 +232,7 @@ export function buildCompanionDecisionCopilotDraft(
 }
 
 export function buildCompanionMachineCopilotDraft(machine: MachineHealth): string {
-  const providerIssues = failingProviderCli(machine.providerCliHealth).map((entry) => {
+  const providerIssues = failingProviderCliHealth(machine.providerCliHealth).map((entry) => {
     const name = compactField(entry.packageName || entry.root, 60) ?? 'provider-cli';
     const expected = compactField(entry.expectedVersion, 32) ?? 'unknown';
     const reason = compactField(entry.confirmedMismatch?.reason ?? entry.reason, 70);
