@@ -1,15 +1,6 @@
-import {
-  DROP_GRANT_PARAM,
-  type DropReviewEvent,
-  type DropReviewGrant,
-  parseDropReviewGrant,
-} from '@farmslot/protocol';
+import type { DropReviewEvent, DropReviewGrant } from '@farmslot/protocol';
 
-import {
-  gatewayHttpFetch,
-  gatewayHttpOrigin,
-  sameOriginGatewayHttpUrl,
-} from '../../utils/gateway-origin.js';
+import { loadDropReviewGrant } from '../shared/gateway-media-src.js';
 
 import { type DropReviewBreak, DropReviewBridge } from './drop-review-bridge.js';
 
@@ -26,39 +17,6 @@ const BROKEN: Record<DropReviewBreak, string> = {
 export interface DropVersion {
   id: string;
   sha256: string;
-}
-
-/** One load of one version of an HTML drop, for this page only. */
-export async function loadDropReviewGrant(
-  drop: DropVersion,
-  signal: AbortSignal,
-  pageOrigin = window.location.origin,
-): Promise<DropReviewGrant> {
-  const origin = gatewayHttpOrigin();
-  const path = `/api/drops/${encodeURIComponent(drop.id)}/review`;
-  const response = await gatewayHttpFetch(new URL(path, origin).toString(), {
-    method: 'POST',
-    signal,
-  });
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error(`Could not open the static copy (${response.status}).`);
-  }
-  const grant = parseDropReviewGrant(await response.json());
-  signal.throwIfAborted();
-  const url = grant && URL.canParse(grant.reviewUrl, origin) && new URL(grant.reviewUrl, origin);
-  if (
-    !grant ||
-    !url ||
-    url.origin !== origin ||
-    url.pathname !== path ||
-    !url.searchParams.has(DROP_GRANT_PARAM) ||
-    grant.parentOrigin !== pageOrigin
-  )
-    throw new Error('Gateway returned an invalid static copy.');
-  if (grant.dropId !== drop.id || grant.sha256 !== drop.sha256)
-    throw new Error('This drop was just updated. The new version opens when it arrives.');
-  return { ...grant, reviewUrl: sameOriginGatewayHttpUrl(url.toString()) };
 }
 
 /** One review frame, from its grant to its teardown. A torn-down frame is never reused. */

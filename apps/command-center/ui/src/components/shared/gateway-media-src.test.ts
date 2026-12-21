@@ -17,6 +17,7 @@ import {
   GatewayMediaDocument,
   gatewayMediaHtml,
   loadDropArtifactGrant,
+  loadDropReviewGrant,
   loadGatewayMedia,
   requiresGatewayMediaHeaders,
 } from './gateway-media-src.js';
@@ -399,4 +400,46 @@ test('loadDropArtifactGrant asks /api/drops/:id/grant only and refuses /clips/ g
     'http://localhost:7777/api/drops/art-2/content?_fs_drop=tok-c2',
   );
   assert.equal(modernGrant.viewerUrl, 'http://localhost:7777/drops/live-board?_fs_drop=tok-v2');
+});
+
+test('loadDropReviewGrant takes only this load: its drop, version, page and review URL', async (t) => {
+  const token = 'service-fixture';
+  setGatewayMemoryAuth({ token }, 'ws://localhost:7777/ws');
+  t.after(clearGatewayMemoryAuth);
+  const drop = { id: 'art-1', sha256: 'a'.repeat(64) };
+  const page = 'http://localhost:5174';
+  const good = {
+    reviewUrl: '/api/drops/art-1/review?_fs_drop=tok',
+    dropId: drop.id,
+    sha256: drop.sha256,
+    nonce: 'n'.repeat(32),
+    parentOrigin: page,
+  };
+  let answer = Response.json(good, { status: 201 });
+  const calls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const authorization = new Headers(init?.headers).get('Authorization');
+    calls.push(`${init?.method} ${String(input)} ${authorization}`);
+    return answer;
+  });
+  const load = () => loadDropReviewGrant(drop, new AbortController().signal, page);
+
+  assert.deepEqual(await load(), { ...good, reviewUrl: `http://localhost:7777${good.reviewUrl}` });
+  assert.deepEqual(calls, [`POST http://localhost:7777/api/drops/art-1/review Bearer ${token}`]);
+
+  answer = new Response('No', { status: 415 });
+  await assert.rejects(load, /Could not open the static copy \(415\)/);
+  for (const [change, expected] of [
+    [{ reviewUrl: 'https://evil.example/api/drops/art-1/review?_fs_drop=tok' }, /invalid/],
+    [{ reviewUrl: '/api/drops/art-1/content?_fs_drop=tok' }, /invalid/],
+    [{ reviewUrl: '/api/drops/art-1/review' }, /invalid/],
+    [{ reviewUrl: '/api/drops/art-1/review?_fs_drop=tok&token=x' }, /invalid/],
+    [{ parentOrigin: 'http://localhost:9999' }, /invalid/],
+    [{ extra: 1 }, /invalid/],
+    [{ dropId: 'art-2' }, /just updated/],
+    [{ sha256: 'b'.repeat(64) }, /just updated/],
+  ] as const) {
+    answer = Response.json({ ...good, ...change }, { status: 201 });
+    await assert.rejects(load, expected, JSON.stringify(change));
+  }
 });
