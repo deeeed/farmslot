@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
-import { litText } from '../testing/lit-text.js';
+import { litBinding, litText } from '../testing/lit-text.js';
 
 import {
   renderAppShellNoAccessStyles,
@@ -127,8 +127,6 @@ const { shellActivityForHost } = await import('./app-shell/activity-bar.js');
 const { renderQuickActionsLauncher } = await import('./app-shell/quick-actions-renderers.js');
 const { renderQuickActionsMenu } = await import('./app-shell/quick-actions-menu.js');
 const { renderCommandPalette } = await import('./app-shell/overlays-renderers.js');
-const { getLoadedCommandPaletteBuilder, setLoadedCommandPaletteBuilder } =
-  await import('./app-shell/lazy-modal-bridges.js');
 const { shellLazyPanels } = await import('./app-shell/lazy-panels.js');
 
 function createShellFixture(overrides: Record<string, unknown> = {}) {
@@ -377,14 +375,14 @@ test('the shell rederives Needs You from each queue input and every badge shows 
     litText(renderQuickActionsMenu(app as never)),
     /#decisions[\s\S]*?data-testid="quick-action-badge">3</,
   );
-  // Loading the palette registers its real builder; wrap it to see what the shell passes in.
+  // The real palette builder, registered by its lazy loader, renders Needs You with the count.
   await shellLazyPanels.load('command-palette');
-  const build = getLoadedCommandPaletteBuilder();
-  let paletteCount: number | undefined;
-  setLoadedCommandPaletteBuilder((input) => {
-    paletteCount = input.needsYouCount;
-    return build ? build(input) : [];
-  });
-  litText(renderCommandPalette(app as never));
-  assert.equal(paletteCount, 3);
+  const items = litBinding(renderCommandPalette(app as never), '.items=');
+  const needsYou = Array.isArray(items)
+    ? items.find((item) => Reflect.get(item, 'id') === 'nav:decisions')
+    : undefined;
+  assert.deepEqual(
+    [Reflect.get(needsYou, 'title'), Reflect.get(needsYou, 'badge')],
+    ['Needs You', '3 pending'],
+  );
 });
