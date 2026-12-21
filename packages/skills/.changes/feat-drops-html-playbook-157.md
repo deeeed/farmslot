@@ -1,0 +1,1 @@
+- Expand `farmslot-drop` with a responsive HTML authoring playbook, corrected live sandbox CSP (`allow-popups allow-popups-to-escape-sandbox`), and three worked standalone HTML examples (decision comparison, status table, and architecture diagram).

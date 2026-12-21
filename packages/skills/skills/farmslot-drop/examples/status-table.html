@@ -1,0 +1,661 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Status Table — Release Readiness Board</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f6f8fb;
+        --surface: #ffffff;
+        --surface-alt: #eef2f7;
+        --text: #141b24;
+        --muted: #4b5868;
+        --border: #cfd8e3;
+        --accent: #1558d6;
+        --accent-fg: #ffffff;
+        --accent-soft: #e7f0ff;
+        --ready: #116b41;
+        --ready-bg: #e6f6ee;
+        --warn: #8a5300;
+        --warn-bg: #fff4df;
+        --blocked: #a61d24;
+        --blocked-bg: #fdecec;
+        --focus: #0b57d0;
+        --shadow: 0 1px 2px rgba(20, 27, 36, 0.06);
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme='light']) {
+          --bg: #0d1219;
+          --surface: #151c27;
+          --surface-alt: #1c2533;
+          --text: #edf2f8;
+          --muted: #a6b4c6;
+          --border: #2e3b4e;
+          --accent: #7cb1ff;
+          --accent-fg: #0b1320;
+          --accent-soft: #1a2d4a;
+          --ready: #6be0a6;
+          --ready-bg: #113425;
+          --warn: #f8c667;
+          --warn-bg: #3b2a0e;
+          --blocked: #ff8e92;
+          --blocked-bg: #45181c;
+          --focus: #8cc0ff;
+          --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+        }
+      }
+
+      :root[data-theme='dark'] {
+        --bg: #0d1219;
+        --surface: #151c27;
+        --surface-alt: #1c2533;
+        --text: #edf2f8;
+        --muted: #a6b4c6;
+        --border: #2e3b4e;
+        --accent: #7cb1ff;
+        --accent-fg: #0b1320;
+        --accent-soft: #1a2d4a;
+        --ready: #6be0a6;
+        --ready-bg: #113425;
+        --warn: #f8c667;
+        --warn-bg: #3b2a0e;
+        --blocked: #ff8e92;
+        --blocked-bg: #45181c;
+        --focus: #8cc0ff;
+        --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html {
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+        line-height: 1.5;
+        background: var(--bg);
+        color: var(--text);
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: var(--bg);
+        color: var(--text);
+      }
+
+      .skip-link {
+        position: absolute;
+        left: 12px;
+        top: -64px;
+        z-index: 10;
+        padding: 8px 12px;
+        border-radius: 8px;
+        background: var(--accent);
+        color: var(--accent-fg);
+        font-weight: 600;
+        text-decoration: none;
+      }
+
+      .skip-link:focus {
+        top: 12px;
+      }
+
+      :focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: 2px;
+      }
+
+      .page {
+        width: 100%;
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 20px 16px 40px;
+      }
+
+      header.hero {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        padding: 20px;
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        background: var(--surface);
+        box-shadow: var(--shadow);
+      }
+
+      .hero-top {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .eyebrow {
+        display: inline-block;
+        padding: 3px 10px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.03em;
+        text-transform: uppercase;
+      }
+
+      .theme-btn {
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 7px 12px;
+        background: var(--surface-alt);
+        color: var(--text);
+        font: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .theme-btn:hover {
+        border-color: var(--accent);
+      }
+
+      h1 {
+        margin: 0;
+        font-size: clamp(1.35rem, 2.4vw, 1.9rem);
+        line-height: 1.25;
+      }
+
+      .lead {
+        margin: 0;
+        color: var(--muted);
+        max-width: 74ch;
+      }
+
+      nav.jump-nav {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      nav.jump-nav a {
+        padding: 5px 10px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface-alt);
+        color: var(--text);
+        font-size: 13px;
+        font-weight: 500;
+        text-decoration: none;
+      }
+
+      nav.jump-nav a:hover {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+
+      main {
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+        margin-top: 20px;
+      }
+
+      section.panel {
+        padding: 20px;
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        background: var(--surface);
+        box-shadow: var(--shadow);
+        min-width: 0;
+      }
+
+      h2 {
+        margin: 0 0 12px;
+        font-size: 1.2rem;
+        line-height: 1.3;
+      }
+
+      h3 {
+        margin: 0 0 6px;
+        font-size: 0.98rem;
+      }
+
+      p {
+        margin: 0 0 10px;
+      }
+
+      p:last-child {
+        margin-bottom: 0;
+      }
+
+      .muted {
+        color: var(--muted);
+      }
+
+      .kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+        gap: 12px;
+      }
+
+      .kpi-card {
+        padding: 14px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--surface-alt);
+        min-width: 0;
+      }
+
+      .kpi-label {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--muted);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+
+      .kpi-value {
+        margin-top: 4px;
+        font-size: 1.5rem;
+        font-weight: 700;
+      }
+
+      .toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 12px;
+      }
+
+      .filter-group {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      .filter-btn {
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        padding: 6px 12px;
+        background: var(--surface-alt);
+        color: var(--text);
+        font: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .filter-btn[aria-pressed='true'] {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: var(--accent-fg);
+      }
+
+      .count-note {
+        font-size: 13px;
+        color: var(--muted);
+      }
+
+      .table-scroll {
+        width: 100%;
+        max-width: 100%;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+      }
+
+      table {
+        width: 100%;
+        min-width: 820px;
+        border-collapse: collapse;
+        font-size: 14px;
+      }
+
+      th,
+      td {
+        padding: 10px 12px;
+        text-align: left;
+        vertical-align: top;
+        border-bottom: 1px solid var(--border);
+      }
+
+      thead th {
+        background: var(--surface-alt);
+        font-weight: 700;
+        white-space: nowrap;
+      }
+
+      tbody tr:last-child th,
+      tbody tr:last-child td {
+        border-bottom: 0;
+      }
+
+      tbody tr[hidden] {
+        display: none;
+      }
+
+      .pill {
+        display: inline-block;
+        padding: 2px 9px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 700;
+        white-space: nowrap;
+      }
+
+      .pill.ready {
+        background: var(--ready-bg);
+        color: var(--ready);
+      }
+
+      .pill.attention {
+        background: var(--warn-bg);
+        color: var(--warn);
+      }
+
+      .pill.blocked {
+        background: var(--blocked-bg);
+        color: var(--blocked);
+      }
+
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 0.87em;
+        padding: 1px 5px;
+        border-radius: 5px;
+        background: var(--surface-alt);
+        border: 1px solid var(--border);
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+
+      .notes-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+        gap: 14px;
+      }
+
+      .note-card {
+        min-width: 0;
+        padding: 14px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--surface-alt);
+      }
+
+      .note-card code {
+        background: var(--surface);
+      }
+
+      footer {
+        margin-top: 24px;
+        font-size: 13px;
+        color: var(--muted);
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to main content</a>
+    <div class="page">
+      <header class="hero" id="status-header">
+        <div class="hero-top">
+          <span class="eyebrow">Release Readiness · Train 2026.12</span>
+          <button
+            id="theme-toggle"
+            class="theme-btn"
+            type="button"
+            aria-pressed="false"
+            aria-label="Switch to dark theme"
+          >
+            Switch to dark theme
+          </button>
+        </div>
+        <h1>Workspace Release Status Table</h1>
+        <p class="lead">
+          Live package and service verification matrix updated in place under one canonical slug.
+          Filter rows by status or scroll the table locally on narrow screens.
+        </p>
+        <nav class="jump-nav" aria-label="Page sections">
+          <a href="#status-summary">Summary</a>
+          <a href="#service-checks">Service Matrix</a>
+          <a href="#blocking-paths">Blocking Artifacts</a>
+        </nav>
+      </header>
+
+      <main id="main">
+        <section class="panel" id="status-summary" aria-labelledby="heading-summary">
+          <h2 id="heading-summary">Summary</h2>
+          <div class="kpi-grid">
+            <div class="kpi-card" id="kpi-total">
+              <div class="kpi-label">Packages Checked</div>
+              <div class="kpi-value">6</div>
+            </div>
+            <div class="kpi-card" id="kpi-ready">
+              <div class="kpi-label">Ready</div>
+              <div class="kpi-value" style="color: var(--ready)">4</div>
+            </div>
+            <div class="kpi-card" id="kpi-attention">
+              <div class="kpi-label">Needs Attention</div>
+              <div class="kpi-value" style="color: var(--warn)">1</div>
+            </div>
+            <div class="kpi-card" id="kpi-blocked">
+              <div class="kpi-label">Blocked</div>
+              <div class="kpi-value" style="color: var(--blocked)">1</div>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel" id="service-checks" aria-labelledby="heading-checks">
+          <h2 id="heading-checks">Service &amp; Package Matrix</h2>
+          <div class="toolbar">
+            <div class="filter-group" role="group" aria-label="Filter rows by readiness status">
+              <button class="filter-btn" type="button" data-filter="all" aria-pressed="true">
+                All (6)
+              </button>
+              <button class="filter-btn" type="button" data-filter="ready" aria-pressed="false">
+                Ready (4)
+              </button>
+              <button class="filter-btn" type="button" data-filter="attention" aria-pressed="false">
+                Attention (1)
+              </button>
+              <button class="filter-btn" type="button" data-filter="blocked" aria-pressed="false">
+                Blocked (1)
+              </button>
+            </div>
+            <span class="count-note" id="visible-count" aria-live="polite">
+              Showing 6 of 6 rows
+            </span>
+          </div>
+
+          <div
+            class="table-scroll"
+            id="service-checks-scroll"
+            role="region"
+            aria-label="Release readiness status table"
+            tabindex="0"
+          >
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Workspace</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Owner</th>
+                  <th scope="col">Target Path</th>
+                  <th scope="col">Revision</th>
+                  <th scope="col">Gate Time</th>
+                  <th scope="col">Next Action</th>
+                </tr>
+              </thead>
+              <tbody id="status-rows">
+                <tr id="row-protocol" data-status="ready">
+                  <th scope="row"><code>@example/protocol</code></th>
+                  <td><span class="pill ready">Ready</span></td>
+                  <td>Core Contracts</td>
+                  <td><code>packages/protocol/src/schemas/drop-envelope.ts</code></td>
+                  <td><code>a1b2c3d4</code></td>
+                  <td>1.4s</td>
+                  <td>None — green</td>
+                </tr>
+                <tr id="row-skills" data-status="ready">
+                  <th scope="row"><code>@example/skills</code></th>
+                  <td><span class="pill ready">Ready</span></td>
+                  <td>Authoring UX</td>
+                  <td><code>packages/skills/skills/farmslot-drop/SKILL.md</code></td>
+                  <td><code>e5f60718</code></td>
+                  <td>0.9s</td>
+                  <td>None — green</td>
+                </tr>
+                <tr id="row-gateway" data-status="ready">
+                  <th scope="row"><code>@example/gateway</code></th>
+                  <td><span class="pill ready">Ready</span></td>
+                  <td>Runtime HTTP</td>
+                  <td><code>services/gateway/src/server/clip-http.ts</code></td>
+                  <td><code>90ab12cd</code></td>
+                  <td>3.2s</td>
+                  <td>None — green</td>
+                </tr>
+                <tr id="row-cli" data-status="ready">
+                  <th scope="row"><code>@example/cli</code></th>
+                  <td><span class="pill ready">Ready</span></td>
+                  <td>Developer Tools</td>
+                  <td><code>packages/cli/src/commands/drop-publish.ts</code></td>
+                  <td><code>34ef56ab</code></td>
+                  <td>1.1s</td>
+                  <td>None — green</td>
+                </tr>
+                <tr id="row-ui" data-status="attention">
+                  <th scope="row"><code>@example/web-ui</code></th>
+                  <td><span class="pill attention">Attention</span></td>
+                  <td>Frontend Review</td>
+                  <td><code>apps/web/src/components/clipboard/preview-frame.ts</code></td>
+                  <td><code>78cd90ef</code></td>
+                  <td>4.6s</td>
+                  <td>Verify 390 px drawer focus trap</td>
+                </tr>
+                <tr id="row-companion" data-status="blocked">
+                  <th scope="row"><code>@example/mobile</code></th>
+                  <td><span class="pill blocked">Blocked</span></td>
+                  <td>Mobile Shell</td>
+                  <td><code>apps/mobile/src/features/drops/artifact-sheet-adapter.tsx</code></td>
+                  <td><code>12fe34dc</code></td>
+                  <td>4.9s</td>
+                  <td>Clear stale revision retry assertion</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel" id="blocking-paths" aria-labelledby="heading-blocking">
+          <h2 id="heading-blocking">Blocking &amp; Attention Details</h2>
+          <div class="notes-grid">
+            <article class="note-card" id="detail-web-ui">
+              <h3>Attention — Preview Frame Focus</h3>
+              <p class="muted">
+                Verify keyboard navigation across
+                <code>apps/web/src/components/clipboard/preview-frame-controller-state.ts</code>
+                before clearing the release hold.
+              </p>
+              <p>
+                Checksum:
+                <code>sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08</code>
+              </p>
+            </article>
+            <article class="note-card" id="detail-mobile">
+              <h3>Blocked — Stale Revision Retry</h3>
+              <p class="muted">
+                Re-run the idempotent retry check in
+                <code>apps/mobile/src/features/drops/artifact-sheet-adapter.test.ts</code> after
+                updating the nonce guard.
+              </p>
+              <p>
+                Checksum:
+                <code>sha256:4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a</code>
+              </p>
+            </article>
+          </div>
+        </section>
+      </main>
+
+      <footer>
+        <span>Slug: <code>release-readiness-status</code></span>
+        <span>Share via <code>viewUrl</code> · Never share raw grant links</span>
+      </footer>
+    </div>
+
+    <script>
+      (function () {
+        const root = document.documentElement;
+        const themeBtn = document.getElementById('theme-toggle');
+        const media = window.matchMedia('(prefers-color-scheme: dark)');
+
+        function currentTheme() {
+          const explicit = root.getAttribute('data-theme');
+          if (explicit === 'dark' || explicit === 'light') return explicit;
+          return media.matches ? 'dark' : 'light';
+        }
+
+        function syncThemeButton() {
+          if (!themeBtn) return;
+          const isDark = currentTheme() === 'dark';
+          themeBtn.setAttribute('aria-pressed', String(isDark));
+          themeBtn.textContent = isDark ? 'Switch to light theme' : 'Switch to dark theme';
+          themeBtn.setAttribute(
+            'aria-label',
+            isDark ? 'Switch to light theme' : 'Switch to dark theme',
+          );
+        }
+
+        if (themeBtn) {
+          themeBtn.addEventListener('click', function () {
+            const next = currentTheme() === 'dark' ? 'light' : 'dark';
+            root.setAttribute('data-theme', next);
+            syncThemeButton();
+          });
+        }
+        if (typeof media.addEventListener === 'function') {
+          media.addEventListener('change', syncThemeButton);
+        }
+        syncThemeButton();
+
+        const filterButtons = Array.from(document.querySelectorAll('.filter-btn'));
+        const rows = Array.from(document.querySelectorAll('#status-rows tr'));
+        const countEl = document.getElementById('visible-count');
+
+        function applyFilter(filter) {
+          let visible = 0;
+          for (const row of rows) {
+            const match = filter === 'all' || row.getAttribute('data-status') === filter;
+            row.hidden = !match;
+            if (match) visible += 1;
+          }
+          for (const btn of filterButtons) {
+            btn.setAttribute('aria-pressed', String(btn.getAttribute('data-filter') === filter));
+          }
+          if (countEl) {
+            countEl.textContent = 'Showing ' + visible + ' of ' + rows.length + ' rows';
+          }
+        }
+
+        for (const btn of filterButtons) {
+          btn.addEventListener('click', function () {
+            applyFilter(btn.getAttribute('data-filter') || 'all');
+          });
+        }
+      })();
+    </script>
+  </body>
+</html>
