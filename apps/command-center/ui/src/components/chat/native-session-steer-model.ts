@@ -7,8 +7,6 @@ import {
   type ShortcutBindings,
 } from '../../utils/keyboard-shortcuts-registry.js';
 
-const ANYWHERE = { editable: false, terminal: false };
-
 export type NativeSessionSteerChipTone = 'default' | 'accent' | 'warn';
 
 export interface NativeSessionSteerChip {
@@ -42,6 +40,7 @@ export interface SplitDrawerShortcutTargetLike {
 
 export interface SplitDrawerShortcutEvent {
   key: string;
+  code?: string;
   metaKey?: boolean;
   ctrlKey?: boolean;
   shiftKey?: boolean;
@@ -100,14 +99,15 @@ export function isComposerFocusShortcutKey(
 
 /**
  * The Workspace-beside-chat chord itself: Cmd+Shift+D on a Mac and Ctrl+Shift+D elsewhere unless
- * rebound, from anywhere.
+ * rebound. Cmd and Ctrl chords run from text fields; an Option chord there types text instead.
  */
 export function isWorkspaceBesideChord(
   event: SplitDrawerShortcutEvent,
   mac = APPLE_PLATFORM,
   bindings: ShortcutBindings = DEFAULT_SHORTCUT_BINDINGS,
 ): boolean {
-  return matchesShortcut(event, 'sessions.workspaceBeside', bindings, ANYWHERE, mac);
+  const focus = { editable: isEditableShortcutTarget(event), terminal: false };
+  return matchesShortcut(event, 'sessions.workspaceBeside', bindings, focus, mac);
 }
 
 /** The chord, or the desktop-safe Cmd+D alias of a Mac while focus is outside text fields. */

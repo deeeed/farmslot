@@ -3,31 +3,11 @@
 import { formatChord, normalizeChord, parseChord } from './keyboard-chord.js';
 import {
   onPlatform,
+  resolveShortcutBindings,
   SHORTCUT_ACTIONS,
   type ShortcutAction,
   type ShortcutBindings,
 } from './keyboard-shortcuts-registry.js';
-
-/** The action other than `id` that already answers to `chord`, if any. */
-export function shortcutConflict(
-  id: string,
-  chord: string,
-  bindings: ShortcutBindings,
-  mac: boolean,
-): ShortcutAction | null {
-  const wanted = normalizeChord(chord, mac);
-  if (!wanted) return null;
-  return (
-    SHORTCUT_ACTIONS.find(
-      (action) =>
-        action.id !== id &&
-        onPlatform(action, mac) &&
-        (action.customizable ? (bindings.get(action.id) ?? []) : action.defaults).some(
-          (held) => normalizeChord(held, mac) === wanted,
-        ),
-    ) ?? null
-  );
-}
 
 /** Every pair of actions that answer to one chord, as `[holder, other, chord]`. */
 export function shortcutConflicts(
@@ -47,6 +27,28 @@ export function shortcutConflicts(
     }
   }
   return found;
+}
+
+/**
+ * Why overrides cannot be saved: `id` shares a chord with another action, here or on the other
+ * platform. Overrides follow the operator to every client, and off a Mac a Control chord is `Mod`.
+ */
+export function overrideConflict(
+  id: string,
+  overrides: Readonly<Record<string, string>>,
+  mac: boolean,
+): string | null {
+  for (const platform of [mac, !mac]) {
+    const clash = shortcutConflicts(resolveShortcutBindings(overrides, platform), platform).find(
+      ([holder, other]) => holder.id === id || other.id === id,
+    );
+    if (!clash) continue;
+    const [holder, other, chord] = clash;
+    const where = platform === mac ? '' : platform ? ' on a Mac' : ' off a Mac';
+    const taken = holder.id === id ? other : holder;
+    return `${formatChord(chord, platform)} is already ${taken.label}${where}. Rebind that one first.`;
+  }
+  return null;
 }
 
 /**

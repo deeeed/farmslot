@@ -10,6 +10,7 @@ import { shortcutGroups } from '../components/shared/keyboard-shortcuts-referenc
 import { slotViewKeyboardAction } from '../components/slot-view/slot-view-keyboard-model.js';
 
 import { resolveHistoryShortcutDirection } from './history-shortcuts.js';
+import { chordFromEvent } from './keyboard-chord.js';
 import { shortcutConflicts } from './keyboard-shortcuts-conflicts.js';
 import {
   CHORD_TIMEOUT_MS,
@@ -402,4 +403,28 @@ test('Command Palette and Co-Pilot open from a Mac terminal with Cmd only', () =
     ),
     true,
   );
+});
+
+test('AltGr text never runs a shortcut, even where it arrives as Ctrl+Alt', () => {
+  const bindings = resolveShortcutBindings({}, false);
+  const altGr = (key: string, code: string) => ({
+    ...press(key, { ctrlKey: true, altKey: true, code }),
+    getModifierState: (state: string) => state === 'AltGraph',
+  });
+  assert.equal(
+    stepGlobalShortcut(null, altGr('ń', 'KeyN'), FIELD, 0, false, bindings).action.kind,
+    'none',
+  );
+  assert.equal(
+    stepGlobalShortcut(
+      null,
+      press('n', { ctrlKey: true, altKey: true, code: 'KeyN' }),
+      FIELD,
+      0,
+      false,
+      bindings,
+    ).action.kind,
+    'new-session',
+  );
+  assert.equal(chordFromEvent(altGr('ń', 'KeyN'), false), null);
 });

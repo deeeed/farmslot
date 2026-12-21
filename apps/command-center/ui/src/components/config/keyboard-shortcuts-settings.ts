@@ -8,7 +8,6 @@ import { APPLE_PLATFORM, chordFromEvent, formatChord } from '../../utils/keyboar
 import {
   matchesShortcutSearch,
   reservedShortcutWarning,
-  shortcutConflict,
 } from '../../utils/keyboard-shortcuts-conflicts.js';
 import {
   liveShortcutBindings,
@@ -177,20 +176,8 @@ export class KeyboardShortcutsSettings extends LitElement {
     }
   }
 
-  /** Back to the defaults, unless another action took one of them meanwhile. */
+  /** Back to the defaults; the save refuses one that another action took meanwhile. */
   private reset(action: ShortcutAction): void {
-    const bindings = liveShortcutBindings();
-    for (const chord of action.defaults) {
-      const holder = shortcutConflict(action.id, chord, bindings, APPLE_PLATFORM);
-      if (holder) {
-        this.message = {
-          id: action.id,
-          tone: 'error',
-          text: `${formatChord(chord, APPLE_PLATFORM)} is now ${holder.label}. Rebind that one first.`,
-        };
-        return;
-      }
-    }
     this.message = null;
     void this.run(action.id, () => saveShortcutOverride(action.id, null));
   }
@@ -214,15 +201,6 @@ export class KeyboardShortcutsSettings extends LitElement {
         id: action.id,
         tone: 'error',
         text: `${label} types text. Add Cmd, Ctrl or Alt.`,
-      };
-      return;
-    }
-    const holder = shortcutConflict(action.id, chord, liveShortcutBindings(), APPLE_PLATFORM);
-    if (holder) {
-      this.message = {
-        id: action.id,
-        tone: 'error',
-        text: `${label} is already ${holder.label} (${SHORTCUT_GROUP_TITLES[holder.group]}). Rebind that one first.`,
       };
       return;
     }

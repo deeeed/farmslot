@@ -192,7 +192,7 @@ test('Alt+ArrowLeft/Right skip inside INPUT, TEXTAREA, SELECT, contentEditable, 
   }
 });
 
-test('installHistoryShortcuts binds in browser mode and skips cleanly in desktop mode', () => {
+test('installHistoryShortcuts binds in browser mode, and in desktop mode leaves the menu its chord', () => {
   const listeners: Array<(event: HistoryShortcutEventLike) => void> = [];
   const target = {
     addEventListener: (_type: 'keydown', listener: (event: HistoryShortcutEventLike) => void) => {
@@ -210,12 +210,17 @@ test('installHistoryShortcuts binds in browser mode and skips cleanly in desktop
   const desktopHistory = createHistoryRecorder();
   const cleanupDesktop = installHistoryShortcuts({
     isDesktop: () => true,
+    mac: true,
     target,
     history: desktopHistory.history,
   });
-  assert.equal(listeners.length, 0);
+  // The History menu owns Cmd+[; the page runs only Alt+Left.
+  assert.equal(listeners.length, 1);
+  listeners[0]?.(createKeyEvent({ metaKey: true, key: '[', code: 'BracketLeft' }));
+  listeners[0]?.(createKeyEvent({ altKey: true, key: 'ArrowLeft', code: 'ArrowLeft' }));
   cleanupDesktop();
-  assert.deepEqual(desktopHistory.calls, []);
+  assert.equal(listeners.length, 0);
+  assert.deepEqual(desktopHistory.calls, ['back']);
 
   const browserHistory = createHistoryRecorder();
   const cleanupBrowser = installHistoryShortcuts({

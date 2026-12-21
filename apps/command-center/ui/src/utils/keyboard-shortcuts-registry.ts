@@ -220,6 +220,13 @@ export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = [
     ),
     platform: 'mac',
   },
+  fixed(
+    'sessions.clearGrid',
+    'sessions',
+    'Sessions grid: close every displayed pane',
+    [],
+    ['Alt+Shift+W'],
+  ),
   fixed('workbench.step', 'sessions', 'Workbench: next or previous session', [
     'j',
     'k',

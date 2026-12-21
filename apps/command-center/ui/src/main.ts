@@ -26,11 +26,10 @@ async function start(): Promise<void> {
     );
   }
   await import('./start.js');
-  if (!isDesktopClient()) {
-    // Imported after the desktop connection, like every gateway consumer: overrides live there.
-    const { liveShortcutBindings } = await import('./utils/keyboard-shortcuts-live.js');
-    installHistoryShortcuts({ bindings: liveShortcutBindings });
-  }
+  // The shell feeds this module the operator's overrides; the desktop app's History menu keeps
+  // the first chord of Back and Forward.
+  const { liveShortcutBindings } = await import('./utils/keyboard-shortcuts-live.js');
+  installHistoryShortcuts({ bindings: liveShortcutBindings });
 }
 
 void start().catch((error: unknown) => {

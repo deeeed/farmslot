@@ -146,18 +146,38 @@ export function createHistoryShortcutHandler(
   };
 }
 
+/** In the desktop app the History menu owns each action's first chord; the page runs the others. */
+function withoutMenuChords(read: () => ShortcutBindings): () => ShortcutBindings {
+  let source: ShortcutBindings | null = null;
+  let result: ShortcutBindings = DEFAULT_SHORTCUT_BINDINGS;
+  return () => {
+    const bindings = read();
+    if (bindings !== source) {
+      source = bindings;
+      const next = new Map(bindings);
+      for (const id of HISTORY_IDS) next.set(id, (bindings.get(id) ?? []).slice(1));
+      result = next;
+    }
+    return result;
+  };
+}
+
 /**
- * Installs browser-only Back/Forward keyboard shortcuts (`Cmd+[` / `Cmd+]` and
- * non-editable `Alt+ArrowLeft` / `Alt+ArrowRight`). Skipped in the Electron
- * desktop client, where native `History` menu accelerators own navigation.
+ * Installs Back/Forward keyboard shortcuts (`Cmd+[` / `Cmd+]`, and `Alt+ArrowLeft` /
+ * `Alt+ArrowRight` outside text fields, unless rebound). In the Electron desktop client the
+ * History menu's accelerators own the first chord of each, so the page handles only the rest.
  */
 export function installHistoryShortcuts(options: InstallHistoryShortcutsOptions = {}): () => void {
   const isDesktop = options.isDesktop ?? isDesktopClient;
-  if (isDesktop()) return () => {};
   const target = options.target ?? (typeof window !== 'undefined' ? window : undefined);
   const history = options.history ?? (typeof window !== 'undefined' ? window.history : undefined);
   if (!target || !history) return () => {};
-  const handleKeydown = createHistoryShortcutHandler(history, options.bindings, options.mac);
+  const bindings = options.bindings ?? (() => DEFAULT_SHORTCUT_BINDINGS);
+  const handleKeydown = createHistoryShortcutHandler(
+    history,
+    isDesktop() ? withoutMenuChords(bindings) : bindings,
+    options.mac,
+  );
   const listener = (event: HistoryShortcutEventLike) => {
     handleKeydown(event);
   };

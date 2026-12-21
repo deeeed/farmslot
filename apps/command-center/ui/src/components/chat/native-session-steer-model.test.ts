@@ -53,6 +53,11 @@ test('isSplitDrawerShortcutKey matches Cmd+Shift+D / Ctrl+Shift+D always and des
     true,
   );
   assert.equal(isWorkspaceBesideChord({ key: 'd', metaKey: true }, true, rebound), false);
+  // An Option chord types text in a field, so there it never toggles the Workspace.
+  const option = resolveShortcutBindings({ 'sessions.workspaceBeside': 'Alt+A' }, true);
+  const typed = { key: 'å', code: 'KeyA', altKey: true };
+  assert.equal(isSplitDrawerShortcutKey({ ...typed, target: textareaTarget }, true, option), false);
+  assert.equal(isSplitDrawerShortcutKey({ ...typed, target: buttonTarget }, true, option), true);
 
   // Cmd+D stays hands-off inside editable inputs, textareas, contenteditable, and code editors.
   for (const target of [inputTarget, textareaTarget, contentEditableTarget, editorDescendant])

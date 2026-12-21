@@ -8,6 +8,15 @@ export interface ChordKeyEvent {
   ctrlKey?: boolean;
   altKey?: boolean;
   shiftKey?: boolean;
+  getModifierState?(key: string): boolean;
+}
+
+/**
+ * AltGr types text: on Windows it arrives as Ctrl+Alt, so its presses are never shortcuts nor
+ * something to record.
+ */
+function typesWithAltGraph(event: ChordKeyEvent): boolean {
+  return Boolean(event.getModifierState?.('AltGraph'));
 }
 
 export interface Chord {
@@ -120,7 +129,7 @@ export function normalizeChord(text: string, mac: boolean): string | null {
 /** The chord a key press makes, for recording one. Null for a lone modifier or an unknown key. */
 export function chordFromEvent(event: ChordKeyEvent, mac: boolean): string | null {
   const key = chordKeyOf(event);
-  if (!key) return null;
+  if (!key || typesWithAltGraph(event)) return null;
   const primary = mac ? event.metaKey : event.ctrlKey;
   // Off a Mac the Windows key is no shortcut modifier the browser lets a page use.
   if (!mac && event.metaKey) return null;
@@ -141,6 +150,7 @@ export function matchesChord(event: ChordKeyEvent, chord: Chord, mac: boolean): 
   const ctrl = mac ? chord.ctrl : false;
   const mod = mac ? chord.mod : chord.mod || chord.ctrl;
   return (
+    !typesWithAltGraph(event) &&
     primary === mod &&
     control === ctrl &&
     !meta &&

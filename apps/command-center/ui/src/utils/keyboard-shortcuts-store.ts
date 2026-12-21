@@ -1,6 +1,7 @@
 // The operator's keyboard shortcut overrides, which the gateway keeps per identity so Web and
 // Desktop share them. Feeds the bindings in force (`keyboard-shortcuts-live.ts`).
 import { APPLE_PLATFORM } from './keyboard-chord.js';
+import { overrideConflict } from './keyboard-shortcuts-conflicts.js';
 import { setLiveShortcutBindings } from './keyboard-shortcuts-live.js';
 import { resolveShortcutBindings, shortcutAction } from './keyboard-shortcuts-registry.js';
 import { readOperatorPrefs, saveOperatorPrefs, subscribeOperatorPrefs } from './operator-prefs.js';
@@ -49,6 +50,9 @@ export function saveShortcutOverride(id: string, chord: string | null): Promise<
   return editOverrides((overrides) => {
     if (chord) overrides[id] = chord;
     else delete overrides[id];
+    // Checked against the overrides this edit starts from, so two quick edits cannot both take a key.
+    const conflict = overrideConflict(id, overrides, APPLE_PLATFORM);
+    if (conflict) throw new Error(conflict);
     return overrides;
   });
 }
