@@ -1,0 +1,1 @@
+- Standalone sessions group by repo instead of "No repo": the gateway fills unset `repo` and `branch` work links from the host-detected `cwdGit`, without touching explicit links or a farm run project. Existing sessions heal on the next list, and `repo:` and `branch:` search finds them.

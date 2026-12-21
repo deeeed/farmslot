@@ -17,7 +17,10 @@ import {
   type WorkbenchRecord,
 } from '@farmslot/protocol';
 
-import type { SessionLinksRecord } from '../native-control/session-links-store.js';
+import {
+  effectiveWorkLinks,
+  type SessionLinksRecord,
+} from '../native-control/session-links-store.js';
 import type { SessionTaskRead } from '../native-control/session-task.js';
 
 import type { WorkbenchProjectedItem, WorkbenchProjectionSnapshot } from './types.js';
@@ -223,7 +226,7 @@ function buildNativeDetail(
   const { executionNodeId, sessionId } = record.ref;
   const linkRecord = lookup.linkRecordBySession?.(executionNodeId, sessionId);
   const live = lookup.liveSessionByKey?.(executionNodeId, sessionId);
-  const workLinks = linkRecord?.workLinks ?? live?.workLinks;
+  const workLinks = effectiveWorkLinks(linkRecord, live);
   const prs: WorkbenchPrDetail[] = (workLinks?.prs ?? []).map((pr) => {
     const ci = snapshot.prCiByKey.get(nativeSessionPrKey(pr));
     return {

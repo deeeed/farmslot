@@ -1,0 +1,1 @@
+- `NativeSessionInfo.cwdGit` carries the repo and branch the owning host detected for the session cwd, and `withDetectedGitLinks` fills unset work-link `repo` and `branch` from it.

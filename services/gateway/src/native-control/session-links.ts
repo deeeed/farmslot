@@ -9,6 +9,7 @@ import {
   type MonitoredPRIdentity,
   NATIVE_SESSION_OPENING_PROMPT_SNIPPET_MAX,
   type NativeSessionAttributionClaim,
+  type NativeSessionCwdGit,
   type NativeSessionHierarchy,
   type NativeSessionInfo,
   nativeSessionSearchState,
@@ -30,6 +31,7 @@ import { isStandaloneAdmin, nativeRouteOwner } from '../security/native-standalo
 import { observeWorkGraphSessionState } from '../work-graph/session-nodes.js';
 
 import {
+  effectiveWorkLinks,
   SessionLinksIndex,
   type SessionLinksRecord,
   SessionLinksStore,
@@ -153,6 +155,7 @@ type SessionRow = {
   ownerPrincipalId?: string;
   state?: NativeSessionInfo['state'];
   generation?: string;
+  cwdGit?: NativeSessionCwdGit;
 };
 
 /** The record for a session row, only when the row's node and owner both match it. */
@@ -167,11 +170,13 @@ export function decorateNativeSession<T extends SessionRow>(
 ): T & Partial<Pick<NativeSessionInfo, 'hierarchy' | 'workLinks' | 'openingPromptSnippet'>> {
   const ref = { executionNodeId: session.executionNodeId ?? 'local', sessionId: session.id };
   const record = ownedRecord(ref, session.ownerPrincipalId);
-  if (!record) return session;
+  // Unrecorded sessions still group by the repo their own host detected.
+  const workLinks = effectiveWorkLinks(record, session);
+  if (!record) return workLinks ? { ...session, workLinks } : session;
   return {
     ...session,
     ...(record.hierarchy ? { hierarchy: record.hierarchy } : {}),
-    workLinks: record.workLinks,
+    ...(workLinks ? { workLinks } : {}),
     ...(record.openingPromptSnippet ? { openingPromptSnippet: record.openingPromptSnippet } : {}),
   };
 }
@@ -182,6 +187,7 @@ export function decorateNativeSession<T extends SessionRow>(
  * keeps `updatedAt` so observing an old session never moves it up the results.
  */
 export function noteSessionState(session: SessionRow): void {
+  noteDetectedGit(session);
   if (!session.state && !session.generation) return;
   if (session.state) observeWorkGraphSessionState(session);
   const ref = { executionNodeId: session.executionNodeId ?? 'local', sessionId: session.id };
@@ -196,6 +202,20 @@ export function noteSessionState(session: SessionRow): void {
       ...(nextGeneration ? { generation: nextGeneration } : {}),
     });
   }
+}
+
+/**
+ * Keeps the host-detected repo and branch on the record, apart from explicit links, so `repo:` and
+ * `branch:` search find sessions that never set them. Written only on change, keeping `updatedAt`.
+ */
+function noteDetectedGit(session: SessionRow): void {
+  if (!session.cwdGit) return;
+  const ref = { executionNodeId: session.executionNodeId ?? 'local', sessionId: session.id };
+  const record = ownedRecord(ref, session.ownerPrincipalId);
+  const { repo, branch } = session.cwdGit;
+  if (!record || (record.detectedGit?.repo === repo && record.detectedGit?.branch === branch))
+    return;
+  saveSessionLinks({ ...record, detectedGit: session.cwdGit });
 }
 
 /** A close the caller's native host confirmed for this owner's local session. */

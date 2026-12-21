@@ -24,7 +24,7 @@ import type { NativeSessionAdvertisedCommand } from './native-session-commands.j
 import type {
   NativeSessionAttributionClaim,
   NativeSessionHierarchy,
-  NativeSessionWorkLinks,
+  NativeSessionLinkProjection,
   NativeSessionWorkLinksInput,
 } from './native-session-links.js';
 import type { NativeSessionGrowth, NativeSessionSummary } from './native-session-summary.js';
@@ -283,7 +283,11 @@ export interface NativeSessionRespondParams
   requestId: string;
 }
 export interface NativeSessionInfo
-  extends Partial<NativeProcessExitEvidence>, NativeSessionWaiting, NativeSessionGrowth {
+  extends
+    Partial<NativeProcessExitEvidence>,
+    NativeSessionWaiting,
+    NativeSessionGrowth,
+    NativeSessionLinkProjection {
   /** Host-journal-confirmed reviewer identity. Absent on legacy hosts or uncertain writes. */
   workerLaunchDigest?: string;
   /** Durable maintenance receipts. Pending operations are reconciled, never replayed. */
@@ -354,11 +358,6 @@ export interface NativeSessionInfo
   liveUsage?: LiveSessionUsage;
   state: 'starting' | 'idle' | 'waiting' | 'running' | 'closing' | 'closed' | 'failed';
   closedAt?: string; // When `state` became `closed`; absent on sessions older hosts closed.
-  /** ADR-079 gateway projection from the session-links record; never read from journals. */
-  hierarchy?: NativeSessionHierarchy;
-  workLinks?: NativeSessionWorkLinks;
-  /** First prompt captured at send time, capped at 512 characters. */
-  openingPromptSnippet?: string;
 }
 export const NativeSessionEventTypes = {
   SESSION_STARTED: 'session.started',

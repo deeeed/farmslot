@@ -1,0 +1,1 @@
+- Native session create, ensure, list and read responses include `cwdGit`: the `owner/repo` of the cwd origin remote (SSH aliases, scp and HTTPS forms), or the main checkout folder name when there is no origin, plus the current branch or short SHA. Linked worktrees report their repository, never the worktree folder. Reads are cached per directory and refresh in the background.
