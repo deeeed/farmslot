@@ -112,6 +112,8 @@ function acceptInput() {
   }
 }
 const actualExec = await import('../core/exec.js');
+// Real subprocesses (clock probe, hook-file reads) still running under the mocked clock.
+let realExecs = 0;
 mock.module('../core/exec.js', {
   namedExports: {
     ...actualExec,
@@ -142,7 +144,12 @@ mock.module('../core/exec.js', {
       }
       if (command.includes('ps -')) return { exitCode: 0, stdout: '123', stderr: '' };
       assert.doesNotMatch(command, /tmux/, 'unhandled tmux must never reach a real server');
-      return actualExec.execFileArgv(argv, options);
+      realExecs++;
+      try {
+        return await actualExec.execFileArgv(argv, options);
+      } finally {
+        realExecs--;
+      }
     },
   },
 });
@@ -199,10 +206,11 @@ for (const rejected of ['missing', 'foreign-pane', 'stale', 'wrong-prompt'] as c
         settled = true;
       },
     );
-    // Advance the deadline while allowing the real hook-file reads to complete.
-    const deadline = performance.now() + 1_000;
-    while (!settled && performance.now() < deadline) {
-      t.mock.timers.tick(1);
+    // Advance the acceptance deadline only between real subprocesses: their timeout timers share
+    // the mocked setTimeout, so ticking during one times it out before it exits on a busy runner.
+    const hangGuard = performance.now() + 15_000;
+    while (!settled && performance.now() < hangGuard) {
+      if (realExecs === 0) t.mock.timers.tick(1);
       await setImmediate();
     }
     assert.equal(settled, true, 'receipt observation must finish under the mocked clock');
