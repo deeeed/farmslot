@@ -28,7 +28,8 @@ test('list rows, tabs and links have hover and keyboard focus rules', () => {
       assert.ok(cssDeclarations(css, `${selector}:focus-visible`).outline, `${sheet} ${selector}`);
     }
   }
-  // Comparison steps are not focusable, so they only take hover.
-  const step = cssDeclarations(runCompareStyles.cssText, '.step-row.clickable:hover .step-cell');
-  assert.ok(step.background);
+  // A comparison step is one button whose two cells carry the background.
+  const step = (selector: string) => cssDeclarations(runCompareStyles.cssText, selector);
+  assert.ok(step('.step-row.clickable:hover .step-cell').background);
+  assert.ok(step('.step-row.clickable:focus-visible').outline);
 });

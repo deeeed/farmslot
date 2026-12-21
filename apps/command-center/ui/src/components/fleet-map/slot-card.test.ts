@@ -396,3 +396,17 @@ test('enabled ready rows with a config error or missing pool entry show their re
   assert.match(rendered, /title=pool JSON parse failed >config error</);
   assert.match(rendered, />not in pool</);
 });
+
+test('the run family link takes its color from the stylesheet, so hover can change it', () => {
+  const run = {
+    id: 'run-1',
+    familyId: 'family-1',
+    status: 'running',
+    steps: [],
+    ticketOrPr: 'T-1',
+  };
+  const text = litText(Reflect.get(SlotCard.prototype, 'renderRunBadge').call(new SlotCard(), run));
+  const link = text.match(/<a\b[^>]*?class="run-family-link"[^>]*/)?.[0];
+  assert.ok(link, 'family link rendered');
+  assert.doesNotMatch(link, /\sstyle=/);
+});

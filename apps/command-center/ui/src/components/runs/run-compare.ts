@@ -491,15 +491,15 @@ export class RunCompare extends LitElement {
     const selected = this.selectedStepName === stepName;
 
     return html`
-      <div
+      <button
+        type="button"
         class="step-row clickable ${selected ? 'selected' : ''}"
-        @click=${() => {
-          this.selectedStepName = stepName;
-        }}
+        aria-pressed=${selected ? 'true' : 'false'}
+        @click=${() => (this.selectedStepName = stepName)}
       >
         ${this.renderStepCell(stepName, stepA, isDiff)}
         ${this.renderStepCell(stepName, stepB, isDiff)}
-      </div>
+      </button>
     `;
   }
 

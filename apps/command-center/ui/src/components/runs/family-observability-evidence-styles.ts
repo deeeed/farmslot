@@ -2,7 +2,10 @@ import { css, unsafeCSS } from 'lit';
 
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 
+import { familyRowAffordanceStyles } from './family-observability-affordance-styles.js';
+
 export const familyObservabilityEvidenceStyles = css`
+  ${familyRowAffordanceStyles}
   .evidence-provenance-note {
     margin: ${unsafeCSS(spacing.sm)} 0;
     padding: ${unsafeCSS(spacing.sm)};
@@ -280,6 +283,15 @@ export const familyObservabilityEvidenceStyles = css`
     overflow: auto;
     margin-top: ${unsafeCSS(spacing.sm)};
   }
+  .recipe-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: ${unsafeCSS(spacing.sm)};
+    align-items: center;
+    margin-top: ${unsafeCSS(spacing.md)};
+    padding-top: ${unsafeCSS(spacing.sm)};
+    border-top: 1px solid ${unsafeCSS(colors.textMuted)}22;
+  }
   .action-btn:disabled {
     opacity: 0.4;
     cursor: not-allowed;
@@ -333,17 +345,6 @@ export const familyObservabilityEvidenceStyles = css`
   .run-item.terminal-alert.selected {
     border-color: ${unsafeCSS(colors.accent)}66;
     border-left-color: var(--run-status-color);
-  }
-  /* An overlay, so the selected tint and terminal-status gradient stay readable. */
-  .run-item:hover,
-  .comparison-card:hover {
-    box-shadow: inset 0 0 0 100vmax ${unsafeCSS(colors.textPrimary)}0d;
-  }
-  .run-item:focus-visible,
-  .comparison-card:focus-visible,
-  .token-session-link:focus-visible {
-    outline: 1.5px solid ${unsafeCSS(colors.accent)};
-    outline-offset: -1px;
   }
   .run-item-top {
     display: flex;
@@ -408,7 +409,6 @@ export const familyObservabilityEvidenceStyles = css`
     font-size: 12px;
   }
   .ticket-link:hover,
-  .token-session-link:hover,
   .slot-link:hover {
     text-decoration: underline;
   }
