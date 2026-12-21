@@ -86,6 +86,8 @@ cp "$REPO_ROOT/scripts/finish-dist-build.mjs" "$STUB_REPO/scripts/finish-dist-bu
 cp "$REPO_ROOT/scripts/build-meta.mjs" "$STUB_REPO/scripts/build-meta.mjs"
 cp "$REPO_ROOT/scripts/lib/deploy-paths.mts" "$STUB_REPO/scripts/lib/deploy-paths.mts"
 cp "$REPO_ROOT/scripts/lib/node-token.sh" "$STUB_REPO/scripts/lib/node-token.sh"
+cp "$REPO_ROOT/scripts/lib/node-gateway-url.sh" "$STUB_REPO/scripts/lib/node-gateway-url.sh"
+cp "$REPO_ROOT/scripts/lib/systemd-unit-env.sh" "$STUB_REPO/scripts/lib/systemd-unit-env.sh"
 cp "$REPO_ROOT/scripts/lib/launchd-reload.sh" "$STUB_REPO/scripts/lib/launchd-reload.sh"
 cat > "$STUB_REPO/scripts/lib/node-cli-refresh.sh" <<'EOF'
 # stubbed for plist PATH verification

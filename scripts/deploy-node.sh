@@ -54,6 +54,8 @@ exec </dev/null
 echo "[deploy] starting deploy-node.sh" >&2
 
 INSTANCE="${FARMSLOT_NODE_INSTANCE:-prod}"
+# The caller's own GATEWAY_PORT override, for the commands a failed verify suggests.
+CALLER_GATEWAY_PORT="${GATEWAY_PORT:-}"
 DEPLOY_HOME=""
 DRY_RUN=false
 NODE_TOKEN_FILE=""
@@ -353,10 +355,13 @@ else
   export RSYNC_RSH="ssh -o ConnectTimeout=10"
 fi
 
-if [[ "$IS_LOCAL" != true && "$NODE_TOKEN_FROM_FILE" != true && "$CLI_ONLY" != true && "$PACKS_ONLY" != true && "$DRY_RUN" != true ]]; then
-  echo "[deploy] ERROR: remote deployment requires --node-token-file with a credential bound to $MACHINE" >&2
-  exit 1
+# A node token is bound to one machine: a remote target never takes the one in this
+# shell's environment. Without --node-token-file an update keeps the token the target
+# already uses (looked up below) and refuses a target that has none.
+if [[ "$IS_LOCAL" != true && "$NODE_TOKEN_FROM_FILE" != true && -n "${FARMSLOT_NODE_TOKEN:-}" ]]; then
+  echo "[deploy] ignoring FARMSLOT_NODE_TOKEN from this shell for remote $MACHINE; pass --node-token-file to replace its token" >&2
 fi
+if [[ "$IS_LOCAL" != true && "$NODE_TOKEN_FROM_FILE" != true ]]; then unset FARMSLOT_NODE_TOKEN; fi
 
 # --- Detect OS ---
 # Never print the failing command or its arguments. They can contain credentials.
@@ -401,7 +406,20 @@ eval "$DEPLOY_PATH_VALUES"
 export FARMSLOT_POOL_DIR="$SOURCE_POOL_DIR" FARMSLOT_PROJECTS_DIR="$SOURCE_PROJECTS_DIR" FARMSLOT_HOME="$SOURCE_HOME"
 
 if [[ "$DRY_RUN" == true && -z "$GATEWAY_IP" ]]; then GATEWAY_IP=127.0.0.1; fi
-if [[ -z "$GATEWAY_IP" ]]; then
+# The URL the node dials, and so the GW_URL its workers get from the gateway. An update
+# without [gateway-ip] keeps the one the installed node already dials.
+NODE_GATEWAY_URL=""
+if [[ -z "$GATEWAY_IP" && "$PACKS_ONLY" != true ]]; then
+  source "$SCRIPT_DIR/lib/node-gateway-url.sh"
+  if ! NODE_GATEWAY_URL=$(installed_gateway_url); then
+    echo "[deploy] ERROR: kept no gateway URL for $MACHINE; see above" >&2
+    exit 1
+  fi
+  if [[ -n "$NODE_GATEWAY_URL" ]]; then
+    echo "[deploy] keeping the gateway URL the installed node service dials (pass [gateway-ip] to change it)"
+  fi
+fi
+if [[ -z "$NODE_GATEWAY_URL" && -z "$GATEWAY_IP" ]]; then
   if [[ "$IS_LOCAL" == true ]]; then
     GATEWAY_IP="127.0.0.1"
   else
@@ -415,8 +433,7 @@ if [[ -z "$GATEWAY_IP" ]]; then
     fi
   fi
 fi
-# The URL the node dials, and so the GW_URL its workers get from the gateway.
-NODE_GATEWAY_URL="ws://${GATEWAY_IP}:${GATEWAY_PORT}"
+if [[ -z "$NODE_GATEWAY_URL" ]]; then NODE_GATEWAY_URL="ws://${GATEWAY_IP}:${GATEWAY_PORT}"; fi
 # --drain talks to the gateway this node registers with, at the address the node dials, never
 # the CLI's active profile or FARMSLOT_URL: prod and dev nodes share a machine name and differ
 # only by gateway port, and a LAN-bound gateway may not listen on localhost at all.
@@ -514,87 +531,8 @@ if [[ "$DRY_RUN" != true && "$NATIVE_OWNER_EXPLICIT" != x ]]; then
       fi
     fi
   elif [[ "$REMOTE_OS" == Linux ]]; then
-    native_unit="$REMOTE_HOME/.config/systemd/user/${UNIT_NAME}.service"
-    native_unit_quoted=$(printf '%q' "$native_unit")
-    # Parse the systemd unit on the execution node and return only the effective
-    # public FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID value (last assignment wins, never
-    # transporting unrelated Environment= values or credentials over SSH/argv).
-    LINUX_NATIVE_OWNER_READER='import os, sys
-path = sys.argv[1]
-if not os.path.lexists(path):
-    sys.exit(0)
-if not os.path.isfile(path):
-    print("not a regular file", file=sys.stderr)
-    sys.exit(1)
-with open(path, encoding="utf-8", errors="replace") as fh:
-    raw_lines = fh.read().splitlines()
-# Join systemd backslash line continuations within [Service].
-lines = []
-buf = ""
-for raw in raw_lines:
-    stripped = raw.lstrip()
-    if not buf and (not stripped or stripped.startswith("#") or stripped.startswith(";")):
-        continue
-    if raw.endswith("\\"):
-        buf += raw[:-1]
-    else:
-        lines.append(buf + raw)
-        buf = ""
-if buf:
-    lines.append(buf)
-in_service = False
-key = "FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID="
-effective = ""
-for line in lines:
-    s = line.strip()
-    if s.startswith("[") and s.endswith("]"):
-        in_service = (s == "[Service]")
-        continue
-    if not in_service or not s.startswith("Environment="):
-        continue
-    rest = s[len("Environment="):].strip()
-    if not rest:
-        effective = ""
-        continue
-    i = 0
-    n = len(rest)
-    while i < n:
-        while i < n and rest[i].isspace():
-            i += 1
-        if i >= n:
-            break
-        if rest[i] == "\"":
-            i += 1
-            tok = []
-            while i < n and rest[i] != "\"":
-                if rest[i] == "\\" and i + 1 < n and rest[i + 1] in ("\\", "\""):
-                    tok.append(rest[i + 1])
-                    i += 2
-                elif rest[i] == "%" and i + 1 < n and rest[i + 1] == "%":
-                    tok.append("%")
-                    i += 2
-                else:
-                    tok.append(rest[i])
-                    i += 1
-            if i < n and rest[i] == "\"":
-                i += 1
-            token = "".join(tok)
-        else:
-            tok = []
-            while i < n and not rest[i].isspace():
-                if rest[i] == "%" and i + 1 < n and rest[i + 1] == "%":
-                    tok.append("%")
-                    i += 2
-                else:
-                    tok.append(rest[i])
-                    i += 1
-            token = "".join(tok)
-        if token.startswith(key):
-            effective = token[len(key):]
-if effective:
-    sys.stdout.write(effective)
-'
-    FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID=$(run "python3 -c $(printf '%q' "$LINUX_NATIVE_OWNER_READER") $native_unit_quoted")
+    source "$SCRIPT_DIR/lib/systemd-unit-env.sh"
+    FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID=$(systemd_unit_env_value "$REMOTE_HOME/.config/systemd/user/${UNIT_NAME}.service" FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID)
   fi
 fi
 
@@ -667,13 +605,23 @@ if [[ "$DRY_RUN" != true && -z "${FARMSLOT_NODE_TOKEN:-}" && "$NO_NODE_TOKEN" !=
     echo "[deploy] the node reads its token from $NODE_ENV_TOKEN_FILE; the service definition carries none"
   else
     FARMSLOT_NODE_TOKEN=$(service_definition_node_token)
+    # The node takes a blank token for none; a token file may not hold whitespace either.
+    if [[ "$FARMSLOT_NODE_TOKEN" =~ [[:space:]] ]]; then
+      echo "[deploy] ERROR: the node token the existing service definition on $MACHINE carries is blank or holds whitespace; pass --node-token-file" >&2
+      exit 1
+    fi
     if [[ -n "$FARMSLOT_NODE_TOKEN" ]]; then
       echo "[deploy] keeping the node token the existing service definition carries"
     fi
   fi
 fi
 if [[ "$DRY_RUN" != true && -z "${FARMSLOT_NODE_TOKEN:-}" && -z "$NODE_ENV_TOKEN_FILE" && "$NO_NODE_TOKEN" != true ]]; then
-  echo "[deploy] ERROR: no node token for $MACHINE: none was given and the existing service definition carries none." >&2
+  if [[ "$IS_LOCAL" != true ]]; then
+    echo "[deploy] ERROR: remote deployment requires --node-token-file with a credential bound to $MACHINE" >&2
+    echo "[deploy] None was given, and the existing service definition and .env on $MACHINE carry none." >&2
+  else
+    echo "[deploy] ERROR: no node token for $MACHINE: none was given and the existing service definition carries none." >&2
+  fi
   echo "[deploy] A node without one fails gateway authentication (token_missing). Pass --node-token-file <private file>" >&2
   echo "[deploy] (farmdev on macwork: ~/.farmslot-automation/<machine>-node-automation.secret), or --no-node-token for a solo-mode gateway." >&2
   echo "[deploy] To refresh only the CLI, use --cli-only: it never rewrites the service definition." >&2
@@ -695,7 +643,7 @@ launchd_auth_env_xml() {
 systemd_auth_env_lines() {
   if [[ -n "$DEPLOYED_NODE_TOKEN" ]]; then
     printf 'Environment="FARMSLOT_NODE_TOKEN=%s"
-' "$(printf '%s' "$DEPLOYED_NODE_TOKEN" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+' "$(printf '%s' "$DEPLOYED_NODE_TOKEN" | sed 's/\\/\\\\/g; s/"/\\"/g; s/%/%%/g')"
   fi
 }
 
@@ -970,7 +918,7 @@ $(launchd_node_arguments)
     <key>EnvironmentVariables</key>
     <dict>
         <key>GATEWAY_URL</key>
-        <string>${NODE_GATEWAY_URL}</string>
+        <string>$(printf '%s' "$NODE_GATEWAY_URL" | xml_escape)</string>
         <key>MACHINE_NAME</key>
         <string>${NODE_MACHINE_NAME}</string>
         <key>CAPTURE_HELPER_PATH</key>
