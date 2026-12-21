@@ -2,16 +2,16 @@ import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import { Pressable, Text } from 'react-native';
 import Animated, {
+  type DerivedValue,
   Extrapolation,
   interpolate,
-  type SharedValue,
   useAnimatedStyle,
 } from 'react-native-reanimated';
 
 import { runCardStyles as styles } from '../styles/run-card.styles';
 
 export interface SwipeArchiveActionProps {
-  progress: SharedValue<number>;
+  progress: DerivedValue<number>;
   archiving: boolean;
   ticketOrPr: string;
   onPress: () => void;
