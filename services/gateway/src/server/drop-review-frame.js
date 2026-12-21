@@ -2,7 +2,7 @@
 // one MessagePort to the host. It sends targets and layout reports, and takes mode and reveal
 // commands; it is never given notes, grants or credentials. Inlined by drop-review.ts.
 /* global inspector */
-const { ready, parentOrigin } = inspector.config;
+const { ready, parentOrigin, formImage } = inspector.config;
 const SETTLE_MS = 120;
 const SAMPLE_GAP_MS = 150;
 const UNSTABLE_MS = 3000;
@@ -109,15 +109,16 @@ function isBackdrop(el, svg) {
 /** The element a pointer event is about. Only a miss, on bare canvas, looks around for a part. */
 function targetOf({ target, clientX, clientY }) {
   if (!(target instanceof Element)) return undefined;
+  const direct = inspector.partOf(target);
   const svg = inspector.drawingOf(target);
-  if (svg && isBackdrop(target, svg))
+  if (svg && direct === target && isBackdrop(target, svg))
     for (const [x, y] of REACH) {
       const near = document.elementFromPoint(clientX + x, clientY + y);
       if (!near || near === target || near === svg || !svg.contains(near)) continue;
       const part = inspector.partOf(near);
       if (part.id) return part;
     }
-  return inspector.partOf(target);
+  return direct;
 }
 
 function pick(event) {
@@ -210,14 +211,9 @@ async function settle() {
 
 /** An image's id can stand in for a method of the form that owns it. */
 function freeFormMethods() {
-  // A form that starts inside a table owns what follows it there, without being around it.
-  const tables = new Set();
-  for (const form of document.querySelectorAll('table form')) tables.add(form.closest('table'));
-  for (const image of document.querySelectorAll('img[id]')) {
-    if (!(image.id in HTMLFormElement.prototype)) continue;
-    let at = image.parentElement;
-    while (at && at.localName !== 'form' && !tables.has(at)) at = at.parentElement;
-    if (at) image.removeAttribute('id');
+  for (const image of document.querySelectorAll(`[${formImage}]`)) {
+    image.removeAttribute(formImage);
+    if (image.id in HTMLFormElement.prototype) image.removeAttribute('id');
   }
 }
 

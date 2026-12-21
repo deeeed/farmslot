@@ -100,6 +100,20 @@ function keptVoid(tag: string, attributes: Record<string, string>): string | und
   return `<link rel="stylesheet" href="${escapeAttribute(href)}"${media}>`;
 }
 
+/** On an image a form owns: its id can stand in for one of the form's methods. */
+export const DROP_FORM_IMAGE = 'data-farmslot-form-image';
+
+interface CheckedRadio {
+  /** Where its tag is in the output. */
+  at: number;
+  /** The form around it, or empty. */
+  form: string;
+  attributes: Record<string, string>;
+}
+
+const isCheckedRadio = ({ type, name, checked }: Record<string, string | undefined>) =>
+  Boolean(name) && checked !== undefined && type?.toLowerCase() === 'radio';
+
 /** Rebuilds markup from parser events, so nothing of the source is copied through unread. */
 class StaticCopy {
   doctype = '';
@@ -110,24 +124,35 @@ class StaticCopy {
   private css: string | undefined;
   private forms = 0;
   private form = '';
-  /** The form (empty for none) that first used each radio group's name. */
-  private readonly radios = new Map<string, string>();
+  private readonly formIds = new Set<string>();
+  private readonly checked: CheckedRadio[] = [];
 
   get html(): string {
+    this.settleRadios();
     return this.out.join('');
   }
 
   /**
-   * Fields lose their form, so radios of another form with the same name get a name apart. The
-   * private-use character keeps it from being a name the page has.
+   * Fields lose their form, so groups with one name in several forms would become one and keep a
+   * single checked radio. Each keeps its own, the last as in a browser; a clashing one goes unnamed.
    */
-  private keepRadioGroup(attributes: Record<string, string>): void {
-    const { name, type } = attributes;
-    if (!name || type?.toLowerCase() !== 'radio') return;
-    const owner = attributes.form === undefined ? this.form : `#${attributes.form}`;
-    const first = this.radios.get(name) ?? owner;
-    this.radios.set(name, first);
-    if (first !== owner) attributes.name = `${name}\ue000${owner}`;
+  private settleRadios(): void {
+    const last = new Map<string, CheckedRadio>();
+    for (const radio of this.checked) {
+      const { form } = radio.attributes;
+      const named = form !== undefined && this.formIds.has(form) ? `#${form}` : '';
+      const owner = form === undefined ? radio.form : named;
+      const group = JSON.stringify([owner, radio.attributes.name]);
+      const earlier = last.get(group);
+      if (earlier) delete earlier.attributes.checked;
+      last.set(group, radio);
+    }
+    const names = new Set<string>();
+    for (const { attributes } of last.values()) {
+      if (names.has(attributes.name!)) delete attributes.name;
+      else names.add(attributes.name!);
+    }
+    for (const { at, attributes } of this.checked) this.out[at] = openTag('input', attributes);
   }
 
   readonly handler = {
@@ -145,9 +170,14 @@ class StaticCopy {
         this.removed += 1;
         return;
       }
-      if (tag === 'form' && !this.form)
+      if (tag === 'form' && !this.form) {
         this.form = attributes.id ? `#${attributes.id}` : `${(this.forms += 1)}`;
-      if (tag === 'input') this.keepRadioGroup(attributes);
+        if (attributes.id) this.formIds.add(attributes.id);
+      }
+      if (tag === 'input' && isCheckedRadio(attributes))
+        this.checked.push({ at: this.out.length, form: this.form, attributes });
+      if (this.form && attributes.id && (tag === 'img' || tag === 'image'))
+        attributes[DROP_FORM_IMAGE] = '';
       this.out.push(openTag(PREFORMATTED.has(tag) ? 'pre' : tag, attributes));
       if (tag === 'style') this.css = '';
     },

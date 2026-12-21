@@ -85,21 +85,47 @@ test('no name or field in the copy can stand in for a DOM property the inspector
   );
 });
 
-test('radio groups of separate forms stay separate, also with an explicit owner', async () => {
-  const names = async (source: string) =>
-    [...(await copyOf(source)).matchAll(/ name="([^"]*)"/gu)].map(([, name]) => name);
-  const radio = (extra = '') => `<input type="radio" name="plan" checked${extra}>`;
-  const [a, b, c, d] = await names(
-    `<form>${radio()}${radio()}</form><form>${radio()}</form>${radio()}`,
+test('each radio group keeps the one it had checked, and no name is made up', async () => {
+  const radio = (id: string, extra = '') =>
+    `<input type="radio" id="${id}" name="plan" checked${extra}>`;
+  /** `id:name` of what is checked; browsers check one radio per name, so names must differ. */
+  const checked = async (source: string) =>
+    [...(await copyOf(source)).matchAll(/<input[^>]*>/gu)]
+      .filter(([tag]) => tag.includes(' checked'))
+      .map(
+        ([tag]) => `${/ id="(\w+)"/u.exec(tag)?.[1]}:${/ name="([^"]*)"/u.exec(tag)?.[1] ?? ''}`,
+      );
+  assert.deepEqual(
+    await checked(`<form>${radio('a')}${radio('b')}</form><form>${radio('c')}</form>${radio('d')}`),
+    ['b:plan', 'c:', 'd:'],
   );
-  assert.deepEqual([a, b], ['plan', 'plan']);
-  assert.equal(new Set([a, c, d]).size, 3);
-  const [inA, forB, inB, plain] = await names(
-    `<form id="a">${radio()}${radio(' form="b"')}</form><form id="b">${radio()}</form>` +
-      '<input type="radio" name="plan #b">',
+  assert.deepEqual(
+    await checked(
+      `<form id="x">${radio('a')}${radio('b', ' form="y"')}</form>` +
+        `<form id="y">${radio('c')}</form>`,
+    ),
+    ['a:plan', 'c:'],
+    'an explicit owner, before that form is there',
   );
-  assert.equal(forB, inB, 'one group, wherever its radios are');
-  assert.equal(new Set([inA, forB, plain]).size, 3);
+  assert.deepEqual(
+    await checked(
+      `${radio('a')}<form>${radio('b', ' form=""')}${radio('c', ' form="gone"')}</form>`,
+    ),
+    ['c:plan'],
+    'no owner is one group, however it is written',
+  );
+});
+
+test('only images a form owns are marked for the inspector', async () => {
+  const html = await copyOf(
+    '<img id="title"><table><tr><td><form><img id="matches"></form></td><td><img id="target"></td></tr></table>' +
+      '<table><form><tr><td><img id="closest"></td></tr></form><tr><td><img id="name"></td></tr></table>',
+  );
+  const marked = [...html.matchAll(/<img id="(\w+)" data-farmslot-form-image="">/gu)];
+  assert.deepEqual(
+    marked.map(([, id]) => id),
+    ['matches', 'closest'],
+  );
 });
 
 test('a page nested too deep is refused before it costs time', async () => {

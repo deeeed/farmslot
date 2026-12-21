@@ -30,7 +30,8 @@ const DIAGRAM = `<!doctype html><html><head><meta name="viewport" content="width
 <text x="40" y="430">Loose label</text>
 <path d="M404 20L404 70" stroke="#c33" stroke-width="2"/>
 <circle cx="210" cy="500" r="30" fill="#ddd"/>
-</g></svg></section></body></html>`;
+</g></svg>
+<svg viewBox="0 0 420 60" style="height:60px"><g id="node-wide"><rect width="420" height="60" fill="#eef"/></g><rect id="node-beside" x="200" y="20" width="20" height="20"/></svg></section></body></html>`;
 
 /** What a click at a spot of an element is about, as the composer names it. */
 const PICKS = [
@@ -43,6 +44,8 @@ const PICKS = [
   ['#diagram > text', 0.5, /· text in #diagram .*“Loose label”/],
   // Beside a node with an id: what is under the pointer wins.
   ['#diagram > path', 0, /· path in #diagram /],
+  // A node that fills its drawing is no backdrop: four pixels from another one, it still wins.
+  ['#node-wide rect', 196 / 420, /g#node-wide /],
   ['circle', 0.5, /· circle in #diagram /],
 ];
 

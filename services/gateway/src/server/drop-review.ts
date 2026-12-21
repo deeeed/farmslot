@@ -18,7 +18,7 @@ import { isLoopbackHost } from '@farmslot/protocol/node/loopback-host';
 
 import { allowedGatewayFrameAncestors, isGatewayOriginAllowed } from '../security/origin.js';
 
-import { staticReviewHtml } from './drop-review-html.js';
+import { DROP_FORM_IMAGE, staticReviewHtml } from './drop-review-html.js';
 
 /** Long enough to load one frame, not to pass a link around. */
 const REVIEW_LIFETIME_MS = 60 * 1000;
@@ -124,6 +124,7 @@ function inspectorScript(claims: DropReviewClaims): string {
     ready: { type: DROP_REVIEW_READY, v: DROP_REVIEW_VERSION, nonce, dropId, sha256 },
     limits: DROP_REVIEW_LIMITS,
     blanks: DROP_REVIEW_BLANKS,
+    formImage: DROP_FORM_IMAGE,
   };
   // `<` never appears in the inlined values, so none of them can end the script element.
   const json = JSON.stringify(config).replaceAll('<', '\\u003c');
