@@ -29,6 +29,7 @@ import { UiDensityController } from '../../utils/ui-density.js';
 import { unifiedLauncherModeTabStyles } from '../shared/unified-session-launcher-styles.js';
 
 import { manualSlotCloseStyles } from './native-session-view/native-session-manual-slot-close.js';
+import { NativeSessionMentionsController } from './native-session-view/native-session-mentions-controller.js';
 import {
   dispatchCompactPrompt,
   isResponseDisabled,
@@ -174,6 +175,8 @@ export class NativeSessionView extends NativeSessionViewState {
 
   /** Re-render when Interface & Toolbar choices hide or reveal header controls. */
   readonly uiDensity = new UiDensityController(this);
+  /** Sessions inline code in this view's messages may link to. */
+  readonly sessionMentions = new NativeSessionMentionsController(this);
   private readonly fullscreenChanged = () => {
     this.fullscreen = this.matches(':fullscreen');
   };

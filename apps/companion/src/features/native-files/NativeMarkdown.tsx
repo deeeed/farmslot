@@ -3,6 +3,8 @@ import { useRouter } from 'expo-router';
 import { memo, useCallback } from 'react';
 import { Alert, Linking } from 'react-native';
 
+import { parseChatSessionMentionLink } from '@farmslot/protocol';
+
 import { recordNativeMarkdown } from '../../farmslot/native-render-proof';
 import { dropRoute } from '../../lib/clip-link';
 import {
@@ -10,6 +12,7 @@ import {
   nativeFileRouteParams,
   type NativeWorkspaceTarget,
 } from '../../lib/native-workspace-target';
+import { nativeSessionHref } from '../../lib/sessions-screen';
 import { useConnectionStore } from '../../store/connection';
 import {
   fileChipClipboardPath,
@@ -19,6 +22,7 @@ import {
 import { resolveMarkdownLinkPresentation } from '../../t3/lib/markdownLinks';
 import { SelectableMarkdownText } from '../../t3/native/SelectableMarkdownText';
 
+import { useChatSessionMentionLink } from './chat-session-mentions';
 import { nativeMarkdownTextStyle } from './native-markdown-style';
 
 function copy(text: string) {
@@ -29,7 +33,8 @@ function copy(text: string) {
 
 /**
  * A message's markdown, drawn natively. File links become chips that open the file viewer at
- * their line. Drop links stay in the app and other web links open in the browser.
+ * their line. Drop and session links (inline code naming a session too) stay in the app and
+ * other web links open in the browser.
  */
 export const NativeMarkdown = memo(function NativeMarkdown({
   text,
@@ -43,6 +48,7 @@ export const NativeMarkdown = memo(function NativeMarkdown({
   workspace?: NativeWorkspaceTarget;
 }) {
   const router = useRouter();
+  const inlineCodeLink = useChatSessionMentionLink();
   const openFile = useCallback(
     (href: string) => {
       const location = workspace && nativeFileLocation(href, workspace.cwd);
@@ -61,6 +67,8 @@ export const NativeMarkdown = memo(function NativeMarkdown({
     (href: string) => {
       const route = dropRoute(href, useConnectionStore.getState().gatewayUrl);
       if (route) return router.push(route);
+      const session = parseChatSessionMentionLink(href);
+      if (session) return router.push(nativeSessionHref(session));
       const link = resolveMarkdownLinkPresentation(href);
       if (link.kind === 'file') openFile(href);
       else if (link.kind === 'external' || link.href)
@@ -103,6 +111,7 @@ export const NativeMarkdown = memo(function NativeMarkdown({
       markdown={text}
       textStyle={nativeMarkdownTextStyle}
       onLinkPress={onLinkPress}
+      inlineCodeLink={inlineCodeLink}
       fileContextMenu={fileContextMenu}
       onFileContextMenuAction={onFileContextMenuAction}
       onRendered={onRendered}

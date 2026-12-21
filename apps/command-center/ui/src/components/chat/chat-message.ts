@@ -1,7 +1,7 @@
 import { html, LitElement } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
 
-import type { ChatMessage } from '@farmslot/protocol';
+import type { ChatMessage, ChatSessionMentionIndex, ChatSessionRef } from '@farmslot/protocol';
 
 import './chat-action-card.js';
 import './mermaid-diagram.js';
@@ -9,7 +9,7 @@ import './mermaid-diagram.js';
 import { gateway } from '../../gateway-client.js';
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { highlightGeneration, onHighlighterReady } from '../../utils/code-highlight.js';
-import { chatPathTargetsKey, renderChatMarkdown } from '../../utils/markdown.js';
+import { chatMarkdownKey, renderChatMarkdown } from '../../utils/markdown.js';
 
 import { openChatViewLink } from './chat-session-link.js';
 
@@ -244,6 +244,10 @@ export class ChatMessageElement extends LitElement {
   @property({ type: Boolean }) fileLinks = false;
   /** Files that relative paths resolved to; a relative path missing here is not a chip. */
   @property({ attribute: false }) pathTargets?: ReadonlyMap<string, string>;
+  /** Sessions inline code may name; a named session opens like any session link. */
+  @property({ attribute: false }) sessionMentions?: ChatSessionMentionIndex;
+  /** The conversation's own session, never linked. */
+  @property({ attribute: false }) currentSession?: ChatSessionRef;
   private stopHighlightListener?: () => void;
 
   protected override createRenderRoot() {
@@ -306,16 +310,15 @@ export class ChatMessageElement extends LitElement {
   private markdownHtml(source: string): string {
     // The generation is in every key, but only code blocks re-render when it changes: the block
     // cache keys the rest without it.
-    const links = this.fileLinks ? `f${chatPathTargetsKey(this.pathTargets)}` : '';
-    const key = `${links}${highlightGeneration()}\0${source}`;
+    const options = {
+      fileLinks: this.fileLinks,
+      pathTargets: this.pathTargets,
+      sessionMentions: this.sessionMentions,
+      currentSession: this.currentSession,
+    };
+    const key = `${chatMarkdownKey(options)}${highlightGeneration()}\0${source}`;
     if (this.markdown?.key !== key)
-      this.markdown = {
-        key,
-        html: renderChatMarkdown(source, {
-          fileLinks: this.fileLinks,
-          pathTargets: this.pathTargets,
-        }),
-      };
+      this.markdown = { key, html: renderChatMarkdown(source, options) };
     return this.markdown.html;
   }
 

@@ -1,0 +1,1 @@
+- Add `buildChatSessionMentionIndex` and `resolveChatSessionMention` to resolve inline-code session names and IDs from `native.session.list` into session view links.

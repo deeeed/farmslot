@@ -116,6 +116,7 @@ export * from './surfaces/analytics-cost-view.js';
 export * from './surfaces/analytics-format.js';
 export * from './surfaces/analytics-ops-view.js';
 export * from './surfaces/analytics-view-state.js';
+export * from './surfaces/chat-session-mentions.js';
 export * from './surfaces/command-center.js';
 export * from './surfaces/device-view.js';
 export * from './surfaces/eval-view-state.js';

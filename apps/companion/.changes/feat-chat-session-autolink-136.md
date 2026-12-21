@@ -1,0 +1,1 @@
+- Chat inline code naming exactly one other session (a distinctive name or its ID) now opens that session's chat when tapped.
