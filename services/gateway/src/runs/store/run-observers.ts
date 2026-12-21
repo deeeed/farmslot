@@ -1,5 +1,6 @@
 import {
   decisionBlocksRun,
+  isHeldForResultDecision,
   isStaleReceiptSendBackHold,
   isTerminalRunStatus,
   type Run,
@@ -23,7 +24,7 @@ function sendingBack(run: Run): boolean {
   const answered = run.decisions
     .filter((entry) => entry.payload?.kind === 'result-decision')
     .at(-1);
-  return run.status === 'needs-decision' && answered?.resolvedAction === 'send-back';
+  return isHeldForResultDecision(run) && answered?.resolvedAction === 'send-back';
 }
 
 /** An archived or finished run waits for nobody, and background decisions hold nothing up. */
@@ -31,7 +32,11 @@ export function runTransition(run: Run, archived = Boolean(run.archivedAt)): Run
   const base = { status: run.status, archived, title: runDisplayTitle(run).title };
   if (archived || isTerminalRunStatus(run.status)) return base;
   if (isStaleReceiptSendBackHold(run)) return { ...base, heldByEngine: true };
-  const pending = run.decisions.find(decisionBlocksRun);
+  // While a result is held its output review is evidence, and the gateway refuses to answer it.
+  const held = isHeldForResultDecision(run);
+  const pending = run.decisions.find(
+    (entry) => decisionBlocksRun(entry) && !(held && entry.payload?.kind === 'output-review'),
+  );
   if (!pending) return sendingBack(run) ? { ...base, heldByEngine: true } : base;
   return { ...base, pendingDecision: { type: pending.type, title: pending.title } };
 }

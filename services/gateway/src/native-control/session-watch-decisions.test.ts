@@ -44,6 +44,12 @@ const BACKGROUND: RunDecision[] = [
   { ...BLOCKING, id: 'improvement', type: 'improvement' },
   { ...BLOCKING, id: 'learnings', type: 'engine_learnings_draft' },
 ];
+const OUTPUT_REVIEW: RunDecision = {
+  ...BLOCKING,
+  id: 'output-review',
+  type: 'engine_output_review',
+  payload: { kind: 'output-review', manifestDigest: 'digest', reportPath: 'report.md' },
+};
 const RESULT_PAYLOAD: ResultDecisionPayload = {
   kind: 'result-decision',
   stoppedAt: 'complete',
@@ -139,9 +145,12 @@ test('needs-decision waits until the engine hands its own hold to a person', () 
     resolvedAt: BLOCKING.createdAt,
     resolvedAction: 'send-back',
   };
-  const sentBack = { ...held, engineState: {}, decisions: [answered] };
+  const sentBack = { ...held, engineState: {}, decisions: [OUTPUT_REVIEW, answered] };
   assert.equal(runReason(spec, runTransition(sentBack)), undefined, 'a person already answered');
-  const heldAgain = { ...sentBack, decisions: [answered, { ...answered, resolvedAt: undefined }] };
+  const heldAgain = {
+    ...sentBack,
+    decisions: [OUTPUT_REVIEW, answered, { ...answered, resolvedAt: undefined }],
+  };
   assert.match(runReason(spec, runTransition(heldAgain)) ?? '', /needs a decision: engine_result/u);
   const handedOver = { ...held, engineState: {} };
   assert.match(runReason(spec, runTransition(handedOver)) ?? '', /reached needs-decision/u);

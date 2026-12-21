@@ -169,7 +169,15 @@ test('a present signal file that cannot be read is unreadable, not missing', asy
   const f = await fixture(t, true);
   await chmod(f.signalFile, 0o000);
   assert.equal((await probeWorkerSignalForRun(f.run.id, f.slotId)).code, 'unreadable');
+  await chmod(f.signalFile, 0o600);
+  const directory = path.dirname(f.signalFile);
+  await chmod(directory, 0o000);
+  const hidden = await probeWorkerSignalForRun(f.run.id, f.slotId);
+  await chmod(directory, 0o700);
+  assert.equal(hidden.code, 'unreadable', 'an unsearchable directory proves nothing');
   await rm(f.signalFile);
+  assert.equal((await probeWorkerSignalForRun(f.run.id, f.slotId)).code, 'missing');
+  await rm(directory, { recursive: true });
   assert.equal((await probeWorkerSignalForRun(f.run.id, f.slotId)).code, 'missing');
 });
 

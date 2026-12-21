@@ -7,8 +7,12 @@ export type MonitorSlotExec = typeof execOnSlot;
 
 export const defaultMonitorSlotExec: MonitorSlotExec = execOnSlot;
 
-/** `readMonitorSignalFile`'s exit code when the file is there but cannot be read; 1 is no file. */
-export const SIGNAL_FILE_UNREADABLE_EXIT = 74;
+/**
+ * `readMonitorSignalFile`'s exit code for a confirmed missing file: its nearest existing parent
+ * can be searched and lacks it. Any other failure, such as a denied path or a command that never
+ * started (exit 1), proves nothing about the file.
+ */
+export const SIGNAL_FILE_MISSING_EXIT = 74;
 
 /** Read a run's SIGNAL.json file on a local or remote slot. */
 export async function readMonitorSignalFile(
@@ -18,7 +22,16 @@ export async function readMonitorSignalFile(
   const file = shellQuote(signalJsonPath);
   return execOnSlot(
     vars,
-    `cat ${file} 2>/dev/null || { [ -e ${file} ] && exit ${SIGNAL_FILE_UNREADABLE_EXIT}; exit 1; }`,
+    [
+      `file=${file}`,
+      'cat "$file" 2>/dev/null && exit 0',
+      'parent=$file',
+      'while [ ! -e "$parent" ] && [ "$parent" != / ]; do parent=$(dirname "$parent"); done',
+      `[ "$parent" != "$file" ] && [ -d "$parent" ] && [ -x "$parent" ] && exit ${SIGNAL_FILE_MISSING_EXIT}`,
+      'exit 1',
+    ].join('\n'),
+    // The path is absolute; a slot directory that is gone must not stop the command from starting.
+    '/',
   );
 }
 

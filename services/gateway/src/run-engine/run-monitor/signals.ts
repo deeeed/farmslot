@@ -17,7 +17,10 @@ import {
   resolveProjectTaskDirName,
   resolveTaskRelDir,
 } from '../../core/config.js';
-import { readMonitorSignalFile } from '../../host-services/monitor-slot-ops.js';
+import {
+  readMonitorSignalFile,
+  SIGNAL_FILE_MISSING_EXIT,
+} from '../../host-services/monitor-slot-ops.js';
 import { getRun } from '../../runs/store.js';
 import { resolveContextFilePath } from '../../tasks/watcher.js';
 import { isTerminalWorkerSignal, normalizeWorkerSignal } from '../../tasks/worker-signals.js';
@@ -230,8 +233,7 @@ export async function probeWorkerSignalForRun(
   try {
     const vars = await loadSlotVars(slotId);
     const result = await readMonitorSignalFile(vars, signalJsonPath);
-    // 1 is a missing file; anything else is an unreadable file or a failed transport.
-    if (result.exitCode !== 0 && result.exitCode !== 1) {
+    if (result.exitCode !== 0 && result.exitCode !== SIGNAL_FILE_MISSING_EXIT) {
       return {
         ok: false,
         code: 'unreadable',
