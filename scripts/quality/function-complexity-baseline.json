@@ -2714,11 +2714,11 @@
       "complexity": 34
     },
     "packages/recipe-runner/src/evidence/claims.ts::deriveRecipeClaims": {
-      "lines": 196,
+      "lines": 178,
       "complexity": 2
     },
     "packages/recipe-runner/src/evidence/claims.ts::deriveRecipeClaims.cb:input.declarations.map": {
-      "lines": 150,
+      "lines": 132,
       "complexity": 32
     },
     "packages/recipe-runner/src/evidence/package.ts::validatePackage": {

@@ -1,0 +1,1 @@
+- Tell `proof-before-pr` users how to show an indexed still under its criterion with `proves` on `index_artifacts`.

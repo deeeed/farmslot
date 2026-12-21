@@ -76,6 +76,14 @@ export const PROOF_INPUT_ACTIONS: ReadonlySet<string> = new Set([
   'ui.long_press',
 ]);
 
+/**
+ * ADR-083: an `index_artifacts` node that names claims in `proves` files what it indexes under
+ * them. It is evidence for the claim, never a required expectation of it.
+ */
+export function isEvidenceAttachment(node: ProofNode): boolean {
+  return node.action === 'index_artifacts';
+}
+
 export function isProofObservation(action: string): boolean {
   return !controlActions.has(action) && !assertionActions.has(action);
 }

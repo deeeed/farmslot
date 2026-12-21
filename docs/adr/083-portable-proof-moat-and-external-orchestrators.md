@@ -114,9 +114,11 @@ Checked against `pingdotgg/t3code` at `d50e17d4c`. Farmslot needs no t3code plug
    `yarn install`, link `packages/cli/bin/farmslot.mjs`. Nothing is started. Publishing a `farmslot`
    package to npm would replace that. The retired `farmslot-recipe` executable stays retired
    ([project recipe contract](../reference/project-recipe-contract.md)).
-2. **A still under its criterion.** A terminal recipe indexes a still with `index_artifacts`,
-   which cannot prove anything, so the page shows it in the Story tab only. Binding a capture to
-   the assertion that proves its criterion is a runner change.
+2. **A still under its criterion.** Resolved: an `index_artifacts` node may list claims in
+   `proves`. It proves nothing itself. The runner files what it indexes under those claims as
+   evidence, so the page shows the still under its criterion. Planning refuses the node unless each
+   claim it names, or one of that claim's child claims, has a node with an observation-bound
+   expectation. Claim derivation never counts the attachment as a required proof.
 
 ## Canary
 

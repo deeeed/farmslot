@@ -7,6 +7,7 @@ import {
 
 import {
   collectProofNodes,
+  isEvidenceAttachment,
   isProofObservation,
   potentiallyEligibleProof,
   proofAssertionSource,
@@ -128,9 +129,41 @@ export function planRecipeEvidence(
       if (declarations.get(claim)?.proofMode === 'review')
         throw new Error(`Node ${id} proves review claim ${claim}; only the code review checks it.`);
   for (const [id, node] of nodes)
-    if (node.proves?.length && !potentiallyEligibleProof(id, nodes))
+    if (node.proves?.length && !isEvidenceAttachment(node) && !potentiallyEligibleProof(id, nodes))
       throw new Error(`Node ${id} declares proof without an observation-bound expectation.`);
+  assertAttachmentsAreBacked(nodes, [...declarations.values()]);
   return { declarations: [...declarations.values()], nodes };
+}
+
+/**
+ * ADR-083: `index_artifacts` with `proves` files the stills and recordings it indexes under those
+ * claims. It proves nothing itself, so each claim it names, or one of that claim's child claims,
+ * needs a node with an observation-bound expectation of its own.
+ */
+function assertAttachmentsAreBacked(
+  nodes: ReadonlyMap<string, ProofNode>,
+  declarations: readonly RecipeClaimDeclaration[],
+): void {
+  const proven = new Set<string>();
+  for (const [id, node] of nodes)
+    if (!isEvidenceAttachment(node) && potentiallyEligibleProof(id, nodes))
+      for (const claim of node.proves ?? []) proven.add(claim);
+  // A parent's verdict is its children's, so a proven child backs media filed under the parent.
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const claim of declarations)
+      if (claim.parentId && proven.has(claim.id) && !proven.has(claim.parentId)) {
+        proven.add(claim.parentId);
+        grew = true;
+      }
+  }
+  for (const [id, node] of nodes)
+    if (isEvidenceAttachment(node))
+      for (const claim of node.proves ?? [])
+        if (!proven.has(claim))
+          throw new Error(
+            `Node ${id} attaches evidence to claim ${claim}, which no observation-bound expectation proves.`,
+          );
 }
 
 /** Built-in observations that never appear on the app's recording: shell output and log reads. */
