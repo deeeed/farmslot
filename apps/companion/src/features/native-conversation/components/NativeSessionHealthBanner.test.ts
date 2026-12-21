@@ -27,14 +27,16 @@ function Primitive({ children, ...rest }: PrimitiveProps) {
   });
   return React.createElement('div', {}, children);
 }
-const press = (testID: string) =>
+const settle = async () => {
+  // The clipboard module loads on press; let its promise chain settle.
+  for (let i = 0; i < 4; i += 1) await setImmediate();
+};
+const press = (testID: string, times = 1) =>
   act(async () => {
     const onPress = shown.get(testID)?.onPress;
     assert.ok(onPress, `${testID} is on screen`);
-    onPress();
-    // The clipboard module loads on press; let its promise chain settle.
-    await setImmediate();
-    await setImmediate();
+    for (let i = 0; i < times; i += 1) onPress();
+    await settle();
   });
 const isShown = (testID: string) => shown.has(testID);
 
@@ -46,13 +48,25 @@ mock.module('react-native', {
     View: Primitive,
   },
 });
-mock.module('../../../components/BottomSheet', { namedExports: bottomSheetStub(Primitive) });
+/** The last props the sheet rendered with, to finish its slide-out by hand. */
+let lastSheet: { visible: boolean; onDismiss?: () => void } | undefined;
+mock.module('../../../components/BottomSheet', {
+  namedExports: bottomSheetStub(Primitive, (props) => (lastSheet = props)),
+});
+const dismissSheet = () =>
+  act(async () => {
+    assert.equal(lastSheet?.visible, false, 'the sheet has closed');
+    lastSheet?.onDismiss?.();
+    await settle();
+  });
 const copied: string[] = [];
+/** The next clipboard answer; a test may hold it to keep the copy in flight. */
+let copyResult: () => Promise<boolean> = async () => true;
 mock.module('expo-clipboard', {
   namedExports: {
     setStringAsync: async (text: string) => {
       copied.push(text);
-      return true;
+      return copyResult();
     },
   },
 });
@@ -137,7 +151,7 @@ test('a quiet pill opens the sheet, which explains compaction and a non-destruct
   await banner.close();
 });
 
-test('Hand over opens the sheet first; confirming copies the brief and starts the new session', async () => {
+test('Hand over opens the sheet first; confirming copies once and launches after the sheet is gone', async () => {
   let started = 0;
   copied.length = 0;
   const banner = await mountBanner(
@@ -146,17 +160,68 @@ test('Hand over opens the sheet first; confirming copies the brief and starts th
   );
   assert.equal(isShown('companion-native-session-health-banner'), true);
 
+  for (const entry of [
+    'companion-native-session-health-summary',
+    'companion-native-session-health-handover',
+  ]) {
+    await press(entry);
+    assert.equal(isShown('companion-native-session-health-sheet'), true, entry);
+    assert.deepEqual([started, copied.length], [0, 0], entry);
+    await press('companion-native-session-health-sheet-close');
+  }
   await press('companion-native-session-health-handover');
-  assert.equal(started, 0, 'Hand over must not start a session before confirmation');
-  assert.equal(copied.length, 0);
-  assert.equal(isShown('companion-native-session-health-sheet'), true);
   assert.match(banner.text(), /Copy brief & start new session/);
+  assert.match(
+    banner.text(),
+    /Copies the brief to the clipboard and opens a fresh session launcher/,
+  );
   assert.match(banner.text(), /Collapse to pill/);
 
-  await press('companion-native-session-health-confirm');
-  assert.equal(started, 1);
+  // A double tap copies once; the launcher waits for the sheet to finish closing.
+  await press('companion-native-session-health-confirm', 2);
+  assert.equal(copied.length, 1);
   assert.match(copied[0] ?? '', /# Session handover/);
   assert.equal(isShown('companion-native-session-health-sheet'), false);
+  assert.equal(started, 0, 'the launcher must not open under the closing sheet');
+  await dismissSheet();
+  assert.equal(started, 1);
+  await banner.close();
+});
+
+test('a failed copy keeps the sheet with a retry, and closing during a copy cancels the launch', async () => {
+  let started = 0;
+  const banner = await mountBanner(
+    makeSession({ id: 'sess-copy-fail', journalBytes: 760 * MIB }),
+    () => (started += 1),
+  );
+  copyResult = async () => false;
+  await press('companion-native-session-health-handover');
+  await press('companion-native-session-health-confirm');
+  assert.equal(isShown('companion-native-session-health-sheet'), true);
+  assert.match(banner.text(), /Copy failed\. Retry/);
+
+  let release: (copied: boolean) => void = () => {};
+  copyResult = () => new Promise<boolean>((resolve) => (release = resolve));
+  await press('companion-native-session-health-confirm');
+  await press('companion-native-session-health-sheet-close');
+  await act(async () => {
+    release(true);
+    await settle();
+  });
+  await dismissSheet();
+  assert.equal(started, 0, 'closing the sheet cancels the handover in flight');
+  copyResult = async () => true;
+  await banner.close();
+});
+
+test('switching sessions drops the open sheet', async () => {
+  const a = makeSession({ id: 'sess-switch-a', journalBytes: 760 * MIB });
+  const banner = await mountBanner(a, () => {});
+  await press('companion-native-session-health-handover');
+  assert.equal(isShown('companion-native-session-health-sheet'), true);
+  await banner.render({ ...a, id: 'sess-switch-b' });
+  assert.equal(isShown('companion-native-session-health-sheet'), false);
+  assert.equal(isShown('companion-native-session-health-banner'), true);
   await banner.close();
 });
 

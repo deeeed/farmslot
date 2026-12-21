@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { nothing } from 'lit';
+
 import type { NativeSessionInfo } from '@farmslot/protocol';
 import { buildContextFillMetrics } from '@farmslot/protocol/client-cache';
 import {
@@ -50,22 +52,39 @@ function bannerModel(
     tone: evaluation.tone,
     displayState: 'expanded',
     description: 'description',
-    explanation: explainNativeSessionHealth(evaluation, { capabilities: CAPABILITIES }, null, NOW),
+    explanation: explainNativeSessionHealth(evaluation, { capabilities: CAPABILITIES }, null, {
+      now: NOW,
+    }),
     detailsOpen: false,
     canCompact: true,
     canStartHere: true,
     snoozed: false,
+    copyFailed: false,
     ...overrides,
   };
 }
 
-function makeHost(log: { updates: number; focused: string[]; drafts: string[]; started: number }) {
+interface HostLog {
+  updates: number;
+  focused: string[];
+  drafts: string[];
+  started: number;
+  compacts: number;
+}
+
+function newLog(): HostLog {
+  return { updates: 0, focused: [], drafts: [], started: 0, compacts: 0 };
+}
+
+function makeHost(log: HostLog, options: { fixedTarget?: boolean } = {}) {
   const host: SessionHealthBannerHost = {
     worker: undefined,
-    fixedTarget: false,
+    fixedTarget: options.fixedTarget ?? false,
     compact: false,
     canSend: true,
-    dispatchCompact: async () => {},
+    dispatchCompact: async () => {
+      log.compacts += 1;
+    },
     startNewSessionHere: () => {
       log.started += 1;
     },
@@ -177,7 +196,7 @@ test('renderSessionHealthBanner renders the collapsed pill and the details panel
 });
 
 test('a compacting session with only a journal warning starts as a quiet pill whose details explain compaction', () => {
-  const log = { updates: 0, focused: [] as string[], drafts: [] as string[], started: 0 };
+  const log = newLog();
   const host = makeHost(log);
   const session = makeSession({ id: 'sess-quiet', journalBytes: 60 * MIB });
   const quiet = renderHostSessionHealthBanner(host, session, null);
@@ -205,7 +224,7 @@ test('a compacting session with only a journal warning starts as a quiet pill wh
 });
 
 test('Hand over opens the details first; confirming there hands over, and a snooze lasts the session until critical', async () => {
-  const log = { updates: 0, focused: [] as string[], drafts: [] as string[], started: 0 };
+  const log = newLog();
   const host = makeHost(log);
   const session = makeSession({ id: 'sess-flow', journalBytes: 60 * MIB, turnCount: 4 });
   const contextWarn = buildContextFillMetrics({
@@ -270,4 +289,100 @@ test('Hand over opens the details first; confirming there hands over, and a snoo
   );
   assert.match(litText(criticalPill), /data-testid="native-session-health-pill"/);
   assert.match(litText(criticalPill), /data-tone=critical/);
+});
+
+test('every entry point opens the details with no side effect until the user confirms', async () => {
+  const session = makeSession({ id: 'sess-entry', journalBytes: 200 * MIB });
+  for (const entry of ['native-session-health-summary', 'native-session-health-handover']) {
+    const log = newLog();
+    const host = makeHost(log);
+    litButtonClick(renderHostSessionHealthBanner(host, session, null), entry)?.();
+    await host.updateComplete;
+    const open = renderHostSessionHealthBanner(host, session, null);
+    assert.match(litText(open), /data-testid="native-session-health-details"/, entry);
+    assert.deepEqual([log.started, log.drafts.length, log.compacts], [0, 0, 0], entry);
+    assert.equal(log.focused.at(-1), '[data-testid="native-session-health-details"]', entry);
+  }
+  const quiet = makeSession({ id: 'sess-entry-pill', journalBytes: 60 * MIB });
+  const log = newLog();
+  const host = makeHost(log);
+  litButtonClick(
+    renderHostSessionHealthBanner(host, quiet, null),
+    'native-session-health-pill',
+  )?.();
+  assert.match(
+    litText(renderHostSessionHealthBanner(host, quiet, null)),
+    /data-testid="native-session-health-details"/,
+  );
+  assert.deepEqual([log.started, log.drafts.length, log.compacts], [0, 0, 0]);
+});
+
+test('copy-only handover keeps the panel open with a retry when the copy fails, then closes on success', async () => {
+  const log = newLog();
+  const host = makeHost(log, { fixedTarget: true });
+  const session = makeSession({ id: 'sess-copy', journalBytes: 200 * MIB });
+  litButtonClick(
+    renderHostSessionHealthBanner(host, session, null),
+    'native-session-health-handover',
+  )?.();
+  const open = renderHostSessionHealthBanner(host, session, null);
+  assert.match(litText(open), /Copies the brief to the clipboard\. Start a fresh session/);
+  assert.doesNotMatch(litText(open), /with the brief as its first message/);
+
+  // Plain node has no clipboard, so the copy fails and the panel offers a retry.
+  litButtonClick(open, 'native-session-health-confirm-handover')?.();
+  await new Promise((resolve) => setImmediate(resolve));
+  const failed = renderHostSessionHealthBanner(host, session, null);
+  assert.match(litText(failed), /data-testid="native-session-health-details"/);
+  assert.match(litText(failed), /Copy failed\. Retry/);
+  assert.equal(log.started, 0);
+
+  const copied: string[] = [];
+  Object.defineProperty(globalThis.navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: async (text: string) => void copied.push(text) },
+  });
+  try {
+    litButtonClick(failed, 'native-session-health-confirm-handover')?.();
+    await new Promise((resolve) => setImmediate(resolve));
+    await host.updateComplete;
+  } finally {
+    Reflect.deleteProperty(globalThis.navigator, 'clipboard');
+  }
+  assert.match(copied[0] ?? '', /# Session handover/);
+  const closed = renderHostSessionHealthBanner(host, session, null);
+  assert.doesNotMatch(litText(closed), /data-testid="native-session-health-details"/);
+  assert.equal(log.focused.at(-1), '[data-testid="native-session-health-summary"]');
+});
+
+test('an open panel belongs to its session: switching away and back, or recovering, closes it', () => {
+  const host = makeHost(newLog());
+  const a = makeSession({ id: 'sess-a', journalBytes: 200 * MIB });
+  const b = makeSession({ id: 'sess-b', journalBytes: 200 * MIB });
+  litButtonClick(
+    renderHostSessionHealthBanner(host, a, null),
+    'native-session-health-handover',
+  )?.();
+  assert.match(
+    litText(renderHostSessionHealthBanner(host, a, null)),
+    /data-testid="native-session-health-details"/,
+  );
+  assert.doesNotMatch(
+    litText(renderHostSessionHealthBanner(host, b, null)),
+    /data-testid="native-session-health-details"/,
+  );
+  assert.doesNotMatch(
+    litText(renderHostSessionHealthBanner(host, a, null)),
+    /data-testid="native-session-health-details"/,
+  );
+
+  litButtonClick(
+    renderHostSessionHealthBanner(host, a, null),
+    'native-session-health-handover',
+  )?.();
+  assert.equal(renderHostSessionHealthBanner(host, { ...a, journalBytes: MIB }, null), nothing);
+  assert.doesNotMatch(
+    litText(renderHostSessionHealthBanner(host, a, null)),
+    /data-testid="native-session-health-details"/,
+  );
 });

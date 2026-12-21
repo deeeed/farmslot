@@ -256,11 +256,16 @@ export function describeNativeSessionHealth(
   if (evaluation.tone === 'ok') return '';
   const reasons = evaluation.signals.map((entry) => entry.label).join(' · ');
   const lean = nativeSessionHealthContextIsLean(evaluation, session);
-  const critical = evaluation.tone === 'critical';
+  // Only a grown journal threatens host memory; context, spend and age do not.
+  const oom = evaluation.signals.some(
+    (entry) => entry.kind === 'journal' && entry.tone === 'critical',
+  )
+    ? 'It risks a host out-of-memory crash. '
+    : '';
   const risk = lean
-    ? `${critical ? 'It risks a host out-of-memory crash. ' : ''}Compaction keeps prompt context lean, but the session log and host memory keep growing until you start a fresh session.`
-    : critical
-      ? 'It risks a host out-of-memory crash, and every turn re-sends a very long history.'
+    ? `${oom}Compaction keeps prompt context lean, but the session log and host memory keep growing until you start a fresh session.`
+    : evaluation.tone === 'critical'
+      ? `${oom}Every turn re-sends a very long history.`
       : 'Each turn re-sends more history, so it costs more, and the host holds more memory.';
   return `${reasons}. ${risk}`;
 }

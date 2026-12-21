@@ -40,12 +40,35 @@ type ExplainSession = Pick<
   'capabilities' | 'journalBytes' | 'liveUsage' | 'startedAt'
 >;
 
-const WHAT_HANDOVER_DOES: readonly string[] = [
-  'Copies a short handover brief: the original task, the workspace, and how to read this session’s history.',
-  'Opens a fresh session launcher in the same workspace so the new session starts from the brief.',
-  'This session stays open and keeps running. Nothing is stopped, closed or deleted.',
-  'Child lanes, the session name or alias, and active watches stay with this session. They do not move to the new one.',
-];
+/**
+ * How the surface delivers the brief, so the copy names exactly what its button does:
+ * - `draft`: opens a fresh session launcher with the brief already as its first message.
+ * - `copy-and-launch`: copies the brief, then opens a fresh session launcher to paste it into.
+ * - `copy`: only copies the brief; no launcher is available here.
+ */
+export type NativeSessionHandoverDelivery = 'draft' | 'copy-and-launch' | 'copy';
+
+export interface NativeSessionHealthExplainOptions {
+  handover?: NativeSessionHandoverDelivery;
+  now?: number;
+}
+
+const HANDOVER_DELIVERY: Record<NativeSessionHandoverDelivery, string> = {
+  draft:
+    'Opens a fresh session launcher in the same workspace with the brief as its first message, ready to edit and send.',
+  'copy-and-launch':
+    'Copies the brief to the clipboard and opens a fresh session launcher in the same workspace. Paste it as the first message.',
+  copy: 'Copies the brief to the clipboard. Start a fresh session in the same workspace and paste it as the first message.',
+};
+
+function whatHandoverDoes(delivery: NativeSessionHandoverDelivery): string[] {
+  return [
+    'Builds a short handover brief: the workspace and runner, the original task when it is known, and how to read this session’s history.',
+    HANDOVER_DELIVERY[delivery],
+    'This session stays open and keeps running. Nothing is stopped, closed or deleted.',
+    'Child lanes, the session name or alias, and active watches stay with this session. They do not move to the new one.',
+  ];
+}
 
 function formatSize(bytes: number): string {
   return formatBytes(bytes, { compactPrecision: true });
@@ -92,12 +115,19 @@ function headline(
   evaluation: NativeSessionHealthEvaluation,
   session: ExplainSession,
   quiet: boolean,
+  contextMeasured: boolean,
 ): string {
-  if (evaluation.tone === 'critical')
-    return nativeSessionHealthAction(evaluation, session) === 'compact'
-      ? 'Context is nearly full. Compact it now.'
-      : 'This session is too large. Start a fresh one soon.';
-  if (quiet) return 'Long-running session. Prompt context is still healthy.';
+  if (evaluation.tone === 'critical') {
+    if (nativeSessionHealthAction(evaluation, session) === 'compact')
+      return 'Context is nearly full. Compact it now.';
+    return evaluation.signals.some((entry) => entry.kind === 'journal' && entry.tone === 'critical')
+      ? 'This session is too large. Start a fresh one soon.'
+      : 'This session has grown large. Start a fresh one soon.';
+  }
+  if (quiet)
+    return contextMeasured
+      ? 'Long-running session. Prompt context is still healthy.'
+      : 'Long-running session. This runner compacts its prompt context.';
   return evaluation.signals.some((entry) => entry.kind === 'context')
     ? 'Context is filling up.'
     : 'This session is growing.';
@@ -158,22 +188,27 @@ export function explainNativeSessionHealth(
   evaluation: NativeSessionHealthEvaluation,
   session: ExplainSession,
   contextFill?: Pick<NativeContextFillMetrics, 'fillPercent'> | null,
-  now: number = Date.now(),
+  options: NativeSessionHealthExplainOptions = {},
 ): NativeSessionHealthExplanation {
+  const { handover = 'copy', now = Date.now() } = options;
   const quiet = isQuietNativeSessionHealthWarning(evaluation, session);
   const lean = nativeSessionHealthContextIsLean(evaluation, session);
   const compacts = session.capabilities.contextCompaction === true;
+  const fillPercent = contextFill?.fillPercent;
+  const contextMeasured = fillPercent !== undefined && Number.isFinite(fillPercent);
   return {
     headline:
-      evaluation.tone === 'ok' ? 'Session is healthy.' : headline(evaluation, session, quiet),
+      evaluation.tone === 'ok'
+        ? 'Session is healthy.'
+        : headline(evaluation, session, quiet, contextMeasured),
     urgency:
       evaluation.tone === 'critical'
         ? 'urgent'
         : quiet || evaluation.tone === 'ok'
           ? 'optional'
           : 'recommended',
-    metrics: metrics(evaluation, session, contextFill?.fillPercent, now),
+    metrics: metrics(evaluation, session, fillPercent, now),
     whyTriggered: evaluation.signals.map((entry) => whyLine(entry, compacts, lean)),
-    whatHandoverDoes: [...WHAT_HANDOVER_DOES],
+    whatHandoverDoes: whatHandoverDoes(handover),
   };
 }

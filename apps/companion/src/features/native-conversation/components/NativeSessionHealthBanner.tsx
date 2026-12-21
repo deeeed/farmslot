@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useReducer, useState } from 'react';
+import React, { memo, useCallback, useReducer, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { NativeSessionInfo } from '@farmslot/protocol';
@@ -131,20 +131,73 @@ function HealthStrip({ model, onOpenSheet, onCompact, onSnooze }: SurfaceProps) 
 }
 
 /**
- * Compact single-line amber/red health strip for long sessions. A mild warning on a compacting
- * session starts as a pill; a snooze keeps the pill for the rest of the session until it turns
- * critical. Hand over, the summary and the pill open a sheet that explains before acting.
+ * Sheet visibility and the copy-then-launch handover. The launcher opens only from the sheet's
+ * `onDismiss`, once the modal is gone (iOS refuses a push under a closing modal). A press while a
+ * copy is in flight is ignored, and closing the sheet cancels a copy still in flight.
  */
-export const NativeSessionHealthBanner = memo(function NativeSessionHealthBanner({
+function useHandoverSheet(onNewSessionHere: (() => void) | undefined) {
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const attempt = useRef(0);
+  const busy = useRef(false);
+  const launchOnDismiss = useRef(false);
+
+  const open = () => {
+    setCopyFailed(false);
+    setSheetOpen(true);
+  };
+  const close = () => {
+    attempt.current += 1;
+    busy.current = false;
+    setSheetOpen(false);
+  };
+  const confirm = (brief: string) => {
+    if (busy.current) return;
+    busy.current = true;
+    const current = ++attempt.current;
+    // Loaded on press, so rendering the banner never loads the native clipboard module.
+    void import('expo-clipboard')
+      .then((clipboard) => clipboard.setStringAsync(brief))
+      .then(
+        (copied) => {
+          if (current !== attempt.current) return;
+          setCopyFailed(!copied);
+          if (!copied) {
+            busy.current = false;
+            return;
+          }
+          launchOnDismiss.current = Boolean(onNewSessionHere);
+          busy.current = launchOnDismiss.current;
+          setSheetOpen(false);
+        },
+        // A failed copy keeps the sheet open, with the retry prompt on the button.
+        () => {
+          if (current !== attempt.current) return;
+          busy.current = false;
+          setCopyFailed(true);
+        },
+      );
+  };
+  const onDismiss = () => {
+    busy.current = false;
+    if (!launchOnDismiss.current) return;
+    launchOnDismiss.current = false;
+    onNewSessionHere?.();
+  };
+  return { sheetOpen, copyFailed, open, close, confirm, onDismiss };
+}
+
+type SessionBannerProps = NativeSessionHealthBannerProps & { session: NativeSessionInfo };
+
+/** One session's banner. Keyed by session id, so a switch drops its sheet and any copy in flight. */
+function SessionHealthBanner({
   session,
   contextFill,
   onCompact,
   onNewSessionHere,
-}: NativeSessionHealthBannerProps) {
-  const [dismissal, snooze] = useSessionSnooze(session?.id);
-  const [sheetOpen, setSheetOpen] = useState(false);
-  const [copyFailed, setCopyFailed] = useState(false);
-
+}: SessionBannerProps) {
+  const [dismissal, snooze] = useSessionSnooze(session.id);
+  const sheet = useHandoverSheet(onNewSessionHere);
   const model = resolveCompanionSessionHealthBannerModel({
     session,
     contextFill,
@@ -153,55 +206,49 @@ export const NativeSessionHealthBanner = memo(function NativeSessionHealthBanner
     canStartHere: Boolean(onNewSessionHere),
     now: Date.now(),
   });
-  if (!model || !session) return null;
+  if (!model) return null;
 
-  const openSheet = () => {
-    setCopyFailed(false);
-    setSheetOpen(true);
-  };
   const snoozeHere = () => {
     snooze(dismissNativeSessionHealthBanner(model.tone, session.id));
-    setSheetOpen(false);
+    sheet.close();
   };
   const compactFromSheet = onCompact
     ? () => {
-        setSheetOpen(false);
+        sheet.close();
         onCompact();
       }
     : undefined;
-  const confirmHandover = () => {
-    // The brief goes to the clipboard so it can open the fresh session's first message. Loaded on
-    // press, so rendering the banner never loads the native clipboard module.
-    const brief = buildNativeSessionHandoverBrief(session, model.evaluation);
-    void import('expo-clipboard')
-      .then((clipboard) => clipboard.setStringAsync(brief))
-      .then(
-        (copied) => {
-          setCopyFailed(!copied);
-          if (!copied) return;
-          setSheetOpen(false);
-          onNewSessionHere?.();
-        },
-        // A failed copy keeps the sheet open, with the retry prompt on the button.
-        () => setCopyFailed(true),
-      );
-  };
   const Surface = model.displayState === 'collapsed' ? HealthPill : HealthStrip;
   // The sheet stays a sibling of the strip or pill, so snoozing from it never remounts it mid-close.
   return (
     <>
-      <Surface model={model} onOpenSheet={openSheet} onCompact={onCompact} onSnooze={snoozeHere} />
+      <Surface model={model} onOpenSheet={sheet.open} onCompact={onCompact} onSnooze={snoozeHere} />
       <NativeSessionHealthSheet
-        visible={sheetOpen}
+        visible={sheet.sheetOpen}
         model={model}
-        copyFailed={copyFailed}
-        onClose={() => setSheetOpen(false)}
-        onConfirmHandover={confirmHandover}
+        copyFailed={sheet.copyFailed}
+        onClose={sheet.close}
+        onDismiss={sheet.onDismiss}
+        onConfirmHandover={() =>
+          sheet.confirm(buildNativeSessionHandoverBrief(session, model.evaluation))
+        }
         onCompact={model.showCompact ? compactFromSheet : undefined}
         onSnooze={snoozeHere}
       />
     </>
   );
+}
+
+/**
+ * Compact single-line amber/red health strip for long sessions. A mild warning on a compacting
+ * session starts as a pill; a snooze keeps the pill for the rest of the session until it turns
+ * critical. Hand over, the summary and the pill open a sheet that explains before acting.
+ */
+export const NativeSessionHealthBanner = memo(function NativeSessionHealthBanner(
+  props: NativeSessionHealthBannerProps,
+) {
+  const { session } = props;
+  return session ? <SessionHealthBanner key={session.id} {...props} session={session} /> : null;
 });
 
 const styles = StyleSheet.create({

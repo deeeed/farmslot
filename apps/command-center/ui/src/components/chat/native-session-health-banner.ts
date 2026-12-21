@@ -171,8 +171,12 @@ export type SessionHealthBannerHost = Pick<
 
 /** Session-scoped snoozes, kept across views of the same session. Ephemeral: never in the URL. */
 const snoozedBySession = new Map<string, NativeSessionHealthDismissal>();
-/** The session whose details panel is open in each view. Ephemeral: never in the URL. */
-const detailsOpenByHost = new WeakMap<SessionHealthBannerHost, string>();
+/** The open details panel in each view, for one session. Ephemeral: never in the URL. */
+interface DetailsPanelState {
+  sessionId: string;
+  copyFailed: boolean;
+}
+const detailsByHost = new WeakMap<SessionHealthBannerHost, DetailsPanelState>();
 
 function focusControlAfterUpdate(host: SessionHealthBannerHost, testId: string): void {
   void host.updateComplete?.then(() => {
@@ -289,23 +293,74 @@ export function renderSessionHealthBanner(
     : nothing}`;
 }
 
-function handOver(
+/** Open the launcher here with the brief above any draft already saved for a new session. */
+function startHereWithBrief(
   host: SessionHealthBannerHost,
   session: NativeSessionInfo,
-  evaluation: NativeSessionHealthEvaluation,
-  canStartHere: boolean,
+  brief: string,
 ): void {
-  const brief = buildNativeSessionHandoverBrief(session, evaluation);
-  if (!canStartHere) {
-    void copyTextToClipboard(brief);
-    return;
-  }
   host.startNewSessionHere(session);
-  // The launcher's first message opens the fresh session with the brief, above any draft
-  // already saved for a new session so nothing typed there is lost.
   const saved = safeLsGet(host.key('new-prompt'))?.trim();
   // A repeat handover keeps the whole saved draft, including edits made below the brief.
   host.prepareUnsentDraft(!saved ? brief : saved.includes(brief) ? saved : `${brief}\n\n${saved}`);
+}
+
+interface HostBannerContext {
+  host: SessionHealthBannerHost;
+  session: NativeSessionInfo;
+  evaluation: NativeSessionHealthEvaluation;
+  displayState: Exclude<NativeSessionHealthBannerState, 'hidden'>;
+  canStartHere: boolean;
+  panel: DetailsPanelState | undefined;
+}
+
+function hostBannerActions(context: HostBannerContext): SessionHealthBannerActions {
+  const { host, session, evaluation, displayState, canStartHere, panel } = context;
+  const trigger =
+    displayState === 'collapsed' ? 'native-session-health-pill' : 'native-session-health-summary';
+  const setPanel = (next: DetailsPanelState | undefined) => {
+    if (next) detailsByHost.set(host, next);
+    else detailsByHost.delete(host);
+    host.requestUpdate();
+  };
+  const openPanel = () => {
+    setPanel({ sessionId: session.id, copyFailed: false });
+    focusControlAfterUpdate(host, 'native-session-health-details');
+  };
+  const closePanel = () => {
+    setPanel(undefined);
+    focusControlAfterUpdate(host, trigger);
+  };
+  return {
+    onCompact: () => {
+      if (panel) closePanel();
+      void host.dispatchCompact();
+    },
+    onOpenDetails: openPanel,
+    onToggleDetails: () => (panel ? closePanel() : openPanel()),
+    onConfirmHandover: () => {
+      const brief = buildNativeSessionHandoverBrief(session, evaluation);
+      if (canStartHere) {
+        setPanel(undefined);
+        startHereWithBrief(host, session, brief);
+        return;
+      }
+      copyTextToClipboard(brief).then(
+        () => {
+          if (detailsByHost.get(host)?.sessionId === session.id) closePanel();
+        },
+        // A failed copy is shown on the panel's primary button, which retries it.
+        () => setPanel({ sessionId: session.id, copyFailed: true }),
+      );
+    },
+    onSnooze: () => {
+      const next = dismissNativeSessionHealthBanner(evaluation.tone, session.id);
+      if (next) snoozedBySession.set(session.id, next);
+      setPanel(undefined);
+      focusControlAfterUpdate(host, 'native-session-health-pill');
+    },
+    onClose: closePanel,
+  };
 }
 
 /** The growth banner for the open session: context fill, journal size, spend and age. */
@@ -314,62 +369,39 @@ export function renderHostSessionHealthBanner(
   session: NativeSessionInfo | undefined,
   contextFill: NativeContextFillMetrics | null,
 ): TemplateResult | typeof nothing {
-  if (!session || host.worker) return nothing;
+  if (!session || host.worker) {
+    detailsByHost.delete(host);
+    return nothing;
+  }
   const now = Date.now();
   const evaluation = evaluateNativeSessionInfoHealth(session, contextFill?.fillPercent, now);
   const snooze = snoozedBySession.get(session.id);
   const displayState = resolveNativeSessionHealthBannerState(evaluation, session, snooze);
+  // A panel belongs to the session it was opened for and lapses with the banner, so switching
+  // away and back, or a recovery followed by a new warning, never reopens it.
+  let panel = detailsByHost.get(host);
+  if (panel && (panel.sessionId !== session.id || displayState === 'hidden')) {
+    detailsByHost.delete(host);
+    panel = undefined;
+  }
   if (displayState === 'hidden' || evaluation.tone === 'ok') return nothing;
   const canStartHere = !host.fixedTarget && !host.compact;
-  const detailsOpen = detailsOpenByHost.get(host) === session.id;
-  const setDetailsOpen = (open: boolean) => {
-    if (open) detailsOpenByHost.set(host, session.id);
-    else detailsOpenByHost.delete(host);
-    host.requestUpdate();
-  };
-  const closeDetails = () => {
-    setDetailsOpen(false);
-    focusControlAfterUpdate(
-      host,
-      displayState === 'collapsed' ? 'native-session-health-pill' : 'native-session-health-summary',
-    );
-  };
   return renderSessionHealthBanner(
     {
       evaluation,
       tone: evaluation.tone,
       displayState,
       description: describeNativeSessionHealth(evaluation, session),
-      explanation: explainNativeSessionHealth(evaluation, session, contextFill, now),
-      detailsOpen,
+      explanation: explainNativeSessionHealth(evaluation, session, contextFill, {
+        now,
+        handover: canStartHere ? 'draft' : 'copy',
+      }),
+      detailsOpen: Boolean(panel),
+      copyFailed: panel?.copyFailed ?? false,
       canCompact: Boolean(host.canSend && session.capabilities.contextCompaction),
       canStartHere,
       snoozed: isNativeSessionHealthSnoozed(evaluation.tone, session.id, snooze),
     },
-    {
-      onCompact: () => {
-        if (detailsOpen) setDetailsOpen(false);
-        void host.dispatchCompact();
-      },
-      onOpenDetails: () => {
-        setDetailsOpen(true);
-        focusControlAfterUpdate(host, 'native-session-health-details');
-      },
-      onToggleDetails: () => {
-        setDetailsOpen(!detailsOpen);
-        if (!detailsOpen) focusControlAfterUpdate(host, 'native-session-health-details');
-      },
-      onConfirmHandover: () => {
-        setDetailsOpen(false);
-        handOver(host, session, evaluation, canStartHere);
-      },
-      onSnooze: () => {
-        const next = dismissNativeSessionHealthBanner(evaluation.tone, session.id);
-        if (next) snoozedBySession.set(session.id, next);
-        setDetailsOpen(false);
-        focusControlAfterUpdate(host, 'native-session-health-pill');
-      },
-      onClose: closeDetails,
-    },
+    hostBannerActions({ host, session, evaluation, displayState, canStartHere, panel }),
   );
 }

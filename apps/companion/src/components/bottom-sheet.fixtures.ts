@@ -10,6 +10,7 @@ interface SheetPrimitiveProps {
 
 interface SheetStubProps {
   visible: boolean;
+  onDismiss?: () => void;
   testID?: string;
   header?: ReactNode;
   children?: ReactNode;

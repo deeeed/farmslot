@@ -21,6 +21,10 @@ const DETAILS_STYLE = html`<style>
   .session-health-details:focus {
     outline: none;
   }
+  .session-health-details:focus-visible {
+    outline: 2px solid rgba(147, 197, 253, 0.8);
+    outline-offset: 1px;
+  }
   .session-health-details[data-tone='critical'] {
     border-color: rgba(239, 68, 68, 0.55);
   }
@@ -87,6 +91,8 @@ export interface SessionHealthDetailsModel {
   canStartHere: boolean;
   /** Already snoozed for this session, so the snooze action has nothing left to do. */
   snoozed: boolean;
+  /** The last copy of the brief failed, so the primary action offers a retry. */
+  copyFailed: boolean;
 }
 
 export interface SessionHealthDetailsActions {
@@ -141,7 +147,11 @@ export function renderSessionHealthDetails(
           data-testid="native-session-health-confirm-handover"
           @click=${actions.onConfirmHandover}
         >
-          ${model.canStartHere ? 'Start new session with brief' : 'Copy brief'}
+          ${model.canStartHere
+            ? 'Start new session with brief'
+            : model.copyFailed
+              ? 'Copy failed. Retry'
+              : 'Copy brief'}
         </button>
         ${model.canCompact
           ? html`<button

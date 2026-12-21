@@ -54,7 +54,10 @@ export function resolveCompanionSessionHealthBannerModel(
     displayState,
     tone: evaluation.tone,
     evaluation,
-    explanation: explainNativeSessionHealth(evaluation, session, contextFill, now),
+    explanation: explainNativeSessionHealth(evaluation, session, contextFill, {
+      now,
+      handover: canStartHere ? 'copy-and-launch' : 'copy',
+    }),
     pillLabel: formatNativeSessionHealthPillLabel(evaluation),
     detailLabel: formatNativeSessionHealthStripDetail(evaluation),
     accessibilityDescription: describeNativeSessionHealth(evaluation, session),

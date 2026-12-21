@@ -18,6 +18,8 @@ export interface NativeSessionHealthSheetProps {
   /** The last copy of the brief failed, so the primary action offers a retry. */
   copyFailed: boolean;
   onClose: () => void;
+  /** Runs once the sheet is fully gone, so a follow-up screen never opens under it. */
+  onDismiss: () => void;
   onConfirmHandover: () => void;
   /** Absent when the session cannot take input or its runner does not compact. */
   onCompact?: () => void;
@@ -49,6 +51,7 @@ export const NativeSessionHealthSheet = memo(function NativeSessionHealthSheet({
   model,
   copyFailed,
   onClose,
+  onDismiss,
   onConfirmHandover,
   onCompact,
   onSnooze,
@@ -59,6 +62,7 @@ export const NativeSessionHealthSheet = memo(function NativeSessionHealthSheet({
       presentation="modal"
       visible={visible}
       onClose={onClose}
+      onDismiss={onDismiss}
       testID="companion-native-session-health-sheet"
       backdropTestID="companion-native-session-health-sheet-backdrop"
       backdropAccessibilityLabel="Close session health"

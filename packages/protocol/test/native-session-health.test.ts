@@ -209,7 +209,12 @@ test('explanations are compaction-aware and describe handover as non-destructive
     startedAt: lean.startedAt,
     now: NOW,
   });
-  const quiet = explainNativeSessionHealth(journalAgeWarn, lean, { fillPercent: 20 }, NOW);
+  const quiet = explainNativeSessionHealth(
+    journalAgeWarn,
+    lean,
+    { fillPercent: 20 },
+    { now: NOW, handover: 'copy-and-launch' },
+  );
   assert.equal(quiet.urgency, 'optional');
   assert.match(quiet.headline, /Prompt context is still healthy/);
   assert.deepEqual(
@@ -238,8 +243,12 @@ test('explanations are compaction-aware and describe handover as non-destructive
   assert.match(describeNativeSessionHealth(critical, lean), /out-of-memory/);
 
   const handover = quiet.whatHandoverDoes.join(' ');
-  assert.match(handover, /Copies a short handover brief/);
-  assert.match(handover, /fresh session launcher in the same workspace/);
+  assert.match(handover, /Builds a short handover brief/);
+  assert.match(handover, /original task when it is known/);
+  assert.match(
+    handover,
+    /Copies the brief to the clipboard and opens a fresh session launcher in the same workspace/,
+  );
   assert.match(handover, /This session stays open and keeps running/);
   assert.match(
     handover,
@@ -249,21 +258,57 @@ test('explanations are compaction-aware and describe handover as non-destructive
   // Without compaction, or with context breaching, re-sending history is the honest reason.
   const plain = { ...capabilities(false), journalBytes: 60 * MIB };
   const plainWarn = evaluateNativeSessionHealth({ journalBytes: 60 * MIB, now: NOW });
-  assert.equal(explainNativeSessionHealth(plainWarn, plain, null, NOW).urgency, 'recommended');
+  assert.equal(
+    explainNativeSessionHealth(plainWarn, plain, null, { now: NOW }).urgency,
+    'recommended',
+  );
   assert.match(describeNativeSessionHealth(plainWarn, plain), /re-sends more history/);
   const contextWarn = evaluateNativeSessionHealth({ fillPercent: 75, now: NOW });
-  const contextCopy = explainNativeSessionHealth(contextWarn, lean, { fillPercent: 75 }, NOW);
+  const contextCopy = explainNativeSessionHealth(
+    contextWarn,
+    lean,
+    { fillPercent: 75 },
+    { now: NOW },
+  );
   assert.equal(contextCopy.urgency, 'recommended');
   assert.match(
     contextCopy.whyTriggered[0] ?? '',
     /Prompt context is 75% full .* compacting summarizes it/,
   );
 
+  // Each delivery describes exactly what its button does.
+  const deliveries = (['draft', 'copy-and-launch', 'copy'] as const).map(
+    (handover) =>
+      explainNativeSessionHealth(plainWarn, plain, null, { now: NOW, handover })
+        .whatHandoverDoes[1],
+  );
+  assert.match(deliveries[0] ?? '', /with the brief as its first message/);
+  assert.doesNotMatch(deliveries[0] ?? '', /clipboard/);
+  assert.match(deliveries[1] ?? '', /clipboard and opens a fresh session launcher/);
+  assert.match(deliveries[2] ?? '', /^Copies the brief to the clipboard\. Start a fresh session/);
+  assert.doesNotMatch(deliveries[2] ?? '', /opens/);
+  assert.deepEqual(explainNativeSessionHealth(plainWarn, plain).whatHandoverDoes[1], deliveries[2]);
+
+  // An unmeasured context never claims to be healthy.
+  assert.match(
+    explainNativeSessionHealth(journalAgeWarn, lean, null, { now: NOW }).headline,
+    /This runner compacts its prompt context/,
+  );
+
+  // Spend alone never threatens host memory.
+  const costCritical = evaluateNativeSessionHealth({ costUsd: 250, now: NOW });
+  assert.doesNotMatch(describeNativeSessionHealth(costCritical, lean), /out-of-memory/);
+  assert.doesNotMatch(describeNativeSessionHealth(costCritical, plain), /out-of-memory/);
+  assert.match(
+    explainNativeSessionHealth(costCritical, plain, null, { now: NOW }).headline,
+    /grown large/,
+  );
+
   const urgent = explainNativeSessionHealth(
     critical,
     { ...lean, journalBytes: 200 * MIB, liveUsage: { costUsd: 12.4 } },
     null,
-    NOW,
+    { now: NOW },
   );
   assert.equal(urgent.urgency, 'urgent');
   assert.match(urgent.headline, /too large/);
