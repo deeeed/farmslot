@@ -1,4 +1,4 @@
-// @farmslot:serial — owns temporary project and pool rows in this checkout.
+// @farmslot:serial — creates and removes real directories under the shared repo `projects/`.
 // 2026-12-21: four blind evals lost their workers (SIGTERM, no tmux, no SIGNAL.json) and waited 73
 // minutes on a monitor_interactive_handoff nobody answers. A blind trial's lost worker fails it.
 import assert from 'node:assert/strict';
