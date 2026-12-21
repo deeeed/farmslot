@@ -272,6 +272,10 @@ test('connected sidebar renders six primary routes, full-height Pinned Workspace
   assert.ok(dropsIndex < pinnedIndex && pinnedIndex < settingsIndex);
   assert.doesNotMatch(rendered, /data-sidebar-group="secondary"/);
   assert.doesNotMatch(rendered, /52vh/);
+  // The logo link is styled by class only, so its hover rule applies.
+  const brand = rendered.match(/<a\b[^>]*?title="Farmslot Command Center"[^>]*/)?.[0];
+  assert.match(brand ?? '', /class="fa-brand-link"/);
+  assert.doesNotMatch(brand ?? '', /\sstyle=/);
   assert.match(rendered, /fa-sidebar-scroll \{\s*flex: 1;\s*min-height: 0;\s*overflow-y: auto;/);
 });
 

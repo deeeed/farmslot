@@ -236,7 +236,7 @@ function renderDiffPrsPane(record: WorkbenchRecord, detail: WorkbenchEntityDetai
           (pr) =>
             html`<div class="wb-row-meta">
               <span class="wb-badge">${pr.ci ?? 'unobserved'}</span>
-              <a href=${pr.url} target="_blank" rel="noopener noreferrer" style="color:#a5b4fc"
+              <a class="wb-pr-link" href=${pr.url} target="_blank" rel="noopener noreferrer"
                 >${pr.repo}#${pr.number}</a
               >
               ${pr.role ? html`<span>(${pr.role})</span>` : nothing}

@@ -35,4 +35,11 @@ export const runListHeaderStyles = css`
     color: ${unsafeCSS(colors.textMuted)};
     font-size: ${unsafeCSS(fonts.sizeSm)};
   }
+  a.count:hover {
+    color: ${unsafeCSS(colors.textPrimary)};
+  }
+  a.count:focus-visible {
+    outline: 1.5px solid ${unsafeCSS(colors.accent)};
+    outline-offset: 1px;
+  }
 `;

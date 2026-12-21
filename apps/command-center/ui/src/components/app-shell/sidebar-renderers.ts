@@ -146,6 +146,25 @@ function renderSidebarSectionStyles(sidebarExpanded: boolean) {
       font-size: 11px;
       cursor: pointer;
     }
+    farm-app .fa-shortcuts-btn:hover {
+      background: ${colors.bgCardHover};
+      color: ${colors.textPrimary};
+    }
+    farm-app .fa-brand-link {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px;
+      border-radius: 8px;
+      text-decoration: none;
+    }
+    farm-app .fa-brand-link:hover {
+      background: ${colors.bgCardHover};
+    }
+    farm-app .fa-shortcuts-btn:focus-visible,
+    farm-app .fa-brand-link:focus-visible {
+      outline: 1.5px solid ${colors.accent};
+      outline-offset: -1px;
+    }
     farm-app .fa-sidebar-shortcuts {
       display: flex;
       flex-wrap: wrap;
@@ -232,11 +251,7 @@ export function renderShellSidebar(host: AppShellHost, activeRuns: number) {
           ? '2px 8px 6px'
           : '2px 0 4px'};width:100%;"
       >
-        <a
-          href="#fleet"
-          title="Farmslot Command Center"
-          style="display:inline-flex;align-items:center;text-decoration:none;border-radius:8px;padding:2px;"
-        >
+        <a href="#fleet" title="Farmslot Command Center" class="fa-brand-link">
           ${host._sidebarExpanded
             ? renderFarmslotBrandLockup(22, 'fs-sidebar')
             : renderFarmslotMarkSvg(26, 'fs-sidebar')}

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
-import type { SlotStatus, SlotWorkspace } from '@farmslot/protocol';
+import type { RunListRow, SlotStatus, SlotWorkspace } from '@farmslot/protocol';
 
 import { litText } from '../../testing/lit-text.js';
 
@@ -395,4 +395,31 @@ test('enabled ready rows with a config error or missing pool entry show their re
   const rendered = litText(group.render()).replace(/\s+/g, ' ');
   assert.match(rendered, /title=pool JSON parse failed >config error</);
   assert.match(rendered, />not in pool</);
+});
+
+test('the run family link takes its color from the stylesheet, so hover can change it', () => {
+  const now = '2026-12-21T00:00:00.000Z';
+  const run: RunListRow = {
+    id: 'run-1',
+    familyId: 'family-1',
+    lane: 'production',
+    flowType: 'review-pr',
+    status: 'monitoring',
+    project: 'demo',
+    ticketOrPr: 'PR-1',
+    slotId: 'runner-a-1',
+    branch: 'main',
+    taskFile: null,
+    steps: [],
+    decisions: [],
+    metrics: { nudgeCount: 0, runner: 'codex', model: 'gpt-5', durationMs: 0 },
+    createdAt: now,
+    updatedAt: now,
+  };
+  const card = new SlotCard();
+  card.slotData = idleSlot({ lifecycle: 'busy', currentRunId: run.id });
+  card.linkedRun = run;
+  const link = litText(card.render()).match(/<a\b[^>]*?class="run-family-link"[^>]*/)?.[0];
+  assert.ok(link, 'family link rendered');
+  assert.doesNotMatch(link, /\sstyle=/);
 });

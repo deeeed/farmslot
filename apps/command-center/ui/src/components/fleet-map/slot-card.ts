@@ -370,7 +370,7 @@ export class SlotCard extends LitElement {
       <div class="run-summary">
         <a
           href=${runFamilyHash(run.familyId)}
-          style="color:${colors.accent}; text-decoration:none"
+          class="run-family-link"
           @click=${(e: Event) => e.stopPropagation()}
         >
           family ${run.familyId.slice(0, 8)}

@@ -13,6 +13,7 @@ mock.module('../../resource-cache.js', {
     subscribeResourceCache: () => () => undefined,
   },
 });
+const { litText } = await import('../../testing/lit-text.js');
 const { RunCompare } = await import('./run-compare.js');
 
 test('a requested comparison step survives loading both runs', (t) => {
@@ -46,4 +47,13 @@ test('a requested comparison step survives loading both runs', (t) => {
   bindings.hostUpdate();
   assert.equal(Reflect.get(view, 'selectedStepName'), 'review');
   assert.match(location.hash, /compareStep=review/);
+});
+
+test('a comparison step is a button, so the keyboard can focus and open it', () => {
+  const view = new RunCompare();
+  Reflect.set(view, 'selectedStepName', 'review');
+  const row = (step: string) => litText(Reflect.get(view, 'renderStepRow').call(view, step)).trim();
+  assert.match(row('review'), /^<button\s+type="button"\s+class="step-row clickable selected"/);
+  assert.match(row('review'), /aria-pressed=true/);
+  assert.match(row('implement'), /aria-pressed=false/);
 });

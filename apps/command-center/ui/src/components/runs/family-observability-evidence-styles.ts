@@ -2,7 +2,10 @@ import { css, unsafeCSS } from 'lit';
 
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 
+import { familyRowAffordanceStyles } from './family-observability-affordance-styles.js';
+
 export const familyObservabilityEvidenceStyles = css`
+  ${familyRowAffordanceStyles}
   .evidence-provenance-note {
     margin: ${unsafeCSS(spacing.sm)} 0;
     padding: ${unsafeCSS(spacing.sm)};
@@ -350,9 +353,6 @@ export const familyObservabilityEvidenceStyles = css`
     flex-wrap: wrap;
     align-items: center;
   }
-  .run-item-meta {
-    word-break: break-word;
-  }
   .slot-link {
     color: ${unsafeCSS(colors.accent)};
     text-decoration: none;
@@ -361,9 +361,6 @@ export const familyObservabilityEvidenceStyles = css`
   .ticket-link {
     color: ${unsafeCSS(colors.accent)};
     text-decoration: none;
-  }
-  .ticket-link:hover {
-    text-decoration: underline;
   }
   .pr-link {
     cursor: pointer;
@@ -411,6 +408,7 @@ export const familyObservabilityEvidenceStyles = css`
     margin-top: 6px;
     font-size: 12px;
   }
+  .ticket-link:hover,
   .slot-link:hover {
     text-decoration: underline;
   }
@@ -450,6 +448,7 @@ export const familyObservabilityEvidenceStyles = css`
   .run-item-meta {
     color: ${unsafeCSS(colors.textMuted)};
     font-size: 11px;
+    word-break: break-word;
   }
   .related-list {
     display: grid;

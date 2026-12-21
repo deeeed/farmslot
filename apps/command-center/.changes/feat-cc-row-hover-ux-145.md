@@ -1,0 +1,1 @@
+- The Command Center development guide now requires hover, pointer and keyboard focus feedback on every clickable row, link and toggle.

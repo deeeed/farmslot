@@ -63,6 +63,13 @@ const DRAWER_STYLE = html`<style>
     color: ${colors.textPrimary};
     text-decoration: none;
   }
+  a.live-plan-row:hover {
+    background: ${colors.bgCardHover};
+  }
+  a.live-plan-row:focus-visible {
+    outline: 1.5px solid ${colors.accent};
+    outline-offset: -1px;
+  }
   .live-plan-row[data-tone='attention'] {
     border-color: ${colors.statusWarn};
   }

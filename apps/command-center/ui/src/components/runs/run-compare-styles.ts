@@ -172,9 +172,24 @@ export const runCompareStyles = css`
     line-height: 1.45;
   }
   .step-row.clickable {
+    width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: ${unsafeCSS(radii.sm)};
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
     cursor: pointer;
   }
-  .step-row.selected .step-cell {
+  .step-row.clickable:focus-visible {
+    outline: 1.5px solid ${unsafeCSS(colors.accent)};
+    outline-offset: 1px;
+  }
+  .step-row.clickable:hover .step-cell {
+    background: ${unsafeCSS(colors.bgCardHover)};
+  }
+  .step-row.clickable.selected .step-cell {
     outline: 1px solid ${unsafeCSS(colors.accent)}88;
     background: ${unsafeCSS(colors.accent)}11;
   }
