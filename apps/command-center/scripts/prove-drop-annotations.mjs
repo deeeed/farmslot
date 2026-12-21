@@ -139,7 +139,7 @@ async function markdownNotes(ctx, name, ids, author) {
   );
   assert.match(
     params.text,
-    /\n2\. Section "Risks"\n {3}> .*overlay co.*\n {3}Prove links pass through$/,
+    /\n2\. \*\*Change\*\* · Section "Risks"\n {3}> .*overlay co.*\n {3}Prove links pass through$/,
   );
   await until(
     async () =>

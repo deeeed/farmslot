@@ -231,7 +231,7 @@ async function review(ctx, name, { route, target, session }) {
   assert.equal(params.sessionId, session.id);
   assert.match(
     params.text,
-    /\n1\. \*\*Change\*\* · `h1 \(viewport \d+ px\)`\n {3}> `Pick a plan`\n/,
+    /\n1\. \*\*Change\*\* · `h1 \(viewport \d+ px\)`\n {3}Selector: `:root > [^\n]+`\n {3}> `Pick a plan`\n/,
   );
   assert.match(
     params.text,
