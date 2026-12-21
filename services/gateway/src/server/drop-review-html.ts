@@ -109,21 +109,25 @@ class StaticCopy {
   private removed = 0;
   private css: string | undefined;
   private forms = 0;
-  private form = 0;
-  /** The form (0 for none) that first used each radio group's name. */
-  private readonly radios = new Map<string, number>();
+  private form = '';
+  /** The form (empty for none) that first used each radio group's name. */
+  private readonly radios = new Map<string, string>();
 
   get html(): string {
     return this.out.join('');
   }
 
-  /** Fields lose their form, so radios of a second form with the same name get a name apart. */
+  /**
+   * Fields lose their form, so radios of another form with the same name get a name apart. The
+   * private-use character keeps it from being a name the page has.
+   */
   private keepRadioGroup(attributes: Record<string, string>): void {
     const { name, type } = attributes;
     if (!name || type?.toLowerCase() !== 'radio') return;
-    const first = this.radios.get(name) ?? this.form;
+    const owner = attributes.form === undefined ? this.form : `#${attributes.form}`;
+    const first = this.radios.get(name) ?? owner;
     this.radios.set(name, first);
-    if (first !== this.form) attributes.name = `${name} form-${this.form}`;
+    if (first !== owner) attributes.name = `${name}\ue000${owner}`;
   }
 
   readonly handler = {
@@ -141,7 +145,8 @@ class StaticCopy {
         this.removed += 1;
         return;
       }
-      if (tag === 'form') this.form ||= this.forms += 1;
+      if (tag === 'form' && !this.form)
+        this.form = attributes.id ? `#${attributes.id}` : `${(this.forms += 1)}`;
       if (tag === 'input') this.keepRadioGroup(attributes);
       this.out.push(openTag(PREFORMATTED.has(tag) ? 'pre' : tag, attributes));
       if (tag === 'style') this.css = '';
@@ -162,7 +167,7 @@ class StaticCopy {
         this.out.push(inertCss(this.css));
         this.css = undefined;
       }
-      if (tag === 'form') this.form = 0;
+      if (tag === 'form') this.form = '';
       if (!VOID.has(tag)) this.out.push(`</${PREFORMATTED.has(tag) ? 'pre' : tag}>`);
     },
   };

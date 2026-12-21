@@ -28,6 +28,7 @@ const DIAGRAM = `<!doctype html><html><head><meta name="viewport" content="width
 <line id="edge-gateway-session" aria-label="Queue delivery" x1="210" y1="230" x2="210" y2="300" stroke="#36c" stroke-width="2" marker-end="url(#tip)"/>
 <g><rect x="20" y="310" width="380" height="70" fill="#fff" stroke="#999"/><text x="40" y="350">Session</text></g>
 <text x="40" y="430">Loose label</text>
+<path d="M404 20L404 70" stroke="#c33" stroke-width="2"/>
 <circle cx="210" cy="500" r="30" fill="#ddd"/>
 </g></svg></section></body></html>`;
 
@@ -40,6 +41,8 @@ const PICKS = [
   ['#edge-gateway-session', 0, /line#edge-gateway-session .*“Queue delivery”/],
   ['#diagram > g:not([id]) rect', 0.9, /· g in #diagram .*“Session”/],
   ['#diagram > text', 0.5, /· text in #diagram .*“Loose label”/],
+  // Beside a node with an id: what is under the pointer wins.
+  ['#diagram > path', 0, /· path in #diagram /],
   ['circle', 0.5, /· circle in #diagram /],
 ];
 
@@ -67,7 +70,7 @@ async function ask({ drive, keys }, point, { intent, target, text, count }) {
 }
 
 async function diagram(ctx, author) {
-  const { drive, keys, sends } = ctx;
+  const { page, drive, keys, sends } = ctx;
   const { drop, frame } = await inspect(ctx, 'intent-diagram', DIAGRAM);
   for (const [selector, fx, expected] of PICKS) {
     await keys.tap(await frame.point(selector, fx));
@@ -115,6 +118,17 @@ async function diagram(ctx, author) {
   await drive.click("id('dn-intent-change')");
   await drive.click("id('dn-save')");
   await drive.reach((s) => /Change · text in #diagram/.test(s.notes[2]), 'intent changed');
+  // Another tab turns the change into a question while its text is edited here.
+  await drive.click("ids('dn-note-edit')[2]");
+  await drive.reach((s) => s.intent === 'Change', 'editing the change');
+  await editElsewhere(page, `(notes)=>{notes[2].intent='ask'}`);
+  await drive.reach((s) => s.intent === 'Ask', 'the editor follows the other tab');
+  await drive.click("id('dn-save')");
+  await drive.reach((s) => /Ask · text in #diagram/.test(s.notes[2]), 'its question is kept');
+  await drive.click("ids('dn-note-edit')[2]");
+  await drive.click("id('dn-intent-change')");
+  await drive.click("id('dn-save')");
+  await drive.reach((s) => /Change · text in #diagram/.test(s.notes[2]), 'changed again');
   await drive.shot('intent-notes');
 
   await drive.reach((s) => s.target.startsWith('drop-author'), 'goes to the author');
@@ -147,6 +161,15 @@ async function diagram(ctx, author) {
   );
   frame.close();
   return text;
+}
+
+/** Another document of this origin changes the saved notes; this page hears it as from any tab. */
+async function editElsewhere(page, change) {
+  await page.evaluate(`(()=>{const other=document.createElement('iframe');document.body.append(other);
+    const storage=other.contentWindow.localStorage;
+    const key=Object.keys(storage).find(name=>name.startsWith('farmslot.drop-notes.v1:'));
+    const notes=JSON.parse(storage.getItem(key));(${change})(notes);
+    storage.setItem(key,JSON.stringify(notes));setTimeout(()=>other.remove(),500);})()`);
 }
 
 /** The selector the message must give, checked to find the element. */

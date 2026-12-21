@@ -76,30 +76,63 @@ const uniqueId = (el) =>
 
 /** Shapes a node or an arrow without an id can have and still be one part of a diagram. */
 const PART_SHAPES_MAX = 3;
+/** A group with more elements than this holds several parts, whatever they are. */
+const PART_ELEMENTS_MAX = 300;
 const SHAPES = 'rect, circle, ellipse, polygon, polyline, path, line, image, use';
 /** Parts of an SVG that are never drawn where they stand. */
 const UNDRAWN = 'title, desc, metadata, defs, symbol, marker, clipPath, mask, pattern';
 
-/** A group around several parts of a diagram, rather than one of them. */
-const holdsParts = (el) =>
-  [...el.querySelectorAll('[id]')].filter((at) => !at.closest(UNDRAWN)).length > 1;
+const surveys = new WeakMap();
+
+/**
+ * Whether a group is around several parts of a diagram (`holds`), and whether it is small enough
+ * to be one part itself (`single`). The copy does not change, so each group is looked at once.
+ */
+function survey(group) {
+  const known = surveys.get(group);
+  if (known) return known;
+  const walker = document.createTreeWalker(group, NodeFilter.SHOW_ELEMENT, (el) =>
+    el.matches(UNDRAWN) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+  );
+  let [ids, shapes, elements] = [0, 0, 0];
+  let nested = false;
+  while (elements <= PART_ELEMENTS_MAX && walker.nextNode()) {
+    const el = walker.currentNode;
+    elements += 1;
+    if (el.id) ids += 1;
+    if (el.localName === 'g') nested = true;
+    if (el.matches(SHAPES)) shapes += 1;
+    if (ids > 1 && (nested || shapes > PART_SHAPES_MAX)) break;
+  }
+  const large = elements > PART_ELEMENTS_MAX;
+  const found = {
+    holds: large || ids > 1,
+    single: !large && !nested && shapes <= PART_SHAPES_MAX,
+  };
+  surveys.set(group, found);
+  return found;
+}
+
+/** The outermost inline SVG around `el`, `el` included. */
+function drawingOf(el) {
+  let svg;
+  for (let at = el; at; at = at.parentElement) if (at instanceof SVGSVGElement) svg = at;
+  return svg;
+}
 
 /**
  * What a click on `el` means. Inside an inline SVG it is the node or arrow the shape or label
  * belongs to: the nearest part with an id, else the small labelled group around it, else `el`.
  */
 function partOf(el) {
-  const chain = [];
-  for (let at = el; at; at = at.parentElement) chain.push(at);
-  const svg = chain.findLastIndex((at) => at instanceof SVGSVGElement);
-  if (svg <= 0) return el;
-  const inside = chain.slice(0, svg);
-  const named = inside.find((at) => uniqueId(at) && (at === el || !holdsParts(at)));
+  const svg = drawingOf(el);
+  if (!svg) return el;
+  const inside = [];
+  for (let at = el; at !== svg; at = at.parentElement) inside.push(at);
+  const named = inside.find((at) => uniqueId(at) && (at === el || !survey(at).holds));
   if (named) return named;
   const group = inside.find((at) => at.localName === 'g');
-  const single =
-    group && !group.querySelector('g') && group.querySelectorAll(SHAPES).length <= PART_SHAPES_MAX;
-  if (single && quoteOf(group)) return group;
+  if (group && survey(group).single && quoteOf(group)) return group;
   return el.closest('text') ?? el;
 }
 
@@ -272,6 +305,7 @@ Object.assign(inspector, {
   describe,
   describeRange,
   describeFound,
+  drawingOf,
   locate,
   naming,
   partOf,

@@ -98,17 +98,26 @@ const REACH = [4, 8].flatMap((far) =>
   [-far, 0, far].flatMap((x) => [-far, 0, far].map((y) => [x, y])),
 );
 
-/** The element a pointer event is about. */
+/** Bare canvas: the drawing itself, or a rectangle behind all of it. */
+function isBackdrop(el, svg) {
+  if (el === svg) return true;
+  if (el.localName !== 'rect' || el.id) return false;
+  const [own, all] = [el.getBoundingClientRect(), svg.getBoundingClientRect()];
+  return own.width >= all.width * 0.9 && own.height >= all.height * 0.9;
+}
+
+/** The element a pointer event is about. Only a miss, on bare canvas, looks around for a part. */
 function targetOf({ target, clientX, clientY }) {
   if (!(target instanceof Element)) return undefined;
-  const part = inspector.partOf(target);
-  if (part.id || !(target instanceof SVGElement) || target.closest('text')) return part;
-  for (const [x, y] of REACH) {
-    const near = document.elementFromPoint(clientX + x, clientY + y);
-    const found = near instanceof SVGElement && inspector.partOf(near);
-    if (found && found.id && !(found instanceof SVGSVGElement)) return found;
-  }
-  return part;
+  const svg = inspector.drawingOf(target);
+  if (svg && isBackdrop(target, svg))
+    for (const [x, y] of REACH) {
+      const near = document.elementFromPoint(clientX + x, clientY + y);
+      if (!near || near === target || near === svg || !svg.contains(near)) continue;
+      const part = inspector.partOf(near);
+      if (part.id) return part;
+    }
+  return inspector.partOf(target);
 }
 
 function pick(event) {
@@ -199,16 +208,16 @@ async function settle() {
   schedule();
 }
 
-/** An image's id can stand in for a method of the form that owns it, also when it is elsewhere. */
+/** An image's id can stand in for a method of the form that owns it. */
 function freeFormMethods() {
-  for (const [index, image] of document.querySelectorAll('img[id]').entries()) {
-    const { id } = image;
-    if (!(id in HTMLFormElement.prototype)) continue;
-    // A form remembers every name it was asked for, so it is asked for one that is not used again.
-    const probe = `farmslot-owner-${index}`;
-    image.id = probe;
-    if ([...document.forms].some((form) => Object.hasOwn(form, probe))) image.removeAttribute('id');
-    else image.id = id;
+  // A form that starts inside a table owns what follows it there, without being around it.
+  const tables = new Set();
+  for (const form of document.querySelectorAll('table form')) tables.add(form.closest('table'));
+  for (const image of document.querySelectorAll('img[id]')) {
+    if (!(image.id in HTMLFormElement.prototype)) continue;
+    let at = image.parentElement;
+    while (at && at.localName !== 'form' && !tables.has(at)) at = at.parentElement;
+    if (at) image.removeAttribute('id');
   }
 }
 

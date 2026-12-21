@@ -1,10 +1,9 @@
 import { DROP_GRANT_PARAM } from '@farmslot/protocol';
 
-import { gatewayHttpOrigin, sameOriginGatewayHttpUrl } from '../../utils/gateway-origin.js';
+import { sameOriginGatewayHttpUrl } from '../../utils/gateway-origin.js';
 
-/** A granted URL on this gateway at `path` (or under it, with a final slash), else undefined. */
-export function dropGrantUrl(url: string, path: string): string | undefined {
-  const origin = gatewayHttpOrigin();
+/** A granted URL on the gateway at `origin`, at `path` (or under it, with a final slash), else undefined. */
+export function dropGrantUrl(url: string, path: string, origin: string): string | undefined {
   if (!URL.canParse(url, origin)) return undefined;
   const parsed = new URL(url, origin);
   const { pathname, searchParams } = parsed;

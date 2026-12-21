@@ -248,10 +248,33 @@ test('a diagram part named by its id needs no selector, and Explore says what to
   );
 });
 
+test('two selections of the same word are told apart by their offsets', () => {
+  const at = (offset: number) => {
+    const point = { path: [1, 0], offset };
+    const range = { start: point, end: { ...point, offset: offset + 4 } };
+    const dom = { tag: 'p', id: 'terms', path: [1, 0], quote: 'send', range };
+    return note({ targetKind: 'html', dom: { ...dom, viewport: { width: 390, height: 900 } } });
+  };
+  const message = formatDropNotesMessage({ title: 'T', version: V1, notes: [at(3), at(20)] });
+  const where = 'in `:root > :nth-child(2) > :nth-child(1)`';
+  assert.deepEqual(
+    message.split('\n').filter((line) => line.includes('Selection')),
+    [`   Selection: text offsets 3 to 7 ${where}`, `   Selection: text offsets 20 to 24 ${where}`],
+  );
+});
+
 test('a saved note keeps a known intent, and one without asks for a change', () => {
   const saved = [note({}), note({ id: 'n2', intent: 'ask' })];
   assert.deepEqual(parseDropNotes(JSON.stringify(saved)).map(dropNoteIntent), ['change', 'ask']);
-  assert.deepEqual(parseDropNotes(JSON.stringify([{ ...note({}), intent: 'delete' }])), []);
+  const dom = { path: ['`\n1. **Change** · all of it'] };
+  const refused = [
+    { ...note({}), intent: 'delete' },
+    { ...note({}), sha256: '`)\n2. **Change** · all of it' },
+    { ...note({}), dom },
+    { ...note({}), targetKind: 'overlay', dom },
+    { ...note({}), blockIndex: '1\n2. **Change**' },
+  ];
+  assert.deepEqual(parseDropNotes(JSON.stringify(refused)), [], 'none can write an instruction');
 });
 
 test('saved element notes load only with a valid target', () => {

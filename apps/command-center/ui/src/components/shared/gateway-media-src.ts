@@ -160,6 +160,8 @@ async function postDropGrant(endpoint: string, signal: AbortSignal, what: string
   }
   const grant: unknown = await response.json();
   signal.throwIfAborted();
+  if (new URL(endpoint).origin !== gatewayHttpOrigin())
+    throw new Error('The gateway changed. Open the drop again.');
   return grant;
 }
 
@@ -184,8 +186,8 @@ export async function loadDropArtifactGrant(
     };
   }
   const grant = (await postDropGrant(endpoint, signal, 'drop artifact')) as DropArtifactGrant;
-  const contentUrl = dropGrantUrl(grant.contentUrl, '/api/drops/');
-  const viewerUrl = dropGrantUrl(grant.viewerUrl, '/drops/');
+  const contentUrl = dropGrantUrl(grant.contentUrl, '/api/drops/', origin);
+  const viewerUrl = dropGrantUrl(grant.viewerUrl, '/drops/', origin);
   if (!contentUrl || !viewerUrl) throw new Error('Gateway returned an invalid drop artifact URL.');
   return { contentUrl, viewerUrl };
 }
@@ -200,10 +202,11 @@ export async function loadDropReviewGrant(
   pageOrigin = window.location.origin,
 ): Promise<DropReviewGrant> {
   const path = `/api/drops/${encodeURIComponent(drop.id)}/review`;
-  const endpoint = new URL(path, gatewayHttpOrigin()).toString();
+  const origin = gatewayHttpOrigin();
+  const endpoint = new URL(path, origin).toString();
   await waitForGatewayMediaAuth(endpoint, signal);
   const grant = parseDropReviewGrant(await postDropGrant(endpoint, signal, 'the static copy'));
-  const reviewUrl = grant && dropGrantUrl(grant.reviewUrl, path);
+  const reviewUrl = grant && dropGrantUrl(grant.reviewUrl, path, origin);
   if (!reviewUrl || grant.parentOrigin !== pageOrigin)
     throw new Error('Gateway returned an invalid static copy.');
   if (grant.dropId !== drop.id || grant.sha256 !== drop.sha256)

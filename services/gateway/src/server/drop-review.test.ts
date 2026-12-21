@@ -85,13 +85,21 @@ test('no name or field in the copy can stand in for a DOM property the inspector
   );
 });
 
-test('radio groups of separate forms stay separate', async () => {
-  const radio = '<input type="radio" name="plan" checked>';
-  const html = await copyOf(`<form>${radio}${radio}</form><form>${radio}</form>${radio}`);
-  assert.deepEqual(
-    [...html.matchAll(/ name="([^"]*)"/gu)].map(([, name]) => name),
-    ['plan', 'plan', 'plan form-2', 'plan form-0'],
+test('radio groups of separate forms stay separate, also with an explicit owner', async () => {
+  const names = async (source: string) =>
+    [...(await copyOf(source)).matchAll(/ name="([^"]*)"/gu)].map(([, name]) => name);
+  const radio = (extra = '') => `<input type="radio" name="plan" checked${extra}>`;
+  const [a, b, c, d] = await names(
+    `<form>${radio()}${radio()}</form><form>${radio()}</form>${radio()}`,
   );
+  assert.deepEqual([a, b], ['plan', 'plan']);
+  assert.equal(new Set([a, c, d]).size, 3);
+  const [inA, forB, inB, plain] = await names(
+    `<form id="a">${radio()}${radio(' form="b"')}</form><form id="b">${radio()}</form>` +
+      '<input type="radio" name="plan #b">',
+  );
+  assert.equal(forB, inB, 'one group, wherever its radios are');
+  assert.equal(new Set([inA, forB, plain]).size, 3);
 });
 
 test('a page nested too deep is refused before it costs time', async () => {

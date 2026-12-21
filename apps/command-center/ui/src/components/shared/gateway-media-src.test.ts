@@ -7,7 +7,11 @@ import { unsafeHTML } from 'lit/directives/unsafe-html.js';
 
 import type { ReadyGatePayload } from '@farmslot/protocol';
 
-import { clearGatewayMemoryAuth, setGatewayMemoryAuth } from '../../gateway-url.js';
+import {
+  clearGatewayMemoryAuth,
+  GATEWAY_URL_STORAGE_KEY,
+  setGatewayMemoryAuth,
+} from '../../gateway-url.js';
 import { installFakeGateway } from '../../testing/fake-gateway.js';
 import { gatewayApiUrl } from '../../utils/gateway-origin.js';
 import { renderReadyPrPreviewTab } from '../workspace/ready-workspace-tab-renderers.js';
@@ -441,5 +445,37 @@ test('loadDropReviewGrant takes only this load: its drop, version, page and revi
   ] as const) {
     answer = Response.json({ ...good, ...change }, { status: 201 });
     await assert.rejects(load, expected, JSON.stringify(change));
+  }
+});
+
+test('a drop grant that arrives after the gateway changed is refused, for both kinds', async (t) => {
+  t.after(clearGatewayMemoryAuth);
+  const store = new Map<string, string>();
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  t.after(() => {
+    if (before) Object.defineProperty(globalThis, 'localStorage', before);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  });
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: (key: string) => store.get(key) ?? null },
+  });
+  const signal = new AbortController().signal;
+  const drop = { id: 'art-1', sha256: 'a'.repeat(64) };
+  t.mock.method(globalThis, 'fetch', async () => {
+    // Another tab switches gateways while the first one answers.
+    store.set(GATEWAY_URL_STORAGE_KEY, 'ws://localhost:9999/ws');
+    return Response.json({
+      contentUrl: '/api/drops/art-1/content?_fs_drop=c',
+      viewerUrl: '/drops/art-1?_fs_drop=v',
+    });
+  });
+  for (const load of [
+    () => loadDropArtifactGrant({ id: drop.id }, signal),
+    () => loadDropReviewGrant(drop, signal, 'http://localhost:5174'),
+  ]) {
+    store.clear();
+    setGatewayMemoryAuth({ token: 'service-fixture' }, 'ws://localhost:7777/ws');
+    await assert.rejects(load, /The gateway changed/);
   }
 });

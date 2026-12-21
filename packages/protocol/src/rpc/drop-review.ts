@@ -295,11 +295,16 @@ function isDropNote(value: unknown): value is DropNote {
     typeof note.id !== 'string' ||
     typeof note.text !== 'string' ||
     typeof note.sha256 !== 'string' ||
+    !SHA256.test(note.sha256) ||
+    (note.quote !== undefined && typeof note.quote !== 'string') ||
+    (note.heading !== undefined && typeof note.heading !== 'string') ||
+    (note.blockIndex !== undefined && !Number.isInteger(note.blockIndex)) ||
     (note.finding !== undefined && typeof note.finding !== 'string') ||
     (note.intent !== undefined && !DROP_NOTE_INTENTS.some((intent) => intent === note.intent))
   )
     return false;
   if (note.targetKind === 'html') return parseDropDomTarget(note.dom) !== undefined;
+  if (note.dom !== undefined) return false;
   return note.targetKind === 'markdown' || note.targetKind === 'overlay';
 }
 
@@ -336,7 +341,7 @@ export function dropNoteLocation(
   }
   if (note.dom)
     return `${dropTargetLabel(note.dom)} (viewport ${Math.round(note.dom.viewport.width)} px)`;
-  if (note.heading) return `Section "${note.heading}"`;
+  if (note.heading) return `Section "${dropNoteQuote(note.heading)}"`;
   return note.blockIndex !== undefined ? `Block ${note.blockIndex + 1}` : 'Document';
 }
 
@@ -360,6 +365,16 @@ function intentGuide(intent: DropNoteIntent, slug: string | undefined): string {
 /** An element without an id, as a selector that finds it in the drop's own HTML. */
 const pathSelector = (path: readonly number[]) =>
   [':root', ...path.map((index) => `:nth-child(${index + 1})`)].join(' > ');
+
+/** Finds the target in the drop's own HTML: a selection by its offsets, an element without an id. */
+function exactTarget({ id, path, range }: DropDomTarget): string | undefined {
+  if (!range) return id ? undefined : `Selector: \`${pathSelector(path)}\``;
+  const { start, end } = range;
+  const [from, to] = [pathSelector(start.path), pathSelector(end.path)];
+  return from === to
+    ? `Selection: text offsets ${start.offset} to ${end.offset} in \`${from}\``
+    : `Selection: from text offset ${start.offset} in \`${from}\` to ${end.offset} in \`${to}\``;
+}
 
 /**
  * The review as one Markdown message: the drop and its exact revision, what each intent used asks
@@ -385,7 +400,8 @@ export function formatDropNotesMessage(input: DropNotesMessageInput): string {
     const where = dropNoteLocation(note);
     const intent = DROP_NOTE_INTENT_LABELS[dropNoteIntent(note)];
     lines.push(`${index + 1}. **${intent}** · ${note.dom ? dropLiteral(where) : where}${stale}`);
-    if (note.dom && !note.dom.id) lines.push(`   Selector: \`${pathSelector(note.dom.path)}\``);
+    const exact = note.dom && exactTarget(note.dom);
+    if (exact) lines.push(`   ${exact}`);
     const quote = note.dom?.quote ?? note.quote;
     if (quote) lines.push(`   > ${note.dom ? dropLiteral(quote) : dropNoteQuote(quote)}`);
     for (const line of note.text.trim().split('\n')) lines.push(`   ${line}`);

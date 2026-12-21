@@ -61,6 +61,7 @@ header{position:sticky;top:0;background:#fff;height:40px}footer{position:fixed;b
 <svg width="120" height="40"><rect width="120" height="40" fill="#def"/><text x="10" y="25">In a chart</text></svg>
 <details><summary>More</summary><p style="width:2000px">Closed</p></details>
 <form><input name="checkVisibility"><img id="matches" alt=""><img name="body" alt=""></form>
+<table><form><tr><td><img id="checkVisibility" alt=""></td></tr></form></table>
 <dialog open>A dialog covers the page</dialog><p style="height:1500px">Long page</p><p>End</p></main><footer>Fixed footer</footer></body></html>`;
 
 const CHECKED = /390 px checked · 1440 px checked/;
@@ -235,7 +236,7 @@ async function review(ctx, name, { route, target, session }) {
   );
   assert.match(
     params.text,
-    /\n2\. \*\*Change\*\* · `Text in p#terms \(viewport \d+ px\)`\n {3}> `T?erms/,
+    /\n2\. \*\*Change\*\* · `Text in p#terms \(viewport \d+ px\)`\n {3}Selection: text offsets \d+ to \d+ in `:root > [^\n]+`\n {3}> `T?erms/,
   );
   assert.match(
     params.text,

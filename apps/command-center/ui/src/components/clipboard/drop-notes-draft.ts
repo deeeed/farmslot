@@ -33,6 +33,8 @@ export interface DropNoteComposer {
   intent: DropNoteIntent;
   sha256: string;
   editingId?: string;
+  /** The intent the edited note has: when it differs from `intent`, the reader chose another. */
+  savedIntent?: DropNoteIntent;
 }
 
 /** The notes of one drop, saved in this browser as they change, with undo. */

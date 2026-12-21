@@ -254,7 +254,9 @@ export class DropAnnotationsController implements ReactiveController {
     const note = this.notes.find((entry) => entry.id === id);
     if (!note) return;
     const { text, sha256 } = note;
-    this.composer = { anchor: note, text, intent: dropNoteIntent(note), sha256, editingId: id };
+    const intent = dropNoteIntent(note);
+    const edited = { editingId: id, savedIntent: intent };
+    this.composer = { anchor: note, text, intent, sha256, ...edited };
     this.trayOpen = true;
     this.host.requestUpdate();
     void this.focus('[data-dn="composer"]');
@@ -325,7 +327,7 @@ export class DropAnnotationsController implements ReactiveController {
 
   undo(): void {
     if (!this.draft.undo()) return;
-    this.dropOrphanEditor();
+    this.syncEditor();
     this.host.requestUpdate();
   }
 
@@ -463,14 +465,20 @@ export class DropAnnotationsController implements ReactiveController {
   private readonly onStorage = (event: StorageEvent): void => {
     if (!this.draft.storageKey || event.key !== this.draft.storageKey) return;
     this.draft.reload();
-    this.dropOrphanEditor();
+    this.syncEditor();
     this.host.requestUpdate();
   };
 
-  /** An editor whose note is gone (undo, another tab) would save into nothing. */
-  private dropOrphanEditor(): void {
-    const editing = this.composer?.editingId;
-    if (editing && !this.notes.some((note) => note.id === editing)) this.composer = null;
+  /** After undo or another tab's change: the editor goes with its note, or takes its new intent. */
+  private syncEditor(): void {
+    const { composer } = this;
+    if (!composer?.editingId) return;
+    const note = this.notes.find(({ id }) => id === composer.editingId);
+    if (!note) this.composer = null;
+    else if (composer.intent === composer.savedIntent) {
+      const intent = dropNoteIntent(note);
+      this.composer = { ...composer, intent, savedIntent: intent };
+    }
   }
 
   private flash(notice: string): void {
