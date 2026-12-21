@@ -73,6 +73,7 @@
     "scripts/**/*.cjs",
     "scripts/**/*.mjs",
     "skills/**/*.md",
+    "skills/**/*.html",
     "templates/**/*.json"
   ],
   "publishConfig": {

@@ -5,6 +5,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
@@ -17,6 +18,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+
+import './farmslot-drop.test.mjs';
 
 import {
   createSkillSymlink,
@@ -125,6 +128,26 @@ test('bundled skills match FARMSLOT_SKILL_NAMES and have valid public-safe front
         `${skill}/SKILL.md matched forbidden private/personal pattern ${pattern}`,
       );
     }
+
+    const scanNested = (dir, prefix = '') => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          scanNested(full, rel);
+        } else if (entry.isFile() && rel !== 'SKILL.md') {
+          const nestedContent = readFileSync(full, 'utf8');
+          for (const pattern of forbiddenPatterns) {
+            assert.doesNotMatch(
+              nestedContent,
+              pattern,
+              `${skill}/${rel} matched forbidden private/personal pattern ${pattern}`,
+            );
+          }
+        }
+      }
+    };
+    scanNested(path.join(packageRoot, 'skills', skill));
   }
 
   const readme = readFileSync(path.join(packageRoot, 'README.md'), 'utf8');
