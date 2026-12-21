@@ -353,11 +353,11 @@ export function renderHostSessionHealthBanner(
       },
       onOpenDetails: () => {
         setDetailsOpen(true);
-        focusControlAfterUpdate(host, 'native-session-health-confirm-handover');
+        focusControlAfterUpdate(host, 'native-session-health-details');
       },
       onToggleDetails: () => {
         setDetailsOpen(!detailsOpen);
-        if (!detailsOpen) focusControlAfterUpdate(host, 'native-session-health-confirm-handover');
+        if (!detailsOpen) focusControlAfterUpdate(host, 'native-session-health-details');
       },
       onConfirmHandover: () => {
         setDetailsOpen(false);

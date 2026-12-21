@@ -18,6 +18,9 @@ const DETAILS_STYLE = html`<style>
     max-height: 50vh;
     overflow: auto;
   }
+  .session-health-details:focus {
+    outline: none;
+  }
   .session-health-details[data-tone='critical'] {
     border-color: rgba(239, 68, 68, 0.55);
   }
@@ -109,6 +112,7 @@ export function renderSessionHealthDetails(
       data-tone=${tone}
       data-urgency=${explanation.urgency}
       aria-label="Session health details"
+      tabindex="-1"
     >
       <div class="session-health-details-headline">${explanation.headline}</div>
       ${explanation.metrics.length > 0

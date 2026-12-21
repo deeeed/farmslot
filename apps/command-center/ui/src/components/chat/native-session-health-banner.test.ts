@@ -220,7 +220,7 @@ test('Hand over opens the details first; confirming there hands over, and a snoo
   await host.updateComplete;
   assert.equal(log.started, 0, 'Hand over must not start a session before confirmation');
   assert.equal(log.drafts.length, 0);
-  assert.equal(log.focused.at(-1), '[data-testid="native-session-health-confirm-handover"]');
+  assert.equal(log.focused.at(-1), '[data-testid="native-session-health-details"]');
 
   const withDetails = renderHostSessionHealthBanner(host, session, contextWarn);
   assert.match(litText(withDetails), /data-testid="native-session-health-details"/);
