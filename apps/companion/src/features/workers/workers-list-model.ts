@@ -5,6 +5,7 @@ import {
   type TmuxWorkerNodeResult,
   type TmuxWorkerSummary,
   type TmuxWorkerWatchEntry,
+  viewToggleMapField,
   WORKBENCH_FACET_LABELS,
   WORKBENCH_FACETS,
   WORKBENCH_KIND_FILTERS,
@@ -15,11 +16,14 @@ import {
 
 import type { SegmentedControlOption } from '../../components/ui/segmented-control-model';
 import type { SessionStatusTone, WorkerPaneFilter } from '../../lib/sessions-screen';
-import { tmuxWorkerIsShell, tmuxWorkerTitle } from '../../lib/tmux-workers';
+import { tmuxWorkerIsShell, tmuxWorkerSessionKey, tmuxWorkerTitle } from '../../lib/tmux-workers';
 import type { SessionListItem } from '../../lib/workbench-sessions';
 import type { WatchlistStatusTone } from '../../store/watchlist-model';
 
 export const DEFAULT_HIDE_IDLE_SHELLS = true;
+export const SESSIONS_FOLDS_FIELD = viewToggleMapField('folds');
+const GROUP_FOLD_PREFIX = 'group:';
+const PARENT_FOLD_PREFIX = 'parent:';
 
 export type TmuxWorkerItem = Extract<SessionListItem, { type: 'worker' }>;
 
@@ -66,11 +70,11 @@ export function filterNodesByWorkerPane(
     .filter((node) => !node.ok || node.workers.length > 0);
 }
 
-/** True when a pane is an uninstrumented shell without active or waiting agent activity. */
+/** True only when a pane is an uninstrumented shell explicitly observed as idle. */
 export function isIdleTmuxShell(worker: TmuxWorkerSummary): boolean {
-  if (!tmuxWorkerIsShell(worker)) return false;
-  if (worker.status.requiresAttention) return false;
-  return worker.status.state !== 'active' && worker.status.state !== 'waiting';
+  return (
+    tmuxWorkerIsShell(worker) && !worker.status.requiresAttention && worker.status.state === 'idle'
+  );
 }
 
 export interface IdleShellFilterResult {
@@ -79,17 +83,32 @@ export interface IdleShellFilterResult {
   hiddenIdleShellCount: number;
 }
 
+/**
+ * Hides tmux sessions whose panes are all explicitly idle shells so `idleShellCount` matches
+ * the exact top-level rows revealed when toggling `Show` (never counting collapsed siblings
+ * inside active agent sessions).
+ */
 export function filterNodesByIdleShells(
   nodes: readonly TmuxWorkerNodeResult[],
   hideIdleShells: boolean,
 ): IdleShellFilterResult {
-  let idleShellCount = 0;
+  const idleSessionKeys = new Set<string>();
   for (const node of nodes) {
     if (!node.ok) continue;
+    const bySession = new Map<string, TmuxWorkerSummary[]>();
     for (const worker of node.workers) {
-      if (isIdleTmuxShell(worker)) idleShellCount += 1;
+      const sessionKey = tmuxWorkerSessionKey(node.nodeId, worker.ref.session ?? '');
+      const list = bySession.get(sessionKey);
+      if (list) list.push(worker);
+      else bySession.set(sessionKey, [worker]);
+    }
+    for (const [sessionKey, panes] of bySession) {
+      if (panes.length > 0 && panes.every(isIdleTmuxShell)) {
+        idleSessionKeys.add(sessionKey);
+      }
     }
   }
+  const idleShellCount = idleSessionKeys.size;
   if (!hideIdleShells || idleShellCount === 0) {
     return {
       nodes: nodes.slice(),
@@ -100,7 +119,13 @@ export function filterNodesByIdleShells(
   const filtered = nodes
     .map((node) =>
       node.ok
-        ? { ...node, workers: node.workers.filter((worker) => !isIdleTmuxShell(worker)) }
+        ? {
+            ...node,
+            workers: node.workers.filter(
+              (worker) =>
+                !idleSessionKeys.has(tmuxWorkerSessionKey(node.nodeId, worker.ref.session ?? '')),
+            ),
+          }
         : node,
     )
     .filter((node) => !node.ok || node.workers.length > 0);
@@ -109,6 +134,33 @@ export function filterNodesByIdleShells(
     idleShellCount,
     hiddenIdleShellCount: idleShellCount,
   };
+}
+
+export function readCollapsedSessionFolds(folds: Readonly<Record<string, boolean>>): {
+  collapsedGroups: Set<string>;
+  collapsedParents: Set<string>;
+} {
+  const collapsedGroups = new Set<string>();
+  const collapsedParents = new Set<string>();
+  for (const [id, collapsed] of Object.entries(folds)) {
+    if (!collapsed) continue;
+    if (id.startsWith(GROUP_FOLD_PREFIX)) collapsedGroups.add(id.slice(GROUP_FOLD_PREFIX.length));
+    else if (id.startsWith(PARENT_FOLD_PREFIX))
+      collapsedParents.add(id.slice(PARENT_FOLD_PREFIX.length));
+  }
+  return { collapsedGroups, collapsedParents };
+}
+
+export function toggleCollapsedFold(
+  folds: Readonly<Record<string, boolean>>,
+  kind: 'group' | 'parent',
+  key: string,
+): Readonly<Record<string, boolean>> {
+  const entryKey = `${kind === 'group' ? GROUP_FOLD_PREFIX : PARENT_FOLD_PREFIX}${key}`;
+  const next = { ...folds };
+  if (next[entryKey]) delete next[entryKey];
+  else next[entryKey] = true;
+  return next;
 }
 
 export function toggleKeyInSet(keys: ReadonlySet<string>, key: string): Set<string> {

@@ -36,7 +36,13 @@ import { useTerminalWatchlist } from './use-terminal-watchlist';
 import { useWorkbenchInspector } from './use-workbench-inspector';
 import { useWorkersListData } from './use-workers-list-data';
 import { useWorkersObservations } from './use-workers-observations';
-import { DEFAULT_HIDE_IDLE_SHELLS, toggleKeyInSet } from './workers-list-model';
+import {
+  DEFAULT_HIDE_IDLE_SHELLS,
+  readCollapsedSessionFolds,
+  SESSIONS_FOLDS_FIELD,
+  toggleCollapsedFold,
+  toggleKeyInSet,
+} from './workers-list-model';
 
 const SEARCH_DEBOUNCE_MS = 250;
 
@@ -171,28 +177,40 @@ function useExpandedSessions() {
 }
 
 function useCollapsibleSessions() {
-  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
-  const [collapsedParents, setCollapsedParents] = useState<Set<string>>(() => new Set());
-  const toggleGroup = useCallback((groupKey: string) => {
-    triggerSelectionHaptic();
-    setCollapsedGroups((prev) => toggleKeyInSet(prev, groupKey));
-  }, []);
-  const toggleParent = useCallback((parentKey: string) => {
-    triggerSelectionHaptic();
-    setCollapsedParents((prev) => toggleKeyInSet(prev, parentKey));
-  }, []);
+  const [folds, setFolds] = useViewChoice(SESSIONS_FOLDS_FIELD);
+  const { collapsedGroups, collapsedParents } = useMemo(
+    () => readCollapsedSessionFolds(folds),
+    [folds],
+  );
+  const toggleGroup = useCallback(
+    (groupKey: string) => {
+      triggerSelectionHaptic();
+      setFolds((prev) => toggleCollapsedFold(prev, 'group', groupKey));
+    },
+    [setFolds],
+  );
+  const toggleParent = useCallback(
+    (parentKey: string) => {
+      triggerSelectionHaptic();
+      setFolds((prev) => toggleCollapsedFold(prev, 'parent', parentKey));
+    },
+    [setFolds],
+  );
   return { collapsedGroups, collapsedParents, toggleGroup, toggleParent };
 }
 
 function useWorkersSheetControls(
   choose: (next: { facet: WorkbenchFacet; kind: WorkbenchKindFilter }, search?: string) => void,
 ) {
-  const [hideIdleShells, setHideIdleShells] = useState<boolean>(DEFAULT_HIDE_IDLE_SHELLS);
+  const [hideIdleShells, setHideIdleShells] = useViewToggle(
+    'sessions-hide-idle-shells',
+    DEFAULT_HIDE_IDLE_SHELLS,
+  );
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const toggleHideIdleShells = useCallback(() => {
     triggerSelectionHaptic();
     setHideIdleShells((prev) => !prev);
-  }, []);
+  }, [setHideIdleShells]);
   const openFilterSheet = useCallback(() => {
     triggerSelectionHaptic();
     setFilterSheetOpen(true);

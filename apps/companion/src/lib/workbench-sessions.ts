@@ -293,26 +293,32 @@ interface TreeSubtreeCounts {
   attention: number;
 }
 
-function summarizeSubtree(nodes: readonly WorkbenchTreeNode[]): TreeSubtreeCounts {
-  let total = 0;
-  let active = 0;
-  let attention = 0;
-  for (const node of nodes) {
-    total += 1;
-    if (isWorkbenchRecordActive(node.record)) active += 1;
-    if (node.record.attention.direct) attention += 1;
-    if (node.children.length > 0) {
-      const nested = summarizeSubtree(node.children);
-      total += nested.total;
-      active += nested.active;
-      attention += nested.attention;
+/** Single bottom-up O(N) pass computing descendant and group counts without quadratic rescans. */
+function indexTreeSubtrees(nodes: readonly WorkbenchTreeNode[]): {
+  descendants: Map<WorkbenchTreeNode, TreeSubtreeCounts>;
+  groupTotal: TreeSubtreeCounts;
+} {
+  const descendants = new Map<WorkbenchTreeNode, TreeSubtreeCounts>();
+  const visit = (list: readonly WorkbenchTreeNode[]): TreeSubtreeCounts => {
+    let total = 0;
+    let active = 0;
+    let attention = 0;
+    for (const node of list) {
+      const childCounts =
+        node.children.length > 0 ? visit(node.children) : { total: 0, active: 0, attention: 0 };
+      descendants.set(node, childCounts);
+      total += 1 + childCounts.total;
+      active += (isWorkbenchRecordActive(node.record) ? 1 : 0) + childCounts.active;
+      attention += (node.record.attention.direct ? 1 : 0) + childCounts.attention;
     }
-  }
-  return { total, active, attention };
+    return { total, active, attention };
+  };
+  return { descendants, groupTotal: visit(nodes) };
 }
 
 function flattenCollapsibleTree(
   nodes: readonly WorkbenchTreeNode[],
+  descendants: ReadonlyMap<WorkbenchTreeNode, TreeSubtreeCounts>,
   collapsedParents: ReadonlySet<string> | undefined,
   compact: boolean,
 ): Extract<SessionListItem, { type: 'session' }>[] {
@@ -320,9 +326,7 @@ function flattenCollapsibleTree(
   const visit = (list: readonly WorkbenchTreeNode[]) => {
     for (const node of list) {
       const hasChildren = node.children.length > 0;
-      const descendantCounts = hasChildren
-        ? summarizeSubtree(node.children)
-        : { total: 0, active: 0, attention: 0 };
+      const descendantCounts = descendants.get(node) ?? { total: 0, active: 0, attention: 0 };
       const collapsed = hasChildren && Boolean(collapsedParents?.has(node.record.key));
       result.push({
         type: 'session',
@@ -382,7 +386,7 @@ function sessionRowItems(section: SessionRowsSection): SessionListItem[] {
     { type: 'sessions-header', hint: section.hint, waitingCount: section.waitingCount },
     ...buildWorkbenchGroups(section.rows, section.group).flatMap((group): SessionListItem[] => {
       const collapsed = headed && Boolean(section.collapsedGroups?.has(group.key));
-      const groupSummary = headed ? summarizeSubtree(group.nodes) : undefined;
+      const { descendants, groupTotal } = indexTreeSubtrees(group.nodes);
       return [
         ...(headed
           ? [
@@ -391,7 +395,7 @@ function sessionRowItems(section: SessionRowsSection): SessionListItem[] {
                 key: group.key,
                 label: group.label,
                 count: group.count,
-                activeCount: groupSummary?.active ?? 0,
+                activeCount: groupTotal.active,
                 attentionCount: group.attentionCount,
                 collapsed,
               },
@@ -399,7 +403,7 @@ function sessionRowItems(section: SessionRowsSection): SessionListItem[] {
           : []),
         ...(collapsed
           ? []
-          : flattenCollapsibleTree(group.nodes, section.collapsedParents, compact)),
+          : flattenCollapsibleTree(group.nodes, descendants, section.collapsedParents, compact)),
       ];
     }),
     ...(section.hasMore ? [{ type: 'sessions-more' as const }] : []),

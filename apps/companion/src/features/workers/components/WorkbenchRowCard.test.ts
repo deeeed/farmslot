@@ -116,6 +116,29 @@ test('compact Flat row renders single-line scannable layout without multi-line c
   assert.match(compactHtml, /needs you/);
   assert.doesNotMatch(compactHtml, /28 drops/);
   assert.doesNotMatch(compactHtml, /macwork-1 · o\/r/);
+
+  const descendantAttentionHtml = await markup(
+    {
+      ...chat,
+      attention: { descendantCount: 2 },
+    },
+    { compact: true },
+  );
+  assert.match(
+    descendantAttentionHtml,
+    new RegExp(`data-testid="sessions-compact-attention-${chat.key}"`),
+  );
+  assert.match(descendantAttentionHtml, /2 need you/);
+
+  const foreignDescendantHtml = await markup(
+    {
+      ...chat,
+      foreignRedacted: true,
+      attention: { descendantCount: 2 },
+    },
+    { compact: true },
+  );
+  assert.doesNotMatch(foreignDescendantHtml, /sessions-compact-attention-/);
 });
 
 test('Tree parent row with children renders collapsible header bar with chevron, active/total count, and attention badge', async () => {

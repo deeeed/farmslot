@@ -24,11 +24,14 @@ import {
   isFarmslotWorker,
   isIdleTmuxShell,
   normalizeBadgeTone,
+  readCollapsedSessionFolds,
   SESSION_GROUP_OPTIONS,
   sessionItemKeyExtractor,
   sessionItemType,
+  SESSIONS_FOLDS_FIELD,
   showsKindFilter,
   type TmuxWorkerItem,
+  toggleCollapsedFold,
   toggleKeyInSet,
   watchEntryMatchesFilter,
   workerMatchesFilter,
@@ -267,12 +270,35 @@ test('filter option builders and list key/type helpers match Sessions contract',
   );
 });
 
-test('idle shells default hidden and filterNodesByIdleShells hides only idle shells while counting them', () => {
+test('idle shells default hidden and filterNodesByIdleShells hides only explicit idle-shell sessions', () => {
   assert.equal(DEFAULT_HIDE_IDLE_SHELLS, true);
 
   const idleZsh = makeWorker({
+    ref: { nodeId: 'macwork', session: 'shell-only', target: '%1', window: '0', pane: '0' },
     command: 'zsh',
     status: { source: 'tmux', label: 'idle', confidence: 'low', state: 'idle' },
+  });
+  const idleSiblingInAgentSession = makeWorker({
+    ref: { nodeId: 'macwork', session: 'agent-session', target: '%2', window: '0', pane: '1' },
+    command: 'zsh',
+    status: { source: 'tmux', label: 'idle', confidence: 'low', state: 'idle' },
+  });
+  const agentPane = makeWorker({
+    ref: { nodeId: 'macwork', session: 'agent-session', target: '%3', window: '0', pane: '0' },
+    command: 'claude',
+  });
+  const unknownStateShell = makeWorker({
+    ref: { nodeId: 'macwork', session: 'unknown-shell', target: '%4', window: '0', pane: '0' },
+    command: 'zsh',
+    status: { source: 'tmux', label: 'zsh in tmux', confidence: 'low', state: 'unknown' },
+  });
+  const staleStateShell = makeWorker({
+    command: 'bash',
+    status: { source: 'tmux', label: 'stale', confidence: 'low', state: 'stale' },
+  });
+  const missingStateShell = makeWorker({
+    command: 'zsh',
+    status: { source: 'tmux', label: 'idle', confidence: 'low' },
   });
   const activeShell = makeWorker({
     command: 'bash',
@@ -280,19 +306,33 @@ test('idle shells default hidden and filterNodesByIdleShells hides only idle she
   });
   const waitingShell = makeWorker({
     command: 'zsh',
-    status: { source: 'tmux', label: 'waiting', confidence: 'low', requiresAttention: true },
+    status: {
+      source: 'tmux',
+      label: 'waiting',
+      confidence: 'low',
+      state: 'idle',
+      requiresAttention: true,
+    },
   });
   const hookShell = makeWorker({
     command: 'zsh',
-    status: { source: 'hook', label: 'working', confidence: 'high' },
+    status: { source: 'hook', label: 'working', confidence: 'high', state: 'idle' },
   });
-  const agentPane = makeWorker({ command: 'claude' });
 
   assert.equal(isIdleTmuxShell(idleZsh), true);
+  assert.equal(isIdleTmuxShell(unknownStateShell), false);
+  assert.equal(isIdleTmuxShell(staleStateShell), false);
+  assert.equal(isIdleTmuxShell(missingStateShell), false);
   assert.equal(isIdleTmuxShell(activeShell), false);
   assert.equal(isIdleTmuxShell(waitingShell), false);
   assert.equal(isIdleTmuxShell(hookShell), false);
   assert.equal(isIdleTmuxShell(agentPane), false);
+
+  const miniIdleZsh = makeWorker({
+    ref: { nodeId: 'mini', session: 'mini-shell', target: '%9', window: '0', pane: '0' },
+    command: 'zsh',
+    status: { source: 'tmux', label: 'idle', confidence: 'low', state: 'idle' },
+  });
 
   const nodes: TmuxWorkerNodeResult[] = [
     {
@@ -300,14 +340,14 @@ test('idle shells default hidden and filterNodesByIdleShells hides only idle she
       connected: true,
       ok: true,
       observedAt: 1,
-      workers: [idleZsh, agentPane],
+      workers: [idleZsh, agentPane, idleSiblingInAgentSession, unknownStateShell],
     },
     {
       nodeId: 'mini',
       connected: true,
       ok: true,
       observedAt: 1,
-      workers: [idleZsh],
+      workers: [miniIdleZsh],
     },
     {
       nodeId: 'offline',
@@ -319,13 +359,15 @@ test('idle shells default hidden and filterNodesByIdleShells hides only idle she
     },
   ];
 
+  // Only pure idle-shell sessions (macwork::shell-only and mini::mini-shell) are hidden/counted;
+  // agent-session keeps its sibling untouched, and unknown-shell is never concealed.
   const hidden = filterNodesByIdleShells(nodes, true);
   assert.equal(hidden.idleShellCount, 2);
   assert.equal(hidden.hiddenIdleShellCount, 2);
   assert.deepEqual(
     hidden.nodes.map((node) => ({ id: node.nodeId, count: node.workers.length })),
     [
-      { id: 'macwork', count: 1 },
+      { id: 'macwork', count: 3 },
       { id: 'offline', count: 0 },
     ],
   );
@@ -336,7 +378,7 @@ test('idle shells default hidden and filterNodesByIdleShells hides only idle she
   assert.deepEqual(
     revealed.nodes.map((node) => ({ id: node.nodeId, count: node.workers.length })),
     [
-      { id: 'macwork', count: 2 },
+      { id: 'macwork', count: 4 },
       { id: 'mini', count: 1 },
       { id: 'offline', count: 0 },
     ],
@@ -345,6 +387,28 @@ test('idle shells default hidden and filterNodesByIdleShells hides only idle she
   assert.equal(formatIdleShellsPillLabel(1, true), '1 idle shell hidden · Show');
   assert.equal(formatIdleShellsPillLabel(3, true), '3 idle shells hidden · Show');
   assert.equal(formatIdleShellsPillLabel(3, false), 'Showing 3 idle shells · Hide');
+});
+
+test('collapsible group and tree parent folds round-trip via canonical URL folds state with defaults omitted', () => {
+  const params = new URLSearchParams();
+  assert.deepEqual(SESSIONS_FOLDS_FIELD.read(params), {});
+
+  const foldedGroup = toggleCollapsedFold({}, 'group', 'repo:o/r');
+  const foldedBoth = toggleCollapsedFold(foldedGroup, 'parent', 'native:local/lead');
+  SESSIONS_FOLDS_FIELD.write(params, foldedBoth);
+  assert.ok(params.has('folds'));
+
+  const restored = readCollapsedSessionFolds(SESSIONS_FOLDS_FIELD.read(params));
+  assert.deepEqual([...restored.collapsedGroups], ['repo:o/r']);
+  assert.deepEqual([...restored.collapsedParents], ['native:local/lead']);
+
+  const cleared = toggleCollapsedFold(
+    toggleCollapsedFold(foldedBoth, 'group', 'repo:o/r'),
+    'parent',
+    'native:local/lead',
+  );
+  SESSIONS_FOLDS_FIELD.write(params, cleared);
+  assert.equal(params.has('folds'), false);
 });
 
 test('sub-bar filter summary, collapsible helpers, and compact item type match mobile polish contract', () => {

@@ -48,6 +48,12 @@ const CompactWorkbenchRow = React.memo(function CompactWorkbenchRow({
   onToggleWatch,
 }: RowRenderProps & { onPress: () => void }) {
   const toneColor = compactToneColor(view.tone);
+  const descendantAttention = foreign ? 0 : record.attention.descendantCount;
+  const compactAttentionLabel = view.attention
+    ? 'needs you'
+    : descendantAttention > 0
+      ? `${descendantAttention} need you`
+      : '';
   return (
     <Pressable
       testID={rowTestIdFor(record)}
@@ -64,13 +70,13 @@ const CompactWorkbenchRow = React.memo(function CompactWorkbenchRow({
         <Text style={styles.compactTitle} numberOfLines={1}>
           {record.title}
         </Text>
-        {view.attention ? (
+        {compactAttentionLabel ? (
           <View
             testID={`sessions-compact-attention-${record.key}`}
             style={styles.compactAttentionBadge}
           >
             <Text style={styles.compactAttentionText} numberOfLines={1}>
-              needs you
+              {compactAttentionLabel}
             </Text>
           </View>
         ) : view.state ? (
