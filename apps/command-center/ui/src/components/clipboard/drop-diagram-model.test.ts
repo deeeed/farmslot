@@ -105,6 +105,10 @@ test('a one-line edit of a very long diagram rewrites no other line', () => {
     replaceDiagram(text, HTML, block!, `graph LR\n${rows}`),
     text.replace('graph TD', 'graph LR'),
   );
+  assert.equal(
+    replaceDiagram(text, HTML, block!, `graph TD\n${rows}`.replace('A3999 ', 'Z ')),
+    text.replace('A3999 --> B', 'Z --&gt; B'),
+  );
 });
 
 test('CRLF documents keep their line ends', () => {
