@@ -185,18 +185,24 @@ export async function discardUndurableRun(id: string): Promise<void> {
   if (!run) return;
   removeLiveRun(id);
   publishRunResources(captureRunResources(run), undefined, 'deleted');
-  try {
-    await unlink(path.join(runsDirectory(), `${id}.json`));
-  } catch (err) {
-    // A missing record is expected before the first persist; other failures could resurrect it.
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-  }
-  await rm(decisionHistoryFile(path.join(runsDirectory(), `${id}.json`)), { force: true });
+  // Behind writes already in flight: one that renames after the unlink would restore the record.
+  await enqueueRunWrite(id, async () => {
+    try {
+      await unlink(path.join(runsDirectory(), `${id}.json`));
+    } catch (err) {
+      // A missing record is expected before the first persist; other failures could resurrect it.
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
+    await rm(decisionHistoryFile(path.join(runsDirectory(), `${id}.json`)), { force: true });
+  });
 }
 
 export async function quarantineLeakedRun(run: Run): Promise<void> {
   const filePath = path.join(runsDirectory(), `${run.id}.json`);
-  await quarantineRunFile(run.id, filePath, run);
-  removeLiveRun(run.id);
+  await enqueueRunWrite(run.id, async () => {
+    await quarantineRunFile(run.id, filePath, run);
+    // Writes queued behind this one see the run gone and leave its record in quarantine.
+    removeLiveRun(run.id);
+  });
   publishRunResources(captureRunResources(run), undefined, 'deleted');
 }

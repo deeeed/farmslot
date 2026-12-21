@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,6 +15,7 @@ const {
   syncTerminalContractForFlowOnSlot,
   validateDeterministicChecksForRun,
 } = await import('./worker-terminal-contract.js');
+const { loadSlotVars } = await import('../core/config.js');
 
 async function task(t: test.TestContext) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'ci-gate-'));
@@ -538,36 +538,30 @@ test('a removed slot preserves legacy refresh but refuses retained deterministic
   const { root, run } = await task(t);
   const pool = path.join(root, 'empty-pool');
   await mkdir(pool);
-  const script = `
-    import assert from 'node:assert/strict';
-    import { writeFile } from 'node:fs/promises';
-    import { validateDeterministicChecksForRun } from ${JSON.stringify(new URL('./worker-terminal-contract.ts', import.meta.url).href)};
-    const run = ${JSON.stringify({ ...run, slotId: 'removed-ci-fixture' })};
-    assert.deepEqual(await validateDeterministicChecksForRun(run), []);
-    await writeFile(${JSON.stringify(path.join(root, 'inputs/worker-terminal-contract.json'))}, JSON.stringify({ deterministicChecks: [{ checklist: 'CHECKLIST.md', stepNumber: 1, reference: 'checks.unit', command: 'true' }] }));
-    await assert.rejects(validateDeterministicChecksForRun(run), /slot is missing or unavailable/);
-    console.log('Removed-slot legacy refresh passes; declared checks fail closed');
-  `;
-  const result = spawnSync(
-    process.execPath,
-    [
-      '--import',
-      'tsx',
-      '--experimental-test-module-mocks',
-      '--import',
-      new URL('../runtime/mock-pty.test-support.ts', import.meta.url).href,
-      '--input-type=module',
-      '-e',
-      script,
-    ],
-    {
-      env: { ...process.env, FARMSLOT_POOL_DIR: pool },
-      encoding: 'utf8',
-      timeout: 5000,
-    },
+  // Slot lookups read the pool directory on every call, so no second gateway process is needed.
+  const previousPool = process.env.FARMSLOT_POOL_DIR;
+  process.env.FARMSLOT_POOL_DIR = pool;
+  t.after(() => {
+    if (previousPool === undefined) delete process.env.FARMSLOT_POOL_DIR;
+    else process.env.FARMSLOT_POOL_DIR = previousPool;
+  });
+  const removed: Run = { ...run, slotId: 'removed-ci-fixture' };
+  await assert.rejects(loadSlotVars('removed-ci-fixture'), (error: Error) =>
+    error.message.includes(pool),
   );
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /declared checks fail closed/);
+  assert.deepEqual(await validateDeterministicChecksForRun(removed), []);
+  await writeFile(
+    path.join(root, 'inputs/worker-terminal-contract.json'),
+    JSON.stringify({
+      deterministicChecks: [
+        { checklist: 'CHECKLIST.md', stepNumber: 1, reference: 'checks.unit', command: 'true' },
+      ],
+    }),
+  );
+  await assert.rejects(
+    validateDeterministicChecksForRun(removed),
+    /slot is missing or unavailable/,
+  );
 });
 
 test('retained local_check declarations refuse publication without a checkout or receipt', async (t) => {
