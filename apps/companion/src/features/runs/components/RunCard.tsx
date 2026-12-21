@@ -1,10 +1,6 @@
 import { useRouter } from 'expo-router';
-import React, { useCallback, useContext, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useContext, useMemo } from 'react';
 import { type GestureResponderEvent, Pressable, Text, View } from 'react-native';
-import ReanimatedSwipeable, {
-  type SwipeableMethods,
-} from 'react-native-gesture-handler/ReanimatedSwipeable';
-import type { SharedValue } from 'react-native-reanimated';
 
 import {
   deriveRunLifecycleView,
@@ -33,7 +29,6 @@ import {
   groupVisualArtifactPairs,
   type VisualArtifactPair,
 } from '../../../lib/artifact-url';
-import { triggerImpactLight } from '../../../lib/haptics';
 import { companionRunStatusColor, companionRunStatusLabel } from '../../../lib/run-status-display';
 import { baseStyles, colors } from '../../../lib/theme';
 import { artifactFilterParamForWorkspaceNav } from '../../../lib/workspace-navigation';
@@ -43,7 +38,8 @@ import { runCardStyles as styles } from '../styles/run-card.styles';
 
 import { ProjectBadge } from './ProjectBadge';
 import { RunEvidenceSignals } from './RunEvidenceSignals';
-import { SwipeArchiveAction } from './SwipeArchiveAction';
+import type { OpenSwipeRowTracker } from './swipe-to-archive-model';
+import { SwipeToArchiveRow } from './SwipeToArchiveRow';
 
 export interface RunCardProps {
   run: RunListRow;
@@ -56,6 +52,7 @@ export interface RunCardProps {
   canArchive: boolean;
   archiving: boolean;
   watched: boolean;
+  openRows: OpenSwipeRowTracker;
   onToggleWatch: (run: RunListRow, event: GestureResponderEvent) => void;
   onArchive: (run: RunListRow) => void;
 }
@@ -217,18 +214,15 @@ function RunCardBody({
 function useRunCardInteractions({
   run,
   gatewayUrl,
-  archiving,
   onToggleWatch,
   onArchive,
 }: {
   run: RunListRow;
   gatewayUrl: string;
-  archiving: boolean;
   onToggleWatch: (run: RunListRow, event: GestureResponderEvent) => void;
   onArchive: (run: RunListRow) => void;
 }) {
   const router = useRouter();
-  const swipeableRef = useRef<SwipeableMethods>(null);
   const visualPairSummary = useMemo(
     () =>
       groupVisualArtifactPairs(extractRunArtifactManifest(run), (artifact) =>
@@ -237,10 +231,6 @@ function useRunCardInteractions({
     [gatewayUrl, run],
   );
   const tags = useMemo(() => normalizeRunTags(run.tags), [run.tags]);
-
-  useEffect(() => {
-    swipeableRef.current?.reset();
-  }, [run.id]);
 
   const handleOpenRun = useCallback(() => {
     router.push(resolveRunCardHref(run));
@@ -272,40 +262,13 @@ function useRunCardInteractions({
     onArchive(run);
   }, [onArchive, run]);
 
-  const handleSwipeOpen = useCallback(() => {
-    triggerImpactLight();
-  }, []);
-
-  const renderRightActions = useCallback(
-    (
-      progress: SharedValue<number>,
-      _translation: SharedValue<number>,
-      methods: SwipeableMethods,
-    ) => (
-      <SwipeArchiveAction
-        progress={progress}
-        archiving={archiving}
-        ticketOrPr={run.ticketOrPr}
-        onPress={() => {
-          triggerImpactLight();
-          methods.close();
-          onArchive(run);
-        }}
-      />
-    ),
-    [archiving, onArchive, run],
-  );
-
   return {
-    swipeableRef,
     visualPairs: visualPairSummary.pairs,
     tags,
     handleOpenRun,
     handleOpenArtifact,
     handlePressWatch,
     handlePressArchive,
-    handleSwipeOpen,
-    renderRightActions,
   };
 }
 
@@ -321,6 +284,7 @@ export const RunCard = React.memo(function RunCard({
   canArchive,
   archiving,
   watched,
+  openRows,
   onToggleWatch,
   onArchive,
 }: RunCardProps) {
@@ -328,7 +292,6 @@ export const RunCard = React.memo(function RunCard({
   const interactions = useRunCardInteractions({
     run,
     gatewayUrl,
-    archiving,
     onToggleWatch,
     onArchive,
   });
@@ -388,20 +351,15 @@ export const RunCard = React.memo(function RunCard({
         </View>
       ) : null}
       {canArchive ? (
-        // RNGH v3 maps dragOffsetFromRight/Left to Pan activeOffsetX [-20, 20] so vertical drags don't grab swipe rows.
-        <ReanimatedSwipeable
-          ref={interactions.swipeableRef}
-          containerStyle={styles.swipeableContainer}
-          friction={2}
-          dragOffsetFromLeft={20}
-          dragOffsetFromRight={-20}
-          rightThreshold={48}
-          overshootRight={false}
-          onSwipeableWillOpen={interactions.handleSwipeOpen}
-          renderRightActions={interactions.renderRightActions}
+        <SwipeToArchiveRow
+          runId={run.id}
+          ticketOrPr={run.ticketOrPr}
+          archiving={archiving}
+          openRows={openRows}
+          onArchive={interactions.handlePressArchive}
         >
           {cardPressable}
-        </ReanimatedSwipeable>
+        </SwipeToArchiveRow>
       ) : (
         cardPressable
       )}

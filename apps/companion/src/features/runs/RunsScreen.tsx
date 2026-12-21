@@ -1,5 +1,5 @@
 import type { ListRenderItemInfo } from '@shopify/flash-list';
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -26,6 +26,7 @@ import { RunsArchiveErrorBanner } from './components/RunsArchiveErrorBanner';
 import { RunsEmptyState } from './components/RunsEmptyState';
 import { RunsScopeBar } from './components/RunsScopeBar';
 import { RunsReadStatus, RunsWatchlistRail } from './components/RunsWatchlistRail';
+import { createOpenSwipeRowTracker } from './components/swipe-to-archive-model';
 import { runsScreenStyles as styles } from './styles/runs-screen.styles';
 import type { RunsListRow } from './runs-list-model';
 import { useRunsScreenController } from './use-runs-screen-controller';
@@ -105,6 +106,7 @@ function useRunsListRenderers(controller: RunsController) {
     runsActionable,
     watchlistItems,
   } = controller;
+  const [openRows] = useState(createOpenSwipeRowTracker);
 
   const watchedRunIds = useMemo(() => {
     const ids = new Set<string>();
@@ -144,6 +146,7 @@ function useRunsListRenderers(controller: RunsController) {
           canArchive={canArchiveCompanionRun(item.run, runsActionable)}
           archiving={archivingRunId === item.run.id}
           watched={watchedRunIds.has(item.run.id)}
+          openRows={openRows}
           onToggleWatch={handleToggleRunCardWatch}
           onArchive={confirmArchiveRun}
         />
@@ -154,12 +157,13 @@ function useRunsListRenderers(controller: RunsController) {
       confirmArchiveRun,
       gatewayUrl,
       handleToggleRunCardWatch,
+      openRows,
       runsActionable,
       watchedRunIds,
     ],
   );
 
-  return { getItemType, renderRow };
+  return { getItemType, renderRow, closeOpenRow: openRows.closeOpenRow };
 }
 
 function RunsListSection({
@@ -170,7 +174,7 @@ function RunsListSection({
   bottomInset: number;
 }) {
   const { collapsibleScroll } = controller;
-  const { getItemType, renderRow } = useRunsListRenderers(controller);
+  const { getItemType, renderRow, closeOpenRow } = useRunsListRenderers(controller);
 
   const listHeader = useMemo(
     () => (
@@ -218,6 +222,7 @@ function RunsListSection({
         keyExtractor={runsRowKeyExtractor}
         renderItem={renderRow}
         onScroll={collapsibleScroll.scrollHandler}
+        onScrollBeginDrag={closeOpenRow}
         onContentSizeChange={collapsibleScroll.onContentSizeChange}
         onLayout={collapsibleScroll.onLayout}
         scrollEventThrottle={16}

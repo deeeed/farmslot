@@ -51,8 +51,16 @@ export const runCardStyles = StyleSheet.create({
   },
   swipeableContainer: {
     flex: 1,
+    overflow: 'hidden',
+  },
+  swipeArchiveSlot: {
+    bottom: 0,
+    position: 'absolute',
+    right: 0,
+    top: 0,
   },
   swipeArchiveWrap: {
+    flex: 1,
     justifyContent: 'center',
     paddingLeft: spacing.sm,
   },
