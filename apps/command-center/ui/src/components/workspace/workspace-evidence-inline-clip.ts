@@ -86,8 +86,8 @@ export function renderInlineEvidenceClip(input: InlineEvidenceClipInput): Templa
       <span
         data-clip-range
         style="font-family:${fonts.mono};font-size:11px;color:${colors.accent};border:1px solid ${colors.accent};border-radius:999px;padding:1px 8px;"
-        >${window?.label ?? ''}</span
-      >
+        .textContent=${window?.label ?? ''}
+      ></span>
       <span style="color:${colors.textSecondary};font-size:12px;overflow-wrap:anywhere;"
         >${clip.caption}</span
       >

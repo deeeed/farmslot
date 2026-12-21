@@ -77,6 +77,13 @@ test('confineEvidenceClipTime stops at an EOF position just below a duration-cla
   assert.deepEqual(confineEvidenceClipTime(window, 42.4), { action: 'none' });
 });
 
+test('confineEvidenceClipTime keeps a very short window playable from its start', () => {
+  const window = evidenceClipWindow({ startMs: 1000, endMs: 2000 }, 1.005)!;
+  assert.equal(window.playable, true);
+  assert.deepEqual(confineEvidenceClipTime(window, 1), { action: 'none' });
+  assert.deepEqual(confineEvidenceClipTime(window, 1.005), { action: 'stop', toSec: 1 });
+});
+
 test('evidenceClipIndex finds the displayed clip by recording, step and path', () => {
   const clip = { videoDigest: 'a', traceIndex: 2, videoPath: 'v.mp4' };
   const clips = [{ ...clip, traceIndex: 1 }, { ...clip, videoDigest: 'b' }, { ...clip }];

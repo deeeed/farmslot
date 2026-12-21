@@ -68,8 +68,8 @@ export function confineEvidenceClipTime(
   }
   if (!Number.isFinite(currentSec) || currentSec < window.startSec - CLIP_START_TOLERANCE_SEC)
     return { action: 'seek', toSec: window.startSec };
-  if (currentSec >= window.endSec - CLIP_END_TOLERANCE_SEC)
-    return { action: 'stop', toSec: window.startSec };
+  const endTolerance = Math.min(CLIP_END_TOLERANCE_SEC, (window.endSec - window.startSec) / 2);
+  if (currentSec >= window.endSec - endTolerance) return { action: 'stop', toSec: window.startSec };
   return { action: 'none' };
 }
 
