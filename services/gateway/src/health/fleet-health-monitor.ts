@@ -110,8 +110,19 @@ export class FleetHealthMonitor {
   }
 
   start(): void {
-    this.schedule(this.fast, FLEET_HEALTH_TIMING.firstFastMs, FLEET_HEALTH_TIMING.fastMs);
-    this.schedule(this.parity, FLEET_HEALTH_TIMING.firstParityMs, FLEET_HEALTH_TIMING.parityMs);
+    this.schedule(
+      () => this.fast.tick(),
+      FLEET_HEALTH_TIMING.firstFastMs,
+      FLEET_HEALTH_TIMING.fastMs,
+    );
+    this.schedule(
+      () => {
+        this.forgetBusyCapture();
+        this.parity.tick();
+      },
+      FLEET_HEALTH_TIMING.firstParityMs,
+      FLEET_HEALTH_TIMING.parityMs,
+    );
   }
 
   dispose(): void {
@@ -153,9 +164,11 @@ export class FleetHealthMonitor {
       throw new GatewayMethodError('INVALID_PARAMS', 'tier must be fast or parity');
     if (machine !== undefined && !this.snapshot().nodes.some((node) => node.machine === machine))
       throw new GatewayMethodError('INVALID_PARAMS', 'machine is not a known fleet node');
-    // A run that started before this node reconnected probed the daemon it replaced.
-    const reconnected =
-      machine !== undefined && this.probing?.get(machine) !== this.connections().get(machine);
+    // A run that started before a node reconnected probed the daemon it replaced.
+    const connections = this.connections();
+    const reconnected = (machine === undefined ? [...connections.keys()] : [machine]).some(
+      (name) => this.probing?.get(name) !== connections.get(name),
+    );
     await Promise.all([
       this.fast.request(),
       ...(tier === 'parity' ? [this.parity.request(machine, reconnected)] : []),
@@ -173,11 +186,17 @@ export class FleetHealthMonitor {
     return new Date(this.now()).toISOString();
   }
 
-  private schedule(runs: SerialRuns, firstMs: number, everyMs: number): void {
+  /** "In use by another capture" was true at that recheck only, and nothing scheduled rechecks it. */
+  private forgetBusyCapture(): void {
+    if (this.sections.get('capture')?.some(({ status }) => status === 'warn'))
+      this.sections.delete('capture');
+  }
+
+  private schedule(tick: () => void, firstMs: number, everyMs: number): void {
     const first = setTimeout(() => {
       this.timers.delete(first);
-      runs.tick();
-      const repeat = setInterval(() => runs.tick(), everyMs);
+      tick();
+      const repeat = setInterval(tick, everyMs);
       repeat.unref();
       this.timers.add(repeat);
     }, firstMs);
@@ -205,12 +224,6 @@ export class FleetHealthMonitor {
     const { parityTimeoutMs } = FLEET_HEALTH_TIMING;
     const probedConnections = this.connections();
     this.probing = probedConnections;
-    // "In use by another capture" was true at the last recheck only, and nothing rechecks it here.
-    if (
-      machines === undefined &&
-      this.sections.get('capture')?.some(({ status }) => status === 'warn')
-    )
-      this.sections.delete('capture');
     await Promise.all([
       this.evaluate(
         'node-parity',

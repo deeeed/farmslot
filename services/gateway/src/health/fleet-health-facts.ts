@@ -60,7 +60,7 @@ export function parityByMachine(
   );
 }
 
-/** Always a warning at most: a node without it, such as any Linux node, still runs its work. */
+/** Always a warning at most: Linux nodes never have it, and other nodes still run their work. */
 function captureHelper(
   version: string | null,
   checks: readonly FleetHealthCheck[],

@@ -313,6 +313,36 @@ test('a probe of an earlier connection says nothing about the restarted node', a
   await settle();
   answer();
   assert.ok((await rechecked).nodes[0].parityCheckedAt, 'a recheck probes the new daemon');
+
+  const all = monitor.refresh({ tier: 'parity' });
+  await settle();
+  fleet.nodes = [node('a', { connectedAt: '2025-12-31T23:30:00.000Z' }), node('b')];
+  const again = monitor.refresh({ tier: 'parity' });
+  answer();
+  assert.equal((await all).nodes[0].parityCheckedAt, undefined);
+  await settle();
+  answer();
+  assert.ok((await again).nodes[0].parityCheckedAt, 'so does a recheck of the whole fleet');
+});
+
+test('a full recheck that waits for another run keeps the busy capture it found', async (t) => {
+  let answer = () => {};
+  const { monitor, fleet } = setup(t, {
+    probeParity: async () => {
+      await new Promise<void>((resolve) => (answer = resolve));
+      return [];
+    },
+  });
+  fleet.checks.set('capture', [{ id: 'c', label: 'C', ok: true, warn: true, detail: '' }]);
+  const one = monitor.refresh({ tier: 'parity', machine: 'a' });
+  await settle();
+  const all = monitor.refresh({ tier: 'parity' });
+  await settle();
+  answer();
+  await one;
+  await settle();
+  answer();
+  assert.equal((await all).gateway.checks[0].status, 'warn');
 });
 
 test('an explicit refresh always publishes, and one machine probes only that node', async (t) => {
