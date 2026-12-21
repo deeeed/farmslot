@@ -11,6 +11,8 @@ import type { FleetStatus, SlotStatus } from '@farmslot/protocol';
 import { resourceRevisions } from '../resources/revisions.js';
 
 const testDir = mkdtempSync(path.join(os.tmpdir(), 'farmslot-work-graph-test-'));
+// A fresh legacy home: a migrated farm home ignores the file overrides below.
+process.env.FARMSLOT_HOME = path.join(testDir, 'home');
 process.env.FARMSLOT_BACKLOG_FILE = path.join(testDir, 'backlog.json');
 process.env.FARMSLOT_DISPATCH_QUEUE_FILE = path.join(testDir, 'queue.json');
 process.env.FARMSLOT_WORK_GRAPH_DIR = path.join(testDir, 'graphs');

@@ -248,14 +248,14 @@ test('the probe reports the capture-helper the node service resolves, not the bu
   await nodeInstall(path.join(home, 'node'));
   await helper(path.join(home, 'node/packages/capture-helper/native/capture-helper'), '0.4.2');
   await helper(path.join(home, 'override/capture-helper'), '0.3.9');
-  const helperOf = (env: NodeJS.ProcessEnv = {}) =>
+  const helperOf = (env: NodeJS.ProcessEnv = {}, nodeRoot = '~/node') =>
     (
       JSON.parse(
         runProbe(
-          { nodeBins: {}, nodeRoot: '~/node' },
+          { nodeBins: {}, nodeRoot, captureHelperOnly: true },
           { HOME: home, PATH: '/usr/bin:/bin', ...env },
         ),
-      ) as NodeParityFacts
+      ) as Pick<NodeParityFacts, 'captureHelper'>
     ).captureHelper;
 
   assert.equal(helperOf(), '0.4.2', 'the install workspace binary precedes the bundled one');
@@ -269,6 +269,9 @@ test('the probe reports the capture-helper the node service resolves, not the bu
   // A configured override that cannot run is what the service runs too: no silent fallback.
   await put(path.join(home, 'broken'), '#!/bin/sh\nexit 1\n');
   assert.equal(helperOf({ CAPTURE_HELPER_PATH: path.join(home, 'broken') }), null);
+  // An install without that resolver (unknown or older) still honors the service's overrides.
+  assert.equal(helperOf({ CAPTURE_HELPER_PATH: override }, '~/absent'), '0.3.9');
+  assert.equal(helperOf({ SITEED_CAPTURE_HELPER_BIN: override }, '~/absent'), '0.3.9');
 });
 
 test('the probe reports fingerprints and sign-in state, never secrets or account details', async (t) => {

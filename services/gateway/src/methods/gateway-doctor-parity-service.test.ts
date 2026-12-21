@@ -1,10 +1,12 @@
 // End to end on the gateway's own host: the real parity section and probe, and a loopback node running
 // the production exec handler. The gateway and that node service point CAPTURE_HELPER_PATH at
-// different helpers; the doctor must report the one the node service runs.
+// different helpers; the doctor must report the one the node service runs, and keep reading the
+// other facts where slot commands run (here, the gateway's environment).
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
@@ -23,6 +25,9 @@ const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'node-parity-se
 after(() => rm(root, { recursive: true, force: true }));
 // The gateway's own environment: local commands use the copy taken when its modules load.
 process.env.CAPTURE_HELPER_PATH = path.join(root, 'gateway/capture-helper');
+process.env.HOME = path.join(root, 'gateway-home');
+await mkdir(process.env.HOME);
+process.env.LITELLM_API_KEY = 'gateway-only-key';
 const { registerNode, unregisterByWs } = await import('../fleet/machine-registry.js');
 const { handleNodeResponse } = await import('../fleet/node-rpc.js');
 const { nodeParitySection } = await import('./gateway-doctor-parity.js');
@@ -47,7 +52,29 @@ test('the doctor reports the helper the node service on the gateway host runs', 
   const address = server.address();
   assert.ok(address && typeof address === 'object');
   const farmPaths = currentFarmPaths('node', { FARMSLOT_HOME: path.join(root, 'home') }, install);
-  const registered = new Promise<void>((resolve) => {
+  const node = fork(
+    new URL('../host-services/workspace-metadata-node.test-support.ts', import.meta.url),
+    [`ws://127.0.0.1:${address.port}`, machine],
+    {
+      env: {
+        ...process.env,
+        HOME: path.join(root, 'home'),
+        CAPTURE_HELPER_PATH: path.join(root, 'service/capture-helper'),
+        LITELLM_API_KEY: '',
+      },
+    },
+  );
+
+  t.after(async () => {
+    if (node.exitCode !== null || node.signalCode !== null) return;
+    node.kill();
+    await once(node, 'exit');
+  });
+  await new Promise<void>((resolve, reject) => {
+    node.once('exit', (code) =>
+      reject(new Error(`proof node exited (${code}) before registering`)),
+    );
+    setTimeout(() => reject(new Error('proof node did not register within 10s')), 10_000).unref();
     server.on('connection', (socket) => {
       t.after(() => unregisterByWs(socket));
       socket.on('message', (raw) => {
@@ -87,20 +114,10 @@ test('the doctor reports the helper the node service on the gateway host runs', 
       });
     });
   });
-  const node = fork(
-    new URL('../host-services/workspace-metadata-node.test-support.ts', import.meta.url),
-    [`ws://127.0.0.1:${address.port}`, machine],
-    {
-      env: {
-        ...process.env,
-        HOME: path.join(root, 'home'),
-        CAPTURE_HELPER_PATH: path.join(root, 'service/capture-helper'),
-      },
-    },
-  );
-  t.after(() => node.kill());
-  await registered;
 
-  const check = (await nodeParitySection()).checks.find(({ id }) => id === 'capture-helper');
-  assert.equal(check?.detail, '0.4.7 on 1 node(s)');
+  const { checks } = await nodeParitySection();
+  const detail = (id: string) => checks.find((check) => check.id === id)?.detail;
+  assert.equal(detail('capture-helper'), '0.4.7 on 1 node(s)');
+  const key = createHash('sha256').update('gateway-only-key').digest('hex').slice(0, 8);
+  assert.equal(detail('litellm-key'), `${key} on 1 node(s)`);
 });

@@ -78,7 +78,7 @@ function resolveInInstall(root, specifier) {
 
 /**
  * The helper the node service runs, picked by the install's own @farmslot/protocol resolver under the
- * service's environment. An install without that resolver leaves the one on PATH.
+ * service's environment. An install without that resolver: the service's overrides, then PATH.
  */
 async function captureHelper(nodeRoot) {
   const resolver =
@@ -86,7 +86,7 @@ async function captureHelper(nodeRoot) {
     resolveInInstall(expandHome(nodeRoot), '@farmslot/protocol/node/capture-helper-path');
   const command = resolver
     ? (await import(pathToFileURL(resolver).href)).captureHelperPath()
-    : 'capture-helper';
+    : process.env.CAPTURE_HELPER_PATH || process.env.SITEED_CAPTURE_HELPER_BIN || 'capture-helper';
   const found = await output(command, ['--version']);
   return found
     ? (/\d+\.\d+\.\d+[\w.-]*/.exec(/"version"[^\n]*/.exec(found)?.[0] ?? found)?.[0] ?? null)
@@ -102,6 +102,8 @@ async function claudeAuth() {
 }
 
 export async function main(request) {
+  // A fact about the node service itself: the gateway asks for it alone, in that service's environment.
+  if (request.captureHelperOnly) return { captureHelper: await captureHelper(request.nodeRoot) };
   const [runtimes, litellmFile, modelsJson, tokens, skills, helper, claude] = await Promise.all([
     Promise.all(Object.values(request.nodeBins).map(nodeRuntime)),
     fileFingerprint('.config', 'litellm', 'api-key'),

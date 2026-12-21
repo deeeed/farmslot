@@ -7,6 +7,8 @@ import { test } from 'node:test';
 
 const testDir = mkdtempSync(path.join(os.tmpdir(), 'farmslot-queue-generation-'));
 const queueFile = path.join(testDir, 'queue.json');
+// A fresh legacy home: a migrated farm home ignores the file overrides below.
+process.env.FARMSLOT_HOME = path.join(testDir, 'home');
 process.env.FARMSLOT_DISPATCH_QUEUE_FILE = queueFile;
 process.env.FARMSLOT_BACKLOG_FILE = path.join(testDir, 'backlog.json');
 process.env.FARMSLOT_RUNS_DIR = path.join(testDir, 'runs');
