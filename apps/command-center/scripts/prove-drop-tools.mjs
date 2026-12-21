@@ -142,6 +142,23 @@ async function surface(ctx, name, { route, author, chosen }) {
   await drive.click("id('drop-tool-diagram')");
   await drive.reach((s) => s.preview === 'ready' && s.drawn, `${at} Markdown diagram`);
 
+  // The same bytes republished as another type are read again, and the editor opens on them.
+  const same = `# Plan\n\n\`\`\`mermaid\nflowchart TD\n  A --> B\n\`\`\`\n<!-- ${name} -->\n`;
+  const asPage = await push(`tools-same-${name}`, same);
+  await open({ page }, route(asPage.id));
+  await drive.reach((s) => s.live && s.annotate && !s.tools.length, `${at} a page, no diagram`);
+  const asText = await push(`tools-same-${name}`, same, { contentType: 'text/markdown' });
+  assert.equal(asText.artifact.sha256, asPage.artifact.sha256);
+  await drive.reach((s) => s.tools.includes('Edit diagram'), `${at} the same bytes as Markdown`);
+  await drive.click("id('drop-tool-diagram')");
+  await drive.reach((s) => s.preview === 'ready' && s.drawn, `${at} its diagram`);
+
+  // An image in the diagram's place ends an editor without a draft.
+  const pixel =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  await push(`tools-same-${name}`, Buffer.from(pixel, 'base64'), { contentType: 'image/png' });
+  await drive.reach((s) => !s.open && !s.tools.includes('Edit diagram'), `${at} an image`);
+
   await resize(page, 375, 812, true);
   await open({ page }, route(drop.id));
   await drive.click("id('drop-tool-changes')");

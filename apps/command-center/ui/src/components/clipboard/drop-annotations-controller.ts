@@ -151,13 +151,12 @@ export class DropAnnotationsController implements ReactiveController {
       ? `${subject.drop.id}:${subject.drop.artifact.sha256}:${subject.surface}:${scope}`
       : '';
     // A new version of the drop on screen keeps the reader's place: mode, target and open note.
-    const sameDrop =
-      scope === this.scope &&
-      subject?.drop.id === this.subject?.drop.id &&
-      subject?.surface === this.subject?.surface;
+    const sameDrop = scope === this.scope && subject?.drop.id === this.subject?.drop.id;
+    if (!sameDrop) this.targetKey = '';
+    const sameView = sameDrop && subject?.surface === this.subject?.surface;
     this.subject = subject;
     this.scope = scope;
-    if (key !== this.subjectKey) this.changeSubject(key, sameDrop);
+    if (key !== this.subjectKey) this.changeSubject(key, sameView);
     this.review.sync({
       drop: subject?.reviewable
         ? { id: subject.drop.id, sha256: subject.drop.artifact.sha256 }
@@ -169,15 +168,14 @@ export class DropAnnotationsController implements ReactiveController {
     });
   }
 
-  private changeSubject(key: string, sameDrop: boolean): void {
+  private changeSubject(key: string, sameView: boolean): void {
     const id = this.subject?.drop.id;
     this.subjectKey = key;
-    this.draft.open(id && this.scope ? dropNotesStorageKey(this.scope, id) : '', sameDrop);
+    this.draft.open(id && this.scope ? dropNotesStorageKey(this.scope, id) : '', sameView);
     this.trigger = null;
     this.gesture.reset();
     this.error = '';
-    if (sameDrop) return;
-    this.targetKey = '';
+    if (sameView) return;
     this.active = false;
     this.shape = 'pin';
     this.composer = null;

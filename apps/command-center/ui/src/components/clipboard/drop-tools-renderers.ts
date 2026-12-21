@@ -35,15 +35,9 @@ export function renderDropActions(
 }
 
 /**
- * Where an edit goes first: the session the notes go to. Null when the one chosen for them is gone,
- * so the edit does not quietly go to another.
+ * The previewed drop with its notes, and the open tool over both. An edit goes where the notes go;
+ * when that is nowhere, the reader chooses, so it never quietly goes to another session.
  */
-function editTarget(notes: DropAnnotationsController) {
-  if (!notes.surface) return undefined;
-  return notes.target ?? (notes.targetKey ? null : undefined);
-}
-
-/** The previewed drop with its notes, and the open tool over both. */
 export function renderDropBody(
   tools: DropToolsController,
   notes: DropAnnotationsController,
@@ -59,7 +53,7 @@ export function renderDropBody(
         ? html`<drop-changes-view .drop=${drop}></drop-changes-view>`
         : html`<drop-diagram-editor
             .drop=${drop}
-            .defaultTarget=${editTarget(notes)}
+            .defaultTarget=${notes.target ?? null}
             @drop-diagram-empty=${() => tools.closeEmpty()}
           ></drop-diagram-editor>`}
     </div>`,

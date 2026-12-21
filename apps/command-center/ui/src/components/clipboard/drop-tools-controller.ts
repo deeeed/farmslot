@@ -7,7 +7,7 @@ import { MAX_PREVIEW_BYTES } from '../../artifact-response.js';
 import { DropMarkdownLoader, type DropMarkdownRead } from './clipboard-markdown-loader.js';
 import { dropArtifactKey, isMarkdownArtifact } from './clipboard-panel-model.js';
 import { dropComparePair } from './drop-changes-model.js';
-import { hasDiagramBlock } from './drop-diagram-model.js';
+import { hasDiagramBlock, mayHaveDiagrams } from './drop-diagram-model.js';
 
 export type DropTool = 'changes' | 'diagram';
 
@@ -72,12 +72,11 @@ export class DropToolsController implements ReactiveController {
     }
     if (this.open === 'changes' && !dropComparePair(drop)) this.open = undefined;
     if (!drop || !artifact || this.diagrams !== undefined) return;
+    if (!mayHaveDiagrams(drop, MAX_PREVIEW_BYTES)) return;
     if (isMarkdownArtifact(drop)) {
       if (markdown !== undefined) this.diagrams = hasDiagramBlock(markdown, artifact.contentType);
       return;
     }
-    // The editor reads no larger file either.
-    if (artifact.contentType !== 'text/html' || artifact.byteLength > MAX_PREVIEW_BYTES) return;
     // A failed read offers no editor; the preview itself shows whether the file is reachable.
     const { text } = this.source;
     if (text !== undefined) this.diagrams = hasDiagramBlock(text, artifact.contentType);

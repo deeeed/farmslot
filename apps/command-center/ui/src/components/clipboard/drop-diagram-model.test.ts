@@ -53,6 +53,16 @@ test('Markdown blocks are closed mermaid fences that no other fence contains', (
   );
 });
 
+test('a byte order mark before the first fence changes no offset', () => {
+  const text = '\ufeff```mermaid\ngraph TD\n  A --> B\n```\n';
+  const [block] = extractDiagramBlocks(text, 'text/markdown');
+  assert.equal(block?.source, 'graph TD\n  A --> B');
+  assert.equal(
+    replaceDiagram(text, 'text/markdown', block!, 'graph TD\n  A --> C'),
+    text.replace('A --> B', 'A --> C'),
+  );
+});
+
 test('looking for a diagram stops at the first block', () => {
   const block = '```mermaid\ngraph TD\n```\n';
   assert.equal(hasDiagramBlock(block, 'text/markdown'), true);

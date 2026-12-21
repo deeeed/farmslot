@@ -1,4 +1,4 @@
-import type { DropArtifact } from '@farmslot/protocol';
+import type { DropArtifact, DropItem } from '@farmslot/protocol';
 import { createTextDiff, gitBlobHash } from '@farmslot/protocol/client-cache';
 
 const encoder = new TextEncoder();
@@ -34,7 +34,8 @@ function* markdownRegions(text: string): Generator<Region> {
   let open: { mark: string; indent: number; mermaid: boolean; start: number } | undefined;
   let offset = 0;
   for (const raw of text.split('\n')) {
-    const line = raw.replace(/\r$/, '');
+    // A byte order mark is not part of the first line, but stays in every offset.
+    const line = (offset ? raw : raw.replace(/^\ufeff/, '')).replace(/\r$/, '');
     const next = offset + raw.length + 1;
     if (open) {
       const close = FENCE_CLOSE.exec(line)?.[1];
@@ -130,6 +131,13 @@ const rawLines = (text: string) => text.split(/\r?\n/);
 
 const regionsOf = (text: string, contentType: string) =>
   contentType === 'text/html' ? htmlRegions(text) : markdownRegions(text);
+
+/** Whether a drop's file can be read for diagrams at all. */
+export function mayHaveDiagrams({ artifact }: Pick<DropItem, 'artifact'>, maxBytes: number) {
+  const { contentType, byteLength = 0 } = artifact ?? {};
+  const readable = contentType === 'text/html' || contentType === 'text/markdown';
+  return readable && byteLength <= maxBytes;
+}
 
 /** Whether a drop has a Mermaid block; stops at the first one. */
 export const hasDiagramBlock = (text: string, contentType: string) =>

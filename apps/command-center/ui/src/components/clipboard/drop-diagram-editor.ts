@@ -11,7 +11,7 @@ import {
 } from '@farmslot/protocol';
 import { nativeObservationQuery, resourceQuery } from '@farmslot/protocol/client-cache';
 
-import { readVerifiedArtifactPreview } from '../../artifact-response.js';
+import { MAX_PREVIEW_BYTES, readVerifiedArtifactPreview } from '../../artifact-response.js';
 import { gateway } from '../../gateway-client.js';
 import { getResourceNativeOwnerId, getResourceWorkspaceKey } from '../../resource-cache.js';
 import { copyTextToClipboard } from '../../utils/clipboard.js';
@@ -25,6 +25,7 @@ import {
   dropNoteTargets,
 } from './drop-annotations-model.js';
 import { DropDiagramController, type DropDiagramDeps } from './drop-diagram-controller.js';
+import { mayHaveDiagrams } from './drop-diagram-model.js';
 import { dropDiagramStyles, dropToolStyles } from './drop-diagram-styles.js';
 
 const dropsQuery = resourceQuery<DropListResult>(Methods.DROP_LIST, {});
@@ -33,6 +34,8 @@ const deps: Omit<DropDiagramDeps, 'current'> = {
   read: async (drop, signal) => {
     const sha256 = drop.artifact?.sha256;
     if (!sha256) throw new Error('This drop has no file.');
+    // An image, or a file too large to read, took the diagrams' place: there are none now.
+    if (!mayHaveDiagrams(drop, MAX_PREVIEW_BYTES)) return '';
     const grant = await loadDropArtifactGrant(drop, signal);
     const bytes = await readVerifiedArtifactPreview(grant.contentUrl, sha256, signal);
     // Strict, with any byte order mark kept: a patch must match the stored bytes.

@@ -144,6 +144,17 @@ test('an editor with no diagram and no draft left closes; one with a draft does 
   assert.equal(fired, 1);
 });
 
+test('an image or an oversized file reads as no diagram, so a clean editor closes', async () => {
+  const editor = new DropDiagramEditor();
+  const controller = Reflect.get(editor, 'editor');
+  const image = { contentType: 'image/png' as const };
+  for (const drop of [dropAt('png', image), dropAt('big', { byteLength: MAX_PREVIEW_BYTES + 1 })]) {
+    controller.open(drop);
+    await delay(0);
+    assert.deepEqual([controller.status, controller.draft], ['ready', undefined]);
+  }
+});
+
 test('the same bytes under another content type are looked at again', async () => {
   const { show } = setup({ same: MARKDOWN });
   assert.deepEqual(await show(dropAt('same')), []);
@@ -197,8 +208,19 @@ test('without tools the preview renders as before; an open one covers it, still 
   tools.toggle('diagram');
   assert.match(litText(body()), /PREVIEW[\s\S]*<drop-diagram-editor/);
   assert.partialDeepStrictEqual(litBinding(body(), '.defaultTarget='), target);
+  // A new version of another kind keeps the session chosen for the notes; another drop does not.
+  notes.setSubject({ drop, surface: 'overlay', title: 'Plan', reviewable: false });
   notes.targetKey = 'n1/closed';
+  notes.setSubject({ drop, surface: 'markdown', title: 'Plan', reviewable: false });
+  assert.equal(notes.targetKey, 'n1/closed');
   assert.equal(litBinding(body(), '.defaultTarget='), null, 'the chosen session is gone');
+  notes.setSubject({
+    drop: { ...drop, id: 'd2' },
+    surface: 'markdown',
+    title: '',
+    reviewable: false,
+  });
+  assert.equal(notes.targetKey, '');
 });
 
 test('the editor proposes to the session chosen for the notes, not to the author', () => {
