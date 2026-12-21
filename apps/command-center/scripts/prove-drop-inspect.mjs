@@ -35,7 +35,7 @@ const board = ({ clipped, filler = 0, lead = 'Pick a plan' }) => `<!doctype html
 <p class="gone">Hidden on purpose</p>
 <p id="terms">Terms apply to every plan and renewal.</p>
 <form action="https://example.com/steal"><input value="typed secret"></form>
-<div id="draft" contenteditable><b>Private draft</b></div>
+<img id="title" alt=""><div id="draft" contenteditable><b>Private draft</b></div>
 <a id="away" href="https://example.com/away">Leave</a></main>
 <script>document.body.append(Object.assign(document.createElement('p'),{id:'scripted',textContent:'Added by script'}))</script>
 ${'<i></i>'.repeat(filler)}</body></html>`;
@@ -155,13 +155,14 @@ const raw = async (id, token) => {
 async function inertCopy(frame) {
   assert.deepEqual(
     await frame.read(`({origin,title:document.title,scripts:document.scripts.length,
-      scripted:!!document.getElementById('scripted'),away:document.getElementById('away').getAttribute('href'),
+      scripted:!!document.getElementById('scripted'),image:!!document.getElementById('title'),away:document.getElementById('away').getAttribute('href'),
       action:document.forms[0].getAttribute('action'),onclick:document.getElementById('renew').getAttribute('onclick')})`),
     {
       origin: 'null',
       title: '',
       scripts: 0,
       scripted: false,
+      image: true,
       away: '#',
       action: null,
       onclick: null,

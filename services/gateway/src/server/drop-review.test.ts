@@ -85,6 +85,15 @@ test('no name or field in the copy can stand in for a DOM property the inspector
   );
 });
 
+test('radio groups of separate forms stay separate', async () => {
+  const radio = '<input type="radio" name="plan" checked>';
+  const html = await copyOf(`<form>${radio}${radio}</form><form>${radio}</form>${radio}`);
+  assert.deepEqual(
+    [...html.matchAll(/ name="([^"]*)"/gu)].map(([, name]) => name),
+    ['plan', 'plan', 'plan form-2', 'plan form-0'],
+  );
+});
+
 test('a page nested too deep is refused before it costs time', async () => {
   const nested = (depth: number) => '<div>'.repeat(depth);
   assert.match((await staticReviewHtml(nested(512))).html, /^<div>/);
@@ -92,7 +101,7 @@ test('a page nested too deep is refused before it costs time', async () => {
   await staticReviewHtml('<br><p>one</p>'.repeat(2000));
 });
 
-test('only an allowed page origin can be reported to', () => {
+test('only an allowed page origin can be reported to', (t) => {
   const from = (origin?: string) =>
     reviewParentOrigin(
       Object.assign(new IncomingMessage(new Socket()), {
@@ -103,6 +112,18 @@ test('only an allowed page origin can be reported to', () => {
     assert.equal(from(origin), origin);
   for (const origin of [undefined, 'null', 'https://127.example.org', 'https://evil.example'])
     assert.equal(from(origin), undefined);
+
+  const configured = process.env.FARMSLOT_GATEWAY_ALLOWED_ORIGINS;
+  t.after(() => {
+    if (configured === undefined) delete process.env.FARMSLOT_GATEWAY_ALLOWED_ORIGINS;
+    else process.env.FARMSLOT_GATEWAY_ALLOWED_ORIGINS = configured;
+  });
+  process.env.FARMSLOT_GATEWAY_ALLOWED_ORIGINS = 'https://127.example.org';
+  assert.equal(
+    from('https://127.example.org'),
+    'https://127.example.org',
+    'the operator listed it',
+  );
 });
 
 test('markup hidden in raw text cannot come back as elements', async () => {

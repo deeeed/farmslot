@@ -88,8 +88,8 @@ export function reviewParentOrigin(req: IncomingMessage): string | undefined {
   if (parsed.origin !== origin || !isGatewayOriginAllowed(origin, host)) return undefined;
   // The shared check takes any name that starts with `127.` for this machine.
   const { hostname } = parsed;
-  if (hostname.startsWith('127.') && !isLoopbackHost(hostname) && parsed.host !== host)
-    return undefined;
+  const named = parsed.host === host || allowedGatewayFrameAncestors().includes(origin);
+  if (hostname.startsWith('127.') && !isLoopbackHost(hostname) && !named) return undefined;
   return origin;
 }
 

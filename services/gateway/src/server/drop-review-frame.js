@@ -178,10 +178,21 @@ async function settle() {
   schedule();
 }
 
+/** An image's id can stand in for a method of the form that owns it, also when it is elsewhere. */
+function freeFormMethods() {
+  for (const [index, image] of document.querySelectorAll('img[id]').entries()) {
+    const { id } = image;
+    if (!(id in HTMLFormElement.prototype)) continue;
+    // A form remembers every name it was asked for, so it is asked for one that is not used again.
+    const probe = `farmslot-owner-${index}`;
+    image.id = probe;
+    if ([...document.forms].some((form) => Object.hasOwn(form, probe))) image.removeAttribute('id');
+    else image.id = id;
+  }
+}
+
 function start() {
-  // An image's id can stand in for a method of the form it is in.
-  for (const image of document.querySelectorAll('img[id]'))
-    if (image.id in HTMLFormElement.prototype) image.removeAttribute('id');
+  freeFormMethods();
   for (const type of ['click', 'auxclick', 'submit', 'dragstart', 'beforeinput'])
     addEventListener(type, onClick, true);
   addEventListener('pointermove', ({ target }) => {

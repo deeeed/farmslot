@@ -100,7 +100,7 @@ export class DropReviewFrame {
 
   readonly loaded = (): void => {
     this.bridge?.loaded();
-    if (this.bridge && !this.open) this.expectReady(READY_LOADED_MS);
+    if (this.bridge && !this.open && !this.abort.signal.aborted) this.expectReady(READY_LOADED_MS);
   };
 
   mode(mode: 'off' | 'inspect'): void {

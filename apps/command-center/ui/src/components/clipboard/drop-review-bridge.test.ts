@@ -5,6 +5,7 @@ import { setImmediate as turn } from 'node:timers/promises';
 import { DROP_REVIEW_READY, type DropReviewEvent } from '@farmslot/protocol';
 
 import { DropReviewBridge } from './drop-review-bridge.js';
+import { DropReviewFrame } from './drop-review-frame.js';
 
 const grant = { nonce: 'n'.repeat(32), dropId: 'd1', sha256: 'a'.repeat(64) };
 const ready = { type: DROP_REVIEW_READY, v: 1, ...grant };
@@ -151,4 +152,25 @@ test('the host sends mode and reveal commands only, with no draft or credential 
     { v: 1, kind: 'mode', mode: 'inspect' },
     { v: 1, kind: 'reveal', ref: 4, target },
   ]);
+});
+
+test('a frame says why it closed, and says so soon when an error page loaded instead', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const opened = async () => {
+    const on = { changed: () => undefined, open: () => undefined, event: () => undefined };
+    const loadGrant = async () => ({ ...grant, reviewUrl: '/r', parentOrigin: 'http://localhost' });
+    const frame = new DropReviewFrame({ id: 'd1', sha256: grant.sha256 }, on, loadGrant);
+    await turn();
+    return frame;
+  };
+  const refused = await opened();
+  refused.loaded();
+  t.mock.timers.tick(2000);
+  assert.match(refused.error, /did not load/);
+
+  const navigated = await opened();
+  navigated.loaded();
+  navigated.loaded();
+  t.mock.timers.tick(30_000);
+  assert.match(navigated.error, /left the drop/);
 });
