@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # deploy-node.sh — Deploy/update farmslot node to any fleet machine
-# Usage: bash scripts/deploy-node.sh <machine> [gateway-ip] [--home dir | --instance dev|prod] [--dry-run] [--node-token-file path | --no-node-token] [--refresh-cli|--cli-only|--packs-only] [--drain [--drain-timeout sec]]
+# Usage: bash scripts/deploy-node.sh <machine> [gateway-ip] [--home dir | --instance dev|prod] [--dry-run] [--node-token-file path | --no-node-token] [--refresh-cli|--cli-only|--packs-only] [--sync-packs] [--allow-stale-packs] [--drain [--drain-timeout sec]]
 #
 # Supports:
 #   macOS local  (runner-local) — launchd LaunchAgent
@@ -18,7 +18,11 @@
 # elsewhere (the dev stack's own node on the gateway machine). --packs-only syncs
 # only the pool configs and pack files (project.json, setup/, scripts/, templates,
 # checklists): no node bundle, deps, node token, CLI or service restart, so it is
-# safe while the node has live runs. --drain runs `farmslot node drain` against the gateway
+# safe while the node has live runs. An ordinary deploy syncs projects/* only when this
+# host is the gateway the node dials (or with --sync-packs): a laptop deploy to a remote
+# node must not overwrite its packs with stale local copies. Whenever packs sync, every
+# git pack repo under projects/ must be clean and not behind its upstream
+# (--allow-stale-packs overrides). --drain runs `farmslot node drain` against the gateway
 # this node registers with (its port selects the prod or dev instance) right before the
 # service is replaced, after sync and dependency install, so no new run step or exec starts
 # and in-flight ones finish; a drain failure or timeout (--drain-timeout, default 300s) stops
@@ -65,6 +69,8 @@ NODE_TOKEN_FROM_FILE=false
 REFRESH_CLI=false
 CLI_ONLY=false
 PACKS_ONLY=false
+SYNC_PACKS=false
+ALLOW_STALE_PACKS=false
 DRAIN=false
 DRAIN_TIMEOUT=300
 ARGS=()
@@ -105,6 +111,14 @@ while [[ $# -gt 0 ]]; do
       PACKS_ONLY=true
       shift
       ;;
+    --sync-packs)
+      SYNC_PACKS=true
+      shift
+      ;;
+    --allow-stale-packs)
+      ALLOW_STALE_PACKS=true
+      shift
+      ;;
     --drain)
       DRAIN=true
       shift
@@ -141,6 +155,10 @@ if [[ "$PACKS_ONLY" == true && "$REFRESH_CLI" == true ]]; then
   echo '[deploy] ERROR: --packs-only cannot be combined with --cli-only or --refresh-cli' >&2
   exit 1
 fi
+if [[ "$SYNC_PACKS" == true && "$CLI_ONLY" == true ]]; then
+  echo '[deploy] ERROR: --sync-packs cannot be combined with --cli-only, which syncs nothing' >&2
+  exit 1
+fi
 if [[ "$NO_NODE_TOKEN" == true && ( -n "$NODE_TOKEN_FILE" || -n "${FARMSLOT_NODE_TOKEN:-}" ) ]]; then
   echo '[deploy] ERROR: --no-node-token contradicts --node-token-file or a FARMSLOT_NODE_TOKEN in the environment' >&2
   exit 1
@@ -158,7 +176,7 @@ if [[ "$PACKS_ONLY" == true && -n "$NODE_TOKEN_FILE" ]]; then
   exit 1
 fi
 
-MACHINE="${1:?Usage: deploy-node.sh <machine> [gateway-ip] [--home dir | --instance dev|prod] [--dry-run] [--node-token-file path | --no-node-token] [--refresh-cli|--cli-only|--packs-only] [--drain [--drain-timeout sec]]}"
+MACHINE="${1:?Usage: deploy-node.sh <machine> [gateway-ip] [--home dir | --instance dev|prod] [--dry-run] [--node-token-file path | --no-node-token] [--refresh-cli|--cli-only|--packs-only] [--sync-packs] [--allow-stale-packs] [--drain [--drain-timeout sec]]}"
 GATEWAY_IP="${2:-}"
 
 # --instance is the legacy deployment alias. An explicit --home selects the target marker.
@@ -300,18 +318,18 @@ build_node_dependencies() {
   fi
 }
 
-# Pool configs and pack files (project.json, hook scripts, task templates) that
-# hooks read on the node. --packs-only runs this alone: no restart, safe with live runs.
-sync_pack_files() {
-  # Pool configs needed by lib/slot-common.sh (load_slot_vars)
+# Pool configs needed by lib/slot-common.sh (load_slot_vars).
+sync_pool_files() {
   echo "[deploy] syncing pool configs..."
   run "mkdir -p $(printf '%q' "$TARGET_POOL_DIR")"
   # Release checkouts stage the gateway pool through symlinks. Copy their contents,
   # never links that could resolve into a stale checkout on the execution node.
   rsync -aL "$FARMSLOT_POOL_DIR/" "${RSYNC_PREFIX}$TARGET_POOL_DIR/"
+}
 
-  # Project dirs referenced by hooks via {{farmslot_dir}}/projects/<name>/
-  # Syncs project.json, task templates and hook helper dirs used through {{farmslot_dir}}.
+# Project dirs referenced by hooks via {{farmslot_dir}}/projects/<name>/
+# Syncs project.json, task templates and hook helper dirs used through {{farmslot_dir}}.
+sync_project_files() {
   echo "[deploy] syncing project configs and hook scripts..."
   for proj_dir in "$FARMSLOT_PROJECTS_DIR"/*/; do
     proj_name=$(basename "$proj_dir")
@@ -338,6 +356,70 @@ sync_pack_files() {
     done
     echo "  → $proj_name"
   done
+}
+
+# Pool configs and pack files (project.json, hook scripts, task templates) that
+# hooks read on the node. --packs-only runs this alone: no restart, safe with live runs.
+sync_pack_files() {
+  sync_pool_files
+  if [[ "$SYNC_PROJECTS" == true ]]; then
+    sync_project_files
+  else
+    echo "[deploy] skipping projects/* sync: $NODE_GATEWAY_URL is not this host's gateway (pass --sync-packs to sync them)"
+  fi
+}
+
+# True when the gateway URL the node dials names this host (loopback, its host names or
+# one of its interface addresses): then the local projects/ is the gateway's own pack set.
+gateway_is_this_host() {
+  node - "$NODE_GATEWAY_URL" "$(scutil --get LocalHostName 2>/dev/null || true)" <<'GWHOST'
+const os = require('node:os');
+const [url, localHostName] = process.argv.slice(2);
+let host;
+try { host = new URL(url).hostname.replace(/^\[|\]$/g, '').toLowerCase(); } catch { process.exit(1); }
+const fqdn = os.hostname().toLowerCase();
+const names = new Set(['localhost', fqdn, fqdn.split('.')[0], `${fqdn.split('.')[0]}.local`]);
+if (localHostName) names.add(`${localHostName.toLowerCase()}.local`);
+const addresses = Object.values(os.networkInterfaces()).flat().map((entry) => entry.address.toLowerCase());
+process.exit(names.has(host) || host.startsWith('127.') || addresses.includes(host) ? 0 : 1);
+GWHOST
+}
+
+# Refuse a dirty or behind-upstream git pack repo under projects/ before anything syncs.
+check_pack_repos() {
+  local stale=() proj_dir proj_name status upstream behind
+  for proj_dir in "$FARMSLOT_PROJECTS_DIR"/*/; do
+    [[ -e "$proj_dir.git" ]] || continue
+    proj_name=$(basename "$proj_dir")
+    if ! status=$(git -C "$proj_dir" status --porcelain 2>&1); then
+      stale+=("$proj_name: git status failed: ${status%%$'\n'*}")
+      continue
+    fi
+    if [[ -n "$status" ]]; then
+      stale+=("$proj_name: uncommitted changes")
+      continue
+    fi
+    upstream=$(git -C "$proj_dir" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null) || {
+      echo "[deploy] WARN: pack repo $proj_name has no upstream; cannot check it is current" >&2
+      continue
+    }
+    GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10' \
+      git -C "$proj_dir" fetch --quiet "${upstream%%/*}" >/dev/null 2>&1 ||
+      echo "[deploy] WARN: could not fetch $upstream for pack repo $proj_name; checking the last fetched state" >&2
+    if ! behind=$(git -C "$proj_dir" rev-list --count 'HEAD..@{u}' 2>/dev/null); then
+      stale+=("$proj_name: cannot compare with $upstream")
+    elif [[ "$behind" != 0 ]]; then
+      stale+=("$proj_name: $behind commit(s) behind $upstream")
+    fi
+  done
+  [[ ${#stale[@]} -gt 0 ]] || return 0
+  printf '[deploy] stale pack repo %s\n' "${stale[@]}" >&2
+  if [[ "$ALLOW_STALE_PACKS" == true ]]; then
+    echo '[deploy] WARN: syncing stale pack repos because --allow-stale-packs was passed' >&2
+    return 0
+  fi
+  echo '[deploy] ERROR: refusing to sync stale pack repos; commit/pull them, or pass --allow-stale-packs' >&2
+  exit 1
 }
 
 # --- Detect local vs remote ---
@@ -439,6 +521,10 @@ if [[ -z "$NODE_GATEWAY_URL" ]]; then NODE_GATEWAY_URL="ws://${GATEWAY_IP}:${GAT
 # only by gateway port, and a LAN-bound gateway may not listen on localhost at all.
 DRAIN_GATEWAY_URL="$NODE_GATEWAY_URL"
 echo "[deploy] target=$MACHINE instance=$INSTANCE os=$REMOTE_OS gateway=$NODE_GATEWAY_URL dir=$REMOTE_DIR"
+
+SYNC_PROJECTS=false
+if [[ "$PACKS_ONLY" == true || "$SYNC_PACKS" == true ]] || gateway_is_this_host; then SYNC_PROJECTS=true; fi
+if [[ "$SYNC_PROJECTS" == true && "$CLI_ONLY" != true && "$DRY_RUN" != true ]]; then check_pack_repos; fi
 
 # Pack files only: the running node and its install are left as they are.
 if [[ "$PACKS_ONLY" == true ]]; then
@@ -681,7 +767,12 @@ systemd_instance_env_lines() {
 # service invocation used below. It never builds, syncs, opens credentials or starts services.
 if [[ "$DRY_RUN" == true ]]; then
   printf '%s\n' "$DEPLOY_PATH_VALUES"
-  printf 'sync pool %q -> %q\nsync projects %q -> %q\n' "$FARMSLOT_POOL_DIR" "$TARGET_POOL_DIR" "$FARMSLOT_PROJECTS_DIR" "$TARGET_PROJECTS_DIR"
+  printf 'sync pool %q -> %q\n' "$FARMSLOT_POOL_DIR" "$TARGET_POOL_DIR"
+  if [[ "$SYNC_PROJECTS" == true ]]; then
+    printf 'sync projects %q -> %q\n' "$FARMSLOT_PROJECTS_DIR" "$TARGET_PROJECTS_DIR"
+  else
+    printf 'skip projects %q (gateway is not this host; --sync-packs syncs them)\n' "$FARMSLOT_PROJECTS_DIR"
+  fi
   printf 'NODE_SERVICE_PATH=%q\n' "$NODE_SERVICE_PATH"
   launchd_node_arguments
   launchd_instance_env_xml
@@ -790,10 +881,16 @@ run "cat > $(printf '%q' "$REMOTE_DIR/package.json")" <<< "$standalone_package_j
 echo "[deploy] installing dependencies..."
 # Use yarn if available (with node-modules linker), otherwise npm
 HAS_YARN=$(run "PATH=$NODE_DIR:\$PATH which yarn 2>/dev/null && echo yes || echo no")
+# npmMinimalAgeGate: 0 keeps Yarn 4 from quarantining a just-published @farmslot/capture-helper.
+# The install's own exit status decides: a failed install never reaches the service restart.
 if [[ "$HAS_YARN" == *"yes" ]]; then
-  run "cd $(printf '%q' "$REMOTE_DIR") && echo 'nodeLinker: node-modules' > .yarnrc.yml && PATH=$NODE_DIR:\$PATH yarn install 2>&1 | tail -5"
+  install_cmd="printf 'nodeLinker: node-modules\\nnpmMinimalAgeGate: 0\\n' > .yarnrc.yml && PATH=$NODE_DIR:\$PATH yarn install"
 else
-  run "cd $(printf '%q' "$REMOTE_DIR") && PATH=$NODE_DIR:\$PATH npm install 2>&1 | tail -5"
+  install_cmd="PATH=$NODE_DIR:\$PATH npm install"
+fi
+if ! run "cd $(printf '%q' "$REMOTE_DIR") && ( $install_cmd > .deploy-install.log 2>&1; rc=\$?; tail -5 .deploy-install.log; exit \$rc )"; then
+  echo "[deploy] ERROR: dependency install failed on $MACHINE (log: $REMOTE_DIR/.deploy-install.log); node service left unchanged" >&2
+  exit 1
 fi
 if [[ "$REMOTE_OS" == "Darwin" ]]; then
   # An install that skips the package's postinstall leaves the bundled binary at mode 0644. Resolvers

@@ -32,7 +32,17 @@ import { execFileArgv } from '../core/exec.js';
 import { registerHostOperations, withHostOperation } from '../observability/performance.js';
 import { farmslotRoot } from '../projects/repo-root.js';
 
-import { assertSkillsSourceBoundary, hashSymlinkEntry } from './skills-source-boundary.js';
+import { assertSkillsSourceBoundary } from './skills-source-boundary.js';
+import {
+  type CapturedTreeEntry,
+  hashPlannedTree,
+  isWithinRoot,
+  planCheckoutTree,
+  type PlannedTree,
+  readBoundedDirNames,
+  type TreeWalkBounds,
+  TreeWalkBudget,
+} from './skills-tree-digest.js';
 
 export { normalizeSkillsSourceOverrideInput, toPortableSkillsSourceOverride };
 
@@ -43,10 +53,11 @@ registerHostOperations([resolveOperation, verifyOperation]);
 const HEX_SHA1_RE = /^[0-9a-f]{40}$/i;
 const HEX_SHA256_RE = /^[0-9a-f]{64}$/i;
 const GIT_TIMEOUT_MS = 30_000;
-const MAX_TREE_FILE_BYTES = 16 * 1024 * 1024;
-const MAX_TREE_TOTAL_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MAX_TREE_ENTRIES = 10_000;
 const DEFAULT_TREE_WALK_TIMEOUT_MS = 60_000;
+const DIGEST_CACHE_MAX_PATHS = 64;
+/** A coarse (ms or 1s) timestamp this recent may still change within the same tick (racy clean). */
+const DIGEST_CACHE_RACY_WINDOW_NS = 2_000_000_000n;
 
 export interface ResolveSkillsSourceOverrideOptions {
   /** Base node-wide Skills repo used when resolving `ref`-only overrides without mutating it. */
@@ -155,7 +166,10 @@ async function neutralizeRepoGitArgs(cwd: string): Promise<string[]> {
   return args;
 }
 
-async function runGitStatusPorcelain(cwd: string): Promise<string> {
+async function runGitStatusPorcelain(
+  cwd: string,
+  format: readonly string[] = ['--porcelain=v1'],
+): Promise<string> {
   const neutralArgs = await neutralizeRepoGitArgs(cwd);
   const result = await execFileArgv(
     [
@@ -165,7 +179,7 @@ async function runGitStatusPorcelain(cwd: string): Promise<string> {
       '-C',
       cwd,
       'status',
-      '--porcelain=v1',
+      ...format,
       '-z',
       '--ignore-submodules=all',
       '--untracked-files=all',
@@ -326,110 +340,6 @@ async function resolveCommitRef(dir: string, ref: string, label: string): Promis
   return sha;
 }
 
-function isWithinRoot(root: string, candidate: string): boolean {
-  return candidate === root || candidate.startsWith(`${root}${path.sep}`);
-}
-
-interface CapturedTreeEntry {
-  kind: 'dir' | 'file' | 'symlink';
-  relPath: string;
-  mode?: number;
-  content?: Buffer;
-  linkTarget?: string;
-}
-
-interface TreeWalkBounds {
-  maxTreeEntries?: number;
-  treeWalkTimeoutMs?: number;
-}
-
-class TreeWalkBudget {
-  readonly maxEntries: number;
-  readonly timeoutMs: number;
-  readonly deadline: number;
-  entries = 0;
-
-  constructor(
-    maxEntries: number,
-    timeoutMs: number,
-    readonly operationLabel: string,
-  ) {
-    this.maxEntries = maxEntries;
-    this.timeoutMs = timeoutMs;
-    this.deadline = Date.now() + timeoutMs;
-  }
-
-  checkDeadline(): void {
-    if (Date.now() > this.deadline) {
-      throw new Error(
-        `Skills override ${this.operationLabel} exceeded the ${this.timeoutMs}ms traversal deadline.`,
-      );
-    }
-  }
-
-  remainingMs(): number {
-    const remaining = this.deadline - Date.now();
-    if (remaining <= 0) {
-      throw new Error(
-        `Skills override ${this.operationLabel} exceeded the ${this.timeoutMs}ms traversal deadline.`,
-      );
-    }
-    return remaining;
-  }
-
-  consumeEntry(): void {
-    this.entries += 1;
-    if (this.entries > this.maxEntries) {
-      throw new Error(
-        `Skills override ${this.operationLabel} exceeds the ${this.maxEntries} entry digest limit (counting directories, files, and symlinks).`,
-      );
-    }
-    this.checkDeadline();
-  }
-}
-
-/**
- * Stream directory entries one by one via `opendir` so directories larger than the entry cap
- * or past the traversal deadline fail closed BEFORE allocating or sorting all names.
- */
-async function readBoundedDirNames(
-  dir: string,
-  budget: TreeWalkBudget,
-  options?: { skipRootGit?: boolean },
-): Promise<string[]> {
-  budget.checkDeadline();
-  const names: string[] = [];
-  const handle = await opendir(dir);
-  try {
-    while (true) {
-      budget.checkDeadline();
-      const dirent = await handle.read();
-      if (!dirent) break;
-      if (options?.skipRootGit && dirent.name === '.git') continue;
-      budget.consumeEntry();
-      names.push(dirent.name);
-    }
-  } finally {
-    await handle.close();
-  }
-  return names.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
-}
-
-async function readBoundedFile(filePath: string, budget: TreeWalkBudget): Promise<Buffer> {
-  const remaining = budget.remainingMs();
-  try {
-    return await readFile(filePath, { signal: AbortSignal.timeout(remaining) });
-  } catch (error) {
-    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
-      throw new Error(
-        `Skills override ${budget.operationLabel} exceeded the ${budget.timeoutMs}ms traversal deadline.`,
-        { cause: error },
-      );
-    }
-    throw error;
-  }
-}
-
 function computeBindingDigest(dirty: boolean, treeDigest: string): string {
   return createHash('sha256')
     .update(
@@ -439,12 +349,48 @@ function computeBindingDigest(dirty: boolean, treeDigest: string): string {
     .digest('hex');
 }
 
+interface CleanTreeDigest {
+  resolvedSha: string;
+  treeSha: string;
+  fingerprint: string;
+  treeDigest: string;
+}
+
+const cleanTreeDigests = new Map<string, CleanTreeDigest>();
+
+/** Diagnostic: the clean tree digest a later inspection of `canonicalPath` may reuse. */
+export function cachedCleanSkillsTreeDigest(canonicalPath: string): string | undefined {
+  return cleanTreeDigests.get(canonicalPath)?.treeDigest;
+}
+
+/** Symlinks can resolve to bytes outside their own stat; a recent coarse timestamp may be racy. */
+function isCacheableTreeShape(plan: PlannedTree): boolean {
+  const nowNs = BigInt(Date.now()) * 1_000_000n;
+  return !plan.hasSymlink && plan.newestCoarseChangeNs <= nowNs - DIGEST_CACHE_RACY_WINDOW_NS;
+}
+
+/** One `git status` spawn proves HEAD is `resolvedSha` and the checkout is clean. */
+async function isCleanAtHead(canonicalPath: string, resolvedSha: string): Promise<boolean> {
+  try {
+    const records = (await runGitStatusPorcelain(canonicalPath, ['--porcelain=v2', '--branch']))
+      .split('\0')
+      .filter(Boolean);
+    return (
+      records.includes(`# branch.oid ${resolvedSha}`) &&
+      records.every((record) => record.startsWith('# '))
+    );
+  } catch {
+    // Expected for a corrupt or locked repository: skip the cache, never the full digest.
+    return false;
+  }
+}
+
 /**
  * Hash the complete consumed filesystem tree beneath `canonicalPath` (excluding only top-level
- * `.git`), covering tracked, untracked, and ignored files as well as every symlink. Streams
- * directories via `opendir` to enforce the entry cap and wall-clock deadline before buffering
- * names, and bounds every file read with `AbortSignal.timeout`. Independent of clone index or
- * `.git/info/exclude` state so original dirty provenance stays separate from working-tree integrity.
+ * `.git`), covering tracked, untracked, and ignored files as well as every symlink, under the
+ * entry cap and wall-clock deadline. Independent of clone index or `.git/info/exclude` state so
+ * original dirty provenance stays separate from working-tree integrity. A clean, symlink-free
+ * checkout whose stat fingerprint is unchanged since its last full digest reuses that digest.
  */
 async function computeCheckoutTreeDigest(input: {
   canonicalPath: string;
@@ -456,90 +402,42 @@ async function computeCheckoutTreeDigest(input: {
   const maxEntries = input.bounds?.maxTreeEntries ?? DEFAULT_MAX_TREE_ENTRIES;
   const timeoutMs = input.bounds?.treeWalkTimeoutMs ?? DEFAULT_TREE_WALK_TIMEOUT_MS;
   const budget = new TreeWalkBudget(maxEntries, timeoutMs, 'tree inspection');
-
-  const hash = createHash('sha256');
-  hash.update(
-    ['skills-tree-v4', `sha:${input.resolvedSha}`, `tree:${input.treeSha}`, ''].join('\n'),
-    'utf8',
-  );
-
-  let totalBytes = 0;
+  // The Git check runs beside the stat walk; it never rejects.
+  const cleanAtHead = input.captureEntries
+    ? Promise.resolve(false)
+    : isCleanAtHead(input.canonicalPath, input.resolvedSha);
+  const plan = await planCheckoutTree(input.canonicalPath, budget);
+  const cacheable = isCacheableTreeShape(plan) && (await cleanAtHead);
+  const cached = cacheable ? cleanTreeDigests.get(input.canonicalPath) : undefined;
+  if (
+    cached?.resolvedSha === input.resolvedSha &&
+    cached.treeSha === input.treeSha &&
+    cached.fingerprint === plan.fingerprint
+  ) {
+    return { treeDigest: cached.treeDigest };
+  }
   const captured: CapturedTreeEntry[] | undefined = input.captureEntries ? [] : undefined;
-
-  const walk = async (dir: string, relPrefix: string): Promise<void> => {
-    const names = await readBoundedDirNames(dir, budget, { skipRootGit: relPrefix === '' });
-    for (const name of names) {
-      budget.checkDeadline();
-      if (name === '.git') {
-        throw new Error(
-          `Skills override contains a nested git repository at "${relPrefix}/${name}"; refusing fail-closed.`,
-        );
-      }
-      const relPath = relPrefix ? `${relPrefix}/${name}` : name;
-      const fullPath = path.join(dir, name);
-      const info = await lstat(fullPath);
-
-      if (info.isSymbolicLink()) {
-        totalBytes += await hashSymlinkEntry({
-          canonicalPath: input.canonicalPath,
-          fullPath,
-          relPath,
-          totalBytes,
-          maxFileBytes: MAX_TREE_FILE_BYTES,
-          maxTotalBytes: MAX_TREE_TOTAL_BYTES,
-          readFileContent: (filePath) => readBoundedFile(filePath, budget),
-          hash,
-          onSymlink: captured
-            ? (linkRelPath, linkTarget) =>
-                captured.push({ kind: 'symlink', relPath: linkRelPath, linkTarget })
-            : undefined,
-        });
-        continue;
-      }
-
-      if (info.isDirectory()) {
-        hash.update(`dir:${relPath}\n`, 'utf8');
-        captured?.push({ kind: 'dir', relPath, mode: info.mode & 0o777 });
-        await walk(fullPath, relPath);
-        continue;
-      }
-
-      if (info.isFile()) {
-        const resolvedFile = await realpath(fullPath);
-        if (!isWithinRoot(input.canonicalPath, resolvedFile)) {
-          throw new Error(
-            `Skills override file "${relPath}" resolves outside the checkout root (${resolvedFile}); refusing fail-closed.`,
-          );
-        }
-        if (info.size > MAX_TREE_FILE_BYTES) {
-          throw new Error(
-            `Skills override file "${relPath}" exceeds the ${MAX_TREE_FILE_BYTES} byte digest limit.`,
-          );
-        }
-        totalBytes += info.size;
-        if (totalBytes > MAX_TREE_TOTAL_BYTES) {
-          throw new Error(
-            `Skills override content exceeds the ${MAX_TREE_TOTAL_BYTES} byte digest limit.`,
-          );
-        }
-        const content = await readBoundedFile(fullPath, budget);
-        const mode = info.mode & 0o777;
-        const execFlag = info.mode & 0o111 ? 'x' : '-';
-        hash.update(`file:${relPath}:${execFlag}:${content.length}\n`, 'utf8');
-        hash.update(content);
-        hash.update('\n', 'utf8');
-        captured?.push({ kind: 'file', relPath, mode, content });
-        continue;
-      }
-
-      throw new Error(
-        `Skills override contains unsupported file type at "${relPath}"; refusing fail-closed.`,
-      );
+  const { canonicalPath, resolvedSha, treeSha } = input;
+  const treeDigest = await hashPlannedTree({
+    canonicalPath,
+    resolvedSha,
+    treeSha,
+    plan,
+    budget,
+    captured,
+  });
+  // Drop any stale entry; re-cache only when no entry changed while its bytes were read.
+  cleanTreeDigests.delete(canonicalPath);
+  if (cacheable) {
+    const recheck = new TreeWalkBudget(maxEntries, budget.remainingMs(), 'tree inspection');
+    if ((await planCheckoutTree(canonicalPath, recheck)).fingerprint === plan.fingerprint) {
+      const fingerprint = plan.fingerprint;
+      cleanTreeDigests.set(canonicalPath, { resolvedSha, treeSha, fingerprint, treeDigest });
+      const [oldest] = cleanTreeDigests.keys();
+      if (cleanTreeDigests.size > DIGEST_CACHE_MAX_PATHS) cleanTreeDigests.delete(oldest);
     }
-  };
-
-  await walk(input.canonicalPath, '');
-  return { treeDigest: hash.digest('hex'), ...(captured ? { captured } : {}) };
+  }
+  return { treeDigest, ...(captured ? { captured } : {}) };
 }
 
 /**
