@@ -650,11 +650,11 @@ async function main(): Promise<void> {
               suiteId: cell.suiteId,
               safetyTier: effectiveSafetyTier,
               slotId: item.slotId,
-              allowedSlots:
-                item.allowedSlots && item.allowedSlots.length > 0 ? item.allowedSlots : undefined,
+              allowedSlots: item.allowedSlots?.length ? item.allowedSlots : undefined,
             },
             observedBroadcast,
             {
+              requestedSlotId: item.requestedSlotId ?? null,
               beforeCreate,
               afterCreateSync: (created) => {
                 created.queuedAt = item.createdAt;

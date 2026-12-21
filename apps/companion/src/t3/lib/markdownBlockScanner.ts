@@ -218,15 +218,40 @@ function htmlBlockEndsOnLine(type: HtmlBlockType, line: string): boolean {
   }
 }
 
+interface FenceState {
+  char: '`' | '~';
+  length: number;
+  quoteDepth: number;
+  maxIndent: number;
+  minListIndent: number;
+}
+
+/**
+ * A fenced code block starting on the same line as a list marker (`- ```ts`), also inside a
+ * blockquote the item opens (`- > ~~~`), whose lines then carry that quote.
+ */
+function listItemFence(
+  markdown: string,
+  listItem: NonNullable<ReturnType<typeof matchListItem>>,
+  lineContentEnd: number,
+  quoteDepth: number,
+): FenceState | null {
+  const nested = stripBlockquotePrefix(markdown, listItem.afterMarkerIndex, lineContentEnd);
+  const inlineFence = matchOpeningFence(markdown, nested.index, lineContentEnd, 3);
+  if (!inlineFence) return null;
+  const inList = nested.depth === 0;
+  return {
+    char: inlineFence.char,
+    length: inlineFence.length,
+    quoteDepth: quoteDepth + nested.depth,
+    maxIndent: inList ? listItem.contentCol + 3 : 3,
+    minListIndent: inList ? listItem.contentCol : 0,
+  };
+}
+
 export function collectProseRanges(markdown: string): TextRange[] {
   const ranges: TextRange[] = [];
-  let fence: {
-    char: '`' | '~';
-    length: number;
-    quoteDepth: number;
-    maxIndent: number;
-    minListIndent: number;
-  } | null = null;
+  let fence: FenceState | null = null;
   let htmlBlock: { type: HtmlBlockType; quoteDepth: number } | null = null;
   let prevLineBlank = true;
   let inIndentedCode = false;
@@ -386,17 +411,10 @@ export function collectProseRanges(markdown: string): TextRange[] {
       inIndentedCode = false;
       prevLineBlank = false;
 
-      // Handle a fenced code block starting directly on the same line after a list marker (`- ```ts`).
-      const inlineFence = matchOpeningFence(markdown, listItem.afterMarkerIndex, lineContentEnd, 3);
+      const inlineFence = listItemFence(markdown, listItem, lineContentEnd, quoteDepth);
       if (inlineFence) {
         flushRange();
-        fence = {
-          char: inlineFence.char,
-          length: inlineFence.length,
-          quoteDepth,
-          maxIndent: listItem.contentCol + 3,
-          minListIndent: listItem.contentCol,
-        };
+        fence = inlineFence;
         continue;
       }
     } else if ((prevLineBlank || inIndentedCode) && cols >= currentListIndent + 4) {

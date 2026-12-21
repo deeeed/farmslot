@@ -38,7 +38,8 @@ function normalizeRefLabel(label: string): string {
 function collectLinkRefDefinitions(markdown: string): Set<string> | null {
   if (!markdown.includes(']:')) return null;
   const defs = new Set<string>();
-  const re = /^[ \t]{0,3}\[([^\]\r\n]+)\]:[ \t]*\S/gm;
+  // The destination may start on the next line.
+  const re = /^[ \t]{0,3}\[([^\]\r\n]+)\]:[ \t]*(?:\r?\n[ \t]*)?\S/gm;
   let match: RegExpExecArray | null;
   while ((match = re.exec(markdown)) !== null) {
     defs.add(normalizeRefLabel(match[1]!));
@@ -262,7 +263,30 @@ function findMarkdownLinkEnd(
   return -1;
 }
 
-export function markdownWithInlineFileLinks(markdown: string, fileLink: RegExp): string {
+/** The markdown link an inline code span becomes: a drop, a file chip or an in-app link. */
+function codeSpanLink(
+  value: string,
+  fileLink: RegExp,
+  inlineCodeLink: ((code: string) => string | undefined) | undefined,
+): string | undefined {
+  if (/[<>]/.test(value)) return undefined;
+  const escaped = value.replace(/[\\[\]&]/g, '\\$&');
+  if (bareDropViewLink(value) === value) return `[\`${escaped}\`](<${value}>)`;
+  if (fileLink.test(value)) return `[${escaped}](<${escaped}>)`;
+  const link = inlineCodeLink?.(value);
+  // Session names and IDs hold no markdown syntax; the link holds no `<`, `>` or space.
+  return link && !/[<>\s]/.test(link) ? `[\`${value}\`](<${link}>)` : undefined;
+}
+
+/**
+ * `inlineCodeLink` names the in-app link single-token inline code stands for (a session mention),
+ * checked after drop and file links so those keep priority.
+ */
+export function markdownWithInlineFileLinks(
+  markdown: string,
+  fileLink: RegExp,
+  inlineCodeLink?: (code: string) => string | undefined,
+): string {
   if (!markdown.includes('`') && !markdown.includes('farmslot://view/#drops?')) return markdown;
 
   const refDefs = collectLinkRefDefinitions(markdown);
@@ -333,13 +357,10 @@ export function markdownWithInlineFileLinks(markdown: string, fileLink: RegExp):
           continue;
         }
         const value = normalizeCodeSpanValue(markdown.slice(i + tickLen, codeEnd - tickLen));
-        if (bareDropViewLink(value) === value && !/[<>]/.test(value)) {
-          const escaped = value.replace(/[\\[\]&]/g, '\\$&');
-          edits.push({ start: i, end: codeEnd, content: `[\`${escaped}\`](<${value}>)` });
-        } else if (fileLink.test(value) && !/[<>]/.test(value)) {
-          const escaped = value.replace(/[\\[\]&]/g, '\\$&');
-          edits.push({ start: i, end: codeEnd, content: `[${escaped}](<${escaped}>)` });
-        }
+        // After `!` a link would become an image.
+        const content =
+          markdown[i - 1] === '!' ? undefined : codeSpanLink(value, fileLink, inlineCodeLink);
+        if (content) edits.push({ start: i, end: codeEnd, content });
         i = codeEnd;
         continue;
       }

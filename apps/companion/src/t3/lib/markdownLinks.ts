@@ -1,5 +1,11 @@
 // From T3 Code apps/mobile/src/lib/markdownLinks.ts (b8c2cfad): link presentation without T3's
 // file icons, thread links and video previews, which Companion does not have.
+import {
+  type ChatSessionMentionIndex,
+  type ChatSessionRef,
+  resolveChatSessionMention,
+} from '@farmslot/protocol';
+
 import { fileLinkLabel } from '../shared/fileLinks';
 import {
   inlineCodeFilePathCandidate,
@@ -78,4 +84,15 @@ export function resolveMarkdownInlineCodePresentation(
   if (candidate === null) return null;
   const presentation = resolveMarkdownLinkPresentation(candidate);
   return presentation.kind === 'file' ? presentation : null;
+}
+
+/**
+ * The in-app link inline code stands for when it names exactly one listed session other than
+ * `currentSession` (`mm-harness-perf-architecture`, `68a4ca41`).
+ */
+export function sessionMentionInlineCodeLink(
+  index: ChatSessionMentionIndex,
+  currentSession?: ChatSessionRef,
+): (code: string) => string | undefined {
+  return (code) => resolveChatSessionMention(code, index, currentSession)?.farmslotUrl;
 }

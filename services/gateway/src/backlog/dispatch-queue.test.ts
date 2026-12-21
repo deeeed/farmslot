@@ -1382,6 +1382,55 @@ test('unknown eval params cancel the queued cell permanently and later cells dis
   );
 });
 
+test('an eval cell with unverified native coverage waits aside while later rows dispatch', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const enqueue = (ticketOrPr: string, priority: number) =>
+    addItem(
+      {
+        flowType: 'fix-bug',
+        project: 'farmslot-farm',
+        ticketOrPr,
+        priority,
+        autoDispatch: false,
+        allowedSlots: ['coverage-slot'],
+      },
+      { kind: 'system' },
+    );
+  const cell = enqueue('COVERAGE-CELL', 1);
+  const second = enqueue('COVERAGE-SECOND', 2);
+  const later = enqueue('COVERAGE-LATER', 3);
+  const attempted: string[] = [];
+  initDispatchQueue(
+    () => {},
+    async (item) => {
+      attempted.push(item.id);
+      if (item.id === later.id || attempted.length > 3) return;
+      // A slow probe: by the time the second cell is refused, the first one's hold has ended.
+      if (item.id === second.id) t.mock.timers.tick(5 * 60_000);
+      throw new GatewayMethodError('NATIVE_COVERAGE_UNVERIFIED', 'alpha is not logged in');
+    },
+  );
+  const fleet = readyFleetSlot('coverage-slot');
+  setCachedFleetForTests({ ...fleet, slots: [...fleet.slots] });
+
+  await tryDispatchNext();
+  const held = getQueueSnapshot().find((item) => item.id === cell.id);
+  assert.equal(held?.status, 'queued');
+  assert.equal(held?.waitingReason, 'alpha is not logged in');
+  await tryDispatchNext();
+  await tryDispatchNext();
+  assert.deepEqual(attempted, [cell.id, second.id, later.id], 'a retry never overtakes a new row');
+
+  await tryDispatchNext();
+  await tryDispatchNext();
+  assert.deepEqual(attempted.slice(3), [cell.id], 'the second cell is still held');
+  t.mock.timers.tick(5 * 60_000);
+  // The tick may start a pass before it ends the hold.
+  await tryDispatchNext();
+  await tryDispatchNext();
+  assert.deepEqual(attempted.slice(3), [cell.id, second.id]);
+});
+
 test('claimQueueItem records exclusive holder and rejects a second claimer', () => {
   const item = addItem(
     {

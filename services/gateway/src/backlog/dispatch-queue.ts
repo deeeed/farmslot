@@ -98,6 +98,7 @@ import {
 } from '../security/work-originator.js';
 import { beginGoalAdmissionPass } from '../work-graph/goal-policy.js';
 
+import { holdCoverage, withoutHeldCoverage } from './coverage-holds.js';
 import { isQueueCapHeld } from './dispatch-caps.js';
 import { isPinnedPRExecution, preparePRQueueAdmission } from './pr-admission.js';
 import {
@@ -1978,6 +1979,28 @@ function scheduleDispatchRetry(reason: string): void {
   pendingDispatchRetries.add(cancel);
 }
 
+/** Revert to queued on failure when we still own the claim and no Run exists. */
+function requeueFailedDispatch(item: QueueRecord, claim: QueueClaim, err: unknown): void {
+  const message = err instanceof Error ? err.message : String(err);
+  if (releaseQueueClaim(claim, { quiet: true })) {
+    item.waitingReason = message;
+    schedulePersist('auto-dispatch-failure');
+    broadcastQueue();
+    if (err instanceof GatewayMethodError && err.code === 'NATIVE_COVERAGE_UNVERIFIED')
+      holdForCoverage(item.id);
+  }
+  console.error(`[dispatch-queue] auto-dispatch failed for ${item.id.slice(0, 8)}: ${message}`);
+}
+
+function holdForCoverage(itemId: string): void {
+  const cancel = holdCoverage(itemId, queue, () => {
+    pendingDispatchRetries.delete(cancel);
+    scheduleDispatchRetry('native-coverage-hold');
+  });
+  pendingDispatchRetries.add(cancel);
+  scheduleDispatchRetry('native-coverage-unverified');
+}
+
 function stopIfClaimLost(claim: QueueClaim, phase: string): boolean {
   // Renew if we still own holder+epoch (TTL alone is not takeover). Only a
   // revoke/reclaim that cleared ownership is a real claim loss.
@@ -2119,7 +2142,7 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
   // listItems can see them again without waiting for a gateway restart.
   reclaimExpiredClaims();
 
-  const pending = listItems();
+  const pending = withoutHeldCoverage(listItems());
   if (pending.length === 0) return;
   beginGoalAdmissionPass();
 
@@ -2382,15 +2405,7 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
           return;
         }
       }
-      // Revert to queued on failure when we still own the claim and no Run exists.
-      if (releaseQueueClaim(claim, { quiet: true })) {
-        item.waitingReason = err instanceof Error ? err.message : String(err);
-        schedulePersist('auto-dispatch-failure');
-        broadcastQueue();
-      }
-      console.error(
-        `[dispatch-queue] auto-dispatch failed for ${item.id.slice(0, 8)}: ${(err as Error).message}`,
-      );
+      requeueFailedDispatch(item, claim, err);
     }
 
     // Only dispatch one at a time per cycle

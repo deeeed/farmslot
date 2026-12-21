@@ -5,6 +5,7 @@ import { NATIVE_ATTACHMENT_MAX_COUNT } from '@farmslot/protocol';
 import { ResourceReadStatus } from '../../../components/ResourceReadStatus';
 import type { ConversationArtifactItem } from '../../../lib/native-artifacts';
 import type { NativeDisplayMode } from '../../../lib/native-display-mode';
+import { ChatSessionMentionProvider } from '../../native-files/chat-session-mentions';
 import type { RecentRecipeFrame } from '../live-capture-sources-model';
 import type { NativeConversationScreenProps } from '../native-conversation-screen.types';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
@@ -257,20 +258,25 @@ export function NativeConversationBody(body: NativeConversationBodyProps) {
             onSelect={onSelect}
           />
         ) : (
-          <NativeConversationTranscript
-            transcript={transcript}
-            profileId={vm.session?.profileId}
-            openingPrompt={vm.historyObservation.data?.openingPrompt}
-            events={vm.events}
-            historyBefore={vm.historyObservation.data?.historyBefore}
-            instructions={vm.session?.instructions}
-            sessionScope={`${vm.session?.executionNodeId ?? ''}:${vm.session?.id ?? ''}`}
-            historyStatus={vm.historyObservation.status}
-            historyWindow={vm.historyWindow}
-            outline={outline}
-            onLoadEarlier={body.onLoadEarlier}
-            openingPromptSnippet={vm.session?.openingPromptSnippet}
-          />
+          <ChatSessionMentionProvider
+            sessionId={vm.session?.id}
+            executionNodeId={vm.session?.executionNodeId}
+          >
+            <NativeConversationTranscript
+              transcript={transcript}
+              profileId={vm.session?.profileId}
+              openingPrompt={vm.historyObservation.data?.openingPrompt}
+              events={vm.events}
+              historyBefore={vm.historyObservation.data?.historyBefore}
+              instructions={vm.session?.instructions}
+              sessionScope={`${vm.session?.executionNodeId ?? ''}:${vm.session?.id ?? ''}`}
+              historyStatus={vm.historyObservation.status}
+              historyWindow={vm.historyWindow}
+              outline={outline}
+              onLoadEarlier={body.onLoadEarlier}
+              openingPromptSnippet={vm.session?.openingPromptSnippet}
+            />
+          </ChatSessionMentionProvider>
         )}
       </View>
       {selected && vm.resume.available ? (

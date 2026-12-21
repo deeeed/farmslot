@@ -300,9 +300,7 @@
           "type": "object",
           "minProperties": 1,
           "patternProperties": {
-            "^[a-z][a-z0-9.-]*$": {
-              "$ref": "#/$defs/runtime_capability_provider"
-            }
+            "^[a-z][a-z0-9.-]*$": { "$ref": "#/$defs/runtime_capability_provider" }
           },
           "additionalProperties": false
         },
@@ -1510,6 +1508,10 @@
         "artifact_check": {
           "type": "string",
           "description": "Fast probe used by prepare profiles to confirm that a requested build artifact is available before slot preparation."
+        },
+        "native_coverage": {
+          "type": "string",
+          "description": "Read-only probe behind eval.coverage.preflight: for each commit in FARMSLOT_COVERAGE_BASE_SHAS, report on the last stdout line which native build a pinned prepare would install. Never builds, downloads, installs or writes slot state."
         },
         "recycle": {
           "type": "string",

@@ -1,0 +1,1 @@
+- Document native build coverage in the prepare lifecycle reference: `farmslot eval coverage`, the `hooks.native_coverage` contract and the eval guards.

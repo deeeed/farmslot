@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import type { Command } from 'commander';
 
 import {
+  EVAL_COVERAGE_PREFLIGHT_TIMEOUT_MS,
   EVAL_TRIAL_START_TIMEOUT_MS,
   type EventFrame,
   Methods,
@@ -22,7 +23,10 @@ function minimumRpcTimeoutMs(method: string, params: unknown): number | undefine
   // The gateway may wait for a busy worker before refreshing.
   if (method === Methods.RUN_REFRESH_PUBLISH_PACKAGE) return RUN_REFRESH_PUBLISH_PACKAGE_TIMEOUT_MS;
   // The gateway answers by its trial-start deadline; an earlier client timeout can miss the run.
-  if (method === Methods.EVAL_TRIAL_START) return EVAL_TRIAL_START_TIMEOUT_MS;
+  // Creating an experiment runs the same native coverage check first.
+  if (method === Methods.EVAL_TRIAL_START || method === Methods.EVAL_EXPERIMENT_CREATE)
+    return EVAL_TRIAL_START_TIMEOUT_MS;
+  if (method === Methods.EVAL_COVERAGE_PREFLIGHT) return EVAL_COVERAGE_PREFLIGHT_TIMEOUT_MS;
   if (method === Methods.RUNTIME_CAPABILITY_ACQUIRE)
     return RUNTIME_CAPABILITY_ACQUIRE_RPC_TIMEOUT_MS;
   if (

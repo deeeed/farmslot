@@ -14,6 +14,7 @@ import { Methods } from './registry.js';
 export const EvalMethods = {
   benchComparisonGet: Methods.EVAL_BENCH_COMPARISON_GET,
   benchGet: Methods.EVAL_BENCH_GET,
+  coveragePreflight: Methods.EVAL_COVERAGE_PREFLIGHT,
   experimentCreate: Methods.EVAL_EXPERIMENT_CREATE,
   trialStart: Methods.EVAL_TRIAL_START,
   trialResultGet: Methods.EVAL_TRIAL_RESULT_GET,
@@ -50,6 +51,8 @@ export interface EvalExperimentCreateParams {
   objectiveHash?: string;
   datasetId?: string;
   datasetItemId?: string;
+  /** `skip` freezes the case without checking that a host can install its native build. */
+  nativeCoverage?: 'skip';
 }
 
 export interface EvalExperimentCreateResult {
@@ -114,6 +117,8 @@ export interface EvalTrialStartParams {
    * to start when it cannot be had. `exposed` runs on a normal slot and is excluded from scoring.
    */
   isolation?: import('../contracts/eval-isolation.js').EvalTrialIsolationRequest;
+  /** `skip` starts the trial without checking that its hosts can install its native build. */
+  nativeCoverage?: 'skip';
 }
 
 /** The gateway answers a direct `eval.trial.start` by this deadline and creates no run past it. */
@@ -181,3 +186,87 @@ export interface EvalBenchComparisonGetParams {
   runIds: string[];
 }
 export type EvalBenchComparisonGetResult = EvalBenchComparison;
+
+/** Cases one `eval.coverage.preflight` accepts. */
+export const EVAL_COVERAGE_MAX_CASES = 200;
+
+/** The gateway stops probing a host after this long and reports what is left as `unverified`. */
+export const EVAL_COVERAGE_HOST_BUDGET_MS = 240_000;
+
+/** An `eval.coverage.preflight` caller outlasts the gateway's per-host budget. */
+export const EVAL_COVERAGE_PREFLIGHT_TIMEOUT_MS = EVAL_COVERAGE_HOST_BUDGET_MS + 30_000;
+
+/**
+ * `unverified` is not a verdict on the build: the host could not be asked (offline, timed out,
+ * no login, commit absent from its checkouts).
+ */
+export type EvalNativeCoverageStatus = 'covered' | 'missing-native-build' | 'unverified';
+
+export interface EvalCoverageCase {
+  /** Caller's case name; the base commit when omitted. Unique within a request. */
+  id?: string;
+  /** Full commit id the trial starts from. */
+  baseSha: string;
+  /** Slot platform; every platform the project has slots for when omitted. */
+  platform?: string;
+  /** Hosts the case may run on; every host with a matching slot when omitted. */
+  machines?: string[];
+}
+
+export interface EvalCoveragePreflightParams {
+  project: string;
+  cases: EvalCoverageCase[];
+  /** Default for cases that name no platform. */
+  platform?: string;
+  /** Default for cases that name no machines. */
+  machines?: string[];
+}
+
+/** The build a pinned prepare would install for a base commit. */
+export interface EvalNativeArtifact {
+  runId: string;
+  /** Commit the build was made from. */
+  revision: string;
+  /** Built at the base, at an ancestor with the same native inputs, or keyed by fingerprint. */
+  match: 'exact' | 'ancestor' | 'fingerprint';
+  /** Where the project found it, for example `cache` or `github`. */
+  source?: string;
+}
+
+export interface EvalHostCoverage {
+  machine: string;
+  /** Absent when the request named no platform and the machine has no matching slot. */
+  platform?: string;
+  status: EvalNativeCoverageStatus;
+  /** Slot whose checkout answered. */
+  slotId?: string;
+  artifact?: EvalNativeArtifact;
+  nativeFingerprint?: string;
+  /** Why the host is not covered. */
+  detail?: string;
+}
+
+export interface EvalCaseCoverage {
+  id: string;
+  baseSha: string;
+  /** `covered` when at least one host is; start the trial on those hosts. */
+  status: EvalNativeCoverageStatus;
+  hosts: EvalHostCoverage[];
+}
+
+/** Cases that one native build would unblock. */
+export interface EvalMissingNativeBuild {
+  platform?: string;
+  /** Absent when the project reported none. */
+  nativeFingerprint?: string;
+  machines: string[];
+  caseIds: string[];
+}
+
+export interface EvalCoveragePreflightResult {
+  project: string;
+  /** True when every case is `covered`. */
+  covered: boolean;
+  cases: EvalCaseCoverage[];
+  missingBuilds: EvalMissingNativeBuild[];
+}

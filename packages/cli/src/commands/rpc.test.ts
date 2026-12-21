@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  EVAL_COVERAGE_HOST_BUDGET_MS,
   EVAL_TRIAL_START_DEADLINE_MS,
   EVAL_TRIAL_START_TIMEOUT_MS,
   Methods,
@@ -36,6 +37,18 @@ test('a trial start outlasts the gateway admission deadline', () => {
     EVAL_TRIAL_START_TIMEOUT_MS,
   );
   assert.equal(resolveRpcGatewayTimeoutMs(Methods.EVAL_TRIAL_START, {}, '200000'), 200_000);
+});
+
+test('an experiment create outlasts its native coverage check', () => {
+  assert.equal(
+    resolveRpcGatewayTimeoutMs(Methods.EVAL_EXPERIMENT_CREATE, {}, '30000'),
+    EVAL_TRIAL_START_TIMEOUT_MS,
+  );
+});
+
+test('a coverage preflight outlasts the gateway probe budget', () => {
+  const timeout = resolveRpcGatewayTimeoutMs(Methods.EVAL_COVERAGE_PREFLIGHT, {}, '30000');
+  assert.ok(timeout !== undefined && timeout > EVAL_COVERAGE_HOST_BUDGET_MS);
 });
 
 test('raw RPC leaves time for simulator boot and dependent capability acquisition', () => {
