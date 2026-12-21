@@ -1,7 +1,7 @@
 import {
   buildWorkbenchGroups,
   deriveRunLifecycleView,
-  flattenWorkbenchTree,
+  isTerminalRunStatus,
   parseWorkbenchSearchQuery,
   type SessionGroupMode,
   type TmuxWorkerWatchEntry,
@@ -12,6 +12,7 @@ import {
   type WorkbenchListParams,
   type WorkbenchListResult,
   type WorkbenchRecord,
+  type WorkbenchTreeNode,
 } from '@farmslot/protocol';
 
 import { type GlobalFilters, normalizeFilters } from '../store/filters';
@@ -238,6 +239,13 @@ function counted(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 
+export function isWorkbenchRecordActive(record: WorkbenchRecord): boolean {
+  if (record.foreignRedacted) return false;
+  if (record.current?.state === 'active' || record.current?.state === 'starting') return true;
+  const runStatus = record.layers.run?.status;
+  return runStatus !== undefined && !isTerminalRunStatus(runStatus);
+}
+
 export type SessionListItem =
   | { type: 'copilot-pinned'; card: CopilotCardModel }
   | { type: 'inspector' }
@@ -245,9 +253,27 @@ export type SessionListItem =
   | { type: 'orchestrator-watch'; entry: ResolvedWatchlistItem }
   | { type: 'watch-entry'; entry: TmuxWorkerWatchEntry }
   | { type: 'sessions-header'; hint: string; waitingCount: number }
-  | { type: 'session-group'; key: string; label: string; count: number; attentionCount: number }
-  | { type: 'session'; record: WorkbenchRecord; depth: number }
+  | {
+      type: 'session-group';
+      key: string;
+      label: string;
+      count: number;
+      activeCount: number;
+      attentionCount: number;
+      collapsed: boolean;
+    }
+  | {
+      type: 'session';
+      record: WorkbenchRecord;
+      depth: number;
+      childCount: number;
+      activeChildCount: number;
+      attentionChildCount: number;
+      collapsed: boolean;
+      compact: boolean;
+    }
   | { type: 'sessions-more' }
+  | { type: 'idle-shells-toggle'; hiddenCount: number; hiding: boolean }
   | TmuxWorkerListItem;
 
 export interface SessionRowsSection {
@@ -257,6 +283,64 @@ export interface SessionRowsSection {
   hint: string;
   waitingCount: number;
   hasMore: boolean;
+  collapsedGroups?: ReadonlySet<string>;
+  collapsedParents?: ReadonlySet<string>;
+}
+
+interface TreeSubtreeCounts {
+  total: number;
+  active: number;
+  attention: number;
+}
+
+function summarizeSubtree(nodes: readonly WorkbenchTreeNode[]): TreeSubtreeCounts {
+  let total = 0;
+  let active = 0;
+  let attention = 0;
+  for (const node of nodes) {
+    total += 1;
+    if (isWorkbenchRecordActive(node.record)) active += 1;
+    if (node.record.attention.direct) attention += 1;
+    if (node.children.length > 0) {
+      const nested = summarizeSubtree(node.children);
+      total += nested.total;
+      active += nested.active;
+      attention += nested.attention;
+    }
+  }
+  return { total, active, attention };
+}
+
+function flattenCollapsibleTree(
+  nodes: readonly WorkbenchTreeNode[],
+  collapsedParents: ReadonlySet<string> | undefined,
+  compact: boolean,
+): Extract<SessionListItem, { type: 'session' }>[] {
+  const result: Extract<SessionListItem, { type: 'session' }>[] = [];
+  const visit = (list: readonly WorkbenchTreeNode[]) => {
+    for (const node of list) {
+      const hasChildren = node.children.length > 0;
+      const descendantCounts = hasChildren
+        ? summarizeSubtree(node.children)
+        : { total: 0, active: 0, attention: 0 };
+      const collapsed = hasChildren && Boolean(collapsedParents?.has(node.record.key));
+      result.push({
+        type: 'session',
+        record: node.record,
+        depth: node.depth,
+        childCount: descendantCounts.total,
+        activeChildCount: descendantCounts.active,
+        attentionChildCount: descendantCounts.attention,
+        collapsed,
+        compact,
+      });
+      if (hasChildren && !collapsed) {
+        visit(node.children);
+      }
+    }
+  };
+  visit(nodes);
+  return result;
 }
 
 /** The list top to bottom; a part that is absent is not in the view's scope. */
@@ -266,9 +350,10 @@ export function buildSessionListItems(parts: {
   orchestratorWatchItems: readonly ResolvedWatchlistItem[];
   watchEntries: readonly TmuxWorkerWatchEntry[];
   sessions?: SessionRowsSection;
+  idleShells?: { hiddenCount: number; hiding: boolean };
   workerRows: readonly TmuxWorkerListItem[];
 }): SessionListItem[] {
-  const { copilotCard, orchestratorWatchItems, sessions, watchEntries } = parts;
+  const { copilotCard, idleShells, orchestratorWatchItems, sessions, watchEntries } = parts;
   const watchCount = orchestratorWatchItems.length + watchEntries.length;
   return [
     ...(parts.inspecting ? [{ type: 'inspector' as const }] : []),
@@ -277,32 +362,46 @@ export function buildSessionListItems(parts: {
     ...orchestratorWatchItems.map((entry) => ({ type: 'orchestrator-watch' as const, entry })),
     ...watchEntries.map((entry) => ({ type: 'watch-entry' as const, entry })),
     ...(sessions ? sessionRowItems(sessions) : []),
+    ...(idleShells && idleShells.hiddenCount > 0
+      ? [
+          {
+            type: 'idle-shells-toggle' as const,
+            hiddenCount: idleShells.hiddenCount,
+            hiding: idleShells.hiding,
+          },
+        ]
+      : []),
     ...parts.workerRows,
   ];
 }
 
 function sessionRowItems(section: SessionRowsSection): SessionListItem[] {
   const headed = section.group === 'project' || section.group === 'work';
+  const compact = section.group === 'flat';
   return [
     { type: 'sessions-header', hint: section.hint, waitingCount: section.waitingCount },
-    ...buildWorkbenchGroups(section.rows, section.group).flatMap((group): SessionListItem[] => [
-      ...(headed
-        ? [
-            {
-              type: 'session-group' as const,
-              key: group.key,
-              label: group.label,
-              count: group.count,
-              attentionCount: group.attentionCount,
-            },
-          ]
-        : []),
-      ...flattenWorkbenchTree(group.nodes).map(({ record, depth }) => ({
-        type: 'session' as const,
-        record,
-        depth,
-      })),
-    ]),
+    ...buildWorkbenchGroups(section.rows, section.group).flatMap((group): SessionListItem[] => {
+      const collapsed = headed && Boolean(section.collapsedGroups?.has(group.key));
+      const groupSummary = headed ? summarizeSubtree(group.nodes) : undefined;
+      return [
+        ...(headed
+          ? [
+              {
+                type: 'session-group' as const,
+                key: group.key,
+                label: group.label,
+                count: group.count,
+                activeCount: groupSummary?.active ?? 0,
+                attentionCount: group.attentionCount,
+                collapsed,
+              },
+            ]
+          : []),
+        ...(collapsed
+          ? []
+          : flattenCollapsibleTree(group.nodes, section.collapsedParents, compact)),
+      ];
+    }),
     ...(section.hasMore ? [{ type: 'sessions-more' as const }] : []),
   ];
 }

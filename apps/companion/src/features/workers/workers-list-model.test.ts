@@ -11,16 +11,25 @@ import {
   buildFacetOptions,
   buildWorkerFilterOptions,
   countWorkerPanes,
+  DEFAULT_HIDE_IDLE_SHELLS,
+  filterNodesByIdleShells,
   filterNodesByWorkerPane,
+  formatActiveTotalCount,
+  formatIdleShellsPillLabel,
   formatSiblingExpandLabel,
+  formatSubBarFilterSummary,
+  formatTreeChildrenSummary,
   formatWorkerRowTitle,
   isFarmslotWatchEntry,
   isFarmslotWorker,
+  isIdleTmuxShell,
   normalizeBadgeTone,
+  SESSION_GROUP_OPTIONS,
   sessionItemKeyExtractor,
   sessionItemType,
   showsKindFilter,
   type TmuxWorkerItem,
+  toggleKeyInSet,
   watchEntryMatchesFilter,
   workerMatchesFilter,
 } from './workers-list-model';
@@ -239,9 +248,172 @@ test('filter option builders and list key/type helpers match Sessions contract',
   assert.equal(sessionItemKeyExtractor({ type: 'watch-header', count: 2 }, 0), 'watch-header');
   assert.equal(
     sessionItemKeyExtractor(
-      { type: 'session-group', key: 'repo:a', label: 'a', count: 1, attentionCount: 0 },
+      {
+        type: 'session-group',
+        key: 'repo:a',
+        label: 'a',
+        count: 1,
+        activeCount: 1,
+        attentionCount: 0,
+        collapsed: false,
+      },
       2,
     ),
     'group:repo:a',
   );
+  assert.equal(
+    sessionItemKeyExtractor({ type: 'idle-shells-toggle', hiddenCount: 2, hiding: true }, 0),
+    'idle-shells-toggle',
+  );
+});
+
+test('idle shells default hidden and filterNodesByIdleShells hides only idle shells while counting them', () => {
+  assert.equal(DEFAULT_HIDE_IDLE_SHELLS, true);
+
+  const idleZsh = makeWorker({
+    command: 'zsh',
+    status: { source: 'tmux', label: 'idle', confidence: 'low', state: 'idle' },
+  });
+  const activeShell = makeWorker({
+    command: 'bash',
+    status: { source: 'tmux', label: 'running', confidence: 'low', state: 'active' },
+  });
+  const waitingShell = makeWorker({
+    command: 'zsh',
+    status: { source: 'tmux', label: 'waiting', confidence: 'low', requiresAttention: true },
+  });
+  const hookShell = makeWorker({
+    command: 'zsh',
+    status: { source: 'hook', label: 'working', confidence: 'high' },
+  });
+  const agentPane = makeWorker({ command: 'claude' });
+
+  assert.equal(isIdleTmuxShell(idleZsh), true);
+  assert.equal(isIdleTmuxShell(activeShell), false);
+  assert.equal(isIdleTmuxShell(waitingShell), false);
+  assert.equal(isIdleTmuxShell(hookShell), false);
+  assert.equal(isIdleTmuxShell(agentPane), false);
+
+  const nodes: TmuxWorkerNodeResult[] = [
+    {
+      nodeId: 'macwork',
+      connected: true,
+      ok: true,
+      observedAt: 1,
+      workers: [idleZsh, agentPane],
+    },
+    {
+      nodeId: 'mini',
+      connected: true,
+      ok: true,
+      observedAt: 1,
+      workers: [idleZsh],
+    },
+    {
+      nodeId: 'offline',
+      connected: false,
+      ok: false,
+      error: 'offline',
+      observedAt: 1,
+      workers: [],
+    },
+  ];
+
+  const hidden = filterNodesByIdleShells(nodes, true);
+  assert.equal(hidden.idleShellCount, 2);
+  assert.equal(hidden.hiddenIdleShellCount, 2);
+  assert.deepEqual(
+    hidden.nodes.map((node) => ({ id: node.nodeId, count: node.workers.length })),
+    [
+      { id: 'macwork', count: 1 },
+      { id: 'offline', count: 0 },
+    ],
+  );
+
+  const revealed = filterNodesByIdleShells(nodes, false);
+  assert.equal(revealed.idleShellCount, 2);
+  assert.equal(revealed.hiddenIdleShellCount, 0);
+  assert.deepEqual(
+    revealed.nodes.map((node) => ({ id: node.nodeId, count: node.workers.length })),
+    [
+      { id: 'macwork', count: 2 },
+      { id: 'mini', count: 1 },
+      { id: 'offline', count: 0 },
+    ],
+  );
+
+  assert.equal(formatIdleShellsPillLabel(1, true), '1 idle shell hidden · Show');
+  assert.equal(formatIdleShellsPillLabel(3, true), '3 idle shells hidden · Show');
+  assert.equal(formatIdleShellsPillLabel(3, false), 'Showing 3 idle shells · Hide');
+});
+
+test('sub-bar filter summary, collapsible helpers, and compact item type match mobile polish contract', () => {
+  assert.deepEqual(
+    SESSION_GROUP_OPTIONS.map((option) => [option.value, option.label, option.testID]),
+    [
+      ['hierarchy', 'Tree', 'companion-sessions-group-hierarchy'],
+      ['project', 'Repo', 'companion-sessions-group-project'],
+      ['work', 'PR / Work', 'companion-sessions-group-work'],
+      ['flat', 'Flat', 'companion-sessions-group-flat'],
+    ],
+  );
+
+  assert.deepEqual(
+    formatSubBarFilterSummary({ facet: 'all', kind: 'all', needsYouCount: 2, activeFacetCount: 8 }),
+    { label: 'All', active: false, needsAttentionDot: true },
+  );
+  assert.deepEqual(
+    formatSubBarFilterSummary({
+      facet: 'needs-you',
+      kind: 'native',
+      needsYouCount: 2,
+      activeFacetCount: 2,
+    }),
+    { label: 'Needs you 2 · Chats', active: true, needsAttentionDot: false },
+  );
+  assert.deepEqual(
+    formatSubBarFilterSummary({
+      facet: 'holding-device',
+      kind: 'all',
+      needsYouCount: 0,
+      activeFacetCount: 1,
+    }),
+    { label: 'Device 1', active: true, needsAttentionDot: false },
+  );
+
+  assert.equal(formatActiveTotalCount(2, 5), '2/5 active');
+  assert.equal(formatTreeChildrenSummary(1, 3, false), '1/3 active · 3 children');
+  assert.equal(formatTreeChildrenSummary(1, 1, true), '1/1 active · 1 child hidden');
+
+  const added = toggleKeyInSet(new Set(['repo:a']), 'repo:b');
+  assert.deepEqual([...added], ['repo:a', 'repo:b']);
+  assert.deepEqual([...toggleKeyInSet(added, 'repo:a')], ['repo:b']);
+
+  const compactItem = {
+    type: 'session' as const,
+    record: {
+      key: 'run:r1' as const,
+      ref: { entity: 'run' as const, runId: 'r1' },
+      archetype: 'run' as const,
+      title: 'R1',
+      roles: {},
+      executionCount: 1,
+      links: { prs: [], prCount: 0, ticketCount: 0, runCount: 0, dropCount: 0 },
+      tmuxLinkCount: 0,
+      attention: { descendantCount: 0 },
+      leases: [],
+      leasesOverflow: false,
+      layers: { passive: { failingChecks: 0 } },
+      updatedAt: '',
+      revision: 'r1',
+    },
+    depth: 0,
+    childCount: 0,
+    activeChildCount: 0,
+    attentionChildCount: 0,
+    collapsed: false,
+    compact: true,
+  };
+  assert.equal(sessionItemType(compactItem), 'session-compact');
+  assert.equal(sessionItemType({ ...compactItem, compact: false }), 'session');
 });

@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import React from 'react';
+import React, { useCallback } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
 import type { TmuxWorkerNodeResult } from '@farmslot/protocol';
@@ -7,6 +7,11 @@ import type { TmuxWorkerNodeResult } from '@farmslot/protocol';
 import { colors } from '../../../lib/theme';
 import { tmuxWorkerNodeSummaryLabel } from '../../../lib/tmux-workers';
 import { workersScreenStyles as styles } from '../styles/workers-screen.styles';
+import {
+  formatActiveTotalCount,
+  formatIdleShellsPillLabel,
+  formatTreeChildrenSummary,
+} from '../workers-list-model';
 
 export const SessionsSectionHeader = React.memo(function SessionsSectionHeader({
   hint,
@@ -63,22 +68,142 @@ export const SessionGroupHeader = React.memo(function SessionGroupHeader({
   groupKey,
   label,
   count,
+  activeCount,
   attentionCount,
+  collapsed,
+  onToggle,
 }: {
   groupKey: string;
   label: string;
   count: number;
+  activeCount: number;
   attentionCount: number;
+  collapsed: boolean;
+  onToggle: (groupKey: string) => void;
 }) {
+  const handlePress = useCallback(() => {
+    onToggle(groupKey);
+  }, [groupKey, onToggle]);
+
   return (
-    <View testID={`companion-sessions-group-${groupKey}`} style={styles.headerRow}>
-      <Text style={styles.headerTitle} numberOfLines={1}>
-        {label}
-      </Text>
-      <Text style={styles.headerMeta} numberOfLines={1}>
-        {count}
-        {attentionCount ? ` · ${attentionCount} need you` : ''}
-      </Text>
+    <Pressable
+      testID={`companion-sessions-group-${groupKey}`}
+      accessibilityRole="button"
+      accessibilityState={{ expanded: !collapsed }}
+      accessibilityLabel={`${label}, ${activeCount} active of ${count}${attentionCount ? `, ${attentionCount} need you` : ''}`}
+      style={[styles.groupHeaderRow, collapsed && styles.groupHeaderRowCollapsed]}
+      onPress={handlePress}
+    >
+      <View style={styles.groupHeaderLeft}>
+        <Ionicons
+          name={collapsed ? 'chevron-forward' : 'chevron-down'}
+          size={14}
+          color={colors.textSecondary}
+        />
+        <Text style={styles.headerTitle} numberOfLines={1}>
+          {label}
+        </Text>
+      </View>
+      <View style={styles.groupHeaderRight}>
+        <Text
+          testID={`companion-sessions-group-count-${groupKey}`}
+          style={styles.groupCountText}
+          numberOfLines={1}
+        >
+          {formatActiveTotalCount(activeCount, count)}
+        </Text>
+        {attentionCount > 0 ? (
+          <View
+            testID={`companion-sessions-group-attention-${groupKey}`}
+            style={styles.waitingBadge}
+          >
+            <Text style={styles.waitingBadgeText}>{attentionCount} need you</Text>
+          </View>
+        ) : null}
+      </View>
+    </Pressable>
+  );
+});
+
+/** Collapsible header bar for a Tree parent row with child sessions. */
+export const TreeParentCollapseBar = React.memo(function TreeParentCollapseBar({
+  recordKey,
+  childCount,
+  activeChildCount,
+  attentionChildCount,
+  collapsed,
+  onToggle,
+}: {
+  recordKey: string;
+  childCount: number;
+  activeChildCount: number;
+  attentionChildCount: number;
+  collapsed: boolean;
+  onToggle: (recordKey: string) => void;
+}) {
+  const handlePress = useCallback(() => {
+    onToggle(recordKey);
+  }, [onToggle, recordKey]);
+
+  return (
+    <Pressable
+      testID={`sessions-tree-toggle-${recordKey}`}
+      accessibilityRole="button"
+      accessibilityState={{ expanded: !collapsed }}
+      accessibilityLabel={`${collapsed ? 'Expand' : 'Collapse'} ${childCount} child ${childCount === 1 ? 'session' : 'sessions'}, ${activeChildCount} active${attentionChildCount ? `, ${attentionChildCount} need you` : ''}`}
+      style={styles.treeCollapseBar}
+      onPress={handlePress}
+      hitSlop={4}
+    >
+      <View style={styles.treeCollapseLeft}>
+        <Ionicons
+          name={collapsed ? 'chevron-forward' : 'chevron-down'}
+          size={13}
+          color={colors.accent}
+        />
+        <Text style={styles.treeCollapseText} numberOfLines={1}>
+          {formatTreeChildrenSummary(activeChildCount, childCount, collapsed)}
+        </Text>
+      </View>
+      {attentionChildCount > 0 ? (
+        <View testID={`sessions-tree-attention-${recordKey}`} style={styles.waitingBadge}>
+          <Text style={styles.waitingBadgeText}>{attentionChildCount} need you</Text>
+        </View>
+      ) : null}
+    </Pressable>
+  );
+});
+
+/** One-tap reveal/hide pill for idle shell panes in tmux views. */
+export const IdleShellsToggleRow = React.memo(function IdleShellsToggleRow({
+  hiddenCount,
+  hiding,
+  onToggle,
+}: {
+  hiddenCount: number;
+  hiding: boolean;
+  onToggle: () => void;
+}) {
+  const label = formatIdleShellsPillLabel(hiddenCount, hiding);
+  return (
+    <View style={styles.idleShellRow}>
+      <Pressable
+        testID="sessions-reveal-idle-shells"
+        accessibilityRole="button"
+        accessibilityState={{ selected: !hiding }}
+        accessibilityLabel={label}
+        style={[styles.idleShellPill, !hiding && styles.filterButtonActive]}
+        onPress={onToggle}
+      >
+        <Ionicons
+          name={hiding ? 'eye-outline' : 'eye-off-outline'}
+          size={13}
+          color={hiding ? colors.textSecondary : colors.accent}
+        />
+        <Text style={[styles.idleShellPillText, !hiding && styles.filterButtonTextActive]}>
+          {label}
+        </Text>
+      </Pressable>
     </View>
   );
 });

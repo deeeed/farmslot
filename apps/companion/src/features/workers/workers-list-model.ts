@@ -1,4 +1,7 @@
 import {
+  SESSION_GROUP_LABELS,
+  SESSION_GROUP_MODES,
+  type SessionGroupMode,
   type TmuxWorkerNodeResult,
   type TmuxWorkerSummary,
   type TmuxWorkerWatchEntry,
@@ -12,9 +15,11 @@ import {
 
 import type { SegmentedControlOption } from '../../components/ui/segmented-control-model';
 import type { SessionStatusTone, WorkerPaneFilter } from '../../lib/sessions-screen';
-import { tmuxWorkerTitle } from '../../lib/tmux-workers';
+import { tmuxWorkerIsShell, tmuxWorkerTitle } from '../../lib/tmux-workers';
 import type { SessionListItem } from '../../lib/workbench-sessions';
 import type { WatchlistStatusTone } from '../../store/watchlist-model';
+
+export const DEFAULT_HIDE_IDLE_SHELLS = true;
 
 export type TmuxWorkerItem = Extract<SessionListItem, { type: 'worker' }>;
 
@@ -59,6 +64,109 @@ export function filterNodesByWorkerPane(
       workers: node.workers.filter((worker) => workerMatchesFilter(worker, filter)),
     }))
     .filter((node) => !node.ok || node.workers.length > 0);
+}
+
+/** True when a pane is an uninstrumented shell without active or waiting agent activity. */
+export function isIdleTmuxShell(worker: TmuxWorkerSummary): boolean {
+  if (!tmuxWorkerIsShell(worker)) return false;
+  if (worker.status.requiresAttention) return false;
+  return worker.status.state !== 'active' && worker.status.state !== 'waiting';
+}
+
+export interface IdleShellFilterResult {
+  nodes: TmuxWorkerNodeResult[];
+  idleShellCount: number;
+  hiddenIdleShellCount: number;
+}
+
+export function filterNodesByIdleShells(
+  nodes: readonly TmuxWorkerNodeResult[],
+  hideIdleShells: boolean,
+): IdleShellFilterResult {
+  let idleShellCount = 0;
+  for (const node of nodes) {
+    if (!node.ok) continue;
+    for (const worker of node.workers) {
+      if (isIdleTmuxShell(worker)) idleShellCount += 1;
+    }
+  }
+  if (!hideIdleShells || idleShellCount === 0) {
+    return {
+      nodes: nodes.slice(),
+      idleShellCount,
+      hiddenIdleShellCount: 0,
+    };
+  }
+  const filtered = nodes
+    .map((node) =>
+      node.ok
+        ? { ...node, workers: node.workers.filter((worker) => !isIdleTmuxShell(worker)) }
+        : node,
+    )
+    .filter((node) => !node.ok || node.workers.length > 0);
+  return {
+    nodes: filtered,
+    idleShellCount,
+    hiddenIdleShellCount: idleShellCount,
+  };
+}
+
+export function toggleKeyInSet(keys: ReadonlySet<string>, key: string): Set<string> {
+  const next = new Set(keys);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  return next;
+}
+
+export function formatActiveTotalCount(activeCount: number, totalCount: number): string {
+  return `${activeCount}/${totalCount} active`;
+}
+
+export function formatTreeChildrenSummary(
+  activeCount: number,
+  totalCount: number,
+  collapsed: boolean,
+): string {
+  const noun = totalCount === 1 ? 'child' : 'children';
+  return `${formatActiveTotalCount(activeCount, totalCount)} · ${totalCount} ${noun}${collapsed ? ' hidden' : ''}`;
+}
+
+export function formatIdleShellsPillLabel(count: number, hiding: boolean): string {
+  const noun = count === 1 ? 'idle shell' : 'idle shells';
+  return hiding ? `${count} ${noun} hidden · Show` : `Showing ${count} ${noun} · Hide`;
+}
+
+export interface SubBarFilterSummary {
+  label: string;
+  active: boolean;
+  needsAttentionDot: boolean;
+}
+
+const SHORT_FACET_LABELS: Readonly<Record<WorkbenchFacet, string>> = {
+  all: 'All',
+  'needs-you': 'Needs you',
+  runs: 'Runs',
+  chats: 'Chats',
+  tmux: 'Tmux',
+  'holding-device': 'Device',
+};
+
+export function formatSubBarFilterSummary(params: {
+  facet: WorkbenchFacet;
+  kind: WorkbenchKindFilter;
+  needsYouCount?: number;
+  activeFacetCount?: number;
+}): SubBarFilterSummary {
+  const { activeFacetCount, facet, kind, needsYouCount } = params;
+  const base = SHORT_FACET_LABELS[facet];
+  const countSuffix =
+    activeFacetCount !== undefined && facet !== 'all' ? ` ${activeFacetCount}` : '';
+  const kindSuffix = kind !== 'all' ? ` · ${KIND_LABELS[kind]}` : '';
+  return {
+    label: `${base}${countSuffix}${kindSuffix}`,
+    active: facet !== 'all' || kind !== 'all',
+    needsAttentionDot: facet !== 'needs-you' && (needsYouCount ?? 0) > 0,
+  };
 }
 
 export function countWorkerPanes(workers: readonly TmuxWorkerSummary[]): WorkerPaneCounts {
@@ -127,6 +235,13 @@ export const KIND_OPTIONS: readonly SegmentedControlOption<WorkbenchKindFilter>[
     testID: `sessions-kind-${value}`,
   }));
 
+export const SESSION_GROUP_OPTIONS: readonly SegmentedControlOption<SessionGroupMode>[] =
+  SESSION_GROUP_MODES.map((mode) => ({
+    value: mode,
+    label: SESSION_GROUP_LABELS[mode],
+    testID: `companion-sessions-group-${mode}`,
+  }));
+
 /** Runs, Chats and Tmux each hold one kind; the kind row shows where it narrows something. */
 export function showsKindFilter(facet: WorkbenchFacet, kind: WorkbenchKindFilter): boolean {
   return kind !== 'all' || facet === 'needs-you' || facet === 'holding-device';
@@ -151,7 +266,10 @@ export function buildWorkerFilterOptions(
   ];
 }
 
-export function sessionItemType(item: SessionListItem): SessionListItem['type'] {
+export function sessionItemType(
+  item: SessionListItem,
+): SessionListItem['type'] | 'session-compact' {
+  if (item.type === 'session' && item.compact) return 'session-compact';
   return item.type;
 }
 

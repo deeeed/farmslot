@@ -7,23 +7,36 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { WorkbenchRecord } from '@farmslot/protocol';
 
 interface PrimitiveProps {
+  accessibilityState?: { expanded?: boolean; selected?: boolean };
   children?: ReactNode;
   disabled?: boolean;
+  name?: string;
   testID?: string;
 }
 
 // Platform stub: react-native primitives render as plain elements so the markup can be read.
 mock.module('react-native', {
   namedExports: {
-    Pressable: ({ children, disabled, testID }: PrimitiveProps) =>
-      React.createElement('div', { 'data-testid': testID, 'data-disabled': disabled }, children),
+    Pressable: ({ accessibilityState, children, disabled, testID }: PrimitiveProps) =>
+      React.createElement(
+        'div',
+        {
+          'data-testid': testID,
+          'data-disabled': disabled,
+          'data-expanded': accessibilityState?.expanded,
+        },
+        children,
+      ),
     StyleSheet: { create: (styles: unknown) => styles },
     Text: ({ children }: PrimitiveProps) => React.createElement('span', null, children),
-    View: ({ children }: PrimitiveProps) => React.createElement('div', null, children),
+    View: ({ children, testID }: PrimitiveProps) =>
+      React.createElement('div', { 'data-testid': testID }, children),
   },
 });
 mock.module('@expo/vector-icons', {
-  namedExports: { Ionicons: () => React.createElement('i') },
+  namedExports: {
+    Ionicons: ({ name }: PrimitiveProps) => React.createElement('i', { 'data-icon': name }),
+  },
 });
 
 const sessionId = '11111111-1111-4111-8111-111111111111';
@@ -44,16 +57,33 @@ const chat: WorkbenchRecord = {
   revision: 'r1',
 };
 
-async function markup(record: WorkbenchRecord, inspects = true) {
+async function markup(
+  record: WorkbenchRecord,
+  options: {
+    inspects?: boolean;
+    compact?: boolean;
+    childCount?: number;
+    activeChildCount?: number;
+    attentionChildCount?: number;
+    collapsed?: boolean;
+  } = {},
+) {
   const { WorkbenchRowCard } = await import('./WorkbenchRowCard');
+  const inspects = options.inspects ?? true;
   return renderToStaticMarkup(
     React.createElement(WorkbenchRowCard, {
       record,
       depth: 0,
       watched: false,
+      compact: options.compact,
+      childCount: options.childCount,
+      activeChildCount: options.activeChildCount,
+      attentionChildCount: options.attentionChildCount,
+      collapsed: options.collapsed,
       onOpen: () => {},
       onInspect: inspects ? () => {} : undefined,
       onToggleWatch: () => {},
+      onToggleCollapse: options.childCount ? () => {} : undefined,
     }),
   );
 }
@@ -68,5 +98,56 @@ test("a chat row opens, pins and shows details; another principal's only shows d
   assert.match(foreign, /another principal/);
   assert.match(foreign, /sessions-details-/);
   assert.doesNotMatch(foreign, /companion-session-watch-toggle|28 drops/);
-  assert.doesNotMatch(await markup(chat, false), /sessions-details-/);
+  assert.doesNotMatch(await markup(chat, { inspects: false }), /sessions-details-/);
+});
+
+test('compact Flat row renders single-line scannable layout without multi-line chip cloud', async () => {
+  const compactHtml = await markup(
+    {
+      ...chat,
+      workspace: { slotId: 'macwork-1', repo: 'o/r', branch: 'feat/mobile' },
+      attention: { direct: { reason: 'pending-request', since: '' }, descendantCount: 0 },
+    },
+    { compact: true },
+  );
+  assert.match(compactHtml, new RegExp(`data-testid="sessions-compact-${chat.key}"`));
+  assert.match(compactHtml, new RegExp(`data-testid="sessions-compact-attention-${chat.key}"`));
+  assert.match(compactHtml, /Lead chat/);
+  assert.match(compactHtml, /needs you/);
+  assert.doesNotMatch(compactHtml, /28 drops/);
+  assert.doesNotMatch(compactHtml, /macwork-1 · o\/r/);
+});
+
+test('Tree parent row with children renders collapsible header bar with chevron, active/total count, and attention badge', async () => {
+  const expandedHtml = await markup(chat, {
+    childCount: 3,
+    activeChildCount: 2,
+    attentionChildCount: 1,
+    collapsed: false,
+  });
+  assert.match(
+    expandedHtml,
+    new RegExp(`data-testid="sessions-tree-toggle-${chat.key}"[^>]*data-expanded="true"`),
+  );
+  assert.match(expandedHtml, /data-icon="chevron-down"/);
+  assert.match(expandedHtml, /2\/3 active · 3 children/);
+  assert.match(expandedHtml, new RegExp(`data-testid="sessions-tree-attention-${chat.key}"`));
+  assert.match(expandedHtml, /1 need you/);
+
+  const collapsedHtml = await markup(chat, {
+    childCount: 3,
+    activeChildCount: 2,
+    attentionChildCount: 0,
+    collapsed: true,
+  });
+  assert.match(
+    collapsedHtml,
+    new RegExp(`data-testid="sessions-tree-toggle-${chat.key}"[^>]*data-expanded="false"`),
+  );
+  assert.match(collapsedHtml, /data-icon="chevron-forward"/);
+  assert.match(collapsedHtml, /2\/3 active · 3 children hidden/);
+  assert.doesNotMatch(collapsedHtml, /sessions-tree-attention-/);
+
+  const leafHtml = await markup(chat, { childCount: 0 });
+  assert.doesNotMatch(leafHtml, /sessions-tree-toggle-/);
 });

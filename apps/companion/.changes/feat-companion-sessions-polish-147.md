@@ -1,0 +1,3 @@
+- Compress the Sessions sub-bar to two rows with a search bar, inline filter/group sheet trigger, and quick `Tree`, `Repo`, `PR / Work`, and `Flat` switching so more sessions fit on mobile screens.
+- Make `Repo` and `PR / Work` group headers and `Tree` parent rows with children collapsible with chevron indicators, active/total counts, and attention badges.
+- Add a tighter single-line compact row density for `Flat` mode and default `Hide idle shells` on in tmux pane views with a one-tap reveal pill showing the hidden idle count.
