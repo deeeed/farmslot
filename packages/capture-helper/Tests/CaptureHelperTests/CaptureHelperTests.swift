@@ -1292,7 +1292,8 @@ final class CaptureHelperTests: XCTestCase {
         return dir
     }
 
-    private func runCommand(
+    /// Shared with the sandboxed recording test (ReplaceFileTests.swift).
+    func runCommand(
         executableURL: URL,
         arguments: [String],
         environment: [String: String]? = nil,
@@ -1355,7 +1356,7 @@ final class CaptureHelperTests: XCTestCase {
         )
     }
 
-    private func helperURL() -> URL {
+    func helperURL() -> URL {
         if let override = ProcessInfo.processInfo.environment["CAPTURE_HELPER_TEST_BINARY"],
            !override.isEmpty,
            FileManager.default.isExecutableFile(atPath: override) {

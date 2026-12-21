@@ -5,10 +5,12 @@ import {
   chmodSync,
   copyFileSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -28,8 +30,19 @@ const builtHelper = ['native/capture-helper', '.build/release/capture-helper']
   .map((file) => path.join(packageRoot, file))
   .find((file) => existsSync(file));
 
+/** Runs blind-git.py from stdin as its main does, with `host_capture_locks` returning `locks`. */
+const withLocks = (locks: string[]) => `
+import json, sys
+blind = {'__name__': 'fixture'}
+exec(compile(sys.stdin.read(), 'blind-git.py', 'exec'), blind)
+blind['host_capture_locks'] = lambda: ${JSON.stringify(locks)}
+request = json.loads(sys.argv[1])
+request.pop('action')
+print(json.dumps(blind['boundary'](request)))
+`;
+
 /** A prepared blind trial whose node service runs `helper` from a farm install it otherwise hides. */
-function trial(t: TestContext, helper: (file: string) => void) {
+function trial(t: TestContext, helper: (file: string) => void, locks?: string[]) {
   // In a home of its own: worker_access_rules hides `~/farmslot-node-dev` but for named packages.
   const root = realpathSync(mkdtempSync(path.join(os.homedir(), '.blind-capture-helper-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -73,8 +86,17 @@ function trial(t: TestContext, helper: (file: string) => void) {
     referenceCommits: [],
     captureHelper,
   };
-  for (const action of ['isolate', 'boundary'] as const)
-    execFileSync('/bin/sh', ['-c', buildBlindGitCommand(action, spec)], { env, timeout: 10_000 });
+  const prepare = (action: 'isolate' | 'boundary') => {
+    let command = buildBlindGitCommand(action, spec);
+    // A disposable lock in place of the host's, so the test can link, replace and remove it.
+    if (action === 'boundary' && locks) {
+      assert.ok(command.includes('python3 - '));
+      command = command.replace('python3 - ', `python3 -c ${q(withLocks(locks))} `);
+    }
+    execFileSync('/bin/sh', ['-c', command], { env, timeout: 10_000 });
+  };
+  prepare('isolate');
+  prepare('boundary');
   const own = realpathSync(path.join(capsule, 'boundary/tmp'));
   t.after(() => rmSync(own, { recursive: true, force: true }));
   const run = (script: string, pane: Record<string, string> = {}) => {
@@ -86,7 +108,7 @@ function trial(t: TestContext, helper: (file: string) => void) {
     assert.ifError(result.error);
     return result;
   };
-  return { capsule, captureHelper, own, run };
+  return { capsule, captureHelper, own, run, boundary: () => prepare('boundary') };
 }
 
 // Inside the trial: the host capture lock and the trial broker socket as capture-helper opens
@@ -189,6 +211,11 @@ test(
     });
     assert.equal(run('capture-helper').stdout, 'node-helper\n');
 
+    // A retained capsule whose node helper lost +x or went away falls back as if unlinked.
+    chmodSync(captureHelper, 0o644);
+    assert.equal(inside({ CAPTURE_HELPER_PATH: pane }).helper, pane);
+    rmSync(captureHelper);
+    assert.equal(inside({ CAPTURE_HELPER_PATH: pane }).helper, pane);
     // A trial prepared without a node helper keeps a pane's value only when it can run.
     unlinkSync(link);
     assert.equal(inside({ CAPTURE_HELPER_PATH: pane }).helper, pane);
@@ -240,5 +267,89 @@ test(
     const out = path.join(own, 'farmslot-recipe-video-run');
     assert.ok(existsSync(path.join(out, 'snapshot-1/frame.png')), result.stdout);
     assert.ok(existsSync(path.join(out, 'run.mp4.timing.json')), result.stdout);
+  },
+);
+
+// What the worker can do to the capture lock, on a disposable one in a sibling shared-temp
+// directory: read and flock it only, and nothing when it was not one plain file at generation.
+const lockProbe = `
+import fcntl, json, os, sys
+lock, alias, own = sys.argv[1:4]
+def attempt(action):
+    try:
+        action()
+        return 'ok'
+    except PermissionError:
+        return 'EPERM'
+    except OSError as error:
+        return 'errno %d' % error.errno
+def hold(path):
+    fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    finally:
+        os.close(fd)
+print(json.dumps({
+    'hold': attempt(lambda: hold(lock)),
+    'alias': attempt(lambda: hold(alias)),
+    'write': attempt(lambda: os.close(os.open(lock, os.O_WRONLY))),
+    'linkOwn': attempt(lambda: os.link(lock, os.path.join(own, 'lock-link'))),
+    'linkBeside': attempt(lambda: os.link(lock, lock + '.link')),
+    'rename': attempt(lambda: os.rename(lock, os.path.join(own, 'lock-moved'))),
+    'unlink': attempt(lambda: os.unlink(lock)),
+}))
+`;
+
+test(
+  'a blind worker may only read and flock the host capture lock, as a single plain file',
+  { skip: darwin !== true && darwin },
+  (t) => {
+    const directory = mkdtempSync('/private/tmp/fs-capture-lock-');
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const lock = path.join(directory, 'capture-helper.lock');
+    const alias = lock.replace(/^\/private\/tmp\//u, '/tmp/');
+    const { own, run, boundary } = trial(t, () => {}, [lock, alias]);
+    const probe = (setup?: () => void) => {
+      if (setup) {
+        rmSync(lock, { force: true });
+        setup();
+        boundary();
+      }
+      const result = run(`exec python3 -c ${q(lockProbe)} ${q(lock)} ${q(alias)} ${q(own)}`);
+      assert.equal(result.status, 0, result.stderr);
+      return JSON.parse(result.stdout) as Record<string, string>;
+    };
+    const denied = {
+      write: 'EPERM',
+      linkOwn: 'EPERM',
+      linkBeside: 'EPERM',
+      rename: 'EPERM',
+      unlink: 'EPERM',
+    };
+    // Preparation creates it; the worker holds it by either name and changes nothing.
+    assert.deepEqual(probe(), { hold: 'ok', alias: 'ok', ...denied });
+    // The allowance names a plain file at that path: replaced by a link after generation, the
+    // file it leads to stays denied.
+    writeFileSync(`${lock}.secret`, 'other trial\n');
+    rmSync(lock);
+    symlinkSync(`${lock}.secret`, lock);
+    const none = { hold: 'EPERM', alias: 'EPERM', ...denied };
+    assert.deepEqual(probe(), none);
+    // A second name at generation, or a link in its place, admits nothing.
+    assert.deepEqual(
+      probe(() => {
+        writeFileSync(lock, '');
+        linkSync(lock, `${lock}.extra`);
+      }),
+      none,
+    );
+    rmSync(`${lock}.extra`);
+    assert.deepEqual(
+      probe(() => {
+        writeFileSync(`${lock}.extra`, '');
+        symlinkSync(`${lock}.extra`, lock);
+      }),
+      none,
+    );
   },
 );

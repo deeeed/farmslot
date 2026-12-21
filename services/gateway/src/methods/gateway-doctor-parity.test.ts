@@ -292,6 +292,17 @@ test('the probe reports the capture-helper the node service resolves, not the bu
   const onPath = '#!/bin/sh\necho \'{"osVersion":"27.2.1","version":"0.6.0"}\'\n';
   await put(path.join(home, 'bin/capture-helper'), onPath);
   assert.equal(helperOf({ PATH: `${home}/bin:/usr/bin:/bin` }, '~/absent'), '0.6.0');
+  // ...naming the file PATH runs, past an entry that cannot run, so a blind trial can link it.
+  await put(path.join(home, 'stale/capture-helper'), onPath, 0o644);
+  assert.deepEqual(
+    JSON.parse(
+      runProbe(
+        { nodeBins: {}, nodeRoot: '~/absent', captureHelperOnly: true },
+        { HOME: home, PATH: `${home}/stale:${home}/bin:/usr/bin:/bin` },
+      ),
+    ),
+    { captureHelper: '0.6.0', captureHelperPath: path.join(home, 'bin/capture-helper') },
+  );
 });
 
 test('the probe reports fingerprints and sign-in state, never secrets or account details', async (t) => {

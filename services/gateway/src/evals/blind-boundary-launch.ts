@@ -4,10 +4,6 @@ import type { Run } from '@farmslot/protocol';
 import { currentFarmPaths, legacyRemoteFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { reportedFarmPaths, resolveEffectiveDomain } from '@farmslot/slot-config';
 
-import type {
-  NodeCaptureHelperFact,
-  NodeParityRequest,
-} from '../../../../scripts/lib/node-parity-probe.mjs';
 import {
   getOrchestratorTaskRoot,
   loadMachineSlots,
@@ -19,8 +15,6 @@ import {
 } from '../core/config.js';
 import { isLocal } from '../core/locality.js';
 import { withProjectMachineEnv } from '../core/project-env.js';
-import { getNode } from '../fleet/machine-registry.js';
-import { loadNodeProgram, runNodeProgram } from '../host-services/node-program.js';
 import { farmslotDirectoryForSlot } from '../tasks/agent-runtime-script.js';
 
 import { blindHostRoots } from './blind-git.js';
@@ -55,30 +49,6 @@ export async function resolvedSiblingRepos(vars: SlotVars): Promise<string[]> {
       .filter((slot) => slot.id !== vars.slotId)
       .map(async (slot) => (await loadSlotVars(slot.id)).remoteRepo),
   );
-}
-
-const nodeParityProbe = loadNodeProgram(
-  new URL('../../../../scripts/lib/node-parity-probe.mjs', import.meta.url),
-);
-
-/**
- * The capture-helper file the node service runs, read inside that service (its launchd
- * CAPTURE_HELPER_PATH, then its install's resolver), which a tmux pane's environment may not
- * carry. Preparation links it into the trial's `bin`. Absent when the node runs none.
- */
-export async function nodeCaptureHelper(vars: SlotVars): Promise<{ captureHelper?: string }> {
-  const request: NodeParityRequest = {
-    nodeBins: {},
-    nodeRoot: getNode(vars.machine)?.farmPaths?.code.node,
-    captureHelperOnly: true,
-  };
-  const { captureHelperPath } = await runNodeProgram<NodeCaptureHelperFact>(
-    vars,
-    nodeParityProbe,
-    request,
-    { timeout: 30_000, inNodeService: true },
-  );
-  return captureHelperPath ? { captureHelper: captureHelperPath } : {};
 }
 
 /** Farm config and state roots the worker boundary denies. */

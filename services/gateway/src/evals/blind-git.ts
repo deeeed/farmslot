@@ -434,9 +434,9 @@ export function withBlindTrialBoundary(
     // Seatbelt denies the host broker socket in /tmp; the trial's broker binds in its own directory.
     `export CAPTURE_HELPER_SOCKET="$TMPDIR/broker/${CAPTURE_HELPER_SOCKET_NAME}"`,
     // The helper the node service runs, linked at preparation; a pane's own value only without
-    // one, and only when it names an executable file.
+    // one. Either only while it is an executable file: a retained capsule can outlive its helper.
     '{ { [ -f "${CAPTURE_HELPER_PATH:-}" ] && [ -x "$CAPTURE_HELPER_PATH" ]; } || unset CAPTURE_HELPER_PATH; }',
-    `{ ! [ -L ${shSingleQuote(`${boundary}/bin/capture-helper`)} ] || export CAPTURE_HELPER_PATH="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/bin/capture-helper`)})"; }`,
+    `{ h="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/bin/capture-helper`)} 2>/dev/null)" && [ -f "$h" ] && [ -x "$h" ] && export CAPTURE_HELPER_PATH="$h"; unset h; }`,
     // Claude ignores TMPDIR and makes /tmp/claude-<uid>, which Seatbelt denies, for every command.
     ...(seatbelt ? ['export CLAUDE_CODE_TMPDIR="$TMPDIR"'] : []),
     // Seatbelt denies the operator's Pi home; an unconfigured Pi uses the trial's own.

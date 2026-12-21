@@ -953,11 +953,12 @@ def capture_lock_rules():
         return []
     quote = lambda value: json.dumps(value, ensure_ascii=False)
     return ['(allow file-read-metadata file-read-data (require-all (vnode-type REGULAR-FILE) '
-            '(literal %s)))' % quote(p) for p in host_capture_locks()]
+            '(literal %s)))' % quote(p) for p in host_capture_locks()] + \
+        ['(deny file-write* file-link (literal %s))' % quote(p) for p in host_capture_locks()]
 
 
 def capture_helper(spec):
-    # The file the node service runs (blind-boundary-launch.ts nodeCaptureHelper), resolved.
+    # The file the node service runs (host-services/node-capture-helper.ts), resolved.
     value = spec.get('captureHelper')
     if not isinstance(value, str) or not os.path.isabs(value):
         return None

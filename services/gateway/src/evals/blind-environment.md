@@ -617,6 +617,8 @@ Boundary preparation creates the host lock file if it is missing. The profile
 admits `file-read-metadata` and `file-read-data` on that file under its two fixed
 spellings, for regular files only. It does so only while preparation finds the
 operator's own single-link regular file there; anything else gets no allowance.
+Writing and linking those two paths stay explicitly denied. A link put in the
+lock's place later leads to a path the profile still denies.
 `flock` needs no write access, so a worker can hold the lock but cannot write a
 marker, replace the file, or pass bytes to another trial through it.
 `capture-helper` falls back to a read-only descriptor when the read-write open is
@@ -627,15 +629,18 @@ in its own sandbox and binds where only that trial can connect. The host broker
 socket stays unreachable.
 
 The gateway asks the node service which helper it runs, in the service's own
-environment (its `CAPTURE_HELPER_PATH`, then its install's resolver). A tmux
-pane may not carry that value. Preparation links the file as
+environment (its `CAPTURE_HELPER_PATH`, then its install's resolver, then the
+file its `PATH` finds). A tmux pane may not carry that value. A gateway-local
+slot with no node service connected uses the gateway's own resolver. Preparation links the file as
 `boundary/bin/capture-helper`, which is first on `PATH`, and the profile admits
 reading that one binary and stat on its ancestors. A farm install
 (`~/farmslot-node-dev`) otherwise hides its packages, and resolvers stat a
 helper before they run it. Terminal and native launches set `CAPTURE_HELPER_PATH`
-to the link's target. Without a link, a terminal launch keeps a pane's value
-only when it names an executable regular file. Recording snapshots and timing
-sidecars are staged beside their destination and renamed. Foundation's atomic
+to the link's target while it is still an executable regular file; a retained
+capsule can outlive its helper. Without a usable link, a terminal launch keeps a
+pane's value only when it names an executable regular file. Recording snapshots and timing
+sidecars are staged under a fixed-length name beside their destination and
+renamed. Foundation's atomic
 write staged them in `/var/folders`, which the profile denies writing, and
 failed with `NSCocoaErrorDomain Code=513`.
 

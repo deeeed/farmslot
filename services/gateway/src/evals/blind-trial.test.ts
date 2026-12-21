@@ -60,14 +60,8 @@ mock.module('../fleet/machine-registry.js', {
   namedExports: { getNode: () => undefined },
 });
 // The node service reports the capture-helper it runs; preparation links it for the worker.
-mock.module('../host-services/node-program.js', {
-  namedExports: {
-    loadNodeProgram: () => '',
-    runNodeProgram: async () => ({
-      captureHelper: '2.0.0',
-      captureHelperPath: '/node/capture-helper',
-    }),
-  },
+mock.module('../host-services/node-capture-helper.js', {
+  namedExports: { nodeCaptureHelper: async () => ({ captureHelper: '/node/capture-helper' }) },
 });
 mock.module('../core/config.js', {
   namedExports: {

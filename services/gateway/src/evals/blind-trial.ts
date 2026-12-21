@@ -22,6 +22,7 @@ import {
 } from '../core/config.js';
 import { execLocal, execOnSlot } from '../core/exec.js';
 import { ownsRunSlotCleanup, readSlotRow } from '../core/state.js';
+import { nodeCaptureHelper } from '../host-services/node-capture-helper.js';
 import { atomicWriteTextFile } from '../run-engine/diff-artifact-utils.js';
 import { captureRunDiffSnapshot } from '../run-engine/diff-artifacts.js';
 import { workerTaskDirectory } from '../run-engine/worker-task-dir.js';
@@ -31,7 +32,6 @@ import { WORKER_MIRROR_SUFFIX } from '../tasks/sidecars.js';
 import {
   blindFarmPaths,
   inWorkerLaunchEnvironment,
-  nodeCaptureHelper,
   proofBoundarySpec,
   resolvedSiblingRepos,
   slotResourcePorts,
