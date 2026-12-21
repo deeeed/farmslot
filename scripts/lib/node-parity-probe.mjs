@@ -99,11 +99,13 @@ async function captureHelper(nodeRoot) {
   };
 }
 
-/** The first executable file named `name` on this process's PATH, as execvp would pick it. */
+/**
+ * The first executable file named `name` on this process's PATH, as execvp picks it for `output`:
+ * relative and empty entries count from its working directory, `home`.
+ */
 function onPath(name) {
   for (const directory of (process.env.PATH ?? '').split(path.delimiter)) {
-    if (!path.isAbsolute(directory)) continue;
-    const file = path.join(directory, name);
+    const file = path.resolve(home, directory, name);
     try {
       if (!statSync(file).isFile()) continue;
       accessSync(file, constants.X_OK);

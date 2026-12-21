@@ -41,15 +41,18 @@ request.pop('action')
 print(json.dumps(blind['boundary'](request)))
 `;
 
-/** A prepared blind trial whose node service runs `helper` from a farm install it otherwise hides. */
-function trial(t: TestContext, helper: (file: string) => void, locks?: string[]) {
+/**
+ * A prepared blind trial whose node service runs `helper` from a farm install it otherwise hides,
+ * or the file `helper` returns.
+ */
+function trial(t: TestContext, helper: (file: string) => string | void, locks?: string[]) {
   // In a home of its own: worker_access_rules hides `~/farmslot-node-dev` but for named packages.
   const root = realpathSync(mkdtempSync(path.join(os.homedir(), '.blind-capture-helper-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const installed = path.join(root, 'farmslot-node-dev/packages/capture-helper/native');
   mkdirSync(installed, { recursive: true });
-  const captureHelper = path.join(installed, 'capture-helper');
-  helper(captureHelper);
+  const installedHelper = path.join(installed, 'capture-helper');
+  const captureHelper = helper(installedHelper) ?? installedHelper;
   writeFileSync(path.join(installed, 'capture-helper.sha256'), 'beside the admitted binary\n');
   const repo = path.join(root, 'checkout');
   mkdirSync(repo);
@@ -351,5 +354,36 @@ test(
       }),
       none,
     );
+  },
+);
+
+test(
+  'a node helper in shared temp gets neither the link nor a read allowance',
+  { skip: darwin !== true && darwin },
+  (t) => {
+    const shared = mkdtempSync('/private/tmp/fs-capture-helper-');
+    t.after(() => rmSync(shared, { recursive: true, force: true }));
+    const planted = path.join(shared, 'capture-helper');
+    writeFileSync(planted, '#!/bin/sh\necho planted\n', { mode: 0o755 });
+    const check = `
+import json, os
+def attempt(action):
+    try:
+        action()
+        return 'ok'
+    except PermissionError:
+        return 'EPERM'
+print(json.dumps({'helper': os.environ.get('CAPTURE_HELPER_PATH'),
+                  'read': attempt(lambda: open(${JSON.stringify(planted)}).read())}))
+`;
+    const none = { helper: null, read: 'EPERM' };
+    // Named directly, and through a link in the farm install.
+    for (const helper of [() => planted, (file: string) => symlinkSync(planted, file)]) {
+      const { capsule, run } = trial(t, helper);
+      assert.equal(existsSync(path.join(capsule, 'boundary/bin/capture-helper')), false);
+      const result = run(`exec python3 -c ${q(check)}`);
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout), none);
+    }
   },
 );

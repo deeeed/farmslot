@@ -957,12 +957,21 @@ def capture_lock_rules():
         ['(deny file-write* file-link (literal %s))' % quote(p) for p in host_capture_locks()]
 
 
+def shared_temp_roots():
+    return ['/tmp', '/var/tmp', '/var/folders', tempfile.gettempdir()]
+
+
 def capture_helper(spec):
-    # The file the node service runs (host-services/node-capture-helper.ts), resolved.
+    # The file the node service runs (host-services/node-capture-helper.ts), resolved. Never one
+    # in shared temp or a blind capsule: its read allowance would reopen what the profile denies.
     value = spec.get('captureHelper')
     if not isinstance(value, str) or not os.path.isabs(value):
         return None
     real = os.path.realpath(value)
+    shared = [os.path.realpath(root) for root in shared_temp_roots()]
+    if '.farmslot-blind-evals' in Path(real).parts or any(
+            os.path.commonpath([real, root]) == root for root in shared):
+        return None
     return real if os.path.isfile(real) and os.access(real, os.X_OK) else None
 
 
@@ -1020,7 +1029,7 @@ def sandbox_profile(spec, capsule, tmux_sockets=None, network_ports=None):
     # Shared temp is never worker-owned. Reopen only this checkout's admitted
     # writes below and the boundary-allocated temp directory, not ambient TMPDIR.
     temporary = capsule / 'boundary/tmp'
-    shared_temp = ['/tmp', '/var/tmp', '/var/folders', tempfile.gettempdir()]
+    shared_temp = shared_temp_roots()
     rules = ['(version 1)', '(allow default)',
                       *['(deny file-write* (subpath %s))' % quote(p)
                         for value in shared_temp for p in path_aliases(value)],

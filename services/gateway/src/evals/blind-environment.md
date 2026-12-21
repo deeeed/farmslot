@@ -633,7 +633,9 @@ environment (its `CAPTURE_HELPER_PATH`, then its install's resolver, then the
 file its `PATH` finds). A tmux pane may not carry that value. A gateway-local
 slot with no node service connected uses the gateway's own resolver. Preparation links the file as
 `boundary/bin/capture-helper`, which is first on `PATH`, and the profile admits
-reading that one binary and stat on its ancestors. A farm install
+reading that one binary and stat on its ancestors. A helper that resolves into
+shared temp or a blind capsule gets neither, since that allowance would reopen a
+denied path. A farm install
 (`~/farmslot-node-dev`) otherwise hides its packages, and resolvers stat a
 helper before they run it. Terminal and native launches set `CAPTURE_HELPER_PATH`
 to the link's target while it is still an executable regular file; a retained

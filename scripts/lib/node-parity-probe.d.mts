@@ -16,7 +16,7 @@ export interface NodeParityFacts {
   captureHelper: string | null;
   claudeLoggedIn: boolean;
 }
-/** The helper the node service runs: its version, and the file it runs (null for a bare PATH command). */
+/** The helper the node service runs: its version, and the file it runs (a bare name as found on PATH). */
 export interface NodeCaptureHelperFact {
   captureHelper: string | null;
   captureHelperPath: string | null;

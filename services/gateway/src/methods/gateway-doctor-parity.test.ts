@@ -303,6 +303,17 @@ test('the probe reports the capture-helper the node service resolves, not the bu
     ),
     { captureHelper: '0.6.0', captureHelperPath: path.join(home, 'bin/capture-helper') },
   );
+  // A relative entry counts from the home the helper runs in, and keeps its place.
+  await put(path.join(home, 'first/capture-helper'), onPath.replace('0.6.0', '0.6.1'));
+  assert.deepEqual(
+    JSON.parse(
+      runProbe(
+        { nodeBins: {}, nodeRoot: '~/absent', captureHelperOnly: true },
+        { HOME: home, PATH: `first:${home}/bin:/usr/bin:/bin` },
+      ),
+    ),
+    { captureHelper: '0.6.1', captureHelperPath: path.join(home, 'first/capture-helper') },
+  );
 });
 
 test('the probe reports fingerprints and sign-in state, never secrets or account details', async (t) => {
