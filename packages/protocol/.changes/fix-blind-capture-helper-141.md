@@ -1,0 +1,1 @@
+- `capture-helper` path resolution skips candidates that are not executable regular files, such as a bundled binary installed at mode 0644 or a directory.

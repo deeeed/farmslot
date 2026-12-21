@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { constants, readlinkSync, type Stats } from 'node:fs';
-import { access, lstat, mkdir, readdir, readlink } from 'node:fs/promises';
+import { access, lstat, mkdir, readdir, readlink, stat } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 
@@ -19,6 +19,8 @@ const BOUNDARY_MARKERS = [
   'FARMSLOT_BLIND_SEATBELT',
   'FARMSLOT_BLIND_CDP_PORT',
   'FARMSLOT_BLIND_BROKER_DIR',
+  'CAPTURE_HELPER_PATH',
+  'CAPTURE_HELPER_SOCKET',
 ];
 
 export interface PreparedBlindBoundary {
@@ -53,6 +55,21 @@ async function capsuleLink(path: string): Promise<string | undefined> {
     return await readlink(path);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+/** The path when it is still an executable regular file; a retained capsule may outlive it. */
+async function executableFile(path: string | undefined): Promise<string | undefined> {
+  if (!path) return undefined;
+  try {
+    if (!(await stat(path)).isFile()) return undefined;
+    await access(path, constants.X_OK);
+    return path;
+  } catch (error) {
+    // Deleted or lost +x since preparation: the worker then resolves its own, as without a link.
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'EACCES' || code === 'ENOTDIR') return undefined;
     throw error;
   }
 }
@@ -147,6 +164,10 @@ export async function prepareBlindBoundary(
   const claudeHome = await capsuleLink(join(boundary, 'claude-config'));
   const allowed = new Set(blind.environmentNames);
   for (const name of BOUNDARY_MARKERS) allowed.delete(name);
+  // The helper the node service runs, linked at preparation (blind-git.py capture_helper).
+  const captureHelper = await executableFile(
+    await capsuleLink(join(boundary, 'bin', 'capture-helper')),
+  );
   return {
     environment(base) {
       const admitted = Object.fromEntries(
@@ -166,6 +187,9 @@ export async function prepareBlindBoundary(
         TMP: temporary,
         TEMP: temporary,
         FARMSLOT_BLIND_BROKER_DIR: join(temporary, 'broker'),
+        // Seatbelt denies the host broker socket in /tmp; the trial's broker binds in its own.
+        CAPTURE_HELPER_SOCKET: join(temporary, 'broker', 'capture-helper.sock'),
+        ...(captureHelper ? { CAPTURE_HELPER_PATH: captureHelper } : {}),
         MAC_CHROMIUM_TMPDIR: temporary,
         // Claude ignores TMPDIR and makes /tmp/claude-<uid>, which Seatbelt denies.
         ...(blind.seatbelt ? { CLAUDE_CODE_TMPDIR: temporary } : {}),

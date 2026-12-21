@@ -59,6 +59,10 @@ let projectJson: Record<string, unknown> = {};
 mock.module('../fleet/machine-registry.js', {
   namedExports: { getNode: () => undefined },
 });
+// The node service reports the capture-helper it runs; preparation links it for the worker.
+mock.module('../host-services/node-capture-helper.js', {
+  namedExports: { nodeCaptureHelper: async () => ({ captureHelper: '/node/capture-helper' }) },
+});
 mock.module('../core/config.js', {
   namedExports: {
     // A localhost pool may name a sibling checkout relative to the farm root.
@@ -446,6 +450,7 @@ test('the worker boundary uses the pool-selected credential home and resolved si
     port: 5174,
   });
   assert.deepEqual(spec('boundary').siblingRepos, ['/farm/slots/sibling']);
+  assert.equal(spec('boundary').captureHelper, '/node/capture-helper');
   assert.deepEqual(spec('boundary').farmConfigRoots, [
     '/farm/pool',
     '/farm/.runs',

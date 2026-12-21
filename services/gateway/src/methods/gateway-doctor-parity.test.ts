@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -259,6 +259,22 @@ test('the probe reports the capture-helper the node service resolves, not the bu
     ).captureHelper;
 
   assert.equal(helperOf(), '0.4.2', 'the install workspace binary precedes the bundled one');
+  // A blind trial links the file the service runs (blind-trial.ts).
+  assert.deepEqual(
+    JSON.parse(
+      runProbe(
+        { nodeBins: {}, nodeRoot: '~/node', captureHelperOnly: true },
+        { HOME: home, PATH: '/usr/bin:/bin' },
+      ),
+    ),
+    {
+      captureHelper: '0.4.2',
+      captureHelperPath: path.join(
+        await realpath(home),
+        'node/packages/capture-helper/native/capture-helper',
+      ),
+    },
+  );
   const override = path.join(home, 'override/capture-helper');
   assert.equal(helperOf({ CAPTURE_HELPER_PATH: override }), '0.3.9');
   assert.equal(helperOf({ SITEED_CAPTURE_HELPER_BIN: override }), '0.3.9');
@@ -276,6 +292,36 @@ test('the probe reports the capture-helper the node service resolves, not the bu
   const onPath = '#!/bin/sh\necho \'{"osVersion":"27.2.1","version":"0.6.0"}\'\n';
   await put(path.join(home, 'bin/capture-helper'), onPath);
   assert.equal(helperOf({ PATH: `${home}/bin:/usr/bin:/bin` }, '~/absent'), '0.6.0');
+  // ...naming the file PATH runs, past an entry that cannot run, so a blind trial can link it.
+  await put(path.join(home, 'stale/capture-helper'), onPath, 0o644);
+  assert.deepEqual(
+    JSON.parse(
+      runProbe(
+        { nodeBins: {}, nodeRoot: '~/absent', captureHelperOnly: true },
+        { HOME: home, PATH: `${home}/stale:${home}/bin:/usr/bin:/bin` },
+      ),
+    ),
+    { captureHelper: '0.6.0', captureHelperPath: path.join(home, 'bin/capture-helper') },
+  );
+  // A relative entry counts from the home the helper runs in, and keeps its place.
+  await put(path.join(home, 'first/capture-helper'), onPath.replace('0.6.0', '0.6.1'));
+  assert.deepEqual(
+    JSON.parse(
+      runProbe(
+        { nodeBins: {}, nodeRoot: '~/absent', captureHelperOnly: true },
+        { HOME: home, PATH: `first:${home}/bin:/usr/bin:/bin` },
+      ),
+    ),
+    { captureHelper: '0.6.1', captureHelperPath: path.join(home, 'first/capture-helper') },
+  );
+  // Without PATH the system default applies, never the home the helper runs in.
+  await put(path.join(home, 'capture-helper'), onPath);
+  assert.deepEqual(
+    JSON.parse(
+      runProbe({ nodeBins: {}, nodeRoot: '~/absent', captureHelperOnly: true }, { HOME: home }),
+    ),
+    { captureHelper: null, captureHelperPath: null },
+  );
 });
 
 test('the probe reports fingerprints and sign-in state, never secrets or account details', async (t) => {

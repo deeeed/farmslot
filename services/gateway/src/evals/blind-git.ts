@@ -31,6 +31,8 @@ export interface BlindGitSpec {
   hostDeniedRoots?: string[];
   /** Task pins and installed code inside those roots that the worker still reads. */
   hostReadableRoots?: string[];
+  /** The capture-helper the node service runs; `boundary` links it as `bin/capture-helper`. */
+  captureHelper?: string;
   /** Configured ports for collision diagnostics; slot CDP is always denied. */
   slotResourcePorts?: Record<string, number>;
   runId: string;
@@ -151,6 +153,9 @@ export type BlindTrialWorkerBoundary = Pick<BlindGitSpec, 'capsule' | 'baseSha'>
   seatbelt?: boolean;
 };
 
+/** The trial capture-helper broker socket, inside `FARMSLOT_BLIND_BROKER_DIR`. */
+export const CAPTURE_HELPER_SOCKET_NAME = 'capture-helper.sock';
+
 /** Exact names only. Reasons and provider exceptions: ./blind-environment.md. */
 const BLIND_ENVIRONMENT = [
   'PATH',
@@ -269,6 +274,10 @@ const BLIND_ENVIRONMENT = [
   'GIT_CONFIG_KEY_2',
   'GIT_CONFIG_VALUE_2',
   'RECIPE_RN_IDB_PATH',
+  // Set by this wrapper from the trial's link to the node's helper (blind-environment.md).
+  'CAPTURE_HELPER_PATH',
+  // Set by this wrapper: the trial's own capture-helper broker, in the trial broker directory.
+  'CAPTURE_HELPER_SOCKET',
 ];
 
 /** Every name a blind worker may receive: the fixed list plus its runner's model entries. */
@@ -422,6 +431,12 @@ export function withBlindTrialBoundary(
     `export PATH=${shSingleQuote(`${boundary}/bin`)}:"$PATH"`,
     `TMPDIR="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/tmp`)})"`,
     'export TMPDIR TMP="$TMPDIR" TEMP="$TMPDIR" FARMSLOT_BLIND_BROKER_DIR="$TMPDIR/broker" MAC_CHROMIUM_TMPDIR="$TMPDIR"',
+    // Seatbelt denies the host broker socket in /tmp; the trial's broker binds in its own directory.
+    `export CAPTURE_HELPER_SOCKET="$TMPDIR/broker/${CAPTURE_HELPER_SOCKET_NAME}"`,
+    // The helper the node service runs, linked at preparation; a pane's own value only without
+    // one. Either only while it is an executable file: a retained capsule can outlive its helper.
+    '{ { [ -f "${CAPTURE_HELPER_PATH:-}" ] && [ -x "$CAPTURE_HELPER_PATH" ]; } || unset CAPTURE_HELPER_PATH; }',
+    `{ h="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/bin/capture-helper`)} 2>/dev/null)" && [ -f "$h" ] && [ -x "$h" ] && export CAPTURE_HELPER_PATH="$h"; unset h; }`,
     // Claude ignores TMPDIR and makes /tmp/claude-<uid>, which Seatbelt denies, for every command.
     ...(seatbelt ? ['export CLAUDE_CODE_TMPDIR="$TMPDIR"'] : []),
     // Seatbelt denies the operator's Pi home; an unconfigured Pi uses the trial's own.

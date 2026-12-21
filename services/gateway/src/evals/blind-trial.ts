@@ -22,6 +22,7 @@ import {
 } from '../core/config.js';
 import { execLocal, execOnSlot } from '../core/exec.js';
 import { ownsRunSlotCleanup, readSlotRow } from '../core/state.js';
+import { nodeCaptureHelper } from '../host-services/node-capture-helper.js';
 import { atomicWriteTextFile } from '../run-engine/diff-artifact-utils.js';
 import { captureRunDiffSnapshot } from '../run-engine/diff-artifacts.js';
 import { workerTaskDirectory } from '../run-engine/worker-task-dir.js';
@@ -269,6 +270,7 @@ export async function prepareBlindTrialGit(runId: string, signal?: AbortSignal):
       siblingRepos,
       farmConfigRoots,
       ...blindHostRoots(paths),
+      ...(await nodeCaptureHelper(vars)),
       ...(blind.proof || isolation.verifiedAt ? {} : { probe: true }),
     },
     signal,
@@ -356,6 +358,7 @@ export async function verifyBlindTrialForDispatch(
     const proofSpec = {
       ...gitSpec(run, vars, blind, blind.isolation.slotEpoch, blind.isolation.capsulePath),
       ...(await proofBoundarySpec(run, run.taskFile, vars, project)),
+      ...(await nodeCaptureHelper(vars)),
     };
     const launchEnv = inWorkerLaunchEnvironment(run, vars, project);
     await executeGit('boundary', vars, proofSpec, undefined, launchEnv);

@@ -919,6 +919,85 @@ def private_records(directory):
     return stat.S_ISDIR(found.st_mode) and found.st_uid == os.getuid()
 
 
+def host_capture_locks():
+    # capture-helper keeps one ScreenCaptureKit owner per login user with a flock on this fixed
+    # host path (packages/capture-helper CaptureAccess.swift); a per-trial lock would let two
+    # owners stop each other's streams. Both spellings, never resolved through the filesystem.
+    name = 'capture-helper-%d.lock' % os.getuid()
+    return ['/private/tmp/' + name, '/tmp/' + name]
+
+
+def prepare_host_capture_lock():
+    # The worker may not create it, so preparation does.
+    try:
+        fd = os.open(host_capture_locks()[0], os.O_CREAT | os.O_RDONLY | os.O_NOFOLLOW
+                     | os.O_CLOEXEC | os.O_NONBLOCK, 0o600)
+    except OSError:
+        return  # A link or other entry there: capture_lock_rules then admits nothing.
+    os.close(fd)
+
+
+def capture_lock_rules():
+    # Reading only: flock needs no write access, so a worker can hold the host lock but cannot
+    # write it, replace it or pass bytes to another trial through it. Only the operator's own
+    # single-link regular file, as opened now; anything else there gets no allowance.
+    try:
+        fd = os.open(host_capture_locks()[0], os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    except OSError:
+        return []
+    try:
+        found = os.fstat(fd)
+    finally:
+        os.close(fd)
+    if not stat.S_ISREG(found.st_mode) or found.st_uid != os.getuid() or found.st_nlink != 1:
+        return []
+    quote = lambda value: json.dumps(value, ensure_ascii=False)
+    return ['(allow file-read-metadata file-read-data (require-all (vnode-type REGULAR-FILE) '
+            '(literal %s)))' % quote(p) for p in host_capture_locks()] + \
+        ['(deny file-write* file-link (literal %s))' % quote(p) for p in host_capture_locks()]
+
+
+def shared_temp_roots():
+    return ['/tmp', '/var/tmp', '/var/folders', tempfile.gettempdir()]
+
+
+def capture_helper(spec):
+    # The file the node service runs (host-services/node-capture-helper.ts), resolved. Never one
+    # in shared temp or a blind capsule: its read allowance would reopen what the profile denies.
+    value = spec.get('captureHelper')
+    if not isinstance(value, str) or not os.path.isabs(value):
+        return None
+    real = os.path.realpath(value)
+    if not os.path.isfile(real) or not os.access(real, os.X_OK):
+        return None
+    # By directory identity: the volume may ignore case, and /private/TMP is then /private/tmp.
+    shared = set()
+    for root in shared_temp_roots():
+        try:
+            found = os.stat(root)
+        except FileNotFoundError:
+            continue  # A root this host lacks contains nothing.
+        shared.add((found.st_dev, found.st_ino))
+    for parent in Path(real).parents:
+        found = os.stat(parent)
+        if (found.st_dev, found.st_ino) in shared or parent.name.lower() == '.farmslot-blind-evals':
+            return None
+    return real
+
+
+def capture_helper_rules(spec):
+    # A farm install hides its other packages (worker_access_rules): admit that one binary, which
+    # resolvers stat before they run it, and its ancestors' metadata for realpath.
+    helper = capture_helper(spec)
+    if not helper:
+        return []
+    quote = lambda value: json.dumps(value, ensure_ascii=False)
+    rules = ['(allow file-read* (literal %s))' % quote(p) for p in path_aliases(helper)]
+    rules += ['(allow file-read-metadata (literal %s))' % quote(p)
+              for parent in Path(helper).parents for p in path_aliases(parent)]
+    return rules
+
+
 def shared_temp_read_rules(temporary):
     # Files other runs left in /tmp can hold the reference answer: a denied `> /tmp/x` must not
     # be followed by reading an older x. /var/folders stays readable: dyld, CFPreferences and
@@ -960,7 +1039,7 @@ def sandbox_profile(spec, capsule, tmux_sockets=None, network_ports=None):
     # Shared temp is never worker-owned. Reopen only this checkout's admitted
     # writes below and the boundary-allocated temp directory, not ambient TMPDIR.
     temporary = capsule / 'boundary/tmp'
-    shared_temp = ['/tmp', '/var/tmp', '/var/folders', tempfile.gettempdir()]
+    shared_temp = shared_temp_roots()
     rules = ['(version 1)', '(allow default)',
                       *['(deny file-write* (subpath %s))' % quote(p)
                         for value in shared_temp for p in path_aliases(value)],
@@ -1007,6 +1086,7 @@ def sandbox_profile(spec, capsule, tmux_sockets=None, network_ports=None):
         # Keep the allocated root and its routing link fixed across retained launches.
         rules += ['(deny file-write* (literal %s))' % quote(p) for p in path_aliases(temporary)]
         rules += rename_guard_rules([temporary.resolve() / 'owned-entry'])
+    rules += capture_lock_rules()
     # Check the source vnode as well as the destination path: an external
     # control socket must not acquire the trial directory's connect allowance.
     rules += ['(deny file-write* file-link (require-all (vnode-type SOCKET) '
@@ -1021,6 +1101,7 @@ def sandbox_profile(spec, capsule, tmux_sockets=None, network_ports=None):
               for operation in ['file-read*', 'file-write*', 'file-link'] for p in path_aliases(repo / '.agent/.launch')]
     rules += slot_runtime_rules(spec, repo, checkouts)
     rules += worker_private_rules(spec, capsule)
+    rules += capture_helper_rules(spec)
     # Last: no later allowance reopens a credential store or shared idb state.
     rules += host_secret_rules(spec, repo, capsule, checkouts)
     rules += shared_idb_rules()
@@ -1554,6 +1635,7 @@ def prepare_boundary(spec, capsule):
         temporary.symlink_to(tempfile.mkdtemp(prefix='fs-blind-', dir='/private/tmp'))
     broker = worker_temp(capsule) / 'broker'
     broker.mkdir(mode=0o700, exist_ok=True)
+    prepare_host_capture_lock()
     if broker.is_symlink() or broker.stat().st_uid != os.getuid() or broker.stat().st_mode & 0o077:
         raise RuntimeError('Blind worker broker directory is not private')
     # macOS refuses setuid exec under Seatbelt. A non-setuid, ad-hoc signed
@@ -1580,6 +1662,10 @@ def prepare_boundary(spec, capsule):
     for name in ['gh', 'deny']:
         (root / 'bin' / name).write_text(script)
         (root / 'bin' / name).chmod(0o700)
+    # First on PATH, and what the launch exports as CAPTURE_HELPER_PATH.
+    (root / 'bin/capture-helper').unlink(missing_ok=True)
+    if capture_helper(spec):
+        (root / 'bin/capture-helper').symlink_to(capture_helper(spec))
     if spec.get('proofBoundary'):
         freeze_proof_inputs(spec)
     # Preserve the endpoint across retained dispatch and task regeneration. Never

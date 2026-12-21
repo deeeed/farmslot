@@ -4,6 +4,7 @@
 // reported as the first 8 hex digits of its SHA-256.
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { accessSync, constants, statSync } from 'node:fs';
 import { readdir, readFile, realpath } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -84,13 +85,39 @@ async function captureHelper(nodeRoot) {
   const resolver =
     nodeRoot &&
     resolveInInstall(expandHome(nodeRoot), '@farmslot/protocol/node/capture-helper-path');
-  const command = resolver
+  const named = resolver
     ? (await import(pathToFileURL(resolver).href)).captureHelperPath()
     : process.env.CAPTURE_HELPER_PATH || process.env.SITEED_CAPTURE_HELPER_BIN || 'capture-helper';
+  // A bare name runs from the service's PATH; the file it finds there is what the service runs.
+  const command = named.includes('/') ? named : (onPath(named) ?? named);
   const found = await output(command, ['--version']);
-  return found
-    ? (/\d+\.\d+\.\d+[\w.-]*/.exec(/"version"[^\n]*/.exec(found)?.[0] ?? found)?.[0] ?? null)
-    : null;
+  if (!found) return { version: null, path: null };
+  return {
+    version: /\d+\.\d+\.\d+[\w.-]*/.exec(/"version"[^\n]*/.exec(found)?.[0] ?? found)?.[0] ?? null,
+    // Where it runs from, for a blind trial's boundary.
+    path: path.isAbsolute(command) ? command : null,
+  };
+}
+
+/**
+ * The first executable file named `name` on this process's PATH, as execvp picks it for `output`:
+ * relative and empty entries count from its working directory, `home`.
+ */
+function onPath(name) {
+  // Without PATH the system default applies, which this probe does not guess.
+  if (process.env.PATH === undefined) return null;
+  for (const directory of process.env.PATH.split(path.delimiter)) {
+    const file = path.resolve(home, directory, name);
+    try {
+      if (!statSync(file).isFile()) continue;
+      accessSync(file, constants.X_OK);
+      return file;
+    } catch (error) {
+      // Not there or not executable by this user: execvp moves on to the next entry too.
+      if (!['ENOENT', 'ENOTDIR', 'EACCES'].includes(error.code)) throw error;
+    }
+  }
+  return null;
 }
 
 async function claudeAuth() {
@@ -104,7 +131,10 @@ async function claudeAuth() {
 export async function main(request) {
   // A fact about the node service itself: asked for on its own, in that service's environment. The
   // other facts never run a helper.
-  if (request.captureHelperOnly) return { captureHelper: await captureHelper(request.nodeRoot) };
+  if (request.captureHelperOnly) {
+    const helper = await captureHelper(request.nodeRoot);
+    return { captureHelper: helper.version, captureHelperPath: helper.path };
+  }
   const [runtimes, litellmFile, modelsJson, tokens, skills, claude] = await Promise.all([
     Promise.all(Object.values(request.nodeBins).map(nodeRuntime)),
     fileFingerprint('.config', 'litellm', 'api-key'),

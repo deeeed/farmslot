@@ -150,6 +150,31 @@ test('prefers env override ahead of monorepo packages/capture-helper', () => {
   );
 });
 
+test('skips a non-executable env or bundled binary and an executable directory', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'farmslot-capture-helper-'));
+  // A stale bundled copy installed without +x, as on a node whose plist names another binary.
+  const stale = join(dir, 'node_modules/@farmslot/capture-helper/native/capture-helper');
+  const legacy = join(dir, 'node_modules/@siteed/capture-helper/native/capture-helper');
+  const pathDir = join(dir, 'bin');
+  mkdirSync(join(stale, '..'), { recursive: true });
+  mkdirSync(join(legacy, '..'), { recursive: true });
+  mkdirSync(join(pathDir, 'capture-helper'), { recursive: true, mode: 0o755 });
+  writeFileSync(stale, '#!/usr/bin/env bash\n', { mode: 0o644 });
+  makeExecutable(legacy);
+  withEnv(
+    {
+      CAPTURE_HELPER_PATH: stale,
+      SITEED_CAPTURE_HELPER_BIN: join(pathDir, 'capture-helper'),
+      FARMSLOT_CAPTURE_HELPER_REPO_ROOT: dir,
+      PATH: pathDir,
+      HOME: '',
+    },
+    () => {
+      assert.deepEqual(captureHelperPathInfo(), { path: legacy, source: 'workspace' });
+    },
+  );
+});
+
 test('resolves workspace node_modules/@farmslot/capture-helper ahead of legacy @siteed fallback', () => {
   const dir = mkdtempSync(join(tmpdir(), 'farmslot-capture-helper-'));
   const workspaceScoped = join(dir, 'node_modules/@farmslot/capture-helper/native/capture-helper');

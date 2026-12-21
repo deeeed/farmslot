@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -138,7 +146,14 @@ test(
     const boundary = join(capsule, 'boundary');
     mkdirSync(join(boundary, 'bin'), { recursive: true });
     writeFileSync(join(boundary, 'sandbox.sb'), '(version 1)(allow default)');
-    const proof = { ...blind, capsule, seatbelt: false };
+    // The worker gets the helper preparation linked, never the ambient name, and the broker
+    // socket in its own trial directory.
+    const helper = join(capsule, 'node', 'capture-helper');
+    mkdirSync(join(capsule, 'node'));
+    writeFileSync(helper, '#!/bin/sh\n', { mode: 0o755 });
+    symlinkSync(helper, join(boundary, 'bin', 'capture-helper'));
+    const names = [...blind.environmentNames, 'CAPTURE_HELPER_PATH', 'CAPTURE_HELPER_SOCKET'];
+    const proof = { ...blind, capsule, seatbelt: false, environmentNames: names };
     await assert.rejects(prepareBlindBoundary(proof), /no private temp directory/);
     const name = temporary.toLowerCase();
     // mkdtemp may use capitals, which blind-git.py's allocation never does.
@@ -150,14 +165,17 @@ test(
     symlinkSync('/trial/pi', join(boundary, 'pi-agent'));
     const prepared = await prepareBlindBoundary(proof);
     assert.equal(prepared.processSandbox, undefined);
-    const environment = prepared.environment({
+    const base = {
       PATH: `/tools:${boundary}/bin:/usr/bin`,
       HOME: '/home',
       GH_TOKEN: 'secret',
       LITELLM_API_KEY: 'model-key',
       FARMSLOT_BLIND_TRIAL: 'ambient',
       FARMSLOT_BLIND_SEATBELT: '1',
-    });
+      CAPTURE_HELPER_PATH: '/stale/capture-helper',
+      CAPTURE_HELPER_SOCKET: '/tmp/capture-helper-501.sock',
+    };
+    const environment = prepared.environment(base);
     assert.deepEqual(environment, {
       HOME: '/home',
       LITELLM_API_KEY: 'model-key',
@@ -167,9 +185,19 @@ test(
       TMP: name,
       TEMP: name,
       FARMSLOT_BLIND_BROKER_DIR: `${name}/broker`,
+      CAPTURE_HELPER_SOCKET: `${name}/broker/capture-helper.sock`,
+      CAPTURE_HELPER_PATH: helper,
       MAC_CHROMIUM_TMPDIR: name,
       FARMSLOT_BLIND_TRIAL: '1',
     });
+    // A retained capsule can outlive its helper: a link to a file without +x, or to nothing,
+    // is not passed on.
+    chmodSync(helper, 0o644);
+    const unexecutable = (await prepareBlindBoundary(proof)).environment(base);
+    assert.equal(unexecutable.CAPTURE_HELPER_PATH, undefined);
+    rmSync(helper);
+    const missing = (await prepareBlindBoundary(proof)).environment(base);
+    assert.equal(missing.CAPTURE_HELPER_PATH, undefined);
     await assert.rejects(
       prepareBlindBoundary({ ...proof, seatbelt: true }),
       /earlier Farmslot/,

@@ -1,0 +1,1 @@
+- Blind native workers get the `capture-helper` their trial preparation linked from the node service while it is still an executable file, and a broker socket in their own trial directory instead of the host's `/tmp` socket.
