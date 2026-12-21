@@ -478,6 +478,7 @@ REFRESH
   echo "[deploy] verifying node CLI from a worker shell..."
   WORKER_ENV_PREFIX=$(< "$SCRIPT_DIR/lib/worker-env-prefix.sh")
   TMUX_BIN_LOOKUP=$(< "$SCRIPT_DIR/lib/tmux-bin.sh")
+  GATEWAY_ALIAS_SCRIPT=$(< "$SCRIPT_DIR/lib/gateway-alias.cjs")
   WORKER_FARMSLOT_HOME=$(node --input-type=module - "$REPO_ROOT" "$MACHINE" << 'WORKER_HOME'
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -509,10 +510,10 @@ WORKER_HOME
   if [[ "$INSTANCE" == dev ]]; then
     WORKER_CLI_HEALTH_FILE="$TARGET_HOME/node-worker-cli-health.json"
   fi
-  if ! run "bash -s $(printf '%q ' "$CLI_ENTRY" "$NODE_GATEWAY_URL" "$WORKER_ENV_PREFIX" "$TMUX_BIN_LOOKUP" "${CLI_VERIFY_TIMEOUT_SECONDS:-120}" "$INSTANCE" "$WORKER_FARMSLOT_HOME" "$NODE_PATH" "$MACHINE" "$WORKER_CLI_HEALTH_FILE" "$CLI_AGENT_ENTRY" "$REDEPLOY_PREFIX" "$REDEPLOY_FLAGS")" << 'VERIFY'
+  if ! run "bash -s $(printf '%q ' "$CLI_ENTRY" "$NODE_GATEWAY_URL" "$WORKER_ENV_PREFIX" "$TMUX_BIN_LOOKUP" "${CLI_VERIFY_TIMEOUT_SECONDS:-120}" "$INSTANCE" "$WORKER_FARMSLOT_HOME" "$NODE_PATH" "$MACHINE" "$WORKER_CLI_HEALTH_FILE" "$CLI_AGENT_ENTRY" "$REDEPLOY_PREFIX" "$REDEPLOY_FLAGS" "$GATEWAY_ALIAS_SCRIPT")" << 'VERIFY'
 set -uo pipefail
 entry=$1 gw_url=$2 prefix=$3 tmux_lookup=$4 timeout=$5 instance=$6 worker_home=$7
-node=$8 machine=$9 health_file=${10} agent_entry=${11} redeploy_prefix=${12:-} redeploy_flags=${13:-}
+node=$8 machine=$9 health_file=${10} agent_entry=${11} redeploy_prefix=${12:-} redeploy_flags=${13:-} alias_source=${14}
 failure_reason=""
 tmux_with_timeout() {
   "$node" - "$TMUX_BIN" "$timeout" "$@" << 'TMUX_TIMEOUT'
@@ -576,8 +577,9 @@ finish() {
 trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+printf '%s' "$alias_source" > "$work/gateway-alias.cjs"
 cat > "$work/probe.sh" << 'PROBE'
-entry=$1 instance=$2 agent_entry=$3 machine=$4 redeploy_prefix=$5 redeploy_flags=$6
+entry=$1 instance=$2 agent_entry=$3 machine=$4 redeploy_prefix=$5 redeploy_flags=$6 alias_script=$7
 # GW_URL alone selects the gateway, as for a tmux worker: FARMSLOT_URL would take precedence.
 unset FARMSLOT_NODE_TOKEN FARMSLOT_GATEWAY_TOKEN FARMSLOT_GATEWAY_PASSWORD FARMSLOT_URL
 cd "$HOME" || exit 1
@@ -632,48 +634,32 @@ if ! FARMSLOT_GATEWAY_RECONNECT_MS=0 farmslot rpc gateway.status < /dev/null > /
     printf '    FARMSLOT_HOME=%q farmslot gateway add <name> %q && FARMSLOT_HOME=%q farmslot login <name>\n' "$profile_home" "$GW_URL" "$profile_home" >&2
   }
   # Workers take the stored profile whose URL is exactly GW_URL. Classify the stored
-  # profiles (names and URLs, never secrets): "exact <name>" for that profile, else
-  # "alias <name> <host>" for each logged-in one on the same scheme, port and path under
-  # another host name (macpro.local vs a MagicDNS name), which may be the same gateway.
-  profiles=$(farmslot --json gateway list < /dev/null 2> /dev/null | GW_URL="$GW_URL" node -e '
-    let input = "";
-    process.stdin.on("data", (chunk) => (input += chunk));
-    process.stdin.on("end", () => {
-      let parsed;
-      try { parsed = JSON.parse(input); } catch { return; }
-      const place = (u) =>
-        `${u.protocol}${u.port || (u.protocol === "wss:" ? "443" : "80")}${u.pathname.replace(/\/+$/u, "")}${u.search}`;
-      // As the CLI routes GW_URL: scheme, host, effective port, exact path and query; the
-      // active profile wins a tie.
-      const exactKey = (u) =>
-        `${u.protocol}//${u.hostname}:${u.port || (u.protocol === "wss:" ? "443" : "80")}${u.pathname}${u.search}`;
-      const target = new URL(process.env.GW_URL);
-      const listed = ((parsed.data ?? parsed).gateways ?? [])
-        .filter((p) => URL.canParse(p.url))
-        .sort((a, b) => Number(Boolean(b.active)) - Number(Boolean(a.active)));
-      const exact = listed.find((p) => exactKey(new URL(p.url)) === exactKey(target));
-      if (exact) return console.log(`exact\t${exact.name}`);
-      for (const p of listed) {
-        const u = new URL(p.url);
-        if (p.loggedIn && u.hostname !== target.hostname && place(u) === place(target)) console.log(`alias\t${p.name}\t${u.hostname}`);
-      }
-    });
-  ')
+  # profiles (names and URLs, never secrets) with lib/gateway-alias.cjs: "exact <name>" for that
+  # profile, else "alias <name> <host> <identity> <url>" for each logged-in one on the same scheme,
+  # port, path and query under another host name (macpro.local vs a MagicDNS name), proven same
+  # gateway processes (/health instance id) first.
+  profiles=$(farmslot --json gateway list < /dev/null 2> /dev/null | node "$alias_script" "$GW_URL")
   exact=""
-  while IFS=$'\t' read -r kind name alias_host; do
+  while IFS=$'\t' read -r kind name alias_host identity _; do
     if [ "$kind" = exact ]; then exact=$name; continue; fi
-    [ "$kind" = alias ] || continue
+    # A host answering /health as another gateway process is not this gateway under another name.
+    [ "$kind" = alias ] && [ "$identity" != different ] || continue
     # The alias answers with its own credential at its own host; GW_URL still has no profile.
     FARMSLOT_GATEWAY_RECONNECT_MS=0 farmslot --gateway "$name" rpc gateway.status < /dev/null > /dev/null 2>&1 || continue
     echo "[deploy] ERROR: farmslot rpc gateway.status failed against $GW_URL, which no stored profile names" >&2
     echo "  profile '$name' answers gateway.status on the same port at host $alias_host" >&2
+    condition="if it is the same gateway, "
+    if [ "$identity" = same ]; then
+      echo "  both hosts answer /health as the same gateway process" >&2
+      condition=""
+    fi
     # deploy-node.sh [gateway-ip] dials ws://; a wss:// gateway keeps its URL and gets a profile.
     if [ "${GW_URL%%://*}" = ws ]; then
-      echo "  fix: if it is the same gateway, redeploy the node to dial that host:" >&2
+      echo "  fix: ${condition}redeploy the node to dial that host:" >&2
       printf '    %sbash scripts/deploy-node.sh %q %q%s\n' "$redeploy_prefix" "$machine" "$alias_host" "$redeploy_flags" >&2
       echo "  or store a profile for $GW_URL:" >&2
     else
-      echo "  fix: if it is the same gateway, store a profile for $GW_URL:" >&2
+      echo "  fix: ${condition}store a profile for $GW_URL:" >&2
     fi
     profile_fix
     exit 1
@@ -709,7 +695,7 @@ fi
 echo "  farmslot rpc gateway.status ok ($GW_URL)"
 PROBE
 if [ -n "$worker_home" ]; then prefix="$prefix; export FARMSLOT_HOME=$(printf '%q' "$worker_home")"; fi
-probe="$prefix && export GW_URL=$(printf '%q' "$gw_url") && bash $(printf '%q' "$work/probe.sh") $(printf '%q ' "$entry" "$instance" "$agent_entry" "$machine" "$redeploy_prefix" "$redeploy_flags")"
+probe="$prefix && export GW_URL=$(printf '%q' "$gw_url") && bash $(printf '%q' "$work/probe.sh") $(printf '%q ' "$entry" "$instance" "$agent_entry" "$machine" "$redeploy_prefix" "$redeploy_flags" "$work/gateway-alias.cjs")"
 launch="exec bash -lc $(printf '%q' "$probe > $(printf '%q' "$work/out") 2>&1; echo \$? > $(printf '%q' "$work/status")")"
 eval "$tmux_lookup"
 list_status=1
