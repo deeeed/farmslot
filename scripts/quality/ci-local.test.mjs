@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -53,7 +61,7 @@ test('CI consumes the shared parity steps and has no second list of those guards
 });
 
 test('a mixed PR checks every changed workspace file and honours the repository ignore file', (t) => {
-  const root = mkdtempSync(path.join(os.tmpdir(), 'ci-format-scope-'));
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'ci-format-scope-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const repo = fileURLToPath(new URL('../..', import.meta.url));
   writeFileSync(
@@ -75,14 +83,18 @@ test('a mixed PR checks every changed workspace file and honours the repository 
   }
   const changed = [...Object.keys(files), 'packages/protocol/src/deleted.ts'];
   const format = ciParitySteps(changed, root).find(([name]) => name === 'format')[1];
-  assert.deepEqual(
-    format.slice(format.indexOf('--ignore-path'), format.indexOf('--ignore-path') + 2),
-    ['--ignore-path', path.join(root, '.prettierignore')],
-  );
-  for (const file of Object.keys(files)) assert.ok(format.includes(path.join(root, file)), file);
-  assert.ok(!format.includes(path.join(root, 'packages/protocol/src/deleted.ts')));
-  const check = (argv) =>
-    spawnSync(argv[0], argv.slice(1), { cwd: repo, encoding: 'utf8', timeout: 60_000 });
+  assert.deepEqual(format, [
+    'node',
+    'scripts/quality/format.mjs',
+    '--check',
+    ...Object.keys(files).map((file) => path.join(root, file)),
+  ]);
+  const check = ([command, script, ...args]) =>
+    spawnSync(command, [path.join(repo, script), ...args], {
+      cwd: root,
+      encoding: 'utf8',
+      timeout: 60_000,
+    });
 
   const failed = check(format);
   assert.equal(failed.status, 1, failed.stderr);
@@ -195,17 +207,6 @@ test('ciParitySteps excludes symlinks from explicit prettier arguments', (t) => 
   const steps = ciParitySteps(['CLAUDE.md', 'AGENTS.md'], dir);
   assert.deepEqual(steps[0], [
     'format',
-    [
-      'yarn',
-      '--cwd',
-      'apps/command-center',
-      'exec',
-      'prettier',
-      '--check',
-      '--ignore-unknown',
-      '--ignore-path',
-      path.join(dir, '.prettierignore'),
-      path.join(dir, 'CLAUDE.md'),
-    ],
+    ['node', 'scripts/quality/format.mjs', '--check', path.join(dir, 'CLAUDE.md')],
   ]);
 });

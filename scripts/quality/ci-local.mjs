@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { staleDists, workspacePackages } from '../build-dist-atomic.mjs';
 
 import { compileCacheEnv } from './lib/compile-cache.mjs';
 import { isMainModule, renderTimingSummary, runTimedSteps } from './lib/step-timing.mjs';
+import { formatCheckCommand } from './format.mjs';
 
 /** The repository quality job and workers call this same check list. */
 export const CI_PARITY_STEPS = [
@@ -66,23 +67,7 @@ export const CI_PARITY_STEPS = [
 
 /** Check every changed file in every workspace against the repository ignore rules. */
 export function ciParitySteps(files, cwd) {
-  const formatFiles = files?.filter((file) =>
-    lstatSync(path.join(cwd, file), { throwIfNoEntry: false })?.isFile(),
-  );
-  const format = formatFiles?.length
-    ? [
-        'yarn',
-        '--cwd',
-        'apps/command-center',
-        'exec',
-        'prettier',
-        '--check',
-        '--ignore-unknown',
-        '--ignore-path',
-        path.join(cwd, '.prettierignore'),
-        ...formatFiles.map((file) => path.join(cwd, file)),
-      ]
-    : CI_PARITY_STEPS[0][1];
+  const format = files ? formatCheckCommand(files, cwd) : CI_PARITY_STEPS[0][1];
   const affected = (prefixes) =>
     !files || files.some((file) => prefixes.some((prefix) => file.startsWith(prefix)));
   const reviewPolicy = affected([
@@ -127,7 +112,7 @@ export function ciParitySteps(files, cwd) {
         ],
       ]
     : [];
-  const formatSteps = !files || formatFiles.length ? [['format', format]] : [];
+  const formatSteps = format ? [['format', format]] : [];
   const offlineReadsChanged = affected([
     'apps/command-center/',
     'apps/companion/',

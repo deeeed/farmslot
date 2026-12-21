@@ -12,6 +12,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 import { selectTargets, stepsForTarget } from './lib/path-filters.mjs';
+import { formatCheckCommand } from './format.mjs';
 
 const repoRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const ZERO_SHA = '0'.repeat(40);
@@ -40,8 +41,8 @@ function resolveDefaultBase() {
 
 function changedFilesForRange(range) {
   if (!range) return [];
-  const output = git(['diff', '--name-only', range]);
-  return output ? output.split('\n').filter(Boolean) : [];
+  // NUL-separated: git quotes non-ASCII names otherwise, and no such file exists.
+  return git(['diff', '--name-only', '-z', range]).split('\0').filter(Boolean);
 }
 
 function rangeForPush(localSha, remoteSha) {
@@ -78,7 +79,8 @@ async function readPushRanges() {
 }
 
 function runStep(label, command) {
-  process.stdout.write(`\n[prepush] ${label}: ${command.join(' ')}\n`);
+  const shown = command.length > 12 ? [...command.slice(0, 12), '…'] : command;
+  process.stdout.write(`\n[prepush] ${label}: ${shown.join(' ')}\n`);
   const result = spawnSync(command[0], command.slice(1), { cwd: repoRoot, stdio: 'inherit' });
   if (result.error) throw result.error;
   if (result.status !== 0) process.exit(result.status ?? 1);
@@ -104,7 +106,7 @@ console.log(
 );
 console.log(`  targets: ${activeTargets.join(', ') || '(none)'}`);
 if (!full) {
-  console.log('  fast lane: repo-wide format/lint deferred to pre-commit + CI');
+  console.log('  fast lane: Prettier on changed files; repo-wide lint deferred to pre-commit + CI');
 }
 if (skippedTargets.length > 0) {
   console.log(
@@ -112,6 +114,10 @@ if (skippedTargets.length > 0) {
   );
 }
 console.log('  skip entirely with: FARMSLOT_SKIP_PREPUSH=1 git push --no-verify');
+
+// Full mode checks every file through the repo target instead.
+const formatCheck = full ? null : formatCheckCommand(changedFiles, repoRoot);
+if (formatCheck) runStep('changed-file format check', formatCheck);
 
 for (const target of activeTargets) {
   for (const [label, command] of stepsForTarget(target, { full })) {

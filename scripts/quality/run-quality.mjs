@@ -27,6 +27,7 @@ export const STEPS = [
     ],
   ],
   ['format', ['yarn', 'format:check']],
+  ['format scope tests', ['node', '--test', 'scripts/quality/format.test.mjs']],
   ['ESLint cache guard tests', ['node', '--test', 'scripts/quality/check-eslint-ratchet.test.mjs']],
   ['lint', ['yarn', 'lint']],
   ['workspace structure', ['yarn', 'quality:structure']],

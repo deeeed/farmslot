@@ -160,9 +160,9 @@ export const PATH_FILTERS = {
 };
 
 // The fast default pre-push lane: the cheap, push-specific meta gates only. It
-// deliberately omits repo-wide `format:check` (~40s) and `lint` (~65s) — those
-// dominate the wall time and are already covered by pre-commit (eslint --fix +
-// prettier on changed files at every commit) and by CI on the PR. Full mode
+// deliberately omits repo-wide `format:check` and `lint` (~65s) — those dominate
+// the wall time. prepush-quality.mjs runs CI's changed-file format check before
+// these steps; lint is covered by pre-commit and by CI on the PR. Full mode
 // (FARMSLOT_FULL_PREPUSH=1) runs the complete `repo` target below.
 export const FAST_REPO_STEPS = [
   ['workspace structure', ['yarn', 'quality:structure']],
@@ -227,7 +227,8 @@ export const TARGET_STEPS = {
 
 // Pre-push must be a fast pass, not a minutes-long CI mirror. By default run only
 // the cheap repo-wide meta gates (structure, changelogs, imports, large-file +
-// loc advisories — see FAST_REPO_STEPS); repo-wide format/lint and the
+// loc advisories — see FAST_REPO_STEPS) plus the changed-file format check;
+// repo-wide format/lint and the
 // per-workspace `<ws> quality` (typecheck + tests + build) are deferred. Those
 // are CI's job (.github/workflows/farmslot-quality.yml runs the same matrix on
 // the PR) and the per-workspace tests also carry a known git-isolation leak;
