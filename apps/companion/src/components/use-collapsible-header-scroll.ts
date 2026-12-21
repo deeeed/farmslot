@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { LayoutChangeEvent, TextInputInstance } from 'react-native';
 import {
+  runOnUI,
   type SharedValue,
   useAnimatedScrollHandler,
   useDerivedValue,
@@ -13,6 +14,7 @@ import {
   computeSubBarOffsetDelta,
   isSubBarLockedOpen,
   LARGE_TITLE_ESTIMATED_HEIGHT,
+  NO_PENDING_SNAP,
   reconcileSubBarOffset,
   resolveSubBarSnapTarget,
   shouldScrollInterruptSnap,
@@ -58,10 +60,16 @@ export interface CollapsibleHeaderScrollState {
 
 const SNAP_TIMING = { duration: SUB_BAR_SNAP_DURATION_MS };
 
+/** The animation that owns the sub-bar offset: whether one runs, and where it is heading. */
+interface SubBarSnapOwner {
+  settling: SharedValue<boolean>;
+  pendingTarget: SharedValue<number>;
+}
+
 function useSubBarSearchLock(
   searchQuery: string | undefined,
   subBarOffset: SharedValue<number>,
-  settling: SharedValue<boolean>,
+  { settling, pendingTarget }: SubBarSnapOwner,
 ) {
   const inputNode = useRef<TextInputInstance | null>(null);
   const [searchFocused, setSearchFocused] = useState(false);
@@ -70,8 +78,9 @@ function useSubBarSearchLock(
 
   const reveal = useCallback(() => {
     settling.value = true;
+    pendingTarget.value = 0;
     subBarOffset.value = withTiming(0, SNAP_TIMING);
-  }, [settling, subBarOffset]);
+  }, [pendingTarget, settling, subBarOffset]);
 
   useEffect(() => {
     locked.value = subBarLocked;
@@ -92,23 +101,44 @@ function useSubBarSearchLock(
   return { focusSearch, locked, search, subBarLocked };
 }
 
-/** A new measured height never leaves the sub-bar resting part-visible. */
-function useSubBarHeightReconcile(
-  subBarHeight: number,
-  subBarOffset: SharedValue<number>,
-  locked: SharedValue<boolean>,
-) {
+/**
+ * A new measured height never leaves the sub-bar resting part-visible. Runs on the UI thread so it
+ * reads and retargets the snap in flight instead of racing it.
+ */
+function useSubBarHeightReconcile(params: {
+  subBarHeight: number;
+  subBarOffset: SharedValue<number>;
+  locked: SharedValue<boolean>;
+  scrollY: SharedValue<number>;
+  titleHeight: SharedValue<number>;
+  owner: SubBarSnapOwner;
+}) {
+  const { subBarHeight, subBarOffset, locked, scrollY, titleHeight, owner } = params;
+  const { settling, pendingTarget } = owner;
   const previousHeight = useRef(subBarHeight);
   useEffect(() => {
-    if (previousHeight.current === subBarHeight) return;
-    subBarOffset.value = reconcileSubBarOffset({
-      offset: subBarOffset.value,
-      previousHeight: previousHeight.current,
-      nextHeight: subBarHeight,
-      locked: locked.value,
-    });
+    const previous = previousHeight.current;
     previousHeight.current = subBarHeight;
-  }, [locked, subBarHeight, subBarOffset]);
+    if (previous === subBarHeight) return;
+    runOnUI(() => {
+      'worklet';
+      const target = reconcileSubBarOffset({
+        offset: subBarOffset.value,
+        previousHeight: previous,
+        nextHeight: subBarHeight,
+        scrollY: scrollY.value,
+        scrollOrigin: titleHeight.value,
+        pendingTarget: settling.value ? pendingTarget.value : NO_PENDING_SNAP,
+        locked: locked.value,
+      });
+      if (settling.value) {
+        pendingTarget.value = target;
+        subBarOffset.value = withTiming(target, SNAP_TIMING);
+      } else {
+        subBarOffset.value = target;
+      }
+    })();
+  }, [locked, pendingTarget, scrollY, settling, subBarHeight, subBarOffset, titleHeight]);
 }
 
 /** Layout callbacks that feed the list's content, viewport and large-title sizes to the UI thread. */
@@ -163,12 +193,14 @@ export function useCollapsibleHeaderScroll(
   const viewportHeight = useSharedValue(0);
   // True while a snap or reveal animation owns `subBarOffset`; a new drag or fling takes it back.
   const settling = useSharedValue(false);
+  const pendingTarget = useSharedValue(NO_PENDING_SNAP);
+  const owner = useMemo(() => ({ settling, pendingTarget }), [pendingTarget, settling]);
   const { focusSearch, locked, search, subBarLocked } = useSubBarSearchLock(
     options.searchQuery,
     subBarOffset,
-    settling,
+    owner,
   );
-  useSubBarHeightReconcile(subBarHeight, subBarOffset, locked);
+  useSubBarHeightReconcile({ subBarHeight, subBarOffset, locked, scrollY, titleHeight, owner });
 
   const snapSubBar = () => {
     'worklet';
@@ -180,6 +212,7 @@ export function useCollapsibleHeaderScroll(
       scrollOrigin: titleHeight.value,
       locked: locked.value,
     });
+    pendingTarget.value = target;
     if (target !== subBarOffset.value) subBarOffset.value = withTiming(target, SNAP_TIMING);
   };
 
@@ -198,6 +231,7 @@ export function useCollapsibleHeaderScroll(
           return;
         }
         settling.value = false;
+        pendingTarget.value = NO_PENDING_SNAP;
         subBarOffset.value = computeSubBarOffsetDelta({
           currentOffset: subBarOffset.value,
           prevScrollY: lastScrollY.value,
@@ -210,9 +244,11 @@ export function useCollapsibleHeaderScroll(
       },
       onBeginDrag: () => {
         settling.value = false;
+        pendingTarget.value = NO_PENDING_SNAP;
       },
       onMomentumBegin: () => {
         settling.value = false;
+        pendingTarget.value = NO_PENDING_SNAP;
       },
       // A drag or fling that stops mid-reveal settles the sub-bar fully open or fully hidden.
       onEndDrag: snapSubBar,
@@ -237,7 +273,8 @@ export function useCollapsibleHeaderScroll(
     subBarOffset.value = 0;
     lastScrollY.value = 0;
     settling.value = false;
-  }, [lastScrollY, scrollY, settling, subBarOffset]);
+    pendingTarget.value = NO_PENDING_SNAP;
+  }, [lastScrollY, pendingTarget, scrollY, settling, subBarOffset]);
 
   const searchTrigger = useMemo(
     () => ({ hiddenProgress, onPress: focusSearch }),

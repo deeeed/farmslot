@@ -109,20 +109,35 @@ export function shouldScrollInterruptSnap(params: {
   return !Number.isFinite(params.nextScrollY) || params.nextScrollY - origin <= resetThreshold;
 }
 
+/** No snap or reveal animation is in flight. */
+export const NO_PENDING_SNAP = -1;
+
 /**
- * Offset to keep when the sub-bar's measured height changes: a mostly hidden bar stays fully
- * hidden at the new height, anything else (or a locked bar) opens, so it never rests part-visible.
+ * Where the sub-bar should rest after its measured height changes. An animation in flight keeps
+ * its direction (opening stays opening, closing retargets to the new height); otherwise a mostly
+ * hidden bar stays hidden. It only hides once the list is past its new slot, and a lock opens it.
  */
 export function reconcileSubBarOffset(params: {
   offset: number;
   previousHeight: number;
   nextHeight: number;
+  scrollY: number;
+  scrollOrigin: number;
+  pendingTarget?: number;
   locked?: boolean;
 }): number {
+  'worklet';
   const { previousHeight, nextHeight } = params;
   if (params.locked || !Number.isFinite(nextHeight) || nextHeight <= 0) return 0;
   if (!Number.isFinite(previousHeight) || previousHeight <= 0) return 0;
-  return clampValue(params.offset, 0, previousHeight) > previousHeight / 2 ? nextHeight : 0;
+  const pending = params.pendingTarget ?? NO_PENDING_SNAP;
+  const wantsHidden =
+    pending === NO_PENDING_SNAP
+      ? clampValue(params.offset, 0, previousHeight) > previousHeight / 2
+      : pending > 0;
+  const origin = Number.isFinite(params.scrollOrigin) ? Math.max(0, params.scrollOrigin) : 0;
+  const pastSlot = Number.isFinite(params.scrollY) && params.scrollY - origin >= nextHeight;
+  return wantsHidden && pastSlot ? nextHeight : 0;
 }
 
 /** 0 when the sub-bar is fully open, 1 when fully hidden. */

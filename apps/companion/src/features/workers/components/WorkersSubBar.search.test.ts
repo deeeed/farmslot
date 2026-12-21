@@ -60,15 +60,37 @@ function TextInputStub(props: PrimitiveProps) {
   }, [ref]);
   return React.createElement(Primitive, props);
 }
+/**
+ * Animations in flight, by shared value: like Reanimated, `withTiming` leaves the value where it is
+ * until the animation finishes, and any later write cancels it.
+ */
+const inFlight = new Map<object, () => void>();
+interface TimingStub {
+  timingTarget: number;
+}
+const isTiming = (value: unknown): value is TimingStub =>
+  typeof value === 'object' && value !== null && 'timingTarget' in value;
+/** Runs every animation in flight to its end. */
+const finishAnimations = () => {
+  for (const finish of [...inFlight.values()]) finish();
+  inFlight.clear();
+};
 function useSharedValueStub<T>(initial: T) {
   return useState(() => {
-    let current = initial;
+    let current: unknown = initial;
     const shared = {
       get value() {
         return current;
       },
-      set value(next: T) {
+      set value(next: unknown) {
         writeCounts.set(shared, writesTo(shared) + 1);
+        inFlight.delete(shared);
+        if (isTiming(next)) {
+          inFlight.set(shared, () => {
+            current = next.timingTarget;
+          });
+          return;
+        }
         current = next;
       },
     };
@@ -119,10 +141,14 @@ mock.module('react-native-reanimated', {
       },
     }),
     useSharedValue: useSharedValueStub,
-    withTiming: (value: number) => {
+    withTiming: (value: number): TimingStub => {
       timings.push(value);
-      return value;
+      return { timingTarget: value };
     },
+    runOnUI:
+      <A extends unknown[]>(fn: (...args: A) => void) =>
+      (...args: A) =>
+        fn(...args),
   },
 });
 mock.module('@shopify/flash-list', { namedExports: { FlashList: Primitive } });
@@ -231,6 +257,7 @@ async function mountSessionsChrome() {
     setQuery: (value: string) => act(async () => setQuery(value)),
     setSearchShown: (value: boolean) => act(async () => setSearchShown(value)),
     setBarHeight: (value: number) => act(async () => setBarHeight(value)),
+    finishAnimations: () => act(async () => finishAnimations()),
     unmount: async () => {
       await act(async () => root.unmount());
       restore();
@@ -298,6 +325,7 @@ test('the sub-bar rides below the large title, snaps open or hidden, and never s
     timings.length = 0;
     await chrome.endDrag();
     assert.deepEqual(timings, [SUB_BAR_HEIGHT], 'the snap animates rather than jumps');
+    await chrome.finishAnimations();
     assert.equal(offset(), SUB_BAR_HEIGHT);
     await chrome.rerender();
     assert.equal(subBar().opacity, 0, 'fully faded, not frozen mid-fade');
@@ -309,6 +337,7 @@ test('the sub-bar rides below the large title, snaps open or hidden, and never s
     timings.length = 0;
     await chrome.momentumEnd();
     assert.deepEqual(timings, [0]);
+    await chrome.finishAnimations();
     assert.equal(offset(), 0);
     await chrome.rerender();
     assert.equal(subBar().opacity, 1);
@@ -324,10 +353,12 @@ test('focus or a non-empty query locks the sub-bar open', async () => {
     const offset = () => chrome.state().subBarOffset.value;
     await act(async () => shown.get('companion-sessions-search')?.onFocus?.());
     assert.equal(chrome.state().subBarLocked, true);
+    await chrome.finishAnimations();
     await chrome.beginDrag();
     await chrome.scrollTo(400);
     await chrome.scrollTo(600);
     await chrome.endDrag();
+    await chrome.finishAnimations();
     assert.equal(offset(), 0, 'focused search never hides');
 
     await act(async () => shown.get('companion-sessions-search')?.onBlur?.());
@@ -369,8 +400,9 @@ test('the collapsed header search icon reopens the sub-bar and focuses search in
     timings.length = 0;
     await act(async () => trigger.onPress?.());
     assert.ok(timings.includes(0), 'the sub-bar animates open');
-    assert.equal(chrome.state().subBarOffset.value, 0, 'the sub-bar is open again');
     assert.equal(focusCalls, 1, 'the search input took focus');
+    await chrome.finishAnimations();
+    assert.equal(chrome.state().subBarOffset.value, 0, 'the sub-bar is open again');
   } finally {
     await chrome.unmount();
   }
@@ -385,18 +417,21 @@ test('a trailing scroll event never cancels a running snap', async () => {
     await chrome.scrollTo(200);
     await chrome.scrollTo(185);
     await chrome.endDrag();
-    assert.equal(offsetValue.value, SUB_BAR_HEIGHT);
+    // The snap toward hidden is still running at 33 when more events arrive.
+    assert.equal(offsetValue.value, 33);
     const writes = writesTo(offsetValue);
-    // Same-position and residual events after the drag leave the animation alone.
     await chrome.scrollTo(185);
     await chrome.scrollTo(187);
     assert.equal(writesTo(offsetValue), writes, 'no write cancels the snap');
+    await chrome.finishAnimations();
+    assert.equal(offsetValue.value, SUB_BAR_HEIGHT, 'the snap ran to its end');
     // A fling takes the offset back.
     await chrome.momentumBegin();
     await chrome.scrollTo(170);
     // 17px up from the last position seen (187), not from where the snap began.
     assert.equal(offsetValue.value, 31);
     await chrome.momentumEnd();
+    await chrome.finishAnimations();
     assert.equal(offsetValue.value, SUB_BAR_HEIGHT);
     // Scrolling back to the top (a tap on the title) always opens it, snap or not.
     await chrome.scrollTo(2);
@@ -416,10 +451,54 @@ test('a new measured bar height keeps a hidden sub-bar fully hidden', async () =
     await chrome.endDrag();
     assert.equal(chrome.state().subBarOffset.value, SUB_BAR_HEIGHT);
     await chrome.setBarHeight(72);
+    await chrome.finishAnimations();
     assert.equal(chrome.state().subBarOffset.value, 72);
     assert.equal(chrome.state().searchTrigger.hiddenProgress.value, 1);
     await chrome.setBarHeight(40);
+    await chrome.finishAnimations();
     assert.equal(chrome.state().subBarOffset.value, 40);
+  } finally {
+    await chrome.unmount();
+  }
+});
+
+test('a height change mid-snap keeps the snap direction and never uncovers the spacer', async () => {
+  shown.clear();
+  const chrome = await mountSessionsChrome();
+  try {
+    const offset = () => chrome.state().subBarOffset.value;
+    // Opening: the drag ends 36px past the title, inside the bar's own slot, so it opens.
+    await chrome.beginDrag();
+    await chrome.scrollTo(76);
+    assert.equal(offset(), 36);
+    await chrome.endDrag();
+    assert.equal(offset(), 36, 'the opening snap is still running');
+    await chrome.setBarHeight(72);
+    await chrome.finishAnimations();
+    assert.equal(offset(), 0, 'still opens at the new height');
+
+    // Closing: past the slot, the snap toward hidden retargets to the new height.
+    await chrome.beginDrag();
+    await chrome.scrollTo(300);
+    assert.equal(offset(), 72);
+    await chrome.scrollTo(260);
+    assert.equal(offset(), 32);
+    await chrome.momentumBegin();
+    await chrome.scrollTo(265);
+    assert.equal(offset(), 37);
+    await chrome.momentumEnd();
+    assert.equal(offset(), 37, 'the closing snap is still running');
+    await chrome.setBarHeight(96);
+    await chrome.finishAnimations();
+    assert.equal(offset(), 96, 'still hides, at the new height');
+
+    // Revealing from fully hidden (the header search icon): a resize keeps it opening.
+    await chrome.rerender();
+    await act(async () => shown.get('companion-header-search-trigger')?.onPress?.());
+    assert.equal(offset(), 96, 'the reveal is still running');
+    await chrome.setBarHeight(80);
+    await chrome.finishAnimations();
+    assert.equal(offset(), 0, 'still opens at the new height');
   } finally {
     await chrome.unmount();
   }

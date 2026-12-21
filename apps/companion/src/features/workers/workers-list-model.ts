@@ -22,7 +22,13 @@ import type {
   SessionStatusTone,
   WorkerPaneFilter,
 } from '../../lib/sessions-screen';
-import { tmuxWorkerIsShell, tmuxWorkerSessionKey, tmuxWorkerTitle } from '../../lib/tmux-workers';
+import {
+  tmuxWorkerIsShell,
+  tmuxWorkerSessionKey,
+  tmuxWorkerTitle,
+  tmuxWorkerWatchEntrySubtitle,
+  tmuxWorkerWatchEntryTitle,
+} from '../../lib/tmux-workers';
 import type { SessionListItem } from '../../lib/workbench-sessions';
 import type { ResolvedWatchlistItem, WatchlistStatusTone } from '../../store/watchlist-model';
 
@@ -378,35 +384,36 @@ export function watchCardMatchesQuery(
   return query.text.every((token) => haystack.includes(token.toLowerCase()));
 }
 
+/**
+ * Only what the card shows is searched: a redacted run keeps its saved pin underneath, and matching
+ * its title, slot or full run id would reveal what the card hides.
+ */
 function orchestratorWatchFacts(entry: ResolvedWatchlistItem): WatchSearchFacts {
   const { item } = entry;
+  const runIds = entry.redacted || item.kind === 'slot' ? [] : [item.runId];
   return {
     kinds: item.kind === 'run' ? ['run'] : item.kind === 'native' ? ['native', 'chat'] : [],
     active: entry.live,
-    runIds: item.kind === 'slot' ? [] : [item.runId],
-    text: [entry.title, entry.subtitle, entry.statusLabel, item.title, item.slotId],
+    runIds,
+    text: [entry.title, entry.subtitle, entry.statusLabel, ...runIds],
   };
 }
 
 function tmuxWatchFacts(entry: TmuxWorkerWatchEntry): WatchSearchFacts {
   const { item, worker } = entry;
+  const runIds = [item.linkedRunId, worker?.linkedRunId];
   return {
     kinds: ['terminal'],
     active: entry.live,
-    runIds: [item.linkedRunId, worker?.linkedRunId],
+    runIds,
     branch: item.branch,
     text: [
-      item.title,
-      item.cwd,
-      item.command,
-      item.branch,
-      item.target,
-      item.nodeId,
+      tmuxWorkerWatchEntryTitle(entry),
+      tmuxWorkerWatchEntrySubtitle(entry),
+      entry.ref.target,
+      entry.ref.nodeId,
       item.linkedSlotId,
-      item.statusLabel,
-      worker?.title,
-      worker?.cwd,
-      worker?.command,
+      ...runIds,
     ],
   };
 }

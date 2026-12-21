@@ -239,14 +239,53 @@ test('only a return to the top interrupts a running snap', () => {
 });
 
 test('a new measured height keeps the sub-bar fully hidden or fully open', () => {
-  const at = (offset: number, nextHeight: number, locked = false) =>
-    reconcileSubBarOffset({ offset, previousHeight: 72, nextHeight, locked });
+  const at = (
+    offset: number,
+    nextHeight: number,
+    extra: { scrollY?: number; locked?: boolean } = {},
+  ) =>
+    reconcileSubBarOffset({
+      offset,
+      previousHeight: 72,
+      nextHeight,
+      scrollY: extra.scrollY ?? 400,
+      scrollOrigin: 40,
+      locked: extra.locked,
+    });
   assert.equal(at(72, 96), 96);
   assert.equal(at(72, 40), 40);
-  assert.equal(at(50, 96), 96, 'mostly hidden mid-snap ends hidden');
+  assert.equal(at(50, 96), 96, 'mostly hidden ends hidden');
   assert.equal(at(20, 96), 0, 'mostly open ends open');
   assert.equal(at(0, 96), 0);
-  assert.equal(at(72, 96, true), 0, 'a locked bar opens');
+  assert.equal(at(72, 96, { locked: true }), 0, 'a locked bar opens');
+  assert.equal(at(72, 96, { scrollY: 100 }), 0, 'never hides over its own visible slot');
   assert.equal(at(72, 0), 0);
-  assert.equal(reconcileSubBarOffset({ offset: 30, previousHeight: 0, nextHeight: 96 }), 0);
+  assert.equal(
+    reconcileSubBarOffset({
+      offset: 30,
+      previousHeight: 0,
+      nextHeight: 96,
+      scrollY: 400,
+      scrollOrigin: 40,
+    }),
+    0,
+  );
+});
+
+test('a height change keeps the direction of a snap still in flight', () => {
+  const at = (offset: number, pendingTarget: number, scrollY = 400) =>
+    reconcileSubBarOffset({
+      offset,
+      previousHeight: 48,
+      nextHeight: 72,
+      scrollY,
+      scrollOrigin: 40,
+      pendingTarget,
+    });
+  // Opening at 36 of 48 (past halfway) stays opening.
+  assert.equal(at(36, 0, 76), 0);
+  assert.equal(at(36, 0), 0);
+  // Closing at 10 of 48 (under halfway) retargets to the new height once past the slot.
+  assert.equal(at(10, 48), 72);
+  assert.equal(at(10, 48, 100), 0, 'opens if the new slot is still on screen');
 });

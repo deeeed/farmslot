@@ -5,7 +5,12 @@ import type { TmuxWorkerWatchEntry } from '@farmslot/protocol';
 
 import type { CopilotCardModel } from '../../lib/sessions-screen';
 import { buildSessionListItems } from '../../lib/workbench-sessions';
-import type { ResolvedWatchlistItem } from '../../store/watchlist-model';
+import {
+  redactWatchedRun,
+  type ResolvedWatchlistItem,
+  resolveWatchlistItems,
+  toggleRunWatchItem,
+} from '../../store/watchlist-model';
 
 import { filterWatchSectionBySearch } from './workers-list-model';
 
@@ -115,4 +120,48 @@ test('the Watchlist header disappears when no watched item matches the search', 
   const types: string[] = watchTypes('nothing-matches-this');
   assert.ok(!types.includes('watch-header'));
   assert.equal(types.length, 0);
+});
+
+test('plain text finds run ids and the pane session shown on the card', () => {
+  assert.deepEqual(watchTypes('run-2'), ['watch-header', 'orchestrator-watch']);
+  // Both panes live in tmux session `dev`, which their cards show.
+  assert.deepEqual(watchTypes('dev'), ['watch-header', 'watch-entry', 'watch-entry']);
+  assert.deepEqual(watchTypes('%2'), ['watch-header', 'watch-entry']);
+});
+
+test('search never reaches under a redacted watched run', () => {
+  const [pinned] = resolveWatchlistItems(
+    toggleRunWatchItem([], {
+      runId: '8a5091a6-38a0-4c1e',
+      slotId: 'slot-9',
+      title: 'SECRET-TICKET',
+      project: 'secret-project',
+    }),
+    {},
+  );
+  assert.ok(pinned);
+  for (const owner of ['foreign', 'unknown'] as const) {
+    const redacted = redactWatchedRun(pinned, owner);
+    const found = (query: string) =>
+      filterWatchSectionBySearch({
+        query,
+        copilotCard: undefined,
+        orchestratorWatchItems: [redacted],
+        watchEntries: [],
+      }).orchestratorWatchItems.length;
+    for (const hidden of ['SECRET', 'slot-9', 'secret-project', 'run:8a5091a6-38a0-4c1e']) {
+      assert.equal(found(hidden), 0, `${owner} run is not found by ${hidden}`);
+    }
+    assert.equal(found('kind:run'), 1, `${owner} run still answers what its card shows`);
+  }
+  // The unknown-owner card shows its short id, so that is searchable; the foreign card is not.
+  const shortId = (owner: 'foreign' | 'unknown') =>
+    filterWatchSectionBySearch({
+      query: '8a5091a6',
+      copilotCard: undefined,
+      orchestratorWatchItems: [redactWatchedRun(pinned, owner)],
+      watchEntries: [],
+    }).orchestratorWatchItems.length;
+  assert.equal(shortId('unknown'), 1);
+  assert.equal(shortId('foreign'), 0);
 });
