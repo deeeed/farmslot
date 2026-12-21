@@ -36,6 +36,7 @@ import {
   checkGatewayProviderAuth,
   type ProviderAuthPreflightResult,
 } from '../llm/auth-preflight.js';
+import type { GatewayUpdateClientInterest } from '../resources/gateway-update-observation.js';
 import { getReviewConfig } from '../review/templates.js';
 import type { RunBundleSpoolStatus } from '../run-completion/retained-artifacts.js';
 import type { GatewayAuthRuntime } from '../security/auth.js';
@@ -54,7 +55,7 @@ export const DOCTOR_HOST_CONCURRENCY = 4;
 type GatewayDoctorRunner = () => Promise<GatewayDoctorSection>;
 
 const SECTION_RUNNERS: Record<GatewayDoctorSectionId, GatewayDoctorRunner> = {
-  gateway: gatewaySection,
+  gateway: () => gatewaySection(),
   workspace: workspaceSection,
   readiness: () => readinessSection(),
   capture: captureHelperSection,
@@ -62,6 +63,16 @@ const SECTION_RUNNERS: Record<GatewayDoctorSectionId, GatewayDoctorRunner> = {
   simulator: simulatorSection,
   android: () => androidSection({ runCommand: runDoctorCommand }),
   'node-parity': () => nodeParitySection(),
+};
+
+/**
+ * The sections the fleet health monitor reads on its own schedule. Nobody is looking at them, so
+ * the gateway section must not count as a viewer: that would keep `git fetch` running forever.
+ */
+export const monitoredDoctorSections = {
+  gateway: () => gatewaySection({ legacyInterest: false }),
+  capture: captureHelperSection,
+  workspace: workspaceSection,
 };
 
 export async function gatewayDoctor(
@@ -140,10 +151,12 @@ async function loadGatewayProviderAuthResult(): Promise<ProviderAuthPreflightRes
   return checkGatewayProviderAuth({ reviewConfigs });
 }
 
-async function gatewaySection(): Promise<GatewayDoctorSection> {
+async function gatewaySection(
+  interest?: GatewayUpdateClientInterest,
+): Promise<GatewayDoctorSection> {
   const checks: GatewayDoctorCheck[] = [];
   const [status, providerAuth] = await Promise.all([
-    gatewayStatus(),
+    gatewayStatus(undefined, interest),
     loadGatewayProviderAuthResult(),
   ]);
   checks.push({

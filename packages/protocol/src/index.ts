@@ -120,6 +120,8 @@ export * from './surfaces/chat-session-mentions.js';
 export * from './surfaces/command-center.js';
 export * from './surfaces/device-view.js';
 export * from './surfaces/eval-view-state.js';
+export * from './surfaces/fleet-health-feed.js';
+export * from './surfaces/fleet-health-model.js';
 export * from './surfaces/plan-onboarding.js';
 export * from './surfaces/run-view-state.js';
 export * from './surfaces/settings-view-state.js';

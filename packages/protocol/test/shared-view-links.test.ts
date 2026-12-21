@@ -641,6 +641,7 @@ test('plan, drops, aliases and newly registered view parameters validate and san
     '#slot/slot-1?session=host',
     '#native?nativeMarkdownView=raw',
     '#doctor?slowest=open',
+    '#doctor?healthFilter=warnings&healthNodes=mini',
     '#dispatch?reviewSequence=%5B%5D&reviewSequenceContext=%7B%7D',
     '#slot/slot-1?slotChatMode=native',
   ]) {
@@ -968,6 +969,10 @@ test('Desktop view links round-trip into Companion Expo Router paths and strip p
       '/(tabs)/workers?kind=run&sel=run%3Ar1&facet=runs',
     ],
     ['farmslot://view/#dispatch?projects=core', '/dispatch-queue?projects=core'],
+    [
+      'farmslot://view/#doctor?healthFilter=degraded&healthNodes=mini%2Cmacpro',
+      '/fleet-health?healthFilter=degraded&healthNodes=mini%2Cmacpro',
+    ],
   ];
 
   for (const [desktopLink, expectedCompanion] of roundTrips) {
@@ -978,7 +983,6 @@ test('Desktop view links round-trip into Companion Expo Router paths and strip p
   for (const unmapped of [
     'farmslot://view/#evals?projects=core',
     'farmslot://view/#finetune',
-    'farmslot://view/#doctor?slowest=open',
     'farmslot://view/#config/pool/macwork',
     'farmslot://view/#onboarding',
     'farmslot://view/#dev',

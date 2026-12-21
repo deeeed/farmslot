@@ -70,6 +70,7 @@ const COMPANION_COLLECTION_TO_CC: Readonly<Record<string, string>> = {
   '/dispatch-queue': 'dispatch',
   '/devices': 'devices',
   '/analytics': 'analytics',
+  '/fleet-health': 'doctor',
 };
 
 const DIRECT_CC_TO_COMPANION: Readonly<Record<string, string>> = {
@@ -79,6 +80,7 @@ const DIRECT_CC_TO_COMPANION: Readonly<Record<string, string>> = {
   dispatch: '/dispatch-queue',
   devices: '/devices',
   analytics: '/analytics',
+  doctor: '/fleet-health',
 };
 
 /** What opens the terminals, not the workbench, in Command Center. */

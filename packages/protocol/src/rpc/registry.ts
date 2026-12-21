@@ -12,6 +12,8 @@ export const Methods = {
   RESOURCE_OBSERVERS_REPLACE: 'resource.observers.replace',
   FLEET_STATUS: 'fleet.status',
   FLEET_REFRESH: 'fleet.refresh',
+  FLEET_HEALTH_GET: 'fleet.health.get',
+  FLEET_HEALTH_REFRESH: 'fleet.health.refresh',
   AUTH_CONNECT: 'auth.connect',
   AUTH_SESSION_EXCHANGE: 'auth.session.exchange',
   AUTH_SESSION_REFRESH: 'auth.session.refresh',
@@ -417,7 +419,6 @@ export const Methods = {
   FINETUNE_EXPORT_SFT: 'finetune.exportSFT',
   FINETUNE_EXPORT_DPO: 'finetune.exportDPO',
   PROVIDER_ACCOUNTS_SNAPSHOT: 'providerAccounts.snapshot', // Operator seats; labels only
-  // LLM Auth
   LLM_AUTH_LIST: 'llm.auth.list',
   LLM_AUTH_ADD: 'llm.auth.add',
   LLM_AUTH_REMOVE: 'llm.auth.remove',
@@ -429,7 +430,6 @@ export const Methods = {
   // Improvement
   IMPROVEMENT_CHAT: 'improvement.chat',
   IMPROVEMENT_APPLY: 'improvement.apply',
-  // LLM Config
   LLM_CONFIG_GET: 'llm.config.get',
   LLM_CONFIG_SET: 'llm.config.set',
   LLM_TIERS: 'llm.tiers',

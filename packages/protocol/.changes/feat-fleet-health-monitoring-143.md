@@ -1,0 +1,2 @@
+- Add the fleet health contract: `fleet.health.get`, `fleet.health.refresh`, the `fleet.health.updated` event, and shared severity, filter and label helpers.
+- Link Companion's `/fleet-health` screen and Command Center's `#doctor` to each other, with the selected filter and expanded nodes.

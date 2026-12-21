@@ -1,0 +1,2 @@
+- Watch gateway and node health in the background: node state, load and gateway checks every minute and on each connect or disconnect; parity, capture and workspace checks every five minutes.
+- Serve the cached result through `fleet.health.get`, run checks on demand with `fleet.health.refresh`, and broadcast `fleet.health.updated` when health changes, with the last 20 incidents.

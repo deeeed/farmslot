@@ -1,0 +1,2 @@
+- Show a live `Gateway + N/M Nodes` health pill on the Fleet page that opens the Doctor.
+- Add a live fleet overview to the Doctor: gateway and node cards with build drift, load, capture-helper and parity results, filters, recent incidents and Recheck now.

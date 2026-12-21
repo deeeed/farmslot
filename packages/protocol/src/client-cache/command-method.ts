@@ -59,6 +59,7 @@ export const GATEWAY_COMMAND_METHODS = [
   Methods.FILE_TRANSFER_CANCEL,
   Methods.FINETUNE_EXPORT_DPO,
   Methods.FINETUNE_EXPORT_SFT,
+  Methods.FLEET_HEALTH_REFRESH,
   Methods.FLEET_REFRESH,
   Methods.FLEET_REFRESH_SLOTS,
   Methods.FLEET_REFRESH_SLOTS_CANCEL,
@@ -291,6 +292,8 @@ export const GATEWAY_READ_EXCEPTIONS = {
   watches: [Methods.NATIVE_SESSION_WATCH_LIST],
   /** Optional chapter titles, re-read on their push event; rule-made chapters show offline. */
   outlines: [Methods.NATIVE_SESSION_OUTLINE_GET],
+  /** What this gateway process checked last, pushed on change; a saved verdict would mislead. */
+  health: [Methods.FLEET_HEALTH_GET],
   /** Pushed on change and needed synchronously at first paint, so clients keep their own copy. */
   personalPreferences: [
     Methods.OPERATOR_PREFS_GET,

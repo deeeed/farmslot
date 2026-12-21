@@ -126,6 +126,8 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `finetune.exportDPO`                    | admin                |                                                                                    |
 | `finetune.exportSFT`                    | admin                |                                                                                    |
 | `finetune.index`                        | admin                |                                                                                    |
+| `fleet.health.get`                      | admin                |                                                                                    |
+| `fleet.health.refresh`                  | admin                |                                                                                    |
 | `fleet.prSummary`                       | admin                |                                                                                    |
 | `fleet.refresh`                         | admin                |                                                                                    |
 | `fleet.refreshSlots`                    | admin                |                                                                                    |

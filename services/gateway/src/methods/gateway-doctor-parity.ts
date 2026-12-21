@@ -306,9 +306,12 @@ export function nodeDeployTarget(
   return { refusal: 'the node does not run from the default dev or prod farm home' };
 }
 
-async function probeConnectedNodes(): Promise<NodeParityReport[]> {
+/** Probe every connected node, or only `machine`. */
+export async function probeConnectedNodes(machine?: string): Promise<NodeParityReport[]> {
   const pools = await loadPoolConfigs();
-  const nodes = getAllNodes().sort((left, right) => left.machine.localeCompare(right.machine));
+  const nodes = getAllNodes()
+    .filter((node) => machine === undefined || node.machine === machine)
+    .sort((left, right) => left.machine.localeCompare(right.machine));
   return Promise.all(
     nodes.map(async ({ machine, farmPaths }): Promise<NodeParityReport> => {
       const slots = pools.filter((pool) => pool.machine === machine).flatMap((pool) => pool.slots);
@@ -352,7 +355,7 @@ async function probeConnectedNodes(): Promise<NodeParityReport[]> {
 }
 
 export async function nodeParitySection(
-  probe: () => Promise<NodeParityReport[]> = probeConnectedNodes,
+  probe: () => Promise<NodeParityReport[]> = () => probeConnectedNodes(),
 ): Promise<GatewayDoctorSection> {
   const reports = await probe();
   return {

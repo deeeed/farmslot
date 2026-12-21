@@ -136,6 +136,8 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
   'finetune.exportDPO': { classification: 'admin' },
   'finetune.exportSFT': { classification: 'admin' },
   'finetune.index': { classification: 'admin' },
+  'fleet.health.get': { classification: 'admin' },
+  'fleet.health.refresh': { classification: 'admin' },
   'fleet.prSummary': { classification: 'admin' },
   'fleet.refresh': { classification: 'admin' },
   'fleet.refreshSlots': { classification: 'admin' },

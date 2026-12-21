@@ -172,6 +172,8 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `finetune.exportDPO`                    | finetune         | bounded-write | —                                  | —                                  | Finetune ExportDPO gateway method.                    |
 | `finetune.exportSFT`                    | finetune         | bounded-write | —                                  | —                                  | Finetune ExportSFT gateway method.                    |
 | `finetune.index`                        | finetune         | bounded-write | —                                  | —                                  | Finetune Index gateway method.                        |
+| `fleet.health.get`                      | fleet            | read-only     | —                                  | —                                  | Fleet Health Get gateway method.                      |
+| `fleet.health.refresh`                  | fleet            | bounded-write | —                                  | —                                  | Fleet Health Refresh gateway method.                  |
 | `fleet.prSummary`                       | fleet            | bounded-write | —                                  | —                                  | Fleet PrSummary gateway method.                       |
 | `fleet.refresh`                         | fleet            | bounded-write | —                                  | —                                  | Fleet Refresh gateway method.                         |
 | `fleet.refreshSlots`                    | fleet            | bounded-write | —                                  | —                                  | Fleet RefreshSlots gateway method.                    |
@@ -604,6 +606,7 @@ Source: `packages/protocol/src/rpc/slot.ts`
 | `decision.updated`               | decision  | Decision Updated gateway event.               |
 | `device.control.changed`         | device    | Device Control Changed gateway event.         |
 | `file.transfer.progress`         | file      | File Transfer Progress gateway event.         |
+| `fleet.health.updated`           | fleet     | Fleet Health Updated gateway event.           |
 | `fleet.refresh.scheduled`        | fleet     | Fleet Refresh Scheduled gateway event.        |
 | `fleet.refresh.slot-update`      | fleet     | Fleet Refresh Slot Update gateway event.      |
 | `fleet.refresh.summary`          | fleet     | Fleet Refresh Summary gateway event.          |

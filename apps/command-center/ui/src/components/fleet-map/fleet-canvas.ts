@@ -46,6 +46,7 @@ import {
 import { resourceQuery, type ResourceQueryState } from '@farmslot/protocol/client-cache';
 
 import '../shared/progress-read-status.js';
+import './fleet-health-pill.js';
 import './machine-group.js';
 import './slot-capacity-strip.js';
 import '../shared/hydrating-placeholder.js';
@@ -1278,6 +1279,7 @@ export class FleetCanvas extends LitElement {
         }}
       >
         <div class="toolbar">
+          <fleet-health-pill></fleet-health-pill>
           <slot-capacity-strip></slot-capacity-strip>
           <div class="toggle-group">
             <button

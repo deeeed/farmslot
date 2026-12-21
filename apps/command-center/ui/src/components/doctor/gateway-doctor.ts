@@ -10,6 +10,7 @@ import { Methods } from '@farmslot/protocol';
 import { type PerformanceSnapshot, slowestActions } from '@farmslot/protocol/performance';
 
 import '../shared/local-network-access-prompt.js';
+import './fleet-health-overview.js';
 
 import { gateway } from '../../gateway-client.js';
 import { gatewayStatusMessage } from '../../gateway-status-message.js';
@@ -175,7 +176,6 @@ export class GatewayDoctor extends LitElement {
   }
 
   render() {
-    const summary = doctorSummary(this.sections);
     const actions = this.performanceSnapshot ? slowestActions(this.performanceSnapshot) : [];
     return html`
       <div class="header">
@@ -194,6 +194,7 @@ export class GatewayDoctor extends LitElement {
       </div>
       ${this.error ? html`<div class="error">${this.error}</div>` : nothing}
       <lna-prompt></lna-prompt>
+      <fleet-health-overview></fleet-health-overview>
       <details
         class="section"
         ?open=${this.performanceOpen}
@@ -284,15 +285,19 @@ export class GatewayDoctor extends LitElement {
             : nothing}
         </div>
       </details>
-      <div class="summary">
-        <span class="pill ok">${summary.ok} passing</span>
-        <span class="pill warn">${summary.warn} warnings</span>
-        <span class="pill fail">${summary.fail} failing</span>
-        <span class="pill muted">${summary.running} running</span>
-        <span class="pill muted">${summary.pending} pending</span>
-      </div>
-      ${this.sections.map((section) => this.renderSection(section))}
+      ${this.renderSummary()} ${this.sections.map((section) => this.renderSection(section))}
     `;
+  }
+
+  private renderSummary() {
+    const summary = doctorSummary(this.sections);
+    return html`<div class="summary">
+      <span class="pill ok">${summary.ok} passing</span>
+      <span class="pill warn">${summary.warn} warnings</span>
+      <span class="pill fail">${summary.fail} failing</span>
+      <span class="pill muted">${summary.running} running</span>
+      <span class="pill muted">${summary.pending} pending</span>
+    </div>`;
   }
 
   private renderSection(sectionState: GatewayDoctorSectionReport) {
