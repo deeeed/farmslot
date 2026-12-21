@@ -85,8 +85,10 @@ export class FleetHealthMonitor {
    */
   private readonly capture = new SerialRuns(async () => {
     await this.evaluateSection('capture', FLEET_HEALTH_TIMING.parityTimeoutMs);
+    this.captureAt = this.now();
     this.settle();
   });
+  private captureAt = 0;
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private disposed = false;
 
@@ -116,10 +118,7 @@ export class FleetHealthMonitor {
       FLEET_HEALTH_TIMING.fastMs,
     );
     this.schedule(
-      () => {
-        this.forgetBusyCapture();
-        this.parity.tick();
-      },
+      () => this.parity.tick(),
       FLEET_HEALTH_TIMING.firstParityMs,
       FLEET_HEALTH_TIMING.parityMs,
     );
@@ -186,9 +185,10 @@ export class FleetHealthMonitor {
     return new Date(this.now()).toISOString();
   }
 
-  /** "In use by another capture" was true at that recheck only, and nothing scheduled rechecks it. */
+  /** "In use by another capture" says little after a while, and nothing scheduled rechecks it. */
   private forgetBusyCapture(): void {
-    if (this.sections.get('capture')?.some(({ status }) => status === 'warn'))
+    const busy = this.sections.get('capture')?.some(({ status }) => status === 'warn');
+    if (busy && this.now() - this.captureAt >= FLEET_HEALTH_TIMING.parityMs)
       this.sections.delete('capture');
   }
 
@@ -206,6 +206,7 @@ export class FleetHealthMonitor {
 
   private async runFast(): Promise<void> {
     const { fastTimeoutMs } = FLEET_HEALTH_TIMING;
+    this.forgetBusyCapture();
     await Promise.all([
       this.evaluate('fleet', fastTimeoutMs, this.deps.fleet, ({ configured, machines }) => {
         this.configured = configured;

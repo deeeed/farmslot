@@ -246,7 +246,7 @@ test('the capture check, which takes the capture slot, runs only when asked', as
   assert.equal(calls.sections.includes('capture'), true);
 });
 
-test('a busy capture-helper is forgotten by the next scheduled run; a broken one is not', async (t) => {
+test('a busy capture-helper is forgotten after five minutes; a broken one is not', async (t) => {
   const { monitor, fleet, advance } = setup(t);
   const check = { id: 'capture-helper', label: 'capture-helper', detail: '' };
   const shown = () => monitor.snapshot().gateway.checks.map(({ status }) => status);
@@ -256,11 +256,13 @@ test('a busy capture-helper is forgotten by the next scheduled run; a broken one
   assert.deepEqual(shown(), ['warn']);
   await monitor.refresh({ tier: 'parity', machine: 'a' });
   assert.deepEqual(shown(), ['warn'], 'one node does not recheck the gateway');
-  await advance(firstParityMs);
+  await advance(parityMs - fastMs);
+  assert.deepEqual(shown(), ['warn'], 'scheduled runs keep a recent result');
+  await advance(2 * fastMs);
   assert.deepEqual(shown(), []);
   fleet.checks.set('capture', [{ ...check, ok: false }]);
   await monitor.refresh({ tier: 'parity' });
-  await advance(parityMs);
+  await advance(2 * parityMs);
   assert.deepEqual(shown(), ['fail']);
 });
 
