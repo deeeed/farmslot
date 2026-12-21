@@ -1,0 +1,1 @@
+- Add `evidenceClipWindow`, `confineEvidenceClipTime`, `evidenceClipPlayFromSec`, `evidenceClaimHeading` and `evidenceInlineClipForRow` to the evidence entry so both review clients confine inline AC sub-clip playback the same way and stop repeating the AC id in card headings.

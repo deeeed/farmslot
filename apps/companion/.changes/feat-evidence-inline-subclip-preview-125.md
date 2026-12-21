@@ -1,0 +1,3 @@
+- Gate Review AC cards with a recorded clip but no Before/After capture now play that clip inline, confined to its window, instead of two empty "No qualified capture" slots; only one inline video player is active at a time.
+- Before/After videos are tappable to play inline instead of a static VIDEO box.
+- AC card headings no longer repeat the AC id (`AC-1: AC-1: ...`).

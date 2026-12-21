@@ -48,6 +48,13 @@ mock.module('./BeforeAfterPreview', {
   },
 });
 
+mock.module('./EvidenceComparisonSlots', {
+  namedExports: {
+    comparisonArtifact: (media: object, url: string) => ({ ...media, url }),
+    EvidenceComparisonSlots: () => null,
+  },
+});
+
 mock.module('./EvidenceAcStoryStrip', {
   namedExports: { EvidenceAcStoryStrip: () => null },
 });
