@@ -404,12 +404,11 @@ async function computeCheckoutTreeDigest(input: {
   const maxEntries = input.bounds?.maxTreeEntries ?? DEFAULT_MAX_TREE_ENTRIES;
   const timeoutMs = input.bounds?.treeWalkTimeoutMs ?? DEFAULT_TREE_WALK_TIMEOUT_MS;
   const budget = new TreeWalkBudget(maxEntries, timeoutMs, 'tree inspection');
-  // The Git check runs beside the stat walk; it never rejects.
-  const cleanAtHead = input.captureEntries
-    ? Promise.resolve(false)
-    : isCleanAtHead(input.canonicalPath, input.resolvedSha);
+  // The Git check runs first, so the stat fingerprint a hit compares is newer than it.
+  const cleanAtHead =
+    !input.captureEntries && (await isCleanAtHead(input.canonicalPath, input.resolvedSha));
   const plan = await planCheckoutTree(input.canonicalPath, budget);
-  const cacheable = isCacheableTreeShape(plan) && (await cleanAtHead);
+  const cacheable = cleanAtHead && isCacheableTreeShape(plan);
   budget.checkDeadline();
   const cached = cacheable ? cleanTreeDigests.get(input.canonicalPath) : undefined;
   if (

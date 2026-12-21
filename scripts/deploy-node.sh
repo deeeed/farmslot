@@ -373,7 +373,7 @@ sync_pack_files() {
 # addresses, or loopback on a local target): then the local projects/ is the gateway's own pack
 # set. Loopback on a remote target names that node's own gateway.
 gateway_is_this_host() {
-  node - "$NODE_GATEWAY_URL" "$IS_LOCAL" "$(scutil --get LocalHostName 2>/dev/null || true)" <<'GWHOST'
+  node - "$NODE_GATEWAY_URL" "$TARGET_IS_LOCAL" "$(scutil --get LocalHostName 2>/dev/null || true)" <<'GWHOST'
 const os = require('node:os');
 const [url, isLocal, localHostName] = process.argv.slice(2);
 let host;
@@ -391,7 +391,7 @@ GWHOST
 
 # Refuse a dirty or behind-upstream git pack repo under projects/ before anything syncs.
 check_pack_repos() {
-  local stale=() proj_dir proj_name status upstream behind
+  local stale=() proj_dir proj_name status branch remote upstream behind
   for proj_dir in "$FARMSLOT_PROJECTS_DIR"/*/; do
     [[ -e "$proj_dir.git" ]] || continue
     proj_name=$(basename "$proj_dir")
@@ -403,13 +403,16 @@ check_pack_repos() {
       stale+=("$proj_name: uncommitted changes")
       continue
     fi
-    upstream=$(git -C "$proj_dir" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null) || {
+    branch=$(git -C "$proj_dir" symbolic-ref --quiet --short HEAD 2>/dev/null) || branch=""
+    if [[ -z "$branch" ]] || ! remote=$(git -C "$proj_dir" config --get "branch.$branch.remote"); then
       echo "[deploy] WARN: pack repo $proj_name has no upstream; cannot check it is current" >&2
       continue
-    }
+    fi
     if ! GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10' \
-      git -C "$proj_dir" fetch --quiet "${upstream%%/*}" >/dev/null 2>&1; then
-      stale+=("$proj_name: could not fetch $upstream to check it is current")
+      git -C "$proj_dir" fetch --quiet "$remote" >/dev/null 2>&1; then
+      stale+=("$proj_name: could not fetch $remote to check $branch is current")
+    elif ! upstream=$(git -C "$proj_dir" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null); then
+      stale+=("$proj_name: upstream of $branch does not resolve after fetching $remote")
     elif ! behind=$(git -C "$proj_dir" rev-list --count 'HEAD..@{u}' 2>/dev/null); then
       stale+=("$proj_name: cannot compare with $upstream")
     elif [[ "$behind" != 0 ]]; then
@@ -429,6 +432,9 @@ check_pack_repos() {
 # --- Detect local vs remote ---
 LOCAL_HOSTNAME=$(hostname -s)
 IS_LOCAL=false
+# Whether the target is this machine, whatever --dry-run does with the commands below.
+TARGET_IS_LOCAL=false
+if [[ "$MACHINE" == "$LOCAL_HOSTNAME" ]]; then TARGET_IS_LOCAL=true; fi
 if [[ "$MACHINE" == "$LOCAL_HOSTNAME" || "$DRY_RUN" == true ]]; then
   IS_LOCAL=true
   run() { eval "$@"; }

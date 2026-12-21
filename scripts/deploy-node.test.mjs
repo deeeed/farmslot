@@ -1682,6 +1682,8 @@ test('an ordinary deploy leaves projects/ alone unless the node dials this host 
     assert.match(output, skipped, gatewayIp);
     assert.doesNotMatch(output, synced, gatewayIp);
   }
+  // A dry run previews the same decision for a remote target, though it runs commands locally.
+  assert.match(fixture.deploy({ args: ['--dry-run'] }), /^skip projects /m);
   assert.match(fixture.deploy({ gatewayIp: '192.0.2.10', args: ['--sync-packs'] }), synced);
   // The node dials this host by name: the gateway's own pack set syncs as before.
   assert.match(fixture.deploy({ gatewayIp: os.hostname() }), synced);
@@ -1747,14 +1749,23 @@ test('a pack sync refuses a dirty or behind-upstream pack repo unless --allow-st
   );
   fs.rmSync(path.join(pack, 'scripts'), { recursive: true });
 
+  // A configured upstream whose branch the remote no longer has cannot prove the pack is current.
+  fixtureGit(pack, 'config', 'branch.main.merge', 'refs/heads/gone');
+  assert.throws(
+    () => packsOnly(),
+    (error) =>
+      /stale pack repo example: upstream of main does not resolve after fetching origin/.test(
+        error.stderr,
+      ),
+  );
+  fixtureGit(pack, 'config', 'branch.main.merge', 'refs/heads/main');
+
   // An upstream that cannot be fetched cannot prove the pack is current.
   fixtureGit(pack, 'remote', 'set-url', 'origin', path.join(fixture.root, 'missing-upstream.git'));
   assert.throws(
     () => packsOnly(),
     (error) =>
-      /stale pack repo example: could not fetch origin\/main to check it is current/.test(
-        error.stderr,
-      ),
+      /stale pack repo example: could not fetch origin to check main is current/.test(error.stderr),
   );
 });
 
