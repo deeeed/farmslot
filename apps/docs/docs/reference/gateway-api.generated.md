@@ -154,6 +154,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `dispatch.queue.removeOrphan`           | dispatch         | bounded-write | —                                  | —                                  | Dispatch Queue RemoveOrphan gateway method.           |
 | `dispatch.queue.reorder`                | dispatch         | bounded-write | —                                  | —                                  | Dispatch Queue Reorder gateway method.                |
 | `dispatch.queue.update`                 | dispatch         | bounded-write | —                                  | —                                  | Dispatch Queue Update gateway method.                 |
+| `drop.compare`                          | drop             | bounded-write | —                                  | —                                  | Drop Compare gateway method.                          |
 | `drop.list`                             | drop             | read-only     | —                                  | —                                  | Drop List gateway method.                             |
 | `drop.push`                             | drop             | bounded-write | —                                  | —                                  | Drop Push gateway method.                             |
 | `eval.bench.comparison.get`             | eval             | read-only     | —                                  | —                                  | Eval Bench Comparison Get gateway method.             |

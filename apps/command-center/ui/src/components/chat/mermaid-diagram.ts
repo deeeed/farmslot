@@ -21,7 +21,7 @@ import {
 } from './mermaid-sandbox.js';
 import { mermaidCss } from './mermaid-styles.js';
 
-type Outcome = MermaidImage | { error: string; transient?: boolean };
+export type MermaidOutcome = MermaidImage | { error: string; transient?: boolean };
 
 export const MERMAID_LAYOUT_EVENT = 'cm-mermaid-layout';
 
@@ -31,7 +31,7 @@ const FRAME_START_MS = 15_000;
 const RENDER_TIMEOUT_MS = 30_000;
 
 /** Rendered diagrams by source: a streamed message re-creates its blocks on every delta. */
-const outcomes = new Map<string, Promise<Outcome>>();
+const outcomes = new Map<string, Promise<MermaidOutcome>>();
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -143,7 +143,8 @@ const renderInFrame = (source: string): Promise<FrameReply> =>
     });
   });
 
-async function draw(source: string): Promise<Outcome> {
+/** Draws `source` once, uncached: a diagram being edited must not push chat diagrams out. */
+export async function drawMermaid(source: string): Promise<MermaidOutcome> {
   const reply = await renderInFrame(source);
   if ('error' in reply) return reply;
   const size =
@@ -154,10 +155,10 @@ async function draw(source: string): Promise<Outcome> {
   return { imageUrl: svgToImageDataUrl(reply.svg), ...size };
 }
 
-function outcomeFor(source: string): Promise<Outcome> {
+function outcomeFor(source: string): Promise<MermaidOutcome> {
   let outcome = outcomes.get(source);
   if (outcome) return outcome;
-  outcome = draw(source);
+  outcome = drawMermaid(source);
   // A renderer failure (not the diagram's) is not kept, so the next mount tries again.
   void outcome.then(
     (result) => 'transient' in result && result.transient && outcomes.delete(source),

@@ -1,0 +1,233 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test, { type TestContext } from 'node:test';
+
+import {
+  DROP_ARTIFACT_MAX_BYTES,
+  DROP_COMPARE_MAX_EDITS,
+  DROP_COMPARE_MAX_REVISION_LINES,
+  DROP_PREVIOUS_MAX_BYTES,
+  type DropItem,
+  type Principal,
+} from '@farmslot/protocol';
+
+import { GatewayMethodError } from '../core/method-error.js';
+
+import {
+  dropCompare,
+  dropList,
+  dropPush,
+  findDropByIdOrSlug,
+  readDropArtifactBytes,
+  reloadClipsForTests,
+  setClipsDirForTests,
+} from './clip.js';
+import { capPreviousRevisions } from './clip-revisions.js';
+
+const lane: Principal = {
+  id: 'farm-automation',
+  subject: { type: 'service', displayName: 'farm-automation' },
+  roles: [],
+};
+
+function store(t: TestContext): string {
+  const dir = mkdtempSync(path.join(tmpdir(), 'farmslot-drop-revisions-'));
+  setClipsDirForTests(dir);
+  t.after(() => {
+    setClipsDirForTests(undefined);
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return path.join(dir, 'blobs');
+}
+
+function push(content: string | Buffer, slug = 'board', contentType = 'text/html'): DropItem {
+  const contentBase64 = Buffer.from(content).toString('base64');
+  return dropPush(lane, { slug, artifact: { contentBase64, contentType } }).drop;
+}
+
+const pair = (drop: DropItem) => ({
+  id: drop.id,
+  baseSha256: drop.previous?.sha256 ?? '0'.repeat(64),
+  headSha256: drop.artifact?.sha256 ?? '0'.repeat(64),
+});
+
+const fails = (code: string) => (error: unknown) =>
+  error instanceof GatewayMethodError && error.code === code;
+
+const blobOf = (blobs: string, drop: DropItem, sha256: string) =>
+  path.join(blobs, `${drop.id}.${sha256}.html`);
+
+test('A, A, B compares A with B, also after a restart', async (t) => {
+  const blobs = store(t);
+  const first = push('<h1>A</h1>\n<p>same</p>\n');
+  assert.equal(first.previous, undefined);
+  reloadClipsForTests();
+  assert.equal(push('<h1>A</h1>\n<p>same</p>\n').previous, undefined, 'A again is no revision');
+  reloadClipsForTests();
+  push('<h1>B</h1>\n<p>same</p>\n');
+  reloadClipsForTests();
+
+  const drop = findDropByIdOrSlug('board')!;
+  assert.equal(drop.previous?.sha256, first.artifact?.sha256);
+  const result = await dropCompare(pair(drop));
+  assert.equal(result.base.sha256, first.artifact?.sha256);
+  assert.equal(result.head.sha256, drop.artifact?.sha256);
+  assert.deepEqual(result.status === 'compared' && result.hunks, [
+    {
+      baseStart: 1,
+      baseLines: 2,
+      headStart: 1,
+      headLines: 2,
+      lines: [
+        { kind: 'remove', text: '<h1>A</h1>' },
+        { kind: 'add', text: '<h1>B</h1>' },
+        { kind: 'context', text: '<p>same</p>' },
+      ],
+    },
+  ]);
+
+  // B again keeps A; C replaces it, and A leaves the disk.
+  assert.equal(push('<h1>B</h1>\n<p>same</p>\n').previous?.sha256, first.artifact?.sha256);
+  const third = push('<h1>C</h1>\n');
+  assert.equal(third.previous?.sha256, drop.artifact?.sha256);
+  assert.equal(existsSync(blobOf(blobs, drop, first.artifact!.sha256)), false);
+  assert.equal(readdirSync(blobs).length, 2);
+});
+
+test('only slugged HTML and Markdown keeps a revision, and a type change purges it', (t) => {
+  const blobs = store(t);
+  for (const contentType of ['text/html', 'text/markdown']) {
+    const slug = contentType.slice(5);
+    push('A', slug, contentType);
+    assert.equal(push('B', slug, contentType).previous?.contentType, contentType);
+  }
+  push('<svg>1</svg>', 'shape', 'image/svg+xml');
+  assert.equal(push('<svg>2</svg>', 'shape', 'image/svg+xml').previous, undefined);
+  assert.equal(readdirSync(blobs).length, 5);
+
+  // HTML to Markdown, and Markdown to plain text: neither old version may be compared or kept.
+  assert.equal(push('C', 'html', 'text/markdown').previous, undefined);
+  const text = dropPush(lane, { slug: 'markdown', text: 'now text' }).drop;
+  assert.equal(text.previous, undefined);
+  assert.equal(readdirSync(blobs).length, 2);
+});
+
+test('previous revisions stay within 64 MiB for the farm; the oldest push loses its own', (t) => {
+  const blobs = store(t);
+  const slugs = Array.from({ length: 13 }, (_, index) => `big-${index}`);
+  const body = (slug: string, revision: string) => {
+    const bytes = Buffer.alloc(DROP_ARTIFACT_MAX_BYTES, 0x41);
+    bytes.write(`${slug} ${revision}`);
+    return bytes;
+  };
+  for (const slug of slugs) {
+    push(body(slug, 'A'), slug);
+    push('B', slug);
+  }
+  const kept = dropList().drops.filter((drop) => drop.previous);
+  const bytes = kept.reduce((total, drop) => total + drop.previous!.byteLength, 0);
+  assert.equal(kept.length, 12);
+  assert.ok(
+    bytes <= DROP_PREVIOUS_MAX_BYTES && bytes + DROP_ARTIFACT_MAX_BYTES > DROP_PREVIOUS_MAX_BYTES,
+  );
+  assert.equal(findDropByIdOrSlug('big-0')?.previous, undefined);
+  assert.equal(readdirSync(blobs).length, slugs.length + kept.length, 'evicted bytes are deleted');
+});
+
+test('the cap keeps the most recently pushed revisions', () => {
+  const drop = (id: string, byteLength: number): DropItem => ({
+    id,
+    kind: 'artifact',
+    text: id,
+    principalId: 'lane',
+    createdAt: '',
+    previous: { contentType: 'text/html', byteLength, sha256: id, pushedAt: '' },
+  });
+  const capped = capPreviousRevisions([drop('new', 6), drop('mid', 4), drop('old', 1)], 10);
+  assert.deepEqual(
+    capped.map((entry) => entry.previous?.sha256),
+    ['new', 'mid', undefined],
+  );
+});
+
+test('drop.compare needs the indexed pair and bytes that match their SHA-256', async (t) => {
+  const blobs = store(t);
+  const first = push('A');
+  await assert.rejects(dropCompare(pair(first)), fails('DROP_REVISION_STALE'));
+  const drop = push('B');
+  const ask = pair(drop);
+  await assert.rejects(dropCompare({ ...ask, id: 'board' }), fails('INVALID_PARAMS'));
+  await assert.rejects(dropCompare({ ...ask, baseSha256: '../x' }), fails('INVALID_PARAMS'));
+  await assert.rejects(dropCompare(undefined), fails('INVALID_PARAMS'));
+  await assert.rejects(
+    dropCompare({ ...ask, id: '00000000-0000-4000-8000-000000000000' }),
+    fails('NOT_FOUND'),
+  );
+  // Swapped, or a revision that has moved on: both are real digests, neither is the pair.
+  const swapped = { ...ask, baseSha256: ask.headSha256, headSha256: ask.baseSha256 };
+  await assert.rejects(dropCompare(swapped), fails('DROP_REVISION_STALE'));
+  push('C');
+  await assert.rejects(dropCompare(ask), fails('DROP_REVISION_STALE'));
+
+  const current = findDropByIdOrSlug('board')!;
+  assert.equal((await dropCompare(pair(current))).status, 'compared');
+  for (const sha256 of [current.previous!.sha256, current.artifact!.sha256]) {
+    const file = blobOf(blobs, current, sha256);
+    renameSync(file, `${file}.saved`);
+    await assert.rejects(dropCompare(pair(current)), fails('NOT_FOUND'));
+    writeFileSync(file, 'tampered');
+    await assert.rejects(dropCompare(pair(current)), fails('DROP_REVISION_CORRUPT'));
+    renameSync(`${file}.saved`, file);
+  }
+  assert.equal((await dropCompare(pair(current))).status, 'compared');
+});
+
+test('a pair over any budget returns metadata and no hunks', async (t) => {
+  store(t);
+  const lines = (count: number, text: string) =>
+    Array.from({ length: count }, (_, index) => `${text}${index}`).join('\n');
+  const cases = [
+    ['revision-bytes', 'x'.repeat(1024 * 1024 + 1), 'y'],
+    ['revision-lines', '\n'.repeat(DROP_COMPARE_MAX_REVISION_LINES), 'y'],
+    ['edits', lines(DROP_COMPARE_MAX_EDITS, 'a'), lines(DROP_COMPARE_MAX_EDITS, 'b')],
+    ['hunk-bytes', 'x'.repeat(200 * 1024), 'y'.repeat(200 * 1024)],
+  ] as const;
+  for (const [limit, before, after] of cases) {
+    push(before, limit);
+    const drop = push(after, limit);
+    const result = await dropCompare(pair(drop));
+    assert.equal(result.status === 'over-budget' && result.limit, limit);
+    assert.equal('hunks' in result, false);
+    assert.deepEqual(result.base, drop.previous);
+  }
+});
+
+test('a load renames older slugged blobs, sweeps orphans, and strips malformed revisions', async (t) => {
+  const blobs = store(t);
+  const drop = push('stored before revisions');
+  const named = blobOf(blobs, drop, drop.artifact!.sha256);
+  const orphan = blobOf(blobs, drop, 'f'.repeat(64));
+  renameSync(named, path.join(blobs, `${drop.id}.html`));
+  writeFileSync(orphan, 'left by a crash');
+  reloadClipsForTests();
+  assert.deepEqual(readdirSync(blobs), [path.basename(named)]);
+  const loaded = findDropByIdOrSlug('board')!;
+  assert.equal((await readDropArtifactBytes(loaded))?.toString(), 'stored before revisions');
+  const updated = push('after the upgrade');
+  assert.equal((await dropCompare(pair(updated))).status, 'compared');
+
+  const index = path.join(path.dirname(blobs), 'index.json');
+  const malformed = { ...updated, previous: { ...updated.previous, sha256: '../../escape' } };
+  writeFileSync(index, JSON.stringify({ version: 1, clips: [malformed] }));
+  reloadClipsForTests();
+  const kept = findDropByIdOrSlug('board');
+  assert.equal(kept?.id, drop.id);
+  assert.equal(kept?.previous, undefined);
+
+  // An unreadable index names nothing, so it must not turn every stored revision into an orphan.
+  writeFileSync(index, '{');
+  reloadClipsForTests();
+  assert.equal(readdirSync(blobs).length, 1);
+});

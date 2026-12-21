@@ -1,9 +1,8 @@
-// clip.ts: drop.push and drop.list,
+// clip.ts: drop.push, drop.list and drop.compare,
 // shared hub for copy-ready snippets, links, and sandboxed artifacts for farm admins.
 import { createHash, randomUUID } from 'node:crypto';
 import {
   chmodSync,
-  constants,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -12,7 +11,6 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { open, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -25,6 +23,7 @@ import {
   DROP_TEXT_MAX_BYTES,
   type DropArtifact,
   type DropArtifactContentType,
+  type DropCompareResult,
   type DropItem,
   dropLinkUrl,
   type DropListResult,
@@ -43,18 +42,20 @@ import { GatewayMethodError } from '../core/method-error.js';
 import { redactLogContent } from '../observability/log-registry.js';
 import { resourceRevisions } from '../resources/revisions.js';
 
-const CLIP_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+import {
+  capPreviousRevisions,
+  CLIP_ID_RE,
+  compareDropRevisions,
+  dropBlobName,
+  previousRevision,
+  purgeReplacedBlobs,
+  readBlob,
+  reconcileBlobs,
+  withValidPrevious,
+} from './clip-revisions.js';
+
 const BASE64_MAX_LENGTH = Math.ceil(DROP_ARTIFACT_MAX_BYTES / 3) * 4;
 const FLAT_BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
-
-const CONTENT_TYPE_TO_EXT: Readonly<Record<DropArtifactContentType, string>> = {
-  'text/html': 'html',
-  'image/svg+xml': 'svg',
-  'text/markdown': 'md',
-  'image/png': 'png',
-  'image/jpeg': 'jpg',
-  'image/webp': 'webp',
-};
 
 let clipsDirOverride: string | undefined;
 let loadedDir: string | undefined;
@@ -74,14 +75,6 @@ function indexFilePath(dir: string): string {
 
 function blobsDirPath(dir: string): string {
   return path.join(dir, 'blobs');
-}
-
-function blobFilePathFor(dir: string, id: string, contentType: DropArtifactContentType): string {
-  if (!CLIP_ID_RE.test(id)) {
-    throw new GatewayMethodError('INVALID_PARAMS', 'Invalid drop id');
-  }
-  const ext = CONTENT_TYPE_TO_EXT[contentType];
-  return path.join(blobsDirPath(dir), `${id}.${ext}`);
 }
 
 function ensureClipsDirs(dir: string): void {
@@ -108,18 +101,6 @@ function atomicWriteFile(filePath: string, data: string | Buffer): void {
       // Ignore cleanup failures after a failed write.
     }
     throw err;
-  }
-}
-
-function removeBlobIfExists(dir: string, clip: DropItem): void {
-  if (!clip.artifact) return;
-  if (!CLIP_ID_RE.test(clip.id) || !isDropArtifactContentType(clip.artifact.contentType)) return;
-  try {
-    unlinkSync(blobFilePathFor(dir, clip.id, clip.artifact.contentType));
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-      console.warn(`[drop] failed to remove evicted blob ${clip.id}: ${(err as Error).message}`);
-    }
   }
 }
 
@@ -172,17 +153,22 @@ function ensureLoaded(): string {
       raw && typeof raw === 'object' && Array.isArray((raw as { clips?: unknown }).clips)
         ? (raw as { clips: unknown[] }).clips
         : [];
-    clips = list.filter(isStoredClip).slice(0, DROP_HISTORY_LIMIT).map(withDropContentPath);
+    clips = list
+      .filter(isStoredClip)
+      .slice(0, DROP_HISTORY_LIMIT)
+      .map((drop) => withValidPrevious(withDropContentPath(drop)));
   } catch (err) {
     console.warn(`[drop] failed to read persisted index ${file}: ${(err as Error).message}`);
     clips = [];
+    return dir;
   }
+  reconcileBlobs(blobsDirPath(dir), clips);
   return dir;
 }
 
-function persistIndex(dir: string): void {
+function persistIndex(dir: string, next: DropItem[]): void {
   ensureClipsDirs(dir);
-  atomicWriteFile(indexFilePath(dir), `${JSON.stringify({ version: 1, clips }, null, 2)}\n`);
+  atomicWriteFile(indexFilePath(dir), `${JSON.stringify({ version: 1, clips: next }, null, 2)}\n`);
 }
 
 function optionalText(value: unknown, name: string, max: number): string | undefined {
@@ -340,7 +326,7 @@ function decodeArtifactInput(rawArtifact: unknown): {
 
 const UNSLUGGED_RESERVE = Math.min(20, Math.floor(DROP_HISTORY_LIMIT / 2));
 
-function evictOverflow(dir: string, list: DropItem[]): DropItem[] {
+function evictOverflow(list: DropItem[]): DropItem[] {
   const next = [...list];
   while (next.length > DROP_HISTORY_LIMIT) {
     const unsluggedCount = next.reduce((count, item) => count + (item.slug ? 0 : 1), 0);
@@ -356,8 +342,7 @@ function evictOverflow(dir: string, list: DropItem[]): DropItem[] {
       }
     }
     if (victimIndex < 0) victimIndex = next.length - 1;
-    const [evicted] = next.splice(victimIndex, 1);
-    if (evicted) removeBlobIfExists(dir, evicted);
+    next.splice(victimIndex, 1);
   }
   return next;
 }
@@ -439,26 +424,14 @@ function pushDropItem(principal: Principal, params: unknown): DropItem {
   const existing = existingIndex >= 0 ? clips[existingIndex] : undefined;
   const id = existing ? existing.id : randomUUID();
 
-  let artifactMeta: DropArtifact | undefined;
-  if (decodedArtifact) {
-    ensureClipsDirs(dir);
-    const nextBlobPath = blobFilePathFor(dir, id, decodedArtifact.contentType);
-    atomicWriteFile(nextBlobPath, decodedArtifact.bytes);
-    // If an updated slugged drop switched MIME/extension, remove the old blob file.
-    if (existing?.artifact && existing.artifact.contentType !== decodedArtifact.contentType) {
-      removeBlobIfExists(dir, existing);
-    }
-    artifactMeta = {
-      contentType: decodedArtifact.contentType,
-      ...(decodedArtifact.fileName ? { fileName: decodedArtifact.fileName } : {}),
-      byteLength: decodedArtifact.bytes.byteLength,
-      sha256: decodedArtifact.sha256,
-      path: `/api/drops/${id}/content`,
-    };
-  } else if (existing?.artifact) {
-    // Slugged drop replaced with non-artifact text/link: clean up its old artifact blob.
-    removeBlobIfExists(dir, existing);
-  }
+  const artifactMeta: DropArtifact | undefined = decodedArtifact && {
+    contentType: decodedArtifact.contentType,
+    ...(decodedArtifact.fileName ? { fileName: decodedArtifact.fileName } : {}),
+    byteLength: decodedArtifact.bytes.byteLength,
+    sha256: decodedArtifact.sha256,
+    path: `/api/drops/${id}/content`,
+  };
+  const previous = previousRevision(existing, artifactMeta);
 
   const drop: DropItem = {
     id,
@@ -472,13 +445,25 @@ function pushDropItem(principal: Principal, params: unknown): DropItem {
     ...(slug ? { slug } : {}),
     visibility,
     ...(artifactMeta ? { artifact: artifactMeta } : {}),
+    ...(previous ? { previous } : {}),
     createdAt: existing ? existing.createdAt : now,
     ...(existing ? { updatedAt: now } : {}),
   };
 
+  // New bytes land first, then the index that names them, and only then do unnamed blobs go: a
+  // crash at any step leaves an index whose blobs all exist.
+  if (decodedArtifact) {
+    const blobName = dropBlobName(drop);
+    if (!blobName) throw new GatewayMethodError('INVALID_PARAMS', 'Invalid drop id');
+    ensureClipsDirs(dir);
+    atomicWriteFile(path.join(blobsDirPath(dir), blobName), decodedArtifact.bytes);
+  }
   const withoutExisting = existing ? clips.filter((entry) => entry.id !== existing.id) : clips;
-  clips = evictOverflow(dir, [drop, ...withoutExisting]);
-  persistIndex(dir);
+  const replaced = clips;
+  const next = capPreviousRevisions(evictOverflow([drop, ...withoutExisting]));
+  persistIndex(dir, next);
+  clips = next;
+  purgeReplacedBlobs(blobsDirPath(dir), replaced, next);
   resourceRevisions.advance({ family: 'clipboard', scope: 'farm' });
   return drop;
 }
@@ -491,6 +476,12 @@ export function dropPush(principal: Principal, params: unknown): DropPushResult 
 export function dropList(): DropListResult {
   ensureLoaded();
   return { drops: [...clips] };
+}
+
+/** Line changes between a drop's previous and current revision, for the exact pair it indexes. */
+export async function dropCompare(params: unknown): Promise<DropCompareResult> {
+  const dir = ensureLoaded();
+  return compareDropRevisions(blobsDirPath(dir), clips, params);
 }
 
 /** Validates an incoming `:idOrSlug` path parameter strictly before lookup. */
@@ -507,35 +498,8 @@ export function findDropByIdOrSlug(idOrSlug: string): DropItem | undefined {
 
 /** Read a drop artifact's bytes from disk with symlink/path-confinement guards. */
 export async function readDropArtifactBytes(drop: DropItem): Promise<Buffer | undefined> {
-  if (!drop.artifact) return undefined;
-  if (!CLIP_ID_RE.test(drop.id) || !isDropArtifactContentType(drop.artifact.contentType)) {
-    return undefined;
-  }
-  const dir = ensureLoaded();
-  const baseDir = blobsDirPath(dir);
-  const filePath = blobFilePathFor(dir, drop.id, drop.artifact.contentType);
-  let resolvedBase: string;
-  let resolvedTarget: string;
-  try {
-    [resolvedBase, resolvedTarget] = await Promise.all([realpath(baseDir), realpath(filePath)]);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-    throw err;
-  }
-  const rel = path.relative(resolvedBase, resolvedTarget);
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
-    throw new Error('Drop artifact path escaped storage directory');
-  }
-  const handle = await open(filePath, constants.O_RDONLY | constants.O_NOFOLLOW);
-  try {
-    const bytes = await handle.readFile();
-    if (bytes.byteLength > DROP_ARTIFACT_MAX_BYTES) {
-      throw new Error('Drop artifact exceeds maximum size');
-    }
-    return bytes;
-  } finally {
-    await handle.close();
-  }
+  const name = dropBlobName(drop);
+  return name ? readBlob(blobsDirPath(ensureLoaded()), name) : undefined;
 }
 
 export function setClipsDirForTests(dir: string | undefined): void {

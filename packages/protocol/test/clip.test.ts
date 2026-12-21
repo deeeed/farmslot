@@ -127,6 +127,9 @@ test('drop.list is a live read of the farm clipboard key, and clip.* methods are
 
   assert.equal(Methods.DROP_PUSH, 'drop.push');
   assert.equal(Methods.DROP_LIST, 'drop.list');
+  assert.equal(Methods.DROP_COMPARE, 'drop.compare');
+  // On demand only: a comparison is never cached or refetched as a live resource.
+  assert.throws(() => resourceQuery(Methods.DROP_COMPARE, {}));
   assert.equal(
     Object.values(Methods).some((method) => method.startsWith('clip.')),
     false,

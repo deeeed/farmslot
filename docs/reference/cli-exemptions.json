@@ -64,6 +64,9 @@
     "device.tools.ui": {
       "reason": "UI only: needs a held control session."
     },
+    "drop.compare": {
+      "reason": "Command Center Drops revision changes."
+    },
     "drop.list": {
       "reason": "Command Center and Companion Drops list."
     },

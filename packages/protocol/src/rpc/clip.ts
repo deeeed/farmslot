@@ -1,4 +1,4 @@
-// drop.push / drop.list:
+// drop.push / drop.list / drop.compare:
 // shared hub for live sandboxed HTML reports/boards, markdown specs, links, and quick text snippets.
 
 import {
@@ -23,6 +23,13 @@ export const DROP_SLUG_MAX_LENGTH = 64;
 export const DROP_FILE_NAME_MAX_LENGTH = 120;
 /** Drops the gateway keeps for the farm; older unslugged drops are evicted first. */
 export const DROP_HISTORY_LIMIT = 200;
+/** Bytes of previous revisions the gateway keeps for the farm; the least recently pushed go first. */
+export const DROP_PREVIOUS_MAX_BYTES = 64 * 1024 * 1024;
+/** Text `drop.compare` diffs; a pair over any of these returns metadata without hunks. */
+export const DROP_COMPARE_MAX_REVISION_BYTES = 1024 * 1024;
+export const DROP_COMPARE_MAX_REVISION_LINES = 20_000;
+export const DROP_COMPARE_MAX_EDITS = 1_500;
+export const DROP_COMPARE_MAX_HUNK_BYTES = 256 * 1024;
 /** Query parameter carrying a short-lived HMAC grant for sandboxed drop artifact delivery. */
 export const DROP_GRANT_PARAM = '_fs_drop';
 
@@ -51,6 +58,10 @@ export const DROP_ARTIFACT_EXTENSION_TO_CONTENT_TYPE: Readonly<
 };
 
 export const DROP_SOURCE_KINDS = ['tmux', 'copilot', 'worker', 'cli'] as const;
+/** Artifact types whose previous revision is kept and can be compared as text. */
+export const DROP_REVISION_CONTENT_TYPES = ['text/html', 'text/markdown'] as const;
+export type DropRevisionContentType = (typeof DROP_REVISION_CONTENT_TYPES)[number];
+
 export type DropSourceKind = (typeof DROP_SOURCE_KINDS)[number];
 
 export type DropVisibility = 'farm' | 'public';
@@ -65,6 +76,14 @@ export interface DropArtifact {
   sha256: string;
   /** Gateway-relative authenticated content endpoint (`/api/drops/<id>/content`). */
   path: string;
+}
+
+/** One stored version of a slugged HTML or Markdown drop. */
+export interface DropRevision {
+  contentType: DropRevisionContentType;
+  byteLength: number;
+  sha256: string;
+  pushedAt: string;
 }
 
 export interface DropArtifactPushInput {
@@ -97,6 +116,8 @@ export interface DropItem {
   visibility?: DropVisibility;
   /** Lightweight artifact metadata; raw bytes are fetched via `artifact.path`. */
   artifact?: DropArtifact;
+  /** The last different version of a slugged HTML or Markdown drop, while the gateway keeps it. */
+  previous?: DropRevision;
   createdAt: string;
   updatedAt?: string;
 }
@@ -134,6 +155,41 @@ export interface DropListResult {
   drops: DropItem[];
 }
 
+/** The exact pair the drop indexes now: `previous.sha256` and `artifact.sha256`. */
+export interface DropCompareParams {
+  /** Drop UUID, not its slug. */
+  id: string;
+  baseSha256: string;
+  headSha256: string;
+}
+
+export interface DropDiffLine {
+  /** `note` is the "No newline at end of file" marker, not a line of either revision. */
+  kind: 'context' | 'remove' | 'add' | 'note';
+  /** Untrusted source text: show it as text, never as markup. */
+  text: string;
+}
+
+export interface DropDiffHunk {
+  baseStart: number;
+  baseLines: number;
+  headStart: number;
+  headLines: number;
+  lines: DropDiffLine[];
+}
+
+/** Which budget a pair went over. */
+export type DropCompareLimit = 'revision-bytes' | 'revision-lines' | 'edits' | 'hunk-bytes';
+
+export type DropCompareResult = {
+  id: string;
+  base: DropRevision;
+  head: DropRevision;
+} & (
+  | { status: 'compared'; hunks: DropDiffHunk[] }
+  | { status: 'over-budget'; limit: DropCompareLimit }
+);
+
 export interface DropLinkTarget {
   kind: 'web' | 'deeplink';
   url: URL;
@@ -142,6 +198,7 @@ export interface DropLinkTarget {
 const DROP_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const DROP_TAG_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 const DROP_ARTIFACT_CONTENT_TYPE_SET: ReadonlySet<string> = new Set(DROP_ARTIFACT_CONTENT_TYPES);
+const DROP_REVISION_CONTENT_TYPE_SET: ReadonlySet<string> = new Set(DROP_REVISION_CONTENT_TYPES);
 const DROP_SOURCE_KIND_SET: ReadonlySet<string> = new Set(DROP_SOURCE_KINDS);
 
 export function isValidDropSlug(value: string): boolean {
@@ -154,6 +211,10 @@ export function isValidDropTag(value: string): boolean {
 
 export function isDropSourceKind(value: string): value is DropSourceKind {
   return DROP_SOURCE_KIND_SET.has(value);
+}
+
+export function isDropRevisionContentType(value: string): value is DropRevisionContentType {
+  return DROP_REVISION_CONTENT_TYPE_SET.has(value);
 }
 
 export function isDropArtifactContentType(value: string): value is DropArtifactContentType {
