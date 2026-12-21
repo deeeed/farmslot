@@ -61,7 +61,9 @@ import { stopAllCaptures, type StreamTransport } from './commands/screen.js';
 import { sweepOwnedScrcpyForwards } from './commands/screen-android.js';
 import { startScreenControlServer, stopScreenControlServer } from './commands/screen-control.js';
 import { waitForRetiringCaptures } from './commands/screen-helper-process.js';
+import { currentMachineCapture, isMachineCaptureIdle } from './commands/screen-macos.js';
 import { handleScreenRpc } from './commands/screen-rpc.js';
+import { androidTargetForSinkPrefix } from './commands/screen-sources-android.js';
 import { NodeSources } from './commands/sources.js';
 import { startStorageWatch, stopStorageWatch } from './commands/storage-watch.js';
 import {
@@ -91,7 +93,7 @@ import {
   MAX_TRANSPORT_BACKOFF,
   nodeLinkReconnectDelay,
 } from './link/reconnect.js';
-import { discoverCaptureCapabilities } from './capture-capabilities.js';
+import { CaptureBusyRecovery, discoverCaptureCapabilities } from './capture-capabilities.js';
 import { NodeDrain } from './drain.js';
 import { nodeReportedFarmPaths } from './farm-paths.js';
 import { resolveGatewayCredential } from './gateway-credential.js';
@@ -134,6 +136,47 @@ let disposed = false;
 // One hint per distinct auth-rejection cause per process — the rejection
 // itself still logs every cycle.
 let lastAuthHint: string | null = null;
+const captureRecovery = new CaptureBusyRecovery();
+
+const NODE_OBSERVATION_CAPABILITIES = {
+  workers: 1,
+  files: 1,
+  fileAppends: 1,
+  workspace: 1,
+  textReads: 1,
+  batchReads: 1,
+  runnerAccounts: 1,
+  storage: 1,
+} as const;
+
+/** Gateway requests this daemon is still handling, on any socket: every exec and link command. */
+let inFlightRequests = 0;
+
+/** No request in flight and no macOS or Android capture running or starting. */
+function idleForReconnect(): boolean {
+  const capture = currentMachineCapture();
+  return (
+    inFlightRequests === 0 &&
+    (!capture || isMachineCaptureIdle(capture)) &&
+    !androidTargetForSinkPrefix('')
+  );
+}
+
+/**
+ * Called once capture-helper reports capture supported after this socket registered it as busy.
+ * node.connect is the only capability declaration, so reconnect: the fresh handshake re-runs the
+ * doctor and re-declares. A reconnect aborts in-flight requests and capture sessions, so while any
+ * run it defers (returns false) and the watch re-probes later. `terminate` rather than `close`: a
+ * closing socket still delivers requests whose replies would be dropped.
+ */
+function redeclareCapture(socket: WebSocket): boolean {
+  // This socket is gone or the node is stopping: nothing left to re-declare on.
+  if (ws !== socket || disposed || socket.readyState !== WebSocket.OPEN) return true;
+  if (!idleForReconnect()) return false;
+  console.log('[capture] capture-helper is free; reconnecting to re-declare capture capabilities');
+  socket.terminate();
+  return true;
+}
 
 function connect(): void {
   if (disposed) return;
@@ -172,7 +215,12 @@ function connect(): void {
           );
           return;
         }
-        await drain.handle(frame, socket, sendResponse, requests, handleRequest);
+        inFlightRequests += 1;
+        try {
+          await drain.handle(frame, socket, sendResponse, requests, handleRequest);
+        } finally {
+          inFlightRequests -= 1;
+        }
       }
     } catch (err) {
       console.error('Failed to handle message:', err);
@@ -199,6 +247,7 @@ function connect(): void {
       return;
     }
     console.log(`Disconnected from gateway ${closeDetail}`);
+    captureRecovery.disarm();
     nativeSessions.stopObservation();
     fsWatchStopAll();
     stopAllWorkspaceWatches();
@@ -244,10 +293,11 @@ async function handshake(socket: WebSocket): Promise<void> {
     const started = authenticateWhileDiscovering(socket, node, discoverCaptureCapabilities);
     const authentication = await started.authentication;
     step = 'registration';
+    const capture = await started.discovery;
     const registered = await registerNode(socket, {
       machine: MACHINE_NAME,
       pid: process.pid,
-      capabilities: await started.discovery,
+      capabilities: capture.capabilities,
       farmPaths,
       ...nativeSessions.registration(),
       gatewayUrl: GATEWAY_URL,
@@ -256,16 +306,7 @@ async function handshake(socket: WebSocket): Promise<void> {
       conditionalWrites: true,
       ...(nodeLinkEnabled ? { nodeLink: NODE_LINK_CAPABILITIES } : {}),
       terminalInputSequence: tmuxKeepsPaneOptions(tmux.TMUX_VERSION),
-      observationCapabilities: {
-        workers: 1,
-        files: 1,
-        fileAppends: 1,
-        workspace: 1,
-        textReads: 1,
-        batchReads: 1,
-        runnerAccounts: 1,
-        storage: 1,
-      },
+      observationCapabilities: NODE_OBSERVATION_CAPABILITIES,
     });
     if (ws !== socket) {
       // Superseded while awaiting: the newer socket runs its own handshake and
@@ -333,6 +374,7 @@ async function handshake(socket: WebSocket): Promise<void> {
     // regression earns a fresh hint.
     backoff = 500;
     lastAuthHint = null;
+    captureRecovery.track(capture, () => redeclareCapture(socket));
     // The deploy matches this line by pid (scripts/lib/launchd-reload.sh).
     console.log(
       `Registered with gateway as "${MACHINE_NAME}" (protocol ${PROTOCOL_VERSION}, pid ${process.pid})`,
@@ -1083,6 +1125,7 @@ async function shutdown(): Promise<void> {
   if (disposed) return;
   console.log('Shutting down node...');
   disposed = true;
+  captureRecovery.dispose();
   const previousCloseouts = await Promise.all(nodeLinkCloseouts.values());
   const cleanupFailures = previousCloseouts.flatMap((closeout) =>
     closeout.ok ? [] : [closeout.error],
