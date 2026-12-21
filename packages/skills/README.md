@@ -6,7 +6,7 @@ Public guide: https://farmslot.io/docs/guides/recipe-skills-adoption
 
 ## What This Package Is
 
-`@farmslot/skills` is the recipe-first and L0→L5 Farmslot adoption kit. It teaches agents how to adopt Farmslot incrementally, author and review validation recipes, resume tasks safely after compaction, review worker prompt templates, and bulk-curate retrospectives.
+`@farmslot/skills` is the recipe-first and L0→L5 Farmslot adoption kit. It teaches agents how to adopt Farmslot incrementally, author and review validation recipes, resume tasks safely after compaction, review worker prompt templates, triage live incidents into code guards, and bulk-curate retrospectives.
 
 It does not require Gateway, Command Center, a pool file, slots, or Companion for first use.
 
@@ -68,21 +68,22 @@ Supported layouts:
 
 ## Skills
 
-| Skill                     | Purpose                                                                                                 |
-| ------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `project-adopt`           | Audit, plan, scaffold, and verify Farmslot integration from L0 (skills only) to L5 (self-improvement).  |
-| `recipe-cook`             | Turn acceptance criteria, PR intent, or investigation findings into a validation recipe.                |
-| `recipe-quality`          | Critique recipe and evidence quality; flag fake proof, hidden state injection, and weak claims.         |
-| `recipe-doctor`           | Check local readiness for recipe authoring or execution.                                                |
-| `recipe-harness`          | Help install or run the local recipe runtime when the project has one.                                  |
-| `proof-before-pr`         | Prove a change before its PR from t3code, Claude Code, Codex or Cursor, with no Gateway.                |
-| `observable-work`         | Report one attempt at some work as a small local file any tool can read.                                |
-| `local-eval`              | Run proof evals and model/library A/B checks on one Mac, sized by a memory preflight.                   |
-| `task-resume`             | Discover and safely resume Farmslot-compatible tasks after compaction, restart, or agent switch.        |
-| `worker-template-quality` | Lint and review Farmslot worker/execution prompt templates against contract and quality rubrics.        |
-| `retro-bulk`              | Bulk-curate pending Farmslot retrospectives into canonical learnings and resolve decisions in one pass. |
-| `packet`                  | Communicate plans, blockers, decisions, and evidence reviews as compact operator packets.               |
-| `farmslot-drop`           | Share live HTML boards, markdown, links, snippets, and sandboxed artifacts via Farmslot Drops.          |
+| Skill                     | Purpose                                                                                                                       |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `project-adopt`           | Audit, plan, scaffold, and verify Farmslot integration from L0 (skills only) to L5 (self-improvement).                        |
+| `recipe-cook`             | Turn acceptance criteria, PR intent, or investigation findings into a validation recipe.                                      |
+| `recipe-quality`          | Critique recipe and evidence quality; flag fake proof, hidden state injection, and weak claims.                               |
+| `recipe-doctor`           | Check local readiness for recipe authoring or execution.                                                                      |
+| `recipe-harness`          | Help install or run the local recipe runtime when the project has one.                                                        |
+| `proof-before-pr`         | Prove a change before its PR from t3code, Claude Code, Codex or Cursor, with no Gateway.                                      |
+| `observable-work`         | Report one attempt at some work as a small local file any tool can read.                                                      |
+| `local-eval`              | Run proof evals and model/library A/B checks on one Mac, sized by a memory preflight.                                         |
+| `task-resume`             | Discover and safely resume Farmslot-compatible tasks after compaction, restart, or agent switch.                              |
+| `worker-template-quality` | Lint and review Farmslot worker/execution prompt templates against contract and quality rubrics.                              |
+| `operator-learn`          | Turn a live incident, failure, or operator correction into the smallest durable fix, preferring code guards over prose rules. |
+| `retro-bulk`              | Bulk-curate pending Farmslot retrospectives into canonical learnings and resolve decisions in one pass.                       |
+| `packet`                  | Communicate plans, blockers, decisions, and evidence reviews as compact operator packets.                                     |
+| `farmslot-drop`           | Share live HTML boards, markdown, links, snippets, and sandboxed artifacts via Farmslot Drops.                                |
 
 ## Checklist-shaped skills
 
