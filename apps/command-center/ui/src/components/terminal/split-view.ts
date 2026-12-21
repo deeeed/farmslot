@@ -48,7 +48,7 @@ import {
   syncSplitViewRuns,
 } from './split-view/persistence-controller.js';
 import { renderedRailWidth } from './split-view/rail-controller.js';
-import { DEFAULT_RAIL_PREFS } from './split-view/rail-layout.js';
+import { DEFAULT_RAIL_PREFS, railStacked } from './split-view/rail-layout.js';
 import { applySlotFilters, isOnSessionsRoute, maxSplitSlots } from './split-view/selectors.js';
 import type { SessionTintId } from './split-view/session-tint.js';
 import {
@@ -347,6 +347,7 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
     return html`<div
       class="sessions-shell"
       data-rail-collapsed=${this._railCollapsed ? 'true' : 'false'}
+      data-rail-stacked=${railStacked(this._railBoundsWidth) ? 'true' : 'false'}
       style=${`--rail-w:${renderedRailWidth(this)}px`}
     >
       ${renderSessionsRail(this)}

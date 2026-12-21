@@ -159,6 +159,9 @@ export function isIdleShell(entry: DirectoryEntry, openWorkers: readonly TmuxWor
   if (source.kind !== 'tmux' || source.watchEntry || source.attention.kind !== 'idle') return false;
   const { worker } = source;
   if (!worker || worker.dead || !isShellCommand(worker.command)) return false;
+  // The classifier falls back to idle for unknown activity; hiding needs a real idle reading.
+  const { state, attentionReason } = worker.status;
+  if (state !== 'idle' && state !== 'waiting' && attentionReason !== 'idle') return false;
   if (worker.linkedRunId || worker.linkedSlotId || worker.linkedRunner) return false;
   if (worker.processRunnerIds?.length) return false;
   return !openWorkers.some((open) => tmuxWorkerRefsMatch(open, source.ref));

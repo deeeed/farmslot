@@ -5,9 +5,15 @@ export const RAIL_MIN_WIDTH = 220;
 export const RAIL_MAX_WIDTH = 560;
 /** The terminal stage always keeps at least this much room beside the rail. */
 export const RAIL_STAGE_MIN_WIDTH = 360;
-/** Below this viewport width the rail stacks above the panes instead of beside them. */
-export const RAIL_STACK_BREAKPOINT = 760;
 export const RAIL_KEY_STEP = 16;
+
+/**
+ * The rail stacks above the panes once its container cannot hold the narrowest rail beside a
+ * minimum-width stage: on a phone, or on a laptop with a wide side nav open.
+ */
+export function railStacked(containerWidth: number): boolean {
+  return containerWidth < RAIL_MIN_WIDTH + RAIL_STAGE_MIN_WIDTH;
+}
 
 export interface RailPrefs {
   width: number;

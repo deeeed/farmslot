@@ -10,6 +10,7 @@ import {
   RAIL_MAX_WIDTH,
   RAIL_MIN_WIDTH,
   railMaxWidth,
+  railStacked,
   railWidthForKey,
   serializeRailPrefs,
 } from './rail-layout.js';
@@ -52,4 +53,11 @@ test('stored rail prefs round-trip and malformed values fall back to defaults', 
   assert.deepEqual(parseRailPrefs('[1,2]'), { width: RAIL_DEFAULT_WIDTH, collapsed: false });
   assert.deepEqual(parseRailPrefs('{"width":"wide","collapsed":"yes"}'), DEFAULT_RAIL_PREFS);
   assert.deepEqual(parseRailPrefs('{"width":5}'), { width: RAIL_MIN_WIDTH, collapsed: false });
+});
+
+test('the rail stacks once its container cannot hold the narrowest rail beside the stage', () => {
+  assert.equal(railStacked(Number.POSITIVE_INFINITY), false, 'unmeasured: side by side');
+  assert.equal(railStacked(580), false);
+  assert.equal(railStacked(579), true, '220 rail + 360 stage no longer fit');
+  assert.equal(railStacked(480), true, '900px window with a 420px side nav');
 });

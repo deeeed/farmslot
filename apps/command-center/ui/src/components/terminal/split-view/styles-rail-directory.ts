@@ -2,8 +2,6 @@ import { css, unsafeCSS } from 'lit';
 
 import { colors, radii } from '../../../styles/theme-tokens.js';
 
-import { RAIL_STACK_BREAKPOINT } from './rail-layout.js';
-
 const accent = unsafeCSS(colors.accent);
 const warn = unsafeCSS(colors.statusWarn);
 const fail = unsafeCSS(colors.statusFail);
@@ -310,29 +308,27 @@ const layoutStyles = css`
     text-align: center;
   }
 
-  @media (max-width: ${RAIL_STACK_BREAKPOINT}px) {
-    .sessions-shell {
-      flex-direction: column;
-    }
-    .sessions-rail {
-      width: auto;
-      min-width: 0;
-      max-width: none;
-      max-height: 45vh;
-      border-right: 0;
-      border-bottom: 1px solid ${line};
-    }
-    .sessions-rail.collapsed {
-      width: auto;
-      min-width: 0;
-      flex-direction: row;
-      padding: 4px 8px;
-    }
-    .rail-splitter {
-      display: none;
-    }
+  .sessions-shell[data-rail-stacked='true'] {
+    flex-direction: column;
+  }
+  [data-rail-stacked='true'] .sessions-rail {
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    max-height: 45vh;
+    border-right: 0;
+    border-bottom: 1px solid ${line};
+  }
+  [data-rail-stacked='true'] .sessions-rail.collapsed {
+    width: auto;
+    min-width: 0;
+    flex-direction: row;
+    padding: 4px 8px;
+  }
+  [data-rail-stacked='true'] .rail-splitter {
+    display: none;
   }
 `;
 
-/** Rows, the four directory layouts, and the narrow-viewport stack. */
+/** Rows, the four directory layouts, and the stacked layout for a narrow container. */
 export const splitViewDirectoryStyles = [rowStyles, layoutStyles];

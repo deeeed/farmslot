@@ -845,6 +845,15 @@ test('Hide idle shells starts on, counts what it hides, and reveals them in one 
       pane('idle-editor', '%5', { command: 'nvim' }),
       pane('idle-unknown', '%6', { command: undefined }),
       pane('idle-run', '%7', { linkedRunId: 'run-x' }),
+      // A shell whose activity is unknown (or unreported) is not known to be idle.
+      pane('shell-unknown', '%8', {
+        status: { ...idleStatus, state: 'unknown', attentionReason: undefined },
+      }),
+      pane('shell-unread', '%9', { status: { label: 'zsh', source: 'tmux', confidence: 'low' } }),
+      // tmux reports a bare prompt as waiting with a "zsh in tmux" label: positive idle evidence.
+      pane('shell-prompt', '%10', {
+        status: { label: 'zsh in tmux', source: 'tmux', confidence: 'medium', state: 'waiting' },
+      }),
     ],
     // Tiled through a linked session that shares the pane: same node and pane target.
     _selectedWorkers: [
@@ -859,7 +868,7 @@ test('Hide idle shells starts on, counts what it hides, and reveals them in one 
 
   const hidden = renderText(renderSessionsRail(host));
   assert.equal(host._showIdleShells, false, 'Hide idle shells is on by default');
-  assert.match(hidden, /Hide idle shells <span class="rail-count">1<\/span>/);
+  assert.match(hidden, /Hide idle shells <span class="rail-count">2<\/span>/);
   assert.deepEqual(rows(hidden).sort(), [
     'busy-shell',
     'idle-editor',
@@ -867,9 +876,11 @@ test('Hide idle shells starts on, counts what it hides, and reveals them in one 
     'idle-starred',
     'idle-tiled',
     'idle-unknown',
+    'shell-unknown',
+    'shell-unread',
   ]);
-  assert.match(hidden, /1 idle\s+shell hidden · Show/);
-  assert.match(hidden, /Sessions · 6\/7/, 'the count reports rows shown, not rows matched');
+  assert.match(hidden, /2 idle\s+shells hidden · Show/);
+  assert.match(hidden, /Sessions · 8\/10/, 'the count reports rows shown, not rows matched');
 
   clickByTestId(renderSessionsRail(host), 'sessions-show-idle-shells')();
   assert.equal(host._showIdleShells, true);
@@ -882,8 +893,27 @@ test('Hide idle shells starts on, counts what it hides, and reveals them in one 
     'idle-starred',
     'idle-tiled',
     'idle-unknown',
+    'shell-prompt',
+    'shell-unknown',
+    'shell-unread',
   ]);
-  assert.match(shown, /Sessions · 7(?!\/)/);
+  assert.match(shown, /Sessions · 10(?!\/)/);
+
+  // Starred sessions whose pane is gone count in the total as well as in the shown rows.
+  const gone = (session: string) => ({
+    ...createTmuxWorkerWatchItem(
+      makeWorker(session, {
+        ref: { nodeId: 'node-a', session, target: `%9${session.length}`, window: '0', pane: '0' },
+      }),
+    ),
+    id: `node-a:${session}`,
+  });
+  const counted = makeHost({
+    _workerPaneFilter: 'all',
+    _tmuxWorkers: [pane('lone-shell', '%2')],
+  });
+  counted._workerWatchItems = [gone('gone-a'), gone('gone-bb')];
+  assert.match(renderText(renderSessionsRail(counted)), /Sessions · 2\/3/);
   assert.doesNotMatch(shown, /sessions-show-idle-shells/);
 
   // The toggle is URL state: `panels=sessions-idle-shells` when shown, omitted at the default.

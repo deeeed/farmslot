@@ -30,7 +30,12 @@ export function setRailWidth(host: RailHost, width: number): void {
   persist(host);
 }
 
+/** Drops the drag in progress, if any, leaving the width where it started. */
+let cancelActiveDrag: (() => void) | undefined;
+
 export function setRailCollapsed(host: RailHost, collapsed: boolean): void {
+  // Collapsing removes the splitter, and a detached handle may never see its capture end.
+  cancelActiveDrag?.();
   host._railCollapsed = collapsed;
   persist(host);
 }
@@ -77,14 +82,22 @@ export function startRailDrag(host: RailHost, event: PointerEvent): void {
     shell.style.setProperty('--rail-w', `${width}px`);
     handle.setAttribute('aria-valuenow', String(width));
   };
-  const end = (endEvent: PointerEvent) => {
-    if (endEvent.pointerId !== pointerId) return;
+  const stop = () => {
     handle.removeEventListener('pointermove', move);
     handle.removeEventListener('pointerup', end);
     handle.removeEventListener('pointercancel', end);
     handle.removeEventListener('lostpointercapture', end);
     delete shell.dataset.railDragging;
+    cancelActiveDrag = undefined;
+  };
+  const end = (endEvent: PointerEvent) => {
+    if (endEvent.pointerId !== pointerId) return;
+    stop();
     if (width !== startWidth) setRailWidth(host, width);
+  };
+  cancelActiveDrag = () => {
+    stop();
+    shell.style.setProperty('--rail-w', `${startWidth}px`);
   };
   handle.addEventListener('pointermove', move);
   handle.addEventListener('pointerup', end);

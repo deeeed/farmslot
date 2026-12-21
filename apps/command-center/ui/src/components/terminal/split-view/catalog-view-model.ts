@@ -292,7 +292,12 @@ export function collectCatalogViewData(host: TerminalSplitViewHost): CatalogView
   const showNative = attentionActive || host._transportFilter !== 'tmux';
   const showTmux = attentionActive || host._transportFilter !== 'native';
   const nativeCount = standaloneNative.length + (copilotActive ? 1 : 0);
-  const tmuxCount = counts.all;
+  // A starred session whose pane is gone still lists a row, so it counts toward the total too.
+  const unavailableStarred = reconcileTerminalWatchlist(
+    host._workerWatchItems,
+    allMachineWorkers,
+  ).filter((entry) => !entry.live).length;
+  const tmuxCount = counts.all + unavailableStarred;
   const totalCount = nativeCount + tmuxCount + (attentionActive ? matchingAttentionRuns.length : 0);
   const visibleNativeCount = showNative ? matchingNative.length + (copilotMatches ? 1 : 0) : 0;
   const visibleTmuxCount = showTmux ? visibleWatchEntries.length + visibleLiveUnwatched.length : 0;
