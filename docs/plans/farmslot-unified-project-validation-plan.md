@@ -57,7 +57,7 @@ For tickets that span surfaces:
       "surface": "companion",
       "kind": "recipe",
       "recipe": "mobile-companion.recipe.json",
-      "prepareProfile": "sandbox-companion"
+      "prepareProfile": "sandbox-companion",
     },
   ],
 }

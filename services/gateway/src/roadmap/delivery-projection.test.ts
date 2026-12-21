@@ -671,7 +671,11 @@ test('a terminal run family stops claiming delivery is active once the item retu
     item: roadmapItem({ id: 'ri_active' }),
     backlogItems: [linked],
     runsByBacklogItemId: buildRunIndexByBacklogItem([
-      run('run_live', { backlogItemId: 'bk_cancelled', familyId: 'fam_live', status: 'monitoring' }),
+      run('run_live', {
+        backlogItemId: 'bk_cancelled',
+        familyId: 'fam_live',
+        status: 'monitoring',
+      }),
     ]),
     generatedAt: NOW,
   });
@@ -735,7 +739,9 @@ test('the snapshot hash ignores the order optional fields were assembled in', ()
   const base = buildPlanningContextProjection({
     backlogItem: backlogItem('bk_hash', { sourceRef: 'MANUAL-000030', roadmapItemId: 'ri_hash' }),
     roadmapItem: roadmapItem({ id: 'ri_hash' }),
-    backlogItems: [backlogItem('bk_hash', { sourceRef: 'MANUAL-000030', roadmapItemId: 'ri_hash' })],
+    backlogItems: [
+      backlogItem('bk_hash', { sourceRef: 'MANUAL-000030', roadmapItemId: 'ri_hash' }),
+    ],
     generatedAt: NOW,
   });
 

@@ -1,10 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import {
-  formatCompanionVersionSubtitle,
-  getCompanionEnvironment,
-} from '../lib/app-environment';
+import { formatCompanionVersionSubtitle, getCompanionEnvironment } from '../lib/app-environment';
 import { colors, fonts, spacing } from '../lib/theme';
 
 export function AppVersionBanner() {

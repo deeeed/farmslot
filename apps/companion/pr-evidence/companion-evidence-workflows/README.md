@@ -11,30 +11,30 @@ Before/after Android screenshots for Companion UX slices 3–6.
 
 Adds an evidence workspace, completeness summary, missing-evidence guidance, and direct fullscreen/diff actions.
 
-| Before | After |
-| --- | --- |
+| Before                                  | After                                  |
+| --------------------------------------- | -------------------------------------- |
 | ![](slice-3-evidence-viewer/before.png) | ![](slice-3-evidence-viewer/after.png) |
 
 ## Slice 4 — Diff/evidence coupling
 
 Adds a diff/evidence bridge with visual-pair status and fast actions back to evidence or terminal context.
 
-| Before | After |
-| --- | --- |
+| Before                                | After                                |
+| ------------------------------------- | ------------------------------------ |
 | ![](slice-4-diff-evidence/before.png) | ![](slice-4-diff-evidence/after.png) |
 
 ## Slice 5 — Contextual terminal steering
 
 Adds a steering card so the terminal opens with run/slot context and common remote-control actions.
 
-| Before | After |
-| --- | --- |
+| Before                                    | After                                    |
+| ----------------------------------------- | ---------------------------------------- |
 | ![](slice-5-terminal-steering/before.png) | ![](slice-5-terminal-steering/after.png) |
 
 ## Slice 6 — Settings diagnostics cleanup
 
 Keeps pairing/profile controls first and moves noisy environment/update diagnostics behind Advanced diagnostics.
 
-| Before | After |
-| --- | --- |
+| Before                                       | After                                       |
+| -------------------------------------------- | ------------------------------------------- |
 | ![](slice-6-settings-diagnostics/before.png) | ![](slice-6-settings-diagnostics/after.png) |

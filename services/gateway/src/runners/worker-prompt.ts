@@ -38,11 +38,7 @@ export async function resolveWorkerDispatchPrompt(
   vars: WorkerPromptVars,
 ): Promise<string> {
   const expandedVars = expandWorkerPromptVars(vars);
-  const template = await loadWorkerPromptTemplate(
-    project,
-    WORKER_DISPATCH_TEMPLATE,
-    expandedVars,
-  );
+  const template = await loadWorkerPromptTemplate(project, WORKER_DISPATCH_TEMPLATE, expandedVars);
   if (!template) {
     throw new Error(
       `Missing worker dispatch prompt template for project '${project}' ` +
