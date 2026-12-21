@@ -1,16 +1,7 @@
 // clip.ts: drop.push, drop.list and drop.compare,
 // shared hub for copy-ready snippets, links, and sandboxed artifacts for farm admins.
 import { createHash, randomUUID } from 'node:crypto';
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { chmodSync, mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 
 import {
@@ -42,6 +33,7 @@ import { GatewayMethodError } from '../core/method-error.js';
 import { redactLogContent } from '../observability/log-registry.js';
 import { resourceRevisions } from '../resources/revisions.js';
 
+import { atomicWriteFile, readDropIndex, writeDropIndex } from './clip-index.js';
 import {
   capPreviousRevisions,
   CLIP_ID_RE,
@@ -51,7 +43,6 @@ import {
   purgeReplacedBlobs,
   readBlob,
   renameLegacyBlobs,
-  withValidPrevious,
 } from './clip-revisions.js';
 
 const BASE64_MAX_LENGTH = Math.ceil(DROP_ARTIFACT_MAX_BYTES / 3) * 4;
@@ -69,10 +60,6 @@ function resolveClipsDir(): string {
   return path.join(currentFarmPaths('gateway').data.root, 'clips');
 }
 
-function indexFilePath(dir: string): string {
-  return path.join(dir, 'index.json');
-}
-
 function blobsDirPath(dir: string): string {
   return path.join(dir, 'blobs');
 }
@@ -88,93 +75,10 @@ function ensureClipsDirs(dir: string): void {
   }
 }
 
-function atomicWriteFile(filePath: string, data: string | Buffer): void {
-  const dir = path.dirname(filePath);
-  const tmpPath = path.join(dir, `.${path.basename(filePath)}.${randomUUID()}.tmp`);
-  try {
-    writeFileSync(tmpPath, data, { mode: 0o600 });
-    renameSync(tmpPath, filePath);
-  } catch (err) {
-    try {
-      unlinkSync(tmpPath);
-    } catch {
-      // Ignore cleanup failures after a failed write.
-    }
-    throw err;
-  }
-}
-
-function isStoredClip(value: unknown): value is DropItem {
-  if (!value || typeof value !== 'object') return false;
-  const candidate = value as Record<string, unknown>;
-  if (
-    typeof candidate.id !== 'string' ||
-    !candidate.id ||
-    (candidate.kind !== 'text' && candidate.kind !== 'link' && candidate.kind !== 'artifact') ||
-    typeof candidate.text !== 'string' ||
-    typeof candidate.principalId !== 'string' ||
-    typeof candidate.createdAt !== 'string'
-  ) {
-    return false;
-  }
-  if (candidate.artifact !== undefined) {
-    const art = candidate.artifact as Record<string, unknown> | null;
-    if (
-      !art ||
-      typeof art !== 'object' ||
-      typeof art.contentType !== 'string' ||
-      !isDropArtifactContentType(art.contentType) ||
-      typeof art.byteLength !== 'number' ||
-      typeof art.sha256 !== 'string' ||
-      typeof art.path !== 'string'
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/** Drops stored while `/api/clips/` was served keep that path on disk; they read as `/api/drops/`. */
-function withDropContentPath(drop: DropItem): DropItem {
-  if (!drop.artifact?.path.startsWith('/api/clips/')) return drop;
-  return { ...drop, artifact: { ...drop.artifact, path: `/api/drops/${drop.id}/content` } };
-}
-
-/** The drops an index holds, and whether every entry was kept exactly as stored. */
-function parseIndex(text: string): { drops: DropItem[]; complete: boolean } {
-  let raw: { clips?: unknown } | null;
-  try {
-    raw = JSON.parse(text) as { clips?: unknown } | null;
-  } catch {
-    // Not JSON: the caller reports it and keeps a copy.
-    return { drops: [], complete: false };
-  }
-  if (!Array.isArray(raw?.clips)) return { drops: [], complete: false };
-  const stored = raw.clips.filter(isStoredClip).slice(0, DROP_HISTORY_LIMIT);
-  const drops = stored.map((drop) => withValidPrevious(withDropContentPath(drop)));
-  const complete =
-    stored.length === raw.clips.length &&
-    drops.every((drop, index) => drop.previous === stored[index]?.previous);
-  return { drops, complete };
-}
-
 function ensureLoaded(): string {
   const dir = resolveClipsDir();
   if (loadedDir === dir) return dir;
-  clips = [];
-  const file = indexFilePath(dir);
-  if (existsSync(file)) {
-    const text = readFileSync(file, 'utf8');
-    const { drops, complete } = parseIndex(text);
-    if (!complete) {
-      // The next push rewrites the index without what could not be read, so keep all of it first.
-      const digest = createHash('sha256').update(text).digest('hex').slice(0, 12);
-      const copy = path.join(dir, `index.damaged-${digest}.json`);
-      if (!existsSync(copy)) atomicWriteFile(copy, text);
-      console.warn(`[drop] persisted index ${file} is damaged; the original is kept in ${copy}`);
-    }
-    clips = drops;
-  }
+  clips = readDropIndex(dir);
   loadedDir = dir;
   renameLegacyBlobs(blobsDirPath(dir), clips);
   return dir;
@@ -182,7 +86,7 @@ function ensureLoaded(): string {
 
 function persistIndex(dir: string, next: DropItem[]): void {
   ensureClipsDirs(dir);
-  atomicWriteFile(indexFilePath(dir), `${JSON.stringify({ version: 1, clips: next }, null, 2)}\n`);
+  writeDropIndex(dir, next);
 }
 
 function optionalText(value: unknown, name: string, max: number): string | undefined {

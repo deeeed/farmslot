@@ -296,3 +296,23 @@ test('a push after a partial load leaves the unread entries in a copy of the ind
   reloadClipsForTests();
   assert.equal(copies().length, 1, 'a readable index is not copied');
 });
+
+test('an index of another version or with bytes that are not UTF-8 is copied byte for byte', (t) => {
+  const dir = path.dirname(store(t));
+  push('A');
+  const index = path.join(dir, 'index.json');
+  const current = readFileSync(index);
+  const at = current.indexOf('farm-automation');
+  const cases = [
+    Buffer.from(current.toString('utf8').replace('"version": 1', '"version": 2, "extra": "kept"')),
+    Buffer.concat([current.subarray(0, at), Buffer.from([0xff]), current.subarray(at)]),
+  ];
+  for (const [round, bytes] of cases.entries()) {
+    writeFileSync(index, bytes);
+    reloadClipsForTests();
+    push('B', `later-${round}`);
+    const copies = readdirSync(dir).filter((name) => name.startsWith('index.damaged-'));
+    assert.equal(copies.length, round + 1);
+    assert.ok(copies.some((name) => readFileSync(path.join(dir, name)).equals(bytes)));
+  }
+});

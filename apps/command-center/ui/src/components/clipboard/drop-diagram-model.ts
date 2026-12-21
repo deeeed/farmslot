@@ -164,22 +164,31 @@ export function extractDiagramBlocks(text: string, contentType: string): Diagram
 }
 
 const ALIGN_MAX_CELLS = 4_000_000;
-const ALIGN_LOOKAHEAD = 200;
+
+/**
+ * For diagrams too long to align: an equal line keeps its raw text wherever it now is. Refuses when
+ * that line was written in two ways, because which of them stays would be a guess.
+ */
+function reuseByContent(before: string[], next: string[], block: LocatedBlock): string[] {
+  const rawOf = new Map<string, string | undefined>();
+  for (const raw of before) {
+    const line = block.decode(raw);
+    rawOf.set(line, !rawOf.has(line) || rawOf.get(line) === raw ? raw : undefined);
+  }
+  return next.map((line) => {
+    if (!rawOf.has(line)) return block.encode(line);
+    const raw = rawOf.get(line);
+    if (raw === undefined)
+      throw new Error('This diagram is too long for an edit this large. Make smaller edits.');
+    return raw;
+  });
+}
 
 /** Lines between the first and last edit: reuses the longest sequence of lines common to both. */
 function alignLines(before: string[], next: string[], block: LocatedBlock): string[] {
-  const decoded = before.map(block.decode);
   const width = next.length + 1;
-  if ((before.length + 1) * width > ALIGN_MAX_CELLS) {
-    // Too long to align exactly: take the next equal line a little further on.
-    let from = 0;
-    return next.map((line) => {
-      const at = decoded.slice(from, from + ALIGN_LOOKAHEAD).indexOf(line);
-      if (at < 0) return block.encode(line);
-      from += at + 1;
-      return before[from - 1]!;
-    });
-  }
+  if ((before.length + 1) * width > ALIGN_MAX_CELLS) return reuseByContent(before, next, block);
+  const decoded = before.map(block.decode);
   // Longest common subsequence of the lines from each pair of positions on.
   const common = new Uint32Array((before.length + 1) * width);
   for (let i = before.length - 1; i >= 0; i--)

@@ -486,7 +486,6 @@
     "services/gateway/src/llm/index.ts": 1210,
     "services/gateway/src/machine-parking/journal.ts": 545,
     "services/gateway/src/methods/acceptance-evidence.ts": 596,
-    "services/gateway/src/methods/clip.ts": 536,
     "services/gateway/src/methods/config.ts": 671,
     "services/gateway/src/methods/decision-advice.ts": 620,
     "services/gateway/src/methods/dispatch/execute.ts": 2372,

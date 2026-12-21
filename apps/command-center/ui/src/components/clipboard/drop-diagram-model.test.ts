@@ -113,6 +113,19 @@ test('edits at both ends of a very long diagram rewrite no other line', () => {
     replaceDiagram(text, HTML, block!, `graph LR\n${rows}`.replace('A3999 ', 'Z ')),
     text.replace('graph TD', 'graph LR').replace('A3999 --> B', 'Z --&gt; B'),
   );
+  const cut = rows.slice(rows.indexOf('A300 '));
+  assert.equal(
+    replaceDiagram(text, HTML, block!, `graph TD\n${cut}`.replace('A3999 ', 'Z ')),
+    text.replace(rows, cut).replace('A3999 --> B', 'Z --&gt; B'),
+  );
+});
+
+test('a very long diagram that writes one line in two ways refuses a wide edit', () => {
+  const rows = Array.from({ length: 4000 }, (_, index) => `A${index} --> B`).join('\n');
+  const text = `<pre class=mermaid>\ngraph TD\nX --> Y\nX --&gt; Y\n${rows}\n</pre>`;
+  const [block] = extractDiagramBlocks(text, HTML);
+  const next = block!.source.replace('graph TD', 'graph LR').replace('A3999 ', 'Z ');
+  assert.throws(() => replaceDiagram(text, HTML, block!, next), /too long/);
 });
 
 test('CRLF documents keep their line ends', () => {
