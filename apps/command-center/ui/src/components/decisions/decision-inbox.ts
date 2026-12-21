@@ -188,7 +188,7 @@ export class DecisionInbox extends LitElement implements NeedsYouKeyboardHost {
     return canActOn(this._observation);
   }
 
-  private _assertReady(decision: PendingDecision): Promise<void> {
+  private _assertReady(decision: PendingDecision): Promise<PendingDecision> {
     return assertInboxDecisionReady(decision.id);
   }
 
@@ -224,7 +224,7 @@ export class DecisionInbox extends LitElement implements NeedsYouKeyboardHost {
         await this._applyImprovement(decision);
         return;
       }
-      await resolveInboxDecision(decisionId, actionId);
+      await resolveInboxDecision(decisionId, actionId, decision);
     } catch (error) {
       this._resolveErrors = new Map([
         ...this._resolveErrors,
