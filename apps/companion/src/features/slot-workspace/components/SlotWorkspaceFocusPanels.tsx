@@ -1,10 +1,11 @@
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
+import { shortFamilyId } from '@farmslot/protocol';
+
 import { BeforeAfterPreview } from '../../../components/BeforeAfterPreview';
 import type { ArtifactHttpHeaders, VisualArtifactPair } from '../../../lib/artifact-url';
 import type { SlotFamilyContextSummary } from '../../../lib/slot-family-context';
 import { colors } from '../../../lib/theme';
-import { shortId } from '../../workspace-shared/format';
 import { slotWorkspaceStyles as styles } from '../styles/slot-workspace.styles';
 
 import { WorkspaceAction } from './SlotWorkspacePrimitives';
@@ -128,7 +129,7 @@ export function SlotMissingGateFocusPanel({
         <WorkspaceAction label="Run detail" value="open" onPress={onOpenRun} />
         <WorkspaceAction
           label="Family"
-          value={familySummary ? shortId(familySummary.familyId) : '-'}
+          value={shortFamilyId(familySummary?.familyId)}
           onPress={onOpenFamily}
           disabled={!familySummary}
         />

@@ -1,0 +1,1 @@
+- Add `evalRunProvenanceView`, the operator-only eval reference model Command Center and Companion share (reference source, base and reference head, dataset, case, Skills source, harness and comparison eligibility), and `shortFamilyId`, which keeps the distinguishing hash of `experiment-…` family ids.

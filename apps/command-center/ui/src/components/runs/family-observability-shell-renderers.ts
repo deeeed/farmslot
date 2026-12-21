@@ -5,7 +5,7 @@ import type {
   FamilyObservabilitySnapshot,
   PRStatus,
 } from '@farmslot/protocol';
-import { githubPullUrl, parseGitHubRef } from '@farmslot/protocol';
+import { githubPullUrl, parseGitHubRef, shortFamilyId } from '@farmslot/protocol';
 
 import { colors } from '../../styles/theme-tokens.js';
 
@@ -120,7 +120,7 @@ export function renderFamilyMetricsGrid(options: FamilyMetricsRenderOptions): Te
     <div class="metrics-grid">
       <div class="metric-card">
         <div class="metric-label">Family</div>
-        <div class="metric-value">${snapshot.familyId.slice(0, 8)}</div>
+        <div class="metric-value">${shortFamilyId(snapshot.familyId)}</div>
       </div>
       <div class="metric-card">
         <div class="metric-label">Origin</div>

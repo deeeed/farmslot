@@ -2,6 +2,9 @@ import { useRouter } from 'expo-router';
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { shortFamilyId } from '@farmslot/protocol';
+
+import { shortId } from '../features/workspace-shared/format';
 import { useSlotWorkspaceTabs } from '../features/workspace-shared/slot-workspace-tabs';
 import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '../lib/artifact-url';
 import { colors, fonts, radii, spacing } from '../lib/theme';
@@ -367,7 +370,7 @@ export function RunWorkspaceNav({
     {
       id: 'family',
       label: 'Family',
-      meta: familyId ? shortId(familyId) : 'No family',
+      meta: familyId ? shortFamilyId(familyId) : 'No family',
       disabled: !familyId,
       onPress: () => {
         if (!familyId) return;
@@ -695,11 +698,6 @@ export function RunWorkspaceNav({
 function navRank(priority: WorkspaceNavTarget[], target: WorkspaceNavTarget): number {
   const index = priority.indexOf(target);
   return index >= 0 ? index : priority.length;
-}
-
-function shortId(value: string): string {
-  if (value.length <= 10) return value;
-  return `${value.slice(0, 8)}…`;
 }
 
 function familyRetrospectiveNavMeta(

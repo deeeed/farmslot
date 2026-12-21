@@ -1,0 +1,2 @@
+- Run Detail shows an operator-only Eval reference strip on eval runs: the linked reference PR, git ref, prior run or package, base and reference head commits, dataset, case, Skills source, harness and comparison eligibility.
+- Eval family ids read `experiment-1a2b3c4d` instead of `experime`.

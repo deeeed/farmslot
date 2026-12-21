@@ -2,12 +2,12 @@ import { useRouter } from 'expo-router';
 import React, { useCallback } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
-import type { RunFamilyGroup } from '@farmslot/protocol';
+import { type RunFamilyGroup, shortFamilyId } from '@farmslot/protocol';
 
 import { colors } from '../../../lib/theme';
 import { familySectionRouteContextParams } from '../../../lib/workspace-navigation';
 import { relativeTime } from '../../workspace-shared/format';
-import { familyRetrospectiveLabel, formatFamilyMeta, shortFamilyId } from '../runs-list-model';
+import { familyRetrospectiveLabel, formatFamilyMeta } from '../runs-list-model';
 import { runsFamilyStyles as styles } from '../styles/runs-family.styles';
 
 import { ProjectBadge } from './ProjectBadge';

@@ -6,6 +6,7 @@ import '../blocked-run-recovery.js';
 import '../run-pipeline.js';
 import '../run-pipeline-mini.js';
 import '../run-tag-editor.js';
+import '../run-eval-provenance.js';
 import '../../shared/evidence-reviewer.js';
 import '../../shared/media-lightbox.js';
 import '../composed-evidence-view.js';

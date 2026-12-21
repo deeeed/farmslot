@@ -7,7 +7,12 @@ import type {
   SlotStatus,
   TaskProgressSummary,
 } from '@farmslot/protocol';
-import { cancelledRunSlotHold, isTerminalRunStatus, runDisplayTitle } from '@farmslot/protocol';
+import {
+  cancelledRunSlotHold,
+  isTerminalRunStatus,
+  runDisplayTitle,
+  shortFamilyId,
+} from '@farmslot/protocol';
 import {
   fleetBehindDefaultIfBehind,
   fleetSlotBranch,
@@ -219,7 +224,7 @@ export class SlotCard extends LitElement {
           </div>`
         : nothing}
       ${s.currentFamilyId
-        ? html`<div class="runner">family:${s.currentFamilyId.slice(0, 8)}</div>`
+        ? html`<div class="runner">family:${shortFamilyId(s.currentFamilyId)}</div>`
         : nothing}
       ${s.runner
         ? html`<div class="runner">
@@ -373,7 +378,7 @@ export class SlotCard extends LitElement {
           class="run-family-link"
           @click=${(e: Event) => e.stopPropagation()}
         >
-          family ${run.familyId.slice(0, 8)}
+          family ${shortFamilyId(run.familyId)}
         </a>
       </div>
       ${run.summary ? html`${renderRunTitle(run, 'run-summary')}` : ''}

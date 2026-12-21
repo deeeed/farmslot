@@ -1,7 +1,7 @@
 import { useRouter } from 'expo-router';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
-import { extractRunArtifactManifest, type Run } from '@farmslot/protocol';
+import { extractRunArtifactManifest, type Run, shortFamilyId } from '@farmslot/protocol';
 
 import {
   CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
@@ -262,7 +262,7 @@ export function SlotDiffCockpit({
         />
         <ContextTile
           label="Family"
-          value={run?.familyId ? shortId(run.familyId) : '-'}
+          value={shortFamilyId(run?.familyId)}
           disabled={!run?.familyId}
           onPress={() => {
             if (!run?.familyId) return;
@@ -358,9 +358,6 @@ export function ContextTile({
     );
   }
   return <View style={styles.contextMetric}>{content}</View>;
-}
-export function shortId(value: string): string {
-  return value.length <= 10 ? value : `${value.slice(0, 8)}…`;
 }
 export function routeParamString(value: string | string[] | undefined): string {
   if (Array.isArray(value)) return value[0] ?? '';

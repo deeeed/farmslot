@@ -10,6 +10,7 @@ import {
   parseGitHubRef,
   type PRStatus,
   type RelatedRunSummary,
+  shortFamilyId,
 } from '@farmslot/protocol';
 
 import { colors } from '../../styles/theme-tokens.js';
@@ -401,7 +402,7 @@ export function renderRelatedByTicket(
               </div>
               ${renderRunTitle(group.latest, 'run-item-title')}
               <div class="run-item-meta">
-                family ${group.familyId.slice(0, 8)} · ${group.latest.branch ?? 'no branch'} ·
+                family ${shortFamilyId(group.familyId)} · ${group.latest.branch ?? 'no branch'} ·
                 ${group.runs.length === 1
                   ? formatCreatedAt(group.latest.createdAt)
                   : `${formatCreatedAt(group.oldest.createdAt)} → ${formatCreatedAt(

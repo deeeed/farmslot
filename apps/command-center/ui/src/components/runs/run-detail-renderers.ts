@@ -29,6 +29,7 @@ import {
   type RunListRow,
   runOutputCloseUnavailableReason,
   runRecoveryHints,
+  shortFamilyId,
   type TaskLiveSpend,
   type TaskProgressStructured,
 } from '@farmslot/protocol';
@@ -846,7 +847,7 @@ export function renderRunDetailView(ctx: RunDetailViewContext) {
           ${r.qaAfterReview.error ? html`<p>${r.qaAfterReview.error}</p>` : nothing}
         </div>`
       : nothing}
-    ${renderRunCost(r)}
+    ${renderRunCost(r)} <run-eval-provenance .run=${r}></run-eval-provenance>
     <div class="meta">
       <div class="meta-item">
         <div class="meta-label">ID</div>
@@ -876,8 +877,11 @@ export function renderRunDetailView(ctx: RunDetailViewContext) {
       <div class="meta-item">
         <div class="meta-label">Family</div>
         <div class="meta-value">
-          <a href=${familyHref} style="color:${colors.accent}; text-decoration:none"
-            >${r.familyId.slice(0, 8)}</a
+          <a
+            href=${familyHref}
+            title=${r.familyId}
+            style="color:${colors.accent}; text-decoration:none"
+            >${shortFamilyId(r.familyId)}</a
           >
         </div>
       </div>

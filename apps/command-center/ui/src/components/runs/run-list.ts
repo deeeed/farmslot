@@ -26,6 +26,7 @@ import {
   runFamilyKey,
   runListEvidenceSummary,
   runWorkerEffort,
+  shortFamilyId,
   slotMachineMap,
 } from '@farmslot/protocol';
 import { type ResourceQuery, resourceQuery } from '@farmslot/protocol/client-cache';
@@ -50,6 +51,7 @@ import {
 } from '../../state.js';
 import { colors } from '../../styles/theme-tokens.js';
 import { SLOT_OPERATION_TIMEOUT_MS } from '../../utils/resource-operation-timeout.js';
+import { shortId } from '../../utils/short-id.js';
 import { navigateHash, replaceHistoryEntryState } from '../../utils/url-state.js';
 import { evalRunBadgeStyles, renderEvalRunBadge } from '../shared/eval-run-badge.js';
 import { flowBadgeStyles, renderFlowBadge } from '../shared/flow-badge.js';
@@ -140,10 +142,6 @@ import {
   runStatusColor,
   summarizeEligibilityReasons,
 } from './run-utils.js';
-
-function shortId(id: string): string {
-  return id.slice(0, 8);
-}
 
 const TABLE_SORT_PAIRS = {
   project: 'project-desc',
@@ -1235,7 +1233,7 @@ export class RunList extends RunListState {
                 this._persistHashState();
               }}
             >
-              family:${shortId(group.familyId)}
+              family:${shortFamilyId(group.familyId)}
             </a>
             <a
               class="family-link"

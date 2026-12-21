@@ -9,6 +9,7 @@ import {
   runStepDisplayDetail,
   type RunStepDisplayStatus,
   runStepDisplayStatus,
+  shortFamilyId,
 } from '@farmslot/protocol';
 import { runTerminalView } from '@farmslot/review-dispatch';
 
@@ -287,7 +288,7 @@ export function RunFocusedArtifactCard({
         />
         <CockpitTile
           label="Family"
-          value={shortId(familyId)}
+          value={shortFamilyId(familyId)}
           onPress={onOpenFamily}
           disabled={!familyId}
         />
@@ -999,7 +1000,7 @@ export function RunWorkspaceCockpit({
         />
         <CockpitTile
           label="Family"
-          value={shortId(familyId)}
+          value={shortFamilyId(familyId)}
           onPress={onOpenFamily}
           disabled={!familyId}
         />
@@ -1186,10 +1187,6 @@ export function collectArtifactStrings(value: unknown, artifacts: Set<string>) {
   if (typeof value === 'object') {
     Object.values(value).forEach((item) => collectArtifactStrings(item, artifacts));
   }
-}
-export function shortId(value: string | null | undefined): string {
-  if (!value) return '-';
-  return value.length > 10 ? `${value.slice(0, 8)}…` : value;
 }
 export function routeParamString(value: string | string[] | undefined): string {
   if (Array.isArray(value)) return value[0] ?? '';

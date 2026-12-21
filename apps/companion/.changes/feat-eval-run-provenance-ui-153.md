@@ -1,0 +1,2 @@
+- Run Detail shows an operator-only Eval reference card on eval runs, with the same reference, commits, dataset, Skills source, harness and comparison eligibility as Command Center.
+- Eval family ids read `experiment-1a2b3c4d` instead of `experime…`.

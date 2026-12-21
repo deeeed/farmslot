@@ -862,3 +862,14 @@ test('review chain displays per-generation +delta for warm runs and cumulative c
   assert.match(view, /\+\$1\.75 \(\$3\.13 total\)/);
   assert.match(view, /\+\$1\.74 \(\$4\.87 total\)/);
 });
+
+test('an eval run mounts its reference strip and keeps the family hash readable', () => {
+  const evalRun: Run = {
+    ...run,
+    lane: 'comparison',
+    familyId: 'experiment-0123456789abcdef0123',
+  };
+  const view = renderRunDetailView({ ...context(), run: evalRun });
+  assert.match(litText(view), /<run-eval-provenance/);
+  assert.match(litText(view), />experiment-01234567</);
+});

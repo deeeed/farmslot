@@ -1,6 +1,7 @@
 import { html, nothing } from 'lit';
 
 import type { SlotStatus } from '@farmslot/protocol';
+import { shortFamilyId } from '@farmslot/protocol';
 
 import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
 import { runFamilyHash } from '../../utils/run-inventory-hash.js';
@@ -44,7 +45,7 @@ export function renderSlotViewSidebarInfo(view: SlotView) {
       ${slot.currentFamilyId
         ? html`
             <span class="sv-info-key">Family</span>
-            <span class="sv-info-val">${slot.currentFamilyId.slice(0, 8)}</span>
+            <span class="sv-info-val">${shortFamilyId(slot.currentFamilyId)}</span>
           `
         : ''}
       ${slot.currentLane
@@ -220,7 +221,7 @@ export function renderSlotViewInfoPanel(view: SlotView) {
                       : ''}
                     <span
                       style="padding:1px 6px; border-radius:3px; font-size:10px; font-weight:600; background:${colors.bgCard}22; color:${colors.textMuted}"
-                      >family:${view._linkedRun.familyId.slice(0, 8)}</span
+                      >family:${shortFamilyId(view._linkedRun.familyId)}</span
                     >
                     <a
                       href=${runFamilyHash(view._linkedRun.familyId)}

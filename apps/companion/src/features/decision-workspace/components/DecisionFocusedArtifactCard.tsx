@@ -1,6 +1,8 @@
 import React from 'react';
 import { ScrollView, Text, View } from 'react-native';
 
+import { shortFamilyId } from '@farmslot/protocol';
+
 import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '../../../lib/artifact-url';
 import { diffArtifactCandidate } from '../../../lib/diff';
 import { artifactFilterParamForArtifactPath } from '../../../lib/workspace-navigation';
@@ -125,7 +127,7 @@ export const DecisionFocusedArtifactCard = React.memo(function DecisionFocusedAr
         />
         <DecisionCockpitTile
           label="Family"
-          value={familyId ? shortId(familyId) : '-'}
+          value={familyId ? shortFamilyId(familyId) : '-'}
           onPress={onOpenFamily}
           disabled={!familyId}
         />

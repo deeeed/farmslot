@@ -11,6 +11,7 @@ import {
   resolveRunSlotId,
   type RunListResult,
   type RunListRow,
+  shortFamilyId,
 } from '@farmslot/protocol';
 import { type ResourceQuery, resourceQuery } from '@farmslot/protocol/client-cache';
 
@@ -159,7 +160,7 @@ export function summarizeComparePickerFamilyLane(
     familyRuns.length === 1
       ? 'production root only'
       : `${familyRuns.length} runs · ${comparisonCount} comparison sibling${comparisonCount === 1 ? '' : 's'}`;
-  const headline = `Family ${familyId.slice(0, 8)} · ${siblingLabel}`;
+  const headline = `Family ${shortFamilyId(familyId)} · ${siblingLabel}`;
   const forkHint = hasComparisonLane
     ? 'Your fork joins this comparison family on a new variant lane.'
     : familyRuns.length === 1

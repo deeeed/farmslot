@@ -3,6 +3,7 @@ import {
   type QuickAskConfig,
   type QuickAskContext,
   resolveQuickAsksForContext,
+  shortFamilyId,
 } from '@farmslot/protocol';
 
 import type { GlobalFilters } from '../store/filters';
@@ -163,7 +164,7 @@ function resolveScreenIdentity(
 ): ResolvedScreenIdentity {
   const path = stripTabGroup(pathname);
   const shortRun = workspace.runId ? shortId(workspace.runId) : null;
-  const shortFamily = workspace.familyId ? shortId(workspace.familyId) : null;
+  const shortFamily = workspace.familyId ? shortFamilyId(workspace.familyId) : null;
   const shortDecision = workspace.decisionId ? shortId(workspace.decisionId) : null;
   const sessionId = firstParam(params.sessionId);
 

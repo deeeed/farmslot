@@ -46,10 +46,6 @@ export const RUNS_SCOPE_OPTIONS: readonly SegmentedControlOption<RunsScopeTab>[]
   { value: 'all', label: 'History' },
 ];
 
-export function shortFamilyId(id: string): string {
-  return id.length > 8 ? id.slice(0, 8) : id;
-}
-
 export function familyRetrospectiveLabel(group: RunFamilyGroup): string | null {
   if (group.pendingRetrospectiveCount > 0) {
     return `${group.pendingRetrospectiveCount} retro pending`;

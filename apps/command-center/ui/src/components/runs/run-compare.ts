@@ -13,6 +13,7 @@ import {
   type RunListResult,
   type RunListRow,
   type RunStep,
+  shortFamilyId,
   sortRunsForFamilyView,
   sourceObservationAge,
   viewTextField,
@@ -43,17 +44,14 @@ import {
 const RAW_PREVIEW_LIMIT = 1800;
 const ARTIFACT_PREVIEW_LIMIT = 8;
 
+const GRADE_COLORS: Record<string, string> = {
+  good: colors.statusOk,
+  ok: colors.statusWarn,
+  bad: colors.statusFail,
+};
+
 function gradeColor(semantic: string): string {
-  switch (semantic) {
-    case 'good':
-      return colors.statusOk;
-    case 'ok':
-      return colors.statusWarn;
-    case 'bad':
-      return colors.statusFail;
-    default:
-      return colors.textMuted;
-  }
+  return GRADE_COLORS[semantic] ?? colors.textMuted;
 }
 
 @customElement('run-compare')
@@ -444,7 +442,7 @@ export class RunCompare extends LitElement {
           <span class="meta-label">ID</span>
           <span class="meta-value">${run.id.slice(0, 8)}</span>
           <span class="meta-label">Family</span>
-          <span class="meta-value">${run.familyId.slice(0, 8)}</span>
+          <span class="meta-value">${shortFamilyId(run.familyId)}</span>
           <span class="meta-label">Family root</span>
           <span class="meta-value">${run.familyRootTicketOrPr ?? '-'}</span>
           <span class="meta-label">Project</span>
