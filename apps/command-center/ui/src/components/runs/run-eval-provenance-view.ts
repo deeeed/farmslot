@@ -51,6 +51,13 @@ export const evalProvenanceStyles = css`
   a {
     color: ${unsafeCSS(colors.accent)};
     text-decoration: none;
+    cursor: pointer;
+  }
+  a:hover {
+    color: ${unsafeCSS(colors.textPrimary)};
+  }
+  a:focus-visible {
+    outline: 2px solid ${unsafeCSS(colors.accent)};
   }
   .title {
     overflow-wrap: anywhere;
@@ -98,8 +105,15 @@ function renderEligibility(eligibility: EvalEligibilityView) {
   >`;
 }
 
-/** The operator-only reference strip; `readError` is why the trial result could not be read. */
-export function renderEvalProvenance(view: EvalRunProvenanceView, readError?: string) {
+/**
+ * The operator-only reference strip. `readError` is why the last trial read failed; with
+ * `saved`, the strip still shows the previous answer, so it says that answer may be out of date.
+ */
+export function renderEvalProvenance(
+  view: EvalRunProvenanceView,
+  readError?: string,
+  saved = false,
+) {
   const { reference, eligibility } = view;
   return html`<section
     class="strip"
@@ -132,7 +146,7 @@ export function renderEvalProvenance(view: EvalRunProvenanceView, readError?: st
     </dl>
     ${readError
       ? html`<div class="warn" role="status" data-testid="eval-provenance-error">
-          Eval result unavailable: ${readError}
+          ${saved ? 'Eval result may be out of date' : 'Eval result unavailable'}: ${readError}
         </div>`
       : nothing}
     ${eligibility?.reason

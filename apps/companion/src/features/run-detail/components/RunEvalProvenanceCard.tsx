@@ -12,11 +12,11 @@ import {
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
+import { ResourceReadStatus } from '../../../components/ResourceReadStatus';
 import { useResourceQuery } from '../../../hooks/useResourceQuery';
 import { toast } from '../../../lib/feedback';
-import { readErrorMessage } from '../../../lib/resource-read-status';
+import { getResourceCache } from '../../../lib/resource-cache';
 import { colors, fonts, radii, spacing } from '../../../lib/theme';
-import { heldConnectionCurrent } from '../../../store/held-connection';
 
 const TONE_COLORS: Record<EvalEligibilityTone, string> = {
   pending: colors.textMuted,
@@ -50,8 +50,6 @@ export function RunEvalProvenanceCard({ run }: { run: Run }) {
 
   const { reference, eligibility } = view;
   const link = reference?.link;
-  const readError =
-    query && !observation.data ? readErrorMessage(observation, heldConnectionCurrent()) : undefined;
   const openReference = (target: EvalReferenceLink) =>
     target.kind === 'run'
       ? router.push({ pathname: '/run/[id]', params: { id: target.runId } })
@@ -80,7 +78,7 @@ export function RunEvalProvenanceCard({ run }: { run: Run }) {
           <Text style={link ? styles.link : null}>{reference.label}</Text>
           {reference.title ? ` ${reference.title}` : ''}
         </Text>
-      ) : view.hasTrial && !readError ? (
+      ) : view.hasTrial && !observation.error ? (
         <Text style={styles.muted}>Loading reference…</Text>
       ) : null}
       {view.tickets.map(({ ref, url }) => (
@@ -101,10 +99,13 @@ export function RunEvalProvenanceCard({ run }: { run: Run }) {
           </Text>
         ))}
       </View>
-      {readError ? (
-        <Text testID="companion-eval-provenance-error" style={styles.warn}>
-          Eval result unavailable: {readError}
-        </Text>
+      {query ? (
+        <ResourceReadStatus
+          observation={observation}
+          label="eval result"
+          onRetry={() => void getResourceCache()?.retry(query)}
+          collapseWhenIdle
+        />
       ) : null}
       {eligibility?.reason ? <Text style={styles.muted}>{eligibility.reason}</Text> : null}
     </View>

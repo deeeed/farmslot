@@ -30,6 +30,7 @@ import { openMediaLightbox } from '../shared/media-lightbox.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 import { runArtifactUrl } from '../workspace/workspace-artifacts.js';
 
+import { semanticColor } from './family-observability-display-model.js';
 import { runCompareStyles } from './run-compare-styles.js';
 import {
   formatDuration,
@@ -43,16 +44,6 @@ import {
 
 const RAW_PREVIEW_LIMIT = 1800;
 const ARTIFACT_PREVIEW_LIMIT = 8;
-
-const GRADE_COLORS: Record<string, string> = {
-  good: colors.statusOk,
-  ok: colors.statusWarn,
-  bad: colors.statusFail,
-};
-
-function gradeColor(semantic: string): string {
-  return GRADE_COLORS[semantic] ?? colors.textMuted;
-}
 
 @customElement('run-compare')
 export class RunCompare extends LitElement {
@@ -467,9 +458,9 @@ export class RunCompare extends LitElement {
               ? html`
                   <span
                     class="grade-inline"
-                    style="background:${gradeColor(
+                    style="background:${semanticColor(
                       run.humanGrade.recipe_semantic,
-                    )}22; color:${gradeColor(run.humanGrade.recipe_semantic)}"
+                    )}22; color:${semanticColor(run.humanGrade.recipe_semantic)}"
                     >${run.humanGrade.recipe_semantic}</span
                   >
                 `

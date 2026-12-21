@@ -5,6 +5,7 @@ import type {
   EvalComparisonEligibility,
   EvalPackageSource,
   RunEngineState,
+  RunSkillsSourceOverride,
 } from '../../src/index.js';
 import {
   type EvalProvenanceTrialResult,
@@ -28,7 +29,7 @@ const evalExperiment: NonNullable<RunEngineState['evalExperiment']> = {
 const run = {
   id: 'run-1',
   lane: 'comparison' as const,
-  ticketOrPr: 'EVAL-0123456789AB',
+  ticketOrPr: 'EVAL-012345678901',
   engineState: { evalExperiment },
 };
 
@@ -112,7 +113,7 @@ test('git-ref, prior-run and package references each keep their own identity', (
 test('a source with no base falls back to the commit the trial started from', () => {
   const started = {
     ...run,
-    startRef: { requestedRef: 'main', resolvedSha: BASE, source: 'explicit' as const },
+    startRef: { requestedRef: 'main', resolvedSha: BASE, source: { kind: 'manual' as const } },
   };
   const source: EvalPackageSource = { kind: 'package', packageId: 'pkg-12' };
   assert.equal(facts(evalRunProvenanceView(started, result(source))).base, 'a1b2c3d');
@@ -120,15 +121,15 @@ test('a source with no base falls back to the commit the trial started from', ()
 });
 
 test('skills provenance names ref, short sha and dirty state', () => {
-  const skills = {
-    mode: 'ref' as const,
+  const skills: RunSkillsSourceOverride = {
+    mode: 'ref',
     requestedRef: 'feat/loop',
     resolvedSha: SKILLS,
     dirty: false,
     digest: 'd',
     resolvedPath: '/private/skills',
   };
-  const value = (override: Partial<typeof skills> & { mode?: 'path' | 'ref' }) =>
+  const value = (override: Partial<RunSkillsSourceOverride>) =>
     facts(evalRunProvenanceView({ ...run, skillsSourceOverride: { ...skills, ...override } }))
       .skills;
   assert.equal(value({}), 'feat/loop @ 1234567');
@@ -210,6 +211,8 @@ test('ordinary runs have no eval provenance; linked tickets show when the run na
 
 test('eval family ids keep their distinguishing hash', () => {
   assert.equal(shortFamilyId('experiment-0123456789abcdef0123'), 'experiment-01234567');
+  assert.equal(shortFamilyId('experiment-01234567'), 'experiment-01234567');
+  assert.equal(shortFamilyId('experiment-first'), 'experiment-first');
   assert.equal(shortFamilyId('0f3c9a52-1111-4222-8333-444455556666'), '0f3c9a52');
   assert.equal(shortFamilyId('fam-1'), 'fam-1');
   assert.equal(shortFamilyId(null), '-');

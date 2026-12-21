@@ -36,7 +36,7 @@ export class RunEvalProvenance extends LitElement {
     const data = this.trial.belongsToWorkspace ? this.trial.state.data : undefined;
     const view = this.run && evalRunProvenanceView(this.run, data);
     if (!view) return nothing;
-    return renderEvalProvenance(view, data ? undefined : readFailureText(this.trial));
+    return renderEvalProvenance(view, readFailureText(this.trial), data !== undefined);
   }
 }
 

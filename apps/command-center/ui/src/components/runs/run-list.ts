@@ -754,7 +754,6 @@ export class RunList extends RunListState {
         clearFamilyFilter: () => this.clearFamilyFilter(),
         clearFilters: () => this.clearFilters(),
         startCleanup: () => this.startCleanup(),
-        shortId,
       })}
       ${this.manageMode
         ? renderRunListManageBar({

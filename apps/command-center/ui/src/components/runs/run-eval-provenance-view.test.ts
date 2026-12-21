@@ -56,4 +56,7 @@ test('an unread reference says it is loading, and a failed read says why', () =>
   const failed = litText(renderEvalProvenance(unread, 'not allowed'));
   assert.doesNotMatch(failed, /Loading reference/);
   assert.match(failed, /Eval result unavailable: not allowed/);
+  const saved = litText(renderEvalProvenance(view, 'not allowed', true));
+  assert.match(saved, /contaminated/);
+  assert.match(saved, /Eval result may be out of date: not allowed/);
 });

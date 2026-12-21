@@ -96,7 +96,7 @@ const ELIGIBILITY_TONES: Record<EvalComparisonEligibility['status'], EvalEligibi
 };
 
 const FULL_SHA = /^[0-9a-f]{40}$/i;
-const EXPERIMENT_FAMILY = /^(experiment-[0-9a-z]{8})[0-9a-z]+$/i;
+const EXPERIMENT_FAMILY = /^(experiment-[0-9a-z]{1,8})[0-9a-z]*$/i;
 
 /** A git sha shortened for display; a ref name is kept whole. */
 function shortSha(value: string): string {

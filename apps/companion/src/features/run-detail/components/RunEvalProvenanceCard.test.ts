@@ -48,8 +48,26 @@ mock.module('../../../hooks/useResourceQuery', {
   },
 });
 mock.module('../../../lib/feedback', { namedExports: { toast: { error: () => undefined } } });
-mock.module('../../../store/held-connection', {
-  namedExports: { heldConnectionCurrent: () => true },
+const retried: unknown[] = [];
+mock.module('../../../lib/resource-cache', {
+  namedExports: {
+    getResourceCache: () => ({ retry: async (query: unknown) => void retried.push(query) }),
+  },
+});
+// The status slot's own wording is the shared component's; the card owes it this read and a retry.
+mock.module('../../../components/ResourceReadStatus', {
+  namedExports: {
+    ResourceReadStatus: (props: {
+      observation: ResourceQueryState;
+      label: string;
+      onRetry: () => void;
+    }) => {
+      presses.set('retry', props.onRetry);
+      return props.observation.error
+        ? React.createElement('i', null, `${props.label}: ${props.observation.error.message}`)
+        : null;
+    },
+  },
 });
 
 const run: Run = {
@@ -139,9 +157,21 @@ test('a refused read keeps what the run itself says and gives the reason', async
     status: 'error',
     error: { code: 'FORBIDDEN', message: 'admin only' },
   });
-  assert.match(html, /Eval result unavailable: admin only/u);
+  assert.match(html, /eval result: admin only/u);
   assert.match(html, /feat\/loop @ 1234567/u);
   assert.doesNotMatch(html, /Loading reference/u);
+});
+
+test('a failed reread is reported beside the saved eligibility, with a retry', async () => {
+  const html = await render(run, {
+    ...answered({ kind: 'package', packageId: 'pkg-12' }),
+    status: 'stale',
+    error: { code: 'UNAVAILABLE', message: 'reread failed' },
+  });
+  assert.match(html, /companion-eval-eligibility">pending</u);
+  assert.match(html, /eval result: reread failed/u);
+  presses.get('retry')?.();
+  assert.equal(retried.length, 1);
 });
 
 test('an ordinary run renders nothing and reads no trial result', async () => {
