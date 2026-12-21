@@ -23,6 +23,7 @@ const controllers = new WeakMap<NativeSessionViewState, NativeSessionMentionsCon
  * which load no inventory of their own. A fixture preview names the sessions it lists.
  */
 export class NativeSessionMentionsController implements ReactiveController {
+  private connected = false;
   private owner?: string;
   private stop?: () => void;
   private index = chatSessionMentionIndex(NO_SESSIONS);
@@ -32,18 +33,30 @@ export class NativeSessionMentionsController implements ReactiveController {
     controllers.set(host, this);
   }
 
+  hostConnected(): void {
+    this.connected = true;
+    this.bind();
+  }
+
   hostUpdate(): void {
-    const owner = this.host.fixture ? undefined : (getResourceNativeOwnerId() ?? undefined);
-    if (owner !== this.owner || (owner && !this.stop)) this.observe(owner);
+    this.bind();
   }
 
   hostDisconnected(): void {
+    // A detached view may still update (teardown clears its state); it must not observe again.
+    this.connected = false;
     this.stop?.();
     this.stop = undefined;
   }
 
   get value(): ChatSessionMentionIndex {
     return this.host.fixture ? chatSessionMentionIndex(this.host.sessions) : this.index;
+  }
+
+  private bind(): void {
+    if (!this.connected) return;
+    const owner = this.host.fixture ? undefined : (getResourceNativeOwnerId() ?? undefined);
+    if (owner !== this.owner || (owner && !this.stop)) this.observe(owner);
   }
 
   private observe(owner: string | undefined): void {

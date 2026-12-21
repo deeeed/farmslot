@@ -37,8 +37,9 @@ const SAFE_ID = /^[\w.:@-]{1,200}$/;
 // A slug names one session: long enough, joined by `-` or `_`, and not shaped like a path,
 // file, URL or address.
 const SLUG = /^(?=.{5,}$)(?=.*[-_])[\w.-]+$/;
-// `notes.md`, `app.xcworkspace`, `app.code-workspace`; a version (`v1.2-rc`) keeps its dot.
-const FILE_EXTENSION = /\.[A-Za-z][\w-]*$/;
+// A last dot segment holding a letter is a file extension (`.md`, `.7z`, `.code-workspace`); an
+// all-digit one is a version (`perf-v1.2`).
+const FILE_EXTENSION = /\.(?=[^.]*[A-Za-z])[^.]*$/;
 
 function add(map: Map<string, Entry>, key: string, ref: ChatSessionRef): void {
   const seen = map.get(key);

@@ -28,6 +28,7 @@ const sessions: ChatSessionMentionSource[] = [
     name: 'ui.code-workspace',
   },
   { id: 'c0c0a004-1111-4222-8333-444455556666', executionNodeId: 'mini', name: 'perf-v1.2' },
+  { id: 'c0c0a005-1111-4222-8333-444455556666', executionNodeId: 'mini', name: 'bundle-a.7z' },
   {
     id: '0badc0de-1111-4222-8333-444455556666',
     executionNodeId: 'mini',
@@ -67,7 +68,7 @@ test('a name or ID prefix shared by two sessions is ambiguous', () => {
 });
 
 test('paths, files, URLs and multi-token code never link', () => {
-  for (const file of ['perf-notes.md', 'app.xcworkspace', 'ui.code-workspace'])
+  for (const file of ['perf-notes.md', 'app.xcworkspace', 'ui.code-workspace', 'bundle-a.7z'])
     assert.equal(resolve(file), undefined, file);
   assert.equal(resolve('perf-v1.2'), 'c0c0a004-1111-4222-8333-444455556666', 'a version dot');
   for (const code of [
@@ -129,4 +130,19 @@ test('only an exact mention link parses back to its session', () => {
     'https://example.com/#native?sessionId=s1&executionNodeId=n1',
   ])
     assert.equal(parseChatSessionMentionLink(href), undefined, href);
+});
+
+// Two inventories a 32-bit FNV-1a fingerprint of the content could not tell apart.
+const COLLIDING_PREFIXES = ['0005a0f5', '000cec20'] as const;
+const collidingInventory = (prefix: string) => [
+  sessions[0]!,
+  { id: `${prefix}-1111-4222-8333-444455556666`, executionNodeId: 'mini', name: 'coverage-lane' },
+];
+
+test('inventories that collide under a content hash still get distinct keys', () => {
+  const [a, b] = COLLIDING_PREFIXES.map((prefix) =>
+    buildChatSessionMentionIndex(collidingInventory(prefix)),
+  );
+  assert.notEqual(a!.key, b!.key);
+  assert.equal(resolveChatSessionMention('coverage-lane', b!)?.sessionId.slice(0, 8), '000cec20');
 });

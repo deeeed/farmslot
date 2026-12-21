@@ -36,6 +36,8 @@ test('unknown, ambiguous, generic, own-session and fenced mentions stay code', (
   assert.equal(link(plain), plain);
   const fenced = '```\nmm-harness-perf-architecture\n```\n\n    68a4ca41\n';
   assert.equal(link(fenced), fenced);
+  const nested = '- > ~~~\n  > `68a4ca41`\n  > ~~~\n\nAfter `68a4ca41`.';
+  assert.equal(link(nested), nested.replace('After `68a4ca41`', `After [\`68a4ca41\`](<${URL}>)`));
   const linked = '[`68a4ca41`](https://example.com)';
   assert.equal(link(linked), linked);
 });

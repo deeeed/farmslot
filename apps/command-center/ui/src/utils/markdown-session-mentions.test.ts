@@ -76,6 +76,26 @@ test('session list updates re-render only blocks with inline code', (t) => {
   assert.doesNotMatch(html, /<a /);
 });
 
+test('a changed session list never serves a cached block with the old link', () => {
+  // A 32-bit FNV-1a content hash gives both inventories the same key.
+  const inventory = (prefix: string) =>
+    buildChatSessionMentionIndex([
+      sessions[0]!,
+      {
+        id: `${prefix}-1111-4222-8333-444455556666`,
+        executionNodeId: 'mini',
+        name: 'coverage-lane',
+      },
+    ]);
+  const md = 'See `coverage-lane` 9e2.\n\nTail';
+  assert.match(renderChatMarkdown(md, { sessionMentions: inventory('00000000') }), /00000000/);
+  for (const prefix of ['0005a0f5', '000cec20'])
+    assert.match(
+      renderChatMarkdown(md, { sessionMentions: inventory(prefix) }),
+      new RegExp(prefix),
+    );
+});
+
 function rendered(href: string) {
   return /href="([^"]+)"/
     .exec(renderChatMarkdown(`\`${href}\``, options))![1]
