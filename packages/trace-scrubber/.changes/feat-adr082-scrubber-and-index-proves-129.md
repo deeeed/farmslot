@@ -1,0 +1,1 @@
+- Add the shared host-aware text scrubber for trace exports and evidence bundles, with the redact-vs-refuse rules both the CLI and the gateway apply.

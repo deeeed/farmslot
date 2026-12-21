@@ -1,0 +1,1 @@
+- Build evidence bundles and trace exports with the shared `@farmslot/trace-scrubber` package; behavior is unchanged.

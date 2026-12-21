@@ -260,3 +260,68 @@ test('a named bundle or mode off sends nothing to artifacts_repo and keeps the s
     /no artifacts_repo configured/u,
   );
 });
+
+test('bundle text goes through the shared host scrubber: credentials refuse, names redact', async (t) => {
+  // ADR-082: the CLI's trace scrubber with this host's inputs, read where the gateway reads them.
+  const { currentFarmPaths, resolveReportedFarmPaths } =
+    await import('@farmslot/protocol/node/farm-paths');
+  const gateway = resolveReportedFarmPaths({ role: 'gateway', env: process.env });
+  const config = currentFarmPaths('node').config;
+  const hostFiles: [string, string][] = [
+    [path.join(gateway.home, 'node.secret'), 'node-token-value-5678\n'],
+    [
+      path.join(gateway.pool, 'scrubhost.json'),
+      JSON.stringify({ machine: 'scrubhost-mini', sshTarget: 'scrubops@scrubhost-mini' }),
+    ],
+    [
+      path.join(config, 'gateways.json'),
+      JSON.stringify({ gateways: { farm: { url: 'wss://farm.internal.example/ws' } } }),
+    ],
+    [path.join(config, 'evidence-r2.secret'), 'SINKACCESSKEY:sink-secret-part-value\n'],
+  ];
+  for (const [file, body] of hostFiles) {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, body);
+  }
+  t.after(() => {
+    for (const [file] of hostFiles) rmSync(file, { force: true });
+  });
+  const run = await taskRun('scrubbed', 'acme');
+  const freeze = (title: string) =>
+    freezePackageEvidenceReview(
+      {
+        ...run,
+        ticketData: {
+          source: 'manual',
+          title,
+          description: '',
+          acceptanceCriteria: [],
+          affectedArea: '',
+          stepsToReproduce: [],
+          screenshots: [],
+          labels: [],
+        },
+      },
+      input([STILL]),
+    );
+
+  const redacted = await freeze('scrubops checked scrubhost-mini; mail qa-lead@example.org');
+  const ask = redacted?.evidence.bundle.task.initialAsk ?? '';
+  assert.match(ask, /\[REDACTED:username\] checked <machine>; mail \[REDACTED:email\]/u);
+  assert.equal(redacted?.evidence.bundle.redaction.scrubber, 'traces-export');
+
+  for (const [title, rule] of [
+    ['token node-token-value-5678 in the log', 'secret-value'],
+    ['the sink key sink-secret-part-value', 'secret-value'],
+    ['SINKACCESSKEY was used', 'secret-value'],
+    [`GITHUB_TOKEN=ghp_${'a'.repeat(36)}`, 'token'],
+    ['sentry https://abc123@o1.ingest.sentry.io/42', 'dsn'],
+    [`privateKey = 0x${'ab'.repeat(32)}`, 'private-key'],
+    ['open https://farm.internal.example/#runs', 'gateway-url'],
+  ])
+    await assert.rejects(freeze(title), (error: Error & { code?: string }) => {
+      assert.equal(error.code, 'EVIDENCE_BUNDLE_PRIVATE', title);
+      assert.match(error.message, new RegExp(`private data \\(${rule}\\)`, 'u'), title);
+      return true;
+    });
+});

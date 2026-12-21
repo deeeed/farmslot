@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { scrubberFor } from './evidence-scrubber.js';
+import { evidenceTextScrubber } from './evidence-scrubber.js';
 
-const scrubber = scrubberFor({
+const scrubber = evidenceTextScrubber({
   secretValues: ['sk-live-configured-value-1234'],
   usernames: ['farmops'],
   machines: ['macwork'],
@@ -28,7 +28,7 @@ test('names, addresses and machines are replaced without refusing', () => {
 });
 
 test('the address of a configured gateway is refused under any scheme', () => {
-  const withGateway = scrubberFor({ secretValues: [], usernames: [], machines: [] }, [
+  const withGateway = evidenceTextScrubber({ secretValues: [], usernames: [], machines: [] }, [
     'wss://farm.example.org/ws',
   ]);
   assert.equal(withGateway.scrub('Open https://farm.example.org/#runs').secret, 'gateway-url');

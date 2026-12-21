@@ -8,12 +8,7 @@ import path from 'node:path';
 
 import { resolveReportedFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { readRetainedTaskFileReadOnly, runBundleRetentionSettings } from '@farmslot/run-bundle';
-
-import { profilesPath } from '../gateway-profiles.js';
-
-import { grokToSessionTrace, priceCost } from './formats.js';
-import { SCRUB_RULES, TraceScrubber } from './scrub.js';
-import { traceScrubInputs } from './scrub-inputs.js';
+import { SCRUB_RULES, TraceScrubber } from '@farmslot/trace-scrubber';
 import {
   type Json,
   jsonFiles,
@@ -21,7 +16,12 @@ import {
   optionalText,
   readJson,
   StoreReadError,
-} from './store-files.js';
+  traceScrubInputs,
+} from '@farmslot/trace-scrubber/host';
+
+import { profilesPath } from '../gateway-profiles.js';
+
+import { grokToSessionTrace, priceCost } from './formats.js';
 
 export interface TraceExportOptions {
   out: string;

@@ -12,6 +12,7 @@
 | `adapter-node/`    | Headless Node adapter: `createNodeAdapter`, the dependency check, tsx workspace paths.     |
 | `adapter-web/`     | Web platform pieces: browser resolve/launch, CDP-port ownership, extension loading, focus. |
 | `adapter-rn/`      | React Native (Expo) adapter: scaffold, doctor, Metro bridge and native UI transports.      |
+| `trace-scrubber/`  | The host-aware text scrubber for trace exports and evidence bundles, in CLI and Gateway.   |
 | `cli/`             | Human/operator CLI for talking to a running Gateway and validating recipe artifacts.       |
 | `capture-helper/`  | Generic window-capture CLI (macOS ScreenCaptureKit + Linux/X11) for screenshots and video. |
 | `theme/`           | Shared color, label, lifecycle, flow, and runner presentation tokens for Farmslot clients. |
@@ -35,6 +36,7 @@ yarn workspace @farmslot/evidence-viewer quality
 yarn workspace @farmslot/adapter-node quality
 yarn workspace @farmslot/adapter-web quality
 yarn workspace @farmslot/adapter-rn quality
+yarn workspace @farmslot/trace-scrubber quality
 yarn workspace @farmslot/cli quality
 yarn workspace @farmslot/theme quality
 ```

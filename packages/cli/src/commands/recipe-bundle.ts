@@ -22,10 +22,10 @@ import {
   validateProjectEvidenceConfig,
 } from '@farmslot/protocol';
 import { resolveRecipeCliPath } from '@farmslot/recipe-runner/cli/support';
+import { hostEvidenceScrubber } from '@farmslot/trace-scrubber/host';
 
 import { resolveContext } from '../context.js';
 import { dropEvidencePublisher } from '../evidence-drop-publisher.js';
-import { evidenceScrubber } from '../traces/evidence-scrubber.js';
 
 import { projectRecipeHostOptions } from './recipe-project.js';
 
@@ -142,7 +142,7 @@ export async function bundleRun(runDir: string, options: BundleOptions, cmd: Com
     },
     policy: { mode, tier },
     producer: `@farmslot/recipe-cli ${RECIPE_CLI_VERSION}`,
-    scrubber: await evidenceScrubber(),
+    scrubber: await hostEvidenceScrubber(),
     gifPreview: policy.gifPreview,
   });
   const publication = publisher

@@ -431,10 +431,25 @@ replace the Phase 2 notes they touch:
 
 Open after Phase 3:
 
-- One text scrubber for the CLI and the gateway, with the CLI's host inputs.
-
 - A per-run `--evidence` override for gateway dispatches, and an approval surface that shows the
   bundle's stills.
 - A package refreshed after its slot and task mirror are gone has no recipe attempt to bundle, so
   it carries no evidence section.
 - R2 and AWS have still not been tried with a live account.
+
+## Shared scrubber
+
+The gateway now builds a bundle through the CLI's scrubber with the CLI's host inputs. Both live in
+`@farmslot/trace-scrubber`; the trace export uses the same package. This replaces the Phase 3
+note on the gateway scrubber:
+
+- **One scrubber.** `hostEvidenceScrubber` reads this host's provider environment, node and
+  automation tokens, LiteLLM key, client gateway profiles, evidence sink secrets, pool machine names
+  and SSH users. The CLI's `recipe bundle` and the gateway's package preparation both call it, and
+  both bundles name it `traces-export`, version 1.
+- **Refused.** An exact configured secret value (a sink secret whole or any part of it included), a
+  named token, a private key, a DSN, a secret-named variable, and the address of a client profile's
+  gateway.
+- **Redacted in place.** Emails, this host's users, home paths and pool machine names.
+- **Fail closed.** A profiles file or pool file that exists but cannot be read stops the bundle.
+- The publication secret scan still reads the whole bundle JSON before it is frozen.

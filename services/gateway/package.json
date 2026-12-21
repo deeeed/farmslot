@@ -57,6 +57,7 @@
     "@farmslot/run-bundle": "workspace:*",
     "@farmslot/skills": "workspace:*",
     "@farmslot/slot-config": "workspace:*",
+    "@farmslot/trace-scrubber": "workspace:*",
     "@sinclair/typebox": "^0.34.49",
     "@typesafe-ai/sdk": "^0.6.0",
     "ajv": "^8.20.0",

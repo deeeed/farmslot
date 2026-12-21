@@ -1,0 +1,11 @@
+{
+  "extends": "../../apps/command-center/tsconfig.base.json",
+  "compilerOptions": {
+    "paths": {
+      "@farmslot/credential-store": ["../credential-store/src/index.ts"],
+      "@farmslot/protocol": ["../protocol/src/index.ts"],
+      "@farmslot/protocol/*": ["../protocol/src/*"]
+    }
+  },
+  "include": ["src/**/*.ts"]
+}
