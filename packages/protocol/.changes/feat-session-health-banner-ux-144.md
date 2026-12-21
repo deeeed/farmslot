@@ -1,0 +1,4 @@
+- Session health no longer expands for a mild warning on a compacting session whose prompt context is healthy; it starts as a quiet pill.
+- A banner snooze now lasts the whole session (keyed by session id, not turn) until the session turns critical; snoozing a critical banner keeps the red pill.
+- New `explainNativeSessionHealth` returns a headline, urgency, current metrics, per-signal reasons and what handover does, in plain English and compaction-aware.
+- `describeNativeSessionHealth` takes the session and no longer claims every turn re-sends more history when compaction keeps context lean.

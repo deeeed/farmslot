@@ -1,0 +1,2 @@
+- The session health banner starts as a quiet pill for mild warnings on compacting sessions, and Snooze keeps it collapsed for the session until it turns critical.
+- Hand over, the banner summary and the pill open a details panel that explains why the banner appeared and what handing over does before anything happens.

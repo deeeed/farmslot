@@ -5,16 +5,18 @@ import { resolveNativeSessionContextFill } from '../src/client-cache/native-cont
 import {
   buildNativeSessionHandoverBrief,
   DEFAULT_NATIVE_SESSION_HEALTH_POLICY,
+  describeNativeSessionHealth,
   dismissNativeSessionHealthBanner,
   evaluateNativeSessionHealth,
   formatNativeSessionHealthPillLabel,
   formatNativeSessionHealthStripDetail,
+  isNativeSessionHealthSnoozed,
   NATIVE_SESSION_HANDOVER_MAX_BYTES,
   nativeSessionHealthAction,
-  nativeSessionHealthTurnKey,
   resolveNativeSessionHealthBannerState,
   resolveNativeSessionHealthPolicy,
 } from '../src/native-session-models/session-health.js';
+import { explainNativeSessionHealth } from '../src/native-session-models/session-health-explain.js';
 import type { NativeSessionCapabilities, NativeSessionEvent } from '../src/rpc/native-session.js';
 
 const MIB = 1024 * 1024;
@@ -119,46 +121,231 @@ test('handover readiness: context-only breach compacts natively, any growth brea
   assert.equal(nativeSessionHealthAction(ok, capabilities(true)), 'none');
 });
 
-test('banner dismissal collapses warn and critical into a pill for the turn, lapses next turn, and re-expands on escalation', () => {
-  const session = { id: 's1', turnCount: 4 };
-  const key = nativeSessionHealthTurnKey(session);
-  const nextTurn = nativeSessionHealthTurnKey({ ...session, turnCount: 5 });
-  const otherSession = nativeSessionHealthTurnKey({ id: 's2', turnCount: 4 });
+test('a compacting session with healthy context starts warn as a quiet pill; context warn and critical expand', () => {
+  const compacting = { id: 's1', ...capabilities(true) };
+  const plain = { id: 's1', ...capabilities(false) };
+  const ok = evaluateNativeSessionHealth({ fillPercent: 10, now: NOW });
+  assert.equal(resolveNativeSessionHealthBannerState(ok, compacting, undefined), 'hidden');
 
-  assert.equal(resolveNativeSessionHealthBannerState('ok', undefined, key), 'hidden');
-  assert.equal(dismissNativeSessionHealthBanner('ok', key), undefined);
-
-  // Warn: starts expanded, collapses when dismissed, re-expands when cleared or on next turn.
-  assert.equal(resolveNativeSessionHealthBannerState('warn', undefined, key), 'expanded');
-  const warnDismissed = dismissNativeSessionHealthBanner('warn', key);
-  assert.deepEqual(warnDismissed, { turnKey: key, tone: 'warn' });
-  assert.equal(resolveNativeSessionHealthBannerState('warn', warnDismissed, key), 'collapsed');
-  assert.equal(resolveNativeSessionHealthBannerState('warn', undefined, key), 'expanded');
-  assert.equal(resolveNativeSessionHealthBannerState('warn', warnDismissed, nextTurn), 'expanded');
+  const journalWarn = evaluateNativeSessionHealth({
+    fillPercent: 30,
+    journalBytes: 60 * MIB,
+    now: NOW,
+  });
   assert.equal(
-    resolveNativeSessionHealthBannerState('warn', warnDismissed, otherSession),
-    'expanded',
-  );
-
-  // Same-turn escalation from warn -> critical re-expands the strip.
-  assert.equal(resolveNativeSessionHealthBannerState('critical', warnDismissed, key), 'expanded');
-
-  // Critical: collapses into a pill on dismiss (never hidden), re-expands on tap or next turn.
-  const criticalDismissed = dismissNativeSessionHealthBanner('critical', key);
-  assert.deepEqual(criticalDismissed, { turnKey: key, tone: 'critical' });
-  assert.equal(
-    resolveNativeSessionHealthBannerState('critical', criticalDismissed, key),
+    resolveNativeSessionHealthBannerState(journalWarn, compacting, undefined),
     'collapsed',
   );
-  assert.equal(resolveNativeSessionHealthBannerState('critical', undefined, key), 'expanded');
+  assert.equal(resolveNativeSessionHealthBannerState(journalWarn, plain, undefined), 'expanded');
+  const ageWarn = evaluateNativeSessionHealth({
+    startedAt: new Date(NOW - 30 * 3_600_000).toISOString(),
+    now: NOW,
+  });
+  assert.equal(resolveNativeSessionHealthBannerState(ageWarn, compacting, undefined), 'collapsed');
+
+  const contextWarn = evaluateNativeSessionHealth({
+    fillPercent: 74,
+    journalBytes: 60 * MIB,
+    now: NOW,
+  });
   assert.equal(
-    resolveNativeSessionHealthBannerState('critical', criticalDismissed, nextTurn),
+    resolveNativeSessionHealthBannerState(contextWarn, compacting, undefined),
     'expanded',
   );
-  assert.notEqual(
-    resolveNativeSessionHealthBannerState('critical', criticalDismissed, key),
-    'hidden',
+  const journalCritical = evaluateNativeSessionHealth({ journalBytes: 200 * MIB, now: NOW });
+  assert.equal(
+    resolveNativeSessionHealthBannerState(journalCritical, compacting, undefined),
+    'expanded',
   );
+});
+
+test('a snooze lasts the whole session until it turns critical, and a critical snooze keeps the pill', () => {
+  const session = { id: 's1', ...capabilities(false) };
+  const otherSession = { id: 's2', ...capabilities(false) };
+  const warn = evaluateNativeSessionHealth({ journalBytes: 60 * MIB, now: NOW });
+  const laterWarn = evaluateNativeSessionHealth({
+    fillPercent: 80,
+    journalBytes: 90 * MIB,
+    now: NOW,
+  });
+  const critical = evaluateNativeSessionHealth({ journalBytes: 200 * MIB, now: NOW });
+
+  assert.equal(dismissNativeSessionHealthBanner('ok', 's1'), undefined);
+  assert.equal(resolveNativeSessionHealthBannerState(warn, session, undefined), 'expanded');
+  const warnSnooze = dismissNativeSessionHealthBanner('warn', 's1');
+  assert.deepEqual(warnSnooze, { sessionId: 's1', tone: 'warn' });
+  assert.equal(resolveNativeSessionHealthBannerState(warn, session, warnSnooze), 'collapsed');
+  // Later turns, with more growth and a context warning, stay snoozed: no turn key resets it.
+  assert.equal(resolveNativeSessionHealthBannerState(laterWarn, session, warnSnooze), 'collapsed');
+  assert.equal(isNativeSessionHealthSnoozed('warn', 's1', warnSnooze), true);
+  // Another session is not snoozed.
+  assert.equal(resolveNativeSessionHealthBannerState(warn, otherSession, warnSnooze), 'expanded');
+  // Escalation to critical breaks a warn snooze.
+  assert.equal(resolveNativeSessionHealthBannerState(critical, session, warnSnooze), 'expanded');
+  assert.equal(isNativeSessionHealthSnoozed('critical', 's1', warnSnooze), false);
+
+  const criticalSnooze = dismissNativeSessionHealthBanner('critical', 's1');
+  assert.deepEqual(criticalSnooze, { sessionId: 's1', tone: 'critical' });
+  assert.equal(
+    resolveNativeSessionHealthBannerState(critical, session, criticalSnooze),
+    'collapsed',
+  );
+  assert.equal(resolveNativeSessionHealthBannerState(warn, session, criticalSnooze), 'collapsed');
+  assert.equal(
+    resolveNativeSessionHealthBannerState(critical, otherSession, criticalSnooze),
+    'expanded',
+  );
+});
+
+test('explanations are compaction-aware and describe handover as non-destructive', () => {
+  const lean = {
+    ...capabilities(true),
+    journalBytes: 60 * MIB,
+    startedAt: new Date(NOW - 30 * 3_600_000).toISOString(),
+  };
+  const journalAgeWarn = evaluateNativeSessionHealth({
+    fillPercent: 20,
+    journalBytes: lean.journalBytes,
+    startedAt: lean.startedAt,
+    now: NOW,
+  });
+  const quiet = explainNativeSessionHealth(
+    journalAgeWarn,
+    lean,
+    { fillPercent: 20 },
+    { now: NOW, handover: 'copy-and-launch' },
+  );
+  assert.equal(quiet.urgency, 'optional');
+  assert.match(quiet.headline, /Prompt context is still healthy/);
+  assert.deepEqual(
+    quiet.metrics.map((row) => [row.label, row.value, row.tone]),
+    [
+      ['Context', '20%', 'ok'],
+      ['Session log', '60 MB', 'warn'],
+      ['Age', '30h', 'warn'],
+    ],
+  );
+  assert.equal(quiet.whyTriggered.length, 2);
+  assert.match(quiet.whyTriggered[0] ?? '', /session log is 60 MB \(warning at 50 MB\)/);
+  assert.match(
+    quiet.whyTriggered[0] ?? '',
+    /Compaction keeps prompt context lean, but the append-only session log and host memory still grow until you start a fresh session/,
+  );
+  assert.match(quiet.whyTriggered[1] ?? '', /run for 30h/);
+  for (const text of [
+    ...quiet.whyTriggered,
+    quiet.headline,
+    describeNativeSessionHealth(journalAgeWarn, lean),
+  ])
+    assert.doesNotMatch(text, /re-sends/);
+  const critical = evaluateNativeSessionHealth({ journalBytes: 200 * MIB, now: NOW });
+  assert.doesNotMatch(describeNativeSessionHealth(critical, lean), /re-sends/);
+  assert.match(describeNativeSessionHealth(critical, lean), /out-of-memory/);
+
+  const handover = quiet.whatHandoverDoes.join(' ');
+  assert.match(handover, /Builds a short handover brief/);
+  assert.match(handover, /original task when it is known/);
+  assert.match(
+    handover,
+    /Copies the brief to the clipboard and opens a fresh session launcher in the same workspace/,
+  );
+  assert.match(handover, /This session stays open and keeps running/);
+  assert.match(
+    handover,
+    /Child lanes, the session name or alias, and active watches stay with this session/,
+  );
+
+  // Without compaction, or with context breaching, re-sending history is the honest reason.
+  const plain = { ...capabilities(false), journalBytes: 60 * MIB };
+  const plainWarn = evaluateNativeSessionHealth({ journalBytes: 60 * MIB, now: NOW });
+  assert.equal(
+    explainNativeSessionHealth(plainWarn, plain, null, { now: NOW }).urgency,
+    'recommended',
+  );
+  assert.doesNotMatch(describeNativeSessionHealth(plainWarn, plain), /re-sends/);
+  assert.match(
+    describeNativeSessionHealth(plainWarn, plain),
+    /session log and host memory keep growing/,
+  );
+  const plainContextWarn = evaluateNativeSessionHealth({ fillPercent: 75, now: NOW });
+  assert.match(describeNativeSessionHealth(plainContextWarn, plain), /re-sends more history/);
+  const contextWarn = evaluateNativeSessionHealth({ fillPercent: 75, now: NOW });
+  const contextCopy = explainNativeSessionHealth(
+    contextWarn,
+    lean,
+    { fillPercent: 75 },
+    { now: NOW },
+  );
+  assert.equal(contextCopy.urgency, 'recommended');
+  assert.match(
+    contextCopy.whyTriggered[0] ?? '',
+    /Prompt context is 75% full .* compacting summarizes it/,
+  );
+
+  // Each delivery describes exactly what its button does.
+  const deliveries = (['draft', 'copy-and-launch', 'copy'] as const).map(
+    (handover) =>
+      explainNativeSessionHealth(plainWarn, plain, null, { now: NOW, handover })
+        .whatHandoverDoes[1],
+  );
+  assert.match(deliveries[0] ?? '', /with the brief as its first message/);
+  assert.doesNotMatch(deliveries[0] ?? '', /clipboard/);
+  assert.match(deliveries[1] ?? '', /clipboard and opens a fresh session launcher/);
+  assert.match(deliveries[2] ?? '', /^Copies the brief to the clipboard\. Start a fresh session/);
+  assert.doesNotMatch(deliveries[2] ?? '', /opens/);
+  assert.deepEqual(explainNativeSessionHealth(plainWarn, plain).whatHandoverDoes[1], deliveries[2]);
+
+  // An unmeasured context never claims to be healthy.
+  assert.match(
+    explainNativeSessionHealth(journalAgeWarn, lean, null, { now: NOW }).headline,
+    /This runner compacts its prompt context/,
+  );
+
+  // Spend alone, with a small context and log, claims neither a large session nor a long history.
+  const costCritical = evaluateNativeSessionHealth({
+    costUsd: 250,
+    fillPercent: 1,
+    journalBytes: 1024,
+    now: NOW,
+  });
+  for (const subject of [lean, plain]) {
+    const text = describeNativeSessionHealth(costCritical, subject);
+    assert.doesNotMatch(text, /out-of-memory|re-sends|long history/);
+    const copy = explainNativeSessionHealth(
+      costCritical,
+      subject,
+      { fillPercent: 1 },
+      { now: NOW },
+    );
+    assert.equal(copy.headline, 'This session has spent a lot. Consider a fresh one.');
+    assert.doesNotMatch(
+      [copy.headline, ...copy.whyTriggered].join(' '),
+      /too large|long history|re-sends/,
+    );
+  }
+  const ageWarn = evaluateNativeSessionHealth({
+    startedAt: new Date(NOW - 30 * 3_600_000).toISOString(),
+    now: NOW,
+  });
+  const ageCopy = explainNativeSessionHealth(ageWarn, plain, null, { now: NOW });
+  assert.equal(ageCopy.headline, 'This session has been running a long time.');
+  assert.doesNotMatch(ageCopy.whyTriggered.join(' '), /long history|re-sends/);
+
+  const urgent = explainNativeSessionHealth(
+    critical,
+    { ...lean, journalBytes: 200 * MIB, liveUsage: { costUsd: 12.4 } },
+    null,
+    { now: NOW },
+  );
+  assert.equal(urgent.urgency, 'urgent');
+  assert.match(urgent.headline, /too large/);
+  assert.match(urgent.whyTriggered[0] ?? '', /out-of-memory crash/);
+  assert.deepEqual(urgent.metrics.at(-1), {
+    kind: 'cost',
+    label: 'Spend',
+    value: '$12.40',
+    tone: 'ok',
+  });
 });
 
 test('compact pill label and strip detail derive from the highest-severity signal', () => {

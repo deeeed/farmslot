@@ -19,6 +19,7 @@ import {
   createNativeChatUxFixture,
   type NativeChatUxFixture,
 } from './native-session-chat-ux-dev.js';
+import { createNativeHealthFixture } from './native-session-health-dev.js';
 import { createNativeLongFixture } from './native-session-long-dev.js';
 import { createNativeMentionsFixture } from './native-session-mentions-dev.js';
 import { createNativePathsFixture } from './native-session-paths-dev.js';
@@ -159,6 +160,12 @@ export class NativeSessionDev extends LitElement {
     if (replay === 'long') return createNativeLongFixture(session);
     if (replay === 'paths') return createNativePathsFixture(session);
     if (replay === 'mentions') return createNativeMentionsFixture(session);
+    if (replay === 'health' || replay === 'health-critical')
+      return createNativeHealthFixture(
+        session,
+        replay === 'health' ? 'warn' : 'critical',
+        fixtureApi,
+      );
     // Each preview seeds its own selection, so one opened earlier does not carry over.
     localStorage.setItem('farmslot-native:fixture:selected', session.id);
     return fixtureApi;

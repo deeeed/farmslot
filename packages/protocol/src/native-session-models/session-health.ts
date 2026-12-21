@@ -91,7 +91,8 @@ export function resolveNativeSessionHealthPolicy(
   return policy;
 }
 
-function formatUsd(value: number): string {
+/** Spend label shared by the pill, signal labels and the explanation sheet. */
+export function formatNativeSessionHealthUsd(value: number): string {
   return `$${value >= 100 ? Math.round(value) : value.toFixed(2)}`;
 }
 
@@ -138,7 +139,7 @@ export function evaluateNativeSessionHealth(
       input.costUsd ?? undefined,
       policy.costWarnUsd,
       policy.costCriticalUsd,
-      (value) => `${formatUsd(value)} spent`,
+      (value) => `${formatNativeSessionHealthUsd(value)} spent`,
     ),
     signal(
       'age',
@@ -200,7 +201,7 @@ function formatCompactSignalLabel(entry: NativeSessionHealthSignal): string {
     case 'journal':
       return formatBytes(entry.value, { compactPrecision: true });
     case 'cost':
-      return formatUsd(entry.value);
+      return formatNativeSessionHealthUsd(entry.value);
     case 'age':
       return `${Math.floor(entry.value)}h`;
   }
@@ -224,52 +225,103 @@ export function formatNativeSessionHealthStripDetail(
   return [...extras, status].join(' · ');
 }
 
-/** Why the banner shows: OOM risk from journal growth and the higher per-turn cost of a long history. */
-export function describeNativeSessionHealth(evaluation: NativeSessionHealthEvaluation): string {
+/**
+ * True for a mild `warn` on a session whose runner compacts natively while prompt context is
+ * healthy: only the journal, age or spend crossed a warn line. Compaction keeps each turn lean,
+ * so this is informational, not a reason to interrupt the user.
+ */
+export function isQuietNativeSessionHealthWarning(
+  evaluation: NativeSessionHealthEvaluation,
+  session: Pick<NativeSessionInfo, 'capabilities'>,
+): boolean {
+  return evaluation.tone === 'warn' && nativeSessionHealthContextIsLean(evaluation, session);
+}
+
+/** Prompt context is healthy on a compacting session: growth is in the log, age or spend only. */
+export function nativeSessionHealthContextIsLean(
+  evaluation: NativeSessionHealthEvaluation,
+  session: Pick<NativeSessionInfo, 'capabilities'>,
+): boolean {
+  return (
+    session.capabilities.contextCompaction === true &&
+    !evaluation.signals.some((entry) => entry.kind === 'context')
+  );
+}
+
+/** Why the banner shows: only a breaching context signal claims each turn re-sends more history. */
+export function describeNativeSessionHealth(
+  evaluation: NativeSessionHealthEvaluation,
+  session: Pick<NativeSessionInfo, 'capabilities'>,
+): string {
   if (evaluation.tone === 'ok') return '';
   const reasons = evaluation.signals.map((entry) => entry.label).join(' · ');
-  const risk =
-    evaluation.tone === 'critical'
-      ? 'It risks a host out-of-memory crash, and every turn re-sends a very long history.'
-      : 'Each turn re-sends more history, so it costs more, and the host holds more memory.';
+  const critical = evaluation.tone === 'critical';
+  // Only a grown journal threatens host memory, and only a full context makes each turn re-send
+  // a long history; spend and age alone claim neither.
+  const oom = evaluation.signals.some(
+    (entry) => entry.kind === 'journal' && entry.tone === 'critical',
+  )
+    ? 'It risks a host out-of-memory crash. '
+    : '';
+  const growth = evaluation.signals.some((entry) => entry.kind === 'context')
+    ? critical
+      ? 'Every turn re-sends a very long history.'
+      : 'Each turn re-sends more history, so it costs more.'
+    : nativeSessionHealthContextIsLean(evaluation, session)
+      ? 'Compaction keeps prompt context lean, but the session log and host memory keep growing until you start a fresh session.'
+      : 'The session log and host memory keep growing until you start a fresh session.';
+  const risk = `${oom}${growth}`;
   return `${reasons}. ${risk}`;
 }
 
 export type NativeSessionHealthBannerState = 'hidden' | 'expanded' | 'collapsed';
 
+/** A snooze for one session: lasts the whole session, not one turn. */
 export interface NativeSessionHealthDismissal {
-  turnKey: string;
+  sessionId: string;
   tone: Exclude<NativeSessionHealthTone, 'ok'>;
 }
 
-/** Record a dismissal for the current turn and tone so the banner collapses into a pill. */
+/** Snooze the banner for the session at its current tone, collapsing it into a pill. */
 export function dismissNativeSessionHealthBanner(
   tone: NativeSessionHealthTone,
-  turnKey: string,
+  sessionId: string,
 ): NativeSessionHealthDismissal | undefined {
-  return tone === 'ok' ? undefined : { turnKey, tone };
+  return tone === 'ok' ? undefined : { sessionId, tone };
+}
+
+/**
+ * Whether a snooze still covers the session: a `warn` snooze lasts until the session turns
+ * `critical`; a `critical` snooze lasts for the rest of the session.
+ */
+export function isNativeSessionHealthSnoozed(
+  tone: NativeSessionHealthTone,
+  sessionId: string,
+  dismissal: NativeSessionHealthDismissal | undefined,
+): boolean {
+  if (tone === 'ok' || dismissal?.sessionId !== sessionId) return false;
+  return dismissal.tone === 'critical' || tone === 'warn';
 }
 
 /**
  * Banner visibility and collapse state:
  * - `ok` is hidden.
- * - `warn` and `critical` start expanded and collapse into a tappable pill when dismissed for the
- *   current turn, keeping risk visible (never completely hiding `critical`).
- * - A dismissal lapses on the next turn, and a same-turn escalation from `warn` to `critical`
- *   re-expands the strip.
+ * - A quiet warning (see `isQuietNativeSessionHealthWarning`) starts as a collapsed pill.
+ * - Other `warn` and every `critical` start expanded.
+ * - A snooze collapses the banner for the rest of the session; a `warn` snooze re-expands when
+ *   the session escalates to `critical`. The pill keeps the risk visible and tappable.
  */
 export function resolveNativeSessionHealthBannerState(
-  tone: NativeSessionHealthTone,
+  evaluation: NativeSessionHealthEvaluation,
+  session: Pick<NativeSessionInfo, 'id' | 'capabilities'>,
   dismissal: NativeSessionHealthDismissal | undefined,
-  currentTurnKey: string,
 ): NativeSessionHealthBannerState {
-  if (tone === 'ok') return 'hidden';
-  if (dismissal?.turnKey !== currentTurnKey) return 'expanded';
-  if (tone === 'critical' && dismissal.tone === 'warn') return 'expanded';
-  return 'collapsed';
+  if (evaluation.tone === 'ok') return 'hidden';
+  if (isNativeSessionHealthSnoozed(evaluation.tone, session.id, dismissal)) return 'collapsed';
+  return isQuietNativeSessionHealthWarning(evaluation, session) ? 'collapsed' : 'expanded';
 }
 
-/** One key per session turn: a dismissal lapses when the next turn completes. */
+/** One key per session turn, for the gateway's per-turn hygiene notices. */
 export function nativeSessionHealthTurnKey(
   session: Pick<NativeSessionInfo, 'id' | 'turnCount'>,
 ): string {
