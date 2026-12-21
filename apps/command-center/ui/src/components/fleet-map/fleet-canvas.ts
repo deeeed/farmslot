@@ -934,7 +934,12 @@ export class FleetCanvas extends LitElement {
     let result = this.resourceScopedSlots;
     if (this.statusFilter !== 'all') {
       result = result.filter((s) =>
-        matchesFleetStatusFilter(s, this.statusFilter, this.slotDecisions.get(s.slot) ?? 0),
+        matchesFleetStatusFilter(
+          s,
+          this.statusFilter,
+          this.slotDecisions.get(s.slot) ?? 0,
+          this.machineHealthMap.get(s.machine),
+        ),
       );
     }
     if (this.search) {
@@ -947,7 +952,7 @@ export class FleetCanvas extends LitElement {
     const searchScoped = this.search
       ? this.resourceScopedSlots.filter((s) => matchesFleetSearch(s, this.search))
       : this.resourceScopedSlots;
-    return computeFleetStatusCounts(searchScoped, this.slotDecisions);
+    return computeFleetStatusCounts(searchScoped, this.slotDecisions, this.machineHealthMap);
   }
 
   private get resourceScopedSlots(): SlotStatus[] {

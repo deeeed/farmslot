@@ -1,8 +1,9 @@
 import { css, html, unsafeCSS } from 'lit';
 
-import type { SlotStatus } from '@farmslot/protocol';
+import { type MachineHealth, slotHealthHasFailure, type SlotStatus } from '@farmslot/protocol';
 
 import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
+import { isMachineUnhealthy } from '../chat/copilot-handoff-health.js';
 
 import { canLaunchManualSessionOnSlot } from './slot-manual-session-ui.js';
 
@@ -32,16 +33,21 @@ export function isFleetSlotActive(slot: SlotStatus): boolean {
   return slot.lifecycle === 'busy' || slot.agent === 'working';
 }
 
-export function isFleetSlotAttention(slot: SlotStatus, pendingDecisions = 0): boolean {
+/**
+ * Whether a slot needs operator attention. A cold slot (device or dev server OFF, not booted yet)
+ * is not one on its own: only FAIL probes, blockers, and an unhealthy host are.
+ */
+export function isFleetSlotAttention(
+  slot: SlotStatus,
+  pendingDecisions = 0,
+  machine?: MachineHealth,
+): boolean {
   if (pendingDecisions > 0) return true;
-  if (slot.repoBlocker || slot.configError || slot.workspaceError) return true;
-  if (
-    slot.health.ssh === 'FAIL' ||
-    slot.health.devserver === 'FAIL' ||
-    slot.health.cdp === 'FAIL'
-  ) {
+  if (slot.repoBlocker || slot.configError || slot.workspaceError || slot.missingFromPool) {
     return true;
   }
+  if (slotHealthHasFailure(slot.health)) return true;
+  if (isMachineUnhealthy(machine)) return true;
   if (slot.prHealth?.conflict || (slot.prHealth?.ciFailed ?? 0) > 0) return true;
   if (slot.lifecycle === 'held' && !slot.manualReservation) return true;
   return false;
@@ -51,6 +57,7 @@ export function matchesFleetStatusFilter(
   slot: SlotStatus,
   filter: FleetQuickStatusFilter,
   pendingDecisions = 0,
+  machine?: MachineHealth,
 ): boolean {
   switch (filter) {
     case 'all':
@@ -62,7 +69,7 @@ export function matchesFleetStatusFilter(
     case 'manual':
       return isFleetSlotManual(slot);
     case 'attention':
-      return isFleetSlotAttention(slot, pendingDecisions);
+      return isFleetSlotAttention(slot, pendingDecisions, machine);
   }
 }
 
@@ -83,6 +90,7 @@ export function matchesFleetSearch(slot: SlotStatus, rawQuery: string): boolean 
 export function computeFleetStatusCounts(
   slots: readonly SlotStatus[],
   slotDecisions?: ReadonlyMap<string, number>,
+  machineHealth?: ReadonlyMap<string, MachineHealth>,
 ): FleetStatusFilterCounts {
   const counts: FleetStatusFilterCounts = {
     all: slots.length,
@@ -96,7 +104,7 @@ export function computeFleetStatusCounts(
     if (isFleetSlotActive(slot)) counts.active++;
     if (canLaunchManualSessionOnSlot(slot)) counts.ready++;
     if (isFleetSlotManual(slot)) counts.manual++;
-    if (isFleetSlotAttention(slot, decisions)) counts.attention++;
+    if (isFleetSlotAttention(slot, decisions, machineHealth?.get(slot.machine))) counts.attention++;
   }
   return counts;
 }

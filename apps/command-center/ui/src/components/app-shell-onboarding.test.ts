@@ -223,7 +223,7 @@ test('connected sidebar renders six primary routes, full-height Pinned Workspace
     shownWorkspaceAccess: 'farm',
     route: 'fleet',
     _sidebarExpanded: true,
-    decisionCount: 0,
+    needsYouCount: 2,
     violationCount: 0,
     runs: [],
     fleetSlots: [],
@@ -259,6 +259,8 @@ test('connected sidebar renders six primary routes, full-height Pinned Workspace
     'config',
   ]);
   assert.match(rendered, /data-sidebar-section="?runs[\s\S]*?fa-badge-count">3</);
+  // The sidebar badges the shell's Needs You count, the same one every other badge shows.
+  assert.match(rendered, /data-testid="sidebar-needs-you-badge"[^>]*>2</);
   const dropsIndex = rendered.indexOf('data-sidebar-section=drops');
   const pinnedIndex = rendered.indexOf('data-testid="sidebar-pinned-region"');
   const settingsIndex = rendered.indexOf('data-testid="sidebar-settings"');

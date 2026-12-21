@@ -95,7 +95,7 @@ export function runQuickAction(host: AppShellHost, item: Pick<QuickActionItem, '
 }
 
 export function renderQuickActionsLauncher(host: AppShellHost) {
-  const pending = host.decisionCount;
+  const pending = host.needsYouCount;
   return html`${host.quickActionsOpen
       ? renderLazyOverlay(
           shellLazyPanels,

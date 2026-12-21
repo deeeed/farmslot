@@ -74,3 +74,7 @@ test('registers on-demand shell modals and conditional chrome as idle lazy entri
   assert.equal(getLoadedCopilotOverlayDrawerModule(), null);
   assert.equal(getLoadedCommandPaletteBuilder(), null);
 });
+
+test('the decisions route panel loads and fails under its Needs You label', () => {
+  assert.equal(shellLazyPanels.getLabel('decisions'), 'Needs You');
+});

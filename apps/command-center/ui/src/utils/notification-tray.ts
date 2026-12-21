@@ -70,7 +70,7 @@ const labels: Record<string, string> = {
   'run.family': 'Family',
   'task.progress': 'Task progress',
   'run.taskProgress': 'Task progress',
-  'decision.list': 'Decisions',
+  'decision.list': 'Needs You',
   'fleet.status': 'Fleet',
   'gateway.status': 'Farmslot updates',
   'node.list': 'Nodes',
@@ -78,6 +78,13 @@ const labels: Record<string, string> = {
   'sources.status': 'Sources',
   'dispatch.queue.list': 'Dispatch queue',
 };
+/** Product names keep their capitals inside a sentence; other labels read lower case. */
+const NAMED_VIEW_LABELS: ReadonlySet<string> = new Set(['Needs You']);
+
+function inlineLabel(label: string): string {
+  return NAMED_VIEW_LABELS.has(label) ? label : label.toLowerCase();
+}
+
 function readRoute(query: ResourceQuery, fallback: string): string {
   const params = query.params;
   if (params && typeof params === 'object') {
@@ -141,7 +148,7 @@ export function publishReadNotice(
     : error
       ? {
           id: `read:${query.id}`,
-          title: `Could not refresh ${label.toLowerCase()}`,
+          title: `Could not refresh ${inlineLabel(label)}`,
           body: error.message,
           route: target,
           needsYou: false,
@@ -152,7 +159,7 @@ export function publishReadNotice(
       : stale
         ? {
             id: `read:${query.id}`,
-            title: `Saved ${label.toLowerCase()}`,
+            title: `Saved ${inlineLabel(label)}`,
             body: 'Actions wait for a current read.',
             route: target,
             observedAt: state.sourceObservation?.observedAt ?? state.observedAt,

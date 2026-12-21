@@ -108,7 +108,8 @@ export interface AppShellHost {
   uiUpdatePoller?: UiUpdatePoller;
   featureFlags: FeatureFlagsMap;
   quickAskConfig?: QuickAskConfig;
-  decisionCount: number;
+  /** Needs You urgent count behind every shell badge (sidebar, activity bar, ✦, palette). */
+  needsYouCount: number;
   violationCount: number;
   runs: RunListRow[];
   terminalRunParam: string;

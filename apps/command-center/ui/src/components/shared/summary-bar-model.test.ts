@@ -34,7 +34,7 @@ test('activity counts split running vs waiting sessions, active vs gated runs, a
       { status: 'human-gating' },
       { status: 'reviewing' },
     ],
-    pendingDecisions: 3,
+    needsYou: 4,
   });
   assert.deepEqual(counts, {
     sessionsRunning: 2,

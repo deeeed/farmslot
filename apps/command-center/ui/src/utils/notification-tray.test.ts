@@ -212,3 +212,20 @@ test('missing runs and unsupported progress stay absent', () => {
   assert.equal(notificationTray.items.length, 0);
   notificationTray.setOwner(undefined);
 });
+
+test('a failed Needs You read names the queue as the sidebar does', () => {
+  notificationTray.setOwner('needs-you-read');
+  try {
+    publishReadNotice(
+      {},
+      'needs-you-read',
+      resourceQuery('decision.list'),
+      { status: 'error', error: { code: 'RESOURCE_OBSERVATION_FAILED', message: 'Gateway down' } },
+      '#decisions',
+      { connected: true },
+    );
+    assert.equal(notificationTray.items[0]?.title, 'Could not refresh Needs You');
+  } finally {
+    notificationTray.setOwner(undefined);
+  }
+});

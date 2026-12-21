@@ -15,7 +15,7 @@ export interface ShortcutGroup {
 const ROUTE_LABELS: Readonly<Record<ChordRoute, string>> = {
   sessions: 'Sessions',
   fleet: 'Fleet',
-  decisions: 'Decisions',
+  decisions: 'Needs You',
   prs: 'PRs',
   drops: 'Drops',
   copilot: 'Co-Pilot',

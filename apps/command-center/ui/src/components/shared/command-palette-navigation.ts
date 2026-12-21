@@ -78,8 +78,8 @@ export function buildNavigationItems(
 
     let badge: string | undefined;
     let badgeTone: CommandPaletteBadgeTone | undefined;
-    if (nav.route === 'decisions' && (input.decisionCount ?? 0) > 0) {
-      badge = `${input.decisionCount} pending`;
+    if (nav.route === 'decisions' && (input.needsYouCount ?? 0) > 0) {
+      badge = `${input.needsYouCount} pending`;
       badgeTone = 'warn';
     } else if (nav.route === input.route) {
       badge = 'Current';

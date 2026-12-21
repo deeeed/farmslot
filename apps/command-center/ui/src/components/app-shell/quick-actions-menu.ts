@@ -131,7 +131,7 @@ function onQuickActionsMenuKeyDown(event: KeyboardEvent): void {
 export function renderQuickActionsMenu(host: AppShellHost) {
   const items = quickActionItems({
     featureFlags: host.featureFlags,
-    decisionCount: host.decisionCount,
+    needsYouCount: host.needsYouCount,
     copilotOverlayAvailable: copilotOverlayAvailable(host),
     copilotLabel: copilotDisplayName(host.pinnedCopilotSession),
     hiddenControls: currentHiddenControls(host),

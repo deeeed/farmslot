@@ -216,8 +216,8 @@ function renderSecondaryShortcuts(host: AppShellHost, secondary: readonly ShellN
   </div>`;
 }
 
-export function renderShellSidebar(host: AppShellHost, activeRuns: number, needsYou = 0) {
-  const counts: SidebarCounts = { activeRuns, needsYou };
+export function renderShellSidebar(host: AppShellHost, activeRuns: number) {
+  const counts: SidebarCounts = { activeRuns, needsYou: host.needsYouCount };
   if (host.pinnedNativeSessionsByKey.size > 0 && !waitingMod) void loadSidebarWaitingModule(host);
   const { primary, secondary } = visibleShellNavSections(host.connection, host.featureFlags);
   return html`

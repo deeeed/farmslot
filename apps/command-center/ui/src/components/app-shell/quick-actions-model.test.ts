@@ -8,7 +8,7 @@ import { quickActionItems } from './quick-actions-model.js';
 test('Quick Actions lead with Co-Pilot, then Dispatch / Decisions (badge) / Settings, then Devices', () => {
   const items = quickActionItems({
     featureFlags: { ...defaultFeatureFlags(), devices: true, alphaFeatures: false },
-    decisionCount: 3,
+    needsYouCount: 3,
     copilotOverlayAvailable: true,
   });
   assert.deepEqual(
@@ -30,7 +30,7 @@ test('Quick Actions lead with Co-Pilot, then Dispatch / Decisions (badge) / Sett
 test('Quick Actions drop Co-Pilot where the overlay cannot open and add alpha routes when enabled', () => {
   const items = quickActionItems({
     featureFlags: { ...defaultFeatureFlags(), devices: false, alphaFeatures: true },
-    decisionCount: 0,
+    needsYouCount: 0,
     copilotOverlayAvailable: false,
   });
   const ids = items.map((item) => item.id);
@@ -43,7 +43,7 @@ test('Quick Actions drop Co-Pilot where the overlay cannot open and add alpha ro
 test('controls hidden by the density preset appear between primary and overflow items', () => {
   const items = quickActionItems({
     featureFlags: { ...defaultFeatureFlags(), devices: true, alphaFeatures: false },
-    decisionCount: 0,
+    needsYouCount: 0,
     copilotOverlayAvailable: true,
     copilotLabel: 'lead',
     hiddenControls: [

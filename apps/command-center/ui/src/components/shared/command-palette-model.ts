@@ -58,7 +58,8 @@ export interface CommandPaletteBuildInput {
     SlotStatus,
     'slot' | 'machine' | 'project' | 'branch' | 'lifecycle' | 'phase' | 'currentTicketOrPr'
   >[];
-  decisionCount?: number;
+  /** Needs You urgent count, shown as `N pending` beside Needs You. */
+  needsYouCount?: number;
   connection?: string;
   /** Machine of the open Chat session, where New Chat Session starts too. */
   nativeNodeParam?: string;

@@ -47,7 +47,11 @@ import type { UiUpdatePoller } from '../utils/ui-update-check.js';
 import type { NavigationLinkState } from '../utils/url-state.js';
 import { browserViewState, viewBinding, ViewStateBindings } from '../utils/view-state.js';
 
-import { routeShowsGlobalFilters, shellActivityForHost } from './app-shell/activity-bar.js';
+import {
+  routeShowsGlobalFilters,
+  shellActivityForHost,
+  shellNeedsYouCount,
+} from './app-shell/activity-bar.js';
 import {
   renderAuthScreen,
   renderNativeWorkspace,
@@ -80,7 +84,6 @@ import {
   resolveDefaultPairingGatewayUrl,
   resolveDefaultRemotePairingGatewayUrl,
 } from './app-shell/types.js';
-import { buildNeedsYouQueue, selectShellWaitingSessions } from './decisions/needs-you-model.js';
 import { ReadNoticeDelay } from './shared/read-notice-delay.js';
 import { ResourceQueryController } from './shared/resource-query-controller.js';
 import {
@@ -92,6 +95,16 @@ import {
 } from './app-shell-nav-model.js';
 import type { PairingAuthorityKind, PairingAuthorityRole } from './app-shell-pairing-model.js';
 import { renderAppShellStyles } from './app-shell-styles.js';
+
+/** Shell state the Needs You count and the Active runs are derived from. */
+const NEEDS_YOU_INPUTS: readonly PropertyKey[] = [
+  'decisions',
+  'runs',
+  'globalFilters',
+  'fleetSlots',
+  'pinnedNativeSessionsByKey',
+  'pinnedCopilotSession',
+];
 
 @customElement('farm-app')
 export class FarmApp extends LitElement implements AppShellHost {
@@ -151,8 +164,10 @@ export class FarmApp extends LitElement implements AppShellHost {
   uiUpdatePoller?: UiUpdatePoller;
   @state() featureFlags: FeatureFlagsMap = getFeatureFlags();
   @state() quickAskConfig?: QuickAskConfig;
-  @state() decisionCount = 0;
+  @state() needsYouCount = 0;
   @state() private decisions: readonly PendingDecision[] = [];
+  /** The Runs Active tab's runs in the global filters, derived with `needsYouCount`. */
+  private shellActiveRuns: RunListRow[] = [];
   private stopDecisions?: () => void;
   @state() violationCount = 0;
   @state() runs: RunListRow[] = [];
@@ -317,6 +332,17 @@ export class FarmApp extends LitElement implements AppShellHost {
     this.stopDecisions?.();
   }
 
+  protected override willUpdate(changed: Map<PropertyKey, unknown>): void {
+    if (!NEEDS_YOU_INPUTS.some((key) => changed.has(key))) return;
+    this.shellActiveRuns = activeSidebarRuns(
+      this.runs,
+      this.globalFilters,
+      this.fleetSlots,
+      Number.MAX_SAFE_INTEGER,
+    );
+    this.needsYouCount = shellNeedsYouCount(this, this.decisions, this.shellActiveRuns);
+  }
+
   protected override updated(changed: Map<string, unknown>): void {
     if (changed.has('versionDetailsOpen') && !this.versionDetailsOpen) {
       this.nodeQuery.setQuery(undefined);
@@ -379,19 +405,7 @@ export class FarmApp extends LitElement implements AppShellHost {
     }
     if (access === 'none') return renderNoAccessShell(this);
     if (access === 'native') return renderNativeWorkspace(this);
-    const activeRuns = activeSidebarRuns(
-      this.runs,
-      this.globalFilters,
-      this.fleetSlots,
-      Number.MAX_SAFE_INTEGER,
-    );
-    const needsYou = buildNeedsYouQueue({
-      decisions: this.decisions,
-      waitingSessions: selectShellWaitingSessions(this),
-      activeRuns,
-      filters: this.globalFilters,
-      slots: this.fleetSlots,
-    }).urgent.length;
+    const activeRuns = this.shellActiveRuns;
     const filtersActive =
       this.globalFilters.projects.length > 0 || this.globalFilters.machines.length > 0;
     if (this.route === 'dev' && this.devCaptureMode) {
@@ -405,13 +419,13 @@ export class FarmApp extends LitElement implements AppShellHost {
 
     return html`
       ${renderAppShellStyles(this._sidebarExpanded, this._sidebarWidth, this._sidebarResizing)}
-      ${renderShellSidebar(this, activeRuns.length, needsYou)}
+      ${renderShellSidebar(this, activeRuns.length)}
       <div class="fa-main">
         <farm-notification-tray
           ><div slot="update">${renderUpdateBanner(this)}</div></farm-notification-tray
         >
         <fleet-summary-bar
-          .activity=${{ ...shellActivityForHost(this, activeRuns), needsYou }}
+          .activity=${shellActivityForHost(this, activeRuns)}
           .connection=${this.connection}
           .hydrated=${this.hydrated}
           .quota=${this.githubQuota}

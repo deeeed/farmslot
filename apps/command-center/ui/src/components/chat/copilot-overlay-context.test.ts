@@ -122,6 +122,13 @@ test('buildCommandCenterOverlayContext derives badges, context headers, links, a
     quickAskConfig: defaultQuickAskConfig(),
   });
   assert.equal(decisionsCtx.badgeLabel, 'Decision gate-abc');
+  const needsYouCtx = buildCommandCenterOverlayContext({
+    route: 'decisions',
+    locationHash: '#decisions',
+    quickAskConfig: defaultQuickAskConfig(),
+  });
+  assert.equal(needsYouCtx.badgeLabel, 'Needs You');
+  assert.equal(needsYouCtx.screenSummary, 'Needs You queue');
   assert.equal(decisionsCtx.quickAskContext, 'decision');
   assert.equal(decisionsCtx.quickAsks[0]?.label, 'Review risk & recommend');
 
