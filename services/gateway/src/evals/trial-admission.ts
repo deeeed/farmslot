@@ -25,6 +25,7 @@ import {
   sourceComparisonDiff,
   stablePatchId,
 } from './blind-inputs.js';
+import { assertTrialNativeCoverage } from './native-coverage-guard.js';
 import { sha256Text } from './package-store.js';
 import { effectiveProofCommits } from './proof-scrubbed-commits.js';
 import { EVAL_TRIAL_START_VALIDATION_PREFIX } from './trial-validation.js';
@@ -94,7 +95,7 @@ function assertCallerWaiting(caller: TrialStartCaller | undefined): void {
 const candidateWriters = new Map<string, Promise<void>>();
 
 /**
- * One writer at a time per candidate directory, held until its start settles. An abandoned
+ * One writer at a time per candidate or experiment directory, held until it settles. An abandoned
  * start that resumes after a retry finished is refused before it rewrites the retry's inputs;
  * one that is still writing makes the retry wait, then the retry rewrites every input.
  */
@@ -208,6 +209,18 @@ export async function assertRetainedTrialIsolation(
   if (!blind || blind.executionPolicy === 'normal-slot') throw conflict();
 }
 
+/**
+ * The slot a start is bound to. A queued run that loses its claim selects again within a wider
+ * allowlist, even one that named a slot, so only a direct start or a lone choice stays put.
+ */
+function boundSlotId(
+  { slotId, allowedSlots }: EvalTrialStartParams,
+  requestedSlotId: string | null | undefined,
+): string | undefined {
+  if (requestedSlotId === undefined) return slotId;
+  return allowedSlots && allowedSlots.length > 1 ? undefined : (requestedSlotId ?? undefined);
+}
+
 export async function admitBlindTrial(input: {
   params: EvalTrialStartParams;
   evalCase: EvalCase;
@@ -215,6 +228,8 @@ export async function admitBlindTrial(input: {
   proof: EvalProofInput | undefined;
   evalRoot: string;
   baseSha: string;
+  /** A queued start's own pin, null for none; a direct start pins `params.slotId`. */
+  requestedSlotId?: string | null;
 }): Promise<{ blind: EvalBlindTrial; problem: string }> {
   const { params, evalCase, referencePackage, proof } = input;
   const policy = trialExecutionPolicy(params, evalCase, proof);
@@ -240,6 +255,15 @@ export async function admitBlindTrial(input: {
   );
   if (!referencePatchId || (!proof && commits.length === 0))
     throw new Error('A blind trial requires a nonempty reference patch and head identity.');
+  await assertTrialNativeCoverage({
+    project: params.project,
+    baseSha: input.baseSha,
+    taskProfile: evalCase.taskProfile,
+    prepareProfile: params.prepareProfile?.trim() || undefined,
+    slotId: boundSlotId(params, input.requestedSlotId),
+    allowedSlots: params.allowedSlots,
+    nativeCoverage: params.nativeCoverage,
+  });
   const blind: EvalBlindTrial = {
     version: 1,
     ...policy,

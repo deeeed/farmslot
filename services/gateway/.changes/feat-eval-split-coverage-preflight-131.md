@@ -1,0 +1,2 @@
+- Added the read-only `eval.coverage.preflight` method: it asks each host, through the project's new `hooks.native_coverage` probe, whether it can install the native build of every eval base commit, without building, downloading or starting a run.
+- `eval.experiment.create` and `eval.trial.start` now refuse a `dev` or `fix-bug` case with no confirmed native build before freezing it or creating its run, on projects that declare `hooks.native_coverage`. Pass `nativeCoverage: "skip"` to go ahead anyway.

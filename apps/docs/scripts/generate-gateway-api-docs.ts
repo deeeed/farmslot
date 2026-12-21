@@ -160,6 +160,8 @@ function inferSafetyTier(method: string): string {
     method === Methods.RUN_SEARCH_ARTIFACTS ||
     // Deterministic disk-and-config inspection of farm integration maturity (L1-L5).
     method === Methods.PROJECT_INTEGRATION_STATUS ||
+    // Asks hosts which native builds they can install; builds nothing and starts no run.
+    method === Methods.EVAL_COVERAGE_PREFLIGHT ||
     // Paginated read-only view of active runtime capability claims and waiters (ADR-080).
     method === Methods.RUNTIME_CAPABILITY_CLAIMS
   ) {

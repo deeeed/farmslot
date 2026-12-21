@@ -2,6 +2,7 @@
 
 import {
   type EvalBenchComparisonGetParams,
+  type EvalCoveragePreflightParams,
   type EvalExperimentCreateParams,
   type EvalSuiteCapGetParams,
   type EvalSuiteCapUpdateParams,
@@ -62,6 +63,7 @@ import {
 import { GatewayMethodError } from '../core/method-error.js';
 import { readEvalBenchComparison } from '../evals/bench-comparison.js';
 import { readEvalBench } from '../evals/bench-store.js';
+import { evalCoveragePreflight } from '../evals/native-coverage.js';
 import { liveCaller } from '../evals/trial-admission.js';
 import {
   evalExperimentCreate,
@@ -159,6 +161,34 @@ export type RouteRunMethodResult = { handled: true; value: unknown } | { handled
 
 async function handled(value: unknown): Promise<RouteRunMethodResult> {
   return { handled: true, value: await value };
+}
+
+async function routeEvalMethod(
+  method: string,
+  p: unknown,
+  emit: (event: string, payload: unknown) => void,
+  callerConnected: RouteRunMethodContext['callerConnected'],
+): Promise<RouteRunMethodResult> {
+  switch (method) {
+    case Methods.EVAL_EXPERIMENT_CREATE:
+      return handled(evalExperimentCreate(p as EvalExperimentCreateParams));
+    case Methods.EVAL_TRIAL_START:
+      return handled(evalTrialStart(p as EvalTrialStartParams, emit, liveCaller(callerConnected)));
+    case Methods.EVAL_BENCH_COMPARISON_GET:
+      return handled(readEvalBenchComparison(p as EvalBenchComparisonGetParams));
+    case Methods.EVAL_COVERAGE_PREFLIGHT:
+      return handled(evalCoveragePreflight(p as EvalCoveragePreflightParams));
+    case Methods.EVAL_BENCH_GET:
+      return handled(readEvalBench());
+    case Methods.EVAL_TRIAL_RESULT_GET:
+      return handled(evalTrialResultGet(p as EvalTrialResultGetParams));
+    case Methods.EVAL_SUITE_CAP_GET:
+      return handled(evalSuiteCapGet(p as EvalSuiteCapGetParams));
+    case Methods.EVAL_SUITE_CAP_UPDATE:
+      return handled(evalSuiteCapUpdate(p as EvalSuiteCapUpdateParams));
+    default:
+      return { handled: false };
+  }
 }
 
 export async function routeRunMethod(
@@ -381,20 +411,6 @@ export async function routeRunMethod(
       return handled(runListTags());
     case Methods.RUN_BACKFILL_SUMMARIES:
       return handled(runBackfillSummaries(p as RunBackfillSummariesParams, emit));
-    case Methods.EVAL_EXPERIMENT_CREATE:
-      return handled(evalExperimentCreate(p as EvalExperimentCreateParams));
-    case Methods.EVAL_TRIAL_START:
-      return handled(evalTrialStart(p as EvalTrialStartParams, emit, liveCaller(callerConnected)));
-    case Methods.EVAL_BENCH_COMPARISON_GET:
-      return handled(readEvalBenchComparison(p as EvalBenchComparisonGetParams));
-    case Methods.EVAL_BENCH_GET:
-      return handled(readEvalBench());
-    case Methods.EVAL_TRIAL_RESULT_GET:
-      return handled(evalTrialResultGet(p as EvalTrialResultGetParams));
-    case Methods.EVAL_SUITE_CAP_GET:
-      return handled(evalSuiteCapGet(p as EvalSuiteCapGetParams));
-    case Methods.EVAL_SUITE_CAP_UPDATE:
-      return handled(evalSuiteCapUpdate(p as EvalSuiteCapUpdateParams));
     case Methods.FAMILY_OBSERVABILITY_GET:
       return handled(familyObservabilityGet(p as FamilyObservabilityGetParams));
     case Methods.INTELLIGENCE_ACTIONS_SUMMARY:
@@ -406,6 +422,6 @@ export async function routeRunMethod(
       return { handled: true, value: operatorSnapshot() };
 
     default:
-      return { handled: false };
+      return routeEvalMethod(method, p, emit, callerConnected);
   }
 }

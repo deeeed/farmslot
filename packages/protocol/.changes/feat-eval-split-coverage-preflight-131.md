@@ -1,0 +1,1 @@
+- Added `eval.coverage.preflight` (`EvalCoveragePreflightParams`, `EvalCoveragePreflightResult`): per-case `covered`, `missing-native-build` or `unverified` native build coverage, with each host's matched build or missing native fingerprint. `eval.experiment.create` and `eval.trial.start` accept `nativeCoverage: "skip"`.
