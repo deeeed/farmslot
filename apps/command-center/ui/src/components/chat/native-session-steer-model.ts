@@ -1,5 +1,15 @@
 import type { ResolvedQuickAsk } from '@farmslot/protocol';
 
+import { APPLE_PLATFORM } from '../../utils/keyboard-chord.js';
+import {
+  DEFAULT_SHORTCUT_BINDINGS,
+  matchesShortcut,
+  type ShortcutBindings,
+} from '../../utils/keyboard-shortcuts-registry.js';
+
+/** The chord itself runs from any field; only the Cmd+D alias stays out of them. */
+const ANYWHERE = { editable: false, terminal: false };
+
 export type NativeSessionSteerChipTone = 'default' | 'accent' | 'warn';
 
 export interface NativeSessionSteerChip {
@@ -90,12 +100,16 @@ export function isComposerFocusShortcutKey(
 }
 
 /**
- * Match Cmd+Shift+D (macOS) / Ctrl+Shift+D (Linux/Windows) always, plus the desktop-safe
- * Cmd+D alias (macOS) when focus is not inside an editable input/editor.
+ * Match the Workspace-beside-chat shortcut (Cmd+Shift+D on a Mac, Ctrl+Shift+D elsewhere, unless
+ * rebound) always, plus the desktop-safe Cmd+D alias when focus is not inside an editable field.
  */
-export function isSplitDrawerShortcutKey(event: SplitDrawerShortcutEvent): boolean {
+export function isSplitDrawerShortcutKey(
+  event: SplitDrawerShortcutEvent,
+  mac = APPLE_PLATFORM,
+  bindings: ShortcutBindings = DEFAULT_SHORTCUT_BINDINGS,
+): boolean {
+  if (matchesShortcut(event, 'sessions.workspaceBeside', bindings, ANYWHERE, mac)) return true;
   if (event.altKey || event.key.toLowerCase() !== 'd') return false;
-  if ((event.metaKey || event.ctrlKey) && event.shiftKey) return true;
   if (event.metaKey && !event.ctrlKey && !event.shiftKey) {
     return !isEditableShortcutTarget(event);
   }

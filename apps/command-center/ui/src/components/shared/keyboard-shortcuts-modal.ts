@@ -2,8 +2,13 @@ import { css, html, LitElement, unsafeCSS } from 'lit';
 import { customElement, query } from 'lit/decorators.js';
 
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
+import { APPLE_PLATFORM } from '../../utils/keyboard-chord.js';
+import {
+  liveShortcutBindings,
+  subscribeShortcutBindings,
+} from '../../utils/keyboard-shortcuts-store.js';
 
-import { SHORTCUT_GROUPS, type ShortcutEntry } from './keyboard-shortcuts-reference.js';
+import { type ShortcutEntry, shortcutGroups } from './keyboard-shortcuts-reference.js';
 
 /** The `?` reference. A native dialog keeps focus inside and gives it back when it closes. */
 @customElement('keyboard-shortcuts-modal')
@@ -76,6 +81,19 @@ export class KeyboardShortcutsModal extends LitElement {
     }
   `;
 
+  private stopBindings?: () => void;
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    // A shortcut rebound in Settings, or on another client, shows here while the list is open.
+    this.stopBindings = subscribeShortcutBindings(() => this.requestUpdate());
+  }
+
+  override disconnectedCallback(): void {
+    this.stopBindings?.();
+    super.disconnectedCallback();
+  }
+
   protected override firstUpdated(): void {
     this.dialog.showModal();
   }
@@ -93,8 +111,10 @@ export class KeyboardShortcutsModal extends LitElement {
     this.close();
   };
 
-  private renderEntry({ keys, description }: ShortcutEntry) {
-    return html`<dt>${keys.map((key, index) => html`${index ? ' or ' : ''}<kbd>${key}</kbd>`)}</dt>
+  private renderEntry({ id, keys, description }: ShortcutEntry) {
+    return html`<dt data-shortcut-id=${id}>
+        ${keys.map((key, index) => html`${index ? ' or ' : ''}<kbd>${key}</kbd>`)}
+      </dt>
       <dd>${description}</dd>`;
   }
 
@@ -118,7 +138,7 @@ export class KeyboardShortcutsModal extends LitElement {
           <button type="button" @click=${() => this.close()}>Close (Esc)</button>
         </header>
         <div class="groups">
-          ${SHORTCUT_GROUPS.map(
+          ${shortcutGroups(liveShortcutBindings(), APPLE_PLATFORM).map(
             (group) =>
               html`<section>
                 <h3>${group.title}</h3>

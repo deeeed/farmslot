@@ -1,0 +1,2 @@
+- Command Center keyboard shortcuts come from one registry and can be rebound in Settings → Shortcuts; choices sync per account across Web and Desktop.
+- `Cmd/Ctrl+B` toggles the app sidebar, `Cmd/Ctrl+1`–`7` open the top sidebar pages, `Cmd/Ctrl+Alt+N` opens New Session, and the Slot View file sidebar moves to `Cmd/Ctrl+Shift+B`. A focused terminal keeps `Ctrl+B` for tmux.

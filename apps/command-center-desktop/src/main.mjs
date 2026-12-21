@@ -20,11 +20,12 @@ import {
   Tray,
 } from 'electron';
 
-import { buildEditMenuItem, VIEW_MENU_ITEM } from './app-menus.mjs';
+import { buildAppMenuItem, buildEditMenuItem, buildViewMenuItem } from './app-menus.mjs';
 import { createAppUpdater, validateReleaseUrl } from './app-updater.mjs';
 import { formatBuildLabel, readBuildInfo, shortCommitSha } from './build-info.mjs';
 import { createConnectionStore, validateConnection } from './connection.mjs';
 import { routeFromDeepLink } from './deep-links.mjs';
+import { menuAccelerators, parseMenuShortcuts } from './menu-shortcuts.mjs';
 import { attachHistoryNavigation, buildHistoryMenuItem } from './navigation-history.mjs';
 import {
   attentionBadge,
@@ -83,6 +84,8 @@ let preferences = {
   development: validateDevelopmentSource({ enabled: profile.development }),
 };
 let registeredShortcut = '';
+/** Chords Command Center reported for the menu items; the defaults until it does. */
+let menuShortcuts = {};
 let shortcutError = '';
 let tray;
 let attention = { connected: false, ready: false, decisions: 0 };
@@ -616,7 +619,32 @@ function updateTray() {
   );
 }
 
+/** Command Center's chords for the menu items; the menu is rebuilt only when one changed. */
+function setMenuShortcuts(event, value) {
+  assertCommandCenterSender(event, 'Shortcuts must come from Command Center.');
+  const next = parseMenuShortcuts(value);
+  if (JSON.stringify(next) === JSON.stringify(menuShortcuts)) return;
+  menuShortcuts = next;
+  updateApplicationMenu();
+}
+
+function updateAttention(event, value) {
+  assertCommandCenterSender(event, 'Status must come from Command Center.');
+  attention = validateAttention(value);
+  updateTray();
+}
+
+function assertCommandCenterSender(event, message) {
+  assertTrustedSender(event, window, server.origin, developmentUrl());
+  if (!isUiPage(event.senderFrame.url, server.origin, developmentUrl())) throw new Error(message);
+}
+
+function menuTarget() {
+  return BrowserWindow.getFocusedWindow() ?? window;
+}
+
 function updateApplicationMenu() {
+  const accelerators = menuAccelerators(menuShortcuts);
   const release = appUpdateState();
   const updateMenuItems = [];
   if (uiSyncState.pendingUiRoot) {
@@ -643,51 +671,22 @@ function updateApplicationMenu() {
 
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
-      {
-        label: profile.name,
-        submenu: [
-          { role: 'about' },
-          ...updateMenuItems,
-          { type: 'separator' },
-          {
-            label: 'Connection Settings…',
-            accelerator: 'CmdOrCtrl+,',
-            click: () => {
-              loadPage('/settings').catch((error) => reportError('Could not open settings', error));
-            },
-          },
-          {
-            id: 'copy-desktop-link',
-            label: 'Copy Link to Current View',
-            enabled: Boolean(currentViewLink()),
-            click: () => {
-              const link = currentViewLink();
-              if (link)
-                clipboard
-                  .writeText(link)
-                  .catch((error) => reportError('Could not copy link', error));
-            },
-          },
-          { type: 'separator' },
-          { role: 'services' },
-          { type: 'separator' },
-          { role: 'hide' },
-          { role: 'hideOthers' },
-          { role: 'unhide' },
-          { type: 'separator' },
-          {
-            id: 'quit-desktop',
-            label: `Quit ${profile.name}`,
-            accelerator: 'CommandOrControl+Q',
-            click: () => {
-              void quitController.requestConfirmedQuit();
-            },
-          },
-        ],
-      },
-      buildEditMenuItem(() => BrowserWindow.getFocusedWindow() ?? window),
-      VIEW_MENU_ITEM,
-      buildHistoryMenuItem(() => BrowserWindow.getFocusedWindow() ?? window),
+      buildAppMenuItem({
+        name: profile.name,
+        updateItems: updateMenuItems,
+        canCopyLink: Boolean(currentViewLink()),
+        openSettings: () =>
+          loadPage('/settings').catch((error) => reportError('Could not open settings', error)),
+        copyLink: () => {
+          const link = currentViewLink();
+          if (link)
+            clipboard.writeText(link).catch((error) => reportError('Could not copy link', error));
+        },
+        quit: () => void quitController.requestConfirmedQuit(),
+      }),
+      buildEditMenuItem(menuTarget, accelerators),
+      buildViewMenuItem(menuTarget, accelerators),
+      buildHistoryMenuItem(menuTarget, accelerators),
       { role: 'windowMenu' },
     ]),
   );
@@ -1089,13 +1088,8 @@ if (!app.requestSingleInstanceLock()) {
         assertTrustedSender(event, window, server.origin, developmentUrl());
         setShortcut(value);
       });
-      ipcMain.handle('desktop:update-attention', (event, value) => {
-        assertTrustedSender(event, window, server.origin, developmentUrl());
-        if (!isUiPage(event.senderFrame.url, server.origin, developmentUrl()))
-          throw new Error('Status must come from Command Center.');
-        attention = validateAttention(value);
-        updateTray();
-      });
+      ipcMain.handle('desktop:set-menu-shortcuts', setMenuShortcuts);
+      ipcMain.handle('desktop:update-attention', updateAttention);
       ipcMain.handle('desktop:check-ui-update', async (event) => {
         assertTrustedSender(event, window, server.origin, developmentUrl());
         return checkUiUpdate({ notify: false });

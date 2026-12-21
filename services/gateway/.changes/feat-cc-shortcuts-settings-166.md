@@ -1,0 +1,1 @@
+- Keep the `ui.keyboardShortcuts` operator preference per identity, so keyboard shortcut overrides sync across clients.

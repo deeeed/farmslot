@@ -8,6 +8,7 @@ import {
   isEditableHistoryTarget,
   resolveHistoryShortcutDirection,
 } from './history-shortcuts.js';
+import { resolveShortcutBindings } from './keyboard-shortcuts-registry.js';
 
 function createKeyEvent(
   overrides: Partial<HistoryShortcutEventLike> = {},
@@ -46,9 +47,9 @@ function createHistoryRecorder() {
   };
 }
 
-test('Meta+[ and Meta+] trigger history back/forward and preventDefault', () => {
+test('Meta+[ and Meta+] trigger history back/forward and preventDefault on a Mac', () => {
   const { calls, history } = createHistoryRecorder();
-  const handle = createHistoryShortcutHandler(history);
+  const handle = createHistoryShortcutHandler(history, undefined, true);
 
   const backByKey = createKeyEvent({ metaKey: true, key: '[', code: 'BracketLeft' });
   assert.equal(handle(backByKey), true);
@@ -76,9 +77,9 @@ test('Meta+[ and Meta+] trigger history back/forward and preventDefault', () => 
   assert.deepEqual(calls, ['back', 'forward', 'back', 'forward']);
 });
 
-test('does not trigger on Cmd+Z, Alt+[/], Ctrl+[/], Meta+Shift+[, repeat, or defaultPrevented', () => {
+test('does not trigger on Cmd+Z, Alt+[/], Ctrl+[/], Meta+Shift+[, repeat, or defaultPrevented on a Mac', () => {
   const { calls, history } = createHistoryRecorder();
-  const handle = createHistoryShortcutHandler(history);
+  const handle = createHistoryShortcutHandler(history, undefined, true);
 
   const ignored = [
     createKeyEvent({ metaKey: true, key: 'z', code: 'KeyZ' }),
@@ -219,6 +220,7 @@ test('installHistoryShortcuts binds in browser mode and skips cleanly in desktop
   const browserHistory = createHistoryRecorder();
   const cleanupBrowser = installHistoryShortcuts({
     isDesktop: () => false,
+    mac: true,
     target,
     history: browserHistory.history,
   });
@@ -233,4 +235,26 @@ test('installHistoryShortcuts binds in browser mode and skips cleanly in desktop
 
   cleanupBrowser();
   assert.equal(listeners.length, 0);
+});
+
+test('a terminal off a Mac keeps Ctrl+[, and a rebound Back replaces its defaults', () => {
+  const xterm = {
+    tagName: 'TEXTAREA',
+    classList: { contains: (token: string) => token === 'xterm' },
+  };
+  const ctrl = createKeyEvent({ ctrlKey: true, key: '[', code: 'BracketLeft' });
+  assert.equal(resolveHistoryShortcutDirection(ctrl, false), 'back');
+  assert.equal(resolveHistoryShortcutDirection({ ...ctrl, target: xterm }, false), null);
+  const meta = createKeyEvent({ metaKey: true, key: '[', code: 'BracketLeft', target: xterm });
+  assert.equal(resolveHistoryShortcutDirection(meta, true), 'back');
+
+  const bindings = resolveShortcutBindings({ 'nav.back': 'Mod+Alt+Left' }, true);
+  const { calls, history } = createHistoryRecorder();
+  const handle = createHistoryShortcutHandler(history, () => bindings, true);
+  assert.equal(handle(createKeyEvent({ metaKey: true, key: '[', code: 'BracketLeft' })), false);
+  assert.equal(
+    handle(createKeyEvent({ metaKey: true, altKey: true, key: 'ArrowLeft', code: 'ArrowLeft' })),
+    true,
+  );
+  assert.deepEqual(calls, ['back']);
 });

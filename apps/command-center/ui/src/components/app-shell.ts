@@ -64,7 +64,7 @@ import {
 } from './app-shell/connection-bridge.js';
 import { syncCopilotAlertSubscription } from './app-shell/copilot-controller.js';
 import { renderCopilotOverlay } from './app-shell/copilot-overlay-renderers.js';
-import { runFindShortcut } from './app-shell/keyboard-shortcuts-controller.js';
+import { connectDesktopMenu } from './app-shell/desktop-menu-shortcuts.js';
 import { preloadPrimaryCopilotDrawer } from './app-shell/lazy-panels.js';
 import { renderMainContent, renderRouteContent } from './app-shell/main-view-renderers.js';
 import {
@@ -285,7 +285,7 @@ export class FarmApp extends LitElement implements AppShellHost {
   @state() onboardingConnectInput = '';
   @state() onboardingError = '';
   private disconnectShell?: () => void;
-  private stopDesktopFind?: () => void;
+  private stopDesktopMenu?: () => void;
   private sidebarResizeStartX = 0;
   private sidebarResizeStartWidth = DEFAULT_SIDEBAR_WIDTH;
   readonly navigationLinks = new WeakMap<HTMLAnchorElement, NavigationLinkState>();
@@ -323,7 +323,7 @@ export class FarmApp extends LitElement implements AppShellHost {
   connectedCallback() {
     super.connectedCallback();
     this.disconnectShell = connectShellSubscriptions(this);
-    this.stopDesktopFind = window.farmslotDesktop?.onFind?.((find) => runFindShortcut(this, find));
+    this.stopDesktopMenu = connectDesktopMenu(this);
     this.decisions = getState().decisions;
     this.stopDecisions = subscribe(({ decisions }) => (this.decisions = decisions));
   }
@@ -332,7 +332,7 @@ export class FarmApp extends LitElement implements AppShellHost {
     super.disconnectedCallback();
     this.disconnectShell?.();
     this.disconnectShell = undefined;
-    this.stopDesktopFind?.();
+    this.stopDesktopMenu?.();
     this.stopDecisions?.();
   }
 

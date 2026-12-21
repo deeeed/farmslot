@@ -166,6 +166,7 @@ test('a solo gateway keeps the local admin record and never loses a concurrent c
       'chat.composer.delivery': 'steer',
       'chat.composer.shortcut': 'Enter',
       'ui.showAccountProfiles': true,
+      'ui.keyboardShortcuts': {},
     },
     configured: ['chat.composer.delivery', 'chat.composer.shortcut', 'ui.showAccountProfiles'],
   };

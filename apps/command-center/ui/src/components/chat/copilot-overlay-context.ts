@@ -11,7 +11,6 @@ import type { ShellRoute } from '../app-shell-nav-model.js';
 
 export {
   type CopilotOverlayVisibilityInput,
-  isCopilotOverlayShortcutKey,
   shouldShowCopilotOverlayTrigger,
 } from './copilot-overlay-trigger.js';
 

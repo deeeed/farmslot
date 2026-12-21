@@ -1,0 +1,339 @@
+// Every Command Center keyboard shortcut: what it does, its default keys, and where it may run.
+// The shell, Slot View, the desktop menu, the `?` reference and Settings all read this one list.
+import { SHELL_NAV_ITEMS, type ShellRoute } from '../components/app-shell-nav-model.js';
+
+import {
+  type ChordKeyEvent,
+  isCommandChord,
+  matchesChord,
+  normalizeChord,
+  parseChord,
+} from './keyboard-chord.js';
+
+export const SHORTCUT_GROUP_IDS = [
+  'global',
+  'navigation',
+  'find',
+  'sessions',
+  'terminal',
+  'slot',
+] as const;
+
+export type ShortcutGroupId = (typeof SHORTCUT_GROUP_IDS)[number];
+
+export const SHORTCUT_GROUP_TITLES: Readonly<Record<ShortcutGroupId, string>> = {
+  global: 'Global',
+  navigation: 'Navigation',
+  find: 'Find',
+  sessions: 'Sessions & Input',
+  terminal: 'Terminal',
+  slot: 'Slot View',
+};
+
+export interface ShortcutAction {
+  id: string;
+  group: ShortcutGroupId;
+  label: string;
+  /** Default chords, such as `Mod+B`. Empty for keys only `keys` can describe. */
+  defaults: readonly string[];
+  /** Keys shown instead of chords, such as `g s` or `1 – 5`. Such a shortcut cannot be rebound. */
+  keys?: readonly string[];
+  /** The operator may rebind it in Settings. */
+  customizable: boolean;
+  /** Runs while typing in a text field. Chords without Cmd or Ctrl never do. */
+  editable?: boolean;
+  /**
+   * Runs from a focused terminal: `mac` only on a Mac with Cmd, which is no shell key; `all` also
+   * with Ctrl elsewhere. A terminal keeps every other key.
+   */
+  terminal?: 'mac' | 'all';
+}
+
+/** Second key of a `g` chord, and the page it opens. */
+export const CHORD_ROUTES = {
+  s: 'sessions',
+  f: 'fleet',
+  d: 'decisions',
+  p: 'prs',
+  r: 'drops',
+  c: 'copilot',
+  ',': 'settings',
+} as const;
+
+export type ChordRoute = (typeof CHORD_ROUTES)[keyof typeof CHORD_ROUTES];
+
+const CHORD_ROUTE_LABELS: Readonly<Record<ChordRoute, string>> = {
+  sessions: 'Sessions',
+  fleet: 'Fleet',
+  decisions: 'Needs You',
+  prs: 'PRs',
+  drops: 'Drops',
+  copilot: 'Co-Pilot',
+  settings: 'Settings',
+};
+
+/** The top sidebar routes `Mod+1` … `Mod+7` open, in sidebar order. */
+export const NUMBERED_ROUTES: readonly { route: ShellRoute; label: string }[] =
+  SHELL_NAV_ITEMS.filter((item) => item.section === 'primary' && item.route !== 'onboarding')
+    .slice(0, 7)
+    .map(({ route, label }) => ({ route, label }));
+
+export function numberedRouteActionId(index: number): string {
+  return `nav.goto${index + 1}`;
+}
+
+const fixed = (
+  id: string,
+  group: ShortcutGroupId,
+  label: string,
+  keys: readonly string[],
+  defaults: readonly string[] = [],
+): ShortcutAction => ({ id, group, label, keys, defaults, customizable: false });
+
+export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = [
+  {
+    id: 'global.commandPalette',
+    group: 'global',
+    label: 'Command Palette',
+    defaults: ['Mod+K'],
+    customizable: true,
+    editable: true,
+  },
+  {
+    id: 'global.copilot',
+    group: 'global',
+    label: 'Co-Pilot drawer',
+    defaults: ['Mod+J'],
+    customizable: true,
+    editable: true,
+  },
+  {
+    id: 'global.toggleSidebar',
+    group: 'global',
+    label: 'Toggle App Sidebar',
+    defaults: ['Mod+B'],
+    customizable: true,
+    editable: true,
+    terminal: 'mac',
+  },
+  {
+    id: 'global.newSession',
+    group: 'global',
+    label: 'New Session',
+    defaults: ['Mod+Alt+N'],
+    customizable: true,
+    editable: true,
+    terminal: 'mac',
+  },
+  fixed('global.showShortcuts', 'global', 'This list', ['?']),
+  ...NUMBERED_ROUTES.map(
+    ({ label }, index): ShortcutAction => ({
+      id: numberedRouteActionId(index),
+      group: 'navigation',
+      label: `Go to ${label}`,
+      defaults: [`Mod+${index + 1}`],
+      customizable: true,
+      editable: true,
+      terminal: 'mac',
+    }),
+  ),
+  ...Object.entries(CHORD_ROUTES).map(([key, route]) =>
+    fixed(`nav.chord.${route}`, 'navigation', `Go to ${CHORD_ROUTE_LABELS[route]}`, [`g ${key}`]),
+  ),
+  {
+    id: 'nav.back',
+    group: 'navigation',
+    label: 'Back',
+    defaults: ['Mod+[', 'Alt+Left'],
+    customizable: true,
+    editable: true,
+    terminal: 'mac',
+  },
+  {
+    id: 'nav.forward',
+    group: 'navigation',
+    label: 'Forward',
+    defaults: ['Mod+]', 'Alt+Right'],
+    customizable: true,
+    editable: true,
+    terminal: 'mac',
+  },
+  {
+    id: 'find.open',
+    group: 'find',
+    label: 'Search box of the open dialog or page; again: find on page',
+    defaults: ['Mod+F'],
+    customizable: true,
+    editable: true,
+    terminal: 'all',
+  },
+  {
+    id: 'find.next',
+    group: 'find',
+    label: 'Find: next match',
+    defaults: ['Mod+G'],
+    customizable: true,
+    editable: true,
+    terminal: 'mac',
+  },
+  {
+    id: 'find.previous',
+    group: 'find',
+    label: 'Find: previous match',
+    defaults: ['Mod+Shift+G'],
+    customizable: true,
+    editable: true,
+    terminal: 'mac',
+  },
+  fixed('find.bar', 'find', 'Find bar: next, previous, close', ['Enter', 'Shift+Enter', 'Esc']),
+  fixed('input.focus', 'sessions', 'Type in the open chat or terminal', ['i', '/']),
+  fixed('input.toggle', 'sessions', 'Leave the input, or go back to it', ['Shift+Esc']),
+  {
+    id: 'input.focusAnywhere',
+    group: 'sessions',
+    label: 'Type in the open chat or terminal, from anywhere',
+    defaults: ['Mod+Shift+L'],
+    customizable: true,
+    editable: true,
+    terminal: 'all',
+  },
+  {
+    id: 'sessions.workspaceBeside',
+    group: 'sessions',
+    label: 'Workspace beside the chat',
+    defaults: ['Mod+Shift+D'],
+    customizable: true,
+    editable: true,
+  },
+  fixed('workbench.step', 'sessions', 'Workbench: next or previous session', [
+    'j',
+    'k',
+    'Down',
+    'Up',
+    'Alt+]',
+    'Alt+[',
+  ]),
+  fixed('workbench.open', 'sessions', 'Workbench: open the session and type in it', ['Enter']),
+  fixed('workbench.search', 'sessions', 'Workbench: search. Enter opens the first match', ['f']),
+  fixed('workbench.tabs', 'sessions', 'Workbench: inspector tab', ['1 – 5']),
+  fixed('terminal.shell', 'terminal', 'Sent to the shell, like every other key', [
+    'Esc',
+    'Ctrl+C',
+    'Ctrl+B',
+  ]),
+  fixed('slot.switch', 'slot', 'Previous or next slot', [], ['Alt+[', 'Alt+]']),
+  {
+    id: 'slot.fileSidebar',
+    group: 'slot',
+    label: 'File sidebar',
+    defaults: ['Mod+Shift+B'],
+    customizable: true,
+    editable: true,
+  },
+  {
+    id: 'slot.resourcePanel',
+    group: 'slot',
+    label: 'Resource panel',
+    defaults: ['Mod+Shift+S'],
+    customizable: true,
+  },
+  {
+    id: 'slot.save',
+    group: 'slot',
+    label: 'Save the open file',
+    defaults: ['Mod+S'],
+    customizable: true,
+    editable: true,
+  },
+];
+
+const ACTIONS_BY_ID = new Map(SHORTCUT_ACTIONS.map((action) => [action.id, action]));
+
+export function shortcutAction(id: string): ShortcutAction | undefined {
+  return ACTIONS_BY_ID.get(id);
+}
+
+/** Action id → the chords it answers to now. */
+export type ShortcutBindings = ReadonlyMap<string, readonly string[]>;
+
+/**
+ * Defaults with the operator's overrides on top. An override for an unknown or fixed action, or a
+ * chord this client cannot read, is skipped so a newer client's choice never breaks this one.
+ */
+export function resolveShortcutBindings(
+  overrides: Readonly<Record<string, string>>,
+  mac: boolean,
+): ShortcutBindings {
+  const bindings = new Map<string, readonly string[]>();
+  for (const action of SHORTCUT_ACTIONS) {
+    const override = Object.hasOwn(overrides, action.id) ? overrides[action.id] : undefined;
+    const chord = action.customizable && override ? normalizeChord(override, mac) : null;
+    bindings.set(action.id, chord ? [chord] : action.defaults);
+  }
+  return bindings;
+}
+
+export const DEFAULT_SHORTCUT_BINDINGS: ShortcutBindings = resolveShortcutBindings({}, false);
+
+export interface ShortcutFocus {
+  /** Focus is in a text field or an editor. */
+  editable: boolean;
+  /** Focus is in an xterm, which owns every bare key. */
+  terminal: boolean;
+}
+
+/** Whether `chord` may run `action` where focus is. */
+function allowedHere(
+  action: ShortcutAction,
+  chord: NonNullable<ReturnType<typeof parseChord>>,
+  focus: ShortcutFocus,
+  mac: boolean,
+): boolean {
+  if (focus.terminal) {
+    if (!action.terminal || !chord.mod) return false;
+    return action.terminal === 'all' || mac;
+  }
+  if (focus.editable) return Boolean(action.editable) && isCommandChord(chord);
+  return true;
+}
+
+/** Whether a key press is one of `id`'s chords and may run where focus is. */
+export function matchesShortcut(
+  event: ChordKeyEvent,
+  id: string,
+  bindings: ShortcutBindings,
+  focus: ShortcutFocus,
+  mac: boolean,
+): boolean {
+  const action = ACTIONS_BY_ID.get(id);
+  if (!action) return false;
+  return (bindings.get(id) ?? []).some((text) => {
+    const chord = parseChord(text);
+    return Boolean(
+      chord && matchesChord(event, chord, mac) && allowedHere(action, chord, focus, mac),
+    );
+  });
+}
+
+/** The first of `ids` a key press runs, given where focus is. */
+export function matchShortcut<Id extends string>(
+  event: ChordKeyEvent,
+  ids: readonly Id[],
+  bindings: ShortcutBindings,
+  focus: ShortcutFocus,
+  mac: boolean,
+): Id | null {
+  return ids.find((id) => matchesShortcut(event, id, bindings, focus, mac)) ?? null;
+}
+
+/** Shortcuts a focused terminal hands to the page rather than the shell. */
+export function isTerminalShortcut(
+  event: ChordKeyEvent,
+  bindings: ShortcutBindings,
+  mac: boolean,
+): boolean {
+  const focus = { editable: false, terminal: true };
+  return SHORTCUT_ACTIONS.some(
+    (action) => action.terminal && matchesShortcut(event, action.id, bindings, focus, mac),
+  );
+}

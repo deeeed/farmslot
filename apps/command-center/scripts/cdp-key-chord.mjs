@@ -5,6 +5,7 @@ const KEY_CODES = {
   Escape: 27,
   Tab: 9,
   '/': 191,
+  '?': 191,
   ArrowLeft: 37,
   ArrowUp: 38,
   ArrowRight: 39,
@@ -14,7 +15,7 @@ const KEY_CODES = {
 };
 
 export const KEY_CHORD_USAGE =
-  '[Alt+|Control+|Meta+|Shift+]<1-9|a-z|Enter|Escape|Tab|/|ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Home|End>';
+  '[Alt+|Control+|Meta+|Shift+]<1-9|a-z|Enter|Escape|Tab|/|Shift+?|ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Home|End>';
 
 /** The key event for `chord`, or undefined when it names an unsupported key or modifier. */
 export function keyChordEvent(chord) {
@@ -35,7 +36,7 @@ export function keyChordEvent(chord) {
     ? `Digit${key}`
     : letter
       ? `Key${key.toUpperCase()}`
-      : key === '/'
+      : key === '/' || key === '?'
         ? 'Slash'
         : key;
   return {
@@ -44,7 +45,9 @@ export function keyChordEvent(chord) {
     modifiers,
     windowsVirtualKeyCode: keyCode,
     nativeVirtualKeyCode: keyCode,
-    // A bare `/` types its character, as a real keypress does.
-    ...(key === '/' && !modifiers ? { text: '/' } : {}),
+    // A bare `/`, or `?` with Shift, types its character, as a real keypress does.
+    ...((key === '/' && !modifiers) || (key === '?' && modifiers === MODIFIERS.Shift)
+      ? { text: key }
+      : {}),
   };
 }

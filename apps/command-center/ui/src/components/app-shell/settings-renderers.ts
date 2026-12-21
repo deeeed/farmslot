@@ -6,20 +6,25 @@ import { type LazyViewLoader, renderLazyView } from '../shared/lazy-view-rendere
 import { shellLazyPanels } from './lazy-panels.js';
 import type { AppShellHost } from './types.js';
 
-export type SettingsTab = 'general' | 'interface' | 'doctor';
-type SettingsLazyPanelKey = 'config' | 'doctor' | 'settings-interface';
+export type SettingsTab = 'general' | 'interface' | 'shortcuts' | 'doctor';
+type SettingsLazyPanelKey = 'config' | 'doctor' | 'settings-interface' | 'settings-shortcuts';
 
-/** `#config/interface` → Interface & Toolbar, `#doctor` → Doctor, other `#config…` → General. */
+/**
+ * `#config/interface` → Interface & Toolbar, `#config/shortcuts` → Shortcuts, `#doctor` → Doctor,
+ * other `#config…` → General.
+ */
 export function settingsTabForRoute(
   host: Pick<AppShellHost, 'route' | 'configParam'>,
 ): SettingsTab {
   if (host.route === 'doctor') return 'doctor';
+  if (host.configParam === 'shortcuts') return 'shortcuts';
   return host.configParam === 'interface' ? 'interface' : 'general';
 }
 
 const SETTINGS_TABS: readonly { tab: SettingsTab; label: string; href: string }[] = [
   { tab: 'general', label: 'General', href: '#config' },
   { tab: 'interface', label: 'Interface & Toolbar', href: '#config/interface' },
+  { tab: 'shortcuts', label: 'Shortcuts', href: '#config/shortcuts' },
   { tab: 'doctor', label: 'Doctor', href: '#doctor' },
 ];
 
@@ -34,7 +39,8 @@ const settingsStyles = html`<style>
   }
   /* The document reset (* { padding: 0 }) beats each tab's :host padding. */
   farm-app .fa-settings gateway-doctor,
-  farm-app .fa-settings interface-toolbar-settings {
+  farm-app .fa-settings interface-toolbar-settings,
+  farm-app .fa-settings keyboard-shortcuts-settings {
     padding: 16px;
   }
   farm-app .fa-settings-tabs {
@@ -111,6 +117,16 @@ function renderSettingsTabContent(
         </div>`,
     );
   }
+  if (tab === 'shortcuts') {
+    return renderLazyView(
+      registry,
+      'settings-shortcuts',
+      () =>
+        html`<div class="fa-settings-scroll" data-testid="settings-shortcuts-scroll">
+          <keyboard-shortcuts-settings></keyboard-shortcuts-settings>
+        </div>`,
+    );
+  }
   return renderLazyView(
     registry,
     'config',
@@ -118,7 +134,7 @@ function renderSettingsTabContent(
   );
 }
 
-/** Settings shell: one tab strip over General (config), Interface & Toolbar, and Doctor. */
+/** Settings shell: one tab strip over General (config), Interface & Toolbar, Shortcuts, and Doctor. */
 export function renderSettingsRoute(
   host: Pick<AppShellHost, 'route' | 'configParam'>,
   registry: LazyViewLoader<SettingsLazyPanelKey> = shellLazyPanels,

@@ -40,6 +40,7 @@ export type ShellLazyPanelKey =
   | 'drops'
   | 'doctor'
   | 'settings-interface'
+  | 'settings-shortcuts'
   | 'command-palette'
   | 'keyboard-shortcuts'
   | 'whats-new'
@@ -161,6 +162,11 @@ export const shellLazyPanels = createLazyViewRegistry<ShellLazyPanelKey>({
     label: 'Interface & Toolbar',
     tagName: 'interface-toolbar-settings',
     load: () => import('../config/interface-toolbar-settings.js'),
+  },
+  'settings-shortcuts': {
+    label: 'Shortcuts',
+    tagName: 'keyboard-shortcuts-settings',
+    load: () => import('../config/keyboard-shortcuts-settings.js'),
   },
   'command-palette': {
     label: 'Command Palette',

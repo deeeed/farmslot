@@ -1,3 +1,6 @@
+import { APPLE_PLATFORM } from '../../utils/keyboard-chord.js';
+import { liveShortcutBindings } from '../../utils/keyboard-shortcuts-store.js';
+
 import type { SlotView } from './slot-view.js';
 import { slotViewKeyboardAction } from './slot-view-keyboard-model.js';
 import { toggleSlotViewResourcePanel } from './slot-view-resource-panel-effects.js';
@@ -9,20 +12,24 @@ export function handleSlotViewGlobalKey(view: SlotView, event: KeyboardEvent): v
     target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !==
     null;
 
-  const action = slotViewKeyboardAction({
-    key: event.key,
-    code: event.code,
-    metaKey: event.metaKey,
-    ctrlKey: event.ctrlKey,
-    shiftKey: event.shiftKey,
-    altKey: event.altKey,
-    inTerminal,
-    inEditable,
-    hasSlotId: Boolean(view.slotId),
-    modalOpen: view._hasModalOpen(),
-    slotSwitcherCount: view._slotSwitcherEntries().length,
-    newFilePrompt: view._newFilePrompt,
-  });
+  const action = slotViewKeyboardAction(
+    {
+      key: event.key,
+      code: event.code,
+      metaKey: event.metaKey,
+      ctrlKey: event.ctrlKey,
+      shiftKey: event.shiftKey,
+      altKey: event.altKey,
+      inTerminal,
+      inEditable,
+      hasSlotId: Boolean(view.slotId),
+      modalOpen: view._hasModalOpen(),
+      slotSwitcherCount: view._slotSwitcherEntries().length,
+      newFilePrompt: view._newFilePrompt,
+    },
+    APPLE_PLATFORM,
+    liveShortcutBindings(),
+  );
 
   switch (action.kind) {
     case 'toggle-sidebar':

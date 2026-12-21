@@ -23,9 +23,21 @@ export interface SessionChapterPreferences {
   'chat.chapters.model': string;
 }
 
+/** Most keyboard shortcut overrides one identity keeps. */
+export const MAX_KEYBOARD_SHORTCUT_OVERRIDES = 100;
+
+/**
+ * Command Center keyboard shortcuts the operator rebound: action id → chord such as `Mod+Shift+B`,
+ * where `Mod` is Cmd on a Mac and Ctrl elsewhere. Only the operator's own settings screen sets it.
+ */
+export interface KeyboardShortcutPreferences {
+  'ui.keyboardShortcuts': Readonly<Record<string, string>>;
+}
+
 export type OperatorUiPreferences = {
   [K in OperatorPrefChoiceKey]: (typeof OPERATOR_PREF_VALUES)[K][number];
-} & SessionChapterPreferences;
+} & SessionChapterPreferences &
+  KeyboardShortcutPreferences;
 
 /** Every preference the gateway keeps per identity. */
 export type OperatorPrefKey = keyof OperatorUiPreferences;
@@ -41,6 +53,7 @@ export const DEFAULT_OPERATOR_UI_PREFERENCES: Readonly<OperatorUiPreferences> = 
   'ui.showAccountProfiles': false,
   'chat.chapters.enabled': false,
   'chat.chapters.model': '',
+  'ui.keyboardShortcuts': {},
 };
 
 /** The caller's own preferences, named by the exact identity generation they belong to. */
@@ -90,12 +103,29 @@ export function isChapterModel(value: unknown): value is string {
   );
 }
 
+const SHORTCUT_ACTION_ID = /^[a-z][A-Za-z0-9.-]{0,63}$/;
+const SHORTCUT_CHORD = /^(?:(?:Mod|Ctrl|Alt|Shift)\+){1,4}[^\s+]{1,10}$/;
+
+/** Action ids and chords of a keyboard shortcut override; the client decides what they mean. */
+export function isKeyboardShortcutOverrides(value: unknown): value is Record<string, string> {
+  if (!isPlainRecord(value)) return false;
+  const entries = Object.entries(value);
+  return (
+    entries.length <= MAX_KEYBOARD_SHORTCUT_OVERRIDES &&
+    entries.every(
+      ([id, chord]) =>
+        SHORTCUT_ACTION_ID.test(id) && typeof chord === 'string' && SHORTCUT_CHORD.test(chord),
+    )
+  );
+}
+
 function isOperatorPrefValue<K extends OperatorPrefKey>(
   key: K,
   value: unknown,
 ): value is OperatorUiPreferences[K] {
   if (key === 'chat.chapters.enabled') return typeof value === 'boolean';
   if (key === 'chat.chapters.model') return value === '' || isChapterModel(value);
+  if (key === 'ui.keyboardShortcuts') return isKeyboardShortcutOverrides(value);
   if (!isOperatorPrefChoiceKey(key)) return false;
   const accepted: readonly unknown[] = OPERATOR_PREF_VALUES[key];
   return accepted.includes(value);
@@ -148,6 +178,7 @@ export function resolveOperatorPrefs(saved: unknown): OperatorUiPreferences {
     'ui.showAccountProfiles': savedOrDefault(source, 'ui.showAccountProfiles'),
     'chat.chapters.enabled': savedOrDefault(source, 'chat.chapters.enabled'),
     'chat.chapters.model': savedOrDefault(source, 'chat.chapters.model'),
+    'ui.keyboardShortcuts': savedOrDefault(source, 'ui.keyboardShortcuts'),
   };
 }
 
@@ -175,6 +206,7 @@ const OPERATOR_PREF_LABELS: Readonly<Record<OperatorPrefKey, string>> = {
   'ui.showAccountProfiles': 'Show multi-account runner profiles',
   'chat.chapters.enabled': 'Model-written chapter titles',
   'chat.chapters.model': 'Chapter model',
+  'ui.keyboardShortcuts': 'Keyboard shortcuts',
 };
 
 export function operatorPrefLabel(key: OperatorPrefKey): string {

@@ -23,15 +23,19 @@ async function createSettingsRegistry(options: { fail?: boolean } = {}) {
   const load = async () => {
     if (options.fail) throw new Error('chunk 404');
   };
-  const registry = createLazyViewRegistry<'config' | 'doctor' | 'settings-interface'>({
+  const registry = createLazyViewRegistry<
+    'config' | 'doctor' | 'settings-interface' | 'settings-shortcuts'
+  >({
     config: { label: 'Settings', load },
     doctor: { label: 'Doctor', load },
     'settings-interface': { label: 'Interface & Toolbar', load },
+    'settings-shortcuts': { label: 'Shortcuts', load },
   });
   await Promise.all([
     registry.load('config'),
     registry.load('doctor'),
     registry.load('settings-interface'),
+    registry.load('settings-shortcuts'),
   ]);
   return registry;
 }
@@ -92,6 +96,18 @@ test('#config/interface and #settings/interface open the Interface & Toolbar tab
     assert.equal(settingsTabForRoute({ route: 'config', configParam: 'interface' }), 'interface');
   }
   assert.equal(settingsTabForRoute({ route: 'config', configParam: 'pool/mac-1' }), 'general');
+});
+
+test('#config/shortcuts and #settings/shortcuts open the Shortcuts tab', () => {
+  for (const hash of ['#config/shortcuts', '#settings/shortcuts']) {
+    const result = resolve(hash);
+    if (hash.startsWith('#settings')) assert.equal(result.replaceHash, '#config/shortcuts');
+    assert.equal(result.route, 'config');
+    assert.equal(result.configParam, 'shortcuts');
+    assert.equal(settingsTabForRoute({ route: 'config', configParam: 'shortcuts' }), 'shortcuts');
+  }
+  const markup = litText(renderSettingsRoute({ route: 'config', configParam: 'shortcuts' }));
+  assert.match(markup, /data-testid=settings-tab-shortcuts[^>]*aria-current=page/);
 });
 
 test('#inbox lands on the Decisions inbox and canonicalizes to #decisions with its gate', () => {
@@ -164,12 +180,20 @@ test('settings shell bounds height for doctor, config, scrollable interface, and
     interfaceMarkup,
     /class="fa-settings-scroll"[^>]*>\s*<interface-toolbar-settings><\/interface-toolbar-settings>/,
   );
+  const shortcutsMarkup = litText(
+    renderSettingsRoute({ route: 'config', configParam: 'shortcuts' }, registry),
+  );
+  assert.match(
+    shortcutsMarkup,
+    /class="fa-settings-scroll"[^>]*>\s*<keyboard-shortcuts-settings><\/keyboard-shortcuts-settings>/,
+  );
 
   const failedRegistry = await createSettingsRegistry({ fail: true });
   const failedCases = [
     { host: { route: 'doctor', configParam: '' }, key: 'doctor' },
     { host: { route: 'config', configParam: '' }, key: 'config' },
     { host: { route: 'config', configParam: 'interface' }, key: 'settings-interface' },
+    { host: { route: 'config', configParam: 'shortcuts' }, key: 'settings-shortcuts' },
   ] as const;
   for (const { host, key } of failedCases) {
     const failedMarkup = litText(renderSettingsRoute(host, failedRegistry));

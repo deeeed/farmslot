@@ -23,12 +23,15 @@ test('isSplitDrawerShortcutKey matches Cmd+Shift+D / Ctrl+Shift+D always and des
   };
 
   // Cmd+Shift+D / Ctrl+Shift+D work everywhere, including inside inputs/editors.
-  assert.equal(isSplitDrawerShortcutKey({ key: 'd', metaKey: true, shiftKey: true }), true);
+  assert.equal(isSplitDrawerShortcutKey({ key: 'd', metaKey: true, shiftKey: true }, true), true);
   assert.equal(
-    isSplitDrawerShortcutKey({ key: 'd', metaKey: true, shiftKey: true, target: textareaTarget }),
+    isSplitDrawerShortcutKey(
+      { key: 'd', metaKey: true, shiftKey: true, target: textareaTarget },
+      true,
+    ),
     true,
   );
-  assert.equal(isSplitDrawerShortcutKey({ key: 'D', ctrlKey: true, shiftKey: true }), true);
+  assert.equal(isSplitDrawerShortcutKey({ key: 'D', ctrlKey: true, shiftKey: true }, false), true);
 
   // Desktop-safe Cmd+D works when focus is outside editable controls.
   assert.equal(isSplitDrawerShortcutKey({ key: 'd', metaKey: true, target: buttonTarget }), true);
@@ -70,8 +73,8 @@ test('isSplitDrawerShortcutKey matches Cmd+Shift+D / Ctrl+Shift+D always and des
   // Cmd+Shift+L belongs to the message box and terminal shortcuts, and the drawer leaves it alone.
   const inputToggle = { key: 'l', metaKey: true, ctrlKey: false, altKey: false, shiftKey: true };
   assert.equal(isSplitDrawerShortcutKey(inputToggle), false);
-  assert.equal(isFocusInputKey(inputToggle), true);
-  assert.equal(isFocusInputKey({ ...inputToggle, key: 'd' }), false);
+  assert.equal(isFocusInputKey(inputToggle, true), true);
+  assert.equal(isFocusInputKey({ ...inputToggle, key: 'd' }, true), false);
 });
 
 test('buildNativeSessionSteerChips hides when disabled, typing, or recording voice', () => {

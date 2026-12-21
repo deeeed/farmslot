@@ -24,9 +24,13 @@ async function start(): Promise<void> {
       },
       { capture: true },
     );
-    installHistoryShortcuts();
   }
   await import('./start.js');
+  if (!isDesktopClient()) {
+    // Imported after the desktop connection, like every gateway consumer: overrides live there.
+    const { liveShortcutBindings } = await import('./utils/keyboard-shortcuts-store.js');
+    installHistoryShortcuts({ bindings: liveShortcutBindings });
+  }
 }
 
 void start().catch((error: unknown) => {

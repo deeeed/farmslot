@@ -1,0 +1,1 @@
+- Add View → Toggle Sidebar (`CmdOrCtrl+B`). The Find, Toggle Sidebar, Back and Forward menu keys follow the shortcuts chosen in Command Center Settings.

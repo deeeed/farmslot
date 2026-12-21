@@ -1,4 +1,5 @@
 // Page-wide keyboard shortcuts: input focus, find, `g` navigation and the shortcuts reference.
+import { APPLE_PLATFORM } from '../../utils/keyboard-chord.js';
 import {
   deepActiveElement,
   findSearchTarget,
@@ -11,18 +12,21 @@ import {
   shortcutFocus,
 } from '../../utils/keyboard-focus.js';
 import {
-  APPLE_PLATFORM,
   type FindShortcut,
   type GlobalShortcutAction,
   stepFindShortcut,
   stepGlobalShortcut,
 } from '../../utils/keyboard-shortcuts-model.js';
+import { liveShortcutBindings } from '../../utils/keyboard-shortcuts-store.js';
 import { isShellRouteEnabled } from '../app-shell-nav-model.js';
 import type { CommandPaletteItem } from '../shared/command-palette-model.js';
 
 import type { AppShellHost } from './types.js';
 
 type Navigate = (path: string) => void;
+
+/** The New Session launcher, as the Co-Pilot drawer's Customize link opens it. */
+const NEW_SESSION_PATH = 'sessions?view=new&transport=native';
 
 /** Some dialogs of the shell do not mark themselves modal, so ask the shell about its own. */
 function isShellDialogOpen(host: AppShellHost): boolean {
@@ -106,6 +110,12 @@ function runShortcut(
     case 'show-shortcuts':
       host.shortcutsOpen = true;
       return true;
+    case 'toggle-sidebar':
+      host.toggleSidebar();
+      return true;
+    case 'new-session':
+      navigate(NEW_SESSION_PATH);
+      return true;
     case 'start-chord':
       return true;
     case 'none':
@@ -120,14 +130,23 @@ export function createShortcutHandler(
 ): (event: KeyboardEvent) => boolean {
   let chordStartedAt: number | null = null;
   return (event) => {
-    const find = stepFindShortcut(event, shortcutFocus(event), APPLE_PLATFORM);
+    const bindings = liveShortcutBindings();
+    const focus = shortcutFocus(event);
+    const find = stepFindShortcut(event, focus, APPLE_PLATFORM, bindings);
     if (find) {
       chordStartedAt = null;
       const ran = runFindShortcut(host, find);
       if (ran) event.preventDefault();
       return ran;
     }
-    const step = stepGlobalShortcut(chordStartedAt, event, shortcutFocus(event), performance.now());
+    const step = stepGlobalShortcut(
+      chordStartedAt,
+      event,
+      focus,
+      performance.now(),
+      APPLE_PLATFORM,
+      bindings,
+    );
     chordStartedAt = step.chordStartedAt;
     const { action } = step;
     if (action.kind === 'none' || isDialogOpen(host)) {

@@ -1,0 +1,173 @@
+// Keyboard chords such as `Mod+Shift+B`: parse, match a key press, record one, and show one.
+// `Mod` is Cmd on a Mac and Ctrl elsewhere; `Ctrl` is the Control key of a Mac.
+
+export interface ChordKeyEvent {
+  key: string;
+  code?: string;
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+  altKey?: boolean;
+  shiftKey?: boolean;
+}
+
+export interface Chord {
+  mod: boolean;
+  ctrl: boolean;
+  alt: boolean;
+  shift: boolean;
+  /** `B`, `1`, `[`, `Left`, `Enter`, `F5`… */
+  key: string;
+}
+
+/** Apple keyboards use Cmd, others Ctrl. False where there is no browser. */
+export const APPLE_PLATFORM = /Mac|iPhone|iPad/.test(globalThis.navigator?.userAgent ?? '');
+
+const CODE_KEYS: Readonly<Record<string, string>> = {
+  BracketLeft: '[',
+  BracketRight: ']',
+  Comma: ',',
+  Period: '.',
+  Slash: '/',
+  Semicolon: ';',
+  Quote: "'",
+  Backslash: '\\',
+  Minus: '-',
+  Equal: '=',
+  Backquote: '`',
+};
+
+const NAMED_KEYS: Readonly<Record<string, string>> = {
+  ArrowLeft: 'Left',
+  ArrowRight: 'Right',
+  ArrowUp: 'Up',
+  ArrowDown: 'Down',
+  Escape: 'Escape',
+  Enter: 'Enter',
+  Tab: 'Tab',
+  ' ': 'Space',
+  Backspace: 'Backspace',
+  Delete: 'Delete',
+  Home: 'Home',
+  End: 'End',
+  PageUp: 'PageUp',
+  PageDown: 'PageDown',
+};
+
+const PUNCTUATION = new Set(Object.values(CODE_KEYS));
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Fn', 'OS']);
+
+/**
+ * The key a press names, whatever Shift or Option made of it: a letter or digit as typed, so other
+ * layouts keep their letters, and punctuation by its physical key, since Shift and Option change it.
+ */
+export function chordKeyOf(event: ChordKeyEvent): string | null {
+  if (MODIFIER_KEYS.has(event.key)) return null;
+  if (/^[a-z0-9]$/i.test(event.key)) return event.key.toUpperCase();
+  const code = event.code ?? '';
+  const letter = /^Key([A-Z])$/.exec(code) ?? /^Digit([0-9])$/.exec(code);
+  if (letter) return letter[1];
+  if (CODE_KEYS[code]) return CODE_KEYS[code];
+  if (NAMED_KEYS[event.key]) return NAMED_KEYS[event.key];
+  if (/^F([1-9]|1[0-2])$/.test(event.key)) return event.key;
+  return PUNCTUATION.has(event.key) ? event.key : null;
+}
+
+function isChordKey(key: string): boolean {
+  return (
+    /^[A-Z0-9]$/.test(key) ||
+    PUNCTUATION.has(key) ||
+    Object.values(NAMED_KEYS).includes(key) ||
+    /^F([1-9]|1[0-2])$/.test(key)
+  );
+}
+
+/** A chord string, or null when it names no key or no modifier this module knows. */
+export function parseChord(text: string): Chord | null {
+  const parts = text.split('+');
+  const key = parts.pop() ?? '';
+  if (!isChordKey(key)) return null;
+  const chord: Chord = { mod: false, ctrl: false, alt: false, shift: false, key };
+  for (const part of parts) {
+    if (part === 'Mod') chord.mod = true;
+    else if (part === 'Ctrl') chord.ctrl = true;
+    else if (part === 'Alt') chord.alt = true;
+    else if (part === 'Shift') chord.shift = true;
+    else return null;
+  }
+  return chord;
+}
+
+export function chordText(chord: Chord): string {
+  return [
+    chord.mod && 'Mod',
+    chord.ctrl && 'Ctrl',
+    chord.alt && 'Alt',
+    chord.shift && 'Shift',
+    chord.key,
+  ]
+    .filter(Boolean)
+    .join('+');
+}
+
+/** Off a Mac the Control key is `Mod`, so `Ctrl+B` and `Mod+B` name one chord there. */
+export function normalizeChord(text: string, mac: boolean): string | null {
+  const chord = parseChord(text);
+  if (!chord) return null;
+  if (!mac && chord.ctrl) return chordText({ ...chord, mod: true, ctrl: false });
+  return chordText(chord);
+}
+
+/** The chord a key press makes, for recording one. Null for a lone modifier or an unknown key. */
+export function chordFromEvent(event: ChordKeyEvent, mac: boolean): string | null {
+  const key = chordKeyOf(event);
+  if (!key) return null;
+  const primary = mac ? event.metaKey : event.ctrlKey;
+  // Off a Mac the Windows key is no shortcut modifier the browser lets a page use.
+  if (!mac && event.metaKey) return null;
+  return chordText({
+    mod: Boolean(primary),
+    ctrl: Boolean(mac && event.ctrlKey),
+    alt: Boolean(event.altKey),
+    shift: Boolean(event.shiftKey),
+    key,
+  });
+}
+
+/** Whether a press is exactly this chord: the same key and no modifier more or less. */
+export function matchesChord(event: ChordKeyEvent, chord: Chord, mac: boolean): boolean {
+  const primary = Boolean(mac ? event.metaKey : event.ctrlKey);
+  const control = Boolean(mac ? event.ctrlKey : false);
+  const meta = Boolean(!mac && event.metaKey);
+  const ctrl = mac ? chord.ctrl : false;
+  const mod = mac ? chord.mod : chord.mod || chord.ctrl;
+  return (
+    primary === mod &&
+    control === ctrl &&
+    !meta &&
+    Boolean(event.altKey) === chord.alt &&
+    Boolean(event.shiftKey) === chord.shift &&
+    chordKeyOf(event) === chord.key
+  );
+}
+
+/** A chord uses Cmd or Ctrl, the keys that never type text. */
+export function isCommandChord(chord: Chord): boolean {
+  return chord.mod || chord.ctrl;
+}
+
+const KEY_LABELS: Readonly<Record<string, string>> = { Escape: 'Esc' };
+
+/** How a chord reads on this platform, such as `Cmd+Shift+B` or `Ctrl+Shift+B`. */
+export function formatChord(text: string, mac: boolean): string {
+  const chord = parseChord(text);
+  if (!chord) return text;
+  return [
+    chord.mod && (mac ? 'Cmd' : 'Ctrl'),
+    chord.ctrl && 'Ctrl',
+    chord.alt && (mac ? 'Option' : 'Alt'),
+    chord.shift && 'Shift',
+    KEY_LABELS[chord.key] ?? chord.key,
+  ]
+    .filter(Boolean)
+    .join('+');
+}
