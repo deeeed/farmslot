@@ -3,8 +3,8 @@ import { Methods } from '@farmslot/protocol';
 import { gateway } from '../../../gateway-client.js';
 import { APPLE_PLATFORM } from '../../../utils/keyboard-chord.js';
 import { deepActiveElement, isTyping } from '../../../utils/keyboard-focus.js';
+import { liveShortcutBindings } from '../../../utils/keyboard-shortcuts-live.js';
 import { isTerminalReleaseKey } from '../../../utils/keyboard-shortcuts-model.js';
-import { liveShortcutBindings } from '../../../utils/keyboard-shortcuts-store.js';
 import {
   DISABLE_CLIENT_TRACKING_MODES_SEQ,
   filterOutgoingTerminalInput,

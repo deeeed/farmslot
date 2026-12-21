@@ -6,7 +6,7 @@ import { APPLE_PLATFORM } from '../../utils/keyboard-chord.js';
 import {
   liveShortcutBindings,
   subscribeShortcutBindings,
-} from '../../utils/keyboard-shortcuts-store.js';
+} from '../../utils/keyboard-shortcuts-live.js';
 
 import { type ShortcutEntry, shortcutGroups } from './keyboard-shortcuts-reference.js';
 

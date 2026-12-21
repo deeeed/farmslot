@@ -72,6 +72,7 @@ test('buildCommandPaletteItems creates categorized quick actions, nav, active ru
     alphaEnabled: false,
     connection: 'connected',
     needsYouCount: 3,
+    copilotShortcut: '⌘J',
     runs: [
       {
         id: 'run-done',

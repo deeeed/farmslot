@@ -2,11 +2,11 @@
 // shortcuts the operator chose.
 import { APPLE_PLATFORM } from '../../utils/keyboard-chord.js';
 import { deepActiveElement } from '../../utils/keyboard-focus.js';
-import type { ShortcutBindings } from '../../utils/keyboard-shortcuts-registry.js';
 import {
   liveShortcutBindings,
   subscribeShortcutBindings,
-} from '../../utils/keyboard-shortcuts-store.js';
+} from '../../utils/keyboard-shortcuts-live.js';
+import type { ShortcutBindings } from '../../utils/keyboard-shortcuts-registry.js';
 
 import { runFindShortcut } from './keyboard-shortcuts-controller.js';
 import type { AppShellHost } from './types.js';

@@ -118,7 +118,15 @@ export function resolveHistoryShortcutDirection(
   bindings: ShortcutBindings = DEFAULT_SHORTCUT_BINDINGS,
 ): HistoryShortcutDirection | null {
   if (event.defaultPrevented || event.repeat || event.key === undefined) return null;
-  const keyEvent = { ...event, key: event.key };
+  // A native KeyboardEvent keeps its fields on the prototype, so spreading it would drop them.
+  const keyEvent = {
+    key: event.key,
+    code: event.code,
+    metaKey: event.metaKey,
+    ctrlKey: event.ctrlKey,
+    altKey: event.altKey,
+    shiftKey: event.shiftKey,
+  };
   const id = matchShortcut(keyEvent, HISTORY_IDS, bindings, historyFocus(event), mac);
   return id === 'nav.back' ? 'back' : id === 'nav.forward' ? 'forward' : null;
 }

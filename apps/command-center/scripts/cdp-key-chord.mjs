@@ -6,6 +6,8 @@ const KEY_CODES = {
   Tab: 9,
   '/': 191,
   '?': 191,
+  '[': 219,
+  ']': 221,
   ArrowLeft: 37,
   ArrowUp: 38,
   ArrowRight: 39,
@@ -15,7 +17,7 @@ const KEY_CODES = {
 };
 
 export const KEY_CHORD_USAGE =
-  '[Alt+|Control+|Meta+|Shift+]<1-9|a-z|Enter|Escape|Tab|/|Shift+?|ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Home|End>';
+  '[Alt+|Control+|Meta+|Shift+]<1-9|a-z|Enter|Escape|Tab|/|Shift+?|[|]|ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Home|End>';
 
 /** The key event for `chord`, or undefined when it names an unsupported key or modifier. */
 export function keyChordEvent(chord) {
@@ -38,7 +40,11 @@ export function keyChordEvent(chord) {
       ? `Key${key.toUpperCase()}`
       : key === '/' || key === '?'
         ? 'Slash'
-        : key;
+        : key === '['
+          ? 'BracketLeft'
+          : key === ']'
+            ? 'BracketRight'
+            : key;
   return {
     key,
     code,

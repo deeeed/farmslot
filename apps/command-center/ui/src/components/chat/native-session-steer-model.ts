@@ -7,7 +7,6 @@ import {
   type ShortcutBindings,
 } from '../../utils/keyboard-shortcuts-registry.js';
 
-/** The chord itself runs from any field; only the Cmd+D alias stays out of them. */
 const ANYWHERE = { editable: false, terminal: false };
 
 export type NativeSessionSteerChipTone = 'default' | 'accent' | 'warn';
@@ -100,20 +99,26 @@ export function isComposerFocusShortcutKey(
 }
 
 /**
- * Match the Workspace-beside-chat shortcut (Cmd+Shift+D on a Mac, Ctrl+Shift+D elsewhere, unless
- * rebound) always, plus the desktop-safe Cmd+D alias when focus is not inside an editable field.
+ * The Workspace-beside-chat chord itself: Cmd+Shift+D on a Mac and Ctrl+Shift+D elsewhere unless
+ * rebound, from anywhere.
  */
+export function isWorkspaceBesideChord(
+  event: SplitDrawerShortcutEvent,
+  mac = APPLE_PLATFORM,
+  bindings: ShortcutBindings = DEFAULT_SHORTCUT_BINDINGS,
+): boolean {
+  return matchesShortcut(event, 'sessions.workspaceBeside', bindings, ANYWHERE, mac);
+}
+
+/** The chord, or the desktop-safe Cmd+D alias of a Mac while focus is outside text fields. */
 export function isSplitDrawerShortcutKey(
   event: SplitDrawerShortcutEvent,
   mac = APPLE_PLATFORM,
   bindings: ShortcutBindings = DEFAULT_SHORTCUT_BINDINGS,
 ): boolean {
-  if (matchesShortcut(event, 'sessions.workspaceBeside', bindings, ANYWHERE, mac)) return true;
-  if (event.altKey || event.key.toLowerCase() !== 'd') return false;
-  if (event.metaKey && !event.ctrlKey && !event.shiftKey) {
-    return !isEditableShortcutTarget(event);
-  }
-  return false;
+  if (isWorkspaceBesideChord(event, mac, bindings)) return true;
+  const focus = { editable: isEditableShortcutTarget(event), terminal: false };
+  return matchesShortcut(event, 'sessions.workspaceBesideAlias', bindings, focus, mac);
 }
 
 /**

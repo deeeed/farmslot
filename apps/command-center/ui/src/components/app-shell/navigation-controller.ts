@@ -7,7 +7,8 @@ import {
   resolveShellHashState,
 } from '../../utils/app-shell-routing.js';
 import { APPLE_PLATFORM } from '../../utils/keyboard-chord.js';
-import { liveShortcutBindings } from '../../utils/keyboard-shortcuts-store.js';
+import { shortcutFocus } from '../../utils/keyboard-focus.js';
+import { liveShortcutBindings } from '../../utils/keyboard-shortcuts-live.js';
 import { sectionRouteMemory } from '../../utils/section-route-memory.js';
 import { navigateHash } from '../../utils/url-state.js';
 import type { ShellRoute } from '../app-shell-nav-model.js';
@@ -175,14 +176,15 @@ export function handleGlobalShellKeyDown(host: AppShellHost, e: KeyboardEvent): 
     return;
   }
   const bindings = liveShortcutBindings();
-  if (isCommandPaletteShortcutKey(e, APPLE_PLATFORM, bindings)) {
+  const focus = shortcutFocus(e);
+  if (isCommandPaletteShortcutKey(e, APPLE_PLATFORM, bindings, focus)) {
     e.preventDefault();
     host.shortcutsOpen = false;
     host.commandPaletteOpen = !host.commandPaletteOpen;
     return;
   }
   if (
-    isCopilotOverlayShortcutKey(e, APPLE_PLATFORM, bindings) &&
+    isCopilotOverlayShortcutKey(e, APPLE_PLATFORM, bindings, focus) &&
     shouldShowCopilotOverlayTrigger({
       workspaceAccess: host.shownWorkspaceAccess,
       route: host.route,

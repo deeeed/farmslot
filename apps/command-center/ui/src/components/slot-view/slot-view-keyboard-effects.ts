@@ -1,5 +1,5 @@
 import { APPLE_PLATFORM } from '../../utils/keyboard-chord.js';
-import { liveShortcutBindings } from '../../utils/keyboard-shortcuts-store.js';
+import { liveShortcutBindings } from '../../utils/keyboard-shortcuts-live.js';
 
 import type { SlotView } from './slot-view.js';
 import { slotViewKeyboardAction } from './slot-view-keyboard-model.js';

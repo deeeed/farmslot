@@ -2,6 +2,7 @@
 // app or a terminal keeps for itself.
 import { formatChord, normalizeChord, parseChord } from './keyboard-chord.js';
 import {
+  onPlatform,
   SHORTCUT_ACTIONS,
   type ShortcutAction,
   type ShortcutBindings,
@@ -20,6 +21,7 @@ export function shortcutConflict(
     SHORTCUT_ACTIONS.find(
       (action) =>
         action.id !== id &&
+        onPlatform(action, mac) &&
         (action.customizable ? (bindings.get(action.id) ?? []) : action.defaults).some(
           (held) => normalizeChord(held, mac) === wanted,
         ),
@@ -34,7 +36,7 @@ export function shortcutConflicts(
 ): [ShortcutAction, ShortcutAction, string][] {
   const holders = new Map<string, ShortcutAction>();
   const found: [ShortcutAction, ShortcutAction, string][] = [];
-  for (const action of SHORTCUT_ACTIONS) {
+  for (const action of SHORTCUT_ACTIONS.filter((entry) => onPlatform(entry, mac))) {
     const chords = action.customizable ? (bindings.get(action.id) ?? []) : action.defaults;
     for (const text of chords) {
       const chord = normalizeChord(text, mac);
@@ -64,12 +66,6 @@ export function reservedShortcutWarning(text: string, mac: boolean): string | nu
   if (control && plain && chord.key === 'B')
     return `In a terminal, ${label} stays the tmux prefix and never reaches this shortcut.`;
   return null;
-}
-
-/** A chord Settings may save: Cmd, Ctrl or Alt, so it never types text. */
-export function isRecordableChord(text: string): boolean {
-  const chord = parseChord(text);
-  return Boolean(chord && (chord.mod || chord.ctrl || chord.alt));
 }
 
 /** Whether an action matches a search: by its name, group, or a key it answers to. */

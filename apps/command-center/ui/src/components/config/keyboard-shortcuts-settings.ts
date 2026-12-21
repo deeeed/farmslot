@@ -1,31 +1,38 @@
 import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
+import { isKeyboardShortcutChord } from '@farmslot/protocol';
+
 import { colors, fonts } from '../../styles/theme-tokens.js';
 import { APPLE_PLATFORM, chordFromEvent, formatChord } from '../../utils/keyboard-chord.js';
 import {
-  isRecordableChord,
   matchesShortcutSearch,
   reservedShortcutWarning,
   shortcutConflict,
 } from '../../utils/keyboard-shortcuts-conflicts.js';
 import {
+  liveShortcutBindings,
+  subscribeShortcutBindings,
+} from '../../utils/keyboard-shortcuts-live.js';
+import {
+  onPlatform,
   SHORTCUT_ACTIONS,
   SHORTCUT_GROUP_IDS,
   SHORTCUT_GROUP_TITLES,
   type ShortcutAction,
 } from '../../utils/keyboard-shortcuts-registry.js';
 import {
-  liveShortcutBindings,
   resetAllShortcuts,
   saveShortcutOverride,
   shortcutOverrides,
-  subscribeShortcutBindings,
 } from '../../utils/keyboard-shortcuts-store.js';
 import { operatorPrefsSyncError } from '../../utils/operator-prefs.js';
 import { shortcutKeys } from '../shared/keyboard-shortcuts-reference.js';
 
-/** What the last recording said about one action. */
+/** Message key of the whole table, such as a failed Reset all. */
+const ALL = '*';
+
+/** What the last recording or save said about one action, or about all of them. */
 interface RowMessage {
   id: string;
   tone: 'error' | 'warn';
@@ -157,16 +164,35 @@ export class KeyboardShortcutsSettings extends LitElement {
     super.disconnectedCallback();
   }
 
-  private async save(id: string, chord: string | null): Promise<void> {
+  /** Runs a save, showing on row `id` (or above the table for `ALL`) why it failed. */
+  private async run(id: string, save: () => Promise<void>): Promise<void> {
     try {
-      await saveShortcutOverride(id, chord);
+      await save();
     } catch (error) {
       this.message = {
         id,
         tone: 'error',
-        text: error instanceof Error ? error.message : String(error),
+        text: `Not saved: ${error instanceof Error ? error.message : String(error)}`,
       };
     }
+  }
+
+  /** Back to the defaults, unless another action took one of them meanwhile. */
+  private reset(action: ShortcutAction): void {
+    const bindings = liveShortcutBindings();
+    for (const chord of action.defaults) {
+      const holder = shortcutConflict(action.id, chord, bindings, APPLE_PLATFORM);
+      if (holder) {
+        this.message = {
+          id: action.id,
+          tone: 'error',
+          text: `${formatChord(chord, APPLE_PLATFORM)} is now ${holder.label}. Rebind that one first.`,
+        };
+        return;
+      }
+    }
+    this.message = null;
+    void this.run(action.id, () => saveShortcutOverride(action.id, null));
   }
 
   /** One press while recording: refuse text keys and taken chords, warn about reserved ones. */
@@ -183,7 +209,7 @@ export class KeyboardShortcutsSettings extends LitElement {
     if (!chord) return;
     const label = formatChord(chord, APPLE_PLATFORM);
     this.recording = null;
-    if (!isRecordableChord(chord)) {
+    if (!isKeyboardShortcutChord(chord)) {
       this.message = {
         id: action.id,
         tone: 'error',
@@ -202,7 +228,7 @@ export class KeyboardShortcutsSettings extends LitElement {
     }
     const warning = reservedShortcutWarning(chord, APPLE_PLATFORM);
     this.message = warning ? { id: action.id, tone: 'warn', text: warning } : null;
-    void this.save(action.id, chord);
+    void this.run(action.id, () => saveShortcutOverride(action.id, chord));
   }
 
   private renderActions(action: ShortcutAction, customized: boolean) {
@@ -227,31 +253,28 @@ export class KeyboardShortcutsSettings extends LitElement {
         type="button"
         data-testid=${`shortcut-reset-${action.id}`}
         ?disabled=${!customized}
-        @click=${() => {
-          this.message = null;
-          void this.save(action.id, null);
-        }}
+        @click=${() => this.reset(action)}
       >
         Reset
       </button>`;
   }
 
+  private renderMessage(id: string) {
+    const message = this.message?.id === id ? this.message : null;
+    if (!message) return nothing;
+    return html`<div
+      class="message"
+      data-tone=${message.tone}
+      data-testid=${id === ALL ? 'shortcuts-message' : `shortcut-message-${id}`}
+      role=${message.tone === 'error' ? 'alert' : 'status'}
+    >
+      ${message.text}
+    </div>`;
+  }
+
   private renderRow(action: ShortcutAction, keys: readonly string[], customized: boolean) {
-    const message = this.message?.id === action.id ? this.message : null;
     return html`<tr data-shortcut-id=${action.id} ?data-customized=${customized}>
-      <td>
-        ${action.label}
-        ${message
-          ? html`<div
-              class="message"
-              data-tone=${message.tone}
-              data-testid=${`shortcut-message-${action.id}`}
-              role=${message.tone === 'error' ? 'alert' : 'status'}
-            >
-              ${message.text}
-            </div>`
-          : nothing}
-      </td>
+      <td>${action.label} ${this.renderMessage(action.id)}</td>
       <td class="keys" data-testid=${`shortcut-keys-${action.id}`}>
         ${keys.map((key) => html`<kbd>${key}</kbd>`)}
       </td>
@@ -265,7 +288,9 @@ export class KeyboardShortcutsSettings extends LitElement {
     const syncError = operatorPrefsSyncError();
     const groups = SHORTCUT_GROUP_IDS.map((group) => ({
       group,
-      rows: SHORTCUT_ACTIONS.filter((action) => action.group === group)
+      rows: SHORTCUT_ACTIONS.filter(
+        (action) => action.group === group && onPlatform(action, APPLE_PLATFORM),
+      )
         .map((action) => ({ action, keys: shortcutKeys(action, bindings, APPLE_PLATFORM) }))
         .filter(({ action, keys }) => matchesShortcutSearch(action, keys, this.query)),
     })).filter(({ rows }) => rows.length > 0);
@@ -292,12 +317,13 @@ export class KeyboardShortcutsSettings extends LitElement {
           ?disabled=${Object.keys(overrides).length === 0}
           @click=${() => {
             this.message = null;
-            void resetAllShortcuts();
+            void this.run(ALL, resetAllShortcuts);
           }}
         >
           Reset all to defaults
         </button>
       </div>
+      ${this.renderMessage(ALL)}
       ${groups.length === 0
         ? html`<p data-testid="shortcuts-empty">No shortcut matches.</p>`
         : nothing}

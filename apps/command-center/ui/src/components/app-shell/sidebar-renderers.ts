@@ -5,6 +5,7 @@ import { copilotDisplayName } from '@farmslot/protocol';
 import { COMMAND_CENTER_APP_VERSION } from '../../build-info.js';
 import { colors, layout } from '../../styles/theme-tokens.js';
 import { isLocalhostOrigin } from '../../utils/app-shell-routing.js';
+import { shortcutHint } from '../../utils/keyboard-shortcuts-live.js';
 import { readCurrentUiDensity } from '../../utils/ui-density.js';
 import {
   navItemTitle,
@@ -270,8 +271,8 @@ export function renderShellSidebar(host: AppShellHost, activeRuns: number) {
         type="button"
         class="fa-palette-trigger"
         data-testid="cc-command-palette-trigger"
-        aria-label="Open Quick-Jump Command Palette (Cmd+K)"
-        title="Quick-Jump Command Palette (⌘K)"
+        aria-label=${`Open Quick-Jump Command Palette (${shortcutHint('global.commandPalette')})`}
+        title=${`Quick-Jump Command Palette (${shortcutHint('global.commandPalette')})`}
         @click=${() => {
           host.commandPaletteOpen = !host.commandPaletteOpen;
         }}
@@ -279,7 +280,7 @@ export function renderShellSidebar(host: AppShellHost, activeRuns: number) {
         <span class="fa-palette-trigger-icon" aria-hidden="true">⌘</span>
         ${host._sidebarExpanded
           ? html`<span class="fa-palette-trigger-label">Quick jump…</span>
-              <kbd class="fa-palette-trigger-kbd">⌘K</kbd>`
+              <kbd class="fa-palette-trigger-kbd">${shortcutHint('global.commandPalette')}</kbd>`
           : html`<span class="fa-palette-trigger-compact-kbd">K</span>`}
       </button>
       ${primary.map((item) => renderSidebarNavItem(host, item, counts))}

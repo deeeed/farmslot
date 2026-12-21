@@ -10,6 +10,7 @@ test('Quick Actions lead with Co-Pilot, then Dispatch / Decisions (badge) / Sett
     featureFlags: { ...defaultFeatureFlags(), devices: true, alphaFeatures: false },
     needsYouCount: 3,
     copilotOverlayAvailable: true,
+    copilotShortcut: '⌘J',
   });
   assert.deepEqual(
     items.map((item) => [item.id, item.tier, item.href ?? '']),

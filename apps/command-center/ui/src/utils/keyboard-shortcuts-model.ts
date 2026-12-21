@@ -64,8 +64,9 @@ export function isFocusInputKey(
   event: ShortcutKeyEvent,
   mac = APPLE_PLATFORM,
   bindings: ShortcutBindings = DEFAULT_SHORTCUT_BINDINGS,
+  focus: ShortcutFocus = ANYWHERE,
 ): boolean {
-  return matchesShortcut(event, 'input.focusAnywhere', bindings, ANYWHERE, mac);
+  return matchesShortcut(event, 'input.focusAnywhere', bindings, focus, mac);
 }
 
 export type FindShortcut = 'open' | 'next' | 'previous';
@@ -157,7 +158,7 @@ export function stepGlobalShortcut(
   if (MODIFIER_KEYS.has(event.key)) return { action: NONE, chordStartedAt };
 
   const toggle = isInputToggleKey(event);
-  if (toggle || isFocusInputKey(event, mac, bindings)) {
+  if (toggle || isFocusInputKey(event, mac, bindings, focus)) {
     if (event.repeat) return done(NONE);
     const leaves = focus.terminal || (toggle && focus.editable);
     return done({ kind: leaves ? 'leave-input' : 'focus-input' });

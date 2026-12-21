@@ -23,6 +23,10 @@ test('key chords carry known modifiers and reject unknown ones', () => {
     nativeVirtualKeyCode: 191,
     text: '?',
   });
+  assert.deepEqual(
+    [keyChordEvent('Meta+[')?.code, keyChordEvent('Meta+]')?.windowsVirtualKeyCode],
+    ['BracketLeft', 221],
+  );
   for (const chord of ['Ctl+Enter', 'alt+Enter', 'Option+Enter', 'toString+Enter', 'Alt+F'])
     assert.equal(keyChordEvent(chord), undefined, chord);
 });

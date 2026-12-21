@@ -65,13 +65,23 @@ test('keyboard shortcut overrides name actions and modifier chords, within a bou
   assert.ok(isOperatorPrefs({ 'ui.keyboardShortcuts': {} }));
   assert.ok(
     isOperatorPrefs({
-      'ui.keyboardShortcuts': { 'global.toggleSidebar': 'Mod+Shift+B', 'nav.goto1': 'Alt+1' },
+      'ui.keyboardShortcuts': {
+        'global.toggleSidebar': 'Mod+Shift+B',
+        'nav.goto1': 'Alt+1',
+        'nav.back': 'Mod+Alt+Left',
+        'find.open': 'Ctrl+Shift+F12',
+        'slot.save': 'Mod+[',
+      },
     }),
   );
   for (const overrides of [
     { 'global.toggleSidebar': 'B' },
     { 'global.toggleSidebar': 'Mod+' },
     { 'global.toggleSidebar': 'Mod+B C' },
+    { 'global.toggleSidebar': 'Shift+A' },
+    { 'global.toggleSidebar': 'Mod+Bogus' },
+    { 'global.toggleSidebar': 'Shift+Mod+B' },
+    { 'global.toggleSidebar': 'Mod+Mod+B' },
     { 'global.toggleSidebar': 7 },
     { 'Global Sidebar': 'Mod+B' },
     ['Mod+B'],

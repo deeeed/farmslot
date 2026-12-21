@@ -3,7 +3,7 @@ import { catalogForNativeRunners, nativeLaunchContextKey } from '@farmslot/revie
 
 import { APPLE_PLATFORM } from '../../../utils/keyboard-chord.js';
 import { isShown } from '../../../utils/keyboard-focus.js';
-import { liveShortcutBindings } from '../../../utils/keyboard-shortcuts-store.js';
+import { liveShortcutBindings } from '../../../utils/keyboard-shortcuts-live.js';
 import { resolvePathLinkTarget, splitFilePathPosition } from '../../../utils/t3/fileLinks.js';
 import { isAbsolutePath, workspaceRelativeFilePath } from '../../../utils/t3/path.js';
 import { buildHash, hashParams, navigateHash, parseHashRoute } from '../../../utils/url-state.js';
@@ -12,6 +12,7 @@ import {
   isComposerFocusShortcutKey,
   isEditableShortcutTarget,
   isSplitDrawerShortcutKey,
+  isWorkspaceBesideChord,
 } from '../native-session-steer-model.js';
 
 import { getCachedArtifacts, resolveLaunchChoices } from './native-session-view-model.js';
@@ -251,10 +252,11 @@ export function handleWindowKeyDown(host: NativeSessionViewState, event: Keyboar
     if (isActiveShortcutTarget(host, event) && focusComposer(host)) event.preventDefault();
     return;
   }
-  if (!isSplitDrawerShortcutKey(event, APPLE_PLATFORM, liveShortcutBindings())) return;
+  const bindings = liveShortcutBindings();
+  if (!isSplitDrawerShortcutKey(event, APPLE_PLATFORM, bindings)) return;
+  // The Cmd+D alias stays out of text fields, even ones in another shadow root.
   if (
-    event.metaKey &&
-    !event.shiftKey &&
+    !isWorkspaceBesideChord(event, APPLE_PLATFORM, bindings) &&
     isEditableShortcutTarget({ target: activeShadowElement() })
   ) {
     return;

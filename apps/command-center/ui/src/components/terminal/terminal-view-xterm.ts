@@ -3,8 +3,8 @@ import { Terminal } from '@xterm/xterm';
 
 import { colors, fonts } from '../../styles/theme-tokens.js';
 import { APPLE_PLATFORM } from '../../utils/keyboard-chord.js';
+import { liveShortcutBindings } from '../../utils/keyboard-shortcuts-live.js';
 import { isTerminalReleaseKey } from '../../utils/keyboard-shortcuts-model.js';
-import { liveShortcutBindings } from '../../utils/keyboard-shortcuts-store.js';
 
 import { installTerminalQuerySilencer } from './terminal-view-queries.js';
 

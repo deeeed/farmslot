@@ -39,6 +39,8 @@ import { reloadWindow } from '../utils/app-shell-routing.js';
 import { readDismissedUpdateSha } from '../utils/app-shell-storage.js';
 import type { CopilotConversationAlertTracker } from '../utils/copilot-notification-monitor.js';
 import { getFeatureFlags } from '../utils/feature-flags.js';
+import { subscribeShortcutBindings } from '../utils/keyboard-shortcuts-live.js';
+import { connectShortcutPreferences } from '../utils/keyboard-shortcuts-store.js';
 import { publishUpdateNotice } from '../utils/notification-tray.js';
 import type { PinnedWorkspacePreference } from '../utils/pinned-slots.js';
 import { resourcePresentationChanged } from '../utils/resource-presentation.js';
@@ -286,6 +288,8 @@ export class FarmApp extends LitElement implements AppShellHost {
   @state() onboardingError = '';
   private disconnectShell?: () => void;
   private stopDesktopMenu?: () => void;
+  private stopShortcutHints?: () => void;
+  private stopShortcutPreferences?: () => void;
   private sidebarResizeStartX = 0;
   private sidebarResizeStartWidth = DEFAULT_SIDEBAR_WIDTH;
   readonly navigationLinks = new WeakMap<HTMLAnchorElement, NavigationLinkState>();
@@ -324,6 +328,9 @@ export class FarmApp extends LitElement implements AppShellHost {
     super.connectedCallback();
     this.disconnectShell = connectShellSubscriptions(this);
     this.stopDesktopMenu = connectDesktopMenu(this);
+    this.stopShortcutPreferences = connectShortcutPreferences();
+    // Tooltips and the palette trigger show the keys in force.
+    this.stopShortcutHints = subscribeShortcutBindings(() => this.requestUpdate());
     this.decisions = getState().decisions;
     this.stopDecisions = subscribe(({ decisions }) => (this.decisions = decisions));
   }
@@ -333,6 +340,8 @@ export class FarmApp extends LitElement implements AppShellHost {
     this.disconnectShell?.();
     this.disconnectShell = undefined;
     this.stopDesktopMenu?.();
+    this.stopShortcutHints?.();
+    this.stopShortcutPreferences?.();
     this.stopDecisions?.();
   }
 

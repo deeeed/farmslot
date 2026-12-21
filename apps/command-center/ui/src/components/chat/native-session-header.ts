@@ -19,6 +19,7 @@ import './native-read-status-view.js';
 import './native-session-liveness-ui.js';
 import '../shared/workspace-pin.js';
 
+import { shortcutHint } from '../../utils/keyboard-shortcuts-live.js';
 import { defaultNativeSessionPinLabel } from '../../utils/pinned-slots.js';
 import type { UiToolbarControls } from '../../utils/ui-preferences-storage.js';
 import { renderRunnerModelBadge } from '../shared/runner-model-badge-render.js';
@@ -296,19 +297,26 @@ function renderHeaderUtilityButtons(
   const filesLabel = ctx.workspace ? 'Conversation' : ctx.compact ? 'Files' : 'Files / Changes';
   // An open Workspace keeps its toggle so a hidden control can still close it.
   const showWorkspaceToggle = ctx.toolbar?.workspace !== false || ctx.workspace;
+  // The Cmd+D alias exists on a Mac only; the chord itself follows the operator's binding.
+  const workspaceKey =
+    shortcutHint('sessions.workspaceBesideAlias') || shortcutHint('sessions.workspaceBeside');
+  const workspaceKeys = [
+    shortcutHint('sessions.workspaceBesideAlias'),
+    shortcutHint('sessions.workspaceBeside'),
+  ]
+    .filter(Boolean)
+    .join(' / ');
   return html`${session && ctx.workspaceAllowed && showWorkspaceToggle
       ? html`<button
           aria-pressed=${ctx.workspace}
           data-testid="native-workspace-toggle"
-          title=${ctx.compact
-            ? 'Toggle Files / Changes (⌘D / ⌘⇧D)'
-            : 'Toggle split Files / Changes drawer (⌘D / ⌘⇧D)'}
+          title=${`${ctx.compact ? 'Toggle Files / Changes' : 'Toggle split Files / Changes drawer'} (${workspaceKeys})`}
           @click=${ctx.toggleWorkspace}
         >
           ${filesLabel}${ctx.requestCount ? ` · ${ctx.requestCount} waiting` : ''}
           ${ctx.compact
             ? nothing
-            : html`<kbd class="drawer-shortcut-kbd" aria-hidden="true">⌘D</kbd>`}
+            : html`<kbd class="drawer-shortcut-kbd" aria-hidden="true">${workspaceKey}</kbd>`}
         </button>`
       : nothing}
     ${ctx.onCycleDisplayMode && ctx.displayMode
@@ -333,7 +341,7 @@ function renderHeaderUtilityButtons(
           data-testid="native-artifacts-toggle"
           title=${ctx.workspaceAllowed
             ? 'Toggle conversation cards drawer'
-            : 'Toggle conversation cards drawer (⌘⇧D)'}
+            : `Toggle conversation cards drawer (${shortcutHint('sessions.workspaceBeside')})`}
           data-open-count=${ctx.openDecisionCount ?? 0}
           @click=${ctx.onToggleArtifacts}
         >
@@ -341,7 +349,9 @@ function renderHeaderUtilityButtons(
             ? `Cards: ${ctx.openDecisionCount} open`
             : `Cards (${ctx.artifactCount})`}
           ${!ctx.workspaceAllowed && !ctx.compact
-            ? html`<kbd class="drawer-shortcut-kbd" aria-hidden="true">⌘⇧D</kbd>`
+            ? html`<kbd class="drawer-shortcut-kbd" aria-hidden="true"
+                >${shortcutHint('sessions.workspaceBeside')}</kbd
+              >`
             : nothing}
         </button>`
       : nothing}

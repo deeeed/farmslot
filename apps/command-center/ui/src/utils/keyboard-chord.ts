@@ -171,3 +171,13 @@ export function formatChord(text: string, mac: boolean): string {
     .filter(Boolean)
     .join('+');
 }
+
+const SYMBOLS = { mod: '⌘', ctrl: '⌃', alt: '⌥', shift: '⇧' } as const;
+
+/** A chord as a compact hint: `⌘⇧B` on a Mac, `Ctrl+Shift+B` elsewhere. */
+export function formatChordHint(text: string, mac: boolean): string {
+  const chord = parseChord(text);
+  if (!chord || !mac) return formatChord(text, mac);
+  const modifiers = (['ctrl', 'alt', 'shift', 'mod'] as const).filter((name) => chord[name]);
+  return `${modifiers.map((name) => SYMBOLS[name]).join('')}${KEY_LABELS[chord.key] ?? chord.key}`;
+}

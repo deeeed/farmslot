@@ -2,6 +2,7 @@ import { html, nothing } from 'lit';
 
 import { copilotDisplayName } from '@farmslot/protocol';
 
+import { shortcutHint } from '../../utils/keyboard-shortcuts-live.js';
 import {
   type HiddenToolbarAction,
   hiddenToolbarActions,
@@ -113,8 +114,8 @@ export function renderQuickActionsLauncher(host: AppShellHost) {
       data-testid="cc-copilot-overlay-trigger"
       aria-haspopup="menu"
       aria-expanded=${host.quickActionsOpen ? 'true' : 'false'}
-      aria-label=${`Quick Actions (${copilotDisplayName(host.pinnedCopilotSession)}: Cmd+J)`}
-      title=${`Quick Actions · ${copilotDisplayName(host.pinnedCopilotSession)} (⌘J)`}
+      aria-label=${`Quick Actions (${copilotDisplayName(host.pinnedCopilotSession)}: ${shortcutHint('global.copilot')})`}
+      title=${`Quick Actions · ${copilotDisplayName(host.pinnedCopilotSession)} (${shortcutHint('global.copilot')})`}
       @click=${() => setQuickActionsOpen(host, !host.quickActionsOpen)}
     >
       <span class="fa-copilot-fab-glyph" aria-hidden="true">✦</span>

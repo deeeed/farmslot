@@ -3,6 +3,7 @@ import { html, nothing } from 'lit';
 import { copilotDisplayName } from '@farmslot/protocol';
 
 import { colors, fonts } from '../../styles/theme-tokens.js';
+import { shortcutHint } from '../../utils/keyboard-shortcuts-live.js';
 
 import { type QuickActionItem, quickActionItems } from './quick-actions-model.js';
 import {
@@ -135,6 +136,7 @@ export function renderQuickActionsMenu(host: AppShellHost) {
     copilotOverlayAvailable: copilotOverlayAvailable(host),
     copilotLabel: copilotDisplayName(host.pinnedCopilotSession),
     hiddenControls: currentHiddenControls(host),
+    copilotShortcut: shortcutHint('global.copilot'),
   });
   const primary = items.filter((item) => item.tier === 'primary');
   const hidden = items.filter((item) => item.tier === 'hidden-control');

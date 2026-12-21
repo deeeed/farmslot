@@ -1,6 +1,7 @@
 // What the shortcuts reference (`?`) lists: the registry, with the keys in force right now.
 import { formatChord } from '../../utils/keyboard-chord.js';
 import {
+  onPlatform,
   SHORTCUT_ACTIONS,
   SHORTCUT_GROUP_IDS,
   SHORTCUT_GROUP_TITLES,
@@ -36,7 +37,9 @@ export function shortcutGroups(bindings: ShortcutBindings, mac: boolean): Shortc
   return SHORTCUT_GROUP_IDS.map((id) => ({
     id,
     title: SHORTCUT_GROUP_TITLES[id],
-    entries: SHORTCUT_ACTIONS.filter((action) => action.group === id).map((action) => ({
+    entries: SHORTCUT_ACTIONS.filter(
+      (action) => action.group === id && onPlatform(action, mac),
+    ).map((action) => ({
       id: action.id,
       keys: shortcutKeys(action, bindings, mac),
       description: action.label,

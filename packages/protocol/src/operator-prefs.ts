@@ -104,7 +104,19 @@ export function isChapterModel(value: unknown): value is string {
 }
 
 const SHORTCUT_ACTION_ID = /^[a-z][A-Za-z0-9.-]{0,63}$/;
-const SHORTCUT_CHORD = /^(?:(?:Mod|Ctrl|Alt|Shift)\+){1,4}[^\s+]{1,10}$/;
+const SHORTCUT_KEY = String.raw`[A-Z0-9]|[[\],./;'\\=\x60-]|Left|Right|Up|Down|Escape|Enter|Tab|Space|Backspace|Delete|Home|End|PageUp|PageDown|F[1-9]|F1[0-2]`;
+/** Modifiers in this order, each once, and at least one of Cmd/Ctrl (`Mod`), Control or Alt. */
+const SHORTCUT_CHORD = new RegExp(
+  `^(?=(?:Mod|Ctrl|Alt)\\+)(?:Mod\\+)?(?:Ctrl\\+)?(?:Alt\\+)?(?:Shift\\+)?(?:${SHORTCUT_KEY})$`,
+);
+
+/**
+ * A keyboard shortcut chord such as `Mod+Shift+B`: `Mod` is Cmd on a Mac and Ctrl elsewhere, and
+ * `Ctrl` the Control key of a Mac. Without Cmd, Control or Alt a key would type text.
+ */
+export function isKeyboardShortcutChord(value: unknown): value is string {
+  return typeof value === 'string' && SHORTCUT_CHORD.test(value);
+}
 
 /** Action ids and chords of a keyboard shortcut override; the client decides what they mean. */
 export function isKeyboardShortcutOverrides(value: unknown): value is Record<string, string> {
@@ -112,10 +124,7 @@ export function isKeyboardShortcutOverrides(value: unknown): value is Record<str
   const entries = Object.entries(value);
   return (
     entries.length <= MAX_KEYBOARD_SHORTCUT_OVERRIDES &&
-    entries.every(
-      ([id, chord]) =>
-        SHORTCUT_ACTION_ID.test(id) && typeof chord === 'string' && SHORTCUT_CHORD.test(chord),
-    )
+    entries.every(([id, chord]) => SHORTCUT_ACTION_ID.test(id) && isKeyboardShortcutChord(chord))
   );
 }
 

@@ -11,13 +11,13 @@ import {
   leaveInput,
   shortcutFocus,
 } from '../../utils/keyboard-focus.js';
+import { liveShortcutBindings } from '../../utils/keyboard-shortcuts-live.js';
 import {
   type FindShortcut,
   type GlobalShortcutAction,
   stepFindShortcut,
   stepGlobalShortcut,
 } from '../../utils/keyboard-shortcuts-model.js';
-import { liveShortcutBindings } from '../../utils/keyboard-shortcuts-store.js';
 import { isShellRouteEnabled } from '../app-shell-nav-model.js';
 import type { CommandPaletteItem } from '../shared/command-palette-model.js';
 

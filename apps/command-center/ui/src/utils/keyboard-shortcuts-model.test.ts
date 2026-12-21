@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { normalizeShellHashPath, SHELL_NAV_ITEMS } from '../components/app-shell-nav-model.js';
+import {
+  isCommandPaletteShortcutKey,
+  isCopilotOverlayShortcutKey,
+} from '../components/shared/command-palette-shortcut.js';
 import { shortcutGroups } from '../components/shared/keyboard-shortcuts-reference.js';
 import { slotViewKeyboardAction } from '../components/slot-view/slot-view-keyboard-model.js';
 
@@ -344,4 +348,58 @@ test('the shortcuts reference lists its six groups and every chord', () => {
   );
   const keys = groups.flatMap((group) => group.entries.flatMap((entry) => entry.keys));
   for (const key of Object.keys(CHORD_ROUTES)) assert.ok(keys.includes(`g ${key}`), key);
+});
+
+test('a terminal keeps Ctrl+B and Ctrl+C whatever an override binds to them', () => {
+  for (const mac of [true, false]) {
+    const ctrl = mac ? 'Ctrl' : 'Mod';
+    const bindings = resolveShortcutBindings(
+      { 'find.open': `${ctrl}+B`, 'input.focusAnywhere': `${ctrl}+C` },
+      mac,
+    );
+    for (const key of ['b', 'c']) {
+      const press_ = press(key, { ctrlKey: true, code: `Key${key.toUpperCase()}` });
+      assert.equal(isTerminalReleaseKey(press_, mac, bindings), false, `${key} mac ${mac}`);
+      assert.equal(stepFindShortcut(press_, XTERM, mac, bindings), null);
+      assert.equal(stepGlobalShortcut(null, press_, XTERM, 0, mac, bindings).action.kind, 'none');
+    }
+    // Outside a terminal the override still works.
+    assert.equal(stepFindShortcut(press('b', { ctrlKey: true }), PAGE, mac, bindings), 'open');
+  }
+});
+
+test('Command Palette and Co-Pilot open from a Mac terminal with Cmd only', () => {
+  const ctrlB = resolveShortcutBindings({ 'global.commandPalette': 'Ctrl+B' }, true);
+  assert.equal(
+    isCommandPaletteShortcutKey(
+      press('k', { metaKey: true }),
+      true,
+      DEFAULT_SHORTCUT_BINDINGS,
+      XTERM,
+    ),
+    true,
+  );
+  assert.equal(
+    isCommandPaletteShortcutKey(press('b', { ctrlKey: true }), true, ctrlB, XTERM),
+    false,
+  );
+  assert.equal(isCommandPaletteShortcutKey(press('b', { ctrlKey: true }), true, ctrlB, PAGE), true);
+  assert.equal(
+    isCopilotOverlayShortcutKey(
+      press('j', { ctrlKey: true }),
+      false,
+      DEFAULT_SHORTCUT_BINDINGS,
+      XTERM,
+    ),
+    false,
+  );
+  assert.equal(
+    isCopilotOverlayShortcutKey(
+      press('j', { ctrlKey: true }),
+      false,
+      DEFAULT_SHORTCUT_BINDINGS,
+      FIELD,
+    ),
+    true,
+  );
 });

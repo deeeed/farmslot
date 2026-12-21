@@ -107,6 +107,7 @@ test('the View menu toggles the app sidebar with Cmd+B, and every item follows a
       'nav.back': '',
       'nav.forward': 'Mod+Alt+Right',
       'find.next': 'rm -rf /',
+      'find.previous': 'Shift+A',
       'unknown.item': 'Mod+U',
     }),
   );

@@ -258,3 +258,37 @@ test('a terminal off a Mac keeps Ctrl+[, and a rebound Back replaces its default
   );
   assert.deepEqual(calls, ['back']);
 });
+
+test('a native KeyboardEvent, whose fields live on its prototype, still goes back', () => {
+  class NativeLikeEvent {
+    get key() {
+      return '[';
+    }
+    get code() {
+      return 'BracketLeft';
+    }
+    get metaKey() {
+      return true;
+    }
+    get ctrlKey() {
+      return false;
+    }
+    get altKey() {
+      return false;
+    }
+    get shiftKey() {
+      return false;
+    }
+    get defaultPrevented() {
+      return false;
+    }
+    get repeat() {
+      return false;
+    }
+    get target() {
+      return { tagName: 'DIV' };
+    }
+    preventDefault() {}
+  }
+  assert.equal(resolveHistoryShortcutDirection(new NativeLikeEvent(), true), 'back');
+});

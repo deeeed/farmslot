@@ -1,4 +1,5 @@
 // Menu accelerators that follow the keyboard shortcuts the operator chose in Command Center.
+import { isKeyboardShortcutChord } from '@farmslot/protocol';
 
 /** Channel a menu item uses to ask the page to run a shortcut of its own. */
 export const SHORTCUT_CHANNEL = 'desktop:shortcut';
@@ -14,7 +15,6 @@ export const DEFAULT_MENU_SHORTCUTS = Object.freeze({
   'nav.forward': 'Mod+]',
 });
 
-const CHORD = /^(?:(?:Mod|Ctrl|Alt|Shift)\+){1,4}[^\s+]{1,10}$/;
 const KEY_NAMES = { Escape: 'Esc', Enter: 'Return' };
 
 /** Electron's accelerator for a chord such as `Mod+Shift+B`. */
@@ -34,7 +34,7 @@ export function parseMenuShortcuts(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return chosen;
   for (const id of Object.keys(DEFAULT_MENU_SHORTCUTS)) {
     const chord = Object.hasOwn(value, id) ? value[id] : undefined;
-    if (chord === '' || (typeof chord === 'string' && CHORD.test(chord))) chosen[id] = chord;
+    if (chord === '' || isKeyboardShortcutChord(chord)) chosen[id] = chord;
   }
   return chosen;
 }

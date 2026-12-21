@@ -1,45 +1,58 @@
-// The keyboard shortcuts in force: registry defaults plus the operator's overrides, which the
-// gateway keeps per identity so Web and Desktop share them.
+// The operator's keyboard shortcut overrides, which the gateway keeps per identity so Web and
+// Desktop share them. Feeds the bindings in force (`keyboard-shortcuts-live.ts`).
 import { APPLE_PLATFORM } from './keyboard-chord.js';
-import {
-  resolveShortcutBindings,
-  shortcutAction,
-  type ShortcutBindings,
-} from './keyboard-shortcuts-registry.js';
+import { setLiveShortcutBindings } from './keyboard-shortcuts-live.js';
+import { resolveShortcutBindings, shortcutAction } from './keyboard-shortcuts-registry.js';
 import { readOperatorPrefs, saveOperatorPrefs, subscribeOperatorPrefs } from './operator-prefs.js';
-
-let cached: ShortcutBindings | null = null;
-let watching = false;
 
 /** The operator's saved overrides: action id → chord. */
 export function shortcutOverrides(): Readonly<Record<string, string>> {
   return readOperatorPrefs()['ui.keyboardShortcuts'];
 }
 
-/** Bindings in force. Read on every key press, so resolved once per change of the overrides. */
-export function liveShortcutBindings(): ShortcutBindings {
-  if (!watching && typeof window !== 'undefined') {
-    watching = true;
-    subscribeOperatorPrefs(() => {
-      cached = null;
-    });
-  }
-  cached ??= resolveShortcutBindings(shortcutOverrides(), APPLE_PLATFORM);
-  return cached;
+/**
+ * Keeps the bindings in force equal to the overrides of the signed-in identity, as they change in
+ * this tab, another, or another client. Resolved once per change, never per key press.
+ */
+export function connectShortcutPreferences(): () => void {
+  let raw = '';
+  const apply = () => {
+    const overrides = shortcutOverrides();
+    const next = JSON.stringify(overrides);
+    if (next === raw) return;
+    raw = next;
+    setLiveShortcutBindings(resolveShortcutBindings(overrides, APPLE_PLATFORM));
+  };
+  const stop = subscribeOperatorPrefs(apply);
+  apply();
+  return stop;
+}
+
+/** Edits run one at a time, so each starts from the overrides the one before it saved. */
+let edits: Promise<void> = Promise.resolve();
+
+function editOverrides(
+  edit: (overrides: Record<string, string>) => Record<string, string>,
+): Promise<void> {
+  const run = edits.then(() =>
+    saveOperatorPrefs({ 'ui.keyboardShortcuts': edit({ ...shortcutOverrides() }) }),
+  );
+  // The caller reports a failed edit; the queue only waits for it to settle.
+  edits = Promise.allSettled([run]).then(() => undefined);
+  return run;
 }
 
 /** Rebinds `id` to `chord`, or back to its defaults when `chord` is null. */
-export async function saveShortcutOverride(id: string, chord: string | null): Promise<void> {
-  if (!shortcutAction(id)?.customizable) throw new Error(`${id} cannot be rebound`);
-  const next = { ...shortcutOverrides() };
-  if (chord) next[id] = chord;
-  else delete next[id];
-  await saveOperatorPrefs({ 'ui.keyboardShortcuts': next });
+export function saveShortcutOverride(id: string, chord: string | null): Promise<void> {
+  if (!shortcutAction(id)?.customizable)
+    return Promise.reject(new Error(`${id} cannot be rebound`));
+  return editOverrides((overrides) => {
+    if (chord) overrides[id] = chord;
+    else delete overrides[id];
+    return overrides;
+  });
 }
 
-export async function resetAllShortcuts(): Promise<void> {
-  await saveOperatorPrefs({ 'ui.keyboardShortcuts': {} });
+export function resetAllShortcuts(): Promise<void> {
+  return editOverrides(() => ({}));
 }
-
-/** Calls `listener` when the bindings may have changed, in this tab, another, or another client. */
-export const subscribeShortcutBindings = subscribeOperatorPrefs;

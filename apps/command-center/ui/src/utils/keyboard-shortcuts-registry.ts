@@ -3,6 +3,7 @@
 import { SHELL_NAV_ITEMS, type ShellRoute } from '../components/app-shell-nav-model.js';
 
 import {
+  type Chord,
   type ChordKeyEvent,
   isCommandChord,
   matchesChord,
@@ -47,6 +48,8 @@ export interface ShortcutAction {
    * with Ctrl elsewhere. A terminal keeps every other key.
    */
   terminal?: 'mac' | 'all';
+  /** Exists only on this platform, such as a Cmd alias with no Ctrl twin. */
+  platform?: 'mac';
 }
 
 /** Second key of a `g` chord, and the page it opens. */
@@ -95,6 +98,7 @@ export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = [
     id: 'global.commandPalette',
     group: 'global',
     label: 'Command Palette',
+    terminal: 'mac',
     defaults: ['Mod+K'],
     customizable: true,
     editable: true,
@@ -103,6 +107,7 @@ export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = [
     id: 'global.copilot',
     group: 'global',
     label: 'Co-Pilot drawer',
+    terminal: 'mac',
     defaults: ['Mod+J'],
     customizable: true,
     editable: true,
@@ -205,6 +210,16 @@ export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = [
     customizable: true,
     editable: true,
   },
+  {
+    ...fixed(
+      'sessions.workspaceBesideAlias',
+      'sessions',
+      'Workspace beside the chat, outside text fields',
+      [],
+      ['Mod+D'],
+    ),
+    platform: 'mac',
+  },
   fixed('workbench.step', 'sessions', 'Workbench: next or previous session', [
     'j',
     'k',
@@ -282,14 +297,30 @@ export interface ShortcutFocus {
   terminal: boolean;
 }
 
+/** Whether an action exists on this platform. */
+export function onPlatform(action: ShortcutAction, mac: boolean): boolean {
+  return action.platform !== 'mac' || mac;
+}
+
+/**
+ * Control+C interrupts and Control+B is the tmux prefix: a terminal keeps them whatever an
+ * operator binds to them. Off a Mac, Control is `Mod`.
+ */
+export function isTerminalReservedChord(chord: Chord, mac: boolean): boolean {
+  const control = mac ? chord.ctrl && !chord.mod : chord.mod || chord.ctrl;
+  return control && !chord.alt && !chord.shift && (chord.key === 'B' || chord.key === 'C');
+}
+
 /** Whether `chord` may run `action` where focus is. */
 function allowedHere(
   action: ShortcutAction,
-  chord: NonNullable<ReturnType<typeof parseChord>>,
+  chord: Chord,
   focus: ShortcutFocus,
   mac: boolean,
 ): boolean {
+  if (!onPlatform(action, mac)) return false;
   if (focus.terminal) {
+    if (isTerminalReservedChord(chord, mac)) return false;
     if (!action.terminal || !chord.mod) return false;
     return action.terminal === 'all' || mac;
   }
