@@ -17,6 +17,8 @@ export interface FleetHealthConnection {
   refresh(params: FleetHealthRefreshParams, timeoutMs: number): Promise<FleetHealthRefreshResult>;
   onUpdated(event: string, listener: (payload: FleetHealthUpdatedPayload) => void): () => void;
   isConnected(): boolean;
+  /** The gateway and account the connection reads as; another one must not see held data. */
+  identity(): string;
   /** Called on every change of the connection, including to a new gateway. */
   onConnectionChange(listener: () => void): () => void;
 }
@@ -41,6 +43,8 @@ export class FleetHealthFeed {
   private detach: (() => void) | undefined;
   /** Advances with each connection change, so an answer from an earlier one is dropped. */
   private generation = 0;
+
+  private identity: string | undefined;
 
   constructor(private readonly connection: FleetHealthConnection) {}
 
@@ -67,7 +71,7 @@ export class FleetHealthFeed {
   readonly follow = (listener: () => void): (() => void) => {
     const stop = this.subscribe(listener);
     const timer = setInterval(() => {
-      if (this.current.connected) void this.load(this.generation, true);
+      if (this.current.connected) void this.load(this.generation);
     }, REREAD_MS);
     return () => {
       clearInterval(timer);
@@ -101,20 +105,25 @@ export class FleetHealthFeed {
   private connectionChanged(): void {
     this.generation += 1;
     const connected = this.connection.isConnected();
+    if (connected) {
+      const identity = this.connection.identity();
+      if (identity !== this.identity) this.patch({ snapshot: undefined, error: '' });
+      this.identity = identity;
+    }
     this.patch({ connected });
     if (connected) void this.load(this.generation);
   }
 
-  private async load(generation: number, reread = false): Promise<void> {
+  private async load(generation: number): Promise<void> {
     try {
       const { snapshot } = await this.connection.get();
       if (generation !== this.generation) return;
       this.accept(snapshot);
-      if (!reread) this.patch({ error: '' });
+      this.patch({ error: '' });
     } catch (error) {
-      // The connection may lead to another gateway now: what an earlier one said is not its answer.
+      // The gateway may no longer let this account read it, so nothing held stays on screen.
       if (generation === this.generation)
-        this.patch({ ...(reread ? {} : { snapshot: undefined }), error: message(error) });
+        this.patch({ snapshot: undefined, error: message(error) });
     }
   }
 

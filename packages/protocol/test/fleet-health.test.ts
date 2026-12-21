@@ -15,6 +15,7 @@ import {
   type FleetNodeHealth,
   type FleetNodeLoad,
   formatFleetUptime,
+  nodeDeployCommand,
   nodeHealthReasons,
   nodeHealthSeverity,
   summarizeFleetHealth,
@@ -136,6 +137,13 @@ test('filters keep their severities, worst first then by name', () => {
   assert.equal(FLEET_HEALTH_FILTER_FIELD.read(new URLSearchParams('healthFilter=nope')), 'all');
 });
 
+test('the update command targets the farm home the node runs from', () => {
+  assert.equal(nodeDeployCommand('a'), 'bash scripts/deploy-node.sh a');
+  assert.equal(nodeDeployCommand('a', '/Users/x/.farmslot'), 'bash scripts/deploy-node.sh a');
+  assert.match(nodeDeployCommand('a', '/Users/x/.farmslot-dev'), / a --instance dev$/);
+  assert.match(nodeDeployCommand('a', "/srv/it's"), / a --home '\/srv\/it'\\''s'$/);
+});
+
 test('a node card never shows a check that has not run as passed', () => {
   const status = (change: Partial<FleetNodeFacts>, id: string) =>
     fleetNodeFacts(facts(change)).find((fact) => fact.id === id)?.status;
@@ -164,6 +172,7 @@ function connection() {
   const events = new Set<(payload: { snapshot: FleetHealthSnapshot }) => void>();
   const fake = {
     connected: true,
+    identity: 'admin',
     requests,
     events,
     connectionListeners,
@@ -180,6 +189,7 @@ function connection() {
       return () => events.delete(listener);
     },
     isConnected: () => fake.connected,
+    identity: () => fake.identity,
     onConnectionChange: (listener) => {
       connectionListeners.add(listener);
       return () => connectionListeners.delete(listener);
@@ -232,6 +242,18 @@ test('the feed drops an answer from an earlier connection and a refused read cle
   assert.equal(feed.state().error, 'admin only');
 });
 
+test('another gateway or account never sees the held snapshot', async () => {
+  const { fake, feed } = connection();
+  feed.subscribe(() => {});
+  fake.requests[0].resolve(revision(1));
+  await turn();
+  fake.change(true);
+  assert.equal(feed.state().snapshot?.revision, 1, 'the same account keeps it over a reconnect');
+  fake.identity = 'operator';
+  fake.change(true);
+  assert.equal(feed.state().snapshot, undefined);
+});
+
 test('a refresh runs once at a time and its failure keeps the snapshot', async () => {
   const { fake, feed } = connection();
   feed.subscribe(() => {});
@@ -256,7 +278,14 @@ test('an open health view re-reads the cached times until it closes', async (t) 
   t.mock.timers.tick(60_000);
   assert.equal(fake.requests.length, 2);
   assert.equal(fake.requests[1].method, 'get');
+  fake.requests[1].reject(new Error('timed out'));
+  await turn();
+  assert.equal(feed.state().error, 'timed out');
+  t.mock.timers.tick(60_000);
+  fake.requests[2].resolve(revision(1));
+  await turn();
+  assert.equal(feed.state().error, '', 'a later read clears it');
   stop();
   t.mock.timers.tick(180_000);
-  assert.equal(fake.requests.length, 2);
+  assert.equal(fake.requests.length, 3);
 });

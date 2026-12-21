@@ -187,6 +187,7 @@ test('a hung check is reported and not started again; the other results still ar
   await advance(fastTimeoutMs);
   assert.ok(monitor.snapshot().checkedAt.fast);
   assert.deepEqual(monitor.snapshot().errors, ['gateway: no answer within 15s']);
+  assert.equal(monitor.snapshot().gateway.severity, 'warning', 'unchecked is not healthy');
   assert.equal(calls.fleet, 1);
   await advance(fastMs);
   assert.equal(calls.fleet, 2);
@@ -243,6 +244,63 @@ test('the capture check, which takes the capture slot, runs only when asked', as
   assert.equal(calls.sections.includes('capture'), false);
   await monitor.refresh({ tier: 'parity' });
   assert.equal(calls.sections.includes('capture'), true);
+});
+
+test('a busy capture-helper is forgotten by the next scheduled run; a broken one is not', async (t) => {
+  const { monitor, fleet, advance } = setup(t);
+  const check = { id: 'capture-helper', label: 'capture-helper', detail: '' };
+  const shown = () => monitor.snapshot().gateway.checks.map(({ status }) => status);
+  monitor.start();
+  fleet.checks.set('capture', [{ ...check, ok: true, warn: true }]);
+  await monitor.refresh({ tier: 'parity' });
+  assert.deepEqual(shown(), ['warn']);
+  await advance(firstParityMs);
+  assert.deepEqual(shown(), []);
+  fleet.checks.set('capture', [{ ...check, ok: false }]);
+  await monitor.refresh({ tier: 'parity' });
+  await advance(parityMs);
+  assert.deepEqual(shown(), ['fail']);
+});
+
+test('one machine is checked alone, and never replaces the scheduled run of all', async (t) => {
+  const waiting: (() => void)[] = [];
+  const probes: (string | undefined)[] = [];
+  const { monitor, advance } = setup(t, {
+    probeParity: async (machine) => {
+      probes.push(machine);
+      await new Promise<void>((resolve) => waiting.push(resolve));
+      return [];
+    },
+  });
+  monitor.start();
+  const asked = ['a', 'b', 'b'].map((machine) => monitor.refresh({ tier: 'parity', machine }));
+  await settle();
+  assert.deepEqual(probes, ['a']);
+  await advance(firstParityMs);
+  for (let index = 0; index < 3; index += 1) {
+    waiting[index]();
+    await settle();
+  }
+  await Promise.all(asked);
+  assert.deepEqual(probes, ['a', 'b', undefined]);
+});
+
+test('a probe of an earlier connection says nothing about the restarted node', async (t) => {
+  let answer = () => {};
+  const { monitor, fleet } = setup(t, {
+    probeParity: async () => {
+      await new Promise<void>((resolve) => (answer = resolve));
+      return [report('a', { captureHelper: null }), report('b')];
+    },
+  });
+  const running = monitor.refresh({ tier: 'parity' });
+  await settle();
+  fleet.nodes = [node('a', { connectedAt: '2025-12-31T23:00:00.000Z' }), node('b')];
+  answer();
+  const [a, b] = (await running).nodes;
+  assert.equal(a.parityCheckedAt, undefined);
+  assert.equal(a.captureHelper.status, 'unknown');
+  assert.ok(b.parityCheckedAt);
 });
 
 test('an explicit refresh always publishes, and one machine probes only that node', async (t) => {

@@ -133,7 +133,7 @@ function nodeBuild(machine: string, node: NodeInfo | undefined): FleetNodeFacts[
     freshness: node?.freshness,
     freshnessReason: node?.freshnessReason,
     behind,
-    ...(behind ? { updateCommand: nodeDeployCommand(machine) } : {}),
+    ...(behind ? { updateCommand: nodeDeployCommand(machine, node?.farmPaths?.home) } : {}),
   };
 }
 

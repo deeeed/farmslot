@@ -59,8 +59,13 @@ export function describeBuild(build: NodeBuildProvenance, now = Date.now()): str
   return [sha, age && `${age} ago`].filter(Boolean).join(' · ');
 }
 
-export function nodeDeployCommand(machine: string): string {
-  return `bash scripts/deploy-node.sh ${machine}`;
+/** `home` is the farm home the node reports; without it the script updates the prod instance. */
+export function nodeDeployCommand(machine: string, home?: string): string {
+  const command = `bash scripts/deploy-node.sh ${machine}`;
+  const directory = home?.split('/').at(-1);
+  if (!home || directory === '.farmslot') return command;
+  if (directory === '.farmslot-dev') return `${command} --instance dev`;
+  return `${command} --home '${home.replaceAll("'", `'\\''`)}'`;
 }
 
 const VERSION_FIELDS = [

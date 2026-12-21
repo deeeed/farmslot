@@ -21,7 +21,12 @@ import {
 import { GatewayMethodError } from '../core/method-error.js';
 import type { NodeParityReport } from '../methods/gateway-doctor-parity.js';
 
-import { healthCheck, nodeFacts, parityByMachine } from './fleet-health-facts.js';
+import {
+  healthCheck,
+  nodeFacts,
+  type NodeParityState,
+  parityByMachine,
+} from './fleet-health-facts.js';
 import { FleetHealthIncidents } from './fleet-health-incidents.js';
 import { SerialRuns } from './serial-runs.js';
 
@@ -56,6 +61,13 @@ export const FLEET_HEALTH_TIMING = {
   parityTimeoutMs: 60_000,
 } as const;
 
+/** A parity result belongs to one connection: after a restart it describes the earlier daemon. */
+interface ProbedNode {
+  report: NodeParityReport;
+  checkedAt: string;
+  connectedAt: string;
+}
+
 /** A load change smaller than this is not worth an event. */
 const LOAD_STEP_PERCENT = 10;
 const SECTION_ORDER: readonly MonitoredSection[] = ['gateway', 'capture', 'workspace'];
@@ -82,7 +94,8 @@ export class FleetHealthMonitor {
   private configured: string[] = [];
   private machines = new Map<string, MachineHealth>();
   private readonly sections = new Map<MonitoredSection, FleetHealthCheck[]>();
-  private readonly probed = new Map<string, { report: NodeParityReport; checkedAt: string }>();
+  private readonly probed = new Map<string, ProbedNode>();
+  private parityCache: { key: string; states: Map<string, NodeParityState> } | undefined;
   private readonly checkedAt: FleetHealthSnapshot['checkedAt'] = { fast: null, parity: null };
   private readonly errors = new Map<string, string>();
   /** Evaluators that have not settled, including ones whose time ran out. */
@@ -185,6 +198,10 @@ export class FleetHealthMonitor {
   /** A run for one machine probes that node only; the gateway host's own section waits. */
   private async runParity(machine?: string): Promise<void> {
     const { parityTimeoutMs } = FLEET_HEALTH_TIMING;
+    const probedConnections = this.connections();
+    // "In use by another capture" was true at the last recheck only, and nothing rechecks it here.
+    if (this.sections.get('capture')?.some(({ status }) => status === 'warn'))
+      this.sections.delete('capture');
     await Promise.all([
       this.evaluate(
         'node-parity',
@@ -192,8 +209,12 @@ export class FleetHealthMonitor {
         () => this.deps.probeParity(machine),
         (reports) => {
           if (machine === undefined) this.probed.clear();
+          this.parityCache = undefined;
           const checkedAt = this.time();
-          for (const report of reports) this.probed.set(report.machine, { report, checkedAt });
+          for (const report of reports) {
+            const connectedAt = probedConnections.get(report.machine);
+            if (connectedAt) this.probed.set(report.machine, { report, checkedAt, connectedAt });
+          }
         },
       ),
       ...(machine === undefined ? [this.evaluateSection('workspace', parityTimeoutMs)] : []),
@@ -302,7 +323,8 @@ export class FleetHealthMonitor {
     const checks = SECTION_ORDER.flatMap((id) => this.sections.get(id) ?? []);
     return {
       severity: worstFleetHealthSeverity([
-        drain.draining ? 'warning' : 'healthy',
+        // An unfinished check leaves the health unknown, which must not read as healthy.
+        drain.draining || this.errors.size > 0 ? 'warning' : 'healthy',
         ...checks.map(({ status }) =>
           status === 'fail' ? 'degraded' : status === 'warn' ? 'warning' : 'healthy',
         ),
@@ -317,18 +339,28 @@ export class FleetHealthMonitor {
     };
   }
 
-  /** Parity compares the nodes that are connected now, each by its latest probe. */
-  private parityStates(connected = new Set(this.deps.nodes().map(({ machine }) => machine))) {
-    return parityByMachine(
-      [...this.probed.values()]
-        .map(({ report }) => report)
-        .filter(({ machine }) => connected.has(machine))
-        .sort((a, b) => a.machine.localeCompare(b.machine)),
+  private connections(): Map<string, string> {
+    return new Map(this.deps.nodes().map(({ machine, connectedAt }) => [machine, connectedAt]));
+  }
+
+  /** Parity compares the nodes that are connected now, each by the latest probe of its connection. */
+  private parityStates(): Map<string, NodeParityState> {
+    const connections = this.connections();
+    const current = [...this.probed.values()].filter(
+      ({ report, connectedAt }) => connections.get(report.machine) === connectedAt,
     );
+    const key = JSON.stringify(current.map(({ report }) => report.machine));
+    if (this.parityCache?.key !== key) {
+      const reports = current
+        .map(({ report }) => report)
+        .sort((a, b) => a.machine.localeCompare(b.machine));
+      this.parityCache = { key, states: parityByMachine(reports) };
+    }
+    return this.parityCache.states;
   }
 
   private nodes(connected: ReadonlyMap<string, NodeInfo>): FleetNodeHealth[] {
-    const parity = this.parityStates(new Set(connected.keys()));
+    const parity = this.parityStates();
     const machines = new Set([...this.configured, ...connected.keys(), ...this.machines.keys()]);
     return [...machines]
       .sort((a, b) => a.localeCompare(b))

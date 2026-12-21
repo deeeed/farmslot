@@ -507,7 +507,15 @@ export function runBundleSpoolCheck(spool: RunBundleSpoolStatus): GatewayDoctorC
   };
 }
 
-async function captureHelperSection(): Promise<GatewayDoctorSection> {
+let captureCheck: Promise<GatewayDoctorSection> | undefined;
+
+/** One capture-helper doctor at a time: two would fight over the host's one capture slot. */
+function captureHelperSection(): Promise<GatewayDoctorSection> {
+  captureCheck ??= checkCaptureHelper().finally(() => (captureCheck = undefined));
+  return captureCheck;
+}
+
+async function checkCaptureHelper(): Promise<GatewayDoctorSection> {
   const helper = captureHelperPath();
   const command = await runDoctorCommand(helper, ['doctor', '--json']);
   const failed = captureDoctorFailures(command.stdout);

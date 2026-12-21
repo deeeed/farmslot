@@ -4,46 +4,42 @@ interface Run {
   done: Promise<void>;
 }
 
+const covers = (run: Run, scope?: string) => run.scope === undefined || run.scope === scope;
+
 /**
- * Runs that never overlap. A request the current run already covers joins it; any other waits for
- * one run after it, shared by everyone who asked meanwhile. `start` must not reject.
+ * Runs that never overlap. A request joins a run that covers it: the current one, or one still
+ * waiting. Otherwise it waits for a run of its own scope, so asking for one machine never checks
+ * the others. `start` must not reject.
  */
 export class SerialRuns {
   private active: Run | undefined;
-  private next: Run | undefined;
+  private readonly waiting: Run[] = [];
+  private last: Promise<void> = Promise.resolve();
 
   constructor(private readonly start: (scope?: string) => Promise<void>) {}
 
-  /** A scheduled run; skipped while another one is running. */
+  /** A scheduled run of everything; skipped while one is running or waiting. */
   tick(): void {
-    if (!this.active && !this.next) void this.request();
+    void this.request();
   }
 
   /** `fresh`: what changed must be seen by a run that starts from now on, not by the current one. */
   request(scope?: string, fresh = false): Promise<void> {
-    const { active, next } = this;
-    if (!active && !next) return this.begin(scope);
-    if (active && !fresh && (active.scope === undefined || active.scope === scope))
-      return active.done;
-    if (next) {
-      if (next.scope !== scope) next.scope = undefined;
-      return next.done;
-    }
-    const queued: Run = { scope, done: Promise.resolve() };
-    queued.done = (active?.done ?? Promise.resolve()).then(() => {
-      this.next = undefined;
-      return this.begin(queued.scope);
-    });
-    this.next = queued;
-    return queued.done;
-  }
-
-  private begin(scope?: string): Promise<void> {
+    if (this.active && !fresh && covers(this.active, scope)) return this.active.done;
+    const joined = this.waiting.find((run) => covers(run, scope));
+    if (joined) return joined.done;
     const run: Run = { scope, done: Promise.resolve() };
-    this.active = run;
-    run.done = this.start(scope).finally(() => {
-      this.active = undefined;
+    this.waiting.push(run);
+    run.done = this.last.then(async () => {
+      this.waiting.shift();
+      this.active = run;
+      try {
+        await this.start(scope);
+      } finally {
+        this.active = undefined;
+      }
     });
+    this.last = run.done;
     return run.done;
   }
 }
