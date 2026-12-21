@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('farmslotDesktop', {
   loadPreferences: () => ipcRenderer.invoke('desktop:load-preferences'),
   saveShortcut: (shortcut) => ipcRenderer.invoke('desktop:save-shortcut', shortcut),
   updateAttention: (state) => ipcRenderer.invoke('desktop:update-attention', state),
+  // Chords of the menu items, as the operator chose them in Command Center.
+  setMenuShortcuts: (shortcuts) => ipcRenderer.invoke('desktop:set-menu-shortcuts', shortcuts),
   checkUiUpdate: () => ipcRenderer.invoke('desktop:check-ui-update'),
   applyUiUpdate: () => ipcRenderer.invoke('desktop:apply-ui-update'),
   checkAppUpdate: () => ipcRenderer.invoke('desktop:check-app-update'),
@@ -36,5 +38,13 @@ contextBridge.exposeInMainWorld('farmslotDesktop', {
     };
     ipcRenderer.on('desktop:find', handler);
     return () => ipcRenderer.removeListener('desktop:find', handler);
+  },
+  // The View menu's Toggle Sidebar.
+  onShortcut: (listener) => {
+    const handler = (_event, action) => {
+      if (action === 'toggle-sidebar') listener(action);
+    };
+    ipcRenderer.on('desktop:shortcut', handler);
+    return () => ipcRenderer.removeListener('desktop:shortcut', handler);
   },
 });

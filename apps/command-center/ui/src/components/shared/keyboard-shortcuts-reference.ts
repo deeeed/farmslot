@@ -1,93 +1,48 @@
-// What the shortcuts reference (`?`) lists. Loaded with its modal, never at startup.
-import { CHORD_ROUTES, type ChordRoute } from '../../utils/keyboard-shortcuts-model.js';
+// What the shortcuts reference (`?`) lists: the registry, with the keys in force right now.
+import { formatChord } from '../../utils/keyboard-chord.js';
+import {
+  onPlatform,
+  SHORTCUT_ACTIONS,
+  SHORTCUT_GROUP_IDS,
+  SHORTCUT_GROUP_TITLES,
+  type ShortcutAction,
+  type ShortcutBindings,
+  type ShortcutGroupId,
+} from '../../utils/keyboard-shortcuts-registry.js';
 
 export interface ShortcutEntry {
-  /** Alternatives, each a chord such as `Shift+Esc`, or two keys in a row such as `g s`. */
+  id: string;
+  /** Alternatives, each a chord such as `Cmd+Shift+B`, or two keys in a row such as `g s`. */
   keys: readonly string[];
   description: string;
 }
 
 export interface ShortcutGroup {
+  id: ShortcutGroupId;
   title: string;
   entries: readonly ShortcutEntry[];
 }
 
-const ROUTE_LABELS: Readonly<Record<ChordRoute, string>> = {
-  sessions: 'Sessions',
-  fleet: 'Fleet',
-  decisions: 'Needs You',
-  prs: 'PRs',
-  drops: 'Drops',
-  copilot: 'Co-Pilot',
-  settings: 'Settings',
-};
+/** An action's keys as this platform shows them: its fixed keys, then its chords in force. */
+export function shortcutKeys(
+  action: ShortcutAction,
+  bindings: ShortcutBindings,
+  mac: boolean,
+): string[] {
+  const chords = action.customizable ? (bindings.get(action.id) ?? []) : action.defaults;
+  return [...(action.keys ?? []), ...chords.map((chord) => formatChord(chord, mac))];
+}
 
-export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
-  {
-    title: 'Global',
-    entries: [
-      { keys: ['Cmd/Ctrl+K'], description: 'Command Palette' },
-      { keys: ['Cmd/Ctrl+J'], description: 'Co-Pilot drawer' },
-      { keys: ['?'], description: 'This list' },
-    ],
-  },
-  {
-    title: 'Navigation',
-    entries: [
-      ...Object.entries(CHORD_ROUTES).map(([key, route]) => ({
-        keys: [`g ${key}`],
-        description: `Go to ${ROUTE_LABELS[route]}`,
-      })),
-      { keys: ['Cmd+[', 'Alt+Left'], description: 'Back' },
-      { keys: ['Cmd+]', 'Alt+Right'], description: 'Forward' },
-    ],
-  },
-  {
-    title: 'Find',
-    entries: [
-      {
-        keys: ['Cmd/Ctrl+F'],
-        description: 'Search box of the open dialog or page; opens a collapsed Sessions rail',
-      },
-      { keys: ['Cmd/Ctrl+F twice'], description: 'Find on page, from the search box too' },
-      { keys: ['Enter', 'Cmd/Ctrl+G'], description: 'Find: next match' },
-      { keys: ['Shift+Enter', 'Cmd/Ctrl+Shift+G'], description: 'Find: previous match' },
-      { keys: ['Esc'], description: 'Find: close and go back to where you were' },
-    ],
-  },
-  {
-    title: 'Sessions & Input',
-    entries: [
-      { keys: ['i', '/'], description: 'Type in the open chat or terminal' },
-      { keys: ['Shift+Esc'], description: 'Leave the input, or go back to it' },
-      {
-        keys: ['Cmd/Ctrl+Shift+L'],
-        description: 'Type in the open chat or terminal, from anywhere',
-      },
-      { keys: ['Cmd/Ctrl+Shift+D'], description: 'Workspace beside the chat' },
-      { keys: ['j', 'Down'], description: 'Workbench: next session' },
-      { keys: ['k', 'Up'], description: 'Workbench: previous session' },
-      { keys: ['Alt+]', 'Alt+['], description: 'Workbench: next or previous session' },
-      { keys: ['Enter'], description: 'Workbench: open the session and type in it' },
-      { keys: ['f'], description: 'Workbench: search. Enter opens the first match, Esc leaves' },
-      { keys: ['1 – 5'], description: 'Workbench: inspector tab' },
-    ],
-  },
-  {
-    title: 'Terminal',
-    entries: [
-      { keys: ['Shift+Esc', 'Cmd/Ctrl+Shift+L'], description: 'Leave the terminal' },
-      { keys: ['Cmd+F', 'Cmd+G', 'Ctrl+F'], description: 'Find. Ctrl+F only off a Mac' },
-      { keys: ['Esc', 'Ctrl+C', 'Ctrl+B'], description: 'Sent to the shell, like every other key' },
-    ],
-  },
-  {
-    title: 'Slot View',
-    entries: [
-      { keys: ['Alt+[', 'Alt+]'], description: 'Previous or next slot' },
-      { keys: ['Cmd/Ctrl+B'], description: 'File sidebar' },
-      { keys: ['Cmd/Ctrl+Shift+S'], description: 'Resource panel' },
-      { keys: ['Cmd/Ctrl+S'], description: 'Save the open file' },
-    ],
-  },
-];
+export function shortcutGroups(bindings: ShortcutBindings, mac: boolean): ShortcutGroup[] {
+  return SHORTCUT_GROUP_IDS.map((id) => ({
+    id,
+    title: SHORTCUT_GROUP_TITLES[id],
+    entries: SHORTCUT_ACTIONS.filter(
+      (action) => action.group === id && onPlatform(action, mac),
+    ).map((action) => ({
+      id: action.id,
+      keys: shortcutKeys(action, bindings, mac),
+      description: action.label,
+    })),
+  }));
+}

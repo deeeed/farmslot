@@ -2,6 +2,8 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 
 import { colors, fonts } from '../../styles/theme-tokens.js';
+import { APPLE_PLATFORM } from '../../utils/keyboard-chord.js';
+import { liveShortcutBindings } from '../../utils/keyboard-shortcuts-live.js';
 import { isTerminalReleaseKey } from '../../utils/keyboard-shortcuts-model.js';
 
 import { installTerminalQuerySilencer } from './terminal-view-queries.js';
@@ -44,7 +46,9 @@ export function createTerminalRuntime(
   terminal.loadAddon(fitAddon);
   installTerminalQuerySilencer(terminal, isPaneDirectedInput);
   // Until a PTY binds its own handler, which releases the same keys.
-  terminal.attachCustomKeyEventHandler((event) => !isTerminalReleaseKey(event));
+  terminal.attachCustomKeyEventHandler(
+    (event) => !isTerminalReleaseKey(event, APPLE_PLATFORM, liveShortcutBindings()),
+  );
   terminal.open(container);
   fitAddon.fit();
 

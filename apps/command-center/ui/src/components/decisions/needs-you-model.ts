@@ -17,7 +17,8 @@ import {
 import { evidenceOnlyDecisionIds } from '@farmslot/review-dispatch';
 
 import type { GlobalFilters } from '../../state.js';
-import type { ShortcutFocus, ShortcutKeyEvent } from '../../utils/keyboard-shortcuts-model.js';
+import type { ShortcutKeyEvent } from '../../utils/keyboard-shortcuts-model.js';
+import type { ShortcutFocus } from '../../utils/keyboard-shortcuts-registry.js';
 import { resolveLocalGatewayMachine } from '../../utils/local-gateway-machine.js';
 import { activePublicationReviewLabel } from '../../utils/review-gate-labels.js';
 import { isPinnedNativeSessionVisible } from '../app-shell-nav-model.js';

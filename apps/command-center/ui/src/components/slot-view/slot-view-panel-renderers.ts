@@ -8,6 +8,7 @@ import '../chat/native-session-view.js';
 import { gateway } from '../../gateway-client.js';
 import { getState } from '../../state.js';
 import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
+import { shortcutHint } from '../../utils/keyboard-shortcuts-live.js';
 import { useViewState } from '../../utils/view-state.js';
 import { renderContinueWorker } from '../chat/continue-worker.js';
 import {
@@ -265,7 +266,7 @@ export function renderSlotViewBody(view: SlotView, { hasResources }: SlotViewBod
           class="sv-activity-btn ${view._activity === 'explorer' && view._sidebarOpen
             ? 'active'
             : ''}"
-          title="Explorer (Cmd+B)"
+          title=${`Explorer (${shortcutHint('slot.fileSidebar')})`}
           @click=${() => {
             view._setActivity('explorer');
           }}
@@ -276,7 +277,7 @@ export function renderSlotViewBody(view: SlotView, { hasResources }: SlotViewBod
           class="sv-activity-btn ${view._activity === 'search' && view._sidebarOpen
             ? 'active'
             : ''}"
-          title="Search (Cmd+B)"
+          title=${`Search (${shortcutHint('slot.fileSidebar')})`}
           @click=${() => {
             view._setActivity('search');
           }}
@@ -287,7 +288,7 @@ export function renderSlotViewBody(view: SlotView, { hasResources }: SlotViewBod
           class="sv-activity-btn ${view._activity === 'source' && view._sidebarOpen
             ? 'active'
             : ''}"
-          title="Source Control (Cmd+B)"
+          title=${`Source Control (${shortcutHint('slot.fileSidebar')})`}
           @click=${() => {
             view._setActivity('source');
           }}
@@ -303,7 +304,7 @@ export function renderSlotViewBody(view: SlotView, { hasResources }: SlotViewBod
                 class="sv-activity-btn ${view._activity === 'changes' && view._sidebarOpen
                   ? 'active'
                   : ''}"
-                title="Branch Changes (Cmd+B)"
+                title=${`Branch Changes (${shortcutHint('slot.fileSidebar')})`}
                 @click=${() => {
                   view._setActivity('changes');
                 }}
@@ -315,7 +316,7 @@ export function renderSlotViewBody(view: SlotView, { hasResources }: SlotViewBod
           : ''}
         <button
           class="sv-activity-btn ${view._activity === 'info' && view._sidebarOpen ? 'active' : ''}"
-          title="Info & Actions (Cmd+B)"
+          title=${`Info & Actions (${shortcutHint('slot.fileSidebar')})`}
           @click=${() => {
             view._setActivity('info');
           }}

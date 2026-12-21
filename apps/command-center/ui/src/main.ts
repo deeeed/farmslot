@@ -24,9 +24,12 @@ async function start(): Promise<void> {
       },
       { capture: true },
     );
-    installHistoryShortcuts();
   }
   await import('./start.js');
+  // The shell feeds this module the operator's overrides; the desktop app's History menu keeps
+  // the first chord of Back and Forward.
+  const { liveShortcutBindings } = await import('./utils/keyboard-shortcuts-live.js');
+  installHistoryShortcuts({ bindings: liveShortcutBindings });
 }
 
 void start().catch((error: unknown) => {

@@ -6,15 +6,18 @@ import {
   resolveDefaultRouteForEmptyHash,
   resolveShellHashState,
 } from '../../utils/app-shell-routing.js';
+import { APPLE_PLATFORM } from '../../utils/keyboard-chord.js';
+import { shortcutFocus } from '../../utils/keyboard-focus.js';
+import { liveShortcutBindings } from '../../utils/keyboard-shortcuts-live.js';
 import { sectionRouteMemory } from '../../utils/section-route-memory.js';
 import { navigateHash } from '../../utils/url-state.js';
 import type { ShellRoute } from '../app-shell-nav-model.js';
-import {
-  isCopilotOverlayShortcutKey,
-  shouldShowCopilotOverlayTrigger,
-} from '../chat/copilot-overlay-trigger.js';
+import { shouldShowCopilotOverlayTrigger } from '../chat/copilot-overlay-trigger.js';
 import type { CommandPaletteItem } from '../shared/command-palette-model.js';
-import { isCommandPaletteShortcutKey } from '../shared/command-palette-shortcut.js';
+import {
+  isCommandPaletteShortcutKey,
+  isCopilotOverlayShortcutKey,
+} from '../shared/command-palette-shortcut.js';
 
 import { applyWorkspaceAnchorNavigation, isPrimaryUnmodifiedClick } from './anchor-navigation.js';
 import { openFullCopilot, setCopilotOverlayOpen } from './copilot-controller.js';
@@ -172,14 +175,16 @@ export function handleGlobalShellKeyDown(host: AppShellHost, e: KeyboardEvent): 
     setCopilotOverlayOpen(host, false);
     return;
   }
-  if (isCommandPaletteShortcutKey(e)) {
+  const bindings = liveShortcutBindings();
+  const focus = shortcutFocus(e);
+  if (isCommandPaletteShortcutKey(e, APPLE_PLATFORM, bindings, focus)) {
     e.preventDefault();
     host.shortcutsOpen = false;
     host.commandPaletteOpen = !host.commandPaletteOpen;
     return;
   }
   if (
-    isCopilotOverlayShortcutKey(e) &&
+    isCopilotOverlayShortcutKey(e, APPLE_PLATFORM, bindings, focus) &&
     shouldShowCopilotOverlayTrigger({
       workspaceAccess: host.shownWorkspaceAccess,
       route: host.route,

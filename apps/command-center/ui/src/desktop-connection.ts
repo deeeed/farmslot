@@ -24,6 +24,10 @@ export interface FarmslotDesktopBridge {
   onResume(callback: () => void): () => void;
   /** The Edit menu's Find items. Absent in Desktop builds older than the find bar. */
   onFind?(callback: (find: FindShortcut) => void): () => void;
+  /** The View menu's Toggle Sidebar. Absent in Desktop builds older than the shortcuts registry. */
+  onShortcut?(callback: (action: 'toggle-sidebar') => void): () => void;
+  /** Menu item keys, as registry action id → chord; empty leaves an item without a key. */
+  setMenuShortcuts?(shortcuts: Record<string, string>): Promise<void>;
 }
 
 declare global {

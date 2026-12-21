@@ -1,3 +1,5 @@
+import { menuAccelerators } from './menu-shortcuts.mjs';
+
 export const HISTORY_BACK_MENU_ID = 'nav-back';
 export const HISTORY_FORWARD_MENU_ID = 'nav-forward';
 
@@ -55,7 +57,7 @@ export function handleSwipe(target, direction) {
   return false;
 }
 
-export function buildHistoryMenuItem(getTarget) {
+export function buildHistoryMenuItem(getTarget, accelerators = menuAccelerators()) {
   const resolveTarget = () => (typeof getTarget === 'function' ? getTarget() : null);
   return {
     label: 'History',
@@ -63,7 +65,7 @@ export function buildHistoryMenuItem(getTarget) {
       {
         id: HISTORY_BACK_MENU_ID,
         label: 'Back',
-        accelerator: 'CmdOrCtrl+[',
+        accelerator: accelerators['nav.back'],
         enabled: canGoBack(resolveTarget()),
         click: (_menuItem, browserWindow) => {
           goBack(browserWindow ?? resolveTarget());
@@ -72,7 +74,7 @@ export function buildHistoryMenuItem(getTarget) {
       {
         id: HISTORY_FORWARD_MENU_ID,
         label: 'Forward',
-        accelerator: 'CmdOrCtrl+]',
+        accelerator: accelerators['nav.forward'],
         enabled: canGoForward(resolveTarget()),
         click: (_menuItem, browserWindow) => {
           goForward(browserWindow ?? resolveTarget());

@@ -4,11 +4,13 @@ import { test } from 'node:test';
 import { resolveQuickAsksForContext } from '@farmslot/protocol';
 
 import { isFocusInputKey } from '../../utils/keyboard-shortcuts-model.js';
+import { resolveShortcutBindings } from '../../utils/keyboard-shortcuts-registry.js';
 
 import {
   buildNativeSessionSteerChips,
   isEditableShortcutTarget,
   isSplitDrawerShortcutKey,
+  isWorkspaceBesideChord,
   NATIVE_SESSION_COMPACT_THRESHOLD_PERCENT,
 } from './native-session-steer-model.js';
 
@@ -23,18 +25,43 @@ test('isSplitDrawerShortcutKey matches Cmd+Shift+D / Ctrl+Shift+D always and des
   };
 
   // Cmd+Shift+D / Ctrl+Shift+D work everywhere, including inside inputs/editors.
-  assert.equal(isSplitDrawerShortcutKey({ key: 'd', metaKey: true, shiftKey: true }), true);
+  assert.equal(isSplitDrawerShortcutKey({ key: 'd', metaKey: true, shiftKey: true }, true), true);
   assert.equal(
-    isSplitDrawerShortcutKey({ key: 'd', metaKey: true, shiftKey: true, target: textareaTarget }),
+    isSplitDrawerShortcutKey(
+      { key: 'd', metaKey: true, shiftKey: true, target: textareaTarget },
+      true,
+    ),
     true,
   );
-  assert.equal(isSplitDrawerShortcutKey({ key: 'D', ctrlKey: true, shiftKey: true }), true);
+  assert.equal(isSplitDrawerShortcutKey({ key: 'D', ctrlKey: true, shiftKey: true }, false), true);
 
-  // Desktop-safe Cmd+D works when focus is outside editable controls.
-  assert.equal(isSplitDrawerShortcutKey({ key: 'd', metaKey: true, target: buttonTarget }), true);
-  assert.equal(isSplitDrawerShortcutKey({ key: 'D', metaKey: true }), true);
+  // Desktop-safe Cmd+D works on a Mac when focus is outside editable controls.
+  assert.equal(
+    isSplitDrawerShortcutKey({ key: 'd', metaKey: true, target: buttonTarget }, true),
+    true,
+  );
+  assert.equal(isSplitDrawerShortcutKey({ key: 'D', metaKey: true }, true), true);
+  // Off a Mac there is no alias: Ctrl+D and the Windows key stay the browser's.
+  assert.equal(
+    isSplitDrawerShortcutKey({ key: 'd', ctrlKey: true, target: buttonTarget }, false),
+    false,
+  );
+  // A rebound chord works inside text fields; the alias still does not.
+  const rebound = resolveShortcutBindings({ 'sessions.workspaceBeside': 'Mod+E' }, true);
+  assert.equal(
+    isSplitDrawerShortcutKey({ key: 'e', metaKey: true, target: textareaTarget }, true, rebound),
+    true,
+  );
+  assert.equal(isWorkspaceBesideChord({ key: 'd', metaKey: true }, true, rebound), false);
+  // An Option chord types text in a field, so there it never toggles the Workspace.
+  const option = resolveShortcutBindings({ 'sessions.workspaceBeside': 'Alt+A' }, true);
+  const typed = { key: 'å', code: 'KeyA', altKey: true };
+  assert.equal(isSplitDrawerShortcutKey({ ...typed, target: textareaTarget }, true, option), false);
+  assert.equal(isSplitDrawerShortcutKey({ ...typed, target: buttonTarget }, true, option), true);
 
   // Cmd+D stays hands-off inside editable inputs, textareas, contenteditable, and code editors.
+  for (const target of [inputTarget, textareaTarget, contentEditableTarget, editorDescendant])
+    assert.equal(isSplitDrawerShortcutKey({ key: 'd', metaKey: true, target }, true), false);
   assert.equal(isSplitDrawerShortcutKey({ key: 'd', metaKey: true, target: inputTarget }), false);
   assert.equal(
     isSplitDrawerShortcutKey({ key: 'd', metaKey: true, target: textareaTarget }),
@@ -70,8 +97,8 @@ test('isSplitDrawerShortcutKey matches Cmd+Shift+D / Ctrl+Shift+D always and des
   // Cmd+Shift+L belongs to the message box and terminal shortcuts, and the drawer leaves it alone.
   const inputToggle = { key: 'l', metaKey: true, ctrlKey: false, altKey: false, shiftKey: true };
   assert.equal(isSplitDrawerShortcutKey(inputToggle), false);
-  assert.equal(isFocusInputKey(inputToggle), true);
-  assert.equal(isFocusInputKey({ ...inputToggle, key: 'd' }), false);
+  assert.equal(isFocusInputKey(inputToggle, true), true);
+  assert.equal(isFocusInputKey({ ...inputToggle, key: 'd' }, true), false);
 });
 
 test('buildNativeSessionSteerChips hides when disabled, typing, or recording voice', () => {

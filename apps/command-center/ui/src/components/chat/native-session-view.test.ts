@@ -30,6 +30,7 @@ import { catalogForNativeRunners, ReviewDispatchViewModel } from '@farmslot/revi
 import { ResourceCacheConformanceTransport } from '../../../../../../packages/protocol/src/client-cache/conformance.js';
 import { GatewayRequestTimeoutError } from '../../gateway-request-timeout.js';
 import { litBinding, litBindings, litText } from '../../testing/lit-text.js';
+import { APPLE_PLATFORM } from '../../utils/keyboard-chord.js';
 
 import {
   type NativeReadStatusRowContext,
@@ -2718,10 +2719,11 @@ test('Cmd+Shift+D toggles split drawer only on active visible non-compact Native
     let stoppedImmediate = false;
     return {
       key: 'D',
-      metaKey: true,
+      // Cmd on a Mac, Ctrl elsewhere: the platform's own Workspace-beside-chat chord.
+      metaKey: APPLE_PLATFORM,
       shiftKey: true,
       altKey: false,
-      ctrlKey: false,
+      ctrlKey: !APPLE_PLATFORM,
       get defaultPrevented() {
         return defaultPrevented;
       },

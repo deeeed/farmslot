@@ -2,15 +2,17 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { normalizeShellHashPath, SHELL_NAV_ITEMS } from '../components/app-shell-nav-model.js';
-import { isCopilotOverlayShortcutKey } from '../components/chat/copilot-overlay-trigger.js';
-import { isSplitDrawerShortcutKey } from '../components/chat/native-session-steer-model.js';
-import { isCommandPaletteShortcutKey } from '../components/shared/command-palette-shortcut.js';
-import { SHORTCUT_GROUPS } from '../components/shared/keyboard-shortcuts-reference.js';
+import {
+  isCommandPaletteShortcutKey,
+  isCopilotOverlayShortcutKey,
+} from '../components/shared/command-palette-shortcut.js';
+import { shortcutGroups } from '../components/shared/keyboard-shortcuts-reference.js';
 import { slotViewKeyboardAction } from '../components/slot-view/slot-view-keyboard-model.js';
 
 import { resolveHistoryShortcutDirection } from './history-shortcuts.js';
+import { chordFromEvent } from './keyboard-chord.js';
+import { shortcutConflicts } from './keyboard-shortcuts-conflicts.js';
 import {
-  CHORD_ROUTES,
   CHORD_TIMEOUT_MS,
   findShortcutKey,
   isTerminalReleaseKey,
@@ -19,6 +21,12 @@ import {
   stepGlobalShortcut,
   workbenchShortcut,
 } from './keyboard-shortcuts-model.js';
+import {
+  CHORD_ROUTES,
+  DEFAULT_SHORTCUT_BINDINGS,
+  NUMBERED_ROUTES,
+  resolveShortcutBindings,
+} from './keyboard-shortcuts-registry.js';
 
 const PAGE = { editable: false, terminal: false };
 const FIELD = { editable: true, terminal: false };
@@ -92,13 +100,18 @@ test('Shift+Escape leaves a field or terminal, and returns to the input from the
   assert.equal(global(press('Escape'), FIELD), 'none');
 });
 
-test('Cmd+Shift+L and Ctrl+Shift+L focus the input, and leave a terminal', () => {
-  for (const modifier of [{ metaKey: true }, { ctrlKey: true }]) {
+test('Cmd+Shift+L on a Mac and Ctrl+Shift+L elsewhere focus the input, and leave a terminal', () => {
+  for (const [mac, modifier] of [
+    [true, { metaKey: true }],
+    [false, { ctrlKey: true }],
+  ] as const) {
+    const run = (event: ShortcutKeyEvent, focus = PAGE) =>
+      stepGlobalShortcut(null, event, focus, 0, mac).action.kind;
     const chord = press('L', { ...modifier, shiftKey: true });
-    assert.equal(global(chord), 'focus-input');
-    assert.equal(global(chord, FIELD), 'focus-input');
-    assert.equal(global(chord, XTERM), 'leave-input');
-    assert.equal(global(press('l', modifier)), 'none', 'the browser keeps its address bar key');
+    assert.equal(run(chord), 'focus-input');
+    assert.equal(run(chord, FIELD), 'focus-input');
+    assert.equal(run(chord, XTERM), 'leave-input');
+    assert.equal(run(press('l', modifier)), 'none', 'the browser keeps its address bar key');
   }
 });
 
@@ -206,61 +219,212 @@ test('workbench keys step, open, search and switch panes', () => {
   assert.deepEqual(run(press('f', { defaultPrevented: true })), { kind: 'none' });
 });
 
-test('no new shortcut takes a key that already means something, and none of those is taken', () => {
-  const existing = ['k', 'j', 'd', 'b', 's', '[', ']'].flatMap((key) => [
-    press(key, { metaKey: true }),
-    press(key, { ctrlKey: true }),
-    press(key, { metaKey: true, shiftKey: true }),
-    press(key, { ctrlKey: true, shiftKey: true }),
-  ]);
-  for (const event of existing) {
-    assert.equal(global(event), 'none', JSON.stringify(event));
-    assert.equal(workbenchShortcut(event, RAIL).kind, 'none', JSON.stringify(event));
-    for (const mac of [true, false]) {
-      assert.equal(isTerminalReleaseKey(event, mac), false, JSON.stringify(event));
-      assert.equal(stepFindShortcut(event, PAGE, mac), null, JSON.stringify(event));
-    }
+test('no two shortcuts answer to one chord by default, on a Mac or elsewhere', () => {
+  for (const mac of [true, false])
+    assert.deepEqual(
+      shortcutConflicts(resolveShortcutBindings({}, mac), mac).map(([a, b, chord]) => [
+        a.id,
+        b.id,
+        chord,
+      ]),
+      [],
+    );
+});
+
+test('Cmd+B toggles the app sidebar from a page or a field; Cmd+Shift+B is the Slot View file sidebar', () => {
+  const run = (event: ShortcutKeyEvent, focus = PAGE, mac = true) =>
+    stepGlobalShortcut(null, event, focus, 0, mac).action.kind;
+  assert.equal(run(press('b', { metaKey: true })), 'toggle-sidebar');
+  assert.equal(run(press('b', { metaKey: true }), FIELD), 'toggle-sidebar');
+  assert.equal(run(press('b', { ctrlKey: true }), PAGE, false), 'toggle-sidebar');
+  assert.equal(run(press('B', { metaKey: true, shiftKey: true })), 'none');
+  assert.equal(run(press('b', { metaKey: true, repeat: true })), 'none');
+  const slot = (more: Partial<ShortcutKeyEvent>) =>
+    slotViewKeyboardAction(
+      {
+        key: 'b',
+        code: 'KeyB',
+        metaKey: false,
+        ctrlKey: false,
+        shiftKey: false,
+        altKey: false,
+        inTerminal: false,
+        inEditable: false,
+        hasSlotId: true,
+        modalOpen: false,
+        slotSwitcherCount: 2,
+        newFilePrompt: false,
+        ...more,
+      },
+      true,
+    ).kind;
+  assert.equal(slot({ metaKey: true }), 'none');
+  assert.equal(slot({ key: 'B', metaKey: true, shiftKey: true }), 'toggle-sidebar');
+});
+
+test('tmux keeps Ctrl+B: a Mac terminal hands Cmd+B to the page, other terminals keep Ctrl+B', () => {
+  const ctrlB = press('b', { ctrlKey: true, code: 'KeyB' });
+  for (const mac of [true, false]) {
+    assert.equal(isTerminalReleaseKey(ctrlB, mac), false, `mac ${mac}`);
+    assert.equal(stepGlobalShortcut(null, ctrlB, XTERM, 0, mac).action.kind, 'none');
   }
-  const added = [
-    ...['i', '/', 'g', '?', 'j', 'k', 'f', '1', 'Enter', 'ArrowDown', 'ArrowUp'].map((key) =>
-      press(key),
-    ),
-    press('Escape', { shiftKey: true }),
-    press('L', { metaKey: true, shiftKey: true }),
-    press('L', { ctrlKey: true, shiftKey: true }),
-    ...['f', 'g'].flatMap((key) => [press(key, { metaKey: true }), press(key, { ctrlKey: true })]),
-    press('G', { metaKey: true, shiftKey: true }),
-    press('G', { ctrlKey: true, shiftKey: true }),
-  ];
-  for (const event of added) {
-    const label = JSON.stringify(event);
-    assert.equal(isCommandPaletteShortcutKey(event), false, label);
-    assert.equal(isCopilotOverlayShortcutKey(event), false, label);
-    assert.equal(isSplitDrawerShortcutKey(event), false, label);
-    assert.equal(resolveHistoryShortcutDirection(event), null, label);
-    const slot = slotViewKeyboardAction({
-      key: event.key,
-      code: '',
-      metaKey: Boolean(event.metaKey),
-      ctrlKey: Boolean(event.ctrlKey),
-      shiftKey: Boolean(event.shiftKey),
-      altKey: false,
-      inTerminal: false,
-      inEditable: false,
-      hasSlotId: true,
-      modalOpen: false,
-      slotSwitcherCount: 3,
-      newFilePrompt: false,
-    });
-    assert.equal(slot.kind, 'none', label);
-  }
+  const cmdB = press('b', { metaKey: true, code: 'KeyB' });
+  assert.equal(isTerminalReleaseKey(cmdB, true), true);
+  assert.equal(stepGlobalShortcut(null, cmdB, XTERM, 0, true).action.kind, 'toggle-sidebar');
+  // Rebinding the app sidebar to Ctrl+B on a Mac still leaves a terminal its prefix.
+  const rebound = resolveShortcutBindings({ 'global.toggleSidebar': 'Ctrl+B' }, true);
+  assert.equal(isTerminalReleaseKey(ctrlB, true, rebound), false);
+  assert.equal(stepGlobalShortcut(null, ctrlB, XTERM, 0, true, rebound).action.kind, 'none');
+  assert.equal(
+    stepGlobalShortcut(null, ctrlB, PAGE, 0, true, rebound).action.kind,
+    'toggle-sidebar',
+  );
+});
+
+test('Cmd+1 to Cmd+7 open the top sidebar routes, from a text field too', () => {
+  assert.equal(NUMBERED_ROUTES.length, 7);
+  NUMBERED_ROUTES.forEach(({ route }, index) => {
+    const digit = String(index + 1);
+    for (const focus of [PAGE, FIELD])
+      assert.deepEqual(
+        stepGlobalShortcut(null, press(digit, { metaKey: true }), focus, 0, true).action,
+        { kind: 'navigate', route },
+      );
+    assert.deepEqual(
+      stepGlobalShortcut(null, press(digit, { ctrlKey: true }), FIELD, 0, false).action,
+      { kind: 'navigate', route },
+    );
+    // Off a Mac a terminal keeps Ctrl+digit; Shift+Cmd+digit is no route key.
+    assert.equal(
+      stepGlobalShortcut(null, press(digit, { ctrlKey: true }), XTERM, 0, false).action.kind,
+      'none',
+    );
+    assert.equal(
+      stepGlobalShortcut(
+        null,
+        press('!', { metaKey: true, shiftKey: true, code: `Digit${digit}` }),
+        PAGE,
+        0,
+        true,
+      ).action.kind,
+      'none',
+    );
+  });
+  assert.equal(
+    stepGlobalShortcut(null, press('8', { metaKey: true }), PAGE, 0, true).action.kind,
+    'none',
+  );
+});
+
+test('a rebound shortcut replaces its default everywhere it is read', () => {
+  const bindings = resolveShortcutBindings(
+    { 'global.toggleSidebar': 'Mod+Alt+S', 'find.open': 'Mod+Shift+F', 'nav.back': 'Mod+Alt+Left' },
+    true,
+  );
+  const run = (event: ShortcutKeyEvent) =>
+    stepGlobalShortcut(null, event, PAGE, 0, true, bindings).action.kind;
+  assert.equal(run(press('ß', { metaKey: true, altKey: true, code: 'KeyS' })), 'toggle-sidebar');
+  assert.equal(run(press('b', { metaKey: true })), 'none');
+  assert.equal(
+    stepFindShortcut(press('F', { metaKey: true, shiftKey: true }), PAGE, true, bindings),
+    'open',
+  );
+  assert.equal(stepFindShortcut(press('f', { metaKey: true }), PAGE, true, bindings), null);
+  const back = { key: 'ArrowLeft', code: 'ArrowLeft', metaKey: true, altKey: true };
+  assert.equal(resolveHistoryShortcutDirection(back, true, bindings), 'back');
+  assert.equal(resolveHistoryShortcutDirection({ key: '[', metaKey: true }, true, bindings), null);
+  // Unknown actions, fixed ones and unreadable chords keep the defaults.
+  const ignored = resolveShortcutBindings(
+    { 'nav.chord.fleet': 'Mod+E', 'future.action': 'Mod+E', 'global.copilot': 'Mod+Nope' },
+    true,
+  );
+  assert.deepEqual(ignored, resolveShortcutBindings({}, true));
 });
 
 test('the shortcuts reference lists its six groups and every chord', () => {
+  const groups = shortcutGroups(DEFAULT_SHORTCUT_BINDINGS, false);
   assert.deepEqual(
-    SHORTCUT_GROUPS.map((group) => group.title),
+    groups.map((group) => group.title),
     ['Global', 'Navigation', 'Find', 'Sessions & Input', 'Terminal', 'Slot View'],
   );
-  const keys = SHORTCUT_GROUPS.flatMap((group) => group.entries.flatMap((entry) => entry.keys));
+  const keys = groups.flatMap((group) => group.entries.flatMap((entry) => entry.keys));
   for (const key of Object.keys(CHORD_ROUTES)) assert.ok(keys.includes(`g ${key}`), key);
+});
+
+test('a terminal keeps Ctrl+B and Ctrl+C whatever an override binds to them', () => {
+  for (const mac of [true, false]) {
+    const ctrl = mac ? 'Ctrl' : 'Mod';
+    const bindings = resolveShortcutBindings(
+      { 'find.open': `${ctrl}+B`, 'input.focusAnywhere': `${ctrl}+C` },
+      mac,
+    );
+    for (const key of ['b', 'c']) {
+      const press_ = press(key, { ctrlKey: true, code: `Key${key.toUpperCase()}` });
+      assert.equal(isTerminalReleaseKey(press_, mac, bindings), false, `${key} mac ${mac}`);
+      assert.equal(stepFindShortcut(press_, XTERM, mac, bindings), null);
+      assert.equal(stepGlobalShortcut(null, press_, XTERM, 0, mac, bindings).action.kind, 'none');
+    }
+    // Outside a terminal the override still works.
+    assert.equal(stepFindShortcut(press('b', { ctrlKey: true }), PAGE, mac, bindings), 'open');
+  }
+});
+
+test('Command Palette and Co-Pilot open from a Mac terminal with Cmd only', () => {
+  const ctrlB = resolveShortcutBindings({ 'global.commandPalette': 'Ctrl+B' }, true);
+  assert.equal(
+    isCommandPaletteShortcutKey(
+      press('k', { metaKey: true }),
+      true,
+      DEFAULT_SHORTCUT_BINDINGS,
+      XTERM,
+    ),
+    true,
+  );
+  assert.equal(
+    isCommandPaletteShortcutKey(press('b', { ctrlKey: true }), true, ctrlB, XTERM),
+    false,
+  );
+  assert.equal(isCommandPaletteShortcutKey(press('b', { ctrlKey: true }), true, ctrlB, PAGE), true);
+  assert.equal(
+    isCopilotOverlayShortcutKey(
+      press('j', { ctrlKey: true }),
+      false,
+      DEFAULT_SHORTCUT_BINDINGS,
+      XTERM,
+    ),
+    false,
+  );
+  assert.equal(
+    isCopilotOverlayShortcutKey(
+      press('j', { ctrlKey: true }),
+      false,
+      DEFAULT_SHORTCUT_BINDINGS,
+      FIELD,
+    ),
+    true,
+  );
+});
+
+test('AltGr text never runs a shortcut, even where it arrives as Ctrl+Alt', () => {
+  const bindings = resolveShortcutBindings({}, false);
+  const altGr = (key: string, code: string) => ({
+    ...press(key, { ctrlKey: true, altKey: true, code }),
+    getModifierState: (state: string) => state === 'AltGraph',
+  });
+  assert.equal(
+    stepGlobalShortcut(null, altGr('ń', 'KeyN'), FIELD, 0, false, bindings).action.kind,
+    'none',
+  );
+  assert.equal(
+    stepGlobalShortcut(
+      null,
+      press('n', { ctrlKey: true, altKey: true, code: 'KeyN' }),
+      FIELD,
+      0,
+      false,
+      bindings,
+    ).action.kind,
+    'new-session',
+  );
+  assert.equal(chordFromEvent(altGr('ń', 'KeyN'), false), null);
 });

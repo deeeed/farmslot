@@ -1,3 +1,10 @@
+import { APPLE_PLATFORM } from '../../utils/keyboard-chord.js';
+import {
+  DEFAULT_SHORTCUT_BINDINGS,
+  matchShortcut,
+  type ShortcutBindings,
+} from '../../utils/keyboard-shortcuts-registry.js';
+
 export type SlotViewKeyboardAction =
   | { kind: 'none' }
   | { kind: 'toggle-sidebar' }
@@ -21,26 +28,25 @@ export interface SlotViewKeyboardDecisionInput {
   newFilePrompt: boolean;
 }
 
+const SLOT_ACTIONS = {
+  'slot.fileSidebar': { kind: 'toggle-sidebar' },
+  'slot.resourcePanel': { kind: 'toggle-resource-panel' },
+  'slot.save': { kind: 'save-file' },
+} as const satisfies Record<string, SlotViewKeyboardAction>;
+const SLOT_ACTION_IDS = Object.keys(SLOT_ACTIONS) as (keyof typeof SLOT_ACTIONS)[];
+
+/**
+ * The file sidebar is Cmd+Shift+B (Ctrl off a Mac), so Cmd+B stays the app sidebar's; the
+ * resource panel Cmd+Shift+S and Save Cmd+S. A terminal keeps them all; the operator may rebind them.
+ */
 export function slotViewKeyboardAction(
   input: SlotViewKeyboardDecisionInput,
+  mac = APPLE_PLATFORM,
+  bindings: ShortcutBindings = DEFAULT_SHORTCUT_BINDINGS,
 ): SlotViewKeyboardAction {
-  if ((input.metaKey || input.ctrlKey) && input.key === 'b' && !input.inTerminal) {
-    return { kind: 'toggle-sidebar' };
-  }
-
-  if (
-    (input.metaKey || input.ctrlKey) &&
-    input.shiftKey &&
-    (input.key === 's' || input.key === 'S') &&
-    !input.inTerminal &&
-    !input.inEditable
-  ) {
-    return { kind: 'toggle-resource-panel' };
-  }
-
-  if ((input.metaKey || input.ctrlKey) && input.key === 's' && !input.inTerminal) {
-    return { kind: 'save-file' };
-  }
+  const focus = { editable: input.inEditable, terminal: input.inTerminal };
+  const id = matchShortcut(input, SLOT_ACTION_IDS, bindings, focus, mac);
+  if (id) return SLOT_ACTIONS[id];
 
   const slotSwitchDirection =
     input.code === 'BracketLeft' ? -1 : input.code === 'BracketRight' ? 1 : 0;

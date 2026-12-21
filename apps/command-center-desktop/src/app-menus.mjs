@@ -1,7 +1,41 @@
 // The application menu's Edit and View menus.
+import { menuAccelerators, sendShortcut } from './menu-shortcuts.mjs';
+
 /** Channel the Edit menu's Find items use to ask the page to find. */
 export const FIND_CHANNEL = 'desktop:find';
 export const FIND_ACTIONS = ['open', 'next', 'previous'];
+
+/** The app's own menu: About, the update items, Connection Settings, Copy Link and Quit. */
+export function buildAppMenuItem({ name, updateItems, canCopyLink, openSettings, copyLink, quit }) {
+  return {
+    label: name,
+    submenu: [
+      { role: 'about' },
+      ...updateItems,
+      { type: 'separator' },
+      { label: 'Connection Settings…', accelerator: 'CmdOrCtrl+,', click: openSettings },
+      {
+        id: 'copy-desktop-link',
+        label: 'Copy Link to Current View',
+        enabled: canCopyLink,
+        click: copyLink,
+      },
+      { type: 'separator' },
+      { role: 'services' },
+      { type: 'separator' },
+      { role: 'hide' },
+      { role: 'hideOthers' },
+      { role: 'unhide' },
+      { type: 'separator' },
+      {
+        id: 'quit-desktop',
+        label: `Quit ${name}`,
+        accelerator: 'CommandOrControl+Q',
+        click: quit,
+      },
+    ],
+  };
+}
 
 /** Sends a Find item's action to the page in `browserWindow`, if it is still open. */
 export function sendFind(browserWindow, action) {
@@ -15,7 +49,7 @@ export function sendFind(browserWindow, action) {
  * The standard Edit menu plus Find, Find Next and Find Previous. The page's own key handler sees
  * these keys first; the items run the same find for a menu click or a key the page left alone.
  */
-export function buildEditMenuItem(getTarget) {
+export function buildEditMenuItem(getTarget, accelerators = menuAccelerators()) {
   const findItem = (label, accelerator, action) => ({
     label,
     accelerator,
@@ -39,25 +73,43 @@ export function buildEditMenuItem(getTarget) {
       {
         label: 'Find',
         submenu: [
-          findItem('Find…', 'CmdOrCtrl+F', 'open'),
-          findItem('Find Next', 'CmdOrCtrl+G', 'next'),
-          findItem('Find Previous', 'CmdOrCtrl+Shift+G', 'previous'),
+          findItem('Find…', accelerators['find.open'], 'open'),
+          findItem('Find Next', accelerators['find.next'], 'next'),
+          findItem('Find Previous', accelerators['find.previous'], 'previous'),
         ],
       },
     ],
   };
 }
 
-export const VIEW_MENU_ITEM = {
-  label: 'View',
-  submenu: [
-    { role: 'reload' },
-    { role: 'toggleDevTools' },
-    { type: 'separator' },
-    { role: 'resetZoom' },
-    { role: 'zoomIn' },
-    { role: 'zoomOut' },
-    { type: 'separator' },
-    { role: 'togglefullscreen' },
-  ],
-};
+const VIEW_ROLES = [
+  { role: 'reload' },
+  { role: 'toggleDevTools' },
+  { type: 'separator' },
+  { role: 'resetZoom' },
+  { role: 'zoomIn' },
+  { role: 'zoomOut' },
+  { type: 'separator' },
+  { role: 'togglefullscreen' },
+];
+
+/**
+ * The View menu, with Toggle Sidebar. The page's own key handler sees its key first and leaves it
+ * to a focused terminal off a Mac, where Ctrl+B is the tmux prefix; the item serves a menu click.
+ */
+export function buildViewMenuItem(getTarget, accelerators = menuAccelerators()) {
+  return {
+    label: 'View',
+    submenu: [
+      {
+        label: 'Toggle Sidebar',
+        accelerator: accelerators['global.toggleSidebar'],
+        click: (_menuItem, browserWindow) => {
+          sendShortcut(browserWindow ?? getTarget(), 'toggle-sidebar');
+        },
+      },
+      { type: 'separator' },
+      ...VIEW_ROLES,
+    ],
+  };
+}

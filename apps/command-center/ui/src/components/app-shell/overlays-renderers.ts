@@ -2,6 +2,7 @@ import { html, nothing } from 'lit';
 
 import { sourceObservationAge } from '@farmslot/protocol';
 
+import { shortcutHint } from '../../utils/keyboard-shortcuts-live.js';
 import { isUpdateNoticeOpen } from '../../utils/notification-tray.js';
 import type { CommandPaletteItem } from '../shared/command-palette-model.js';
 import {
@@ -142,6 +143,7 @@ export function renderCommandPalette(host: AppShellHost) {
           needsYouCount: host.needsYouCount,
           connection: host.connection,
           nativeNodeParam: host.nativeNodeParam,
+          copilotShortcut: shortcutHint('global.copilot'),
         })
       : [];
     items.unshift(...hiddenToolbarPaletteItems(host));

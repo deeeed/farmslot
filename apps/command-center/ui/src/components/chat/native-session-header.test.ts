@@ -9,6 +9,7 @@ import {
 import { buildContextFillMetrics } from '@farmslot/protocol/client-cache';
 
 import { litBinding, litBindings, litText } from '../../testing/lit-text.js';
+import { APPLE_PLATFORM } from '../../utils/keyboard-chord.js';
 
 import { renderNativeReadStatus } from './native-read-status-view.js';
 import { formatShortCwd } from './native-session-cwd-chip.js';
@@ -921,7 +922,8 @@ test('header surfaces a clickable shortened cwd chip with full path title and Co
   assert.match(idleText, /title=\/Users\/alex\/dev\/farmslot/);
   assert.match(idleText, /~\/dev\/farmslot/);
   assert.doesNotMatch(idleText, /native-session-cwd-copied/);
-  assert.match(idleText, /⌘D/);
+  // The Workspace key hint: Cmd+D on a Mac, the Ctrl+Shift+D chord elsewhere.
+  assert.match(idleText, APPLE_PLATFORM ? /⌘D/ : /Ctrl\+Shift\+D/);
 
   const copiedText = litText(renderNativeSessionHeader({ ...baseCtx, cwdCopied: true }));
   assert.match(copiedText, /data-testid="native-session-cwd-copied"/);

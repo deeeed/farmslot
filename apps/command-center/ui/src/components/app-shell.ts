@@ -39,6 +39,8 @@ import { reloadWindow } from '../utils/app-shell-routing.js';
 import { readDismissedUpdateSha } from '../utils/app-shell-storage.js';
 import type { CopilotConversationAlertTracker } from '../utils/copilot-notification-monitor.js';
 import { getFeatureFlags } from '../utils/feature-flags.js';
+import { subscribeShortcutBindings } from '../utils/keyboard-shortcuts-live.js';
+import { connectShortcutPreferences } from '../utils/keyboard-shortcuts-store.js';
 import { publishUpdateNotice } from '../utils/notification-tray.js';
 import type { PinnedWorkspacePreference } from '../utils/pinned-slots.js';
 import { resourcePresentationChanged } from '../utils/resource-presentation.js';
@@ -64,7 +66,7 @@ import {
 } from './app-shell/connection-bridge.js';
 import { syncCopilotAlertSubscription } from './app-shell/copilot-controller.js';
 import { renderCopilotOverlay } from './app-shell/copilot-overlay-renderers.js';
-import { runFindShortcut } from './app-shell/keyboard-shortcuts-controller.js';
+import { connectDesktopMenu } from './app-shell/desktop-menu-shortcuts.js';
 import { preloadPrimaryCopilotDrawer } from './app-shell/lazy-panels.js';
 import { renderMainContent, renderRouteContent } from './app-shell/main-view-renderers.js';
 import {
@@ -285,7 +287,9 @@ export class FarmApp extends LitElement implements AppShellHost {
   @state() onboardingConnectInput = '';
   @state() onboardingError = '';
   private disconnectShell?: () => void;
-  private stopDesktopFind?: () => void;
+  private stopDesktopMenu?: () => void;
+  private stopShortcutHints?: () => void;
+  private stopShortcutPreferences?: () => void;
   private sidebarResizeStartX = 0;
   private sidebarResizeStartWidth = DEFAULT_SIDEBAR_WIDTH;
   readonly navigationLinks = new WeakMap<HTMLAnchorElement, NavigationLinkState>();
@@ -323,7 +327,10 @@ export class FarmApp extends LitElement implements AppShellHost {
   connectedCallback() {
     super.connectedCallback();
     this.disconnectShell = connectShellSubscriptions(this);
-    this.stopDesktopFind = window.farmslotDesktop?.onFind?.((find) => runFindShortcut(this, find));
+    this.stopDesktopMenu = connectDesktopMenu(this);
+    this.stopShortcutPreferences = connectShortcutPreferences();
+    // Tooltips and the palette trigger show the keys in force.
+    this.stopShortcutHints = subscribeShortcutBindings(() => this.requestUpdate());
     this.decisions = getState().decisions;
     this.stopDecisions = subscribe(({ decisions }) => (this.decisions = decisions));
   }
@@ -332,7 +339,9 @@ export class FarmApp extends LitElement implements AppShellHost {
     super.disconnectedCallback();
     this.disconnectShell?.();
     this.disconnectShell = undefined;
-    this.stopDesktopFind?.();
+    this.stopDesktopMenu?.();
+    this.stopShortcutHints?.();
+    this.stopShortcutPreferences?.();
     this.stopDecisions?.();
   }
 

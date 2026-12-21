@@ -26,6 +26,8 @@ export interface QuickActionsInput {
   copilotLabel?: string;
   /** Controls the density preset hides here; listed so they stay one click away. */
   hiddenControls?: readonly HiddenToolbarAction[];
+  /** Key hint of the Co-Pilot drawer shortcut, such as `⌘J`. */
+  copilotShortcut?: string;
 }
 
 const PRIMARY_ROUTES: readonly { route: ShellRoute; href: string }[] = [
@@ -42,7 +44,7 @@ export function quickActionItems(input: QuickActionsInput): QuickActionItem[] {
       id: 'copilot',
       label: input.copilotLabel || 'Co-Pilot',
       icon: '✦',
-      kbd: '⌘J',
+      kbd: input.copilotShortcut,
       tier: 'primary',
     });
   }

@@ -1,0 +1,3 @@
+- Add a Shortcuts tab to Settings (`#config/shortcuts`): search every shortcut, record a new chord, see which action already holds it, get warnings for keys the browser or a terminal keeps, and reset one or all.
+- `Cmd/Ctrl+B` toggles the app sidebar and `Cmd/Ctrl+1` to `Cmd/Ctrl+7` open the top seven sidebar pages, from text fields too. The Slot View file sidebar moves to `Cmd/Ctrl+Shift+B`.
+- Rebound shortcuts apply everywhere at once: the shell, Slot View, find, Back and Forward, the Workspace beside chat, and the `?` reference.

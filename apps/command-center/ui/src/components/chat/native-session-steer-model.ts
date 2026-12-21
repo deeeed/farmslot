@@ -1,5 +1,12 @@
 import type { ResolvedQuickAsk } from '@farmslot/protocol';
 
+import { APPLE_PLATFORM } from '../../utils/keyboard-chord.js';
+import {
+  DEFAULT_SHORTCUT_BINDINGS,
+  matchesShortcut,
+  type ShortcutBindings,
+} from '../../utils/keyboard-shortcuts-registry.js';
+
 export type NativeSessionSteerChipTone = 'default' | 'accent' | 'warn';
 
 export interface NativeSessionSteerChip {
@@ -33,6 +40,7 @@ export interface SplitDrawerShortcutTargetLike {
 
 export interface SplitDrawerShortcutEvent {
   key: string;
+  code?: string;
   metaKey?: boolean;
   ctrlKey?: boolean;
   shiftKey?: boolean;
@@ -90,16 +98,27 @@ export function isComposerFocusShortcutKey(
 }
 
 /**
- * Match Cmd+Shift+D (macOS) / Ctrl+Shift+D (Linux/Windows) always, plus the desktop-safe
- * Cmd+D alias (macOS) when focus is not inside an editable input/editor.
+ * The Workspace-beside-chat chord itself: Cmd+Shift+D on a Mac and Ctrl+Shift+D elsewhere unless
+ * rebound. Cmd and Ctrl chords run from text fields; an Option chord there types text instead.
  */
-export function isSplitDrawerShortcutKey(event: SplitDrawerShortcutEvent): boolean {
-  if (event.altKey || event.key.toLowerCase() !== 'd') return false;
-  if ((event.metaKey || event.ctrlKey) && event.shiftKey) return true;
-  if (event.metaKey && !event.ctrlKey && !event.shiftKey) {
-    return !isEditableShortcutTarget(event);
-  }
-  return false;
+export function isWorkspaceBesideChord(
+  event: SplitDrawerShortcutEvent,
+  mac = APPLE_PLATFORM,
+  bindings: ShortcutBindings = DEFAULT_SHORTCUT_BINDINGS,
+): boolean {
+  const focus = { editable: isEditableShortcutTarget(event), terminal: false };
+  return matchesShortcut(event, 'sessions.workspaceBeside', bindings, focus, mac);
+}
+
+/** The chord, or the desktop-safe Cmd+D alias of a Mac while focus is outside text fields. */
+export function isSplitDrawerShortcutKey(
+  event: SplitDrawerShortcutEvent,
+  mac = APPLE_PLATFORM,
+  bindings: ShortcutBindings = DEFAULT_SHORTCUT_BINDINGS,
+): boolean {
+  if (isWorkspaceBesideChord(event, mac, bindings)) return true;
+  const focus = { editable: isEditableShortcutTarget(event), terminal: false };
+  return matchesShortcut(event, 'sessions.workspaceBesideAlias', bindings, focus, mac);
 }
 
 /**

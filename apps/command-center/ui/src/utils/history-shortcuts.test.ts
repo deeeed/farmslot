@@ -8,6 +8,7 @@ import {
   isEditableHistoryTarget,
   resolveHistoryShortcutDirection,
 } from './history-shortcuts.js';
+import { resolveShortcutBindings } from './keyboard-shortcuts-registry.js';
 
 function createKeyEvent(
   overrides: Partial<HistoryShortcutEventLike> = {},
@@ -46,9 +47,9 @@ function createHistoryRecorder() {
   };
 }
 
-test('Meta+[ and Meta+] trigger history back/forward and preventDefault', () => {
+test('Meta+[ and Meta+] trigger history back/forward and preventDefault on a Mac', () => {
   const { calls, history } = createHistoryRecorder();
-  const handle = createHistoryShortcutHandler(history);
+  const handle = createHistoryShortcutHandler(history, undefined, true);
 
   const backByKey = createKeyEvent({ metaKey: true, key: '[', code: 'BracketLeft' });
   assert.equal(handle(backByKey), true);
@@ -76,9 +77,9 @@ test('Meta+[ and Meta+] trigger history back/forward and preventDefault', () => 
   assert.deepEqual(calls, ['back', 'forward', 'back', 'forward']);
 });
 
-test('does not trigger on Cmd+Z, Alt+[/], Ctrl+[/], Meta+Shift+[, repeat, or defaultPrevented', () => {
+test('does not trigger on Cmd+Z, Alt+[/], Ctrl+[/], Meta+Shift+[, repeat, or defaultPrevented on a Mac', () => {
   const { calls, history } = createHistoryRecorder();
-  const handle = createHistoryShortcutHandler(history);
+  const handle = createHistoryShortcutHandler(history, undefined, true);
 
   const ignored = [
     createKeyEvent({ metaKey: true, key: 'z', code: 'KeyZ' }),
@@ -191,7 +192,7 @@ test('Alt+ArrowLeft/Right skip inside INPUT, TEXTAREA, SELECT, contentEditable, 
   }
 });
 
-test('installHistoryShortcuts binds in browser mode and skips cleanly in desktop mode', () => {
+test('installHistoryShortcuts binds in browser mode, and in desktop mode leaves the menu its chord', () => {
   const listeners: Array<(event: HistoryShortcutEventLike) => void> = [];
   const target = {
     addEventListener: (_type: 'keydown', listener: (event: HistoryShortcutEventLike) => void) => {
@@ -209,16 +210,22 @@ test('installHistoryShortcuts binds in browser mode and skips cleanly in desktop
   const desktopHistory = createHistoryRecorder();
   const cleanupDesktop = installHistoryShortcuts({
     isDesktop: () => true,
+    mac: true,
     target,
     history: desktopHistory.history,
   });
-  assert.equal(listeners.length, 0);
+  // The History menu owns Cmd+[; the page runs only Alt+Left.
+  assert.equal(listeners.length, 1);
+  listeners[0]?.(createKeyEvent({ metaKey: true, key: '[', code: 'BracketLeft' }));
+  listeners[0]?.(createKeyEvent({ altKey: true, key: 'ArrowLeft', code: 'ArrowLeft' }));
   cleanupDesktop();
-  assert.deepEqual(desktopHistory.calls, []);
+  assert.equal(listeners.length, 0);
+  assert.deepEqual(desktopHistory.calls, ['back']);
 
   const browserHistory = createHistoryRecorder();
   const cleanupBrowser = installHistoryShortcuts({
     isDesktop: () => false,
+    mac: true,
     target,
     history: browserHistory.history,
   });
@@ -233,4 +240,60 @@ test('installHistoryShortcuts binds in browser mode and skips cleanly in desktop
 
   cleanupBrowser();
   assert.equal(listeners.length, 0);
+});
+
+test('a terminal off a Mac keeps Ctrl+[, and a rebound Back replaces its defaults', () => {
+  const xterm = {
+    tagName: 'TEXTAREA',
+    classList: { contains: (token: string) => token === 'xterm' },
+  };
+  const ctrl = createKeyEvent({ ctrlKey: true, key: '[', code: 'BracketLeft' });
+  assert.equal(resolveHistoryShortcutDirection(ctrl, false), 'back');
+  assert.equal(resolveHistoryShortcutDirection({ ...ctrl, target: xterm }, false), null);
+  const meta = createKeyEvent({ metaKey: true, key: '[', code: 'BracketLeft', target: xterm });
+  assert.equal(resolveHistoryShortcutDirection(meta, true), 'back');
+
+  const bindings = resolveShortcutBindings({ 'nav.back': 'Mod+Alt+Left' }, true);
+  const { calls, history } = createHistoryRecorder();
+  const handle = createHistoryShortcutHandler(history, () => bindings, true);
+  assert.equal(handle(createKeyEvent({ metaKey: true, key: '[', code: 'BracketLeft' })), false);
+  assert.equal(
+    handle(createKeyEvent({ metaKey: true, altKey: true, key: 'ArrowLeft', code: 'ArrowLeft' })),
+    true,
+  );
+  assert.deepEqual(calls, ['back']);
+});
+
+test('a native KeyboardEvent, whose fields live on its prototype, still goes back', () => {
+  class NativeLikeEvent {
+    get key() {
+      return '[';
+    }
+    get code() {
+      return 'BracketLeft';
+    }
+    get metaKey() {
+      return true;
+    }
+    get ctrlKey() {
+      return false;
+    }
+    get altKey() {
+      return false;
+    }
+    get shiftKey() {
+      return false;
+    }
+    get defaultPrevented() {
+      return false;
+    }
+    get repeat() {
+      return false;
+    }
+    get target() {
+      return { tagName: 'DIV' };
+    }
+    preventDefault() {}
+  }
+  assert.equal(resolveHistoryShortcutDirection(new NativeLikeEvent(), true), 'back');
 });

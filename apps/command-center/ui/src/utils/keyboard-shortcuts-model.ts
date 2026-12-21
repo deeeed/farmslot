@@ -1,20 +1,22 @@
 // Which shortcut a key press means. Pure: callers say where focus is, and act on the answer.
+import type { ShellRoute } from '../components/app-shell-nav-model.js';
+
+import { APPLE_PLATFORM } from './keyboard-chord.js';
+import {
+  CHORD_ROUTES,
+  type ChordRoute,
+  DEFAULT_SHORTCUT_BINDINGS,
+  isTerminalShortcut,
+  matchesShortcut,
+  matchShortcut,
+  NUMBERED_ROUTES,
+  numberedRouteActionId,
+  type ShortcutBindings,
+  type ShortcutFocus,
+} from './keyboard-shortcuts-registry.js';
 
 /** How long after `g` its second key still counts. */
 export const CHORD_TIMEOUT_MS = 800;
-
-/** Second key of a `g` chord, and the page it opens. */
-export const CHORD_ROUTES = {
-  s: 'sessions',
-  f: 'fleet',
-  d: 'decisions',
-  p: 'prs',
-  r: 'drops',
-  c: 'copilot',
-  ',': 'settings',
-} as const;
-
-export type ChordRoute = (typeof CHORD_ROUTES)[keyof typeof CHORD_ROUTES];
 
 export interface ShortcutKeyEvent {
   key: string;
@@ -28,19 +30,14 @@ export interface ShortcutKeyEvent {
   defaultPrevented?: boolean;
 }
 
-export interface ShortcutFocus {
-  /** Focus is in a text field or an editor. */
-  editable: boolean;
-  /** Focus is in an xterm, which owns every bare key. */
-  terminal: boolean;
-}
-
 export type GlobalShortcutAction =
   | { kind: 'none' }
   | { kind: 'focus-input' }
   | { kind: 'leave-input' }
   | { kind: 'start-chord' }
-  | { kind: 'navigate'; route: ChordRoute }
+  | { kind: 'navigate'; route: ShellRoute | ChordRoute }
+  | { kind: 'toggle-sidebar' }
+  | { kind: 'new-session' }
   | { kind: 'show-shortcuts' };
 
 export interface GlobalShortcutStep {
@@ -51,6 +48,7 @@ export interface GlobalShortcutStep {
 
 const NONE = { kind: 'none' } as const;
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock']);
+const ANYWHERE: ShortcutFocus = { editable: false, terminal: false };
 
 function hasCommandModifier(event: ShortcutKeyEvent): boolean {
   return Boolean(event.metaKey || event.ctrlKey || event.altKey);
@@ -61,63 +59,86 @@ export function isInputToggleKey(event: ShortcutKeyEvent): boolean {
   return event.key === 'Escape' && Boolean(event.shiftKey) && !hasCommandModifier(event);
 }
 
-/** Cmd+Shift+L or Ctrl+Shift+L. Plain Cmd+L stays the browser's address bar. */
-export function isFocusInputKey(event: ShortcutKeyEvent): boolean {
-  return (
-    event.key.toLowerCase() === 'l' &&
-    Boolean(event.shiftKey) &&
-    !event.altKey &&
-    Boolean(event.metaKey) !== Boolean(event.ctrlKey)
-  );
+/** Cmd+Shift+L on a Mac, Ctrl+Shift+L elsewhere. Plain Cmd+L stays the browser's address bar. */
+export function isFocusInputKey(
+  event: ShortcutKeyEvent,
+  mac = APPLE_PLATFORM,
+  bindings: ShortcutBindings = DEFAULT_SHORTCUT_BINDINGS,
+  focus: ShortcutFocus = ANYWHERE,
+): boolean {
+  return matchesShortcut(event, 'input.focusAnywhere', bindings, focus, mac);
 }
 
 export type FindShortcut = 'open' | 'next' | 'previous';
 
-/** Cmd+F, Cmd+G and Cmd+Shift+G on a Mac, Ctrl elsewhere: the keys browsers bind to find. */
-export function findShortcutKey(event: ShortcutKeyEvent, mac: boolean): FindShortcut | null {
-  const primary = mac ? event.metaKey : event.ctrlKey;
-  const other = mac ? event.ctrlKey : event.metaKey;
-  if (!primary || other || event.altKey) return null;
-  const key = event.key.toLowerCase();
-  if (key === 'f') return event.shiftKey ? null : 'open';
-  if (key === 'g') return event.shiftKey ? 'previous' : 'next';
-  return null;
-}
+const FIND_ACTIONS = {
+  'find.open': 'open',
+  'find.next': 'next',
+  'find.previous': 'previous',
+} as const satisfies Record<string, FindShortcut>;
+const FIND_IDS = Object.keys(FIND_ACTIONS) as (keyof typeof FIND_ACTIONS)[];
 
-/** Apple keyboards find with Cmd, others with Ctrl. False where there is no browser. */
-export const APPLE_PLATFORM = /Mac|iPhone|iPad/.test(globalThis.navigator?.userAgent ?? '');
+/** Cmd+F, Cmd+G and Cmd+Shift+G on a Mac, Ctrl elsewhere, unless the operator rebound them. */
+export function findShortcutKey(
+  event: ShortcutKeyEvent,
+  mac: boolean,
+  bindings: ShortcutBindings = DEFAULT_SHORTCUT_BINDINGS,
+  focus: ShortcutFocus = ANYWHERE,
+): FindShortcut | null {
+  const id = matchShortcut(event, FIND_IDS, bindings, focus, mac);
+  return id ? FIND_ACTIONS[id] : null;
+}
 
 /**
- * The find key a terminal gives up: all three on a Mac, where Cmd is no shell key, and only
- * Ctrl+F elsewhere, so Ctrl+G stays the shell's.
+ * Keys a focused terminal gives up, so the keyboard can leave it: Shift+Escape, the focus key,
+ * find, and on a Mac the Cmd shortcuts of the shell. It keeps all others, Ctrl+B included.
  */
-function isTerminalFindKey(event: ShortcutKeyEvent, mac: boolean): boolean {
-  const find = findShortcutKey(event, mac);
-  return find === 'open' || (find !== null && mac);
-}
-
-/** Keys a focused terminal gives up, so the keyboard can leave it. It keeps all others. */
-export function isTerminalReleaseKey(event: ShortcutKeyEvent, mac = APPLE_PLATFORM): boolean {
-  return isInputToggleKey(event) || isFocusInputKey(event) || isTerminalFindKey(event, mac);
+export function isTerminalReleaseKey(
+  event: ShortcutKeyEvent,
+  mac = APPLE_PLATFORM,
+  bindings: ShortcutBindings = DEFAULT_SHORTCUT_BINDINGS,
+): boolean {
+  return isInputToggleKey(event) || isTerminalShortcut(event, bindings, mac);
 }
 
 /**
  * The find key a press means, from anywhere: a text field, a composer, or a terminal, which gives
- * up the keys `isTerminalFindKey` names. A key an editor already took, such as Monaco's, stays its.
+ * up the keys the registry lets it. A key an editor already took, such as Monaco's, stays its.
  */
 export function stepFindShortcut(
   event: ShortcutKeyEvent,
   focus: ShortcutFocus,
   mac: boolean,
+  bindings: ShortcutBindings = DEFAULT_SHORTCUT_BINDINGS,
 ): FindShortcut | null {
   if (event.defaultPrevented || event.isComposing) return null;
-  const find = findShortcutKey(event, mac);
-  if (!find || (focus.terminal && !isTerminalFindKey(event, mac))) return null;
+  const find = findShortcutKey(event, mac, bindings, focus);
   return find === 'open' && event.repeat ? null : find;
 }
 
 function chordRoute(key: string): ChordRoute | undefined {
   return Object.entries(CHORD_ROUTES).find(([chordKey]) => chordKey === key)?.[1];
+}
+
+const SHELL_ACTION_IDS = [
+  'global.toggleSidebar',
+  'global.newSession',
+  ...NUMBERED_ROUTES.map((_, index) => numberedRouteActionId(index)),
+];
+
+/** Cmd shortcuts of the shell, which run from text fields too. */
+function shellCommand(
+  event: ShortcutKeyEvent,
+  focus: ShortcutFocus,
+  mac: boolean,
+  bindings: ShortcutBindings,
+): GlobalShortcutAction {
+  if (event.defaultPrevented || event.repeat) return NONE;
+  const id = matchShortcut(event, SHELL_ACTION_IDS, bindings, focus, mac);
+  if (id === 'global.toggleSidebar') return { kind: 'toggle-sidebar' };
+  if (id === 'global.newSession') return { kind: 'new-session' };
+  const route = NUMBERED_ROUTES.find((_, index) => numberedRouteActionId(index) === id)?.route;
+  return route ? { kind: 'navigate', route } : NONE;
 }
 
 /** One key press on any page, given the `g` still waiting for its second key. */
@@ -126,6 +147,8 @@ export function stepGlobalShortcut(
   event: ShortcutKeyEvent,
   focus: ShortcutFocus,
   now: number,
+  mac = APPLE_PLATFORM,
+  bindings: ShortcutBindings = DEFAULT_SHORTCUT_BINDINGS,
 ): GlobalShortcutStep {
   const done = (action: GlobalShortcutAction): GlobalShortcutStep => ({
     action,
@@ -134,11 +157,14 @@ export function stepGlobalShortcut(
   if (event.isComposing) return done(NONE);
   if (MODIFIER_KEYS.has(event.key)) return { action: NONE, chordStartedAt };
 
-  if (isInputToggleKey(event) || isFocusInputKey(event)) {
+  const toggle = isInputToggleKey(event);
+  if (toggle || isFocusInputKey(event, mac, bindings, focus)) {
     if (event.repeat) return done(NONE);
-    const leaves = focus.terminal || (isInputToggleKey(event) && focus.editable);
+    const leaves = focus.terminal || (toggle && focus.editable);
     return done({ kind: leaves ? 'leave-input' : 'focus-input' });
   }
+  const command = shellCommand(event, focus, mac, bindings);
+  if (command.kind !== 'none') return done(command);
   if (
     focus.editable ||
     focus.terminal ||

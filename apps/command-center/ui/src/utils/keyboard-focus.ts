@@ -1,7 +1,7 @@
 // Moves keyboard focus between the active message composer or terminal and the page around it.
 // Every move here follows a key press or a Command Palette choice, never a render or a read.
 import { isEditableHistoryTarget, isXtermNode } from './history-shortcuts.js';
-import type { ShortcutFocus } from './keyboard-shortcuts-model.js';
+import type { ShortcutFocus } from './keyboard-shortcuts-registry.js';
 
 /** Elements matching `selector` under `root`, in document order, through open shadow roots. */
 export function deepQueryAll<K extends keyof HTMLElementTagNameMap>(

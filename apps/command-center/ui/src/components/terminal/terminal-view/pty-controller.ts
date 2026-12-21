@@ -1,7 +1,9 @@
 import { Methods } from '@farmslot/protocol';
 
 import { gateway } from '../../../gateway-client.js';
+import { APPLE_PLATFORM } from '../../../utils/keyboard-chord.js';
 import { deepActiveElement, isTyping } from '../../../utils/keyboard-focus.js';
+import { liveShortcutBindings } from '../../../utils/keyboard-shortcuts-live.js';
 import { isTerminalReleaseKey } from '../../../utils/keyboard-shortcuts-model.js';
 import {
   DISABLE_CLIENT_TRACKING_MODES_SEQ,
@@ -217,7 +219,7 @@ export function setupPtyMode(host: TerminalViewHost): void {
   // Return true  = let xterm.js handle it normally.
   host._terminal.attachCustomKeyEventHandler((e: KeyboardEvent) => {
     // The shell moves focus out of the terminal on these; every other key is the PTY's.
-    if (isTerminalReleaseKey(e)) return false;
+    if (isTerminalReleaseKey(e, APPLE_PLATFORM, liveShortcutBindings())) return false;
     if (e.type !== 'keydown') return true;
     // Ctrl+B — tmux prefix. Browsers may intercept this (bold shortcut, bookmarks, etc.)
     // Force it through to the PTY.

@@ -7,21 +7,27 @@ import {
   toggleBuiltInQuickAskHidden,
 } from '@farmslot/protocol';
 
+import { isCopilotOverlayShortcutKey } from '../shared/command-palette-shortcut.js';
+
 import {
   buildCommandCenterOverlayContext,
   formatOverlayPromptWithContext,
-  isCopilotOverlayShortcutKey,
   quickAskContextForShellRoute,
   shouldShowCopilotOverlayTrigger,
 } from './copilot-overlay-context.js';
 
-test('isCopilotOverlayShortcutKey matches Cmd/Ctrl+J without Shift or Alt', () => {
-  assert.equal(isCopilotOverlayShortcutKey({ key: 'j', metaKey: true }), true);
-  assert.equal(isCopilotOverlayShortcutKey({ key: 'J', ctrlKey: true }), true);
-  assert.equal(isCopilotOverlayShortcutKey({ key: 'j', metaKey: true, shiftKey: true }), false);
-  assert.equal(isCopilotOverlayShortcutKey({ key: 'j', metaKey: true, altKey: true }), false);
-  assert.equal(isCopilotOverlayShortcutKey({ key: 'k', metaKey: true }), false);
-  assert.equal(isCopilotOverlayShortcutKey({ key: 'j' }), false);
+test('isCopilotOverlayShortcutKey matches Cmd+J on a Mac and Ctrl+J elsewhere, without Shift or Alt', () => {
+  assert.equal(isCopilotOverlayShortcutKey({ key: 'j', metaKey: true }, true), true);
+  assert.equal(isCopilotOverlayShortcutKey({ key: 'J', ctrlKey: true }, false), true);
+  assert.equal(isCopilotOverlayShortcutKey({ key: 'j', ctrlKey: true }, true), false);
+  assert.equal(isCopilotOverlayShortcutKey({ key: 'j', metaKey: true }, false), false);
+  assert.equal(
+    isCopilotOverlayShortcutKey({ key: 'j', metaKey: true, shiftKey: true }, true),
+    false,
+  );
+  assert.equal(isCopilotOverlayShortcutKey({ key: 'j', metaKey: true, altKey: true }, true), false);
+  assert.equal(isCopilotOverlayShortcutKey({ key: 'k', metaKey: true }, true), false);
+  assert.equal(isCopilotOverlayShortcutKey({ key: 'j' }, true), false);
 });
 
 test('shouldShowCopilotOverlayTrigger shows only on farm routes outside full copilot, onboarding, and capture mode', () => {

@@ -34,8 +34,12 @@ test('only personal preferences validate', () => {
     'ui.showAccountProfiles',
     'chat.chapters.enabled',
     'chat.chapters.model',
+    'ui.keyboardShortcuts',
   ]);
-  assert.ok(OPERATOR_PREF_KEYS.every((key) => SETTING_KEYS.includes(key)));
+  // Keyboard shortcuts have their own Settings tab rather than a deep-linkable row.
+  assert.ok(
+    OPERATOR_PREF_KEYS.every((key) => key === 'ui.keyboardShortcuts' || SETTING_KEYS.includes(key)),
+  );
   assert.ok(isOperatorPrefs({ 'chat.composer.delivery': 'steer', 'ui.showAccountProfiles': true }));
   for (const key of PRIVILEGED) {
     assert.equal(isOperatorPrefKey(key), false, key);
@@ -54,6 +58,40 @@ test('chapter titles are off by default, name a provider and model, and stay out
   for (const model of ['small', '/small', 'local/', 'local/a b', 7])
     assert.equal(isOperatorPrefs({ 'chat.chapters.model': model }), false, String(model));
   assert.equal(isOperatorPrefs({ 'chat.chapters.enabled': 'true' }), false);
+});
+
+test('keyboard shortcut overrides name actions and modifier chords, within a bound', () => {
+  assert.deepEqual(DEFAULT_OPERATOR_UI_PREFERENCES['ui.keyboardShortcuts'], {});
+  assert.ok(isOperatorPrefs({ 'ui.keyboardShortcuts': {} }));
+  assert.ok(
+    isOperatorPrefs({
+      'ui.keyboardShortcuts': {
+        'global.toggleSidebar': 'Mod+Shift+B',
+        'nav.goto1': 'Alt+1',
+        'nav.back': 'Mod+Alt+Left',
+        'find.open': 'Ctrl+Shift+F12',
+        'slot.save': 'Mod+[',
+      },
+    }),
+  );
+  for (const overrides of [
+    { 'global.toggleSidebar': 'B' },
+    { 'global.toggleSidebar': 'Mod+' },
+    { 'global.toggleSidebar': 'Mod+B C' },
+    { 'global.toggleSidebar': 'Shift+A' },
+    { 'global.toggleSidebar': 'Mod+Bogus' },
+    { 'global.toggleSidebar': 'Shift+Mod+B' },
+    { 'global.toggleSidebar': 'Mod+Mod+B' },
+    { 'global.toggleSidebar': 7 },
+    { 'Global Sidebar': 'Mod+B' },
+    ['Mod+B'],
+    Object.fromEntries(Array.from({ length: 101 }, (_, index) => [`a${index}`, 'Mod+B'])),
+  ])
+    assert.equal(isOperatorPrefs({ 'ui.keyboardShortcuts': overrides }), false);
+  assert.deepEqual(
+    resolveOperatorPrefs({ 'ui.keyboardShortcuts': { x: 'B' } })['ui.keyboardShortcuts'],
+    {},
+  );
 });
 
 test('reading saved preferences falls back per value', () => {

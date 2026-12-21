@@ -10,13 +10,18 @@ import {
   stepPaletteIndex,
 } from './command-palette-model.js';
 
-test('isCommandPaletteShortcutKey matches Cmd/Ctrl+K without extra modifiers', () => {
-  assert.equal(isCommandPaletteShortcutKey({ key: 'k', metaKey: true }), true);
-  assert.equal(isCommandPaletteShortcutKey({ key: 'K', ctrlKey: true }), true);
-  assert.equal(isCommandPaletteShortcutKey({ key: 'k', metaKey: true, shiftKey: true }), false);
-  assert.equal(isCommandPaletteShortcutKey({ key: 'k', metaKey: true, altKey: true }), false);
-  assert.equal(isCommandPaletteShortcutKey({ key: 'p', metaKey: true }), false);
-  assert.equal(isCommandPaletteShortcutKey({ key: 'k' }), false);
+test('isCommandPaletteShortcutKey matches Cmd+K on a Mac and Ctrl+K elsewhere, without extra modifiers', () => {
+  assert.equal(isCommandPaletteShortcutKey({ key: 'k', metaKey: true }, true), true);
+  assert.equal(isCommandPaletteShortcutKey({ key: 'K', ctrlKey: true }, false), true);
+  // The other platform's modifier stays the editor's: Ctrl+K kills to end of line in a Mac field.
+  assert.equal(isCommandPaletteShortcutKey({ key: 'k', ctrlKey: true }, true), false);
+  assert.equal(
+    isCommandPaletteShortcutKey({ key: 'k', metaKey: true, shiftKey: true }, true),
+    false,
+  );
+  assert.equal(isCommandPaletteShortcutKey({ key: 'k', metaKey: true, altKey: true }, true), false);
+  assert.equal(isCommandPaletteShortcutKey({ key: 'p', metaKey: true }, true), false);
+  assert.equal(isCommandPaletteShortcutKey({ key: 'k' }, true), false);
 });
 
 test('New Chat Session from an open Chat session starts on the same machine', () => {
@@ -67,6 +72,7 @@ test('buildCommandPaletteItems creates categorized quick actions, nav, active ru
     alphaEnabled: false,
     connection: 'connected',
     needsYouCount: 3,
+    copilotShortcut: '⌘J',
     runs: [
       {
         id: 'run-done',

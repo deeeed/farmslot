@@ -65,6 +65,8 @@ export interface CommandPaletteBuildInput {
   nativeNodeParam?: string;
   /** Shell hash; defaults to the current address. */
   hash?: string;
+  /** Key hint of the Co-Pilot drawer shortcut, such as `⌘J`; none when omitted. */
+  copilotShortcut?: string;
 }
 
 export { clampPaletteActiveIndex, stepPaletteIndex } from './command-palette-index.js';
@@ -182,7 +184,7 @@ function buildQuickActionItems(
             title: 'Toggle Co-Pilot Overlay',
             subtitle: 'Open or close the slide-over Co-Pilot drawer for this screen',
             icon: '✦',
-            shortcut: '⌘J',
+            shortcut: input.copilotShortcut,
             keywords: ['copilot', 'co-pilot', 'overlay', 'drawer', 'sidebar', 'ask', 'quick'],
             href: '#copilot?copilotTarget=copilot',
             actionId: 'toggle-copilot-overlay' as const,

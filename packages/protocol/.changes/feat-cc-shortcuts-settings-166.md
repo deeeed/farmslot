@@ -1,0 +1,1 @@
+- Add the `ui.keyboardShortcuts` operator preference: per-identity keyboard shortcut overrides, action id to chord.
