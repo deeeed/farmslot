@@ -12,12 +12,16 @@ import {
 import { triggerSelectionHaptic } from '../lib/haptics';
 import { colors, fonts, radii, spacing } from '../lib/theme';
 
+import type { CollapsibleSearchBinding } from './use-collapsible-header-scroll';
+
 export interface InlineSearchInputProps {
   value: string;
   onChangeText: (value: string) => void;
   placeholder: string;
   testID: string;
   style?: StyleProp<ViewStyle>;
+  /** Locks a collapsible sub-bar open while focused and lets the header search icon focus it. */
+  search?: CollapsibleSearchBinding;
 }
 
 export function InlineSearchInput({
@@ -26,6 +30,7 @@ export function InlineSearchInput({
   placeholder,
   testID,
   style,
+  search,
 }: InlineSearchInputProps) {
   const handleClear = useCallback(() => {
     triggerSelectionHaptic();
@@ -36,6 +41,7 @@ export function InlineSearchInput({
     <View style={[styles.row, style]}>
       <Ionicons name="search-outline" size={15} color={colors.textMuted} />
       <TextInput
+        ref={search?.inputRef}
         testID={testID}
         accessibilityLabel={placeholder}
         style={styles.input}
@@ -47,6 +53,8 @@ export function InlineSearchInput({
         autoCorrect={false}
         returnKeyType="search"
         clearButtonMode="never"
+        onFocus={search?.onFocus}
+        onBlur={search?.onBlur}
       />
       {value.length > 0 ? (
         <Pressable

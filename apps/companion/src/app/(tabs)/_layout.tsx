@@ -7,7 +7,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { RunListRow, SlotStatus } from '@farmslot/protocol';
 
 import { ConnectionBanner } from '../../components/ConnectionBanner';
-import { FilterBar } from '../../components/FilterBar';
 import { OfflineShown } from '../../components/offline-shown';
 import { useAppUpdateStatus } from '../../hooks/useAppUpdates';
 import { triggerSelectionHaptic } from '../../lib/haptics';
@@ -149,12 +148,6 @@ export default function TabLayout() {
       <ConnectionBanner />
     </View>
   );
-  const filteredHeader = (
-    <View style={{ paddingTop: insets.top, backgroundColor: colors.bgSurface }}>
-      <ConnectionBanner />
-      <FilterBar />
-    </View>
-  );
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bgBase }}>
@@ -272,7 +265,7 @@ export default function TabLayout() {
               tabBarIcon: ({ color, size }) => (
                 <Ionicons name="git-pull-request-outline" size={size} color={tabIconColor(color)} />
               ),
-              header: () => filteredHeader,
+              headerShown: false,
             }}
           />
           <Tabs.Screen
@@ -295,7 +288,7 @@ export default function TabLayout() {
             options={{
               title: 'Backlog',
               ...linkOnlyTab(farmTabs),
-              header: () => filteredHeader,
+              headerShown: false,
             }}
           />
           <Tabs.Screen
@@ -303,7 +296,7 @@ export default function TabLayout() {
             options={{
               title: 'Roadmap',
               ...linkOnlyTab(farmTabs),
-              header: () => filteredHeader,
+              headerShown: false,
             }}
           />
           <Tabs.Screen

@@ -3,6 +3,7 @@ import { Pressable, Text, View } from 'react-native';
 
 import { InlineSearchInput } from '../../../components/InlineSearchInput';
 import { SegmentedControl } from '../../../components/ui/SegmentedControl';
+import type { CollapsibleSearchBinding } from '../../../components/use-collapsible-header-scroll';
 import { RUNS_SCOPE_OPTIONS, type RunsScopeTab } from '../runs-list-model';
 import { runsScreenStyles as styles } from '../styles/runs-screen.styles';
 
@@ -14,6 +15,7 @@ export interface RunsScopeBarProps {
   onOpenFilters: () => void;
   onChangeScope: (next: RunsScopeTab) => void;
   onChangeSearchQuery: (query: string) => void;
+  search?: CollapsibleSearchBinding;
 }
 
 export const RunsScopeBar = React.memo(function RunsScopeBar({
@@ -24,6 +26,7 @@ export const RunsScopeBar = React.memo(function RunsScopeBar({
   onOpenFilters,
   onChangeScope,
   onChangeSearchQuery,
+  search,
 }: RunsScopeBarProps) {
   return (
     <View style={styles.scopeBarWrap}>
@@ -69,6 +72,7 @@ export const RunsScopeBar = React.memo(function RunsScopeBar({
         value={searchQuery}
         onChangeText={onChangeSearchQuery}
         placeholder="Search runs, tickets, branches, slots…"
+        search={search}
       />
     </View>
   );

@@ -16,12 +16,12 @@ import {
   CollapsibleHeaderBar,
   CollapsibleLargeTitle,
   createAnimatedFlashList,
-  useCollapsibleHeaderScroll,
 } from '../../components/CollapsibleHeader';
 import { HeaderFilterButton } from '../../components/HeaderFilterButton';
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
 import { ScrollJumpControls } from '../../components/ScrollJumpControls';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
+import { useCollapsibleHeaderScroll } from '../../components/use-collapsible-header-scroll';
 import { useShownMarker } from '../../hooks/useShownMarker';
 import { colors, fonts, radii, spacing, tabularNums } from '../../lib/theme';
 import { PlanMonitoredPrSection } from '../pr-automation/components/PRMonitorCards';

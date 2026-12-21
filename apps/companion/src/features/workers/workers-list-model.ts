@@ -1,4 +1,5 @@
 import {
+  parseWorkbenchSearchQuery,
   SESSION_GROUP_LABELS,
   SESSION_GROUP_MODES,
   type SessionGroupMode,
@@ -12,13 +13,24 @@ import {
   type WorkbenchFacet,
   type WorkbenchFacetCounts,
   type WorkbenchKindFilter,
+  type WorkbenchSearchQuery,
 } from '@farmslot/protocol';
 
 import type { SegmentedControlOption } from '../../components/ui/segmented-control-model';
-import type { SessionStatusTone, WorkerPaneFilter } from '../../lib/sessions-screen';
-import { tmuxWorkerIsShell, tmuxWorkerSessionKey, tmuxWorkerTitle } from '../../lib/tmux-workers';
+import type {
+  CopilotCardModel,
+  SessionStatusTone,
+  WorkerPaneFilter,
+} from '../../lib/sessions-screen';
+import {
+  tmuxWorkerIsShell,
+  tmuxWorkerSessionKey,
+  tmuxWorkerTitle,
+  tmuxWorkerWatchEntrySubtitle,
+  tmuxWorkerWatchEntryTitle,
+} from '../../lib/tmux-workers';
 import type { SessionListItem } from '../../lib/workbench-sessions';
-import type { WatchlistStatusTone } from '../../store/watchlist-model';
+import type { ResolvedWatchlistItem, WatchlistStatusTone } from '../../store/watchlist-model';
 
 export const DEFAULT_HIDE_IDLE_SHELLS = true;
 export const SESSIONS_FOLDS_FIELD = viewToggleMapField('folds');
@@ -341,4 +353,114 @@ export function sessionItemKeyExtractor(item: SessionListItem, index: number): s
     return `worker:${item.worker.ref.nodeId}:${item.worker.ref.target}:${index}`;
   }
   return item.type;
+}
+
+type WatchQueryKind = NonNullable<WorkbenchSearchQuery['kind']>;
+
+/** What a watched card can be searched by, in the Sessions search grammar. */
+interface WatchSearchFacts {
+  kinds: readonly WatchQueryKind[];
+  active: boolean;
+  runIds: readonly (string | undefined)[];
+  branch?: string;
+  text: readonly (string | undefined)[];
+}
+
+/**
+ * Whether a watched card answers every qualifier and word of a parsed Sessions search. Cards carry
+ * no PR, ticket, repo, artifact, parent, prompt or lease facts, so those qualifiers never match.
+ */
+export function watchCardMatchesQuery(
+  facts: WatchSearchFacts,
+  query: WorkbenchSearchQuery,
+): boolean {
+  if (query.kind && !facts.kinds.includes(query.kind)) return false;
+  if (query.state && (query.state === 'active') !== facts.active) return false;
+  if (query.run && !facts.runIds.includes(query.run)) return false;
+  if (query.branch && facts.branch?.toLowerCase() !== query.branch.toLowerCase()) return false;
+  if (query.pr || query.ticket || query.repo || query.artifact || query.parent) return false;
+  if (query.prompt || query.lease) return false;
+  const haystack = facts.text.filter(Boolean).join(' ').toLowerCase();
+  return query.text.every((token) => haystack.includes(token.toLowerCase()));
+}
+
+/**
+ * Only what the card shows is searched: a redacted run keeps its saved pin underneath, and matching
+ * its title, slot or full run id would reveal what the card hides.
+ */
+function orchestratorWatchFacts(entry: ResolvedWatchlistItem): WatchSearchFacts {
+  const { item } = entry;
+  const runIds = entry.redacted || item.kind === 'slot' ? [] : [item.runId];
+  return {
+    kinds: item.kind === 'run' ? ['run'] : item.kind === 'native' ? ['native', 'chat'] : [],
+    active: entry.live,
+    runIds,
+    text: [entry.title, entry.subtitle, entry.statusLabel, ...runIds],
+  };
+}
+
+function tmuxWatchFacts(entry: TmuxWorkerWatchEntry): WatchSearchFacts {
+  const { item, worker } = entry;
+  const runIds = [item.linkedRunId, worker?.linkedRunId];
+  return {
+    kinds: ['terminal'],
+    active: entry.live,
+    runIds,
+    branch: item.branch,
+    text: [
+      tmuxWorkerWatchEntryTitle(entry),
+      tmuxWorkerWatchEntrySubtitle(entry),
+      entry.ref.target,
+      entry.ref.nodeId,
+      item.linkedSlotId,
+      ...runIds,
+    ],
+  };
+}
+
+function copilotFacts(card: CopilotCardModel): WatchSearchFacts {
+  return {
+    kinds: ['copilot', 'native', 'chat'],
+    active: card.active,
+    runIds: [],
+    text: ['copilot co-pilot', card.title, card.statusLine, card.modelLine, card.statusLabel],
+  };
+}
+
+/**
+ * Narrows the pinned Co-Pilot card and both Watchlist sources to the session search, so a query
+ * shows only matching cards and the Watchlist header drops out when none match.
+ */
+export function filterWatchSectionBySearch(params: {
+  query: string;
+  copilotCard: CopilotCardModel | undefined;
+  orchestratorWatchItems: readonly ResolvedWatchlistItem[];
+  watchEntries: readonly TmuxWorkerWatchEntry[];
+}): {
+  copilotCard: CopilotCardModel | undefined;
+  orchestratorWatchItems: readonly ResolvedWatchlistItem[];
+  watchEntries: readonly TmuxWorkerWatchEntry[];
+} {
+  const typed = params.query.trim();
+  if (!typed) {
+    return {
+      copilotCard: params.copilotCard,
+      orchestratorWatchItems: params.orchestratorWatchItems,
+      watchEntries: params.watchEntries,
+    };
+  }
+  // Text the grammar refuses shows the search error and no rows; watched cards follow suit.
+  const parsed = parseWorkbenchSearchQuery(typed);
+  const matches = (facts: WatchSearchFacts) =>
+    parsed.ok && watchCardMatchesQuery(facts, parsed.value);
+  return {
+    copilotCard:
+      params.copilotCard && matches(copilotFacts(params.copilotCard))
+        ? params.copilotCard
+        : undefined,
+    orchestratorWatchItems: params.orchestratorWatchItems.filter((entry) =>
+      matches(orchestratorWatchFacts(entry)),
+    ),
+    watchEntries: params.watchEntries.filter((entry) => matches(tmuxWatchFacts(entry))),
+  };
 }

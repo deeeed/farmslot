@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flash-list';
 import React, { useCallback } from 'react';
 import {
@@ -14,9 +15,7 @@ import Animated, {
   interpolate,
   type SharedValue,
   useAnimatedProps,
-  useAnimatedScrollHandler,
   useAnimatedStyle,
-  useSharedValue,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -30,11 +29,15 @@ import {
   COMPACT_TITLE_REVEAL_END,
   COMPACT_TITLE_REVEAL_START,
   computeHeaderCollapseProgress,
-  computeSubBarOffsetDelta,
+  computeSubBarTranslateY,
   LARGE_TITLE_FADE_END,
   LARGE_TITLE_FADE_START,
 } from './collapsible-header-model';
 import { ConnectionBanner } from './ConnectionBanner';
+import type {
+  CollapsibleHeaderScrollState,
+  CollapsibleSearchTrigger,
+} from './use-collapsible-header-scroll';
 
 /**
  * Creates a module-scoped Reanimated FlashList typed for item type `T` without type assertions.
@@ -45,87 +48,6 @@ export function createAnimatedFlashList<T>() {
     FlashListProps<T> & { ref?: React.Ref<FlashListRef<T>> }
   > = FlashList;
   return Animated.createAnimatedComponent(TypedFlashList);
-}
-
-export interface CollapsibleHeaderScrollOptions {
-  subBarHeight?: number;
-}
-
-export interface CollapsibleHeaderScrollState {
-  scrollY: SharedValue<number>;
-  subBarOffset: SharedValue<number>;
-  contentHeight: SharedValue<number>;
-  viewportHeight: SharedValue<number>;
-  scrollHandler: ReturnType<typeof useAnimatedScrollHandler>;
-  onContentSizeChange: (_width: number, height: number) => void;
-  onLayout: (event: LayoutChangeEvent) => void;
-  reset: () => void;
-}
-
-export function useCollapsibleHeaderScroll(
-  options: CollapsibleHeaderScrollOptions = {},
-): CollapsibleHeaderScrollState {
-  const subBarHeight = options.subBarHeight ?? 0;
-  const scrollY = useSharedValue(0);
-  const subBarOffset = useSharedValue(0);
-  const lastScrollY = useSharedValue(0);
-  const contentHeight = useSharedValue(0);
-  const viewportHeight = useSharedValue(0);
-
-  const scrollHandler = useAnimatedScrollHandler(
-    {
-      onScroll: (event) => {
-        const y = event.contentOffset.y;
-        scrollY.value = y;
-        contentHeight.value = event.contentSize.height;
-        viewportHeight.value = event.layoutMeasurement.height;
-        subBarOffset.value = computeSubBarOffsetDelta({
-          currentOffset: subBarOffset.value,
-          prevScrollY: lastScrollY.value,
-          nextScrollY: y,
-          subBarHeight,
-        });
-        lastScrollY.value = y;
-      },
-    },
-    [subBarHeight],
-  );
-
-  const onContentSizeChange = useCallback(
-    (_width: number, height: number) => {
-      if (Number.isFinite(height) && height >= 0) {
-        contentHeight.value = height;
-      }
-    },
-    [contentHeight],
-  );
-
-  const onLayout = useCallback(
-    (event: LayoutChangeEvent) => {
-      const height = event.nativeEvent.layout.height;
-      if (Number.isFinite(height) && height >= 0) {
-        viewportHeight.value = height;
-      }
-    },
-    [viewportHeight],
-  );
-
-  const reset = useCallback(() => {
-    scrollY.value = 0;
-    subBarOffset.value = 0;
-    lastScrollY.value = 0;
-  }, [lastScrollY, scrollY, subBarOffset]);
-
-  return {
-    scrollY,
-    subBarOffset,
-    contentHeight,
-    viewportHeight,
-    scrollHandler,
-    onContentSizeChange,
-    onLayout,
-    reset,
-  };
 }
 
 function FilterPersistenceErrorStrip() {
@@ -149,6 +71,40 @@ export interface CollapsibleHeaderBarProps {
   showConnectionBanner?: boolean;
   showFilterError?: boolean;
   onPressTitle?: () => void;
+  /** Search icon that reopens the hidden sub-bar and focuses its input in one tap. */
+  searchTrigger?: CollapsibleSearchTrigger;
+}
+
+function HeaderSearchTrigger({
+  trigger,
+  title,
+}: {
+  trigger: CollapsibleSearchTrigger;
+  title: string;
+}) {
+  const { hiddenProgress, onPress } = trigger;
+  const animatedStyle = useAnimatedStyle(() => ({ opacity: hiddenProgress.value }));
+  const animatedProps = useAnimatedProps(() => ({
+    pointerEvents: hiddenProgress.value > 0.5 ? ('auto' as const) : ('none' as const),
+  }));
+  const handlePress = useCallback(() => {
+    triggerSelectionHaptic();
+    onPress();
+  }, [onPress]);
+  return (
+    <Animated.View animatedProps={animatedProps} style={animatedStyle}>
+      <Pressable
+        testID="companion-header-search-trigger"
+        accessibilityRole="button"
+        accessibilityLabel={`Search ${title}`}
+        hitSlop={8}
+        style={styles.searchTrigger}
+        onPress={handlePress}
+      >
+        <Ionicons name="search" size={18} color={colors.textSecondary} />
+      </Pressable>
+    </Animated.View>
+  );
 }
 
 export function CollapsibleHeaderBar({
@@ -162,6 +118,7 @@ export function CollapsibleHeaderBar({
   showConnectionBanner = true,
   showFilterError = true,
   onPressTitle,
+  searchTrigger,
 }: CollapsibleHeaderBarProps) {
   const insets = useSafeAreaInsets();
 
@@ -219,7 +176,12 @@ export function CollapsibleHeaderBar({
         ) : (
           titleText
         )}
-        {rightSlot ? <View style={styles.rightSlot}>{rightSlot}</View> : null}
+        {rightSlot || searchTrigger ? (
+          <View style={styles.rightSlot}>
+            {searchTrigger ? <HeaderSearchTrigger trigger={searchTrigger} title={title} /> : null}
+            {rightSlot}
+          </View>
+        ) : null}
       </View>
       {showFilterError ? <FilterPersistenceErrorStrip /> : null}
       <Animated.View pointerEvents="none" style={[styles.headerHairline, borderStyle]} />
@@ -235,6 +197,8 @@ export interface CollapsibleLargeTitleProps {
   fadeStart?: number;
   fadeEnd?: number;
   style?: StyleProp<ViewStyle>;
+  /** Wire to `useCollapsibleHeaderScroll().onTitleLayout` so the sub-bar rides below the title. */
+  onLayout?: (event: LayoutChangeEvent) => void;
 }
 
 export function CollapsibleLargeTitle({
@@ -245,6 +209,7 @@ export function CollapsibleLargeTitle({
   fadeStart = LARGE_TITLE_FADE_START,
   fadeEnd = LARGE_TITLE_FADE_END,
   style,
+  onLayout,
 }: CollapsibleLargeTitleProps) {
   const animatedStyle = useAnimatedStyle(() => {
     const progress = computeHeaderCollapseProgress(scrollY.value, fadeStart, fadeEnd);
@@ -255,7 +220,11 @@ export function CollapsibleLargeTitle({
   }, [fadeEnd, fadeStart]);
 
   return (
-    <Animated.View style={[styles.largeTitleRow, style, animatedStyle]}>
+    <Animated.View
+      testID="companion-large-title"
+      onLayout={onLayout}
+      style={[styles.largeTitleRow, style, animatedStyle]}
+    >
       <View style={styles.largeTitleBlock}>
         <Text style={styles.largeTitle} numberOfLines={1}>
           {title}
@@ -272,7 +241,7 @@ export function CollapsibleLargeTitle({
 }
 
 export interface CollapsibleSubBarProps {
-  subBarOffset: SharedValue<number>;
+  scroll: Pick<CollapsibleHeaderScrollState, 'scrollY' | 'subBarOffset' | 'titleHeight'>;
   maxHeight: number;
   children: React.ReactNode;
   overlay?: boolean;
@@ -281,7 +250,7 @@ export interface CollapsibleSubBarProps {
 }
 
 export function CollapsibleSubBar({
-  subBarOffset,
+  scroll,
   maxHeight,
   children,
   overlay = true,
@@ -297,6 +266,7 @@ export function CollapsibleSubBar({
     [onMeasuredHeight],
   );
 
+  const { scrollY, subBarOffset, titleHeight } = scroll;
   const animatedStyle = useAnimatedStyle(() => {
     // Inline mode is used when no scrollable list is mounted (e.g. empty states), so it stays
     // fully visible and ignores scroll-driven subBarOffset to prevent controls being trapped hidden.
@@ -305,10 +275,13 @@ export function CollapsibleSubBar({
     }
     const clamped = clampValue(subBarOffset.value, 0, maxHeight);
     const opacity = interpolate(clamped, [0, maxHeight], [1, 0], Extrapolation.CLAMP);
-    return {
-      opacity,
-      transform: [{ translateY: -clamped }],
-    };
+    const translateY = computeSubBarTranslateY({
+      scrollY: scrollY.value,
+      titleHeight: titleHeight.value,
+      offset: clamped,
+      subBarHeight: maxHeight,
+    });
+    return { opacity, transform: [{ translateY }] };
   }, [maxHeight, overlay]);
 
   const animatedProps = useAnimatedProps(
@@ -325,6 +298,7 @@ export function CollapsibleSubBar({
   // filter temporarily yields 0 rows) never remounts children or drops TextInput focus.
   return (
     <Animated.View
+      testID="companion-collapsible-subbar"
       onLayout={handleLayout}
       animatedProps={animatedProps}
       style={[overlay ? styles.subBarOverlay : styles.subBarInline, style, animatedStyle]}
@@ -369,6 +343,12 @@ const styles = StyleSheet.create({
     flex: 0,
     flexShrink: 1,
   },
+  searchTrigger: {
+    alignItems: 'center',
+    height: 32,
+    justifyContent: 'center',
+    width: 32,
+  },
   rightSlot: {
     alignItems: 'center',
     flexDirection: 'row',
@@ -393,8 +373,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: spacing.md,
     justifyContent: 'space-between',
-    paddingBottom: spacing.md,
-    paddingTop: spacing.xs,
+    paddingBottom: spacing.sm,
   },
   largeTitleBlock: {
     flex: 1,

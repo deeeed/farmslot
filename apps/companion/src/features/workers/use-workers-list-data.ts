@@ -40,7 +40,11 @@ import { useFleetStore } from '../../store/fleet';
 import { useHeldConnection } from '../../store/held-connection';
 import { useRunStore } from '../../store/runs';
 import { useWatchlistStore } from '../../store/watchlist';
-import { redactWatchedRun, resolveWatchlistItems } from '../../store/watchlist-model';
+import {
+  redactWatchedRun,
+  type ResolvedWatchlistItem,
+  resolveWatchlistItems,
+} from '../../store/watchlist-model';
 
 import type { WorkersObservations } from './use-workers-observations';
 import {
@@ -49,6 +53,7 @@ import {
   countWorkerPanes,
   filterNodesByIdleShells,
   filterNodesByWorkerPane,
+  filterWatchSectionBySearch,
   watchEntryMatchesFilter,
 } from './workers-list-model';
 
@@ -56,6 +61,7 @@ const EMPTY_CHATS: readonly NativeSessionInfo[] = [];
 const EMPTY_NODES: TmuxWorkerNodeResult[] = [];
 const EMPTY_ROWS: readonly WorkbenchRecord[] = [];
 const EMPTY_RUNS: readonly RunListRow[] = [];
+const EMPTY_WATCH_ITEMS: readonly ResolvedWatchlistItem[] = [];
 
 function useTmuxWorkerSlice(params: {
   expandedSessions: ReadonlySet<string>;
@@ -214,13 +220,22 @@ export function useWorkersListData(params: WorkersListDataParams) {
     [copilotVm.connected, copilotVm.loading, copilotVm.runtime],
   );
 
+  const watchSection = useMemo(
+    () =>
+      filterWatchSectionBySearch({
+        query: view.query,
+        copilotCard: scope.pinned && copilotEnabled ? copilotCard : undefined,
+        orchestratorWatchItems: scope.pinned ? watchlist.resolved : EMPTY_WATCH_ITEMS,
+        watchEntries: tmux.watchEntries,
+      }),
+    [copilotCard, copilotEnabled, scope, tmux.watchEntries, view.query, watchlist.resolved],
+  );
+
   const items = useMemo(
     () =>
       buildSessionListItems({
-        copilotCard: scope.pinned && copilotEnabled ? copilotCard : undefined,
+        ...watchSection,
         inspecting,
-        orchestratorWatchItems: scope.pinned ? watchlist.resolved : [],
-        watchEntries: tmux.watchEntries,
         sessions: scope.panes
           ? undefined
           : {
@@ -247,8 +262,6 @@ export function useWorkersListData(params: WorkersListDataParams) {
     [
       collapsedGroups,
       collapsedParents,
-      copilotCard,
-      copilotEnabled,
       hideIdleShells,
       inspecting,
       list.counts,
@@ -259,10 +272,9 @@ export function useWorkersListData(params: WorkersListDataParams) {
       scope,
       sessionGroup,
       tmux.idleShellCount,
-      tmux.watchEntries,
       tmux.workerRows,
       view,
-      watchlist.resolved,
+      watchSection,
     ],
   );
   const { chats: chatsRead, ownRows, readsChats, readsPanes, runs } = observations;

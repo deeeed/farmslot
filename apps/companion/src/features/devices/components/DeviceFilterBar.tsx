@@ -3,6 +3,7 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 
 import { InlineSearchInput } from '../../../components/InlineSearchInput';
 import { ScalePressable } from '../../../components/ui/ScalePressable';
+import type { CollapsibleSearchBinding } from '../../../components/use-collapsible-header-scroll';
 import { colors } from '../../../lib/theme';
 import { PLATFORM_LABELS } from '../device-fleet-model';
 import {
@@ -58,7 +59,13 @@ function FilterChip({
   );
 }
 
-export function DeviceFilterBar({ model: { filters, list, actions } }: { model: DeviceListModel }) {
+export function DeviceFilterBar({
+  model: { filters, list, actions },
+  search,
+}: {
+  model: DeviceListModel;
+  search?: CollapsibleSearchBinding;
+}) {
   const { filterCount, stateCounts, hosts } = list;
   return (
     <View style={styles.filterBar}>
@@ -69,6 +76,7 @@ export function DeviceFilterBar({ model: { filters, list, actions } }: { model: 
           onChangeText={actions.setQuery}
           placeholder="Search name, host, platform, slot…"
           style={styles.search}
+          search={search}
         />
         {filterCount > 0 ? (
           <Pressable

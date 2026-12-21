@@ -2,6 +2,7 @@ import type { FlashListRef } from '@shopify/flash-list';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import type { SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -45,10 +46,16 @@ import { useFilterStore } from '../store/filters';
 import { useHeldConnection } from '../store/held-connection';
 import { usePRStore } from '../store/prs';
 
-import { createAnimatedFlashList, useCollapsibleHeaderScroll } from './CollapsibleHeader';
+import {
+  CollapsibleHeaderBar,
+  CollapsibleLargeTitle,
+  createAnimatedFlashList,
+} from './CollapsibleHeader';
+import { HeaderFilterButton } from './HeaderFilterButton';
 import { PRCard, type PRCardAction, PRFreshnessLabel, prNeedsAttention } from './PRCard';
 import { ResourceReadStatus } from './ResourceReadStatus';
 import { ScrollJumpControls } from './ScrollJumpControls';
+import { useCollapsibleHeaderScroll } from './use-collapsible-header-scroll';
 import { useViewChoice } from './view-state';
 
 const AnimatedPRList = createAnimatedFlashList<PRDashboardRow>();
@@ -111,7 +118,7 @@ async function openGithubPR(pr: PRStatus): Promise<void> {
   await Linking.openURL(url);
 }
 
-export function PRDashboardScreen({ showStackTitle = false }: { showStackTitle?: boolean }) {
+export function PRDashboardScreen() {
   const {
     pr: focusedPRParam,
     repo: focusedRepoParam,
@@ -317,8 +324,15 @@ export function PRDashboardScreen({ showStackTitle = false }: { showStackTitle?:
   );
 
   const listRef = useRef<FlashListRef<PRDashboardRow>>(null);
-  const { scrollY, contentHeight, viewportHeight, scrollHandler, onContentSizeChange, onLayout } =
-    useCollapsibleHeaderScroll();
+  const {
+    scrollY,
+    contentHeight,
+    viewportHeight,
+    scrollHandler,
+    onContentSizeChange,
+    onLayout,
+    reset,
+  } = useCollapsibleHeaderScroll();
   const scrollToTop = useCallback(() => {
     listRef.current?.scrollToOffset({ offset: 0, animated: true });
   }, []);
@@ -468,11 +482,10 @@ export function PRDashboardScreen({ showStackTitle = false }: { showStackTitle?:
   const header = useMemo(
     () => (
       <PRDashboardHeader
-        showStackTitle={showStackTitle}
+        scrollY={scrollY}
         sourceSelections={sourceSelections}
         onSelectionsChange={setSourceSelections}
         onSelectionStateChange={setSourceSelectionRefusal}
-        scrollToTop={scrollToTop}
         checkGitHub={checkGitHub}
         refreshing={refreshing}
         status={status}
@@ -514,19 +527,30 @@ export function PRDashboardScreen({ showStackTitle = false }: { showStackTitle?:
       retryRead,
       router,
       scope,
-      scrollToTop,
+      scrollY,
       setFilter,
       setSortMode,
-      showStackTitle,
       sortMode,
       sourceSelections,
       status,
     ],
   );
 
+  // The empty state replaces the list, so nothing could scroll a collapsed title back.
+  const showEmpty = visibleRows.length === 0 && !loading;
+  useEffect(() => {
+    if (showEmpty) reset();
+  }, [reset, showEmpty]);
+
   return (
     <View testID="companion-screen-prs" collapsable={false} style={baseStyles.container}>
-      {visibleRows.length === 0 && !loading ? (
+      <CollapsibleHeaderBar
+        title="Pull Requests"
+        scrollY={scrollY}
+        rightSlot={<HeaderFilterButton />}
+        onPressTitle={scrollToTop}
+      />
+      {showEmpty ? (
         <View style={[styles.emptyContainer, { paddingBottom: insets.bottom }]}>
           {header}
           <Text style={baseStyles.textSecondary}>
@@ -558,7 +582,7 @@ export function PRDashboardScreen({ showStackTitle = false }: { showStackTitle?:
             viewportHeight={viewportHeight}
             onScrollToTop={scrollToTop}
             onScrollToBottom={scrollToBottom}
-            hasTabBar={!showStackTitle}
+            hasTabBar
           />
         </>
       )}
@@ -641,11 +665,10 @@ function PRFocusBanner({
 }
 
 interface PRDashboardHeaderProps {
-  showStackTitle: boolean;
+  scrollY: SharedValue<number>;
   sourceSelections: SourceSelection[];
   onSelectionsChange: (selections: SourceSelection[]) => void;
   onSelectionStateChange: (refusal: string | undefined) => void;
-  scrollToTop: () => void;
   checkGitHub: () => Promise<void>;
   refreshing: boolean;
   status: string;
@@ -719,33 +742,27 @@ function PRFilterSortControls({
 function PRDashboardHeader(props: PRDashboardHeaderProps) {
   return (
     <View style={styles.headerContent}>
+      <CollapsibleLargeTitle
+        title="Pull Requests"
+        scrollY={props.scrollY}
+        style={styles.largeTitle}
+        rightSlot={
+          <Pressable
+            style={[styles.actionButton, styles.headerRefreshButton]}
+            onPress={() => void props.checkGitHub()}
+            disabled={props.refreshing || props.status !== 'connected'}
+          >
+            <Text style={styles.actionText}>
+              {props.refreshing ? 'Checking GitHub…' : 'Check GitHub'}
+            </Text>
+          </Pressable>
+        }
+      />
       <SourceStatusSection
         context={{ actions: [], selections: props.sourceSelections }}
         onSelectionsChange={props.onSelectionsChange}
         onSelectionStateChange={props.onSelectionStateChange}
       />
-      <View style={styles.titleRow}>
-        {props.showStackTitle ? (
-          <View />
-        ) : (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Scroll Pull Requests to top"
-            onPress={props.scrollToTop}
-          >
-            <Text style={styles.screenTitle}>Pull Requests</Text>
-          </Pressable>
-        )}
-        <Pressable
-          style={[styles.actionButton, styles.headerRefreshButton]}
-          onPress={() => void props.checkGitHub()}
-          disabled={props.refreshing || props.status !== 'connected'}
-        >
-          <Text style={styles.actionText}>
-            {props.refreshing ? 'Checking GitHub…' : 'Check GitHub'}
-          </Text>
-        </Pressable>
-      </View>
       {props.observation.data ? (
         <PRFreshnessLabel
           observedAt={props.observation.sourceObservation?.observedAt}
@@ -816,17 +833,7 @@ const styles = StyleSheet.create({
   },
   listContent: { padding: spacing.lg, paddingBottom: spacing.xxxl },
   headerContent: { gap: spacing.md, marginBottom: spacing.lg },
-  screenTitle: {
-    color: colors.textPrimary,
-    fontSize: fonts.sizeXl,
-    fontWeight: '900',
-  },
-  titleRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-  },
+  largeTitle: { paddingBottom: 0 },
   summaryRow: { alignItems: 'stretch', flexDirection: 'row', gap: spacing.sm },
   summaryPill: {
     backgroundColor: colors.bgCard,

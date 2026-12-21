@@ -7,7 +7,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { type RunListRow, slotMachineMap } from '@farmslot/protocol';
 import { canActOn } from '@farmslot/protocol/client-cache';
 
-import { useCollapsibleHeaderScroll } from '../../components/CollapsibleHeader';
+import { useCollapsibleHeaderScroll } from '../../components/use-collapsible-header-scroll';
 import { useViewChoice } from '../../components/view-state';
 import { triggerSelectionHaptic } from '../../lib/haptics';
 import { openNativeRunHistory } from '../../lib/run-collections';
@@ -89,7 +89,9 @@ function useRunsScrollControls({
   filters,
   runFilters,
   runsTab,
+  searchQuery,
 }: {
+  searchQuery: string;
   showScopeBar: boolean;
   runRowsLength: number;
   filters: GlobalFilters;
@@ -100,6 +102,7 @@ function useRunsScrollControls({
   const [measuredSubBarHeight, setMeasuredSubBarHeight] = useState(88);
   const collapsibleScroll = useCollapsibleHeaderScroll({
     subBarHeight: showScopeBar && runRowsLength > 0 ? measuredSubBarHeight : 0,
+    searchQuery,
   });
   const resetScroll = collapsibleScroll.reset;
 
@@ -243,6 +246,7 @@ export function useRunsScreenController() {
     filters: store.filters,
     runFilters: store.runFilters,
     runsTab: scope.runsTab,
+    searchQuery: scope.searchQuery,
   });
 
   const watchlistExtraKey = useMemo(

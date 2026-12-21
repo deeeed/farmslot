@@ -1,6 +1,6 @@
 import type { ListRenderItemInfo } from '@shopify/flash-list';
 import React, { useCallback, useMemo } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { type LayoutChangeEvent, Pressable, Text, View } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -60,14 +60,16 @@ type WorkersController = ReturnType<typeof useWorkersScreenController>;
 const WorkersListHeader = React.memo(function WorkersListHeader({
   measuredSubBarHeight,
   scrollY,
+  onTitleLayout,
 }: {
   measuredSubBarHeight: number;
   scrollY: SharedValue<number>;
+  onTitleLayout: (event: LayoutChangeEvent) => void;
 }) {
   return (
     <View>
+      <CollapsibleLargeTitle title="Sessions" scrollY={scrollY} onLayout={onTitleLayout} />
       <View style={{ height: measuredSubBarHeight }} />
-      <CollapsibleLargeTitle title="Sessions" scrollY={scrollY} />
     </View>
   );
 });
@@ -299,7 +301,7 @@ function WorkersSubBarChrome({ controller }: { controller: WorkersController }) 
   return (
     <>
       <CollapsibleSubBar
-        subBarOffset={collapsibleScroll.subBarOffset}
+        scroll={collapsibleScroll}
         maxHeight={controller.measuredSubBarHeight}
         onMeasuredHeight={controller.setMeasuredSubBarHeight}
         style={styles.subBarPadding}
@@ -314,6 +316,7 @@ function WorkersSubBarChrome({ controller }: { controller: WorkersController }) 
           sessionGroup={controller.sessionGroup}
           sessionQuery={controller.sessionQuery}
           searchError={controller.searchError}
+          search={collapsibleScroll.search}
           onOpenFilters={controller.openFilterSheet}
           onChangeWorkerFilter={controller.setWorkerFilter}
           onChangeSessionGroup={controller.setSessionGroup}
@@ -362,9 +365,10 @@ export function WorkersScreen() {
       <WorkersListHeader
         measuredSubBarHeight={controller.measuredSubBarHeight}
         scrollY={collapsibleScroll.scrollY}
+        onTitleLayout={collapsibleScroll.onTitleLayout}
       />
     ),
-    [collapsibleScroll.scrollY, controller.measuredSubBarHeight],
+    [collapsibleScroll.onTitleLayout, collapsibleScroll.scrollY, controller.measuredSubBarHeight],
   );
 
   const listEmpty = useMemo(
@@ -400,6 +404,7 @@ export function WorkersScreen() {
         rightSlot={headerRetrySlot}
         showFilterError={false}
         onPressTitle={controller.scrollToTop}
+        searchTrigger={collapsibleScroll.searchTrigger}
       />
       {controller.readObservations.length > 0 ? (
         <ResourceReadStatus observations={controller.readObservations} collapseWhenIdle />

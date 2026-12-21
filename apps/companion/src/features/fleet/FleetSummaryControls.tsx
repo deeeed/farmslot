@@ -4,6 +4,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { InlineSearchInput } from '../../components/InlineSearchInput';
 import { LivePulseDot } from '../../components/ui/LivePulseDot';
 import { ScalePressable } from '../../components/ui/ScalePressable';
+import type { CollapsibleSearchBinding } from '../../components/use-collapsible-header-scroll';
 import { colors, fonts, radii, spacing, tabularNums } from '../../lib/theme';
 import { FleetHealthPill } from '../fleet-health/FleetHealthPill';
 
@@ -35,7 +36,9 @@ export function FleetSummaryControls({
   onChangeQuery,
   statusFilter,
   onChangeStatusFilter,
+  search,
 }: {
+  search?: CollapsibleSearchBinding;
   counts: FleetCountsSummary;
   query: string;
   onChangeQuery: (value: string) => void;
@@ -64,6 +67,7 @@ export function FleetSummaryControls({
         value={query}
         onChangeText={onChangeQuery}
         placeholder="Search slots, machines, branches, runs…"
+        search={search}
       />
 
       <ScrollView

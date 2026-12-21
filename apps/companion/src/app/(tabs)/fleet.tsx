@@ -28,7 +28,6 @@ import {
   CollapsibleLargeTitle,
   CollapsibleSubBar,
   createAnimatedFlashList,
-  useCollapsibleHeaderScroll,
 } from '../../components/CollapsibleHeader';
 import { FilterEmptyState } from '../../components/FilterEmptyState';
 import { HeaderFilterButton } from '../../components/HeaderFilterButton';
@@ -37,6 +36,7 @@ import { RunTitle } from '../../components/RunTitle';
 import { ScrollJumpControls } from '../../components/ScrollJumpControls';
 import { LivePulseDot } from '../../components/ui/LivePulseDot';
 import { ScalePressable } from '../../components/ui/ScalePressable';
+import { useCollapsibleHeaderScroll } from '../../components/use-collapsible-header-scroll';
 import { withViewState } from '../../components/view-state';
 import { type FleetStatusFilter } from '../../features/fleet/fleet-filter-model';
 import { FleetMachineHeader } from '../../features/fleet/FleetMachineHeader';
@@ -330,18 +330,20 @@ function FleetScreen() {
 
   const listRef = useRef<FlashListRef<FleetListItem>>(null);
   const [measuredSubBarHeight, setMeasuredSubBarHeight] = useState(112);
+  const collapsibleScroll = useCollapsibleHeaderScroll({
+    subBarHeight: fleet && listItems.length > 0 ? measuredSubBarHeight : 0,
+    searchQuery: query,
+  });
   const {
     scrollY,
-    subBarOffset,
     contentHeight,
     viewportHeight,
     scrollHandler,
     onContentSizeChange,
     onLayout,
+    onTitleLayout,
     reset,
-  } = useCollapsibleHeaderScroll({
-    subBarHeight: fleet && listItems.length > 0 ? measuredSubBarHeight : 0,
-  });
+  } = collapsibleScroll;
 
   useEffect(() => {
     if (listItems.length === 0) reset();
@@ -418,21 +420,21 @@ function FleetScreen() {
     [openMachineCopilot, repairWorktrees, toggleDisabledSlots],
   );
 
-  const subBarOverlay = listItems.length > 0;
-
   const listHeader = useMemo(
     () => (
       <View style={styles.listHeader}>
-        {fleet && subBarOverlay ? <View style={{ height: measuredSubBarHeight }} /> : null}
         <CollapsibleLargeTitle
           title="Fleet"
           subtitle={summaryText || undefined}
           scrollY={scrollY}
+          onLayout={onTitleLayout}
         />
+        {/* The list stays mounted when no slot matches, so the bar always overlays this slot. */}
+        <View style={{ height: measuredSubBarHeight }} />
         <FleetRecoveryControl slots={scopedSlots} />
       </View>
     ),
-    [fleet, measuredSubBarHeight, scopedSlots, scrollY, subBarOverlay, summaryText],
+    [measuredSubBarHeight, onTitleLayout, scopedSlots, scrollY, summaryText],
   );
 
   return (
@@ -443,6 +445,7 @@ function FleetScreen() {
         alwaysShowTitle={!fleet}
         rightSlot={<HeaderFilterButton />}
         onPressTitle={fleet ? scrollToTop : undefined}
+        searchTrigger={fleet ? collapsibleScroll.searchTrigger : undefined}
       />
       <ResourceReadStatus
         observation={observation}
@@ -459,10 +462,9 @@ function FleetScreen() {
       ) : (
         <View style={styles.listViewport}>
           <CollapsibleSubBar
-            subBarOffset={subBarOffset}
+            scroll={collapsibleScroll}
             maxHeight={measuredSubBarHeight}
             onMeasuredHeight={setMeasuredSubBarHeight}
-            overlay={listItems.length > 0}
           >
             <FleetSummaryControls
               counts={fleetCounts}
@@ -470,6 +472,7 @@ function FleetScreen() {
               onChangeQuery={setQuery}
               statusFilter={statusFilter}
               onChangeStatusFilter={setStatusFilter}
+              search={collapsibleScroll.search}
             />
           </CollapsibleSubBar>
           {/* FlashList v2 self-measures rows; the current API has no estimatedItemSize prop. */}

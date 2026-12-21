@@ -106,6 +106,8 @@ export interface ResolvedWatchlistItem {
   timelineHref?: WatchlistDestinationHref;
   /** Another principal's: its card opens nothing. */
   private?: boolean;
+  /** Set when the card hides what the pin saved; search must not reach under it either. */
+  redacted?: 'foreign' | 'unknown';
 }
 
 export function runWatchlistId(runId: string): string {
@@ -413,9 +415,15 @@ export function redactWatchedRun(
 ): ResolvedWatchlistItem {
   if (entry.item.kind !== 'run') return entry;
   if (owner === 'unknown')
-    return { ...entry, title: `Run ${entry.item.runId.slice(0, 8)}`, subtitle: entry.statusLabel };
+    return {
+      ...entry,
+      title: `Run ${entry.item.runId.slice(0, 8)}`,
+      subtitle: entry.statusLabel,
+      redacted: owner,
+    };
   return {
     ...entry,
+    redacted: owner,
     title: 'another principal',
     subtitle: '',
     live: false,

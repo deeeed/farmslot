@@ -218,5 +218,6 @@ test('a watched run Sessions may not describe never shows what the pin saved', (
     const { title, subtitle, statusLabel } = shown;
     assert.doesNotMatch([title, subtitle, statusLabel].join(' '), /secret|slot-9/i, owner);
     assert.equal(Boolean(shown.private), owner === 'foreign');
+    assert.equal(shown.redacted, owner);
   }
 });

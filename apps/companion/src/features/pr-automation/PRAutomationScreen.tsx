@@ -1,5 +1,10 @@
-import React from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from 'react-native';
+import React, { type ReactNode, useEffect } from 'react';
+import { KeyboardAvoidingView, Platform, Text, View } from 'react-native';
+import Animated, { type SharedValue } from 'react-native-reanimated';
+
+import { CollapsibleHeaderBar, CollapsibleLargeTitle } from '../../components/CollapsibleHeader';
+import { FallbackHeaderBack } from '../../components/FallbackHeaderBack';
+import { useCollapsibleHeaderScroll } from '../../components/use-collapsible-header-scroll';
 
 import { PRButton, PRToggle } from './components/PRControls';
 import { PRForms } from './components/PRForms';
@@ -11,32 +16,78 @@ import { PRTeamPicker } from './components/PRTeamPicker';
 import { styles } from './styles/pr-automation-styles';
 import type { PRAutomationController } from './use-pr-automation-controller';
 
-export function PRAutomationScreen(screen: PRAutomationController) {
+/** Collapsible header over the keyboard-aware page; the scroll view inside drives it. */
+function PRAutomationChrome({
+  scrollY,
+  children,
+}: {
+  scrollY: SharedValue<number>;
+  children: ReactNode;
+}) {
+  return (
+    <View style={styles.page}>
+      <CollapsibleHeaderBar
+        title="PR monitoring"
+        scrollY={scrollY}
+        leftSlot={<FallbackHeaderBack fallbackHref="/(tabs)/prs" />}
+      />
+      <KeyboardAvoidingView
+        style={styles.page}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={90}
+      >
+        {children}
+      </KeyboardAvoidingView>
+    </View>
+  );
+}
+
+function PRAutomationTitle({
+  screen,
+  scrollY,
+}: {
+  screen: PRAutomationController;
+  scrollY: SharedValue<number>;
+}) {
   const { viewModel: vm, actions } = screen;
   return (
-    <KeyboardAvoidingView
-      style={styles.page}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={90}
-    >
-      <ScrollView
-        key={`${vm.tab}:${vm.focusedMonitorId ?? ''}:${vm.focusedNotificationId ?? ''}:${vm.linkVisit}`}
+    <CollapsibleLargeTitle
+      title="PR monitoring"
+      subtitle="Monitors and review queue"
+      scrollY={scrollY}
+      rightSlot={
+        vm.error ? (
+          <PRButton
+            testID="companion-pr-retry"
+            label={vm.loading ? 'Retrying…' : 'Retry queue'}
+            disabled={!vm.connected || vm.loading || vm.busy}
+            onPress={actions.refresh}
+          />
+        ) : undefined
+      }
+    />
+  );
+}
+
+export function PRAutomationScreen(screen: PRAutomationController) {
+  const { viewModel: vm, actions } = screen;
+  const scroll = useCollapsibleHeaderScroll();
+  const scrollKey = `${vm.tab}:${vm.focusedMonitorId ?? ''}:${vm.focusedNotificationId ?? ''}:${vm.linkVisit}`;
+  const { reset } = scroll;
+  // A new key remounts the scroll view at the top, so the header starts expanded again.
+  useEffect(() => reset(), [reset, scrollKey]);
+  return (
+    <PRAutomationChrome scrollY={scroll.scrollY}>
+      <Animated.ScrollView
+        key={scrollKey}
         testID="companion-pr-automation"
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
+        onScroll={scroll.scrollHandler}
+        scrollEventThrottle={16}
       >
-        <View style={styles.row}>
-          <Text style={styles.title}>PR monitoring and reviews</Text>
-          {vm.error ? (
-            <PRButton
-              testID="companion-pr-retry"
-              label={vm.loading ? 'Retrying…' : 'Retry queue'}
-              disabled={!vm.connected || vm.loading || vm.busy}
-              onPress={actions.refresh}
-            />
-          ) : null}
-        </View>
+        <PRAutomationTitle screen={screen} scrollY={scroll.scrollY} />
         {!vm.connected && (
           <Text style={styles.attention}>Reconnect to the gateway to load current PR work.</Text>
         )}
@@ -129,7 +180,7 @@ export function PRAutomationScreen(screen: PRAutomationController) {
               ))}
             </>
           ))}
-      </ScrollView>
-    </KeyboardAvoidingView>
+      </Animated.ScrollView>
+    </PRAutomationChrome>
   );
 }

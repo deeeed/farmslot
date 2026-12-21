@@ -3,11 +3,8 @@ import { View } from 'react-native';
 import Animated, { useAnimatedRef } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import {
-  CollapsibleHeaderBar,
-  CollapsibleLargeTitle,
-  useCollapsibleHeaderScroll,
-} from '../../components/CollapsibleHeader';
+import { CollapsibleHeaderBar, CollapsibleLargeTitle } from '../../components/CollapsibleHeader';
+import { useCollapsibleHeaderScroll } from '../../components/use-collapsible-header-scroll';
 import { useShownMarker } from '../../hooks/useShownMarker';
 import { baseStyles, spacing } from '../../lib/theme';
 

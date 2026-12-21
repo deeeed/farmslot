@@ -8,6 +8,11 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { DropItem } from '@farmslot/protocol';
 
 import {
+  collapsibleHeaderScrollStub,
+  collapsibleHeaderStub,
+} from '../../components/collapsible-header.fixtures';
+
+import {
   deriveClipboardSources,
   dropArtifactContentUrl,
   dropArtifactViewerUrl,
@@ -159,6 +164,18 @@ mock.module('react-native-safe-area-context', {
   },
 });
 
+const headerPrimitive = ({ children, testID }: PrimitiveProps) =>
+  React.createElement('div', { 'data-testid': testID }, children);
+mock.module('../../components/CollapsibleHeader', {
+  namedExports: collapsibleHeaderStub(headerPrimitive),
+});
+mock.module('../../components/use-collapsible-header-scroll', {
+  namedExports: collapsibleHeaderScrollStub(),
+});
+mock.module('../../components/FallbackHeaderBack', {
+  namedExports: { FallbackHeaderBack: () => React.createElement('nav', { 'data-testid': 'back' }) },
+});
+
 mock.module('../../hooks/useShownMarker', {
   namedExports: {
     useShownMarker: () => {},
@@ -253,6 +270,18 @@ test('ClipboardScreen renders artifact cards, filter pills, Open/Copy link, and 
 
   const markup = renderToStaticMarkup(React.createElement(ClipboardScreen));
 
+  // The collapsible header leads: back in the bar, the large title, then search below it.
+  const order = ['data-testid="back"', 'companion-large-title', 'clip-search-input'].map((id) =>
+    markup.indexOf(id),
+  );
+  assert.ok(
+    order.every((at) => at >= 0),
+    'back, title and search are all on screen',
+  );
+  assert.deepEqual(
+    [...order].sort((a, b) => a - b),
+    order,
+  );
   // Kind filter pills, source/lane pills, and search bar are rendered.
   assert.match(markup, /data-testid="clip-search-input"/);
   assert.match(markup, /data-testid="clip-filter-kind-all"/);

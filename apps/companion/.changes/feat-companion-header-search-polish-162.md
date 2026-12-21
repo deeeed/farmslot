@@ -1,0 +1,5 @@
+- Large titles now sit above the search and filter bar on Sessions, Review, Fleet, Inbox and Devices, and fade into the compact header as you scroll.
+- The search and filter bar snaps fully open or hidden when a drag or fling ends, stays open while search is focused or has text, and a search icon in the compact header reopens it and focuses search.
+- Sessions search is a taller, higher-contrast field with an accent ring on focus.
+- Sessions search now also narrows the Watchlist and the pinned Co-Pilot card, and hides the Watchlist header when nothing watched matches.
+- Drops, Pull Requests, Usage & cost, Fleet health, Backlog, Roadmap, Dispatch queue, Plans and PR monitoring use the same collapsible header, and Roadmap search gets the collapsible search bar.

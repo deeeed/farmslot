@@ -1,6 +1,6 @@
 import type { ListRenderItemInfo } from '@shopify/flash-list';
 import React, { useCallback, useMemo, useState } from 'react';
-import { View } from 'react-native';
+import { type LayoutChangeEvent, View } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -61,7 +61,9 @@ const RunsListHeader = React.memo(function RunsListHeader({
   showAllRuns,
   scopeSummary,
   scrollY,
+  onTitleLayout,
 }: {
+  onTitleLayout: (event: LayoutChangeEvent) => void;
   showScopeBar: boolean;
   measuredSubBarHeight: number;
   showWatchlistRail: boolean;
@@ -76,6 +78,12 @@ const RunsListHeader = React.memo(function RunsListHeader({
 }) {
   return (
     <View>
+      <CollapsibleLargeTitle
+        title={showAllRuns ? 'Review history' : 'Review'}
+        subtitle={scopeSummary}
+        scrollY={scrollY}
+        onLayout={onTitleLayout}
+      />
       {showScopeBar ? <View style={{ height: measuredSubBarHeight }} /> : null}
       {showWatchlistRail ? (
         <RunsWatchlistRail
@@ -87,11 +95,6 @@ const RunsListHeader = React.memo(function RunsListHeader({
           style={styles.watchlistHeaderRail}
         />
       ) : null}
-      <CollapsibleLargeTitle
-        title={showAllRuns ? 'Review history' : 'Review'}
-        subtitle={scopeSummary}
-        scrollY={scrollY}
-      />
     </View>
   );
 });
@@ -190,9 +193,11 @@ function RunsListSection({
         showAllRuns={controller.showAllRuns}
         scopeSummary={controller.scopeSummary}
         scrollY={collapsibleScroll.scrollY}
+        onTitleLayout={collapsibleScroll.onTitleLayout}
       />
     ),
     [
+      collapsibleScroll.onTitleLayout,
       collapsibleScroll.scrollY,
       controller.handleOpenWatchlistItem,
       controller.listRuns,
@@ -258,6 +263,11 @@ export function RunsScreen() {
         alwaysShowTitle={isEmpty}
         rightSlot={<HeaderFilterButton />}
         onPressTitle={isEmpty ? undefined : controller.scrollToTop}
+        searchTrigger={
+          controller.showScopeBar && !isEmpty
+            ? controller.collapsibleScroll.searchTrigger
+            : undefined
+        }
       />
       <RunsReadStatus />
       {controller.archiveError ? (
@@ -269,7 +279,7 @@ export function RunsScreen() {
       <View style={styles.listViewport}>
         {controller.showScopeBar ? (
           <CollapsibleSubBar
-            subBarOffset={controller.collapsibleScroll.subBarOffset}
+            scroll={controller.collapsibleScroll}
             maxHeight={controller.measuredSubBarHeight}
             onMeasuredHeight={controller.setMeasuredSubBarHeight}
             overlay={!isEmpty}
@@ -282,6 +292,7 @@ export function RunsScreen() {
               onOpenFilters={controller.handleOpenFilters}
               onChangeScope={controller.handleChangeScope}
               onChangeSearchQuery={controller.setSearchQuery}
+              search={controller.collapsibleScroll.search}
             />
           </CollapsibleSubBar>
         ) : null}
