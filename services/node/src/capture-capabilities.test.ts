@@ -69,7 +69,11 @@ test('a non-zero doctor exit is parsed as its structured report, not a raw JSON 
   const denied = parseDoctorResult({
     stdout: doctorReport([
       { code: 'capture_busy', ok: false, message: BUSY_MESSAGE },
-      { code: 'screen_recording_permission', ok: false, message: 'Screen Recording is not granted' },
+      {
+        code: 'screen_recording_permission',
+        ok: false,
+        message: 'Screen Recording is not granted',
+      },
     ]),
     stderr: '',
     exitCode: 1,
@@ -96,7 +100,11 @@ test('an unparseable failure reports one readable line', () => {
     reason: 'capture-helper doctor failed: exit 2',
   });
   assert.deepEqual(
-    parseDoctorResult({ stdout: doctorReport([{ code: 'ok', ok: true }]), stderr: '', exitCode: 0 }),
+    parseDoctorResult({
+      stdout: doctorReport([{ code: 'ok', ok: true }]),
+      stderr: '',
+      exitCode: 0,
+    }),
     supported,
   );
 });

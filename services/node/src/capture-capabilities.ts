@@ -55,7 +55,8 @@ export function parseDoctorResult(result: ExecResult): CaptureDoctorOutcome {
   if (!doctor) {
     if (result.exitCode === 0)
       return { status: 'unsupported', reason: 'capture-helper doctor printed no JSON report' };
-    const detail = firstLine(result.stderr) || firstLine(result.stdout) || `exit ${result.exitCode}`;
+    const detail =
+      firstLine(result.stderr) || firstLine(result.stdout) || `exit ${result.exitCode}`;
     return { status: 'unsupported', reason: `capture-helper doctor failed: ${detail}` };
   }
   if (doctor.ok !== false && result.exitCode === 0) return { status: 'supported' };
@@ -120,7 +121,10 @@ async function runDoctor(): Promise<CaptureDoctorOutcome> {
   } catch (error) {
     // Capability discovery is recoverable: report unsupported status so the gateway can show
     // the install/permission problem instead of hiding the node.
-    return { status: 'unsupported', reason: `capture-helper doctor failed: ${errorMessage(error)}` };
+    return {
+      status: 'unsupported',
+      reason: `capture-helper doctor failed: ${errorMessage(error)}`,
+    };
   }
 }
 
@@ -168,7 +172,9 @@ export function watchCaptureBusyRecovery(
   const schedule = () => {
     const delay = delaysMs[attempt++];
     if (delay === undefined) {
-      console.warn('[capture] capture stays unsupported until the next reconnect: re-probe gave up');
+      console.warn(
+        '[capture] capture stays unsupported until the next reconnect: re-probe gave up',
+      );
       return;
     }
     timer = setTimeout(() => {
