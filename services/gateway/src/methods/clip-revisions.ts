@@ -29,8 +29,6 @@ import { GatewayMethodError } from '../core/method-error.js';
 
 export const CLIP_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
-/** `<id>.<sha256>.<ext>`: bytes that never change once written. */
-const REVISION_BLOB_RE = /^([0-9a-f-]{36})\.[0-9a-f]{64}\.(?:html|md)$/;
 
 const CONTENT_TYPE_TO_EXT: Readonly<Record<DropArtifactContentType, string>> = {
   'text/html': 'html',
@@ -45,6 +43,7 @@ type BlobContent = Pick<DropArtifact, 'contentType' | 'sha256'>;
 
 const sharedBlobName = (id: string, contentType: DropArtifactContentType) =>
   `${id}.${CONTENT_TYPE_TO_EXT[contentType]}`;
+/** Bytes under this name never change once written. */
 const revisionBlobName = (id: string, content: BlobContent) =>
   `${id}.${content.sha256}.${CONTENT_TYPE_TO_EXT[content.contentType]}`;
 
@@ -150,26 +149,17 @@ export function purgeReplacedBlobs(
 
 /**
  * Once per load: gives slugged blobs stored before revisions existed (`<id>.<ext>`) their immutable
- * name, and deletes what a crash between an index write and its purge left behind. Only a drop
- * whose current file is there loses its other revisions: a damaged index must never cost the bytes
- * it fails to name, so files of unknown drops stay.
+ * name. Files the index does not name stay: it may be damaged or out of date, so only a push that
+ * replaced a revision deletes one (`purgeReplacedBlobs`).
  */
-export function reconcileBlobs(blobsDir: string, drops: readonly DropItem[]): void {
+export function renameLegacyBlobs(blobsDir: string, drops: readonly DropItem[]): void {
   if (!existsSync(blobsDir)) return;
   const stored = new Set(readdirSync(blobsDir));
-  const settled = new Set<string>();
   for (const drop of drops) {
     const name = dropBlobName(drop);
-    if (!name || !drop.artifact || !isVersioned(drop, drop.artifact)) continue;
+    if (!name || !drop.artifact || stored.has(name)) continue;
     const legacy = sharedBlobName(drop.id, drop.artifact.contentType);
-    if (!stored.has(name) && stored.has(legacy))
-      renameSync(path.join(blobsDir, legacy), path.join(blobsDir, name));
-    else if (stored.has(name)) settled.add(drop.id);
-  }
-  const named = blobNames(drops);
-  for (const name of stored) {
-    const id = REVISION_BLOB_RE.exec(name)?.[1];
-    if (id && settled.has(id) && !named.has(name)) removeBlob(blobsDir, name);
+    if (stored.has(legacy)) renameSync(path.join(blobsDir, legacy), path.join(blobsDir, name));
   }
 }
 

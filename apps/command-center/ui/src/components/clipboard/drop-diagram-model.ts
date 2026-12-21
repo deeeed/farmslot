@@ -164,12 +164,22 @@ export function extractDiagramBlocks(text: string, contentType: string): Diagram
 }
 
 const ALIGN_MAX_CELLS = 4_000_000;
+const ALIGN_LOOKAHEAD = 200;
 
 /** Lines between the first and last edit: reuses the longest sequence of lines common to both. */
 function alignLines(before: string[], next: string[], block: LocatedBlock): string[] {
   const decoded = before.map(block.decode);
   const width = next.length + 1;
-  if ((before.length + 1) * width > ALIGN_MAX_CELLS) return next.map(block.encode);
+  if ((before.length + 1) * width > ALIGN_MAX_CELLS) {
+    // Too long to align exactly: take the next equal line a little further on.
+    let from = 0;
+    return next.map((line) => {
+      const at = decoded.slice(from, from + ALIGN_LOOKAHEAD).indexOf(line);
+      if (at < 0) return block.encode(line);
+      from += at + 1;
+      return before[from - 1]!;
+    });
+  }
   // Longest common subsequence of the lines from each pair of positions on.
   const common = new Uint32Array((before.length + 1) * width);
   for (let i = before.length - 1; i >= 0; i--)

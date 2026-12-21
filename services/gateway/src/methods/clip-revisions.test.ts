@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -205,14 +213,11 @@ test('a pair over any budget, or not UTF-8, returns metadata and no hunks', asyn
   }
 });
 
-test('a load renames older slugged blobs, sweeps orphans, and strips malformed revisions', async (t) => {
+test('a load renames older slugged blobs and strips a malformed revision without deleting it', async (t) => {
   const blobs = store(t);
   const drop = push('stored before revisions');
   const named = blobOf(blobs, drop, drop.artifact!.sha256);
   renameSync(named, path.join(blobs, `${drop.id}.html`));
-  reloadClipsForTests();
-  assert.deepEqual(readdirSync(blobs), [path.basename(named)]);
-  writeFileSync(blobOf(blobs, drop, 'f'.repeat(64)), 'left by a crash');
   reloadClipsForTests();
   assert.deepEqual(readdirSync(blobs), [path.basename(named)]);
   const loaded = findDropByIdOrSlug('board')!;
@@ -227,6 +232,7 @@ test('a load renames older slugged blobs, sweeps orphans, and strips malformed r
   const kept = findDropByIdOrSlug('board');
   assert.equal(kept?.id, drop.id);
   assert.equal(kept?.previous, undefined);
+  assert.equal(readdirSync(blobs).length, 2, 'the revision it named is still on disk');
 });
 
 test('a damaged index never costs stored bytes, also after the next push and restart', (t) => {
@@ -236,13 +242,22 @@ test('a damaged index never costs stored bytes, also after the next push and res
   const stored = readdirSync(blobs);
   assert.equal(stored.length, 2);
   const index = path.join(path.dirname(blobs), 'index.json');
-  const { previous: _previous, ...single } = drop;
+  const { previous, ...single } = drop;
   const artifact = { ...drop.artifact, sha256: 'bad' };
+  // Well formed, but from before B: nothing says it is out of date, and B must survive it.
+  writeFileSync(
+    index,
+    JSON.stringify({ clips: [{ ...single, artifact: { ...drop.artifact, ...previous } }] }),
+  );
+  reloadClipsForTests();
+  assert.deepEqual(readdirSync(blobs), stored);
+
   const damaged = [
     '{',
     'null',
     '{"version":1}',
     JSON.stringify({ clips: [{ ...drop, principalId: undefined }] }),
+    JSON.stringify({ clips: [{ ...drop, previous: { ...previous, pushedAt: 1 } }] }),
     JSON.stringify({ clips: [{ ...single, artifact }] }),
     JSON.stringify({ clips: [{ ...single, artifact: { ...artifact, sha256: 'c'.repeat(64) } }] }),
     JSON.stringify({ clips: [{ ...single, slug: undefined }] }),
@@ -258,4 +273,26 @@ test('a damaged index never costs stored bytes, also after the next push and res
       text,
     );
   }
+});
+
+test('a push after a partial load leaves the unread entries in a copy of the index', (t) => {
+  const dir = path.dirname(store(t));
+  const lost = push('A', 'lost');
+  push('B', 'kept');
+  const index = path.join(dir, 'index.json');
+  const text = readFileSync(index, 'utf8').replace(
+    '"principalId": "farm-automation"',
+    '"principalId": 7',
+  );
+  const copies = () => readdirSync(dir).filter((name) => name.startsWith('index.damaged-'));
+  writeFileSync(index, text);
+  reloadClipsForTests();
+  reloadClipsForTests();
+  assert.equal(dropList().drops.length, 1);
+  push('C', 'later');
+  assert.equal(copies().length, 1, 'the same damage is copied once');
+  assert.equal(readFileSync(path.join(dir, copies()[0]!), 'utf8'), text);
+  assert.ok(text.includes(lost.id));
+  reloadClipsForTests();
+  assert.equal(copies().length, 1, 'a readable index is not copied');
 });

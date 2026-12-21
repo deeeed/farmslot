@@ -50,7 +50,7 @@ import {
   previousRevision,
   purgeReplacedBlobs,
   readBlob,
-  reconcileBlobs,
+  renameLegacyBlobs,
   withValidPrevious,
 } from './clip-revisions.js';
 
@@ -140,25 +140,43 @@ function withDropContentPath(drop: DropItem): DropItem {
   return { ...drop, artifact: { ...drop.artifact, path: `/api/drops/${drop.id}/content` } };
 }
 
+/** The drops an index holds, and whether every entry was kept exactly as stored. */
+function parseIndex(text: string): { drops: DropItem[]; complete: boolean } {
+  let raw: { clips?: unknown } | null;
+  try {
+    raw = JSON.parse(text) as { clips?: unknown } | null;
+  } catch {
+    // Not JSON: the caller reports it and keeps a copy.
+    return { drops: [], complete: false };
+  }
+  if (!Array.isArray(raw?.clips)) return { drops: [], complete: false };
+  const stored = raw.clips.filter(isStoredClip).slice(0, DROP_HISTORY_LIMIT);
+  const drops = stored.map((drop) => withValidPrevious(withDropContentPath(drop)));
+  const complete =
+    stored.length === raw.clips.length &&
+    drops.every((drop, index) => drop.previous === stored[index]?.previous);
+  return { drops, complete };
+}
+
 function ensureLoaded(): string {
   const dir = resolveClipsDir();
   if (loadedDir === dir) return dir;
-  loadedDir = dir;
   clips = [];
   const file = indexFilePath(dir);
-  if (!existsSync(file)) return dir;
-  try {
-    const raw = JSON.parse(readFileSync(file, 'utf8')) as { clips?: unknown } | null;
-    if (!Array.isArray(raw?.clips)) throw new Error('it has no drop list');
-    clips = raw.clips
-      .filter(isStoredClip)
-      .slice(0, DROP_HISTORY_LIMIT)
-      .map((drop) => withValidPrevious(withDropContentPath(drop)));
-  } catch (err) {
-    console.warn(`[drop] failed to read persisted index ${file}: ${(err as Error).message}`);
-    clips = [];
+  if (existsSync(file)) {
+    const text = readFileSync(file, 'utf8');
+    const { drops, complete } = parseIndex(text);
+    if (!complete) {
+      // The next push rewrites the index without what could not be read, so keep all of it first.
+      const digest = createHash('sha256').update(text).digest('hex').slice(0, 12);
+      const copy = path.join(dir, `index.damaged-${digest}.json`);
+      if (!existsSync(copy)) atomicWriteFile(copy, text);
+      console.warn(`[drop] persisted index ${file} is damaged; the original is kept in ${copy}`);
+    }
+    clips = drops;
   }
-  reconcileBlobs(blobsDirPath(dir), clips);
+  loadedDir = dir;
+  renameLegacyBlobs(blobsDirPath(dir), clips);
   return dir;
 }
 

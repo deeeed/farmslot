@@ -97,7 +97,7 @@ test('lines the edit left alone keep their spelling, also when another line read
   );
 });
 
-test('a one-line edit of a very long diagram rewrites no other line', () => {
+test('edits at both ends of a very long diagram rewrite no other line', () => {
   const rows = Array.from({ length: 4000 }, (_, index) => `A${index} --> B`).join('\n');
   const text = `<pre class=mermaid>\ngraph TD\n${rows}\n</pre>`;
   const [block] = extractDiagramBlocks(text, HTML);
@@ -108,6 +108,10 @@ test('a one-line edit of a very long diagram rewrites no other line', () => {
   assert.equal(
     replaceDiagram(text, HTML, block!, `graph TD\n${rows}`.replace('A3999 ', 'Z ')),
     text.replace('A3999 --> B', 'Z --&gt; B'),
+  );
+  assert.equal(
+    replaceDiagram(text, HTML, block!, `graph LR\n${rows}`.replace('A3999 ', 'Z ')),
+    text.replace('graph TD', 'graph LR').replace('A3999 --> B', 'Z --&gt; B'),
   );
 });
 
