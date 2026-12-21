@@ -93,7 +93,10 @@ test('bundled skills match FARMSLOT_SKILL_NAMES and have valid public-safe front
     /\bconsensys\b/i,
     /\bmetamask\b/i,
     /\/Users\/[a-z0-9_-]+/i,
+    /\/home\/[a-z0-9_-]+/i,
+    /~\/(?:dotfiles|\.learnings)\b/i,
     /\b(macwork|macpro|spark[1-4]|gohan)\.local\b/i,
+    /\b192\.168\.\d+\.\d+\b/,
   ];
 
   for (const skill of bundled) {
@@ -103,7 +106,15 @@ test('bundled skills match FARMSLOT_SKILL_NAMES and have valid public-safe front
     assert.equal(fm.name, skill, `${skill}/SKILL.md frontmatter name must match dir`);
     assert.ok(fm.description && fm.description.length > 10, `${skill}/SKILL.md needs description`);
     assert.ok(fm.metadata?.package, `${skill}/SKILL.md needs metadata.package`);
-    if (['project-adopt', 'task-resume', 'retro-bulk', 'worker-template-quality'].includes(skill)) {
+    if (
+      [
+        'project-adopt',
+        'task-resume',
+        'operator-learn',
+        'retro-bulk',
+        'worker-template-quality',
+      ].includes(skill)
+    ) {
       assert.equal(fm.metadata.package, '@farmslot/skills', `${skill}/SKILL.md metadata.package`);
     }
 

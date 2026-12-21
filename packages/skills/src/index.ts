@@ -13,6 +13,7 @@ export const FARMSLOT_SKILL_NAMES = [
   'farmslot-session',
   'farmslot-drop',
   'task-resume',
+  'operator-learn',
   'retro-bulk',
   'worker-template-quality',
 ] as const;

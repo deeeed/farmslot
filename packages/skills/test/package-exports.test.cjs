@@ -25,6 +25,7 @@ for (const skillName of [
   'farmslot-session',
   'farmslot-drop',
   'task-resume',
+  'operator-learn',
   'retro-bulk',
   'worker-template-quality',
 ]) {
@@ -41,6 +42,7 @@ const list = spawnSync(
 );
 assert.equal(list.status, 0, list.stderr || list.stdout);
 assert.match(list.stdout, /recipe-cook/);
+assert.match(list.stdout, /\boperator-learn\b/);
 
 // Every CommonJS library subpath gives ESM importers the names require() returns.
 const exportCheck = spawnSync(
