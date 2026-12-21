@@ -12,7 +12,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 import { selectTargets, stepsForTarget } from './lib/path-filters.mjs';
-import { formatCheckCommand } from './format.mjs';
+import { checkPushedFormat } from './lib/pushed-format.mjs';
 
 const repoRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const ZERO_SHA = '0'.repeat(40);
@@ -79,8 +79,7 @@ async function readPushRanges() {
 }
 
 function runStep(label, command) {
-  const shown = command.length > 12 ? [...command.slice(0, 12), '…'] : command;
-  process.stdout.write(`\n[prepush] ${label}: ${shown.join(' ')}\n`);
+  process.stdout.write(`\n[prepush] ${label}: ${command.join(' ')}\n`);
   const result = spawnSync(command[0], command.slice(1), { cwd: repoRoot, stdio: 'inherit' });
   if (result.error) throw result.error;
   if (result.status !== 0) process.exit(result.status ?? 1);
@@ -115,9 +114,12 @@ if (skippedTargets.length > 0) {
 }
 console.log('  skip entirely with: FARMSLOT_SKIP_PREPUSH=1 git push --no-verify');
 
-// Full mode checks every file through the repo target instead.
-const formatCheck = full ? null : formatCheckCommand(changedFiles, repoRoot);
-if (formatCheck) runStep('changed-file format check', formatCheck);
+// CI checks the pushed commits, so an uncommitted fix in the working tree must not pass here.
+process.stdout.write('\n[prepush] changed-file format check\n');
+for (const range of ranges) {
+  const status = checkPushedFormat(repoRoot, range.split('..')[1], changedFilesForRange(range));
+  if (status !== 0) process.exit(status);
+}
 
 for (const target of activeTargets) {
   for (const [label, command] of stepsForTarget(target, { full })) {

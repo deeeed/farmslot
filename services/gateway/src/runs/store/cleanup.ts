@@ -4,14 +4,14 @@ import path from 'node:path';
 import type { Run } from '@farmslot/protocol';
 
 import { projectTaskRoots } from '../../core/config.js';
-import { captureRunResources, publishRunResources } from '../../resources/run-changes.js';
 import { runNeedsExecutionStorage } from '../../review-workspaces/storage-use.js';
 
 import { getArchivedRuns } from './archive-cache.js';
 import { archiveRun } from './eviction.js';
-import { isRunStoreLeak, quarantineRunFile } from './leak-detection.js';
-import { runsDirectory, runTaskDirectories } from './paths.js';
-import { removeLiveRun, runs } from './state.js';
+import { isRunStoreLeak } from './leak-detection.js';
+import { runTaskDirectories } from './paths.js';
+import { quarantineLeakedRun } from './persistence.js';
+import { runs } from './state.js';
 
 const CLEANUP_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -131,12 +131,7 @@ export async function cleanupRuns(
   for (const [id, run] of runs) {
     if (!isRunStoreLeak(run)) continue;
     syntheticRunsDeleted.push(id);
-    if (!dryRun) {
-      const filePath = path.join(runsDirectory(), `${id}.json`);
-      await quarantineRunFile(id, filePath, run);
-      removeLiveRun(id);
-      publishRunResources(captureRunResources(run), undefined, 'deleted');
-    }
+    if (!dryRun) await quarantineLeakedRun(run);
   }
 
   // Snapshot ownership before archiving evicts failed/cancelled runs from the

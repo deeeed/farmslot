@@ -53,9 +53,10 @@ function checkout(t) {
     '.prettierrc.json',
   ])
     write(file, readFileSync(path.join(repo, file), 'utf8'));
-  cpSync(path.join(repo, 'scripts/quality'), path.join(root, 'scripts/quality'), {
-    recursive: true,
-  });
+  for (const script of ['format.mjs', 'prepush-quality.mjs', 'lib'])
+    cpSync(path.join(repo, 'scripts/quality', script), path.join(root, 'scripts/quality', script), {
+      recursive: true,
+    });
   symlinkSync(path.join(repo, 'node_modules'), path.join(root, 'node_modules'));
   write(NODE_FILE, FORMATTED);
   git('init', '-q', '-b', 'main');
@@ -94,10 +95,23 @@ for (const workspace of ['.', 'apps/command-center'])
     assert.equal(passed.status, 0, passed.stderr);
   });
 
-test('prepush:quality stops at an unformatted file in any workspace', (t) => {
+test('format leaves files behind a symlinked directory alone', (t) => {
+  const { root, script } = checkout(t);
+  const outside = mkdtempSync(path.join(os.tmpdir(), 'format-outside-'));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  writeFileSync(path.join(outside, 'changed.ts'), UNFORMATTED);
+  rmSync(path.join(root, 'services/node/src'), { recursive: true });
+  symlinkSync(outside, path.join(root, 'services/node/src'));
+  assert.equal(script('.', 'format').status, 0);
+  assert.equal(readFileSync(path.join(outside, 'changed.ts'), 'utf8'), UNFORMATTED);
+});
+
+test('prepush:quality stops at an unformatted committed file in any workspace', (t) => {
   const { git, write, script } = checkout(t);
   write(NODE_FILE, UNFORMATTED);
   git('commit', '-qam', 'change');
+  // Fixed in the working tree only: the pushed commit still holds the unformatted file.
+  write(NODE_FILE, FORMATTED);
   const failed = script('.', 'prepush:quality');
   assert.equal(failed.status, 1, failed.stdout + failed.stderr);
   assert.match(failed.stderr, /services\/node\/src\/changed\.ts/);

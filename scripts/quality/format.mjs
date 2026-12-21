@@ -21,11 +21,26 @@ const FORMAT_SCRIPT = 'scripts/quality/format.mjs';
 const MIN_FILES_PER_PROCESS = 100;
 const MAX_PROCESSES = 4;
 
-/** Deleted files have nothing to check, and Prettier exits 2 on a symlink argument. */
-export function formattableFiles(files, root) {
-  return files.filter((file) =>
-    lstatSync(path.resolve(root, file), { throwIfNoEntry: false })?.isFile(),
-  );
+/**
+ * Deleted files have nothing to check, and Prettier exits 2 on a symlink argument. A file below a
+ * symlinked directory is left out too: rewriting it would change a file outside the checkout.
+ */
+function formattableFiles(files, root) {
+  const linked = new Map([[path.resolve(root), false]]);
+  const isLinked = (dir) => {
+    if (!linked.has(dir)) {
+      if (dir === path.dirname(dir)) throw new Error(`Cannot format files outside ${root}`);
+      const own = lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
+      linked.set(dir, isLinked(path.dirname(dir)) || own);
+    }
+    return linked.get(dir);
+  };
+  return files.filter((file) => {
+    const absolute = path.resolve(root, file);
+    return (
+      !isLinked(path.dirname(absolute)) && lstatSync(absolute, { throwIfNoEntry: false })?.isFile()
+    );
+  });
 }
 
 /**
