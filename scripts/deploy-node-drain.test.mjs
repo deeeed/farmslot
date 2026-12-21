@@ -271,6 +271,42 @@ for (const [why, instanceFor, loggedIn] of [
     assert.deepEqual(calls(), [drainVia(target), cancelVia(target)]);
   });
 
+test('the drain never invokes a profile URL whose control characters the URL parser strips', async (t) => {
+  const port = await healthServer(t, () => 'one');
+  const digits = String(port);
+  const gatewayUrl = `ws://127.0.0.1:${port}`;
+  const { run, calls } = harness(t, {
+    gatewayUrl,
+    profiles: [
+      {
+        name: 'broken',
+        url: `ws://localhost:${digits.slice(0, -1)}\n${digits.slice(-1)}`,
+        loggedIn: true,
+      },
+    ],
+  });
+  const result = await run('drain_node_before_restart 45\nfalse');
+  assert.equal(result.status, 1, result.stderr);
+  const target = ['--url', gatewayUrl];
+  assert.deepEqual(calls(), [drainVia(target), cancelVia(target)]);
+});
+
+test('a logged-out active profile shadows a logged-in duplicate of its URL, as in the CLI', async (t) => {
+  const port = await healthServer(t, () => 'one');
+  const gatewayUrl = `ws://127.0.0.1:${port}`;
+  const { run, calls } = harness(t, {
+    gatewayUrl,
+    profiles: [
+      { name: 'fresh', url: `ws://localhost:${port}`, loggedIn: true },
+      { name: 'stale', url: `ws://localhost:${port}`, loggedIn: false, active: true },
+    ],
+  });
+  const result = await run('drain_node_before_restart 45\nfalse');
+  assert.equal(result.status, 1, result.stderr);
+  const target = ['--url', gatewayUrl];
+  assert.deepEqual(calls(), [drainVia(target), cancelVia(target)]);
+});
+
 test('the drain never takes a same-gateway profile on another path', async (t) => {
   const port = await healthServer(t, () => 'one');
   const gatewayUrl = `ws://127.0.0.1:${port}/`;

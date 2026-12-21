@@ -44,13 +44,25 @@ async function classify(input, gatewayUrl) {
     return [];
   }
   const target = new URL(gatewayUrl);
+  // The shell reads tab-separated lines and invokes the printed URL verbatim: a name or URL with
+  // whitespace or control characters (which new URL() would silently strip) is never offered.
   const listed = ((parsed.data ?? parsed).gateways ?? [])
-    .filter((p) => typeof p.url === 'string' && URL.canParse(p.url))
+    .filter(
+      (p) =>
+        typeof p.name === 'string' &&
+        typeof p.url === 'string' &&
+        !/[\s\p{Cc}]/u.test(p.name + p.url) &&
+        URL.canParse(p.url),
+    )
     .sort((a, b) => Number(Boolean(b.active)) - Number(Boolean(a.active)));
   const exact = listed.find((p) => exactKey(new URL(p.url)) === exactKey(target));
   if (exact) return [`exact\t${exact.name}`];
+  // The CLI takes the first profile per exact URL (active first); a logged-out one shadows the rest.
+  const seen = new Set();
   const aliases = listed.filter((p) => {
     const u = new URL(p.url);
+    if (seen.has(exactKey(u))) return false;
+    seen.add(exactKey(u));
     return p.loggedIn && u.hostname !== target.hostname && place(u) === place(target);
   });
   if (!aliases.length) return [];
