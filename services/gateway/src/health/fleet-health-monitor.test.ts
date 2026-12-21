@@ -359,10 +359,15 @@ test('dispose stops every timer and drops results that arrive later', async (t) 
   monitor.start();
   await advance(firstFastMs);
   monitor.dispose();
+  const ticks = [monitor['fast'], monitor['parity']].map((runs) => t.mock.method(runs, 'tick'));
   answer();
   await settle();
   await advance(parityMs + parityTimeoutMs);
   assert.equal(calls.fleet, 1);
+  assert.deepEqual(
+    ticks.map(({ mock }) => mock.callCount()),
+    [0, 0],
+  );
   assert.equal(calls.parity.length, 0);
   assert.equal(published.length, 0);
   assert.equal(monitor.snapshot().gateway.version, 'unknown');
