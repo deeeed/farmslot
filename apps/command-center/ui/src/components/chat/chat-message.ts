@@ -9,11 +9,7 @@ import './mermaid-diagram.js';
 import { gateway } from '../../gateway-client.js';
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { highlightGeneration, onHighlighterReady } from '../../utils/code-highlight.js';
-import {
-  chatPathTargetsKey,
-  chatSessionMentionsKey,
-  renderChatMarkdown,
-} from '../../utils/markdown.js';
+import { chatMarkdownKey, renderChatMarkdown } from '../../utils/markdown.js';
 
 import { openChatViewLink } from './chat-session-link.js';
 
@@ -320,8 +316,7 @@ export class ChatMessageElement extends LitElement {
       sessionMentions: this.sessionMentions,
       currentSession: this.currentSession,
     };
-    const links = this.fileLinks ? `f${chatPathTargetsKey(this.pathTargets)}` : '';
-    const key = `${links}${chatSessionMentionsKey(options)}${highlightGeneration()}\0${source}`;
+    const key = `${chatMarkdownKey(options)}${highlightGeneration()}\0${source}`;
     if (this.markdown?.key !== key)
       this.markdown = { key, html: renderChatMarkdown(source, options) };
     return this.markdown.html;

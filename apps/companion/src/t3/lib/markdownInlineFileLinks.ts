@@ -262,6 +262,21 @@ function findMarkdownLinkEnd(
   return -1;
 }
 
+/** The markdown link an inline code span becomes: a drop, a file chip or an in-app link. */
+function codeSpanLink(
+  value: string,
+  fileLink: RegExp,
+  inlineCodeLink: ((code: string) => string | undefined) | undefined,
+): string | undefined {
+  if (/[<>]/.test(value)) return undefined;
+  const escaped = value.replace(/[\\[\]&]/g, '\\$&');
+  if (bareDropViewLink(value) === value) return `[\`${escaped}\`](<${value}>)`;
+  if (fileLink.test(value)) return `[${escaped}](<${escaped}>)`;
+  const link = inlineCodeLink?.(value);
+  // Session names and IDs hold no markdown syntax; the link holds no `<`, `>` or space.
+  return link && !/[<>\s]/.test(link) ? `[\`${value}\`](<${link}>)` : undefined;
+}
+
 /**
  * `inlineCodeLink` names the in-app link single-token inline code stands for (a session mention),
  * checked after drop and file links so those keep priority.
@@ -341,18 +356,8 @@ export function markdownWithInlineFileLinks(
           continue;
         }
         const value = normalizeCodeSpanValue(markdown.slice(i + tickLen, codeEnd - tickLen));
-        if (bareDropViewLink(value) === value && !/[<>]/.test(value)) {
-          const escaped = value.replace(/[\\[\]&]/g, '\\$&');
-          edits.push({ start: i, end: codeEnd, content: `[\`${escaped}\`](<${value}>)` });
-        } else if (fileLink.test(value) && !/[<>]/.test(value)) {
-          const escaped = value.replace(/[\\[\]&]/g, '\\$&');
-          edits.push({ start: i, end: codeEnd, content: `[${escaped}](<${escaped}>)` });
-        } else {
-          const link = inlineCodeLink?.(value);
-          // Session names and IDs hold no markdown syntax; the link holds no `<`, `>` or space.
-          if (link && !/[<>\s]/.test(link))
-            edits.push({ start: i, end: codeEnd, content: `[\`${value}\`](<${link}>)` });
-        }
+        const content = codeSpanLink(value, fileLink, inlineCodeLink);
+        if (content) edits.push({ start: i, end: codeEnd, content });
         i = codeEnd;
         continue;
       }

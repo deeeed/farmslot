@@ -102,6 +102,10 @@ export const chatSessionMentionsKey = ({ sessionMentions, currentSession }: Chat
     ? `:s${sessionMentions.key}/${currentSession?.executionNodeId ?? ''}/${currentSession?.id ?? ''}`
     : '';
 
+/** A cache key for everything in `options` that changes how a message renders. */
+export const chatMarkdownKey = (options: ChatMarkdownOptions) =>
+  `${options.fileLinks ? `f${chatPathTargetsKey(options.pathTargets)}` : ''}${chatSessionMentionsKey(options)}`;
+
 function sessionMention(code: string) {
   const { sessionMentions, currentSession } = parsingMentions;
   return sessionMentions && resolveChatSessionMention(code, sessionMentions, currentSession);
