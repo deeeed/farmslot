@@ -81,21 +81,24 @@ async function detect(cwd: string): Promise<NativeSessionCwdGit | undefined> {
   return repo || branch ? { ...(repo ? { repo } : {}), ...(branch ? { branch } : {}) } : undefined;
 }
 
-let active = 0;
-const waiting: Array<() => void> = [];
-
-async function limited<T>(run: () => Promise<T>): Promise<T> {
-  if (active < MAX_CONCURRENT) active++;
-  else await new Promise<void>((resolve) => waiting.push(resolve));
-  try {
-    return await run();
-  } finally {
-    // The slot passes straight to the next waiter, so a new caller cannot overtake it.
-    const next = waiting.shift();
-    if (next) next();
-    else active--;
-  }
+/** Runs at most `max` tasks at once; a finished task hands its slot straight to the next waiter. */
+export function limiter(max: number): <T>(run: () => Promise<T>) => Promise<T> {
+  let active = 0;
+  const waiting: Array<() => void> = [];
+  return async (run) => {
+    if (active < max) active++;
+    else await new Promise<void>((resolve) => waiting.push(resolve));
+    try {
+      return await run();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
+    }
+  };
 }
+
+const limited = limiter(MAX_CONCURRENT);
 
 interface Entry {
   checkedAt: number;

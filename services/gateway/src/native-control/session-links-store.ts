@@ -49,6 +49,8 @@ export interface SessionLinksRecord extends SessionRef {
   workLinks: NativeSessionWorkLinks;
   /** Repo and branch the owning host last detected for the session's cwd; fills unset links. */
   detectedGit?: NativeSessionCwdGit;
+  /** Created from a listed session's detection; the session's launch has not linked it yet. */
+  detectedOnly?: true;
   dismissedAutoLinks: string[];
   /** Auto links past a cap, never evicted, so an index rebuild restores all of them. */
   autoOverflow: NativeSessionAutoOverflow;
@@ -67,18 +69,52 @@ export interface SessionLinksRecord extends SessionRef {
 
 /**
  * Stored links with the host-detected repo and branch filling only unset fields. A fresh `cwdGit`
- * from the live row wins over the record's last detection; an unrecorded row gets bare links.
+ * from the live row wins over the record's last detection; an unrecorded row gets bare links. A
+ * record another owner holds never lends its detection to the live row.
  */
 export function effectiveWorkLinks(
-  record: Pick<SessionLinksRecord, 'workLinks' | 'detectedGit'> | undefined,
-  live?: { workLinks?: NativeSessionWorkLinks; cwdGit?: NativeSessionCwdGit },
+  record: Pick<SessionLinksRecord, 'workLinks' | 'detectedGit' | 'ownerPrincipalId'> | undefined,
+  live?: {
+    workLinks?: NativeSessionWorkLinks;
+    cwdGit?: NativeSessionCwdGit;
+    ownerPrincipalId?: string;
+  },
 ): NativeSessionWorkLinks | undefined {
+  const stored =
+    live?.ownerPrincipalId === undefined || live.ownerPrincipalId === record?.ownerPrincipalId
+      ? record?.detectedGit
+      : undefined;
   // Host rows and stored records are both re-checked: a malformed value never reaches a link.
   const detected =
-    normalizeNativeSessionCwdGit(live?.cwdGit) ?? normalizeNativeSessionCwdGit(record?.detectedGit);
+    normalizeNativeSessionCwdGit(live?.cwdGit) ?? normalizeNativeSessionCwdGit(stored);
   const links =
     record?.workLinks ?? live?.workLinks ?? (detected ? emptyNativeSessionWorkLinks() : undefined);
   return links && withDetectedGitLinks(links, detected);
+}
+
+/** Host rows cross a trust boundary: a malformed `cwdGit` is dropped before use or storage. */
+export function withCheckedCwdGit<T extends { cwdGit?: NativeSessionCwdGit }>(session: T): T {
+  return session.cwdGit === undefined
+    ? session
+    : { ...session, cwdGit: normalizeNativeSessionCwdGit(session.cwdGit) };
+}
+
+/** A list recorded the session before the launch that owns it returned: the launch links win. */
+export function launchIntoDetectedRecord(
+  existing: SessionLinksRecord,
+  session: { ownerPrincipalId: string; generation?: string },
+  init: Partial<Pick<SessionLinksRecord, 'hierarchy' | 'workLinks' | 'requestedByPrincipalId'>>,
+): SessionLinksRecord {
+  const { detectedOnly: _detectedOnly, ...rest } = existing;
+  return {
+    ...rest,
+    ...(init.requestedByPrincipalId && init.requestedByPrincipalId !== session.ownerPrincipalId
+      ? { requestedByPrincipalId: init.requestedByPrincipalId }
+      : {}),
+    ...(init.hierarchy ? { hierarchy: init.hierarchy } : {}),
+    ...(init.workLinks ? { workLinks: init.workLinks } : {}),
+    ...(session.generation ? { generation: session.generation } : {}),
+  };
 }
 
 const LINK_LISTS = ['prs', 'tickets', 'runIds', 'dropIds'] as const;

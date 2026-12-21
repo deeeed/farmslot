@@ -14,6 +14,8 @@ const root = mkdtempSync(path.join(tmpdir(), 'session-links-git-'));
 Object.assign(process.env, { FARMSLOT_HOME: path.join(root, 'home') });
 const links = await import('./session-links.js');
 const { searchSessionLinks } = await import('./session-links-search.js');
+const { effectiveWorkLinks } = await import('./session-links-store.js');
+const { recordListedSessions } = await import('./session-links-listed.js');
 
 const ID = '00000001-0000-4000-8000-000000000000';
 const OTHER = '00000002-0000-4000-8000-000000000000';
@@ -25,6 +27,9 @@ const row = (id: string, cwdGit?: NativeSessionCwdGit) => ({
 });
 const listed = (...sessions: Array<ReturnType<typeof row> & { workerManaged?: boolean }>) =>
   (links.decorateNativeResult({ sessions }) as { sessions: NativeSessionSummary[] }).sessions;
+
+const get = (sessionId: string) =>
+  links.sessionLinks().store.get({ executionNodeId: 'macwork', sessionId });
 
 function find(query: string): string[] {
   const parsed = normalizeNativeSessionSearchParams({ query });
@@ -79,34 +84,59 @@ test('explicit repo and branch, and a farm run project, win over detection', () 
   assert.deepEqual(find('branch:pinned'), [ID]);
 });
 
-test('an unrecorded session gains an owner record, so repo: and branch: find it', () => {
-  const [detected, plain] = listed(row(ID, { repo: 'scratch', branch: 'main' }), row(OTHER));
+test('a listed session without a record gains one from its own node, so search finds it', () => {
+  const rows = [row(ID, { repo: 'scratch', branch: 'main' }), row(OTHER)];
+  recordListedSessions('alice', 'macwork', rows);
+  const [detected, plain] = listed(...rows);
   assert.equal(detected?.workLinks?.repo, 'scratch');
   assert.equal(plain?.workLinks, undefined);
-  const record = links.sessionLinks().store.get({ executionNodeId: 'macwork', sessionId: ID });
-  assert.equal(record?.ownerPrincipalId, 'alice');
+  assert.equal(get(ID)?.ownerPrincipalId, 'alice');
+  assert.equal(get(OTHER), undefined, 'no detection, no record');
   assert.deepEqual(find('repo:scratch'), [ID]);
   assert.deepEqual(find('branch:main'), [ID]);
-  // Worker sessions and sessions without git identity are not recorded.
-  listed({ ...row(OTHER, { repo: 'w/x' }), workerManaged: true });
-  assert.equal(
-    links.sessionLinks().store.get({ executionNodeId: 'macwork', sessionId: OTHER }),
-    undefined,
-  );
 });
 
-test('another owner, or a malformed host value, never writes the record', () => {
-  links.ensureSessionLinksRecord(row(OTHER));
-  listed({ ...row(OTHER, { repo: 'x/y' }), ownerPrincipalId: 'mallory' });
-  assert.deepEqual(find('repo:x/y'), []);
+test('rows naming another node or owner, worker rows and malformed values create nothing', () => {
+  const detected = { repo: 'x/y', branch: 'main' };
+  recordListedSessions('alice', 'biggy', [row(ID, detected)]);
+  recordListedSessions('alice', 'macwork', [{ ...row(ID, detected), ownerPrincipalId: 'mallory' }]);
+  recordListedSessions('alice', 'macwork', [{ ...row(ID, detected), workerManaged: true }]);
   const malformed = { ...row(ID), cwdGit: JSON.parse('{"repo":{"a":1},"branch":"ok\\nno"}') };
+  recordListedSessions('alice', 'macwork', [malformed]);
+  assert.equal(get(ID), undefined);
   const [session] = listed(malformed);
   assert.equal(session?.cwdGit, undefined);
   assert.equal(session?.workLinks, undefined);
-  assert.equal(
-    links.sessionLinks().store.get({ executionNodeId: 'macwork', sessionId: ID }),
-    undefined,
-  );
+  // An existing record of another owner is never healed by this owner's row.
+  links.ensureSessionLinksRecord(row(OTHER));
+  listed({ ...row(OTHER, detected), ownerPrincipalId: 'mallory' });
+  assert.deepEqual(find('repo:x/y'), []);
+});
+
+test('a list that records a session before its launch returns keeps the launch links', () => {
+  recordListedSessions('alice', 'macwork', [row(ID, { repo: 'deeeed/farmslot', branch: 'b' })]);
+  const hierarchy = { parentSessionId: OTHER, laneLabel: 'lane' };
+  const launched = links.ensureSessionLinksRecord(row(ID), {
+    hierarchy,
+    workLinks: { prs: [], tickets: [], runIds: [], dropIds: [], project: 'farmslot' },
+    requestedByPrincipalId: 'root',
+  });
+  assert.deepEqual(launched.hierarchy, hierarchy);
+  assert.equal(launched.workLinks.project, 'farmslot');
+  assert.equal(launched.requestedByPrincipalId, 'root');
+  assert.equal(launched.detectedOnly, undefined);
+  assert.deepEqual(launched.detectedGit, { repo: 'deeeed/farmslot', branch: 'b' });
+  // Once launched, later ensures keep the first writer's links.
+  const again = links.ensureSessionLinksRecord(row(ID), { hierarchy: { parentSessionId: ID } });
+  assert.deepEqual(again.hierarchy, hierarchy);
+});
+
+test('a live row of another owner never inherits a stored detection', () => {
+  links.ensureSessionLinksRecord(row(ID));
+  listed(row(ID, { repo: 'deeeed/farmslot', branch: 'feat/x' }));
+  const record = get(ID);
+  assert.equal(effectiveWorkLinks(record, { ownerPrincipalId: 'alice' })?.repo, 'deeeed/farmslot');
+  assert.equal(effectiveWorkLinks(record, { ownerPrincipalId: 'mallory' })?.repo, undefined);
 });
 
 test('a deleted checkout keeps its last detected repo, so closed lanes stay grouped', () => {

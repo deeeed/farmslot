@@ -96,7 +96,7 @@ export interface NormalizedNativeSessionSearch {
 type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
 // A detected repo without an origin remote is the checkout name; nested hosts keep their groups.
-const REPO_RE = /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/;
+const REPO_RE = /^[\p{L}\p{N}_. -]+(?:\/[\p{L}\p{N}_. -]+)*$/u;
 const PR_URL_RE =
   /^https:\/\/([A-Za-z0-9.-]+)\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d{1,9})\/?$/;
 const PR_SHORT_RE = /^(?:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#|#)?(\d{1,9})$/;

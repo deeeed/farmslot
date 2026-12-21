@@ -4,7 +4,8 @@
 process.env.NODE_TEST_CONTEXT = '1';
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -15,6 +16,7 @@ import {
   Methods,
   type NativeSessionInfo,
   type NativeSessionLinksUpdateResult,
+  type NativeSessionSearchResult,
   type Run,
 } from '@farmslot/protocol';
 
@@ -176,4 +178,35 @@ test('links ride the real gateway: hierarchy, edits, owner scope, and run to PR'
     /does not belong/,
   );
   process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = 'alice';
+});
+
+test('a worktree session groups and searches by its detected repo, and an unlinked one heals', async () => {
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args]);
+  const main = path.join(home, 'git', 'app');
+  mkdirSync(main, { recursive: true });
+  git(main, 'init', '--quiet', '--initial-branch=main');
+  git(main, 'commit', '--quiet', '--allow-empty', '-m', 'init');
+  git(main, 'remote', 'add', 'origin', 'github.com-deeeed:deeeed/app.git');
+  const worktree = path.join(home, 'git', 'app-worktrees', 'feat-live');
+  git(main, 'worktree', 'add', '--quiet', '-b', 'feat/live', worktree);
+
+  const { session } = await create({ cwd: worktree });
+  assert.deepEqual(session.cwdGit, { repo: 'deeeed/app', branch: 'feat/live' });
+  assert.equal(session.workLinks?.repo, 'deeeed/app');
+  assert.equal(session.workLinks?.branch, 'feat/live');
+
+  // A gateway that never linked this live session heals it from the next list.
+  setSessionLinksDirForTests(path.join(home, 'links-cold'));
+  const { sessions } = await call<{ sessions: NativeSessionInfo[] }>(
+    alice,
+    Methods.NATIVE_SESSION_LIST,
+    {},
+  );
+  const healed = sessions.find((row) => row.id === session.id);
+  assert.equal(healed?.workLinks?.repo, 'deeeed/app');
+  const search = (query: string) =>
+    call<NativeSessionSearchResult>(alice, Methods.NATIVE_SESSION_SEARCH, { query });
+  const hits = (await search('repo:deeeed/app branch:feat/live')).hits.map((hit) => hit.sessionId);
+  assert.deepEqual(hits, [session.id]);
 });

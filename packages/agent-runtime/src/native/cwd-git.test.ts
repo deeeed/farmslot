@@ -8,7 +8,13 @@ import { after, test } from 'node:test';
 import { Methods, type NativeSessionInfo } from '@farmslot/protocol';
 
 import type { NativeSessionClient } from './client.js';
-import { CwdGitCache, repoFromCommonDir, repoFromRemoteUrl, withCwdGit } from './cwd-git.js';
+import {
+  CwdGitCache,
+  limiter,
+  repoFromCommonDir,
+  repoFromRemoteUrl,
+  withCwdGit,
+} from './cwd-git.js';
 import { NativeSessionManager } from './manager.js';
 import { routeNativeSession } from './service.js';
 
@@ -174,8 +180,30 @@ test('native.session create, list and read carry the host-detected cwdGit', asyn
   assert.deepEqual(read.session.cwdGit, expected);
 });
 
-test('a cold read of many checkouts queues its probes, and a warm read spawns none', async (t) => {
-  const dirs = Array.from({ length: 16 }, (_, i) => repo(path.join(root, 'many', `r${i}`)));
+test('the probe limiter never runs more than its bound, and drains every waiter', async () => {
+  const limit = limiter(4);
+  let active = 0;
+  let peak = 0;
+  const gates: Array<() => void> = [];
+  const runs = Array.from({ length: 10 }, (_, i) =>
+    limit(async () => {
+      peak = Math.max(peak, ++active);
+      await new Promise<void>((resolve) => gates.push(resolve));
+      active--;
+      return i;
+    }),
+  );
+  for (let opened = 0; opened < 10; opened++) {
+    while (!gates.length) await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(active <= 4, `active ${active}`);
+    gates.shift()?.();
+  }
+  assert.deepEqual(await Promise.all(runs), [...Array(10).keys()]);
+  assert.equal(peak, 4);
+});
+
+test('a warm read answers from cache without probing again', async (t) => {
+  const dirs = Array.from({ length: 8 }, (_, i) => repo(path.join(root, 'many', `r${i}`)));
   const cache = new CwdGitCache();
   let started = performance.now();
   const cold = await Promise.all(dirs.map((dir) => cache.read(dir)));
@@ -184,9 +212,11 @@ test('a cold read of many checkouts queues its probes, and a warm read spawns no
     cold.map((value) => value?.repo),
     dirs.map((dir) => path.basename(dir)),
   );
+  // Within the TTL a probe would now see no repository, so a cached answer proves no re-probe.
+  for (const dir of dirs) rmSync(path.join(dir, '.git'), { recursive: true, force: true });
   started = performance.now();
-  await Promise.all(dirs.map((dir) => cache.read(dir)));
+  const warm = await Promise.all(dirs.map((dir) => cache.read(dir)));
   const warmMs = performance.now() - started;
-  t.diagnostic(`16 checkouts: cold ${coldMs.toFixed(0)}ms, warm ${warmMs.toFixed(2)}ms`);
-  assert.ok(warmMs < 20, `warm read ${warmMs}ms`);
+  assert.deepEqual(warm, cold);
+  t.diagnostic(`8 checkouts: cold ${coldMs.toFixed(0)}ms, warm ${warmMs.toFixed(2)}ms`);
 });
