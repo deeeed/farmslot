@@ -340,6 +340,19 @@ test('a create that waited for hosts keeps the experiment another create froze m
   assert.deepEqual(kept.missingData, ['written-meanwhile']);
 });
 
+test('concurrent creates of one case agree on the experiment that was frozen', async () => {
+  const both = await Promise.all(
+    ['family-a', 'family-b'].map((familyId) =>
+      createCase(commits.nativeV1, { datasetItemId: 'together', familyId }),
+    ),
+  );
+  const kept = await readEvalExperimentManifest(both[0].experimentManifestPath);
+  for (const { familyId, referencePackage } of both) {
+    assert.equal(familyId, kept.familyId);
+    assert.equal(referencePackage.packageHash, kept.case.referencePackageHash);
+  }
+});
+
 test('eval.trial.start refuses hosts without the build before any run exists', async (t) => {
   const packageDir = path.join(farm.root, 'source/artifacts/result-packages');
   mkdirSync(packageDir, { recursive: true });
@@ -406,15 +419,16 @@ test('eval.trial.start refuses hosts without the build before any run exists', a
     code: 'NATIVE_BUILD_MISSING',
     userAction: /Limit slotId or allowedSlots to alpha/u,
   });
-  // The queue picked alpha itself; a lost claim could still move the run to beta.
-  await assert.rejects(
-    evalTrialStart(
-      { ...trial(partly), slotId: 'alpha-1', allowedSlots: ['alpha-1', 'beta-1'] },
-      () => {},
-      { requestedSlotId: null },
-    ),
-    { code: 'NATIVE_BUILD_MISSING' },
-  );
+  // A queued run that loses its claim on alpha moves to beta, whoever named alpha.
+  for (const requestedSlotId of [null, 'alpha-1'])
+    await assert.rejects(
+      evalTrialStart(
+        { ...trial(partly), slotId: 'alpha-1', allowedSlots: ['alpha-1', 'beta-1'] },
+        () => {},
+        { requestedSlotId },
+      ),
+      { code: 'NATIVE_BUILD_MISSING' },
+    );
   assert.deepEqual(getAllRuns(), [], 'no refused start left a run');
 
   // Automatic selection never picks a reserved phone, so its missing build refuses nothing.

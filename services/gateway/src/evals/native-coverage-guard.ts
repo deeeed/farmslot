@@ -32,7 +32,7 @@ interface GuardedCase {
 
 export interface GuardedTrial extends GuardedCase {
   prepareProfile?: string;
-  /** The operator's own pin; the queue's pick can still move within `allowedSlots`. */
+  /** The one slot the trial is bound to; absent when it can move within `allowedSlots`. */
   slotId?: string;
   allowedSlots?: string[];
 }

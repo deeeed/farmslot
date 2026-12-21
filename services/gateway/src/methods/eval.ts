@@ -325,6 +325,85 @@ async function reuseExperiment(
   };
 }
 
+/** Writes the reference package and the manifest; the caller holds the experiment's write lease. */
+async function freezeExperiment(input: {
+  params: EvalExperimentCreateParams;
+  resolved: ResolvedEvalSource;
+  existingPackage: ResultPackageManifest | undefined;
+  proof: EvalProofInput | undefined;
+  evalRoot: string;
+  experimentManifestPath: string;
+  referencePackagePath: string;
+  experimentId: string;
+  experimentKey: string;
+  familyId: string;
+  evalCaseId: string;
+  objectiveHash: string;
+  rubricId: string;
+  rubricVersion: string;
+}): Promise<EvalExperimentCreateResult> {
+  const { params, resolved, existingPackage, proof, evalRoot, objectiveHash } = input;
+  const { experimentManifestPath, referencePackagePath, rubricId, rubricVersion } = input;
+  const { experimentId, experimentKey, familyId, evalCaseId } = input;
+  await mkdir(path.join(evalRoot, 'artifacts', RESULT_PACKAGE_DIR), { recursive: true });
+  const contextArtifacts = await writeMergedPrInputs(evalRoot, resolved);
+
+  const referencePackage = await writeResultPackageManifest(
+    referencePackagePath,
+    buildReferencePackage({
+      project: params.project,
+      familyId,
+      objectiveHash,
+      taskProfile: params.taskProfile,
+      proof,
+      experimentKey,
+      resolved,
+      contextArtifacts,
+      existingPackage,
+    }),
+  );
+
+  const experimentManifest: EvalExperimentManifest = {
+    version: 1,
+    kind: 'eval-experiment',
+    experimentId,
+    experimentKey,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    project: params.project,
+    familyId,
+    datasetId: params.datasetId,
+    datasetItemId: params.datasetItemId,
+    case: {
+      caseId: evalCaseId,
+      source: resolved.source,
+      taskProfile: params.taskProfile,
+      ...(proof ? { proof } : {}),
+      objectiveHash,
+      problemStatement: params.objective?.trim() || undefined,
+      referencePackageId: referencePackage.packageId,
+      referencePackageHash: referencePackage.packageHash,
+      referencePackagePath,
+      label: resolved.referenceLabel,
+    },
+    rubric: defaultRubric(params.taskProfile, rubricId, rubricVersion),
+    candidateStrategies: [],
+    trials: [],
+    missingData: referencePackage.missingData,
+  };
+  await writeEvalExperimentManifest(experimentManifestPath, experimentManifest);
+
+  return {
+    experimentId,
+    experimentKey,
+    familyId,
+    experimentManifestPath,
+    experimentManifest,
+    referencePackage,
+    referencePackagePath,
+  };
+}
+
 export async function evalExperimentCreate(
   params: EvalExperimentCreateParams,
 ): Promise<EvalExperimentCreateResult> {
@@ -403,67 +482,31 @@ export async function evalExperimentCreate(
     taskProfile: params.taskProfile,
     nativeCoverage: params.nativeCoverage,
   });
-  // Another create may have frozen it, and started trials, while the hosts were asked.
-  if (await fileExists(experimentManifestPath))
-    return reuseExperiment(experimentManifestPath, experimentKey, params);
-
-  await mkdir(path.join(evalRoot, 'artifacts', RESULT_PACKAGE_DIR), { recursive: true });
-  const contextArtifacts = await writeMergedPrInputs(evalRoot, resolved);
-
-  const referencePackage = await writeResultPackageManifest(
-    referencePackagePath,
-    buildReferencePackage({
-      project: params.project,
-      familyId,
-      objectiveHash,
-      taskProfile: params.taskProfile,
-      proof,
-      experimentKey,
+  const writes = candidateWriteLease();
+  try {
+    await writes.acquire(evalRoot, undefined);
+    // Another create may have frozen it, and started trials, while the hosts were asked.
+    if (await fileExists(experimentManifestPath))
+      return await reuseExperiment(experimentManifestPath, experimentKey, params);
+    return await freezeExperiment({
+      params,
       resolved,
-      contextArtifacts,
       existingPackage,
-    }),
-  );
-
-  const experimentManifest: EvalExperimentManifest = {
-    version: 1,
-    kind: 'eval-experiment',
-    experimentId,
-    experimentKey,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-    project: params.project,
-    familyId,
-    datasetId: params.datasetId,
-    datasetItemId: params.datasetItemId,
-    case: {
-      caseId: evalCaseId,
-      source: resolved.source,
-      taskProfile: params.taskProfile,
-      ...(proof ? { proof } : {}),
-      objectiveHash,
-      problemStatement: params.objective?.trim() || undefined,
-      referencePackageId: referencePackage.packageId,
-      referencePackageHash: referencePackage.packageHash,
+      proof,
+      evalRoot,
+      experimentManifestPath,
       referencePackagePath,
-      label: resolved.referenceLabel,
-    },
-    rubric: defaultRubric(params.taskProfile, rubricId, rubricVersion),
-    candidateStrategies: [],
-    trials: [],
-    missingData: referencePackage.missingData,
-  };
-  await writeEvalExperimentManifest(experimentManifestPath, experimentManifest);
-
-  return {
-    experimentId,
-    experimentKey,
-    familyId,
-    experimentManifestPath,
-    experimentManifest,
-    referencePackage,
-    referencePackagePath,
-  };
+      experimentId,
+      experimentKey,
+      familyId,
+      evalCaseId,
+      objectiveHash,
+      rubricId,
+      rubricVersion,
+    });
+  } finally {
+    writes.release();
+  }
 }
 
 function strategyIdFor(candidateStrategyFingerprint: string): string {

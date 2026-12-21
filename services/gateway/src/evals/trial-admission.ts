@@ -95,7 +95,7 @@ function assertCallerWaiting(caller: TrialStartCaller | undefined): void {
 const candidateWriters = new Map<string, Promise<void>>();
 
 /**
- * One writer at a time per candidate directory, held until its start settles. An abandoned
+ * One writer at a time per candidate or experiment directory, held until it settles. An abandoned
  * start that resumes after a retry finished is refused before it rewrites the retry's inputs;
  * one that is still writing makes the retry wait, then the retry rewrites every input.
  */
@@ -209,6 +209,18 @@ export async function assertRetainedTrialIsolation(
   if (!blind || blind.executionPolicy === 'normal-slot') throw conflict();
 }
 
+/**
+ * The slot a start is bound to. A queued run that loses its claim selects again within a wider
+ * allowlist, even one that named a slot, so only a direct start or a lone choice stays put.
+ */
+function boundSlotId(
+  { slotId, allowedSlots }: EvalTrialStartParams,
+  requestedSlotId: string | null | undefined,
+): string | undefined {
+  if (requestedSlotId === undefined) return slotId;
+  return allowedSlots && allowedSlots.length > 1 ? undefined : (requestedSlotId ?? undefined);
+}
+
 export async function admitBlindTrial(input: {
   params: EvalTrialStartParams;
   evalCase: EvalCase;
@@ -248,8 +260,7 @@ export async function admitBlindTrial(input: {
     baseSha: input.baseSha,
     taskProfile: evalCase.taskProfile,
     prepareProfile: params.prepareProfile?.trim() || undefined,
-    slotId:
-      input.requestedSlotId === undefined ? params.slotId : (input.requestedSlotId ?? undefined),
+    slotId: boundSlotId(params, input.requestedSlotId),
     allowedSlots: params.allowedSlots,
     nativeCoverage: params.nativeCoverage,
   });
