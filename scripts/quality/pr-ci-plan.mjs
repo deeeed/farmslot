@@ -17,6 +17,18 @@ import {
   workspaceTestCatalog,
 } from './workspace-test-targets.mjs';
 
+/** CI contract tests packed into the PR checks matrix (`checks-*`). */
+export const CI_SELECTION_CONTRACT_TESTS = [
+  'scripts/quality/affected-tests.test.mjs',
+  'scripts/quality/check-node22-parity.test.mjs',
+  'scripts/quality/ci-local.test.mjs',
+  'scripts/quality/format.test.mjs',
+  'scripts/quality/pr-ci-plan.test.mjs',
+  'scripts/quality/workspace-test-targets.test.mjs',
+  'scripts/quality/gateway-ci-shards.test.mjs',
+  'scripts/quality/run-tsx-tests.test.mjs',
+];
+
 export function balance(items, count, weight = () => 1) {
   const bins = Array.from({ length: Math.min(count, items.length) }, () => ({
     weight: 0,
@@ -315,21 +327,7 @@ export function createPrPlan({
     );
   if (touches(['scripts/quality/', '.github/']))
     tasks.push(
-      command(
-        'ci-selection-contracts',
-        [
-          'node',
-          '--test',
-          'scripts/quality/affected-tests.test.mjs',
-          'scripts/quality/ci-local.test.mjs',
-          'scripts/quality/format.test.mjs',
-          'scripts/quality/pr-ci-plan.test.mjs',
-          'scripts/quality/workspace-test-targets.test.mjs',
-          'scripts/quality/gateway-ci-shards.test.mjs',
-          'scripts/quality/run-tsx-tests.test.mjs',
-        ],
-        15,
-      ),
+      command('ci-selection-contracts', ['node', '--test', ...CI_SELECTION_CONTRACT_TESTS], 15),
     );
   if (touches(['services/node/', 'scripts/deploy-node', 'scripts/lib/launchd-reload', '.github/']))
     tasks.push(

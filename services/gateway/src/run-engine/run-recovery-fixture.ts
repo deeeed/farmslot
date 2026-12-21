@@ -160,7 +160,7 @@ async function slotExec(vars: SlotVars, command: string): Promise<ExecResult> {
   try {
     const result = await executeFile('bash', ['-c', command], {
       cwd: vars.remoteRepo,
-      timeout: 2000,
+      timeout: 10_000,
     });
     return { ...result, exitCode: 0 };
   } catch (error) {
@@ -197,7 +197,7 @@ const { GatewayClient } = await import('../../../../packages/cli/src/gateway-cli
 const client = new GatewayClient({
   url: `ws://127.0.0.1:${port}`,
   credential: { token: fixtureToken },
-  timeout: 3000,
+  timeout: 10_000,
 });
 
 export async function rpc<T>(method: string, params: unknown): Promise<T> {

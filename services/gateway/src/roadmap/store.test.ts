@@ -569,7 +569,9 @@ test('global roadmap refinement resolves the project-neutral built-in policy', a
 
   assert.match(prompt, /draft count follows deployable objectives/);
   assert.match(prompt, /Cross-project fan-out.*each project needs distinct code or\s+dispatch/s);
-  assert.doesNotMatch(prompt, /farmslot-farm/);
+  // Strip the repo-root path before checking project neutrality: worker checkouts
+  // commonly live under paths containing `farmslot-farm` (e.g. `farmslot-wt/farmslot-farm-*`).
+  assert.doesNotMatch(prompt.replaceAll(farmslotRoot(), '<repo-root>'), /farmslot-farm/);
 });
 
 test('roadmap refinement runner command clears ambient tmux context', async () => {
