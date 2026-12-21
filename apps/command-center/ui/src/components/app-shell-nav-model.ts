@@ -152,7 +152,14 @@ export function normalizeShellHashPath(hashPath: string): string {
 export const SIDEBAR_WIDTH_PREF_KEY = 'farmslot:sidebar-expanded-width';
 
 /** Routes whose view owns its own scroll regions and needs a height-bounded flex content box. */
-const STACKED_CONTENT_ROUTES = new Set(['native', 'copilot', 'drops', 'clipboard']);
+const STACKED_CONTENT_ROUTES = new Set([
+  'native',
+  'copilot',
+  'drops',
+  'clipboard',
+  'config',
+  'doctor',
+]);
 
 export function contentClassForRoute(route: string): string {
   return STACKED_CONTENT_ROUTES.has(route) ? 'fa-content fa-content--stacked' : 'fa-content';

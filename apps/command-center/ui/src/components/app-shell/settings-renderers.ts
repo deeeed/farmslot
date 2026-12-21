@@ -1,12 +1,13 @@
 import { html, type TemplateResult } from 'lit';
 
 import { colors } from '../../styles/theme-tokens.js';
-import { renderLazyView } from '../shared/lazy-view-renderer.js';
+import { type LazyViewLoader, renderLazyView } from '../shared/lazy-view-renderer.js';
 
 import { shellLazyPanels } from './lazy-panels.js';
 import type { AppShellHost } from './types.js';
 
 export type SettingsTab = 'general' | 'interface' | 'doctor';
+type SettingsLazyPanelKey = 'config' | 'doctor' | 'settings-interface';
 
 /** `#config/interface` → Interface & Toolbar, `#doctor` → Doctor, other `#config…` → General. */
 export function settingsTabForRoute(
@@ -26,7 +27,10 @@ const settingsStyles = html`<style>
   farm-app .fa-settings {
     display: flex;
     flex-direction: column;
-    min-height: 100%;
+    flex: 1;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
   }
   /* The document reset (* { padding: 0 }) beats each tab's :host padding. */
   farm-app .fa-settings gateway-doctor,
@@ -35,9 +39,35 @@ const settingsStyles = html`<style>
   }
   farm-app .fa-settings-tabs {
     display: flex;
+    flex-shrink: 0;
     gap: 4px;
     padding: 8px 16px 0;
     border-bottom: 1px solid ${colors.bgCardHover};
+  }
+  farm-app .fa-settings-content {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0%;
+    min-height: 0;
+    overflow: hidden;
+  }
+  farm-app .fa-settings-content > gateway-doctor,
+  farm-app .fa-settings-content > config-panel {
+    flex: 1 1 0%;
+    min-height: 0;
+  }
+  farm-app .fa-settings-content > .fa-lazy-error {
+    flex: 1 1 0%;
+    min-height: 0;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    align-content: flex-start;
+  }
+  farm-app .fa-settings-scroll {
+    flex: 1 1 0%;
+    min-height: 0;
+    width: 100%;
+    overflow-y: auto;
   }
   farm-app .fa-settings-tabs a {
     padding: 6px 12px;
@@ -63,26 +93,36 @@ const settingsStyles = html`<style>
   }
 </style>`;
 
-function renderSettingsTabContent(host: AppShellHost, tab: SettingsTab): TemplateResult {
+function renderSettingsTabContent(
+  host: Pick<AppShellHost, 'route' | 'configParam'>,
+  tab: SettingsTab,
+  registry: LazyViewLoader<SettingsLazyPanelKey>,
+): TemplateResult {
   if (tab === 'doctor') {
-    return renderLazyView(shellLazyPanels, 'doctor', () => html`<gateway-doctor></gateway-doctor>`);
+    return renderLazyView(registry, 'doctor', () => html`<gateway-doctor></gateway-doctor>`);
   }
   if (tab === 'interface') {
     return renderLazyView(
-      shellLazyPanels,
+      registry,
       'settings-interface',
-      () => html`<interface-toolbar-settings></interface-toolbar-settings>`,
+      () =>
+        html`<div class="fa-settings-scroll" data-testid="settings-interface-scroll">
+          <interface-toolbar-settings></interface-toolbar-settings>
+        </div>`,
     );
   }
   return renderLazyView(
-    shellLazyPanels,
+    registry,
     'config',
     () => html`<config-panel .initialPath=${host.configParam}></config-panel>`,
   );
 }
 
 /** Settings shell: one tab strip over General (config), Interface & Toolbar, and Doctor. */
-export function renderSettingsRoute(host: AppShellHost): TemplateResult {
+export function renderSettingsRoute(
+  host: Pick<AppShellHost, 'route' | 'configParam'>,
+  registry: LazyViewLoader<SettingsLazyPanelKey> = shellLazyPanels,
+): TemplateResult {
   const active = settingsTabForRoute(host);
   return html`${settingsStyles}
     <div class="fa-settings" data-testid="settings-shell" data-settings-tab=${active}>
@@ -97,6 +137,8 @@ export function renderSettingsRoute(host: AppShellHost): TemplateResult {
             >`,
         )}
       </nav>
-      ${renderSettingsTabContent(host, active)}
+      <div class="fa-settings-content" data-testid="settings-content">
+        ${renderSettingsTabContent(host, active, registry)}
+      </div>
     </div>`;
 }
