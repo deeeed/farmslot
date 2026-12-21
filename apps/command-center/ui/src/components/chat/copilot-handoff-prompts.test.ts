@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { MachineHealth, PendingDecision, SlotStatus } from '@farmslot/protocol';
+import {
+  DISK_GB,
+  type MachineHealth,
+  type PendingDecision,
+  type SlotStatus,
+} from '@farmslot/protocol';
 
 import {
   buildDecisionCopilotPrompt,
@@ -209,6 +214,18 @@ test('buildMachineCopilotPrompt includes headroom, provider CLI mismatches, TCP 
   assert.equal(isMachineUnhealthy(machine), true);
   assert.equal(isMachineUnhealthy(sampleMachine({ online: false })), true);
   assert.equal(isMachineUnhealthy(sampleMachine({ headroom: 'yellow' })), true);
+  const withFreeDisk = (freeGb: number) =>
+    sampleMachine({
+      system: {
+        ...sampleMachine().system!,
+        diskFreeBytes: freeGb * DISK_GB,
+        diskTotalBytes: 1000 * DISK_GB,
+      },
+    });
+  assert.equal(isMachineUnhealthy(withFreeDisk(500)), false);
+  assert.equal(isMachineUnhealthy(withFreeDisk(40)), true, 'low disk alone');
+  assert.match(buildMachineCopilotPrompt(withFreeDisk(40)), /disk \w+: 40 GB free of/);
+  assert.doesNotMatch(buildMachineCopilotPrompt(withFreeDisk(500)), /free of/);
 
   const prompt = buildMachineCopilotPrompt(machine);
   assert.match(prompt, /macpro/);

@@ -1,9 +1,10 @@
-import type {
-  ChatClientContext,
-  ChatSendIntent,
-  MachineHealth,
-  PendingDecision,
-  ProviderCliHealth,
+import {
+  type ChatClientContext,
+  type ChatSendIntent,
+  machineDiskAlertText,
+  type MachineHealth,
+  type PendingDecision,
+  type ProviderCliHealth,
 } from '@farmslot/protocol';
 
 import {
@@ -196,6 +197,7 @@ export function buildMachineCopilotPrompt(
     providerIssues.length > 0 ? `Provider CLI health issues: ${providerIssues.join('; ')}` : '',
     workerUnhealthy ? 'Worker CLI health issue: unhealthy' : '',
     tcpWarning ? `TCP warning: ${tcpWarning}` : '',
+    machineDiskAlertText(machine) ?? '',
     'Explain what is causing this machine degradation or warning and recommend safe, read-only-first remediation steps.',
   ].filter(Boolean);
 

@@ -128,6 +128,14 @@ export function defaultBranchProbeCommand(repo: string, defaultBranch: string): 
   ].join('; ');
 }
 
+/** Starts the `repoBlocker` of a slot whose Git is isolated for a blind trial; the run id follows. */
+export const BLIND_TRIAL_REPO_BLOCKER_PREFIX = 'isolated for blind trial ';
+
+/** Whether a slot's `repoBlocker` is blind-trial Git isolation rather than a repo fault. */
+export function isBlindTrialRepoBlocker(blocker?: string | null): boolean {
+  return blocker?.trim().startsWith(BLIND_TRIAL_REPO_BLOCKER_PREFIX) ?? false;
+}
+
 /**
  * The probe's verdict. `readable: false` means a git read failed (unreadable
  * refs or config, not a repo, a broken transport): there is no verdict about
@@ -169,7 +177,7 @@ export function readDefaultBranchProbe(
   return {
     readable: true,
     blocker: blindRun
-      ? `isolated for blind trial ${blindRun}`
+      ? `${BLIND_TRIAL_REPO_BLOCKER_PREFIX}${blindRun}`
       : defaultBranchRepoBlocker(state, defaultBranch),
   };
 }

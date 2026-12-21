@@ -1,4 +1,10 @@
-import type { MachineHealth, ProviderCliHealth, SlotHealth, SlotStatus } from '@farmslot/protocol';
+import {
+  isFleetMachineUnhealthy,
+  type MachineHealth,
+  type ProviderCliHealth,
+  type SlotHealth,
+  type SlotStatus,
+} from '@farmslot/protocol';
 
 export interface CopilotSlotPromptInput {
   slot: string;
@@ -31,15 +37,9 @@ export function failingProviderCliEntries(
   );
 }
 
+/** Whether the host header offers "Ask Co-Pilot": the shared Fleet host rule, disk alerts included. */
 export function isMachineUnhealthy(machine: MachineHealth | undefined): boolean {
-  if (!machine) return false;
-  if (!machine.online) return true;
-  if (machine.headroom !== 'green') return true;
-  if (failingProviderCliEntries(machine.providerCliHealth).length > 0) return true;
-  if (machine.workerCliHealth && !machine.workerCliHealth.ok) return true;
-  const tcpSeverity = machine.system?.tcp?.severity;
-  if (tcpSeverity === 'warning' || tcpSeverity === 'critical') return true;
-  return false;
+  return isFleetMachineUnhealthy(machine);
 }
 
 function isIncompleteFixtureRatio(raw: string): boolean {

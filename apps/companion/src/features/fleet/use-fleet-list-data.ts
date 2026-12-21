@@ -146,10 +146,7 @@ export function useFleetListData(input: UseFleetListDataInput) {
     () => (listFleet ? filterSlots(listFleet.slots, listFilters) : []),
     [listFleet, listFilters],
   );
-  const fleetCounts = useMemo(
-    () => summarizeFleetCounts(scopedSlots, listFleet?.machines),
-    [listFleet?.machines, scopedSlots],
-  );
+  const fleetCounts = useMemo(() => summarizeFleetCounts(scopedSlots), [scopedSlots]);
   const runBySlot = useMemo(() => latestRunBySlot(listRuns), [listRuns]);
   const runById = useMemo(() => new Map(listRuns.map((run) => [run.id, run] as const)), [listRuns]);
   const fleetFilterResult = useMemo(
@@ -159,18 +156,9 @@ export function useFleetListData(input: UseFleetListDataInput) {
         statusFilter: listStatusFilter,
         latestRunBySlot: runBySlot,
         runById,
-        machines: listFleet?.machines,
         showDisabled: listShowDisabled,
       }),
-    [
-      listFleet?.machines,
-      listQuery,
-      listShowDisabled,
-      listStatusFilter,
-      runById,
-      runBySlot,
-      scopedSlots,
-    ],
+    [listQuery, listShowDisabled, listStatusFilter, runById, runBySlot, scopedSlots],
   );
 
   const hasSearchQuery = listQuery.trim().length > 0;

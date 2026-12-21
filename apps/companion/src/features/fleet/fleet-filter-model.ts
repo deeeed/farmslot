@@ -1,11 +1,4 @@
-import {
-  isFleetMachineUnhealthy,
-  type MachineHealth,
-  type Run,
-  type RunListRow,
-  slotHasFleetIssue,
-  type SlotStatus,
-} from '@farmslot/protocol';
+import { type Run, type RunListRow, slotHasFleetIssue, type SlotStatus } from '@farmslot/protocol';
 
 import { runDisplayTitle } from '../../lib/run-display';
 
@@ -24,7 +17,6 @@ export interface FilterFleetSlotsOptions {
   statusFilter: FleetStatusFilter;
   latestRunBySlot?: ReadonlyMap<string, Run | RunListRow>;
   runById?: ReadonlyMap<string, Run | RunListRow>;
-  machines?: readonly MachineHealth[];
   showDisabled?: boolean;
 }
 
@@ -39,44 +31,21 @@ export function isFleetSlotDisabled(slot: SlotStatus): boolean {
   return slot.lifecycle === 'disabled' || !slot.enabled;
 }
 
-/**
- * Whether a slot needs attention: the shared slot rule (`slotHasFleetIssue`) or an unhealthy host.
- * A cold ready slot (device or dev server not booted yet) is idle and healthy: dispatch still
- * takes it and prepare boots what it needs.
- */
-export function fleetSlotHasIssue(
-  slot: SlotStatus,
-  machineById?: ReadonlyMap<string, MachineHealth>,
-): boolean {
-  return slotHasFleetIssue(slot) || isFleetMachineUnhealthy(machineById?.get(slot.machine));
-}
-
-function machineMap(
-  machines?: readonly MachineHealth[],
-): ReadonlyMap<string, MachineHealth> | undefined {
-  if (!machines || machines.length === 0) return undefined;
-  return new Map(machines.map((machine) => [machine.machine, machine] as const));
-}
-
-export function summarizeFleetCounts(
-  slots: readonly SlotStatus[],
-  machines?: readonly MachineHealth[],
-): FleetCountsSummary {
-  const byMachine = machineMap(machines);
+export function summarizeFleetCounts(slots: readonly SlotStatus[]): FleetCountsSummary {
   let busy = 0;
   let ready = 0;
   let issues = 0;
   let disabled = 0;
 
   for (const slot of slots) {
-    const slotDisabled = isFleetSlotDisabled(slot);
-    if (slotDisabled) {
+    // Before the disabled skip: a disabled ghost is still an issue, and the issues filter lists it.
+    if (slotHasFleetIssue(slot)) issues += 1;
+    if (isFleetSlotDisabled(slot)) {
       disabled += 1;
       continue;
     }
     if (slot.lifecycle === 'busy') busy += 1;
     else if (slot.lifecycle === 'ready') ready += 1;
-    if (fleetSlotHasIssue(slot, byMachine)) issues += 1;
   }
 
   return {
@@ -123,11 +92,7 @@ function matchesQuery(
   return fields.some((value) => Boolean(value && value.toLowerCase().includes(needle)));
 }
 
-function matchesStatusFilter(
-  slot: SlotStatus,
-  statusFilter: FleetStatusFilter,
-  byMachine?: ReadonlyMap<string, MachineHealth>,
-): boolean {
+function matchesStatusFilter(slot: SlotStatus, statusFilter: FleetStatusFilter): boolean {
   switch (statusFilter) {
     case 'all':
       return true;
@@ -136,7 +101,7 @@ function matchesStatusFilter(
     case 'ready':
       return !isFleetSlotDisabled(slot) && slot.lifecycle === 'ready';
     case 'issues':
-      return fleetSlotHasIssue(slot, byMachine);
+      return slotHasFleetIssue(slot);
   }
 }
 
@@ -152,7 +117,6 @@ export function filterFleetSlots(
   const needle = options.query.trim().toLowerCase();
   const hasQuery = needle.length > 0;
   const showDisabled = Boolean(options.showDisabled);
-  const byMachine = machineMap(options.machines);
 
   const activeMatches: SlotStatus[] = [];
   const disabledMatches: SlotStatus[] = [];
@@ -162,16 +126,13 @@ export function filterFleetSlots(
     if (!matchesQuery(slot, needle, contextRun)) continue;
 
     if (isFleetSlotDisabled(slot)) {
-      if (
-        options.statusFilter === 'all' ||
-        matchesStatusFilter(slot, options.statusFilter, byMachine)
-      ) {
+      if (matchesStatusFilter(slot, options.statusFilter)) {
         disabledMatches.push(slot);
       }
       continue;
     }
 
-    if (matchesStatusFilter(slot, options.statusFilter, byMachine)) {
+    if (matchesStatusFilter(slot, options.statusFilter)) {
       activeMatches.push(slot);
     }
   }

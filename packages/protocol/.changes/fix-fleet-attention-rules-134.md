@@ -1,0 +1,2 @@
+- `slotHasFleetIssue` no longer flags disabled slots, such as those on an unmounted volume, unless the slot is missing from the pool. A busy slot running a blind trial is healthy too; blind-trial isolation left on a slot that is not busy is still flagged.
+- Added `isBlindTrialRepoBlocker` and `BLIND_TRIAL_REPO_BLOCKER_PREFIX` to tell blind-trial isolation apart from a real repo blocker.

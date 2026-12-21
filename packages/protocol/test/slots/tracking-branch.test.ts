@@ -9,6 +9,7 @@ import {
   defaultBranchProbeCommand,
   defaultBranchRepoBlocker,
   DETACHED_HEAD_BRANCH,
+  isBlindTrialRepoBlocker,
   isSlotIdleBranch,
   isSlotRefreshStaleBranch,
   readDefaultBranchProbe,
@@ -223,6 +224,11 @@ test('the repo probe names blind Git isolation before the missing fetch refspec'
     readable: true,
     blocker: 'isolated for blind trial cancelled-blind-run',
   });
+  const isolated = probe();
+  assert.equal(isolated.readable && isBlindTrialRepoBlocker(isolated.blocker), true);
+  assert.equal(original.readable && isBlindTrialRepoBlocker(original.blocker), false);
+  assert.equal(isBlindTrialRepoBlocker(null), false);
+  assert.equal(isBlindTrialRepoBlocker(undefined), false);
   git('config', '--unset', 'farmslot.blindRun');
   assert.deepEqual(probe(), original, 'repos without blind isolation retain their verdict');
 });

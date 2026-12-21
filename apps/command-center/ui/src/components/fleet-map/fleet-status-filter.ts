@@ -1,11 +1,6 @@
 import { css, html, unsafeCSS } from 'lit';
 
-import {
-  isFleetMachineUnhealthy,
-  type MachineHealth,
-  slotHasFleetIssue,
-  type SlotStatus,
-} from '@farmslot/protocol';
+import { slotHasFleetIssue, type SlotStatus } from '@farmslot/protocol';
 
 import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
 
@@ -38,17 +33,14 @@ export function isFleetSlotActive(slot: SlotStatus): boolean {
 }
 
 /**
- * Whether a slot needs operator attention: Companion's Fleet issue rule (`slotHasFleetIssue` or an
- * unhealthy host), plus pending decisions, PR trouble, and an orphan hold. A cold slot (device or
- * dev server OFF, not booted yet) is not one on its own.
+ * Whether a slot needs operator attention: Companion's Fleet issue rule (`slotHasFleetIssue`), plus
+ * pending decisions, PR trouble, and an orphan hold. A disabled slot needs it only for a pending
+ * decision or as a ghost missing from the pool. Host alerts stay on the host header.
  */
-export function isFleetSlotAttention(
-  slot: SlotStatus,
-  pendingDecisions = 0,
-  machine?: MachineHealth,
-): boolean {
+export function isFleetSlotAttention(slot: SlotStatus, pendingDecisions = 0): boolean {
   if (pendingDecisions > 0) return true;
-  if (slotHasFleetIssue(slot) || isFleetMachineUnhealthy(machine)) return true;
+  if (slotHasFleetIssue(slot)) return true;
+  if (slot.lifecycle === 'disabled' || !slot.enabled) return false;
   if (slot.prHealth?.conflict || (slot.prHealth?.ciFailed ?? 0) > 0) return true;
   if (slot.lifecycle === 'held' && !slot.manualReservation) return true;
   return false;
@@ -58,7 +50,6 @@ export function matchesFleetStatusFilter(
   slot: SlotStatus,
   filter: FleetQuickStatusFilter,
   pendingDecisions = 0,
-  machine?: MachineHealth,
 ): boolean {
   switch (filter) {
     case 'all':
@@ -70,7 +61,7 @@ export function matchesFleetStatusFilter(
     case 'manual':
       return isFleetSlotManual(slot);
     case 'attention':
-      return isFleetSlotAttention(slot, pendingDecisions, machine);
+      return isFleetSlotAttention(slot, pendingDecisions);
   }
 }
 
@@ -91,7 +82,6 @@ export function matchesFleetSearch(slot: SlotStatus, rawQuery: string): boolean 
 export function computeFleetStatusCounts(
   slots: readonly SlotStatus[],
   slotDecisions?: ReadonlyMap<string, number>,
-  machineHealth?: ReadonlyMap<string, MachineHealth>,
 ): FleetStatusFilterCounts {
   const counts: FleetStatusFilterCounts = {
     all: slots.length,
@@ -105,7 +95,7 @@ export function computeFleetStatusCounts(
     if (isFleetSlotActive(slot)) counts.active++;
     if (canLaunchManualSessionOnSlot(slot)) counts.ready++;
     if (isFleetSlotManual(slot)) counts.manual++;
-    if (isFleetSlotAttention(slot, decisions, machineHealth?.get(slot.machine))) counts.attention++;
+    if (isFleetSlotAttention(slot, decisions)) counts.attention++;
   }
   return counts;
 }

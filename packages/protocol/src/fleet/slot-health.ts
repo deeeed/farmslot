@@ -1,4 +1,5 @@
 import type { SlotHealth, SlotStatus } from '../contracts/slots.js';
+import { isBlindTrialRepoBlocker } from '../slots/tracking-branch.js';
 
 /**
  * Whether one slot health probe value reports a real failure: `FAIL`, or a device probe such as
@@ -40,16 +41,20 @@ export function isColdReadySlot(slot: SlotStatus): boolean {
 }
 
 /**
- * Whether a slot needs attention on its own, without its host: a blocker or load error, a ghost
- * missing from the pool, a FAIL probe, or a ready slot that cannot take work for a reason other
- * than being cold. Fleet clients add their host check (`isFleetMachineUnhealthy`) to this.
+ * Whether a slot needs attention on its own. Host trouble (`isFleetMachineUnhealthy`) belongs on the
+ * host header, never on the host's slots.
+ *
+ * A ghost missing from the pool is always an issue; any other disabled slot never is, whatever its
+ * errors say. An enabled slot is one for a blocker or load error, a FAIL probe, or being ready but
+ * unable to take work for a reason other than being cold. Blind-trial Git isolation is normal while
+ * the trial keeps the slot busy, and a leftover to clean up on any other slot.
  */
 export function slotHasFleetIssue(slot: SlotStatus): boolean {
-  if (slot.workspaceError?.trim() || slot.configError?.trim() || slot.repoBlocker?.trim()) {
-    return true;
-  }
   if (slot.missingFromPool) return true;
+  if (slot.lifecycle === 'disabled' || !slot.enabled) return false;
+  if (slot.workspaceError?.trim() || slot.configError?.trim()) return true;
+  const runningBlindTrial = slot.lifecycle === 'busy' && isBlindTrialRepoBlocker(slot.repoBlocker);
+  if (slot.repoBlocker?.trim() && !runningBlindTrial) return true;
   if (slotHealthHasFailure(slot.health)) return true;
-  const disabled = slot.lifecycle === 'disabled' || !slot.enabled;
-  return !disabled && slot.lifecycle === 'ready' && !slot.dispatchable && !isColdReadySlot(slot);
+  return slot.lifecycle === 'ready' && !slot.dispatchable && !isColdReadySlot(slot);
 }
