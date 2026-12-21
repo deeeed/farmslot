@@ -1,9 +1,13 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { formatDiskBytes, machineDiskStatus, type MachineHealth } from '@farmslot/protocol';
+import {
+  formatDiskBytes,
+  isFleetMachineUnhealthy,
+  machineDiskStatus,
+  type MachineHealth,
+} from '@farmslot/protocol';
 
-import { isCompanionMachineUnhealthy } from '../../lib/copilot-handoff';
 import { colors, fonts, spacing, tabularNums } from '../../lib/theme';
 
 function machineBadge(machine: MachineHealth): { label: string; color: string } {
@@ -24,7 +28,7 @@ export function FleetMachineHeader({
   machineHealth?: MachineHealth;
   onAskCopilot: (machine: MachineHealth) => void;
 }) {
-  const unhealthy = isCompanionMachineUnhealthy(machineHealth);
+  const unhealthy = isFleetMachineUnhealthy(machineHealth);
   const badge = unhealthy && machineHealth ? machineBadge(machineHealth) : null;
   const disk = machineDiskStatus(machineHealth);
   const diskAlert =

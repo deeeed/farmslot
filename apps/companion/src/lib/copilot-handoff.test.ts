@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { MachineHealth, PendingDecision, SlotStatus } from '@farmslot/protocol';
+import {
+  isFleetMachineUnhealthy,
+  type MachineHealth,
+  type PendingDecision,
+  type SlotStatus,
+} from '@farmslot/protocol';
 
 import {
   buildCompanionDecisionCopilotDraft,
@@ -13,7 +18,6 @@ import {
   type CompanionRunCopilotInput,
   consumeCompanionCopilotDraft,
   copilotHandoffRoute,
-  isCompanionMachineUnhealthy,
   MAX_COMPANION_COPILOT_DRAFT_LENGTH,
   peekCompanionCopilotDraft,
   pruneCompanionCopilotDraftsForAuthority,
@@ -217,9 +221,9 @@ test('buildCompanionMachineCopilotDraft includes headroom, provider CLI mismatch
     },
   });
 
-  assert.equal(isCompanionMachineUnhealthy(sampleMachine()), false);
-  assert.equal(isCompanionMachineUnhealthy(unhealthy), true);
-  assert.equal(isCompanionMachineUnhealthy(sampleMachine({ online: false })), true);
+  assert.equal(isFleetMachineUnhealthy(sampleMachine()), false);
+  assert.equal(isFleetMachineUnhealthy(unhealthy), true);
+  assert.equal(isFleetMachineUnhealthy(sampleMachine({ online: false })), true);
 
   const draft = buildCompanionMachineCopilotDraft(unhealthy);
   assert.match(draft, /mini/);

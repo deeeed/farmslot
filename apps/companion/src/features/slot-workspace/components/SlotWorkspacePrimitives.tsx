@@ -136,7 +136,8 @@ export function recipeStatusColor(status: RecipeRunArtifactGroup['status']): str
 
 export function healthColor(val: string): string {
   if (val.includes('OK') || val === 'LOCAL' || val.includes('Wallet')) return colors.statusOk;
-  if (val.includes('FAIL') || val.includes('OFF')) return colors.statusFail;
-  if (val === '-') return colors.textMuted;
+  if (val.includes('FAIL')) return colors.statusFail;
+  // OFF is a cold device or dev server that prepare boots, not a failure.
+  if (val === '-' || val.includes('OFF')) return colors.textMuted;
   return colors.statusWarn;
 }

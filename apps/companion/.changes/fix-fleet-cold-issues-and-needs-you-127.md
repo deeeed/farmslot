@@ -1,0 +1,2 @@
+- Fleet no longer counts ready slots whose simulator, emulator, or dev server is simply off as issues. Dispatch still takes them and boots what they need. A failed probe, including `sim:FAIL`, `emu:FAIL`, and dev server `FAIL`, still counts.
+- In the slot inspector, a probe that reads `OFF` is now grey, not red.

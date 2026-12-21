@@ -12,7 +12,7 @@ export interface ShellActivityCounts {
   sessionsWaiting: number;
   runsActive: number;
   runsGated: number;
-  /** Open decision gates plus standalone native sessions waiting on the operator. */
+  /** The Needs You urgent count: waiting chats, urgent decisions, and human-gate runs. */
   needsYou: number;
 }
 
@@ -32,7 +32,8 @@ export interface ShellActivityInput {
   waitingSessions: number;
   /** Runs in the Runs page Active tab under the current global filters. */
   activeRuns: readonly Pick<RunListRow, 'status'>[];
-  pendingDecisions: number;
+  /** The Needs You urgent count (`shellNeedsYouCount`), shown as is. */
+  needsYou: number;
 }
 
 export function shellActivityCounts(input: ShellActivityInput): ShellActivityCounts {
@@ -45,7 +46,7 @@ export function shellActivityCounts(input: ShellActivityInput): ShellActivityCou
     sessionsWaiting: input.waitingSessions,
     runsActive: input.activeRuns.length,
     runsGated,
-    needsYou: input.pendingDecisions + input.waitingSessions,
+    needsYou: input.needsYou,
   };
 }
 

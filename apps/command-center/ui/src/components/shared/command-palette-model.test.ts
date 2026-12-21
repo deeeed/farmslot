@@ -66,7 +66,7 @@ test('buildCommandPaletteItems creates categorized quick actions, nav, active ru
     route: 'fleet',
     alphaEnabled: false,
     connection: 'connected',
-    decisionCount: 3,
+    needsYouCount: 3,
     runs: [
       {
         id: 'run-done',
@@ -173,7 +173,7 @@ test('buildCommandPaletteItems creates categorized quick actions, nav, active ru
     false,
   );
 
-  // Decisions carries pending badge
+  // Needs You carries the pending badge
   const decisions = items.find((i) => i.id === 'nav:decisions');
   assert.equal(decisions?.badge, '3 pending');
   assert.equal(decisions?.badgeTone, 'warn');

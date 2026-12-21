@@ -1,0 +1,2 @@
+- Added `isColdReadySlot`, `slotHealthHasFailure`, `slotHealthIsCold`, and `isSlotHealthValueFailed` so every client tells a slot whose simulator, emulator, or dev server is just off apart from one with a failed probe (`FAIL`, `sim:FAIL`, `emu:FAIL`).
+- Added `slotHasFleetIssue` and `isFleetMachineUnhealthy` (with `failingProviderCliHealth`), so Companion Fleet and the Command Center Fleet Attention filter use the same rule for what needs attention.

@@ -94,6 +94,77 @@ test('summarizeFleetCounts computes active total, busy, ready, issues, and disab
   assert.equal(fleetSlotHasIssue(slots[1]!), false);
 });
 
+test('cold ready slots are not issues; FAIL probes, blockers, and non-cold blocks still are', () => {
+  const cold = { device: 'sim:OFF', devserver: 'OFF', cdp: 'OFF' };
+  const health = (over: Partial<SlotStatus['health']>): SlotStatus['health'] => ({
+    ssh: 'OK',
+    device: 'sim:OK',
+    devserver: 'OK',
+    cdp: '-',
+    fixtures: '-',
+    ...over,
+  });
+  // The fleet refresh marks a slot with a stopped device or dev server not dispatchable.
+  const coldSim = makeSlot({ slot: 'cold-sim', dispatchable: false, health: health(cold) });
+  const coldEmu = makeSlot({
+    slot: 'cold-emu',
+    dispatchable: false,
+    health: health({ device: 'emu:OFF', devserver: '-' }),
+  });
+  const coldDevserver = makeSlot({
+    slot: 'cold-dev',
+    dispatchable: false,
+    health: health({ device: '-', devserver: 'OFF' }),
+  });
+  const failing: Array<[string, Partial<SlotStatus>]> = [
+    ['sim fail', { health: health({ device: 'sim:FAIL' }) }],
+    ['emu fail', { health: health({ device: 'emu:FAIL' }) }],
+    ['devserver fail', { health: health({ devserver: 'FAIL' }) }],
+    ['cdp fail', { health: health({ cdp: 'FAIL' }) }],
+    ['ssh fail', { health: health({ ...cold, ssh: 'FAIL' }) }],
+    ['repo blocker', { health: health(cold), repoBlocker: 'Dirty worktree' }],
+    ['config error', { health: health(cold), configError: 'bad project.json' }],
+    ['workspace error', { health: health(cold), workspaceError: 'missing' }],
+    ['ghost', { health: health(cold), missingFromPool: true }],
+    ['agent working', { health: health(cold), agent: 'working' }],
+    ['not dispatchable while warm', { health: health({}) }],
+  ];
+  for (const slot of [coldSim, coldEmu, coldDevserver]) {
+    assert.equal(fleetSlotHasIssue(slot), false, slot.slot);
+  }
+  for (const [label, overrides] of failing) {
+    const slot = makeSlot({ slot: label, dispatchable: false, ...overrides });
+    assert.equal(fleetSlotHasIssue(slot), true, label);
+  }
+  // A busy slot is never flagged for being undispatchable, so only its probes can flag it.
+  for (const device of ['sim:FAIL', 'emu:FAIL']) {
+    const busy = makeSlot({ slot: device, lifecycle: 'busy', health: health({ device }) });
+    assert.equal(fleetSlotHasIssue(busy), true, `busy ${device}`);
+  }
+  const busyDevserver = makeSlot({ lifecycle: 'busy', health: health({ devserver: 'FAIL' }) });
+  assert.equal(fleetSlotHasIssue(busyDevserver), true, 'busy devserver fail');
+  assert.equal(fleetSlotHasIssue(makeSlot({ lifecycle: 'busy', health: health(cold) })), false);
+  // A cold slot on an unhealthy host is still an issue: the host is.
+  const sickHost: SlotStatus = { ...coldSim, slot: 'cold-sick-host', machine: 'node-bad' };
+  const machines = [makeMachine({ machine: 'node-bad', online: false })];
+  assert.deepEqual(summarizeFleetCounts([coldSim, coldEmu, coldDevserver, sickHost], machines), {
+    total: 4,
+    busy: 0,
+    ready: 4,
+    issues: 1,
+    disabled: 0,
+  });
+  const issues = filterFleetSlots([coldSim, coldEmu, coldDevserver, sickHost], {
+    query: '',
+    statusFilter: 'issues',
+    machines,
+  });
+  assert.deepEqual(
+    issues.visibleSlots.map((slot) => slot.slot),
+    ['cold-sick-host'],
+  );
+});
+
 test('filterFleetSlots collapses disabled slots by default and reveals them on toggle or query', () => {
   const busySlot = makeSlot({
     slot: 'ios-1',

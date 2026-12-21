@@ -177,10 +177,10 @@ function resolveRouteIdentity(
 
     case 'decisions': {
       const gateId = input.decisionGateParam?.trim() || '';
-      const badgeLabel = gateId ? `Decision ${shortId(gateId)}` : 'Decisions';
+      const badgeLabel = gateId ? `Decision ${shortId(gateId)}` : 'Needs You';
       return {
         badgeLabel,
-        screenSummary: gateId ? `Decision gate ${gateId}` : 'Decision inbox',
+        screenSummary: gateId ? `Decision gate ${gateId}` : 'Needs You queue',
       };
     }
 

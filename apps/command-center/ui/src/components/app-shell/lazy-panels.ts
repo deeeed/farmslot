@@ -78,7 +78,7 @@ export const shellLazyPanels = createLazyViewRegistry<ShellLazyPanelKey>({
     load: () => import('../pr-dashboard/pr-board.js'),
   },
   decisions: {
-    label: 'Decisions',
+    label: 'Needs You',
     tagName: 'decision-inbox',
     load: () => import('../decisions/decision-inbox.js'),
   },

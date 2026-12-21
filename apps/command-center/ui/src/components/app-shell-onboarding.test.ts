@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
-import { litText } from '../testing/lit-text.js';
+import { litBinding, litText } from '../testing/lit-text.js';
 
 import {
   renderAppShellNoAccessStyles,
@@ -123,6 +123,11 @@ mock.module('../utils/pinned-slots.js', {
 
 const { FarmApp } = await import('./app-shell.js');
 const { renderShellSidebar } = await import('./app-shell/sidebar-renderers.js');
+const { shellActivityForHost } = await import('./app-shell/activity-bar.js');
+const { renderQuickActionsLauncher } = await import('./app-shell/quick-actions-renderers.js');
+const { renderQuickActionsMenu } = await import('./app-shell/quick-actions-menu.js');
+const { renderCommandPalette } = await import('./app-shell/overlays-renderers.js');
+const { shellLazyPanels } = await import('./app-shell/lazy-panels.js');
 
 function createShellFixture(overrides: Record<string, unknown> = {}) {
   const app = Object.create(FarmApp.prototype) as Record<string, unknown>;
@@ -223,7 +228,7 @@ test('connected sidebar renders six primary routes, full-height Pinned Workspace
     shownWorkspaceAccess: 'farm',
     route: 'fleet',
     _sidebarExpanded: true,
-    decisionCount: 0,
+    needsYouCount: 2,
     violationCount: 0,
     runs: [],
     fleetSlots: [],
@@ -259,6 +264,8 @@ test('connected sidebar renders six primary routes, full-height Pinned Workspace
     'config',
   ]);
   assert.match(rendered, /data-sidebar-section="?runs[\s\S]*?fa-badge-count">3</);
+  // The sidebar badges the shell's Needs You count, the same one every other badge shows.
+  assert.match(rendered, /data-testid="sidebar-needs-you-badge"[^>]*>2</);
   const dropsIndex = rendered.indexOf('data-sidebar-section=drops');
   const pinnedIndex = rendered.indexOf('data-testid="sidebar-pinned-region"');
   const settingsIndex = rendered.indexOf('data-testid="sidebar-settings"');
@@ -266,4 +273,116 @@ test('connected sidebar renders six primary routes, full-height Pinned Workspace
   assert.doesNotMatch(rendered, /data-sidebar-group="secondary"/);
   assert.doesNotMatch(rendered, /52vh/);
   assert.match(rendered, /fa-sidebar-scroll \{\s*flex: 1;\s*min-height: 0;\s*overflow-y: auto;/);
+});
+
+const at = (minute: number) => new Date(Date.UTC(2026, 11, 20, 10, minute)).toISOString();
+
+function needsYouShell() {
+  const gate = {
+    id: 'gate',
+    type: 'engine_human_gate',
+    slotId: null,
+    title: 'gate',
+    description: '',
+    context: {},
+    actions: [],
+    createdAt: at(1),
+    runMeta: { runId: 'r1', flowType: 'dev', ticketOrPr: 'DEMO-1' },
+  };
+  const retro = { ...gate, id: 'retro', type: 'retrospective', runMeta: undefined };
+  const run = (id: string, decisions: unknown[]) => ({
+    id,
+    familyId: id,
+    lane: 'production',
+    flowType: 'dev',
+    status: 'human-gating',
+    project: 'shop',
+    ticketOrPr: 'DEMO-1',
+    summary: `Run ${id}`,
+    branch: `feat/${id}`,
+    taskFile: null,
+    slotId: null,
+    steps: [],
+    decisions,
+    createdAt: at(0),
+    updatedAt: at(0),
+  });
+  const chat = {
+    id: 'chat-1',
+    executionNodeId: 'mac-1',
+    cwd: '/work/shop',
+    state: 'waiting',
+    name: 'chat',
+    pendingRequestSince: at(0),
+  };
+  return createShellFixture({
+    connection: 'connected',
+    shownWorkspaceAccess: 'farm',
+    route: 'fleet',
+    _sidebarExpanded: true,
+    needsYouCount: 0,
+    violationCount: 0,
+    decisions: [gate, retro],
+    runs: [run('r1', [gate]), run('r2', [])],
+    fleetSlots: [],
+    pinnedSlots: [],
+    pinnedNativeSessionsByKey: new Map([['mac-1:chat-1', chat]]),
+    pinnedCopilotSession: null,
+    pinnedCopilotQuery: { state: { status: 'ready' } },
+    copilotNeedsAttention: false,
+    tmuxWorkers: [],
+    globalFilters: { projects: [], machines: [] },
+    workerObservation: { status: 'ready' },
+    workerReadDelay: { current: undefined },
+    updateStatus: null,
+    quickActionsOpen: false,
+    commandPaletteOpen: true,
+    featureFlags: { copilot: true, copilotOverlay: false, devices: true, drops: true },
+  });
+}
+
+test('the shell rederives Needs You from each queue input and every badge shows that count', async () => {
+  const app = needsYouShell();
+  const willUpdate = Reflect.get(FarmApp.prototype, 'willUpdate');
+  // A waiting chat, the gate (its run r1 counts once), and gated run r2; not the retrospective.
+  Reflect.apply(willUpdate, app, [new Map([['decisions', []]])]);
+  assert.equal(app.needsYouCount, 3);
+  for (const input of [
+    'decisions',
+    'runs',
+    'globalFilters',
+    'fleetSlots',
+    'pinnedNativeSessionsByKey',
+    'pinnedCopilotSession',
+  ]) {
+    app.needsYouCount = -1;
+    Reflect.apply(willUpdate, app, [new Map([[input, undefined]])]);
+    assert.equal(app.needsYouCount, 3, `${input} change rederives the count`);
+  }
+  app.needsYouCount = -1;
+  Reflect.apply(willUpdate, app, [new Map([['violationCount', 0]])]);
+  assert.equal(app.needsYouCount, -1, 'an unrelated change keeps the derived count');
+  app.needsYouCount = 3;
+
+  const sidebar = litText(renderShellSidebar(app as never, 2));
+  assert.match(sidebar, /data-testid="sidebar-needs-you-badge"[^>]*>3</);
+  assert.equal(shellActivityForHost(app as never, []).needsYou, 3);
+  assert.match(
+    litText(renderQuickActionsLauncher(app as never)),
+    /data-testid="quick-actions-pending">3</,
+  );
+  assert.match(
+    litText(renderQuickActionsMenu(app as never)),
+    /#decisions[\s\S]*?data-testid="quick-action-badge">3</,
+  );
+  // The real palette builder, registered by its lazy loader, renders Needs You with the count.
+  await shellLazyPanels.load('command-palette');
+  const items = litBinding(renderCommandPalette(app as never), '.items=');
+  const needsYou = Array.isArray(items)
+    ? items.find((item) => Reflect.get(item, 'id') === 'nav:decisions')
+    : undefined;
+  assert.deepEqual(
+    [Reflect.get(needsYou, 'title'), Reflect.get(needsYou, 'badge')],
+    ['Needs You', '3 pending'],
+  );
 });

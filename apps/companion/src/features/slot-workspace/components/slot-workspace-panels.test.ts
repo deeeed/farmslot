@@ -270,6 +270,14 @@ test('pure helpers retain expected classification and tone behavior', async () =
   assert.equal(panels.shouldOpenFocusedArtifactAsDiff('report.txt'), false);
   assert.equal(panels.familyRetrosCockpitValue(null), '-');
   assert.equal(panels.healthColor('OK'), panels.healthColor('LOCAL'));
+  // A cold device or dev server reads muted like an unprobed value; only FAIL reads red.
+  for (const off of ['OFF', 'sim:OFF', 'emu:OFF']) {
+    assert.equal(panels.healthColor(off), panels.healthColor('-'), off);
+  }
+  for (const fail of ['FAIL', 'sim:FAIL', 'emu:FAIL']) {
+    assert.notEqual(panels.healthColor(fail), panels.healthColor('-'), fail);
+    assert.notEqual(panels.healthColor(fail), panels.healthColor('OK'), fail);
+  }
   assert.notEqual(panels.recipeStatusColor('pass'), panels.recipeStatusColor('fail'));
   const onArtifacts = () => undefined;
   const onDiff = () => undefined;

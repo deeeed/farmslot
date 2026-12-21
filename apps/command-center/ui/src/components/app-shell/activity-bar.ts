@@ -1,6 +1,7 @@
 import {
   type CopilotRuntimeSession,
   type NativeSessionInfo,
+  type PendingDecision,
   type RunListRow,
   selectWaitingStandaloneNativeSessions,
   type SlotStatus,
@@ -8,6 +9,11 @@ import {
 
 import { resolveLocalGatewayMachine } from '../../utils/local-gateway-machine.js';
 import { isPinnedNativeSessionVisible, type ShellRoute } from '../app-shell-nav-model.js';
+import {
+  buildNeedsYouQueue,
+  selectShellWaitingSessions,
+  type ShellWaitingHost,
+} from '../decisions/needs-you-model.js';
 import { type ShellActivityCounts, shellActivityCounts } from '../shared/summary-bar-model.js';
 
 import type { AppShellHost } from './types.js';
@@ -22,12 +28,32 @@ interface ActivityHost {
   pinnedCopilotSession: Pick<CopilotRuntimeSession, 'nativeSession'> | null;
   globalFilters: AppShellHost['globalFilters'];
   fleetSlots: readonly Pick<SlotStatus, 'machine' | 'health'>[];
-  decisionCount: number;
+  needsYouCount: number;
+}
+
+/**
+ * The Needs You urgent count: waiting chats, urgent decisions, and human-gate runs, each once, in
+ * the global filters. The shell computes it once so every badge shows the queue Needs You opens.
+ */
+export function shellNeedsYouCount(
+  host: ShellWaitingHost & {
+    fleetSlots: readonly Pick<SlotStatus, 'slot' | 'machine' | 'project' | 'health'>[];
+  },
+  decisions: readonly PendingDecision[],
+  activeRuns: readonly RunListRow[],
+): number {
+  return buildNeedsYouQueue({
+    decisions,
+    waitingSessions: selectShellWaitingSessions(host),
+    activeRuns,
+    filters: host.globalFilters,
+    slots: host.fleetSlots,
+  }).urgent.length;
 }
 
 /**
  * Session, run, and attention counts for the slim activity bar, in the same global-filter scope
- * as their destinations: `activeRuns` is the Runs Active tab and `decisionCount` the Inbox scope.
+ * as their destinations: `activeRuns` is the Runs Active tab and `needsYouCount` the Needs You queue.
  */
 export function shellActivityForHost(
   host: ActivityHost,
@@ -43,7 +69,7 @@ export function shellActivityForHost(
     sessions,
     waitingSessions: waiting.length,
     activeRuns,
-    pendingDecisions: host.decisionCount,
+    needsYou: host.needsYouCount,
   });
 }
 

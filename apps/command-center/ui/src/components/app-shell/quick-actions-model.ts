@@ -18,7 +18,8 @@ export interface QuickActionItem {
 
 export interface QuickActionsInput {
   featureFlags: Readonly<FeatureFlagsMap>;
-  decisionCount: number;
+  /** Needs You urgent count, badged on the Needs You entry. */
+  needsYouCount: number;
   /** Whether the Co-Pilot overlay can open on the current route. */
   copilotOverlayAvailable: boolean;
   /** The primary Co-Pilot's persona name (`copilotDisplayName`), e.g. `lead`. */
@@ -33,7 +34,7 @@ const PRIMARY_ROUTES: readonly { route: ShellRoute; href: string }[] = [
   { route: 'config', href: '#settings' },
 ];
 
-/** `✦` launcher contents: Co-Pilot first, then Dispatch / Decisions / Settings, then overflow. */
+/** `✦` launcher contents: Co-Pilot first, then Dispatch / Needs You / Settings, then overflow. */
 export function quickActionItems(input: QuickActionsInput): QuickActionItem[] {
   const items: QuickActionItem[] = [];
   if (input.copilotOverlayAvailable) {
@@ -54,7 +55,7 @@ export function quickActionItems(input: QuickActionsInput): QuickActionItem[] {
       icon: nav.icon,
       href,
       tier: 'primary',
-      ...(route === 'decisions' && input.decisionCount > 0 ? { badge: input.decisionCount } : {}),
+      ...(route === 'decisions' && input.needsYouCount > 0 ? { badge: input.needsYouCount } : {}),
     });
   }
   for (const hidden of input.hiddenControls ?? []) {

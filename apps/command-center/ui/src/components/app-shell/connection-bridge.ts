@@ -7,7 +7,6 @@ import {
   type TmuxWorkerListResult,
 } from '@farmslot/protocol';
 import { nativeObservationQuery, resourceQuery } from '@farmslot/protocol/client-cache';
-import { evidenceOnlyDecisionIds } from '@farmslot/review-dispatch';
 
 import { gateway } from '../../gateway-client.js';
 import {
@@ -32,7 +31,6 @@ import { QUICK_ASKS_CHANGED, type QuickAsksChangedDetail } from '../../utils/qui
 import { createUiUpdatePoller, getCurrentLoadedEntryAsset } from '../../utils/ui-update-check.js';
 import { nextSignInSecret } from '../app-shell-sign-in.js';
 import type { CopilotPromptRequestDetail } from '../chat/copilot-handoff-prompts.js';
-import { filterDecisionsForGlobalFilters } from '../decisions/decision-filters.js';
 import {
   getGlobalFileTransfers,
   subscribeFileTransferStore,
@@ -144,13 +142,6 @@ export function syncShellState(host: AppShellHost, s: AppState): void {
   host.connection = s.connection;
   host.hydrated = isFullyHydrated(s.hydrated);
   host.githubQuota = s.githubQuota;
-  const evidenceOnly = evidenceOnlyDecisionIds(s.decisions);
-  // Same scope as the Inbox, so the ✦ badge, `Needs you`, and the destination agree.
-  host.decisionCount = filterDecisionsForGlobalFilters(
-    s.decisions.filter((decision) => !evidenceOnly.has(decision.id)),
-    s.globalFilters,
-    s.fleet?.slots ?? EMPTY_SLOTS,
-  ).length;
   host.violationCount = s.violations.length;
   host.runs = s.runs;
   host.globalFilters = s.globalFilters;

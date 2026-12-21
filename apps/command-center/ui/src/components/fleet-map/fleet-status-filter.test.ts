@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { SlotStatus } from '@farmslot/protocol';
+import { DISK_GB, type MachineHealth, type SlotStatus } from '@farmslot/protocol';
 
 import { litText } from '../../testing/lit-text.js';
 
@@ -83,6 +83,74 @@ test('computeFleetStatusCounts and matchesFleetStatusFilter categorize ready, ac
   assert.equal(matchesFleetStatusFilter(unhealthy, 'attention'), true);
   assert.equal(matchesFleetStatusFilter(unhealthy, 'ready'), false);
   assert.equal(matchesFleetStatusFilter(decisionWaiting, 'attention', 1), true);
+});
+
+test('Attention skips cold OFF slots and flags FAIL probes, ghosts, and unhealthy hosts like Companion', () => {
+  const health = (over: Partial<SlotStatus['health']>): SlotStatus['health'] => ({
+    ssh: 'OK',
+    device: 'sim:OK',
+    devserver: 'OK',
+    cdp: '-',
+    fixtures: 'OK',
+    ...over,
+  });
+  const cold = [
+    slot({
+      slot: 'cold-sim',
+      dispatchable: false,
+      health: health({ device: 'sim:OFF', devserver: 'OFF', cdp: 'OFF' }),
+    }),
+    slot({ slot: 'cold-emu', dispatchable: false, health: health({ device: 'emu:OFF' }) }),
+  ];
+  for (const s of cold) assert.equal(matchesFleetStatusFilter(s, 'attention'), false, s.slot);
+
+  const failing: Array<[string, Partial<SlotStatus>]> = [
+    ['sim fail', { health: health({ device: 'sim:FAIL' }) }],
+    ['emu fail', { health: health({ device: 'emu:FAIL' }) }],
+    ['devserver fail', { health: health({ devserver: 'FAIL' }) }],
+    ['cdp fail', { health: health({ cdp: 'FAIL' }) }],
+    ['ghost', { missingFromPool: true }],
+    ['workspace error', { workspaceError: 'missing' }],
+  ];
+  for (const [label, overrides] of failing) {
+    assert.equal(
+      matchesFleetStatusFilter(slot({ slot: label, ...overrides }), 'attention'),
+      true,
+      label,
+    );
+  }
+
+  const sickHost: MachineHealth = { machine: 'local', online: false, headroom: 'red' };
+  assert.equal(matchesFleetStatusFilter(cold[0]!, 'attention', 0, sickHost), true);
+  assert.equal(
+    computeFleetStatusCounts(cold, undefined, new Map([['local', sickHost]])).attention,
+    2,
+  );
+  assert.equal(computeFleetStatusCounts(cold).attention, 0);
+
+  // Ready but undispatchable while warm: something other than coldness blocks it.
+  const blocked = slot({ slot: 'blocked', dispatchable: false, health: health({}) });
+  assert.equal(matchesFleetStatusFilter(blocked, 'attention'), true);
+
+  // A disk alert alone flags the host even with green headroom.
+  const lowDisk: MachineHealth = {
+    machine: 'local',
+    online: true,
+    headroom: 'green',
+    system: {
+      cpuPercent: 10,
+      memoryPercent: 10,
+      memoryUsedGb: 1,
+      memoryTotalGb: 10,
+      diskPercent: 80,
+      loadAvg1: 0,
+      loadAvg5: 0,
+      collectedAt: '2026-12-21T00:00:00.000Z',
+      diskFreeBytes: 40 * DISK_GB,
+      diskTotalBytes: 200 * DISK_GB,
+    },
+  };
+  assert.equal(matchesFleetStatusFilter(cold[0]!, 'attention', 0, lowDisk), true);
 });
 
 test('matchesFleetSearch matches slot id, project, machine, branch, taskId, and manual reservation metadata', () => {
