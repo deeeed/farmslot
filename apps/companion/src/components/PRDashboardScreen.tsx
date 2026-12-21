@@ -324,8 +324,15 @@ export function PRDashboardScreen() {
   );
 
   const listRef = useRef<FlashListRef<PRDashboardRow>>(null);
-  const { scrollY, contentHeight, viewportHeight, scrollHandler, onContentSizeChange, onLayout } =
-    useCollapsibleHeaderScroll();
+  const {
+    scrollY,
+    contentHeight,
+    viewportHeight,
+    scrollHandler,
+    onContentSizeChange,
+    onLayout,
+    reset,
+  } = useCollapsibleHeaderScroll();
   const scrollToTop = useCallback(() => {
     listRef.current?.scrollToOffset({ offset: 0, animated: true });
   }, []);
@@ -529,6 +536,12 @@ export function PRDashboardScreen() {
     ],
   );
 
+  // The empty state replaces the list, so nothing could scroll a collapsed title back.
+  const showEmpty = visibleRows.length === 0 && !loading;
+  useEffect(() => {
+    if (showEmpty) reset();
+  }, [reset, showEmpty]);
+
   return (
     <View testID="companion-screen-prs" collapsable={false} style={baseStyles.container}>
       <CollapsibleHeaderBar
@@ -537,7 +550,7 @@ export function PRDashboardScreen() {
         rightSlot={<HeaderFilterButton />}
         onPressTitle={scrollToTop}
       />
-      {visibleRows.length === 0 && !loading ? (
+      {showEmpty ? (
         <View style={[styles.emptyContainer, { paddingBottom: insets.bottom }]}>
           {header}
           <Text style={baseStyles.textSecondary}>

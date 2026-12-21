@@ -7,7 +7,7 @@ import type { CopilotCardModel } from '../../lib/sessions-screen';
 import { buildSessionListItems } from '../../lib/workbench-sessions';
 import type { ResolvedWatchlistItem } from '../../store/watchlist-model';
 
-import { filterWatchSectionBySearch, watchSearchTerms } from './workers-list-model';
+import { filterWatchSectionBySearch } from './workers-list-model';
 
 const copilotCard: CopilotCardModel = {
   title: 'Co-Pilot',
@@ -57,16 +57,6 @@ const watchTypes = (query: string) =>
     workerRows: [],
   }).map((item) => item.type);
 
-test('watchSearchTerms keeps free text and qualifier values, dropping state/kind/lease', () => {
-  assert.deepEqual(watchSearchTerms('  Header  pr:#3183 state:active kind:native repo:farmslot '), [
-    'header',
-    '3183',
-    'farmslot',
-  ]);
-  assert.deepEqual(watchSearchTerms('state:closed'), []);
-  assert.deepEqual(watchSearchTerms(''), []);
-});
-
 test('an empty search keeps the Co-Pilot card and every watched item', () => {
   assert.deepEqual(watchTypes(''), [
     'copilot-pinned',
@@ -76,8 +66,28 @@ test('an empty search keeps the Co-Pilot card and every watched item', () => {
     'watch-entry',
     'watch-entry',
   ]);
-  // Only qualifiers that say nothing about card text: nothing is narrowed.
+  assert.equal(watchTypes('   ').length, 6);
+});
+
+test('Watchlist search follows the Sessions grammar: kind, state, run, branch and quoted text', () => {
+  assert.deepEqual(watchTypes('kind:run'), [
+    'watch-header',
+    'orchestrator-watch',
+    'orchestrator-watch',
+  ]);
+  assert.deepEqual(watchTypes('kind:terminal'), ['watch-header', 'watch-entry', 'watch-entry']);
+  assert.deepEqual(watchTypes('kind:copilot'), ['copilot-pinned']);
+  // Every watched card here is live, so state:closed keeps none of them.
   assert.equal(watchTypes('state:active').length, 6);
+  assert.deepEqual(watchTypes('state:closed'), []);
+  assert.deepEqual(watchTypes('run:run-2'), ['watch-header', 'orchestrator-watch']);
+  assert.deepEqual(watchTypes('branch:feat/header-polish'), ['watch-header', 'watch-entry']);
+  assert.deepEqual(watchTypes('"Header polish"'), ['watch-header', 'orchestrator-watch']);
+  // Cards carry no PR or ticket facts: those qualifiers never match by accident.
+  assert.deepEqual(watchTypes('pr:3183'), []);
+  assert.deepEqual(watchTypes('ticket:FS-12'), []);
+  // Text the grammar refuses shows no watched cards, like the session rows.
+  assert.deepEqual(watchTypes('kind:bogus'), []);
 });
 
 test('a search narrows watched runs, tmux panes and the Co-Pilot card to matches', () => {
@@ -97,7 +107,6 @@ test('a search narrows watched runs, tmux panes and the Co-Pilot card to matches
     ['macwork:%1'],
   );
   assert.deepEqual(watchTypes('header'), ['watch-header', 'orchestrator-watch', 'watch-entry']);
-  assert.deepEqual(watchTypes('pr:3183'), ['watch-header', 'orchestrator-watch']);
   assert.deepEqual(watchTypes('copilot'), ['copilot-pinned']);
   assert.deepEqual(watchTypes('opus'), ['copilot-pinned']);
 });

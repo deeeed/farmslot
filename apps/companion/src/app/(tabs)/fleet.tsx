@@ -420,8 +420,6 @@ function FleetScreen() {
     [openMachineCopilot, repairWorktrees, toggleDisabledSlots],
   );
 
-  const subBarOverlay = listItems.length > 0;
-
   const listHeader = useMemo(
     () => (
       <View style={styles.listHeader}>
@@ -431,11 +429,12 @@ function FleetScreen() {
           scrollY={scrollY}
           onLayout={onTitleLayout}
         />
-        {fleet && subBarOverlay ? <View style={{ height: measuredSubBarHeight }} /> : null}
+        {/* The list stays mounted when no slot matches, so the bar always overlays this slot. */}
+        <View style={{ height: measuredSubBarHeight }} />
         <FleetRecoveryControl slots={scopedSlots} />
       </View>
     ),
-    [fleet, measuredSubBarHeight, onTitleLayout, scopedSlots, scrollY, subBarOverlay, summaryText],
+    [measuredSubBarHeight, onTitleLayout, scopedSlots, scrollY, summaryText],
   );
 
   return (
@@ -446,7 +445,7 @@ function FleetScreen() {
         alwaysShowTitle={!fleet}
         rightSlot={<HeaderFilterButton />}
         onPressTitle={fleet ? scrollToTop : undefined}
-        searchTrigger={fleet && subBarOverlay ? collapsibleScroll.searchTrigger : undefined}
+        searchTrigger={fleet ? collapsibleScroll.searchTrigger : undefined}
       />
       <ResourceReadStatus
         observation={observation}
@@ -466,7 +465,6 @@ function FleetScreen() {
             scroll={collapsibleScroll}
             maxHeight={measuredSubBarHeight}
             onMeasuredHeight={setMeasuredSubBarHeight}
-            overlay={listItems.length > 0}
           >
             <FleetSummaryControls
               counts={fleetCounts}

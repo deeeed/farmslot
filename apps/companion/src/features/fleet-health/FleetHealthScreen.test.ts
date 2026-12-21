@@ -168,8 +168,17 @@ test.beforeEach(() => {
 test('the screen shows the gateway, nodes and incidents, and a node expands in place', async () => {
   const markup = await render();
   // The collapsible header leads: back button in the bar, then the large title above the content.
-  assert.ok(markup.indexOf('data-testid="back"') < markup.indexOf('companion-large-title'));
-  assert.ok(markup.indexOf('companion-large-title') < markup.indexOf('fleet-health-recheck'));
+  const order = ['data-testid="back"', 'companion-large-title', 'fleet-health-recheck'].map((id) =>
+    markup.indexOf(id),
+  );
+  assert.ok(
+    order.every((at) => at >= 0),
+    'back, title and recheck are all on screen',
+  );
+  assert.deepEqual(
+    [...order].sort((a, b) => a - b),
+    order,
+  );
   assert.match(markup, /v1\.2\.3 · protocol 7 · up 1m/);
   assert.match(markup, /studio disconnected/);
   assert.match(markup, /Older than the gateway/);

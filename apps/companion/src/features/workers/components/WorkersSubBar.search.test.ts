@@ -17,7 +17,7 @@ interface PrimitiveProps {
   placeholderTextColor?: string;
   color?: string;
   name?: string;
-  ref?: { current: unknown };
+  ref?: (node: { focus: () => void } | null) => void;
 }
 
 interface ScrollHandlers {
@@ -26,7 +26,9 @@ interface ScrollHandlers {
     contentSize: { height: number };
     layoutMeasurement: { height: number };
   }) => void;
+  onBeginDrag: () => void;
   onEndDrag: () => void;
+  onMomentumBegin: () => void;
   onMomentumEnd: () => void;
 }
 
@@ -44,13 +46,34 @@ function Primitive({ children, ...rest }: PrimitiveProps) {
 }
 let focusCalls = 0;
 let scrollHandlers: ScrollHandlers | undefined;
+/** Targets handed to `withTiming`: a snap must animate, not jump. */
+const timings: number[] = [];
+/** Writes per shared value: a scroll write during a snap would cancel it mid-fade. */
+const writeCounts = new WeakMap<object, number>();
+const writesTo = (shared: object) => writeCounts.get(shared) ?? 0;
 /** Stands in for the native input: the hook focuses it through the ref the sub-bar hands down. */
 function TextInputStub(props: PrimitiveProps) {
   const { ref } = props;
   useLayoutEffect(() => {
-    if (ref) ref.current = { focus: () => (focusCalls += 1) };
-  });
+    ref?.({ focus: () => (focusCalls += 1) });
+    return () => ref?.(null);
+  }, [ref]);
   return React.createElement(Primitive, props);
+}
+function useSharedValueStub<T>(initial: T) {
+  return useState(() => {
+    let current = initial;
+    const shared = {
+      get value() {
+        return current;
+      },
+      set value(next: T) {
+        writeCounts.set(shared, writesTo(shared) + 1);
+        current = next;
+      },
+    };
+    return shared;
+  })[0];
 }
 
 mock.module('react-native', {
@@ -95,8 +118,11 @@ mock.module('react-native-reanimated', {
         return fn();
       },
     }),
-    useSharedValue: <T>(initial: T) => useState(() => ({ value: initial }))[0],
-    withTiming: <T>(value: T) => value,
+    useSharedValue: useSharedValueStub,
+    withTiming: (value: number) => {
+      timings.push(value);
+      return value;
+    },
   },
 });
 mock.module('@shopify/flash-list', { namedExports: { FlashList: Primitive } });
@@ -127,11 +153,17 @@ async function mountSessionsChrome() {
     await import('../../../components/use-collapsible-header-scroll');
   let latest: CollapsibleHeaderScrollState | undefined;
   let setQuery: (value: string) => void = () => undefined;
+  let setSearchShown: (value: boolean) => void = () => undefined;
+  let setBarHeight: (value: number) => void = () => undefined;
   function Harness() {
     const [query, setQueryState] = useState('');
+    const [searchShown, setSearchShownState] = useState(true);
+    const [barHeight, setBarHeightState] = useState(SUB_BAR_HEIGHT);
     setQuery = setQueryState;
+    setSearchShown = setSearchShownState;
+    setBarHeight = setBarHeightState;
     const scroll = useCollapsibleHeaderScroll({
-      subBarHeight: SUB_BAR_HEIGHT,
+      subBarHeight: barHeight,
       searchQuery: query,
     });
     latest = scroll;
@@ -145,23 +177,25 @@ async function mountSessionsChrome() {
       }),
       React.createElement(CollapsibleSubBar, {
         scroll,
-        maxHeight: SUB_BAR_HEIGHT,
-        children: React.createElement(WorkersSubBar, {
-          facet: 'all',
-          facetCounts: {},
-          kind: 'all',
-          showsPanes: false,
-          workerFilter: 'adhoc',
-          workerFilterOptions: [],
-          sessionGroup: 'hierarchy',
-          sessionQuery: query,
-          searchError: '',
-          search: scroll.search,
-          onOpenFilters: () => undefined,
-          onChangeWorkerFilter: () => undefined,
-          onChangeSessionGroup: () => undefined,
-          onChangeSessionQuery: setQueryState,
-        }),
+        maxHeight: barHeight,
+        children:
+          searchShown &&
+          React.createElement(WorkersSubBar, {
+            facet: 'all',
+            facetCounts: {},
+            kind: 'all',
+            showsPanes: false,
+            workerFilter: 'adhoc',
+            workerFilterOptions: [],
+            sessionGroup: 'hierarchy',
+            sessionQuery: query,
+            searchError: '',
+            search: scroll.search,
+            onOpenFilters: () => undefined,
+            onChangeWorkerFilter: () => undefined,
+            onChangeSessionGroup: () => undefined,
+            onChangeSessionQuery: setQueryState,
+          }),
       }),
     );
   }
@@ -189,10 +223,14 @@ async function mountSessionsChrome() {
   return {
     state,
     scrollTo,
+    beginDrag: () => act(async () => handlers().onBeginDrag()),
     endDrag: () => act(async () => handlers().onEndDrag()),
+    momentumBegin: () => act(async () => handlers().onMomentumBegin()),
     momentumEnd: () => act(async () => handlers().onMomentumEnd()),
     rerender: () => act(async () => root.render(React.createElement(Harness))),
     setQuery: (value: string) => act(async () => setQuery(value)),
+    setSearchShown: (value: boolean) => act(async () => setSearchShown(value)),
+    setBarHeight: (value: number) => act(async () => setBarHeight(value)),
     unmount: async () => {
       await act(async () => root.unmount());
       restore();
@@ -248,23 +286,29 @@ test('the sub-bar rides below the large title, snaps open or hidden, and never s
     assert.equal(translateY(), TITLE_HEIGHT);
     assert.equal(subBar().opacity, 1);
     // Within the title, scrolling keeps the sub-bar open and riding below it.
+    await chrome.beginDrag();
     await chrome.scrollTo(30);
     await chrome.rerender();
     assert.equal(offset(), 0);
     assert.equal(translateY(), TITLE_HEIGHT - 30);
-    // Past the title and its own slot, a drag stopping past halfway snaps hidden.
+    // Past the title and its own slot, a drag stopping past halfway animates fully hidden.
     await chrome.scrollTo(200);
     await chrome.scrollTo(185);
     assert.equal(offset(), 33);
+    timings.length = 0;
     await chrome.endDrag();
+    assert.deepEqual(timings, [SUB_BAR_HEIGHT], 'the snap animates rather than jumps');
     assert.equal(offset(), SUB_BAR_HEIGHT);
     await chrome.rerender();
     assert.equal(subBar().opacity, 0, 'fully faded, not frozen mid-fade');
     assert.equal(translateY(), -SUB_BAR_HEIGHT);
-    // A fling that settles under halfway snaps back open.
+    // A fling that settles under halfway animates back open.
+    await chrome.momentumBegin();
     await chrome.scrollTo(160);
     assert.equal(offset(), 23);
+    timings.length = 0;
     await chrome.momentumEnd();
+    assert.deepEqual(timings, [0]);
     assert.equal(offset(), 0);
     await chrome.rerender();
     assert.equal(subBar().opacity, 1);
@@ -280,6 +324,7 @@ test('focus or a non-empty query locks the sub-bar open', async () => {
     const offset = () => chrome.state().subBarOffset.value;
     await act(async () => shown.get('companion-sessions-search')?.onFocus?.());
     assert.equal(chrome.state().subBarLocked, true);
+    await chrome.beginDrag();
     await chrome.scrollTo(400);
     await chrome.scrollTo(600);
     await chrome.endDrag();
@@ -288,13 +333,21 @@ test('focus or a non-empty query locks the sub-bar open', async () => {
     await act(async () => shown.get('companion-sessions-search')?.onBlur?.());
     await chrome.setQuery('repo:farm');
     assert.equal(chrome.state().subBarLocked, true);
+    await chrome.beginDrag();
     await chrome.scrollTo(900);
     assert.equal(offset(), 0, 'a non-empty query never hides');
 
     await chrome.setQuery('');
     assert.equal(chrome.state().subBarLocked, false);
+    await chrome.beginDrag();
     await chrome.scrollTo(1000);
     assert.equal(offset(), SUB_BAR_HEIGHT, 'cleared and blurred, it hides again');
+
+    // An input that unmounts while focused can no longer blur: the lock goes with it.
+    await act(async () => shown.get('companion-sessions-search')?.onFocus?.());
+    assert.equal(chrome.state().subBarLocked, true);
+    await chrome.setSearchShown(false);
+    assert.equal(chrome.state().subBarLocked, false);
   } finally {
     await chrome.unmount();
   }
@@ -305,6 +358,7 @@ test('the collapsed header search icon reopens the sub-bar and focuses search in
   focusCalls = 0;
   const chrome = await mountSessionsChrome();
   try {
+    await chrome.beginDrag();
     await chrome.scrollTo(100);
     await chrome.scrollTo(400);
     await chrome.endDrag();
@@ -312,9 +366,60 @@ test('the collapsed header search icon reopens the sub-bar and focuses search in
     await chrome.rerender();
     const trigger = shown.get('companion-header-search-trigger');
     assert.ok(trigger?.onPress, 'the search icon is in the compact bar');
+    timings.length = 0;
     await act(async () => trigger.onPress?.());
+    assert.ok(timings.includes(0), 'the sub-bar animates open');
     assert.equal(chrome.state().subBarOffset.value, 0, 'the sub-bar is open again');
     assert.equal(focusCalls, 1, 'the search input took focus');
+  } finally {
+    await chrome.unmount();
+  }
+});
+
+test('a trailing scroll event never cancels a running snap', async () => {
+  shown.clear();
+  const chrome = await mountSessionsChrome();
+  try {
+    const offsetValue = chrome.state().subBarOffset;
+    await chrome.beginDrag();
+    await chrome.scrollTo(200);
+    await chrome.scrollTo(185);
+    await chrome.endDrag();
+    assert.equal(offsetValue.value, SUB_BAR_HEIGHT);
+    const writes = writesTo(offsetValue);
+    // Same-position and residual events after the drag leave the animation alone.
+    await chrome.scrollTo(185);
+    await chrome.scrollTo(187);
+    assert.equal(writesTo(offsetValue), writes, 'no write cancels the snap');
+    // A fling takes the offset back.
+    await chrome.momentumBegin();
+    await chrome.scrollTo(170);
+    // 17px up from the last position seen (187), not from where the snap began.
+    assert.equal(offsetValue.value, 31);
+    await chrome.momentumEnd();
+    assert.equal(offsetValue.value, SUB_BAR_HEIGHT);
+    // Scrolling back to the top (a tap on the title) always opens it, snap or not.
+    await chrome.scrollTo(2);
+    assert.equal(offsetValue.value, 0);
+  } finally {
+    await chrome.unmount();
+  }
+});
+
+test('a new measured bar height keeps a hidden sub-bar fully hidden', async () => {
+  shown.clear();
+  const chrome = await mountSessionsChrome();
+  try {
+    await chrome.beginDrag();
+    await chrome.scrollTo(100);
+    await chrome.scrollTo(400);
+    await chrome.endDrag();
+    assert.equal(chrome.state().subBarOffset.value, SUB_BAR_HEIGHT);
+    await chrome.setBarHeight(72);
+    assert.equal(chrome.state().subBarOffset.value, 72);
+    assert.equal(chrome.state().searchTrigger.hiddenProgress.value, 1);
+    await chrome.setBarHeight(40);
+    assert.equal(chrome.state().subBarOffset.value, 40);
   } finally {
     await chrome.unmount();
   }

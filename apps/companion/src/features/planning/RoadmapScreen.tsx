@@ -232,7 +232,8 @@ const styles = StyleSheet.create({
   stageText: { color: colors.textMuted, fontSize: fonts.sizeXs },
   stageTextSelected: { color: colors.accent, fontWeight: '900' },
   error: { color: colors.statusFail, fontSize: fonts.sizeSm, paddingHorizontal: spacing.lg },
-  list: { gap: spacing.md, padding: spacing.lg },
+  // No top padding: the overlay filter bar lines up with the large title's measured bottom.
+  list: { gap: spacing.md, paddingBottom: spacing.lg, paddingHorizontal: spacing.lg },
   empty: { color: colors.textMuted, fontSize: fonts.sizeSm, paddingVertical: spacing.xl },
   deliveredGroup: { gap: spacing.md, paddingVertical: spacing.md },
   card: {

@@ -113,8 +113,20 @@ test('a saved empty result still reports that its refresh failed', async () => {
   assert.match(markup, /analytics-empty/);
   assert.match(markup, /read-status/);
   // The collapsible header bar leads, and the large title sits above the controls it scrolls with.
-  assert.ok(markup.indexOf('collapsible-header-bar') < markup.indexOf('companion-large-title'));
-  assert.ok(markup.indexOf('companion-large-title') < markup.indexOf('data-testid="controls"'));
+  const order = [
+    'collapsible-header-bar',
+    'data-testid="back"',
+    'companion-large-title',
+    'data-testid="controls"',
+  ].map((id) => markup.indexOf(id));
+  assert.ok(
+    order.every((at) => at >= 0),
+    'bar, back, title and controls are all on screen',
+  );
+  assert.deepEqual(
+    [...order].sort((a, b) => a - b),
+    order,
+  );
 });
 
 test('a read with nothing to show reports its error once, with a retry', async () => {

@@ -50,9 +50,9 @@ export const runsScreenStyles = StyleSheet.create({
     fontWeight: '900',
   },
   listViewport: { flex: 1, overflow: 'hidden' },
+  // No top padding: the overlay scope bar lines up with the large title's measured bottom.
   listContent: {
     paddingHorizontal: spacing.lg,
-    paddingTop: spacing.sm,
     paddingBottom: spacing.xxxl,
   },
   scopeBarWrap: {

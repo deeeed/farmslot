@@ -365,7 +365,8 @@ const styles = StyleSheet.create({
     paddingTop: spacing.xs + 2,
   },
   emptyContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  listContent: { padding: spacing.lg, paddingBottom: spacing.xxxl },
+  // No top padding: the overlay search bar lines up with the large title's measured bottom.
+  listContent: { paddingBottom: spacing.xxxl, paddingHorizontal: spacing.lg },
   decisionCard: {
     backgroundColor: colors.bgCard,
     borderRadius: radii.md,

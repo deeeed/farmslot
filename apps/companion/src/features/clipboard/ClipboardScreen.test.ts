@@ -271,8 +271,17 @@ test('ClipboardScreen renders artifact cards, filter pills, Open/Copy link, and 
   const markup = renderToStaticMarkup(React.createElement(ClipboardScreen));
 
   // The collapsible header leads: back in the bar, the large title, then search below it.
-  assert.ok(markup.indexOf('data-testid="back"') < markup.indexOf('companion-large-title'));
-  assert.ok(markup.indexOf('companion-large-title') < markup.indexOf('clip-search-input'));
+  const order = ['data-testid="back"', 'companion-large-title', 'clip-search-input'].map((id) =>
+    markup.indexOf(id),
+  );
+  assert.ok(
+    order.every((at) => at >= 0),
+    'back, title and search are all on screen',
+  );
+  assert.deepEqual(
+    [...order].sort((a, b) => a - b),
+    order,
+  );
   // Kind filter pills, source/lane pills, and search bar are rendered.
   assert.match(markup, /data-testid="clip-search-input"/);
   assert.match(markup, /data-testid="clip-filter-kind-all"/);

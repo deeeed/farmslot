@@ -14,8 +14,10 @@ import {
   isSubBarLockedOpen,
   LARGE_TITLE_FADE_END,
   LARGE_TITLE_FADE_START,
+  reconcileSubBarOffset,
   resolveFilterPillLabel,
   resolveSubBarSnapTarget,
+  shouldScrollInterruptSnap,
   SUB_BAR_TOP_RESET_THRESHOLD,
 } from './collapsible-header-model';
 
@@ -226,4 +228,25 @@ test('the overlay sub-bar sits below the large title, then pins and slides away 
   assert.equal(computeSubBarHiddenProgress(24, 48), 0.5);
   assert.equal(computeSubBarHiddenProgress(60, 48), 1);
   assert.equal(computeSubBarHiddenProgress(20, 0), 0);
+});
+
+test('only a return to the top interrupts a running snap', () => {
+  assert.equal(shouldScrollInterruptSnap({ nextScrollY: 400, scrollOrigin: 40 }), false);
+  assert.equal(shouldScrollInterruptSnap({ nextScrollY: 45, scrollOrigin: 40 }), false);
+  assert.equal(shouldScrollInterruptSnap({ nextScrollY: 44, scrollOrigin: 40 }), true);
+  assert.equal(shouldScrollInterruptSnap({ nextScrollY: 0, scrollOrigin: 40 }), true);
+  assert.equal(shouldScrollInterruptSnap({ nextScrollY: Number.NaN, scrollOrigin: 40 }), true);
+});
+
+test('a new measured height keeps the sub-bar fully hidden or fully open', () => {
+  const at = (offset: number, nextHeight: number, locked = false) =>
+    reconcileSubBarOffset({ offset, previousHeight: 72, nextHeight, locked });
+  assert.equal(at(72, 96), 96);
+  assert.equal(at(72, 40), 40);
+  assert.equal(at(50, 96), 96, 'mostly hidden mid-snap ends hidden');
+  assert.equal(at(20, 96), 0, 'mostly open ends open');
+  assert.equal(at(0, 96), 0);
+  assert.equal(at(72, 96, true), 0, 'a locked bar opens');
+  assert.equal(at(72, 0), 0);
+  assert.equal(reconcileSubBarOffset({ offset: 30, previousHeight: 0, nextHeight: 96 }), 0);
 });

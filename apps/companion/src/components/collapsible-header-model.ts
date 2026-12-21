@@ -94,6 +94,37 @@ export function computeSubBarTranslateY(params: {
   return pinned - clampValue(params.offset, 0, params.subBarHeight);
 }
 
+/**
+ * While a snap animation owns the offset, scroll events leave it alone (writing would cancel the
+ * animation mid-fade) unless the list is back at its top, where the sub-bar must open.
+ */
+export function shouldScrollInterruptSnap(params: {
+  nextScrollY: number;
+  scrollOrigin: number;
+  resetThreshold?: number;
+}): boolean {
+  'worklet';
+  const resetThreshold = params.resetThreshold ?? SUB_BAR_TOP_RESET_THRESHOLD;
+  const origin = Number.isFinite(params.scrollOrigin) ? Math.max(0, params.scrollOrigin) : 0;
+  return !Number.isFinite(params.nextScrollY) || params.nextScrollY - origin <= resetThreshold;
+}
+
+/**
+ * Offset to keep when the sub-bar's measured height changes: a mostly hidden bar stays fully
+ * hidden at the new height, anything else (or a locked bar) opens, so it never rests part-visible.
+ */
+export function reconcileSubBarOffset(params: {
+  offset: number;
+  previousHeight: number;
+  nextHeight: number;
+  locked?: boolean;
+}): number {
+  const { previousHeight, nextHeight } = params;
+  if (params.locked || !Number.isFinite(nextHeight) || nextHeight <= 0) return 0;
+  if (!Number.isFinite(previousHeight) || previousHeight <= 0) return 0;
+  return clampValue(params.offset, 0, previousHeight) > previousHeight / 2 ? nextHeight : 0;
+}
+
 /** 0 when the sub-bar is fully open, 1 when fully hidden. */
 export function computeSubBarHiddenProgress(offset: number, subBarHeight: number): number {
   'worklet';

@@ -52,7 +52,7 @@ export function collapsibleHeaderScrollStub() {
     onLayout: noop,
     onTitleLayout: noop,
     subBarLocked: false,
-    search: { inputRef: { current: null }, onFocus: noop, onBlur: noop },
+    search: { inputRef: noop, onFocus: noop, onBlur: noop },
     searchTrigger: { hiddenProgress: shared(0), onPress: noop },
     reset: noop,
   };

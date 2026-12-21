@@ -1,4 +1,5 @@
 import {
+  parseWorkbenchSearchQuery,
   SESSION_GROUP_LABELS,
   SESSION_GROUP_MODES,
   type SessionGroupMode,
@@ -12,6 +13,7 @@ import {
   type WorkbenchFacet,
   type WorkbenchFacetCounts,
   type WorkbenchKindFilter,
+  type WorkbenchSearchQuery,
 } from '@farmslot/protocol';
 
 import type { SegmentedControlOption } from '../../components/ui/segmented-control-model';
@@ -347,58 +349,53 @@ export function sessionItemKeyExtractor(item: SessionListItem, index: number): s
   return item.type;
 }
 
-/** Qualifiers that name a state or kind rather than text a watched card shows. */
-const WATCH_SEARCH_IGNORED_KEYS = new Set(['state', 'kind', 'lease']);
+type WatchQueryKind = NonNullable<WorkbenchSearchQuery['kind']>;
+
+/** What a watched card can be searched by, in the Sessions search grammar. */
+interface WatchSearchFacts {
+  kinds: readonly WatchQueryKind[];
+  active: boolean;
+  runIds: readonly (string | undefined)[];
+  branch?: string;
+  text: readonly (string | undefined)[];
+}
 
 /**
- * Lowercased search terms for the Watchlist and Co-Pilot cards. `key:value` qualifiers match on
- * their value; state, kind and lease qualifiers say nothing about a watched card's text.
+ * Whether a watched card answers every qualifier and word of a parsed Sessions search. Cards carry
+ * no PR, ticket, repo, artifact, parent, prompt or lease facts, so those qualifiers never match.
  */
-export function watchSearchTerms(query: string): string[] {
-  const terms: string[] = [];
-  for (const raw of query.trim().toLowerCase().split(/\s+/)) {
-    if (!raw) continue;
-    const colon = raw.indexOf(':');
-    if (colon <= 0) {
-      terms.push(raw);
-      continue;
-    }
-    if (WATCH_SEARCH_IGNORED_KEYS.has(raw.slice(0, colon))) continue;
-    const value = raw.slice(colon + 1).replace(/^#/, '');
-    if (value) terms.push(value);
-  }
-  return terms;
+export function watchCardMatchesQuery(
+  facts: WatchSearchFacts,
+  query: WorkbenchSearchQuery,
+): boolean {
+  if (query.kind && !facts.kinds.includes(query.kind)) return false;
+  if (query.state && (query.state === 'active') !== facts.active) return false;
+  if (query.run && !facts.runIds.includes(query.run)) return false;
+  if (query.branch && facts.branch?.toLowerCase() !== query.branch.toLowerCase()) return false;
+  if (query.pr || query.ticket || query.repo || query.artifact || query.parent) return false;
+  if (query.prompt || query.lease) return false;
+  const haystack = facts.text.filter(Boolean).join(' ').toLowerCase();
+  return query.text.every((token) => haystack.includes(token.toLowerCase()));
 }
 
-function matchesWatchTerms(
-  fields: readonly (string | number | undefined)[],
-  terms: readonly string[],
-): boolean {
-  if (terms.length === 0) return true;
-  const haystack = fields
-    .filter((field) => field !== undefined && field !== '')
-    .join(' ')
-    .toLowerCase();
-  return terms.every((term) => haystack.includes(term));
+function orchestratorWatchFacts(entry: ResolvedWatchlistItem): WatchSearchFacts {
+  const { item } = entry;
+  return {
+    kinds: item.kind === 'run' ? ['run'] : item.kind === 'native' ? ['native', 'chat'] : [],
+    active: entry.live,
+    runIds: item.kind === 'slot' ? [] : [item.runId],
+    text: [entry.title, entry.subtitle, entry.statusLabel, item.title, item.slotId],
+  };
 }
 
-export function orchestratorWatchMatchesSearch(
-  entry: ResolvedWatchlistItem,
-  terms: readonly string[],
-): boolean {
-  return matchesWatchTerms(
-    [entry.title, entry.subtitle, entry.statusLabel, entry.item.id, entry.item.kind],
-    terms,
-  );
-}
-
-export function tmuxWatchEntryMatchesSearch(
-  entry: TmuxWorkerWatchEntry,
-  terms: readonly string[],
-): boolean {
+function tmuxWatchFacts(entry: TmuxWorkerWatchEntry): WatchSearchFacts {
   const { item, worker } = entry;
-  return matchesWatchTerms(
-    [
+  return {
+    kinds: ['terminal'],
+    active: entry.live,
+    runIds: [item.linkedRunId, worker?.linkedRunId],
+    branch: item.branch,
+    text: [
       item.title,
       item.cwd,
       item.command,
@@ -406,25 +403,21 @@ export function tmuxWatchEntryMatchesSearch(
       item.target,
       item.nodeId,
       item.linkedSlotId,
-      item.linkedRunId,
-      item.linkedFamilyId,
       item.statusLabel,
       worker?.title,
       worker?.cwd,
       worker?.command,
     ],
-    terms,
-  );
+  };
 }
 
-export function copilotCardMatchesSearch(
-  card: CopilotCardModel,
-  terms: readonly string[],
-): boolean {
-  return matchesWatchTerms(
-    ['copilot co-pilot', card.title, card.statusLine, card.modelLine, card.statusLabel],
-    terms,
-  );
+function copilotFacts(card: CopilotCardModel): WatchSearchFacts {
+  return {
+    kinds: ['copilot', 'native', 'chat'],
+    active: card.active,
+    runIds: [],
+    text: ['copilot co-pilot', card.title, card.statusLine, card.modelLine, card.statusLabel],
+  };
 }
 
 /**
@@ -441,22 +434,26 @@ export function filterWatchSectionBySearch(params: {
   orchestratorWatchItems: readonly ResolvedWatchlistItem[];
   watchEntries: readonly TmuxWorkerWatchEntry[];
 } {
-  const terms = watchSearchTerms(params.query);
-  if (terms.length === 0) {
+  const typed = params.query.trim();
+  if (!typed) {
     return {
       copilotCard: params.copilotCard,
       orchestratorWatchItems: params.orchestratorWatchItems,
       watchEntries: params.watchEntries,
     };
   }
+  // Text the grammar refuses shows the search error and no rows; watched cards follow suit.
+  const parsed = parseWorkbenchSearchQuery(typed);
+  const matches = (facts: WatchSearchFacts) =>
+    parsed.ok && watchCardMatchesQuery(facts, parsed.value);
   return {
     copilotCard:
-      params.copilotCard && copilotCardMatchesSearch(params.copilotCard, terms)
+      params.copilotCard && matches(copilotFacts(params.copilotCard))
         ? params.copilotCard
         : undefined,
     orchestratorWatchItems: params.orchestratorWatchItems.filter((entry) =>
-      orchestratorWatchMatchesSearch(entry, terms),
+      matches(orchestratorWatchFacts(entry)),
     ),
-    watchEntries: params.watchEntries.filter((entry) => tmuxWatchEntryMatchesSearch(entry, terms)),
+    watchEntries: params.watchEntries.filter((entry) => matches(tmuxWatchFacts(entry))),
   };
 }
