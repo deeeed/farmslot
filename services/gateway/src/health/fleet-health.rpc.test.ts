@@ -1,5 +1,6 @@
 // Fleet health over the real gateway WebSocket server: an operator reads and refreshes it while a
-// node connects and disconnects.
+// node connects and disconnects. The gateway's own status and doctor section are stubbed: without
+// the running update observer they `git fetch` from origin, which has nothing to do with this wiring.
 process.env.NODE_TEST_CONTEXT = '1';
 
 import assert from 'node:assert/strict';
@@ -7,7 +8,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
+import test, { mock } from 'node:test';
 
 import WebSocket from 'ws';
 
@@ -23,6 +24,14 @@ import {
 } from '@farmslot/protocol';
 
 await import('../runtime/mock-pty.test-support.js');
+const gatewayStatusModule = await import('../methods/gateway-status.js');
+mock.module('../methods/gateway-status.js', {
+  namedExports: {
+    ...gatewayStatusModule,
+    gatewayStatus: async () => ({ version: 'canary-version' }),
+  },
+});
+const { monitoredDoctorSections } = await import('../methods/gateway-doctor.js');
 const { createGatewayAuthRuntime, initializeGatewayIdentity } = await import('../security/auth.js');
 const { broadcastEvent, createWebSocketServer } = await import('../server.js');
 const { startFleetHealthMonitor, stopFleetHealthMonitor } = await import('./fleet-health.js');
@@ -31,8 +40,13 @@ const MACHINE = 'health-canary-node';
 
 test(
   'health RPCs answer from the monitor and node changes broadcast',
-  { timeout: 5000 },
+  { timeout: 15_000 },
   async (t) => {
+    t.mock.method(monitoredDoctorSections, 'gateway', async () => ({
+      id: 'gateway' as const,
+      label: 'Gateway',
+      checks: [{ id: 'canary', label: 'Canary', ok: true, detail: 'fine' }],
+    }));
     const harness = await startServer();
     t.after(() => harness.close());
     const operator = await connect(harness.url);
@@ -51,7 +65,14 @@ test(
     const node = await connect(harness.url);
     await request(node, Methods.AUTH_CONNECT, { clientKind: 'node' });
     assert.equal((await request(node, 'node.connect', { machine: MACHINE, pid: 1 })).ok, true);
-    assert.ok((await arrived).checkedAt.fast);
+    const checked = await arrived;
+    assert.ok(checked.checkedAt.fast);
+    assert.deepEqual(checked.errors, []);
+    assert.equal(checked.gateway.version, 'canary-version');
+    assert.deepEqual(
+      checked.gateway.checks.map(({ id }) => id),
+      ['canary'],
+    );
 
     const published = nextUpdate(operator, () => true);
     const refreshed = await request(operator, Methods.FLEET_HEALTH_REFRESH, { tier: 'fast' });
