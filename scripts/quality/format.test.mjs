@@ -14,6 +14,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { formatCheckCommand } from './format.mjs';
 import { GIT_LOCATION_ENV } from './run-tsx-tests.mjs';
 
 const repo = fileURLToPath(new URL('../..', import.meta.url));
@@ -65,11 +66,11 @@ function checkout(t) {
   git('commit', '-qm', 'base');
   git('checkout', '-qb', 'change');
   /** The command a package.json script holds, run by the shell as yarn runs it. */
-  const script = (workspace, name, input) => {
+  const script = (workspace, name, input, args = []) => {
     const { scripts } = JSON.parse(
       readFileSync(path.join(root, workspace, 'package.json'), 'utf8'),
     );
-    return run('sh', ['-c', `cd "${workspace}" && ${scripts[name]}`], input);
+    return run('sh', ['-c', `cd "${workspace}" && ${scripts[name]} "$@"`, 'sh', ...args], input);
   };
   return { root, git, write, script };
 }
@@ -105,6 +106,21 @@ test('format leaves files behind a symlinked directory alone', (t) => {
   symlinkSync(outside, path.join(root, 'services/node/src'));
   assert.equal(script('.', 'format').status, 0);
   assert.equal(readFileSync(path.join(outside, 'changed.ts'), 'utf8'), UNFORMATTED);
+});
+
+test('format skips files outside the checkout', (t) => {
+  const { root, script } = checkout(t);
+  const outside = mkdtempSync(path.join(os.tmpdir(), 'format-outside-'));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  const file = path.join(outside, 'changed.ts');
+  writeFileSync(file, UNFORMATTED);
+  assert.equal(formatCheckCommand([file], root), null);
+  assert.deepEqual(formatCheckCommand([file, NODE_FILE], root).slice(3), [
+    path.join(root, NODE_FILE),
+  ]);
+  const written = script('.', 'format', '', [file]);
+  assert.equal(written.status, 0, written.stderr);
+  assert.equal(readFileSync(file, 'utf8'), UNFORMATTED);
 });
 
 test('prepush:quality stops at an unformatted committed file in any workspace', (t) => {

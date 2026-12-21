@@ -23,20 +23,23 @@ const MAX_PROCESSES = 4;
 
 /**
  * Deleted files have nothing to check, and Prettier exits 2 on a symlink argument. A file below a
- * symlinked directory is left out too: rewriting it would change a file outside the checkout.
+ * symlinked directory, or outside `root`, is left out too: it is not a file of this checkout.
  */
 function formattableFiles(files, root) {
-  const linked = new Map([[path.resolve(root), false]]);
+  const resolvedRoot = path.resolve(root);
+  const linked = new Map([[resolvedRoot, false]]);
   const isLinked = (dir) => {
     if (!linked.has(dir)) {
-      if (dir === path.dirname(dir)) throw new Error(`Cannot format files outside ${root}`);
       const own = lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
       linked.set(dir, isLinked(path.dirname(dir)) || own);
     }
     return linked.get(dir);
   };
   return files.filter((file) => {
-    const absolute = path.resolve(root, file);
+    const absolute = path.resolve(resolvedRoot, file);
+    const rel = path.relative(resolvedRoot, absolute);
+    if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel))
+      return false;
     return (
       !isLinked(path.dirname(absolute)) && lstatSync(absolute, { throwIfNoEntry: false })?.isFile()
     );
