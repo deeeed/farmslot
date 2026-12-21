@@ -1,9 +1,9 @@
 import { useCallback, useRef, useState } from 'react';
-import { Alert } from 'react-native';
 
 import type { RunListRow } from '@farmslot/protocol';
 
 import { currentFarmConnection } from '../../lib/connection-authority';
+import { showConfirm } from '../../lib/feedback';
 import type { GatewayClient } from '../../lib/gateway-client';
 import { archiveCompanionRun, runArchiveConfirmationCopy } from '../../lib/run-archive';
 import { retryNativeRuns } from '../../lib/run-collections';
@@ -56,7 +56,7 @@ export function useRunsArchive(client: GatewayClient | null): RunsArchiveState {
     (run: RunListRow) => {
       if (isArchivingRef.current) return;
       const copy = runArchiveConfirmationCopy(run);
-      Alert.alert(copy.title, copy.message, [
+      showConfirm(copy.title, copy.message, [
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Archive',

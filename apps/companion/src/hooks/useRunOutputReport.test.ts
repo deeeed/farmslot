@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { URL } from 'node:url';
 
+import { testFeedback } from '../lib/feedback.fixtures';
+
 import { mountHook } from './hook-harness.fixtures';
 import type { RunOutputReport } from './useRunOutputReport';
 
@@ -10,19 +12,13 @@ test('late report read cannot open under a different review context', async (t) 
   const pending = new Promise((resolve) => {
     finish = resolve;
   });
-  let alerts = 0;
+  const feedback = testFeedback();
   let reads = 0;
   const hook = mountHook<[Record<string, unknown>]>(
     new URL('./useRunOutputReport.ts', import.meta.url),
     'useRunOutputReport',
     {
-      'react-native': {
-        Alert: {
-          alert: () => {
-            alerts++;
-          },
-        },
-      },
+      '../lib/feedback': feedback.module,
       '@farmslot/review-dispatch': { isHtmlArtifactPath: () => false },
       '../lib/artifact-response': {
         readStoredArtifact: () => assert.fail('The report reader owns its content callback'),
@@ -51,7 +47,7 @@ test('late report read cannot open under a different review context', async (t) 
   finish({ caption: 'Old report', body: 'Old bytes', path: 'artifacts/report.md' });
   await opening;
   assert.equal((hook.render(next) as RunOutputReport).document, null);
-  assert.equal(alerts, 0);
+  assert.deepEqual(feedback.toasts.getSnapshot(), []);
   await first.open();
   assert.equal(reads, 1, 'A retained old open callback must not start another read');
   const current = hook.render(next) as RunOutputReport;

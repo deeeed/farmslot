@@ -1,7 +1,7 @@
 import type { FlashListRef } from '@shopify/flash-list';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -22,6 +22,7 @@ import {
   DECISION_EVIDENCE_RECIPE_RUN_PARAM,
 } from '../lib/artifact-url';
 import { currentFarmConnection } from '../lib/connection-authority';
+import { showConfirm, toast } from '../lib/feedback';
 import {
   buildPRDashboardRows,
   buildPRDashboardScope,
@@ -265,20 +266,20 @@ export function PRDashboardScreen({ showStackTitle = false }: { showStackTitle?:
   );
 
   const handleOpenGithub = useCallback((pr: PRStatus) => {
-    openGithubPR(pr).catch((err: Error) => Alert.alert('Cannot open GitHub', err.message));
+    openGithubPR(pr).catch((err: Error) => toast.error('Cannot open GitHub', err.message));
   }, []);
 
   const handleDispatchComplete = useCallback(
     (pr: PRStatus) => {
       if (sourceSelectionRefusal) {
-        Alert.alert('Source selection needs attention', sourceSelectionRefusal);
+        toast.warn('Source selection needs attention', sourceSelectionRefusal);
         return;
       }
       if (!client) {
-        Alert.alert('Not connected', 'Connect to the gateway before dispatching PR completion.');
+        toast.warn('Not connected', 'Connect to the gateway before dispatching PR completion.');
         return;
       }
-      Alert.alert('Start PR completion?', `Dispatch pr-complete for ${pr.repo}#${pr.pr}?`, [
+      showConfirm('Start PR completion?', `Dispatch pr-complete for ${pr.repo}#${pr.pr}?`, [
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Start',
@@ -305,7 +306,7 @@ export function PRDashboardScreen({ showStackTitle = false }: { showStackTitle?:
                 });
               })
               .catch((err: Error) => {
-                Alert.alert('Dispatch failed', err.message);
+                toast.error('Dispatch failed', err.message);
               })
               .finally(() => setDispatchingKey(null));
           },

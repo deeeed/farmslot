@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert } from 'react-native';
 import { useShallow } from 'zustand/react/shallow';
 
 import { hasAuthErrorCode } from '@farmslot/protocol';
 
+import { toast } from '../../lib/feedback';
 import {
   type GatewayProfile,
   type GatewayProfileAuthMode,
@@ -187,7 +187,7 @@ export function useGatewaySignInController(options: GatewaySignInControllerOptio
         }
       })
       .catch((error: Error) => {
-        if (!disposed) Alert.alert('Credential load failed', error.message);
+        if (!disposed) toast.error('Credential load failed', error.message);
       });
     return () => {
       disposed = true;
@@ -249,7 +249,7 @@ export function useGatewaySignInController(options: GatewaySignInControllerOptio
         if (scope === 'active-profile') clearActiveProfileDraft();
         else clearAddProfileDraft();
       }
-      Alert.alert('Sign-in failed', error instanceof Error ? error.message : String(error));
+      toast.error('Sign-in failed', error instanceof Error ? error.message : String(error));
       return null;
     }
   };
@@ -258,12 +258,12 @@ export function useGatewaySignInController(options: GatewaySignInControllerOptio
     const name = profileName.trim();
     const url = urlInput.trim();
     if (!name) {
-      Alert.alert('Missing name', 'Enter a profile name.');
+      toast.warn('Missing name', 'Enter a profile name.');
       return;
     }
     const urlError = mobileGatewayProfileUrlError(url);
     if (urlError) {
-      Alert.alert('Invalid URL', urlError);
+      toast.error('Invalid URL', urlError);
       return;
     }
     const profile: GatewayProfile = {
@@ -275,7 +275,7 @@ export function useGatewaySignInController(options: GatewaySignInControllerOptio
     };
     const kindUrlError = gatewayProfileKindUrlError(profile);
     if (kindUrlError) {
-      Alert.alert('Invalid profile kind', kindUrlError);
+      toast.error('Invalid profile kind', kindUrlError);
       return;
     }
     const auth = await signInForProfile('add-profile', url);
@@ -292,10 +292,10 @@ export function useGatewaySignInController(options: GatewaySignInControllerOptio
         { profile: savedProfile },
       );
     } catch (error) {
-      Alert.alert('Save failed', error instanceof Error ? error.message : String(error));
+      toast.error('Save failed', error instanceof Error ? error.message : String(error));
       return;
     }
-    Alert.alert(
+    toast.success(
       'Profile saved',
       `${profile.name} was saved. Use “Switch to this” to switch to it.`,
     );
@@ -304,7 +304,7 @@ export function useGatewaySignInController(options: GatewaySignInControllerOptio
   const saveAuth = async () => {
     if (!activeProfile) return;
     if (signInFieldMissing(activeProfile.authMode, authSecret)) {
-      Alert.alert(
+      toast.warn(
         'Missing credential',
         `Enter a password, pairing code, or token for ${activeProfile.name}.`,
       );
@@ -328,7 +328,7 @@ export function useGatewaySignInController(options: GatewaySignInControllerOptio
         { profile: targetProfile },
       );
     } catch (error) {
-      Alert.alert('Save failed', error instanceof Error ? error.message : String(error));
+      toast.error('Save failed', error instanceof Error ? error.message : String(error));
       return;
     }
     connect();

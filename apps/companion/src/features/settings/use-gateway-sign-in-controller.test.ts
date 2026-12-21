@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test, { mock } from 'node:test';
 
+import { testFeedback } from '../../lib/feedback.fixtures';
+
 const effects: Array<{ fn: () => void | (() => void); deps: unknown[] | undefined }> = [];
 const prevDeps: Array<unknown[] | undefined> = [];
 const cleanups: Array<(() => void) | undefined> = [];
@@ -32,15 +34,11 @@ mock.module('react', {
     },
   },
 });
-const alerts: Array<{ title: string; message?: string }> = [];
+const feedback = testFeedback();
+mock.module('../../lib/feedback', { namedExports: feedback.module });
 mock.module('react-native', {
   namedExports: {
     Platform: { OS: 'ios' },
-    Alert: {
-      alert: (title: string, message?: string) => {
-        alerts.push({ title, message });
-      },
-    },
     AppState: {
       currentState: 'active',
       addEventListener: () => ({ remove: () => undefined }),
@@ -233,7 +231,7 @@ test('add-profile sign-in draft is bound to its target URL and cleared on URL ed
   effects.length = 0;
   prevDeps.length = 0;
   cleanups.length = 0;
-  alerts.length = 0;
+  feedback.toasts.clear();
 
   // Direct URL-binding guard refuses sending a secret typed for gateway A to gateway B.
   assert.throws(
@@ -306,9 +304,12 @@ test('add-profile sign-in draft is bound to its target URL and cleared on URL ed
   });
   await preEffectController.handleAddProfile();
   assert.ok(
-    alerts.some(
-      (entry) => entry.title === 'Sign-in failed' && entry.message?.includes('Gateway URL changed'),
-    ),
+    feedback.toasts
+      .getSnapshot()
+      .some(
+        (entry) =>
+          entry.title === 'Sign-in failed' && entry.message?.includes('Gateway URL changed'),
+      ),
   );
 
   // Re-enter secret for gateway A, then switch saved profile to gateway B: draft clears.
@@ -382,7 +383,7 @@ test('active-profile sign-in draft stays bound to its original profile and refus
   effects.length = 0;
   prevDeps.length = 0;
   cleanups.length = 0;
-  alerts.length = 0;
+  feedback.toasts.clear();
 
   const setAuthMode = () => undefined;
   const profileA = {
@@ -435,9 +436,12 @@ test('active-profile sign-in draft stays bound to its original profile and refus
   });
   await preEffectController.handleSaveAuth();
   assert.ok(
-    alerts.some(
-      (entry) => entry.title === 'Sign-in failed' && entry.message?.includes('Gateway URL changed'),
-    ),
+    feedback.toasts
+      .getSnapshot()
+      .some(
+        (entry) =>
+          entry.title === 'Sign-in failed' && entry.message?.includes('Gateway URL changed'),
+      ),
     'pre-effect saveAuth after activeProfile switch must reject stale draft instead of sending it to the new profile',
   );
 });

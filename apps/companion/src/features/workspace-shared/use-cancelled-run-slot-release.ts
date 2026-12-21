@@ -1,5 +1,4 @@
 import { useCallback, useState } from 'react';
-import { Alert } from 'react-native';
 
 import {
   type CancelledRunSlotHold,
@@ -8,6 +7,7 @@ import {
 } from '@farmslot/protocol';
 
 import { currentFarmConnection } from '../../lib/connection-authority';
+import { showConfirm } from '../../lib/feedback';
 import { assertNativeFleetReady } from '../../lib/run-collections';
 import { useConnectionStore } from '../../store/connection';
 import { useFleetStore } from '../../store/fleet';
@@ -42,7 +42,7 @@ export function useCancelledRunSlotRelease(hold: CancelledRunSlotHold) {
   }, [client, hold]);
 
   const confirmRelease = useCallback(() => {
-    Alert.alert(`${hold.releaseLabel}?`, hold.releaseConfirm, [
+    showConfirm(`${hold.releaseLabel}?`, hold.releaseConfirm, [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Release', style: 'destructive', onPress: () => void release() },
     ]);

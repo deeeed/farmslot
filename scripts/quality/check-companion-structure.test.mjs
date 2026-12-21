@@ -164,3 +164,38 @@ test('an allowlisted <Modal> may not grow sheet chrome, and real sheets and comm
   assert.equal(grown.status, 1);
   assert.match(grown.stdout, /MediaViewer\.tsx:3: decorative sheet handle "sheetHandle"/);
 });
+
+test('strict mode blocks every way of reaching the React Native Alert', (t) => {
+  const res = sheetCheck(t, {
+    'features/demo/Named.tsx': "import { Alert, View } from 'react-native';\nAlert.alert('Hi');",
+    'features/demo/Aliased.ts': "import {\n  View,\n  Alert as Dialog,\n} from 'react-native';",
+    'features/demo/Namespace.ts': "import * as RN from 'react-native';\nRN.Alert.alert('Hi');",
+    'features/demo/Required.ts': "const { Alert } = require('react-native');",
+    'features/demo/Destructured.ts':
+      "import * as RN from 'react-native';\nconst { Alert: Dialog } = RN;",
+    'features/demo/Mocked.test.ts': "import { Alert } from 'react-native';",
+  });
+  assert.equal(res.status, 1, res.stdout + res.stderr);
+  for (const at of [
+    'Named.tsx:1',
+    'Aliased.ts:3',
+    'Namespace.ts:2',
+    'Required.ts:1',
+    'Destructured.ts:2',
+    'Mocked.test.ts:1',
+  ]) {
+    assert.match(res.stdout, new RegExp(`FAIL \\[native-alert\\] features/demo/${at}: `));
+  }
+});
+
+test('the alert guard leaves other React Native imports, type imports and test stubs alone', (t) => {
+  const res = sheetCheck(t, {
+    'lib/sign-in.ts':
+      "import * as reactNative from 'react-native';\nexport const os = reactNative.Platform.OS;",
+    'lib/types.ts':
+      "import type { AlertButton } from 'react-native';\nexport type B = AlertButton;",
+    'lib/own.ts': "import { Alert } from './feedback';\nexport const blockedAlert = Alert;",
+    'lib/stub.test.ts': 'const rn = { Alert: { alert: () => {} } };',
+  });
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+});

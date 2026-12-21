@@ -1,0 +1,2 @@
+- Notices and errors now appear as themed toasts at the top of the screen that hide on their own, or on a tap or swipe.
+- Confirmations and multi-choice prompts now open as a themed bottom sheet, show one at a time, and draw above any open sheet or viewer.

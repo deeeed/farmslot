@@ -1,11 +1,11 @@
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { type BacklogItem, type BacklogStatus, Methods } from '@farmslot/protocol';
 
 import { useResourceQuery } from '../../hooks/useResourceQuery';
+import { showConfirm } from '../../lib/feedback';
 import { runWorkspacePathnameForStatus } from '../../lib/legacy-run-route';
 import { getResourceCache } from '../../lib/resource-cache';
 import { spacing } from '../../lib/theme';
@@ -96,7 +96,7 @@ export function useBacklogController() {
       if (!ready) return;
       try {
         const authority = currentPlanningRead(backlogPlanningQuery, observation.data);
-        Alert.alert('Launch this job?', `${item.sourceRef || item.title}\n${item.project}`, [
+        showConfirm('Launch this job?', `${item.sourceRef || item.title}\n${item.project}`, [
           { text: 'Cancel', style: 'cancel' },
           {
             text: 'Launch',

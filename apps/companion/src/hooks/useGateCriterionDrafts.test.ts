@@ -51,7 +51,7 @@ function draftsWorld(skipMethod: string) {
     new URL('./useGateCriterionDrafts.ts', import.meta.url),
     'useGateCriterionDrafts',
     {
-      'react-native': { Alert: { alert: () => assert.fail('No alert expected') } },
+      '../lib/feedback': { toast: { error: () => assert.fail('No toast expected') } },
       '@farmslot/protocol': protocol,
       '@farmslot/review-dispatch': reviewDispatch,
       '../store/connection': {

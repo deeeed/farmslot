@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Linking } from 'react-native';
+import { Linking } from 'react-native';
 
 import { useAppUpdates } from '../../hooks/useAppUpdates';
 import { useWhatsNewRuntime } from '../../hooks/useWhatsNewRuntime';
 import { getCompanionEnvironment } from '../../lib/app-environment';
+import { toast } from '../../lib/feedback';
 import { buildManualWhatsNewPayload } from '../../lib/release-notes';
 import { isStoreScreenshotMode } from '../../lib/store-screenshot-mode';
 import { formatUpdateBannerSubtitle } from '../../store/app-updates-model';
@@ -95,7 +96,7 @@ export function useSettingsController({
     try {
       await Linking.openURL(url);
     } catch (error) {
-      Alert.alert('Could not open link', formatSettingsError(error));
+      toast.error('Could not open link', formatSettingsError(error));
     }
   }, []);
 

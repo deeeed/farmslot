@@ -1,7 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import {
-  Alert,
   Linking,
   Platform,
   Pressable,
@@ -25,6 +24,7 @@ import {
   type ArtifactManifestEntry,
   artifactUrl,
 } from '../../../lib/artifact-url';
+import { confirmAction } from '../../../lib/feedback';
 import {
   HUMAN_GATE_DECISION_TYPE,
   humanGateGuard,
@@ -174,7 +174,7 @@ export function InteractiveOperatorPacketsPanel({
       action.safety === 'operator-confirmed' ||
       request.kind === 'terminal.send' ||
       request.kind === 'decision.resolve';
-    if (requiresConfirmation && !(await confirmAction(action.label, packet.title))) return;
+    if (requiresConfirmation && !(await confirmPacketAction(action.label, packet.title))) return;
     const after = withheld();
     if (after) {
       setFeedback(`Publish approval is disabled: ${after}`);
@@ -291,12 +291,12 @@ function parseJson(raw: string): unknown {
   return JSON.parse(raw);
 }
 
-function confirmAction(label: string, title: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    Alert.alert('Run packet action?', `Run "${label}" for "${title}"?`, [
-      { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
-      { text: 'Run', style: 'destructive', onPress: () => resolve(true) },
-    ]);
+function confirmPacketAction(label: string, title: string): Promise<boolean> {
+  return confirmAction({
+    title: 'Run packet action?',
+    message: `Run "${label}" for "${title}"?`,
+    confirmText: 'Run',
+    destructive: true,
   });
 }
 

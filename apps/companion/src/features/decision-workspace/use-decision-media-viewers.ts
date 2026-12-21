@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert } from 'react-native';
 
 import type { EvidenceReviewModel } from '@farmslot/adapter-sdk/evidence';
 import { type Run } from '@farmslot/protocol';
@@ -19,6 +18,7 @@ import {
   recordedEvidenceArtifactUrl,
   selectedEvidenceMediaItem,
 } from '../../lib/evidence-media-items';
+import { toast } from '../../lib/feedback';
 import { useEvidenceAnnotator } from '../visual-review/use-evidence-annotator';
 
 import { type DecisionDetail } from './decision-workspace-model';
@@ -111,7 +111,7 @@ export function useDecisionMediaViewers({
         .catch((err: Error) => {
           // Abort is the expected cleanup path when the operator closes/navigates mid-fetch.
           if (err.name === 'AbortError' || !current()) return;
-          Alert.alert('Failed to load document', err.message);
+          toast.error('Failed to load document', err.message);
         })
         .finally(() => {
           if (!controller.signal.aborted && current()) setLoadingDocument(null);

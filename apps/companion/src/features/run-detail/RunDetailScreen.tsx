@@ -1,6 +1,6 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Pressable, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -45,6 +45,7 @@ import {
   copilotHandoffRoute,
 } from '../../lib/copilot-handoff';
 import { diffArtifactCandidate } from '../../lib/diff';
+import { showConfirm } from '../../lib/feedback';
 import { gateReviewHref } from '../../lib/gate-review';
 import { prRepoFromWorkspaceSource } from '../../lib/pr-links';
 import { getResourceCache } from '../../lib/resource-cache';
@@ -397,7 +398,7 @@ export default function RunDetailScreen() {
   const confirmReplayStep = useCallback(
     (stepName: string, skipPrepare?: boolean) => {
       if (!run) return;
-      Alert.alert(
+      showConfirm(
         skipPrepare ? 'Warm retry from here?' : 'Retry from here?',
         skipPrepare
           ? `Replay "${stepName}" and subsequent steps for ${run.ticketOrPr}, reusing the warm slot.`
@@ -437,7 +438,7 @@ export default function RunDetailScreen() {
   const confirmArchiveRun = useCallback(() => {
     if (!run || archiving) return;
     const copy = runArchiveConfirmationCopy(run);
-    Alert.alert(copy.title, copy.message, [
+    showConfirm(copy.title, copy.message, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Archive',

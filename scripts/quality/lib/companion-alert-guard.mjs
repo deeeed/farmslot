@@ -1,0 +1,71 @@
+import { createRequire } from 'node:module';
+
+const ts = createRequire(import.meta.url)('typescript');
+
+const RN = 'react-native';
+const WORTH_PARSING = /\bAlert\b/;
+
+const isReactNative = (node) => ts.isStringLiteralLike(node) && node.text === RN;
+const isRequireReactNative = (node) =>
+  ts.isCallExpression(node) &&
+  ts.isIdentifier(node.expression) &&
+  node.expression.text === 'require' &&
+  node.arguments.length === 1 &&
+  isReactNative(node.arguments[0]);
+
+function scanSource(rel, source) {
+  const file = ts.createSourceFile(rel, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const namespaces = new Set();
+  const lines = [];
+  const at = (node) => file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1;
+  // `RN` from `import * as RN from 'react-native'`, or `require('react-native')` itself.
+  const isModule = (node) =>
+    (ts.isIdentifier(node) && namespaces.has(node.text)) || isRequireReactNative(node);
+
+  const visit = (node) => {
+    if (ts.isImportDeclaration(node) && isReactNative(node.moduleSpecifier)) {
+      const bindings = node.importClause?.namedBindings;
+      if (node.importClause?.isTypeOnly || !bindings) return;
+      if (ts.isNamespaceImport(bindings)) namespaces.add(bindings.name.text);
+      else {
+        for (const element of bindings.elements) {
+          // The imported name, so `import { Alert as Dialog }` is still the native Alert.
+          if (!element.isTypeOnly && (element.propertyName ?? element.name).text === 'Alert') {
+            lines.push(at(element));
+          }
+        }
+      }
+      return;
+    }
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      node.name.text === 'Alert' &&
+      isModule(node.expression)
+    ) {
+      lines.push(at(node));
+    } else if (
+      ts.isVariableDeclaration(node) &&
+      ts.isObjectBindingPattern(node.name) &&
+      node.initializer &&
+      isModule(node.initializer)
+    ) {
+      for (const element of node.name.elements) {
+        const name = element.propertyName ?? element.name;
+        if (ts.isIdentifier(name) && name.text === 'Alert') lines.push(at(element));
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return lines;
+}
+
+/** Each place one companion source file reaches React Native's `Alert`. */
+export function findNativeAlerts(rel, source) {
+  if (!WORTH_PARSING.test(source) || !source.includes(RN)) return [];
+  return scanSource(rel, source).map((line) => ({
+    file: rel,
+    line,
+    message: 'React Native Alert; use toast or showConfirm / confirmAction from lib/feedback',
+  }));
+}

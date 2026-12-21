@@ -1,17 +1,16 @@
 import assert from 'node:assert/strict';
 import test, { mock } from 'node:test';
 
-import type { AlertButton } from 'react-native';
-
 import { buildGatewayPairingQrPayload } from '@farmslot/protocol';
 
+import { testFeedback } from '../../lib/feedback.fixtures';
 import { forgetLastPairing } from '../../lib/gateway-pairing-claim';
 
 const effects: Array<() => void | (() => void)> = [];
 const refs: Array<{ current: unknown }> = [];
 let refIndex = 0;
 let cameraRequests = 0;
-let buttons: AlertButton[] = [];
+const feedback = testFeedback();
 const dismissed: string[] = [];
 const params: Array<{ payload: string }> = [];
 const pairingPayload = JSON.stringify(
@@ -102,17 +101,8 @@ mock.module('expo-secure-store', {
     deleteItemAsync: () => assert.fail('Cancel cannot delete credentials'),
   },
 });
-mock.module('react-native', {
-  namedExports: {
-    Platform: { OS: 'ios' },
-    Alert: {
-      alert: (title: string, _message: string, actions: AlertButton[]) => {
-        assert.equal(title, 'Pair with this gateway?');
-        buttons = actions;
-      },
-    },
-  },
-});
+mock.module('react-native', { namedExports: { Platform: { OS: 'ios' } } });
+mock.module('../../lib/feedback', { namedExports: feedback.module });
 mock.module('../../store/connection', {
   namedExports: {
     useConnectionStore: Object.assign(() => connection, { getState: () => connection }),
@@ -147,13 +137,11 @@ function cancelPairing() {
   cameraRequests = 0;
   dismissed.length = 0;
   params.length = 0;
-  buttons = [];
   saveProfileImpl = () => assert.fail('Cancel cannot save a profile');
   setActiveProfileImpl = () => assert.fail('Cancel cannot replace the active profile');
   renderConnection(pairingPayload);
-  const cancel = buttons.find((action) => action.text === 'Cancel');
-  assert.ok(cancel?.onPress);
-  cancel.onPress();
+  assert.equal(feedback.confirms.getSnapshot()?.title, 'Pair with this gateway?');
+  feedback.press('Cancel');
 }
 
 test('cancel returns a paired profile to its connected workspace', () => {

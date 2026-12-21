@@ -5,6 +5,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import type { CompanionViewLocation } from '@farmslot/protocol/surfaces/view-links';
 
 import { GatewayConnectionIndicator } from '../../components/GatewayConnectionIndicator';
+import { ModalFeedbackSlot } from '../../components/modal-feedback-slot';
 
 import { FloatingQuickActions } from './FloatingQuickActions';
 import { useOptionalQuickActions } from './quick-actions-context';
@@ -48,6 +49,7 @@ export function QuickActionsModal({
       <GestureHandlerRootView style={{ flex: 1 }}>
         {children}
         <ModalOutlet sharedView={sharedView} close={onRequestClose} />
+        <ModalFeedbackSlot />
       </GestureHandlerRootView>
     </Modal>
   );

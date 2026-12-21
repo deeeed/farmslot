@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Alert, Image, ScrollView, Text, TextInput, View } from 'react-native';
+import { Image, ScrollView, Text, TextInput, View } from 'react-native';
 
 import { deviceStreamBlock, type FleetDevice } from '@farmslot/protocol';
 
+import { showConfirm } from '../../../lib/feedback';
 import { colors } from '../../../lib/theme';
 import type { PaintedFrame } from '../device-player-html';
 import {
@@ -77,7 +78,7 @@ export function DeviceTools({
   const run = (action: DeviceAction) => void control.runTool(action, painted);
   const press = ({ label, confirm, run: action }: DeviceToolButton) =>
     confirm
-      ? Alert.alert(label, confirm, [
+      ? showConfirm(label, confirm, [
           { text: 'Cancel', style: 'cancel' },
           { text: label, style: 'destructive', onPress: () => run(action) },
         ])

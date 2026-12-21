@@ -32,6 +32,7 @@ import {
   BottomSheetScrollContext,
   type BottomSheetScrollContextValue,
 } from './BottomSheetScrollView';
+import { ModalFeedbackSlot } from './modal-feedback-slot';
 import { useBottomSheetGestures } from './use-bottom-sheet-gestures';
 import {
   useBottomSheetLifecycle,
@@ -269,6 +270,7 @@ function SheetFrame({
         <GestureHandlerRootView style={styles.modalRoot}>
           {children}
           {modalOverlayExtra}
+          <ModalFeedbackSlot />
         </GestureHandlerRootView>
       ) : null}
     </Modal>

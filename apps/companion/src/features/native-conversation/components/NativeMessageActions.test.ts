@@ -17,7 +17,6 @@ const pushedRoutes: unknown[] = [];
 
 mock.module('react-native', {
   namedExports: {
-    Alert: { alert: () => {} },
     Linking: {
       openURL: async (url: string) => {
         openedExternalUrls.push(url);

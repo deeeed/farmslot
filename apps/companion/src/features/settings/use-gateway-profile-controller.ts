@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { Alert } from 'react-native';
 import { useShallow } from 'zustand/react/shallow';
 
 import { ACCOUNT_SESSION_CONTROL, type PersonSessionAuth } from '@farmslot/protocol';
@@ -9,6 +8,7 @@ import {
   type ConnectionHealthState,
   connectionProbeTeachingError,
 } from '../../lib/connection-liveness';
+import { confirmAction, showConfirm, toast } from '../../lib/feedback';
 import { type GatewayAuthCredentials, testGatewayConnection } from '../../lib/gateway-client';
 import { pairingProbeCredentials } from '../../lib/gateway-pairing-save';
 import { sortGatewayProfilesForAutoConnect } from '../../lib/gateway-profile-selection';
@@ -115,7 +115,7 @@ export function useGatewayProfileController(options: GatewayProfileControllerOpt
     const url = options.urlInput.trim();
     const urlError = mobileGatewayProfileUrlError(url);
     if (urlError) {
-      Alert.alert('Invalid URL', urlError);
+      toast.error('Invalid URL', urlError);
       return;
     }
     setManualUrlValidationInProgress(true);
@@ -126,7 +126,7 @@ export function useGatewayProfileController(options: GatewayProfileControllerOpt
       await setGatewayUrl(url);
       connect();
     } catch (error) {
-      Alert.alert(
+      toast.warn(
         'URL not activated',
         `${connectionProbeTeachingError(error)}\n\nThe current connection is unchanged.`,
       );
@@ -147,7 +147,7 @@ export function useGatewayProfileController(options: GatewayProfileControllerOpt
     const result = await testProfileConnection(profile);
     setProfileConnectionTests((current) => ({ ...current, [profile.id]: result }));
     if (testOptions.showAlert) {
-      Alert.alert(
+      toast[result.status === 'healthy' ? 'success' : 'error'](
         result.status === 'healthy' ? 'Gateway profile works' : 'Gateway profile failed',
         result.message,
       );
@@ -164,10 +164,7 @@ export function useGatewayProfileController(options: GatewayProfileControllerOpt
     const result = await testProfileConnection(profile);
     setProfileConnectionTests((current) => ({ ...current, [profile.id]: result }));
     if (result.status !== 'healthy') {
-      Alert.alert(
-        'Profile not activated',
-        `${result.message}\n\nThe current profile is unchanged.`,
-      );
+      toast.warn('Profile not activated', `${result.message}\n\nThe current profile is unchanged.`);
       return;
     }
     await ensureVisibleProfileIsSelectable(profile);
@@ -197,14 +194,14 @@ export function useGatewayProfileController(options: GatewayProfileControllerOpt
     const healthyCount = Object.values(resultByProfile).filter(
       (result) => result.status === 'healthy',
     ).length;
-    Alert.alert(
+    toast[healthyCount === options.displayedProfiles.length ? 'success' : 'warn'](
       'Profile checks complete',
       `${healthyCount} healthy · ${options.displayedProfiles.length - healthyCount} failed`,
     );
   };
 
   const resetProfiles = () => {
-    Alert.alert(
+    showConfirm(
       'Reset saved gateway profiles?',
       'This removes every paired or custom profile and its credential. The launcher-provided Configured Gateway is preserved.',
       [
@@ -217,13 +214,13 @@ export function useGatewayProfileController(options: GatewayProfileControllerOpt
               .then(() => {
                 options.setRecentImportedProfiles([]);
                 setProfileConnectionTests({});
-                Alert.alert(
+                toast.success(
                   'Saved profiles reset',
                   'Pair the current Command Center QR to rebuild LAN and Tailscale profiles for this worktree.',
                 );
               })
               .catch((error: Error) => {
-                Alert.alert('Profile reset failed', error.message);
+                toast.error('Profile reset failed', error.message);
               });
           },
         },
@@ -238,17 +235,13 @@ export function useGatewayProfileController(options: GatewayProfileControllerOpt
       const confirmation = accountSignOutConfirmation('Companion');
       await confirmAccountSignOut(
         () =>
-          new Promise<boolean>((resolve) =>
-            Alert.alert(
-              confirmation.title,
-              confirmation.message,
-              [
-                { text: confirmation.cancel, style: 'cancel', onPress: () => resolve(false) },
-                { text: confirmation.confirm, style: 'destructive', onPress: () => resolve(true) },
-              ],
-              { cancelable: true, onDismiss: () => resolve(false) },
-            ),
-          ),
+          confirmAction({
+            title: confirmation.title,
+            message: confirmation.message,
+            cancelText: confirmation.cancel,
+            confirmText: confirmation.confirm,
+            destructive: true,
+          }),
         async () => {
           await signOut();
           options.setPairingImportMessage(ACCOUNT_SESSION_CONTROL.signedOut);
@@ -257,7 +250,7 @@ export function useGatewayProfileController(options: GatewayProfileControllerOpt
         },
       );
     } catch (error) {
-      Alert.alert(
+      toast.error(
         'Sign out failed',
         error instanceof Error ? error.message : 'Unable to forget login.',
       );

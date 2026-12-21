@@ -1,7 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert } from 'react-native';
 
 import type { EvidenceReviewModel } from '@farmslot/adapter-sdk/evidence';
 import {
@@ -44,6 +43,7 @@ import {
   recordedEvidenceArtifactUrl,
   selectedEvidenceMediaItem,
 } from '../../lib/evidence-media-items';
+import { showConfirm, toast } from '../../lib/feedback';
 import {
   type ApprovePublishGuard,
   type GateReviewAction,
@@ -251,7 +251,7 @@ export function useGateReviewController({ runId, decisionId }: GateReviewRoutePa
         assertNativeDecisionReady(decision.id);
         assertNativeRunReady(run.id, run);
       } catch (error) {
-        Alert.alert(
+        toast.error(
           'Decision is not current',
           error instanceof Error ? error.message : String(error),
         );
@@ -259,7 +259,7 @@ export function useGateReviewController({ runId, decisionId }: GateReviewRoutePa
       }
       if (action.disabledReason) {
         // The button is disabled; this only guards a stale press racing a re-render.
-        Alert.alert(action.label, action.disabledReason);
+        toast.warn(action.label, action.disabledReason);
         return;
       }
       if (
@@ -267,7 +267,7 @@ export function useGateReviewController({ runId, decisionId }: GateReviewRoutePa
           action.id === APPROVE_PUBLISH_UNRESOLVED_ACTION) &&
         !isValidEvidenceAttestationReason(attestationReason)
       ) {
-        Alert.alert(action.label, 'A written reason is required.');
+        toast.warn(action.label, 'A written reason is required.');
         return;
       }
       // Bound to the package on screen now, the one the operator is confirming.
@@ -287,7 +287,7 @@ export function useGateReviewController({ runId, decisionId }: GateReviewRoutePa
         confirmedReasons.evidenceAttestationReason,
         confirmedReasons.reason,
       );
-      Alert.alert('Confirm action', `${action.label} for ${decision.title}?`, [
+      showConfirm('Confirm action', `${action.label} for ${decision.title}?`, [
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Send',
@@ -296,7 +296,7 @@ export function useGateReviewController({ runId, decisionId }: GateReviewRoutePa
               assertNativeDecisionReady(decision.id);
               assertNativeRunReady(run.id, run);
             } catch (error) {
-              Alert.alert(
+              toast.error(
                 'Decision is not current',
                 error instanceof Error ? error.message : String(error),
               );
@@ -305,11 +305,11 @@ export function useGateReviewController({ runId, decisionId }: GateReviewRoutePa
             const latest = latestRef.current;
             const current = latest.gate?.actions.find((candidate) => candidate.id === action.id);
             if (!latest.run || !latest.decision || latest.decision.resolvedAt || !current) {
-              Alert.alert(action.label, 'The gate changed; review it again before sending.');
+              toast.warn(action.label, 'The gate changed; review it again before sending.');
               return;
             }
             if (current.disabledReason) {
-              Alert.alert(action.label, current.disabledReason);
+              toast.warn(action.label, current.disabledReason);
               return;
             }
             if (
@@ -317,7 +317,7 @@ export function useGateReviewController({ runId, decisionId }: GateReviewRoutePa
                 action.id === APPROVE_PUBLISH_UNRESOLVED_ACTION) &&
               !isValidEvidenceAttestationReason(latest.attestationReason)
             ) {
-              Alert.alert(action.label, 'A written reason is required.');
+              toast.warn(action.label, 'A written reason is required.');
               return;
             }
             // A package refreshed while the confirmation was open is not the one
@@ -341,7 +341,7 @@ export function useGateReviewController({ runId, decisionId }: GateReviewRoutePa
               latestReasons.reason,
             );
             if (JSON.stringify(now) !== JSON.stringify(confirmed)) {
-              Alert.alert(action.label, 'The publish package changed; review it again.');
+              toast.warn(action.label, 'The publish package changed; review it again.');
               return;
             }
             setSendingActionId(action.id);

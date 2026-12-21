@@ -1,13 +1,5 @@
 import React, { createContext, useContext, useMemo } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import {
   type Run,
@@ -27,6 +19,7 @@ import {
 
 import { useRunChecklistProgress } from '../hooks/useRunChecklistProgress';
 import { useSharedClock } from '../hooks/useSharedClock';
+import { toast } from '../lib/feedback';
 import {
   companionPipelineStepColor,
   resolveRunPipelineSummaryDisplay,
@@ -209,7 +202,7 @@ export function RunPipelineMini({ run }: { run: RunListRow }) {
                 accessibilityHint={reason}
                 disabled={!reason}
                 hitSlop={20}
-                onPress={() => reason && Alert.alert('Review attempt recovered', reason)}
+                onPress={() => reason && toast.info('Review attempt recovered', reason)}
                 key={`${step.name}-${i}`}
                 style={[
                   miniStyles.segment,

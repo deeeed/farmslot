@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { Alert } from 'react-native';
 
 import type { EvidenceReviewModel } from '@farmslot/adapter-sdk/evidence';
 import {
@@ -21,6 +20,7 @@ import {
   publicationGateCriteria,
 } from '@farmslot/review-dispatch';
 
+import { toast } from '../lib/feedback';
 import type { GatewayClient } from '../lib/gateway-client';
 import { useConnectionStore } from '../store/connection';
 
@@ -151,7 +151,7 @@ export function useGateCriterionDrafts({
   };
   const reportError = (version: number, title: string) => (error: Error) => {
     // An old view's reply must not interrupt the current gate or signed-in owner.
-    if (version === model.scopeVersion) Alert.alert(title, error.message);
+    if (version === model.scopeVersion) toast.error(title, error.message);
   };
   return { model, scope, actions, submit, reasonInput, attestationReason, setReason, reportError };
 }

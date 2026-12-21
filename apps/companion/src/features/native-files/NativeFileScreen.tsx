@@ -1,9 +1,10 @@
 import { Stack, useRouter } from 'expo-router';
-import { Alert, Linking, Platform, Pressable, Text, View } from 'react-native';
+import { Linking, Platform, Pressable, Text, View } from 'react-native';
 import WebView from 'react-native-webview';
 
 import { dropRoute } from '../../lib/clip-link';
 import { nativeHtmlNavigation, webViewTapped } from '../../lib/document-html';
+import { toast } from '../../lib/feedback';
 import { nativeFileRouteParams, nativeLinkedFileLocation } from '../../lib/native-workspace-target';
 import { useConnectionStore } from '../../store/connection';
 import { FileMarkdownPreview } from '../../t3/features/files/FileMarkdownPreview';
@@ -27,12 +28,12 @@ export function NativeFileScreen({ viewModel: vm, actions }: Screen) {
     const link = resolveMarkdownLinkPresentation(href);
     if (link.kind === 'external')
       Linking.openURL(link.href).catch((error: Error) =>
-        Alert.alert('Could not open link', error.message),
+        toast.error('Could not open link', error.message),
       );
     if (link.kind !== 'file' || !vm.route || !vm.path) return;
     const location = nativeLinkedFileLocation(href, vm.resolvedPath ?? vm.path, vm.route.cwd);
     if (!location) {
-      Alert.alert('Cannot open this file', 'Use a file path supported by this session.');
+      toast.warn('Cannot open this file', 'Use a file path supported by this session.');
       return;
     }
     router.push({
