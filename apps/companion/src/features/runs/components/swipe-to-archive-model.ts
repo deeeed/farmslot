@@ -4,6 +4,8 @@ export const SWIPE_FAIL_OFFSET_Y = 10;
 export const SWIPE_OPEN_ACTIVATION_X = 36;
 /** Rightward travel that closes an open row. */
 export const SWIPE_CLOSE_DISTANCE = 16;
+/** Android reports positions as rounded floats, so 16dp of travel can read as slightly less. */
+const TRAVEL_ROUNDING = 0.01;
 /** An offset no finger reaches, so that direction never starts the swipe. */
 const UNREACHABLE_OFFSET_X = 9999;
 
@@ -62,7 +64,7 @@ export function shouldSettleOpen({
   actionWidth: number;
 }): boolean {
   'worklet';
-  if (wasOpen) return travelX < SWIPE_CLOSE_DISTANCE;
+  if (wasOpen) return travelX < SWIPE_CLOSE_DISTANCE - TRAVEL_ROUNDING;
   const projection = Math.min(
     VELOCITY_PROJECTION_MAX,
     Math.max(-VELOCITY_PROJECTION_MAX, velocityX * VELOCITY_PROJECTION_S),

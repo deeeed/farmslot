@@ -69,6 +69,7 @@ test('a right drag closes an open row unless the finger goes back', () => {
   const settle = (translationX: number, travelX: number, velocityX = 0) =>
     shouldSettleOpen({ ...opened, translationX, travelX, velocityX });
   assert.equal(settle(0, 16), false);
+  assert.equal(settle(0, 15.999992370605469), false, '16dp as Android reports it at 3x density');
   assert.equal(settle(-2, 20, -400), false, 'a finger slowing down still closes');
   assert.equal(settle(30, 47), false);
   assert.equal(settle(-2, 20), false, 'a small wobble after 16px still closes');
