@@ -3,7 +3,7 @@
 // minutes on a monitor_interactive_handoff nobody answers. A blind trial's lost worker fails it.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test, { mock, type TestContext } from 'node:test';
@@ -41,7 +41,11 @@ const { monitorRun, probeWorkerSignalForRun, resolveMonitorDecision } =
 
 const SIGNAL_AT = '2026-12-21T00:00:00.000Z';
 
-async function fixture(t: TestContext, blind: boolean) {
+async function fixture(
+  t: TestContext,
+  blind: boolean,
+  workerTerminal?: { requireSignal: boolean },
+) {
   const project = `blind-loss-${randomUUID()}`;
   const projectDir = path.join(farmslotRoot(), 'projects', project);
   const poolFile = path.join(poolDirectory(), `${project}.json`);
@@ -63,7 +67,11 @@ async function fixture(t: TestContext, blind: boolean) {
   await mkdir(poolDirectory(), { recursive: true });
   await writeFile(
     path.join(projectDir, 'project.json'),
-    JSON.stringify({ name: project, monitoring: { poll_interval_min: 1 / 60_000 } }),
+    JSON.stringify({
+      name: project,
+      monitoring: { poll_interval_min: 1 / 60_000 },
+      ...(workerTerminal ? { worker_terminal: workerTerminal } : {}),
+    }),
   );
   await writeFile(
     poolFile,
@@ -156,6 +164,20 @@ for (const phase of ['startup', 'later'] as const)
         assert.deepEqual(getRun(f.run.id)!.decisions, []);
       },
     );
+
+test('a present signal file that cannot be read is unreadable, not missing', async (t) => {
+  const f = await fixture(t, true);
+  await chmod(f.signalFile, 0o000);
+  assert.equal((await probeWorkerSignalForRun(f.run.id, f.slotId)).code, 'unreadable');
+  await rm(f.signalFile);
+  assert.equal((await probeWorkerSignalForRun(f.run.id, f.slotId)).code, 'missing');
+});
+
+test('a project that lets workers finish without a signal still fails a lost trial', async (t) => {
+  const f = await fixture(t, true, { requireSignal: false });
+  const result = await f.watch(lostWorker('startup', 'no-tmux'));
+  assert.match(result.failureReason ?? '', /without a terminal signal/);
+});
 
 test(
   'a normal run whose worker is gone still hands off, and that wakes a default run watch',

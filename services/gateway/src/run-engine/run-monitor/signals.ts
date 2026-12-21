@@ -230,7 +230,7 @@ export async function probeWorkerSignalForRun(
   try {
     const vars = await loadSlotVars(slotId);
     const result = await readMonitorSignalFile(vars, signalJsonPath);
-    // `cat` exits 1 for a missing file; anything else is the transport, not the file.
+    // 1 is a missing file; anything else is an unreadable file or a failed transport.
     if (result.exitCode !== 0 && result.exitCode !== 1) {
       return {
         ok: false,

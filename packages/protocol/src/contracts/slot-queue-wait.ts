@@ -39,6 +39,18 @@ export function decisionNeedsOperator(decision: SlotQueueDecision): boolean {
   return !decision.resolvedAt && !slotQueueWait(decision);
 }
 
+/** Decisions about what a run taught us. They stay open without holding the run up. */
+const BACKGROUND_DECISION_TYPES: ReadonlySet<string> = new Set([
+  'retrospective',
+  'improvement',
+  'engine_learnings_draft',
+]);
+
+/** An open decision the run itself waits on. A type not known as background counts as blocking. */
+export function decisionBlocksRun(decision: SlotQueueDecision): boolean {
+  return !BACKGROUND_DECISION_TYPES.has(decision.type ?? '') && decisionNeedsOperator(decision);
+}
+
 /** The slots a run is queued for while it looks for one. */
 export function runSlotQueueWait(run: {
   status: RunStatus;

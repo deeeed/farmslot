@@ -244,7 +244,13 @@ test('a killed normal worker hands off to a person, and that decision wakes the 
   const { wakes, settle } = await watchRun(run);
   tmux('kill-session', '-t', 'bwl-normal');
   const driving = startRun(run.id);
-  while (!getRun(run.id)!.decisions.length) await new Promise((r) => setTimeout(r, 50));
+  const deadline = Date.now() + 30_000;
+  while (!getRun(run.id)!.decisions.length) {
+    const { status, error } = getRun(run.id)!;
+    assert.equal(status, 'monitoring', `ended without asking anyone: ${error}`);
+    assert.ok(Date.now() < deadline, 'no handoff was raised');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
   await settle();
   const [decision] = getRun(run.id)!.decisions;
   assert.equal(decision?.type, 'monitor_interactive_handoff');

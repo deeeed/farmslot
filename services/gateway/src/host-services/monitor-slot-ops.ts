@@ -7,12 +7,19 @@ export type MonitorSlotExec = typeof execOnSlot;
 
 export const defaultMonitorSlotExec: MonitorSlotExec = execOnSlot;
 
+/** `readMonitorSignalFile`'s exit code when the file is there but cannot be read; 1 is no file. */
+export const SIGNAL_FILE_UNREADABLE_EXIT = 74;
+
 /** Read a run's SIGNAL.json file on a local or remote slot. */
 export async function readMonitorSignalFile(
   vars: SlotVars,
   signalJsonPath: string,
 ): Promise<ExecResult> {
-  return execOnSlot(vars, `cat ${shellQuote(signalJsonPath)} 2>/dev/null`);
+  const file = shellQuote(signalJsonPath);
+  return execOnSlot(
+    vars,
+    `cat ${file} 2>/dev/null || { [ -e ${file} ] && exit ${SIGNAL_FILE_UNREADABLE_EXIT}; exit 1; }`,
+  );
 }
 
 /** Read the top tmux pane PID for a worker session. */

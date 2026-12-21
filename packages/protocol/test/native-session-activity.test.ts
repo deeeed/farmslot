@@ -188,7 +188,7 @@ test('watch create params: durations, PR refs, bounds and the maxTicks cap', () 
   assert.deepEqual(run.value.spec, {
     kind: 'run',
     runId: 'abc',
-    states: ['archived', 'cancelled', 'done', 'failed'],
+    states: ['archived', 'cancelled', 'done', 'failed', 'needs-decision'],
   });
   for (const watch of [
     { kind: 'interval', intervalMs: 30_000, maxTicks: 97 },

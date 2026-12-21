@@ -53,7 +53,8 @@ export function makeMonitorResult(
 
 /**
  * Nobody answers a blind trial's handoff, so a worker confirmed gone without a terminal signal
- * fails the run. `idle` is as final as `no-tmux`: the runner process has exited, so no nudge can
+ * fails the run, even where the project lets a worker finish without one: a trial has no first
+ * output to judge then. `idle` is as final as `no-tmux`: the runner process has exited, so no nudge can
  * reach it (a live but silent worker reads `working` and ends in `handleStallViolation`). A
  * signal that could not be read is no proof of a missing one: `recheck` on the next poll.
  */
@@ -110,10 +111,10 @@ export async function runStartupCheck(ctx: MonitorLoopContext): Promise<MonitorR
     console.log(
       `[run-monitor] run ${ctx.runId.slice(0, 8)} — worker already done on start (agent=${startupAgent})`,
     );
+    const loss = blindWorkerLoss(ctx, ctx.initialRun, startupAgent);
+    if (loss === 'recheck') return null;
+    if (loss) return loss;
     if (holdIfMissingSignal(ctx, ctx.initialRun)) {
-      const loss = blindWorkerLoss(ctx, ctx.initialRun, startupAgent);
-      if (loss === 'recheck') return null;
-      if (loss) return loss;
       const actionId = await createMonitorDecision(
         ctx,
         ctx.runId,
@@ -170,10 +171,10 @@ export async function handleIdleOrExitedWorker(
   console.log(
     `[run-monitor] run ${ctx.runId.slice(0, 8)} — worker done (agent=${agentStatus}, confirmed=${recoveredStatus})`,
   );
+  const loss = blindWorkerLoss(ctx, currentRun, recoveredStatus);
+  if (loss === 'recheck') return { kind: 'next-poll' };
+  if (loss) return { kind: 'return', result: loss };
   if (holdIfMissingSignal(ctx, currentRun)) {
-    const loss = blindWorkerLoss(ctx, currentRun, recoveredStatus);
-    if (loss === 'recheck') return { kind: 'next-poll' };
-    if (loss) return { kind: 'return', result: loss };
     ctx.snapshots.push({ timestamp: new Date().toISOString(), trigger: 'decision' });
     const actionId = await createMonitorDecision(
       ctx,

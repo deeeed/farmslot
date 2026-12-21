@@ -7,6 +7,7 @@ import { after, test } from 'node:test';
 
 import {
   normalizeNativeSessionWatchCreate,
+  type ResultDecisionPayload,
   type RunDecision,
   SLOT_PICKER_DECISION_TYPE,
 } from '@farmslot/protocol';
@@ -38,12 +39,24 @@ const BLOCKING: RunDecision = {
   actions: [],
   createdAt: '2026-12-21T00:00:00.000Z',
 };
-const RETROSPECTIVE: RunDecision = { ...BLOCKING, id: 'retro', type: 'retrospective' };
+const BACKGROUND: RunDecision[] = [
+  { ...BLOCKING, id: 'retro', type: 'retrospective' },
+  { ...BLOCKING, id: 'improvement', type: 'improvement' },
+  { ...BLOCKING, id: 'learnings', type: 'engine_learnings_draft' },
+];
+const RESULT_PAYLOAD: ResultDecisionPayload = {
+  kind: 'result-decision',
+  stoppedAt: 'complete',
+  reason: 'refused',
+  delivered: { headSha: 'a'.repeat(40) },
+  findingsDigest: 'digest',
+  actions: [],
+};
 
 test('a real store write that raises a blocking decision wakes a default run watch exactly once', async (t) => {
   const run = createRun({ flowType: 'dev', project: 'demo', ticketOrPr: 'WATCH-DECISION' });
   t.after(() => deleteTestRunIfPresent(run.id));
-  updateRun(run.id, { status: 'monitoring', decisions: [RETROSPECTIVE] });
+  updateRun(run.id, { status: 'monitoring', decisions: BACKGROUND });
   const sent: string[] = [];
   const engine = new SessionWatchEngine(
     new SessionWatchStore(path.join(root, 'watches.json')),
@@ -69,11 +82,11 @@ test('a real store write that raises a blocking decision wakes a default run wat
   };
   await settle();
   const resolved = { ...BLOCKING, resolvedAt: BLOCKING.createdAt, resolvedAction: 'continue' };
-  updateRun(run.id, { status: 'monitoring', decisions: [RETROSPECTIVE, resolved] });
+  updateRun(run.id, { status: 'monitoring', decisions: [...BACKGROUND, resolved] });
   await settle();
-  assert.equal(sent.length, 0, 'retrospective and resolved decisions wake nobody');
+  assert.equal(sent.length, 0, 'background and resolved decisions wake nobody');
 
-  updateRun(run.id, { decisions: [RETROSPECTIVE, resolved, { ...BLOCKING, id: 'second' }] });
+  updateRun(run.id, { decisions: [...BACKGROUND, resolved, { ...BLOCKING, id: 'second' }] });
   updateRun(run.id, { summary: 'still waiting' });
   await settle();
   await engine.sweep();
@@ -119,6 +132,17 @@ test('needs-decision waits until the engine hands its own hold to a person', () 
     engineState: { staleReceiptHold: {}, staleReceiptSendBack: { decisionId: 'x', sentAt: '' } },
   });
   assert.equal(runReason(spec, runTransition(held)), undefined);
+  const answered: RunDecision = {
+    ...BLOCKING,
+    type: 'engine_result_decision',
+    payload: RESULT_PAYLOAD,
+    resolvedAt: BLOCKING.createdAt,
+    resolvedAction: 'send-back',
+  };
+  const sentBack = { ...held, engineState: {}, decisions: [answered] };
+  assert.equal(runReason(spec, runTransition(sentBack)), undefined, 'a person already answered');
+  const heldAgain = { ...sentBack, decisions: [answered, { ...answered, resolvedAt: undefined }] };
+  assert.match(runReason(spec, runTransition(heldAgain)) ?? '', /needs a decision: engine_result/u);
   const handedOver = { ...held, engineState: {} };
   assert.match(runReason(spec, runTransition(handedOver)) ?? '', /reached needs-decision/u);
 });
