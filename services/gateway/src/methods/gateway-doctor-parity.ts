@@ -328,10 +328,21 @@ async function probeConnectedNodes(): Promise<NodeParityReport[]> {
           skillsDir,
           nodeRoot: farmPaths?.code.node,
         };
-        const facts = await runNodeProgram<NodeParityFacts>(vars, probeProgram, request, {
-          timeout: PROBE_TIMEOUT_MS,
-        });
-        return { ...report, facts };
+        // The helper is the node service's own, read inside that service from its environment. The
+        // other facts keep the environment slot commands see (a login shell, or here the gateway's).
+        const timeout = PROBE_TIMEOUT_MS;
+        const helperRequest = { ...request, captureHelperOnly: true };
+        type HelperFact = Pick<NodeParityFacts, 'captureHelper'>;
+        const [facts, { captureHelper }] = await Promise.all([
+          runNodeProgram<Omit<NodeParityFacts, 'captureHelper'>>(vars, probeProgram, request, {
+            timeout,
+          }),
+          runNodeProgram<HelperFact>(vars, probeProgram, helperRequest, {
+            timeout,
+            inNodeService: true,
+          }),
+        ]);
+        return { ...report, facts: { ...facts, captureHelper } };
       } catch (error) {
         // One unreachable or misconfigured node must not hide the others; its failure is reported as a check.
         return { ...report, error: error instanceof Error ? error.message : String(error) };

@@ -8,6 +8,8 @@ import { test } from 'node:test';
 import type { AttachmentDependencies } from './attach-run.js';
 
 const root = mkdtempSync(path.join(os.tmpdir(), 'retained-attachment-'));
+// A fresh legacy home: a migrated farm home ignores the file overrides below.
+process.env.FARMSLOT_HOME = path.join(root, 'home');
 process.env.FARMSLOT_BACKLOG_FILE = path.join(root, 'backlog.json');
 process.env.FARMSLOT_DISPATCH_QUEUE_FILE = path.join(root, 'queue.json');
 process.env.FARMSLOT_WORK_GRAPH_DIR = path.join(root, 'graphs');
@@ -34,6 +36,10 @@ const deps: AttachmentDependencies = {
 };
 
 async function fixture() {
+  // The previous test's queued writes must land before rm, or a late rename restores its rows.
+  await backlog.flushBacklogForTests();
+  await queue.persistQueueNow();
+  await graphs.flushWorkGraphWritesForTests();
   await rm(process.env.FARMSLOT_BACKLOG_FILE!, { force: true });
   await rm(process.env.FARMSLOT_DISPATCH_QUEUE_FILE!, { force: true });
   await rm(process.env.FARMSLOT_WORK_GRAPH_DIR!, { force: true, recursive: true });

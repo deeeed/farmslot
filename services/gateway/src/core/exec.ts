@@ -429,6 +429,11 @@ export interface ExecOnSlotOptions extends ExecOptions {
   environment?: 'service' | 'login';
 }
 
+/** The slot's commands run in the gateway's own process environment, not a node service's. */
+export function runsInGatewayProcess(slotVars: SlotVars): boolean {
+  return isLocal(slotVars.host, slotVars.machine) && !usesNodeLink(slotVars.machine);
+}
+
 // ─── execOnSlot ───
 // Run a command on the slot's host — locally or via agent-rpc.
 // Mirrors bash remote() function.
@@ -468,7 +473,7 @@ export async function execOnSlot(
       .join(' ')} ${cmd}`;
   }
 
-  if (isLocal(slotVars.host, slotVars.machine) && !usesNodeLink(slotVars.machine)) {
+  if (runsInGatewayProcess(slotVars)) {
     return execLocal(cmd, {
       cwd,
       timeout: opts.timeout,
@@ -529,7 +534,7 @@ export async function execArgvOnSlot(
   assertCleanupCurrent();
   const signal = cleanupSignal(opts.signal);
   const cwd = slotCommandCwd(slotVars, opts.cwd);
-  if (isLocal(slotVars.host, slotVars.machine) && !usesNodeLink(slotVars.machine)) {
+  if (runsInGatewayProcess(slotVars)) {
     return execFileArgv(argv, { ...opts, cwd, signal });
   }
   if (usesNodeLink(slotVars.machine)) {

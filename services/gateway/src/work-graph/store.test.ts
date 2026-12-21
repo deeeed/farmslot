@@ -11,6 +11,8 @@ import type { FleetStatus, SlotStatus } from '@farmslot/protocol';
 import { resourceRevisions } from '../resources/revisions.js';
 
 const testDir = mkdtempSync(path.join(os.tmpdir(), 'farmslot-work-graph-test-'));
+// A fresh legacy home: a migrated farm home ignores the file overrides below.
+process.env.FARMSLOT_HOME = path.join(testDir, 'home');
 process.env.FARMSLOT_BACKLOG_FILE = path.join(testDir, 'backlog.json');
 process.env.FARMSLOT_DISPATCH_QUEUE_FILE = path.join(testDir, 'queue.json');
 process.env.FARMSLOT_WORK_GRAPH_DIR = path.join(testDir, 'graphs');
@@ -86,6 +88,10 @@ async function freshStores() {
   const backlogMethods = await import('../methods/backlog.js');
   const workGraph = await import('./store.js');
   fleetState.setCachedFleetForTests(testFleet());
+  // The previous test's queued writes must land before rm, or a late rename restores its rows.
+  await backlog.flushBacklogForTests();
+  await queue.persistQueueNow();
+  await workGraph.flushWorkGraphWritesForTests();
   await rm(process.env.FARMSLOT_BACKLOG_FILE!, { force: true });
   await rm(process.env.FARMSLOT_DISPATCH_QUEUE_FILE!, { force: true });
   await rm(process.env.FARMSLOT_WORK_GRAPH_DIR!, { recursive: true, force: true });

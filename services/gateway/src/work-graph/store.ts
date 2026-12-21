@@ -216,6 +216,12 @@ async function persistNow(snapshot: WorkGraphRecord): Promise<void> {
   await enqueuePersist(snapshot);
 }
 
+/** Settles queued graph writes so a fixture can delete the graph dir without a late rename
+ * recreating a graph. A failed write already rejected its own caller. */
+export async function flushWorkGraphWritesForTests(): Promise<void> {
+  await persistChain.then(undefined, () => undefined);
+}
+
 /** Drops a graph after in-flight writes settle, so no queued persist can recreate its file. */
 async function removeGraphRecord(graphId: string): Promise<void> {
   const file = graphFile(graphId);

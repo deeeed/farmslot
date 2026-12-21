@@ -2,7 +2,7 @@
 // Items persist across gateway restarts. Auto-dispatches when slots free up.
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 
 import {
   assertPRExecutionProfile,
@@ -182,6 +182,8 @@ function QUEUE_FILE(): string {
 const queue: QueueRecord[] = [];
 const unadmittedRestoredReviews = new Set<string>();
 let queuePersistChain: Promise<void> = Promise.resolve();
+/** Bumped by loadQueue: a write queued before a reload must not land on the reloaded file. */
+let queuePersistGeneration = 0;
 let backlogRefusalSettlementChain: Promise<void> = Promise.resolve();
 
 /** Default exclusive-claim TTL. Holders must re-validate before createRun. */
@@ -419,7 +421,8 @@ function runMatchesEvalQueueCell(runTrialId: string | undefined, cellTrialId: st
 
 // ─── Persistence ───
 
-async function persist(): Promise<void> {
+async function persist(generation: number): Promise<void> {
+  if (generation !== queuePersistGeneration) return;
   // Atomic write: tmp + rename so a crash mid-write cannot leave a truncated
   // queue file that drops items on restart.
   const tmpPath = `${QUEUE_FILE()}.tmp.${process.pid}.${randomUUID().slice(0, 8)}`;
@@ -428,13 +431,16 @@ async function persist(): Promise<void> {
     ...(item.originator ? { originator: item.originator } : {}),
   }));
   await writeFile(tmpPath, JSON.stringify(storedQueue, null, 2), 'utf-8');
+  // A reload began during the write: this snapshot holds rows the reload replaced.
+  if (generation !== queuePersistGeneration) return rm(tmpPath, { force: true });
   await rename(tmpPath, QUEUE_FILE());
 }
 
 function enqueuePersist(reason: string): Promise<void> {
+  const generation = queuePersistGeneration;
   queuePersistChain = queuePersistChain
     .catch(() => undefined)
-    .then(() => persist())
+    .then(() => persist(generation))
     .catch((err) => {
       console.error(`[dispatch-queue] persist failed after ${reason}: ${(err as Error).message}`);
       throw err;
@@ -445,6 +451,9 @@ function enqueuePersist(reason: string): Promise<void> {
 function schedulePersist(reason: string): void {
   enqueuePersist(reason).catch(() => undefined);
 }
+
+/** Settle queued writes without scheduling another. enqueuePersist already logged any failure. */
+export const settleQueueWrites = () => queuePersistChain.then(undefined, () => undefined);
 
 export async function persistQueueNow(): Promise<void> {
   await enqueuePersist('explicit');
@@ -553,9 +562,16 @@ function restoreQueueRecord(record: QueueRecord): void {
   queue.push(record);
 }
 
-export async function loadQueue(): Promise<void> {
+/** Writes queued before a reload discard themselves; settle them so none renames over the file mid-read. */
+async function beginQueueReload(): Promise<void> {
+  queuePersistGeneration += 1;
   queue.length = 0;
   unadmittedRestoredReviews.clear();
+  await settleQueueWrites();
+}
+
+export async function loadQueue(): Promise<void> {
+  await beginQueueReload();
   try {
     const raw = await readFile(QUEUE_FILE(), 'utf-8');
     const items: QueueRecord[] = JSON.parse(raw);

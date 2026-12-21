@@ -1,11 +1,14 @@
 // Read-only setup facts of one execution node. Runs on the node as an inline program
-// (services/gateway/src/host-services/node-program.ts), so it uses Node builtins only. Secrets and account
-// details never leave the node: a credential is reported as the first 8 hex digits of its SHA-256.
+// (services/gateway/src/host-services/node-program.ts), so it uses Node builtins and, for capture-helper,
+// the node install's own resolver. Secrets and account details never leave the node: a credential is
+// reported as the first 8 hex digits of its SHA-256.
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readdir, readFile, realpath } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const home = os.homedir();
 const expandHome = (value) =>
@@ -62,18 +65,32 @@ async function githubTokens() {
   );
 }
 
-/** First candidate that runs; the node install's own helper wins over a global one. */
-async function captureHelper(nodeRoot) {
-  for (const command of [
-    process.env.CAPTURE_HELPER_PATH,
-    nodeRoot && path.join(expandHome(nodeRoot), 'node_modules/.bin/capture-helper'),
-    path.join(home, '.npm-global/bin/capture-helper'),
-    'capture-helper',
-  ]) {
-    const found = command && (await output(command, ['--version']));
-    if (found) return /\d+\.\d+\.\d+[\w.-]*/.exec(/"version"[^\n]*/.exec(found)?.[0] ?? found)?.[0];
+/** A module as the node install resolves it, or null when that install does not have it. */
+function resolveInInstall(root, specifier) {
+  try {
+    return createRequire(path.join(root, 'package.json')).resolve(specifier);
+  } catch (error) {
+    if (error.code === 'MODULE_NOT_FOUND' || error.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED')
+      return null;
+    throw error;
   }
-  return null;
+}
+
+/**
+ * The helper the node service runs, picked by the install's own @farmslot/protocol resolver under the
+ * service's environment. An install without that resolver: the service's overrides, then PATH.
+ */
+async function captureHelper(nodeRoot) {
+  const resolver =
+    nodeRoot &&
+    resolveInInstall(expandHome(nodeRoot), '@farmslot/protocol/node/capture-helper-path');
+  const command = resolver
+    ? (await import(pathToFileURL(resolver).href)).captureHelperPath()
+    : process.env.CAPTURE_HELPER_PATH || process.env.SITEED_CAPTURE_HELPER_BIN || 'capture-helper';
+  const found = await output(command, ['--version']);
+  return found
+    ? (/\d+\.\d+\.\d+[\w.-]*/.exec(/"version"[^\n]*/.exec(found)?.[0] ?? found)?.[0] ?? null)
+    : null;
 }
 
 async function claudeAuth() {
@@ -85,13 +102,15 @@ async function claudeAuth() {
 }
 
 export async function main(request) {
-  const [runtimes, litellmFile, modelsJson, tokens, skills, helper, claude] = await Promise.all([
+  // A fact about the node service itself: asked for on its own, in that service's environment. The
+  // other facts never run a helper.
+  if (request.captureHelperOnly) return { captureHelper: await captureHelper(request.nodeRoot) };
+  const [runtimes, litellmFile, modelsJson, tokens, skills, claude] = await Promise.all([
     Promise.all(Object.values(request.nodeBins).map(nodeRuntime)),
     fileFingerprint('.config', 'litellm', 'api-key'),
     fileFingerprint('.pi', 'agent', 'models.json'),
     githubTokens(),
     skillsCheckout(request.skillsDir),
-    captureHelper(request.nodeRoot),
     claudeAuth(),
   ]);
   return {
@@ -102,7 +121,6 @@ export async function main(request) {
     modelsJson,
     tokens,
     skills,
-    captureHelper: helper ?? null,
     claudeLoggedIn: claude,
   };
 }
