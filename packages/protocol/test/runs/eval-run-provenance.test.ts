@@ -213,6 +213,7 @@ test('eval family ids keep their distinguishing hash', () => {
   assert.equal(shortFamilyId('experiment-0123456789abcdef0123'), 'experiment-01234567');
   assert.equal(shortFamilyId('experiment-01234567'), 'experiment-01234567');
   assert.equal(shortFamilyId('experiment-first'), 'experiment-first');
+  assert.equal(shortFamilyId('experiment-blind-dispatch'), 'experiment-blind-di');
   assert.equal(shortFamilyId('0f3c9a52-1111-4222-8333-444455556666'), '0f3c9a52');
   assert.equal(shortFamilyId('fam-1'), 'fam-1');
   assert.equal(shortFamilyId(null), '-');

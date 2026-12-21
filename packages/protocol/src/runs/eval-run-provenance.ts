@@ -96,7 +96,7 @@ const ELIGIBILITY_TONES: Record<EvalComparisonEligibility['status'], EvalEligibi
 };
 
 const FULL_SHA = /^[0-9a-f]{40}$/i;
-const EXPERIMENT_FAMILY = /^(experiment-[0-9a-z]{1,8})[0-9a-z]*$/i;
+const EXPERIMENT_FAMILY = /^experiment-.{1,8}/;
 
 /** A git sha shortened for display; a ref name is kept whole. */
 function shortSha(value: string): string {
@@ -109,7 +109,7 @@ function shortSha(value: string): string {
  */
 export function shortFamilyId(familyId: string | null | undefined): string {
   if (!familyId) return '-';
-  return EXPERIMENT_FAMILY.exec(familyId)?.[1] ?? familyId.slice(0, 8);
+  return EXPERIMENT_FAMILY.exec(familyId)?.[0] ?? familyId.slice(0, 8);
 }
 
 function httpUrl(value: string | undefined): string | null {
