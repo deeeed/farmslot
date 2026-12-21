@@ -14,6 +14,7 @@ import {
   type NodeParityReport,
   nodeParitySection,
 } from './gateway-doctor-parity.js';
+import { helper, nodeInstall, put } from './gateway-doctor-parity.test-support.js';
 
 const facts = (changes: Partial<NodeParityFacts> = {}): NodeParityFacts => ({
   runtimes: {
@@ -244,15 +245,9 @@ function runProbe(request: object, env: NodeJS.ProcessEnv): string {
 test('the probe reports the capture-helper the node service resolves, not the bundled one', async (t) => {
   const home = await mkdtemp(path.join(os.tmpdir(), 'node-parity-helper-'));
   t.after(() => rm(home, { recursive: true, force: true }));
-  const helper = async (file: string, version: string) => {
-    await mkdir(path.dirname(path.join(home, file)), { recursive: true });
-    await writeFile(path.join(home, file), `#!/bin/sh\necho '{"version" : "${version}"}'\n`);
-    await chmod(path.join(home, file), 0o755);
-  };
-  // The installed package bundles a newer native binary than the one the service was pointed at.
-  await helper('node/node_modules/@farmslot/capture-helper/native/capture-helper', '2.0.0');
-  await helper('node/packages/capture-helper/native/capture-helper', '0.4.2');
-  await helper('override/capture-helper', '0.3.9');
+  await nodeInstall(path.join(home, 'node'));
+  await helper(path.join(home, 'node/packages/capture-helper/native/capture-helper'), '0.4.2');
+  await helper(path.join(home, 'override/capture-helper'), '0.3.9');
   const helperOf = (env: NodeJS.ProcessEnv = {}) =>
     (
       JSON.parse(
@@ -267,8 +262,12 @@ test('the probe reports the capture-helper the node service resolves, not the bu
   const override = path.join(home, 'override/capture-helper');
   assert.equal(helperOf({ CAPTURE_HELPER_PATH: override }), '0.3.9');
   assert.equal(helperOf({ SITEED_CAPTURE_HELPER_BIN: override }), '0.3.9');
+  // Every rule of the service's resolver applies, including its checkout override.
+  await helper(path.join(home, 'checkout/packages/capture-helper/native/capture-helper'), '0.5.0');
+  const checkout = path.join(home, 'checkout');
+  assert.equal(helperOf({ FARMSLOT_CAPTURE_HELPER_REPO_ROOT: checkout }), '0.5.0');
   // A configured override that cannot run is what the service runs too: no silent fallback.
-  await writeFile(path.join(home, 'broken'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  await put(path.join(home, 'broken'), '#!/bin/sh\nexit 1\n');
   assert.equal(helperOf({ CAPTURE_HELPER_PATH: path.join(home, 'broken') }), null);
 });
 

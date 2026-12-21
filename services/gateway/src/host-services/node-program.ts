@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 
 import type { SlotVars } from '../core/config.js';
-import { execOnSlot, runsInGatewayProcess } from '../core/exec.js';
+import { execArgvOnSlot, execOnSlot, runsInGatewayProcess } from '../core/exec.js';
 import { farmNodeCommand } from '../core/farm-node.js';
 import { shellQuote } from '../core/tmux.js';
-import { nodeExec } from '../fleet/node-rpc.js';
+import { nodeExecArgv } from '../fleet/node-rpc.js';
 
 const RESULT_MARKER = 'FARMSLOT_NODE_PROGRAM_RESULT ';
 
@@ -18,8 +18,8 @@ export function loadNodeProgram(url: URL): string {
 
 /**
  * Run a self-contained program on the slot's host with the farm's Node and return its JSON result.
- * `inNodeService`: the program reads the node service's own environment. Slot commands elsewhere
- * already run under that service; on the gateway's host they would run in the gateway's instead.
+ * `inNodeService`: the program reads the node service's own environment, so it runs as a non-login
+ * child of that service on every route; a slot command on the gateway's host runs in the gateway's.
  */
 export async function runNodeProgram<T>(
   vars: SlotVars,
@@ -33,10 +33,13 @@ export async function runNodeProgram<T>(
     `--input-type=module -e ${shellQuote(program)} ${argument}`,
     vars,
   );
-  const result =
-    options.inNodeService && runsInGatewayProcess(vars)
-      ? await nodeExec(vars.machine, command, '/', { timeout: options.timeout })
-      : await execOnSlot(vars, command, { cwd: '/', timeout: options.timeout });
+  const { timeout } = options;
+  const service = ['/bin/sh', '-c', command];
+  const result = !options.inNodeService
+    ? await execOnSlot(vars, command, { cwd: '/', timeout })
+    : runsInGatewayProcess(vars)
+      ? await nodeExecArgv(vars.machine, service, '/', { timeout })
+      : await execArgvOnSlot(vars, service, { cwd: '/', timeout, environment: 'service' });
   const line = result.stdout.split('\n').find((entry) => entry.startsWith(RESULT_MARKER));
   if (result.exitCode !== 0 || !line) {
     const reason = /^\w*Error: .*$/m.exec(result.stderr)?.[0] ?? result.stderr.trim();

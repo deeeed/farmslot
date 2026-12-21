@@ -28,6 +28,9 @@ test('a queue write started before loadQueue cannot resurrect a row the reload d
   await queue.loadQueue();
   assert.deepEqual(queue.getQueueSnapshot(), []);
 
-  await queue.persistQueueNow();
-  assert.doesNotMatch(await readFile(queueFile, 'utf-8'), /PROJ-139/);
+  // Once every queued write has settled, without scheduling another, the file still lacks it.
+  await queue.settleQueueWrites();
+  await assert.rejects(readFile(queueFile, 'utf-8'), { code: 'ENOENT' });
+  await queue.loadQueue();
+  assert.deepEqual(queue.getQueueSnapshot(), []);
 });

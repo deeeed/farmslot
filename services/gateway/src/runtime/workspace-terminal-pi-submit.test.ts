@@ -112,8 +112,10 @@ function acceptInput() {
   }
 }
 const actualExec = await import('../core/exec.js');
-// Real subprocesses (clock probe, hook-file reads) still running under the mocked clock.
+// Real subprocesses (clock probe, hook-file reads) still running under the mocked clock, and the
+// rejection test's catch-up: mocked time stands still during them, then rejoins real time.
 let realExecs = 0;
+let rejoinRealTime: (() => void) | undefined;
 mock.module('../core/exec.js', {
   namedExports: {
     ...actualExec,
@@ -148,7 +150,7 @@ mock.module('../core/exec.js', {
       try {
         return await actualExec.execFileArgv(argv, options);
       } finally {
-        realExecs--;
+        if (--realExecs === 0) rejoinRealTime?.();
       }
     },
   },
@@ -192,7 +194,14 @@ for (const rejected of ['missing', 'foreign-pane', 'stale', 'wrong-prompt'] as c
   test(`slotless Pi correction rejects a ${rejected} acceptance receipt without retyping`, async (t) => {
     receipt = rejected;
     t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
-    t.after(() => t.mock.timers.reset());
+    // Receipts are stamped with mocked Date and compared with the real clock probe: a lagging
+    // clock would reject them as stale before the pane and prompt checks are reached.
+    rejoinRealTime = () =>
+      t.mock.timers.setTime(Math.max(Date.now(), performance.timeOrigin + performance.now()));
+    t.after(() => {
+      rejoinRealTime = undefined;
+      t.mock.timers.reset();
+    });
     let settled = false;
     const rejection = assert.rejects(
       workspaceTerminalOperation(run, 'send', { text: message, enter: true }),
@@ -208,6 +217,7 @@ for (const rejected of ['missing', 'foreign-pane', 'stale', 'wrong-prompt'] as c
     );
     // Advance the acceptance deadline only between real subprocesses: their timeout timers share
     // the mocked setTimeout, so ticking during one times it out before it exits on a busy runner.
+    // setTime above moves Date without firing timers; the next tick fires whatever came due.
     const hangGuard = performance.now() + 15_000;
     while (!settled && performance.now() < hangGuard) {
       if (realExecs === 0) t.mock.timers.tick(1);

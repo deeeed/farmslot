@@ -1,12 +1,14 @@
 // Read-only setup facts of one execution node. Runs on the node as an inline program
-// (services/gateway/src/host-services/node-program.ts), so it uses Node builtins only. Secrets and account
-// details never leave the node: a credential is reported as the first 8 hex digits of its SHA-256.
+// (services/gateway/src/host-services/node-program.ts), so it uses Node builtins and, for capture-helper,
+// the node install's own resolver. Secrets and account details never leave the node: a credential is
+// reported as the first 8 hex digits of its SHA-256.
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
-import { access, readdir, readFile, realpath } from 'node:fs/promises';
+import { readdir, readFile, realpath } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const home = os.homedir();
 const expandHome = (value) =>
@@ -63,42 +65,32 @@ async function githubTokens() {
   );
 }
 
-/** Not there, or not runnable: the node service would pass over it too. */
-const executable = (file) =>
-  access(file, constants.X_OK).then(
-    () => true,
-    (error) => {
-      if (['ENOENT', 'ENOTDIR', 'EACCES'].includes(error.code)) return false;
-      throw error;
-    },
-  );
+/** A module as the node install resolves it, or null when that install does not have it. */
+function resolveInInstall(root, specifier) {
+  try {
+    return createRequire(path.join(root, 'package.json')).resolve(specifier);
+  } catch (error) {
+    if (error.code === 'MODULE_NOT_FOUND' || error.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED')
+      return null;
+    throw error;
+  }
+}
 
-const helperVersion = async (command) => {
+/**
+ * The helper the node service runs, picked by the install's own @farmslot/protocol resolver under the
+ * service's environment. An install without that resolver leaves the one on PATH.
+ */
+async function captureHelper(nodeRoot) {
+  const resolver =
+    nodeRoot &&
+    resolveInInstall(expandHome(nodeRoot), '@farmslot/protocol/node/capture-helper-path');
+  const command = resolver
+    ? (await import(pathToFileURL(resolver).href)).captureHelperPath()
+    : 'capture-helper';
   const found = await output(command, ['--version']);
   return found
     ? (/\d+\.\d+\.\d+[\w.-]*/.exec(/"version"[^\n]*/.exec(found)?.[0] ?? found)?.[0] ?? null)
     : null;
-};
-
-/**
- * The helper the node service runs, picked in the order of @farmslot/protocol/node/capture-helper-path:
- * the service's overrides, then the node install's own native binaries, then a global install. The
- * first one present wins even when it fails to run, as it does for the service.
- */
-async function captureHelper(nodeRoot) {
-  const root = nodeRoot && expandHome(nodeRoot);
-  const installs = root
-    ? ['packages', 'node_modules/@farmslot', 'node_modules/@siteed'].map((dir) =>
-        path.join(root, dir, 'capture-helper/native/capture-helper'),
-      )
-    : [];
-  const global = ['@farmslot', '@siteed'].map((scope) =>
-    path.join(home, '.npm-global/lib/node_modules', scope, 'capture-helper/native/capture-helper'),
-  );
-  const env = [process.env.CAPTURE_HELPER_PATH, process.env.SITEED_CAPTURE_HELPER_BIN];
-  for (const file of [...env, ...installs, ...global])
-    if (file && (await executable(file))) return helperVersion(file);
-  return helperVersion('capture-helper');
 }
 
 async function claudeAuth() {

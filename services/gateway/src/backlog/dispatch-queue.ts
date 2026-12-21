@@ -452,6 +452,9 @@ function schedulePersist(reason: string): void {
   enqueuePersist(reason).catch(() => undefined);
 }
 
+/** Settle queued writes without scheduling another. enqueuePersist already logged any failure. */
+export const settleQueueWrites = () => queuePersistChain.then(undefined, () => undefined);
+
 export async function persistQueueNow(): Promise<void> {
   await enqueuePersist('explicit');
 }
@@ -564,9 +567,7 @@ async function beginQueueReload(): Promise<void> {
   queuePersistGeneration += 1;
   queue.length = 0;
   unadmittedRestoredReviews.clear();
-  await queuePersistChain.then(undefined, (error: unknown) =>
-    console.warn(`[dispatch-queue] write before reload failed: ${(error as Error).message}`),
-  );
+  await settleQueueWrites();
 }
 
 export async function loadQueue(): Promise<void> {
