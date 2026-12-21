@@ -76,6 +76,8 @@ test('operator-learn SKILL.md defines runner-agnostic triage, promotion ladder, 
     'deletion check',
     'explicit operator approval',
     'runner-private memory',
+    'secret manager',
+    'redacted receipt',
   ]) {
     assert.ok(
       content.includes(marker),

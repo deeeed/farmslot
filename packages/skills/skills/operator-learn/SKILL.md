@@ -27,7 +27,7 @@ Skip when:
 
 Pin the concrete incident before proposing any change:
 
-1. Record the failure symptom and exact receipt: failing command and exit code, `runId`, commit SHA, PR number, or error output.
+1. Record the failure symptom and exact receipt: failing command and exit code, `runId`, commit SHA, PR number, or error output. Redact tokens, keys, passwords, and other secrets before quoting or storing any receipt.
 2. State the root cause in one sentence. Separate the trigger from the underlying defect.
 3. Check whether an existing test, linter, `AGENTS.md` rule, or skill already covers it. If a prose rule already exists and failed to stop the mistake, promote it into code instead of writing louder prose.
 
@@ -39,27 +39,27 @@ Stop at the highest rung that prevents recurrence. To skip a rung, state in one 
 2. **Rung 1, runtime fix and behavioral proof.** Fix the code, protocol, or script and add a fast real-runtime or deterministic regression test that fails when reverted.
 3. **Rung 2, static or preflight guard.** Add or fix a lint rule, schema check, CI parity check, or preflight script.
 4. **Rung 3, shared prose rule or skill checklist.** Only when Rung 1 and Rung 2 cannot guard it. Limit the edit to 1 to 3 concrete lines in the single owning file, cite the incident receipt, and state when the line can be deleted.
-5. **Rung 4, operator-local config.** Host topology, personal credentials, model choices, or personal style. Do not commit this into a shared repository.
+5. **Rung 4, operator-local config.** Host topology, credential-helper usage (never raw secrets), model choices, or personal style. Do not commit this into a shared repository.
 
 ## Step 3: Route to one canonical owner
 
 Pick exactly one destination. Never mirror the same lesson across multiple files.
 
-| Lesson type                                         | Canonical destination                                             |
-| --------------------------------------------------- | ----------------------------------------------------------------- |
-| Product, CLI, gateway, or script bug                | Code fix PR or backlog spec with regression test                  |
-| Missing check or false-positive check               | Repo quality, lint, or preflight suite                            |
-| Repo-wide engineering invariant uncheckable in code | `<repo>/AGENTS.md` (and `CLAUDE.md` symlink if used)              |
-| Workflow step or checklist gap                      | Owning `SKILL.md` or `projects/<name>/templates/worker/` template |
-| Domain antipattern across runs                      | Project `vars.knowledge_destination` or curated `LEARNINGS.md`    |
-| Personal machine, secrets, quotas, or preferences   | Operator's external global rules file outside the repo            |
+| Lesson type                                                  | Canonical destination                                                                                                |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| Product, CLI, gateway, or script bug                         | Code fix PR or backlog spec with regression test                                                                     |
+| Missing check or false-positive check                        | Repo quality, lint, or preflight suite                                                                               |
+| Repo-wide engineering invariant uncheckable in code          | `<repo>/AGENTS.md` (and `CLAUDE.md` symlink if used)                                                                 |
+| Workflow step or checklist gap                               | Owning `SKILL.md` or `projects/<name>/templates/worker/` template                                                    |
+| Domain antipattern across runs                               | Project `vars.knowledge_destination` or curated `LEARNINGS.md`                                                       |
+| Personal machine, credential helpers, quotas, or preferences | Operator's external global rules file outside the repo (keep raw secrets in a secret manager, store references only) |
 
 ## Step 4: Confirm, apply, and prune
 
 1. Present the triage summary to the operator before editing any persistent rule or skill file: receipt, chosen rung, why higher rungs do not apply, exact destination, and exact diff or issue draft.
 2. Run a deletion check: if this change adds a Rung 1 or Rung 2 guard, name any older prose rule in `AGENTS.md` or a skill that can now be removed.
-3. Wait for explicit operator approval before modifying `AGENTS.md`, skills, templates, or external global rules.
-4. If the lesson routes to Rung 1 or Rung 2 and the operator asked only to capture it, file a concise issue or backlog spec with the receipt instead of writing a stopgap rule.
+3. Wait for explicit operator approval before modifying `AGENTS.md`, skills, templates, or external global rules, or before publishing an external issue or backlog spec.
+4. If the lesson routes to Rung 1 or Rung 2 and the operator asked only to capture it, return a concise issue or backlog-spec draft with the redacted receipt instead of writing a stopgap rule; publish it only after explicit operator approval.
 
 ## Hard rules
 
@@ -67,6 +67,7 @@ Pick exactly one destination. Never mirror the same lesson across multiple files
 - Never silently edit `AGENTS.md`, `LEARNINGS.md`, skills, or templates without operator approval.
 - Never add a prose workaround for a broken linter, false-positive test guard, or crashing script without tracking the underlying code fix and marking the prose for removal.
 - Never append raw logs or unverified claims to a learnings file.
+- Never store plaintext secrets or credentials in repo docs, rules files, learnings, or incident receipts — keep secrets in a secret manager, reference them by helper or variable name only, and redact receipts first.
 - Never leak personal paths, credentials, hostnames, or subscription rules into shared repos or `@farmslot/skills`.
 
 ## Output
