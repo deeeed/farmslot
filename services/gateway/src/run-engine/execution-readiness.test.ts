@@ -1,7 +1,8 @@
 // The gate runs here as it does on a local slot: real Git repositories, the real worker shell
 // wrapper, and version-manager shims that resolve a pin from the directory they run in.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import {
   chmodSync,
   existsSync,
@@ -151,6 +152,20 @@ function orphanLock(lock: string) {
   utimesSync(lock, old, old);
 }
 
+/** A Git process that works in the checkout until the test ends, without opening its index lock. */
+async function liveGitProcess(t: TestContext, repo: string) {
+  const child = spawn('git', ['-C', repo, 'cat-file', '--batch'], {
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  const closed = once(child, 'close');
+  t.after(async () => {
+    child.stdin.end();
+    await closed;
+  });
+  child.stdin.write('HEAD\n');
+  await once(child.stdout, 'data');
+}
+
 test('a clean slot is admitted with its checkout untouched', async (t) => {
   const slot = slotFixture(t);
   const before = slot.git(slot.repo, 'status', '--porcelain=v2', '--branch');
@@ -160,9 +175,19 @@ test('a clean slot is admitted with its checkout untouched', async (t) => {
   assert.equal(slot.git(slot.repo, 'status', '--porcelain=v2', '--branch'), before);
 });
 
-test('an orphaned index lock refuses every gated run and is left in place', async (t) => {
+test('an orphaned index lock is removed before the run is admitted', async (t) => {
   const slot = slotFixture(t);
   const lock = path.join(slot.repo, '.git/index.lock');
+  orphanLock(lock);
+  await slot.admit();
+  assert.equal(existsSync(lock), false);
+  assert.equal(slot.steps.length, 1);
+});
+
+test('an index lock beside a live Git process refuses every gated run and is left in place', async (t) => {
+  const slot = slotFixture(t);
+  const lock = path.join(slot.repo, '.git/index.lock');
+  await liveGitProcess(t, slot.repo);
   orphanLock(lock);
   // What fleet readiness sees: Git itself is content while optional locks are off.
   execFileSync('git', ['status', '--porcelain'], {
@@ -183,6 +208,7 @@ test('a linked worktree is checked at its own resolved index lock', async (t) =>
   slot.git(slot.repo, 'worktree', 'add', '-q', '--detach', linked, 'origin/main');
   const lock = slot.git(linked, 'rev-parse', '--path-format=absolute', '--git-path', 'index.lock');
   assert.ok(lock.includes('/.git/worktrees/'));
+  await liveGitProcess(t, linked);
   orphanLock(lock);
   const probe = (repo: string) =>
     execFileSync(

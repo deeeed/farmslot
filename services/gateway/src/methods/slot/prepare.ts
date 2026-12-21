@@ -1004,12 +1004,8 @@ async function slotPrepareInner(
     ],
     execOnSlot,
   );
-  const mutateGit = (
-    op: string,
-    cmd: string,
-    trees: string[] = [],
-    opts?: { allowStaleIndexLock?: boolean },
-  ) => timeGit(op, () => guardedGit(cmd, trees, opts), 'guarded-mutation');
+  const mutateGit = (op: string, cmd: string, trees: string[] = []) =>
+    timeGit(op, () => guardedGit(cmd, trees), 'guarded-mutation');
   const { unlockReset, sweepIndexFlags } = createUnlockIndexHelpers(
     mutateGit,
     shellQuote(vars.remoteRepo),

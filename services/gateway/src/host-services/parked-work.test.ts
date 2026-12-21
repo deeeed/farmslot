@@ -6,6 +6,7 @@ import {
   spawnSync,
   type SpawnSyncOptions,
 } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, watch } from 'node:fs';
 import {
   chmod,
@@ -32,8 +33,8 @@ import type { execOnSlot } from '../core/exec.js';
 import {
   CLEAR_INDEX_FLAGS_COMMAND,
   REFRESH_INDEX_AND_UNLOCK_COMMAND,
-  UNLOCK_STALE_INDEX_LOCK_COMMAND,
 } from '../prepare/git-cleanup-commands.js';
+import { UNLOCK_STALE_INDEX_LOCK_COMMAND } from '../prepare/stale-index-lock.js';
 import { makeVars } from '../runners/test-fixtures.js';
 
 import {
@@ -767,7 +768,7 @@ test('parked-work mutate and mutateSaved re-verify after waiting and reject WORK
   assert.match(git('diff', '--cached', '--', 'tracked'), /staged during mutateSaved/);
 });
 
-test('stale unowned index.lock passthrough requires opt-in and never unblocks restore, waitIndex, or default mutate', async (t) => {
+test('an old index.lock beside a live Git process unblocks neither mutate, restore nor waitIndex; an orphaned one is removed', async (t) => {
   const { vars, repo, git, options } = await fixture(t);
   // Written before parking, so the capture fingerprint covers it and restore's own
   // preconditions hold: only the lock guard can refuse it.
@@ -778,6 +779,15 @@ test('stale unowned index.lock passthrough requires opt-in and never unblocks re
   await writeFile(lock, 'stale-owner');
   const staleAt = new Date(Date.now() - 60_000);
   await utimes(lock, staleAt, staleAt);
+  // A Git process that works in the checkout without opening the lock: nothing proves the lock dead.
+  const reader = spawn('git', ['-C', repo, 'cat-file', '--batch']);
+  const readerClosed = once(reader, 'close');
+  t.after(async () => {
+    reader.stdin.end();
+    await readerClosed;
+  });
+  reader.stdin.write('HEAD\n');
+  await once(reader.stdout, 'data');
 
   for (const requestInput of [
     {
@@ -787,7 +797,6 @@ test('stale unowned index.lock passthrough requires opt-in and never unblocks re
       expectedFingerprint: capture.fingerprint,
       saved: capture.receipts,
       command: 'true',
-      allowStaleIndexLock: false,
       lockWaitMs: 150,
     },
     {
@@ -813,10 +822,21 @@ test('stale unowned index.lock passthrough requires opt-in and never unblocks re
   assert.equal(existsSync(untrackedFile), true, 'restore must not clean before lock clears');
   assert.equal(await readFile(lock, 'utf8'), 'stale-owner');
 
+  // Once that process is gone the lock is orphaned: a replay's wait clears it.
+  reader.stdin.end();
+  await readerClosed;
+  assert.equal(
+    (await runProgram({ op: 'waitIndex', repo, slotId: 'proof', lockWaitMs: 150 })).ok,
+    true,
+  );
+  assert.equal(existsSync(lock), false);
+  await writeFile(lock, 'stale-owner');
+  await utimes(lock, staleAt, staleAt);
+
   // Prepare's two-step sequence: the unlock-prefixed flag sweep, then the unlock-prefixed reset.
   const sweep = await executeParkedGitMutation(
     vars,
-    { slotId: 'proof', allowStaleIndexLock: true, lockWaitMs: 150 },
+    { slotId: 'proof', lockWaitMs: 150 },
     capture,
     `${UNLOCK_STALE_INDEX_LOCK_COMMAND}; ${CLEAR_INDEX_FLAGS_COMMAND}`,
     localExec,
@@ -825,7 +845,7 @@ test('stale unowned index.lock passthrough requires opt-in and never unblocks re
   assert.equal(existsSync(lock), false, 'flag sweep drops the stale unowned lock');
   const reset = await executeSavedGitMutation(
     vars,
-    { slotId: 'proof', allowStaleIndexLock: true, lockWaitMs: 150 },
+    { slotId: 'proof', lockWaitMs: 150 },
     capture,
     sweep.state,
     `${REFRESH_INDEX_AND_UNLOCK_COMMAND}; git checkout -q main && git reset --hard HEAD`,

@@ -1,3 +1,5 @@
+import { UNLOCK_STALE_INDEX_LOCK_COMMAND } from '../prepare/stale-index-lock.js';
+
 import { PARKED_IGNORED_PROGRAM } from './parked-work-ignored-program.js';
 
 // Runs as one owned slot command, never in the gateway request loop.
@@ -7,6 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const cp = require('node:child_process');
+const UNLOCK_STALE_INDEX_LOCK = ${JSON.stringify(UNLOCK_STALE_INDEX_LOCK_COMMAND)};
 const input = JSON.parse(process.argv[1]);
 const repo = input.repo.startsWith('~/') ? path.join(os.homedir(), input.repo.slice(2)) : input.repo;
 const temporary = input.op==='waitIndex' ? null : fs.mkdtempSync(path.join(os.tmpdir(), 'farm-park-'));
@@ -79,19 +82,23 @@ function readObjects(names) {
   });
 }
 ${PARKED_IGNORED_PROGRAM}
-function waitForIndex(indexPath, allowStale = false) {
+// Waits for a live index writer. A lock its killed writer left behind is removed once it is old
+// enough to be proven orphaned, which can happen while waiting.
+function waitForIndex(indexPath) {
   const lock = path.resolve(repo,indexPath)+'.lock';
-  let stat = exists(lock);
-  if(!stat) return;
-  if(allowStale && Date.now()-stat.mtimeMs > 30000) {
-    const probe = cp.spawnSync('lsof', ['--', lock], { stdio: 'ignore' });
-    const after = exists(lock);
-    if(!probe.error && probe.status === 1 && (!after || (after.ino === stat.ino && after.mtimeMs === stat.mtimeMs))) return;
-  }
+  const found = exists(lock);
+  if(!found) return;
   const waitMs = typeof input.lockWaitMs === 'number' && input.lockWaitMs > 0 ? input.lockWaitMs : 60000;
-  process.stderr.write('Waiting for Git index lock '+lock+'\n');
   const until=Date.now()+waitMs, sleeper=new Int32Array(new SharedArrayBuffer(4));
+  let unlockAt=found.mtimeMs+31000, announced=false;
   while(exists(lock)) {
+    if(Date.now()>=unlockAt) {
+      cp.spawnSync('bash',['-c',UNLOCK_STALE_INDEX_LOCK],{cwd:repo,env,stdio:['ignore','ignore','inherit'],timeout:20000});
+      unlockAt=Date.now()+5000;
+      continue;
+    }
+    if(!announced) process.stderr.write('Waiting for Git index lock '+lock+'\n');
+    announced=true;
     const remaining=until-Date.now();
     if(remaining<=0) fail('GIT_BUSY','Git index lock '+lock+' did not settle within '+waitMs+'ms; no lock was removed');
     Atomics.wait(sleeper,0,0,Math.min(50,remaining));
@@ -270,14 +277,14 @@ function runCommand() {
   return {stdout:r.stdout||'',stderr:r.stderr||'',exitCode:r.status === null?1:r.status,state:quickState()};
 }
 function mutate() {
-  waitForIndex(text(['rev-parse','--git-path','index']), Boolean(input.allowStaleIndexLock));
+  waitForIndex(text(['rev-parse','--git-path','index']));
   verify();
   return runCommand();
 }
 // A later step under the same capture: the saved snapshots still exist, and the checkout is as the
 // previous step left it. Anything else wrote in between: the caller parks again.
 function mutateSaved() {
-  waitForIndex(text(['rev-parse','--git-path','index']), Boolean(input.allowStaleIndexLock));
+  waitForIndex(text(['rev-parse','--git-path','index']));
   for(const saved of input.saved || []) {
     if(refSha(saved.ref) !== saved.headSha || !refSha(metadataRef(saved.ref))) fail('SNAPSHOT_MISSING','A required parked snapshot is missing');
   }
@@ -289,7 +296,7 @@ function mutateSaved() {
   return runCommand();
 }
 function restore() {
-  waitForIndex(text(['rev-parse','--git-path','index']), false);
+  waitForIndex(text(['rev-parse','--git-path','index']));
   verify();
   const saved=input.receipt;
   if(refSha(saved.ref) !== saved.headSha) fail('SNAPSHOT_MISSING','The selected parked snapshot is missing');
@@ -363,7 +370,7 @@ function prune() {
 }
 try {
   let value;
-  if(input.op==='waitIndex') { waitForIndex(text(['rev-parse','--git-path','index']), false); value=true; }
+  if(input.op==='waitIndex') { waitForIndex(text(['rev-parse','--git-path','index'])); value=true; }
   else if(input.op==='park')value=park();
   else if(input.op==='list')value=inventory();
   else if(input.op==='lookup') { const sha=refSha(input.ref); const meta=refSha(metadataRef(input.ref)); value={headSha:sha,metadata:meta?git(['cat-file','blob',meta]).stdout.toString('utf8'):null}; }
