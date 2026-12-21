@@ -1,6 +1,11 @@
 import type { TmuxWorkerRef, TmuxWorkerWatchItem } from '@farmslot/protocol';
 
 import {
+  parseRailPrefs,
+  type RailPrefs,
+  serializeRailPrefs,
+} from '../components/terminal/split-view/rail-layout.js';
+import {
   parseSessionTints,
   type SessionTintId,
   type SessionTints,
@@ -29,7 +34,7 @@ import { safeLsGet, safeLsRemove, safeLsSet } from './storage.js';
 
 const VALID_LAYOUTS: readonly LayoutMode[] = ['auto', '1x1', '2x1', '2x2', '3x2', '4x2'];
 
-export const SESSIONS_CATALOG_EXPANDED_KEY = 'farmslot:split-view:sessions-catalog-expanded';
+export const SESSIONS_RAIL_KEY = 'farmslot:split-view:sessions-rail:v1';
 export const SESSION_TINTS_KEY = 'farmslot:split-view:session-tints:v1';
 
 export interface LoadedTerminalSplitPreferences {
@@ -42,7 +47,7 @@ export interface LoadedTerminalSplitPreferences {
   workerPaneFilter?: WorkerPaneFilter;
   transportFilter?: SessionTransportFilter;
   layout?: LayoutMode;
-  sessionsCatalogExpanded?: boolean;
+  rail: RailPrefs;
   sessionTints: Record<string, SessionTintId>;
 }
 
@@ -64,7 +69,7 @@ export function resetTerminalSplitStorage(): void {
   safeLsRemove(WORKER_WATCHLIST_KEY);
   safeLsRemove(WORKER_FILTER_KEY);
   safeLsRemove(SESSION_TRANSPORT_FILTER_KEY);
-  safeLsRemove(SESSIONS_CATALOG_EXPANDED_KEY);
+  safeLsRemove(SESSIONS_RAIL_KEY);
   safeLsRemove(SESSION_TINTS_KEY);
 }
 
@@ -90,9 +95,6 @@ export function loadTerminalSplitPreferences(options: {
     const workerFilter = safeLsGet(WORKER_FILTER_KEY);
     const transportFilter = safeLsGet(SESSION_TRANSPORT_FILTER_KEY);
     const layout = safeLsGet(LAYOUT_KEY);
-    const catalogExpandedRaw = safeLsGet(SESSIONS_CATALOG_EXPANDED_KEY);
-    const sessionsCatalogExpanded =
-      catalogExpandedRaw === 'true' ? true : catalogExpandedRaw === 'false' ? false : undefined;
 
     return {
       reset: false,
@@ -106,7 +108,7 @@ export function loadTerminalSplitPreferences(options: {
       ...(layout && VALID_LAYOUTS.includes(layout as LayoutMode)
         ? { layout: layout as LayoutMode }
         : {}),
-      ...(sessionsCatalogExpanded !== undefined ? { sessionsCatalogExpanded } : {}),
+      rail: parseRailPrefs(safeLsGet(SESSIONS_RAIL_KEY)),
       sessionTints: parseSessionTints(safeLsGet(SESSION_TINTS_KEY)),
     };
   } catch (err) {
@@ -122,6 +124,7 @@ export function loadTerminalSplitPreferences(options: {
       ...(options.includeNativePanes ? { selectedNativeSessions: [] } : {}),
       workerWatchItems: [],
       transportFilter: 'all',
+      rail: parseRailPrefs(null),
       sessionTints: {},
     };
   }
@@ -153,8 +156,8 @@ export function saveTerminalTransportFilter(filter: SessionTransportFilter): boo
   return safeLsSet(SESSION_TRANSPORT_FILTER_KEY, filter);
 }
 
-export function saveTerminalSessionsCatalogExpanded(expanded: boolean): boolean {
-  return safeLsSet(SESSIONS_CATALOG_EXPANDED_KEY, String(expanded));
+export function saveTerminalSessionsRail(prefs: RailPrefs): boolean {
+  return safeLsSet(SESSIONS_RAIL_KEY, serializeRailPrefs(prefs));
 }
 
 export function saveTerminalSessionTints(tints: SessionTints): boolean {

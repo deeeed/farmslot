@@ -32,6 +32,8 @@ export abstract class TerminalViewState extends LitElement {
   @property({ type: String }) runId = '';
   @property({ type: String }) workerRefJson = '';
   @property({ type: Boolean }) compact = false;
+  /** An unfocused tiled pane: keep the terminal, drop Quick Asks and tmux helper rows. */
+  @property({ type: Boolean, reflect: true, attribute: 'quiet-chrome' }) quietChrome = false;
   @property({ attribute: false }) nativeWorkers: ReturnType<typeof nativeWorkerTabs> = [];
   @property({ attribute: false }) nativeWorker?: NativeWorkerViewTarget;
   @property({ type: Boolean }) bareSession = false;

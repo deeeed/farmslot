@@ -1,0 +1,4 @@
+- Sessions sits in a left rail you can drag to resize (double-click resets it), collapse to a thin strip that still shows needs-input alerts, and resize from the keyboard. The width is remembered, and on narrow screens the rail stacks above the panes.
+- Tree, Repo, PR / Work and Flat now look different: a nested tree with active/total rollups, foldable repo and work groups with counts plus a "No linked work" bucket, and compact one-line rows.
+- Idle tmux shells are hidden by default. A count in the filter bar shows how many, and one click reveals them. Shells you have tiled or starred stay visible.
+- Only the focused pane shows Quick Asks, the session helper buttons and the tmux toolbar, so the panes you are not working in stay quiet.

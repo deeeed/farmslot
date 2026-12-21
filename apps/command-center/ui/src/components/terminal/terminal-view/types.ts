@@ -43,6 +43,7 @@ export interface TerminalViewHost {
   runId: string;
   workerRefJson: string;
   compact: boolean;
+  quietChrome: boolean;
   nativeWorkers: ReturnType<typeof nativeWorkerTabs>;
   nativeWorker?: NativeWorkerViewTarget;
   bareSession: boolean;

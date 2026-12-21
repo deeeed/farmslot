@@ -40,7 +40,6 @@ import type { NativeSessionMatch } from './session-tree-renderers.js';
 import type { TerminalSplitViewHost } from './types.js';
 
 export interface CatalogViewData {
-  isDrawerOpen: boolean;
   isFiltered: boolean;
   totalCount: number;
   matchingCount: number;
@@ -212,7 +211,6 @@ function collectVisibleTmuxWorkers(
 export function collectCatalogViewData(host: TerminalSplitViewHost): CatalogViewData {
   const hasSearch = host._workerSearch.trim().length > 0;
   const attentionActive = host._attentionFilter !== 'all';
-  const isDrawerOpen = host._sessionsCatalogExpanded || hasSearch || attentionActive;
   const isFiltered = hasSearch || attentionActive || host._transportFilter !== 'all';
 
   const counts = workerFilterCounts(host);
@@ -301,7 +299,6 @@ export function collectCatalogViewData(host: TerminalSplitViewHost): CatalogView
   const matchingCount = visibleNativeCount + visibleTmuxCount + matchingAttentionRuns.length;
 
   return {
-    isDrawerOpen,
     isFiltered,
     totalCount,
     matchingCount,

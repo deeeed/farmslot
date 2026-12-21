@@ -1,31 +1,21 @@
-// ADR-079 sections 3 and 4: the `#sessions` Chat list as the shared grouped session tree, plus
-// the server-side `native.session.search` behind its search box.
-import { html, nothing } from 'lit';
-import { repeat } from 'lit/directives/repeat.js';
-
+// ADR-079 sections 3 and 4: `#sessions` list URL state, rollup text, and the server-side
+// `native.session.search` behind its search box.
 import {
-  buildSessionControlPlaneView,
   Methods,
   type NativeSessionInfo,
   type NativeSessionSearchResult,
   SESSION_GROUP_FIELD,
-  SESSION_GROUP_LABELS,
-  SESSION_GROUP_MODES,
   SESSION_SEARCH_FIELD,
-  sessionControlPlaneKey,
   type SessionRollup,
   type SessionSearchAnswer,
   sessionSearchAnswer,
   sessionSearchRequest,
-  type SessionTreeNode,
 } from '@farmslot/protocol';
 
-import { colors } from '../../../styles/theme-tokens.js';
 import { browserViewState, viewBinding, type ViewStateBinding } from '../../../utils/view-state.js';
 
 import type { SessionAttentionStatus } from './attention-model.js';
 import type { TerminalSplitViewHost } from './types.js';
-import { renderNativeSessionCard } from './worker-card-renderers.js';
 
 export const SESSION_SEARCH_HINT =
   'Free text matches titles, lanes, branches, links and card details. Qualifiers: pr: ticket: branch: repo: run: artifact: parent: prompt: state:active|closed. prompt: searches opening prompts. state:closed finds closed and failed sessions while they are hidden.';
@@ -64,104 +54,10 @@ export interface NativeSessionMatch {
   cue?: string;
 }
 
-export function flattenSessionTree<T extends NativeSessionInfo>(
-  nodes: readonly SessionTreeNode<T>[],
-): SessionTreeNode<T>[] {
-  return nodes.flatMap((node) => [node, ...flattenSessionTree(node.children)]);
-}
-
 export function sessionRollupText(rollup: SessionRollup): string {
   const parts = [`${rollup.active}/${rollup.total} active`];
   if (rollup.attention) parts.push(`${rollup.attention} need input`);
   return parts.join(' · ');
-}
-
-export function renderSessionGroupPicker(host: TerminalSplitViewHost) {
-  return html`<div class="worker-filter-row" role="group" aria-label="Group Chat sessions">
-    ${SESSION_GROUP_MODES.map(
-      (mode) =>
-        html`<button
-          type="button"
-          class="worker-filter-btn ${host._sessionGroup === mode ? 'active' : ''}"
-          aria-pressed=${host._sessionGroup === mode ? 'true' : 'false'}
-          data-testid=${`sessions-group-${mode}`}
-          @click=${() => {
-            host._sessionGroup = mode;
-          }}
-        >
-          ${SESSION_GROUP_LABELS[mode]}
-        </button>`,
-    )}
-    ${host._sessionSearch.error
-      ? html`<span class="worker-error" role="alert" data-testid="sessions-search-error"
-          >${host._sessionSearch.error}</span
-        >`
-      : nothing}
-  </div>`;
-}
-
-function renderTreeRow(
-  host: TerminalSplitViewHost,
-  node: SessionTreeNode<NativeSessionInfo>,
-  match: NativeSessionMatch | undefined,
-) {
-  const lanes = node.children.length;
-  return html`<div
-    class="session-tree-row"
-    data-session-key=${node.key}
-    data-session-depth=${node.depth}
-    data-promoted-from=${node.promotedFrom ?? nothing}
-    style=${`display:grid;gap:2px;min-width:0;${node.depth ? `margin-left:${Math.min(node.depth, 4) * 14}px;padding-left:6px;border-left:2px solid #1e1e36` : ''}`}
-  >
-    ${lanes
-      ? html`<span
-          class="session-tree-rollup"
-          style=${`font-size:10px;color:${node.rollup.attention ? colors.statusWarn : colors.textSecondary}`}
-          data-testid="session-tree-rollup"
-          title=${sessionRollupText(node.rollup)}
-          >${lanes} ${lanes === 1 ? 'lane' : 'lanes'} · ${sessionRollupText(node.rollup)}</span
-        >`
-      : nothing}
-    ${renderNativeSessionCard(host, node.session, match?.attention, match?.cue)}
-  </div>`;
-}
-
-export function renderNativeSessionTree(
-  host: TerminalSplitViewHost,
-  matches: readonly NativeSessionMatch[],
-  ranked: boolean,
-) {
-  const byKey = new Map(
-    matches.map((match) => [
-      sessionControlPlaneKey(match.session.executionNodeId, match.session.id),
-      match,
-    ]),
-  );
-  const view = buildSessionControlPlaneView(
-    matches.map(({ session }) => session),
-    host._sessionGroup,
-    ranked,
-  );
-  const headed = view.mode === 'project' || view.mode === 'work';
-  return repeat(
-    view.groups,
-    (group) => group.key,
-    (group) =>
-      html`${headed
-        ? html`<div
-            class="session-group-head"
-            data-session-group=${group.key}
-            style="grid-column:1/-1;display:flex;justify-content:space-between;font-size:11px;font-weight:700"
-          >
-            <span>${group.label}</span><span>${sessionRollupText(group.rollup)}</span>
-          </div>`
-        : nothing}
-      ${repeat(
-        flattenSessionTree(group.nodes),
-        (node) => node.key,
-        (node) => renderTreeRow(host, node, byKey.get(node.key)),
-      )}`,
-  );
 }
 
 export const SESSION_SEARCH_DEBOUNCE_MS = 200;

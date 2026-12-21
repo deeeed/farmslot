@@ -561,7 +561,7 @@ async function verifyWorkspacePins(runId: string) {
     );
     await delay(250);
     const layout = ui.evaluate(
-      `const root=find('terminal-split-view').shadowRoot;const list=root.querySelector('.worker-panel .worker-list');const terminal=find('terminal-view').getBoundingClientRect();return {width:document.documentElement.clientWidth,scrollWidth:document.documentElement.scrollWidth,listWidth:list.clientWidth,listScrollWidth:list.scrollWidth,terminalHeight:terminal.height,terminalTop:terminal.top};`,
+      `const root=find('terminal-split-view').shadowRoot;const list=root.querySelector('.sessions-rail .rail-body');const terminal=find('terminal-view').getBoundingClientRect();return {width:document.documentElement.clientWidth,scrollWidth:document.documentElement.scrollWidth,listWidth:list.clientWidth,listScrollWidth:list.scrollWidth,terminalHeight:terminal.height,terminalTop:terminal.top};`,
     );
     assert(layout.scrollWidth <= layout.width + 1);
     assert(layout.listScrollWidth <= layout.listWidth + 1);

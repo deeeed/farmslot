@@ -10,7 +10,6 @@ import {
   listPinnedWorkspaces,
 } from '../../../utils/pinned-slots.js';
 import {
-  saveTerminalSessionsCatalogExpanded,
   saveTerminalTransportFilter,
   saveTerminalWorkerFilter,
 } from '../../../utils/terminal-split-storage.js';
@@ -134,7 +133,13 @@ function deepActiveElement(): unknown {
   return active;
 }
 
-function isEditableEventTarget(event: KeyboardEvent): boolean {
+/** The parts of a `keydown` the close-all shortcut reads. */
+export type SplitViewKeyEvent = Pick<
+  KeyboardEvent,
+  'altKey' | 'shiftKey' | 'ctrlKey' | 'metaKey' | 'key' | 'code' | 'preventDefault'
+> & { target: unknown; composedPath?: () => readonly unknown[] };
+
+function isEditableEventTarget(event: SplitViewKeyEvent): boolean {
   const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
   if (path.some(isEditableNode)) return true;
   return isEditableNode(event.target) || isEditableNode(deepActiveElement());
@@ -152,7 +157,10 @@ export function isCloseAllPanesShortcut(
   );
 }
 
-export function handleSplitViewKeyDown(host: TerminalSplitViewHost, event: KeyboardEvent): boolean {
+export function handleSplitViewKeyDown(
+  host: TerminalSplitViewHost,
+  event: SplitViewKeyEvent,
+): boolean {
   if (!host.isConnected || !isOnSessionsRoute()) return false;
   if (!isCloseAllPanesShortcut(event)) return false;
   if (isEditableEventTarget(event)) return false;
@@ -270,19 +278,10 @@ export function setTransportFilter(
   syncNativeAndCopilotQueries(host);
 }
 
-export function setSessionsCatalogExpanded(host: TerminalSplitViewHost, expanded: boolean): void {
-  host._sessionsCatalogExpanded = expanded;
-  saveTerminalSessionsCatalogExpanded(expanded);
-}
-
-export function toggleSessionsCatalog(host: TerminalSplitViewHost, currentlyOpen: boolean): void {
-  if (currentlyOpen) {
-    setSessionsCatalogExpanded(host, false);
-    host._attentionFilter = 'all';
-    if (host._workerSearch.trim().length > 0) host._workerSearch = '';
-    return;
-  }
-  setSessionsCatalogExpanded(host, true);
+export function toggleFoldedDirKey(host: TerminalSplitViewHost, key: string): void {
+  const next = new Set(host._foldedDirKeys);
+  if (!next.delete(key)) next.add(key);
+  host._foldedDirKeys = next;
 }
 
 export function toggleAttentionFilter(

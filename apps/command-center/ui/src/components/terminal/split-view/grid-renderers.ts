@@ -2,13 +2,10 @@ import { html, nothing } from 'lit';
 import { keyed } from 'lit/directives/keyed.js';
 import { repeat } from 'lit/directives/repeat.js';
 
-import { sourceObservationAge } from '@farmslot/protocol';
-
 import { gateway } from '../../../gateway-client.js';
 import { getResourceWorkspaceKey } from '../../../resource-cache.js';
 import { getState } from '../../../state.js';
 import { hashParams } from '../../../utils/url-state.js';
-import { renderSessionsWorkbenchToggleButton } from '../../sessions/workbench-toggle.js';
 import { renderChatGlyph } from '../../shared/chat-icon.js';
 import { heldDataIsSaved } from '../../shared/resource-query-controller.js';
 import { renderRunnerModelBadge } from '../../shared/runner-model-badge-render.js';
@@ -16,32 +13,17 @@ import { resolveSplitViewContextSelection } from '../split-view-context-model.js
 import {
   encodeNativePaneKey,
   encodeWorkerTerminalRef,
-  type LayoutMode,
   type NativeSessionPaneRef,
   resolveNativePaneHeaderInfo,
-  selectWorkspaceRuns,
   shouldRenderWorkerTerminal,
   type TerminalPane,
 } from '../split-view-model.js';
 
+import { classifyPaneAttention, type SessionAttentionStatus } from './attention-model.js';
 import {
-  classifyPaneAttention,
-  classifySlotAttention,
-  type SessionAttentionStatus,
-} from './attention-model.js';
-import {
-  addSlotSelector,
-  closeAllDisplayedPanes,
   closeNativePane,
-  handleLayoutChange,
   handlePaneExpand,
-  handleSlotChange,
   handleTerminalClose,
-  openRunPane,
-  openWatchlist,
-  removeSlot,
-  showActiveRuns,
-  showPinnedSlots,
 } from './pane-actions-controller.js';
 import {
   paneDropHandlers,
@@ -50,7 +32,12 @@ import {
   renderPaneMoveControls,
   renderSessionTintPicker,
 } from './pane-arrange.js';
-import { chatOnlyReorderable, sortByKeys, stableMountOrder } from './pane-order.js';
+import {
+  chatOnlyReorderable,
+  resolveFocusedPane,
+  sortByKeys,
+  stableMountOrder,
+} from './pane-order.js';
 import { saveSplitViewPreferences } from './persistence-controller.js';
 import {
   buildAttentionLookupContext,
@@ -72,6 +59,7 @@ function renderNativeGridPane(
   ref: NativeSessionPaneRef,
   attention: SessionAttentionStatus,
   paneKeys: PaneKeys,
+  focused: boolean,
 ) {
   const info = resolveNativePaneHeaderInfo(ref, host._nativeSessions, host._copilotSession);
   const identity = nativePaneIdentity(
@@ -144,6 +132,7 @@ function renderNativeGridPane(
     </header>
     <native-session-view
       compact
+      ?hideQuickAsks=${!focused}
       ?fixedTarget=${info.isCopilot}
       navigationRoute=${info.isCopilot ? 'copilot' : 'terminal'}
       .initialSessionId=${ref.sessionId}
@@ -152,7 +141,12 @@ function renderNativeGridPane(
   </section>`;
 }
 
-function renderContextTerminal(host: TerminalSplitViewHost, runId: string, slotId = '') {
+function renderContextTerminal(
+  host: TerminalSplitViewHost,
+  runId: string,
+  focused: boolean,
+  slotId = '',
+) {
   const key = `${slotId}/${runId}`;
   const sel = resolveSplitViewContextSelection({
     contexts: host._runs.find((c) => c.id === runId)?.agentContexts ?? [],
@@ -170,6 +164,7 @@ function renderContextTerminal(host: TerminalSplitViewHost, runId: string, slotI
     .nativeWorkers=${sel.tabs}
     .nativeWorker=${sel.nativeWorker}
     .bareSession=${sel.bareSession}
+    .quietChrome=${!focused}
     @native-context-selected=${(event: CustomEvent<{ contextId: string | null }>) => {
       host._selectedContexts = { ...host._selectedContexts, [key]: event.detail.contextId ?? '' };
     }}
@@ -179,158 +174,12 @@ function renderContextTerminal(host: TerminalSplitViewHost, runId: string, slotI
   ></terminal-view>`;
 }
 
-export function renderSplitViewToolbar(
-  host: TerminalSplitViewHost,
-  slotsToShow: string[],
-  allPanesCount: number,
-  max: number,
-) {
-  const attentionCtx = buildAttentionLookupContext(host);
-  const displayedCount = Math.min(allPanesCount, max);
-  return html`
-    <div class="toolbar">
-      <span class="toolbar-label">Sessions</span>
-      <a class="layout-btn" data-testid="terminal-new" href="#terminal?view=new&transport=native"
-        >New session</a
-      >
-      <a class="layout-btn" data-testid="sessions-run-list-link" href="#sessions?kind=run"
-        >Run list</a
-      >
-      ${repeat(
-        slotsToShow.map((_, i) => i),
-        (i) => i,
-        (i) => {
-          const slotId = host._selectedSlots[i] || '';
-          const slotStatus = slotId
-            ? attentionCtx.slots.find((candidate) => candidate.slot === slotId)
-            : undefined;
-          const attention = slotId
-            ? classifySlotAttention(slotStatus, attentionCtx.runs, {
-                nativeSessions: attentionCtx.nativeSessions,
-                nativeActivity: attentionCtx.nativeActivity,
-                nowMs: attentionCtx.nowMs,
-              })
-            : null;
-          const dotTitle = attention
-            ? `${slotId}: ${attention.label}${attention.detail ? ` — ${attention.detail}` : ''}`
-            : '';
-          return html`
-            <div class="slot-selector-group">
-              ${attention
-                ? html`<span
-                    class="pane-attention-dot ${attention.kind}"
-                    data-pane-attention-dot=${attention.kind}
-                    role="img"
-                    title=${dotTitle}
-                    aria-label=${dotTitle}
-                  ></span>`
-                : nothing}
-              <select
-                class="slot-select"
-                .value=${slotId}
-                @change=${(e: Event) => handleSlotChange(host, i, e)}
-              >
-                <option value="">-- select slot --</option>
-                ${host._availableSlots.map(
-                  (s) => html`<option value=${s} ?selected=${slotId === s}>${s}</option>`,
-                )}
-              </select>
-              <button
-                class="close-slot-btn"
-                title="Remove terminal"
-                @click=${() => removeSlot(host, i)}
-              >
-                x
-              </button>
-            </div>
-          `;
-        },
-      )}
-      ${!host._expandedPane && allPanesCount < max
-        ? html` <button class="layout-btn" @click=${() => addSlotSelector(host)}>+</button> `
-        : ''}
-      <button class="layout-btn" @click=${() => showActiveRuns(host)}>Active Runs</button>
-      <button class="layout-btn" @click=${() => showPinnedSlots(host)}>Pinned</button>
-      <button class="layout-btn" @click=${() => openWatchlist(host)}>Watchlist</button>
-      ${renderSessionsWorkbenchToggleButton()}
-      ${displayedCount > 0
-        ? html`<button
-            type="button"
-            class="layout-btn danger"
-            data-testid="sessions-close-all"
-            title="Close all displayed session panes (Alt+Shift+W)"
-            @click=${() => closeAllDisplayedPanes(host)}
-          >
-            Close all (${displayedCount})
-          </button>`
-        : nothing}
-      <div class="layout-btns">
-        ${(['auto', '1x1', '2x1', '2x2', '3x2', '4x2'] as LayoutMode[]).map(
-          (l) => html`
-            <button
-              class="layout-btn ${host._layout === l ? 'active' : ''}"
-              @click=${() => handleLayoutChange(host, l)}
-            >
-              ${l}
-            </button>
-          `,
-        )}
-      </div>
-    </div>
-  `;
-}
-
-export function renderWorktreeReviewsPanel(host: TerminalSplitViewHost) {
-  const workspaceRuns = selectWorkspaceRuns(host._runs, host._globalFilters);
-  return html`
-    ${host.activeRunsQuery.state.error
-      ? html`<div class="worker-error">
-          Could not load worktree reviews: ${host.activeRunsQuery.state.error.message}
-        </div>`
-      : nothing}
-    ${heldDataIsSaved(host.activeRunsQuery.state)
-      ? html`<div>
-          Saved worktree reviews, ${sourceObservationAge(host.activeRunsQuery.state.observedAt)}.
-        </div>`
-      : nothing}
-    ${workspaceRuns.length
-      ? html`<div class="worker-panel" data-testid="workspace-terminals">
-          <div class="worker-panel-title">Worktree reviews</div>
-          <div class="worker-list">
-            ${workspaceRuns.map(
-              (run) =>
-                html`<div class="worker-chip live">
-                  <workspace-pin .runId=${run.id} .label=${run.ticketOrPr}></workspace-pin>
-                  <div class="worker-chip-title">${run.ticketOrPr}</div>
-                  <div class="worker-chip-actions">
-                    <button
-                      class="worker-chip-btn"
-                      data-run-id=${run.id}
-                      @click=${() => openRunPane(host, run.id)}
-                    >
-                      Open terminal
-                    </button>
-                    <a class="worker-chip-btn" href=${`#run/${encodeURIComponent(run.id)}`}
-                      >Workspace</a
-                    >
-                  </div>
-                  <div class="worker-chip-meta">
-                    ${run.reviewWorkspace!.machine} · ${run.status}
-                  </div>
-                </div>`,
-            )}
-          </div>
-        </div>`
-      : ''}
-  `;
-}
-
-function renderRunPaneContent(host: TerminalSplitViewHost, runId: string) {
+function renderRunPaneContent(host: TerminalSplitViewHost, runId: string, focused: boolean) {
   const hasActiveWorkspace = host._runs.some(
     (run) => run.id === runId && run.reviewWorkspace && !run.reviewWorkspace.cleanedAt,
   );
   if (hasActiveWorkspace) {
-    return renderContextTerminal(host, runId);
+    return renderContextTerminal(host, runId, focused);
   }
   const cleaned = host._runs.find((run) => run.id === runId)?.reviewWorkspace?.cleanedAt;
   return html`<div class="empty-slot">
@@ -353,6 +202,7 @@ function renderWorkerPaneContent(
   pane: Extract<TerminalPane, { type: 'worker' }>,
   workerScope: string,
   mountedWorkers: Set<string> | undefined,
+  focused: boolean,
 ) {
   const encodedRef = encodeWorkerTerminalRef(pane.ref);
   const canRender = shouldRenderWorkerTerminal({
@@ -373,26 +223,35 @@ function renderWorkerPaneContent(
         ? host._hasCurrentWorkerSession
         : waitForCurrentWorkerInventory}
       .workerRefJson=${encodedRef}
+      .quietChrome=${!focused}
       @terminal-close=${(e: CustomEvent) => handleTerminalClose(host, e)}
     ></terminal-view>`,
   );
 }
 
+interface PaneRenderContext {
+  attention: SessionAttentionStatus;
+  workerScope: string;
+  mountedWorkers: Set<string> | undefined;
+  paneKeys: PaneKeys;
+  focused: boolean;
+}
+
 function renderPaneContent(
   host: TerminalSplitViewHost,
   pane: TerminalPane,
-  attention: SessionAttentionStatus,
-  workerScope: string,
-  mountedWorkers: Set<string> | undefined,
-  paneKeys: PaneKeys,
+  ctx: PaneRenderContext,
 ) {
-  if (pane.type === 'native') return renderNativeGridPane(host, pane.ref, attention, paneKeys);
-  if (pane.type === 'run') return renderRunPaneContent(host, pane.runId);
+  const { focused } = ctx;
+  if (pane.type === 'native') {
+    return renderNativeGridPane(host, pane.ref, ctx.attention, ctx.paneKeys, focused);
+  }
+  if (pane.type === 'run') return renderRunPaneContent(host, pane.runId, focused);
   if (pane.type === 'worker') {
-    return renderWorkerPaneContent(host, pane, workerScope, mountedWorkers);
+    return renderWorkerPaneContent(host, pane, ctx.workerScope, ctx.mountedWorkers, focused);
   }
   if (pane.slotId) {
-    return renderContextTerminal(host, currentRunIdForSlot(pane.slotId), pane.slotId);
+    return renderContextTerminal(host, currentRunIdForSlot(pane.slotId), focused, pane.slotId);
   }
   return html`<div class="empty-slot">Select a slot</div>`;
 }
@@ -454,6 +313,10 @@ export function renderSplitViewGrid(
     reorderable: chatOnlyReorderable(panes.map((pane) => pane.type)),
   };
   host._paneMountOrder = stableMountOrder(host._paneMountOrder, paneKeys.visible);
+  const focusedKey = resolveFocusedPane(paneKeys.visible, host._focusedPane, activeExpandedPane);
+  const focusPane = (key: string) => {
+    if (host._focusedPane !== key) host._focusedPane = key;
+  };
 
   return html`<div
     class="grid ${activeExpandedPane ? 'expanded' : ''}"
@@ -470,9 +333,11 @@ export function renderSplitViewGrid(
           : undefined,
       );
       const tint = tintKey ? host._sessionTints[tintKey] : undefined;
+      const focused = key === focusedKey;
       return html`<div
         class="pane-slot split-pane"
         data-pane-key=${key}
+        data-pane-focused=${focused ? 'true' : 'false'}
         data-pane-drag=${paneDragState(host, key)}
         data-pane-attention=${attention.kind}
         data-session-tint=${tint ?? nothing}
@@ -480,11 +345,19 @@ export function renderSplitViewGrid(
         ?hidden=${Boolean(activeExpandedPane && key !== activeExpandedPane)}
         @dragover=${drop.dragover}
         @drop=${drop.drop}
+        @pointerdown=${() => focusPane(key)}
+        @focusin=${() => focusPane(key)}
       >
         ${pane.type === 'native'
           ? nothing
           : renderPaneArrangeBar(host, key, tintKey, terminalPaneName(pane, host._runs))}
-        ${renderPaneContent(host, pane, attention, workerScope, mountedWorkers, paneKeys)}
+        ${renderPaneContent(host, pane, {
+          attention,
+          workerScope,
+          mountedWorkers,
+          paneKeys,
+          focused,
+        })}
       </div>`;
     })}
   </div>`;

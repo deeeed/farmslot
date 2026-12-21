@@ -87,6 +87,8 @@ export const RUN_PANES_KEY = 'farmslot:split-view:run-panes';
 export const WORKER_FILTER_KEY = 'farmslot:terminal-worker-filter';
 export const SESSION_TRANSPORT_FILTER_KEY = 'farmslot:sessions-transport-filter';
 export const SHOW_CLOSED_NATIVE_FIELD = viewToggleField('panels', 'sessions-show-closed', false);
+/** Idle tmux shells stay out of the `#sessions` rail unless this panel toggle is on. */
+export const SHOW_IDLE_SHELLS_FIELD = viewToggleField('panels', 'sessions-idle-shells', false);
 export const NATIVE_PANES_FIELD = viewListField('nativePanes');
 
 export interface NativeSessionPaneRef {

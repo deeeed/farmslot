@@ -48,3 +48,16 @@ export function shiftPaneKey(keys: readonly string[], key: string, delta: -1 | 1
 export function chatOnlyReorderable(paneTypes: readonly string[]): boolean {
   return paneTypes.length > 1 && paneTypes.every((type) => type === 'native');
 }
+
+/**
+ * The one pane that shows secondary chrome (Quick Asks, tmux helpers): the expanded pane, else
+ * the pane the operator last clicked or focused while it is still shown, else the first one.
+ */
+export function resolveFocusedPane(
+  visible: readonly string[],
+  focused: string | null,
+  expanded: string | null,
+): string | undefined {
+  if (expanded) return expanded;
+  return focused && visible.includes(focused) ? focused : visible[0];
+}

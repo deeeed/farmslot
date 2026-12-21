@@ -34,12 +34,7 @@ import { ViewStateBindings } from '../../utils/view-state.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import type { SessionAttentionFilter } from './split-view/attention-model.js';
-import {
-  buildSplitViewPanes,
-  renderSplitViewGrid,
-  renderSplitViewToolbar,
-  renderWorktreeReviewsPanel,
-} from './split-view/grid-renderers.js';
+import { buildSplitViewPanes, renderSplitViewGrid } from './split-view/grid-renderers.js';
 import { handleSplitViewKeyDown } from './split-view/pane-actions-controller.js';
 import { splitViewArrangeStyles } from './split-view/pane-arrange-styles.js';
 import {
@@ -52,6 +47,8 @@ import {
   syncNativeAndCopilotQueries,
   syncSplitViewRuns,
 } from './split-view/persistence-controller.js';
+import { renderedRailWidth } from './split-view/rail-controller.js';
+import { DEFAULT_RAIL_PREFS } from './split-view/rail-layout.js';
 import { applySlotFilters, isOnSessionsRoute, maxSplitSlots } from './split-view/selectors.js';
 import type { SessionTintId } from './split-view/session-tint.js';
 import {
@@ -60,10 +57,15 @@ import {
   sessionListViewBindings,
   SessionSearchController,
 } from './split-view/session-tree-renderers.js';
+import { renderSessionsRail } from './split-view/sessions-rail-renderers.js';
+import {
+  renderSplitViewToolbar,
+  renderWorktreeReviewsPanel,
+} from './split-view/stage-toolbar-renderers.js';
 import { splitViewLayoutStyles } from './split-view/styles-layout.js';
+import { splitViewRailStyles } from './split-view/styles-rail.js';
 import { splitViewWorkerStyles } from './split-view/styles-workers.js';
 import type { TerminalSplitViewHost } from './split-view/types.js';
-import { renderWorkerPanel } from './split-view/worker-panel-renderers.js';
 import {
   encodeWorkerTerminalRef,
   ensureLayoutFitsPanes,
@@ -105,7 +107,11 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
   @state() _workerPaneFilter: WorkerPaneFilter = 'adhoc';
   @state() _transportFilter: SessionTransportFilter = 'all';
   @state() _showClosedNative = false;
-  @state() _sessionsCatalogExpanded = false;
+  @state() _railWidth = DEFAULT_RAIL_PREFS.width;
+  @state() _railCollapsed = DEFAULT_RAIL_PREFS.collapsed;
+  @state() _showIdleShells = false;
+  @state() _foldedDirKeys: ReadonlySet<string> = new Set();
+  @state() _focusedPane: string | null = null;
   @state() _attentionFilter: SessionAttentionFilter = 'all';
   @state() _attentionNow = Date.now();
   @state() _nativeSessions: NativeSessionInfo[] = [];
@@ -206,7 +212,12 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
   );
   _globalFilters: AppState['globalFilters'] = { projects: [], machines: [] };
 
-  static styles = [splitViewLayoutStyles, splitViewWorkerStyles, splitViewArrangeStyles];
+  static styles = [
+    splitViewLayoutStyles,
+    splitViewWorkerStyles,
+    splitViewArrangeStyles,
+    splitViewRailStyles,
+  ];
 
   protected override willUpdate(changed: PropertyValues<this>): void {
     this._sessionSearch.sync(this._workerSearch, this._showClosedNative);
@@ -323,11 +334,17 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
     }
     const built = buildSplitViewPanes(this);
     const { max, slotsToShow, allPanes } = built;
-    return html`
-      ${renderSplitViewToolbar(this, slotsToShow, allPanes.length, max)}
-      ${renderWorktreeReviewsPanel(this)} ${renderWorkerPanel(this)}
-      ${renderSplitViewGrid(this, built)}
-    `;
+    return html`<div
+      class="sessions-shell"
+      data-rail-collapsed=${this._railCollapsed ? 'true' : 'false'}
+      style=${`--rail-w:${renderedRailWidth(this)}px`}
+    >
+      ${renderSessionsRail(this)}
+      <section class="sessions-stage">
+        ${renderSplitViewToolbar(this, slotsToShow, allPanes.length, max)}
+        ${renderWorktreeReviewsPanel(this)} ${renderSplitViewGrid(this, built)}
+      </section>
+    </div>`;
   }
 }
 
