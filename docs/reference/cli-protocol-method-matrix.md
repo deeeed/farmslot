@@ -179,10 +179,11 @@ CI fails when a registry method is missing from the matrix or this file is stale
 
 ## drop.\*
 
-| Method      | Surface       | CLI command     | TUI | Note                                     |
-| ----------- | ------------- | --------------- | --- | ---------------------------------------- |
-| `drop.push` | typed-command | `farmslot drop` |     |                                          |
-| `drop.list` | na            |                 |     | Command Center and Companion Drops list. |
+| Method         | Surface       | CLI command     | TUI | Note                                     |
+| -------------- | ------------- | --------------- | --- | ---------------------------------------- |
+| `drop.push`    | typed-command | `farmslot drop` |     |                                          |
+| `drop.list`    | na            |                 |     | Command Center and Companion Drops list. |
+| `drop.compare` | na            |                 |     | Command Center Drops revision changes.   |
 
 ## eval.\*
 

@@ -1,0 +1,1 @@
+- Add `drop.compare` with bounded line hunks, `DropItem.previous` for the last different revision of a slugged HTML or Markdown drop, and the shared `textDiffHunks` formatter.

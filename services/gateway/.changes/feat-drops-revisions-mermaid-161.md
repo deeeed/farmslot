@@ -1,0 +1,4 @@
+- Keep the previous different revision of each slugged HTML or Markdown drop, across restarts and within 64 MiB for the farm. It is deleted with the drop, or when the drop changes type.
+- Write drop files under an immutable ID and SHA-256 name before the index names them, so an interrupted push never leaves the index pointing at other bytes. Existing slugged files are renamed on first load; a gateway older than this version cannot read them afterwards.
+- Answer `drop.compare` for callers allowed to use `drop.list`: only for the revision pair a drop indexes now, only when both files match their SHA-256, and with metadata alone when the pair is too large.
+- Keep a copy of a drop index that cannot be fully read (`index.damaged-<hash>.json`) before the next push rewrites it, and never delete drop files at startup.
