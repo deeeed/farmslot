@@ -27,6 +27,7 @@ import {
   type NativeSessionTaskProgress,
   nativeSessionTicketKey,
   type NativeSessionWorkLinks,
+  normalizeNativeSessionCwdGit,
   sessionSearchTier,
   type SessionTmuxLink,
   withDetectedGitLinks,
@@ -72,7 +73,9 @@ export function effectiveWorkLinks(
   record: Pick<SessionLinksRecord, 'workLinks' | 'detectedGit'> | undefined,
   live?: { workLinks?: NativeSessionWorkLinks; cwdGit?: NativeSessionCwdGit },
 ): NativeSessionWorkLinks | undefined {
-  const detected = live?.cwdGit ?? record?.detectedGit;
+  // Host rows and stored records are both re-checked: a malformed value never reaches a link.
+  const detected =
+    normalizeNativeSessionCwdGit(live?.cwdGit) ?? normalizeNativeSessionCwdGit(record?.detectedGit);
   const links =
     record?.workLinks ?? live?.workLinks ?? (detected ? emptyNativeSessionWorkLinks() : undefined);
   return links && withDetectedGitLinks(links, detected);
@@ -265,7 +268,10 @@ export class SessionLinksIndex {
 
   /** Rewrites every row of one session from its record, overflow included, by integer key. */
   private write(record: SessionLinksRecord): void {
-    const links = withDetectedGitLinks(record.workLinks, record.detectedGit);
+    const links = withDetectedGitLinks(
+      record.workLinks,
+      normalizeNativeSessionCwdGit(record.detectedGit),
+    );
     const meta = this.db
       .prepare(
         `INSERT INTO sessions_meta(execution_node_id, session_id, owner_principal_id,

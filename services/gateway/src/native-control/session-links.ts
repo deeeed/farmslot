@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   type DropPushResult,
   emptyNativeSessionWorkLinks,
+  isNativeSessionId,
   mergeNativeSessionAutoLinks,
   Methods,
   type MonitoredPRIdentity,
@@ -16,6 +17,7 @@ import {
   type NativeSessionSummary,
   type NativeSessionWorkLinks,
   type NativeSessionWorkLinksInput,
+  normalizeNativeSessionCwdGit,
   parseNativeSessionAttributionClaim,
   type Principal,
   type Run,
@@ -155,6 +157,8 @@ type SessionRow = {
   ownerPrincipalId?: string;
   state?: NativeSessionInfo['state'];
   generation?: string;
+  name?: string;
+  workerManaged?: boolean;
   cwdGit?: NativeSessionCwdGit;
 };
 
@@ -209,13 +213,29 @@ export function noteSessionState(session: SessionRow): void {
  * `branch:` search find sessions that never set them. Written only on change, keeping `updatedAt`.
  */
 function noteDetectedGit(session: SessionRow): void {
-  if (!session.cwdGit) return;
-  const ref = { executionNodeId: session.executionNodeId ?? 'local', sessionId: session.id };
-  const record = ownedRecord(ref, session.ownerPrincipalId);
-  const { repo, branch } = session.cwdGit;
-  if (!record || (record.detectedGit?.repo === repo && record.detectedGit?.branch === branch))
+  const detected = session.cwdGit;
+  const owner = session.ownerPrincipalId;
+  if (!detected || !owner || session.workerManaged || !isNativeSessionId(session.id)) return;
+  const executionNodeId = session.executionNodeId ?? 'local';
+  const ref = { executionNodeId, sessionId: session.id };
+  // The row came from this owner's own host route, so a session never linked before gets its
+  // record here; a record held by another owner is left alone.
+  const record = sessionLinks().store.get(ref)
+    ? ownedRecord(ref, owner)
+    : ensureSessionLinksRecord({ ...session, executionNodeId, ownerPrincipalId: owner });
+  if (
+    !record ||
+    (record.detectedGit?.repo === detected.repo && record.detectedGit?.branch === detected.branch)
+  )
     return;
-  saveSessionLinks({ ...record, detectedGit: session.cwdGit });
+  saveSessionLinks({ ...record, detectedGit: detected });
+}
+
+/** Host rows cross a trust boundary: a malformed `cwdGit` is dropped before use or storage. */
+function checkedCwdGit<T extends SessionRow>(session: T): T {
+  return session.cwdGit === undefined
+    ? session
+    : { ...session, cwdGit: normalizeNativeSessionCwdGit(session.cwdGit) };
 }
 
 /** A close the caller's native host confirmed for this owner's local session. */
@@ -226,12 +246,14 @@ export function noteSessionClosed(ownerPrincipalId: string, id: string): void {
 export function decorateNativeResult(result: unknown): unknown {
   if (!result || typeof result !== 'object') return result;
   if ('session' in result && result.session && typeof result.session === 'object') {
-    noteSessionState(result.session as SessionRow);
-    return { ...result, session: decorateNativeSession(result.session as SessionRow) };
+    const session = checkedCwdGit(result.session as SessionRow);
+    noteSessionState(session);
+    return { ...result, session: decorateNativeSession(session) };
   }
   if ('sessions' in result && Array.isArray(result.sessions)) {
-    for (const session of result.sessions as SessionRow[]) noteSessionState(session);
-    return { ...result, sessions: result.sessions.map(decorateNativeSession) };
+    const sessions = (result.sessions as SessionRow[]).map(checkedCwdGit);
+    for (const session of sessions) noteSessionState(session);
+    return { ...result, sessions: sessions.map(decorateNativeSession) };
   }
   return result;
 }

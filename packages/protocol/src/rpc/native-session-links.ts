@@ -247,6 +247,17 @@ export interface NativeSessionLinkProjection {
   openingPromptSnippet?: string;
 }
 
+/** A host-reported `cwdGit` as bounded single-line strings; anything malformed reads as absent. */
+export function normalizeNativeSessionCwdGit(value: unknown): NativeSessionCwdGit | undefined {
+  const parsed = capture(() => {
+    const fields = record(value, 'cwdGit');
+    return { repo: text(fields.repo, 'cwdGit.repo'), branch: text(fields.branch, 'cwdGit.branch') };
+  });
+  if (!parsed.ok) return undefined;
+  const { repo, branch } = parsed.value;
+  return repo || branch ? { ...(repo ? { repo } : {}), ...(branch ? { branch } : {}) } : undefined;
+}
+
 /**
  * Work links with the host-detected repo and branch filling only unset fields. Explicit links and
  * a farm run's `project` always win; the detection is never written into `workLinks` itself.

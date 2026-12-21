@@ -6,7 +6,9 @@ import type { NativeSessionCwdGit } from '@farmslot/protocol';
 
 const TTL_MS = 15_000;
 const GIT_TIMEOUT_MS = 1_000;
-const MAX_ENTRIES = 512;
+const MAX_ENTRIES = 2_048;
+/** Directories probed at once; a cold list of many checkouts queues instead of forking a burst. */
+const MAX_CONCURRENT = 4;
 
 /** `owner/repo` from scp-like (`git@host:o/r.git`, `host-alias:o/r`) and URL remotes. */
 export function repoFromRemoteUrl(url: string): string | undefined {
@@ -59,16 +61,40 @@ function git(cwd: string, args: string[]): Promise<string | undefined> {
 }
 
 async function detect(cwd: string): Promise<NativeSessionCwdGit | undefined> {
-  const commonDir = await git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
-  if (!commonDir) return undefined;
-  const [origin, branch] = await Promise.all([
+  // One rev-parse answers common dir and branch together; an unborn HEAD fails it.
+  const [head, origin] = await Promise.all([
+    git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--abbrev-ref', 'HEAD']),
     git(cwd, ['remote', 'get-url', 'origin']),
-    git(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']).then(
-      async (name) => name ?? (await git(cwd, ['rev-parse', '--short', 'HEAD'])),
-    ),
   ]);
+  const lines = head?.split('\n') ?? [];
+  let commonDir: string | undefined = lines[0];
+  let branch: string | undefined = lines[1];
+  if (!commonDir) {
+    commonDir = await git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+    if (!commonDir) return undefined;
+    branch = await git(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
+  } else if (branch === 'HEAD') {
+    // `--abbrev-ref` prints HEAD itself when detached; the short SHA names that commit.
+    branch = await git(cwd, ['rev-parse', '--short', 'HEAD']);
+  }
   const repo = (origin && repoFromRemoteUrl(origin)) ?? repoFromCommonDir(commonDir);
   return repo || branch ? { ...(repo ? { repo } : {}), ...(branch ? { branch } : {}) } : undefined;
+}
+
+let active = 0;
+const waiting: Array<() => void> = [];
+
+async function limited<T>(run: () => Promise<T>): Promise<T> {
+  if (active < MAX_CONCURRENT) active++;
+  else await new Promise<void>((resolve) => waiting.push(resolve));
+  try {
+    return await run();
+  } finally {
+    // The slot passes straight to the next waiter, so a new caller cannot overtake it.
+    const next = waiting.shift();
+    if (next) next();
+    else active--;
+  }
 }
 
 interface Entry {
@@ -105,7 +131,7 @@ export class CwdGitCache {
     this.entries.set(cwd, entry);
     const oldest = this.entries.keys().next();
     if (this.entries.size > MAX_ENTRIES && !oldest.done) this.entries.delete(oldest.value);
-    entry.pending = detect(cwd).then((value) => {
+    entry.pending = limited(() => detect(cwd)).then((value) => {
       entry.value = value;
       entry.checkedAt = this.now();
       entry.pending = undefined;

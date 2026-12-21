@@ -209,7 +209,7 @@ test('search queries split free text from typed qualifiers into canonical link i
   });
   for (const [query, error] of [
     ['state:open', /state: must be active or closed/],
-    ['repo:nope', /owner\/name/],
+    ['repo:no!pe', /name or owner\/name/],
     ['pr:abc', /pr: must be/],
     ['parent:xyz!', /parent:/],
     ['pr:1 pr:2', /only once/],

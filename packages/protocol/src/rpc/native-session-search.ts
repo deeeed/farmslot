@@ -95,7 +95,8 @@ export interface NormalizedNativeSessionSearch {
 
 type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
-const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+// A detected repo without an origin remote is the checkout name; nested hosts keep their groups.
+const REPO_RE = /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/;
 const PR_URL_RE =
   /^https:\/\/([A-Za-z0-9.-]+)\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d{1,9})\/?$/;
 const PR_SHORT_RE = /^(?:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#|#)?(\d{1,9})$/;
@@ -160,7 +161,7 @@ function qualifier(
   if (value.length > VALUE_MAX) return `${key}: is longer than ${VALUE_MAX} characters`;
   if (query[key] !== undefined) return `${key}: may appear only once`;
   if (key === 'repo') {
-    if (!REPO_RE.test(value)) return 'repo: must be owner/name';
+    if (!REPO_RE.test(value)) return 'repo: must be name or owner/name';
     query.repo = value.toLowerCase();
   } else if (key === 'pr') {
     const url = PR_URL_RE.exec(value);

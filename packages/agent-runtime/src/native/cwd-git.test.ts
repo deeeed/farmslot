@@ -82,6 +82,10 @@ test('real checkouts: origin, linked worktree, no remote, detached, non-git and 
   assert.deepEqual(await cache.read(local), { repo: 'scratch', branch: 'main' });
   assert.deepEqual(await cache.read(linkedLocal), { repo: 'scratch', branch: 'feat/y' });
   assert.deepEqual(await cache.read(detached), { repo: 'o/detached', branch: sha });
+  const unborn = path.join(root, 'dev', 'unborn');
+  mkdirSync(unborn);
+  git(unborn, 'init', '--quiet', '--initial-branch=trunk');
+  assert.deepEqual(await cache.read(unborn), { repo: 'unborn', branch: 'trunk' });
   assert.equal(await cache.read(plain), undefined);
   assert.equal(await cache.read(path.join(root, 'missing')), undefined);
   assert.equal(await cache.read('relative/dir'), undefined);
@@ -168,4 +172,21 @@ test('native.session create, list and read carry the host-detected cwdGit', asyn
     session: NativeSessionInfo;
   };
   assert.deepEqual(read.session.cwdGit, expected);
+});
+
+test('a cold read of many checkouts queues its probes, and a warm read spawns none', async (t) => {
+  const dirs = Array.from({ length: 16 }, (_, i) => repo(path.join(root, 'many', `r${i}`)));
+  const cache = new CwdGitCache();
+  let started = performance.now();
+  const cold = await Promise.all(dirs.map((dir) => cache.read(dir)));
+  const coldMs = performance.now() - started;
+  assert.deepEqual(
+    cold.map((value) => value?.repo),
+    dirs.map((dir) => path.basename(dir)),
+  );
+  started = performance.now();
+  await Promise.all(dirs.map((dir) => cache.read(dir)));
+  const warmMs = performance.now() - started;
+  t.diagnostic(`16 checkouts: cold ${coldMs.toFixed(0)}ms, warm ${warmMs.toFixed(2)}ms`);
+  assert.ok(warmMs < 20, `warm read ${warmMs}ms`);
 });

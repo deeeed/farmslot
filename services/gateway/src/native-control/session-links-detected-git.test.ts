@@ -23,7 +23,7 @@ const row = (id: string, cwdGit?: NativeSessionCwdGit) => ({
   ownerPrincipalId: 'alice',
   ...(cwdGit ? { cwdGit } : {}),
 });
-const listed = (...sessions: ReturnType<typeof row>[]) =>
+const listed = (...sessions: Array<ReturnType<typeof row> & { workerManaged?: boolean }>) =>
   (links.decorateNativeResult({ sessions }) as { sessions: NativeSessionSummary[] }).sessions;
 
 function find(query: string): string[] {
@@ -79,12 +79,40 @@ test('explicit repo and branch, and a farm run project, win over detection', () 
   assert.deepEqual(find('branch:pinned'), [ID]);
 });
 
-test('unrecorded and non-git sessions', () => {
+test('an unrecorded session gains an owner record, so repo: and branch: find it', () => {
   const [detected, plain] = listed(row(ID, { repo: 'scratch', branch: 'main' }), row(OTHER));
   assert.equal(detected?.workLinks?.repo, 'scratch');
   assert.equal(plain?.workLinks, undefined);
-  // Another owner's row never writes this owner's record.
+  const record = links.sessionLinks().store.get({ executionNodeId: 'macwork', sessionId: ID });
+  assert.equal(record?.ownerPrincipalId, 'alice');
+  assert.deepEqual(find('repo:scratch'), [ID]);
+  assert.deepEqual(find('branch:main'), [ID]);
+  // Worker sessions and sessions without git identity are not recorded.
+  listed({ ...row(OTHER, { repo: 'w/x' }), workerManaged: true });
+  assert.equal(
+    links.sessionLinks().store.get({ executionNodeId: 'macwork', sessionId: OTHER }),
+    undefined,
+  );
+});
+
+test('another owner, or a malformed host value, never writes the record', () => {
   links.ensureSessionLinksRecord(row(OTHER));
   listed({ ...row(OTHER, { repo: 'x/y' }), ownerPrincipalId: 'mallory' });
   assert.deepEqual(find('repo:x/y'), []);
+  const malformed = { ...row(ID), cwdGit: JSON.parse('{"repo":{"a":1},"branch":"ok\\nno"}') };
+  const [session] = listed(malformed);
+  assert.equal(session?.cwdGit, undefined);
+  assert.equal(session?.workLinks, undefined);
+  assert.equal(
+    links.sessionLinks().store.get({ executionNodeId: 'macwork', sessionId: ID }),
+    undefined,
+  );
+});
+
+test('a deleted checkout keeps its last detected repo, so closed lanes stay grouped', () => {
+  links.ensureSessionLinksRecord(row(ID));
+  listed(row(ID, { repo: 'deeeed/farmslot', branch: 'feat/x' }));
+  const [session] = listed(row(ID));
+  assert.equal(session?.workLinks?.repo, 'deeeed/farmslot');
+  assert.deepEqual(find('repo:deeeed/farmslot'), [ID]);
 });
