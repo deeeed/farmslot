@@ -1,0 +1,2 @@
+- `farmslot doctor --nodes` now reports the capture-helper each node service actually runs: the probe uses the service's own resolution order (`CAPTURE_HELPER_PATH`, `SITEED_CAPTURE_HELPER_BIN`, the install's native binaries) and, on the gateway's own host, runs inside the node service instead of the gateway. A node whose installed package bundles a newer binary than its configured one no longer fails the version check.
+- Reloading the dispatch queue discards queue writes started before the reload, so a late write can no longer restore rows the reload dropped.

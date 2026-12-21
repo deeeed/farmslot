@@ -3,7 +3,8 @@
 // details never leave the node: a credential is reported as the first 8 hex digits of its SHA-256.
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readdir, readFile, realpath } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, readdir, readFile, realpath } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -62,18 +63,42 @@ async function githubTokens() {
   );
 }
 
-/** First candidate that runs; the node install's own helper wins over a global one. */
+/** Not there, or not runnable: the node service would pass over it too. */
+const executable = (file) =>
+  access(file, constants.X_OK).then(
+    () => true,
+    (error) => {
+      if (['ENOENT', 'ENOTDIR', 'EACCES'].includes(error.code)) return false;
+      throw error;
+    },
+  );
+
+const helperVersion = async (command) => {
+  const found = await output(command, ['--version']);
+  return found
+    ? (/\d+\.\d+\.\d+[\w.-]*/.exec(/"version"[^\n]*/.exec(found)?.[0] ?? found)?.[0] ?? null)
+    : null;
+};
+
+/**
+ * The helper the node service runs, picked in the order of @farmslot/protocol/node/capture-helper-path:
+ * the service's overrides, then the node install's own native binaries, then a global install. The
+ * first one present wins even when it fails to run, as it does for the service.
+ */
 async function captureHelper(nodeRoot) {
-  for (const command of [
-    process.env.CAPTURE_HELPER_PATH,
-    nodeRoot && path.join(expandHome(nodeRoot), 'node_modules/.bin/capture-helper'),
-    path.join(home, '.npm-global/bin/capture-helper'),
-    'capture-helper',
-  ]) {
-    const found = command && (await output(command, ['--version']));
-    if (found) return /\d+\.\d+\.\d+[\w.-]*/.exec(/"version"[^\n]*/.exec(found)?.[0] ?? found)?.[0];
-  }
-  return null;
+  const root = nodeRoot && expandHome(nodeRoot);
+  const installs = root
+    ? ['packages', 'node_modules/@farmslot', 'node_modules/@siteed'].map((dir) =>
+        path.join(root, dir, 'capture-helper/native/capture-helper'),
+      )
+    : [];
+  const global = ['@farmslot', '@siteed'].map((scope) =>
+    path.join(home, '.npm-global/lib/node_modules', scope, 'capture-helper/native/capture-helper'),
+  );
+  const env = [process.env.CAPTURE_HELPER_PATH, process.env.SITEED_CAPTURE_HELPER_BIN];
+  for (const file of [...env, ...installs, ...global])
+    if (file && (await executable(file))) return helperVersion(file);
+  return helperVersion('capture-helper');
 }
 
 async function claudeAuth() {

@@ -328,8 +328,10 @@ async function probeConnectedNodes(): Promise<NodeParityReport[]> {
           skillsDir,
           nodeRoot: farmPaths?.code.node,
         };
+        // Inside the node service: the helper it runs comes from its own environment.
         const facts = await runNodeProgram<NodeParityFacts>(vars, probeProgram, request, {
           timeout: PROBE_TIMEOUT_MS,
+          inNodeService: true,
         });
         return { ...report, facts };
       } catch (error) {

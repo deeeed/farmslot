@@ -224,6 +224,54 @@ test('a node that cannot be probed fails by name and does not hide the others', 
   );
 });
 
+const probeFile = fileURLToPath(
+  new URL('../../../../scripts/lib/node-parity-probe.mjs', import.meta.url),
+);
+
+function runProbe(request: object, env: NodeJS.ProcessEnv): string {
+  return execFileSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `import { main } from ${JSON.stringify(probeFile)}; console.log(JSON.stringify(await main(JSON.parse(process.argv[1]))));`,
+      JSON.stringify(request),
+    ],
+    { encoding: 'utf8', env },
+  );
+}
+
+test('the probe reports the capture-helper the node service resolves, not the bundled one', async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'node-parity-helper-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const helper = async (file: string, version: string) => {
+    await mkdir(path.dirname(path.join(home, file)), { recursive: true });
+    await writeFile(path.join(home, file), `#!/bin/sh\necho '{"version" : "${version}"}'\n`);
+    await chmod(path.join(home, file), 0o755);
+  };
+  // The installed package bundles a newer native binary than the one the service was pointed at.
+  await helper('node/node_modules/@farmslot/capture-helper/native/capture-helper', '2.0.0');
+  await helper('node/packages/capture-helper/native/capture-helper', '0.4.2');
+  await helper('override/capture-helper', '0.3.9');
+  const helperOf = (env: NodeJS.ProcessEnv = {}) =>
+    (
+      JSON.parse(
+        runProbe(
+          { nodeBins: {}, nodeRoot: '~/node' },
+          { HOME: home, PATH: '/usr/bin:/bin', ...env },
+        ),
+      ) as NodeParityFacts
+    ).captureHelper;
+
+  assert.equal(helperOf(), '0.4.2', 'the install workspace binary precedes the bundled one');
+  const override = path.join(home, 'override/capture-helper');
+  assert.equal(helperOf({ CAPTURE_HELPER_PATH: override }), '0.3.9');
+  assert.equal(helperOf({ SITEED_CAPTURE_HELPER_BIN: override }), '0.3.9');
+  // A configured override that cannot run is what the service runs too: no silent fallback.
+  await writeFile(path.join(home, 'broken'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  assert.equal(helperOf({ CAPTURE_HELPER_PATH: path.join(home, 'broken') }), null);
+});
+
 test('the probe reports fingerprints and sign-in state, never secrets or account details', async (t) => {
   const home = await mkdtemp(path.join(os.tmpdir(), 'node-parity-'));
   t.after(() => rm(home, { recursive: true, force: true }));
@@ -250,18 +298,9 @@ test('the probe reports fingerprints and sign-in state, never secrets or account
   await symlink('../lib/corepack/dist/yarn.js', path.join(home, 'bin/yarn'));
   await symlink(process.execPath, path.join(home, 'bin/node'));
 
-  const probe = fileURLToPath(
-    new URL('../../../../scripts/lib/node-parity-probe.mjs', import.meta.url),
-  );
-  const stdout = execFileSync(
-    process.execPath,
-    [
-      '--input-type=module',
-      '-e',
-      `import { main } from ${JSON.stringify(probe)}; console.log(JSON.stringify(await main(JSON.parse(process.argv[1]))));`,
-      JSON.stringify({ nodeBins: { CORE_NODE_BIN: '~/bin' }, skillsDir: '~/absent' }),
-    ],
-    { encoding: 'utf8', env: { HOME: home, PATH: `${home}/bin:/usr/bin:/bin` } },
+  const stdout = runProbe(
+    { nodeBins: { CORE_NODE_BIN: '~/bin' }, skillsDir: '~/absent' },
+    { HOME: home, PATH: `${home}/bin:/usr/bin:/bin` },
   );
   assert.doesNotMatch(stdout, /secret|person@example/);
   const found = JSON.parse(stdout) as NodeParityFacts;
