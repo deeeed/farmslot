@@ -145,4 +145,11 @@ test('prepush:quality checks files an earlier push of the branch changed, with t
   assert.equal(failed.status, 1, failed.stdout + failed.stderr);
   assert.match(failed.stderr, /services\/node\/src\/changed\.ts/);
   assert.doesNotMatch(failed.stderr, /packages\/quoted/);
+
+  const second = git('rev-parse', 'HEAD');
+  git('commit', '-q', '--allow-empty', '-m', 'empty push');
+  const emptyLine = `refs/heads/change ${git('rev-parse', 'HEAD')} refs/heads/change ${second}\n`;
+  const empty = script('.', 'prepush:quality', emptyLine);
+  assert.equal(empty.status, 1, empty.stdout + empty.stderr);
+  assert.match(empty.stderr, /services\/node\/src\/changed\.ts/);
 });

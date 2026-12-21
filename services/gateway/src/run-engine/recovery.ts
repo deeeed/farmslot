@@ -257,7 +257,7 @@ export interface RunRecoveryCollaborators {
     predicate: (slot: Readonly<Record<string, unknown>>) => boolean,
     fields: Record<string, unknown>,
   ) => Promise<boolean>;
-  quarantineLeakedRun: (run: Run) => Promise<void>;
+  quarantineLeakedRun: (run: Run) => Promise<unknown>;
   reconcileRunAgentRuntime?: (run: Run) => Promise<void>;
   /** The runner's own evidence that an interrupted DISPATCH's task prompt was accepted. */
   dispatchPromptAccepted?: (run: Run, worker: AgentContext) => Promise<boolean>;

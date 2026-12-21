@@ -91,6 +91,16 @@ if (ranges.length === 0) {
   process.exit(0);
 }
 
+// As in PR CI: the pushed commits rather than the working tree, and every file the branch
+// changed from main rather than this push alone, which may change no file at all.
+process.stdout.write('\n[prepush] changed-file format check\n');
+for (const range of ranges) {
+  const sha = range.split('..')[1];
+  const base = git(['merge-base', resolveDefaultBase(['origin/main', 'main']), sha]);
+  const status = checkPushedFormat(repoRoot, sha, changedFilesForRange(`${base}..${sha}`));
+  if (status !== 0) process.exit(status);
+}
+
 const changedFiles = [...new Set(ranges.flatMap((range) => changedFilesForRange(range)))];
 if (changedFiles.length === 0) {
   console.log('farmslot pre-push: no changed files in push range; skipping quality gate.');
@@ -113,16 +123,6 @@ if (skippedTargets.length > 0) {
   );
 }
 console.log('  skip entirely with: FARMSLOT_SKIP_PREPUSH=1 git push --no-verify');
-
-// As in PR CI: the pushed commits rather than the working tree, and every file the branch
-// changed from main rather than this push alone.
-process.stdout.write('\n[prepush] changed-file format check\n');
-for (const range of ranges) {
-  const sha = range.split('..')[1];
-  const base = git(['merge-base', resolveDefaultBase(['origin/main', 'main']), sha]);
-  const status = checkPushedFormat(repoRoot, sha, changedFilesForRange(`${base}..${sha}`));
-  if (status !== 0) process.exit(status);
-}
 
 for (const target of activeTargets) {
   for (const [label, command] of stepsForTarget(target, { full })) {
