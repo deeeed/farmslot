@@ -102,15 +102,15 @@ async function claudeAuth() {
 }
 
 export async function main(request) {
-  // A fact about the node service itself: the gateway asks for it alone, in that service's environment.
+  // A fact about the node service itself: asked for on its own, in that service's environment. The
+  // other facts never run a helper.
   if (request.captureHelperOnly) return { captureHelper: await captureHelper(request.nodeRoot) };
-  const [runtimes, litellmFile, modelsJson, tokens, skills, helper, claude] = await Promise.all([
+  const [runtimes, litellmFile, modelsJson, tokens, skills, claude] = await Promise.all([
     Promise.all(Object.values(request.nodeBins).map(nodeRuntime)),
     fileFingerprint('.config', 'litellm', 'api-key'),
     fileFingerprint('.pi', 'agent', 'models.json'),
     githubTokens(),
     skillsCheckout(request.skillsDir),
-    captureHelper(request.nodeRoot),
     claudeAuth(),
   ]);
   return {
@@ -121,7 +121,6 @@ export async function main(request) {
     modelsJson,
     tokens,
     skills,
-    captureHelper: helper ?? null,
     claudeLoggedIn: claude,
   };
 }

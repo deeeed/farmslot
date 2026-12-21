@@ -98,12 +98,15 @@ async function gateway(t: TestContext, root: string, machines: string[]) {
   const probe = async (machine: string) => {
     const script = `import { main } from ${JSON.stringify(PROBE)}; console.log(JSON.stringify(await main(JSON.parse(process.argv[1]))));`;
     const request = { nodeBins: { CORE_NODE_BIN: '~/node bin' }, skillsDir: '~/my skills' };
-    const { stdout } = await run(
-      process.execPath,
-      ['--input-type=module', '-e', script, JSON.stringify(request)],
-      { env: { HOME: path.join(root, machine), PATH: `${root}/bin:/usr/bin:/bin`, FLEET: root } },
+    const env = { HOME: path.join(root, machine), PATH: `${root}/bin:/usr/bin:/bin`, FLEET: root };
+    // As the gateway does: the helper is asked for on its own, the other facts together.
+    const [all, helper] = await Promise.all(
+      [request, { ...request, captureHelperOnly: true }].map(async (params) => {
+        const args = ['--input-type=module', '-e', script, JSON.stringify(params)];
+        return JSON.parse((await run(process.execPath, args, { env })).stdout);
+      }),
     );
-    const facts = JSON.parse(stdout);
+    const facts = { ...all, ...helper };
     return {
       machine,
       host: machine,

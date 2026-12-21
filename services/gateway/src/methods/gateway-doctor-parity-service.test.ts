@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -36,7 +37,10 @@ test('the doctor reports the helper the node service on the gateway host runs', 
   const install = path.join(root, 'install');
   await nodeInstall(install);
   await helper(path.join(root, 'service/capture-helper'), '0.4.7');
-  await helper(path.join(root, 'gateway/capture-helper'), '9.9.9');
+  // The gateway's helper records any run: only the node service's may execute.
+  const ran = path.join(root, 'gateway-helper-ran');
+  const gatewayHelper = `#!/bin/sh\ntouch ${ran}\necho '{"version" : "9.9.9"}'\n`;
+  await put(path.join(root, 'gateway/capture-helper'), gatewayHelper);
   // A login profile on the node host that points elsewhere: the service's own variables win.
   await helper(path.join(root, 'login/capture-helper'), '8.8.8');
   const profile = `export CAPTURE_HELPER_PATH=${path.join(root, 'login/capture-helper')}\n`;
@@ -120,4 +124,5 @@ test('the doctor reports the helper the node service on the gateway host runs', 
   assert.equal(detail('capture-helper'), '0.4.7 on 1 node(s)');
   const key = createHash('sha256').update('gateway-only-key').digest('hex').slice(0, 8);
   assert.equal(detail('litellm-key'), `${key} on 1 node(s)`);
+  assert.equal(existsSync(ran), false, 'the gateway environment never runs a capture-helper');
 });

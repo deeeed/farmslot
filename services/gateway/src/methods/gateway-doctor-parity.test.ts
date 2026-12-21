@@ -272,6 +272,10 @@ test('the probe reports the capture-helper the node service resolves, not the bu
   // An install without that resolver (unknown or older) still honors the service's overrides.
   assert.equal(helperOf({ CAPTURE_HELPER_PATH: override }, '~/absent'), '0.3.9');
   assert.equal(helperOf({ SITEED_CAPTURE_HELPER_BIN: override }, '~/absent'), '0.3.9');
+  // Then PATH; the version is the helper's own, not another version field it prints.
+  const onPath = '#!/bin/sh\necho \'{"osVersion":"27.2.1","version":"0.6.0"}\'\n';
+  await put(path.join(home, 'bin/capture-helper'), onPath);
+  assert.equal(helperOf({ PATH: `${home}/bin:/usr/bin:/bin` }, '~/absent'), '0.6.0');
 });
 
 test('the probe reports fingerprints and sign-in state, never secrets or account details', async (t) => {
@@ -291,11 +295,6 @@ test('the probe reports fingerprints and sign-in state, never secrets or account
     '#!/bin/sh\necho \'{"loggedIn":true,"email":"person@example.com"}\'\n',
     0o755,
   );
-  await write(
-    'bin/capture-helper',
-    '#!/bin/sh\necho \'{"osVersion":"27.2.1","version":"0.4.2"}\'\n',
-    0o755,
-  );
   await write('lib/corepack/dist/yarn.js', '');
   await symlink('../lib/corepack/dist/yarn.js', path.join(home, 'bin/yarn'));
   await symlink(process.execPath, path.join(home, 'bin/node'));
@@ -305,7 +304,7 @@ test('the probe reports fingerprints and sign-in state, never secrets or account
     { HOME: home, PATH: `${home}/bin:/usr/bin:/bin` },
   );
   assert.doesNotMatch(stdout, /secret|person@example/);
-  const found = JSON.parse(stdout) as NodeParityFacts;
+  const found = JSON.parse(stdout) as Omit<NodeParityFacts, 'captureHelper'>;
   assert.match(found.litellmKey ?? '', /^[0-9a-f]{8}$/);
   assert.match(found.modelsJson ?? '', /^[0-9a-f]{8}$/);
   assert.deepEqual(Object.keys(found.tokens), ['GITHUB_TOKEN_OWNER']);
@@ -315,6 +314,5 @@ test('the probe reports fingerprints and sign-in state, never secrets or account
     yarnShim: true,
   });
   assert.equal(found.skills, null);
-  assert.equal(found.captureHelper, '0.4.2');
   assert.equal(found.claudeLoggedIn, true);
 });

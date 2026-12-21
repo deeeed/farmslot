@@ -334,7 +334,9 @@ async function probeConnectedNodes(): Promise<NodeParityReport[]> {
         const helperRequest = { ...request, captureHelperOnly: true };
         type HelperFact = Pick<NodeParityFacts, 'captureHelper'>;
         const [facts, { captureHelper }] = await Promise.all([
-          runNodeProgram<NodeParityFacts>(vars, probeProgram, request, { timeout }),
+          runNodeProgram<Omit<NodeParityFacts, 'captureHelper'>>(vars, probeProgram, request, {
+            timeout,
+          }),
           runNodeProgram<HelperFact>(vars, probeProgram, helperRequest, {
             timeout,
             inNodeService: true,

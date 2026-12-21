@@ -19,4 +19,4 @@ export interface NodeParityFacts {
 export function main(
   request: NodeParityRequest & { captureHelperOnly: true },
 ): Promise<Pick<NodeParityFacts, 'captureHelper'>>;
-export function main(request: NodeParityRequest): Promise<NodeParityFacts>;
+export function main(request: NodeParityRequest): Promise<Omit<NodeParityFacts, 'captureHelper'>>;
