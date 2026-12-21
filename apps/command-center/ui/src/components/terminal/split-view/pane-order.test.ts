@@ -14,6 +14,7 @@ import {
 import {
   chatOnlyReorderable,
   movePaneKey,
+  resolveFocusedPane,
   shiftPaneKey,
   sortByKeys,
   stableMountOrder,
@@ -111,4 +112,12 @@ test('an idle slot shell keeps its own tint, which never carries into the next r
   for (const runKey of [firstRun, nextRun]) assert.notEqual(runKey, idleKey);
   assert.notEqual(idleKey, encodeNativePaneKey(chat('mac-1')));
   assert.equal(paneTintKey(pane), null);
+});
+
+test('resolveFocusedPane: expanded wins, then a still-shown focus, else the first tile', () => {
+  assert.equal(resolveFocusedPane(['a', 'b'], null, null), 'a');
+  assert.equal(resolveFocusedPane(['a', 'b'], 'b', null), 'b');
+  assert.equal(resolveFocusedPane(['a', 'b'], 'gone', null), 'a');
+  assert.equal(resolveFocusedPane(['a', 'b'], 'a', 'b'), 'b');
+  assert.equal(resolveFocusedPane([], null, null), undefined);
 });

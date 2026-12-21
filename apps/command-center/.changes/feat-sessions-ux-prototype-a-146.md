@@ -1,0 +1,1 @@
+- The Sessions rail replaces the worker panel: the type-escape baseline drops the old panel test entry.

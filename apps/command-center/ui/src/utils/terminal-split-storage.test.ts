@@ -17,12 +17,12 @@ import {
 import {
   loadTerminalSplitPreferences,
   saveTerminalNativePanes,
-  saveTerminalSessionsCatalogExpanded,
+  saveTerminalSessionsRail,
   saveTerminalSplitPreferences,
   saveTerminalTransportFilter,
   saveTerminalWatchlist,
   saveTerminalWorkerFilter,
-  SESSIONS_CATALOG_EXPANDED_KEY,
+  SESSIONS_RAIL_KEY,
 } from './terminal-split-storage.js';
 
 function withMemoryStorage(fn: (store: Map<string, string>) => void): void {
@@ -90,17 +90,16 @@ test('terminal split storage round-trips full and incremental preference updates
     assert.equal(store.get(WORKER_FILTER_KEY), 'all');
     assert.equal(saveTerminalTransportFilter('tmux'), true);
     assert.equal(store.get(SESSION_TRANSPORT_FILTER_KEY), 'tmux');
-    assert.equal(saveTerminalSessionsCatalogExpanded(true), true);
-    assert.equal(store.get(SESSIONS_CATALOG_EXPANDED_KEY), 'true');
-    assert.equal(
-      loadTerminalSplitPreferences({ includeNativePanes: true }).sessionsCatalogExpanded,
-      true,
-    );
-    assert.equal(saveTerminalSessionsCatalogExpanded(false), true);
-    assert.equal(
-      loadTerminalSplitPreferences({ includeNativePanes: true }).sessionsCatalogExpanded,
-      false,
-    );
+    assert.deepEqual(loadTerminalSplitPreferences({ includeNativePanes: true }).rail, {
+      width: 336,
+      collapsed: false,
+    });
+    assert.equal(saveTerminalSessionsRail({ width: 412.4, collapsed: true }), true);
+    assert.equal(store.get(SESSIONS_RAIL_KEY), '{"width":412,"collapsed":true}');
+    assert.deepEqual(loadTerminalSplitPreferences({ includeNativePanes: true }).rail, {
+      width: 412,
+      collapsed: true,
+    });
   });
 });
 
@@ -113,7 +112,7 @@ test('terminal split storage resets corrupt preferences and clears affected keys
     store.set(WORKER_WATCHLIST_KEY, '[]');
     store.set(WORKER_FILTER_KEY, 'all');
     store.set(SESSION_TRANSPORT_FILTER_KEY, 'native');
-    store.set(SESSIONS_CATALOG_EXPANDED_KEY, 'true');
+    store.set(SESSIONS_RAIL_KEY, '{"width":400,"collapsed":true}');
     store.set(LAYOUT_KEY, '2x1');
 
     const originalWarn = console.warn;
@@ -147,7 +146,7 @@ test('terminal split storage resets corrupt preferences and clears affected keys
     assert.equal(store.has(WORKER_WATCHLIST_KEY), false);
     assert.equal(store.has(WORKER_FILTER_KEY), false);
     assert.equal(store.has(SESSION_TRANSPORT_FILTER_KEY), false);
-    assert.equal(store.has(SESSIONS_CATALOG_EXPANDED_KEY), false);
+    assert.equal(store.has(SESSIONS_RAIL_KEY), false);
     assert.equal(store.get(LAYOUT_KEY), '2x1');
   });
 });

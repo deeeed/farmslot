@@ -126,6 +126,7 @@ function createHost(overrides: Partial<TerminalViewHost> = {}): {
     runId: 'run-1',
     workerRefJson: '',
     compact: false,
+    quietChrome: false,
     nativeWorkers: [],
     bareSession: false,
     _lifecycle: '',

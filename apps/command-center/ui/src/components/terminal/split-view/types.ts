@@ -59,7 +59,17 @@ export interface TerminalSplitViewHost {
   _workerPaneFilter: WorkerPaneFilter;
   _transportFilter: SessionTransportFilter;
   _showClosedNative: boolean;
-  _sessionsCatalogExpanded: boolean;
+  /** Rail width in px; persisted with `_railCollapsed` in local UI preferences. */
+  _railWidth: number;
+  _railCollapsed: boolean;
+  /** Measured width of the Sessions container that bounds the rail; unbounded until measured. */
+  _railBoundsWidth: number;
+  /** `panels=sessions-idle-shells`; off by default, so idle shells start hidden. */
+  _showIdleShells: boolean;
+  /** Directory tree nodes and groups the operator folded, keyed `node:<key>` / `group:<key>`. */
+  _foldedDirKeys: ReadonlySet<string>;
+  /** Pane whose secondary chrome (Quick Asks, tmux helpers) is shown; others stay quiet. */
+  _focusedPane: string | null;
   _attentionFilter: SessionAttentionFilter;
   _attentionNow?: number;
   _nativeSessions: NativeSessionInfo[];

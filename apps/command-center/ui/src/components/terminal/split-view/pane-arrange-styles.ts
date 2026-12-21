@@ -25,11 +25,6 @@ export const splitViewArrangeStyles = css`
     color: ${unsafeCSS(colors.textSecondary)};
   }
 
-  .worker-chip[data-session-tint] {
-    background: color-mix(in srgb, var(--session-accent) 11%, ${unsafeCSS(colors.bgSurface)});
-    border-left: 3px solid var(--session-accent);
-  }
-
   /* Tint uses outline and plain borders so attention box-shadows and borders stay visible. */
   .pane-slot[data-session-tint] {
     outline: 1px solid color-mix(in srgb, var(--session-accent) 70%, transparent);

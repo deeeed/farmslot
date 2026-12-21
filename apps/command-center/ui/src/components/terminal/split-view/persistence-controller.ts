@@ -33,6 +33,7 @@ import {
   reconcileNativePanesFromUrl,
   reconcileTerminalWatchlist,
   SHOW_CLOSED_NATIVE_FIELD,
+  SHOW_IDLE_SHELLS_FIELD,
 } from '../split-view-model.js';
 
 import { applySlotFilters, isOnSessionsRoute } from './selectors.js';
@@ -46,6 +47,13 @@ export function createSplitViewDisplayBindings(host: TerminalSplitViewHost): Vie
       () => host._showClosedNative,
       (value) => {
         host._showClosedNative = value;
+      },
+    ),
+    viewBinding(
+      SHOW_IDLE_SHELLS_FIELD,
+      () => host._showIdleShells,
+      (value) => {
+        host._showIdleShells = value;
       },
     ),
     {
@@ -122,9 +130,8 @@ export function loadSavedSplitView(host: TerminalSplitViewHost): void {
   host._workerWatchItems = loaded.workerWatchItems;
   if (loaded.workerPaneFilter !== undefined) host._workerPaneFilter = loaded.workerPaneFilter;
   if (loaded.transportFilter !== undefined) host._transportFilter = loaded.transportFilter;
-  if (loaded.sessionsCatalogExpanded !== undefined) {
-    host._sessionsCatalogExpanded = loaded.sessionsCatalogExpanded;
-  }
+  host._railWidth = loaded.rail.width;
+  host._railCollapsed = loaded.rail.collapsed;
   if (loaded.layout !== undefined) host._layout = loaded.layout;
   host._sessionTints = loaded.sessionTints;
   if (!loaded.reset && host._selectedNativeSessions.length > 0) {

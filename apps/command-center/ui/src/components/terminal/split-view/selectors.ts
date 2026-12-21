@@ -111,22 +111,27 @@ export function filteredWorkers(host: TerminalSplitViewHost): TmuxWorkerSummary[
   });
 }
 
-export function watchEntries(host: TerminalSplitViewHost): TmuxWorkerWatchEntry[] {
-  return reconcileTerminalWatchlist(host._workerWatchItems, machineFilteredWorkers(host)).filter(
-    (entry) => {
-      if (
-        !matchesWorkerSearch(
-          host._workerSearch,
-          watchEntryTitle(entry) + ' ' + watchEntryDescription(entry),
-        )
-      ) {
-        return false;
-      }
-      if (host._workerPaneFilter === 'all') return true;
-      const farmslot = isFarmslotWatchEntry(entry);
-      return host._workerPaneFilter === 'farmslot' ? farmslot : !farmslot;
-    },
-  );
+/** Starred sessions matching the search and pane filter; pass `reconciled` to reuse one join. */
+export function watchEntries(
+  host: TerminalSplitViewHost,
+  reconciled: readonly TmuxWorkerWatchEntry[] = reconcileTerminalWatchlist(
+    host._workerWatchItems,
+    machineFilteredWorkers(host),
+  ),
+): TmuxWorkerWatchEntry[] {
+  return reconciled.filter((entry) => {
+    if (
+      !matchesWorkerSearch(
+        host._workerSearch,
+        watchEntryTitle(entry) + ' ' + watchEntryDescription(entry),
+      )
+    ) {
+      return false;
+    }
+    if (host._workerPaneFilter === 'all') return true;
+    const farmslot = isFarmslotWatchEntry(entry);
+    return host._workerPaneFilter === 'farmslot' ? farmslot : !farmslot;
+  });
 }
 
 export function workerFilterCounts(host: TerminalSplitViewHost): Record<WorkerPaneFilter, number> {

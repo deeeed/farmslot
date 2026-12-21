@@ -133,7 +133,12 @@ export function renderTerminalViewContent(host: TerminalViewHost) {
 
   const terminal = renderTerminalChrome({
     showInputBar: flags.showInputBar,
-    showQuickAsksBar: !host.nativeWorker && !host.compact && host._hasTarget() && flags.isAgentPane,
+    showQuickAsksBar:
+      !host.quietChrome &&
+      !host.nativeWorker &&
+      !host.compact &&
+      host._hasTarget() &&
+      flags.isAgentPane,
     quickAsksOpen: host._quickAsksOpen,
     quickAsksInteractive: flags.quickAsksInteractive,
     quickAsks: terminalQuickAsks,
@@ -160,12 +165,13 @@ export function renderTerminalViewContent(host: TerminalViewHost) {
     targetLabel: meta.targetLabel,
     hasTarget: host._hasTarget() || Boolean(host.nativeWorker),
     taskMarkdown: host._taskMarkdown,
-    toolbar: renderTerminalTmuxToolbar(host),
+    toolbar: host.quietChrome ? null : renderTerminalTmuxToolbar(host),
     nativeContent: host.nativeWorker
       ? keyed(
           nativeWorkerAttemptKey(host.nativeWorker),
           html`<native-session-view
             compact
+            ?hideQuickAsks=${host.quietChrome}
             .worker=${host.nativeWorker}
             style="display:flex;flex:1;min-height:0;overflow:hidden"
           ></native-session-view>`,

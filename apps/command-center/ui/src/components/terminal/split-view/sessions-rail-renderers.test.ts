@@ -8,10 +8,15 @@ import type {
   SlotStatus,
   TmuxWorkerSummary,
 } from '@farmslot/protocol';
-import { NATIVE_LIVENESS_QUIET_MAX_MS, type ViewStateField } from '@farmslot/protocol';
+import {
+  createTmuxWorkerWatchItem,
+  NATIVE_LIVENESS_QUIET_MAX_MS,
+  type ViewStateField,
+} from '@farmslot/protocol';
 
 import { litBindings, litText } from '../../../testing/lit-text.js';
-import { SESSIONS_CATALOG_EXPANDED_KEY } from '../../../utils/terminal-split-storage.js';
+import { SESSIONS_RAIL_KEY } from '../../../utils/terminal-split-storage.js';
+import { encodeWorkerTerminalRef } from '../split-view-model.js';
 
 import type { TerminalSplitViewHost } from './types.js';
 
@@ -101,19 +106,54 @@ const renderText = (tpl: unknown) => litText(expandRepeat(tpl));
 const renderBindings = (tpl: unknown, binding: string | RegExp) =>
   litBindings(expandRepeat(tpl), binding);
 
-const { renderWorkerPanel } = await import('./worker-panel-renderers.js');
+const { renderSessionsRail } = await import('./sessions-rail-renderers.js');
 const { SessionSearchController, sessionListViewBindings } =
   await import('./session-tree-renderers.js');
-const { buildSplitViewPanes, renderSplitViewGrid, renderSplitViewToolbar } =
-  await import('./grid-renderers.js');
-const { loadSavedSplitView } = await import('./persistence-controller.js');
-const {
-  closeAllDisplayedPanes,
-  handleSplitViewKeyDown,
-  openSlotPane,
-  toggleAttentionFilter,
-  toggleSessionsCatalog,
-} = await import('./pane-actions-controller.js');
+const { buildSplitViewPanes, renderSplitViewGrid } = await import('./grid-renderers.js');
+const { renderSplitViewToolbar } = await import('./stage-toolbar-renderers.js');
+const { splitPaneKey } = await import('./session-identity.js');
+const { createSplitViewDisplayBindings, loadSavedSplitView } =
+  await import('./persistence-controller.js');
+const { closeAllDisplayedPanes, handleSplitViewKeyDown, openSlotPane, toggleAttentionFilter } =
+  await import('./pane-actions-controller.js');
+const { handleRailSplitterKey, resetRailWidth, setRailCollapsed } =
+  await import('./rail-controller.js');
+
+/** The `@click` handler of the element whose `data-testid` binding is `testId`. */
+function clickByTestId(tpl: unknown, testId: string): () => void {
+  const visit = (value: unknown): (() => void) | undefined => {
+    if (Array.isArray(value)) {
+      for (const entry of value) {
+        const found = visit(entry);
+        if (found) return found;
+      }
+      return undefined;
+    }
+    if (!value || typeof value !== 'object' || !('strings' in value) || !('values' in value)) {
+      return undefined;
+    }
+    const strings = value.strings as readonly string[];
+    const values = value.values as readonly unknown[];
+    const bound = values.findIndex(
+      (value, index) => value === testId && strings[index]!.trimEnd().endsWith('data-testid='),
+    );
+    const literal = strings.findIndex((chunk) => chunk.includes(`data-testid="${testId}"`));
+    const at = bound !== -1 ? bound + 1 : literal;
+    if (at !== -1) {
+      for (let index = at; index < values.length; index += 1) {
+        if (strings[index]!.trimEnd().endsWith('@click=')) return values[index] as () => void;
+      }
+    }
+    for (const nested of values) {
+      const found = visit(nested);
+      if (found) return found;
+    }
+    return undefined;
+  };
+  const handler = visit(expandRepeat(tpl));
+  assert.ok(handler, `${testId} has a click handler`);
+  return handler;
+}
 
 function makeHost(overrides: Partial<TerminalSplitViewHost> = {}): TerminalSplitViewHost {
   return {
@@ -146,7 +186,12 @@ function makeHost(overrides: Partial<TerminalSplitViewHost> = {}): TerminalSplit
     _workerPaneFilter: 'adhoc',
     _transportFilter: 'all',
     _showClosedNative: false,
-    _sessionsCatalogExpanded: false,
+    _railWidth: 336,
+    _railCollapsed: false,
+    _railBoundsWidth: Number.POSITIVE_INFINITY,
+    _showIdleShells: false,
+    _foldedDirKeys: new Set<string>(),
+    _focusedPane: null,
     _attentionFilter: 'all',
     _attentionNow: BASE_NOW_MS,
     _nativeSessions: [],
@@ -164,7 +209,7 @@ function makeHost(overrides: Partial<TerminalSplitViewHost> = {}): TerminalSplit
     workerQuery: { ready: true, actable: true, retry: () => undefined } as never,
     _hasCurrentWorkerSession: () => true,
     isConnected: true,
-    renderRoot: { querySelectorAll: () => [] } as unknown as HTMLElement,
+    renderRoot: { querySelectorAll: () => [] } as never,
     requestUpdate: () => undefined,
     ...overrides,
   };
@@ -240,7 +285,7 @@ function makeWorker(
   };
 }
 
-test('sessions catalog renders collapsed by default with compact bar, inline search, and no drawer or alert strip when healthy', () => {
+test('the rail opens by default with view tabs, one compact filter bar, and directory rows', () => {
   stored.clear();
   mockSlots = [];
   mockNativeSnapshots.clear();
@@ -250,26 +295,28 @@ test('sessions catalog renders collapsed by default with compact bar, inline sea
     _tmuxWorkers: [makeWorker('shell-1')],
   });
 
-  const html = renderText(renderWorkerPanel(host));
-  assert.match(html, /data-catalog-expanded=false/);
-  assert.match(html, /data-testid="sessions-catalog-toggle"/);
-  assert.match(html, /aria-expanded=false/);
+  const html = renderText(renderSessionsRail(host));
+  assert.match(html, /data-testid="sessions-rail"/);
+  assert.match(html, /data-testid="sessions-catalog-toggle"\s+aria-expanded="true"/);
   assert.match(html, /Sessions · 2/);
-  assert.match(html, /class="worker-search"/);
-  assert.match(html, /Running \(2\)/);
-  assert.doesNotMatch(html, /data-testid="sessions-catalog-drawer"/);
-  assert.doesNotMatch(html, /class="worker-list"/);
-  assert.doesNotMatch(html, /worker-panel-hint/);
-  assert.doesNotMatch(html, /sessions-alert-strip/);
+  assert.match(html, /data-testid="sessions-search"/);
+  assert.match(html, /data-testid="sessions-source"/);
+  assert.match(html, /Running 2/);
+  assert.match(html, /data-testid="sessions-catalog-drawer"/);
+  assert.match(html, /data-dir-view=hierarchy/);
+  assert.match(html, /data-native-session=n-1/);
+  assert.match(html, /data-session=shell-1/);
+  assert.match(html, /role="separator"/);
+  // The old two-strip catalog bar is gone.
+  assert.doesNotMatch(html, /sessions-alert-strip|worker-filter-row|sessions-bar/);
 });
 
-test('typing in search auto-expands matching sessions and clearing restores collapsed preference', () => {
+test('search narrows rail rows and clearing it restores them', () => {
   stored.clear();
   mockSlots = [];
   mockNativeSnapshots.clear();
 
   const host = makeHost({
-    _sessionsCatalogExpanded: false,
     _nativeSessions: [
       makeNative('n-alpha', { name: 'alpha-agent', cwd: '/workspace/alpha' }),
       makeNative('n-beta', { name: 'beta-agent', cwd: '/workspace/beta' }),
@@ -277,38 +324,75 @@ test('typing in search auto-expands matching sessions and clearing restores coll
   });
 
   host._workerSearch = 'alpha';
-  const expandedHtml = renderText(renderWorkerPanel(host));
-  assert.match(expandedHtml, /data-catalog-expanded=true/);
-  assert.match(expandedHtml, /sessions-catalog-drawer/);
-  assert.match(expandedHtml, /alpha-agent/);
-  assert.doesNotMatch(expandedHtml, /beta-agent/);
-  assert.equal(host._sessionsCatalogExpanded, false, 'search does not mutate saved preference');
+  const searched = renderText(renderSessionsRail(host));
+  assert.match(searched, /alpha-agent/);
+  assert.doesNotMatch(searched, /beta-agent/);
+  assert.match(searched, /Sessions · 1\/2/);
 
   host._workerSearch = '';
-  const restoredHtml = renderText(renderWorkerPanel(host));
-  assert.match(restoredHtml, /data-catalog-expanded=false/);
-  assert.doesNotMatch(restoredHtml, /data-testid="sessions-catalog-drawer"/);
+  const restored = renderText(renderSessionsRail(host));
+  assert.match(restored, /alpha-agent/);
+  assert.match(restored, /beta-agent/);
 });
 
-test('catalog toggle persists expanded/collapsed state across reloads', () => {
+test('rail collapse and width persist across reloads, and the splitter keyboard clamps', () => {
   stored.clear();
   const host = makeHost();
 
-  toggleSessionsCatalog(host, false);
-  assert.equal(host._sessionsCatalogExpanded, true);
-  assert.equal(stored.get(SESSIONS_CATALOG_EXPANDED_KEY), 'true');
+  clickByTestId(renderSessionsRail(host), 'sessions-catalog-toggle')();
+  assert.equal(host._railCollapsed, true);
+  assert.deepEqual(JSON.parse(stored.get(SESSIONS_RAIL_KEY)!), { width: 336, collapsed: true });
+  const collapsed = renderText(renderSessionsRail(host));
+  assert.match(collapsed, /class="sessions-rail collapsed"/);
+  assert.match(collapsed, /aria-expanded="false"/);
+  assert.doesNotMatch(collapsed, /sessions-catalog-drawer|role="separator"/);
 
   const reloaded = makeHost();
   loadSavedSplitView(reloaded);
-  assert.equal(reloaded._sessionsCatalogExpanded, true);
-  assert.match(renderText(renderWorkerPanel(reloaded)), /data-catalog-expanded=true/);
+  assert.equal(reloaded._railCollapsed, true);
+  setRailCollapsed(reloaded, false);
 
-  toggleSessionsCatalog(reloaded, true);
-  assert.equal(reloaded._sessionsCatalogExpanded, false);
-  assert.equal(stored.get(SESSIONS_CATALOG_EXPANDED_KEY), 'false');
+  const key = (k: string, shiftKey = false) => {
+    let prevented = false;
+    handleRailSplitterKey(reloaded, {
+      key: k,
+      shiftKey,
+      preventDefault: () => {
+        prevented = true;
+      },
+    });
+    return prevented;
+  };
+  assert.equal(key('ArrowRight'), true);
+  assert.equal(reloaded._railWidth, 352);
+  key('ArrowLeft', true);
+  assert.equal(reloaded._railWidth, 288);
+  key('End');
+  assert.equal(reloaded._railWidth, 560, 'End clamps to the max width');
+  key('ArrowRight');
+  assert.equal(reloaded._railWidth, 560, 'stepping past the max stays clamped');
+  key('Home');
+  assert.equal(reloaded._railWidth, 220);
+  assert.equal(key('a'), false, 'other keys are left alone');
+  resetRailWidth(reloaded);
+  assert.equal(reloaded._railWidth, 336);
+  key('ArrowRight');
+  assert.match(renderText(renderSessionsRail(reloaded)), /aria-valuenow=352/);
+
+  const again = makeHost();
+  loadSavedSplitView(again);
+  assert.deepEqual([again._railWidth, again._railCollapsed], [352, false]);
+
+  // A narrower Sessions container (side nav open) bounds the rail, its keys and ARIA alike.
+  again._railBoundsWidth = 640;
+  const bounded = renderText(renderSessionsRail(again));
+  assert.match(bounded, /aria-valuenow=280/);
+  assert.match(bounded, /aria-valuemax=280/);
+  handleRailSplitterKey(again, { key: 'End', shiftKey: false, preventDefault: () => {} });
+  assert.equal(again._railWidth, 280, 'End stops where the stage keeps its minimum width');
 });
 
-test('collapsed alert strip surfaces untiled attention/stalled items and clicking Needs input / Stalled chips filters and expands', () => {
+test('the collapsed rail still surfaces untiled alerts, and state pills filter the open rail', () => {
   stored.clear();
   mockSlots = [makeSlot('node-a-1', { currentRunId: 'run-blocked' })];
   mockNativeSnapshots.clear();
@@ -317,7 +401,7 @@ test('collapsed alert strip surfaces untiled attention/stalled items and clickin
   });
 
   const host = makeHost({
-    _sessionsCatalogExpanded: false,
+    _railCollapsed: true,
     _nativeSessions: [
       makeNative('n-wait', { name: 'agent-wait', state: 'waiting' }),
       makeNative('n-stale', { name: 'agent-stale', state: 'running' }),
@@ -328,38 +412,34 @@ test('collapsed alert strip surfaces untiled attention/stalled items and clickin
     ],
   });
 
-  // Collapsed state shows untiled alert strip with clickable chips
-  const collapsedTpl = renderWorkerPanel(host);
+  const collapsedTpl = renderSessionsRail(host);
   const collapsedHtml = renderText(collapsedTpl);
-  assert.match(collapsedHtml, /Needs input \(2\)/);
-  assert.match(collapsedHtml, /Stalled \(1\)/);
-  assert.match(collapsedHtml, /sessions-alert-strip/);
-  assert.match(collapsedHtml, /agent-wait/);
-  assert.match(collapsedHtml, /node-a-1 \(TASK-99\)/);
-  assert.match(collapsedHtml, /agent-stale/);
+  assert.match(collapsedHtml, /class="rail-strip-count needs-input"[^>]*>2</);
+  const titles = renderBindings(collapsedTpl, 'title=') as string[];
+  assert.ok(
+    titles.some((title) => title.startsWith('agent-wait') && title.endsWith('(click to tile)')),
+  );
+  assert.ok(titles.some((title) => title.startsWith('node-a-1 (TASK-99)')));
+  assert.ok(titles.some((title) => title.startsWith('agent-stale')));
 
-  // Clicking an alert chip tiles the session inline
+  // Clicking an alert tiles the session inline: the expand toggle is the first click binding.
   const clickHandlers = renderBindings(collapsedTpl, '@click=') as Array<() => void>;
-  // Order: toggle, needs-input, stalled, running and active pills, then alert strip chips
-  const firstAlertClick = clickHandlers[5];
-  assert.equal(typeof firstAlertClick, 'function');
-  firstAlertClick!();
+  clickHandlers[1]!();
   assert.equal(host._selectedNativeSessions.length, 1);
   assert.equal(host._selectedNativeSessions[0]?.sessionId, 'n-wait');
 
-  // Clicking Needs input chip filters to needs-input items and expands drawer
-  toggleAttentionFilter(host, 'needs-input');
-  const needsInputHtml = renderText(renderWorkerPanel(host));
-  assert.match(needsInputHtml, /data-catalog-expanded=true/);
-  assert.match(needsInputHtml, /sessions-filter-attention/);
+  host._railCollapsed = false;
+  clickByTestId(renderSessionsRail(host), 'sessions-chip-needs-input')();
+  assert.equal(host._attentionFilter, 'needs-input');
+  const needsInputHtml = renderText(renderSessionsRail(host));
   assert.match(needsInputHtml, /agent-wait/);
   assert.match(needsInputHtml, /TASK-99/);
+  assert.match(needsInputHtml, /data-attention-run=run-blocked/);
   assert.doesNotMatch(needsInputHtml, /agent-ok/);
   assert.doesNotMatch(needsInputHtml, /agent-stale/);
 
-  // Clicking Stalled chip switches filter to stalled items
   toggleAttentionFilter(host, 'stalled');
-  const stalledHtml = renderText(renderWorkerPanel(host));
+  const stalledHtml = renderText(renderSessionsRail(host));
   assert.match(stalledHtml, /agent-stale/);
   assert.doesNotMatch(stalledHtml, /agent-wait/);
   assert.doesNotMatch(stalledHtml, /agent-ok/);
@@ -384,23 +464,17 @@ test('Running, Active and Idle pills filter in one click and combine with search
       } as never,
     ],
   });
-  const press = (name: string) => {
-    const html = renderText(renderWorkerPanel(host));
-    const pills = [...html.matchAll(/data-testid=sessions-chip-([\w-]+)/g)].map(([, id]) => id);
-    const index = pills.indexOf(name);
-    assert.notEqual(index, -1, `${name} pill is rendered`);
-    // The catalog toggle is the first click binding; pills follow in render order.
-    (renderBindings(renderWorkerPanel(host), '@click=') as Array<() => void>)[index + 1]!();
-  };
+  const press = (name: string) =>
+    clickByTestId(renderSessionsRail(host), `sessions-chip-${name}`)();
   const shown = () => {
-    const html = renderText(renderWorkerPanel(host));
+    const html = renderText(renderSessionsRail(host));
     return ['run', 'wait', 'idle', 'closed'].filter((id) => html.includes(`agent-${id}`));
   };
 
-  const bar = renderText(renderWorkerPanel(host));
-  assert.match(bar, /Running \(1\)/);
-  assert.match(bar, /Active \(2\)/);
-  assert.match(bar, /Idle \(1\)/);
+  const bar = renderText(renderSessionsRail(host));
+  assert.match(bar, /Running 1\b/);
+  assert.match(bar, /Active 2\b/);
+  assert.match(bar, /Idle 1\b/);
 
   press('running');
   assert.deepEqual(shown(), ['run']);
@@ -411,14 +485,14 @@ test('Running, Active and Idle pills filter in one click and combine with search
   host._workerSearch = '';
   press('idle');
   assert.deepEqual(shown(), ['idle']);
-  assert.doesNotMatch(renderText(renderWorkerPanel(host)), /gone-pane/, 'a gone pane is not idle');
-  assert.match(renderText(renderWorkerPanel(host)), /Sessions · 1\//);
+  assert.doesNotMatch(renderText(renderSessionsRail(host)), /gone-pane/, 'a gone pane is not idle');
+  assert.match(renderText(renderSessionsRail(host)), /Sessions · 1\//);
 
   // The last idle session leaves: the pressed pill stays so the filter can be cleared.
   host._nativeSessions = host._nativeSessions.filter((session) => session.id !== 'n-idle');
   press('idle');
   assert.equal(host._attentionFilter, 'all');
-  assert.doesNotMatch(renderText(renderWorkerPanel(host)), /sessions-chip-idle/);
+  assert.doesNotMatch(renderText(renderSessionsRail(host)), /sessions-chip-idle/);
 });
 
 test('toolbar slot selectors and tiled grid panes render attention dots, borders, and inline native badges', () => {
@@ -452,7 +526,7 @@ test('toolbar slot selectors and tiled grid panes render attention dots, borders
   assert.match(gridHtml, /data-testid="native-pane-attention-badge"/);
 });
 
-test('closed/failed native sessions never inflate Needs input, transport filter is preserved, read errors surface on compact bar, and openSlotPane drops empty placeholders', () => {
+test('closed/failed native sessions never inflate Needs input, transport filter is preserved, read errors surface on the filter bar, and openSlotPane drops empty placeholders', () => {
   stored.clear();
   mockSlots = [];
   mockNativeSnapshots.clear();
@@ -471,20 +545,15 @@ test('closed/failed native sessions never inflate Needs input, transport filter 
     _selectedNativeSessions: [{ sessionId: 'n-live-wait', executionNodeId: 'node-a' }],
   });
 
-  const collapsedHtml = renderText(renderWorkerPanel(host));
-  assert.match(
-    collapsedHtml,
-    /Needs input \(1\)/,
-    'closed/failed sessions must not inflate Needs input',
-  );
-  assert.match(collapsedHtml, /data-testid="sessions-bar-error"/);
-  assert.doesNotMatch(collapsedHtml, /aria-controls=sessions-catalog-drawer/);
+  const tmuxOnly = renderText(renderSessionsRail(host));
+  assert.match(tmuxOnly, /Needs input 1\b/, 'closed/failed sessions must not inflate Needs input');
+  assert.match(tmuxOnly, /data-testid="sessions-bar-error"/);
+  assert.doesNotMatch(tmuxOnly, /live-wait/, 'the tmux source hides chat rows');
 
   // Attention filter surfaces native session without mutating saved tmux transport preference
   toggleAttentionFilter(host, 'needs-input');
   assert.equal(host._transportFilter, 'tmux');
-  const filteredHtml = renderText(renderWorkerPanel(host));
-  assert.match(filteredHtml, /aria-controls=sessions-catalog-drawer/);
+  const filteredHtml = renderText(renderSessionsRail(host));
   assert.match(filteredHtml, /live-wait/);
   assert.doesNotMatch(filteredHtml, /dead-failed/);
   assert.doesNotMatch(filteredHtml, /dead-closed/);
@@ -495,7 +564,7 @@ test('closed/failed native sessions never inflate Needs input, transport filter 
   assert.equal(host._selectedNativeSessions.length, 1);
 });
 
-test('alert strip chips show truncated reasons inline and full reasons in tooltips', () => {
+test('collapsed rail alerts carry full reasons in their tooltips without repeating the label', () => {
   stored.clear();
   mockSlots = [makeSlot('node-a-1', { currentRunId: 'run-decision' })];
   mockNativeSnapshots.clear();
@@ -506,7 +575,7 @@ test('alert strip chips show truncated reasons inline and full reasons in toolti
   const longDecisionTitle =
     'Approve pull request #415 after verifying all release checklist assertions';
   const host = makeHost({
-    _sessionsCatalogExpanded: false,
+    _railCollapsed: true,
     _nativeSessions: [makeNative('n-approve', { name: 'agent-1', state: 'running' })],
     _runs: [
       makeRun('run-decision', {
@@ -540,14 +609,16 @@ test('alert strip chips show truncated reasons inline and full reasons in toolti
     ],
   });
 
-  const tpl = renderWorkerPanel(host);
-  const html = renderText(tpl);
-  assert.match(html, /agent-1 \(claude · sonnet\) · Needs approval — 1 pending request/);
-  assert.match(html, /node-a-1 \(PR-415\) · Needs decision — Approve pull request #415 after ver…/);
-  // Duplicate detail matching label is omitted instead of rendering "Stalled — Stalled".
-  assert.doesNotMatch(html, /Stalled — Stalled/);
-
+  const tpl = renderSessionsRail(host);
   const titles = renderBindings(tpl, 'title=') as string[];
+  assert.ok(
+    titles.includes(
+      'agent-1 (claude · sonnet) · Needs approval — 1 pending request (click to tile)',
+    ),
+  );
+  // Duplicate detail matching label is omitted instead of rendering "Stalled — Stalled".
+  assert.ok(titles.every((title) => !title.includes('Stalled — Stalled')));
+
   assert.ok(
     titles.some((title) => title.includes(longDecisionTitle) && title.includes('(click to tile)')),
     'tooltip should include the full untruncated decision reason',
@@ -626,7 +697,7 @@ test('toolbar Close all button and Alt+Shift+W shortcut clear all displayed pane
     preventDefault: () => {
       prevented = true;
     },
-  } as unknown as KeyboardEvent;
+  };
   assert.equal(handleSplitViewKeyDown(host, inputEvent), false);
   assert.equal(prevented, false);
   assert.equal(host._selectedSlots.length, 1);
@@ -643,7 +714,7 @@ test('toolbar Close all button and Alt+Shift+W shortcut clear all displayed pane
     preventDefault: () => {
       prevented = true;
     },
-  } as unknown as KeyboardEvent;
+  };
   assert.equal(handleSplitViewKeyDown(host, macOptionShiftW), true);
   assert.equal(prevented, true);
   assert.deepEqual(host._selectedSlots, []);
@@ -653,7 +724,7 @@ test('toolbar Close all button and Alt+Shift+W shortcut clear all displayed pane
   assert.equal(handleSplitViewKeyDown(host, macOptionShiftW), false);
 });
 
-test('#sessions renders the shared session tree with lane rollups, orphan promotion, and grouping modes', () => {
+test('Tree, Repo, PR / Work and Flat lay the same sessions out four distinct ways', () => {
   stored.clear();
   mockSlots = [];
   mockNativeSnapshots.clear();
@@ -668,8 +739,9 @@ test('#sessions renders the shared session tree with lane rollups, orphan promot
   };
   const links = { repo: 'deeeed/farmslot', prs: [pr], tickets: [], runIds: [], dropIds: [] };
   const host = makeHost({
-    _sessionsCatalogExpanded: true,
-    _transportFilter: 'native',
+    _workerPaneFilter: 'all',
+    _runs: [makeRun('run-pr', { project: 'farmslot', ticketOrPr: 'deeeed/farmslot#3012' })],
+    _tmuxWorkers: [makeWorker('pr-terminal', { linkedRunId: 'run-pr', branch: 'feat/pr-3012' })],
     _nativeSessions: [
       makeNative(parentId, { name: 'lead', workLinks: links }),
       makeNative('child-a', {
@@ -683,20 +755,232 @@ test('#sessions renders the shared session tree with lane rollups, orphan promot
       }),
     ],
   });
-  const tree = renderText(renderWorkerPanel(host));
+
+  const tree = renderText(renderSessionsRail(host));
   assert.match(tree, /data-testid=sessions-group-hierarchy[^>]*>\s*Tree/);
-  assert.match(tree, /data-session-key=node-a\/child-a\s+data-session-depth=1\s/);
-  assert.match(tree, /1 lane · 2\/2 active · 1 need input/);
+  assert.match(tree, /data-dir-view=hierarchy/);
+  // A real nested hierarchy: the lane renders inside its parent's children block.
+  assert.match(
+    tree,
+    /data-session-key=node-a\/1111[^]*?class="dir-tree-children"[^]*?data-session-key=node-a\/child-a\s+data-session-depth=1\s/,
+  );
+  assert.match(
+    tree,
+    /data-testid="session-tree-rollup"\s+title=1 lane · 2\/2 active · 1 need input\s*>2\/2</,
+  );
   assert.match(
     tree,
     /data-session-key=node-a\/orphan\s+data-session-depth=0\s+data-promoted-from=node-a\/gone-parent/,
   );
+  assert.doesNotMatch(tree, /class="dir-group/);
+
+  // Folding the parent hides its lanes; unfolding brings them back.
+  clickByTestId(renderSessionsRail(host), 'session-tree-toggle')();
+  const folded = renderText(renderSessionsRail(host));
+  assert.match(
+    folded,
+    /data-testid="session-tree-toggle"[^>]*aria-expanded=false|aria-expanded=false[^>]*data-testid="session-tree-toggle"/,
+  );
+  assert.doesNotMatch(folded, /lane-a/);
+  clickByTestId(renderSessionsRail(host), 'session-tree-toggle')();
+  assert.match(renderText(renderSessionsRail(host)), /lane-a/);
+
+  host._sessionGroup = 'project';
+  const repo = renderText(renderSessionsRail(host));
+  assert.match(repo, /data-dir-view=project/);
+  assert.match(
+    repo,
+    /data-session-group=repo:deeeed\/farmslot[^]*?class="dir-group-name">deeeed\/farmslot<[^]*?1 session</,
+  );
+  assert.match(repo, /data-session-group=repo:farmslot[^]*?class="dir-pill">feat\/pr-3012</);
+  assert.match(repo, /data-session-group=none[^]*?>No repo</);
+  assert.doesNotMatch(repo, /dir-tree-children|data-session-depth=1\s/);
 
   host._sessionGroup = 'work';
-  const work = renderText(renderWorkerPanel(host));
-  assert.match(work, /data-session-group=pr:github.com\/deeeed\/farmslot#3012/);
-  assert.match(work, /data-session-group=none/);
+  const work = renderText(renderSessionsRail(host));
+  assert.match(work, /data-dir-view=work/);
+  // The run's terminal joins the chat that links the same PR.
+  assert.match(
+    work,
+    /data-session-group=pr:github.com\/deeeed\/farmslot#3012[^]*?2\/2 active[^]*?data-native-session=1111[^]*?data-session=pr-terminal[^]*?<\/section>/,
+  );
+  assert.match(work, /class="dir-group unlinked"\s+data-session-group=none[^]*?No linked work/);
   assert.doesNotMatch(work, /data-session-depth=1\s/);
+
+  host._sessionGroup = 'flat';
+  const flat = renderText(renderSessionsRail(host));
+  assert.match(flat, /data-dir-view=flat[^]*?class="dir-flat"/);
+  assert.doesNotMatch(flat, /dir-group|dir-tree-children|session-tree-rollup/);
+  assert.equal(flat.match(/class="dir-row-main"/g)?.length, 4);
+});
+
+test('Hide idle shells starts on, counts what it hides, and reveals them in one click', () => {
+  stored.clear();
+  mockSlots = [];
+  mockNativeSnapshots.clear();
+  const idleStatus = {
+    label: 'zsh',
+    source: 'tmux' as const,
+    confidence: 'medium' as const,
+    state: 'idle' as const,
+    attentionReason: 'idle' as const,
+  };
+  const pane = (session: string, target: string, overrides: Partial<TmuxWorkerSummary> = {}) =>
+    makeWorker(session, {
+      ref: { nodeId: 'node-a', session, target, window: '0', pane: '0' },
+      status: idleStatus,
+      command: 'zsh',
+      ...overrides,
+    });
+  const host = makeHost({
+    _workerPaneFilter: 'all',
+    _tmuxWorkers: [
+      makeWorker('busy-shell', {
+        ref: { nodeId: 'node-a', session: 'busy-shell', target: '%1', window: '0', pane: '0' },
+      }),
+      pane('idle-shell', '%2', { command: '-zsh' }),
+      pane('idle-tiled', '%3'),
+      pane('idle-starred', '%4'),
+      // Idle by status, but not a bare shell: an editor, an unknown process, a run's pane.
+      pane('idle-editor', '%5', { command: 'nvim' }),
+      pane('idle-unknown', '%6', { command: undefined }),
+      pane('idle-run', '%7', { linkedRunId: 'run-x' }),
+      // A shell whose activity is unknown (or unreported) is not known to be idle.
+      pane('shell-unknown', '%8', {
+        status: { ...idleStatus, state: 'unknown', attentionReason: undefined },
+      }),
+      pane('shell-unread', '%9', { status: { label: 'zsh', source: 'tmux', confidence: 'low' } }),
+      // tmux reports a bare prompt as waiting with a "zsh in tmux" label: positive idle evidence.
+      pane('shell-prompt', '%10', {
+        status: { label: 'zsh in tmux', source: 'tmux', confidence: 'medium', state: 'waiting' },
+      }),
+    ],
+    // Tiled through a linked session that shares the pane: same node and pane target.
+    _selectedWorkers: [
+      { nodeId: 'node-a', session: 'linked-view', target: '%3', window: '0', pane: '0' },
+    ],
+  });
+  const starred = host._tmuxWorkers[3]!;
+  host._workerWatchItems = [
+    { ...createTmuxWorkerWatchItem(starred), id: encodeWorkerTerminalRef(starred.ref) },
+  ];
+  const rows = (html: string) => [...html.matchAll(/data-session=([\w-]+)/g)].map(([, id]) => id);
+
+  const hidden = renderText(renderSessionsRail(host));
+  assert.equal(host._showIdleShells, false, 'Hide idle shells is on by default');
+  assert.match(hidden, /Hide idle shells <span class="rail-count">2<\/span>/);
+  assert.deepEqual(rows(hidden).sort(), [
+    'busy-shell',
+    'idle-editor',
+    'idle-run',
+    'idle-starred',
+    'idle-tiled',
+    'idle-unknown',
+    'shell-unknown',
+    'shell-unread',
+  ]);
+  assert.match(hidden, /2 idle\s+shells hidden · Show/);
+  assert.match(hidden, /Sessions · 8\/10/, 'the count reports rows shown, not rows matched');
+
+  clickByTestId(renderSessionsRail(host), 'sessions-show-idle-shells')();
+  assert.equal(host._showIdleShells, true);
+  const shown = renderText(renderSessionsRail(host));
+  assert.deepEqual(rows(shown).sort(), [
+    'busy-shell',
+    'idle-editor',
+    'idle-run',
+    'idle-shell',
+    'idle-starred',
+    'idle-tiled',
+    'idle-unknown',
+    'shell-prompt',
+    'shell-unknown',
+    'shell-unread',
+  ]);
+  assert.match(shown, /Sessions · 10(?!\/)/);
+
+  // Starred sessions whose pane is gone count in the total as well as in the shown rows.
+  const gone = (session: string) => ({
+    ...createTmuxWorkerWatchItem(
+      makeWorker(session, {
+        ref: { nodeId: 'node-a', session, target: `%9${session.length}`, window: '0', pane: '0' },
+      }),
+    ),
+    id: `node-a:${session}`,
+  });
+  const counted = makeHost({
+    _workerPaneFilter: 'all',
+    _tmuxWorkers: [pane('lone-shell', '%2')],
+  });
+  counted._workerWatchItems = [gone('gone-a'), gone('gone-bb')];
+  assert.match(renderText(renderSessionsRail(counted)), /Sessions · 2\/3/);
+  assert.doesNotMatch(shown, /sessions-show-idle-shells/);
+
+  // The toggle is URL state: `panels=sessions-idle-shells` when shown, omitted at the default.
+  const params = new URLSearchParams();
+  const values = {
+    get: <T>(field: ViewStateField<T>) => field.read(params),
+    set: <T>(field: ViewStateField<T>, value: T) => field.write(params, value),
+  };
+  const [, idleBinding] = createSplitViewDisplayBindings(host);
+  idleBinding!.persist(values);
+  assert.equal(params.get('panels'), 'sessions-idle-shells');
+  clickByTestId(renderSessionsRail(host), 'sessions-hide-idle-shells')();
+  assert.equal(host._showIdleShells, false);
+  idleBinding!.persist(values);
+  assert.equal(params.toString(), '');
+  const restored = makeHost();
+  const [, restoreBinding] = createSplitViewDisplayBindings(restored);
+  params.set('panels', 'sessions-idle-shells');
+  assert.equal(restoreBinding!.restore(values), true);
+  assert.equal(restored._showIdleShells, true);
+});
+
+test('only the focused tile shows Quick Asks and tmux helpers; others stay quiet', () => {
+  stored.clear();
+  mockSlots = [];
+  mockNativeSnapshots.clear();
+  const host = makeHost({
+    _layout: '2x2',
+    _selectedNativeSessions: [
+      { sessionId: 'n-a', executionNodeId: 'node-a' },
+      { sessionId: 'n-b', executionNodeId: 'node-a' },
+    ],
+    _selectedWorkers: [
+      { nodeId: 'node-a', session: 'shell', target: '%1', window: '0', pane: '0' },
+    ],
+    _workerSessions: new Set(['{"nodeId":"node-a","session":"shell","target":"%1"}']),
+    _nativeSessions: [makeNative('n-a', { name: 'a' }), makeNative('n-b', { name: 'b' })],
+  });
+  const render = () => renderSplitViewGrid(host, buildSplitViewPanes(host));
+  const quiet = () => ({
+    chat: renderBindings(render(), '?hideQuickAsks=') as boolean[],
+    terminal: renderBindings(render(), '.quietChrome=') as boolean[],
+    focused: [...renderText(render()).matchAll(/data-pane-focused=(\w+)/g)].map(([, v]) => v),
+  });
+
+  // Nothing clicked yet: the first tile is the focused one.
+  assert.deepEqual(quiet(), {
+    chat: [false, true],
+    terminal: [true],
+    focused: ['true', 'false', 'false'],
+  });
+
+  // Pointer or keyboard focus on another tile moves the chrome there.
+  const focusHandlers = renderBindings(render(), '@focusin=') as Array<() => void>;
+  focusHandlers[2]!();
+  assert.match(host._focusedPane ?? '', /^worker:/);
+  assert.deepEqual(quiet(), {
+    chat: [true, true],
+    terminal: [false],
+    focused: ['false', 'false', 'true'],
+  });
+  (renderBindings(render(), '@pointerdown=') as Array<() => void>)[1]!();
+  assert.deepEqual(quiet().chat, [true, false]);
+
+  // An expanded tile always owns the chrome.
+  host._expandedPane = splitPaneKey(buildSplitViewPanes(host).panes[0]!);
+  assert.deepEqual(quiet().chat, [false, true]);
 });
 
 /** A catalog host whose gateway answers every search with `sessionIds`, closed ones included. */
@@ -737,7 +1021,7 @@ function searchHost(sessionIds: readonly string[], sessions: NativeSessionInfo[]
     host._sessionSearch.sync(query, host._showClosedNative);
     // An unchanged request keeps its answer and asks nothing, so there is no reply to wait for.
     if (!host._sessionSearch.answer) await answered;
-    return renderText(renderWorkerPanel(host));
+    return renderText(renderSessionsRail(host));
   };
   return { host, requests, search };
 }
@@ -748,7 +1032,7 @@ test('#sessions search keeps native.session.search hits that local text would mi
     [makeNative('n-hit', { name: 'lane-hit' }), makeNative('n-miss', { name: 'lane-miss' })],
   );
   host._workerSearch = 'pr:3012';
-  assert.doesNotMatch(renderText(renderWorkerPanel(host)), /lane-hit/);
+  assert.doesNotMatch(renderText(renderSessionsRail(host)), /lane-hit/);
   const html = await search('pr:3012');
   assert.deepEqual(requests, ['pr:3012 state:active']);
   assert.match(html, /lane-hit/);
@@ -758,7 +1042,7 @@ test('#sessions search keeps native.session.search hits that local text would mi
   host._workerSearch = 'pr:9999';
   host._sessionSearch.sync('pr:9999', false);
   assert.equal(host._sessionSearch.answer, null);
-  assert.doesNotMatch(renderText(renderWorkerPanel(host)), /lane-hit/);
+  assert.doesNotMatch(renderText(renderSessionsRail(host)), /lane-hit/);
   host._sessionSearch.sync('', false);
   assert.equal(host._sessionSearch.answer, null);
 });
@@ -866,10 +1150,10 @@ test('#sessions search hits on the Co-Pilot session keep its single pinned card'
   });
   const target = host!;
   target._workerSearch = 'pr:77';
-  assert.doesNotMatch(renderText(renderWorkerPanel(target)), /sessions-pinned-copilot/);
+  assert.doesNotMatch(renderText(renderSessionsRail(target)), /sessions-pinned-copilot/);
   target._sessionSearch.sync(target._workerSearch, target._showClosedNative);
   await settled;
-  const html = renderText(renderWorkerPanel(target));
+  const html = renderText(renderSessionsRail(target));
   assert.equal(html.match(/data-testid="sessions-pinned-copilot"/g)?.length, 1);
 });
 
