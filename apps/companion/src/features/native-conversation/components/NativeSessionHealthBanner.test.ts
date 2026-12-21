@@ -27,17 +27,27 @@ function Primitive({ children, ...rest }: PrimitiveProps) {
   });
   return React.createElement('div', {}, children);
 }
-const settle = async () => {
-  // The clipboard module loads on press; let its promise chain settle.
-  for (let i = 0; i < 4; i += 1) await setImmediate();
-};
 const press = (testID: string, times = 1) =>
   act(async () => {
     const onPress = shown.get(testID)?.onPress;
     assert.ok(onPress, `${testID} is on screen`);
     for (let i = 0; i < times; i += 1) onPress();
-    await settle();
+    await setImmediate();
   });
+/**
+ * Wait for a rendered outcome. The clipboard module loads on press through a dynamic import,
+ * which can take many ticks (Node 22 resolves it on the loader thread), so poll instead of
+ * counting ticks. Each poll is its own `act` scope: React renders only when a scope ends.
+ */
+async function waitFor(check: () => boolean, label: string): Promise<void> {
+  const deadline = Date.now() + 2_000;
+  while (!check()) {
+    assert.ok(Date.now() < deadline, `timed out waiting for ${label}`);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+  }
+}
 const isShown = (testID: string) => shown.has(testID);
 
 mock.module('react-native', {
@@ -59,16 +69,19 @@ const dismissSheet = () =>
   act(async () => {
     assert.equal(lastSheet?.visible, false, 'the sheet has closed');
     lastSheet?.onDismiss?.();
-    await settle();
+    await setImmediate();
   });
 const copied: string[] = [];
 /** The next clipboard answer; a test may hold it to keep the copy in flight. */
 let copyResult: () => Promise<boolean> = async () => true;
+/** The answer of the last copy entered, set once the banner reaches the clipboard. */
+let lastCopy: Promise<boolean> | undefined;
 mock.module('expo-clipboard', {
   namedExports: {
-    setStringAsync: async (text: string) => {
+    setStringAsync: (text: string) => {
       copied.push(text);
-      return copyResult();
+      lastCopy = copyResult();
+      return lastCopy;
     },
   },
 });
@@ -182,6 +195,7 @@ test('Hand over opens the sheet first; confirming copies once and launches after
 
   // A double tap copies once; the launcher waits for the sheet to finish closing.
   await press('companion-native-session-health-confirm', 2);
+  await waitFor(() => !isShown('companion-native-session-health-sheet'), 'the sheet to close');
   assert.equal(copied.length, 1);
   assert.match(copied[0] ?? '', /# Session handover/);
   assert.equal(isShown('companion-native-session-health-sheet'), false);
@@ -200,17 +214,21 @@ test('a failed copy keeps the sheet with a retry, and closing during a copy canc
   copyResult = async () => false;
   await press('companion-native-session-health-handover');
   await press('companion-native-session-health-confirm');
+  await waitFor(() => /Copy failed\. Retry/.test(banner.text()), 'the retry prompt');
   assert.equal(isShown('companion-native-session-health-sheet'), true);
-  assert.match(banner.text(), /Copy failed\. Retry/);
 
   let release: (copied: boolean) => void = () => {};
   copyResult = () => new Promise<boolean>((resolve) => (release = resolve));
+  const copiesBefore = copied.length;
   await press('companion-native-session-health-confirm');
+  await waitFor(() => copied.length === copiesBefore + 1, 'the copy to reach the clipboard');
   // The user starts a close; the copy lands during the slide-out, before the sheet's onClose.
   await act(async () => {
     lastSheet?.onCloseStart?.();
     release(true);
-    await settle();
+    await lastCopy;
+    // The banner's handler runs in the microtasks after the answer; let them drain.
+    await setImmediate();
   });
   // Like `BottomSheet`, the slide-out reports `onClose` only if the sheet is still visible.
   await act(async () => {
@@ -228,7 +246,7 @@ test('a session that recovers drops a pending launch, so a later close never lau
   const banner = await mountBanner(session, () => (started += 1));
   await press('companion-native-session-health-handover');
   await press('companion-native-session-health-confirm');
-  assert.equal(isShown('companion-native-session-health-sheet'), false);
+  await waitFor(() => !isShown('companion-native-session-health-sheet'), 'the sheet to close');
   // Health recovers before the sheet reports it is gone, then degrades again.
   await banner.render({ ...session, journalBytes: MIB });
   assert.equal(isShown('companion-native-session-health-banner'), false);
@@ -237,6 +255,7 @@ test('a session that recovers drops a pending launch, so a later close never lau
   const copiesBefore = copied.length;
   await press('companion-native-session-health-handover');
   await press('companion-native-session-health-confirm');
+  await waitFor(() => !isShown('companion-native-session-health-sheet'), 'the sheet to close');
   assert.equal(copied.length, copiesBefore + 1);
   assert.equal(started, 0);
   await dismissSheet();
