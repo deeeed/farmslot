@@ -12,6 +12,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
@@ -35,6 +36,7 @@ import {
   removeProtectedSkillsSnapshot,
   resolveSkillsSourceOverride,
   skillsOverrideEnv,
+  skillsTreeDigestCounts,
   toPortableSkillsSourceOverride,
   verifyResolvedSkillsSourceOverride,
 } from './skills-source-override.js';
@@ -72,6 +74,9 @@ function createTempSkillsRepo(dir: string): { mainSha: string; loop2Sha: string 
   git(dir, 'config', 'user.email', 'test@farmslot.local');
   git(dir, 'config', 'user.name', 'Farmslot Test');
   git(dir, 'config', 'commit.gpgsign', 'false');
+  // Background auto-maintenance repacks loose objects mid `git clone --local` of this repo.
+  git(dir, 'config', 'maintenance.auto', 'false');
+  git(dir, 'config', 'gc.auto', '0');
 
   const tplPath = path.join(dir, 'templates/dev/override.md');
   mkdirSync(path.dirname(tplPath), { recursive: true });
@@ -1206,4 +1211,145 @@ test('hardened git flags block crafted fsmonitor across resolver/catalog/writer,
   assert.equal(stagedDirty.dirty, true);
   assert.notEqual(stagedDirty.digest, stagedClean.digest);
   assert.equal((await verifyResolvedSkillsSourceOverride(stagedDirty)).digest, stagedDirty.digest);
+});
+
+/** Sequential skills-tree-v4 digest of a symlink-free tree, in the resolver's sorted walk order. */
+function referenceTreeDigest(root: string): string {
+  const hash = createHash('sha256');
+  const sha = git(root, 'rev-parse', 'HEAD');
+  const tree = git(root, 'rev-parse', 'HEAD^{tree}');
+  hash.update(`skills-tree-v4\nsha:${sha}\ntree:${tree}\n`, 'utf8');
+  const walk = (dir: string, rel: string): void => {
+    const names = readdirSync(dir)
+      .filter((name) => rel !== '' || name !== '.git')
+      .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+    for (const name of names) {
+      const relPath = rel ? `${rel}/${name}` : name;
+      const full = path.join(dir, name);
+      const info = lstatSync(full);
+      if (info.isDirectory()) {
+        hash.update(`dir:${relPath}\n`, 'utf8');
+        walk(full, relPath);
+        continue;
+      }
+      const content = readFileSync(full);
+      hash.update(`file:${relPath}:${info.mode & 0o111 ? 'x' : '-'}:${content.length}\n`, 'utf8');
+      hash.update(content);
+      hash.update('\n', 'utf8');
+    }
+  };
+  walk(root, '');
+  return hash.digest('hex');
+}
+
+function bindingDigest(dirty: boolean, treeDigest: string): string {
+  return createHash('sha256')
+    .update(`skills-binding-v4\ndirty:${dirty}\ntreeDigest:${treeDigest}\n`, 'utf8')
+    .digest('hex');
+}
+
+test('parallel tree digest keeps the sequential v4 bytes; the clean-HEAD cache serves only unchanged, clean, symlink-free trees', async (t) => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'farmslot-skills-digest-')));
+  const cacheRoot = path.join(root, 'cache');
+  t.after(async () => {
+    await removeProtectedSkillsSnapshot(root);
+  });
+  const base = path.join(root, 'skills-base');
+  createTempSkillsRepo(base);
+  // Many files of varied sizes across nested dirs, so out-of-order reads would change the digest.
+  for (let group = 0; group < 6; group += 1) {
+    for (let index = 0; index < 12; index += 1) {
+      const file = path.join(base, `skills/group-${group}/rule-${index}.md`);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(
+        file,
+        `group ${group} rule ${index}\n`.repeat(1 + ((group * 12 + index) % 7) * 97),
+      );
+    }
+  }
+  writeFileSync(path.join(base, '.gitignore'), '*.local\n');
+  git(base, 'add', '.');
+  git(base, 'commit', '-q', '-m', 'many rules');
+
+  const resolved = await resolveSkillsSourceOverride(
+    { ref: 'main' },
+    { baseSkillsDir: base, cacheRoot },
+  );
+  // Counts the tree digests a verify served from the cache vs. hashed from file bytes.
+  const verifyCounted = async (
+    binding: typeof resolved,
+  ): Promise<{ hits: number; full: number; error?: unknown }> => {
+    const before = skillsTreeDigestCounts();
+    let error: unknown;
+    await verifyResolvedSkillsSourceOverride(binding).catch((caught: unknown) => {
+      error = caught;
+    });
+    const after = skillsTreeDigestCounts();
+    return {
+      hits: after.cacheHits - before.cacheHits,
+      full: after.fullDigests - before.fullDigests,
+      ...(error ? { error } : {}),
+    };
+  };
+  const drifted = (result: { error?: unknown }): boolean =>
+    /Skills source override drifted/.test(String(result.error));
+
+  const snapshot = (await verifyResolvedSkillsSourceOverride(resolved)).resolvedPath;
+  assert.equal(resolved.digest, bindingDigest(false, referenceTreeDigest(snapshot)));
+  // The verify above hashed and cached the clean tree; a repeat verify reads no file bytes.
+  assert.deepEqual(await verifyCounted(resolved), { hits: 1, full: 0 });
+
+  // An ignored file leaves git status clean; only the stat fingerprint sees it.
+  chmodSync(snapshot, 0o755);
+  writeFileSync(path.join(snapshot, 'notes.local'), 'not in the binding\n');
+  assert.equal(git(snapshot, 'status', '--porcelain'), '');
+  const withIgnored = await verifyCounted(resolved);
+  assert.ok(drifted(withIgnored) && withIgnored.full === 1, String(withIgnored.error));
+  rmSync(path.join(snapshot, 'notes.local'));
+  assert.deepEqual(await verifyCounted(resolved), { hits: 0, full: 1 });
+  assert.deepEqual(await verifyCounted(resolved), { hits: 1, full: 0 });
+
+  // In place, same-size edits with the mode and mtime restored still change ctime. An ignored file
+  // keeps git status clean, so only the stat fingerprint refuses the stale cached digest.
+  const editInPlace = (file: string, bytes: Buffer): void => {
+    const dir = path.dirname(file);
+    const before = lstatSync(file);
+    const dirMode = lstatSync(dir).mode & 0o777;
+    chmodSync(dir, 0o755);
+    chmodSync(file, 0o644);
+    writeFileSync(file, bytes);
+    chmodSync(file, before.mode & 0o777);
+    chmodSync(dir, dirMode);
+    utimesSync(file, before.atime, before.mtime);
+  };
+  writeFileSync(path.join(base, 'skills/cache.local'), 'aaaa\n');
+  const clean = await resolveSkillsSourceOverride({ path: base }, { cacheRoot });
+  assert.equal(clean.dirty, false);
+  const frozen = (await verifyResolvedSkillsSourceOverride(clean)).resolvedPath;
+  // utimes restores only whole milliseconds: pin an old whole-second mtime, and re-cache with it.
+  const ignored = path.join(frozen, 'skills/cache.local');
+  const pinned = new Date('2020-01-01T00:00:00Z');
+  utimesSync(ignored, pinned, pinned);
+  assert.deepEqual(await verifyCounted(clean), { hits: 0, full: 1 });
+  assert.deepEqual(await verifyCounted(clean), { hits: 1, full: 0 });
+  editInPlace(ignored, Buffer.from('bbbb\n'));
+  assert.equal(git(frozen, 'status', '--porcelain'), '');
+  const ignoredEdit = await verifyCounted(clean);
+  assert.ok(drifted(ignoredEdit) && ignoredEdit.full === 1, String(ignoredEdit.error));
+
+  // A tracked edit makes the checkout dirty: it is never served from the cache.
+  editInPlace(path.join(frozen, 'skills/asset.bin'), Buffer.from([0x00, 0x01, 0x02, 0xee]));
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const dirtyEdit = await verifyCounted(clean);
+    assert.ok(drifted(dirtyEdit) && dirtyEdit.full === 1, String(dirtyEdit.error));
+  }
+
+  // A symlink can resolve to bytes outside its own stat: such trees are never cached.
+  symlinkSync('../templates/dev/override.md', path.join(base, 'skills/linked.md'));
+  git(base, 'add', '.');
+  git(base, 'commit', '-q', '-m', 'symlink');
+  const linked = await resolveSkillsSourceOverride({ path: base }, { cacheRoot });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    assert.deepEqual(await verifyCounted(linked), { hits: 0, full: 1 });
+  }
 });
