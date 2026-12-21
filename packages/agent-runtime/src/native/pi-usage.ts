@@ -8,17 +8,16 @@ const piString = (value: unknown) => (typeof value === 'string' ? value : undefi
 const piNumber = (value: unknown) =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 
-function isLocalPiProvider(
+function resolvePiProvider(
   messageProvider: string | undefined,
   requestedModel: string | undefined,
   sessionProvider: string | undefined,
-): boolean {
+): string | undefined {
   const requestedProvider =
     requestedModel && requestedModel.includes('/')
       ? requestedModel.slice(0, requestedModel.indexOf('/'))
       : undefined;
-  const resolved = (messageProvider ?? requestedProvider ?? sessionProvider)?.trim().toLowerCase();
-  return resolved !== undefined && (LOCAL_PROVIDERS.has(resolved) || resolved.startsWith('local'));
+  return (messageProvider ?? requestedProvider ?? sessionProvider)?.trim().toLowerCase();
 }
 
 function resolvePiCostUsd(
@@ -62,17 +61,19 @@ export function parsePiAssistantUsage(
     cacheWriteTokens: piNumber(rawUsage.cacheWrite),
   };
   const totalTokens = Object.values(counts).reduce<number>((sum, n) => sum + (n ?? 0), 0);
-  const isLocal = isLocalPiProvider(piString(final.provider), requestedModel, sessionProvider);
-  const costUsd = resolvePiCostUsd(
-    piNumber(piOptionalRecord(rawUsage.cost)?.total),
-    isLocal,
-    totalTokens > 0,
-  );
+  const provider = resolvePiProvider(piString(final.provider), requestedModel, sessionProvider);
+  const isLocal =
+    provider !== undefined && (LOCAL_PROVIDERS.has(provider) || provider.startsWith('local'));
+  const cost = piOptionalRecord(rawUsage.cost);
+  const costUsd = resolvePiCostUsd(piNumber(cost?.total), isLocal, totalTokens > 0);
+  // Pi quotes LiteLLM turns from the rates written in its models.json, which can lag what LiteLLM
+  // charges; the settled session is priced from LiteLLM's own rates.
+  const quoted = provider === 'litellm' && cost?.totalFromProvider !== true;
   if (Object.values(counts).every((v) => v === undefined) && costUsd === undefined) return null;
 
   const usage: NativeTurnUsage = {
     ...Object.fromEntries(Object.entries(counts).filter(([, v]) => v !== undefined)),
-    ...(costUsd !== undefined ? { costUsd } : {}),
+    ...(costUsd !== undefined ? { costUsd, ...(quoted ? { costEstimated: true } : {}) } : {}),
     ...computePiTiming(counts.outputTokens, turnStartedAt),
     local: isLocal,
   };

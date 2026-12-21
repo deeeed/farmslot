@@ -1215,3 +1215,20 @@ test('deriveNativeSessionAnalytics preserves evicted subagent usage and marks un
   assert.equal(genAnalytics.subagentCount, 2);
   assert.equal(genAnalytics.activeSubagentCount, 0);
 });
+
+test('a session with a quoted turn cost is an estimate, not a reported charge', () => {
+  const usage = { inputTokens: 1_000, outputTokens: 100, local: false };
+  const derive = (...costs: { costUsd: number; costEstimated?: boolean }[]) =>
+    deriveNativeSessionAnalytics({
+      session: baseSession,
+      events: costs.map((cost, index) =>
+        ev(index + 1, 'turn.usage', { commandId: `c${index}`, usage: { ...usage, ...cost } }),
+      ),
+    });
+  const reported = derive({ costUsd: 0.1 }, { costUsd: 0.2 });
+  assert.equal(reported.costSource, 'reported');
+  const quoted = derive({ costUsd: 0.1, costEstimated: true }, { costUsd: 0.2 });
+  assert.equal(quoted.costSource, 'estimated');
+  assert.ok(Math.abs((quoted.costUsd ?? 0) - 0.3) < 1e-9);
+  assert.equal(quoted.compactCostLabel?.startsWith('~'), true);
+});

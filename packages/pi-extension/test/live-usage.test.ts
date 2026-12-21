@@ -114,3 +114,28 @@ test('toLiveSessionUsage distinguishes local-free ($0), unpriced remote (null), 
   assert.equal(unavailableLive.costUsd, null);
   assert.equal(unavailableLive.costSource, 'unavailable');
 });
+
+test('a LiteLLM cost Pi quoted from its own model prices is an estimate, not a reported charge', () => {
+  const source = (provider: string, totalFromProvider?: boolean) => {
+    const tracker = new LiveTelemetryTracker();
+    tracker.reset([], {
+      cwd: '/tmp/workspace',
+      model: { id: 'deepseek-v4p1-flash-1214', provider, contextWindow: 128_000 },
+    });
+    const cost = { total: 0.233949246, ...(totalFromProvider ? { totalFromProvider } : {}) };
+    tracker.onTurnEnd({
+      type: 'turn_end',
+      turnIndex: 0,
+      message: {
+        role: 'assistant',
+        usage: { input: 266_381, output: 69_164, cacheRead: 25_415_616, cacheWrite: 0, cost },
+      },
+    });
+    const live = toLiveSessionUsage(tracker.getSnapshot(), { runnerSessionId: 'pi-1' });
+    assert.equal(live?.costUsd, 0.233949246);
+    return live?.costSource;
+  };
+  assert.equal(source('litellm'), 'estimated');
+  assert.equal(source('litellm', true), 'reported');
+  assert.equal(source('openai'), 'reported');
+});

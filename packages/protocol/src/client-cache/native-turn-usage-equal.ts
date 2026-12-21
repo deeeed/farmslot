@@ -58,6 +58,7 @@ export function sameTurnUsage(
     a.cacheReadTokens === b.cacheReadTokens &&
     a.cacheWriteTokens === b.cacheWriteTokens &&
     a.costUsd === b.costUsd &&
+    a.costEstimated === b.costEstimated &&
     a.tokensPerSecond === b.tokensPerSecond &&
     a.elapsedMs === b.elapsedMs &&
     a.local === b.local &&

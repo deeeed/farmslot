@@ -1,0 +1,92 @@
+// Stops of a finished run's slot resources that its cleanup could not confirm in time.
+import type { Run } from '@farmslot/protocol';
+
+import { readSlotRow, SLOT_CLEANUP_STOP_UNCONFIRMED, updateSlotStatusIf } from '../core/index.js';
+import type { ResourceShutdownOutcome } from '../fleet/slot-cleanup.js';
+
+// A hook still running past this holds its slot, not every slot's runtime controls (F330).
+export const SHUTDOWN_HOOK_SETTLE_GRACE_MS = 30_000;
+
+/** Resources whose stop hook ran without confirming; `late` holds those still running. */
+export class UnconfirmedStops {
+  readonly resourceIds: string[] = [];
+  private readonly late: Promise<ResourceShutdownOutcome | undefined>[] = [];
+
+  add(resourceId: string, late?: Promise<ResourceShutdownOutcome | undefined>): void {
+    this.resourceIds.push(resourceId);
+    if (late) this.late.push(late);
+  }
+
+  get any(): boolean {
+    return this.resourceIds.length > 0;
+  }
+
+  /**
+   * Hands the run's hold back to the held-slot pass once every hook that outlived its grace has
+   * ended in a confirmed stop, or never ran. A stop that failed keeps waiting for an operator, and
+   * so does one whose gateway restarted first: nothing is left to say how it ended.
+   */
+  retryHoldOnceStopped(run: Pick<Run, 'id' | 'slotId'>): void {
+    this.clearSettledHold(run).catch((error: Error) => {
+      // The slot stays held for an operator, as it was before this check.
+      console.error(`[teardown] slot=${run.slotId} late stop not recorded: ${error.message}`);
+    });
+  }
+
+  private async clearSettledHold(run: Pick<Run, 'id' | 'slotId'>): Promise<void> {
+    if (!run.slotId || !this.any || this.late.length < this.resourceIds.length) return;
+    const epoch = (await readSlotRow(run.slotId))?.slot_epoch;
+    const outcomes = await Promise.all(this.late);
+    if (!outcomes.every((outcome) => outcome && !stopUnconfirmed(outcome))) return;
+    const cleared = await updateSlotStatusIf(
+      run.slotId,
+      (row) =>
+        row.cleanup_run_id === run.id &&
+        row.slot_epoch === epoch &&
+        row.lifecycle === 'held' &&
+        row.phase === 'occupied' &&
+        row[SLOT_CLEANUP_STOP_UNCONFIRMED] === true,
+      { [SLOT_CLEANUP_STOP_UNCONFIRMED]: null },
+    );
+    if (cleared)
+      console.log(
+        `[teardown] slot=${run.slotId} run=${run.id.slice(0, 8)}: ${this.resourceIds.join(', ')} settled after the grace; the held slot is retried`,
+      );
+  }
+}
+
+/** A hook ran, or may have, and did not confirm its stop. One that never ran is only retried. */
+export function stopUnconfirmed(outcome: ResourceShutdownOutcome): boolean {
+  return !outcome.torn && outcome.hookSent !== false;
+}
+
+/**
+ * Waits a bounded time for a timed-out stop hook. Past it, `late` settles with what the hook
+ * really did, and the caller keeps the device fenced until then.
+ */
+export async function settleShutdown(
+  result: ResourceShutdownOutcome,
+  pending: readonly Promise<ResourceShutdownOutcome>[],
+  graceMs: number,
+): Promise<{
+  outcome: ResourceShutdownOutcome;
+  late?: Promise<ResourceShutdownOutcome | undefined>;
+}> {
+  const settled = Promise.allSettled(pending).then((stops) => {
+    for (const stop of stops)
+      if (stop.status === 'fulfilled' && stop.value.resourceId === result.resourceId)
+        return stop.value;
+    return undefined;
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const outcome = await Promise.race([
+    settled.then((stop) => stop ?? result),
+    new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), graceMs);
+    }),
+  ]);
+  clearTimeout(timer);
+  if (outcome) return { outcome };
+  const reason = 'shutdown hook still running after its timeout';
+  return { outcome: { ...result, torn: false, reason }, late: settled };
+}

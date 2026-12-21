@@ -12,6 +12,7 @@ import {
   type RawProjectJson,
   readSlotField,
 } from '../core/index.js';
+import { ResourceHookNotSentError } from '../core/resource-command-error.js';
 
 import {
   deleteActiveResource,
@@ -70,6 +71,24 @@ export interface ResourceShutdownOutcome {
   // no hook configured). False for timeout / failure — caller should keep the
   // sticky pointer so orphan sweep can retry.
   torn: boolean;
+  /** False when the hook certainly never ran: stopping again later is safe and still needed. */
+  hookSent?: false;
+}
+
+/** A stop that failed, `cause` being what its control call returned or threw. */
+function failedShutdown(
+  resourceId: string,
+  cause: { detail?: string; hookSent?: false } | Error,
+): ResourceShutdownOutcome {
+  const thrown = cause instanceof Error;
+  const notSent = thrown ? cause instanceof ResourceHookNotSentError : cause.hookSent === false;
+  return {
+    resourceId,
+    kind: 'skipped',
+    reason: (thrown ? cause.message : cause.detail) ?? 'shutdown failed',
+    torn: false,
+    ...(notSent ? { hookSent: false } : {}),
+  };
 }
 
 function confirmedShutdown(resourceId: string, already: boolean): ResourceShutdownOutcome {
@@ -93,7 +112,7 @@ export async function shutdownSlotResource(
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const ctrl = executeResourceControl(slotId, resourceId, 'shutdown');
-    const timeout = new Promise<{ ok: false; detail: string }>((resolve) => {
+    const timeout = new Promise<{ ok: false; detail: string; hookSent?: false }>((resolve) => {
       timer = setTimeout(
         () => resolve({ ok: false, detail: `timeout after ${PER_RESOURCE_TIMEOUT_MS}ms` }),
         PER_RESOURCE_TIMEOUT_MS,
@@ -202,12 +221,7 @@ export async function shutdownSlotResource(
           console.warn(
             `[teardown] slot=${slotId} resource=${resourceId} action=shutdown error=late-${r.detail ?? 'unknown'} duration=${d}ms`,
           );
-          return {
-            resourceId,
-            kind: 'skipped',
-            reason: r.detail ?? 'shutdown failed',
-            torn: false,
-          };
+          return failedShutdown(resourceId, r);
         }
       },
       (err): ResourceShutdownOutcome => {
@@ -215,7 +229,7 @@ export async function shutdownSlotResource(
         console.warn(
           `[teardown] slot=${slotId} resource=${resourceId} action=shutdown error=late-${(err as Error).message} duration=${d}ms`,
         );
-        return { resourceId, kind: 'skipped', reason: (err as Error).message, torn: false };
+        return failedShutdown(resourceId, err as Error);
       },
     );
     pending.push(late);
@@ -223,14 +237,13 @@ export async function shutdownSlotResource(
     console.warn(
       `[teardown] slot=${slotId} resource=${resourceId} action=shutdown error=${result.detail ?? 'unknown'} duration=${duration}ms`,
     );
-    return { resourceId, kind: 'skipped', reason: result.detail ?? 'shutdown failed', torn: false };
+    return failedShutdown(resourceId, result);
   } catch (err) {
     const duration = Date.now() - start;
-    const msg = (err as Error).message;
     console.warn(
-      `[teardown] slot=${slotId} resource=${resourceId} action=shutdown error=${msg} duration=${duration}ms`,
+      `[teardown] slot=${slotId} resource=${resourceId} action=shutdown error=${(err as Error).message} duration=${duration}ms`,
     );
-    return { resourceId, kind: 'skipped', reason: msg, torn: false };
+    return failedShutdown(resourceId, err as Error);
   } finally {
     if (timer) clearTimeout(timer);
   }

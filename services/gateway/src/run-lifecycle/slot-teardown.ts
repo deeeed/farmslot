@@ -81,6 +81,12 @@ import {
   parseProcessCensus,
   type ProcessCensusRow,
 } from './process-census.js';
+import {
+  settleShutdown,
+  SHUTDOWN_HOOK_SETTLE_GRACE_MS,
+  stopUnconfirmed,
+  UnconfirmedStops,
+} from './unconfirmed-stops.js';
 
 export interface RunSlotCleanupFence {
   before: Readonly<Record<string, unknown>> | null;
@@ -843,16 +849,14 @@ export async function stopRunOwnedTmuxAndWatches(
   return [blocker, prepareBlocker, browserBlocker].filter(Boolean).join('; ') || null;
 }
 
-// A hook still running past this holds its slot, not every slot's runtime controls (F330).
-const SHUTDOWN_HOOK_SETTLE_GRACE_MS = 30_000;
-
 /**
  * Stop configured slot infrastructure after its terminal run has released its leases.
- * `unconfirmed` collects the stops a shutdown hook ran without confirming.
+ * `unconfirmed` collects the stops a shutdown hook ran without confirming; one that never ran is
+ * only a blocker, so the held slot is retried.
  */
 export async function shutdownRunSlotResources(
   run: Run,
-  unconfirmed: string[] = [],
+  unconfirmed = new UnconfirmedStops(),
   { settleGraceMs = SHUTDOWN_HOOK_SETTLE_GRACE_MS }: { settleGraceMs?: number } = {},
 ): Promise<string | null> {
   if (!run.slotId) return null;
@@ -898,32 +902,16 @@ export async function shutdownRunSlotResources(
           !!resource.definition.hooks?.health,
           pending,
         );
-        // Wait a bounded time for a timed-out hook; past that the slot queue moves on,
-        // but the device stays fenced until the hook actually settles.
-        const hooks = Promise.allSettled(pending);
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const settled = await Promise.race([
-          hooks.then(() => true),
-          new Promise<false>((resolve) => {
-            timer = setTimeout(() => resolve(false), settleGraceMs);
-          }),
-        ]);
-        clearTimeout(timer);
-        if (settled) {
-          for (const late of await hooks) {
-            if (late.status === 'fulfilled' && late.value.resourceId === resource.id)
-              return late.value;
-          }
-          return result;
-        }
-        retainDevice(hooks);
-        return { ...result, torn: false, reason: 'shutdown hook still running after its timeout' };
+        // Past the grace the slot queue moves on, but the device stays fenced until the hook ends.
+        const { outcome, late } = await settleShutdown(result, pending, settleGraceMs);
+        if (late) retainDevice(late);
+        return { ...outcome, late };
       },
     );
     if (!guarded.ok) failures.push(`${resource.id}: ${guarded.reason}`);
     else if (!guarded.value.torn) {
       failures.push(`${resource.id}: ${guarded.value.reason ?? 'shutdown not confirmed'}`);
-      unconfirmed.push(resource.id);
+      if (stopUnconfirmed(guarded.value)) unconfirmed.add(resource.id, guarded.value.late);
     }
   }
   if (!(await stillOwned())) return 'Slot ownership changed during runtime shutdown';
@@ -940,9 +928,9 @@ export async function releaseRunSlotOwnership(
   blocker: string | null,
   {
     keepForReplay = false,
-    stopUnconfirmed = false,
+    unconfirmedStops,
     collectRecipes,
-  }: { keepForReplay?: boolean; stopUnconfirmed?: boolean; collectRecipes: boolean },
+  }: { keepForReplay?: boolean; unconfirmedStops?: UnconfirmedStops; collectRecipes: boolean },
 ): Promise<boolean> {
   if (!run.slotId) return false;
   const before = fence.before;
@@ -1020,12 +1008,13 @@ export async function releaseRunSlotOwnership(
     phase: 'occupied',
     held_reason: blocker,
     // A failed shutdown hook settles here: reconciliation stops retrying it. An operator
-    // release clears the hold; slot cleanup reruns the stop.
-    ...(stopUnconfirmed ? { [SLOT_CLEANUP_STOP_UNCONFIRMED]: true } : {}),
+    // release clears the hold; slot cleanup reruns the stop. One still running may clear it below.
+    ...(unconfirmedStops?.any ? { [SLOT_CLEANUP_STOP_UNCONFIRMED]: true } : {}),
     cleanup_release_token: null,
     [SLOT_RELEASING_SINCE]: null,
     agent: 'idle',
     ...(before?.handoff_run_id === run.id ? { handoff_run_id: null } : {}),
   });
+  unconfirmedStops?.retryHoldOnceStopped(run);
   return false;
 }

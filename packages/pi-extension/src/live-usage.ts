@@ -71,7 +71,7 @@ export function toLiveSessionUsage(
         ? JSON.stringify([runner, 'context', meta.contextId])
         : JSON.stringify([runner]));
 
-  const { input, output, cacheRead, cacheWrite, costUsd } = snapshot.sessionUsage;
+  const { input, output, cacheRead, cacheWrite, costUsd, quotedCostUsd } = snapshot.sessionUsage;
   const totalTokens = input + output + cacheRead + cacheWrite;
   const hasUsage = totalTokens > 0 || costUsd > 0;
   const observedAt = meta.observedAt ?? new Date().toISOString();
@@ -104,8 +104,11 @@ export function toLiveSessionUsage(
 
   const localFree = meta.localFree ?? isLocalProvider(snapshot.provider, snapshot.modelId);
   const resolvedCostUsd = costUsd > 0 ? Number(costUsd.toFixed(10)) : localFree ? 0 : null;
+  // Pi quotes LiteLLM turns from the rates written in its models.json, which can lag what LiteLLM
+  // charges; the settled session is priced from LiteLLM's own rates.
+  const quoted = snapshot.provider?.trim().toLowerCase() === 'litellm' && quotedCostUsd > 0;
   const costSource: LiveSessionUsageCostSource =
-    costUsd > 0 ? 'reported' : localFree ? 'local-free' : 'unavailable';
+    costUsd > 0 ? (quoted ? 'estimated' : 'reported') : localFree ? 'local-free' : 'unavailable';
 
   return {
     sessionKey,

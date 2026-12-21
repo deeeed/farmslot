@@ -10,8 +10,16 @@ import type {
   PiToolExecutionUpdateEvent,
   PiTurnEndEvent,
   PiTurnStartEvent,
-  PiUsage,
 } from './pi-types.js';
+import {
+  addUsage,
+  computeCacheHitPercent,
+  createEmptyUsageTotals,
+  isFiniteNonNegative,
+  type SessionUsageTotals,
+} from './usage-totals.js';
+
+export type { SessionUsageTotals } from './usage-totals.js';
 
 export const DEFAULT_ROLLING_WINDOW_MS = 3000;
 export const ROLLOVER_WARN_PERCENT = 65;
@@ -52,14 +60,6 @@ export interface CompletedToolExecution {
   durationMs: number;
   isError: boolean;
   targetPath: string | null;
-}
-
-export interface SessionUsageTotals {
-  input: number;
-  output: number;
-  cacheRead: number;
-  cacheWrite: number;
-  costUsd: number;
 }
 
 export interface ContextTelemetrySnapshot {
@@ -139,10 +139,6 @@ export function resolveRolloverTone(percent: number | null): RolloverTone {
   return 'critical';
 }
 
-function isFiniteNonNegative(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
-}
-
 function extractTouchedFilePath(toolName: string, args: unknown): string | null {
   const normalizedName = toolName.trim().toLowerCase();
   if (!FILE_MUTATING_TOOL_NAMES.has(normalizedName)) return null;
@@ -156,35 +152,6 @@ function extractTouchedFilePath(toolName: string, args: unknown): string | null 
     }
   }
   return null;
-}
-
-function computeCacheHitPercent(usage: PiUsage): number | null {
-  const input = isFiniteNonNegative(usage.input) ? usage.input : 0;
-  const cacheRead = isFiniteNonNegative(usage.cacheRead) ? usage.cacheRead : 0;
-  const cacheWrite = isFiniteNonNegative(usage.cacheWrite) ? usage.cacheWrite : 0;
-  if (cacheRead === 0 && cacheWrite === 0) return null;
-  const promptTotal = input + cacheRead + cacheWrite;
-  if (promptTotal <= 0) return null;
-  return (cacheRead / promptTotal) * 100;
-}
-
-function addUsage(target: SessionUsageTotals, usage: PiUsage | undefined): void {
-  if (!usage) return;
-  if (isFiniteNonNegative(usage.input)) target.input += usage.input;
-  if (isFiniteNonNegative(usage.output)) target.output += usage.output;
-  if (isFiniteNonNegative(usage.cacheRead)) target.cacheRead += usage.cacheRead;
-  if (isFiniteNonNegative(usage.cacheWrite)) target.cacheWrite += usage.cacheWrite;
-  if (isFiniteNonNegative(usage.cost?.total)) target.costUsd += usage.cost.total;
-}
-
-function createEmptyUsageTotals(): SessionUsageTotals {
-  return {
-    input: 0,
-    output: 0,
-    cacheRead: 0,
-    cacheWrite: 0,
-    costUsd: 0,
-  };
 }
 
 export class LiveTelemetryTracker {

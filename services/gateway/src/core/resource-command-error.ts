@@ -5,3 +5,6 @@ export class ResourceCommandUnavailableError extends Error {
     this.name = 'ResourceCommandUnavailableError';
   }
 }
+
+/** The owning machine was unavailable before a control hook was sent, so the hook never ran. */
+export class ResourceHookNotSentError extends ResourceCommandUnavailableError {}

@@ -66,6 +66,7 @@ function sampleTelemetry(overrides: Partial<LiveTelemetrySnapshot> = {}): LiveTe
       cacheRead: 88_000,
       cacheWrite: 0,
       costUsd: 0.14,
+      quotedCostUsd: 0.14,
     },
     context: {
       tokens: 84_000,

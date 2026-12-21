@@ -98,6 +98,7 @@ let shutdownFailure: string | null = null;
 let shutdownSkipped = false;
 let resourceStillHealthy = false;
 let shutdownHookNeverSettles = false;
+let shutdownHookNotSent = false;
 let slowShutdown = false;
 const slowShutdownStarted = new EventEmitter();
 const finishSlowShutdowns = new Map<string, () => void>();
@@ -433,6 +434,8 @@ mock.module('../fleet/resource-manager.js', {
           finishSlowShutdowns.set(resourceId, () => resolve({ ok: true, detail: 'stopped' }));
           slowShutdownStarted.emit(resourceId);
         });
+      if (shutdownHookNotSent)
+        return { ok: false, detail: 'No node connected for biggy', hookSent: false };
       if (shutdownSkipped) return { ok: true, detail: 'skipped (port not configured)' };
       return {
         ok: resourceId !== shutdownFailure,
@@ -540,6 +543,7 @@ const {
   retryOccupiedRunSlot,
   shutdownRunSlotResources,
 } = await import('./slot-teardown.js');
+const { UnconfirmedStops } = await import('./unconfirmed-stops.js');
 const { connectNodeAgent, connectSettlingNode } =
   await import('../fleet/settling-node.test-support.js');
 const { replaySlotReclaimCheck } = await import('../methods/run/replay-step.js');
@@ -621,6 +625,7 @@ beforeEach(() => {
   shutdownSkipped = false;
   resourceStillHealthy = false;
   shutdownHookNeverSettles = false;
+  shutdownHookNotSent = false;
   retainedDevices.length = 0;
   onResolveResources = null;
 });
@@ -731,15 +736,69 @@ test(
     run.status = 'done';
     configuredResources = slotRuntimeResources().filter((resource) => resource.id === 'ios-sim');
     shutdownHookNeverSettles = true;
-    const unconfirmed: string[] = [];
+    const unconfirmed = new UnconfirmedStops();
     assert.equal(
       await shutdownRunSlotResources(run, unconfirmed, { settleGraceMs: 20 }),
       'ios-sim: shutdown hook still running after its timeout',
     );
-    assert.deepEqual(unconfirmed, ['ios-sim']);
+    assert.deepEqual(unconfirmed.resourceIds, ['ios-sim']);
     assert.equal(retainedDevices.length, 1, 'the device stays fenced until the hook settles');
   },
 );
+
+// biggy-mme-1's dev-server stop waited for a node bundle that never arrived, so the hook never ran,
+// yet the slot was held as if it had and nothing retried it.
+test('a stop hook that was never sent holds the slot only until a retry can send it', async () => {
+  run.status = 'done';
+  configuredResources = slotRuntimeResources().filter((resource) => resource.id === 'dev-server');
+  shutdownHookNotSent = true;
+  assert.equal((await releaseCompletedRunSlot(run)).released, false);
+  assert.equal(slotRow?.held_reason, 'dev-server: No node connected for biggy');
+  assert.notEqual(slotRow?.cleanup_stop_unconfirmed, true);
+  shutdownHookNotSent = false;
+  idleReturnResult = { kind: 'ready' };
+  assert.equal(await retryOccupiedRunSlot(SLOT_ID), true);
+  assert.deepEqual(stoppedResources, ['dev-server', 'dev-server'], 'the retry sent the stop');
+});
+
+// biggy-mme-2's dev-server stop ended after 44 s, just past the grace, and the slot stayed held.
+for (const healthy of [false, true])
+  test(
+    `a stop confirmed after the grace hands its hold back for retry unless still healthy=${healthy}`,
+    { timeout: 5_000 },
+    async (t) => {
+      t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+      run.status = 'done';
+      configuredResources = slotRuntimeResources().filter(
+        (resource) => resource.id === 'dev-server',
+      );
+      configuredResources[0].definition.hooks!.health = 'fixture-health';
+      resourceStillHealthy = healthy;
+      slowShutdown = true;
+      const started = once(slowShutdownStarted, 'dev-server');
+      const released = releaseCompletedRunSlot(run);
+      await started;
+      t.mock.timers.tick(15_000);
+      await setImmediate();
+      t.mock.timers.tick(30_000);
+      assert.equal((await released).released, false);
+      assert.match(String(slotRow?.held_reason), /still running after its timeout/);
+      assert.equal(slotRow?.cleanup_stop_unconfirmed, true);
+      assert.equal(await retryOccupiedRunSlot(SLOT_ID), false, 'the hook may still be running');
+
+      slowShutdown = false;
+      finishSlowShutdowns.get('dev-server')!();
+      await setImmediate();
+      t.mock.timers.tick(500);
+      for (let turn = 0; turn < 20; turn++) await setImmediate();
+      assert.equal(slotRow?.cleanup_stop_unconfirmed === true, healthy);
+      assert.equal(slotRow?.lifecycle, 'held', 'only the retry releases the slot');
+      if (healthy) return;
+      t.mock.timers.reset();
+      idleReturnResult = { kind: 'ready' };
+      assert.equal(await retryOccupiedRunSlot(SLOT_ID), true);
+    },
+  );
 
 for (const resourceId of ['browser', 'dev-server'])
   for (const healthy of [false, true]) {
@@ -755,7 +814,7 @@ for (const resourceId of ['browser', 'dev-server'])
         configuredResources[0].definition.hooks!.health = 'fixture-health';
         resourceStillHealthy = healthy;
         slowShutdown = true;
-        const unconfirmed: string[] = [];
+        const unconfirmed = new UnconfirmedStops();
         // Cold module loading can require I/O turns before the hook starts.
         const started = once(slowShutdownStarted, resourceId);
         const shutdown = shutdownRunSlotResources(run, unconfirmed);
@@ -770,10 +829,10 @@ for (const resourceId of ['browser', 'dev-server'])
         const reason = await shutdown;
         if (healthy) {
           assert(reason?.startsWith(resourceId + ':'));
-          assert.deepEqual(unconfirmed, [resourceId]);
+          assert.deepEqual(unconfirmed.resourceIds, [resourceId]);
         } else {
           assert.equal(reason, null, 'a confirmed late stop must not leave the done slot held');
-          assert.deepEqual(unconfirmed, []);
+          assert.deepEqual(unconfirmed.resourceIds, []);
         }
         assert.deepEqual(stoppedResources, [resourceId], 'the hook runs once');
       },
@@ -2591,11 +2650,18 @@ test(
       (error: unknown) => (result = error),
     );
     // Only the clock is mocked: every wait here is for real work, so it is bounded in real time.
-    const until = async (done: () => boolean, what: string, tick = 0) => {
-      const deadline = performance.now() + 3_000;
+    const until = async (done: () => boolean, what: string, runClock = false) => {
+      const started = performance.now();
+      let ticked = 0;
       while (!done()) {
-        assert.ok(performance.now() < deadline, `${what}; the release gave ${inspect(result)}`);
-        if (tick) t.mock.timers.tick(tick);
+        const elapsed = Math.floor(performance.now() - started);
+        assert.ok(elapsed < 3_000, `${what}; the release gave ${inspect(result)}`);
+        // At real speed: a fixed step per turn outruns the release's real work on a busy machine
+        // and reaches its five-minute deadline within a second.
+        if (runClock && elapsed > ticked) {
+          t.mock.timers.tick(elapsed - ticked);
+          ticked = elapsed;
+        }
         await setImmediate();
       }
     };
@@ -2605,7 +2671,7 @@ test(
     assert.equal(alive, true, 'it may end by itself for ten seconds');
     t.mock.timers.tick(1_000);
     await until(() => !alive, 'the command is cancelled');
-    await until(() => result !== undefined, 'the release settles', 100);
+    await until(() => result !== undefined, 'the release settles', true);
     await released;
     assert.deepEqual(result, { released: true });
     assert.equal(alive, false);

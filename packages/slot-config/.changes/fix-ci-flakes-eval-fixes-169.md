@@ -1,0 +1,1 @@
+- Test that LiteLLM session costs use LiteLLM's cache-read rate, not the one in Pi's `models.json`.

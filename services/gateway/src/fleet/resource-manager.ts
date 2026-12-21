@@ -35,11 +35,11 @@ import { runtimeBootTimeoutMs } from '../core/project-timeouts.js';
 import { reportSlotResourceLifecycle } from '../core/resource-lifecycle-log.js';
 import { slotFileExists, slotReadFile } from '../core/slot-io.js';
 import { shellQuote } from '../core/tmux.js';
-import { controlWaitOpts } from '../node-support/delivery-wait.js';
 import { resolveRemoteFarmCommand } from '../node-support/remote-command.js';
 import { slotResourceChanges } from '../resources/slot-run-bindings.js';
 import { sharedControlRefusal as sharedRefusal } from '../runtime-capabilities/shared-devices/gateway-guard.js';
 
+import { type ControlHookResult, healthBeforeHook, sendControlHook } from './control-hook.js';
 import { deviceControlVerdict } from './device-inventory.js';
 import { getAllNodes, getNode } from './machine-registry.js';
 import { getSlotLocality, sendNodeRequest } from './node-rpc.js';
@@ -1452,6 +1452,8 @@ export function resourceControlTimeoutMs(
 interface ResourceControlResult {
   ok: boolean;
   detail?: string;
+  /** False when the hook certainly never ran, so its machine is as it was. */
+  hookSent?: false;
   providerProcesses?: RuntimeCapabilityLease['providerProcesses'];
 }
 
@@ -1545,59 +1547,36 @@ async function executeResourceControlWithSources(
   // A stopped primary service can leave its helpers alive. Always run its
   // shutdown hook for browsers and dev servers, including their helper processes.
   if (action === 'shutdown' && resourceDef.hooks?.health) {
-    const health = await executeResourceHealth(slotId, resourceId, extraVars);
+    const health = await healthBeforeHook(() =>
+      executeResourceHealth(slotId, resourceId, extraVars),
+    );
     if (!health.ok && resourceDef.type !== 'dev-server' && resourceDef.type !== 'browser') {
       return { ok: true, detail: 'already stopped' };
     }
   }
 
   const { isLocal, machine } = await getSlotLocality(slotId);
+  const node = isLocal ? undefined : getNode(machine);
+  if (!isLocal && !node)
+    return { ok: false, detail: `No node connected for ${machine}`, hookSent: false };
+  const command = withProjectMachineEnv(expanded, slotVars, projectJson, projectVars);
+  const sent: ControlHookResult = node
+    ? await sendControlHook(node, slotVars, command, timeoutMs)
+    : { exec: await execLocal(command, { cwd: slotVars.repo, timeout: timeoutMs }) };
   let result: ResourceControlResult;
-
-  if (!isLocal) {
-    const node = getNode(machine);
-    if (!node) {
-      return { ok: false, detail: `No node connected for ${machine}` };
-    }
-    try {
-      const command = withProjectMachineEnv(expanded, slotVars, projectJson, projectVars);
-      const cmd = await resolveRemoteFarmCommand(slotVars, command, controlWaitOpts(timeoutMs));
-      const execResult = (await sendNodeRequest(
-        node,
-        'exec',
-        { cmd, cwd: slotVars.repo, timeout: timeoutMs },
-        { timeout: timeoutMs + 10_000, requireSameConnection: true },
-      )) as { stdout: string; stderr: string; exitCode: number };
-      if (execResult.exitCode === 0) {
-        result = { ok: true, detail: execResult.stdout?.trim() || undefined };
-      } else {
-        result = await reconcileFailedDeviceControl({
-          slotId,
-          cwd: slotVars.repo,
-          platform: resourceDef.platform,
-          action,
-          identity: deviceIdentityForControl(slotVars.resourceVars, extraVars),
-          failure: execResult.stderr?.trim() || `exit ${execResult.exitCode}`,
-        });
-      }
-    } catch (err) {
-      result = { ok: false, detail: (err as Error).message };
-    }
+  if (!sent.exec) {
+    result = { ok: false, ...sent };
+  } else if (sent.exec.exitCode === 0) {
+    result = { ok: true, detail: sent.exec.stdout?.trim() || undefined };
   } else {
-    const command = withProjectMachineEnv(expanded, slotVars, projectJson, projectVars);
-    const execResult = await execLocal(command, { cwd: slotVars.repo, timeout: timeoutMs });
-    if (execResult.exitCode === 0) {
-      result = { ok: true, detail: execResult.stdout.trim() || undefined };
-    } else {
-      result = await reconcileFailedDeviceControl({
-        slotId,
-        cwd: slotVars.repo,
-        platform: resourceDef.platform,
-        action,
-        identity: deviceIdentityForControl(slotVars.resourceVars, extraVars),
-        failure: execResult.stderr || `exit ${execResult.exitCode}`,
-      });
-    }
+    result = await reconcileFailedDeviceControl({
+      slotId,
+      cwd: slotVars.repo,
+      platform: resourceDef.platform,
+      action,
+      identity: deviceIdentityForControl(slotVars.resourceVars, extraVars),
+      failure: sent.exec.stderr?.trim() || `exit ${sent.exec.exitCode}`,
+    }).catch((error: Error) => ({ ok: false, detail: error.message }));
   }
 
   // Say what was run, before any of the bookkeeping below. This is the one

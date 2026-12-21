@@ -138,6 +138,7 @@ function applyParsedUsage(
     // ACP `usage_update.cost` is cumulative for the session — replace, never sum.
     next.reportedCostUsd = parsed.acpUsdCost;
     next.reportedCostMode = 'cumulative';
+    delete next.reportedCostEstimated;
   }
   if (!alreadyRecorded && parsed.hasAny) {
     next.turnsWithUsage += 1;
@@ -155,6 +156,7 @@ function applyParsedUsage(
   ) {
     next.reportedCostUsd = (next.reportedCostUsd ?? 0) + parsed.perTurnCostUsd;
     next.reportedCostMode = 'summed';
+    if (usage.costEstimated) next.reportedCostEstimated = true;
   }
 }
 

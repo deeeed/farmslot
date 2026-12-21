@@ -1,0 +1,2 @@
+- Release a finished run's slot by itself when its dev server, browser or device takes longer than 45 seconds to stop, or when the stop command could not reach the node. Such slots used to stay held until an operator released them.
+- Let a backlog item or work graph step be taken off the queue while the dispatcher is still looking for a slot, instead of failing with "dispatch is in progress".

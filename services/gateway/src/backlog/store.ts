@@ -102,6 +102,7 @@ import {
   clearPendingBacklogRefusals,
   getPendingBacklogRefusals,
   getQueueSnapshot,
+  isQueueItemStarting,
   type PendingBacklogDispatchRefusal,
   persistQueueNow,
   removeQueueItemInternal,
@@ -1882,10 +1883,7 @@ export async function closeShippedBacklogItem(
     // Remove any pending queue row — reconcile would otherwise force the item
     // back to queued (and auto-dispatch could still pick it up) after close.
     if (item.queuedQueueItemId) {
-      const queueRow = getQueueSnapshot().find(
-        (candidate) => candidate.id === item.queuedQueueItemId,
-      );
-      if (queueRow?.status === 'dispatching') {
+      if (isQueueItemStarting(item.queuedQueueItemId)) {
         // Queue→run handoff is in flight: the row is dispatching but the run
         // does not exist yet. Removing it now would strand an untracked run.
         throw new GatewayMethodError(
@@ -2397,12 +2395,10 @@ export async function dequeueBacklogItem(
     const linkedQueueItems = getQueueSnapshot().filter(
       (queueItem) => queueItem.backlogItemId === item.id,
     );
-    if (linkedQueueItems.some((queueItem) => queueItem.status === 'dispatching')) {
+    if (linkedQueueItems.some((queueItem) => isQueueItemStarting(queueItem.id))) {
       throw new Error('Cannot dequeue backlog item while dispatch is in progress');
     }
-    for (const queueItem of linkedQueueItems.filter(
-      (candidate) => candidate.status === 'queued' || candidate.status === 'cancelled',
-    )) {
+    for (const queueItem of linkedQueueItems) {
       removeQueueItemInternal(queueItem.id, 'backlog-dequeue');
     }
     if (item.launchPlan && item.launchPlanState) {
