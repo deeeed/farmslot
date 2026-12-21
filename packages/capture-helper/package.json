@@ -1,6 +1,6 @@
 {
   "name": "@farmslot/capture-helper",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Generic window-capture CLI for window discovery, capture, recording, and agent evidence streams. macOS (ScreenCaptureKit) and Linux/X11 (XComposite + ffmpeg).",
   "license": "MIT",
   "main": "./scripts/lib/native-binary.js",
