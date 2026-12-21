@@ -21,8 +21,8 @@ export function isGatewayOriginAllowed(
     // Malformed Origin headers are not browser-valid, so fail closed.
     return false;
   }
+  if (isLoopbackHost(parsed.hostname)) return spellsLoopbackHost(origin);
   if (HOSTED_ORIGINS.has(parsed.origin)) return true;
-  if (isLocalDevOrigin(origin, parsed)) return true;
   if (hostHeader && parsed.host === hostHeader) return true;
   return configuredOrigins().has(parsed.origin);
 }
@@ -81,9 +81,8 @@ const ORIGIN_HOST_RE = /^[a-z][a-z0-9+.-]*:\/\/(\[[^\]]*\]|[^:/?#]*)/iu;
  * The host as the header spells it must be loopback too: `URL` rewrites odd IPv4 spellings
  * (`0177.0.0.1`, `127.0.0.1.`) to `127.0.0.1`, and no browser sends those.
  */
-function isLocalDevOrigin(origin: string, parsed: URL): boolean {
-  const spelled = ORIGIN_HOST_RE.exec(origin)?.[1] ?? '';
-  return isLoopbackHost(parsed.hostname) && isLoopbackHost(spelled);
+function spellsLoopbackHost(origin: string): boolean {
+  return isLoopbackHost(ORIGIN_HOST_RE.exec(origin)?.[1] ?? '');
 }
 
 function configuredOrigins(): Set<string> {

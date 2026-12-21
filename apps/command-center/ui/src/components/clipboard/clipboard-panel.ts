@@ -27,6 +27,7 @@ import { DropMarkdownLoader } from './clipboard-markdown-loader.js';
 import {
   DROP_FRAME_SANDBOX,
   DROP_KIND_FILTERS,
+  dropArtifactKey,
   type DropKindFilter,
   dropPreviewNotice,
   dropsViewState,
@@ -111,7 +112,7 @@ export class ClipboardPanel extends LitElement {
 
   protected override willUpdate(): void {
     const selected = this.resolveViewState().selected;
-    const nextKey = selected?.artifact ? `${selected.id}:${selected.artifact.sha256}` : '';
+    const nextKey = dropArtifactKey(selected);
     if (nextKey !== this.grantKey) this.resetGrantState();
     const viewerUrl = selected?.artifact
       ? resolveDropShareViewerUrl(gatewayHttpOrigin(), selected, this.artifactGrant?.viewerUrl)
@@ -172,7 +173,7 @@ export class ClipboardPanel extends LitElement {
       this.resetGrantState();
       return;
     }
-    const nextKey = `${drop.id}:${drop.artifact.sha256}`;
+    const nextKey = dropArtifactKey(drop);
     if (this.grantKey === nextKey) return;
     this.grantAbort?.abort();
     this.grantKey = nextKey;

@@ -32,6 +32,10 @@ for (const host of [
   for (const origin of [`http://${host}`, `https://${host}:5174`])
     assert.equal(isGatewayOriginAllowed(origin, 'gateway.example:7777'), false, origin);
 
+// Nor does an odd spelling pass as the gateway's own host.
+for (const host of ['127.0.0.1.', '127.0.0.01', '127.1'])
+  assert.equal(isGatewayOriginAllowed(`http://${host}:7777`, '127.0.0.1:7777'), false, host);
+
 const previous = process.env.FARMSLOT_GATEWAY_ALLOWED_ORIGINS;
 try {
   process.env.FARMSLOT_GATEWAY_ALLOWED_ORIGINS =

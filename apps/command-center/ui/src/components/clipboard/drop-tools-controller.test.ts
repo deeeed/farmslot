@@ -12,6 +12,7 @@ import { MAX_PREVIEW_BYTES } from '../../artifact-response.js';
 import { litBinding, litBindings, litButtonClick, litText } from '../../testing/lit-text.js';
 
 import { ClipboardPanel } from './clipboard-panel.js';
+import { dropArtifactKey } from './clipboard-panel-model.js';
 import { DropDiagramEditor } from './drop-diagram-editor.js';
 import { DropToolsController } from './drop-tools-controller.js';
 import { renderDropActions, renderDropBody } from './drop-tools-renderers.js';
@@ -44,6 +45,7 @@ const dropAt = (
 function setup(texts: Record<string, string> = {}) {
   const reads: string[] = [];
   const panel = new ClipboardPanel();
+  Reflect.set(panel, 'renderRoot', { querySelector: () => null });
   const tools = new DropToolsController(panel, async (_url, sha256) => {
     reads.push(sha256);
     const text = texts[sha256];
@@ -114,6 +116,46 @@ test('an open tool follows new versions of its drop, and closes with it', async 
   assert.equal(tools.open, undefined, 'another drop starts on its preview');
 });
 
+test('an editor with no diagram and no draft left closes; one with a draft does not', async () => {
+  const { show, tools } = setup({ v1: HTML, v2: '<p>none</p>' });
+  const notes = Reflect.get(new ClipboardPanel(), 'notes');
+  await show(dropAt('v1'));
+  tools.toggle('diagram');
+  await show(dropAt('v2'));
+  const empty = litBinding(renderDropBody(tools, notes, html``), '@drop-diagram-empty=');
+  assert.ok(typeof empty === 'function');
+  empty();
+  assert.deepEqual([tools.open, tools.tools], [undefined, []]);
+
+  const editor = new DropDiagramEditor();
+  let fired = 0;
+  editor.addEventListener('drop-diagram-empty', () => fired++);
+  editor.drop = dropAt('v2');
+  const controller = Reflect.get(editor, 'editor');
+  const settle = () => Reflect.get(editor, 'updated').call(editor);
+  settle();
+  assert.equal(fired, 0, 'still loading');
+  controller.status = 'ready';
+  controller.draft = {};
+  settle();
+  assert.equal(fired, 0, 'a draft is open');
+  controller.draft = undefined;
+  settle();
+  assert.equal(fired, 1);
+});
+
+test('the same bytes under another content type are looked at again', async () => {
+  const { show } = setup({ same: MARKDOWN });
+  assert.deepEqual(await show(dropAt('same')), []);
+  assert.deepEqual(await show(dropAt('same', { contentType: 'text/markdown' }), MARKDOWN), [
+    'diagram',
+  ]);
+  assert.notEqual(
+    dropArtifactKey(dropAt('same')),
+    dropArtifactKey(dropAt('same', { contentType: 'text/markdown' })),
+  );
+});
+
 test('Escape in the preview closes the open tool before anything around it', async () => {
   const { show, tools, press } = setup({ v1: HTML });
   await show(dropAt('v1'));
@@ -155,6 +197,8 @@ test('without tools the preview renders as before; an open one covers it, still 
   tools.toggle('diagram');
   assert.match(litText(body()), /PREVIEW[\s\S]*<drop-diagram-editor/);
   assert.partialDeepStrictEqual(litBinding(body(), '.defaultTarget='), target);
+  notes.targetKey = 'n1/closed';
+  assert.equal(litBinding(body(), '.defaultTarget='), null, 'the chosen session is gone');
 });
 
 test('the editor proposes to the session chosen for the notes, not to the author', () => {
@@ -179,4 +223,6 @@ test('the editor proposes to the session chosen for the notes, not to the author
   assert.equal(selected(), 'n1/author');
   editor.defaultTarget = { sessionId: 'chosen', executionNodeId: 'n1' };
   assert.equal(selected(), 'n1/chosen');
+  editor.defaultTarget = null;
+  assert.equal(selected(), undefined, 'the reader chooses again');
 });

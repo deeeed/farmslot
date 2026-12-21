@@ -46,14 +46,18 @@ const deps: Omit<DropDiagramDeps, 'current'> = {
 /**
  * Edits the Mermaid diagrams of an HTML or Markdown drop as text, with a live preview. The result
  * goes to a chat session as a proposed patch; the drop itself is never written from here.
+ * Fires `drop-diagram-empty` once a drop turns out to have no diagram, nor a draft of an old one.
  */
 @customElement('drop-diagram-editor')
 export class DropDiagramEditor extends LitElement {
   static override styles = [dropToolStyles, dropDiagramStyles];
 
   @property({ attribute: false }) drop?: DropItem;
-  /** The session the preview's notes go to, proposed first; without one, the drop's live author. */
-  @property({ attribute: false }) defaultTarget?: DropNoteTarget;
+  /**
+   * The session the preview's notes go to, proposed first; without one, the drop's live author.
+   * Null proposes none: the reader has to choose.
+   */
+  @property({ attribute: false }) defaultTarget?: DropNoteTarget | null;
   @state() private targetKey = '';
   @state() private copied = '';
 
@@ -83,11 +87,16 @@ export class DropDiagramEditor extends LitElement {
     if (this.drop) this.editor.open(this.drop);
   }
 
+  protected override updated(): void {
+    if (this.drop && this.editor.status === 'ready' && !this.editor.draft)
+      this.dispatchEvent(new CustomEvent('drop-diagram-empty'));
+  }
+
   private get targets() {
     return dropNoteTargets(
       this.sessions.state.data?.sessions ?? [],
       this.drop?.source,
-      this.defaultTarget,
+      this.defaultTarget ?? undefined,
     );
   }
 
@@ -198,7 +207,7 @@ export class DropDiagramEditor extends LitElement {
     const { editor } = this;
     const { options, preferred } = this.targets;
     const proposed = this.defaultTarget && dropNoteTargetKey(this.defaultTarget);
-    const key = this.targetKey || proposed || preferred || '';
+    const key = this.targetKey || proposed || (this.defaultTarget === null ? '' : preferred) || '';
     const target = options.find((option) => option.key === key);
     const { blocked } = editor;
     return html`<div class="bar">

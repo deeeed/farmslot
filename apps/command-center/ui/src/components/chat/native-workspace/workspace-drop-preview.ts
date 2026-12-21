@@ -18,6 +18,7 @@ import { gatewayHttpOrigin } from '../../../utils/gateway-origin.js';
 import { DropMarkdownLoader } from '../../clipboard/clipboard-markdown-loader.js';
 import {
   DROP_FRAME_SANDBOX,
+  dropArtifactKey,
   dropPreviewNotice,
   dropTitle,
   isBlockedDropFrameViolation,
@@ -182,7 +183,7 @@ export class WorkspaceDropPreview extends LitElement {
 
   /** Reads a drop file once per content version; a republished drop loads again. */
   private showArtifact(drop: DropItem | undefined): void {
-    const key = drop?.artifact ? `${drop.id}:${drop.artifact.sha256}` : '';
+    const key = dropArtifactKey(drop);
     if (key === this.artifactKey) return;
     this.artifactKey = key;
     this.grantAbort?.abort();

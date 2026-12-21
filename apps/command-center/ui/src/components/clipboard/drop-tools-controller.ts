@@ -5,9 +5,9 @@ import type { DropItem } from '@farmslot/protocol';
 import { MAX_PREVIEW_BYTES } from '../../artifact-response.js';
 
 import { DropMarkdownLoader, type DropMarkdownRead } from './clipboard-markdown-loader.js';
-import { isMarkdownArtifact } from './clipboard-panel-model.js';
+import { dropArtifactKey, isMarkdownArtifact } from './clipboard-panel-model.js';
 import { dropComparePair } from './drop-changes-model.js';
-import { extractDiagramBlocks } from './drop-diagram-model.js';
+import { hasDiagramBlock } from './drop-diagram-model.js';
 
 export type DropTool = 'changes' | 'diagram';
 
@@ -18,9 +18,6 @@ export interface DropToolsSubject {
   /** A Markdown drop's text, once the preview has read it. */
   markdown?: string;
 }
-
-const hasDiagrams = (text: string, contentType: string) =>
-  text.includes('mermaid') && extractDiagramBlocks(text, contentType).length > 0;
 
 /**
  * The tools a previewed drop offers over its preview: what changed since its previous revision, and
@@ -57,7 +54,7 @@ export class DropToolsController implements ReactiveController {
   get tools(): readonly DropTool[] {
     const tools: DropTool[] = [];
     if (dropComparePair(this.drop)) tools.push('changes');
-    // An open editor stays while a new version is read, or has no diagrams: it may hold a draft.
+    // An open editor outlives a version without diagrams while it holds a draft: `closeEmpty`.
     if (this.diagrams || this.open === 'diagram') tools.push('diagram');
     return tools;
   }
@@ -65,8 +62,8 @@ export class DropToolsController implements ReactiveController {
   /** Follows the previewed drop: another drop closes the tool, a new version of it does not. */
   sync({ drop, contentUrl, markdown }: DropToolsSubject): void {
     const artifact = drop?.artifact;
-    const key = drop && artifact ? `${drop.id}:${artifact.sha256}:${artifact.contentType}` : '';
-    if (drop?.id !== this.drop?.id) this.open = undefined;
+    const key = dropArtifactKey(drop);
+    if (!artifact || drop?.id !== this.drop?.id) this.open = undefined;
     this.drop = drop;
     if (key !== this.key) {
       this.key = key;
@@ -76,20 +73,47 @@ export class DropToolsController implements ReactiveController {
     if (this.open === 'changes' && !dropComparePair(drop)) this.open = undefined;
     if (!drop || !artifact || this.diagrams !== undefined) return;
     if (isMarkdownArtifact(drop)) {
-      if (markdown !== undefined) this.diagrams = hasDiagrams(markdown, artifact.contentType);
+      if (markdown !== undefined) this.diagrams = hasDiagramBlock(markdown, artifact.contentType);
       return;
     }
     // The editor reads no larger file either.
     if (artifact.contentType !== 'text/html' || artifact.byteLength > MAX_PREVIEW_BYTES) return;
     // A failed read offers no editor; the preview itself shows whether the file is reachable.
     const { text } = this.source;
-    if (text !== undefined) this.diagrams = hasDiagrams(text, artifact.contentType);
+    if (text !== undefined) this.diagrams = hasDiagramBlock(text, artifact.contentType);
     else if (contentUrl) this.source.load({ key, url: contentUrl, sha256: artifact.sha256 });
   }
 
   toggle(tool: DropTool): void {
-    this.open = this.open === tool ? undefined : tool;
+    if (this.open === tool) return this.close(tool);
+    this.open = tool;
     this.host.requestUpdate();
+  }
+
+  /**
+   * The editor has no diagram and no draft left. Focus moves only if it was in the editor, or went
+   * nowhere with the control that was pressed; never out of a field elsewhere on the page.
+   */
+  closeEmpty(): void {
+    const inside = '.dn-tool:focus-within, [data-testid="drop-tool-diagram"]:focus';
+    const lost = document.activeElement === document.body;
+    this.close('diagram', lost || Boolean(this.host.renderRoot.querySelector(inside)));
+  }
+
+  /** Focus goes to the tool's button, or to the next control if that left with the tool. */
+  private close(tool: DropTool, refocus = true): void {
+    this.open = undefined;
+    this.host.requestUpdate();
+    if (!refocus) return;
+    void this.host.updateComplete.then(() => {
+      const { renderRoot } = this.host;
+      const next =
+        renderRoot.querySelector<HTMLElement>(`[data-testid="drop-tool-${tool}"]`) ??
+        renderRoot.querySelector<HTMLElement>(
+          '[data-testid^="drop-tool-"], [data-testid="dn-annotate"]',
+        );
+      next?.focus();
+    });
   }
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
@@ -98,10 +122,6 @@ export class DropToolsController implements ReactiveController {
     if (!event.composedPath().includes(this.host)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    this.toggle(open);
-    // Focus was in the tool that is gone; its button is where the reader left the preview.
-    void this.host.updateComplete.then(() =>
-      this.host.renderRoot.querySelector<HTMLElement>(`[data-testid="drop-tool-${open}"]`)?.focus(),
-    );
+    this.close(open);
   };
 }

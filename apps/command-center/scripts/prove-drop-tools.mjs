@@ -119,9 +119,17 @@ async function surface(ctx, name, { route, author, chosen }) {
   await push(slug, '<!doctype html><p>No diagram left</p>', { source: author.name });
   const stale = await drive.reach((s) => s.stale, `${at} stale`);
   assert.deepEqual([stale.open, stale.source], ['DROP-DIAGRAM-EDITOR', EDIT]);
-  await drive.click("id('drop-tool-diagram')");
-  const gone = await drive.reach((s) => !s.open && s.live, `${at} back to the preview`);
+  await drive.click("id('drop-diagram-discard')");
+  const gone = await drive.reach((s) => !s.open && s.live, `${at} discard ends the editor`);
   assert.deepEqual(gone.tools, ['Changes'], `${at} no diagram, no editor`);
+  await drive.reach((s) => s.focused === 'drop-tool-changes', `${at} focus stays in the preview`);
+
+  // Without a draft, an open editor goes with the last diagram.
+  await push(slug, board('Board C'), { source: author.name });
+  await drive.click("id('drop-tool-diagram')");
+  await drive.reach((s) => s.preview === 'ready' && s.drawn, `${at} diagram again`);
+  await push(slug, '<!doctype html><p>None again</p>', { source: author.name });
+  await drive.reach((s) => !s.open && s.tools.length === 1, `${at} nothing left to edit`);
 
   const notes = await push(
     `tools-notes-${name}`,
