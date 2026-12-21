@@ -144,63 +144,91 @@ test('a non-busy doctor failure fails fast without retrying', async () => {
 
 test('a persistent capture_busy clears on background re-probe and asks to re-declare', async () => {
   const { probe, calls } = scripted([busy, busy, supported]);
-  let cleared = 0;
-  watchCaptureBusyRecovery(() => (cleared += 1), probe, [1, 1, 1, 1]);
+  let redeclared = 0;
+  watchCaptureBusyRecovery(() => ++redeclared > 0, probe, [1, 1, 1, 1]);
   await tick(30);
   assert.equal(calls.count, 3);
-  assert.equal(cleared, 1);
+  assert.equal(redeclared, 1);
+});
+
+test('a failed or inconclusive re-probe is not taken as recovery', async () => {
+  const timedOut: CaptureDoctorOutcome = {
+    status: 'unsupported',
+    reason: 'capture-helper doctor failed: exit 124',
+  };
+  const { probe, calls } = scripted([timedOut, busy, supported]);
+  let redeclared = 0;
+  watchCaptureBusyRecovery(() => ++redeclared > 0, probe, [1, 1, 1]);
+  await tick(30);
+  assert.equal(calls.count, 3);
+  assert.equal(redeclared, 1);
+});
+
+test('re-declaration defers while the node is busy and retries on the next probe', async () => {
+  const { probe, calls } = scripted([supported]);
+  const answers = [false, false, true];
+  let asked = 0;
+  watchCaptureBusyRecovery(() => answers[asked++]!, probe, [1, 1, 1, 1, 1]);
+  await tick(40);
+  assert.equal(asked, 3);
+  assert.equal(calls.count, 3);
 });
 
 test('background re-probe gives up after its last delay', async () => {
   const { probe, calls } = scripted([busy]);
-  let cleared = 0;
+  let redeclared = 0;
   const warn = console.warn;
   console.warn = () => {};
   try {
-    watchCaptureBusyRecovery(() => (cleared += 1), probe, [1, 1]);
+    watchCaptureBusyRecovery(() => ++redeclared > 0, probe, [1, 1]);
     await tick(30);
   } finally {
     console.warn = warn;
   }
   assert.equal(calls.count, 2);
-  assert.equal(cleared, 0);
+  assert.equal(redeclared, 0);
 });
 
 test('stopping the re-probe on disconnect cancels its timer and any in-flight result', async () => {
   const { probe, calls } = scripted([supported]);
-  let cleared = 0;
-  const stop = watchCaptureBusyRecovery(() => (cleared += 1), probe, [5]);
+  let redeclared = 0;
+  const stop = watchCaptureBusyRecovery(() => ++redeclared > 0, probe, [5]);
   stop();
   await tick(20);
   assert.equal(calls.count, 0);
-  assert.equal(cleared, 0);
+  assert.equal(redeclared, 0);
 
   let release: (outcome: CaptureDoctorOutcome) => void = () => {};
   const pending = () => new Promise<CaptureDoctorOutcome>((resolve) => (release = resolve));
-  const stopInFlight = watchCaptureBusyRecovery(() => (cleared += 1), pending, [1]);
+  const stopInFlight = watchCaptureBusyRecovery(() => ++redeclared > 0, pending, [1]);
   await tick(10);
   stopInFlight();
   release(supported);
   await tick();
-  assert.equal(cleared, 0);
+  assert.equal(redeclared, 0);
 });
 
-test('the recovery owner watches only busy registrations, keeps one watch, and disarms', async () => {
+test('the recovery owner watches only busy registrations, keeps one watch, and disposes', async () => {
   const { probe, calls } = scripted([supported]);
   const recovery = new CaptureBusyRecovery(probe, [5]);
   const busyDiscovery = { capabilities: [], busy: true };
-  let cleared = 0;
-  recovery.track({ capabilities: [], busy: false }, () => (cleared += 1000));
-  recovery.track(busyDiscovery, () => (cleared += 1));
-  recovery.track(busyDiscovery, () => (cleared += 10));
+  let redeclared = 0;
+  const count = (by: number) => () => (redeclared += by) > 0;
+  recovery.track({ capabilities: [], busy: false }, count(1000));
+  recovery.track(busyDiscovery, count(1));
+  recovery.track(busyDiscovery, count(10));
   await tick(20);
   assert.equal(calls.count, 1);
-  assert.equal(cleared, 10);
+  assert.equal(redeclared, 10);
 
-  recovery.track(busyDiscovery, () => (cleared += 100));
+  recovery.track(busyDiscovery, count(100));
   recovery.disarm();
-  recovery.track({ capabilities: [], busy: false }, () => (cleared += 1000));
   await tick(20);
   assert.equal(calls.count, 1);
-  assert.equal(cleared, 10);
+
+  recovery.dispose();
+  recovery.track(busyDiscovery, count(100));
+  await tick(20);
+  assert.equal(calls.count, 1);
+  assert.equal(redeclared, 10);
 });

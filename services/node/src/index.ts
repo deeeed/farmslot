@@ -57,7 +57,11 @@ import {
   stopResourceWatch,
   type WatchInstruction,
 } from './commands/resource-watch.js';
-import { stopAllCaptures, type StreamTransport } from './commands/screen.js';
+import {
+  getMacOsCaptureOwnerStatus,
+  stopAllCaptures,
+  type StreamTransport,
+} from './commands/screen.js';
 import { sweepOwnedScrcpyForwards } from './commands/screen-android.js';
 import { startScreenControlServer, stopScreenControlServer } from './commands/screen-control.js';
 import { waitForRetiringCaptures } from './commands/screen-helper-process.js';
@@ -148,14 +152,20 @@ const NODE_OBSERVATION_CAPABILITIES = {
 } as const;
 
 /**
- * Called once capture-helper stops reporting `capture_busy` after this socket registered capture
- * as unsupported. node.connect is the only capability declaration, so reconnect: the fresh
- * handshake re-runs the doctor and re-declares.
+ * Called once capture-helper reports capture supported after this socket registered it as busy.
+ * node.connect is the only capability declaration, so reconnect: the fresh handshake re-runs the
+ * doctor and re-declares. A reconnect aborts in-flight executions, node-link commands and capture
+ * sessions, so while any run it defers (returns false) and the watch re-probes later.
  */
-function redeclareCapture(socket: WebSocket): void {
-  if (ws !== socket || disposed || socket.readyState !== WebSocket.OPEN) return;
+function redeclareCapture(socket: WebSocket): boolean {
+  // This socket is gone or the node is stopping: nothing left to re-declare on.
+  if (ws !== socket || disposed || socket.readyState !== WebSocket.OPEN) return true;
+  const work = drain.status();
+  if (work.activeExecs || work.activeNodeLinkCommands || getMacOsCaptureOwnerStatus().sessionCount)
+    return false;
   console.log('[capture] capture-helper is free; reconnecting to re-declare capture capabilities');
   socket.close(1000, 'capture capabilities changed');
+  return true;
 }
 
 function connect(): void {
@@ -1100,7 +1110,7 @@ async function shutdown(): Promise<void> {
   if (disposed) return;
   console.log('Shutting down node...');
   disposed = true;
-  captureRecovery.disarm();
+  captureRecovery.dispose();
   const previousCloseouts = await Promise.all(nodeLinkCloseouts.values());
   const cleanupFailures = previousCloseouts.flatMap((closeout) =>
     closeout.ok ? [] : [closeout.error],

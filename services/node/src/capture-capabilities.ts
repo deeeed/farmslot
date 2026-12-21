@@ -152,12 +152,13 @@ export async function discoverCapture(
 
 /**
  * After a registration that declared capture unsupported because the host was busy, re-probes on
- * `delaysMs` and calls `onCleared` once the doctor stops reporting `capture_busy`, so the caller can
- * re-declare. Gives up after the last delay. Returns a stop function; after it runs, `onCleared`
- * is never called.
+ * `delaysMs` until the doctor reports capture supported, then calls `redeclare`. Only a confirmed
+ * `supported` counts: a timeout or crash says nothing about the capture slot. `redeclare` returns
+ * false to defer (the node is busy with other work), and the watch keeps going. Gives up after the
+ * last delay. Returns a stop function; after it runs, `redeclare` is never called.
  */
 export function watchCaptureBusyRecovery(
-  onCleared: () => void,
+  redeclare: () => boolean,
   probe: () => Promise<CaptureDoctorOutcome> = probeDoctor,
   delaysMs: readonly number[] = RECOVERY_PROBE_DELAYS_MS,
 ): () => void {
@@ -167,15 +168,14 @@ export function watchCaptureBusyRecovery(
   const schedule = () => {
     const delay = delaysMs[attempt++];
     if (delay === undefined) {
-      console.warn('[capture] capture-helper is still busy; capture stays unsupported until reconnect');
+      console.warn('[capture] capture stays unsupported until the next reconnect: re-probe gave up');
       return;
     }
     timer = setTimeout(() => {
       timer = undefined;
       void probe().then((outcome) => {
         if (stopped) return;
-        if (outcome.status === 'busy') schedule();
-        else onCleared();
+        if (outcome.status !== 'supported' || !redeclare()) schedule();
       });
     }, delay);
     timer.unref?.();
@@ -188,9 +188,10 @@ export function watchCaptureBusyRecovery(
   };
 }
 
-/** Owns the node's single busy-recovery watch: arming replaces the previous watch. */
+/** Owns the node's single busy-recovery watch: tracking a registration replaces the previous one. */
 export class CaptureBusyRecovery {
   #stop: (() => void) | undefined;
+  #disposed = false;
 
   constructor(
     private readonly probe: () => Promise<CaptureDoctorOutcome> = probeDoctor,
@@ -198,13 +199,14 @@ export class CaptureBusyRecovery {
   ) {}
 
   /** Follows a registration's discovery: watches only when it was declared busy. */
-  track(discovery: CaptureDiscovery, onCleared: () => void): void {
+  track(discovery: CaptureDiscovery, redeclare: () => boolean): void {
     this.disarm();
-    if (!discovery.busy) return;
+    if (!discovery.busy || this.#disposed) return;
     this.#stop = watchCaptureBusyRecovery(
       () => {
-        this.#stop = undefined;
-        onCleared();
+        const done = redeclare();
+        if (done) this.#stop = undefined;
+        return done;
       },
       this.probe,
       this.delaysMs,
@@ -214,6 +216,12 @@ export class CaptureBusyRecovery {
   disarm(): void {
     this.#stop?.();
     this.#stop = undefined;
+  }
+
+  /** Shutdown: disarms, and a handshake still finishing can never arm a new watch. */
+  dispose(): void {
+    this.#disposed = true;
+    this.disarm();
   }
 }
 
