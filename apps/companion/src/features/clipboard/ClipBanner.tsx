@@ -2,12 +2,13 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Linking from 'expo-linking';
 import { useRouter, useSegments } from 'expo-router';
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { dropArtifactShortBadge, type DropItem } from '@farmslot/protocol';
 
 import { openResolvedDropLink, resolveActionableDropLink } from '../../lib/clip-link';
+import { toast } from '../../lib/feedback';
 import { colors, fonts, radii, spacing } from '../../lib/theme';
 
 import { useDropOpenContext, useDrops } from './use-clips';
@@ -147,7 +148,7 @@ export function ClipBanner() {
           workspaceKey,
           authorityEpoch,
         }).then((result) => {
-          if (!result.ok) Alert.alert('Could not open link', result.error);
+          if (!result.ok) toast.error('Could not open link', result.error);
         });
       }}
     />

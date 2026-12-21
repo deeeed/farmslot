@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, ScrollView, Text, TextInput, View } from 'react-native';
+import { ScrollView, Text, TextInput, View } from 'react-native';
 
 import {
   DEVICE_TIER_FIELD,
@@ -8,6 +8,7 @@ import {
   type FleetDevice,
 } from '@farmslot/protocol';
 
+import { showConfirm } from '../../../lib/feedback';
 import { colors } from '../../../lib/theme';
 import { quarantineReason } from '../device-fleet-model';
 import { deviceStyles as styles } from '../styles/device-styles';
@@ -39,7 +40,7 @@ function ControlBar({
   const { session, busy, notice } = control;
   const blocked = session ? null : deviceControlBlock(device);
   const confirm = () =>
-    Alert.alert(
+    showConfirm(
       'Take control?',
       'A run using this device is stopped, and its device proofs need a full replay afterwards.',
       [

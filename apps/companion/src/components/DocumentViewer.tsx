@@ -1,6 +1,5 @@
 import React, { useContext, useMemo } from 'react';
 import {
-  Alert,
   Linking,
   Platform,
   Pressable,
@@ -26,6 +25,7 @@ import {
   reportNavigation,
   webViewTapped,
 } from '../lib/document-html';
+import { toast } from '../lib/feedback';
 import { colors, fonts, radii, spacing } from '../lib/theme';
 
 import { FormattedDocument } from './FormattedDocument';
@@ -130,7 +130,7 @@ export function DocumentViewer({
                 if (next.kind === 'artifact') html.openArtifact(next.path);
                 if (next.kind === 'external')
                   Linking.openURL(next.url).catch((error: unknown) =>
-                    Alert.alert(
+                    toast.error(
                       'Link unavailable',
                       error instanceof Error ? error.message : String(error),
                     ),

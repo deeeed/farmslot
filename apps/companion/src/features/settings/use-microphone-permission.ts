@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, AppState, Linking } from 'react-native';
+import { AppState, Linking } from 'react-native';
 
 import {
   microphonePermissionIsBlocked,
@@ -10,6 +10,7 @@ import {
   type MicrophonePermissionState,
   requestMicrophonePermissionState,
 } from '../../lib/audio-permissions';
+import { showConfirm } from '../../lib/feedback';
 import { isStoreScreenshotMode } from '../../lib/store-screenshot-mode';
 import { colors } from '../../lib/theme';
 
@@ -96,7 +97,7 @@ export function useMicrophonePermission() {
           : setupState.message,
       );
       if (!permission.granted && setupState.blocked) {
-        Alert.alert(
+        showConfirm(
           'Microphone blocked',
           'Voice mode cannot record because microphone access was skipped or blocked. Open app settings and allow Microphone for Farmslot.',
           [

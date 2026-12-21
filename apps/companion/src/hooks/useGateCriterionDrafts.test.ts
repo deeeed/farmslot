@@ -4,6 +4,8 @@ import test from 'node:test';
 import * as protocol from '@farmslot/protocol';
 import * as reviewDispatch from '@farmslot/review-dispatch';
 
+import { testFeedback } from '../lib/feedback.fixtures';
+
 import { mountHook } from './hook-harness.fixtures';
 import type { useGateCriterionDrafts } from './useGateCriterionDrafts';
 
@@ -24,6 +26,7 @@ const decision = {
 /** The draft hook with a model that hands the skip transport whatever method a test chooses. */
 function draftsWorld(skipMethod: string) {
   const sent: string[] = [];
+  const feedback = testFeedback();
   const client = {
     authenticatedPrincipal: { id: 'operator', subjectKind: 'person' },
     request: async (method: string) => {
@@ -51,7 +54,7 @@ function draftsWorld(skipMethod: string) {
     new URL('./useGateCriterionDrafts.ts', import.meta.url),
     'useGateCriterionDrafts',
     {
-      'react-native': { Alert: { alert: () => assert.fail('No alert expected') } },
+      '../lib/feedback': feedback.module,
       '@farmslot/protocol': protocol,
       '@farmslot/review-dispatch': reviewDispatch,
       '../store/connection': {
@@ -72,7 +75,7 @@ function draftsWorld(skipMethod: string) {
       reason: '',
       applied: () => undefined,
     });
-  return { sent, submit };
+  return { sent, submit, toasts: () => feedback.toasts.getSnapshot() };
 }
 
 // Pins requestSkip's literal transport: only run.overrideClaim is sent; any other method is refused.
@@ -80,8 +83,10 @@ test('a criterion skip sends only run.overrideClaim and refuses any other method
   const allowed = draftsWorld(Methods.RUN_OVERRIDE_CLAIM);
   await allowed.submit();
   assert.deepEqual(allowed.sent, [Methods.RUN_OVERRIDE_CLAIM]);
+  assert.deepEqual(allowed.toasts(), [], 'a sent skip raises no error toast');
 
   const refused = draftsWorld(Methods.RUN_RESOLVE_DECISION);
   await assert.rejects(refused.submit(), /Invalid criterion override request/);
   assert.deepEqual(refused.sent, [], 'a skip never sends another write');
+  assert.deepEqual(refused.toasts(), [], 'the refusal is returned to the caller, not toasted');
 });

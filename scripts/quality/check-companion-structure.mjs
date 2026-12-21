@@ -4,6 +4,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
+import { ALERT_GUARD_SOURCE, findNativeAlerts } from './lib/companion-alert-guard.mjs';
 import { findFakeSheets } from './lib/companion-modal-guard.mjs';
 import { isMainModule } from './lib/step-timing.mjs';
 import {
@@ -42,14 +43,16 @@ const THIN_ROUTE_SKIP = new Set([
   'app/(tabs)/_layout.tsx',
 ]);
 
-function walk(dir, files = []) {
+const TYPESCRIPT_SOURCE = /\.tsx?$/;
+
+function walk(dir, files = [], source = TYPESCRIPT_SOURCE) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      walk(full, files);
+      walk(full, files, source);
       continue;
     }
-    if (!entry.name.endsWith('.tsx') && !entry.name.endsWith('.ts')) continue;
+    if (!source.test(entry.name)) continue;
     files.push(full);
   }
   return files;
@@ -175,6 +178,16 @@ export function evaluateCompanionSheets(companionSrcDir = DEFAULT_COMPANION_SRC)
   );
 }
 
+/** Notices and choices go through lib/feedback; React Native's unthemed `Alert` is not used. */
+export function evaluateCompanionAlerts(companionSrcDir = DEFAULT_COMPANION_SRC) {
+  return walk(companionSrcDir, [], ALERT_GUARD_SOURCE).flatMap((file) =>
+    findNativeAlerts(
+      path.relative(companionSrcDir, file).split(path.sep).join('/'),
+      readFileSync(file, 'utf8'),
+    ),
+  );
+}
+
 function stringArg(argv, name) {
   const idx = argv.indexOf(`--${name}`);
   return idx >= 0 ? argv[idx + 1] : undefined;
@@ -202,7 +215,8 @@ export function runCli(argv = process.argv.slice(2)) {
   }
 
   const fakeSheets = scope === 'all' ? evaluateCompanionSheets(companionSrcDir) : [];
-  if (violations.length === 0 && fakeSheets.length === 0) {
+  const nativeAlerts = scope === 'all' ? evaluateCompanionAlerts(companionSrcDir) : [];
+  if (violations.length === 0 && fakeSheets.length === 0 && nativeAlerts.length === 0) {
     console.log(`companion structure (${scope}${strict ? ', strict' : ''}): ok`);
     return 0;
   }
@@ -216,6 +230,10 @@ export function runCli(argv = process.argv.slice(2)) {
 
   for (const v of fakeSheets) {
     console.log(`FAIL [bottom-sheet] ${v.file}:${v.line}: ${v.message}`);
+  }
+
+  for (const v of nativeAlerts) {
+    console.log(`FAIL [native-alert] ${v.file}:${v.line}: ${v.message}`);
   }
 
   return strict ? 1 : 0;

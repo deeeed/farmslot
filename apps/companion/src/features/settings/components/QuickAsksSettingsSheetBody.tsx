@@ -1,15 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useMemo, useState } from 'react';
-import {
-  Alert,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Switch,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 
 import {
   listAllQuickAskPresets,
@@ -22,6 +13,7 @@ import {
 } from '@farmslot/protocol';
 
 import { ScalePressable } from '../../../components/ui/ScalePressable';
+import { showConfirm } from '../../../lib/feedback';
 import { triggerSelectionHaptic } from '../../../lib/haptics';
 import { colors, fonts, radii, spacing } from '../../../lib/theme';
 import { useQuickAsksStore } from '../../../store/quick-asks';
@@ -191,7 +183,7 @@ export function QuickAsksSettingsSheetBody() {
   };
 
   const handleDeleteCustom = (preset: ListedQuickAskPreset) => {
-    Alert.alert(
+    showConfirm(
       `Delete "${preset.label}"?`,
       'This custom Quick Ask will be removed from all your devices.',
       [
@@ -208,7 +200,7 @@ export function QuickAsksSettingsSheetBody() {
   };
 
   const handleReset = () => {
-    Alert.alert(
+    showConfirm(
       'Reset Quick Asks?',
       'Restore all built-in Quick Asks and remove your custom presets on all your devices.',
       [

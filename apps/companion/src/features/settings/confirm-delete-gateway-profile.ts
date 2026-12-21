@@ -1,5 +1,4 @@
-import { Alert } from 'react-native';
-
+import { showConfirm, toast } from '../../lib/feedback';
 import {
   type GatewayProfile,
   profilesSharingPersonLogin,
@@ -55,7 +54,7 @@ export async function confirmDeleteGatewayProfile({
   if (isActive) {
     message.push('This is the active profile. Farmslot will switch to the next available profile.');
   }
-  Alert.alert(`Delete ${profile.name}?`, message.join(' '), [
+  showConfirm(`Delete ${profile.name}?`, message.join(' '), [
     { text: 'Cancel', style: 'cancel' },
     {
       text: signsOut ? 'Sign out and delete' : 'Delete profile',
@@ -64,7 +63,7 @@ export async function confirmDeleteGatewayProfile({
         void deleteProfile(profile.id)
           .then(({ deviceStillListed }) => {
             if (deviceStillListed) {
-              Alert.alert(
+              toast.warn(
                 'Profile deleted',
                 `${profile.name} did not confirm the sign-out, so it may still list this device. Its sign-in is gone from this device; revoke the device in Command Center to end it there too.`,
               );
@@ -72,7 +71,7 @@ export async function confirmDeleteGatewayProfile({
             connect();
           })
           .catch((error: unknown) =>
-            Alert.alert('Profile delete failed', formatSettingsError(error)),
+            toast.error('Profile delete failed', formatSettingsError(error)),
           );
       },
     },

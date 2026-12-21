@@ -1,9 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
-  Alert,
   Animated,
-  Linking,
   Pressable,
   Text,
   TextInput,
@@ -20,6 +18,7 @@ import {
 } from '@farmslot/review-dispatch';
 import { publicationGateColors } from '@farmslot/theme';
 
+import { openSourceLink } from '../lib/open-source-link';
 import { fonts } from '../lib/theme';
 
 import { useViewState } from './view-state';
@@ -300,10 +299,7 @@ export function AcceptanceClaimList({
                     disabled={!claim.origin.url}
                     accessibilityRole="link"
                     onPress={() => {
-                      if (claim.origin?.url)
-                        void Linking.openURL(claim.origin.url).catch((error: Error) =>
-                          Alert.alert('Cannot open source', error.message),
-                        );
+                      if (claim.origin?.url) openSourceLink(claim.origin.url);
                     }}
                   >
                     <Text style={{ color: palette.secondary }}>{claim.origin.label}</Text>

@@ -1,12 +1,13 @@
 import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
 import { memo, useCallback } from 'react';
-import { Alert, Linking } from 'react-native';
+import { Linking } from 'react-native';
 
 import { parseChatSessionMentionLink } from '@farmslot/protocol';
 
 import { recordNativeMarkdown } from '../../farmslot/native-render-proof';
 import { dropRoute } from '../../lib/clip-link';
+import { toast } from '../../lib/feedback';
 import {
   nativeFileLocation,
   nativeFileRouteParams,
@@ -27,7 +28,7 @@ import { nativeMarkdownTextStyle } from './native-markdown-style';
 
 function copy(text: string) {
   Clipboard.setStringAsync(text).catch((error: Error) =>
-    Alert.alert('Could not copy', error.message),
+    toast.error('Could not copy', error.message),
   );
 }
 
@@ -53,7 +54,7 @@ export const NativeMarkdown = memo(function NativeMarkdown({
     (href: string) => {
       const location = workspace && nativeFileLocation(href, workspace.cwd);
       if (!workspace || !location) {
-        Alert.alert('Cannot open this file', 'Use a file path supported by this session.');
+        toast.warn('Cannot open this file', 'Use a file path supported by this session.');
         return;
       }
       router.push({
@@ -73,7 +74,7 @@ export const NativeMarkdown = memo(function NativeMarkdown({
       if (link.kind === 'file') openFile(href);
       else if (link.kind === 'external' || link.href)
         Linking.openURL(link.kind === 'external' ? link.href : link.href!).catch((error: Error) =>
-          Alert.alert('Could not open link', error.message),
+          toast.error('Could not open link', error.message),
         );
     },
     [openFile, router],

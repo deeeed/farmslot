@@ -1,19 +1,12 @@
 import type { Href } from 'expo-router';
 import { memo, type ReactNode, useMemo } from 'react';
-import {
-  Alert,
-  Linking,
-  Pressable,
-  type StyleProp,
-  Text,
-  type TextStyle,
-  View,
-} from 'react-native';
+import { Linking, Pressable, type StyleProp, Text, type TextStyle, View } from 'react-native';
 
 import { dropTextLinkParts } from '@farmslot/protocol';
 import { nativeMessageCopyLabel } from '@farmslot/protocol/client-cache';
 
 import { openResolvedDropLink, resolveActionableDropLink } from '../../../lib/clip-link';
+import { toast } from '../../../lib/feedback';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 import { useCopyText } from '../use-copy-text';
 
@@ -120,10 +113,10 @@ export async function openMessageLink(
       openExternal,
     });
     if (!result.ok) {
-      (deps?.onError ?? Alert.alert)('Could not open link', result.error);
+      (deps?.onError ?? toast.error)('Could not open link', result.error);
     }
   } catch (error) {
-    (deps?.onError ?? Alert.alert)('Could not open link', (error as Error).message);
+    (deps?.onError ?? toast.error)('Could not open link', (error as Error).message);
   }
 }
 

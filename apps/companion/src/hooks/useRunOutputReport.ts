@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert } from 'react-native';
 
 import type { EvidenceReviewModel } from '@farmslot/adapter-sdk/evidence';
 import { isHtmlArtifactPath } from '@farmslot/review-dispatch';
 
 import { readStoredArtifact } from '../lib/artifact-response';
+import { toast } from '../lib/feedback';
 import type { GatewayHttpAuthHeaders } from '../lib/gateway-http-auth';
 import { readRunOutputReport } from '../lib/output-report';
 
@@ -85,7 +85,7 @@ export function useRunOutputReport({
         });
     } catch (error) {
       if (!controller.signal.aborted && currentIdentity.current === identity)
-        Alert.alert('Report unavailable', error instanceof Error ? error.message : String(error));
+        toast.error('Report unavailable', error instanceof Error ? error.message : String(error));
     } finally {
       if (!controller.signal.aborted && currentIdentity.current === identity) setLoading(false);
     }

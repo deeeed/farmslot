@@ -17,7 +17,6 @@ const pressHandlers = new Map<string, () => void>();
 
 mock.module('react-native', {
   namedExports: {
-    Alert: { alert: () => {} },
     Pressable: ({ children, testID, accessibilityLabel, onPress }: PrimitiveProps) => {
       if (testID && onPress) pressHandlers.set(testID, onPress);
       return React.createElement(

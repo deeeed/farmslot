@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, AppState } from 'react-native';
+import { AppState } from 'react-native';
 
 import {
   DEVICE_FOCUS_FIELD,
@@ -17,6 +17,7 @@ import {
 
 import { useViewState } from '../../components/view-state';
 import { useResourceQuery } from '../../hooks/useResourceQuery';
+import { showConfirm } from '../../lib/feedback';
 import { getResourceCache } from '../../lib/resource-cache';
 import { useSafeIsFocused } from '../../lib/safe-navigation-focus';
 import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access';
@@ -148,7 +149,7 @@ export function useDevicesController() {
       toggleTools: () =>
         view.set(DEVICE_TOOLS_FIELD, view.get(DEVICE_TOOLS_FIELD) === '1' ? '0' : '1'),
       confirmRetryClean: (quarantined: FleetDevice) =>
-        Alert.alert(
+        showConfirm(
           `Clean ${quarantined.name}?`,
           'The host runs the device’s isolation steps again, which can remove its apps and data. The device stays quarantined if any check fails.',
           [

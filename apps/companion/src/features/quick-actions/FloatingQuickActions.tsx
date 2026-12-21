@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Platform, Pressable, Share } from 'react-native';
+import { Platform, Pressable, Share } from 'react-native';
 import { GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
@@ -20,6 +20,7 @@ import {
   buildCompanionCopilotScreenContext,
   isFullCopilotRoute,
 } from '../../lib/copilot-screen-context';
+import { showConfirm, toast } from '../../lib/feedback';
 import { quickVoiceLocation } from '../../lib/quick-actions';
 import { colors } from '../../lib/theme';
 import { buildWorkspaceCopilotDraftForRoute } from '../../lib/workspace-copilot';
@@ -235,12 +236,12 @@ export function FloatingQuickActions({
       return;
     }
     if (/terminal/.test(pathname)) {
-      Alert.alert('Voice unavailable', 'Open a connected terminal to use voice.');
+      toast.warn('Voice unavailable', 'Open a connected terminal to use voice.');
       return;
     }
     const context = buildWorkspaceCopilotDraftForRoute(voiceSource.pathname, voiceSource.params);
     if (access === 'native') {
-      Alert.alert(
+      showConfirm(
         'Voice unavailable',
         `Co-Pilot voice requires a farm gateway.\n\nPending instruction\n${context}`,
       );
@@ -258,7 +259,7 @@ export function FloatingQuickActions({
       return;
     }
     if (/terminal/.test(pathname)) {
-      Alert.alert('Voice unavailable', 'Open a connected terminal to use voice.');
+      toast.warn('Voice unavailable', 'Open a connected terminal to use voice.');
       return;
     }
     if (!copilotOverlayEnabled) {

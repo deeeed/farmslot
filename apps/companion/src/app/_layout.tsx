@@ -1,7 +1,6 @@
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useSyncExternalStore } from 'react';
-import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { enableFreeze } from 'react-native-screens';
 
 import 'expo-dev-client';
@@ -11,6 +10,7 @@ import { AppUpdateBanner } from '../components/AppUpdateBanner';
 import { AppUpdatesMonitor } from '../components/AppUpdatesMonitor';
 import { CopilotNotificationMonitor } from '../components/CopilotNotificationMonitor';
 import { FallbackHeaderBack } from '../components/FallbackHeaderBack';
+import { FeedbackRootView } from '../components/FeedbackOutlet';
 import { GatewayConnectionIndicator } from '../components/GatewayConnectionIndicator';
 import { GlobalFilterCoordinator } from '../components/GlobalFilterCoordinator';
 import { OfflineShown } from '../components/offline-shown';
@@ -105,7 +105,7 @@ function CompanionRootLayout() {
   }, [access]);
 
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
+    <FeedbackRootView>
       <WorkspaceProviders key={workspaceKey ?? authorityEpoch}>
         <QuickActionsProvider>
           <StatusBar style="light" />
@@ -305,7 +305,7 @@ function CompanionRootLayout() {
           {!isStoreScreenshotMode ? <QuickActionsRoot /> : null}
         </QuickActionsProvider>
       </WorkspaceProviders>
-    </GestureHandlerRootView>
+    </FeedbackRootView>
   );
 }
 

@@ -8,6 +8,7 @@ import * as reviewDispatch from '@farmslot/review-dispatch';
 import { mountHook } from '../../hooks/hook-harness.fixtures';
 import * as connectionAuthority from '../../lib/connection-authority';
 import * as decisionResolve from '../../lib/decision-resolve';
+import { testFeedback } from '../../lib/feedback.fixtures';
 import { readErrorMessage } from '../../lib/resource-read-status';
 import {
   HELD_EVIDENCE_MANIFEST,
@@ -24,10 +25,6 @@ type RunDecision = protocol.RunDecision;
 type RunListRow = protocol.RunListRow;
 type Controller = ReturnType<typeof useGateReviewController>;
 type ReadyViewModel = Extract<GateReviewScreenState, { status: 'ready' }>['viewModel'];
-interface AlertButton {
-  text: string;
-  onPress?: () => void;
-}
 interface Request {
   method: string;
   params: Record<string, unknown>;
@@ -82,7 +79,7 @@ function gateWorld({
   // useRunDetailRun's detail: a held run.get under a newer row carries the row's own fields.
   const detail = heldRun && row ? heldDetailWithNewerRow(heldRun, row) : run;
   const sent: Request[] = [];
-  const alerts: Array<{ title: string; message?: string; buttons?: AlertButton[] }> = [];
+  const feedback = testFeedback();
   let haptics = 0;
   let held: { resolve(value: unknown): void; reject(error: Error): void } | undefined;
   const client = {
@@ -129,7 +126,10 @@ function gateWorld({
     run,
     client,
     sent,
-    alerts,
+    feedback,
+    get toasts() {
+      return feedback.toasts.getSnapshot();
+    },
     drafts,
     decisionsCurrent: online,
     get haptics() {
@@ -138,10 +138,6 @@ function gateWorld({
     get held() {
       return held;
     },
-  };
-  const alert = {
-    alert: (title: string, message?: string, buttons?: AlertButton[]) =>
-      alerts.push({ title, message, buttons }),
   };
   const evidenceModel = { claimOverrideCandidate: () => ({ recipeRunId: 'recipe-1' }) };
   const gate = {
@@ -154,7 +150,7 @@ function gateWorld({
     new URL('../../hooks/useGateCriterionDrafts.ts', import.meta.url),
     'useGateCriterionDrafts',
     {
-      'react-native': { Alert: alert },
+      '../lib/feedback': feedback.module,
       '@farmslot/protocol': protocol,
       '@farmslot/review-dispatch': reviewDispatch,
       '../store/connection': { useConnectionStore: store },
@@ -177,7 +173,7 @@ function gateWorld({
         NotificationFeedbackType: { Success: 'success' },
       },
       'expo-router': { useRouter: () => ({ push() {}, back() {} }) },
-      'react-native': { Alert: alert },
+      '../../lib/feedback': feedback.module,
       '@farmslot/protocol': protocol,
       '@farmslot/protocol/client-cache': { resourceQuery },
       '@farmslot/review-dispatch': {
@@ -261,10 +257,12 @@ function gateWorld({
   const approve = () => {
     const action = viewModel().actions.find(({ id }) => id === APPROVE_PUBLISH_ACTION)!;
     render().actions.resolve(action);
-    const confirmation = alerts.find(({ title }) => title === 'Confirm action');
-    assert(confirmation, 'the approval asks for confirmation');
-    alerts.length = 0;
-    return () => confirmation.buttons!.find(({ text }) => text === 'Send')!.onPress!();
+    assert.equal(
+      world.feedback.confirms.getSnapshot()?.title,
+      'Confirm action',
+      'the approval asks for confirmation',
+    );
+    return () => world.feedback.press('Send');
   };
   return { world, render, viewModel, approve, cleanup: () => controller.cleanup() };
 }
@@ -298,7 +296,8 @@ test('approving with confirm and skip drafts on a cached gate sends the skips, t
     );
     assert.equal(world.drafts.entries.length, 0, 'an accepted approval clears its drafts');
     assert.equal(world.haptics, 1);
-    assert.deepEqual(world.alerts, []);
+    assert.deepEqual(world.toasts, []);
+    assert.equal(world.feedback.confirms.getSnapshot(), null, 'the confirmation has closed');
   } finally {
     cleanup();
   }
@@ -313,15 +312,15 @@ test('Send refuses a decision that is no longer current', async () => {
     send();
     await settle();
     assert.deepEqual(world.sent, []);
-    assert.equal(world.alerts[0]?.title, 'Decision is not current');
+    assert.equal(world.toasts[0]?.title, 'Decision is not current');
     assert.equal(world.haptics, 0);
   } finally {
     cleanup();
   }
 });
 
-// Pins `currentConnection()` on the reply: haptics in `then`, the alert in `catch`.
-test('an owner switch mid-request suppresses the reply alert and haptics', async () => {
+// Pins `currentConnection()` on the reply: haptics in `then`, the toast in `catch`.
+test('an owner switch mid-request suppresses the reply toast and haptics', async () => {
   const { world, approve, cleanup } = gateWorld();
   world.client.hold = true;
   try {
@@ -341,9 +340,9 @@ test('an owner switch mid-request suppresses the reply alert and haptics', async
     world.held!.reject(new Error('Gate already resolved'));
     await settle();
     assert.deepEqual(
-      world.alerts.map(({ title }) => title),
+      world.toasts.map(({ title }) => title),
       [],
-      'no failure alert for another owner',
+      'no failure toast for another owner',
     );
   } finally {
     cleanup();
@@ -382,7 +381,7 @@ test('choosing and undoing a draft work offline while approve stays disabled', a
     render().actions.resolve(approveAction);
     await settle();
     assert.deepEqual(world.sent, []);
-    assert.equal(world.alerts[0]?.title, 'Decision is not current');
+    assert.equal(world.toasts[0]?.title, 'Decision is not current');
   } finally {
     cleanup();
   }
@@ -395,8 +394,8 @@ test('a gate Send refuses any confirmed transport other than run.resolveDecision
     approve()();
     await settle();
     assert.deepEqual(world.sent, [], 'decision.resolve is not sent from the gate');
-    assert.equal(world.alerts[0]?.title, 'Failed to resolve');
-    assert.match(world.alerts[0]?.message ?? '', /does not send decision\.resolve/);
+    assert.equal(world.toasts[0]?.title, 'Failed to resolve');
+    assert.match(world.toasts[0]?.message ?? '', /does not send decision\.resolve/);
     assert.equal(world.haptics, 0);
   } finally {
     cleanup();

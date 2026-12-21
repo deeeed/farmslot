@@ -7,7 +7,6 @@ import { useFocusEffect, useIsFocused, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert,
   KeyboardAvoidingView,
   Linking,
   Platform,
@@ -42,6 +41,7 @@ import { TerminalOrientationButton } from '../../components/TerminalOrientationB
 import { useViewChoice, useViewToggle } from '../../components/view-state';
 import { useResourceQuery } from '../../hooks/useResourceQuery';
 import { ensureMicrophonePermission } from '../../lib/audio-permissions';
+import { showConfirm } from '../../lib/feedback';
 import { usePersistentFlag } from '../../lib/held-connection';
 import { quickVoiceInstruction, quickVoiceWorkerKey } from '../../lib/quick-actions';
 import { getResourceCache } from '../../lib/resource-cache';
@@ -700,7 +700,7 @@ export function TerminalPane({
   }, []);
 
   const promptOpenMicrophoneSettings = useCallback((message: string) => {
-    Alert.alert('Microphone required', message, [
+    showConfirm('Microphone required', message, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Open Settings',

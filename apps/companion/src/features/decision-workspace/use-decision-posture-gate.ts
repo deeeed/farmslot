@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert } from 'react-native';
 
 import {
   Methods,
@@ -12,6 +11,7 @@ import {
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { useRunResourcePosture } from '../../hooks/useRunResourcePosture';
+import { toast } from '../../lib/feedback';
 import { isGatewayBackgroundPauseError } from '../../lib/recoverable-errors';
 import { readStored } from '../../lib/resource-cache';
 import {
@@ -167,7 +167,7 @@ export function useDecisionPostureGate({
           applyPostureGate((current) => runPostureGateApplied(current, observation.transition));
         }
         const alert = postureApplyAlert(observation, resourcePosture);
-        if (alert) Alert.alert(alert.title, alert.message);
+        if (alert) toast.warn(alert.title, alert.message);
       });
     },
     [applyPostureGate],

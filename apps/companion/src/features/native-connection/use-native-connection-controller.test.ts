@@ -1,17 +1,16 @@
 import assert from 'node:assert/strict';
 import test, { mock } from 'node:test';
 
-import type { AlertButton } from 'react-native';
-
 import { buildGatewayPairingQrPayload } from '@farmslot/protocol';
 
-import { forgetLastPairing } from '../../lib/gateway-pairing-claim';
+import { testFeedback } from '../../lib/feedback.fixtures';
+import { claimPairing, forgetLastPairing } from '../../lib/gateway-pairing-claim';
 
 const effects: Array<() => void | (() => void)> = [];
 const refs: Array<{ current: unknown }> = [];
 let refIndex = 0;
 let cameraRequests = 0;
-let buttons: AlertButton[] = [];
+const feedback = testFeedback();
 const dismissed: string[] = [];
 const params: Array<{ payload: string }> = [];
 const pairingPayload = JSON.stringify(
@@ -102,17 +101,8 @@ mock.module('expo-secure-store', {
     deleteItemAsync: () => assert.fail('Cancel cannot delete credentials'),
   },
 });
-mock.module('react-native', {
-  namedExports: {
-    Platform: { OS: 'ios' },
-    Alert: {
-      alert: (title: string, _message: string, actions: AlertButton[]) => {
-        assert.equal(title, 'Pair with this gateway?');
-        buttons = actions;
-      },
-    },
-  },
-});
+mock.module('react-native', { namedExports: { Platform: { OS: 'ios' } } });
+mock.module('../../lib/feedback', { namedExports: feedback.module });
 mock.module('../../store/connection', {
   namedExports: {
     useConnectionStore: Object.assign(() => connection, { getState: () => connection }),
@@ -147,13 +137,11 @@ function cancelPairing() {
   cameraRequests = 0;
   dismissed.length = 0;
   params.length = 0;
-  buttons = [];
   saveProfileImpl = () => assert.fail('Cancel cannot save a profile');
   setActiveProfileImpl = () => assert.fail('Cancel cannot replace the active profile');
   renderConnection(pairingPayload);
-  const cancel = buttons.find((action) => action.text === 'Cancel');
-  assert.ok(cancel?.onPress);
-  cancel.onPress();
+  assert.equal(feedback.confirms.getSnapshot()?.title, 'Pair with this gateway?');
+  feedback.press('Cancel');
 }
 
 test('cancel returns a paired profile to its connected workspace', () => {
@@ -397,6 +385,26 @@ test('manual setup forwards onCommitted so post-write readback failure preserves
     [],
     'committed device session must not be revoked when post-write readback fails',
   );
+});
+
+test('the pairing prompt answers only by its buttons, and a dropped prompt frees the claim', async () => {
+  connection.status = 'connected';
+  connection.profiles = [profile];
+  forgetLastPairing();
+  refs.length = 0;
+  stateValues.length = 0;
+  dismissed.length = 0;
+  renderConnection(pairingPayload);
+  const open = feedback.confirms.getSnapshot();
+  assert.equal(open?.dismissible, false, 'a stray tap cannot cancel a pairing link');
+  assert.equal(feedback.confirms.back(), true);
+  assert.equal(feedback.confirms.getSnapshot()?.closing, false);
+
+  feedback.confirms.reset();
+  await Promise.resolve();
+  forgetLastPairing();
+  assert.equal(claimPairing('another payload'), 'claimed', 'the dropped prompt released its claim');
+  assert.deepEqual(dismissed, [], 'and navigated nowhere');
 });
 
 test('manual connection clears password and username drafts when the gateway URL changes and refuses stale submits', async () => {

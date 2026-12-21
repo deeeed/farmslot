@@ -4,7 +4,7 @@
 // Android shows the link menu as an Alert, since Companion has no native menu module.
 import * as Clipboard from 'expo-clipboard';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { Alert, Platform, Share, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Platform, Share, StyleSheet, useWindowDimensions, View } from 'react-native';
 import {
   EnrichedMarkdownText,
   type MarkdownCodeBlock,
@@ -12,6 +12,7 @@ import {
   type MarkdownStyle,
 } from 'react-native-enriched-markdown';
 
+import { showConfirm, toast } from '../../lib/feedback';
 import {
   ENRICHED_INLINE_FILE_LINK_REGEX,
   enrichedLinkVariantPattern,
@@ -199,7 +200,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     if (actionId === 'enriched-open-link') latestCallbacks.current.onLinkPress?.(url);
     else if (actionId === 'enriched-copy-link')
       Clipboard.setStringAsync(url).catch((error: Error) =>
-        Alert.alert('Could not copy link', error.message),
+        toast.error('Could not copy link', error.message),
       );
     else if (actionId === 'enriched-share-link') void Share.share({ message: url });
     else latestCallbacks.current.onFileContextMenuAction?.(url, actionId);
@@ -236,7 +237,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
       Platform.OS === 'android' && fileContextMenu
         ? ({ url }: { url: string }) => {
             const menu = fileContextMenu(url) ?? DEFAULT_LINK_MENU(url);
-            Alert.alert(menu.title ?? url, undefined, [
+            showConfirm(menu.title ?? url, undefined, [
               ...menu.actions
                 .filter((action) => !action.disabled)
                 .map((action) => ({

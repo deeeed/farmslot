@@ -19,6 +19,7 @@ import {
 import Animated, { type AnimatedStyle } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { withConfirmBack } from '../lib/feedback';
 import { colors, spacing } from '../lib/theme';
 
 import { BottomSheetDismissContext } from './bottom-sheet-dismiss-context';
@@ -32,6 +33,7 @@ import {
   BottomSheetScrollContext,
   type BottomSheetScrollContextValue,
 } from './BottomSheetScrollView';
+import { ModalFeedbackSlot } from './modal-feedback-slot';
 import { useBottomSheetGestures } from './use-bottom-sheet-gestures';
 import {
   useBottomSheetLifecycle,
@@ -262,13 +264,14 @@ function SheetFrame({
       transparent
       animationType="none"
       statusBarTranslucent
-      onRequestClose={dismissible ? onClose : NOOP}
+      onRequestClose={withConfirmBack(dismissible ? onClose : NOOP)}
       onDismiss={onNativeDismiss}
     >
       {visible ? (
         <GestureHandlerRootView style={styles.modalRoot}>
           {children}
           {modalOverlayExtra}
+          <ModalFeedbackSlot />
         </GestureHandlerRootView>
       ) : null}
     </Modal>

@@ -57,7 +57,6 @@ mock.module('react-native', {
       create: (sheet: unknown) => sheet,
       hairlineWidth: 1,
     },
-    Alert: { alert: () => {} },
     Linking: { openURL: async () => {} },
     AccessibilityInfo: { isReduceMotionEnabled: async () => true },
     Animated: {

@@ -1,7 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { type useRouter } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { Alert } from 'react-native';
 
 import type { EvidenceReviewModel } from '@farmslot/adapter-sdk/evidence';
 import {
@@ -27,6 +26,7 @@ import {
   gateActionReasons,
   sendDecisionResolveRequest,
 } from '../../lib/decision-resolve';
+import { showConfirm, toast } from '../../lib/feedback';
 import { requestAnotherReviewRound } from '../../lib/review-budget';
 import { assertNativeDecisionReady, assertNativeRunReady } from '../../lib/run-collections';
 import {
@@ -198,7 +198,7 @@ export function useDecisionActions({
         assertNativeDecisionReady(decision.id);
         if (sourceRun) assertNativeRunReady(sourceRun.id, sourceRun);
       } catch (failure) {
-        Alert.alert(
+        toast.error(
           'Decision is not current',
           failure instanceof Error ? failure.message : String(failure),
         );
@@ -216,7 +216,7 @@ export function useDecisionActions({
         (gateReasons.evidenceAttestationReason !== undefined || gateReasons.reason !== undefined) &&
         !isValidEvidenceAttestationReason(draftState.attestationReason)
       ) {
-        Alert.alert(
+        toast.warn(
           'Written reason required',
           actionId === APPROVE_PUBLISH_EVIDENCE_ATTESTED_ACTION
             ? 'Explain the evidence policy attestation before approving.'
@@ -225,7 +225,7 @@ export function useDecisionActions({
         return;
       }
       if (slotPicker && actionId === 'pick' && !slotPicker.selectedSlotId) {
-        Alert.alert('Choose a slot', 'Select an available candidate before using this action.');
+        toast.warn('Choose a slot', 'Select an available candidate before using this action.');
         return;
       }
       // A choice the Gateway already refused, or one whose effect is still
@@ -236,19 +236,19 @@ export function useDecisionActions({
       // blocked by a verdict about a choice that no longer applies to it.
       const withheld = withheldActionsRef.current.get(actionId);
       if (withheld) {
-        Alert.alert('Publish approval is disabled', withheld);
+        toast.warn('Publish approval is disabled', withheld);
         return;
       }
       const gate = runPostureGateForContext(postureGate, { gateKey, ...postureAvailability });
       const postureBlock = postureResolveBlock(gate, postureAvailability);
       if (!canResolveWithPostureChoice(gate, postureAvailability)) {
-        Alert.alert('Resource posture', postureBlock.message);
+        toast.warn('Resource posture', postureBlock.message);
         return;
       }
       const resourcePosture = postureChoiceForResolve(gate, postureAvailability);
       const curatedPost = decision.type === 'engine_review_posting' && actionId === 'post';
       if (curatedPost && (!reviewPublication.curation || !decisionWithRunContext?.runMeta)) {
-        Alert.alert('Review unavailable', 'Load the review run before posting selected findings.');
+        toast.warn('Review unavailable', 'Load the review run before posting selected findings.');
         return;
       }
       const reviewStillCurrent = curatedPost ? reviewPublication.captureCurrent() : null;
@@ -274,7 +274,7 @@ export function useDecisionActions({
 
       const actionLabel =
         decision.actions.find((action) => action.id === actionId)?.label ?? actionId;
-      Alert.alert('Confirm action', `${actionLabel} for ${decision.title}?`, [
+      showConfirm('Confirm action', `${actionLabel} for ${decision.title}?`, [
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Send',
@@ -283,20 +283,20 @@ export function useDecisionActions({
               assertNativeDecisionReady(decision.id);
               if (sourceRun) assertNativeRunReady(sourceRun.id, sourceRun);
             } catch (failure) {
-              Alert.alert(
+              toast.error(
                 'Decision is not current',
                 failure instanceof Error ? failure.message : String(failure),
               );
               return;
             }
             if (reviewStillCurrent && !reviewStillCurrent()) {
-              Alert.alert('Review changed', 'Inspect the current review before posting.');
+              toast.warn('Review changed', 'Inspect the current review before posting.');
               return;
             }
             // The guard may have changed while the confirmation was open.
             const withheldNow = withheldActionsRef.current.get(actionId);
             if (withheldNow) {
-              Alert.alert('Publish approval is disabled', withheldNow);
+              toast.warn('Publish approval is disabled', withheldNow);
               return;
             }
             const current = captureCurrent();
@@ -318,7 +318,7 @@ export function useDecisionActions({
                 if (method === Methods.IMPROVEMENT_APPLY) {
                   const outcome = improvementApplyOutcome(result as ImprovementApplyResult);
                   if (!outcome.passed) {
-                    Alert.alert('Improvement remains pending', outcome.message);
+                    toast.warn('Improvement remains pending', outcome.message);
                     return;
                   }
                 }

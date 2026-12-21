@@ -1,8 +1,8 @@
 import { type BarcodeScanningResult, useCameraPermissions } from 'expo-camera';
 import { type Dispatch, type SetStateAction, useState } from 'react';
-import { Alert } from 'react-native';
 import { useShallow } from 'zustand/react/shallow';
 
+import { showConfirm, toast } from '../../lib/feedback';
 import {
   exchangeGatewayPairingQr,
   type GatewayPairingQrPayload,
@@ -41,6 +41,21 @@ const selectPairing = (s: ConnectionState) => ({
   setActiveProfile: s.setActiveProfile,
 });
 
+/** Only the buttons answer; a prompt dropped unanswered still frees the single-use claim. */
+function confirmPairingLink(prompt: string, onCancel: () => void, onPair: () => void) {
+  void showConfirm(
+    'Pair with this gateway?',
+    prompt,
+    [
+      { text: 'Cancel', style: 'cancel', onPress: onCancel },
+      { text: 'Pair', onPress: onPair },
+    ],
+    { dismissible: false },
+  ).then((picked) => {
+    if (!picked) releasePairing();
+  });
+}
+
 export function useGatewayPairingController(options: GatewayPairingControllerOptions) {
   const { connect, saveProfile, setActiveProfile } = useConnectionStore(useShallow(selectPairing));
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
@@ -50,7 +65,7 @@ export function useGatewayPairingController(options: GatewayPairingControllerOpt
     if (!cameraPermission?.granted) {
       const result = await requestCameraPermission();
       if (!result.granted) {
-        Alert.alert('Camera permission required', 'Allow camera access to scan a pairing QR.');
+        toast.warn('Camera permission required', 'Allow camera access to scan a pairing QR.');
         return;
       }
     }
@@ -141,12 +156,12 @@ export function useGatewayPairingController(options: GatewayPairingControllerOpt
       connect();
       options.onPaired?.();
       setPairingScannerOpen(false);
-      Alert.alert('Companion paired', importMessage);
+      toast.success('Companion paired', importMessage);
     } catch (error) {
       // The code may be spent: rescanning the same QR would only report it invalid.
       setPairingScannerOpen(false);
       setPairingInProgress(false);
-      Alert.alert('Pairing failed', (error as Error).message);
+      toast.error('Pairing failed', (error as Error).message);
     } finally {
       releasePairing();
     }
@@ -161,31 +176,23 @@ export function useGatewayPairingController(options: GatewayPairingControllerOpt
     const claim = claimPairing(data);
     // The same link again (its route remounted) was handled already; its code is single-use.
     if (claim === 'busy')
-      Alert.alert('Pairing already running', 'Wait for it to finish, then open the link again.');
+      toast.info('Pairing already running', 'Wait for it to finish, then open the link again.');
     if (claim !== 'claimed') return;
     let payload: GatewayPairingQrPayload;
     try {
       payload = parseGatewayPairingQr(data);
     } catch (error) {
       releasePairing();
-      Alert.alert('Pairing link not valid', (error as Error).message);
+      toast.error('Pairing link not valid', (error as Error).message);
       return;
     }
-    Alert.alert(
-      'Pair with this gateway?',
+    confirmPairingLink(
       pairingLinkPrompt(payload, useConnectionStore.getState().profiles),
-      [
-        {
-          text: 'Cancel',
-          style: 'cancel',
-          onPress: () => {
-            releasePairing();
-            options.onPairingLinkCancelled?.();
-          },
-        },
-        { text: 'Pair', onPress: () => void pair(data) },
-      ],
-      { cancelable: false },
+      () => {
+        releasePairing();
+        options.onPairingLinkCancelled?.();
+      },
+      () => void pair(data),
     );
   };
 

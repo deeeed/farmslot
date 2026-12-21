@@ -1,5 +1,5 @@
 import React from 'react';
-import { Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type {
   EvidenceReviewArtifact,
@@ -20,6 +20,7 @@ import {
   untestableOverrideView,
 } from '@farmslot/review-dispatch';
 
+import { openSourceLink } from '../lib/open-source-link';
 import { acceptanceLedgerView } from '../lib/task-progress-view';
 import { baseStyles, colors, fonts, radii, spacing } from '../lib/theme';
 
@@ -203,10 +204,7 @@ function TaskAcceptanceContent({
                     disabled={!source.url}
                     accessibilityRole="link"
                     onPress={() => {
-                      if (source.url)
-                        void Linking.openURL(source.url).catch((error: Error) =>
-                          Alert.alert('Cannot open source', error.message),
-                        );
+                      if (source.url) openSourceLink(source.url);
                     }}
                   >
                     <Text style={styles.evidence}>{source.label}</Text>
