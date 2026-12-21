@@ -47,6 +47,8 @@ unlink /tmp/farmslot-mini-node-token
 
 For a new machine, add `--subject node --machine <machine>` to the credential command so the node principal is created first.
 
+A routine update can omit `--node-token-file`: it keeps the token the target's service definition or `.env` already carries, and never takes a `FARMSLOT_NODE_TOKEN` from the deploying shell. It also keeps the gateway host the installed node dials when `[gateway-ip]` is omitted, so a Tailscale MagicDNS address is not replaced with `<host>.local`.
+
 ## Internal Areas
 
 - `lib/` contains shared implementation helpers used by public scripts.

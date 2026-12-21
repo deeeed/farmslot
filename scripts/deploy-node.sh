@@ -353,10 +353,13 @@ else
   export RSYNC_RSH="ssh -o ConnectTimeout=10"
 fi
 
-if [[ "$IS_LOCAL" != true && "$NODE_TOKEN_FROM_FILE" != true && "$CLI_ONLY" != true && "$PACKS_ONLY" != true && "$DRY_RUN" != true ]]; then
-  echo "[deploy] ERROR: remote deployment requires --node-token-file with a credential bound to $MACHINE" >&2
-  exit 1
+# A node token is bound to one machine: a remote target never takes the one in this
+# shell's environment. Without --node-token-file an update keeps the token the target
+# already uses (looked up below) and refuses a target that has none.
+if [[ "$IS_LOCAL" != true && "$NODE_TOKEN_FROM_FILE" != true && -n "${FARMSLOT_NODE_TOKEN:-}" ]]; then
+  echo "[deploy] ignoring FARMSLOT_NODE_TOKEN from this shell for remote $MACHINE; pass --node-token-file to replace its token" >&2
 fi
+if [[ "$IS_LOCAL" != true && "$NODE_TOKEN_FROM_FILE" != true ]]; then unset FARMSLOT_NODE_TOKEN; fi
 
 # --- Detect OS ---
 # Never print the failing command or its arguments. They can contain credentials.
@@ -401,6 +404,17 @@ eval "$DEPLOY_PATH_VALUES"
 export FARMSLOT_POOL_DIR="$SOURCE_POOL_DIR" FARMSLOT_PROJECTS_DIR="$SOURCE_PROJECTS_DIR" FARMSLOT_HOME="$SOURCE_HOME"
 
 if [[ "$DRY_RUN" == true && -z "$GATEWAY_IP" ]]; then GATEWAY_IP=127.0.0.1; fi
+# An update without [gateway-ip] keeps the host the installed node already dials.
+if [[ -z "$GATEWAY_IP" && "$PACKS_ONLY" != true ]]; then
+  source "$SCRIPT_DIR/lib/node-gateway-url.sh"
+  if ! GATEWAY_IP=$(installed_gateway_host); then
+    echo "[deploy] ERROR: cannot read the gateway URL of the installed node service on $MACHINE" >&2
+    exit 1
+  fi
+  if [[ -n "$GATEWAY_IP" ]]; then
+    echo "[deploy] keeping gateway host $GATEWAY_IP from the installed node service (pass [gateway-ip] to change it)"
+  fi
+fi
 if [[ -z "$GATEWAY_IP" ]]; then
   if [[ "$IS_LOCAL" == true ]]; then
     GATEWAY_IP="127.0.0.1"
@@ -673,7 +687,11 @@ if [[ "$DRY_RUN" != true && -z "${FARMSLOT_NODE_TOKEN:-}" && "$NO_NODE_TOKEN" !=
   fi
 fi
 if [[ "$DRY_RUN" != true && -z "${FARMSLOT_NODE_TOKEN:-}" && -z "$NODE_ENV_TOKEN_FILE" && "$NO_NODE_TOKEN" != true ]]; then
-  echo "[deploy] ERROR: no node token for $MACHINE: none was given and the existing service definition carries none." >&2
+  if [[ "$IS_LOCAL" != true ]]; then
+    echo "[deploy] ERROR: remote deployment requires --node-token-file with a credential bound to $MACHINE: none was given and its existing service definition and .env carry none." >&2
+  else
+    echo "[deploy] ERROR: no node token for $MACHINE: none was given and the existing service definition carries none." >&2
+  fi
   echo "[deploy] A node without one fails gateway authentication (token_missing). Pass --node-token-file <private file>" >&2
   echo "[deploy] (farmdev on macwork: ~/.farmslot-automation/<machine>-node-automation.secret), or --no-node-token for a solo-mode gateway." >&2
   echo "[deploy] To refresh only the CLI, use --cli-only: it never rewrites the service definition." >&2

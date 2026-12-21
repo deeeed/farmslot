@@ -78,6 +78,7 @@ const deployFixture = (t, prefix) => {
     'scripts/lib/tmux-bin.sh',
     'scripts/lib/node-cli-refresh.sh',
     'scripts/lib/node-token.sh',
+    'scripts/lib/node-gateway-url.sh',
     'scripts/lib/launchd-reload.sh',
     'scripts/deploy-node-drain.sh',
     'scripts/lib/deploy-paths.mts',
@@ -730,6 +731,10 @@ if (fs.existsSync(path.join(home, 'cli-hangs'))) {
   setInterval(() => {}, 1000);
 } else if (process.argv[2] === '--version') console.log('0.0.0-fixture');
 else if (fs.existsSync(path.join(home, 'gateway-down'))) { console.error('gateway unreachable'); process.exit(1); }
+else if (process.argv.slice(2).join(' ') === '--json gateway list')
+  console.log(fs.existsSync(path.join(home, 'gateways-list.json')) ? fs.readFileSync(path.join(home, 'gateways-list.json'), 'utf8') : '{"active":null,"gateways":[]}');
+// GW_URL names no stored profile; a --gateway profile answers only when the fixture says so.
+else if (fs.existsSync(path.join(home, 'gw-url-unmatched')) && process.argv.includes('rpc') && (!process.argv.includes('--gateway') || !fs.existsSync(path.join(home, 'gateway-alias-answers')))) { console.error('No stored gateway profile matches GW_URL'); process.exit(1); }
 else if (process.argv.slice(2).join(' ').endsWith('--json node status') && fs.existsSync(path.join(home, 'nodes-list.json')))
   console.log(fs.readFileSync(path.join(home, 'nodes-list.json'), 'utf8'));
 else console.log('{}');
@@ -1243,6 +1248,71 @@ test('--no-node-token refuses a FARMSLOT_NODE_TOKEN in the environment', (t) => 
     },
   );
   assert.equal(fs.existsSync(unitPath(fixture)), false);
+});
+
+// #536: a remote update without --node-token-file keeps the target's own token and
+// never takes the one in the deploying shell; a target with none is refused.
+const AMBIENT_TOKEN = 'fixture-ambient-token';
+test('a remote update keeps the target service token and ignores FARMSLOT_NODE_TOKEN in the shell', (t) => {
+  const fixture = cliFixture(t);
+  fixture.write(
+    'home/.config/systemd/user/farmslot-node.service',
+    '[Unit]\nDescription=old\n[Service]\nEnvironment="FARMSLOT_NODE_TOKEN=fixture-kept-token"\n',
+  );
+  const stdout = fixture.deploy({
+    nodeTokenFile: false,
+    env: { FARMSLOT_NODE_TOKEN: AMBIENT_TOKEN },
+  });
+  assert.equal(unitToken(fixture), 'fixture-kept-token');
+  assert.match(stdout, /keeping the node token the existing service definition carries/);
+  assert.doesNotMatch(stdout, /fixture-kept-token|fixture-ambient-token/);
+  // Workers never inherit either token.
+  assert.deepEqual(
+    fixture.calls().flatMap((call) => call.credentials),
+    [],
+  );
+});
+
+test('a remote update keeps a token the target reads from its .env', (t) => {
+  const fixture = cliFixture(t);
+  fixture.write('home/farmslot-node/.env', 'FARMSLOT_NODE_TOKEN=fixture-env-token\n');
+  const output = fixture.deploy({
+    nodeTokenFile: false,
+    env: { FARMSLOT_NODE_TOKEN: AMBIENT_TOKEN },
+  });
+  assert.match(output, /the node reads its token from .*farmslot-node\/\.env/);
+  assert.equal(unitToken(fixture), undefined, 'the ambient token is not written either');
+  assert.doesNotMatch(output, /fixture-env-token|fixture-ambient-token/);
+});
+
+for (const ambient of [false, true]) {
+  test(`a fresh remote install without --node-token-file is refused${ambient ? ', whatever FARMSLOT_NODE_TOKEN the shell holds' : ''}`, (t) => {
+    const fixture = cliFixture(t);
+    assert.throws(
+      () =>
+        fixture.deploy({
+          nodeTokenFile: false,
+          env: ambient ? { FARMSLOT_NODE_TOKEN: AMBIENT_TOKEN } : {},
+        }),
+      (error) => {
+        const stderr = String(error.stderr);
+        assert.match(
+          stderr,
+          /\[deploy\] ERROR: remote deployment requires --node-token-file with a credential bound to fixture-machine/,
+        );
+        assert.equal(/ignoring FARMSLOT_NODE_TOKEN from this shell/.test(stderr), ambient);
+        assert.doesNotMatch(`${error.stdout}${stderr}`, /fixture-ambient-token/);
+        return true;
+      },
+    );
+    assert.equal(fs.existsSync(unitPath(fixture)), false, 'no service definition is written');
+  });
+}
+
+test('a fresh remote install takes --no-node-token for a solo-mode gateway', (t) => {
+  const fixture = cliFixture(t);
+  fixture.deploy({ nodeTokenFile: false, args: ['--no-node-token'] });
+  assert.equal(unitToken(fixture), undefined);
 });
 
 test('a .env the node cannot read stops the token lookup instead of reading as no token', (t) => {
@@ -1782,6 +1852,130 @@ test('deploy-node warns and succeeds when nothing listens on the gateway port', 
   assert.deepEqual(
     fixture.calls().map((call) => call.argv),
     [['--version'], ['rpc', 'gateway.status']],
+  );
+});
+
+const unitGatewayUrl = (fixture) =>
+  /^Environment=GATEWAY_URL=(.*)$/m.exec(fs.readFileSync(unitPath(fixture), 'utf8'))?.[1];
+const seedUnit = (fixture, gatewayUrl) =>
+  fixture.write(
+    'home/.config/systemd/user/farmslot-node.service',
+    `[Service]\nEnvironment=GATEWAY_URL=${gatewayUrl}\nEnvironment="FARMSLOT_NODE_TOKEN=fixture-kept-token"\n`,
+  );
+
+test('an update without [gateway-ip] keeps the MagicDNS host the installed node dials', (t) => {
+  const fixture = cliFixture(t);
+  seedUnit(fixture, 'ws://macpro.tail73dab7.ts.net:7777');
+  const output = fixture.deploy({
+    nodeTokenFile: false,
+    gatewayIp: '',
+    env: { GATEWAY_PORT: '7777' },
+  });
+  assert.equal(unitGatewayUrl(fixture), 'ws://macpro.tail73dab7.ts.net:7777');
+  assert.match(
+    output,
+    /keeping gateway host macpro\.tail73dab7\.ts\.net from the installed node service/,
+  );
+  assert.equal(unitToken(fixture), 'fixture-kept-token');
+  // Workers verify against the URL the node dials.
+  const verify = fixture.calls().find((call) => call.argv.join(' ') === 'rpc gateway.status');
+  assert.equal(verify.gwUrl, 'ws://macpro.tail73dab7.ts.net:7777');
+});
+
+test('an explicit [gateway-ip], or an installed URL on another port, replaces the installed host', (t) => {
+  const fixture = cliFixture(t);
+  seedUnit(fixture, 'ws://macpro.tail73dab7.ts.net:7777');
+  fixture.deploy({ nodeTokenFile: false, gatewayIp: '127.0.0.1', env: { GATEWAY_PORT: '7777' } });
+  assert.equal(unitGatewayUrl(fixture), 'ws://127.0.0.1:7777');
+
+  seedUnit(fixture, 'ws://macpro.tail73dab7.ts.net:9999');
+  const output = fixture.deploy({
+    nodeTokenFile: false,
+    gatewayIp: '',
+    env: { GATEWAY_PORT: '7777' },
+  });
+  assert.doesNotMatch(unitGatewayUrl(fixture), /tail73dab7/);
+  assert.match(unitGatewayUrl(fixture), /:7777$/);
+  assert.doesNotMatch(output, /keeping gateway host/);
+});
+
+const seedAliasProfile = (fixture, port, { answers }) => {
+  fixture.write('home/gw-url-unmatched', '');
+  if (answers) fixture.write('home/gateway-alias-answers', '');
+  fixture.write(
+    'home/gateways-list.json',
+    JSON.stringify({
+      active: 'fixture-gw',
+      gateways: [
+        { name: 'fixture-gw', url: `ws://localhost:${port}`, loggedIn: true },
+        { name: 'other-port', url: `ws://localhost:${Number(port) + 1}`, loggedIn: true },
+        { name: 'logged-out', url: `ws://127.0.0.2:${port}`, loggedIn: false },
+      ],
+    }),
+  );
+};
+
+test('the worker verify names the exact fix when GW_URL is another host name of a logged-in profile', async (t) => {
+  const fixture = cliFixture(t);
+  const port = await loopbackPort(t, { listening: true });
+  seedAliasProfile(fixture, port, { answers: true });
+  assert.throws(
+    () => fixture.deploy({ env: { GATEWAY_PORT: port } }),
+    (error) => {
+      const stderr = String(error.stderr);
+      assert.match(
+        stderr,
+        new RegExp(`rpc gateway\\.status failed against ws://127\\.0\\.0\\.1:${port}`),
+      );
+      assert.match(
+        stderr,
+        new RegExp(
+          `profile 'fixture-gw' answers gateway\\.status on the same port at host localhost, but workers get GW_URL=ws://127\\.0\\.0\\.1:${port}`,
+        ),
+      );
+      assert.match(stderr, /^ {4}bash scripts\/deploy-node\.sh fixture-machine localhost$/m);
+      assert.match(
+        stderr,
+        new RegExp(`farmslot gateway add <name> ws://127\\.0\\.0\\.1:${port} &&`),
+      );
+      assert.doesNotMatch(stderr, /other-port|logged-out/);
+      assert.match(stderr, /workers on fixture-machine cannot use the deployed farmslot CLI/);
+      assert.doesNotMatch(
+        `${error.stdout}${stderr}`,
+        /fixture-operator-secret|fixture-node-credential/,
+      );
+      return true;
+    },
+  );
+  // The alias is checked with its own profile; no call carries a credential from the shell.
+  const calls = fixture.calls();
+  assert.ok(
+    calls.some((call) => call.argv.join(' ') === '--gateway fixture-gw rpc gateway.status'),
+  );
+  assert.ok(
+    !calls.some((call) => call.argv.includes('other-port') || call.argv.includes('logged-out')),
+  );
+  assert.deepEqual(
+    calls.flatMap((call) => call.credentials),
+    [],
+  );
+});
+
+test('the worker verify keeps the generic fix when no alias profile answers', async (t) => {
+  const fixture = cliFixture(t);
+  const port = await loopbackPort(t, { listening: true });
+  seedAliasProfile(fixture, port, { answers: false });
+  assert.throws(
+    () => fixture.deploy({ env: { GATEWAY_PORT: port } }),
+    (error) => {
+      const stderr = String(error.stderr);
+      assert.doesNotMatch(
+        stderr,
+        /answers gateway\.status|deploy-node\.sh fixture-machine localhost/,
+      );
+      assert.match(stderr, /fix: store a service gateway profile for that URL in /);
+      return true;
+    },
   );
 });
 

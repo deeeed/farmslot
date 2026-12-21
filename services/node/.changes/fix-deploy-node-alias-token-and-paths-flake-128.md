@@ -1,0 +1,3 @@
+- `deploy-node.sh` updates a remote node without `--node-token-file` again. It keeps the token the target's launchd plist, systemd unit or `.env` already carries, never takes a `FARMSLOT_NODE_TOKEN` from the deploying shell for a remote target, and still refuses a fresh remote install that has no token unless `--no-node-token` is passed.
+- `deploy-node.sh` keeps the gateway host the installed node already dials when `[gateway-ip]` is omitted, so an update no longer replaces a Tailscale MagicDNS address with `<deploying-host>.local`.
+- When the worker-shell `gateway.status` check fails because the node's gateway URL is another host name for a logged-in profile on the same port, the deploy confirms that profile answers and prints the exact redeploy or profile command.
